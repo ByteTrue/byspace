@@ -1,7 +1,7 @@
 // Port of archive/expo-app:packages/app/src/file-pane/markdown-preview/index.tsx: a Markdown file rendered for
 // reading, its front matter as a key/value table above the body.
 import { useMemo } from "react";
-import { MarkdownRenderer } from "@/components/markdown/renderer";
+import { MarkdownRenderer } from "@/markdown/renderer";
 import { MAX_CONTENT_WIDTH } from "@/constants/layout";
 import { parseMarkdownPreviewDocument } from "@/file-pane/markdown-preview/document";
 import { Table, TableBody, TableCell, TableRow } from "@/ui/table";

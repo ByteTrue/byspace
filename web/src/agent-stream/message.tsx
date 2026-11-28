@@ -76,8 +76,8 @@ import {
   getUtf8ByteLength,
 } from "@/agent-stream/message-render-limit";
 import { HighlightedCodeBlock } from "@/widgets/highlighted-code-block";
-import { MarkdownFenceBlock } from "@/components/markdown/fence";
-import type { MarkdownPhase } from "@/components/markdown/fence/types";
+import { MarkdownFenceBlock } from "@/markdown/fence";
+import type { MarkdownPhase } from "@/markdown/fence/types";
 import { getCompactionMarkerLabel } from "@/agent-stream/compaction-label";
 import { parseNotificationMessage } from "@/agent-stream/notification-parser";
 import { PlanCard } from "@/agent-stream/plan-card";

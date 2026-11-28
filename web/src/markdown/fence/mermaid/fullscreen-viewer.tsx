@@ -7,9 +7,9 @@ import { useTranslation } from "react-i18next";
 import {
   MermaidIframeRuntime,
   type MermaidRenderedMessage,
-} from "@/components/markdown/fence/mermaid/iframe-runtime";
-import type { DiagramColorScheme } from "@/components/markdown/fence/mermaid/render-model";
-import { useMermaidRenderModel } from "@/components/markdown/fence/mermaid/use-render-model";
+} from "@/markdown/fence/mermaid/iframe-runtime";
+import type { DiagramColorScheme } from "@/markdown/fence/mermaid/render-model";
+import { useMermaidRenderModel } from "@/markdown/fence/mermaid/use-render-model";
 import { ZoomableViewport } from "@/components/zoomable-viewport";
 import { SPACING } from "@/styles/theme";
 

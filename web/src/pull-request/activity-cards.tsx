@@ -12,7 +12,7 @@ import {
   MoreHorizontal,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { MarkdownRenderer } from "@/components/markdown/renderer";
+import { MarkdownRenderer } from "@/markdown/renderer";
 import { Button } from "@/ui/button";
 import { Badge } from "@/ui/badge";
 import { useIsCompactFormFactor } from "@/constants/layout";

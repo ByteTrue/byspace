@@ -14,17 +14,14 @@ import {
 import type MarkdownIt from "markdown-it";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { HighlightedCodeBlock } from "@/widgets/highlighted-code-block";
-import { MarkdownFenceBlock } from "@/components/markdown/fence";
+import { MarkdownFenceBlock } from "@/markdown/fence";
 import {
   splitHtmlishMarkdown,
   type MarkdownDisplayPart,
   type MarkdownInlineImagePart,
-} from "@/components/markdown/html-ish";
-import {
-  resolveInlineImageSize,
-  type InlineImageDimensions,
-} from "@/components/markdown/inline-image-size";
-import { groupMarkdownParts, type MarkdownPartGroup } from "@/components/markdown/part-groups";
+} from "@/markdown/html-ish";
+import { resolveInlineImageSize, type InlineImageDimensions } from "@/markdown/inline-image-size";
+import { groupMarkdownParts, type MarkdownPartGroup } from "@/markdown/part-groups";
 import { createMarkdownParser } from "@/markdown/parser";
 import { openExternalUrl } from "@/platform/open-external-url";
 import { parseMarkdownAst } from "@/markdown/ast";

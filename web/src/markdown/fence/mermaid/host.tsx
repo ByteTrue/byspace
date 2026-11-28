@@ -5,13 +5,13 @@ import { useCallback, useMemo, useState, type CSSProperties } from "react";
 import { Code, Maximize2, Workflow } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { HighlightedCodeBlock } from "@/widgets/highlighted-code-block";
-import type { MarkdownPhase } from "@/components/markdown/fence/types";
-import { MermaidFullscreenViewer } from "@/components/markdown/fence/mermaid/fullscreen-viewer";
+import type { MarkdownPhase } from "@/markdown/fence/types";
+import { MermaidFullscreenViewer } from "@/markdown/fence/mermaid/fullscreen-viewer";
 import {
   MermaidIframeRuntime,
   type MermaidRenderedMessage,
-} from "@/components/markdown/fence/mermaid/iframe-runtime";
-import { useMermaidRenderModel } from "@/components/markdown/fence/mermaid/use-render-model";
+} from "@/markdown/fence/mermaid/iframe-runtime";
+import { useMermaidRenderModel } from "@/markdown/fence/mermaid/use-render-model";
 import { ZoomableViewport } from "@/components/zoomable-viewport";
 import { cn } from "cn";
 import { useThemeObject } from "@/app/theme-object";

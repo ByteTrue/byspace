@@ -11,7 +11,7 @@ import {
   type TextRevealState,
   visibleRevealedText,
 } from "@/agent-stream/text-reveal";
-import type { MarkdownPhase } from "@/components/markdown/fence/types";
+import type { MarkdownPhase } from "@/markdown/fence/types";
 
 /**
  * Binds the paced reveal in @/agent-stream/text-reveal to a frame clock.

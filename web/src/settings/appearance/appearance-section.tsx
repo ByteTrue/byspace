@@ -43,8 +43,8 @@ import {
   THEME_SWATCHES,
   type Theme,
 } from "@/styles/theme";
-import { AppearancePreview } from "@/screens/settings/appearance/appearance-preview";
-import { SidebarNavSection } from "@/screens/settings/appearance/sidebar-nav-section";
+import { AppearancePreview } from "@/settings/appearance/appearance-preview";
+import { SidebarNavSection } from "@/settings/appearance/sidebar-nav-section";
 import type { CSSProperties } from "react";
 import { withTheme } from "@/app/theme-object";
 import { Input } from "@/ui/input";

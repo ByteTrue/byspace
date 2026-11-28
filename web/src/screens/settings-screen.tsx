@@ -50,7 +50,7 @@ import { HostStatusDot } from "@/widgets/host-status-dot";
 import { ScreenTitle } from "@/components/headers/screen-title";
 import { HeaderIconBadge } from "@/components/headers/header-icon-badge";
 import { SettingsSection } from "@/components/settings/headings/settings-section";
-import { AppearanceSection } from "@/screens/settings/appearance/appearance-section";
+import { AppearanceSection } from "@/settings/appearance/appearance-section";
 import {
   useAppSettings,
   parseTerminalScrollbackLines,

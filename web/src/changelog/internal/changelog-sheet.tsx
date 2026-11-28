@@ -6,7 +6,7 @@ import { CircleAlert, ExternalLink, Gift } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { AdaptiveModalSheet, type SheetHeader } from "@/widgets/adaptive-modal-sheet";
-import { MarkdownRenderer } from "@/components/markdown/renderer";
+import { MarkdownRenderer } from "@/markdown/renderer";
 import { Button } from "@/ui/button";
 import { Spinner } from "@/ui/spinner";
 import { Badge } from "@/ui/badge";

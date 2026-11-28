@@ -11,7 +11,7 @@ import {
   CHANGED_LINE_INDICES,
   PREVIEW_AFTER,
   PREVIEW_BEFORE,
-} from "@/screens/settings/appearance/preview-snippet";
+} from "@/settings/appearance/preview-snippet";
 import { cn } from "cn";
 import { useThemeObject } from "@/app/theme-object";
 
