@@ -6,7 +6,7 @@ import {
   LAST_WORKSPACE_SELECTION_STORAGE_KEY,
   type ActiveWorkspaceSelection,
   type LastWorkspaceSelectionStorage,
-} from "@/stores/last-workspace-selection";
+} from "@/stores/navigation-active-workspace-store/last-workspace-selection";
 import {
   navigateToLastWorkspace as navigateToLastWorkspacePure,
   navigateToWorkspace as navigateToWorkspacePure,
@@ -19,7 +19,7 @@ import { useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
 import { stripHostWorkspaceRouteEchoSearchFromBrowserUrlAfterCommit } from "@/app/host-route-browser";
 import { navigateToHostWorkspaceRoute } from "@/navigation/workspace-route-navigation";
 
-export type { ActiveWorkspaceSelection } from "@/stores/last-workspace-selection";
+export type { ActiveWorkspaceSelection } from "@/stores/navigation-active-workspace-store/last-workspace-selection";
 export type { NavigateToWorkspaceInput } from "./navigation";
 
 const lastWorkspaceSelectionStorage: LastWorkspaceSelectionStorage = {

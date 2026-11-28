@@ -22,7 +22,7 @@ import { createPreviewAttachmentId, parseImageDataUrl } from "@/attachments/util
 import {
   getAssistantImageMetadata,
   setAssistantImageMetadata,
-} from "@/utils/assistant-image-metadata";
+} from "@/assistant-image/assistant-image-metadata";
 import { resolveAssistantImageSource } from "@/utils/assistant-image-source";
 import { createAssistantImageAcquisitionCache } from "./acquisition-cache";
 import {

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef } from "react";
 import { usePathname, useRouter } from "@/platform/navigation";
 import { useKeyboardShortcutsStore } from "@/keyboard/shortcuts-store";
-import { setCommandCenterFocusRestoreElement } from "@/utils/command-center-focus-restore";
+import { setCommandCenterFocusRestoreElement } from "@/command-center/command-center-focus-restore";
 import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
 import { useKeyboardActionDispatcher } from "@/keyboard/keyboard-action-dispatcher-context";
 import {

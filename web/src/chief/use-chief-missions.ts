@@ -22,7 +22,7 @@ import {
   sortMissionsForDisplay,
   useChiefStore,
   type ChiefLoadStatus,
-} from "@/stores/chief-store";
+} from "@/chief/chief-store";
 
 const EMPTY_MISSION_MAP = new Map<string, ChiefMissionSnapshot>();
 const EMPTY_EVENT_MAP = new Map<string, ChiefEvent[]>();

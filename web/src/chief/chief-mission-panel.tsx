@@ -33,7 +33,7 @@ import {
   selectMissionForAgent,
   useChiefStore,
   type ChiefThreadOutcomeGroup,
-} from "@/stores/chief-store";
+} from "@/chief/chief-store";
 import { confirmDialog } from "@/utils/confirm-dialog";
 import { navigateToAgent } from "@/utils/navigate-to-agent";
 import { cn } from "cn";

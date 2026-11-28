@@ -28,7 +28,7 @@ import { useKeyboardShortcutsStore } from "@/keyboard/shortcuts-store";
 import { usePanelStore } from "@/stores/panel-store";
 import { useSidebarViewStore } from "@/sidebar/view-store";
 import { useTunnelsAvailable } from "@/tunnels/availability";
-import { clearCommandCenterFocusRestoreElement } from "@/utils/command-center-focus-restore";
+import { clearCommandCenterFocusRestoreElement } from "@/command-center/command-center-focus-restore";
 import {
   buildOpenProjectRoute,
   buildSchedulesRoute,

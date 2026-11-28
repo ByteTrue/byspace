@@ -5,7 +5,7 @@ import { usePanelStore } from "@/stores/panel-store";
 import { useSessionStore } from "@/stores/session-store";
 import { useWorkspaceDirectory } from "@/stores/session-store-hooks";
 import { useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
-import { clearCommandCenterFocusRestoreElement } from "@/utils/command-center-focus-restore";
+import { clearCommandCenterFocusRestoreElement } from "@/command-center/command-center-focus-restore";
 import { buildWorkspaceTabPersistenceKey } from "@/workspace-tabs/model";
 import {
   describeWorkspaceFilePath,

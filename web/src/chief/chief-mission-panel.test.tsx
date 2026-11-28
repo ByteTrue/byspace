@@ -6,7 +6,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DaemonEventHandler } from "@bytetrue/client/internal/daemon-client";
 import type { ChiefMissionSnapshot, ChiefThreadSnapshot } from "@bytetrue/protocol/messages";
-import type { ChiefDaemonClient, ChiefMissionUpdatePayload } from "@/stores/chief-store";
+import type { ChiefDaemonClient, ChiefMissionUpdatePayload } from "@/chief/chief-store";
 
 const { runtimeState, navigateToAgentMock, daemonConfigState } = vi.hoisted(() => ({
   runtimeState: {
@@ -147,7 +147,7 @@ vi.mock("@/utils/confirm-dialog", () => ({
   confirmDialog: vi.fn(async () => true),
 }));
 
-import { useChiefStore } from "@/stores/chief-store";
+import { useChiefStore } from "@/chief/chief-store";
 import { confirmDialog } from "@/utils/confirm-dialog";
 import { ChiefMissionPanel, SoloAgentUpgradeAction } from "./chief-mission-panel";
 

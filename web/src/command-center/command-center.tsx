@@ -22,7 +22,7 @@ import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store"
 import {
   clearCommandCenterFocusRestoreElement,
   takeCommandCenterFocusRestoreElement,
-} from "@/utils/command-center-focus-restore";
+} from "@/command-center/command-center-focus-restore";
 import { navigateToAgent } from "@/utils/navigate-to-agent";
 import { shortenPath } from "@/lib/shorten-path";
 import { formatTimeAgo } from "@/lib/time";

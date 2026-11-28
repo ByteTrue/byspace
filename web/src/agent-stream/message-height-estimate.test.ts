@@ -7,7 +7,7 @@ import {
 import {
   clearAssistantImageMetadataCache,
   setAssistantImageMetadata,
-} from "../utils/assistant-image-metadata";
+} from "../assistant-image/assistant-image-metadata";
 
 describe("assistant message height estimate", () => {
   beforeEach(() => {

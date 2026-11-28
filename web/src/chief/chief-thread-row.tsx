@@ -9,7 +9,7 @@ import { Badge } from "@/ui/badge";
 import { Button } from "@/ui/button";
 import { Item, ItemContent, ItemDescription, ItemTitle } from "@/ui/item";
 import { Spinner } from "@/ui/spinner";
-import { hasActiveSystemAttention } from "@/stores/chief-store";
+import { hasActiveSystemAttention } from "@/chief/chief-store";
 import { cn } from "cn";
 import { ArrowUpRight, CircleAlert, GitBranch, TriangleAlert } from "lucide-react";
 import { useCallback, type ReactElement } from "react";

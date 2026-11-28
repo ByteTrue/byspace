@@ -40,7 +40,7 @@ import {
   useWorkspaceLayoutStore,
 } from "@/stores/workspace-layout-store";
 import { shouldShowWorkspaceSetup, useWorkspaceSetupStore } from "@/stores/workspace-setup-store";
-import { clearCommandCenterFocusRestoreElement } from "@/utils/command-center-focus-restore";
+import { clearCommandCenterFocusRestoreElement } from "@/command-center/command-center-focus-restore";
 import { getShortcutOs } from "@/utils/shortcut-platform";
 import {
   buildWorkspaceLabelPickerRows,

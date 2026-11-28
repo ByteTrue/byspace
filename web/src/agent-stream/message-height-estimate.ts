@@ -1,5 +1,5 @@
 import { MAX_CONTENT_WIDTH } from "@/constants/layout";
-import { estimateAssistantMessageHeightFromCache as estimateAssistantImageMessageHeightFromCache } from "@/utils/assistant-image-metadata";
+import { estimateAssistantMessageHeightFromCache as estimateAssistantImageMessageHeightFromCache } from "@/assistant-image/assistant-image-metadata";
 import { splitMarkdownBlocks } from "@/panels/split-markdown-blocks";
 
 const ASSISTANT_MARKDOWN_BLOCK_HEIGHT_CACHE_LIMIT = 1000;

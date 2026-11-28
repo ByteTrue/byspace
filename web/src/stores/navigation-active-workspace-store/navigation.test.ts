@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { ActiveWorkspaceSelection } from "@/stores/last-workspace-selection";
+import type { ActiveWorkspaceSelection } from "@/stores/navigation-active-workspace-store/last-workspace-selection";
 import type { WorkspaceTabTarget } from "@/workspace-tabs/model";
 import { parseHostWorkspaceRouteFromPathname } from "@/utils/host-routes";
 import {

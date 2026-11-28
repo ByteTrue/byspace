@@ -71,7 +71,7 @@ import {
 } from "@/runtime/host-runtime";
 import { useSessionStore } from "@/stores/session-store";
 import { useRecommendedProjectPaths } from "@/stores/session-store-hooks";
-import type { AddProjectFlowRequest } from "@/stores/add-project-flow-store";
+import type { AddProjectFlowRequest } from "@/add-project-flow/add-project-flow-store";
 import { shortenPath } from "@/lib/shorten-path";
 import { buildNewWorkspaceRoute, buildSettingsAddHostRoute } from "@/utils/host-routes";
 import { Input } from "@/ui/input";
