@@ -126,7 +126,7 @@ import {
   AttachmentTitle,
   AttachmentTrigger,
 } from "@/ui/attachment";
-import { AttachmentLightbox, type ImageLightboxSource } from "@/components/attachment-lightbox";
+import { AttachmentLightbox, type ImageLightboxSource } from "@/attachments/attachment-lightbox";
 import { openExternalUrl } from "@/platform/open-external-url";
 import { useForgeSearchQuery } from "@/git/use-forge-search-query";
 import { useCheckoutStatusQuery } from "@/git/use-status-query";

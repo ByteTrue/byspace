@@ -1,4 +1,4 @@
-// Port of archive/expo-app:packages/app/src/components/model-browser.tsx: the model picker's body — pinned agent
+// Port of archive/expo-app:packages/app/src/provider-selection/model-browser.tsx: the model picker's body — pinned agent
 // profiles, providers to drill into, a provider's models, search across all of them, and the
 // loading, error and no-match states. `useModelBrowser` is the Expo file's state model.
 import { Separator } from "@/ui/separator";
@@ -47,7 +47,7 @@ import {
   resolveInitialModelBrowserView,
   resolveModelBrowserAllView,
   type ModelBrowserView,
-} from "@/components/model-browser-view";
+} from "@/provider-selection/model-browser-view";
 import { cn } from "cn";
 import { Spinner } from "@/ui/spinner";
 import { Item } from "@/ui/item";

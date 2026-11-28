@@ -2,7 +2,7 @@
 // pill above the composer; its panel lists every task in place.
 import { memo, useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { TaskListRow } from "@/components/task-list-row";
+import { TaskListRow } from "@/composer/task-list/task-list-row";
 import { ComposerTrackPill, ComposerTrackRow } from "@/composer/tracks";
 import type { TodoEntry } from "@/types/stream";
 

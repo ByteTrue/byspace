@@ -43,7 +43,7 @@ import {
   useAssistantFileLinkActions,
 } from "@/assistant-file-links";
 import { useAssistantImage } from "@/assistant-image/use-assistant-image";
-import { AttachmentLightbox, type ImageLightboxSource } from "@/components/attachment-lightbox";
+import { AttachmentLightbox, type ImageLightboxSource } from "@/attachments/attachment-lightbox";
 import { useAttachmentPreviewUrl } from "@/attachments/use-attachment-preview-url";
 import { Alert, AlertDescription, AlertTitle } from "@/ui/alert";
 import { Bubble, BubbleContent } from "@/ui/bubble";
@@ -83,7 +83,7 @@ import { parseNotificationMessage } from "@/agent-stream/notification-parser";
 import { PlanCard } from "@/agent-stream/plan-card";
 import { RewindMenu, type RewindMode } from "@/components/rewind/rewind-menu";
 import { useRewindAgentMutation } from "@/components/rewind/use-rewind-agent-mutation";
-import { TaskListRow } from "@/components/task-list-row";
+import { TaskListRow } from "@/composer/task-list/task-list-row";
 import { ToolCallDetailsContent } from "@/tool-calls/tool-call-details";
 import { useToolCallSheet } from "@/tool-calls/tool-call-sheet";
 import {

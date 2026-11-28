@@ -1,4 +1,4 @@
-// Port of archive/expo-app:packages/app/src/screens/tunnels-screen.tsx: the Tunnels page and its add / edit sheets; DOM view.
+// Port of archive/expo-app:packages/app/src/tunnels/tunnels-screen.tsx: the Tunnels page and its add / edit sheets; DOM view.
 // Converted from the Expo file by archive/expo-app:web/scripts/port/tunnels-screen.py; edit it directly.
 import {
   useCallback,
@@ -24,7 +24,7 @@ import {
   useTunnels,
   type AggregatedTunnelEntry,
   type TunnelLoadState,
-} from "@/screens/use-tunnels";
+} from "@/tunnels/use-tunnels";
 import {
   createTunnelFromSelection,
   grantTunnelDestination,

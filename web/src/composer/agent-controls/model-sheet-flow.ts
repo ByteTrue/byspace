@@ -1,4 +1,4 @@
-import type { ModelBrowserView } from "@/components/model-browser-view";
+import type { ModelBrowserView } from "@/provider-selection/model-browser-view";
 import type { ProviderSelectorProvider } from "@/provider-selection/provider-selection";
 
 export function resolveModelSheetOpening({

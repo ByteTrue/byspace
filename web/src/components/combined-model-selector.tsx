@@ -7,8 +7,12 @@ import type { AgentProvider } from "@bytetrue/protocol/agent-types";
 import type { AgentProfilePicker, AgentProfileSeed } from "@/agent-profiles";
 import { Combobox, type ComboboxOption, type ComboboxProps } from "@/widgets/combobox";
 import { ComboboxTrigger } from "@/widgets/combobox-trigger";
-import { ModelBrowser, ModelProviderGlyph, useModelBrowser } from "@/components/model-browser";
-import { resolveModelBrowserScrolling } from "@/components/model-browser-view";
+import {
+  ModelBrowser,
+  ModelProviderGlyph,
+  useModelBrowser,
+} from "@/provider-selection/model-browser";
+import { resolveModelBrowserScrolling } from "@/provider-selection/model-browser-view";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import type { ProviderSelectorProvider } from "@/provider-selection/provider-selection";
 import { ICON_SIZE } from "@/styles/theme";

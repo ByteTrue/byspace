@@ -20,7 +20,7 @@ import {
   selectWorkspaceServiceSummary,
   workspaceServiceLabelKey,
 } from "@/sidebar/workspace-meta-row/service-summary";
-import { WorkspaceRenameModal } from "@/components/workspace-rename-modal";
+import { WorkspaceRenameModal } from "@/workspace/workspace-rename-modal";
 import { useToast } from "@/contexts/toast-context";
 import { getForgePresentation, normalizeForge } from "@/git/forge";
 import { toWorktreeArchiveRisk } from "@/git/worktree-archive-warning";
