@@ -126,7 +126,7 @@
     {
       "files": [
         "web/src/assistant-file-links/use-file-link.ts",
-        "web/src/components/file-explorer-pane.tsx",
+        "web/src/file-explorer/file-explorer-pane.tsx",
         "web/src/components/import-session-sheet.tsx",
         "web/src/app/worktree-setup-callout-source.tsx",
         "web/src/git/pull-request-panel/use-data.ts",

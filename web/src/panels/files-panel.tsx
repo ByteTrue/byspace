@@ -4,7 +4,7 @@ import { Files } from "lucide-react";
 import { useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import invariant from "tiny-invariant";
-import { FileExplorerPane } from "@/components/file-explorer-pane";
+import { FileExplorerPane } from "@/file-explorer/file-explorer-pane";
 import { usePaneContext } from "@/panels/pane-context";
 import { definePanel, type PanelPresentation } from "@/panels/panel-registry";
 import { useAddFileToChat } from "@/panels/use-add-file-to-chat";

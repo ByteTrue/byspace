@@ -1,4 +1,4 @@
-// Port of archive/expo-app:packages/app/src/components/file-explorer-pane.tsx. The tree logic is the Expo
+// Port of archive/expo-app:packages/app/src/file-explorer/file-explorer-pane.tsx. The tree logic is the Expo
 // file's (listing, expand and restore, sort, hidden files, refresh, create, rename, duplicate,
 // delete, copy path, download, add to chat, drag into the composer); the view is DOM.
 // Converted from the Expo file by archive/expo-app:web/scripts/port/file-explorer.py; edit it directly.
@@ -46,8 +46,8 @@ import type {
 import { useSessionStore } from "@/stores/session-store";
 import { FileActionsContextMenuContent } from "@/components/file-actions-menu";
 import { useFileDownload } from "@/hooks/use-file-download";
-import { useFileExplorerActions } from "@/hooks/use-file-explorer-actions";
-import { buildWorkspaceExplorerStateKey } from "@/hooks/use-file-explorer-actions";
+import { useFileExplorerActions } from "@/file-explorer/use-file-explorer-actions";
+import { buildWorkspaceExplorerStateKey } from "@/file-explorer/use-file-explorer-actions";
 import { usePanelStore, type ExpandedPathsUpdate, type SortOption } from "@/stores/panel-store";
 import { buildAbsoluteExplorerPath } from "@/file-explorer/explorer-paths";
 import { isHiddenExplorerPath } from "@/file-explorer/visibility";

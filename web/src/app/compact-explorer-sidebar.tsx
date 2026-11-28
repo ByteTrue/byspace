@@ -5,7 +5,7 @@ import { useCallback, useMemo, useState, type ReactNode } from "react";
 import { shouldUseCompactExplorerKeyboardPadding } from "@/app/keyboard-shift-policy";
 import { X } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { FileExplorerPane } from "@/components/file-explorer-pane";
+import { FileExplorerPane } from "@/file-explorer/file-explorer-pane";
 import { RetainedPanel, RetainedPanelActivity } from "@/widgets/retained-panel";
 import { PullRequestTabIcon } from "@/git/pull-request-panel/tab-icon";
 import { formatPrTabLabel } from "@/git/pull-request-panel/tab-label";

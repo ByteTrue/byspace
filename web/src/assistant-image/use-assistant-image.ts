@@ -23,7 +23,7 @@ import {
   getAssistantImageMetadata,
   setAssistantImageMetadata,
 } from "@/assistant-image/assistant-image-metadata";
-import { resolveAssistantImageSource } from "@/utils/assistant-image-source";
+import { resolveAssistantImageSource } from "@/assistant-image/assistant-image-source";
 import { createAssistantImageAcquisitionCache } from "./acquisition-cache";
 import {
   createAssistantImageFileAcquisition,

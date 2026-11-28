@@ -18,7 +18,7 @@ import { AdaptiveModalSheet, type SheetHeader } from "@/widgets/adaptive-modal-s
 import { ComboboxItem } from "@/widgets/combobox";
 import { Button } from "@/ui/button";
 import { Spinner } from "@/ui/spinner";
-import { CombinedModelSelector } from "@/components/combined-model-selector";
+import { CombinedModelSelector } from "@/provider-selection/combined-model-selector";
 import { HostStatusDotSlot } from "@/hosts/host-picker";
 import { Switch } from "@/ui/switch";
 import { getProviderIcon } from "@/widgets/provider-icons";

@@ -7,7 +7,7 @@ import {
 } from "@/sidebar/use-sidebar-workspaces-list";
 import { useSidebarWorkspaceEntries } from "@/sidebar/use-sidebar-workspace-entries";
 import { usePinnedSidebarKeys, type PinnedSidebarGroups } from "@/sidebar/use-sidebar-pins";
-import { useSidebarCollapsedSectionsStore } from "@/stores/sidebar-collapsed-sections-store";
+import { useSidebarCollapsedSectionsStore } from "@/sidebar/sidebar-collapsed-sections-store";
 import {
   hasActiveSidebarLabelFilter,
   useSidebarViewStore,

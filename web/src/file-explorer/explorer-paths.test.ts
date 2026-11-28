@@ -6,9 +6,9 @@ describe("buildAbsoluteExplorerPath", () => {
     expect(
       buildAbsoluteExplorerPath({
         workspaceRoot: "/workspaces/byspace",
-        entryPath: "packages/app/src/components/file-explorer-pane.tsx",
+        entryPath: "packages/app/src/file-explorer/file-explorer-pane.tsx",
       }),
-    ).toBe("/workspaces/byspace/packages/app/src/components/file-explorer-pane.tsx");
+    ).toBe("/workspaces/byspace/packages/app/src/file-explorer/file-explorer-pane.tsx");
   });
 
   it("returns workspace root when entry path points to explorer root", () => {
@@ -33,9 +33,9 @@ describe("buildAbsoluteExplorerPath", () => {
     expect(
       buildAbsoluteExplorerPath({
         workspaceRoot: "C:\\repo\\byspace",
-        entryPath: "packages/app/src/components/file-explorer-pane.tsx",
+        entryPath: "packages/app/src/file-explorer/file-explorer-pane.tsx",
       }),
-    ).toBe("C:\\repo\\byspace\\packages\\app\\src\\components\\file-explorer-pane.tsx");
+    ).toBe("C:\\repo\\byspace\\packages\\app\\src\\file-explorer\\file-explorer-pane.tsx");
   });
 
   it("passes through an already-absolute entry path", () => {

@@ -47,7 +47,7 @@ import type {
 import type { AgentScreenAgent } from "@/hooks/use-agent-screen-state-machine";
 import { useSessionStore } from "@/stores/session-store";
 import { useRevealedText } from "@/agent-stream/use-revealed-text";
-import { useFileExplorerActions } from "@/hooks/use-file-explorer-actions";
+import { useFileExplorerActions } from "@/file-explorer/use-file-explorer-actions";
 import { useLoadOlderAgentHistory } from "@/agent-stream/use-load-older-agent-history";
 import { useSettings } from "@/hooks/use-settings";
 import {

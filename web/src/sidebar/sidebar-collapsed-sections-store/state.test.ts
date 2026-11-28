@@ -5,7 +5,7 @@ import {
   serializeCollapsedProjects,
   togglePinnedCollapsed,
   toggleWorkspaceGroupCollapsed,
-} from "@/stores/sidebar-collapsed-sections-store/state";
+} from "@/sidebar/sidebar-collapsed-sections-store/state";
 
 function emptyState(): CollapsedProjectsState {
   return {

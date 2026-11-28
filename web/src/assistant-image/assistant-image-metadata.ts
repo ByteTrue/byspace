@@ -1,5 +1,5 @@
 import { MAX_CONTENT_WIDTH } from "@/constants/layout";
-import { resolveAssistantImageSource } from "@/utils/assistant-image-source";
+import { resolveAssistantImageSource } from "@/assistant-image/assistant-image-source";
 import { createImageSourceCacheKey } from "@/attachments/utils";
 
 export interface AssistantImageMetadata {

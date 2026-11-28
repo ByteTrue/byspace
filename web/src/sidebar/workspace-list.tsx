@@ -33,7 +33,7 @@ import {
 import { useProjectIcons } from "@/projects/icons";
 import { useHostRuntimeConnectionStatuses, useHosts } from "@/runtime/host-runtime";
 import { useActiveWorkspaceSelection } from "@/stores/navigation-active-workspace-store";
-import { useSidebarCollapsedSectionsStore } from "@/stores/sidebar-collapsed-sections-store";
+import { useSidebarCollapsedSectionsStore } from "@/sidebar/sidebar-collapsed-sections-store";
 import { useSidebarOrderStore } from "@/sidebar/order-store";
 import {
   hasActiveSidebarLabelFilter,

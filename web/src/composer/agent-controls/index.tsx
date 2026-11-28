@@ -19,7 +19,7 @@ import { Settings2 } from "lucide-react";
 import { getAgentFeatureIcon, ThinkingIcon } from "@/agent-controls/icons";
 import { formatThinkingOptionLabel } from "@/agent-controls/labels";
 import { ComboboxTrigger } from "@/widgets/combobox-trigger";
-import { CombinedModelSelector } from "@/components/combined-model-selector";
+import { CombinedModelSelector } from "@/provider-selection/combined-model-selector";
 import {
   buildProviderSelectorProviders,
   buildSelectableProviderSelectorProviders,

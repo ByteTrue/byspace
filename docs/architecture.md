@@ -328,14 +328,14 @@ Two workspaces can share the same `cwd` (e.g. a `directory` workspace and a `loc
 
 **Directory-backed (shared by same-`cwd` workspaces) — keyed by `(serverId, cwd)`, never by `workspaceId`:**
 
-| Surface                 | Key                                                      | Source                                         |
-| ----------------------- | -------------------------------------------------------- | ---------------------------------------------- |
-| Git status              | `checkoutStatusQueryKey(serverId, cwd)`                  | `web/src/git/query-keys.ts`                    |
-| Git diff                | `checkoutDiffQueryKey(serverId, cwd, mode, baseRef, ws)` | `web/src/git/query-keys.ts`                    |
-| Forge change request    | `checkoutPrStatusQueryKey(serverId, cwd)`                | `web/src/git/query-keys.ts`                    |
-| Change request timeline | `prPaneTimelineQueryKey({ serverId, cwd, prNumber })`    | `web/src/git/pull-request-panel/query-keys.ts` |
-| File preview content    | `(serverId, cwd, path)` of the live file model           | `web/src/file-pane/live-file/hook.ts`          |
-| File explorer listings  | fetched via `listDirectory(workspaceRoot, path)`         | `web/src/hooks/use-file-explorer-actions.ts`   |
+| Surface                 | Key                                                      | Source                                               |
+| ----------------------- | -------------------------------------------------------- | ---------------------------------------------------- |
+| Git status              | `checkoutStatusQueryKey(serverId, cwd)`                  | `web/src/git/query-keys.ts`                          |
+| Git diff                | `checkoutDiffQueryKey(serverId, cwd, mode, baseRef, ws)` | `web/src/git/query-keys.ts`                          |
+| Forge change request    | `checkoutPrStatusQueryKey(serverId, cwd)`                | `web/src/git/query-keys.ts`                          |
+| Change request timeline | `prPaneTimelineQueryKey({ serverId, cwd, prNumber })`    | `web/src/git/pull-request-panel/query-keys.ts`       |
+| File preview content    | `(serverId, cwd, path)` of the live file model           | `web/src/file-pane/live-file/hook.ts`                |
+| File explorer listings  | fetched via `listDirectory(workspaceRoot, path)`         | `web/src/file-explorer/use-file-explorer-actions.ts` |
 
 **Workspace-owned (independent per workspace) — keyed by `workspaceId` (falling back to `cwd` only when no `workspaceId` exists):**
 
@@ -344,7 +344,7 @@ Two workspaces can share the same `cwd` (e.g. a `directory` workspace and a `loc
 | Review draft comments        | `buildReviewDraftKey`                              | `web/src/review/store.ts`                            |
 | Working diff comparison      | `workingDiffComparisonKey` (in-memory)             | `web/src/git/working-diff-comparison/state.ts`       |
 | Composer attachments         | `buildWorkspaceAttachmentScopeKey`                 | `web/src/attachments/workspace-attachments-store.ts` |
-| File explorer nav/open state | `fileExplorer` map keyed `workspace:{workspaceId}` | `web/src/hooks/use-file-explorer-actions.ts`         |
+| File explorer nav/open state | `fileExplorer` map keyed `workspace:{workspaceId}` | `web/src/file-explorer/use-file-explorer-actions.ts` |
 | File explorer expanded paths | `expandedPathsByWorkspace[workspaceStateKey]`      | `web/src/stores/panel-store/state.ts`                |
 
 `diff-pane.tsx` is the canonical wiring site: it passes `{ serverId, cwd }` to the git queries and `{ serverId, workspaceId, cwd }` to the draft/comparison/attachment scope keys.

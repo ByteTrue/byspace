@@ -1,7 +1,7 @@
 import { useCallback, useMemo } from "react";
 import { useHosts } from "@/runtime/host-runtime";
 import { useDownloadStore } from "@/stores/download-store";
-import { useFileExplorerActions } from "@/hooks/use-file-explorer-actions";
+import { useFileExplorerActions } from "@/file-explorer/use-file-explorer-actions";
 
 interface UseFileDownloadParams {
   serverId: string;
