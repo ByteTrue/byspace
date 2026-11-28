@@ -1,4 +1,4 @@
-// Port of archive/expo-app:packages/app/src/components/project-icon-view.tsx: a project's chosen image, or a
+// Port of archive/expo-app:packages/app/src/projects/project-icon-view.tsx: a project's chosen image, or a
 // rounded square in its identity colour carrying its initial. `textStyle` sizes the initial.
 import { useMemo, type CSSProperties } from "react";
 import { deriveIdentityColorName, identityColor } from "@/styles/identity-colors";

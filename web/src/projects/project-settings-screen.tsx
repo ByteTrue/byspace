@@ -1,4 +1,4 @@
-// Port of archive/expo-app:packages/app/src/screens/project-settings-screen.tsx: one project's settings, scripts and their edit modal; DOM view.
+// Port of archive/expo-app:packages/app/src/projects/project-settings-screen.tsx: one project's settings, scripts and their edit modal; DOM view.
 // Converted from the Expo file by archive/expo-app:web/scripts/port/project-settings-screen.py; edit it directly.
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/ui/alert";
@@ -16,7 +16,7 @@ import {
   Plus,
   TriangleAlert,
 } from "lucide-react";
-import { ProjectIconView } from "@/components/project-icon-view";
+import { ProjectIconView } from "@/projects/project-icon-view";
 import type {
   AgentSkillsStatus,
   BySpaceConfigRaw,
@@ -33,7 +33,7 @@ import {
 import { Spinner } from "@/ui/spinner";
 import { Switch } from "@/ui/switch";
 import { AdaptiveModalSheet, type SheetHeader } from "@/widgets/adaptive-modal-sheet";
-import { ProjectEditSheet } from "@/screens/project-edit-sheet";
+import { ProjectEditSheet } from "@/projects/project-edit-sheet";
 import { SettingsTextArea } from "@/widgets/settings-textarea";
 import { SelectField } from "@/widgets/select-field";
 import { SettingsGroup } from "@/components/settings/headings/settings-group";
@@ -60,7 +60,7 @@ import {
   type MetadataPromptKey,
   type ProjectConfigDraft,
   type ProjectScriptDraft,
-} from "@/screens/project-config-form";
+} from "@/projects/project-config-form";
 import {
   getProjectHostEntry,
   getProjectSummaryForHostProject,

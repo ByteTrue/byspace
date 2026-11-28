@@ -1,11 +1,11 @@
-// Port of archive/expo-app:packages/app/src/screens/projects-screen.tsx: a host's project list in settings; DOM view.
+// Port of archive/expo-app:packages/app/src/projects/projects-screen.tsx: a host's project list in settings; DOM view.
 // Converted from the Expo file by archive/expo-app:web/scripts/port/projects-screen.py; edit it directly.
 import { Alert, AlertDescription } from "@/ui/alert";
 import { useCallback, useMemo, type CSSProperties } from "react";
 import { ChevronRight } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { isHomeProjectViewKey } from "@/chief/home-workspace";
-import { ProjectIconView } from "@/components/project-icon-view";
+import { ProjectIconView } from "@/projects/project-icon-view";
 import { Spinner } from "@/ui/spinner";
 import { useProjects, type ProjectHostError } from "@/hooks/use-projects";
 import { useProjectIcons } from "@/projects/icons";

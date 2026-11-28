@@ -146,7 +146,7 @@
         "web/src/panels/terminal-panel.tsx",
         "web/src/projects/icons.ts",
         "web/src/screens/new-workspace-screen.tsx",
-        "web/src/screens/project-settings-screen.tsx",
+        "web/src/projects/project-settings-screen.tsx",
         "web/src/screens/workspace/use-workspace-checkout-status.ts"
       ],
       "rules": {

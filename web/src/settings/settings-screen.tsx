@@ -87,8 +87,8 @@ import {
 } from "@/i18n/locales";
 import { HostConnectionsPage, HostAgentsPage, HostSettingsPage } from "@/settings/host-page";
 
-import ProjectsScreen from "@/screens/projects-screen";
-import ProjectSettingsScreen from "@/screens/project-settings-screen";
+import ProjectsScreen from "@/projects/projects-screen";
+import ProjectSettingsScreen from "@/projects/project-settings-screen";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { useLocalDaemonServerId } from "@/hooks/use-is-local-daemon";
 import {

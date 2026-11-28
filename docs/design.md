@@ -116,7 +116,7 @@ Three themes is `DropdownMenu`. A row's value from a short list is `Select`. Thi
 
 ## 7. Density and rhythm
 
-Settings detail pages, the projects detail page, and any list+detail content sit inside a centered, max-width 720 column (`web/src/settings/settings-screen.tsx`, `web/src/screens/projects-screen.tsx`). Lines stay readable, the eye does not have to track wide horizontal distances. Form modals carry their own narrower content frame (`web/src/components/add-host-modal.tsx`).
+Settings detail pages, the projects detail page, and any list+detail content sit inside a centered, max-width 720 column (`web/src/settings/settings-screen.tsx`, `web/src/projects/projects-screen.tsx`). Lines stay readable, the eye does not have to track wide horizontal distances. Form modals carry their own narrower content frame (`web/src/components/add-host-modal.tsx`).
 
 Workspace and chat surfaces use the full width — these are working surfaces, not reading surfaces. The composer carries `MAX_CONTENT_WIDTH` from `web/src/constants/layout.ts` to keep lines readable while letting the workspace pane fill the rest.
 
@@ -152,7 +152,7 @@ One row off the rail makes the whole card look unconsidered.
 
 Compact-first. The small case is designed; the large case adds chrome around it.
 
-The list+detail pattern is canonical and reused across surfaces. The settings shell (`web/src/settings/settings-screen.tsx`) and the projects screen (`web/src/screens/projects-screen.tsx`) implement it identically:
+The list+detail pattern is canonical and reused across surfaces. The settings shell (`web/src/settings/settings-screen.tsx`) and the projects screen (`web/src/projects/projects-screen.tsx`) implement it identically:
 
 - On compact: full-screen list with `<BackHeader>` at the top. Tapping a row pushes a full-screen detail with its own `<BackHeader>` that returns to the list.
 - On desktop: a 320px sidebar on the left holds the list with `surfaceSidebar` background. The content pane on the right holds the selected detail with `<ScreenHeader>`, `<HeaderIconBadge>`, and `<ScreenTitle>`.
@@ -201,7 +201,7 @@ Empty states are shadcn's `<Empty>` with a short noun phrase for a title, center
 
 Inline errors are a single sentence in `text-destructive`, under the field (`FieldError`) or inside the card it relates to (`web/src/settings/providers-section.tsx`).
 
-Page-level alerts — informational notices, success confirmations, warnings, or recoverable errors that need a small visible block on the page — are shadcn's `<Alert>`: `variant="destructive"` for an error, a leading icon (`Info`, `TriangleAlert`, `CircleAlert`, `CircleCheck`), then `AlertTitle` and `AlertDescription`. Actions go in `AlertAction` as `<Button variant="outline" size="sm">` — recovery actions are low-frequency and outline keeps them quiet (`web/src/screens/project-settings-screen.tsx`). One `<Alert>` at a time per region.
+Page-level alerts — informational notices, success confirmations, warnings, or recoverable errors that need a small visible block on the page — are shadcn's `<Alert>`: `variant="destructive"` for an error, a leading icon (`Info`, `TriangleAlert`, `CircleAlert`, `CircleCheck`), then `AlertTitle` and `AlertDescription`. Actions go in `AlertAction` as `<Button variant="outline" size="sm">` — recovery actions are low-frequency and outline keeps them quiet (`web/src/projects/project-settings-screen.tsx`). One `<Alert>` at a time per region.
 
 Sidebar callouts — cross-cutting alerts that apply across the whole app, like worktree setup — register through `useSidebarCallouts()` and render in the left sidebar via `<SidebarCallout>` (`web/src/sidebar/sidebar-callout.tsx`). The chrome (top-border-only, full-width action buttons) is tuned for that ~280px column. Canonical source: `web/src/app/worktree-setup-callout-source.tsx`. Never import `<SidebarCallout>` into a page — that's what `<Alert>` is for.
 
@@ -209,7 +209,7 @@ Imperative errors are `showAlert("Error", "Unable to ...")` (`@/platform/alert`,
 
 Disabled state is opacity on the outer control, as shadcn's components draw it. Color changes for disabled state are wrong; a disabled button is the same button, dimmer.
 
-Partial failure (a list mostly fine but one source errored) is a bordered banner above the list, listing each failure in `text-destructive` (`web/src/screens/projects-screen.tsx`). The list still renders.
+Partial failure (a list mostly fine but one source errored) is a bordered banner above the list, listing each failure in `text-destructive` (`web/src/projects/projects-screen.tsx`). The list still renders.
 
 State surfaces at the smallest scope it affects. Field error stays under the field; page error is a banner; flow-stopping error is an `Alert`.
 
@@ -276,7 +276,7 @@ New status pills are `<Badge>`. Identity, shortcut, and interactive link badges 
 
 | Pattern                                             | Reference                                                                                                                             |
 | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| List+detail (compact stack, desktop sidebar+pane)   | `web/src/settings/settings-screen.tsx`, `web/src/screens/projects-screen.tsx`                                                         |
+| List+detail (compact stack, desktop sidebar+pane)   | `web/src/settings/settings-screen.tsx`, `web/src/projects/projects-screen.tsx`                                                        |
 | Detail card+row                                     | `web/src/settings/host-page.tsx`, `web/src/settings/providers-section.tsx`                                                            |
 | Section grouping inside a card list                 | `web/src/components/settings/headings/settings-section.tsx`                                                                           |
 | Form modal (label + input fields, primary + cancel) | `web/src/components/add-host-modal.tsx`, `web/src/components/pair-link-modal.tsx`                                                     |
@@ -288,7 +288,7 @@ New status pills are `<Badge>`. Identity, shortcut, and interactive link badges 
 | Workspace pane (multi-tab, split)                   | `web/src/screens/workspace/workspace-screen.tsx`                                                                                      |
 | Composer / message input                            | `web/src/composer/index.tsx`, `web/src/composer/input/input.tsx`                                                                      |
 | Pane chrome with single bottom border               | `web/src/git/diff-pane.tsx`, `web/src/components/file-explorer-pane.tsx`, `web/src/panels/terminal-pane.tsx`                          |
-| Page-level alert (info / success / warning / error) | `web/src/ui/alert.tsx`, used in `web/src/screens/project-settings-screen.tsx`                                                         |
+| Page-level alert (info / success / warning / error) | `web/src/ui/alert.tsx`, used in `web/src/projects/project-settings-screen.tsx`                                                        |
 | Sidebar callout (cross-cutting alert)               | `web/src/sidebar/sidebar-callout.tsx`, `web/src/sidebar/sidebar-callout-context.tsx`, `web/src/app/worktree-setup-callout-source.tsx` |
 | Searchable picker                                   | `web/src/ui/combobox.tsx`, `web/src/git/branch-switcher.tsx`                                                                          |
 | Trigger-anchored menu                               | `web/src/ui/dropdown-menu.tsx`, used in `web/src/sidebar/workspace-row.tsx` and the theme picker                                      |

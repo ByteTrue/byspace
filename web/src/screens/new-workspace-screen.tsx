@@ -14,7 +14,7 @@ import { FileDropZone } from "@/components/file-drop/file-drop-zone";
 import { splitComposerAttachmentsForSubmit } from "@/composer/attachments/submit";
 import { HostStatusDot } from "@/widgets/host-status-dot";
 import { HostPicker } from "@/components/hosts/host-picker";
-import { ProjectIconView } from "@/components/project-icon-view";
+import { ProjectIconView } from "@/projects/project-icon-view";
 import { Combobox, ComboboxItem } from "@/widgets/combobox";
 import type { ComboboxOption as ComboboxOptionType, ComboboxProps } from "@/widgets/combobox";
 import { ComboboxTrigger } from "@/widgets/combobox-trigger";

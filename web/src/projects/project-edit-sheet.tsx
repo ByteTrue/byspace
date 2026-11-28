@@ -7,7 +7,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { DaemonClient } from "@bytetrue/client/internal/daemon-client";
 import type { ProjectIconSource } from "@bytetrue/protocol/messages";
 import { AdaptiveModalSheet, type SheetHeader } from "@/widgets/adaptive-modal-sheet";
-import { ProjectIconView } from "@/components/project-icon-view";
+import { ProjectIconView } from "@/projects/project-icon-view";
 import { Button } from "@/ui/button";
 import { Spinner } from "@/ui/spinner";
 import { useToast } from "@/contexts/toast-context";
