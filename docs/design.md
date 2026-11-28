@@ -48,7 +48,7 @@ Foreground is for the thing being acted on: row titles, section headings, the se
 
 Accent is the one CTA per surface. A `<Button variant="default">` filled with `accent` appears at most once on a page. Most pages have zero — settings is mostly toggles and text, the workspace pane is mostly content, the chat composer is the input itself.
 
-Destructive is a color, not a click. Restart-daemon and remove-host are `<Button variant="outline">` in the row trailing slot; the destructive surface only appears inside the `confirmDialog` (`web/src/screens/settings/host-page.tsx`). Workspace archive opens a confirm dialog before any red appears (`web/src/sidebar/workspace-row.tsx`). Red appears after the user has indicated intent.
+Destructive is a color, not a click. Restart-daemon and remove-host are `<Button variant="outline">` in the row trailing slot; the destructive surface only appears inside the `confirmDialog` (`web/src/settings/host-page.tsx`). Workspace archive opens a confirm dialog before any red appears (`web/src/sidebar/workspace-row.tsx`). Red appears after the user has indicated intent.
 
 ---
 
@@ -60,7 +60,7 @@ The button is shadcn's `<Button>` (`web/src/ui/button.tsx`). Each variant has on
 
 `secondary` is the paired action when two actions carry equal weight.
 
-`outline` is the low-frequency action that lives on a row. Restart, Remove, Update on host detail (`web/src/screens/settings/host-page.tsx`). Header split buttons (open in editor, git actions, scripts) use the same outline chrome.
+`outline` is the low-frequency action that lives on a row. Restart, Remove, Update on host detail (`web/src/settings/host-page.tsx`). Header split buttons (open in editor, git actions, scripts) use the same outline chrome.
 
 `ghost` is structural and non-committal. Back arrows, header toggles, toolbar icon buttons, "Load more" footers (`web/src/screens/sessions-screen.tsx`). Ghost is used when the affordance is part of the chrome, not a decision.
 
@@ -116,7 +116,7 @@ Three themes is `DropdownMenu`. A row's value from a short list is `Select`. Thi
 
 ## 7. Density and rhythm
 
-Settings detail pages, the projects detail page, and any list+detail content sit inside a centered, max-width 720 column (`web/src/screens/settings-screen.tsx`, `web/src/screens/projects-screen.tsx`). Lines stay readable, the eye does not have to track wide horizontal distances. Form modals carry their own narrower content frame (`web/src/components/add-host-modal.tsx`).
+Settings detail pages, the projects detail page, and any list+detail content sit inside a centered, max-width 720 column (`web/src/settings/settings-screen.tsx`, `web/src/screens/projects-screen.tsx`). Lines stay readable, the eye does not have to track wide horizontal distances. Form modals carry their own narrower content frame (`web/src/components/add-host-modal.tsx`).
 
 Workspace and chat surfaces use the full width — these are working surfaces, not reading surfaces. The composer carries `MAX_CONTENT_WIDTH` from `web/src/constants/layout.ts` to keep lines readable while letting the workspace pane fill the rest.
 
@@ -152,7 +152,7 @@ One row off the rail makes the whole card look unconsidered.
 
 Compact-first. The small case is designed; the large case adds chrome around it.
 
-The list+detail pattern is canonical and reused across surfaces. The settings shell (`web/src/screens/settings-screen.tsx`) and the projects screen (`web/src/screens/projects-screen.tsx`) implement it identically:
+The list+detail pattern is canonical and reused across surfaces. The settings shell (`web/src/settings/settings-screen.tsx`) and the projects screen (`web/src/screens/projects-screen.tsx`) implement it identically:
 
 - On compact: full-screen list with `<BackHeader>` at the top. Tapping a row pushes a full-screen detail with its own `<BackHeader>` that returns to the list.
 - On desktop: a 320px sidebar on the left holds the list with `surfaceSidebar` background. The content pane on the right holds the selected detail with `<ScreenHeader>`, `<HeaderIconBadge>`, and `<ScreenTitle>`.
@@ -175,13 +175,13 @@ A new list+detail feature copies the settings shell. A new workspace-shaped feat
 
 Sentence case. "Pair a device", "Danger zone", "Restart daemon", "Inject BySpace tools", "No sessions yet", "Load more". Proper nouns retain casing — BySpace, Beta, Stable, Local. Title case is wrong.
 
-No trailing periods on row titles, labels, or buttons. No trailing period on a single-clause hint: "What happens when you press Enter while the agent is running" (`web/src/screens/settings-screen.tsx`). Periods exist inside multi-sentence prose: "Restarts the daemon process. The app will reconnect automatically."
+No trailing periods on row titles, labels, or buttons. No trailing period on a single-clause hint: "What happens when you press Enter while the agent is running" (`web/src/settings/settings-screen.tsx`). Periods exist inside multi-sentence prose: "Restarts the daemon process. The app will reconnect automatically."
 
 Empty-state strings are short noun phrases or short sentences: "No projects yet", "Select a project", "No sessions yet" (`web/src/screens/sessions-screen.tsx`), "Host not found".
 
 Buttons are imperative: Save, Cancel, Restart, Remove, Update, Install update, Add host, Load more. In-flight labels are present-participle with a literal three-dot ellipsis: "Saving...", "Restarting...", "Removing...", "Loading...".
 
-Error copy is direct. "Unable to remove host" (`web/src/screens/settings/host-page.tsx`), not "Sorry, we couldn't remove the host." Recovery instructions are concrete: "Wait for it to come online before restarting." Errors describe state; they do not editorialize.
+Error copy is direct. "Unable to remove host" (`web/src/settings/host-page.tsx`), not "Sorry, we couldn't remove the host." Recovery instructions are concrete: "Wait for it to come online before restarting." Errors describe state; they do not editorialize.
 
 Terminology:
 
@@ -195,11 +195,11 @@ Terminology:
 
 ## 11. States
 
-Loading is inline by default: a `<Spinner />` next to the thing it relates to (`web/src/screens/settings/providers-section.tsx`). Page-level loading is a centered spinner. Card-level loading is a `<Skeleton>` line, not a spinner. A menu item shows its own pending state ([menus.md](menus.md)).
+Loading is inline by default: a `<Spinner />` next to the thing it relates to (`web/src/settings/providers-section.tsx`). Page-level loading is a centered spinner. Card-level loading is a `<Skeleton>` line, not a spinner. A menu item shows its own pending state ([menus.md](menus.md)).
 
 Empty states are shadcn's `<Empty>` with a short noun phrase for a title, centered and muted (`web/src/screens/sessions-screen.tsx`). At most one action, a ghost button back to where the user came from. Illustrations and CTAs disguised as empty states are wrong.
 
-Inline errors are a single sentence in `text-destructive`, under the field (`FieldError`) or inside the card it relates to (`web/src/screens/settings/providers-section.tsx`).
+Inline errors are a single sentence in `text-destructive`, under the field (`FieldError`) or inside the card it relates to (`web/src/settings/providers-section.tsx`).
 
 Page-level alerts — informational notices, success confirmations, warnings, or recoverable errors that need a small visible block on the page — are shadcn's `<Alert>`: `variant="destructive"` for an error, a leading icon (`Info`, `TriangleAlert`, `CircleAlert`, `CircleCheck`), then `AlertTitle` and `AlertDescription`. Actions go in `AlertAction` as `<Button variant="outline" size="sm">` — recovery actions are low-frequency and outline keeps them quiet (`web/src/screens/project-settings-screen.tsx`). One `<Alert>` at a time per region.
 
@@ -221,15 +221,15 @@ Changing state must not move the layout. A row that grows when its badge arrives
 
 The row anatomy is a content column with an optional trailing slot. Inside a card the row is shadcn's `Item`. Inside a sidebar list the row carries its own padding and `borderRadius.md` per item (`web/src/sidebar/workspace-row.tsx`).
 
-Rows that drill into a detail lead with a chevron in the trailing slot (`ChevronRight`, `iconSize.sm`, `foregroundMuted`). The whole row is the button. Pair-device row (`web/src/screens/settings/host-page.tsx`), provider row (`web/src/screens/settings/providers-section.tsx`), project row in the projects list. Chevron means navigation.
+Rows that drill into a detail lead with a chevron in the trailing slot (`ChevronRight`, `iconSize.sm`, `foregroundMuted`). The whole row is the button. Pair-device row (`web/src/settings/host-page.tsx`), provider row (`web/src/settings/providers-section.tsx`), project row in the projects list. Chevron means navigation.
 
 Kebab menus are for actions on the row, not navigation: a ghost `icon-xs` `<Button>` holding `MoreVertical` as the `DropdownMenuTrigger`, its content `align="end"`, each item's icon its first child. Visibility is hover on desktop and always on compact layouts ([hover.md](hover.md); `web/src/sidebar/project-block.tsx`).
 
 A row may carry both a chevron and a kebab when both navigation and row-level actions apply. Chevron sits at the end; kebab sits before it.
 
-Switches and segmented controls also sit in the trailing slot. A row that both navigates and toggles is a button row with a `<Switch>` in the trailing slot — the switch calls `event.stopPropagation()` so the row press does not fire (`web/src/screens/settings/providers-section.tsx`). Sidebar items that hold a status dot, a count, and a kebab follow the same rule (`web/src/sidebar/workspace-row.tsx`).
+Switches and segmented controls also sit in the trailing slot. A row that both navigates and toggles is a button row with a `<Switch>` in the trailing slot — the switch calls `event.stopPropagation()` so the row press does not fire (`web/src/settings/providers-section.tsx`). Sidebar items that hold a status dot, a count, and a kebab follow the same rule (`web/src/sidebar/workspace-row.tsx`).
 
-A selected list row carries no fill: a 2px `foreground` bar on its leading edge and a `medium` title, in the sidebar and the settings list alike (`web/src/ui/sidebar.tsx` SidebarMenuButton, `web/src/screens/settings-screen.tsx`). Horizontal tabs (workspace tabs, the Explorer rail) are the same signal rotated: a 2px `foreground` underline on the bar's bottom edge. Hover anywhere is a quiet tint of the same token (`sidebar-accent/60`), never the selection signal, and a ghost button's `aria-expanded` does not fill it either (`web/src/ui/button.tsx`): open state reads as the pressed state, not a permanent background.
+A selected list row carries no fill: a 2px `foreground` bar on its leading edge and a `medium` title, in the sidebar and the settings list alike (`web/src/ui/sidebar.tsx` SidebarMenuButton, `web/src/settings/settings-screen.tsx`). Horizontal tabs (workspace tabs, the Explorer rail) are the same signal rotated: a 2px `foreground` underline on the bar's bottom edge. Hover anywhere is a quiet tint of the same token (`sidebar-accent/60`), never the selection signal, and a ghost button's `aria-expanded` does not fill it either (`web/src/ui/button.tsx`): open state reads as the pressed state, not a permanent background.
 
 A dense header takes ghost icon buttons (`size="icon-sm"`), not outlined ones. Run scripts, open-in-editor and the git split button on the workspace header all pass `ghost` (`web/src/screens/workspace/workspace-screen.tsx`): a bordered pill beside a row of bare icons reads as a different material. The composer (`web/src/composer/input/input.tsx`) opts out of shadcn's 3px focus ring, which doubles its own frame; focus stays visible on the controls inside.
 
@@ -276,11 +276,11 @@ New status pills are `<Badge>`. Identity, shortcut, and interactive link badges 
 
 | Pattern                                             | Reference                                                                                                                               |
 | --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| List+detail (compact stack, desktop sidebar+pane)   | `web/src/screens/settings-screen.tsx`, `web/src/screens/projects-screen.tsx`                                                            |
-| Detail card+row                                     | `web/src/screens/settings/host-page.tsx`, `web/src/screens/settings/providers-section.tsx`                                              |
+| List+detail (compact stack, desktop sidebar+pane)   | `web/src/settings/settings-screen.tsx`, `web/src/screens/projects-screen.tsx`                                                           |
+| Detail card+row                                     | `web/src/settings/host-page.tsx`, `web/src/settings/providers-section.tsx`                                                              |
 | Section grouping inside a card list                 | `web/src/components/settings/headings/settings-section.tsx`                                                                             |
 | Form modal (label + input fields, primary + cancel) | `web/src/components/add-host-modal.tsx`, `web/src/components/pair-link-modal.tsx`                                                       |
-| Destructive confirmation                            | `confirmDialog` invoked from `web/src/screens/settings/host-page.tsx`                                                                   |
+| Destructive confirmation                            | `confirmDialog` invoked from `web/src/settings/host-page.tsx`                                                                           |
 | Centered hero / first-run                           | `web/src/app/welcome-screen.tsx`                                                                                                        |
 | Sidebar list (workspaces, hosts)                    | `web/src/sidebar/workspace-list.tsx`, `web/src/app/app-sidebar.tsx`                                                                     |
 | Live list of items with sections (agents)           | `web/src/screens/agent-list.tsx`                                                                                                        |

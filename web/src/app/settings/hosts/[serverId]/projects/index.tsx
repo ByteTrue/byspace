@@ -1,7 +1,7 @@
 import { useLocalSearchParams } from "@/platform/navigation";
 import { useMemo } from "react";
 import { HostRouteBootstrapBoundary } from "@/app/host-route-bootstrap-boundary";
-import SettingsScreen from "@/screens/settings-screen";
+import SettingsScreen from "@/settings/settings-screen";
 import { normalizeProjectSettingsRouteId } from "@/utils/host-routes";
 
 export default function SettingsHostProjectsRoute() {

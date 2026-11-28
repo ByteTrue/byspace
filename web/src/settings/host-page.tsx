@@ -33,24 +33,21 @@ import {
 } from "@bytetrue/protocol/terminal-profiles";
 import { AgentProfilesSection } from "@/agent-profiles";
 import { AgentSkillsSection } from "@/agent-skills";
-import { ChiefRoutingSection } from "@/screens/settings/chief-routing-section";
+import { ChiefRoutingSection } from "@/settings/chief-routing-section";
 import { AdaptiveModalSheet, type SheetHeader } from "@/widgets/adaptive-modal-sheet";
 import { SettingsTextArea } from "@/widgets/settings-textarea";
 import { Button } from "@/ui/button";
 import { Input } from "@/ui/input";
 import { Badge } from "@/ui/badge";
 import { Switch } from "@/ui/switch";
-import { DefaultShellSection } from "@/screens/settings/default-shell-section";
-import {
-  ProfileDraft,
-  TerminalProfileEditModal,
-} from "@/screens/settings/terminal-profile-edit-modal";
+import { DefaultShellSection } from "@/settings/default-shell-section";
+import { ProfileDraft, TerminalProfileEditModal } from "@/settings/terminal-profile-edit-modal";
 import { PairDeviceModal } from "@/settings/pair-device-modal";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
 import { useIsServingDaemon } from "@/hooks/use-is-local-daemon";
-import { NetworkSection } from "@/screens/settings/network-section";
-import { DaemonServiceSection } from "@/screens/settings/daemon-service-section";
-import { MetadataGenerationPage } from "@/screens/settings/metadata-generation-page";
+import { NetworkSection } from "@/settings/network-section";
+import { DaemonServiceSection } from "@/settings/daemon-service-section";
+import { MetadataGenerationPage } from "@/settings/metadata-generation-page";
 import { hostPublicKey } from "@/runtime/host-keys";
 import type { HostSyncRecord } from "@bytetrue/protocol/messages";
 import {
@@ -64,8 +61,8 @@ import {
   useHostRuntimeSnapshot,
   useHosts,
 } from "@/runtime/host-runtime";
-import { ProvidersSection, AddProviderSection } from "@/screens/settings/providers-section";
-import { HostAppearanceSection } from "@/screens/settings/host-appearance-section";
+import { ProvidersSection, AddProviderSection } from "@/settings/providers-section";
+import { HostAppearanceSection } from "@/settings/host-appearance-section";
 import { formatTimeAgo } from "@/lib/time";
 import { SettingsSection } from "@/components/settings/headings/settings-section";
 import { useSessionStore } from "@/stores/session-store";
@@ -81,8 +78,8 @@ import { getProviderIcon } from "@/widgets/provider-icons";
 import {
   hasDaemonReconnectedAfter,
   type DaemonConnectionMarker,
-} from "@/screens/settings/daemon-reconnect";
-import { restartDaemonFromSettings } from "@/screens/settings/daemon-restart";
+} from "@/settings/daemon-reconnect";
+import { restartDaemonFromSettings } from "@/settings/daemon-restart";
 import { useThemeObject, withTheme } from "@/app/theme-object";
 import { showAlert } from "@/platform/alert";
 import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/ui/item";

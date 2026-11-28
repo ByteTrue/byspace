@@ -1,6 +1,6 @@
 import type { TerminalProfile } from "@bytetrue/protocol/messages";
 import { findTerminalProfileForProvider } from "@bytetrue/protocol/terminal-profiles";
-import type { ProfileDraft } from "@/screens/settings/terminal-profile-edit-modal";
+import type { ProfileDraft } from "@/settings/terminal-profile-edit-modal";
 
 /**
  * The whole-list rewrite behind a provider sheet's launch-command edit.

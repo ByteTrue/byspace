@@ -6,7 +6,7 @@ import { resolveStartupRoute } from "@/navigation/host-runtime-bootstrap";
 import { useHostRegistryStatus, useHosts } from "@/runtime/host-runtime";
 import { buildSettingsSectionRoute } from "@/utils/host-routes";
 import { hrefToPath } from "@/platform/navigation";
-import SettingsScreen from "@/screens/settings-screen";
+import SettingsScreen from "@/settings/settings-screen";
 
 /** archive/expo-app:packages/app/src/app/h/[serverId]/_layout.tsx: an unknown host redirects, a known one scopes its leaves. */
 export function HostLayout() {

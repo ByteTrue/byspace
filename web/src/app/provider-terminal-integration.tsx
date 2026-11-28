@@ -13,11 +13,11 @@ import { useDaemonConfig } from "@/hooks/use-daemon-config";
 import {
   createTerminalAgentHookPatch,
   isTerminalAgentHookProviderEnabled,
-} from "@/screens/settings/terminal-agent-hooks-config";
+} from "@/settings/terminal-agent-hooks-config";
 import {
   TerminalProfileEditModal,
   type ProfileDraft,
-} from "@/screens/settings/terminal-profile-edit-modal";
+} from "@/settings/terminal-profile-edit-modal";
 import { applyProviderProfileDraft, draftFromProfile } from "@/app/provider-terminal-profile-save";
 import { showAlert } from "@/platform/alert";
 import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/ui/item";

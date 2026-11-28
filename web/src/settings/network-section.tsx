@@ -9,7 +9,7 @@ import { SettingsSection } from "@/components/settings/headings/settings-section
 import { Button } from "@/ui/button";
 import { Switch } from "@/ui/switch";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
-import { restartDaemonFromSettings } from "@/screens/settings/daemon-restart";
+import { restartDaemonFromSettings } from "@/settings/daemon-restart";
 import type { MutableDaemonConfigPatch } from "@bytetrue/protocol/messages";
 import {
   useHostRuntimeClient,

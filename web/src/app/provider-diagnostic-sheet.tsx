@@ -25,7 +25,7 @@ import { useDaemonConfig } from "@/hooks/use-daemon-config";
 import { useProvidersSnapshot } from "@/hooks/use-providers-snapshot";
 import { useHostRuntimeClient } from "@/runtime/host-runtime";
 import { resolveProviderLabel } from "@/utils/provider-definitions";
-import { TERMINAL_AGENT_HOOK_PROVIDERS } from "@/screens/settings/terminal-agent-hooks-config";
+import { TERMINAL_AGENT_HOOK_PROVIDERS } from "@/settings/terminal-agent-hooks-config";
 import type { TerminalAgentHookProviderId } from "@bytetrue/protocol/messages";
 import { Tabs, TabsList, TabsTrigger } from "@/ui/tabs";
 import { ProviderTerminalIntegration } from "@/app/provider-terminal-integration";

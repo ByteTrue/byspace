@@ -1,6 +1,6 @@
 import { useLocalSearchParams } from "@/platform/navigation";
 import { useMemo } from "react";
-import SettingsScreen from "@/screens/settings-screen";
+import SettingsScreen from "@/settings/settings-screen";
 import { isSettingsSectionSlug, type SettingsSectionSlug } from "@/utils/host-routes";
 
 export default function SettingsSectionRoute() {

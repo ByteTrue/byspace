@@ -73,11 +73,8 @@ import { PairLinkModal } from "@/components/pair-link-modal";
 import { Button } from "@/ui/button";
 
 import { CommunityLinks } from "@/screens/community-links";
-import {
-  DesktopAboutCardContent,
-  DesktopGeneralRows,
-} from "@/screens/settings/desktop-app-section";
-import { WebPushSection } from "@/screens/settings/web-push-section";
+import { DesktopAboutCardContent, DesktopGeneralRows } from "@/settings/desktop-app-section";
+import { WebPushSection } from "@/settings/web-push-section";
 import { resolveAppVersion } from "@/utils/app-version";
 import { openChangelog } from "@/changelog";
 import { useAppDiagnosticStore } from "@/diagnostics/store";
@@ -88,11 +85,7 @@ import {
   type AppLanguage,
   type SupportedLocale,
 } from "@/i18n/locales";
-import {
-  HostConnectionsPage,
-  HostAgentsPage,
-  HostSettingsPage,
-} from "@/screens/settings/host-page";
+import { HostConnectionsPage, HostAgentsPage, HostSettingsPage } from "@/settings/host-page";
 
 import ProjectsScreen from "@/screens/projects-screen";
 import ProjectSettingsScreen from "@/screens/project-settings-screen";
