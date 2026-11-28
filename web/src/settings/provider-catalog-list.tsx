@@ -27,11 +27,11 @@ import { useProvidersSnapshot } from "@/hooks/use-providers-snapshot";
 import {
   useAcpProviderCatalog,
   type AcpProviderCatalogItem,
-} from "@/screens/use-acp-provider-catalog";
+} from "@/settings/use-acp-provider-catalog";
 import {
   filterConfiguredProviderCatalog,
   rankProviderCatalog,
-} from "@/screens/provider-catalog-search";
+} from "@/settings/provider-catalog-search";
 
 interface ProviderCatalogListProps {
   serverId: string;

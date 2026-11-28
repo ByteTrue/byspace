@@ -39,7 +39,7 @@ import {
   type ProviderSelectionModelRow,
   type ProviderSelectorProvider,
 } from "@/provider-selection/provider-selection";
-import { useProviderSettingsStore } from "@/stores/provider-settings-store";
+import { useProviderSettingsStore } from "@/settings/provider-settings-store";
 import { useCurrentOverlayLayer } from "@/lib/overlay-root";
 import { ICON_SIZE } from "@/styles/theme";
 import {

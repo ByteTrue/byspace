@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ACP_PROVIDER_CATALOG } from "@/data/acp-provider-catalog";
+import { ACP_PROVIDER_CATALOG } from "@/settings/acp-provider-catalog";
 import { buildAcpProviderConfigPatch, getAcpProviderCatalog } from "./use-acp-provider-catalog";
 
 function findProvider(id: string) {

@@ -11,18 +11,18 @@ import { useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { useProvidersSnapshot } from "@/hooks/use-providers-snapshot";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
 import { buildProviderDefinitions } from "@/utils/provider-definitions";
-import { AcpOnboardingCopyPrompt } from "@/screens/acp-onboarding-copy-prompt";
-import { ProviderCatalogList } from "@/screens/provider-catalog-list";
+import { AcpOnboardingCopyPrompt } from "@/settings/acp-onboarding-copy-prompt";
+import { ProviderCatalogList } from "@/settings/provider-catalog-list";
 import {
   buildAcpProviderConfigPatch,
   type AcpProviderCatalogItem,
-} from "@/screens/use-acp-provider-catalog";
+} from "@/settings/use-acp-provider-catalog";
 import { useToast } from "@/contexts/toast-context";
 import { getProviderIcon } from "@/widgets/provider-icons";
 import { Spinner } from "@/ui/spinner";
 import { Switch } from "@/ui/switch";
 import { SettingsSection } from "@/components/settings/headings/settings-section";
-import { useProviderSettingsStore } from "@/stores/provider-settings-store";
+import { useProviderSettingsStore } from "@/settings/provider-settings-store";
 import { confirmDialog } from "@/utils/confirm-dialog";
 import { filterSelectableModels } from "@/provider-selection/model-catalog";
 import { ChevronRight, MoreHorizontal, Trash2 } from "lucide-react";

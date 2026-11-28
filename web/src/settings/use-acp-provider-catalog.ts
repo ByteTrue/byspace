@@ -1,6 +1,9 @@
 import { useCallback, useState } from "react";
 import type { MutableDaemonConfigPatch } from "@bytetrue/protocol/messages";
-import { ACP_PROVIDER_CATALOG, type AcpProviderCatalogEntry } from "@/data/acp-provider-catalog";
+import {
+  ACP_PROVIDER_CATALOG,
+  type AcpProviderCatalogEntry,
+} from "@/settings/acp-provider-catalog";
 
 export type AcpProviderCatalogItem = AcpProviderCatalogEntry;
 

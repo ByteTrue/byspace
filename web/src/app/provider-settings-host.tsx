@@ -1,7 +1,7 @@
 import { useCallback } from "react";
 import { ProviderDiagnosticSheet } from "@/app/provider-diagnostic-sheet";
 import { OverlayLayerProvider } from "@/lib/overlay-root";
-import { useProviderSettingsStore } from "@/stores/provider-settings-store";
+import { useProviderSettingsStore } from "@/settings/provider-settings-store";
 
 export function ProviderSettingsHost() {
   const serverId = useProviderSettingsStore((state) => state.serverId);

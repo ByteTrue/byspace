@@ -141,7 +141,7 @@ vi.mock("@/widgets/provider-icons", () => ({
     React.createElement("span", { "data-icon": `provider-${provider}` }),
 }));
 
-vi.mock("@/stores/provider-settings-store", () => ({
+vi.mock("@/settings/provider-settings-store", () => ({
   useProviderSettingsStore: (selector: (state: unknown) => unknown) =>
     selector({ open: openProviderSettingsMock }),
 }));
