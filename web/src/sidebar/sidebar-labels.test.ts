@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import type { SidebarWorkspaceEntry } from "@/hooks/use-sidebar-workspaces-list";
+import type { SidebarWorkspaceEntry } from "@/sidebar/use-sidebar-workspaces-list";
 import { SIDEBAR_UNLABELLED_LABEL_KEY } from "@/sidebar/view-store";
 import { filterWorkspacesByLabels } from "./sidebar-labels";
 

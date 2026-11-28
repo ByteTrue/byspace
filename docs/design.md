@@ -36,7 +36,7 @@ Weight is applied by role:
 
 - **Screen titles** — the title in app chrome — use `<ScreenTitle>` (`web/src/components/headers/screen-title.tsx`), which renders `fontSize.base` at `fontWeight.medium`; the project beside it is plain `foregroundMuted` text, not a chip. The New workspace hero is the only larger product title; it uses `fontSize["2xl"]` (`web/src/screens/new-workspace-screen.tsx`).
 - **Structural labels** use `fontWeight.medium`. This applies to section labels above a stack of rows (`web/src/screens/agent-list.tsx`, `web/src/app/keyboard-shortcuts-dialog.tsx`), form field labels above an input inside a modal (`web/src/components/add-host-modal.tsx`, `web/src/components/pair-link-modal.tsx`), the title at the top of a modal/sheet/dialog (`web/src/widgets/adaptive-modal-sheet.tsx`, `web/src/ui/combobox.tsx`, `web/src/app/welcome-screen.tsx`), inline data emphasis on dense metadata rows (`web/src/git/diff-pane.tsx`, `web/src/components/file-explorer-pane.tsx`), and, following shadcn/ui, control labels: `<Button>` and tab labels, `<Badge>` and key-cap text, tool-call row labels, and sidebar project titles. The selected sidebar row also turns `medium`; that weight shift is half of its selection signal (§12).
-- **Content** uses `fontWeight.normal`. This applies to settings rows (`web/src/components/settings/index.tsx`), idle sidebar workspace titles (`web/src/sidebar/workspace-row.tsx`, `web/src/screens/agent-list.tsx`), menu items, field text, and `<SidebarCallout>` titles (`web/src/contexts/sidebar-callout.tsx`).
+- **Content** uses `fontWeight.normal`. This applies to settings rows (`web/src/components/settings/index.tsx`), idle sidebar workspace titles (`web/src/sidebar/workspace-row.tsx`, `web/src/screens/agent-list.tsx`), menu items, field text, and `<SidebarCallout>` titles (`web/src/sidebar/sidebar-callout.tsx`).
 
 Control chrome is shadcn/ui's (nova style, `neutral` base colour) as installed.
 
@@ -203,7 +203,7 @@ Inline errors are a single sentence in `text-destructive`, under the field (`Fie
 
 Page-level alerts — informational notices, success confirmations, warnings, or recoverable errors that need a small visible block on the page — are shadcn's `<Alert>`: `variant="destructive"` for an error, a leading icon (`Info`, `TriangleAlert`, `CircleAlert`, `CircleCheck`), then `AlertTitle` and `AlertDescription`. Actions go in `AlertAction` as `<Button variant="outline" size="sm">` — recovery actions are low-frequency and outline keeps them quiet (`web/src/screens/project-settings-screen.tsx`). One `<Alert>` at a time per region.
 
-Sidebar callouts — cross-cutting alerts that apply across the whole app, like worktree setup — register through `useSidebarCallouts()` and render in the left sidebar via `<SidebarCallout>` (`web/src/contexts/sidebar-callout.tsx`). The chrome (top-border-only, full-width action buttons) is tuned for that ~280px column. Canonical source: `web/src/app/worktree-setup-callout-source.tsx`. Never import `<SidebarCallout>` into a page — that's what `<Alert>` is for.
+Sidebar callouts — cross-cutting alerts that apply across the whole app, like worktree setup — register through `useSidebarCallouts()` and render in the left sidebar via `<SidebarCallout>` (`web/src/sidebar/sidebar-callout.tsx`). The chrome (top-border-only, full-width action buttons) is tuned for that ~280px column. Canonical source: `web/src/app/worktree-setup-callout-source.tsx`. Never import `<SidebarCallout>` into a page — that's what `<Alert>` is for.
 
 Imperative errors are `showAlert("Error", "Unable to ...")` (`@/platform/alert`, shown as an error toast; not this component) for failures that interrupt the flow and have no place on the page.
 
@@ -274,23 +274,23 @@ New status pills are `<Badge>`. Identity, shortcut, and interactive link badges 
 
 ## 15. Canonical surfaces by pattern
 
-| Pattern                                             | Reference                                                                                                                               |
-| --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| List+detail (compact stack, desktop sidebar+pane)   | `web/src/settings/settings-screen.tsx`, `web/src/screens/projects-screen.tsx`                                                           |
-| Detail card+row                                     | `web/src/settings/host-page.tsx`, `web/src/settings/providers-section.tsx`                                                              |
-| Section grouping inside a card list                 | `web/src/components/settings/headings/settings-section.tsx`                                                                             |
-| Form modal (label + input fields, primary + cancel) | `web/src/components/add-host-modal.tsx`, `web/src/components/pair-link-modal.tsx`                                                       |
-| Destructive confirmation                            | `confirmDialog` invoked from `web/src/settings/host-page.tsx`                                                                           |
-| Centered hero / first-run                           | `web/src/app/welcome-screen.tsx`                                                                                                        |
-| Sidebar list (workspaces, hosts)                    | `web/src/sidebar/workspace-list.tsx`, `web/src/app/app-sidebar.tsx`                                                                     |
-| Live list of items with sections (agents)           | `web/src/screens/agent-list.tsx`                                                                                                        |
-| Historical list (sessions)                          | `web/src/screens/sessions-screen.tsx`                                                                                                   |
-| Workspace pane (multi-tab, split)                   | `web/src/screens/workspace/workspace-screen.tsx`                                                                                        |
-| Composer / message input                            | `web/src/composer/index.tsx`, `web/src/composer/input/input.tsx`                                                                        |
-| Pane chrome with single bottom border               | `web/src/git/diff-pane.tsx`, `web/src/components/file-explorer-pane.tsx`, `web/src/panels/terminal-pane.tsx`                            |
-| Page-level alert (info / success / warning / error) | `web/src/ui/alert.tsx`, used in `web/src/screens/project-settings-screen.tsx`                                                           |
-| Sidebar callout (cross-cutting alert)               | `web/src/contexts/sidebar-callout.tsx`, `web/src/contexts/sidebar-callout-context.tsx`, `web/src/app/worktree-setup-callout-source.tsx` |
-| Searchable picker                                   | `web/src/ui/combobox.tsx`, `web/src/git/branch-switcher.tsx`                                                                            |
-| Trigger-anchored menu                               | `web/src/ui/dropdown-menu.tsx`, used in `web/src/sidebar/workspace-row.tsx` and the theme picker                                        |
-| Right-click / long-press menu                       | `web/src/ui/context-menu.tsx` (used in `web/src/sidebar/workspace-row.tsx`)                                                             |
-| Headers (back, screen, menu)                        | `web/src/components/headers/back-header.tsx`, `screen-header.tsx`, `menu-header.tsx`                                                    |
+| Pattern                                             | Reference                                                                                                                             |
+| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| List+detail (compact stack, desktop sidebar+pane)   | `web/src/settings/settings-screen.tsx`, `web/src/screens/projects-screen.tsx`                                                         |
+| Detail card+row                                     | `web/src/settings/host-page.tsx`, `web/src/settings/providers-section.tsx`                                                            |
+| Section grouping inside a card list                 | `web/src/components/settings/headings/settings-section.tsx`                                                                           |
+| Form modal (label + input fields, primary + cancel) | `web/src/components/add-host-modal.tsx`, `web/src/components/pair-link-modal.tsx`                                                     |
+| Destructive confirmation                            | `confirmDialog` invoked from `web/src/settings/host-page.tsx`                                                                         |
+| Centered hero / first-run                           | `web/src/app/welcome-screen.tsx`                                                                                                      |
+| Sidebar list (workspaces, hosts)                    | `web/src/sidebar/workspace-list.tsx`, `web/src/app/app-sidebar.tsx`                                                                   |
+| Live list of items with sections (agents)           | `web/src/screens/agent-list.tsx`                                                                                                      |
+| Historical list (sessions)                          | `web/src/screens/sessions-screen.tsx`                                                                                                 |
+| Workspace pane (multi-tab, split)                   | `web/src/screens/workspace/workspace-screen.tsx`                                                                                      |
+| Composer / message input                            | `web/src/composer/index.tsx`, `web/src/composer/input/input.tsx`                                                                      |
+| Pane chrome with single bottom border               | `web/src/git/diff-pane.tsx`, `web/src/components/file-explorer-pane.tsx`, `web/src/panels/terminal-pane.tsx`                          |
+| Page-level alert (info / success / warning / error) | `web/src/ui/alert.tsx`, used in `web/src/screens/project-settings-screen.tsx`                                                         |
+| Sidebar callout (cross-cutting alert)               | `web/src/sidebar/sidebar-callout.tsx`, `web/src/sidebar/sidebar-callout-context.tsx`, `web/src/app/worktree-setup-callout-source.tsx` |
+| Searchable picker                                   | `web/src/ui/combobox.tsx`, `web/src/git/branch-switcher.tsx`                                                                          |
+| Trigger-anchored menu                               | `web/src/ui/dropdown-menu.tsx`, used in `web/src/sidebar/workspace-row.tsx` and the theme picker                                      |
+| Right-click / long-press menu                       | `web/src/ui/context-menu.tsx` (used in `web/src/sidebar/workspace-row.tsx`)                                                           |
+| Headers (back, screen, menu)                        | `web/src/components/headers/back-header.tsx`, `screen-header.tsx`, `menu-header.tsx`                                                  |

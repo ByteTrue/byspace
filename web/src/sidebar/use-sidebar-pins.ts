@@ -4,7 +4,7 @@ import { useStoreWithEqualityFn } from "zustand/traditional";
 import type {
   SidebarProjectEntry,
   SidebarWorkspacePlacement,
-} from "@/hooks/use-sidebar-workspaces-list";
+} from "@/sidebar/use-sidebar-workspaces-list";
 import { applyStoredOrdering } from "@/sidebar/workspaces-view-model";
 import { useSessionStore } from "@/stores/session-store";
 

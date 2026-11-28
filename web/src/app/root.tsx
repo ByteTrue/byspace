@@ -2,7 +2,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { HostRuntimeBootstrapProvider } from "@/app/_layout";
 import { AppearanceProvider } from "@/appearance/provider";
-import { SidebarCalloutProvider } from "@/contexts/sidebar-callout-context";
+import { SidebarCalloutProvider } from "@/sidebar/sidebar-callout-context";
 import { ToastProvider } from "@/contexts/toast-context";
 import { queryClient } from "@/data/query-client";
 import { I18nProvider } from "@/i18n/provider";

@@ -1,7 +1,7 @@
 import { useCallback } from "react";
 import { ArrowDownAZ } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { useSidebarModel } from "@/components/sidebar/sidebar-model";
+import { useSidebarModel } from "@/sidebar/sidebar-model";
 import {
   SIDEBAR_NAV_TEST_IDS,
   useSidebarHeaderNavEntries,

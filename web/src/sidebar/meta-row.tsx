@@ -15,25 +15,19 @@ import {
   workspaceLabelKey,
   type WorkspaceLabelDefinition,
 } from "@bytetrue/protocol/workspace-labels";
-import { useSidebarMetaPreferences } from "@/components/sidebar/display-preferences/model";
-import {
-  toFilledQuarters,
-  type CheckSummary,
-} from "@/components/sidebar/workspace-meta-row/check-summary";
-import {
-  selectMetaRowItems,
-  type MetaRowItem,
-} from "@/components/sidebar/workspace-meta-row/meta-items";
+import { useSidebarMetaPreferences } from "@/sidebar/display-preferences/model";
+import { toFilledQuarters, type CheckSummary } from "@/sidebar/workspace-meta-row/check-summary";
+import { selectMetaRowItems, type MetaRowItem } from "@/sidebar/workspace-meta-row/meta-items";
 import {
   workspaceServiceLabelKey,
   type WorkspaceServiceSummary,
-} from "@/components/sidebar/workspace-meta-row/service-summary";
+} from "@/sidebar/workspace-meta-row/service-summary";
 import { getForgePresentation, normalizeForge } from "@/git/forge";
 import { DiffStat } from "@/widgets/diff-stat";
 import type { PrHint } from "@/git/pr-hint";
 import type { HostBadgeModel } from "@/hosts/appearance";
 import { useCompactTimeAgo } from "@/hooks/use-compact-time-ago";
-import type { SidebarWorkspaceEntry } from "@/hooks/use-sidebar-workspaces-list";
+import type { SidebarWorkspaceEntry } from "@/sidebar/use-sidebar-workspaces-list";
 import type { SidebarWorkspaceTrailing } from "@/hooks/use-settings";
 import { identityForeground, identityTint } from "@/styles/identity-colors";
 import { openExternalUrl } from "@/platform/open-external-url";

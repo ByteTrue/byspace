@@ -1,5 +1,5 @@
 import { workspaceLabelKey } from "@bytetrue/protocol/workspace-labels";
-import type { SidebarWorkspaceEntry } from "@/hooks/use-sidebar-workspaces-list";
+import type { SidebarWorkspaceEntry } from "@/sidebar/use-sidebar-workspaces-list";
 import { SIDEBAR_UNLABELLED_LABEL_KEY, type SidebarLabelFilter } from "@/sidebar/view-store";
 import type { StatusBucket, StatusGroup } from "@/sidebar/status-view-model";
 

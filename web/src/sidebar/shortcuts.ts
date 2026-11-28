@@ -1,4 +1,4 @@
-import type { SidebarWorkspacePlacement } from "@/hooks/use-sidebar-workspaces-list";
+import type { SidebarWorkspacePlacement } from "@/sidebar/use-sidebar-workspaces-list";
 
 export interface SidebarShortcutWorkspaceTarget {
   serverId: string;

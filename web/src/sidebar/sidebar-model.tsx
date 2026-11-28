@@ -4,9 +4,9 @@ import {
   type SidebarProjectEntry,
   type SidebarWorkspaceEntry,
   type SidebarWorkspacesListResult,
-} from "@/hooks/use-sidebar-workspaces-list";
-import { useSidebarWorkspaceEntries } from "@/hooks/use-sidebar-workspace-entries";
-import { usePinnedSidebarKeys, type PinnedSidebarGroups } from "@/hooks/use-sidebar-pins";
+} from "@/sidebar/use-sidebar-workspaces-list";
+import { useSidebarWorkspaceEntries } from "@/sidebar/use-sidebar-workspace-entries";
+import { usePinnedSidebarKeys, type PinnedSidebarGroups } from "@/sidebar/use-sidebar-pins";
 import { useSidebarCollapsedSectionsStore } from "@/stores/sidebar-collapsed-sections-store";
 import {
   hasActiveSidebarLabelFilter,

@@ -6,11 +6,11 @@ import type { SidebarNavPreference } from "@/sidebar-nav/model";
 import {
   DEFAULT_SIDEBAR_CHECKS_DISPLAY,
   type SidebarChecksDisplay,
-} from "@/components/sidebar/display-preferences/checks-display";
+} from "@/sidebar/display-preferences/checks-display";
 import {
   DEFAULT_SIDEBAR_ROW_ITEMS,
   type SidebarRowItems,
-} from "@/components/sidebar/display-preferences/row-items";
+} from "@/sidebar/display-preferences/row-items";
 
 import { FONT_SIZE, THEME_OPTIONS, type ThemePreference } from "@/styles/theme";
 import { z } from "zod";

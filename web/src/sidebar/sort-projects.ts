@@ -2,7 +2,7 @@ import { isHomeProjectViewKey } from "@/chief/home-workspace";
 import type {
   SidebarProjectEntry,
   SidebarWorkspaceEntry,
-} from "@/hooks/use-sidebar-workspaces-list";
+} from "@/sidebar/use-sidebar-workspaces-list";
 
 export type ProjectSortTier = 1 | 2 | 3;
 

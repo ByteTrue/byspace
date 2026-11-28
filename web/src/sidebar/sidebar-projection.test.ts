@@ -3,7 +3,7 @@ import type {
   SidebarProjectEntry,
   SidebarWorkspaceEntry,
   SidebarWorkspacePlacement,
-} from "@/hooks/use-sidebar-workspaces-list";
+} from "@/sidebar/use-sidebar-workspaces-list";
 import { buildSidebarProjection } from "./sidebar-projection";
 
 function makeWorkspace(

@@ -2,17 +2,17 @@ import { memo, useCallback, useMemo, useState } from "react";
 import { EllipsisVertical, Plus, Settings, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { isHomeProjectViewKey } from "@/chief/home-workspace";
-import { useLimitedSidebarGroup } from "@/components/sidebar/use-limited-sidebar-group";
+import { useLimitedSidebarGroup } from "@/sidebar/use-limited-sidebar-group";
 import { useToast } from "@/contexts/toast-context";
 import type { HostBadgeModel } from "@/hosts/appearance";
 import { useShortcutKeys } from "@/hooks/use-shortcut-keys";
-import type { ToggleSidebarWorkspacePin } from "@/hooks/use-sidebar-workspace-pin";
+import type { ToggleSidebarWorkspacePin } from "@/sidebar/use-sidebar-workspace-pin";
 import {
   resolveProjectHostBadge,
   type SidebarProjectEntry,
   type SidebarWorkspaceEntry,
   type SidebarWorkspacePlacement,
-} from "@/hooks/use-sidebar-workspaces-list";
+} from "@/sidebar/use-sidebar-workspaces-list";
 import { removeProjectFromHosts } from "@/projects/project-remove";
 import { ProjectRemoveModal } from "@/projects/project-remove-modal";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";

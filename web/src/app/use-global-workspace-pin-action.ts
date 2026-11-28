@@ -1,7 +1,7 @@
 import { useCallback } from "react";
 import { isHomeWorkspace } from "@/chief/home-workspace";
 import { useKeyboardActionHandler } from "@/hooks/use-keyboard-action-handler";
-import { useSidebarWorkspacePinController } from "@/hooks/use-sidebar-workspace-pin";
+import { useSidebarWorkspacePinController } from "@/sidebar/use-sidebar-workspace-pin";
 import type { KeyboardActionId } from "@/keyboard/keyboard-action-dispatcher";
 import { useActiveWorkspaceSelection } from "@/stores/navigation-active-workspace-store";
 import { useWorkspaceFields } from "@/stores/session-store-hooks";

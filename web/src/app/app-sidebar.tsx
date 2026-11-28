@@ -1,9 +1,9 @@
 import { useCallback } from "react";
 import { GitBranch, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { useSidebarModel } from "@/components/sidebar/sidebar-model";
+import { useSidebarModel } from "@/sidebar/sidebar-model";
 import { useIsCompactFormFactor } from "@/constants/layout";
-import { SidebarCalloutViewport } from "@/contexts/sidebar-callout-context";
+import { SidebarCalloutViewport } from "@/sidebar/sidebar-callout-context";
 import { useOpenAddProject } from "@/hooks/use-open-add-project";
 import { usePanelStore } from "@/stores/panel-store";
 import { useSidebarViewStore } from "@/sidebar/view-store";

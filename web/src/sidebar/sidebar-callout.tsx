@@ -1,4 +1,4 @@
-// Port of archive/expo-app:packages/app/src/components/sidebar-callout.tsx: the card the sidebar shows above its
+// Port of archive/expo-app:packages/app/src/sidebar-callout.tsx: the card the sidebar shows above its
 // footer (worktree setup hints and the like). Same props, testIDs and geometry: a full-width band
 // under a hairline, actions sharing the row.
 import type { ReactNode } from "react";

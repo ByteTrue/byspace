@@ -1,4 +1,4 @@
-import type { SidebarWorkspaceEntry } from "@/hooks/use-sidebar-workspaces-list";
+import type { SidebarWorkspaceEntry } from "@/sidebar/use-sidebar-workspaces-list";
 
 /**
  * The subset of a stored project filter that still names a project the sidebar can see.

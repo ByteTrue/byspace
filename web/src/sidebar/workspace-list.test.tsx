@@ -29,8 +29,8 @@ vi.mock("@/platform/navigation", () => ({
 import {
   createSidebarWorkspaceEntry,
   type SidebarProjectEntry,
-} from "@/hooks/use-sidebar-workspaces-list";
-import { useSidebarWorkspacesList } from "@/hooks/use-sidebar-workspaces-list";
+} from "@/sidebar/use-sidebar-workspaces-list";
+import { useSidebarWorkspacesList } from "@/sidebar/use-sidebar-workspaces-list";
 import {
   getHostRuntimeStore,
   type HostRuntimeController,

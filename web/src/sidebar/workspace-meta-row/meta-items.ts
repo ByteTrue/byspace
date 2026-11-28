@@ -1,7 +1,7 @@
 import type { WorkspaceLabelDefinition } from "@bytetrue/protocol/workspace-labels";
 import type { PrHint } from "@/git/pr-hint";
-import type { SidebarChecksDisplay } from "@/components/sidebar/display-preferences/checks-display";
-import type { SidebarRowItems } from "@/components/sidebar/display-preferences/row-items";
+import type { SidebarChecksDisplay } from "@/sidebar/display-preferences/checks-display";
+import type { SidebarRowItems } from "@/sidebar/display-preferences/row-items";
 import { selectCheckSummary, type CheckSummary } from "./check-summary";
 import type { WorkspaceServiceSummary } from "./service-summary";
 

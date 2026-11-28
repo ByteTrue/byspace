@@ -15,11 +15,11 @@ import { isHomeWorkspace } from "@/chief/home-workspace";
 import {
   resolveSidebarWorkspaceAccessibilityLabel,
   resolveSidebarWorkspacePrimaryLabel,
-} from "@/components/sidebar/sidebar-workspace-title";
+} from "@/sidebar/sidebar-workspace-title";
 import {
   selectWorkspaceServiceSummary,
   workspaceServiceLabelKey,
-} from "@/components/sidebar/workspace-meta-row/service-summary";
+} from "@/sidebar/workspace-meta-row/service-summary";
 import { WorkspaceRenameModal } from "@/components/workspace-rename-modal";
 import { useToast } from "@/contexts/toast-context";
 import { getForgePresentation, normalizeForge } from "@/git/forge";
@@ -28,8 +28,8 @@ import type { HostBadgeModel } from "@/hosts/appearance";
 import { useKeyboardActionHandler } from "@/hooks/use-keyboard-action-handler";
 import { useAppSettings } from "@/hooks/use-settings";
 import { useShortcutKeys } from "@/hooks/use-shortcut-keys";
-import type { ToggleSidebarWorkspacePin } from "@/hooks/use-sidebar-workspace-pin";
-import type { SidebarWorkspaceEntry } from "@/hooks/use-sidebar-workspaces-list";
+import type { ToggleSidebarWorkspacePin } from "@/sidebar/use-sidebar-workspace-pin";
+import type { SidebarWorkspaceEntry } from "@/sidebar/use-sidebar-workspaces-list";
 import { useWorkspaceClipboardActions } from "@/hooks/use-workspace-clipboard-actions";
 import { useWorkspaceReadState } from "@/sidebar/use-workspace-read-state";
 import { useIsCompactFormFactor } from "@/constants/layout";
@@ -63,7 +63,7 @@ import { ProjectStatusIndicator, WorkspaceStatusIndicator } from "@/sidebar/stat
 import { WorkspaceLabelsSubmenu } from "@/sidebar/workspace-labels-menu";
 import { WorkspaceHoverCard } from "@/sidebar/workspace-hover-card";
 
-// shortcut: copied from archive/expo-app:packages/app/src/components/sidebar-workspace-list.tsx, whose module
+// shortcut: copied from archive/expo-app:packages/app/src/sidebar-workspace-list.tsx, whose module
 // renders React Native; the copy there goes away at the cutover.
 const AGENT_WORKSPACE_RENAME_PROMPT =
   "Based on our current conversation and the actual repository changes, rename this workspace to reflect what the work has become. First set a concise, distinctive workspace title. If the current branch is still a BySpace-generated, unpublished worktree branch and the proposed name does not conflict, also set a matching branch name. Otherwise leave the branch unchanged and explain why. Generate the title and branch independently rather than mechanically slugifying the title. Never rename a default, published, upstream-tracking, or PR/MR branch. Use the BySpace skill to apply the changes and report the final title and branch.";

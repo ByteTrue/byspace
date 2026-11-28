@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { SidebarWorkspaceEntry } from "@/hooks/use-sidebar-workspaces-list";
+import type { SidebarWorkspaceEntry } from "@/sidebar/use-sidebar-workspaces-list";
 
 import { buildSidebarShortcutSections, getRelativeSidebarShortcutTarget } from "./shortcuts";
 

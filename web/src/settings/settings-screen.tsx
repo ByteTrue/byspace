@@ -34,7 +34,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/ui/select";
-import { SidebarHeaderRow } from "@/components/sidebar/sidebar-header-row";
+import { SidebarHeaderRow } from "@/sidebar/sidebar-header-row";
 import {
   SidebarContent,
   SidebarGroup,

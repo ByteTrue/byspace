@@ -20,7 +20,7 @@ import { createInMemoryKeyValueStorage } from "./fakes";
 import {
   DEFAULT_SIDEBAR_ROW_ITEMS,
   SIDEBAR_ROW_ITEMS,
-} from "@/components/sidebar/display-preferences/row-items";
+} from "@/sidebar/display-preferences/row-items";
 import { THEME_OPTIONS } from "@/styles/theme";
 
 function makeDeps(

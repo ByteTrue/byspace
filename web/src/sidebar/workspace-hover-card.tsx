@@ -16,7 +16,7 @@ import { getForgePresentation, normalizeForge } from "@/git/forge";
 import { buildForgeChecksUrl } from "@/git/forge-url";
 import type { PrHint } from "@/git/pr-hint";
 import { selectWorkspaceAgents } from "@/sidebar/workspaces-view-model";
-import type { SidebarWorkspaceEntry } from "@/hooks/use-sidebar-workspaces-list";
+import type { SidebarWorkspaceEntry } from "@/sidebar/use-sidebar-workspaces-list";
 import { useHosts } from "@/runtime/host-runtime";
 import { useSessionStore, type Agent } from "@/stores/session-store";
 import { openExternalUrl } from "@/platform/open-external-url";

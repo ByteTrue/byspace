@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, type CSSProperties } from "react";
 import { CircleAlert, Folder, FolderGit2, Monitor } from "lucide-react";
 import { STATUS_BUCKET_LABELS } from "@/sidebar/status-view-model";
-import type { SidebarWorkspaceEntry } from "@/hooks/use-sidebar-workspaces-list";
+import type { SidebarWorkspaceEntry } from "@/sidebar/use-sidebar-workspaces-list";
 import { ProjectIconView } from "@/components/project-icon-view";
 import { projectIconPlaceholderLabelFromDisplayName } from "@/utils/project-display-name";
 import { getProjectStatusBadgeContent } from "@/sidebar/project-status-badge-content";

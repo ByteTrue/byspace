@@ -1,4 +1,4 @@
-import type { SidebarProjectEntry } from "@/hooks/use-sidebar-workspaces-list";
+import type { SidebarProjectEntry } from "@/sidebar/use-sidebar-workspaces-list";
 import { createProjectIconTarget, type ProjectIconTarget } from "@/projects/icon-target";
 
 export interface SidebarProjectHostTarget {

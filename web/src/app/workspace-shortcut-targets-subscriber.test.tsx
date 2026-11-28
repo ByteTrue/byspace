@@ -14,7 +14,7 @@ import { useSidebarOrderStore } from "@/sidebar/order-store";
 import { useSidebarViewStore } from "@/sidebar/view-store";
 import type { HostProfile } from "@/types/host-connection";
 import { WorkspaceShortcutTargetsSubscriber } from "./workspace-shortcut-targets-subscriber";
-import { SidebarModelProvider } from "../components/sidebar/sidebar-model";
+import { SidebarModelProvider } from "../sidebar/sidebar-model";
 import { defaultHostAppearance } from "@/hosts/appearance";
 
 vi.hoisted(() => {

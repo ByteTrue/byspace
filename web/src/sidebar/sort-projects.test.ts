@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type {
   SidebarProjectEntry,
   SidebarWorkspaceEntry,
-} from "@/hooks/use-sidebar-workspaces-list";
+} from "@/sidebar/use-sidebar-workspaces-list";
 import { HOME_PROJECT_VIEW_KEY } from "@/chief/home-workspace";
 import { getProjectSortTier, sortProjectsByRules } from "./sort-projects";
 

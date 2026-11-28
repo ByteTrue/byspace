@@ -13,7 +13,7 @@ import {
   resolveDesktopSidebarVisibility,
   resolveDesktopSidebarWidth,
 } from "@/app/desktop-sidebar-layout";
-import { SidebarModelProvider } from "@/components/sidebar/sidebar-model";
+import { SidebarModelProvider } from "@/sidebar/sidebar-model";
 import { WorkspacePinShortcutHandler } from "@/app/workspace-pin-shortcut-handler";
 import { WorkspaceRenameHost } from "@/app/workspace-rename-host";
 import { WorkspaceShortcutTargetsSubscriber } from "@/app/workspace-shortcut-targets-subscriber";

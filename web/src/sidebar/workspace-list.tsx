@@ -10,26 +10,26 @@ import {
 } from "lucide-react";
 import { useLocation } from "react-router";
 import { isHomeProjectViewKey } from "@/chief/home-workspace";
-import { useSidebarRowItems } from "@/components/sidebar/display-preferences/model";
-import type { SidebarWorkspaceGroup } from "@/components/sidebar/sidebar-labels";
-import { useLimitedSidebarGroup } from "@/components/sidebar/use-limited-sidebar-group";
+import { useSidebarRowItems } from "@/sidebar/display-preferences/model";
+import type { SidebarWorkspaceGroup } from "@/sidebar/sidebar-labels";
+import { useLimitedSidebarGroup } from "@/sidebar/use-limited-sidebar-group";
 import type { HostBadgeModel } from "@/hosts/appearance";
 import { useHostBadges } from "@/hosts/use-host-badges";
 import { useLocalDaemonServerId } from "@/hooks/use-is-local-daemon";
 import { useSettings } from "@/hooks/use-settings";
 import { useShowShortcutBadges } from "@/sidebar/use-show-shortcut-badges";
-import type { PinnedSidebarGroups } from "@/hooks/use-sidebar-pins";
+import type { PinnedSidebarGroups } from "@/sidebar/use-sidebar-pins";
 import {
   useSidebarWorkspacePinController,
   type ToggleSidebarWorkspacePin,
-} from "@/hooks/use-sidebar-workspace-pin";
+} from "@/sidebar/use-sidebar-workspace-pin";
 import {
   resolveProjectHostBadge,
   shouldShowProjectHostLabels,
   type SidebarProjectEntry,
   type SidebarWorkspaceEntry,
   type SidebarWorkspacePlacement,
-} from "@/hooks/use-sidebar-workspaces-list";
+} from "@/sidebar/use-sidebar-workspaces-list";
 import { useProjectIcons } from "@/projects/icons";
 import { useHostRuntimeConnectionStatuses, useHosts } from "@/runtime/host-runtime";
 import { useActiveWorkspaceSelection } from "@/stores/navigation-active-workspace-store";

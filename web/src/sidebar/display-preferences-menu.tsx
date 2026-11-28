@@ -21,16 +21,13 @@ import { workspaceLabelKey } from "@bytetrue/protocol/workspace-labels";
 import {
   SIDEBAR_CHECKS_DISPLAYS,
   type SidebarChecksDisplay,
-} from "@/components/sidebar/display-preferences/checks-display";
+} from "@/sidebar/display-preferences/checks-display";
 import {
   useSidebarDisplayPreferences,
   type SidebarTrailingChoice,
-} from "@/components/sidebar/display-preferences/model";
-import {
-  SIDEBAR_ROW_ITEMS,
-  type SidebarRowItem,
-} from "@/components/sidebar/display-preferences/row-items";
-import { useSidebarModel } from "@/components/sidebar/sidebar-model";
+} from "@/sidebar/display-preferences/model";
+import { SIDEBAR_ROW_ITEMS, type SidebarRowItem } from "@/sidebar/display-preferences/row-items";
+import { useSidebarModel } from "@/sidebar/sidebar-model";
 import type { WorkspaceTitleSource } from "@/hooks/use-settings";
 import { useHosts } from "@/runtime/host-runtime";
 import {

@@ -8,7 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { SidebarCallout, type SidebarCalloutProps } from "@/contexts/sidebar-callout";
+import { SidebarCallout, type SidebarCalloutProps } from "@/sidebar/sidebar-callout";
 import { useStableEvent } from "@/lib/use-stable-event";
 import {
   clearSidebarCallouts,

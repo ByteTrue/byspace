@@ -3,11 +3,11 @@ import {
   splitPinnedSidebarGroups,
   type PinnedSidebarGroups,
   type PinnedSidebarKeys,
-} from "@/hooks/use-sidebar-pins";
+} from "@/sidebar/use-sidebar-pins";
 import type {
   SidebarProjectEntry,
   SidebarWorkspaceEntry,
-} from "@/hooks/use-sidebar-workspaces-list";
+} from "@/sidebar/use-sidebar-workspaces-list";
 import type { SidebarGroupMode } from "@/sidebar/view-store";
 import {
   resolveSidebarProjectIconTargets,
