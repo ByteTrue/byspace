@@ -3,7 +3,7 @@ import {
   hasMultipleVisiblePanes,
   resolveSplitContainerRoot,
   splitNodeContainsPane,
-} from "@/screens/split-container-focus";
+} from "@/screens/workspace/split-container-focus";
 import type { SplitNode } from "@/stores/workspace-layout-store";
 
 const pane = (id: string): SplitNode => ({

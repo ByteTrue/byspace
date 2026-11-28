@@ -10,7 +10,7 @@ import {
   normalizeWorkspaceTabTarget,
   workspaceTabTargetsEqual,
 } from "@/workspace-tabs/identity";
-import { findAdjacentPane } from "@/screens/split-navigation";
+import { findAdjacentPane } from "@/screens/workspace/split-navigation";
 
 export interface WorkspaceDerivedTab {
   descriptor: WorkspaceTabDescriptor;

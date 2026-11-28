@@ -39,17 +39,17 @@ import {
   hasMultipleVisiblePanes,
   resolveSplitContainerRoot,
   splitNodeContainsPane,
-} from "@/screens/split-container-focus";
-import { shouldFocusPaneFromEventTarget } from "@/screens/split-container-pane-focus";
+} from "@/screens/workspace/split-container-focus";
+import { shouldFocusPaneFromEventTarget } from "@/screens/workspace/split-container-pane-focus";
 import {
   computeTabDropPreview,
   type TabDropPreview,
-} from "@/screens/split-container-tab-drop-preview";
+} from "@/screens/workspace/split-container-tab-drop-preview";
 import {
   SplitDropZone,
   resolveSplitDropPosition,
   type SplitDropZoneHover,
-} from "@/screens/split-drop-zone";
+} from "@/screens/workspace/split-drop-zone";
 import {
   deriveWorkspacePaneState,
   getWorkspacePaneDescriptors,

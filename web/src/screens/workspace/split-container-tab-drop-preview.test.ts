@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { computeTabDropPreview } from "@/screens/split-container-tab-drop-preview";
+import { computeTabDropPreview } from "@/screens/workspace/split-container-tab-drop-preview";
 import type { WorkspaceTabDescriptor } from "@/screens/workspace/workspace-tabs-types";
 
 function tab(tabId: string): WorkspaceTabDescriptor {

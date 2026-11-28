@@ -33,7 +33,7 @@ import { useHostBadges } from "@/hosts/use-host-badges";
 import { useLocalDaemonServerId, useLocalDaemonServerIdState } from "@/hooks/use-is-local-daemon";
 import { Combobox, type ComboboxOption } from "@/widgets/combobox";
 import type { ShortcutKey } from "@/utils/format-shortcut";
-import { SplitContainer } from "@/screens/split-container";
+import { SplitContainer } from "@/screens/workspace/split-container";
 import { RetainedPanel } from "@/widgets/retained-panel";
 import { WorkspaceActions } from "@/git/workspace-actions";
 import { WorkspaceOpenInEditorButton } from "@/workspace/open-in-editor/button";
@@ -44,7 +44,7 @@ import { useToast } from "@/contexts/toast-context";
 import { runAgentReloadWithToast } from "@/screens/workspace/agent-reload-toast";
 import { getOrCreateClientId } from "@/utils/client-id";
 import { selectIsAgentListOpen, usePanelStore } from "@/stores/panel-store";
-import { toggleDesktopSidebarsWithCheckoutIntent } from "@/screens/desktop-sidebar-toggle";
+import { toggleDesktopSidebarsWithCheckoutIntent } from "@/screens/workspace/desktop-sidebar-toggle";
 import {
   isExplorerSidebarOpen,
   openExplorerSidebarView,
@@ -106,7 +106,7 @@ import type { CheckoutStatusPayload } from "@/git/use-status-query";
 import { confirmDialog } from "@/utils/confirm-dialog";
 import { useArchiveAgent } from "@/hooks/use-archive-agent";
 import { useStableEvent } from "@/lib/use-stable-event";
-import { buildProviderCommand } from "@/screens/provider-command-templates";
+import { buildProviderCommand } from "@/screens/workspace/provider-command-templates";
 import { generateDraftId } from "@/stores/draft-keys";
 import { resolveWorkspaceRouteId } from "@/utils/workspace-identity";
 import { useOpenAgentTabLabels } from "@/subagents/use-open-agent-tab-labels";
@@ -180,7 +180,7 @@ import {
   getPanelInstanceAttributes,
   useModifiedPanelTabIds,
 } from "@/panels/panel-instance-attributes";
-import { findAdjacentPane } from "@/screens/split-navigation";
+import { findAdjacentPane } from "@/screens/workspace/split-navigation";
 import { supportsDesktopPaneSplits, useIsCompactFormFactor } from "@/constants/layout";
 import type { SurfaceBackdrop } from "@/styles/surface-backdrop";
 import { buildHostRootRoute, buildSettingsHostRoute } from "@/utils/host-routes";

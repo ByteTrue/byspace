@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 
-import { buildProviderCommand } from "@/screens/provider-command-templates";
+import { buildProviderCommand } from "@/screens/workspace/provider-command-templates";
 
 describe("buildProviderCommand", () => {
   test("builds Hermes resume commands from native session ids", () => {
