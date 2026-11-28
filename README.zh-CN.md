@@ -110,27 +110,30 @@ npx skills add ByteTrue/byspace
 
 Monorepo 包结构速览：
 
-- `packages/server`：BySpace daemon（agent 进程编排、WebSocket API、MCP server）
-- `web`：Web 客户端（React、Vite），浏览器、PWA、桌面端与 Android 共用
-- `packages/cli`：用于 daemon 和 agent 工作流的 `byspace` CLI
-- `packages/relay`：用于远程连接的 relay 包
+- `main.go` 和 `internal/`：包含 daemon、CLI、桌面托盘宿主和 relay 的 Go 单二进制
+- `web/`：用于浏览器、已安装 PWA 和 Local Web UI 的 React、Vite 客户端
+- `packages/protocol/`：wire schemas 和共享协议类型
+- `packages/client/`：daemon 客户端库和 SDK facade
+- `packages/relay/`：端到端加密原语
+- `packages/highlight/`：跨包语法高亮
+- `workers/relay/`：Go relay 的 Cloudflare Durable Object 宿主
 
 常用命令：
 
 ```bash
-# 运行所有本地开发服务
-npm run dev
-
-# 单独运行某个界面
-npm run dev:server
+# 在两个终端中分别运行开发 daemon 和 Web 应用
+npm run dev:daemon
 npm run dev:app
 
-# 构建 server stack
-npm run build:server
+# 将 Go 二进制构建到 .dev/bin/byspace
+make build
 
 # 全仓库检查
 npm run typecheck
+npm run lint
 ```
+
+安装与配置见 [docs/development.md](docs/development.md)，各包职责见 [docs/architecture.md](docs/architecture.md)。
 
 ### 自托管 relay TLS
 
