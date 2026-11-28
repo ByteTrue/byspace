@@ -4,8 +4,6 @@
 // Every daemon is a full replica and any of them can serve a client, so there is no home daemon
 // whose absence blocks sync. Replicas converge by merging record by record: a document-level
 // last-writer-wins would drop one side's edits whenever two daemons were changed while apart.
-//
-// Design and the decisions behind it: bywork/archive/v1/epics/2026-11-12-o-host-sync-chain/spec.md.
 package hostsync
 
 import (

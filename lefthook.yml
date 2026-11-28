@@ -11,7 +11,6 @@ pre-commit:
         - "**/*.gen.ts"
         - "**/*.gen.tsx"
         - "web/public/schemas/*.json"
-        - "bywork/**"
         - "design/references/**"
         - "design/sheet-assets/**"
         - "design/component-sheet.html"
@@ -23,7 +22,6 @@ pre-commit:
       # Same as ignorePatterns in .oxlintrc.json: oxlint exits non-zero when every passed path is ignored.
       exclude:
         - ".dev/**"
-        - "bywork/archive/**"
         - "design/references/**"
         - "web/src/ui/**"
         - "web/src/styles/shadcn-tailwind.css"

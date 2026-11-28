@@ -10,7 +10,6 @@ import { OUTPUTS } from "./generate-icons.mjs";
 // The brand mark lives in one vector path, and 23 committed files are rendered from it. A committed
 // generated file is only safe while something re-renders and compares it: editing the path, or
 // bumping sharp, otherwise leaves the app shipping icons that no longer match the source.
-// bywork/memory/generated-artifacts.md owns that rule.
 //
 // Rendering happens in a temp root so the guard never writes over the assets it is checking.
 

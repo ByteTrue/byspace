@@ -5,7 +5,6 @@
   },
   "ignorePatterns": [
     ".dev/**",
-    "bywork/archive/**",
     "design/references/**",
     "web/src/ui/**",
     "web/src/styles/shadcn-tailwind.css"

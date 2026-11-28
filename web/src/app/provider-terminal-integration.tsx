@@ -29,8 +29,7 @@ import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/ui/i
  * The two controls here are deliberately independent. Provider `enabled`
  * decides whether you can start a BySpace agent session with this backend;
  * the hook switch decides whether it reports terminal activity. Turning a
- * provider off must not turn its hook off — see
- * `bywork/memory/settings-taxonomy.md`.
+ * provider off must not turn its hook off.
  */
 
 interface ProviderTerminalIntegrationProps {

@@ -145,10 +145,8 @@ export function envVarGaps(root) {
 // The guard's job is to catch names lost by accident during the port; a deliberate removal has to
 // say so here instead of quietly editing the snapshot. Each entry is one name a client could type,
 // so the list doubles as the record of what an older client will find missing.
-const RETIRED_MCP_TOOLS_DECISION =
-  "bywork/archive/v1/issues/2026-11-09-x-retire-mcp-tools-for-skill-cli.md (BySpace tools moved to the bundled skill + CLI)";
-const RETIRED_HTTP_ROUTES_DECISION =
-  "bywork/archive/v1/issues/2026-11-09-x-retire-mcp-tools-for-skill-cli.md (the pi subagent report endpoint was a stub)";
+const RETIRED_MCP_TOOLS_DECISION = "BySpace tools moved to the bundled skill + CLI";
+const RETIRED_HTTP_ROUTES_DECISION = "The pi subagent report endpoint was a stub";
 
 const RETIRED_MCP_TOOLS = new Set([
   "archive_agent",

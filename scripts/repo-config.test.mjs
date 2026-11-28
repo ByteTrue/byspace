@@ -288,13 +288,15 @@ test("AGENTS.md names every root directory and every doc", () => {
   const agents = readFileSync(join(repoRoot, "AGENTS.md"), "utf8");
   const tracked = execFileSync("git", ["ls-files"], { cwd: repoRoot, encoding: "utf8" })
     .split("\n")
-    .filter(Boolean);
+    .filter(Boolean)
+    // The index still contains unstaged deletions; this guard checks the working tree.
+    .filter((path) => existsSync(join(repoRoot, path)));
 
   const roots = new Set(
     tracked.filter((path) => path.includes("/")).map((path) => path.split("/")[0]),
   );
-  // Tool state and third-party workflow records are not product repo structure.
-  const skip = new Set([".github", ".agents", ".bywork", "bywork", "openspec"]);
+  // CI configuration is not product repo structure.
+  const skip = new Set([".github"]);
   const unnamed = [...roots]
     .filter(
       (root) =>

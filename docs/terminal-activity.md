@@ -62,8 +62,7 @@ pasted content, while later provider idle events remain authoritative.
 A hooked agent that dies without reporting idle (SIGKILL, crash, a suspend that never resumes) has
 no provider event to clear it. The shell's OSC 633 `D` — the same signal that drives command
 finished — clears `working` when the foreground job ends, so the dot does not stay on forever.
-That fallback only exists where BySpace installs shell integration: zsh and PowerShell. See
-[terminal.md](../bywork/archive/v1/spec/terminal.md) for which shells emit it.
+That fallback only exists where BySpace installs shell integration: zsh and PowerShell.
 
 Codex hook mapping:
 
@@ -102,7 +101,7 @@ Client heartbeats include the focused terminal id. When a visible client focuses
 
 ### Agent hook installation
 
-Installing hooks edits the user's real agent config files, so each provider is opt-in. The daemon stores switches under `daemon.terminalAgentHooks`; an absent key is disabled. The **Terminal** tab of each provider's detail sheet (**Host → Agents → provider**) shows one switch per agent. Toggling one provider installs or removes only that provider's BySpace-owned hook. The switch is independent of whether the provider is enabled for BySpace agent sessions — see [bywork/memory/settings-taxonomy.md](../bywork/memory/settings-taxonomy.md).
+Installing hooks edits the user's real agent config files, so each provider is opt-in. The daemon stores switches under `daemon.terminalAgentHooks`; an absent key is disabled. The **Terminal** tab of each provider's detail sheet (**Host → Agents → provider**) shows one switch per agent. Toggling one provider installs or removes only that provider's BySpace-owned hook. The switch is independent of whether the provider is enabled for BySpace agent sessions.
 
 BySpace installs providers as follows:
 

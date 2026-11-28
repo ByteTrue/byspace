@@ -16,7 +16,6 @@
     "**/*.gen.ts",
     "**/*.gen.tsx",
     "web/public/schemas/*.json",
-    "bywork/**",
     "design/references/**",
     "design/sheet-assets/**",
     "design/component-sheet.html",
