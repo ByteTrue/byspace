@@ -7,9 +7,9 @@ import { Link2, ClipboardPaste, Settings, Terminal, type LucideIcon } from "luci
 import type { HostProfile } from "@/types/host-connection";
 import { getHostRuntimeStore, isHostRuntimeConnected, useHosts } from "@/runtime/host-runtime";
 import { isBySpaceHostedAppBaseUrl } from "@bytetrue/protocol/release-channel";
-import { AddHostModal } from "@/components/add-host-modal";
-import { AddRemoteSshHostModal } from "@/components/add-remote-ssh-host-modal";
-import { PairLinkModal } from "@/components/pair-link-modal";
+import { AddHostModal } from "@/hosts/add-host-modal";
+import { AddRemoteSshHostModal } from "@/hosts/add-remote-ssh-host-modal";
+import { PairLinkModal } from "@/hosts/pair-link-modal";
 import { SetupGuideModal } from "@/app/setup-guide-modal";
 import { Button } from "@/ui/button";
 import { resolveAppVersion } from "@/utils/app-version";

@@ -1,4 +1,4 @@
-// Port of archive/expo-app:packages/app/src/components/pair-link-modal.tsx: the paste-a-pairing-link form; DOM view.
+// Port of archive/expo-app:packages/app/src/hosts/pair-link-modal.tsx: the paste-a-pairing-link form; DOM view.
 // Converted from the Expo file by archive/expo-app:web/scripts/port/add-host-modals.py; edit it directly.
 import { useCallback, useMemo, useRef, useState, type ChangeEvent } from "react";
 import { useTranslation } from "react-i18next";

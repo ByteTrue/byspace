@@ -1,4 +1,4 @@
-// Port of archive/expo-app:packages/app/src/components/add-host-modal.tsx: the direct connection form; DOM view.
+// Port of archive/expo-app:packages/app/src/hosts/add-host-modal.tsx: the direct connection form; DOM view.
 // Converted from the Expo file by archive/expo-app:web/scripts/port/add-host-modals.py; edit it directly.
 import { Field, FieldLabel } from "@/ui/field";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/ui/input-group";

@@ -14,7 +14,7 @@ import {
   WEB_NOTIFICATION_CLICK_EVENT,
   type WebNotificationClickDetail,
 } from "@/push-notifications/os-notifications";
-import { PairLinkModal } from "@/components/pair-link-modal";
+import { PairLinkModal } from "@/hosts/pair-link-modal";
 import { router } from "@/platform/navigation";
 import { AppState } from "@/platform/app-state";
 import { setAlertHandler } from "@/platform/alert";

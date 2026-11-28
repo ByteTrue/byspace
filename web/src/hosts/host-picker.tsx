@@ -1,4 +1,4 @@
-// Port of archive/expo-app:packages/app/src/components/hosts/host-picker.tsx: the host list as a combobox —
+// Port of archive/expo-app:packages/app/src/hosts/host-picker.tsx: the host list as a combobox —
 // local daemon first, optional All hosts / Add host / Enable built-in daemon rows, each host with
 // its connection dot and, when asked, its active connection and a settings button. Same props;
 // the rows are DOM.
@@ -17,7 +17,7 @@ import {
   ALL_HOSTS_OPTION_ID,
   ENABLE_BUILT_IN_DAEMON_OPTION_ID,
   getHostPickerLabel,
-} from "@/components/hosts/host-picker-constants";
+} from "@/hosts/host-picker-constants";
 import { Combobox, ComboboxItem, type ComboboxProps } from "@/widgets/combobox";
 import { useLocalDaemonServerId } from "@/hooks/use-is-local-daemon";
 import { useHostRuntimeSnapshot, type ActiveConnection } from "@/runtime/host-runtime";

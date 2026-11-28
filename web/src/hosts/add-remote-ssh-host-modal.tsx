@@ -1,4 +1,4 @@
-// Port of archive/expo-app:packages/app/src/components/add-remote-ssh-host-modal.tsx: the remote SSH host form; DOM view.
+// Port of archive/expo-app:packages/app/src/hosts/add-remote-ssh-host-modal.tsx: the remote SSH host form; DOM view.
 // Converted from the Expo file by archive/expo-app:web/scripts/port/add-host-modals.py; edit it directly.
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/ui/input-group";
 import {
@@ -16,7 +16,7 @@ import type { HostProfile } from "@/types/host-connection";
 import { useHostMutations, useHosts } from "@/runtime/host-runtime";
 import { Button } from "@/ui/button";
 import { DaemonConnectionTestError } from "@/utils/test-daemon-connection";
-import { normalizeSshTargetInput } from "@/utils/ssh-target-input";
+import { normalizeSshTargetInput } from "@/hosts/ssh-target-input";
 import { AdaptiveModalSheet, type SheetHeader } from "@/widgets/adaptive-modal-sheet";
 import { withTheme } from "@/app/theme-object";
 import { Input } from "@/ui/input";

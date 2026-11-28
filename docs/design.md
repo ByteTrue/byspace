@@ -35,7 +35,7 @@ The interface face is Geist, self-hosted from `web/public/fonts` with the platfo
 Weight is applied by role:
 
 - **Screen titles** — the title in app chrome — use `<ScreenTitle>` (`web/src/components/headers/screen-title.tsx`), which renders `fontSize.base` at `fontWeight.medium`; the project beside it is plain `foregroundMuted` text, not a chip. The New workspace hero is the only larger product title; it uses `fontSize["2xl"]` (`web/src/screens/new-workspace-screen.tsx`).
-- **Structural labels** use `fontWeight.medium`. This applies to section labels above a stack of rows (`web/src/screens/agent-list.tsx`, `web/src/app/keyboard-shortcuts-dialog.tsx`), form field labels above an input inside a modal (`web/src/components/add-host-modal.tsx`, `web/src/components/pair-link-modal.tsx`), the title at the top of a modal/sheet/dialog (`web/src/widgets/adaptive-modal-sheet.tsx`, `web/src/ui/combobox.tsx`, `web/src/app/welcome-screen.tsx`), inline data emphasis on dense metadata rows (`web/src/git/diff-pane.tsx`, `web/src/components/file-explorer-pane.tsx`), and, following shadcn/ui, control labels: `<Button>` and tab labels, `<Badge>` and key-cap text, tool-call row labels, and sidebar project titles. The selected sidebar row also turns `medium`; that weight shift is half of its selection signal (§12).
+- **Structural labels** use `fontWeight.medium`. This applies to section labels above a stack of rows (`web/src/screens/agent-list.tsx`, `web/src/app/keyboard-shortcuts-dialog.tsx`), form field labels above an input inside a modal (`web/src/hosts/add-host-modal.tsx`, `web/src/hosts/pair-link-modal.tsx`), the title at the top of a modal/sheet/dialog (`web/src/widgets/adaptive-modal-sheet.tsx`, `web/src/ui/combobox.tsx`, `web/src/app/welcome-screen.tsx`), inline data emphasis on dense metadata rows (`web/src/git/diff-pane.tsx`, `web/src/components/file-explorer-pane.tsx`), and, following shadcn/ui, control labels: `<Button>` and tab labels, `<Badge>` and key-cap text, tool-call row labels, and sidebar project titles. The selected sidebar row also turns `medium`; that weight shift is half of its selection signal (§12).
 - **Content** uses `fontWeight.normal`. This applies to settings rows (`web/src/components/settings/index.tsx`), idle sidebar workspace titles (`web/src/sidebar/workspace-row.tsx`, `web/src/screens/agent-list.tsx`), menu items, field text, and `<SidebarCallout>` titles (`web/src/sidebar/sidebar-callout.tsx`).
 
 Control chrome is shadcn/ui's (nova style, `neutral` base colour) as installed.
@@ -100,7 +100,7 @@ Five primitives. The pick is determined by option count, the need to search, and
 
 `<ContextMenu>` is for right-click and long-press on a target. The row is the trigger; there is no visible affordance. Used for incidental actions on workspace rows in the sidebar (`web/src/sidebar/workspace-row.tsx`).
 
-`<AdaptiveModalSheet>` is for a focused task. Multi-field forms (`web/src/components/add-host-modal.tsx`, `web/src/components/pair-link-modal.tsx`), confirmations with detail, anything that earns a backdrop. shadcn's `Drawer` on compact, `Dialog` on desktop. A bare `Dialog` or `Drawer` is wrong for any of these.
+`<AdaptiveModalSheet>` is for a focused task. Multi-field forms (`web/src/hosts/add-host-modal.tsx`, `web/src/hosts/pair-link-modal.tsx`), confirmations with detail, anything that earns a backdrop. shadcn's `Drawer` on compact, `Dialog` on desktop. A bare `Dialog` or `Drawer` is wrong for any of these.
 
 `<AdaptiveModalSheet>` owns the presentation: its padding and the compact safe-area clearance are the sheet's, not the caller's. A caller never branches on form factor to add its own margins.
 
@@ -116,7 +116,7 @@ Three themes is `DropdownMenu`. A row's value from a short list is `Select`. Thi
 
 ## 7. Density and rhythm
 
-Settings detail pages, the projects detail page, and any list+detail content sit inside a centered, max-width 720 column (`web/src/settings/settings-screen.tsx`, `web/src/projects/projects-screen.tsx`). Lines stay readable, the eye does not have to track wide horizontal distances. Form modals carry their own narrower content frame (`web/src/components/add-host-modal.tsx`).
+Settings detail pages, the projects detail page, and any list+detail content sit inside a centered, max-width 720 column (`web/src/settings/settings-screen.tsx`, `web/src/projects/projects-screen.tsx`). Lines stay readable, the eye does not have to track wide horizontal distances. Form modals carry their own narrower content frame (`web/src/hosts/add-host-modal.tsx`).
 
 Workspace and chat surfaces use the full width — these are working surfaces, not reading surfaces. The composer carries `MAX_CONTENT_WIDTH` from `web/src/constants/layout.ts` to keep lines readable while letting the workspace pane fill the rest.
 
@@ -279,7 +279,7 @@ New status pills are `<Badge>`. Identity, shortcut, and interactive link badges 
 | List+detail (compact stack, desktop sidebar+pane)   | `web/src/settings/settings-screen.tsx`, `web/src/projects/projects-screen.tsx`                                                        |
 | Detail card+row                                     | `web/src/settings/host-page.tsx`, `web/src/settings/providers-section.tsx`                                                            |
 | Section grouping inside a card list                 | `web/src/components/settings/headings/settings-section.tsx`                                                                           |
-| Form modal (label + input fields, primary + cancel) | `web/src/components/add-host-modal.tsx`, `web/src/components/pair-link-modal.tsx`                                                     |
+| Form modal (label + input fields, primary + cancel) | `web/src/hosts/add-host-modal.tsx`, `web/src/hosts/pair-link-modal.tsx`                                                               |
 | Destructive confirmation                            | `confirmDialog` invoked from `web/src/settings/host-page.tsx`                                                                         |
 | Centered hero / first-run                           | `web/src/app/welcome-screen.tsx`                                                                                                      |
 | Sidebar list (workspaces, hosts)                    | `web/src/sidebar/workspace-list.tsx`, `web/src/app/app-sidebar.tsx`                                                                   |

@@ -1,7 +1,7 @@
 import { useCallback, useRef, useState } from "react";
 import { FolderPlus, Import, Server, Settings } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { HostPicker } from "@/components/hosts/host-picker";
+import { HostPicker } from "@/hosts/host-picker";
 import { useOpenAddProject } from "@/hooks/use-open-add-project";
 import { useShortcutKeys } from "@/hooks/use-shortcut-keys";
 import { openHostOverview } from "@/navigation/settings-navigation";

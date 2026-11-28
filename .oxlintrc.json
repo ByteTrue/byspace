@@ -159,8 +159,8 @@
     {
       "files": [
         "web/src/widgets/adaptive-modal-sheet.tsx",
-        "web/src/components/add-host-modal.tsx",
-        "web/src/components/pair-link-modal.tsx",
+        "web/src/hosts/add-host-modal.tsx",
+        "web/src/hosts/pair-link-modal.tsx",
         "web/src/app/provider-diagnostic-sheet.tsx",
         "web/src/components/rename-modal.tsx",
         "web/src/app/setup-guide-modal.tsx",

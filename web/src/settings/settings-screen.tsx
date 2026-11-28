@@ -45,7 +45,7 @@ import {
   SidebarMenuItem,
   SidebarSeparator,
 } from "@/ui/sidebar";
-import { HostPicker as SharedHostPicker } from "@/components/hosts/host-picker";
+import { HostPicker as SharedHostPicker } from "@/hosts/host-picker";
 import { HostStatusDot } from "@/widgets/host-status-dot";
 import { ScreenTitle } from "@/components/headers/screen-title";
 import { HeaderIconBadge } from "@/components/headers/header-icon-badge";
@@ -66,10 +66,10 @@ import {
 } from "@/types/host-connection";
 import { BackHeader } from "@/components/headers/back-header";
 import { ScreenHeader } from "@/components/headers/screen-header";
-import { AddHostMethodModal } from "@/screens/add-host-method-modal";
-import { AddHostModal } from "@/components/add-host-modal";
-import { AddRemoteSshHostModal } from "@/components/add-remote-ssh-host-modal";
-import { PairLinkModal } from "@/components/pair-link-modal";
+import { AddHostMethodModal } from "@/hosts/add-host-method-modal";
+import { AddHostModal } from "@/hosts/add-host-modal";
+import { AddRemoteSshHostModal } from "@/hosts/add-remote-ssh-host-modal";
+import { PairLinkModal } from "@/hosts/pair-link-modal";
 import { Button } from "@/ui/button";
 
 import { CommunityLinks } from "@/screens/community-links";

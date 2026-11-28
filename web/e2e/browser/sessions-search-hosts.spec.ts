@@ -10,7 +10,7 @@ import { connectSeedClient, seedWorkspace } from "../support/helpers/seed-client
 import { getServerId } from "../support/helpers/server-id";
 // The constants module is plain TypeScript, so the Playwright runner can import
 // it — reaching through the `.tsx` picker would drag React Native into Node.
-import { ALL_HOSTS_OPTION_ID } from "@/components/hosts/host-picker-constants";
+import { ALL_HOSTS_OPTION_ID } from "@/hosts/host-picker-constants";
 
 const AGENT_ROW = '[data-testid^="agent-row-"]';
 const PRIMARY_LABEL = "Primary box";
