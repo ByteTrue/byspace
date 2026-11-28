@@ -14,8 +14,8 @@ import { CalendarClock, Plus } from "lucide-react";
 import { MenuHeader } from "@/components/headers/menu-header";
 import { HostFilter } from "@/components/hosts/host-filter";
 import { ALL_HOSTS_OPTION_ID } from "@/components/hosts/host-picker";
-import { ScheduleFormSheet } from "@/components/schedules/schedule-form-sheet";
-import { SchedulesTable, type ScheduleRowView } from "@/components/schedules/schedules-table";
+import { ScheduleFormSheet } from "@/schedules/schedule-form-sheet";
+import { SchedulesTable, type ScheduleRowView } from "@/schedules/schedules-table";
 import { Button } from "@/ui/button";
 import { Spinner } from "@/ui/spinner";
 import { Tabs, TabsList, TabsTrigger } from "@/ui/tabs";
@@ -26,14 +26,14 @@ import {
   type AggregateLoadState,
   type AggregatedSchedule,
   type ScheduleHostError,
-} from "@/screens/use-schedules";
+} from "@/schedules/use-schedules";
 import { getHostRuntimeStore, useHosts } from "@/runtime/host-runtime";
 import {
   resolveSchedule,
   type ScheduleBucket,
   type ScheduleTargetAgent,
 } from "@/schedules/schedule-derivation";
-import { resolveSchedulesScreenBodyState } from "@/screens/schedules-screen-state";
+import { resolveSchedulesScreenBodyState } from "@/schedules/schedules-screen-state";
 import {
   buildProjectNameByCwd,
   buildScheduleProjectTargets,

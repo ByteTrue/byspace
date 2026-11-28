@@ -1,5 +1,5 @@
-// Package cli is byspace's unified entrypoint: the daemon server, embedded web UI,
-// E2EE relay server, Pi agent CLI commands, and MCP stdio bridge in one binary.
+// Package cli is byspace's unified entrypoint for the daemon server, embedded web UI,
+// E2EE relay server, desktop tray host, and agent CLI commands.
 package cli
 
 import (

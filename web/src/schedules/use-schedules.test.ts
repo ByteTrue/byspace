@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { schedulesQueryKey } from "@/screens/use-schedules";
+import { schedulesQueryKey } from "@/schedules/use-schedules";
 
 describe("schedulesQueryKey", () => {
   it("uses only the sorted host identity", () => {

@@ -1,5 +1,5 @@
 import { HostRouteBootstrapBoundary } from "@/app/host-route-bootstrap-boundary";
-import { SchedulesScreen } from "@/screens/schedules-screen";
+import { SchedulesScreen } from "@/schedules/schedules-screen";
 
 export default function SchedulesRoute() {
   return (

@@ -1,9 +1,9 @@
 // Port of archive/expo-app:packages/app/src/components/schedules/schedules-table.tsx: the Schedules list card; DOM view.
 // Converted from the Expo file by archive/expo-app:web/scripts/port/schedules.py; edit it directly.
 import { useCallback, useState, type ReactElement } from "react";
-import { ScheduleRow, type ScheduleRowPending } from "@/components/schedules/schedule-row";
-import { useScheduleMutations } from "@/screens/use-schedule-mutations";
-import type { AggregatedSchedule } from "@/screens/use-schedules";
+import { ScheduleRow, type ScheduleRowPending } from "@/schedules/schedule-row";
+import { useScheduleMutations } from "@/schedules/use-schedule-mutations";
+import type { AggregatedSchedule } from "@/schedules/use-schedules";
 import type { ScheduleDerivedState } from "@/schedules/schedule-derivation";
 import { confirmDialog } from "@/utils/confirm-dialog";
 import { resolveScheduleTitle, scheduleProductName } from "@/schedules/schedule-format";

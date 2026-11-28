@@ -22,7 +22,7 @@ import { CombinedModelSelector } from "@/components/combined-model-selector";
 import { HostStatusDotSlot } from "@/components/hosts/host-picker";
 import { Switch } from "@/ui/switch";
 import { getProviderIcon } from "@/widgets/provider-icons";
-import { CadenceEditor } from "@/components/schedules/cadence-editor";
+import { CadenceEditor } from "@/schedules/cadence-editor";
 import {
   SelectField,
   SelectFieldTrigger,
@@ -36,7 +36,7 @@ import {
   useFormPreferences,
   type FormPreferences,
 } from "@/hooks/use-form-preferences";
-import { useScheduleMutations } from "@/screens/use-schedule-mutations";
+import { useScheduleMutations } from "@/schedules/use-schedule-mutations";
 import { useAggregatedAgents } from "@/hooks/use-aggregated-agents";
 import { useProjects } from "@/hooks/use-projects";
 import { useHosts } from "@/runtime/host-runtime";

@@ -119,27 +119,30 @@ Then use them in any agent conversation:
 
 Quick monorepo package map:
 
-- `packages/server`: BySpace daemon (agent process orchestration, WebSocket API, MCP server)
-- `web`: web client (React, Vite) for the browser, PWA, desktop, and Android apps
-- `packages/cli`: `byspace` CLI for daemon and agent workflows
-- `packages/relay`: Relay transport and encryption used by the daemon and clients
+- `main.go` and `internal/`: Go single binary for the daemon, CLI, desktop tray host, and relay
+- `web/`: React and Vite client for the browser, installed PWA, and Local Web UI
+- `packages/protocol/`: wire schemas and shared protocol types
+- `packages/client/`: daemon client library and SDK facade
+- `packages/relay/`: end-to-end encryption primitives
+- `packages/highlight/`: cross-package syntax highlighting
+- `workers/relay/`: Cloudflare Durable Object host for the Go relay
 
 Common commands:
 
 ```bash
-# run all local dev services
-npm run dev
-
-# run individual surfaces
-npm run dev:server
+# run the development daemon and web app in separate terminals
+npm run dev:daemon
 npm run dev:app
 
-# build the server stack
-npm run build:server
+# build the Go binary at .dev/bin/byspace
+make build
 
 # repo-wide checks
 npm run typecheck
+npm run lint
 ```
+
+See [docs/development.md](docs/development.md) for setup and [docs/architecture.md](docs/architecture.md) for package responsibilities.
 
 ## License
 

@@ -58,6 +58,7 @@ CLAUDE.local.md
 
 .debug/
 .dev/
+.tmp/
 .byspace/
 .wrangler/
 **/.wrangler/

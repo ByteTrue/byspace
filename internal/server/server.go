@@ -179,7 +179,7 @@ type Server struct {
 	bgCancel context.CancelFunc
 	// directory orders the app's directory replica: projects, workspaces and agents each get a
 	// sequence, and a deletion is remembered as a tombstone so a polling client can be told the row
-	// is gone. See internal/directorysync.
+	// is gone. See internal/workspace/directorysync.
 	directory *directorysync.Service
 	keyPair   e2ee.KeyPair
 	pubKeyB64 string

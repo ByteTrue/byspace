@@ -1,7 +1,7 @@
 /**
  * Built-in agent roles a daemon offers.
  *
- * The daemon owns the registry (packages/server/src/server/agent/agent-roles.ts)
+ * The daemon owns the registry (internal/agent/roles/roles.go)
  * and advertises the names on `server_info`; the app ships labels for the roles
  * it knows and humanizes the rest. A new built-in role therefore reaches the
  * composer's role picker without an app release.

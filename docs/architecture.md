@@ -12,15 +12,15 @@ type, storage, and git metadata names retain their upstream `BySpace` spelling.
 ## System overview
 
 ```
-┌─────────────┐    ┌─────────────┐    ┌─────────────┐
-│  Web App     │    │     CLI     │
-│ (React web)  │    │ (Commander) │
-└──────┬───────┘    └──────┬──────┘    └──────┬──────┘
-       │                   │                  │
-       │    WebSocket      │    WebSocket     │    Managed subprocess
-       │    (direct or     │    (direct)      │    + WebSocket
-       │     via relay)    │                  │
-       └───────────┬───────┴──────────────────┘
+┌─────────────┐    ┌─────────────┐
+│  Web App    │    │   Go CLI    │
+│ (React web) │    │             │
+└──────┬──────┘    └──────┬──────┘
+       │                  │
+       │    WebSocket     │    WebSocket
+       │    (direct or    │    (direct)
+       │     via relay)   │
+       └──────────┬───────┘
                    │
             ┌──────▼──────┐
             │   Daemon    │
@@ -79,21 +79,18 @@ not retain non-Git directories.
 
 **Key modules:**
 
-| Module                          | Responsibility                                                                 |
-| ------------------------------- | ------------------------------------------------------------------------------ |
-| `server/bootstrap.ts`           | Daemon initialization: HTTP server, WS server, agent manager, storage, relay   |
-| `server/websocket-server.ts`    | WebSocket connection management, hello handshake, binary frame routing         |
-| `server/session.ts`             | Per-client session state, timeline subscriptions, terminal operations          |
-| `server/directory-sync/`        | Daemon-global latest-state sequences for projects, workspaces, and agents      |
-| `server/workspace-labels/`      | Host-local label catalog, assignment mutations, and explicit subscriptions     |
-| `server/agent/agent-manager.ts` | Agent lifecycle state machine, timeline tracking, subscriber management        |
-| `server/agent/agent-storage.ts` | File-backed JSON persistence at `$BYSPACE_HOME/agents/`                        |
-| `server/skills/byspace/`        | The reference skill that teaches an agent the `byspace` CLI                    |
-| `server/agentenv.go`            | The environment that gives an agent its CLI identity                           |
-| `server/agent/providers/`       | Provider adapters (see "Agent providers" below)                                |
-| `server/orchestration-skills/`  | Bundled catalog, host selection, convergence, and skill-directory transactions |
-| `server/relay-transport.ts`     | Outbound relay connection with E2E encryption                                  |
-| `server/schedule/`              | Cron-based scheduled agents                                                    |
+| Module                                   | Responsibility                                              |
+| ---------------------------------------- | ----------------------------------------------------------- |
+| `cli/main.go`                            | Unified command dispatch and process entry points           |
+| `server/server.go`                       | HTTP/WebSocket server, client sessions, and RPC dispatch    |
+| `agent/providers/`                       | Provider adapters (see "Agent providers" below)             |
+| `workspace/directorysync/`               | Latest-state sequences for projects, workspaces, and agents |
+| `store/`                                 | File-backed JSON persistence under `$BYSPACE_HOME`          |
+| `server/agentenv.go`                     | The environment that gives an agent its CLI identity        |
+| `server/skills/`                         | Bundled BySpace skills                                      |
+| `server/relay_runtime.go`                | Outbound relay connection with E2E encryption               |
+| `relay/`                                 | Relay rooms and frame routing                               |
+| `schedule/`, `server/schedule_runner.go` | Cron schedules and their daemon runner                      |
 
 ### Checkout observation and diff delivery
 
@@ -169,9 +166,9 @@ fetches and grants live updates for that session. A current cursor receives an e
 catch-up response when nothing changed; idle sessions and unsubscribed sessions receive no label
 traffic. Workspace assignments stay on the workspace directory sequence.
 
-### `packages/cli` — Command-line client
+### `internal/cli` — Command-line client
 
-Commander.js CLI with Docker-style commands. Common agent operations are also exposed at the top level (e.g. `byspace ls`, `byspace run`).
+The Go CLI shares the `byspace` binary with the daemon and uses Docker-style commands. Common agent operations are also exposed at the top level (e.g. `byspace ls`, `byspace run`).
 
 - `byspace agent ls/run/import/attach/logs/stop/delete/send/inspect/wait/archive/reload/update/mode`
 - `byspace daemon start/stop/restart/status/pair/set-password`
@@ -274,7 +271,7 @@ typed `entries` list.
 
 **Binary frames (terminal stream protocol):**
 
-Terminal I/O is sent as binary WebSocket frames decoded by `decodeTerminalStreamFrame` in `shared/binary-frames/terminal.ts`. The layout is:
+Terminal I/O is sent as binary WebSocket frames decoded by `decodeTerminalStreamFrame` in `packages/protocol/src/binary-frames/terminal.ts`. The layout is:
 
 - 1-byte opcode: `Output (0x01)`, `Input (0x02)`, `Resize (0x03)`, `Snapshot (0x04)`
 - 1-byte slot: terminal slot id
@@ -298,7 +295,7 @@ A daemon-pushed event reaches every handshaked socket. `broadcastSessionMsg` (`i
 
 ## Agent lifecycle
 
-The lifecycle states are defined in `shared/agent-lifecycle.ts`:
+The lifecycle states are defined in `packages/protocol/src/agent-lifecycle.ts`:
 
 ```
 initializing → idle ⇄ running
