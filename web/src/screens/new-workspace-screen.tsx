@@ -36,7 +36,7 @@ import type { TerminalProfile } from "@bytetrue/protocol/messages";
 import { LaunchControl } from "@/new-workspace-launch/launch-control";
 import { resolveLaunchTarget, type LaunchTarget } from "@/new-workspace-launch/target";
 import { useTerminalComposerState } from "@/new-workspace-launch/composer-state";
-import { runCreateTerminalWorkspace } from "@/screens/new-workspace-terminal";
+import { runCreateTerminalWorkspace } from "@/screens/new-workspace/new-workspace-terminal";
 import {
   useHostRuntimeClient,
   useHostRuntimeConnectionStatuses,
@@ -90,11 +90,14 @@ import type { AgentAttachment, ForgeSearchItem } from "@bytetrue/protocol/messag
 import type { DaemonClient } from "@bytetrue/client/internal/daemon-client";
 import type { AgentProvider } from "@bytetrue/protocol/agent-types";
 import type { WorkspaceDraftTabSetup, WorkspaceTabTarget } from "@/workspace-tabs/model";
-import { isEmptyWorkspaceSubmission, runCreateEmptyWorkspace } from "@/screens/new-workspace-empty";
+import {
+  isEmptyWorkspaceSubmission,
+  runCreateEmptyWorkspace,
+} from "@/screens/new-workspace/new-workspace-empty";
 import {
   getWorkspaceNamingAttachments,
   remapDraftCwdToWorkspace,
-} from "@/screens/new-workspace-fork-context";
+} from "@/screens/new-workspace/new-workspace-fork-context";
 import {
   buildPickerOptionData,
   pinnedBasePickerItem,
@@ -105,17 +108,17 @@ import {
   type PickerCheckoutRequest,
   type PickerItem,
   type PickerOptionData,
-} from "@/screens/new-workspace-picker-item";
+} from "@/screens/new-workspace/new-workspace-picker-item";
 import {
   clearPickerPrAttachmentForTargetChange,
   initialPickerSelectionState,
   reducePickerSelection,
   syncPickerPrAttachment,
-} from "@/screens/new-workspace-picker-state";
+} from "@/screens/new-workspace/new-workspace-picker-state";
 import {
   resolveNewWorkspaceAutomaticServerId,
   resolveNewWorkspaceInitialServerId,
-} from "@/screens/new-workspace-initial-context";
+} from "@/screens/new-workspace/new-workspace-initial-context";
 import { buildNewWorkspaceProjectIconTargets } from "@/screens/new-workspace/project-icon-targets";
 import { useNewWorkspaceProjectPicker } from "@/screens/new-workspace/project-picker";
 import {
