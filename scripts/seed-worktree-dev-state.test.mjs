@@ -52,7 +52,7 @@ test("worktree setup stays free of shell syntax", () => {
   }
 });
 
-test("seeds durable BySpace metadata and server env without shell syntax", () => {
+test("seeds durable BySpace metadata without shell syntax", () => {
   const root = mkdtempSync(join(tmpdir(), "byspace-worktree-seed-"));
   const source = join(root, "source");
   const target = join(root, "target");
@@ -63,7 +63,6 @@ test("seeds durable BySpace metadata and server env without shell syntax", () =>
   write(join(source, ".dev/byspace-home/projects/two.json"), '{"id":"two"}');
   write(join(source, ".dev/byspace-home/config.json"), '{"version":1}');
   write(join(source, ".dev/byspace-home/byspace.pid"), "123");
-  write(join(source, "packages/server/.env"), "TOKEN=local\n");
   const external = join(root, "external.json");
   write(external, '{"secret":true}');
   symlinkSync(external, join(source, ".dev/byspace-home/agents/link.json"));
@@ -82,7 +81,6 @@ test("seeds durable BySpace metadata and server env without shell syntax", () =>
     readFileSync(join(target, ".dev/byspace-home/config.json"), "utf8"),
     '{"version":1}',
   );
-  assert.equal(readFileSync(join(target, "packages/server/.env"), "utf8"), "TOKEN=local\n");
   assert.equal(existsSync(join(target, ".dev/byspace-home/agents/ignored.log")), false);
   assert.equal(existsSync(join(target, ".dev/byspace-home/agents/link.json")), false);
   assert.equal(existsSync(join(target, ".dev/byspace-home/byspace.pid")), false);
@@ -133,7 +131,7 @@ test("preserves an initialized target unless reset is requested", () => {
   assert.equal(existsSync(join(target, ".dev/byspace-home/agents/existing.json")), false);
 });
 
-test("treats a missing optional source home and server env as a successful no-op", () => {
+test("treats a missing optional source home as a successful no-op", () => {
   const root = mkdtempSync(join(tmpdir(), "byspace-worktree-empty-"));
   const source = join(root, "source");
   const target = join(root, "target");
@@ -142,7 +140,6 @@ test("treats a missing optional source home and server env as a successful no-op
 
   const output = runSetup(source, target);
   assert.match(output, /Seed:\s+skipped/);
-  assert.match(output, /Env:\s+skipped/);
 });
 
 test("uses the process cwd when BYSPACE_WORKTREE_PATH is unset", () => {

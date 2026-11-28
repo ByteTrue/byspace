@@ -8,7 +8,7 @@ import {
   realpathSync,
   rmSync,
 } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 
 // Worktree setup uses bash on macOS/Linux and PowerShell on Windows. Keep setup-time
 // environment handling and file copies in Node so one command works in every shell.
@@ -20,7 +20,6 @@ if (!sourceRoot || samePath(sourceRoot, targetRoot)) {
 }
 
 seedBySpaceHome();
-copyServerEnv();
 
 function seedBySpaceHome() {
   const source = process.env.BYSPACE_DEV_SEED_HOME || join(sourceRoot, ".dev/byspace-home");
@@ -65,21 +64,6 @@ function copyJsonTree(source, target) {
     recursive: true,
     filter: (path) => isDirectory(path) || isRegularJsonFile(path),
   });
-}
-
-function copyServerEnv() {
-  const source = join(sourceRoot, "packages/server/.env");
-  const target = join(targetRoot, "packages/server/.env");
-
-  // Untracked local config is optional; its absence must not fail worktree creation.
-  if (!isRegularFile(source)) {
-    console.log(`  Env:     skipped (${source} missing)`);
-    return;
-  }
-
-  mkdirSync(dirname(target), { recursive: true });
-  cpSync(source, target);
-  console.log(`  Env:     copied ${source}`);
 }
 
 function hasEntries(path) {
