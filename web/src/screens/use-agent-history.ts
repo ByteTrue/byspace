@@ -9,7 +9,7 @@ import { useCallback, useMemo, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import type { AggregatedAgent } from "@/hooks/use-aggregated-agents";
 import { getHostRuntimeStore, isHostRuntimeConnected, useHosts } from "@/runtime/host-runtime";
-import { buildAgentDirectoryState } from "@/utils/agent-directory-sync";
+import { buildAgentDirectoryState } from "@/runtime/directory-sync/agent-directory-sync";
 import { agentHistoryQueryKey, allAgentHistoryQueryKey } from "../hooks/agent-history-query-key";
 
 const AGENT_HISTORY_PAGE_LIMIT = 200;

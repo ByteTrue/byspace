@@ -1,10 +1,13 @@
 import equal from "fast-deep-equal";
 import type { FetchAgentsEntry } from "@bytetrue/client/internal/daemon-client";
 import { useSessionStore, type Agent } from "@/stores/session-store";
-import { acceptAgentDirectoryUpdate } from "@/runtime/agent-directory-update-policy";
-import { buildAgentDirectoryState, type AgentDirectoryDelta } from "@/utils/agent-directory-sync";
+import { acceptAgentDirectoryUpdate } from "@/runtime/directory-sync/agent-directory-update-policy";
+import {
+  buildAgentDirectoryState,
+  type AgentDirectoryDelta,
+} from "@/runtime/directory-sync/agent-directory-sync";
 import { derivePendingPermissionKey, normalizeAgentSnapshot } from "@/utils/agent-snapshots";
-import { resolveProjectPlacement } from "@/utils/project-placement";
+import { resolveProjectPlacement } from "@/runtime/directory-sync/project-placement";
 import { clearArchiveAgentPending } from "@/hooks/use-archive-agent";
 import { queryClient } from "@/data/query-client";
 import { buildDraftStoreKey } from "@/stores/draft-keys";

@@ -12,7 +12,7 @@ import {
   type ProjectDescriptor,
   type WorkspaceDescriptor,
 } from "@/stores/session-store";
-import type { AgentDirectoryDelta } from "@/utils/agent-directory-sync";
+import type { AgentDirectoryDelta } from "@/runtime/directory-sync/agent-directory-sync";
 import { AgentDirectoryReplica } from "./agent-replica";
 import {
   WorkspaceDirectoryReplica,

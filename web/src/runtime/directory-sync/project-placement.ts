@@ -1,5 +1,5 @@
 import type { ProjectPlacementPayload } from "@bytetrue/protocol/messages";
-import { deriveProjectKey, deriveProjectName } from "@/utils/agent-grouping";
+import { deriveProjectKey, deriveProjectName } from "@/runtime/directory-sync/agent-grouping";
 
 function normalizeWorkingDirectory(cwd: string): string {
   const trimmed = cwd.trim();

@@ -1,5 +1,5 @@
 import type { FetchAgentsEntry } from "@bytetrue/client/internal/daemon-client";
-import type { AgentDirectoryDelta } from "../utils/agent-directory-sync";
+import type { AgentDirectoryDelta } from "./agent-directory-sync";
 import { acceptAgentDirectoryUpdate } from "./agent-directory-update-policy";
 
 export function reconcileAgentDirectory(input: {
