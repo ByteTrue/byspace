@@ -19,7 +19,7 @@ import {
   encodeTerminalSnapshotPayload,
   encodeTerminalStreamFrame,
   TerminalStreamOpcode,
-} from "@bytetrue/protocol/terminal-stream-protocol";
+} from "@bytetrue/protocol/binary-frames/terminal";
 
 expectTypeOf<"getGitDiff" extends keyof DaemonClient ? true : false>().toEqualTypeOf<false>();
 expectTypeOf<
