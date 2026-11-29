@@ -125,27 +125,23 @@ prevents a page from duplicating rows it already covers without coupling display
 shorter-lived submission registry. Unreconciled local presentations are not persisted in the durable
 replica cache.
 
-## Selective and legacy delivery
+## Selective delivery
 
-The app chooses one delivery policy from `server_info.features.selectiveAgentTimeline`:
-
-- Selective daemons receive every agent visible in any pane plus the most recently viewed hidden
-  agents, up to five subscribed agents. Visible agents always win: if more than five are visible,
-  they all remain subscribed and no hidden agent does. Switching and app backgrounding preserve
-  this connection-scoped hot set, so returning to an agent still covered by it needs no catch-up.
-  Losing window keyboard focus does not make a selected pane invisible. Disconnecting clears hidden
-  hot agents; reconnect restores the currently visible set before authoritative catch-up. Revisiting
-  an evicted retained timeline displays its cached state immediately while authoritative catch-up
-  advances it to the current tail.
-- Legacy daemons keep globally streaming agent timelines. Visibility still triggers the existing
-  authoritative catch-up, but the app does not issue selective-subscription RPCs.
+Each socket subscribes to every agent visible in any pane plus the most recently viewed hidden
+agents, up to five subscribed agents. Visible agents always win: if more than five are visible,
+they all remain subscribed and no hidden agent does. Switching and app backgrounding preserve
+this connection-scoped hot set, so returning to an agent still covered by it needs no catch-up.
+Losing window keyboard focus does not make a selected pane invisible. Disconnecting clears hidden
+hot agents; reconnect restores the currently visible set before authoritative catch-up. Revisiting
+an evicted retained timeline displays its cached state immediately while authoritative catch-up
+advances it to the current tail.
 
 Visibility is published, not inferred from the workspace layout. The workspace screen registers its
 panes; a surface outside that layout registers itself via `useVisibleAgentTimeline`. An unregistered agent is neither subscribed nor caught up, and the agent
 screen state machine blocks first paint on that catch-up — so a chat rendered from one spins forever.
 
-This policy is owned by `viewed-timeline-sync.ts`; downstream reducers do not branch on daemon
-version.
+This policy is owned by `viewed-timeline-sync.ts`; downstream reducers consume the selected
+subscription set.
 
 ## Projected pages reconcile with live presentation
 

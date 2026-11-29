@@ -2,13 +2,12 @@
 
 ## Project identity
 
-Projects are allocated for the exact root selected by the caller, normalized lexically with `path.resolve` (never `realpath`). New project IDs are opaque `prj_<16 hex>` values. Existing remote-shaped or path-shaped IDs are retained as readable compatibility records and are never rekeyed. An active exact root is idempotent; archived-only matches do not resurrect an old project. Workspace `projectId` is stable membership: reconciliation may update git-derived kind and branch metadata, but never rehomes a workspace or changes a project's root, ID, or default name.
+Projects are allocated for the exact root selected by the caller, normalized lexically with `path.resolve` (never `realpath`). New project IDs are opaque `prj_<16 hex>` values. Existing IDs are stable and are never rekeyed. An active exact root is idempotent; archived-only matches do not resurrect an old project. Workspace `projectId` is stable membership: reconciliation may update git-derived kind and branch metadata, but never rehomes a workspace or changes a project's root, ID, or default name.
 
 `projectKey` is a persisted, opaque equivalence key used only to group the same logical project
 across hosts. It is separate from the host-local `projectId`; today's producer prefers a normalized
 Git remote and otherwise uses the local project root. Consumers never derive it from live Git.
-Creation persists it with the project, and normal boot reconciliation fills it for
-older records where the field is absent—there is no migration.
+Creation persists it with the project.
 
 `kind` and `projectKey` are mutable metadata, not identity. Workspace reconciliation watches active project roots and
 updates those fields and `updatedAt` when Git facts change, preserving the project's ID, root path,
@@ -30,7 +29,7 @@ Workspace archive runs lifecycle teardown from the exact `cwd` but removes only 
 `worktreeRoot` after its last active reference disappears. Worktree recovery recreates that backing
 checkout from `mainRepoRoot`, then restores the relative path from `worktreeRoot` to `cwd`.
 
-BySpace uses **file-based JSON persistence** instead of a traditional database. All data is validated at runtime with Zod schemas. Most stores write atomically (write to temp file, then rename); a few still use plain `writeFile` — see each section. There is no schema-versioning/migration framework — schemas rely on optional fields with defaults for forward compatibility, with a small amount of inline normalization in `persisted-config.ts` for legacy provider/speech entries.
+BySpace uses **file-based JSON persistence** instead of a traditional database. The Go daemon decodes records into the types in `internal/store` and writes durable updates through atomic temp-file renames. There is no schema-versioning or migration framework.
 
 All server-side stores live under `$BYSPACE_HOME` (defaults to `~/.byspace`).
 
@@ -65,7 +64,7 @@ $BYSPACE_HOME/
 ├── runtime/
 │   └── managed-processes/
 │       └── {recordId}.json              # Helper processes owned by BySpace; reconciled on daemon bootstrap
-└── push-tokens.json                     # Expo push notification tokens
+└── push-tokens.json                     # Web Push subscriptions
 ```
 
 The `agents/{sanitized-cwd}/` directory name is derived from the agent's `cwd` by stripping the filesystem root and replacing path separators with `-` (Windows drive letters become a `C-` style prefix). Persistent server stores write atomically by writing a temp file in the target directory and then renaming it into place.
@@ -78,30 +77,30 @@ The `agents/{sanitized-cwd}/` directory name is derived from the agent's `cwd` b
 
 Each agent is stored as a separate JSON file, grouped by project directory.
 
-| Field                | Type                                     | Description                                                                                                                                                                                                                                                                                                                                                                         |
-| -------------------- | ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `id`                 | `string`                                 | UUID, primary key                                                                                                                                                                                                                                                                                                                                                                   |
-| `provider`           | `string`                                 | Agent provider (`"claude"`, `"codex"`, `"opencode"`, etc.)                                                                                                                                                                                                                                                                                                                          |
-| `cwd`                | `string`                                 | Working directory the agent operates in                                                                                                                                                                                                                                                                                                                                             |
-| `workspaceId`        | `string?`                                | Owning workspace id — the single source of ownership. Every agent is stamped with one at create time; legacy cwd-only records are backfilled once by `migrations/backfill-workspace-id.migration.ts` (the only place a cwd→id mapping exists). Runtime code never infers ownership or status from cwd: status is computed per `workspaceId`, and same-cwd siblings are independent. |
-| `createdAt`          | `string` (ISO 8601)                      | Creation timestamp                                                                                                                                                                                                                                                                                                                                                                  |
-| `updatedAt`          | `string` (ISO 8601)                      | Last update timestamp                                                                                                                                                                                                                                                                                                                                                               |
-| `lastActivityAt`     | `string?` (ISO 8601)                     | Last activity timestamp                                                                                                                                                                                                                                                                                                                                                             |
-| `lastUserMessageAt`  | `string?` (ISO 8601)                     | Last user message timestamp                                                                                                                                                                                                                                                                                                                                                         |
-| `title`              | `string?`                                | User-visible title                                                                                                                                                                                                                                                                                                                                                                  |
-| `labels`             | `Record<string, string>`                 | Key-value labels (default `{}`). BySpace uses the persisted `byspace.parent-agent-id` for parentage and client-scoped `byspace.open-agent-tab.*` labels while managed subagent tabs are open — see [agent-lifecycle.md](./agent-lifecycle.md)                                                                                                                                       |
-| `lastStatus`         | `AgentStatus`                            | One of: `"initializing"`, `"idle"`, `"running"`, `"error"`, `"closed"`. `closed` means the record is resumable but has no live provider runtime; archive remains represented separately by `archivedAt`.                                                                                                                                                                            |
-| `lastModeId`         | `string?`                                | Last active mode ID                                                                                                                                                                                                                                                                                                                                                                 |
-| `config`             | `SerializableConfig?`                    | Agent session configuration (see below)                                                                                                                                                                                                                                                                                                                                             |
-| `runtimeInfo`        | `RuntimeInfo?`                           | Live runtime state (see below)                                                                                                                                                                                                                                                                                                                                                      |
-| `features`           | `AgentFeature[]?`                        | Provider-reported features (toggles/selects)                                                                                                                                                                                                                                                                                                                                        |
-| `persistence`        | `PersistenceHandle?`                     | Handle for resuming sessions                                                                                                                                                                                                                                                                                                                                                        |
-| `lastError`          | `string?` (nullable)                     | Last error message, if any                                                                                                                                                                                                                                                                                                                                                          |
-| `requiresAttention`  | `boolean?`                               | Whether the agent needs user attention                                                                                                                                                                                                                                                                                                                                              |
-| `attentionReason`    | `"finished" \| "error" \| "permission"?` | Why attention is needed                                                                                                                                                                                                                                                                                                                                                             |
-| `attentionTimestamp` | `string?` (ISO 8601)                     | When attention was flagged                                                                                                                                                                                                                                                                                                                                                          |
-| `internal`           | `boolean?`                               | Whether this is a system-internal agent                                                                                                                                                                                                                                                                                                                                             |
-| `archivedAt`         | `string?` (ISO 8601)                     | Soft-delete timestamp                                                                                                                                                                                                                                                                                                                                                               |
+| Field                | Type                                     | Description                                                                                                                                                                                                                                   |
+| -------------------- | ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`                 | `string`                                 | UUID, primary key                                                                                                                                                                                                                             |
+| `provider`           | `string`                                 | Agent provider (`"claude"`, `"codex"`, `"opencode"`, etc.)                                                                                                                                                                                    |
+| `cwd`                | `string`                                 | Working directory the agent operates in                                                                                                                                                                                                       |
+| `workspaceId`        | `string?`                                | Owning workspace id — the single source of ownership. Every agent is stamped with one at create time. Runtime code never infers ownership or status from cwd: status is computed per `workspaceId`, and same-cwd siblings are independent.    |
+| `createdAt`          | `string` (ISO 8601)                      | Creation timestamp                                                                                                                                                                                                                            |
+| `updatedAt`          | `string` (ISO 8601)                      | Last update timestamp                                                                                                                                                                                                                         |
+| `lastActivityAt`     | `string?` (ISO 8601)                     | Last activity timestamp                                                                                                                                                                                                                       |
+| `lastUserMessageAt`  | `string?` (ISO 8601)                     | Last user message timestamp                                                                                                                                                                                                                   |
+| `title`              | `string?`                                | User-visible title                                                                                                                                                                                                                            |
+| `labels`             | `Record<string, string>`                 | Key-value labels (default `{}`). BySpace uses the persisted `byspace.parent-agent-id` for parentage and client-scoped `byspace.open-agent-tab.*` labels while managed subagent tabs are open — see [agent-lifecycle.md](./agent-lifecycle.md) |
+| `lastStatus`         | `AgentStatus`                            | One of: `"initializing"`, `"idle"`, `"running"`, `"error"`, `"closed"`. `closed` means the record is resumable but has no live provider runtime; archive remains represented separately by `archivedAt`.                                      |
+| `lastModeId`         | `string?`                                | Last active mode ID                                                                                                                                                                                                                           |
+| `config`             | `SerializableConfig?`                    | Agent session configuration (see below)                                                                                                                                                                                                       |
+| `runtimeInfo`        | `RuntimeInfo?`                           | Live runtime state (see below)                                                                                                                                                                                                                |
+| `features`           | `AgentFeature[]?`                        | Provider-reported features (toggles/selects)                                                                                                                                                                                                  |
+| `persistence`        | `PersistenceHandle?`                     | Handle for resuming sessions                                                                                                                                                                                                                  |
+| `lastError`          | `string?` (nullable)                     | Last error message, if any                                                                                                                                                                                                                    |
+| `requiresAttention`  | `boolean?`                               | Whether the agent needs user attention                                                                                                                                                                                                        |
+| `attentionReason`    | `"finished" \| "error" \| "permission"?` | Why attention is needed                                                                                                                                                                                                                       |
+| `attentionTimestamp` | `string?` (ISO 8601)                     | When attention was flagged                                                                                                                                                                                                                    |
+| `internal`           | `boolean?`                               | Whether this is a system-internal agent                                                                                                                                                                                                       |
+| `archivedAt`         | `string?` (ISO 8601)                     | Soft-delete timestamp                                                                                                                                                                                                                         |
 
 ### Nested: SerializableConfig
 
@@ -179,7 +178,7 @@ Tab **metadata** is persisted so daemon restarts (crash, auto-update, shutdown, 
 
 **Path:** `$BYSPACE_HOME/config.json`
 
-Single file, validated with `PersistedConfigSchema`.
+Single file, decoded as JSON and validated by `internal/store/config_validation.go` before writes.
 
 ### Project configuration filenames
 
@@ -202,9 +201,8 @@ snapshot so a mixed edit can apply its live subset and still name the paths that
   version: 1,
   daemon: {
     listen: "127.0.0.1:6777",
-    hostnames: true | string[],   // legacy alias `allowedHosts` is migrated on load
-    trustedProxies: true | string[], // defaults to ["loopback"]; Express proxy names/CIDRs
-    mcp: { enabled: boolean, injectIntoAgents: boolean }, // retired; the response still carries it because the wire requires it
+    hostnames: true | string[],
+    trustedProxies: true | string[], // defaults to ["loopback"]
     git: { maxProcessesPerSecond: number, maxProcessConcurrency: number },
     appendSystemPrompt: string,    // appended to supported provider system/developer prompts
     terminalProfiles: TerminalProfile[],  // named shell commands; omitted means DEFAULT_TERMINAL_PROFILES
@@ -222,11 +220,6 @@ snapshot so a mixed edit can apply its live subset and still name the paths that
       range?: string         // inclusive range, e.g. "3000-4000"
       portScript?: string    // executable that receives service/workspace context and prints one TCP port
     }
-  },
-  // Retired speech config: accepted so older files load, read by nothing.
-  providers: {
-    openai: { apiKey?: string, baseUrl?: string, stt?: {...}, tts?: {...} },
-    local: { modelsDir: string }
   },
   agents: {
     skills?: {
@@ -259,17 +252,8 @@ Absent and empty mean different things for terminal profiles — omitting the ke
 `DEFAULT_TERMINAL_PROFILES`, while `[]` means the user removed them all. Agent profiles have no
 defaults, so both mean none.
 
-`PersistedConfigSchema` parses strictly, so a daemon that predates a field drops it on write
-rather than storing something it cannot describe. That is why the client gates the agent profiles
-UI on `server_info.features.agentProfiles` instead of letting a save appear to succeed against an
-older daemon.
-
-### Agent provider BySpace tools (retired)
-
-BySpace reaches agents through the bundled `byspace` skill and CLI, so there is no per-provider tool
-catalog to filter and no MCP server to inject. The `byspaceTools` provider field and `daemon.mcp.*`
-config are gone from the schema; a config file that still carries them loads normally and the keys
-are ignored.
+Validation covers fields the daemon acts on. Unknown keys are preserved on write so one component
+does not erase configuration owned by another.
 
 `agents.metadataGeneration.providers` controls the preferred structured-generation fallback order for daemon-side metadata tasks such as commit messages, PR text, branch names, and generated agent titles. Entries are tried first in the configured order, then BySpace falls through to dynamically discovered defaults and finally the current selection when available.
 
@@ -297,21 +281,14 @@ requests.
 
 Environment variables override `config.json`:
 
-| Environment variable                   | Setting                  |
-| -------------------------------------- | ------------------------ |
-| `BYSPACE_GIT_MAX_PROCESSES_PER_SECOND` | `maxProcessesPerSecond`  |
-| `BYSPACE_GIT_MAX_PROCESS_CONCURRENCY`  | `maxProcessConcurrency`  |
-| `BYSPACE_GIT_CONCURRENCY`              | Legacy concurrency alias |
+| Environment variable                   | Setting                 |
+| -------------------------------------- | ----------------------- |
+| `BYSPACE_GIT_MAX_PROCESSES_PER_SECOND` | `maxProcessesPerSecond` |
+| `BYSPACE_GIT_MAX_PROCESS_CONCURRENCY`  | `maxProcessConcurrency` |
 
-`BYSPACE_GIT_MAX_PROCESS_CONCURRENCY` wins when it and the legacy alias are both set. Run `byspace reload`
+Run `byspace reload`
 after changing `config.json`. Environment changes require a daemon restart; the launch environment
 remains authoritative during reload.
-
-`agents.metadataGeneration.providers` controls the preferred structured-generation fallback order for daemon-side metadata tasks such as commit messages, PR text, branch names, and generated agent titles. Entries are tried first in the configured order, then BySpace falls through to dynamically discovered defaults and finally the current selection when available.
-
-Speech, dictation, and voice mode are retired (issue 025 C8). The
-`features.dictation`/`features.voiceMode` and `providers.*.stt`/`tts` keys are gone;
-config files that still carry them load normally and the keys are ignored.
 
 ---
 
@@ -341,7 +318,7 @@ One file per schedule. ID is 8 hex characters.
 ### Nested: ScheduleCadence (discriminated union on `type`)
 
 - `{ type: "cron", expression: string, timezone?: string }` — canonical cadence for new writes; absent `timezone` means UTC
-- `{ type: "every", everyMs: number }` — legacy rolling interval, still readable and executable during the compatibility window
+- `{ type: "every", everyMs: number }` — fixed rolling interval
 
 The `--every` flag is sugar over five-field cron, so it cannot express anything cron cannot: the duration must be whole minutes, and it must land on a cron-representable step — below an hour it divides 60 evenly (`2m` → `*/2 * * * *`; `7m` fails), at or above an hour it is whole hours dividing 24 evenly (`6h` → `0 */6 * * *`; `90m` and `5h` fail). Anything else exits with `UNREPRESENTABLE_CADENCE` and asks for `--cron`. The floor is one minute — there is no sub-minute schedule.
 
@@ -374,7 +351,7 @@ Array of project records.
 | Field                | Type                        | Description                                                                                                                                |
 | -------------------- | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
 | `projectId`          | `string`                    | Host-local primary key; new records use opaque `prj_<16 hex>` IDs                                                                          |
-| `projectKey`         | `string \| null`            | Persisted opaque cross-host grouping key; reconciliation backfills absent values                                                           |
+| `projectKey`         | `string \| null`            | Persisted opaque cross-host grouping key, assigned when the project is created                                                             |
 | `rootPath`           | `string`                    | Exact lexically normalized selected root; never realpathed                                                                                 |
 | `kind`               | `"git" \| "non_git"`        | Mutable Git observation about `rootPath`, never a membership key                                                                           |
 | `displayName`        | `string`                    | Selected-root basename, stable across remote and Git changes                                                                               |
@@ -390,8 +367,8 @@ receives or fetches the URL; it validates the uploaded bytes, stores them, and r
 `customIconRevision`. Going back to automatic deletes the stored image, as does removing the
 project.
 
-Active exact roots are idempotent using lexical platform-equivalence semantics. Existing legacy
-remote-shaped and path-shaped IDs remain readable, including duplicate roots; reconciliation never
+Active exact roots are idempotent using lexical platform-equivalence semantics. Existing IDs
+remain stable, including duplicate roots; reconciliation never
 merges them, transfers names, archives them, or moves workspace foreign keys. An explicit
 workspace `projectId` is authoritative when it names an active project, regardless of cwd
 containment. Archived-only exact-root records are not resurrected by explicit add/open; a fresh
@@ -427,7 +404,7 @@ Array of workspace records. A workspace is a specific working directory within a
 | `pinnedAt`                     | `string \| null` (ISO 8601)                                  | Pinned-to-top-of-sidebar timestamp; null means "not pinned"                                                                                                                                   |
 | `untrustedSource`              | `{ kind: "change_request", forge, number, headRepository }?` | Provenance captured when a cross-repository change request creates the workspace. Missing means repository automation is allowed; explicit setup removes the field.                           |
 
-> **Opaque-ID invariant:** `workspaceId` is opaque identity, never a filesystem path. Filesystem and git operations take `cwd`/`workspaceDirectory` only — never the id. A compatibility-only first-materialization bootstrap still groups pre-registry agent records by path and Git remote so existing installs retain their legacy records. That grouping never runs against a live registry, and its keys are not runtime project or workspace identity.
+> **Opaque-ID invariant:** `workspaceId` is opaque identity, never a filesystem path. Filesystem and git operations take `cwd`/`workspaceDirectory` only — never the id.
 
 ### Workspace label catalog
 
@@ -465,25 +442,23 @@ than treating it as valid.
 **Path:** `$BYSPACE_HOME/push-tokens.json`
 
 ```json
-{
-  "tokens": ["ExponentPushToken[...]", ...]
-}
+["{\"endpoint\":\"https://...\",\"keys\":{...}}"]
 ```
 
-Simple set of Expo push notification tokens. Loaded with permissive parsing (filters non-string entries). Persisted with atomic temp-file rename.
+A JSON array of serialized Web Push subscriptions. Invalid subscriptions are ignored. Persisted with atomic temp-file rename; subscriptions reported gone by their push service are removed.
 
 ---
 
 ## 7. Daemon meta files
 
-These small files are not validated as full Zod schemas but are persisted under `$BYSPACE_HOME` for daemon identity and runtime coordination.
+These small files are persisted under `$BYSPACE_HOME` for daemon identity and runtime coordination.
 
-| Path                  | Format                                                         | Notes                                                                                 |
-| --------------------- | -------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| `server-id`           | Plain text, e.g. `srv_<base64url>`                             | Stable per-`$BYSPACE_HOME` daemon ID. Overridable via `BYSPACE_SERVER_ID`.            |
-| `daemon-keypair.json` | `{ v: 2, publicKeyB64, secretKeyB64 }` (libsodium box keypair) | E2EE relay identity. Written with mode `0600`. Regenerated if file is unreadable.     |
-| `byspace.pid`         | JSON `{ pid, startedAt, ... }`                                 | PID lock; prevents two daemons sharing one `$BYSPACE_HOME`; legacy filename retained. |
-| `daemon.log`          | Pino log output                                                | Default location; path/rotation configurable via `log.file` in `config.json`.         |
+| Path                  | Format                                                         | Notes                                                                             |
+| --------------------- | -------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| `server-id`           | Plain text, e.g. `srv_<base64url>`                             | Stable per-`$BYSPACE_HOME` daemon ID. Overridable via `BYSPACE_SERVER_ID`.        |
+| `daemon-keypair.json` | `{ v: 2, publicKeyB64, secretKeyB64 }` (libsodium box keypair) | E2EE relay identity. Written with mode `0600`. Regenerated if file is unreadable. |
+| `byspace.pid`         | JSON `{ pid, startedAt, ... }`                                 | PID lock; prevents two daemons sharing one `$BYSPACE_HOME`.                       |
+| `daemon.log`          | Go `log/slog` output                                           | Default location; path/rotation configurable via `log.file` in `config.json`.     |
 
 ---
 

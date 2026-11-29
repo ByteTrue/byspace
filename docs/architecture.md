@@ -180,8 +180,7 @@ The Go CLI shares the `byspace` binary with the daemon and uses Docker-style com
 - `byspace workspace create/ls/rename/archive`
 - `byspace permit allow/deny/ls`
 - `byspace provider ls/models`
-- hidden legacy `byspace worktree create/ls/archive` compatibility alias
-- `byspace speech …`
+- `byspace worktree create/ls/archive`
 
 Communicates with the daemon via the same WebSocket protocol as the app.
 
