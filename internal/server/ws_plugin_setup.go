@@ -128,7 +128,7 @@ func (s *Server) handleWorkspaceSetupProject(ctx context.Context, sink frameSink
 
 // worktreeIdentityEnv resolves the BYSPACE_SOURCE_CHECKOUT_PATH / BYSPACE_WORKTREE_PATH /
 // BYSPACE_BRANCH_NAME overlay for a workspace lifecycle process. The stored MainRepoRoot is
-// authoritative; git is the fallback for a record that predates it or a path with no record. An
+// authoritative; git is the fallback for a path with no record. An
 // empty branch is read from the checkout. Setup, teardown, scripts, and services all share this so
 // the documented contract holds uniformly.
 func (s *Server) worktreeIdentityEnv(ctx context.Context, workspaceID, cwd, branch string) map[string]string {

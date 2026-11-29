@@ -9,7 +9,6 @@ import (
 
 func TestTreeEntryForMessageDistinguishesRepeatedPromptText(t *testing.T) {
 	s := &Session{
-		treeEntries: map[string]string{},
 		timeline: []sdk.TimelineEntry{
 			{Item: sdk.TimelineItem{Type: "user_message", Text: "repeat", MessageID: "first"}},
 			{Item: sdk.TimelineItem{Type: "assistant_message", Text: "one"}},
@@ -39,11 +38,11 @@ func TestPromptRequestErrorFromPreviousTurnDoesNotFailCurrentTurn(t *testing.T) 
 
 func TestTreeEntryForMessageResolvesCanonicalClientID(t *testing.T) {
 	s := &Session{
-		treeEntries: map[string]string{"hello": "tree-entry-1"},
 		timeline: []sdk.TimelineEntry{{Item: sdk.TimelineItem{
 			Type: "user_message", Text: "hello", MessageID: "client-1", ClientMessageID: "client-1",
 		}}},
 	}
+	s.handleEntryCaptureNotification(EntryCaptureMarker + ` {"entries":[{"id":"tree-entry-1","text":"hello"}]}`)
 	if id, ok := s.TreeEntryForMessage("client-1"); !ok || id != "tree-entry-1" {
 		t.Fatalf("entry = %q, %v", id, ok)
 	}

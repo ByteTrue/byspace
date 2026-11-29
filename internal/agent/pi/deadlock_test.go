@@ -36,7 +36,7 @@ func TestExtensionNotificationDoesNotDeadlock(t *testing.T) {
 	}
 
 	// And the capture was actually recorded.
-	if id, ok := sess.TreeEntryForMessage("hi"); !ok || id != "e1" {
-		t.Fatalf("entry capture not recorded: id=%q ok=%v", id, ok)
+	if len(sess.treeEntryCaptures) != 1 || sess.treeEntryCaptures[0].id != "e1" {
+		t.Fatalf("entry captures = %+v", sess.treeEntryCaptures)
 	}
 }

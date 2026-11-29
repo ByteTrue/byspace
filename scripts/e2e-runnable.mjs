@@ -4,10 +4,9 @@
  *
  * 为什么需要它：对 Go daemon 跑 e2e 时，"失败" 有三种来源，混在一起就看不出产品缺陷：
  *
- *   1. spec 依赖 Node 的 mock provider —— Go 没有这个 provider，失败是必然的，且不含任何
- *      Go 实现的信息；
+ *   1. `.real.` spec 需要真实凭据或网络；
  *   2. spec 需要本机没装的 agent CLI（opencode / codex / claude ...）；
- *   3. 真的实现不一致。
+ *   3. 真的实现不一致。内置 mock provider 可由 Go daemon 运行。
  *
  * 用手工清单筛过两轮，两次都漏：第一版只匹配 `provider: "mock"`，漏掉按**模型名**
  * （`one-minute-stream`）和按 **helper**（`mock-agent` / `timeline-pagination`）依赖 mock 的
@@ -23,9 +22,9 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "..");
-const SPEC_DIR = path.join(REPO_ROOT, "packages", "app", "e2e", "browser");
+const SPEC_DIR = path.join(REPO_ROOT, "web", "e2e", "browser");
 
-/** 模型名由 Node 的 mock provider 提供；Go 侧没有这个 provider。 */
+/** 这些模型名说明 spec 使用内置 mock provider。 */
 const MOCK_MODELS = [
   "one-minute-stream",
   "five-minute-stream",
@@ -60,7 +59,7 @@ function directImports(entryPath) {
     if (specifier.startsWith(".")) {
       resolved = path.resolve(path.dirname(absolute), specifier);
     } else if (specifier.startsWith("@/")) {
-      resolved = path.join(REPO_ROOT, "packages", "app", "src", specifier.slice(2));
+      resolved = path.join(REPO_ROOT, "web", "src", specifier.slice(2));
     }
     if (!resolved) continue;
     for (const candidate of [

@@ -186,7 +186,6 @@ type Session struct {
 	pendingPermissions map[string]map[string]any
 	subagents          map[string]SubagentDescriptor
 	commandWaiters     map[string]chan commandResult
-	treeEntries        map[string]string
 	treeEntryCaptures  []piTreeEntryCapture
 	ready              bool
 	cleanup            func()
@@ -224,7 +223,6 @@ func StartSession(opts LaunchOptions) (*Session, error) {
 		pendingPermissions: make(map[string]map[string]any),
 		subagents:          make(map[string]SubagentDescriptor),
 		commandWaiters:     make(map[string]chan commandResult),
-		treeEntries:        make(map[string]string),
 		eventSubscribers:   make(map[int]func(map[string]any)),
 		activeCompactionID: -1,
 		homeDir:            opts.HomeDir,

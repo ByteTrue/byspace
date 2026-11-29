@@ -1436,7 +1436,7 @@ func (s *MockSession) RewindConversation(_ context.Context, messageID string) er
 		if entry.Item.Type != "user_message" {
 			continue
 		}
-		if entry.Item.MessageID == target || entry.Item.Text == target {
+		if entry.Item.MessageID == target {
 			kept = append(kept, s.timeline[:index]...)
 			break
 		}
@@ -1457,9 +1457,7 @@ func (s *MockSession) RewindConversation(_ context.Context, messageID string) er
 	return nil
 }
 
-// validateRewindTargetLocked rejects a rewind to a message this session never echoed. The client
-// sends the provider message id; an older client that sends a cursor reaches the daemon as the
-// message text, so both are accepted.
+// validateRewindTargetLocked rejects a rewind to a message this session never echoed.
 func (s *MockSession) validateRewindTargetLocked(messageID string) error {
 	target := strings.TrimSpace(messageID)
 	if target == "" {
@@ -1469,7 +1467,7 @@ func (s *MockSession) validateRewindTargetLocked(messageID string) error {
 		if entry.Item.Type != "user_message" {
 			continue
 		}
-		if entry.Item.MessageID == target || entry.Item.Text == target {
+		if entry.Item.MessageID == target {
 			return nil
 		}
 	}

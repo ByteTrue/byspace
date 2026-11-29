@@ -152,15 +152,11 @@ func (s *Session) handleEntryCaptureNotification(message string) {
 		return
 	}
 
-	if s.treeEntries == nil {
-		s.treeEntries = make(map[string]string)
-	}
 	record := func(id, text string) {
 		if id == "" || text == "" {
 			return
 		}
 		normalized := strings.TrimSpace(text)
-		s.treeEntries[normalized] = id
 		for index := range s.treeEntryCaptures {
 			if s.treeEntryCaptures[index].id == id {
 				s.treeEntryCaptures[index].text = normalized
@@ -177,14 +173,11 @@ func (s *Session) handleEntryCaptureNotification(message string) {
 	}
 }
 
-// TreeEntryForMessage resolves a canonical message id (or legacy text) to pi's tree entry id.
+// TreeEntryForMessage resolves a canonical message id to pi's tree entry id.
 func (s *Session) TreeEntryForMessage(messageID string) (string, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	key := strings.TrimSpace(messageID)
-	if id, ok := s.treeEntries[key]; ok {
-		return id, true
-	}
 	for targetIndex, entry := range s.timeline {
 		item := entry.Item
 		if item.Type != "user_message" || (item.MessageID != key && item.ClientMessageID != key) {
@@ -212,8 +205,6 @@ func (s *Session) TreeEntryForMessage(messageID string) (string, bool) {
 		if matchedCapture {
 			return "", false
 		}
-		id, ok := s.treeEntries[text]
-		return id, ok
 	}
 	return "", false
 }
