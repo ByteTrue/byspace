@@ -1,5 +1,4 @@
 import { describe, expect, test } from "vitest";
-import { z } from "zod";
 import {
   AgentSnapshotPayloadSchema,
   AgentTimelineItemPayloadSchema,
@@ -32,7 +31,7 @@ test("a server_info role catalog round-trips and stays optional", () => {
   ).toBeUndefined();
 });
 
-test("terminal listings accept older rows and retain new per-terminal directories", () => {
+test("terminal listings retain optional per-terminal directories", () => {
   const response = {
     type: "list_terminals_response",
     payload: {
@@ -50,19 +49,6 @@ test("terminal listings accept older rows and retain new per-terminal directorie
     },
   };
   expect(SessionOutboundMessageSchema.parse(withDirectory)).toEqual(withDirectory);
-});
-
-const LegacyAgentCapabilityFlagsSchema = z.object({
-  supportsStreaming: z.boolean(),
-  supportsSessionPersistence: z.boolean(),
-  supportsDynamicModes: z.boolean(),
-  supportsMcpServers: z.boolean(),
-  supportsReasoningStream: z.boolean(),
-  supportsToolInvocations: z.boolean(),
-});
-
-const LegacyAgentSnapshotPayloadSchema = AgentSnapshotPayloadSchema.extend({
-  capabilities: LegacyAgentCapabilityFlagsSchema,
 });
 
 describe("wire schema compatibility", () => {
@@ -113,7 +99,7 @@ describe("wire schema compatibility", () => {
     });
   });
 
-  test("assistant timeline message ids are optional on the wire", () => {
+  test("assistant timeline message ids remain optional", () => {
     expect(
       AgentTimelineItemPayloadSchema.parse({
         type: "assistant_message",
@@ -170,49 +156,8 @@ describe("wire schema compatibility", () => {
     });
   });
 
-  test("old clients parse agent snapshots with rewind capabilities", () => {
-    const parsed = LegacyAgentSnapshotPayloadSchema.parse({
-      id: "agent-1",
-      provider: "claude",
-      cwd: "/tmp/project",
-      model: null,
-      thinkingOptionId: null,
-      effectiveThinkingOptionId: null,
-      createdAt: "2026-05-23T00:00:00.000Z",
-      updatedAt: "2026-05-23T00:00:00.000Z",
-      lastUserMessageAt: null,
-      status: "idle",
-      capabilities: {
-        supportsStreaming: true,
-        supportsSessionPersistence: true,
-        supportsDynamicModes: true,
-        supportsMcpServers: true,
-        supportsReasoningStream: true,
-        supportsToolInvocations: true,
-        supportsRewindConversation: true,
-        supportsRewindFiles: true,
-        supportsRewindBoth: true,
-      },
-      currentModeId: null,
-      availableModes: [],
-      pendingPermissions: [],
-      persistence: null,
-      title: null,
-      labels: {},
-    });
-
-    expect(parsed.capabilities).toEqual({
-      supportsStreaming: true,
-      supportsSessionPersistence: true,
-      supportsDynamicModes: true,
-      supportsMcpServers: true,
-      supportsReasoningStream: true,
-      supportsToolInvocations: true,
-    });
-  });
-
-  test("new clients parse agent snapshots without rewind capabilities", () => {
-    const parsed = AgentSnapshotPayloadSchema.parse({
+  test("agent snapshots require rewind capabilities", () => {
+    const parsed = AgentSnapshotPayloadSchema.safeParse({
       id: "agent-1",
       provider: "claude",
       cwd: "/tmp/project",
@@ -239,9 +184,7 @@ describe("wire schema compatibility", () => {
       labels: {},
     });
 
-    expect(parsed.capabilities.supportsRewindConversation).toBe(false);
-    expect(parsed.capabilities.supportsRewindFiles).toBe(false);
-    expect(parsed.capabilities.supportsRewindBoth).toBe(false);
+    expect(parsed.success).toBe(false);
   });
 
   test("notification timeline items parse their level and message", () => {
@@ -272,7 +215,7 @@ test("timeline entries accept identity merges", () => {
   expect(AgentTimelineEntryPayloadSchema.parse(entry)).toEqual(entry);
 });
 
-test("blocked setup preserves the legacy failed shape and optional provenance", () => {
+test("blocked setup preserves provenance and failure states", () => {
   const snapshot = {
     status: "blocked",
     error: null,
@@ -291,23 +234,15 @@ test("blocked setup preserves the legacy failed shape and optional provenance", 
     },
   };
   expect(WorkspaceSetupSnapshotSchema.parse(snapshot)).toEqual(snapshot);
-  const legacyStatus = z.enum(["running", "completed", "failed"]);
-  const legacySnapshot = WorkspaceSetupSnapshotSchema.omit({ blockedSource: true }).extend({
-    status: legacyStatus,
-  });
-  expect(legacySnapshot.safeParse(snapshot).success).toBe(false);
   const failed = {
     ...snapshot,
     status: "failed",
     error: "Update BySpace to review and run setup.",
   };
-  expect(legacySnapshot.safeParse(failed).success).toBe(true);
   const progress = {
     type: "workspace_setup_progress",
     payload: { ...failed, workspaceId: "workspace" },
   };
   expect(WorkspaceSetupProgressMessageSchema.parse(progress)).toEqual(progress);
-  expect(WorkspaceSetupSnapshotSchema.parse(legacySnapshot.parse(failed))).toEqual(
-    legacySnapshot.parse(failed),
-  );
+  expect(WorkspaceSetupSnapshotSchema.parse(failed)).toEqual(failed);
 });

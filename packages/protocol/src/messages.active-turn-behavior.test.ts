@@ -4,7 +4,6 @@ import {
   SendAgentMessageRequestSchema,
 } from "./messages";
 import { describe, expect, it } from "vitest";
-import { z } from "zod";
 
 describe("send_agent_message_request active-turn behavior", () => {
   it("accepts an optional steer intent while retaining interrupt compatibility", () => {
@@ -23,14 +22,14 @@ describe("send_agent_message_request active-turn behavior", () => {
         type: "send_agent_message_request",
         requestId: "request-2",
         agentId: "agent-1",
-        text: "Keep the old behavior",
+        text: "Use the default behavior",
       }).activeTurnBehavior,
     ).toBeUndefined();
   });
 });
 
-describe("canonical timeline turn ID compatibility", () => {
-  it("accepts both new turn-tagged wire rows and legacy rows without IDs", () => {
+describe("canonical timeline turn IDs", () => {
+  it("accepts timeline rows with and without turn IDs", () => {
     const entry = {
       provider: "codex" as const,
       item: { type: "assistant_message" as const, text: "done" },
@@ -54,34 +53,5 @@ describe("canonical timeline turn ID compatibility", () => {
     expect(AgentStreamEventPayloadSchema.parse({ ...timeline, turnId: "turn-1" }).turnId).toBe(
       "turn-1",
     );
-  });
-});
-
-describe("legacy daemon send request schema compatibility", () => {
-  const LegacySendAgentMessageRequestSchema = z.object({
-    type: z.literal("send_agent_message_request"),
-    requestId: z.string(),
-    agentId: z.string(),
-    text: z.string(),
-    messageId: z.string().optional(),
-  });
-
-  it("ignores a new client's active-turn intent and retains legacy interrupt dispatch", () => {
-    const newClientRequest = SendAgentMessageRequestSchema.parse({
-      type: "send_agent_message_request",
-      requestId: "request-legacy",
-      agentId: "agent-1",
-      text: "replace the turn",
-      activeTurnBehavior: "steer",
-    });
-    const legacyRequest = LegacySendAgentMessageRequestSchema.parse(newClientRequest);
-
-    expect(legacyRequest).toEqual({
-      type: "send_agent_message_request",
-      requestId: "request-legacy",
-      agentId: "agent-1",
-      text: "replace the turn",
-    });
-    expect("activeTurnBehavior" in legacyRequest).toBe(false);
   });
 });

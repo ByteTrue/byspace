@@ -164,9 +164,9 @@ const AgentCapabilitiesSchema = z.strictObject({
   supportsMcpServers: z.boolean(),
   supportsReasoningStream: z.boolean(),
   supportsToolInvocations: z.boolean(),
-  supportsRewindConversation: z.boolean().optional(),
-  supportsRewindFiles: z.boolean().optional(),
-  supportsRewindBoth: z.boolean().optional(),
+  supportsRewindConversation: z.boolean(),
+  supportsRewindFiles: z.boolean(),
+  supportsRewindBoth: z.boolean(),
 });
 
 const StoredProjectCheckoutSchema = z.union([
@@ -609,15 +609,9 @@ function serializeAgent(agent: Agent): StoredAgent {
       supportsMcpServers: agent.capabilities.supportsMcpServers,
       supportsReasoningStream: agent.capabilities.supportsReasoningStream,
       supportsToolInvocations: agent.capabilities.supportsToolInvocations,
-      ...(agent.capabilities.supportsRewindConversation !== undefined
-        ? { supportsRewindConversation: agent.capabilities.supportsRewindConversation }
-        : {}),
-      ...(agent.capabilities.supportsRewindFiles !== undefined
-        ? { supportsRewindFiles: agent.capabilities.supportsRewindFiles }
-        : {}),
-      ...(agent.capabilities.supportsRewindBoth !== undefined
-        ? { supportsRewindBoth: agent.capabilities.supportsRewindBoth }
-        : {}),
+      supportsRewindConversation: agent.capabilities.supportsRewindConversation,
+      supportsRewindFiles: agent.capabilities.supportsRewindFiles,
+      supportsRewindBoth: agent.capabilities.supportsRewindBoth,
     },
     currentModeId: agent.currentModeId,
     availableModes: [],

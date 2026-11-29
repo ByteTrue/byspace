@@ -582,10 +582,9 @@ const AgentCapabilityFlagsSchema: z.ZodType<AgentCapabilityFlags> = z
     supportsMcpServers: z.boolean(),
     supportsReasoningStream: z.boolean(),
     supportsToolInvocations: z.boolean(),
-    // Provider capabilities; absent means the provider does not offer rewind.
-    supportsRewindConversation: z.boolean().optional().default(false),
-    supportsRewindFiles: z.boolean().optional().default(false),
-    supportsRewindBoth: z.boolean().optional().default(false),
+    supportsRewindConversation: z.boolean(),
+    supportsRewindFiles: z.boolean(),
+    supportsRewindBoth: z.boolean(),
   })
   .catchall(z.boolean());
 
