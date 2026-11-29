@@ -4487,7 +4487,7 @@ func buildWorkspaceDescriptor(ws store.WorkspaceRecord, prj store.ProjectRecord)
 	}
 	workspaceKind := ws.Kind
 	switch workspaceKind {
-	case "directory", "local_checkout", "checkout", "worktree":
+	case "directory", "local_checkout", "worktree":
 	default:
 		workspaceKind = "local_checkout"
 	}

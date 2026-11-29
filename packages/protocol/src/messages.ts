@@ -3792,9 +3792,7 @@ export const WorkspaceDescriptorPayloadSchema = z
     // Present only for BySpace-owned worktrees; this is the basename of their root directory.
     worktreeSlug: z.string().optional(),
     projectKind: z.enum(["git", "non_git", "directory"]),
-    // "checkout" is the structural fallback kind for a placement whose real record
-    // has not hydrated yet; the daemon emits local_checkout/worktree/directory.
-    workspaceKind: z.enum(["directory", "local_checkout", "checkout", "worktree"]),
+    workspaceKind: z.enum(["directory", "local_checkout", "worktree"]),
     name: z.string(),
     // When the user has titled a workspace, `name` carries the resolved value
     // (title) and `title` mirrors the raw override so the rename UI can prefill

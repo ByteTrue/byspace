@@ -30,7 +30,7 @@ function workspace(
 describe("buildWorkspaceArchiveRedirectRoute", () => {
   it("redirects an archived worktree to the new workspace screen for the same project", () => {
     const workspaces = [
-      workspace({ id: "/repo", workspaceKind: "checkout", name: "main" }),
+      workspace({ id: "/repo", workspaceKind: "local_checkout", name: "main" }),
       workspace({ id: "/repo/.byspace/worktrees/feature", name: "feature" }),
     ];
 
@@ -68,7 +68,7 @@ describe("buildWorkspaceArchiveRedirectRoute", () => {
         projectId: "notes",
         projectRootPath: "/notes",
         projectKind: "directory",
-        workspaceKind: "checkout",
+        workspaceKind: "local_checkout",
       }),
     ];
 

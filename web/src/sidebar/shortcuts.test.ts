@@ -21,7 +21,7 @@ function workspace(input: {
     workspaceDirectory: input.workspaceDirectory,
     workspaceDirectoryLabel: input.workspaceDirectory,
     projectKind: "git",
-    workspaceKind: "checkout",
+    workspaceKind: "local_checkout",
     name: input.name,
     title: null,
     currentBranch: null,

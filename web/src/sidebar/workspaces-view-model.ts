@@ -336,7 +336,8 @@ function createStructuralWorkspaceEntry(input: {
     projectRootPath: input.project.iconWorkingDir,
     workspaceDirectory: undefined,
     projectKind: input.project.projectKind,
-    workspaceKind: "checkout",
+    // Structural placements have no hydrated record yet; use the neutral folder treatment.
+    workspaceKind: "directory",
     name: identity.workspaceId,
   };
 }

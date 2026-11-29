@@ -16,7 +16,7 @@ function makeWorkspace(overrides: Partial<SidebarWorkspaceEntry> = {}): SidebarW
     workspaceDirectory: "/repo",
     workspaceDirectoryLabel: "/repo",
     projectKind: "git",
-    workspaceKind: "checkout",
+    workspaceKind: "local_checkout",
     name: "ws-1",
     title: null,
     currentBranch: "main",
@@ -58,7 +58,7 @@ function makeProject(
       projectViewKey: viewKey,
       projectName,
       projectKind: "git",
-      workspaceKind: "checkout",
+      workspaceKind: "local_checkout",
       name: workspaceKey,
     })),
   };

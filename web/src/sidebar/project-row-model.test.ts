@@ -22,7 +22,7 @@ function workspace(overrides: Partial<SidebarWorkspaceEntry> = {}): SidebarWorks
     workspaceDirectory: "/repo",
     workspaceDirectoryLabel: "/repo",
     projectKind: "git",
-    workspaceKind: "checkout",
+    workspaceKind: "local_checkout",
     name: "byspace",
     title: null,
     currentBranch: null,
@@ -71,7 +71,7 @@ describe("buildSidebarProjectRowModel", () => {
     const result = buildSidebarProjectRowModel({
       project: project({
         projectKind: "directory",
-        workspaces: [workspace({ workspaceId: "ws-non-git", workspaceKind: "checkout" })],
+        workspaces: [workspace({ workspaceId: "ws-non-git", workspaceKind: "local_checkout" })],
       }),
     });
 
@@ -88,7 +88,7 @@ describe("buildSidebarProjectRowModel", () => {
     const result = buildSidebarProjectRowModel({
       project: project({
         projectKind: "git",
-        workspaces: [workspace({ workspaceId: "ws-main", workspaceKind: "checkout" })],
+        workspaces: [workspace({ workspaceId: "ws-main", workspaceKind: "local_checkout" })],
       }),
     });
 
@@ -177,7 +177,7 @@ describe("buildSidebarProjectRowModel", () => {
       project: project({
         projectKind: "git",
         workspaces: [
-          workspace({ workspaceId: "ws-main", workspaceKind: "checkout" }),
+          workspace({ workspaceId: "ws-main", workspaceKind: "local_checkout" }),
           workspace({ workspaceId: "ws-feature", workspaceKind: "worktree" }),
         ],
       }),
