@@ -127,20 +127,6 @@ export function parseRepoNameFromRemoteUrl(remoteUrl: string | null): string | n
 }
 
 /**
- * Extracts just the repo name (without owner) from a remote URL.
- * Examples:
- *   git@github.com:anthropics/claude-code.git -> claude-code
- */
-export function parseRepoShortNameFromRemoteUrl(remoteUrl: string | null): string | null {
-  const fullName = parseRepoNameFromRemoteUrl(remoteUrl);
-  if (!fullName) {
-    return null;
-  }
-  const parts = fullName.split("/");
-  return parts[parts.length - 1] || null;
-}
-
-/**
  * Extracts the project name from a path (last segment).
  */
 export function deriveProjectName(projectKey: string): string {

@@ -57,11 +57,6 @@ interface ReorderTabsForPaneInput {
   tabIds: string[];
 }
 
-interface UpdateGroupSizesInTreeInput {
-  groupId: string;
-  sizes: number[];
-}
-
 interface UpdatePaneInTreeInput {
   paneId: string;
   updater: (pane: SplitPaneInternal) => SplitPaneInternal;
@@ -235,12 +230,6 @@ interface SelectTabInPaneInLayoutInput extends FocusTabInLayoutInput {
 interface FocusPaneInLayoutInput {
   layout: WorkspaceLayout;
   paneId: string;
-}
-
-interface ResizeSplitInLayoutInput {
-  layout: WorkspaceLayout;
-  groupId: string;
-  sizes: number[];
 }
 
 interface ReorderPaneTabsInLayoutInput {
@@ -517,26 +506,6 @@ function findPanePathContainingTab(
       ...path,
       index,
     ]);
-    if (childPath) {
-      return childPath;
-    }
-  }
-  return null;
-}
-
-function findGroupPathById(
-  node: SplitNodeInternal,
-  groupId: string,
-  path: number[] = [],
-): number[] | null {
-  if (node.kind === "pane") {
-    return null;
-  }
-  if (node.group.id === groupId) {
-    return path;
-  }
-  for (let index = 0; index < node.group.children.length; index += 1) {
-    const childPath = findGroupPathById(node.group.children[index], groupId, [...path, index]);
     if (childPath) {
       return childPath;
     }
@@ -905,28 +874,6 @@ function replaceTabInTree(
           node.pane.focusedTabId === input.tabId ? input.nextTabId : node.pane.focusedTabId,
       }),
     };
-  });
-}
-
-function updateGroupSizesInTree(
-  root: SplitNodeInternal,
-  input: UpdateGroupSizesInTreeInput,
-): SplitNodeInternal {
-  const groupPath = findGroupPathById(root, input.groupId);
-  if (!groupPath) {
-    return root;
-  }
-  return replaceNodeAtPath(root, groupPath, (node) => {
-    invariant(node.kind === "group", "Expected group while resizing split");
-    if (input.sizes.length !== node.group.children.length) {
-      return node;
-    }
-    return createGroupNode({
-      id: node.group.id,
-      direction: node.group.direction,
-      children: node.group.children,
-      sizes: clampNormalizedSizes(input.sizes),
-    });
   });
 }
 
@@ -1375,28 +1322,6 @@ function updateExistingTabTarget(
   });
 }
 
-export function openTabInLayoutFocused(input: OpenTabInLayoutInput): OpenTabInLayoutResult | null {
-  const layout = asInternalLayout(input.layout);
-  const existingTab = findExistingTabForTarget(layout.root, input.target);
-  if (existingTab) {
-    const nextLayout = updateExistingTabTarget(input.layout, existingTab, input.target);
-    return {
-      tabId: existingTab.tabId,
-      layout: revealExistingTab({
-        layout: nextLayout,
-        tabId: existingTab.tabId,
-        placement: input.placement,
-      }),
-    };
-  }
-
-  return insertNewTabIntoPane({
-    ...input,
-    createTabId: () => buildDeterministicWorkspaceTabId(input.target),
-    focus: true,
-  });
-}
-
 /** Always allocates an independent tab instance. */
 export function createTabInLayout(input: CreateTabInLayoutInput): OpenTabInLayoutResult | null {
   return insertNewTabIntoPane({ ...input, focus: true });
@@ -1617,66 +1542,6 @@ export function selectTabInPaneInLayout(
     focusedPaneId: layout.focusedPaneId,
     parentTabIdByTabId: input.layout.parentTabIdByTabId,
   });
-}
-
-export function retargetTabInLayout(
-  input: RetargetTabInLayoutInput,
-): RetargetTabInLayoutResult | null {
-  const layout = asInternalLayout(input.layout);
-  const pane = findPaneContainingTab(layout.root, input.tabId);
-  if (!pane) {
-    return null;
-  }
-
-  const currentTab = collectAllTabs(layout.root).find((tab) => tab.tabId === input.tabId) ?? null;
-  if (currentTab && workspaceTabTargetsEqual(currentTab.target, input.target)) {
-    return {
-      layout: input.layout,
-      tabId: input.tabId,
-    };
-  }
-
-  const existingTargetTab =
-    collectAllTabs(layout.root).find(
-      (tab) => tab.tabId !== input.tabId && workspaceTabTargetsEqual(tab.target, input.target),
-    ) ?? null;
-  if (existingTargetTab) {
-    const nextLayout =
-      closeTabInLayout({
-        layout: input.layout,
-        tabId: input.tabId,
-      }) ?? input.layout;
-    return {
-      layout:
-        focusTabInLayout({
-          layout: nextLayout,
-          tabId: existingTargetTab.tabId,
-        }) ?? nextLayout,
-      tabId: existingTargetTab.tabId,
-    };
-  }
-
-  const nextTabId =
-    currentTab?.target.kind === "draft"
-      ? input.tabId
-      : buildDeterministicWorkspaceTabId(input.target);
-
-  return {
-    // Preserve draft-origin tab ids so draft->entity transitions keep the same
-    // React key during the first render. Non-draft retargets must take the new
-    // target identity immediately so local tab state cannot masquerade as the
-    // previous agent/terminal/file.
-    tabId: nextTabId,
-    layout: withNormalizedParentTabMap({
-      root: replaceTabInTree(layout.root, {
-        tabId: input.tabId,
-        nextTabId,
-        target: input.target,
-      }),
-      focusedPaneId: layout.focusedPaneId,
-      parentTabIdByTabId: input.layout.parentTabIdByTabId,
-    }),
-  };
 }
 
 /** Replaces one pane-local slot and never claims an equivalent tab elsewhere. */
@@ -2064,18 +1929,6 @@ export function setPaneHiddenInLayout(input: {
   return withNormalizedParentTabMap({
     root,
     focusedPaneId,
-    parentTabIdByTabId: input.layout.parentTabIdByTabId,
-  });
-}
-
-export function resizeSplitInLayout(input: ResizeSplitInLayoutInput): WorkspaceLayout {
-  const layout = asInternalLayout(input.layout);
-  return withNormalizedParentTabMap({
-    root: updateGroupSizesInTree(layout.root, {
-      groupId: input.groupId,
-      sizes: input.sizes,
-    }),
-    focusedPaneId: layout.focusedPaneId,
     parentTabIdByTabId: input.layout.parentTabIdByTabId,
   });
 }

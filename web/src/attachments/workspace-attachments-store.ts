@@ -186,12 +186,6 @@ export function useDraftWorkspaceAttachmentScopeKey(draftId: string | null | und
   );
 }
 
-export function useWorkspaceAttachments(scopeKey: string): readonly WorkspaceComposerAttachment[] {
-  return useWorkspaceAttachmentsStore(
-    (state) => state.attachmentsByScope[scopeKey] ?? EMPTY_WORKSPACE_ATTACHMENTS,
-  );
-}
-
 export function collectWorkspaceAttachmentsForScopes(input: {
   attachmentsByScope: Record<string, readonly WorkspaceComposerAttachment[]>;
   scopeKeys: readonly string[];

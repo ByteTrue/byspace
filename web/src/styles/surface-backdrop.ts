@@ -17,8 +17,3 @@ export type SurfaceBackdrop =
   | "surfaceSidebar"
   | "surfaceSidebarHover"
   | "surfaceSidebarSelected";
-
-export type SidebarSurfaceBackdrop = Extract<
-  SurfaceBackdrop,
-  "surfaceSidebar" | "surfaceSidebarHover" | "surfaceSidebarSelected" | "surface2"
->;

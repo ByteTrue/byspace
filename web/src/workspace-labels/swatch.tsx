@@ -8,7 +8,6 @@ import {
 } from "@bytetrue/protocol/workspace-labels";
 import { identityForeground } from "@/styles/identity-colors";
 import { i18n } from "@/i18n/i18next";
-import type { Theme } from "@/styles/theme";
 import { useThemeObject } from "@/app/theme-object";
 
 /**
@@ -31,21 +30,6 @@ function useFillStyle(color: WorkspaceLabelColor): CSSProperties {
 export function workspaceLabelColorName(color: WorkspaceLabelColor): string {
   return i18n.t(`workspaceLabels.colors.${color}`);
 }
-
-/**
- * One mapping per color for the life of the module, for lucide glyphs that carry a label's
- * color through `withTheme`. The scheme is read inside the mapping, so switching themes repaints
- * the glyph.
- */
-export const WORKSPACE_LABEL_ICON_MAPPINGS: Record<
-  WorkspaceLabelColor,
-  (theme: Theme) => { color: string }
-> = Object.fromEntries(
-  WORKSPACE_LABEL_COLORS.map((color) => [
-    color,
-    (theme: Theme) => ({ color: identityForeground(color, theme.colorScheme) }),
-  ]),
-) as Record<WorkspaceLabelColor, (theme: Theme) => { color: string }>;
 
 /** The mark that stands in for a label wherever its name is already spelled out beside it. */
 export function WorkspaceLabelDot({ color }: { color: WorkspaceLabelColor }): ReactElement {

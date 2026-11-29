@@ -5,16 +5,13 @@ import {
   composeWorkspaceStructure,
   createWorkspaceStructureProjectsSelector,
   selectHasHydratedWorkspaces,
-  selectHydratedWorkspaceServerIds,
   selectWorkspaceDirectoryServerIds,
-  selectHasWorkspaces,
   selectProjectOrder,
   selectRecommendedProjectPaths,
   selectWorkspace,
   selectWorkspaceDirectory,
   selectWorkspaceExists,
   selectWorkspaceFields,
-  selectWorkspaceKeys,
   selectWorkspaceOrderByScope,
   selectWorkspaceStatusesForBadges,
   workspaceEqualityFns,
@@ -72,14 +69,6 @@ export function useHasHydratedWorkspaces(serverId: string | null): boolean {
   );
 }
 
-export function useHydratedWorkspaceServerIds(serverIds: string[]): string[] {
-  return useStoreWithEqualityFn(
-    useSessionStore,
-    (state) => selectHydratedWorkspaceServerIds(state, serverIds),
-    workspaceEqualityFns.deep,
-  );
-}
-
 export function useWorkspaceDirectoryServerIds(serverIds: string[]): string[] {
   return useStoreWithEqualityFn(
     useSessionStore,
@@ -131,27 +120,11 @@ export function useWorkspaceStructure(serverIds: string[]): WorkspaceStructure {
   );
 }
 
-export function useWorkspaceKeys(serverId: string | null): string[] {
-  return useStoreWithEqualityFn(
-    useSessionStore,
-    (state) => selectWorkspaceKeys(state, serverId),
-    workspaceEqualityFns.deep,
-  );
-}
-
 export function useRecommendedProjectPaths(serverId: string | null): string[] {
   return useStoreWithEqualityFn(
     useSessionStore,
     (state) => selectRecommendedProjectPaths(state, serverId),
     workspaceEqualityFns.deep,
-  );
-}
-
-export function useHasWorkspaces(serverId: string | null): boolean {
-  return useStoreWithEqualityFn(
-    useSessionStore,
-    (state) => selectHasWorkspaces(state, serverId),
-    workspaceEqualityFns.identity,
   );
 }
 

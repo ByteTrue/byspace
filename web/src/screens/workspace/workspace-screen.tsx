@@ -160,7 +160,6 @@ import {
   type WorkspacePaneContentModel,
 } from "@/screens/workspace/workspace-pane-content";
 import { useMountedTabSet } from "@/screens/workspace/use-mounted-tab-set";
-import { WorkspaceFocusProvider } from "@/workspace/focus";
 import { DiffDocumentWorkspaceCacheProvider } from "@/git/diff-document/workspace-cache";
 import type { NewTabSelection } from "@/workspace-tabs/new-tab";
 import {
@@ -1250,18 +1249,8 @@ function WorkspaceScreenGateFrame({ children }: { children: ReactNode }) {
   );
 }
 
-function WorkspaceContentProviders({
-  children,
-  workspaceKey,
-}: {
-  children: ReactNode;
-  workspaceKey: string | null;
-}) {
-  return (
-    <WorkspaceFocusProvider workspaceKey={workspaceKey}>
-      <DiffDocumentWorkspaceCacheProvider>{children}</DiffDocumentWorkspaceCacheProvider>
-    </WorkspaceFocusProvider>
-  );
+function WorkspaceContentProviders({ children }: { children: ReactNode }) {
+  return <DiffDocumentWorkspaceCacheProvider>{children}</DiffDocumentWorkspaceCacheProvider>;
 }
 
 function WorkspacePanelContent({
@@ -1278,24 +1267,19 @@ function WorkspacePanelContent({
   );
 }
 
-function renderWorkspaceScreenGateShell(input: {
-  gate: ReactNode;
-  workspaceKey: string | null;
-}): ReactElement | null {
+function renderWorkspaceScreenGateShell(input: { gate: ReactNode }): ReactElement | null {
   if (!input.gate) {
     return null;
   }
 
   return (
-    <WorkspaceFocusProvider workspaceKey={input.workspaceKey}>
-      <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background">
-        <div className="flex min-h-0 min-w-0 flex-1 items-stretch">
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-            <WorkspaceScreenGateFrame>{input.gate}</WorkspaceScreenGateFrame>
-          </div>
+    <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background">
+      <div className="flex min-h-0 min-w-0 flex-1 items-stretch">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <WorkspaceScreenGateFrame>{input.gate}</WorkspaceScreenGateFrame>
         </div>
       </div>
-    </WorkspaceFocusProvider>
+    </div>
   );
 }
 
@@ -3613,10 +3597,7 @@ function WorkspaceScreenContent({
       onRetryRecoveryInspection: workspaceRecovery.retryInspection,
     },
   });
-  const gatedWorkspaceScreen = renderWorkspaceScreenGateShell({
-    gate: workspaceScreenGate,
-    workspaceKey: persistenceKey,
-  });
+  const gatedWorkspaceScreen = renderWorkspaceScreenGateShell({ gate: workspaceScreenGate });
 
   const headerRight = useMemo(
     () => (
@@ -3979,7 +3960,7 @@ function WorkspaceScreenContent({
     return gatedWorkspaceScreen;
   }
   return (
-    <WorkspaceContentProviders key={persistenceKey} workspaceKey={persistenceKey}>
+    <WorkspaceContentProviders key={persistenceKey}>
       {renderedWorkspaceScreen}
     </WorkspaceContentProviders>
   );

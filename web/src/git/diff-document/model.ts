@@ -667,14 +667,6 @@ function measureGraphemeSlice(
   };
 }
 
-export function fragmentTextForRange(fragment: DiffFragment, start: number, end: number): string {
-  "worklet";
-  return fragment.graphemes
-    .filter((grapheme) => grapheme.start >= start && grapheme.end <= end)
-    .map((grapheme) => grapheme.text)
-    .join("");
-}
-
 export function fragmentWidthForRange(fragment: DiffFragment, start: number, end: number): number {
   return fragment.graphemes
     .filter((grapheme) => grapheme.start >= start && grapheme.end <= end)

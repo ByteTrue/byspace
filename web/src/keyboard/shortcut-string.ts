@@ -169,10 +169,6 @@ export function keyComboToString(combo: KeyCombo): string {
   return parts.join("+");
 }
 
-export function chordToString(chord: KeyCombo[]): string {
-  return chord.map(keyComboToString).join(" ");
-}
-
 const MODIFIER_CODES = new Set([
   "MetaLeft",
   "MetaRight",
@@ -234,15 +230,6 @@ export function comboStringToShortcutKeys(comboString: string): ShortcutKey[] {
 
 export function chordStringToShortcutKeys(s: string): ShortcutKey[][] {
   return s.split(" ").map(comboStringToShortcutKeys);
-}
-
-export function heldModifiersFromEvent(event: KeyboardEvent): string | null {
-  const parts: string[] = [];
-  if (event.ctrlKey) parts.push("Ctrl");
-  if (event.altKey) parts.push("Alt");
-  if (event.shiftKey) parts.push("Shift");
-  if (event.metaKey) parts.push("Cmd");
-  return parts.length > 0 ? parts.join("+") : null;
 }
 
 export function keyboardEventToComboString(event: KeyboardEvent): string | null {

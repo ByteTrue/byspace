@@ -70,8 +70,3 @@ export function HeaderToggleButton({
     </Tooltip>
   );
 }
-
-/** The large header button's frame, for slots that reserve its place. */
-export const headerIconSlotStyle = {
-  slot: { width: 28, height: 28 },
-};

@@ -43,10 +43,6 @@ function entriesAboveHost(): number {
   return 0;
 }
 
-export function registerWorkspaceRouteNavigationRef(): () => void {
-  return () => {};
-}
-
 export function navigateToHostWorkspaceRoute(route: string): void {
   const depth = entriesAboveHost();
   if (depth === 0) {

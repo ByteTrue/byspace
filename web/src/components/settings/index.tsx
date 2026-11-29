@@ -2,7 +2,6 @@
 // switch / select / input / action rows built on it. Same props; the view is DOM.
 import type { ReactNode } from "react";
 import { Switch } from "@/ui/switch";
-import { Button } from "@/ui/button";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { cn } from "cn";
 import { Item, ItemDescription, ItemGroup, ItemTitle } from "@/ui/item";
@@ -58,16 +57,6 @@ export function SettingsSwitch({ value, onValueChange, disabled, ...row }: Setti
         disabled={disabled}
         aria-label={row.label}
       />
-    </SettingsRow>
-  );
-}
-
-export function SettingsAction({ actionLabel, onPress, disabled, ...row }: SettingsActionProps) {
-  return (
-    <SettingsRow {...row}>
-      <Button variant="outline" size="sm" onClick={onPress} disabled={disabled}>
-        {actionLabel}
-      </Button>
     </SettingsRow>
   );
 }

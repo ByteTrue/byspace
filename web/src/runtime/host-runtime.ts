@@ -1393,10 +1393,6 @@ function readConfiguredLocalDaemonOverride(): string | null {
   return value && value.length > 0 ? value : null;
 }
 
-export function hasConfiguredLocalDaemonOverride(): boolean {
-  return readConfiguredLocalDaemonOverride() !== null;
-}
-
 function isPlaceholderServerId(serverId: string): boolean {
   return serverId.startsWith("local:");
 }
@@ -2795,26 +2791,6 @@ export function useHostRuntimeLastError(serverId: string): string | null {
     (onStoreChange) => store.subscribe(serverId, onStoreChange),
     () => store.getSnapshot(serverId)?.lastError ?? null,
     () => store.getSnapshot(serverId)?.lastError ?? null,
-  );
-}
-
-export function useHostRuntimeAgentDirectoryStatus(
-  serverId: string,
-): HostRuntimeAgentDirectoryStatus {
-  const store = getHostRuntimeStore();
-  return useSyncExternalStore(
-    (onStoreChange) => store.subscribe(serverId, onStoreChange),
-    () => store.getSnapshot(serverId)?.agentDirectoryStatus ?? "idle",
-    () => store.getSnapshot(serverId)?.agentDirectoryStatus ?? "idle",
-  );
-}
-
-export function useHostRuntimeIsDirectoryLoading(serverId: string): boolean {
-  const store = getHostRuntimeStore();
-  return useSyncExternalStore(
-    (onStoreChange) => store.subscribe(serverId, onStoreChange),
-    () => isHostRuntimeDirectoryLoading(store.getSnapshot(serverId)),
-    () => isHostRuntimeDirectoryLoading(store.getSnapshot(serverId)),
   );
 }
 

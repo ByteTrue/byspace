@@ -5,10 +5,7 @@ import { SPACING } from "@/styles/theme";
 import { cn } from "cn";
 
 export const TREE_INDENT_PER_LEVEL = 12;
-export const WORKSPACE_FILE_ROW_VERTICAL_PADDING = SPACING[1.5];
 export const WORKSPACE_TREE_ICON_SIZE = 16;
-export const WORKSPACE_TREE_LOADING_ICON_SIZE = 14;
-export const WORKSPACE_TREE_ICON_LABEL_GAP = SPACING[2];
 /** Shared painted-edge rail for pane headers, toolbars, and tree/diff rows. */
 export const WORKSPACE_PANE_TRAILING_GLYPH_RAIL = SPACING[2];
 

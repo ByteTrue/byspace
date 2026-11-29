@@ -113,9 +113,6 @@ export type { AssistantForkTarget };
 export type { ToolCallProps, ToolCallSubagentBinding } from "@/tool-calls/tool-call-subagent-row";
 export { areToolCallPropsEqual } from "@/tool-calls/tool-call-subagent-row";
 
-// Font size for stream metadata (timestamps, durations, live elapsed timer).
-export const STREAM_METADATA_FONT_SIZE = 13;
-
 const MessageOuterSpacingContext = createContext(false);
 
 export function MessageOuterSpacingProvider({

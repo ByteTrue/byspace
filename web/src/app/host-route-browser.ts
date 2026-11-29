@@ -7,13 +7,6 @@ function getCurrentBrowserRoute(): string | null {
   return `${window.location.pathname}${window.location.search}${window.location.hash}`;
 }
 
-export function replaceBrowserRouteWithCanonicalHostWorkspaceRoute(route: string): void {
-  if (typeof window === "undefined") {
-    return;
-  }
-  window.history.replaceState(null, "", stripHostWorkspaceRouteEchoSearch(route));
-}
-
 export function stripHostWorkspaceRouteEchoSearchFromBrowserUrl(): void {
   const currentRoute = getCurrentBrowserRoute();
   if (!currentRoute) {

@@ -45,31 +45,3 @@ export const markdownCopyDataSet = {
   ul: { byspaceMarkdownTag: "ul" },
   unwrap: { byspaceMarkdownUnwrap: "true" },
 } as const;
-
-export type MarkdownCopyInlineTag = "br" | "code" | "em" | "s" | "strong";
-
-export function markdownCopyOrderedListDataSet(start: unknown) {
-  return {
-    ...markdownCopyDataSet.ol,
-    byspaceMarkdownListStart: String(start ?? 1),
-  } as const;
-}
-
-export function markdownCopyCodeBlockDataSet(language: string | null | undefined) {
-  const fenceLanguage = language?.trim().split(/\s+/)[0];
-  return {
-    ...markdownCopyDataSet.pre,
-    ...(fenceLanguage ? { byspaceMarkdownLanguage: fenceLanguage } : {}),
-  } as const;
-}
-
-export function markdownCopyTableCellDataSet(tag: "td" | "th", style: unknown) {
-  const alignment =
-    typeof style === "string"
-      ? style.match(/(?:^|;)\s*text-align\s*:\s*(left|right|center)/i)?.[1]
-      : null;
-  return {
-    ...markdownCopyDataSet[tag],
-    ...(alignment ? { byspaceMarkdownAlign: alignment.toLowerCase() } : {}),
-  } as const;
-}

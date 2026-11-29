@@ -1,4 +1,3 @@
-import { useEffect, useRef, useState } from "react";
 import type { BottomAnchorTransportBehavior } from "./strategy";
 
 export type BottomAnchorMode = "sticky-bottom" | "detached";
@@ -48,13 +47,6 @@ interface AttemptContext {
   startedContentHeight?: number;
   startedOffsetY?: number;
   startedViewportHeight?: number;
-}
-
-interface ScheduledFrameHandle {
-  cancelled: boolean;
-  rafId: number | null;
-  remainingFrames: number;
-  callback: () => void;
 }
 
 interface BottomAnchorControllerDriver {
@@ -111,46 +103,6 @@ interface CreateBottomAnchorControllerDriverInput {
 const MAX_VERIFICATION_RETRIES = 3;
 const WEB_PARTIAL_VIRTUALIZED_CONFIRMATION_DELAY_FRAMES = 1;
 const USER_SCROLL_AWAY_DELTA_PX = 24;
-
-function scheduleAnimationFrameWithDelay(input: {
-  callback: () => void;
-  delayFrames?: number;
-}): ScheduledFrameHandle {
-  const handle: ScheduledFrameHandle = {
-    cancelled: false,
-    rafId: null,
-    remainingFrames: Math.max(0, input.delayFrames ?? 0),
-    callback: input.callback,
-  };
-
-  const tick = () => {
-    if (handle.cancelled) {
-      return;
-    }
-    if (handle.remainingFrames > 0) {
-      handle.remainingFrames -= 1;
-      handle.rafId = requestAnimationFrame(tick);
-      return;
-    }
-    handle.rafId = null;
-    input.callback();
-  };
-
-  handle.rafId = requestAnimationFrame(tick);
-  return handle;
-}
-
-function cancelScheduledAnimationFrame(handle: unknown): void {
-  const scheduled = handle as ScheduledFrameHandle | null;
-  if (!scheduled) {
-    return;
-  }
-  scheduled.cancelled = true;
-  if (scheduled.rafId !== null) {
-    cancelAnimationFrame(scheduled.rafId);
-    scheduled.rafId = null;
-  }
-}
 
 function deriveVerificationBlockedReason(input: {
   isAuthoritativeHistoryReady: boolean;
@@ -720,107 +672,3 @@ export const __private__ = {
     );
   },
 };
-
-export function useBottomAnchorController(input: {
-  agentId: string;
-  routeRequest: BottomAnchorRouteRequest | null;
-  isAuthoritativeHistoryReady: boolean;
-  renderStrategy: string;
-  transportBehavior: BottomAnchorTransportBehavior;
-  getMeasurementState: () => ControllerMeasurementState;
-  isNearBottom: () => boolean;
-  scrollToBottom: (animated: boolean) => void;
-}) {
-  const [mode, setMode] = useState<BottomAnchorMode>("sticky-bottom");
-  const agentIdRef = useRef(input.agentId);
-  const readinessRef = useRef(input.isAuthoritativeHistoryReady);
-  const renderStrategyRef = useRef(input.renderStrategy);
-  const transportBehaviorRef = useRef(input.transportBehavior);
-  const getMeasurementStateRef = useRef(input.getMeasurementState);
-  const isNearBottomRef = useRef(input.isNearBottom);
-  const scrollToBottomRef = useRef(input.scrollToBottom);
-  const driverRef = useRef<BottomAnchorControllerDriver | null>(null);
-
-  agentIdRef.current = input.agentId;
-  readinessRef.current = input.isAuthoritativeHistoryReady;
-  renderStrategyRef.current = input.renderStrategy;
-  transportBehaviorRef.current = input.transportBehavior;
-  getMeasurementStateRef.current = input.getMeasurementState;
-  isNearBottomRef.current = input.isNearBottom;
-  scrollToBottomRef.current = input.scrollToBottom;
-
-  if (!driverRef.current) {
-    driverRef.current = __private__.createBottomAnchorControllerDriver({
-      getAgentId: () => agentIdRef.current,
-      getIsAuthoritativeHistoryReady: () => readinessRef.current,
-      getRenderStrategy: () => renderStrategyRef.current,
-      getTransportBehavior: () => transportBehaviorRef.current,
-      getMeasurementState: () => getMeasurementStateRef.current(),
-      isNearBottom: () => isNearBottomRef.current(),
-      scrollToBottom: (animated) => scrollToBottomRef.current(animated),
-      onModeChange: (nextMode) => setMode(nextMode),
-      scheduleFrame: ({ callback, delayFrames }) =>
-        scheduleAnimationFrameWithDelay({ callback, delayFrames }),
-      cancelFrame: (handle) => cancelScheduledAnimationFrame(handle),
-    });
-  }
-
-  useEffect(() => {
-    driverRef.current?.resetForAgent();
-  }, [input.agentId]);
-
-  useEffect(() => {
-    driverRef.current?.applyRouteRequest(input.routeRequest);
-  }, [input.routeRequest]);
-
-  useEffect(() => {
-    driverRef.current?.notifyAuthoritativeHistoryMaybeChanged();
-  }, [input.isAuthoritativeHistoryReady]);
-
-  useEffect(() => {
-    return () => {
-      driverRef.current?.destroy();
-      driverRef.current = null;
-    };
-  }, []);
-
-  return {
-    mode,
-    requestLocalAnchor(request: BottomAnchorLocalRequest) {
-      driverRef.current?.requestLocalAnchor(request);
-    },
-    beginUserScroll() {
-      driverRef.current?.beginUserScroll();
-    },
-    endUserScroll(params: { isNearBottom: boolean }) {
-      driverRef.current?.endUserScroll(params);
-    },
-    detachByUser() {
-      driverRef.current?.detachByUser();
-    },
-    handleViewportLayout() {},
-    handleViewportMetricsChange(params: {
-      previousViewportWidth: number;
-      viewportWidth: number;
-      previousViewportHeight: number;
-      viewportHeight: number;
-    }) {
-      driverRef.current?.handleViewportMetricsChange(params);
-    },
-    handleContentSizeChange(params: { previousContentHeight: number; contentHeight: number }) {
-      driverRef.current?.handleContentSizeChange(params);
-    },
-    prepareForStickyViewportChange() {
-      driverRef.current?.prepareForStickyViewportChange();
-    },
-    prepareForStickyContentChange() {
-      driverRef.current?.prepareForStickyContentChange();
-    },
-    handleScrollNearBottomChange(params: { nextIsNearBottom: boolean; scrollDelta: number }) {
-      driverRef.current?.handleScrollNearBottomChange(params);
-    },
-    reevaluate(animated = false) {
-      driverRef.current?.reevaluate(animated);
-    },
-  };
-}

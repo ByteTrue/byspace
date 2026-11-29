@@ -46,8 +46,6 @@ export interface HostStartupRouteTarget {
   serverId: string | null;
 }
 
-export type StartupRouteTarget = IndexStartupRouteTarget | HostStartupRouteTarget;
-
 interface ResolveStartupRouteBaseInput {
   hostRegistryStatus: StartupRegistryStatus;
   hosts: readonly { serverId: string }[];

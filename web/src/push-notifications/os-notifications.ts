@@ -70,10 +70,6 @@ async function ensureNotificationPermission(): Promise<boolean> {
   return result;
 }
 
-export async function ensureOsNotificationPermission(): Promise<boolean> {
-  return await ensureNotificationPermission();
-}
-
 function hasNotificationClickTarget(data: Record<string, unknown> | undefined): boolean {
   const target = resolveNotificationTarget(data);
   return target.serverId !== null || target.agentId !== null || target.workspaceId !== null;

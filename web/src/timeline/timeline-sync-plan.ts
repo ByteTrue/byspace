@@ -25,11 +25,6 @@ export interface ProjectedTimelineBeforeFetchPlan {
   projection: "projected";
 }
 
-export type ProjectedTimelineFetchPlan =
-  | ProjectedTimelineTailFetchPlan
-  | ProjectedTimelineAfterFetchPlan
-  | ProjectedTimelineBeforeFetchPlan;
-
 export type ProjectedTimelineForwardFetchPlan =
   | ProjectedTimelineTailFetchPlan
   | ProjectedTimelineAfterFetchPlan;

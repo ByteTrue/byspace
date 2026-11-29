@@ -85,7 +85,3 @@ export function parseMermaidRuntimeMessage(value: unknown): MermaidRuntimeMessag
   }
   return null;
 }
-
-export function serializeMermaidRuntimeRenderMessage(message: MermaidRuntimeRenderMessage): string {
-  return JSON.stringify(message).replace(/<\/script/gi, "<\\/script");
-}

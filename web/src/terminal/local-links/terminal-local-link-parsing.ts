@@ -22,7 +22,6 @@ export interface TerminalLinkPartialRange {
   text: string;
 }
 
-const linkSuffixRegexEol = generateLinkSuffixRegex(true);
 const linkSuffixRegex = generateLinkSuffixRegex(false);
 
 function generateLinkSuffixRegex(eolOnly: boolean): RegExp {
@@ -43,10 +42,6 @@ function generateLinkSuffixRegex(eolOnly: boolean): RegExp {
   ];
 
   return new RegExp(`(${clauses.join("|").replace(/ /g, "[\u00A0 ]")})`, eolOnly ? undefined : "g");
-}
-
-export function getTerminalLinkSuffix(link: string): TerminalLinkSuffix | null {
-  return toLinkSuffix(linkSuffixRegexEol.exec(link));
 }
 
 function detectLinkSuffixes(line: string): TerminalLinkSuffix[] {

@@ -104,10 +104,6 @@ export const DraftStoreStateSchema: z.ZodType<DraftStoreState> = z.strictObject(
   createModalDraft: DraftRecordSchema.nullable(),
 });
 
-export function isAttachmentMetadata(value: unknown): value is AttachmentMetadata {
-  return AttachmentMetadataSchema.safeParse(value).success;
-}
-
 export function normalizeAttachmentMetadata(image: AttachmentMetadata): AttachmentMetadata {
   return {
     id: image.id,
@@ -122,10 +118,6 @@ export function normalizeAttachmentMetadata(image: AttachmentMetadata): Attachme
       ? { byteSize: image.byteSize }
       : {}),
   };
-}
-
-export function isUserComposerAttachment(value: unknown): value is UserComposerAttachment {
-  return UserComposerAttachmentSchema.safeParse(value).success;
 }
 
 export function normalizeComposerAttachment(

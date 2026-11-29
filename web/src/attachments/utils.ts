@@ -182,14 +182,3 @@ export function localFileSourceToPath(source: string): string {
   }
   return normalizeWindowsDrivePath(path);
 }
-
-export function getFileExtensionFromName(fileName: string | null | undefined): string {
-  if (!fileName) {
-    return "";
-  }
-  const idx = fileName.lastIndexOf(".");
-  if (idx <= 0 || idx === fileName.length - 1) {
-    return "";
-  }
-  return fileName.slice(idx);
-}

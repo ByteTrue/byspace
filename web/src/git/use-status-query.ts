@@ -44,25 +44,3 @@ export function useCheckoutStatusQuery({ serverId, cwd }: UseCheckoutStatusQuery
     error: query.error,
   };
 }
-
-/**
- * Subscribe to checkout status updates from the React Query cache without
- * initiating a fetch. Useful for list rows where a parent component prefetches
- * only the visible agents.
- */
-export function useCheckoutStatusCacheOnly({ serverId, cwd }: UseCheckoutStatusQueryOptions) {
-  const { t } = useTranslation();
-  const client = useHostRuntimeClient(serverId);
-
-  return useQuery({
-    queryKey: checkoutStatusQueryKey(serverId, cwd),
-    queryFn: async () => {
-      if (!client) {
-        throw new Error(t("common.errors.daemonClientUnavailable"));
-      }
-      return await fetchCheckoutStatus({ client, serverId, cwd });
-    },
-    enabled: false,
-    staleTime: CHECKOUT_STATUS_STALE_TIME,
-  });
-}
