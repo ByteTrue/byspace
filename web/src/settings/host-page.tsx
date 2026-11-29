@@ -117,12 +117,6 @@ function formatHostConnectionLabel(connection: HostConnection, t: TFunction): st
   if (connection.type === "relay") {
     return `${t("settings.host.badges.relay")} (${connection.relayEndpoint})`;
   }
-  if (connection.type === "directSocket" || connection.type === "directPipe") {
-    return `${t("settings.host.badges.local")} (${connection.path})`;
-  }
-  if (connection.type === "remoteSsh") {
-    return `${t("settings.host.badges.remoteSsh")} (${connection.host})`;
-  }
   return `TCP (${connection.endpoint})`;
 }
 
@@ -136,18 +130,6 @@ function formatActiveConnectionBadge(
     return {
       icon: <Globe size={theme.iconSize.sm} color={theme.colors.foregroundMuted} />,
       text: t("settings.host.badges.relay"),
-    };
-  }
-  if (activeConnection.type === "directSocket" || activeConnection.type === "directPipe") {
-    return {
-      icon: <Monitor size={theme.iconSize.sm} color={theme.colors.foregroundMuted} />,
-      text: t("settings.host.badges.local"),
-    };
-  }
-  if (activeConnection.type === "remoteSsh") {
-    return {
-      icon: <Globe size={theme.iconSize.sm} color={theme.colors.foregroundMuted} />,
-      text: t("settings.host.badges.remoteSsh"),
     };
   }
   return {

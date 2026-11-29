@@ -51,11 +51,7 @@ function formatConnectionEndpoint(endpoint: string): string {
   return endpoint.replace(/:(?:443|80)$/, "");
 }
 
-// Socket/pipe transports have no host:port, so they read as "Local".
 function formatActiveConnectionLabel(connection: ActiveConnection): string {
-  if (connection.type === "directSocket" || connection.type === "directPipe") {
-    return "Local";
-  }
   return formatConnectionEndpoint(connection.endpoint);
 }
 

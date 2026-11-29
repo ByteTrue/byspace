@@ -8,7 +8,6 @@ import type { HostProfile } from "@/types/host-connection";
 import { getHostRuntimeStore, isHostRuntimeConnected, useHosts } from "@/runtime/host-runtime";
 import { isBySpaceHostedAppBaseUrl } from "@bytetrue/protocol/release-channel";
 import { AddHostModal } from "@/hosts/add-host-modal";
-import { AddRemoteSshHostModal } from "@/hosts/add-remote-ssh-host-modal";
 import { PairLinkModal } from "@/hosts/pair-link-modal";
 import { SetupGuideModal } from "@/app/setup-guide-modal";
 import { Button } from "@/ui/button";
@@ -75,7 +74,6 @@ export function WelcomeScreen({ onHostAdded }: WelcomeScreenProps) {
   const appVersion = resolveAppVersion();
   const appVersionText = formatVersionWithPrefix(appVersion);
   const [isDirectOpen, setIsDirectOpen] = useState(false);
-  const [isRemoteSshOpen, setIsRemoteSshOpen] = useState(false);
   const [isPasteLinkOpen, setIsPasteLinkOpen] = useState(false);
   const [isSetupGuideOpen, setIsSetupGuideOpen] = useState(false);
   const hosts = useHosts();
@@ -96,7 +94,6 @@ export function WelcomeScreen({ onHostAdded }: WelcomeScreenProps) {
 
   const handleOpenDirect = useCallback(() => setIsDirectOpen(true), []);
   const handleCloseDirect = useCallback(() => setIsDirectOpen(false), []);
-  const handleCloseRemoteSsh = useCallback(() => setIsRemoteSshOpen(false), []);
   const handleOpenPasteLink = useCallback(() => setIsPasteLinkOpen(true), []);
   const handleClosePasteLink = useCallback(() => setIsPasteLinkOpen(false), []);
   const handleOpenSetupGuide = useCallback(() => setIsSetupGuideOpen(true), []);
@@ -186,12 +183,6 @@ export function WelcomeScreen({ onHostAdded }: WelcomeScreenProps) {
           <AddHostModal
             visible={isDirectOpen}
             onClose={handleCloseDirect}
-            onSaved={handleHostSaved}
-          />
-
-          <AddRemoteSshHostModal
-            visible={isRemoteSshOpen}
-            onClose={handleCloseRemoteSsh}
             onSaved={handleHostSaved}
           />
 

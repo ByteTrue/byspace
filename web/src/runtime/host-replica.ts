@@ -53,15 +53,9 @@ function connectionKey(serverId: string, connection: HostProfile["connections"][
   if (connection.type === "relay") {
     return `${serverId}/relay/${normalizeEndpoint(connection.relayEndpoint)}`;
   }
-  if (connection.type === "directTcp") {
-    // Normalize the endpoint, or a host entered as `localhost` will not match the same host the
-    // daemon reports as `127.0.0.1` and the remembered password is dropped.
-    return `${serverId}/direct/${normalizeEndpoint(connection.endpoint)}`;
-  }
-  if (connection.type === "remoteSsh") {
-    return `${serverId}/ssh/${connection.host}`;
-  }
-  return `${serverId}/${connection.type}/${connection.path}`;
+  // Normalize the endpoint, or a host entered as `localhost` will not match the same host the
+  // daemon reports as `127.0.0.1` and the remembered password is dropped.
+  return `${serverId}/direct/${normalizeEndpoint(connection.endpoint)}`;
 }
 
 export function rememberPasswords(

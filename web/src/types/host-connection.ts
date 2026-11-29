@@ -8,11 +8,6 @@ import {
   type DirectTcpHostConnection,
 } from "@bytetrue/protocol/host-connection-schema";
 import {
-  DEFAULT_SSH_DAEMON_PORT,
-  validatePort,
-  validateSshHost,
-} from "@bytetrue/protocol/ssh-transport";
-import {
   type HostAppearance,
   defaultHostAppearance,
   HostAppearanceSchema,
@@ -21,27 +16,6 @@ import {
 import { z } from "zod";
 
 export { DirectTcpHostConnectionSchema, type DirectTcpHostConnection };
-
-export interface DirectSocketHostConnection {
-  id: string;
-  type: "directSocket";
-  path: string;
-}
-
-export interface DirectPipeHostConnection {
-  id: string;
-  type: "directPipe";
-  path: string;
-}
-
-export interface RemoteSshHostConnection {
-  id: string;
-  type: "remoteSsh";
-  host: string;
-  sshPort?: number;
-  daemonPort?: number;
-  password?: string;
-}
 
 export interface RelayHostConnection {
   id: string;
@@ -54,12 +28,7 @@ export interface RelayHostConnection {
   password?: string;
 }
 
-export type HostConnection =
-  | DirectTcpHostConnection
-  | DirectSocketHostConnection
-  | DirectPipeHostConnection
-  | RemoteSshHostConnection
-  | RelayHostConnection;
+export type HostConnection = DirectTcpHostConnection | RelayHostConnection;
 
 export type HostLifecycle = Record<string, never>;
 
@@ -137,15 +106,6 @@ function hostConnectionEquals(left: HostConnection, right: HostConnection): bool
       left.password === right.password
     );
   }
-  if (left.type === "directSocket" && right.type === "directSocket") {
-    return left.path === right.path;
-  }
-  if (left.type === "directPipe" && right.type === "directPipe") {
-    return left.path === right.path;
-  }
-  if (left.type === "remoteSsh" && right.type === "remoteSsh") {
-    return remoteSshConnectionEquals(left, right);
-  }
   if (left.type === "relay" && right.type === "relay") {
     return (
       left.relayEndpoint === right.relayEndpoint &&
@@ -156,18 +116,6 @@ function hostConnectionEquals(left: HostConnection, right: HostConnection): bool
   }
 
   return false;
-}
-
-function remoteSshConnectionEquals(
-  left: RemoteSshHostConnection,
-  right: RemoteSshHostConnection,
-): boolean {
-  return (
-    left.host === right.host &&
-    left.sshPort === right.sshPort &&
-    left.daemonPort === right.daemonPort &&
-    left.password === right.password
-  );
 }
 
 function hostLifecycleEquals(left: HostLifecycle, right: HostLifecycle): boolean {
@@ -292,32 +240,6 @@ export function connectionFromListen(listen: string): HostConnection | null {
     return null;
   }
 
-  if (normalizedListen.startsWith("pipe://")) {
-    const path = normalizedListen.slice("pipe://".length).trim();
-    return path ? { id: `pipe:${path}`, type: "directPipe", path } : null;
-  }
-
-  if (normalizedListen.startsWith("unix://")) {
-    const path = normalizedListen.slice("unix://".length).trim();
-    return path ? { id: `socket:${path}`, type: "directSocket", path } : null;
-  }
-
-  if (normalizedListen.startsWith("\\\\.\\pipe\\")) {
-    return {
-      id: `pipe:${normalizedListen}`,
-      type: "directPipe",
-      path: normalizedListen,
-    };
-  }
-
-  if (normalizedListen.startsWith("/")) {
-    return {
-      id: `socket:${normalizedListen}`,
-      type: "directSocket",
-      path: normalizedListen,
-    };
-  }
-
   try {
     const endpoint = normalizeLoopbackToLocalhost(normalizeHostPort(normalizedListen));
     return {
@@ -330,63 +252,12 @@ export function connectionFromListen(listen: string): HostConnection | null {
   }
 }
 
-export function createRemoteSshHostConnection(input: {
-  host: string;
-  sshPort?: number;
-  daemonPort?: number;
-  password?: string;
-}): RemoteSshHostConnection {
-  const host = validateSshHost(input.host);
-  const sshPort = input.sshPort === undefined ? undefined : validatePort(input.sshPort, "SSH port");
-
-  const daemonPort =
-    input.daemonPort === undefined || input.daemonPort === DEFAULT_SSH_DAEMON_PORT
-      ? undefined
-      : validatePort(input.daemonPort, "Daemon port");
-
-  const password = input.password?.trim();
-
-  const id = [
-    "ssh",
-    encodeURIComponent(host),
-    sshPort === undefined ? "" : String(sshPort),
-    daemonPort === undefined ? "" : String(daemonPort),
-  ].join(":");
-
-  return {
-    id,
-    type: "remoteSsh",
-    host,
-    ...(sshPort !== undefined ? { sshPort } : {}),
-    ...(daemonPort !== undefined ? { daemonPort } : {}),
-    ...(password ? { password } : {}),
-  };
-}
-
 const StoredHostConnectionSchema = z.discriminatedUnion("type", [
   z.strictObject({
     id: z.string().optional(),
     type: z.literal("directTcp"),
     endpoint: z.string(),
     useTls: z.boolean().optional(),
-    password: z.string().optional(),
-  }),
-  z.strictObject({
-    id: z.string().optional(),
-    type: z.literal("directSocket"),
-    path: z.string(),
-  }),
-  z.strictObject({
-    id: z.string().optional(),
-    type: z.literal("directPipe"),
-    path: z.string(),
-  }),
-  z.strictObject({
-    id: z.string().optional(),
-    type: z.literal("remoteSsh"),
-    host: z.string(),
-    sshPort: z.number().optional(),
-    daemonPort: z.number().optional(),
     password: z.string().optional(),
   }),
   z.strictObject({
@@ -437,26 +308,6 @@ function normalizeStoredConnection(connection: StoredHostConnection): HostConnec
         type: "directTcp",
         endpoint,
         useTls: connection.useTls,
-        ...(connection.password !== undefined ? { password: connection.password } : {}),
-      });
-    } catch {
-      return null;
-    }
-  }
-  if (connection.type === "directSocket") {
-    const path = connection.path.trim();
-    return path ? { id: `socket:${path}`, type: "directSocket", path } : null;
-  }
-  if (connection.type === "directPipe") {
-    const path = connection.path.trim();
-    return path ? { id: `pipe:${path}`, type: "directPipe", path } : null;
-  }
-  if (connection.type === "remoteSsh") {
-    try {
-      return createRemoteSshHostConnection({
-        host: connection.host,
-        ...(connection.sshPort !== undefined ? { sshPort: connection.sshPort } : {}),
-        ...(connection.daemonPort !== undefined ? { daemonPort: connection.daemonPort } : {}),
         ...(connection.password !== undefined ? { password: connection.password } : {}),
       });
     } catch {

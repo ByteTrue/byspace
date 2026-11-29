@@ -160,16 +160,6 @@ export async function buildClientConfig(
     ...(options?.trace ? { trace: options.trace } : {}),
   };
 
-  if (connection.type === "directSocket" || connection.type === "directPipe") {
-    throw new Error(
-      "Socket/pipe daemon transports were desktop-only and are retired (issue 025 A3).",
-    );
-  }
-
-  if (connection.type === "remoteSsh") {
-    throw new Error("Remote SSH access is retired (issue 025 A5).");
-  }
-
   if (connection.type === "directTcp") {
     return {
       ...base,
@@ -272,11 +262,7 @@ interface ProbeOptions {
 
 function resolveTimeout(connection: HostConnection, options?: ProbeOptions): number {
   if (options?.timeoutMs) return options.timeoutMs;
-  if (connection.type === "relay") return 10_000;
-  // Remote SSH may pause on a host-key fingerprint dialog, so the window is
-  // wider than a plain connection timeout.
-  if (connection.type === "remoteSsh") return 180_000;
-  return 6_000;
+  return connection.type === "relay" ? 10_000 : 6_000;
 }
 
 export function connectToDaemon(

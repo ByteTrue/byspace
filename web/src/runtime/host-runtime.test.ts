@@ -1758,9 +1758,13 @@ describe("HostRuntimeStore", () => {
           serverId: "srv_legacy",
           label: "Legacy",
           connections: [
-            { id: "socket:/tmp/legacy.sock", type: "directSocket", path: "/tmp/legacy.sock" },
+            {
+              id: "direct:localhost:6777",
+              type: "directTcp",
+              endpoint: "localhost:6777",
+            },
           ],
-          preferredConnectionId: "socket:/tmp/legacy.sock",
+          preferredConnectionId: "direct:localhost:6777",
         },
       ]),
     );

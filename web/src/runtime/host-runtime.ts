@@ -9,7 +9,6 @@ import {
 } from "@bytetrue/client/internal/daemon-client";
 import {
   connectionFromListen,
-  createRemoteSshHostConnection,
   normalizeStoredHostProfile,
   upsertHostConnectionInProfiles,
   registryHasConnection,
@@ -79,9 +78,6 @@ export type HostRegistryStatus = "loading" | "ready";
 
 export type ActiveConnection =
   | { type: "directTcp"; endpoint: string; display: string }
-  | { type: "directSocket"; endpoint: string; display: "socket" }
-  | { type: "directPipe"; endpoint: string; display: "pipe" }
-  | { type: "remoteSsh"; endpoint: string; display: string }
   | { type: "relay"; endpoint: string; display: "relay" };
 
 export type HostRuntimeAgentDirectoryStatus =
@@ -208,27 +204,6 @@ const ADAPTIVE_SWITCH_CONSECUTIVE_PROBES = 3;
 const CONFIGURED_OVERRIDE_BOOTSTRAP_RETRY_MS = 1_000;
 
 function toActiveConnection(connection: HostConnection): ActiveConnection {
-  if (connection.type === "directSocket") {
-    return {
-      type: "directSocket",
-      endpoint: connection.path,
-      display: "socket",
-    };
-  }
-  if (connection.type === "directPipe") {
-    return {
-      type: "directPipe",
-      endpoint: connection.path,
-      display: "pipe",
-    };
-  }
-  if (connection.type === "remoteSsh") {
-    return {
-      type: "remoteSsh",
-      endpoint: connection.host,
-      display: connection.host,
-    };
-  }
   if (connection.type === "directTcp") {
     return {
       type: "directTcp",
@@ -536,14 +511,6 @@ function createDefaultDeps(): HostRuntimeControllerDeps {
         trace: nativePerformanceTrace,
         providerSnapshots: "wire",
       } satisfies Omit<DaemonClientConfig, "url">;
-      if (connection.type === "directSocket" || connection.type === "directPipe") {
-        throw new Error(
-          "Socket/pipe daemon transports were desktop-only and are retired (issue 025 A3).",
-        );
-      }
-      if (connection.type === "remoteSsh") {
-        throw new Error("Remote SSH access is retired (issue 025 A5).");
-      }
       if (connection.type === "directTcp") {
         assertDirectTcpConnectionAllowed(connection);
         return new DaemonClient({
@@ -1887,19 +1854,6 @@ export class HostRuntimeStore {
     });
   }
 
-  async probeAndUpsertRemoteSshConnection(input: {
-    host: string;
-    sshPort?: number;
-    daemonPort?: number;
-    password?: string;
-    label?: string;
-  }): Promise<{ profile: HostProfile; serverId: string; hostname: string | null }> {
-    return this.probeAndUpsertConnection({
-      label: input.label,
-      connection: createRemoteSshHostConnection(input),
-    });
-  }
-
   async upsertRelayConnection(input: {
     serverId: string;
     relayEndpoint: string;
@@ -2834,13 +2788,6 @@ export interface HostMutations {
     password?: string;
     label?: string;
   }) => Promise<{ profile: HostProfile; serverId: string; hostname: string | null }>;
-  probeAndUpsertRemoteSshConnection: (input: {
-    host: string;
-    sshPort?: number;
-    daemonPort?: number;
-    password?: string;
-    label?: string;
-  }) => Promise<{ profile: HostProfile; serverId: string; hostname: string | null }>;
   upsertRelayConnection: (input: {
     serverId: string;
     relayEndpoint: string;
@@ -2872,7 +2819,6 @@ export function useHostMutations(): HostMutations {
     () => ({
       upsertDirectConnection: (input) => store.upsertDirectConnection(input),
       probeAndUpsertDirectConnection: (input) => store.probeAndUpsertDirectConnection(input),
-      probeAndUpsertRemoteSshConnection: (input) => store.probeAndUpsertRemoteSshConnection(input),
       upsertRelayConnection: (input) => store.upsertRelayConnection(input),
       upsertConnectionFromOffer: (offer, label, password) =>
         store.upsertConnectionFromOffer(offer, label, password),

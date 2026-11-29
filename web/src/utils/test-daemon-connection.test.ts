@@ -228,38 +228,6 @@ describe("test-daemon-connection connectToDaemon", () => {
     expect(probe.createdConfigs()[0]?.transportFactory).toBeUndefined();
   });
 
-  it("rejects retired socket/pipe transports", async () => {
-    const { connectToDaemon } = await import("./test-daemon-connection");
-    await expect(
-      connectToDaemon(
-        {
-          id: "socket:/tmp/byspace.sock",
-          type: "directSocket",
-          path: "/tmp/byspace.sock",
-        },
-        undefined,
-        probe.deps,
-      ),
-    ).rejects.toThrow(/retired/);
-  });
-
-  it("rejects retired Remote SSH connections", async () => {
-    const { connectToDaemon } = await import("./test-daemon-connection");
-    await expect(
-      connectToDaemon(
-        {
-          id: "ssh:deploy%40example.com:2222:%2Fkeys%2Fbyspace",
-          type: "remoteSsh",
-          host: "deploy@example.com",
-          sshPort: 2222,
-          daemonPort: 7777,
-        },
-        undefined,
-        probe.deps,
-      ),
-    ).rejects.toThrow(/retired/);
-  });
-
   it("passes direct TCP connection passwords into the client config", async () => {
     const { connectToDaemon } = await import("./test-daemon-connection");
     const result = await connectToDaemon(

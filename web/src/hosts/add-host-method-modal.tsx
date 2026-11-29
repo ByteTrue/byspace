@@ -17,7 +17,6 @@ export interface AddHostMethodModalProps {
   visible: boolean;
   onClose: () => void;
   onDirectConnection: () => void;
-  onRemoteSsh: () => void;
   onPasteLink: () => void;
 }
 

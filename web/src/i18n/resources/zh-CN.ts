@@ -1542,10 +1542,6 @@ export const zhCN: TranslationResources = {
         title: "直接连接",
         description: "本地网络或 VPN。",
       },
-      remoteSsh: {
-        title: "远程 SSH",
-        description: "通过桌面 SSH 客户端连接。",
-      },
       scanQr: {
         title: "扫描二维码",
         description: "加密 relay 连接。",
@@ -1594,39 +1590,6 @@ export const zhCN: TranslationResources = {
         tlsError: "TLS 错误。只有 daemon 前方有 TLS terminator 时，直接连接才使用 SSL。",
         unableToConnect: "无法连接。请检查 host/port，并确认 daemon 可达。",
         details: "详情：{{detail}}",
-      },
-    },
-    remoteSsh: {
-      title: "远程 SSH",
-      helper: "连接到远程主机上运行的 BySpace 守护进程。",
-      fields: {
-        target: "SSH 主机",
-        password: "密码",
-        passwordOptional: "可选 - 密码认证时填写",
-      },
-      passwordVisibility: {
-        show: "显示密码",
-        hide: "隐藏密码",
-      },
-      actions: {
-        cancel: "取消",
-        connect: "连接",
-        connecting: "正在连接...",
-      },
-      hostKey: {
-        title: "验证主机指纹",
-        firstUseMessage: "首次连接 {{target}},请核对主机指纹:",
-        changedWarning:
-          "{{target}} 的主机指纹与上次连接相比已变化。可能是服务器重装,也可能存在中间人攻击。",
-        pinnedFingerprint: "之前的指纹:{{fingerprint}}",
-        help: "仅当指纹与服务提供方告知的一致时才信任并连接。",
-        trust: "信任并连接",
-        reject: "取消",
-      },
-      errors: {
-        targetRequired: "SSH 主机为必填项",
-        invalidTarget: "请输入有效的 SSH 主机，如 user@host",
-        failedToConnect: "无法通过 SSH 连接。{{detail}}",
       },
     },
     link: {
@@ -2257,8 +2220,6 @@ export const zhCN: TranslationResources = {
       notFound: "Host 未找到",
       badges: {
         relay: "Relay",
-        local: "本地",
-        remoteSsh: "远程 SSH",
       },
       connections: {
         title: "连接",

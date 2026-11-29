@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { defaultHostAppearance } from "@/hosts/appearance";
 import {
-  createRemoteSshHostConnection,
   normalizeStoredHostProfile,
   orderHostsLocalFirst,
   resolveActiveHostServerId,
@@ -123,9 +122,7 @@ describe("normalizeStoredHostProfile", () => {
   it("gives a host stored before appearance existed the default appearance", () => {
     const profile = normalizeStoredHostProfile({
       serverId: "srv_old",
-      connections: [
-        { id: "socket:/tmp/byspace.sock", type: "directSocket", path: "/tmp/byspace.sock" },
-      ],
+      connections: [{ id: "direct:localhost:6777", type: "directTcp", endpoint: "localhost:6777" }],
     });
 
     expect(profile?.appearance).toEqual({ color: "none", badgeDisplay: "auto" });
@@ -135,9 +132,7 @@ describe("normalizeStoredHostProfile", () => {
     const profile = normalizeStoredHostProfile({
       serverId: "srv_legacy_appearance",
       appearance: { color: "teal", badgeDisplay: null },
-      connections: [
-        { id: "socket:/tmp/byspace.sock", type: "directSocket", path: "/tmp/byspace.sock" },
-      ],
+      connections: [{ id: "direct:localhost:6777", type: "directTcp", endpoint: "localhost:6777" }],
     });
 
     expect(profile?.appearance).toEqual({ color: "teal", badgeDisplay: "auto" });
@@ -147,99 +142,18 @@ describe("normalizeStoredHostProfile", () => {
     const profile = normalizeStoredHostProfile({
       serverId: "srv_new",
       appearance: { color: "teal", badgeDisplay: "icon" },
-      connections: [
-        { id: "socket:/tmp/byspace.sock", type: "directSocket", path: "/tmp/byspace.sock" },
-      ],
+      connections: [{ id: "direct:localhost:6777", type: "directTcp", endpoint: "localhost:6777" }],
     });
 
     expect(profile?.appearance).toEqual({ color: "teal", badgeDisplay: "icon" });
-  });
-
-  it("normalizes stored Remote SSH connection parameters", () => {
-    const profile = normalizeStoredHostProfile({
-      serverId: "srv_ssh",
-      connections: [
-        {
-          type: "remoteSsh",
-          host: " deploy@example.com ",
-          sshPort: 2222,
-          daemonPort: 7777,
-        },
-      ],
-    });
-
-    expect(profile?.connections[0]).toEqual({
-      id: "ssh:deploy%40example.com:2222:7777",
-      type: "remoteSsh",
-      host: "deploy@example.com",
-      sshPort: 2222,
-      daemonPort: 7777,
-    });
-  });
-
-  it("keeps the password on a stored Remote SSH connection", () => {
-    const profile = normalizeStoredHostProfile({
-      serverId: "srv_ssh_pw",
-      connections: [
-        {
-          type: "remoteSsh",
-          host: "deploy@example.com",
-          password: " secret ",
-        },
-      ],
-    });
-
-    expect(profile?.connections[0]).toEqual({
-      id: "ssh:deploy%40example.com::",
-      type: "remoteSsh",
-      host: "deploy@example.com",
-      password: "secret",
-    });
-  });
-});
-
-describe("createRemoteSshHostConnection", () => {
-  it("keeps optional SSH settings absent", () => {
-    expect(createRemoteSshHostConnection({ host: "build-box" })).toEqual({
-      id: "ssh:build-box::",
-      type: "remoteSsh",
-      host: "build-box",
-    });
-  });
-
-  it("stores a trimmed password when provided", () => {
-    expect(createRemoteSshHostConnection({ host: "build-box", password: " s3cret " })).toEqual({
-      id: "ssh:build-box::",
-      type: "remoteSsh",
-      host: "build-box",
-      password: "s3cret",
-    });
-    expect(createRemoteSshHostConnection({ host: "build-box", password: "   " })).toEqual({
-      id: "ssh:build-box::",
-      type: "remoteSsh",
-      host: "build-box",
-    });
-  });
-
-  it("rejects invalid SSH destinations and ports", () => {
-    expect(() => createRemoteSshHostConnection({ host: "" })).toThrow("SSH host is required");
-    expect(() => createRemoteSshHostConnection({ host: "bad host" })).toThrow(
-      "SSH host is invalid",
-    );
-    expect(() => createRemoteSshHostConnection({ host: "build-box", sshPort: 70000 })).toThrow(
-      "SSH port must be between 1 and 65535",
-    );
-    expect(() => createRemoteSshHostConnection({ host: "build-box", daemonPort: 0 })).toThrow(
-      "Daemon port must be between 1 and 65535",
-    );
   });
 });
 
 describe("upsertHostConnectionInProfiles", () => {
   const connection: HostConnection = {
-    id: "socket:/tmp/byspace.sock",
-    type: "directSocket",
-    path: "/tmp/byspace.sock",
+    id: "direct:localhost:6777",
+    type: "directTcp",
+    endpoint: "localhost:6777",
   };
 
   it("gives a newly discovered host the default appearance", () => {
