@@ -3,12 +3,7 @@ import type { DaemonClientConfig } from "@bytetrue/client/internal/daemon-client
 import type { HostConnection } from "@/types/host-connection";
 import { getOrCreateClientId } from "./client-id";
 import { resolveAppVersion } from "./app-version";
-import {
-  buildDaemonWebSocketUrl,
-  buildRelayWebSocketUrl,
-  parseHostPort,
-  shouldUseTlsForDefaultHostedRelay,
-} from "./daemon-endpoints";
+import { buildDaemonWebSocketUrl, buildRelayWebSocketUrl, parseHostPort } from "./daemon-endpoints";
 
 export interface DaemonProbeClient {
   readonly lastError: string | null;
@@ -191,7 +186,7 @@ export async function buildClientConfig(
     ...base,
     url: buildRelayWebSocketUrl({
       endpoint: connection.relayEndpoint,
-      useTls: connection.useTls ?? shouldUseTlsForDefaultHostedRelay(connection.relayEndpoint),
+      useTls: connection.useTls ?? false,
       serverId,
     }),
     ...(connection.password ? { password: connection.password } : {}),

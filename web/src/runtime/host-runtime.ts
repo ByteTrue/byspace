@@ -28,7 +28,6 @@ import {
   decodeOfferFragmentPayload,
   normalizeHostPort,
   normalizeRelayEndpointHostPort,
-  shouldUseTlsForDefaultHostedRelay,
 } from "@/utils/daemon-endpoints";
 import { resolveAppVersion } from "@/utils/app-version";
 import { ConnectionOfferSchema, type ConnectionOffer } from "@bytetrue/protocol/connection-offer";
@@ -561,7 +560,7 @@ function createDefaultDeps(): HostRuntimeControllerDeps {
         ...webSocketConfig,
         url: buildRelayWebSocketUrl({
           endpoint: connection.relayEndpoint,
-          useTls: connection.useTls ?? shouldUseTlsForDefaultHostedRelay(connection.relayEndpoint),
+          useTls: connection.useTls ?? false,
           serverId: host.serverId,
         }),
         ...(connection.password ? { password: connection.password } : {}),

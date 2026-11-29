@@ -9,7 +9,6 @@ import {
   parseHostPort,
   serializeConnectionUri,
   serializeConnectionUriForStorage,
-  shouldUseTlsForDefaultHostedRelay,
   type HostPortParts,
 } from "@bytetrue/protocol/daemon-endpoints";
 
@@ -27,7 +26,6 @@ export {
   parseHostPort,
   serializeConnectionUri,
   serializeConnectionUriForStorage,
-  shouldUseTlsForDefaultHostedRelay,
 };
 
 export function buildRelayWebSocketUrl(params: {
