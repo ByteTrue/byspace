@@ -129,11 +129,7 @@ export async function establishTunnelRule(input: TunnelRuleInput): Promise<Tunne
         // it when the port already has a rule for another host.
         remoteHost: targetHost || DEFAULT_LISTEN_HOST,
         localPort: input.listenPort,
-        // The daemon binds this interface. Loopback is the default and is not sent; anything else
-        // (a Docker bridge, 0.0.0.0) is a deliberate choice the UI warned about first.
-        ...(input.listenHost && !isLoopbackListenHost(input.listenHost)
-          ? { listenHost: input.listenHost }
-          : {}),
+        listenHost: input.listenHost.trim() || DEFAULT_LISTEN_HOST,
         ...(input.label ? { label: input.label } : {}),
       },
     ],
@@ -268,18 +264,10 @@ export function tunnelEndStates(input: {
 // keeps the forwarded port off the network; anything else is a choice the UI should flag.
 export const DEFAULT_LISTEN_HOST = "127.0.0.1";
 
-// isLoopbackTargetHost reports whether a destination is the peer's own machine. Loopback is the
-// daemon default and is not sent, so an older daemon on either side keeps its meaning.
+// isLoopbackTargetHost reports whether a destination is the peer's own machine.
 export function isLoopbackTargetHost(host: string): boolean {
   const trimmed = host.trim().toLowerCase();
   return trimmed === "" || trimmed === "127.0.0.1" || trimmed === "localhost" || trimmed === "::1";
-}
-
-// isLoopbackListenHost reports whether an address is the daemon's default, which is not sent as a
-// listenHost so an older daemon and the stored config both keep the loopback meaning.
-export function isLoopbackListenHost(host: string): boolean {
-  const trimmed = host.trim();
-  return trimmed === "127.0.0.1" || trimmed.toLowerCase() === "localhost";
 }
 
 // listenHostIsOpen reports whether a listen address accepts connections from the network, which is

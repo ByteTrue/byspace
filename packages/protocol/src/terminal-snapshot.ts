@@ -32,8 +32,8 @@ export function renderTerminalSnapshotToAnsi(state: TerminalState): string {
   // Soft-wrapped lines can only be re-wrapped on resize when we know which rows
   // were continuations. With that per-row flag we replay each logical line as one
   // unbroken run (autowrap on) so xterm marks the continuations wrapped and reflows
-  // them. Without it (old daemon) we keep the verbatim per-row replay: autowrap off
-  // plus a hard newline per row.
+  // them. Without it we keep the verbatim per-row replay: autowrap off plus a
+  // hard newline per row.
   const hasWrapInfo = wrapFlags.length === rows.length;
   const lines: string[] = hasWrapInfo ? [] : ["\u001b[?7l"];
 
@@ -90,8 +90,8 @@ function renderTerminalRow(row: TerminalCell[], padToCols?: number): string {
     // An empty char is the placeholder the daemon keeps for the column a double-width
     // character spills into. Writing anything there (a space, historically) would shift the
     // rest of the row one column right per wide character; the wide char itself already
-    // advanced the cursor across this column. Old daemons send a space here and keep the old
-    // behavior. Note the cell still occupies its slot, so column padding math is unchanged.
+    // advanced the cursor across this column. The cell still occupies its slot, so column
+    // padding math is unchanged.
     if (cell.char === "") {
       continue;
     }

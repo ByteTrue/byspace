@@ -30,8 +30,8 @@ interface ServiceView {
  * Host settings toggle for daemon service hosting (issue 043, visibility relaxed in
  * issue 057). Rendered for any host whose daemon has the daemonServiceInstall
  * capability: the install runs inside the daemon's own process on its host machine,
- * so where the browser is open is irrelevant. Old daemons without the capability
- * hide the section instead of faking success.
+ * so where the browser is open is irrelevant. Hosts whose platform cannot install a service
+ * hide the section.
  *
  * The switch reads the daemon-probed service state, never local memory. Unknown state
  * leaves the switch visible but off, with the unknown hint instead of a fake verdict.

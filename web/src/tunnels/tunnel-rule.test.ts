@@ -1,7 +1,6 @@
 import { describe, expect, test } from "vitest";
 import {
   establishTunnelRule,
-  isLoopbackListenHost,
   isLoopbackTargetHost,
   listenHostIsOpen,
   tunnelEndStates,
@@ -67,8 +66,7 @@ describe("establishTunnelRule", () => {
     expect(source.calls).toEqual([]);
   });
 
-  // Loopback is the daemon default and is not sent, so an older daemon keeps its meaning.
-  test("a loopback listen address is not sent to the daemon", async () => {
+  test("a loopback listen address is stated explicitly", async () => {
     const source = fakeClient();
     await establishTunnelRule({
       ...rule,
@@ -77,7 +75,7 @@ describe("establishTunnelRule", () => {
       source: { serverId: "srv_vps", publicKey: "pk_vps", client: source.client },
     });
     const create = source.calls.find((call) => call.method === "create");
-    expect(JSON.stringify(create?.arg)).not.toContain("listenHost");
+    expect(create?.arg).toMatchObject({ forwards: [{ listenHost: "127.0.0.1" }] });
   });
 
   // Anything else is a deliberate interface choice and has to reach the manager, or the listen
@@ -143,8 +141,7 @@ describe("establishTunnelRule", () => {
     expect(create.arg.forwards[0]?.remoteHost).toBe("192.168.1.9");
   });
 
-  // Loopback is the daemon default, and it is still stated: an absent host is what an older app
-  // sends, and the daemon refuses that when one port has two destinations.
+  // Loopback is stated because an absent host is ambiguous when one port has two destinations.
   test("a loopback destination is stated explicitly", async () => {
     const target = fakeClient();
     const source = fakeClient();
@@ -159,17 +156,6 @@ describe("establishTunnelRule", () => {
       arg: { forwards: { remoteHost?: string }[] };
     };
     expect(create.arg.forwards[0]?.remoteHost).toBe("127.0.0.1");
-  });
-});
-
-describe("isLoopbackListenHost", () => {
-  test("recognizes the default addresses and nothing else", () => {
-    expect(isLoopbackListenHost("127.0.0.1")).toBe(true);
-    expect(isLoopbackListenHost("localhost")).toBe(true);
-    expect(isLoopbackListenHost("  127.0.0.1  ")).toBe(true);
-    expect(isLoopbackListenHost("0.0.0.0")).toBe(false);
-    expect(isLoopbackListenHost("172.17.0.1")).toBe(false);
-    expect(isLoopbackListenHost("::")).toBe(false);
   });
 });
 

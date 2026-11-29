@@ -3675,7 +3675,7 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 					}
 				}
 				// Providers that already published their assistant row must not also send the
-				// legacy final-text fallback: the client treats that unsequenced row as a delta.
+				// final-text fallback: the client treats that unsequenced row as a delta.
 				if txt := sess.LastAssistantText(); !hasAssistantRow && txt != "" {
 					s.broadcastSessionMsg("agent_stream", map[string]any{
 						"agentId":   rec.ID,

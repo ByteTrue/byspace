@@ -770,8 +770,8 @@ func (s *Server) handleListTerminals(ctx context.Context, sink frameSink, raw js
 
 // terminalInScope reports whether a terminal belongs to the workspace the caller asked about.
 //
-// Filtering on workspaceId alone is not enough: unscoped terminals, and ones an older client
-// created under a plain cwd, would leak into every list. A workspace owns the terminals whose cwd
+// Filtering on workspaceId alone is not enough: unscoped terminals would leak into every list.
+// A workspace owns the terminals whose cwd
 // sits at or below its root, and the terminal's own workspaceId must agree when both sides know it.
 func (s *Server) terminalInScope(t *terminal.Session, cwd, workspaceID string) bool {
 	if workspaceID != "" && t.WorkspaceID != "" && t.WorkspaceID != workspaceID {

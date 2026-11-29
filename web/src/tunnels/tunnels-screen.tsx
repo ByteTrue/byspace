@@ -31,7 +31,6 @@ import {
   tunnelEndStates,
   listenHostIsOpen,
   isLoopbackTargetHost,
-  isLoopbackListenHost,
   DEFAULT_LISTEN_HOST,
 } from "@/tunnels/tunnel-rule";
 import {
@@ -113,8 +112,7 @@ function parsePortList(raw: string): number[] | null {
   return out;
 }
 
-// buildForwards pins each rule's local port and its destinations. Loopback is the daemon default on
-// both ends and is not sent, so a daemon that does not know a field keeps the visible meaning.
+// buildForwards pins each rule's local port and its destinations.
 function buildForwards(input: {
   remotePorts: number[];
   localPorts?: number[];
@@ -133,10 +131,9 @@ function buildForwards(input: {
     }
     return {
       remotePort,
-      // Always stated, even for loopback: a request that omits the host means "this machine" to an
-      // older daemon only, and the daemon refuses an unstated host when the port has two rules.
+      // Always stated: an omitted host is ambiguous when one port has rules for multiple destinations.
       remoteHost: targetHost || DEFAULT_LISTEN_HOST,
-      ...(boundHost && !isLoopbackListenHost(boundHost) ? { listenHost: boundHost } : {}),
+      listenHost: boundHost || DEFAULT_LISTEN_HOST,
       ...(localPort ? { localPort } : {}),
     };
   });

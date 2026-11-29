@@ -47,9 +47,8 @@ func (s *Server) projectHasNoActiveWorkspaces(projectID string) bool {
 
 // broadcastProjectRemoved tells clients a project is gone.
 //
-// Ported from handleProjectRemoveRequest. The removal rides the workspace update channel with `removedProjectId`, so an
-// old client parses the message and ignores the extra field. Without it the daemon archived the project and the sidebar
-// kept showing it until a full refetch — which read as the removal doing nothing.
+// The removal rides the workspace update channel with `removedProjectId`. Without it the daemon
+// archived the project and the sidebar kept showing it until a full refetch.
 func (s *Server) broadcastProjectRemoved(projectID string, removedWorkspaceIDs []string) {
 	// The client needs at least one update to carry the field; when the project had no active workspaces there is no
 	// workspace id to use, so the project id stands in — the same fallback node uses.

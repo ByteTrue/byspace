@@ -45,9 +45,9 @@ describe("renderTerminalSnapshotToAnsi", () => {
     expect(renderTerminalSnapshotToAnsi(state)).toContain("中文a");
   });
 
-  it("keeps an old daemon's padded wide-character rows byte for byte", () => {
-    // Old daemons send a space for that column. Nothing may reinterpret it: the client cannot
-    // tell it apart from a real space, and guessing would corrupt legitimate content.
+  it("keeps padded wide-character rows byte for byte", () => {
+    // A space cannot be reinterpreted as a wide-character placeholder: the client cannot tell
+    // it apart from a real space, and guessing would corrupt legitimate content.
     const state: TerminalState = {
       rows: 1,
       cols: 6,
@@ -59,7 +59,7 @@ describe("renderTerminalSnapshotToAnsi", () => {
     expect(renderTerminalSnapshotToAnsi(state)).toContain("中 文 a");
   });
 
-  it("falls back to verbatim per-row replay when wrap flags are absent (old daemon)", () => {
+  it("falls back to verbatim per-row replay when wrap flags are absent", () => {
     // No gridWrapped/scrollbackWrapped: the client cannot tell soft-wraps from hard
     // newlines, so it must keep today's exact behaviour rather than guess.
     const state: TerminalState = {

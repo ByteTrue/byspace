@@ -406,9 +406,8 @@ func (s *Server) handleTunnelCreate(ctx context.Context, sink frameSink, raw jso
 	_ = json.Unmarshal(raw, &req)
 
 	registry := s.tunnelRegistry()
-	// A request that does not state a host can only mean this machine's loopback. When the port is also
-	// forwarded to another host, refuse rather than apply it to the wrong rule: that is what an app
-	// from before host support sends for either row.
+	// An omitted destination means loopback. When the same port also forwards to another host,
+	// refuse the ambiguous update rather than applying it to the wrong rule.
 	for _, forward := range req.Config.Forwards {
 		if forward.RemoteHost == nil && registry.PortUsedByHostRule(req.Config.PeerID, forward.RemotePort) {
 			_ = sendSessionMsg(ctx, sink, "tunnel.create.response", map[string]any{
@@ -416,7 +415,7 @@ func (s *Server) handleTunnelCreate(ctx context.Context, sink frameSink, raw jso
 				"peerId":    req.Config.PeerID,
 				"ok":        false,
 				"error": fmt.Sprintf(
-					"port %d is also forwarded to another host; update the app to change this rule",
+					"port %d is also forwarded to another host; specify remoteHost to change this rule",
 					forward.RemotePort,
 				),
 			})

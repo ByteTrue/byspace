@@ -2820,10 +2820,8 @@ export const CreateTerminalRequestSchema = z.object({
   agentId: z.string().optional(),
   command: z.string().optional(),
   args: z.array(z.string()).optional(),
-  // Initial PTY size. Added in v0.1.107; the app no longer sends it (the estimate cache that fed
-  // it was removed — the pane-focus resize claim sizes the PTY instead). Kept and honored
-  // permanently: released v0.1.107 clients still send it, and programmatic callers may pass an
-  // exact size. Daemons without it start at 80x24 and the first resize corrects that.
+  // Optional initial PTY size for programmatic callers. The app uses the pane-focus resize claim
+  // instead; without an initial size the daemon starts at 80x24.
   size: z
     .object({
       rows: z.number().int().positive(),
@@ -5863,8 +5861,7 @@ export const TerminalStateSchema = z.object({
   // Per-row soft-wrap flags aligned 1:1 with `grid` / `scrollback`. `true` means
   // the row continued onto the next row (xterm's GRID_LINE_WRAPPED equivalent),
   // so the client can re-wrap the logical line on resize instead of freezing it
-  // at the snapshot width. Optional: only sent to clients that advertise the
-  // `terminalReflowableSnapshot` capability, so old daemons/clients are unaffected.
+  // at the snapshot width. Snapshots without this metadata use verbatim per-row replay.
   gridWrapped: z.array(z.boolean()).optional(),
   scrollbackWrapped: z.array(z.boolean()).optional(),
 });
