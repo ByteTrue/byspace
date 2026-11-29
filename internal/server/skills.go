@@ -19,20 +19,6 @@ import (
 // SkillTargetIDs are the agent homes BySpace can write, in a stable order.
 var SkillTargetIDs = []string{"agents", "claude"}
 
-// legacySkillNames are retired bundled skills that still need cleanup on disk.
-// Mirrors LEGACY_SKILL_NAMES in node (operations.ts).
-var legacySkillNames = []string{
-	"byspace-advisor",
-	"byspace-chat",
-	"byspace-committee",
-	"byspace-epic",
-	"byspace-handoff",
-	"byspace-help",
-	"byspace-orchestrate",
-	"byspace-orchestrator",
-	"byspace-plugin",
-}
-
 // skillFiles maps a skill-relative file path to its SHA-256.
 type skillFiles map[string]string
 
@@ -73,23 +59,6 @@ func listBundledSkills(sourceDir string) []string {
 		if e.IsDir() {
 			out = append(out, e.Name())
 		}
-	}
-	sort.Slice(out, func(i, j int) bool { return compareStrings(out[i], out[j]) < 0 })
-	return out
-}
-
-// managedSkillNames is every name BySpace owns on disk: shipped now plus retired names.
-func managedSkillNames(available []string) []string {
-	set := make(map[string]bool, len(available)+len(legacySkillNames))
-	for _, n := range available {
-		set[n] = true
-	}
-	for _, n := range legacySkillNames {
-		set[n] = true
-	}
-	out := make([]string, 0, len(set))
-	for n := range set {
-		out = append(out, n)
 	}
 	sort.Slice(out, func(i, j int) bool { return compareStrings(out[i], out[j]) < 0 })
 	return out
@@ -237,7 +206,7 @@ func diffSkills(
 // convergence plan, not a hardcoded label.
 func getSkillsStatus(sourceDir, userHome string, selection map[string]any, selectedTargets []string) skillsStatus {
 	available := listBundledSkills(sourceDir)
-	names := managedSkillNames(available)
+	names := available
 	homes := skillHomes(userHome)
 	selected := make(map[string]bool, len(selectedTargets))
 	if len(selectedTargets) == 0 {
@@ -313,7 +282,7 @@ func containsString(list []string, wanted string) bool {
 // (~/.agents/skills and ~/.claude/skills), mirroring node's uninstallSkills in operations.ts.
 func uninstallSkills(sourceDir, userHome string, selection map[string]any, selectedTargets []string) (skillsStatus, error) {
 	available := listBundledSkills(sourceDir)
-	names := managedSkillNames(available)
+	names := available
 	homes := skillHomes(userHome)
 	var ops []skillOp
 	for _, name := range names {
