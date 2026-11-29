@@ -10,7 +10,7 @@ describe("restartDaemonFromSettings", () => {
       },
     };
 
-    await restartDaemonFromSettings("srv_local", "settings_daemon_restart_srv_local", deps);
+    await restartDaemonFromSettings("settings_daemon_restart_srv_local", deps);
 
     expect(calls).toEqual(["rpc-restart:settings_daemon_restart_srv_local"]);
   });

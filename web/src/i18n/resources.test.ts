@@ -201,9 +201,6 @@ describe("translation resources", () => {
     expect(en.settings.appearance.terminal.options.match).toBe("Match app");
     expect(en.settings.appearance.fonts.interfaceFont).toBe("Interface font");
     expect(en.settings.shortcuts.actions.rebind).toBe("Rebind");
-    expect(en.settings.notifications.playSound).toBe("Play sound");
-    expect(en.settings.notifications.permission).toBe("Notification permission");
-    expect(en.settings.notifications.sentTitle).toBe("Test notification sent");
   });
 
   it("includes Settings expansion keys for the Batch 3B migration", () => {
@@ -292,7 +289,6 @@ describe("translation resources", () => {
   });
 
   it("includes shared utility chrome keys for the Batch 4F migration", () => {
-    expect(en.realtimeVoice.actions.mute).toBe("Mute realtime voice");
     expect(en.rewind.actions.conversation).toBe("Rewind conversation");
     expect(en.rewind.warning).toBe("This action cannot be undone");
     expect(en.diffViewer.empty).toBe("No changes to display");
@@ -431,9 +427,6 @@ describe("translation resources", () => {
     expect(en.common.errors.daemonClientUnavailable).toBe("Daemon client unavailable");
     expect(en.common.errors.daemonClientDisconnected).toBe("Daemon client is disconnected");
     expect(en.common.errors.noFileFound).toBe("No file found for {{token}}");
-    expect(en.common.errors.unexpectedDictationError).toBe(
-      "An unexpected error occurred while handling dictation.",
-    );
     expect(en.common.connectionStatus.online).toBe("Online");
     expect(en.common.connectionStatus.connecting).toBe("Connecting");
     expect(en.common.connectionStatus.offline).toBe("Offline");

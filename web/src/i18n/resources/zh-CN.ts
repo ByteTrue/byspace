@@ -40,7 +40,6 @@ export const zhCN: TranslationResources = {
       daemonClientUnavailable: "Daemon client 不可用",
       daemonClientDisconnected: "Daemon client 已断开连接",
       noFileFound: "未找到 {{token}} 对应的文件",
-      unexpectedDictationError: "处理听写时发生意外错误。",
     },
     connectionStatus: {
       online: "在线",
@@ -1677,13 +1676,6 @@ export const zhCN: TranslationResources = {
       copied: "已复制",
     },
   },
-  realtimeVoice: {
-    actions: {
-      mute: "静音 realtime voice",
-      unmute: "取消静音 realtime voice",
-      stop: "停止 realtime voice 并中断 turn",
-    },
-  },
   rewind: {
     tooltip: "回退到此消息",
     warning: "此操作无法撤销",
@@ -1905,19 +1897,6 @@ export const zhCN: TranslationResources = {
       vimHint: "适用于网页和桌面端的源文件。",
     },
     notifications: {
-      title: "通知",
-      permission: "通知权限",
-      refreshAccessibility: "刷新通知权限",
-      playSound: "播放声音",
-      playSoundHint: "收到桌面通知时播放声音",
-      test: "测试通知",
-      testHint: "使用当前设置发送测试通知",
-      permissionRequired: "测试前请允许访问通知",
-      send: "发送",
-      sending: "正在发送...",
-      sentTitle: "测试通知已发送",
-      sentDescription: "BySpace 已将通知交给操作系统。",
-      sendFailedTitle: "无法发送测试通知",
       webPush: {
         title: "浏览器通知",
         description: "agent 结束或需要你时收到通知，标签页关着也能收到。",

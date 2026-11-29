@@ -234,9 +234,6 @@ jobs:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-          BYSPACE_LOCAL_SPEECH_AUTO_DOWNLOAD: "0"
-          BYSPACE_DICTATION_ENABLED: "0"
-          BYSPACE_VOICE_MODE_ENABLED: "0"
 
       # workers/relay is behind a js/wasm build tag, so go test ./... never sees
       # it. Compiling it here is what keeps a broken Worker from reaching main:
@@ -282,10 +279,6 @@ jobs:
 
       - name: Run Go tests
         run: go test -tags nogui ./...
-        env:
-          BYSPACE_LOCAL_SPEECH_AUTO_DOWNLOAD: "0"
-          BYSPACE_DICTATION_ENABLED: "0"
-          BYSPACE_VOICE_MODE_ENABLED: "0"
 
   app-tests:
     name: app-tests

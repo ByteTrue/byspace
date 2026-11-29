@@ -4,7 +4,6 @@ import net from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { goDaemonBinary } from "./daemon-binary";
-import { withDisabledE2ESpeechEnv } from "./speech-env";
 import { killProcessTree } from "./spawn-node";
 
 // The daemon under test is the Go single binary (internal/, cmd/byspace). The Node daemon
@@ -160,12 +159,12 @@ export async function startIsolatedHostDaemon(
     };
     const spawnOptions: SpawnOptions = {
       cwd: REPO_ROOT,
-      env: withDisabledE2ESpeechEnv({
+      env: {
         ...process.env,
         ...options.environment,
         ...daemonEnv,
         NODE_ENV: "development",
-      }),
+      },
       stdio: ["ignore", "ignore", "pipe"],
       detached: false,
     };

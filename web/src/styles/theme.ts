@@ -810,7 +810,6 @@ export function buildLightTheme(semanticColors: ReturnType<typeof buildLightSema
 export const lightTheme = buildLightTheme(lightSemanticColors);
 
 // Keep compatibility with existing code
-export const theme = darkTheme;
 
 export const THEME_OPTIONS = [
   {

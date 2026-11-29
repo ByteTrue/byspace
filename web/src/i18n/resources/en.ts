@@ -38,7 +38,6 @@ export const en = {
       daemonClientUnavailable: "Daemon client unavailable",
       daemonClientDisconnected: "Daemon client is disconnected",
       noFileFound: "No file found for {{token}}",
-      unexpectedDictationError: "An unexpected error occurred while handling dictation.",
     },
     connectionStatus: {
       online: "Online",
@@ -1710,13 +1709,6 @@ export const en = {
       copied: "Copied",
     },
   },
-  realtimeVoice: {
-    actions: {
-      mute: "Mute realtime voice",
-      unmute: "Unmute realtime voice",
-      stop: "Stop realtime voice and interrupt turn",
-    },
-  },
   rewind: {
     tooltip: "Rewind to this message",
     warning: "This action cannot be undone",
@@ -1938,19 +1930,6 @@ export const en = {
       vimHint: "Applies to source files on web and desktop.",
     },
     notifications: {
-      title: "Notifications",
-      permission: "Notification permission",
-      refreshAccessibility: "Refresh notification permission",
-      playSound: "Play sound",
-      playSoundHint: "Play a sound when a desktop notification arrives",
-      test: "Test notification",
-      testHint: "Send a notification using these settings",
-      permissionRequired: "Allow notification access before testing",
-      send: "Send",
-      sending: "Sending...",
-      sentTitle: "Test notification sent",
-      sentDescription: "BySpace handed the notification to the operating system.",
-      sendFailedTitle: "Unable to send test notification",
       webPush: {
         title: "Browser notifications",
         description:

@@ -142,16 +142,6 @@ export async function createChatAgentFromWorkspaceSetup(
   await messageInput.press("Enter");
 }
 
-/**
- * @deprecated The new workspace screen no longer has a standalone terminal button.
- * Use the daemon API to create a workspace, then open a terminal from the launcher.
- */
-export async function createStandaloneTerminalFromWorkspaceSetup(page: Page): Promise<void> {
-  await workspaceSetupDialog(page)
-    .getByRole("button", { name: /^Terminal Create the workspace/i })
-    .click();
-}
-
 export async function waitForWorkspaceSetupDialogToClose(
   page: Page,
   timeoutMs = 45_000,

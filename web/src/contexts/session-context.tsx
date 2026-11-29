@@ -53,18 +53,6 @@ import { revalidateSessionAfterResume } from "@/contexts/session-resume-revalida
 import { AppState } from "@/platform/app-state";
 import { applyWorktreeCleanupOutcome } from "@/workspace/workspace-archive";
 
-// Re-export types from session-store and draft-store for backward compatibility
-export type { DraftInput } from "@/stores/draft-store";
-export type {
-  Agent,
-  ExplorerEntry,
-  ExplorerFile,
-  ExplorerEntryKind,
-  ExplorerFileKind,
-  ExplorerEncoding,
-  AgentFileExplorerState,
-} from "@/stores/session-store";
-
 const findLatestAssistantMessageText = (items: StreamItem[]): string | null => {
   for (let i = items.length - 1; i >= 0; i -= 1) {
     const item = items[i];
@@ -134,15 +122,6 @@ type WorkspaceSetupProgressPayload = Extract<
   SessionOutboundMessage,
   { type: "workspace_setup_progress" }
 >["payload"];
-
-function notifyVoiceAbortFailure(
-  data: Extract<SessionOutboundMessage, { type: "activity_log" }>["payload"],
-  notifyError: (message: string) => void,
-): void {
-  if (data.type === "error" && data.metadata?.voiceAbortFailed === true) {
-    notifyError(data.content);
-  }
-}
 
 interface SessionProviderSharedProps {
   children?: ReactNode;
@@ -578,13 +557,6 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
       });
     });
 
-    // Audio output playback is retired with voice (issue 025 C8).
-
-    const unsubActivity = client.on("activity_log", (message) => {
-      if (message.type !== "activity_log") return;
-      notifyVoiceAbortFailure(message.payload, toast.error);
-    });
-
     const unsubTerminalAttention = client.on("terminal_attention_required", (message) => {
       if (message.type !== "terminal_attention_required") {
         return;
@@ -619,7 +591,6 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
       unsubStatus();
       unsubPermissionRequest();
       unsubPermissionResolved();
-      unsubActivity();
       unsubTerminalAttention();
     };
   }, [

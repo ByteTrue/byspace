@@ -6,7 +6,6 @@ export interface SettingsDaemonRestartDeps {
 }
 
 export async function restartDaemonFromSettings(
-  _hostServerId: string,
   reason: string,
   deps: SettingsDaemonRestartDeps,
 ): Promise<void> {

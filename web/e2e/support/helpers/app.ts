@@ -55,7 +55,6 @@ export const setWorkingDirectory = async (page: Page, directory: string) => {
     .first();
   await expect(workingDirectorySelect).toBeVisible({ timeout: 30000 });
 
-  const legacyInput = page.getByRole("textbox", { name: "/path/to/project" }).first();
   const directorySearchInput = page.getByRole("textbox", { name: /search directories/i }).first();
   const worktreePicker = page.getByTestId("worktree-attach-picker");
   const worktreeSheetTitle = page.getByText("Select worktree", { exact: true }).first();
@@ -97,9 +96,7 @@ export const setWorkingDirectory = async (page: Page, directory: string) => {
 
   await closeWorktreeSheetIfOpen();
 
-  const pickerInputVisible = async () =>
-    (await directorySearchInput.isVisible().catch(() => false)) ||
-    (await legacyInput.isVisible().catch(() => false));
+  const pickerInputVisible = async () => await directorySearchInput.isVisible().catch(() => false);
 
   if (!(await pickerInputVisible())) {
     await closeBottomSheet();
@@ -112,36 +109,25 @@ export const setWorkingDirectory = async (page: Page, directory: string) => {
   }
 
   const trimmedDirectory = directory.replace(/\/+$/, "");
-  const activeInput = (await directorySearchInput.isVisible().catch(() => false))
-    ? directorySearchInput
-    : legacyInput;
+  await directorySearchInput.fill(trimmedDirectory);
 
-  await activeInput.fill(trimmedDirectory);
+  // Combobox custom rows can be either plain path labels or prefixed labels.
+  const plainOption = page.getByText(new RegExp(`^${escapeRegex(trimmedDirectory)}$`, "i")).first();
+  const prefixedUseOption = page
+    .getByText(new RegExp(`^Use "${escapeRegex(trimmedDirectory)}"$`, "i"))
+    .first();
 
-  if (activeInput === directorySearchInput) {
-    // Combobox custom rows can be either plain path labels or prefixed labels.
-    const plainOption = page
-      .getByText(new RegExp(`^${escapeRegex(trimmedDirectory)}$`, "i"))
-      .first();
-    const prefixedUseOption = page
-      .getByText(new RegExp(`^Use "${escapeRegex(trimmedDirectory)}"$`, "i"))
-      .first();
-
-    if (await plainOption.isVisible().catch(() => false)) {
-      await plainOption.click({ force: true });
-    } else if (await prefixedUseOption.isVisible().catch(() => false)) {
-      await prefixedUseOption.click({ force: true });
-    } else {
-      // Fallback: accept highlighted option (directory suggestion).
-      await activeInput.press("Enter");
-    }
+  if (await plainOption.isVisible().catch(() => false)) {
+    await plainOption.click({ force: true });
+  } else if (await prefixedUseOption.isVisible().catch(() => false)) {
+    await prefixedUseOption.click({ force: true });
   } else {
-    // Legacy path picker fallback.
-    await activeInput.press("Enter");
+    // Fallback: accept highlighted option (directory suggestion).
+    await directorySearchInput.press("Enter");
   }
 
   // Wait for picker to close.
-  await expect(activeInput).not.toBeVisible({ timeout: 10000 });
+  await expect(directorySearchInput).not.toBeVisible({ timeout: 10000 });
 
   const directoryCandidates = new Set<string>([trimmedDirectory]);
   if (trimmedDirectory.startsWith("/var/")) {

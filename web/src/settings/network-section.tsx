@@ -82,7 +82,7 @@ export function NetworkSection({ serverId }: { serverId: string }) {
     })
       .then((confirmed) => {
         if (!confirmed || !daemonClient) return;
-        return restartDaemonFromSettings(serverId, `settings_network_change_${serverId}`, {
+        return restartDaemonFromSettings(`settings_network_change_${serverId}`, {
           restartServer: (reason) => daemonClient.restartServer(reason),
         }).catch((err) => {
           console.error("[NetworkSection] Failed to restart daemon", err);

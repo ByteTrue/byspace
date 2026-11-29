@@ -793,7 +793,6 @@ function RestartDaemonCard({ host }: { host: HostProfile }) {
         if (!confirmed) return;
         setIsRestarting(true);
         const restartRequest = restartDaemonFromSettings(
-          host.serverId,
           `settings_daemon_restart_${host.serverId}`,
           {
             restartServer: (reason) => daemonClient.restartServer(reason),

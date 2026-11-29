@@ -15,7 +15,6 @@ import {
   createNodeWebSocketFactory,
   type NodeWebSocketFactory,
 } from "../support/helpers/node-ws-factory";
-import { withDisabledE2ESpeechEnv } from "../support/helpers/speech-env";
 import {
   expectNewWorkspaceProjectSelected,
   openGlobalNewWorkspaceComposer,
@@ -243,7 +242,7 @@ async function startRestartDaemon(input: {
   // used to spawn lives in `archive/`, so the process could not start at all — and the failure looked
   // like a missing node binary rather than a retired fixture.
   const child = spawn(goDaemonBinary(), ["serve"], {
-    env: withDisabledE2ESpeechEnv({
+    env: {
       ...process.env,
       BYSPACE_HOME: input.byspaceHome,
       BYSPACE_SERVER_ID: SERVER_ID,
@@ -252,7 +251,7 @@ async function startRestartDaemon(input: {
       BYSPACE_RELAY_ENABLED: "0",
       BYSPACE_DISABLE_HOME_WORKSPACE: "1",
       NODE_ENV: "development",
-    }),
+    },
     stdio: ["ignore", "ignore", "pipe"],
     detached: false,
   });
