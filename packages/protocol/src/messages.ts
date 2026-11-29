@@ -805,18 +805,6 @@ const ToolCallDetailPayloadSchema: z.ZodType<ToolCallDetail, unknown> = z.discri
       description: z.string().optional(),
       childSessionId: z.string().optional(),
       log: z.string(),
-      // Compat cruft for clients <= 0.1.65-beta.3 that required this field. Producers still
-      // emit `[]`; nothing reads it. Drop the field (and the `[]` emissions) once those
-      // clients are no longer in the field.
-      actions: z
-        .array(
-          z.object({
-            index: z.number().int().positive(),
-            toolName: z.string(),
-            summary: z.string().optional(),
-          }),
-        )
-        .optional(),
     }),
     z.object({
       type: z.literal("plain_text"),
@@ -1421,8 +1409,6 @@ export const FetchWorkspacesRequestMessageSchema = z.object({
     .object({
       query: z.string().optional(),
       projectId: z.string().optional(),
-      // Unused: accepted so older clients still parse, but the server does not filter on it.
-      idPrefix: z.string().optional(),
     })
     .optional(),
   sort: z

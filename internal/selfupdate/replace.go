@@ -276,9 +276,8 @@ func releaseBaseURL() string {
 	return ReleaseBaseURL
 }
 
-// Download fetches the release binary for this platform, checking both the Magpie-style
-// byspace-cli-<os>-<arch> name and the legacy byspace-<os>-<arch> name, and verifying SHA-256
-// when SHA256SUMS is published alongside the release.
+// Download fetches the release binary for this platform and verifies SHA-256 when SHA256SUMS is
+// published alongside the release.
 func Download(ctx context.Context, version string) ([]byte, error) {
 	tag := version
 	if tag == "" {
@@ -289,37 +288,30 @@ func Download(ctx context.Context, version string) ([]byte, error) {
 	base := releaseBaseURL()
 	sums, _ := fetchChecksums(ctx, tag)
 
-	var lastErr error
-	for _, asset := range []string{BinaryAsset(), LegacyBinaryAsset()} {
-		u := base + "/" + tag + "/" + asset
-		request, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
-		if err != nil {
-			lastErr = err
-			continue
-		}
-		response, err := httpClientFor(ctx, 10*time.Minute).Do(request)
-		if err != nil {
-			lastErr = err
-			continue
-		}
-		data, readErr := io.ReadAll(response.Body)
-		_ = response.Body.Close()
-		if response.StatusCode != http.StatusOK {
-			lastErr = fmt.Errorf("release download returned %d for %s", response.StatusCode, u)
-			continue
-		}
-		if readErr != nil {
-			lastErr = readErr
-			continue
-		}
-		if wantSum := sums[asset]; wantSum != "" {
-			got := sha256.Sum256(data)
-			gotHex := hex.EncodeToString(got[:])
-			if !strings.EqualFold(gotHex, wantSum) {
-				return nil, fmt.Errorf("SHA-256 mismatch for %s (got %s, want %s)", asset, gotHex, wantSum)
-			}
-		}
-		return data, nil
+	asset := BinaryAsset()
+	u := base + "/" + tag + "/" + asset
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return nil, err
 	}
-	return nil, lastErr
+	response, err := httpClientFor(ctx, 10*time.Minute).Do(request)
+	if err != nil {
+		return nil, err
+	}
+	data, readErr := io.ReadAll(response.Body)
+	_ = response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("release download returned %d for %s", response.StatusCode, u)
+	}
+	if readErr != nil {
+		return nil, readErr
+	}
+	if wantSum := sums[asset]; wantSum != "" {
+		got := sha256.Sum256(data)
+		gotHex := hex.EncodeToString(got[:])
+		if !strings.EqualFold(gotHex, wantSum) {
+			return nil, fmt.Errorf("SHA-256 mismatch for %s (got %s, want %s)", asset, gotHex, wantSum)
+		}
+	}
+	return data, nil
 }

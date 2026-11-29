@@ -104,9 +104,8 @@ func BuildToolCallDetail(toolName string, args any, result any) map[string]any {
 		agentRole, _ := argsMap["agent"].(string)
 		task, _ := argsMap["task"].(string)
 		detail := map[string]any{
-			"type":    "sub_agent",
-			"log":     outText,
-			"actions": []any{},
+			"type": "sub_agent",
+			"log":  outText,
 		}
 		if agentRole != "" {
 			detail["subAgentType"] = agentRole

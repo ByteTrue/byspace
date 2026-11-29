@@ -143,7 +143,6 @@ describe("workspace message schemas", () => {
       filter: {
         query: "repo",
         projectId: "proj-12",
-        idPrefix: "/Users/me",
       },
       sort: [{ key: "activity_at", direction: "desc" }],
       page: { limit: 50 },

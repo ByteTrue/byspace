@@ -274,15 +274,6 @@ func BinaryAsset() string {
 	return name
 }
 
-// LegacyBinaryAsset returns the fallback bare binary name ("byspace-<os>-<arch>").
-func LegacyBinaryAsset() string {
-	name := "byspace-" + runtime.GOOS + "-" + runtime.GOARCH
-	if runtime.GOOS == "windows" {
-		name += ".exe"
-	}
-	return name
-}
-
 // Bundle returns the enclosing macOS .app path when the running binary (or symlink target)
 // lives inside Contents/MacOS/<exe>, or "" otherwise.
 func Bundle() string {
@@ -530,12 +521,11 @@ func ResolveBinaryAsset(rel *Release) (string, Asset, error) {
 	if rel == nil {
 		return "", Asset{}, errors.New("nil release")
 	}
-	for _, candidate := range []string{BinaryAsset(), LegacyBinaryAsset()} {
-		if a, ok := rel.Assets[candidate]; ok {
-			return candidate, a, nil
-		}
+	name := BinaryAsset()
+	if asset, ok := rel.Assets[name]; ok {
+		return name, asset, nil
 	}
-	return "", Asset{}, fmt.Errorf("release %s has no %s", rel.Version, BinaryAsset())
+	return "", Asset{}, fmt.Errorf("release %s has no %s", rel.Version, name)
 }
 
 var retryWaits = []time.Duration{2 * time.Second, 4 * time.Second, 8 * time.Second, 16 * time.Second, 30 * time.Second}

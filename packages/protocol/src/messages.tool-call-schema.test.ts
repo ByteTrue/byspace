@@ -138,7 +138,7 @@ describe("shared messages tool_call schema", () => {
     }
   });
 
-  it("parses sub_agent detail without structured actions", () => {
+  it("parses sub_agent detail log", () => {
     const parsed = AgentTimelineItemPayloadSchema.parse({
       type: "tool_call",
       callId: "call_sub_agent_legacy",
