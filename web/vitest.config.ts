@@ -44,7 +44,7 @@ export default defineConfig((env) =>
           test: {
             name: "unit",
             environment: "node",
-            include: ["src/**/*.{test,spec}.{ts,tsx}"],
+            include: ["src/**/*.{test,spec}.{ts,tsx}", "e2e/support/**/*.test.ts"],
             exclude: [...configDefaults.exclude, BROWSER_TESTS],
             setupFiles: [path.join(webRoot, "vitest.setup.ts")],
           },
