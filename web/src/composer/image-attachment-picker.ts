@@ -12,7 +12,7 @@ export interface PickedImageAttachmentInput {
   fileName?: string | null;
 }
 
-export interface ExpoImagePickerAssetLike {
+export interface PickedImageAsset {
   uri: string;
   mimeType?: string | null;
   fileName?: string | null;
@@ -43,7 +43,7 @@ function requirePickedImageMimeType(input: {
 }
 
 export async function normalizePickedImageAssets(
-  assets: readonly ExpoImagePickerAssetLike[],
+  assets: readonly PickedImageAsset[],
 ): Promise<PickedImageAttachmentInput[]> {
   return await Promise.all(
     assets.map(async (asset) => {

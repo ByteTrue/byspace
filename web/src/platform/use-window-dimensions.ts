@@ -5,7 +5,7 @@ function subscribeResize(onChange: () => void) {
   return () => window.removeEventListener("resize", onChange);
 }
 
-let lastDimensions = { width: 0, height: 0, scale: 1, fontScale: 1 };
+let lastDimensions = { width: 0, height: 0, scale: 1 };
 function readDimensions() {
   const { innerWidth: width, innerHeight: height, devicePixelRatio: scale } = window;
   if (
@@ -13,7 +13,7 @@ function readDimensions() {
     height !== lastDimensions.height ||
     scale !== lastDimensions.scale
   ) {
-    lastDimensions = { width, height, scale, fontScale: 1 };
+    lastDimensions = { width, height, scale };
   }
   return lastDimensions;
 }

@@ -18,7 +18,6 @@ export interface ToastShowOptions {
   variant?: ToastVariant;
   /** null keeps it until dismissed. */
   durationMs?: number | null;
-  nativeAndroid?: boolean;
   testID?: string;
   /** A toast shown again under the same id replaces it, and dismiss(id) removes it. */
   id?: string;

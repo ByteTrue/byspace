@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { metroTest as test } from "../support/fixtures";
+import { browserTest as test } from "../support/fixtures";
 import { expectSessionsEmptyState, openSessions } from "../support/helpers/archive-tab";
 import { gotoAppShell } from "../support/helpers/app";
 import { buildCreateAgentPreferences, buildSeededHost } from "../support/helpers/daemon-registry";

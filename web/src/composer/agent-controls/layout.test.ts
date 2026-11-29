@@ -37,7 +37,6 @@ describe("composer control layout", () => {
       hasThinking: true,
       hasMode: true,
       features: [{ type: "toggle" as const }],
-      fontScale: 1,
     };
 
     expect(
@@ -84,7 +83,7 @@ describe("composer control layout", () => {
     ).toBe("condensed");
   });
 
-  it("budgets extra features and larger text before restoring full labels", () => {
+  it("budgets extra features before restoring full labels", () => {
     const base = {
       availableWidth: 430,
       currentDensity: "condensed" as const,
@@ -98,7 +97,6 @@ describe("composer control layout", () => {
           hasThinking: true,
           hasMode: true,
           features: [{ type: "toggle" }],
-          fontScale: 1,
         },
       }),
     ).toBe("full");
@@ -110,19 +108,6 @@ describe("composer control layout", () => {
           hasThinking: true,
           hasMode: true,
           features: [{ type: "toggle" }, { type: "select", label: "Tools" }],
-          fontScale: 1,
-        },
-      }),
-    ).toBe("condensed");
-    expect(
-      resolveComposerControlDensity({
-        ...base,
-        controls: {
-          hasModel: true,
-          hasThinking: true,
-          hasMode: true,
-          features: [{ type: "toggle" }],
-          fontScale: 1.25,
         },
       }),
     ).toBe("condensed");
@@ -136,7 +121,6 @@ describe("composer control layout", () => {
         hasModel: true,
         hasThinking: true,
         hasMode: true,
-        fontScale: 1,
       },
     };
 
@@ -166,7 +150,6 @@ describe("composer control layout", () => {
         hasThinking: true,
         hasMode: true,
         features: [{ type: "toggle" as const }],
-        fontScale: 1,
       },
     };
 

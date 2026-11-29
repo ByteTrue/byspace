@@ -7,7 +7,6 @@ export interface ComposerControlPresence {
   /** The draft role picker. Absent means the surface does not offer roles. */
   hasRole?: boolean;
   features: readonly ComposerFeatureControlPresence[];
-  fontScale: number;
 }
 
 export type ComposerFeatureControlPresence = { type: "toggle" } | { type: "select"; label: string };
@@ -32,10 +31,6 @@ export const COMPOSER_TOOLBAR_GEOMETRY = {
 
 const DENSITY_HYSTERESIS = 12;
 
-function normalizedFontScale(fontScale: number): number {
-  return Number.isFinite(fontScale) ? Math.max(1, fontScale) : 1;
-}
-
 function sumControlWidths(widths: number[]): number {
   if (widths.length === 0) return 0;
   return (
@@ -44,43 +39,38 @@ function sumControlWidths(widths: number[]): number {
   );
 }
 
-function estimateLabelWidth(label: string, fontScale: number): number {
-  return Array.from(label).length * 7 * fontScale;
+function estimateLabelWidth(label: string): number {
+  return Array.from(label).length * 7;
 }
 
-function resolveFeatureControlWidth(
-  feature: ComposerFeatureControlPresence,
-  fontScale: number,
-): number {
+function resolveFeatureControlWidth(feature: ComposerFeatureControlPresence): number {
   if (feature.type === "toggle") return COMPOSER_TOOLBAR_GEOMETRY.controlSize;
   return (
     COMPOSER_TOOLBAR_GEOMETRY.controlSize +
     COMPOSER_TOOLBAR_GEOMETRY.iconLabelGap +
     COMPOSER_TOOLBAR_GEOMETRY.labelPadding * 2 +
-    estimateLabelWidth(feature.label, fontScale)
+    estimateLabelWidth(feature.label)
   );
 }
 
 function resolveCondensedFloor(controls: ComposerControlPresence): number {
-  const fontScale = normalizedFontScale(controls.fontScale);
   const widths: number[] = [];
-  if (controls.hasModel) widths.push(36 + 60 * fontScale);
+  if (controls.hasModel) widths.push(96);
   if (controls.hasThinking) widths.push(COMPOSER_TOOLBAR_GEOMETRY.controlSize);
-  if (controls.hasMode) widths.push(36 + 96 * fontScale);
-  if (controls.hasRole) widths.push(36 + 56 * fontScale);
+  if (controls.hasMode) widths.push(132);
+  if (controls.hasRole) widths.push(92);
   if (controls.features.length > 0) widths.push(COMPOSER_TOOLBAR_GEOMETRY.controlSize);
   return sumControlWidths(widths);
 }
 
 function resolveFullFloor(controls: ComposerControlPresence): number {
-  const fontScale = normalizedFontScale(controls.fontScale);
   const widths: number[] = [];
-  if (controls.hasModel) widths.push(50 + 70 * fontScale);
-  if (controls.hasThinking) widths.push(54 + 48 * fontScale);
-  if (controls.hasMode) widths.push(54 + 96 * fontScale);
-  if (controls.hasRole) widths.push(54 + 60 * fontScale);
+  if (controls.hasModel) widths.push(120);
+  if (controls.hasThinking) widths.push(102);
+  if (controls.hasMode) widths.push(150);
+  if (controls.hasRole) widths.push(114);
   for (const feature of controls.features) {
-    widths.push(resolveFeatureControlWidth(feature, fontScale));
+    widths.push(resolveFeatureControlWidth(feature));
   }
   return sumControlWidths(widths);
 }

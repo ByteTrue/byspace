@@ -30,9 +30,8 @@ export default defineConfig({
   // spec on one worker avoids repeating its file-level setup across daemons.
   fullyParallel: false,
   // Two workers per shard in CI. The web harness shares one static server and gives each worker
-  // its own daemon; the Expo-era Metro server that made two workers flake on a small runner is
-  // gone. Three workers measured no faster (the slowest shard is bound by long tests, not worker
-  // count) and used more daemons and browsers, so keep two. E2E_WORKERS overrides it.
+  // its own daemon. Three workers measured no faster (the slowest shard is bound by long tests,
+  // not worker count) and used more daemons and browsers, so keep two. E2E_WORKERS overrides it.
   workers: Number(process.env.E2E_WORKERS ?? (process.env.CI ? "2" : "1")),
   // One retry in CI is the safety net the suite still needs: a zero-retry run surfaced four
   // different timing flakes in one pass. The retry's trace is kept so the next one is diagnosable;
@@ -63,5 +62,5 @@ export default defineConfig({
       use: { ...devices["Desktop Chrome"], ...(localChannel ? { channel: localChannel } : {}) },
     },
   ],
-  // Note: Metro is started by global-setup.ts on a dynamic port to allow parallel test runs
+  // global-setup.ts starts the static server on a dynamic port to allow parallel test runs.
 });

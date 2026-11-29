@@ -7,7 +7,7 @@ import net from "node:net";
 import { expect, type Page } from "@playwright/test";
 import { buildHostWorkspaceRoute, decodeWorkspaceIdFromPathSegment } from "@/utils/host-routes";
 import type { FormPreferences } from "@/create-agent-preferences/preferences";
-import { metroTest as test } from "../support/fixtures";
+import { browserTest as test } from "../support/fixtures";
 import { buildSeededHost } from "../support/helpers/daemon-registry";
 import { goDaemonBinary } from "../support/helpers/daemon-binary";
 import { loadDaemonClientConstructor } from "../support/helpers/daemon-client-loader";

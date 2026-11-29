@@ -17,7 +17,6 @@ import {
   formatServerInfoSection,
   redactAppDiagnosticReport,
 } from "@/diagnostics/app-diagnostic-report";
-import { collectDesktopDiagnosticSections } from "@/diagnostics/desktop-diagnostic-report";
 import { getHostRuntimeStore, useHosts, type HostRuntimeSnapshot } from "@/runtime/host-runtime";
 import { ICON_SIZE, type Theme } from "@/styles/theme";
 import type { HostProfile } from "@/types/host-connection";
@@ -100,14 +99,6 @@ export function AppDiagnosticSheet({
         }),
       );
       updateRunProgress("client", t("settings.diagnostics.app.progress.client"), "done");
-
-      if (isDesktopApp) {
-        const desktopLabel = t("settings.diagnostics.app.progress.desktop");
-        updateRunProgress("desktop", desktopLabel, "running");
-        const desktopResult = await collectDesktopDiagnosticSections();
-        sections.push(...desktopResult.sections);
-        updateRunProgress("desktop", desktopLabel, desktopResult.status);
-      }
 
       const store = getHostRuntimeStore();
       for (const host of hosts) {

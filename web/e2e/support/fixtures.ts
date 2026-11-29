@@ -22,7 +22,7 @@ interface TrackedProjectPickerFixture extends ProjectPickerFixture {
 // across spec-file boundaries — Playwright sometimes skips it for the first test of a
 // subsequent spec when multiple specs run in the same worker. Auto fixtures run
 // reliably for every test that uses this `test` object.
-const metroTest = base.extend({
+const browserTest = base.extend({
   baseURL: async ({}, provide) => {
     const webPort = process.env.E2E_WEB_PORT;
     if (!webPort) {
@@ -32,7 +32,7 @@ const metroTest = base.extend({
   },
 });
 
-const daemonTest = metroTest.extend<
+const daemonTest = browserTest.extend<
   { projectOwnership: void },
   {
     e2eDaemonConfig: Record<string, unknown> | undefined;
@@ -245,4 +245,4 @@ const test = daemonTest.extend<{
   },
 });
 
-export { daemonTest, test, metroTest, expect, type Page };
+export { daemonTest, test, browserTest, expect, type Page };

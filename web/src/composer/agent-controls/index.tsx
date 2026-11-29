@@ -94,7 +94,6 @@ import {
 import { buildSettingsHostSectionRoute } from "@/utils/host-routes";
 import { useThemeObject } from "@/app/theme-object";
 import { blurActiveElement } from "@/platform/blur-active-element";
-import { useWindowDimensions } from "@/platform/use-window-dimensions";
 import { Button } from "@/ui/button";
 
 interface AgentControlOption {
@@ -514,7 +513,6 @@ function ControlledAgentControls({
   const { t } = useTranslation();
   const isCompactFormFactor = useIsCompactFormFactor();
   const isCompact = isCompactLayout ?? isCompactFormFactor;
-  const { fontScale } = useWindowDimensions();
   const [activeSheet, setActiveSheet] = useState<ActiveSheet>(null);
   const [openSelector, setOpenSelector] = useState<AgentControlSelector | null>(null);
   const initialDensity: ComposerControlDensity = isCompact ? "tight" : "full";
@@ -582,9 +580,8 @@ function ControlledAgentControls({
       hasMode: modeControl !== null && modeControl !== undefined,
       hasRole: roleControl !== null,
       features: featureControls,
-      fontScale,
     }),
-    [canSelectModel, canSelectThinking, featureControls, fontScale, modeControl, roleControl],
+    [canSelectModel, canSelectThinking, featureControls, modeControl, roleControl],
   );
   const presentation = useMemo(() => resolveComposerControlPresentation(density), [density]);
   const layoutContextValue = useMemo(

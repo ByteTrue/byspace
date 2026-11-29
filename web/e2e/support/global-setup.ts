@@ -74,11 +74,6 @@ async function startStaticWebServer(port: number, staticDir: string): Promise<ht
   const indexHtml = readFileSync(path.join(staticDir, "index.html"));
   const server = http.createServer((req, res) => {
     const reqUrl = new URL(req.url ?? "/", "http://127.0.0.1");
-    if (reqUrl.pathname === "/status") {
-      res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" });
-      res.end("packager-status:running");
-      return;
-    }
     const relPath = decodeURIComponent(reqUrl.pathname).replace(/^\/+/, "");
     const candidate = path.resolve(staticDir, relPath || "index.html");
     if (!candidate.startsWith(staticDir)) {
