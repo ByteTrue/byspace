@@ -17,7 +17,7 @@ function host(
 }
 
 describe("normalizeStoredHostAppearance", () => {
-  it("defaults new and legacy stored values to automatic display", () => {
+  it("defaults missing or invalid stored values to automatic display", () => {
     const expected = { color: "none", badgeDisplay: "auto" };
     expect(defaultHostAppearance()).toEqual(expected);
     expect(normalizeStoredHostAppearance(undefined)).toEqual(expected);
@@ -28,11 +28,10 @@ describe("normalizeStoredHostAppearance", () => {
     expect(normalizeStoredHostAppearance({ badgeDisplay: "loud" })).toEqual(expected);
   });
 
-  it("normalizes a legacy null display without dropping its color", () => {
-    expect(normalizeStoredHostAppearance({ color: "teal", badgeDisplay: null })).toEqual({
-      color: "teal",
-      badgeDisplay: "auto",
-    });
+  it("rejects a null display instead of migrating it", () => {
+    expect(normalizeStoredHostAppearance({ color: "teal", badgeDisplay: null })).toEqual(
+      defaultHostAppearance(),
+    );
   });
 
   it("round-trips a value the user actually chose", () => {
@@ -44,11 +43,8 @@ describe("normalizeStoredHostAppearance", () => {
 });
 
 describe("resolveHostBadgeDisplay", () => {
-  it("resolves a new or legacy-null appearance to automatic display", () => {
+  it("resolves the default appearance to automatic display", () => {
     expect(resolveHostBadgeDisplay({ appearance: defaultHostAppearance() })).toBe("auto");
-    expect(resolveHostBadgeDisplay({ appearance: { color: "teal", badgeDisplay: null } })).toBe(
-      "auto",
-    );
   });
 
   it.each(["name", "icon", "hidden"] as const)("preserves an explicit %s choice", (display) => {

@@ -128,14 +128,14 @@ describe("normalizeStoredHostProfile", () => {
     expect(profile?.appearance).toEqual({ color: "none", badgeDisplay: "auto" });
   });
 
-  it("normalizes a legacy null badge display to automatic without losing color", () => {
+  it("rejects a stored profile with an invalid badge display", () => {
     const profile = normalizeStoredHostProfile({
       serverId: "srv_legacy_appearance",
       appearance: { color: "teal", badgeDisplay: null },
       connections: [{ id: "direct:localhost:6777", type: "directTcp", endpoint: "localhost:6777" }],
     });
 
-    expect(profile?.appearance).toEqual({ color: "teal", badgeDisplay: "auto" });
+    expect(profile).toBeNull();
   });
 
   it("loads a stored appearance the user chose", () => {

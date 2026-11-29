@@ -471,13 +471,13 @@ type WorkspaceCreatePayload = Extract<
 >["payload"];
 type FileExplorerPayload = FileExplorerResponse["payload"];
 export type FileExplorerDirectoryPayload = NonNullable<FileExplorerPayload["directory"]>;
-type LegacyFileExplorerFilePayload = NonNullable<FileExplorerPayload["file"]>;
+type FileExplorerFilePayload = NonNullable<FileExplorerPayload["file"]>;
 export interface FileReadResult {
   bytes: Uint8Array;
   mime: string;
   size: number;
   path: string;
-  kind: LegacyFileExplorerFilePayload["kind"];
+  kind: FileExplorerFilePayload["kind"];
   modifiedAt: string;
   revision?: string;
 }
@@ -1095,7 +1095,7 @@ function decodeBase64ToBytes(base64: string): Uint8Array {
   return bytes;
 }
 
-function legacyExplorerFileToBytes(file: LegacyFileExplorerFilePayload): FileReadResult {
+function explorerFileToBytes(file: FileExplorerFilePayload): FileReadResult {
   let bytes: Uint8Array;
   if (file.encoding === "base64" && file.content) {
     bytes = decodeBase64ToBytes(file.content);
@@ -4361,7 +4361,7 @@ export class DaemonClient {
       if (!payload.file) {
         throw new Error("File unavailable.");
       }
-      return legacyExplorerFileToBytes(payload.file);
+      return explorerFileToBytes(payload.file);
     } finally {
       this.pendingBinaryFileReads.delete(resolvedRequestId);
       this.activeBinaryFileTransfers.delete(resolvedRequestId);

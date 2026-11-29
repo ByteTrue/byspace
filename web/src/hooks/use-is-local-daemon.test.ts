@@ -18,7 +18,7 @@ function hostWith(serverId: string, endpoint: string): HostProfile {
   return {
     serverId,
     label: serverId,
-    appearance: { color: "none", badgeDisplay: null },
+    appearance: { color: "none", badgeDisplay: "auto" },
     lifecycle: {},
     connections: [{ id: `${serverId}-conn`, type: "directTcp", endpoint, useTls: false }],
     preferredConnectionId: null,
@@ -89,7 +89,7 @@ describe("resolveLocalDaemonServerId", () => {
       {
         serverId: "mac",
         label: "mac",
-        appearance: { color: "none", badgeDisplay: null },
+        appearance: { color: "none", badgeDisplay: "auto" },
         lifecycle: {},
         connections: [
           {

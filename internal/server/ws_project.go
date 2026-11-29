@@ -1478,8 +1478,8 @@ func (s *Server) labelSubscriberCount() int {
 // names.
 //
 // scope "worktree" takes every active workspace checked out at the target directory, because the
-// caller is closing the worktree rather than one row. scope "workspace" (the default, and what an
-// old client sends) takes exactly one record: the named workspaceId, otherwise the record that
+// caller is closing the worktree rather than one row. scope "workspace" (the default) takes
+// exactly one record: the named workspaceId, otherwise the record that
 // resolves from the path, preferring the worktree-kind record on a cwd tie.
 func (s *Server) worktreeArchiveTargets(worktreePath, repoRoot, branchName, workspaceID, scope string) []string {
 	trimmedPath := strings.TrimSpace(worktreePath)

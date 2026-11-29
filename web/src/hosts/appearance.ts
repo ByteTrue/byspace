@@ -10,19 +10,15 @@ export type HostBadgeDisplay = "auto" | "name" | "icon" | "hidden";
 
 export const HOST_BADGE_DISPLAYS: readonly HostBadgeDisplay[] = ["auto", "name", "icon", "hidden"];
 
-/**
- * Per-device host presentation. `null` is accepted in stored data for compatibility with
- * registries written before the automatic project-scoped default existed; callers resolve it as
- * `auto`.
- */
+/** Per-device host presentation. */
 export interface HostAppearance {
   color: HostColor;
-  badgeDisplay: HostBadgeDisplay | null;
+  badgeDisplay: HostBadgeDisplay;
 }
 
 export const HostAppearanceSchema: z.ZodType<HostAppearance> = z.strictObject({
   color: z.enum(["none", ...IDENTITY_COLOR_NAMES]),
-  badgeDisplay: z.enum(["auto", "name", "icon", "hidden"]).nullable(),
+  badgeDisplay: z.enum(["auto", "name", "icon", "hidden"]),
 });
 
 export function defaultHostAppearance(): HostAppearance {
@@ -34,11 +30,11 @@ export function normalizeStoredHostAppearance(value: unknown): HostAppearance {
   if (!result.success) {
     return defaultHostAppearance();
   }
-  return { ...result.data, badgeDisplay: result.data.badgeDisplay ?? "auto" };
+  return result.data;
 }
 
 export function resolveHostBadgeDisplay(input: { appearance: HostAppearance }): HostBadgeDisplay {
-  return input.appearance.badgeDisplay ?? "auto";
+  return input.appearance.badgeDisplay;
 }
 
 export interface HostBadgeModel {

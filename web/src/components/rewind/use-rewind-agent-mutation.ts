@@ -31,7 +31,7 @@ export function useRewindAgentMutation(input: UseRewindAgentMutationInput): {
       if (!input.client || !input.agentId || !input.messageId) {
         throw new Error(t("common.errors.daemonClientUnavailable"));
       }
-      // agent.timeline.replacement owns the one authoritative refetch. A second legacy fetch
+      // agent.timeline.replacement owns the one authoritative refetch. A second fetch
       // here can win the race and merge pre-rewind rows back into the replacement.
       await input.client.rewindAgent(input.agentId, input.messageId, mode);
     },
