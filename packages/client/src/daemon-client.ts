@@ -3561,7 +3561,6 @@ export class DaemonClient {
    * chaining the single-field setters when the values belong together so client
    * interruption and other mutations cannot interleave between steps. A
    * provider rejection can still leave earlier steps applied.
-   * Gated on `server_info.features.agentConfigApply`.
    */
   async applyAgentConfig(
     agentId: string,

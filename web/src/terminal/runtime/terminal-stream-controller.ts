@@ -14,7 +14,7 @@ export interface TerminalStreamControllerClient {
   unsubscribeTerminal: (terminalId: string) => void;
   sendTerminalInput: (
     terminalId: string,
-    message: { type: "resize"; rows: number; cols: number; intent?: "claim" | "update" },
+    message: { type: "resize"; rows: number; cols: number; intent: "claim" | "update" },
   ) => void;
   onTerminalStreamEvent: (
     handler: (

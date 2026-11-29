@@ -1018,33 +1018,9 @@ export const AgentSnapshotPayloadSchema = z.object({
   attentionReason: z.enum(["finished", "error", "permission"]).nullable().optional(),
   attentionTimestamp: z.string().nullable().optional(),
   archivedAt: z.string().nullable().optional(),
-  providerUnavailable: z.boolean().optional(),
 });
 
 export type AgentSnapshotPayload = z.infer<typeof AgentSnapshotPayloadSchema>;
-
-export const AgentListItemPayloadSchema = z.object({
-  id: z.string(),
-  shortId: z.string(),
-  title: z.string().nullable(),
-  provider: AgentProviderSchema,
-  model: z.string().nullable(),
-  thinkingOptionId: z.string().nullable().optional(),
-  effectiveThinkingOptionId: z.string().nullable().optional(),
-  status: AgentStatusSchema,
-  cwd: z.string(),
-  createdAt: z.string(),
-  updatedAt: z.string(),
-  lastUserMessageAt: z.string().nullable(),
-  archivedAt: z.string().nullable().optional(),
-  requiresAttention: z.boolean().optional(),
-  attentionReason: z.enum(["finished", "error", "permission"]).nullable().optional(),
-  attentionTimestamp: z.string().nullable().optional(),
-  labels: z.record(z.string(), z.string()).default({}),
-  providerUnavailable: z.boolean().optional(),
-});
-
-export type AgentListItemPayload = z.infer<typeof AgentListItemPayloadSchema>;
 
 export type AgentStreamEventPayload = z.infer<typeof AgentStreamEventPayloadSchema>;
 
@@ -1073,7 +1049,6 @@ export const AbortRequestMessageSchema = z.object({
 
 const AgentDirectoryFilterSchema = z.object({
   labels: z.record(z.string(), z.string()).optional(),
-  projectKeys: z.array(z.string()).optional(),
   statuses: z.array(AgentStatusSchema).optional(),
   includeArchived: z.boolean().optional(),
   requiresAttention: z.boolean().optional(),
@@ -2981,7 +2956,7 @@ const TerminalClientMessageSchema = z.discriminatedUnion("type", [
     type: z.literal("resize"),
     rows: z.number(),
     cols: z.number(),
-    intent: z.enum(["claim", "update"]).optional(),
+    intent: z.enum(["claim", "update"]),
   }),
   z.object({
     type: z.literal("mouse"),
@@ -3867,7 +3842,6 @@ export const WorkspaceGitHubRuntimePayloadSchema = z
       })
       .nullable()
       .optional(),
-    refreshedAt: z.string().nullable().optional(),
   })
   .optional()
   .nullable();
@@ -4407,7 +4381,7 @@ export const ArchiveWorkspaceResponseMessageSchema = z.object({
     archivedAt: z.string().nullable(),
     error: z.string().nullable(),
     // Set when the workspace was archived but its backing directory could not
-    // be removed from disk. Optional so older daemons stay wire-compatible.
+    // be removed from disk.
     directoryError: z.string().nullable(),
     // True only when the daemon scheduled deferred cleanup for directoryError.
     directoryCleanupPending: z.boolean(),
@@ -5372,7 +5346,6 @@ const CheckoutGithubCheckAnnotationSchema = z.object({
   annotationLevel: z.string().optional(),
   message: z.string().optional(),
   title: z.string().optional(),
-  rawDetails: z.string().optional(),
 });
 
 const CheckoutGithubCheckJobSchema = z.object({

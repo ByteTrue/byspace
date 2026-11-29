@@ -37,10 +37,10 @@ describe("terminal binary frames", () => {
     expect(decodeTerminalResizePayload(payload)).toEqual({ rows: 24, cols: 80, intent });
   });
 
-  it("accepts legacy resize payloads without an intent", () => {
-    const payload = encodeTerminalResizePayload({ rows: 24, cols: 80 });
+  it("rejects resize payloads without an intent", () => {
+    const payload = new TextEncoder().encode(JSON.stringify({ rows: 24, cols: 80 }));
 
-    expect(decodeTerminalResizePayload(payload)).toEqual({ rows: 24, cols: 80 });
+    expect(decodeTerminalResizePayload(payload)).toBeNull();
   });
 
   it("round-trips snapshot payloads", () => {
@@ -96,9 +96,11 @@ describe("terminal binary frames", () => {
     // new daemon can add fields without breaking an old client's parse.
     expect(
       decodeTerminalResizePayload(
-        new TextEncoder().encode(JSON.stringify({ rows: 24, cols: 80, extra: true })),
+        new TextEncoder().encode(
+          JSON.stringify({ rows: 24, cols: 80, intent: "claim", extra: true }),
+        ),
       ),
-    ).toEqual({ rows: 24, cols: 80 });
+    ).toEqual({ rows: 24, cols: 80, intent: "claim" });
 
     const snapshot = decodeTerminalSnapshotPayload(
       new TextEncoder().encode(

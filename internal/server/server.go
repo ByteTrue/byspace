@@ -2190,9 +2190,7 @@ func (s *Server) handleWorkspaceCreate(ctx context.Context, sink frameSink, raw 
 		// Cwd is what the CLI sends; Source.Path is what the web client sends. Both name the directory to
 		// open, and reading only one of them silently opened the daemon's own working directory instead —
 		// the workspace appeared, just in the wrong place, with the requested path dropped.
-		Cwd string `json:"cwd"`
-		// Path is the flat form the CLI's older requests used.
-		Path              string `json:"path"`
+		Cwd               string `json:"cwd"`
 		FirstAgentContext any    `json:"firstAgentContext"`
 		Source            struct {
 			Kind string `json:"kind"`
@@ -2242,7 +2240,7 @@ func (s *Server) handleWorkspaceCreate(ctx context.Context, sink frameSink, raw 
 		return
 	}
 
-	cwd := firstNonEmptyTrimmed(req.Source.Path, req.Cwd, req.Path)
+	cwd := firstNonEmptyTrimmed(req.Source.Path, req.Cwd)
 	if cwd == "" {
 		_ = sendSessionMsg(ctx, sink, "workspace.create.response", map[string]any{
 			"requestId":       req.RequestID,
@@ -4208,9 +4206,8 @@ func (s *Server) broadcastAgentUpdate(rec store.AgentRecord) {
 
 func (s *Server) broadcastSessionMsg(msgType string, payload any) {
 	// agent_stream is the only per-agent firehose: every turn's tokens, tool rows and status
-	// transitions for every agent. A client that declared selective_agent_timeline gets the
-	// streams for the chats it is showing and nothing else, which is what Node's
-	// forwardAgentStream does per source. Other message types stay unconditional.
+	// transitions for every agent. Each socket receives streams only for the timelines in its
+	// explicit subscription set. Other message types stay unconditional.
 	var agentID string
 	if msgType == "agent_stream" {
 		if fields, ok := payload.(map[string]any); ok {

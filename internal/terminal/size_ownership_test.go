@@ -39,17 +39,6 @@ func TestApplySizeOwnerWins(t *testing.T) {
 	}
 }
 
-// Absent intent means claim: that is what clients predating intents send.
-func TestApplySizeDefaultsToClaim(t *testing.T) {
-	sess := newTestSession(t)
-	if !ApplySize(sess, "a", 30, 90, "") {
-		t.Fatal("absent intent should claim")
-	}
-	if !ApplySize(sess, "b", 31, 91, "") {
-		t.Fatal("a new claim from another client should apply")
-	}
-}
-
 func TestApplySizeIgnoresZeroDimensions(t *testing.T) {
 	sess := newTestSession(t)
 	if ApplySize(sess, "a", 0, 80, IntentClaim) {

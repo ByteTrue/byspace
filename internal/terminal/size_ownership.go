@@ -26,17 +26,10 @@ var (
 )
 
 // ApplySize applies a resize request subject to ownership. It reports whether it was applied.
-//
-// An absent intent is treated as "claim", which is the compatibility behaviour the node daemon
-// documents for clients that predate intents.
 func ApplySize(sess *Session, owner string, rows, cols uint16, intent SizeIntent) bool {
 	if sess == nil || rows == 0 || cols == 0 {
 		return false
 	}
-	if intent == "" {
-		intent = IntentClaim
-	}
-
 	sizeOwnersMu.Lock()
 	current, hasOwner := sizeOwners[sess]
 	if intent == IntentUpdate && hasOwner && current != owner {
