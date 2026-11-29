@@ -158,9 +158,6 @@ type PIDLockInfo struct {
 const PidLockStaleAfter = 5 * time.Minute
 
 // WritePID atomically records the daemon process ID in $BYSPACE_HOME/byspace.pid.
-//
-// The older format was a bare integer; readers still accept it, so an existing home keeps
-// working after an upgrade.
 func WritePID(homeDir string, pid int) error {
 	return WritePIDLock(homeDir, PIDLockInfo{PID: pid})
 }

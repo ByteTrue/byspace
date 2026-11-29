@@ -98,10 +98,7 @@ body:
       description: |
         Paste relevant log output. Strongly preferred for crashes and daemon issues.
 
-        - **Daemon log:** `~/.byspace/daemon.log` (override with `$BYSPACE_HOME`)
-        - **Electron log (macOS):** `~/Library/Logs/BySpace/main.log`
-        - **Electron log (Windows):** `%APPDATA%\BySpace\logs\main.log`
-        - **Electron log (Linux):** `~/.config/BySpace/logs/main.log`
+        - **Daemon and desktop log:** `~/.byspace/daemon.log` (override with `$BYSPACE_HOME`)
 
         Paste the **full log around the time of the bug**, not a summary. If you used an AI to investigate, paste the raw log it read, not the AI's interpretation. AI summaries skew the signal and waste my time.
       render: text

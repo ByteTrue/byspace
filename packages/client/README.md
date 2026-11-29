@@ -1,6 +1,6 @@
 # @bytetrue/client
 
-Internal BySpace workspace used by the app, CLI, server, and consolidated release package.
+BySpace daemon client and SDK.
 
 ```bash
 npm install @bytetrue/client
@@ -9,7 +9,7 @@ npm install @bytetrue/client
 ```ts
 import { createBySpaceClient } from "@bytetrue/client";
 
-const client = createBySpaceClient({ url: "ws://127.0.0.1:6767/ws" });
+const client = createBySpaceClient({ url: "ws://127.0.0.1:6777/ws" });
 await client.connect();
 
 const agent = await client.agents.create({
@@ -32,7 +32,7 @@ Read the [SDK documentation](https://app.byspace.cc.cd/docs/sdk) for agents, wor
 
 The client needs a WebSocket implementation. Modern browsers and Node.js 22 provide one globally.
 
-Use a WebSocket URL ending in `/ws`, such as `ws://127.0.0.1:6767/ws`. Pass `password` when the daemon requires authentication.
+Use a WebSocket URL ending in `/ws`, such as `ws://127.0.0.1:6777/ws`. Pass `password` when the daemon requires authentication.
 
 The client advertises its supported protocol capabilities by default. Optional `capabilities`
 overrides extend or override that declaration; browser hosting must be supplied by the caller.
@@ -41,4 +41,4 @@ Connecting alone does not subscribe to agent timelines or catalog events. See th
 
 ## Stability
 
-The high-level API exported from `@bytetrue/client` is the supported SDK surface. The SDK and daemon remain protocol-compatible across versions, but newly added capabilities can require a newer daemon.
+The high-level API exported from `@bytetrue/client` is the supported SDK surface. The SDK and daemon ship together; cross-version wire compatibility is not supported.
