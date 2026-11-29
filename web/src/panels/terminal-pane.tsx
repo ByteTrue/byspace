@@ -988,7 +988,7 @@ export function TerminalPane({
     [terminalTheme],
   );
   const outputStyle = useMemo<CSSProperties>(
-    () => ({ backgroundColor: terminalTheme.colors.background }),
+    () => ({ backgroundColor: terminalTheme.colors.surface0 }),
     [terminalTheme],
   );
   const errorRowStyle = useMemo<CSSProperties>(

@@ -229,8 +229,6 @@ export interface LightThemeConfig {
   accent: string;
   accentBright: string;
   accentForeground?: string;
-  primary: string;
-  primaryForeground: string;
   destructive: string;
   terminalBlack: string;
   terminalBrightBlack: string;
@@ -306,19 +304,6 @@ export function buildLightSemanticColors(tint: LightThemeConfig) {
     success: tint.accent,
     successForeground: "#ffffff",
 
-    background: tint.surface0,
-    popover: tint.surface0,
-    popoverForeground: tint.foreground,
-    primary: tint.primary,
-    primaryForeground: tint.primaryForeground,
-    secondary: tint.surface2,
-    secondaryForeground: tint.foreground,
-    muted: tint.surface2,
-    mutedForeground: tint.foregroundMuted,
-    accentBorder: tint.borderAccent,
-    input: tint.borderAccent,
-    ring: tint.ring,
-
     ...lightDiffColors,
     ...lightStatusColors,
     ...lightStatusDotColors,
@@ -358,8 +343,6 @@ const lightSemanticColors = buildLightSemanticColors({
   accent: "#171717",
   accentBright: "#262626",
   accentForeground: "#fafafa",
-  primary: "#171717",
-  primaryForeground: "#fafafa",
   destructive: "#e7000b",
   terminalBlack: "#1a1a1e",
   terminalBrightBlack: "#3f3f46",
@@ -459,20 +442,6 @@ export function buildDarkSemanticColors(tint: DarkThemeConfig) {
     destructiveForeground: "#ffffff",
     success: tint.accent,
     successForeground: "#ffffff",
-
-    // Legacy aliases (for gradual migration)
-    background: tint.surface0,
-    popover: tint.surface1,
-    popoverForeground: foreground,
-    primary: foreground,
-    primaryForeground: tint.surface0,
-    secondary: tint.surface2,
-    secondaryForeground: foreground,
-    muted: tint.surface2,
-    mutedForeground: tint.foregroundMuted,
-    accentBorder: tint.borderAccent,
-    input: tint.borderAccent,
-    ring,
 
     ...darkDiffColors,
     ...darkStatusColors,
@@ -808,8 +777,6 @@ export function buildLightTheme(semanticColors: ReturnType<typeof buildLightSema
 }
 
 export const lightTheme = buildLightTheme(lightSemanticColors);
-
-// Keep compatibility with existing code
 
 export const THEME_OPTIONS = [
   {

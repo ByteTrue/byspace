@@ -45,7 +45,6 @@ describe("Theme catalog", () => {
 describe("Pure black theme", () => {
   it("uses a pure black application and terminal background", () => {
     expect(darkPureBlackTheme.colors.surface0).toBe("#000000");
-    expect(darkPureBlackTheme.colors.background).toBe("#000000");
     expect(darkPureBlackTheme.colors.terminal.background).toBe("#000000");
   });
 
@@ -116,8 +115,8 @@ describe("text contrast", () => {
 
   it("keeps destructive button text at 4.5:1 or better on its tinted fill", () => {
     for (const theme of [lightTheme, darkTheme]) {
-      const { destructiveSoft, destructiveSoftForeground, popover } = theme.colors;
-      const fill = flatten(destructiveSoft, popover);
+      const { destructiveSoft, destructiveSoftForeground, surface0 } = theme.colors;
+      const fill = flatten(destructiveSoft, surface0);
       expect(contrastRatio(destructiveSoftForeground, fill)).toBeGreaterThanOrEqual(4.5);
     }
   });
@@ -132,9 +131,8 @@ describe("shadcn/ui neutral palette", () => {
       foreground: "#0a0a0a",
       foregroundMuted: "#6e6e6e",
       border: "#e5e5e5",
-      input: "#e5e5e5",
+      borderAccent: "#e5e5e5",
       accent: "#171717",
-      ring: "#a1a1a1",
       focusRing: "rgba(161, 161, 161, 0.5)",
     });
   });
@@ -167,10 +165,8 @@ describe("withAlpha", () => {
 });
 
 describe("Built-in light theme", () => {
-  it("preserves its authored aliases and terminal contrast through the semantic builder", () => {
+  it("preserves semantic colors and terminal contrast through the builder", () => {
     expect(lightTheme.colors).toMatchObject({
-      primary: "#171717",
-      primaryForeground: "#fafafa",
       destructiveForeground: "#ffffff",
       successForeground: "#ffffff",
       terminal: {
