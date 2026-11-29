@@ -19,7 +19,6 @@ import {
   MAX_TREE_RAIL_WIDTH,
   MIN_SIDEBAR_WIDTH,
   MIN_TREE_RAIL_WIDTH,
-  migratePanelState,
   PanelPersistedStateSchema,
   selectIsAgentListOpen,
   selectIsCompactFileExplorerOpen,
@@ -288,7 +287,6 @@ export const usePanelStore = create<PanelState>()(
       name: "panel-state",
       version: 16,
       storage: createValidatedPersistStorage(localStorageAsync, PanelPersistedStateSchema),
-      migrate: (persistedState, version) => migratePanelState(persistedState, version),
       partialize: (state) => ({
         desktop: state.desktop,
         explorerTab: state.explorerTab,

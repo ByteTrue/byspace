@@ -71,52 +71,15 @@ interface SidebarViewStoreState {
   reconcileHostFilters: (serverIds: readonly string[]) => void;
 }
 
-interface SidebarViewPersistedState {
-  groupMode: SidebarGroupMode;
-  hostFilters: string[];
-  projectFilters: string[];
-  labelFilter: SidebarLabelFilter;
-}
-
-const SidebarLabelFilterSchema = z.object({
+const SidebarLabelFilterSchema = z.strictObject({
   labels: z.array(z.string()),
 });
 const SidebarViewPersistedStateSchema = z.strictObject({
-  groupMode: z.enum(["project", "status"]).optional(),
-  hostFilters: z.array(z.string()).optional(),
-  projectFilters: z.array(z.string()).optional(),
-  labelFilter: SidebarLabelFilterSchema.optional(),
+  groupMode: z.enum(["project", "status"]),
+  hostFilters: z.array(z.string()),
+  projectFilters: z.array(z.string()),
+  labelFilter: SidebarLabelFilterSchema,
 });
-
-export function migrateSidebarViewState(persistedState: unknown): SidebarViewPersistedState {
-  const result = SidebarViewPersistedStateSchema.safeParse(persistedState);
-  if (!result.success) {
-    return {
-      groupMode: "project",
-      hostFilters: [],
-      projectFilters: [],
-      labelFilter: emptyLabelFilter(),
-    };
-  }
-  const state = result.data;
-  return {
-    groupMode: state.groupMode === "status" ? "status" : "project",
-    hostFilters: state.hostFilters ?? [],
-    projectFilters: state.projectFilters ?? [],
-    labelFilter: state.labelFilter
-      ? normalizeSidebarLabelFilter(state.labelFilter)
-      : emptyLabelFilter(),
-  };
-}
-
-/**
- * Re-keys a persisted filter through `workspaceLabelKey` so the normalized-identity invariant
- * holds even if a stored label was written before trimming was applied.
- */
-function normalizeSidebarLabelFilter(filter: SidebarLabelFilter): SidebarLabelFilter {
-  const labels = new Set(filter.labels.map(workspaceLabelKey));
-  return { labels: [...labels] };
-}
 
 export const useSidebarViewStore = create<SidebarViewStoreState>()(
   persist(
@@ -173,7 +136,6 @@ export const useSidebarViewStore = create<SidebarViewStoreState>()(
         projectFilters: state.projectFilters,
         labelFilter: state.labelFilter,
       }),
-      migrate: migrateSidebarViewState,
     },
   ),
 );

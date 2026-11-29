@@ -7,8 +7,6 @@ import {
 import {
   buildOpenFileExplorerPatch,
   buildToggleFileExplorerPatch,
-  DEFAULT_TREE_RAIL_WIDTH,
-  migratePanelState,
   selectIsAgentListOpen,
   selectIsCompactFileExplorerOpen,
   setMobilePanelTarget,
@@ -94,69 +92,6 @@ describe("panel-store explorer tab resolution", () => {
         },
       }),
     ).toBe("files");
-  });
-});
-
-describe("panel-store migration", () => {
-  it("defaults hidden-file visibility to showing hidden files", () => {
-    const state = migratePanelState({}, 10);
-
-    expect(state.explorerShowHiddenFiles).toBe(true);
-  });
-
-  it("initializes diffCollapsedFoldersByWorkspace for pre-v12 state", () => {
-    const state = migratePanelState({}, 11);
-
-    expect(state.diffCollapsedFoldersByWorkspace).toEqual({});
-  });
-
-  it("preserves an existing diffCollapsedFoldersByWorkspace map", () => {
-    const state = migratePanelState({ diffCollapsedFoldersByWorkspace: { ws: ["src/app"] } }, 12);
-
-    expect(state.diffCollapsedFoldersByWorkspace).toEqual({ ws: ["src/app"] });
-  });
-
-  it("initializes and preserves collapsed diff file paths by workspace", () => {
-    expect(migratePanelState({}, 14).collapsedFilePathsByWorkspace).toEqual({});
-    expect(
-      migratePanelState({ collapsedFilePathsByWorkspace: { ws: ["src/app.ts"] } }, 14)
-        .collapsedFilePathsByWorkspace,
-    ).toEqual({ ws: ["src/app.ts"] });
-  });
-
-  it("drops the retired per-file diff expansion state", () => {
-    const state = migratePanelState({ diffExpandedPathsByWorkspace: { ws: ["src/app.ts"] } }, 13);
-
-    expect(state.diffExpandedPathsByWorkspace).toBeUndefined();
-  });
-
-  it("replaces the dead explorer split ratio with the shared tree rail width", () => {
-    const state = migratePanelState({ explorerFilesSplitRatio: 0.5 }, 12);
-
-    expect(state.explorerFilesSplitRatio).toBeUndefined();
-    expect(state.treeRailWidth).toBe(DEFAULT_TREE_RAIL_WIDTH);
-  });
-
-  it("narrows an existing install's tree rail to the new default width", () => {
-    expect(DEFAULT_TREE_RAIL_WIDTH).toBeLessThan(320);
-    expect(migratePanelState({ treeRailWidth: 320 }, 15).treeRailWidth).toBe(
-      DEFAULT_TREE_RAIL_WIDTH,
-    );
-  });
-
-  it("defaults the file panel tree to open and keeps it closed once closed", () => {
-    expect(migratePanelState({}, 15).fileTreeVisible).toBe(true);
-    expect(migratePanelState({ fileTreeVisible: false }, 16).fileTreeVisible).toBe(false);
-  });
-
-  it("drops persisted compact panel state so cold starts return to content", () => {
-    const state = migratePanelState(
-      { mobileView: "agent-list", mobilePanel: { target: "file-explorer", revision: 42 } },
-      11,
-    );
-
-    expect(state.mobileView).toBeUndefined();
-    expect(state.mobilePanel).toBeUndefined();
   });
 });
 

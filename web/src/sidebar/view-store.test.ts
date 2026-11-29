@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   hasActiveSidebarLabelFilter,
-  migrateSidebarViewState,
   SIDEBAR_UNLABELLED_LABEL_KEY,
   useSidebarViewStore,
 } from "./view-store";
@@ -60,20 +59,6 @@ describe("sidebar view store", () => {
     expect(useSidebarViewStore.getState().hostFilters).toEqual(["host-a"]);
   });
 
-  it("keeps current persisted sidebar view state during version migration", () => {
-    expect(
-      migrateSidebarViewState({
-        groupMode: "status",
-        hostFilters: ["host-a", "host-b"],
-      }),
-    ).toEqual({
-      groupMode: "status",
-      hostFilters: ["host-a", "host-b"],
-      projectFilters: [],
-      labelFilter: { labels: [] },
-    });
-  });
-
   it("clears only the label facet", () => {
     useSidebarViewStore.setState({
       groupMode: "status",
@@ -125,14 +110,6 @@ describe("sidebar view store", () => {
     });
   });
 
-  it("re-keys a persisted label filter through the normalized identity, without duplicates", () => {
-    expect(
-      migrateSidebarViewState({
-        labelFilter: { labels: [" Urgent ", "BLOCKED", "urgent"], match: "all" },
-      }).labelFilter,
-    ).toEqual({ labels: ["urgent", "blocked"] });
-  });
-
   it("toggles multiple projects into and out of the filter", () => {
     const store = useSidebarViewStore.getState();
     store.toggleProjectFilter("project-a");
@@ -164,32 +141,6 @@ describe("sidebar view store", () => {
       hostFilters: ["host-a"],
       projectFilters: [],
       labelFilter: { labels: ["urgent"] },
-    });
-  });
-
-  // The persisted schema is a `z.strictObject` behind `createValidatedPersistStorage`, so a key
-  // the schema does not list fails the parse and takes every other sidebar setting down with it.
-  it("carries a persisted project filter through the version migration", () => {
-    expect(
-      migrateSidebarViewState({
-        groupMode: "project",
-        hostFilters: ["host-a"],
-        projectFilters: ["project-a", "project-b"],
-      }),
-    ).toEqual({
-      groupMode: "project",
-      hostFilters: ["host-a"],
-      projectFilters: ["project-a", "project-b"],
-      labelFilter: { labels: [] },
-    });
-  });
-
-  it("never keeps project filters from state the schema rejects", () => {
-    expect(migrateSidebarViewState({ projectFilters: "project-a" })).toEqual({
-      groupMode: "project",
-      hostFilters: [],
-      projectFilters: [],
-      labelFilter: { labels: [] },
     });
   });
 });
