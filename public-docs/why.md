@@ -12,14 +12,12 @@ BySpace is a self-hostable platform for running and orchestrating coding agents.
 
 ## Architecture
 
-- Daemon-client architecture. The daemon manages agents; clients (mobile, desktop, web, CLI) connect locally or over a relay. Remote access isn't an add-on.
+- Daemon-client architecture. The daemon manages agents; the desktop tray host, web app, installed PWA, and CLI connect locally or over a relay. Remote access isn't an add-on.
 - macOS, Windows, and Linux are all primary targets. None of them are a port or an afterthought.
-- Mobile, desktop, and web are separate native clients. The mobile app is built in React Native, not a webview.
 
 ## Providers
 
 - Bring your own. Use your Claude subscription, your OpenAI account, your own API keys, a self-hosted endpoint. BySpace doesn't proxy model calls.
-- Local voice stack. Speech-to-text and text-to-speech run on-device by default. OpenAI providers are configurable if you want cloud quality.
 - Open source. No telemetry on your code.
 
 ## Where agents run

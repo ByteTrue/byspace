@@ -6,9 +6,7 @@
   "keywords": [
     "development",
     "mcp",
-    "openai",
-    "voice",
-    "voice-assistant"
+    "openai"
   ],
   "homepage": "https://byspace.cc.cd",
   "license": "Apache-2.0",

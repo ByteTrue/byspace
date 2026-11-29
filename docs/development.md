@@ -238,7 +238,7 @@ Two details that bite in that flow: `--relay-endpoint` needs the `wss://` scheme
 `host:8443` is parsed as plaintext (`useTLS := port == 443` in `internal/cli/onboard.go`); and the dev
 home keeps whatever endpoint you set there, so a dev daemon started later reconnects to it.
 
-Automation uses `byspace project create/ls/rename/delete`, `byspace workspace create/ls/rename/archive`, `byspace heartbeat create/delete`, and the full `byspace schedule` group. Heartbeats stay deliberately smaller than schedules: create and delete only. Detach remains an explicit user lifecycle action rather than an agent command. `byspace run --new-workspace local|worktree` composes workspace creation with agent creation. The old `byspace worktree` and `byspace run --worktree` forms are hidden compatibility aliases.
+Automation uses `byspace project create/ls/rename/delete`, `byspace workspace create/ls/rename/archive`, `byspace heartbeat create/delete`, and the full `byspace schedule` group. Heartbeats stay deliberately smaller than schedules: create and delete only. Detach remains an explicit user lifecycle action rather than an agent command. `byspace run --new-workspace local|worktree` composes workspace creation with agent creation. `byspace worktree create/ls/archive` provides direct worktree operations.
 
 An agent runs automation through the CLI like any other caller. `byspace heartbeat` and `byspace run` default their target to `BYSPACE_AGENT_ID`, which the daemon sets in the agent's own process environment, so a live session can schedule itself without looking its id up in `$BYSPACE_HOME/agents/*/*.json`.
 

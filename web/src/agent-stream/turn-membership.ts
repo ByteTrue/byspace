@@ -1,8 +1,8 @@
 import type { StreamItem } from "@/types/stream";
 
 /**
- * Canonical turn IDs take precedence. Timelines without them retain the legacy
- * user-message boundary rule so old daemons and persisted rows need no rewrite.
+ * Canonical turn IDs take precedence. Providers that do not emit turn IDs use
+ * user-message boundaries instead.
  */
 export function continuesTurn(previous: StreamItem | null, next: StreamItem | null): boolean {
   if (!previous || !next) return false;

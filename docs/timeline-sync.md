@@ -192,10 +192,10 @@ the BySpace timeline, so one visible response can span several canonical turns w
 between them. Layout and copy group that response together; lifecycle, timing, tool sequences, and exact
 fork positions retain the canonical `turnId` boundaries.
 
-The compatibility boundary for older daemons is snapshot normalization: running/idle status becomes an
-anonymous active turn or idle state once, and downstream code consumes the same activity shape. The app
-does not combine anonymous lifecycle events, timestamps, timeline rows, and resume coverage to infer a
-second running state. Disconnect preserves the last replicated turn until cache or network hydration
+Snapshot normalization produces one activity shape. An explicit `activeTurn` wins; when it is absent,
+a running status opens an anonymous turn and an idle status closes it. The app does not combine
+anonymous lifecycle events, timestamps, timeline rows, and resume coverage to infer a second running
+state. Disconnect preserves the last replicated turn until cache or network hydration
 advances it; replica removal remains the destructive close boundary. Elapsed time comes only from turn
 liveness, never from submission records or whichever timeline rows happen to be mounted.
 
@@ -205,10 +205,9 @@ the wire. A correlated provider echo records the provider's native identity inte
 dispatching another timeline event. Rewind resolves the wire identity to that provider identity at
 the provider boundary. Daemon-handled prompts follow the same identity rule.
 
-Content matching is limited to the dated compatibility path for daemon timelines created before
-that field existed. Canonical ingestion may match only an explicit unreconciled local candidate;
-the draft-create handoff is the one boundary that also permits the legacy canonical twin to have
-arrived first. Generic reducers and consumers do not reimplement message identity matching.
+Canonical user rows reconcile through `clientMessageId` or `messageId`. An unmatched canonical row
+may arrive before its local submission at the draft-create handoff. Generic reducers and consumers do
+not infer message identity from text or timestamps.
 
 Ordinary bootstrap, same-epoch reset, and catch-up replacement preserve unmatched locally submitted
 rows because a provider may never echo them. A known epoch change or rewind replaces history and

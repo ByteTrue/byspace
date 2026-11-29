@@ -85,7 +85,7 @@ describe("user message identity", () => {
     );
   });
 
-  it("clears provisional optimistic turn membership for a legacy canonical row", () => {
+  it("clears provisional optimistic turn membership for a canonical row without a turn ID", () => {
     const optimistic = createUserMessage({
       clientMessageId: "hello-client",
       text: "hello",

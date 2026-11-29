@@ -206,8 +206,8 @@ describe("deriveAgentStreamTurnLiveness", () => {
   });
 });
 
-describe("timeline turn membership compatibility", () => {
-  it("hydrates tagged rows while retaining legacy rows without a turn ID", () => {
+describe("timeline turn membership", () => {
+  it("hydrates tagged rows while retaining rows without a turn ID", () => {
     const hydrated = hydrateStreamState([
       {
         event: {

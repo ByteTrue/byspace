@@ -16,7 +16,7 @@ A provider is the contract between BySpace and one external agent CLI: how to la
 
 ## Two tiers
 
-- **Native support**, BySpace ships a bundled adapter for the major agents (Claude Code, Codex, OpenCode, pi). Auto-discovered when the underlying CLI is installed, with mode metadata and voice support where applicable.
+- **Native support**, BySpace ships a bundled adapter for the major agents (Claude Code, Codex, OpenCode, pi). Auto-discovered when the underlying CLI is installed, with model and mode metadata.
 - **Generic ACP**, any agent speaking the [Agent Client Protocol](https://agentclientprotocol.com) is supported through a generic adapter. Use **Settings → Agents → Add provider → Copy onboarding prompt** to have an agent configure one, or write the provider config yourself.
 
 Either way, **you install the underlying CLI**. BySpace runs it.

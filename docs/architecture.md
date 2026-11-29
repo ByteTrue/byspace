@@ -408,6 +408,6 @@ $BYSPACE_HOME/
 
 ## Deployment models
 
-1. **Local daemon** (default): `byspace daemon start` on `127.0.0.1:6777`. A daemon started by the retired desktop app recorded `desktopManaged` in `byspace.pid`; those daemons are left running when the app quits and are not stopped by anything anymore.
+1. **Local daemon** (default): `byspace daemon start` on `127.0.0.1:6777`.
 2. **LAN daemon**: `listen` on a LAN address; the bundled web UI serves `http://daemon-host:6777` same-origin.
 3. **Remote + relay**: Daemon behind firewall, relay bridges with E2E encryption
