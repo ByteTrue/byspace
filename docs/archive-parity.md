@@ -53,8 +53,7 @@ from it, copy its tests into the Go suite, or point `package.json` at it.
 
 ## The parity guards
 
-Four scripts compare the Node surface against the Go one, so a name a client can type cannot
-disappear quietly:
+Four scripts guard the surfaces exposed across the Node-to-Go migration:
 
 | Guard                         | Compares                                                    |
 | ----------------------------- | ----------------------------------------------------------- |
@@ -63,10 +62,10 @@ disappear quietly:
 | `scripts/go-emit-parity.mjs`  | every field a wire response declares, against what Go sends |
 | `scripts/go-parity-audit.mjs` | every inbound wire field, against what Go parses            |
 
-All four run in CI. They read the expected Node surface from `scripts/node-surface-snapshot.json`,
-which is checked in — that is what lets the archive leave the working tree. Each script still
-prefers a real `archive/packages/` checkout when one exists, so you can restore the tag locally to
-regenerate the snapshot; with no checkout they use the snapshot and nothing needs the tag to run.
+All four run in CI. The CLI, MCP, HTTP route, and environment guards read the expected Node surface
+from `scripts/node-surface-snapshot.json`, which is checked in. The wire guards compare the current
+protocol schemas with the Go implementation. None of them reads the tag or an `archive/packages/`
+checkout.
 
 Adding a guard is worth it when a name crosses a boundary a user can see: a command, a tool, a
 route, an environment variable, a wire field. Adding one for an internal function is not.
@@ -75,5 +74,4 @@ route, an environment variable, a wire field. Adding one for an internal functio
 
 The guards no longer need it, so only debugging does. Keep `v0.20.0` reachable while anyone still
 asks "what did the old one do" — a tag costs nothing, and reconstructing the answer from scratch
-costs an afternoon. If you do drop it, drop the `archive/packages/` branches in the four scripts at
-the same time, so no reader is sent looking for a tree that cannot be restored.
+costs an afternoon.

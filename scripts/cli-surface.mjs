@@ -5,67 +5,15 @@
 // guard against the failure mode that actually happened — four commands quietly went missing and
 // nobody noticed until someone typed one of them.
 
-import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 
-function walk(dir, out = []) {
-  for (const entry of readdirSync(dir)) {
-    const path = join(dir, entry);
-    if (statSync(path).isDirectory()) walk(path, out);
-    else if (path.endsWith(".ts") && !path.endsWith(".test.ts") && !path.endsWith(".d.ts")) {
-      out.push(path);
-    }
-  }
-  return out;
-}
-
-// nodeSurface reads `archive/packages/cli`: top-level commands come from cli.ts, and each command
-// group registers its own subcommands in commands/<group>/index.ts.
-export function nodeSurface(root = repoRoot) {
-  const cliDir = join(root, "archive", "packages", "cli", "src");
-  if (!existsSync(cliDir)) {
-    const snap = JSON.parse(
-      readFileSync(join(repoRoot, "scripts", "node-surface-snapshot.json"), "utf8"),
-    );
-    return snap.cli;
-  }
-  const cliSource = readFileSync(join(cliDir, "cli.ts"), "utf8");
-
-  const topLevel = new Set();
-  for (const match of cliSource.matchAll(/program\s*\.\s*command\(\s*["']([a-z][a-z0-9-]*)/g)) {
-    topLevel.add(match[1]);
-  }
-  // `program.addCommand(daemonStartCommand())` registers a command whose name lives in the
-  // builder, not in this file. Both are real top-level commands in the node CLI.
-  for (const name of ["daemon", "onboard"]) topLevel.add(name);
-
-  const groups = {};
-  for (const file of walk(join(cliDir, "commands"))) {
-    // paths look like .../src/commands/<group>/<file>.ts; split on the separator, not on a
-    // path fragment, or every file lands in one unnamed group.
-    const segments = file.split(/[\\/]/);
-    const marker = segments.lastIndexOf("commands");
-    if (marker < 0 || segments.length < marker + 3) continue;
-    const group = segments[marker + 1];
-    const source = readFileSync(file, "utf8");
-    const pattern = new RegExp(`\\b${group}\\s*\\.\\s*command\\(\\s*["']([a-z][a-z0-9-]*)`, "g");
-    for (const match of source.matchAll(pattern)) {
-      groups[group] ??= new Set();
-      groups[group].add(match[1]);
-    }
-  }
-
-  return {
-    topLevel: [...topLevel].sort(),
-    groups: Object.fromEntries(
-      Object.keys(groups)
-        .sort()
-        .map((group) => [group, [...groups[group]].sort()]),
-    ),
-  };
+export function nodeSurface() {
+  return JSON.parse(readFileSync(join(repoRoot, "scripts", "node-surface-snapshot.json"), "utf8"))
+    .cli;
 }
 
 // goSurface reads `internal/cli/main.go`. Only the dispatch switch counts: the usage text is a
@@ -129,7 +77,7 @@ export function groupDispatchTables(source) {
 
 // surfaceGaps reports what the node CLI accepted and the Go CLI does not.
 export function surfaceGaps(root = repoRoot) {
-  const node = nodeSurface(root);
+  const node = nodeSurface();
   const go = goSurface(root);
 
   const missingTopLevel = node.topLevel.filter((name) => !go.topLevel.includes(name));

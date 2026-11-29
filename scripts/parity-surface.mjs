@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -52,15 +52,8 @@ function readAll(files) {
 //
 // node registers with `registerTool(\n  "name",`; Go declares each with mcpToolDef("name", ...).
 
-export function nodeMcpTools(root) {
-  const archiveServer = join(root, "archive/packages/server/src");
-  if (!existsSync(archiveServer)) {
-    return new Set(loadSnapshot().mcpTools);
-  }
-  const source = readAll(walk(archiveServer, { extensions: [".ts"], skipTests: true }));
-  return new Set(
-    [...source.matchAll(/registerTool\(\s*"([a-z][a-z0-9_]*)"/g)].map((match) => match[1]),
-  );
+export function nodeMcpTools() {
+  return new Set(loadSnapshot().mcpTools);
 }
 
 export function goMcpTools(root) {
@@ -75,17 +68,8 @@ export function goMcpTools(root) {
 // Only the daemon's own routes count. The web UI server falls back to index.html for everything,
 // so `app.get("/")`-style registrations are matched by their literal path and compared literally.
 
-export function nodeHttpRoutes(root) {
-  const archiveServer = join(root, "archive/packages/server/src");
-  if (!existsSync(archiveServer)) {
-    return new Set(loadSnapshot().httpRoutes);
-  }
-  const source = readAll(walk(archiveServer, { extensions: [".ts"], skipTests: true }));
-  const routes = new Set();
-  for (const match of source.matchAll(/\.(?:get|post|put|delete|all)\(\s*"(\/[^"]*)"/g)) {
-    routes.add(match[1]);
-  }
-  return routes;
+export function nodeHttpRoutes() {
+  return new Set(loadSnapshot().httpRoutes);
 }
 
 export function goHttpRoutes(root) {
@@ -102,21 +86,8 @@ export function goHttpRoutes(root) {
 // Only variables the daemon or CLI actually reads. A literal mentioned in a test fixture or a doc
 // string is not an input, and counting it made the first pass report a gap that did not exist.
 
-export function nodeEnvVars(root) {
-  const archiveServer = join(root, "archive/packages/server/src");
-  if (!existsSync(archiveServer)) {
-    return new Set(loadSnapshot().envVars);
-  }
-  const source = readAll([
-    ...walk(archiveServer, { extensions: [".ts"], skipTests: true }),
-    ...walk(join(root, "archive/packages/cli/src"), { extensions: [".ts"], skipTests: true }),
-  ]);
-  const found = new Set();
-  for (const match of source.matchAll(/process\.env\.(BYSPACE_[A-Z0-9_]+)/g)) found.add(match[1]);
-  for (const match of source.matchAll(/process\.env\[["'](BYSPACE_[A-Z0-9_]+)["']\]/g)) {
-    found.add(match[1]);
-  }
-  return found;
+export function nodeEnvVars() {
+  return new Set(loadSnapshot().envVars);
 }
 
 export function goEnvVars(root) {
