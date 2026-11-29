@@ -92,18 +92,12 @@ func (s *Server) announceProject(prj store.ProjectRecord) {
 
 func (s *Server) handleProjectCreateDirectory(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var req struct {
-		RequestID string `json:"requestId"`
-		// The protocol calls this `parentPath` (ProjectCreateDirectoryRequestMessageSchema);
-		// `parentDirectory` is accepted for older clients that predate the rename.
-		ParentPath      string `json:"parentPath"`
-		ParentDirectory string `json:"parentDirectory"`
-		Name            string `json:"name"`
+		RequestID  string `json:"requestId"`
+		ParentPath string `json:"parentPath"`
+		Name       string `json:"name"`
 	}
 	_ = json.Unmarshal(raw, &req)
 	parentPath := strings.TrimSpace(req.ParentPath)
-	if parentPath == "" {
-		parentPath = req.ParentDirectory
-	}
 	// Validate the name by the node rules before touching the filesystem: an absolute path, a
 	// drive letter or `..` would otherwise create a directory outside the chosen parent.
 	if err := ValidateProjectDirectoryName(req.Name); err != nil {

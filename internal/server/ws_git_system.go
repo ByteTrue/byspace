@@ -791,9 +791,6 @@ func (s *Server) handleTerminalParityOps(ctx context.Context, sink frameSink, ms
 		return
 
 	case "terminal_input":
-		// The wire shape is `{terminalId, message: {type, data|rows/cols|row/col/...}}` — the
-		// payload is a nested client message, not a flat `data`. Reading it flat meant every
-		// keystroke, resize and mouse event was silently dropped.
 		var req struct {
 			TerminalID string `json:"terminalId"`
 			Message    *struct {
@@ -807,19 +804,12 @@ func (s *Server) handleTerminalParityOps(ctx context.Context, sink frameSink, ms
 				Action string `json:"action"`
 				Intent string `json:"intent"`
 			} `json:"message"`
-			// Older clients sent a flat `data`; a cached bundle that predates the nested
-			// shape must still type into the terminal.
-			Data string `json:"data"`
 		}
 		_ = json.Unmarshal(raw, &req)
 		s.mu.Lock()
 		slot, ok := s.terminalSlotsByID[req.TerminalID]
 		var sess = s.terminals[slot]
 		s.mu.Unlock()
-		if ok && sess != nil && req.Message == nil && req.Data != "" {
-			_ = sess.WriteInput([]byte(req.Data))
-			return
-		}
 		if ok && sess != nil && req.Message != nil {
 			switch req.Message.Type {
 			case "input":
