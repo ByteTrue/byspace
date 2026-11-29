@@ -46,7 +46,7 @@ Minimal example that configures listening address and hostnames:
 }
 ```
 
-`daemon.hostnames` is the primary field. The old `daemon.allowedHosts` name still works as a deprecated alias for backward compatibility.
+`daemon.hostnames` controls which HTTP Host headers the daemon accepts.
 
 ## Apply changes
 
@@ -64,7 +64,7 @@ byspace daemon restart
 
 Runtime-safe settings include relay enablement, hostnames, CORS origins, trusted proxies, Git process limits, agent and terminal profiles, provider definitions, metadata generation, the app base URL, and provider catalog timeout. Removing one of these settings applies its omitted-field behavior; removing a provider removes it from future launches.
 
-New homes keep relay disabled when you remove `daemon.relay.enabled`. A daemon whose config already omitted this field when it started keeps the legacy relay-enabled behavior for compatibility. Set `daemon.relay.enabled` explicitly when editing an older config.
+When `daemon.relay.enabled` is omitted, the relay is disabled. Set it explicitly to `true` to enable remote access.
 
 Listen addresses, authentication, relay endpoints and TLS, worktree allocation, the bundled web UI, logging, credentials, and local model settings require a restart. Reload applies other valid edits in the same file before reporting those paths.
 
@@ -147,8 +147,6 @@ Daemon logging uses separate console and file sinks by default:
 }
 ```
 
-Legacy fields `log.level` and `log.format` are still supported and map to the new destination settings.
-
 ## Password authentication
 
 You can require a password to connect to the daemon. When set, all HTTP and WebSocket clients must authenticate. Only the `/api/health` liveness endpoint is exempt, so that process supervisors and load balancers can probe without credentials.
@@ -200,7 +198,7 @@ The CLI picks up a password from, in order:
 
 A `password=` in the URI always wins over the env var, so you can keep `BYSPACE_PASSWORD` set globally and still target a different daemon by spelling its password into the URI.
 
-In the mobile app, enter the password in the direct connection setup screen.
+On a mobile device, enter the password in the direct connection setup screen.
 
 ## Relay
 
@@ -237,7 +235,6 @@ Set the persisted value in `config.json`:
 - `BYSPACE_LOG_FILE_PATH`, override `log.file.path`
 - `BYSPACE_LOG_FILE_ROTATE_SIZE`, override `log.file.rotate.maxSize`
 - `BYSPACE_LOG_FILE_ROTATE_COUNT`, override `log.file.rotate.maxFiles`
-- `BYSPACE_LOG`, `BYSPACE_LOG_FORMAT`, legacy log overrides (still supported)
 - `OPENAI_API_KEY`, override OpenAI provider key
 - `BYSPACE_LOCAL_MODELS_DIR`, control local model directory
 

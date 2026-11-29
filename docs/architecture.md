@@ -6,7 +6,7 @@ Your code never leaves your machine. BySpace is local-first.
 
 Public runtime defaults are `$BYSPACE_HOME=~/.byspace`, daemon ports `127.0.0.1:6777` (production) and
 `127.0.0.1:6778` (development), and `BYSPACE_*` configuration variables.
-remain lower-priority compatibility fallbacks where supported. Internal package, protocol, RPC, schema,
+Internal package, protocol, RPC, schema,
 type, storage, and git metadata names retain their upstream `BySpace` spelling.
 
 ## System overview
@@ -235,7 +235,7 @@ There is no dedicated welcome message; the server emits a `status` session messa
 
 Session messages are dispatched concurrently, the way Node's `void dispatchSessionMessage(...)` does: the read loop must not await a handler, or one slow RPC delays every frame behind it. A `send_agent_message` used to sit ~950ms behind a `checkout_pr_status` plus two provider snapshots. The exceptions are the messages that register socket-scoped state (`file.upload.request` before its binary chunks, and the terminal/file/diff/timeline subscriptions); those run inline because the next frame depends on the registration.
 
-Client liveness checks use the top-level JSON `ping`/`pong` envelope, not a session RPC or RFC6455 control ping. Current clients ping every 10 seconds, beginning one interval after connecting. The first ping claims an application-ownership lease for that physical socket, all later inbound activity renews it, and the daemon forcibly terminates the socket if the lease expires. A legacy or raw socket that never sends an application ping never enters this lease and is not closed for omitting one. Session RPC timeouts are operation failures and must not be treated as proof that the socket is dead.
+Client liveness checks use the top-level JSON `ping`/`pong` envelope, not a session RPC or RFC6455 control ping. Current clients ping every 10 seconds, beginning one interval after connecting. The first ping claims an application-ownership lease for that physical socket, all later inbound activity renews it, and the daemon forcibly terminates the socket if the lease expires. A raw socket that never sends an application ping never enters this lease and is not closed for omitting one. Session RPC timeouts are operation failures and must not be treated as proof that the socket is dead.
 
 Every physical send path enforces an 8 MiB outbound high-water mark, including JSON broadcasts, binary terminal frames, and the encrypted relay adapter's asynchronous queue. This sits above the terminal stream's 4 MiB soft backpressure threshold, leaving room for snapshot catch-up before the hard cutoff. JSON is serialized once per broadcast after sockets already at the limit are removed, then its exact byte length is checked for every remaining socket. A frame that would cross the limit is not sent; that physical socket is forcibly terminated without disturbing other sockets attached to the same logical session. Multiple tabs and simultaneous direct and relay paths may legitimately share a client id.
 
@@ -265,8 +265,8 @@ entry-kind filters, match mode, blank-query behavior, and hidden-directory trave
 request without `cwd` searches the host home for absolute project paths; a request with `cwd`
 searches that workspace and returns relative entries. Clients may prepend their small host-scoped
 recent-project list for bare queries, but must not parse filesystem query syntax or re-filter a
-correlated daemon response. The legacy `directories` response field remains a projection of the
-typed `entries` list.
+correlated daemon response. The `directories` response field carries the directory paths from the
+typed `entries` list for autocomplete consumers.
 
 **Binary frames (terminal stream protocol):**
 
