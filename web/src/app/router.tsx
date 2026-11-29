@@ -1,10 +1,6 @@
 import { createBrowserRouter, Navigate } from "react-router";
-// The Expo route modules that are pure redirects or resolvers run unchanged.
 import HostAgentRoute from "@/app/h/[serverId]/agent/[agentId]";
 import HostIndexRoute from "@/app/h/[serverId]/index";
-import LegacyHostSettingsRoute from "@/app/h/[serverId]/settings";
-import HostOpenProjectRoute from "@/app/h/[serverId]/open-project";
-import HostSessionsRoute from "@/app/h/[serverId]/sessions";
 import NewWorkspaceRoute from "@/app/new";
 import OpenProjectRoute from "@/app/open-project";
 import SchedulesRoute from "@/app/schedules";
@@ -22,8 +18,6 @@ import { Root } from "@/app/root";
 import { HostLayout, SettingsIndexRoute } from "@/app/routes";
 import { WORKSPACE_ROUTE } from "@/app/workspace-layer";
 
-// One entry per file in archive/expo-app:packages/app/src/app, same paths, so links, bookmarks and pairing URLs
-// keep working.
 export const router = createBrowserRouter([
   {
     path: "/",
@@ -60,9 +54,6 @@ export const router = createBrowserRouter([
           // Rendered by the shell's WorkspaceLayer, which keeps it mounted under pushed screens.
           WORKSPACE_ROUTE,
           { path: "agent/:agentId", element: <HostAgentRoute /> },
-          { path: "settings", element: <LegacyHostSettingsRoute /> },
-          { path: "open-project", element: <HostOpenProjectRoute /> },
-          { path: "sessions", element: <HostSessionsRoute /> },
         ],
       },
       { path: "*", element: <Navigate to="/" replace /> },

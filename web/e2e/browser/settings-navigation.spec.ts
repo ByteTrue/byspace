@@ -23,7 +23,6 @@ import {
   goBackInSettings,
   expectSettingsBackButton,
   clickSettingsBackToWorkspace,
-  verifyLegacyHostSettingsRedirect,
   openCompactSettingsHost,
   expectAddHostMethodOptions,
   fillDirectHostUri,
@@ -69,11 +68,6 @@ test.describe("Settings sidebar navigation", () => {
     await openSettingsSection(page, "appearance");
     await expectSettingsHeader(page, "Appearance");
     await expectAppearanceContent(page);
-  });
-
-  test("/h/[serverId]/settings redirects to the host connections section", async ({ page }) => {
-    await gotoAppShell(page);
-    await verifyLegacyHostSettingsRedirect(page);
   });
 
   test("the + Add host button opens the add-host method modal", async ({ page }) => {

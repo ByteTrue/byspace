@@ -210,12 +210,6 @@ export async function expectHostSettingsUrl(page: Page, serverId: string): Promi
   await expectAppRoute(page, buildSettingsHostSectionRoute(serverId, "connections"));
 }
 
-export async function verifyLegacyHostSettingsRedirect(page: Page): Promise<void> {
-  const serverId = getServerId();
-  await page.goto(`/h/${encodeURIComponent(serverId)}/settings`);
-  await expectHostSettingsUrl(page, serverId);
-}
-
 export async function openCompactSettingsHost(page: Page): Promise<void> {
   const serverId = getServerId();
   await openSettingsHost(page, serverId);

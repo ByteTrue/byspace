@@ -1,8 +1,8 @@
 # Routing
 
 The web app's routes are a React Router data router, `web/src/app/router.tsx`, with one entry per
-route module in `web/src/app/`. The URLs are the ones the Expo app used, so links, bookmarks,
-notification targets, and pairing URLs keep working. Code navigates through `web/src/platform/navigation.tsx`
+route module in `web/src/app/`. App-wide screens live at the root; workspace and agent URLs stay
+under `/h/[serverId]`. Code navigates through `web/src/platform/navigation.tsx`
 (`router.push("/h/...")`, `useLocalSearchParams`, `<Redirect>`), which drives React Router: the
 router is a module-level object, so plain modules navigate too.
 
