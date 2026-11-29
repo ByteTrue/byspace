@@ -58,7 +58,6 @@ const CONDITIONALLY_OMITTED = new Map([
   ["create_byspace_worktree_response", new Set(["errorCode", "setupSkippedReason"])],
   ["tunnel.create.response", new Set(["error"])], // 仅失败时
   ["tunnel.remove.response", new Set(["error"])],
-  ["hub.management.daemon.disconnect.response", new Set(["warning"])],
   ["providers_snapshot_update", new Set(["cwd", "entries.iconSvg"])], // cwd：仅请求带 cwd 时
   // 目录同步的 `sync` 块按读取方式变化：`reason` 只在快照时说明为什么退回全量（no_cursor /
   // generation_changed / cursor_expired），增量响应没有「原因」可言；发一个空字符串等于发了
@@ -88,12 +87,6 @@ const BINARY_ONLY = new Set(["checkout_diff_update"]);
  * 不放进 `_ = x` 之类的假实现：它们是功能缺失，不是字段漏发。
  */
 const DEFERRED_TYPES = new Map([
-  ...[
-    "hub.management.daemon.connect.response",
-    "hub.management.daemon.get_status.response",
-    "hub.management.daemon.disconnect.response",
-    "hub.management.daemon.permissions.update.response",
-  ].map((t) => [t, "Hub 远程托管未实现（agent 只在本地跑）"]),
   ["assistant_chunk", "流式文本走 agent_stream.timeline，该类型是旧协议残留"],
   ["artifact", "artifact 产出跟踪未实现"],
   ["agent_status", "状态变更统一走 agent_update"],

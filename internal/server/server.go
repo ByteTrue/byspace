@@ -2028,11 +2028,7 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		"tunnel.stats.request",
 		"tunnel.create.request",
 		"tunnel.grant.request",
-		"tunnel.remove.request",
-		"hub.management.daemon.connect.request",
-		"hub.management.daemon.get_status.request",
-		"hub.management.daemon.disconnect.request",
-		"hub.management.daemon.permissions.update.request":
+		"tunnel.remove.request":
 		s.handleSystemParityOps(ctx, sink, base.Type, raw)
 	case "chief.mission.list.request":
 		s.handleChiefMissionList(ctx, sink, raw)

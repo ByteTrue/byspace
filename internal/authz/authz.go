@@ -19,7 +19,6 @@ var DaemonPermissions = []string{
 	"workspace.write",
 	"workspace.manage",
 	"automation.manage",
-	"hub.execute",
 }
 
 var daemonPermissionSet = func() map[string]bool {

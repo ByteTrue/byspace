@@ -68,7 +68,6 @@ export const DAEMON_PERMISSIONS = [
   "workspace.write",
   "workspace.manage",
   "automation.manage",
-  "hub.execute",
 ] as const;
 export const DaemonPermissionSchema = z.enum(DAEMON_PERMISSIONS);
 export type DaemonPermission = z.infer<typeof DaemonPermissionSchema>;
@@ -1490,30 +1489,6 @@ export const DaemonGetPairingOfferRequestSchema = z.object({
 export const DaemonConfigReloadRequestSchema = z.object({
   type: z.literal("daemon.config.reload.request"),
   requestId: z.string(),
-});
-
-export const HubManagementDaemonConnectRequestSchema = z.object({
-  type: z.literal("hub.management.daemon.connect.request"),
-  requestId: z.string(),
-  hubUrl: z.string(),
-  token: z.string(),
-  // Permissions the connecting hub grants; absent means none.
-  permissions: z.array(DaemonPermissionSchema).optional(),
-});
-export const HubManagementDaemonGetStatusRequestSchema = z.object({
-  type: z.literal("hub.management.daemon.get_status.request"),
-  requestId: z.string(),
-});
-export const HubManagementDaemonDisconnectRequestSchema = z.object({
-  type: z.literal("hub.management.daemon.disconnect.request"),
-  requestId: z.string(),
-  force: z.boolean().optional(),
-});
-export const HubManagementDaemonPermissionsUpdateRequestSchema = z.object({
-  type: z.literal("hub.management.daemon.permissions.update.request"),
-  requestId: z.string(),
-  grant: z.array(DaemonPermissionSchema).optional(),
-  revoke: z.array(DaemonPermissionSchema).optional(),
 });
 
 export const DiagnosticsRequestSchema = z.object({
@@ -3374,10 +3349,6 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   DaemonGetStatusRequestSchema,
   DaemonGetPairingOfferRequestSchema,
   DaemonConfigReloadRequestSchema,
-  HubManagementDaemonConnectRequestSchema,
-  HubManagementDaemonGetStatusRequestSchema,
-  HubManagementDaemonDisconnectRequestSchema,
-  HubManagementDaemonPermissionsUpdateRequestSchema,
   HostSyncExchangeRequestSchema,
   RelayPasswordSubmitRequestSchema,
   TunnelListRequestSchema,
@@ -4759,42 +4730,6 @@ export const DaemonGetStatusResponseSchema = z.object({
       ),
     })
     .passthrough(),
-});
-
-export const HubRelationshipStatusSchema = z.object({
-  state: z.enum([
-    "not_connected",
-    "connecting",
-    "connected",
-    "reconnecting",
-    "disconnecting",
-    "revoked",
-  ]),
-  daemonId: z.string().nullable(),
-  hubOrigin: z.string().nullable(),
-  connectedAt: z.string().nullable(),
-  lastError: z.string().nullable(),
-});
-export type HubRelationshipStatus = z.infer<typeof HubRelationshipStatusSchema>;
-export const HubManagementDaemonConnectResponseSchema = z.object({
-  type: z.literal("hub.management.daemon.connect.response"),
-  payload: z.object({ requestId: z.string(), status: HubRelationshipStatusSchema }),
-});
-export const HubManagementDaemonGetStatusResponseSchema = z.object({
-  type: z.literal("hub.management.daemon.get_status.response"),
-  payload: z.object({ requestId: z.string(), status: HubRelationshipStatusSchema }),
-});
-export const HubManagementDaemonDisconnectResponseSchema = z.object({
-  type: z.literal("hub.management.daemon.disconnect.response"),
-  payload: z.object({
-    requestId: z.string(),
-    status: HubRelationshipStatusSchema,
-    warning: z.string().optional(),
-  }),
-});
-export const HubManagementDaemonPermissionsUpdateResponseSchema = z.object({
-  type: z.literal("hub.management.daemon.permissions.update.response"),
-  payload: z.object({ requestId: z.string(), status: HubRelationshipStatusSchema }),
 });
 
 export const RelayPasswordSubmitResponseSchema = z.object({
@@ -6338,7 +6273,6 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   DaemonGetStatusResponseSchema,
   DaemonGetPairingOfferResponseSchema,
   DaemonConfigReloadResponseSchema,
-  HubManagementDaemonConnectResponseSchema,
   HostSyncExchangeResponseSchema,
   RelayPasswordSubmitResponseSchema,
   TunnelListResponseSchema,
@@ -6348,9 +6282,6 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   TunnelGrantResponseSchema,
   TunnelCreateResponseSchema,
   TunnelRemoveResponseSchema,
-  HubManagementDaemonGetStatusResponseSchema,
-  HubManagementDaemonDisconnectResponseSchema,
-  HubManagementDaemonPermissionsUpdateResponseSchema,
   DiagnosticsResponseSchema,
   GetDaemonConfigResponseMessageSchema,
   SetDaemonConfigResponseMessageSchema,

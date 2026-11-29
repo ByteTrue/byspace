@@ -1630,32 +1630,6 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 
 	case "tunnel.remove.request":
 		s.handleTunnelRemove(ctx, sink, raw)
-
-	case "hub.management.daemon.connect.request",
-		"hub.management.daemon.get_status.request",
-		"hub.management.daemon.disconnect.request",
-		"hub.management.daemon.permissions.update.request":
-		var hubReq struct {
-			RequestID   string         `json:"requestId"`
-			HubURL      string         `json:"hubUrl"`
-			Force       bool           `json:"force"`
-			Grant       []string       `json:"grant"`
-			Revoke      []string       `json:"revoke"`
-			Permissions map[string]any `json:"permissions"`
-		}
-		_ = json.Unmarshal(raw, &hubReq)
-		respType := strings.TrimSuffix(msgType, ".request") + ".response"
-		// Hub 远程托管尚未实现：如实报告未连接，不伪造已连状态。
-		_ = sendSessionMsg(ctx, sink, respType, map[string]any{
-			"requestId": base.RequestID,
-			"status": map[string]any{
-				"state":       "not_connected",
-				"daemonId":    s.serverID,
-				"hubOrigin":   nil,
-				"connectedAt": nil,
-				"lastError":   nil,
-			},
-		})
 	}
 }
 

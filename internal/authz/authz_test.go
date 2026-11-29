@@ -5,15 +5,12 @@ import "testing"
 // Permissions are semantic, not namespaced: a new RPC inherits the right requirement by what it
 // does rather than by where its name starts.
 func TestSemanticPermissions(t *testing.T) {
-	hubOnly := New([]string{"hub.execute"})
-	if !hubOnly.AllowsInbound("fetch_agents_request") {
-		t.Fatal("hub.execute should allow hub operations")
+	workspaceWriter := New([]string{"workspace.write"})
+	if !workspaceWriter.AllowsInbound("create_agent_request") {
+		t.Fatal("workspace.write should allow creating an agent")
 	}
-	if !hubOnly.AllowsInbound("get_providers_snapshot_request") {
-		t.Fatal("read-only snapshot requests are unrestricted")
-	}
-	if hubOnly.AllowsInbound("checkout_push_request") {
-		t.Fatal("hub.execute must not allow pushing to a repository")
+	if workspaceWriter.AllowsInbound("get_daemon_config_request") {
+		t.Fatal("workspace.write must not allow reading daemon configuration")
 	}
 }
 
@@ -29,22 +26,6 @@ func TestOwnerAllowsEverything(t *testing.T) {
 		if !owner.AllowsOutbound(messageType) {
 			t.Fatalf("owner denied outbound %q", messageType)
 		}
-	}
-}
-
-// A requirement list means "any one of these is enough".
-func TestAnyOfRequirement(t *testing.T) {
-	reqs, ok := InboundPermission["archive_workspace_request"]
-	if !ok {
-		t.Fatal("expected a requirement for archive_workspace_request")
-	}
-	if len(reqs) < 2 {
-		t.Skip("this operation has a single requirement")
-	}
-	// Holding only the second permission must still be enough.
-	partial := New([]string{reqs[1]})
-	if !partial.AllowsInbound("archive_workspace_request") {
-		t.Fatalf("holding %q alone should suffice (needs any of %v)", reqs[1], reqs)
 	}
 }
 

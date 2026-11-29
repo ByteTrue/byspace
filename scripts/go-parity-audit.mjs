@@ -24,8 +24,6 @@ const GO_PI_DIR = path.join(ROOT, "internal/agent/pi");
 
 /** 明确不打算实现的入站消息。新增排除项必须在这里写明理由。 */
 const INTENTIONALLY_UNSUPPORTED = new Map([
-  // hub 远程托管是被决策移除的子系统（issue 025，446bc38a3d），只保留 management 连接 stub。
-  ["hub.management.daemon.connect.request", "hub was removed by decision (issue 025)"],
   ["recording_state", "held by the client-side recorder only; daemon has no recorder state"],
   [
     "client_heartbeat",
