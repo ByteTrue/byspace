@@ -414,19 +414,12 @@ func New(opts Options) (*Server, error) {
 	st.SetServerID(serverID)
 	// E2E specs assert exact workspace counts, so the daemon-owned Chief workspace must be
 	// suppressible: with it present every count shifts by one.
-	// Node removes the pre-1.0 `agent-timelines` directory on every boot; it was superseded by
-	// provider-owned transcripts. Leaving it behind means old timeline files linger and can be
-	// picked up by nothing, but they do consume disk and confuse anyone inspecting the home.
-	_ = os.RemoveAll(filepath.Join(homeDir, "agent-timelines"))
 
 	// A home can lose its workspace registry while agent records survive (partial copy, failed
 	// write, an upgraded install). Rebuilding from the agents is the difference between an empty
 	// sidebar and a usable one.
 	_, _ = st.RebuildWorkspaceRegistryFromAgents()
 
-	// Existing homes may hold projects persisted before key derivation existed; without a key
-	// they cannot join a cross-host group.
-	_ = st.BackfillProjectKeys()
 	if strings.TrimSpace(os.Getenv("BYSPACE_DISABLE_HOME_WORKSPACE")) != "1" {
 		_ = st.EnsureHomeWorkspace(serverID)
 	}
@@ -495,12 +488,6 @@ func New(opts Options) (*Server, error) {
 	// Nothing else drives file and git-diff subscriptions. Without this loop they are
 	// registered and then never fire, so an open editor never sees a file change made by an
 	// agent, and the diff panel never refreshes.
-	// Legacy agent records written before workspaceId existed have no owner, which makes them
-	// invisible: they appear in no workspace and History cannot restore them. Stamp them once
-	// here so nothing downstream needs a fallback.
-	if backfilled := srv.store.BackfillWorkspaceOwnership(); backfilled > 0 {
-		fmt.Fprintf(os.Stderr, "backfilled workspace ownership for %d agent record(s)\n", backfilled)
-	}
 
 	srv.startFilePoller()
 	// A relay configured in settings must connect at boot, not only when a CLI flag is passed.

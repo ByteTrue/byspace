@@ -21,26 +21,10 @@ describe("loadChangesPreferencesFromStorage", () => {
     );
   });
 
-  it("migrates the legacy wrap-lines toggle into the new preferences object", async () => {
-    const storage = createInMemoryKeyValueStorage({ "diff-wrap-lines": "true" });
-
-    const result = await loadChangesPreferencesFromStorage(storage);
-
-    expect(result).toEqual({
-      layout: "unified",
-      desktopTreeVisible: false,
-      wrapLines: true,
-      hideWhitespace: false,
-      inlineDiff: false,
-      commitsCollapsed: true,
-    });
-    expect(storage.entries.get(CHANGES_PREFERENCES_STORAGE_KEY)).toBe(JSON.stringify(result));
-  });
-
   it("loads persisted layout and whitespace preferences without rewriting storage", async () => {
     const persisted = JSON.stringify({
       layout: "split",
-      viewMode: "tree",
+      desktopTreeVisible: true,
       hideWhitespace: true,
       wrapLines: false,
     });

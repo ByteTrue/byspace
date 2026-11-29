@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 
 	"github.com/ByteTrue/byspace/internal/proc"
-	"strconv"
 	"strings"
 	"time"
 
@@ -185,25 +184,17 @@ func WritePIDLock(homeDir string, info PIDLockInfo) error {
 	return home.WriteAtomic(PIDPath(homeDir), append(b, '\n'), 0o600)
 }
 
-// ReadPIDLock parses the lock file, accepting both the JSON form and the legacy bare pid.
+// ReadPIDLock parses the JSON lock file.
 func ReadPIDLock(homeDir string) (PIDLockInfo, bool) {
 	b, err := os.ReadFile(PIDPath(homeDir))
 	if err != nil {
 		return PIDLockInfo{}, false
 	}
-	trimmed := strings.TrimSpace(string(b))
-	if strings.HasPrefix(trimmed, "{") {
-		var info PIDLockInfo
-		if json.Unmarshal([]byte(trimmed), &info) == nil && info.PID > 0 {
-			return info, true
-		}
+	var info PIDLockInfo
+	if json.Unmarshal(b, &info) != nil || info.PID <= 0 {
 		return PIDLockInfo{}, false
 	}
-	pid, convErr := strconv.Atoi(trimmed)
-	if convErr != nil || pid <= 0 {
-		return PIDLockInfo{}, false
-	}
-	return PIDLockInfo{PID: pid}, true
+	return info, true
 }
 
 // IsStale reports whether a lock may be reclaimed.

@@ -30,18 +30,6 @@ func TestPIDLockRoundTrip(t *testing.T) {
 	}
 }
 
-// Homes written before the JSON lock existed hold a bare integer; reading one must still work.
-func TestPIDLockReadsLegacyBarePID(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "byspace.pid"), []byte("4242\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	info, ok := ReadPIDLock(dir)
-	if !ok || info.PID != 4242 {
-		t.Fatalf("legacy lock: ok=%v info=%+v", ok, info)
-	}
-}
-
 func TestPIDLockStaleWhenProcessGone(t *testing.T) {
 	dir := t.TempDir()
 	// A pid that cannot be alive.

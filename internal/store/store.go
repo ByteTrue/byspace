@@ -1536,17 +1536,12 @@ func (s *Store) loadLabelCatalogLocked() LabelCatalog {
 	if err != nil {
 		return LabelCatalog{Generation: "gen_1", HeadSeq: 0, Labels: []LabelDefinition{}}
 	}
-	// Older files were a bare array; the catalog shape is a superset that also reads those.
 	var catalog LabelCatalog
 	if json.Unmarshal(b, &catalog) == nil && catalog.Generation != "" {
 		if catalog.Labels == nil {
 			catalog.Labels = []LabelDefinition{}
 		}
 		return catalog
-	}
-	var legacy []LabelDefinition
-	if json.Unmarshal(b, &legacy) == nil {
-		return LabelCatalog{Generation: "gen_1", HeadSeq: len(legacy), Labels: legacy}
 	}
 	return LabelCatalog{Generation: "gen_1", HeadSeq: 0, Labels: []LabelDefinition{}}
 }
@@ -1607,39 +1602,6 @@ func gitRepoRoot(repoPath string) string {
 		return repoPath
 	}
 	return ""
-}
-
-// BackfillProjectKeys re-derives projectKey for records that predate key derivation.
-//
-// Node reconciles persisted projects on boot: a record without a key cannot join a cross-host
-// group, so two checkouts of one repository show up as two projects until the key is filled in.
-// Doing it at startup means an existing home keeps working after an upgrade.
-func (s *Store) BackfillProjectKeys() int {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	projects, err := readJSONArray[ProjectRecord](s.projectsPath())
-	if err != nil {
-		return 0
-	}
-	changed := 0
-	for i := range projects {
-		if projects[i].ProjectKey != nil && strings.TrimSpace(*projects[i].ProjectKey) != "" {
-			continue
-		}
-		repoRoot := gitRepoRoot(projects[i].RootPath)
-		remoteURL := ""
-		if repoRoot != "" {
-			remoteURL = gitRemoteURL(projects[i].RootPath)
-		}
-		derived := projectkey.Derive(projects[i].RootPath, remoteURL, repoRoot, "", s.serverID)
-		projects[i].ProjectKey = &derived
-		changed++
-	}
-	if changed > 0 {
-		_ = writeJSONArray(s.projectsPath(), projects)
-	}
-	return changed
 }
 
 // ResolveWorkspaceIDForPath maps a bare filesystem path to one workspace.

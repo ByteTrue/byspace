@@ -1,16 +1,13 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { z } from "zod";
-import { readValidatedJson, readValidatedString } from "@/storage/validated-storage";
+import { readValidatedJson } from "@/storage/validated-storage";
 
 export const CHANGES_PREFERENCES_STORAGE_KEY = "@byspace:changes-preferences";
-export const LEGACY_WRAP_LINES_STORAGE_KEY = "diff-wrap-lines";
 export const CHANGES_PREFERENCES_QUERY_KEY = ["changes-preferences"];
 
 const changesPreferencesSchema = z.strictObject({
   layout: z.enum(["unified", "split"]).optional(),
   desktopTreeVisible: z.boolean().optional(),
-  // Read the former overloaded preference once so existing installations keep their desktop tree.
-  viewMode: z.enum(["flat", "tree"]).optional(),
   wrapLines: z.boolean().optional(),
   hideWhitespace: z.boolean().optional(),
   inlineDiff: z.boolean().optional(),
@@ -41,15 +38,6 @@ export interface KeyValueStorage {
   removeItem(key: string): Promise<void>;
 }
 
-async function loadLegacyWrapLinesPreference(storage: KeyValueStorage): Promise<boolean | null> {
-  const legacyValue = await readValidatedString(
-    storage,
-    LEGACY_WRAP_LINES_STORAGE_KEY,
-    z.enum(["true", "false"]),
-  );
-  return legacyValue === null ? null : legacyValue === "true";
-}
-
 export async function loadChangesPreferencesFromStorage(
   storage: KeyValueStorage,
 ): Promise<ChangesPreferences> {
@@ -59,19 +47,10 @@ export async function loadChangesPreferencesFromStorage(
     changesPreferencesSchema,
   );
   if (stored) {
-    const { viewMode, ...currentPreferences } = stored;
-    return {
-      ...DEFAULT_CHANGES_PREFERENCES,
-      ...currentPreferences,
-      desktopTreeVisible: stored.desktopTreeVisible ?? viewMode === "tree",
-    };
+    return { ...DEFAULT_CHANGES_PREFERENCES, ...stored };
   }
 
-  const legacyWrapLines = await loadLegacyWrapLinesPreference(storage);
-  const next = {
-    ...DEFAULT_CHANGES_PREFERENCES,
-    ...(legacyWrapLines !== null ? { wrapLines: legacyWrapLines } : {}),
-  } satisfies ChangesPreferences;
+  const next = { ...DEFAULT_CHANGES_PREFERENCES };
   await storage.setItem(CHANGES_PREFERENCES_STORAGE_KEY, JSON.stringify(next));
   return next;
 }
