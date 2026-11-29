@@ -55,11 +55,6 @@ func TestResolveMockModelFallsBack(t *testing.T) {
 	if got := ResolveMockModel("nope").ID; got != MockDefaultModelID {
 		t.Fatalf("fallback = %q", got)
 	}
-	// An id that is also an alias of another model resolves to itself: node matches by id only, and the retired
-	// model is selected on purpose by the spec that checks it stays addressable.
-	if got := ResolveMockModel("legacy-five-minute-stream"); got.ID != "legacy-five-minute-stream" || got.IsSelectable {
-		t.Fatalf("legacy id resolved to %+v", got)
-	}
 	if got := ResolveMockModel("bursty-stream"); got.Burst == nil {
 		t.Fatal("bursty-stream lost its burst profile")
 	}

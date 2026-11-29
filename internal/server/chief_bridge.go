@@ -2431,10 +2431,6 @@ func (s *Server) handleChiefMissionResolveDecision(ctx context.Context, sink fra
 
 	var landErr error
 	if landingThreadID != "" && optionID == chief.LandingOptionApprove {
-		if landingCommitMessage == "" {
-			// Legacy decisions predate frozen landing inputs; new decisions always keep their saved message.
-			landingCommitMessage = chiefLandingCommitMessage(landingThreadID, "")
-		}
 		var result *chief.LandThreadResult
 		result, landErr = s.chief.landing.LandThread(ctx, chief.LandThreadInput{
 			MissionID:     updated.ID,

@@ -44,7 +44,6 @@ Terminals receive the following environment variables when the daemon creates th
 - `BYSPACE_ACTIVITY_TOKEN`
 - `BYSPACE_TERMINAL_ACTIVITY_URL`
 - `BYSPACE_HOOK_CLI` — absolute path to the current `byspace` CLI executable
-- `BYSPACE_TERMINAL_ID`, `BYSPACE_ACTIVITY_TOKEN`, `BYSPACE_TERMINAL_ACTIVITY_URL`, and `BYSPACE_HOOK_CLI` — legacy aliases kept for installed provider hooks
 
 Installed provider hooks use the terminal-id environment variable as their gate and resolve the CLI from `BYSPACE_HOOK_CLI`, then bare `byspace`. `byspace hooks <agent> <event>` reads the terminal id, token, and activity URL, asks the agent hook provider registry to resolve the event to a coarse activity state, and silently posts `{ terminalId, token, state }` to the activity URL. Missing env, unsupported agents/events, malformed hook input, and daemon/network failures are no-ops so agent hooks never break the user's terminal session.
 

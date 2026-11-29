@@ -132,13 +132,7 @@ func StartSession(opts StartOptions) (*Session, error) {
 	if opts.ID != "" {
 		cmd.Env = append(cmd.Env, "BYSPACE_TERMINAL_ID="+opts.ID)
 	}
-	// Both names: the daemon's own hook reads BYSPACE_ACTIVITY_TOKEN, while the terminal docs and
-	// third-party reporters use the longer one. Sending only the long form left every hook that
-	// followed the documented contract failing auth with a 403.
-	cmd.Env = append(cmd.Env,
-		"BYSPACE_ACTIVITY_TOKEN="+actToken,
-		"BYSPACE_TERMINAL_ACTIVITY_TOKEN="+actToken,
-	)
+	cmd.Env = append(cmd.Env, "BYSPACE_ACTIVITY_TOKEN="+actToken)
 	if activityURL := strings.TrimSpace(opts.ActivityURL); activityURL != "" {
 		cmd.Env = append(cmd.Env, "BYSPACE_TERMINAL_ACTIVITY_URL="+activityURL)
 	}

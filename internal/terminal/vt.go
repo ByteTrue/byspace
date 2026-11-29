@@ -347,7 +347,7 @@ const piTerminalActivityHookSource = agentHookOwnedMarker + `
 export default function byspaceTerminalActivity(pi) {
   const url = process.env.BYSPACE_TERMINAL_ACTIVITY_URL;
   const terminalId = process.env.BYSPACE_TERMINAL_ID;
-  const token = process.env.BYSPACE_TERMINAL_ACTIVITY_TOKEN;
+  const token = process.env.BYSPACE_ACTIVITY_TOKEN;
   if (!url || !terminalId || !token) return;
   const report = (state) => {
     fetch(url, {

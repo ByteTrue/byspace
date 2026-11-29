@@ -116,7 +116,6 @@ func MockModelList() []MockModel {
 			ID: MockDefaultModelID, Label: "Five minute stream",
 			Description: "Realistic agent flow streamed as sub-word tokens for five minutes (good for scroll/coalesce debugging).",
 			IsDefault:   true, IsSelectable: true,
-			Aliases:        []string{"legacy-five-minute-stream"},
 			DurationMs:     mockDurationMs,
 			IntervalMs:     mockIntervalMs,
 			ThinkingOption: mockThinkingOptions(),
@@ -128,15 +127,6 @@ func MockModelList() []MockModel {
 			IsSelectable: true,
 			DurationMs:   30 * 60 * 1000,
 			IntervalMs:   50,
-		},
-		{
-			// Kept addressable but not offered: specs and older clients still name it.
-			ID: "legacy-five-minute-stream", Label: "Legacy five minute stream",
-			IsSelectable:   false,
-			DurationMs:     mockDurationMs,
-			IntervalMs:     mockIntervalMs,
-			ThinkingOption: mockThinkingOptions(),
-			DefaultThink:   "low",
 		},
 		{
 			ID: "one-minute-stream", Label: "One minute stream",
@@ -175,10 +165,7 @@ func MockModelList() []MockModel {
 
 // MockModels renders the catalog in the shape the provider spec carries.
 //
-// Aliases travel as the protocol's `aliases` field, not folded into metadata: the client resolves a
-// remembered model id through `findModelByReference`, which reads `model.aliases`. Hiding them in
-// metadata left a stored `legacy-five-minute-stream` preference unresolved, so the composer fell
-// back to an empty selection instead of the default model that owns that alias.
+// Aliases travel as the protocol's `aliases` field so the client can resolve remembered model ids.
 func MockModels() []sdk.CatalogModel {
 	list := MockModelList()
 	out := make([]sdk.CatalogModel, 0, len(list))
@@ -201,9 +188,7 @@ func MockModels() []sdk.CatalogModel {
 
 // ResolveMockModel finds a model by id, falling back to the default.
 //
-// Matched by id only, like node: `legacy-five-minute-stream` is both its own model and an alias of the default, and
-// resolving the alias first would hand that spec the wrong entry (an offered model instead of the retired one it
-// deliberately selects). Aliases are metadata for the client's picker, not an input to resolution.
+// Aliases are metadata for the client's picker, not an input to resolution.
 //
 // The fallback is the contract: an unknown id must still produce a working stream, because several specs create agents
 // without naming a model.

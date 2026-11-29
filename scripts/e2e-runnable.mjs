@@ -31,7 +31,6 @@ const MOCK_MODELS = [
   "five-minute-stream",
   "ten-second-stream",
   "thirty-minute-stream",
-  "legacy-five-minute-stream",
   "bursty-stream",
   "byspace-mock-load-test-",
   "mock-slow",
