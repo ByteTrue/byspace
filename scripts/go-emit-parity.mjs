@@ -87,11 +87,7 @@ const BINARY_ONLY = new Set(["checkout_diff_update"]);
  * 不放进 `_ = x` 之类的假实现：它们是功能缺失，不是字段漏发。
  */
 const DEFERRED_TYPES = new Map([
-  ["assistant_chunk", "流式文本走 agent_stream.timeline，该类型是旧协议残留"],
-  ["artifact", "artifact 产出跟踪未实现"],
-  ["agent_status", "状态变更统一走 agent_update"],
   ["terminal_attention_required", "终端注意提醒未实现"],
-  ["activity_log", "唯一消费者是语音中止失败的 toast，语音功能本身未实现"],
   ["terminal_stream_exit", "PTY 退出走二进制帧 OpcodeExit，未额外发文本消息"],
 ]);
 

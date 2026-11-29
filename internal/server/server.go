@@ -1242,8 +1242,6 @@ func (s *Server) handleTextFrame(ctx context.Context, sink frameSink, raw []byte
 	switch envelope.Type {
 	case "ping":
 		_ = sendJSON(ctx, sink, map[string]any{"type": "pong"})
-	case "recording_state":
-		return
 	case "hello":
 		// A relay connection proves its password before it is a client. Accepting the hello first
 		// would hand it server_info and a connection slot with no credentials at all.
@@ -2008,8 +2006,7 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		"agent.rewind.request",
 		"agent.fork_context.request",
 		"agent.timeline.list_prompts.request",
-		"set_agent_feature_request",
-		"abort_request":
+		"set_agent_feature_request":
 		s.handleAgentParityOps(ctx, sink, base.Type, raw)
 
 	case "agent.skills.get_status.request",

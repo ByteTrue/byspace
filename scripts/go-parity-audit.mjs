@@ -22,15 +22,6 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const GO_SERVER_DIR = path.join(ROOT, "internal/server");
 const GO_PI_DIR = path.join(ROOT, "internal/agent/pi");
 
-/** 明确不打算实现的入站消息。新增排除项必须在这里写明理由。 */
-const INTENTIONALLY_UNSUPPORTED = new Map([
-  ["recording_state", "held by the client-side recorder only; daemon has no recorder state"],
-  [
-    "client_heartbeat",
-    "presence telemetry from the app; daemon keeps no per-device presence store",
-  ],
-]);
-
 /** 解析 `SessionInboundMessageSchema = z.discriminatedUnion("type", [...])` 的成员，得到权威入站集合。 */
 export function parseInboundUnionMembers(source) {
   const start = source.indexOf("export const SessionInboundMessageSchema");
@@ -171,7 +162,6 @@ export function auditInbound(schemas, goSource, inboundMembers) {
     if (s.kind !== "type") continue;
     if (!inboundMembers.has(s.schemaName)) continue;
     if (!handled.has(s.key)) continue; // 未路由的消息单独由路由覆盖率负责
-    if (INTENTIONALLY_UNSUPPORTED.has(s.key)) continue;
 
     const scope = handlerScopeFor(goSource, s.key);
     const scopeKeys = goKnownKeys(scope);
@@ -187,7 +177,6 @@ export function auditRouting(schemas, goSource, inboundMembers) {
   for (const s of schemas) {
     if (s.kind !== "type") continue;
     if (!inboundMembers.has(s.schemaName)) continue;
-    if (INTENTIONALLY_UNSUPPORTED.has(s.key)) continue;
     if (!handled.has(s.key)) missing.push(s.key);
   }
   return missing.sort();

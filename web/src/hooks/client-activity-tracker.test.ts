@@ -63,7 +63,6 @@ function buildTracker(
   const clock = overrides.clock ?? createTestClock();
   const tracker = createClientActivityTracker({
     client,
-    deviceType: overrides.deviceType ?? "web",
     initialFocusedAgentId: overrides.initialFocusedAgentId ?? "agent-1",
     initialFocusedTerminalId: overrides.initialFocusedTerminalId ?? null,
     initialAppVisible: overrides.initialAppVisible ?? true,
@@ -82,7 +81,6 @@ describe("client activity tracker", () => {
     tracker.maybeSendImmediateHeartbeat();
 
     expect(client.latest()).toMatchObject({
-      deviceType: "web",
       focusedAgentId: "agent-1",
       appVisible: true,
       lastActivityAt: new Date(START_MS + 5_250).toISOString(),
@@ -195,7 +193,7 @@ describe("client activity tracker", () => {
     expect(client.latest().lastActivityAt).toBe(userActivityAt);
   });
 
-  it("emits an appVisibilityChangedAt and runs onAppResumed when becoming visible after backgrounding", () => {
+  it("runs onAppResumed when becoming visible after backgrounding", () => {
     let resumed: number | null = null;
     const { tracker, client, clock } = buildTracker({
       initialAppVisible: true,
@@ -216,7 +214,6 @@ describe("client activity tracker", () => {
     tracker.sendHeartbeat();
     expect(client.latest()).toMatchObject({
       appVisible: true,
-      appVisibilityChangedAt: new Date(START_MS + 10_000).toISOString(),
       lastActivityAt: new Date(START_MS + 10_000).toISOString(),
     });
   });

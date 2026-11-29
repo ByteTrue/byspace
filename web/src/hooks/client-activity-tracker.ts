@@ -2,12 +2,10 @@ export const HEARTBEAT_INTERVAL_MS = 15_000;
 export const ACTIVITY_HEARTBEAT_THROTTLE_MS = 5_000;
 
 export interface HeartbeatPayload {
-  deviceType: "web" | "mobile";
   focusedAgentId: string | null;
   focusedTerminalId: string | null;
   lastActivityAt: string;
   appVisible: boolean;
-  appVisibilityChangedAt?: string;
 }
 
 export interface HeartbeatClient {
@@ -17,7 +15,6 @@ export interface HeartbeatClient {
 
 export interface ClientActivityTrackerInput {
   client: HeartbeatClient;
-  deviceType: "web" | "mobile";
   initialFocusedAgentId: string | null;
   initialFocusedTerminalId: string | null;
   initialAppVisible: boolean;
@@ -38,10 +35,9 @@ export interface ClientActivityTracker {
 export function createClientActivityTracker(
   input: ClientActivityTrackerInput,
 ): ClientActivityTracker {
-  const { client, deviceType, now, onAppResumed } = input;
+  const { client, now, onAppResumed } = input;
   let lastActivityAtMs = now();
   let appVisible = input.initialAppVisible;
-  let appVisibilityChangedAtMs = now();
   let backgroundedAtMs: number | null = appVisible ? null : now();
   let focusedAgentId = input.initialFocusedAgentId;
   let focusedTerminalId = input.initialFocusedTerminalId;
@@ -50,12 +46,10 @@ export function createClientActivityTracker(
   function sendHeartbeat(): void {
     if (!client.isConnected) return;
     client.sendHeartbeat({
-      deviceType,
       focusedAgentId,
       focusedTerminalId,
       lastActivityAt: new Date(lastActivityAtMs).toISOString(),
       appVisible,
-      appVisibilityChangedAt: new Date(appVisibilityChangedAtMs).toISOString(),
     });
   }
 
@@ -89,7 +83,6 @@ export function createClientActivityTracker(
     notifyAppVisibility(nextVisible) {
       if (appVisible === nextVisible) return { changed: false };
       appVisible = nextVisible;
-      appVisibilityChangedAtMs = now();
       if (!nextVisible) {
         backgroundedAtMs = now();
         return { changed: true };

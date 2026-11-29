@@ -33,7 +33,6 @@ export function useClientActivity({
   if (!trackerRef.current) {
     trackerRef.current = createClientActivityTracker({
       client,
-      deviceType: "web",
       initialFocusedAgentId: focusedAgentId,
       initialFocusedTerminalId: focusedTerminalId,
       initialAppVisible: AppState.currentState === "active",

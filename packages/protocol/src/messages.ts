@@ -1042,10 +1042,6 @@ export type RecentProviderSessionDescriptorPayload = z.infer<
 // Session Inbound Messages (Session receives these)
 // ============================================================================
 
-export const AbortRequestMessageSchema = z.object({
-  type: z.literal("abort_request"),
-});
-
 const AgentDirectoryFilterSchema = z.object({
   labels: z.record(z.string(), z.string()).optional(),
   statuses: z.array(AgentStatusSchema).optional(),
@@ -2740,13 +2736,11 @@ export const ClearAgentAttentionMessageSchema = z.object({
 
 export const ClientHeartbeatMessageSchema = z.object({
   type: z.literal("client_heartbeat"),
-  deviceType: z.enum(["web", "mobile"]),
   focusedAgentId: z.string().nullable(),
   // Which terminal the client is focused on; null when none.
   focusedTerminalId: z.string().nullable().optional().default(null),
   lastActivityAt: z.string(),
   appVisible: z.boolean(),
-  appVisibilityChangedAt: z.string().optional(),
 });
 
 export const PingMessageSchema = z.object({
@@ -3321,7 +3315,6 @@ export const ChiefAgentHotswapRequestSchema = z.object({
 });
 
 export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
-  AbortRequestMessageSchema,
   FetchAgentsRequestMessageSchema,
   FetchAgentHistoryRequestMessageSchema,
   FetchRecentProviderSessionsRequestMessageSchema,
@@ -3500,26 +3493,6 @@ export type SessionInboundMessage = z.infer<typeof SessionInboundMessageSchema>;
 // Session Outbound Messages (Session emits these)
 // ============================================================================
 
-export const ActivityLogPayloadSchema = z.object({
-  id: z.string(),
-  timestamp: z.coerce.date(),
-  type: z.enum(["transcript", "assistant", "tool_call", "tool_result", "error", "system"]),
-  content: z.string(),
-  metadata: z.record(z.string(), z.unknown()).optional(),
-});
-
-export const ActivityLogMessageSchema = z.object({
-  type: z.literal("activity_log"),
-  payload: ActivityLogPayloadSchema,
-});
-
-export const AssistantChunkMessageSchema = z.object({
-  type: z.literal("assistant_chunk"),
-  payload: z.object({
-    chunk: z.string(),
-  }),
-});
-
 const ServerInfoHostnameSchema = z.unknown().transform((value): string | null => {
   if (typeof value !== "string") {
     return null;
@@ -3670,17 +3643,6 @@ export const KnownStatusPayloadSchema = z.discriminatedUnion("status", [
 ]);
 
 export type KnownStatusPayload = z.infer<typeof KnownStatusPayloadSchema>;
-
-export const ArtifactMessageSchema = z.object({
-  type: z.literal("artifact"),
-  payload: z.object({
-    type: z.enum(["markdown", "diff", "image", "code"]),
-    id: z.string(),
-    title: z.string(),
-    content: z.string(),
-    isBase64: z.boolean(),
-  }),
-});
 
 export const ProjectCheckoutLiteNotGitPayloadSchema = z
   .object({
@@ -3906,15 +3868,6 @@ export const AgentStreamMessageSchema = z.object({
     // Present for timeline events. Maps 1:1 to canonical in-memory timeline rows.
     seq: z.number().int().nonnegative().optional(),
     epoch: z.string().optional(),
-  }),
-});
-
-export const AgentStatusMessageSchema = z.object({
-  type: z.literal("agent_status"),
-  payload: z.object({
-    agentId: z.string(),
-    status: z.string(),
-    info: AgentSnapshotPayloadSchema,
   }),
 });
 
@@ -6214,13 +6167,10 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   AgentSkillsReconcileResponseSchema,
   AgentSkillsUninstallResponseSchema,
   AgentSkillsSaveSelectionResponseSchema,
-  ActivityLogMessageSchema,
-  AssistantChunkMessageSchema,
   StatusMessageSchema,
   PongMessageSchema,
   PushUnregisterResponseSchema,
   RpcErrorMessageSchema,
-  ArtifactMessageSchema,
   AgentUpdateMessageSchema,
   WorkspaceUpdateMessageSchema,
   WorkspaceLabelListResponseSchema,
@@ -6237,7 +6187,6 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   WorkspaceSetupStatusResponseMessageSchema,
   WorkspaceSetupRunResponseMessageSchema,
   AgentStreamMessageSchema,
-  AgentStatusMessageSchema,
   FetchAgentsResponseMessageSchema,
   FetchAgentHistoryResponseMessageSchema,
   FetchRecentProviderSessionsResponseMessageSchema,
@@ -6399,12 +6348,9 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
 export type SessionOutboundMessage = z.infer<typeof SessionOutboundMessageSchema>;
 
 // Type exports for individual message types
-export type ActivityLogMessage = z.infer<typeof ActivityLogMessageSchema>;
-export type AssistantChunkMessage = z.infer<typeof AssistantChunkMessageSchema>;
 export type StatusMessage = z.infer<typeof StatusMessageSchema>;
 export type ServerInfoStatusPayload = z.infer<typeof ServerInfoStatusPayloadSchema>;
 export type RpcErrorMessage = z.infer<typeof RpcErrorMessageSchema>;
-export type ArtifactMessage = z.infer<typeof ArtifactMessageSchema>;
 export type AgentUpdateMessage = z.infer<typeof AgentUpdateMessageSchema>;
 export type WorkspaceSetupProgressMessage = z.infer<typeof WorkspaceSetupProgressMessageSchema>;
 export type WorkspaceSetupSnapshot = z.infer<typeof WorkspaceSetupSnapshotSchema>;
@@ -6415,7 +6361,6 @@ export type WorkspaceSetupRunResponseMessage = z.infer<
   typeof WorkspaceSetupRunResponseMessageSchema
 >;
 export type AgentStreamMessage = z.infer<typeof AgentStreamMessageSchema>;
-export type AgentStatusMessage = z.infer<typeof AgentStatusMessageSchema>;
 export type ProjectCheckoutLitePayload = z.infer<typeof ProjectCheckoutLitePayloadSchema>;
 export type ProjectPlacementPayload = z.infer<typeof ProjectPlacementPayloadSchema>;
 export type WorkspaceStateBucket = z.infer<typeof WorkspaceStateBucketSchema>;
@@ -6536,9 +6481,6 @@ export type ScheduleResumeResponse = z.infer<typeof ScheduleResumeResponseSchema
 export type ScheduleDeleteResponse = z.infer<typeof ScheduleDeleteResponseSchema>;
 export type ScheduleRunOnceResponse = z.infer<typeof ScheduleRunOnceResponseSchema>;
 export type ScheduleUpdateResponse = z.infer<typeof ScheduleUpdateResponseSchema>;
-
-// Type exports for payload types
-export type ActivityLogPayload = z.infer<typeof ActivityLogPayloadSchema>;
 
 // Type exports for inbound message types
 export type FetchAgentsRequestMessage = z.infer<typeof FetchAgentsRequestMessageSchema>;
@@ -6843,11 +6785,6 @@ export const WSHelloMessageSchema = z.object({
   appVersion: z.string().optional(),
 });
 
-export const WSRecordingStateMessageSchema = z.object({
-  type: z.literal("recording_state"),
-  isRecording: z.boolean(),
-});
-
 // Wrapped session message
 export const WSSessionInboundSchema = z.object({
   type: z.literal("session"),
@@ -6863,7 +6800,6 @@ export const WSSessionOutboundSchema = z.object({
 export const WSInboundMessageSchema = z.discriminatedUnion("type", [
   WSPingMessageSchema,
   WSHelloMessageSchema,
-  WSRecordingStateMessageSchema,
   WSSessionInboundSchema,
 ]);
 
@@ -6888,7 +6824,7 @@ export function extractSessionMessage(wsMsg: WSInboundMessage): SessionInboundMe
   if (wsMsg.type === "session") {
     return wsMsg.message;
   }
-  // Ping and recording_state are WS-level only
+  // Ping is WS-level only.
   return null;
 }
 

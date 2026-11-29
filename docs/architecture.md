@@ -231,7 +231,7 @@ Server → Client:  status message with payload { status: "server_info",
 
 There is no dedicated welcome message; the server emits a `status` session message after accepting the hello, then begins streaming. The session stores client capabilities from the hello and rehydrates them on reconnect, so the wire boundary can ask one question: `session.supports(...)`.
 
-**Top-level WS envelopes** are `hello`, `recording_state`, `ping`/`pong`, and `session` (which wraps the rich union of session messages).
+**Top-level WS envelopes** are `hello`, `ping`/`pong`, and `session` (which wraps the rich union of session messages).
 
 Session messages are dispatched concurrently, the way Node's `void dispatchSessionMessage(...)` does: the read loop must not await a handler, or one slow RPC delays every frame behind it. A `send_agent_message` used to sit ~950ms behind a `checkout_pr_status` plus two provider snapshots. The exceptions are the messages that register socket-scoped state (`file.upload.request` before its binary chunks, and the terminal/file/diff/timeline subscriptions); those run inline because the next frame depends on the registration.
 
@@ -249,7 +249,7 @@ New session RPCs use dotted names with `.request` and `.response` suffixes, such
 - `agent_stream` — New timeline event from a running agent
 - `workspace_update`, `script_status_update`, `workspace_setup_progress` — Workspace state
 - `agent_permission_request` / `agent_permission_resolved` — Tool-call permission flow
-- `agent_deleted`, `agent_archived`, `agent_status`, `agent_list`
+- `agent_deleted`, `agent_archived`, `agent_list`
 - `checkout_status_update`, `checkout_diff_update`, and the full `checkout_*` request/response set for git operations
 
 Agent snapshots carry the daemon-owned active turn identity, and turn lifecycle

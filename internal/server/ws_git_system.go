@@ -1246,13 +1246,6 @@ func (s *Server) handleAgentParityOps(ctx context.Context, sink frameSink, msgTy
 			"accepted":  accepted,
 			"error":     featureErrValue,
 		})
-
-	case "abort_request":
-		_ = sendSessionMsg(ctx, sink, "status", map[string]any{
-			"status":    "agent_cancelled",
-			"agentId":   base.AgentID,
-			"requestId": base.RequestID,
-		})
 	}
 }
 
