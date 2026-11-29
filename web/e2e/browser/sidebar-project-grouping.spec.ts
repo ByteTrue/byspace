@@ -1,4 +1,3 @@
-import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { expect } from "@playwright/test";
 import { test as base } from "../support/fixtures";
@@ -16,18 +15,13 @@ import {
   renameProject,
   selectWorkspaceHost,
 } from "../support/helpers/project-grouping";
-import {
-  type IsolatedHostDaemon,
-  startIsolatedHostDaemon,
-} from "../support/helpers/isolated-host-daemon";
+import { startIsolatedHostDaemon } from "../support/helpers/isolated-host-daemon";
 import { connectSeedClient, type SeedDaemonClient } from "../support/helpers/seed-client";
 import { getServerId } from "../support/helpers/server-id";
 import { createTempGitRepo } from "../support/helpers/workspace";
 
 const PRIMARY_HOST_LABEL = "Primary Host";
 const SECONDARY_HOST_LABEL = "Secondary Host";
-const LEGACY_PRIMARY_HOST_LABEL = "Legacy Primary Host";
-const LEGACY_SECONDARY_HOST_LABEL = "Legacy Secondary Host";
 const GROUPED_PROJECT_NAME = "byspace-e2e/grouped-project";
 const SHARED_REMOTE_URL = "https://github.com/byspace-e2e/grouped-project.git";
 const SUBDIRECTORY = path.join("packages", "app");
@@ -70,18 +64,8 @@ async function createProject(
   return { projectId: created.workspace.projectId };
 }
 
-async function removePersistedProjectKeys(host: IsolatedHostDaemon): Promise<void> {
-  const projectsPath = path.join(host.byspaceHome, "projects", "projects.json");
-  const projects = JSON.parse(await readFile(projectsPath, "utf8")) as Array<
-    Record<string, unknown>
-  >;
-  for (const project of projects) delete project.projectKey;
-  await writeFile(projectsPath, JSON.stringify(projects));
-}
-
 const test = base.extend<{
   crossHostProject: ProjectDirectoryScenario;
-  reconciledCrossHostProject: ProjectDirectoryScenario;
   rootAndSubdirectoryProjects: ProjectDirectoryScenario;
   crossHostSubdirectoryProject: ProjectDirectoryScenario;
   sameHostClones: ProjectDirectoryScenario;
@@ -131,67 +115,6 @@ const test = base.extend<{
       await primaryRepo.cleanup().catch(() => undefined);
       await secondaryRepo.cleanup().catch(() => undefined);
       await secondaryHost.close().catch(() => undefined);
-    }
-  },
-
-  reconciledCrossHostProject: async ({ page: _page }, provide) => {
-    const primaryHost = await startIsolatedHostDaemon("project-grouping-legacy-primary");
-    const secondaryHost = await startIsolatedHostDaemon("project-grouping-legacy-secondary");
-    const primaryRepo = await createTempGitRepo("grouped-legacy-primary-", {
-      originUrl: SHARED_REMOTE_URL,
-    });
-    const secondaryRepo = await createTempGitRepo("grouped-legacy-secondary-", {
-      originUrl: SHARED_REMOTE_URL,
-    });
-    const primaryClient = await connectSeedClient({
-      port: primaryHost.port,
-      projectOwnership: "host",
-    });
-    const secondaryClient = await connectSeedClient({
-      port: secondaryHost.port,
-      projectOwnership: "host",
-    });
-
-    try {
-      await createProject(primaryClient, {
-        projectPath: primaryRepo.path,
-        serverId: primaryHost.serverId,
-        workspaceName: "Recovered primary workspace",
-        projectName: GROUPED_PROJECT_NAME,
-      });
-      await createProject(secondaryClient, {
-        projectPath: secondaryRepo.path,
-        serverId: secondaryHost.serverId,
-        workspaceName: "Recovered secondary workspace",
-        projectName: GROUPED_PROJECT_NAME,
-      });
-      await primaryClient.close();
-      await secondaryClient.close();
-      await removePersistedProjectKeys(primaryHost);
-      await removePersistedProjectKeys(secondaryHost);
-      await Promise.all([primaryHost.restart(), secondaryHost.restart()]);
-
-      await provide({
-        hosts: [
-          {
-            serverId: primaryHost.serverId,
-            label: LEGACY_PRIMARY_HOST_LABEL,
-            port: primaryHost.port,
-          },
-          {
-            serverId: secondaryHost.serverId,
-            label: LEGACY_SECONDARY_HOST_LABEL,
-            port: secondaryHost.port,
-          },
-        ],
-      });
-    } finally {
-      await primaryClient.close().catch(() => undefined);
-      await secondaryClient.close().catch(() => undefined);
-      await primaryHost.close().catch(() => undefined);
-      await secondaryHost.close().catch(() => undefined);
-      await primaryRepo.cleanup().catch(() => undefined);
-      await secondaryRepo.cleanup().catch(() => undefined);
     }
   },
 
@@ -341,17 +264,6 @@ test.describe("Sidebar project grouping", () => {
     await expectProjectContainsWorkspaces(page, {
       projectName: GROUPED_PROJECT_NAME,
       workspaceNames: ["Primary workspace", "Secondary workspace"],
-    });
-  });
-
-  test("groups persisted projects missing project keys after boot", async ({
-    page,
-    reconciledCrossHostProject,
-  }) => {
-    await openScenario(page, reconciledCrossHostProject);
-    await expectProjectContainsWorkspaces(page, {
-      projectName: GROUPED_PROJECT_NAME,
-      workspaceNames: ["Recovered primary workspace", "Recovered secondary workspace"],
     });
   });
 

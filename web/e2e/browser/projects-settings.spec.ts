@@ -236,11 +236,11 @@ test.describe("Projects settings", () => {
     const selection = { mode: "custom" as const, skills: ["byspace"] };
 
     try {
-      const initialSave = await client.saveAgentSkillsSelection(selection);
+      const initialSave = await client.saveAgentSkillsSelection(selection, ["agents", "claude"]);
       if (initialSave.confirmationRequired) {
         await client.saveAgentSkillsSelection(
           selection,
-          undefined,
+          ["agents", "claude"],
           initialSave.confirmationRequired.removals,
         );
       }
@@ -267,7 +267,9 @@ test.describe("Projects settings", () => {
       await expectNewWorkspaceDraft(page, projectSetupPrompt);
       expect(await readProjectConfigFile(editableProject)).toBe(before);
     } finally {
-      await client.saveAgentSkillsSelection({ mode: "all" }).catch(() => undefined);
+      await client
+        .saveAgentSkillsSelection({ mode: "all" }, ["agents", "claude"])
+        .catch(() => undefined);
       await client.close().catch(() => undefined);
     }
   });
