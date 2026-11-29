@@ -18,6 +18,7 @@ function workspaceDescriptor(overrides: Record<string, unknown> = {}) {
     workspaceKind: "local_checkout",
     name: "app",
     status: "done",
+    statusEnteredAt: null,
     activityAt: null,
     diffStat: null,
     scripts: [],
@@ -132,7 +133,7 @@ describe("workspace descriptor message compatibility", () => {
     const parsed = SessionOutboundMessageSchema.parse(
       fetchWorkspacesResponse(
         workspaceDescriptor({
-          workspaceDirectory: undefined,
+          workspaceDirectory: "/repo/local",
           projectKind: "non_git",
           workspaceKind: "directory",
           gitRuntime: null,
@@ -161,7 +162,7 @@ describe("workspace descriptor message compatibility", () => {
     expect(parsed.payload.entries[0]).toMatchObject({
       projectKind: "non_git",
       workspaceKind: "directory",
-      workspaceDirectory: "/repo/app",
+      workspaceDirectory: "/repo/local",
       gitRuntime: null,
       githubRuntime: null,
     });

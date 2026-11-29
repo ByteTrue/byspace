@@ -575,7 +575,7 @@ describe("normalizeWorkspaceDescriptor", () => {
     expect(workspace.archivingAt).toBeNull();
   });
 
-  it("normalizes statusEnteredAt strings to Date and missing or null values to null", () => {
+  it("normalizes statusEnteredAt strings to Date and null values to null", () => {
     const basePayload = {
       id: "1",
       projectId: "1",
@@ -601,14 +601,8 @@ describe("normalizeWorkspaceDescriptor", () => {
       archivingAt: null,
       statusEnteredAt: null,
     });
-    const missing = normalizeWorkspaceDescriptor({
-      ...basePayload,
-      archivingAt: null,
-    } as unknown as WorkspaceDescriptorPayload);
-
     expect(withString.statusEnteredAt).toEqual(new Date("2026-05-12T09:30:00.000Z"));
     expect(withNull.statusEnteredAt).toBeNull();
-    expect(missing.statusEnteredAt).toBeNull();
   });
 
   it("preserves project placement from workspace descriptor payloads", () => {

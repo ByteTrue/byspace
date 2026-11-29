@@ -597,6 +597,7 @@ describe("workspace message schemas", () => {
           workspaceKind: "local_checkout",
           name: "repo",
           status: "done",
+          statusEnteredAt: null,
           activityAt: null,
           scripts: [
             {
@@ -627,32 +628,28 @@ describe("workspace message schemas", () => {
     ]);
   });
 
-  test("parses legacy workspace descriptors without workspaceDirectory", () => {
-    const parsed = SessionOutboundMessageSchema.parse({
+  test("rejects workspace descriptors without workspaceDirectory", () => {
+    const parsed = SessionOutboundMessageSchema.safeParse({
       type: "workspace_update",
       payload: {
         kind: "upsert",
         workspace: {
-          id: "legacy-workspace",
-          projectId: "legacy-project",
+          id: "workspace",
+          projectId: "project",
           projectDisplayName: "repo",
           projectRootPath: "/repo",
           projectKind: "git",
           workspaceKind: "local_checkout",
           name: "repo",
           status: "done",
+          statusEnteredAt: null,
           activityAt: null,
           scripts: [],
         },
       },
     });
 
-    expect(parsed.type).toBe("workspace_update");
-    if (parsed.type !== "workspace_update" || parsed.payload.kind !== "upsert") {
-      throw new Error("Expected workspace_update upsert payload");
-    }
-    expect(parsed.payload.workspace.workspaceDirectory).toBe("/repo");
-    expect(parsed.payload.workspace.worktreeSlug).toBeUndefined();
+    expect(parsed.success).toBe(false);
   });
 
   test("preserves a BySpace-owned worktree slug", () => {
@@ -667,6 +664,7 @@ describe("workspace message schemas", () => {
       workspaceKind: "worktree",
       name: "feature",
       status: "done",
+      statusEnteredAt: null,
       activityAt: null,
       scripts: [],
     });
@@ -685,6 +683,7 @@ describe("workspace message schemas", () => {
       workspaceKind: "worktree",
       name: "feature",
       status: "done",
+      statusEnteredAt: null,
       activityAt: null,
       scripts: [],
     } as const;
@@ -699,9 +698,7 @@ describe("workspace message schemas", () => {
     ).toBe(archivingAt);
   });
 
-  // The protocol `statusEnteredAt` field is optional and defaults to null.
-  // Old daemons omit it entirely and old clients must keep accepting that.
-  test("defaults statusEnteredAt to null for legacy descriptors", () => {
+  test("rejects descriptors without statusEnteredAt", () => {
     const baseWorkspace = {
       id: "ws-status-entered",
       projectId: "proj",
@@ -715,7 +712,7 @@ describe("workspace message schemas", () => {
       activityAt: null,
       scripts: [],
     } as const;
-    expect(WorkspaceDescriptorPayloadSchema.parse(baseWorkspace).statusEnteredAt).toBeNull();
+    expect(WorkspaceDescriptorPayloadSchema.safeParse(baseWorkspace).success).toBe(false);
   });
 
   test("preserves statusEnteredAt when present", () => {
@@ -742,10 +739,7 @@ describe("workspace message schemas", () => {
   });
 
   test("preserves explicit statusEnteredAt: null for empty workspaces", () => {
-    // The server emits `statusEnteredAt: null` for workspaces with no
-    // contributing agents (the "done with no agents" case). The client must
-    // distinguish this from "field omitted" — both parse to null, but the
-    // round-trip must not lose the explicit null.
+    // The server emits null for workspaces with no contributing agents.
     const baseWorkspace = {
       id: "ws-status-entered",
       projectId: "proj",
@@ -766,14 +760,14 @@ describe("workspace message schemas", () => {
     expect(parsed.statusEnteredAt).toBeNull();
   });
 
-  test("parses legacy workspace descriptor enum values", () => {
+  test("parses directory workspace descriptor enum values", () => {
     const parsed = SessionOutboundMessageSchema.parse({
       type: "workspace_update",
       payload: {
         kind: "upsert",
         workspace: {
-          id: "legacy-workspace",
-          projectId: "legacy-project",
+          id: "directory-workspace",
+          projectId: "directory-project",
           projectDisplayName: "repo",
           projectRootPath: "/repo",
           workspaceDirectory: "/repo",
@@ -781,6 +775,7 @@ describe("workspace message schemas", () => {
           workspaceKind: "directory",
           name: "repo",
           status: "done",
+          statusEnteredAt: null,
           activityAt: null,
           scripts: [],
         },
@@ -941,6 +936,7 @@ describe("workspace message schemas", () => {
             workspaceKind: "local_checkout",
             name: "main",
             status: "done",
+            statusEnteredAt: null,
             activityAt: null,
             diffStat: {
               additions: 3,
@@ -1151,7 +1147,7 @@ describe("workspace message schemas", () => {
     expect(checkout?.worktreeRoot).toBe("C:\\repo");
   });
 
-  test("workspace summary parses without forge and round-trips forge when present", () => {
+  test("workspace summary allows omitted forge and round-trips a present forge", () => {
     const baseWorkspace = {
       id: "ws-forge",
       projectId: "proj",
@@ -1162,14 +1158,15 @@ describe("workspace message schemas", () => {
       workspaceKind: "worktree",
       name: "feature",
       status: "done",
+      statusEnteredAt: null,
       activityAt: null,
       scripts: [],
     } as const;
 
-    // Old daemon: forge omitted -> parses, field absent (client falls back to github).
+    // The Gitea family omits the workspace-level brand; presentation applies its default.
     expect(WorkspaceDescriptorPayloadSchema.parse(baseWorkspace).forge).toBeUndefined();
 
-    // New daemon: forge present -> round-trips (open string, like the PR-status forge).
+    // A present forge round-trips as an open string, like the PR-status forge.
     expect(
       WorkspaceDescriptorPayloadSchema.parse({ ...baseWorkspace, forge: "gitlab" }).forge,
     ).toBe("gitlab");

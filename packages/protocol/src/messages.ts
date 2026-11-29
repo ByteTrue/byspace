@@ -3776,64 +3776,52 @@ export const WorkspaceGitHubRuntimePayloadSchema = z
   .optional()
   .nullable();
 
-export const WorkspaceDescriptorPayloadSchema = z
-  .object({
-    id: z.string(),
-    projectId: z.string(),
-    projectDisplayName: z.string(),
-    // When the user has renamed a project, projectDisplayName carries the resolved
-    // value (customName) and projectCustomName mirrors the raw override so the
-    // settings UI can prefill its input and offer a "reset" action.
-    projectCustomName: z.string().nullable().optional(),
-    // Identifies the project's stored custom icon; null means automatic.
-    projectCustomIconRevision: z.string().nullable().optional(),
-    projectRootPath: z.string(),
-    workspaceDirectory: z.string().optional(),
-    // Present only for BySpace-owned worktrees; this is the basename of their root directory.
-    worktreeSlug: z.string().optional(),
-    projectKind: z.enum(["git", "non_git", "directory"]),
-    workspaceKind: z.enum(["directory", "local_checkout", "worktree"]),
-    name: z.string(),
-    // When the user has titled a workspace, `name` carries the resolved value
-    // (title) and `title` mirrors the raw override so the rename UI can prefill
-    // its input and offer a "reset to branch name" action. Null means the name
-    // is derived from the branch/directory.
-    title: z.string().nullable().optional(),
-    pinnedAt: z.string().nullable().optional(),
-    labels: z.array(z.string()).optional(),
-    archivingAt: z.string().nullable().optional().default(null),
-    status: WorkspaceStateBucketSchema,
-    // Best-effort workspace status entry timestamp. Old daemons omit the
-    // field; old clients treat missing and null equivalently. The transform
-    // coerces a missing field to `null` so downstream code never has to
-    // handle `undefined`.
-    statusEnteredAt: z
-      .string()
-      .nullish()
-      .transform((value) => value ?? null),
-    activityAt: z.string().nullable(),
-    diffStat: z
-      .object({
-        additions: z.number(),
-        deletions: z.number(),
-      })
-      .nullable()
-      .optional(),
-    scripts: z.array(WorkspaceScriptPayloadSchema).default([]),
-    gitRuntime: WorkspaceGitRuntimePayloadSchema,
-    // Forge-neutral runtime data; the field name is historical.
-    githubRuntime: WorkspaceGitHubRuntimePayloadSchema,
-    // The forge brand (github/gitlab/gitea/…); absent defaults to GitHub because the
-    // Gitea family omits the top-level brand.
-    forge: z.string().optional(),
-    project: ProjectPlacementPayloadSchema.optional(),
-    // Sequence of this latest directory projection.
-    syncSeq: z.number().int().positive().optional(),
-  })
-  .transform((workspace) => ({
-    ...workspace,
-    workspaceDirectory: workspace.workspaceDirectory ?? workspace.projectRootPath,
-  }));
+export const WorkspaceDescriptorPayloadSchema = z.object({
+  id: z.string(),
+  projectId: z.string(),
+  projectDisplayName: z.string(),
+  // When the user has renamed a project, projectDisplayName carries the resolved
+  // value (customName) and projectCustomName mirrors the raw override so the
+  // settings UI can prefill its input and offer a "reset" action.
+  projectCustomName: z.string().nullable().optional(),
+  // Identifies the project's stored custom icon; null means automatic.
+  projectCustomIconRevision: z.string().nullable().optional(),
+  projectRootPath: z.string(),
+  workspaceDirectory: z.string(),
+  // Present only for BySpace-owned worktrees; this is the basename of their root directory.
+  worktreeSlug: z.string().optional(),
+  projectKind: z.enum(["git", "non_git", "directory"]),
+  workspaceKind: z.enum(["directory", "local_checkout", "worktree"]),
+  name: z.string(),
+  // When the user has titled a workspace, `name` carries the resolved value
+  // (title) and `title` mirrors the raw override so the rename UI can prefill
+  // its input and offer a "reset to branch name" action. Null means the name
+  // is derived from the branch/directory.
+  title: z.string().nullable().optional(),
+  pinnedAt: z.string().nullable().optional(),
+  labels: z.array(z.string()).optional(),
+  archivingAt: z.string().nullable().optional().default(null),
+  status: WorkspaceStateBucketSchema,
+  statusEnteredAt: z.string().nullable(),
+  activityAt: z.string().nullable(),
+  diffStat: z
+    .object({
+      additions: z.number(),
+      deletions: z.number(),
+    })
+    .nullable()
+    .optional(),
+  scripts: z.array(WorkspaceScriptPayloadSchema).default([]),
+  gitRuntime: WorkspaceGitRuntimePayloadSchema,
+  // Forge-neutral runtime data; the field name is historical.
+  githubRuntime: WorkspaceGitHubRuntimePayloadSchema,
+  // The forge brand (github/gitlab/gitea/…); absent defaults to GitHub because the
+  // Gitea family omits the top-level brand.
+  forge: z.string().optional(),
+  project: ProjectPlacementPayloadSchema.optional(),
+  // Sequence of this latest directory projection.
+  syncSeq: z.number().int().positive().optional(),
+});
 
 export const AgentUpdateMessageSchema = z.object({
   type: z.literal("agent_update"),
