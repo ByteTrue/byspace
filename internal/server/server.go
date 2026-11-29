@@ -1346,11 +1346,8 @@ func (s *Server) buildServerInfoPayload() map[string]any {
 		// Runtime-state gates and catalogs only. App and daemon ship together,
 		// so every always-on capability is unconditional — no version gates.
 		"features": map[string]any{
-			"webPush":        s.vapidKeys.PublicKey != "",
-			"agentRoleNames": []string{"chief"},
-			// The daemon owns the tunnel registry and the tunnel.* RPCs; the
-			// operator opts in via config, so the UI shows the entry point.
-			"daemonTunnels":        true,
+			"webPush":              s.vapidKeys.PublicKey != "",
+			"agentRoleNames":       []string{"chief"},
 			"daemonServiceInstall": supportsDaemonServiceInstall(),
 		},
 	}

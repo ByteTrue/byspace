@@ -3530,9 +3530,6 @@ export const ServerInfoStatusPayloadSchema = z
         // role needs no protocol change and reaches the composer's role picker
         // without an app release. Names only; labels are the app's i18n.
         agentRoleNames: z.array(z.string()).optional(),
-        // Gates the Tunnels surface: the operator opts in via config; until
-        // then the UI shows the entry point with the feature off.
-        daemonTunnels: z.boolean().optional(),
         // False when this platform cannot install the daemon as a service;
         // the app hides the service-management switch instead of letting an
         // install appear to succeed.

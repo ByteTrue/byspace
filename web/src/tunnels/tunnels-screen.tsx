@@ -41,7 +41,6 @@ import {
 } from "@/tunnels/tunnel-peer-targets";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
 import { useLocalDaemonServerId } from "@/hooks/use-is-local-daemon";
-import { useHostFeature } from "@/runtime/host-features";
 import {
   useHosts,
   useHostRuntimeClient,
@@ -267,7 +266,6 @@ function TunnelsScreenContent(): ReactElement {
   const localDaemonServerId = useLocalDaemonServerId();
   const { loadState, refetch } = useTunnels();
   const { config, isLoading: configLoading } = useDaemonConfig(localDaemonServerId);
-  const localDaemonSupportsTunnels = useHostFeature(localDaemonServerId, "daemonTunnels");
   const [formState, setFormState] = useState<FormState>({ mode: "closed" });
 
   const entries = loadState.status === "loaded" ? loadState.data : EMPTY_TUNNEL_ENTRIES;
@@ -297,7 +295,6 @@ function TunnelsScreenContent(): ReactElement {
             config={config}
             configLoading={configLoading}
             tunnelsEnabled={tunnelsEnabled}
-            localDaemonSupportsTunnels={localDaemonSupportsTunnels}
             entries={entries}
             loadState={loadState}
             onAddTunnel={openCreateForm}
@@ -326,7 +323,6 @@ function TunnelsScreenBody(props: {
   config: MutableDaemonConfig | null;
   configLoading: boolean;
   tunnelsEnabled: boolean;
-  localDaemonSupportsTunnels: boolean;
   entries: AggregatedTunnelEntry[];
   loadState: TunnelLoadState;
   onAddTunnel: () => void;
@@ -338,13 +334,6 @@ function TunnelsScreenBody(props: {
     return (
       <span className="mt-2 text-xs leading-[normal] text-muted-foreground">
         {t("tunnels.noLocalDaemon")}
-      </span>
-    );
-  }
-  if (!props.localDaemonSupportsTunnels) {
-    return (
-      <span className="mt-2 text-xs leading-[normal] text-muted-foreground">
-        {t("tunnels.hostTooOld")}
       </span>
     );
   }

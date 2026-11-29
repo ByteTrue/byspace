@@ -1,8 +1,6 @@
 import { useCallback, useMemo } from "react";
 import { useAppSettings } from "@/hooks/use-settings";
-import { useTunnelsAvailable } from "@/tunnels/availability";
 import {
-  filterUnavailableSidebarNavItems,
   moveSidebarNavItem,
   resolveSidebarNavItems,
   setSidebarNavItemVisible,
@@ -19,15 +17,7 @@ export interface UseSidebarNavItemsReturn {
 export function useSidebarNavItems(): UseSidebarNavItemsReturn {
   const { settings, updateSettings } = useAppSettings();
   const preferences = settings.sidebarNavItems;
-  const tunnelsAvailable = useTunnelsAvailable();
-
-  const items = useMemo(
-    () =>
-      filterUnavailableSidebarNavItems(resolveSidebarNavItems({ preferences }), {
-        tunnels: tunnelsAvailable,
-      }),
-    [preferences, tunnelsAvailable],
-  );
+  const items = useMemo(() => resolveSidebarNavItems({ preferences }), [preferences]);
 
   const setVisible = useCallback(
     (key: string, visible: boolean) => {
