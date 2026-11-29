@@ -86,8 +86,7 @@ export function AgentSkillsSection({ serverId }: { serverId: string }) {
   }, [maintenanceOps, skills, t]);
   // A first install is the moment the choice exists, and only one of the two
   // paths may write the agent homes. Ask, rather than installing the whole
-  // bundle into every supported agent home because nobody was asked. A daemon
-  // too old to send selectionSaved keeps its pre-existing behavior.
+  // bundle into every supported agent home because nobody was asked.
   const firstInstall = skills.status?.selectionSaved === false;
   const handleInstall = useCallback(() => {
     if (firstInstall) {
@@ -200,7 +199,7 @@ export function AgentSkillsSection({ serverId }: { serverId: string }) {
           }
           available={skills.status.available}
           selection={skills.status.selection}
-          targets={skills.status.targets ?? null}
+          targets={skills.status.targets}
           isSaving={skills.isWorking}
           onSave={skills.saveSelection}
           onClose={handleClose}

@@ -26,19 +26,17 @@ interface SkillSelectionSheetProps {
   confirmLabel: string;
   available: readonly string[];
   selection: SkillSelection;
-  /** Null when the host predates target selection: the rows are then hidden. */
-  targets: AgentSkillTargetsStatus | null;
+  targets: AgentSkillTargetsStatus;
   isSaving: boolean;
   onSave: (
     selection: SkillSelection,
-    /** Absent when the host predates install targets, which keeps its stored ones. */
-    targets: AgentSkillTargets | undefined,
+    targets: AgentSkillTargets,
     confirmedRemovals?: readonly string[],
   ) => Promise<SkillsSaveResult>;
   onClose: () => void;
 }
 
-type AgentSkillTargetsStatus = NonNullable<AgentSkillsStatus["targets"]>;
+type AgentSkillTargetsStatus = AgentSkillsStatus["targets"];
 
 function isSkillSelected(draft: SkillSelection, name: string): boolean {
   return draft.mode === "all" || draft.skills.includes(name);
@@ -74,9 +72,7 @@ export function SkillSelectionSheet({
 }: SkillSelectionSheetProps) {
   const { t } = useTranslation();
   const [draft, setDraft] = useState<SkillSelection>(selection);
-  const [draftTargets, setDraftTargets] = useState<AgentSkillTargetId[]>([
-    ...(targets?.selected ?? []),
-  ]);
+  const [draftTargets, setDraftTargets] = useState<AgentSkillTargetId[]>([...targets.selected]);
   const [saveError, setSaveError] = useState<string | null>(null);
   const wasVisible = useRef(visible);
 
@@ -87,7 +83,7 @@ export function SkillSelectionSheet({
     wasVisible.current = visible;
     if (!opening) return;
     setDraft(selection);
-    setDraftTargets([...(targets?.selected ?? [])]);
+    setDraftTargets([...targets.selected]);
     setSaveError(null);
   }, [selection, targets, visible]);
 
@@ -121,7 +117,7 @@ export function SkillSelectionSheet({
         // The host refuses a save that would delete directories it was not told
         // about, and answers with the names it found when it looked. Asking it
         // is the only way the question and the deletion cannot drift apart.
-        const attempt = await onSave(draft, targets === null ? undefined : draftTargets);
+        const attempt = await onSave(draft, draftTargets);
         if (attempt.confirmationRequired) {
           const confirmed = await confirmDialog({
             title: t("settings.host.skills.removeTitle"),
@@ -132,11 +128,7 @@ export function SkillSelectionSheet({
             destructive: true,
           });
           if (!confirmed) return;
-          const retry = await onSave(
-            draft,
-            targets === null ? undefined : draftTargets,
-            attempt.confirmationRequired.removals,
-          );
+          const retry = await onSave(draft, draftTargets, attempt.confirmationRequired.removals);
           // Something else changed the directories again while the dialog was
           // up. Ask about the new list rather than deleting it unannounced.
           if (retry.confirmationRequired) {
@@ -149,7 +141,7 @@ export function SkillSelectionSheet({
         setSaveError(t("settings.host.skills.saveFailed"));
       }
     })();
-  }, [draft, draftTargets, onClose, onSave, t, targets]);
+  }, [draft, draftTargets, onClose, onSave, t]);
 
   const handleDismiss = useCallback(() => {
     if (isSaving) return;
@@ -158,7 +150,7 @@ export function SkillSelectionSheet({
 
   // Turning off every home installs nothing, so Save would silently become
   // "uninstall and keep the preference". Block it and say why instead.
-  const noTargets = targets !== null && draftTargets.length === 0;
+  const noTargets = draftTargets.length === 0;
 
   const header = useMemo<SheetHeader>(() => ({ title }), [title]);
 
@@ -213,25 +205,23 @@ export function SkillSelectionSheet({
         </Item>
       </ItemGroup>
 
-      {targets !== null ? (
-        <SettingsSection title={t("settings.host.skills.targetsTitle")} flush>
-          <ItemGroup data-testid="skill-selection-targets-card">
-            {targets.available.map((id) => (
-              <SkillTargetRow
-                key={id}
-                id={id}
-                checked={draftTargets.includes(id)}
-                disabled={isSaving}
-                hint={t(`settings.host.skills.targets.${id}`)}
-                onToggle={handleToggleTarget}
-              />
-            ))}
-          </ItemGroup>
-          {noTargets ? (
-            <ItemDescription>{t("settings.host.skills.targetsEmpty")}</ItemDescription>
-          ) : null}
-        </SettingsSection>
-      ) : null}
+      <SettingsSection title={t("settings.host.skills.targetsTitle")} flush>
+        <ItemGroup data-testid="skill-selection-targets-card">
+          {targets.available.map((id) => (
+            <SkillTargetRow
+              key={id}
+              id={id}
+              checked={draftTargets.includes(id)}
+              disabled={isSaving}
+              hint={t(`settings.host.skills.targets.${id}`)}
+              onToggle={handleToggleTarget}
+            />
+          ))}
+        </ItemGroup>
+        {noTargets ? (
+          <ItemDescription>{t("settings.host.skills.targetsEmpty")}</ItemDescription>
+        ) : null}
+      </SettingsSection>
 
       {/* The sheet body already spaces its blocks apart, so the section owns
           only the gap between its label and the list the label names. */}

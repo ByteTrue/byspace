@@ -41,7 +41,7 @@ export function applyWorktreeCleanupOutcome(input: {
 interface WorkspaceArchiveClient {
   archiveWorkspace: (workspaceId: string) => Promise<{
     error: string | null;
-    directoryError?: string | null;
+    directoryError: string | null;
     directoryCleanupPending: boolean;
     directoryCleanupKey: string;
   }>;

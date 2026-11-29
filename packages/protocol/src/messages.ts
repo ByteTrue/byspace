@@ -1695,19 +1695,14 @@ export const AgentSkillsStatusSchema = z.object({
   available: z.array(z.string()),
   installed: z.array(z.string()),
   selection: AgentSkillSelectionSchema,
-  // Whether the user has ever chosen a selection. `selection` cannot answer
-  // this: the default is also a valid saved value. A daemon that predates the
-  // field omits it, which reads as "unknown" — only an explicit `false` opens
-  // the picker before the first install.
-  selectionSaved: z.boolean().optional(),
+  // The default is also a valid saved value, so only this field distinguishes first install.
+  selectionSaved: z.boolean(),
   // Every agent home this daemon can install into, so the picker's target list
   // is the daemon's answer rather than the app's assumption.
-  targets: z
-    .object({
-      available: AgentSkillTargetsSchema,
-      selected: AgentSkillTargetsSchema,
-    })
-    .optional(),
+  targets: z.object({
+    available: AgentSkillTargetsSchema,
+    selected: AgentSkillTargetsSchema,
+  }),
 });
 export type AgentSkillsStatus = z.infer<typeof AgentSkillsStatusSchema>;
 
@@ -1737,7 +1732,7 @@ export const AgentSkillsSaveSelectionRequestSchema = z
     type: z.literal("agent.skills.save_selection.request"),
     requestId: z.string(),
     selection: AgentSkillSelectionSchema,
-    targets: AgentSkillTargetsSchema.optional(),
+    targets: AgentSkillTargetsSchema.min(1),
     confirmedRemovals: z.array(z.string()).optional(),
   })
   .strict();
@@ -4413,7 +4408,7 @@ export const ArchiveWorkspaceResponseMessageSchema = z.object({
     error: z.string().nullable(),
     // Set when the workspace was archived but its backing directory could not
     // be removed from disk. Optional so older daemons stay wire-compatible.
-    directoryError: z.string().nullable().optional(),
+    directoryError: z.string().nullable(),
     // True only when the daemon scheduled deferred cleanup for directoryError.
     directoryCleanupPending: z.boolean(),
     // Canonical daemon cleanup identity; empty unless deferred cleanup is pending.

@@ -1341,9 +1341,6 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 			sel = defaultSkillSelection()
 		}
 		targets := req.Targets
-		if len(targets) == 0 {
-			targets = []string{"agents", "claude"}
-		}
 		sourceDir := resolveSkillsSourceDir()
 		userHome, _ := os.UserHomeDir()
 

@@ -32,9 +32,9 @@ function archivePayload(input: {
     workspaceId: input.workspaceId,
     archivedAt: null,
     error: input.error ?? null,
+    directoryError: input.directoryError ?? null,
     directoryCleanupPending: input.directoryCleanupPending ?? false,
     directoryCleanupKey: input.directoryCleanupKey ?? "",
-    ...(input.directoryError ? { directoryError: input.directoryError } : {}),
   };
 }
 

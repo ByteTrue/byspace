@@ -67,7 +67,7 @@ export function useAgentSkills(serverId: string) {
     Error,
     {
       selection: AgentSkillSelection;
-      targets: AgentSkillTargets | undefined;
+      targets: AgentSkillTargets;
       confirmedRemovals: readonly string[];
     }
   >({
@@ -95,7 +95,7 @@ export function useAgentSkills(serverId: string) {
   const saveSelection = useCallback(
     (
       selection: AgentSkillSelection,
-      targets: AgentSkillTargets | undefined,
+      targets: AgentSkillTargets,
       confirmedRemovals: readonly string[] = [],
     ) => saveAsync({ selection, targets, confirmedRemovals }),
     [saveAsync],
