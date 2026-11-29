@@ -30,11 +30,9 @@ valknut-report.json
 **/dist
 **/build
 **/.cache
-**/.expo
 **/test-results
 **/*.tsbuildinfo
 artifacts
-packages/desktop/release
 plan.*.log
 *.log
 CLAUDE.local.md

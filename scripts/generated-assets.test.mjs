@@ -28,20 +28,6 @@ test("every generated icon output is committed", () => {
   assert.deepEqual(untracked, [], `generated but not committed: ${untracked.join(", ")}`);
 });
 
-test("committed component sheet matches a fresh build", () => {
-  const outRoot = mkdtempSync(join(tmpdir(), "byspace-sheet-"));
-  const built = join(outRoot, "component-sheet.html");
-  try {
-    execFileSync("python3", ["design/build-sheet.py", built], { cwd: repoRoot, stdio: "pipe" });
-    assert.ok(
-      readFileSync(built).equals(readFileSync(join(repoRoot, "design/component-sheet.html"))),
-      "design/component-sheet.html is stale, run `python3 design/build-sheet.py`",
-    );
-  } finally {
-    rmSync(outRoot, { recursive: true, force: true });
-  }
-});
-
 test("committed icons match a fresh render of the brand mark", () => {
   const outRoot = mkdtempSync(join(tmpdir(), "byspace-icons-"));
   try {

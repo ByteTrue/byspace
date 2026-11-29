@@ -3,12 +3,7 @@
   "options": {
     "typeAware": false
   },
-  "ignorePatterns": [
-    ".dev/**",
-    "design/references/**",
-    "web/src/ui/**",
-    "web/src/styles/shadcn-tailwind.css"
-  ],
+  "ignorePatterns": [".dev/**", "web/src/ui/**", "web/src/styles/shadcn-tailwind.css"],
   "plugins": ["react", "react-perf", "unicorn", "typescript", "oxc", "import", "promise"],
   "categories": {
     "correctness": "error",

@@ -11,9 +11,6 @@ pre-commit:
         - "**/*.gen.ts"
         - "**/*.gen.tsx"
         - "web/public/schemas/*.json"
-        - "design/references/**"
-        - "design/sheet-assets/**"
-        - "design/component-sheet.html"
         - "web/src/ui/**"
         - "web/src/styles/shadcn-tailwind.css"
       run: npm run format:check:files -- {staged_files}
@@ -22,7 +19,6 @@ pre-commit:
       # Same as ignorePatterns in .oxlintrc.json: oxlint exits non-zero when every passed path is ignored.
       exclude:
         - ".dev/**"
-        - "design/references/**"
         - "web/src/ui/**"
         - "web/src/styles/shadcn-tailwind.css"
       run: npm run lint -- {staged_files}

@@ -16,9 +16,6 @@
     "**/*.gen.ts",
     "**/*.gen.tsx",
     "web/public/schemas/*.json",
-    "design/references/**",
-    "design/sheet-assets/**",
-    "design/component-sheet.html",
     "web/src/ui/**",
     "web/src/styles/shadcn-tailwind.css"
   ]

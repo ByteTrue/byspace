@@ -337,7 +337,7 @@ export function buildLightSemanticColors(tint: LightThemeConfig) {
   };
 }
 
-// shadcn/ui `neutral` (design/references/shadcn/themes.ts), oklch converted to sRGB hex.
+// shadcn/ui `neutral`, oklch converted to sRGB hex.
 // background/card -> surface0/1, muted/secondary/accent -> surface2, border/input -> surface3,
 // sidebar -> surfaceSidebar, primary -> accent.
 const lightSemanticColors = buildLightSemanticColors({
