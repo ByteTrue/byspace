@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
 )
 
 // Set the Pi CLI and extension paths to exercise the real subprocess and bridge.
