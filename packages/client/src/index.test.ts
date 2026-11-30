@@ -3,7 +3,7 @@ import { createBySpaceApi, createBySpaceClient } from "./index.js";
 import { DaemonClient } from "./daemon-client.js";
 import type {
   BySpaceAgent,
-  BySpaceChiefMissionUpgradeOptions,
+  BySpaceChiefTriggerOptions,
   BySpaceClient,
   BySpaceWorkspace,
 } from "./index.js";
@@ -240,18 +240,20 @@ test("createBySpaceApi borrows daemon capabilities without exposing connection o
   expect("close" in byspace).toBe(false);
   expect("skills" in byspace.agents).toBe(false);
 
-  const listChiefMissions = vi.spyOn(daemonClient, "listChiefMissions").mockResolvedValue({
-    requestId: "chief-list",
-    missions: [],
+  const getChiefStatus = vi.spyOn(daemonClient, "getChiefStatus").mockResolvedValue({
+    requestId: "chief-status",
+    status: null,
     error: null,
   });
-  await expect(byspace.chief.listMissions({ includeCompleted: true })).resolves.toEqual({
-    requestId: "chief-list",
-    missions: [],
+  await expect(byspace.chief.getStatus()).resolves.toEqual({
+    requestId: "chief-status",
+    status: null,
     error: null,
   });
-  expect(listChiefMissions).toHaveBeenCalledWith({ includeCompleted: true });
-  expectTypeOf<BySpaceChiefMissionUpgradeOptions["targetTier"]>().toEqualTypeOf<"L1" | "L2">();
+  expect(getChiefStatus).toHaveBeenCalled();
+  expectTypeOf<BySpaceChiefTriggerOptions["action"]>().toEqualTypeOf<
+    "heartbeat" | "dream" | "sync_context" | "regenerate_pair_link"
+  >();
 });
 
 test("agent handles send permission responses for their agent", async () => {

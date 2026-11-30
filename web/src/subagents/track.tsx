@@ -42,6 +42,7 @@ function buildRowPresentation(row: SubagentRow, serverId: string): WorkspaceTabP
     ...data,
     tooltip: data.label,
     modified: false,
+    closable: true,
     icon: getProviderIcon(row.provider, serverId),
   };
 }

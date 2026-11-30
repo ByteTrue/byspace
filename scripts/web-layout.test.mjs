@@ -95,3 +95,96 @@ test("shadcn CLI installs into the vendored root", () => {
     assert.ok(target.startsWith("@/"), `components.json alias ${name} should use @/: ${target}`);
   }
 });
+
+// docs/design.md §4, §13, §14:
+// - Spinners are <Spinner /> from @/ui/spinner, never ad-hoc animate-spin classes in feature files.
+// - Buttons are <Button> from @/ui/button, and status pills use semantic status tokens
+//   (status-success, status-warning, status-danger, destructive) rather than Tailwind palette ramps.
+const RAW_BUTTON_EXEMPT = new Set([
+  "web/src/agent-stream/chat-outline/rail.tsx",
+  "web/src/agent-stream/message.tsx",
+  "web/src/app/add-project-flow.tsx",
+  "web/src/components/import-session-sheet.tsx",
+  "web/src/composer/context-window-meter.tsx",
+  "web/src/git/commits-section/commit-row.tsx",
+  "web/src/git/pull-request-panel/pane.tsx",
+  "web/src/hosts/add-host-method-modal.tsx",
+  "web/src/markdown/renderer.tsx",
+  "web/src/panels/new-tab-panel.tsx",
+  "web/src/panels/setup-panel.tsx",
+  "web/src/projects/project-settings-screen.tsx",
+  "web/src/projects/projects-screen.tsx",
+  "web/src/provider-selection/model-browser.tsx",
+  "web/src/schedules/cadence-editor.tsx",
+  "web/src/screens/agent-list.tsx",
+  "web/src/screens/new-workspace-screen.tsx",
+  "web/src/screens/open-project-screen.tsx",
+  "web/src/screens/workspace/workspace-desktop-tabs-row.tsx",
+  "web/src/screens/workspace/workspace-screen.tsx",
+  "web/src/settings/appearance-page.tsx",
+  "web/src/settings/host-page.tsx",
+  "web/src/settings/settings-screen.tsx",
+  "web/src/sidebar/list-parts.tsx",
+  "web/src/sidebar/meta-row.tsx",
+  "web/src/sidebar/sidebar-host-filter.tsx",
+  "web/src/sidebar/workspace-list.tsx",
+]);
+
+const PALETTE_STATUS_EXEMPT = new Set([
+  "web/src/components/import-session-sheet.tsx",
+  "web/src/components/rename-modal.tsx",
+  "web/src/composer/context-window-meter.tsx",
+  "web/src/composer/index.tsx",
+  "web/src/file-pane/conflict-alert.tsx",
+  "web/src/panels/agent-panel.tsx",
+  "web/src/panels/setup-panel.tsx",
+  "web/src/projects/project-settings-screen.tsx",
+  "web/src/schedules/cadence-editor.tsx",
+  "web/src/schedules/schedule-form-sheet.tsx",
+  "web/src/screens/workspace/workspace-scripts-button.tsx",
+  "web/src/settings/desktop-app-section.tsx",
+  "web/src/settings/host-page.tsx",
+  "web/src/settings/providers-section.tsx",
+  "web/src/settings/settings-screen.tsx",
+  "web/src/settings/terminal-profile-edit-modal.tsx",
+  "web/src/tunnels/tunnels-screen.tsx",
+]);
+
+test("feature files use <Spinner />, <Button>, and semantic status tokens (docs/design.md §14)", () => {
+  const spinViolations = [];
+  const buttonViolations = [];
+  const paletteViolations = [];
+
+  for (const file of trackedSources()) {
+    if (file.startsWith("web/src/ui/") || /\.(test|spec)\.(ts|tsx)$/.test(file)) continue;
+    const source = readFileSync(join(repoRoot, file), "utf8");
+    if (/\banimate-spin\b/.test(source)) {
+      spinViolations.push(file);
+    }
+    if (!RAW_BUTTON_EXEMPT.has(file) && /<button\b/.test(source)) {
+      buttonViolations.push(file);
+    }
+    if (
+      !PALETTE_STATUS_EXEMPT.has(file) &&
+      /\b(?:text|bg|border)-(?:emerald|amber|red|green|yellow)-[0-9]{2,3}\b/.test(source)
+    ) {
+      paletteViolations.push(file);
+    }
+  }
+
+  assert.deepEqual(
+    spinViolations,
+    [],
+    `use <Spinner /> from @/ui/spinner instead of animate-spin:\n${spinViolations.join("\n")}`,
+  );
+  assert.deepEqual(
+    buttonViolations,
+    [],
+    `use <Button> from @/ui/button instead of raw <button> (docs/design.md §4, §14):\n${buttonViolations.join("\n")}`,
+  );
+  assert.deepEqual(
+    paletteViolations,
+    [],
+    `use semantic status tokens (text-status-success, text-status-warning, text-destructive) instead of Tailwind color palette utilities (docs/design.md §13, §14):\n${paletteViolations.join("\n")}`,
+  );
+});

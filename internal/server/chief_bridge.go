@@ -2,11 +2,9 @@ package server
 
 import (
 	"context"
-	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -15,3010 +13,1511 @@ import (
 	"sync"
 	"time"
 
+	"crypto/rand"
+	"encoding/hex"
 	"github.com/ByteTrue/byspace/internal/agent/pi"
-	"github.com/ByteTrue/byspace/internal/agent/providers"
 	agentroles "github.com/ByteTrue/byspace/internal/agent/roles"
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
 	"github.com/ByteTrue/byspace/internal/chief"
 	"github.com/ByteTrue/byspace/internal/store"
-	"github.com/ByteTrue/byspace/internal/workspace"
 )
 
-const maxChiefColdResumeAttempts = 2
-
-type gitCheckoutBaseline struct {
-	cwd          string
-	status       string
-	headSha      string
-	captured     time.Time
-	reported     bool
-	verdictClean bool
-	superseded   bool
+type chiefBridge struct {
+	srv       *Server
+	mu        sync.Mutex
+	cfg       chief.Config
+	cronStore *chief.CronStore
+	cron      *chief.CronScheduler
+	heartbeat *chief.HeartbeatScheduler
+	dream     *chief.DreamScheduler
+	telegram  *chief.TelegramPlatform
+	streams   map[string]*chiefTelegramStream
+	closed    bool
 }
 
-type chiefBridge struct {
-	srv      *Server
-	store    *chief.Store
-	router   *chief.Router
-	landing  *chief.LandingService
-	watchdog *chief.Watchdog
-
-	mu                sync.Mutex
-	verifierBaselines map[string]*gitCheckoutBaseline
-	authorBaselines   map[string]*gitCheckoutBaseline
-	usageTokens       map[string]int64
-	recoveryAttempts  map[string]int
+type chiefTelegramStream struct {
+	agentID        string
+	sessionKey     string
+	replyCtx       chief.TelegramReplyContext
+	preview        *chief.TelegramPreviewMessage
+	stopTyping     func()
+	lastUpdate     time.Time
+	currentText    string
+	finalText      string
+	showThinking   bool
+	showTools      bool
+	sentTools      map[string]bool
+	suppressOutput bool
+	doneCh         chan string
 }
 
 func newChiefBridge(srv *Server) *chiefBridge {
-	st := chief.NewStore(srv.homeDir)
 	b := &chiefBridge{
-		srv:               srv,
-		store:             st,
-		verifierBaselines: make(map[string]*gitCheckoutBaseline),
-		authorBaselines:   make(map[string]*gitCheckoutBaseline),
-		usageTokens:       make(map[string]int64),
-		recoveryAttempts:  make(map[string]int),
+		srv:     srv,
+		streams: make(map[string]*chiefTelegramStream),
 	}
-	b.router = chief.NewRouter(st, chief.RouterHooks{
-		Messenger:          &serverAgentMessenger{bridge: b},
-		DryRunMerge:        b.dryRunMerge,
-		NotifyHuman:        b.notifyHuman,
-		Now:                func() time.Time { return time.Now().UTC() },
-		WakeCoalesceWindow: 250 * time.Millisecond,
-	})
-	b.landing = chief.NewLandingService(st, b.router, chief.LandingHooks{
-		DryRunMerge: b.dryRunMerge,
-		LandBranch:  workspace.LandBranch,
-	})
-	b.watchdog = chief.NewWatchdog(chief.WatchdogHooks{
-		Store:         st,
-		Router:        b.router,
-		ProbeAgent:    b.probeAgent,
-		Thresholds:    b.stallThresholds,
-		Now:           func() time.Time { return time.Now().UTC() },
-		Interval:      chief.DefaultWatchdogInterval,
-		OnDeadSession: b.onDeadSession,
-		OnSoftStall:   b.onSoftStall,
-		OnHardStall:   b.onHardStall,
-	})
 	return b
 }
 
+func (b *chiefBridge) workspaceDir() string {
+	if b.srv == nil || b.srv.homeDir == "" {
+		return ""
+	}
+	return filepath.Join(b.srv.homeDir, store.HomeWorkspaceDirName)
+}
+
+func (b *chiefBridge) loadConfig() chief.Config {
+	var raw map[string]any
+	if b.srv != nil && b.srv.store != nil {
+		if cfg := b.srv.store.LoadDaemonConfig(); cfg != nil {
+			if daemonRaw, ok := cfg["daemon"].(map[string]any); ok && daemonRaw != nil {
+				raw, _ = daemonRaw["chief"].(map[string]any)
+			}
+		}
+	}
+	return chief.ParseConfigMap(raw)
+}
+
 func (b *chiefBridge) Start() {
-	if b == nil {
+	if b == nil || b.srv == nil || b.srv.store == nil {
 		return
 	}
-	if b.watchdog != nil {
-		b.watchdog.Start()
+	if os.Getenv("BYSPACE_DISABLE_HOME_WORKSPACE") == "1" {
+		return
 	}
-	if b.router != nil && b.srv != nil && b.srv.bgCtx != nil {
-		go func() {
-			ctx, cancel := context.WithTimeout(b.srv.bgCtx, 30*time.Second)
-			defer cancel()
-			if err := b.router.ReplayPendingBells(ctx); err != nil {
-				slog.Error("replay pending Chief bells", "err", err)
-			}
-		}()
+	wsDir := b.workspaceDir()
+	if wsDir != "" {
+		if err := chief.EnsureWorkspace(wsDir); err != nil {
+			slog.Warn("chief: EnsureWorkspace failed", "err", err)
+		}
 	}
+	b.ApplyConfig()
 }
 
 func (b *chiefBridge) Close() {
 	if b == nil {
 		return
 	}
-	if b.watchdog != nil {
-		b.watchdog.Stop()
+	b.mu.Lock()
+	b.closed = true
+	cs := b.cron
+	hs := b.heartbeat
+	ds := b.dream
+	tg := b.telegram
+	b.cron = nil
+	b.heartbeat = nil
+	b.dream = nil
+	b.telegram = nil
+	b.mu.Unlock()
+
+	if cs != nil {
+		cs.Stop()
 	}
-	if b.router != nil {
-		b.router.Close()
+	if hs != nil {
+		hs.Stop()
+	}
+	if ds != nil {
+		ds.Stop()
+	}
+	if tg != nil {
+		tg.Stop()
 	}
 }
 
-type serverAgentMessenger struct {
-	bridge *chiefBridge
+func (b *chiefBridge) ApplyConfig() {
+	if b == nil || b.srv == nil || b.srv.store == nil {
+		return
+	}
+	if os.Getenv("BYSPACE_DISABLE_HOME_WORKSPACE") == "1" {
+		return
+	}
+	cfg := b.loadConfig()
+	wsDir := b.workspaceDir()
+
+	b.mu.Lock()
+	if b.closed {
+		b.mu.Unlock()
+		return
+	}
+	oldCron := b.cron
+	oldHB := b.heartbeat
+	oldDream := b.dream
+	oldTG := b.telegram
+	b.cfg = cfg
+	b.mu.Unlock()
+
+	if oldCron != nil {
+		oldCron.Stop()
+	}
+	if oldHB != nil {
+		oldHB.Stop()
+	}
+	if oldDream != nil {
+		oldDream.Stop()
+	}
+	if oldTG != nil {
+		oldTG.Stop()
+	}
+
+	// Update main agent default config if an existing main agent is present
+	if mainRec := b.findExistingMainAgent(); mainRec != nil {
+		b.syncMainAgentConfig(*mainRec, cfg)
+	}
+
+	cronStore, _ := chief.NewCronStore(wsDir)
+	cronSched := chief.NewCronScheduler(cronStore, b.runCronJob)
+	cronSched.Start()
+
+	hbSched := chief.NewHeartbeatScheduler(wsDir, cfg.Heartbeat, b.runHeartbeatPrompt)
+	hbSched.Start()
+
+	dreamSched := chief.NewDreamScheduler(wsDir, cfg.Dream, b.runDreamPrompt)
+	dreamSched.Start()
+
+	tgPlatform := chief.NewTelegramPlatform(cfg.Telegram, wsDir, b.handleTelegramMessage, b.handleTelegramPaired)
+	if cfg.Telegram.Enabled && strings.TrimSpace(cfg.Telegram.Token) != "" {
+		go func() {
+			if err := tgPlatform.Start(); err != nil {
+				slog.Warn("chief: telegram start failed", "err", err)
+			}
+			b.broadcastStatusUpdate()
+		}()
+	}
+
+	b.mu.Lock()
+	b.cronStore = cronStore
+	b.cron = cronSched
+	b.heartbeat = hbSched
+	b.dream = dreamSched
+	b.telegram = tgPlatform
+	b.mu.Unlock()
+
+	b.broadcastStatusUpdate()
 }
 
-func (m *serverAgentMessenger) GetAgentState(agentID string) chief.AgentRuntimeState {
-	b := m.bridge
-	if b == nil || b.srv == nil {
-		return chief.AgentRuntimeState{}
-	}
-	return b.agentRuntimeState(agentID)
-}
-
-func (m *serverAgentMessenger) EnsureLoaded(ctx context.Context, agentID string) error {
-	b := m.bridge
-	if b == nil || b.srv == nil {
-		return errors.New("server unavailable")
-	}
-	rec, err := b.srv.store.GetAgent(agentID)
-	if err != nil || rec == nil {
-		return fmt.Errorf("agent not found: %s", agentID)
-	}
-	if rec.ArchivedAt != nil {
-		if _, unarchErr := b.srv.unarchiveAgent(ctx, agentID); unarchErr != nil {
-			return unarchErr
+func (b *chiefBridge) syncMainAgentConfig(rec store.AgentRecord, cfg chief.Config) {
+	changed := false
+	if cfg.Provider != "" && rec.Provider != cfg.Provider {
+		// Only update provider if agent has no active runtime session yet
+		b.srv.mu.Lock()
+		loaded := b.srv.agents[rec.ID]
+		b.srv.mu.Unlock()
+		if loaded == nil {
+			rec.Provider = cfg.Provider
+			changed = true
 		}
-	}
-	_, err = b.srv.ensureAgentLoaded(agentID)
-	return err
-}
-
-func (m *serverAgentMessenger) SendPrompt(ctx context.Context, agentID, wrappedPrompt string) error {
-	b := m.bridge
-	if b == nil || b.srv == nil {
-		return errors.New("server unavailable")
-	}
-	mp, err := b.srv.ensureAgentLoaded(agentID)
-	if err != nil {
-		return err
-	}
-	rec := b.currentAgentRecord(agentID, mp.record)
-	b.capturePreTurnBaseline(rec)
-
-	clientMsgID := newMessageID()
-	mp.session.SetNextClientMessageID(clientMsgID)
-	if err := mp.session.Prompt(ctx, wrappedPrompt, nil); err != nil {
-		return err
-	}
-	b.srv.appendSubmittedPromptRow(rec, mp.session, clientMsgID, wrappedPrompt)
-
-	stampedAt := time.Now().UTC().Format(time.RFC3339Nano)
-	b.srv.mu.Lock()
-	if cur := b.srv.agents[agentID]; cur != nil {
-		cur.record.UpdatedAt = stampedAt
-		cur.record.LastUserMessageAt = &stampedAt
-		cur.record.LastStatus = resolveAgentStatus(cur.record.LastStatus, mp.session.Status())
-		rec = cur.record
-	}
-	b.srv.mu.Unlock()
-	_ = b.srv.store.UpsertAgent(rec)
-	b.srv.broadcastAgentUpdate(rec)
-	return nil
-}
-
-func applyReadOnlyVerifierPosture(rec *store.AgentRecord) {
-	applyReadOnlyVerifierPostureWithConfig(rec, nil)
-}
-
-func applyReadOnlyVerifierPostureWithConfig(rec *store.AgentRecord, daemonConfig map[string]any) {
-	if rec == nil {
-		return
-	}
-	role := strings.ToLower(strings.TrimSpace(rec.Labels[chief.LabelRole]))
-	if role != chief.RoleVerifier {
-		return
 	}
 	if rec.Config == nil {
 		rec.Config = &store.AgentConfig{}
 	}
-	spec := providers.ResolveProviderSpecWithConfig(rec.Provider, daemonConfig)
-	switch spec.Protocol {
-	case "claude-stream", "opencode-http":
-		modeID := "plan"
-		rec.Config.ModeID = &modeID
-		rec.LastModeID = &modeID
-	case "codex-rpc":
-		if rec.Config.ProviderOptions == nil {
-			rec.Config.ProviderOptions = make(map[string]any)
+	if cfg.Model != "" && (rec.Config.Model == nil || *rec.Config.Model != cfg.Model) {
+		m := cfg.Model
+		rec.Config.Model = &m
+		changed = true
+	}
+	if cfg.Thinking != "" && (rec.Config.ThinkingOptionID == nil || *rec.Config.ThinkingOptionID != cfg.Thinking) {
+		t := cfg.Thinking
+		rec.Config.ThinkingOptionID = &t
+		changed = true
+	}
+	if cfg.Mode != "" {
+		normMode := strings.TrimSpace(cfg.Mode)
+		if rec.Config.ModeID == nil || *rec.Config.ModeID != normMode {
+			rec.Config.ModeID = &normMode
+			changed = true
 		}
-		rec.Config.ProviderOptions["sandbox_mode"] = "read-only"
-		rec.Config.ProviderOptions["approval_policy"] = "never"
-		if rec.Config.FeatureValues == nil {
-			rec.Config.FeatureValues = make(map[string]any)
+	}
+	if changed {
+		rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+		_ = b.srv.store.UpsertAgent(rec)
+		b.srv.broadcastAgentUpdate(rec)
+	}
+}
+
+func (b *chiefBridge) homeWorkspace() (*store.WorkspaceRecord, error) {
+	if b.srv == nil || b.srv.store == nil {
+		return nil, fmt.Errorf("store unavailable")
+	}
+	findHome := func() (*store.WorkspaceRecord, error) {
+		workspaces, err := b.srv.store.ListWorkspaces()
+		if err != nil {
+			return nil, err
 		}
-		rec.Config.FeatureValues["plan_mode"] = true
-	}
-}
-
-func (b *chiefBridge) agentRuntimeState(agentID string) chief.AgentRuntimeState {
-	if b == nil || b.srv == nil || strings.TrimSpace(agentID) == "" {
-		return chief.AgentRuntimeState{}
-	}
-	b.srv.mu.Lock()
-	mp := b.srv.agents[agentID]
-	b.srv.mu.Unlock()
-	if mp != nil && mp.session != nil {
-		st := mp.session.Status()
-		return chief.AgentRuntimeState{Loaded: true, Status: st}
-	}
-	rec, err := b.srv.store.GetAgent(agentID)
-	if err != nil || rec == nil {
-		return chief.AgentRuntimeState{Loaded: false, Status: "closed"}
-	}
-	status := rec.LastStatus
-	if status == "" {
-		status = "idle"
-	}
-	return chief.AgentRuntimeState{Loaded: false, Status: status}
-}
-
-func (b *chiefBridge) liveStatesForMission(m chief.Mission) map[string]chief.AgentRuntimeState {
-	states := make(map[string]chief.AgentRuntimeState, 1+len(m.Threads)*3)
-	add := func(agentID string) {
-		if strings.TrimSpace(agentID) == "" {
-			return
-		}
-		if _, seen := states[agentID]; seen {
-			return
-		}
-		states[agentID] = b.agentRuntimeState(agentID)
-	}
-	add(m.ChiefAgentID)
-	for _, th := range m.Threads {
-		add(th.AuthorAgentID)
-		add(th.VerifierAgentID)
-		add(th.IntegratorAgentID)
-	}
-	return states
-}
-
-func (b *chiefBridge) missionSnapshot(m chief.Mission) chief.MissionSnapshot {
-	return chief.BuildMissionSnapshot(m, b.liveStatesForMission(m))
-}
-
-func (b *chiefBridge) broadcastMissionUpdate(m *chief.Mission, latestEvent *chief.Event) {
-	if b == nil || b.srv == nil || m == nil {
-		return
-	}
-	snap := b.missionSnapshot(*m)
-	payload := map[string]any{
-		"kind":    "upsert",
-		"mission": snap,
-	}
-	if latestEvent != nil {
-		payload["latestEvent"] = latestEvent
-	}
-	b.srv.broadcastSessionMsg("chief.mission.update", payload)
-	b.srv.publishWorkspaceStatusChanges()
-}
-
-func (b *chiefBridge) currentAgentRecord(agentID string, fallback store.AgentRecord) store.AgentRecord {
-	b.srv.mu.Lock()
-	mp := b.srv.agents[agentID]
-	b.srv.mu.Unlock()
-	if mp != nil {
-		return mp.record
-	}
-	if rec, err := b.srv.store.GetAgent(agentID); err == nil && rec != nil {
-		return *rec
-	}
-	return fallback
-}
-
-func (b *chiefBridge) probeAgent(agentID string) chief.AgentWatchSnapshot {
-	var snap chief.AgentWatchSnapshot
-	if b == nil || b.srv == nil || strings.TrimSpace(agentID) == "" {
-		return snap
-	}
-	b.srv.mu.Lock()
-	mp := b.srv.agents[agentID]
-	if mp != nil {
-		snap.Loaded = true
-		snap.RecordStatus = mp.record.LastStatus
-		if mp.record.LastError != nil {
-			snap.LastError = *mp.record.LastError
-		}
-		if mp.session != nil {
-			snap.SessionStatus = mp.session.Status()
-			snap.HasPendingPermission = len(mp.session.PendingPermissions()) > 0
-			if snap.LastError == "" {
-				snap.LastError = mp.session.LastError()
+		for i := range workspaces {
+			for _, l := range workspaces[i].Labels {
+				if l == store.HomeWorkspaceLabel {
+					return &workspaces[i], nil
+				}
 			}
 		}
+		return nil, nil
 	}
-	b.srv.mu.Unlock()
-	if !snap.Loaded {
-		if rec, err := b.srv.store.GetAgent(agentID); err == nil && rec != nil {
-			snap.RecordStatus = rec.LastStatus
-			if snap.SessionStatus == "" {
-				snap.SessionStatus = rec.LastStatus
-			}
-			if rec.LastError != nil {
-				snap.LastError = *rec.LastError
-			}
-		}
+	if ws, err := findHome(); err != nil || ws != nil {
+		return ws, err
 	}
-	return snap
+	if err := b.srv.store.EnsureHomeWorkspace(b.srv.serverID); err != nil {
+		return nil, err
+	}
+	return findHome()
 }
 
-func (b *chiefBridge) stallThresholds() (time.Duration, time.Duration) {
-	soft := time.Duration(chief.DefaultSoftStallSeconds) * time.Second
-	hard := time.Duration(chief.DefaultHardStallSeconds) * time.Second
-	if b == nil || b.srv == nil || b.srv.store == nil {
-		return soft, hard
+func (b *chiefBridge) findExistingMainAgent() *store.AgentRecord {
+	ws, err := b.homeWorkspace()
+	if err != nil || ws == nil {
+		return nil
 	}
-	cfg, _, err := chief.ParseRoutingConfig(b.srv.store.LoadDaemonConfig())
+	agents, err := b.srv.store.ListAgents()
 	if err != nil {
-		return soft, hard
+		return nil
 	}
-	if cfg.Stall.SoftWarningSec > 0 {
-		soft = time.Duration(cfg.Stall.SoftWarningSec) * time.Second
-	}
-	if cfg.Stall.HardRecoverySec > 0 {
-		hard = time.Duration(cfg.Stall.HardRecoverySec) * time.Second
-	}
-	return soft, hard
-}
-
-func (b *chiefBridge) notifyHuman(ctx context.Context, missionID, chiefAgentID string, att chief.SystemAttention) {
-	if b == nil || b.srv == nil || strings.TrimSpace(chiefAgentID) == "" {
-		return
-	}
-	ts := att.Since
-	if ts == "" {
-		ts = time.Now().UTC().Format(time.RFC3339Nano)
-	}
-	b.srv.markAgentAttention(chiefAgentID, AttentionReasonPermission, ts)
-	b.srv.publishWorkspaceStatusChanges()
-}
-
-func (b *chiefBridge) reconcileChiefPermissionAttention(missionID string) {
-	if b == nil || b.srv == nil || b.store == nil {
-		return
-	}
-	m, err := b.store.GetMission(missionID)
-	if err != nil || m == nil || m.ChiefAgentID == "" {
-		return
-	}
-	chiefID := m.ChiefAgentID
-	missions, listErr := b.store.ListMissions()
-	if listErr != nil {
-		return
-	}
-	for _, item := range missions {
-		if item.ChiefAgentID != chiefID {
-			continue
-		}
-		if item.Status == chief.MissionStatusCompleted || item.Status == chief.MissionStatusCanceled {
-			continue
-		}
-		if chief.MissionNeedsHumanAttention(item) {
-			return
+	for i := range agents {
+		a := &agents[i]
+		if a.WorkspaceID == ws.WorkspaceID && agentroles.IsChiefMainSession(a.Labels) && a.ArchivedAt == nil {
+			return a
 		}
 	}
-	rec := b.currentAgentRecord(chiefID, store.AgentRecord{})
-	if rec.ID != "" && rec.RequiresAttention && rec.AttentionReason != nil && *rec.AttentionReason == AttentionReasonPermission {
-		b.srv.clearAgentAttention(chiefID)
+	return nil
+}
+
+// EnsureMainAgent ensures the permanent, non-closable Chief main session exists in the Home workspace.
+func (b *chiefBridge) EnsureMainAgent() (*store.AgentRecord, error) {
+	ws, err := b.homeWorkspace()
+	if err != nil || ws == nil {
+		return nil, fmt.Errorf("home workspace unavailable: %w", err)
 	}
-}
+	agents, err := b.srv.store.ListAgents()
+	if err != nil {
+		return nil, err
+	}
+	for i := range agents {
+		a := &agents[i]
+		if a.WorkspaceID == ws.WorkspaceID && agentroles.IsChiefMainSession(a.Labels) {
+			if a.ArchivedAt != nil {
+				a.ArchivedAt = nil
+				a.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+				_ = b.srv.store.UpsertAgent(*a)
+			}
+			return a, nil
+		}
+	}
+	// Check if there is an existing unarchived root Chief agent in the Home workspace we can promote
+	for i := range agents {
+		a := &agents[i]
+		if a.WorkspaceID == ws.WorkspaceID && a.ArchivedAt == nil && a.ParentAgentID == nil {
+			if a.Labels == nil {
+				a.Labels = map[string]string{}
+			}
+			a.Labels[agentroles.RoleLabel] = "chief"
+			a.Labels[agentroles.ChiefMainSessionLabel] = "true"
+			if a.Labels[agentroles.ChiefSessionKeyLabel] == "" {
+				a.Labels[agentroles.ChiefSessionKeyLabel] = "main"
+			}
+			if a.Title == nil || strings.TrimSpace(*a.Title) == "" {
+				title := "Chief"
+				a.Title = &title
+			}
+			a.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+			_ = b.srv.store.UpsertAgent(*a)
+			return a, nil
+		}
+	}
 
-func (b *chiefBridge) onDeadSession(ctx context.Context, m chief.Mission, th chief.Thread, role, agentID string, snap chief.AgentWatchSnapshot) {
-	b.recoverOrEscalateAgent(ctx, m.ID, th.ID, role, agentID, "process_crash", snap.LastError)
-}
-
-func (b *chiefBridge) onSoftStall(ctx context.Context, m chief.Mission, th chief.Thread, role, agentID string, stalledFor time.Duration) {
-	_, _ = b.store.AppendEvent(m.ID, chief.Event{
-		ThreadID:      chiefStrPtr(th.ID),
-		Kind:          chief.EventStallWarning,
-		TargetAgentID: chiefStrPtr(m.ChiefAgentID),
-		Summary:       fmt.Sprintf("%s agent %s stalled for %ds with zero progress", role, agentID, int(stalledFor.Seconds())),
-		Ts:            time.Now().UTC().Format(time.RFC3339Nano),
+	rec := b.buildChiefAgentRecord(ws, "Chief", map[string]string{
+		agentroles.RoleLabel:             "chief",
+		agentroles.ChiefMainSessionLabel: "true",
+		agentroles.ChiefSessionKeyLabel:  "main",
 	})
-	if updated, err := b.store.GetMission(m.ID); err == nil && updated != nil {
-		b.broadcastMissionUpdate(updated, nil)
+	if err := b.srv.store.UpsertAgent(rec); err != nil {
+		return nil, err
 	}
+	b.srv.broadcastAgentUpdate(rec)
+	return &rec, nil
 }
 
-func (b *chiefBridge) onHardStall(ctx context.Context, m chief.Mission, th chief.Thread, role, agentID string, stalledFor time.Duration) {
-	summary := fmt.Sprintf("%s agent %s reached hard stall (%ds) with zero progress", role, agentID, int(stalledFor.Seconds()))
-	_, _ = b.store.AppendEvent(m.ID, chief.Event{
-		ThreadID:      chiefStrPtr(th.ID),
-		Kind:          chief.EventStallHard,
-		TargetAgentID: chiefStrPtr(m.ChiefAgentID),
-		Summary:       summary,
-		Ts:            time.Now().UTC().Format(time.RFC3339Nano),
-	})
-	b.recoverOrEscalateAgent(ctx, m.ID, th.ID, role, agentID, chief.AttentionKindStall, summary)
-}
-
-func (b *chiefBridge) recoverOrEscalateAgent(ctx context.Context, missionID, threadID, role, agentID, incidentKind, reason string) {
-	if b == nil || b.srv == nil || strings.TrimSpace(agentID) == "" {
-		return
+func (b *chiefBridge) buildChiefAgentRecord(ws *store.WorkspaceRecord, title string, labels map[string]string) store.AgentRecord {
+	cfg := b.loadConfig()
+	provider := cfg.Provider
+	if provider != "pi" && provider != "opencode" {
+		provider = "pi"
 	}
-	key := missionID + "\x00" + agentID
-	b.mu.Lock()
-	b.recoveryAttempts[key]++
-	attempt := b.recoveryAttempts[key]
-	b.mu.Unlock()
-
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	if attempt <= maxChiefColdResumeAttempts {
-		b.srv.mu.Lock()
-		if mp := b.srv.agents[agentID]; mp != nil && mp.session != nil && mp.session.Status() == "closed" {
-			delete(b.srv.agents, agentID)
-		}
-		b.srv.mu.Unlock()
+	normMode := strings.TrimSpace(cfg.Mode)
+	roleName := "chief"
+	agentCfg := &store.AgentConfig{
+		Role: &roleName,
+	}
+	if normMode != "" {
+		agentCfg.ModeID = &normMode
+	}
+	if cfg.Model != "" {
+		m := cfg.Model
+		agentCfg.Model = &m
+	}
+	if cfg.Thinking != "" {
+		t := cfg.Thinking
+		agentCfg.ThinkingOptionID = &t
+	}
+	return store.AgentRecord{
+		ID:             newChiefUUID(),
+		Provider:       provider,
+		Cwd:            ws.Cwd,
+		WorkspaceID:    ws.WorkspaceID,
+		Title:          &title,
+		CreatedAt:      now,
+		UpdatedAt:      now,
+		LastActivityAt: now,
+		LastStatus:     "idle",
+		Labels:         labels,
+		Config:         agentCfg,
+	}
+}
 
-		if mp, err := b.srv.ensureAgentLoaded(agentID); err == nil && mp != nil {
-			b.mu.Lock()
-			delete(b.recoveryAttempts, key)
-			b.mu.Unlock()
-			action := "cold_resume"
-			att := chief.SystemAttention{
-				Kind:            incidentKind,
-				Severity:        chief.SeverityWarning,
-				Summary:         chief.ClampSummary(fmt.Sprintf("%s agent %s recovered via cold resume (attempt %d): %s", role, agentID, attempt, reason)),
-				AgentID:         chiefStrPtr(agentID),
-				ThreadID:        chiefStrPtr(threadID),
-				Since:           now,
-				AutoActionTaken: &action,
-			}
-			_, _ = b.router.RaiseIncident(ctx, missionID, threadID, att, false)
-			_ = b.router.RecordProgress(missionID, agentID)
-			_ = b.router.RingBell(ctx, missionID, agentID, "cold_resume")
-			if m, err := b.store.GetMission(missionID); err == nil && m != nil {
-				b.broadcastMissionUpdate(m, nil)
-			}
-			return
+func (b *chiefBridge) loadMainSession() (*managedPi, error) {
+	rec, err := b.EnsureMainAgent()
+	if err != nil || rec == nil {
+		return nil, fmt.Errorf("chief main agent unavailable: %w", err)
+	}
+	mp, err := b.srv.ensureAgentLoaded(rec.ID)
+	if err != nil || mp == nil || mp.session == nil {
+		return nil, fmt.Errorf("chief main session load failed: %w", err)
+	}
+	return mp, nil
+}
+
+func (b *chiefBridge) OnWebPromptSubmitted(rec store.AgentRecord, text string) {
+	if b == nil || rec.Labels == nil || rec.Labels[agentroles.RoleLabel] != "chief" {
+		return
+	}
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "" {
+		return
+	}
+	sessionKey := rec.Labels[agentroles.ChiefSessionKeyLabel]
+	if sessionKey == "" {
+		sessionKey = "main"
+	}
+	_ = chief.AppendMemoryJournal(b.workspaceDir(), sessionKey, "user", trimmed)
+
+	b.mu.Lock()
+	cfg := b.cfg
+	tg := b.telegram
+	if tg == nil || !cfg.Telegram.Enabled {
+		b.mu.Unlock()
+		return
+	}
+	sk := sessionKey
+	if sk == "" || sk == "main" {
+		sk = cfg.Telegram.DefaultSessionKey
+		if sk == "" && cfg.Telegram.DefaultChatID != 0 {
+			sk = chief.MakeTelegramSessionKey(cfg.Telegram.DefaultChatID, 0)
 		}
 	}
+	rc, err := chief.ReconstructTelegramReplyCtx(sk)
+	if err != nil {
+		b.mu.Unlock()
+		return
+	}
+	stopTyping := tg.StartTyping(context.Background(), rc)
+	b.streams[rec.ID] = &chiefTelegramStream{
+		agentID:      rec.ID,
+		sessionKey:   sk,
+		replyCtx:     rc,
+		stopTyping:   stopTyping,
+		showThinking: cfg.Telegram.ShowThinking,
+		showTools:    cfg.Telegram.ShowTools,
+		sentTools:    make(map[string]bool),
+	}
+	b.mu.Unlock()
 
-	ev, _ := b.store.AppendEvent(missionID, chief.Event{
-		ThreadID:     chiefStrPtr(threadID),
-		Kind:         chief.EventProcessCrashed,
-		ActorAgentID: chiefStrPtr(agentID),
-		Summary:      chief.ClampSummary(fmt.Sprintf("%s agent %s recovery exhausted after %d attempt(s): %s", role, agentID, attempt, reason)),
-		Ts:           now,
+	_ = tg.Send(context.Background(), rc, "💻 **Web UI:**\n"+trimmed)
+}
+
+func (b *chiefBridge) listChiefAgents() []store.AgentRecord {
+	ws, err := b.homeWorkspace()
+	if err != nil || ws == nil {
+		return nil
+	}
+	agents, err := b.srv.store.ListAgents()
+	if err != nil {
+		return nil
+	}
+	var out []store.AgentRecord
+	for _, a := range agents {
+		if a.WorkspaceID == ws.WorkspaceID && a.ArchivedAt == nil {
+			out = append(out, a)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		iMain := agentroles.IsChiefMainSession(out[i].Labels)
+		jMain := agentroles.IsChiefMainSession(out[j].Labels)
+		if iMain != jMain {
+			return iMain
+		}
+		return out[i].CreatedAt < out[j].CreatedAt
 	})
-	_, _ = b.router.RaiseIncident(ctx, missionID, threadID, chief.SystemAttention{
-		Kind:     incidentKind,
-		Severity: chief.SeverityFatal,
-		Summary:  chief.ClampSummary(fmt.Sprintf("%s agent %s failed (%s); cold-resume exhausted", role, agentID, reason)),
-		AgentID:  chiefStrPtr(agentID),
-		ThreadID: chiefStrPtr(threadID),
-		Since:    now,
-	}, true)
-	if m, err := b.store.GetMission(missionID); err == nil && m != nil {
-		b.broadcastMissionUpdate(m, &ev)
-	}
+	return out
 }
 
-func (b *chiefBridge) RecordAgentProgress(agentID string) {
-	if b == nil || b.router == nil || b.store == nil || strings.TrimSpace(agentID) == "" {
-		return
+func (b *chiefBridge) activeAgentForSessionKey(sessionKey string) (*store.AgentRecord, error) {
+	agents := b.listChiefAgents()
+	if sessionKey != "" {
+		for i := range agents {
+			if agents[i].Labels != nil && agents[i].Labels[agentroles.ChiefSessionKeyLabel] == sessionKey {
+				return &agents[i], nil
+			}
+		}
 	}
-	missions, err := b.store.ListMissions()
+	mainRec, err := b.EnsureMainAgent()
 	if err != nil {
-		return
+		return nil, err
 	}
-	for _, m := range missions {
-		if m.Status != chief.MissionStatusActive {
-			continue
+	if sessionKey != "" {
+		if mainRec.Labels == nil {
+			mainRec.Labels = map[string]string{}
 		}
-		for _, th := range m.Threads {
-			if th.AuthorAgentID == agentID || th.VerifierAgentID == agentID || th.IntegratorAgentID == agentID {
-				_ = b.router.RecordProgress(m.ID, agentID)
-				break
+		mainRec.Labels[agentroles.ChiefSessionKeyLabel] = sessionKey
+		_ = b.srv.store.UpsertAgent(*mainRec)
+	}
+	return mainRec, nil
+}
+
+func (b *chiefBridge) createSideAgent(sessionKey, title string) (*store.AgentRecord, error) {
+	ws, err := b.homeWorkspace()
+	if err != nil || ws == nil {
+		return nil, fmt.Errorf("home workspace unavailable")
+	}
+	// Detach sessionKey from previous agent in home workspace
+	for _, a := range b.listChiefAgents() {
+		if a.Labels != nil && a.Labels[agentroles.ChiefSessionKeyLabel] == sessionKey {
+			if agentroles.IsChiefMainSession(a.Labels) {
+				a.Labels[agentroles.ChiefSessionKeyLabel] = "main"
+			} else {
+				delete(a.Labels, agentroles.ChiefSessionKeyLabel)
 			}
+			_ = b.srv.store.UpsertAgent(a)
+			b.srv.broadcastAgentUpdate(a)
 		}
 	}
+
+	if strings.TrimSpace(title) == "" {
+		title = "Side Session " + time.Now().Format("15:04")
+	}
+	rec := b.buildChiefAgentRecord(ws, title, map[string]string{
+		agentroles.RoleLabel:            "chief",
+		agentroles.ChiefSessionKeyLabel: sessionKey,
+	})
+	if err := b.srv.store.UpsertAgent(rec); err != nil {
+		return nil, err
+	}
+	b.srv.broadcastAgentUpdate(rec)
+	return &rec, nil
 }
 
-func (b *chiefBridge) RecordUsageProgress(agentID string, usage any) {
-	if b == nil || strings.TrimSpace(agentID) == "" || usage == nil {
-		return
-	}
-	total := extractUsageTotalTokens(usage)
-	if total <= 0 {
-		return
-	}
-	b.mu.Lock()
-	prev := b.usageTokens[agentID]
-	grew := total > prev
-	if grew {
-		b.usageTokens[agentID] = total
-	}
-	b.mu.Unlock()
-	if grew {
-		b.RecordAgentProgress(agentID)
-	}
-}
-
-func extractUsageTotalTokens(usage any) int64 {
-	switch u := usage.(type) {
-	case *sdk.AgentUsage:
-		if u == nil {
-			return 0
-		}
-		total := int64(u.InputTokens + u.CachedInputTokens + u.OutputTokens)
-		if u.ContextWindowUsedTokens != nil && int64(*u.ContextWindowUsedTokens) > total {
-			total = int64(*u.ContextWindowUsedTokens)
-		}
-		return total
-	case sdk.AgentUsage:
-		total := int64(u.InputTokens + u.CachedInputTokens + u.OutputTokens)
-		if u.ContextWindowUsedTokens != nil && int64(*u.ContextWindowUsedTokens) > total {
-			total = int64(*u.ContextWindowUsedTokens)
-		}
-		return total
-	case map[string]any:
-		var sum int64
-		for _, key := range []string{"inputTokens", "cachedInputTokens", "outputTokens", "contextWindowUsedTokens", "input", "output", "cacheRead", "cacheWrite", "totalTokens", "total"} {
-			switch v := u[key].(type) {
-			case float64:
-				sum += int64(v)
-			case int64:
-				sum += v
-			case int:
-				sum += int64(v)
-			}
-		}
-		return sum
-	default:
-		return 0
-	}
-}
-
-func (b *chiefBridge) capturePreTurnBaseline(rec store.AgentRecord) {
-	if b == nil || rec.ID == "" {
-		return
-	}
-	_, _, orchRole, ok := chief.OrchestrationMetaFromLabels(rec.Labels)
-	if !ok {
-		return
-	}
-	role := strings.ToLower(strings.TrimSpace(orchRole))
-	if role != chief.RoleVerifier && role != chief.RoleAuthor {
-		return
-	}
-
-	b.mu.Lock()
-	if role == chief.RoleAuthor && rec.Cwd != "" {
-		for vID, vb := range b.verifierBaselines {
-			if vb != nil && vb.cwd == rec.Cwd && vb.verdictClean {
-				vb.superseded = true
-				delete(b.verifierBaselines, vID)
-			}
-		}
-	}
-	b.mu.Unlock()
-
-	snap := snapshotGitCheckout(context.Background(), rec.Cwd)
-	if snap == nil {
-		return
-	}
-	b.mu.Lock()
-	switch role {
-	case chief.RoleVerifier:
-		b.verifierBaselines[rec.ID] = snap
-	case chief.RoleAuthor:
-		b.authorBaselines[rec.ID] = snap
-	}
-	b.mu.Unlock()
-}
-
-func (b *chiefBridge) EnsureTurnBaseline(rec store.AgentRecord) {
-	if b == nil || rec.ID == "" {
-		return
-	}
-	_, _, orchRole, ok := chief.OrchestrationMetaFromLabels(rec.Labels)
-	if !ok {
-		return
-	}
-	role := strings.ToLower(strings.TrimSpace(orchRole))
-	b.mu.Lock()
-	var exists bool
-	switch role {
-	case chief.RoleVerifier:
-		exists = b.verifierBaselines[rec.ID] != nil
-	case chief.RoleAuthor:
-		exists = b.authorBaselines[rec.ID] != nil
-	default:
-		exists = true
-	}
-	b.mu.Unlock()
-	if !exists {
-		b.capturePreTurnBaseline(rec)
-	}
-}
-
-func snapshotGitCheckout(ctx context.Context, cwd string) *gitCheckoutBaseline {
-	if strings.TrimSpace(cwd) == "" {
-		return nil
-	}
-	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	status, err := workspace.GitRawOutput(cctx, cwd, "status", "--porcelain=v1", "-z")
-	if err != nil {
-		return nil
-	}
-	head, headErr := workspace.Git(cctx, cwd, "rev-parse", "HEAD")
-	if headErr != nil {
-		head = ""
-	}
-	return &gitCheckoutBaseline{
-		cwd:      cwd,
-		status:   status,
-		headSha:  strings.TrimSpace(head),
-		captured: time.Now().UTC(),
-	}
-}
-
-func (b *chiefBridge) evaluateVerifierMutation(ctx context.Context, verifierAgentID, cwd string) (bool, string) {
-	if b == nil || strings.TrimSpace(cwd) == "" {
-		return false, ""
-	}
-	b.mu.Lock()
-	base := b.verifierBaselines[verifierAgentID]
-	b.mu.Unlock()
-	if base == nil || base.superseded {
-		return false, ""
-	}
-	after := snapshotGitCheckout(ctx, cwd)
-	if after == nil {
-		return false, ""
-	}
-	var reasons []string
-	if after.headSha != base.headSha {
-		reasons = append(reasons, fmt.Sprintf("HEAD changed (%s -> %s)", shortSha(base.headSha), shortSha(after.headSha)))
-	}
-	if after.status != base.status {
-		reasons = append(reasons, fmt.Sprintf("git status changed (%s)", strings.Join(parsePorcelainFiles(after.status), ", ")))
-	}
-	if len(reasons) == 0 {
-		return false, ""
-	}
-	return true, strings.Join(reasons, "; ")
-}
-
-func shortSha(sha string) string {
-	if len(sha) <= 8 {
-		return sha
-	}
-	return sha[:8]
-}
-
-func parsePorcelainFiles(porcelain string) []string {
-	seen := make(map[string]bool)
-	var files []string
-	entries := strings.Split(porcelain, "\x00")
-	for i := 0; i < len(entries); i++ {
-		entry := entries[i]
-		if len(entry) < 4 {
-			continue
-		}
-		status := entry[:2]
-		pathPart := entry[3:]
-		if strings.ContainsAny(status, "RC") && i+1 < len(entries) {
-			i++
-		}
-		pathPart = filepath.ToSlash(pathPart)
-		if pathPart != "" && !seen[pathPart] {
-			seen[pathPart] = true
-			files = append(files, pathPart)
-		}
-	}
-	return files
-}
-
-func (b *chiefBridge) collectGitChangedFiles(ctx context.Context, cwd string, base *gitCheckoutBaseline) []string {
-	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	seen := make(map[string]bool)
-	var files []string
-	add := func(p string) {
-		p = filepath.ToSlash(p)
-		if p != "" && !seen[p] {
-			seen[p] = true
-			files = append(files, p)
-		}
-	}
-	if status, err := workspace.GitRawOutput(cctx, cwd, "status", "--porcelain=v1", "-z"); err == nil {
-		for _, f := range parsePorcelainFiles(status) {
-			add(f)
-		}
-	}
-	if base != nil && base.headSha != "" {
-		if afterHead, err := workspace.Git(cctx, cwd, "rev-parse", "HEAD"); err == nil {
-			afterHead = strings.TrimSpace(afterHead)
-			if afterHead != "" && afterHead != base.headSha {
-				if diffOut, diffErr := workspace.GitRawOutput(cctx, cwd, "diff", "--name-only", "-z", base.headSha, afterHead); diffErr == nil {
-					for _, path := range strings.Split(diffOut, "\x00") {
-						add(path)
-					}
-				}
-			}
-		}
-	}
-	sort.Strings(files)
-	return files
-}
-
-func (b *chiefBridge) OnAgentTurnCompleted(ctx context.Context, rec store.AgentRecord, _ string) {
-	if b == nil || b.router == nil || rec.ID == "" {
-		return
-	}
-	missionID, threadID, orchRole, isOrch := chief.OrchestrationMetaFromLabels(rec.Labels)
-
-	var turnCtx chief.TurnCompletionContext
-	if isOrch {
-		switch strings.ToLower(strings.TrimSpace(orchRole)) {
-		case chief.RoleVerifier:
-			b.mu.Lock()
-			base := b.verifierBaselines[rec.ID]
-			b.mu.Unlock()
-			if base != nil && !base.reported && !base.superseded {
-				if mutated, details := b.evaluateVerifierMutation(ctx, rec.ID, rec.Cwd); mutated && missionID != "" && threadID != "" {
-					if m, getErr := b.store.GetMission(missionID); getErr == nil && m != nil {
-						alreadyTainted := false
-						for _, th := range m.Threads {
-							if th.ID == threadID && th.LastVerdict != nil && th.LastVerdict.Tainted {
-								alreadyTainted = true
-								break
-							}
-						}
-						if !alreadyTainted {
-							updated, auditErr := b.router.AuditVerifierMutation(ctx, chief.VerdictInput{
-								MissionID:       missionID,
-								ThreadID:        threadID,
-								ActorAgentID:    rec.ID,
-								Outcome:         "reject",
-								Summary:         "tainted: verifier modified checkout",
-								VerifierMutated: true,
-								MutationDetails: details,
-							})
-							if auditErr != nil {
-								slog.Error("audit verifier mutation", "missionId", missionID, "threadId", threadID, "err", auditErr)
-							}
-							if updated != nil {
-								b.broadcastMissionUpdate(updated, nil)
-							}
-							attentionMission := updated
-							if attentionMission == nil && auditErr != nil {
-								attentionMission, _ = b.store.GetMission(missionID)
-							}
-							terminal := false
-							if attentionMission != nil {
-								terminal = attentionMission.Status == chief.MissionStatusCompleted || attentionMission.Status == chief.MissionStatusFailed || attentionMission.Status == chief.MissionStatusCanceled
-								for _, th := range attentionMission.Threads {
-									if th.ID == threadID && (th.Status == chief.ThreadStatusLanded || th.Status == chief.ThreadStatusFailed || th.Status == chief.ThreadStatusCanceled) {
-										terminal = true
-									}
-								}
-							}
-							if attentionMission != nil && (terminal || auditErr != nil) {
-								b.notifyHuman(ctx, missionID, attentionMission.ChiefAgentID, chief.SystemAttention{
-									Kind: chief.AttentionKindVerifyEscalated, Severity: chief.SeverityFatal,
-									Summary: "verifier modified checkout after terminal state",
-								})
-							}
-						}
-					}
-				}
-			}
-			b.mu.Lock()
-			delete(b.verifierBaselines, rec.ID)
-			b.mu.Unlock()
-
-		case chief.RoleAuthor:
-			b.mu.Lock()
-			base := b.authorBaselines[rec.ID]
-			delete(b.authorBaselines, rec.ID)
-			b.mu.Unlock()
-			turnCtx = b.buildAuthorTurnCompletionContext(ctx, missionID, threadID, rec.Cwd, base)
-		}
-	}
-
-	_ = b.router.OnAgentTurnCompleted(ctx, rec.ID, turnCtx)
-	if missionID != "" {
-		if m, err := b.store.GetMission(missionID); err == nil && m != nil {
-			b.broadcastMissionUpdate(m, nil)
-		}
-	}
-}
-
-func (b *chiefBridge) buildAuthorTurnCompletionContext(ctx context.Context, missionID, threadID, cwd string, base *gitCheckoutBaseline) chief.TurnCompletionContext {
-	if missionID == "" || threadID == "" || strings.TrimSpace(cwd) == "" {
-		return chief.TurnCompletionContext{}
-	}
-	m, err := b.store.GetMission(missionID)
-	if err != nil || m == nil {
-		return chief.TurnCompletionContext{}
-	}
-	var th *chief.Thread
-	for i := range m.Threads {
-		if m.Threads[i].ID == threadID {
-			th = &m.Threads[i]
+func (b *chiefBridge) switchSessionKeyToAgent(sessionKey, targetAgentID string) (*store.AgentRecord, error) {
+	agents := b.listChiefAgents()
+	var target *store.AgentRecord
+	for i := range agents {
+		if agents[i].ID == targetAgentID || strings.HasPrefix(agents[i].ID, targetAgentID) {
+			target = &agents[i]
 			break
 		}
 	}
-	if th == nil {
-		return chief.TurnCompletionContext{}
+	if target == nil {
+		return nil, fmt.Errorf("session not found: %s", targetAgentID)
 	}
-	if th.LastSubmit != nil && base != nil {
-		if subTime, err := time.Parse(time.RFC3339Nano, th.LastSubmit.SubmittedAt); err == nil && !subTime.Before(base.captured) {
-			return chief.TurnCompletionContext{HasUnreportedChanges: false}
+	for _, a := range agents {
+		if a.Labels != nil && a.Labels[agentroles.ChiefSessionKeyLabel] == sessionKey && a.ID != target.ID {
+			if agentroles.IsChiefMainSession(a.Labels) {
+				a.Labels[agentroles.ChiefSessionKeyLabel] = "main"
+			} else {
+				delete(a.Labels, agentroles.ChiefSessionKeyLabel)
+			}
+			_ = b.srv.store.UpsertAgent(a)
+			b.srv.broadcastAgentUpdate(a)
 		}
 	}
-	changed := b.collectGitChangedFiles(ctx, cwd, base)
-	if len(changed) == 0 {
-		return chief.TurnCompletionContext{}
+	if target.Labels == nil {
+		target.Labels = map[string]string{}
 	}
-	return chief.TurnCompletionContext{
-		HasUnreportedChanges: true,
-		ChangedFiles:         changed,
+	target.Labels[agentroles.ChiefSessionKeyLabel] = sessionKey
+	_ = b.srv.store.UpsertAgent(*target)
+	b.srv.broadcastAgentUpdate(*target)
+	return target, nil
+}
+
+func (b *chiefBridge) handleTelegramPaired(userID string, chatID int64, sessionKey string, userName string) {
+	slog.Info("chief: telegram paired", "user_id", userID, "chat_id", chatID, "session_key", sessionKey)
+	cfg := b.loadConfig()
+	newAllow := chief.MergeAllowedUser(cfg.Telegram.AllowFrom, userID)
+	_ = b.srv.store.SaveDaemonConfig(map[string]any{
+		"chief": map[string]any{
+			"telegram": map[string]any{
+				"allowFrom":         newAllow,
+				"defaultChatId":     chatID,
+				"defaultSessionKey": sessionKey,
+			},
+		},
+	})
+	b.mu.Lock()
+	b.cfg.Telegram.AllowFrom = newAllow
+	b.cfg.Telegram.DefaultChatID = chatID
+	b.cfg.Telegram.DefaultSessionKey = sessionKey
+	b.mu.Unlock()
+	b.broadcastStatusUpdate()
+}
+
+func (b *chiefBridge) OnAgentStreamItem(rec store.AgentRecord, item sdk.TimelineItem) {
+	b.mu.Lock()
+	st := b.streams[rec.ID]
+	tg := b.telegram
+	b.mu.Unlock()
+	if st == nil || tg == nil || st.suppressOutput {
+		return
+	}
+	switch item.Type {
+	case "assistant_message":
+		if strings.TrimSpace(item.Text) != "" {
+			st.currentText = item.Text
+			st.finalText = item.Text
+			b.flushTelegramPreview(tg, st, "💭 "+item.Text, false)
+		}
+	case "reasoning":
+		if st.showThinking && strings.TrimSpace(item.Text) != "" {
+			preview := item.Text
+			if len([]rune(preview)) > 500 {
+				preview = string([]rune(preview)[:500]) + "..."
+			}
+			b.flushTelegramPreview(tg, st, "🧠 *Thinking...*\n"+preview, false)
+		}
+	case "tool_call":
+		if st.showTools && item.Name != "" {
+			key := item.CallID
+			if key == "" {
+				key = item.Name
+			}
+			if !st.sentTools[key] {
+				st.sentTools[key] = true
+				_ = tg.Send(context.Background(), st.replyCtx, fmt.Sprintf("🔧 **Tool**: `%s`", item.Name))
+			}
+		}
 	}
 }
 
-func (b *chiefBridge) OnAgentTurnInterrupted(ctx context.Context, agentID string) {
-	if b == nil || b.router == nil || strings.TrimSpace(agentID) == "" {
+func (b *chiefBridge) flushTelegramPreview(tg *chief.TelegramPlatform, st *chiefTelegramStream, content string, force bool) {
+	if !force && time.Since(st.lastUpdate) < 1200*time.Millisecond {
 		return
+	}
+	st.lastUpdate = time.Now()
+	ctx := context.Background()
+	if st.preview == nil {
+		if pm, err := tg.SendPreviewStart(ctx, st.replyCtx, content); err == nil {
+			st.preview = pm
+		}
+	} else {
+		_ = tg.UpdateMessage(ctx, st.preview, content)
+	}
+}
+
+func (b *chiefBridge) OnAgentTurnCompleted(rec store.AgentRecord, finalText string) {
+	if rec.Labels != nil && rec.Labels[agentroles.RoleLabel] == "chief" && strings.TrimSpace(finalText) != "" && strings.TrimSpace(finalText) != "HEARTBEAT_OK" {
+		sessionKey := rec.Labels[agentroles.ChiefSessionKeyLabel]
+		if sessionKey == "" {
+			sessionKey = "main"
+		}
+		_ = chief.AppendMemoryJournal(b.workspaceDir(), sessionKey, "assistant", finalText)
 	}
 	b.mu.Lock()
-	delete(b.verifierBaselines, agentID)
-	delete(b.authorBaselines, agentID)
+	st := b.streams[rec.ID]
+	delete(b.streams, rec.ID)
+	tg := b.telegram
 	b.mu.Unlock()
-	_ = b.router.OnAgentTurnInterrupted(ctx, agentID)
-}
-
-func (b *chiefBridge) OnAgentTurnFailed(ctx context.Context, rec store.AgentRecord, errMsg string) {
-	if b == nil || b.router == nil {
+	if st == nil {
 		return
 	}
-	b.OnAgentTurnInterrupted(ctx, rec.ID)
-
-	missionID, threadID, orchRole, isOrch := chief.OrchestrationMetaFromLabels(rec.Labels)
-	if !isOrch || missionID == "" {
+	if st.stopTyping != nil {
+		st.stopTyping()
+	}
+	if finalText == "" {
+		finalText = st.finalText
+	}
+	if st.doneCh != nil {
+		select {
+		case st.doneCh <- finalText:
+		default:
+		}
+	}
+	if st.suppressOutput && strings.TrimSpace(finalText) == "HEARTBEAT_OK" {
 		return
 	}
-	now := time.Now().UTC().Format(time.RFC3339Nano)
-	cls := chief.ClassifyProviderError(rec.Provider, errMsg)
-	attKind := attentionKindForErrorClass(cls.Class)
-	sev := chief.SeverityFatal
-	if cls.Class == chief.ErrorRateLimited || cls.Class == chief.ErrorTransient {
-		sev = chief.SeverityWarning
-	}
-
-	ev, _ := b.store.AppendEvent(missionID, chief.Event{
-		ThreadID:     chiefStrPtr(threadID),
-		Kind:         chief.EventProviderError,
-		ActorAgentID: chiefStrPtr(rec.ID),
-		Summary:      chief.ClampSummary(fmt.Sprintf("%s agent %s error (%s): %s", orchRole, rec.ID, cls.Class, errMsg)),
-		Payload:      map[string]any{"class": cls.Class, "provider": rec.Provider},
-		Ts:           now,
-	})
-
-	fallbackExhausted := cls.NeedsHumanAction
-	var autoAction *string
-	if cls.NeedsHotSwap && threadID != "" {
-		if swapped, actionDesc := b.tryHotSwapProfile(ctx, missionID, threadID, orchRole, rec.ID); swapped {
-			autoAction = &actionDesc
-			fallbackExhausted = false
+	if tg != nil && strings.TrimSpace(finalText) != "" {
+		ctx := context.Background()
+		if st.preview != nil && len([]rune(finalText)) <= 4000 {
+			_ = tg.UpdateMessage(ctx, st.preview, finalText)
 		} else {
-			fallbackExhausted = true
-			sev = chief.SeverityFatal
-		}
-	} else if !cls.Retryable && !cls.NeedsHotSwap {
-		fallbackExhausted = true
-	}
-
-	_, _ = b.router.RaiseIncident(ctx, missionID, threadID, chief.SystemAttention{
-		Kind:            attKind,
-		Severity:        sev,
-		Summary:         chief.ClampSummary(fmt.Sprintf("%s agent %s: %s", orchRole, rec.ID, errMsg)),
-		AgentID:         chiefStrPtr(rec.ID),
-		ThreadID:        chiefStrPtr(threadID),
-		Since:           now,
-		AutoActionTaken: autoAction,
-	}, fallbackExhausted)
-
-	if m, err := b.store.GetMission(missionID); err == nil && m != nil {
-		b.broadcastMissionUpdate(m, &ev)
-	}
-}
-
-func attentionKindForErrorClass(cls chief.ErrorClass) string {
-	switch cls {
-	case chief.ErrorQuotaExhausted:
-		return chief.AttentionKindQuotaExhausted
-	case chief.ErrorRateLimited:
-		return chief.AttentionKindRateLimited
-	case chief.ErrorAuthError:
-		return chief.AttentionKindAuthError
-	default:
-		return chief.AttentionKindProcessCrash
-	}
-}
-
-func (b *chiefBridge) tryHotSwapProfile(ctx context.Context, missionID, threadID, role, agentID string) (bool, string) {
-	result, err := NewAgentHotSwapService(b).HotSwap(ctx, AgentHotSwapRequest{
-		AgentID: agentID, ThreadID: threadID, MissionID: missionID,
-		Reason: "automatic fallback for " + role,
-	})
-	if err != nil || !result.Accepted {
-		return false, ""
-	}
-	return true, "hot_swap:" + result.ProfileID
-}
-
-func (b *chiefBridge) OnAgentProcessExit(ctx context.Context, rec store.AgentRecord, reason string) {
-	if b == nil || b.router == nil {
-		return
-	}
-	b.OnAgentTurnInterrupted(ctx, rec.ID)
-
-	missionID, threadID, orchRole, isOrch := chief.OrchestrationMetaFromLabels(rec.Labels)
-	if !isOrch || missionID == "" || threadID == "" {
-		return
-	}
-	m, err := b.store.GetMission(missionID)
-	if err != nil || m == nil || m.Status != chief.MissionStatusActive {
-		return
-	}
-	var activeThread *chief.Thread
-	for i := range m.Threads {
-		if m.Threads[i].ID == threadID {
-			activeThread = &m.Threads[i]
-			break
+			_ = tg.Reply(ctx, st.replyCtx, finalText)
 		}
 	}
-	if activeThread == nil {
-		return
-	}
-	expectedActive := (orchRole == chief.RoleAuthor && activeThread.Status == chief.ThreadStatusAuthoring) ||
-		(orchRole == chief.RoleVerifier && activeThread.Status == chief.ThreadStatusVerifying) ||
-		(activeThread.Status == chief.ThreadStatusNeedsRebase)
-	if !expectedActive {
-		return
-	}
-	b.recoverOrEscalateAgent(ctx, missionID, threadID, orchRole, rec.ID, chief.AttentionKindProcessCrash, reason)
 }
 
-func (b *chiefBridge) OnAgentPermissionRequested(ctx context.Context, rec store.AgentRecord, req map[string]any) {
-	if b == nil || b.router == nil {
+func (b *chiefBridge) OnAgentTurnFailed(rec store.AgentRecord, errMsg string) {
+	b.mu.Lock()
+	st := b.streams[rec.ID]
+	delete(b.streams, rec.ID)
+	tg := b.telegram
+	b.mu.Unlock()
+	if st == nil {
 		return
 	}
-	missionID, threadID, orchRole, isOrch := chief.OrchestrationMetaFromLabels(rec.Labels)
-	if !isOrch || missionID == "" {
-		return
+	if st.stopTyping != nil {
+		st.stopTyping()
 	}
-	toolName, _ := req["toolName"].(string)
-	if toolName == "" {
-		toolName, _ = req["title"].(string)
+	if st.doneCh != nil {
+		select {
+		case st.doneCh <- "":
+		default:
+		}
 	}
-	summary := fmt.Sprintf("%s agent %s requires permission", orchRole, rec.ID)
-	if toolName != "" {
-		summary += " for " + toolName
-	}
-	now := time.Now().UTC().Format(time.RFC3339Nano)
-	ev, _ := b.store.AppendEvent(missionID, chief.Event{
-		ThreadID:     chiefStrPtr(threadID),
-		Kind:         chief.EventPermissionBlocked,
-		ActorAgentID: chiefStrPtr(rec.ID),
-		Summary:      chief.ClampSummary(summary),
-		Ts:           now,
-	})
-	_, _ = b.router.RaiseIncident(ctx, missionID, threadID, chief.SystemAttention{
-		Kind:     chief.AttentionKindPermissionBlocked,
-		Severity: chief.SeverityFatal,
-		Summary:  chief.ClampSummary(summary),
-		AgentID:  chiefStrPtr(rec.ID),
-		ThreadID: chiefStrPtr(threadID),
-		Since:    now,
-	}, true)
-	if m, err := b.store.GetMission(missionID); err == nil && m != nil {
-		b.broadcastMissionUpdate(m, &ev)
+	if tg != nil && errMsg != "" {
+		_ = tg.Reply(context.Background(), st.replyCtx, "❌ Error: "+errMsg)
 	}
 }
 
-func (b *chiefBridge) OnAgentPermissionResolved(ctx context.Context, agentID string) {
-	if b == nil || b.router == nil || strings.TrimSpace(agentID) == "" {
+func (b *chiefBridge) OnAgentTurnCanceled(rec store.AgentRecord) {
+	b.mu.Lock()
+	st := b.streams[rec.ID]
+	delete(b.streams, rec.ID)
+	b.mu.Unlock()
+	if st == nil {
 		return
 	}
-	rec, err := b.srv.store.GetAgent(agentID)
+	if st.stopTyping != nil {
+		st.stopTyping()
+	}
+	if st.doneCh != nil {
+		select {
+		case st.doneCh <- "":
+		default:
+		}
+	}
+}
+
+func (b *chiefBridge) handleTelegramMessage(p *chief.TelegramPlatform, msg *chief.TelegramMessage) {
+	text := strings.TrimSpace(msg.Content)
+	if strings.HasPrefix(text, "/") && len(msg.Images) == 0 && len(msg.Files) == 0 {
+		if b.handleTelegramCommand(p, msg, text) {
+			return
+		}
+	}
+
+	rec, err := b.activeAgentForSessionKey(msg.SessionKey)
 	if err != nil || rec == nil {
+		_ = p.Reply(context.Background(), msg.ReplyCtx, "❌ Failed to resolve Chief session: "+err.Error())
 		return
 	}
-	missionID, threadID, _, isOrch := chief.OrchestrationMetaFromLabels(rec.Labels)
-	if !isOrch || missionID == "" {
-		return
-	}
-	_ = b.router.ResolveIncident(missionID, threadID, chief.AttentionKindPermissionBlocked)
-	b.RecordAgentProgress(agentID)
-	b.reconcileChiefPermissionAttention(missionID)
-	if m, getErr := b.store.GetMission(missionID); getErr == nil && m != nil {
-		b.broadcastMissionUpdate(m, nil)
-	}
-}
 
-func (b *chiefBridge) HandleWorkerNotification(ctx context.Context, rec store.AgentRecord, reason string) {
-	if b == nil {
+	mp, err := b.srv.ensureAgentLoaded(rec.ID)
+	if err != nil || mp == nil || mp.session == nil {
+		_ = p.Reply(context.Background(), msg.ReplyCtx, "❌ Failed to load Chief session: "+err.Error())
 		return
 	}
-	missionID, _, _, isOrch := chief.OrchestrationMetaFromLabels(rec.Labels)
-	if !isOrch || missionID == "" {
-		return
-	}
-	switch reason {
-	case finishReasonNeedsPerm:
-		b.OnAgentPermissionRequested(ctx, rec, map[string]any{"title": "pending permission"})
-	case finishReasonErrored:
-		msg := "worker session exited"
-		if rec.LastError != nil && *rec.LastError != "" {
-			msg = *rec.LastError
+
+	// Prepare attachments & images
+	var images []pi.ImageContent
+	for _, img := range msg.Images {
+		if len(img.Data) == 0 {
+			continue
 		}
-		b.OnAgentProcessExit(ctx, rec, msg)
-	default:
+		images = append(images, pi.ImageContent{
+			Type:     "image",
+			Data:     base64.StdEncoding.EncodeToString(img.Data),
+			MimeType: img.MimeType,
+		})
 	}
+	promptText := text
+	if len(msg.Files) > 0 {
+		attachDir := filepath.Join(b.workspaceDir(), ".attachments")
+		_ = os.MkdirAll(attachDir, 0o755)
+		var saved []string
+		for _, f := range msg.Files {
+			name := filepath.Base(f.FileName)
+			if name == "" || name == "." {
+				name = fmt.Sprintf("file_%d", time.Now().UnixNano())
+			}
+			dst := filepath.Join(attachDir, name)
+			if err := os.WriteFile(dst, f.Data, 0o644); err == nil {
+				saved = append(saved, dst)
+			}
+		}
+		if len(saved) > 0 {
+			promptText += "\n\n[Attached files saved to workspace: " + strings.Join(saved, ", ") + "]"
+		}
+	}
+	if strings.TrimSpace(promptText) == "" && len(images) > 0 {
+		promptText = "Please inspect the attached image(s)."
+	}
+
+	_ = chief.AppendMemoryJournal(b.workspaceDir(), msg.SessionKey, "user", promptText)
+
+	ctx := context.Background()
+	stopTyping := p.StartTyping(ctx, msg.ReplyCtx)
+	b.mu.Lock()
+	cfg := b.cfg
+	b.streams[rec.ID] = &chiefTelegramStream{
+		agentID:      rec.ID,
+		sessionKey:   msg.SessionKey,
+		replyCtx:     msg.ReplyCtx,
+		stopTyping:   stopTyping,
+		showThinking: cfg.Telegram.ShowThinking,
+		showTools:    cfg.Telegram.ShowTools,
+		sentTools:    make(map[string]bool),
+	}
+	b.mu.Unlock()
+
+	stampedAt := time.Now().UTC().Format(time.RFC3339Nano)
+	b.srv.mu.Lock()
+	mp.record.UpdatedAt = stampedAt
+	mp.record.LastUserMessageAt = &stampedAt
+	b.srv.mu.Unlock()
+	_ = b.srv.store.UpsertAgent(mp.record)
+
+	clientMsgID := newMessageID()
+	mp.session.SetNextClientMessageID(clientMsgID)
+	if turnID, _ := mp.session.ActiveTurn(); turnID != "" {
+		_ = mp.session.Abort(ctx)
+		waitCtx, waitCancel := context.WithTimeout(ctx, 5*time.Second)
+		_ = mp.session.WaitForFinish(waitCtx)
+		waitCancel()
+	}
+	if err := mp.session.Prompt(ctx, promptText, images); err != nil {
+		b.mu.Lock()
+		delete(b.streams, rec.ID)
+		b.mu.Unlock()
+		stopTyping()
+		_ = p.Reply(ctx, msg.ReplyCtx, "❌ Prompt failed: "+err.Error())
+		return
+	}
+	b.srv.appendSubmittedPromptRow(mp.record, mp.session, clientMsgID, promptText)
 }
 
-func (b *chiefBridge) isProviderReady(provider string) bool {
-	p := strings.ToLower(strings.TrimSpace(provider))
-	if p == "" {
+func (b *chiefBridge) handleTelegramCommand(p *chief.TelegramPlatform, msg *chief.TelegramMessage, text string) bool {
+	ctx := context.Background()
+	fields := strings.Fields(text)
+	if len(fields) == 0 {
 		return false
 	}
-	if providers.IsKnownProvider(p) || providers.IsConfiguredProvider(b.srv.store.LoadDaemonConfig(), p) {
+	cmd := strings.ToLower(fields[0])
+	if idx := strings.Index(cmd, "@"); idx != -1 {
+		cmd = cmd[:idx]
+	}
+	args := fields[1:]
+	rawArgs := strings.TrimSpace(strings.TrimPrefix(text, fields[0]))
+
+	switch cmd {
+	case "/start", "/help":
+		helpText := "🤖 **ByChief Gateway (BySpace Chief)**\n\n" +
+			"**核心控制：**\n" +
+			"• `/status` — 查看当前状态与快捷控制面板\n" +
+			"• `/agent [pi|opencode]` — 查看或切换底层 Harness\n" +
+			"• `/model [provider/model]` — 查看或切换模型\n" +
+			"• `/reasoning [level]` — 切换思考强度 (off/minimal/low/medium/high/xhigh)\n" +
+			"• `/skills` — 列出所有可用 Skills\n" +
+			"• `/stop` — 停止当前正在生成的回复\n\n" +
+			"**会话管理（常驻主会话 + 临时支线）：**\n" +
+			"• `/main` — 回到**常驻主会话**（永不丢失长期上下文）\n" +
+			"• `/new [标题]` — 开启一个**临时支线会话**处理独立任务\n" +
+			"• `/list` — 查看所有会话\n" +
+			"• `/switch <id>` — 切换到指定会话\n" +
+			"• `/archive [all|side|<id>]` — 归档支线会话\n" +
+			"• `/reload` — 重载 SOUL.md / USER.md / MEMORY.md 到 AGENTS.md\n\n" +
+			"**主动性与记忆：**\n" +
+			"• `/cron` — 查看定时任务\n" +
+			"• `/heartbeat [run|pause|resume]` — 查看或立即触发 Heartbeat\n" +
+			"• `/dream [run]` — 查看或立即触发 Dream 长期记忆整理\n" +
+			"• `/memory` — 查看长期记忆 `MEMORY.md`"
+		_ = p.Reply(ctx, msg.ReplyCtx, helpText)
+		return true
+
+	case "/status":
+		rec, _ := b.activeAgentForSessionKey(msg.SessionKey)
+		b.mu.Lock()
+		cfg := b.cfg
+		hb := b.heartbeat
+		ds := b.dream
+		b.mu.Unlock()
+		roleTag := "🌿 临时支线会话"
+		sessID := "none"
+		provider := cfg.Provider
+		model := cfg.Model
+		thinking := cfg.Thinking
+		if rec != nil {
+			sessID = rec.ID
+			provider = rec.Provider
+			if agentroles.IsChiefMainSession(rec.Labels) {
+				roleTag = "🏠 常驻主会话 (Main)"
+			}
+			if rec.Config != nil {
+				if rec.Config.Model != nil && *rec.Config.Model != "" {
+					model = *rec.Config.Model
+				}
+				if rec.Config.ThinkingOptionID != nil && *rec.Config.ThinkingOptionID != "" {
+					thinking = *rec.Config.ThinkingOptionID
+				}
+			}
+		}
+		if model == "" {
+			model = "(default)"
+		}
+		if thinking == "" {
+			thinking = "(default)"
+		}
+		hbLine := "disabled"
+		if hb != nil {
+			hbLine = hb.StatusText()
+		}
+		dreamLine := "disabled"
+		if ds != nil {
+			dreamLine = ds.StatusText()
+		}
+		statusText := fmt.Sprintf("📊 **Chief Status**\n• Harness: `%s`\n• Model: `%s`\n• Thinking: `%s`\n• Workspace: `%s`\n• Session Role: %s\n• Active Session: `%s`\n\n%s\n\n%s",
+			provider, model, thinking, b.workspaceDir(), roleTag, sessID, hbLine, dreamLine)
+		buttons := [][]chief.ButtonOption{
+			{
+				{Text: "🏠 常驻主会话", Data: "cmd:/main"},
+				{Text: "🌿 新建支线", Data: "cmd:/new"},
+				{Text: "📋 会话列表", Data: "cmd:/list"},
+			},
+			{
+				{Text: "🤖 切换 Agent", Data: "cmd:/agent"},
+				{Text: "🧠 思考强度", Data: "cmd:/reasoning"},
+				{Text: "🌙 立即 Dream", Data: "cmd:/dream run"},
+			},
+		}
+		_ = p.SendWithButtons(ctx, msg.ReplyCtx, statusText, buttons)
+		return true
+
+	case "/main":
+		mainRec, err := b.EnsureMainAgent()
+		if err != nil || mainRec == nil {
+			_ = p.Reply(ctx, msg.ReplyCtx, "❌ Failed to switch to main session: "+err.Error())
+			return true
+		}
+		_, _ = b.switchSessionKeyToAgent(msg.SessionKey, mainRec.ID)
+		_ = p.Reply(ctx, msg.ReplyCtx, fmt.Sprintf("🏠 已回到 **常驻主会话** (`%s`).", mainRec.ID))
+		return true
+
+	case "/new":
+		sideRec, err := b.createSideAgent(msg.SessionKey, rawArgs)
+		if err != nil || sideRec == nil {
+			_ = p.Reply(ctx, msg.ReplyCtx, "❌ Failed to create side session: "+err.Error())
+			return true
+		}
+		_ = p.Reply(ctx, msg.ReplyCtx, fmt.Sprintf("🌿 已开启新的**临时支线会话** (`%s`)。\n处理完独立任务后可随时发送 `/main` 回到常驻主会话。", sideRec.ID))
+		return true
+
+	case "/list", "/sessions":
+		agents := b.listChiefAgents()
+		if len(agents) == 0 {
+			_ = p.Reply(ctx, msg.ReplyCtx, "No active Chief sessions.")
+			return true
+		}
+		var sb strings.Builder
+		sb.WriteString("📋 **Chief Sessions:**\n")
+		var buttons [][]chief.ButtonOption
+		for i, a := range agents {
+			tag := "🌿"
+			if agentroles.IsChiefMainSession(a.Labels) {
+				tag = "🏠 [主会话]"
+			}
+			activeMark := ""
+			if a.Labels != nil && a.Labels[agentroles.ChiefSessionKeyLabel] == msg.SessionKey {
+				activeMark = " 👈 *(当前)*"
+			}
+			title := a.ID
+			if a.Title != nil && *a.Title != "" {
+				title = *a.Title
+			}
+			sb.WriteString(fmt.Sprintf("%d. %s `%s` — %s%s\n", i+1, tag, a.ID[:8], title, activeMark))
+			buttons = append(buttons, []chief.ButtonOption{
+				{Text: fmt.Sprintf("切换: %s (%s)", title, a.ID[:6]), Data: "cmd:/switch " + a.ID},
+			})
+		}
+		buttons = append(buttons, []chief.ButtonOption{
+			{Text: "🧹 归档全部支线会话", Data: "cmd:/archive side"},
+		})
+		_ = p.SendWithButtons(ctx, msg.ReplyCtx, sb.String(), buttons)
+		return true
+
+	case "/switch":
+		if len(args) == 0 {
+			_ = p.Reply(ctx, msg.ReplyCtx, "Usage: `/switch <session_id>`")
+			return true
+		}
+		target, err := b.switchSessionKeyToAgent(msg.SessionKey, args[0])
+		if err != nil {
+			_ = p.Reply(ctx, msg.ReplyCtx, "❌ "+err.Error())
+			return true
+		}
+		_ = p.Reply(ctx, msg.ReplyCtx, fmt.Sprintf("✅ Switched to session `%s`.", target.ID))
+		return true
+
+	case "/archive":
+		targetArg := "side"
+		if len(args) > 0 {
+			targetArg = args[0]
+		}
+		agents := b.listChiefAgents()
+		now := time.Now().UTC().Format(time.RFC3339Nano)
+		count := 0
+		for _, a := range agents {
+			if agentroles.IsChiefMainSession(a.Labels) {
+				continue
+			}
+			if targetArg == "all" || targetArg == "side" || strings.HasPrefix(a.ID, targetArg) {
+				archived := store.BuildArchivedAgentRecord(a, now)
+				_ = b.srv.store.UpsertAgent(archived)
+				b.srv.broadcastAgentUpdate(archived)
+				b.srv.broadcastSessionMsg("agent_archived", map[string]any{"agentId": a.ID, "archivedAt": now})
+				count++
+			}
+		}
+		if mainRec, err := b.EnsureMainAgent(); err == nil && mainRec != nil {
+			_, _ = b.switchSessionKeyToAgent(msg.SessionKey, mainRec.ID)
+		}
+		_ = p.Reply(ctx, msg.ReplyCtx, fmt.Sprintf("🧹 Archived %d side session(s) and returned to Main session.", count))
+		return true
+
+	case "/stop":
+		rec, _ := b.activeAgentForSessionKey(msg.SessionKey)
+		if rec != nil {
+			b.srv.mu.Lock()
+			mp := b.srv.agents[rec.ID]
+			b.srv.mu.Unlock()
+			if mp != nil && mp.session != nil {
+				_ = mp.session.Abort(ctx)
+				_ = p.Reply(ctx, msg.ReplyCtx, "🛑 Stopped active turn.")
+				return true
+			}
+		}
+		_ = p.Reply(ctx, msg.ReplyCtx, "No active turn running.")
+		return true
+
+	case "/agent":
+		if len(args) == 0 {
+			buttons := [][]chief.ButtonOption{{
+				{Text: "🥧 pi", Data: "cmd:/agent pi"},
+				{Text: "⚡ opencode", Data: "cmd:/agent opencode"},
+			}}
+			_ = p.SendWithButtons(ctx, msg.ReplyCtx, fmt.Sprintf("Current default harness: `%s`. Choose one:", b.loadConfig().Provider), buttons)
+			return true
+		}
+		pName := strings.ToLower(strings.TrimSpace(args[0]))
+		if pName != "pi" && pName != "opencode" {
+			_ = p.Reply(ctx, msg.ReplyCtx, "Supported harnesses: `pi`, `opencode`")
+			return true
+		}
+		b.updateChiefConfigField("provider", pName)
+		if rec, _ := b.activeAgentForSessionKey(msg.SessionKey); rec != nil && rec.Provider != pName {
+			rec.Provider = pName
+			rec.Persistence = nil
+			rec.RuntimeInfo = nil
+			_ = b.srv.store.UpsertAgent(*rec)
+			b.srv.mu.Lock()
+			if mp := b.srv.agents[rec.ID]; mp != nil {
+				if mp.session != nil {
+					_ = mp.session.Close()
+				}
+				delete(b.srv.agents, rec.ID)
+			}
+			b.srv.mu.Unlock()
+			b.srv.broadcastAgentUpdate(*rec)
+		}
+		_ = p.Reply(ctx, msg.ReplyCtx, fmt.Sprintf("✅ Default Chief harness set to `%s`.", pName))
+		return true
+
+	case "/model":
+		if len(args) == 0 {
+			_ = p.Reply(ctx, msg.ReplyCtx, fmt.Sprintf("Current model: `%s`\nUsage: `/model <provider/model>`", b.loadConfig().Model))
+			return true
+		}
+		mName := strings.TrimSpace(rawArgs)
+		b.updateChiefConfigField("model", mName)
+		if rec, _ := b.activeAgentForSessionKey(msg.SessionKey); rec != nil {
+			if rec.Config == nil {
+				rec.Config = &store.AgentConfig{}
+			}
+			rec.Config.Model = &mName
+			_ = b.srv.store.UpsertAgent(*rec)
+			b.srv.broadcastAgentUpdate(*rec)
+		}
+		_ = p.Reply(ctx, msg.ReplyCtx, fmt.Sprintf("✅ Model updated to `%s`.", mName))
+		return true
+
+	case "/reasoning", "/thinking":
+		if len(args) == 0 {
+			buttons := [][]chief.ButtonOption{
+				{{Text: "off", Data: "cmd:/reasoning off"}, {Text: "minimal", Data: "cmd:/reasoning minimal"}, {Text: "low", Data: "cmd:/reasoning low"}},
+				{{Text: "medium", Data: "cmd:/reasoning medium"}, {Text: "high", Data: "cmd:/reasoning high"}, {Text: "xhigh", Data: "cmd:/reasoning xhigh"}},
+			}
+			_ = p.SendWithButtons(ctx, msg.ReplyCtx, fmt.Sprintf("Current thinking level: `%s`", b.loadConfig().Thinking), buttons)
+			return true
+		}
+		level := strings.ToLower(strings.TrimSpace(args[0]))
+		b.updateChiefConfigField("thinking", level)
+		if rec, _ := b.activeAgentForSessionKey(msg.SessionKey); rec != nil {
+			if rec.Config == nil {
+				rec.Config = &store.AgentConfig{}
+			}
+			rec.Config.ThinkingOptionID = &level
+			_ = b.srv.store.UpsertAgent(*rec)
+			b.srv.broadcastAgentUpdate(*rec)
+		}
+		_ = p.Reply(ctx, msg.ReplyCtx, fmt.Sprintf("✅ Thinking level updated to `%s`.", level))
+		return true
+
+	case "/skills":
+		skills := chief.DiscoverWorkspaceSkills(b.workspaceDir())
+		if len(skills) == 0 {
+			_ = p.Reply(ctx, msg.ReplyCtx, "No skills found in workspace.")
+			return true
+		}
+		var sb strings.Builder
+		sb.WriteString(fmt.Sprintf("🧩 **Workspace Skills (%d):**\n", len(skills)))
+		for _, sk := range skills {
+			sb.WriteString(fmt.Sprintf("• `%s` — %s\n", sk.Name, sk.Description))
+		}
+		_ = p.Reply(ctx, msg.ReplyCtx, sb.String())
+		return true
+
+	case "/reload":
+		_ = chief.SyncWorkspaceContext(b.workspaceDir())
+		_ = p.Reply(ctx, msg.ReplyCtx, "🔄 Reloaded `SOUL.md`, `USER.md`, and `memory/MEMORY.md` into `AGENTS.md`.")
+		return true
+
+	case "/memory":
+		memPath := filepath.Join(b.workspaceDir(), "memory", "MEMORY.md")
+		data, err := os.ReadFile(memPath)
+		if err != nil || strings.TrimSpace(string(data)) == "" {
+			_ = p.Reply(ctx, msg.ReplyCtx, "🧠 `memory/MEMORY.md` is currently empty.")
+			return true
+		}
+		_ = p.Reply(ctx, msg.ReplyCtx, "🧠 **Long-Term Memory (`memory/MEMORY.md`)**:\n\n"+string(data))
+		return true
+
+	case "/heartbeat":
+		b.mu.Lock()
+		hb := b.heartbeat
+		b.mu.Unlock()
+		if hb == nil {
+			_ = p.Reply(ctx, msg.ReplyCtx, "Heartbeat scheduler is not initialized.")
+			return true
+		}
+		if len(args) == 0 || args[0] == "status" {
+			_ = p.Reply(ctx, msg.ReplyCtx, "💓 "+hb.StatusText())
+			return true
+		}
+		switch args[0] {
+		case "run":
+			_ = p.Reply(ctx, msg.ReplyCtx, "💓 Triggering heartbeat check now...")
+			go func() { _ = hb.Trigger(true) }()
+		case "pause":
+			hb.Pause()
+			_ = p.Reply(ctx, msg.ReplyCtx, "⏸️ Heartbeat paused.")
+		case "resume":
+			hb.Resume()
+			_ = p.Reply(ctx, msg.ReplyCtx, "▶️ Heartbeat resumed.")
+		}
+		return true
+
+	case "/dream":
+		b.mu.Lock()
+		ds := b.dream
+		b.mu.Unlock()
+		if ds == nil {
+			_ = p.Reply(ctx, msg.ReplyCtx, "Dream scheduler is not initialized.")
+			return true
+		}
+		if len(args) > 0 && args[0] == "run" {
+			_ = p.Reply(ctx, msg.ReplyCtx, "🌙 Starting Dream memory consolidation...")
+			go func() {
+				out, err := ds.Run(true)
+				if err != nil {
+					_ = p.Reply(ctx, msg.ReplyCtx, "❌ Dream error: "+err.Error())
+				} else {
+					_ = p.Reply(ctx, msg.ReplyCtx, "🌙 **Dream Result:**\n"+out)
+				}
+			}()
+			return true
+		}
+		_ = p.Reply(ctx, msg.ReplyCtx, "🌙 "+ds.StatusText())
+		return true
+
+	case "/cron":
+		b.mu.Lock()
+		cs := b.cronStore
+		b.mu.Unlock()
+		if cs == nil {
+			_ = p.Reply(ctx, msg.ReplyCtx, "Cron store unavailable.")
+			return true
+		}
+		jobs := cs.List()
+		if len(jobs) == 0 {
+			_ = p.Reply(ctx, msg.ReplyCtx, "⏰ No scheduled cron jobs.")
+			return true
+		}
+		var sb strings.Builder
+		sb.WriteString("⏰ **Scheduled Jobs:**\n")
+		for _, j := range jobs {
+			spec := j.CronExpr
+			if spec == "" {
+				spec = "at " + j.RunAt
+			}
+			sb.WriteString(fmt.Sprintf("• `%s` [%s] enabled=%v mute=%v — %s\n", j.ID, spec, j.Enabled, j.Mute, j.Prompt))
+		}
+		_ = p.Reply(ctx, msg.ReplyCtx, sb.String())
 		return true
 	}
 	return false
 }
 
-func (b *chiefBridge) defaultProvider() string {
-	cfg := b.srv.store.LoadDaemonConfig()
-	if raw, ok := cfg["defaultProvider"].(string); ok && strings.TrimSpace(raw) != "" {
-		return strings.ToLower(strings.TrimSpace(raw))
-	}
-	if raw, ok := cfg["provider"].(string); ok && strings.TrimSpace(raw) != "" {
-		return strings.ToLower(strings.TrimSpace(raw))
-	}
-	for _, candidate := range []string{"pi", "claude", "codex", "opencode", "acp", "mock"} {
-		if b.isProviderReady(candidate) {
-			return candidate
-		}
-	}
-	return "mock"
-}
-
-func (b *chiefBridge) findOrEnsureChiefAgent(explicitChiefID, callerAgentID string) (store.AgentRecord, bool, error) {
-	if id := strings.TrimSpace(explicitChiefID); id != "" {
-		rec, err := b.srv.store.GetAgent(id)
-		if err != nil || rec == nil {
-			return store.AgentRecord{}, false, fmt.Errorf("chief agent not found: %s", id)
-		}
-		if rec.ArchivedAt != nil {
-			return store.AgentRecord{}, false, fmt.Errorf("chief agent is archived: %s", id)
-		}
-		return *rec, false, nil
-	}
-	if id := strings.TrimSpace(callerAgentID); id != "" {
-		if rec, err := b.srv.store.GetAgent(id); err == nil && rec != nil && rec.ArchivedAt == nil {
-			if rec.Labels[agentroles.RoleLabel] == "chief" || rec.Labels[chief.LabelRole] == chief.RoleChief {
-				return *rec, false, nil
-			}
-		}
-	}
-	agents, _ := b.srv.store.ListAgents()
-	var best *store.AgentRecord
-	for i := range agents {
-		rec := &agents[i]
-		if rec.ArchivedAt != nil {
-			continue
-		}
-		if rec.Labels[agentroles.RoleLabel] == "chief" || rec.Labels[chief.LabelRole] == chief.RoleChief {
-			if best == nil || rec.UpdatedAt > best.UpdatedAt {
-				cp := *rec
-				best = &cp
-			}
-		}
-	}
-	if best != nil {
-		return *best, false, nil
-	}
-
-	_ = b.srv.store.EnsureHomeWorkspace(b.srv.serverID)
-	chiefCwd := filepath.Join(b.srv.homeDir, "chief")
-	_ = os.MkdirAll(chiefCwd, 0o755)
-	_, ws, err := b.srv.ensureWorkspaceForCwd(chiefCwd)
-	if err != nil {
-		return store.AgentRecord{}, false, err
-	}
-	now := time.Now().UTC().Format(time.RFC3339Nano)
-	title := "Chief"
-	rec := store.AgentRecord{
-		ID:          newAgentID(),
-		Provider:    b.defaultProvider(),
-		Cwd:         chiefCwd,
-		WorkspaceID: ws.WorkspaceID,
-		CreatedAt:   now,
-		UpdatedAt:   now,
-		Title:       &title,
-		Labels: map[string]string{
-			agentroles.RoleLabel: "chief",
-			chief.LabelRole:      chief.RoleChief,
+func (b *chiefBridge) updateChiefConfigField(key string, value any) {
+	_ = b.srv.store.SaveDaemonConfig(map[string]any{
+		"chief": map[string]any{
+			key: value,
 		},
-		LastStatus: "idle",
-		Config:     &store.AgentConfig{},
-	}
-	if err := b.srv.store.UpsertAgent(rec); err != nil {
-		return store.AgentRecord{}, false, err
-	}
-	b.srv.broadcastAgentUpdate(rec)
-	return rec, true, nil
+	})
+	b.mu.Lock()
+	b.cfg = b.loadConfig()
+	b.mu.Unlock()
+	b.broadcastStatusUpdate()
 }
 
-func (b *chiefBridge) findWorkspace(wsID string) (*store.WorkspaceRecord, error) {
-	items, err := b.srv.store.ListWorkspaces()
-	if err != nil {
-		return nil, err
-	}
-	for i := range items {
-		if items[i].WorkspaceID == wsID {
-			cp := items[i]
-			return &cp, nil
-		}
-	}
-	return nil, fmt.Errorf("workspace not found: %s", wsID)
-}
-
-func (b *chiefBridge) findProject(projectID string) (*store.ProjectRecord, error) {
-	items, err := b.srv.store.ListProjects()
-	if err != nil {
-		return nil, err
-	}
-	for i := range items {
-		if items[i].ProjectID == projectID {
-			cp := items[i]
-			return &cp, nil
-		}
-	}
-	return nil, fmt.Errorf("project not found: %s", projectID)
-}
-
-func (b *chiefBridge) resolveBaseTarget(ctx context.Context, projectID, workspaceID, baseCwd, baseBranch string, chiefRec store.AgentRecord) (resProjectID, resWsID, resCwd, resBranch string, err error) {
-	if wsID := strings.TrimSpace(workspaceID); wsID != "" {
-		ws, wsErr := b.findWorkspace(wsID)
-		if wsErr != nil || ws == nil {
-			return "", "", "", "", fmt.Errorf("workspace not found: %s", wsID)
-		}
-		resWsID = ws.WorkspaceID
-		resProjectID = ws.ProjectID
-		resCwd = ws.Cwd
-		if ws.Branch != nil {
-			resBranch = *ws.Branch
-		}
-	} else if cwd := strings.TrimSpace(baseCwd); cwd != "" {
-		prj, ws, ensErr := b.srv.ensureWorkspaceForCwd(cwd)
-		if ensErr != nil {
-			return "", "", "", "", ensErr
-		}
-		resProjectID = prj.ProjectID
-		resWsID = ws.WorkspaceID
-		resCwd = ws.Cwd
-		if ws.Branch != nil {
-			resBranch = *ws.Branch
-		}
-	} else if pid := strings.TrimSpace(projectID); pid != "" {
-		prj, pErr := b.findProject(pid)
-		if pErr != nil || prj == nil {
-			return "", "", "", "", fmt.Errorf("project not found: %s", pid)
-		}
-		resProjectID = prj.ProjectID
-		resCwd = prj.RootPath
-		_, ws, ensErr := b.srv.ensureWorkspaceForCwd(prj.RootPath)
-		if ensErr == nil {
-			resWsID = ws.WorkspaceID
-			if ws.Branch != nil {
-				resBranch = *ws.Branch
-			}
-		}
-	} else {
-		resWsID = chiefRec.WorkspaceID
-		resCwd = chiefRec.Cwd
-		if ws, wsErr := b.findWorkspace(chiefRec.WorkspaceID); wsErr == nil && ws != nil {
-			resProjectID = ws.ProjectID
-			if ws.Branch != nil {
-				resBranch = *ws.Branch
-			}
-		}
-	}
-	if strings.TrimSpace(baseBranch) != "" {
-		resBranch = strings.TrimSpace(baseBranch)
-	}
-	if resBranch == "" && resCwd != "" {
-		if bName, bErr := workspace.Git(ctx, resCwd, "rev-parse", "--abbrev-ref", "HEAD"); bErr == nil && bName != "" && bName != "HEAD" {
-			resBranch = bName
-		} else if def, dErr := workspace.ResolveDefaultBranch(ctx, resCwd); dErr == nil {
-			resBranch = def
-		}
-	}
-	return resProjectID, resWsID, resCwd, resBranch, nil
-}
-
-func (b *chiefBridge) resolveThreadProfiles(authorOverrideID, verifierOverrideID, authorProviderHint string) (chief.ChiefConfig, chief.Profile, chief.Profile, error) {
-	cfg, profiles, err := chief.ParseRoutingConfig(b.srv.store.LoadDaemonConfig())
-	if err != nil {
-		return cfg, chief.Profile{}, chief.Profile{}, err
-	}
-	if len(profiles) == 0 && strings.TrimSpace(authorOverrideID) == "" && strings.TrimSpace(verifierOverrideID) == "" {
-		defaultTier := cfg.DefaultTier
-		if defaultTier == "" {
-			defaultTier = chief.TierStandard
-		}
-		provider := firstNonEmptyStr(authorProviderHint, b.defaultProvider())
-		author := chief.Profile{ID: "default-author", Name: "Default Author", Provider: provider, Tier: defaultTier}
-		verifier := chief.Profile{ID: "default-verifier", Name: "Default Verifier", Provider: provider, Tier: defaultTier}
-		if vErr := chief.ValidateVerifierTier(author.Tier, verifier.Tier); vErr != nil {
-			return cfg, chief.Profile{}, chief.Profile{}, vErr
-		}
-		return cfg, author, verifier, nil
-	}
-	author, verifier, err := chief.ResolveRolePairForThread(cfg, profiles, authorOverrideID, verifierOverrideID, nil, b.isProviderReady)
-	return cfg, author, verifier, err
-}
-
-func (b *chiefBridge) createWorkerRecord(missionID, threadID, role, chiefID, wsID, cwd, title string, prof chief.Profile) (store.AgentRecord, error) {
-	now := time.Now().UTC().Format(time.RFC3339Nano)
-	labels := chief.BuildOrchestrationLabels(missionID, threadID, role, true)
-	if strings.TrimSpace(chiefID) != "" {
-		labels[ParentAgentIDLabel] = chiefID
-	}
-	provider := firstNonEmptyStr(prof.Provider, b.defaultProvider())
-	var featureVals map[string]any
-	if len(prof.FeatureValues) > 0 {
-		featureVals = make(map[string]any, len(prof.FeatureValues))
-		for k, v := range prof.FeatureValues {
-			featureVals[k] = v
-		}
-	}
-	var parentPtr *string
-	if strings.TrimSpace(chiefID) != "" {
-		p := strings.TrimSpace(chiefID)
-		parentPtr = &p
-	}
-	rec := store.AgentRecord{
-		ID:            newAgentID(),
-		Provider:      provider,
-		Cwd:           cwd,
-		WorkspaceID:   wsID,
-		CreatedAt:     now,
-		UpdatedAt:     now,
-		Title:         chiefStrPtr(title),
-		Labels:        labels,
-		LastStatus:    "idle",
-		LastModeID:    chiefStrPtr(prof.ModeID),
-		ParentAgentID: parentPtr,
-		Config: &store.AgentConfig{
-			Model:            chiefStrPtr(prof.Model),
-			ModeID:           chiefStrPtr(prof.ModeID),
-			ThinkingOptionID: chiefStrPtr(prof.ThinkingOptionID),
-			FeatureValues:    featureVals,
-		},
-	}
-	applyReadOnlyVerifierPostureWithConfig(&rec, b.srv.providerConfigFor(rec.Provider))
-	if err := b.srv.store.UpsertAgent(rec); err != nil {
-		return store.AgentRecord{}, err
-	}
-	b.srv.broadcastAgentUpdate(rec)
-	return rec, nil
-}
-
-func (b *chiefBridge) adoptExistingAuthor(agentID, missionID, threadID, chiefID string) (store.AgentRecord, error) {
-	rec, err := b.srv.store.GetAgent(agentID)
-	if err != nil || rec == nil {
-		return store.AgentRecord{}, fmt.Errorf("author agent not found: %s", agentID)
-	}
-	if rec.ArchivedAt != nil {
-		return store.AgentRecord{}, fmt.Errorf("author agent is archived: %s", agentID)
-	}
-	if rec.Labels == nil {
-		rec.Labels = make(map[string]string)
-	}
-	for k, v := range chief.BuildOrchestrationLabels(missionID, threadID, chief.RoleAuthor, true) {
-		rec.Labels[k] = v
-	}
-	if strings.TrimSpace(chiefID) != "" {
-		rec.Labels[ParentAgentIDLabel] = chiefID
-		if rec.ParentAgentID == nil || strings.TrimSpace(*rec.ParentAgentID) == "" {
-			c := strings.TrimSpace(chiefID)
-			rec.ParentAgentID = &c
-		}
-	}
-	rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
-
-	b.srv.mu.Lock()
-	if mp := b.srv.agents[rec.ID]; mp != nil {
-		mp.record = *rec
-	}
-	b.srv.mu.Unlock()
-	if err := b.srv.store.UpsertAgent(*rec); err != nil {
-		return store.AgentRecord{}, err
-	}
-	b.srv.broadcastAgentUpdate(*rec)
-	return *rec, nil
-}
-
-func (b *chiefBridge) promptAgentWithText(ctx context.Context, agentID, promptText string, attachments []map[string]any) error {
-	if strings.TrimSpace(promptText) == "" && len(attachments) == 0 {
-		return nil
-	}
-	mp, err := b.srv.ensureAgentLoaded(agentID)
+func (b *chiefBridge) runCronJob(job *chief.CronJob) error {
+	mp, err := b.loadMainSession()
 	if err != nil {
 		return err
 	}
-	rec := b.currentAgentRecord(agentID, mp.record)
-	b.capturePreTurnBaseline(rec)
+	preamble := chief.MustReadEmbeddedTemplate("agent/cron_reminder.md")
+	prompt := strings.TrimSpace(preamble) + "\n\nScheduled Task (" + job.Description + "):\n" + job.Prompt
+	return b.promptMainSession(mp, prompt, job.Mute)
+}
 
-	finalPrompt := promptText
-	for _, att := range attachments {
-		if txt, _ := att["text"].(string); strings.TrimSpace(txt) != "" {
-			if finalPrompt != "" {
-				finalPrompt += "\n\n"
-			}
-			finalPrompt += txt
-		}
+func (b *chiefBridge) runHeartbeatPrompt(prompt string) error {
+	mp, err := b.loadMainSession()
+	if err != nil {
+		return err
 	}
+	return b.promptMainSession(mp, prompt, false)
+}
+
+func (b *chiefBridge) runDreamPrompt(prompt string) (string, error) {
+	mp, err := b.loadMainSession()
+	if err != nil {
+		return "", err
+	}
+	rec := mp.record
+	doneCh := make(chan string, 1)
+	b.mu.Lock()
+	b.streams[rec.ID] = &chiefTelegramStream{
+		agentID:        rec.ID,
+		suppressOutput: true,
+		doneCh:         doneCh,
+		sentTools:      make(map[string]bool),
+	}
+	b.mu.Unlock()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
 	clientMsgID := newMessageID()
 	mp.session.SetNextClientMessageID(clientMsgID)
-	if err := mp.session.Prompt(ctx, finalPrompt, nil); err != nil {
+	if err := mp.session.Prompt(ctx, prompt, nil); err != nil {
+		b.mu.Lock()
+		delete(b.streams, rec.ID)
+		b.mu.Unlock()
+		return "", err
+	}
+	b.srv.appendSubmittedPromptRow(mp.record, mp.session, clientMsgID, prompt)
+	select {
+	case out := <-doneCh:
+		return out, nil
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+}
+
+func (b *chiefBridge) promptMainSession(mp *managedPi, prompt string, muteTelegram bool) error {
+	ctx := context.Background()
+	rec := mp.record
+	b.mu.Lock()
+	cfg := b.cfg
+	tg := b.telegram
+	if !muteTelegram && tg != nil && cfg.Telegram.Enabled {
+		sk := cfg.Telegram.DefaultSessionKey
+		if sk == "" && cfg.Telegram.DefaultChatID != 0 {
+			sk = chief.MakeTelegramSessionKey(cfg.Telegram.DefaultChatID, 0)
+		}
+		if rc, err := chief.ReconstructTelegramReplyCtx(sk); err == nil {
+			b.streams[rec.ID] = &chiefTelegramStream{
+				agentID:        rec.ID,
+				sessionKey:     sk,
+				replyCtx:       rc,
+				suppressOutput: true, // suppress HEARTBEAT_OK, send real reply on completion
+				sentTools:      make(map[string]bool),
+			}
+		}
+	}
+	b.mu.Unlock()
+
+	clientMsgID := newMessageID()
+	mp.session.SetNextClientMessageID(clientMsgID)
+	if err := mp.session.Prompt(ctx, prompt, nil); err != nil {
+		b.mu.Lock()
+		delete(b.streams, rec.ID)
+		b.mu.Unlock()
 		return err
 	}
-	b.srv.appendSubmittedPromptRow(rec, mp.session, clientMsgID, finalPrompt)
-	now := time.Now().UTC().Format(time.RFC3339Nano)
-	b.srv.mu.Lock()
-	if cur := b.srv.agents[agentID]; cur != nil {
-		cur.record.LastStatus = resolveAgentStatus(cur.record.LastStatus, mp.session.Status())
-		cur.record.UpdatedAt = now
-		cur.record.LastUserMessageAt = &now
-		rec = cur.record
-	}
-	b.srv.mu.Unlock()
-	_ = b.srv.store.UpsertAgent(rec)
-	b.srv.broadcastAgentUpdate(rec)
+	b.srv.appendSubmittedPromptRow(mp.record, mp.session, clientMsgID, prompt)
 	return nil
 }
 
-func (b *chiefBridge) seedContextFromAgent(rec store.AgentRecord) map[string]any {
-	var rows []pi.TimelineEntry
-	b.srv.mu.Lock()
-	mp := b.srv.agents[rec.ID]
-	b.srv.mu.Unlock()
-	if mp != nil && mp.session != nil {
-		rows = mp.session.Timeline()
-	} else if handle := nativeSessionHandle(rec); handle != "" && (rec.Provider == "pi" || rec.Provider == "") {
-		if loaded, err := pi.LoadTimelineFromJSONL(handle); err == nil {
-			rows = loaded
+func (b *chiefBridge) StatusPayload(ensureMain bool) map[string]any {
+	cfg := b.loadConfig()
+	var mainAgentID any
+	if ensureMain {
+		if mainRec, err := b.EnsureMainAgent(); err == nil && mainRec != nil {
+			mainAgentID = mainRec.ID
 		}
+	} else if mainRec := b.findExistingMainAgent(); mainRec != nil {
+		mainAgentID = mainRec.ID
 	}
-	title := rec.ID
-	if rec.Title != nil && strings.TrimSpace(*rec.Title) != "" {
-		title = strings.TrimSpace(*rec.Title)
-	}
-	res, err := buildForkContextAttachment(rows, nil, "", b.srv.epoch, title, rec.Cwd)
-	if err != nil {
-		return nil
-	}
-	return res.Attachment
-}
+	b.mu.Lock()
+	tg := b.telegram
+	hb := b.heartbeat
+	ds := b.dream
+	cs := b.cronStore
+	b.mu.Unlock()
 
-type carriedFileState struct {
-	kind   string
-	mode   os.FileMode
-	digest string
-}
+	tgStatus := chief.TelegramStatus{Enabled: cfg.Telegram.Enabled}
+	if tg != nil {
+		tgStatus = tg.Status()
+	}
+	hbStatus := chief.HeartbeatStatus{Enabled: cfg.Heartbeat.Enabled, IntervalMins: cfg.Heartbeat.IntervalMins}
+	if hb != nil {
+		hbStatus = hb.Status()
+	}
+	dreamStatus := chief.DreamStatus{Enabled: cfg.Dream.Enabled, IntervalHours: cfg.Dream.IntervalHours, MinEntries: cfg.Dream.MinEntries}
+	if ds != nil {
+		dreamStatus = ds.Status()
+	}
+	var cronJobs []map[string]any
+	if cs != nil {
+		for _, job := range cs.List() {
+			var cronExpr, runAt, lastRun, lastError any
+			if job.CronExpr != "" {
+				cronExpr = job.CronExpr
+			}
+			if job.RunAt != "" {
+				runAt = job.RunAt
+			}
+			if !job.LastRun.IsZero() {
+				lastRun = job.LastRun.UTC().Format(time.RFC3339)
+			}
+			if job.LastError != "" {
+				lastError = job.LastError
+			}
+			cronJobs = append(cronJobs, map[string]any{
+				"id":          job.ID,
+				"sessionKey":  job.SessionKey,
+				"cronExpr":    cronExpr,
+				"runAt":       runAt,
+				"prompt":      job.Prompt,
+				"description": job.Description,
+				"enabled":     job.Enabled,
+				"mute":        job.Mute,
+				"createdAt":   job.CreatedAt.UTC().Format(time.RFC3339),
+				"lastRun":     lastRun,
+				"lastError":   lastError,
+			})
+		}
+	}
+	if cronJobs == nil {
+		cronJobs = []map[string]any{}
+	}
 
-type l2WorktreePreparation struct {
-	srv          *Server
-	baseCwd      string
-	workspace    store.WorkspaceRecord
-	stashSha     string
-	stashDropped bool
-	carried      map[string]carriedFileState
-	workerIDs    []string
-	committed    bool
-}
+	var allowFromVal any
+	if strings.TrimSpace(cfg.Telegram.AllowFrom) != "" {
+		allowFromVal = strings.TrimSpace(cfg.Telegram.AllowFrom)
+	}
 
-func fingerprintCarriedPath(root, path string) (carriedFileState, error) {
-	fullPath := filepath.Join(root, filepath.FromSlash(path))
-	rel, err := filepath.Rel(root, fullPath)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return carriedFileState{}, fmt.Errorf("unsafe carried path %q", path)
+	var modelVal, thinkingVal, modeVal any
+	if cfg.Model != "" {
+		modelVal = cfg.Model
 	}
-	info, err := os.Lstat(fullPath)
-	if os.IsNotExist(err) {
-		return carriedFileState{kind: "missing"}, nil
+	if cfg.Thinking != "" {
+		thinkingVal = cfg.Thinking
 	}
-	if err != nil {
-		return carriedFileState{}, err
+	if cfg.Mode != "" {
+		modeVal = cfg.Mode
 	}
-	state := carriedFileState{mode: info.Mode()}
-	switch {
-	case info.Mode()&os.ModeSymlink != 0:
-		target, readErr := os.Readlink(fullPath)
-		if readErr != nil {
-			return carriedFileState{}, readErr
-		}
-		state.kind = "symlink"
-		state.digest = fmt.Sprintf("%x", sha256.Sum256([]byte(target)))
-	case info.Mode().IsRegular():
-		f, openErr := os.Open(fullPath)
-		if openErr != nil {
-			return carriedFileState{}, openErr
-		}
-		h := sha256.New()
-		_, copyErr := io.Copy(h, f)
-		closeErr := f.Close()
-		if copyErr != nil {
-			return carriedFileState{}, copyErr
-		}
-		if closeErr != nil {
-			return carriedFileState{}, closeErr
-		}
-		state.kind = "file"
-		state.digest = fmt.Sprintf("%x", h.Sum(nil))
-	case info.IsDir():
-		return carriedFileState{}, fmt.Errorf("cannot safely fingerprint dirty directory %q", path)
-	default:
-		return carriedFileState{}, fmt.Errorf("cannot safely fingerprint special file %q", path)
+	var botUsernameVal, pairingUrlVal, lastErrorVal any
+	if tgStatus.BotUsername != "" {
+		botUsernameVal = tgStatus.BotUsername
 	}
-	return state, nil
-}
+	if tgStatus.PairingLink != "" {
+		pairingUrlVal = tgStatus.PairingLink
+	}
+	if tgStatus.Error != "" {
+		lastErrorVal = tgStatus.Error
+	}
 
-func captureCarriedFiles(ctx context.Context, cwd string) (map[string]carriedFileState, error) {
-	status, err := workspace.GitRawOutput(ctx, cwd, "status", "--porcelain", "-z", "--untracked-files=all", "--no-renames")
-	if err != nil {
-		return nil, fmt.Errorf("read base Git status: %w", err)
-	}
-	carried := make(map[string]carriedFileState)
-	for _, record := range strings.Split(status, "\x00") {
-		if record == "" {
-			continue
-		}
-		if len(record) < 4 || record[2] != ' ' {
-			return nil, fmt.Errorf("parse base Git status record %q", record)
-		}
-		path := record[3:]
-		if path == "" {
-			return nil, errors.New("base Git status returned an empty path")
-		}
-		state, fingerprintErr := fingerprintCarriedPath(cwd, path)
-		if fingerprintErr != nil {
-			return nil, fmt.Errorf("fingerprint carried path %q: %w", path, fingerprintErr)
-		}
-		carried[path] = state
-	}
-	return carried, nil
-}
-
-func verifyCarriedFiles(root string, expected map[string]carriedFileState) error {
-	paths := make([]string, 0, len(expected))
-	for path := range expected {
-		paths = append(paths, path)
-	}
-	sort.Strings(paths)
-	for _, path := range paths {
-		actual, err := fingerprintCarriedPath(root, path)
-		if err != nil {
-			return fmt.Errorf("verify carried path %q: %w", path, err)
-		}
-		if actual != expected[path] {
-			return fmt.Errorf("carried path %q differs in %s", path, root)
-		}
-	}
-	return nil
-}
-
-func applyCarriedStash(ctx context.Context, cwd, stashSha string) error {
-	if _, err := workspace.Git(ctx, cwd, "stash", "apply", "--index", stashSha); err == nil {
-		return nil
-	}
-	_, err := workspace.Git(ctx, cwd, "stash", "apply", stashSha)
-	return err
-}
-
-func (p *l2WorktreePreparation) recoveryLocations() string {
-	stash := p.stashSha
-	if stash == "" {
-		stash = "<none>"
-	} else if p.stashDropped {
-		stash += " (dropped after verified base restore)"
-	}
-	worktree := p.workspace.Cwd
-	if worktree == "" {
-		worktree = "<not created>"
-	}
-	return fmt.Sprintf("base %s; worktree %s; stash %s", p.baseCwd, worktree, stash)
-}
-
-func (p *l2WorktreePreparation) abortWith(ctx context.Context, cause error) error {
-	if p == nil {
-		return cause
-	}
-	return errors.Join(cause, p.abort(ctx))
-}
-
-func (p *l2WorktreePreparation) trackWorker(agentID string) {
-	if agentID != "" {
-		p.workerIDs = append(p.workerIDs, agentID)
+	return map[string]any{
+		"workspaceDir":          b.workspaceDir(),
+		"mainAgentId":           mainAgentID,
+		"provider":              cfg.Provider,
+		"model":                 modelVal,
+		"thinkingOptionId":      thinkingVal,
+		"modeId":                modeVal,
+		"heartbeatEnabled":      hbStatus.Enabled,
+		"heartbeatIntervalMins": hbStatus.IntervalMins,
+		"dreamEnabled":          dreamStatus.Enabled,
+		"dreamIntervalHours":    dreamStatus.IntervalHours,
+		"dreamMinEntries":       dreamStatus.MinEntries,
+		"pendingJournalEntries": dreamStatus.PendingEntries,
+		"cronJobs":              cronJobs,
+		"telegram": map[string]any{
+			"configured":    cfg.Telegram.Enabled && strings.TrimSpace(cfg.Telegram.Token) != "",
+			"connected":     tgStatus.Connected,
+			"botUsername":   botUsernameVal,
+			"pairingUrl":    pairingUrlVal,
+			"allowFrom":     allowFromVal,
+			"defaultChatId": cfg.Telegram.DefaultChatID,
+			"lastError":     lastErrorVal,
+		},
 	}
 }
 
-func (p *l2WorktreePreparation) stopWorker(agentID string) error {
-	p.srv.mu.Lock()
-	mp := p.srv.agents[agentID]
-	delete(p.srv.agents, agentID)
-	p.srv.mu.Unlock()
-	if mp != nil && mp.session != nil {
-		if err := mp.session.Close(); err != nil {
-			return fmt.Errorf("close new worker %s: %w", agentID, err)
-		}
+func (b *chiefBridge) broadcastStatusUpdate() {
+	if b == nil || b.srv == nil {
+		return
 	}
-	return nil
+	b.srv.broadcastSessionMsg("chief.status.update", map[string]any{
+		"status": b.StatusPayload(false),
+	})
 }
 
-func (p *l2WorktreePreparation) deleteWorkerRecord(agentID string) error {
-	var errs []error
-	if err := p.srv.store.DeleteAgent(agentID); err != nil {
-		errs = append(errs, fmt.Errorf("delete new worker record %s: %w", agentID, err))
+func (s *Server) handleChiefGetStatus(ctx context.Context, sink frameSink, raw json.RawMessage) {
+	var req struct {
+		RequestID string `json:"requestId"`
+	}
+	_ = json.Unmarshal(raw, &req)
+	var status any
+	var errStr any
+	if s.chief == nil {
+		errStr = "chief service unavailable"
 	} else {
-		// createWorkerRecord already published an upsert; rollback must remove that client-side row too.
-		p.srv.broadcastDirectoryUpdate("agent_update", func(includeSequence bool) map[string]any {
-			return p.srv.directory.SequenceAgentUpdate(map[string]any{
-				"kind":    "remove",
-				"agentId": agentID,
-			}, nil, agentID, includeSequence)
-		})
-		p.srv.publishWorkspaceStatusChanges()
-		if rec, err := p.srv.store.GetAgent(agentID); err != nil {
-			errs = append(errs, fmt.Errorf("verify new worker record removal %s: %w", agentID, err))
-		} else if rec != nil {
-			errs = append(errs, fmt.Errorf("new worker record remains after rollback: %s", agentID))
-		}
+		status = s.chief.StatusPayload(false)
 	}
-	return errors.Join(errs...)
-}
-
-func (p *l2WorktreePreparation) dropStash(ctx context.Context) error {
-	out, err := workspace.Git(ctx, p.baseCwd, "stash", "list", "--format=%H%x00%gd")
-	if err != nil {
-		return err
-	}
-	ref := ""
-	for _, entry := range strings.Split(out, "\n") {
-		parts := strings.SplitN(strings.TrimSuffix(entry, "\r"), "\x00", 2)
-		if len(parts) == 2 && parts[0] == p.stashSha {
-			ref = parts[1]
-			break
-		}
-	}
-	if ref == "" {
-		return fmt.Errorf("temporary stash %s not found", p.stashSha)
-	}
-	_, err = workspace.Git(ctx, p.baseCwd, "stash", "drop", ref)
-	return err
-}
-
-func (p *l2WorktreePreparation) commit(ctx context.Context) error {
-	p.committed = true
-	if p.stashSha == "" {
-		return nil
-	}
-	if p.workspace.Cwd == "" {
-		return fmt.Errorf("mission committed without a worktree for carried work; recovery: %s", p.recoveryLocations())
-	}
-	if err := verifyCarriedFiles(p.workspace.Cwd, p.carried); err != nil {
-		return fmt.Errorf("mission committed but carried work could not be verified; stash retained: %w; recovery: %s", err, p.recoveryLocations())
-	}
-	if err := p.dropStash(ctx); err != nil {
-		return fmt.Errorf("mission committed but temporary stash could not be dropped; stash retained: %w; recovery: %s", err, p.recoveryLocations())
-	}
-	p.stashDropped = true
-	return nil
-}
-
-func (p *l2WorktreePreparation) startSetup() {
-	if p.workspace.WorkspaceID != "" {
-		p.srv.startWorkspaceSetup(p.workspace)
-	}
-}
-
-func (p *l2WorktreePreparation) abort(ctx context.Context) error {
-	if p.committed {
-		return nil
-	}
-	var errs []error
-	for _, agentID := range p.workerIDs {
-		if err := p.stopWorker(agentID); err != nil {
-			errs = append(errs, err)
-		}
-	}
-	if p.workspace.WorkspaceID != "" {
-		p.srv.stopWorkspaceTerminals(p.workspace.WorkspaceID)
-		p.srv.stopWorkspaceSetup(p.workspace.WorkspaceID)
-	}
-	if p.stashSha != "" {
-		if err := applyCarriedStash(ctx, p.baseCwd, p.stashSha); err != nil {
-			errs = append(errs, fmt.Errorf("restore carried work to base: %w", err))
-			errs = append(errs, fmt.Errorf("rollback incomplete; stash and worktree retained; recovery: %s", p.recoveryLocations()))
-			return errors.Join(errs...)
-		}
-		if err := verifyCarriedFiles(p.baseCwd, p.carried); err != nil {
-			errs = append(errs, err)
-			errs = append(errs, fmt.Errorf("rollback incomplete; stash and worktree retained; recovery: %s", p.recoveryLocations()))
-			return errors.Join(errs...)
-		}
-		if err := p.dropStash(ctx); err != nil {
-			errs = append(errs, fmt.Errorf("drop restored temporary stash: %w", err))
-			errs = append(errs, fmt.Errorf("rollback incomplete; stash and worktree retained; recovery: %s", p.recoveryLocations()))
-			return errors.Join(errs...)
-		}
-		p.stashDropped = true
-	}
-	for _, agentID := range p.workerIDs {
-		if err := p.deleteWorkerRecord(agentID); err != nil {
-			errs = append(errs, err)
-		}
-	}
-	if p.workspace.WorkspaceID == "" {
-		return errors.Join(errs...)
-	}
-	now := time.Now().UTC().Format(time.RFC3339Nano)
-	archived, err := p.srv.store.ArchiveWorkspace(p.workspace.WorkspaceID, now)
-	if err != nil {
-		errs = append(errs, fmt.Errorf("archive rolled-back worktree record: %w; recovery: %s", err, p.recoveryLocations()))
-		return errors.Join(errs...)
-	}
-	if archived == nil {
-		errs = append(errs, fmt.Errorf("archive rolled-back worktree record: workspace %s not found; recovery: %s", p.workspace.WorkspaceID, p.recoveryLocations()))
-		return errors.Join(errs...)
-	}
-	if prj, ok := p.srv.projectForWorkspace(archived.ProjectID); ok {
-		p.srv.broadcastWorkspaceUpsert(*archived, prj)
-	}
-	p.srv.releaseArchivedWorkspaceObservation(ctx, archived.WorkspaceID)
-	if message, _, _ := p.srv.removeArchivedWorktree(ctx, *archived); message != nil {
-		errs = append(errs, fmt.Errorf("remove rolled-back worktree %s: %s; recovery: %s", archived.Cwd, *message, p.recoveryLocations()))
-	}
-	return errors.Join(errs...)
-}
-
-func (b *chiefBridge) prepareL2Worktree(ctx context.Context, baseCwd, branchSlug, title, dirtyPolicy string) (*l2WorktreePreparation, error) {
-	policy := strings.ToLower(strings.TrimSpace(dirtyPolicy))
-	if policy == "" {
-		policy = "fail_if_dirty"
-	}
-	if policy != "fail_if_dirty" && policy != "carry_into_thread_1" {
-		return nil, fmt.Errorf("invalid dirtyPolicy %q", dirtyPolicy)
-	}
-	carried, err := captureCarriedFiles(ctx, baseCwd)
-	if err != nil {
-		return nil, err
-	}
-	if len(carried) > 0 && policy == "fail_if_dirty" {
-		return nil, errors.New("checkout has uncommitted changes; clean working directory or pass dirtyPolicy=carry_into_thread_1")
-	}
-	prep := &l2WorktreePreparation{srv: b.srv, baseCwd: baseCwd, carried: carried}
-	if len(carried) > 0 {
-		if _, err := workspace.Git(ctx, baseCwd, "stash", "push", "--include-untracked", "-m", "byspace-chief-upgrade-carry"); err != nil {
-			return nil, fmt.Errorf("stash dirty changes for carry_into_thread_1: %w", err)
-		}
-		prep.stashSha = "stash@{0}"
-		sha, resolveErr := workspace.Git(ctx, baseCwd, "rev-parse", "--verify", prep.stashSha)
-		if resolveErr != nil || strings.TrimSpace(sha) == "" {
-			abortErr := prep.abort(ctx)
-			return nil, errors.Join(fmt.Errorf("resolve created stash reference: %w", resolveErr), abortErr)
-		}
-		prep.stashSha = strings.TrimSpace(sha)
-	}
-
-	slug := workspace.NormalizeWorktreeSlug(firstNonEmptyStr(branchSlug, title, "thread-1"))
-	wsRec, _, wtErr := b.srv.createWorktreeWorkspaceWithSetup(ctx, baseCwd, chiefStrPtr(title), workspace.WorktreeIntentInput{
-		WorktreeSlug: slug,
-	}, nil, false)
-	if wtErr != nil {
-		abortErr := prep.abort(ctx)
-		return nil, errors.Join(wtErr, abortErr)
-	}
-	prep.workspace = wsRec
-	if prep.stashSha != "" {
-		if err := applyCarriedStash(ctx, wsRec.Cwd, prep.stashSha); err != nil {
-			abortErr := prep.abort(ctx)
-			return nil, errors.Join(fmt.Errorf("apply carried changes into Thread 1 worktree: %w", err), abortErr)
-		}
-		if err := verifyCarriedFiles(wsRec.Cwd, carried); err != nil {
-			abortErr := prep.abort(ctx)
-			return nil, errors.Join(fmt.Errorf("verify carried changes in Thread 1 worktree: %w", err), abortErr)
-		}
-	}
-	return prep, nil
-}
-
-func (s *Server) handleChiefMissionList(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req struct {
-		RequestID        string   `json:"requestId"`
-		ChiefAgentID     string   `json:"chiefAgentId"`
-		ProjectID        string   `json:"projectId"`
-		BaseWorkspaceID  string   `json:"baseWorkspaceId"`
-		Statuses         []string `json:"statuses"`
-		IncludeCompleted bool     `json:"includeCompleted"`
-	}
-	_ = json.Unmarshal(raw, &req)
-	if s.chief == nil {
-		_ = sendSessionMsg(ctx, sink, "chief.mission.list.response", map[string]any{
-			"requestId": req.RequestID, "missions": []chief.MissionSnapshot{}, "error": "chief orchestration not initialized",
-		})
-		return
-	}
-
-	all, err := s.chief.store.ListMissions()
-	if err != nil {
-		_ = sendSessionMsg(ctx, sink, "chief.mission.list.response", map[string]any{
-			"requestId": req.RequestID, "missions": []chief.MissionSnapshot{}, "error": err.Error(),
-		})
-		return
-	}
-
-	statusFilter := make(map[string]bool, len(req.Statuses))
-	for _, st := range req.Statuses {
-		if trimmed := strings.TrimSpace(st); trimmed != "" {
-			statusFilter[trimmed] = true
-		}
-	}
-
-	out := make([]chief.MissionSnapshot, 0, len(all))
-	for _, m := range all {
-		if req.ChiefAgentID != "" && m.ChiefAgentID != strings.TrimSpace(req.ChiefAgentID) {
-			continue
-		}
-		if req.ProjectID != "" && m.ProjectID != strings.TrimSpace(req.ProjectID) {
-			continue
-		}
-		if req.BaseWorkspaceID != "" && m.BaseWorkspaceID != strings.TrimSpace(req.BaseWorkspaceID) {
-			continue
-		}
-		if len(statusFilter) > 0 {
-			if !statusFilter[m.Status] {
-				continue
-			}
-		} else if !req.IncludeCompleted && (m.Status == chief.MissionStatusCompleted || m.Status == chief.MissionStatusCanceled) {
-			continue
-		}
-		out = append(out, s.chief.missionSnapshot(m))
-	}
-
-	_ = sendSessionMsg(ctx, sink, "chief.mission.list.response", map[string]any{
+	_ = sendSessionMsg(ctx, sink, "chief.get_status.response", map[string]any{
 		"requestId": req.RequestID,
-		"missions":  out,
-		"error":     nil,
+		"status":    status,
+		"error":     errStr,
 	})
 }
 
-func (s *Server) handleChiefMissionGet(ctx context.Context, sink frameSink, raw json.RawMessage) {
+func (s *Server) handleChiefTrigger(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var req struct {
-		RequestID     string `json:"requestId"`
-		MissionID     string `json:"missionId"`
-		IncludeEvents bool   `json:"includeEvents"`
-		EventsLimit   int    `json:"eventsLimit"`
-		AfterSeq      int64  `json:"afterSeq"`
+		RequestID string `json:"requestId"`
+		Action    string `json:"action"`
+		Force     bool   `json:"force"`
 	}
 	_ = json.Unmarshal(raw, &req)
 	if s.chief == nil {
-		_ = sendSessionMsg(ctx, sink, "chief.mission.get.response", map[string]any{
-			"requestId": req.RequestID, "mission": nil, "error": "chief orchestration not initialized",
-		})
-		return
-	}
-
-	m, err := s.chief.store.GetMission(strings.TrimSpace(req.MissionID))
-	if err != nil {
-		_ = sendSessionMsg(ctx, sink, "chief.mission.get.response", map[string]any{
-			"requestId": req.RequestID, "mission": nil, "error": err.Error(),
-		})
-		return
-	}
-	snap := s.chief.missionSnapshot(*m)
-	payload := map[string]any{
-		"requestId": req.RequestID,
-		"mission":   &snap,
-		"error":     nil,
-	}
-	if req.IncludeEvents || req.AfterSeq > 0 || req.EventsLimit > 0 {
-		events, evErr := s.chief.store.ReadEvents(m.ID, req.AfterSeq, req.EventsLimit)
-		if evErr != nil {
-			_ = sendSessionMsg(ctx, sink, "chief.mission.get.response", map[string]any{
-				"requestId": req.RequestID, "mission": nil, "error": evErr.Error(),
-			})
-			return
-		}
-		if events == nil {
-			events = []chief.Event{}
-		}
-		payload["events"] = events
-	}
-	_ = sendSessionMsg(ctx, sink, "chief.mission.get.response", payload)
-}
-
-func (s *Server) handleChiefMissionCreate(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req struct {
-		RequestID       string `json:"requestId"`
-		Goal            string `json:"goal"`
-		Title           string `json:"title"`
-		Tier            string `json:"tier"`
-		ChiefAgentID    string `json:"chiefAgentId"`
-		CallerAgentID   string `json:"callerAgentId"`
-		ProjectID       string `json:"projectId"`
-		BaseWorkspaceID string `json:"baseWorkspaceId"`
-		BaseCwd         string `json:"baseCwd"`
-		BaseBranch      string `json:"baseBranch"`
-	}
-	_ = json.Unmarshal(raw, &req)
-	if s.chief == nil {
-		_ = sendSessionMsg(ctx, sink, "chief.mission.create.response", map[string]any{
-			"requestId": req.RequestID, "mission": nil, "error": "chief orchestration not initialized",
-		})
-		return
-	}
-	actorID, actorErr := s.verifiedChiefActor(sink, req.CallerAgentID, false)
-	if actorErr != nil {
-		_ = sendSessionMsg(ctx, sink, "chief.mission.create.response", map[string]any{
-			"requestId": req.RequestID, "mission": nil, "error": actorErr.Error(),
-		})
-		return
-	}
-
-	goal := strings.TrimSpace(req.Goal)
-	if goal == "" {
-		_ = sendSessionMsg(ctx, sink, "chief.mission.create.response", map[string]any{
-			"requestId": req.RequestID, "mission": nil, "error": "goal is required",
-		})
-		return
-	}
-	tier := strings.TrimSpace(req.Tier)
-	if tier == "" {
-		tier = chief.TierL1
-	}
-	if tier != chief.TierL0 && tier != chief.TierL1 && tier != chief.TierL2 {
-		_ = sendSessionMsg(ctx, sink, "chief.mission.create.response", map[string]any{
-			"requestId": req.RequestID, "mission": nil, "error": fmt.Sprintf("invalid tier %q", tier),
-		})
-		return
-	}
-
-	chiefRec, _, err := s.chief.findOrEnsureChiefAgent(req.ChiefAgentID, actorID)
-	if err != nil {
-		_ = sendSessionMsg(ctx, sink, "chief.mission.create.response", map[string]any{
-			"requestId": req.RequestID, "mission": nil, "error": err.Error(),
-		})
-		return
-	}
-	projectID, wsID, cwd, branch, err := s.chief.resolveBaseTarget(ctx, req.ProjectID, req.BaseWorkspaceID, req.BaseCwd, req.BaseBranch, chiefRec)
-	if err != nil {
-		_ = sendSessionMsg(ctx, sink, "chief.mission.create.response", map[string]any{
-			"requestId": req.RequestID, "mission": nil, "error": err.Error(),
-		})
-		return
-	}
-
-	cfg, _, _ := chief.ParseRoutingConfig(s.store.LoadDaemonConfig())
-	landing := cfg.Landing
-	now := time.Now().UTC().Format(time.RFC3339Nano)
-	mission := chief.Mission{
-		ID:              chief.NewID("mis"),
-		Title:           firstNonEmptyStr(req.Title, goal),
-		Goal:            goal,
-		ChiefAgentID:    chiefRec.ID,
-		ProjectID:       projectID,
-		BaseWorkspaceID: wsID,
-		BaseCwd:         cwd,
-		BaseBranch:      branch,
-		Tier:            tier,
-		Status:          chief.MissionStatusActive,
-		Landing:         &landing,
-		Threads:         []chief.Thread{},
-		Cursors:         map[string]int64{},
-		CreatedAt:       now,
-		UpdatedAt:       now,
-	}
-	created, err := s.chief.store.CreateMission(mission)
-	if err != nil {
-		_ = sendSessionMsg(ctx, sink, "chief.mission.create.response", map[string]any{
-			"requestId": req.RequestID, "mission": nil, "error": err.Error(),
-		})
-		return
-	}
-	ev, _ := s.chief.store.AppendEvent(created.ID, chief.Event{
-		Kind:         chief.EventMissionCreated,
-		ActorAgentID: chiefStrPtr(firstNonEmptyStr(actorID, chiefRec.ID)),
-		Summary:      chief.ClampSummary(fmt.Sprintf("Created %s mission: %s", created.Tier, created.Title)),
-		Ts:           now,
-	})
-	latest, _ := s.chief.store.GetMission(created.ID)
-	if latest == nil {
-		latest = &created
-	}
-	s.chief.broadcastMissionUpdate(latest, &ev)
-	snap := s.chief.missionSnapshot(*latest)
-	_ = sendSessionMsg(ctx, sink, "chief.mission.create.response", map[string]any{
-		"requestId": req.RequestID,
-		"mission":   &snap,
-		"error":     nil,
-	})
-}
-
-func (s *Server) handleChiefMissionUpgrade(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req struct {
-		RequestID          string   `json:"requestId"`
-		MissionID          string   `json:"missionId"`
-		SoloAgentID        string   `json:"soloAgentId"`
-		CallerAgentID      string   `json:"callerAgentId"`
-		TargetTier         string   `json:"targetTier"`
-		DirtyPolicy        string   `json:"dirtyPolicy"`
-		Title              string   `json:"title"`
-		Goal               string   `json:"goal"`
-		AcceptanceCriteria []string `json:"acceptanceCriteria"`
-		OwnedPaths         []string `json:"ownedPaths"`
-		AuthorProfileID    string   `json:"authorProfileId"`
-		VerifierProfileID  string   `json:"verifierProfileId"`
-	}
-	_ = json.Unmarshal(raw, &req)
-	replyErr := func(errMsg string) {
-		_ = sendSessionMsg(ctx, sink, "chief.mission.upgrade.response", map[string]any{
-			"requestId": req.RequestID, "mission": nil, "createdThreadId": nil, "error": errMsg,
-		})
-	}
-	if s.chief == nil {
-		replyErr("chief orchestration not initialized")
-		return
-	}
-	actorID, actorErr := s.verifiedChiefActor(sink, req.CallerAgentID, false)
-	if actorErr != nil {
-		replyErr(actorErr.Error())
-		return
-	}
-	targetTier := strings.TrimSpace(req.TargetTier)
-	if targetTier != chief.TierL1 && targetTier != chief.TierL2 {
-		replyErr(fmt.Sprintf("invalid targetTier %q (expected L1 or L2)", req.TargetTier))
-		return
-	}
-
-	now := time.Now().UTC().Format(time.RFC3339Nano)
-	cfg, _, _ := chief.ParseRoutingConfig(s.store.LoadDaemonConfig())
-	landing := cfg.Landing
-
-	if soloID := strings.TrimSpace(req.SoloAgentID); soloID != "" {
-		soloRec, err := s.store.GetAgent(soloID)
-		if err != nil || soloRec == nil {
-			replyErr(fmt.Sprintf("solo agent not found: %s", soloID))
-			return
-		}
-		if soloRec.ArchivedAt != nil {
-			replyErr(fmt.Sprintf("solo agent is archived: %s", soloID))
-			return
-		}
-		chiefRec, chiefCreated, err := s.chief.findOrEnsureChiefAgent("", actorID)
-		if err != nil {
-			replyErr(err.Error())
-			return
-		}
-		cleanupCreatedChief := func(cause error) error {
-			if !chiefCreated {
-				return cause
-			}
-			if err := s.store.DeleteAgent(chiefRec.ID); err != nil {
-				return errors.Join(cause, fmt.Errorf("delete newly created Chief agent %s: %w", chiefRec.ID, err))
-			}
-			return cause
-		}
-		projectID, wsID, baseCwd, baseBranch, err := s.chief.resolveBaseTarget(ctx, "", soloRec.WorkspaceID, soloRec.Cwd, "", chiefRec)
-		if err != nil {
-			replyErr(cleanupCreatedChief(err).Error())
-			return
-		}
-		_, authorProf, verifierProf, err := s.chief.resolveThreadProfiles(req.AuthorProfileID, req.VerifierProfileID, soloRec.Provider)
-		if err != nil {
-			replyErr(cleanupCreatedChief(err).Error())
-			return
-		}
-
-		missionID := chief.NewID("mis")
-		threadID := chief.NewID("thr")
-		missionTitle := firstNonEmptyStr(req.Title, derefStr(soloRec.Title), "Upgraded mission")
-		missionGoal := firstNonEmptyStr(req.Goal, missionTitle)
-
-		mission := chief.Mission{
-			ID:              missionID,
-			Title:           missionTitle,
-			Goal:            missionGoal,
-			ChiefAgentID:    chiefRec.ID,
-			ProjectID:       projectID,
-			BaseWorkspaceID: wsID,
-			BaseCwd:         baseCwd,
-			BaseBranch:      baseBranch,
-			Tier:            targetTier,
-			Status:          chief.MissionStatusActive,
-			Landing:         &landing,
-			Threads:         []chief.Thread{},
-			Cursors:         map[string]int64{},
-			CreatedAt:       now,
-			UpdatedAt:       now,
-		}
-
-		var l2Prep *l2WorktreePreparation
-		if targetTier == chief.TierL1 {
-			adoptedAuthor, err := s.chief.adoptExistingAuthor(soloRec.ID, missionID, threadID, chiefRec.ID)
-			if err != nil {
-				replyErr(cleanupCreatedChief(err).Error())
-				return
-			}
-			verifierRec, err := s.chief.createWorkerRecord(missionID, threadID, chief.RoleVerifier, chiefRec.ID, wsID, baseCwd, missionTitle+" Verifier", verifierProf)
-			if err != nil {
-				replyErr(cleanupCreatedChief(err).Error())
-				return
-			}
-			mission.Threads = []chief.Thread{{
-				ID:                 threadID,
-				MissionID:          missionID,
-				Title:              missionTitle,
-				Goal:               missionGoal,
-				AcceptanceCriteria: nonNilSlice(req.AcceptanceCriteria),
-				OwnedPaths:         nonNilPaths(req.OwnedPaths),
-				WorkspaceID:        wsID,
-				Cwd:                baseCwd,
-				Branch:             baseBranch,
-				BaseRef:            baseBranch,
-				Isolation:          chief.IsolationNone,
-				Status:             chief.ThreadStatusAuthoring,
-				AuthorAgentID:      adoptedAuthor.ID,
-				VerifierAgentID:    verifierRec.ID,
-				AuthorProfileID:    authorProf.ID,
-				VerifierProfileID:  verifierProf.ID,
-				AuthorTier:         authorProf.Tier,
-				VerifierTier:       verifierProf.Tier,
-				LastProgressAt:     now,
-				CreatedAt:          now,
-				UpdatedAt:          now,
-			}}
-		} else {
-			prep, prepErr := s.chief.prepareL2Worktree(ctx, baseCwd, "", missionTitle, req.DirtyPolicy)
-			if prepErr != nil {
-				replyErr(cleanupCreatedChief(prepErr).Error())
-				return
-			}
-			l2Prep = prep
-			if chiefCreated {
-				prep.trackWorker(chiefRec.ID)
-			}
-			wtWs := prep.workspace
-			authorRec, createErr := s.chief.createWorkerRecord(missionID, threadID, chief.RoleAuthor, chiefRec.ID, wtWs.WorkspaceID, wtWs.Cwd, missionTitle+" Author", authorProf)
-			if createErr != nil {
-				replyErr(l2Prep.abortWith(ctx, createErr).Error())
-				return
-			}
-			prep.trackWorker(authorRec.ID)
-			verifierRec, createErr := s.chief.createWorkerRecord(missionID, threadID, chief.RoleVerifier, chiefRec.ID, wtWs.WorkspaceID, wtWs.Cwd, missionTitle+" Verifier", verifierProf)
-			if createErr != nil {
-				replyErr(l2Prep.abortWith(ctx, createErr).Error())
-				return
-			}
-			prep.trackWorker(verifierRec.ID)
-
-			wtBranch := derefStr(wtWs.Branch)
-			mission.Threads = []chief.Thread{{
-				ID:                 threadID,
-				MissionID:          missionID,
-				Title:              missionTitle,
-				Goal:               missionGoal,
-				AcceptanceCriteria: nonNilSlice(req.AcceptanceCriteria),
-				OwnedPaths:         nonNilPaths(req.OwnedPaths),
-				WorkspaceID:        wtWs.WorkspaceID,
-				Cwd:                wtWs.Cwd,
-				Branch:             wtBranch,
-				BaseRef:            baseBranch,
-				Isolation:          chief.IsolationWorktree,
-				Status:             chief.ThreadStatusAuthoring,
-				AuthorAgentID:      authorRec.ID,
-				VerifierAgentID:    verifierRec.ID,
-				AuthorProfileID:    authorProf.ID,
-				VerifierProfileID:  verifierProf.ID,
-				AuthorTier:         authorProf.Tier,
-				VerifierTier:       verifierProf.Tier,
-				LastProgressAt:     now,
-				CreatedAt:          now,
-				UpdatedAt:          now,
-			}}
-		}
-
-		created, err := s.chief.store.CreateMission(mission)
-		if err != nil {
-			if l2Prep != nil {
-				replyErr(l2Prep.abortWith(ctx, err).Error())
-			} else {
-				replyErr(cleanupCreatedChief(err).Error())
-			}
-			return
-		}
-		if l2Prep != nil {
-			if finalizeErr := l2Prep.commit(ctx); finalizeErr != nil {
-				slog.Error("finalize committed L2 solo upgrade", "err", finalizeErr)
-			}
-			l2Prep.startSetup()
-			if len(created.Threads) > 0 {
-				var attachments []map[string]any
-				if seedAtt := s.chief.seedContextFromAgent(*soloRec); seedAtt != nil {
-					attachments = append(attachments, seedAtt)
-				}
-				if promptErr := s.chief.promptAgentWithText(ctx, created.Threads[0].AuthorAgentID, fmt.Sprintf("Mission %s Thread %s: %s", created.ID, threadID, missionGoal), attachments); promptErr != nil {
-					slog.Error("prompt author after committed L2 solo upgrade", "err", promptErr)
-				}
-			}
-		}
-		_, _ = s.chief.store.AppendEvent(created.ID, chief.Event{
-			Kind:         chief.EventMissionCreated,
-			ActorAgentID: chiefStrPtr(firstNonEmptyStr(actorID, chiefRec.ID)),
-			Summary:      chief.ClampSummary(fmt.Sprintf("Promoted solo agent %s to %s mission %s", soloID, targetTier, created.ID)),
-			Ts:           now,
-		})
-		ev, _ := s.chief.store.AppendEvent(created.ID, chief.Event{
-			ThreadID:     chiefStrPtr(threadID),
-			Kind:         chief.EventTierUpgraded,
-			ActorAgentID: chiefStrPtr(firstNonEmptyStr(actorID, chiefRec.ID)),
-			Summary:      chief.ClampSummary(fmt.Sprintf("Upgraded solo agent %s to %s with thread %s", soloID, targetTier, threadID)),
-			Ts:           now,
-		})
-		latest, _ := s.chief.store.GetMission(created.ID)
-		if latest == nil {
-			latest = &created
-		}
-		s.chief.broadcastMissionUpdate(latest, &ev)
-		snap := s.chief.missionSnapshot(*latest)
-		_ = sendSessionMsg(ctx, sink, "chief.mission.upgrade.response", map[string]any{
-			"requestId":       req.RequestID,
-			"mission":         &snap,
-			"createdThreadId": &threadID,
-			"error":           nil,
-		})
-		return
-	}
-
-	missionID := strings.TrimSpace(req.MissionID)
-	if missionID == "" {
-		replyErr("either missionId or soloAgentId is required")
-		return
-	}
-	existing, err := s.chief.store.GetMission(missionID)
-	if err != nil || existing == nil {
-		replyErr(fmt.Sprintf("mission not found: %s", missionID))
-		return
-	}
-	if existing.Tier == targetTier {
-		snap := s.chief.missionSnapshot(*existing)
-		_ = sendSessionMsg(ctx, sink, "chief.mission.upgrade.response", map[string]any{
-			"requestId": req.RequestID, "mission": &snap, "createdThreadId": nil, "error": nil,
-		})
-		return
-	}
-	if tierOrder(targetTier) < tierOrder(existing.Tier) {
-		replyErr(fmt.Sprintf("cannot downgrade mission from %s to %s", existing.Tier, targetTier))
-		return
-	}
-
-	var createdThread *chief.Thread
-	var l2Prep *l2WorktreePreparation
-	var seedFrom *store.AgentRecord
-	if targetTier == chief.TierL2 {
-		threadTitle := firstNonEmptyStr(req.Title, existing.Title, "Thread 1")
-		threadGoal := firstNonEmptyStr(req.Goal, existing.Goal, threadTitle)
-
-		for _, th := range existing.Threads {
-			if th.AuthorAgentID != "" {
-				if rec, rErr := s.store.GetAgent(th.AuthorAgentID); rErr == nil && rec != nil {
-					seedFrom = rec
-					break
-				}
-			}
-		}
-
-		needThread := seedFrom != nil || strings.TrimSpace(req.Title) != "" || strings.TrimSpace(req.Goal) != ""
-		if needThread {
-			authorHint := ""
-			if seedFrom != nil {
-				authorHint = seedFrom.Provider
-			}
-			_, authorProf, verifierProf, pErr := s.chief.resolveThreadProfiles(req.AuthorProfileID, req.VerifierProfileID, authorHint)
-			if pErr != nil {
-				replyErr(pErr.Error())
-				return
-			}
-			prep, prepErr := s.chief.prepareL2Worktree(ctx, existing.BaseCwd, "", threadTitle, req.DirtyPolicy)
-			if prepErr != nil {
-				replyErr(prepErr.Error())
-				return
-			}
-			l2Prep = prep
-			wtWs := prep.workspace
-			threadID := chief.NewID("thr")
-			authorRec, aErr := s.chief.createWorkerRecord(existing.ID, threadID, chief.RoleAuthor, existing.ChiefAgentID, wtWs.WorkspaceID, wtWs.Cwd, threadTitle+" Author", authorProf)
-			if aErr != nil {
-				replyErr(l2Prep.abortWith(ctx, aErr).Error())
-				return
-			}
-			prep.trackWorker(authorRec.ID)
-			verifierRec, vErr := s.chief.createWorkerRecord(existing.ID, threadID, chief.RoleVerifier, existing.ChiefAgentID, wtWs.WorkspaceID, wtWs.Cwd, threadTitle+" Verifier", verifierProf)
-			if vErr != nil {
-				replyErr(l2Prep.abortWith(ctx, vErr).Error())
-				return
-			}
-			prep.trackWorker(verifierRec.ID)
-			createdThread = &chief.Thread{
-				ID:                 threadID,
-				MissionID:          existing.ID,
-				Title:              threadTitle,
-				Goal:               threadGoal,
-				AcceptanceCriteria: nonNilSlice(req.AcceptanceCriteria),
-				OwnedPaths:         nonNilPaths(req.OwnedPaths),
-				WorkspaceID:        wtWs.WorkspaceID,
-				Cwd:                wtWs.Cwd,
-				Branch:             derefStr(wtWs.Branch),
-				BaseRef:            existing.BaseBranch,
-				Isolation:          chief.IsolationWorktree,
-				Status:             chief.ThreadStatusAuthoring,
-				AuthorAgentID:      authorRec.ID,
-				VerifierAgentID:    verifierRec.ID,
-				AuthorProfileID:    authorProf.ID,
-				VerifierProfileID:  verifierProf.ID,
-				AuthorTier:         authorProf.Tier,
-				VerifierTier:       verifierProf.Tier,
-				LastProgressAt:     now,
-				CreatedAt:          now,
-				UpdatedAt:          now,
-			}
-		}
-	}
-
-	prevTier := existing.Tier
-	updated, err := s.chief.store.UpdateMission(existing.ID, func(m *chief.Mission) error {
-		m.Tier = targetTier
-		if createdThread != nil {
-			m.Threads = append(m.Threads, *createdThread)
-		}
-		m.UpdatedAt = now
-		return nil
-	})
-	if err != nil {
-		replyErr(l2Prep.abortWith(ctx, err).Error())
-		return
-	}
-	if l2Prep != nil {
-		if finalizeErr := l2Prep.commit(ctx); finalizeErr != nil {
-			slog.Error("finalize committed L2 mission upgrade", "missionId", updated.ID, "err", finalizeErr)
-		}
-		l2Prep.startSetup()
-		if createdThread != nil {
-			var attachments []map[string]any
-			if seedFrom != nil {
-				if seedAtt := s.chief.seedContextFromAgent(*seedFrom); seedAtt != nil {
-					attachments = append(attachments, seedAtt)
-				}
-			}
-			if len(attachments) > 0 || strings.TrimSpace(req.Goal) != "" {
-				if promptErr := s.chief.promptAgentWithText(ctx, createdThread.AuthorAgentID, fmt.Sprintf("Mission %s Thread %s: %s", updated.ID, createdThread.ID, createdThread.Goal), attachments); promptErr != nil {
-					slog.Error("prompt author after committed L2 mission upgrade", "missionId", updated.ID, "err", promptErr)
-				}
-			}
-		}
-	}
-	var createdTID *string
-	if createdThread != nil {
-		createdTID = &createdThread.ID
-	}
-	ev, _ := s.chief.store.AppendEvent(updated.ID, chief.Event{
-		ThreadID:     createdTID,
-		Kind:         chief.EventTierUpgraded,
-		ActorAgentID: chiefStrPtr(firstNonEmptyStr(actorID, updated.ChiefAgentID)),
-		Summary:      chief.ClampSummary(fmt.Sprintf("Upgraded mission %s from %s to %s", updated.ID, prevTier, targetTier)),
-		Ts:           now,
-	})
-	latest, _ := s.chief.store.GetMission(updated.ID)
-	if latest != nil {
-		updated = latest
-	}
-	s.chief.broadcastMissionUpdate(updated, &ev)
-	snap := s.chief.missionSnapshot(*updated)
-	_ = sendSessionMsg(ctx, sink, "chief.mission.upgrade.response", map[string]any{
-		"requestId":       req.RequestID,
-		"mission":         &snap,
-		"createdThreadId": createdTID,
-		"error":           nil,
-	})
-}
-
-func tierOrder(tier string) int {
-	switch tier {
-	case chief.TierL0:
-		return 0
-	case chief.TierL1:
-		return 1
-	case chief.TierL2:
-		return 2
-	default:
-		return -1
-	}
-}
-
-func (s *Server) handleChiefMissionResolveDecision(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req struct {
-		RequestID  string `json:"requestId"`
-		MissionID  string `json:"missionId"`
-		DecisionID string `json:"decisionId"`
-		OptionID   string `json:"optionId"`
-		Note       string `json:"note"`
-	}
-	_ = json.Unmarshal(raw, &req)
-	replyErr := func(errMsg string) {
-		_ = sendSessionMsg(ctx, sink, "chief.mission.resolve_decision.response", map[string]any{
-			"requestId": req.RequestID, "mission": nil, "error": errMsg,
-		})
-	}
-	if s.chief == nil {
-		replyErr("chief orchestration not initialized")
-		return
-	}
-	optionID := strings.TrimSpace(req.OptionID)
-	if optionID == "" {
-		replyErr("optionId is required")
-		return
-	}
-	s.mu.Lock()
-	_, agentBound := s.sinkAgentIDs[sink]
-	s.mu.Unlock()
-	if agentBound || !s.authorizationForSink(sink).Has("access.manage") {
-		replyErr("trusted operator required to resolve mission decisions")
-		return
-	}
-	now := time.Now().UTC().Format(time.RFC3339Nano)
-	var chiefAgentID, resolvedSummary, landingDecisionID, landingThreadID string
-	var landingStrategy, landingCommitMessage string
-	updated, err := s.chief.store.UpdateMission(strings.TrimSpace(req.MissionID), func(m *chief.Mission) error {
-		if m.PendingDecision == nil || m.PendingDecision.ResolvedAt != nil {
-			return errors.New("mission has no pending decision")
-		}
-		if dID := strings.TrimSpace(req.DecisionID); dID != "" && m.PendingDecision.ID != dID {
-			return fmt.Errorf("decision id mismatch: expected %s, got %s", m.PendingDecision.ID, dID)
-		}
-		if len(m.PendingDecision.Options) > 0 {
-			valid := false
-			for _, opt := range m.PendingDecision.Options {
-				if opt.ID == optionID {
-					valid = true
-					break
-				}
-			}
-			if !valid {
-				return fmt.Errorf("unknown decision option %q", optionID)
-			}
-		}
-		if m.PendingDecision.Kind == chief.LandingDecisionKind {
-			landingDecisionID = m.PendingDecision.ID
-			landingThreadID = derefStr(m.PendingDecision.ThreadID)
-			landingStrategy = m.PendingDecision.LandingStrategy
-			landingCommitMessage = m.PendingDecision.LandingCommitMessage
-		}
-		m.PendingDecision.ResolvedAt = &now
-		m.PendingDecision.SelectedOptionID = &optionID
-		m.PendingDecision.ResolutionNote = chiefStrPtr(req.Note)
-		if m.Status == chief.MissionStatusWaitingHuman {
-			m.Status = chief.MissionStatusActive
-		}
-		if m.SystemAttention != nil && m.SystemAttention.ResolvedAt == nil && m.SystemAttention.Kind == chief.AttentionKindPermissionBlocked {
-			m.SystemAttention.ResolvedAt = &now
-		}
-		if m.NotifiedIncidents != nil {
-			delete(m.NotifiedIncidents, "\x00"+chief.IncidentDecisionRequested)
-		}
-		chiefAgentID = m.ChiefAgentID
-		resolvedSummary = fmt.Sprintf("Decision %s resolved with option %q", m.PendingDecision.ID, optionID)
-		if strings.TrimSpace(req.Note) != "" {
-			resolvedSummary += ": " + strings.TrimSpace(req.Note)
-		}
-		m.UpdatedAt = now
-		return nil
-	})
-	if err != nil {
-		replyErr(err.Error())
-		return
-	}
-
-	ev, _ := s.chief.store.AppendEvent(updated.ID, chief.Event{
-		Kind:          chief.EventDecisionResolved,
-		TargetAgentID: chiefStrPtr(chiefAgentID),
-		Summary:       chief.ClampSummary(resolvedSummary),
-		Payload:       map[string]any{"optionId": optionID, "note": req.Note},
-		Ts:            now,
-	})
-	_ = s.chief.router.RingBell(ctx, updated.ID, chiefAgentID, "decision_resolved")
-	s.chief.reconcileChiefPermissionAttention(updated.ID)
-
-	var landErr error
-	if landingThreadID != "" && optionID == chief.LandingOptionApprove {
-		var result *chief.LandThreadResult
-		result, landErr = s.chief.landing.LandThread(ctx, chief.LandThreadInput{
-			MissionID:     updated.ID,
-			ThreadID:      landingThreadID,
-			Strategy:      landingStrategy,
-			CommitMessage: landingCommitMessage,
-			Approval:      chief.NewTrustedHumanApproval(),
-		})
-		if result != nil && result.Mission != nil {
-			updated = result.Mission
-		}
-		if landErr != nil {
-			landingFailure := landErr.Error()
-			persisted, persistErr := s.chief.store.UpdateMission(updated.ID, func(m *chief.Mission) error {
-				decision := m.PendingDecision
-				if decision == nil || decision.ID != landingDecisionID {
-					return fmt.Errorf("landing decision %s is no longer current", landingDecisionID)
-				}
-				if decision.ResolvedAt == nil || decision.SelectedOptionID == nil || *decision.SelectedOptionID != chief.LandingOptionApprove {
-					return fmt.Errorf("landing decision %s is no longer resolved as approved", landingDecisionID)
-				}
-				decision.LandingError = landingFailure
-				return nil
-			})
-			if persistErr != nil {
-				landErr = errors.Join(landErr, fmt.Errorf("persist landing outcome for decision %s: %w", landingDecisionID, persistErr))
-			} else {
-				updated = persisted
-			}
-		} else {
-			updated, landErr = s.reconcileChiefReadyThreads(ctx, updated.ID)
-		}
-	}
-	latest, _ := s.chief.store.GetMission(updated.ID)
-	if latest != nil {
-		updated = latest
-	}
-	s.chief.broadcastMissionUpdate(updated, &ev)
-	snap := s.chief.missionSnapshot(*updated)
-	var responseErr any
-	if landErr != nil {
-		responseErr = landErr.Error()
-	}
-	_ = sendSessionMsg(ctx, sink, "chief.mission.resolve_decision.response", map[string]any{
-		"requestId": req.RequestID,
-		"mission":   &snap,
-		"error":     responseErr,
-	})
-}
-
-func (s *Server) handleChiefThreadCreate(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req struct {
-		RequestID          string   `json:"requestId"`
-		MissionID          string   `json:"missionId"`
-		CallerAgentID      string   `json:"callerAgentId"`
-		Title              string   `json:"title"`
-		Goal               string   `json:"goal"`
-		AcceptanceCriteria []string `json:"acceptanceCriteria"`
-		OwnedPaths         []string `json:"ownedPaths"`
-		Isolation          string   `json:"isolation"`
-		BaseRef            string   `json:"baseRef"`
-		Branch             string   `json:"branch"`
-		AuthorProfileID    string   `json:"authorProfileId"`
-		VerifierProfileID  string   `json:"verifierProfileId"`
-		AuthorAgentID      string   `json:"authorAgentId"`
-		InitialPrompt      string   `json:"initialPrompt"`
-	}
-	_ = json.Unmarshal(raw, &req)
-	replyErr := func(errMsg string) {
-		_ = sendSessionMsg(ctx, sink, "chief.thread.create.response", map[string]any{
-			"requestId": req.RequestID, "mission": nil, "thread": nil, "error": errMsg,
-		})
-	}
-	if s.chief == nil {
-		replyErr("chief orchestration not initialized")
-		return
-	}
-	actorID, actorErr := s.verifiedChiefActor(sink, req.CallerAgentID, false)
-	if actorErr != nil {
-		replyErr(actorErr.Error())
-		return
-	}
-	title := strings.TrimSpace(req.Title)
-	goal := strings.TrimSpace(req.Goal)
-	if title == "" || goal == "" {
-		replyErr("title and goal are required")
-		return
-	}
-
-	m, err := s.chief.store.GetMission(strings.TrimSpace(req.MissionID))
-	if err != nil || m == nil {
-		replyErr(fmt.Sprintf("mission not found: %s", req.MissionID))
-		return
-	}
-	if m.Status == chief.MissionStatusCompleted || m.Status == chief.MissionStatusCanceled {
-		replyErr(fmt.Sprintf("mission %s is %s", m.ID, m.Status))
-		return
-	}
-
-	isolation := strings.TrimSpace(req.Isolation)
-	if isolation == "" {
-		if m.Tier == chief.TierL2 {
-			isolation = chief.IsolationWorktree
-		} else {
-			isolation = chief.IsolationNone
-		}
-	}
-	if isolation != chief.IsolationNone && isolation != chief.IsolationWorktree {
-		replyErr(fmt.Sprintf("invalid isolation %q", isolation))
-		return
-	}
-
-	authorHint := ""
-	if aid := strings.TrimSpace(req.AuthorAgentID); aid != "" {
-		if existingAuthor, aErr := s.store.GetAgent(aid); aErr == nil && existingAuthor != nil {
-			authorHint = existingAuthor.Provider
-		}
-	}
-	_, authorProf, verifierProf, pErr := s.chief.resolveThreadProfiles(req.AuthorProfileID, req.VerifierProfileID, authorHint)
-	if pErr != nil {
-		if errors.Is(pErr, chief.ErrVerifierTierBlocked) {
-			now := time.Now().UTC().Format(time.RFC3339Nano)
-			ev, _ := s.chief.store.AppendEvent(m.ID, chief.Event{
-				Kind:    chief.EventVerifierTierBlocked,
-				Summary: chief.ClampSummary(pErr.Error()),
-				Ts:      now,
-			})
-			_, _ = s.chief.router.RaiseIncident(ctx, m.ID, "", chief.SystemAttention{
-				Kind:     chief.AttentionKindVerifierTierBlocked,
-				Severity: chief.SeverityFatal,
-				Summary:  chief.ClampSummary(pErr.Error()),
-				Since:    now,
-			}, true)
-			if latest, _ := s.chief.store.GetMission(m.ID); latest != nil {
-				s.chief.broadcastMissionUpdate(latest, &ev)
-			}
-		}
-		replyErr(pErr.Error())
-		return
-	}
-
-	threadID := chief.NewID("thr")
-	wsID := m.BaseWorkspaceID
-	cwd := m.BaseCwd
-	branch := firstNonEmptyStr(req.Branch, m.BaseBranch)
-	baseRef := firstNonEmptyStr(req.BaseRef, m.BaseBranch)
-
-	prep := &l2WorktreePreparation{srv: s, baseCwd: m.BaseCwd}
-	var adoptedAuthor *store.AgentRecord
-	committed := false
-	rollbackDone := false
-	rollback := func() error {
-		if committed || rollbackDone {
-			return nil
-		}
-		rollbackDone = true
-		var errs []error
-		if adoptedAuthor != nil {
-			restored := *adoptedAuthor
-			s.mu.Lock()
-			if mp := s.agents[restored.ID]; mp != nil {
-				mp.record = restored
-			}
-			s.mu.Unlock()
-			if err := s.store.UpsertAgent(restored); err != nil {
-				errs = append(errs, fmt.Errorf("restore adopted author: %w", err))
-			} else {
-				s.broadcastAgentUpdate(restored)
-			}
-		}
-		if err := prep.abort(ctx); err != nil {
-			errs = append(errs, err)
-		}
-		return errors.Join(errs...)
-	}
-	defer func() { _ = rollback() }()
-	failCreate := func(cause error) {
-		if rollbackErr := rollback(); rollbackErr != nil {
-			cause = errors.Join(cause, fmt.Errorf("rollback incomplete: %w", rollbackErr))
-		}
-		replyErr(cause.Error())
-	}
-
-	if isolation == chief.IsolationWorktree {
-		slug := workspace.NormalizeWorktreeSlug(firstNonEmptyStr(req.Branch, title, threadID))
-		intent := workspace.WorktreeIntentInput{
-			WorktreeSlug: slug,
-			BranchName:   strings.TrimSpace(req.Branch),
-			RefName:      baseRef,
-		}
-		if intent.RefName != "" {
-			intent.Action = "branch-off"
-		}
-		wtWs, _, wtErr := s.createWorktreeWorkspace(ctx, m.BaseCwd, &title, intent, nil)
-		if wtErr != nil {
-			failCreate(wtErr)
-			return
-		}
-		wsID = wtWs.WorkspaceID
-		cwd = wtWs.Cwd
-		branch = derefStr(wtWs.Branch)
-		prep.workspace = wtWs
-	}
-
-	var authorRec store.AgentRecord
-	if aid := strings.TrimSpace(req.AuthorAgentID); aid != "" {
-		if existing, err := s.store.GetAgent(aid); err == nil && existing != nil {
-			original := *existing
-			adoptedAuthor = &original
-		}
-		adopted, aErr := s.chief.adoptExistingAuthor(aid, m.ID, threadID, m.ChiefAgentID)
-		if aErr != nil {
-			failCreate(aErr)
-			return
-		}
-		authorRec = adopted
-	} else {
-		createdAuthor, aErr := s.chief.createWorkerRecord(m.ID, threadID, chief.RoleAuthor, m.ChiefAgentID, wsID, cwd, title+" Author", authorProf)
-		if aErr != nil {
-			failCreate(aErr)
-			return
-		}
-		authorRec = createdAuthor
-		prep.trackWorker(authorRec.ID)
-	}
-
-	verifierRec, vErr := s.chief.createWorkerRecord(m.ID, threadID, chief.RoleVerifier, m.ChiefAgentID, wsID, cwd, title+" Verifier", verifierProf)
-	if vErr != nil {
-		failCreate(vErr)
-		return
-	}
-	prep.trackWorker(verifierRec.ID)
-
-	now := time.Now().UTC().Format(time.RFC3339Nano)
-	th := chief.Thread{
-		ID:                 threadID,
-		MissionID:          m.ID,
-		Title:              title,
-		Goal:               goal,
-		AcceptanceCriteria: nonNilSlice(req.AcceptanceCriteria),
-		OwnedPaths:         nonNilPaths(req.OwnedPaths),
-		WorkspaceID:        wsID,
-		Cwd:                cwd,
-		Branch:             branch,
-		BaseRef:            baseRef,
-		Isolation:          isolation,
-		Status:             chief.ThreadStatusAuthoring,
-		AuthorAgentID:      authorRec.ID,
-		VerifierAgentID:    verifierRec.ID,
-		AuthorProfileID:    authorProf.ID,
-		VerifierProfileID:  verifierProf.ID,
-		AuthorTier:         authorProf.Tier,
-		VerifierTier:       verifierProf.Tier,
-		LastProgressAt:     now,
-		CreatedAt:          now,
-		UpdatedAt:          now,
-	}
-
-	updated, uErr := s.chief.store.UpdateMission(m.ID, func(cur *chief.Mission) error {
-		cur.Threads = append(cur.Threads, th)
-		cur.UpdatedAt = now
-		return nil
-	})
-	if uErr != nil {
-		failCreate(uErr)
-		return
-	}
-	committed = true
-	ev, _ := s.chief.store.AppendEvent(m.ID, chief.Event{
-		ThreadID:      chiefStrPtr(th.ID),
-		Kind:          chief.EventThreadCreated,
-		ActorAgentID:  chiefStrPtr(firstNonEmptyStr(actorID, m.ChiefAgentID)),
-		TargetAgentID: chiefStrPtr(authorRec.ID),
-		Summary:       chief.ClampSummary(fmt.Sprintf("Created %s thread %s (%s)", isolation, th.Title, th.ID)),
-		Ts:            now,
-	})
-
-	var initialPromptError any
-	if initPrompt := strings.TrimSpace(req.InitialPrompt); initPrompt != "" {
-		if pErr := s.chief.promptAgentWithText(ctx, authorRec.ID, initPrompt, nil); pErr != nil {
-			initialPromptError = pErr.Error()
-		}
-	}
-
-	latest, _ := s.chief.store.GetMission(m.ID)
-	if latest != nil {
-		updated = latest
-	}
-	s.chief.broadcastMissionUpdate(updated, &ev)
-	snap := s.chief.missionSnapshot(*updated)
-	var thSnap *chief.ThreadSnapshot
-	for i := range snap.Threads {
-		if snap.Threads[i].ID == th.ID {
-			cp := snap.Threads[i]
-			thSnap = &cp
-			break
-		}
-	}
-	_ = sendSessionMsg(ctx, sink, "chief.thread.create.response", map[string]any{
-		"requestId":          req.RequestID,
-		"mission":            &snap,
-		"thread":             thSnap,
-		"initialPromptError": initialPromptError,
-		"error":              nil,
-	})
-}
-
-func (s *Server) handleChiefThreadSubmit(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req struct {
-		RequestID     string   `json:"requestId"`
-		ThreadID      string   `json:"threadId"`
-		MissionID     string   `json:"missionId"`
-		CallerAgentID string   `json:"callerAgentId"`
-		ChangedFiles  []string `json:"changedFiles"`
-		Summary       string   `json:"summary"`
-		Tests         string   `json:"tests"`
-		CommitSha     string   `json:"commitSha"`
-	}
-	_ = json.Unmarshal(raw, &req)
-	replyErr := func(errMsg string, violations []string, thSnap *chief.ThreadSnapshot) {
-		if len(violations) > 0 {
-			_ = sendSessionMsg(ctx, sink, "chief.thread.submit.response", map[string]any{
-				"requestId":           req.RequestID,
-				"accepted":            false,
-				"thread":              thSnap,
-				"ownershipViolations": violations,
-				"error":               errMsg,
-			})
-			return
-		}
-		_ = sendSessionMsg(ctx, sink, "chief.thread.submit.response", map[string]any{
+		_ = sendSessionMsg(ctx, sink, "chief.trigger.response", map[string]any{
 			"requestId": req.RequestID,
 			"accepted":  false,
-			"thread":    thSnap,
-			"error":     errMsg,
+			"status":    nil,
+			"message":   nil,
+			"error":     "chief service unavailable",
 		})
-	}
-	if s.chief == nil {
-		replyErr("chief orchestration not initialized", nil, nil)
 		return
 	}
-	actorID, actorErr := s.verifiedChiefActor(sink, req.CallerAgentID, true)
-	if actorErr != nil {
-		replyErr(actorErr.Error(), nil, nil)
-		return
-	}
-
-	m := s.chiefMissionForThread(req.MissionID, req.ThreadID)
-	var changedFiles []string
-	var changeErr error
-	if m != nil {
-		for _, th := range m.Threads {
-			if th.ID == req.ThreadID {
-				changedFiles, changeErr = authoritativeThreadChangedFiles(ctx, th)
-				break
-			}
+	var msg any
+	var runErr error
+	switch req.Action {
+	case "heartbeat", "heartbeat_run":
+		s.chief.mu.Lock()
+		hb := s.chief.heartbeat
+		s.chief.mu.Unlock()
+		if hb != nil {
+			go func() { _ = hb.Trigger(true) }()
+			msg = "Heartbeat check triggered."
 		}
-	}
-	if changeErr != nil {
-		var ownErr *chief.OwnershipError
-		if errors.As(changeErr, &ownErr) {
-			replyErr(ownErr.Error(), ownErr.Violations, nil)
-			return
+	case "heartbeat_pause":
+		s.chief.mu.Lock()
+		hb := s.chief.heartbeat
+		s.chief.mu.Unlock()
+		if hb != nil {
+			hb.Pause()
+			msg = "Heartbeat paused."
 		}
-		replyErr(changeErr.Error(), nil, nil)
-		return
-	}
-
-	updated, err := s.chief.router.SubmitThread(ctx, chief.SubmitThreadInput{
-		MissionID:    req.MissionID,
-		ThreadID:     req.ThreadID,
-		ActorAgentID: actorID,
-		Summary:      req.Summary,
-		Tests:        req.Tests,
-		CommitSha:    req.CommitSha,
-		ChangedFiles: changedFiles,
-	})
-	var thSnap *chief.ThreadSnapshot
-	lookupMission := updated
-	if lookupMission == nil {
-		if strings.TrimSpace(req.MissionID) != "" {
-			lookupMission, _ = s.chief.store.GetMission(strings.TrimSpace(req.MissionID))
-		} else {
-			lookupMission, _ = s.chief.store.FindMissionByThread(strings.TrimSpace(req.ThreadID))
+	case "heartbeat_resume":
+		s.chief.mu.Lock()
+		hb := s.chief.heartbeat
+		s.chief.mu.Unlock()
+		if hb != nil {
+			hb.Resume()
+			msg = "Heartbeat resumed."
 		}
-	}
-	if lookupMission != nil {
-		snap := s.chief.missionSnapshot(*lookupMission)
-		for i := range snap.Threads {
-			if snap.Threads[i].ID == req.ThreadID {
-				cp := snap.Threads[i]
-				thSnap = &cp
-				break
-			}
+	case "dream", "dream_run":
+		s.chief.mu.Lock()
+		ds := s.chief.dream
+		s.chief.mu.Unlock()
+		if ds != nil {
+			go func() {
+				_, _ = ds.Run(true)
+				s.chief.broadcastStatusUpdate()
+			}()
+			msg = "Dream consolidation started."
 		}
-	}
-
-	if err != nil {
-		if lookupMission != nil {
-			s.chief.broadcastMissionUpdate(lookupMission, nil)
+	case "sync_context", "reload_context":
+		runErr = chief.SyncWorkspaceContext(s.chief.workspaceDir())
+		if runErr == nil {
+			msg = "Workspace context synced into AGENTS.md."
 		}
-		var ownErr *chief.OwnershipError
-		if errors.As(err, &ownErr) {
-			replyErr(ownErr.Error(), ownErr.Violations, thSnap)
-			return
+	case "regenerate_pair_link", "telegram_regenerate_pairing":
+		s.chief.mu.Lock()
+		tg := s.chief.telegram
+		s.chief.mu.Unlock()
+		if tg != nil {
+			token := tg.RegeneratePairingToken()
+			msg = "Generated new pairing token: " + token
 		}
-		replyErr(err.Error(), nil, thSnap)
-		return
+	default:
+		runErr = fmt.Errorf("unsupported action %q", req.Action)
 	}
-
-	s.chief.broadcastMissionUpdate(updated, nil)
-	_ = sendSessionMsg(ctx, sink, "chief.thread.submit.response", map[string]any{
+	status := s.chief.StatusPayload(true)
+	s.chief.broadcastStatusUpdate()
+	var errVal any
+	if runErr != nil {
+		errVal = runErr.Error()
+	}
+	_ = sendSessionMsg(ctx, sink, "chief.trigger.response", map[string]any{
 		"requestId": req.RequestID,
-		"accepted":  true,
-		"thread":    thSnap,
-		"error":     nil,
+		"accepted":  runErr == nil,
+		"status":    status,
+		"message":   msg,
+		"error":     errVal,
 	})
 }
-
-func (s *Server) handleChiefThreadVerdict(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req struct {
-		RequestID       string   `json:"requestId"`
-		ThreadID        string   `json:"threadId"`
-		MissionID       string   `json:"missionId"`
-		CallerAgentID   string   `json:"callerAgentId"`
-		Outcome         string   `json:"outcome"`
-		Summary         string   `json:"summary"`
-		Issues          []string `json:"issues"`
-		CheckedCommands []string `json:"checkedCommands"`
-	}
-	_ = json.Unmarshal(raw, &req)
-	replyErr := func(errMsg string, escalated bool, thSnap *chief.ThreadSnapshot) {
-		_ = sendSessionMsg(ctx, sink, "chief.thread.verdict.response", map[string]any{
-			"requestId":        req.RequestID,
-			"accepted":         false,
-			"escalatedToChief": escalated,
-			"thread":           thSnap,
-			"error":            errMsg,
-		})
-	}
-	if s.chief == nil {
-		replyErr("chief orchestration not initialized", false, nil)
-		return
-	}
-	actorID, actorErr := s.verifiedChiefActor(sink, req.CallerAgentID, true)
-	if actorErr != nil {
-		replyErr(actorErr.Error(), false, nil)
-		return
-	}
-
-	var preMission *chief.Mission
-	if strings.TrimSpace(req.MissionID) != "" {
-		preMission, _ = s.chief.store.GetMission(strings.TrimSpace(req.MissionID))
-	} else {
-		preMission, _ = s.chief.store.FindMissionByThread(strings.TrimSpace(req.ThreadID))
-	}
-	if preMission == nil {
-		replyErr(fmt.Sprintf("thread not found: %s", req.ThreadID), false, nil)
-		return
-	}
-	var targetThread *chief.Thread
-	for i := range preMission.Threads {
-		if preMission.Threads[i].ID == req.ThreadID {
-			targetThread = &preMission.Threads[i]
-			break
-		}
-	}
-	if targetThread == nil {
-		replyErr(fmt.Sprintf("thread not found: %s", req.ThreadID), false, nil)
-		return
-	}
-
-	verifierID := firstNonEmptyStr(actorID, targetThread.VerifierAgentID)
-	mutated, details := s.chief.evaluateVerifierMutation(ctx, verifierID, targetThread.Cwd)
-
-	updated, err := s.chief.router.RecordVerdict(ctx, chief.VerdictInput{
-		MissionID:       preMission.ID,
-		ThreadID:        req.ThreadID,
-		ActorAgentID:    actorID,
-		Outcome:         req.Outcome,
-		Summary:         req.Summary,
-		Issues:          req.Issues,
-		CheckedCommands: req.CheckedCommands,
-		VerifierMutated: mutated,
-		MutationDetails: details,
-	})
-	if err != nil {
-		replyErr(err.Error(), false, nil)
-		return
-	}
-
-	s.chief.mu.Lock()
-	if base := s.chief.verifierBaselines[verifierID]; base != nil {
-		if mutated {
-			base.reported = true
-		} else {
-			base.verdictClean = true
-		}
-	}
-	s.chief.mu.Unlock()
-
-	var readyErr error
-	if !mutated && strings.EqualFold(strings.TrimSpace(req.Outcome), "pass") {
-		reconciled, err := s.reconcileChiefReadyThreads(ctx, updated.ID)
-		readyErr = err
-		if reconciled != nil {
-			updated = reconciled
-		}
-	}
-
-	s.chief.broadcastMissionUpdate(updated, nil)
-	snap := s.chief.missionSnapshot(*updated)
-	var thSnap *chief.ThreadSnapshot
-	var escalated bool
-	for i := range snap.Threads {
-		if snap.Threads[i].ID == req.ThreadID {
-			cp := snap.Threads[i]
-			thSnap = &cp
-			if mutated || (strings.EqualFold(strings.TrimSpace(req.Outcome), "reject") && cp.VerifyRejectCount >= 2) {
-				escalated = true
-			}
-			break
-		}
-	}
-
-	if mutated {
-		replyErr("verifier violated read-only contract: "+details, true, thSnap)
-		return
-	}
-	if readyErr != nil {
-		replyErr(readyErr.Error(), false, thSnap)
-		return
-	}
-	_ = sendSessionMsg(ctx, sink, "chief.thread.verdict.response", map[string]any{
-		"requestId":        req.RequestID,
-		"accepted":         true,
-		"escalatedToChief": escalated,
-		"thread":           thSnap,
-		"error":            nil,
-	})
-}
-
-func nonNilSlice(in []string) []string {
-	if len(in) == 0 {
-		return []string{}
-	}
-	out := make([]string, 0, len(in))
-	for _, s := range in {
-		if t := strings.TrimSpace(s); t != "" {
-			out = append(out, t)
-		}
-	}
-	return out
-}
-
-func nonNilPaths(in []string) []string {
-	if len(in) == 0 {
-		return []string{}
-	}
-	out := make([]string, 0, len(in))
-	for _, path := range in {
-		if path != "" {
-			out = append(out, path)
-		}
-	}
-	return out
-}
-
-func firstNonEmptyStr(values ...string) string {
-	for _, v := range values {
-		if trimmed := strings.TrimSpace(v); trimmed != "" {
-			return trimmed
-		}
-	}
-	return ""
-}
-
-func chiefStrPtr(v string) *string {
-	trimmed := strings.TrimSpace(v)
-	if trimmed == "" {
-		return nil
-	}
-	return &trimmed
-}
-
-func derefStr(p *string) string {
-	if p == nil {
-		return ""
-	}
-	return strings.TrimSpace(*p)
+func newChiefUUID() string {
+	var b [16]byte
+	_, _ = rand.Read(b[:])
+	b[6] = (b[6] & 0x0f) | 0x40
+	b[8] = (b[8] & 0x3f) | 0x80
+	return fmt.Sprintf("%s-%s-%s-%s-%s",
+		hex.EncodeToString(b[0:4]),
+		hex.EncodeToString(b[4:6]),
+		hex.EncodeToString(b[6:8]),
+		hex.EncodeToString(b[8:10]),
+		hex.EncodeToString(b[10:16]),
+	)
 }

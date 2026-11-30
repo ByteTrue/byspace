@@ -677,14 +677,15 @@ function TabChip({
   const testIdentity =
     tab.target.kind === "new_tab" ? tab.tabId : buildDeterministicWorkspaceTabId(tab.target);
   const navigate = useCallback(() => onNavigateTab(tab.tabId), [onNavigateTab, tab.tabId]);
+  const canClose = showCloseButton && presentation.closable;
   const close = useCallback(() => void onCloseTab(tab.tabId), [onCloseTab, tab.tabId]);
   const handleAuxClick = useCallback(
     (event: ReactMouseEvent) => {
-      if (event.button !== 1) return;
+      if (event.button !== 1 || !canClose) return;
       event.preventDefault();
       close();
     },
-    [close],
+    [canClose, close],
   );
   const handleHoverIn = useCallback(() => setHovered(true), []);
   const handleHoverOut = useCallback(() => setHovered(false), []);
@@ -694,9 +695,9 @@ function TabChip({
       minWidth: resolvedTabWidth,
       maxWidth: resolvedTabWidth,
       paddingLeft: TAB_CHIP_HORIZONTAL_PADDING,
-      paddingRight: TAB_CHIP_HORIZONTAL_PADDING + TAB_CLOSE_BUTTON_RESERVED_WIDTH,
+      paddingRight: TAB_CHIP_HORIZONTAL_PADDING + (canClose ? TAB_CLOSE_BUTTON_RESERVED_WIDTH : 0),
     }),
-    [resolvedTabWidth],
+    [canClose, resolvedTabWidth],
   );
   const listeners = dragHandleProps?.listeners as Record<string, unknown> | undefined;
   const attributes = dragHandleProps?.attributes as Record<string, unknown> | undefined;
@@ -753,7 +754,7 @@ function TabChip({
             )}
           </InfoHoverCardContent>
         </InfoHoverCard>
-        {showCloseButton ? (
+        {canClose ? (
           <TabCloseButton
             tabKey={tab.key}
             visible={showCloseControl}
@@ -817,8 +818,16 @@ function ResolvedDesktopTabChip({
   const { t } = useTranslation();
   const presentation = item.presentation;
   const resolvedTab = useMemo(
-    () => buildWorkspaceDesktopTabActions({ tab: item.tab, index, tabCount, ...handlers, labels }),
-    [handlers, index, item.tab, labels, tabCount],
+    () =>
+      buildWorkspaceDesktopTabActions({
+        tab: item.tab,
+        index,
+        tabCount,
+        closable: presentation.closable,
+        ...handlers,
+        labels,
+      }),
+    [handlers, index, item.tab, labels, presentation.closable, tabCount],
   );
   const rawTooltipLabel =
     presentation.titleState === "loading" ? t("common.states.loading") : presentation.tooltip;

@@ -23,6 +23,7 @@ export interface WorkspaceTabPresentation {
   titleState: "ready" | "loading";
   icon: ComponentType<PanelIconProps>;
   statusBucket: SidebarStateBucket | null;
+  closable: boolean;
 }
 
 interface WorkspaceTabPresentationResolverProps {
@@ -80,8 +81,10 @@ function WorkspaceTabPresentationResolverInner({
       titleState: descriptor.titleState,
       icon: descriptor.icon,
       statusBucket: descriptor.statusBucket,
+      closable: descriptor.closable !== false,
     }),
     [
+      descriptor.closable,
       descriptor.icon,
       descriptor.label,
       descriptor.tooltip,

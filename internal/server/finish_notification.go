@@ -9,7 +9,6 @@ import (
 
 	"github.com/ByteTrue/byspace/internal/agent/pi"
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
-	"github.com/ByteTrue/byspace/internal/chief"
 	"github.com/ByteTrue/byspace/internal/store"
 )
 
@@ -56,12 +55,6 @@ func (s *Server) notifyParentChildFinished(ctx context.Context, childID, turnKey
 
 	record, err := s.store.GetAgent(childID)
 	if err != nil || record == nil {
-		return
-	}
-	if _, _, _, isOrch := chief.OrchestrationMetaFromLabels(record.Labels); isOrch {
-		if s.chief != nil {
-			s.chief.HandleWorkerNotification(ctx, *record, reason)
-		}
 		return
 	}
 	parentID := record.ParentAgentID

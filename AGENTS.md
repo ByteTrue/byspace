@@ -66,6 +66,9 @@ At the start of non-trivial work, list `docs/` and skim anything relevant to the
 | [docs/docker.md](docs/docker.md)                                     | Self-hosted web+relay container, TLS, plain-HTTP tradeoffs, running the daemon in your own container           |
 | [docs/release.md](docs/release.md)                                   | Release playbook, draft releases, completion checklist                                                         |
 | [docs/terminal-activity.md](docs/terminal-activity.md)               | Terminal activity indicators — source-agnostic tracker, agent hook reporting, adding a new hook provider       |
+| [docs/agents/domain.md](docs/agents/domain.md)                       | Domain glossary and ADR layout for agent skills                                                                |
+| [docs/agents/issue-tracker.md](docs/agents/issue-tracker.md)         | GitHub Issues tracker configuration for agent skills                                                           |
+| [docs/agents/triage-labels.md](docs/agents/triage-labels.md)         | Canonical triage label names and lifecycle for agent skills                                                    |
 | [SECURITY.md](SECURITY.md)                                           | Relay threat model, E2E encryption, DNS rebinding, agent auth                                                  |
 
 ### Writing docs
@@ -140,12 +143,14 @@ and updating `next`, integrating it after a release, and releasing a hotfix from
   - `npm run build:relay` — rebuild the relay package's declarations.
   - Do not patch inferred callback parameters or add local duplicate types just to silence stale declaration errors.
 - **Go code is built with `make build`.** It produces `./.dev/bin/byspace`, which the e2e suite and `npm run cli` both use, so a Go change is invisible until you rebuild. `gofmt -w` is the Go formatter — `npm run format` only handles JS/TS.
+- **Spawn subprocesses in Go with `internal/proc.Command` (`proc.Command` / `proc.CommandContext`), never `os/exec.Command`.** In Windows GUI builds (`-H windowsgui`), raw `exec.Command` flashes a console window; `internal/proc/no_raw_exec_test.go` enforces this across `internal/`.
 - **Run `npm run format` before committing.** This repo uses Biome for formatting. Do not manually fix formatting — let the formatter handle it.
 - **Always use npm scripts for linting and formatting.** Do not run tools directly with `npx eslint`, `npx oxfmt`, `npx oxlint`, or package-local binaries. For targeted checks, pass file paths through the npm script:
   - `npm run lint -- web/src/agent-stream/message.tsx`
   - `npm run format:files -- AGENTS.md web/src/agent-stream/message.tsx`
 - **No version compatibility. App and daemon ship together.** Read [docs/protocol-compatibility.md](docs/protocol-compatibility.md) before touching `packages/protocol`. The short version:
   - Change both sides in the same commit. Removing fields, narrowing types, and requiring fields are all allowed. No COMPAT shims, no legacy wire names, no feature gates for old hosts.
+  - **After editing `packages/protocol`, run `npm run build:client` first** so `zod-aot` validators (`ws-outbound.aot.ts`) and cross-workspace `.d.ts` declarations regenerate before running `typecheck` or `audit`.
   - Wire schemas stay pure — no `.transform()`, `.catch()`, or `.preprocess()`. `server_info.features` carries runtime state (webPush keys, service-install support, tunnel opt-in) and catalogs (`agentRoleNames`), never version detection.
   - **New RPCs use dotted namespaces with direction suffixes.** Follow [docs/rpc-namespacing.md](docs/rpc-namespacing.md): `domain.provider.operation.request` pairs with `domain.provider.operation.response`. Existing flat RPC names will migrate over time; don't add new ones.
 

@@ -2,7 +2,12 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-import { handlerScopeFor, runAudit } from "./go-parity-audit.mjs";
+import {
+  auditInbound,
+  handlerScopeFor,
+  parseProtocolSchemas,
+  runAudit,
+} from "./go-parity-audit.mjs";
 
 // The remaining inbound gaps are all in subsystems this build does not implement (hub.*,
 // plugin.*, and a few optional fields). They are tracked by a baseline that is only allowed to
@@ -95,4 +100,43 @@ func (s *Server) handleTwo(ctx context.Context, sink frameSink, raw json.RawMess
 `;
   const scope = handlerScopeFor(source, "mine.request");
   assert.ok(!scope.includes("leakedField"), "the scope must stop at the function boundary");
+});
+
+test("flags missing z.enum values when the Go handler switches on that field", () => {
+  const protocol = `
+export const ActionSchema = z.enum(["run", "pause", "resume"]);
+export const TriggerRequestSchema = z.object({
+  type: z.literal("demo.trigger.request"),
+  requestId: z.string(),
+  action: ActionSchema,
+});
+`;
+  const goSource = `
+func (s *Server) dispatch(ctx context.Context, sink frameSink, msgType string, raw json.RawMessage) {
+	switch msgType {
+	case "demo.trigger.request":
+		s.handleDemoTrigger(ctx, sink, raw)
+	}
+}
+
+func (s *Server) handleDemoTrigger(ctx context.Context, sink frameSink, raw json.RawMessage) {
+	var req struct {
+		RequestID string \`json:"requestId"\`
+		Action    string \`json:"action"\`
+	}
+	_ = json.Unmarshal(raw, &req)
+	switch req.Action {
+	case "run", "pause":
+	}
+}
+`;
+  const schemas = parseProtocolSchemas(protocol);
+  const gaps = auditInbound(schemas, goSource, new Set(["TriggerRequestSchema"]));
+  assert.deepEqual(gaps, [
+    {
+      key: "demo.trigger.request",
+      schemaName: "TriggerRequestSchema",
+      missing: ["action=resume"],
+    },
+  ]);
 });

@@ -62,8 +62,8 @@ const usageText = `byspace — single-binary AI coding agent host, desktop & mob
                                   prompt the agent this runs in on a cadence
   byspace worktree <create|list|archive> [options]
                                   create, list and archive git worktree workspaces
-  byspace chief <mission|thread> ...
-                                  manage Chief Secretary missions and verification threads
+  byspace chief <status|cron|heartbeat|dream|memory> ...
+                                  manage Chief personal assistant, cron reminders, heartbeat, and memory
   byspace pair [--home <dir>] [--relay <host:port>] [--app-url <url>]
                                   print a remote pairing offer URL (#offer=...)
   byspace status                  alias for "byspace daemon status"

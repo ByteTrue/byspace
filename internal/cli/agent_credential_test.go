@@ -24,7 +24,7 @@ func TestCLITransportHumanFallsBackToSharedCredential(t *testing.T) {
 	}
 }
 
-func TestChiefCLIUnixSocketBindsAgentIdentity(t *testing.T) {
+func TestChiefCLIUnixSocketUsesAgentCredential(t *testing.T) {
 	homeDir := t.TempDir()
 	t.Setenv("BYSPACE_HOME", homeDir)
 	t.Setenv("BYSPACE_AGENT_ID", "agt_unix")
@@ -50,27 +50,27 @@ func TestChiefCLIUnixSocketBindsAgentIdentity(t *testing.T) {
 	}
 	mock := startMockChiefDaemonOnListener(t, listener, func(req map[string]any) mockChiefResponse {
 		return mockChiefResponse{
-			MessageType: "chief.thread.create.response",
+			MessageType: "chief.get_status.response",
 			Payload: map[string]any{
 				"requestId": req["requestId"],
-				"mission":   sampleMissionMap(nil),
-				"thread":    sampleThreadMap(nil),
-				"error":     nil,
+				"status": map[string]any{
+					"provider":     "pi",
+					"model":        "",
+					"thinking":     "",
+					"mode":         "yolo",
+					"workspaceDir": homeDir,
+					"mainAgentId":  "agt_main",
+				},
+				"error": nil,
 			},
 		}
 	})
 
-	code, stdout, stderr := runChiefCLI(t,
-		"thread", "create", "--addr", mock.addr,
-		"--mission", "msn_1", "--title", "Unix agent", "--goal", "Bind the caller", "--json",
-	)
+	code, stdout, stderr := runChiefCLI(t, "status", "--addr", mock.addr, "--json")
 	if code != 0 || stderr != "" {
 		t.Fatalf("unix-socket Chief CLI failed (%d): stdout=%q stderr=%q", code, stdout, stderr)
 	}
 	rec := mock.lastRequest(t)
-	if got := rec.Request["callerAgentId"]; got != "agt_unix" {
-		t.Fatalf("callerAgentId = %#v, want agt_unix", got)
-	}
 	if got := rec.Headers.Get("Authorization"); got != "Bearer agent-unix-token" {
 		t.Fatalf("Authorization = %q, want the agent credential", got)
 	}

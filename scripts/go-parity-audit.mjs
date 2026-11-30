@@ -33,7 +33,17 @@ export function parseInboundUnionMembers(source) {
   return members;
 }
 
+export function parseProtocolEnumMap(source) {
+  const enumDefs = new Map();
+  for (const m of source.matchAll(/(?:export\s+)?const\s+(\w+)\s*=\s*z\.enum\(\[([^\]]+)\]\)/g)) {
+    const values = [...m[2].matchAll(/"([^"]+)"/g)].map((entry) => entry[1]);
+    enumDefs.set(m[1], values);
+  }
+  return enumDefs;
+}
+
 export function parseProtocolSchemas(source) {
+  const enumDefs = parseProtocolEnumMap(source);
   const lines = source.split("\n");
   const schemas = [];
   for (let i = 0; i < lines.length; i++) {
@@ -41,6 +51,7 @@ export function parseProtocolSchemas(source) {
     if (!head) continue;
     let depth = 1;
     const fields = [];
+    const enumFields = [];
     let typeName = null;
     let statusName = null;
     for (let j = i + 1; j < lines.length && depth > 0; j++) {
@@ -51,6 +62,20 @@ export function parseProtocolSchemas(source) {
       if (statusLit && !statusName) statusName = statusLit[1];
       const field = line.match(/^\s{2}(\w+):\s/);
       if (field) fields.push(field[1]);
+      const inlineEnum = line.match(/^\s{2}(\w+):\s*z\.enum\(\[([^\]]+)\]\)/);
+      if (inlineEnum) {
+        enumFields.push({
+          field: inlineEnum[1],
+          values: [...inlineEnum[2].matchAll(/"([^"]+)"/g)].map((entry) => entry[1]),
+        });
+      }
+      const refEnum = line.match(/^\s{2}(\w+):\s*(\w+Schema)\b/);
+      if (refEnum && enumDefs.has(refEnum[2])) {
+        enumFields.push({
+          field: refEnum[1],
+          values: enumDefs.get(refEnum[2]),
+        });
+      }
       for (const ch of line) {
         if (ch === "{") depth++;
         else if (ch === "}") depth--;
@@ -62,6 +87,7 @@ export function parseProtocolSchemas(source) {
         key: typeName ?? statusName,
         kind: typeName ? "type" : "status",
         fields,
+        enumFields,
       });
     }
   }
@@ -166,6 +192,20 @@ export function auditInbound(schemas, goSource, inboundMembers) {
     const scope = handlerScopeFor(goSource, s.key);
     const scopeKeys = goKnownKeys(scope);
     const missing = s.fields.filter((f) => !IGNORED_FIELDS.has(f) && !scopeKeys.has(f));
+    for (const enumField of s.enumFields ?? []) {
+      const structMatch = scope.match(
+        new RegExp(`(\\w+)\\s+string\\s+\`json:"${enumField.field}(?:,[^"]*)?"\``),
+      );
+      if (!structMatch) continue;
+      const goField = structMatch[1];
+      const hasSwitch = new RegExp(`switch\\b[^\\n]*\\.${goField}\\b`).test(scope);
+      if (!hasSwitch) continue;
+      for (const val of enumField.values) {
+        if (!scope.includes(`"${val}"`)) {
+          missing.push(`${enumField.field}=${val}`);
+        }
+      }
+    }
     if (missing.length) rows.push({ key: s.key, schemaName: s.schemaName, missing });
   }
   return rows.sort((a, b) => b.missing.length - a.missing.length);

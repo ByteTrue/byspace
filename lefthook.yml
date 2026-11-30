@@ -32,3 +32,6 @@ pre-commit:
       run: gofmt -l -e {staged_files}
     - name: typecheck
       run: npm run typecheck
+    - name: go-parity
+      glob: "*.{go,ts}"
+      run: npm run audit:go-parity && npm run audit:emit

@@ -204,86 +204,81 @@
         "chief": {
           "type": "object",
           "properties": {
-            "defaultTier": {
+            "provider": {
               "type": "string",
               "enum": [
-                "L0",
-                "L1",
-                "L2"
+                "pi",
+                "opencode"
               ]
             },
-            "roles": {
-              "type": "object",
-              "propertyNames": {
-                "enum": [
-                  "chief",
-                  "author",
-                  "verifier",
-                  "integrator"
-                ]
-              },
-              "additionalProperties": {
-                "anyOf": [
-                  {
-                    "type": "object",
-                    "properties": {
-                      "primaryProfileId": {
-                        "type": "string",
-                        "minLength": 1
-                      },
-                      "fallbackProfileIds": {
-                        "type": "array",
-                        "items": {
-                          "type": "string",
-                          "minLength": 1
-                        }
-                      }
-                    },
-                    "required": [
-                      "primaryProfileId"
-                    ],
-                    "additionalProperties": false
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              }
+            "model": {
+              "type": "string"
             },
-            "stall": {
+            "thinkingOptionId": {
+              "type": "string"
+            },
+            "modeId": {
+              "type": "string"
+            },
+            "telegram": {
               "type": "object",
               "properties": {
-                "softWarningSec": {
-                  "type": "integer",
-                  "exclusiveMinimum": 0
+                "enabled": {
+                  "type": "boolean"
                 },
-                "hardRecoverySec": {
-                  "type": "integer",
-                  "exclusiveMinimum": 0
+                "token": {
+                  "type": "string"
+                },
+                "allowFrom": {
+                  "type": "string"
+                },
+                "defaultChatId": {
+                  "type": "integer"
+                },
+                "defaultSessionKey": {
+                  "type": "string"
+                },
+                "groupReplyAll": {
+                  "type": "boolean"
+                },
+                "showThinking": {
+                  "type": "boolean"
+                },
+                "showTools": {
+                  "type": "boolean"
                 }
               },
               "additionalProperties": false
             },
-            "landing": {
+            "heartbeat": {
               "type": "object",
               "properties": {
-                "requireHumanApproval": {
+                "enabled": {
                   "type": "boolean"
                 },
-                "mode": {
-                  "type": "string",
-                  "enum": [
-                    "merge_local",
-                    "open_pr"
-                  ]
+                "intervalMins": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 1440
+                }
+              },
+              "additionalProperties": false
+            },
+            "dream": {
+              "type": "object",
+              "properties": {
+                "enabled": {
+                  "type": "boolean"
                 },
-                "strategy": {
-                  "type": "string",
-                  "enum": [
-                    "squash",
-                    "merge",
-                    "rebase"
-                  ]
+                "intervalHours": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 168
+                },
+                "minEntries": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 1000
                 }
               },
               "additionalProperties": false
