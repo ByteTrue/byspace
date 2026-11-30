@@ -339,6 +339,21 @@ func TestApplyChangeFollowsSettings(t *testing.T) {
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatal("disabled pi hook survived")
 	}
+
+	// A stale file can exist with no switch in the current config. An explicit false must still
+	// remove it instead of being treated as "already off".
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(piExtensionMarker+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if results := ApplyChange(off, disabled); results["pi"] != nil {
+		t.Fatalf("uninstall failed: %v", results["pi"])
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("explicit false did not remove a stale hook")
+	}
 }
 
 // Agent config dirs are shared by every BySpace home, so startup must leave a provider this home

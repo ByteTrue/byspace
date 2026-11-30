@@ -119,16 +119,21 @@ func Sync(config map[string]any) map[string]error {
 	return results
 }
 
-// ApplyChange applies only the providers whose switch differs between two config snapshots.
+// ApplyChange applies the providers a settings save explicitly switches on or off.
 //
 // Called after a settings save: reconciling every provider would rewrite unrelated agent config
 // files on each save.
 func ApplyChange(previous, next map[string]any) map[string]error {
 	results := make(map[string]error)
 	for _, provider := range Providers {
-		before, _ := providerSwitch(previous["terminalAgentHooks"], provider.ID)
+		before, beforeSet := providerSwitch(previous["terminalAgentHooks"], provider.ID)
 		enabled, set := providerSwitch(next["terminalAgentHooks"], provider.ID)
-		if !set || before == enabled {
+		if !set {
+			continue
+		}
+		// An explicit false must remove the hook even when the saved config had no switch for it:
+		// a file can outlive the config that installed it, as the Node daemon's did.
+		if beforeSet && before == enabled {
 			continue
 		}
 		results[provider.ID] = applySetting(provider, enabled)
