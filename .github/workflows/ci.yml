@@ -88,6 +88,7 @@ jobs:
           scripts/relay-worker.test.mjs
           scripts/repo-config.test.mjs
           scripts/config-schema.test.mjs
+          scripts/terminal-hook-providers.test.mjs
           scripts/web-layout.test.mjs
           scripts/e2e-runnable.test.mjs
 

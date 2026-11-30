@@ -133,7 +133,7 @@ and updating `next`, integrating it after a release, and releasing a hotfix from
   - If you must run a broad suite, pipe output to a file and read it afterward: `npx vitest run <file> --bail=1 > /tmp/test-output.txt 2>&1` then read the file.
   - Never re-run a test suite that another agent already ran and reported green — trust the result.
   - For full suite verification, push to CI and check GitHub Actions instead.
-- **Always run typecheck and lint after every change.**
+- **Run the checks for the language you changed: `npm run typecheck` and `npm run lint` after JS/TS changes, and `gofmt -w` after Go changes.**
 - **Before handing back Go work, run `npm run audit`.** It chains the four checks that catch what unit tests miss: `go test ./...`, inbound field parity, outbound field parity, and real-browser conformance. Each one guards a different failure mode — a field the daemon does not parse, a field it does not send, and a payload that is sent but invalid. `--no-browser` skips the browser step when no daemon is running. 详见 `docs/go-parity-audit.md`。
 - **Build workspace packages before diagnosing cross-package type errors.** This repo consumes generated declarations across workspaces. If typecheck fails in a package that depends on another workspace, rebuild the owning stack first so `dist` declarations are current:
   - `npm run build:client` — rebuild protocol and client declarations.
