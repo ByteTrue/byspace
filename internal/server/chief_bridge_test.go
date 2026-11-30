@@ -5,10 +5,59 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	agentlabels "github.com/ByteTrue/byspace/internal/agent/labels"
+	"github.com/ByteTrue/byspace/internal/store"
 )
+
+func TestChiefBridgeEnsureMainAgentCreatesDedicatedSession(t *testing.T) {
+	srv := newTestServer(t, t.TempDir())
+	bridge := newChiefBridge(srv)
+	ws, err := bridge.homeWorkspace()
+	if err != nil || ws == nil {
+		t.Fatalf("load Home workspace: %v", err)
+	}
+
+	title := "Previous Chief session"
+	previous := store.AgentRecord{
+		ID: "previous-chief-session", Provider: "pi", Cwd: ws.Cwd, WorkspaceID: ws.WorkspaceID,
+		Title: &title, Labels: map[string]string{agentlabels.ChiefSessionKeyLabel: "previous"}, LastStatus: "idle",
+	}
+	if err := srv.store.UpsertAgent(previous); err != nil {
+		t.Fatal(err)
+	}
+
+	main, err := bridge.EnsureMainAgent()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if main == nil || main.ID == "" {
+		t.Fatal("expected a Chief main session with an ID")
+	}
+	if main.ID == previous.ID {
+		t.Fatalf("reused previous session %q as Chief main", previous.ID)
+	}
+	if !agentlabels.IsChiefMainSession(main.Labels) {
+		t.Fatalf("expected Chief main session label, got %v", main.Labels)
+	}
+	got, err := srv.store.GetAgent(previous.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got == nil || !reflect.DeepEqual(*got, previous) {
+		t.Fatalf("previous session changed: got %+v, want %+v", got, previous)
+	}
+
+	again, err := bridge.EnsureMainAgent()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.ID != main.ID {
+		t.Fatalf("got main session %q on second call, want %q", again.ID, main.ID)
+	}
+}
 
 func TestChiefBridgeEnsureMainAgentAndProtection(t *testing.T) {
 	srv := newTestServer(t, t.TempDir())

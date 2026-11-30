@@ -311,27 +311,6 @@ func (b *chiefBridge) EnsureMainAgent() (*store.AgentRecord, error) {
 			return a, nil
 		}
 	}
-	// Check if there is an existing unarchived root Chief agent in the Home workspace we can promote
-	for i := range agents {
-		a := &agents[i]
-		if a.WorkspaceID == ws.WorkspaceID && a.ArchivedAt == nil && a.ParentAgentID == nil {
-			if a.Labels == nil {
-				a.Labels = map[string]string{}
-			}
-			a.Labels[agentlabels.ChiefMainSessionLabel] = "true"
-			if a.Labels[agentlabels.ChiefSessionKeyLabel] == "" {
-				a.Labels[agentlabels.ChiefSessionKeyLabel] = "main"
-			}
-			if a.Title == nil || strings.TrimSpace(*a.Title) == "" {
-				title := "Chief"
-				a.Title = &title
-			}
-			a.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
-			_ = b.srv.store.UpsertAgent(*a)
-			return a, nil
-		}
-	}
-
 	rec := b.buildChiefAgentRecord(ws, "Chief", map[string]string{
 		agentlabels.ChiefMainSessionLabel: "true",
 		agentlabels.ChiefSessionKeyLabel:  "main",
