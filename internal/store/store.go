@@ -1207,12 +1207,6 @@ func daemonConfigFromDisk(disk map[string]any) map[string]any {
 		if _, hasEnabled := tun["enabled"].(bool); !hasEnabled {
 			tun["enabled"] = false
 		}
-		if tun["allowedPorts"] == nil {
-			tun["allowedPorts"] = []int{}
-		}
-		if tun["allowedTargets"] == nil {
-			tun["allowedTargets"] = []string{}
-		}
 	}
 	liftAgentSettings(cfg, disk["agents"])
 	if daemon, ok := disk["daemon"].(map[string]any); ok {
@@ -1299,9 +1293,7 @@ func daemonConfigDefaults() map[string]any {
 			"passwordSet": false,
 		},
 		"tunnel": map[string]any{
-			"enabled":        false,
-			"allowedPorts":   []int{},
-			"allowedTargets": []string{},
+			"enabled": false,
 		},
 	}
 }

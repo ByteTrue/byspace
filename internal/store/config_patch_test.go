@@ -410,7 +410,7 @@ func writeConfigFile(t *testing.T, dir, body string) {
 // destroyed the contents.
 func TestConfigWithUTF8BOMIsReadNotDiscarded(t *testing.T) {
 	dir := t.TempDir()
-	body := `{"version":1,"daemon":{"tunnel":{"enabled":true,"allowedPorts":[3425]},"auth":{"password":"$2a$12$abc"}}}`
+	body := `{"version":1,"daemon":{"tunnel":{"enabled":true},"auth":{"password":"$2a$12$abc"}}}`
 	if err := os.WriteFile(filepath.Join(dir, "config.json"), append([]byte{0xEF, 0xBB, 0xBF}, []byte(body)...), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -420,9 +420,6 @@ func TestConfigWithUTF8BOMIsReadNotDiscarded(t *testing.T) {
 	tunnel, _ := config["tunnel"].(map[string]any)
 	if tunnel["enabled"] != true {
 		t.Fatalf("tunnel = %#v, want the BOM-prefixed file to be read", config["tunnel"])
-	}
-	if ports, ok := tunnel["allowedPorts"].([]any); !ok || len(ports) != 1 {
-		t.Fatalf("allowedPorts = %#v (%T), want the configured port", tunnel["allowedPorts"], tunnel["allowedPorts"])
 	}
 	if s.DaemonPasswordHash() == "" {
 		t.Fatal("the password hash was lost")

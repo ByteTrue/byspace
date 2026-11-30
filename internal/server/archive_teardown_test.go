@@ -16,7 +16,7 @@ import (
 // Archiving used to write ArchivedAt and nothing else, leaving agents spending tokens and terminals
 // holding a pty for a workspace the user just archived.
 func TestTeardownArchivedWorkspaceArchivesAgents(t *testing.T) {
-	srv := newTunnelTestServer(t, nil)
+	srv := newTunnelTestServer(t, false)
 	dir := t.TempDir()
 
 	ws := store.WorkspaceRecord{
@@ -184,7 +184,7 @@ func TestNativeArchiveFailureArchiveTeardown(t *testing.T) {
 // on the wire, and a client that receives it drops the whole progress message — the setup tab then
 // claims it is still running forever.
 func TestStopWorkspaceSetupMarksFailed(t *testing.T) {
-	srv := newTunnelTestServer(t, nil)
+	srv := newTunnelTestServer(t, false)
 	snap := &setupSnapshot{WorkspaceID: "ws_1", Status: "running"}
 	srv.mu.Lock()
 	srv.setupSnapshots["ws_1"] = snap
@@ -218,7 +218,7 @@ func TestStopWorkspaceSetupMarksFailed(t *testing.T) {
 
 // One run per workspace: two concurrent setups race on the same node_modules and lockfiles.
 func TestSetupRunsAreDeduplicated(t *testing.T) {
-	srv := newTunnelTestServer(t, nil)
+	srv := newTunnelTestServer(t, false)
 	dir := t.TempDir()
 	ws := store.WorkspaceRecord{
 		WorkspaceID: "ws_1", Cwd: dir, DisplayName: "w", Kind: "directory",

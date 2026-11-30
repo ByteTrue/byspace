@@ -13,9 +13,7 @@ import (
 // for the OS default (minutes). The dial double waits for the supplied deadline because some networks
 // intercept TEST-NET-1 instead of dropping it, which makes a real-network test nondeterministic.
 func TestTargetDialRespectsTimeout(t *testing.T) {
-	target := NewTarget(func() bool { return true }, func() bool { return true }, func() []Endpoint {
-		return []Endpoint{{Host: "192.0.2.1", Port: 9}}
-	})
+	target := NewTarget(func() bool { return true }, func() bool { return true })
 	defer target.Close()
 	target.dialTimeout = 300 * time.Millisecond
 	target.dial = func(network, address string, timeout time.Duration) (net.Conn, error) {
@@ -56,7 +54,7 @@ func TestTargetIdleStreamCloses(t *testing.T) {
 	requireTCP(t)
 	port, stop := startEchoService(t)
 	defer stop()
-	target := NewTarget(func() bool { return true }, func() bool { return true }, loopbackAllowlist(port))
+	target := NewTarget(func() bool { return true }, func() bool { return true })
 	defer target.Close()
 	target.idleTimeout.Store(int64(200 * time.Millisecond))
 
@@ -135,7 +133,7 @@ func TestTargetActivityKeepsStreamAlive(t *testing.T) {
 	requireTCP(t)
 	port, stop := startEchoService(t)
 	defer stop()
-	target := NewTarget(func() bool { return true }, func() bool { return true }, loopbackAllowlist(port))
+	target := NewTarget(func() bool { return true }, func() bool { return true })
 	defer target.Close()
 	target.idleTimeout.Store(int64(300 * time.Millisecond))
 
@@ -195,7 +193,7 @@ func TestTargetDownstreamOnlyActivityKeepsStreamAlive(t *testing.T) {
 		}
 	}()
 
-	target := NewTarget(func() bool { return true }, func() bool { return true }, loopbackAllowlist(port))
+	target := NewTarget(func() bool { return true }, func() bool { return true })
 	defer target.Close()
 	target.idleTimeout.Store(int64(300 * time.Millisecond))
 

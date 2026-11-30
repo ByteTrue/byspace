@@ -25,7 +25,7 @@ func TestUpstreamResumesAfterPumpExit(t *testing.T) {
 	port, stop := startEchoService(t)
 	defer stop()
 
-	target := NewTarget(func() bool { return true }, func() bool { return true }, loopbackAllowlist(port))
+	target := NewTarget(func() bool { return true }, func() bool { return true })
 	defer target.Close()
 	// The pumps can outlive the test, so t.Logf here would race the test's own completion.
 	manager := NewManager("peer-test", "target-host", func(string, ...any) {})

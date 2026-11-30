@@ -136,7 +136,7 @@ func TestManagerAndTargetExchangeBytes(t *testing.T) {
 		}
 	}()
 
-	manager, target, _ := wireManagerToTarget(t, []Endpoint{{Port: servicePort}})
+	manager, target, _ := wireManagerToTarget(t)
 
 	if _, err := manager.AddForward(ForwardConfig{RemotePort: servicePort, Label: "echo"}); err != nil {
 		t.Fatal(err)
@@ -168,15 +168,15 @@ func TestManagerAndTargetExchangeBytes(t *testing.T) {
 }
 
 // A forward that names another machine on the peer's network reaches that machine: the manager puts
-// the host on the open frame, the target checks it against the allowlist and dials it, and the bytes
-// come back. Nothing here is a stub below the TCP service.
+// the host on the open frame, the target dials it, and the bytes come back. Nothing here is a stub
+// below the TCP service.
 func TestManagerReachesRemoteHostThroughTarget(t *testing.T) {
 	requireTCP(t)
 	// A second loopback address stands in for another machine on the target's network.
 	servicePort, stop := startEchoServiceOn(t, "127.0.0.2")
 	defer stop()
 
-	manager, _, _ := wireManagerToTarget(t, []Endpoint{{Host: "127.0.0.2", Port: servicePort}})
+	manager, _, _ := wireManagerToTarget(t)
 	if _, err := manager.AddForward(ForwardConfig{RemotePort: servicePort, RemoteHost: "127.0.0.2"}); err != nil {
 		t.Fatal(err)
 	}
@@ -209,18 +209,14 @@ func TestManagerReachesRemoteHostThroughTarget(t *testing.T) {
 // Frames from the manager are handed to the target and the target's replies come back into the
 // manager, which is the same shape the relay produces. Nothing is stubbed at the tunnel layer, so a
 // direction or opcode mismatch between the two shows up here.
-func wireManagerToTarget(t *testing.T, allowed []Endpoint) (*Manager, *Target, chan struct{}) {
+func wireManagerToTarget(t *testing.T) (*Manager, *Target, chan struct{}) {
 	t.Helper()
 	toTarget := make(chan Frame, 64)
 	toManager := make(chan Frame, 64)
 	stop := make(chan struct{})
 
 	manager := NewManager("peer-test", "target-host", t.Logf)
-	target := NewTarget(
-		func() bool { return true },
-		func() bool { return true },
-		func() []Endpoint { return allowed },
-	)
+	target := NewTarget(func() bool { return true }, func() bool { return true })
 	t.Cleanup(func() {
 		close(stop)
 		_ = manager.Close()
@@ -271,11 +267,11 @@ func TestOpenAckRoundTrip(t *testing.T) {
 		t.Fatalf("grant decoded as %+v ok=%v", ack, ok)
 	}
 
-	ack, ok = DecodeOpenAck(EncodeOpenAck(false, "192.168.1.9:22 is not in the tunnel allowlist."))
+	ack, ok = DecodeOpenAck(EncodeOpenAck(false, "This daemon is not authorized to forward that destination."))
 	if !ok || ack.Allowed {
 		t.Fatalf("denial decoded as %+v ok=%v", ack, ok)
 	}
-	if ack.Reason != "192.168.1.9:22 is not in the tunnel allowlist." {
+	if ack.Reason != "This daemon is not authorized to forward that destination." {
 		t.Fatalf("denial reason = %q", ack.Reason)
 	}
 

@@ -177,79 +177,6 @@ function formatHostPort(host: string, port: number | null): string {
   return value.includes(":") ? `[${value}]:${port ?? "—"}` : `${value}:${port ?? "—"}`;
 }
 
-// formatAllowedTarget is the allowlist's on-disk form: host:port, with brackets around an IPv6 host
-// so the daemon can split it.
-function formatAllowedTarget(host: string, port: number): string {
-  const value = host.trim().replace(/^\[|\]$/g, "");
-  return value.includes(":") ? `[${value}]:${port}` : `${value}:${port}`;
-}
-
-function parseAllowedTarget(raw: string): { host: string; port: number } | null {
-  const separator = raw.lastIndexOf(":");
-  if (separator < 0) {
-    return null;
-  }
-  const host = raw
-    .slice(0, separator)
-    .trim()
-    .replace(/^\[|\]$/g, "");
-  const port = parsePortToken(raw.slice(separator + 1).trim());
-  if (!host || port === null) {
-    return null;
-  }
-  return { host, port };
-}
-
-// parseTargetList reads the allowlist field. A bare port is this machine; host:port is another
-// machine on its network.
-function parseTargetList(raw: string): {
-  ports: number[];
-  targets: { host: string; port: number }[];
-} | null {
-  const tokens = raw
-    .split(/[\s,，]+/)
-    .map((s) => s.trim())
-    .filter((s) => s.length > 0);
-  if (tokens.length === 0) {
-    return null;
-  }
-  const ports: number[] = [];
-  const targets: { host: string; port: number }[] = [];
-  const addPort = (port: number) => {
-    if (!ports.includes(port)) {
-      ports.push(port);
-    }
-  };
-  for (const token of tokens) {
-    if (/^\d+$/.test(token)) {
-      const port = parsePortToken(token);
-      if (port === null) {
-        return null;
-      }
-      addPort(port);
-      continue;
-    }
-    const target = parseAllowedTarget(token);
-    if (!target || /[^A-Za-z0-9.:_-]/.test(target.host)) {
-      return null;
-    }
-    if (isLoopbackTargetHost(target.host)) {
-      addPort(target.port);
-      continue;
-    }
-    if (!targets.some((t) => t.host === target.host && t.port === target.port)) {
-      targets.push(target);
-    }
-  }
-  return { ports, targets };
-}
-
-interface AllowedRow {
-  kind: "port" | "target";
-  host: string;
-  port: number;
-}
-
 export function TunnelsScreen(): ReactElement {
   const isFocused = useIsFocused();
   if (!isFocused) {
@@ -517,7 +444,6 @@ function TunnelsEnabledBody({
           onRemoved={onRemoved}
         />
       </SettingsSection>
-      <AllowlistSection serverId={localDaemonServerId} />
     </div>
   );
 }
@@ -823,182 +749,6 @@ function TunnelRow({
   );
 }
 
-function AllowlistSection({ serverId }: { serverId: string }): ReactElement | null {
-  const { t } = useTranslation();
-  const { config, patchConfig } = useDaemonConfig(serverId);
-  const [draft, setDraft] = useState("");
-  const handleDraftInput = useCallback(
-    (event: ChangeEvent<HTMLInputElement>) => setDraft(event.target.value),
-    [setDraft],
-  );
-  const [resetSeq, setResetSeq] = useState(0);
-  const [error, setError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
-
-  const allowedPorts = useMemo(() => config?.tunnel?.allowedPorts ?? [], [config]);
-  const allowedTargets = useMemo(() => config?.tunnel?.allowedTargets ?? [], [config]);
-  const rows = useMemo<AllowedRow[]>(() => {
-    const parsed: AllowedRow[] = allowedPorts.map((port) => ({
-      kind: "port",
-      host: DEFAULT_LISTEN_HOST,
-      port,
-    }));
-    for (const text of allowedTargets) {
-      const target = parseAllowedTarget(text);
-      if (target) {
-        parsed.push({ kind: "target", host: target.host, port: target.port });
-      }
-    }
-    return parsed;
-  }, [allowedPorts, allowedTargets]);
-
-  const addTargetsAsync = useCallback(async () => {
-    const parsed = parseTargetList(draft);
-    if (!parsed) {
-      setError(t("tunnels.allowlist.invalidPort"));
-      return;
-    }
-    const mergedPorts = [...allowedPorts];
-    for (const port of parsed.ports) {
-      if (!mergedPorts.includes(port)) {
-        mergedPorts.push(port);
-      }
-    }
-    mergedPorts.sort((a, b) => a - b);
-    const mergedTargets = [...allowedTargets];
-    for (const target of parsed.targets) {
-      const text = formatAllowedTarget(target.host, target.port);
-      if (!mergedTargets.includes(text)) {
-        mergedTargets.push(text);
-      }
-    }
-    mergedTargets.sort();
-    if (
-      mergedPorts.length === allowedPorts.length &&
-      mergedTargets.length === allowedTargets.length
-    ) {
-      setDraft("");
-      setResetSeq((n) => n + 1);
-      setError(null);
-      return;
-    }
-    setSaving(true);
-    try {
-      await patchConfig({ tunnel: { allowedPorts: mergedPorts, allowedTargets: mergedTargets } });
-      setDraft("");
-      setResetSeq((n) => n + 1);
-      setError(null);
-    } catch {
-      setError(t("tunnels.allowlist.saveFailed"));
-    } finally {
-      setSaving(false);
-    }
-  }, [draft, allowedPorts, allowedTargets, patchConfig, t]);
-
-  const addTargets = useCallback(() => {
-    void addTargetsAsync();
-  }, [addTargetsAsync]);
-  const handleAddTargetsEnter = useCallback(
-    (event: KeyboardEvent<HTMLInputElement>) => {
-      if (event.key === "Enter" && !event.nativeEvent.isComposing) addTargets();
-    },
-    [addTargets],
-  );
-
-  const removeRow = useCallback(
-    async (row: AllowedRow) => {
-      setSaving(true);
-      try {
-        if (row.kind === "port") {
-          await patchConfig({
-            tunnel: { allowedPorts: allowedPorts.filter((p) => p !== row.port) },
-          });
-        } else {
-          const text = formatAllowedTarget(row.host, row.port);
-          await patchConfig({
-            tunnel: { allowedTargets: allowedTargets.filter((target) => target !== text) },
-          });
-        }
-      } catch {
-        setError(t("tunnels.allowlist.saveFailed"));
-      } finally {
-        setSaving(false);
-      }
-    },
-    [allowedPorts, allowedTargets, patchConfig, t],
-  );
-  const makeRemoveRowHandler = useCallback(
-    (row: AllowedRow) => () => {
-      void removeRow(row);
-    },
-    [removeRow],
-  );
-
-  if (!config) {
-    return null;
-  }
-
-  return (
-    <SettingsSection title={t("tunnels.allowlist.title")}>
-      <ItemGroup>
-        <Item variant="outline" className="gap-2">
-          <Input
-            className="flex-1"
-            defaultValue={draft}
-            key={resetSeq}
-            onChange={handleDraftInput}
-            onKeyDown={handleAddTargetsEnter}
-            placeholder={t("tunnels.allowlist.portPlaceholder")}
-            data-testid="tunnels-allowlist-input"
-          />
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={addTargets}
-            disabled={saving || draft.trim().length === 0}
-          >
-            {saving ? t("tunnels.allowlist.saving") : t("tunnels.allowlist.add")}
-          </Button>
-        </Item>
-        {rows.length === 0 ? (
-          <Item variant="outline">
-            <span className="text-xs leading-[normal] text-muted-foreground">
-              {t("tunnels.allowlist.empty")}
-            </span>
-          </Item>
-        ) : (
-          rows.map((row) => (
-            <Item variant="outline" key={row.kind + ":" + row.host + ":" + row.port}>
-              <div className="flex flex-1 flex-row items-center gap-3">
-                <Badge variant="secondary">{formatHostPort(row.host, row.port)}</Badge>
-                {row.kind === "port" ? (
-                  <span className="text-xs leading-[normal] text-muted-foreground">
-                    {t("tunnels.allowlist.port", { port: row.port })}
-                  </span>
-                ) : undefined}
-              </div>
-              <Button
-                variant="ghost"
-                size="xs"
-                onClick={makeRemoveRowHandler(row)}
-                disabled={saving}
-              >
-                {TRASH_ICON}
-              </Button>
-            </Item>
-          ))
-        )}
-      </ItemGroup>
-      {error ? (
-        <span className="block mt-2 text-xs leading-[normal] text-red-300">{error}</span>
-      ) : undefined}
-      <span className="block mt-2 text-xs leading-[normal] text-muted-foreground">
-        {t("tunnels.allowlist.hint")}
-      </span>
-    </SettingsSection>
-  );
-}
-
 const PASTE_OFFER_OPTION_ID = "paste-offer";
 
 async function createTunnelFromOffer(input: {
@@ -1088,8 +838,8 @@ function RemoteHostField({
       />
       <span className="text-xs leading-[normal] text-muted-foreground">
         {isZh
-          ? "对端网络上要连的机器。对端的白名单需要放行这个地址和端口。"
-          : "The machine to reach on the paired host's network. Its allowlist must include this destination."}
+          ? "对端网络上要连的机器，留空表示对端本机。"
+          : "The machine to reach on the paired host's network. Empty means the paired host itself."}
       </span>
     </Field>
   );

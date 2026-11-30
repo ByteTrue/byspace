@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
-	"strconv"
 	"strings"
 
 	"github.com/ByteTrue/byspace/internal/tunnel"
@@ -61,10 +60,6 @@ func (s *Server) tunnelTarget() *tunnel.Target {
 			return s.tunnelsEnabled
 		},
 		func() bool { return s.daemonPasswordHash() != "" },
-		func() []tunnel.Endpoint {
-			config := s.store.LoadDaemonConfig()
-			return tunnelEndpoints(config)
-		},
 	)
 	s.tunnelTargetServer = target
 	s.mu.Unlock()
@@ -90,53 +85,6 @@ func (s *Server) tunnelOpenAuthorized(peerKey string, payload []byte) bool {
 		return false
 	}
 	return s.tunnelGrants().Allowed(peerKey, host, port)
-}
-
-// tunnelEndpoints reads the forwarded-destination whitelist from config.
-//
-// allowedPorts are this machine's own ports; allowedTargets are "host:port" destinations elsewhere
-// on its network. Read through a helper rather than inline so the shape stays in one place: a config
-// edit must apply to the next open without a restart, which rules out caching it on the target.
-func tunnelEndpoints(config map[string]any) []tunnel.Endpoint {
-	if config == nil {
-		return nil
-	}
-	raw, ok := config["tunnel"].(map[string]any)
-	if !ok {
-		return nil
-	}
-	endpoints := make([]tunnel.Endpoint, 0, 8)
-	if list, ok := raw["allowedPorts"].([]any); ok {
-		for _, item := range list {
-			switch value := item.(type) {
-			case float64:
-				endpoints = append(endpoints, tunnel.Endpoint{Port: int(value)})
-			case int:
-				endpoints = append(endpoints, tunnel.Endpoint{Port: value})
-			}
-		}
-	}
-	if list, ok := raw["allowedTargets"].([]any); ok {
-		for _, item := range list {
-			text, ok := item.(string)
-			if !ok {
-				continue
-			}
-			host, portText, splitErr := net.SplitHostPort(strings.TrimSpace(text))
-			if splitErr != nil {
-				continue
-			}
-			port, convErr := strconv.Atoi(portText)
-			if convErr != nil || port < 1 || port > 65535 {
-				continue
-			}
-			endpoints = append(endpoints, tunnel.Endpoint{Host: host, Port: port})
-		}
-	}
-	if len(endpoints) == 0 {
-		return nil
-	}
-	return endpoints
 }
 
 // ApplyTunnelConfig reconciles the tunnel gate with the stored config.

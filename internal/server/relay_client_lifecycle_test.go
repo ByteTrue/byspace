@@ -640,7 +640,7 @@ func TestRelayTunnelForwardsConcurrentStreams(t *testing.T) {
 	srv.tunnelsEnabled = true
 	srv.mu.Unlock()
 	setDaemonPassword(t, srv, "tunnel-secret")
-	srv.store.SaveDaemonConfig(map[string]any{"tunnel": map[string]any{"enabled": true, "allowedPorts": []any{port}}})
+	srv.store.SaveDaemonConfig(map[string]any{"tunnel": map[string]any{"enabled": true}})
 	srv.ApplyTunnelConfig()
 
 	peer := newRelayTestClient(t, ctx, relayURL, srv, "tunnel-peer")
@@ -721,7 +721,7 @@ func TestTwoDaemonsResumeStreamAfterRelaySocketLoss(t *testing.T) {
 	continueResponse := make(chan struct{})
 	port, stop := startPausableSSEPort(t, continueResponse)
 	defer stop()
-	target := newTunnelTestServer(t, map[string]any{"enabled": true, "allowedPorts": []any{port}})
+	target := newTunnelTestServer(t, true)
 	if err := target.store.SetDaemonPasswordHash(mustHashPassword(t, relayTestPassword)); err != nil {
 		t.Fatal(err)
 	}
@@ -731,13 +731,13 @@ func TestTwoDaemonsResumeStreamAfterRelaySocketLoss(t *testing.T) {
 	defer cancel()
 	go func() { _ = target.ConnectRelay(ctx, relayURL) }()
 
-	initiator := newTunnelTestServer(t, map[string]any{"enabled": true})
+	initiator := newTunnelTestServer(t, true)
 	if err := initiator.store.SetDaemonPasswordHash(mustHashPassword(t, relayTestPassword)); err != nil {
 		t.Fatal(err)
 	}
 	initiator.ApplyTunnelConfig()
-	// The target authorizes the peer's key for this port. The allowlist says which ports this host
-	// may expose at all; a grant says who may open one.
+	// The grant is the only gate on a relay peer: it holds no password, so the target
+	// decides per destination which peer may open it.
 	if err := target.tunnelGrants().Allow(tunnelKeyOf(t, initiator), "", port); err != nil {
 		t.Fatal(err)
 	}
@@ -800,7 +800,7 @@ func TestTwoDaemonsResumeStreamsAfterRelaySocketLoss(t *testing.T) {
 func testTwoDaemonsForwardConcurrentStreamsOverRelay(t *testing.T, interrupt bool) {
 	port, stop := startSSEPort(t)
 	defer stop()
-	target := newTunnelTestServer(t, map[string]any{"enabled": true, "allowedPorts": []any{port}})
+	target := newTunnelTestServer(t, true)
 	if err := target.store.SetDaemonPasswordHash(mustHashPassword(t, relayTestPassword)); err != nil {
 		t.Fatal(err)
 	}
@@ -810,16 +810,13 @@ func testTwoDaemonsForwardConcurrentStreamsOverRelay(t *testing.T, interrupt boo
 	defer cancel()
 	go func() { _ = target.ConnectRelay(ctx, relayURL) }()
 
-	initiator := newTunnelTestServer(t, map[string]any{"enabled": true})
+	initiator := newTunnelTestServer(t, true)
 	if err := initiator.store.SetDaemonPasswordHash(mustHashPassword(t, relayTestPassword)); err != nil {
 		t.Fatal(err)
 	}
-	if err := target.tunnelGrants().Allow(tunnelKeyOf(t, initiator), "", port); err != nil {
-		t.Fatal(err)
-	}
 	initiator.ApplyTunnelConfig()
-	// The target authorizes the peer's key for this port. The allowlist says which ports this host
-	// may expose at all; a grant says who may open one.
+	// The grant is the only gate on a relay peer: it holds no password, so the target
+	// decides per destination which peer may open it.
 	if err := target.tunnelGrants().Allow(tunnelKeyOf(t, initiator), "", port); err != nil {
 		t.Fatal(err)
 	}

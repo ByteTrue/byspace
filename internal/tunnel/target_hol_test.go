@@ -33,7 +33,7 @@ func TestTargetSlowStreamDoesNotBlockOthers(t *testing.T) {
 	portB, stopB := startEchoService(t)
 	defer stopB()
 
-	target := NewTarget(func() bool { return true }, func() bool { return true }, loopbackAllowlist(portA, portB))
+	target := NewTarget(func() bool { return true }, func() bool { return true })
 	defer target.Close()
 
 	out := make(chan Frame, 256)
@@ -112,7 +112,7 @@ func TestTargetHalfCloseDrainsQueuedWrites(t *testing.T) {
 		_, _ = conn.Write([]byte("done"))
 	}()
 
-	target := NewTarget(func() bool { return true }, func() bool { return true }, loopbackAllowlist(port))
+	target := NewTarget(func() bool { return true }, func() bool { return true })
 	defer target.Close()
 	out := make(chan Frame, 16)
 	send := func(frame Frame) error { out <- frame; return nil }

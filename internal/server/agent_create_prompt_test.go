@@ -12,7 +12,7 @@ import (
 
 func TestCreateAgentSubmitsImageOnlyInitialPrompt(t *testing.T) {
 	t.Setenv("BYSPACE_NODE_ENV", "development")
-	srv := newTunnelTestServer(t, nil)
+	srv := newTunnelTestServer(t, false)
 	sink := &recordingSink{}
 	raw := []byte(`{
 		"requestId": "image-only-initial-prompt",
@@ -38,7 +38,7 @@ func TestCreateAgentSubmitsImageOnlyInitialPrompt(t *testing.T) {
 
 func TestCreateAgentFailsWhenInitialPromptIsRejected(t *testing.T) {
 	t.Setenv("BYSPACE_NODE_ENV", "development")
-	srv := newTunnelTestServer(t, nil)
+	srv := newTunnelTestServer(t, false)
 	sink := &recordingSink{}
 	raw := []byte(`{
 		"requestId": "reject-initial-prompt",
@@ -105,7 +105,7 @@ func (s *gatedStateSession) GetState(ctx context.Context) (*sdk.SessionState, er
 }
 
 func TestDiscardedAgentCannotBeRecreatedByPersistenceSync(t *testing.T) {
-	srv := newTunnelTestServer(t, nil)
+	srv := newTunnelTestServer(t, false)
 	cwd := t.TempDir()
 	session := &gatedStateSession{
 		ManagedSession: providers.StartMockSession(providers.MockLaunchOptions{Cwd: cwd, Model: "e2e-fast-stream"}),

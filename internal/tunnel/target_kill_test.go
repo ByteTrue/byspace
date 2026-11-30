@@ -34,7 +34,7 @@ func TestTargetKillReachesTheClient(t *testing.T) {
 	}()
 	port := service.Addr().(*net.TCPAddr).Port
 
-	manager, target, _ := wireManagerToTarget(t, []Endpoint{{Port: port}})
+	manager, target, _ := wireManagerToTarget(t)
 	if _, err := manager.AddForward(ForwardConfig{RemotePort: port, Label: "silent"}); err != nil {
 		t.Fatalf("add forward: %v", err)
 	}

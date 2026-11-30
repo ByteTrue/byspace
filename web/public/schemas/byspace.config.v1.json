@@ -339,21 +339,6 @@
           "properties": {
             "enabled": {
               "type": "boolean"
-            },
-            "allowedPorts": {
-              "type": "array",
-              "items": {
-                "type": "integer",
-                "minimum": 1,
-                "maximum": 65535
-              }
-            },
-            "allowedTargets": {
-              "type": "array",
-              "items": {
-                "type": "string",
-                "description": "A \"host:port\" destination on this machine's network."
-              }
             }
           },
           "additionalProperties": false

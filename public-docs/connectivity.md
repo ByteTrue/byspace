@@ -83,10 +83,10 @@ Requirements:
 - Tunnels are enabled on both daemons (experimental). Open **Tunnels** on each
   machine and press **Enable**, or set `daemon.tunnel.enabled: true` in
   `config.json`.
-- The remote daemon lists the destination in its tunnel allowlist (**Tunnels** page on
-  the remote machine, or `daemon.tunnel.allowedPorts` and `daemon.tunnel.allowedTargets`
-  in its `config.json`). A bare port means the remote machine itself; `host:port`
-  reaches another machine on its network.
+
+If your `config.json` still has `daemon.tunnel.allowedPorts` or
+`daemon.tunnel.allowedTargets`, delete them: the daemon ignores them now, and
+the schema flags them as unknown.
 
 Tunnels use the relay that the remote daemon's pairing link carries — the same
 relay your app connections use. If the remote daemon is paired through a
@@ -97,10 +97,9 @@ To create one, open **Tunnels** on any host you are connected to, press
 **Add tunnel**, and choose both ends: **Listen on** is the host that opens the
 local port, **Port host** is the host whose port is exposed. Either direction
 works, so a rule can run from a host that is not the one you are looking at.
-The port host must list the destination in its tunnel allowlist, and **Remote
-host** (defaulting to that host's own machine) reaches another machine on its
-network. The tunnel is persistent: it reconnects on its own after either daemon
-or the relay restarts.
+**Remote host** (defaulting to that host's own machine) reaches another machine
+on its network. The tunnel is persistent: it reconnects on its own after either
+daemon or the relay restarts.
 
 ## Tailscale
 

@@ -11,7 +11,7 @@ import (
 // A mode id is provider-specific. A child created from a parent in another provider must not inherit
 // it: the child would run with a mode its provider does not recognise.
 func TestCreateAgentRejectsCrossProviderModeInheritance(t *testing.T) {
-	srv := newTunnelTestServer(t, nil)
+	srv := newTunnelTestServer(t, false)
 	mode := "acceptEdits"
 	if err := srv.store.UpsertAgent(store.AgentRecord{
 		ID: "agt_claude_parent", Provider: "claude", Cwd: "/tmp", LastStatus: "idle",
@@ -39,7 +39,7 @@ func TestCreateAgentRejectsCrossProviderModeInheritance(t *testing.T) {
 // The target provider's modes come from the same snapshot the UI uses, so a mode the picker offered
 // is a mode this accepts.
 func TestProviderModeIDsMatchTheSnapshot(t *testing.T) {
-	srv := newTunnelTestServer(t, nil)
+	srv := newTunnelTestServer(t, false)
 	ids, known := srv.providerModeIDs("claude")
 	if !known || len(ids) == 0 {
 		t.Fatalf("claude declares modes: %v %v", ids, known)

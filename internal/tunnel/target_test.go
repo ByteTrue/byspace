@@ -4,7 +4,6 @@ import (
 	"errors"
 	"io"
 	"net"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -58,68 +57,13 @@ func startEchoServiceOn(t *testing.T, host string) (port int, stop func()) {
 	return listener.Addr().(*net.TCPAddr).Port, func() { _ = listener.Close() }
 }
 
-// loopbackAllowlist is the common test allowlist: these ports on the target's own machine.
-func loopbackAllowlist(ports ...int) func() []Endpoint {
-	return func() []Endpoint {
-		out := make([]Endpoint, 0, len(ports))
-		for _, port := range ports {
-			out = append(out, Endpoint{Port: port})
-		}
-		return out
-	}
-}
-
-// A destination on another machine is allowed only by name. A port-only entry opens that port on
-// loopback and nothing else, or the allowlist would be a gateway to every host this machine reaches.
-func TestTargetAllowlistNamesTheHost(t *testing.T) {
-	port, stop := startEchoServiceOn(t, "127.0.0.2")
-	defer stop()
-	allow := func() []Endpoint { return []Endpoint{{Host: "127.0.0.2", Port: port}} }
-
-	target := NewTarget(func() bool { return true }, func() bool { return true }, allow)
-	defer target.Close()
-
-	opened, _ := target.Open("", port, "127.0.0.2", "", func(Frame) error { return nil })
-	if !opened.Allowed {
-		t.Fatalf("the allowlisted destination was refused: %s", opened.Reason)
-	}
-
-	other, _ := target.Open("", port, "127.0.0.3", "", func(Frame) error { return nil })
-	if other.Allowed {
-		t.Fatal("the same port on another host was allowed by name")
-	}
-	if !strings.Contains(other.Reason, "127.0.0.3:") || !strings.Contains(other.Reason, "allowlist") {
-		t.Fatalf("the refusal should name the destination: %q", other.Reason)
-	}
-
-	loopback, _ := target.Open("", port, "", "", func(Frame) error { return nil })
-	if loopback.Allowed {
-		t.Fatal("a host:port entry must not also open the loopback port")
-	}
-}
-
-// Loopback keeps its port-only meaning, and every spelling of it matches.
-func TestTargetLoopbackAliasesMatchPortEntries(t *testing.T) {
-	port, stop := startEchoService(t)
-	defer stop()
-
-	target := NewTarget(func() bool { return true }, func() bool { return true }, loopbackAllowlist(port))
-	defer target.Close()
-	for _, host := range []string{"", "127.0.0.1", "localhost"} {
-		opened, _ := target.Open("", port, host, "", func(Frame) error { return nil })
-		if !opened.Allowed {
-			t.Fatalf("loopback destination %q was refused: %s", host, opened.Reason)
-		}
-	}
-}
-
 // A target that read a host says so; a loopback request keeps the old acknowledgement, because an
 // initiator from before hosts rejects a status byte it does not know.
 func TestTargetAckAdvertisesHostCapabilityOnlyWhenAsked(t *testing.T) {
 	port, stop := startEchoService(t)
 	defer stop()
 
-	target := NewTarget(func() bool { return true }, func() bool { return true }, loopbackAllowlist(port))
+	target := NewTarget(func() bool { return true }, func() bool { return true })
 	defer target.Close()
 
 	ackFor := func(tunnelID string, payload []byte) OpenAck {
@@ -152,14 +96,11 @@ func TestTargetAckAdvertisesHostCapabilityOnlyWhenAsked(t *testing.T) {
 	}
 }
 
-// A host that is not a dialable endpoint is refused before the allowlist is consulted, so a malformed
+// A host that is not a dialable endpoint is refused before anything is dialled, so a malformed
 // request cannot be smuggled in as a name.
 func TestTargetRejectsMalformedHost(t *testing.T) {
 	for _, host := range []string{"http://192.168.1.9", "192.168.1.9/path", "user@192.168.1.9"} {
-		// Allowlisted as written, so only the validation can refuse it.
-		target := NewTarget(func() bool { return true }, func() bool { return true }, func() []Endpoint {
-			return []Endpoint{{Host: host, Port: 5432}}
-		})
+		target := NewTarget(func() bool { return true }, func() bool { return true })
 		result, _ := target.Open("", 5432, host, "", func(Frame) error { return nil })
 		target.Close()
 		if result.Allowed {
@@ -168,38 +109,33 @@ func TestTargetRejectsMalformedHost(t *testing.T) {
 	}
 }
 
-// The three gates exist because a client can lie about all of them. Each denial names the gate
-// that closed, since the client shows the reason verbatim.
+// The two gates exist because a client can lie about both. Each denial names the gate that
+// closed, since the client shows the reason verbatim.
 func TestTargetOpenGates(t *testing.T) {
 	port, stop := startEchoService(t)
 	defer stop()
-	allowed := []int{port}
 
-	disabled := NewTarget(func() bool { return false }, func() bool { return true }, loopbackAllowlist(allowed...))
+	disabled := NewTarget(func() bool { return false }, func() bool { return true })
 	if result, _ := disabled.Open("", port, "", "", func(Frame) error { return nil }); result.Allowed {
 		t.Fatal("a disabled host must refuse")
 	} else if result.Reason == "" {
 		t.Fatal("the refusal must say why")
 	}
 
-	noPassword := NewTarget(func() bool { return true }, func() bool { return false }, loopbackAllowlist(allowed...))
+	noPassword := NewTarget(func() bool { return true }, func() bool { return false })
 	if result, _ := noPassword.Open("", port, "", "", func(Frame) error { return nil }); result.Allowed {
 		t.Fatal("a host without a password must refuse")
 	}
 
-	notAllowed := NewTarget(func() bool { return true }, func() bool { return true }, loopbackAllowlist(1, 2))
-	result, _ := notAllowed.Open("", port, "", "", func(Frame) error { return nil })
-	if result.Allowed {
-		t.Fatal("a port outside the allowlist must refuse")
-	}
-	if !strings.Contains(result.Reason, "allowlist") {
-		t.Fatalf("the reason should mention the allowlist: %q", result.Reason)
+	outOfRange := NewTarget(func() bool { return true }, func() bool { return true })
+	if result, _ := outOfRange.Open("", 70000, "", "", func(Frame) error { return nil }); result.Allowed {
+		t.Fatal("an out-of-range port must refuse")
 	}
 
-	ok := NewTarget(func() bool { return true }, func() bool { return true }, loopbackAllowlist(allowed...))
+	ok := NewTarget(func() bool { return true }, func() bool { return true })
 	opened, _ := ok.Open("", port, "", "", func(Frame) error { return nil })
 	if !opened.Allowed || opened.TunnelID == "" {
-		t.Fatalf("an allowed port must open: %+v", opened)
+		t.Fatalf("a valid port must open: %+v", opened)
 	}
 	ok.Close()
 }
@@ -210,7 +146,7 @@ func TestTargetGatesAreReadPerRequest(t *testing.T) {
 	defer stop()
 
 	enabled := false
-	target := NewTarget(func() bool { return enabled }, func() bool { return true }, loopbackAllowlist(port))
+	target := NewTarget(func() bool { return enabled }, func() bool { return true })
 	defer target.Close()
 
 	if result, _ := target.Open("", port, "", "", func(Frame) error { return nil }); result.Allowed {
@@ -240,7 +176,7 @@ func TestTargetForwardsBytes(t *testing.T) {
 	port, stop := startEchoService(t)
 	defer stop()
 
-	target := NewTarget(func() bool { return true }, func() bool { return true }, loopbackAllowlist(port))
+	target := NewTarget(func() bool { return true }, func() bool { return true })
 	defer target.Close()
 
 	upstream := make(chan Frame, 16)
@@ -298,7 +234,7 @@ func TestTargetUpstreamHalfCloseKeepsResponse(t *testing.T) {
 		_, _ = conn.Write([]byte("data: complete\n\ndata: [DONE]\n\n"))
 	}()
 
-	target := NewTarget(func() bool { return true }, func() bool { return true }, loopbackAllowlist(port))
+	target := NewTarget(func() bool { return true }, func() bool { return true })
 	defer target.Close()
 	frames := make(chan Frame, 16)
 	send := func(frame Frame) error { frames <- frame; return nil }
@@ -329,7 +265,7 @@ func TestTargetUpstreamHalfCloseKeepsResponse(t *testing.T) {
 }
 
 func TestTargetResumeAcknowledgesExistingStream(t *testing.T) {
-	target := NewTarget(func() bool { return true }, func() bool { return true }, loopbackAllowlist(1))
+	target := NewTarget(func() bool { return true }, func() bool { return true })
 	stream := &targetStream{id: "resume", send: func(Frame) error { return nil }, resumable: true}
 	target.streams["resume"] = stream
 	frames := make(chan Frame, 1)
@@ -367,7 +303,7 @@ func TestTargetReconnectResumesPendingResponse(t *testing.T) {
 		}
 	}()
 
-	target := NewTarget(func() bool { return true }, func() bool { return true }, loopbackAllowlist(port))
+	target := NewTarget(func() bool { return true }, func() bool { return true })
 	defer target.Close()
 
 	// One send callback for the whole test: only the socket behind it changes, which is exactly
@@ -470,9 +406,7 @@ func sendUpstream(target *Target, send func(Frame) error, tunnelID string, paylo
 func TestTargetStreamOwnerRejectsOtherPeers(t *testing.T) {
 	port, stop := startEchoService(t)
 	defer stop()
-	allowed := []int{port}
-
-	target := NewTarget(func() bool { return true }, func() bool { return true }, loopbackAllowlist(allowed...))
+	target := NewTarget(func() bool { return true }, func() bool { return true })
 	defer target.Close()
 
 	owner := "peer-owner-key"
@@ -516,9 +450,7 @@ func TestTargetStreamOwnerRejectsOtherPeers(t *testing.T) {
 func TestTargetOperatorOwnsEverything(t *testing.T) {
 	port, stop := startEchoService(t)
 	defer stop()
-	allowed := []int{port}
-
-	target := NewTarget(func() bool { return true }, func() bool { return true }, loopbackAllowlist(allowed...))
+	target := NewTarget(func() bool { return true }, func() bool { return true })
 	defer target.Close()
 
 	opened, _ := target.Open("op-stream", port, "", "", func(Frame) error { return nil })
@@ -538,9 +470,7 @@ func TestTargetOperatorOwnsEverything(t *testing.T) {
 func TestTargetOperatorStreamRejectsKeyedPeer(t *testing.T) {
 	port, stop := startEchoService(t)
 	defer stop()
-	allowed := []int{port}
-
-	target := NewTarget(func() bool { return true }, func() bool { return true }, loopbackAllowlist(allowed...))
+	target := NewTarget(func() bool { return true }, func() bool { return true })
 	defer target.Close()
 
 	opened, _ := target.Open("operator-stream", port, "", "", func(Frame) error { return nil })

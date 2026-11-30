@@ -11,7 +11,7 @@ import (
 // configured in the provider sheet was dropped at create time: reasoning effort, a model provider, a
 // sandbox flag. The agent then ran on the provider's defaults and the sheet kept showing the values.
 func TestCreateAgentKeepsProviderOptions(t *testing.T) {
-	srv := newTunnelTestServer(t, nil)
+	srv := newTunnelTestServer(t, false)
 
 	raw := []byte(`{
 		"requestId": "r1",
@@ -49,7 +49,7 @@ func TestCreateAgentKeepsProviderOptions(t *testing.T) {
 
 // The snapshot must send them back, or the provider sheet shows defaults after a reload.
 func TestSnapshotIncludesProviderOptions(t *testing.T) {
-	srv := newTunnelTestServer(t, nil)
+	srv := newTunnelTestServer(t, false)
 	record := store.AgentRecord{
 		ID: "agt_1", Provider: "pi", Cwd: "/tmp", LastStatus: "idle",
 		Config: &store.AgentConfig{ProviderOptions: map[string]any{"reasoningEffort": "high"}},

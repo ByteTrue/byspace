@@ -1134,7 +1134,7 @@ func (s *Server) handleBinaryFrame(ctx context.Context, sink frameSink, raw []by
 			return sink.SendBinary(ctx, encoded)
 		}
 		// A relay peer opens destinations only when this daemon granted its proven key. A local client
-		// proved the password instead, so the allowlist stays its only gate.
+		// proved the password instead, so it reaches any destination, as it does a terminal.
 		//
 		// The grant is per destination: a grant for this machine's loopback does not authorize the
 		// same port on another host, which is what the check would degrade to if it compared ports.

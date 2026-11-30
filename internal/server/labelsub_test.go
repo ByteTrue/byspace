@@ -7,7 +7,7 @@ import (
 // `subscribe: true` records that this client's cursor is current, so a future per-client cursor
 // does not have to re-derive it.
 func TestLabelSubscribeIsRecorded(t *testing.T) {
-	srv := newTunnelTestServer(t, nil)
+	srv := newTunnelTestServer(t, false)
 	if got := srv.labelSubscriberCount(); got != 0 {
 		t.Fatalf("count = %d", got)
 	}

@@ -37,7 +37,7 @@ func TestResolveChildCwd(t *testing.T) {
 // An explicit workspace wins over the one inferred from cwd; naming a workspace that does not exist
 // is refused rather than silently placed somewhere else.
 func TestCreateAgentHonoursExplicitWorkspace(t *testing.T) {
-	srv := newTunnelTestServer(t, nil)
+	srv := newTunnelTestServer(t, false)
 	dir := t.TempDir()
 	other := store.WorkspaceRecord{
 		WorkspaceID: "ws_named", Cwd: dir, DisplayName: "named", Kind: "directory",
