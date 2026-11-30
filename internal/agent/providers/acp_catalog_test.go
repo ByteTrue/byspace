@@ -14,7 +14,10 @@ func TestACPProviderCatalogReadsNativeModelsAndModes(t *testing.T) {
 	config := fakeACPConformanceConfig(t, "models,modes", "")
 	env := config["env"].(map[string]any)
 	env["BYSPACE_ACP_FAKE_NO_BROWSER_FILE"] = filepath.Join(t.TempDir(), "no-browser")
-	cwd := t.TempDir()
+	cwd, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	catalog, err := FetchACPProviderCatalog(ctx, "fake", config, cwd)
