@@ -9,19 +9,37 @@ export function pinnedSidebar(page: Page): Locator {
 }
 
 /**
- * A top-level sidebar destination: a row above the workspace list (Search, Schedules, Tunnels) or
- * an icon button on the Workspaces header (New workspace, History).
+ * A top-level sidebar destination: an icon in the top sidebar toolbar, an item inside the More
+ * (`⋯`) overflow menu, or an icon button on the Workspaces header (New workspace, History).
  */
 export function topLevelNavItem(page: Page, testID: string): Locator {
   return page.locator(`[data-testid="${testID}"]:visible`).first();
 }
 
 /**
- * Clicks a top-level destination once it is on screen. The header buttons mount after the first
- * workspace list response, so the wait covers the initial skeleton load.
+ * Ensures the More (`⋯`) overflow menu is open when the target item is not directly in the top
+ * icon bar.
+ */
+export async function revealTopLevelNavItem(page: Page, testID: string): Promise<Locator> {
+  const item = topLevelNavItem(page, testID);
+  if (await item.isVisible()) return item;
+  const moreButton = topLevelNavItem(page, "sidebar-nav-more");
+  await expect(moreButton).toBeVisible({ timeout: 30_000 });
+  const moreMenu = page.getByTestId("sidebar-nav-more-menu");
+  if (!(await moreMenu.isVisible())) {
+    await moreButton.click();
+    await expect(moreMenu).toBeVisible();
+  }
+  await expect(item).toBeVisible({ timeout: 10_000 });
+  return item;
+}
+
+/**
+ * Clicks a top-level destination once it is on screen (opening the More `⋯` menu first if the
+ * destination is folded into it). The header buttons mount after the first workspace list
+ * response, so the wait covers the initial skeleton load.
  */
 export async function clickTopLevelNavItem(page: Page, testID: string): Promise<void> {
-  const item = topLevelNavItem(page, testID);
-  await expect(item).toBeVisible({ timeout: 30_000 });
+  const item = await revealTopLevelNavItem(page, testID);
   await item.click();
 }

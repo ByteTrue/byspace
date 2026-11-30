@@ -2,6 +2,7 @@ import { expect, test, type Page } from "../support/fixtures";
 import { gotoAppShell, openSettings } from "../support/helpers/app";
 import { openSettingsSection } from "../support/helpers/settings";
 import { openWhatsNew, release, serveChangelog } from "../support/helpers/changelog";
+import { revealTopLevelNavItem } from "../support/helpers/sidebar-chrome";
 
 const DISCORD_DESTINATION =
   /^https:\/\/(?:discord\.gg\/jz8T2uahpH|discord\.com\/invite\/jz8T2uahpH)(?:[/?#]|$)/;
@@ -13,7 +14,8 @@ const CHANGELOG_DESTINATION = /^https:\/\/github\.com\/ByteTrue\/byspace\/releas
 const APP_VERSION = /^BySpace\s*v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 
 async function openHelpMenu(page: Page): Promise<void> {
-  await page.getByTestId("sidebar-help").click();
+  const trigger = await revealTopLevelNavItem(page, "sidebar-help");
+  await trigger.click();
   await expect(page.getByTestId("sidebar-help-menu")).toBeVisible();
 }
 
@@ -44,7 +46,6 @@ async function expectExternalPage(
 
 test("opens troubleshooting and support destinations", async ({ page }) => {
   await gotoAppShell(page);
-  await expect(page.getByTestId("sidebar-help")).toBeVisible();
 
   await test.step("opens diagnostics and keyboard shortcuts", async () => {
     await openHelpMenu(page);

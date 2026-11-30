@@ -47,9 +47,9 @@ row of its own.
 
 ## When a list of destinations is a menu
 
-A set of destinations is not a menu. Search, Schedules, and Tunnels are rows above the workspace
-list (`SidebarNavRows` in `web/src/sidebar/nav-menu.tsx`), each highlighted like a selected
-workspace while you are on its page. They used to sit behind a "BySpace ⌄" menu: the product name
+A set of primary destinations is not a menu by default. The top-level sidebar controls sit directly
+above the workspace list (`SidebarNavRows` in `web/src/sidebar/nav-menu.tsx`), with user-chosen
+overflow items folded into the right-pinned More (`⋯`) menu. They used to sit behind a "BySpace ⌄" menu: the product name
 with a chevron read as an account switcher, the pages could not be seen until the menu was opened,
 and once on a page nothing showed where you were.
 

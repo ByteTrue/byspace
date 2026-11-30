@@ -19,6 +19,9 @@ import {
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/ui/dropdown-menu";
 import { SidebarIconButton } from "@/sidebar/sidebar-icon-button";
@@ -69,75 +72,99 @@ function openGithubIssue() {
   void openExternalUrl(GITHUB_ISSUE_URL);
 }
 
-/** The Expo app's SidebarHelpMenu: shortcuts, what's new, diagnostics, where to report, and versions. */
-export function SidebarHelpMenu() {
+function HelpMenuItems() {
   const { t } = useTranslation();
   const shortcutsAvailable = useKeyboardShortcutsAvailable();
   const openAppDiagnostic = useAppDiagnosticStore((state) => state.open);
   const setShortcutsDialogOpen = useKeyboardShortcutsStore((state) => state.setShortcutsDialogOpen);
   const hosts = useHosts();
-  const [open, setOpen] = useState(false);
   const openShortcuts = useCallback(() => setShortcutsDialogOpen(true), [setShortcutsDialogOpen]);
+  return (
+    <>
+      <DropdownMenuLabel>{t("sidebar.help.sectionHelp")}</DropdownMenuLabel>
+      {shortcutsAvailable ? (
+        <DropdownMenuItem onSelect={openShortcuts} data-testid="sidebar-help-shortcuts">
+          <Keyboard />
+          {t("sidebar.help.shortcuts")}
+        </DropdownMenuItem>
+      ) : null}
+      <DropdownMenuItem onSelect={openChangelog} data-testid="sidebar-help-changelog">
+        <Gift />
+        {t("sidebar.help.whatsNew")}
+      </DropdownMenuItem>
+      <DropdownMenuItem onSelect={openAppDiagnostic} data-testid="sidebar-help-diagnostics">
+        <Activity />
+        {t("sidebar.help.diagnostics")}
+      </DropdownMenuItem>
+      <DropdownMenuSeparator />
+      <DropdownMenuLabel>{t("sidebar.help.reportIssue")}</DropdownMenuLabel>
+      <DropdownMenuItem onSelect={openDiscord} data-testid="sidebar-help-discord">
+        <span className="flex size-4 shrink-0 items-center justify-center">
+          <DiscordIcon className="size-3.5" />
+        </span>
+        {t("sidebar.help.discord")}
+      </DropdownMenuItem>
+      <DropdownMenuItem onSelect={openGithubIssue} data-testid="sidebar-help-github">
+        <span className="flex size-4 shrink-0 items-center justify-center">
+          <ForgeIcon iconKind="github" className="size-3.5" />
+        </span>
+        {t("sidebar.help.github")}
+      </DropdownMenuItem>
+      <DropdownMenuSeparator />
+      {/* The Expo app's versionList: the version rows as one block, 4px apart, 8px above and below. */}
+      <div className="flex flex-col gap-1 py-2">
+        <VersionRow
+          label={t("sidebar.help.appName")}
+          version={formatVersionWithPrefix(resolveAppVersion())}
+          testId="sidebar-help-version"
+        />
+        {hosts.map((host) => (
+          <HostVersionRow key={host.serverId} host={host} />
+        ))}
+      </div>
+    </>
+  );
+}
+
+/** The Expo app's SidebarHelpMenu: shortcuts, what's new, diagnostics, where to report, and versions. */
+export function SidebarHelpMenu() {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
   return (
     <DropdownMenu open={open} onOpenChange={setOpen}>
       <DropdownMenuTrigger asChild>
         <SidebarIconButton
           label={t("sidebar.help.trigger")}
-          tooltipSide="top"
+          tooltipSide="bottom"
           data-testid="sidebar-help"
         >
           <CircleHelp />
         </SidebarIconButton>
       </DropdownMenuTrigger>
       <DropdownMenuContent
-        side="top"
+        side="bottom"
         align="end"
         sideOffset={8}
         className="w-70"
         data-testid="sidebar-help-menu"
       >
-        <DropdownMenuLabel>{t("sidebar.help.sectionHelp")}</DropdownMenuLabel>
-        {shortcutsAvailable ? (
-          <DropdownMenuItem onSelect={openShortcuts} data-testid="sidebar-help-shortcuts">
-            <Keyboard />
-            {t("sidebar.help.shortcuts")}
-          </DropdownMenuItem>
-        ) : null}
-        <DropdownMenuItem onSelect={openChangelog} data-testid="sidebar-help-changelog">
-          <Gift />
-          {t("sidebar.help.whatsNew")}
-        </DropdownMenuItem>
-        <DropdownMenuItem onSelect={openAppDiagnostic} data-testid="sidebar-help-diagnostics">
-          <Activity />
-          {t("sidebar.help.diagnostics")}
-        </DropdownMenuItem>
-        <DropdownMenuSeparator />
-        <DropdownMenuLabel>{t("sidebar.help.reportIssue")}</DropdownMenuLabel>
-        <DropdownMenuItem onSelect={openDiscord} data-testid="sidebar-help-discord">
-          <span className="flex size-4 shrink-0 items-center justify-center">
-            <DiscordIcon className="size-3.5" />
-          </span>
-          {t("sidebar.help.discord")}
-        </DropdownMenuItem>
-        <DropdownMenuItem onSelect={openGithubIssue} data-testid="sidebar-help-github">
-          <span className="flex size-4 shrink-0 items-center justify-center">
-            <ForgeIcon iconKind="github" className="size-3.5" />
-          </span>
-          {t("sidebar.help.github")}
-        </DropdownMenuItem>
-        <DropdownMenuSeparator />
-        {/* The Expo app's versionList: the version rows as one block, 4px apart, 8px above and below. */}
-        <div className="flex flex-col gap-1 py-2">
-          <VersionRow
-            label={t("sidebar.help.appName")}
-            version={formatVersionWithPrefix(resolveAppVersion())}
-            testId="sidebar-help-version"
-          />
-          {hosts.map((host) => (
-            <HostVersionRow key={host.serverId} host={host} />
-          ))}
-        </div>
+        <HelpMenuItems />
       </DropdownMenuContent>
     </DropdownMenu>
+  );
+}
+
+/** Submenu variant when Help is placed inside the sidebar's More (`⋯`) overflow menu. */
+export function SidebarHelpSubmenu({ label }: { label: string }) {
+  return (
+    <DropdownMenuSub>
+      <DropdownMenuSubTrigger data-testid="sidebar-help">
+        <CircleHelp />
+        <span>{label}</span>
+      </DropdownMenuSubTrigger>
+      <DropdownMenuSubContent className="w-70" data-testid="sidebar-help-menu">
+        <HelpMenuItems />
+      </DropdownMenuSubContent>
+    </DropdownMenuSub>
   );
 }

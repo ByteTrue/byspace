@@ -1,4 +1,5 @@
 import { expect, type Locator, type Page } from "@playwright/test";
+import { revealTopLevelNavItem } from "./sidebar-chrome";
 
 const CHANGELOG_SOURCE_URL = "https://raw.githubusercontent.com/ByteTrue/byspace/main/CHANGELOG.md";
 
@@ -15,7 +16,8 @@ export async function serveChangelog(page: Page, lines: string[]): Promise<void>
 }
 
 export async function openWhatsNew(page: Page): Promise<Locator> {
-  await page.getByTestId("sidebar-help").click();
+  const helpTrigger = await revealTopLevelNavItem(page, "sidebar-help");
+  await helpTrigger.click();
   await expect(page.getByTestId("sidebar-help-menu")).toBeVisible();
   await page.getByTestId("sidebar-help-changelog").click();
 

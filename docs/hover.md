@@ -64,7 +64,11 @@ Use the right surface for the content:
   fields — belongs in `InfoHoverCard`, composed with `InfoHoverCardTrigger` and
   `InfoHoverCardContent` from `web/src/widgets/info-hover-card.tsx`.
 - **A short name for a button, control, or tab** stays a normal shadcn `Tooltip`; use
-  `WithTooltip` where that wrapper already fits. Do not turn every tooltip into a card.
+  `WithTooltip` where that wrapper already fits. Do not turn every tooltip into a card. When a
+  button with a `Tooltip` also acts as a `DropdownMenuTrigger` or `PopoverTrigger`, gate the
+  tooltip on mouse pointer hover (and `!menuOpen`, as `SidebarIconButton` does in
+  `web/src/sidebar/sidebar-icon-button.tsx`) so Radix restoring focus to the trigger when the menu
+  closes does not reopen and strand the tooltip.
 
 Content that renders in a portal cannot be inside the CSS hover group. The shared card is Radix:
 it keeps the card open while the pointer is over the trigger or the card, and `closeDelay` covers

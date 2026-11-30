@@ -3,28 +3,20 @@
 import { useCallback, useMemo, type ReactElement } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import {
-  ArrowDown,
-  ArrowRightLeft,
-  ArrowUp,
-  CalendarClock,
-  History,
-  Plus,
-  Search,
-  type LucideIcon,
-} from "lucide-react";
+import { ArrowDown, ArrowUp, type LucideIcon } from "lucide-react";
 import { Button } from "@/ui/button";
 import { Shortcut } from "@/widgets/shortcut";
 import { Switch } from "@/ui/switch";
+import { Toggle } from "@/ui/toggle";
 import { useShortcutKeys } from "@/hooks/use-shortcut-keys";
 import { SettingsSection } from "@/components/settings/headings/settings-section";
 import {
   builtinSidebarNavLabelKey,
   builtinSidebarNavShortcutAction,
   isMenuSidebarNavId,
-  type BuiltinSidebarNavId,
   type SidebarNavItem,
 } from "@/sidebar-nav/model";
+import { SIDEBAR_NAV_ICONS } from "@/sidebar-nav/use-sidebar-nav-entries";
 import { useSidebarNavItems } from "@/sidebar-nav/use-sidebar-nav-items";
 import { ICON_SIZE, type Theme } from "@/styles/theme";
 import { withTheme } from "@/app/theme-object";
@@ -39,14 +31,6 @@ const ThemedArrowDown = withTheme(ArrowDown);
 const moveUpIcon = <ThemedArrowUp size={ICON_SIZE.xs} themeProps={mutedColorMapping} />;
 const moveDownIcon = <ThemedArrowDown size={ICON_SIZE.xs} themeProps={mutedColorMapping} />;
 
-const BUILTIN_ICONS: Record<BuiltinSidebarNavId, LucideIcon> = {
-  "new-workspace": Plus,
-  history: History,
-  search: Search,
-  schedules: CalendarClock,
-  tunnels: ArrowRightLeft,
-};
-
 function NavIcon({ Icon, color = "" }: { Icon: LucideIcon; color?: string }) {
   return <Icon size={ICON_SIZE.md} color={color} />;
 }
@@ -55,13 +39,11 @@ const ThemedNavIcon = withTheme(NavIcon);
 
 function navItemIcon(item: SidebarNavItem): LucideIcon {
   // Plugin sidebar groups are retired (issue 025 C6); only builtin items remain.
-  return BUILTIN_ICONS[(item as { id: keyof typeof BUILTIN_ICONS }).id];
+  return SIDEBAR_NAV_ICONS[item.id];
 }
 
 function navItemLabel(t: TFunction, item: SidebarNavItem): string {
-  return t(
-    builtinSidebarNavLabelKey((item as { id: Parameters<typeof builtinSidebarNavLabelKey>[0] }).id),
-  );
+  return t(builtinSidebarNavLabelKey(item.id));
 }
 
 /** Own component so the row can stay hook-free about which items have a shortcut. */
@@ -77,6 +59,7 @@ interface SidebarNavRowProps {
   isFirst: boolean;
   isLast: boolean;
   onMove: (key: string, direction: "up" | "down") => void;
+  onSetCompact: (key: string, compact: boolean) => void;
   onSetVisible: (key: string, visible: boolean) => void;
 }
 
@@ -85,17 +68,22 @@ function SidebarNavRow({
   isFirst,
   isLast,
   onMove,
+  onSetCompact,
   onSetVisible,
 }: SidebarNavRowProps): ReactElement {
   const { t } = useTranslation();
   const label = navItemLabel(t, item);
-  // The items the top row and Workspaces header own have a place the layout decides, not the
-  // user, so a reorder control on their rows would be a control that does nothing. Visibility
-  // still applies — switching them off removes them from their slot.
+  // The items the Workspaces header owns have a place and presentation the layout decides, not
+  // the user, so reorder and compact controls on their rows would do nothing. Visibility still
+  // applies — switching them off removes them from their slot.
   const reorderable = isMenuSidebarNavId(item.id);
 
   const handleMoveUp = useCallback(() => onMove(item.key, "up"), [item.key, onMove]);
   const handleMoveDown = useCallback(() => onMove(item.key, "down"), [item.key, onMove]);
+  const handleCompactChange = useCallback(
+    (pressed: boolean) => onSetCompact(item.key, pressed),
+    [item.key, onSetCompact],
+  );
   const handleVisibleChange = useCallback(
     (visible: boolean) => onSetVisible(item.key, visible),
     [item.key, onSetVisible],
@@ -110,28 +98,44 @@ function SidebarNavRow({
       </div>
       <div className="flex flex-row items-center gap-3">
         {reorderable ? (
-          <ButtonGroup>
-            <Button
+          <>
+            <Toggle
               variant="outline"
-              size="icon-xs"
-              onClick={handleMoveUp}
-              aria-label={t("settings.appearance.sidebar.moveUp")}
-              data-testid={`sidebar-nav-move-up-${item.key}`}
-              disabled={isFirst}
+              size="sm"
+              className="h-6 px-2 text-xs"
+              pressed={item.compact}
+              onPressedChange={handleCompactChange}
+              data-testid={`sidebar-nav-compact-${item.key}`}
             >
-              {moveUpIcon}
-            </Button>
-            <Button
-              variant="outline"
-              size="icon-xs"
-              onClick={handleMoveDown}
-              aria-label={t("settings.appearance.sidebar.moveDown")}
-              data-testid={`sidebar-nav-move-down-${item.key}`}
-              disabled={isLast}
-            >
-              {moveDownIcon}
-            </Button>
-          </ButtonGroup>
+              {t(
+                item.compact
+                  ? "settings.appearance.sidebar.compact"
+                  : "settings.appearance.sidebar.overflow",
+              )}
+            </Toggle>
+            <ButtonGroup>
+              <Button
+                variant="outline"
+                size="icon-xs"
+                onClick={handleMoveUp}
+                aria-label={t("settings.appearance.sidebar.moveUp")}
+                data-testid={`sidebar-nav-move-up-${item.key}`}
+                disabled={isFirst}
+              >
+                {moveUpIcon}
+              </Button>
+              <Button
+                variant="outline"
+                size="icon-xs"
+                onClick={handleMoveDown}
+                aria-label={t("settings.appearance.sidebar.moveDown")}
+                data-testid={`sidebar-nav-move-down-${item.key}`}
+                disabled={isLast}
+              >
+                {moveDownIcon}
+              </Button>
+            </ButtonGroup>
+          </>
         ) : null}
         <Switch
           checked={item.visible}
@@ -146,7 +150,7 @@ function SidebarNavRow({
 
 export function SidebarNavSection(): ReactElement {
   const { t } = useTranslation();
-  const { items, setVisible, move } = useSidebarNavItems();
+  const { items, setVisible, setCompact, move } = useSidebarNavItems();
   // The ends of the *reorderable* run, not of the list: the header's two items sit in the same
   // list but hold no reorder control, and counting them would leave the first reorderable row's
   // Move up enabled at the top of a run it cannot move within.
@@ -169,6 +173,7 @@ export function SidebarNavSection(): ReactElement {
             isFirst={reorderableKeys.indexOf(item.key) === 0}
             isLast={reorderableKeys.indexOf(item.key) === reorderableKeys.length - 1}
             onMove={move}
+            onSetCompact={setCompact}
             onSetVisible={setVisible}
           />
         ))}

@@ -7,23 +7,26 @@ const APP_SETTINGS_KEY = "@byspace:app-settings";
 
 /**
  * Persisted nav key -> the testID the app shell renders that item with. Mirrors the app's
- * `SIDEBAR_NAV_TEST_IDS`; the shell renders them on the Workspaces header or inside the BySpace
- * menu, and both keep the same ids so this table does not care which is showing.
+ * `SIDEBAR_NAV_TEST_IDS`; the shell renders them on the Workspaces header or inside the top
+ * sidebar region, and both keep the same ids so this table does not care which is showing.
  */
 const SHELL_ROW_TEST_IDS = {
   "new-workspace": "sidebar-global-new-workspace",
   history: "sidebar-sessions",
+  "add-project": "sidebar-add-project",
   search: "sidebar-search",
   schedules: "sidebar-schedules",
   tunnels: "sidebar-tunnels",
+  hosts: "sidebar-hosts-trigger",
+  "import-session": "sidebar-import-session",
+  help: "sidebar-help",
+  settings: "sidebar-settings",
 } as const;
 
 export type SidebarNavKey = keyof typeof SHELL_ROW_TEST_IDS;
 
-export interface SidebarNavPreference {
-  key: string;
-  visible: boolean;
-}
+import type { SidebarNavPreference } from "@/sidebar-nav/model";
+export type { SidebarNavPreference };
 
 function shellRow(page: Page, key: SidebarNavKey): Locator {
   return topLevelNavItem(page, SHELL_ROW_TEST_IDS[key]);
@@ -37,9 +40,14 @@ function itemLabel(key: SidebarNavKey): string {
   return {
     "new-workspace": "New workspace",
     history: "History",
+    "add-project": "Add project",
     search: "Search",
     schedules: "Schedules",
     tunnels: "Tunnels",
+    hosts: "Hosts",
+    "import-session": "Import session",
+    help: "Help",
+    settings: "Settings",
   }[key];
 }
 
@@ -72,6 +80,10 @@ export async function leaveSettings(page: Page): Promise<void> {
 
 export async function moveSidebarNavItemUp(page: Page, key: SidebarNavKey): Promise<void> {
   await settingsRow(page, key).getByRole("button", { name: "Move up", exact: true }).click();
+}
+
+export async function toggleSidebarNavItemCompact(page: Page, key: SidebarNavKey): Promise<void> {
+  await page.getByTestId(`sidebar-nav-compact-${key}`).click();
 }
 
 export async function setSidebarNavItemVisible(
@@ -107,14 +119,37 @@ export async function expectSidebarNavSettingsOrder(
 }
 
 /**
- * The order of the rows above the workspace list.
+ * The order of the items shown directly in the top sidebar icon grid (top-to-bottom, then
+ * left-to-right).
  *
  * New workspace and History are deliberately not accepted here: they live on the Workspaces
- * header, which sits *below* the rows, so including them would compare two columns that are not
- * one list. Use `expectHeaderNavOrder` for those.
+ * header, which sits *below* the top region. Use `expectHeaderNavOrder` for those.
  */
 export async function expectSidebarOrder(page: Page, keys: SidebarNavKey[]): Promise<void> {
-  await expectVerticalOrder(keys, (key) => shellRow(page, key), "app shell sidebar items");
+  await expect
+    .poll(
+      async () => {
+        const measured = await Promise.all(
+          keys.map(async (key) => {
+            const box = await shellRow(page, key).boundingBox();
+            return { key, top: box?.y ?? null, left: box?.x ?? null };
+          }),
+        );
+        if (
+          !measured.every(
+            (entry): entry is { key: SidebarNavKey; top: number; left: number } =>
+              entry.top !== null && entry.left !== null,
+          )
+        ) {
+          return null;
+        }
+        return measured
+          .sort((a, b) => (Math.abs(a.top - b.top) > 4 ? a.top - b.top : a.left - b.left))
+          .map((entry) => entry.key);
+      },
+      { message: "Expected app shell sidebar items in order", timeout: 15_000 },
+    )
+    .toEqual(keys);
 }
 
 /**
@@ -156,6 +191,26 @@ export async function expectSidebarItemHidden(page: Page, key: SidebarNavKey): P
 
 /** The two the Workspaces header owns, in the order the header draws them. */
 export const HEADER_NAV_KEYS: readonly SidebarNavKey[] = ["new-workspace", "history"];
+
+/** The eight items in the top sidebar region, in default order. */
+export const DEFAULT_TOP_NAV_KEYS: SidebarNavKey[] = [
+  "add-project",
+  "search",
+  "schedules",
+  "tunnels",
+  "hosts",
+  "import-session",
+  "help",
+  "settings",
+];
+
+/** The four items shown directly in the top icon bar by default. */
+export const DEFAULT_ICON_BAR_KEYS: SidebarNavKey[] = [
+  "add-project",
+  "search",
+  "hosts",
+  "settings",
+];
 
 export async function expectStoredSidebarNav(
   page: Page,

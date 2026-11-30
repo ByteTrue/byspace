@@ -49,7 +49,7 @@ function HeaderNavButton({
 }) {
   const handleClick = useCallback(() => {
     onBeforeNavigate?.();
-    entry.onSelect();
+    entry.onSelect?.();
   }, [entry, onBeforeNavigate]);
   const Icon = entry.icon;
   return (

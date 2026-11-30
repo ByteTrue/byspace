@@ -1191,6 +1191,7 @@ export const en = {
       newWorkspace: "New workspace",
       hosts: "Hosts",
       settings: "Settings",
+      more: "More",
       closeSidebar: "Close sidebar",
     },
     help: {
@@ -2097,6 +2098,8 @@ export const en = {
         description: "Choose which items appear in the sidebar and in what order",
         moveUp: "Move up",
         moveDown: "Move down",
+        compact: "Icon bar",
+        overflow: "In More",
       },
       fonts: {
         title: "Fonts",

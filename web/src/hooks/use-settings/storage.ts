@@ -2,7 +2,7 @@ import { isSyntaxThemeId, type SyntaxThemeId } from "@bytetrue/highlight";
 import type { ActiveTurnBehavior } from "@bytetrue/protocol/messages";
 import type { QueryClient } from "@tanstack/react-query";
 import type { AppLanguage } from "@/i18n/locales";
-import type { SidebarNavPreference } from "@/sidebar-nav/model";
+import { SidebarNavPreferenceSchema, type SidebarNavPreference } from "@/sidebar-nav/model";
 import {
   DEFAULT_SIDEBAR_CHECKS_DISPLAY,
   type SidebarChecksDisplay,
@@ -224,7 +224,7 @@ const StoredAppSettingsSchema = z
     sidebarChecksDisplay: z
       .enum(["iconAndText", "icon", "none"])
       .catch(DEFAULT_SIDEBAR_CHECKS_DISPLAY),
-    sidebarNavItems: z.array(z.object({ key: z.string(), visible: z.boolean() })).catch([]),
+    sidebarNavItems: z.array(SidebarNavPreferenceSchema).catch([]),
     timelineDetailLevel: z.enum(TIMELINE_DETAIL_LEVELS).catch("detailed"),
     chatOutlineEnabled: z.boolean().catch(true),
     vimKeybindings: z.boolean().catch(false),

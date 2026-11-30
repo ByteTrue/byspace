@@ -175,6 +175,7 @@ describe("loadAppSettingsFromStorage", () => {
           sidebarNavItems: [
             { key: "history", visible: false },
             { key: "new-workspace", visible: true },
+            { key: "search", visible: true, compact: false },
           ],
         }),
       }),
@@ -185,6 +186,7 @@ describe("loadAppSettingsFromStorage", () => {
     expect(result.sidebarNavItems).toEqual([
       { key: "history", visible: false },
       { key: "new-workspace", visible: true },
+      { key: "search", visible: true, compact: false },
     ]);
   });
 
