@@ -3,6 +3,7 @@ import {
   builtinSidebarNavShortcutAction,
   moveSidebarNavItem,
   resolveSidebarNavItems,
+  setSidebarNavItemCompact,
   setSidebarNavItemVisible,
   type SidebarNavPreference,
 } from "./model";
@@ -11,11 +12,31 @@ import {
 // builtin-only behavior that remains.
 
 describe("resolveSidebarNavItems", () => {
-  it("yields builtins, all visible, when nothing is stored", () => {
+  it("yields builtins, all visible with default compact/overflow states, when nothing is stored", () => {
     const items = resolveSidebarNavItems({ preferences: [] });
     expect(items.length).toBeGreaterThan(0);
     expect(items.every((item) => item.kind === "builtin")).toBe(true);
     expect(items.every((item) => item.visible)).toBe(true);
+    expect(items.map((item) => item.key)).toEqual([
+      "new-workspace",
+      "history",
+      "add-project",
+      "search",
+      "schedules",
+      "tunnels",
+      "hosts",
+      "import-session",
+      "help",
+      "settings",
+    ]);
+    expect(items.find((item) => item.key === "add-project")?.compact).toBe(true);
+    expect(items.find((item) => item.key === "search")?.compact).toBe(true);
+    expect(items.find((item) => item.key === "hosts")?.compact).toBe(true);
+    expect(items.find((item) => item.key === "settings")?.compact).toBe(true);
+    expect(items.find((item) => item.key === "schedules")?.compact).toBe(false);
+    expect(items.find((item) => item.key === "tunnels")?.compact).toBe(false);
+    expect(items.find((item) => item.key === "import-session")?.compact).toBe(false);
+    expect(items.find((item) => item.key === "help")?.compact).toBe(false);
   });
 
   it("keeps the stored order and appends newly available items as visible", () => {
@@ -63,6 +84,39 @@ describe("setSidebarNavItemVisible", () => {
   });
 });
 
+describe("setSidebarNavItemCompact", () => {
+  it("toggles compact mode for a menu item and preserves it on resolve", () => {
+    const all = resolveSidebarNavItems({ preferences: [] });
+    const preferences = setSidebarNavItemCompact({
+      items: all,
+      key: "search",
+      compact: false,
+      previous: [],
+    });
+    const nextPreferences = setSidebarNavItemCompact({
+      items: resolveSidebarNavItems({ preferences }),
+      key: "schedules",
+      compact: true,
+      previous: preferences,
+    });
+    const resolved = resolveSidebarNavItems({ preferences: nextPreferences });
+    expect(resolved.find((item) => item.key === "search")?.compact).toBe(false);
+    expect(resolved.find((item) => item.key === "schedules")?.compact).toBe(true);
+  });
+
+  it("refuses to change compact mode on a fixed header item", () => {
+    const all = resolveSidebarNavItems({ preferences: [] });
+    const preferences = setSidebarNavItemCompact({
+      items: all,
+      key: "history",
+      compact: false,
+      previous: [],
+    });
+    const resolved = resolveSidebarNavItems({ preferences });
+    expect(resolved.find((item) => item.key === "history")?.compact).toBe(true);
+  });
+});
+
 describe("moveSidebarNavItem", () => {
   it("moves a menu item up within the menu", () => {
     const all = resolveSidebarNavItems({ preferences: [] });
@@ -79,11 +133,11 @@ describe("moveSidebarNavItem", () => {
 
   it("steps over the fixed items rather than past them", () => {
     const all = resolveSidebarNavItems({ preferences: [] });
-    // Search is the first menu item (New workspace and History have fixed slots outside the
+    // Add project is the first menu item (New workspace and History have fixed slots outside the
     // menu). Moving it up cannot leave the menu, so it stays put.
     const preferences = moveSidebarNavItem({
       items: all,
-      key: "search",
+      key: "add-project",
       direction: "up",
       previous: [],
     });

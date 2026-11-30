@@ -11,7 +11,6 @@ import { Button } from "@/ui/button";
 import { SidebarContent, SidebarHeader } from "@/ui/sidebar";
 import { SidebarListSkeleton } from "@/sidebar/list-parts";
 import { SidebarNavRows } from "@/sidebar/nav-menu";
-import { SidebarFooter } from "@/sidebar/sidebar-footer";
 import { SidebarWorkspaceList } from "@/sidebar/workspace-list";
 
 const DEV_BUILD_LABEL = process.env.BYSPACE_DEV_BUILD_LABEL?.trim() || null;
@@ -69,7 +68,7 @@ export function AppSidebar({ onImportSession }: { onImportSession: () => void })
       {/* Pinned above the list, as the Expo app's header was: a wheel over them scrolls nothing,
           and they stay in reach when the list is scrolled. */}
       <div className="shrink-0 empty:hidden">
-        <SidebarNavRows onBeforeNavigate={closeOnNavigate} />
+        <SidebarNavRows onBeforeNavigate={closeOnNavigate} onImportSession={importSession} />
       </div>
       {/* overflow-x hidden as the Expo app's list: it scrolls up and down only. */}
       <SidebarContent
@@ -106,18 +105,15 @@ export function AppSidebar({ onImportSession }: { onImportSession: () => void })
         </div>
       )}
       {DEV_BUILD_LABEL && !isCompact ? (
-        <div className="flex shrink-0 px-2 pb-1.5">
-          <span
-            className="flex min-w-0 items-center gap-1 rounded-[4px] bg-sidebar-accent px-1.5 py-0.5 text-xs text-muted-foreground"
-            data-testid="dev-build-label"
-            aria-label={`Development build: ${DEV_BUILD_LABEL}`}
-          >
-            <GitBranch className="size-3 shrink-0" />
-            <span className="truncate">{DEV_BUILD_LABEL}</span>
-          </span>
+        <div
+          className="flex shrink-0 items-center gap-1.5 border-t border-sidebar-border bg-sidebar-accent/50 px-3 py-1 text-xs text-muted-foreground"
+          data-testid="dev-build-label"
+          aria-label={`Development build: ${DEV_BUILD_LABEL}`}
+        >
+          <GitBranch className="size-3 shrink-0" />
+          <span className="truncate">{DEV_BUILD_LABEL}</span>
         </div>
       ) : null}
-      <SidebarFooter onBeforeNavigate={closeOnNavigate} onImportSession={importSession} />
     </>
   );
 }

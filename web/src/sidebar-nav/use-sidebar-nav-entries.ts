@@ -3,12 +3,18 @@ import { usePathname, router } from "@/platform/navigation";
 import {
   ArrowRightLeft,
   CalendarClock,
+  CircleHelp,
+  FolderPlus,
   History,
+  Import,
   Plus,
   Search,
+  Server,
+  Settings,
   type LucideIcon,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { useOpenAddProject } from "@/hooks/use-open-add-project";
 import { useShortcutKeys } from "@/hooks/use-shortcut-keys";
 import { useKeyboardShortcutsStore } from "@/keyboard/shortcuts-store";
 import {
@@ -23,6 +29,7 @@ import {
   buildNewWorkspaceRoute,
   buildSchedulesRoute,
   buildSessionsRoute,
+  buildSettingsRoute,
   buildTunnelsRoute,
 } from "@/utils/host-routes";
 import type { ShortcutKey } from "@/utils/format-shortcut";
@@ -33,43 +40,64 @@ export interface SidebarNavEntry {
   label: string;
   shortcutKeys: ShortcutKey[][] | null;
   isActive: boolean;
-  onSelect: () => void;
+  compact: boolean;
+  onSelect?: () => void;
 }
 
 export const SIDEBAR_NAV_ICONS: Record<BuiltinSidebarNavId, LucideIcon> = {
   "new-workspace": Plus,
   history: History,
+  "add-project": FolderPlus,
   search: Search,
   schedules: CalendarClock,
   tunnels: ArrowRightLeft,
+  hosts: Server,
+  "import-session": Import,
+  help: CircleHelp,
+  settings: Settings,
 };
 
-/** testIDs for the nav entries. The app menu and the header buttons render the same ids. */
+/** testIDs for the nav entries. The top region and the header buttons render the same ids. */
 export const SIDEBAR_NAV_TEST_IDS: Record<BuiltinSidebarNavId, string> = {
   "new-workspace": "sidebar-global-new-workspace",
   history: "sidebar-sessions",
+  "add-project": "sidebar-add-project",
   search: "sidebar-search",
   schedules: "sidebar-schedules",
   tunnels: "sidebar-tunnels",
+  hosts: "sidebar-hosts-trigger",
+  "import-session": "sidebar-import-session",
+  help: "sidebar-help",
+  settings: "sidebar-settings",
 };
 
-type MenuSidebarNavId = Exclude<BuiltinSidebarNavId, "new-workspace" | "history">;
+export type MenuSidebarNavId = Exclude<BuiltinSidebarNavId, "new-workspace" | "history">;
 
 /**
- * The entries the app menu holds: the stored order, minus the fixed top-row and header buttons.
- *
- * Only called by `SidebarNavMenuSurface` while the menu is open, so the closed trigger does not
- * subscribe to menu-item shortcuts.
+ * The entries the top sidebar region holds: the stored order, minus the Workspaces header buttons.
  */
-export function useSidebarNavMenuEntries(): SidebarNavEntry[] {
+export function useSidebarNavMenuEntries(options?: {
+  onImportSession?: () => void;
+}): SidebarNavEntry[] {
+  const onImportSessionProp = options?.onImportSession;
   const { items } = useSidebarNavItems();
   const { t } = useTranslation();
   const pathname = usePathname();
+  const openAddProject = useOpenAddProject();
   const setCommandCenterOpen = useKeyboardShortcutsStore((state) => state.setCommandCenterOpen);
 
+  const addProjectShortcut = useShortcutKeys(builtinSidebarNavShortcutAction("add-project"));
   const searchShortcut = useShortcutKeys(builtinSidebarNavShortcutAction("search"));
   const schedulesShortcut = useShortcutKeys(builtinSidebarNavShortcutAction("schedules"));
   const tunnelsShortcut = useShortcutKeys(builtinSidebarNavShortcutAction("tunnels"));
+  const hostsShortcut = useShortcutKeys(builtinSidebarNavShortcutAction("hosts"));
+  const importSessionShortcut = useShortcutKeys(builtinSidebarNavShortcutAction("import-session"));
+  const helpShortcut = useShortcutKeys(builtinSidebarNavShortcutAction("help"));
+  const settingsShortcut = useShortcutKeys(builtinSidebarNavShortcutAction("settings"));
+
+  const onAddProject = useCallback(() => {
+    openAddProject();
+  }, [openAddProject]);
 
   const onSearch = useCallback(() => {
     setCommandCenterOpen(true);
@@ -83,8 +111,24 @@ export function useSidebarNavMenuEntries(): SidebarNavEntry[] {
     router.push(buildTunnelsRoute());
   }, []);
 
-  const entriesById = useMemo<Record<MenuSidebarNavId, SidebarNavEntry>>(
+  const onImportSession = useCallback(() => {
+    onImportSessionProp?.();
+  }, [onImportSessionProp]);
+
+  const onSettings = useCallback(() => {
+    router.push(buildSettingsRoute());
+  }, []);
+
+  const entriesById = useMemo<Record<MenuSidebarNavId, Omit<SidebarNavEntry, "compact">>>(
     () => ({
+      "add-project": {
+        id: "add-project",
+        icon: SIDEBAR_NAV_ICONS["add-project"],
+        label: t(builtinSidebarNavLabelKey("add-project")),
+        shortcutKeys: addProjectShortcut,
+        isActive: false,
+        onSelect: onAddProject,
+      },
       search: {
         id: "search",
         icon: SIDEBAR_NAV_ICONS.search,
@@ -110,14 +154,52 @@ export function useSidebarNavMenuEntries(): SidebarNavEntry[] {
         isActive: pathname.includes("/tunnels"),
         onSelect: onTunnels,
       },
+      hosts: {
+        id: "hosts",
+        icon: SIDEBAR_NAV_ICONS.hosts,
+        label: t(builtinSidebarNavLabelKey("hosts")),
+        shortcutKeys: hostsShortcut,
+        isActive: false,
+      },
+      "import-session": {
+        id: "import-session",
+        icon: SIDEBAR_NAV_ICONS["import-session"],
+        label: t(builtinSidebarNavLabelKey("import-session")),
+        shortcutKeys: importSessionShortcut,
+        isActive: false,
+        onSelect: onImportSession,
+      },
+      help: {
+        id: "help",
+        icon: SIDEBAR_NAV_ICONS.help,
+        label: t(builtinSidebarNavLabelKey("help")),
+        shortcutKeys: helpShortcut,
+        isActive: false,
+      },
+      settings: {
+        id: "settings",
+        icon: SIDEBAR_NAV_ICONS.settings,
+        label: t(builtinSidebarNavLabelKey("settings")),
+        shortcutKeys: settingsShortcut,
+        isActive: pathname.includes("/settings"),
+        onSelect: onSettings,
+      },
     }),
     [
+      addProjectShortcut,
+      helpShortcut,
+      hostsShortcut,
+      importSessionShortcut,
+      onAddProject,
+      onImportSession,
       onSchedules,
       onSearch,
+      onSettings,
       onTunnels,
       pathname,
       schedulesShortcut,
       searchShortcut,
+      settingsShortcut,
       t,
       tunnelsShortcut,
     ],
@@ -130,7 +212,18 @@ export function useSidebarNavMenuEntries(): SidebarNavEntry[] {
           (item): item is typeof item & { id: MenuSidebarNavId } =>
             item.visible && isMenuSidebarNavId(item.id),
         )
-        .map((item) => entriesById[item.id]),
+        .map((item) => {
+          const base = entriesById[item.id];
+          return {
+            id: base.id,
+            icon: base.icon,
+            label: base.label,
+            shortcutKeys: base.shortcutKeys,
+            isActive: base.isActive,
+            compact: item.compact,
+            onSelect: base.onSelect,
+          };
+        }),
     [items, entriesById],
   );
 }
@@ -167,6 +260,7 @@ export function useSidebarHeaderNavEntries(): SidebarNavEntry[] {
         label: t(builtinSidebarNavLabelKey("new-workspace")),
         shortcutKeys: newWorkspaceShortcut,
         isActive: false,
+        compact: true,
         onSelect: onNewWorkspace,
       },
       history: {
@@ -175,6 +269,7 @@ export function useSidebarHeaderNavEntries(): SidebarNavEntry[] {
         label: t(builtinSidebarNavLabelKey("history")),
         shortcutKeys: historyShortcut,
         isActive: pathname.includes("/sessions"),
+        compact: true,
         onSelect: onHistory,
       },
     }),

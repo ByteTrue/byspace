@@ -1171,6 +1171,7 @@ export const zhCN: TranslationResources = {
       newWorkspace: "新建工作区",
       hosts: "Hosts",
       settings: "设置",
+      more: "更多",
       closeSidebar: "关闭侧边栏",
     },
     help: {
@@ -2061,6 +2062,8 @@ export const zhCN: TranslationResources = {
         description: "选择侧边栏中显示的项目及其顺序",
         moveUp: "上移",
         moveDown: "下移",
+        compact: "栏内图标",
+        overflow: "收进更多",
       },
       fonts: {
         title: "字体",

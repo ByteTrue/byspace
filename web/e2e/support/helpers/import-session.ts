@@ -4,6 +4,7 @@ import { gotoAppShell } from "./app";
 import { openCommandCenter } from "./command-center";
 import { getServerId } from "./server-id";
 import { expectMobileAgentSidebarVisible, openMobileAgentSidebar } from "./sidebar";
+import { clickTopLevelNavItem, revealTopLevelNavItem } from "./sidebar-chrome";
 
 const rowTestId = (id: string) => `import-session-session-claude-${id}`;
 const rowFolderTestId = (id: string) => `import-session-row-folder-claude-${id}`;
@@ -21,14 +22,11 @@ export class ImportSessionFlow {
   async revealMobileEntryPoint() {
     await openMobileAgentSidebar(this.page);
     await expectMobileAgentSidebarVisible(this.page);
-    const button = this.page.getByTestId("sidebar-import-session");
-    await expect(button).toHaveAccessibleName("Import session");
-    await button.hover();
-    await expect(this.page.getByText("Import session", { exact: true })).toBeVisible();
+    const button = await revealTopLevelNavItem(this.page, "sidebar-import-session");
+    await expect(button).toContainText("Import session");
   }
   async openGlobally() {
-    await expect(this.page.getByTestId("sidebar-import-session")).toBeVisible();
-    await this.page.getByTestId("sidebar-import-session").click();
+    await clickTopLevelNavItem(this.page, "sidebar-import-session");
     await this.expectSheetReady();
   }
   async openFromWorkspaceHeader() {

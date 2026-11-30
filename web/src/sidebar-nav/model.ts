@@ -1,9 +1,16 @@
+import { z } from "zod";
+
 export const BUILTIN_SIDEBAR_NAV_IDS = [
   "new-workspace",
   "history",
+  "add-project",
   "search",
   "schedules",
   "tunnels",
+  "hosts",
+  "import-session",
+  "help",
+  "settings",
 ] as const;
 export type BuiltinSidebarNavId = (typeof BUILTIN_SIDEBAR_NAV_IDS)[number];
 
@@ -12,7 +19,7 @@ export type BuiltinSidebarNavId = (typeof BUILTIN_SIDEBAR_NAV_IDS)[number];
  *
  * They are still builtins — same labels, same routes, same visibility switches — but their place
  * is fixed by the surface that draws them rather than by the nav rows' order, so the Sidebar
- * section in Appearance offers no Move up/down for them.
+ * section in Appearance offers no Move up/down or compact toggle for them.
  */
 export const HEADER_SIDEBAR_NAV_IDS = ["new-workspace", "history"] as const;
 export type HeaderSidebarNavId = (typeof HEADER_SIDEBAR_NAV_IDS)[number];
@@ -22,26 +29,44 @@ export function isHeaderSidebarNavId(id: BuiltinSidebarNavId): id is HeaderSideb
 }
 
 /**
- * The entries drawn as nav rows above the workspace list, in the user's stored order.
+ * The entries drawn in the top sidebar region above the workspace list, in the user's stored order.
  *
- * New workspace + History live on the Workspaces header, so neither is a nav row or reorderable
- * among them.
+ * New workspace + History live on the Workspaces header, so neither is in the top region or
+ * reorderable among them.
  */
 export function isMenuSidebarNavId(id: BuiltinSidebarNavId): boolean {
   return !isHeaderSidebarNavId(id);
 }
 
-/** Persisted shape. Array order is the display order. */
-export interface SidebarNavPreference {
-  key: string;
-  visible: boolean;
+/**
+ * Items that default to being folded into the right-pinned "More" (`⋯`) overflow menu
+ * (`compact: false`) rather than directly in the top icon toolbar (`compact: true`).
+ */
+export const DEFAULT_OVERFLOW_SIDEBAR_NAV_IDS = [
+  "schedules",
+  "tunnels",
+  "import-session",
+  "help",
+] as const;
+
+export function defaultSidebarNavItemCompact(id: BuiltinSidebarNavId): boolean {
+  return !(DEFAULT_OVERFLOW_SIDEBAR_NAV_IDS as readonly string[]).includes(id);
 }
+
+/** Persisted shape. Array order is the display order. */
+export const SidebarNavPreferenceSchema = z.object({
+  key: z.string(),
+  visible: z.boolean(),
+  compact: z.boolean().optional(),
+});
+export type SidebarNavPreference = z.infer<typeof SidebarNavPreferenceSchema>;
 
 export interface BuiltinSidebarNavItem {
   kind: "builtin";
   key: BuiltinSidebarNavId;
   id: BuiltinSidebarNavId;
   visible: boolean;
+  compact: boolean;
 }
 
 export type SidebarNavItem = BuiltinSidebarNavItem;
@@ -49,9 +74,14 @@ export type SidebarNavItem = BuiltinSidebarNavItem;
 const BUILTIN_LABEL_KEYS: Record<BuiltinSidebarNavId, string> = {
   "new-workspace": "sidebar.actions.newWorkspace",
   history: "sidebar.sections.sessions",
+  "add-project": "sidebar.actions.addProject",
   search: "sidebar.sections.search",
   schedules: "sidebar.sections.schedules",
   tunnels: "sidebar.sections.tunnels",
+  hosts: "sidebar.actions.hosts",
+  "import-session": "importSession.title",
+  help: "sidebar.help.sectionHelp",
+  settings: "sidebar.actions.settings",
 };
 
 export function builtinSidebarNavLabelKey(id: BuiltinSidebarNavId): string {
@@ -66,9 +96,14 @@ export function builtinSidebarNavLabelKey(id: BuiltinSidebarNavId): string {
 const BUILTIN_SHORTCUT_ACTIONS: Record<BuiltinSidebarNavId, string | null> = {
   "new-workspace": "new-workspace",
   history: null,
+  "add-project": "new-agent",
   search: "toggle-command-center",
   schedules: null,
   tunnels: null,
+  hosts: null,
+  "import-session": null,
+  help: null,
+  settings: "toggle-settings",
 };
 
 export function builtinSidebarNavShortcutAction(id: BuiltinSidebarNavId): string | null {
@@ -94,13 +129,20 @@ export function resolveSidebarNavItems(input: {
         key: preference.key,
         id: preference.key,
         visible: preference.visible,
+        compact: preference.compact ?? defaultSidebarNavItemCompact(preference.key),
       });
     }
   }
 
   for (const id of BUILTIN_SIDEBAR_NAV_IDS) {
     if (placed.has(id)) continue;
-    items.push({ kind: "builtin", key: id, id, visible: true });
+    items.push({
+      kind: "builtin",
+      key: id,
+      id,
+      visible: true,
+      compact: defaultSidebarNavItemCompact(id),
+    });
   }
   return items;
 }
@@ -113,7 +155,9 @@ function toPreferences(
   items: readonly SidebarNavItem[],
   previous: readonly SidebarNavPreference[],
 ): SidebarNavPreference[] {
-  const remaining = items.map(({ key, visible }) => ({ key, visible }));
+  const remaining = items.map(({ id, key, visible, compact }) =>
+    compact === defaultSidebarNavItemCompact(id) ? { key, visible } : { key, visible, compact },
+  );
   const availableKeys = new Set<string>(remaining.map((preference) => preference.key));
   const preferences: SidebarNavPreference[] = [];
   const seenPrevious = new Set<string>();
@@ -128,7 +172,11 @@ function toPreferences(
       continue;
     }
 
-    preferences.push({ key: preference.key, visible: preference.visible });
+    preferences.push(
+      preference.compact === undefined
+        ? { key: preference.key, visible: preference.visible }
+        : { key: preference.key, visible: preference.visible, compact: preference.compact },
+    );
   }
 
   preferences.push(...remaining);
@@ -147,8 +195,22 @@ export function setSidebarNavItemVisible(input: {
   return toPreferences(items, input.previous);
 }
 
+export function setSidebarNavItemCompact(input: {
+  items: readonly SidebarNavItem[];
+  key: string;
+  compact: boolean;
+  previous: readonly SidebarNavPreference[];
+}): SidebarNavPreference[] {
+  const items = input.items.map((item) =>
+    item.key === input.key && isMenuSidebarNavId(item.id)
+      ? { ...item, compact: input.compact }
+      : item,
+  );
+  return toPreferences(items, input.previous);
+}
+
 /**
- * Moves one entry within the app menu's run.
+ * Moves one entry within the top sidebar region's run.
  *
  * The header's items keep their slots, so an "up" that would have stepped past one of them lands
  * where it would have without them. That matters because the user cannot see the header items in

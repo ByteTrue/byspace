@@ -389,7 +389,7 @@ test.describe("Half-screen desktop layout", () => {
 
     try {
       let lastWorkspaceId = workspace.workspaceId;
-      for (let index = 0; index < 24; index += 1) {
+      for (let index = 0; index < 28; index += 1) {
         const created = await workspace.client.createWorkspace({
           source: {
             kind: "directory",
@@ -444,18 +444,19 @@ test.describe("Half-screen desktop layout", () => {
     await expect(page).toHaveURL(/\/sessions(?:$|\?)/, { timeout: 30_000 });
   });
 
-  test("lists Search, Schedules and Tunnels above the workspace list", async ({ page }) => {
+  test("lists top toolbar icons and More menu above the workspace list", async ({ page }) => {
     await gotoAppShell(page);
     await expect(pinnedSidebar(page)).toBeVisible();
     const list = page.getByTestId("sidebar-project-workspace-list-scroll");
     const listTop = (await list.boundingBox())?.y ?? 0;
-    for (const testID of ["sidebar-search", "sidebar-schedules", "sidebar-tunnels"]) {
+    for (const testID of ["sidebar-add-project", "sidebar-search", "sidebar-nav-more"]) {
       const row = topLevelNavItem(page, testID);
       await expect(row).toBeVisible();
       // Outside the scroller, so scrolling the workspaces never moves them.
       expect(await list.locator(`[data-testid="${testID}"]`).count()).toBe(0);
       expect((await row.boundingBox())!.y).toBeLessThan(listTop);
     }
+    await topLevelNavItem(page, "sidebar-nav-more").click();
     await topLevelNavItem(page, "sidebar-schedules").click();
     await expect(page).toHaveURL(/\/schedules(?:$|\?)/, { timeout: 30_000 });
   });
