@@ -5,6 +5,31 @@
      release and must find only versioned, dated headings. Move content under
      the next version heading when cutting a release. -->
 
+## 0.30.0 - 2026-12-01
+
+### Added
+
+- Added Chief as a personal assistant bound to a pinned Chief workspace, with a permanent main session that cannot be closed or archived ([#57](https://github.com/ByteTrue/byspace/pull/57))
+- Added Telegram pairing and live two-way conversation sync for Chief ([#57](https://github.com/ByteTrue/byspace/pull/57))
+- Added Heartbeat, Cron, and Dream memory schedulers for Chief ([#57](https://github.com/ByteTrue/byspace/pull/57))
+- Added `byspace chief status`, `cron`, `heartbeat`, `dream`, and `memory` commands ([#57](https://github.com/ByteTrue/byspace/pull/57))
+- Added terminal activity hooks for Pi
+
+### Changed
+
+- Moved Add project, Hosts, Import session, Help, and Settings into the sidebar's top region, with each control placed in the icon bar or the More menu ([#54](https://github.com/ByteTrue/byspace/pull/54))
+- Changed Settings → Host → Connections to list the preferred connection first and fail over in the saved order, with reordering by mouse, keyboard, or touch ([#53](https://github.com/ByteTrue/byspace/pull/53))
+
+### Removed
+
+- Removed Chief missions, threads, verifiers, and landing approvals ([#57](https://github.com/ByteTrue/byspace/pull/57))
+- Removed the tunnel destination allowlist for clients authenticated with the daemon password ([#55](https://github.com/ByteTrue/byspace/pull/55))
+
+### Fixed
+
+- Fixed turning off a terminal activity hook switch leaving that provider's hook installed
+- Fixed OpenCode activity hooks ignoring `XDG_CONFIG_HOME` and `OPENCODE_CONFIG_DIR`
+
 ## 0.29.0 - 2026-11-28
 
 ### Added
