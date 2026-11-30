@@ -21,6 +21,7 @@ For testing rules, see [testing.md](testing.md).
 ## Comments and noise
 
 - Delete any comment where removing it loses zero information. Comments explain _why_, not _what_.
+- Removing a mechanism? Delete every comment, hint, and doc sentence that describes it in the same change. Grep the mechanism's vocabulary (`allowlist`), not only its key name.
 - No tutorial comments explaining language features (`// Use destructuring to...`).
 - No decorative section dividers (`// ===== Helpers =====`). Use files and modules to organize, not ASCII art.
 - No hedging comments (`// might need to revisit`, `// should work for most cases`). If you're unsure, investigate.
