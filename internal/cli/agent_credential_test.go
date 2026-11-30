@@ -2,6 +2,7 @@ package cli
 
 import (
 	"net"
+	"os"
 	"path/filepath"
 	"runtime"
 	"testing"
@@ -32,7 +33,14 @@ func TestChiefCLIUnixSocketBindsAgentIdentity(t *testing.T) {
 		t.Fatal("fixture needs a distinct shared human credential")
 	}
 
-	socketPath := filepath.Join(t.TempDir(), "d")
+	// A unix socket path is capped near 104 bytes, and t.TempDir() adds the long test name on top of
+	// an already deep macOS TMPDIR.
+	socketDir, err := os.MkdirTemp("", "byspace-sock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(socketDir) })
+	socketPath := filepath.Join(socketDir, "d")
 	listener, err := net.Listen("unix", socketPath)
 	if runtime.GOOS == "windows" && err != nil {
 		t.Skipf("unix sockets are unavailable on this Windows host: %v", err)
