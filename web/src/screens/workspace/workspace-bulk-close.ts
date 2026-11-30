@@ -51,7 +51,8 @@ interface CloseBulkWorkspaceTabsInput {
 
 export function classifyBulkClosableTabs(
   tabs: WorkspaceTabDescriptor[],
-  resolveAgentCloseKind: (agentId: string) => "archive" | "layout-only" = () => "archive",
+  resolveAgentCloseKind: (agentId: string) => "archive" | "layout-only" | "non-closable" = () =>
+    "archive",
 ): BulkClosableTabGroups {
   const groups: BulkClosableTabGroups = {
     archiveAgentTabs: [],
@@ -62,8 +63,12 @@ export function classifyBulkClosableTabs(
 
   for (const tab of tabs) {
     if (tab.target.kind === "agent") {
+      const closeKind = resolveAgentCloseKind(tab.target.agentId);
+      if (closeKind === "non-closable") {
+        continue;
+      }
       const agentTab = { tabId: tab.tabId, agentId: tab.target.agentId };
-      if (resolveAgentCloseKind(tab.target.agentId) === "layout-only") {
+      if (closeKind === "layout-only") {
         groups.layoutOnlyAgentTabs.push(agentTab);
       } else {
         groups.archiveAgentTabs.push(agentTab);

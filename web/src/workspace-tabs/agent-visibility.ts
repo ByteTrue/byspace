@@ -1,3 +1,4 @@
+import { isChiefMainSession } from "@bytetrue/protocol/agent-labels";
 import type { Agent } from "@/stores/session-store";
 import type { WorkspaceTabSnapshot } from "@/stores/workspace-layout-actions";
 import { isWorkspaceRootAgent } from "@/subagents/policies";
@@ -11,6 +12,38 @@ export interface WorkspaceAgentVisibility {
 
 function agentBelongsToWorkspace(agent: Agent, workspaceId: string): boolean {
   return normalizeWorkspaceOpaqueId(agent.workspaceId) === workspaceId;
+}
+
+function collectSessionAgentVisibility(
+  sessionAgents: Iterable<Agent>,
+  agentsById: Map<string, Agent>,
+  workspaceId: string,
+  activeAgentIds: Set<string>,
+  autoOpenAgentIds: Set<string>,
+  knownAgentIds: Set<string>,
+): void {
+  const deferredAutoOpenAgentIds: string[] = [];
+  for (const agent of sessionAgents) {
+    if (!agentBelongsToWorkspace(agent, workspaceId)) {
+      continue;
+    }
+    knownAgentIds.add(agent.id);
+    if (agent.archivedAt) {
+      continue;
+    }
+    activeAgentIds.add(agent.id);
+    const parentAgent = agent.parentAgentId ? agentsById.get(agent.parentAgentId) : undefined;
+    if (isWorkspaceRootAgent(agent, parentAgent)) {
+      if (isChiefMainSession(agent.labels)) {
+        autoOpenAgentIds.add(agent.id);
+      } else {
+        deferredAutoOpenAgentIds.push(agent.id);
+      }
+    }
+  }
+  for (const id of deferredAutoOpenAgentIds) {
+    autoOpenAgentIds.add(id);
+  }
 }
 
 export function deriveWorkspaceAgentVisibility(input: {
@@ -35,24 +68,20 @@ export function deriveWorkspaceAgentVisibility(input: {
     ...(agentDetails?.entries() ?? []),
     ...(sessionAgents?.entries() ?? []),
   ]);
-  for (const agent of sessionAgents?.values() ?? []) {
-    if (!agentBelongsToWorkspace(agent, workspaceId)) {
-      continue;
-    }
-    knownAgentIds.add(agent.id);
-    if (!agent.archivedAt) {
-      activeAgentIds.add(agent.id);
-      const parentAgent = agent.parentAgentId ? agentsById.get(agent.parentAgentId) : undefined;
-      if (isWorkspaceRootAgent(agent, parentAgent)) {
-        autoOpenAgentIds.add(agent.id);
-      }
-    }
+  if (sessionAgents) {
+    collectSessionAgentVisibility(
+      sessionAgents.values(),
+      agentsById,
+      workspaceId,
+      activeAgentIds,
+      autoOpenAgentIds,
+      knownAgentIds,
+    );
   }
   for (const agent of agentDetails?.values() ?? []) {
-    if (!agentBelongsToWorkspace(agent, workspaceId)) {
-      continue;
+    if (agentBelongsToWorkspace(agent, workspaceId)) {
+      knownAgentIds.add(agent.id);
     }
-    knownAgentIds.add(agent.id);
   }
 
   return { activeAgentIds, autoOpenAgentIds, knownAgentIds };

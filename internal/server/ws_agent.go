@@ -358,6 +358,10 @@ func (s *Server) handleDeleteAgent(ctx context.Context, sink frameSink, raw json
 		AgentID   string `json:"agentId"`
 	}
 	_ = json.Unmarshal(raw, &req)
+	if rec, _ := s.store.GetAgent(req.AgentID); rec != nil && agentroles.IsChiefMainSession(rec.Labels) {
+		_ = sendSessionMsg(ctx, sink, "status", map[string]any{"status": "agent_delete_failed", "requestId": req.RequestID, "agentId": req.AgentID, "error": "Chief main session cannot be deleted"})
+		return
+	}
 
 	s.mu.Lock()
 	mp := s.agents[req.AgentID]
@@ -391,6 +395,10 @@ func (s *Server) handleArchiveAgent(ctx context.Context, sink frameSink, raw jso
 		AgentID   string `json:"agentId"`
 	}
 	_ = json.Unmarshal(raw, &req)
+	if rec, _ := s.store.GetAgent(req.AgentID); rec != nil && agentroles.IsChiefMainSession(rec.Labels) {
+		_ = sendSessionMsg(ctx, sink, "status", map[string]any{"status": "agent_archive_failed", "requestId": req.RequestID, "agentId": req.AgentID, "error": "Chief main session cannot be archived"})
+		return
+	}
 
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	s.mu.Lock()

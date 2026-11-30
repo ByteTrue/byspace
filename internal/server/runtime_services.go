@@ -727,7 +727,9 @@ const filePollInterval = time.Second
 
 // startFilePoller runs PollSubscriptionsOnce until the server closes.
 func (s *Server) startFilePoller() {
+	s.bgWg.Add(1)
 	go func() {
+		defer s.bgWg.Done()
 		ticker := time.NewTicker(filePollInterval)
 		defer ticker.Stop()
 		for {
@@ -757,7 +759,9 @@ const workspacePlacementInterval = 5 * time.Minute
 // the app leaves the sidebar showing the old branch until a full page reload, and a directory
 // that became a repository stays classified as a plain directory forever.
 func (s *Server) startWorkspacePlacementPoller() {
+	s.bgWg.Add(1)
 	go func() {
+		defer s.bgWg.Done()
 		ticker := time.NewTicker(workspacePlacementInterval)
 		defer ticker.Stop()
 		for {

@@ -30,7 +30,6 @@ import (
 	"github.com/ByteTrue/byspace/internal/agent/title"
 	"github.com/ByteTrue/byspace/internal/attachment"
 	"github.com/ByteTrue/byspace/internal/attention"
-	"github.com/ByteTrue/byspace/internal/chief"
 	"github.com/ByteTrue/byspace/internal/e2ee"
 	"github.com/ByteTrue/byspace/internal/gitdiff"
 	"github.com/ByteTrue/byspace/internal/home"
@@ -177,6 +176,7 @@ type Server struct {
 	// probes do not keep running (and writing into the user home) after the server is gone.
 	bgCtx    context.Context
 	bgCancel context.CancelFunc
+	bgWg     sync.WaitGroup
 	// directory orders the app's directory replica: projects, workspaces and agents each get a
 	// sequence, and a deletion is remembered as a tombstone so a polling client can be told the row
 	// is gone. See internal/workspace/directorysync.
@@ -564,6 +564,7 @@ func (s *Server) Close() error {
 	if s.observation != nil {
 		s.observation.close()
 	}
+	s.bgWg.Wait()
 	s.diffEngine.Close()
 	s.mu.Lock()
 	s.closing = true
@@ -2024,30 +2025,10 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		"tunnel.grant.request",
 		"tunnel.remove.request":
 		s.handleSystemParityOps(ctx, sink, base.Type, raw)
-	case "chief.mission.list.request":
-		s.handleChiefMissionList(ctx, sink, raw)
-	case "chief.mission.get.request":
-		s.handleChiefMissionGet(ctx, sink, raw)
-	case "chief.mission.create.request":
-		s.handleChiefMissionCreate(ctx, sink, raw)
-	case "chief.mission.upgrade.request":
-		s.handleChiefMissionUpgrade(ctx, sink, raw)
-	case "chief.mission.resolve_decision.request":
-		s.handleChiefMissionResolveDecision(ctx, sink, raw)
-	case "chief.thread.create.request":
-		s.handleChiefThreadCreate(ctx, sink, raw)
-	case "chief.thread.submit.request":
-		s.handleChiefThreadSubmit(ctx, sink, raw)
-	case "chief.thread.verdict.request":
-		s.handleChiefThreadVerdict(ctx, sink, raw)
-	case "chief.thread.merge_check.request":
-		s.handleChiefThreadMergeCheck(ctx, sink, raw)
-	case "chief.thread.land.request":
-		s.handleChiefThreadLand(ctx, sink, raw)
-	case "chief.thread.cancel.request":
-		s.handleChiefThreadCancel(ctx, sink, raw)
-	case "chief.agent.hotswap.request":
-		s.handleChiefAgentHotSwap(ctx, sink, raw)
+	case "chief.get_status.request":
+		s.handleChiefGetStatus(ctx, sink, raw)
+	case "chief.trigger.request":
+		s.handleChiefTrigger(ctx, sink, raw)
 	}
 }
 
@@ -2378,6 +2359,9 @@ func (s *Server) handleFetchAgents(ctx context.Context, sink frameSink, reqType 
 		scope = "active"
 		limit = 0
 		cursor = ""
+		if s.chief != nil && strings.TrimSpace(os.Getenv("BYSPACE_DISABLE_HOME_WORKSPACE")) != "1" {
+			_, _ = s.chief.EnsureMainAgent()
+		}
 	}
 
 	allRecords, _ := s.store.ListAgents()
@@ -2670,9 +2654,47 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 		worktreeLocked = false
 	}
 
+	isHomeWs := false
+	if ws != nil {
+		for _, lbl := range ws.Labels {
+			if lbl == store.HomeWorkspaceLabel {
+				isHomeWs = true
+				break
+			}
+		}
+	}
+	isChiefRole := isHomeWs || (req.Config.Role != nil && strings.EqualFold(strings.TrimSpace(*req.Config.Role), "chief"))
 	provider := strings.TrimSpace(req.Config.Provider)
+	if isChiefRole && s.chief != nil {
+		chiefCfg := s.chief.loadConfig()
+		chiefRole := "chief"
+		req.Config.Role = &chiefRole
+		if provider == "" {
+			provider = chiefCfg.Provider
+		}
+		if (req.Config.Model == nil || strings.TrimSpace(*req.Config.Model) == "") && strings.TrimSpace(chiefCfg.Model) != "" {
+			m := strings.TrimSpace(chiefCfg.Model)
+			req.Config.Model = &m
+		}
+		if (req.Config.ThinkingOptionID == nil || strings.TrimSpace(*req.Config.ThinkingOptionID) == "") && strings.TrimSpace(chiefCfg.Thinking) != "" {
+			t := strings.TrimSpace(chiefCfg.Thinking)
+			req.Config.ThinkingOptionID = &t
+		}
+		if (req.Config.ModeID == nil || strings.TrimSpace(*req.Config.ModeID) == "") && strings.TrimSpace(chiefCfg.Mode) != "" {
+			mode := strings.TrimSpace(chiefCfg.Mode)
+			req.Config.ModeID = &mode
+		}
+	}
 	if provider == "" {
 		provider = "pi"
+	}
+	if isChiefRole && provider != "pi" && provider != "opencode" {
+		_ = sendSessionMsg(ctx, sink, "status", map[string]any{
+			"status":    "agent_create_failed",
+			"requestId": req.RequestID,
+			"error":     fmt.Sprintf("chief workspace only supports pi or opencode providers (got %q)", provider),
+		})
+		return
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	agentID := newAgentID()
@@ -2841,7 +2863,7 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 		}
 		createdText := appendAttachmentHints(*req.InitialPrompt, req.Attachments)
 		if s.chief != nil {
-			s.chief.capturePreTurnBaseline(mp.record)
+			s.chief.OnWebPromptSubmitted(mp.record, createdText)
 		}
 		if err := mp.session.Prompt(ctx, createdText, createdImages); err != nil {
 			s.discardCreatedAgent(mp, rec.ID)
@@ -2945,6 +2967,9 @@ func (s *Server) handleSendAgentMessage(ctx context.Context, sink frameSink, raw
 	// rewind to it) either way. Writing it after Prompt also covers the commands the provider
 	// answers itself — those come back with a row already, and storeSubmittedPromptRow leaves it
 	// alone, which is what keeps a rewind trigger off a message the provider never took ownership of.
+	if s.chief != nil {
+		s.chief.OnWebPromptSubmitted(mp.record, text)
+	}
 	mp.session.SetNextClientMessageID(clientMsgID)
 	// Node's steerOrReplaceActiveTurn returns {status:"inactive"} when the agent has no
 	// active turn, and the caller then starts a normal turn. Steering unconditionally
@@ -2965,9 +2990,6 @@ func (s *Server) handleSendAgentMessage(ctx context.Context, sink frameSink, raw
 			joinRunningTurn = true
 			promptErr = mp.session.Steer(ctx, text, images)
 		} else {
-			if s.chief != nil {
-				s.chief.capturePreTurnBaseline(mp.record)
-			}
 			promptErr = mp.session.Prompt(ctx, text, images)
 		}
 	} else {
@@ -2984,9 +3006,6 @@ func (s *Server) handleSendAgentMessage(ctx context.Context, sink frameSink, raw
 			waitCtx, waitCancel := context.WithTimeout(ctx, 5*time.Second)
 			_ = mp.session.WaitForFinish(waitCtx)
 			waitCancel()
-		}
-		if s.chief != nil {
-			s.chief.capturePreTurnBaseline(mp.record)
 		}
 		promptErr = mp.session.Prompt(ctx, text, images)
 	}
@@ -3458,8 +3477,6 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 	}
 	s.mu.Unlock()
 
-	applyReadOnlyVerifierPostureWithConfig(&rec, s.providerConfigFor(rec.Provider))
-
 	var model, modeID, thinking, sessionPath string
 	if rec.Config != nil {
 		if rec.Config.Model != nil {
@@ -3579,10 +3596,6 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 			mp.record.LastActivityAt = nowStr
 			recStartCopy := mp.record
 			s.mu.Unlock()
-			if s.chief != nil {
-				s.chief.RecordAgentProgress(recStartCopy.ID)
-				s.chief.EnsureTurnBaseline(recStartCopy)
-			}
 			s.broadcastSessionMsg("agent_stream", map[string]any{
 				"agentId":   rec.ID,
 				"provider":  rec.Provider,
@@ -3604,10 +3617,6 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 				mp.record.LastActivityAt = nowStr
 				recStartCopy := mp.record
 				s.mu.Unlock()
-				if s.chief != nil {
-					s.chief.RecordAgentProgress(recStartCopy.ID)
-					s.chief.EnsureTurnBaseline(recStartCopy)
-				}
 				s.broadcastSessionMsg("agent_stream", map[string]any{
 					"agentId":   rec.ID,
 					"provider":  rec.Provider,
@@ -3662,7 +3671,9 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 				})
 			}
 			if s.chief != nil {
-				s.chief.RecordAgentProgress(rec.ID)
+				if item, ok := ev["item"].(sdk.TimelineItem); ok {
+					s.chief.OnAgentStreamItem(rec, item)
+				}
 			}
 
 		case "message_end":
@@ -3720,9 +3731,6 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 					})
 				}
 			}
-			if s.chief != nil {
-				s.chief.RecordAgentProgress(rec.ID)
-			}
 
 		case "byspace_provider_subagents", "subagent_upsert":
 			// The provider finished tracking a subagent (subagent-exit). Pi sessions only broadcast
@@ -3760,10 +3768,6 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 					"request": perm,
 				})
 				s.markAgentAttention(rec.ID, AttentionReasonPermission, nowStr)
-				if s.chief != nil {
-					recSnap := s.currentRecordSnapshot(rec)
-					s.startChiefEventTask(func() { s.chief.OnAgentPermissionRequested(s.bgCtx, recSnap, perm) })
-				}
 			}
 
 		case "usage_updated", "mode_changed", "model_changed", "thinking_option_changed":
@@ -3784,9 +3788,6 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 				event["thinkingOptionId"] = ev["thinkingOptionId"]
 			}
 			s.broadcastSessionMsg("agent_stream", map[string]any{"agentId": rec.ID, "provider": rec.Provider, "timestamp": nowStr, "event": event})
-			if ev["type"] == "usage_updated" && s.chief != nil {
-				s.chief.RecordUsageProgress(rec.ID, ev["usage"])
-			}
 
 		case "byspace_turn_canceled":
 			// The client ends its "running" affordance on this, so a cancelled turn that never reports it leaves the
@@ -3811,7 +3812,7 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 			})
 			s.broadcastAgentUpdate(recCanceledCopy)
 			if s.chief != nil {
-				s.startChiefEventTask(func() { s.chief.OnAgentTurnInterrupted(s.bgCtx, rec.ID) })
+				s.chief.OnAgentTurnCanceled(recCanceledCopy)
 			}
 
 		case "byspace_turn_failed":
@@ -3834,9 +3835,7 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 			recFailedCopy := mp.record
 			s.mu.Unlock()
 			_ = s.store.UpsertAgent(recFailedCopy)
-			if !chief.ShouldSuppressWorkerAttention(recFailedCopy.Labels, AttentionReasonError) {
-				s.markAgentAttention(recFailedCopy.ID, AttentionReasonError, nowStr)
-			}
+			s.markAgentAttention(recFailedCopy.ID, AttentionReasonError, nowStr)
 			s.mu.Lock()
 			recFailedCopy = mp.record
 			s.mu.Unlock()
@@ -3854,11 +3853,14 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 			s.appendSystemErrorRow(rec, mp.session, ev)
 			s.broadcastAgentUpdate(recFailedCopy)
 			if s.chief != nil {
-				errMsg := derefStr(recFailedCopy.LastError)
+				errMsg := ""
+				if recFailedCopy.LastError != nil {
+					errMsg = *recFailedCopy.LastError
+				}
 				if errMsg == "" {
 					errMsg, _ = ev["error"].(string)
 				}
-				s.startChiefEventTask(func() { s.chief.OnAgentTurnFailed(s.bgCtx, recFailedCopy, errMsg) })
+				s.chief.OnAgentTurnFailed(recFailedCopy, errMsg)
 			}
 
 		case "permission_requested":
@@ -3883,10 +3885,6 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 					"request": request,
 				})
 				s.markAgentAttention(rec.ID, AttentionReasonPermission, nowStr)
-				if s.chief != nil {
-					recSnap := s.currentRecordSnapshot(rec)
-					s.startChiefEventTask(func() { s.chief.OnAgentPermissionRequested(s.bgCtx, recSnap, request) })
-				}
 			}
 
 		case "permission_resolved":
@@ -3903,9 +3901,6 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 				})
 				if len(sess.PendingPermissions()) == 0 {
 					s.clearAgentPermissionAttention(rec.ID)
-				}
-				if s.chief != nil {
-					s.startChiefEventTask(func() { s.chief.OnAgentPermissionResolved(s.bgCtx, rec.ID) })
 				}
 			}
 
@@ -3969,11 +3964,9 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 				},
 			})
 			s.appendSystemErrorRow(rec, mp.session, map[string]any{"error": reason})
-			if !chief.ShouldSuppressWorkerAttention(recCopy.Labels, AttentionReasonError) {
-				if s.markAgentAttention(rec.ID, AttentionReasonError, nowStr) {
-					if latest, err := s.store.GetAgent(rec.ID); err == nil && latest != nil {
-						recCopy = *latest
-					}
+			if s.markAgentAttention(rec.ID, AttentionReasonError, nowStr) {
+				if latest, err := s.store.GetAgent(rec.ID); err == nil && latest != nil {
+					recCopy = *latest
 				}
 			}
 			s.broadcastAgentUpdate(recCopy)
@@ -4031,9 +4024,7 @@ func (s *Server) handleTurnCompleted(mp *managedPi, sess providers.ManagedSessio
 	go s.notifyParentChildFinished(context.Background(), rec.ID, turnKey, finishReasonFinished)
 
 	_ = s.store.UpsertAgent(recCopy)
-	if !chief.ShouldSuppressWorkerAttention(recCopy.Labels, AttentionReasonFinished) {
-		s.markAgentAttention(rec.ID, AttentionReasonFinished, nowStr)
-	}
+	s.markAgentAttention(rec.ID, AttentionReasonFinished, nowStr)
 	s.mu.Lock()
 	recCopy = mp.record
 	s.mu.Unlock()
@@ -4054,7 +4045,11 @@ func (s *Server) handleTurnCompleted(mp *managedPi, sess providers.ManagedSessio
 	})
 	s.broadcastAgentUpdate(recCopy)
 	if s.chief != nil {
-		s.startChiefEventTask(func() { s.chief.OnAgentTurnCompleted(s.bgCtx, recCopy, turnID) })
+		finalText := ""
+		if sess != nil {
+			finalText = sess.LastAssistantText()
+		}
+		s.chief.OnAgentTurnCompleted(recCopy, finalText)
 	}
 }
 
@@ -4879,9 +4874,6 @@ func (mp *managedPi) startUsagePolling(s *Server, sess providers.ManagedSession)
 				recCopy := mp.record
 				s.mu.Unlock()
 				s.broadcastAgentUpdate(recCopy)
-				if s.chief != nil {
-					s.chief.RecordUsageProgress(recCopy.ID, usage)
-				}
 			}
 		}
 	}()

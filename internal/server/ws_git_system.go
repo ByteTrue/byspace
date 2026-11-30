@@ -1527,6 +1527,9 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 		s.applyTerminalAgentHookChange(previousConfig, updated)
 		s.ApplyRelayConfig(ctx)
 		s.ApplyTunnelConfig()
+		if s.chief != nil {
+			s.chief.ApplyConfig()
+		}
 		_ = sendSessionMsg(ctx, sink, "set_daemon_config_response", map[string]any{
 			"requestId": req.RequestID,
 			"config":    updated,
@@ -1569,6 +1572,9 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 		// A reload may follow a hand edit of config.json: reconcile the switches, not only the
 		// ones this process saw change.
 		s.SyncTerminalAgentHooks()
+		if s.chief != nil {
+			s.chief.ApplyConfig()
+		}
 		_ = sendSessionMsg(ctx, sink, "daemon.config.reload.response", map[string]any{
 			"requestId":               base.RequestID,
 			"appliedPaths":            report["appliedPaths"],

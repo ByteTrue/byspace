@@ -311,7 +311,9 @@ func runtimeMillis(d time.Duration) float64 {
 
 // startRuntimeMetrics logs one window every 30s until the server closes.
 func (s *Server) startRuntimeMetrics() {
+	s.bgWg.Add(1)
 	go func() {
+		defer s.bgWg.Done()
 		ticker := time.NewTicker(runtimeMetricsInterval)
 		defer ticker.Stop()
 		for {

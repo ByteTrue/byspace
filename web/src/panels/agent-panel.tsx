@@ -2,8 +2,8 @@
 // lookup states, reconnect toast, attention clearing, history sync, archive, tracks, rewind
 // restore); the view is DOM and Tailwind. Keep the two in step until the cutover.
 // Converted from the Expo file by archive/expo-app:web/scripts/port/agent-panel.py; edit it directly.
-import { AGENT_ROLE_LABEL, getOrchestrationInfoFromLabels } from "@bytetrue/protocol/agent-labels";
-import { ChiefMissionPanel, SoloAgentUpgradeAction } from "@/chief/chief-mission-panel";
+import { AGENT_ROLE_LABEL, isChiefMainSession } from "@bytetrue/protocol/agent-labels";
+import { ChiefMissionPanel } from "@/chief/chief-mission-panel";
 import { Alert, AlertAction, AlertDescription } from "@/ui/alert";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { Button } from "@/ui/button";
@@ -354,6 +354,7 @@ function useAgentPanelDescriptor(
         requiresAttention: agent?.requiresAttention ?? false,
         attentionReason: agent?.attentionReason ?? null,
         isTurnActive: selectAgentTurnPresentation(session, target.agentId).isActive,
+        closable: !isChiefMainSession(agent?.labels),
       };
     }),
   );
@@ -367,6 +368,7 @@ function useAgentPanelDescriptor(
     tooltip: label ?? `${formatProviderLabel(provider)} agent`,
     titleState: label ? "ready" : "loading",
     icon,
+    closable: descriptorState.closable,
     statusBucket: descriptorState.status
       ? deriveSidebarStateBucket({
           status: descriptorState.isTurnActive ? "running" : descriptorState.status,
@@ -1285,18 +1287,11 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
     );
   });
   const isChiefAgent = agentLabels?.[AGENT_ROLE_LABEL] === "chief";
-  const orchestrationInfo = useMemo(
-    () => getOrchestrationInfoFromLabels(agentLabels),
-    [agentLabels],
-  );
   const showComposerActions = hasActiveComposer && isPaneVisible;
   const composerActions = useMemo(
     () =>
       showComposerActions ? (
         <>
-          {!isChiefAgent && !orchestrationInfo.missionId ? (
-            <SoloAgentUpgradeAction serverId={serverId} agentId={agentId} />
-          ) : null}
           <PiBackgroundTerminalTrack serverId={serverId} agentId={agentId} />
           <AgentStreamHeaderControls
             showScrollToBottom={showScrollToBottom}
@@ -1309,8 +1304,6 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
       agentId,
       handleCollapseAll,
       handleScrollToBottom,
-      isChiefAgent,
-      orchestrationInfo.missionId,
       serverId,
       showComposerActions,
       showScrollToBottom,

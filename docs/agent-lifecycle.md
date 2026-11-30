@@ -138,6 +138,17 @@ Closing a tab on a **root agent** still archives — the tab is the agent's home
 
 Closing a tab on a **subagent** (any agent with `parentAgentId`) is **layout-only**. The app clears the current client's open-tab label before removing the tab. Another client's open tab remains protected. The agent stays unarchived and stays in its parent's track, so a later parent archive cascades to it when no client still has it open. The user can re-open the tab from the track at any time. Single and bulk tab close apply the same policy.
 
+A **pinned main session** (`byspace.chief-main=true`) is **non-closable**: its tab stays open at the front of the workspace tab bar, hides the close affordance, and is refused by both client close actions and daemon archive/delete handlers (`internal/server/ws_agent.go`).
+
+Tab closability and auto-open ordering flow through six files that must agree:
+
+1. `web/src/subagents/close-tab-policy.ts` (`resolveCloseAgentTabPolicy`) — classifies an agent tab as `archive-on-close`, `layout-only`, or `non-closable`.
+2. `web/src/panels/agent-panel.tsx` (`useAgentPanelDescriptor`) — sets `closable` on the panel descriptor, which `WorkspaceTabPresentationResolverInner` reads to show or hide the `TabChip` close button.
+3. `web/src/screens/workspace/workspace-tab-menu.ts` (`buildWorkspaceDesktopTabActions`) — gates the "Close" item and disables "Close All" when no closable tab exists.
+4. `web/src/screens/workspace/workspace-bulk-close.ts` (`partitionAgentTabIdsForBulkClose`) — excludes `non-closable` tabs from "Close Others", "Close to the Right", and "Close All".
+5. `web/src/workspace-tabs/agent-visibility.ts` (`deriveWorkspaceAgentVisibility`) — orders `autoOpenAgentIds` with pinned main sessions first.
+6. `web/src/stores/workspace-layout-actions.ts` (`addMissingEntityTabs` / `reconcileWorkspaceTabs`) — opens missing tabs in `autoOpenAgentIds` order and ensures pinned tabs stay present.
+
 The asymmetry is intentional: a subagent's persistent relationship lives in the parent's track. Same-workspace subagents are not auto-opened as tabs; the user opens one from that track when needed. A cross-workspace subagent is also auto-opened as a tab in its own workspace so opening that workspace does not appear empty. It remains in the parent's track until it is actually detached.
 
 ## Workspace activity

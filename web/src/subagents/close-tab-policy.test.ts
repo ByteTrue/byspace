@@ -14,6 +14,15 @@ describe("resolveCloseAgentTabPolicy", () => {
     });
   });
 
+  it("marks the permanent Chief main session as non-closable", () => {
+    expect(
+      resolveCloseAgentTabPolicy({
+        parentAgentId: null,
+        labels: { "byspace.chief-main": "1" },
+      }),
+    ).toEqual({ kind: "non-closable" });
+  });
+
   it("preserves the existing archive fallback when the agent is missing", () => {
     expect(resolveCloseAgentTabPolicy(null)).toEqual({ kind: "archive-on-close" });
     expect(resolveCloseAgentTabPolicy(undefined)).toEqual({ kind: "archive-on-close" });

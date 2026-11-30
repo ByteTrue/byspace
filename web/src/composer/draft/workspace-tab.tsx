@@ -5,6 +5,7 @@ import { Alert, AlertDescription } from "@/ui/alert";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { CHIEF_ROLE_NAME, isHomeWorkspace } from "@/chief/home-workspace";
+import { useChiefStatus } from "@/chief/use-chief-missions";
 import invariant from "tiny-invariant";
 import { Composer } from "@/composer";
 import { FileDropZone } from "@/components/file-drop/file-drop-zone";
@@ -339,6 +340,31 @@ function DraftSuggestionChip({
   );
 }
 
+function filterChiefProviders<T extends { id: string }>(
+  items: readonly T[],
+  isChiefHomeWorkspace: boolean,
+): T[] {
+  if (!isChiefHomeWorkspace) {
+    return items as T[];
+  }
+  return items.filter((item) => item.id === "pi" || item.id === "opencode");
+}
+
+function buildChiefDraftDefaults(
+  isChiefHomeWorkspace: boolean,
+  chiefStatus: ReturnType<typeof useChiefStatus>["status"],
+) {
+  if (!isChiefHomeWorkspace || !chiefStatus) {
+    return null;
+  }
+  return {
+    provider: chiefStatus.provider,
+    model: chiefStatus.model,
+    thinkingOptionId: chiefStatus.thinkingOptionId,
+    modeId: chiefStatus.modeId,
+  };
+}
+
 export function WorkspaceDraftAgentTab({
   serverId,
   workspaceId,
@@ -358,7 +384,16 @@ export function WorkspaceDraftAgentTab({
     labels: w.labels,
   }));
   const workspaceDirectory = workspaceFields?.workspaceDirectory || null;
-  const defaultRole = isHomeWorkspace(workspaceFields) ? CHIEF_ROLE_NAME : undefined;
+  const isChiefHomeWorkspace = isHomeWorkspace(workspaceFields);
+  const defaultRole = isChiefHomeWorkspace ? CHIEF_ROLE_NAME : undefined;
+  const { status: chiefStatus } = useChiefStatus({
+    serverId,
+    enabled: isChiefHomeWorkspace,
+  });
+  const chiefDefaults = useMemo(
+    () => buildChiefDraftDefaults(isChiefHomeWorkspace, chiefStatus),
+    [chiefStatus, isChiefHomeWorkspace],
+  );
   const draftSetup = initialSetup ?? null;
   const draftWorkingDirectory = resolveDraftWorkingDirectory({
     workspaceDirectory,
@@ -369,8 +404,9 @@ export function WorkspaceDraftAgentTab({
       buildDraftInitialValues({
         initialSetup: draftSetup,
         defaultRole,
+        chiefDefaults,
       }),
-    [defaultRole, draftSetup],
+    [chiefDefaults, defaultRole, draftSetup],
   );
   const draftStoreKey = useMemo(
     () =>
@@ -397,7 +433,14 @@ export function WorkspaceDraftAgentTab({
   }
 
   const draftProvider = composerState.selectedProvider;
-  const draftProviderDefinitions = composerState.providerDefinitions;
+  const draftProviderDefinitions = useMemo(
+    () => filterChiefProviders(composerState.providerDefinitions, isChiefHomeWorkspace),
+    [composerState.providerDefinitions, isChiefHomeWorkspace],
+  );
+  const draftModelSelectorProviders = useMemo(
+    () => filterChiefProviders(composerState.modelSelectorProviders, isChiefHomeWorkspace),
+    [composerState.modelSelectorProviders, isChiefHomeWorkspace],
+  );
   const draftThinkingOptions = composerState.availableThinkingOptions;
   const draftSelectedThinkingId = composerState.selectedThinkingOptionId;
   const draftSetThinkingOption = composerState.setThinkingOptionFromUser;
@@ -564,7 +607,7 @@ export function WorkspaceDraftAgentTab({
       provider: draftProvider,
       providerDefinitions: draftProviderDefinitions,
       models: {
-        providers: composerState.modelSelectorProviders,
+        providers: draftModelSelectorProviders,
         selectedProvider: draftProvider,
         selectedModelId: composerState.effectiveModelId,
         select: composerState.setProviderAndModelFromUser,
@@ -653,10 +696,16 @@ export function WorkspaceDraftAgentTab({
   const composerAgentControls = useMemo(
     () => ({
       ...composerState.agentControls,
+      providers: draftModelSelectorProviders,
       onDropdownClose: handleDropdownCloseFocus,
       disabled: isSubmitting,
     }),
-    [composerState.agentControls, handleDropdownCloseFocus, isSubmitting],
+    [
+      composerState.agentControls,
+      draftModelSelectorProviders,
+      handleDropdownCloseFocus,
+      isSubmitting,
+    ],
   );
   const isChiefRoleSelected = composerState.selectedRole === CHIEF_ROLE_NAME;
   const chiefSuggestions = useMemo(

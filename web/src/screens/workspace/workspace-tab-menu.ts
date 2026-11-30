@@ -67,6 +67,7 @@ interface BuildWorkspaceTabMenuEntriesInput {
   tab: WorkspaceTabDescriptor;
   index: number;
   tabCount: number;
+  closable?: boolean;
   menuTestIDBase: string;
   onCopyResumeCommand: (agentId: string) => Promise<void> | void;
   onCopyAgentId: (agentId: string) => Promise<void> | void;
@@ -85,6 +86,7 @@ interface BuildWorkspaceDesktopTabActionsInput {
   tab: WorkspaceTabDescriptor;
   index: number;
   tabCount: number;
+  closable?: boolean;
   onCopyResumeCommand: (agentId: string) => Promise<void> | void;
   onCopyAgentId: (agentId: string) => Promise<void> | void;
   onCopyTerminalId: (terminalId: string) => Promise<void> | void;
@@ -307,16 +309,18 @@ export function buildWorkspaceTabMenuEntries(
       },
     });
   }
-  entries.push({
-    kind: "item",
-    key: "close",
-    label: labels.close,
-    icon: "x",
-    testID: `${menuTestIDBase}-close`,
-    onSelect: () => {
-      void onCloseTab(tab.tabId);
-    },
-  });
+  if (input.closable !== false) {
+    entries.push({
+      kind: "item",
+      key: "close",
+      label: labels.close,
+      icon: "x",
+      testID: `${menuTestIDBase}-close`,
+      onSelect: () => {
+        void onCloseTab(tab.tabId);
+      },
+    });
+  }
 
   return entries;
 }
@@ -332,6 +336,7 @@ export function buildWorkspaceDesktopTabActions(
       tab: input.tab,
       index: input.index,
       tabCount: input.tabCount,
+      closable: input.closable,
       menuTestIDBase: contextMenuTestId,
       onCopyResumeCommand: input.onCopyResumeCommand,
       onCopyAgentId: input.onCopyAgentId,

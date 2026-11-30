@@ -123,7 +123,11 @@ func (s *Server) startObservation() {
 	} else {
 		fmt.Fprintln(os.Stderr, "file observation disabled by BYSPACE_DISABLE_FILE_OBSERVATION")
 	}
-	go s.runGitInvalidations()
+	s.bgWg.Add(1)
+	go func() {
+		defer s.bgWg.Done()
+		s.runGitInvalidations()
+	}()
 }
 
 // handleGitChange is the git-metadata callback. It runs on the watcher goroutine, so it only

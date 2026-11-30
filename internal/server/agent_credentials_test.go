@@ -215,14 +215,14 @@ func TestAgentCredentialDirectWSAuthBindingAndCleanup(t *testing.T) {
 	if !strings.Contains(string(pairing), "Permission denied for daemon.get_pairing_offer.request") {
 		t.Fatalf("agent credential invoked access.manage pairing offer over direct WS: %s", pairing)
 	}
-	if err := ws.Write(ctx, websocket.MessageText, []byte(agentCredentialRPCFrame("agent_missions", "chief.mission.list.request"))); err != nil {
+	if err := ws.Write(ctx, websocket.MessageText, []byte(agentCredentialRPCFrame("agent_chief_status", "chief.get_status.request"))); err != nil {
 		t.Fatal(err)
 	}
 	_, missions, err := ws.Read(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(missions), "chief.mission.list.response") || strings.Contains(string(missions), "Permission denied") {
+	if !strings.Contains(string(missions), "chief.get_status.response") || strings.Contains(string(missions), "Permission denied") {
 		t.Fatalf("agent credential lost necessary Chief read permission: %s", missions)
 	}
 	_ = ws.Close(websocket.StatusNormalClosure, "done")
@@ -282,9 +282,9 @@ func TestAgentRelayCredentialBindsAndCleansUp(t *testing.T) {
 	if !strings.Contains(pairing, "Permission denied for daemon.get_pairing_offer.request") {
 		t.Fatalf("agent credential invoked access.manage pairing offer over relay: %s", pairing)
 	}
-	writeEncrypted(t, conn, shared, agentCredentialRPCFrame("agent_relay_missions", "chief.mission.list.request"))
+	writeEncrypted(t, conn, shared, agentCredentialRPCFrame("agent_relay_chief_status", "chief.get_status.request"))
 	missions := readEncrypted(t, conn, shared)
-	if !strings.Contains(missions, "chief.mission.list.response") || strings.Contains(missions, "Permission denied") {
+	if !strings.Contains(missions, "chief.get_status.response") || strings.Contains(missions, "Permission denied") {
 		t.Fatalf("relay agent credential lost necessary Chief read permission: %s", missions)
 	}
 	cleanup()

@@ -2189,8 +2189,7 @@ function addMissingEntityTabs(input: {
     currentEntityTabs.filter(isTerminalTab).map((tab) => tab.target.terminalId),
   );
 
-  const sortedAutoOpenAgentIds = [...autoOpenAgentIds].sort();
-  for (const agentId of sortedAutoOpenAgentIds) {
+  for (const agentId of autoOpenAgentIds) {
     if (currentAgentIds.has(agentId)) {
       continue;
     }

@@ -525,12 +525,18 @@ function MobileWorkspaceTabOption({
     }),
     [t],
   );
+  const isClosable = useSessionStore((state) => {
+    if (tab.target.kind !== "agent") return true;
+    const agent = state.sessions[normalizedServerId]?.agents?.get(tab.target.agentId);
+    return resolveCloseAgentTabPolicy(agent).kind !== "non-closable";
+  });
   const menuTestIDBase = `workspace-tab-menu-${tab.tabId}`;
   const menuEntries = buildWorkspaceTabMenuEntries({
     surface: "mobile",
     tab,
     index: tabIndex,
     tabCount,
+    closable: isClosable,
     menuTestIDBase,
     onCopyResumeCommand,
     onCopyAgentId,
@@ -2408,6 +2414,9 @@ function WorkspaceScreenContent({
         const agent =
           useSessionStore.getState().sessions[normalizedServerId]?.agents?.get(agentId) ?? null;
         let closePolicy = resolveCloseAgentTabPolicy(agent);
+        if (closePolicy.kind === "non-closable") {
+          return;
+        }
         const isRunning = agent?.status === "running";
 
         if (isRunning && closePolicy.kind === "archive-on-close") {
@@ -2693,8 +2702,18 @@ function WorkspaceScreenContent({
 
       const groups = classifyBulkClosableTabs(tabsToClose, (agentId) => {
         const agent = useSessionStore.getState().sessions[normalizedServerId]?.agents?.get(agentId);
-        return resolveCloseAgentTabPolicy(agent).kind === "layout-only" ? "layout-only" : "archive";
+        const kind = resolveCloseAgentTabPolicy(agent).kind;
+        if (kind === "non-closable") return "non-closable";
+        return kind === "layout-only" ? "layout-only" : "archive";
       });
+      const totalClosableCount =
+        groups.archiveAgentTabs.length +
+        groups.layoutOnlyAgentTabs.length +
+        groups.terminalTabs.length +
+        groups.otherTabs.length;
+      if (totalClosableCount === 0) {
+        return true;
+      }
       const modifiedCount = tabsToClose.filter(
         (tab) =>
           getPanelInstanceAttributes({
