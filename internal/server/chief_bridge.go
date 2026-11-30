@@ -238,6 +238,9 @@ func (b *chiefBridge) homeWorkspace() (*store.WorkspaceRecord, error) {
 	if b.srv == nil || b.srv.store == nil {
 		return nil, fmt.Errorf("store unavailable")
 	}
+	if os.Getenv("BYSPACE_DISABLE_HOME_WORKSPACE") == "1" {
+		return nil, nil
+	}
 	findHome := func() (*store.WorkspaceRecord, error) {
 		workspaces, err := b.srv.store.ListWorkspaces()
 		if err != nil {

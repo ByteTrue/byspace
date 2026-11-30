@@ -85,6 +85,7 @@ test.describe("Settings host page", () => {
     const announcements = page.getByRole("status");
     await page.keyboard.press("Space");
     await expect(secondHandle).toHaveAttribute("aria-pressed", "true");
+    await expect(announcements).toContainText(`droppable area ${secondId}`);
     await page.keyboard.press("ArrowUp");
     await expect(announcements).toContainText(`droppable area direct:${firstEndpoint}`);
     await page.keyboard.press("Space");
