@@ -1,5 +1,10 @@
 import { expect, type Page } from "@playwright/test";
-import { buildCreateAgentPreferences, buildSeededHost, TEST_HOST_LABEL } from "./daemon-registry";
+import {
+  buildCreateAgentPreferences,
+  buildDirectTcpConnection,
+  buildSeededHost,
+  TEST_HOST_LABEL,
+} from "./daemon-registry";
 import { getServerId } from "./server-id";
 import { expectAppRoute } from "./route-assertions";
 import {
@@ -16,6 +21,7 @@ interface SavedSettingsHostInput {
   serverId: string;
   label: string;
   endpoint: string;
+  additionalEndpoints?: string[];
 }
 
 const SECTION_LABELS = {
@@ -106,14 +112,21 @@ export async function seedSavedSettingsHosts(
 ): Promise<void> {
   await page.goto("/");
   const nowIso = new Date().toISOString();
-  const registry = hosts.map((host) =>
-    buildSeededHost({
+  const registry = hosts.map((host) => {
+    const seeded = buildSeededHost({
       serverId: host.serverId,
       label: host.label,
       endpoint: host.endpoint,
       nowIso,
-    }),
-  );
+    });
+    return {
+      ...seeded,
+      connections: [
+        ...seeded.connections,
+        ...(host.additionalEndpoints ?? []).map(buildDirectTcpConnection),
+      ],
+    };
+  });
   const firstHost = registry[0];
   if (!firstHost) {
     throw new Error("Expected at least one settings host fixture.");

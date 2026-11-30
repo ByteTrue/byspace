@@ -7,6 +7,7 @@ import {
   TouchSensor,
   useSensor,
   useSensors,
+  type DraggableAttributes,
   type Modifier,
 } from "@dnd-kit/core";
 import {
@@ -37,6 +38,7 @@ export interface SortableItemProps {
   isDragging: boolean;
   handle: {
     ref: (node: HTMLElement | null) => void;
+    attributes: DraggableAttributes;
     listeners: Record<string, unknown> | undefined;
   };
 }
@@ -50,8 +52,15 @@ function SortableItem<T>({
   item: T;
   render: (item: T, sortable: SortableItemProps) => ReactNode;
 }) {
-  const { setNodeRef, setActivatorNodeRef, listeners, transform, transition, isDragging } =
-    useSortable({ id });
+  const {
+    setNodeRef,
+    setActivatorNodeRef,
+    attributes,
+    listeners,
+    transform,
+    transition,
+    isDragging,
+  } = useSortable({ id });
   const style = useMemo<CSSProperties>(
     () => ({
       transform: CSS.Transform.toString(transform ? { ...transform, scaleX: 1, scaleY: 1 } : null),
@@ -65,7 +74,7 @@ function SortableItem<T>({
     nodeRef: setNodeRef,
     style,
     isDragging,
-    handle: { ref: setActivatorNodeRef, listeners },
+    handle: { ref: setActivatorNodeRef, attributes, listeners },
   });
 }
 
