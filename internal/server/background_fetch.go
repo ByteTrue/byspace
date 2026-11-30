@@ -25,7 +25,9 @@ const backgroundGitFetchInterval = 180 * time.Second
 // at the project root updates the branch lists of every workspace cut from it. Sequential on
 // purpose — a burst of parallel `git fetch` against the same host is how a rate limit happens.
 func (s *Server) startBackgroundGitFetch() {
+	s.bgWg.Add(1)
 	go func() {
+		defer s.bgWg.Done()
 		// First pass runs one interval in, not at boot: the daemon may be starting because the app
 		// reopened after a laptop woke on a phone hotspot, and a fetch per repository at that moment
 		// competes with the work the user is trying to get to.

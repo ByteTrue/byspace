@@ -176,6 +176,7 @@ type Server struct {
 	// probes do not keep running (and writing into the user home) after the server is gone.
 	bgCtx    context.Context
 	bgCancel context.CancelFunc
+	bgWg     sync.WaitGroup
 	// directory orders the app's directory replica: projects, workspaces and agents each get a
 	// sequence, and a deletion is remembered as a tombstone so a polling client can be told the row
 	// is gone. See internal/workspace/directorysync.
@@ -563,6 +564,7 @@ func (s *Server) Close() error {
 	if s.observation != nil {
 		s.observation.close()
 	}
+	s.bgWg.Wait()
 	s.diffEngine.Close()
 	s.mu.Lock()
 	s.closing = true

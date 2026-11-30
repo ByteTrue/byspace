@@ -48,7 +48,11 @@ func newCheckoutObserver(srv *Server) *checkoutObserver {
 func (s *Server) startCheckoutObservation() {
 	s.checkoutSetWake = make(chan struct{}, 1)
 	s.checkoutObserver = newCheckoutObserver(s)
-	go s.checkoutObserver.run()
+	s.bgWg.Add(1)
+	go func() {
+		defer s.bgWg.Done()
+		s.checkoutObserver.run()
+	}()
 }
 
 // releaseArchivedWorkspaceObservation waits until the observer has dropped this checkout's native

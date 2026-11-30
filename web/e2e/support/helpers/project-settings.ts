@@ -42,6 +42,7 @@ export async function openProjects(page: Page): Promise<void> {
 }
 
 export async function openProjectSettings(page: Page, projectName: string): Promise<void> {
+  await expect(page.getByTestId("app-toast-message")).toHaveCount(0);
   await page.getByRole("button", { name: `Edit ${projectName}`, exact: true }).click();
   await expect(page.getByRole("textbox", { name: "Worktree setup commands" })).toBeVisible({
     timeout: 30_000,

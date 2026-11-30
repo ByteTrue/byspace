@@ -212,6 +212,8 @@ type CronScheduler struct {
 	timers      map[string]*time.Timer
 	lastModTime time.Time
 	stopCh      chan struct{}
+	doneCh      chan struct{}
+	stopOnce    sync.Once
 }
 
 func (cs *CronScheduler) Store() *CronStore {
@@ -226,28 +228,31 @@ func NewCronScheduler(store *CronStore, runner CronRunnerFunc) *CronScheduler {
 		entryMap:   make(map[string]cron.EntryID),
 		timers:     make(map[string]*time.Timer),
 		stopCh:     make(chan struct{}),
+		doneCh:     make(chan struct{}),
 	}
 }
 
 func (cs *CronScheduler) Start() {
 	cs.Reload()
 	cs.cronEngine.Start()
-	go cs.watchLoop()
+	go func() {
+		defer close(cs.doneCh)
+		cs.watchLoop()
+	}()
 }
 
 func (cs *CronScheduler) Stop() {
-	select {
-	case <-cs.stopCh:
-	default:
+	cs.stopOnce.Do(func() {
 		close(cs.stopCh)
-	}
-	cs.cronEngine.Stop()
-	cs.mu.Lock()
-	for _, t := range cs.timers {
-		t.Stop()
-	}
-	cs.timers = make(map[string]*time.Timer)
-	cs.mu.Unlock()
+		<-cs.doneCh
+		<-cs.cronEngine.Stop().Done()
+		cs.mu.Lock()
+		for _, t := range cs.timers {
+			t.Stop()
+		}
+		cs.timers = make(map[string]*time.Timer)
+		cs.mu.Unlock()
+	})
 }
 
 func (cs *CronScheduler) watchLoop() {

@@ -78,6 +78,8 @@ type HeartbeatScheduler struct {
 	skipCount    int
 	lastRun      time.Time
 	stopCh       chan struct{}
+	doneCh       chan struct{}
+	stopOnce     sync.Once
 }
 
 func NewHeartbeatScheduler(workspaceDir string, cfg HeartbeatConfig, runner HeartbeatRunnerFunc) *HeartbeatScheduler {
@@ -91,22 +93,26 @@ func NewHeartbeatScheduler(workspaceDir string, cfg HeartbeatConfig, runner Hear
 		enabled:      cfg.Enabled,
 		runner:       runner,
 		stopCh:       make(chan struct{}),
+		doneCh:       make(chan struct{}),
 	}
 }
 
 func (hs *HeartbeatScheduler) Start() {
 	if !hs.enabled {
+		close(hs.doneCh)
 		return
 	}
-	go hs.loop()
+	go func() {
+		defer close(hs.doneCh)
+		hs.loop()
+	}()
 }
 
 func (hs *HeartbeatScheduler) Stop() {
-	select {
-	case <-hs.stopCh:
-	default:
+	hs.stopOnce.Do(func() {
 		close(hs.stopCh)
-	}
+		<-hs.doneCh
+	})
 }
 
 func (hs *HeartbeatScheduler) loop() {

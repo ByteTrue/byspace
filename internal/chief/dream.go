@@ -32,6 +32,8 @@ type DreamScheduler struct {
 	lastRun       time.Time
 	lastSummary   string
 	stopCh        chan struct{}
+	doneCh        chan struct{}
+	stopOnce      sync.Once
 }
 
 func NewDreamScheduler(workspaceDir string, cfg DreamConfig, runner DreamRunnerFunc) *DreamScheduler {
@@ -50,22 +52,26 @@ func NewDreamScheduler(workspaceDir string, cfg DreamConfig, runner DreamRunnerF
 		enabled:       cfg.Enabled,
 		runner:        runner,
 		stopCh:        make(chan struct{}),
+		doneCh:        make(chan struct{}),
 	}
 }
 
 func (ds *DreamScheduler) Start() {
 	if !ds.enabled {
+		close(ds.doneCh)
 		return
 	}
-	go ds.loop()
+	go func() {
+		defer close(ds.doneCh)
+		ds.loop()
+	}()
 }
 
 func (ds *DreamScheduler) Stop() {
-	select {
-	case <-ds.stopCh:
-	default:
+	ds.stopOnce.Do(func() {
 		close(ds.stopCh)
-	}
+		<-ds.doneCh
+	})
 }
 
 func (ds *DreamScheduler) loop() {
