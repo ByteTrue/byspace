@@ -3,13 +3,8 @@ package terminal
 import (
 	"crypto/subtle"
 	"encoding/json"
-	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
-
-	"github.com/ByteTrue/byspace/internal/home"
 )
 
 // Cell represents a single character cell in the virtual terminal grid.
@@ -337,59 +332,4 @@ func (s *Session) ValidateActivityToken(candidate string) bool {
 		return false
 	}
 	return subtle.ConstantTimeCompare([]byte(s.ActivityToken), []byte(candidate)) == 1
-}
-
-// agentHookOwnedMarker identifies a hook file BySpace wrote. Anything without it belongs to the
-// user.
-const agentHookOwnedMarker = "// Installed by BySpace for terminal activity reporting."
-
-const piTerminalActivityHookSource = agentHookOwnedMarker + `
-export default function byspaceTerminalActivity(pi) {
-  const url = process.env.BYSPACE_TERMINAL_ACTIVITY_URL;
-  const terminalId = process.env.BYSPACE_TERMINAL_ID;
-  const token = process.env.BYSPACE_ACTIVITY_TOKEN;
-  if (!url || !terminalId || !token) return;
-  const report = (state) => {
-    fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ terminalId, token, state }),
-    }).catch(() => {});
-  };
-  pi.on("turn_start", () => report("running"));
-  pi.on("turn_end", () => report("idle"));
-  pi.on("session_shutdown", () => report("idle"));
-}
-`
-
-// EnsureAgentHooksInstalled installs the Pi terminal activity extension into userHomeDir/.pi/agent/extensions/.
-func EnsureAgentHooksInstalled(userHomeDir string) (string, error) {
-	if strings.TrimSpace(userHomeDir) == "" {
-		var err error
-		userHomeDir, err = os.UserHomeDir()
-		if err != nil {
-			return "", err
-		}
-	}
-	extPath := filepath.Join(userHomeDir, ".pi", "agent", "extensions", "byspace-terminal-activity.ts")
-
-	// Own only what we wrote. A file at that path without our marker is the user's own
-	// extension, and overwriting it would silently delete their work — the node installer
-	// checks the same marker for the same reason.
-	if existing, err := os.ReadFile(extPath); err == nil {
-		if !strings.Contains(string(existing), agentHookOwnedMarker) {
-			return "", fmt.Errorf(
-				"%s exists and was not written by BySpace; move it aside to let BySpace install its hooks",
-				extPath)
-		}
-		if string(existing) == piTerminalActivityHookSource {
-			// Already current: rewriting would only change the mtime.
-			return extPath, nil
-		}
-	}
-
-	if err := home.WriteAtomic(extPath, []byte(piTerminalActivityHookSource), 0o644); err != nil {
-		return "", err
-	}
-	return extPath, nil
 }

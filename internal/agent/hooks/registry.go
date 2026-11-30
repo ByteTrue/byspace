@@ -38,16 +38,36 @@ var Providers = []Provider{
 		},
 	},
 	{
-		ID:         "opencode",
-		Kind:       "plugin-file",
-		ConfigDir:  ".config/opencode",
-		ConfigFile: "plugins/byspace-terminal-activity.js",
+		ID:              "opencode",
+		Kind:            "plugin-file",
+		ConfigDir:       "opencode",
+		ConfigDirBase:   "xdg-config",
+		ConfigFile:      "plugins/byspace-terminal-activity.js",
+		ConfigDirEnv:    "OPENCODE_CONFIG_DIR",
+		OwnedFileMarker: openCodePluginMarker,
+		Source:          openCodePluginSource,
 		Events: []EventDefinition{
 			{Name: "session.status.busy", State: StateRunning},
 			{Name: "session.status.retry", State: StateRunning},
 			{Name: "session.status.idle", State: StateIdle},
 			{Name: "permission.asked", State: StateNeedsInput},
 			{Name: "permission.replied", State: StateRunning},
+		},
+	},
+	{
+		ID:              "pi",
+		Kind:            "plugin-file",
+		ConfigDir:       ".pi/agent",
+		ConfigFile:      "extensions/byspace-terminal-activity.ts",
+		ConfigDirEnv:    "PI_CODING_AGENT_DIR",
+		OwnedFileMarker: piExtensionMarker,
+		Source:          piExtensionSource,
+		Events: []EventDefinition{
+			{Name: "agent_start", State: StateRunning},
+			{Name: "ui_prompt_start", State: StateNeedsInput},
+			{Name: "ui_prompt_end", State: StateRunning},
+			{Name: "agent_settled", State: StateIdle},
+			{Name: "session_shutdown", State: StateIdle},
 		},
 	},
 }
@@ -60,6 +80,67 @@ func Find(id string) (Provider, bool) {
 		}
 	}
 	return Provider{}, false
+}
+
+// providerSwitch reads one provider's switch from daemon.terminalAgentHooks.
+//
+// The store default is map[string]bool while a value loaded from JSON is map[string]any, so both
+// shapes are accepted. The second result reports whether the key is present at all.
+func providerSwitch(raw any, id string) (bool, bool) {
+	switch values := raw.(type) {
+	case map[string]bool:
+		enabled, ok := values[id]
+		return enabled, ok
+	case map[string]any:
+		value, ok := values[id]
+		if !ok {
+			return false, false
+		}
+		enabled, _ := value.(bool)
+		return enabled, true
+	}
+	return false, false
+}
+
+// Sync installs the providers this config turns on and removes the ones it explicitly turns off.
+//
+// A provider with no switch is left alone: agent config dirs are shared by every BySpace home on
+// the machine, so a home that never configured a provider must not delete a hook another home
+// installed.
+func Sync(config map[string]any) map[string]error {
+	results := make(map[string]error)
+	for _, provider := range Providers {
+		enabled, set := providerSwitch(config["terminalAgentHooks"], provider.ID)
+		if !set {
+			continue
+		}
+		results[provider.ID] = applySetting(provider, enabled)
+	}
+	return results
+}
+
+// ApplyChange applies only the providers whose switch differs between two config snapshots.
+//
+// Called after a settings save: reconciling every provider would rewrite unrelated agent config
+// files on each save.
+func ApplyChange(previous, next map[string]any) map[string]error {
+	results := make(map[string]error)
+	for _, provider := range Providers {
+		before, _ := providerSwitch(previous["terminalAgentHooks"], provider.ID)
+		enabled, set := providerSwitch(next["terminalAgentHooks"], provider.ID)
+		if !set || before == enabled {
+			continue
+		}
+		results[provider.ID] = applySetting(provider, enabled)
+	}
+	return results
+}
+
+func applySetting(provider Provider, enabled bool) error {
+	if enabled {
+		return Install(provider)
+	}
+	return Uninstall(provider)
 }
 
 // InstallAll installs every provider's hooks, returning the per-provider outcome.

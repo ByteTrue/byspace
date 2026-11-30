@@ -100,7 +100,7 @@ Client heartbeats include the focused terminal id. When a visible client focuses
 
 ### Agent hook installation
 
-Installing hooks edits the user's real agent config files, so each provider is opt-in. The daemon stores switches under `daemon.terminalAgentHooks`; an absent key is disabled. The **Terminal** tab of each provider's detail sheet (**Host → Agents → provider**) shows one switch per agent. Toggling one provider installs or removes only that provider's BySpace-owned hook. The switch is independent of whether the provider is enabled for BySpace agent sessions.
+Installing hooks edits the user's real agent config files, so each provider is opt-in. The daemon stores switches under `daemon.terminalAgentHooks`; an absent key is off but unmanaged, while an explicit `false` removes the installed hook. The **Terminal** tab of each provider's detail sheet (**Host → Agents → provider**) shows one switch per agent. Toggling one provider installs or removes only that provider's BySpace-owned hook. The switch is independent of whether the provider is enabled for BySpace agent sessions.
 
 BySpace installs providers as follows:
 
@@ -111,7 +111,7 @@ BySpace installs providers as follows:
 
 Installation is marker-based and idempotent. BySpace preserves user hooks, removes only its own hooks, and leaves enabled hooks installed across daemon shutdown. The Pi installer refuses to replace or remove a same-name file without the BySpace marker. Outside a BySpace terminal the hooks are inert because the required terminal activity environment is absent.
 
-Provider variation lives in `AGENT_HOOK_PROVIDERS`: provider id, installed events, config install metadata, and runtime event-to-activity resolution. The daemon reconciles one registered provider at a time; the CLI calls `resolveHookActivity(provider, event, input)` for command-based hooks. Adding a provider requires one provider entry and registry registration, without editing the generic CLI command or daemon bootstrap.
+Provider variation lives in `internal/agent/hooks/registry.go`: provider id, installed events, config install metadata, and plugin source. A settings save applies only the switches that changed. On startup the daemon installs providers stored as `true` and removes providers stored as `false`; providers with no stored switch are left alone because every BySpace home on the machine shares the same agent config directories. The CLI maps command-based hook events to states in `hookEventStates`. Adding a provider requires a registry entry, its event mapping, and the provider id in `packages/protocol/src/messages.ts` and `web/src/settings/terminal-agent-hooks-config.ts`; the generic CLI command and daemon bootstrap need no change.
 
 The installed hook command keeps the config portable and resolves the CLI at runtime:
 

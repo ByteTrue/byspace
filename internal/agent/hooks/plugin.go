@@ -21,26 +21,40 @@ const openCodePluginMarker = "// Installed by BySpace for terminal activity repo
 // calls. It enqueues reports instead of firing them inline so an older "busy" report cannot land
 // after a newer "idle" one and leave the indicator stuck on running.
 const openCodePluginSource = openCodePluginMarker + `
-const providers = ["opencode"];
-
-const events = {
-  "session.status.busy": "running",
-  "session.status.retry": "running",
-  "session.status.idle": "idle",
-  "permission.asked": "needs-input",
-  "permission.replied": "running",
+// Both generations discover this file but call different entrypoints: OpenCode 1 calls
+// server(), OpenCode 2 calls setup(). Keep their event contracts separate: V1 publishes status
+// snapshots, V2 publishes execution transitions.
+const V1_STATUS_EVENTS = {
+  busy: "session.status.busy",
+  retry: "session.status.retry",
+  idle: "session.status.idle",
 };
+
+const V2_EVENTS = {
+  "session.execution.started": "session.status.busy",
+  "session.execution.succeeded": "session.status.idle",
+  "session.execution.failed": "session.status.idle",
+  "session.execution.interrupted": "session.status.idle",
+  "permission.asked": "permission.asked",
+  "permission.replied": "permission.replied",
+};
+
+function byspaceEventForV1(event) {
+  const type = event.type;
+  if (type === "permission.asked") return "permission.asked";
+  if (type === "permission.replied") return "permission.replied";
+  if (type !== "session.status") return null;
+  return V1_STATUS_EVENTS[event.properties.status.type] ?? null;
+}
 
 // Serialised so reports keep their order: without the queue an old busy report can arrive after
 // an idle one and the indicator shows a finished agent as still working.
-let chain = Promise.resolve();
+let pendingHook = Promise.resolve();
 
-function report(event) {
-  const state = events[event];
-  if (!state) return;
+function runBySpaceHook(event) {
   if (!process.env.BYSPACE_TERMINAL_ID) return;
-  chain = chain
-    .then(async () => {
+  pendingHook = pendingHook.then(async () => {
+    try {
       const { spawn } = await import("node:child_process");
       const cli = process.env.BYSPACE_HOOK_CLI || "byspace";
       await new Promise((resolve) => {
@@ -48,22 +62,46 @@ function report(event) {
         child.on("exit", resolve);
         child.on("error", resolve);
       });
-    })
-    .catch(() => undefined);
+    } catch {}
+  });
+  return pendingHook;
 }
 
-export const BySpaceTerminalActivity = async () => ({
-  event: async ({ event }) => {
-    if (!event || typeof event.type !== "string") return;
-    report(event.type);
+export default {
+  id: "byspace-terminal-activity",
+  server() {
+    return {
+      event: async ({ event }) => {
+        const byspaceEvent = byspaceEventForV1(event);
+        if (byspaceEvent) await runBySpaceHook(byspaceEvent);
+      },
+    };
   },
-});
-
-export default BySpaceTerminalActivity;
+  setup(ctx) {
+    const controller = new AbortController();
+    void (async () => {
+      for await (const event of ctx.event.subscribe({ signal: controller.signal })) {
+        const byspaceEvent = V2_EVENTS[event.type];
+        if (byspaceEvent) await runBySpaceHook(byspaceEvent);
+      }
+    })().catch(() => {});
+    return () => controller.abort();
+  },
+};
 `
 
-// installPluginFile writes the opencode plugin.
+// installPluginFile writes the provider's plugin.
 func installPluginFile(p Provider) error {
+	// An empty marker matches every file, so a misconfigured provider would overwrite whatever
+	// sits at its path.
+	if p.OwnedFileMarker == "" || p.Source == "" {
+		return fmt.Errorf("provider %s has no plugin marker or source", p.ID)
+	}
+	// Uninstall only recognises the marker. A source without it would write a file that BySpace
+	// could never remove.
+	if !strings.Contains(p.Source, p.OwnedFileMarker) {
+		return fmt.Errorf("provider %s plugin source does not contain its marker", p.ID)
+	}
 	path, err := p.ConfigPath()
 	if err != nil {
 		return err
@@ -71,11 +109,11 @@ func installPluginFile(p Provider) error {
 
 	// Refuse to overwrite a file we did not write: same filename, possibly the user's own plugin.
 	if existing, readErr := os.ReadFile(path); readErr == nil {
-		if !strings.Contains(string(existing), openCodePluginMarker) {
+		if !strings.Contains(string(existing), p.OwnedFileMarker) {
 			return fmt.Errorf(
 				"%s exists and was not written by BySpace; move it aside to let BySpace install its hooks", path)
 		}
-		if string(existing) == openCodePluginSource {
+		if string(existing) == p.Source {
 			return nil
 		}
 	}
@@ -83,11 +121,14 @@ func installPluginFile(p Provider) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	return home.WriteAtomic(path, []byte(openCodePluginSource), 0o644)
+	return home.WriteAtomic(path, []byte(p.Source), 0o644)
 }
 
 // uninstallPluginFile removes the plugin if it is ours.
 func uninstallPluginFile(p Provider) error {
+	if p.OwnedFileMarker == "" {
+		return fmt.Errorf("provider %s has no plugin marker", p.ID)
+	}
 	path, err := p.ConfigPath()
 	if err != nil {
 		return err
@@ -99,7 +140,7 @@ func uninstallPluginFile(p Provider) error {
 		}
 		return readErr
 	}
-	if !strings.Contains(string(existing), openCodePluginMarker) {
+	if !strings.Contains(string(existing), p.OwnedFileMarker) {
 		// Not ours: leave it. Deleting someone else's plugin because it shares a name would be
 		// the same mistake as overwriting it.
 		return nil

@@ -405,6 +405,7 @@ func (d *DaemonSupervisor) startInProcess() error {
 	// Daemon startup maintenance belongs here, not in server.New: tests and the offline pairing
 	// command construct a server too, and this writes to the real user skill homes.
 	srv.AutoUpdateInstalledSkills()
+	srv.SyncTerminalAgentHooks()
 
 	myPID := os.Getpid()
 	exeName := ""

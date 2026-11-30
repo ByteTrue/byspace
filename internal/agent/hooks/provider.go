@@ -14,6 +14,7 @@
 package agenthooks
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -48,12 +49,20 @@ type Provider struct {
 	Events []EventDefinition
 	// ConfigDir is the directory under the user's home (or its env override).
 	ConfigDir string
+	// ConfigDirBase replaces the user's home as the base directory. "xdg-config" means
+	// $XDG_CONFIG_HOME, falling back to ~/.config.
+	ConfigDirBase string
 	// ConfigFile is the file within ConfigDir.
 	ConfigFile string
 	// ConfigDirEnv overrides ConfigDir when set.
 	ConfigDirEnv string
 	// Kind is "config-file" for JSON hooks, "plugin-file" for a JS plugin.
 	Kind string
+	// OwnedFileMarker identifies a plugin-file provider's file as ours. Unset for config-file
+	// providers, whose entries use marker() instead.
+	OwnedFileMarker string
+	// Source is the plugin file's contents, written verbatim for plugin-file providers.
+	Source string
 }
 
 // ShellCommand is the command a hook entry runs.
@@ -105,7 +114,17 @@ func (p Provider) ProviderHome() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(userHome, p.ConfigDir), nil
+	switch p.ConfigDirBase {
+	case "":
+		return filepath.Join(userHome, p.ConfigDir), nil
+	case "xdg-config":
+		if xdg := strings.TrimSpace(os.Getenv("XDG_CONFIG_HOME")); xdg != "" {
+			return filepath.Join(xdg, p.ConfigDir), nil
+		}
+		return filepath.Join(userHome, ".config", p.ConfigDir), nil
+	default:
+		return "", fmt.Errorf("provider %s has unknown config dir base %q", p.ID, p.ConfigDirBase)
+	}
 }
 
 // ConfigPath is the full path of the file to edit.
@@ -144,22 +163,22 @@ func Uninstall(p Provider) error {
 //
 // A missing file is normal (a fresh install), so it is not an error. A malformed file IS reported:
 // silently replacing a user's broken settings with ours would destroy whatever they were editing.
-func readConfigFile(path string) (map[string]any, error) {
+func readConfigFile(path string) (map[string]any, []byte, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return map[string]any{}, nil
+			return map[string]any{}, nil, nil
 		}
-		return nil, err
+		return nil, nil, err
 	}
 	var config map[string]any
 	if err := json.Unmarshal(raw, &config); err != nil {
-		return nil, fmt.Errorf("%s is not valid JSON; refusing to overwrite it: %w", path, err)
+		return nil, nil, fmt.Errorf("%s is not valid JSON; refusing to overwrite it: %w", path, err)
 	}
 	if config == nil {
 		config = map[string]any{}
 	}
-	return config, nil
+	return config, raw, nil
 }
 
 // installConfigFile merges our hook entries into a provider's JSON settings.
@@ -168,7 +187,7 @@ func installConfigFile(p Provider) error {
 	if err != nil {
 		return err
 	}
-	config, err := readConfigFile(path)
+	config, raw, err := readConfigFile(path)
 	if err != nil {
 		return err
 	}
@@ -199,7 +218,13 @@ func installConfigFile(p Provider) error {
 	if err != nil {
 		return err
 	}
-	return home.WriteAtomic(path, append(encoded, '\n'), 0o644)
+	next := append(encoded, '\n')
+	if bytes.Equal(raw, next) {
+		// Reconcile runs on every daemon start; rewriting an unchanged file would reformat the
+		// user's settings for no reason.
+		return nil
+	}
+	return home.WriteAtomic(path, next, 0o644)
 }
 
 // uninstallConfigFile removes our entries and leaves the rest.
@@ -211,20 +236,30 @@ func uninstallConfigFile(p Provider) error {
 	if _, statErr := os.Stat(path); os.IsNotExist(statErr) {
 		return nil
 	}
-	config, err := readConfigFile(path)
+	config, _, err := readConfigFile(path)
 	if err != nil {
 		return err
 	}
 
 	hooks := normalizeHooks(config["hooks"])
+	removedAny := false
 	for _, event := range p.Events {
+		entries, _ := hooks[event.Name].([]any)
 		kept := filterOutOurs(hooks[event.Name], p.marker())
+		if len(kept) != len(entries) {
+			removedAny = true
+		}
 		if len(kept) == 0 {
 			// Leaving an empty array would look like a configured-but-broken hook list.
 			delete(hooks, event.Name)
 			continue
 		}
 		hooks[event.Name] = kept
+	}
+	if !removedAny {
+		// Reconcile runs on every daemon start; rewriting a file we changed nothing in would
+		// reformat the user's settings for no reason.
+		return nil
 	}
 	if len(hooks) == 0 {
 		delete(config, "hooks")

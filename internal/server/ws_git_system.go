@@ -1517,10 +1517,14 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 				return
 			}
 		}
+		// Hook switches are files on disk, not a live setting: snapshot the previous switches so
+		// only the providers the user just toggled are written.
+		previousConfig := s.store.LoadDaemonConfig()
 		s.store.SaveDaemonConfig(req.Config)
 		// Re-read instead of trusting the merge: the view has to carry the port this daemon
 		// actually bound, and the saved password shows up as `passwordSet` only on a fresh load.
 		updated := s.loadDaemonConfigWithService()
+		s.applyTerminalAgentHookChange(previousConfig, updated)
 		s.ApplyRelayConfig(ctx)
 		s.ApplyTunnelConfig()
 		_ = sendSessionMsg(ctx, sink, "set_daemon_config_response", map[string]any{
@@ -1562,6 +1566,9 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 		s.ApplyRelayConfig(ctx)
 		// Tunnels hold live listeners and reconnect loops for the same reason.
 		s.ApplyTunnelConfig()
+		// A reload may follow a hand edit of config.json: reconcile the switches, not only the
+		// ones this process saw change.
+		s.SyncTerminalAgentHooks()
 		_ = sendSessionMsg(ctx, sink, "daemon.config.reload.response", map[string]any{
 			"requestId":               base.RequestID,
 			"appliedPaths":            report["appliedPaths"],
