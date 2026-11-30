@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ByteTrue/byspace/internal/agent/jsonl"
 )
 
 // Set the Pi CLI and extension paths to exercise the real subprocess and bridge.
@@ -93,34 +92,12 @@ export default function (pi) {
 // An extension that updates independently can invent a new status; the daemon must keep the row
 // visible and stoppable instead of failing the client's whole-frame enum validation.
 func TestBackgroundTerminalStatusNormalization(t *testing.T) {
-	s := &Session{commandWaiters: make(map[string]chan commandResult)}
-	// A parking helper process answers the prompt RPC; the roster itself arrives through the
-	// command-result waiter below.
-	binary, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
+	s := &Session{}
+	s.applyBackgroundTerminalStatusLocked(`not-json`)
+	if s.backgroundChecked {
+		t.Fatal("malformed statusText must not mark backgroundChecked")
 	}
-	s.proc, err = jsonl.Start(jsonl.LaunchConfig{Command: binary, Args: []string{"-test.run=^TestSubagentReplayHelperProcess$", "--"}, Env: append(os.Environ(), "BYSPACE_SUBAGENT_REPLAY_HELPER=1")})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { s.proc.Close() })
-	go func() {
-		deadline := time.Now().Add(2 * time.Second)
-		for time.Now().Before(deadline) {
-			s.mu.Lock()
-			var ch chan commandResult
-			for _, waiter := range s.commandWaiters {
-				ch = waiter
-			}
-			s.mu.Unlock()
-			if ch != nil {
-				ch <- commandResult{ok: true, result: json.RawMessage(`[{"id":"t1","command":"sleep 9","status":"hibernating"},{"id":"t2","command":"npm run dev","status":"running"}]`)}
-				return
-			}
-			time.Sleep(time.Millisecond)
-		}
-	}()
+	s.applyBackgroundTerminalStatusLocked(`[{"id":"t1","command":"sleep 9","status":"hibernating"},{"id":"t2","command":"npm run dev","status":"running"}]`)
 	tasks, err := s.ManageBackgroundTerminal(context.Background(), "")
 	if err != nil || len(tasks) != 2 || tasks[0].Status != "running" || tasks[1].Status != "running" {
 		t.Fatalf("normalization: %+v, %v", tasks, err)

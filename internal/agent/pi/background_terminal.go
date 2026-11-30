@@ -2,10 +2,9 @@ package pi
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"fmt"
+	"strings"
 	"time"
 
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
@@ -14,50 +13,97 @@ import (
 // BackgroundTerminalTask retains the existing extension API name.
 type BackgroundTerminalTask = sdk.BackgroundTask
 
+func normalizeBackgroundTerminalStatus(status string) string {
+	switch status {
+	case "running", "exited", "failed", "timed_out", "killed":
+		return status
+	default:
+		return "running"
+	}
+}
+
+func cloneBackgroundTerminalTasks(src []BackgroundTerminalTask) []BackgroundTerminalTask {
+	if src == nil {
+		return nil
+	}
+	out := make([]BackgroundTerminalTask, len(src))
+	copy(out, src)
+	return out
+}
+
+func (s *Session) applyBackgroundTerminalStatusLocked(text string) {
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "" {
+		s.backgroundChecked = true
+		s.backgroundTasks = []BackgroundTerminalTask{}
+		return
+	}
+	var tasks []BackgroundTerminalTask
+	if err := json.Unmarshal([]byte(trimmed), &tasks); err != nil {
+		return
+	}
+	for i := range tasks {
+		tasks[i].Status = normalizeBackgroundTerminalStatus(tasks[i].Status)
+	}
+	if tasks == nil {
+		tasks = []BackgroundTerminalTask{}
+	}
+	s.backgroundChecked = true
+	s.backgroundTasks = tasks
+}
+
 // ManageBackgroundTerminal lists the active Pi session's tasks, optionally stopping one first.
 //
-// Availability needs no probe: when the third-party extension is absent nothing listens on the
-// manage event and the bridge replies with a null roster, which is exactly the unavailable signal.
+// In RPC mode the background-terminal extension publishes its roster via standard
+// setStatus("background-terminal", json) events on session_start and whenever tasks change, and
+// stops tasks via the standard /background stop <id> extension command.
 func (s *Session) ManageBackgroundTerminal(ctx context.Context, taskID string) ([]BackgroundTerminalTask, error) {
-	// A stop must outlast the extension's own 5s settle wait, or every confirmed kill would race
-	// the daemon budget and surface as a spurious deadline error.
-	budget := 5 * time.Second
-	if taskID != "" {
-		budget = 10 * time.Second
-	}
-	ctx, cancel := context.WithTimeout(ctx, budget)
-	defer cancel()
-	requestID := fmt.Sprintf("bgterm_%d", time.Now().UnixNano())
-	result := s.awaitCommandResult(requestID)
-	defer s.dropCommandWaiter(requestID)
-	payload, _ := json.Marshal(struct {
-		RequestID string `json:"requestId"`
-		TaskID    string `json:"taskId,omitempty"`
-	}{requestID, taskID})
-	if _, err := s.proc.Request(ctx, map[string]any{"type": "prompt", "message": "/" + backgroundTerminalCommand + " " + base64.RawURLEncoding.EncodeToString(payload)}); err != nil {
-		return nil, err
-	}
-	select {
-	case reply := <-result:
-		if !reply.ok {
-			return nil, errors.New(reply.err)
+	taskID = strings.TrimSpace(taskID)
+	if taskID == "" {
+		s.mu.Lock()
+		checked := s.backgroundChecked
+		tasks := cloneBackgroundTerminalTasks(s.backgroundTasks)
+		s.mu.Unlock()
+		if checked {
+			return tasks, nil
 		}
-		var tasks []BackgroundTerminalTask
-		if err := json.Unmarshal(reply.result, &tasks); err != nil {
+		probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		if _, err := s.proc.Request(probeCtx, map[string]any{"type": "get_commands"}); err != nil {
 			return nil, err
 		}
-		// The status enum belongs to a third-party extension that updates on its own; an unknown
-		// status must not fail the client's whole-frame validation. Keep the row visible and
-		// stoppable instead.
-		for i := range tasks {
-			switch tasks[i].Status {
-			case "running", "exited", "failed", "timed_out", "killed":
-			default:
-				tasks[i].Status = "running"
-			}
-		}
+		s.mu.Lock()
+		s.backgroundChecked = true
+		tasks = cloneBackgroundTerminalTasks(s.backgroundTasks)
+		s.mu.Unlock()
 		return tasks, nil
-	case <-ctx.Done():
-		return nil, ctx.Err()
 	}
+
+	s.backgroundStopMu.Lock()
+	defer s.backgroundStopMu.Unlock()
+
+	stopCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+
+	s.mu.Lock()
+	s.backgroundError = ""
+	s.mu.Unlock()
+
+	if _, err := s.proc.Request(stopCtx, map[string]any{
+		"type":    "prompt",
+		"message": "/background stop " + taskID,
+	}); err != nil {
+		return nil, err
+	}
+
+	s.mu.Lock()
+	errMsg := s.backgroundError
+	s.backgroundError = ""
+	tasks := cloneBackgroundTerminalTasks(s.backgroundTasks)
+	s.mu.Unlock()
+
+	if errMsg != "" {
+		return nil, errors.New(errMsg)
+	}
+	return tasks, nil
 }

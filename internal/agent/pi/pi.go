@@ -185,6 +185,10 @@ type Session struct {
 	toolArgsByID       map[string]any
 	pendingPermissions map[string]map[string]any
 	subagents          map[string]SubagentDescriptor
+	backgroundTasks    []BackgroundTerminalTask
+	backgroundError    string
+	backgroundChecked  bool
+	backgroundStopMu   sync.Mutex
 	commandWaiters     map[string]chan commandResult
 	treeEntryCaptures  []piTreeEntryCapture
 	ready              bool
@@ -538,10 +542,18 @@ func (s *Session) handleRawEvent(ev map[string]any) {
 		}
 
 	case "extension_ui_request":
+		method, _ := ev["method"].(string)
+		if method == "setStatus" {
+			if key, _ := ev["statusKey"].(string); key == "background-terminal" {
+				text, _ := ev["statusText"].(string)
+				s.applyBackgroundTerminalStatusLocked(text)
+			}
+			break
+		}
 		// `ctx.ui.notify` is how an extension reports data back to its host: the integration
 		// extension uses it to deliver entry captures and tree-navigation results. Those are
 		// ours to consume, not user-facing UI requests.
-		if method, _ := ev["method"].(string); method == "notify" {
+		if method == "notify" {
 			if message, _ := ev["message"].(string); message != "" {
 				s.handleExtensionNotification(message)
 			}
@@ -551,6 +563,12 @@ func (s *Session) handleRawEvent(ev map[string]any) {
 			if id, _ := perm["id"].(string); id != "" {
 				s.pendingPermissions[id] = perm
 			}
+		}
+
+	case "extension_error":
+		if path, _ := ev["extensionPath"].(string); path == "command:background" {
+			errMsg, _ := ev["error"].(string)
+			s.backgroundError = strings.TrimSpace(errMsg)
 		}
 
 	case "compaction_start", "compaction_end":
