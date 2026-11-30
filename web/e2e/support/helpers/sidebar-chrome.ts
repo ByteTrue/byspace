@@ -16,12 +16,20 @@ export function topLevelNavItem(page: Page, testID: string): Locator {
   return page.locator(`[data-testid="${testID}"]:visible`).first();
 }
 
+const HEADER_NAV_TEST_IDS = new Set(["sidebar-global-new-workspace", "sidebar-sessions"]);
+
 /**
  * Ensures the More (`⋯`) overflow menu is open when the target item is not directly in the top
- * icon bar.
+ * icon bar. Header items (`New workspace`, `History`) mount on the Workspaces header after the
+ * first workspace list response and never live inside the More menu.
  */
 export async function revealTopLevelNavItem(page: Page, testID: string): Promise<Locator> {
   const item = topLevelNavItem(page, testID);
+  if (HEADER_NAV_TEST_IDS.has(testID)) {
+    await expect(item).toBeVisible({ timeout: 30_000 });
+    return item;
+  }
+  await expect(topLevelNavItem(page, "sidebar-nav-rows")).toBeVisible({ timeout: 30_000 });
   if (await item.isVisible()) return item;
   const moreButton = topLevelNavItem(page, "sidebar-nav-more");
   await expect(moreButton).toBeVisible({ timeout: 30_000 });

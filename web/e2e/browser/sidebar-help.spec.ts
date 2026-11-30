@@ -49,9 +49,10 @@ test("opens troubleshooting and support destinations", async ({ page }) => {
 
   await test.step("opens diagnostics and keyboard shortcuts", async () => {
     await openHelpMenu(page);
-    await expect(page.getByText("Help", { exact: true })).toBeVisible();
-    await expect(page.getByText("Report an issue", { exact: true })).toBeVisible();
-    await expect(page.getByText("What's new", { exact: true })).toBeVisible();
+    const helpMenu = page.getByTestId("sidebar-help-menu");
+    await expect(helpMenu.getByText("Help", { exact: true })).toBeVisible();
+    await expect(helpMenu.getByText("Report an issue", { exact: true })).toBeVisible();
+    await expect(helpMenu.getByText("What's new", { exact: true })).toBeVisible();
     await expect(page.getByTestId("sidebar-help-version")).toHaveText(APP_VERSION);
 
     await page.getByTestId("sidebar-help-diagnostics").click();

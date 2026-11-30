@@ -389,7 +389,7 @@ test.describe("Half-screen desktop layout", () => {
 
     try {
       let lastWorkspaceId = workspace.workspaceId;
-      for (let index = 0; index < 24; index += 1) {
+      for (let index = 0; index < 28; index += 1) {
         const created = await workspace.client.createWorkspace({
           source: {
             kind: "directory",
