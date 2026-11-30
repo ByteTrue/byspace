@@ -35,20 +35,21 @@ const idleCloseReason = "idle timeout"
 // over the tunnel.
 //
 // Ported from session/tunnel/tunnel-session.ts. This is the D2 half — the machine whose ports are
-// being forwarded. Three gates before anything is dialled, all of them server-side because a
-// client can lie about all three:
+// being forwarded. Two gates before anything is dialled, both server-side because a client can lie
+// about both:
 //
 //  1. the experimental feature gate (issue 063) — tunnels are off until the operator opts in;
-//  2. a daemon password must be configured — an unauthenticated forwarder is an open proxy;
-//  3. the requested destination must be on the allowlist. A destination is host:port, so allowing
-//     a port on loopback does not also open the same port on every machine this one can reach.
+//  2. a daemon password must be configured — an unauthenticated forwarder is an open proxy.
+//
+// There is no destination allowlist for a local client: it has proved the daemon
+// password, which also drives a terminal, so it may reach any port. A relay peer holds
+// no password and no terminal; internal/server checks its per-destination grant before
+// calling Open.
 type Target struct {
 	// Enabled is the feature gate. Read per request so a config change applies without a restart.
 	Enabled func() bool
 	// PasswordSet reports whether a daemon password is configured.
 	PasswordSet func() bool
-	// Allowed is the destination whitelist. Read per request for the same reason.
-	Allowed func() []Endpoint
 	// DialHost is where forwarded connections go when the request names no host. Empty means
 	// 127.0.0.1.
 	DialHost string
@@ -146,11 +147,10 @@ type OpenResult struct {
 }
 
 // NewTarget builds a target-side server.
-func NewTarget(enabled func() bool, passwordSet func() bool, allowed func() []Endpoint) *Target {
+func NewTarget(enabled func() bool, passwordSet func() bool) *Target {
 	t := &Target{
 		Enabled:     enabled,
 		PasswordSet: passwordSet,
-		Allowed:     allowed,
 		streams:     make(map[string]*targetStream),
 		stop:        make(chan struct{}),
 		dialTimeout: tunnelDialTimeout,
@@ -202,8 +202,8 @@ func (t *Target) sweepIdle() {
 // Open answers a tunnel.open request.
 //
 // The denials are distinguished in the reason text rather than a code because the client shows
-// it verbatim: "192.168.1.9:5432 is not in the tunnel allowlist" tells the user what to fix, while a
-// bare refusal leaves them guessing which of the three gates closed.
+// it verbatim: "Port 70000 is out of range." tells the user what to fix, while a bare refusal
+// leaves them guessing which gate closed.
 //
 // tunnelID is the initiator's id for this stream. The target adopts it rather than minting its own,
 // because every frame after the open is routed by that id: a target that invented one would answer
@@ -222,11 +222,6 @@ func (t *Target) Open(tunnelID string, remotePort int, remoteHost string, ownerK
 		return OpenResult{Allowed: false, Reason: fmt.Sprintf("%v.", err)}, nil
 	}
 	requestHost := strings.TrimSpace(remoteHost)
-	destination := FormatEndpoint(requestHost, remotePort)
-	if !t.endpointAllowed(requestHost, remotePort) {
-		return OpenResult{Allowed: false, Reason: fmt.Sprintf("%s is not in the tunnel allowlist.", destination)}, nil
-	}
-
 	host := requestHost
 	if host == "" {
 		host = t.DialHost
@@ -282,21 +277,6 @@ func (t *Target) Open(tunnelID string, remotePort int, remoteHost string, ownerK
 	go t.pumpDownstream(stream)
 	go t.pumpUpstream(stream)
 	return OpenResult{TunnelID: id, Allowed: true}, nil
-}
-
-// endpointAllowed checks the whitelist. Comparison is on the canonical endpoint, so a loopback
-// request matches a bare port entry and nothing else can borrow that entry's permission.
-func (t *Target) endpointAllowed(host string, port int) bool {
-	if t.Allowed == nil {
-		return false
-	}
-	want := FormatEndpoint(host, port)
-	for _, allowed := range t.Allowed() {
-		if FormatEndpoint(allowed.Host, allowed.Port) == want {
-			return true
-		}
-	}
-	return false
 }
 
 // HandleFrame routes a downstream frame into a stream.

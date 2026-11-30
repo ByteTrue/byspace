@@ -42,7 +42,7 @@ func TestReplayOverflowReleasesTheStream(t *testing.T) {
 	}()
 	port := service.Addr().(*net.TCPAddr).Port
 
-	target := NewTarget(func() bool { return true }, func() bool { return true }, loopbackAllowlist(port))
+	target := NewTarget(func() bool { return true }, func() bool { return true })
 	defer target.Close()
 
 	// The peer accepts frames and drops them: no DataAck ever comes back, so the replay buffer

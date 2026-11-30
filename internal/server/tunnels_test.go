@@ -39,8 +39,8 @@ func startEchoPort(t *testing.T) (int, func()) {
 	return listener.Addr().(*net.TCPAddr).Port, func() { _ = listener.Close() }
 }
 
-// newTunnelTestServer builds a Server whose config carries the given tunnel section.
-func newTunnelTestServer(t *testing.T, tunnelConfig map[string]any) *Server {
+// newTunnelTestServer builds a Server with tunnels enabled in its config when tunnelsEnabled is set.
+func newTunnelTestServer(t *testing.T, tunnelsEnabled bool) *Server {
 	t.Helper()
 	deviceDir := t.TempDir()
 	srv, err := New(Options{HomeDir: filepath.Join(deviceDir, "home"), Version: "test", PiCommand: writeFaithfulFakePi(t)})
@@ -48,27 +48,27 @@ func newTunnelTestServer(t *testing.T, tunnelConfig map[string]any) *Server {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = srv.Close() })
-	if tunnelConfig != nil {
-		srv.store.SaveDaemonConfig(map[string]any{"tunnel": tunnelConfig})
+	if tunnelsEnabled {
+		srv.store.SaveDaemonConfig(map[string]any{"tunnel": map[string]any{"enabled": true}})
 	}
 	return srv
 }
 
-// The three gates all live server-side because a client can lie about all of them. Each denial
-// must name its gate: the UI shows the reason verbatim, and a bare refusal leaves the user
-// guessing which of the three closed.
-func TestTunnelOpenRefusedWhileGateClosed(t *testing.T) {
+// Both gates live server-side because a client can lie about both. Each denial must name its
+// gate: the UI shows the reason verbatim, and a bare refusal leaves the user guessing which one
+// closed.
+func TestTunnelOpenRefusedWhileFeatureDisabled(t *testing.T) {
 	port, stop := startEchoPort(t)
 	defer stop()
 
-	srv := newTunnelTestServer(t, map[string]any{"allowedPorts": []any{float64(port)}})
+	srv := newTunnelTestServer(t, false)
 
 	result, err := srv.tunnelTarget().Open("t1", port, "", "", func(tunnel.Frame) error { return nil })
 	if err != nil {
 		t.Fatal(err)
 	}
 	if result.Allowed {
-		t.Fatal("the gate starts closed, so the open must be refused")
+		t.Fatal("the feature starts disabled, so the open must be refused")
 	}
 	if !strings.Contains(strings.ToLower(result.Reason), "disabled") {
 		t.Fatalf("the refusal should name the gate: %q", result.Reason)
@@ -80,7 +80,7 @@ func TestTunnelOpenRefusedWithoutPassword(t *testing.T) {
 	port, stop := startEchoPort(t)
 	defer stop()
 
-	srv := newTunnelTestServer(t, map[string]any{"allowedPorts": []any{float64(port)}})
+	srv := newTunnelTestServer(t, false)
 	srv.mu.Lock()
 	srv.tunnelsEnabled = true
 	srv.mu.Unlock()
@@ -94,46 +94,17 @@ func TestTunnelOpenRefusedWithoutPassword(t *testing.T) {
 	}
 }
 
-// The allowlist is the third gate. An absent allowlist must deny everything rather than permit
-// everything — a missing config key is not consent.
-func TestTunnelAllowlistReadsConfig(t *testing.T) {
-	srv := newTunnelTestServer(t, map[string]any{
-		"allowedPorts":   []any{float64(3000), float64(3001)},
-		"allowedTargets": []any{"192.168.1.9:5432", "not-an-endpoint"},
-	})
-	got := tunnelEndpoints(srv.store.LoadDaemonConfig())
-	if len(got) != 3 {
-		t.Fatalf("allowlist = %+v", got)
-	}
-	if got[0] != (tunnel.Endpoint{Port: 3000}) || got[1] != (tunnel.Endpoint{Port: 3001}) {
-		t.Fatalf("loopback entries = %+v", got[:2])
-	}
-	if got[2] != (tunnel.Endpoint{Host: "192.168.1.9", Port: 5432}) {
-		t.Fatalf("host entry = %+v", got[2])
-	}
-	if got := tunnelEndpoints(map[string]any{}); got != nil {
-		t.Fatalf("absent allowlist = %v", got)
-	}
-	if got := tunnelEndpoints(nil); got != nil {
-		t.Fatalf("nil config = %v", got)
-	}
-}
-
-// End to end: a whitelisted port opens, downstream bytes reach the real service, and the echo
-// comes back as upstream frames.
+// End to end: an open reaches the real service, and the echo comes back as upstream frames.
 func TestTunnelOpenForwardsBytes(t *testing.T) {
 	port, stop := startEchoPort(t)
 	defer stop()
 
-	srv := newTunnelTestServer(t, map[string]any{"allowedPorts": []any{float64(port)}})
+	srv := newTunnelTestServer(t, false)
 	srv.mu.Lock()
 	srv.tunnelsEnabled = true
 	srv.mu.Unlock()
 	// A bcrypt-shaped hash satisfies the second gate without inventing a login.
 	srv.store.SetDaemonPasswordHash("$2a$12$abcdefghijklmnopqrstuv")
-	srv.store.SaveDaemonConfig(map[string]any{
-		"tunnel": map[string]any{"allowedPorts": []any{float64(port)}},
-	})
 
 	upstream := make(chan tunnel.Frame, 16)
 	result, err := srv.tunnelTarget().Open("t1", port, "", "", func(frame tunnel.Frame) error {
@@ -176,7 +147,7 @@ func TestTunnelOpenForwardsBytes(t *testing.T) {
 
 // The peer list is what the client renders; a peer without a state would render blank.
 func TestTunnelListReportsConfiguredPeers(t *testing.T) {
-	srv := newTunnelTestServer(t, nil)
+	srv := newTunnelTestServer(t, false)
 	registry := srv.tunnelRegistry()
 	if err := registry.Add(tunnel.PeerConfig{
 		PeerID:   "peer-a",
@@ -197,7 +168,7 @@ func TestTunnelListReportsConfiguredPeers(t *testing.T) {
 // Removing a peer must persist: a restart that resurrects it is a configuration the user cannot
 // delete.
 func TestTunnelRemovePersists(t *testing.T) {
-	srv := newTunnelTestServer(t, nil)
+	srv := newTunnelTestServer(t, false)
 	registry := srv.tunnelRegistry()
 	if err := registry.Add(tunnel.PeerConfig{
 		PeerID:   "peer-b",
@@ -217,7 +188,7 @@ func TestTunnelRemovePersists(t *testing.T) {
 // Each inbound stream belongs to exactly one client: downstream bytes must return to the socket
 // that asked for the port, not to every connected client.
 func TestTunnelStreamOwnershipIsPerSink(t *testing.T) {
-	srv := newTunnelTestServer(t, nil)
+	srv := newTunnelTestServer(t, false)
 	first := &recordingSink{}
 	second := &recordingSink{}
 
@@ -248,7 +219,7 @@ func (r *recordingSink) binaryCount() int {
 // A role is more than a label: it carries the instructions that make the agent behave as that role.
 // Go wrote the label and never appended the prompt, so Chief was created with no idea what it was.
 func TestRolePromptReachesTheAgent(t *testing.T) {
-	srv := newTunnelTestServer(t, nil)
+	srv := newTunnelTestServer(t, false)
 	prompt := srv.systemPromptFor(store.AgentRecord{
 		ID:     "agt_chief",
 		Labels: map[string]string{"byspace.agent-role": "chief"},
@@ -267,7 +238,7 @@ func TestRolePromptReachesTheAgent(t *testing.T) {
 // The two security seams this feature adds: the grant is per destination, and the JSON create path
 // must carry the old destination when it replaces one.
 func TestTunnelOpenAuthorizationIsPerDestination(t *testing.T) {
-	srv := newTunnelTestServer(t, nil)
+	srv := newTunnelTestServer(t, false)
 	if err := srv.tunnelGrants().Allow("pk_host", "192.168.1.9", 5432); err != nil {
 		t.Fatal(err)
 	}
@@ -294,7 +265,7 @@ func TestTunnelOpenAuthorizationIsPerDestination(t *testing.T) {
 // Editing a rule goes through tunnel.create with the OLD destination in replaceRemoteHost/Port. A
 // dropped JSON field here turns every edit into "append a second rule".
 func TestTunnelCreateReplacesRemoteHost(t *testing.T) {
-	srv := newTunnelTestServer(t, nil)
+	srv := newTunnelTestServer(t, false)
 	sink := &recordingSink{}
 	send := func(payload map[string]any) {
 		t.Helper()
@@ -354,7 +325,7 @@ func TestTunnelCreateReplacesRemoteHost(t *testing.T) {
 // it means. The daemon refuses that request instead of mutating the loopback rule the user did not
 // click; a request that states the host still works.
 func TestTunnelHandlersRefuseAmbiguousHostlessRequest(t *testing.T) {
-	srv := newTunnelTestServer(t, nil)
+	srv := newTunnelTestServer(t, false)
 	registry := srv.tunnelRegistry()
 	if err := registry.Add(tunnel.PeerConfig{
 		PeerID: "peer-ambiguous",
@@ -481,7 +452,7 @@ func TestEffectiveThinkingOptionPrefersRuntime(t *testing.T) {
 // An archive can land between the first read and the load finishing. The loaded agent would then be
 // a running process for a conversation the user just removed, spending tokens on work nobody reads.
 func TestEnsureUnarchivedAgentLoadedRejectsArchived(t *testing.T) {
-	srv := newTunnelTestServer(t, nil)
+	srv := newTunnelTestServer(t, false)
 	archived := "2026-01-01T00:00:00Z"
 	record := store.AgentRecord{
 		ID: "agt_archived", Provider: "pi", Cwd: t.TempDir(), ArchivedAt: &archived, LastStatus: "idle",
@@ -499,7 +470,7 @@ func TestEnsureUnarchivedAgentLoadedRejectsArchived(t *testing.T) {
 // A provider that accepts a prompt and never starts a turn leaves the client spinning with no way to
 // tell "working" from "hung". The timeout turns that wait into an actionable error.
 func TestWaitForRunStartTimesOut(t *testing.T) {
-	srv := newTunnelTestServer(t, nil)
+	srv := newTunnelTestServer(t, false)
 	// A very short deadline so the test does not wait a minute; the constant is what production uses.
 	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
 	defer cancel()
@@ -513,7 +484,7 @@ func TestWaitForRunStartTimesOut(t *testing.T) {
 // A turn that already finished must not be reported as a timeout: short turns complete before the
 // first poll.
 func TestWaitForRunStartAcceptsIdle(t *testing.T) {
-	srv := newTunnelTestServer(t, nil)
+	srv := newTunnelTestServer(t, false)
 	if err := srv.store.UpsertAgent(store.AgentRecord{
 		ID: "agt_idle", Provider: "pi", Cwd: "/tmp", LastStatus: "idle",
 	}); err != nil {

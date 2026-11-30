@@ -24,8 +24,8 @@ func echoPeer(conn PeerConn, stop <-chan struct{}) {
 				}
 				switch frame.Opcode {
 				case OpcodeOpen:
-					// The far side grants every stream, which is what a target with the port on its
-					// allowlist does. The manager will not move bytes until it sees this.
+					// The far side grants every stream. The manager will not move bytes until it
+					// sees this.
 					_ = conn.Send(Frame{
 						Opcode:   OpcodeOpenAck,
 						TunnelID: frame.TunnelID,

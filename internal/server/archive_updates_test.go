@@ -9,7 +9,7 @@ import (
 // Archiving a project's last active workspace used to remove the project from the sidebar: the client deleted the
 // workspace and, finding the project with no children, dropped it too.
 func TestArchiveRemovePayloadCarriesEmptyProject(t *testing.T) {
-	srv := newTunnelTestServer(t, nil)
+	srv := newTunnelTestServer(t, false)
 	dir := t.TempDir()
 	key := "k"
 	prj := store.ProjectRecord{ProjectID: "prj_1", RootPath: dir, ProjectKey: &key, DisplayName: "proj"}
@@ -59,7 +59,7 @@ func TestArchiveRemovePayloadCarriesEmptyProject(t *testing.T) {
 
 // A project with another active workspace must not be reported empty: claiming it is would keep a stale row.
 func TestArchiveRemovePayloadOmitsEmptyProjectWhenSiblingActive(t *testing.T) {
-	srv := newTunnelTestServer(t, nil)
+	srv := newTunnelTestServer(t, false)
 	dir := t.TempDir()
 	key := "k"
 	if err := srv.store.UpsertProject(store.ProjectRecord{

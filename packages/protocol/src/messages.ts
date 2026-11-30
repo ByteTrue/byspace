@@ -351,14 +351,10 @@ export const MutableDaemonConfigSchema = z
       .passthrough()
       .optional(),
     // Daemon tunnel (issue 062/063): experimental, off by default. Patchable
-    // from the app; persisted to daemon.tunnel.{enabled,allowedPorts,allowedTargets}.
+    // from the app; persisted to daemon.tunnel.enabled.
     tunnel: z
       .object({
         enabled: z.boolean().default(false),
-        allowedPorts: z.array(z.number().int().min(1).max(65535)).default([]),
-        // Destinations on this network, as "host:port". Optional: absent means no
-        // remote-host destinations are allowed yet.
-        allowedTargets: z.array(z.string()).optional(),
       })
       .passthrough()
       .optional(),
@@ -415,8 +411,6 @@ export const MutableDaemonConfigPatchSchema = z
     tunnel: z
       .object({
         enabled: z.boolean().optional(),
-        allowedPorts: z.array(z.number().int().min(1).max(65535)).optional(),
-        allowedTargets: z.array(z.string()).optional(),
       })
       .passthrough()
       .optional(),
@@ -1494,7 +1488,7 @@ export const DiagnosticsRequestSchema = z.object({
 // --- Daemon tunnel (D2D port forwarding) -----------------------------------
 // D1 (initiator daemon) opens an outbound client connection to D2 (target
 // daemon) — direct or via relay with E2EE — and forwards local TCP bytes to
-// whitelisted ports on the D2 host. Control RPCs are plain session messages;
+// ports on the D2 host. Control RPCs are plain session messages;
 // byte streams ride dedicated binary frames (binary-frames/tunnel.ts).
 
 export const TunnelEntrySchema = z.object({

@@ -31,7 +31,7 @@ func TestWorkspaceTitleIsDerived(t *testing.T) {
 
 // Applying a generated title keeps the workspace's other fields and broadcasts the change.
 func TestApplyGeneratedWorkspaceTitle(t *testing.T) {
-	srv := newTunnelTestServer(t, nil)
+	srv := newTunnelTestServer(t, false)
 	dir := t.TempDir()
 	if err := srv.store.UpsertWorkspace(store.WorkspaceRecord{
 		WorkspaceID: "ws_1", Cwd: dir, DisplayName: "d", Kind: "directory",

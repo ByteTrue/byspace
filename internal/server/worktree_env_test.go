@@ -14,7 +14,7 @@ import (
 // / BYSPACE_BRANCH_NAME. Go used to inject none of them, so the canonical `cp
 // "$BYSPACE_SOURCE_CHECKOUT_PATH/.env" .env` setup example silently copied from "/.env".
 func TestSetupInjectsWorktreeIdentityEnv(t *testing.T) {
-	srv := newTunnelTestServer(t, nil)
+	srv := newTunnelTestServer(t, false)
 	dir := t.TempDir()
 	source := t.TempDir()
 	ws := store.WorkspaceRecord{

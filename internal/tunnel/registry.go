@@ -45,19 +45,11 @@ type ForwardConfig struct {
 	Label      string `json:"label,omitempty"`
 }
 
-// Endpoint is one destination a peer may reach on this machine's network.
-type Endpoint struct {
-	// Host is another machine on this network. Empty means this machine's loopback.
-	Host string
-	Port int
-}
-
 // loopbackHost is the canonical spelling of "this machine".
 const loopbackHost = "127.0.0.1"
 
-// CanonicalHost folds every spelling of loopback into one, so a port-only allowlist entry and a
-// request for "localhost" agree. Anything else is compared case-insensitively and otherwise kept,
-// so an allowlist entry matches the host the operator typed.
+// CanonicalHost folds every spelling of loopback into one, so "localhost" and an empty host refer
+// to the same machine. Anything else is lowercased and otherwise kept.
 func CanonicalHost(host string) string {
 	h := strings.ToLower(unbracket(host))
 	switch h {
@@ -87,7 +79,7 @@ func ValidateRemoteHost(host string) error {
 		return fmt.Errorf("remote host is longer than %d bytes", MaxRemoteHostLength)
 	}
 	// No scheme, path, userinfo or spaces. Dial would resolve some of them differently than the
-	// operator reading the rule expects, and the target must dial exactly the allowlisted host.
+	// operator reading the rule expects, and the target must dial exactly the host they typed.
 	if strings.ContainsAny(trimmed, " /\\@?#") {
 		return fmt.Errorf("remote host %q is not a host name or address", host)
 	}

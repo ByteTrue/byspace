@@ -10,9 +10,8 @@ import test from "node:test";
 // a missing key into a rejection of a setting the daemon really reads.
 //
 // The daemon's own setting paths are the checkable contract: every path it treats as reloadable or
-// environment-owned must exist in the schema. That caught daemon.tunnel.allowedTargets, documented
-// in public-docs/connectivity.md:87 and read by internal/server/tunnels.go:119, missing from a
-// schema that forbade it.
+// environment-owned must exist in the schema. That caught daemon.tunnel.allowedTargets, which the
+// daemon read but the schema forbade (the key went away with the tunnel allowlist).
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const read = (relative) => readFileSync(join(repoRoot, relative), "utf8");

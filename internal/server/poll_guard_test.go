@@ -9,7 +9,7 @@ import (
 // A panic in one poll must not end the loop: the goroutine would die silently, the daemon would keep serving, and
 // every subscription would stop updating with nothing to show for it.
 func TestPollTickSurvivesAPanic(t *testing.T) {
-	srv := newTunnelTestServer(t, nil)
+	srv := newTunnelTestServer(t, false)
 	// A nil map is the classic poll-time panic; deleting from it must not escape the guard.
 	srv.fileSubs = nil
 	srv.diffSubs = nil

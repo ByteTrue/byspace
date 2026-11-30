@@ -37,7 +37,7 @@ func TestLargeResponseFlowsOnAFreshStream(t *testing.T) {
 	}()
 	port := service.Addr().(*net.TCPAddr).Port
 
-	manager, _, _ := wireManagerToTarget(t, []Endpoint{{Port: port}})
+	manager, _, _ := wireManagerToTarget(t)
 	if _, err := manager.AddForward(ForwardConfig{RemotePort: port, Label: "big"}); err != nil {
 		t.Fatalf("add forward: %v", err)
 	}

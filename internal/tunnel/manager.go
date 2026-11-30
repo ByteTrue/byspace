@@ -160,7 +160,7 @@ type forward struct {
 	streams map[string]*stream
 }
 
-// Manager exposes a peer's whitelisted ports as local ports.
+// Manager exposes a peer's ports as local ports.
 //
 // Ported from tunnel-manager.ts. The manager owns the local listeners and the byte pumps; it does
 // not own the relay connection, which arrives as a PeerConn.

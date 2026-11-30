@@ -162,7 +162,7 @@ func TestWorktreeCleanupKeyStableAcrossCreation(t *testing.T) {
 }
 
 func TestCreateAgentStructuredWorktreeWinsOverSimpleName(t *testing.T) {
-	srv := newTunnelTestServer(t, nil)
+	srv := newTunnelTestServer(t, false)
 	repo := t.TempDir()
 	gitInit(t, repo)
 	raw := []byte(`{"requestId":"combined-worktree","initialPrompt":"work","worktreeName":"simple-target","worktree":{"mode":"branch-off","newBranch":"structured-target"},"config":{"provider":"pi","cwd":` + strconv.Quote(repo) + `}}`)
