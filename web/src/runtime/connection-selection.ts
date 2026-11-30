@@ -11,11 +11,6 @@ export type ConnectionProbeState =
   | { status: "unavailable"; latencyMs: null }
   | { status: "available"; latencyMs: number };
 
-export interface SelectBestConnectionInput {
-  candidates: ConnectionCandidate[];
-  probeByConnectionId: Map<string, ConnectionProbeState>;
-}
-
 export function orderConnectionsByPriority(
   host: Pick<HostProfile, "connections" | "preferredConnectionId">,
 ): HostConnection[] {
@@ -24,13 +19,4 @@ export function orderConnectionsByPriority(
   );
   if (!preferred) return [...host.connections];
   return [preferred, ...host.connections.filter((connection) => connection.id !== preferred.id)];
-}
-
-export function selectBestConnection(input: SelectBestConnectionInput): string | null {
-  for (const candidate of input.candidates) {
-    if (input.probeByConnectionId.get(candidate.connectionId)?.status === "available") {
-      return candidate.connectionId;
-    }
-  }
-  return null;
 }

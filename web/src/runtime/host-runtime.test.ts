@@ -1006,6 +1006,152 @@ describe("HostRuntimeController", () => {
     expect(controller.getSnapshot().connectionStatus).toBe("online");
   });
 
+  it("probes a recently attempted route as soon as it is promoted", async () => {
+    useHostRuntimeClock();
+    const third: HostConnection = {
+      id: "direct:third:6777",
+      type: "directTcp",
+      endpoint: "third.example:6777",
+    };
+    const host = makeHost();
+    const [first, second] = host.connections;
+    if (!first || !second) throw new Error("missing test connections");
+    const connections = [first, second, third];
+    const initialHost = makeHost({ connections, preferredConnectionId: first.id });
+    const latencies: Record<string, number | Error> = {
+      [first.id]: new Error("first unavailable"),
+      [second.id]: new Error("second unavailable"),
+      [third.id]: 30,
+    };
+    const controller = new HostRuntimeController({
+      host: initialHost,
+      deps: makeDeps(latencies, []),
+    });
+    await controller.start({ autoProbe: false });
+    expect(controller.getSnapshot().activeConnectionId).toBe(third.id);
+
+    latencies[second.id] = 5;
+    await controller.updateHost({
+      ...initialHost,
+      connections: [second, first, third],
+      preferredConnectionId: second.id,
+    });
+
+    expect(controller.getSnapshot().activeConnectionId).toBe(second.id);
+    expect(controller.getSnapshot().probeByConnectionId.get(second.id)).toEqual({
+      status: "available",
+      latencyMs: 5,
+    });
+  });
+
+  it("discards an in-flight probe when connection priority changes", async () => {
+    useHostRuntimeClock();
+    const host = makeHost();
+    const [direct, relay] = host.connections;
+    if (!direct || !relay) throw new Error("missing test connections");
+    const latencies: Record<string, number | Error> = {
+      [direct.id]: new Error("preferred unavailable"),
+      [relay.id]: 20,
+    };
+    let slowDirectPing: ReturnType<typeof createDeferred<number>> | null = null;
+    const slowDirectClients: FakeDaemonClient[] = [];
+    const controller = new HostRuntimeController({
+      host,
+      deps: {
+        createClient: () => {
+          throw new Error("should adopt probe clients");
+        },
+        connectToDaemon: async ({ connection }) => {
+          const latency = latencies[connection.id];
+          if (latency instanceof Error || typeof latency !== "number") {
+            throw latency ?? new Error("missing latency");
+          }
+          const client = makeConnectedProbeClient(latency);
+          if (connection.id === direct.id && slowDirectPing) {
+            const pendingPing = slowDirectPing;
+            client.ping = async () => ({ rttMs: await pendingPing.promise });
+            slowDirectClients.push(client);
+          }
+          return {
+            client: client as unknown as DaemonClient,
+            serverId: host.serverId,
+            hostname: host.label,
+          };
+        },
+        getClientId: async () => "cid_test_runtime",
+      },
+    });
+    await controller.start({ autoProbe: false });
+    expect(controller.getSnapshot().activeConnectionId).toBe(relay.id);
+
+    latencies[direct.id] = 5;
+    slowDirectPing = createDeferred<number>();
+    await vi.advanceTimersByTimeAsync(120_000);
+    const previousCycle = controller.runProbeCycleNow();
+    expect(controller.getSnapshot().probeByConnectionId.get(direct.id)?.status).toBe("pending");
+
+    const update = controller.updateHost({
+      ...host,
+      connections: [relay, direct],
+      preferredConnectionId: relay.id,
+    });
+    slowDirectPing.resolve(5);
+    await previousCycle;
+    await update;
+
+    expect(controller.getSnapshot().activeConnectionId).toBe(relay.id);
+    expect(controller.getSnapshot().connectionStatus).toBe("online");
+    expect(controller.getSnapshot().probeByConnectionId.get(direct.id)).toEqual({
+      status: "standby",
+      latencyMs: null,
+    });
+    expect(slowDirectClients[0]?.isDisposed()).toBe(true);
+  });
+
+  it("backs off failed fallback routes while the active route is offline", async () => {
+    useHostRuntimeClock();
+    const host = makeHost();
+    const [direct, relay] = host.connections;
+    if (!direct || !relay) throw new Error("missing test connections");
+    const attempts: string[] = [];
+    const controller = new HostRuntimeController({
+      host,
+      deps: {
+        createClient: () => {
+          throw new Error("should adopt probe clients");
+        },
+        connectToDaemon: async ({ connection }) => {
+          attempts.push(connection.id);
+          if (connection.id === relay.id) throw new Error("fallback unavailable");
+          return {
+            client: makeConnectedProbeClient(10) as unknown as DaemonClient,
+            serverId: host.serverId,
+            hostname: host.label,
+          };
+        },
+        getClientId: async () => "cid_test_runtime",
+      },
+    });
+    await controller.start({ autoProbe: false });
+    const activeClient = controller.getSnapshot().client as unknown as FakeDaemonClient;
+    activeClient.setConnectionState({ status: "disconnected", reason: "network lost" });
+    attempts.length = 0;
+
+    await controller.runProbeCycleNow();
+    expect(attempts).toEqual([relay.id]);
+
+    await controller.runProbeCycleNow();
+    expect(attempts).toEqual([relay.id]);
+
+    await vi.advanceTimersByTimeAsync(1_999);
+    await controller.runProbeCycleNow();
+    expect(attempts).toEqual([relay.id]);
+
+    await vi.advanceTimersByTimeAsync(1);
+    await controller.runProbeCycleNow();
+    expect(attempts).toEqual([relay.id, relay.id]);
+  });
+
   it("falls back when the active route disconnects with a stale heartbeat RTT", async () => {
     useHostRuntimeClock();
     const host = makeHost();
@@ -1310,7 +1456,6 @@ describe("HostRuntimeController", () => {
     await controller.runProbeCycleNow();
     expect(controller.getSnapshot().activeConnectionId).toBe("direct:lan:6767");
 
-    expect(controller.getSnapshot().activeConnectionId).toBe("direct:lan:6767");
     expect(controller.getSnapshot().client).toBe(activeClient as unknown as DaemonClient);
     expect(
       controller.getSnapshot().probeByConnectionId.get("relay:relay.byspace.cc.cd:443"),
@@ -1362,7 +1507,6 @@ describe("HostRuntimeController", () => {
     await controller.runProbeCycleNow();
     expect(controller.getSnapshot().activeConnectionId).toBe("direct:lan:6767");
 
-    expect(controller.getSnapshot().activeConnectionId).toBe("direct:lan:6767");
     expect(controller.getSnapshot().client).toBe(activeClient as unknown as DaemonClient);
   });
 

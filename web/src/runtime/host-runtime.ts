@@ -685,10 +685,26 @@ export class HostRuntimeController {
   }
 
   async updateHost(host: HostProfile): Promise<void> {
-    const activeConnectionId = this.snapshot.activeConnectionId;
-    const previousActiveConnection = findConnectionById(this.host, activeConnectionId);
+    const previousHost = this.host;
+    const priorityChanged =
+      previousHost.preferredConnectionId !== host.preferredConnectionId ||
+      previousHost.connections.length !== host.connections.length ||
+      previousHost.connections.some(
+        (connection, index) => connection.id !== host.connections[index]?.id,
+      );
     this.host = host;
     this.trackConnectionFirstSeen();
+    if (priorityChanged) {
+      // Results from the old order must not activate a route after the edit.
+      for (const connection of host.connections) {
+        this.connectionLastProbedAt.delete(connection.id);
+      }
+      this.probeRequestVersion += 1;
+      await this.probeCycleInFlight;
+    }
+
+    const activeConnectionId = this.snapshot.activeConnectionId;
+    const previousActiveConnection = findConnectionById(previousHost, activeConnectionId);
     const nextActiveConnection = findConnectionById(this.host, activeConnectionId);
     if (
       activeConnectionId &&
@@ -795,112 +811,121 @@ export class HostRuntimeController {
       activeClient?.getConnectionState().status === "connected";
     const probeByConnectionId = new Map(this.snapshot.probeByConnectionId);
 
-    const publishProbeState = (): void => {
-      if (!this.isCurrentProbeRequest(requestVersion)) {
+    function publishProbeState(runtime: HostRuntimeController): void {
+      if (!runtime.isCurrentProbeRequest(requestVersion)) {
         return;
       }
-      this.updateSnapshot({ probeByConnectionId: new Map(probeByConnectionId) });
-    };
+      runtime.updateSnapshot({ probeByConnectionId: new Map(probeByConnectionId) });
+    }
 
-    const markLowerPriorityStandby = (connectionId: string): void => {
+    function markLowerPriorityStandby(connectionId: string): void {
       const index = candidates.findIndex((candidate) => candidate.connectionId === connectionId);
       for (const candidate of candidates.slice(index + 1)) {
         probeByConnectionId.set(candidate.connectionId, { status: "standby", latencyMs: null });
       }
-    };
+    }
 
-    const shouldProbe = (connectionId: string, isActiveOnline: boolean): boolean => {
-      const lastProbed = this.connectionLastProbedAt.get(connectionId);
+    function shouldProbe(
+      runtime: HostRuntimeController,
+      connectionId: string,
+      isActiveOnline: boolean,
+    ): boolean {
+      const lastProbed = runtime.connectionLastProbedAt.get(connectionId);
       if (lastProbed == null) return true;
-      const firstSeen = this.connectionFirstSeenAt.get(connectionId) ?? now;
+      const firstSeen = runtime.connectionFirstSeenAt.get(connectionId) ?? now;
       const interval = probeIntervalForConnection(firstSeen, isActiveOnline, activeOnline, now);
       return now - lastProbed >= interval;
-    };
+    }
 
-    const probeConnection = async (
+    async function probeConnection(
+      runtime: HostRuntimeController,
       candidate: ConnectionCandidate,
-    ): Promise<DaemonClient | null> => {
+    ): Promise<DaemonClient | null> {
       const { connection, connectionId } = candidate;
-      this.connectionLastProbedAt.set(connectionId, performance.now());
+      runtime.connectionLastProbedAt.set(connectionId, performance.now());
       probeByConnectionId.set(connectionId, { status: "pending", latencyMs: null });
-      publishProbeState();
+      publishProbeState(runtime);
       let connectedClient: DaemonClient | null = null;
       try {
-        const { client, serverId } = await this.deps.connectToDaemon({
-          host: this.host,
+        const { client, serverId } = await runtime.deps.connectToDaemon({
+          host: runtime.host,
           connection,
         });
         connectedClient = client;
-        if (serverId !== this.host.serverId) {
-          if (isPlaceholderServerId(this.host.serverId) && this.onReconcileServerId) {
-            this.onReconcileServerId(this.host.serverId, serverId);
+        if (serverId !== runtime.host.serverId) {
+          if (isPlaceholderServerId(runtime.host.serverId) && runtime.onReconcileServerId) {
+            runtime.onReconcileServerId(runtime.host.serverId, serverId);
           } else {
-            throw new Error(`Connection resolved to ${serverId}, expected ${this.host.serverId}.`);
+            throw new Error(
+              `Connection resolved to ${serverId}, expected ${runtime.host.serverId}.`,
+            );
           }
         }
-        if (!this.isCurrentProbeRequest(requestVersion)) {
+        if (!runtime.isCurrentProbeRequest(requestVersion)) {
           await client.close().catch(() => undefined);
           return null;
         }
         const latencyMs = await client.measureLatency({ timeoutMs: 5000 });
-        if (!this.isCurrentProbeRequest(requestVersion)) {
+        if (!runtime.isCurrentProbeRequest(requestVersion)) {
           await client.close().catch(() => undefined);
           return null;
         }
         probeByConnectionId.set(connectionId, { status: "available", latencyMs });
-        publishProbeState();
+        publishProbeState(runtime);
         return client;
       } catch {
         if (connectedClient) {
           await connectedClient.close().catch(() => undefined);
         }
-        if (this.isCurrentProbeRequest(requestVersion)) {
+        if (runtime.isCurrentProbeRequest(requestVersion)) {
           probeByConnectionId.set(connectionId, { status: "unavailable", latencyMs: null });
-          publishProbeState();
+          publishProbeState(runtime);
         }
         return null;
       }
-    };
+    }
 
-    const activateProbedClient = async (
+    async function activateProbedClient(
+      runtime: HostRuntimeController,
       candidate: ConnectionCandidate,
       client: DaemonClient,
-    ): Promise<boolean> => {
-      await this.switchToConnection({
+    ): Promise<boolean> {
+      await runtime.switchToConnection({
         connectionId: candidate.connectionId,
         expectedProbeVersion: requestVersion,
         existingClient: client,
       });
-      if (this.snapshot.client !== client) {
+      if (runtime.snapshot.client !== client) {
         await client.close().catch(() => undefined);
         return false;
       }
       markLowerPriorityStandby(candidate.connectionId);
-      publishProbeState();
+      publishProbeState(runtime);
       return true;
-    };
+    }
 
-    const runActiveOnlineCycle = async (
+    async function runActiveOnlineCycle(
+      runtime: HostRuntimeController,
       onlineConnectionId: string,
       onlineClient: DaemonClient,
       onlineIndex: number,
-    ): Promise<void> => {
+    ): Promise<void> {
       markLowerPriorityStandby(onlineConnectionId);
-      publishProbeState();
+      publishProbeState(runtime);
 
       for (const candidate of candidates.slice(0, onlineIndex)) {
-        if (!shouldProbe(candidate.connectionId, false)) continue;
-        const client = await probeConnection(candidate);
+        if (!shouldProbe(runtime, candidate.connectionId, false)) continue;
+        const client = await probeConnection(runtime, candidate);
         if (!client) {
-          if (!this.isCurrentProbeRequest(requestVersion)) return;
+          if (!runtime.isCurrentProbeRequest(requestVersion)) return;
           continue;
         }
-        await activateProbedClient(candidate, client);
+        await activateProbedClient(runtime, candidate, client);
         return;
       }
 
-      if (shouldProbe(onlineConnectionId, true)) {
-        this.connectionLastProbedAt.set(onlineConnectionId, performance.now());
+      if (shouldProbe(runtime, onlineConnectionId, true)) {
+        runtime.connectionLastProbedAt.set(onlineConnectionId, performance.now());
         const rttMs = onlineClient.getLastLivenessRttMs();
         if (rttMs !== null) {
           probeByConnectionId.set(onlineConnectionId, {
@@ -910,15 +935,18 @@ export class HostRuntimeController {
         } else if (probeByConnectionId.get(onlineConnectionId)?.status !== "available") {
           probeByConnectionId.set(onlineConnectionId, { status: "pending", latencyMs: null });
         }
-        publishProbeState();
+        publishProbeState(runtime);
       }
-    };
+    }
 
-    const runFailoverCycle = async (failedConnectionId: string | null): Promise<void> => {
+    async function runFailoverCycle(
+      runtime: HostRuntimeController,
+      failedConnectionId: string | null,
+    ): Promise<void> {
       if (
         failedConnectionId &&
         activeIndex >= 0 &&
-        this.snapshot.connectionStatus === "connecting"
+        runtime.snapshot.connectionStatus === "connecting"
       ) {
         return;
       }
@@ -926,32 +954,32 @@ export class HostRuntimeController {
       const activeFailed =
         failedConnectionId !== null &&
         (activeIndex < 0 ||
-          this.snapshot.connectionStatus === "offline" ||
-          this.snapshot.connectionStatus === "error");
+          runtime.snapshot.connectionStatus === "offline" ||
+          runtime.snapshot.connectionStatus === "error");
       if (activeFailed && failedConnectionId) {
         probeByConnectionId.set(failedConnectionId, { status: "unavailable", latencyMs: null });
-        publishProbeState();
+        publishProbeState(runtime);
       }
 
       for (const candidate of candidates) {
         if (candidate.connectionId === failedConnectionId && activeFailed) continue;
-        if (!activeFailed && !shouldProbe(candidate.connectionId, false)) continue;
-        const client = await probeConnection(candidate);
+        if (!shouldProbe(runtime, candidate.connectionId, false)) continue;
+        const client = await probeConnection(runtime, candidate);
         if (!client) {
-          if (!this.isCurrentProbeRequest(requestVersion)) return;
+          if (!runtime.isCurrentProbeRequest(requestVersion)) return;
           continue;
         }
-        await activateProbedClient(candidate, client);
+        await activateProbedClient(runtime, candidate, client);
         return;
       }
-    };
+    }
 
     if (activeOnline && activeConnectionId && activeClient) {
-      await runActiveOnlineCycle(activeConnectionId, activeClient, activeIndex);
+      await runActiveOnlineCycle(this, activeConnectionId, activeClient, activeIndex);
       return;
     }
 
-    await runFailoverCycle(activeConnectionId);
+    await runFailoverCycle(this, activeConnectionId);
   }
 
   private updateSnapshot(patch: HostRuntimeSnapshotPatch): void {
@@ -1925,11 +1953,10 @@ export class HostRuntimeStore {
   async reorderConnections(serverId: string, connectionIds: string[]): Promise<void> {
     await this.updateHost(serverId, (host) => {
       const byId = new Map(host.connections.map((connection) => [connection.id, connection]));
-      if (
-        connectionIds.length !== host.connections.length ||
-        new Set(connectionIds).size !== connectionIds.length ||
-        connectionIds.some((connectionId) => !byId.has(connectionId))
-      ) {
+      const hasSameLength = connectionIds.length === host.connections.length;
+      const hasUniqueIds = new Set(connectionIds).size === connectionIds.length;
+      const hasOnlySavedIds = connectionIds.every((connectionId) => byId.has(connectionId));
+      if (!hasSameLength || !hasUniqueIds || !hasOnlySavedIds) {
         throw new Error("Connection order does not match saved connections");
       }
       const connections = connectionIds.map((connectionId) => byId.get(connectionId)!);

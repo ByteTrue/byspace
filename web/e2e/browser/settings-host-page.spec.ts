@@ -19,6 +19,7 @@ import {
   seedSavedSettingsHosts,
 } from "../support/helpers/settings";
 import { onceConfirm } from "../support/helpers/confirm-dialog";
+import { normalizeStoredHostProfile } from "@/types/host-connection";
 
 async function closeProviderSheet(page: Page) {
   const sheet = page.getByTestId("provider-settings-sheet");
@@ -27,16 +28,13 @@ async function closeProviderSheet(page: Page) {
 }
 
 async function readStoredConnectionPriority(page: Page) {
-  return page.evaluate(() => {
-    const registry = JSON.parse(localStorage.getItem("@byspace:daemon-registry") ?? "[]") as Array<{
-      connections: Array<{ id: string }>;
-      preferredConnectionId: string | null;
-    }>;
-    return {
-      order: registry[0]?.connections.map((connection) => connection.id),
-      preferredConnectionId: registry[0]?.preferredConnectionId,
-    };
-  });
+  const stored = await page.evaluate(() => localStorage.getItem("@byspace:daemon-registry"));
+  const entries: unknown = JSON.parse(stored ?? "[]");
+  const host = Array.isArray(entries) ? normalizeStoredHostProfile(entries[0]) : null;
+  return {
+    order: host?.connections.map((connection) => connection.id),
+    preferredConnectionId: host?.preferredConnectionId,
+  };
 }
 
 test.describe("Settings host page", () => {

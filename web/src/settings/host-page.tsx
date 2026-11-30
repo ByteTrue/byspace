@@ -51,7 +51,10 @@ import { NetworkSection } from "@/settings/network-section";
 import { DaemonServiceSection } from "@/settings/daemon-service-section";
 import { MetadataGenerationPage } from "@/settings/metadata-generation-page";
 import { hostPublicKey } from "@/runtime/host-keys";
-import { orderConnectionsByPriority } from "@/runtime/connection-selection";
+import {
+  orderConnectionsByPriority,
+  type ConnectionProbeState,
+} from "@/runtime/connection-selection";
 import type { HostSyncRecord } from "@bytetrue/protocol/messages";
 import {
   getHostRuntimeStore,
@@ -529,7 +532,9 @@ function DevicesSection({ serverId }: { serverId: string }) {
   );
 }
 
-const getConnectionId = (connection: HostConnection) => connection.id;
+function getConnectionId(connection: HostConnection): string {
+  return connection.id;
+}
 
 function ConnectionsSection({ host }: { host: HostProfile }) {
   const { t } = useTranslation();
@@ -588,10 +593,7 @@ function ConnectionsSection({ host }: { host: HostProfile }) {
           connection={conn}
           sortable={sortable}
           dragDisabled={orderedConnections.length === 1}
-          latencyMs={probe?.status === "available" ? probe.latencyMs : undefined}
-          latencyLoading={!probe || probe.status === "pending"}
-          latencyError={probe?.status === "unavailable"}
-          standby={probe?.status === "standby"}
+          probe={probe}
           onRemove={handleRequestRemove}
         />
       );
@@ -667,33 +669,33 @@ function ConnectionRow({
   connection,
   sortable,
   dragDisabled,
-  latencyMs,
-  latencyLoading,
-  latencyError,
-  standby,
+  probe,
   onRemove,
 }: {
   connection: HostConnection;
   sortable: SortableItemProps;
   dragDisabled: boolean;
-  latencyMs: number | null | undefined;
-  latencyLoading: boolean;
-  latencyError: boolean;
-  standby: boolean;
+  probe: ConnectionProbeState | undefined;
   onRemove: (connection: HostConnection) => void;
 }) {
   const { t } = useTranslation();
   const theme = useThemeObject();
   const title = formatHostConnectionLabel(connection, t);
 
-  const latencyText = (() => {
-    if (standby) return t("settings.host.connections.standby");
-    if (latencyLoading) return "...";
-    if (latencyError) return t("settings.host.connections.timeout");
-    if (latencyMs != null) return formatLatency(latencyMs);
-    return "—";
-  })();
-  const latencyColor = latencyError ? theme.colors.palette.red[300] : theme.colors.foregroundMuted;
+  let latencyText = "...";
+  switch (probe?.status) {
+    case "standby":
+      latencyText = t("settings.host.connections.standby");
+      break;
+    case "unavailable":
+      latencyText = t("settings.host.connections.timeout");
+      break;
+    case "available":
+      latencyText = formatLatency(probe.latencyMs);
+      break;
+  }
+  const latencyColor =
+    probe?.status === "unavailable" ? theme.colors.palette.red[300] : theme.colors.foregroundMuted;
 
   const handlePressRemove = useCallback(() => {
     onRemove(connection);
