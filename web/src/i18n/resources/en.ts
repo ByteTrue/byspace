@@ -2243,7 +2243,10 @@ export const en = {
         removeAction: "Remove",
         removeErrorTitle: "Error",
         removeErrorMessage: "Unable to remove connection",
+        reorderErrorMessage: "Unable to reorder connections",
+        dragHandle: "Reorder {{name}}",
         timeout: "Timeout",
+        standby: "Standby",
       },
       pairDevices: {
         rowTitle: "Pair a device",

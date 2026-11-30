@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { HostConnection } from "@/types/host-connection";
 import {
+  orderConnectionsByPriority,
   selectBestConnection,
   type ConnectionCandidate,
   type ConnectionProbeState,
@@ -18,8 +19,25 @@ function probes(input: Record<string, ConnectionProbeState>): Map<string, Connec
   return new Map(Object.entries(input));
 }
 
+describe("orderConnectionsByPriority", () => {
+  it("promotes the preferred route without mutating the saved order", () => {
+    const connections = [
+      makeDirect("direct:a", "a:6767"),
+      makeRelay("relay:b", "relay.example:443"),
+    ];
+
+    const ordered = orderConnectionsByPriority({
+      connections,
+      preferredConnectionId: "relay:b",
+    });
+
+    expect(ordered.map((connection) => connection.id)).toEqual(["relay:b", "direct:a"]);
+    expect(connections.map((connection) => connection.id)).toEqual(["direct:a", "relay:b"]);
+  });
+});
+
 describe("selectBestConnection", () => {
-  it("picks the available connection with lowest latency regardless of transport", () => {
+  it("picks the first available connection in priority order regardless of latency", () => {
     const candidates: ConnectionCandidate[] = [
       { connectionId: "direct:a", connection: makeDirect("direct:a", "a:6767") },
       {
@@ -36,10 +54,10 @@ describe("selectBestConnection", () => {
       }),
     });
 
-    expect(selected).toBe("relay:b");
+    expect(selected).toBe("direct:a");
   });
 
-  it("picks the lowest-latency connection among mixed transport candidates", () => {
+  it("uses candidate order as priority among mixed transport candidates", () => {
     const candidates: ConnectionCandidate[] = [
       { connectionId: "direct:a", connection: makeDirect("direct:a", "a:6767") },
       { connectionId: "direct:c", connection: makeDirect("direct:c", "c:6767") },
@@ -58,10 +76,10 @@ describe("selectBestConnection", () => {
       }),
     });
 
-    expect(selected).toBe("relay:b");
+    expect(selected).toBe("direct:a");
   });
 
-  it("ignores unavailable and pending probes", () => {
+  it("ignores standby, unavailable, and pending probes", () => {
     const candidates: ConnectionCandidate[] = [
       { connectionId: "direct:a", connection: makeDirect("direct:a", "a:6767") },
       {
@@ -75,7 +93,7 @@ describe("selectBestConnection", () => {
       candidates,
       probeByConnectionId: probes({
         "direct:a": { status: "pending", latencyMs: null },
-        "relay:b": { status: "unavailable", latencyMs: null },
+        "relay:b": { status: "standby", latencyMs: null },
         "direct:c": { status: "available", latencyMs: 41 },
       }),
     });

@@ -26,6 +26,19 @@ async function closeProviderSheet(page: Page) {
   await expect(sheet).not.toBeVisible({ timeout: 10_000 });
 }
 
+async function readStoredConnectionPriority(page: Page) {
+  return page.evaluate(() => {
+    const registry = JSON.parse(localStorage.getItem("@byspace:daemon-registry") ?? "[]") as Array<{
+      connections: Array<{ id: string }>;
+      preferredConnectionId: string | null;
+    }>;
+    return {
+      order: registry[0]?.connections.map((connection) => connection.id),
+      preferredConnectionId: registry[0]?.preferredConnectionId,
+    };
+  });
+}
+
 test.describe("Settings host page", () => {
   test("connections section shows the seeded connection endpoint", async ({ page }) => {
     const serverId = getServerId();
@@ -37,6 +50,54 @@ test.describe("Settings host page", () => {
 
     await expectSettingsHeader(page, "Connections");
     await expectHostConnectionsCard(page, port);
+  });
+
+  test("connections reorder by keyboard and persist their priority", async ({ page }) => {
+    const serverId = getServerId();
+    const port = getE2EDaemonPort();
+    const firstEndpoint = `localhost:${port}`;
+    const secondEndpoint = "192.0.2.1:6777";
+    const secondId = `direct:${secondEndpoint}`;
+
+    await seedSavedSettingsHosts(page, [
+      {
+        serverId,
+        label: TEST_HOST_LABEL,
+        endpoint: firstEndpoint,
+        additionalEndpoints: [secondEndpoint],
+      },
+    ]);
+    await page.reload();
+    await openSettings(page);
+    await openSettingsHost(page, serverId);
+
+    const card = page.getByTestId("host-page-connections-card");
+    const rows = card.locator('[data-testid^="host-connection-"]');
+    await expect(rows).toHaveCount(2);
+    await expect(rows.nth(0)).toHaveAttribute(
+      "data-testid",
+      `host-connection-direct:${firstEndpoint}`,
+    );
+
+    const secondHandle = page.getByRole("button", {
+      name: `Reorder TCP (${secondEndpoint})`,
+      exact: true,
+    });
+    await secondHandle.focus();
+    const announcements = page.getByRole("status");
+    await page.keyboard.press("Space");
+    await expect(secondHandle).toHaveAttribute("aria-pressed", "true");
+    await page.keyboard.press("ArrowUp");
+    await expect(announcements).toContainText(`droppable area direct:${firstEndpoint}`);
+    await page.keyboard.press("Space");
+
+    await expect(rows.nth(0)).toHaveAttribute("data-testid", `host-connection-${secondId}`);
+    await expect
+      .poll(() => readStoredConnectionPriority(page))
+      .toEqual({
+        order: [secondId, `direct:${firstEndpoint}`],
+        preferredConnectionId: secondId,
+      });
   });
 
   test("agents section shows the system prompt card", async ({ page }) => {

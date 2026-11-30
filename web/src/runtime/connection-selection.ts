@@ -1,4 +1,4 @@
-import type { HostConnection } from "@/types/host-connection";
+import type { HostConnection, HostProfile } from "@/types/host-connection";
 
 export interface ConnectionCandidate {
   connectionId: string;
@@ -7,6 +7,7 @@ export interface ConnectionCandidate {
 
 export type ConnectionProbeState =
   | { status: "pending"; latencyMs: null }
+  | { status: "standby"; latencyMs: null }
   | { status: "unavailable"; latencyMs: null }
   | { status: "available"; latencyMs: number };
 
@@ -15,36 +16,21 @@ export interface SelectBestConnectionInput {
   probeByConnectionId: Map<string, ConnectionProbeState>;
 }
 
-function getAvailableLatency(input: {
-  connectionId: string;
-  probeByConnectionId: Map<string, ConnectionProbeState>;
-}): number | null {
-  const probe = input.probeByConnectionId.get(input.connectionId);
-  return probe?.status === "available" ? probe.latencyMs : null;
+export function orderConnectionsByPriority(
+  host: Pick<HostProfile, "connections" | "preferredConnectionId">,
+): HostConnection[] {
+  const preferred = host.connections.find(
+    (connection) => connection.id === host.preferredConnectionId,
+  );
+  if (!preferred) return [...host.connections];
+  return [preferred, ...host.connections.filter((connection) => connection.id !== preferred.id)];
 }
 
 export function selectBestConnection(input: SelectBestConnectionInput): string | null {
-  const { candidates, probeByConnectionId } = input;
-  if (candidates.length === 0) {
-    return null;
-  }
-
-  let bestConnectionId: string | null = null;
-  let bestLatency: number | null = null;
-
-  for (const candidate of candidates) {
-    const latencyMs = getAvailableLatency({
-      connectionId: candidate.connectionId,
-      probeByConnectionId,
-    });
-    if (latencyMs === null) {
-      continue;
-    }
-    if (bestLatency === null || latencyMs < bestLatency) {
-      bestConnectionId = candidate.connectionId;
-      bestLatency = latencyMs;
+  for (const candidate of input.candidates) {
+    if (input.probeByConnectionId.get(candidate.connectionId)?.status === "available") {
+      return candidate.connectionId;
     }
   }
-
-  return bestConnectionId;
+  return null;
 }

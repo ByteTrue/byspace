@@ -7,6 +7,7 @@ import {
   ChevronRight,
   CircleAlert,
   Globe,
+  GripVertical,
   Monitor,
   Pencil,
   Plus,
@@ -35,6 +36,7 @@ import { AgentProfilesSection } from "@/agent-profiles";
 import { AgentSkillsSection } from "@/agent-skills";
 import { ChiefRoutingSection } from "@/settings/chief-routing-section";
 import { AdaptiveModalSheet, type SheetHeader } from "@/widgets/adaptive-modal-sheet";
+import { SortableList, type SortableItemProps } from "@/widgets/sortable-list";
 import { SettingsTextArea } from "@/widgets/settings-textarea";
 import { Button } from "@/ui/button";
 import { Input } from "@/ui/input";
@@ -49,6 +51,7 @@ import { NetworkSection } from "@/settings/network-section";
 import { DaemonServiceSection } from "@/settings/daemon-service-section";
 import { MetadataGenerationPage } from "@/settings/metadata-generation-page";
 import { hostPublicKey } from "@/runtime/host-keys";
+import { orderConnectionsByPriority } from "@/runtime/connection-selection";
 import type { HostSyncRecord } from "@bytetrue/protocol/messages";
 import {
   getHostRuntimeStore,
@@ -526,11 +529,14 @@ function DevicesSection({ serverId }: { serverId: string }) {
   );
 }
 
+const getConnectionId = (connection: HostConnection) => connection.id;
+
 function ConnectionsSection({ host }: { host: HostProfile }) {
   const { t } = useTranslation();
-  const { removeConnection } = useHostMutations();
+  const { removeConnection, reorderConnections } = useHostMutations();
   const snapshot = useHostRuntimeSnapshot(host.serverId);
-  const probeByConnectionId = snapshot?.probeByConnectionId ?? new Map();
+  const probeByConnectionId = snapshot?.probeByConnectionId;
+  const orderedConnections = useMemo(() => orderConnectionsByPriority(host), [host]);
   const [pendingRemoveConnection, setPendingRemoveConnection] = useState<{
     connectionId: string;
     title: string;
@@ -560,6 +566,39 @@ function ConnectionsSection({ host }: { host: HostProfile }) {
     setPendingRemoveConnection(null);
   }, []);
 
+  const handleReorder = useCallback(
+    (connections: HostConnection[]) => {
+      const connectionIds = connections.map((connection) => connection.id);
+      void reorderConnections(host.serverId, connectionIds).catch((error) => {
+        console.error("[HostPage] Failed to reorder connections", error);
+        showAlert(
+          t("settings.host.connections.removeErrorTitle"),
+          t("settings.host.connections.reorderErrorMessage"),
+        );
+      });
+    },
+    [host.serverId, reorderConnections, t],
+  );
+
+  const renderConnection = useCallback(
+    (conn: HostConnection, sortable: SortableItemProps) => {
+      const probe = probeByConnectionId?.get(conn.id);
+      return (
+        <ConnectionRow
+          connection={conn}
+          sortable={sortable}
+          dragDisabled={orderedConnections.length === 1}
+          latencyMs={probe?.status === "available" ? probe.latencyMs : undefined}
+          latencyLoading={!probe || probe.status === "pending"}
+          latencyError={probe?.status === "unavailable"}
+          standby={probe?.status === "standby"}
+          onRemove={handleRequestRemove}
+        />
+      );
+    },
+    [handleRequestRemove, orderedConnections.length, probeByConnectionId],
+  );
+
   const handleConfirmRemove = useCallback(() => {
     if (!pendingRemoveConnection) return;
     const { connectionId } = pendingRemoveConnection;
@@ -579,19 +618,12 @@ function ConnectionsSection({ host }: { host: HostProfile }) {
   return (
     <SettingsSection title={t("settings.host.connections.title")}>
       <ItemGroup data-testid="host-page-connections-card">
-        {host.connections.map((conn) => {
-          const probe = probeByConnectionId.get(conn.id);
-          return (
-            <ConnectionRow
-              key={conn.id}
-              connection={conn}
-              latencyMs={probe?.status === "available" ? probe.latencyMs : undefined}
-              latencyLoading={!probe || probe.status === "pending"}
-              latencyError={probe?.status === "unavailable"}
-              onRemove={handleRequestRemove}
-            />
-          );
-        })}
+        <SortableList
+          items={orderedConnections}
+          getId={getConnectionId}
+          onReorder={handleReorder}
+          render={renderConnection}
+        />
       </ItemGroup>
 
       {pendingRemoveConnection ? (
@@ -633,15 +665,21 @@ function ConnectionsSection({ host }: { host: HostProfile }) {
 
 function ConnectionRow({
   connection,
+  sortable,
+  dragDisabled,
   latencyMs,
   latencyLoading,
   latencyError,
+  standby,
   onRemove,
 }: {
   connection: HostConnection;
+  sortable: SortableItemProps;
+  dragDisabled: boolean;
   latencyMs: number | null | undefined;
   latencyLoading: boolean;
   latencyError: boolean;
+  standby: boolean;
   onRemove: (connection: HostConnection) => void;
 }) {
   const { t } = useTranslation();
@@ -649,6 +687,7 @@ function ConnectionRow({
   const title = formatHostConnectionLabel(connection, t);
 
   const latencyText = (() => {
+    if (standby) return t("settings.host.connections.standby");
     if (latencyLoading) return "...";
     if (latencyError) return t("settings.host.connections.timeout");
     if (latencyMs != null) return formatLatency(latencyMs);
@@ -663,7 +702,25 @@ function ConnectionRow({
   const latencyTextStyle = useMemo(() => ({ color: latencyColor }), [latencyColor]);
 
   return (
-    <Item variant="outline">
+    <Item
+      ref={sortable.nodeRef}
+      variant="outline"
+      className={sortable.isDragging ? "bg-background" : undefined}
+      style={sortable.style}
+      data-testid={`host-connection-${connection.id}`}
+    >
+      <Button
+        ref={sortable.handle.ref}
+        variant="ghost"
+        size="icon-sm"
+        className="cursor-grab touch-none active:cursor-grabbing"
+        disabled={dragDisabled}
+        aria-label={t("settings.host.connections.dragHandle", { name: title })}
+        {...sortable.handle.attributes}
+        {...sortable.handle.listeners}
+      >
+        <GripVertical aria-hidden="true" />
+      </Button>
       <ItemContent>
         <ItemTitle className="truncate">{title}</ItemTitle>
       </ItemContent>

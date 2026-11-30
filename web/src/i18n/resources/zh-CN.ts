@@ -2206,7 +2206,10 @@ export const zhCN: TranslationResources = {
         removeAction: "移除",
         removeErrorTitle: "错误",
         removeErrorMessage: "无法移除连接",
+        reorderErrorMessage: "无法调整连接顺序",
+        dragHandle: "调整 {{name}} 的优先级",
         timeout: "超时",
+        standby: "备用",
       },
       pairDevices: {
         rowTitle: "配对设备",
