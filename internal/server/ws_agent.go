@@ -13,10 +13,10 @@ import (
 	"time"
 
 	"github.com/ByteTrue/byspace/internal/agent/activity"
+	agentlabels "github.com/ByteTrue/byspace/internal/agent/labels"
 	"github.com/ByteTrue/byspace/internal/agent/notices"
 	"github.com/ByteTrue/byspace/internal/agent/pi"
 	"github.com/ByteTrue/byspace/internal/agent/providers"
-	agentroles "github.com/ByteTrue/byspace/internal/agent/roles"
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
 	"github.com/ByteTrue/byspace/internal/home"
 	"github.com/ByteTrue/byspace/internal/naming"
@@ -358,7 +358,7 @@ func (s *Server) handleDeleteAgent(ctx context.Context, sink frameSink, raw json
 		AgentID   string `json:"agentId"`
 	}
 	_ = json.Unmarshal(raw, &req)
-	if rec, _ := s.store.GetAgent(req.AgentID); rec != nil && agentroles.IsChiefMainSession(rec.Labels) {
+	if rec, _ := s.store.GetAgent(req.AgentID); rec != nil && agentlabels.IsChiefMainSession(rec.Labels) {
 		_ = sendSessionMsg(ctx, sink, "status", map[string]any{"status": "agent_delete_failed", "requestId": req.RequestID, "agentId": req.AgentID, "error": "Chief main session cannot be deleted"})
 		return
 	}
@@ -395,7 +395,7 @@ func (s *Server) handleArchiveAgent(ctx context.Context, sink frameSink, raw jso
 		AgentID   string `json:"agentId"`
 	}
 	_ = json.Unmarshal(raw, &req)
-	if rec, _ := s.store.GetAgent(req.AgentID); rec != nil && agentroles.IsChiefMainSession(rec.Labels) {
+	if rec, _ := s.store.GetAgent(req.AgentID); rec != nil && agentlabels.IsChiefMainSession(rec.Labels) {
 		_ = sendSessionMsg(ctx, sink, "status", map[string]any{"status": "agent_archive_failed", "requestId": req.RequestID, "agentId": req.AgentID, "error": "Chief main session cannot be archived"})
 		return
 	}
@@ -489,7 +489,7 @@ func (s *Server) handleUpdateAgent(ctx context.Context, sink frameSink, raw json
 		rec.Title = req.Name
 	}
 	if req.Labels != nil {
-		rec.Labels = mergeLabelPatch(rec.Labels, agentroles.StripReserved(req.Labels))
+		rec.Labels = mergeLabelPatch(rec.Labels, agentlabels.StripReserved(req.Labels))
 	}
 	rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
 	_ = s.store.UpsertAgent(*rec)

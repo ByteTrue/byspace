@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  AGENT_ROLE_LABEL,
   AUTO_ARCHIVE_LABEL,
   CHIEF_MAIN_SESSION_LABEL,
   CHIEF_SESSION_KEY_LABEL,
@@ -22,7 +21,7 @@ import { WSOutboundMessageSchema as GeneratedWSOutboundMessageSchema } from "./g
 
 describe("chief protocol schemas & labels", () => {
   it("reserves daemon-owned chief labels while keeping client labels editable", () => {
-    expect(isReservedAgentLabel(AGENT_ROLE_LABEL)).toBe(true);
+    expect(isReservedAgentLabel("byspace.agent-role")).toBe(false);
     expect(isReservedAgentLabel(AUTO_ARCHIVE_LABEL)).toBe(true);
     expect(isReservedAgentLabel(CHIEF_MAIN_SESSION_LABEL)).toBe(true);
     expect(isReservedAgentLabel(CHIEF_SESSION_KEY_LABEL)).toBe(true);

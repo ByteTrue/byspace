@@ -729,7 +729,6 @@ func runAgentPrompt(args []string, stdout io.Writer) error {
 	workspaceID := fs.String("workspace", "", "run inside an existing workspace")
 	mode := fs.String("mode", "", "provider mode (see: byspace agent mode <id>)")
 	title := fs.String("title", "", "agent title")
-	role := fs.String("role", "", "agent role")
 	waitTimeout := fs.Duration("wait-timeout", 0, "how long to wait when --wait is set")
 	// --output-schema asks the daemon for a JSON object with these properties. It also changes what
 	// run prints: the model's reply is the object, not prose, and printing prose (or the agent id)
@@ -833,9 +832,6 @@ func runAgentPrompt(args []string, stdout io.Writer) error {
 	}
 	if *title != "" {
 		request["title"] = *title
-	}
-	if *role != "" {
-		request["role"] = *role
 	}
 	if parsed, labelErr := parseKeyValueFlags(labels, "label"); labelErr != nil {
 		return labelErr

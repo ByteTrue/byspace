@@ -1,0 +1,46 @@
+// Package agentlabels holds reserved agent labels.
+package agentlabels
+
+import "strings"
+
+// Reserved daemon-owned agent label keys and prefixes.
+const (
+	// AutoArchiveLabel is the reserved label key that controls post-turn archival.
+	AutoArchiveLabel = "byspace.auto-archive"
+	// ScheduleLabelPrefix marks daemon-owned labels attached to scheduled run agents.
+	ScheduleLabelPrefix = "byspace.schedule-"
+	// ChiefMainSessionLabel marks the permanent, non-closable Chief main session.
+	ChiefMainSessionLabel = "byspace.chief-main"
+	// ChiefSessionKeyLabel binds a Chief agent to its IM/gateway session key.
+	ChiefSessionKeyLabel = "byspace.chief-session-key"
+)
+
+// IsReservedLabel reports whether a label key is daemon-owned and must not be set or cleared by clients.
+func IsReservedLabel(key string) bool {
+	normalized := strings.ToLower(strings.TrimSpace(key))
+	return normalized == AutoArchiveLabel ||
+		normalized == ChiefMainSessionLabel ||
+		normalized == ChiefSessionKeyLabel ||
+		strings.HasPrefix(normalized, ScheduleLabelPrefix)
+}
+
+// IsChiefMainSession reports whether an agent label map carries the permanent Chief main session marker.
+func IsChiefMainSession(labels map[string]string) bool {
+	if len(labels) == 0 {
+		return false
+	}
+	v := strings.ToLower(strings.TrimSpace(labels[ChiefMainSessionLabel]))
+	return v == "true" || v == "1"
+}
+
+// StripReserved removes daemon-owned keys from a client-supplied label map.
+func StripReserved(labels map[string]string) map[string]string {
+	stripped := make(map[string]string, len(labels))
+	for key, value := range labels {
+		if IsReservedLabel(key) {
+			continue
+		}
+		stripped[key] = value
+	}
+	return stripped
+}

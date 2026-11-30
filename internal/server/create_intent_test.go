@@ -48,6 +48,46 @@ func TestCreateAgentLabelsTheParent(t *testing.T) {
 	}
 }
 
+func TestCreateAgentDoesNotStampChiefRole(t *testing.T) {
+	srv := newTunnelTestServer(t, false)
+	if err := srv.store.EnsureHomeWorkspace("srv_test"); err != nil {
+		t.Fatal(err)
+	}
+	workspaces, err := srv.store.ListWorkspaces()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var home *store.WorkspaceRecord
+	for i := range workspaces {
+		if isHomeWorkspaceRecord(workspaces[i]) {
+			home = &workspaces[i]
+			break
+		}
+	}
+	if home == nil {
+		t.Fatal("home workspace not found")
+	}
+
+	raw := []byte(`{
+		"requestId": "r1",
+		"initialPrompt": "home work",
+		"workspaceId": "` + home.WorkspaceID + `",
+		"config": {"provider": "pi", "cwd": "` + strings.ReplaceAll(home.Cwd, `\`, `\\`) + `"}
+	}`)
+	srv.handleCreateAgent(t.Context(), &recordingSink{}, raw)
+
+	agents, err := srv.store.ListAgents()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(agents) != 1 {
+		t.Fatalf("agents = %d, want 1", len(agents))
+	}
+	if _, present := agents[0].Labels["byspace.agent-role"]; present {
+		t.Fatalf("Home workspace owns Chief identity; role label must not be written: %v", agents[0].Labels)
+	}
+}
+
 // The per-agent environment is a top-level field of create_agent_request. Reading it from inside
 // `config` (where the CLI used to write it) silently dropped it, and the provider never saw the
 // variables.

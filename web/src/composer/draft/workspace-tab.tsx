@@ -4,7 +4,7 @@
 import { Alert, AlertDescription } from "@/ui/alert";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { CHIEF_ROLE_NAME, isHomeWorkspace } from "@/chief/home-workspace";
+import { isHomeWorkspace } from "@/chief/home-workspace";
 import { useChiefStatus } from "@/chief/use-chief-missions";
 import invariant from "tiny-invariant";
 import { Composer } from "@/composer";
@@ -75,7 +75,6 @@ interface AutoSubmitConfig {
   modeId: string | null;
   model: string | null;
   thinkingOptionId: string | null;
-  role: string | null;
   featureValues: Record<string, unknown>;
 }
 
@@ -85,7 +84,6 @@ function resolveAutoSubmitConfig(
     modeId?: string | null;
     model?: string | null;
     thinkingOptionId?: string | null;
-    role?: string | null;
     featureValues?: Record<string, unknown>;
   } | null,
 ): AutoSubmitConfig | null {
@@ -95,7 +93,6 @@ function resolveAutoSubmitConfig(
     modeId: pending.modeId ?? null,
     model: pending.model ?? null,
     thinkingOptionId: pending.thinkingOptionId ?? null,
-    role: pending.role ?? null,
     featureValues: pending.featureValues ?? {},
   };
 }
@@ -156,7 +153,6 @@ async function submitDraftCreateRequest(input: {
   autoSubmitConfig: AutoSubmitConfig | null;
   composerState: {
     selectedProvider: string | null;
-    selectedRole: string;
     selectedMode: string;
     modeOptions: readonly { id: string }[];
     effectiveModelId: string | null;
@@ -202,10 +198,6 @@ async function submitDraftCreateRequest(input: {
     thinkingOptionId:
       autoSubmitConfig?.thinkingOptionId ?? (composerState.effectiveThinkingOptionId || undefined),
     featureValues: autoSubmitConfig?.featureValues ?? composerState.featureValues,
-    // The pending submission carries the role the user picked on the creation
-    // screen; the composer's own state only knows it when the tab was seeded
-    // with initial values, which is the background-creation path.
-    ...resolveRoleForSubmit({ autoSubmitConfig, composerState }),
   });
 
   const attachmentsArray = Array.isArray(attachments) ? attachments : undefined;
@@ -279,16 +271,6 @@ function buildDraftAgentSnapshot(input: {
     parentAgentId: null,
     labels: {},
   };
-}
-
-/** The role to create the agent with: the pending submission wins because it is
- * what the user picked before the tab existed. */
-function resolveRoleForSubmit(input: {
-  autoSubmitConfig: AutoSubmitConfig | null;
-  composerState: { selectedRole: string };
-}): { role: string } | Record<string, never> {
-  const role = input.autoSubmitConfig?.role ?? input.composerState.selectedRole;
-  return role ? { role } : {};
 }
 
 function resolveDraftWorkingDirectory(input: {
@@ -385,7 +367,6 @@ export function WorkspaceDraftAgentTab({
   }));
   const workspaceDirectory = workspaceFields?.workspaceDirectory || null;
   const isChiefHomeWorkspace = isHomeWorkspace(workspaceFields);
-  const defaultRole = isChiefHomeWorkspace ? CHIEF_ROLE_NAME : undefined;
   const { status: chiefStatus } = useChiefStatus({
     serverId,
     enabled: isChiefHomeWorkspace,
@@ -403,10 +384,9 @@ export function WorkspaceDraftAgentTab({
     () =>
       buildDraftInitialValues({
         initialSetup: draftSetup,
-        defaultRole,
         chiefDefaults,
       }),
-    [chiefDefaults, defaultRole, draftSetup],
+    [chiefDefaults, draftSetup],
   );
   const draftStoreKey = useMemo(
     () =>
@@ -707,17 +687,16 @@ export function WorkspaceDraftAgentTab({
       isSubmitting,
     ],
   );
-  const isChiefRoleSelected = composerState.selectedRole === CHIEF_ROLE_NAME;
   const chiefSuggestions = useMemo(
     () =>
-      isChiefRoleSelected
+      isChiefHomeWorkspace
         ? [
             t("chief.suggestions.whatCanYouDo"),
             t("chief.suggestions.checkWorkspaces"),
             t("chief.suggestions.recentActivity"),
           ]
         : [],
-    [isChiefRoleSelected, t],
+    [isChiefHomeWorkspace, t],
   );
   const handleSuggestionPress = useCallback(
     (prompt: string) => {

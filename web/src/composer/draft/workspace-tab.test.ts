@@ -75,34 +75,52 @@ describe("workspace draft empty text readiness", () => {
 });
 
 describe("buildDraftInitialValues", () => {
-  test("returns undefined when neither initialSetup nor defaultRole is given", () => {
+  test("returns undefined without initial setup or Chief defaults", () => {
     expect(buildDraftInitialValues({ initialSetup: null })).toBeUndefined();
   });
 
-  test("seeds the Chief role when defaultRole is provided for the Home workspace", () => {
-    expect(buildDraftInitialValues({ initialSetup: null, defaultRole: "chief" })).toEqual({
-      provider: undefined,
-      modeId: undefined,
-      model: undefined,
-      thinkingOptionId: undefined,
-      role: "chief",
+  test("seeds the Chief model selection for the Home workspace", () => {
+    expect(
+      buildDraftInitialValues({
+        initialSetup: null,
+        chiefDefaults: {
+          provider: "pi",
+          model: "openai/gpt-5.3-codex",
+          thinkingOptionId: "xhigh",
+          modeId: "full-access",
+        },
+      }),
+    ).toEqual({
+      provider: "pi",
+      modeId: "full-access",
+      model: "openai/gpt-5.3-codex",
+      thinkingOptionId: "xhigh",
     });
   });
 
-  test("lets an explicit initialSetup role win over defaultRole", () => {
+  test("lets explicit draft setup override the Chief defaults", () => {
     expect(
       buildDraftInitialValues({
         initialSetup: {
           cwd: "/tmp",
-          provider: "pi",
-          modeId: null,
-          model: null,
-          thinkingOptionId: null,
+          provider: "opencode",
+          modeId: "build",
+          model: "custom-model",
+          thinkingOptionId: "high",
           featureValues: {},
-          role: "researcher",
         },
-        defaultRole: "chief",
+        chiefDefaults: {
+          provider: "pi",
+          model: "openai/gpt-5.3-codex",
+          thinkingOptionId: "xhigh",
+          modeId: "full-access",
+        },
       }),
-    ).toMatchObject({ role: "researcher" });
+    ).toEqual({
+      provider: "opencode",
+      modeId: "build",
+      model: "custom-model",
+      thinkingOptionId: "high",
+    });
   });
 });

@@ -25,7 +25,6 @@ Schemas live in `packages/protocol/src/messages.ts`. New RPC names follow [rpc-n
 `features` on `server_info` carries what the host offers, not which version it is:
 
 - Runtime-state gates stay: `webPush` (VAPID keys configured), `daemonServiceInstall` (platform supports service install), `daemonTunnels` (operator opt-in). These vary per host at the same version.
-- Catalogs stay: `agentRoleNames` advertises the daemon's built-in role registry so a new role reaches the app without an app release. A boolean gate is for presence; a list is for membership — advertise names when the client needs to know _what_ the host offers.
 - Version gates don't exist. Don't add a flag to detect an old daemon; there are no old daemons.
 
 ## Client capability ownership

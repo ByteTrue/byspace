@@ -159,7 +159,7 @@ describe("ChiefMissionPanel", () => {
     };
 
     await act(async () => {
-      root.render(<ChiefMissionPanel serverId="srv-1" agentId="agt-main" isChiefRole={true} />);
+      root.render(<ChiefMissionPanel serverId="srv-1" agentId="agt-main" />);
     });
 
     const panel = container.querySelector('[data-testid="chief-status-panel"]');

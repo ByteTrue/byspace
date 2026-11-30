@@ -17,8 +17,6 @@ export const HOME_WORKSPACE_LABEL = "byspace.home-workspace";
  */
 export const HOME_PROJECT_VIEW_KEY = "home:chief";
 
-export const CHIEF_ROLE_NAME = "chief";
-
 /**
  * The reserved label is the identity, and the only one. Matching titles or
  * paths would claim a workspace the user opened themselves — a "Chief" or

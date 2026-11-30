@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	agentroles "github.com/ByteTrue/byspace/internal/agent/roles"
+	agentlabels "github.com/ByteTrue/byspace/internal/agent/labels"
 )
 
 func TestChiefBridgeEnsureMainAgentAndProtection(t *testing.T) {
@@ -30,12 +30,15 @@ func TestChiefBridgeEnsureMainAgentAndProtection(t *testing.T) {
 	if err != nil || rec == nil {
 		t.Fatalf("GetAgent(%q) failed: %v", mainRec.ID, err)
 	}
-	if !agentroles.IsChiefMainSession(rec.Labels) {
+	if !agentlabels.IsChiefMainSession(rec.Labels) {
 		t.Fatalf("expected IsChiefMainSession=true, labels=%v", rec.Labels)
 	}
-	if rec.Labels[agentroles.RoleLabel] != "chief" {
-		t.Fatalf("expected role label chief, got %q", rec.Labels[agentroles.RoleLabel])
+	if _, present := rec.Labels["byspace.agent-role"]; present {
+		t.Fatalf("Home workspace owns Chief identity; role label must not be written: %v", rec.Labels)
 	}
+	// Legacy role labels are not part of Chief identity. Record journal prompts from the Home
+	// workspace even when the caller's snapshot predates the old label being stamped.
+	delete(rec.Labels, "byspace.agent-role")
 
 	wsDir := filepath.Join(srv.homeDir, "chief")
 	if _, err := os.Stat(filepath.Join(wsDir, "SOUL.md")); err != nil {
@@ -62,7 +65,7 @@ func TestChiefBridgeEnsureMainAgentAndProtection(t *testing.T) {
 		t.Fatal("expected archive_agent_response")
 	}
 
-	// Verify OnWebPromptSubmitted records user prompt in memory/.journal.jsonl
+	// Verify OnWebPromptSubmitted records user prompt in memory/.journal.jsonl without a role label.
 	srv.chief.OnWebPromptSubmitted(*rec, "Hello Chief from Web UI")
 	journalData, err := os.ReadFile(filepath.Join(wsDir, "memory", ".journal.jsonl"))
 	if err != nil {

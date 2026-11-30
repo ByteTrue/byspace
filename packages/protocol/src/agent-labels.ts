@@ -1,5 +1,4 @@
 export const PARENT_AGENT_ID_LABEL = "byspace.parent-agent-id";
-export const AGENT_ROLE_LABEL = "byspace.agent-role";
 export const AUTO_ARCHIVE_LABEL = "byspace.auto-archive";
 export const SCHEDULE_LABEL_PREFIX = "byspace.schedule-";
 export const CHIEF_MAIN_SESSION_LABEL = "byspace.chief-main";
@@ -17,7 +16,6 @@ export function isOpenAgentTabLabel(label: string): boolean {
 
 export function isReservedAgentLabel(label: string): boolean {
   return (
-    label === AGENT_ROLE_LABEL ||
     label === AUTO_ARCHIVE_LABEL ||
     label === CHIEF_MAIN_SESSION_LABEL ||
     label === CHIEF_SESSION_KEY_LABEL ||

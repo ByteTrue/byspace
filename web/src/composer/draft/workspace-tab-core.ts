@@ -18,25 +18,22 @@ function pickDraftField<T>(primary?: T | null, fallback?: T | null): T | undefin
 function mergeDraftInitialFields(
   setup: Partial<WorkspaceDraftTabSetup>,
   chief: ChiefDraftDefaults,
-  defaultRole?: string,
 ): CreateAgentInitialValues {
   return {
     provider: pickDraftField(setup.provider, chief.provider),
     modeId: pickDraftField(setup.modeId, chief.modeId),
     model: pickDraftField(setup.model, chief.model),
     thinkingOptionId: pickDraftField(setup.thinkingOptionId, chief.thinkingOptionId),
-    role: pickDraftField(setup.role, defaultRole),
   };
 }
 
 export function buildDraftInitialValues(input: {
   initialSetup: WorkspaceDraftTabSetup | null;
-  defaultRole?: string;
   chiefDefaults?: ChiefDraftDefaults | null;
 }): CreateAgentInitialValues | undefined {
-  const { initialSetup, defaultRole, chiefDefaults } = input;
-  if (!initialSetup && !defaultRole && !chiefDefaults) return undefined;
-  return mergeDraftInitialFields(initialSetup ?? {}, chiefDefaults ?? {}, defaultRole);
+  const { initialSetup, chiefDefaults } = input;
+  if (!initialSetup && !chiefDefaults) return undefined;
+  return mergeDraftInitialFields(initialSetup ?? {}, chiefDefaults ?? {});
 }
 
 export interface WorkspaceDraftAutoSubmitConfig {
