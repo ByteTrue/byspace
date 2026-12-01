@@ -334,6 +334,7 @@ jobs:
           path: |
             .dev/bin/byspace
             web/dist
+            web/src/protocol/generated/validation/ws-outbound.aot.ts
           if-no-files-found: error
 
   playwright:

@@ -1158,10 +1158,10 @@ describe("workspace message schemas", () => {
       return;
     }
 
-    if (result.data.type !== "fetch_workspaces_response") {
-      throw new Error("expected fetch_workspaces_response");
+    if (result.data.type !== "fetch_agents_response") {
+      throw new Error("expected fetch_agents_response");
     }
-    const checkout = result.data.payload.entries[0]?.project?.checkout;
+    const checkout = result.data.payload.entries[0]?.project.checkout;
     expect(checkout?.worktreeRoot).toBe("C:\\repo");
   });
 
