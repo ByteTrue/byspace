@@ -16,8 +16,11 @@ func TestChiefBridgeEnsureMainAgentCreatesDedicatedSession(t *testing.T) {
 	srv := newTestServer(t, t.TempDir())
 	bridge := newChiefBridge(srv)
 	ws, err := bridge.homeWorkspace()
-	if err != nil || ws == nil {
+	if err != nil {
 		t.Fatalf("load Home workspace: %v", err)
+	}
+	if ws == nil {
+		t.Fatal("expected a Home workspace")
 	}
 
 	title := "Previous Chief session"
@@ -33,8 +36,11 @@ func TestChiefBridgeEnsureMainAgentCreatesDedicatedSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if main == nil || main.ID == "" {
-		t.Fatal("expected a Chief main session with an ID")
+	if main == nil {
+		t.Fatal("expected a Chief main session")
+	}
+	if main.ID == "" {
+		t.Fatal("expected a Chief main session ID")
 	}
 	if main.ID == previous.ID {
 		t.Fatalf("reused previous session %q as Chief main", previous.ID)
@@ -46,16 +52,91 @@ func TestChiefBridgeEnsureMainAgentCreatesDedicatedSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got == nil || !reflect.DeepEqual(*got, previous) {
+	if got == nil {
+		t.Fatalf("previous session %q disappeared", previous.ID)
+	}
+	if !reflect.DeepEqual(*got, previous) {
 		t.Fatalf("previous session changed: got %+v, want %+v", got, previous)
 	}
 
-	again, err := bridge.EnsureMainAgent()
+	reusedMain, err := bridge.EnsureMainAgent()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if again.ID != main.ID {
-		t.Fatalf("got main session %q on second call, want %q", again.ID, main.ID)
+	if reusedMain == nil {
+		t.Fatal("expected a Chief main session on second call")
+	}
+	if reusedMain.ID != main.ID {
+		t.Fatalf("got main session %q on second call, want %q", reusedMain.ID, main.ID)
+	}
+}
+
+func TestChiefBridgeEnsureMainAgentConcurrent(t *testing.T) {
+	srv := newTestServer(t, t.TempDir())
+	bridge := srv.chief
+	if existing := bridge.findExistingMainAgent(); existing != nil {
+		t.Fatalf("expected no existing Chief main session, got %q", existing.ID)
+	}
+
+	const callers = 16
+	type result struct {
+		record *store.AgentRecord
+		err    error
+	}
+	ready := make(chan struct{}, callers)
+	start := make(chan struct{})
+	results := make(chan result, callers)
+	for range callers {
+		go func() {
+			ready <- struct{}{}
+			<-start
+			rec, err := bridge.EnsureMainAgent()
+			results <- result{record: rec, err: err}
+		}()
+	}
+	for range callers {
+		<-ready
+	}
+	close(start)
+
+	var mainID string
+	for range callers {
+		got := <-results
+		if got.err != nil {
+			t.Errorf("EnsureMainAgent: %v", got.err)
+			continue
+		}
+		if got.record == nil {
+			t.Error("expected a Chief main session")
+			continue
+		}
+		if got.record.ID == "" {
+			t.Error("expected a Chief main session ID")
+			continue
+		}
+		if mainID == "" {
+			mainID = got.record.ID
+		}
+		if got.record.ID != mainID {
+			t.Errorf("concurrent caller got main session %q, want %q", got.record.ID, mainID)
+		}
+	}
+
+	agents, err := srv.store.ListAgents()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mainIDs []string
+	for _, rec := range agents {
+		if agentlabels.IsChiefMainSession(rec.Labels) {
+			mainIDs = append(mainIDs, rec.ID)
+		}
+	}
+	if len(mainIDs) != 1 {
+		t.Fatalf("expected one persisted Chief main session, got %v", mainIDs)
+	}
+	if mainIDs[0] != mainID {
+		t.Fatalf("persisted main session is %q, callers got %q", mainIDs[0], mainID)
 	}
 }
 

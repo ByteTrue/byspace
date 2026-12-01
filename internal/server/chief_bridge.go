@@ -23,16 +23,17 @@ import (
 )
 
 type chiefBridge struct {
-	srv       *Server
-	mu        sync.Mutex
-	cfg       chief.Config
-	cronStore *chief.CronStore
-	cron      *chief.CronScheduler
-	heartbeat *chief.HeartbeatScheduler
-	dream     *chief.DreamScheduler
-	telegram  *chief.TelegramPlatform
-	streams   map[string]*chiefTelegramStream
-	closed    bool
+	srv          *Server
+	mu           sync.Mutex
+	ensureMainMu sync.Mutex
+	cfg          chief.Config
+	cronStore    *chief.CronStore
+	cron         *chief.CronScheduler
+	heartbeat    *chief.HeartbeatScheduler
+	dream        *chief.DreamScheduler
+	telegram     *chief.TelegramPlatform
+	streams      map[string]*chiefTelegramStream
+	closed       bool
 }
 
 type chiefTelegramStream struct {
@@ -292,6 +293,10 @@ func (b *chiefBridge) findExistingMainAgent() *store.AgentRecord {
 
 // EnsureMainAgent ensures the permanent, non-closable Chief main session exists in the Home workspace.
 func (b *chiefBridge) EnsureMainAgent() (*store.AgentRecord, error) {
+	// Directory requests and Chief jobs can both resolve the main session before it exists.
+	b.ensureMainMu.Lock()
+	defer b.ensureMainMu.Unlock()
+
 	ws, err := b.homeWorkspace()
 	if err != nil || ws == nil {
 		return nil, fmt.Errorf("home workspace unavailable: %w", err)
