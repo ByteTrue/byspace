@@ -2,7 +2,7 @@ package server
 
 import "testing"
 
-// A feature flag is a promise. `server_info.features.x === true` makes the client render the
+// A feature flag is a promise. server_info.features.x === true makes the client render the
 // entry point for x and call its RPCs; declaring a capability the daemon cannot serve puts a
 // button in front of the user that answers "not implemented" or returns an empty list.
 //
@@ -21,7 +21,12 @@ func TestDeclaredFeaturesAreImplemented(t *testing.T) {
 		t.Fatal("server_info has no features map")
 	}
 
-	if _, ok := rawFeatures["agentRoleNames"].([]string); !ok {
-		t.Fatal("agentRoleNames must stay a role-name catalog")
+	for _, name := range []string{"webPush", "daemonServiceInstall"} {
+		if _, ok := rawFeatures[name].(bool); !ok {
+			t.Fatalf("%s must stay a runtime-state boolean", name)
+		}
+	}
+	if _, present := rawFeatures["agentRoleNames"]; present {
+		t.Fatal("removed agent role catalog must not be advertised")
 	}
 }

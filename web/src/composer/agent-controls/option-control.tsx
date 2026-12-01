@@ -1,6 +1,6 @@
 // Port of archive/expo-app:packages/app/src/composer/agent-controls/option-control.tsx: a composer control that
 // opens a list — the glyph trigger plus a combobox anchored to it, owning the open state and the
-// select-then-close handshake. Mode, thinking, role and select-type features are all this.
+// select-then-close handshake. Mode, thinking and select-type features are all this.
 import { useCallback, useRef, useState, type ReactElement } from "react";
 import type { AgentControlIcon } from "@/agent-controls/icons";
 import type { SheetHeader } from "@/widgets/adaptive-modal-sheet";

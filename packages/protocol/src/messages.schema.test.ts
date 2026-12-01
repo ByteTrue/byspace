@@ -10,27 +10,6 @@ import {
   AgentTimelineEntryPayloadSchema,
 } from "./messages.js";
 
-test("a server_info role catalog round-trips and stays optional", () => {
-  const info = {
-    status: "server_info",
-    serverId: "role-server",
-    features: { agentRoleNames: ["chief", "researcher"] },
-  };
-  expect(ServerInfoStatusPayloadSchema.parse(info).features?.agentRoleNames).toEqual([
-    "chief",
-    "researcher",
-  ]);
-
-  // The catalog is optional: a daemon without custom roles omits it.
-  expect(
-    ServerInfoStatusPayloadSchema.parse({
-      status: "server_info",
-      serverId: "role-server",
-      features: {},
-    }).features?.agentRoleNames,
-  ).toBeUndefined();
-});
-
 test("terminal listings retain optional per-terminal directories", () => {
   const response = {
     type: "list_terminals_response",

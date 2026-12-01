@@ -151,7 +151,7 @@ and updating `next`, integrating it after a release, and releasing a hotfix from
 - **No version compatibility. App and daemon ship together.** Read [docs/protocol-compatibility.md](docs/protocol-compatibility.md) before touching `packages/protocol`. The short version:
   - Change both sides in the same commit. Removing fields, narrowing types, and requiring fields are all allowed. No COMPAT shims, no legacy wire names, no feature gates for old hosts.
   - **After editing `packages/protocol`, run `npm run build:client` first** so `zod-aot` validators (`ws-outbound.aot.ts`) and cross-workspace `.d.ts` declarations regenerate before running `typecheck` or `audit`.
-  - Wire schemas stay pure — no `.transform()`, `.catch()`, or `.preprocess()`. `server_info.features` carries runtime state (webPush keys, service-install support, tunnel opt-in) and catalogs (`agentRoleNames`), never version detection.
+  - Wire schemas stay pure — no `.transform()`, `.catch()`, or `.preprocess()`. `server_info.features` carries runtime state (webPush keys, service-install support, tunnel opt-in), never version detection.
   - **New RPCs use dotted namespaces with direction suffixes.** Follow [docs/rpc-namespacing.md](docs/rpc-namespacing.md): `domain.provider.operation.request` pairs with `domain.provider.operation.response`. Existing flat RPC names will migrate over time; don't add new ones.
 
 ## Platform gating

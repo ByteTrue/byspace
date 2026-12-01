@@ -20,7 +20,7 @@ import (
 // applied last: an agent that could rewrite BYSPACE_AGENT_ID could act as another agent.
 //
 // The per-agent credential is private to the daemon and the launched agent. It authenticates
-// Chief role calls without placing the credential in public agent records or protocol snapshots.
+// Chief session calls without placing the credential in public agent records or protocol snapshots.
 func (s *Server) agentEnv(rec store.AgentRecord) []string {
 	credential := ""
 	if rec.ID != "" {

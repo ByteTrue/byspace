@@ -182,7 +182,7 @@ const WorkspaceDraftTabSetupStorageSchema = z.strictObject({
   modeId: z.string().nullable(),
   model: z.string().nullable(),
   thinkingOptionId: z.string().nullable(),
-  // Optional: fork and slash-command drafts seed from a view that carries no role.
+  // Parse-only: legacy drafts may carry this removed value; normalization drops it.
   role: z.string().nullable().optional(),
   featureValues: z.record(z.string(), z.union([z.boolean(), z.string(), z.null()])),
 });

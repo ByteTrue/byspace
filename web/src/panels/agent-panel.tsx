@@ -2,8 +2,9 @@
 // lookup states, reconnect toast, attention clearing, history sync, archive, tracks, rewind
 // restore); the view is DOM and Tailwind. Keep the two in step until the cutover.
 // Converted from the Expo file by archive/expo-app:web/scripts/port/agent-panel.py; edit it directly.
-import { AGENT_ROLE_LABEL, isChiefMainSession } from "@bytetrue/protocol/agent-labels";
+import { isChiefMainSession } from "@bytetrue/protocol/agent-labels";
 import { ChiefMissionPanel } from "@/chief/chief-mission-panel";
+import { isHomeWorkspace } from "@/chief/home-workspace";
 import { Alert, AlertAction, AlertDescription } from "@/ui/alert";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { Button } from "@/ui/button";
@@ -87,6 +88,7 @@ import {
   type Agent,
   useSessionStore,
 } from "@/stores/session-store";
+import { useWorkspaceFields } from "@/stores/session-store-hooks";
 import { useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
 import { buildWorkspaceTabPersistenceKey } from "@/workspace-tabs/model";
 import { openWorkspaceChanges } from "@/workspace-tabs/open-supporting-view";
@@ -1280,13 +1282,7 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
     () => streamViewRef.current?.scrollToBottom(),
     [streamViewRef],
   );
-  const agentLabels = useSessionStore((state) => {
-    const session = state.sessions[serverId];
-    return (
-      session?.agents.get(agentId)?.labels ?? session?.agentDetails.get(agentId)?.labels ?? null
-    );
-  });
-  const isChiefAgent = agentLabels?.[AGENT_ROLE_LABEL] === "chief";
+  const isChiefAgent = useWorkspaceFields(serverId, workspaceId, isHomeWorkspace) === true;
   const showComposerActions = hasActiveComposer && isPaneVisible;
   const composerActions = useMemo(
     () =>
@@ -1521,11 +1517,7 @@ const AgentStreamSection = memo(function AgentStreamSection({
   const isCompactFormFactor = useIsCompactFormFactor();
   const { openPreferredTarget } = usePaneContext();
   const client = useHostRuntimeClient(serverId);
-  const agentLabels = useSessionStore((state) => {
-    if (!agentId) return null;
-    return state.sessions[serverId]?.agents.get(agentId)?.labels ?? null;
-  });
-  const isChiefAgent = agentLabels?.[AGENT_ROLE_LABEL] === "chief";
+  const isChiefAgent = useWorkspaceFields(serverId, workspaceId, isHomeWorkspace) === true;
   const handleSuggestionSelect = useCallback(
     (prompt: string) => {
       if (!client || !agentId) return;

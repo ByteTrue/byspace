@@ -794,7 +794,6 @@ interface WorkspaceDraftSubmissionConfig {
   model: string | null;
   thinkingOptionId: string | null;
   featureValues: Record<string, unknown> | undefined;
-  role: string | null;
   target: WorkspaceTabTarget;
 }
 
@@ -882,7 +881,6 @@ function buildWorkspaceDraftSetupFromComposer(input: {
     modeId: input.composerState.selectedMode || null,
     model: input.composerState.effectiveModelId || null,
     thinkingOptionId: input.composerState.effectiveThinkingOptionId || null,
-    role: input.composerState.selectedRole || null,
     featureValues: input.composerState.featureValues ?? {},
   };
 }
@@ -916,7 +914,6 @@ function buildComposerInitialValues(input: {
       modeId: input.initialSetup.modeId,
       model: input.initialSetup.model,
       thinkingOptionId: input.initialSetup.thinkingOptionId,
-      role: input.initialSetup.role,
     };
   }
   return undefined;
@@ -1011,7 +1008,6 @@ function resolveWorkspaceDraftSubmissionConfig(input: {
       model: initialSetup.model,
       thinkingOptionId: initialSetup.thinkingOptionId,
       featureValues: initialSetup.featureValues,
-      role: composerState.selectedRole || null,
       target: { kind: "draft", draftId, setup: initialSetup },
     };
   }
@@ -1022,7 +1018,6 @@ function resolveWorkspaceDraftSubmissionConfig(input: {
     model: composerState.effectiveModelId || null,
     thinkingOptionId: composerState.effectiveThinkingOptionId || null,
     featureValues: composerState.featureValues,
-    role: composerState.selectedRole || null,
     target: { kind: "draft", draftId },
   };
 }
@@ -1068,7 +1063,6 @@ async function submitWorkspaceDraft(input: SubmitDraftInput): Promise<SubmitOutc
               ? { thinkingOptionId: submission.thinkingOptionId }
               : {}),
             ...(submission.featureValues ? { featureValues: submission.featureValues } : {}),
-            ...(submission.role ? { role: submission.role } : {}),
           }),
           text: text.trim(),
           clientMessageId,
@@ -1104,7 +1098,6 @@ async function submitWorkspaceDraft(input: SubmitDraftInput): Promise<SubmitOutc
     ...(submission.model ? { model: submission.model } : {}),
     ...(submission.thinkingOptionId ? { thinkingOptionId: submission.thinkingOptionId } : {}),
     ...(submission.featureValues ? { featureValues: submission.featureValues } : {}),
-    role: submission.role,
     allowEmptyText: true,
   });
   clearDraft("sent");

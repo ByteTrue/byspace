@@ -6,10 +6,6 @@ import { cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ComposerOptionControl } from "./option-control";
 
-vi.mock("@/agent-controls/icons", () => ({
-  AgentRoleIcon: () => React.createElement("span", { "data-testid": "icon" }),
-}));
-
 /**
  * Whether the fake combobox closes itself after a selection, the way the real
  * one does (it runs its own onOpenChange(false) after onSelect). Flipped off in
@@ -58,8 +54,8 @@ vi.mock("@/widgets/combobox", () => ({
 }));
 
 const OPTIONS = [
-  { id: "", label: "No role" },
-  { id: "chief", label: "Chief" },
+  { id: "", label: "Default" },
+  { id: "primary", label: "Primary" },
 ];
 
 beforeEach(() => vi.stubGlobal("React", React));
@@ -74,7 +70,7 @@ function renderControl(props: Partial<React.ComponentProps<typeof ComposerOption
     <ComposerOptionControl
       icon={"Bot" as never}
       surface="toolbar"
-      label="Select agent role"
+      label="Select option"
       testID="option-control-trigger"
       options={OPTIONS}
       selectedId=""
@@ -101,7 +97,7 @@ describe("ComposerOptionControl", () => {
     const onClose = vi.fn();
     const view = renderControl({ open: true, onOpenChange, onClose });
 
-    fireEvent.click(view.getByTestId("option-chief"));
+    fireEvent.click(view.getByTestId("option-primary"));
 
     expect(onOpenChange.mock.calls).toEqual([[false]]);
     expect(onClose).toHaveBeenCalledTimes(1);
@@ -127,7 +123,7 @@ describe("ComposerOptionControl", () => {
     const view = renderControl({ onOpenChange, onClose });
 
     fireEvent.click(view.getByTestId("option-control-trigger"));
-    fireEvent.click(view.getByTestId("option-chief"));
+    fireEvent.click(view.getByTestId("option-primary"));
 
     expect(onOpenChange.mock.calls).toEqual([[true], [false]]);
     expect(onClose).toHaveBeenCalledTimes(1);
@@ -140,7 +136,7 @@ describe("ComposerOptionControl", () => {
 
     // A close report for a list that was never open is not a transition.
     fireEvent.click(view.getByTestId("option-control-trigger"));
-    fireEvent.click(view.getByTestId("option-chief"));
+    fireEvent.click(view.getByTestId("option-primary"));
 
     expect(onClose).toHaveBeenCalledTimes(1);
   });

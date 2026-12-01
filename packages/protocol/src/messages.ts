@@ -638,10 +638,6 @@ const AgentSessionConfigSchema = z.object({
   providerOptions: ProviderOptionsSchema.optional(),
   toolPolicy: ToolPolicySchema.optional(),
   systemPrompt: z.string().optional(),
-  // Optional built-in role name (e.g. "chief"). The daemon resolves the role's
-  // system prompt from its embedded registry at launch; only the name is
-  // persisted, so daemon updates refresh role behavior in place.
-  role: z.string().optional(),
   mcpServers: z.record(z.string(), McpServerConfigSchema).optional(),
 });
 
@@ -3200,18 +3196,13 @@ export const ServerInfoStatusPayloadSchema = z
     // VAPID application server public key (base64url, uncompressed P-256 point).
     // Only meaningful when features.webPush is true.
     webPushPublicKey: z.string().trim().min(1).optional(),
-    // Runtime-state gates and catalogs only — not version gates. App and daemon
+    // Runtime-state gates only — not version gates. App and daemon
     // ship together, so every always-on capability is unconditional.
     features: z
       .object({
         // Gates browser push: clients only subscribe when this is true and
         // webPushPublicKey is present. False when the daemon has no VAPID keys.
         webPush: z.boolean().optional(),
-        // Not a shim: the catalog is the permanent shape of this feature. The
-        // daemon's built-in role registry, in display order — a new built-in
-        // role needs no protocol change and reaches the composer's role picker
-        // without an app release. Names only; labels are the app's i18n.
-        agentRoleNames: z.array(z.string()).optional(),
         // False when this platform cannot install the daemon as a service;
         // the app hides the service-management switch instead of letting an
         // install appear to succeed.

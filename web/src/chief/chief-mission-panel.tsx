@@ -14,7 +14,6 @@ export interface ChiefMissionPanelProps {
   workspaceId?: string;
   chiefAgentId?: string;
   agentId?: string;
-  isChiefRole?: boolean;
   onSelectAgent?: (agentId: string) => void;
 }
 

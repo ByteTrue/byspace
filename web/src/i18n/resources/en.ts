@@ -176,12 +176,6 @@ export const en = {
       on: "On",
       off: "Off",
     },
-    role: {
-      select: "Select agent role",
-      selectWithValue: "Select agent role ({{value}})",
-      none: "No role",
-      chief: "Chief",
-    },
     mode: {
       title: "Mode",
       searchPlaceholder: "Search modes...",

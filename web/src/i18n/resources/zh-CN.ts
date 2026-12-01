@@ -178,12 +178,6 @@ export const zhCN: TranslationResources = {
       on: "开启",
       off: "关闭",
     },
-    role: {
-      select: "选择角色",
-      selectWithValue: "选择角色（{{value}}）",
-      none: "无角色",
-      chief: "Chief",
-    },
     mode: {
       title: "Mode",
       searchPlaceholder: "搜索 modes...",

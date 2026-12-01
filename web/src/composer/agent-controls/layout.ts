@@ -4,8 +4,6 @@ export interface ComposerControlPresence {
   hasModel: boolean;
   hasThinking: boolean;
   hasMode: boolean;
-  /** The draft role picker. Absent means the surface does not offer roles. */
-  hasRole?: boolean;
   features: readonly ComposerFeatureControlPresence[];
 }
 
@@ -15,9 +13,6 @@ export interface ComposerControlPresentation {
   showCarets: boolean;
   showThinkingLabel: boolean;
   showModeLabel: boolean;
-  /** The role picker's value. It carries the state ("no role" is a choice), so it
-   * drops only at the tightest density, after the mode label. */
-  showRoleLabel: boolean;
   aggregateFeatures: boolean;
 }
 
@@ -58,7 +53,6 @@ function resolveCondensedFloor(controls: ComposerControlPresence): number {
   if (controls.hasModel) widths.push(96);
   if (controls.hasThinking) widths.push(COMPOSER_TOOLBAR_GEOMETRY.controlSize);
   if (controls.hasMode) widths.push(132);
-  if (controls.hasRole) widths.push(92);
   if (controls.features.length > 0) widths.push(COMPOSER_TOOLBAR_GEOMETRY.controlSize);
   return sumControlWidths(widths);
 }
@@ -68,7 +62,6 @@ function resolveFullFloor(controls: ComposerControlPresence): number {
   if (controls.hasModel) widths.push(120);
   if (controls.hasThinking) widths.push(102);
   if (controls.hasMode) widths.push(150);
-  if (controls.hasRole) widths.push(114);
   for (const feature of controls.features) {
     widths.push(resolveFeatureControlWidth(feature));
   }
@@ -107,7 +100,6 @@ export function resolveComposerControlPresentation(
       showCarets: true,
       showThinkingLabel: true,
       showModeLabel: true,
-      showRoleLabel: true,
       aggregateFeatures: false,
     };
   }
@@ -116,7 +108,6 @@ export function resolveComposerControlPresentation(
       showCarets: false,
       showThinkingLabel: false,
       showModeLabel: true,
-      showRoleLabel: true,
       aggregateFeatures: true,
     };
   }
@@ -124,7 +115,6 @@ export function resolveComposerControlPresentation(
     showCarets: false,
     showThinkingLabel: false,
     showModeLabel: false,
-    showRoleLabel: false,
     aggregateFeatures: true,
   };
 }

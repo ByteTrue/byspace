@@ -15,8 +15,8 @@ import (
 
 	"crypto/rand"
 	"encoding/hex"
+	agentlabels "github.com/ByteTrue/byspace/internal/agent/labels"
 	"github.com/ByteTrue/byspace/internal/agent/pi"
-	agentroles "github.com/ByteTrue/byspace/internal/agent/roles"
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
 	"github.com/ByteTrue/byspace/internal/chief"
 	"github.com/ByteTrue/byspace/internal/store"
@@ -264,6 +264,14 @@ func (b *chiefBridge) homeWorkspace() (*store.WorkspaceRecord, error) {
 	return findHome()
 }
 
+func (b *chiefBridge) isHomeAgent(rec store.AgentRecord) bool {
+	if b == nil || rec.WorkspaceID == "" {
+		return false
+	}
+	ws, err := b.homeWorkspace()
+	return err == nil && ws != nil && rec.WorkspaceID == ws.WorkspaceID
+}
+
 func (b *chiefBridge) findExistingMainAgent() *store.AgentRecord {
 	ws, err := b.homeWorkspace()
 	if err != nil || ws == nil {
@@ -275,7 +283,7 @@ func (b *chiefBridge) findExistingMainAgent() *store.AgentRecord {
 	}
 	for i := range agents {
 		a := &agents[i]
-		if a.WorkspaceID == ws.WorkspaceID && agentroles.IsChiefMainSession(a.Labels) && a.ArchivedAt == nil {
+		if a.WorkspaceID == ws.WorkspaceID && agentlabels.IsChiefMainSession(a.Labels) && a.ArchivedAt == nil {
 			return a
 		}
 	}
@@ -294,7 +302,7 @@ func (b *chiefBridge) EnsureMainAgent() (*store.AgentRecord, error) {
 	}
 	for i := range agents {
 		a := &agents[i]
-		if a.WorkspaceID == ws.WorkspaceID && agentroles.IsChiefMainSession(a.Labels) {
+		if a.WorkspaceID == ws.WorkspaceID && agentlabels.IsChiefMainSession(a.Labels) {
 			if a.ArchivedAt != nil {
 				a.ArchivedAt = nil
 				a.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
@@ -310,10 +318,9 @@ func (b *chiefBridge) EnsureMainAgent() (*store.AgentRecord, error) {
 			if a.Labels == nil {
 				a.Labels = map[string]string{}
 			}
-			a.Labels[agentroles.RoleLabel] = "chief"
-			a.Labels[agentroles.ChiefMainSessionLabel] = "true"
-			if a.Labels[agentroles.ChiefSessionKeyLabel] == "" {
-				a.Labels[agentroles.ChiefSessionKeyLabel] = "main"
+			a.Labels[agentlabels.ChiefMainSessionLabel] = "true"
+			if a.Labels[agentlabels.ChiefSessionKeyLabel] == "" {
+				a.Labels[agentlabels.ChiefSessionKeyLabel] = "main"
 			}
 			if a.Title == nil || strings.TrimSpace(*a.Title) == "" {
 				title := "Chief"
@@ -326,9 +333,8 @@ func (b *chiefBridge) EnsureMainAgent() (*store.AgentRecord, error) {
 	}
 
 	rec := b.buildChiefAgentRecord(ws, "Chief", map[string]string{
-		agentroles.RoleLabel:             "chief",
-		agentroles.ChiefMainSessionLabel: "true",
-		agentroles.ChiefSessionKeyLabel:  "main",
+		agentlabels.ChiefMainSessionLabel: "true",
+		agentlabels.ChiefSessionKeyLabel:  "main",
 	})
 	if err := b.srv.store.UpsertAgent(rec); err != nil {
 		return nil, err
@@ -345,10 +351,7 @@ func (b *chiefBridge) buildChiefAgentRecord(ws *store.WorkspaceRecord, title str
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	normMode := strings.TrimSpace(cfg.Mode)
-	roleName := "chief"
-	agentCfg := &store.AgentConfig{
-		Role: &roleName,
-	}
+	agentCfg := &store.AgentConfig{}
 	if normMode != "" {
 		agentCfg.ModeID = &normMode
 	}
@@ -388,14 +391,14 @@ func (b *chiefBridge) loadMainSession() (*managedPi, error) {
 }
 
 func (b *chiefBridge) OnWebPromptSubmitted(rec store.AgentRecord, text string) {
-	if b == nil || rec.Labels == nil || rec.Labels[agentroles.RoleLabel] != "chief" {
+	if !b.isHomeAgent(rec) {
 		return
 	}
 	trimmed := strings.TrimSpace(text)
 	if trimmed == "" {
 		return
 	}
-	sessionKey := rec.Labels[agentroles.ChiefSessionKeyLabel]
+	sessionKey := rec.Labels[agentlabels.ChiefSessionKeyLabel]
 	if sessionKey == "" {
 		sessionKey = "main"
 	}
@@ -451,8 +454,8 @@ func (b *chiefBridge) listChiefAgents() []store.AgentRecord {
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool {
-		iMain := agentroles.IsChiefMainSession(out[i].Labels)
-		jMain := agentroles.IsChiefMainSession(out[j].Labels)
+		iMain := agentlabels.IsChiefMainSession(out[i].Labels)
+		jMain := agentlabels.IsChiefMainSession(out[j].Labels)
 		if iMain != jMain {
 			return iMain
 		}
@@ -465,7 +468,7 @@ func (b *chiefBridge) activeAgentForSessionKey(sessionKey string) (*store.AgentR
 	agents := b.listChiefAgents()
 	if sessionKey != "" {
 		for i := range agents {
-			if agents[i].Labels != nil && agents[i].Labels[agentroles.ChiefSessionKeyLabel] == sessionKey {
+			if agents[i].Labels != nil && agents[i].Labels[agentlabels.ChiefSessionKeyLabel] == sessionKey {
 				return &agents[i], nil
 			}
 		}
@@ -478,7 +481,7 @@ func (b *chiefBridge) activeAgentForSessionKey(sessionKey string) (*store.AgentR
 		if mainRec.Labels == nil {
 			mainRec.Labels = map[string]string{}
 		}
-		mainRec.Labels[agentroles.ChiefSessionKeyLabel] = sessionKey
+		mainRec.Labels[agentlabels.ChiefSessionKeyLabel] = sessionKey
 		_ = b.srv.store.UpsertAgent(*mainRec)
 	}
 	return mainRec, nil
@@ -491,11 +494,11 @@ func (b *chiefBridge) createSideAgent(sessionKey, title string) (*store.AgentRec
 	}
 	// Detach sessionKey from previous agent in home workspace
 	for _, a := range b.listChiefAgents() {
-		if a.Labels != nil && a.Labels[agentroles.ChiefSessionKeyLabel] == sessionKey {
-			if agentroles.IsChiefMainSession(a.Labels) {
-				a.Labels[agentroles.ChiefSessionKeyLabel] = "main"
+		if a.Labels != nil && a.Labels[agentlabels.ChiefSessionKeyLabel] == sessionKey {
+			if agentlabels.IsChiefMainSession(a.Labels) {
+				a.Labels[agentlabels.ChiefSessionKeyLabel] = "main"
 			} else {
-				delete(a.Labels, agentroles.ChiefSessionKeyLabel)
+				delete(a.Labels, agentlabels.ChiefSessionKeyLabel)
 			}
 			_ = b.srv.store.UpsertAgent(a)
 			b.srv.broadcastAgentUpdate(a)
@@ -506,8 +509,7 @@ func (b *chiefBridge) createSideAgent(sessionKey, title string) (*store.AgentRec
 		title = "Side Session " + time.Now().Format("15:04")
 	}
 	rec := b.buildChiefAgentRecord(ws, title, map[string]string{
-		agentroles.RoleLabel:            "chief",
-		agentroles.ChiefSessionKeyLabel: sessionKey,
+		agentlabels.ChiefSessionKeyLabel: sessionKey,
 	})
 	if err := b.srv.store.UpsertAgent(rec); err != nil {
 		return nil, err
@@ -529,11 +531,11 @@ func (b *chiefBridge) switchSessionKeyToAgent(sessionKey, targetAgentID string) 
 		return nil, fmt.Errorf("session not found: %s", targetAgentID)
 	}
 	for _, a := range agents {
-		if a.Labels != nil && a.Labels[agentroles.ChiefSessionKeyLabel] == sessionKey && a.ID != target.ID {
-			if agentroles.IsChiefMainSession(a.Labels) {
-				a.Labels[agentroles.ChiefSessionKeyLabel] = "main"
+		if a.Labels != nil && a.Labels[agentlabels.ChiefSessionKeyLabel] == sessionKey && a.ID != target.ID {
+			if agentlabels.IsChiefMainSession(a.Labels) {
+				a.Labels[agentlabels.ChiefSessionKeyLabel] = "main"
 			} else {
-				delete(a.Labels, agentroles.ChiefSessionKeyLabel)
+				delete(a.Labels, agentlabels.ChiefSessionKeyLabel)
 			}
 			_ = b.srv.store.UpsertAgent(a)
 			b.srv.broadcastAgentUpdate(a)
@@ -542,7 +544,7 @@ func (b *chiefBridge) switchSessionKeyToAgent(sessionKey, targetAgentID string) 
 	if target.Labels == nil {
 		target.Labels = map[string]string{}
 	}
-	target.Labels[agentroles.ChiefSessionKeyLabel] = sessionKey
+	target.Labels[agentlabels.ChiefSessionKeyLabel] = sessionKey
 	_ = b.srv.store.UpsertAgent(*target)
 	b.srv.broadcastAgentUpdate(*target)
 	return target, nil
@@ -622,8 +624,8 @@ func (b *chiefBridge) flushTelegramPreview(tg *chief.TelegramPlatform, st *chief
 }
 
 func (b *chiefBridge) OnAgentTurnCompleted(rec store.AgentRecord, finalText string) {
-	if rec.Labels != nil && rec.Labels[agentroles.RoleLabel] == "chief" && strings.TrimSpace(finalText) != "" && strings.TrimSpace(finalText) != "HEARTBEAT_OK" {
-		sessionKey := rec.Labels[agentroles.ChiefSessionKeyLabel]
+	if b.isHomeAgent(rec) && strings.TrimSpace(finalText) != "" && strings.TrimSpace(finalText) != "HEARTBEAT_OK" {
+		sessionKey := rec.Labels[agentlabels.ChiefSessionKeyLabel]
 		if sessionKey == "" {
 			sessionKey = "main"
 		}
@@ -855,7 +857,7 @@ func (b *chiefBridge) handleTelegramCommand(p *chief.TelegramPlatform, msg *chie
 		if rec != nil {
 			sessID = rec.ID
 			provider = rec.Provider
-			if agentroles.IsChiefMainSession(rec.Labels) {
+			if agentlabels.IsChiefMainSession(rec.Labels) {
 				roleTag = "🏠 常驻主会话 (Main)"
 			}
 			if rec.Config != nil {
@@ -928,11 +930,11 @@ func (b *chiefBridge) handleTelegramCommand(p *chief.TelegramPlatform, msg *chie
 		var buttons [][]chief.ButtonOption
 		for i, a := range agents {
 			tag := "🌿"
-			if agentroles.IsChiefMainSession(a.Labels) {
+			if agentlabels.IsChiefMainSession(a.Labels) {
 				tag = "🏠 [主会话]"
 			}
 			activeMark := ""
-			if a.Labels != nil && a.Labels[agentroles.ChiefSessionKeyLabel] == msg.SessionKey {
+			if a.Labels != nil && a.Labels[agentlabels.ChiefSessionKeyLabel] == msg.SessionKey {
 				activeMark = " 👈 *(当前)*"
 			}
 			title := a.ID
@@ -972,7 +974,7 @@ func (b *chiefBridge) handleTelegramCommand(p *chief.TelegramPlatform, msg *chie
 		now := time.Now().UTC().Format(time.RFC3339Nano)
 		count := 0
 		for _, a := range agents {
-			if agentroles.IsChiefMainSession(a.Labels) {
+			if agentlabels.IsChiefMainSession(a.Labels) {
 				continue
 			}
 			if targetArg == "all" || targetArg == "side" || strings.HasPrefix(a.ID, targetArg) {

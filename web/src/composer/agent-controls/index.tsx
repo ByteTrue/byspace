@@ -36,10 +36,6 @@ import {
   useLiveAgentModeControl,
   type AgentModeControlValue,
 } from "@/composer/agent-controls/mode-control";
-import {
-  AgentRoleControl,
-  type AgentRoleControlValue,
-} from "@/composer/agent-controls/role-control";
 import { AdaptiveModalSheet, type SheetHeader } from "@/widgets/adaptive-modal-sheet";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/ui/tooltip";
 import {
@@ -101,8 +97,6 @@ interface AgentControlOption {
   label: string;
 }
 
-// The selectors arbitrated through the shared open state. The role picker owns
-// its open state the way the mode picker does, so it is not a member.
 type AgentControlSelector = "provider" | "mode" | "model" | "thinking" | `feature-${string}`;
 
 const EMPTY_AGENT_PROVIDER_DEFINITIONS: AgentProviderDefinition[] = [];
@@ -110,11 +104,6 @@ const EMPTY_AGENT_PROVIDER_DEFINITIONS: AgentProviderDefinition[] = [];
 interface ControlledAgentControlsProps {
   provider: string;
   providerOptions?: AgentControlOption[];
-  /** Selected built-in role name, or empty string. Only set in draft mode. */
-  selectedRole?: string;
-  onSelectRole?: (role: string) => void;
-  /** Built-in roles the host offers. Empty hides the role picker entirely. */
-  roleNames?: readonly string[];
   selectedProviderId?: string;
   onSelectProvider?: (providerId: string) => void;
   modelOptions?: AgentControlOption[];
@@ -146,11 +135,6 @@ interface ControlledAgentControlsProps {
 export interface DraftAgentControlsProps {
   providerDefinitions: AgentProviderDefinition[];
   selectedProvider: AgentProvider | null;
-  /** Currently selected built-in role (e.g. "chief"), or empty string. */
-  selectedRole: string;
-  onSelectRole: (role: string) => void;
-  /** Built-in roles the host offers. Empty hides the role picker entirely. */
-  roleNames: readonly string[];
   modeOptions: AgentMode[];
   selectedMode: string;
   onSelectMode: (modeId: string) => void;
@@ -260,22 +244,19 @@ function resolveHasAnyControl({
   thinkingOptions,
   features,
   hasMode,
-  canSelectRole,
 }: {
   providerOptions: AgentControlOption[] | undefined;
   canSelectModel: boolean;
   thinkingOptions: AgentControlOption[] | undefined;
   features: AgentFeature[] | undefined;
   hasMode: boolean;
-  canSelectRole?: boolean;
 }) {
   return (
     Boolean(providerOptions?.length) ||
     canSelectModel ||
     Boolean(thinkingOptions?.length) ||
     Boolean(features?.length) ||
-    hasMode ||
-    Boolean(canSelectRole)
+    hasMode
   );
 }
 
@@ -481,9 +462,6 @@ function ControlledAgentControls({
   providerOptions,
   selectedProviderId,
   onSelectProvider,
-  selectedRole = "",
-  onSelectRole,
-  roleNames,
   modelOptions,
   selectedModelId,
   onSelectModel,
@@ -545,21 +523,12 @@ function ControlledAgentControls({
     unknownLabel: t("agentControls.thinking.unknown"),
   });
 
-  const roleControl = useMemo<AgentRoleControlValue | null>(() => {
-    // Keyed on the host offering roles, not on a selected role: "no role" is a
-    // choice, not an empty state, so an unset role must not hide the picker and
-    // a host without roles must not show it.
-    if (!onSelectRole || !roleNames || roleNames.length === 0) return null;
-    return { roleNames, selectedRole, onSelectRole };
-  }, [onSelectRole, roleNames, selectedRole]);
-
   const hasAnyControl = resolveHasAnyControl({
     providerOptions,
     canSelectModel,
     thinkingOptions,
     features,
     hasMode: modeControl !== null && modeControl !== undefined,
-    canSelectRole: roleControl !== null,
   });
   const featureControls = useMemo(
     () =>
@@ -578,10 +547,9 @@ function ControlledAgentControls({
       hasModel: canSelectModel,
       hasThinking: canSelectThinking,
       hasMode: modeControl !== null && modeControl !== undefined,
-      hasRole: roleControl !== null,
       features: featureControls,
     }),
-    [canSelectModel, canSelectThinking, featureControls, modeControl, roleControl],
+    [canSelectModel, canSelectThinking, featureControls, modeControl],
   );
   const presentation = useMemo(() => resolveComposerControlPresentation(density), [density]);
   const layoutContextValue = useMemo(
@@ -795,7 +763,6 @@ function ControlledAgentControls({
             handleOpenSheet={handleOpenSheet}
             handleCloseSheet={handleCloseSheet}
             modelSelectorServerId={modelSelectorServerId}
-            roleControl={roleControl}
           />
         ) : (
           <SheetAgentControlsContent
@@ -833,7 +800,6 @@ function ControlledAgentControls({
             glyphSize={layoutContextValue.glyphSize}
             modelSelectorServerId={modelSelectorServerId}
             canSwitchProvider={Boolean(onSelectProviderAndModel)}
-            roleControl={roleControl}
           />
         )}
       </div>
@@ -894,8 +860,6 @@ interface DesktopAgentControlsContentProps {
   handleOpenSheet: (sheet: Exclude<ActiveSheet, null>) => void;
   handleCloseSheet: () => void;
   modelSelectorServerId: string | null;
-  /** Draft-mode role picker, or null when this host offers no roles. */
-  roleControl?: AgentRoleControlValue | null;
 }
 
 const DESKTOP_SEARCH_THRESHOLD = 6;
@@ -962,7 +926,6 @@ function DesktopAgentControlsContent(props: DesktopAgentControlsContentProps) {
     handleOpenSheet,
     handleCloseSheet,
     modelSelectorServerId,
-    roleControl = null,
   } = props;
   const modelToolbar = useMemo(
     () => ({ glyphSize, showCaret: presentation.showCarets }),
@@ -1001,10 +964,6 @@ function DesktopAgentControlsContent(props: DesktopAgentControlsContentProps) {
             desktopPlacement="top-start"
           />
         </>
-      ) : null}
-
-      {roleControl ? (
-        <AgentRoleControl {...roleControl} disabled={disabled} onClose={onDropdownClose} />
       ) : null}
 
       {canSelectModel ? (
@@ -1160,8 +1119,6 @@ interface SheetAgentControlsContentProps {
   glyphSize: number;
   modelSelectorServerId: string | null;
   canSwitchProvider: boolean;
-  /** Draft-mode role picker, or null when this host offers no roles. */
-  roleControl?: AgentRoleControlValue | null;
 }
 
 function SheetAgentControlsContent(props: SheetAgentControlsContentProps) {
@@ -1201,7 +1158,6 @@ function SheetAgentControlsContent(props: SheetAgentControlsContentProps) {
     glyphSize,
     modelSelectorServerId,
     canSwitchProvider,
-    roleControl = null,
   } = props;
 
   const hasThinking = comboboxThinkingOptions.length > 0;
@@ -1242,15 +1198,6 @@ function SheetAgentControlsContent(props: SheetAgentControlsContentProps) {
       ) : null}
 
       {modeControl ? <AgentModeControl {...modeControl} surface="sheet" /> : null}
-
-      {roleControl ? (
-        <AgentRoleControl
-          {...roleControl}
-          disabled={disabled}
-          surface="sheet"
-          onClose={onDropdownClose}
-        />
-      ) : null}
 
       {(features ?? []).map((feature) => (
         <SheetFeatureItem
@@ -1828,9 +1775,6 @@ export function DraftAgentControls({
   disabled = false,
   modelSelectorServerId = null,
   isCompactLayout,
-  selectedRole,
-  onSelectRole,
-  roleNames,
 }: DraftAgentControlsProps) {
   const mappedThinkingOptions = useMemo<AgentControlOption[]>(() => {
     return toThinkingControlOptions(thinkingOptions);
@@ -1919,9 +1863,6 @@ export function DraftAgentControls({
         modeControl={modeControl}
         modelSelectorServerId={modelSelectorServerId}
         isCompactLayout={isCompactLayout}
-        selectedRole={selectedRole}
-        onSelectRole={onSelectRole}
-        roleNames={roleNames}
       />
     </>
   );

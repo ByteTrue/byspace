@@ -22,10 +22,10 @@ import (
 
 	"github.com/coder/websocket"
 
+	agentlabels "github.com/ByteTrue/byspace/internal/agent/labels"
 	"github.com/ByteTrue/byspace/internal/agent/mode"
 	"github.com/ByteTrue/byspace/internal/agent/pi"
 	"github.com/ByteTrue/byspace/internal/agent/providers"
-	"github.com/ByteTrue/byspace/internal/agent/roles"
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
 	"github.com/ByteTrue/byspace/internal/agent/title"
 	"github.com/ByteTrue/byspace/internal/attachment"
@@ -1344,11 +1344,10 @@ func (s *Server) buildServerInfoPayload() map[string]any {
 		"hostname":         hostname,
 		"version":          s.version,
 		"webPushPublicKey": s.vapidKeys.PublicKey,
-		// Runtime-state gates and catalogs only. App and daemon ship together,
+		// Runtime-state gates only. App and daemon ship together,
 		// so every always-on capability is unconditional — no version gates.
 		"features": map[string]any{
 			"webPush":              s.vapidKeys.PublicKey != "",
-			"agentRoleNames":       []string{"chief"},
 			"daemonServiceInstall": supportsDaemonServiceInstall(),
 		},
 	}
@@ -2519,7 +2518,6 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 			Model            *string `json:"model"`
 			ThinkingOptionID *string `json:"thinkingOptionId"`
 			ModeID           *string `json:"modeId"`
-			Role             *string `json:"role"`
 			SystemPrompt     *string `json:"systemPrompt"`
 			// ProviderOptions carries provider-specific settings the client configured (reasoning
 			// effort, a model provider, sandbox flags). It was absent from this struct, so every
@@ -2663,12 +2661,9 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 			}
 		}
 	}
-	isChiefRole := isHomeWs || (req.Config.Role != nil && strings.EqualFold(strings.TrimSpace(*req.Config.Role), "chief"))
 	provider := strings.TrimSpace(req.Config.Provider)
-	if isChiefRole && s.chief != nil {
+	if isHomeWs && s.chief != nil {
 		chiefCfg := s.chief.loadConfig()
-		chiefRole := "chief"
-		req.Config.Role = &chiefRole
 		if provider == "" {
 			provider = chiefCfg.Provider
 		}
@@ -2688,7 +2683,7 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 	if provider == "" {
 		provider = "pi"
 	}
-	if isChiefRole && provider != "pi" && provider != "opencode" {
+	if isHomeWs && provider != "pi" && provider != "opencode" {
 		_ = sendSessionMsg(ctx, sink, "status", map[string]any{
 			"status":    "agent_create_failed",
 			"requestId": req.RequestID,
@@ -2724,9 +2719,9 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 		}
 	}
 
-	// A client must not be able to label its agent as one of the daemon's own roles: the label
-	// carries Chief's prompt and privileges, so forging it would grant them.
-	agentLabels := agentroles.StripReserved(req.Labels)
+	// Clients cannot forge daemon-owned session labels. Chief membership comes from the Home
+	// workspace, not from a client-supplied agent label.
+	agentLabels := agentlabels.StripReserved(req.Labels)
 	for key := range agentLabels {
 		// Two byspace.* families are the client's to set: the parent link (the client groups a child
 		// under its parent by reading it, so dropping it made every delegated agent look unrelated)
@@ -2738,9 +2733,6 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 		if strings.HasPrefix(key, "byspace.") {
 			delete(agentLabels, key)
 		}
-	}
-	if req.Config.Role != nil && strings.TrimSpace(*req.Config.Role) != "" {
-		agentLabels["byspace.agent-role"] = strings.TrimSpace(*req.Config.Role)
 	}
 	if autoArchive, ok := req.AutoArchive.(bool); ok {
 		agentLabels["byspace.auto-archive"] = map[bool]string{true: "true", false: "false"}[autoArchive]
@@ -2790,7 +2782,6 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 			Model:            req.Config.Model,
 			ThinkingOptionID: req.Config.ThinkingOptionID,
 			ModeID:           resolvedMode,
-			Role:             req.Config.Role,
 			SystemPrompt:     req.Config.SystemPrompt,
 			ProviderOptions:  req.Config.ProviderOptions,
 			FeatureValues:    req.Config.FeatureValues,
