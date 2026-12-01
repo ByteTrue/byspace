@@ -1,8 +1,4 @@
-import {
-  compareMatchScores,
-  scoreTextFields,
-  type MatchScore,
-} from "@bytetrue/protocol/search/text-match";
+import { compareMatchScores, scoreTextFields, type MatchScore } from "@/protocol/search/text-match";
 
 export interface SearchableCatalogEntry {
   id: string;

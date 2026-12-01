@@ -57,9 +57,9 @@ type Key struct {
 
 // Resolved names the commits a result was taken from.
 type Resolved struct {
-	BaseSha      string
-	HeadSha      string
-	MergeBaseSha string
+	BaseSha      string `json:"baseSha"`
+	HeadSha      string `json:"headSha"`
+	MergeBaseSha string `json:"mergeBaseSha"`
 }
 
 // Result is one committed revision of a comparison.

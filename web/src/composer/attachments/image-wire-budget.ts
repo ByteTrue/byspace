@@ -1,4 +1,4 @@
-import type { AgentAttachment, UploadedFileAttachment } from "@bytetrue/protocol/messages";
+import type { AgentAttachment, UploadedFileAttachment } from "@/protocol/messages";
 
 /**
  * Wire budget for inline images in one send frame.

@@ -1,1 +1,1 @@
-export { renderTerminalSnapshotToAnsi } from "@bytetrue/protocol/terminal-snapshot";
+export { renderTerminalSnapshotToAnsi } from "@/protocol/terminal-snapshot";

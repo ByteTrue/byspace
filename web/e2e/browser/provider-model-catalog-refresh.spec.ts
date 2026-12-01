@@ -1,6 +1,6 @@
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import type { DaemonClient } from "@bytetrue/client/internal/daemon-client";
+import type { DaemonClient } from "@/client/daemon-client";
 import { z } from "zod";
 import { expect, test } from "../support/fixtures";
 import { openModelPicker } from "../support/helpers/agent-profiles";

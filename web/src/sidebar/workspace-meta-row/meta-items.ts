@@ -1,4 +1,4 @@
-import type { WorkspaceLabelDefinition } from "@bytetrue/protocol/workspace-labels";
+import type { WorkspaceLabelDefinition } from "@/protocol/workspace-labels";
 import type { PrHint } from "@/git/pr-hint";
 import type { SidebarChecksDisplay } from "@/sidebar/display-preferences/checks-display";
 import type { SidebarRowItems } from "@/sidebar/display-preferences/row-items";

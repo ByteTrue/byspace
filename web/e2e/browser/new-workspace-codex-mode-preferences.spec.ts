@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "../support/fixtures";
-import type { DaemonClient } from "@bytetrue/client/internal/daemon-client";
+import type { DaemonClient } from "@/client/daemon-client";
 import { connectDaemonClient } from "../support/helpers/daemon-client-loader";
 import type { FormPreferences } from "@/create-agent-preferences/preferences";
 import { gotoAppShell } from "../support/helpers/app";

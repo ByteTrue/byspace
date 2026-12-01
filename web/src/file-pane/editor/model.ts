@@ -1,4 +1,4 @@
-import type { FileVersion, FileWriteResult } from "@bytetrue/protocol/messages";
+import type { FileVersion, FileWriteResult } from "@/protocol/messages";
 
 export type FileEditorStatus = "clean" | "dirty" | "saving" | "conflict" | "error";
 export type FileLineSeparator = "\n" | "\r\n" | "\r";

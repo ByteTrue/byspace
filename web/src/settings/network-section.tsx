@@ -10,7 +10,7 @@ import { Button } from "@/ui/button";
 import { Switch } from "@/ui/switch";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
 import { restartDaemonFromSettings } from "@/settings/daemon-restart";
-import type { MutableDaemonConfigPatch } from "@bytetrue/protocol/messages";
+import type { MutableDaemonConfigPatch } from "@/protocol/messages";
 import {
   useHostRuntimeClient,
   useHostRuntimeIsConnected,

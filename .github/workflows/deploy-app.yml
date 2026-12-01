@@ -61,8 +61,6 @@ jobs:
         run: node scripts/npm-retry.mjs ci
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - name: Build app dependencies
-        run: npm run build:app-deps
 
       - uses: actions/setup-go@v5
         with:
@@ -82,7 +80,7 @@ jobs:
       # one implementation serves every hostname.
       #
       # A Cloudflare custom domain routes to exactly one Worker, so `wrangler deploy` moving the
-      # route is the whole cutover — and the whole rollback, if packages/relay is deployed again.
+      # route is the whole cutover.
       - name: Deploy the release channel
         working-directory: workers/relay
         run: |

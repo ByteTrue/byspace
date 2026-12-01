@@ -1,5 +1,5 @@
 // Checks a running daemon through a running relay, the way the browser and mobile app connect:
-// the real `packages/relay` channel, a real E2EE handshake, a real Go daemon.
+// the real `web/src/client` E2EE channel, a real E2EE handshake, a real Go daemon.
 //
 // It covers the two things unit tests structurally cannot:
 //
@@ -14,22 +14,23 @@
 //   BYSPACE_HOME=/tmp/e2e .dev/bin/byspace serve --addr 127.0.0.1:6799 --home /tmp/e2e \
 //     --relay ws://127.0.0.1:7001/ws &
 //   printf 'e2e-pass\ne2e-pass\n' | .dev/bin/byspace daemon set-password --addr 127.0.0.1:6799
-//   npm run build:relay
 //   E2E_HOME=/tmp/e2e node scripts/e2e-relay-client-check.mjs
 //
 // The terminal gate prints the slot it used; confirm `sessions.terminals` stays 0 in the daemon's
 // periodic `ws_runtime_metrics` log line for that window.
 import { readFile } from "node:fs/promises";
-import { arrayBufferToBase64, base64ToArrayBuffer } from "../packages/relay/dist/base64.js";
-import { createClientChannel } from "../packages/relay/dist/encrypted-channel.js";
-import {
-  decrypt,
-  deriveSharedKey,
-  encrypt,
-  exportPublicKey,
-  generateKeyPair,
-  importPublicKey,
-} from "../packages/relay/dist/crypto.js";
+import path from "node:path";
+import { createJiti } from "jiti";
+
+const jiti = createJiti(import.meta.url, {
+  alias: { "@": path.resolve(import.meta.dirname, "../web/src") },
+});
+const { arrayBufferToBase64, base64ToArrayBuffer } = await jiti.import(
+  "../web/src/client/e2ee/base64.ts",
+);
+const { createClientChannel } = await jiti.import("../web/src/client/e2ee/encrypted-channel.ts");
+const { decrypt, deriveSharedKey, encrypt, exportPublicKey, generateKeyPair, importPublicKey } =
+  await jiti.import("../web/src/client/e2ee/crypto.ts");
 
 const relayUrl = process.env.RELAY_URL ?? "ws://127.0.0.1:7001/ws";
 const home = process.env.E2E_HOME ?? "/tmp/e2e";

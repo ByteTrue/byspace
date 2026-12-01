@@ -1,4 +1,4 @@
-import type { AgentSessionConfig } from "@bytetrue/protocol/agent-types";
+import type { AgentSessionConfig } from "@/protocol/agent-types";
 
 export function buildWorkspaceDraftAgentConfig(input: {
   provider: AgentSessionConfig["provider"];

@@ -27,11 +27,8 @@ import {
   type KeyboardEvent,
 } from "react";
 import { useTranslation } from "react-i18next";
-import type { TerminalProfile } from "@bytetrue/protocol/messages";
-import {
-  getTerminalProfileIcon,
-  DEFAULT_TERMINAL_PROFILES,
-} from "@bytetrue/protocol/terminal-profiles";
+import type { TerminalProfile } from "@/protocol/messages";
+import { getTerminalProfileIcon, DEFAULT_TERMINAL_PROFILES } from "@/protocol/terminal-profiles";
 import { AgentProfilesSection } from "@/agent-profiles";
 import { AgentSkillsSection } from "@/agent-skills";
 import { ChiefRoutingSection } from "@/settings/chief-routing-section";
@@ -55,7 +52,7 @@ import {
   orderConnectionsByPriority,
   type ConnectionProbeState,
 } from "@/runtime/connection-selection";
-import type { HostSyncRecord } from "@bytetrue/protocol/messages";
+import type { HostSyncRecord } from "@/protocol/messages";
 import {
   getHostRuntimeStore,
   isHostRuntimeConnected,

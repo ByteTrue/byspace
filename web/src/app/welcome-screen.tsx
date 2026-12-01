@@ -6,7 +6,7 @@ import { useRouter } from "@/platform/navigation";
 import { Link2, ClipboardPaste, Settings, Terminal, type LucideIcon } from "lucide-react";
 import type { HostProfile } from "@/types/host-connection";
 import { getHostRuntimeStore, isHostRuntimeConnected, useHosts } from "@/runtime/host-runtime";
-import { isBySpaceHostedAppBaseUrl } from "@bytetrue/protocol/release-channel";
+import { isBySpaceHostedAppBaseUrl } from "@/protocol/release-channel";
 import { AddHostModal } from "@/hosts/add-host-modal";
 import { PairLinkModal } from "@/hosts/pair-link-modal";
 import { SetupGuideModal } from "@/app/setup-guide-modal";

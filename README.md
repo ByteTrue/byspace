@@ -54,12 +54,11 @@ Open the web app at [app.byspace.cc.cd](https://app.byspace.cc.cd). Or run the d
 
 To connect from your phone, open **Settings → your host → Pair Device**.
 
-### CLI / headless
+### Desktop & CLI
 
-Install the CLI and start BySpace:
+Download the Desktop app or the standalone CLI binary for your platform from [GitHub Releases](https://github.com/ByteTrue/byspace/releases), place `byspace` on your `PATH`, and start it:
 
 ```bash
-npm install -g @bytetrue/byspace@beta
 byspace
 ```
 
@@ -120,11 +119,7 @@ Then use them in any agent conversation:
 Quick monorepo package map:
 
 - `main.go` and `internal/`: Go single binary for the daemon, CLI, desktop tray host, and relay
-- `web/`: React and Vite client for the browser, installed PWA, and Local Web UI
-- `packages/protocol/`: wire schemas and shared protocol types
-- `packages/client/`: daemon client library and SDK facade
-- `packages/relay/`: end-to-end encryption primitives
-- `packages/highlight/`: cross-package syntax highlighting
+- `web/`: React and Vite client for the browser, installed PWA, and Local Web UI, including wire schemas (`web/src/protocol/`), daemon client + E2EE relay transport (`web/src/client/`), and syntax highlighting (`web/src/highlight/`)
 - `workers/relay/`: Cloudflare Durable Object host for the Go relay
 
 Common commands:

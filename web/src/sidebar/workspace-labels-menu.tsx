@@ -14,7 +14,7 @@ import {
   normalizeWorkspaceLabelName,
   WORKSPACE_LABEL_COLORS,
   type WorkspaceLabelColor,
-} from "@bytetrue/protocol/workspace-labels";
+} from "@/protocol/workspace-labels";
 import {
   createWorkspaceLabelPickerModel,
   useWorkspaceLabelProjection,

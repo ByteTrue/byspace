@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	diffframes "github.com/ByteTrue/byspace/internal/diff"
 	"github.com/ByteTrue/byspace/internal/gitdiff"
 	"github.com/ByteTrue/byspace/internal/workspace"
 )
@@ -41,7 +40,7 @@ func diffUpdatePayloads(t *testing.T, sink *recordingSink) []map[string]any {
 func diffPayloadsFromFrames(t *testing.T, frames [][]byte) []map[string]any {
 	t.Helper()
 	type pending struct {
-		header diffframes.BeginHeader
+		header gitdiff.BeginHeader
 		bodies map[string]map[string]any
 	}
 	inflight := map[string]*pending{}
@@ -53,13 +52,13 @@ func diffPayloadsFromFrames(t *testing.T, frames [][]byte) []map[string]any {
 		}
 		id := string(frame[2 : 2+int(frame[1])])
 		switch frame[0] {
-		case diffframes.OpcodeBegin:
-			var header diffframes.BeginHeader
+		case gitdiff.OpcodeBegin:
+			var header gitdiff.BeginHeader
 			if json.Unmarshal(frame[2+int(frame[1]):], &header) != nil {
 				continue
 			}
 			inflight[id] = &pending{header: header, bodies: map[string]map[string]any{}}
-		case diffframes.OpcodeBodies:
+		case gitdiff.OpcodeBodies:
 			current := inflight[id]
 			if current == nil {
 				continue
@@ -75,13 +74,13 @@ func diffPayloadsFromFrames(t *testing.T, frames [][]byte) []map[string]any {
 				}
 				current.bodies[path] = body
 			}
-		case diffframes.OpcodeEnd:
+		case gitdiff.OpcodeEnd:
 			current := inflight[id]
 			if current == nil {
 				continue
 			}
 			delete(inflight, id)
-			var trailer diffframes.EndTrailer
+			var trailer gitdiff.EndTrailer
 			if json.Unmarshal(frame[2+int(frame[1]):], &trailer) != nil {
 				continue
 			}
@@ -170,10 +169,10 @@ func TestDiffSubscriptionSerializesConcurrentRevisions(t *testing.T) {
 	secondBegin := make(chan struct{})
 	releaseFirst := make(chan struct{})
 	sink.onBinary = func(frame []byte) {
-		if len(frame) < 2 || frame[0] != diffframes.OpcodeBegin {
+		if len(frame) < 2 || frame[0] != gitdiff.OpcodeBegin {
 			return
 		}
-		var header diffframes.BeginHeader
+		var header gitdiff.BeginHeader
 		if json.Unmarshal(frame[2+int(frame[1]):], &header) != nil {
 			return
 		}
@@ -217,7 +216,7 @@ func TestDiffSubscriptionSerializesConcurrentRevisions(t *testing.T) {
 	if len(frames) != 6 {
 		t.Fatalf("frame count = %d, want two complete revision groups", len(frames))
 	}
-	wantOpcodes := []byte{diffframes.OpcodeBegin, diffframes.OpcodeBodies, diffframes.OpcodeEnd, diffframes.OpcodeBegin, diffframes.OpcodeBodies, diffframes.OpcodeEnd}
+	wantOpcodes := []byte{gitdiff.OpcodeBegin, gitdiff.OpcodeBodies, gitdiff.OpcodeEnd, gitdiff.OpcodeBegin, gitdiff.OpcodeBodies, gitdiff.OpcodeEnd}
 	for i, want := range wantOpcodes {
 		if frames[i][0] != want {
 			t.Fatalf("frame %d opcode = %d, want %d; concurrent revisions interleaved", i, frames[i][0], want)
@@ -290,10 +289,10 @@ func TestDiffSubscriptionSerializesUnregisterAndReregister(t *testing.T) {
 	firstBegin := make(chan struct{})
 	releaseFirst := make(chan struct{})
 	sink.onBinary = func(frame []byte) {
-		if len(frame) < 2 || frame[0] != diffframes.OpcodeBegin {
+		if len(frame) < 2 || frame[0] != gitdiff.OpcodeBegin {
 			return
 		}
-		var header diffframes.BeginHeader
+		var header gitdiff.BeginHeader
 		if json.Unmarshal(frame[2+int(frame[1]):], &header) != nil || header.Revision != 2 {
 			return
 		}
@@ -338,7 +337,7 @@ func TestDiffSubscriptionSerializesUnregisterAndReregister(t *testing.T) {
 	if len(frames) != 6 {
 		t.Fatalf("frame count = %d, want the in-flight revision and the replacement replay", len(frames))
 	}
-	wantOpcodes := []byte{diffframes.OpcodeBegin, diffframes.OpcodeBodies, diffframes.OpcodeEnd, diffframes.OpcodeBegin, diffframes.OpcodeBodies, diffframes.OpcodeEnd}
+	wantOpcodes := []byte{gitdiff.OpcodeBegin, gitdiff.OpcodeBodies, gitdiff.OpcodeEnd, gitdiff.OpcodeBegin, gitdiff.OpcodeBodies, gitdiff.OpcodeEnd}
 	for i, want := range wantOpcodes {
 		if frames[i][0] != want {
 			t.Fatalf("frame %d opcode = %d, want %d; lifecycle replacement interleaved deliveries", i, frames[i][0], want)

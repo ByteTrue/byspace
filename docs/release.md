@@ -19,7 +19,7 @@ Both channels deploy the Go Worker in `workers/relay`: stable Web releases to `a
 
 **Deploy App** deploys the Worker with the `CLOUDFLARE_API_TOKEN` secret. That token needs Zone → Workers Routes → Edit, with `byspace.cc.cd` in its zone resources. `wrangler deploy` uploads the Worker and its assets before it publishes the custom-domain routes from `workers/relay/wrangler.jsonc`, so a token scoped to a different zone, or missing the permission, fails the run with `No access to the specified resource` after the new build is already live.
 
-**Releases are not published to npm.** `@bytetrue/byspace` on the registry stopped at 0.21.2; every release since ships through GitHub Releases, the web deploy and Docker only (confirmed with the user on 2026-11-04). `scripts/package-go-release.mjs` still packs a tarball for anyone who wants one by hand; it is not part of a release.
+**Releases are not published to npm.** `@bytetrue/byspace` on the registry stopped at 0.21.2; every release since ships through GitHub Releases, the web deploy and Docker only.
 
 GitHub Release assets include one container descriptor with its `.sha256` sibling:
 
@@ -34,28 +34,11 @@ GitHub Release assets include one container descriptor with its `.sha256` siblin
 
    ```bash
    npm ci
-   npm run build:app-deps
    npm run lint
    npm run typecheck
    npm run format:check
    npm run release:check
    ```
-
-5. Optionally verify the npm tarball (it is not published):
-
-   ```bash
-   npm run release:publish:dry-run          # stable
-   npm run release:publish:beta:dry-run     # prerelease
-   ```
-
-   On Windows, two traps make this fail from Git Bash even though the packaging is fine:
-   - `release:publish:*:dry-run` uses bash command substitution (`$(node -p ...)`), which cmd.exe passes through literally — run the pack step (`npm run release:pack:bytetrue`) on Linux or macOS instead.
-   - `release:pack:bytetrue` shells out to `tar`, and Git Bash's GNU tar treats `C:\...` paths as remote hosts. Shadow it with Windows' bsdtar in an isolated dir — prepending System32 itself breaks `bash.exe` resolution:
-
-     ```bash
-     mkdir -p /tmp/tarbin && cp /c/Windows/System32/tar.exe /tmp/tarbin/tar.exe
-     PATH="/tmp/tarbin:$PATH" npm run release:patch
-     ```
 
 ## Dry-runs
 
@@ -124,7 +107,7 @@ item in the completion checklist.
 
 ```bash
 npm run typecheck            # Verify the exact commit you intend to release
-npm run release:check        # Typecheck, build, dry-run pack
+npm run release:check        # Go build/vet and daemon web UI build
 # Run exactly one approved version command:
 npm run version:all:patch
 npm run version:all:minor
@@ -193,9 +176,8 @@ foreground. Either way the release is shipped when that watch reports the checkl
 below, not when the tag lands.
 
 The watch checks the release tag commit, all GitHub Actions runs for the release tag,
-the GitHub Release body and assets, and the deployed web app. The npm package is not
-published, so there are no dist-tags to check; the tarball is a local dry-run artifact
-and the Release carries the container descriptor with its `.sha256` sibling.
+the GitHub Release body and assets (including the container descriptor and its `.sha256`
+sibling), and the deployed web app.
 
 `gh` calls fail intermittently on a bad connection (`EOF`, dropped TLS handshake) and
 the tag push itself can fail the same way. Retry the command; an API failure is not
@@ -254,10 +236,10 @@ Tag pushes are the one supported way to rebuild a release: `git tag -f vX.Y.Z HE
 
 ## Notes
 
-- `version:all:*` bumps root + syncs workspace versions and `@bytetrue/*` dependency versions
+- `version:all:*` bumps root + syncs workspace versions
 - `release:prepare` refreshes workspace `node_modules` links to prevent stale types
 - A stable run leaves the beta channel's deploy where it is.
-- The public relay and hosted web UI are the same Cloudflare Worker, but the two channels are different deployments: stable is `byspace-relay-go` in `workers/relay`, beta is `byspace-relay-go-beta` in the same directory. Since issue 073 the Deploy App workflow deploys the channel's Worker on every web release — UI and relay go out atomically. For an emergency relay-only fix outside a release, run `npm run deploy:relay-go` (stable) or `npm run deploy:relay-go:beta` (beta) from the repo root, then run the same two checks the workflow runs: `go run ./workers/relay/probe -url wss://<channel host>/ws` and `DEPLOY_WEB_ORIGIN=https://<channel host> node scripts/deploy-pairing-smoke.mjs`. The probe bursts 300 frames through a fresh v2 control/data room, text and binary, and exits non-zero when any frame lands out of place — local workerd dispatches those events serially, so only the deployed Worker can show reordering. The smoke starts a throwaway daemon against the deployed relay and pairs a fresh browser through the deployed web app, which is the only check that covers the bundle, the route and the encrypted handshake together. `packages/relay` holds only the E2EE primitives the client imports
+- The public relay and hosted web UI are the same Cloudflare Worker, but the two channels are different deployments: stable is `byspace-relay-go` in `workers/relay`, beta is `byspace-relay-go-beta` in the same directory. Since issue 073 the Deploy App workflow deploys the channel's Worker on every web release — UI and relay go out atomically. For an emergency relay-only fix outside a release, run `npm run deploy:relay-go` (stable) or `npm run deploy:relay-go:beta` (beta) from the repo root, then run the same two checks the workflow runs: `go run ./workers/relay/probe -url wss://<channel host>/ws` and `DEPLOY_WEB_ORIGIN=https://<channel host> node scripts/deploy-pairing-smoke.mjs`. The probe bursts 300 frames through a fresh v2 control/data room, text and binary, and exits non-zero when any frame lands out of place — local workerd dispatches those events serially, so only the deployed Worker can show reordering. The smoke starts a throwaway daemon against the deployed relay and pairs a fresh browser through the deployed web app, which is the only check that covers the bundle, the route and the encrypted handshake together.
 
 ## Changelog format
 

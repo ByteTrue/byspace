@@ -1,8 +1,8 @@
 import { useCallback, useMemo } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import type { AgentProvider, ProviderSnapshotEntry } from "@bytetrue/protocol/agent-types";
-import type { DaemonClient } from "@bytetrue/client/internal/daemon-client";
+import type { AgentProvider, ProviderSnapshotEntry } from "@/protocol/agent-types";
+import type { DaemonClient } from "@/client/daemon-client";
 import { useRetainedPanelActive } from "@/widgets/retained-panel";
 import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { useReplicaQuery } from "@/data/query";

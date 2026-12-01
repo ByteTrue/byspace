@@ -17,7 +17,7 @@ For forge `acme`, the expected end state is:
 
 1. **Protocol manifest** - optional, only when the forge should be presented by
    shared manifest data. Add one `ForgeDefinition` to
-   `packages/protocol/src/forge-manifest.ts`.
+   `web/src/protocol/forge-manifest.ts`.
 
 2. **Go adapter** - add `internal/workspace/acme_pr_status.go` implementing
    `currentAcmePullRequest(ctx, cwd, target PRLookupTarget) (map[string]any, error)`,
@@ -67,7 +67,7 @@ open `traits: string[]` for composable forge-neutral refinements such as
 `manual`, `action_required`, and `warning`. Consumers ignore unknown traits and
 fall back to `status`. Do not add provider vocabulary to the normalized status
 union. Producers and the presentation layer share the trait constants in
-`packages/protocol/src/check-traits.ts` — use those instead of string literals
+`web/src/protocol/check-traits.ts` — use those instead of string literals
 so classification and emission cannot drift apart.
 
 Every forge delivers its native merge facts through `status.forgeSpecific`.
@@ -166,8 +166,7 @@ To add `acme`:
    schema, app forge URL/presentation tests, app merge capability, and any
    PR-pane native data tests touched.
 
-Run `npm run typecheck` after each implementation slice. If protocol or client
-declarations are stale, run `npm run build:client`. Go changes need `make build`
+Run `npm run typecheck` after each implementation slice. Go changes need `make build`
 before the e2e suite or `npm run cli` sees them.
 
 ## Gotchas

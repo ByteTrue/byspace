@@ -5,8 +5,8 @@ import type {
   AgentSkillTargets,
   AgentSkillsSaveResult,
   AgentSkillsStatus,
-} from "@bytetrue/protocol/messages";
-import type { TerminalActivity } from "@bytetrue/protocol/terminal-activity";
+} from "@/protocol/messages";
+import type { TerminalActivity } from "@/protocol/terminal-activity";
 import { connectDaemonClient } from "./daemon-client-loader";
 import { withProjectOwnership } from "./project-ownership";
 import { createTempDirectory, createTempGitRepo } from "./workspace";

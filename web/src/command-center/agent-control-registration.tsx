@@ -5,8 +5,8 @@ import type {
   AgentMode,
   AgentProvider,
   AgentSelectOption,
-} from "@bytetrue/protocol/agent-types";
-import type { AgentProviderDefinition } from "@bytetrue/protocol/provider-manifest";
+} from "@/protocol/agent-types";
+import type { AgentProviderDefinition } from "@/protocol/provider-manifest";
 import {
   getAgentFeatureIcon,
   getAgentModeIcon,

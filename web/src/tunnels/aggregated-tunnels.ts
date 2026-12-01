@@ -1,5 +1,5 @@
-import type { DaemonClient } from "@bytetrue/client/internal/daemon-client";
-import type { TunnelEntry } from "@bytetrue/protocol/messages";
+import type { DaemonClient } from "@/client/daemon-client";
+import type { TunnelEntry } from "@/protocol/messages";
 
 export const tunnelsQueryBaseKey = ["tunnels"] as const;
 

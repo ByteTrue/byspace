@@ -2,11 +2,11 @@ import {
   normalizeHostPort,
   normalizeLoopbackToLocalhost,
   normalizeRelayEndpointHostPort,
-} from "@bytetrue/protocol/daemon-endpoints";
+} from "@/protocol/daemon-endpoints";
 import {
   DirectTcpHostConnectionSchema,
   type DirectTcpHostConnection,
-} from "@bytetrue/protocol/host-connection-schema";
+} from "@/protocol/host-connection-schema";
 import {
   type HostAppearance,
   defaultHostAppearance,

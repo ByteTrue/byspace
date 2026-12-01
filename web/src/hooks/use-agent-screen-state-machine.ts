@@ -1,9 +1,5 @@
 import { useRef } from "react";
-import type {
-  AgentCapabilityFlags,
-  AgentFeature,
-  AgentProvider,
-} from "@bytetrue/protocol/agent-types";
+import type { AgentCapabilityFlags, AgentFeature, AgentProvider } from "@/protocol/agent-types";
 import type { ViewedTimelineStatus } from "@/timeline/viewed-timeline-sync";
 
 export interface AgentScreenAgent {

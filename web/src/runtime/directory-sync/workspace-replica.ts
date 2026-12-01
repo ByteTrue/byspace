@@ -1,8 +1,5 @@
 import equal from "fast-deep-equal";
-import type {
-  ScriptStatusUpdateMessage,
-  SessionOutboundMessage,
-} from "@bytetrue/protocol/messages";
+import type { ScriptStatusUpdateMessage, SessionOutboundMessage } from "@/protocol/messages";
 import {
   normalizeProjectDescriptor,
   normalizeWorkspaceDescriptor,

@@ -31,7 +31,7 @@ through the generic ACP host (`acp.go`), not a built-in adapter. There are two w
 `mock` provider registers only when `BYSPACE_NODE_ENV=development`, so the end-to-end specs have
 something that streams deterministically without a model; a packaged install never lists it.
 
-The built-in list is mirrored in `packages/protocol/src/provider-manifest.ts`
+The built-in list is mirrored in `web/src/protocol/provider-manifest.ts`
 (`AGENT_PROVIDER_DEFINITIONS`) for UI scaffolding (labels, mode icons, color tiers). The runtime values
 the agent process reports are the source of truth; the manifest is not a capability gate.
 
@@ -439,7 +439,7 @@ A new **built-in** provider needs a native adapter:
 
 1. Add a `ProviderSpec` to `BuiltinProviders` in `internal/agent/providers/driver.go` (id, label, binary,
    default args, protocol, modes, features, models) and mirror it in
-   `packages/protocol/src/provider-manifest.ts` (`AGENT_PROVIDER_DEFINITIONS`).
+   `web/src/protocol/provider-manifest.ts` (`AGENT_PROVIDER_DEFINITIONS`).
 2. Implement the session. A session satisfies the `ManagedSession` interface
    (`internal/agent/providers/driver.go`): status, timeline, prompt/steer/abort, permissions, model and
    thinking setters, commands, subagents, and the event subscription. Wire it into the `switch spec.Protocol`

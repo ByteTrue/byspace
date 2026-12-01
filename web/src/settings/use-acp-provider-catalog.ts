@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import type { MutableDaemonConfigPatch } from "@bytetrue/protocol/messages";
+import type { MutableDaemonConfigPatch } from "@/protocol/messages";
 import {
   ACP_PROVIDER_CATALOG,
   type AcpProviderCatalogEntry,

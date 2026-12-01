@@ -12,18 +12,13 @@ FROM --platform=$BUILDPLATFORM ${NODE_IMAGE} AS web
 
 ARG BYSPACE_VERSION
 
-ENV ONNXRUNTIME_NODE_INSTALL=skip
-
 WORKDIR /tmp/byspace-src
 
 # Manifests first so the `npm ci` layer survives source-only changes (issue 027).
 COPY package.json package-lock.json ./
 COPY scripts/project-npm.mjs scripts/project-npm.mjs
-COPY packages/highlight/package.json packages/highlight/
-COPY packages/protocol/package.json packages/protocol/
-COPY packages/client/package.json packages/client/
-COPY packages/relay/package.json packages/relay/
 COPY web/package.json web/
+COPY workers/relay/package.json workers/relay/
 
 RUN set -eux; \
     node -e 'const fs=require("node:fs"); const pkg=JSON.parse(fs.readFileSync("package.json","utf8")); delete pkg.scripts.prepare; fs.writeFileSync("package.json", `${JSON.stringify(pkg)}\n`);'; \

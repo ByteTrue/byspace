@@ -1,8 +1,4 @@
-import type {
-  DaemonClient,
-  FetchAgentsEntry,
-  FetchAgentsOptions,
-} from "@bytetrue/client/internal/daemon-client";
+import type { DaemonClient, FetchAgentsEntry, FetchAgentsOptions } from "@/client/daemon-client";
 import { fetchAgentTimelineOnce } from "@/timeline/fetch-agent-timeline-once";
 import {
   normalizeProjectDescriptor,

@@ -1,4 +1,4 @@
-import type { BySpaceConfigRaw } from "@bytetrue/protocol/messages";
+import type { BySpaceConfigRaw } from "@/protocol/messages";
 import { i18n } from "@/i18n/i18next";
 import { buildProjectSettingsRoute } from "@/utils/host-routes";
 

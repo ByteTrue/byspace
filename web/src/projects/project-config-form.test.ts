@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { BySpaceConfigRawSchema } from "@bytetrue/protocol/byspace-config-schema";
-import type { BySpaceConfigRaw } from "@bytetrue/protocol/messages";
+import { BySpaceConfigRawSchema } from "@/protocol/byspace-config-schema";
+import type { BySpaceConfigRaw } from "@/protocol/messages";
 import { applyDraftToConfig, configToDraft, type ProjectConfigDraft } from "./project-config-form";
 
 function emptyDraft(): ProjectConfigDraft {

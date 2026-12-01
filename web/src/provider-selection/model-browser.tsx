@@ -17,7 +17,7 @@ import {
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useTranslation } from "react-i18next";
 import { AlertTriangle, Check, ChevronRight, Pencil, Plus, Search, Settings } from "lucide-react";
-import type { AgentProvider } from "@bytetrue/protocol/agent-types";
+import type { AgentProvider } from "@/protocol/agent-types";
 import {
   AgentProfileGlyph,
   type AgentProfilePicker,

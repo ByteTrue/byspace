@@ -19,7 +19,6 @@ import (
 	"github.com/skip2/go-qrcode"
 
 	"github.com/ByteTrue/byspace/internal/agent/providers"
-	diffframes "github.com/ByteTrue/byspace/internal/diff"
 	"github.com/ByteTrue/byspace/internal/gitdiff"
 	"github.com/ByteTrue/byspace/internal/store"
 	"github.com/ByteTrue/byspace/internal/terminal"
@@ -296,9 +295,9 @@ func (s *Server) deliverDiffUpdate(subID string, sink frameSink, cwd string, com
 	sent := s.diffSent[subID]
 	s.mu.Unlock()
 
-	var diffErr *diffframes.Error
+	var diffErr *gitdiff.Error
 	if res.Err != nil {
-		diffErr = &diffframes.Error{Code: "UNKNOWN", Message: res.Err.Error()}
+		diffErr = &gitdiff.Error{Code: "UNKNOWN", Message: res.Err.Error()}
 	}
 	// The engine names the files whose identity moved. Everything else keeps the body this pane
 	// already has; comparing revision numbers instead would resend every file on every edit.
@@ -317,26 +316,22 @@ func (s *Server) deliverDiffUpdate(subID string, sink frameSink, cwd string, com
 			changed = append(changed, file)
 		}
 	}
-	begin, err := diffframes.EncodeBegin(subID, diffframes.BeginHeader{
+	begin, err := gitdiff.EncodeBegin(subID, gitdiff.BeginHeader{
 		Revision: res.Revision,
 		Cwd:      cwd,
 		Compare:  compare,
-		Resolved: diffframes.Resolved{
-			BaseSha:      res.Resolved.BaseSha,
-			HeadSha:      res.Resolved.HeadSha,
-			MergeBaseSha: res.Resolved.MergeBaseSha,
-		},
-		Entries: entries,
-		Error:   diffErr,
+		Resolved: res.Resolved,
+		Entries:  entries,
+		Error:    diffErr,
 	})
 	if err != nil {
 		return
 	}
-	bodies, err := diffframes.EncodeBodies(subID, changed)
+	bodies, err := gitdiff.EncodeBodies(subID, changed)
 	if err != nil {
 		return
 	}
-	end, err := diffframes.EncodeEnd(subID, diffframes.EndTrailer{
+	end, err := gitdiff.EncodeEnd(subID, gitdiff.EndTrailer{
 		Revision:     res.Revision,
 		Omitted:      res.Omitted,
 		DiffTooLarge: res.DiffTooLarge,

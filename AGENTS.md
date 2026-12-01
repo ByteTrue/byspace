@@ -12,11 +12,7 @@ This is an npm workspace monorepo with a unified Go single binary:
 - `internal/` — The Go daemon, CLI, desktop tray host (`internal/gui`), self-updater (`internal/selfupdate`), agent providers (`internal/agent`), workspace/git (`internal/workspace`), terminal, tunnel, and embedded web UI (`internal/webui`)
 - `build/` — Native packaging templates (`build/darwin` for `BySpace.app` / `.dmg`, `build/windows` for PE icon/manifest resources)
 - `workers/relay` — The Go relay compiled to WebAssembly and run as a Cloudflare Durable Object with WebSocket hibernation
-- `web` — The web client (React, Vite, shadcn/ui): browser, installed PWA, and the Local Web UI opened by the desktop tray host. One tree under `web/src` with a single `@/` alias: `ui/` is vendored shadcn, `platform/` is the web stand-ins for the retired Expo app's React Native APIs, everything else is a feature directory. `scripts/web-layout.test.mjs` enforces the roles. Comments that say "the Expo app" or cite `archive/expo-app:packages/app/...` refer to that retired app; `git show archive/expo-app:packages/app/src/<path>` prints the original
-- `packages/relay` — E2E encryption primitives
-- `packages/protocol` — Wire schemas and shared protocol types
-- `packages/client` — Daemon client library and SDK facade
-- `packages/highlight` — Cross-package syntax highlighting
+- `web` — The web client (React, Vite, shadcn/ui): browser, installed PWA, and the Local Web UI opened by the desktop tray host. One tree under `web/src` with a single `@/` alias: `ui/` is vendored shadcn, `platform/` is the web stand-ins for platform APIs, `protocol/` holds wire schemas and shared protocol types, `client/` holds the daemon client and E2EE relay transport, `highlight/` holds syntax highlighting, and everything else is a feature directory. `scripts/web-layout.test.mjs` enforces the roles.
 - `third_party/go-pty` — Pinned PTY library with the Windows ConPTY payload loader; read its README before upgrading
 - `scripts/` — Build, release, dev-server and parity-guard scripts (`*.mjs`), with their `*.test.mjs` contract checks beside them
 - `docker/` — Self-hosted web+relay container image; see [docs/docker.md](docs/docker.md)
@@ -58,7 +54,6 @@ At the start of non-trivial work, list `docs/` and skim anything relevant to the
 | [docs/i18n.md](docs/i18n.md)                                         | UI translations — supported locales, where strings live, adding a key                                          |
 | [docs/file-observation.md](docs/file-observation.md)                 | Recursive watcher ownership, Linux constraints, teardown invariants, and Parcel comparison                     |
 | [docs/go-parity-audit.md](docs/go-parity-audit.md)                   | Go 版本对齐审计 — 四个检查各挡什么、基线守卫、出站审计的下钻与局限                                             |
-| [docs/archive-parity.md](docs/archive-parity.md)                     | 已归档的 Node daemon — 在 tag v0.20.0 里怎么读、能回答什么、四个对齐守卫、何时可以删                           |
 | [docs/testing.md](docs/testing.md)                                   | TDD workflow, determinism, real dependencies over mocks, test organization                                     |
 | [docs/qa.md](docs/qa.md)                                             | QA evidence bar for pull requests — platform matrix, performance, UI proof                                     |
 | [docs/explorer-sidebar.md](docs/explorer-sidebar.md)                 | Explorer sidebar and ordinary side-pane host contracts, lifecycle, placement, and routing preferences          |
@@ -131,26 +126,23 @@ and updating `next`, integrating it after a release, and releasing a hotfix from
 - **Before changing app routes, startup routing, remembered workspace restore, or active workspace selection, read [docs/routing.md](docs/routing.md).**
 - **NEVER run the JS test suites locally.** The Vitest suites are heavy and will freeze the machine, especially if multiple agents run them in parallel. Go's full suite runs through `npm run audit` below. Rules:
   - Run only the specific test file you changed: `npx vitest run <file> --bail=1`
-  - **NEVER invoke Vitest from the repo root without a path filter.** The root `vitest.config.ts` is shared by the packages that have no config of their own, so a bare `npx vitest` or `npx vitest list` collects the entire repo — and collecting imports the modules. It excludes `web/`, which has its own config: run the app's tests from `web/` (`cd web && npx vitest run <file>`).
+  - **NEVER invoke Vitest without a path filter.** Run the app's tests from `web/` with an explicit file path (`cd web && npx vitest run <file> --bail=1`).
   - Never run `npm run test` for an entire workspace unless explicitly asked.
   - If you must run a broad suite, pipe output to a file and read it afterward: `npx vitest run <file> --bail=1 > /tmp/test-output.txt 2>&1` then read the file.
   - Never re-run a test suite that another agent already ran and reported green — trust the result.
   - For full suite verification, push to CI and check GitHub Actions instead.
 - **Run the checks for the language you changed: `npm run typecheck` and `npm run lint` after JS/TS changes, and `gofmt -w` after Go changes.**
 - **Before handing back Go work, run `npm run audit`.** It chains the four checks that catch what unit tests miss: `go test ./...`, inbound field parity, outbound field parity, and real-browser conformance. Each one guards a different failure mode — a field the daemon does not parse, a field it does not send, and a payload that is sent but invalid. `--no-browser` skips the browser step when no daemon is running. 详见 `docs/go-parity-audit.md`。
-- **Build workspace packages before diagnosing cross-package type errors.** This repo consumes generated declarations across workspaces. If typecheck fails in a package that depends on another workspace, rebuild the owning stack first so `dist` declarations are current:
-  - `npm run build:client` — rebuild protocol and client declarations.
-  - `npm run build:relay` — rebuild the relay package's declarations.
-  - Do not patch inferred callback parameters or add local duplicate types just to silence stale declaration errors.
+- **Regenerate outbound validators after protocol schema changes.** `npm run typecheck`, `npm run build`, and `npm run dev:app` run `npm run generate:validators` automatically; run `npm run generate:validators` directly if a standalone test or audit script needs `web/src/protocol/generated/validation/ws-outbound.aot.ts` refreshed first.
 - **Go code is built with `make build`.** It produces `./.dev/bin/byspace`, which the e2e suite and `npm run cli` both use, so a Go change is invisible until you rebuild. `gofmt -w` is the Go formatter — `npm run format` only handles JS/TS.
 - **Spawn subprocesses in Go with `internal/proc.Command` (`proc.Command` / `proc.CommandContext`), never `os/exec.Command`.** In Windows GUI builds (`-H windowsgui`), raw `exec.Command` flashes a console window; `internal/proc/no_raw_exec_test.go` enforces this across `internal/`.
 - **Run `npm run format` before committing.** This repo uses Biome for formatting. Do not manually fix formatting — let the formatter handle it.
 - **Always use npm scripts for linting and formatting.** Do not run tools directly with `npx eslint`, `npx oxfmt`, `npx oxlint`, or package-local binaries. For targeted checks, pass file paths through the npm script:
   - `npm run lint -- web/src/agent-stream/message.tsx`
   - `npm run format:files -- AGENTS.md web/src/agent-stream/message.tsx`
-- **No version compatibility. App and daemon ship together.** Read [docs/protocol-compatibility.md](docs/protocol-compatibility.md) before touching `packages/protocol`. The short version:
+- **No version compatibility. App and daemon ship together.** Read [docs/protocol-compatibility.md](docs/protocol-compatibility.md) before touching `web/src/protocol`. The short version:
   - Change both sides in the same commit. Removing fields, narrowing types, and requiring fields are all allowed. No COMPAT shims, no legacy wire names, no feature gates for old hosts.
-  - **After editing `packages/protocol`, run `npm run build:client` first** so `zod-aot` validators (`ws-outbound.aot.ts`) and cross-workspace `.d.ts` declarations regenerate before running `typecheck` or `audit`.
+  - **After editing `web/src/protocol`, run `npm run generate:validators` (or `npm run typecheck`)** so `zod-aot` validators (`ws-outbound.aot.ts`) regenerate before running `audit`.
   - Wire schemas stay pure — no `.transform()`, `.catch()`, or `.preprocess()`. `server_info.features` carries runtime state (webPush keys, service-install support, tunnel opt-in), never version detection.
   - **New RPCs use dotted namespaces with direction suffixes.** Follow [docs/rpc-namespacing.md](docs/rpc-namespacing.md): `domain.provider.operation.request` pairs with `domain.provider.operation.response`. Existing flat RPC names will migrate over time; don't add new ones.
 
@@ -189,4 +181,4 @@ The five canonical triage roles use their default names (`needs-triage`, `needs-
 
 ### Domain docs
 
-Single-context: one `GLOSSARY.md` at the repo root and ADRs under `docs/adr/`. See `docs/agents/domain.md`.
+Single-context: `docs/glossary.md` is the authoritative glossary, and ADRs live under `docs/adr/` when created. See `docs/agents/domain.md`.

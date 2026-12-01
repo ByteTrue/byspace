@@ -5,14 +5,14 @@ import (
 	"encoding/json"
 	"testing"
 
-	diffframes "github.com/ByteTrue/byspace/internal/diff"
+	"github.com/ByteTrue/byspace/internal/gitdiff"
 	"github.com/ByteTrue/byspace/internal/workspace"
 )
 
 // decodeBodyFiles is the client reading of a Bodies frame: one ParsedDiffFile per entry.
 func decodeBodyFiles(t *testing.T, frame []byte) map[string]workspace.ParsedDiffFile {
 	t.Helper()
-	if frame[0] != diffframes.OpcodeBodies {
+	if frame[0] != gitdiff.OpcodeBodies {
 		t.Fatalf("opcode = %x, want bodies", frame[0])
 	}
 	offset := 2 + int(frame[1])
@@ -68,7 +68,7 @@ func TestDiffSubscriptionSendsOnlyChangedBodies(t *testing.T) {
 
 	frames := sink.binarySnapshot()
 	for i := len(frames) - 1; i >= 0; i-- {
-		if frames[i][0] != diffframes.OpcodeBodies {
+		if frames[i][0] != gitdiff.OpcodeBodies {
 			continue
 		}
 		bodies := decodeBodyFiles(t, frames[i])
@@ -81,38 +81,38 @@ func TestDiffSubscriptionSendsOnlyChangedBodies(t *testing.T) {
 }
 
 func TestEncodeDiffFramesRoundTrip(t *testing.T) {
-	header := diffframes.BeginHeader{
+	header := gitdiff.BeginHeader{
 		Revision: 7,
 		Cwd:      "/repo",
 		Compare:  map[string]any{"mode": "uncommitted"},
-		Resolved: diffframes.Resolved{BaseSha: "a", HeadSha: "b", MergeBaseSha: "c"},
+		Resolved: gitdiff.Resolved{BaseSha: "a", HeadSha: "b", MergeBaseSha: "c"},
 		Entries:  []string{"a.txt"},
 	}
-	frame, err := diffframes.EncodeBegin("sub_1", header)
+	frame, err := gitdiff.EncodeBegin("sub_1", header)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if frame[0] != diffframes.OpcodeBegin || int(frame[1]) != len("sub_1") {
+	if frame[0] != gitdiff.OpcodeBegin || int(frame[1]) != len("sub_1") {
 		t.Fatalf("unexpected begin layout %x", frame[:2])
 	}
-	var decoded diffframes.BeginHeader
+	var decoded gitdiff.BeginHeader
 	if err := json.Unmarshal(frame[2+len("sub_1"):], &decoded); err != nil {
 		t.Fatal(err)
 	}
 	if decoded.Revision != 7 || decoded.Entries[0] != "a.txt" {
 		t.Fatalf("decoded %+v", decoded)
 	}
-	if _, err := diffframes.EncodeBegin("", header); err == nil {
+	if _, err := gitdiff.EncodeBegin("", header); err == nil {
 		t.Fatal("an empty subscription id must be refused")
 	}
-	bodies, err := diffframes.EncodeBodies("sub_1", []workspace.ParsedDiffFile{{Path: "a.txt", Additions: 3}})
+	bodies, err := gitdiff.EncodeBodies("sub_1", []workspace.ParsedDiffFile{{Path: "a.txt", Additions: 3}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if decodeBodyFiles(t, bodies)["a.txt"].Additions != 3 {
 		t.Fatal("the body did not round-trip")
 	}
-	if _, err := diffframes.EncodeEnd("sub_1", diffframes.EndTrailer{Revision: 7}); err != nil {
+	if _, err := gitdiff.EncodeEnd("sub_1", gitdiff.EndTrailer{Revision: 7}); err != nil {
 		t.Fatal(err)
 	}
 }

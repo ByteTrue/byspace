@@ -22,8 +22,8 @@ import type {
   BySpaceConfigRaw,
   BySpaceConfigRevision,
   ProjectConfigRpcError,
-} from "@bytetrue/protocol/messages";
-import type { DaemonClient } from "@bytetrue/client/internal/daemon-client";
+} from "@/protocol/messages";
+import type { DaemonClient } from "@/client/daemon-client";
 import { Button } from "@/ui/button";
 import {
   InfoHoverCard,

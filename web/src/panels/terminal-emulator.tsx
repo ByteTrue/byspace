@@ -12,8 +12,8 @@ import {
 } from "react";
 import "@xterm/xterm/css/xterm.css";
 import type { ITheme } from "@xterm/xterm";
-import type { TerminalState } from "@bytetrue/protocol/messages";
-import type { TerminalInputModeState } from "@bytetrue/protocol/terminal-input-mode";
+import type { TerminalState } from "@/protocol/messages";
+import type { TerminalInputModeState } from "@/protocol/terminal-input-mode";
 import type { PendingTerminalModifiers } from "../terminal/keys";
 import {
   TerminalEmulatorRuntime,

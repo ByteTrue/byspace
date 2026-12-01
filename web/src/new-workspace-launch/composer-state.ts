@@ -4,8 +4,8 @@ import {
   formatResolvedCommand,
   profileTakesPrompt,
   substitutePrompt,
-} from "@bytetrue/protocol/terminal-profiles";
-import type { TerminalProfile } from "@bytetrue/protocol/messages";
+} from "@/protocol/terminal-profiles";
+import type { TerminalProfile } from "@/protocol/messages";
 import { resolveLaunchProfile, type LaunchTarget } from "./target";
 
 export interface TerminalComposerState {

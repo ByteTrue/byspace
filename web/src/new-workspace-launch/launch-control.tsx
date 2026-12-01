@@ -13,8 +13,8 @@ import {
   formatResolvedCommand,
   getTerminalProfileIcon,
   substitutePrompt,
-} from "@bytetrue/protocol/terminal-profiles";
-import type { TerminalProfile } from "@bytetrue/protocol/messages";
+} from "@/protocol/terminal-profiles";
+import type { TerminalProfile } from "@/protocol/messages";
 import { buildSettingsHostSectionRoute } from "@/utils/host-routes";
 import {
   BLANK_TERMINAL_PROFILE_ID,

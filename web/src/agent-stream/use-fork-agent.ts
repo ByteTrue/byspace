@@ -1,9 +1,6 @@
 import { useRouter } from "@/platform/navigation";
 import { useTranslation } from "react-i18next";
-import type {
-  AgentForkContextOptions,
-  DaemonClient,
-} from "@bytetrue/client/internal/daemon-client";
+import type { AgentForkContextOptions, DaemonClient } from "@/client/daemon-client";
 import type { WorkspaceComposerAttachment } from "@/attachments/types";
 import type { AssistantForkTarget } from "@/agent-stream/fork-menu";
 import type { ToastApi } from "@/widgets/toast-host";

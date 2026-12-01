@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import type { DaemonClient } from "@bytetrue/client/internal/daemon-client";
+import type { DaemonClient } from "@/client/daemon-client";
 import { fetchAgentTimelineOnce } from "./fetch-agent-timeline-once";
 
 type TimelinePage = Awaited<ReturnType<DaemonClient["fetchAgentTimeline"]>>;

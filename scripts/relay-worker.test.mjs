@@ -168,19 +168,15 @@ test("the deploy workflow publishes both channels to the Go Worker", () => {
 //
 // Retiring it is what makes the split unrepeatable: with no adapter there is nothing for a future
 // workflow branch or a manual `wrangler deploy` to publish back onto a production hostname.
-test("the TypeScript Worker adapter is retired", () => {
-  for (const retired of [
-    "packages/relay/wrangler.toml",
-    "packages/relay/src/cloudflare-adapter.ts",
-    "packages/relay/src/cutover-proxy.ts",
-  ]) {
-    assert.ok(
-      !existsSync(path.join(root, retired)),
-      `${retired} is back; the Go Worker is the only relay`,
-    );
-  }
-  // The package itself stays: packages/client imports its E2EE primitives.
-  assert.ok(existsSync(path.join(root, "packages/relay/src/e2ee.ts")), "e2ee primitives stay");
+test("the TypeScript relay package is retired and E2EE lives in web/src/client", () => {
+  assert.ok(
+    !existsSync(path.join(root, "packages/relay")),
+    "packages/relay is back; the Go Worker is the only relay and E2EE lives in web/src/client",
+  );
+  assert.ok(
+    existsSync(path.join(root, "web/src/client/e2ee/encrypted-channel.ts")),
+    "e2ee primitives stay in web/src/client",
+  );
 });
 
 // The relay Durable Object must accept sockets with the hibernation API.

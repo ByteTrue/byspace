@@ -11,8 +11,8 @@ import {
   type ChangeEvent,
 } from "react";
 import { Brain, Folder, GitBranch } from "lucide-react";
-import type { AgentProvider } from "@bytetrue/protocol/agent-types";
-import type { ScheduleCadence, ScheduleSummary } from "@bytetrue/protocol/schedule/types";
+import type { AgentProvider } from "@/protocol/agent-types";
+import type { ScheduleCadence, ScheduleSummary } from "@/protocol/schedule/types";
 import { useStoreWithEqualityFn } from "zustand/traditional";
 import { AdaptiveModalSheet, type SheetHeader } from "@/widgets/adaptive-modal-sheet";
 import { ComboboxItem } from "@/widgets/combobox";

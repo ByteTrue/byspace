@@ -1,5 +1,5 @@
-import type { ToolCallDetail, ToolCallIconName } from "@bytetrue/protocol/agent-types";
-import { isBySpaceToolName } from "@bytetrue/protocol/tool-name-normalization";
+import type { ToolCallDetail, ToolCallIconName } from "@/protocol/agent-types";
+import { isBySpaceToolName } from "@/protocol/tool-name-normalization";
 
 export type ToolCallIcon = ToolCallIconName | "byspace";
 

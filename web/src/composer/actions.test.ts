@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { AgentAttachment, ForgeSearchItem } from "@bytetrue/protocol/messages";
+import type { AgentAttachment, ForgeSearchItem } from "@/protocol/messages";
 import type {
   AttachmentMetadata,
   ComposerAttachment,

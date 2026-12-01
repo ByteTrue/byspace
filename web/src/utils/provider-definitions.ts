@@ -1,10 +1,10 @@
-import type { ProviderSnapshotEntry } from "@bytetrue/protocol/agent-types";
+import type { ProviderSnapshotEntry } from "@/protocol/agent-types";
 import {
   type AgentModeColorTier,
   type AgentModeIcon,
   type AgentProviderDefinition,
   type AgentProviderModeDefinition,
-} from "@bytetrue/protocol/provider-manifest";
+} from "@/protocol/provider-manifest";
 
 function buildProviderModes(entry: ProviderSnapshotEntry): AgentProviderModeDefinition[] {
   const entryModes = entry.modes ?? [];

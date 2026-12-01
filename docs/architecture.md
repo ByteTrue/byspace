@@ -67,8 +67,6 @@ signalling the pid only when nothing acks, because the process holding the daemo
 `byspace tray`, which no `serve` process identity matches. A stop for a desktop-hosted daemon quits
 the app: nothing else can keep its supervisor from starting the daemon again.
 
-The Node daemon this replaced is readable at the git tag `v0.20.0`. When a ported behaviour looks wrong, read the archived source at the same call site — it answers "did the port break this, or was it always like this?" faster than any other evidence. [docs/archive-parity.md](archive-parity.md) describes how to use it.
-
 Project identity is daemon-global rather than session-owned. After registry bootstrap, the daemon's
 project Git observer keeps one non-recursive watch on each lexically equivalent active project root
 and listens only for the root `.git` entry, with a slow rescan as a missed-event fallback. It runs
@@ -102,19 +100,16 @@ Every comparison of two working directories goes through `workspace.CanonicalCwd
 
 Measured on a 1000-file checkout, one edited file per operation, Windows/amd64, Ryzen AI 9 365 (`go test ./internal/gitdiff -run XXX -bench 'BenchmarkEngineOneFileEdit|BenchmarkFullWorkingDiff' -benchtime 5x`): the engine pays 1.44 s per update against 1.24 s for the full `git diff HEAD` the poller ran every second per pane, and 171 body bytes per update. The win is that the engine pays only after a change and shares it across panes, not that one computation is cheaper; the remaining cost is hashing every file, which is what keeps a same-path rewrite visible.
 
-### `packages/protocol` — Wire schemas and shared protocol types
+### `web/src/protocol` — Wire schemas and shared protocol types
 
 The source of truth for WebSocket messages, binary frame codecs, endpoint parsing,
-agent timeline types, provider config schemas, and other values shared by daemon
-and clients. Server, app, CLI, and `@bytetrue/client` all depend on this package;
-it does not depend on the server.
+agent timeline types, provider config schemas, and other values shared by the daemon
+and web client.
 
-### `packages/client` — Daemon client library and SDK facade
+### `web/src/client` — Daemon client library and E2EE transport
 
-Owns the low-level daemon WebSocket driver plus the higher-level `BySpaceClient`
-facade. App and CLI may import the low-level driver from
-`@bytetrue/client/internal/daemon-client` during migration, while new SDK-shaped
-code imports from `@bytetrue/client`.
+Owns the low-level daemon WebSocket driver (`web/src/client/daemon-client.ts`), the E2EE relay channel primitives (`web/src/client/e2ee/`),
+and the higher-level `BySpaceClient` facade (`web/src/client/index.ts`).
 
 `BySpaceApi` is the capability-only boundary over workspaces, agents, terminals, providers, and config.
 `BySpaceClient` adds connection lifecycle. App plugin surfaces borrow an API over their selected
@@ -184,7 +179,7 @@ The Go CLI shares the `byspace` binary with the daemon and uses Docker-style com
 
 Communicates with the daemon via the same WebSocket protocol as the app.
 
-### Relay — `internal/relay`, `packages/relay`, `workers/relay`
+### Relay — `internal/relay`, `workers/relay`
 
 Enables remote access when the daemon is behind a firewall.
 
@@ -206,13 +201,13 @@ The hosted worker also has a `RelayMeter` Durable Object bound as `RELAY_METER`.
 
 This meter is per Worker namespace: production and beta have independent counters, and other DO consumers are outside it. It observes usage rather than enforcing a quota. Cloudflare's account quota remains the hard platform limit; hibernation, daemon stream coalescing, and data-socket lifecycle keep ordinary usage below it. Self-hosted relays do not enable this Cloudflare-specific meter.
 
-There is one Worker build. `packages/relay` used to hold a TypeScript Worker adapter that served the stable hostnames alongside this one; it was retired once the Go Worker measured cheaper and the cost of two independent implementations of the same wire contract stopped buying anything. The package itself stays — it exports the E2EE primitives `packages/client` imports. See [protocol-compatibility.md](protocol-compatibility.md) for the wire contract that outlives either implementation.
+There is one Worker build (`workers/relay`). Client-side E2EE primitives live in `web/src/client/e2ee/`. See [protocol-compatibility.md](protocol-compatibility.md) for the wire contract.
 
 See [SECURITY.md](../SECURITY.md) for the full threat model.
 
 ## WebSocket protocol
 
-All clients speak the same WebSocket protocol over a single connection that mixes JSON text frames and a small binary framing for terminal streams. Schemas live in `packages/protocol/src/messages.ts`.
+All clients speak the same WebSocket protocol over a single connection that mixes JSON text frames and a small binary framing for terminal streams. Schemas live in `web/src/protocol/messages.ts`.
 
 **Handshake:**
 
@@ -270,7 +265,7 @@ typed `entries` list for autocomplete consumers.
 
 **Binary frames (terminal stream protocol):**
 
-Terminal I/O is sent as binary WebSocket frames decoded by `decodeTerminalStreamFrame` in `packages/protocol/src/binary-frames/terminal.ts`. The layout is:
+Terminal I/O is sent as binary WebSocket frames decoded by `decodeTerminalStreamFrame` in `web/src/protocol/binary-frames/terminal.ts`. The layout is:
 
 - 1-byte opcode: `Output (0x01)`, `Input (0x02)`, `Resize (0x03)`, `Snapshot (0x04)`
 - 1-byte slot: terminal slot id
@@ -280,7 +275,7 @@ Terminal PTY size is last-interacting-client-wins. A client claims the PTY size 
 
 There is also a separate file-transfer binary frame format in the same directory, used for download/upload streams.
 
-Diff revisions use the same binary channel: `Begin (0x30)` carries the revision, comparison and entry list as JSON, `Bodies (0x31)` carries only the files whose identity changed, and `End (0x32)` carries the budgets and error. `packages/client/src/diff-frame-assembler.ts` folds them into the same payload the JSON `checkout_diff_update` used to carry, retaining the bodies a revision did not resend.
+Diff revisions use the same binary channel: `Begin (0x30)` carries the revision, comparison and entry list as JSON, `Bodies (0x31)` carries only the files whose identity changed, and `End (0x32)` carries the budgets and error. `web/src/client/diff-frame-assembler.ts` folds them into the same payload the JSON `checkout_diff_update` used to carry, retaining the bodies a revision did not resend.
 File downloads keep the existing `FileBegin`/`FileChunk`/`FileEnd` framing and stream 256 KiB chunks
 from one stable file handle. Each transfer awaits completion of its own physical WebSocket send before
 reading the next chunk; it is scoped to the requesting physical socket and does not queue unrelated
@@ -294,7 +289,7 @@ A daemon-pushed event reaches every handshaked socket. `broadcastSessionMsg` (`i
 
 ## Agent lifecycle
 
-The lifecycle states are defined in `packages/protocol/src/agent-lifecycle.ts`:
+The lifecycle states are defined in `web/src/protocol/agent-lifecycle.ts`:
 
 ```
 initializing → idle ⇄ running

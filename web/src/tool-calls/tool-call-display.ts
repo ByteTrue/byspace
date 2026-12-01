@@ -2,4 +2,4 @@ export {
   buildToolCallDisplayModel,
   type ToolCallDisplayInput,
   type ToolCallDisplayModel,
-} from "@bytetrue/protocol/tool-call-display";
+} from "@/protocol/tool-call-display";

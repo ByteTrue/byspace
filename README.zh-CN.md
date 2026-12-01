@@ -57,12 +57,11 @@ BySpace 会运行一个名为 daemon 的本地服务，用来管理你的 coding
 
 如果要从手机连接，在 Settings 中扫描显示的二维码。
 
-### CLI / 无头模式
+### 桌面端与 CLI
 
-安装 CLI 并启动 BySpace：
+从 [GitHub Releases](https://github.com/ByteTrue/byspace/releases) 下载对应平台的桌面端或独立 CLI 二进制文件，将 `byspace` 放入 `PATH` 后启动：
 
 ```bash
-npm install -g @bytetrue/byspace@beta
 byspace
 ```
 
@@ -111,11 +110,7 @@ npx skills add ByteTrue/byspace
 Monorepo 包结构速览：
 
 - `main.go` 和 `internal/`：包含 daemon、CLI、桌面托盘宿主和 relay 的 Go 单二进制
-- `web/`：用于浏览器、已安装 PWA 和 Local Web UI 的 React、Vite 客户端
-- `packages/protocol/`：wire schemas 和共享协议类型
-- `packages/client/`：daemon 客户端库和 SDK facade
-- `packages/relay/`：端到端加密原语
-- `packages/highlight/`：跨包语法高亮
+- `web/`：用于浏览器、已安装 PWA 和 Local Web UI 的 React、Vite 客户端，内置 wire schemas（`web/src/protocol/`）、daemon 客户端与 E2EE relay 传输层（`web/src/client/`）及语法高亮（`web/src/highlight/`）
 - `workers/relay/`：Go relay 的 Cloudflare Durable Object 宿主
 
 常用命令：

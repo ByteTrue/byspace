@@ -1,5 +1,5 @@
-import { isSyntaxThemeId, type SyntaxThemeId } from "@bytetrue/highlight";
-import type { ActiveTurnBehavior } from "@bytetrue/protocol/messages";
+import { isSyntaxThemeId, type SyntaxThemeId } from "@/highlight";
+import type { ActiveTurnBehavior } from "@/protocol/messages";
 import type { QueryClient } from "@tanstack/react-query";
 import type { AppLanguage } from "@/i18n/locales";
 import { SidebarNavPreferenceSchema, type SidebarNavPreference } from "@/sidebar-nav/model";

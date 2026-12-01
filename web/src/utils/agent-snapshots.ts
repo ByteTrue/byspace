@@ -1,6 +1,6 @@
-import type { AgentSnapshotPayload } from "@bytetrue/protocol/messages";
-import type { AgentPermissionRequest } from "@bytetrue/protocol/agent-types";
-import { getParentAgentIdFromLabels } from "@bytetrue/protocol/agent-labels";
+import type { AgentSnapshotPayload } from "@/protocol/messages";
+import type { AgentPermissionRequest } from "@/protocol/agent-types";
+import { getParentAgentIdFromLabels } from "@/protocol/agent-labels";
 import {
   TURN_LIVENESS_IDLE,
   type ActiveTurnIdentity,

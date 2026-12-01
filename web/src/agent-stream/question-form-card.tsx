@@ -4,7 +4,7 @@
 import { useCallback, useMemo, useRef, useState, type FormEvent } from "react";
 import { X } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import type { AgentPermissionResponse } from "@bytetrue/protocol/agent-types";
+import type { AgentPermissionResponse } from "@/protocol/agent-types";
 import {
   buildQuestionFormAnswers,
   parseQuestionFormQuestions,

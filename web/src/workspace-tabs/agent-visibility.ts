@@ -1,4 +1,4 @@
-import { isChiefMainSession } from "@bytetrue/protocol/agent-labels";
+import { isChiefMainSession } from "@/protocol/agent-labels";
 import type { Agent } from "@/stores/session-store";
 import type { WorkspaceTabSnapshot } from "@/stores/workspace-layout-actions";
 import { isWorkspaceRootAgent } from "@/subagents/policies";

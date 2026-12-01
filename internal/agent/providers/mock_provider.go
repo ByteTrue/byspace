@@ -5,13 +5,13 @@ import (
 	"os"
 )
 
-// The mock provider is Node's `mock-load-test-agent`: a scripted agent that streams realistic output
-// without a subprocess. It ships in the daemon rather than the test harness because 76 Playwright specs
-// create agents with `provider: "mock"` — it is what makes message submission, consecutive turns, rewind,
-// streaming smoothness and image stability testable at all.
+// The mock provider is a scripted agent that streams realistic output without a subprocess.
+// It ships in the daemon rather than the test harness because Playwright specs create agents
+// with `provider: "mock"` — it is what makes message submission, consecutive turns, rewind,
+// streaming smoothness and image stability testable without external CLIs.
 //
-// Ported from `mock-load-test-agent.ts`. The prompt vocabulary is a contract with those specs: each
-// phrase below exists because a spec sends it and asserts the resulting behaviour.
+// The prompt vocabulary is a contract with those specs: each phrase below exists because a
+// spec sends it and asserts the resulting behaviour.
 
 const (
 	// MockProviderID is the provider id the specs pass to createAgent.

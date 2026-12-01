@@ -2,13 +2,13 @@
 // lookup states, reconnect toast, attention clearing, history sync, archive, tracks, rewind
 // restore); the view is DOM and Tailwind. Keep the two in step until the cutover.
 // Converted from the Expo file by archive/expo-app:web/scripts/port/agent-panel.py; edit it directly.
-import { isChiefMainSession } from "@bytetrue/protocol/agent-labels";
+import { isChiefMainSession } from "@/protocol/agent-labels";
 import { ChiefMissionPanel } from "@/chief/chief-mission-panel";
 import { isHomeWorkspace } from "@/chief/home-workspace";
 import { Alert, AlertAction, AlertDescription } from "@/ui/alert";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { Button } from "@/ui/button";
-import type { DaemonClient } from "@bytetrue/client/internal/daemon-client";
+import type { DaemonClient } from "@/client/daemon-client";
 import type { TFunction } from "i18next";
 import { ArrowDownToLine, ListChevronsDownUp, SquarePen } from "lucide-react";
 import React, {

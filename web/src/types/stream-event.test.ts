@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { AgentStreamEventPayload } from "@bytetrue/protocol/messages";
+import type { AgentStreamEventPayload } from "@/protocol/messages";
 import type { ThoughtItem } from "@/types/stream";
 import { applyStreamEvent, replaceWithCanonicalStream } from "@/types/stream";
 

@@ -14,8 +14,15 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { createJiti } from "jiti";
 import { chromium } from "@playwright/test";
-import { normalizeRelayEndpointHostPort } from "@bytetrue/protocol/daemon-endpoints";
+
+const jiti = createJiti(import.meta.url, {
+  alias: { "@": path.resolve(import.meta.dirname, "../web/src") },
+});
+const { normalizeRelayEndpointHostPort } = await jiti.import(
+  "../web/src/protocol/daemon-endpoints.ts",
+);
 
 // Throwaway: the temp home is deleted, and the password only guards a daemon that lives for this
 // run. Keeping it fixed makes the log easy to read when the step fails.

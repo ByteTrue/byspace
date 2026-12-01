@@ -1,7 +1,7 @@
 import type { ReactElement } from "react";
 
 import { i18n } from "@/i18n/i18next";
-import type { CheckoutPrMergeMethod, PullRequestMergeable } from "@bytetrue/protocol/messages";
+import type { CheckoutPrMergeMethod, PullRequestMergeable } from "@/protocol/messages";
 
 import type { MergeCapability } from "./merge-capability";
 import type { CheckoutGitActionStatus as ActionStatus } from "@/git/actions-store";

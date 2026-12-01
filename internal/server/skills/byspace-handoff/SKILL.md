@@ -56,7 +56,7 @@ The receiving agent has zero context. Include:
 
 Prepare the handoff in a dedicated workspace:
 
-1. Select the current workspace or call `create_workspace` with the requested isolation.
+1. Select the current workspace or create a worktree workspace with `byspace worktree create` when worktree isolation was requested.
 2. Run `byspace run --title "[Handoff] <task>"` with the briefing as the prompt, adding `--workspace <id>` when explicit placement is needed.
 3. Return the agent and workspace to the user, explaining that it remains in your subagent track until they detach it manually.
 

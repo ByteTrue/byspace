@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { DaemonClient, FetchAgentsEntry } from "@bytetrue/client/internal/daemon-client";
-import type { AgentSnapshotPayload } from "@bytetrue/protocol/messages";
+import type { DaemonClient, FetchAgentsEntry } from "@/client/daemon-client";
+import type { AgentSnapshotPayload } from "@/protocol/messages";
 import { selectAgentTurnPresentation, useSessionStore } from "@/stores/session-store";
 import { normalizeAgentSnapshot } from "@/utils/agent-snapshots";
 import type { DirectoryReplicaMutation } from "@/runtime/replica-cache";

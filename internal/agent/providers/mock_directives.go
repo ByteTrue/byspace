@@ -8,7 +8,7 @@ import (
 
 // The mock provider's prompt vocabulary.
 //
-// Ported from mock-load-test-agent.ts. Every regex here exists because a Playwright spec sends that phrase and then
+// Every regex here exists because a Playwright spec sends that phrase and then
 // asserts on the resulting behaviour — the permission dialog appearing, the turn failing, N stream updates arriving.
 // Changing a pattern changes a test contract, not an implementation detail.
 var (

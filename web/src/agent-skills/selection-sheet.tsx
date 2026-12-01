@@ -14,7 +14,7 @@ import type {
   AgentSkillsStatus,
   AgentSkillTargetId,
   AgentSkillTargets,
-} from "@bytetrue/protocol/messages";
+} from "@/protocol/messages";
 import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/ui/item";
 import { Checkbox } from "@/ui/checkbox";
 

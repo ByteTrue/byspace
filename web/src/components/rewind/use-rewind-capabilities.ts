@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import type { AgentCapabilityFlags } from "@bytetrue/protocol/agent-types";
+import type { AgentCapabilityFlags } from "@/protocol/agent-types";
 
 export type RewindMode = "conversation" | "files" | "both";
 

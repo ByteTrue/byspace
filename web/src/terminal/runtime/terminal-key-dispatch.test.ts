@@ -1,4 +1,4 @@
-import type { TerminalInputModeState } from "@bytetrue/protocol/terminal-input-mode";
+import type { TerminalInputModeState } from "@/protocol/terminal-input-mode";
 import { describe, expect, it } from "vitest";
 import {
   createTerminalKeyInput,

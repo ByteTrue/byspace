@@ -3,7 +3,7 @@ import type {
   CheckoutPipelineJob,
   CheckoutPrStatusResponse,
   PullRequestTimelineResponse,
-} from "@bytetrue/protocol/messages";
+} from "@/protocol/messages";
 import {
   countGitlabPipelineJobs,
   isPipelineActiveStatus,

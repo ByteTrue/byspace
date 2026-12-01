@@ -5,7 +5,7 @@
 import { useCallback, useMemo, type KeyboardEvent, type ReactNode } from "react";
 import { CircleCheck, ExternalLink } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import type { CheckoutPipelineJob, CheckoutPipelineStage } from "@bytetrue/protocol/messages";
+import type { CheckoutPipelineJob, CheckoutPipelineStage } from "@/protocol/messages";
 import { GitLabIcon } from "@/components/icons/gitlab-icon";
 import { COUNTED_CHECK_PRESENTATIONS } from "@/git/check-presentation";
 import { CheckPresentationIcon } from "@/git/check-presentation.view";

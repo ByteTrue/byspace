@@ -43,7 +43,7 @@ type TimelineItem struct {
 	PreTokens int    `json:"-"`
 }
 
-// TaskItem is one row of a todo item. Mirrors AgentTaskItem in packages/protocol.
+// TaskItem is one row of a todo item. Mirrors AgentTaskItem in web/src/protocol.
 type TaskItem struct {
 	Text       string `json:"text"`
 	Completed  bool   `json:"completed"`
@@ -201,7 +201,7 @@ type ContextUsage struct {
 }
 
 // AgentUsage is what the composer renders: token counts, spend, and context fill.
-// Mirrors AgentUsageSchema in packages/protocol.
+// Mirrors AgentUsageSchema in web/src/protocol.
 // MCPServerConfig is the canonical user MCP configuration from the wire.
 // Adapters translate it to their native launch or session shape.
 type MCPServerConfig struct {
@@ -238,7 +238,7 @@ type SlashCommand struct {
 }
 
 // CatalogModel is a BySpace-formatted model definition shown in the model picker.
-// Mirrors AgentModelDefinition in packages/protocol.
+// Mirrors AgentModelDefinition in web/src/protocol.
 type CatalogModel struct {
 	ID                      string            `json:"id"`
 	Label                   string            `json:"label"`
@@ -260,7 +260,7 @@ type ThinkingOption struct {
 	IsDefault   bool   `json:"isDefault,omitempty"`
 }
 
-// SubagentDescriptor mirrors ProviderSubagentDescriptorPayloadSchema in packages/protocol.
+// SubagentDescriptor mirrors ProviderSubagentDescriptorPayloadSchema in web/src/protocol.
 type SubagentDescriptor struct {
 	ID               string  `json:"id"`
 	ParentAgentID    string  `json:"parentAgentId"`
@@ -304,7 +304,7 @@ type BackgroundTask struct {
 }
 
 // ImportableSession is a provider-owned transcript that can be imported as an agent.
-// Mirrors RecentProviderSessionDescriptorPayloadSchema in packages/protocol.
+// Mirrors RecentProviderSessionDescriptorPayloadSchema in web/src/protocol.
 type ImportableSession struct {
 	Provider           string  `json:"providerId"`
 	ProviderLabel      string  `json:"providerLabel"`

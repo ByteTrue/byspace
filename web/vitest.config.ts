@@ -22,16 +22,6 @@ export default defineConfig((env) =>
           find: /^@xterm\/addon-ligatures(\/lib\/addon-ligatures\.mjs)?$/,
           replacement: path.join(webRoot, "test-stubs/xterm-addon-ligatures.ts"),
         },
-        // CI builds only the app's dependencies (`build:app-deps`) before these tests, not the relay
-        // package that @bytetrue/client imports, so it is read from source.
-        {
-          find: /^@bytetrue\/relay\/e2ee$/,
-          replacement: path.resolve(webRoot, "../packages/relay/src/e2ee.ts"),
-        },
-        {
-          find: /^@bytetrue\/relay$/,
-          replacement: path.resolve(webRoot, "../packages/relay/src/index.ts"),
-        },
       ],
     },
     test: {

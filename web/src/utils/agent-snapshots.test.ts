@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { AgentSnapshotPayload } from "@bytetrue/protocol/messages";
-import { PARENT_AGENT_ID_LABEL } from "@bytetrue/protocol/agent-labels";
+import type { AgentSnapshotPayload } from "@/protocol/messages";
+import { PARENT_AGENT_ID_LABEL } from "@/protocol/agent-labels";
 import { normalizeAgentSnapshot, projectAgentSnapshot } from "./agent-snapshots";
 
 function createSnapshot(

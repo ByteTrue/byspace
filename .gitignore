@@ -72,7 +72,7 @@ PLAN.md
 **/.claude/settings.local.json
 .claude/scheduled_tasks.lock
 .claude/worktrees/
-packages/protocol/src/generated/validation/*.aot.ts
+web/src/protocol/generated/validation/*.aot.ts
 
 /artifacts
 

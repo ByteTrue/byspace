@@ -11,8 +11,6 @@
 # **/* globs below do not match package-lock.json, which is why it needs its own entry.
 workspace:
   - "package-lock.json"
-  - "tsconfig.base.json"
-  - "vitest.config.ts"
 
 format:
   - ".agents/**/*.{cjs,css,html,js,json,jsonc,jsx,md,mjs,ts,tsx,yaml,yml}"
@@ -34,16 +32,7 @@ go:
 app:
   - "web/**"
 
-sdk:
-  - "packages/client/**"
-  - "packages/highlight/**"
-  - "packages/protocol/**"
-
 browser:
   - "internal/**"
   - "third_party/**"
-  - "packages/client/src/compat/normalize-provider-models.ts"
   - "web/**"
-
-relay:
-  - "packages/relay/**"

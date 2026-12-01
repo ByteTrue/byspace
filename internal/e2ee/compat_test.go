@@ -1,7 +1,7 @@
 package e2ee
 
-// These tests pin byte-level compatibility with packages/relay/src/crypto.ts, which the web
-// client still uses. If a change here breaks it, every existing browser stops connecting through
+// These tests pin byte-level compatibility with web/src/client/e2ee/crypto.ts, which the web
+// client uses. If a change here breaks it, every existing browser stops connecting through
 // the relay — and the failure looks like "relay is down", not "the protocol changed".
 
 import (

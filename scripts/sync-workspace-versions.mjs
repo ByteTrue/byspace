@@ -13,13 +13,6 @@ if (typeof rootVersion !== "string" || rootVersion.length === 0) {
   throw new Error('Root package.json must contain a valid "version"');
 }
 
-const dependencySections = [
-  "dependencies",
-  "devDependencies",
-  "peerDependencies",
-  "optionalDependencies",
-];
-
 const touched = [];
 
 for (const workspacePath of workspacePaths) {
@@ -29,46 +22,15 @@ for (const workspacePath of workspacePaths) {
   }
 
   const pkg = JSON.parse(readFileSync(packagePath, "utf8"));
-  let changed = false;
-
   if (pkg.version !== rootVersion) {
     pkg.version = rootVersion;
-    changed = true;
-  }
-
-  // Private workspaces (app) keep "*" for internal deps so npm always
-  // resolves the local sibling, never a registry artifact. Publishable workspaces
-  // get the root version so their published tarballs reference real npm versions.
-  const internalDepRange = pkg.private === true ? "*" : rootVersion;
-
-  for (const section of dependencySections) {
-    const deps = pkg[section];
-    if (!deps || typeof deps !== "object") {
-      continue;
-    }
-
-    for (const name of Object.keys(deps)) {
-      if (!name.startsWith("@bytetrue/")) {
-        continue;
-      }
-      if (name === pkg.name) {
-        continue;
-      }
-      if (deps[name] !== internalDepRange) {
-        deps[name] = internalDepRange;
-        changed = true;
-      }
-    }
-  }
-
-  if (changed) {
     writeFileSync(packagePath, `${JSON.stringify(pkg, null, 2)}\n`);
     touched.push(path.relative(rootDir, packagePath));
   }
 }
 
 if (touched.length === 0) {
-  console.log(`Workspace versions and internal deps already synced to ${rootVersion}`);
+  console.log(`Workspace versions already synced to ${rootVersion}`);
 } else {
   console.log(`Synced to ${rootVersion}:`);
   for (const file of touched) {

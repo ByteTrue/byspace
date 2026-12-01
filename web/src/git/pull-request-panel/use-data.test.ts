@@ -1,8 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type {
-  CheckoutPrStatusResponse,
-  PullRequestTimelineResponse,
-} from "@bytetrue/protocol/messages";
+import type { CheckoutPrStatusResponse, PullRequestTimelineResponse } from "@/protocol/messages";
 import {
   createInMemoryUnsupportedTimelineRegistry,
   extractPrRepoIdentity,

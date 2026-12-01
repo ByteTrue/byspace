@@ -1,9 +1,8 @@
 # Menus
 
 Menus are shadcn's `DropdownMenu` and `ContextMenu` (`web/src/ui/`), used at the call
-site as shadcn documents them. There is no menu engine of our own: the Expo app's (popover on wide
-screens, bottom sheet on phones, submenu pages as data) was removed when the app moved to shadcn
-components as shipped. A phone gets the same popover as a desktop.
+site as shadcn documents them. There is no custom menu engine; compact and wide viewports use the
+same popover primitives.
 
 `web/src/ui/context-menu.tsx` is the one wrapper that stays. A context-menu row is
 shadcn's `ContextMenuTrigger` around a div that also presses: click, Enter/Space, press-in and long

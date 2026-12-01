@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { DaemonClientConfig } from "@bytetrue/client/internal/daemon-client";
+import type { DaemonClientConfig } from "@/client/daemon-client";
 
 import type { DaemonConnectionDependencies, DaemonProbeClient } from "./test-daemon-connection";
 

@@ -3,8 +3,8 @@ import type {
   AgentModelDefinition,
   AgentProvider,
   ProviderSnapshotEntry,
-} from "@bytetrue/protocol/agent-types";
-import type { ScheduleCadence, ScheduleSummary } from "@bytetrue/protocol/schedule/types";
+} from "@/protocol/agent-types";
+import type { ScheduleCadence, ScheduleSummary } from "@/protocol/schedule/types";
 import type { FormPreferences } from "@/create-agent-preferences/preferences";
 import { formatThinkingOptionLabel } from "@/agent-controls/labels";
 import {

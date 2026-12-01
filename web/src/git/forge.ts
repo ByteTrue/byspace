@@ -9,9 +9,9 @@
  * unknown forge renders neutrally through the manifest. A null/empty forge maps
  * to GitHub for payloads where GitHub is implicit.
  */
-import { FORGE_DEFINITIONS, getForgeDefinitionOrNeutral } from "@bytetrue/protocol/forge-manifest";
-import { normalizeHost, parseGitRemoteLocation } from "@bytetrue/protocol/git-remote";
-import type { ForgeAuthState } from "@bytetrue/protocol/messages";
+import { FORGE_DEFINITIONS, getForgeDefinitionOrNeutral } from "@/protocol/forge-manifest";
+import { normalizeHost, parseGitRemoteLocation } from "@/protocol/git-remote";
+import type { ForgeAuthState } from "@/protocol/messages";
 import {
   buildForgeBlobUrl,
   buildForgeBranchTreeUrl,

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { FetchAgentsEntry } from "@bytetrue/client/internal/daemon-client";
-import type { AgentSnapshotPayload } from "@bytetrue/protocol/messages";
+import type { FetchAgentsEntry } from "@/client/daemon-client";
+import type { AgentSnapshotPayload } from "@/protocol/messages";
 import { reconcileAgentDirectory } from "./agent-directory-reconciliation";
 
 function snapshot(id: string, status: AgentSnapshotPayload["status"]): AgentSnapshotPayload {

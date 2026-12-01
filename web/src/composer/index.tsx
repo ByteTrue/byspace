@@ -101,7 +101,7 @@ import { ComposerKeyboardScopeProvider, useComposerKeyboardScope } from "@/compo
 import { useAppSettings } from "@/hooks/use-settings";
 import { RenderProfile } from "@/performance/render-profiler";
 import { AfterPaintPublication } from "@/composer/after-paint-publication";
-import type { ForgeSearchItem } from "@bytetrue/protocol/messages";
+import type { ForgeSearchItem } from "@/protocol/messages";
 import type {
   AttachmentMetadata,
   ComposerAttachment,

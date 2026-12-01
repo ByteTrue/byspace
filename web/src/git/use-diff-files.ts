@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import type { CheckoutCommitFile, ParsedDiffFile } from "@bytetrue/protocol/messages";
+import type { CheckoutCommitFile, ParsedDiffFile } from "@/protocol/messages";
 import { useRetainedPanelActive } from "@/widgets/retained-panel";
 import { useFetchQueries } from "@/data/query";
 import { commitFileDiffQueryOptions } from "./commit-file-diff-query";

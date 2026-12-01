@@ -1,4 +1,4 @@
-import type { SubscribeTerminalRequest, TerminalState } from "@bytetrue/protocol/messages";
+import type { SubscribeTerminalRequest, TerminalState } from "@/protocol/messages";
 import type { TerminalOutputData } from "./terminal-emulator-runtime";
 import { i18n } from "@/i18n/i18next";
 import { nativePerformanceTrace, traceInstant } from "@/performance/native-trace";

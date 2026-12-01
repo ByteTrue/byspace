@@ -4,8 +4,8 @@
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ProviderSnapshotEntry } from "@bytetrue/protocol/agent-types";
-import type { MutableDaemonConfig, MutableDaemonConfigPatch } from "@bytetrue/protocol/messages";
+import type { ProviderSnapshotEntry } from "@/protocol/agent-types";
+import type { MutableDaemonConfig, MutableDaemonConfigPatch } from "@/protocol/messages";
 
 const {
   theme,

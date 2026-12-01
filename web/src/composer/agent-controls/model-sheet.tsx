@@ -5,7 +5,7 @@ import { Separator } from "@/ui/separator";
 import { useCallback, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Bot } from "lucide-react";
-import type { AgentProvider } from "@bytetrue/protocol/agent-types";
+import type { AgentProvider } from "@/protocol/agent-types";
 import type { AgentProfilePicker, AgentProfileSeed } from "@/agent-profiles";
 import { AdaptiveModalSheet } from "@/widgets/adaptive-modal-sheet";
 import { ComboboxTrigger } from "@/widgets/combobox-trigger";

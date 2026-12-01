@@ -31,9 +31,9 @@ import {
   XCircle,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import type { DaemonClient } from "@bytetrue/client/internal/daemon-client";
-import type { AgentAttachment } from "@bytetrue/protocol/messages";
-import type { AgentCapabilityFlags, ToolCallDetail } from "@bytetrue/protocol/agent-types";
+import type { DaemonClient } from "@/client/daemon-client";
+import type { AgentAttachment } from "@/protocol/messages";
+import type { AgentCapabilityFlags, ToolCallDetail } from "@/protocol/agent-types";
 import { getAgentAttachmentPillContent } from "@/attachments/attachment-pill-content";
 import {
   AssistantInlineCodePathLink,

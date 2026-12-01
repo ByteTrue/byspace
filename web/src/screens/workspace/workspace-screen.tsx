@@ -4,8 +4,8 @@
 // Converted from the Expo file by archive/expo-app:web/scripts/port/workspace-screen.py; edit it directly.
 import { Button } from "@/ui/button";
 import { Spinner } from "@/ui/spinner";
-import type { JsonValue } from "@bytetrue/protocol/agent-types";
-import { getOpenAgentTabLabel } from "@bytetrue/protocol/agent-labels";
+import type { JsonValue } from "@/protocol/agent-types";
+import { getOpenAgentTabLabel } from "@/protocol/agent-labels";
 import {
   memo,
   useCallback,
@@ -184,7 +184,7 @@ import { supportsDesktopPaneSplits, useIsCompactFormFactor } from "@/constants/l
 import type { SurfaceBackdrop } from "@/styles/surface-backdrop";
 import { buildHostRootRoute, buildSettingsHostRoute } from "@/utils/host-routes";
 import { useWorkspaceTerminals } from "@/screens/workspace/terminals/use-workspace-terminals";
-import type { TerminalProfile } from "@bytetrue/protocol/messages";
+import type { TerminalProfile } from "@/protocol/messages";
 import {
   WorkspaceHeaderMenuDesktop,
   WorkspaceHeaderMenuMobile,

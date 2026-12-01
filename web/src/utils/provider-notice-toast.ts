@@ -1,4 +1,4 @@
-import type { AgentProviderNotice } from "@bytetrue/protocol/agent-types";
+import type { AgentProviderNotice } from "@/protocol/agent-types";
 import type { ToastApi } from "@/widgets/toast-host";
 
 export function showProviderNoticeToast(

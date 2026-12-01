@@ -8,10 +8,11 @@ category: Getting started
 
 # Docker
 
-BySpace has no server to babysit: the daemon runs on your own machine (npm
-package `@bytetrue/byspace`), and the web UI is static files. The official
-container is one image, `ghcr.io/bytetrue/byspace`, serving the web UI and the
-relay from the same port.
+BySpace has no server to babysit: the daemon runs on your own machine
+(Desktop app or standalone `byspace` binary from GitHub Releases), and the web
+UI is static files. The official container is one image,
+`ghcr.io/bytetrue/byspace`, serving the web UI and the relay from the same
+port.
 
 Start it:
 
@@ -21,8 +22,8 @@ curl -O https://raw.githubusercontent.com/ByteTrue/byspace/main/docker/Caddyfile
 docker compose up -d
 ```
 
-Open `http://localhost:8080` and follow the connect guide: install the daemon
-on your machine with `npm install -g @bytetrue/byspace`, pair, done.
+Open `http://localhost:8080` and follow the connect guide: install `byspace`
+on your machine from [GitHub Releases](https://github.com/ByteTrue/byspace/releases), pair, done.
 
 ## Optional: self-hosted relay
 
@@ -57,20 +58,22 @@ passwords on direct connections travel in cleartext. See
 | Piece  | Runs where                             | Notes                                                                             |
 | ------ | -------------------------------------- | --------------------------------------------------------------------------------- |
 | Web UI | container `byspace`, port `:8080`      | static build, no daemon inside                                                    |
-| Daemon | your machine, npm package              | `byspace onboard --web-origin https://your-host` points pairing links at your web |
+| Daemon | your machine (`byspace` binary)        | `byspace onboard --web-origin https://your-host` points pairing links at your web |
 | Relay  | same container, or `app.byspace.cc.cd` | E2EE relay, untrusted by design                                                   |
 
 ## Running the daemon in a container
 
 Agents run your real project toolchains, so the daemon normally belongs next
-to them, on your machine. If you want a headless daemon anyway, install the
-npm package in your own image and add the CLIs you use:
+to them, on your machine. If you want a headless daemon anyway, copy the
+`byspace` binary into your own image and add the CLIs you use:
 
 ```Dockerfile
+FROM ghcr.io/bytetrue/byspace:latest AS byspace
 FROM node:22
-RUN npm install -g @bytetrue/byspace @anthropic-ai/claude-code @openai/codex opencode-ai
+COPY --from=byspace /usr/local/bin/byspace /usr/local/bin/byspace
+RUN npm install -g @anthropic-ai/claude-code @openai/codex opencode-ai
 EXPOSE 6777
-CMD ["byspace", "daemon", "start"]
+CMD ["byspace", "serve", "--addr", "0.0.0.0:6777"]
 ```
 
 Set `BYSPACE_HOME` to a volume for persistent state, and `BYSPACE_PASSWORD`

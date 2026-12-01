@@ -16,7 +16,7 @@ const baseline = JSON.parse(
   readFileSync(new URL("./audit-baseline.json", import.meta.url), "utf8"),
 );
 
-// `packages/protocol` 的功能字段几乎全是 `.optional()`：Go 端漏解析不会让
+// `web/src/protocol` 的功能字段几乎全是 `.optional()`：Go 端漏解析不会让
 // `WSOutboundMessageSchema` 报错，只会在真实浏览器里静默退化（图片被丢弃、Chief 不置顶、
 // 轮次状态不更新）。所以把「协议字段 ⇄ Go 解析」做成可执行断言，而不是靠人工逐条比对。
 

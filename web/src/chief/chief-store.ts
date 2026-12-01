@@ -1,5 +1,5 @@
-import type { DaemonClient } from "@bytetrue/client/internal/daemon-client";
-import type { ChiefRuntimeStatus, ChiefTriggerAction } from "@bytetrue/protocol/messages";
+import type { DaemonClient } from "@/client/daemon-client";
+import type { ChiefRuntimeStatus, ChiefTriggerAction } from "@/protocol/messages";
 import { create } from "zustand";
 
 export type ChiefStatusPayload = ChiefRuntimeStatus;

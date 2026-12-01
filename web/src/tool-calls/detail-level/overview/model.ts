@@ -1,4 +1,4 @@
-import { categorizeToolCall } from "@bytetrue/protocol/tool-call-category";
+import { categorizeToolCall } from "@/protocol/tool-call-category";
 import { describeToolCall, type ToolCallRun } from "../grouping";
 
 export interface OverviewSummary {

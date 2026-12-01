@@ -1,4 +1,4 @@
-import type { SubscribeTerminalRequest } from "@bytetrue/protocol/messages";
+import type { SubscribeTerminalRequest } from "@/protocol/messages";
 
 export const TERMINAL_VISIBLE_RESTORE_SCROLLBACK_LINES = 1_000;
 

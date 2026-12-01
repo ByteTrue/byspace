@@ -46,10 +46,6 @@ function run(command, args, options) {
 }
 
 async function buildWebApp() {
-  // web/ imports the workspace packages through their built dist/, which a fresh checkout (the
-  // release workflow, the Docker build) does not have yet.
-  console.log("Building workspace packages...");
-  await run(NPM, ["run", "build:app-deps"], { cwd: REPO_ROOT, ...NPM_OPTIONS });
   console.log("Building the web app (web/)...");
   await run(NPM, ["run", "build", "--workspace=@bytetrue/web"], {
     cwd: REPO_ROOT,

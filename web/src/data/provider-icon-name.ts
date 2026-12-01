@@ -1,8 +1,8 @@
 import {
   BUILTIN_PROVIDER_ICON_NAMES,
   KNOWN_PROVIDER_ICON_NAMES,
-} from "@bytetrue/protocol/provider-icon-names";
-import type { ProviderSnapshotEntry } from "@bytetrue/protocol/agent-types";
+} from "@/protocol/provider-icon-names";
+import type { ProviderSnapshotEntry } from "@/protocol/agent-types";
 
 export type ProviderIconName =
   | { kind: "builtin"; id: string }

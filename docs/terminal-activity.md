@@ -4,7 +4,7 @@ BySpace surfaces terminal activity as a tab indicator (the same "running" dot us
 
 ## Current state
 
-Terminal activity is source-agnostic plumbing. `TerminalActivityTracker` holds the current per-terminal state and emits transitions to the manager, worker protocol, websocket subscription, app buckets, dots, and notifications.
+Terminal activity is source-agnostic plumbing. `TerminalActivityTracker` holds the current per-terminal state and emits transitions to the manager, websocket subscription, app buckets, dots, and notifications.
 
 The tracker defaults to unknown (`null`). Activity production lives outside terminal stream parsing: agent hook commands report coarse activity to the daemon's local `/api/terminal-activity` endpoint.
 
@@ -28,7 +28,7 @@ Terminal directory snapshots (`terminalsChanged`) and workspace contribution cha
 
 ### Transitions carry their own history
 
-Each `onChange` delivers both the new snapshot and the `previous` one (`{ state, changedAt }`). The transition flows unchanged up through `TerminalSession.onActivityChange` (as `{ activity, previous }`), the worker protocol's `terminalActivityChange` event, and the manager-level `subscribeTerminalActivity(listener)` stream (`{ terminalId, name, cwd, activity, previous }`).
+Each `onChange` delivers both the new snapshot and the `previous` one (`{ state, changedAt }`). The transition flows unchanged up through `TerminalSession.onActivityChange` (as `{ activity, previous }`) and the manager-level `subscribeTerminalActivity(listener)` stream (`{ terminalId, name, cwd, activity, previous }`).
 
 The daemon consumes these transitions, not snapshots. When a transition moves from `working` to `idle`, the tracker records finished attention, so the terminal shows the same green finished dot as an idle agent that needs review. The websocket layer also fires a terminal attention notification; its body prefers the last eight non-empty rendered lines, collapsed to one line and limited to 220 characters with `...` when truncated. Empty or failed capture falls back to the terminal name. A terminal that exits while still working emits no turn-end notification.
 
@@ -111,7 +111,7 @@ BySpace installs providers as follows:
 
 Installation is marker-based and idempotent. BySpace preserves user hooks, removes only its own hooks, and leaves enabled hooks installed across daemon shutdown. The Pi installer refuses to replace or remove a same-name file without the BySpace marker. Outside a BySpace terminal the hooks are inert because the required terminal activity environment is absent.
 
-Provider variation lives in `internal/agent/hooks/registry.go`: provider id, installed events, config install metadata, and plugin source. A settings save applies only the switches that changed. On startup the daemon installs providers stored as `true` and removes providers stored as `false`; providers with no stored switch are left alone because every BySpace home on the machine shares the same agent config directories. The CLI maps command-based hook events to states in `hookEventStates`. Adding a provider requires a registry entry, its event mapping, and the provider id in `packages/protocol/src/messages.ts` and `web/src/settings/terminal-agent-hooks-config.ts`; the generic CLI command and daemon bootstrap need no change. `scripts/terminal-hook-providers.test.mjs` fails when the three lists drift.
+Provider variation lives in `internal/agent/hooks/registry.go`: provider id, installed events, config install metadata, and plugin source. A settings save applies only the switches that changed. On startup the daemon installs providers stored as `true` and removes providers stored as `false`; providers with no stored switch are left alone because every BySpace home on the machine shares the same agent config directories. The CLI maps command-based hook events to states in `hookEventStates`. Adding a provider requires a registry entry, its event mapping, and the provider id in `web/src/protocol/messages.ts` and `web/src/settings/terminal-agent-hooks-config.ts`; the generic CLI command and daemon bootstrap need no change. `scripts/terminal-hook-providers.test.mjs` fails when the three lists drift.
 
 The installed hook command keeps the config portable and resolves the CLI at runtime:
 
@@ -125,6 +125,6 @@ Codex also receives the Windows equivalent:
 if defined BYSPACE_TERMINAL_ID (if defined BYSPACE_HOOK_CLI ("%BYSPACE_HOOK_CLI%" hooks codex <event>) else (if defined BYSPACE_HOOK_CLI ("%BYSPACE_HOOK_CLI%" hooks codex <event>) else (byspace hooks codex <event>)))
 ```
 
-The daemon resolves the current CLI through `BYSPACE_CLI` when its launcher supplies one, or through the npm package shim for standalone installs. Terminal setup exposes that executable as `BYSPACE_HOOK_CLI`. The generated command falls back to bare `byspace`; it no-ops outside BySpace terminals because the terminal-id gate remains first. BySpace also prepends the resolved CLI directory to each terminal `PATH` as a secondary fallback. All other behavior lives in `byspace hooks`: read the env, map the event, POST activity, and no-op/fail-open when anything is missing or unavailable.
+The daemon resolves the current CLI through `BYSPACE_CLI` when its launcher supplies one, or from the running `byspace` executable. Terminal setup exposes that executable as `BYSPACE_HOOK_CLI`. The generated command falls back to bare `byspace`; it no-ops outside BySpace terminals because the terminal-id gate remains first. BySpace also prepends the resolved CLI directory to each terminal `PATH` as a secondary fallback. All other behavior lives in `byspace hooks`: read the env, map the event, POST activity, and no-op/fail-open when anything is missing or unavailable.
 
 If one provider installation fails, daemon startup, terminal spawn, and reconciliation of the other providers continue.

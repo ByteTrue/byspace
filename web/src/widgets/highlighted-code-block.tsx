@@ -1,4 +1,4 @@
-// A fenced code block: shadcn's CodeBlock with @bytetrue/highlight colours and its copy button.
+// A fenced code block: shadcn's CodeBlock with @/highlight colours and its copy button.
 // `variant` picks the fence or indented-block margins.
 import { memo, useMemo, type ReactNode } from "react";
 import {
@@ -19,7 +19,7 @@ import {
 } from "@/ui/code-block";
 
 // Fence info strings ("```ts", "```typescript", "```ts {1,3}") map to the
-// extension-based parser table in @bytetrue/highlight. Aliases here only
+// extension-based parser table in @/highlight. Aliases here only
 // cover names that don't already match an extension key in parsers.ts.
 const LANGUAGE_ALIASES: Record<string, string> = {
   typescript: "ts",
