@@ -1235,6 +1235,7 @@ export const zhCN: TranslationResources = {
     create: "创建",
     isolation: {
       local: "本地",
+      localAlreadyOpen: "已打开",
       worktree: "新建 worktree",
       label: "隔离",
     },
@@ -1249,6 +1250,7 @@ export const zhCN: TranslationResources = {
       createWorktreeFailed: "创建 worktree 失败",
       composerStateRequired: "Composer 状态必填",
       selectModel: "请选择模型",
+      nonGitProjectOccupied: "该非 Git 项目已存在一个活跃 workspace。",
     },
     tooltips: {
       project: "Choose the project",

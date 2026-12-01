@@ -188,6 +188,19 @@ func runGit(ctx context.Context, cwd string, args ...string) (string, error) {
 	return runGitInput(ctx, cwd, "", args...)
 }
 
+type gitCommandError struct {
+	err    error
+	stderr string
+}
+
+func (e *gitCommandError) Error() string {
+	return e.stderr
+}
+
+func (e *gitCommandError) Unwrap() error {
+	return e.err
+}
+
 func runGitInput(ctx context.Context, cwd, input string, args ...string) (string, error) {
 	return runGitInputMode(ctx, cwd, input, true, args...)
 }
@@ -216,9 +229,16 @@ func runGitInputMode(ctx context.Context, cwd, input string, trimSpace bool, arg
 		cmd.Stdin = strings.NewReader(input)
 	}
 	var out bytes.Buffer
+	var stderr bytes.Buffer
 	cmd.Stdout = &out
+	cmd.Stderr = &stderr
 	startedAt := time.Now()
 	err := cmd.Run()
+	if err != nil {
+		if stderrMsg := strings.TrimSpace(stderr.String()); stderrMsg != "" {
+			err = &gitCommandError{err: err, stderr: stderrMsg}
+		}
+	}
 	traceGitCommand(cwd, args, startedAt, time.Since(startedAt), out.String(), err)
 	if err != nil {
 		return "", err

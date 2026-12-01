@@ -11,6 +11,7 @@ export interface ComboboxOptionModel {
   label: string;
   description?: string;
   kind?: ComboboxOptionKind;
+  disabled?: boolean;
 }
 
 const DESCRIPTION_FALLBACK_TIER = 99;

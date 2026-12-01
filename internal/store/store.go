@@ -579,6 +579,41 @@ func activeWorkspaceBranch(ws WorkspaceRecord) string {
 	return ""
 }
 
+// ListOccupiedBranchesForRepo returns active workspace branches whose project/repo root matches
+// cwd or mainRepoRoot.
+func (s *Store) ListOccupiedBranchesForRepo(cwd, mainRepoRoot string) []string {
+	targetRoot := strings.TrimSpace(mainRepoRoot)
+	if targetRoot == "" {
+		absCwd := strings.TrimSpace(cwd)
+		if absCwd != "" {
+			if abs, err := filepath.Abs(absCwd); err == nil {
+				absCwd = abs
+			}
+			targetRoot = gitRepoRoot(absCwd)
+			if targetRoot == "" {
+				targetRoot = absCwd
+			}
+		}
+	}
+	if targetRoot == "" {
+		return nil
+	}
+	workspaces, err := s.ListWorkspaces()
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, ws := range workspaces {
+		if ws.ArchivedAt != nil || !workspaceMatchesGitScope(ws, "", targetRoot) {
+			continue
+		}
+		if b := activeWorkspaceBranch(ws); b != "" {
+			out = append(out, b)
+		}
+	}
+	return out
+}
+
 func (s *Store) resolveActiveProjectForDirectory(absCwd, projectID string) (ProjectRecord, error) {
 	if projectID != "" {
 		projects, listErr := s.ListProjects()

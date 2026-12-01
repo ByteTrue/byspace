@@ -694,4 +694,60 @@ describe("reconcileProjectSelection", () => {
 
     expect(resolveProjectSelection(current, selectionContext)).toEqual(manual);
   });
+
+  it("excludes non-git projects that already have an active workspace on the target host", () => {
+    const emptyNonGit: HostProjectListItem = {
+      ...project("empty-non-git"),
+      projectKind: "directory",
+      hosts: [
+        {
+          serverId: "host-a",
+          projectId: "prj_empty",
+          iconWorkingDir: "/plain/empty",
+          worktreeSupport: "unsupported",
+          hasActiveLocalWorkspace: false,
+          activeWorkspaceCount: 0,
+        },
+      ],
+    };
+    const occupiedNonGit: HostProjectListItem = {
+      ...project("occupied-non-git"),
+      projectKind: "directory",
+      hosts: [
+        {
+          serverId: "host-a",
+          projectId: "prj_occupied",
+          iconWorkingDir: "/plain/occupied",
+          worktreeSupport: "unsupported",
+          hasActiveLocalWorkspace: true,
+          activeWorkspaceCount: 1,
+        },
+      ],
+      workspaceKeys: ["host-a:ws_1"],
+    };
+    const occupiedGit: HostProjectListItem = {
+      ...project("occupied-git"),
+      hosts: [
+        {
+          serverId: "host-a",
+          projectId: "prj_git",
+          iconWorkingDir: "/git/repo",
+          worktreeSupport: "supported",
+          hasActiveLocalWorkspace: true,
+          activeWorkspaceCount: 1,
+        },
+      ],
+      workspaceKeys: ["host-a:ws_git"],
+    };
+
+    const selectable = filterWorkspaceProjectsForHost({
+      projects: [emptyNonGit, occupiedNonGit, occupiedGit],
+      serverId: "host-a",
+    });
+
+    expect(selectable.map((entry) => entry.viewKey)).toEqual([
+      emptyNonGit.viewKey,
+      occupiedGit.viewKey,
+    ]);
+  });
 });

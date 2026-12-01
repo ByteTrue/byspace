@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { ComboboxOption as ComboboxOptionType } from "@/widgets/combobox";
+import { isHomeProjectViewKey } from "@/chief/home-workspace";
 import { isWorkspaceArchivePending } from "@/contexts/session-workspace-upserts";
 import {
+  canHostPlacementAcceptNewWorkspace,
   getHostProjectSourceDirectory,
   resolveInitialProject,
   type HostProjectListItem,
@@ -88,7 +90,15 @@ export function useNewWorkspaceProjectPicker({
   routeProjectContextViewKey,
   lastActiveProject,
 }: NewWorkspaceProjectPickerInput): NewWorkspaceProjectPickerState {
-  const selectableProjects = projects;
+  const selectableProjects = useMemo(
+    () =>
+      projects.filter(
+        (project) =>
+          !isHomeProjectViewKey(project.viewKey) &&
+          project.hosts.some((host) => canHostPlacementAcceptNewWorkspace(host)),
+      ),
+    [projects],
+  );
   const initialProject = useMemo(() => {
     const hostProjects = selectableProjects.filter((p) =>
       p.hosts.some((h) => h.serverId === selectedServerId),

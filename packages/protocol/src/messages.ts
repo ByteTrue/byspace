@@ -5168,6 +5168,7 @@ export const BranchSuggestionsResponseSchema = z.object({
         }),
       )
       .optional(),
+    occupiedBranches: z.array(z.string()).optional(),
     error: z.string().nullable(),
     requestId: z.string(),
   }),

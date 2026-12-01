@@ -1129,4 +1129,48 @@ test.describe("New workspace flow", () => {
       await ghRepo.cleanup();
     }
   });
+
+  test("filters PR checkout items whose head branch is occupied while keeping main available for branch-off", async ({
+    page,
+  }) => {
+    const fixture = await createLocalGithubPrFixture();
+    localGithubFixtures.add(fixture);
+    const { pr, mainCheckout } = fixture;
+
+    const openedProject = await openProjectViaDaemon(client, mainCheckout.path);
+    localWorkspaceIds.add(openedProject.workspaceId);
+    localProjectIds.add(openedProject.projectId);
+
+    // Check out the PR's head branch name in an active worktree so it is occupied on disk and in daemon store.
+    const occupying = await client.createWorkspace({
+      source: {
+        kind: "worktree",
+        cwd: mainCheckout.path,
+        projectId: openedProject.projectId,
+        action: "branch-off",
+        baseBranch: "main",
+        worktreeSlug: pr.branch,
+      },
+    });
+    if (!occupying.workspace) {
+      throw new Error(occupying.error ?? "Failed to create occupying worktree for PR head branch");
+    }
+    createdWorktreeDirectories.add(occupying.workspace.workspaceDirectory);
+
+    await gotoAppShell(page);
+    await waitForSidebarHydration(page);
+    await openNewWorkspaceComposer(page, {
+      projectKey: openedProject.projectKey,
+      projectDisplayName: openedProject.projectDisplayName,
+    });
+    await selectWorkspaceIsolation(page, "worktree");
+    await openStartingRefPicker(page);
+
+    // Main stays available for branch-off even though mainCheckout is on main,
+    // while the PR whose head branch is occupied is filtered from checkout options.
+    await expect(page.getByTestId("new-workspace-ref-picker-branch-main")).toBeVisible({
+      timeout: 30_000,
+    });
+    await expect(page.getByTestId(`new-workspace-ref-picker-pr-${pr.number}`)).toHaveCount(0);
+  });
 });

@@ -1260,6 +1260,7 @@ export const en = {
     create: "Create",
     isolation: {
       local: "Local",
+      localAlreadyOpen: "Already open",
       worktree: "New worktree",
       label: "Isolation",
     },
@@ -1274,6 +1275,7 @@ export const en = {
       createWorktreeFailed: "Failed to create worktree",
       composerStateRequired: "Composer state is required",
       selectModel: "Select a model",
+      nonGitProjectOccupied: "An active workspace already exists for this project.",
     },
     tooltips: {
       project: "Choose the project",

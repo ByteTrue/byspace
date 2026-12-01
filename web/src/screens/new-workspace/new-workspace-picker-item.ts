@@ -63,6 +63,16 @@ function divergenceAccessibility(ahead: number, behind: number, counterpart: str
   return `${commitCount(behind)} behind ${counterpart}`;
 }
 
+export function filterCheckoutBranchDetails(
+  details: readonly BranchPickerDetail[],
+  occupiedBranches: ReadonlySet<string> | undefined,
+): BranchPickerDetail[] {
+  if (!occupiedBranches || occupiedBranches.size === 0) {
+    return Array.from(details);
+  }
+  return details.filter((detail) => !occupiedBranches.has(detail.name));
+}
+
 export function buildBranchPickerItems(details: readonly BranchPickerDetail[]): PickerItem[] {
   const items: PickerItem[] = [];
 
@@ -275,6 +285,7 @@ export function buildPickerOptionData(input: {
   branchDetails: readonly BranchPickerDetail[];
   prItems: readonly ForgeSearchItem[];
   baseItem: PickerItem | null;
+  occupiedCheckoutBranches?: ReadonlySet<string>;
 }): PickerOptionData {
   const itemById = new Map<string, PickerItem>();
   const timedOptions: TimedOption[] = [];
@@ -289,8 +300,11 @@ export function buildPickerOptionData(input: {
     });
   }
 
+  const occupied = input.occupiedCheckoutBranches;
   for (const pr of input.prItems) {
-    if (!pr.headRefName) continue;
+    const headBranch = pr.headRefName?.trim();
+    if (!headBranch) continue;
+    if (occupied?.has(headBranch)) continue;
     const id = prPickerOptionId(pr.number);
     itemById.set(id, { kind: "github-pr", item: pr });
     const updatedAtMs = pr.updatedAt ? Date.parse(pr.updatedAt) : 0;

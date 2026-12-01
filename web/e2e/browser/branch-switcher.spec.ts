@@ -179,4 +179,53 @@ test.describe("Branch switcher", () => {
       await workspace.cleanup();
     }
   });
+
+  test("omits branches occupied by another active workspace on the same host", async ({ page }) => {
+    test.setTimeout(90_000);
+    const serverId = getServerId();
+    const workspace = await seedWorkspace({
+      repoPrefix: "branch-occupied-",
+      repo: { branches: ["main", "feat-occupied", "feat-free"] },
+    });
+    let worktreeId: string | null = null;
+
+    try {
+      const worktree = await workspace.client.createWorkspace({
+        source: {
+          kind: "worktree",
+          cwd: workspace.repoPath,
+          projectId: workspace.projectId,
+          action: "checkout",
+          refName: "feat-occupied",
+        },
+      });
+      if (!worktree.workspace) {
+        throw new Error(worktree.error ?? "Failed to create occupying worktree");
+      }
+      worktreeId = worktree.workspace.id;
+
+      await gotoAppShell(page);
+      await waitForSidebarHydration(page);
+      await switchWorkspaceViaSidebar({ page, serverId, workspaceId: workspace.workspaceId });
+      await openChangesPanel(page);
+
+      const trigger = page
+        .getByTestId("changes-repository-header")
+        .getByRole("button", { name: /Current branch: main\b/ })
+        .filter({ visible: true })
+        .first();
+      await trigger.click();
+
+      const picker = page.getByTestId("combobox-desktop-container");
+      await expect(picker).toBeVisible({ timeout: 30_000 });
+      await expect(picker.getByText("main", { exact: true })).toBeVisible();
+      await expect(picker.getByText("feat-free", { exact: true })).toBeVisible();
+      await expect(picker.getByText("feat-occupied", { exact: true })).toHaveCount(0);
+    } finally {
+      if (worktreeId) {
+        await workspace.client.archiveWorkspace(worktreeId).catch(() => undefined);
+      }
+      await workspace.cleanup();
+    }
+  });
 });

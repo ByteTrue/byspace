@@ -7,8 +7,10 @@ import {
   buildBranchPickerItems,
   buildPickerOptionData,
   defaultBasePickerItem,
+  filterCheckoutBranchDetails,
   pinnedBasePickerItem,
   pickerItemToCheckoutRequest,
+  prPickerOptionId,
   resolveNewWorkspaceBaseItem,
   type PickerItem,
 } from "./new-workspace-picker-item";
@@ -438,5 +440,53 @@ describe("resolveNewWorkspaceBaseItem", () => {
         checkoutStatus: null,
       }),
     ).toBeNull();
+  });
+});
+
+describe("occupied checkout branch filtering", () => {
+  it("keeps main and other base branches for branch-off while filtering PRs whose head branch is occupied", () => {
+    const data = buildPickerOptionData({
+      branchDetails: [
+        { name: "main", committerDate: 200, hasLocal: true, hasRemote: true },
+        { name: "feat-other", committerDate: 150, hasLocal: true, hasRemote: false },
+      ],
+      prItems: [
+        {
+          ...prItem,
+          number: 101,
+          title: "Occupied PR",
+          headRefName: "feat-other",
+          url: "https://github.com/acme/repo/pull/101",
+          updatedAt: "2026-01-01T00:00:00Z",
+        },
+        {
+          ...prItem,
+          number: 102,
+          title: "Free PR",
+          headRefName: "feat-free",
+          url: "https://github.com/acme/repo/pull/102",
+          updatedAt: "2026-01-01T00:00:00Z",
+        },
+      ],
+      baseItem: defaultBasePickerItem({ currentBranch: "main" }),
+      occupiedCheckoutBranches: new Set(["main", "feat-other"]),
+    });
+
+    expect(data.options.some((option) => option.id.includes("main"))).toBe(true);
+    expect(data.itemById.has(prPickerOptionId(101))).toBe(false);
+    expect(data.itemById.has(prPickerOptionId(102))).toBe(true);
+  });
+
+  it("filters occupied branches out of checkout-mode branch details", () => {
+    const filtered = filterCheckoutBranchDetails(
+      [
+        { name: "main", committerDate: 200 },
+        { name: "feat-busy", committerDate: 150 },
+        { name: "feat-free", committerDate: 100 },
+      ],
+      new Set(["main", "feat-busy"]),
+    );
+
+    expect(filtered.map((branch) => branch.name)).toEqual(["feat-free"]);
   });
 });

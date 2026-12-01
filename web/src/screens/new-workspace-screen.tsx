@@ -67,9 +67,9 @@ import { generateMessageId } from "@/types/stream";
 import { toErrorMessage } from "@/lib/error-messages";
 import { projectIconPlaceholderLabelFromDisplayName } from "@/utils/project-display-name";
 import {
+  getHostProjectPlacement,
   getHostProjectSourceDirectory,
   getHostProjectId,
-  getWorktreeSupportForHostProject,
   hostProjectFromRoute,
   hostProjectFromWorkspace,
   resolveHostProjectCandidate,
@@ -429,6 +429,7 @@ function PickerOptionItem({
 function IsolationOptionItem({
   optionId,
   label,
+  description,
   selected,
   active,
   disabled,
@@ -438,6 +439,7 @@ function IsolationOptionItem({
 }: {
   optionId: string;
   label: string;
+  description?: string;
   selected: boolean;
   active: boolean;
   disabled: boolean;
@@ -461,6 +463,7 @@ function IsolationOptionItem({
     <ComboboxItem
       testID={`workspace-create-isolation-${optionId}`}
       label={label}
+      description={description}
       selected={selected}
       active={active}
       disabled={disabled}
@@ -692,16 +695,19 @@ interface WorkspaceIsolationState {
   setIsolation: (value: "local" | "worktree") => void;
   effectiveIsolation: "local" | "worktree";
   canCreateWorktree: boolean;
+  canSelectLocal: boolean;
   showRefPicker: boolean;
 }
 
 // Preserve the user's worktree choice while route metadata is provisional. Once
-// the authoritative placement arrives, unsupported projects fall back to local.
+// the authoritative placement arrives, unsupported projects fall back to local, and
+// git projects with an active Local workspace switch to worktree isolation.
 function useWorkspaceIsolation(input: {
   worktreeSupport: "supported" | "unsupported" | "unknown";
   projectIsolation?: "local" | "worktree" | null;
+  hasActiveLocalWorkspace?: boolean;
 }): WorkspaceIsolationState {
-  const { worktreeSupport, projectIsolation } = input;
+  const { worktreeSupport, projectIsolation, hasActiveLocalWorkspace = false } = input;
   // Precedence: manual pick > project default (issue 068) > remembered global choice.
   // A manual in-screen pick overrides the defaults until the screen remounts.
   const { preferences, updatePreferences } = useFormPreferences();
@@ -709,14 +715,16 @@ function useWorkspaceIsolation(input: {
   // Precedence: manual pick > project default (issue 068) > remembered global choice > local.
   const isolation = manualIsolation ?? projectIsolation ?? preferences.isolation ?? "local";
   const canCreateWorktree = worktreeSupport !== "unsupported";
-  const isWorktree = isolation === "worktree" && canCreateWorktree;
+  const canSelectLocal = !hasActiveLocalWorkspace;
+  const isWorktree = canCreateWorktree && (!canSelectLocal || isolation === "worktree");
 
   const setIsolation = useCallback(
     (value: "local" | "worktree") => {
+      if (value === "local" && !canSelectLocal) return;
       setManualIsolation(value);
       void updatePreferences({ isolation: value });
     },
-    [updatePreferences],
+    [canSelectLocal, updatePreferences],
   );
 
   return {
@@ -724,6 +732,7 @@ function useWorkspaceIsolation(input: {
     setIsolation,
     effectiveIsolation: isWorktree ? "worktree" : "local",
     canCreateWorktree,
+    canSelectLocal,
     showRefPicker: isWorktree,
   };
 }
@@ -757,6 +766,235 @@ function normalizeBranchDetails(
   if (details && details.length > 0) return details;
   const names = data?.branches ?? [];
   return names.map((name) => ({ name, committerDate: 0 }));
+}
+
+function resolveSelectedHostPlacementState(
+  selectedProject: HostProjectListItem | null,
+  selectedServerId: string,
+) {
+  const placement = selectedProject
+    ? getHostProjectPlacement(selectedProject, selectedServerId)
+    : null;
+  const worktreeSupport = placement?.worktreeSupport ?? "unsupported";
+  const hasActiveLocalWorkspace = Boolean(placement?.hasActiveLocalWorkspace);
+  return {
+    placement,
+    worktreeSupport,
+    hasActiveLocalWorkspace,
+    occupiedBranches: placement?.occupiedBranches,
+  };
+}
+
+function resolveDisplayedNewWorkspaceError(input: {
+  errorMessage: string | null;
+  isOccupiedNonGitProject: boolean;
+  t: TFunction;
+}): string | null {
+  if (input.errorMessage) return input.errorMessage;
+  if (input.isOccupiedNonGitProject) return input.t("newWorkspace.errors.nonGitProjectOccupied");
+  return null;
+}
+
+function resolveAvailableWorkspaceHosts(input: {
+  allHosts: HostProfile[];
+  projects: readonly HostProjectListItem[];
+  selectedProject: HostProjectListItem | null;
+  isProjectSelectionLocked: boolean;
+}): HostProfile[] {
+  const { allHosts, projects, selectedProject, isProjectSelectionLocked } = input;
+  if (!isProjectSelectionLocked || !selectedProject) {
+    return allHosts;
+  }
+  const projectHostServerIds = new Set<string>();
+  for (const host of selectedProject.hosts) {
+    projectHostServerIds.add(host.serverId);
+  }
+  if (selectedProject.projectKey !== null) {
+    for (const project of projects) {
+      if (project.projectKey !== selectedProject.projectKey) {
+        continue;
+      }
+      for (const host of project.hosts) {
+        projectHostServerIds.add(host.serverId);
+      }
+    }
+  }
+  const matched = allHosts.filter((h) => projectHostServerIds.has(h.serverId));
+  return matched.length > 0 ? matched : allHosts;
+}
+
+function buildOccupiedCheckoutBranches(input: {
+  placementOccupied?: readonly string[];
+  checkoutBranch?: string | null;
+  serverOccupied?: readonly string[];
+}): Set<string> {
+  const occupied = new Set<string>(input.placementOccupied ?? []);
+  const mainBranch = input.checkoutBranch?.trim();
+  if (mainBranch) {
+    occupied.add(mainBranch);
+  }
+  for (const branch of input.serverOccupied ?? []) {
+    const trimmed = branch.trim();
+    if (trimmed) {
+      occupied.add(trimmed);
+    }
+  }
+  return occupied;
+}
+
+function buildIsolationOptions(input: {
+  t: TFunction;
+  canCreateWorktree: boolean;
+  canSelectLocal: boolean;
+}): ComboboxOptionType[] {
+  const localOption: ComboboxOptionType = {
+    id: "local",
+    label: isolationLabel(input.t, "local"),
+    ...(input.canSelectLocal
+      ? {}
+      : {
+          disabled: true,
+          description: input.t("newWorkspace.isolation.localAlreadyOpen"),
+        }),
+  };
+  if (!input.canCreateWorktree) return [localOption];
+  return [localOption, { id: "worktree", label: isolationLabel(input.t, "worktree") }];
+}
+
+function useNewWorkspaceRefPickerData(input: {
+  client: ReturnType<typeof useHostRuntimeClient>;
+  clientReady: boolean;
+  pickerQueryEnabled: boolean;
+  selectedServerId: string;
+  selectedSourceDirectory: string | null;
+  debouncedPickerSearchQuery: string;
+  pinnedBaseBranch: string | null;
+  selectedItem: PickerItem | null;
+  checkoutStatus: ReturnType<typeof useCheckoutStatusQuery>["status"];
+  placementOccupiedBranches?: readonly string[];
+  withConnectedClient: () => DaemonClient;
+}) {
+  const {
+    client,
+    clientReady,
+    pickerQueryEnabled,
+    selectedServerId,
+    selectedSourceDirectory,
+    debouncedPickerSearchQuery,
+    pinnedBaseBranch,
+    selectedItem,
+    checkoutStatus,
+    placementOccupiedBranches,
+    withConnectedClient,
+  } = input;
+  const hasSelectedSourceDirectory = selectedSourceDirectory !== null;
+
+  const branchSuggestionsQuery = useQuery({
+    queryKey: [
+      "branch-suggestions",
+      selectedServerId,
+      selectedSourceDirectory,
+      debouncedPickerSearchQuery,
+    ],
+    queryFn: async () => {
+      if (!selectedSourceDirectory) {
+        throw new Error("Choose a project");
+      }
+      return withConnectedClient().getBranchSuggestions({
+        cwd: selectedSourceDirectory,
+        query: debouncedPickerSearchQuery || undefined,
+        limit: 20,
+      });
+    },
+    enabled: pickerQueryEnabled,
+    staleTime: 15_000,
+  });
+
+  const pinnedBaseQueryEnabled = useMemo(
+    () => Boolean(pinnedBaseBranch) && clientReady && hasSelectedSourceDirectory,
+    [pinnedBaseBranch, clientReady, hasSelectedSourceDirectory],
+  );
+  const pinnedBaseBranchQuery = useQuery({
+    queryKey: ["pinned-base-branch", selectedServerId, selectedSourceDirectory, pinnedBaseBranch],
+    queryFn: async () => {
+      if (!selectedSourceDirectory || !pinnedBaseBranch) {
+        throw new Error("No pinned base branch");
+      }
+      return withConnectedClient().getBranchSuggestions({
+        cwd: selectedSourceDirectory,
+        query: pinnedBaseBranch,
+        limit: 20,
+      });
+    },
+    enabled: pinnedBaseQueryEnabled,
+    staleTime: 15_000,
+  });
+
+  const githubPrSearchQuery = useForgeSearchQuery({
+    client,
+    serverId: selectedServerId,
+    cwd: selectedSourceDirectory ?? "",
+    query: debouncedPickerSearchQuery,
+    kinds: ["change_request"],
+    enabled: pickerQueryEnabled,
+  });
+
+  const branchDetails = useMemo(
+    () => normalizeBranchDetails(branchSuggestionsQuery.data),
+    [branchSuggestionsQuery.data],
+  );
+  const forgeSearchAuthenticated =
+    !githubPrSearchQuery.data || githubPrSearchQuery.data.authState === "authenticated";
+  const prItems: ForgeSearchItem[] = useMemo(() => {
+    if (!forgeSearchAuthenticated) return [];
+    return githubPrSearchQuery.data?.items ?? [];
+  }, [forgeSearchAuthenticated, githubPrSearchQuery.data?.items]);
+
+  const pinnedBaseItem = useMemo(
+    () =>
+      pinnedBasePickerItem(normalizeBranchDetails(pinnedBaseBranchQuery.data), pinnedBaseBranch),
+    [pinnedBaseBranch, pinnedBaseBranchQuery.data],
+  );
+  const baseItem = useMemo(
+    () => resolveNewWorkspaceBaseItem({ selectedItem, pinnedBaseItem, checkoutStatus }),
+    [checkoutStatus, pinnedBaseItem, selectedItem],
+  );
+  const occupiedCheckoutBranches = useMemo(
+    () =>
+      buildOccupiedCheckoutBranches({
+        placementOccupied: placementOccupiedBranches,
+        checkoutBranch: checkoutStatus?.currentBranch,
+        serverOccupied: branchSuggestionsQuery.data?.occupiedBranches,
+      }),
+    [
+      branchSuggestionsQuery.data?.occupiedBranches,
+      checkoutStatus?.currentBranch,
+      placementOccupiedBranches,
+    ],
+  );
+  const { options, itemById, selectedOptionId }: PickerOptionData = useMemo(
+    () =>
+      buildPickerOptionData({
+        branchDetails,
+        prItems,
+        baseItem,
+        occupiedCheckoutBranches,
+      }),
+    [baseItem, branchDetails, occupiedCheckoutBranches, prItems],
+  );
+  const triggerLabel = useMemo(() => {
+    const displayItem = itemById.get(selectedOptionId);
+    return displayItem ? pickerItemLabel(displayItem) : "main";
+  }, [itemById, selectedOptionId]);
+
+  return {
+    pinnedBaseItem,
+    options,
+    itemById,
+    selectedOptionId,
+    triggerLabel,
+    isPickerFetching: branchSuggestionsQuery.isFetching || githubPrSearchQuery.isFetching,
+  };
 }
 
 /**
@@ -1758,27 +1996,16 @@ export function NewWorkspaceScreen({
   // Host options: a pinned project (manual pick or routed context) only offers
   // hosts that have it — including equivalent clones on other hosts (same
   // projectKey). An auto-carried project never restricts the host list.
-  const availableHosts = useMemo(() => {
-    if (!isProjectSelectionLocked || !selectedProject) {
-      return allHosts;
-    }
-    const projectHostServerIds = new Set<string>();
-    for (const host of selectedProject.hosts) {
-      projectHostServerIds.add(host.serverId);
-    }
-    if (selectedProject.projectKey !== null) {
-      for (const project of projects) {
-        if (project.projectKey !== selectedProject.projectKey) {
-          continue;
-        }
-        for (const host of project.hosts) {
-          projectHostServerIds.add(host.serverId);
-        }
-      }
-    }
-    const matched = allHosts.filter((h) => projectHostServerIds.has(h.serverId));
-    return matched.length > 0 ? matched : allHosts;
-  }, [allHosts, projects, selectedProject, isProjectSelectionLocked]);
+  const availableHosts = useMemo(
+    () =>
+      resolveAvailableWorkspaceHosts({
+        allHosts,
+        projects,
+        selectedProject,
+        isProjectSelectionLocked,
+      }),
+    [allHosts, isProjectSelectionLocked, projects, selectedProject],
+  );
 
   const projectIconTargets = useMemo(
     () => buildNewWorkspaceProjectIconTargets(projects, selectedServerId),
@@ -1839,102 +2066,32 @@ export function NewWorkspaceScreen({
     cwd: selectedSourceDirectory ?? "",
   });
 
-  const worktreeSupport = selectedProject
-    ? getWorktreeSupportForHostProject({ project: selectedProject, serverId: selectedServerId })
-    : "unsupported";
+  const selectedHostPlacement = resolveSelectedHostPlacementState(
+    selectedProject,
+    selectedServerId,
+  );
+  const worktreeSupport = selectedHostPlacement.worktreeSupport;
+  const hasActiveLocalWorkspace = selectedHostPlacement.hasActiveLocalWorkspace;
   const isPending = isNewWorkspacePending({ pendingAction, isDraftHandoffActive });
-  const { effectiveIsolation, setIsolation, canCreateWorktree, showRefPicker } =
-    useWorkspaceIsolation({ worktreeSupport, projectIsolation });
+  const { effectiveIsolation, setIsolation, canCreateWorktree, canSelectLocal, showRefPicker } =
+    useWorkspaceIsolation({ worktreeSupport, projectIsolation, hasActiveLocalWorkspace });
+  const isOccupiedNonGitProject =
+    selectedHostPlacement.placement !== null && !canCreateWorktree && !canSelectLocal;
 
-  const branchSuggestionsQuery = useQuery({
-    queryKey: [
-      "branch-suggestions",
+  const { pinnedBaseItem, options, itemById, selectedOptionId, triggerLabel, isPickerFetching } =
+    useNewWorkspaceRefPickerData({
+      client,
+      clientReady,
+      pickerQueryEnabled,
       selectedServerId,
       selectedSourceDirectory,
       debouncedPickerSearchQuery,
-    ],
-    queryFn: async () => {
-      if (!selectedSourceDirectory) {
-        throw new Error("Choose a project");
-      }
-      const connectedClient = withConnectedClient();
-      return connectedClient.getBranchSuggestions({
-        cwd: selectedSourceDirectory,
-        query: debouncedPickerSearchQuery || undefined,
-        limit: 20,
-      });
-    },
-    enabled: pickerQueryEnabled,
-    staleTime: 15_000,
-  });
-
-  // The project's pinned base branch (issue 068) resolves through its own exact-name query
-  // rather than the picker's list: that list is search-filtered and capped at 20, so a pin
-  // ranked below the window or absent from the current search would silently fall back to
-  // the checkout's default. The server filters suggestions by substring, so the exact name
-  // matches as long as the branch still exists.
-  const pinnedBaseQueryEnabled = useMemo(
-    () => Boolean(pinnedBaseBranch) && clientReady && hasSelectedSourceDirectory,
-    [pinnedBaseBranch, clientReady, hasSelectedSourceDirectory],
-  );
-  const pinnedBaseBranchQuery = useQuery({
-    queryKey: ["pinned-base-branch", selectedServerId, selectedSourceDirectory, pinnedBaseBranch],
-    queryFn: async () => {
-      if (!selectedSourceDirectory || !pinnedBaseBranch) {
-        throw new Error("No pinned base branch");
-      }
-      return withConnectedClient().getBranchSuggestions({
-        cwd: selectedSourceDirectory,
-        query: pinnedBaseBranch,
-        limit: 20,
-      });
-    },
-    enabled: pinnedBaseQueryEnabled,
-    staleTime: 15_000,
-  });
-
-  const githubPrSearchQuery = useForgeSearchQuery({
-    client,
-    serverId: selectedServerId,
-    cwd: selectedSourceDirectory ?? "",
-    query: debouncedPickerSearchQuery,
-    kinds: ["change_request"],
-    enabled: pickerQueryEnabled,
-  });
-
-  const branchDetails = useMemo(
-    () => normalizeBranchDetails(branchSuggestionsQuery.data),
-    [branchSuggestionsQuery.data],
-  );
-  const forgeSearchAuthenticated =
-    !githubPrSearchQuery.data || githubPrSearchQuery.data.authState === "authenticated";
-  const prItems: ForgeSearchItem[] = useMemo(() => {
-    if (!forgeSearchAuthenticated) return [];
-    return githubPrSearchQuery.data?.items ?? [];
-  }, [forgeSearchAuthenticated, githubPrSearchQuery.data?.items]);
-
-  const pinnedBaseItem = useMemo(
-    () =>
-      pinnedBasePickerItem(normalizeBranchDetails(pinnedBaseBranchQuery.data), pinnedBaseBranch),
-    [pinnedBaseBranch, pinnedBaseBranchQuery.data],
-  );
-  const baseItem = useMemo(
-    () => resolveNewWorkspaceBaseItem({ selectedItem, pinnedBaseItem, checkoutStatus }),
-    [checkoutStatus, pinnedBaseItem, selectedItem],
-  );
-  const { options, itemById, selectedOptionId }: PickerOptionData = useMemo(
-    () =>
-      buildPickerOptionData({
-        branchDetails,
-        prItems,
-        baseItem,
-      }),
-    [baseItem, branchDetails, prItems],
-  );
-  const triggerLabel = useMemo(() => {
-    const displayItem = itemById.get(selectedOptionId);
-    return displayItem ? pickerItemLabel(displayItem) : "main";
-  }, [itemById, selectedOptionId]);
+      pinnedBaseBranch,
+      selectedItem,
+      checkoutStatus,
+      placementOccupiedBranches: selectedHostPlacement.occupiedBranches,
+      withConnectedClient,
+    });
   const selectPickerItem = useCallback(
     (item: PickerItem) => {
       const nextAttachments = syncPickerPrAttachment({
@@ -2049,18 +2206,18 @@ export function NewWorkspaceScreen({
 
   // "New worktree" is omitted entirely (not disabled) when the project isn't a
   // git checkout, since worktree isolation is impossible there.
-  const isolationOptions = useMemo<ComboboxOptionType[]>(() => {
-    const localOption = { id: "local", label: isolationLabel(t, "local") };
-    if (!canCreateWorktree) return [localOption];
-    return [localOption, { id: "worktree", label: isolationLabel(t, "worktree") }];
-  }, [canCreateWorktree, t]);
+  const isolationOptions = useMemo<ComboboxOptionType[]>(
+    () => buildIsolationOptions({ t, canCreateWorktree, canSelectLocal }),
+    [canCreateWorktree, canSelectLocal, t],
+  );
 
   const handleSelectIsolationOption = useCallback(
     (id: string) => {
+      if (id !== "worktree" && !canSelectLocal) return;
       setIsolation(id === "worktree" ? "worktree" : "local");
       setIsolationPickerOpen(false);
     },
-    [setIsolation],
+    [canSelectLocal, setIsolation],
   );
 
   const renderIsolationOption = useCallback(
@@ -2079,9 +2236,10 @@ export function NewWorkspaceScreen({
         <IsolationOptionItem
           optionId={option.id}
           label={option.label}
+          description={option.description}
           selected={selected}
           active={active}
-          disabled={isPending}
+          disabled={isPending || Boolean(option.disabled)}
           onPress={onPress}
           iconColor={theme.colors.foregroundMuted}
           iconSize={theme.iconSize.sm}
@@ -2122,6 +2280,9 @@ export function NewWorkspaceScreen({
       if (!selectedSourceDirectory) {
         throw new Error("Choose a host for this project");
       }
+      if (isOccupiedNonGitProject) {
+        throw new Error(t("newWorkspace.errors.nonGitProjectOccupied"));
+      }
       const connectedClient = withConnectedClient();
       const createsWorktree = effectiveIsolation === "worktree";
       const checkoutStatusForCreate = createsWorktree
@@ -2160,6 +2321,7 @@ export function NewWorkspaceScreen({
     [
       createdWorkspace,
       effectiveIsolation,
+      isOccupiedNonGitProject,
       mergeWorkspaces,
       queryClient,
       pinnedBaseItem,
@@ -2362,10 +2524,9 @@ export function NewWorkspaceScreen({
     [composerState, isPending],
   );
 
-  const pickerEmptyText =
-    branchSuggestionsQuery.isFetching || githubPrSearchQuery.isFetching
-      ? t("newWorkspace.refPicker.searching")
-      : t("newWorkspace.refPicker.noMatchingRefs");
+  const pickerEmptyText = isPickerFetching
+    ? t("newWorkspace.refPicker.searching")
+    : t("newWorkspace.refPicker.noMatchingRefs");
 
   const formStack = useNewWorkspaceFormStack({
     isCompact,
@@ -2431,6 +2592,11 @@ export function NewWorkspaceScreen({
   });
 
   const screenHeaderLeft = useMemo(() => <SidebarMenuToggle />, []);
+  const displayedError = resolveDisplayedNewWorkspaceError({
+    errorMessage,
+    isOccupiedNonGitProject,
+    t,
+  });
 
   return (
     <FileDropZone className="flex min-h-0 flex-1 flex-col bg-background select-none">
@@ -2504,8 +2670,8 @@ export function NewWorkspaceScreen({
                 agentControls={agentControlsWithDisabled}
               />
             )}
-            {errorMessage ? (
-              <p className="text-sm leading-5 text-destructive">{errorMessage}</p>
+            {displayedError ? (
+              <p className="text-sm leading-5 text-destructive">{displayedError}</p>
             ) : null}
           </KeyboardTranslateView>
         </div>

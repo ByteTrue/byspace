@@ -71,7 +71,9 @@ test.describe("Workspace multiplicity creation flow", () => {
     await client?.close().catch(() => undefined);
   });
 
-  test("rejects a second Local workspace on an already active git checkout", async ({ page }) => {
+  test("disables Local isolation and defaults to New worktree when a Git project has an active Local workspace", async ({
+    page,
+  }) => {
     const seeded: SeededWorkspace = await seedWorkspace({
       repoPrefix: "multiplicity-local-git-",
     });
@@ -102,16 +104,17 @@ test.describe("Workspace multiplicity creation flow", () => {
 
       await openGlobalNewWorkspaceComposer(page);
       await selectNewWorkspaceProject(page, project);
-      await selectWorkspaceIsolation(page, "local");
-      await submitNewWorkspaceEmpty(page);
 
-      await expect(page).toHaveURL(/\/new(?:\?.*)?$/);
-      await expect(page.locator("p.text-destructive").first()).toBeVisible({ timeout: 30_000 });
+      const trigger = page.getByTestId("workspace-create-isolation-trigger");
+      await expect(trigger).toBeVisible({ timeout: 30_000 });
+      await expect(trigger).toContainText("New worktree");
+      await trigger.click();
 
-      const projectWorkspaces = (
-        await seeded.client.fetchWorkspaces({ filter: { projectId: seeded.projectId } })
-      ).entries;
-      expect(projectWorkspaces.map((entry) => entry.id)).toEqual([seeded.workspaceId]);
+      const localOption = page.getByTestId("workspace-create-isolation-local");
+      await expect(localOption).toBeVisible({ timeout: 30_000 });
+      await expect(localOption).toHaveAttribute("aria-disabled", "true");
+      await localOption.click({ force: true });
+      await expect(trigger).toContainText("New worktree");
 
       await gotoWorkspace(page, seeded.workspaceId);
       await openFilesTab(page);
@@ -168,17 +171,14 @@ test.describe("Workspace multiplicity creation flow", () => {
     }
   });
 
-  test("rejects a second workspace on an occupied non-git project", async ({ page }) => {
+  test("blocks creating a second workspace on an occupied non-git project", async ({ page }) => {
     const seeded: SeededWorkspace = await seedWorkspace({
       repoPrefix: "multiplicity-local-nongit-",
       git: false,
     });
 
     try {
-      const project = {
-        projectKey: seeded.projectKey,
-        projectDisplayName: seeded.projectDisplayName,
-      };
+      const projectViewKey = projectEquivalenceViewKey(seeded.projectKey);
 
       const duplicate = await seeded.client.createWorkspace({
         source: {
@@ -194,19 +194,38 @@ test.describe("Workspace multiplicity creation flow", () => {
 
       await gotoAppShell(page);
       await waitForSidebarHydration(page);
-      await expect(
-        page.getByTestId(`sidebar-project-row-${projectEquivalenceViewKey(seeded.projectKey)}`),
-      ).toBeVisible({ timeout: 30_000 });
+      const projectRow = page.getByTestId(`sidebar-project-row-${projectViewKey}`);
+      await expect(projectRow).toBeVisible({ timeout: 30_000 });
       await expect(page.getByTestId(workspaceRowTestId(seeded.workspaceId))).toBeVisible({
         timeout: 30_000,
       });
 
-      await openGlobalNewWorkspaceComposer(page);
-      await selectNewWorkspaceProject(page, project);
-      await submitNewWorkspaceEmpty(page);
+      // Hovering an occupied non-git project does not offer creating another workspace.
+      await projectRow.hover();
+      await expect(page.getByTestId(`sidebar-project-new-worktree-${projectViewKey}`)).toHaveCount(
+        0,
+      );
 
-      await expect(page).toHaveURL(/\/new(?:\?.*)?$/);
+      // The New Workspace project picker omits the occupied non-git project.
+      await openGlobalNewWorkspaceComposer(page);
+      await page.getByTestId("new-workspace-project-picker-trigger").click();
+      await expect(
+        page.getByTestId(`new-workspace-project-picker-option-${projectViewKey}`),
+      ).toHaveCount(0);
+      await page.keyboard.press("Escape");
+
+      // Routing directly to the occupied non-git project shows an error and rejects creation.
+      const query = new URLSearchParams({
+        serverId: getServerId(),
+        projectId: seeded.projectId,
+        dir: seeded.repoPath,
+        name: seeded.projectDisplayName,
+      });
+      await page.goto(`/new?${query.toString()}`);
       await expect(page.locator("p.text-destructive").first()).toBeVisible({ timeout: 30_000 });
+      await submitNewWorkspaceEmpty(page);
+      await expect(page).toHaveURL(/\/new(?:\?.*)?$/);
+
       const projectWorkspaces = (
         await seeded.client.fetchWorkspaces({ filter: { projectId: seeded.projectId } })
       ).entries;

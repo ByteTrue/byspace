@@ -44,6 +44,30 @@ export function describeBranchSuggestion(
   return parts.length > 0 ? parts.join(" • ") : undefined;
 }
 
+export function buildBranchSwitcherOptions(input: {
+  branchDetails?: ReadonlyArray<BranchSuggestionOption>;
+  branches?: readonly string[];
+  occupiedBranches?: readonly string[];
+  currentBranchName: string | null;
+  labels: BranchSuggestionLabels;
+}): BranchSwitcherOption[] {
+  const occupied = new Set(input.occupiedBranches ?? []);
+  const isAvailable = (name: string) => name === input.currentBranchName || !occupied.has(name);
+
+  if (input.branchDetails && input.branchDetails.length > 0) {
+    return input.branchDetails
+      .filter((branch) => isAvailable(branch.name))
+      .map((branch) => ({
+        id: branch.name,
+        label: branch.name,
+        description: describeBranchSuggestion(branch, input.labels),
+        scope: resolveBranchSuggestionScope(branch),
+      }));
+  }
+  const branches = input.branches ?? [];
+  return branches.filter(isAvailable).map((name) => ({ id: name, label: name }));
+}
+
 interface UseBranchSwitcherInput {
   client: DaemonClient | null;
   normalizedServerId: string;
@@ -110,18 +134,14 @@ export function useBranchSwitcher({
       local: t("branchSwitcher.localBranch"),
       remote: t("branchSwitcher.remoteBranch"),
     };
-    const branchDetails = branchSuggestionsQuery.data?.branchDetails;
-    if (branchDetails && branchDetails.length > 0) {
-      return branchDetails.map((branch) => ({
-        id: branch.name,
-        label: branch.name,
-        description: describeBranchSuggestion(branch, labels),
-        scope: resolveBranchSuggestionScope(branch),
-      }));
-    }
-    const branches = branchSuggestionsQuery.data?.branches ?? [];
-    return branches.map((name) => ({ id: name, label: name }));
-  }, [branchSuggestionsQuery.data, t]);
+    return buildBranchSwitcherOptions({
+      branchDetails: branchSuggestionsQuery.data?.branchDetails,
+      branches: branchSuggestionsQuery.data?.branches,
+      occupiedBranches: branchSuggestionsQuery.data?.occupiedBranches,
+      currentBranchName,
+      labels,
+    });
+  }, [branchSuggestionsQuery.data, currentBranchName, t]);
 
   const stashListQueryKey = useMemo(
     () => ["stashList", normalizedServerId, normalizedWorkspaceId] as const,

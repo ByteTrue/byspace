@@ -67,20 +67,18 @@ function project(overrides: ProjectOverrides = {}): SidebarProjectEntry {
 }
 
 describe("buildSidebarProjectRowModel", () => {
-  it("renders a non-git single-workspace project section with the new workspace action", () => {
+  it("hides the new workspace action when a non-git project already has an active workspace", () => {
     const result = buildSidebarProjectRowModel({
       project: project({
         projectKind: "directory",
-        workspaces: [workspace({ workspaceId: "ws-non-git", workspaceKind: "local_checkout" })],
+        hosts: [{ serverId: "srv", iconWorkingDir: "/repo", worktreeSupport: "unsupported" }],
+        workspaces: [workspace({ workspaceId: "ws-non-git", workspaceKind: "directory" })],
       }),
     });
 
     expect(result).toEqual({
       kind: "project_section",
-      trailingAction: {
-        kind: "new_workspace",
-        target: { serverId: "srv", projectId: "project-srv", iconWorkingDir: "/repo" },
-      },
+      trailingAction: { kind: "none" },
     });
   });
 

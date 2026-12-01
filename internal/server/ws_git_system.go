@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 
 	"github.com/ByteTrue/byspace/internal/proc"
 	"regexp"
@@ -47,6 +48,36 @@ func checkoutErr(msg string) map[string]any {
 	}
 }
 
+func (s *Server) occupiedBranchesForCwd(ctx context.Context, cwd string) []string {
+	seen := make(map[string]struct{})
+	add := func(branch string) {
+		b := strings.TrimSpace(branch)
+		if b != "" && b != "HEAD" {
+			seen[b] = struct{}{}
+		}
+	}
+	mainRepoRoot := ""
+	if worktrees, err := workspace.ListWorktrees(ctx, cwd); err == nil {
+		if len(worktrees) > 0 {
+			mainRepoRoot = worktrees[0].WorktreePath
+		}
+		for _, wt := range worktrees {
+			add(wt.Branch)
+		}
+	}
+	if s != nil && s.store != nil {
+		for _, b := range s.store.ListOccupiedBranchesForRepo(cwd, mainRepoRoot) {
+			add(b)
+		}
+	}
+	out := make([]string, 0, len(seen))
+	for b := range seen {
+		out = append(out, b)
+	}
+	sort.Strings(out)
+	return out
+}
+
 // classifyCheckoutError maps git's own wording onto the protocol's codes.
 func classifyCheckoutError(msg string) string {
 	lowered := strings.ToLower(msg)
@@ -57,6 +88,8 @@ func classifyCheckoutError(msg string) string {
 	case strings.Contains(lowered, "would be overwritten"),
 		strings.Contains(lowered, "not allowed"),
 		strings.Contains(lowered, "refusing to"),
+		strings.Contains(lowered, "already checked out"),
+		strings.Contains(lowered, "already used by worktree"),
 		strings.Contains(lowered, "permission denied"):
 		return CheckoutErrNotAllowed
 	case strings.Contains(lowered, "merge conflict"),
@@ -165,14 +198,16 @@ func (s *Server) handleGitParityOps(ctx context.Context, sink frameSink, msgType
 		for _, suggestion := range suggestions {
 			branches = append(branches, suggestion.Name)
 		}
+		occupiedBranches := s.occupiedBranchesForCwd(ctx, suggestCwd)
 		_ = sendSessionMsg(ctx, sink, "branch_suggestions_response", map[string]any{
 			"branches": branches,
 			// The picker labels each row "Local", "Remote" or "Local • Remote" from these two flags, and shows how
 			// far the two sides have diverged. Sending an empty list dropped every annotation and, worse, hid any
 			// branch that existed only on origin — it was not in `branches` either.
-			"branchDetails": suggestions,
-			"error":         nil,
-			"requestId":     base.RequestID,
+			"branchDetails":    suggestions,
+			"occupiedBranches": occupiedBranches,
+			"error":            nil,
+			"requestId":        base.RequestID,
 		})
 
 	case "checkout_switch_branch_request":
@@ -251,10 +286,11 @@ func (s *Server) handleGitParityOps(ctx context.Context, sink frameSink, msgType
 		// field for it, so it travels as a separate update the client already understands.
 		if refs, nonRemote, fetchErr := workspace.FetchRemote(ctx, base.Cwd); fetchErr == nil && (len(refs) > 0 || nonRemote) {
 			_ = sendSessionMsg(ctx, sink, "branch_suggestions_response", map[string]any{
-				"requestId":     base.RequestID,
-				"branches":      listLocalBranches(ctx, base.Cwd),
-				"branchDetails": []any{},
-				"error":         nil,
+				"requestId":        base.RequestID,
+				"branches":         listLocalBranches(ctx, base.Cwd),
+				"branchDetails":    []any{},
+				"occupiedBranches": s.occupiedBranchesForCwd(ctx, base.Cwd),
+				"error":            nil,
 			})
 			s.broadcastCheckoutStatusUpdate(ctx, base.Cwd)
 		}
