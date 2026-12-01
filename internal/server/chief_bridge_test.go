@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+	"time"
 
 	agentlabels "github.com/ByteTrue/byspace/internal/agent/labels"
 	"github.com/ByteTrue/byspace/internal/store"
@@ -137,6 +138,54 @@ func TestChiefBridgeEnsureMainAgentConcurrent(t *testing.T) {
 	}
 	if mainIDs[0] != mainID {
 		t.Fatalf("persisted main session is %q, callers got %q", mainIDs[0], mainID)
+	}
+}
+
+func TestChiefBridgeEnsureMainAgentReusesSessionDuringBroadcast(t *testing.T) {
+	srv := newTestServer(t, t.TempDir())
+	broadcastStarted := make(chan struct{}, 1)
+	resumeBroadcast := make(chan struct{})
+	sink := &recordingSink{onText: func(string) {
+		select {
+		case broadcastStarted <- struct{}{}:
+			<-resumeBroadcast
+		default:
+		}
+	}}
+	srv.mu.Lock()
+	srv.clients[sink] = true
+	srv.mu.Unlock()
+
+	created := make(chan error, 1)
+	go func() {
+		_, err := srv.chief.EnsureMainAgent()
+		created <- err
+	}()
+	defer func() {
+		close(resumeBroadcast)
+		if err := <-created; err != nil {
+			t.Errorf("create main session: %v", err)
+		}
+	}()
+
+	select {
+	case <-broadcastStarted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("main session broadcast did not start")
+	}
+
+	reused := make(chan error, 1)
+	go func() {
+		_, err := srv.chief.EnsureMainAgent()
+		reused <- err
+	}()
+	select {
+	case err := <-reused:
+		if err != nil {
+			t.Fatalf("reuse main session: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("main session resolution waited for the broadcast")
 	}
 }
 

@@ -293,17 +293,25 @@ func (b *chiefBridge) findExistingMainAgent() *store.AgentRecord {
 
 // EnsureMainAgent ensures the permanent, non-closable Chief main session exists in the Home workspace.
 func (b *chiefBridge) EnsureMainAgent() (*store.AgentRecord, error) {
+	rec, created, err := b.resolveMainAgent()
+	if created {
+		b.srv.broadcastAgentUpdate(*rec)
+	}
+	return rec, err
+}
+
+func (b *chiefBridge) resolveMainAgent() (*store.AgentRecord, bool, error) {
 	// Directory requests and Chief jobs can both resolve the main session before it exists.
 	b.ensureMainMu.Lock()
 	defer b.ensureMainMu.Unlock()
 
 	ws, err := b.homeWorkspace()
 	if err != nil || ws == nil {
-		return nil, fmt.Errorf("home workspace unavailable: %w", err)
+		return nil, false, fmt.Errorf("home workspace unavailable: %w", err)
 	}
 	agents, err := b.srv.store.ListAgents()
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	for i := range agents {
 		a := &agents[i]
@@ -313,7 +321,7 @@ func (b *chiefBridge) EnsureMainAgent() (*store.AgentRecord, error) {
 				a.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
 				_ = b.srv.store.UpsertAgent(*a)
 			}
-			return a, nil
+			return a, false, nil
 		}
 	}
 	rec := b.buildChiefAgentRecord(ws, "Chief", map[string]string{
@@ -321,10 +329,9 @@ func (b *chiefBridge) EnsureMainAgent() (*store.AgentRecord, error) {
 		agentlabels.ChiefSessionKeyLabel:  "main",
 	})
 	if err := b.srv.store.UpsertAgent(rec); err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	b.srv.broadcastAgentUpdate(rec)
-	return &rec, nil
+	return &rec, true, nil
 }
 
 func (b *chiefBridge) buildChiefAgentRecord(ws *store.WorkspaceRecord, title string, labels map[string]string) store.AgentRecord {
