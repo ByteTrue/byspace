@@ -130,7 +130,12 @@ func (s *Server) renameCheckoutBranch(ctx context.Context, cwd, targetBranch str
 			return "", fmt.Errorf("branch %q is already occupied by another workspace or worktree", trimmed)
 		}
 	}
-	return workspace.RenameBranch(ctx, cwd, trimmed)
+	renamed, err := workspace.RenameBranch(ctx, cwd, trimmed)
+	if err != nil {
+		return "", err
+	}
+	s.clearWorkspaceBranchAutoNameEligibilityAtCwd(cwd)
+	return renamed, nil
 }
 
 // classifyCheckoutError maps git's own wording onto the protocol's codes.
@@ -295,6 +300,7 @@ func (s *Server) handleGitParityOps(ctx context.Context, sink frameSink, msgType
 			"error":     nil,
 			"requestId": req.RequestID,
 		})
+		s.clearWorkspaceBranchAutoNameEligibilityAtCwd(req.Cwd)
 		s.refreshWorkspacePlacementAtCwd(ctx, req.Cwd)
 
 	case "checkout.rename_branch.request":
@@ -324,6 +330,7 @@ func (s *Server) handleGitParityOps(ctx context.Context, sink frameSink, msgType
 			"currentBranch": cur,
 			"error":         nil,
 		})
+		s.clearWorkspaceBranchAutoNameEligibilityAtCwd(req.Cwd)
 		s.refreshWorkspacePlacementAtCwd(ctx, req.Cwd)
 		s.broadcastCheckoutStatusUpdate(ctx, req.Cwd)
 

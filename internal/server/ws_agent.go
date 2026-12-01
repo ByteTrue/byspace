@@ -484,8 +484,14 @@ func (s *Server) handleUpdateAgent(ctx context.Context, sink frameSink, raw json
 	}
 	_ = json.Unmarshal(raw, &req)
 
+	if req.Name != nil {
+		s.agentTitleMu.Lock()
+	}
 	rec, _ := s.store.GetAgent(req.AgentID)
 	if rec == nil {
+		if req.Name != nil {
+			s.agentTitleMu.Unlock()
+		}
 		_ = sendSessionMsg(ctx, sink, "update_agent_response", map[string]any{
 			"requestId": req.RequestID,
 			"agentId":   req.AgentID,
@@ -497,6 +503,7 @@ func (s *Server) handleUpdateAgent(ctx context.Context, sink frameSink, raw json
 
 	if req.Name != nil {
 		rec.Title = req.Name
+		rec.ManualTitleSet = true
 	}
 	if req.Labels != nil {
 		rec.Labels = mergeLabelPatch(rec.Labels, agentlabels.StripReserved(req.Labels))
@@ -509,6 +516,9 @@ func (s *Server) handleUpdateAgent(ctx context.Context, sink frameSink, raw json
 		mp.record = *rec
 	}
 	s.mu.Unlock()
+	if req.Name != nil {
+		s.agentTitleMu.Unlock()
+	}
 
 	// The response answers the caller; other clients keep the old title until a refetch without this.
 	s.broadcastAgentUpdate(*rec)
@@ -683,9 +693,6 @@ func (s *Server) handleCreateBySpaceWorktree(ctx context.Context, sink frameSink
 		Attachments       []any          `json:"attachments"`
 		NameContext       map[string]any `json:"nameContext"`
 		FirstAgentContext map[string]any `json:"firstAgentContext"`
-		// AutoTitle is filled from the naming model so the workspace is not named after its
-		// generated branch slug.
-		AutoTitle string
 	}
 	_ = json.Unmarshal(raw, &req)
 
@@ -693,20 +700,6 @@ func (s *Server) handleCreateBySpaceWorktree(ctx context.Context, sink frameSink
 	// the UI is not rejected here and a third-party client's name is held to the same standard.
 	if normalized := workspace.NormalizeWorktreeSlug(req.WorktreeSlug); normalized != "" {
 		req.WorktreeSlug = normalized
-	}
-	if strings.TrimSpace(req.WorktreeSlug) == "" {
-		if seed := firstAgentContextSeed(req.FirstAgentContext); seed != "" {
-			nctx, cancel := context.WithTimeout(ctx, 45*time.Second)
-			name, nameErr := naming.PiGenerator{Command: s.piCommand, Model: s.namingModel(), Overrides: naming.ReadProjectOverrides(req.Cwd)}.Generate(nctx, seed)
-			cancel()
-			if nameErr == nil {
-				req.WorktreeSlug = name.Branch
-				if strings.TrimSpace(req.AutoTitle) == "" {
-					req.AutoTitle = name.Title
-				}
-			}
-			// A failed generation is not fatal: fall through to the generated slug.
-		}
 	}
 
 	wtBase := filepath.Join(s.homeDir, "worktrees")
@@ -799,6 +792,12 @@ func (s *Server) handleCreateBySpaceWorktree(ctx context.Context, sink frameSink
 
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	repoRoot := prj.RootPath
+	branchAutoNameEligible := intent.Kind == workspace.IntentBranchOff && strings.TrimSpace(req.BranchName) == ""
+	var initialAutoBranch *string
+	if branchAutoNameEligible && strings.TrimSpace(branch) != "" {
+		b := strings.TrimSpace(branch)
+		initialAutoBranch = &b
+	}
 	wsRec := store.WorkspaceRecord{
 		WorkspaceID:            store.NewWorkspaceID(),
 		ProjectID:              prj.ProjectID,
@@ -806,6 +805,8 @@ func (s *Server) handleCreateBySpaceWorktree(ctx context.Context, sink frameSink
 		Kind:                   "worktree",
 		DisplayName:            branch,
 		Branch:                 &branch,
+		BranchAutoNameEligible: branchAutoNameEligible,
+		InitialAutoBranch:      initialAutoBranch,
 		WorktreeRoot:           &wtPath,
 		MainRepoRoot:           &repoRoot,
 		IsBySpaceOwnedWorktree: true,
@@ -832,6 +833,11 @@ func (s *Server) handleCreateBySpaceWorktree(ctx context.Context, sink frameSink
 	s.writeCreatedWorktreeMetadata(wtPath, intent, branch)
 	s.broadcastCheckoutStatusUpdate(ctx, wsRec.Cwd)
 	s.broadcastWorkspaceUpsertStatus(wsRec, prj, createdWorkspaceStatusOverride(req.FirstAgentContext))
+	if wsRec.BranchAutoNameEligible {
+		if seed := firstAgentContextSeed(req.FirstAgentContext); seed != "" {
+			s.scheduleWorktreeBranchAutoName(wsRec, seed)
+		}
+	}
 
 	// A fresh worktree has no node_modules and no .env, so setup has to run before the
 	// workspace is usable. Node starts it asynchronously and streams progress into the

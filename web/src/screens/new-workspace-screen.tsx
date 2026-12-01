@@ -2,7 +2,7 @@
 // Converted from the Expo file by archive/expo-app:web/scripts/port/new-workspace-screen.py; edit it directly.
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
-import type { ReactElement, RefObject } from "react";
+import type { ChangeEvent, ReactElement, RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { createNameId } from "mnemonic-id";
@@ -19,7 +19,9 @@ import { Combobox, ComboboxItem } from "@/widgets/combobox";
 import type { ComboboxOption as ComboboxOptionType, ComboboxProps } from "@/widgets/combobox";
 import { ComboboxTrigger } from "@/widgets/combobox-trigger";
 import { Shortcut } from "@/widgets/shortcut";
+import { Input } from "@/ui/input";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/ui/tooltip";
+import { isValidRenameBranchRef } from "@/workspace/branch-rename-guard";
 import { SidebarMenuToggle } from "@/components/headers/menu-header";
 import { ScreenHeader } from "@/components/headers/screen-header";
 import { HEADER_INNER_HEIGHT, MAX_CONTENT_WIDTH, useIsCompactFormFactor } from "@/constants/layout";
@@ -690,6 +692,74 @@ function FormRow({ children }: { children: React.ReactNode }) {
   return <div className="flex items-center gap-1 pl-4">{children}</div>;
 }
 
+function shouldShowOptionalBranchInput(
+  canCreateWorktree: boolean,
+  effectiveIsolation: "local" | "worktree",
+  selectedItem: PickerItem | null,
+): boolean {
+  return (
+    canCreateWorktree && effectiveIsolation === "worktree" && selectedItem?.kind !== "github-pr"
+  );
+}
+
+function resolveValidatedExplicitBranchName(input: {
+  showBranchInput: boolean;
+  rawValue: string;
+  invalidBranchError: string;
+}): string | undefined {
+  if (!input.showBranchInput) return undefined;
+  const trimmed = input.rawValue.trim();
+  if (!trimmed) return undefined;
+  if (!isValidRenameBranchRef(trimmed)) {
+    throw new Error(input.invalidBranchError);
+  }
+  return trimmed;
+}
+
+function NewWorkspaceBranchField({
+  value,
+  onChange,
+  visible,
+  isCompact,
+  disabled,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  visible: boolean;
+  isCompact: boolean;
+  disabled: boolean;
+}): ReactElement | null {
+  const { t } = useTranslation();
+  const handleChange = useCallback(
+    (event: ChangeEvent<HTMLInputElement>) => {
+      onChange(event.target.value);
+    },
+    [onChange],
+  );
+  if (!visible) return null;
+  const field = (
+    <div className={cn("flex items-center gap-1.5", isCompact ? "w-full max-w-xs" : "w-64")}>
+      <GitBranch className="size-3.5 shrink-0 text-muted-foreground" />
+      <Input
+        data-testid="new-workspace-branch-input"
+        aria-label={t("newWorkspace.fields.branch")}
+        placeholder={t("newWorkspace.branchPlaceholder")}
+        value={value}
+        onChange={handleChange}
+        disabled={disabled}
+        autoComplete="off"
+        spellCheck={false}
+        className="h-7 px-2 text-xs md:text-xs"
+      />
+    </div>
+  );
+  return isCompact ? (
+    <FormRow>{field}</FormRow>
+  ) : (
+    <div className="mb-5 flex flex-row items-center px-4">{field}</div>
+  );
+}
+
 interface WorkspaceIsolationState {
   isolation: "local" | "worktree";
   setIsolation: (value: "local" | "worktree") => void;
@@ -1041,6 +1111,7 @@ async function createMultiplicityWorkspace(input: {
   project: HostProjectListItem;
   sourceDirectory: string;
   checkoutRequest: PickerCheckoutRequest | undefined;
+  explicitBranchName?: string;
   withInitialAgent: boolean;
   prompt: string;
   attachments: AgentAttachment[];
@@ -1054,6 +1125,10 @@ async function createMultiplicityWorkspace(input: {
   const projectId = getHostProjectId(input.project, input.serverId);
   if (!projectId) throw new Error("Project is not available on the selected host");
   const isWorktree = input.isolation === "worktree";
+  const explicitBranch =
+    isWorktree && input.checkoutRequest?.action !== "checkout"
+      ? input.explicitBranchName?.trim() || undefined
+      : undefined;
   const firstAgentContext = buildFirstAgentContext({
     prompt: input.prompt,
     attachments: input.attachments,
@@ -1066,6 +1141,7 @@ async function createMultiplicityWorkspace(input: {
           projectId,
           worktreeSlug: createNameId(),
           ...input.checkoutRequest,
+          ...(explicitBranch ? { branchName: explicitBranch } : {}),
         }
       : {
           kind: "directory",
@@ -1619,6 +1695,11 @@ interface NewWorkspaceFormStackInput {
     renderOption: RefPickerRenderOption;
     showRefPicker: boolean;
   };
+  branch: {
+    value: string;
+    onChange: (value: string) => void;
+    visible: boolean;
+  };
   launch: {
     serverId: string;
     target: LaunchTarget;
@@ -1702,7 +1783,7 @@ function NewWorkspaceHostControl(props: HostControlProps): ReactElement | null {
 function useNewWorkspaceFormStack(input: NewWorkspaceFormStackInput): ReactElement {
   const theme = useThemeObject();
   const { t } = useTranslation();
-  const { isCompact, isPending, project, host, isolation, base, launch } = input;
+  const { isCompact, isPending, project, host, isolation, base, branch, launch } = input;
 
   const systemHosts = host.systemHosts ?? host.allHosts;
   const selectedHostLabel =
@@ -1837,30 +1918,69 @@ function useNewWorkspaceFormStack(input: NewWorkspaceFormStackInput): ReactEleme
     />
   );
 
-  return isCompact ? (
+  const branchControl = (
+    <NewWorkspaceBranchField
+      value={branch.value}
+      onChange={branch.onChange}
+      visible={branch.visible}
+      isCompact={isCompact}
+      disabled={isPending}
+    />
+  );
+
+  return renderNewWorkspaceFormStackLayout({
+    isCompact,
+    projectControl,
+    hostControl,
+    isolationControl,
+    baseControl,
+    branchControl,
+    showBranchRow: branch.visible,
+    launchControl,
+  });
+}
+
+function renderNewWorkspaceFormStackLayout(input: {
+  isCompact: boolean;
+  projectControl: ReactElement;
+  hostControl: ReactElement | null;
+  isolationControl: ReactElement | null;
+  baseControl: ReactElement | null;
+  branchControl: ReactElement;
+  showBranchRow: boolean;
+  launchControl: ReactElement;
+}): ReactElement {
+  return input.isCompact ? (
     <div data-testid="new-workspace-ref-picker-row" className="mb-8 flex flex-col gap-2">
-      <FormRow>{projectControl}</FormRow>
-      {hostControl ? <FormRow>{hostControl}</FormRow> : null}
-      {isolationControl ? <FormRow>{isolationControl}</FormRow> : null}
-      {baseControl ? <FormRow>{baseControl}</FormRow> : null}
-      <FormRow>{launchControl}</FormRow>
+      <FormRow>{input.projectControl}</FormRow>
+      {input.hostControl ? <FormRow>{input.hostControl}</FormRow> : null}
+      {input.isolationControl ? <FormRow>{input.isolationControl}</FormRow> : null}
+      {input.baseControl ? <FormRow>{input.baseControl}</FormRow> : null}
+      {input.branchControl}
+      <FormRow>{input.launchControl}</FormRow>
       {/* Keep fixed stack height without separating the visible controls. */}
-      {isolationControl ? null : <div className="h-7" />}
-      {baseControl ? null : <div className="h-7" />}
+      {input.isolationControl ? null : <div className="h-7" />}
+      {input.baseControl ? null : <div className="h-7" />}
     </div>
   ) : (
-    <div
-      data-testid="new-workspace-ref-picker-row"
-      className="mb-8 flex flex-row items-center gap-2 px-4"
-    >
-      {projectControl}
-      {hostControl}
-      {isolationControl}
-      {baseControl}
-      {/* Pushes the launch control to the trailing edge, on the composer's inner content. */}
-      <div className="flex-1" />
-      {launchControl}
-    </div>
+    <>
+      <div
+        data-testid="new-workspace-ref-picker-row"
+        className={cn(
+          input.showBranchRow ? "mb-3" : "mb-8",
+          "flex flex-row items-center gap-2 px-4",
+        )}
+      >
+        {input.projectControl}
+        {input.hostControl}
+        {input.isolationControl}
+        {input.baseControl}
+        {/* Pushes the launch control to the trailing edge, on the composer's inner content. */}
+        <div className="flex-1" />
+        {input.launchControl}
+      </div>
+      {input.branchControl}
+    </>
   );
 }
 
@@ -1918,6 +2038,7 @@ export function NewWorkspaceScreen({
     typeof normalizeWorkspaceDescriptor
   > | null>(null);
   const [pendingAction, setPendingAction] = useState<"chat" | "empty" | "terminal" | null>(null);
+  const [explicitBranchName, setExplicitBranchName] = useState("");
   const [pickerOpen, setPickerOpen] = useState(false);
   const [projectPickerOpen, setProjectPickerOpen] = useState(false);
   const openAddProjectPicker = useOpenAddProject();
@@ -2077,6 +2198,15 @@ export function NewWorkspaceScreen({
     useWorkspaceIsolation({ worktreeSupport, projectIsolation, hasActiveLocalWorkspace });
   const isOccupiedNonGitProject =
     selectedHostPlacement.placement !== null && !canCreateWorktree && !canSelectLocal;
+  const showBranchInput = shouldShowOptionalBranchInput(
+    canCreateWorktree,
+    effectiveIsolation,
+    selectedItem,
+  );
+
+  useEffect(() => {
+    setExplicitBranchName("");
+  }, [selectedProject?.viewKey]);
 
   const { pinnedBaseItem, options, itemById, selectedOptionId, triggerLabel, isPickerFetching } =
     useNewWorkspaceRefPickerData({
@@ -2283,6 +2413,11 @@ export function NewWorkspaceScreen({
       if (isOccupiedNonGitProject) {
         throw new Error(t("newWorkspace.errors.nonGitProjectOccupied"));
       }
+      const explicitBranch = resolveValidatedExplicitBranchName({
+        showBranchInput,
+        rawValue: explicitBranchName,
+        invalidBranchError: t("newWorkspace.errors.invalidBranchName"),
+      });
       const connectedClient = withConnectedClient();
       const createsWorktree = effectiveIsolation === "worktree";
       const checkoutStatusForCreate = createsWorktree
@@ -2308,6 +2443,7 @@ export function NewWorkspaceScreen({
         project: selectedProject,
         sourceDirectory: selectedSourceDirectory,
         checkoutRequest,
+        explicitBranchName: explicitBranch,
         withInitialAgent: input.withInitialAgent,
         prompt: input.prompt,
         attachments: input.attachments,
@@ -2321,6 +2457,7 @@ export function NewWorkspaceScreen({
     [
       createdWorkspace,
       effectiveIsolation,
+      explicitBranchName,
       isOccupiedNonGitProject,
       mergeWorkspaces,
       queryClient,
@@ -2329,6 +2466,7 @@ export function NewWorkspaceScreen({
       selectedProject,
       selectedServerId,
       selectedSourceDirectory,
+      showBranchInput,
       t,
       withConnectedClient,
     ],
@@ -2581,6 +2719,11 @@ export function NewWorkspaceScreen({
       emptyText: pickerEmptyText,
       renderOption: renderPickerOption,
       showRefPicker,
+    },
+    branch: {
+      value: explicitBranchName,
+      onChange: setExplicitBranchName,
+      visible: showBranchInput,
     },
     launch: {
       serverId: selectedServerId,

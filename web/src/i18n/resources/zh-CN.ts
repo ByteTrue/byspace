@@ -1241,15 +1241,17 @@ export const zhCN: TranslationResources = {
     fields: {
       project: "项目",
       base: "基线",
+      branch: "分支",
       baseNotApplicable: "不适用",
     },
-    titlePlaceholder: "标题（可选）",
+    branchPlaceholder: "分支名称（可选）",
     errors: {
       hostDisconnected: "Host 未连接",
       createWorktreeFailed: "创建 worktree 失败",
       composerStateRequired: "Composer 状态必填",
       selectModel: "请选择模型",
       nonGitProjectOccupied: "该非 Git 项目已存在一个活跃 workspace。",
+      invalidBranchName: "请输入有效的 Git 分支名称。",
     },
     tooltips: {
       project: "Choose the project",

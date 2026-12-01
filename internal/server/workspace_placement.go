@@ -45,6 +45,7 @@ func reconcileWorkspacePlacement(ctx context.Context, rec store.WorkspaceRecord)
 	}
 	if !ptrEqual(next.Branch, branch) {
 		next.Branch = branch
+		next.BranchAutoNameEligible = false
 		changed = true
 	}
 

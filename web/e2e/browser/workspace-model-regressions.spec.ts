@@ -1,5 +1,5 @@
 import { test, expect } from "../support/fixtures";
-import { expectWorkspaceTabVisible } from "../support/helpers/archive-tab";
+import { createMockIdleAgent, expectWorkspaceTabVisible } from "../support/helpers/archive-tab";
 import {
   expectComposerEditable,
   expectComposerVisible,
@@ -18,6 +18,7 @@ import {
 } from "../support/helpers/new-workspace";
 import { createTempGitRepo } from "../support/helpers/workspace";
 import { getServerId } from "../support/helpers/server-id";
+import { renameModalInput, renameModalSubmit } from "../support/helpers/rename";
 import { selectSidebarStatusGrouping } from "../support/helpers/sidebar";
 import {
   connectSeedClient,
@@ -650,6 +651,261 @@ test.describe("Workspace model regressions", () => {
       if (childWorkspaceId) {
         await seeded.client.archiveWorkspace(childWorkspaceId).catch(() => undefined);
       }
+      await seeded.cleanup();
+    }
+  });
+});
+
+async function fetchWorkspaceCurrentBranch(
+  client: NewWorkspaceDaemonClient,
+  workspaceId: string,
+): Promise<string | null> {
+  const list = await client.fetchWorkspaces();
+  return list.entries.find((entry) => entry.id === workspaceId)?.gitRuntime?.currentBranch ?? null;
+}
+
+async function fetchWorkspaceAgentTitle(
+  client: NewWorkspaceDaemonClient,
+  workspaceId: string,
+  excludeAgentId?: string,
+): Promise<string | null> {
+  const agents = await client.fetchAgents({ scope: "active" });
+  return (
+    agents.entries.find(
+      (entry) =>
+        entry.agent.workspaceId === workspaceId &&
+        (!excludeAgentId || entry.agent.id !== excludeAgentId),
+    )?.agent.title ?? null
+  );
+}
+
+test.describe("Worktree branch and session tab auto-naming", () => {
+  test("auto-names unpublished worktree branch and updates agent tab title from mock metadata generation", async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    const serverId = getServerId();
+    const seeded = await seedWorkspace({ repoPrefix: "autoname-wt-" });
+    const daemonClient = await connectNewWorkspaceDaemonClient();
+    const originalConfig = await daemonClient.getDaemonConfig();
+    const originalMetadataProviders = originalConfig.config.metadataGeneration?.providers ?? [];
+    let createdWorkspaceId: string | null = null;
+
+    const prompt = "Investigate auth token refresh failure across reconnects and retries";
+    const expectedBranch = "investigate-auth-token-refresh-failure-across-reconnects-and-retries";
+
+    try {
+      await daemonClient.patchDaemonConfig({
+        metadataGeneration: {
+          providers: [{ provider: "mock", model: "e2e-fast-stream" }],
+        },
+      });
+
+      await gotoWorkspace(page, seeded.workspaceId);
+      await waitForSidebarHydration(page);
+      await openGlobalNewWorkspaceComposer(page);
+      await selectNewWorkspaceProject(page, {
+        projectKey: seeded.projectKey,
+        projectDisplayName: seeded.projectDisplayName,
+      });
+      await selectWorkspaceIsolation(page, "worktree");
+
+      const branchInput = page.getByTestId("new-workspace-branch-input");
+      await expect(branchInput).toBeVisible({ timeout: 15_000 });
+      await expect(branchInput).toHaveValue("");
+
+      await submitNewWorkspacePrompt(page, prompt);
+
+      const created = await assertNewWorkspaceSidebarAndHeader(page, {
+        serverId,
+        client: daemonClient,
+        previousWorkspaceId: seeded.workspaceId,
+        projectDisplayName: seeded.projectDisplayName,
+      });
+      createdWorkspaceId = created.workspaceId;
+      const targetWorkspaceId = createdWorkspaceId;
+
+      await expect
+        .poll(() => fetchWorkspaceCurrentBranch(daemonClient, targetWorkspaceId), {
+          timeout: 30_000,
+        })
+        .toBe(expectedBranch);
+
+      await expectWorkspaceHeader(page, {
+        title: expectedBranch,
+        subtitle: seeded.projectDisplayName,
+      });
+      await expect(
+        page.getByTestId(`sidebar-workspace-row-${serverId}:${targetWorkspaceId}`),
+      ).toContainText(expectedBranch, { timeout: 15_000 });
+
+      await expect
+        .poll(() => fetchWorkspaceAgentTitle(daemonClient, targetWorkspaceId), {
+          timeout: 30_000,
+        })
+        .toBe(prompt);
+    } finally {
+      await daemonClient
+        .patchDaemonConfig({
+          metadataGeneration: { providers: originalMetadataProviders },
+        })
+        .catch(() => undefined);
+      await daemonClient.close().catch(() => undefined);
+      if (createdWorkspaceId) {
+        await seeded.client.archiveWorkspace(createdWorkspaceId).catch(() => undefined);
+      }
+      await seeded.cleanup();
+    }
+  });
+
+  test("explicit branch input sets exact branch name, validates bad refs, and skips auto branch rename", async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    const serverId = getServerId();
+    const seeded = await seedWorkspace({ repoPrefix: "autoname-explicit-" });
+    const daemonClient = await connectNewWorkspaceDaemonClient();
+    const originalConfig = await daemonClient.getDaemonConfig();
+    const originalMetadataProviders = originalConfig.config.metadataGeneration?.providers ?? [];
+    let createdWorkspaceId: string | null = null;
+
+    const explicitBranch = "feat/explicit-e2e-branch";
+    const prompt = "Refactor billing retry queue across workers and adapters for stability";
+
+    try {
+      await daemonClient.patchDaemonConfig({
+        metadataGeneration: {
+          providers: [{ provider: "mock", model: "e2e-fast-stream" }],
+        },
+      });
+
+      await gotoWorkspace(page, seeded.workspaceId);
+      await waitForSidebarHydration(page);
+      await openGlobalNewWorkspaceComposer(page);
+      await selectNewWorkspaceProject(page, {
+        projectKey: seeded.projectKey,
+        projectDisplayName: seeded.projectDisplayName,
+      });
+      await selectWorkspaceIsolation(page, "worktree");
+
+      const branchInput = page.getByTestId("new-workspace-branch-input");
+      await branchInput.fill("invalid..branch");
+      await submitNewWorkspacePrompt(page, prompt);
+      await expect(page.getByRole("main").getByText("Enter a valid git branch name.")).toBeVisible({
+        timeout: 15_000,
+      });
+
+      await branchInput.fill(explicitBranch);
+      await submitNewWorkspacePrompt(page, prompt);
+
+      const created = await assertNewWorkspaceSidebarAndHeader(page, {
+        serverId,
+        client: daemonClient,
+        previousWorkspaceId: seeded.workspaceId,
+        projectDisplayName: seeded.projectDisplayName,
+      });
+      createdWorkspaceId = created.workspaceId;
+      const targetWorkspaceId = createdWorkspaceId;
+
+      await expectWorkspaceHeader(page, {
+        title: explicitBranch,
+        subtitle: seeded.projectDisplayName,
+      });
+      await expect
+        .poll(() => fetchWorkspaceAgentTitle(daemonClient, targetWorkspaceId), {
+          timeout: 30_000,
+        })
+        .toBe(prompt);
+
+      const workspaces = await daemonClient.fetchWorkspaces();
+      const createdWs = workspaces.entries.find((entry) => entry.id === targetWorkspaceId);
+      expect(createdWs?.gitRuntime?.currentBranch).toBe(explicitBranch);
+      expect(createdWs?.name).toBe(explicitBranch);
+    } finally {
+      await daemonClient
+        .patchDaemonConfig({
+          metadataGeneration: { providers: originalMetadataProviders },
+        })
+        .catch(() => undefined);
+      await daemonClient.close().catch(() => undefined);
+      if (createdWorkspaceId) {
+        await seeded.client.archiveWorkspace(createdWorkspaceId).catch(() => undefined);
+      }
+      await seeded.cleanup();
+    }
+  });
+
+  test("local workspace keeps its branch on prompt submit and manual tab rename overrides auto-naming", async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    const seeded = await seedWorkspace({ repoPrefix: "autoname-local-" });
+    const daemonClient = await connectNewWorkspaceDaemonClient();
+    const originalConfig = await daemonClient.getDaemonConfig();
+    const originalMetadataProviders = originalConfig.config.metadataGeneration?.providers ?? [];
+
+    try {
+      const initialBranch = await fetchWorkspaceCurrentBranch(daemonClient, seeded.workspaceId);
+      expect(initialBranch).toBeTruthy();
+
+      await daemonClient.patchDaemonConfig({
+        metadataGeneration: {
+          providers: [{ provider: "mock", model: "e2e-fast-stream" }],
+        },
+      });
+
+      const manualAgent = await createMockIdleAgent(seeded.client, {
+        cwd: seeded.repoPath,
+        workspaceId: seeded.workspaceId,
+        title: "Initial Tab",
+      });
+
+      await gotoWorkspace(page, seeded.workspaceId);
+      await waitForSidebarHydration(page);
+      await expectWorkspaceTabVisible(page, manualAgent.id);
+
+      const manualTab = page.getByTestId(`workspace-tab-agent_${manualAgent.id}`).first();
+      await manualTab.click();
+      await manualTab.click({ button: "right" });
+      await page.getByTestId(`workspace-tab-context-agent_${manualAgent.id}-rename`).click();
+      const modalPrefix = `workspace-tab-rename-modal-agent-${manualAgent.id}`;
+      const renameInput = renameModalInput(page, modalPrefix);
+      await expect(renameInput).toBeVisible({ timeout: 10_000 });
+      await renameInput.fill("Pinned Manual Tab");
+      await renameModalSubmit(page, modalPrefix).click();
+      await expect(manualTab).toContainText("Pinned Manual Tab", { timeout: 15_000 });
+
+      await expectComposerEditable(page);
+      await submitMessage(page, "Audit retry backoff behavior across webhook handlers and queues");
+
+      await expect
+        .poll(() => fetchWorkspaceCurrentBranch(daemonClient, seeded.workspaceId), {
+          timeout: 15_000,
+        })
+        .toBe(initialBranch);
+      await expect(manualTab).toContainText("Pinned Manual Tab");
+
+      // Also verify submitting a first message on a blank tab in this local workspace auto-titles the tab.
+      await clickNewChat(page);
+      await expectComposerVisible(page);
+      const blankPrompt =
+        "Document endpoint rate limiting quotas across tenants and background workers";
+      await submitMessage(page, blankPrompt);
+
+      await expect
+        .poll(() => fetchWorkspaceAgentTitle(daemonClient, seeded.workspaceId, manualAgent.id), {
+          timeout: 30_000,
+        })
+        .toBe(blankPrompt);
+      const afterBranch = await fetchWorkspaceCurrentBranch(daemonClient, seeded.workspaceId);
+      expect(afterBranch).toBe(initialBranch);
+    } finally {
+      await daemonClient
+        .patchDaemonConfig({
+          metadataGeneration: { providers: originalMetadataProviders },
+        })
+        .catch(() => undefined);
+      await daemonClient.close().catch(() => undefined);
       await seeded.cleanup();
     }
   });

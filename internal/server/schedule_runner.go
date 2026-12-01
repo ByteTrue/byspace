@@ -265,13 +265,14 @@ func (s *Server) startScheduledAgent(sched schedule.StoredSchedule, runID string
 
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	rec := store.AgentRecord{
-		ID:          newAgentID(),
-		Provider:    provider,
-		Cwd:         ws.Cwd,
-		WorkspaceID: ws.WorkspaceID,
-		CreatedAt:   now,
-		UpdatedAt:   now,
-		Title:       title,
+		ID:             newAgentID(),
+		Provider:       provider,
+		Cwd:            ws.Cwd,
+		WorkspaceID:    ws.WorkspaceID,
+		CreatedAt:      now,
+		UpdatedAt:      now,
+		Title:          title,
+		ManualTitleSet: titles.Explicit != "",
 		Labels: map[string]string{
 			"byspace.schedule-id":  sched.ID,
 			"byspace.schedule-run": runID,
@@ -295,6 +296,9 @@ func (s *Server) startScheduledAgent(sched schedule.StoredSchedule, runID string
 		return nil, err
 	}
 	s.broadcastAgentUpdate(mp.record)
+	if !mp.record.ManualTitleSet && strings.TrimSpace(sched.Prompt) != "" {
+		s.scheduleAgentAutoName(mp.record, sched.Prompt)
+	}
 	return mp, nil
 }
 

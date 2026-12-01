@@ -1265,15 +1265,17 @@ export const en = {
     fields: {
       project: "Project",
       base: "Base",
+      branch: "Branch",
       baseNotApplicable: "Not applicable",
     },
-    titlePlaceholder: "Title (optional)",
+    branchPlaceholder: "Branch name (optional)",
     errors: {
       hostDisconnected: "Host is not connected",
       createWorktreeFailed: "Failed to create worktree",
       composerStateRequired: "Composer state is required",
       selectModel: "Select a model",
       nonGitProjectOccupied: "An active workspace already exists for this project.",
+      invalidBranchName: "Enter a valid git branch name.",
     },
     tooltips: {
       project: "Choose the project",

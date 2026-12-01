@@ -63,6 +63,10 @@ type WorkspaceRecord struct {
 	AutoArchivedChangeRequestURL *string          `json:"autoArchivedChangeRequestUrl"`
 	PinnedAt                     *string          `json:"pinnedAt"`
 	Labels                       []string         `json:"labels,omitempty"`
+	// BranchAutoNameEligible tracks a newly created branch-off worktree that started with a
+	// generated slug (no explicit branchName) and has not yet been auto-renamed or manually touched.
+	BranchAutoNameEligible bool    `json:"branchAutoNameEligible,omitempty"`
+	InitialAutoBranch      *string `json:"initialAutoBranch,omitempty"`
 }
 
 // AgentRuntimeInfo mirrors runtimeInfo in StoredAgentRecord.
@@ -109,6 +113,8 @@ type AgentRecord struct {
 	LastActivityAt     string                  `json:"lastActivityAt,omitempty"`
 	LastUserMessageAt  *string                 `json:"lastUserMessageAt,omitempty"`
 	Title              *string                 `json:"title"`
+	ManualTitleSet     bool                    `json:"manualTitleSet,omitempty"`
+	AutoTitleApplied   bool                    `json:"autoTitleApplied,omitempty"`
 	Labels             map[string]string       `json:"labels"`
 	LastStatus         string                  `json:"lastStatus"`
 	LastModeID         *string                 `json:"lastModeId,omitempty"`

@@ -1915,6 +1915,12 @@ func (s *Server) createWorktreeWorkspaceWithProject(
 	if displayName == "" {
 		displayName = store.DeriveWorkspaceDisplayName(wtPath)
 	}
+	branchAutoNameEligible := intent.Kind == workspace.IntentBranchOff && strings.TrimSpace(intentInput.BranchName) == ""
+	var initialAutoBranch *string
+	if branchAutoNameEligible && strings.TrimSpace(branch) != "" {
+		b := strings.TrimSpace(branch)
+		initialAutoBranch = &b
+	}
 	wsRec := store.WorkspaceRecord{
 		WorkspaceID:            store.NewWorkspaceID(),
 		ProjectID:              prj.ProjectID,
@@ -1922,6 +1928,8 @@ func (s *Server) createWorktreeWorkspaceWithProject(
 		Kind:                   "worktree",
 		DisplayName:            displayName,
 		Branch:                 &branch,
+		BranchAutoNameEligible: branchAutoNameEligible,
+		InitialAutoBranch:      initialAutoBranch,
 		WorktreeRoot:           &wtPath,
 		MainRepoRoot:           &repoRoot,
 		IsBySpaceOwnedWorktree: true,
@@ -1956,6 +1964,11 @@ func (s *Server) createWorktreeWorkspaceWithProject(
 	s.writeCreatedWorktreeMetadata(wtPath, intent, branch)
 	s.broadcastCheckoutStatusUpdate(ctx, wsRec.Cwd)
 	s.broadcastWorkspaceUpsertStatus(wsRec, prj, createdWorkspaceStatusOverride(firstAgentContext))
+	if wsRec.BranchAutoNameEligible {
+		if seed := firstAgentContextSeedAny(firstAgentContext); seed != "" {
+			s.scheduleWorktreeBranchAutoName(wsRec, seed)
+		}
+	}
 
 	// Setup must not block the caller: a worktree whose setup is slow is still openable, and the
 	// timeline carries the progress.

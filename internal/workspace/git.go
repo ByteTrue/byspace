@@ -1804,12 +1804,44 @@ func resolveUniqueLocalBranchName(ctx context.Context, cwd, candidate string) (s
 }
 
 func localBranchExists(ctx context.Context, cwd, branch string) (bool, error) {
+	return LocalBranchExists(ctx, cwd, branch)
+}
+
+// LocalBranchExists reports whether refs/heads/<branch> exists in cwd's repository.
+func LocalBranchExists(ctx context.Context, cwd, branch string) (bool, error) {
 	if _, err := runGit(ctx, cwd, "show-ref", "--verify", "--quiet", "refs/heads/"+branch); err != nil {
 		// show-ref exits non-zero for a missing ref; anything else is a real failure, but the
 		// caller only needs the boolean and a second git call per candidate is not worth it.
 		return false, nil
 	}
 	return true, nil
+}
+
+// BranchHasAnyRemoteRef reports whether any remote-tracking ref (`refs/remotes/*/<branch>`) exists.
+func BranchHasAnyRemoteRef(ctx context.Context, cwd, branch string) bool {
+	trimmed := strings.TrimSpace(branch)
+	if trimmed == "" {
+		return false
+	}
+	out, err := runGit(ctx, cwd, "for-each-ref", "--format=%(refname)", "refs/remotes")
+	if err != nil || strings.TrimSpace(out) == "" {
+		return false
+	}
+	suffix := "/" + trimmed
+	for _, line := range strings.Split(out, "\n") {
+		ref := strings.TrimPrefix(strings.TrimSpace(line), "refs/remotes/")
+		if ref == "" || strings.HasSuffix(ref, "/HEAD") {
+			continue
+		}
+		if strings.HasSuffix(ref, suffix) && strings.IndexByte(ref, '/') > 0 {
+			// Match `remote/<branch>` where the remote prefix is a single component so
+			// `origin/other/<branch>` does not count as `<branch>` itself.
+			if idx := strings.IndexByte(ref, '/'); idx >= 0 && ref[idx+1:] == trimmed {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // DetectDefaultBranch reports the repository's default branch without falling back to arbitrary

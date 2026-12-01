@@ -34,6 +34,7 @@ import (
 	"github.com/ByteTrue/byspace/internal/gitdiff"
 	"github.com/ByteTrue/byspace/internal/home"
 	"github.com/ByteTrue/byspace/internal/hostsync"
+	"github.com/ByteTrue/byspace/internal/naming"
 	"github.com/ByteTrue/byspace/internal/schedule"
 	"github.com/ByteTrue/byspace/internal/store"
 	"github.com/ByteTrue/byspace/internal/terminal"
@@ -380,6 +381,12 @@ type Server struct {
 	providerCatalogBuilding map[string]bool
 	// providerCatalogProbeTimeout shortens a probe attempt in tests; zero uses the 30s default.
 	providerCatalogProbeTimeout time.Duration
+
+	namingGenerator naming.Generator
+	autoNameMu      sync.Mutex
+	autoNameFlights map[string]*autoNameFlight
+	autoNameWg      sync.WaitGroup
+	agentTitleMu    sync.Mutex
 }
 
 // New creates and initializes a BySpace daemon Server rooted at opts.HomeDir.
@@ -2753,17 +2760,18 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 	}
 
 	rec := store.AgentRecord{
-		ID:            agentID,
-		Provider:      provider,
-		Cwd:           cwd,
-		WorkspaceID:   ws.WorkspaceID,
-		CreatedAt:     now,
-		UpdatedAt:     now,
-		Title:         title,
-		Labels:        agentLabels,
-		LastStatus:    "idle",
-		LastModeID:    resolvedMode,
-		ParentAgentID: callerPtr,
+		ID:             agentID,
+		Provider:       provider,
+		Cwd:            cwd,
+		WorkspaceID:    ws.WorkspaceID,
+		CreatedAt:      now,
+		UpdatedAt:      now,
+		Title:          title,
+		ManualTitleSet: derived.Explicit != "",
+		Labels:         agentLabels,
+		LastStatus:     "idle",
+		LastModeID:     resolvedMode,
+		ParentAgentID:  callerPtr,
 		Config: &store.AgentConfig{
 			Model:            req.Config.Model,
 			ThinkingOptionID: req.Config.ThinkingOptionID,
@@ -2861,6 +2869,13 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 		"agent":     s.buildAgentSnapshotPayload(mp.record),
 	})
 	s.broadcastAgentUpdate(mp.record)
+	if req.InitialPrompt != nil && strings.TrimSpace(*req.InitialPrompt) != "" {
+		if !mp.record.ManualTitleSet {
+			s.scheduleAgentAutoName(mp.record, *req.InitialPrompt)
+		} else if ws := s.findWorkspaceRecord(mp.record.WorkspaceID); ws != nil && ws.BranchAutoNameEligible {
+			s.scheduleWorktreeBranchAutoName(*ws, *req.InitialPrompt)
+		}
+	}
 }
 
 func (s *Server) handleSendAgentMessage(ctx context.Context, sink frameSink, raw json.RawMessage) {
@@ -3020,6 +3035,8 @@ func (s *Server) handleSendAgentMessage(ctx context.Context, sink frameSink, raw
 	if joinRunningTurn {
 		s.broadcastAgentUpdate(mp.record)
 	}
+
+	s.maybeScheduleAgentAutoNameOnFirstMessage(req.AgentID, text)
 
 	_ = sendSessionMsg(ctx, sink, "send_agent_message_response", map[string]any{
 		"requestId": req.RequestID,
