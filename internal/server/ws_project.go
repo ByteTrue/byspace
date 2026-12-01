@@ -1950,7 +1950,16 @@ func (s *Server) createWorktreeWorkspaceWithProject(
 	if s.beforeWorktreeWorkspaceRegister != nil {
 		s.beforeWorktreeWorkspaceRegister(wtPath)
 	}
+	statusOverride := createdWorkspaceStatusOverride(firstAgentContext)
+	if statusOverride == bucketRunning {
+		// Arm the pending-initial-agent guard before persisting wsRec so concurrent git/diffstat
+		// observers (like broadcastCheckoutStatusUpdate below) cannot announce "done" first.
+		s.markPendingInitialAgent(wsRec.WorkspaceID)
+	}
 	if err := s.store.UpsertWorkspace(wsRec); err != nil {
+		if statusOverride == bucketRunning {
+			s.clearPendingInitialAgent(wsRec.WorkspaceID)
+		}
 		cleanupErr := workspace.RemoveWorktreeFromDisk(ctx, wtPath)
 		if cleanupErr != nil {
 			cleanupErr = fmt.Errorf("remove unregistered worktree %s: %w", wtPath, cleanupErr)
@@ -1963,7 +1972,7 @@ func (s *Server) createWorktreeWorkspaceWithProject(
 	// baseRef/defaultBranch/upstreamRef immediately on the initial workspace broadcast.
 	s.writeCreatedWorktreeMetadata(wtPath, intent, branch)
 	s.broadcastCheckoutStatusUpdate(ctx, wsRec.Cwd)
-	s.broadcastWorkspaceUpsertStatus(wsRec, prj, createdWorkspaceStatusOverride(firstAgentContext))
+	s.broadcastWorkspaceUpsertStatus(wsRec, prj, statusOverride)
 	if wsRec.BranchAutoNameEligible {
 		if seed := firstAgentContextSeedAny(firstAgentContext); seed != "" {
 			s.scheduleWorktreeBranchAutoName(wsRec, seed)

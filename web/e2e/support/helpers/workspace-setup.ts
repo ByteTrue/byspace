@@ -76,13 +76,14 @@ export function projectNameFromPath(repoPath: string): string {
 }
 
 export async function openHomeWithProject(page: Page, repoPath: string): Promise<void> {
+  const projectName = projectNameFromPath(repoPath);
   await gotoAppShell(page);
-  await expect(
-    page
-      .locator('[data-testid^="sidebar-project-row-"]')
-      .filter({ hasText: projectNameFromPath(repoPath) })
-      .first(),
-  ).toBeVisible({ timeout: 30_000 });
+  await page
+    .locator(
+      `[data-testid="sidebar-workspaces-empty-state"], [data-testid^="sidebar-project-row-"]:has-text("${projectName}")`,
+    )
+    .first()
+    .waitFor({ state: "visible", timeout: 30_000 });
 }
 
 function createWorkspaceButton(page: Page, repoPath: string) {
@@ -100,12 +101,37 @@ async function revealWorkspaceButton(page: Page, repoPath: string): Promise<void
 }
 
 export async function createWorkspaceFromSidebar(page: Page, repoPath: string): Promise<void> {
-  const button = createWorkspaceButton(page, repoPath);
-  await revealWorkspaceButton(page, repoPath);
-  await expect(button).toBeVisible({ timeout: 30_000 });
-  await expect(button).toBeEnabled({ timeout: 30_000 });
-  await button.click();
-  await expect(page).toHaveURL(/\/new\?/, { timeout: 30_000 });
+  const projectRow = page
+    .locator('[data-testid^="sidebar-project-row-"]')
+    .filter({ hasText: projectNameFromPath(repoPath) })
+    .first();
+  if ((await projectRow.count()) > 0) {
+    const button = createWorkspaceButton(page, repoPath);
+    await revealWorkspaceButton(page, repoPath);
+    await expect(button).toBeVisible({ timeout: 30_000 });
+    await expect(button).toBeEnabled({ timeout: 30_000 });
+    await button.click();
+  } else {
+    const emptyNewWorkspace = page.getByTestId("sidebar-empty-new-workspace");
+    if (await emptyNewWorkspace.isVisible().catch(() => false)) {
+      await emptyNewWorkspace.click();
+    } else {
+      await page.getByTestId("sidebar-global-new-workspace").click();
+    }
+  }
+  await expect(page).toHaveURL(/\/new(?:\?|$)/, { timeout: 30_000 });
+  const trigger = page.getByTestId("new-workspace-project-picker-trigger");
+  await expect(trigger).toBeVisible({ timeout: 30_000 });
+  const projectName = projectNameFromPath(repoPath);
+  const currentText = await trigger.innerText().catch(() => "");
+  if (!currentText.includes(projectName)) {
+    await trigger.click();
+    await page
+      .locator('[data-testid^="new-workspace-project-picker-option-"]')
+      .filter({ hasText: projectName })
+      .first()
+      .click();
+  }
   await expect(page.getByRole("textbox", { name: "Message agent..." }).first()).toBeVisible({
     timeout: 30_000,
   });

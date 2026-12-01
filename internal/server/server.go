@@ -233,7 +233,10 @@ type Server struct {
 	// row would turn one response into N record scans. Refreshed wherever an agent or a
 	// pending permission changes.
 	workspaceStatusBuckets map[string]string
-	clients                map[frameSink]bool
+	// pendingInitialAgentDeadlines keeps newly created workspaces paired with an initial
+	// agent request in the Running bucket until the agent record lands or the grace window expires.
+	pendingInitialAgentDeadlines map[string]time.Time
+	clients                      map[frameSink]bool
 	// timelineViews holds each socket's viewed-agent set from
 	// agent.timeline.set_subscription.request. It scopes agent_stream to the chats a
 	// client is actually showing; without it every socket receives every agent's tokens.
@@ -2251,6 +2254,9 @@ func (s *Server) handleWorkspaceCreate(ctx context.Context, sink frameSink, raw 
 		setupSkippedReason = "local directory: setup runs only for BySpace-created worktrees"
 	}
 
+	if req.FirstAgentContext != nil {
+		s.markPendingInitialAgent(ws.WorkspaceID)
+	}
 	respPayload := map[string]any{
 		"requestId":       req.RequestID,
 		"workspace":       s.workspaceDescriptor(ws, prj),
@@ -4158,6 +4164,9 @@ func (s *Server) syncPiPersistenceChecked(mp *managedPi) error {
 }
 
 func (s *Server) broadcastAgentUpdate(rec store.AgentRecord) {
+	if rec.WorkspaceID != "" && (rec.LastStatus != "idle" || rec.RequiresAttention || rec.ArchivedAt != nil) {
+		s.clearPendingInitialAgent(rec.WorkspaceID)
+	}
 	// The sidebar groups workspaces by an aggregate of their agents' buckets, and the descriptor
 	// only carries that aggregate. Publishing after the agent snapshot keeps the two consistent for
 	// whoever listens to both, and this is the one funnel every agent state change goes through.
@@ -5017,6 +5026,9 @@ func (s *Server) broadcastWorkspaceUpsertStatus(ws store.WorkspaceRecord, prj st
 		s.broadcastWorkspaceRemoval(ws.WorkspaceID, prj.ProjectID)
 		return
 	}
+	if status == bucketRunning {
+		s.markPendingInitialAgent(ws.WorkspaceID)
+	}
 	descriptor := s.workspaceDescriptor(ws, prj)
 	if status != "" {
 		descriptor["status"] = status
@@ -5033,6 +5045,7 @@ func (s *Server) broadcastWorkspaceUpsertStatus(ws store.WorkspaceRecord, prj st
 
 // broadcastWorkspaceRemoval publishes a workspace deletion and its tombstone.
 func (s *Server) broadcastWorkspaceRemoval(workspaceID, projectID string) {
+	s.clearPendingInitialAgent(workspaceID)
 	payload := s.archiveRemovePayload(workspaceID, projectID)
 	s.broadcastDirectoryUpdate("workspace_update", func(includeSequence bool) map[string]any {
 		return s.directory.SequenceWorkspaceUpdate(payload, nil, workspaceID, includeSequence)

@@ -8,14 +8,13 @@ import {
   openSidebarProjectFilter,
   pinWorkspaceFromSidebar,
   selectAllProjectsFilter,
-  selectSidebarStatusGrouping,
   toggleProjectFilter,
 } from "../support/helpers/sidebar";
 
 test.describe("Sidebar project filter", () => {
   test.describe.configure({ timeout: 180_000 });
 
-  test("pins the sidebar to one project across both grouping modes", async ({ page }) => {
+  test("filters the sidebar to one project across reload", async ({ page }) => {
     // Two temp repos means two projects, which is also what makes the `Project ›` row appear.
     const alpha = await seedWorkspace({ repoPrefix: "project-filter-alpha-" });
     const beta = await seedWorkspace({ repoPrefix: "project-filter-beta-" });
@@ -42,14 +41,6 @@ test.describe("Sidebar project filter", () => {
       await expect(filterTrigger).toBeVisible();
       await expect(filterTrigger.getByTestId("menu-sub-indicator")).toBeVisible();
       await closeSidebarDisplayPreferences(page);
-
-      // Status grouping builds its rows from the workspace entries rather than the projects
-      // array, so a filter applied in only one of the two places passes every check above and
-      // silently fails right here.
-      await selectSidebarStatusGrouping(page);
-      await closeSidebarDisplayPreferences(page);
-      await expect(alphaRow).toBeVisible({ timeout: 15_000 });
-      await expect(betaRow).toHaveCount(0);
 
       // The filter is view state and survives a cold load.
       await page.reload();

@@ -4,12 +4,12 @@ import { gotoAppShell } from "../support/helpers/app";
 import { daemonWsRoutePattern } from "../support/helpers/daemon-port";
 import { seedWorkspace, type SeededWorkspace } from "../support/helpers/seed-client";
 import { getServerId } from "../support/helpers/server-id";
-import { selectSidebarStatusGrouping } from "../support/helpers/sidebar";
 import { commandCenterRows } from "../support/helpers/command-center";
+import { pinnedSidebar } from "../support/helpers/sidebar-chrome";
 
 // These actions used to be reachable only from the sidebar workspace ⋯ menu, the workspace header
 // menu, or an unlisted keybind. Rename was the worst of them: its dialog lived inside the sidebar
-// row, so it vanished whenever that row was unmounted — a collapsed section, or focus mode.
+// row, so it vanished whenever that row was unmounted — e.g. when the sidebar was hidden.
 
 function workspaceRow(page: Page, workspaceId: string): Locator {
   return page.getByTestId(`sidebar-workspace-row-${getServerId()}:${workspaceId}`);
@@ -27,32 +27,8 @@ async function openWorkspace(page: Page, workspaceId: string): Promise<void> {
   await expect(page).toHaveURL(/\/workspace\//, { timeout: 30_000 });
 }
 
-// Unmounting the workspace row is the state that used to make the sidebar-owned rename dialog
-// unreachable. Project sections no longer collapse, so this switches to status grouping and
-// collapses the group holding the row instead.
-async function switchToStatusGrouping(page: Page): Promise<void> {
-  await selectSidebarStatusGrouping(page);
-  await expect(page.getByTestId("sidebar-status-list-scroll")).toBeVisible({ timeout: 10_000 });
-}
-
-// Returns the bucket, because once collapsed the rows container is unmounted and there is no
-// other way back to the group header.
-async function collapseStatusGroupContaining(page: Page, workspaceId: string): Promise<string> {
-  const rows = page
-    .locator('[data-testid^="sidebar-status-group-rows-"]')
-    .filter({ has: workspaceRow(page, workspaceId) });
-  await expect(rows).toHaveCount(1, { timeout: 30_000 });
-
-  const rowsTestId = await rows.getAttribute("data-testid");
-  const bucket = rowsTestId?.replace("sidebar-status-group-rows-", "");
-  expect(bucket).toBeTruthy();
-
-  await page.getByTestId(`sidebar-status-group-${bucket}`).click();
-  return bucket!;
-}
-
-async function expandStatusGroup(page: Page, bucket: string): Promise<void> {
-  await page.getByTestId(`sidebar-status-group-${bucket}`).click();
+async function toggleLeftSidebar(page: Page): Promise<void> {
+  await page.getByTestId("left-sidebar-rail").click();
 }
 
 // The shared helper clicks the sidebar's search button, which is inside the Workspaces section
@@ -152,9 +128,8 @@ test.describe("Command center workspace management", () => {
 
       await gotoAppShell(page);
       await openWorkspace(page, createdWorkspaceId);
-      await switchToStatusGrouping(page);
-      const bucket = await collapseStatusGroupContaining(page, createdWorkspaceId);
-      await expect(workspaceRow(page, createdWorkspaceId)).toHaveCount(0, { timeout: 10_000 });
+      await toggleLeftSidebar(page);
+      await expect(pinnedSidebar(page)).toHaveCount(0, { timeout: 10_000 });
 
       await runCommand(page, "rename", "Rename branch");
 
@@ -169,8 +144,9 @@ test.describe("Command center workspace management", () => {
       await page.getByTestId("workspace-rename-modal-global-submit").click();
       await expect(input).toHaveCount(0, { timeout: 15_000 });
 
-      // Re-expand the group to read the row back.
-      await expandStatusGroup(page, bucket);
+      // Reopen the left sidebar to read the row back.
+      await toggleLeftSidebar(page);
+      await expect(pinnedSidebar(page)).toBeVisible({ timeout: 10_000 });
       await expect(workspaceRow(page, createdWorkspaceId)).toContainText(nextBranch, {
         timeout: 15_000,
       });

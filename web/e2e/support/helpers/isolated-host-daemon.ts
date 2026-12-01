@@ -151,7 +151,7 @@ export async function startIsolatedHostDaemon(
       BYSPACE_CORS_ORIGINS: `http://localhost:${webPort},http://127.0.0.1:${webPort}`,
       // Specs assert exact workspace counts; the daemon-owned Chief workspace
       // would shift them by one.
-      BYSPACE_DISABLE_HOME_WORKSPACE: "1",
+      BYSPACE_DISABLE_HOME_WORKSPACE: options.environment?.BYSPACE_DISABLE_HOME_WORKSPACE ?? "1",
       // 76 specs create agents with `provider: "mock"`, which only a development
       // build registers. Without this the daemon starts fine and every one of them
       // fails with "unknown provider".

@@ -65,7 +65,7 @@ export function selectMetaRowItems(input: {
   } = input;
   const items: MetaRowItem[] = [];
 
-  if (projectName && visible.project) {
+  if (projectName) {
     items.push({ kind: "project", name: projectName, cue: projectNameCue ?? null });
   }
   if (hasHostBadge) {

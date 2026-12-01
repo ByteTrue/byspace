@@ -1,4 +1,3 @@
-import path from "node:path";
 import { existsSync } from "node:fs";
 import { test, expect, type Page } from "../support/fixtures";
 import { gotoAppShell } from "../support/helpers/app";
@@ -53,31 +52,21 @@ async function removeProjectFromSidebar(page: Page, projectViewKey: string): Pro
   await removeItem.click();
 }
 
-// Returns the project's *view key* — what the sidebar keys its rows by, which for an
-// equivalence view is the project key and not the daemon project id. Daemon calls need
-// `resolveProjectId` instead.
-async function addProjectFromPicker(page: Page, projectPath: string): Promise<string> {
+async function addEmptyProjectFromPicker(page: Page, projectPath: string): Promise<void> {
   await openAddProjectFlow(page);
   await chooseAddProjectMethod(page, "directory-search");
 
   const input = addProjectFlowInput(page);
   await input.fill(projectPath);
   await page.keyboard.press("Enter");
-
-  const projectRow = page
-    .locator('[data-testid^="sidebar-project-row-"]')
-    .filter({ hasText: path.basename(projectPath) })
-    .first();
-  await expect(projectRow).toBeVisible({ timeout: 30_000 });
-
-  const testId = await projectRow.getAttribute("data-testid");
-  expect(testId).not.toBeNull();
-  return testId!.replace("sidebar-project-row-", "");
+  await expect(page).toHaveURL(/\/new\?.*projectId=/u, { timeout: 30_000 });
 }
 
 async function waitForSidebarProjectListReady(page: Page): Promise<void> {
   await page
-    .locator('[data-testid="sidebar-project-empty-state"], [data-testid^="sidebar-project-row-"]')
+    .locator(
+      '[data-testid="sidebar-project-empty-state"], [data-testid="sidebar-workspaces-empty-state"], [data-testid^="sidebar-project-row-"]',
+    )
     .first()
     .waitFor({ state: "visible", timeout: 60_000 });
 }
@@ -119,10 +108,12 @@ test.describe("Project picker search", () => {
   });
 });
 
-// Projects are parents in the sidebar. Archiving the last workspace leaves the
-// project row in place without a ghost child row.
+// Empty projects are omitted from the flat sidebar and replaced by the global empty state,
+// while still persisting in daemon storage and the New Workspace project picker.
 test.describe("Project with no workspaces persists", () => {
-  test("adding a project starts with only the project header row", async ({ page }) => {
+  test("adding a project with no workspaces shows the global empty state instead of an empty project row", async ({
+    page,
+  }) => {
     const repo = await createTempGitRepo("empty-project-add-");
     const client = await connectSeedClient();
     let projectId: string | null = null;
@@ -131,18 +122,22 @@ test.describe("Project with no workspaces persists", () => {
       await gotoAppShell(page);
       await waitForSidebarProjectListReady(page);
 
-      const projectViewKey = await addProjectFromPicker(page, repo.path);
-      // Resolve before asserting: a failure below must still leave cleanup a real id to remove.
+      await addEmptyProjectFromPicker(page, repo.path);
       projectId = await resolveProjectId(client, repo.path);
-      const projectRow = page.getByTestId(`sidebar-project-row-${projectViewKey}`);
-      await expect(projectRow).toBeVisible({ timeout: 30_000 });
-      await expect(projectRow).toContainText(path.basename(repo.path));
-      await expect(page.getByTestId(`sidebar-workspace-list-${projectViewKey}`)).toHaveCount(0);
 
-      const newWorkspaceRow = page.getByTestId(
-        `sidebar-project-new-workspace-row-${projectViewKey}`,
-      );
-      await expect(newWorkspaceRow).toHaveCount(0);
+      const projectList = await client.listProjects();
+      const addedProject = projectList.projects.find((entry) => entry.projectId === projectId);
+      if (!addedProject?.projectKey) {
+        throw new Error(`Expected projectKey for added project ${projectId}`);
+      }
+
+      const projectViewKey = projectEquivalenceViewKey(addedProject.projectKey);
+      await expect(page.getByTestId(`sidebar-project-row-${projectViewKey}`)).toHaveCount(0);
+      await expect(page.getByTestId(`sidebar-workspace-list-${projectViewKey}`)).toHaveCount(0);
+      await expect(page.getByTestId("sidebar-workspaces-empty-state")).toBeVisible({
+        timeout: 30_000,
+      });
+      await expect(page.getByTestId("sidebar-empty-new-workspace")).toBeVisible();
 
       const workspaces = await client.fetchWorkspaces({ filter: { projectId } });
       expect(workspaces.entries).toEqual([]);
@@ -155,7 +150,7 @@ test.describe("Project with no workspaces persists", () => {
     }
   });
 
-  test("archiving the only workspace keeps the project row with creation still reachable", async ({
+  test("archiving the only workspace omits the empty project row and keeps creation reachable", async ({
     page,
   }) => {
     const workspace = await seedWorkspace({ repoPrefix: "empty-project-persists-" });
@@ -180,25 +175,34 @@ test.describe("Project with no workspaces persists", () => {
 
       await archiveWorkspaceFromSidebar(page, workspace.workspaceId);
 
-      // The workspace row goes away, but its project parent stays and creation
-      // remains reachable from the project row action.
+      // The workspace row and empty Done project row disappear, replaced by "+ New workspace".
       await expect(page.getByTestId(workspaceRowTestId(workspace.workspaceId))).toHaveCount(0, {
         timeout: 30_000,
       });
       expect(existsSync(workspace.repoPath)).toBe(true);
-      await expect(projectRow).toBeVisible({ timeout: 30_000 });
+      await expect(projectRow).toHaveCount(0, { timeout: 30_000 });
       await expect(newWorkspaceRow).toHaveCount(0);
-      // The global creation entry survives archiving the last workspace. It is on the Workspaces
-      // header, so it is on screen without opening anything.
+      await expect(page.getByTestId("sidebar-workspaces-empty-state")).toBeVisible({
+        timeout: 30_000,
+      });
+      await expect(page.getByTestId("sidebar-empty-new-workspace")).toBeVisible();
       await expect(topLevelNavItem(page, globalNewWorkspaceTestID)).toBeVisible({
         timeout: 30_000,
       });
 
-      // The project survives a reload after its last workspace is archived.
+      // The project itself survives reload and stays selectable in New Workspace.
       await page.reload();
-      await waitForSidebarHydration(page);
-      await expect(projectRow).toBeVisible({ timeout: 30_000 });
-      await expect(newWorkspaceRow).toHaveCount(0);
+      await waitForSidebarProjectListReady(page);
+      await expect(projectRow).toHaveCount(0);
+      await expect(page.getByTestId("sidebar-workspaces-empty-state")).toBeVisible({
+        timeout: 30_000,
+      });
+      await page.getByTestId("sidebar-empty-new-workspace").click();
+      await expect(page).toHaveURL(/\/new(?:\?|$)/, { timeout: 30_000 });
+      await page.getByTestId("new-workspace-project-picker-trigger").click();
+      await expect(
+        page.getByTestId(`new-workspace-project-picker-option-${projectViewKey}`),
+      ).toBeVisible({ timeout: 30_000 });
     } finally {
       await workspace.cleanup();
     }
@@ -242,15 +246,11 @@ test.describe("Project remove", () => {
       expect(readded.project?.projectDisplayName).toBe(workspace.projectDisplayName);
 
       await page.reload();
-      await waitForSidebarHydration(page);
-      await expect(projectRow).toBeVisible({ timeout: 30_000 });
-      await expect(projectRow).toContainText(workspace.projectDisplayName);
-      await expect(projectRow).not.toContainText(workspace.repoPath);
-      await expect(
-        page.getByTestId(
-          `sidebar-project-new-workspace-row-${projectEquivalenceViewKey(readdedProjectKey)}`,
-        ),
-      ).toHaveCount(0);
+      await waitForSidebarProjectListReady(page);
+      await expect(projectRow).toHaveCount(0);
+      await expect(page.getByTestId("sidebar-workspaces-empty-state")).toBeVisible({
+        timeout: 30_000,
+      });
     } finally {
       if (readdedProjectId) {
         await workspace.client.removeProject(readdedProjectId).catch(() => undefined);

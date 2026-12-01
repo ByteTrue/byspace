@@ -827,12 +827,19 @@ func (s *Server) handleCreateBySpaceWorktree(ctx context.Context, sink frameSink
 	if s.beforeWorktreeWorkspaceRegister != nil {
 		s.beforeWorktreeWorkspaceRegister(wtPath)
 	}
-	_ = s.store.UpsertWorkspace(wsRec)
+	statusOverride := createdWorkspaceStatusOverride(req.FirstAgentContext)
+	if statusOverride == bucketRunning {
+		// Arm before persisting/checkout broadcast so intermediate upserts cannot announce "done".
+		s.markPendingInitialAgent(wsRec.WorkspaceID)
+	}
+	if err := s.store.UpsertWorkspace(wsRec); err != nil && statusOverride == bucketRunning {
+		s.clearPendingInitialAgent(wsRec.WorkspaceID)
+	}
 	unlock()
 	locked = false
 	s.writeCreatedWorktreeMetadata(wtPath, intent, branch)
 	s.broadcastCheckoutStatusUpdate(ctx, wsRec.Cwd)
-	s.broadcastWorkspaceUpsertStatus(wsRec, prj, createdWorkspaceStatusOverride(req.FirstAgentContext))
+	s.broadcastWorkspaceUpsertStatus(wsRec, prj, statusOverride)
 	if wsRec.BranchAutoNameEligible {
 		if seed := firstAgentContextSeed(req.FirstAgentContext); seed != "" {
 			s.scheduleWorktreeBranchAutoName(wsRec, seed)

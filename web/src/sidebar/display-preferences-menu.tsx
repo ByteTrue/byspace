@@ -3,11 +3,9 @@ import {
   Captions,
   Circle,
   CircleCheck,
-  CircleDashed,
   Clock,
   Diff,
   EyeOff,
-  Folder,
   GitPullRequest,
   Globe,
   Server,
@@ -16,6 +14,7 @@ import {
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { workspaceLabelKey } from "@bytetrue/protocol/workspace-labels";
+import { isHomeProjectViewKey } from "@/chief/home-workspace";
 import {
   SIDEBAR_CHECKS_DISPLAYS,
   type SidebarChecksDisplay,
@@ -27,11 +26,7 @@ import {
 import { SIDEBAR_ROW_ITEMS, type SidebarRowItem } from "@/sidebar/display-preferences/row-items";
 import { useSidebarModel } from "@/sidebar/sidebar-model";
 import { useHosts } from "@/runtime/host-runtime";
-import {
-  hasActiveSidebarLabelFilter,
-  SIDEBAR_UNLABELLED_LABEL_KEY,
-  type SidebarGroupMode,
-} from "@/sidebar/view-store";
+import { hasActiveSidebarLabelFilter, SIDEBAR_UNLABELLED_LABEL_KEY } from "@/sidebar/view-store";
 import { resolveSidebarProjectIconTargets } from "@/sidebar/project-row-model";
 import { useProjectIcons } from "@/projects/icons";
 import { useWorkspaceLabelProjection } from "@/workspace-labels";
@@ -57,12 +52,7 @@ import { WorkspaceLabelDot } from "@/workspace-labels/swatch";
 
 type Icon = ComponentType<{ className?: string }>;
 
-const GROUPING: ReadonlyArray<[SidebarGroupMode, Icon, string]> = [
-  ["project", Folder, "sidebar.display.grouping.project"],
-  ["status", CircleDashed, "sidebar.display.grouping.status"],
-];
 const ROW_ITEMS: Record<SidebarRowItem, [Icon, string]> = {
-  project: [Folder, "sidebar.display.show.project"],
   host: [Server, "sidebar.display.show.host"],
   changeRequest: [GitPullRequest, "sidebar.display.show.changeRequest"],
   services: [Globe, "sidebar.display.show.services"],
@@ -186,7 +176,6 @@ function RadioSubmenu<T extends string>({
   );
 }
 
-const groupingTestId = (value: SidebarGroupMode) => `sidebar-grouping-${value}`;
 const checksDisplayTestId = (value: SidebarChecksDisplay) => `sidebar-checks-display-${value}`;
 const CHECKS_OPTIONS: ReadonlyArray<[SidebarChecksDisplay, Icon, string]> =
   SIDEBAR_CHECKS_DISPLAYS.map((value) => [
@@ -287,7 +276,14 @@ function HostFilterSubmenu({ preferences }: { preferences: DisplayPreferences })
 function ProjectFilterSubmenu({ preferences }: { preferences: DisplayPreferences }) {
   const { t } = useTranslation();
   const { allProjects, resolvedProjectFilters } = useSidebarModel();
-  const iconTargets = useMemo(() => resolveSidebarProjectIconTargets(allProjects), [allProjects]);
+  const filterableProjects = useMemo(
+    () => allProjects.filter((project) => !isHomeProjectViewKey(project.viewKey)),
+    [allProjects],
+  );
+  const iconTargets = useMemo(
+    () => resolveSidebarProjectIconTargets(filterableProjects),
+    [filterableProjects],
+  );
   const iconByViewKey = useProjectIcons({ projects: iconTargets });
   return (
     <DropdownMenuSub>
@@ -303,7 +299,7 @@ function ProjectFilterSubmenu({ preferences }: { preferences: DisplayPreferences
         >
           {t("sidebar.display.projectFilter.all")}
         </ActionToggleItem>
-        {allProjects.map((project) => (
+        {filterableProjects.map((project) => (
           <ToggleItem
             key={project.viewKey}
             value={project.viewKey}
@@ -400,8 +396,12 @@ export function SidebarDisplayPreferencesMenu() {
   const [managerOpen, setManagerOpen] = useState(false);
   const openManager = useCallback(() => setManagerOpen(true), []);
   const closeManager = useCallback(() => setManagerOpen(false), []);
+  const nonHomeProjects = useMemo(
+    () => allProjects.filter((project) => !isHomeProjectViewKey(project.viewKey)),
+    [allProjects],
+  );
   const showHostFilter = hosts.length > 1;
-  const showProjectFilter = allProjects.length > 1;
+  const showProjectFilter = nonHomeProjects.length > 1;
   const showLabelFilter = labels.length > 0 || hasActiveSidebarLabelFilter(preferences.labelFilter);
   return (
     <>
@@ -419,14 +419,6 @@ export function SidebarDisplayPreferencesMenu() {
           className="w-[232px]"
           data-testid="sidebar-display-preferences-content"
         >
-          <RadioSubmenu
-            label={t("sidebar.display.grouping.label")}
-            value={preferences.grouping}
-            options={GROUPING}
-            onChange={preferences.setGrouping}
-            triggerTestId="sidebar-display-grouping"
-            optionTestId={groupingTestId}
-          />
           <ShowSubmenu preferences={preferences} />
           {showHostFilter || showProjectFilter ? <DropdownMenuSeparator /> : null}
           {showHostFilter ? <HostFilterSubmenu preferences={preferences} /> : null}

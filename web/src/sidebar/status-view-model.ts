@@ -48,6 +48,20 @@ export function buildStatusGroups(
   return groups;
 }
 
+/**
+ * Active status buckets for the top urgency zone (`needs_input`, `failed`, `attention`, `running`),
+ * omitting `done` rows which render in the bottom Project blocks instead.
+ */
+export function buildActiveStatusGroups(
+  workspaces: SidebarWorkspaceEntry[],
+  projectNamesByViewKey: Map<string, string>,
+): StatusGroup[] {
+  return buildStatusGroups(
+    workspaces.filter((workspace) => workspace.statusBucket !== "done"),
+    projectNamesByViewKey,
+  );
+}
+
 function compareStatusRows(
   a: SidebarWorkspaceEntry,
   b: SidebarWorkspaceEntry,

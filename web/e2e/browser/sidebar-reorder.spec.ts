@@ -48,29 +48,11 @@ async function quickDragFirstRowAfterSecond(
   await expect.poll(() => rowTestIds(rows)).toEqual([before[1], before[0]]);
 }
 
-test("projects, workspaces, and pinned chats reorder with an immediate mouse drag", async ({
-  page,
-}) => {
+test("projects and pinned workspaces reorder with an immediate mouse drag", async ({ page }) => {
   const firstProject = await seedWorkspace({ repoPrefix: "sidebar-reorder-first-" });
   const secondProject = await seedWorkspace({ repoPrefix: "sidebar-reorder-second-" });
 
-  let secondWorkspaceId: string | null = null;
   try {
-    const secondWorkspace = await firstProject.client.createWorkspace({
-      source: {
-        kind: "worktree",
-        cwd: firstProject.repoPath,
-        projectId: firstProject.projectId,
-        action: "branch-off",
-        baseBranch: "main",
-        worktreeSlug: "second-workspace",
-      },
-    });
-    if (!secondWorkspace.workspace) {
-      throw new Error(secondWorkspace.error ?? "Failed to seed a second workspace");
-    }
-    secondWorkspaceId = secondWorkspace.workspace.id;
-
     await gotoAppShell(page);
     await waitForSidebarHydration(page);
 
@@ -80,15 +62,8 @@ test("projects, workspaces, and pinned chats reorder with an immediate mouse dra
       page.locator(`[data-testid="${firstProjectTestId}"], [data-testid="${secondProjectTestId}"]`),
       pressRow,
     );
-    const firstWorkspaceTestId = `sidebar-workspace-row-${getServerId()}:${firstProject.workspaceId}`;
-    const secondWorkspaceTestId = `sidebar-workspace-row-${getServerId()}:${secondWorkspace.workspace.id}`;
-    await quickDragFirstRowAfterSecond(
-      page.locator(
-        `[data-testid="${firstWorkspaceTestId}"], [data-testid="${secondWorkspaceTestId}"]`,
-      ),
-      pressRow,
-    );
 
+    const firstWorkspaceTestId = `sidebar-workspace-row-${getServerId()}:${firstProject.workspaceId}`;
     await firstProject.client.setWorkspacePinned(firstProject.workspaceId, true);
     await secondProject.client.setWorkspacePinned(secondProject.workspaceId, true);
     const secondProjectWorkspaceTestId = `sidebar-workspace-row-${getServerId()}:${secondProject.workspaceId}`;
@@ -99,9 +74,6 @@ test("projects, workspaces, and pinned chats reorder with an immediate mouse dra
       pressRow,
     );
   } finally {
-    if (secondWorkspaceId) {
-      await firstProject.client.archiveWorkspace(secondWorkspaceId).catch(() => undefined);
-    }
     await firstProject.cleanup();
     await secondProject.cleanup();
   }

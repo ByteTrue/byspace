@@ -1,8 +1,13 @@
 package server
 
 import (
+	"strings"
+	"time"
+
 	"github.com/ByteTrue/byspace/internal/store"
 )
+
+const pendingInitialAgentTTL = 15 * time.Second
 
 const (
 	bucketNeedsInput = "needs_input"
@@ -140,9 +145,39 @@ func (s *Server) publishWorkspaceStatusChanges() {
 	}
 }
 
+func (s *Server) markPendingInitialAgent(workspaceID string) {
+	if strings.TrimSpace(workspaceID) == "" {
+		return
+	}
+	s.mu.Lock()
+	if s.pendingInitialAgentDeadlines == nil {
+		s.pendingInitialAgentDeadlines = make(map[string]time.Time)
+	}
+	s.pendingInitialAgentDeadlines[workspaceID] = time.Now().Add(pendingInitialAgentTTL)
+	s.mu.Unlock()
+}
+
+func (s *Server) clearPendingInitialAgent(workspaceID string) {
+	if strings.TrimSpace(workspaceID) == "" {
+		return
+	}
+	s.mu.Lock()
+	delete(s.pendingInitialAgentDeadlines, workspaceID)
+	s.mu.Unlock()
+}
+
 func (s *Server) workspaceStatus(workspaceID string) string {
 	s.mu.Lock()
 	bucket, ok := s.workspaceStatusBuckets[workspaceID]
+	if !ok || bucket == bucketDone {
+		if deadline, pending := s.pendingInitialAgentDeadlines[workspaceID]; pending {
+			if time.Now().Before(deadline) {
+				s.mu.Unlock()
+				return bucketRunning
+			}
+			delete(s.pendingInitialAgentDeadlines, workspaceID)
+		}
+	}
 	s.mu.Unlock()
 	if !ok {
 		return bucketDone

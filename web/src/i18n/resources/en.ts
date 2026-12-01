@@ -69,8 +69,6 @@ export const en = {
       openInFocusedPane: "Open {{name}} in focused pane",
       addProject: "Add project",
       home: "Home",
-      groupByProject: "Group by project",
-      groupByStatus: "Group by status",
       modelGroupLabel: "Model",
       modelSearchKeywords: "switch model change model set model select model",
       thinkingGroupLabel: "Thinking",
@@ -1030,21 +1028,11 @@ export const en = {
     appMenu: {
       label: "BySpace",
     },
-    sortProjects: {
-      label: "Sort projects",
-    },
     display: {
       trigger: "Display preferences",
       heading: "Display",
-      grouping: {
-        label: "Grouping",
-        project: "Project",
-        status: "Status",
-        labels: "Labels",
-      },
       show: {
         label: "Show",
-        project: "Project",
         host: "Host",
         changeRequest: "Pull request",
         checks: "Checks",
@@ -1071,6 +1059,9 @@ export const en = {
       title: "No workspaces match",
       description: "Change or clear the sidebar filters to see workspaces.",
       clear: "Clear filters",
+    },
+    workspacesEmpty: {
+      title: "No workspaces yet",
     },
     pinned: {
       title: "Pinned",

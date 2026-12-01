@@ -19,7 +19,6 @@ import {
 import { createTempGitRepo } from "../support/helpers/workspace";
 import { getServerId } from "../support/helpers/server-id";
 import { renameModalInput, renameModalSubmit } from "../support/helpers/rename";
-import { selectSidebarStatusGrouping } from "../support/helpers/sidebar";
 import {
   connectSeedClient,
   seedWorkspace,
@@ -90,15 +89,10 @@ async function fetchAgentStatus(seeded: SeededWorkspace, agentId: string): Promi
   return result.entries.find((entry) => entry.agent.id === agentId)?.agent.status ?? null;
 }
 
-async function switchSidebarToStatusGrouping(page: import("@playwright/test").Page) {
-  await selectSidebarStatusGrouping(page);
-  await expect(page.locator('[data-testid^="sidebar-status-group-"]').first()).toBeVisible({
-    timeout: 30_000,
-  });
-}
-
 function statusGroupRows(page: import("@playwright/test").Page, bucket: string) {
-  return page.getByTestId(`sidebar-status-group-rows-${bucket}`);
+  return bucket === "done"
+    ? page.getByTestId("sidebar-project-list")
+    : page.getByTestId(`sidebar-status-group-rows-${bucket}`);
 }
 
 async function expectWorkspaceRowInStatusBucket(
@@ -121,12 +115,34 @@ async function expectWorkspaceRowNotInStatusBuckets(
   }
 }
 
+const INDICATOR_STATUS_LABELS: Partial<Record<WorkspaceIndicator, string>> = {
+  attention: "Ready to review",
+  failed: "Failed",
+  loading: "Working",
+  needs_input: "Needs input",
+  running: "Working",
+};
+
+function rowIndicatorLocator(
+  row: import("@playwright/test").Locator,
+  indicator: WorkspaceIndicator,
+) {
+  const statusLabel = INDICATOR_STATUS_LABELS[indicator];
+  if (!statusLabel) {
+    return row.locator(`[data-testid="workspace-status-indicator-${indicator}"]`);
+  }
+  return row.locator(
+    `[data-testid="workspace-status-indicator-${indicator}"], [data-testid="project-status-badge"][aria-label="${statusLabel}"]`,
+  );
+}
+
 async function expectWorkspaceRowHasOnlyIndicator(
   page: import("@playwright/test").Page,
   input: { rowTestId: string; indicator: WorkspaceIndicator },
 ) {
   const row = page.getByTestId(input.rowTestId);
   await expect(row).toBeVisible({ timeout: 30_000 });
+  const expectedStatusLabel = INDICATOR_STATUS_LABELS[input.indicator] ?? null;
   for (const indicator of [
     "attention",
     "done",
@@ -135,7 +151,18 @@ async function expectWorkspaceRowHasOnlyIndicator(
     "needs_input",
     "running",
   ] satisfies WorkspaceIndicator[]) {
-    const locator = row.locator(`[data-testid="workspace-status-indicator-${indicator}"]`);
+    // Wait on the indicator itself; loading and running share the Working aria-label.
+    if (
+      indicator !== input.indicator &&
+      expectedStatusLabel &&
+      INDICATOR_STATUS_LABELS[indicator] === expectedStatusLabel
+    ) {
+      await expect(
+        row.locator(`[data-testid="workspace-status-indicator-${indicator}"]`),
+      ).toHaveCount(0);
+      continue;
+    }
+    const locator = rowIndicatorLocator(row, indicator);
     if (indicator === input.indicator) {
       await expect(locator).toBeVisible({ timeout: 30_000 });
     } else {
@@ -150,9 +177,7 @@ async function expectWorkspaceRowDoesNotShowIndicator(
 ) {
   const row = page.getByTestId(input.rowTestId);
   await expect(row).toBeVisible({ timeout: 30_000 });
-  await expect(
-    row.locator(`[data-testid="workspace-status-indicator-${input.indicator}"]`),
-  ).toHaveCount(0, { timeout: 5_000 });
+  await expect(rowIndicatorLocator(row, input.indicator)).toHaveCount(0, { timeout: 5_000 });
 }
 
 test.describe("Workspace model regressions", () => {
@@ -456,7 +481,6 @@ test.describe("Workspace model regressions", () => {
         indicator: "running",
       });
 
-      await switchSidebarToStatusGrouping(page);
       await expectWorkspaceRowInStatusBucket(page, {
         rowTestId: firstRowTestId,
         bucket: "running",
@@ -583,7 +607,6 @@ test.describe("Workspace model regressions", () => {
         indicator: "needs_input",
       });
 
-      await switchSidebarToStatusGrouping(page);
       await expectWorkspaceRowInStatusBucket(page, {
         rowTestId: firstRowTestId,
         bucket: "needs_input",

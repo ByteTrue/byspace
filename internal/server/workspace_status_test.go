@@ -77,3 +77,37 @@ func TestWorkspaceStateBucketPriorityOrdersAsTheSidebarDoes(t *testing.T) {
 		t.Fatalf("an unknown bucket ranked %d; it must sit with done", got)
 	}
 }
+
+func TestPendingInitialAgentSurvivesIdleBroadcast(t *testing.T) {
+	srv := newTestServer(t, t.TempDir())
+	const workspaceID = "wks_pending_init"
+
+	srv.markPendingInitialAgent(workspaceID)
+	if got := srv.workspaceStatus(workspaceID); got != bucketRunning {
+		t.Fatalf("status while awaiting initial agent = %q, want %q", got, bucketRunning)
+	}
+
+	// Intermediate idle agent broadcasts (e.g. provisional title before turn start) must keep the
+	// pending guard armed so the workspace does not flash under Done before the first turn begins.
+	srv.broadcastAgentUpdate(store.AgentRecord{
+		ID:          "agt_pending_init",
+		WorkspaceID: workspaceID,
+		LastStatus:  "idle",
+	})
+	if got := srv.workspaceStatus(workspaceID); got != bucketRunning {
+		t.Fatalf("status after idle agent broadcast = %q, want %q", got, bucketRunning)
+	}
+
+	// Once the initial agent actively starts (or raises attention/archives), clear the pending guard.
+	srv.broadcastAgentUpdate(store.AgentRecord{
+		ID:          "agt_pending_init",
+		WorkspaceID: workspaceID,
+		LastStatus:  "running",
+	})
+	srv.mu.Lock()
+	_, stillPending := srv.pendingInitialAgentDeadlines[workspaceID]
+	srv.mu.Unlock()
+	if stillPending {
+		t.Fatalf("pending initial-agent guard remained armed after running agent broadcast")
+	}
+}

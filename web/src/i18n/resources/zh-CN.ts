@@ -71,8 +71,6 @@ export const zhCN: TranslationResources = {
       openInFocusedPane: "在当前窗格中打开{{name}}",
       addProject: "添加 project",
       home: "首页",
-      groupByProject: "按项目分组",
-      groupByStatus: "按状态分组",
       modelGroupLabel: "模型",
       modelSearchKeywords: "切换模型 更改模型 设置模型 选择模型",
       thinkingGroupLabel: "思考",
@@ -1011,21 +1009,11 @@ export const zhCN: TranslationResources = {
     appMenu: {
       label: "BySpace",
     },
-    sortProjects: {
-      label: "整理项目顺序",
-    },
     display: {
       trigger: "显示偏好",
       heading: "显示",
-      grouping: {
-        label: "分组",
-        project: "项目",
-        status: "状态",
-        labels: "标签",
-      },
       show: {
         label: "显示",
-        project: "项目",
         host: "主机",
         changeRequest: "拉取请求",
         checks: "检查",
@@ -1052,6 +1040,9 @@ export const zhCN: TranslationResources = {
       title: "没有匹配的工作区",
       description: "更改或清除侧边栏筛选以查看工作区。",
       clear: "清除筛选",
+    },
+    workspacesEmpty: {
+      title: "暂无工作区",
     },
     pinned: {
       title: "已置顶",

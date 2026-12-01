@@ -21,10 +21,6 @@ import {
 } from "../support/helpers/isolated-host-daemon";
 import { seedWorkspace, type SeededWorkspace } from "../support/helpers/seed-client";
 import { getServerId } from "../support/helpers/server-id";
-import {
-  closeSidebarDisplayPreferences,
-  selectSidebarStatusGrouping,
-} from "../support/helpers/sidebar";
 import { waitForSidebarHydration } from "../support/helpers/workspace-ui";
 
 const PRIMARY_HOST_LABEL = "Primary Host";
@@ -123,10 +119,6 @@ test.describe("Host appearance", () => {
 
     await expectAutomaticBadgeContract();
     await page.screenshot({ path: testInfo.outputPath("automatic-project-host-badges.png") });
-
-    await selectSidebarStatusGrouping(page);
-    await closeSidebarDisplayPreferences(page);
-    await expectAutomaticBadgeContract();
   });
 
   test("renaming a host renames its sidebar badge", async ({ page, twoHostSidebar }) => {

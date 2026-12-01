@@ -214,11 +214,6 @@ export async function closeSidebarDisplayPreferences(page: Page): Promise<void> 
   await expect(page.getByTestId("sidebar-display-preferences-content")).toHaveCount(0);
 }
 
-export async function selectSidebarStatusGrouping(page: Page): Promise<void> {
-  await openSidebarDisplayPage(page, "sidebar-display-grouping");
-  await page.getByTestId("sidebar-grouping-status").click();
-}
-
 export async function openMobileAgentSidebar(page: Page): Promise<void> {
   await page.getByRole("button", { name: "Open menu" }).click();
 }

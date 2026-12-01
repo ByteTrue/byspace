@@ -12,7 +12,6 @@ import {
 import { seedWorkspace } from "../support/helpers/seed-client";
 import { expectWorkspaceHeader } from "../support/helpers/workspace-ui";
 import { getServerId } from "../support/helpers/server-id";
-import { projectEquivalenceViewKey } from "../support/helpers/project-view-key";
 import { escapeRegex } from "../support/helpers/regex";
 import { openFilesPanel } from "../support/helpers/workspace-tabs";
 import { pinnedSidebar, topLevelNavItem } from "../support/helpers/sidebar-chrome";
@@ -410,12 +409,9 @@ test.describe("Half-screen desktop layout", () => {
       }
 
       await gotoAppShell(page);
-      await page
-        .getByTestId(`sidebar-project-show-more-${projectEquivalenceViewKey(workspace.projectKey)}`)
-        .click();
       await waitForSidebarWorkspace(page, lastWorkspaceId);
 
-      const sidebarScroll = page.getByTestId("sidebar-project-workspace-list-scroll");
+      const sidebarScroll = page.getByTestId("sidebar-workspace-list-scroll");
       // Halfway down rather than a fixed offset, so the row height does not decide whether the
       // list can scroll that far.
       const scrollTop = await sidebarScroll.evaluate((element) => {
@@ -455,7 +451,7 @@ test.describe("Half-screen desktop layout", () => {
   test("lists top toolbar icons and More menu above the workspace list", async ({ page }) => {
     await gotoAppShell(page);
     await expect(pinnedSidebar(page)).toBeVisible();
-    const list = page.getByTestId("sidebar-project-workspace-list-scroll");
+    const list = page.getByTestId("sidebar-workspace-list-scroll");
     const listTop = (await list.boundingBox())?.y ?? 0;
     for (const testID of ["sidebar-add-project", "sidebar-search", "sidebar-nav-more"]) {
       const row = topLevelNavItem(page, testID);

@@ -601,16 +601,14 @@ export function prependMissingOrderKeys(input: {
 
 export interface SidebarOrderUpdates {
   projectOrder: string[] | null;
-  workspaceOrders: Array<{ projectViewKey: string; order: string[] }>;
 }
 
 export function computeSidebarOrderUpdates(input: {
   projects: SidebarProjectEntry[];
   persistedProjectOrder: string[];
-  getWorkspaceOrder: (projectViewKey: string) => string[];
 }): SidebarOrderUpdates {
   if (input.projects.length === 0) {
-    return { projectOrder: null, workspaceOrders: [] };
+    return { projectOrder: null };
   }
 
   const nextProjectOrder = appendMissingOrderKeys({
@@ -619,19 +617,44 @@ export function computeSidebarOrderUpdates(input: {
   });
   const projectOrder = nextProjectOrder === input.persistedProjectOrder ? null : nextProjectOrder;
 
-  const workspaceOrders: Array<{ projectViewKey: string; order: string[] }> = [];
-  for (const project of input.projects) {
-    const persistedWorkspaceOrder = input.getWorkspaceOrder(project.viewKey);
-    const nextWorkspaceOrder = prependMissingOrderKeys({
-      currentOrder: persistedWorkspaceOrder,
-      visibleKeys: project.workspaces.map((workspace) => workspace.workspaceKey),
-    });
-    if (nextWorkspaceOrder !== persistedWorkspaceOrder) {
-      workspaceOrders.push({ projectViewKey: project.viewKey, order: nextWorkspaceOrder });
-    }
-  }
+  return { projectOrder };
+}
 
-  return { projectOrder, workspaceOrders };
+/**
+ * Automatically orders a Project's idle (`Done`) Workspaces: the main checkout
+ * (`local_checkout`) comes first when present, followed by Worktrees sorted by
+ * most recent activity descending.
+ */
+export function sortDoneProjectWorkspaces(
+  workspaces: readonly SidebarWorkspacePlacement[],
+  workspaceEntriesByKey: ReadonlyMap<string, SidebarWorkspaceEntry>,
+): SidebarWorkspacePlacement[] {
+  return [...workspaces].sort((a, b) => {
+    const aKind = workspaceEntriesByKey.get(a.workspaceKey)?.workspaceKind ?? a.workspaceKind;
+    const bKind = workspaceEntriesByKey.get(b.workspaceKey)?.workspaceKind ?? b.workspaceKind;
+    const aIsWorktree = aKind === "worktree" ? 1 : 0;
+    const bIsWorktree = bKind === "worktree" ? 1 : 0;
+    if (aIsWorktree !== bIsWorktree) {
+      return aIsWorktree - bIsWorktree;
+    }
+
+    const aTime = workspaceEntriesByKey.get(a.workspaceKey)?.statusEnteredAt?.getTime() ?? null;
+    const bTime = workspaceEntriesByKey.get(b.workspaceKey)?.statusEnteredAt?.getTime() ?? null;
+    if (aTime !== bTime) {
+      if (aTime === null) return 1;
+      if (bTime === null) return -1;
+      return bTime - aTime;
+    }
+
+    const nameDiff = a.name.localeCompare(b.name, undefined, {
+      sensitivity: "base",
+      numeric: true,
+    });
+    if (nameDiff !== 0) {
+      return nameDiff;
+    }
+    return a.workspaceKey.localeCompare(b.workspaceKey);
+  });
 }
 
 export interface SidebarLoadingState {
