@@ -1756,6 +1756,13 @@ func checkoutChangeRequest(ctx context.Context, repoCwd, worktreesBaseDir, slug 
 	if candidate == "" {
 		candidate = strings.TrimSpace(slug)
 	}
+	if wts, wtErr := ListWorktrees(ctx, topLevel); wtErr == nil {
+		for _, wt := range wts {
+			if strings.TrimSpace(wt.Branch) == candidate {
+				return "", "", fmt.Errorf("branch %q is already checked out in %s", candidate, wt.WorktreePath)
+			}
+		}
+	}
 	branchName, err := resolveUniqueLocalBranchName(ctx, topLevel, candidate)
 	if err != nil {
 		return "", "", err

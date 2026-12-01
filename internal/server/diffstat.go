@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"strings"
 
 	"github.com/ByteTrue/byspace/internal/store"
 	"github.com/ByteTrue/byspace/internal/workspace"
@@ -105,6 +106,16 @@ func (s *Server) checkoutGitRuntime(cwd string) map[string]any {
 	return s.checkoutGitRuntimes[key]
 }
 
+func (s *Server) checkoutShortHeadSHA(cwd string) string {
+	key := workspace.CanonicalCwd(cwd)
+	if key == "" {
+		return ""
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.checkoutShortHeadSHAs[key]
+}
+
 // buildGitRuntime shapes the descriptor's gitRuntime field from a checkout status.
 func buildGitRuntime(status workspace.CheckoutStatus) map[string]any {
 	if !status.IsGit {
@@ -166,13 +177,25 @@ func (s *Server) storeCheckoutGitRuntimeFromStatus(cwd string, status workspace.
 		return
 	}
 	runtime := buildGitRuntime(status)
+	shortSHA := ""
+	if status.IsGit && (status.CurrentBranch == nil || strings.TrimSpace(*status.CurrentBranch) == "" || strings.EqualFold(strings.TrimSpace(*status.CurrentBranch), "HEAD")) {
+		shortSHA = workspace.ShortHeadSHA(context.Background(), key)
+	}
 
 	s.mu.Lock()
 	if s.checkoutGitRuntimes == nil {
 		s.checkoutGitRuntimes = make(map[string]map[string]any)
 	}
+	if s.checkoutShortHeadSHAs == nil {
+		s.checkoutShortHeadSHAs = make(map[string]string)
+	}
 	previous := s.checkoutGitRuntimes[key]
 	s.checkoutGitRuntimes[key] = runtime
+	if shortSHA != "" {
+		s.checkoutShortHeadSHAs[key] = shortSHA
+	} else {
+		delete(s.checkoutShortHeadSHAs, key)
+	}
 	s.mu.Unlock()
 
 	if sameGitRuntime(previous, runtime) {

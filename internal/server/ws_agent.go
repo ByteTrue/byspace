@@ -19,7 +19,6 @@ import (
 	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
 	"github.com/ByteTrue/byspace/internal/home"
-	"github.com/ByteTrue/byspace/internal/naming"
 	"github.com/ByteTrue/byspace/internal/pathutil"
 	"github.com/ByteTrue/byspace/internal/schedule"
 	"github.com/ByteTrue/byspace/internal/store"
@@ -484,14 +483,27 @@ func (s *Server) handleUpdateAgent(ctx context.Context, sink frameSink, raw json
 	}
 	_ = json.Unmarshal(raw, &req)
 
-	if req.Name != nil {
-		s.agentTitleMu.Lock()
-	}
-	rec, _ := s.store.GetAgent(req.AgentID)
-	if rec == nil {
+	updatedRec, _, err := s.store.UpdateAgent(req.AgentID, func(rec *store.AgentRecord) bool {
 		if req.Name != nil {
-			s.agentTitleMu.Unlock()
+			rec.Title = req.Name
+			rec.ManualTitleSet = true
 		}
+		if req.Labels != nil {
+			rec.Labels = mergeLabelPatch(rec.Labels, agentlabels.StripReserved(req.Labels))
+		}
+		rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+		return true
+	})
+	if err != nil {
+		_ = sendSessionMsg(ctx, sink, "update_agent_response", map[string]any{
+			"requestId": req.RequestID,
+			"agentId":   req.AgentID,
+			"accepted":  false,
+			"error":     err.Error(),
+		})
+		return
+	}
+	if updatedRec == nil {
 		_ = sendSessionMsg(ctx, sink, "update_agent_response", map[string]any{
 			"requestId": req.RequestID,
 			"agentId":   req.AgentID,
@@ -501,27 +513,14 @@ func (s *Server) handleUpdateAgent(ctx context.Context, sink frameSink, raw json
 		return
 	}
 
-	if req.Name != nil {
-		rec.Title = req.Name
-		rec.ManualTitleSet = true
-	}
-	if req.Labels != nil {
-		rec.Labels = mergeLabelPatch(rec.Labels, agentlabels.StripReserved(req.Labels))
-	}
-	rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
-	_ = s.store.UpsertAgent(*rec)
-
 	s.mu.Lock()
 	if mp, ok := s.agents[req.AgentID]; ok {
-		mp.record = *rec
+		mp.record = *updatedRec
 	}
 	s.mu.Unlock()
-	if req.Name != nil {
-		s.agentTitleMu.Unlock()
-	}
 
 	// The response answers the caller; other clients keep the old title until a refetch without this.
-	s.broadcastAgentUpdate(*rec)
+	s.broadcastAgentUpdate(*updatedRec)
 	_ = sendSessionMsg(ctx, sink, "update_agent_response", map[string]any{
 		"requestId": req.RequestID,
 		"agentId":   req.AgentID,
@@ -702,14 +701,6 @@ func (s *Server) handleCreateBySpaceWorktree(ctx context.Context, sink frameSink
 		req.WorktreeSlug = normalized
 	}
 
-	wtBase := filepath.Join(s.homeDir, "worktrees")
-	prj, err := s.ensureProjectForWorktreeSource(req.Cwd, req.ProjectID)
-	if err != nil {
-		_ = sendSessionMsg(ctx, sink, "create_byspace_worktree_response", map[string]any{
-			"workspace": nil, "error": err.Error(), "errorCode": "project_register_failed", "setupTerminalId": nil, "requestId": req.RequestID,
-		})
-		return
-	}
 	intentInput := workspace.WorktreeIntentInput{
 		WorktreeSlug: req.WorktreeSlug,
 		BranchName:   req.BranchName,
@@ -718,149 +709,39 @@ func (s *Server) handleCreateBySpaceWorktree(ctx context.Context, sink frameSink
 	}
 	if req.CheckoutSource != nil {
 		intentInput.CheckoutSource = &workspace.CheckoutSource{
-			Number:      req.CheckoutSource.Number,
+			Kind:        req.CheckoutSource.Kind,
 			Forge:       req.CheckoutSource.Forge,
+			Number:      req.CheckoutSource.Number,
 			ProjectPath: req.CheckoutSource.ProjectPath,
 		}
 	}
-	intent, intentErr := workspace.ResolveWorktreeIntent(ctx, intentInput, req.Cwd, workspace.WorktreeIntentDeps{
-		Forge:         workspace.DetectForge(ctx, req.Cwd),
-		DefaultBranch: workspace.ResolveDefaultBranch,
-	})
-	if intentErr != nil {
-		code, msg := workspace.ToWorktreeWireError(intentErr)
-		_ = sendSessionMsg(ctx, sink, "create_byspace_worktree_response", map[string]any{
-			"workspace":       nil,
-			"error":           msg,
-			"errorCode":       code,
-			"setupTerminalId": nil,
-			"requestId":       req.RequestID,
-		})
-		return
-	}
-	wtPath, slug, err := workspace.WorktreePath(ctx, req.Cwd, wtBase, req.WorktreeSlug)
+
+	wsRec, prj, err := s.createWorktreeWorkspaceWithProject(ctx, req.Cwd, req.ProjectID, intentInput, req.FirstAgentContext, true)
 	if err != nil {
-		_ = sendSessionMsg(ctx, sink, "create_byspace_worktree_response", map[string]any{
-			"workspace": nil, "error": err.Error(), "errorCode": "worktree_create_failed", "setupTerminalId": nil, "requestId": req.RequestID,
-		})
-		return
-	}
-	if conflict, cErr := s.store.FindActiveWorkspaceConflict(wtPath, prj.ProjectID, prj.Kind, worktreeTargetBranch(intent, slug), prj.RootPath, ""); cErr != nil {
-		_ = sendSessionMsg(ctx, sink, "create_byspace_worktree_response", map[string]any{
-			"workspace": nil, "error": cErr.Error(), "errorCode": "worktree_create_failed", "setupTerminalId": nil, "requestId": req.RequestID,
-		})
-		return
-	} else if conflict != nil {
-		_ = sendSessionMsg(ctx, sink, "create_byspace_worktree_response", map[string]any{
-			"workspace": nil, "error": conflict.Error(), "errorCode": conflict.Code, "setupTerminalId": nil, "requestId": req.RequestID,
-		})
-		return
-	}
-	unlock := s.lockWorktreeLifecycle(wtPath)
-	locked := true
-	defer func() {
-		if locked {
-			unlock()
-		}
-	}()
-	wtPath, branch, err := workspace.CreateWorktreeFromIntent(ctx, req.Cwd, wtBase, intent, slug)
-	if err != nil {
-		_ = sendSessionMsg(ctx, sink, "create_byspace_worktree_response", map[string]any{
-			"workspace":       nil,
-			"error":           err.Error(),
-			"errorCode":       "worktree_create_failed",
-			"setupTerminalId": nil,
-			"requestId":       req.RequestID,
-		})
-		return
-	}
-	if conflict, cErr := s.store.FindActiveWorkspaceConflict(wtPath, prj.ProjectID, prj.Kind, branch, prj.RootPath, ""); cErr != nil || conflict != nil {
-		_ = workspace.RemoveWorktreeFromDisk(ctx, wtPath)
-		errMsg := ""
+		errMsg := err.Error()
 		errCode := "worktree_create_failed"
-		if conflict != nil {
-			errMsg = conflict.Error()
+		var conflict *store.WorkspaceConflictError
+		if errors.As(err, &conflict) {
 			errCode = conflict.Code
-		} else {
-			errMsg = cErr.Error()
+			errMsg = conflict.Error()
+		} else if code, msg := workspace.ToWorktreeWireError(err); code != "" {
+			errCode = code
+			errMsg = msg
 		}
 		_ = sendSessionMsg(ctx, sink, "create_byspace_worktree_response", map[string]any{
-			"workspace": nil, "error": errMsg, "errorCode": errCode, "setupTerminalId": nil, "requestId": req.RequestID,
+			"workspace":       nil,
+			"error":           errMsg,
+			"errorCode":       errCode,
+			"setupTerminalId": nil,
+			"requestId":       req.RequestID,
 		})
 		return
 	}
 
-	now := time.Now().UTC().Format(time.RFC3339Nano)
-	repoRoot := prj.RootPath
-	branchAutoNameEligible := intent.Kind == workspace.IntentBranchOff && strings.TrimSpace(req.BranchName) == ""
-	var initialAutoBranch *string
-	if branchAutoNameEligible && strings.TrimSpace(branch) != "" {
-		b := strings.TrimSpace(branch)
-		initialAutoBranch = &b
-	}
-	wsRec := store.WorkspaceRecord{
-		WorkspaceID:            store.NewWorkspaceID(),
-		ProjectID:              prj.ProjectID,
-		Cwd:                    wtPath,
-		Kind:                   "worktree",
-		DisplayName:            branch,
-		Branch:                 &branch,
-		BranchAutoNameEligible: branchAutoNameEligible,
-		InitialAutoBranch:      initialAutoBranch,
-		WorktreeRoot:           &wtPath,
-		MainRepoRoot:           &repoRoot,
-		IsBySpaceOwnedWorktree: true,
-		CreatedAt:              now,
-		UpdatedAt:              now,
-	}
-	// A worktree checked out from someone else's change request carries that author's
-	// byspace.json. Remember where it came from so setup and scripts stay blocked until the user
-	// explicitly allows them.
-	if intent.Kind == workspace.IntentCheckoutChangeRequest && intent.HeadRepository != "" {
-		wsRec.UntrustedSource = &store.UntrustedSource{
-			Kind:           "change_request",
-			Forge:          intent.Forge,
-			Number:         intent.ChangeRequestNumber,
-			HeadRepository: intent.HeadRepository,
-		}
-	}
-	if s.beforeWorktreeWorkspaceRegister != nil {
-		s.beforeWorktreeWorkspaceRegister(wtPath)
-	}
-	statusOverride := createdWorkspaceStatusOverride(req.FirstAgentContext)
-	if statusOverride == bucketRunning {
-		// Arm before persisting/checkout broadcast so intermediate upserts cannot announce "done".
-		s.markPendingInitialAgent(wsRec.WorkspaceID)
-	}
-	if err := s.store.UpsertWorkspace(wsRec); err != nil && statusOverride == bucketRunning {
-		s.clearPendingInitialAgent(wsRec.WorkspaceID)
-	}
-	unlock()
-	locked = false
-	s.writeCreatedWorktreeMetadata(wtPath, intent, branch)
-	s.broadcastCheckoutStatusUpdate(ctx, wsRec.Cwd)
-	s.broadcastWorkspaceUpsertStatus(wsRec, prj, statusOverride)
-	if wsRec.BranchAutoNameEligible {
-		if seed := firstAgentContextSeed(req.FirstAgentContext); seed != "" {
-			s.scheduleWorktreeBranchAutoName(wsRec, seed)
-		}
-	}
-
-	// A fresh worktree has no node_modules and no .env, so setup has to run before the
-	// workspace is usable. Node starts it asynchronously and streams progress into the
-	// worktree_setup timeline item; without it a new worktree looks ready but every command
-	// inside it fails.
-	setupCommands := workspace.ReadSetupCommands(wtPath)
-	// Run even when there is nothing to run: a project with no setup still needs a "completed"
-	// snapshot, otherwise a client waiting for progress waits forever. Node emits the empty
-	// completed progress for exactly this case.
 	var setupSkippedReason any
-	if len(setupCommands) == 0 {
+	if len(workspace.ReadSetupCommands(wsRec.Cwd)) == 0 {
 		setupSkippedReason = "no setup commands configured"
 	}
-	go s.runWorkspaceSetup(wsRec.WorkspaceID, wtPath, branch, setupCommands)
-
-	setupErrCode := ""
 	desc := s.workspaceDescriptor(wsRec, prj)
 	respPayload := map[string]any{
 		"workspace":       desc,
@@ -868,12 +749,8 @@ func (s *Server) handleCreateBySpaceWorktree(ctx context.Context, sink frameSink
 		"setupTerminalId": nil,
 		"requestId":       req.RequestID,
 	}
-	// Both extra keys are optional-not-nullable; add them only when they carry a value.
 	if setupSkippedReason != nil {
 		respPayload["setupSkippedReason"] = setupSkippedReason
-	}
-	if setupErrCode != "" {
-		respPayload["errorCode"] = setupErrCode
 	}
 	_ = sendSessionMsg(ctx, sink, "create_byspace_worktree_response", respPayload)
 }
@@ -973,7 +850,7 @@ func (s *Server) handleCheckoutCommit(ctx context.Context, sink frameSink, raw j
 		diff, diffErr := workspace.GetDiffSummaryForPrompt(ctx, req.Cwd)
 		if diffErr == nil && strings.TrimSpace(diff) != "" {
 			genCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
-			generated, genErr := naming.PiGenerator{Command: s.piCommand, Model: s.namingModel(), Overrides: naming.ReadProjectOverrides(req.Cwd)}.GenerateCommitMessage(genCtx, diff)
+			generated, genErr := s.generateCommitMessage(genCtx, req.Cwd, diff)
 			cancel()
 			if genErr == nil {
 				message = generated
@@ -1846,10 +1723,6 @@ func (s *Server) namingModel() string {
 }
 
 // createWorktreeForAgent creates a BySpace-owned worktree for an agent's requested name.
-//
-// Returns the new directory, or "" when a worktree already exists there. A failure is not fatal:
-// the agent still runs in the requested directory, which is what the caller asked for as a fallback
-// and better than refusing to create the agent.
 func (s *Server) createWorktreeForAgent(ctx context.Context, repoRoot, name string) (string, error) {
 	if strings.TrimSpace(repoRoot) == "" {
 		return "", fmt.Errorf("no directory to branch from")
@@ -1863,6 +1736,57 @@ func (s *Server) createWorktreeForAgent(ctx context.Context, repoRoot, name stri
 		return "", err
 	}
 	return path, nil
+}
+
+func (s *Server) registerAgentWorktreeWorkspace(ctx context.Context, projectRoot, wtPath string) (store.ProjectRecord, store.WorkspaceRecord, error) {
+	absWt, err := filepath.Abs(wtPath)
+	if err == nil {
+		wtPath = absWt
+	}
+	prj, err := s.ensureProjectForWorktreeSource(projectRoot, "")
+	if err != nil {
+		return store.ProjectRecord{}, store.WorkspaceRecord{}, err
+	}
+	branch := ""
+	var branchPtr *string
+	if b, bErr := workspace.BranchName(ctx, wtPath); bErr == nil {
+		if trimmed := strings.TrimSpace(b); trimmed != "" && !strings.EqualFold(trimmed, "HEAD") {
+			branch = trimmed
+			branchPtr = &branch
+		}
+	}
+	if conflict, cErr := s.store.FindActiveWorkspaceConflict(wtPath, prj.ProjectID, prj.Kind, branch, prj.RootPath, ""); cErr != nil {
+		return store.ProjectRecord{}, store.WorkspaceRecord{}, cErr
+	} else if conflict != nil {
+		if pathutil.AreEquivalent(conflict.Cwd, wtPath) {
+			if existing := s.findWorkspaceRecord(conflict.ExistingWorkspaceID); existing != nil {
+				return prj, *existing, nil
+			}
+		}
+		return store.ProjectRecord{}, store.WorkspaceRecord{}, conflict
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	wtCopy := wtPath
+	repoRoot := prj.RootPath
+	wsRec := store.WorkspaceRecord{
+		WorkspaceID:            store.NewWorkspaceID(),
+		ProjectID:              prj.ProjectID,
+		Cwd:                    wtPath,
+		Kind:                   "worktree",
+		DisplayName:            store.DeriveWorkspaceDisplayName(wtPath),
+		Branch:                 branchPtr,
+		WorktreeRoot:           &wtCopy,
+		MainRepoRoot:           &repoRoot,
+		IsBySpaceOwnedWorktree: true,
+		CreatedAt:              now,
+		UpdatedAt:              now,
+	}
+	if err := s.store.UpsertWorkspace(wsRec); err != nil {
+		return store.ProjectRecord{}, store.WorkspaceRecord{}, err
+	}
+	s.broadcastCheckoutStatusUpdate(ctx, wsRec.Cwd)
+	s.broadcastWorkspaceUpsert(wsRec, prj)
+	return prj, wsRec, nil
 }
 
 // worktreesBaseDir is where BySpace-owned worktrees live.

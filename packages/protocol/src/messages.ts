@@ -2478,9 +2478,9 @@ export const ArchiveWorkspaceRequestSchema = z.object({
   requestId: z.string(),
 });
 
-// Create a new workspace record. Unlike open_project, this never deduplicates by
-// directory: it always produces a fresh workspace. The source discriminates
-// between an existing local directory and a newly created byspace worktree.
+// Create a new workspace record (enforcing one active workspace per branch/directory
+// per host). The source discriminates between an existing local directory and a newly
+// created BySpace worktree.
 export const WorkspaceCreateRequestSchema = z.object({
   type: z.literal("workspace.create.request"),
   requestId: z.string(),

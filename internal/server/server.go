@@ -233,6 +233,11 @@ type Server struct {
 	// row would turn one response into N record scans. Refreshed wherever an agent or a
 	// pending permission changes.
 	workspaceStatusBuckets map[string]string
+	// workspaceStatusEnteredAt and workspaceActivityAt cache the RFC3339 transition and latest
+	// activity timestamps per workspace so live sidebar buckets and Done rows sort by recency.
+	workspaceStatusEnteredAt map[string]string
+	workspaceActivityAt      map[string]string
+	checkoutShortHeadSHAs    map[string]string
 	// pendingInitialAgentDeadlines keeps newly created workspaces paired with an initial
 	// agent request in the Running bucket until the agent record lands or the grace window expires.
 	pendingInitialAgentDeadlines map[string]time.Time
@@ -389,7 +394,6 @@ type Server struct {
 	autoNameMu      sync.Mutex
 	autoNameFlights map[string]*autoNameFlight
 	autoNameWg      sync.WaitGroup
-	agentTitleMu    sync.Mutex
 }
 
 // New creates and initializes a BySpace daemon Server rooted at opts.HomeDir.
@@ -2401,13 +2405,19 @@ func (s *Server) handleFetchAgents(ctx context.Context, sink frameSink, reqType 
 		var branch any
 		ws, hasWorkspace := wsByID[rec.WorkspaceID]
 		if hasWorkspace {
-			wsName = ws.DisplayName
 			if ws.Branch != nil {
 				branch = *ws.Branch
 			}
-			if prj, ok := prjByID[ws.ProjectID]; ok {
+			prj, hasPrj := prjByID[ws.ProjectID]
+			if hasPrj {
 				projKey = prj.RootPath
 				projName = prj.DisplayName
+				if prj.CustomName != nil && strings.TrimSpace(*prj.CustomName) != "" {
+					projName = strings.TrimSpace(*prj.CustomName)
+				}
+				wsName = deriveWorkspaceDescriptorName(ws, projName, prj.Kind, ws.Kind)
+			} else {
+				wsName = deriveWorkspaceDescriptorName(ws, projName, "git", ws.Kind)
 			}
 		}
 		// Node resolves a placement per workspace and drops the row when it has none, which is how
@@ -2563,9 +2573,23 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 		}
 	}()
 
+	worktreeRepoRoot := cwd
+	createdAgentWorktree := false
 	// A structured worktree intent wins over the simple name: it says which branch to be on, and
 	// the whole point of a worktree is that the branch is not the default one.
 	if req.Worktree != nil && strings.TrimSpace(req.Worktree.Mode) != "" {
+		if req.Worktree.Mode == "checkout-branch" {
+			targetBranch := strings.TrimSpace(req.Worktree.Branch)
+			for _, occupied := range s.occupiedBranchesForCwd(ctx, cwd) {
+				if occupied == targetBranch && targetBranch != "" {
+					_ = sendSessionMsg(ctx, sink, "status", map[string]any{
+						"status": "agent_create_failed", "requestId": req.RequestID,
+						"error": fmt.Sprintf("Branch %q is already occupied by another workspace or worktree.", targetBranch),
+					})
+					return
+				}
+			}
+		}
 		slug := workspace.NormalizeWorktreeSlug(req.Worktree.NewBranch)
 		if slug == "" {
 			slug = workspace.NormalizeWorktreeSlug(req.Worktree.Branch)
@@ -2577,8 +2601,16 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 			worktreeUnlock = s.lockWorktreeLifecycle(target)
 			worktreeLocked = true
 		}
-		if created, createErr := s.createWorktreeForIntent(ctx, cwd, req.Worktree); createErr == nil && created != "" {
+		created, createErr := s.createWorktreeForIntent(ctx, cwd, req.Worktree)
+		if createErr != nil {
+			_ = sendSessionMsg(ctx, sink, "status", map[string]any{
+				"status": "agent_create_failed", "requestId": req.RequestID, "error": createErr.Error(),
+			})
+			return
+		}
+		if created != "" {
 			cwd = created
+			createdAgentWorktree = true
 		}
 	}
 
@@ -2592,8 +2624,16 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 				worktreeLocked = true
 			}
 		}
-		if created, createErr := s.createWorktreeForAgent(ctx, cwd, name); createErr == nil && created != "" {
+		created, createErr := s.createWorktreeForAgent(ctx, cwd, name)
+		if createErr != nil {
+			_ = sendSessionMsg(ctx, sink, "status", map[string]any{
+				"status": "agent_create_failed", "requestId": req.RequestID, "error": createErr.Error(),
+			})
+			return
+		}
+		if created != "" {
 			cwd = created
+			createdAgentWorktree = true
 		}
 	}
 
@@ -2604,20 +2644,26 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 	if err == nil {
 		cwd = absCwd
 	}
-	if worktreeLocked && strings.TrimSpace(req.WorkspaceID) != "" {
-		if _, _, ensureErr := s.store.EnsureWorkspaceForCwd(cwd); ensureErr != nil {
-			_ = sendSessionMsg(ctx, sink, "status", map[string]any{
-				"status": "agent_create_failed", "requestId": req.RequestID, "error": ensureErr.Error(),
-			})
-			return
-		}
-	}
 
 	// An explicit workspace wins over the one inferred from cwd. Ignoring it put the agent in
 	// whichever workspace happened to own the directory — for a child created with the parent's
 	// cwd that is the same workspace, but for a caller that names a different one it silently
 	// placed the agent somewhere the sidebar will not show it under.
 	var ws *store.WorkspaceRecord
+	if createdAgentWorktree {
+		createdPrj, createdWS, wtErr := s.registerAgentWorktreeWorkspace(ctx, worktreeRepoRoot, cwd)
+		if wtErr != nil {
+			_ = workspace.RemoveWorktreeFromDisk(ctx, cwd)
+			_ = sendSessionMsg(ctx, sink, "status", map[string]any{
+				"status": "agent_create_failed", "requestId": req.RequestID, "error": wtErr.Error(),
+			})
+			return
+		}
+		if strings.TrimSpace(req.WorkspaceID) == "" {
+			ws = &createdWS
+			_ = createdPrj
+		}
+	}
 	if explicit := strings.TrimSpace(req.WorkspaceID); explicit != "" {
 		ws = s.findWorkspaceRecord(explicit)
 		if ws == nil {
@@ -2630,11 +2676,7 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 		}
 	}
 	if ws == nil {
-		ensureWorkspace := s.ensureWorkspaceForCwd
-		if worktreeLocked {
-			ensureWorkspace = s.store.EnsureWorkspaceForCwd
-		}
-		_, inferred, ensureErr := ensureWorkspace(cwd)
+		_, inferred, ensureErr := s.ensureWorkspaceForCwd(cwd)
 		if ensureErr != nil {
 			_ = sendSessionMsg(ctx, sink, "status", map[string]any{
 				"status":    "agent_create_failed",

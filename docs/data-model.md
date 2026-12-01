@@ -17,14 +17,16 @@ are observed too.
 
 The workspace registry model defines placement once: initial directory/worktree construction,
 mutable reconciliation fields, and the persisted-to-wire checkout projection. Its update policy
-preserves `displayName` and `baseBranch`. `WorkspaceProvisioningService` owns the corresponding
-registry writes, so directory opens, agent imports, and worktree creation all enter through that
-service instead of constructing records independently. The workspace record is then the durable
-placement authority: `cwd` is the exact execution directory, while `worktreeRoot` is the backing
-checkout root. They intentionally differ for an exact subproject inside a worktree. Archive,
-restore, branch auto-name, and descriptor flows consume those persisted facts rather than
-rediscovering ownership from a directory that may already be gone. Reconciliation may refresh
-mutable placement facts, but never changes `projectId`, `cwd`, `displayName`, or `baseBranch`.
+preserves `baseBranch` while deriving `displayName` from runtime Git/directory state (`branch` ->
+detached-HEAD short SHA -> basename; Chief keeps its Home identity). `WorkspaceProvisioningService`
+owns the corresponding registry writes, so directory opens, agent imports, and worktree creation all
+enter through that service while enforcing the one-active-workspace-per-branch-and-directory
+invariant (ADR-0001). The workspace record is the durable placement authority: `cwd` is the exact
+execution directory, while `worktreeRoot` is the backing checkout root. They intentionally differ for
+an exact subproject inside a worktree. Archive, restore, branch auto-name, and descriptor flows
+consume those persisted facts rather than rediscovering ownership from a directory that may already
+be gone. Reconciliation refreshes mutable placement facts (`kind`, `branch`, `displayName`,
+`worktreeRoot`), but never changes `projectId`, `cwd`, or `baseBranch`.
 Workspace archive runs lifecycle teardown from the exact `cwd` but removes only the backing
 `worktreeRoot` after its last active reference disappears. Worktree recovery recreates that backing
 checkout from `mainRepoRoot`, then restores the relative path from `worktreeRoot` to `cwd`.
@@ -88,6 +90,8 @@ Each agent is stored as a separate JSON file, grouped by project directory.
 | `lastActivityAt`     | `string?` (ISO 8601)                     | Last activity timestamp                                                                                                                                                                                                                       |
 | `lastUserMessageAt`  | `string?` (ISO 8601)                     | Last user message timestamp                                                                                                                                                                                                                   |
 | `title`              | `string?`                                | User-visible title                                                                                                                                                                                                                            |
+| `manualTitleSet`     | `boolean?`                               | True when the user explicitly supplied or edited the title; prevents async auto-title from overwriting it                                                                                                                                     |
+| `autoTitleApplied`   | `boolean?`                               | True once the background naming pipeline has written an auto-generated title                                                                                                                                                                  |
 | `labels`             | `Record<string, string>`                 | Key-value labels (default `{}`). BySpace uses the persisted `byspace.parent-agent-id` for parentage and client-scoped `byspace.open-agent-tab.*` labels while managed subagent tabs are open — see [agent-lifecycle.md](./agent-lifecycle.md) |
 | `lastStatus`         | `AgentStatus`                            | One of: `"initializing"`, `"idle"`, `"running"`, `"error"`, `"closed"`. `closed` means the record is resumable but has no live provider runtime; archive remains represented separately by `archivedAt`.                                      |
 | `lastModeId`         | `string?`                                | Last active mode ID                                                                                                                                                                                                                           |
@@ -389,9 +393,10 @@ Array of workspace records. A workspace is a specific working directory within a
 | `projectId`                    | `string`                                                     | FK to Project.projectId; the workspace's stable project membership                                                                                                                            |
 | `cwd`                          | `string`                                                     | Exact execution directory selected for agents, files, scripts, and setup                                                                                                                      |
 | `kind`                         | `"local_checkout" \| "worktree" \| "directory"`              | Mutable checkout classification                                                                                                                                                               |
-| `displayName`                  | `string`                                                     | The human name (the generated/derived title). Decoupled from `branch` by construction.                                                                                                        |
-| `title`                        | `string \| null`                                             | User-set name override layered over `displayName`. Null means "use `displayName`".                                                                                                            |
-| `branch`                       | `string \| null`                                             | The current Git branch for git-backed workspaces. Separate from `displayName`/`title`; a background branch refresh never rewrites the name.                                                   |
+| `displayName`                  | `string`                                                     | Derived display name from runtime state: current Git `branch`, short commit SHA (detached HEAD), or directory/project name (Chief keeps its dedicated Home label)                             |
+| `branch`                       | `string \| null`                                             | The current Git branch for git-backed workspaces (`null` when detached or non-Git); placement reconciliation updates both `branch` and `displayName`                                          |
+| `branchAutoNameEligible`       | `boolean?`                                                   | True on a fresh prompt-created branch-off worktree that started with a generated slug (no explicit branch) until renamed or manually touched                                                  |
+| `initialAutoBranch`            | `string?`                                                    | Initial slug branch name captured at creation so async branch auto-naming skips checkouts that already moved elsewhere                                                                        |
 | `worktreeRoot`                 | `string \| null`                                             | Backing checkout/worktree root. May differ from `cwd` for exact subprojects and remains persisted after the worktree is deleted so restore can reproduce the placement.                       |
 | `baseBranch`                   | `string \| null`                                             | Normalized branch the BySpace worktree was created from; null for directories, local checkouts, and checkout-branch worktrees                                                                 |
 | `isBySpaceOwnedWorktree`       | `boolean`                                                    | Whether BySpace owns and may remove/recreate the backing `worktreeRoot`                                                                                                                       |

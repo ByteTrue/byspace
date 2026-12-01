@@ -1265,8 +1265,9 @@ export const en = {
       createWorktreeFailed: "Failed to create worktree",
       composerStateRequired: "Composer state is required",
       selectModel: "Select a model",
-      nonGitProjectOccupied: "An active workspace already exists for this project.",
-      invalidBranchName: "Enter a valid git branch name.",
+      nonGitProjectOccupied: "An active workspace already exists for this project",
+      invalidBranchName: "Enter a valid git branch name",
+      prBranchOccupied: "Branch {{branch}} is already open in an active workspace",
     },
     tooltips: {
       project: "Choose the project",

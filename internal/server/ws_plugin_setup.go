@@ -671,7 +671,10 @@ func (s *Server) workspaceScriptsPayload(workspaceID, cwd string) []map[string]a
 // any of them.
 func (s *Server) workspaceDescriptor(ws store.WorkspaceRecord, prj store.ProjectRecord) map[string]any {
 	out := buildWorkspaceDescriptor(ws, prj)
-	out["status"] = s.workspaceStatus(ws.WorkspaceID)
+	status, statusEnteredAt, activityAt := s.workspaceStatusMetadata(ws.WorkspaceID, ws.UpdatedAt)
+	out["status"] = status
+	out["statusEnteredAt"] = statusEnteredAt
+	out["activityAt"] = activityAt
 	out["scripts"] = s.workspaceScriptsPayload(ws.WorkspaceID, ws.Cwd)
 	if stat := s.checkoutDiffStat(ws.Cwd); stat != nil {
 		out["diffStat"] = stat
@@ -687,12 +690,21 @@ func (s *Server) workspaceDescriptor(ws store.WorkspaceRecord, prj store.Project
 		copied["isBySpaceOwnedWorktree"] = ws.IsBySpaceOwnedWorktree
 		out["gitRuntime"] = copied
 		if !isHomeWorkspaceRecord(ws) && out["projectKind"] == "git" && out["workspaceKind"] != "directory" {
+			resolvedName := ""
 			if branch, ok := copied["currentBranch"].(string); ok {
 				if trimmed := strings.TrimSpace(branch); trimmed != "" && !strings.EqualFold(trimmed, "HEAD") {
-					out["name"] = trimmed
-					if placement, ok := out["project"].(map[string]any); ok {
-						placement["workspaceName"] = trimmed
-					}
+					resolvedName = trimmed
+				}
+			}
+			if resolvedName == "" {
+				if sha := s.checkoutShortHeadSHA(ws.Cwd); sha != "" {
+					resolvedName = sha
+				}
+			}
+			if resolvedName != "" {
+				out["name"] = resolvedName
+				if placement, ok := out["project"].(map[string]any); ok {
+					placement["workspaceName"] = resolvedName
 				}
 			}
 		}

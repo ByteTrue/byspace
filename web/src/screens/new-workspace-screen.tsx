@@ -1059,6 +1059,7 @@ function useNewWorkspaceRefPickerData(input: {
 
   return {
     pinnedBaseItem,
+    occupiedCheckoutBranches,
     options,
     itemById,
     selectedOptionId,
@@ -2163,13 +2164,6 @@ export function NewWorkspaceScreen({
     dispatchPickerSelection({ type: "pr-detected" });
   }, []);
 
-  const handleForgeChangeRequestAutoAttach = useCallback((item: ForgeSearchItem) => {
-    dispatchPickerSelection({
-      type: "pr-added",
-      item: { kind: "github-pr", item },
-    });
-  }, []);
-
   const withConnectedClient = useCallback(() => {
     const connectedClient = getHostRuntimeStore().getClient(selectedServerId);
     if (!connectedClient?.isConnected) {
@@ -2208,20 +2202,42 @@ export function NewWorkspaceScreen({
     setExplicitBranchName("");
   }, [selectedProject?.viewKey]);
 
-  const { pinnedBaseItem, options, itemById, selectedOptionId, triggerLabel, isPickerFetching } =
-    useNewWorkspaceRefPickerData({
-      client,
-      clientReady,
-      pickerQueryEnabled,
-      selectedServerId,
-      selectedSourceDirectory,
-      debouncedPickerSearchQuery,
-      pinnedBaseBranch,
-      selectedItem,
-      checkoutStatus,
-      placementOccupiedBranches: selectedHostPlacement.occupiedBranches,
-      withConnectedClient,
-    });
+  const {
+    pinnedBaseItem,
+    occupiedCheckoutBranches,
+    options,
+    itemById,
+    selectedOptionId,
+    triggerLabel,
+    isPickerFetching,
+  } = useNewWorkspaceRefPickerData({
+    client,
+    clientReady,
+    pickerQueryEnabled,
+    selectedServerId,
+    selectedSourceDirectory,
+    debouncedPickerSearchQuery,
+    pinnedBaseBranch,
+    selectedItem,
+    checkoutStatus,
+    placementOccupiedBranches: selectedHostPlacement.occupiedBranches,
+    withConnectedClient,
+  });
+
+  const handleForgeChangeRequestAutoAttach = useCallback(
+    (item: ForgeSearchItem) => {
+      const headBranch = item.headRefName?.trim();
+      if (headBranch && occupiedCheckoutBranches.has(headBranch)) {
+        setErrorMessage(t("newWorkspace.errors.prBranchOccupied", { branch: headBranch }));
+        return;
+      }
+      dispatchPickerSelection({
+        type: "pr-added",
+        item: { kind: "github-pr", item },
+      });
+    },
+    [occupiedCheckoutBranches, t],
+  );
   const selectPickerItem = useCallback(
     (item: PickerItem) => {
       const nextAttachments = syncPickerPrAttachment({

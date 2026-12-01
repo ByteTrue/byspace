@@ -182,11 +182,8 @@ import {
 import { findAdjacentPane } from "@/screens/workspace/split-navigation";
 import { supportsDesktopPaneSplits, useIsCompactFormFactor } from "@/constants/layout";
 import type { SurfaceBackdrop } from "@/styles/surface-backdrop";
-import {
-  buildHostRootRoute,
-  buildHostWorkspaceRoute,
-  buildSettingsHostRoute,
-} from "@/utils/host-routes";
+import { buildHostRootRoute, buildSettingsHostRoute } from "@/utils/host-routes";
+import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
 import { useWorkspaceTerminals } from "@/screens/workspace/terminals/use-workspace-terminals";
 import type { TerminalProfile } from "@bytetrue/protocol/messages";
 import {
@@ -1206,9 +1203,9 @@ function useWorkspaceRouteActions(normalizedServerId: string): {
       if (!normalizedServerId || !workspaceId) {
         return;
       }
-      router.push(buildHostWorkspaceRoute(normalizedServerId, workspaceId) as Href);
+      navigateToWorkspace({ serverId: normalizedServerId, workspaceId });
     },
-    [normalizedServerId, router],
+    [normalizedServerId],
   );
 
   return {

@@ -1885,10 +1885,23 @@ func (s *Server) createWorktreeWorkspaceWithProject(
 	if err != nil {
 		return store.WorkspaceRecord{}, store.ProjectRecord{}, err
 	}
-	if conflict, cErr := s.store.FindActiveWorkspaceConflict(wtPath, prj.ProjectID, prj.Kind, worktreeTargetBranch(intent, slug), prj.RootPath, ""); cErr != nil {
+	targetBranch := worktreeTargetBranch(intent, slug)
+	if conflict, cErr := s.store.FindActiveWorkspaceConflict(wtPath, prj.ProjectID, prj.Kind, targetBranch, prj.RootPath, ""); cErr != nil {
 		return store.WorkspaceRecord{}, store.ProjectRecord{}, cErr
 	} else if conflict != nil {
 		return store.WorkspaceRecord{}, store.ProjectRecord{}, conflict
+	}
+	if (intent.Kind == workspace.IntentCheckoutBranch || intent.Kind == workspace.IntentCheckoutChangeRequest) && strings.TrimSpace(targetBranch) != "" {
+		for _, occupied := range s.occupiedBranchesForCwd(ctx, projectRoot) {
+			if occupied == strings.TrimSpace(targetBranch) {
+				return store.WorkspaceRecord{}, store.ProjectRecord{}, &store.WorkspaceConflictError{
+					Code:    store.WorkspaceConflictBranchOccupied,
+					Cwd:     projectRoot,
+					Branch:  strings.TrimSpace(targetBranch),
+					Message: fmt.Sprintf("Branch %q is already checked out in another workspace or worktree.", strings.TrimSpace(targetBranch)),
+				}
+			}
+		}
 	}
 	unlock := s.lockWorktreeLifecycle(wtPath)
 	locked := true

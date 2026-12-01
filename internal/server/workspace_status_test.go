@@ -111,3 +111,36 @@ func TestPendingInitialAgentSurvivesIdleBroadcast(t *testing.T) {
 		t.Fatalf("pending initial-agent guard remained armed after running agent broadcast")
 	}
 }
+
+func TestWorkspaceStatusMetadataIncludesActivityAndTransitionTime(t *testing.T) {
+	srv := newTestServer(t, t.TempDir())
+	prj, ws, err := srv.store.EnsureWorkspaceForCwd(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const activityTs = "2026-06-15T10:30:00Z"
+	if err := srv.store.UpsertAgent(store.AgentRecord{
+		ID:             "agt_meta_1",
+		Provider:       "mock",
+		Cwd:            ws.Cwd,
+		WorkspaceID:    ws.WorkspaceID,
+		CreatedAt:      activityTs,
+		UpdatedAt:      activityTs,
+		LastActivityAt: activityTs,
+		LastStatus:     "idle",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	srv.refreshWorkspaceStatusBuckets()
+
+	desc := srv.workspaceDescriptor(ws, prj)
+	if desc["status"] != bucketDone {
+		t.Fatalf("status = %v, want %q", desc["status"], bucketDone)
+	}
+	if desc["activityAt"] != activityTs {
+		t.Fatalf("activityAt = %v, want %q", desc["activityAt"], activityTs)
+	}
+	if desc["statusEnteredAt"] == nil || desc["statusEnteredAt"] == "" {
+		t.Fatalf("statusEnteredAt should be populated after agent state computation, got %v", desc["statusEnteredAt"])
+	}
+}

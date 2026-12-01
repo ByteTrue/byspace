@@ -150,6 +150,7 @@ function workspace(input: {
   projectDisplayName: string;
   status?: WorkspaceDescriptor["status"];
   statusEnteredAt?: Date | null;
+  activityAt?: Date | null;
 }): WorkspaceDescriptor {
   return {
     id: input.id,
@@ -162,6 +163,7 @@ function workspace(input: {
     name: input.name,
     status: input.status ?? "done",
     statusEnteredAt: input.statusEnteredAt ?? null,
+    activityAt: input.activityAt ?? null,
     archivingAt: null,
     diffStat: null,
     scripts: [],
@@ -1138,6 +1140,63 @@ describe("sortDoneProjectWorkspaces", () => {
       "wt-new",
       "wt-old",
       "wt-null",
+    ]);
+  });
+
+  it("uses activityAt and idle root agent activity when statusEnteredAt is null", () => {
+    const placements: SidebarWorkspacePlacement[] = [
+      workspacePlacement({ workspaceId: "wt-older-agent" }),
+      workspacePlacement({ workspaceId: "wt-newer-descriptor" }),
+    ];
+    const entries = buildSidebarWorkspaceEntries({
+      placements,
+      sessions: [
+        {
+          serverId: "srv",
+          workspaceAgentActivity: new Map([
+            [
+              "wt-older-agent",
+              {
+                agentId: "agt-1",
+                status: "done",
+                enteredAt: new Date("2026-06-05T00:00:00.000Z"),
+              },
+            ],
+          ]),
+          workspaces: new Map([
+            [
+              "wt-older-agent",
+              workspace({
+                id: "wt-older-agent",
+                name: "alpha",
+                projectId: "proj",
+                projectDisplayName: "proj",
+                status: "done",
+                statusEnteredAt: null,
+                activityAt: null,
+              }),
+            ],
+            [
+              "wt-newer-descriptor",
+              workspace({
+                id: "wt-newer-descriptor",
+                name: "beta",
+                projectId: "proj",
+                projectDisplayName: "proj",
+                status: "done",
+                statusEnteredAt: null,
+                activityAt: new Date("2026-06-12T00:00:00.000Z"),
+              }),
+            ],
+          ]),
+        },
+      ],
+    });
+
+    const sorted = sortDoneProjectWorkspaces(placements, entries);
+    expect(sorted.map((placement) => placement.workspaceId)).toEqual([
+      "wt-newer-descriptor",
+      "wt-older-agent",
     ]);
   });
 });

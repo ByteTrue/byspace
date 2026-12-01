@@ -20,7 +20,6 @@ import (
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
 	"github.com/ByteTrue/byspace/internal/daemon"
 	"github.com/ByteTrue/byspace/internal/gui/autostart"
-	"github.com/ByteTrue/byspace/internal/naming"
 
 	"github.com/ByteTrue/byspace/internal/store"
 	"github.com/ByteTrue/byspace/internal/terminal"
@@ -97,6 +96,30 @@ func (s *Server) hasAttachedPullRequest(cwd, currentBranch string) bool {
 	return true
 }
 
+func (s *Server) validateBranchRenameTarget(
+	ctx context.Context,
+	cwd string,
+	status workspace.CheckoutStatus,
+	currentBranch string,
+	targetBranch string,
+) error {
+	if status.DefaultBranch != nil && strings.TrimSpace(*status.DefaultBranch) == currentBranch {
+		return fmt.Errorf("cannot rename default branch %q", currentBranch)
+	}
+	if status.UpstreamRef != nil && strings.TrimSpace(*status.UpstreamRef) != "" {
+		return fmt.Errorf("cannot rename published or upstream-tracking branch %q", currentBranch)
+	}
+	if s.hasAttachedPullRequest(cwd, currentBranch) {
+		return fmt.Errorf("cannot rename branch %q because it has an associated change request", currentBranch)
+	}
+	for _, occupied := range s.occupiedBranchesForCwd(ctx, cwd) {
+		if occupied == targetBranch {
+			return fmt.Errorf("branch %q is already occupied by another workspace or worktree", targetBranch)
+		}
+	}
+	return nil
+}
+
 func (s *Server) renameCheckoutBranch(ctx context.Context, cwd, targetBranch string) (string, error) {
 	trimmed := strings.TrimSpace(targetBranch)
 	if trimmed == "" {
@@ -116,25 +139,16 @@ func (s *Server) renameCheckoutBranch(ctx context.Context, cwd, targetBranch str
 	if trimmed == currentBranch {
 		return "", fmt.Errorf("cannot rename branch: new name matches current branch %q", currentBranch)
 	}
-	if status.DefaultBranch != nil && strings.TrimSpace(*status.DefaultBranch) == currentBranch {
-		return "", fmt.Errorf("cannot rename default branch %q", currentBranch)
-	}
-	if status.UpstreamRef != nil && strings.TrimSpace(*status.UpstreamRef) != "" {
-		return "", fmt.Errorf("cannot rename published or upstream-tracking branch %q", currentBranch)
-	}
-	if s.hasAttachedPullRequest(cwd, currentBranch) {
-		return "", fmt.Errorf("cannot rename branch %q because it has an associated change request", currentBranch)
-	}
-	for _, occupied := range s.occupiedBranchesForCwd(ctx, cwd) {
-		if occupied == trimmed {
-			return "", fmt.Errorf("branch %q is already occupied by another workspace or worktree", trimmed)
-		}
+	if err := s.validateBranchRenameTarget(ctx, cwd, status, currentBranch, trimmed); err != nil {
+		return "", err
 	}
 	renamed, err := workspace.RenameBranch(ctx, cwd, trimmed)
 	if err != nil {
 		return "", err
 	}
-	s.clearWorkspaceBranchAutoNameEligibilityAtCwd(cwd)
+	if err := s.store.ClearWorkspaceBranchAutoNameEligibilityAtCwd(cwd); err != nil {
+		log.Printf("clear branch auto-name eligibility at %s: %v", cwd, err)
+	}
 	return renamed, nil
 }
 
@@ -300,8 +314,11 @@ func (s *Server) handleGitParityOps(ctx context.Context, sink frameSink, msgType
 			"error":     nil,
 			"requestId": req.RequestID,
 		})
-		s.clearWorkspaceBranchAutoNameEligibilityAtCwd(req.Cwd)
+		if err := s.store.ClearWorkspaceBranchAutoNameEligibilityAtCwd(req.Cwd); err != nil {
+			log.Printf("clear branch auto-name eligibility at %s: %v", req.Cwd, err)
+		}
 		s.refreshWorkspacePlacementAtCwd(ctx, req.Cwd)
+		s.broadcastCheckoutStatusUpdate(ctx, req.Cwd)
 
 	case "checkout.rename_branch.request":
 		var req struct {
@@ -330,7 +347,6 @@ func (s *Server) handleGitParityOps(ctx context.Context, sink frameSink, msgType
 			"currentBranch": cur,
 			"error":         nil,
 		})
-		s.clearWorkspaceBranchAutoNameEligibilityAtCwd(req.Cwd)
 		s.refreshWorkspacePlacementAtCwd(ctx, req.Cwd)
 		s.broadcastCheckoutStatusUpdate(ctx, req.Cwd)
 
@@ -539,7 +555,7 @@ func (s *Server) handleForgeParityOps(ctx context.Context, sink frameSink, msgTy
 		if prTitle == "" || prBody == "" {
 			if diff, diffErr := workspace.GetDiffSummaryForPrompt(ctx, req.Cwd); diffErr == nil && strings.TrimSpace(diff) != "" {
 				genCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
-				generated, genErr := naming.PiGenerator{Command: s.piCommand, Model: s.namingModel(), Overrides: naming.ReadProjectOverrides(base.Cwd)}.GeneratePRText(genCtx, diff)
+				generated, genErr := s.generatePRText(genCtx, base.Cwd, diff)
 				cancel()
 				if genErr == nil {
 					if prTitle == "" {

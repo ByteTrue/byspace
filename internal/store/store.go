@@ -145,6 +145,15 @@ const (
 	HomeWorkspaceDirName = "chief"
 )
 
+func hasWorkspaceLabel(ws WorkspaceRecord, target string) bool {
+	for _, lbl := range ws.Labels {
+		if lbl == target {
+			return true
+		}
+	}
+	return false
+}
+
 // New creates a Store rooted at homeDir.
 func New(homeDir string) *Store {
 	return &Store{homeDir: homeDir}
@@ -377,7 +386,7 @@ func (s *Store) EnsureWorkspaceForCwd(cwd string) (ProjectRecord, WorkspaceRecor
 	// — the sidebar grows a second row for the same directory every time.
 	for i := range workspaces {
 		ws := workspaces[i]
-		if ws.ArchivedAt == nil || ws.Cwd != absCwd {
+		if ws.ArchivedAt == nil || !pathutil.AreEquivalent(ws.Cwd, absCwd) {
 			continue
 		}
 		var owningProject *ProjectRecord
@@ -391,6 +400,21 @@ func (s *Store) EnsureWorkspaceForCwd(cwd string) (ProjectRecord, WorkspaceRecor
 			// An orphaned workspace record whose project is gone: creating a fresh one is the
 			// only coherent answer.
 			continue
+		}
+		branch := ""
+		if owningProject.Kind == "git" && ws.Kind != "directory" && !hasWorkspaceLabel(ws, HomeWorkspaceLabel) {
+			if b, bErr := gitCurrentBranch(ws.Cwd); bErr == nil && b != "" && b != "HEAD" {
+				branch = b
+				ws.Branch = &branch
+			}
+		}
+		if !hasWorkspaceLabel(ws, HomeWorkspaceLabel) {
+			if conflict, cErr := s.FindActiveWorkspaceConflict(ws.Cwd, ws.ProjectID, owningProject.Kind, branch, owningProject.RootPath, ws.WorkspaceID); cErr != nil {
+				return ProjectRecord{}, WorkspaceRecord{}, cErr
+			} else if conflict != nil {
+				return ProjectRecord{}, WorkspaceRecord{}, conflict
+			}
+			ws.DisplayName = DeriveWorkspaceDisplayName(ws.Cwd)
 		}
 		if owningProject.ArchivedAt != nil {
 			// The project itself is archived. Reopening a single workspace would leave it in an
@@ -412,7 +436,7 @@ func (s *Store) EnsureWorkspaceForCwd(cwd string) (ProjectRecord, WorkspaceRecor
 
 	var matchedProject *ProjectRecord
 	for i := range projects {
-		if projects[i].ArchivedAt == nil && projects[i].RootPath == absCwd {
+		if projects[i].ArchivedAt == nil && pathutil.AreEquivalent(projects[i].RootPath, absCwd) {
 			matchedProject = &projects[i]
 			break
 		}
@@ -442,8 +466,19 @@ func (s *Store) EnsureWorkspaceForCwd(cwd string) (ProjectRecord, WorkspaceRecor
 	}
 
 	wsKind := "directory"
+	var branchPtr *string
+	branchStr := ""
 	if matchedProject.Kind == "git" {
 		wsKind = "local_checkout"
+		if b, bErr := gitCurrentBranch(absCwd); bErr == nil && b != "" && b != "HEAD" {
+			branchStr = b
+			branchPtr = &branchStr
+		}
+	}
+	if conflict, cErr := s.FindActiveWorkspaceConflict(absCwd, matchedProject.ProjectID, matchedProject.Kind, branchStr, matchedProject.RootPath, ""); cErr != nil {
+		return ProjectRecord{}, WorkspaceRecord{}, cErr
+	} else if conflict != nil {
+		return ProjectRecord{}, WorkspaceRecord{}, conflict
 	}
 	rootCopy := absCwd
 	newWS := WorkspaceRecord{
@@ -452,6 +487,7 @@ func (s *Store) EnsureWorkspaceForCwd(cwd string) (ProjectRecord, WorkspaceRecor
 		Cwd:          absCwd,
 		Kind:         wsKind,
 		DisplayName:  DeriveWorkspaceDisplayName(absCwd),
+		Branch:       branchPtr,
 		WorktreeRoot: &rootCopy,
 		MainRepoRoot: &rootCopy,
 		CreatedAt:    now,
@@ -768,7 +804,10 @@ func (s *Store) FindOrCreateProjectForDirectory(cwd string) (ProjectRecord, erro
 func (s *Store) ListAgents() ([]AgentRecord, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	return s.listAgentsLocked()
+}
 
+func (s *Store) listAgentsLocked() ([]AgentRecord, error) {
 	base := s.agentsBaseDir()
 	entries, err := os.ReadDir(base)
 	if err != nil {
@@ -841,6 +880,10 @@ func (s *Store) GetAgent(agentID string) (*AgentRecord, error) {
 func (s *Store) UpsertAgent(record AgentRecord) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.upsertAgentLocked(record)
+}
+
+func (s *Store) upsertAgentLocked(record AgentRecord) error {
 	if record.Labels == nil {
 		record.Labels = map[string]string{}
 	}
@@ -854,6 +897,83 @@ func (s *Store) UpsertAgent(record AgentRecord) error {
 		return err
 	}
 	return home.WriteAtomic(target, append(b, '\n'), 0o600)
+}
+
+// UpdateAgent atomically reads, mutates, and persists one agent record under the store mutex.
+// When mutate returns false, nothing is written and updated is false.
+func (s *Store) UpdateAgent(agentID string, mutate func(rec *AgentRecord) bool) (*AgentRecord, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	list, err := s.listAgentsLocked()
+	if err != nil {
+		return nil, false, err
+	}
+	for i := range list {
+		if list[i].ID == agentID {
+			rec := list[i]
+			if !mutate(&rec) {
+				return &rec, false, nil
+			}
+			if err := s.upsertAgentLocked(rec); err != nil {
+				return nil, false, err
+			}
+			return &rec, true, nil
+		}
+	}
+	return nil, false, nil
+}
+
+// ClearWorkspaceBranchAutoNameEligibility clears branch auto-naming eligibility atomically for one workspace.
+func (s *Store) ClearWorkspaceBranchAutoNameEligibility(workspaceID string) error {
+	if strings.TrimSpace(workspaceID) == "" {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	list, err := readJSONArray[WorkspaceRecord](s.workspacesPath())
+	if err != nil {
+		return err
+	}
+	changed := false
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	for i := range list {
+		if list[i].WorkspaceID == workspaceID && list[i].BranchAutoNameEligible {
+			list[i].BranchAutoNameEligible = false
+			list[i].UpdatedAt = now
+			changed = true
+		}
+	}
+	if !changed {
+		return nil
+	}
+	return writeJSONArray(s.workspacesPath(), list)
+}
+
+// ClearWorkspaceBranchAutoNameEligibilityAtCwd clears branch auto-naming eligibility for every
+// active workspace at cwd atomically under the store mutex.
+func (s *Store) ClearWorkspaceBranchAutoNameEligibilityAtCwd(cwd string) error {
+	if strings.TrimSpace(cwd) == "" {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	list, err := readJSONArray[WorkspaceRecord](s.workspacesPath())
+	if err != nil {
+		return err
+	}
+	changed := false
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	for i := range list {
+		if list[i].ArchivedAt == nil && pathutil.AreEquivalent(list[i].Cwd, cwd) && list[i].BranchAutoNameEligible {
+			list[i].BranchAutoNameEligible = false
+			list[i].UpdatedAt = now
+			changed = true
+		}
+	}
+	if !changed {
+		return nil
+	}
+	return writeJSONArray(s.workspacesPath(), list)
 }
 
 // DeleteAgent removes an agent record from $BYSPACE_HOME/agents/**/*.json.

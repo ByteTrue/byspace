@@ -28,6 +28,7 @@ import type {
   ChiefTriggerResponse,
 } from "@bytetrue/protocol/messages";
 import { DaemonClient } from "./daemon-client.js";
+export { WorkspaceRecoveryConflictError } from "./daemon-client.js";
 import {
   createTerminalActions,
   type BySpaceTerminalActions,

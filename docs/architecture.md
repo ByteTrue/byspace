@@ -177,7 +177,7 @@ The Go CLI shares the `byspace` binary with the daemon and uses Docker-style com
 - `byspace schedule create/ls/inspect/update/pause/resume/run-once/logs/delete`
 - `byspace heartbeat create/update/delete`
 - `byspace project create/ls/rename/delete`
-- `byspace workspace create/ls/rename/archive`
+- `byspace workspace create/ls/archive`
 - `byspace permit allow/deny/ls`
 - `byspace provider ls/models`
 - `byspace worktree create/ls/archive`
@@ -323,7 +323,7 @@ initializing → idle ⇄ running
 
 ## Right-sidebar boundary: directory-backed vs workspace-owned
 
-Two workspaces can share the same `cwd` (e.g. a `directory` workspace and a `local_checkout` workspace on the same folder, or several workspaces opened against one checkout). Model B keeps these distinct: they share everything the directory determines, but nothing the workspace owns. The right-sidebar surfaces split cleanly along this line, and the split is enforced purely by **what each piece of state is keyed by**.
+Each checkout directory or Git branch has at most one active workspace per host (ADR-0001), while archived records in History, Chief, or separate worktree checkouts can still point at or succeed an earlier checkout. Model B keeps directory-backed facts strictly separate from workspace-owned UI state along **what each piece of state is keyed by**:
 
 **Directory-backed (shared by same-`cwd` workspaces) — keyed by `(serverId, cwd)`, never by `workspaceId`:**
 

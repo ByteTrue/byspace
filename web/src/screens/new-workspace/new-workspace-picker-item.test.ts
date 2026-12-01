@@ -7,7 +7,6 @@ import {
   buildBranchPickerItems,
   buildPickerOptionData,
   defaultBasePickerItem,
-  filterCheckoutBranchDetails,
   pinnedBasePickerItem,
   pickerItemToCheckoutRequest,
   prPickerOptionId,
@@ -475,18 +474,5 @@ describe("occupied checkout branch filtering", () => {
     expect(data.options.some((option) => option.id.includes("main"))).toBe(true);
     expect(data.itemById.has(prPickerOptionId(101))).toBe(false);
     expect(data.itemById.has(prPickerOptionId(102))).toBe(true);
-  });
-
-  it("filters occupied branches out of checkout-mode branch details", () => {
-    const filtered = filterCheckoutBranchDetails(
-      [
-        { name: "main", committerDate: 200 },
-        { name: "feat-busy", committerDate: 150 },
-        { name: "feat-free", committerDate: 100 },
-      ],
-      new Set(["main", "feat-busy"]),
-    );
-
-    expect(filtered.map((branch) => branch.name)).toEqual(["feat-free"]);
   });
 });

@@ -73,3 +73,16 @@ func TestParseTruncatesLongTitle(t *testing.T) {
 		t.Fatalf("title length = %d", len(got.Title))
 	}
 }
+
+func TestParsePartialKeepsTitleWhenBranchUnusable(t *testing.T) {
+	got, err := ParsePartial(`{"title": "Summarize repository", "branch": "///"}`)
+	if err != nil {
+		t.Fatalf("ParsePartial failed: %v", err)
+	}
+	if got.Title != "Summarize repository" {
+		t.Fatalf("title = %q, want %q", got.Title, "Summarize repository")
+	}
+	if got.Branch != "" {
+		t.Fatalf("branch = %q, want empty string for unusable branch", got.Branch)
+	}
+}

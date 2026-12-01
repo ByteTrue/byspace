@@ -177,3 +177,90 @@ func TestWorkspaceCreateRejectsSecondWorkspaceInNonGitProject(t *testing.T) {
 		t.Fatalf("second non-git workspace response = %+v, want existingWorkspaceId=%s", resp2, firstID)
 	}
 }
+
+func TestCreateBySpaceWorktreeRejectsNonGitConflict(t *testing.T) {
+	srv := newTestServer(t, t.TempDir())
+	root := t.TempDir()
+
+	_, _, err := srv.store.EnsureWorkspaceForCwd(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	sink := &recordingSink{}
+	raw, _ := json.Marshal(map[string]any{
+		"requestId":    "bs_wt_ng",
+		"cwd":          root,
+		"worktreeSlug": "wt-ng",
+		"action":       "branch-off",
+	})
+	srv.handleCreateBySpaceWorktree(context.Background(), sink, raw)
+
+	sink.mu.Lock()
+	texts := append([]string(nil), sink.texts...)
+	sink.mu.Unlock()
+	if len(texts) == 0 {
+		t.Fatal("expected create_byspace_worktree_response")
+	}
+	var env struct {
+		Message struct {
+			Type    string         `json:"type"`
+			Payload map[string]any `json:"payload"`
+		} `json:"message"`
+	}
+	if err := json.Unmarshal([]byte(texts[len(texts)-1]), &env); err != nil {
+		t.Fatal(err)
+	}
+	if env.Message.Payload["workspace"] != nil || env.Message.Payload["errorCode"] != store.WorkspaceConflictAlreadyExists {
+		t.Fatalf("unexpected create_byspace_worktree_response: %+v", env.Message.Payload)
+	}
+}
+
+func TestCreateAgentFailsOnOccupiedCheckoutBranchWithoutFallback(t *testing.T) {
+	srv := newTestServer(t, t.TempDir())
+	repo := t.TempDir()
+	gitInit(t, repo)
+
+	if _, _, err := srv.store.EnsureWorkspaceForCwd(repo); err != nil {
+		t.Fatal(err)
+	}
+
+	sink := &recordingSink{}
+	raw, _ := json.Marshal(map[string]any{
+		"requestId": "ca_occupied",
+		"worktree": map[string]any{
+			"mode":   "checkout-branch",
+			"branch": "main",
+		},
+		"config": map[string]any{
+			"provider": "mock",
+			"cwd":      repo,
+		},
+	})
+	srv.handleCreateAgent(context.Background(), sink, raw)
+
+	agents, err := srv.store.ListAgents()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(agents) != 0 {
+		t.Fatalf("expected 0 agents when worktree branch checkout fails, got %+v", agents)
+	}
+	sink.mu.Lock()
+	texts := append([]string(nil), sink.texts...)
+	sink.mu.Unlock()
+	if len(texts) == 0 {
+		t.Fatal("expected agent_create_failed response")
+	}
+	var env struct {
+		Message struct {
+			Payload map[string]any `json:"payload"`
+		} `json:"message"`
+	}
+	if err := json.Unmarshal([]byte(texts[len(texts)-1]), &env); err != nil {
+		t.Fatal(err)
+	}
+	if env.Message.Payload["status"] != "agent_create_failed" {
+		t.Fatalf("status = %v, want agent_create_failed", env.Message.Payload["status"])
+	}
+}

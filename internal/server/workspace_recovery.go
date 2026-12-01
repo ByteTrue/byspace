@@ -61,6 +61,10 @@ func isDirectory(path string) bool {
 // offer, and a missing directory means something different for a worktree (recreatable) than for
 // a plain checkout (gone for good).
 func (s *Server) resolveWorkspaceRecovery(workspaceID string) (map[string]any, *recoveryUnavailable) {
+	return s.resolveWorkspaceRecoveryWithContext(context.Background(), workspaceID)
+}
+
+func (s *Server) resolveWorkspaceRecoveryWithContext(ctx context.Context, workspaceID string) (map[string]any, *recoveryUnavailable) {
 	rec, ok := s.workspaceRecord(workspaceID)
 	if !ok {
 		return nil, unavailable("workspace_not_found",
@@ -76,7 +80,7 @@ func (s *Server) resolveWorkspaceRecovery(workspaceID string) (map[string]any, *
 			"The project for this archived workspace no longer exists.")
 	}
 
-	if conflict, err := s.workspaceRecoveryConflict(rec, prj); err != nil {
+	if conflict, err := s.workspaceRecoveryConflict(ctx, rec, prj); err != nil {
 		return nil, unavailable("workspace_conflict_check_failed", err.Error())
 	} else if conflict != nil {
 		return nil, unavailableWithConflict(conflict)
@@ -136,13 +140,13 @@ func workspaceDisplayName(rec store.WorkspaceRecord) string {
 	return rec.DisplayName
 }
 
-func (s *Server) workspaceRecoveryConflict(rec store.WorkspaceRecord, prj store.ProjectRecord) (*store.WorkspaceConflictError, error) {
+func (s *Server) workspaceRecoveryConflict(ctx context.Context, rec store.WorkspaceRecord, prj store.ProjectRecord) (*store.WorkspaceConflictError, error) {
 	branch := ""
 	if rec.Branch != nil {
 		branch = strings.TrimSpace(*rec.Branch)
 	}
 	if isDirectory(rec.Cwd) {
-		if current, err := workspace.BranchName(context.Background(), rec.Cwd); err == nil {
+		if current, err := workspace.BranchName(ctx, rec.Cwd); err == nil {
 			if trimmed := strings.TrimSpace(current); trimmed != "" && trimmed != "HEAD" {
 				branch = trimmed
 			}
@@ -157,7 +161,7 @@ func (s *Server) workspaceRecoveryConflict(rec store.WorkspaceRecord, prj store.
 
 // restoreWorkspace brings an archived workspace back, recreating a deleted worktree first.
 func (s *Server) restoreWorkspace(ctx context.Context, workspaceID string) error {
-	state, refusal := s.resolveWorkspaceRecovery(workspaceID)
+	state, refusal := s.resolveWorkspaceRecoveryWithContext(ctx, workspaceID)
 	if refusal != nil {
 		if refusal.ConflictingWorkspaceID != "" {
 			return &store.WorkspaceConflictError{
@@ -177,7 +181,7 @@ func (s *Server) restoreWorkspace(ctx context.Context, workspaceID string) error
 		return fmt.Errorf("The project for this archived workspace no longer exists.")
 	}
 	return s.withWorktreeLifecycle(rec.Cwd, func() error {
-		if conflict, err := s.workspaceRecoveryConflict(rec, prj); err != nil {
+		if conflict, err := s.workspaceRecoveryConflict(ctx, rec, prj); err != nil {
 			return err
 		} else if conflict != nil {
 			return conflict

@@ -74,11 +74,10 @@ func NormalizeBranch(raw string) (string, error) {
 	return lowered, nil
 }
 
-// Parse reads the model's reply into a Result.
-//
-// The model may wrap the object in prose or a code fence despite the instruction, so the first
-// JSON object in the reply is used and the result is validated.
-func Parse(reply string) (Result, error) {
+// ParsePartial extracts a Result where Title is required and Branch is normalized if usable.
+// Callers that do not rename a branch (e.g. local checkouts) can still apply the session title
+// when the model produced a title alongside an unnormalizable branch.
+func ParsePartial(reply string) (Result, error) {
 	match := jsonObjectExpr.FindString(reply)
 	if match == "" {
 		return Result{}, fmt.Errorf("no JSON object in the reply")
@@ -94,11 +93,26 @@ func Parse(reply string) (Result, error) {
 	if len(out.Title) > 80 {
 		out.Title = strings.TrimSpace(out.Title[:80])
 	}
-	branch, err := NormalizeBranch(out.Branch)
+	if branch, err := NormalizeBranch(out.Branch); err == nil {
+		out.Branch = branch
+	} else {
+		out.Branch = ""
+	}
+	return out, nil
+}
+
+// Parse reads the model's reply into a Result.
+//
+// The model may wrap the object in prose or a code fence despite the instruction, so the first
+// JSON object in the reply is used and the result is validated.
+func Parse(reply string) (Result, error) {
+	out, err := ParsePartial(reply)
 	if err != nil {
 		return Result{}, err
 	}
-	out.Branch = branch
+	if out.Branch == "" {
+		return Result{}, fmt.Errorf("branch name is empty after normalization")
+	}
 	return out, nil
 }
 
@@ -139,7 +153,7 @@ func (g PiGenerator) Generate(ctx context.Context, seed string) (Result, error) 
 	if strings.TrimSpace(reply) == "" {
 		return Result{}, fmt.Errorf("model returned no text")
 	}
-	return Parse(reply)
+	return ParsePartial(reply)
 }
 
 // cleanCommitMessage reduces a model reply to a usable git commit subject.
@@ -159,6 +173,26 @@ func cleanCommitMessage(reply string) string {
 		line = line[:200]
 	}
 	return line
+}
+
+// StylePrompt inserts a project's style block ahead of the material marker.
+func StylePrompt(prompt, override, marker string) string {
+	return stylePrompt(prompt, override, marker)
+}
+
+// TitlePrompt renders the title/branch instruction with the project's title style applied.
+func TitlePrompt(overrides ProjectOverrides) string {
+	return StylePrompt(Prompt, overrides.Style(ArtifactTitle), seedMarker)
+}
+
+// CommitPrompt renders the commit-message instruction with the project's style applied.
+func CommitPrompt(overrides ProjectOverrides) string {
+	return StylePrompt(CommitMessagePrompt, overrides.Style(ArtifactCommitMessage), skipMarker)
+}
+
+// PullRequestPrompt renders the pull-request text instruction with the project's style applied.
+func PullRequestPrompt(overrides ProjectOverrides) string {
+	return StylePrompt(PRTextPrompt, overrides.Style(ArtifactPullRequest), skipMarker)
 }
 
 // prompt renders the title/branch instruction with the project's style applied.

@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"fmt"
+	"log"
 	"strings"
 	"time"
 
@@ -42,7 +43,96 @@ type daemonNamingGenerator struct {
 
 func (g daemonNamingGenerator) Generate(ctx context.Context, seed string) (naming.Result, error) {
 	overrides := naming.ReadProjectOverrides(g.cwd)
-	cfg := g.server.store.LoadDaemonConfig()
+	return g.server.generateWithMetadataProviders(ctx, g.cwd, func() (naming.Result, error) {
+		return naming.PiGenerator{
+			Command:   g.server.piCommand,
+			Model:     g.server.namingModel(),
+			Overrides: overrides,
+		}.Generate(ctx, seed)
+	}, func(providerID, model string) (naming.Result, error) {
+		if providerID == "pi" {
+			return naming.PiGenerator{
+				Command:   g.server.piCommand,
+				Model:     model,
+				Overrides: overrides,
+			}.Generate(ctx, seed)
+		}
+		reply, err := g.server.runMetadataSession(ctx, g.cwd, providerID, model, naming.TitlePrompt(overrides)+seed)
+		if err != nil {
+			return naming.Result{}, err
+		}
+		return naming.ParsePartial(reply)
+	})
+}
+
+func (s *Server) generateCommitMessage(ctx context.Context, cwd, diff string) (string, error) {
+	overrides := naming.ReadProjectOverrides(cwd)
+	return generateTypedWithMetadataProviders(s, func() (string, error) {
+		return naming.PiGenerator{
+			Command:   s.piCommand,
+			Model:     s.namingModel(),
+			Overrides: overrides,
+		}.GenerateCommitMessage(ctx, diff)
+	}, func(providerID, model string) (string, error) {
+		if providerID == "pi" {
+			return naming.PiGenerator{
+				Command:   s.piCommand,
+				Model:     model,
+				Overrides: overrides,
+			}.GenerateCommitMessage(ctx, diff)
+		}
+		reply, err := s.runMetadataSession(ctx, cwd, providerID, model, naming.CommitPrompt(overrides)+diff)
+		if err != nil {
+			return "", err
+		}
+		line := naming.CleanCommitMessage(reply)
+		if line == "" {
+			return "", fmt.Errorf("model returned no commit message")
+		}
+		return line, nil
+	})
+}
+
+func (s *Server) generatePRText(ctx context.Context, cwd, diff string) (naming.PRText, error) {
+	overrides := naming.ReadProjectOverrides(cwd)
+	return generateTypedWithMetadataProviders(s, func() (naming.PRText, error) {
+		return naming.PiGenerator{
+			Command:   s.piCommand,
+			Model:     s.namingModel(),
+			Overrides: overrides,
+		}.GeneratePRText(ctx, diff)
+	}, func(providerID, model string) (naming.PRText, error) {
+		if providerID == "pi" {
+			return naming.PiGenerator{
+				Command:   s.piCommand,
+				Model:     model,
+				Overrides: overrides,
+			}.GeneratePRText(ctx, diff)
+		}
+		reply, err := s.runMetadataSession(ctx, cwd, providerID, model, naming.PullRequestPrompt(overrides)+diff)
+		if err != nil {
+			return naming.PRText{}, err
+		}
+		return naming.ParsePRText(reply)
+	})
+}
+
+func (s *Server) generateWithMetadataProviders(
+	ctx context.Context,
+	cwd string,
+	fallback func() (naming.Result, error),
+	run func(providerID, model string) (naming.Result, error),
+) (naming.Result, error) {
+	return generateTypedWithMetadataProviders(s, fallback, run)
+}
+
+func generateTypedWithMetadataProviders[T any](
+	s *Server,
+	fallback func() (T, error),
+	run func(providerID, model string) (T, error),
+) (T, error) {
+	var zero T
+	cfg := s.store.LoadDaemonConfig()
 	if cfg != nil {
 		if meta, ok := cfg["metadataGeneration"].(map[string]any); ok {
 			if rawProviders, ok := meta["providers"].([]any); ok && len(rawProviders) > 0 {
@@ -54,74 +144,59 @@ func (g daemonNamingGenerator) Generate(ctx context.Context, seed string) (namin
 					}
 					providerID, _ := entry["provider"].(string)
 					providerID = strings.TrimSpace(providerID)
-					if providerID == "" {
+					if providerID == "" || !providers.IsKnownProvider(providerID) {
 						continue
 					}
 					model, _ := entry["model"].(string)
 					model = strings.TrimSpace(model)
-					var gen naming.Generator
-					switch providerID {
-					case "mock":
-						if !providers.IsKnownProvider("mock") {
-							continue
-						}
-						gen = mockNamingGenerator{cwd: g.cwd, model: model}
-					case "pi":
-						gen = naming.PiGenerator{
-							Command:   g.server.piCommand,
-							Model:     model,
-							Overrides: overrides,
-						}
-					default:
-						continue
-					}
-					res, err := gen.Generate(ctx, seed)
+					res, err := run(providerID, model)
 					if err == nil {
 						return res, nil
 					}
 					lastErr = err
 				}
 				if lastErr != nil {
-					return naming.Result{}, lastErr
+					return zero, lastErr
 				}
-				return naming.Result{}, fmt.Errorf("no usable metadata generation provider configured")
+				return zero, fmt.Errorf("no usable metadata generation provider configured")
 			}
 		}
 	}
-	return naming.PiGenerator{
-		Command:   g.server.piCommand,
-		Model:     g.server.namingModel(),
-		Overrides: overrides,
-	}.Generate(ctx, seed)
+	return fallback()
 }
 
-type mockNamingGenerator struct {
-	cwd   string
-	model string
-}
-
-func (m mockNamingGenerator) Generate(ctx context.Context, seed string) (naming.Result, error) {
-	model := strings.TrimSpace(m.model)
-	if model == "" {
+func (s *Server) runMetadataSession(ctx context.Context, cwd, providerID, model, promptText string) (string, error) {
+	if providerID == "mock" && strings.TrimSpace(model) == "" {
 		model = "e2e-fast-stream"
 	}
-	sess := providers.StartMockSession(providers.MockLaunchOptions{
-		Cwd:   m.cwd,
-		Model: model,
+	modelProvider, modelID, err := providers.ResolveModelIdentity(providerID, model, nil)
+	if err != nil {
+		return "", err
+	}
+	sess, err := providers.StartProviderSession(providers.LaunchConfig{
+		Provider:       providerID,
+		ProviderConfig: s.providerConfigFor(providerID),
+		Cwd:            cwd,
+		Model:          modelID,
+		ModelProvider:  modelProvider,
+		HomeDir:        s.homeDir,
 	})
+	if err != nil {
+		return "", err
+	}
 	defer func() { _ = sess.Close() }()
 
-	if err := sess.Prompt(ctx, naming.Prompt+seed, nil); err != nil {
-		return naming.Result{}, err
+	if err := sess.Prompt(ctx, promptText, nil); err != nil {
+		return "", err
 	}
 	if err := sess.WaitForFinish(ctx); err != nil {
-		return naming.Result{}, err
+		return "", err
 	}
 	reply := sess.LastAssistantText()
 	if strings.TrimSpace(reply) == "" {
-		return naming.Result{}, fmt.Errorf("mock model returned no text")
+		return "", fmt.Errorf("model returned no text")
 	}
-	return naming.Parse(reply)
+	return reply, nil
 }
 
 func (s *Server) namingGeneratorForCwd(cwd string) naming.Generator {
@@ -179,6 +254,13 @@ func (s *Server) getOrStartWorkspaceNamingFlight(workspaceID, cwd, prompt string
 
 		flight.result, flight.err = s.namingGeneratorForCwd(cwd).Generate(ctx, namingSeed(trimmed))
 		close(flight.done)
+		time.AfterFunc(15*time.Second, func() {
+			s.autoNameMu.Lock()
+			if s.autoNameFlights[workspaceID] == flight {
+				delete(s.autoNameFlights, workspaceID)
+			}
+			s.autoNameMu.Unlock()
+		})
 	})
 
 	return flight, claimBranch
@@ -268,26 +350,31 @@ func (s *Server) applyGeneratedAgentTitle(agentID, provisionalTitle, generatedTi
 	if cleaned == "" {
 		return
 	}
-	s.agentTitleMu.Lock()
-	rec, err := s.store.GetAgent(agentID)
-	if err != nil || rec == nil || rec.ArchivedAt != nil || rec.ManualTitleSet || rec.AutoTitleApplied {
-		s.agentTitleMu.Unlock()
+	updated, changed, err := s.store.UpdateAgent(agentID, func(rec *store.AgentRecord) bool {
+		if rec.ArchivedAt != nil || rec.ManualTitleSet || rec.AutoTitleApplied {
+			return false
+		}
+		current := ""
+		if rec.Title != nil {
+			current = strings.TrimSpace(*rec.Title)
+		}
+		// Never overwrite a title the user edited concurrently, even if it was changed back or edited.
+		if current != "" && current != provisionalTitle {
+			return false
+		}
+		rec.Title = &cleaned
+		rec.AutoTitleApplied = true
+		rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+		return true
+	})
+	if err != nil {
+		log.Printf("persist auto agent title for %s: %v", agentID, err)
 		return
 	}
-	current := ""
-	if rec.Title != nil {
-		current = strings.TrimSpace(*rec.Title)
-	}
-	// Never overwrite a title the user edited concurrently, even if it was changed back or edited.
-	if current != "" && current != provisionalTitle {
-		s.agentTitleMu.Unlock()
+	if !changed || updated == nil {
 		return
 	}
-	rec.Title = &cleaned
-	rec.AutoTitleApplied = true
-	rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
-	_ = s.store.UpsertAgent(*rec)
-	updated := *rec
+
 	s.mu.Lock()
 	if mp, ok := s.agents[agentID]; ok {
 		mp.record.Title = updated.Title
@@ -295,9 +382,8 @@ func (s *Server) applyGeneratedAgentTitle(agentID, provisionalTitle, generatedTi
 		mp.record.UpdatedAt = updated.UpdatedAt
 	}
 	s.mu.Unlock()
-	s.agentTitleMu.Unlock()
 
-	s.broadcastAgentUpdate(updated)
+	s.broadcastAgentUpdate(*updated)
 }
 
 func (s *Server) applyGeneratedWorktreeBranch(ctx context.Context, workspaceID, expectedInitialBranch, candidateBranch string) {
@@ -328,19 +414,13 @@ func (s *Server) applyGeneratedWorktreeBranch(ctx context.Context, workspaceID, 
 	if trimmedTarget == currentBranch {
 		return
 	}
-	if status.DefaultBranch != nil && strings.TrimSpace(*status.DefaultBranch) == currentBranch {
+	if err := s.validateBranchRenameTarget(ctx, ws.Cwd, status, currentBranch, trimmedTarget); err != nil {
 		return
 	}
 	if status.DefaultBranch != nil && strings.TrimSpace(*status.DefaultBranch) == trimmedTarget {
 		return
 	}
-	if status.UpstreamRef != nil && strings.TrimSpace(*status.UpstreamRef) != "" {
-		return
-	}
 	if workspace.BranchHasAnyRemoteRef(ctx, ws.Cwd, currentBranch) {
-		return
-	}
-	if s.hasAttachedPullRequest(ws.Cwd, currentBranch) {
 		return
 	}
 	if exists, err := workspace.LocalBranchExists(ctx, ws.Cwd, trimmedTarget); err != nil || exists {
@@ -348,11 +428,6 @@ func (s *Server) applyGeneratedWorktreeBranch(ctx context.Context, workspaceID, 
 	}
 	if workspace.BranchHasAnyRemoteRef(ctx, ws.Cwd, trimmedTarget) {
 		return
-	}
-	for _, occupied := range s.occupiedBranchesForCwd(ctx, ws.Cwd) {
-		if occupied == trimmedTarget {
-			return
-		}
 	}
 
 	if _, err := workspace.RenameBranch(ctx, ws.Cwd, trimmedTarget); err != nil {
@@ -363,31 +438,8 @@ func (s *Server) applyGeneratedWorktreeBranch(ctx context.Context, workspaceID, 
 }
 
 func (s *Server) clearWorkspaceBranchAutoNameEligibility(workspaceID string) {
-	ws := s.findWorkspaceRecord(workspaceID)
-	if ws == nil || !ws.BranchAutoNameEligible {
-		return
-	}
-	updated := *ws
-	updated.BranchAutoNameEligible = false
-	updated.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
-	_ = s.store.UpsertWorkspace(updated)
-}
-
-func (s *Server) clearWorkspaceBranchAutoNameEligibilityAtCwd(cwd string) {
-	if strings.TrimSpace(cwd) == "" {
-		return
-	}
-	records, err := s.store.ListWorkspaces()
-	if err != nil {
-		return
-	}
-	target := workspace.CanonicalCwd(cwd)
-	for _, ws := range records {
-		if ws.ArchivedAt == nil && workspace.CanonicalCwd(ws.Cwd) == target && ws.BranchAutoNameEligible {
-			ws.BranchAutoNameEligible = false
-			ws.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
-			_ = s.store.UpsertWorkspace(ws)
-		}
+	if err := s.store.ClearWorkspaceBranchAutoNameEligibility(workspaceID); err != nil {
+		log.Printf("clear branch auto-name eligibility for %s: %v", workspaceID, err)
 	}
 }
 
@@ -398,46 +450,60 @@ func (s *Server) maybeScheduleAgentAutoNameOnFirstMessage(agentID, prompt string
 	if trimmed == "" {
 		return
 	}
-	s.agentTitleMu.Lock()
-	rec, err := s.store.GetAgent(agentID)
-	if err != nil || rec == nil || rec.ArchivedAt != nil {
-		s.agentTitleMu.Unlock()
-		return
-	}
-	if rec.ManualTitleSet || rec.AutoTitleApplied {
-		ws := s.findWorkspaceRecord(rec.WorkspaceID)
-		s.agentTitleMu.Unlock()
-		if ws != nil && ws.BranchAutoNameEligible {
-			s.scheduleWorktreeBranchAutoName(*ws, trimmed)
+	var scheduleWorktreeBranch *store.WorkspaceRecord
+	provisionalApplied := false
+	updated, _, err := s.store.UpdateAgent(agentID, func(rec *store.AgentRecord) bool {
+		if rec.ArchivedAt != nil {
+			return false
 		}
-		return
-	}
-	currentTitle := ""
-	if rec.Title != nil {
-		currentTitle = strings.TrimSpace(*rec.Title)
-	}
-	if currentTitle != "" {
-		s.agentTitleMu.Unlock()
-		return
-	}
-	derived := agenttitle.Resolve("", trimmed)
-	if derived.Provisional != "" {
+		if rec.ManualTitleSet || rec.AutoTitleApplied {
+			if ws := s.findWorkspaceRecord(rec.WorkspaceID); ws != nil && ws.BranchAutoNameEligible {
+				wsCopy := *ws
+				scheduleWorktreeBranch = &wsCopy
+			}
+			return false
+		}
+		currentTitle := ""
+		if rec.Title != nil {
+			currentTitle = strings.TrimSpace(*rec.Title)
+		}
+		if currentTitle != "" {
+			return false
+		}
+		derived := agenttitle.Resolve("", trimmed)
+		if derived.Provisional == "" {
+			return false
+		}
 		provisional := derived.Provisional
 		rec.Title = &provisional
 		rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
-		_ = s.store.UpsertAgent(*rec)
+		provisionalApplied = true
+		return true
+	})
+	if err != nil {
+		log.Printf("persist provisional agent title for %s: %v", agentID, err)
+		return
+	}
+	if scheduleWorktreeBranch != nil {
+		s.scheduleWorktreeBranchAutoName(*scheduleWorktreeBranch, trimmed)
+		return
+	}
+	if updated == nil || updated.ArchivedAt != nil || updated.ManualTitleSet || updated.AutoTitleApplied {
+		return
+	}
+	if !provisionalApplied {
+		// Re-check blank title when UpdateAgent returned false only because Title was already set vs blank without provisional.
+		if updated.Title != nil && strings.TrimSpace(*updated.Title) != "" {
+			return
+		}
+	} else {
 		s.mu.Lock()
 		if mp, ok := s.agents[agentID]; ok {
-			mp.record.Title = rec.Title
-			mp.record.UpdatedAt = rec.UpdatedAt
+			mp.record.Title = updated.Title
+			mp.record.UpdatedAt = updated.UpdatedAt
 		}
 		s.mu.Unlock()
+		s.broadcastAgentUpdate(*updated)
 	}
-	snapshot := *rec
-	s.agentTitleMu.Unlock()
-
-	if derived.Provisional != "" {
-		s.broadcastAgentUpdate(snapshot)
-	}
-	s.scheduleAgentAutoName(snapshot, trimmed)
+	s.scheduleAgentAutoName(*updated, trimmed)
 }

@@ -80,16 +80,25 @@ export function SidebarModelProvider({
     active !== false || hasActiveLabelFilter,
   );
   const filteredWorkspaceEntriesByKey = useMemo(() => {
+    if (!hasActiveProjectFilter && !hasActiveLabelFilter) {
+      return workspaceEntriesByKey;
+    }
     const byProject = filterWorkspacesByProjects({
       workspaces: [...workspaceEntriesByKey.values()],
       projectFilters: resolvedProjectFilters,
     });
     const filtered = filterWorkspacesByLabels({ workspaces: byProject, ...labelFilter });
     return new Map(filtered.map((workspace) => [workspace.workspaceKey, workspace]));
-  }, [labelFilter, resolvedProjectFilters, workspaceEntriesByKey]);
+  }, [
+    hasActiveLabelFilter,
+    hasActiveProjectFilter,
+    labelFilter,
+    resolvedProjectFilters,
+    workspaceEntriesByKey,
+  ]);
   const visibleWorkspaceKeys = useMemo(
-    () => new Set(filteredWorkspaceEntriesByKey.keys()),
-    [filteredWorkspaceEntriesByKey],
+    () => (hasActiveLabelFilter ? new Set(filteredWorkspaceEntriesByKey.keys()) : null),
+    [filteredWorkspaceEntriesByKey, hasActiveLabelFilter],
   );
   // The two filters prune differently on purpose. The project filter is a membership test on the
   // project itself, so a project you filtered TO survives even with no workspaces — it still owns
@@ -101,7 +110,7 @@ export function SidebarModelProvider({
       const included = new Set(resolvedProjectFilters);
       projects = projects.filter((project) => included.has(project.viewKey));
     }
-    if (hasActiveLabelFilter) {
+    if (hasActiveLabelFilter && visibleWorkspaceKeys) {
       projects = projects.flatMap((project) => {
         const workspaces = project.workspaces.filter((workspace) =>
           visibleWorkspaceKeys.has(workspace.workspaceKey),

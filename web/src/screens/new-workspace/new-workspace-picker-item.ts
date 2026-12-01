@@ -63,16 +63,6 @@ function divergenceAccessibility(ahead: number, behind: number, counterpart: str
   return `${commitCount(behind)} behind ${counterpart}`;
 }
 
-export function filterCheckoutBranchDetails(
-  details: readonly BranchPickerDetail[],
-  occupiedBranches: ReadonlySet<string> | undefined,
-): BranchPickerDetail[] {
-  if (!occupiedBranches || occupiedBranches.size === 0) {
-    return Array.from(details);
-  }
-  return details.filter((detail) => !occupiedBranches.has(detail.name));
-}
-
 export function buildBranchPickerItems(details: readonly BranchPickerDetail[]): PickerItem[] {
   const items: PickerItem[] = [];
 
