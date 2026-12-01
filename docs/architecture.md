@@ -77,18 +77,18 @@ not retain non-Git directories.
 
 **Key modules:**
 
-| Module                                   | Responsibility                                              |
-| ---------------------------------------- | ----------------------------------------------------------- |
-| `cli/main.go`                            | Unified command dispatch and process entry points           |
-| `server/server.go`                       | HTTP/WebSocket server, client sessions, and RPC dispatch    |
-| `agent/providers/`                       | Provider adapters (see "Agent providers" below)             |
-| `workspace/directorysync/`               | Latest-state sequences for projects, workspaces, and agents |
-| `store/`                                 | File-backed JSON persistence under `$BYSPACE_HOME`          |
-| `server/agentenv.go`                     | The environment that gives an agent its CLI identity        |
-| `server/skills/`                         | Bundled BySpace skills                                      |
-| `server/relay_runtime.go`                | Outbound relay connection with E2E encryption               |
-| `relay/`                                 | Relay rooms and frame routing                               |
-| `schedule/`, `server/schedule_runner.go` | Cron schedules and their daemon runner                      |
+| Module                                                     | Responsibility                                              |
+| ---------------------------------------------------------- | ----------------------------------------------------------- |
+| `internal/cli/main.go`                                     | Unified command dispatch and process entry points           |
+| `internal/server/server.go`                                | HTTP/WebSocket server, client sessions, and RPC dispatch    |
+| `internal/agent/providers/`                                | Provider adapters (see "Agent providers" below)             |
+| `internal/workspace/directorysync/`                        | Latest-state sequences for projects, workspaces, and agents |
+| `internal/store/`                                          | File-backed JSON persistence under `$BYSPACE_HOME`          |
+| `internal/server/agentenv.go`                              | The environment that gives an agent its CLI identity        |
+| `internal/server/skills/`                                  | Bundled BySpace skills                                      |
+| `internal/server/relay_runtime.go`                         | Outbound relay connection with E2E encryption               |
+| `internal/relay/`                                          | Relay rooms and frame routing                               |
+| `internal/schedule/`, `internal/server/schedule_runner.go` | Cron schedules and their daemon runner                      |
 
 ### Checkout observation and diff delivery
 

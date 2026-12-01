@@ -33,7 +33,7 @@ At the start of non-trivial work, list `docs/` and skim anything relevant to the
 | [docs/agent-lifecycle.md](docs/agent-lifecycle.md)                   | Agent states, parent/child relationships, archive semantics, tabs vs archive, subagents track                  |
 | [docs/data-model.md](docs/data-model.md)                             | File-based JSON persistence, Zod schemas, atomic writes, no migrations                                         |
 | [docs/glossary.md](docs/glossary.md)                                 | Authoritative terminology — UI label wins, no synonyms                                                         |
-| [docs/coding-standards.md](docs/coding-standards.md)                 | Type hygiene, error handling, state design, React patterns, file organization                                  |
+| [docs/coding-standards.md](docs/coding-standards.md)                 | Type hygiene, error handling, state design, React patterns, file organization, doc writing rules               |
 | [docs/design.md](docs/design.md)                                     | Design system — tokens, buttons, hierarchy, density, alignment rails, states, what's forbidden                 |
 | [docs/forms.md](docs/forms.md)                                       | Form architecture — non-React form model, form kit, load-state gating; the schedule form is the golden example |
 | [docs/hover.md](docs/hover.md)                                       | Hover — CSS `group-hover` reveals, the compact fallback, open menus, floating hover cards                      |
@@ -66,29 +66,7 @@ At the start of non-trivial work, list `docs/` and skim anything relevant to the
 | [docs/agents/triage-labels.md](docs/agents/triage-labels.md)         | Canonical triage label names and lifecycle for agent skills                                                    |
 | [SECURITY.md](SECURITY.md)                                           | Relay threat model, E2E encryption, DNS rebinding, agent auth                                                  |
 
-### Writing docs
-
-- **Integrate, don't append.** Find the doc that owns the subject and rewrite the part that is now wrong. The standard failure is finishing a task and adding a paragraph to the bottom of the closest-looking doc; ten tasks later the doc is a pile of paragraphs in discovery order.
-- **Don't document logic.** Prose that restates code drifts from the code and loses. Write down what the code can't tell you: why something is shaped the way it is, the gotcha that cost an afternoon, conventions nothing enforces, constraints that span packages or versions. If a reader could get it in two minutes by opening the file, cut it.
-- **One fact, one doc.** Every other mention is a link. If you are about to write the same paragraph in two docs, one of them is a link.
-- **Respect the layers.** `CONTRIBUTING.md` and this file name things and link out. Activity docs like `docs/qa.md` and `docs/testing.md` set the bar for a kind of work. Subject docs like `docs/hover.md` own one thing completely. A layer never re-explains the one below it.
-- **One subject per doc.** If the subject doesn't fit in a sentence, split the doc. A section per provider, vendor, or platform is a table plus one worked example.
-- **Delete.** Obsolete sections go. Prefer a `web/src/thing.ts:120` reference over a pasted block.
-- **New doc?** Add a row to the table above and link it from the docs that should send readers there.
-- Code-level facts belong in comments next to the code, not here.
-
-### Doc voice
-
-Plain and short. Second person. State the rule, then the reason when the reason isn't obvious. Match the doc you're editing.
-
-Do not:
-
-- Write a sentence to land a point. "It's not X, it's Y", "That's not a Z, that's a W", and every other setup-and-punchline shape.
-- Add a clause that only asserts importance: "and that matters", "which is what keeps it working", "this is critical".
-- Use "honest", "robust", "seamless", "powerful", "simply", "just", "delightful".
-- Restate something you already said, in different words, for emphasis.
-- Hedge with "generally", "typically", or "you may want to" when the answer is "do this".
-- Clear your throat: "It's worth noting that", "In order to", "This section covers".
+Before creating or editing files in `docs/`, read [docs/coding-standards.md#writing-docs](docs/coding-standards.md#writing-docs).
 
 ## Quick start
 
@@ -100,7 +78,7 @@ npm run cli -- daemon status         # Check daemon status
 npm run test:go                      # Go tests
 npm run typecheck                    # Always run after changes
 npm run lint                         # Always run after changes
-npm run format                       # Auto-format with Biome
+npm run format                       # Auto-format with oxfmt
 npm run format:check                 # Check formatting without writing
 ```
 
@@ -124,19 +102,16 @@ and updating `next`, integrating it after a release, and releasing a hotfix from
 - **NEVER assume a timeout means the service needs restarting** — timeouts can be transient.
 - **NEVER add auth checks to tests** — agent providers handle their own auth.
 - **Before changing app routes, startup routing, remembered workspace restore, or active workspace selection, read [docs/routing.md](docs/routing.md).**
-- **NEVER run the JS test suites locally.** The Vitest suites are heavy and will freeze the machine, especially if multiple agents run them in parallel. Go's full suite runs through `npm run audit` below. Rules:
-  - Run only the specific test file you changed: `npx vitest run <file> --bail=1`
-  - **NEVER invoke Vitest without a path filter.** Run the app's tests from `web/` with an explicit file path (`cd web && npx vitest run <file> --bail=1`).
-  - Never run `npm run test` for an entire workspace unless explicitly asked.
-  - If you must run a broad suite, pipe output to a file and read it afterward: `npx vitest run <file> --bail=1 > /tmp/test-output.txt 2>&1` then read the file.
-  - Never re-run a test suite that another agent already ran and reported green — trust the result.
-  - For full suite verification, push to CI and check GitHub Actions instead.
+- **Run targeted Vitest files from `web/` for every test file you touch** (`cd web && npx vitest run <file> --bail=1`). Leave full-suite runs (`npm run test`) to CI so local runs do not freeze the machine. Go's full suite runs through `npm run audit` below. Rules:
+  - Always pass an explicit file path to `npx vitest run <file> --bail=1` from `web/`.
+  - If a test file produces large output, redirect it to a file (`cd web && npx vitest run <file> --bail=1 > /tmp/test-output.txt 2>&1`) and read the file afterward.
+  - Trust green test results already reported by another agent in the same workflow instead of re-running them.
 - **Run the checks for the language you changed: `npm run typecheck` and `npm run lint` after JS/TS changes, and `gofmt -w` after Go changes.**
 - **Before handing back Go work, run `npm run audit`.** It chains the four checks that catch what unit tests miss: `go test ./...`, inbound field parity, outbound field parity, and real-browser conformance. Each one guards a different failure mode — a field the daemon does not parse, a field it does not send, and a payload that is sent but invalid. `--no-browser` skips the browser step when no daemon is running. 详见 `docs/go-parity-audit.md`。
 - **Regenerate outbound validators after protocol schema changes.** `npm run typecheck`, `npm run build`, and `npm run dev:app` run `npm run generate:validators` automatically; run `npm run generate:validators` directly if a standalone test or audit script needs `web/src/protocol/generated/validation/ws-outbound.aot.ts` refreshed first.
 - **Go code is built with `make build`.** It produces `./.dev/bin/byspace`, which the e2e suite and `npm run cli` both use, so a Go change is invisible until you rebuild. `gofmt -w` is the Go formatter — `npm run format` only handles JS/TS.
 - **Spawn subprocesses in Go with `internal/proc.Command` (`proc.Command` / `proc.CommandContext`), never `os/exec.Command`.** In Windows GUI builds (`-H windowsgui`), raw `exec.Command` flashes a console window; `internal/proc/no_raw_exec_test.go` enforces this across `internal/`.
-- **Run `npm run format` before committing.** This repo uses Biome for formatting. Do not manually fix formatting — let the formatter handle it.
+- **Run `npm run format` before committing.** This repo uses `oxfmt` for formatting. Do not manually fix formatting — let the formatter handle it.
 - **Always use npm scripts for linting and formatting.** Do not run tools directly with `npx eslint`, `npx oxfmt`, `npx oxlint`, or package-local binaries. For targeted checks, pass file paths through the npm script:
   - `npm run lint -- web/src/agent-stream/message.tsx`
   - `npm run format:files -- AGENTS.md web/src/agent-stream/message.tsx`

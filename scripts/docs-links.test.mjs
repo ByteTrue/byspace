@@ -133,13 +133,14 @@ const CODE_PATH =
 // Names the docs invent to show a pattern rather than point at a file.
 const ILLUSTRATIVE = /(^|\/)(acme|thing|your-script)[._-]/;
 
-// Keep "packages" in the prefix set so stale packages/... citations in docs are still caught
-// after retiring the top-level packages/ directory.
+// Keep retired top-level roots in the prefix set so stale citations in docs are still caught
+// after retiring a top-level directory.
+const RETIRED_ROOTS = ["packages", "apps", "server", "cli"];
 const repoDirs = new Set([
   ...readdirSync(repoRoot, { withFileTypes: true })
     .filter((e) => e.isDirectory() && !e.name.startsWith("."))
     .map((e) => e.name),
-  "packages",
+  ...RETIRED_ROOTS,
 ]);
 
 // Build outputs the docs name deliberately (docs/protocol-validation.md says ws-outbound.aot.ts
