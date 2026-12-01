@@ -8,12 +8,12 @@ import { useRetainedPanelActive } from "@/widgets/retained-panel";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import * as Clipboard from "@/platform/clipboard";
 import { Keyboard as KeyboardIcon, KeyboardOff as KeyboardOffIcon } from "lucide-react";
-import type { TerminalKeyInput } from "@bytetrue/protocol/terminal-key-input";
-import type { TerminalState } from "@bytetrue/protocol/messages";
+import type { TerminalKeyInput } from "@/protocol/terminal-key-input";
+import type { TerminalState } from "@/protocol/messages";
 import {
   DEFAULT_TERMINAL_INPUT_MODE_STATE,
   type TerminalInputModeState,
-} from "@bytetrue/protocol/terminal-input-mode";
+} from "@/protocol/terminal-input-mode";
 import { useTranslation } from "react-i18next";
 import { Spinner } from "@/ui/spinner";
 import {

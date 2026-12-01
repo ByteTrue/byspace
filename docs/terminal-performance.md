@@ -15,7 +15,7 @@ pty (go-pty, in-process; internal/terminal/pty.go)
   → revision++, Backlog.Append, subscriber fan-out
   → per-sink sender goroutine + overflow gate (internal/server/ws_workspace.go)
   → binary frame [opcode:1][slot:1][payload] (internal/terminal/frames.go)
-  → packages/client/src/daemon-client.ts → terminal-stream-router.ts
+  → web/src/client/daemon-client.ts → terminal-stream-router.ts
   → TerminalStreamController → terminal-emulator-runtime.ts (xterm.write)
 ```
 
@@ -47,7 +47,7 @@ retain scrollback.
   xterm; only barrier operations (`clear`, `snapshot`, writes carrying `suppressInput`) wait,
   behind a zero-length sentinel write. See `web/src/terminal/runtime/terminal-emulator-runtime.ts`.
 - **Snapshot rendering must skip empty-char placeholder cells.** A double-width glyph owns the
-  following column; `renderTerminalRow` in `packages/protocol/src/terminal-snapshot.ts` skips a
+  following column; `renderTerminalRow` in `web/src/protocol/terminal-snapshot.ts` skips a
   cell whose `char` is `""` instead of emitting a space. The current Go `VTGrid` does not emit
   placeholders, so this is a renderer rule rather than a daemon guarantee.
 - **Only the presented pane stays subscribed.** `isTerminalStreamActive` requires the workspace
@@ -111,8 +111,7 @@ npm run test:e2e --workspace=@bytetrue/web -- \
 ```
 
 Use `BYSPACE_TERMINAL_TRANSPORT=relay` for the local Relay/E2EE path. That mode starts
-`scripts/relay-worker-local.mjs` with a Wrangler worker on a random loopback port and local
-Durable Objects. Run the two transports serially with one worker and no retries. Relay numbers
+the local Go relay (`byspace relay`) on a random loopback port via `web/e2e/support/helpers/local-go-relay.ts`. Run the two transports serially with one worker and no retries. Relay numbers
 measure the local code path, not Internet round-trip time. Compare percentiles only between runs
 on the same runner class; sequence integrity and the one-second frame budgets are the fixed
 gates.
@@ -130,5 +129,4 @@ dedicated terminal-performance CI job or Windows performance gate today.
   terminal rendering for browser main-thread time. See
   [agent-stream-performance.md](agent-stream-performance.md) for that pipeline's budgets.
 - Relay-attached browser clients still pay client-side E2EE cost in
-  `packages/client/src/daemon-client-relay-e2ee-transport.ts`. The daemon side uses Go; the old
-  Node daemon encryption and event-loop measurements do not apply.
+  `web/src/client/daemon-client-relay-e2ee-transport.ts`.

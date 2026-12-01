@@ -1,4 +1,4 @@
-import type { ChiefRuntimeStatus, ChiefTriggerAction } from "@bytetrue/protocol/messages";
+import type { ChiefRuntimeStatus, ChiefTriggerAction } from "@/protocol/messages";
 import { useCallback, useEffect } from "react";
 import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import {

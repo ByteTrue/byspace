@@ -4,7 +4,7 @@ import {
 } from "@/utils/daemon-endpoints";
 import { connectToDaemon } from "@/utils/test-daemon-connection";
 import type { HostProfile } from "@/types/host-connection";
-import { ConnectionOfferSchema, type ConnectionOffer } from "@bytetrue/protocol/connection-offer";
+import { ConnectionOfferSchema, type ConnectionOffer } from "@/protocol/connection-offer";
 
 export type PairOfferErrorKey = "required" | "missingOffer" | "emptyOffer" | "invalid";
 

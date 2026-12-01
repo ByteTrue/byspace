@@ -2,7 +2,7 @@ import localStorageAsync from "@/platform/local-storage-async";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { z } from "zod";
-import { workspaceLabelKey } from "@bytetrue/protocol/workspace-labels";
+import { workspaceLabelKey } from "@/protocol/workspace-labels";
 import { createValidatedPersistStorage } from "@/storage/validated-persist-storage";
 
 export type SidebarGroupMode = "project" | "status";

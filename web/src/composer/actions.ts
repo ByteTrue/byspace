@@ -1,5 +1,5 @@
-import type { ForgeSearchItem } from "@bytetrue/protocol/messages";
-import type { ActiveTurnBehavior } from "@bytetrue/protocol/messages";
+import type { ForgeSearchItem } from "@/protocol/messages";
+import type { ActiveTurnBehavior } from "@/protocol/messages";
 import type {
   AttachmentMetadata,
   ComposerAttachment,

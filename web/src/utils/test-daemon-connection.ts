@@ -1,5 +1,5 @@
-import { DaemonClient } from "@bytetrue/client/internal/daemon-client";
-import type { DaemonClientConfig } from "@bytetrue/client/internal/daemon-client";
+import { DaemonClient } from "@/client/daemon-client";
+import type { DaemonClientConfig } from "@/client/daemon-client";
 import type { HostConnection } from "@/types/host-connection";
 import { getOrCreateClientId } from "./client-id";
 import { resolveAppVersion } from "./app-version";

@@ -1,4 +1,4 @@
-import type { ParsedDiffFile } from "@bytetrue/protocol/messages";
+import type { ParsedDiffFile } from "@/protocol/messages";
 import { buildDiffTree, flattenDiffTree } from "@/git/diff-tree";
 
 // The Changes tree is the single ordering authority: `sortTree` (diff-tree.ts)

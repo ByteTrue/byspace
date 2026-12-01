@@ -1,5 +1,5 @@
 import { useCallback } from "react";
-import type { AgentProfile } from "@bytetrue/protocol/messages";
+import type { AgentProfile } from "@/protocol/messages";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
 
 export interface UseAgentProfilesResult {

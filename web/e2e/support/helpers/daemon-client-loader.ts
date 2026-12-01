@@ -1,35 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { DaemonClient } from "@/client/daemon-client";
 import { getE2EDaemonPort } from "./daemon-port";
 import { createNodeWebSocketFactory, type NodeWebSocketFactory } from "./node-ws-factory";
-
-async function importDaemonClientModule(moduleUrl: string): Promise<unknown> {
-  try {
-    return await import(moduleUrl);
-  } catch (error) {
-    // The prebuilt client dist is shared through an artifact. A worker occasionally reads it while
-    // another process is still settling the graph and sees a missing re-export; a fresh specifier
-    // re-evaluates the entry instead of spending a Playwright retry on the whole test.
-    if (!(error instanceof SyntaxError) || !/does not provide an export/.test(error.message)) {
-      throw error;
-    }
-    return import(`${moduleUrl}?retry=${Date.now()}`);
-  }
-}
 
 export async function loadDaemonClientConstructor<ClientConfig, ClientInstance>(): Promise<
   new (config: ClientConfig) => ClientInstance
 > {
-  const repoRoot = path.resolve(import.meta.dirname, "../../../../");
-  const moduleUrl = pathToFileURL(
-    path.join(repoRoot, "packages/client/dist/daemon-client.js"),
-  ).href;
-  const mod = (await importDaemonClientModule(moduleUrl)) as {
-    DaemonClient: new (config: ClientConfig) => ClientInstance;
-  };
-  return mod.DaemonClient;
+  return DaemonClient as unknown as new (config: ClientConfig) => ClientInstance;
 }
 
 interface E2EDaemonClientConfig {
@@ -61,8 +40,8 @@ export interface ConnectDaemonClientOptions {
 export async function connectDaemonClient<ClientInstance extends { connect(): Promise<void> }>(
   options: ConnectDaemonClientOptions,
 ): Promise<ClientInstance> {
-  const DaemonClient = await loadDaemonClientConstructor<E2EDaemonClientConfig, ClientInstance>();
-  const client = new DaemonClient({
+  const ClientCtor = await loadDaemonClientConstructor<E2EDaemonClientConfig, ClientInstance>();
+  const client = new ClientCtor({
     url: resolveDaemonWsUrl(options.port),
     clientId: `${options.clientIdPrefix}-${randomUUID()}`,
     clientType: "cli",

@@ -1,5 +1,5 @@
-import type { ScheduleCadence, ScheduleSummary } from "@bytetrue/protocol/schedule/types";
-import { validateCronExpression } from "@bytetrue/protocol/schedule/cron-expression";
+import type { ScheduleCadence, ScheduleSummary } from "@/protocol/schedule/types";
+import { validateCronExpression } from "@/protocol/schedule/cron-expression";
 
 export type IntervalUnit = "minutes" | "hours" | "days";
 type CronCadence = Extract<ScheduleCadence, { type: "cron" }>;

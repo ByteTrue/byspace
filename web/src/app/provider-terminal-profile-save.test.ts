@@ -1,6 +1,6 @@
-import type { TerminalProfile } from "@bytetrue/protocol/messages";
+import type { TerminalProfile } from "@/protocol/messages";
 import { describe, expect, it } from "vitest";
-import { DEFAULT_TERMINAL_PROFILES } from "@bytetrue/protocol/terminal-profiles";
+import { DEFAULT_TERMINAL_PROFILES } from "@/protocol/terminal-profiles";
 import {
   applyProviderProfileDraft,
   draftFromProfile,

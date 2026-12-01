@@ -17,17 +17,17 @@ import {
   TimelineReplacementRequests,
 } from "@/timeline/timeline-replacement";
 import type { TimelineResponsePayload, ViewedTimelineOwner } from "@/timeline/viewed-timeline-sync";
-import type { SessionOutboundMessage } from "@bytetrue/protocol/messages";
-import { parseServerInfoStatusPayload } from "@bytetrue/protocol/messages";
+import type { SessionOutboundMessage } from "@/protocol/messages";
+import { parseServerInfoStatusPayload } from "@/protocol/messages";
 import {
   buildAgentAttentionNotificationPayload,
   type AgentAttentionReason,
   type AgentAttentionNotificationPayload,
   type NotificationPermissionRequest,
-} from "@bytetrue/protocol/agent-attention-notification";
+} from "@/protocol/agent-attention-notification";
 
-import type { DaemonClient } from "@bytetrue/client/internal/daemon-client";
-import type { AgentPermissionResponse } from "@bytetrue/protocol/agent-types";
+import type { DaemonClient } from "@/client/daemon-client";
+import type { AgentPermissionResponse } from "@/protocol/agent-types";
 import { getHostRuntimeStore, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import {
   selectAgentTimelineState,

@@ -1,5 +1,5 @@
-import type { ProviderSnapshotEntry } from "@bytetrue/protocol/agent-types";
-import type { AgentProfile } from "@bytetrue/protocol/messages";
+import type { ProviderSnapshotEntry } from "@/protocol/agent-types";
+import type { AgentProfile } from "@/protocol/messages";
 import { formatAgentModeLabel, formatThinkingOptionLabel } from "@/agent-controls/labels";
 
 export interface AgentProfileTag {

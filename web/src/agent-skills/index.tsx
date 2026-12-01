@@ -4,7 +4,7 @@ import { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useFocusEffect } from "@/platform/route-focus";
 import { ArrowUpRight, Blocks, Check, Settings2 } from "lucide-react";
-import type { AgentSkillOperation, AgentSkillsStatus } from "@bytetrue/protocol/messages";
+import type { AgentSkillOperation, AgentSkillsStatus } from "@/protocol/messages";
 import type { TFunction } from "i18next";
 import { Button } from "@/ui/button";
 import { SettingsSection } from "@/components/settings/headings/settings-section";

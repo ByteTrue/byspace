@@ -1,4 +1,4 @@
-import type { ScheduleCadence } from "@bytetrue/protocol/schedule/types";
+import type { ScheduleCadence } from "@/protocol/schedule/types";
 import { everyMsToParts } from "@/schedules/schedule-format";
 
 type CronCadence = Extract<ScheduleCadence, { type: "cron" }>;

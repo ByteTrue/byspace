@@ -2,11 +2,11 @@
 // Converted from the Expo file by archive/expo-app:web/scripts/port/provider-diagnostic-sheet.py; edit it directly.
 import { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { TerminalAgentHookProviderId } from "@bytetrue/protocol/messages";
+import type { TerminalAgentHookProviderId } from "@/protocol/messages";
 import {
   DEFAULT_TERMINAL_PROFILES,
   findTerminalProfileForProvider,
-} from "@bytetrue/protocol/terminal-profiles";
+} from "@/protocol/terminal-profiles";
 import { Button } from "@/ui/button";
 import { Switch } from "@/ui/switch";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";

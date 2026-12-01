@@ -4,11 +4,8 @@
 import React, { type ReactNode } from "react";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import type {
-  DaemonClient,
-  FetchRecentProviderSessionEntry,
-} from "@bytetrue/client/internal/daemon-client";
-import type { ProviderSnapshotEntry } from "@bytetrue/protocol/agent-types";
+import type { DaemonClient, FetchRecentProviderSessionEntry } from "@/client/daemon-client";
+import type { ProviderSnapshotEntry } from "@/protocol/agent-types";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ImportSessionSheet } from "@/components/import-session-sheet";
 

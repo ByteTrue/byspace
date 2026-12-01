@@ -28,7 +28,7 @@ workspace, including the header. It has its own persisted width and resize handl
 never read or modify that width.
 
 `web/src/workspace-tabs/open-supporting-view.ts` owns semantic Changes and pull-request
-opens. Compact and wide native layouts select the matching Explorer tab. Desktop Changes opens
+opens. Compact layouts select the matching Explorer tab. Desktop Changes opens
 follow the shared diff preference. Desktop pull requests use their Main panel, On the side, or
 Explorer sidebar setting. Callers request the content and never choose the shell.
 The composer Changes pill is a two-stage desktop action: it first reveals Explorer on Changes, then
@@ -42,10 +42,8 @@ The tab rail has no inline add or close controls. Its trailing slot does host th
 
 Cmd+E shows or hides Explorer without changing its selected view. Compact layouts use the combined
 full-screen Explorer overlay for Changes, Files, and pull requests, and close it after a file opens.
-Wide native layouts without pane splits use the same combined content in a resizable inline dock;
-opening a file leaves that dock visible. Both presentations keep their selection in the panel store
-and reuse the layout store's per-workspace Explorer width. They do not create a second Explorer
-lifecycle.
+Both compact and wide presentations keep their selection in the panel store and reuse the layout
+store's per-workspace Explorer width. They do not create a second Explorer lifecycle.
 
 ## Side pane
 

@@ -1,6 +1,6 @@
 import { expect, type BrowserContext, type Page } from "@playwright/test";
-import type { CreateAgentRequestMessage } from "@bytetrue/protocol/messages";
-import type { DaemonClient as InternalDaemonClient } from "@bytetrue/client/internal/daemon-client";
+import type { CreateAgentRequestMessage } from "@/protocol/messages";
+import type { DaemonClient as InternalDaemonClient } from "@/client/daemon-client";
 import { decodeWorkspaceIdFromPathSegment } from "@/utils/host-routes";
 import { connectDaemonClient } from "./daemon-client-loader";
 import { daemonWsRoutePattern } from "./daemon-port";

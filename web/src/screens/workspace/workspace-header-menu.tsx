@@ -4,11 +4,8 @@ import { useCallback, useMemo } from "react";
 import { Copy, Ellipsis, Import as ImportIcon, Settings, SquarePen } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { router } from "@/platform/navigation";
-import type { TerminalProfile } from "@bytetrue/protocol/messages";
-import {
-  getTerminalProfileIcon,
-  resolveTerminalProfiles,
-} from "@bytetrue/protocol/terminal-profiles";
+import type { TerminalProfile } from "@/protocol/messages";
+import { getTerminalProfileIcon, resolveTerminalProfiles } from "@/protocol/terminal-profiles";
 import { TerminalProfileIcon } from "@/terminal/profile-icon";
 import { Button } from "@/ui/button";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";

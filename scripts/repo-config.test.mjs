@@ -346,3 +346,34 @@ test("every repository guard runs in some CI job", () => {
     .sort();
   assert.deepEqual(unrun, [], `guards no CI job runs:\n${unrun.join("\n")}`);
 });
+
+test("lefthook runs repository guards on pre-commit", () => {
+  const jobs = hookJobs();
+  assert.match(
+    jobs["repo-guards"]?.run ?? "",
+    /node --test scripts\/\*\.test\.mjs/,
+    "lefthook pre-commit should run scripts/*.test.mjs so repo contract drift fails before commit",
+  );
+});
+
+// web/src/protocol/generated/validation/ws-outbound.aot.ts is gitignored runtime code imported by
+// web/src/protocol/ws-client.ts. Every web test entry point and the CI e2e-prebuilt artifact must
+// ensure it exists before tests import protocol modules.
+test("web test scripts and CI prebuilt bundle keep protocol validators generated", () => {
+  const webPkg = JSON.parse(readFileSync(join(repoRoot, "web/package.json"), "utf8"));
+  for (const script of ["test", "test:browser", "test:e2e"]) {
+    const preScript = `pre${script}`;
+    assert.match(
+      webPkg.scripts?.[preScript] ?? "",
+      /generate-validation-aot\.mjs/,
+      `web/package.json ${preScript} must run generate-validation-aot.mjs before ${script}`,
+    );
+  }
+
+  const workflow = readFileSync(join(repoRoot, ".github/workflows/ci.yml"), "utf8");
+  assert.match(
+    workflow,
+    /web\/src\/protocol\/generated\/validation\/ws-outbound\.aot\.ts/,
+    "ci.yml e2e-prebuilt artifact must include generated ws-outbound.aot.ts",
+  );
+});

@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import type { DaemonClient } from "@bytetrue/client/internal/daemon-client";
+import type { DaemonClient } from "@/client/daemon-client";
 import {
   type ClientActivityTracker,
   createClientActivityTracker,

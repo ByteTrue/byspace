@@ -4,13 +4,13 @@ import {
   type ClientForgeLogicModule,
   type MergeCapability,
 } from "@/git/client-forge-module";
-import type { CheckoutPipelineJob, CheckoutPrMergeMethod } from "@bytetrue/protocol/messages";
+import type { CheckoutPipelineJob, CheckoutPrMergeMethod } from "@/protocol/messages";
 import {
   CHECK_TRAIT_ACTION_REQUIRED,
   CHECK_TRAIT_MANUAL,
   CHECK_TRAIT_WARNING,
-} from "@bytetrue/protocol/check-traits";
-import { GITLAB_ACTIVE_PIPELINE_STATUS_SET } from "@bytetrue/protocol/gitlab-pipeline";
+} from "@/protocol/check-traits";
+import { GITLAB_ACTIVE_PIPELINE_STATUS_SET } from "@/protocol/gitlab-pipeline";
 import type { CheckStatus } from "@/git/pull-request-panel/check-status";
 import {
   classifyCheck,

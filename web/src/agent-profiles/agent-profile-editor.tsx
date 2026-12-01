@@ -1,6 +1,6 @@
 // Port of archive/expo-app:packages/app/src/agent-profiles/agent-profile-editor.tsx: the same file.
 import { useCallback, useMemo, useState, type ReactElement } from "react";
-import type { AgentProfile } from "@bytetrue/protocol/messages";
+import type { AgentProfile } from "@/protocol/messages";
 import { AgentProfileEditModal } from "@/agent-profiles/settings/agent-profile-edit-modal";
 import { generateAgentProfileId } from "@/agent-profiles/internal/profile-id";
 import type {

@@ -1,4 +1,4 @@
-import type { DaemonClient } from "@bytetrue/client/internal/daemon-client";
+import type { DaemonClient } from "@/client/daemon-client";
 
 type TimelineClient = Pick<DaemonClient, "fetchAgentTimeline">;
 type TimelineRequest = Parameters<TimelineClient["fetchAgentTimeline"]>[1];

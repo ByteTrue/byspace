@@ -2,7 +2,7 @@ import {
   isCompleteGitRemote,
   parseGitHubRemoteUrl,
   parseGitRemoteLocation,
-} from "@bytetrue/protocol/git-remote";
+} from "@/protocol/git-remote";
 import { shortenPath } from "@/lib/shorten-path";
 import type { AddProjectHost, GithubRepositoryChoice } from "./model";
 

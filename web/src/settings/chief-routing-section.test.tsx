@@ -4,7 +4,7 @@
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { MutableDaemonConfig, MutableDaemonConfigPatch } from "@bytetrue/protocol/messages";
+import type { MutableDaemonConfig, MutableDaemonConfigPatch } from "@/protocol/messages";
 import type { TFunction } from "i18next";
 import {
   buildChiefConfigPatch,

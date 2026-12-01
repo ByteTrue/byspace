@@ -49,7 +49,7 @@ Agents can prompt each other by **agent ID**, the identifier BySpace uses to add
 
 The receiving agent gets the prompt in its existing conversation. To have it send a separate message back, give it the sender's agent ID too.
 
-Underneath, the agent calls `send_agent_prompt` with the recipient's `agentId` and a `prompt`. Agents can also discover IDs with `list_agents`; the CLI uses [`byspace send <id>`](/docs/cli#sending-messages). For another host, use the [remote CLI workflow](#work-on-another-machine).
+Underneath, the agent runs [`byspace send <id>`](/docs/cli#sending-messages) with the recipient's agent ID and prompt, and can discover IDs with `byspace ls`. For another host, use the [remote CLI workflow](#work-on-another-machine).
 
 ## Check, redirect, or continue work
 

@@ -21,7 +21,7 @@ import {
   scheduleProductName,
 } from "@/schedules/schedule-format";
 import { formatTimeAgo } from "@/lib/time";
-import type { ScheduleSummary } from "@bytetrue/protocol/schedule/types";
+import type { ScheduleSummary } from "@/protocol/schedule/types";
 import {
   DropdownMenu,
   DropdownMenuContent,

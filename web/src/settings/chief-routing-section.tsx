@@ -1,5 +1,5 @@
-import type { AgentModelDefinition } from "@bytetrue/protocol/agent-types";
-import type { ChiefConfig, ChiefConfigPatch, ChiefProvider } from "@bytetrue/protocol/messages";
+import type { AgentModelDefinition } from "@/protocol/agent-types";
+import type { ChiefConfig, ChiefConfigPatch, ChiefProvider } from "@/protocol/messages";
 import type { TFunction } from "i18next";
 import { Check, CircleAlert, Copy, QrCode, RefreshCw } from "lucide-react";
 import QRCode from "qrcode";

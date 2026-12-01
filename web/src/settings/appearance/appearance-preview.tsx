@@ -3,7 +3,7 @@
 // TypeScript snippet as a unified diff. Draft values (still being typed) apply as inline overrides.
 import { useMemo, type CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
-import type { HighlightToken } from "@bytetrue/highlight";
+import type { HighlightToken } from "@/highlight";
 import { syntaxTokenStyleFor } from "@/styles/syntax-token-styles";
 import { DEFAULT_MONO_FONT_STACK } from "@/styles/theme";
 import { tokenizeToLines } from "@/utils/highlight-cache";

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { ForgeSearchItem } from "@bytetrue/protocol/messages";
+import type { ForgeSearchItem } from "@/protocol/messages";
 import { filterAndRankComboboxOptions } from "@/widgets/combobox-options";
 import {
   type BranchPickerDetail,

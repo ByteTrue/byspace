@@ -37,10 +37,9 @@ Stop the daemons and the web app when done and remove the temp homes. Confirm 67
 
 ### The relay handshake the browser actually performs
 
-`scripts/e2e-relay-client-check.mjs` drives the shipped TypeScript relay channel (`packages/relay`) against a real daemon through a real relay. Run it after changing anything in the e2ee handshake, the relay auth path, or the binary-frame gates:
+`scripts/e2e-relay-client-check.mjs` drives the shipped TypeScript relay channel (`web/src/client/e2ee`) against a real daemon through a real relay. Run it after changing anything in the e2ee handshake, the relay auth path, or the binary-frame gates:
 
 ```bash
-npm run build:relay
 BYSPACE_HOME=$TEMP/v2a ./.dev/bin/byspace.exe relay --addr 127.0.0.1:8791 &
 BYSPACE_HOME=$TEMP/v2a ./.dev/bin/byspace.exe serve --addr 127.0.0.1:8792 --home $TEMP/v2a --relay ws://127.0.0.1:8791/ws &
 printf 'pw\npw\n' | ./.dev/bin/byspace.exe daemon set-password --addr 127.0.0.1:8792
@@ -51,7 +50,7 @@ It checks two things a Go test cannot see. First, the daemon's per-session e2ee 
 
 Use a fresh `connectionId` per run (the script does, from a timestamp). A reused one lets a socket left over from an earlier run receive frames meant for this one, which looks like a decryption failure.
 
-`scripts/e2e-host-replica-check.mjs` covers the other half: start one daemon (`./.dev/bin/byspace.exe serve --addr 127.0.0.1:8792 --home $TEMP/h`) and run it with no relay. It drives `hosts.sync.exchange` through the shipped `packages/client` against that daemon and checks the record round trip: write, read back, delete leaving a tombstone, a record carrying a password refused, a carried record merged in from another replica, and the 256 KB cap. Run it after changing anything in `internal/hostsync` or the sync RPC.
+`scripts/e2e-host-replica-check.mjs` covers the other half: start one daemon (`./.dev/bin/byspace.exe serve --addr 127.0.0.1:8792 --home $TEMP/h`) and run it with no relay. It drives `hosts.sync.exchange` through `web/src/client/daemon-client.ts` against that daemon and checks the record round trip: write, read back, delete leaving a tombstone, a record carrying a password refused, a carried record merged in from another replica, and the 256 KB cap. Run it after changing anything in `internal/hostsync` or the sync RPC.
 
 ## In-process test server (Go)
 

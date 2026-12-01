@@ -1,4 +1,4 @@
-import type { TerminalProfile } from "@bytetrue/protocol/messages";
+import type { TerminalProfile } from "@/protocol/messages";
 import type { LaunchTarget } from "@/create-agent-preferences/preferences";
 
 export type { LaunchTarget };

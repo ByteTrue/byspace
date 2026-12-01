@@ -1,4 +1,4 @@
-import type { AgentPermissionRequest } from "@bytetrue/protocol/agent-types";
+import type { AgentPermissionRequest } from "@/protocol/agent-types";
 
 /**
  * Pending permission structure

@@ -6,7 +6,7 @@ import type {
   AgentSkillsSaveResult,
   AgentSkillsStatus,
   AgentSkillTargets,
-} from "@bytetrue/protocol/messages";
+} from "@/protocol/messages";
 import { useToast } from "@/contexts/toast-context";
 import { useFetchQuery } from "@/data/query";
 import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-runtime";

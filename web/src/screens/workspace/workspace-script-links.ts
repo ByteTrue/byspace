@@ -1,5 +1,5 @@
-import { parseHostPort } from "@bytetrue/protocol/daemon-endpoints";
-import type { WorkspaceScriptPayload } from "@bytetrue/protocol/messages";
+import { parseHostPort } from "@/protocol/daemon-endpoints";
+import type { WorkspaceScriptPayload } from "@/protocol/messages";
 import type { ActiveConnection } from "@/runtime/host-runtime";
 
 export interface WorkspaceScriptLinkTarget {

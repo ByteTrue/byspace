@@ -13,7 +13,7 @@ import {
   ShieldQuestionMark,
   Zap,
 } from "lucide-react";
-import { getModeVisuals, type AgentProviderDefinition } from "@bytetrue/protocol/provider-manifest";
+import { getModeVisuals, type AgentProviderDefinition } from "@/protocol/provider-manifest";
 
 export interface AgentControlIconProps {
   size: number;

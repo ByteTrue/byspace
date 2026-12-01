@@ -1,4 +1,4 @@
-import type { ToolCallDetail } from "@bytetrue/protocol/agent-types";
+import type { ToolCallDetail } from "@/protocol/agent-types";
 
 // A subagent descriptor bound to a tool-call row: status drives the row state, secondaryLabel
 // replaces the summary, and onOpen opens the read-only subagent tab.

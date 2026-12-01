@@ -1,7 +1,7 @@
-import type { WorkspaceLabelDefinition } from "@bytetrue/protocol/workspace-labels";
-import { workspaceLabelKey } from "@bytetrue/protocol/workspace-labels";
-import type { WorkspaceLabelListPayload } from "@bytetrue/client/internal/daemon-client";
-import type { SessionOutboundMessage } from "@bytetrue/protocol/messages";
+import type { WorkspaceLabelDefinition } from "@/protocol/workspace-labels";
+import { workspaceLabelKey } from "@/protocol/workspace-labels";
+import type { WorkspaceLabelListPayload } from "@/client/daemon-client";
+import type { SessionOutboundMessage } from "@/protocol/messages";
 
 type WorkspaceLabelUpdate = Extract<SessionOutboundMessage, { type: "workspace.label.update" }>;
 

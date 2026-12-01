@@ -4,12 +4,12 @@ import type {
   AgentModelDefinition,
   AgentSelectOption,
   ProviderSnapshotEntry,
-} from "@bytetrue/protocol/agent-types";
+} from "@/protocol/agent-types";
 import {
   type AgentProfile,
   type AgentProfileTier,
   resolveAgentProfileTier,
-} from "@bytetrue/protocol/messages";
+} from "@/protocol/messages";
 import { formatAgentModeLabel, formatThinkingOptionLabel } from "@/agent-controls/labels";
 import { applyFeatureValues, pruneFeatureValues } from "@/agent-profiles/feature-preferences";
 import { filterSelectableModels } from "@/provider-selection/model-catalog";

@@ -1,4 +1,4 @@
-// Package match ports packages/protocol/src/search/text-match.ts.
+// Package match ports web/src/protocol/search/text-match.ts.
 //
 // The app's pickers and the daemon's history search share this ranked matcher: a match is a
 // tier plus the offset it was found at, lower being better on both, so callers sort ascending.

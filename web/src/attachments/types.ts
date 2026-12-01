@@ -1,8 +1,4 @@
-import type {
-  AgentAttachment,
-  ForgeSearchItem,
-  UploadedFileAttachment,
-} from "@bytetrue/protocol/messages";
+import type { AgentAttachment, ForgeSearchItem, UploadedFileAttachment } from "@/protocol/messages";
 
 export type AttachmentStorageType = "web-indexeddb" | "desktop-file" | "native-file";
 

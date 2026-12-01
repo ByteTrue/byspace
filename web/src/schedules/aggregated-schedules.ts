@@ -1,5 +1,5 @@
-import type { DaemonClient } from "@bytetrue/client/internal/daemon-client";
-import type { ScheduleSummary } from "@bytetrue/protocol/schedule/types";
+import type { DaemonClient } from "@/client/daemon-client";
+import type { ScheduleSummary } from "@/protocol/schedule/types";
 import { toErrorMessage } from "@/lib/error-messages";
 
 export const schedulesQueryBaseKey = ["schedules"] as const;

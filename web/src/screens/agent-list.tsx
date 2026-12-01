@@ -16,8 +16,8 @@ import { navigateToAgent } from "@/utils/navigate-to-agent";
 import { useArchiveAgent } from "@/hooks/use-archive-agent";
 import { HighlightedText } from "@/widgets/highlighted-text";
 import { Badge } from "@/ui/badge";
-import type { AgentSearchMatch } from "@bytetrue/protocol/messages";
-import type { MatchRange } from "@bytetrue/protocol/search/text-match";
+import type { AgentSearchMatch } from "@/protocol/messages";
+import type { MatchRange } from "@/protocol/search/text-match";
 import { Button } from "@/ui/button";
 import { Item } from "@/ui/item";
 

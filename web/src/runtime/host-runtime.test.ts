@@ -5,10 +5,10 @@ import type {
   ConnectionState,
   FetchAgentsEntry,
   FetchAgentsOptions,
-} from "@bytetrue/client/internal/daemon-client";
-import type { ConnectionOffer } from "@bytetrue/protocol/connection-offer";
-import type { SessionOutboundMessage } from "@bytetrue/protocol/messages";
-import type { AgentPermissionRequest } from "@bytetrue/protocol/agent-types";
+} from "@/client/daemon-client";
+import type { ConnectionOffer } from "@/protocol/connection-offer";
+import type { SessionOutboundMessage } from "@/protocol/messages";
+import type { AgentPermissionRequest } from "@/protocol/agent-types";
 import type { HostConnection, HostProfile } from "@/types/host-connection";
 import { defaultHostAppearance } from "@/hosts/appearance";
 import { useSessionStore, type Agent } from "@/stores/session-store";

@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { normalizeEndpoint } from "@bytetrue/protocol/daemon-endpoints";
+import { normalizeEndpoint } from "@/protocol/daemon-endpoints";
 import { useHosts, useHostRegistryLoaded } from "@/runtime/host-runtime";
 import type { HostProfile } from "@/types/host-connection";
 

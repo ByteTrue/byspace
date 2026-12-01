@@ -6,8 +6,8 @@ import {
   type AgentToolCallItem,
   isAgentToolCallItem,
 } from "./stream";
-import type { AgentStreamEventPayload } from "@bytetrue/protocol/messages";
-import type { ToolCallDetail } from "@bytetrue/protocol/agent-types";
+import type { AgentStreamEventPayload } from "@/protocol/messages";
+import type { ToolCallDetail } from "@/protocol/agent-types";
 
 interface HarnessUpdate {
   event: AgentStreamEventPayload;

@@ -5,8 +5,8 @@ import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/ui/i
 import { useRetainedOpenProps } from "@/platform/use-retained-open-props";
 import { useCallback, useMemo, type ReactElement, type ChangeEvent } from "react";
 import { useTranslation } from "react-i18next";
-import type { AgentFeature } from "@bytetrue/protocol/agent-types";
-import { AGENT_PROFILE_TIERS, type AgentProfile } from "@bytetrue/protocol/messages";
+import type { AgentFeature } from "@/protocol/agent-types";
+import { AGENT_PROFILE_TIERS, type AgentProfile } from "@/protocol/messages";
 import { AdaptiveModalSheet, type SheetHeader } from "@/widgets/adaptive-modal-sheet";
 import { Button } from "@/ui/button";
 import {

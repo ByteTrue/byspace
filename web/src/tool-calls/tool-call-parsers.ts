@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { HighlightToken } from "@bytetrue/highlight";
+import type { HighlightToken } from "@/highlight";
 
 export interface DiffSegment {
   text: string;

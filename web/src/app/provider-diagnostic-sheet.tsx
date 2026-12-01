@@ -26,13 +26,13 @@ import { useProvidersSnapshot } from "@/hooks/use-providers-snapshot";
 import { useHostRuntimeClient } from "@/runtime/host-runtime";
 import { resolveProviderLabel } from "@/utils/provider-definitions";
 import { TERMINAL_AGENT_HOOK_PROVIDERS } from "@/settings/terminal-agent-hooks-config";
-import type { TerminalAgentHookProviderId } from "@bytetrue/protocol/messages";
+import type { TerminalAgentHookProviderId } from "@/protocol/messages";
 import { Tabs, TabsList, TabsTrigger } from "@/ui/tabs";
 import { ProviderTerminalIntegration } from "@/app/provider-terminal-integration";
 import { formatTimeAgo } from "@/lib/time";
-import { compareMatchScores, scoreTextFields } from "@bytetrue/protocol/search/text-match";
-import type { AgentModelDefinition, AgentProvider } from "@bytetrue/protocol/agent-types";
-import type { ProviderProfileModel } from "@bytetrue/protocol/provider-config";
+import { compareMatchScores, scoreTextFields } from "@/protocol/search/text-match";
+import type { AgentModelDefinition, AgentProvider } from "@/protocol/agent-types";
+import type { ProviderProfileModel } from "@/protocol/provider-config";
 import {
   resolveProviderDiscoveredModels,
   type ProviderDiscoveredModelsCache,

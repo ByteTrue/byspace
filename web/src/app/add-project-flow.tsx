@@ -2,7 +2,7 @@
 // Converted from the Expo file by archive/expo-app:web/scripts/port/add-project-flow.py; edit it directly.
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { router } from "@/platform/navigation";
-import type { WorkspaceProjectDescriptorPayload } from "@bytetrue/protocol/messages";
+import type { WorkspaceProjectDescriptorPayload } from "@/protocol/messages";
 import {
   ArrowLeft,
   Folder,

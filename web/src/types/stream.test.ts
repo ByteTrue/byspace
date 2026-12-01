@@ -16,10 +16,10 @@ import {
   upsertUserMessage,
   upsertUserMessageAcrossStream,
 } from "./stream";
-import type { AgentProvider, ToolCallDetail } from "@bytetrue/protocol/agent-types";
-import type { AgentStreamEventPayload } from "@bytetrue/protocol/messages";
-import { buildToolCallDisplayModel } from "@bytetrue/protocol/tool-call-display";
-import { timelineItemIdentity } from "@bytetrue/protocol/timeline-identity";
+import type { AgentProvider, ToolCallDetail } from "@/protocol/agent-types";
+import type { AgentStreamEventPayload } from "@/protocol/messages";
+import { buildToolCallDisplayModel } from "@/protocol/tool-call-display";
+import { timelineItemIdentity } from "@/protocol/timeline-identity";
 
 type CanonicalToolStatus = "running" | "completed" | "failed" | "canceled";
 

@@ -2,7 +2,7 @@ import { useRouter } from "@/platform/navigation";
 import { Badge } from "@/ui/badge";
 import { Button } from "@/ui/button";
 import { Spinner } from "@/ui/spinner";
-import type { ChiefRuntimeStatus } from "@bytetrue/protocol/messages";
+import type { ChiefRuntimeStatus } from "@/protocol/messages";
 import { cn } from "cn";
 import { Heart, Moon, RefreshCw, Send, Settings, Sparkles } from "lucide-react";
 import { useCallback, useState } from "react";

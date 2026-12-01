@@ -1,5 +1,5 @@
 import type { ComponentType } from "react";
-import type { ToolCallDetail } from "@bytetrue/protocol/agent-types";
+import type { ToolCallDetail } from "@/protocol/agent-types";
 import type { ToolCallDisplayInput } from "@/tool-calls/tool-call-display";
 import { buildToolCallDisplayModel } from "@/tool-calls/tool-call-display";
 import { extractToolCallFilePath } from "@/tool-calls/extract-tool-call-file-path";

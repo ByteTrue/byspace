@@ -9,7 +9,7 @@ import (
 
 // The default turn's scripted content.
 //
-// Ported verbatim from mock-load-test-agent.ts. The text is not decoration: specs assert on
+// The text is not decoration: specs assert on
 // "Cycle 1", on the tool-call badges the cycle produces, and on the nested codemode rows folding
 // under their parent. Changing a paragraph changes what those specs can see.
 

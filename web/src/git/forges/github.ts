@@ -5,7 +5,7 @@ import {
   type ClientForgeLogicModule,
   type MergeCapability,
 } from "@/git/client-forge-module";
-import type { CheckoutPrMergeMethod } from "@bytetrue/protocol/messages";
+import type { CheckoutPrMergeMethod } from "@/protocol/messages";
 
 const GithubAutoMergeRequestSchema = z
   .object({

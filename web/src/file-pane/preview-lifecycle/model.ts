@@ -1,4 +1,4 @@
-import type { FileReadResult } from "@bytetrue/client/internal/daemon-client";
+import type { FileReadResult } from "@/client/daemon-client";
 import type { AttachmentMetadata } from "@/attachments/types";
 import { persistAttachmentFromBytes } from "@/attachments/service";
 import { createPreviewAttachmentId, getFileNameFromPath } from "@/attachments/utils";

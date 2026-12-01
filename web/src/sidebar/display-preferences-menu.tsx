@@ -17,7 +17,7 @@ import {
   Type,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { workspaceLabelKey } from "@bytetrue/protocol/workspace-labels";
+import { workspaceLabelKey } from "@/protocol/workspace-labels";
 import {
   SIDEBAR_CHECKS_DISPLAYS,
   type SidebarChecksDisplay,

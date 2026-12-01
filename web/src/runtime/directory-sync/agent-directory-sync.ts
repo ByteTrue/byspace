@@ -1,8 +1,8 @@
-import type { FetchAgentsEntry } from "@bytetrue/client/internal/daemon-client";
+import type { FetchAgentsEntry } from "@/client/daemon-client";
 import type { Agent } from "@/stores/session-store";
 import { derivePendingPermissionKey, normalizeAgentSnapshot } from "@/utils/agent-snapshots";
 import { resolveProjectPlacement } from "@/runtime/directory-sync/project-placement";
-import type { SessionOutboundMessage } from "@bytetrue/protocol/messages";
+import type { SessionOutboundMessage } from "@/protocol/messages";
 
 type AgentDirectoryFetchEntry = FetchAgentsEntry;
 export type AgentDirectoryDelta = Extract<

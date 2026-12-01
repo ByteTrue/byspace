@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-// The wire layout is shared with the TS codec in packages/protocol/src/binary-frames/tunnel.ts.
+// The wire layout is shared with the TS codec in web/src/protocol/binary-frames/tunnel.ts.
 // These vectors live in one JSON file both sides read, so a layout change in either codec that the
 // other does not follow fails here and in tunnel-vectors.test.ts. frameHex is derived from the
 // layout spec, not from either codec's output. Only the three opcodes TS decodes are covered.
@@ -35,7 +35,7 @@ type tunnelVectors struct {
 
 func loadTunnelVectors(t *testing.T) tunnelVectors {
 	t.Helper()
-	raw, err := os.ReadFile("../../packages/protocol/src/binary-frames/tunnel-vectors.json")
+	raw, err := os.ReadFile("../../web/src/protocol/binary-frames/tunnel-vectors.json")
 	if err != nil {
 		t.Fatalf("read shared vectors: %v", err)
 	}

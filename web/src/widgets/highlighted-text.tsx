@@ -2,7 +2,7 @@
 // Converted from the Expo file by archive/expo-app:web/scripts/port/sessions-screen.py; edit it directly.
 import { useMemo, type ReactElement } from "react";
 import { cn } from "cn";
-import type { MatchRange } from "@bytetrue/protocol/search/text-match";
+import type { MatchRange } from "@/protocol/search/text-match";
 import { toHighlightSegments } from "@/widgets/highlighted-text-segments";
 
 export interface HighlightedTextProps {

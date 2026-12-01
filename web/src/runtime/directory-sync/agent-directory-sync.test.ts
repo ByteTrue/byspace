@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import type { DaemonClient, FetchAgentsEntry } from "@bytetrue/client/internal/daemon-client";
-import type { AgentSnapshotPayload } from "@bytetrue/protocol/messages";
-import { PARENT_AGENT_ID_LABEL } from "@bytetrue/protocol/agent-labels";
-import type { AgentPermissionRequest } from "@bytetrue/protocol/agent-types";
+import type { DaemonClient, FetchAgentsEntry } from "@/client/daemon-client";
+import type { AgentSnapshotPayload } from "@/protocol/messages";
+import { PARENT_AGENT_ID_LABEL } from "@/protocol/agent-labels";
+import type { AgentPermissionRequest } from "@/protocol/agent-types";
 import { useSessionStore } from "@/stores/session-store";
 import { normalizeAgentSnapshot } from "@/utils/agent-snapshots";
 import { isAgentArchiving, setAgentArchiving } from "@/hooks/use-archive-agent";

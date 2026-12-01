@@ -19,7 +19,7 @@ import { Badge } from "@/ui/badge";
 import { Switch } from "@/ui/switch";
 import { AdaptiveModalSheet, type SheetHeader } from "@/widgets/adaptive-modal-sheet";
 import { parsePairingOfferUrl, type PairOfferErrorKey } from "@/utils/pair-offer";
-import { buildRelayWebSocketUrl } from "@bytetrue/protocol/daemon-endpoints";
+import { buildRelayWebSocketUrl } from "@/protocol/daemon-endpoints";
 import {
   useTunnels,
   type AggregatedTunnelEntry,
@@ -47,7 +47,7 @@ import {
   getHostRuntimeStore,
 } from "@/runtime/host-runtime";
 import { SelectField, type SelectFieldDisplay } from "@/widgets/select-field";
-import type { MutableDaemonConfig } from "@bytetrue/protocol/messages";
+import type { MutableDaemonConfig } from "@/protocol/messages";
 import type { HostProfile } from "@/types/host-connection";
 import { Input } from "@/ui/input";
 import { Field, FieldLabel } from "@/ui/field";

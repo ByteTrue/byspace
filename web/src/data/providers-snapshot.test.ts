@@ -1,7 +1,7 @@
 import { QueryClient, CancelledError } from "@tanstack/react-query";
-import type { ProviderSnapshotEntry } from "@bytetrue/protocol/agent-types";
-import type { GetProvidersSnapshotResponseMessage } from "@bytetrue/protocol/messages";
-import { compactProviderSnapshot } from "@bytetrue/protocol/provider-snapshot-codec";
+import type { ProviderSnapshotEntry } from "@/protocol/agent-types";
+import type { GetProvidersSnapshotResponseMessage } from "@/protocol/messages";
+import { compactProviderSnapshot } from "@/protocol/provider-snapshot-codec";
 import { applyProvidersSnapshotUpdate } from "./push-router";
 import { createProviderSnapshotCache } from "./provider-snapshot-cache";
 import { resolveProviderIconName, replaceProviderSnapshotIcons } from "@/data/provider-icon-name";

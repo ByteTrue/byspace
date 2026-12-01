@@ -1,4 +1,4 @@
-import type { DaemonClientTrace } from "@bytetrue/client/internal/daemon-client";
+import type { DaemonClientTrace } from "@/client/daemon-client";
 
 interface BrowserPerformanceTraceSink {
   isEnabled(): boolean;

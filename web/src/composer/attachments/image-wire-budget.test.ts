@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { AgentAttachment, UploadedFileAttachment } from "@bytetrue/protocol/messages";
+import type { AgentAttachment, UploadedFileAttachment } from "@/protocol/messages";
 import {
   enforceImageWireBudget,
   IMAGE_INLINE_WIRE_BUDGET_BYTES,

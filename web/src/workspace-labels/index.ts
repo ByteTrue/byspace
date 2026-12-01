@@ -1,8 +1,5 @@
-import type { DaemonClient } from "@bytetrue/client/internal/daemon-client";
-import {
-  workspaceLabelKey,
-  type WorkspaceLabelDefinition,
-} from "@bytetrue/protocol/workspace-labels";
+import type { DaemonClient } from "@/client/daemon-client";
+import { workspaceLabelKey, type WorkspaceLabelDefinition } from "@/protocol/workspace-labels";
 import { useMemo } from "react";
 import { create } from "zustand";
 import { HostWorkspaceLabelReplica } from "./internal/host-replica";

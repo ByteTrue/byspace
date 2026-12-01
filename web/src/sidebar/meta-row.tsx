@@ -11,10 +11,7 @@ import {
   Server,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import {
-  workspaceLabelKey,
-  type WorkspaceLabelDefinition,
-} from "@bytetrue/protocol/workspace-labels";
+import { workspaceLabelKey, type WorkspaceLabelDefinition } from "@/protocol/workspace-labels";
 import { useSidebarMetaPreferences } from "@/sidebar/display-preferences/model";
 import { toFilledQuarters, type CheckSummary } from "@/sidebar/workspace-meta-row/check-summary";
 import { selectMetaRowItems, type MetaRowItem } from "@/sidebar/workspace-meta-row/meta-items";

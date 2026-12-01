@@ -1,7 +1,7 @@
 // On a phone a tool call opens in a shadcn bottom Drawer instead of expanding inline.
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import type { ToolCallDetail } from "@bytetrue/protocol/agent-types";
+import type { ToolCallDetail } from "@/protocol/agent-types";
 import { ToolCallDetailsContent } from "@/tool-calls/tool-call-details";
 import type { ToolCallIconComponent } from "@/tool-calls/tool-call-icon";
 import { Drawer, DrawerClose, DrawerContent, DrawerHeader, DrawerTitle } from "@/ui/drawer";

@@ -3,8 +3,8 @@
 import { useCallback, useMemo, type ReactElement } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowDown, ArrowUp, FileText, Pencil, Trash2 } from "lucide-react";
-import type { ProviderSnapshotEntry } from "@bytetrue/protocol/agent-types";
-import type { AgentProfile } from "@bytetrue/protocol/messages";
+import type { ProviderSnapshotEntry } from "@/protocol/agent-types";
+import type { AgentProfile } from "@/protocol/messages";
 import { Button } from "@/ui/button";
 import { ICON_SIZE, type Theme } from "@/styles/theme";
 import { AgentProfileGlyph } from "@/agent-profiles/internal/agent-profile-glyph";

@@ -43,11 +43,11 @@ Keep `127.0.0.1:6777` for the packaged app and production-style `~/.byspace` sta
 Two roots, and nothing else gets a directory: `.dev/` holds everything a local build regenerates
 (dev binaries in `.dev/bin/`, intermediate bundles in `.dev/build/`, test evidence in
 `.dev/test-results/` and `.dev/vitest/`), `dist/` holds only what ships — zip, dmg, exe, CLI
-binaries, `SHA256SUMS`, npm tarballs. `build/` is packaging templates under Git; a build never writes
+binaries, `SHA256SUMS`. `build/` is packaging templates under Git; a build never writes
 into it.
 
-Three generated directories stay where their consumer requires them: `internal/webui/dist`
-(`//go:embed`), `packages/*/dist` (npm `exports`), and `web/dist` (Vite default, wrangler `assets`).
+Two generated directories stay where their consumer requires them: `internal/webui/dist`
+(`//go:embed`) and `web/dist` (Vite default, wrangler `assets`).
 `make clean` clears the two roots and the embedded web assets, and leaves `.dev/byspace-home` alone.
 
 ## Worktree starting refs
@@ -175,19 +175,13 @@ Measured size of the daemon web UI at v0.23.6 (`web/`), counting every file in t
 
 What the binary embeds after `make build-web` drops the large raw JS is about 7.4 MiB. These grow with the app. `npm run build:daemon-web-ui` prints the current numbers on every run.
 
-## Built workspace packages
+## Building the Go binary and validators
 
-Package imports resolve through package exports to compiled `dist/` output, not sibling `src/` files. This is true in local dev and in published packages: the app, daemon, CLI, and SDK consumers should all exercise the same runtime paths.
-
-`npm run dev:daemon` builds the Go binary and the workspace packages it embeds, then runs the daemon. If you change protocol schemas or client code afterwards, rebuild the producer before trusting runtime behavior — the daemon does not watch them.
-
-Use the named root build targets instead of remembering workspace dependency chains:
+`web/` imports protocol (`@/protocol/*`), client (`@/client/*`), and syntax highlighting (`@/highlight/*`) directly from `web/src/`, so there is no cross-workspace TypeScript build step.
 
 ```bash
-npm run build:client    # protocol -> client
-npm run build:app-deps  # highlight -> protocol -> client
-npm run build:relay     # relay package declarations
-make build              # the Go binary (gofmt -w formats Go; npm run format does not)
+npm run generate:validators                 # regenerate zod-aot outbound validators
+make build                                  # the Go binary (gofmt -w formats Go; npm run format does not)
 node ./scripts/dev-daemon.mjs --build-only  # the same build without make; worktree setup runs this
 ```
 
@@ -195,18 +189,14 @@ A stock Windows box has no `make`, so anything that runs during worktree setup m
 `dev-daemon.mjs` tries `make build` first and falls back to the identical `go build` line; `--build-only`
 stops there instead of starting the daemon.
 
-Rebuild the owning package whenever you have changed it and need clean cross-package types or runtime behavior.
+When iterating locally:
 
-For tighter loops, you can rebuild a single workspace:
-
-- Changed `packages/protocol/src/*` or `packages/client/src/*`: `npm run build:client`.
-- Changed `packages/relay/src/*` or `packages/highlight/src/*`: `npm run build:relay` / `npm run build:highlight`.
+- Changed `web/src/protocol/*`: `npm run typecheck`, `npm run build`, and `npm run dev:app` run `npm run generate:validators` automatically.
 - Changed Go code: `make build` — the change is invisible to the CLI and the e2e suite until you rebuild.
-- Changed app build dependencies: `npm run build:app-deps`.
 
 ## CLI reference
 
-Use `npm run cli` to run this checkout's Go CLI (`.dev/bin/byspace`, built by `make build`). The script wraps the CLI with `scripts/dev-home.mjs`, so it automatically uses this checkout's `.dev/byspace-home` and dev daemon endpoint unless you pass an explicit override. The globally installed `byspace` binary is the published npm package, not this checkout — use `npm run cli` when you want to talk to the CLI you are editing.
+Use `npm run cli` to run this checkout's Go CLI (`.dev/bin/byspace`, built by `make build`). The script wraps the CLI with `scripts/dev-home.mjs`, so it automatically uses this checkout's `.dev/byspace-home` and dev daemon endpoint unless you pass an explicit override. The globally installed `byspace` binary is a release build, not this checkout — use `npm run cli` when you want to talk to the CLI you are editing.
 
 The wrapper is also a target-selection trap: `dev-home.mjs` injects `BYSPACE_LISTEN=127.0.0.1:6778`, and `BYSPACE_LISTEN` outranks `BYSPACE_HOME` when the CLI picks a daemon. So `npm run cli -- ...` reaches the **dev** daemon even when the agent or workspace you are aiming at lives in the real `~/.byspace` on 6777, and the write lands on the wrong daemon as an orphan that never triggers. To target the packaged daemon, bypass the wrapper and set both explicitly:
 
@@ -344,9 +334,7 @@ relay.
 ## The Go relay Worker
 
 `workers/relay` compiles `internal/relay` to wasm and runs it inside a Cloudflare
-Durable Object. It is a separate Worker from `packages/relay` — that one serves
-the hosted `app.byspace.cc.cd` stable origin, while this
-one serves the beta origins.
+Durable Object (`byspace-relay-go` for stable `app.byspace.cc.cd`, `byspace-relay-go-beta` for beta `app-beta.byspace.cc.cd`).
 
 ```bash
 cd workers/relay

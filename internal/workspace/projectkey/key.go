@@ -1,4 +1,4 @@
-// Package projectkey ports packages/protocol/src/git-remote.ts (parse only) and
+// Package projectkey ports web/src/protocol/git-remote.ts (parse only) and
 // archive/packages/server/src/server/project-key.ts.
 //
 // The key is the persisted identity the sidebar groups on: two checkouts of the same remote on

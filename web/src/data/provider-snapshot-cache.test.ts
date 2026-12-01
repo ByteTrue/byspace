@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { Buffer } from "buffer";
-import type { ProviderSnapshotEntry } from "@bytetrue/protocol/agent-types";
-import { compactProviderSnapshot } from "@bytetrue/protocol/provider-snapshot-codec";
+import type { ProviderSnapshotEntry } from "@/protocol/agent-types";
+import { compactProviderSnapshot } from "@/protocol/provider-snapshot-codec";
 import { createProviderSnapshotCache, type ProviderSnapshotCache } from "./provider-snapshot-cache";
 
 const SNAPSHOT_KEY_PREFIX = "@byspace/provider-snapshot/v2:";

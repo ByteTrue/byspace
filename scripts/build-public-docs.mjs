@@ -181,7 +181,7 @@ async function main() {
         group.list
           .map((p) => {
             // Directory index routes collapse to the directory with a trailing
-            // slash ("sdk/index" -> "/docs/sdk/", top "index" -> "/docs/") so
+            // slash ("dir/index" -> "/docs/dir/", top "index" -> "/docs/") so
             // Workers assets serves them directly instead of a 307 hop.
             const href =
               p.route === "index" ? "/docs/" : "/docs/" + p.route.replace(/\/index$/, "/");

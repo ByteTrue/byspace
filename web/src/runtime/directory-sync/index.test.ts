@@ -6,8 +6,8 @@ import {
   type SqliteValue,
 } from "@/runtime/replica-cache/row-store-sqlite";
 import { afterEach, describe, expect, it } from "vitest";
-import type { DaemonClient } from "@bytetrue/client/internal/daemon-client";
-import type { SessionOutboundMessage } from "@bytetrue/protocol/messages";
+import type { DaemonClient } from "@/client/daemon-client";
+import type { SessionOutboundMessage } from "@/protocol/messages";
 import {
   normalizeProjectDescriptor,
   normalizeWorkspaceDescriptor,
