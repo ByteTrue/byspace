@@ -27,7 +27,7 @@ function projectNewWorktreeIcon(page: Page, projectKey: string) {
   return page.getByTestId(`sidebar-project-new-worktree-${projectEquivalenceViewKey(projectKey)}`);
 }
 
-async function seedSecondWorktree(seeded: SeededWorkspace, title: string): Promise<string> {
+async function seedSecondWorktree(seeded: SeededWorkspace, branchName: string): Promise<string> {
   const created = await seeded.client.createWorkspace({
     source: {
       kind: "worktree",
@@ -35,9 +35,9 @@ async function seedSecondWorktree(seeded: SeededWorkspace, title: string): Promi
       projectId: seeded.projectId,
       action: "branch-off",
       baseBranch: "main",
+      branchName,
       worktreeSlug: `git-second-${Date.now()}`,
     },
-    title,
   });
   if (!created.workspace) {
     throw new Error(created.error ?? `Failed to create second workspace for ${seeded.projectId}`);
@@ -56,14 +56,13 @@ test.describe("Model B sidebar shape", () => {
     let gitSecondId: string | null = null;
 
     try {
-      gitSecondId = await seedSecondWorktree(gitProject, "Git second");
+      gitSecondId = await seedSecondWorktree(gitProject, "feat/git-second");
       const nonGitDuplicate = await nonGitProject.client.createWorkspace({
         source: {
           kind: "directory",
           path: nonGitProject.repoPath,
           projectId: nonGitProject.projectId,
         },
-        title: "Non-git duplicate",
       });
       expect(nonGitDuplicate.workspace).toBeNull();
       expect(nonGitDuplicate.errorCode).toBe("workspace_already_exists");

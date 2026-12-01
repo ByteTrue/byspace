@@ -67,7 +67,7 @@ function source(gitActions: GitActions): {
         closePane: "Close pane",
         toggleFocusMode: "Toggle focus mode",
         toggleExplorerSidebar: "Toggle Explorer sidebar",
-        rename: "Rename workspace",
+        rename: "Rename branch",
         copyPath: "Copy workspace path",
         copyBranchName: "Copy branch name",
         pin: "Pin to top",
@@ -187,7 +187,7 @@ describe("workspace command center contributions", () => {
     expect(contributions.some((item) => item.id === "tab:new-agent")).toBe(true);
     expect(contributions.some((item) => item.id === "tab:new-terminal")).toBe(true);
     expect(contributions.some((item) => item.id.startsWith("pane:"))).toBe(false);
-    expect(contributions.some((item) => item.id === "workspace:rename")).toBe(true);
+    expect(contributions.some((item) => item.id === "workspace:rename")).toBe(false);
     expect(contributions.some((item) => item.id === "workspace:copy-path")).toBe(true);
   });
 
@@ -212,6 +212,8 @@ describe("workspace command center contributions", () => {
 
   it("dispatches every tab and pane command to the workspace scope", () => {
     const fixture = source({ primary: null, secondary: [], menu: [] });
+    fixture.value.capabilities.isGit = true;
+    fixture.value.canRenameBranch = true;
     const contributions = buildWorkspaceCommandCenterContributions(fixture.value);
 
     for (const contribution of contributions) contribution.run();
@@ -239,15 +241,21 @@ describe("workspace command center contributions", () => {
     expect(contributions.some((item) => item.id.startsWith("git:"))).toBe(false);
   });
 
-  it("dispatches rename to the workspace scope", () => {
-    const fixture = source({ primary: null, secondary: [], menu: [] });
-    const contributions = buildWorkspaceCommandCenterContributions(fixture.value);
+  it("dispatches branch rename to the workspace scope for git workspaces and omits it outside git", () => {
+    const nonGitFixture = source({ primary: null, secondary: [], menu: [] });
+    const nonGitContributions = buildWorkspaceCommandCenterContributions(nonGitFixture.value);
+    expect(nonGitContributions.some((item) => item.id === "workspace:rename")).toBe(false);
+
+    const gitFixture = source({ primary: null, secondary: [], menu: [] });
+    gitFixture.value.capabilities.isGit = true;
+    gitFixture.value.canRenameBranch = true;
+    const contributions = buildWorkspaceCommandCenterContributions(gitFixture.value);
 
     const rename = contributions.find((item) => item.id === "workspace:rename");
-    expect(rename?.presentation).toMatchObject({ title: "Rename workspace" });
+    expect(rename?.presentation).toMatchObject({ title: "Rename branch" });
     rename?.run();
 
-    expect(fixture.dispatched).toEqual([{ id: "workspace.rename", scope: "workspace" }]);
+    expect(gitFixture.dispatched).toEqual([{ id: "workspace.rename", scope: "workspace" }]);
   });
 
   it("copies the workspace path without going through the dispatcher", () => {

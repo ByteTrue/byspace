@@ -267,6 +267,8 @@ const WorkspaceScriptSchema = z.strictObject({
 const WorkspaceGitRuntimeSchema = z
   .strictObject({
     currentBranch: z.string().nullable().optional(),
+    defaultBranch: z.string().nullable().optional(),
+    upstreamRef: z.string().nullable().optional(),
     remoteUrl: z.string().nullable().optional(),
     isBySpaceOwnedWorktree: z.boolean().optional(),
     isDirty: z.boolean().nullable().optional(),
@@ -289,7 +291,6 @@ const StoredWorkspaceSchema = z.strictObject({
   projectKind: z.enum(["git", "non_git", "directory"]),
   workspaceKind: z.enum(["directory", "local_checkout", "worktree"]),
   name: z.string(),
-  title: z.string().nullable(),
   pinnedAt: z.string().nullable(),
   // Optional because entries written before labels existed have none. A cached workspace that
   // dropped them painted its row without its chips and stayed that way: the directory cursor is
@@ -666,7 +667,6 @@ function serializeWorkspace(workspace: WorkspaceDescriptor): StoredWorkspace {
     projectKind: workspace.projectKind,
     workspaceKind: workspace.workspaceKind,
     name: workspace.name,
-    title: workspace.title ?? null,
     pinnedAt: workspace.pinnedAt ?? null,
     labels: workspace.labels,
     status: workspace.status,

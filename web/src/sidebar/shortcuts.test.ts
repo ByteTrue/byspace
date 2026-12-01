@@ -23,7 +23,6 @@ function workspace(input: {
     projectKind: "git",
     workspaceKind: "local_checkout",
     name: input.name,
-    title: null,
     currentBranch: null,
     statusBucket: input.statusBucket ?? "done",
     archivingAt: null,

@@ -30,6 +30,7 @@ type CheckoutStatus struct {
 	IsGit         bool    `json:"isGit"`
 	RepoRoot      *string `json:"repoRoot"`
 	CurrentBranch *string `json:"currentBranch"`
+	DefaultBranch *string `json:"defaultBranch"`
 	IsDirty       *bool   `json:"isDirty"`
 	BaseRef       *string `json:"baseRef"`
 	// UpstreamRef is the full ref currentBranch tracks, as git reports it for `<branch>@{upstream}`:
@@ -365,11 +366,17 @@ func GetCheckoutStatus(ctx context.Context, cwd, requestID string) CheckoutStatu
 		}
 	}
 
+	var defaultBranchPtr *string
+	if def := DetectDefaultBranch(ctx, topLevel); def != "" {
+		defaultBranchPtr = &def
+	}
+
 	return CheckoutStatus{
 		Cwd:                    cwd,
 		IsGit:                  true,
 		RepoRoot:               &topLevel,
 		CurrentBranch:          branchPtr,
+		DefaultBranch:          defaultBranchPtr,
 		IsDirty:                &dirty,
 		BaseRef:                baseRefPtr,
 		UpstreamRef:            upstreamRefPtr,
@@ -694,10 +701,22 @@ func unpushedCommitShas(ctx context.Context, cwd string) map[string]bool {
 
 // CreateWorktree creates a new git worktree with branch `slug` under worktreesBaseDir.
 func CreateWorktree(ctx context.Context, repoCwd, worktreesBaseDir, slug, baseRef string) (string, string, error) {
-	// Validate before a single git call: the slug becomes a path component and the ref becomes
-	// a positional argument that git still parses for options.
+	return createWorktree(ctx, repoCwd, worktreesBaseDir, slug, "", baseRef)
+}
+
+// createWorktree creates a new git worktree at `slug` checked out on a new branch `branchName`
+// (defaulting to the resolved directory slug when `branchName` is empty).
+func createWorktree(ctx context.Context, repoCwd, worktreesBaseDir, slug, branchName, baseRef string) (string, string, error) {
+	// Validate before a single git call: the slug becomes a path component and the branch/base become
+	// positional arguments that git still parses for options.
 	if err := AssertSafeWorktreeSlug(slug); err != nil {
 		return "", "", err
+	}
+	targetBranch := strings.TrimSpace(branchName)
+	if targetBranch != "" {
+		if err := AssertSafeGitRef(targetBranch, "branch"); err != nil {
+			return "", "", err
+		}
 	}
 	if strings.TrimSpace(baseRef) != "" {
 		if err := AssertSafeGitRef(baseRef, "base ref"); err != nil {
@@ -712,15 +731,18 @@ func CreateWorktree(ctx context.Context, repoCwd, worktreesBaseDir, slug, baseRe
 	if cleanSlug == "" {
 		cleanSlug = "wt-" + strconv.FormatInt(time.Now().Unix(), 36)
 	}
+	if targetBranch == "" {
+		targetBranch = cleanSlug
+	}
 	wtPath := filepath.Join(worktreesBaseDir, filepath.Base(topLevel), cleanSlug)
-	args := []string{"worktree", "add", "-b", cleanSlug, wtPath}
+	args := []string{"worktree", "add", "-b", targetBranch, wtPath}
 	if strings.TrimSpace(baseRef) != "" {
 		args = append(args, baseRef)
 	}
 	if _, err := runGit(ctx, topLevel, args...); err != nil {
 		return "", "", err
 	}
-	return wtPath, cleanSlug, nil
+	return wtPath, targetBranch, nil
 }
 
 // ListWorktrees parses `git worktree list --porcelain` for repoCwd.
@@ -1694,7 +1716,7 @@ func checkoutExistingBranch(ctx context.Context, repoCwd, worktreesBaseDir, slug
 	if err := AssertSafeGitRef(branch, "branch"); err != nil {
 		return "", "", err
 	}
-	topLevel, wtPath, cleanSlug, err := worktreeLayout(ctx, repoCwd, worktreesBaseDir, slug)
+	topLevel, wtPath, _, err := worktreeLayout(ctx, repoCwd, worktreesBaseDir, slug)
 	if err != nil {
 		return "", "", err
 	}
@@ -1709,7 +1731,7 @@ func checkoutExistingBranch(ctx context.Context, repoCwd, worktreesBaseDir, slug
 	if _, err := runGit(ctx, topLevel, "worktree", "add", wtPath, target); err != nil {
 		return "", "", err
 	}
-	return wtPath, cleanSlug, nil
+	return wtPath, branch, nil
 }
 
 // checkoutChangeRequest fetches and checks out a pull/merge request's head.
@@ -1788,6 +1810,25 @@ func localBranchExists(ctx context.Context, cwd, branch string) (bool, error) {
 		return false, nil
 	}
 	return true, nil
+}
+
+// DetectDefaultBranch reports the repository's default branch without falling back to arbitrary
+// feature branches when no remote HEAD or well-known default ref exists.
+func DetectDefaultBranch(ctx context.Context, repoRoot string) string {
+	if out, err := runGit(ctx, repoRoot, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"); err == nil {
+		if name := strings.TrimPrefix(strings.TrimSpace(out), "origin/"); name != "" && name != "HEAD" {
+			return name
+		}
+	}
+	for _, candidate := range []string{"main", "master", "trunk", "develop"} {
+		if _, err := runGit(ctx, repoRoot, "rev-parse", "--verify", "--quiet", "refs/heads/"+candidate); err == nil {
+			return candidate
+		}
+		if _, err := runGit(ctx, repoRoot, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/"+candidate); err == nil {
+			return candidate
+		}
+	}
+	return ""
 }
 
 // ResolveDefaultBranch reports the repository's default branch.
@@ -2074,4 +2115,13 @@ func BranchName(ctx context.Context, cwd string) (string, error) {
 		return "", nil
 	}
 	return branch, nil
+}
+
+// ShortHeadSHA returns the abbreviated commit SHA of HEAD at cwd, or "" if unavailable.
+func ShortHeadSHA(ctx context.Context, cwd string) string {
+	out, err := runGit(ctx, cwd, "rev-parse", "--short", "HEAD")
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(out)
 }

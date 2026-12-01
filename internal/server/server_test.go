@@ -619,7 +619,7 @@ func TestServerFileExplorerPiSessionImportAndTerminalRPC(t *testing.T) {
 
 	// 8. Workspace label persistence. The workspace has to exist: an assignment to an unknown one is
 	// refused (workspace_not_found), as in Node.
-	_, labelledWorkspace, err := srv.store.CreateWorkspaceForDirectory(workDir, "labelled", "")
+	_, labelledWorkspace, err := srv.store.CreateWorkspaceForDirectory(workDir, "")
 	if err != nil {
 		t.Fatal(err)
 	}

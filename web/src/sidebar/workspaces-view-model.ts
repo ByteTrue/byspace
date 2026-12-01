@@ -39,13 +39,13 @@ export interface SidebarStatusWorkspacePlacement extends SidebarWorkspacePlaceme
 export interface SidebarWorkspaceEntry extends SidebarStatusWorkspacePlacement {
   workspaceDirectory: string;
   workspaceDirectoryLabel: string;
-  // Raw user-set title (null when the name is derived from branch/directory).
-  // Prefills the rename input and signals whether a reset is available.
-  title: string | null;
   pinnedAt?: string | null;
   labels?: string[];
   // Checkout branch (null when not a git checkout or detached HEAD).
   currentBranch: string | null;
+  defaultBranch?: string | null;
+  upstreamRef?: string | null;
+  hasPullRequest?: boolean;
   archivingAt: string | null;
   diffStat: { additions: number; deletions: number } | null;
   prHint: PrHint | null;
@@ -172,6 +172,8 @@ export function createSidebarWorkspaceEntry(input: {
 }): SidebarWorkspaceEntry {
   const projectViewKey = input.projectViewKey ?? input.workspace.projectId;
   const effectiveStatus = deriveEffectiveWorkspaceStatus(input);
+  const currentBranch = normalizeCurrentBranch(input.workspace.gitRuntime?.currentBranch);
+  const pullRequest = input.workspace.githubRuntime?.pullRequest;
   return {
     workspaceKey: `${input.serverId}:${input.workspace.id}`,
     serverId: input.serverId,
@@ -185,10 +187,14 @@ export function createSidebarWorkspaceEntry(input: {
     projectKind: input.workspace.projectKind,
     workspaceKind: input.workspace.workspaceKind,
     name: input.workspace.name,
-    title: input.workspace.title ?? null,
     pinnedAt: input.workspace.pinnedAt,
     labels: input.workspace.labels ?? EMPTY_WORKSPACE_LABELS,
-    currentBranch: normalizeCurrentBranch(input.workspace.gitRuntime?.currentBranch),
+    currentBranch,
+    defaultBranch: normalizeCurrentBranch(input.workspace.gitRuntime?.defaultBranch),
+    upstreamRef: input.workspace.gitRuntime?.upstreamRef?.trim() || null,
+    hasPullRequest: Boolean(
+      pullRequest && (!pullRequest.headRefName || pullRequest.headRefName === currentBranch),
+    ),
     statusBucket: effectiveStatus.status,
     statusEnteredAt: effectiveStatus.enteredAt,
     archivingAt: input.workspace.archivingAt,

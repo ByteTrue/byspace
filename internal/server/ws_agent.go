@@ -752,7 +752,7 @@ func (s *Server) handleCreateBySpaceWorktree(ctx context.Context, sink frameSink
 		})
 		return
 	}
-	if conflict, cErr := s.store.FindActiveWorkspaceConflict(wtPath, prj.ProjectID, prj.Kind, worktreeTargetBranch(intent), prj.RootPath, ""); cErr != nil {
+	if conflict, cErr := s.store.FindActiveWorkspaceConflict(wtPath, prj.ProjectID, prj.Kind, worktreeTargetBranch(intent, slug), prj.RootPath, ""); cErr != nil {
 		_ = sendSessionMsg(ctx, sink, "create_byspace_worktree_response", map[string]any{
 			"workspace": nil, "error": cErr.Error(), "errorCode": "worktree_create_failed", "setupTerminalId": nil, "requestId": req.RequestID,
 		})
@@ -829,9 +829,9 @@ func (s *Server) handleCreateBySpaceWorktree(ctx context.Context, sink frameSink
 	_ = s.store.UpsertWorkspace(wsRec)
 	unlock()
 	locked = false
-	s.broadcastWorkspaceUpsertStatus(wsRec, prj, createdWorkspaceStatusOverride(req.FirstAgentContext))
 	s.writeCreatedWorktreeMetadata(wtPath, intent, branch)
 	s.broadcastCheckoutStatusUpdate(ctx, wsRec.Cwd)
+	s.broadcastWorkspaceUpsertStatus(wsRec, prj, createdWorkspaceStatusOverride(req.FirstAgentContext))
 
 	// A fresh worktree has no node_modules and no .env, so setup has to run before the
 	// workspace is usable. Node starts it asynchronously and streams progress into the

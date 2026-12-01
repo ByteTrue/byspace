@@ -26,7 +26,6 @@ function makeWorkspace(
     ...placement,
     workspaceDirectory: "",
     workspaceDirectoryLabel: "",
-    title: null,
     currentBranch: null,
     statusBucket,
     statusEnteredAt: null,

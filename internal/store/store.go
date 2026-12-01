@@ -52,7 +52,6 @@ type WorkspaceRecord struct {
 	// explicitly allows them (`workspace.setup` clears it).
 	UntrustedSource              *UntrustedSource `json:"untrustedSource,omitempty"`
 	DisplayName                  string           `json:"displayName"`
-	Title                        *string          `json:"title"`
 	Branch                       *string          `json:"branch"`
 	WorktreeRoot                 *string          `json:"worktreeRoot"`
 	BaseBranch                   *string          `json:"baseBranch"`
@@ -179,8 +178,10 @@ func (s *Store) EnsureHomeWorkspace(serverID string) error {
 			workspaces[i].Labels = []string{HomeWorkspaceLabel}
 			changed = true
 		}
-		// Restore the label if it was dropped but the record is still recognisably Home by
-		// directory; handled below. A titled record keeps the user's title.
+		if workspaces[i].DisplayName != HomeWorkspaceTitle {
+			workspaces[i].DisplayName = HomeWorkspaceTitle
+			changed = true
+		}
 		if changed {
 			_ = writeJSONArray(s.workspacesPath(), workspaces)
 		}
@@ -235,14 +236,12 @@ func (s *Store) EnsureHomeWorkspace(serverID string) error {
 		prjID = prj.ProjectID
 	}
 
-	title := HomeWorkspaceTitle
 	ws := WorkspaceRecord{
 		WorkspaceID: NewWorkspaceID(),
 		ProjectID:   prjID,
 		Cwd:         homeCwd,
 		Kind:        "directory",
-		DisplayName: HomeWorkspaceDirName,
-		Title:       &title,
+		DisplayName: HomeWorkspaceTitle,
 		Labels:      []string{HomeWorkspaceLabel},
 		CreatedAt:   now,
 		UpdatedAt:   now,
@@ -645,7 +644,7 @@ func (s *Store) EnsureProjectForWorktree(projectRoot, projectID string) (Project
 
 // CreateWorkspaceForDirectory creates a new workspace for an existing directory, enforcing the
 // one-active-workspace-per-branch-and-directory invariant (ADR-0001).
-func (s *Store) CreateWorkspaceForDirectory(cwd, title, projectID string) (ProjectRecord, WorkspaceRecord, error) {
+func (s *Store) CreateWorkspaceForDirectory(cwd, projectID string) (ProjectRecord, WorkspaceRecord, error) {
 	absCwd, err := filepath.Abs(cwd)
 	if err != nil {
 		absCwd = cwd
@@ -699,9 +698,6 @@ func (s *Store) CreateWorkspaceForDirectory(cwd, title, projectID string) (Proje
 		MainRepoRoot: &rootCopy,
 		CreatedAt:    now,
 		UpdatedAt:    now,
-	}
-	if trimmed := strings.TrimSpace(title); trimmed != "" {
-		record.Title = &trimmed
 	}
 	if err := s.UpsertWorkspace(record); err != nil {
 		return ProjectRecord{}, WorkspaceRecord{}, err
@@ -1914,16 +1910,16 @@ func (s *UntrustedSource) IsBlocked() bool {
 	return s != nil && s.Kind == "change_request" && s.HeadRepository != ""
 }
 
-// DeriveWorkspaceDisplayName names a workspace for the sidebar.
-//
-// Ported from workspace-registry-model.ts. A checkout shows its branch, because that is how the
-// user tells two checkouts of the same repository apart; a detached HEAD or a non-git directory
-// falls back to the directory name, since "HEAD" is not a name.
+// DeriveWorkspaceDisplayName names a workspace strictly from runtime state:
+// Git branch -> detached-HEAD short commit SHA -> directory basename.
 func DeriveWorkspaceDisplayName(cwd string) string {
 	if branch, err := gitCurrentBranch(cwd); err == nil {
 		if trimmed := strings.TrimSpace(branch); trimmed != "" && !strings.EqualFold(trimmed, "HEAD") {
 			return trimmed
 		}
+	}
+	if sha := gitShortHeadSHA(cwd); sha != "" {
+		return sha
 	}
 	cleaned := strings.ReplaceAll(strings.TrimSpace(cwd), "\\", "/")
 	segments := make([]string, 0, 4)
@@ -1948,6 +1944,15 @@ func gitCurrentBranch(repoPath string) (string, error) {
 		return "", err
 	}
 	return strings.TrimSpace(string(out)), nil
+}
+
+// gitShortHeadSHA reports the abbreviated commit SHA for a detached git HEAD.
+func gitShortHeadSHA(repoPath string) string {
+	out, err := proc.Command("git", "-C", repoPath, "rev-parse", "--short", "HEAD").Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
 }
 
 // UnarchiveAgent clears an agent's archive marker.

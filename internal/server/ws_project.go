@@ -564,44 +564,18 @@ func (s *Server) handleArchiveWorkspace(ctx context.Context, sink frameSink, msg
 	})
 }
 
-func (s *Server) handleWorkspaceTitleSet(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req struct {
-		RequestID   string  `json:"requestId"`
-		WorkspaceID string  `json:"workspaceId"`
-		Title       *string `json:"title"`
+// findWorkspaceRecord looks a workspace up by id.
+func (s *Server) findWorkspaceRecord(workspaceID string) *store.WorkspaceRecord {
+	records, err := s.store.ListWorkspaces()
+	if err != nil {
+		return nil
 	}
-	_ = json.Unmarshal(raw, &req)
-	workspaces, _ := s.store.ListWorkspaces()
-	for _, w := range workspaces {
-		if w.WorkspaceID == req.WorkspaceID {
-			var next *string
-			if req.Title != nil && strings.TrimSpace(*req.Title) != "" {
-				t := strings.TrimSpace(*req.Title)
-				next = &t
-			}
-			w.Title = next
-			w.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
-			_ = s.store.UpsertWorkspace(w)
-			if prj, ok := s.projectForWorkspace(w.ProjectID); ok {
-				s.broadcastWorkspaceUpsert(w, prj)
-			}
-			_ = sendSessionMsg(ctx, sink, "workspace.title.set.response", map[string]any{
-				"requestId":   req.RequestID,
-				"workspaceId": req.WorkspaceID,
-				"accepted":    true,
-				"title":       next,
-				"error":       nil,
-			})
-			return
+	for index := range records {
+		if records[index].WorkspaceID == workspaceID {
+			return &records[index]
 		}
 	}
-	_ = sendSessionMsg(ctx, sink, "workspace.title.set.response", map[string]any{
-		"requestId":   req.RequestID,
-		"workspaceId": req.WorkspaceID,
-		"accepted":    false,
-		"title":       nil,
-		"error":       "Workspace not found",
-	})
+	return nil
 }
 
 func (s *Server) handleWorkspacePinSet(ctx context.Context, sink frameSink, raw json.RawMessage) {
@@ -1791,11 +1765,10 @@ func (s *Server) handleWorkspaceCreateFromWorktree(
 	requestID string,
 	projectRoot string,
 	projectID string,
-	title *string,
 	intentInput workspace.WorktreeIntentInput,
 	firstAgentContext any,
 ) {
-	wsRec, prj, err := s.createWorktreeWorkspaceWithProject(ctx, projectRoot, projectID, title, intentInput, firstAgentContext, true)
+	wsRec, prj, err := s.createWorktreeWorkspaceWithProject(ctx, projectRoot, projectID, intentInput, firstAgentContext, true)
 	if err != nil {
 		resp := map[string]any{
 			"requestId":       requestID,
@@ -1841,12 +1814,15 @@ func (s *Server) ensureProjectForWorktreeSource(projectRoot, projectID string) (
 	return prj, nil
 }
 
-func worktreeTargetBranch(intent workspace.WorktreeIntent) string {
+func worktreeTargetBranch(intent workspace.WorktreeIntent, slug string) string {
 	switch intent.Kind {
 	case workspace.IntentCheckoutChangeRequest:
 		return strings.TrimSpace(intent.HeadRef)
 	default:
-		return strings.TrimSpace(intent.BranchName)
+		if b := strings.TrimSpace(intent.BranchName); b != "" {
+			return b
+		}
+		return strings.TrimSpace(slug)
 	}
 }
 
@@ -1858,29 +1834,26 @@ func worktreeTargetBranch(intent workspace.WorktreeIntent) string {
 func (s *Server) createWorktreeWorkspace(
 	ctx context.Context,
 	projectRoot string,
-	title *string,
 	intentInput workspace.WorktreeIntentInput,
 	firstAgentContext any,
 ) (store.WorkspaceRecord, store.ProjectRecord, error) {
-	return s.createWorktreeWorkspaceWithProject(ctx, projectRoot, "", title, intentInput, firstAgentContext, true)
+	return s.createWorktreeWorkspaceWithProject(ctx, projectRoot, "", intentInput, firstAgentContext, true)
 }
 
 func (s *Server) createWorktreeWorkspaceWithSetup(
 	ctx context.Context,
 	projectRoot string,
-	title *string,
 	intentInput workspace.WorktreeIntentInput,
 	firstAgentContext any,
 	startSetup bool,
 ) (store.WorkspaceRecord, store.ProjectRecord, error) {
-	return s.createWorktreeWorkspaceWithProject(ctx, projectRoot, "", title, intentInput, firstAgentContext, startSetup)
+	return s.createWorktreeWorkspaceWithProject(ctx, projectRoot, "", intentInput, firstAgentContext, startSetup)
 }
 
 func (s *Server) createWorktreeWorkspaceWithProject(
 	ctx context.Context,
 	projectRoot string,
 	projectID string,
-	title *string,
 	intentInput workspace.WorktreeIntentInput,
 	firstAgentContext any,
 	startSetup bool,
@@ -1912,7 +1885,7 @@ func (s *Server) createWorktreeWorkspaceWithProject(
 	if err != nil {
 		return store.WorkspaceRecord{}, store.ProjectRecord{}, err
 	}
-	if conflict, cErr := s.store.FindActiveWorkspaceConflict(wtPath, prj.ProjectID, prj.Kind, worktreeTargetBranch(intent), prj.RootPath, ""); cErr != nil {
+	if conflict, cErr := s.store.FindActiveWorkspaceConflict(wtPath, prj.ProjectID, prj.Kind, worktreeTargetBranch(intent, slug), prj.RootPath, ""); cErr != nil {
 		return store.WorkspaceRecord{}, store.ProjectRecord{}, cErr
 	} else if conflict != nil {
 		return store.WorkspaceRecord{}, store.ProjectRecord{}, conflict
@@ -1939,8 +1912,8 @@ func (s *Server) createWorktreeWorkspaceWithProject(
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	repoRoot := prj.RootPath
 	displayName := branch
-	if title != nil && strings.TrimSpace(*title) != "" {
-		displayName = strings.TrimSpace(*title)
+	if displayName == "" {
+		displayName = store.DeriveWorkspaceDisplayName(wtPath)
 	}
 	wsRec := store.WorkspaceRecord{
 		WorkspaceID:            store.NewWorkspaceID(),
@@ -1978,12 +1951,11 @@ func (s *Server) createWorktreeWorkspaceWithProject(
 	}
 	unlock()
 	locked = false
-	s.broadcastWorkspaceUpsertStatus(wsRec, prj, createdWorkspaceStatusOverride(firstAgentContext))
-
-	// Record what the worktree was cut from, inside the worktree. Both create paths must write it:
-	// the client reads it back to show the base, and the daemon uses it to pick the diff base
-	// without asking the forge on every request.
+	// Record what the worktree was cut from before reading checkout status so gitRuntime includes
+	// baseRef/defaultBranch/upstreamRef immediately on the initial workspace broadcast.
 	s.writeCreatedWorktreeMetadata(wtPath, intent, branch)
+	s.broadcastCheckoutStatusUpdate(ctx, wsRec.Cwd)
+	s.broadcastWorkspaceUpsertStatus(wsRec, prj, createdWorkspaceStatusOverride(firstAgentContext))
 
 	// Setup must not block the caller: a worktree whose setup is slow is still openable, and the
 	// timeline carries the progress.

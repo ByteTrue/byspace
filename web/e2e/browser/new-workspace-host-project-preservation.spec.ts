@@ -42,11 +42,10 @@ interface CrossHostProjectScenario {
 
 async function createProject(
   client: SeedDaemonClient,
-  input: { projectPath: string; projectName: string; workspaceName: string },
+  input: { projectPath: string; projectName: string },
 ): Promise<CreatedProject> {
   const created = await client.createWorkspace({
     source: { kind: "directory", path: input.projectPath },
-    title: input.workspaceName,
   });
   if (!created.workspace) {
     throw new Error(created.error ?? `Failed to create project ${input.projectName}`);
@@ -113,32 +112,27 @@ const test = base.extend<{ crossHostProject: CrossHostProjectScenario }>({
       const contextProject = await createProject(primaryClient, {
         projectPath: contextRepo.path,
         projectName: "Context project",
-        workspaceName: "Context workspace",
       });
       primaryProjects.push(contextProject);
       const primarySharedProject = await createProject(primaryClient, {
         projectPath: primarySharedRepo.path,
         projectName: SHARED_PROJECT_NAME,
-        workspaceName: "Primary BySpace workspace",
       });
       primaryProjects.push(primarySharedProject);
       const primaryDuplicateProject = await createProject(primaryClient, {
         projectPath: primaryDuplicateRepo.path,
         projectName: "BySpace duplicate",
-        workspaceName: "Duplicate BySpace workspace",
       });
       primaryProjects.push(primaryDuplicateProject);
       secondaryProjects.push(
         await createProject(secondaryClient, {
           projectPath: secondaryFallbackRepo.path,
           projectName: "Aardvark project",
-          workspaceName: "Secondary fallback workspace",
         }),
       );
       const secondarySharedProject = await createProject(secondaryClient, {
         projectPath: secondarySharedRepo.path,
         projectName: SHARED_PROJECT_NAME,
-        workspaceName: "Secondary BySpace workspace",
       });
       secondaryProjects.push(secondarySharedProject);
 

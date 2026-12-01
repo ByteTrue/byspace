@@ -20,7 +20,7 @@ func squarePNG(side uint32, size int) []byte {
 func newIconStore(t *testing.T) (*Store, ProjectRecord) {
 	t.Helper()
 	st := New(t.TempDir())
-	project, _, err := st.CreateWorkspaceForDirectory(t.TempDir(), "icons", "")
+	project, _, err := st.CreateWorkspaceForDirectory(t.TempDir(), "")
 	if err != nil {
 		t.Fatal(err)
 	}

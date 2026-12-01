@@ -401,7 +401,6 @@ test.describe("Half-screen desktop layout", () => {
             baseBranch: "main",
             worktreeSlug: `retained-${index + 1}`,
           },
-          title: `Retained sidebar ${index + 1}`,
         });
         if (!created.workspace) {
           throw new Error(created.error ?? "Failed to fill the retained sidebar");

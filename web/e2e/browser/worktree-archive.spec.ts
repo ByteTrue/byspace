@@ -55,7 +55,6 @@ test.describe("Workspace archive with worktree backing", () => {
         kind: "directory",
         path: first.workspaceDirectory,
       },
-      title: "Duplicate workspace",
     });
     expect(duplicatePayload.workspace).toBeNull();
     expect(duplicatePayload.errorCode).toBe("workspace_already_exists");

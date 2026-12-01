@@ -33,7 +33,7 @@ func TestProjectIconRevisionsAndEffectiveIcon(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(repo, "public", "favicon.svg"), []byte("<svg/>"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	project, _, err := srv.store.CreateWorkspaceForDirectory(repo, "icons", "")
+	project, _, err := srv.store.CreateWorkspaceForDirectory(repo, "")
 	if err != nil {
 		t.Fatal(err)
 	}

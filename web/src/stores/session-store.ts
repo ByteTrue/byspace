@@ -113,7 +113,6 @@ export interface WorkspaceDescriptor {
   projectKind: WorkspaceDescriptorPayload["projectKind"];
   workspaceKind: WorkspaceDescriptorPayload["workspaceKind"];
   name: string;
-  title?: string | null;
   pinnedAt?: string | null;
   labels?: string[];
   status: WorkspaceDescriptorPayload["status"];
@@ -150,7 +149,6 @@ export function normalizeWorkspaceDescriptor(
     projectKind: payload.projectKind,
     workspaceKind: payload.workspaceKind,
     name: payload.name,
-    title: payload.title ?? null,
     pinnedAt: payload.pinnedAt ?? null,
     // The daemon omits the key when a workspace has no label assignments.
     labels: payload.labels ?? [],

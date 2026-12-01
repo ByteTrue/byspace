@@ -3,6 +3,8 @@ package workspace
 import (
 	"context"
 	"errors"
+	"os/exec"
+	"path/filepath"
 	"testing"
 )
 
@@ -110,5 +112,71 @@ func TestResolveWorktreeIntentSetsBaseRefOnEveryBranchOffPath(t *testing.T) {
 		if got.BaseRef == "" {
 			t.Fatalf("%+v: BaseRef must be set for every branch-off", input)
 		}
+	}
+}
+
+func TestCreateWorktreeFromIntentUsesResolvedBranchName(t *testing.T) {
+	ctx := context.Background()
+	repo := t.TempDir()
+	run := func(args ...string) {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = repo
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v failed: %v (%s)", args, err, string(out))
+		}
+	}
+	run("init", "-b", "main")
+	run("config", "user.name", "Tester")
+	run("config", "user.email", "tester@example.com")
+	if res := WriteFile(repo, "README.md", "# Test\n", "", ""); res.Status != "written" {
+		t.Fatalf("write failed: %+v", res)
+	}
+	run("add", "README.md")
+	run("commit", "-m", "initial")
+	run("branch", "existing-feature")
+
+	wtBase := t.TempDir()
+	deps := WorktreeIntentDeps{DefaultBranch: defaultMain}
+
+	branchOffIntent, err := ResolveWorktreeIntent(ctx, WorktreeIntentInput{
+		Action:       "branch-off",
+		RefName:      "main",
+		BranchName:   "feat/explicit-branch",
+		WorktreeSlug: "wt-dir-slug",
+	}, repo, deps)
+	if err != nil {
+		t.Fatalf("ResolveWorktreeIntent(branch-off): %v", err)
+	}
+	wtPath, branch, err := CreateWorktreeFromIntent(ctx, repo, wtBase, branchOffIntent, "wt-dir-slug")
+	if err != nil {
+		t.Fatalf("CreateWorktreeFromIntent(branch-off): %v", err)
+	}
+	if branch != "feat/explicit-branch" {
+		t.Fatalf("branch = %q, want feat/explicit-branch", branch)
+	}
+	if filepath.Base(wtPath) != "wt-dir-slug" {
+		t.Fatalf("wtPath = %q, want dir slug wt-dir-slug", wtPath)
+	}
+	if cur, curErr := runGit(ctx, wtPath, "branch", "--show-current"); curErr != nil || cur != "feat/explicit-branch" {
+		t.Fatalf("checked out branch = %q (%v), want feat/explicit-branch", cur, curErr)
+	}
+
+	checkoutIntent, err := ResolveWorktreeIntent(ctx, WorktreeIntentInput{
+		Action:       "checkout",
+		RefName:      "existing-feature",
+		WorktreeSlug: "wt-existing-slug",
+	}, repo, deps)
+	if err != nil {
+		t.Fatalf("ResolveWorktreeIntent(checkout): %v", err)
+	}
+	checkoutPath, checkoutBranch, err := CreateWorktreeFromIntent(ctx, repo, wtBase, checkoutIntent, "wt-existing-slug")
+	if err != nil {
+		t.Fatalf("CreateWorktreeFromIntent(checkout): %v", err)
+	}
+	if checkoutBranch != "existing-feature" {
+		t.Fatalf("checkout branch = %q, want existing-feature", checkoutBranch)
+	}
+	if cur, curErr := runGit(ctx, checkoutPath, "branch", "--show-current"); curErr != nil || cur != "existing-feature" {
+		t.Fatalf("checked out existing branch = %q (%v), want existing-feature", cur, curErr)
 	}
 }

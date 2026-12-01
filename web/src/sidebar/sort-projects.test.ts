@@ -18,7 +18,6 @@ function makeWorkspace(overrides: Partial<SidebarWorkspaceEntry> = {}): SidebarW
     projectKind: "git",
     workspaceKind: "local_checkout",
     name: "ws-1",
-    title: null,
     currentBranch: "main",
     statusBucket: "done",
     statusEnteredAt: null,

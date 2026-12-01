@@ -96,7 +96,6 @@ export async function seedParentWithCrossWorkspaceSubagent(
       baseBranch: "main",
       worktreeSlug: `subagent-workspace-${Date.now()}`,
     },
-    title: "Subagent workspace",
   });
   if (!createdWorkspace.workspace) {
     throw new Error(createdWorkspace.error ?? "Failed to create subagent workspace");

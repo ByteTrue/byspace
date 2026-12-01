@@ -1910,9 +1910,6 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 	case "archive_workspace_request", "byspace_worktree_archive_request":
 		s.handleArchiveWorkspace(ctx, sink, base.Type, raw)
 
-	case "workspace.title.set.request":
-		s.handleWorkspaceTitleSet(ctx, sink, raw)
-
 	case "workspace.pin.set.request":
 		s.handleWorkspacePinSet(ctx, sink, raw)
 
@@ -2155,8 +2152,7 @@ func (s *Server) handleFetchWorkspaces(ctx context.Context, sink frameSink, raw 
 
 func (s *Server) handleWorkspaceCreate(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var req struct {
-		RequestID string  `json:"requestId"`
-		Title     *string `json:"title"`
+		RequestID string `json:"requestId"`
 		// Cwd is what the CLI sends; Source.Path is what the web client sends. Both name the directory to
 		// open, and reading only one of them silently opened the daemon's own working directory instead —
 		// the workspace appeared, just in the wrong place, with the requested path dropped.
@@ -2204,7 +2200,7 @@ func (s *Server) handleWorkspaceCreate(ctx context.Context, sink frameSink, raw 
 			})
 			return
 		}
-		s.handleWorkspaceCreateFromWorktree(ctx, sink, req.RequestID, projectRoot, req.Source.ProjectID, req.Title, worktreeSourceIntentInput(req.Source.Action, req.Source.RefName,
+		s.handleWorkspaceCreateFromWorktree(ctx, sink, req.RequestID, projectRoot, req.Source.ProjectID, worktreeSourceIntentInput(req.Source.Action, req.Source.RefName,
 			req.Source.BaseBranch, req.Source.BranchName, req.Source.WorktreeSlug,
 			req.Source.CheckoutSource), req.FirstAgentContext)
 		return
@@ -2220,7 +2216,7 @@ func (s *Server) handleWorkspaceCreate(ctx context.Context, sink frameSink, raw 
 		})
 		return
 	}
-	prj, ws, err := s.createWorkspaceForDirectory(cwd, workspaceCreateTitle(req.Title, req.FirstAgentContext), req.Source.ProjectID)
+	prj, ws, err := s.createWorkspaceForDirectory(cwd, req.Source.ProjectID)
 	if err != nil {
 		resp := map[string]any{
 			"requestId":       req.RequestID,
@@ -2267,24 +2263,6 @@ func (s *Server) handleWorkspaceCreate(ctx context.Context, sink frameSink, raw 
 		respPayload["firstAgentContext"] = req.FirstAgentContext
 	}
 	_ = sendSessionMsg(ctx, sink, "workspace.create.response", respPayload)
-}
-
-// workspaceCreateTitle picks the workspace's initial title.
-//
-// Ported from createWorkspaceForDirectory's title argument, which the request fills from
-// `resolveFirstAgentPromptTitle`: an explicit request title wins, otherwise the first line of the
-// first agent's prompt becomes a provisional title so the created workspace is named after what
-// the user asked for rather than after its directory. The auto-name pass replaces it later, and
-// recognizes it as derived because it equals firstPromptLine(prompt).
-func workspaceCreateTitle(explicit *string, firstAgentContext any) string {
-	if explicit != nil && strings.TrimSpace(*explicit) != "" {
-		return strings.TrimSpace(*explicit)
-	}
-	ctxMap, ok := firstAgentContext.(map[string]any)
-	if !ok {
-		return ""
-	}
-	return firstPromptLine(firstAgentContextSeed(ctxMap))
 }
 
 func (s *Server) handleFetchAgents(ctx context.Context, sink frameSink, reqType string, raw json.RawMessage) {
@@ -2796,12 +2774,6 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 			MCPServers:       req.Config.MCPServers,
 			Env:              req.Env,
 		},
-	}
-
-	// The workspace gets a real title from the first prompt, in the background: a worktree created
-	// from a request otherwise shows a slug in the sidebar until the user renames it by hand.
-	if req.InitialPrompt != nil {
-		s.scheduleWorkspaceAutoName(ws.WorkspaceID, cwd, *req.InitialPrompt)
 	}
 
 	mp, err := s.startOrGetPiAgent(rec)
@@ -4387,17 +4359,30 @@ func (s *Server) buildProjectPlacementForRecord(rec store.AgentRecord) map[strin
 	wsName := projName
 	var branch any
 	if ws, ok := wsByID[rec.WorkspaceID]; ok {
-		wsName = ws.DisplayName
 		if ws.Branch != nil {
 			branch = *ws.Branch
 		}
+		var matchedPrj store.ProjectRecord
+		hasPrj := false
 		if prj, ok := prjByID[ws.ProjectID]; ok {
+			matchedPrj = prj
+			hasPrj = true
 			// The agent placement carries the project id, not the cross-host grouping key. The two
 			// are different things under the same wire name: the sidebar joins on projectKey from
 			// the workspace descriptor, while the fork flow reads this field back as a project id
 			// to open a new workspace against it, and a grouping key is not an id.
 			projKey = prj.ProjectID
 			projName = prj.DisplayName
+			if prj.CustomName != nil && strings.TrimSpace(*prj.CustomName) != "" {
+				projName = strings.TrimSpace(*prj.CustomName)
+			}
+		}
+		if hasPrj {
+			wsName = deriveWorkspaceDescriptorName(ws, projName, matchedPrj.Kind, ws.Kind)
+		} else if b, ok := branch.(string); ok && strings.TrimSpace(b) != "" && !strings.EqualFold(strings.TrimSpace(b), "HEAD") {
+			wsName = strings.TrimSpace(b)
+		} else {
+			wsName = ws.DisplayName
 		}
 	}
 	isGit := false
@@ -4464,13 +4449,27 @@ func buildProjectDescriptor(p store.ProjectRecord, iconRevision string) map[stri
 	return out
 }
 
-func buildWorkspaceDescriptor(ws store.WorkspaceRecord, prj store.ProjectRecord) map[string]any {
-	name := ws.DisplayName
-	if ws.Title != nil && strings.TrimSpace(*ws.Title) != "" {
-		name = strings.TrimSpace(*ws.Title)
-	} else if ws.Branch != nil && strings.TrimSpace(*ws.Branch) != "" {
-		name = strings.TrimSpace(*ws.Branch)
+func deriveWorkspaceDescriptorName(ws store.WorkspaceRecord, projectDisplayName, projectKind, workspaceKind string) string {
+	if isHomeWorkspaceRecord(ws) {
+		return store.HomeWorkspaceTitle
 	}
+	if projectKind == "git" && workspaceKind != "directory" {
+		if ws.Branch != nil {
+			if branch := strings.TrimSpace(*ws.Branch); branch != "" && !strings.EqualFold(branch, "HEAD") {
+				return branch
+			}
+		}
+		if strings.TrimSpace(ws.DisplayName) != "" {
+			return strings.TrimSpace(ws.DisplayName)
+		}
+	}
+	if trimmed := strings.TrimSpace(projectDisplayName); trimmed != "" {
+		return trimmed
+	}
+	return ws.DisplayName
+}
+
+func buildWorkspaceDescriptor(ws store.WorkspaceRecord, prj store.ProjectRecord) map[string]any {
 	projectDisplayName := prj.DisplayName
 	if prj.CustomName != nil && strings.TrimSpace(*prj.CustomName) != "" {
 		projectDisplayName = strings.TrimSpace(*prj.CustomName)
@@ -4499,10 +4498,13 @@ func buildWorkspaceDescriptor(ws store.WorkspaceRecord, prj store.ProjectRecord)
 			break
 		}
 	}
+	name := deriveWorkspaceDescriptorName(ws, projectDisplayName, projectKind, workspaceKind)
 	var gitRuntime any
 	if workspaceKind != "directory" && projectKind == "git" {
 		gitRuntime = map[string]any{
 			"currentBranch":          ws.Branch,
+			"defaultBranch":          nil,
+			"upstreamRef":            nil,
 			"remoteUrl":              nil,
 			"isBySpaceOwnedWorktree": ws.IsBySpaceOwnedWorktree,
 			"isDirty":                false,
@@ -4522,7 +4524,6 @@ func buildWorkspaceDescriptor(ws store.WorkspaceRecord, prj store.ProjectRecord)
 		"projectKind":               projectKind,
 		"workspaceKind":             workspaceKind,
 		"name":                      name,
-		"title":                     ws.Title,
 		"pinnedAt":                  ws.PinnedAt,
 		"archivingAt":               nil,
 		// Overwritten by workspaceDescriptor with the aggregate of this workspace's agents; a

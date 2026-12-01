@@ -44,7 +44,6 @@ byspace workspace ls
 byspace workspace create --isolation worktree --mode branch-off --new-branch fix-x --base main
 byspace workspace create --isolation worktree --mode checkout-branch --branch existing-work
 byspace workspace create --isolation worktree --mode checkout-pr --pr-number 42
-byspace workspace rename <workspace-id> "title"
 byspace workspace archive <workspace-id>
 ```
 

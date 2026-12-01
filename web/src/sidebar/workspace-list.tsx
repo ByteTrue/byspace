@@ -86,12 +86,10 @@ interface ListContext {
 function DetachedWorkspaceRow({
   workspace,
   context,
-  inStatusGroup,
   sortable,
 }: {
   workspace: SidebarWorkspaceEntry;
   context: ListContext;
-  inStatusGroup: boolean;
   sortable?: SortableItemProps;
 }) {
   const selection = useActiveWorkspaceSelection();
@@ -119,7 +117,6 @@ function DetachedWorkspaceRow({
       canPin
       onToggleWorkspacePin={context.onToggleWorkspacePin}
       onWorkspacePress={context.onWorkspacePress}
-      allowRenameWithAgent={!inStatusGroup}
       sortable={sortable}
     />
   );
@@ -131,12 +128,10 @@ const projectKeyOf = (project: SidebarProjectEntry) => project.viewKey;
 function PinnedSection({
   workspaces,
   context,
-  inStatusGroup,
   onReorder,
 }: {
   workspaces: SidebarWorkspaceEntry[];
   context: ListContext;
-  inStatusGroup: boolean;
   onReorder: (workspaces: SidebarWorkspacePlacement[]) => void;
 }) {
   const collapsed = useSidebarCollapsedSectionsStore((state) => state.collapsedPinned);
@@ -148,11 +143,10 @@ function PinnedSection({
         key={workspace.workspaceKey}
         workspace={workspace}
         context={context}
-        inStatusGroup={inStatusGroup}
         sortable={sortable}
       />
     ),
-    [context, inStatusGroup],
+    [context],
   );
   if (workspaces.length === 0) return null;
   return (
@@ -237,7 +231,6 @@ function StatusGroup({ group, context }: { group: SidebarWorkspaceGroup; context
                 key={workspace.workspaceKey}
                 workspace={workspace}
                 context={context}
-                inStatusGroup
               />
             ))}
           </SidebarMenu>
@@ -509,7 +502,6 @@ export function SidebarWorkspaceList({
         <PinnedSection
           workspaces={pinnedWorkspaces}
           context={context}
-          inStatusGroup={!isProjectMode}
           onReorder={onPinnedReorder}
         />
       </div>

@@ -15,11 +15,11 @@ func TestCreateWorkspaceForDirectoryRejectsDuplicateActiveWorkspace(t *testing.T
 	s := New(t.TempDir())
 	dir := t.TempDir()
 
-	firstProject, first, err := s.CreateWorkspaceForDirectory(dir, "", "")
+	firstProject, first, err := s.CreateWorkspaceForDirectory(dir, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := s.CreateWorkspaceForDirectory(dir, "", ""); err == nil {
+	if _, _, err := s.CreateWorkspaceForDirectory(dir, ""); err == nil {
 		t.Fatal("expected duplicate active workspace creation to be rejected")
 	} else {
 		var conflict *WorkspaceConflictError
@@ -40,7 +40,7 @@ func TestCreateWorkspaceForDirectoryRejectsDuplicateActiveWorkspace(t *testing.T
 	if err := s.UpsertWorkspace(first); err != nil {
 		t.Fatal(err)
 	}
-	secondProject, second, err := s.CreateWorkspaceForDirectory(dir, "", "")
+	secondProject, second, err := s.CreateWorkspaceForDirectory(dir, "")
 	if err != nil {
 		t.Fatalf("create after archive failed: %v", err)
 	}
@@ -59,11 +59,11 @@ func TestCreateWorkspaceForDirectoryRejectsSecondActiveWorkspaceInNonGitProject(
 	root := t.TempDir()
 	other := t.TempDir()
 
-	project, first, err := s.CreateWorkspaceForDirectory(root, "", "")
+	project, first, err := s.CreateWorkspaceForDirectory(root, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _, err = s.CreateWorkspaceForDirectory(other, "", project.ProjectID)
+	_, _, err = s.CreateWorkspaceForDirectory(other, project.ProjectID)
 	var conflict *WorkspaceConflictError
 	if !errors.As(err, &conflict) {
 		t.Fatalf("expected *WorkspaceConflictError, got %T: %v", err, err)
@@ -73,29 +73,21 @@ func TestCreateWorkspaceForDirectoryRejectsSecondActiveWorkspaceInNonGitProject(
 	}
 }
 
-// An explicit title is stored on the new record; a blank one leaves the derived name in place.
-func TestCreateWorkspaceForDirectoryAppliesTitle(t *testing.T) {
+// DeriveWorkspaceDisplayName names the new workspace directly from runtime state without any
+// standalone title field.
+func TestCreateWorkspaceForDirectoryDerivesDisplayName(t *testing.T) {
 	s := New(t.TempDir())
-	dirA := t.TempDir()
-	dirB := t.TempDir()
+	dirA := filepath.Join(t.TempDir(), "alpha-folder")
+	if err := os.MkdirAll(dirA, 0o755); err != nil {
+		t.Fatal(err)
+	}
 
-	_, titled, err := s.CreateWorkspaceForDirectory(dirA, "  named by prompt  ", "")
+	_, ws, err := s.CreateWorkspaceForDirectory(dirA, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if titled.Title == nil || *titled.Title != "named by prompt" {
-		t.Fatalf("title = %v", titled.Title)
-	}
-
-	_, untitled, err := s.CreateWorkspaceForDirectory(dirB, "   ", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if untitled.Title != nil {
-		t.Fatalf("blank title stored as %q", *untitled.Title)
-	}
-	if untitled.DisplayName == "" {
-		t.Fatal("derived display name is empty")
+	if ws.DisplayName != "alpha-folder" {
+		t.Fatalf("displayName = %q, want %q", ws.DisplayName, "alpha-folder")
 	}
 }
 
@@ -166,7 +158,7 @@ func TestCreateWorkspaceForDirectoryHonoursProjectID(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got, ws, err := s.CreateWorkspaceForDirectory(dir, "", project.ProjectID)
+	got, ws, err := s.CreateWorkspaceForDirectory(dir, project.ProjectID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,7 +166,7 @@ func TestCreateWorkspaceForDirectoryHonoursProjectID(t *testing.T) {
 		t.Fatalf("project = %q / %q, want %q", got.ProjectID, ws.ProjectID, project.ProjectID)
 	}
 
-	if _, _, err := s.CreateWorkspaceForDirectory(dir, "", "prj_missing"); err == nil {
+	if _, _, err := s.CreateWorkspaceForDirectory(dir, "prj_missing"); err == nil {
 		t.Fatal("an unknown project id must be rejected")
 	}
 }
@@ -201,7 +193,7 @@ func TestCreateWorkspaceForDirectoryDoesNotCreateOrphanProjectOnConflict(t *test
 		t.Fatal(err)
 	}
 
-	if _, _, err := s.CreateWorkspaceForDirectory(worktreeDir, "", ""); err == nil {
+	if _, _, err := s.CreateWorkspaceForDirectory(worktreeDir, ""); err == nil {
 		t.Fatal("expected duplicate worktree directory creation to fail")
 	}
 	projects, err := s.ListProjects()

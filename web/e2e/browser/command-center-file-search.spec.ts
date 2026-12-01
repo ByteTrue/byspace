@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { expect, test } from "../support/fixtures";
 import { openCommandCenter, commandCenterRows } from "../support/helpers/command-center";
 import {
@@ -28,12 +29,21 @@ function byspaceSizedFiles(): Array<{ path: string; content: string }> {
 
 async function seedMatchingWorkspaces(count: number): Promise<SeededWorkspace[]> {
   return Promise.all(
-    Array.from({ length: count }, (_, index) =>
-      seedWorkspace({
+    Array.from({ length: count }, async (_, index) => {
+      const workspace = await seedWorkspace({
         repoPrefix: `command-center-file-search-error-${String(index).padStart(2, "0")}-`,
-        title: `Home failure ${String(index).padStart(2, "0")}`,
-      }),
-    ),
+      });
+      const branch = `home-failure-${String(index).padStart(2, "0")}`;
+      execFileSync("git", ["checkout", "-b", branch], {
+        cwd: workspace.repoPath,
+        stdio: "ignore",
+      });
+      const refreshed = await workspace.client.checkoutRefresh(workspace.repoPath);
+      if (!refreshed.success) {
+        throw new Error(`Failed to refresh checkout: ${JSON.stringify(refreshed.error)}`);
+      }
+      return workspace;
+    }),
   );
 }
 
@@ -57,7 +67,6 @@ test("workspace file search stays geometrically stable through delayed loading a
   test.setTimeout(120_000);
   const seeded = await seedWorkspace({
     repoPrefix: "command-center-file-search-",
-    title: "BySpace-shaped file search",
     repo: { files: byspaceSizedFiles() },
   });
 
@@ -100,7 +109,6 @@ test("workspace file search stays geometrically stable through delayed loading a
 test("dropping the files scope leaves the search row the same height", async ({ page }) => {
   const seeded = await seedWorkspace({
     repoPrefix: "command-center-file-search-scope-",
-    title: "Scope chip height",
   });
 
   try {
@@ -137,7 +145,7 @@ test("unscoped command search keeps commands visible and reports file-search fai
     await panel.getByTestId("command-center-input").fill("home");
 
     await expect(commandCenterRows(panel, { name: "Home", exact: true })).toBeVisible();
-    await expect(commandCenterRows(panel, { name: /Home failure 08/ })).toBeVisible();
+    await expect(commandCenterRows(panel, { name: /home-failure-08/ })).toBeVisible();
     await expect(panel.getByTestId("command-center-file-search-error")).toHaveText(
       "Error: Test file search transport failure.",
     );

@@ -169,7 +169,6 @@ export interface BySpaceWorkspaceHandle {
   readonly terminals: BySpaceWorkspaceTerminalActions;
   current(): BySpaceWorkspace | null;
   refresh(options?: { requestId?: string }): Promise<BySpaceWorkspace | null>;
-  setTitle(title: string | null, requestId?: string): Promise<{ title: string | null }>;
   archive(requestId?: string): Promise<BySpaceWorkspaceArchiveResult>;
   /**
    * Subscribes to already-emitted daemon workspace_update events for this id.
@@ -670,7 +669,6 @@ function createWorkspaceHandleFactory(
       },
       current: () => current,
       refresh,
-      setTitle: (title, requestId) => daemonClient.setWorkspaceTitle(id, title, requestId),
       archive: async (requestId) => {
         const result = await daemonClient.archiveWorkspace(id, requestId);
         if (current) {

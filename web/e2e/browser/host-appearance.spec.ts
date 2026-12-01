@@ -55,17 +55,14 @@ const test = base.extend<{ twoHostSidebar: TwoHostSidebar }>({
     try {
       primary = await seedWorkspace({
         repoPrefix: "host-appearance-primary-",
-        title: "Primary workspace",
         repo: { originUrl: SHARED_PROJECT_ORIGIN },
       });
       singleHost = await seedWorkspace({
         repoPrefix: "host-appearance-single-",
-        title: "Single-host workspace",
         repo: { originUrl: SINGLE_HOST_PROJECT_ORIGIN },
       });
       secondary = await seedWorkspace({
         repoPrefix: "host-appearance-secondary-",
-        title: "Secondary workspace",
         port: secondaryHost.port,
         repo: { originUrl: SHARED_PROJECT_ORIGIN },
       });

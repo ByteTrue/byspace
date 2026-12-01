@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { expect } from "@playwright/test";
 import { test as base } from "../support/fixtures";
@@ -47,13 +48,18 @@ async function createProject(
   input: {
     projectPath: string;
     serverId: string;
-    workspaceName: string;
+    branchName?: string;
     projectName?: string;
   },
 ): Promise<CreatedProject> {
+  if (input.branchName) {
+    execFileSync("git", ["checkout", "-B", input.branchName], {
+      cwd: input.projectPath,
+      stdio: "ignore",
+    });
+  }
   const created = await client.createWorkspace({
     source: { kind: "directory", path: input.projectPath },
-    title: input.workspaceName,
   });
   if (!created.workspace) {
     throw new Error(created.error ?? `Failed to create project on ${input.serverId}`);
@@ -87,13 +93,13 @@ const test = base.extend<{
       primary = await createProject(primaryClient, {
         projectPath: primaryRepo.path,
         serverId: getServerId(),
-        workspaceName: "Primary workspace",
+        branchName: "primary-workspace",
         projectName: GROUPED_PROJECT_NAME,
       });
       secondary = await createProject(secondaryClient, {
         projectPath: secondaryRepo.path,
         serverId: secondaryHost.serverId,
-        workspaceName: "Secondary workspace",
+        branchName: "secondary-workspace",
         projectName: GROUPED_PROJECT_NAME,
       });
       await provide({
@@ -131,18 +137,28 @@ const test = base.extend<{
         await createProject(client, {
           projectPath: repo.path,
           serverId: getServerId(),
-          workspaceName: "Repository root workspace",
           projectName: "Repository root project",
         }),
       );
-      projects.push(
-        await createProject(client, {
-          projectPath: path.join(repo.path, SUBDIRECTORY),
-          serverId: getServerId(),
-          workspaceName: "App package workspace",
-          projectName: "App package project",
-        }),
-      );
+      const subdirAdded = await client.addProject(path.join(repo.path, SUBDIRECTORY));
+      if (!subdirAdded.project) {
+        throw new Error(subdirAdded.error ?? "Failed to add subdirectory project");
+      }
+      projects.push({ projectId: subdirAdded.project.projectId });
+      await client.renameProject(subdirAdded.project.projectId, "App package project");
+      const subdirWorkspace = await client.createWorkspace({
+        source: {
+          kind: "worktree",
+          cwd: path.join(repo.path, SUBDIRECTORY),
+          projectId: subdirAdded.project.projectId,
+          action: "branch-off",
+          refName: "main",
+          branchName: "app-package-workspace",
+        },
+      });
+      if (!subdirWorkspace.workspace) {
+        throw new Error(subdirWorkspace.error ?? "Failed to create subdir worktree");
+      }
       await provide({ hosts: [] });
     } finally {
       for (const project of projects) {
@@ -172,13 +188,13 @@ const test = base.extend<{
       primary = await createProject(primaryClient, {
         projectPath: path.join(primaryRepo.path, SUBDIRECTORY),
         serverId: getServerId(),
-        workspaceName: "Primary app workspace",
+        branchName: "primary-app-workspace",
         projectName: GROUPED_PROJECT_NAME,
       });
       secondary = await createProject(secondaryClient, {
         projectPath: path.join(secondaryRepo.path, SUBDIRECTORY),
         serverId: secondaryHost.serverId,
-        workspaceName: "Secondary app workspace",
+        branchName: "secondary-app-workspace",
         projectName: GROUPED_PROJECT_NAME,
       });
       await provide({
@@ -218,7 +234,7 @@ const test = base.extend<{
         await createProject(client, {
           projectPath: firstRepo.path,
           serverId: getServerId(),
-          workspaceName: "First clone workspace",
+          branchName: "first-clone-workspace",
           projectName: "First clone",
         }),
       );
@@ -226,7 +242,7 @@ const test = base.extend<{
         await createProject(client, {
           projectPath: secondRepo.path,
           serverId: getServerId(),
-          workspaceName: "Second clone workspace",
+          branchName: "second-clone-workspace",
           projectName: "Second clone",
         }),
       );
@@ -263,7 +279,7 @@ test.describe("Sidebar project grouping", () => {
     await openScenario(page, crossHostProject);
     await expectProjectContainsWorkspaces(page, {
       projectName: GROUPED_PROJECT_NAME,
-      workspaceNames: ["Primary workspace", "Secondary workspace"],
+      workspaceNames: ["primary-workspace", "secondary-workspace"],
     });
   });
 
@@ -273,8 +289,8 @@ test.describe("Sidebar project grouping", () => {
   }) => {
     await openScenario(page, rootAndSubdirectoryProjects);
     await expectSeparateProjects(page, [
-      { projectName: "Repository root project", workspaceName: "Repository root workspace" },
-      { projectName: "App package project", workspaceName: "App package workspace" },
+      { projectName: "Repository root project", workspaceName: "main" },
+      { projectName: "App package project", workspaceName: "app-package-workspace" },
     ]);
   });
 
@@ -285,7 +301,7 @@ test.describe("Sidebar project grouping", () => {
     await openScenario(page, crossHostSubdirectoryProject);
     await expectProjectContainsWorkspaces(page, {
       projectName: GROUPED_PROJECT_NAME,
-      workspaceNames: ["Primary app workspace", "Secondary app workspace"],
+      workspaceNames: ["primary-app-workspace", "secondary-app-workspace"],
     });
   });
 
@@ -295,8 +311,8 @@ test.describe("Sidebar project grouping", () => {
   }) => {
     await openScenario(page, sameHostClones);
     await expectSeparateProjects(page, [
-      { projectName: "First clone", workspaceName: "First clone workspace" },
-      { projectName: "Second clone", workspaceName: "Second clone workspace" },
+      { projectName: "First clone", workspaceName: "first-clone-workspace" },
+      { projectName: "Second clone", workspaceName: "second-clone-workspace" },
     ]);
   });
 
@@ -372,11 +388,11 @@ test.describe("Sidebar project grouping", () => {
     // sidebar rebuilds the group. That has taken longer than the 10s default on a loaded CI runner
     // while still arriving, so the assertion carries its own budget.
     const primaryRow = page.locator('[data-testid^="sidebar-workspace-row-"]', {
-      hasText: "Primary workspace",
+      hasText: "primary-workspace",
     });
     await expect(primaryRow).toHaveCount(1, { timeout: 45_000 });
     const secondaryRow = page.locator('[data-testid^="sidebar-workspace-row-"]', {
-      hasText: "Secondary workspace",
+      hasText: "secondary-workspace",
     });
     await expect(secondaryRow).toHaveCount(0);
   });

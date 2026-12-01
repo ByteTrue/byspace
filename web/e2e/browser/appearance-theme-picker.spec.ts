@@ -22,7 +22,6 @@ test("shows Pure black in the appearance picker", async ({ page }, testInfo) => 
 test("keeps the selected workspace visible in Light", async ({ page }, testInfo) => {
   const workspace = await seedWorkspace({
     repoPrefix: "light-selected-workspace-",
-    title: "Selected workspace",
   });
 
   try {
@@ -57,7 +56,6 @@ test("keeps the selected workspace visible in Light", async ({ page }, testInfo)
 test("keeps the selected workspace visible in Pure black", async ({ page }, testInfo) => {
   const workspace = await seedWorkspace({
     repoPrefix: "pure-black-selected-workspace-",
-    title: "Selected workspace",
   });
 
   try {

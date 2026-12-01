@@ -22,7 +22,6 @@ function workspace(id: string, projectId = "project"): WorkspaceDescriptorPayloa
     projectKind: "git",
     workspaceKind: "worktree",
     name: id,
-    title: id,
     status: "done",
     activityAt: null,
     statusEnteredAt: null,

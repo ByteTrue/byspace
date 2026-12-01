@@ -15,7 +15,6 @@ function workspace(workspaceId: string, projectViewKey: string): SidebarWorkspac
     projectKind: "git",
     workspaceKind: "worktree",
     name: workspaceId,
-    title: null,
     pinnedAt: null,
     labels: [],
     currentBranch: "main",

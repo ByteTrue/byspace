@@ -13,7 +13,6 @@
  */
 
 export const SIDEBAR_ROW_ITEMS = [
-  "branch",
   "project",
   "host",
   "changeRequest",
@@ -27,7 +26,6 @@ export type SidebarRowItems = Record<SidebarRowItem, boolean>;
 
 /** The persisted record is merged over these explicit product defaults. */
 export const DEFAULT_SIDEBAR_ROW_ITEMS: SidebarRowItems = {
-  branch: false,
   project: false,
   host: true,
   changeRequest: true,

@@ -191,17 +191,16 @@ func assertScheduleCwdDirectory(cwd string) error {
 func (s *Server) createScheduleRunWorkspace(ctx context.Context, config schedule.TargetConfig, prompt string) (store.WorkspaceRecord, bool, error) {
 	firstAgentContext := map[string]any{"prompt": prompt}
 	if config.Isolation == "worktree" {
-		ws, _, err := s.createWorktreeWorkspace(ctx, config.Cwd, nil, workspace.WorktreeIntentInput{}, firstAgentContext)
+		ws, _, err := s.createWorktreeWorkspace(ctx, config.Cwd, workspace.WorktreeIntentInput{}, firstAgentContext)
 		if err != nil {
 			return store.WorkspaceRecord{}, false, err
 		}
-		s.scheduleWorkspaceAutoName(ws.WorkspaceID, ws.Cwd, prompt)
 		return ws, true, nil
 	}
 	if existing, ok := s.findActiveWorkspaceByDirectory(config.Cwd); ok {
 		return existing, false, nil
 	}
-	prj, ws, err := s.createWorkspaceForDirectory(config.Cwd, workspaceCreateTitle(nil, firstAgentContext), "")
+	prj, ws, err := s.createWorkspaceForDirectory(config.Cwd, "")
 	if err != nil {
 		var conflict *store.WorkspaceConflictError
 		if errors.As(err, &conflict) && conflict.ExistingWorkspaceID != "" {
@@ -214,7 +213,6 @@ func (s *Server) createScheduleRunWorkspace(ctx context.Context, config schedule
 	s.adoptWorktreePlacement(ctx, &ws)
 	s.announceProject(prj)
 	s.broadcastWorkspaceUpsertStatus(ws, prj, createdWorkspaceStatusOverride(firstAgentContext))
-	s.scheduleWorkspaceAutoName(ws.WorkspaceID, ws.Cwd, prompt)
 	return ws, true, nil
 }
 

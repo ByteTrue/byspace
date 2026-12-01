@@ -78,6 +78,61 @@ func (s *Server) occupiedBranchesForCwd(ctx context.Context, cwd string) []strin
 	return out
 }
 
+func (s *Server) hasAttachedPullRequest(cwd, currentBranch string) bool {
+	if s == nil {
+		return false
+	}
+	runtime, _ := s.prStatusRuntime(cwd)
+	if runtime == nil {
+		return false
+	}
+	pr, ok := runtime["pullRequest"].(map[string]any)
+	if !ok || pr == nil {
+		return false
+	}
+	headRef, _ := pr["headRefName"].(string)
+	if strings.TrimSpace(headRef) != "" && strings.TrimSpace(headRef) != currentBranch {
+		return false
+	}
+	return true
+}
+
+func (s *Server) renameCheckoutBranch(ctx context.Context, cwd, targetBranch string) (string, error) {
+	trimmed := strings.TrimSpace(targetBranch)
+	if trimmed == "" {
+		return "", fmt.Errorf("invalid branch name: branch name cannot be empty")
+	}
+	if err := workspace.AssertSafeGitRef(trimmed, "branch name"); err != nil {
+		return "", err
+	}
+	status := workspace.GetCheckoutStatus(ctx, cwd, "")
+	if !status.IsGit {
+		return "", fmt.Errorf("not a git repository")
+	}
+	if status.CurrentBranch == nil || strings.TrimSpace(*status.CurrentBranch) == "" {
+		return "", fmt.Errorf("cannot rename branch while HEAD is detached")
+	}
+	currentBranch := strings.TrimSpace(*status.CurrentBranch)
+	if trimmed == currentBranch {
+		return "", fmt.Errorf("cannot rename branch: new name matches current branch %q", currentBranch)
+	}
+	if status.DefaultBranch != nil && strings.TrimSpace(*status.DefaultBranch) == currentBranch {
+		return "", fmt.Errorf("cannot rename default branch %q", currentBranch)
+	}
+	if status.UpstreamRef != nil && strings.TrimSpace(*status.UpstreamRef) != "" {
+		return "", fmt.Errorf("cannot rename published or upstream-tracking branch %q", currentBranch)
+	}
+	if s.hasAttachedPullRequest(cwd, currentBranch) {
+		return "", fmt.Errorf("cannot rename branch %q because it has an associated change request", currentBranch)
+	}
+	for _, occupied := range s.occupiedBranchesForCwd(ctx, cwd) {
+		if occupied == trimmed {
+			return "", fmt.Errorf("branch %q is already occupied by another workspace or worktree", trimmed)
+		}
+	}
+	return workspace.RenameBranch(ctx, cwd, trimmed)
+}
+
 // classifyCheckoutError maps git's own wording onto the protocol's codes.
 func classifyCheckoutError(msg string) string {
 	lowered := strings.ToLower(msg)
@@ -87,9 +142,13 @@ func classifyCheckoutError(msg string) string {
 		return CheckoutErrNotGitRepo
 	case strings.Contains(lowered, "would be overwritten"),
 		strings.Contains(lowered, "not allowed"),
+		strings.Contains(lowered, "cannot rename"),
 		strings.Contains(lowered, "refusing to"),
 		strings.Contains(lowered, "already checked out"),
 		strings.Contains(lowered, "already used by worktree"),
+		strings.Contains(lowered, "already occupied"),
+		strings.Contains(lowered, "already exists"),
+		strings.Contains(lowered, "invalid branch name"),
 		strings.Contains(lowered, "permission denied"):
 		return CheckoutErrNotAllowed
 	case strings.Contains(lowered, "merge conflict"),
@@ -247,7 +306,7 @@ func (s *Server) handleGitParityOps(ctx context.Context, sink frameSink, msgType
 			Branch string `json:"branch"`
 		}
 		_ = json.Unmarshal(raw, &req)
-		cur, err := workspace.RenameBranch(ctx, req.Cwd, req.Branch)
+		cur, err := s.renameCheckoutBranch(ctx, req.Cwd, req.Branch)
 		if err != nil {
 			_ = sendSessionMsg(ctx, sink, "checkout.rename_branch.response", map[string]any{
 				"requestId":     req.RequestID,
@@ -265,6 +324,8 @@ func (s *Server) handleGitParityOps(ctx context.Context, sink frameSink, msgType
 			"currentBranch": cur,
 			"error":         nil,
 		})
+		s.refreshWorkspacePlacementAtCwd(ctx, req.Cwd)
+		s.broadcastCheckoutStatusUpdate(ctx, req.Cwd)
 
 	case "checkout_push_request":
 		err := workspace.Push(ctx, base.Cwd)
@@ -278,6 +339,9 @@ func (s *Server) handleGitParityOps(ctx context.Context, sink frameSink, msgType
 			"error":     errObj,
 			"requestId": base.RequestID,
 		})
+		if err == nil {
+			s.broadcastCheckoutStatusUpdate(ctx, base.Cwd)
+		}
 
 	case "checkout_pull_request":
 		err := workspace.Pull(ctx, base.Cwd)

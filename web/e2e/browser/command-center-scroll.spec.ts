@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { test } from "../support/fixtures";
 import { gotoAppShell } from "../support/helpers/app";
 import {
@@ -19,19 +20,25 @@ test.use({
 test("opening the command center keeps its first result fully visible", async ({ page }) => {
   const seeded = await seedWorkspace({
     repoPrefix: "command-center-scroll-",
-    title: "Command Center Scroll 00",
   });
 
   try {
+    execFileSync("git", ["checkout", "-b", "command-center-scroll-00"], {
+      cwd: seeded.repoPath,
+      stdio: "ignore",
+    });
+    const refreshed = await seeded.client.checkoutRefresh(seeded.repoPath);
+    if (!refreshed.success) {
+      throw new Error(`Failed to refresh checkout: ${JSON.stringify(refreshed.error)}`);
+    }
     for (let index = 1; index <= 8; index += 1) {
       const created = await seeded.client.createWorkspace({
         source: {
           kind: "worktree",
           projectId: seeded.projectId,
           baseBranch: "main",
-          worktreeSlug: `command-center-scroll-${index}`,
+          worktreeSlug: `command-center-scroll-${String(index).padStart(2, "0")}`,
         },
-        title: `Command Center Scroll ${String(index).padStart(2, "0")}`,
       });
       if (!created.workspace) {
         throw new Error(created.error ?? `Failed to seed workspace ${index}`);
@@ -45,7 +52,7 @@ test("opening the command center keeps its first result fully visible", async ({
     await expectCommandCenterToRemainAtTheTop(page);
     await expectPrimaryCommandCenterActions(panel);
     await expectVisibleKeyboardNavigationNotToScroll(page, panel);
-    await expectTightTwoLineResultSpacing(panel, "Command Center Scroll 00");
+    await expectTightTwoLineResultSpacing(panel, "command-center-scroll-00");
     await expectWorkspaceResultsToBeLimitedUntilSearch(panel);
   } finally {
     await seeded.cleanup();

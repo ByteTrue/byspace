@@ -48,6 +48,23 @@ func reconcileWorkspacePlacement(ctx context.Context, rec store.WorkspaceRecord)
 		changed = true
 	}
 
+	if !isHomeWorkspaceRecord(next) {
+		derivedName := ""
+		if branch != nil {
+			derivedName = *branch
+		} else if status.IsGit {
+			if sha := workspace.ShortHeadSHA(ctx, rec.Cwd); sha != "" {
+				derivedName = sha
+			}
+		} else if next.DisplayName == "" || changed {
+			derivedName = store.DeriveWorkspaceDisplayName(rec.Cwd)
+		}
+		if derivedName != "" && next.DisplayName != derivedName {
+			next.DisplayName = derivedName
+			changed = true
+		}
+	}
+
 	// Adopt the repository root only when the record does not already claim one: a worktree
 	// record's root is the worktree itself, and overwriting it would move the checkout.
 	if next.WorktreeRoot == nil && status.IsGit && status.RepoRoot != nil && *status.RepoRoot != "" {

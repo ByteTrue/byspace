@@ -680,7 +680,22 @@ func (s *Server) workspaceDescriptor(ws store.WorkspaceRecord, prj store.Project
 	// branch is set at creation and never tracks a later checkout. The composer's command center
 	// reads gitRuntime.currentBranch, so a stale value names a branch the user left.
 	if runtime := s.checkoutGitRuntime(ws.Cwd); runtime != nil {
-		out["gitRuntime"] = runtime
+		copied := make(map[string]any, len(runtime)+1)
+		for k, v := range runtime {
+			copied[k] = v
+		}
+		copied["isBySpaceOwnedWorktree"] = ws.IsBySpaceOwnedWorktree
+		out["gitRuntime"] = copied
+		if !isHomeWorkspaceRecord(ws) && out["projectKind"] == "git" && out["workspaceKind"] != "directory" {
+			if branch, ok := copied["currentBranch"].(string); ok {
+				if trimmed := strings.TrimSpace(branch); trimmed != "" && !strings.EqualFold(trimmed, "HEAD") {
+					out["name"] = trimmed
+					if placement, ok := out["project"].(map[string]any); ok {
+						placement["workspaceName"] = trimmed
+					}
+				}
+			}
+		}
 	}
 	// The sidebar's PR badge: the checkout's PR as the background poll last saw it.
 	if runtime, forge := s.prStatusRuntime(ws.Cwd); runtime != nil {

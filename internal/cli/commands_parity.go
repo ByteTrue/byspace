@@ -573,11 +573,9 @@ func runWorkspaceGroupCmd(args []string, stdout io.Writer) error {
 	addr := fs.String("addr", "", "daemon address (default "+defaultListenAddr()+")")
 	asJSON := fs.Bool("json", false, "output JSON")
 	// `workspace create` flags. --path defaults to the positional argument (or the current
-	// directory), --project attaches the workspace to an existing project instead of creating one,
-	// and --title names it.
+	// directory), and --project attaches the workspace to an existing project instead of creating one.
 	wsPath := fs.String("path", "", "local directory or source checkout (default: the positional argument)")
 	wsProject := fs.String("project", "", "existing project id")
-	wsTitle := fs.String("title", "", "workspace title")
 	if err := fs.Parse(rest); err != nil {
 		return err
 	}
@@ -623,9 +621,6 @@ func runWorkspaceGroupCmd(args []string, stdout io.Writer) error {
 			source["projectId"] = project
 		}
 		createRequest := map[string]any{"type": "workspace.create.request", "requestId": "cli_wc", "source": source}
-		if title := strings.TrimSpace(*wsTitle); title != "" {
-			createRequest["title"] = title
-		}
 		_ = sendSessionReq(ctx, ws, createRequest)
 		resp, err := waitSessionResp(ctx, ws, "workspace.create.response", "")
 		if err != nil {
@@ -637,19 +632,6 @@ func runWorkspaceGroupCmd(args []string, stdout io.Writer) error {
 		b, _ := json.MarshalIndent(resp["workspace"], "", "  ")
 		fmt.Fprintln(stdout, string(b))
 		return nil
-
-	case "rename":
-		if fs.NArg() < 2 {
-			return errors.New("usage: byspace workspace rename <workspace-id> <title>")
-		}
-		_ = sendSessionReq(ctx, ws, map[string]any{
-			"type":        "workspace.title.set.request",
-			"requestId":   "cli_wr",
-			"workspaceId": fs.Arg(0),
-			"title":       fs.Arg(1),
-		})
-		_, err := waitSessionResp(ctx, ws, "workspace.title.set.response", "")
-		return err
 
 	case "setup":
 		// Runs the project's setup commands for a worktree. This is also the action that clears

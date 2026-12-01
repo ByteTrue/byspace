@@ -144,16 +144,15 @@ func TestEnsureHomeWorkspaceRestoresLostLabel(t *testing.T) {
 	}
 }
 
-// A healthy Home workspace is left alone, and a user-set title survives a boot.
-func TestEnsureHomeWorkspacePreservesUserTitle(t *testing.T) {
+// A healthy Home workspace keeps its dedicated Home label and display name across boots.
+func TestEnsureHomeWorkspacePreservesHomeIdentity(t *testing.T) {
 	s := New(t.TempDir())
 	if err := s.EnsureHomeWorkspace("srv_x"); err != nil {
 		t.Fatal(err)
 	}
 	list, _ := s.ListWorkspaces()
-	custom := "My Chief"
 	rec := list[0]
-	rec.Title = &custom
+	rec.DisplayName = "Custom Override"
 	if err := s.UpsertWorkspace(rec); err != nil {
 		t.Fatal(err)
 	}
@@ -161,8 +160,8 @@ func TestEnsureHomeWorkspacePreservesUserTitle(t *testing.T) {
 		t.Fatal(err)
 	}
 	after, _ := s.ListWorkspaces()
-	if after[0].Title == nil || *after[0].Title != custom {
-		t.Fatalf("user title was overwritten: %v", after[0].Title)
+	if after[0].DisplayName != HomeWorkspaceTitle {
+		t.Fatalf("home display name = %q, want %q", after[0].DisplayName, HomeWorkspaceTitle)
 	}
 	if len(after) != 1 {
 		t.Fatalf("expected one workspace, got %d", len(after))

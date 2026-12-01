@@ -136,7 +136,6 @@ test.describe("Pin workspace shortcut", () => {
   test("dispatches pin once and keeps project creation reachable", async ({ page }) => {
     const workspace = await seedWorkspace({
       repoPrefix: "pin-project-creation-",
-      title: "Pinned workspace",
     });
 
     try {

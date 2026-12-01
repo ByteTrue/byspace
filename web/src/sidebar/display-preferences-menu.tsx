@@ -8,13 +8,11 @@ import {
   Diff,
   EyeOff,
   Folder,
-  GitBranch,
   GitPullRequest,
   Globe,
   Server,
   Settings2,
   Tag,
-  Type,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { workspaceLabelKey } from "@bytetrue/protocol/workspace-labels";
@@ -28,7 +26,6 @@ import {
 } from "@/sidebar/display-preferences/model";
 import { SIDEBAR_ROW_ITEMS, type SidebarRowItem } from "@/sidebar/display-preferences/row-items";
 import { useSidebarModel } from "@/sidebar/sidebar-model";
-import type { WorkspaceTitleSource } from "@/hooks/use-settings";
 import { useHosts } from "@/runtime/host-runtime";
 import {
   hasActiveSidebarLabelFilter,
@@ -64,12 +61,7 @@ const GROUPING: ReadonlyArray<[SidebarGroupMode, Icon, string]> = [
   ["project", Folder, "sidebar.display.grouping.project"],
   ["status", CircleDashed, "sidebar.display.grouping.status"],
 ];
-const TITLE_SOURCES: ReadonlyArray<[WorkspaceTitleSource, Icon, string]> = [
-  ["title", Type, "sidebar.display.titleSource.title"],
-  ["branch", GitBranch, "sidebar.display.titleSource.branch"],
-];
 const ROW_ITEMS: Record<SidebarRowItem, [Icon, string]> = {
-  branch: [GitBranch, "sidebar.display.show.branch"],
   project: [Folder, "sidebar.display.show.project"],
   host: [Server, "sidebar.display.show.host"],
   changeRequest: [GitPullRequest, "sidebar.display.show.changeRequest"],
@@ -195,8 +187,6 @@ function RadioSubmenu<T extends string>({
 }
 
 const groupingTestId = (value: SidebarGroupMode) => `sidebar-grouping-${value}`;
-const titleSourceTestId = (value: WorkspaceTitleSource) =>
-  `sidebar-workspace-title-source-${value}`;
 const checksDisplayTestId = (value: SidebarChecksDisplay) => `sidebar-checks-display-${value}`;
 const CHECKS_OPTIONS: ReadonlyArray<[SidebarChecksDisplay, Icon, string]> =
   SIDEBAR_CHECKS_DISPLAYS.map((value) => [
@@ -436,14 +426,6 @@ export function SidebarDisplayPreferencesMenu() {
             onChange={preferences.setGrouping}
             triggerTestId="sidebar-display-grouping"
             optionTestId={groupingTestId}
-          />
-          <RadioSubmenu
-            label={t("sidebar.display.titleSource.label")}
-            value={preferences.titleSource}
-            options={TITLE_SOURCES}
-            onChange={preferences.setTitleSource}
-            triggerTestId="sidebar-display-title-source"
-            optionTestId={titleSourceTestId}
           />
           <ShowSubmenu preferences={preferences} />
           {showHostFilter || showProjectFilter ? <DropdownMenuSeparator /> : null}

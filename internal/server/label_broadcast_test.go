@@ -23,7 +23,7 @@ func TestLabelRenameAndDeleteBroadcastTheWorkspaces(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer srv.Close()
-	_, workspace, err := srv.store.CreateWorkspaceForDirectory(t.TempDir(), "labelled", "")
+	_, workspace, err := srv.store.CreateWorkspaceForDirectory(t.TempDir(), "")
 	if err != nil {
 		t.Fatal(err)
 	}

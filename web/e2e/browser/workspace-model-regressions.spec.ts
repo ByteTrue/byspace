@@ -191,7 +191,6 @@ test.describe("Workspace model regressions", () => {
           baseBranch: "main",
           worktreeSlug: "fresh-workspace",
         },
-        title: "Fresh workspace",
       });
       if (!secondWorkspace.workspace) {
         throw new Error(secondWorkspace.error ?? "Failed to create worktree workspace");
@@ -234,7 +233,6 @@ test.describe("Workspace model regressions", () => {
           baseBranch: "main",
           worktreeSlug: "fresh-model-workspace",
         },
-        title: "Fresh workspace",
       });
       if (!secondWorkspace.workspace) {
         throw new Error(secondWorkspace.error ?? "Failed to create worktree workspace");
@@ -285,7 +283,7 @@ test.describe("Workspace model regressions", () => {
     }
   });
 
-  test("local workspace with an initial prompt shows a generated title", async ({ page }) => {
+  test("local workspace with an initial prompt keeps its branch name", async ({ page }) => {
     const serverId = getServerId();
     const seeded: SeededWorkspace = await seedWorkspace({
       repoPrefix: "workspace-generated-local-nav-",
@@ -331,12 +329,12 @@ test.describe("Workspace model regressions", () => {
         .poll(() => fetchWorkspaceName(client, createdWorkspace.workspaceId), {
           timeout: 30_000,
         })
-        .toBe("Fix login bug");
+        .toBe("main");
       await expectWorkspaceHeader(page, {
-        title: "Fix login bug",
+        title: "main",
         subtitle: added.project.projectDisplayName,
       });
-      await expect(createdRow).toContainText("Fix login bug", { timeout: 30_000 });
+      await expect(createdRow).toContainText("main", { timeout: 30_000 });
       expect(createdWorkspace.workspaceDirectory).toBe(emptyRepo.path);
     } finally {
       if (emptyProjectId) {
@@ -375,7 +373,6 @@ test.describe("Workspace model regressions", () => {
           baseBranch: "main",
           worktreeSlug: "sibling-running-check",
         },
-        title: "Existing sibling workspace",
       });
       if (!secondWorkspace.workspace) {
         throw new Error(secondWorkspace.error ?? "Failed to create worktree workspace");
@@ -510,7 +507,6 @@ test.describe("Workspace model regressions", () => {
           baseBranch: "main",
           worktreeSlug: "permission-sibling",
         },
-        title: "Permission sibling workspace",
       });
       if (!secondWorkspace.workspace) {
         throw new Error(secondWorkspace.error ?? "Failed to create worktree workspace");

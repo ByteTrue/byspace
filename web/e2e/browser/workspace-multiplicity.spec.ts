@@ -90,7 +90,6 @@ test.describe("Workspace multiplicity creation flow", () => {
           path: seeded.repoPath,
           projectId: seeded.projectId,
         },
-        title: "Duplicate local",
       });
       expect(duplicate.workspace).toBeNull();
       expect(duplicate.errorCode).toBe("workspace_already_exists");
@@ -186,7 +185,6 @@ test.describe("Workspace multiplicity creation flow", () => {
           path: seeded.repoPath,
           projectId: seeded.projectId,
         },
-        title: "Duplicate non-git",
       });
       expect(duplicate.workspace).toBeNull();
       expect(duplicate.errorCode).toBe("workspace_already_exists");

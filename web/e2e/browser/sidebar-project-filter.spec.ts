@@ -17,8 +17,8 @@ test.describe("Sidebar project filter", () => {
 
   test("pins the sidebar to one project across both grouping modes", async ({ page }) => {
     // Two temp repos means two projects, which is also what makes the `Project ›` row appear.
-    const alpha = await seedWorkspace({ repoPrefix: "project-filter-alpha-", title: "Alpha work" });
-    const beta = await seedWorkspace({ repoPrefix: "project-filter-beta-", title: "Beta work" });
+    const alpha = await seedWorkspace({ repoPrefix: "project-filter-alpha-" });
+    const beta = await seedWorkspace({ repoPrefix: "project-filter-beta-" });
     const serverId = getServerId();
     const alphaRow = page.getByTestId(`sidebar-workspace-row-${serverId}:${alpha.workspaceId}`);
     const betaRow = page.getByTestId(`sidebar-workspace-row-${serverId}:${beta.workspaceId}`);
@@ -76,9 +76,8 @@ test.describe("Sidebar project filter", () => {
     // has to survive on the strength of the filter alone.
     const alpha = await seedWorkspace({
       repoPrefix: "project-filter-pinned-",
-      title: "Pinned work",
     });
-    const beta = await seedWorkspace({ repoPrefix: "project-filter-other-", title: "Other work" });
+    const beta = await seedWorkspace({ repoPrefix: "project-filter-other-" });
     const serverId = getServerId();
     const alphaRow = page.getByTestId(`sidebar-workspace-row-${serverId}:${alpha.workspaceId}`);
 
@@ -108,7 +107,7 @@ test.describe("Sidebar project filter", () => {
   });
 
   test("hides the filter row when there is only one project", async ({ page }) => {
-    const only = await seedWorkspace({ repoPrefix: "project-filter-solo-", title: "Solo work" });
+    const only = await seedWorkspace({ repoPrefix: "project-filter-solo-" });
     const serverId = getServerId();
 
     try {

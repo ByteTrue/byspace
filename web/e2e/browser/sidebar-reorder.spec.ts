@@ -65,7 +65,6 @@ test("projects, workspaces, and pinned chats reorder with an immediate mouse dra
         baseBranch: "main",
         worktreeSlug: "second-workspace",
       },
-      title: "Second workspace",
     });
     if (!secondWorkspace.workspace) {
       throw new Error(secondWorkspace.error ?? "Failed to seed a second workspace");

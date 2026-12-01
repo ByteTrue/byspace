@@ -24,7 +24,6 @@ function workspace(overrides: Partial<SidebarWorkspaceEntry> = {}): SidebarWorks
     projectKind: "git",
     workspaceKind: "local_checkout",
     name: "byspace",
-    title: null,
     currentBranch: null,
     statusBucket: "done",
     diffStat: null,

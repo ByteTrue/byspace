@@ -1234,4 +1234,57 @@ describe("workspace message schemas", () => {
     expect(newDirectory.type).toBe("workspace.create.request");
     expect(newDirectory.source.kind).toBe("directory");
   });
+
+  test("rejects removed workspace.title.set protocol messages and carries branch guard runtime metadata", () => {
+    expect(
+      SessionInboundMessageSchema.safeParse({
+        type: "workspace.title.set.request",
+        workspaceId: "ws-1",
+        title: "Custom",
+        requestId: "req-title",
+      }).success,
+    ).toBe(false);
+
+    expect(
+      SessionOutboundMessageSchema.safeParse({
+        type: "workspace.title.set.response",
+        payload: {
+          requestId: "req-title",
+          workspaceId: "ws-1",
+          accepted: true,
+          title: "Custom",
+          error: null,
+        },
+      }).success,
+    ).toBe(false);
+
+    const parsed = WorkspaceDescriptorPayloadSchema.parse({
+      id: "ws-1",
+      projectId: "prj-1",
+      projectDisplayName: "repo",
+      projectRootPath: "/tmp/repo",
+      workspaceDirectory: "/tmp/repo",
+      projectKind: "git",
+      workspaceKind: "worktree",
+      name: "feat/branch-only",
+      title: "should-be-stripped",
+      status: "done",
+      statusEnteredAt: null,
+      activityAt: null,
+      gitRuntime: {
+        currentBranch: "feat/branch-only",
+        defaultBranch: "main",
+        upstreamRef: null,
+        isBySpaceOwnedWorktree: true,
+        isDirty: false,
+      },
+    });
+    expect(parsed.name).toBe("feat/branch-only");
+    expect("title" in parsed).toBe(false);
+    expect(parsed.gitRuntime).toMatchObject({
+      currentBranch: "feat/branch-only",
+      defaultBranch: "main",
+      upstreamRef: null,
+    });
+  });
 });

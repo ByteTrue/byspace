@@ -3,7 +3,6 @@ import { Fragment, useCallback, useMemo, type MouseEvent, type ReactNode } from 
 import {
   ExternalLink,
   Folder,
-  GitBranch,
   GitMerge,
   GitPullRequest,
   GitPullRequestClosed,
@@ -246,17 +245,15 @@ function MetaItem({
   hostBadge: HostBadgeModel | null;
 }): ReactNode {
   switch (item.kind) {
-    case "branch":
     case "project": {
-      const Icon = item.kind === "branch" ? GitBranch : Folder;
       return (
         <span
           className="flex min-w-0 shrink items-center gap-[3px]"
-          data-testid={`sidebar-workspace-${item.kind}`}
+          data-testid="sidebar-workspace-project"
         >
-          <Icon className="size-3 shrink-0" />
+          <Folder className="size-3 shrink-0" />
           <span className="truncate">{item.name}</span>
-          {item.kind === "project" && item.cue ? (
+          {item.cue ? (
             <>
               <span aria-hidden="true" className="text-muted-foreground">
                 ·
@@ -293,9 +290,8 @@ function MetaItem({
 
 const EMPTY_LABELS: readonly WorkspaceLabelDefinition[] = [];
 
-/** The line under a workspace title: branch, project, host, change request, checks, labels, service. */
+/** The line under a workspace name: project, host, change request, checks, labels, service. */
 interface WorkspaceMetaRowInput {
-  currentBranch: string | null;
   projectName: string | null;
   projectNameCue?: string | null;
   hostBadge: HostBadgeModel | null;
@@ -306,7 +302,6 @@ interface WorkspaceMetaRowInput {
 
 /** What the meta row shows; empty when the display preferences leave nothing to show. */
 export function useWorkspaceMetaRowItems({
-  currentBranch,
   projectName,
   projectNameCue = null,
   hostBadge,
@@ -316,7 +311,6 @@ export function useWorkspaceMetaRowItems({
 }: WorkspaceMetaRowInput) {
   const { rowItems, checksDisplay } = useSidebarMetaPreferences();
   return selectMetaRowItems({
-    currentBranch,
     projectName,
     projectNameCue,
     hasHostBadge: hostBadge !== null,

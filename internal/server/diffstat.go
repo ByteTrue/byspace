@@ -116,6 +116,8 @@ func buildGitRuntime(status workspace.CheckoutStatus) map[string]any {
 	}
 	runtime := map[string]any{
 		"currentBranch": branch,
+		"defaultBranch": status.DefaultBranch,
+		"upstreamRef":   status.UpstreamRef,
 		"remoteUrl":     nil,
 		"isDirty":       false,
 	}

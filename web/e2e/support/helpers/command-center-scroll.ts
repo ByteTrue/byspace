@@ -154,7 +154,7 @@ export async function expectWorkspaceResultsToBeLimitedUntilSearch(panel: Locato
 
   await expect.poll(distinctWorkspaceCount).toBe(5);
 
-  await panel.getByTestId("command-center-input").fill("Command Center Scroll");
+  await panel.getByTestId("command-center-input").fill("command-center-scroll");
   await expect.poll(distinctWorkspaceCount).toBe(9);
 }
 

@@ -7,7 +7,7 @@ import "testing"
 // that followed dropped everything the array had not carried.
 func TestSetWorkspaceLabelAssignmentKeepsEveryLabel(t *testing.T) {
 	st := New(t.TempDir())
-	_, workspace, err := st.CreateWorkspaceForDirectory(t.TempDir(), "ws_1", "")
+	_, workspace, err := st.CreateWorkspaceForDirectory(t.TempDir(), "")
 	if err != nil {
 		t.Fatalf("create workspace: %v", err)
 	}
@@ -39,7 +39,7 @@ func TestSetWorkspaceLabelAssignmentKeepsEveryLabel(t *testing.T) {
 
 func TestUpdateLabelKeepsTheOtherLabels(t *testing.T) {
 	st := New(t.TempDir())
-	_, workspace, err := st.CreateWorkspaceForDirectory(t.TempDir(), "ws_1", "")
+	_, workspace, err := st.CreateWorkspaceForDirectory(t.TempDir(), "")
 	if err != nil {
 		t.Fatalf("create workspace: %v", err)
 	}
@@ -70,7 +70,7 @@ func TestUpdateLabelKeepsTheOtherLabels(t *testing.T) {
 
 func TestLabelCatalogGenerationSurvivesAnAssignment(t *testing.T) {
 	st := New(t.TempDir())
-	_, workspace, err := st.CreateWorkspaceForDirectory(t.TempDir(), "ws_1", "")
+	_, workspace, err := st.CreateWorkspaceForDirectory(t.TempDir(), "")
 	if err != nil {
 		t.Fatalf("create workspace: %v", err)
 	}

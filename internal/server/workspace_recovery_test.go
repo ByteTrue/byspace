@@ -22,7 +22,7 @@ func seedArchivedWorktree(t *testing.T, srv *Server) (store.WorkspaceRecord, str
 	branch := "feature/x"
 	rec := store.WorkspaceRecord{
 		WorkspaceID: "ws_restore", ProjectID: "p_restore", Cwd: wtPath, Kind: "worktree",
-		DisplayName: "w", Title: ptrString("My worktree"), CreatedAt: "2026-01-01T00:00:00Z",
+		DisplayName: branch, CreatedAt: "2026-01-01T00:00:00Z",
 		Branch: &branch, WorktreeRoot: &wtPath, MainRepoRoot: &repoRoot, IsBySpaceOwnedWorktree: true,
 	}
 	if err := srv.store.UpsertProject(store.ProjectRecord{
@@ -56,8 +56,8 @@ func TestResolveWorkspaceRecoveryReportsRestoreForDeletedWorktree(t *testing.T) 
 	if state["action"] != "restore" || state["kind"] != "recoverable" {
 		t.Fatalf("unexpected state: %+v", state)
 	}
-	// The title wins over the derived display name, matching resolveWorkspaceDisplayName.
-	if state["workspaceName"] != "My worktree" {
+	// Without standalone titles, recovery names the workspace after its branch/display name.
+	if state["workspaceName"] != "feature/x" {
 		t.Fatalf("workspaceName = %v", state["workspaceName"])
 	}
 	if state["branch"] != "feature/x" {

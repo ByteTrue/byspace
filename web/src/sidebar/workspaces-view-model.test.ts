@@ -30,7 +30,6 @@ function workspaceWithForge(forge: string | undefined, prUrl: string): Workspace
     projectKind: "git",
     workspaceKind: "worktree",
     name: "feature",
-    title: null,
     status: "done",
     statusEnteredAt: null,
     archivingAt: null,

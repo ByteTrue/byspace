@@ -128,11 +128,10 @@ func nullableStringValue(value *string) any {
 	return *value
 }
 
-// workspaceDisplayName matches resolveWorkspaceDisplayName: the user's title wins over the
-// derived name.
+// workspaceDisplayName names a recoverable workspace directly from its branch or derived name.
 func workspaceDisplayName(rec store.WorkspaceRecord) string {
-	if rec.Title != nil && strings.TrimSpace(*rec.Title) != "" {
-		return strings.TrimSpace(*rec.Title)
+	if rec.Branch != nil && strings.TrimSpace(*rec.Branch) != "" && !strings.EqualFold(strings.TrimSpace(*rec.Branch), "HEAD") {
+		return strings.TrimSpace(*rec.Branch)
 	}
 	return rec.DisplayName
 }

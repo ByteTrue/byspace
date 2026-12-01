@@ -127,36 +127,58 @@ async function rejectNextLabelAssignment(page: Page): Promise<void> {
 }
 
 test.describe("Command center workspace management", () => {
-  test("renames the active workspace while its sidebar row is unmounted", async ({ page }) => {
-    const workspace = await seedWorkspace({ repoPrefix: "cc-rename-" });
+  test("renames the active workspace branch while its sidebar row is unmounted", async ({
+    page,
+  }) => {
+    const project = await seedWorkspace({ repoPrefix: "cc-rename-" });
+    let createdWorkspaceId: string | null = null;
 
     try {
-      await gotoAppShell(page);
-      await openWorkspace(page, workspace.workspaceId);
-      await switchToStatusGrouping(page);
-      const bucket = await collapseStatusGroupContaining(page, workspace.workspaceId);
-      await expect(workspaceRow(page, workspace.workspaceId)).toHaveCount(0, { timeout: 10_000 });
+      const created = await project.client.createWorkspace({
+        source: {
+          kind: "worktree",
+          cwd: project.repoPath,
+          projectId: project.projectId,
+          action: "branch-off",
+          refName: "main",
+          branchName: "feat/palette-initial",
+          worktreeSlug: "palette-initial",
+        },
+      });
+      if (!created.workspace) {
+        throw new Error(created.error ?? "Failed to create worktree workspace");
+      }
+      createdWorkspaceId = created.workspace.id;
 
-      await runCommand(page, "rename", "Rename workspace");
+      await gotoAppShell(page);
+      await openWorkspace(page, createdWorkspaceId);
+      await switchToStatusGrouping(page);
+      const bucket = await collapseStatusGroupContaining(page, createdWorkspaceId);
+      await expect(workspaceRow(page, createdWorkspaceId)).toHaveCount(0, { timeout: 10_000 });
+
+      await runCommand(page, "rename", "Rename branch");
 
       // Focused, not merely visible. A modal that mounts behind the closing palette, or loses the
       // focus race with its focus-restore, still renders — you just cannot type into it.
       const input = page.getByTestId("workspace-rename-modal-global-input");
       await expect(input).toBeFocused({ timeout: 15_000 });
-      await expect(input).toHaveValue(workspace.workspaceName);
+      await expect(input).toHaveValue("feat/palette-initial");
 
-      const customTitle = "Renamed From Palette";
-      await input.fill(customTitle);
+      const nextBranch = "feat/palette-renamed";
+      await input.fill(nextBranch);
       await page.getByTestId("workspace-rename-modal-global-submit").click();
       await expect(input).toHaveCount(0, { timeout: 15_000 });
 
       // Re-expand the group to read the row back.
       await expandStatusGroup(page, bucket);
-      await expect(workspaceRow(page, workspace.workspaceId)).toContainText(customTitle, {
+      await expect(workspaceRow(page, createdWorkspaceId)).toContainText(nextBranch, {
         timeout: 15_000,
       });
     } finally {
-      await workspace.cleanup();
+      if (createdWorkspaceId) {
+        await project.client.archiveWorkspace(createdWorkspaceId).catch(() => undefined);
+      }
+      await project.cleanup();
     }
   });
 

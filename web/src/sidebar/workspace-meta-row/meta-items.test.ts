@@ -20,7 +20,6 @@ const LABELS: WorkspaceLabelDefinition[] = [{ name: "Urgent", color: "red" }];
 
 function select(overrides: Partial<Parameters<typeof selectMetaRowItems>[0]> = {}) {
   return selectMetaRowItems({
-    currentBranch: "feature/sidebar-badges",
     projectName: "BySpace",
     hasHostBadge: true,
     prHint: PR_HINT,
@@ -35,10 +34,9 @@ function select(overrides: Partial<Parameters<typeof selectMetaRowItems>[0]> = {
 const kinds = (items: ReturnType<typeof selectMetaRowItems>) => items.map((item) => item.kind);
 
 describe("selectMetaRowItems", () => {
-  it("puts the enabled branch and project badges first", () => {
-    const visible = { ...DEFAULT_SIDEBAR_ROW_ITEMS, branch: true, project: true };
+  it("puts the enabled project badge first", () => {
+    const visible = { ...DEFAULT_SIDEBAR_ROW_ITEMS, project: true };
     expect(kinds(select({ visible }))).toEqual([
-      "branch",
       "project",
       "host",
       "changeRequest",
@@ -56,7 +54,6 @@ describe("selectMetaRowItems", () => {
     expect(
       kinds(
         select({
-          currentBranch: null,
           projectName: null,
           hasHostBadge: false,
           prHint: null,
@@ -68,8 +65,8 @@ describe("selectMetaRowItems", () => {
   });
 
   it("only draws identity badges when enabled and available", () => {
-    const visible = { ...DEFAULT_SIDEBAR_ROW_ITEMS, branch: true, project: true };
-    expect(kinds(select({ currentBranch: null, projectName: null, visible }))).toEqual([
+    const visible = { ...DEFAULT_SIDEBAR_ROW_ITEMS, project: true };
+    expect(kinds(select({ projectName: null, visible }))).toEqual([
       "host",
       "changeRequest",
       "checks",
