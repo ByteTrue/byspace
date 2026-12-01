@@ -27,9 +27,16 @@ function projectNewWorktreeIcon(page: Page, projectKey: string) {
   return page.getByTestId(`sidebar-project-new-worktree-${projectEquivalenceViewKey(projectKey)}`);
 }
 
-async function seedSecondWorkspace(seeded: SeededWorkspace, title: string): Promise<string> {
+async function seedSecondWorktree(seeded: SeededWorkspace, title: string): Promise<string> {
   const created = await seeded.client.createWorkspace({
-    source: { kind: "directory", path: seeded.repoPath, projectId: seeded.projectId },
+    source: {
+      kind: "worktree",
+      cwd: seeded.repoPath,
+      projectId: seeded.projectId,
+      action: "branch-off",
+      baseBranch: "main",
+      worktreeSlug: `git-second-${Date.now()}`,
+    },
     title,
   });
   if (!created.workspace) {
@@ -41,15 +48,25 @@ async function seedSecondWorkspace(seeded: SeededWorkspace, title: string): Prom
 test.describe("Model B sidebar shape", () => {
   test.describe.configure({ timeout: 180_000 });
 
-  test("git and non-git projects both render as expandable parents, both show a per-row New workspace icon, and the global button covers both", async ({
+  test("git and non-git projects both render as expandable parents and enforce 1:1 per directory", async ({
     page,
   }) => {
     const gitProject = await seedWorkspace({ repoPrefix: "model-b-git-" });
     const nonGitProject = await seedWorkspace({ repoPrefix: "model-b-nongit-", git: false });
+    let gitSecondId: string | null = null;
 
     try {
-      const gitSecondId = await seedSecondWorkspace(gitProject, "Git second");
-      const nonGitSecondId = await seedSecondWorkspace(nonGitProject, "Non-git second");
+      gitSecondId = await seedSecondWorktree(gitProject, "Git second");
+      const nonGitDuplicate = await nonGitProject.client.createWorkspace({
+        source: {
+          kind: "directory",
+          path: nonGitProject.repoPath,
+          projectId: nonGitProject.projectId,
+        },
+        title: "Non-git duplicate",
+      });
+      expect(nonGitDuplicate.workspace).toBeNull();
+      expect(nonGitDuplicate.errorCode).toBe("workspace_already_exists");
 
       await gotoAppShell(page);
       await waitForSidebarHydration(page);
@@ -59,30 +76,25 @@ test.describe("Model B sidebar shape", () => {
       await expect(projectRow(page, gitProject.projectKey)).toBeVisible({ timeout: 30_000 });
       await expect(projectRow(page, nonGitProject.projectKey)).toBeVisible({ timeout: 30_000 });
 
-      // Each parent shows both of its workspace rows underneath.
+      // Git project shows both its local and worktree rows; non-git project shows its single workspace row.
       await expect(workspaceRow(page, gitProject.workspaceId)).toBeVisible({ timeout: 30_000 });
       await expect(workspaceRow(page, gitSecondId)).toBeVisible({ timeout: 30_000 });
       await expect(workspaceRow(page, nonGitProject.workspaceId)).toBeVisible({ timeout: 30_000 });
-      await expect(workspaceRow(page, nonGitSecondId)).toBeVisible({ timeout: 30_000 });
 
-      // Both projects show a per-row New workspace icon (revealed on hover): the
-      // git project can branch off a worktree, and the non-git project can add
-      // another workspace because the host supports workspaceMultiplicity.
+      // The git project can branch off a worktree from its per-row hover icon.
       await projectRow(page, gitProject.projectKey).hover();
       await expect(projectNewWorktreeIcon(page, gitProject.projectKey)).toBeVisible({
         timeout: 30_000,
       });
-      await projectRow(page, nonGitProject.projectKey).hover();
-      await expect(projectNewWorktreeIcon(page, nonGitProject.projectKey)).toBeVisible({
-        timeout: 30_000,
-      });
 
-      // The global new-workspace entry is the universal one — present for both kinds
-      // regardless of their per-row affordance. It lives on the Workspaces header.
+      // The global new-workspace entry is on the Workspaces header.
       await expect(topLevelNavItem(page, "sidebar-global-new-workspace")).toBeVisible({
         timeout: 30_000,
       });
     } finally {
+      if (gitSecondId) {
+        await gitProject.client.archiveWorkspace(gitSecondId).catch(() => undefined);
+      }
       await gitProject.cleanup();
       await nonGitProject.cleanup();
     }

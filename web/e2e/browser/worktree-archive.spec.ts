@@ -39,7 +39,9 @@ test.describe("Workspace archive with worktree backing", () => {
     await tempRepo?.cleanup().catch(() => undefined);
   });
 
-  test("a managed worktree remains until its last workspace is archived", async ({ page }) => {
+  test("a managed worktree rejects duplicate directory registration and deletes when its workspace is archived", async ({
+    page,
+  }) => {
     const serverId = getServerId();
     await openProjectViaDaemon(client, tempRepo.path);
     const first = await createWorktreeViaDaemon(client, {
@@ -48,34 +50,25 @@ test.describe("Workspace archive with worktree backing", () => {
     });
     createdWorktreeDirectories.add(first.workspaceDirectory);
 
-    const siblingPayload = await client.createWorkspace({
+    const duplicatePayload = await client.createWorkspace({
       source: {
         kind: "directory",
         path: first.workspaceDirectory,
       },
-      title: "Second workspace",
+      title: "Duplicate workspace",
     });
-    if (!siblingPayload.workspace) {
-      throw new Error(siblingPayload.error ?? "Failed to create a workspace on the worktree");
-    }
-    const sibling = siblingPayload.workspace;
-    expect(sibling.workspaceKind).toBe("worktree");
-    expect(sibling.workspaceDirectory).toBe(first.workspaceDirectory);
+    expect(duplicatePayload.workspace).toBeNull();
+    expect(duplicatePayload.errorCode).toBe("workspace_already_exists");
+    expect(duplicatePayload.existingWorkspaceId).toBe(first.workspaceId);
 
     await gotoAppShell(page);
     await waitForSidebarHydration(page);
     await waitForWorkspaceInSidebar(page, { serverId, workspaceId: first.workspaceId });
-    await waitForWorkspaceInSidebar(page, { serverId, workspaceId: sibling.id });
 
     await archiveWorkspaceFromSidebar(page, first.workspaceId);
 
     await expectWorkspaceAbsentFromSidebar(page, first.workspaceId);
-    expect(existsSync(first.workspaceDirectory)).toBe(true);
-    await waitForWorkspaceInSidebar(page, { serverId, workspaceId: sibling.id });
-
-    await archiveWorkspaceFromSidebar(page, sibling.id);
-
-    await expectWorkspaceAbsentFromSidebar(page, sibling.id);
     await expect.poll(() => existsSync(first.workspaceDirectory), { timeout: 30_000 }).toBe(false);
+    createdWorktreeDirectories.delete(first.workspaceDirectory);
   });
 });

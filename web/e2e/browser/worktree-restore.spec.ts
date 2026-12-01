@@ -32,6 +32,20 @@ import {
   waitForWorkspaceInSidebar,
 } from "../support/helpers/workspace-ui";
 
+async function renameWithRetry(from: string, to: string): Promise<void> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    try {
+      await rename(from, to);
+      return;
+    } catch (error) {
+      lastError = error;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  }
+  throw lastError;
+}
+
 test.describe("Worktree restore", () => {
   let client: Awaited<ReturnType<typeof connectSeedClient>>;
   let worktreeClient: Awaited<ReturnType<typeof connectNewWorkspaceDaemonClient>>;
@@ -59,6 +73,7 @@ test.describe("Worktree restore", () => {
     });
     createdProjectIds.add(worktree.projectKey);
     createdWorktreeDirectories.add(worktree.workspaceDirectory);
+    await archiveLocalWorkspaceFromDaemon(worktreeClient, project.workspaceId);
     const agents = await Promise.all(
       Array.from({ length: options.agentCount ?? 1 }, () =>
         createIdleAgent(client, {
@@ -316,7 +331,7 @@ test.describe("Worktree restore", () => {
   test("restore failure stays visible and permits a successful retry", async ({ page }) => {
     const { agent, worktree } = await openArchivedWorkspaceFromHistory(page, "restore-retry");
     const displacedProjectPath = `${tempRepo.path}-temporarily-unavailable`;
-    await rename(tempRepo.path, displacedProjectPath);
+    await renameWithRetry(tempRepo.path, displacedProjectPath);
 
     try {
       await page.getByTestId("workspace-recovery-action").click();
@@ -326,7 +341,7 @@ test.describe("Worktree restore", () => {
       await expect(page.getByTestId("workspace-recovery-action")).toHaveText("Retry");
       expect(existsSync(worktree.workspaceDirectory)).toBe(false);
     } finally {
-      await rename(displacedProjectPath, tempRepo.path);
+      await renameWithRetry(displacedProjectPath, tempRepo.path);
     }
 
     await page.getByTestId("workspace-recovery-action").click();
@@ -357,7 +372,7 @@ test.describe("Worktree restore", () => {
     await expect.poll(() => fetchAgentArchivedAt(client, agent.id), { timeout: 30_000 }).toBeNull();
 
     const displacedProjectPath = `${tempRepo.path}-missing`;
-    await rename(tempRepo.path, displacedProjectPath);
+    await renameWithRetry(tempRepo.path, displacedProjectPath);
     try {
       await gotoAppShell(page);
       await waitForSidebarHydration(page);
@@ -376,7 +391,47 @@ test.describe("Worktree restore", () => {
       ).toBeVisible();
       await expect(page.getByTestId("workspace-recovery-action")).toHaveCount(0);
     } finally {
-      await rename(displacedProjectPath, tempRepo.path);
+      await renameWithRetry(displacedProjectPath, tempRepo.path);
     }
+  });
+
+  test("archived worktree recovery offers opening an existing workspace when its branch is already occupied", async ({
+    page,
+  }) => {
+    const { agent, worktree } = await createArchivedMissingWorktree("restore-conflict");
+    const occupying = await worktreeClient.createWorkspace({
+      source: {
+        kind: "worktree",
+        cwd: tempRepo.path,
+        projectId: worktree.projectId,
+        action: "checkout",
+        refName: worktree.workspaceName,
+      },
+    });
+    if (!occupying.workspace) {
+      throw new Error(occupying.error ?? "Failed to occupy branch with another worktree");
+    }
+    createdWorktreeDirectories.add(occupying.workspace.workspaceDirectory);
+
+    await gotoAppShell(page);
+    await waitForSidebarHydration(page);
+    await openSessions(page);
+    await expectSessionRowNotArchived(page, agent.title);
+    await page.getByTestId(`agent-row-${getServerId()}-${agent.id}`).click();
+
+    await expect(page.getByText("Workspace unavailable", { exact: true })).toBeVisible({
+      timeout: 30_000,
+    });
+    await expect(page.getByTestId("workspace-recovery-unavailable-message")).toBeVisible();
+    await expect(page.getByTestId("workspace-recovery-action")).toHaveCount(0);
+
+    const openExisting = page.getByTestId("workspace-recovery-open-existing");
+    await expect(openExisting).toBeVisible({ timeout: 30_000 });
+    await openExisting.click();
+
+    await expect(page).toHaveURL(
+      new RegExp(`${buildHostWorkspaceRoute(getServerId(), occupying.workspace.id)}$`),
+      { timeout: 30_000 },
+    );
   });
 });

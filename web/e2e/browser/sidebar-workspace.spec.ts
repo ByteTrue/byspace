@@ -385,22 +385,28 @@ test.describe("Half-screen desktop layout", () => {
   test.use({ viewport: { width: 800, height: 982 } });
 
   test("keeps the sidebar scroll position across close and reopen", async ({ page }) => {
+    test.setTimeout(180_000);
     const workspace = await seedWorkspace({ repoPrefix: "sidebar-retained-scroll-" });
 
+    const createdWorktreeIds: string[] = [];
     try {
       let lastWorkspaceId = workspace.workspaceId;
       for (let index = 0; index < 28; index += 1) {
         const created = await workspace.client.createWorkspace({
           source: {
-            kind: "directory",
-            path: workspace.repoPath,
+            kind: "worktree",
+            cwd: workspace.repoPath,
             projectId: workspace.projectId,
+            action: "branch-off",
+            baseBranch: "main",
+            worktreeSlug: `retained-${index + 1}`,
           },
           title: `Retained sidebar ${index + 1}`,
         });
         if (!created.workspace) {
           throw new Error(created.error ?? "Failed to fill the retained sidebar");
         }
+        createdWorktreeIds.push(created.workspace.id);
         lastWorkspaceId = created.workspace.id;
       }
 
@@ -426,6 +432,9 @@ test.describe("Half-screen desktop layout", () => {
       await expect(pinnedSidebar(page)).toHaveCount(1);
       await expect(sidebarScroll).toHaveJSProperty("scrollTop", scrollTop);
     } finally {
+      for (const workspaceId of createdWorktreeIds) {
+        await workspace.client.archiveWorkspace(workspaceId).catch(() => undefined);
+      }
       await workspace.cleanup();
     }
   });

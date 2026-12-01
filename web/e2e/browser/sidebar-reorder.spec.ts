@@ -54,18 +54,23 @@ test("projects, workspaces, and pinned chats reorder with an immediate mouse dra
   const firstProject = await seedWorkspace({ repoPrefix: "sidebar-reorder-first-" });
   const secondProject = await seedWorkspace({ repoPrefix: "sidebar-reorder-second-" });
 
+  let secondWorkspaceId: string | null = null;
   try {
     const secondWorkspace = await firstProject.client.createWorkspace({
       source: {
-        kind: "directory",
-        path: firstProject.repoPath,
+        kind: "worktree",
+        cwd: firstProject.repoPath,
         projectId: firstProject.projectId,
+        action: "branch-off",
+        baseBranch: "main",
+        worktreeSlug: "second-workspace",
       },
       title: "Second workspace",
     });
     if (!secondWorkspace.workspace) {
       throw new Error(secondWorkspace.error ?? "Failed to seed a second workspace");
     }
+    secondWorkspaceId = secondWorkspace.workspace.id;
 
     await gotoAppShell(page);
     await waitForSidebarHydration(page);
@@ -95,6 +100,9 @@ test("projects, workspaces, and pinned chats reorder with an immediate mouse dra
       pressRow,
     );
   } finally {
+    if (secondWorkspaceId) {
+      await firstProject.client.archiveWorkspace(secondWorkspaceId).catch(() => undefined);
+    }
     await firstProject.cleanup();
     await secondProject.cleanup();
   }

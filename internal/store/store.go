@@ -458,57 +458,200 @@ func (s *Store) EnsureWorkspaceForCwd(cwd string) (ProjectRecord, WorkspaceRecor
 	return *matchedProject, newWS, nil
 }
 
-// CreateWorkspaceForDirectory always mints a new workspace for an existing directory.
-//
-// Ported from createWorkspaceForDirectory in workspace-provisioning-service.ts. It is a
-// different operation from EnsureWorkspaceForCwd: opening a directory dedupes onto the
-// workspace the user already has, while creating one must not. Node's `workspace.create`
-// goes through this path, which is why two workspaces can share a checkout and stay
-// independently selectable. Deduping here collapsed every second create onto the first
-// workspace, so the new row never appeared and the returned id matched the previous one.
-//
-// The project is reused when projectID names an active one; otherwise the project owning
-// cwd is found or created, which keeps "add project" from silently producing a workspace.
+const (
+	WorkspaceConflictAlreadyExists  = "workspace_already_exists"
+	WorkspaceConflictBranchOccupied = "branch_already_occupied"
+)
+
+// WorkspaceConflictError reports that creating or restoring a workspace would violate the
+// one-active-workspace-per-branch-and-directory invariant (ADR-0001).
+type WorkspaceConflictError struct {
+	Code                string
+	ExistingWorkspaceID string
+	Cwd                 string
+	Branch              string
+	Message             string
+}
+
+func (e *WorkspaceConflictError) Error() string {
+	return e.Message
+}
+
+// FindActiveWorkspaceConflict checks whether an unarchived workspace already occupies cwd,
+// the non-Git project, or the target Git branch in the same repository.
+func (s *Store) FindActiveWorkspaceConflict(cwd, projectID, projectKind, branch, repoRootFallback, excludeWorkspaceID string) (*WorkspaceConflictError, error) {
+	absCwd := strings.TrimSpace(cwd)
+	if absCwd != "" {
+		if abs, err := filepath.Abs(absCwd); err == nil {
+			absCwd = abs
+		}
+	}
+	targetBranch := strings.TrimSpace(branch)
+	if targetBranch == "HEAD" {
+		targetBranch = ""
+	}
+	targetRepoRoot := ""
+	if absCwd != "" {
+		targetRepoRoot = gitRepoRoot(absCwd)
+		if targetBranch == "" && targetRepoRoot != "" {
+			if b, err := gitCurrentBranch(absCwd); err == nil && b != "" && b != "HEAD" {
+				targetBranch = b
+			}
+		}
+	}
+	if targetRepoRoot == "" && strings.TrimSpace(repoRootFallback) != "" {
+		fallback := strings.TrimSpace(repoRootFallback)
+		if abs, err := filepath.Abs(fallback); err == nil {
+			fallback = abs
+		}
+		targetRepoRoot = gitRepoRoot(fallback)
+		if targetRepoRoot == "" {
+			targetRepoRoot = fallback
+		}
+	}
+
+	workspaces, err := s.ListWorkspaces()
+	if err != nil {
+		return nil, err
+	}
+	for _, ws := range workspaces {
+		if ws.ArchivedAt != nil || ws.WorkspaceID == excludeWorkspaceID {
+			continue
+		}
+		if absCwd != "" && pathutil.AreEquivalent(ws.Cwd, absCwd) {
+			return &WorkspaceConflictError{
+				Code:                WorkspaceConflictAlreadyExists,
+				ExistingWorkspaceID: ws.WorkspaceID,
+				Cwd:                 ws.Cwd,
+				Branch:              targetBranch,
+				Message:             "An active workspace already exists for this directory.",
+			}, nil
+		}
+		if projectKind == "non_git" && projectID != "" && ws.ProjectID == projectID {
+			return &WorkspaceConflictError{
+				Code:                WorkspaceConflictAlreadyExists,
+				ExistingWorkspaceID: ws.WorkspaceID,
+				Cwd:                 ws.Cwd,
+				Message:             "An active workspace already exists for this project.",
+			}, nil
+		}
+		if targetBranch != "" && workspaceMatchesGitScope(ws, projectID, targetRepoRoot) {
+			wsBranch := activeWorkspaceBranch(ws)
+			if wsBranch == targetBranch {
+				return &WorkspaceConflictError{
+					Code:                WorkspaceConflictBranchOccupied,
+					ExistingWorkspaceID: ws.WorkspaceID,
+					Cwd:                 ws.Cwd,
+					Branch:              targetBranch,
+					Message:             fmt.Sprintf("Branch %q already has an active workspace.", targetBranch),
+				}, nil
+			}
+		}
+	}
+	return nil, nil
+}
+
+func workspaceMatchesGitScope(ws WorkspaceRecord, projectID, targetRepoRoot string) bool {
+	if projectID != "" && ws.ProjectID == projectID {
+		return true
+	}
+	if targetRepoRoot == "" {
+		return false
+	}
+	if ws.MainRepoRoot != nil && strings.TrimSpace(*ws.MainRepoRoot) != "" && pathutil.AreEquivalent(*ws.MainRepoRoot, targetRepoRoot) {
+		return true
+	}
+	return pathutil.AreEquivalent(ws.Cwd, targetRepoRoot)
+}
+
+func activeWorkspaceBranch(ws WorkspaceRecord) string {
+	if strings.TrimSpace(ws.Cwd) != "" {
+		if b, err := gitCurrentBranch(ws.Cwd); err == nil && b != "" && b != "HEAD" {
+			return b
+		}
+	}
+	if ws.Branch != nil {
+		b := strings.TrimSpace(*ws.Branch)
+		if b != "" && b != "HEAD" {
+			return b
+		}
+	}
+	return ""
+}
+
+func (s *Store) resolveActiveProjectForDirectory(absCwd, projectID string) (ProjectRecord, error) {
+	if projectID != "" {
+		projects, listErr := s.ListProjects()
+		if listErr != nil {
+			return ProjectRecord{}, listErr
+		}
+		for _, candidate := range projects {
+			if candidate.ProjectID == projectID {
+				if candidate.ArchivedAt != nil {
+					return ProjectRecord{}, fmt.Errorf("archived project: %s", projectID)
+				}
+				return candidate, nil
+			}
+		}
+		return ProjectRecord{}, fmt.Errorf("unknown project: %s", projectID)
+	}
+	return s.FindOrCreateProjectForDirectory(absCwd)
+}
+
+// EnsureProjectForWorktree resolves the active project for projectRoot (or projectID) without
+// creating a local checkout workspace on projectRoot.
+func (s *Store) EnsureProjectForWorktree(projectRoot, projectID string) (ProjectRecord, error) {
+	absRoot, err := filepath.Abs(projectRoot)
+	if err != nil {
+		absRoot = projectRoot
+	}
+	return s.resolveActiveProjectForDirectory(absRoot, strings.TrimSpace(projectID))
+}
+
+// CreateWorkspaceForDirectory creates a new workspace for an existing directory, enforcing the
+// one-active-workspace-per-branch-and-directory invariant (ADR-0001).
 func (s *Store) CreateWorkspaceForDirectory(cwd, title, projectID string) (ProjectRecord, WorkspaceRecord, error) {
 	absCwd, err := filepath.Abs(cwd)
 	if err != nil {
 		absCwd = cwd
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
+	trimmedProjectID := strings.TrimSpace(projectID)
 
-	var project ProjectRecord
-	if projectID != "" {
-		projects, listErr := s.ListProjects()
-		if listErr != nil {
-			return ProjectRecord{}, WorkspaceRecord{}, listErr
-		}
-		found := false
-		for _, candidate := range projects {
-			if candidate.ProjectID == projectID {
-				if candidate.ArchivedAt != nil {
-					return ProjectRecord{}, WorkspaceRecord{}, fmt.Errorf("archived project: %s", projectID)
-				}
-				project = candidate
-				found = true
-				break
-			}
-		}
-		if !found {
-			return ProjectRecord{}, WorkspaceRecord{}, fmt.Errorf("unknown project: %s", projectID)
-		}
-	} else {
-		project, err = s.FindOrCreateProjectForDirectory(absCwd)
-		if err != nil {
-			return ProjectRecord{}, WorkspaceRecord{}, err
-		}
-	}
-
-	// Placement facts come from the checkout, not from the project: a checkout of someone
-	// else's repository and a plain directory under a git project are both possible.
 	wsKind := "directory"
+	var branchPtr *string
 	if gitRepoRoot(absCwd) != "" {
 		wsKind = "local_checkout"
+		if b, bErr := gitCurrentBranch(absCwd); bErr == nil && b != "" && b != "HEAD" {
+			branchPtr = &b
+		}
 	}
+	branchName := ""
+	if branchPtr != nil {
+		branchName = *branchPtr
+	}
+
+	// Check active workspace conflicts before resolving/creating a project so a rejected call on
+	// an already-active worktree directory cannot leave an orphan standalone project behind.
+	if trimmedProjectID == "" {
+		if conflict, conflictErr := s.FindActiveWorkspaceConflict(absCwd, "", "", branchName, absCwd, ""); conflictErr != nil {
+			return ProjectRecord{}, WorkspaceRecord{}, conflictErr
+		} else if conflict != nil {
+			return ProjectRecord{}, WorkspaceRecord{}, conflict
+		}
+	}
+
+	project, err := s.resolveActiveProjectForDirectory(absCwd, trimmedProjectID)
+	if err != nil {
+		return ProjectRecord{}, WorkspaceRecord{}, err
+	}
+
+	if conflict, conflictErr := s.FindActiveWorkspaceConflict(absCwd, project.ProjectID, project.Kind, branchName, project.RootPath, ""); conflictErr != nil {
+		return ProjectRecord{}, WorkspaceRecord{}, conflictErr
+	} else if conflict != nil {
+		return ProjectRecord{}, WorkspaceRecord{}, conflict
+	}
+
 	rootCopy := absCwd
 	record := WorkspaceRecord{
 		WorkspaceID:  NewWorkspaceID(),
@@ -516,6 +659,7 @@ func (s *Store) CreateWorkspaceForDirectory(cwd, title, projectID string) (Proje
 		Cwd:          absCwd,
 		Kind:         wsKind,
 		DisplayName:  DeriveWorkspaceDisplayName(absCwd),
+		Branch:       branchPtr,
 		WorktreeRoot: &rootCopy,
 		MainRepoRoot: &rootCopy,
 		CreatedAt:    now,

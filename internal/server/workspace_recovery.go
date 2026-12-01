@@ -29,12 +29,21 @@ const (
 // RecoveryUnavailable describes why nothing can be done. The message is shown to the user as-is,
 // so it names what is missing rather than what the daemon failed to do.
 type recoveryUnavailable struct {
-	Reason  string
-	Message string
+	Reason                 string
+	Message                string
+	ConflictingWorkspaceID string
 }
 
 func unavailable(reason, message string) *recoveryUnavailable {
 	return &recoveryUnavailable{Reason: reason, Message: message}
+}
+
+func unavailableWithConflict(conflict *store.WorkspaceConflictError) *recoveryUnavailable {
+	return &recoveryUnavailable{
+		Reason:                 conflict.Code,
+		Message:                conflict.Message,
+		ConflictingWorkspaceID: conflict.ExistingWorkspaceID,
+	}
 }
 
 // isDirectory reports whether path exists and is a directory.
@@ -65,6 +74,12 @@ func (s *Server) resolveWorkspaceRecovery(workspaceID string) (map[string]any, *
 	if !prjOK {
 		return nil, unavailable("project_not_found",
 			"The project for this archived workspace no longer exists.")
+	}
+
+	if conflict, err := s.workspaceRecoveryConflict(rec, prj); err != nil {
+		return nil, unavailable("workspace_conflict_check_failed", err.Error())
+	} else if conflict != nil {
+		return nil, unavailableWithConflict(conflict)
 	}
 
 	action := recoveryActionRestore
@@ -122,17 +137,52 @@ func workspaceDisplayName(rec store.WorkspaceRecord) string {
 	return rec.DisplayName
 }
 
+func (s *Server) workspaceRecoveryConflict(rec store.WorkspaceRecord, prj store.ProjectRecord) (*store.WorkspaceConflictError, error) {
+	branch := ""
+	if rec.Branch != nil {
+		branch = strings.TrimSpace(*rec.Branch)
+	}
+	if isDirectory(rec.Cwd) {
+		if current, err := workspace.BranchName(context.Background(), rec.Cwd); err == nil {
+			if trimmed := strings.TrimSpace(current); trimmed != "" && trimmed != "HEAD" {
+				branch = trimmed
+			}
+		}
+	}
+	repoRootFallback := strings.TrimSpace(prj.RootPath)
+	if rec.MainRepoRoot != nil && strings.TrimSpace(*rec.MainRepoRoot) != "" {
+		repoRootFallback = strings.TrimSpace(*rec.MainRepoRoot)
+	}
+	return s.store.FindActiveWorkspaceConflict(rec.Cwd, rec.ProjectID, prj.Kind, branch, repoRootFallback, rec.WorkspaceID)
+}
+
 // restoreWorkspace brings an archived workspace back, recreating a deleted worktree first.
 func (s *Server) restoreWorkspace(ctx context.Context, workspaceID string) error {
 	state, refusal := s.resolveWorkspaceRecovery(workspaceID)
 	if refusal != nil {
+		if refusal.ConflictingWorkspaceID != "" {
+			return &store.WorkspaceConflictError{
+				Code:                refusal.Reason,
+				ExistingWorkspaceID: refusal.ConflictingWorkspaceID,
+				Message:             refusal.Message,
+			}
+		}
 		return fmt.Errorf("%s", refusal.Message)
 	}
 	rec, ok := s.workspaceRecord(workspaceID)
 	if !ok {
 		return fmt.Errorf("Workspace not found: %s", workspaceID)
 	}
+	prj, prjOK := s.projectForWorkspace(rec.ProjectID)
+	if !prjOK {
+		return fmt.Errorf("The project for this archived workspace no longer exists.")
+	}
 	return s.withWorktreeLifecycle(rec.Cwd, func() error {
+		if conflict, err := s.workspaceRecoveryConflict(rec, prj); err != nil {
+			return err
+		} else if conflict != nil {
+			return conflict
+		}
 		if state["action"] == recoveryActionRestore {
 			if err := s.recreateArchivedWorktree(ctx, rec); err != nil {
 				return err

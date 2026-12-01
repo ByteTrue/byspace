@@ -135,6 +135,26 @@ describe("resolveWorkspaceRouteState", () => {
     expect(
       resolve({
         recovery: {
+          kind: "unavailable",
+          recovery: {
+            kind: "unavailable",
+            workspaceId: "workspace-1",
+            reason: "branch_already_occupied",
+            message: 'Branch "feature" already has an active workspace.',
+            conflictingWorkspaceId: "workspace-active",
+          },
+        },
+      }),
+    ).toEqual({
+      kind: "recoveryUnavailable",
+      hostName: "Laptop",
+      message: 'Branch "feature" already has an active workspace.',
+      conflictingWorkspaceId: "workspace-active",
+    });
+
+    expect(
+      resolve({
+        recovery: {
           kind: "unsupportedAction",
           action: "repair_from_snapshot",
         },

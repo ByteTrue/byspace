@@ -429,6 +429,7 @@ export const zhCN: TranslationResources = {
         restoringTitle: "正在恢复 workspace",
         restoringAction: "正在恢复...",
         unavailableTitle: "Workspace 不可用",
+        openExistingAction: "打开现有工作区",
         checkFailedTitle: "无法检查 workspace",
       },
     },

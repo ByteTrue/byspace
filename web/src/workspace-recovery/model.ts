@@ -84,7 +84,11 @@ export function resolveWorkspaceRecoveryModel(input: {
     error: string | null;
     data: AuthoritativeWorkspaceRecoveryState | undefined;
   };
-  restore: { pending: boolean; error: string | null };
+  restore: {
+    pending: boolean;
+    error: string | null;
+    conflictingWorkspaceId?: string | null;
+  };
 }): WorkspaceRecoveryModel {
   const supportedRecovery = getSupportedRecovery(input.inspection.data);
   if (input.restore.pending && supportedRecovery) {
@@ -109,6 +113,18 @@ export function resolveWorkspaceRecoveryModel(input: {
   }
   if (input.inspection.data?.kind === "unavailable") {
     return { kind: "unavailable", recovery: input.inspection.data };
+  }
+  if (input.restore.conflictingWorkspaceId && supportedRecovery) {
+    return {
+      kind: "unavailable",
+      recovery: {
+        kind: "unavailable",
+        workspaceId: supportedRecovery.workspaceId,
+        reason: "workspace_conflict",
+        message: input.restore.error ?? "An active workspace already exists.",
+        conflictingWorkspaceId: input.restore.conflictingWorkspaceId,
+      },
+    };
   }
   if (input.inspection.data?.kind === "recoverable" && !supportedRecovery) {
     return { kind: "unsupportedAction", action: input.inspection.data.action };

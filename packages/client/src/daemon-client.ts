@@ -1089,6 +1089,16 @@ function relayHandshakeAuth(input: {
   return { headers: {} };
 }
 
+export class WorkspaceRecoveryConflictError extends Error {
+  readonly conflictingWorkspaceId: string;
+
+  constructor(message: string, conflictingWorkspaceId: string) {
+    super(message);
+    this.name = "WorkspaceRecoveryConflictError";
+    this.conflictingWorkspaceId = conflictingWorkspaceId;
+  }
+}
+
 export class DaemonClient {
   private readonly providerSnapshotUpdates = new ProviderSnapshotUpdates({
     fetch: (cwd) => this.requestProvidersSnapshot({ cwd }),
@@ -2850,7 +2860,11 @@ export class DaemonClient {
         timeout: 150_000,
       });
     if (!payload.accepted) {
-      throw new Error(payload.error ?? "Workspace recovery was rejected by the host");
+      const message = payload.error ?? "Workspace recovery was rejected by the host";
+      if (payload.conflictingWorkspaceId) {
+        throw new WorkspaceRecoveryConflictError(message, payload.conflictingWorkspaceId);
+      }
+      throw new Error(message);
     }
   }
 

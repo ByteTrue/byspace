@@ -81,6 +81,8 @@ export interface SeedDaemonClient {
   }): Promise<{
     workspace: SeedWorkspaceDescriptor | null;
     error: string | null;
+    errorCode?: string | null;
+    existingWorkspaceId?: string | null;
   }>;
   archiveWorkspace(workspaceId: string): Promise<{ error: string | null }>;
   /**

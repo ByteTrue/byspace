@@ -2082,6 +2082,7 @@ export const WorkspaceRecoveryStateSchema = z.discriminatedUnion("kind", [
     workspaceId: z.string(),
     reason: z.string(),
     message: z.string(),
+    conflictingWorkspaceId: z.string().optional(),
   }),
 ]);
 
@@ -2100,6 +2101,7 @@ export const WorkspaceRecoveryRestoreResponseSchema = z.object({
     workspaceId: z.string(),
     accepted: z.boolean(),
     error: z.string().nullable(),
+    conflictingWorkspaceId: z.string().optional(),
   }),
 });
 
@@ -4244,6 +4246,7 @@ export const WorkspaceCreateResponseSchema = z.object({
     setupSkippedReason: z.string().optional(),
     error: z.string().nullable(),
     errorCode: z.string().optional(),
+    existingWorkspaceId: z.string().optional(),
     requestId: z.string(),
   }),
 });

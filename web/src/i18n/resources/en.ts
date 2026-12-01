@@ -428,6 +428,7 @@ export const en = {
         restoringTitle: "Restoring workspace",
         restoringAction: "Restoring...",
         unavailableTitle: "Workspace unavailable",
+        openExistingAction: "Open existing workspace",
         checkFailedTitle: "Couldn't check workspace",
       },
     },

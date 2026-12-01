@@ -11,13 +11,19 @@ import {
   connectNewWorkspaceDaemonClient,
   expectNewWorkspaceProjectSelected,
   openGlobalNewWorkspaceComposer,
+  selectNewWorkspaceProject,
   selectWorkspaceIsolation,
   submitNewWorkspaceEmpty,
   submitNewWorkspacePrompt,
 } from "../support/helpers/new-workspace";
+import { createTempGitRepo } from "../support/helpers/workspace";
 import { getServerId } from "../support/helpers/server-id";
 import { selectSidebarStatusGrouping } from "../support/helpers/sidebar";
-import { seedWorkspace, type SeededWorkspace } from "../support/helpers/seed-client";
+import {
+  connectSeedClient,
+  seedWorkspace,
+  type SeededWorkspace,
+} from "../support/helpers/seed-client";
 import {
   expectSubagentRowVisible,
   openSubagentsTrack,
@@ -40,11 +46,12 @@ interface CreatedAgentAssertion {
 async function fetchCreatedAgentForWorkspace(
   seeded: SeededWorkspace,
   workspaceId: string,
+  expectedCwd = seeded.repoPath,
 ): Promise<CreatedAgentAssertion | null> {
   const result = await seeded.client.fetchAgents({ scope: "active" });
   const agents = result.entries
     .map((entry) => entry.agent)
-    .filter((agent) => agent.cwd === seeded.repoPath && agent.workspaceId === workspaceId);
+    .filter((agent) => agent.cwd === expectedCwd && agent.workspaceId === workspaceId);
   if (agents.length !== 1) {
     return null;
   }
@@ -160,10 +167,11 @@ test.describe("Workspace model regressions", () => {
     await client?.close().catch(() => undefined);
   });
 
-  test("same-directory workspace does not show agents owned by another workspace", async ({
+  test("separate worktree workspace does not show agents owned by local workspace", async ({
     page,
   }) => {
     const seeded = await seedWorkspace({ repoPrefix: "workspace-legacy-agents-" });
+    let secondWorkspaceId: string | null = null;
 
     try {
       const ownedAgent = await seeded.client.createAgent({
@@ -175,14 +183,22 @@ test.describe("Workspace model regressions", () => {
         model: "ten-second-stream",
       });
       const secondWorkspace = await seeded.client.createWorkspace({
-        source: { kind: "directory", path: seeded.repoPath, projectId: seeded.projectId },
+        source: {
+          kind: "worktree",
+          cwd: seeded.repoPath,
+          projectId: seeded.projectId,
+          action: "branch-off",
+          baseBranch: "main",
+          worktreeSlug: "fresh-workspace",
+        },
         title: "Fresh workspace",
       });
       if (!secondWorkspace.workspace) {
-        throw new Error(secondWorkspace.error ?? "Failed to create same-directory workspace");
+        throw new Error(secondWorkspace.error ?? "Failed to create worktree workspace");
       }
+      secondWorkspaceId = secondWorkspace.workspace.id;
 
-      await gotoWorkspace(page, secondWorkspace.workspace.id);
+      await gotoWorkspace(page, secondWorkspaceId);
 
       await expect
         .poll(() => getVisibleWorkspaceAgentTabIds(page), { timeout: 30_000 })
@@ -193,26 +209,38 @@ test.describe("Workspace model regressions", () => {
         .poll(() => getVisibleWorkspaceAgentTabIds(page), { timeout: 30_000 })
         .toContain(`workspace-tab-agent_${ownedAgent.id}`);
     } finally {
+      if (secondWorkspaceId) {
+        await seeded.client.archiveWorkspace(secondWorkspaceId).catch(() => undefined);
+      }
       await seeded.cleanup();
     }
   });
 
-  test("new agent tab in a same-directory workspace picks a default model for the saved provider", async ({
+  test("new agent tab in a separate worktree workspace picks a default model for the saved provider", async ({
     page,
   }) => {
     const seeded: SeededWorkspace = await seedWorkspace({
       repoPrefix: "workspace-new-agent-model-",
     });
+    let secondWorkspaceId: string | null = null;
 
     try {
       const secondWorkspace = await seeded.client.createWorkspace({
-        source: { kind: "directory", path: seeded.repoPath, projectId: seeded.projectId },
+        source: {
+          kind: "worktree",
+          cwd: seeded.repoPath,
+          projectId: seeded.projectId,
+          action: "branch-off",
+          baseBranch: "main",
+          worktreeSlug: "fresh-model-workspace",
+        },
         title: "Fresh workspace",
       });
       if (!secondWorkspace.workspace) {
-        throw new Error(secondWorkspace.error ?? "Failed to create same-directory workspace");
+        throw new Error(secondWorkspace.error ?? "Failed to create worktree workspace");
       }
       const workspace = secondWorkspace.workspace;
+      secondWorkspaceId = workspace.id;
 
       await page.addInitScript(() => {
         localStorage.setItem(
@@ -236,29 +264,36 @@ test.describe("Workspace model regressions", () => {
         0,
       );
       await expect
-        .poll(() => fetchCreatedAgentForWorkspace(seeded, workspace.id), {
-          timeout: 10_000,
-        })
+        .poll(
+          () => fetchCreatedAgentForWorkspace(seeded, workspace.id, workspace.workspaceDirectory),
+          {
+            timeout: 10_000,
+          },
+        )
         .toEqual({
           workspaceId: workspace.id,
           provider: "mock",
-          cwd: seeded.repoPath,
+          cwd: workspace.workspaceDirectory,
           modeId: "load-test",
           model: "five-minute-stream",
         });
     } finally {
+      if (secondWorkspaceId) {
+        await seeded.client.archiveWorkspace(secondWorkspaceId).catch(() => undefined);
+      }
       await seeded.cleanup();
     }
   });
 
-  test("local same-directory workspace with an initial prompt shows a generated title", async ({
-    page,
-  }) => {
+  test("local workspace with an initial prompt shows a generated title", async ({ page }) => {
     const serverId = getServerId();
     const seeded: SeededWorkspace = await seedWorkspace({
-      repoPrefix: "workspace-generated-local-title-",
+      repoPrefix: "workspace-generated-local-nav-",
     });
+    const emptyRepo = await createTempGitRepo("workspace-generated-local-title-");
+    const seedClient = await connectSeedClient();
     const previousConfig = await client.getDaemonConfig();
+    let emptyProjectId: string | null = null;
 
     try {
       await client.patchDaemonConfig({
@@ -266,11 +301,19 @@ test.describe("Workspace model regressions", () => {
           providers: [{ provider: "mock", model: "ten-second-stream" }],
         },
       });
+      const added = await seedClient.addProject(emptyRepo.path);
+      if (!added.project?.projectKey) {
+        throw new Error(added.error ?? "Failed to add empty project");
+      }
+      emptyProjectId = added.project.projectId;
 
       await gotoWorkspace(page, seeded.workspaceId);
       await waitForSidebarHydration(page);
       await openGlobalNewWorkspaceComposer(page);
-      await expectNewWorkspaceProjectSelected(page, seeded.projectDisplayName);
+      await selectNewWorkspaceProject(page, {
+        projectKey: added.project.projectKey,
+        projectDisplayName: added.project.projectDisplayName,
+      });
       await selectWorkspaceIsolation(page, "local");
       await submitNewWorkspacePrompt(page, "Fix login bug");
 
@@ -278,7 +321,7 @@ test.describe("Workspace model regressions", () => {
         serverId,
         client,
         previousWorkspaceId: seeded.workspaceId,
-        projectDisplayName: seeded.projectDisplayName,
+        projectDisplayName: added.project.projectDisplayName,
       });
       const createdRow = page.getByTestId(
         `sidebar-workspace-row-${serverId}:${createdWorkspace.workspaceId}`,
@@ -291,11 +334,16 @@ test.describe("Workspace model regressions", () => {
         .toBe("Fix login bug");
       await expectWorkspaceHeader(page, {
         title: "Fix login bug",
-        subtitle: seeded.projectDisplayName,
+        subtitle: added.project.projectDisplayName,
       });
       await expect(createdRow).toContainText("Fix login bug", { timeout: 30_000 });
-      expect(createdWorkspace.workspaceDirectory).toBe(seeded.workspaceDirectory);
+      expect(createdWorkspace.workspaceDirectory).toBe(emptyRepo.path);
     } finally {
+      if (emptyProjectId) {
+        await seedClient.removeProject(emptyProjectId).catch(() => undefined);
+      }
+      await seedClient.close().catch(() => undefined);
+      await emptyRepo.cleanup().catch(() => undefined);
       await client
         .patchDaemonConfig({
           metadataGeneration: {
@@ -307,23 +355,32 @@ test.describe("Workspace model regressions", () => {
     }
   });
 
-  test("running agent in one same-directory workspace only shows the loader on its owning row", async ({
+  test("running agent in one workspace only shows the loader on its owning row", async ({
     page,
   }) => {
     const serverId = getServerId();
     const seeded = await seedWorkspace({
-      repoPrefix: "workspace-same-cwd-running-",
+      repoPrefix: "workspace-running-isolation-",
     });
+    let secondWorkspaceId: string | null = null;
+    let createdWorkspaceId: string | null = null;
 
     try {
       const secondWorkspace = await seeded.client.createWorkspace({
-        source: { kind: "directory", path: seeded.repoPath, projectId: seeded.projectId },
+        source: {
+          kind: "worktree",
+          cwd: seeded.repoPath,
+          projectId: seeded.projectId,
+          action: "branch-off",
+          baseBranch: "main",
+          worktreeSlug: "sibling-running-check",
+        },
         title: "Existing sibling workspace",
       });
       if (!secondWorkspace.workspace) {
-        throw new Error(secondWorkspace.error ?? "Failed to create same-directory workspace");
+        throw new Error(secondWorkspace.error ?? "Failed to create worktree workspace");
       }
-      const secondWorkspaceId = secondWorkspace.workspace.id;
+      secondWorkspaceId = secondWorkspace.workspace.id;
 
       const runningAgent = await seeded.client.createAgent({
         provider: "mock",
@@ -356,7 +413,7 @@ test.describe("Workspace model regressions", () => {
 
       await openGlobalNewWorkspaceComposer(page);
       await expectNewWorkspaceProjectSelected(page, seeded.projectDisplayName);
-      await selectWorkspaceIsolation(page, "local");
+      await selectWorkspaceIsolation(page, "worktree");
       await submitNewWorkspaceEmpty(page);
 
       const createdWorkspace = await assertNewWorkspaceSidebarAndHeader(page, {
@@ -365,6 +422,7 @@ test.describe("Workspace model regressions", () => {
         previousWorkspaceId: seeded.workspaceId,
         projectDisplayName: seeded.projectDisplayName,
       });
+      createdWorkspaceId = createdWorkspace.workspaceId;
       const createdRowTestId = `sidebar-workspace-row-${serverId}:${createdWorkspace.workspaceId}`;
 
       await expect
@@ -376,7 +434,7 @@ test.describe("Workspace model regressions", () => {
           () =>
             fetchWorkspaceStatuses(client, [
               seeded.workspaceId,
-              secondWorkspaceId,
+              secondWorkspaceId!,
               createdWorkspace.workspaceId,
             ]),
           { timeout: 10_000 },
@@ -422,27 +480,42 @@ test.describe("Workspace model regressions", () => {
         buckets: ["running", "needs_input", "attention"],
       });
     } finally {
+      if (secondWorkspaceId) {
+        await seeded.client.archiveWorkspace(secondWorkspaceId).catch(() => undefined);
+      }
+      if (createdWorkspaceId) {
+        await seeded.client.archiveWorkspace(createdWorkspaceId).catch(() => undefined);
+      }
       await seeded.cleanup();
     }
   });
 
-  test("pending permission in one same-directory workspace marks only its own row needing input", async ({
+  test("pending permission in one workspace marks only its own row needing input", async ({
     page,
   }) => {
     const serverId = getServerId();
     const seeded = await seedWorkspace({
-      repoPrefix: "workspace-same-cwd-permission-",
+      repoPrefix: "workspace-permission-isolation-",
     });
+    let secondWorkspaceId: string | null = null;
+    let createdWorkspaceId: string | null = null;
 
     try {
       const secondWorkspace = await seeded.client.createWorkspace({
-        source: { kind: "directory", path: seeded.repoPath, projectId: seeded.projectId },
+        source: {
+          kind: "worktree",
+          cwd: seeded.repoPath,
+          projectId: seeded.projectId,
+          action: "branch-off",
+          baseBranch: "main",
+          worktreeSlug: "permission-sibling",
+        },
         title: "Permission sibling workspace",
       });
       if (!secondWorkspace.workspace) {
-        throw new Error(secondWorkspace.error ?? "Failed to create same-directory workspace");
+        throw new Error(secondWorkspace.error ?? "Failed to create worktree workspace");
       }
-      const secondWorkspaceId = secondWorkspace.workspace.id;
+      secondWorkspaceId = secondWorkspace.workspace.id;
 
       const agent = await seeded.client.createAgent({
         provider: "mock",
@@ -472,7 +545,7 @@ test.describe("Workspace model regressions", () => {
 
       await openGlobalNewWorkspaceComposer(page);
       await expectNewWorkspaceProjectSelected(page, seeded.projectDisplayName);
-      await selectWorkspaceIsolation(page, "local");
+      await selectWorkspaceIsolation(page, "worktree");
       await submitNewWorkspaceEmpty(page);
 
       const createdWorkspace = await assertNewWorkspaceSidebarAndHeader(page, {
@@ -481,6 +554,7 @@ test.describe("Workspace model regressions", () => {
         previousWorkspaceId: seeded.workspaceId,
         projectDisplayName: seeded.projectDisplayName,
       });
+      createdWorkspaceId = createdWorkspace.workspaceId;
       const createdRowTestId = `sidebar-workspace-row-${serverId}:${createdWorkspace.workspaceId}`;
 
       await expect
@@ -488,7 +562,7 @@ test.describe("Workspace model regressions", () => {
           () =>
             fetchWorkspaceStatuses(client, [
               seeded.workspaceId,
-              secondWorkspaceId,
+              secondWorkspaceId!,
               createdWorkspace.workspaceId,
             ]),
           { timeout: 10_000 },
@@ -534,6 +608,12 @@ test.describe("Workspace model regressions", () => {
         buckets: ["running", "needs_input", "attention"],
       });
     } finally {
+      if (secondWorkspaceId) {
+        await seeded.client.archiveWorkspace(secondWorkspaceId).catch(() => undefined);
+      }
+      if (createdWorkspaceId) {
+        await seeded.client.archiveWorkspace(createdWorkspaceId).catch(() => undefined);
+      }
       await seeded.cleanup();
     }
   });
@@ -543,12 +623,14 @@ test.describe("Workspace model regressions", () => {
   }) => {
     const serverId = getServerId();
     const seeded = await seedWorkspace({ repoPrefix: "workspace-cross-subagent-" });
+    let childWorkspaceId: string | null = null;
 
     try {
       const agents = await seedParentWithCrossWorkspaceSubagent(seeded, {
         parentTitle: "Parent agent",
         childTitle: "Cross-workspace subagent",
       });
+      childWorkspaceId = agents.child.workspaceId;
 
       await gotoWorkspace(page, agents.child.workspaceId);
       await waitForSidebarHydration(page);
@@ -569,6 +651,9 @@ test.describe("Workspace model regressions", () => {
       await openSubagentsTrack(page);
       await expectSubagentRowVisible(page, agents.child.id);
     } finally {
+      if (childWorkspaceId) {
+        await seeded.client.archiveWorkspace(childWorkspaceId).catch(() => undefined);
+      }
       await seeded.cleanup();
     }
   });

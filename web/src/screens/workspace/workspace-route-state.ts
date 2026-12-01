@@ -23,7 +23,12 @@ export type WorkspaceRouteState =
       hostName: string;
       recovery: Extract<WorkspaceRecoveryModel, { kind: "recoverable" }>;
     }
-  | { kind: "recoveryUnavailable"; hostName: string; message: string }
+  | {
+      kind: "recoveryUnavailable";
+      hostName: string;
+      message: string;
+      conflictingWorkspaceId?: string;
+    }
   | { kind: "recoveryInspectionFailed"; hostName: string; error: string };
 
 export function resolveWorkspaceRouteState(input: {
@@ -76,6 +81,9 @@ export function resolveWorkspaceRouteState(input: {
         kind: "recoveryUnavailable",
         hostName: input.hostName,
         message: input.recovery.recovery.message,
+        ...(input.recovery.recovery.conflictingWorkspaceId
+          ? { conflictingWorkspaceId: input.recovery.recovery.conflictingWorkspaceId }
+          : {}),
       };
     case "unsupportedAction":
       return {

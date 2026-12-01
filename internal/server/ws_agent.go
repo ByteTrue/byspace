@@ -395,21 +395,30 @@ func (s *Server) handleArchiveAgent(ctx context.Context, sink frameSink, raw jso
 		AgentID   string `json:"agentId"`
 	}
 	_ = json.Unmarshal(raw, &req)
-	if rec, _ := s.store.GetAgent(req.AgentID); rec != nil && agentlabels.IsChiefMainSession(rec.Labels) {
-		_ = sendSessionMsg(ctx, sink, "status", map[string]any{"status": "agent_archive_failed", "requestId": req.RequestID, "agentId": req.AgentID, "error": "Chief main session cannot be archived"})
-		return
+	if err := s.archiveAgentByID(ctx, req.AgentID, req.RequestID); err != nil {
+		_ = sendSessionMsg(ctx, sink, "status", map[string]any{
+			"status":    "agent_archive_failed",
+			"requestId": req.RequestID,
+			"agentId":   req.AgentID,
+			"error":     err.Error(),
+		})
+	}
+}
+
+func (s *Server) archiveAgentByID(ctx context.Context, agentID, requestID string) error {
+	if rec, _ := s.store.GetAgent(agentID); rec != nil && agentlabels.IsChiefMainSession(rec.Labels) {
+		return fmt.Errorf("Chief main session cannot be archived")
 	}
 
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	s.mu.Lock()
-	mp := s.agents[req.AgentID]
+	mp := s.agents[agentID]
 	s.mu.Unlock()
-	if err := s.archiveAgentTreeNative(ctx, req.AgentID); err != nil {
-		_ = sendSessionMsg(ctx, sink, "status", map[string]any{"status": "agent_archive_failed", "requestId": req.RequestID, "agentId": req.AgentID, "error": err.Error()})
-		return
+	if err := s.archiveAgentTreeNative(ctx, agentID); err != nil {
+		return err
 	}
 	s.mu.Lock()
-	delete(s.agents, req.AgentID)
+	delete(s.agents, agentID)
 	s.mu.Unlock()
 
 	if mp != nil && mp.session != nil {
@@ -420,7 +429,7 @@ func (s *Server) handleArchiveAgent(ctx context.Context, sink frameSink, raw jso
 		}
 		_ = mp.session.Close()
 	}
-	if rec, _ := s.store.GetAgent(req.AgentID); rec != nil {
+	if rec, _ := s.store.GetAgent(agentID); rec != nil {
 		// BuildArchivedAgentRecord normalizes the status and clears attention; writing the fields
 		// by hand is what left an archived agent with a permanent unread dot.
 		archived := store.BuildArchivedAgentRecord(*rec, now)
@@ -433,15 +442,16 @@ func (s *Server) handleArchiveAgent(ctx context.Context, sink frameSink, raw jso
 	}
 	// Archiving a conversation must not leave its subagents running: they would keep spending
 	// tokens and holding provider processes for a conversation the user removed.
-	s.cascadeArchiveChildren(req.AgentID)
+	s.cascadeArchiveChildren(agentID)
 
 	// Broadcast rather than reply: the client that asked waits for `agent_archived` with its own
 	// requestId, and every other socket needs the same fact to prune the tab.
 	s.broadcastSessionMsg("agent_archived", map[string]any{
-		"agentId":    req.AgentID,
+		"agentId":    agentID,
 		"archivedAt": now,
-		"requestId":  req.RequestID,
+		"requestId":  requestID,
 	})
+	return nil
 }
 
 // mergeLabelPatch applies a label write on top of the agent's current labels.
@@ -700,7 +710,7 @@ func (s *Server) handleCreateBySpaceWorktree(ctx context.Context, sink frameSink
 	}
 
 	wtBase := filepath.Join(s.homeDir, "worktrees")
-	prj, _, err := s.ensureWorkspaceForCwd(req.Cwd)
+	prj, err := s.ensureProjectForWorktreeSource(req.Cwd, req.ProjectID)
 	if err != nil {
 		_ = sendSessionMsg(ctx, sink, "create_byspace_worktree_response", map[string]any{
 			"workspace": nil, "error": err.Error(), "errorCode": "project_register_failed", "setupTerminalId": nil, "requestId": req.RequestID,
@@ -742,6 +752,17 @@ func (s *Server) handleCreateBySpaceWorktree(ctx context.Context, sink frameSink
 		})
 		return
 	}
+	if conflict, cErr := s.store.FindActiveWorkspaceConflict(wtPath, prj.ProjectID, prj.Kind, worktreeTargetBranch(intent), prj.RootPath, ""); cErr != nil {
+		_ = sendSessionMsg(ctx, sink, "create_byspace_worktree_response", map[string]any{
+			"workspace": nil, "error": cErr.Error(), "errorCode": "worktree_create_failed", "setupTerminalId": nil, "requestId": req.RequestID,
+		})
+		return
+	} else if conflict != nil {
+		_ = sendSessionMsg(ctx, sink, "create_byspace_worktree_response", map[string]any{
+			"workspace": nil, "error": conflict.Error(), "errorCode": conflict.Code, "setupTerminalId": nil, "requestId": req.RequestID,
+		})
+		return
+	}
 	unlock := s.lockWorktreeLifecycle(wtPath)
 	locked := true
 	defer func() {
@@ -757,6 +778,21 @@ func (s *Server) handleCreateBySpaceWorktree(ctx context.Context, sink frameSink
 			"errorCode":       "worktree_create_failed",
 			"setupTerminalId": nil,
 			"requestId":       req.RequestID,
+		})
+		return
+	}
+	if conflict, cErr := s.store.FindActiveWorkspaceConflict(wtPath, prj.ProjectID, prj.Kind, branch, prj.RootPath, ""); cErr != nil || conflict != nil {
+		_ = workspace.RemoveWorktreeFromDisk(ctx, wtPath)
+		errMsg := ""
+		errCode := "worktree_create_failed"
+		if conflict != nil {
+			errMsg = conflict.Error()
+			errCode = conflict.Code
+		} else {
+			errMsg = cErr.Error()
+		}
+		_ = sendSessionMsg(ctx, sink, "create_byspace_worktree_response", map[string]any{
+			"workspace": nil, "error": errMsg, "errorCode": errCode, "setupTerminalId": nil, "requestId": req.RequestID,
 		})
 		return
 	}

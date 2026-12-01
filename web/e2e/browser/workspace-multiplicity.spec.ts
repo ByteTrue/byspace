@@ -16,10 +16,10 @@ import { openFilesPanel } from "../support/helpers/workspace-tabs";
 import { projectEquivalenceViewKey } from "../support/helpers/project-view-key";
 import { waitForSidebarHydration } from "../support/helpers/workspace-ui";
 
-// Model B reshape: a workspace is the unit, its isolation (local checkout or
-// worktree) is a CHOICE at creation, and creation NEVER dedupes by
-// directory. These specs drive the real creation UI (workspace-create-* test
-// IDs) to prove a single directory can back any number of workspaces.
+// One Workspace per Branch: a single directory or branch backs at most one
+// active workspace per host, while distinct worktrees under the same project
+// each get their own workspace. These specs verify both the 1:1 enforcement
+// and distinct worktree creation through the real UI and daemon.
 
 function workspaceRowTestId(workspaceId: string): string {
   return `sidebar-workspace-row-${getServerId()}:${workspaceId}`;
@@ -71,9 +71,7 @@ test.describe("Workspace multiplicity creation flow", () => {
     await client?.close().catch(() => undefined);
   });
 
-  test("two Local workspaces share one git checkout and both are independently selectable", async ({
-    page,
-  }) => {
+  test("rejects a second Local workspace on an already active git checkout", async ({ page }) => {
     const seeded: SeededWorkspace = await seedWorkspace({
       repoPrefix: "multiplicity-local-git-",
     });
@@ -84,37 +82,37 @@ test.describe("Workspace multiplicity creation flow", () => {
         projectDisplayName: seeded.projectDisplayName,
       };
 
+      const duplicate = await seeded.client.createWorkspace({
+        source: {
+          kind: "directory",
+          path: seeded.repoPath,
+          projectId: seeded.projectId,
+        },
+        title: "Duplicate local",
+      });
+      expect(duplicate.workspace).toBeNull();
+      expect(duplicate.errorCode).toBe("workspace_already_exists");
+      expect(duplicate.existingWorkspaceId).toBe(seeded.workspaceId);
+
       await gotoAppShell(page);
       await waitForSidebarHydration(page);
       await expect(page.getByTestId(workspaceRowTestId(seeded.workspaceId))).toBeVisible({
         timeout: 30_000,
       });
 
-      const second = await createWorkspaceViaUi(page, {
-        project,
-        isolation: "local",
-        previousWorkspaceId: seeded.workspaceId,
-        client,
-      });
+      await openGlobalNewWorkspaceComposer(page);
+      await selectNewWorkspaceProject(page, project);
+      await selectWorkspaceIsolation(page, "local");
+      await submitNewWorkspaceEmpty(page);
 
-      // A second workspace was minted on the SAME checkout — creation did not
-      // dedupe the directory away.
-      expect(second.workspaceId).not.toBe(seeded.workspaceId);
-      expect(second.workspaceDirectory).toBe(seeded.workspaceDirectory);
+      await expect(page).toHaveURL(/\/new(?:\?.*)?$/);
+      await expect(page.locator("p.text-destructive").first()).toBeVisible({ timeout: 30_000 });
 
-      // Both rows live under the same project and are distinct.
-      const firstRow = page.getByTestId(workspaceRowTestId(seeded.workspaceId));
-      const secondRow = page.getByTestId(workspaceRowTestId(second.workspaceId));
-      await expect(firstRow).toBeVisible({ timeout: 30_000 });
-      await expect(secondRow).toBeVisible({ timeout: 30_000 });
-      await expect(secondRow).toContainText(second.workspaceName);
+      const projectWorkspaces = (
+        await seeded.client.fetchWorkspaces({ filter: { projectId: seeded.projectId } })
+      ).entries;
+      expect(projectWorkspaces.map((entry) => entry.id)).toEqual([seeded.workspaceId]);
 
-      // Selecting the second workspace shows the shared checkout's files.
-      await gotoWorkspace(page, second.workspaceId);
-      await openFilesTab(page);
-      await expectExplorerEntryVisible(page, "README.md");
-
-      // Selecting the first workspace shows the SAME shared directory data.
       await gotoWorkspace(page, seeded.workspaceId);
       await openFilesTab(page);
       await expectExplorerEntryVisible(page, "README.md");
@@ -170,7 +168,7 @@ test.describe("Workspace multiplicity creation flow", () => {
     }
   });
 
-  test("two Local workspaces appear under the same non-git project", async ({ page }) => {
+  test("rejects a second workspace on an occupied non-git project", async ({ page }) => {
     const seeded: SeededWorkspace = await seedWorkspace({
       repoPrefix: "multiplicity-local-nongit-",
       git: false,
@@ -182,10 +180,20 @@ test.describe("Workspace multiplicity creation flow", () => {
         projectDisplayName: seeded.projectDisplayName,
       };
 
+      const duplicate = await seeded.client.createWorkspace({
+        source: {
+          kind: "directory",
+          path: seeded.repoPath,
+          projectId: seeded.projectId,
+        },
+        title: "Duplicate non-git",
+      });
+      expect(duplicate.workspace).toBeNull();
+      expect(duplicate.errorCode).toBe("workspace_already_exists");
+      expect(duplicate.existingWorkspaceId).toBe(seeded.workspaceId);
+
       await gotoAppShell(page);
       await waitForSidebarHydration(page);
-      // Model B: a non-git project is an expandable parent like any other, with
-      // its single workspace already rendered as its own row underneath.
       await expect(
         page.getByTestId(`sidebar-project-row-${projectEquivalenceViewKey(seeded.projectKey)}`),
       ).toBeVisible({ timeout: 30_000 });
@@ -193,28 +201,16 @@ test.describe("Workspace multiplicity creation flow", () => {
         timeout: 30_000,
       });
 
-      const second = await createWorkspaceViaUi(page, {
-        project,
-        // Non-git project: no Isolation control, isolation is implicitly local.
-        isolation: null,
-        previousWorkspaceId: seeded.workspaceId,
-        client,
-      });
+      await openGlobalNewWorkspaceComposer(page);
+      await selectNewWorkspaceProject(page, project);
+      await submitNewWorkspaceEmpty(page);
 
-      expect(second.workspaceId).not.toBe(seeded.workspaceId);
-      expect(second.workspaceDirectory).toBe(seeded.workspaceDirectory);
-
-      // Both the original and the new workspace render as distinct rows under
-      // the same expandable parent.
-      await expect(
-        page.getByTestId(`sidebar-project-row-${projectEquivalenceViewKey(seeded.projectKey)}`),
-      ).toBeVisible({ timeout: 30_000 });
-      await expect(page.getByTestId(workspaceRowTestId(seeded.workspaceId))).toBeVisible({
-        timeout: 30_000,
-      });
-      const secondRow = page.getByTestId(workspaceRowTestId(second.workspaceId));
-      await expect(secondRow).toBeVisible({ timeout: 30_000 });
-      await expect(secondRow).toContainText(second.workspaceName);
+      await expect(page).toHaveURL(/\/new(?:\?.*)?$/);
+      await expect(page.locator("p.text-destructive").first()).toBeVisible({ timeout: 30_000 });
+      const projectWorkspaces = (
+        await seeded.client.fetchWorkspaces({ filter: { projectId: seeded.projectId } })
+      ).entries;
+      expect(projectWorkspaces.map((entry) => entry.id)).toEqual([seeded.workspaceId]);
     } finally {
       await seeded.cleanup();
     }

@@ -2204,7 +2204,7 @@ func (s *Server) handleWorkspaceCreate(ctx context.Context, sink frameSink, raw 
 			})
 			return
 		}
-		s.handleWorkspaceCreateFromWorktree(ctx, sink, req.RequestID, projectRoot, req.Title, worktreeSourceIntentInput(req.Source.Action, req.Source.RefName,
+		s.handleWorkspaceCreateFromWorktree(ctx, sink, req.RequestID, projectRoot, req.Source.ProjectID, req.Title, worktreeSourceIntentInput(req.Source.Action, req.Source.RefName,
 			req.Source.BaseBranch, req.Source.BranchName, req.Source.WorktreeSlug,
 			req.Source.CheckoutSource), req.FirstAgentContext)
 		return
@@ -2222,12 +2222,20 @@ func (s *Server) handleWorkspaceCreate(ctx context.Context, sink frameSink, raw 
 	}
 	prj, ws, err := s.createWorkspaceForDirectory(cwd, workspaceCreateTitle(req.Title, req.FirstAgentContext), req.Source.ProjectID)
 	if err != nil {
-		_ = sendSessionMsg(ctx, sink, "workspace.create.response", map[string]any{
+		resp := map[string]any{
 			"requestId":       req.RequestID,
 			"workspace":       nil,
 			"setupTerminalId": nil,
 			"error":           err.Error(),
-		})
+		}
+		var conflict *store.WorkspaceConflictError
+		if errors.As(err, &conflict) {
+			resp["errorCode"] = conflict.Code
+			if conflict.ExistingWorkspaceID != "" {
+				resp["existingWorkspaceId"] = conflict.ExistingWorkspaceID
+			}
+		}
+		_ = sendSessionMsg(ctx, sink, "workspace.create.response", resp)
 		return
 	}
 	s.adoptWorktreePlacement(ctx, &ws)
@@ -2548,7 +2556,7 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 
 	worktreeRequested := (req.Worktree != nil && strings.TrimSpace(req.Worktree.Mode) != "") || strings.TrimSpace(req.WorktreeName) != ""
 	if worktreeRequested && cwd != "" {
-		if _, _, ensureErr := s.ensureWorkspaceForCwd(cwd); ensureErr != nil {
+		if _, ensureErr := s.ensureProjectForWorktreeSource(cwd, ""); ensureErr != nil {
 			_ = sendSessionMsg(ctx, sink, "status", map[string]any{
 				"status": "agent_create_failed", "requestId": req.RequestID, "error": ensureErr.Error(),
 			})

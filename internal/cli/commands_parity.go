@@ -618,10 +618,11 @@ func runWorkspaceGroupCmd(args []string, stdout io.Writer) error {
 		if cwd == "" {
 			cwd, _ = os.Getwd()
 		}
-		createRequest := map[string]any{"type": "workspace.create.request", "requestId": "cli_wc", "cwd": cwd, "source": map[string]any{"kind": "path", "path": cwd}}
+		source := map[string]any{"kind": "directory", "path": cwd}
 		if project := strings.TrimSpace(*wsProject); project != "" {
-			createRequest["projectId"] = project
+			source["projectId"] = project
 		}
+		createRequest := map[string]any{"type": "workspace.create.request", "requestId": "cli_wc", "source": source}
 		if title := strings.TrimSpace(*wsTitle); title != "" {
 			createRequest["title"] = title
 		}
@@ -629,6 +630,9 @@ func runWorkspaceGroupCmd(args []string, stdout io.Writer) error {
 		resp, err := waitSessionResp(ctx, ws, "workspace.create.response", "")
 		if err != nil {
 			return err
+		}
+		if errStr, _ := resp["error"].(string); errStr != "" {
+			return errors.New(errStr)
 		}
 		b, _ := json.MarshalIndent(resp["workspace"], "", "  ")
 		fmt.Fprintln(stdout, string(b))

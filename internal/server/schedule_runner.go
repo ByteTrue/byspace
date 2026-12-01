@@ -13,6 +13,7 @@ import (
 	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
 	agenttitle "github.com/ByteTrue/byspace/internal/agent/title"
+	"github.com/ByteTrue/byspace/internal/pathutil"
 	"github.com/ByteTrue/byspace/internal/schedule"
 	"github.com/ByteTrue/byspace/internal/store"
 	"github.com/ByteTrue/byspace/internal/workspace"
@@ -37,6 +38,11 @@ func (s *Server) scheduleHooks() schedule.Hooks {
 			return err == nil && record != nil && record.ArchivedAt == nil
 		},
 		ArchiveWorkspace: func(workspaceID string) error {
+			// Interrupted runs on startup: only archive isolated worktree run workspaces automatically;
+			// local workspaces may be owned/reused by the user and must never be archived by restart cleanup.
+			if ws, ok := s.workspaceRecord(workspaceID); !ok || ws.Kind != "worktree" {
+				return nil
+			}
 			_, _, _, _ = s.archiveWorkspaces(context.Background(), []string{workspaceID}, time.Now().UTC().Format(time.RFC3339Nano))
 			return nil
 		},
@@ -72,21 +78,29 @@ func (s *Server) executeScheduledRun(ctx context.Context, sched schedule.StoredS
 	}
 
 	var ws *store.WorkspaceRecord
+	var createdWorkspace bool
 	var agentID *string
 	defer func() {
 		if ws == nil || !schedule.ShouldArchiveRunWorkspace(agentID, config.ArchiveOnFinish) {
 			return
 		}
-		// The run's own workspace, never the project's: the run created it, and it goes once the run
-		// is over unless the schedule asked to keep it for inspection.
-		_, _, _, _ = s.archiveWorkspaces(context.Background(), []string{ws.WorkspaceID}, time.Now().UTC().Format(time.RFC3339Nano))
+		if createdWorkspace {
+			// The run's own workspace, never the project's: the run created it, and it goes once the run
+			// is over unless the schedule asked to keep it for inspection.
+			_, _, _, _ = s.archiveWorkspaces(context.Background(), []string{ws.WorkspaceID}, time.Now().UTC().Format(time.RFC3339Nano))
+			return
+		}
+		if agentID != nil {
+			_ = s.archiveAgentByID(context.Background(), *agentID, "")
+		}
 	}()
 
-	created, err := s.createScheduleRunWorkspace(ctx, *config, sched.Prompt)
+	created, ownedByRun, err := s.createScheduleRunWorkspace(ctx, *config, sched.Prompt)
 	if err != nil {
 		return schedule.ExecutionResult{}, err
 	}
 	ws = &created
+	createdWorkspace = ownedByRun
 	run.RecordWorkspace(ws.WorkspaceID, nil)
 
 	mp, err := s.startScheduledAgent(sched, run.ID, *config, *ws)
@@ -172,26 +186,49 @@ func assertScheduleCwdDirectory(cwd string) error {
 	return nil
 }
 
-// createScheduleRunWorkspace creates the workspace one run works in.
-func (s *Server) createScheduleRunWorkspace(ctx context.Context, config schedule.TargetConfig, prompt string) (store.WorkspaceRecord, error) {
+// createScheduleRunWorkspace resolves or creates the workspace one run works in, reporting
+// whether this run created a fresh workspace (true) or reused an existing active one (false).
+func (s *Server) createScheduleRunWorkspace(ctx context.Context, config schedule.TargetConfig, prompt string) (store.WorkspaceRecord, bool, error) {
 	firstAgentContext := map[string]any{"prompt": prompt}
 	if config.Isolation == "worktree" {
 		ws, _, err := s.createWorktreeWorkspace(ctx, config.Cwd, nil, workspace.WorktreeIntentInput{}, firstAgentContext)
 		if err != nil {
-			return store.WorkspaceRecord{}, err
+			return store.WorkspaceRecord{}, false, err
 		}
 		s.scheduleWorkspaceAutoName(ws.WorkspaceID, ws.Cwd, prompt)
-		return ws, nil
+		return ws, true, nil
+	}
+	if existing, ok := s.findActiveWorkspaceByDirectory(config.Cwd); ok {
+		return existing, false, nil
 	}
 	prj, ws, err := s.createWorkspaceForDirectory(config.Cwd, workspaceCreateTitle(nil, firstAgentContext), "")
 	if err != nil {
-		return store.WorkspaceRecord{}, err
+		var conflict *store.WorkspaceConflictError
+		if errors.As(err, &conflict) && conflict.ExistingWorkspaceID != "" {
+			if existing, ok := s.workspaceRecord(conflict.ExistingWorkspaceID); ok && existing.ArchivedAt == nil {
+				return existing, false, nil
+			}
+		}
+		return store.WorkspaceRecord{}, false, err
 	}
 	s.adoptWorktreePlacement(ctx, &ws)
 	s.announceProject(prj)
 	s.broadcastWorkspaceUpsertStatus(ws, prj, createdWorkspaceStatusOverride(firstAgentContext))
 	s.scheduleWorkspaceAutoName(ws.WorkspaceID, ws.Cwd, prompt)
-	return ws, nil
+	return ws, true, nil
+}
+
+func (s *Server) findActiveWorkspaceByDirectory(cwd string) (store.WorkspaceRecord, bool) {
+	workspaces, err := s.store.ListWorkspaces()
+	if err != nil {
+		return store.WorkspaceRecord{}, false
+	}
+	for _, ws := range workspaces {
+		if ws.ArchivedAt == nil && pathutil.AreEquivalent(ws.Cwd, cwd) {
+			return ws, true
+		}
+	}
+	return store.WorkspaceRecord{}, false
 }
 
 // startScheduledAgent creates the run's agent with the schedule's config.

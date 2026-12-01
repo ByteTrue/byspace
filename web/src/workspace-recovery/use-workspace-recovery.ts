@@ -1,4 +1,5 @@
 import { useCallback, useMemo } from "react";
+import { WorkspaceRecoveryConflictError } from "@bytetrue/client/internal/daemon-client";
 import { useMutation } from "@tanstack/react-query";
 import { useFetchQuery } from "@/data/query";
 import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
@@ -83,6 +84,10 @@ export function useWorkspaceRecovery(input: {
         restore: {
           pending: restoreMutation.isPending,
           error: restoreMutation.isError ? toErrorMessage(restoreMutation.error) : null,
+          conflictingWorkspaceId:
+            restoreMutation.error instanceof WorkspaceRecoveryConflictError
+              ? restoreMutation.error.conflictingWorkspaceId
+              : null,
         },
       }),
     [
