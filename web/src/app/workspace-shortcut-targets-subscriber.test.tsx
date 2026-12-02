@@ -82,10 +82,8 @@ describe("WorkspaceShortcutTargetsSubscriber", () => {
     });
     useSidebarOrderStore.setState({
       projectOrder: [],
-      workspaceOrderByProject: {},
     });
     useSidebarViewStore.setState({
-      groupMode: "project",
       hostFilters: [],
     });
 
@@ -135,9 +133,8 @@ describe("WorkspaceShortcutTargetsSubscriber", () => {
     ]);
   });
 
-  it("publishes status-mode shortcut targets in visual status order", async () => {
+  it("publishes active workspaces in urgency order ahead of done workspaces", async () => {
     act(() => {
-      useSidebarViewStore.getState().setGroupMode("status");
       seedRuntimeWorkspaces(
         "srv",
         new Map([
@@ -205,7 +202,7 @@ describe("WorkspaceShortcutTargetsSubscriber", () => {
     ]);
   });
 
-  it("publishes shortcut targets from the visible host filter in project and status modes", async () => {
+  it("publishes shortcut targets from the visible host filter", async () => {
     act(() => {
       setHostProfiles([hostProfile("host-a"), hostProfile("host-b")]);
       useSessionStore.getState().initializeSession("host-a", null as unknown as DaemonClient);
@@ -229,14 +226,6 @@ describe("WorkspaceShortcutTargetsSubscriber", () => {
           <WorkspaceShortcutTargetsSubscriber enabled={true} />
         </SidebarModelProvider>,
       );
-    });
-
-    expect(useKeyboardShortcutsStore.getState().sidebarShortcutWorkspaceTargets).toEqual([
-      { serverId: "host-b", workspaceId: "b-1" },
-    ]);
-
-    await act(async () => {
-      useSidebarViewStore.getState().setGroupMode("status");
     });
 
     expect(useKeyboardShortcutsStore.getState().sidebarShortcutWorkspaceTargets).toEqual([

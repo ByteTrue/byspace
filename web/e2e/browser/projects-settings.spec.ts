@@ -168,40 +168,14 @@ async function readProjectConfigFile(project: ProjectsSettingsProject): Promise<
   return readFile(path.join(project.path, "byspace.json"), "utf8");
 }
 
-// Returns the project's *view key* — what the sidebar keys its rows by, which for an
-// equivalence view is the project key and not the daemon project id. Daemon calls need
-// `resolveProjectId` instead.
-async function addProjectFromSidebar(page: Page, projectPath: string): Promise<string> {
+async function addProjectFromPicker(page: Page, projectPath: string): Promise<void> {
   await openAddProjectFlow(page);
   await chooseAddProjectMethod(page, "directory-search");
 
   const input = addProjectFlowInput(page);
   await input.fill(projectPath);
   await page.keyboard.press("Enter");
-
-  const projectRow = page
-    .locator('[data-testid^="sidebar-project-row-"]')
-    .filter({ hasText: path.basename(projectPath) })
-    .first();
-  await expect(projectRow).toBeVisible({ timeout: 30_000 });
-
-  const testId = await projectRow.getAttribute("data-testid");
-  expect(testId).not.toBeNull();
-  return testId!.replace("sidebar-project-row-", "");
-}
-
-async function openProjectSettingsFromSidebar(page: Page, projectId: string): Promise<void> {
-  const projectRow = page.getByTestId(`sidebar-project-row-${projectId}`);
-  await expect(projectRow).toBeVisible({ timeout: 30_000 });
-  await projectRow.hover();
-
-  const kebab = page.getByTestId(`sidebar-project-kebab-${projectId}`);
-  await expect(kebab).toBeVisible({ timeout: 10_000 });
-  await kebab.click();
-
-  const openSettingsItem = page.getByTestId(`sidebar-project-menu-open-settings-${projectId}`);
-  await expect(openSettingsItem).toBeVisible({ timeout: 10_000 });
-  await openSettingsItem.click();
+  await expect(page).toHaveURL(/\/new\?.*projectId=/u, { timeout: 30_000 });
 }
 
 test.describe("Projects settings", () => {
@@ -274,9 +248,7 @@ test.describe("Projects settings", () => {
     }
   });
 
-  test("freshly-added project with no workspace is editable from the sidebar without a reload", async ({
-    page,
-  }) => {
+  test("freshly-added project with no workspace is editable without a reload", async ({ page }) => {
     const repo = await createTempGitRepo("projects-settings-empty-");
     const client = await connectSeedClient();
     let projectId: string | null = null;
@@ -284,13 +256,14 @@ test.describe("Projects settings", () => {
     try {
       await gotoAppShell(page);
 
-      const projectViewKey = await addProjectFromSidebar(page, repo.path);
+      await addProjectFromPicker(page, repo.path);
       // Resolve before asserting: a failure below must still leave cleanup a real id to remove.
       projectId = await resolveProjectId(client, repo.path);
-      await openProjectSettingsFromSidebar(page, projectViewKey);
+      await page.getByTestId("sidebar-settings").click();
+      await page.getByRole("button", { name: "Projects", exact: true }).click();
+      await openProjectSettings(page, path.basename(repo.path));
 
       await expectProjectSettingsFormVisible(page);
-      await expect(page.getByTestId("project-settings-back-button")).not.toBeVisible();
     } finally {
       if (projectId) {
         await client.removeProject(projectId).catch(() => undefined);

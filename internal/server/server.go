@@ -34,6 +34,7 @@ import (
 	"github.com/ByteTrue/byspace/internal/gitdiff"
 	"github.com/ByteTrue/byspace/internal/home"
 	"github.com/ByteTrue/byspace/internal/hostsync"
+	"github.com/ByteTrue/byspace/internal/naming"
 	"github.com/ByteTrue/byspace/internal/schedule"
 	"github.com/ByteTrue/byspace/internal/store"
 	"github.com/ByteTrue/byspace/internal/terminal"
@@ -232,7 +233,15 @@ type Server struct {
 	// row would turn one response into N record scans. Refreshed wherever an agent or a
 	// pending permission changes.
 	workspaceStatusBuckets map[string]string
-	clients                map[frameSink]bool
+	// workspaceStatusEnteredAt and workspaceActivityAt cache the RFC3339 transition and latest
+	// activity timestamps per workspace so live sidebar buckets and Done rows sort by recency.
+	workspaceStatusEnteredAt map[string]string
+	workspaceActivityAt      map[string]string
+	checkoutShortHeadSHAs    map[string]string
+	// pendingInitialAgentDeadlines keeps newly created workspaces paired with an initial
+	// agent request in the Running bucket until the agent record lands or the grace window expires.
+	pendingInitialAgentDeadlines map[string]time.Time
+	clients                      map[frameSink]bool
 	// timelineViews holds each socket's viewed-agent set from
 	// agent.timeline.set_subscription.request. It scopes agent_stream to the chats a
 	// client is actually showing; without it every socket receives every agent's tokens.
@@ -380,6 +389,11 @@ type Server struct {
 	providerCatalogBuilding map[string]bool
 	// providerCatalogProbeTimeout shortens a probe attempt in tests; zero uses the 30s default.
 	providerCatalogProbeTimeout time.Duration
+
+	namingGenerator naming.Generator
+	autoNameMu      sync.Mutex
+	autoNameFlights map[string]*autoNameFlight
+	autoNameWg      sync.WaitGroup
 }
 
 // New creates and initializes a BySpace daemon Server rooted at opts.HomeDir.
@@ -1910,9 +1924,6 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 	case "archive_workspace_request", "byspace_worktree_archive_request":
 		s.handleArchiveWorkspace(ctx, sink, base.Type, raw)
 
-	case "workspace.title.set.request":
-		s.handleWorkspaceTitleSet(ctx, sink, raw)
-
 	case "workspace.pin.set.request":
 		s.handleWorkspacePinSet(ctx, sink, raw)
 
@@ -2155,8 +2166,7 @@ func (s *Server) handleFetchWorkspaces(ctx context.Context, sink frameSink, raw 
 
 func (s *Server) handleWorkspaceCreate(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var req struct {
-		RequestID string  `json:"requestId"`
-		Title     *string `json:"title"`
+		RequestID string `json:"requestId"`
 		// Cwd is what the CLI sends; Source.Path is what the web client sends. Both name the directory to
 		// open, and reading only one of them silently opened the daemon's own working directory instead —
 		// the workspace appeared, just in the wrong place, with the requested path dropped.
@@ -2204,7 +2214,7 @@ func (s *Server) handleWorkspaceCreate(ctx context.Context, sink frameSink, raw 
 			})
 			return
 		}
-		s.handleWorkspaceCreateFromWorktree(ctx, sink, req.RequestID, projectRoot, req.Title, worktreeSourceIntentInput(req.Source.Action, req.Source.RefName,
+		s.handleWorkspaceCreateFromWorktree(ctx, sink, req.RequestID, projectRoot, req.Source.ProjectID, worktreeSourceIntentInput(req.Source.Action, req.Source.RefName,
 			req.Source.BaseBranch, req.Source.BranchName, req.Source.WorktreeSlug,
 			req.Source.CheckoutSource), req.FirstAgentContext)
 		return
@@ -2220,14 +2230,22 @@ func (s *Server) handleWorkspaceCreate(ctx context.Context, sink frameSink, raw 
 		})
 		return
 	}
-	prj, ws, err := s.createWorkspaceForDirectory(cwd, workspaceCreateTitle(req.Title, req.FirstAgentContext), req.Source.ProjectID)
+	prj, ws, err := s.createWorkspaceForDirectory(cwd, req.Source.ProjectID)
 	if err != nil {
-		_ = sendSessionMsg(ctx, sink, "workspace.create.response", map[string]any{
+		resp := map[string]any{
 			"requestId":       req.RequestID,
 			"workspace":       nil,
 			"setupTerminalId": nil,
 			"error":           err.Error(),
-		})
+		}
+		var conflict *store.WorkspaceConflictError
+		if errors.As(err, &conflict) {
+			resp["errorCode"] = conflict.Code
+			if conflict.ExistingWorkspaceID != "" {
+				resp["existingWorkspaceId"] = conflict.ExistingWorkspaceID
+			}
+		}
+		_ = sendSessionMsg(ctx, sink, "workspace.create.response", resp)
 		return
 	}
 	s.adoptWorktreePlacement(ctx, &ws)
@@ -2240,6 +2258,9 @@ func (s *Server) handleWorkspaceCreate(ctx context.Context, sink frameSink, raw 
 		setupSkippedReason = "local directory: setup runs only for BySpace-created worktrees"
 	}
 
+	if req.FirstAgentContext != nil {
+		s.markPendingInitialAgent(ws.WorkspaceID)
+	}
 	respPayload := map[string]any{
 		"requestId":       req.RequestID,
 		"workspace":       s.workspaceDescriptor(ws, prj),
@@ -2259,24 +2280,6 @@ func (s *Server) handleWorkspaceCreate(ctx context.Context, sink frameSink, raw 
 		respPayload["firstAgentContext"] = req.FirstAgentContext
 	}
 	_ = sendSessionMsg(ctx, sink, "workspace.create.response", respPayload)
-}
-
-// workspaceCreateTitle picks the workspace's initial title.
-//
-// Ported from createWorkspaceForDirectory's title argument, which the request fills from
-// `resolveFirstAgentPromptTitle`: an explicit request title wins, otherwise the first line of the
-// first agent's prompt becomes a provisional title so the created workspace is named after what
-// the user asked for rather than after its directory. The auto-name pass replaces it later, and
-// recognizes it as derived because it equals firstPromptLine(prompt).
-func workspaceCreateTitle(explicit *string, firstAgentContext any) string {
-	if explicit != nil && strings.TrimSpace(*explicit) != "" {
-		return strings.TrimSpace(*explicit)
-	}
-	ctxMap, ok := firstAgentContext.(map[string]any)
-	if !ok {
-		return ""
-	}
-	return firstPromptLine(firstAgentContextSeed(ctxMap))
 }
 
 func (s *Server) handleFetchAgents(ctx context.Context, sink frameSink, reqType string, raw json.RawMessage) {
@@ -2402,13 +2405,19 @@ func (s *Server) handleFetchAgents(ctx context.Context, sink frameSink, reqType 
 		var branch any
 		ws, hasWorkspace := wsByID[rec.WorkspaceID]
 		if hasWorkspace {
-			wsName = ws.DisplayName
 			if ws.Branch != nil {
 				branch = *ws.Branch
 			}
-			if prj, ok := prjByID[ws.ProjectID]; ok {
+			prj, hasPrj := prjByID[ws.ProjectID]
+			if hasPrj {
 				projKey = prj.RootPath
 				projName = prj.DisplayName
+				if prj.CustomName != nil && strings.TrimSpace(*prj.CustomName) != "" {
+					projName = strings.TrimSpace(*prj.CustomName)
+				}
+				wsName = deriveWorkspaceDescriptorName(ws, projName, prj.Kind, ws.Kind)
+			} else {
+				wsName = deriveWorkspaceDescriptorName(ws, projName, "git", ws.Kind)
 			}
 		}
 		// Node resolves a placement per workspace and drops the row when it has none, which is how
@@ -2548,7 +2557,7 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 
 	worktreeRequested := (req.Worktree != nil && strings.TrimSpace(req.Worktree.Mode) != "") || strings.TrimSpace(req.WorktreeName) != ""
 	if worktreeRequested && cwd != "" {
-		if _, _, ensureErr := s.ensureWorkspaceForCwd(cwd); ensureErr != nil {
+		if _, ensureErr := s.ensureProjectForWorktreeSource(cwd, ""); ensureErr != nil {
 			_ = sendSessionMsg(ctx, sink, "status", map[string]any{
 				"status": "agent_create_failed", "requestId": req.RequestID, "error": ensureErr.Error(),
 			})
@@ -2564,9 +2573,23 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 		}
 	}()
 
+	worktreeRepoRoot := cwd
+	createdAgentWorktree := false
 	// A structured worktree intent wins over the simple name: it says which branch to be on, and
 	// the whole point of a worktree is that the branch is not the default one.
 	if req.Worktree != nil && strings.TrimSpace(req.Worktree.Mode) != "" {
+		if req.Worktree.Mode == "checkout-branch" {
+			targetBranch := strings.TrimSpace(req.Worktree.Branch)
+			for _, occupied := range s.occupiedBranchesForCwd(ctx, cwd) {
+				if occupied == targetBranch && targetBranch != "" {
+					_ = sendSessionMsg(ctx, sink, "status", map[string]any{
+						"status": "agent_create_failed", "requestId": req.RequestID,
+						"error": fmt.Sprintf("Branch %q is already occupied by another workspace or worktree.", targetBranch),
+					})
+					return
+				}
+			}
+		}
 		slug := workspace.NormalizeWorktreeSlug(req.Worktree.NewBranch)
 		if slug == "" {
 			slug = workspace.NormalizeWorktreeSlug(req.Worktree.Branch)
@@ -2578,8 +2601,16 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 			worktreeUnlock = s.lockWorktreeLifecycle(target)
 			worktreeLocked = true
 		}
-		if created, createErr := s.createWorktreeForIntent(ctx, cwd, req.Worktree); createErr == nil && created != "" {
+		created, createErr := s.createWorktreeForIntent(ctx, cwd, req.Worktree)
+		if createErr != nil {
+			_ = sendSessionMsg(ctx, sink, "status", map[string]any{
+				"status": "agent_create_failed", "requestId": req.RequestID, "error": createErr.Error(),
+			})
+			return
+		}
+		if created != "" {
 			cwd = created
+			createdAgentWorktree = true
 		}
 	}
 
@@ -2593,8 +2624,16 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 				worktreeLocked = true
 			}
 		}
-		if created, createErr := s.createWorktreeForAgent(ctx, cwd, name); createErr == nil && created != "" {
+		created, createErr := s.createWorktreeForAgent(ctx, cwd, name)
+		if createErr != nil {
+			_ = sendSessionMsg(ctx, sink, "status", map[string]any{
+				"status": "agent_create_failed", "requestId": req.RequestID, "error": createErr.Error(),
+			})
+			return
+		}
+		if created != "" {
 			cwd = created
+			createdAgentWorktree = true
 		}
 	}
 
@@ -2605,20 +2644,26 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 	if err == nil {
 		cwd = absCwd
 	}
-	if worktreeLocked && strings.TrimSpace(req.WorkspaceID) != "" {
-		if _, _, ensureErr := s.store.EnsureWorkspaceForCwd(cwd); ensureErr != nil {
-			_ = sendSessionMsg(ctx, sink, "status", map[string]any{
-				"status": "agent_create_failed", "requestId": req.RequestID, "error": ensureErr.Error(),
-			})
-			return
-		}
-	}
 
 	// An explicit workspace wins over the one inferred from cwd. Ignoring it put the agent in
 	// whichever workspace happened to own the directory — for a child created with the parent's
 	// cwd that is the same workspace, but for a caller that names a different one it silently
 	// placed the agent somewhere the sidebar will not show it under.
 	var ws *store.WorkspaceRecord
+	if createdAgentWorktree {
+		createdPrj, createdWS, wtErr := s.registerAgentWorktreeWorkspace(ctx, worktreeRepoRoot, cwd)
+		if wtErr != nil {
+			_ = workspace.RemoveWorktreeFromDisk(ctx, cwd)
+			_ = sendSessionMsg(ctx, sink, "status", map[string]any{
+				"status": "agent_create_failed", "requestId": req.RequestID, "error": wtErr.Error(),
+			})
+			return
+		}
+		if strings.TrimSpace(req.WorkspaceID) == "" {
+			ws = &createdWS
+			_ = createdPrj
+		}
+	}
 	if explicit := strings.TrimSpace(req.WorkspaceID); explicit != "" {
 		ws = s.findWorkspaceRecord(explicit)
 		if ws == nil {
@@ -2631,11 +2676,7 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 		}
 	}
 	if ws == nil {
-		ensureWorkspace := s.ensureWorkspaceForCwd
-		if worktreeLocked {
-			ensureWorkspace = s.store.EnsureWorkspaceForCwd
-		}
-		_, inferred, ensureErr := ensureWorkspace(cwd)
+		_, inferred, ensureErr := s.ensureWorkspaceForCwd(cwd)
 		if ensureErr != nil {
 			_ = sendSessionMsg(ctx, sink, "status", map[string]any{
 				"status":    "agent_create_failed",
@@ -2767,17 +2808,18 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 	}
 
 	rec := store.AgentRecord{
-		ID:            agentID,
-		Provider:      provider,
-		Cwd:           cwd,
-		WorkspaceID:   ws.WorkspaceID,
-		CreatedAt:     now,
-		UpdatedAt:     now,
-		Title:         title,
-		Labels:        agentLabels,
-		LastStatus:    "idle",
-		LastModeID:    resolvedMode,
-		ParentAgentID: callerPtr,
+		ID:             agentID,
+		Provider:       provider,
+		Cwd:            cwd,
+		WorkspaceID:    ws.WorkspaceID,
+		CreatedAt:      now,
+		UpdatedAt:      now,
+		Title:          title,
+		ManualTitleSet: derived.Explicit != "",
+		Labels:         agentLabels,
+		LastStatus:     "idle",
+		LastModeID:     resolvedMode,
+		ParentAgentID:  callerPtr,
 		Config: &store.AgentConfig{
 			Model:            req.Config.Model,
 			ThinkingOptionID: req.Config.ThinkingOptionID,
@@ -2788,12 +2830,6 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 			MCPServers:       req.Config.MCPServers,
 			Env:              req.Env,
 		},
-	}
-
-	// The workspace gets a real title from the first prompt, in the background: a worktree created
-	// from a request otherwise shows a slug in the sidebar until the user renames it by hand.
-	if req.InitialPrompt != nil {
-		s.scheduleWorkspaceAutoName(ws.WorkspaceID, cwd, *req.InitialPrompt)
 	}
 
 	mp, err := s.startOrGetPiAgent(rec)
@@ -2881,6 +2917,13 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 		"agent":     s.buildAgentSnapshotPayload(mp.record),
 	})
 	s.broadcastAgentUpdate(mp.record)
+	if req.InitialPrompt != nil && strings.TrimSpace(*req.InitialPrompt) != "" {
+		if !mp.record.ManualTitleSet {
+			s.scheduleAgentAutoName(mp.record, *req.InitialPrompt)
+		} else if ws := s.findWorkspaceRecord(mp.record.WorkspaceID); ws != nil && ws.BranchAutoNameEligible {
+			s.scheduleWorktreeBranchAutoName(*ws, *req.InitialPrompt)
+		}
+	}
 }
 
 func (s *Server) handleSendAgentMessage(ctx context.Context, sink frameSink, raw json.RawMessage) {
@@ -3040,6 +3083,8 @@ func (s *Server) handleSendAgentMessage(ctx context.Context, sink frameSink, raw
 	if joinRunningTurn {
 		s.broadcastAgentUpdate(mp.record)
 	}
+
+	s.maybeScheduleAgentAutoNameOnFirstMessage(req.AgentID, text)
 
 	_ = sendSessionMsg(ctx, sink, "send_agent_message_response", map[string]any{
 		"requestId": req.RequestID,
@@ -4161,6 +4206,9 @@ func (s *Server) syncPiPersistenceChecked(mp *managedPi) error {
 }
 
 func (s *Server) broadcastAgentUpdate(rec store.AgentRecord) {
+	if rec.WorkspaceID != "" && (rec.LastStatus != "idle" || rec.RequiresAttention || rec.ArchivedAt != nil) {
+		s.clearPendingInitialAgent(rec.WorkspaceID)
+	}
 	// The sidebar groups workspaces by an aggregate of their agents' buckets, and the descriptor
 	// only carries that aggregate. Publishing after the agent snapshot keeps the two consistent for
 	// whoever listens to both, and this is the one funnel every agent state change goes through.
@@ -4379,17 +4427,30 @@ func (s *Server) buildProjectPlacementForRecord(rec store.AgentRecord) map[strin
 	wsName := projName
 	var branch any
 	if ws, ok := wsByID[rec.WorkspaceID]; ok {
-		wsName = ws.DisplayName
 		if ws.Branch != nil {
 			branch = *ws.Branch
 		}
+		var matchedPrj store.ProjectRecord
+		hasPrj := false
 		if prj, ok := prjByID[ws.ProjectID]; ok {
+			matchedPrj = prj
+			hasPrj = true
 			// The agent placement carries the project id, not the cross-host grouping key. The two
 			// are different things under the same wire name: the sidebar joins on projectKey from
 			// the workspace descriptor, while the fork flow reads this field back as a project id
 			// to open a new workspace against it, and a grouping key is not an id.
 			projKey = prj.ProjectID
 			projName = prj.DisplayName
+			if prj.CustomName != nil && strings.TrimSpace(*prj.CustomName) != "" {
+				projName = strings.TrimSpace(*prj.CustomName)
+			}
+		}
+		if hasPrj {
+			wsName = deriveWorkspaceDescriptorName(ws, projName, matchedPrj.Kind, ws.Kind)
+		} else if b, ok := branch.(string); ok && strings.TrimSpace(b) != "" && !strings.EqualFold(strings.TrimSpace(b), "HEAD") {
+			wsName = strings.TrimSpace(b)
+		} else {
+			wsName = ws.DisplayName
 		}
 	}
 	isGit := false
@@ -4456,13 +4517,27 @@ func buildProjectDescriptor(p store.ProjectRecord, iconRevision string) map[stri
 	return out
 }
 
-func buildWorkspaceDescriptor(ws store.WorkspaceRecord, prj store.ProjectRecord) map[string]any {
-	name := ws.DisplayName
-	if ws.Title != nil && strings.TrimSpace(*ws.Title) != "" {
-		name = strings.TrimSpace(*ws.Title)
-	} else if ws.Branch != nil && strings.TrimSpace(*ws.Branch) != "" {
-		name = strings.TrimSpace(*ws.Branch)
+func deriveWorkspaceDescriptorName(ws store.WorkspaceRecord, projectDisplayName, projectKind, workspaceKind string) string {
+	if isHomeWorkspaceRecord(ws) {
+		return store.HomeWorkspaceTitle
 	}
+	if projectKind == "git" && workspaceKind != "directory" {
+		if ws.Branch != nil {
+			if branch := strings.TrimSpace(*ws.Branch); branch != "" && !strings.EqualFold(branch, "HEAD") {
+				return branch
+			}
+		}
+		if strings.TrimSpace(ws.DisplayName) != "" {
+			return strings.TrimSpace(ws.DisplayName)
+		}
+	}
+	if trimmed := strings.TrimSpace(projectDisplayName); trimmed != "" {
+		return trimmed
+	}
+	return ws.DisplayName
+}
+
+func buildWorkspaceDescriptor(ws store.WorkspaceRecord, prj store.ProjectRecord) map[string]any {
 	projectDisplayName := prj.DisplayName
 	if prj.CustomName != nil && strings.TrimSpace(*prj.CustomName) != "" {
 		projectDisplayName = strings.TrimSpace(*prj.CustomName)
@@ -4491,10 +4566,13 @@ func buildWorkspaceDescriptor(ws store.WorkspaceRecord, prj store.ProjectRecord)
 			break
 		}
 	}
+	name := deriveWorkspaceDescriptorName(ws, projectDisplayName, projectKind, workspaceKind)
 	var gitRuntime any
 	if workspaceKind != "directory" && projectKind == "git" {
 		gitRuntime = map[string]any{
 			"currentBranch":          ws.Branch,
+			"defaultBranch":          nil,
+			"upstreamRef":            nil,
 			"remoteUrl":              nil,
 			"isBySpaceOwnedWorktree": ws.IsBySpaceOwnedWorktree,
 			"isDirty":                false,
@@ -4514,7 +4592,6 @@ func buildWorkspaceDescriptor(ws store.WorkspaceRecord, prj store.ProjectRecord)
 		"projectKind":               projectKind,
 		"workspaceKind":             workspaceKind,
 		"name":                      name,
-		"title":                     ws.Title,
 		"pinnedAt":                  ws.PinnedAt,
 		"archivingAt":               nil,
 		// Overwritten by workspaceDescriptor with the aggregate of this workspace's agents; a
@@ -4991,6 +5068,9 @@ func (s *Server) broadcastWorkspaceUpsertStatus(ws store.WorkspaceRecord, prj st
 		s.broadcastWorkspaceRemoval(ws.WorkspaceID, prj.ProjectID)
 		return
 	}
+	if status == bucketRunning {
+		s.markPendingInitialAgent(ws.WorkspaceID)
+	}
 	descriptor := s.workspaceDescriptor(ws, prj)
 	if status != "" {
 		descriptor["status"] = status
@@ -5007,6 +5087,7 @@ func (s *Server) broadcastWorkspaceUpsertStatus(ws store.WorkspaceRecord, prj st
 
 // broadcastWorkspaceRemoval publishes a workspace deletion and its tombstone.
 func (s *Server) broadcastWorkspaceRemoval(workspaceID, projectID string) {
+	s.clearPendingInitialAgent(workspaceID)
 	payload := s.archiveRemovePayload(workspaceID, projectID)
 	s.broadcastDirectoryUpdate("workspace_update", func(includeSequence bool) map[string]any {
 		return s.directory.SequenceWorkspaceUpdate(payload, nil, workspaceID, includeSequence)

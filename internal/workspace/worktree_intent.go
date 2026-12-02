@@ -111,9 +111,6 @@ func ResolveWorktreeIntent(ctx context.Context, input WorktreeIntentInput, repoR
 	if branchName == "" {
 		branchName = strings.TrimSpace(input.WorktreeSlug)
 	}
-	if branchName == "" {
-		branchName = "worktree"
-	}
 	refName := strings.TrimSpace(input.RefName)
 
 	if input.Action == "branch-off" {
@@ -225,7 +222,7 @@ func CreateWorktreeFromIntent(ctx context.Context, repoCwd, worktreesBaseDir str
 	case IntentCheckoutChangeRequest:
 		return checkoutChangeRequest(ctx, repoCwd, worktreesBaseDir, slug, intent)
 	default:
-		return CreateWorktree(ctx, repoCwd, worktreesBaseDir, slug, intent.BaseBranch)
+		return createWorktree(ctx, repoCwd, worktreesBaseDir, slug, intent.BranchName, intent.BaseBranch)
 	}
 }
 

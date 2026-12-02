@@ -45,28 +45,13 @@ type PRText struct {
 	Body  string `json:"body"`
 }
 
-// GenerateCommitMessage asks the model for a commit subject.
-//
-// Returns an error rather than an empty string so the caller can refuse the commit: git with an
-// empty -m opens an editor and hangs a daemon that has no terminal.
-func (g PiGenerator) GenerateCommitMessage(ctx context.Context, diff string) (string, error) {
-	reply, err := g.run(ctx, stylePrompt(CommitMessagePrompt, g.Overrides.Style(ArtifactCommitMessage), skipMarker), diff)
-	if err != nil {
-		return "", err
-	}
-	line := cleanCommitMessage(reply)
-	if line == "" {
-		return "", errors.New("model returned no commit message")
-	}
-	return line, nil
+// CleanCommitMessage reduces a model reply to a usable git commit subject.
+func CleanCommitMessage(reply string) string {
+	return cleanCommitMessage(reply)
 }
 
-// GeneratePRText asks the model for a pull request title and body.
-func (g PiGenerator) GeneratePRText(ctx context.Context, diff string) (PRText, error) {
-	reply, err := g.run(ctx, stylePrompt(PRTextPrompt, g.Overrides.Style(ArtifactPullRequest), skipMarker), diff)
-	if err != nil {
-		return PRText{}, err
-	}
+// ParsePRText extracts and validates a pull request title and body from a model reply.
+func ParsePRText(reply string) (PRText, error) {
 	jsonStart := strings.IndexByte(reply, '{')
 	jsonEnd := strings.LastIndexByte(reply, '}')
 	if jsonStart < 0 || jsonEnd <= jsonStart {
@@ -82,6 +67,31 @@ func (g PiGenerator) GeneratePRText(ctx context.Context, diff string) (PRText, e
 		return PRText{}, errors.New("model returned no title")
 	}
 	return text, nil
+}
+
+// GenerateCommitMessage asks the model for a commit subject.
+//
+// Returns an error rather than an empty string so the caller can refuse the commit: git with an
+// empty -m opens an editor and hangs a daemon that has no terminal.
+func (g PiGenerator) GenerateCommitMessage(ctx context.Context, diff string) (string, error) {
+	reply, err := g.run(ctx, StylePrompt(CommitMessagePrompt, g.Overrides.Style(ArtifactCommitMessage), skipMarker), diff)
+	if err != nil {
+		return "", err
+	}
+	line := CleanCommitMessage(reply)
+	if line == "" {
+		return "", errors.New("model returned no commit message")
+	}
+	return line, nil
+}
+
+// GeneratePRText asks the model for a pull request title and body.
+func (g PiGenerator) GeneratePRText(ctx context.Context, diff string) (PRText, error) {
+	reply, err := g.run(ctx, StylePrompt(PRTextPrompt, g.Overrides.Style(ArtifactPullRequest), skipMarker), diff)
+	if err != nil {
+		return PRText{}, err
+	}
+	return ParsePRText(reply)
 }
 
 // run sends one prompt to a short-lived pi process and returns its reply.

@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { describeBranchSuggestion, resolveBranchSuggestionScope } from "./use-branch-switcher";
+import {
+  buildBranchSwitcherOptions,
+  describeBranchSuggestion,
+  resolveBranchSuggestionScope,
+} from "./use-branch-switcher";
 
 describe("resolveBranchSuggestionScope", () => {
   it.each([
@@ -31,5 +35,36 @@ describe("describeBranchSuggestion", () => {
 
   it("omits the description when locality is unknown", () => {
     expect(describeBranchSuggestion({ name: "legacy" }, labels)).toBeUndefined();
+  });
+});
+
+describe("buildBranchSwitcherOptions", () => {
+  const labels = { local: "Local", remote: "Remote" };
+
+  it("omits branches occupied by other active workspaces while keeping the current branch", () => {
+    const options = buildBranchSwitcherOptions({
+      branchDetails: [
+        { name: "main", hasLocal: true, hasRemote: true },
+        { name: "feat-current", hasLocal: true, hasRemote: false },
+        { name: "feat-other-ws", hasLocal: true, hasRemote: false },
+        { name: "feat-free", hasLocal: false, hasRemote: true },
+      ],
+      occupiedBranches: ["main", "feat-current", "feat-other-ws"],
+      currentBranchName: "feat-current",
+      labels,
+    });
+
+    expect(options.map((option) => option.id)).toEqual(["feat-current", "feat-free"]);
+  });
+
+  it("also filters the plain branches fallback list", () => {
+    const options = buildBranchSwitcherOptions({
+      branches: ["main", "feat-other", "feat-free"],
+      occupiedBranches: ["feat-other"],
+      currentBranchName: "main",
+      labels,
+    });
+
+    expect(options.map((option) => option.id)).toEqual(["main", "feat-free"]);
   });
 });

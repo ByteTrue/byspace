@@ -1,24 +1,13 @@
-import { SidebarGroupLabel } from "@/ui/sidebar";
 import { useCallback, useMemo, useRef, type ReactNode } from "react";
-import {
-  CircleAlert,
-  CircleCheck,
-  CircleDot,
-  CircleX,
-  ChevronDown,
-  ChevronRight,
-} from "lucide-react";
+import { CircleAlert, CircleCheck, CircleDot, CircleX } from "lucide-react";
 import { useLocation } from "react-router";
 import { isHomeProjectViewKey } from "@/chief/home-workspace";
 import { useSidebarRowItems } from "@/sidebar/display-preferences/model";
-import type { SidebarWorkspaceGroup } from "@/sidebar/sidebar-labels";
-import { useLimitedSidebarGroup } from "@/sidebar/use-limited-sidebar-group";
 import type { HostBadgeModel } from "@/hosts/appearance";
 import { useHostBadges } from "@/hosts/use-host-badges";
 import { useLocalDaemonServerId } from "@/hooks/use-is-local-daemon";
 import { useSettings } from "@/hooks/use-settings";
 import { useShowShortcutBadges } from "@/sidebar/use-show-shortcut-badges";
-import type { PinnedSidebarGroups } from "@/sidebar/use-sidebar-pins";
 import {
   useSidebarWorkspacePinController,
   type ToggleSidebarWorkspacePin,
@@ -33,14 +22,10 @@ import {
 import { useProjectIcons } from "@/projects/icons";
 import { useHostRuntimeConnectionStatuses, useHosts } from "@/runtime/host-runtime";
 import { useActiveWorkspaceSelection } from "@/stores/navigation-active-workspace-store";
-import { useSidebarCollapsedSectionsStore } from "@/sidebar/sidebar-collapsed-sections-store";
 import { useSidebarOrderStore } from "@/sidebar/order-store";
-import {
-  hasActiveSidebarLabelFilter,
-  useSidebarViewStore,
-  type SidebarGroupMode,
-} from "@/sidebar/view-store";
-import { parseHostWorkspaceRouteFromPathname } from "@/utils/host-routes";
+import { hasActiveSidebarLabelFilter, useSidebarViewStore } from "@/sidebar/view-store";
+import { router } from "@/platform/navigation";
+import { buildNewWorkspaceRoute, parseHostWorkspaceRouteFromPathname } from "@/utils/host-routes";
 import { buildProjectRowCues } from "@/sidebar/project-row-cue";
 import { hasVisibleOrderChanged, mergeWithRemainder } from "@/sidebar/reorder";
 import {
@@ -48,15 +33,15 @@ import {
   isSamePreferredServerIds,
   type SidebarProjectIconTarget,
 } from "@/sidebar/project-row-model";
-import type { StatusBucket } from "@/sidebar/status-view-model";
+import type { StatusBucket, StatusGroup as StatusGroupModel } from "@/sidebar/status-view-model";
 import { SortableList, type SortableItemProps } from "@/widgets/sortable-list";
-import { SidebarMenu } from "@/ui/sidebar";
+import { SidebarGroupLabel, SidebarMenu } from "@/ui/sidebar";
 import { isWorkspaceSelected, ProjectBlock } from "@/sidebar/project-block";
 import {
   PinnedSectionHeader,
-  ShowMoreRow,
   SidebarFilterEmptyState,
   SidebarProjectEmptyState,
+  SidebarWorkspacesEmptyState,
 } from "@/sidebar/list-parts";
 import { WorkspacesSectionHeader } from "@/sidebar/section-header";
 import { WorkspaceRow } from "@/sidebar/workspace-row";
@@ -74,24 +59,22 @@ interface ListContext {
   preferredServerIdsByProjectViewKey: ReadonlyMap<string, readonly string[]>;
   onToggleWorkspacePin: ToggleSidebarWorkspacePin;
   onWorkspacePress?: () => void;
-  onWorkspaceReorder: (projectViewKey: string, workspaces: SidebarWorkspacePlacement[]) => void;
-  /**
-   * Whether a row may show as selected. Project mode only marks it on a workspace route; the
-   * status grouping marks the active workspace anywhere, as the Expo app does.
-   */
   selectionEnabled: boolean;
 }
 
-/** A workspace shown away from its project row (pinned, or grouped by status): the project leads the row. */
+/**
+ * A workspace shown outside a Project block: Chief at top (no Project context),
+ * Pinned below Chief, or Active grouped by status (both show Project context).
+ */
 function DetachedWorkspaceRow({
   workspace,
   context,
-  inStatusGroup,
+  showProjectContext = true,
   sortable,
 }: {
   workspace: SidebarWorkspaceEntry;
   context: ListContext;
-  inStatusGroup: boolean;
+  showProjectContext?: boolean;
   sortable?: SortableItemProps;
 }) {
   const selection = useActiveWorkspaceSelection();
@@ -102,10 +85,16 @@ function DetachedWorkspaceRow({
         badge: context.hostBadgeByServerId.get(workspace.serverId),
         showAutoLabel: context.autoHostLabelProjectKeys.has(workspace.projectViewKey),
       })}
-      leadingProjectName={workspace.projectName}
-      leadingProjectNameCue={context.projectNameCueByViewKey.get(workspace.projectViewKey) ?? null}
+      leadingProjectName={showProjectContext ? workspace.projectName : null}
+      leadingProjectNameCue={
+        showProjectContext
+          ? (context.projectNameCueByViewKey.get(workspace.projectViewKey) ?? null)
+          : null
+      }
       leadingProjectIconDataUri={
-        context.projectIconByProjectViewKey.get(workspace.projectViewKey) ?? null
+        showProjectContext
+          ? (context.projectIconByProjectViewKey.get(workspace.projectViewKey) ?? null)
+          : null
       }
       selected={isWorkspaceSelected({
         selection,
@@ -115,11 +104,10 @@ function DetachedWorkspaceRow({
       })}
       shortcutNumber={context.shortcutIndexByWorkspaceKey.get(workspace.workspaceKey) ?? null}
       showShortcutBadge={context.showShortcutBadges}
-      canCopyBranchName={workspace.projectKind === "git"}
-      canPin
+      canCopyBranchName={showProjectContext && workspace.projectKind === "git"}
+      canPin={showProjectContext}
       onToggleWorkspacePin={context.onToggleWorkspacePin}
       onWorkspacePress={context.onWorkspacePress}
-      allowRenameWithAgent={!inStatusGroup}
       sortable={sortable}
     />
   );
@@ -128,55 +116,62 @@ function DetachedWorkspaceRow({
 const workspaceKeyOf = (workspace: { workspaceKey: string }) => workspace.workspaceKey;
 const projectKeyOf = (project: SidebarProjectEntry) => project.viewKey;
 
+function ChiefSection({
+  workspaces,
+  context,
+}: {
+  workspaces: SidebarWorkspaceEntry[];
+  context: ListContext;
+}) {
+  if (workspaces.length === 0) return null;
+  return (
+    <div className="flex flex-col pb-2" data-testid="sidebar-chief-section">
+      <SidebarMenu data-testid="sidebar-chief-list">
+        {workspaces.map((workspace) => (
+          <DetachedWorkspaceRow
+            key={workspace.workspaceKey}
+            workspace={workspace}
+            context={context}
+            showProjectContext={false}
+          />
+        ))}
+      </SidebarMenu>
+    </div>
+  );
+}
+
 function PinnedSection({
   workspaces,
   context,
-  inStatusGroup,
   onReorder,
 }: {
   workspaces: SidebarWorkspaceEntry[];
   context: ListContext;
-  inStatusGroup: boolean;
-  onReorder: (workspaces: SidebarWorkspacePlacement[]) => void;
+  onReorder: (workspaces: SidebarWorkspaceEntry[]) => void;
 }) {
-  const collapsed = useSidebarCollapsedSectionsStore((state) => state.collapsedPinned);
-  const toggleCollapsed = useSidebarCollapsedSectionsStore((state) => state.togglePinnedCollapsed);
-  const { visibleItems, expanded, canToggle, toggleExpanded } = useLimitedSidebarGroup(workspaces);
   const renderRow = useCallback(
     (workspace: SidebarWorkspaceEntry, sortable: SortableItemProps) => (
       <DetachedWorkspaceRow
         key={workspace.workspaceKey}
         workspace={workspace}
         context={context}
-        inStatusGroup={inStatusGroup}
         sortable={sortable}
       />
     ),
-    [context, inStatusGroup],
+    [context],
   );
   if (workspaces.length === 0) return null;
   return (
     <div className="flex flex-col pb-2" data-testid="sidebar-pinned-section">
-      <PinnedSectionHeader collapsed={collapsed} onToggle={toggleCollapsed} />
-      {collapsed ? null : (
-        <>
-          <SidebarMenu data-testid="sidebar-pinned-list">
-            <SortableList
-              items={visibleItems}
-              getId={workspaceKeyOf}
-              onReorder={onReorder}
-              render={renderRow}
-            />
-          </SidebarMenu>
-          {canToggle ? (
-            <ShowMoreRow
-              expanded={expanded}
-              onToggle={toggleExpanded}
-              testId="sidebar-pinned-show-more"
-            />
-          ) : null}
-        </>
-      )}
+      <PinnedSectionHeader />
+      <SidebarMenu data-testid="sidebar-pinned-list">
+        <SortableList
+          items={workspaces}
+          getId={workspaceKeyOf}
+          onReorder={onReorder}
+          render={renderRow}
+        />
+      </SidebarMenu>
     </div>
   );
 }
@@ -189,67 +184,24 @@ const STATUS_GROUP_ICON: Record<StatusBucket, ReactNode> = {
   done: <CircleCheck className="size-3.5 text-muted-foreground" />,
 };
 
-function StatusGroupHeader({
-  group,
-  collapsed,
-}: {
-  group: SidebarWorkspaceGroup;
-  collapsed: boolean;
-}) {
-  const toggle = useSidebarCollapsedSectionsStore((state) => state.toggleWorkspaceGroupCollapsed);
-  const handleClick = useCallback(() => toggle(group.key), [group.key, toggle]);
-  const Chevron = collapsed ? ChevronRight : ChevronDown;
-  return (
-    <SidebarGroupLabel asChild>
-      <button
-        type="button"
-        onClick={handleClick}
-        aria-label={`${group.label} group`}
-        aria-expanded={!collapsed}
-        data-testid={`sidebar-status-group-${group.key}`}
-        className="group/status-group"
-      >
-        <span className="mr-2 flex size-4 items-center justify-center">
-          <span className="group-hover/status-group:hidden">
-            {STATUS_GROUP_ICON[group.leading.bucket]}
-          </span>
-          <Chevron className="hidden group-hover/status-group:block" />
-        </span>
-        {group.label}
-      </button>
-    </SidebarGroupLabel>
-  );
-}
-
-function StatusGroup({ group, context }: { group: SidebarWorkspaceGroup; context: ListContext }) {
-  const collapsed = useSidebarCollapsedSectionsStore((state) =>
-    state.collapsedWorkspaceGroupKeys.has(group.key),
-  );
-  const { visibleItems, expanded, canToggle, toggleExpanded } = useLimitedSidebarGroup(group.rows);
+function StatusGroup({ group, context }: { group: StatusGroupModel; context: ListContext }) {
   return (
     <div className="flex flex-col pb-2">
-      <StatusGroupHeader group={group} collapsed={collapsed} />
-      {collapsed ? null : (
-        <>
-          <SidebarMenu data-testid={`sidebar-status-group-rows-${group.key}`}>
-            {visibleItems.map((workspace) => (
-              <DetachedWorkspaceRow
-                key={workspace.workspaceKey}
-                workspace={workspace}
-                context={context}
-                inStatusGroup
-              />
-            ))}
-          </SidebarMenu>
-          {canToggle ? (
-            <ShowMoreRow
-              expanded={expanded}
-              onToggle={toggleExpanded}
-              testId={`sidebar-status-group-show-more-${group.key}`}
-            />
-          ) : null}
-        </>
-      )}
+      <SidebarGroupLabel data-testid={`sidebar-status-group-${group.bucket}`}>
+        <span className="mr-2 flex size-4 items-center justify-center">
+          {STATUS_GROUP_ICON[group.bucket]}
+        </span>
+        {group.label}
+      </SidebarGroupLabel>
+      <SidebarMenu data-testid={`sidebar-status-group-rows-${group.bucket}`}>
+        {group.rows.map((workspace) => (
+          <DetachedWorkspaceRow
+            key={workspace.workspaceKey}
+            workspace={workspace}
+            context={context}
+          />
+        ))}
+      </SidebarMenu>
     </div>
   );
 }
@@ -280,13 +232,11 @@ function ProjectBlockItem({
       preferredServerIdsByProjectViewKey={context.preferredServerIdsByProjectViewKey}
       onToggleWorkspacePin={context.onToggleWorkspacePin}
       onWorkspacePress={context.onWorkspacePress}
-      onWorkspaceReorder={context.onWorkspaceReorder}
       sortable={sortable}
     />
   );
 }
 
-/** Chief's Home project stays first; the rest reorder by dragging. */
 function ProjectList({
   projects,
   context,
@@ -296,11 +246,6 @@ function ProjectList({
   context: ListContext;
   onReorder: (projects: SidebarProjectEntry[]) => void;
 }) {
-  const homeProject = projects.find((project) => isHomeProjectViewKey(project.viewKey));
-  const draggableProjects = useMemo(
-    () => projects.filter((project) => !isHomeProjectViewKey(project.viewKey)),
-    [projects],
-  );
   const renderProject = useCallback(
     (project: SidebarProjectEntry, sortable: SortableItemProps) => (
       <ProjectBlockItem
@@ -314,9 +259,8 @@ function ProjectList({
   );
   return (
     <div className="flex flex-col px-2" data-testid="sidebar-project-list">
-      {homeProject ? <ProjectBlockItem project={homeProject} context={context} /> : null}
       <SortableList
-        items={draggableProjects}
+        items={projects}
         getId={projectKeyOf}
         onReorder={onReorder}
         render={renderProject}
@@ -326,14 +270,17 @@ function ProjectList({
 }
 
 export interface SidebarWorkspaceListProps {
-  workspaceGroups: SidebarWorkspaceGroup[];
+  chiefWorkspaces: SidebarWorkspacePlacement[];
+  pinnedWorkspaces: SidebarWorkspacePlacement[];
+  activeStatusGroups: StatusGroupModel[];
+  doneProjects: SidebarProjectEntry[];
   projectIconTargets: SidebarProjectIconTarget[];
-  pinnedGroups: PinnedSidebarGroups;
+  allProjects: SidebarProjectEntry[];
   projects: SidebarProjectEntry[];
   hasProjectsBeforeFilter: boolean;
+  hasActiveProjectFilter: boolean;
   workspaceEntriesByKey: ReadonlyMap<string, SidebarWorkspaceEntry>;
   shortcutIndexByWorkspaceKey: Map<string, number>;
-  groupMode: SidebarGroupMode;
   onWorkspacePress?: () => void;
   onAddProject?: () => void;
   onImportSession?: () => void;
@@ -342,8 +289,6 @@ export interface SidebarWorkspaceListProps {
 function useSidebarOrdering() {
   const getProjectOrder = useSidebarOrderStore((state) => state.getProjectOrder);
   const setProjectOrder = useSidebarOrderStore((state) => state.setProjectOrder);
-  const getWorkspaceOrder = useSidebarOrderStore((state) => state.getWorkspaceOrder);
-  const setWorkspaceOrder = useSidebarOrderStore((state) => state.setWorkspaceOrder);
   const getPinnedWorkspaceOrder = useSidebarOrderStore((state) => state.getPinnedWorkspaceOrder);
   const setPinnedWorkspaceOrder = useSidebarOrderStore((state) => state.setPinnedWorkspaceOrder);
   const reorder = useCallback(
@@ -358,19 +303,12 @@ function useSidebarOrdering() {
       reorder(getProjectOrder(), reordered.map(projectKeyOf), setProjectOrder),
     [getProjectOrder, reorder, setProjectOrder],
   );
-  const onWorkspaceReorder = useCallback(
-    (projectViewKey: string, reordered: SidebarWorkspacePlacement[]) =>
-      reorder(getWorkspaceOrder(projectViewKey), reordered.map(workspaceKeyOf), (order) =>
-        setWorkspaceOrder(projectViewKey, order),
-      ),
-    [getWorkspaceOrder, reorder, setWorkspaceOrder],
-  );
   const onPinnedReorder = useCallback(
-    (reordered: SidebarWorkspacePlacement[]) =>
+    (reordered: SidebarWorkspaceEntry[]) =>
       reorder(getPinnedWorkspaceOrder(), reordered.map(workspaceKeyOf), setPinnedWorkspaceOrder),
     [getPinnedWorkspaceOrder, reorder, setPinnedWorkspaceOrder],
   );
-  return { onProjectReorder, onWorkspaceReorder, onPinnedReorder };
+  return { onProjectReorder, onPinnedReorder };
 }
 
 /** The per-host lookups every row reads, built once for the list. */
@@ -404,42 +342,61 @@ function useHostLookups(projects: SidebarProjectEntry[]) {
   };
 }
 
-/** The Expo app's SidebarWorkspaceList: pinned workspaces, the Workspaces header, then projects (or status groups). */
+function resolveWorkspaceEntries(
+  placements: SidebarWorkspacePlacement[],
+  entriesByKey: ReadonlyMap<string, SidebarWorkspaceEntry>,
+): SidebarWorkspaceEntry[] {
+  return placements.flatMap((placement) => {
+    const entry = entriesByKey.get(placement.workspaceKey);
+    return entry ? [entry] : [];
+  });
+}
+
+/**
+ * Asymmetric flat sidebar: Chief at top (without an enclosing project header),
+ * Pinned workspaces, the Workspaces header, active status buckets, and idle
+ * Project blocks (omitting empty or all-active projects).
+ */
 export function SidebarWorkspaceList({
-  workspaceGroups,
+  chiefWorkspaces,
+  pinnedWorkspaces,
+  activeStatusGroups,
+  doneProjects,
   projectIconTargets,
-  pinnedGroups,
+  allProjects,
   projects,
   hasProjectsBeforeFilter,
+  hasActiveProjectFilter,
   workspaceEntriesByKey,
   shortcutIndexByWorkspaceKey,
-  groupMode,
   onWorkspacePress,
   onAddProject,
   onImportSession,
 }: SidebarWorkspaceListProps) {
   const { pathname } = useLocation();
   const showShortcutBadges = useShowShortcutBadges();
-  const lookups = useHostLookups(projects);
+  const lookups = useHostLookups(allProjects);
   const autoHostLabelProjectKeys = useMemo(
-    () => new Set(projects.filter(shouldShowProjectHostLabels).map((project) => project.viewKey)),
-    [projects],
+    () =>
+      new Set(allProjects.filter(shouldShowProjectHostLabels).map((project) => project.viewKey)),
+    [allProjects],
   );
   const { hostLabelByServerId } = lookups;
   const projectNameCueByViewKey = useMemo(
-    () => buildProjectRowCues({ projects, hostLabelByServerId }),
-    [projects, hostLabelByServerId],
+    () => buildProjectRowCues({ projects: allProjects, hostLabelByServerId }),
+    [allProjects, hostLabelByServerId],
   );
   const onToggleWorkspacePin = useSidebarWorkspacePinController();
   const projectIconByProjectViewKey = useProjectIcons({ projects: projectIconTargets });
   const hasActiveLabelFilter = useSidebarViewStore((state) =>
     hasActiveSidebarLabelFilter(state.labelFilter),
   );
-  const sidebarFilterEmpty =
-    hasActiveLabelFilter && hasProjectsBeforeFilter && projects.length === 0;
-  const { onProjectReorder, onWorkspaceReorder, onPinnedReorder } = useSidebarOrdering();
-  const isProjectMode = groupMode === "project";
-  const selectionEnabled = !isProjectMode || parseHostWorkspaceRouteFromPathname(pathname) !== null;
+  const { onProjectReorder, onPinnedReorder } = useSidebarOrdering();
+  const selectionEnabled = parseHostWorkspaceRouteFromPathname(pathname) !== null;
+  const handleNewWorkspace = useCallback(() => {
+    onWorkspacePress?.();
+    router.push(buildNewWorkspaceRoute());
+  }, [onWorkspacePress]);
 
   const context = useMemo<ListContext>(
     () => ({
@@ -452,7 +409,6 @@ export function SidebarWorkspaceList({
       projectNameCueByViewKey,
       onToggleWorkspacePin,
       onWorkspacePress,
-      onWorkspaceReorder,
       selectionEnabled,
     }),
     [
@@ -460,7 +416,6 @@ export function SidebarWorkspaceList({
       lookups,
       onToggleWorkspacePin,
       onWorkspacePress,
-      onWorkspaceReorder,
       projectIconByProjectViewKey,
       projectNameCueByViewKey,
       selectionEnabled,
@@ -470,48 +425,65 @@ export function SidebarWorkspaceList({
     ],
   );
 
-  const pinnedWorkspaces = useMemo(
-    () =>
-      pinnedGroups.pinnedChats.flatMap((placement) => {
-        const entry = workspaceEntriesByKey.get(placement.workspaceKey);
-        return entry ? [entry] : [];
-      }),
-    [pinnedGroups.pinnedChats, workspaceEntriesByKey],
+  const chiefEntries = useMemo(
+    () => resolveWorkspaceEntries(chiefWorkspaces, workspaceEntriesByKey),
+    [chiefWorkspaces, workspaceEntriesByKey],
+  );
+  const pinnedEntries = useMemo(
+    () => resolveWorkspaceEntries(pinnedWorkspaces, workspaceEntriesByKey),
+    [pinnedWorkspaces, workspaceEntriesByKey],
   );
 
+  const nonHomeAllProjects = useMemo(
+    () => allProjects.filter((project) => !isHomeProjectViewKey(project.viewKey)),
+    [allProjects],
+  );
+  const nonHomeFilteredProjects = useMemo(
+    () => projects.filter((project) => !isHomeProjectViewKey(project.viewKey)),
+    [projects],
+  );
+  const hasNonHomeProjectsBeforeFilter = hasProjectsBeforeFilter && nonHomeAllProjects.length > 0;
+  const hasAnyNonHomeWorkspacesBeforeFilter = nonHomeAllProjects.some(
+    (project) => project.workspaces.length > 0,
+  );
+  const hasAnyRenderedWorkspace =
+    pinnedEntries.length > 0 || activeStatusGroups.length > 0 || doneProjects.length > 0;
+  const filteredOutExistingWorkspaces =
+    !hasAnyRenderedWorkspace &&
+    hasAnyNonHomeWorkspacesBeforeFilter &&
+    (hasActiveLabelFilter || hasActiveProjectFilter || nonHomeFilteredProjects.length === 0);
+
   let body: ReactNode;
-  if (sidebarFilterEmpty) {
-    body = <SidebarFilterEmptyState />;
-  } else if (!isProjectMode) {
-    body = (
-      <div className="flex flex-col px-2" data-testid="sidebar-status-list">
-        {workspaceGroups.map((group) => (
-          <StatusGroup key={group.key} group={group} context={context} />
-        ))}
-      </div>
-    );
-  } else if (projects.length === 0) {
+  if (!hasNonHomeProjectsBeforeFilter) {
     body = (
       <SidebarProjectEmptyState onAddProject={onAddProject} onImportSession={onImportSession} />
     );
+  } else if (filteredOutExistingWorkspaces) {
+    body = <SidebarFilterEmptyState />;
+  } else if (!hasAnyRenderedWorkspace) {
+    body = <SidebarWorkspacesEmptyState onNewWorkspace={handleNewWorkspace} />;
   } else {
     body = (
-      <ProjectList
-        projects={pinnedGroups.unpinnedProjects}
-        context={context}
-        onReorder={onProjectReorder}
-      />
+      <>
+        {activeStatusGroups.length > 0 ? (
+          <div className="flex flex-col px-2" data-testid="sidebar-status-list">
+            {activeStatusGroups.map((group) => (
+              <StatusGroup key={group.bucket} group={group} context={context} />
+            ))}
+          </div>
+        ) : null}
+        {doneProjects.length > 0 ? (
+          <ProjectList projects={doneProjects} context={context} onReorder={onProjectReorder} />
+        ) : null}
+      </>
     );
   }
+
   return (
     <>
       <div className="px-2">
-        <PinnedSection
-          workspaces={pinnedWorkspaces}
-          context={context}
-          inStatusGroup={!isProjectMode}
-          onReorder={onPinnedReorder}
-        />
+        <ChiefSection workspaces={chiefEntries} context={context} />
+        <PinnedSection workspaces={pinnedEntries} context={context} onReorder={onPinnedReorder} />
       </div>
       <WorkspacesSectionHeader onBeforeNavigate={onWorkspacePress} />
       {body}

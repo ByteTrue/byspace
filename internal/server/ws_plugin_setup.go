@@ -671,7 +671,10 @@ func (s *Server) workspaceScriptsPayload(workspaceID, cwd string) []map[string]a
 // any of them.
 func (s *Server) workspaceDescriptor(ws store.WorkspaceRecord, prj store.ProjectRecord) map[string]any {
 	out := buildWorkspaceDescriptor(ws, prj)
-	out["status"] = s.workspaceStatus(ws.WorkspaceID)
+	status, statusEnteredAt, activityAt := s.workspaceStatusMetadata(ws.WorkspaceID, ws.UpdatedAt)
+	out["status"] = status
+	out["statusEnteredAt"] = statusEnteredAt
+	out["activityAt"] = activityAt
 	out["scripts"] = s.workspaceScriptsPayload(ws.WorkspaceID, ws.Cwd)
 	if stat := s.checkoutDiffStat(ws.Cwd); stat != nil {
 		out["diffStat"] = stat
@@ -680,7 +683,31 @@ func (s *Server) workspaceDescriptor(ws store.WorkspaceRecord, prj store.Project
 	// branch is set at creation and never tracks a later checkout. The composer's command center
 	// reads gitRuntime.currentBranch, so a stale value names a branch the user left.
 	if runtime := s.checkoutGitRuntime(ws.Cwd); runtime != nil {
-		out["gitRuntime"] = runtime
+		copied := make(map[string]any, len(runtime)+1)
+		for k, v := range runtime {
+			copied[k] = v
+		}
+		copied["isBySpaceOwnedWorktree"] = ws.IsBySpaceOwnedWorktree
+		out["gitRuntime"] = copied
+		if !isHomeWorkspaceRecord(ws) && out["projectKind"] == "git" && out["workspaceKind"] != "directory" {
+			resolvedName := ""
+			if branch, ok := copied["currentBranch"].(string); ok {
+				if trimmed := strings.TrimSpace(branch); trimmed != "" && !strings.EqualFold(trimmed, "HEAD") {
+					resolvedName = trimmed
+				}
+			}
+			if resolvedName == "" {
+				if sha := s.checkoutShortHeadSHA(ws.Cwd); sha != "" {
+					resolvedName = sha
+				}
+			}
+			if resolvedName != "" {
+				out["name"] = resolvedName
+				if placement, ok := out["project"].(map[string]any); ok {
+					placement["workspaceName"] = resolvedName
+				}
+			}
+		}
 	}
 	// The sidebar's PR badge: the checkout's PR as the background poll last saw it.
 	if runtime, forge := s.prStatusRuntime(ws.Cwd); runtime != nil {

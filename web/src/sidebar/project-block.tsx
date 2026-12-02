@@ -2,7 +2,6 @@ import { memo, useCallback, useMemo, useState } from "react";
 import { EllipsisVertical, Plus, Settings, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { isHomeProjectViewKey } from "@/chief/home-workspace";
-import { useLimitedSidebarGroup } from "@/sidebar/use-limited-sidebar-group";
 import { useToast } from "@/contexts/toast-context";
 import type { HostBadgeModel } from "@/hosts/appearance";
 import { useShortcutKeys } from "@/hooks/use-shortcut-keys";
@@ -28,7 +27,7 @@ import { router } from "@/platform/navigation";
 import { cn } from "cn";
 import { contextMenuKit, dropdownMenuKit, type MenuKit } from "@/widgets/menu-kit";
 import { Shortcut } from "@/widgets/shortcut";
-import { SortableList, type SortableItemProps } from "@/widgets/sortable-list";
+import type { SortableItemProps } from "@/widgets/sortable-list";
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/ui/context-menu";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/ui/dropdown-menu";
 import { SidebarMenu, SidebarMenuAction, SidebarMenuButton, SidebarMenuItem } from "@/ui/sidebar";
@@ -39,7 +38,6 @@ import {
   InfoHoverCardContent,
   InfoHoverCardTrigger,
 } from "@/widgets/info-hover-card";
-import { ShowMoreRow } from "@/sidebar/list-parts";
 import { ProjectLeadingVisual } from "@/sidebar/status-visuals";
 import { WorkspaceRow } from "@/sidebar/workspace-row";
 
@@ -306,13 +304,10 @@ export interface ProjectBlockProps {
   preferredServerIdsByProjectViewKey: ReadonlyMap<string, readonly string[]>;
   onToggleWorkspacePin: ToggleSidebarWorkspacePin;
   onWorkspacePress?: () => void;
-  onWorkspaceReorder: (projectViewKey: string, workspaces: SidebarWorkspacePlacement[]) => void;
   sortable?: SortableItemProps;
 }
 
-const workspaceKeyOf = (workspace: SidebarWorkspacePlacement) => workspace.workspaceKey;
-
-/** A project and its workspaces (the Expo app's ProjectBlock). */
+/** A project and its idle workspaces. */
 export const ProjectBlock = memo(function ProjectBlock({
   project,
   workspaceEntriesByKey,
@@ -328,15 +323,11 @@ export const ProjectBlock = memo(function ProjectBlock({
   preferredServerIdsByProjectViewKey,
   onToggleWorkspacePin,
   onWorkspacePress,
-  onWorkspaceReorder,
   sortable,
 }: ProjectBlockProps) {
   const { t } = useTranslation();
   const toast = useToast();
   const displayName = project.projectName;
-  const { visibleItems, expanded, canToggle, toggleExpanded } = useLimitedSidebarGroup(
-    project.workspaces,
-  );
   const rowModel = useMemo(
     () =>
       buildSidebarProjectRowModel({
@@ -398,7 +389,7 @@ export const ProjectBlock = memo(function ProjectBlock({
   }, [displayName, isRemoving, project.hosts, removeTargets, t, toast]);
 
   const renderWorkspace = useCallback(
-    (item: SidebarWorkspacePlacement, rowSortable?: SortableItemProps) => {
+    (item: SidebarWorkspacePlacement) => {
       const entry = workspaceEntriesByKey.get(item.workspaceKey);
       if (!entry) return null;
       return (
@@ -421,7 +412,6 @@ export const ProjectBlock = memo(function ProjectBlock({
           canPin
           onToggleWorkspacePin={onToggleWorkspacePin}
           onWorkspacePress={onWorkspacePress}
-          sortable={rowSortable}
         />
       );
     },
@@ -437,11 +427,6 @@ export const ProjectBlock = memo(function ProjectBlock({
       showShortcutBadges,
       workspaceEntriesByKey,
     ],
-  );
-
-  const handleReorder = useCallback(
-    (workspaces: SidebarWorkspacePlacement[]) => onWorkspaceReorder(project.viewKey, workspaces),
-    [onWorkspaceReorder, project.viewKey],
   );
 
   return (
@@ -471,23 +456,9 @@ export const ProjectBlock = memo(function ProjectBlock({
         sortable={sortable}
       />
       {project.workspaces.length > 0 ? (
-        <>
-          <SidebarMenu data-testid={`sidebar-workspace-list-${project.viewKey}`}>
-            <SortableList
-              items={visibleItems}
-              getId={workspaceKeyOf}
-              onReorder={handleReorder}
-              render={renderWorkspace}
-            />
-          </SidebarMenu>
-          {canToggle ? (
-            <ShowMoreRow
-              expanded={expanded}
-              onToggle={toggleExpanded}
-              testId={`sidebar-project-show-more-${project.viewKey}`}
-            />
-          ) : null}
-        </>
+        <SidebarMenu data-testid={`sidebar-workspace-list-${project.viewKey}`}>
+          {project.workspaces.map(renderWorkspace)}
+        </SidebarMenu>
       ) : null}
       {project.hosts.length > 1 ? (
         <ProjectRemoveModal

@@ -12,19 +12,17 @@ import { buildHostWorkspaceRoute } from "@/utils/host-routes";
 
 const PRIMARY_HOST_LABEL = "Primary Host";
 const SECONDARY_HOST_ID = "host-command-center-workspaces-secondary";
-const WORKSPACE_TITLE = "Payments Refactor";
 const WORKSPACE_BRANCH = "feature/cmd-k-workspaces";
 const AGENT_TITLE = "Fix checkout retries";
 
 test.describe("Command center workspaces", () => {
   test.describe.configure({ timeout: 180_000 });
 
-  test("workspace results show their title, host, and branch and open the workspace", async ({
+  test("workspace results show their branch, host, and project and open the workspace", async ({
     page,
   }) => {
     const seeded = await seedWorkspace({
       repoPrefix: "command-center-workspace-",
-      title: WORKSPACE_TITLE,
     });
 
     try {
@@ -54,7 +52,6 @@ test.describe("Command center workspaces", () => {
         `command-center-workspace-${getServerId()}:${seeded.workspaceId}`,
       );
       await expect(row).toBeVisible({ timeout: 30_000 });
-      await expect(row).toContainText(WORKSPACE_TITLE);
       await expect(row).toContainText(WORKSPACE_BRANCH);
 
       // The subtitle disambiguates by project: host · project · branch (multi-host).
@@ -63,11 +60,11 @@ test.describe("Command center workspaces", () => {
       await expect(subtitle).toContainText(seeded.projectDisplayName);
       await expect(subtitle).toContainText(WORKSPACE_BRANCH);
 
-      // The agent subtitle is unchanged by the shared-helper refactor.
+      // The agent subtitle shows host · workspace (now branch name) · timestamp.
       const agentRow = panel.getByTestId(`command-center-agent-${getServerId()}:${agent.id}`);
       await expect(agentRow).toContainText(AGENT_TITLE);
       await expect(agentRow).toContainText(PRIMARY_HOST_LABEL);
-      await expect(agentRow).toContainText(WORKSPACE_TITLE);
+      await expect(agentRow).toContainText(WORKSPACE_BRANCH);
       await expect(agentRow).not.toContainText(seeded.repoPath);
 
       const workspaceSectionTop = await panel
@@ -85,17 +82,13 @@ test.describe("Command center workspaces", () => {
 
       await input.fill(WORKSPACE_BRANCH);
       await expect(row).toBeVisible();
-      await expect(agentRow).not.toBeVisible();
-
-      await input.fill(WORKSPACE_TITLE);
-      await expect(row).toBeVisible();
       await expect(agentRow).toBeVisible();
 
       await input.fill(seeded.repoPath);
       await expect(agentRow).toBeVisible();
       await expect(row).not.toBeVisible();
 
-      // The project name is now part of the workspace searchText.
+      // The project name is part of the workspace searchText.
       await input.fill(seeded.projectDisplayName);
       await expect(row).toBeVisible();
 
@@ -103,7 +96,7 @@ test.describe("Command center workspaces", () => {
       await expect(agentRow).toBeVisible();
       await expect(row).not.toBeVisible();
 
-      await input.fill(WORKSPACE_TITLE);
+      await input.fill(WORKSPACE_BRANCH);
       await page.keyboard.press("Enter");
 
       await expectAppRoute(page, buildHostWorkspaceRoute(getServerId(), seeded.workspaceId), {
@@ -119,7 +112,6 @@ test.describe("Command center workspaces", () => {
   }) => {
     const seeded = await seedWorkspace({
       repoPrefix: "command-center-workspace-single-",
-      title: WORKSPACE_TITLE,
     });
 
     try {

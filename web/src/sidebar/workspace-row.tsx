@@ -5,10 +5,9 @@ import {
   CircleCheck,
   Copy,
   EllipsisVertical,
-  Pencil,
+  GitBranch,
   Pin,
   PinOff,
-  Sparkles,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { isHomeWorkspace } from "@/chief/home-workspace";
@@ -20,6 +19,10 @@ import {
   selectWorkspaceServiceSummary,
   workspaceServiceLabelKey,
 } from "@/sidebar/workspace-meta-row/service-summary";
+import {
+  BRANCH_RENAME_BLOCK_REASON_KEYS,
+  getBranchRenameGuard,
+} from "@/workspace/branch-rename-guard";
 import { WorkspaceRenameModal } from "@/workspace/workspace-rename-modal";
 import { useToast } from "@/contexts/toast-context";
 import { getForgePresentation, normalizeForge } from "@/git/forge";
@@ -63,19 +66,16 @@ import { ProjectStatusIndicator, WorkspaceStatusIndicator } from "@/sidebar/stat
 import { WorkspaceLabelsSubmenu } from "@/sidebar/workspace-labels-menu";
 import { WorkspaceHoverCard } from "@/sidebar/workspace-hover-card";
 
-// shortcut: copied from archive/expo-app:packages/app/src/sidebar-workspace-list.tsx, whose module
-// renders React Native; the copy there goes away at the cutover.
-const AGENT_WORKSPACE_RENAME_PROMPT =
-  "Based on our current conversation and the actual repository changes, rename this workspace to reflect what the work has become. First set a concise, distinctive workspace title. If the current branch is still a BySpace-generated, unpublished worktree branch and the proposed name does not conflict, also set a matching branch name. Otherwise leave the branch unchanged and explain why. Generate the title and branch independently rather than mechanically slugifying the title. Never rename a default, published, upstream-tracking, or PR/MR branch. Use the BySpace skill to apply the changes and report the final title and branch.";
-
 const NO_LABELS: readonly string[] = [];
 
 interface WorkspaceMenuActions {
   workspace: SidebarWorkspaceEntry;
   onCopyPath: () => void;
   onCopyBranchName?: () => void;
-  onRename?: () => void;
-  onRenameWithAgent?: () => void;
+  renameBranch?: {
+    disabledReason: string | null;
+    onSelect: () => void;
+  };
   onMarkAsRead?: () => void;
   onMarkAsUnread?: () => void;
   isPinned: boolean;
@@ -108,19 +108,28 @@ function WorkspaceMenuItems({ kit, actions }: { kit: MenuKit; actions: Workspace
           {t("sidebar.workspace.actions.copyBranchName")}
         </kit.Item>
       ) : null}
-      {actions.onRename ? (
-        <kit.Item onSelect={actions.onRename} data-testid={`sidebar-workspace-menu-rename-${key}`}>
-          <Pencil />
-          {t("sidebar.workspace.actions.rename")}
-        </kit.Item>
-      ) : null}
-      {actions.onRenameWithAgent ? (
+      {actions.renameBranch ? (
         <kit.Item
-          onSelect={actions.onRenameWithAgent}
-          data-testid={`sidebar-workspace-menu-rename-with-agent-${key}`}
+          disabled={actions.renameBranch.disabledReason !== null}
+          onSelect={
+            actions.renameBranch.disabledReason === null ? actions.renameBranch.onSelect : undefined
+          }
+          title={actions.renameBranch.disabledReason ?? undefined}
+          data-testid={`sidebar-workspace-menu-rename-${key}`}
+          className={actions.renameBranch.disabledReason ? "h-auto items-start py-1.5" : undefined}
         >
-          <Sparkles />
-          {t("sidebar.workspace.actions.renameWithAgent")}
+          <GitBranch className={actions.renameBranch.disabledReason ? "mt-0.5" : undefined} />
+          <span className="flex min-w-0 flex-1 flex-col">
+            <span>{t("sidebar.workspace.actions.rename")}</span>
+            {actions.renameBranch.disabledReason ? (
+              <span
+                className="text-xs leading-snug font-normal whitespace-normal text-muted-foreground"
+                data-testid={`sidebar-workspace-menu-rename-reason-${key}`}
+              >
+                {actions.renameBranch.disabledReason}
+              </span>
+            ) : null}
+          </span>
         </kit.Item>
       ) : null}
       {actions.onMarkAsRead ? (
@@ -194,8 +203,6 @@ export interface WorkspaceRowProps {
   reserveIdleStatusIndicatorSpace?: boolean;
   isCreating?: boolean;
   onWorkspacePress?: () => void;
-  /** The status grouping leaves "Rename with agent" out, as the Expo app does. */
-  allowRenameWithAgent?: boolean;
   /** Present when the row sits in a reorderable list. */
   sortable?: SortableItemProps;
 }
@@ -278,7 +285,6 @@ function useWorkspaceMenuActions({
   canCopyBranchName,
   canPin,
   onToggleWorkspacePin,
-  allowRenameWithAgent,
   openRename,
 }: {
   workspace: SidebarWorkspaceEntry;
@@ -286,7 +292,6 @@ function useWorkspaceMenuActions({
   canCopyBranchName: boolean;
   canPin: boolean;
   onToggleWorkspacePin: ToggleSidebarWorkspacePin;
-  allowRenameWithAgent: boolean;
   openRename: () => void;
 }): WorkspaceMenuActions {
   const { t } = useTranslation();
@@ -305,12 +310,6 @@ function useWorkspaceMenuActions({
     () => clipboard.copyBranchName(workspace),
     [clipboard, workspace],
   );
-  const renameWithAgent = useCallback(() => {
-    navigator.clipboard
-      .writeText(AGENT_WORKSPACE_RENAME_PROMPT)
-      .then(() => toast.copied(t("sidebar.workspace.toasts.agentRenamePromptCopied")))
-      .catch(() => toast.error(t("sidebar.workspace.toasts.agentRenamePromptCopyFailed")));
-  }, [t, toast]);
   const markAsRead = useCallback(() => {
     clearAttention().catch((error: unknown) =>
       toast.error(errorMessage(error, "Failed to mark workspace as read")),
@@ -326,13 +325,42 @@ function useWorkspaceMenuActions({
     [onToggleWorkspacePin, workspace],
   );
   const editable = !isFixedActionRow;
+  const renameGuard = useMemo(
+    () =>
+      getBranchRenameGuard({
+        isHome: isFixedActionRow,
+        projectKind: workspace.projectKind,
+        workspaceKind: workspace.workspaceKind,
+        currentBranch: workspace.currentBranch,
+        defaultBranch: workspace.defaultBranch,
+        upstreamRef: workspace.upstreamRef,
+        hasPullRequest: workspace.hasPullRequest,
+      }),
+    [
+      isFixedActionRow,
+      workspace.currentBranch,
+      workspace.defaultBranch,
+      workspace.hasPullRequest,
+      workspace.projectKind,
+      workspace.upstreamRef,
+      workspace.workspaceKind,
+    ],
+  );
+  const renameDisabledReason =
+    renameGuard.visible && !renameGuard.allowed
+      ? t(BRANCH_RENAME_BLOCK_REASON_KEYS[renameGuard.reason])
+      : null;
   return useMemo(
     () => ({
       workspace,
       onCopyPath: copyPath,
       onCopyBranchName: canCopyBranchName ? copyBranchName : undefined,
-      onRename: editable ? openRename : undefined,
-      onRenameWithAgent: allowRenameWithAgent && editable ? renameWithAgent : undefined,
+      renameBranch: renameGuard.visible
+        ? {
+            disabledReason: renameDisabledReason,
+            onSelect: openRename,
+          }
+        : undefined,
       onMarkAsRead: hasClearableAttention ? markAsRead : undefined,
       onMarkAsUnread: canMarkUnread ? markAsUnread : undefined,
       isPinned: workspace.pinnedAt != null && editable,
@@ -343,7 +371,6 @@ function useWorkspaceMenuActions({
       archiveShortcutKeys: selected && editable ? archiveShortcutKeys : null,
     }),
     [
-      allowRenameWithAgent,
       archive,
       archiveShortcutKeys,
       canCopyBranchName,
@@ -357,7 +384,8 @@ function useWorkspaceMenuActions({
       markAsRead,
       markAsUnread,
       openRename,
-      renameWithAgent,
+      renameDisabledReason,
+      renameGuard.visible,
       selected,
       togglePin,
       workspace,
@@ -371,12 +399,10 @@ function useRowAccessibilityLabel(
   hostBadge: HostBadgeModel | null,
 ): string {
   const { t } = useTranslation();
-  const { settings } = useAppSettings();
   const serviceSummary = selectWorkspaceServiceSummary(workspace.scripts);
   const prHint = workspace.prHint;
   return resolveSidebarWorkspaceAccessibilityLabel({
     workspace,
-    workspaceTitleSource: settings.workspaceTitleSource,
     leadingProjectName,
     hostBadgeLabel: hostBadge?.label ?? null,
     pullRequestLabel: prHint
@@ -409,10 +435,10 @@ function WorkspaceRowText({
 }) {
   const { t } = useTranslation();
   const {
-    settings: { workspaceTitleSource, sidebarWorkspaceTrailing },
+    settings: { sidebarWorkspaceTrailing },
   } = useAppSettings();
   const labels = useWorkspaceLabelDefinitions(workspace.serverId, workspace.labels);
-  const title = resolveSidebarWorkspacePrimaryLabel({ workspace, workspaceTitleSource });
+  const title = resolveSidebarWorkspacePrimaryLabel({ workspace });
   const hasTrailing =
     (sidebarWorkspaceTrailing === "diff" && workspace.diffStat !== null) ||
     (sidebarWorkspaceTrailing === "timestamp" && workspace.statusEnteredAt !== null);
@@ -437,7 +463,6 @@ function WorkspaceRowText({
         ) : null}
       </span>
       <WorkspaceMetaRow
-        currentBranch={workspace.currentBranch}
         projectName={leadingProjectName}
         projectNameCue={leadingProjectNameCue}
         hostBadge={hostBadge}
@@ -628,7 +653,6 @@ export const WorkspaceRow = memo(function WorkspaceRow(props: WorkspaceRowProps)
     canCopyBranchName: props.canCopyBranchName,
     canPin: props.canPin,
     onToggleWorkspacePin: props.onToggleWorkspacePin,
-    allowRenameWithAgent: props.allowRenameWithAgent ?? true,
     openRename,
   });
   const isDragging = sortable?.isDragging === true;
@@ -636,7 +660,6 @@ export const WorkspaceRow = memo(function WorkspaceRow(props: WorkspaceRowProps)
   // shadcn's two-line menu button is its lg size; a row without a meta line is the default one.
   const labels = useWorkspaceLabelDefinitions(workspace.serverId, workspace.labels);
   const metaItems = useWorkspaceMetaRowItems({
-    currentBranch: workspace.currentBranch,
     projectName: props.leadingProjectName ?? null,
     projectNameCue: props.leadingProjectNameCue ?? null,
     hostBadge: props.hostBadge ?? null,

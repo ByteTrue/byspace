@@ -1,56 +1,39 @@
-import { SidebarGroupLabel, SidebarMenuButton } from "@/ui/sidebar";
+import { SidebarGroupLabel } from "@/ui/sidebar";
 import { useCallback } from "react";
-import { ChevronDown, ChevronRight, ChevronUp, Import, Plus } from "lucide-react";
+import { Import, Plus } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useSidebarViewStore } from "@/sidebar/view-store";
 import { Button } from "@/ui/button";
 import { Skeleton } from "@/ui/skeleton";
 
-/** "Show more / Show less" under a group longer than 20 rows. */
-export function ShowMoreRow({
-  expanded,
-  onToggle,
-  testId,
-}: {
-  expanded: boolean;
-  onToggle: () => void;
-  testId: string;
-}) {
+export function PinnedSectionHeader() {
   const { t } = useTranslation();
-  const label = t(
-    expanded ? "sidebar.workspace.actions.showLess" : "sidebar.workspace.actions.showMore",
-  );
-  const Icon = expanded ? ChevronUp : ChevronDown;
   return (
-    <SidebarMenuButton size="sm" onClick={onToggle} aria-label={label} data-testid={testId}>
-      <Icon />
-      <span>{label}</span>
-    </SidebarMenuButton>
+    <SidebarGroupLabel data-testid="sidebar-pinned-section-header">
+      {t("sidebar.pinned.title")}
+    </SidebarGroupLabel>
   );
 }
 
-export function PinnedSectionHeader({
-  collapsed,
-  onToggle,
-}: {
-  collapsed: boolean;
-  onToggle: () => void;
-}) {
+export function SidebarWorkspacesEmptyState({ onNewWorkspace }: { onNewWorkspace?: () => void }) {
   const { t } = useTranslation();
-  const Chevron = collapsed ? ChevronRight : ChevronDown;
   return (
-    <SidebarGroupLabel asChild>
-      <button
-        type="button"
-        onClick={onToggle}
-        aria-expanded={!collapsed}
-        data-testid="sidebar-pinned-section-header"
-        className="group/pinned"
+    <div
+      className="flex flex-col items-start gap-1 px-4 py-3"
+      data-testid="sidebar-workspaces-empty-state"
+    >
+      <p className="text-sm font-medium">{t("sidebar.workspacesEmpty.title")}</p>
+      <Button
+        variant="ghost"
+        size="sm"
+        className="-ml-2"
+        onClick={onNewWorkspace}
+        data-testid="sidebar-empty-new-workspace"
       >
-        {t("sidebar.pinned.title")}
-        <Chevron className="ml-1 opacity-0 group-hover/pinned:opacity-100" />
-      </button>
-    </SidebarGroupLabel>
+        <Plus />
+        {t("sidebar.actions.newWorkspace")}
+      </Button>
+    </div>
   );
 }
 

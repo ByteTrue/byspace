@@ -23,7 +23,6 @@ function workspace(input: {
     projectKind: "git",
     workspaceKind: "local_checkout",
     name: input.name,
-    title: null,
     currentBranch: null,
     statusBucket: input.statusBucket ?? "done",
     archivingAt: null,
@@ -103,40 +102,6 @@ describe("buildSidebarShortcutSections", () => {
     expect(model.shortcutTargets).toHaveLength(9);
     expect(model.shortcutTargets[0]).toEqual({ serverId: "s", workspaceId: "ws-1" });
     expect(model.shortcutTargets[8]).toEqual({ serverId: "s", workspaceId: "ws-9" });
-  });
-
-  it("excludes collapsed sections from shortcut targets", () => {
-    const model = buildSidebarShortcutSections({
-      sections: [
-        {
-          workspaces: [
-            workspace({
-              serverId: "s1",
-              workspaceId: "needs-input",
-              workspaceDirectory: "/repo/needs-input",
-              name: "needs input",
-              statusBucket: "needs_input",
-            }),
-          ],
-          collapsed: true,
-        },
-        {
-          workspaces: [
-            workspace({
-              serverId: "s1",
-              workspaceId: "running",
-              workspaceDirectory: "/repo/running",
-              name: "running",
-              statusBucket: "running",
-            }),
-          ],
-        },
-      ],
-    });
-
-    expect(model.shortcutTargets).toEqual([{ serverId: "s1", workspaceId: "running" }]);
-    expect(model.shortcutIndexByWorkspaceKey.get("s1:needs-input")).toBeUndefined();
-    expect(model.shortcutIndexByWorkspaceKey.get("s1:running")).toBe(1);
   });
 });
 

@@ -1,7 +1,7 @@
 // Port of archive/expo-app:packages/app/src/screens/workspace/workspace-route-state-views.tsx: what the
 // workspace page shows while its host or workspace is not ready (connecting, offline, archived,
 // missing, needs a host update). Same states and actions; DOM view.
-import type { ReactNode } from "react";
+import { useCallback, type ReactNode } from "react";
 import { ArrowLeftToLine, RotateCw, Settings } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/ui/button";
@@ -22,6 +22,7 @@ interface WorkspaceRouteStateActions {
   onRetryHost: () => void;
   onManageHost: () => void;
   onDismissMissingWorkspace: () => void;
+  onOpenExistingWorkspace: (workspaceId: string) => void;
   onRecoverWorkspace: () => void;
   onRetryRecoveryInspection: () => void;
 }
@@ -61,6 +62,8 @@ export function renderWorkspaceRouteGate(input: {
         <WorkspaceEmptyState
           titleKey="workspace.route.recovery.unavailableTitle"
           description={input.state.message}
+          conflictingWorkspaceId={input.state.conflictingWorkspaceId}
+          onOpenExisting={input.actions.onOpenExistingWorkspace}
           onDismiss={input.actions.onDismissMissingWorkspace}
         />
       );
@@ -263,25 +266,53 @@ function WorkspaceEmptyState({
   titleKey,
   hostName,
   description,
+  conflictingWorkspaceId,
+  onOpenExisting,
   onDismiss,
 }: {
   titleKey: "workspace.route.recovery.unavailableTitle";
   hostName?: string;
   description?: string;
+  conflictingWorkspaceId?: string;
+  onOpenExisting?: (workspaceId: string) => void;
   onDismiss: () => void;
 }) {
   const { t } = useTranslation();
+  const handleOpenExisting = useCallback(() => {
+    if (conflictingWorkspaceId && onOpenExisting) {
+      onOpenExisting(conflictingWorkspaceId);
+    }
+  }, [conflictingWorkspaceId, onOpenExisting]);
   return (
     <StateFrame>
       <TextStack>
         <p className="text-foreground">{t(titleKey)}</p>
-        <p className="text-muted-foreground">{description ?? hostName}</p>
+        <p className="text-muted-foreground" data-testid="workspace-recovery-unavailable-message">
+          {description ?? hostName}
+        </p>
       </TextStack>
       <Actions>
-        <Button size="sm" variant="default" onClick={onDismiss}>
-          {BACK_ICON}
-          {t("common.actions.back")}
-        </Button>
+        {conflictingWorkspaceId && onOpenExisting ? (
+          <>
+            <Button
+              size="sm"
+              variant="default"
+              data-testid="workspace-recovery-open-existing"
+              onClick={handleOpenExisting}
+            >
+              {t("workspace.route.recovery.openExistingAction")}
+            </Button>
+            <Button size="sm" variant="outline" onClick={onDismiss}>
+              {BACK_ICON}
+              {t("common.actions.back")}
+            </Button>
+          </>
+        ) : (
+          <Button size="sm" variant="default" onClick={onDismiss}>
+            {BACK_ICON}
+            {t("common.actions.back")}
+          </Button>
+        )}
       </Actions>
     </StateFrame>
   );

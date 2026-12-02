@@ -177,7 +177,7 @@ Sentence case. "Pair a device", "Danger zone", "Restart daemon", "No sessions ye
 
 No trailing periods on row titles, labels, or buttons. No trailing period on a single-clause hint: "What happens when you press Enter while the agent is running" (`web/src/settings/settings-screen.tsx`). Periods exist inside multi-sentence prose: "Restarts the daemon process. The app will reconnect automatically."
 
-Empty-state strings are short noun phrases or short sentences: "No projects yet", "Select a project", "No sessions yet" (`web/src/screens/sessions-screen.tsx`), "Host not found".
+Empty-state strings are short noun phrases or short sentences: "No projects yet", "No workspaces yet", "Select a project", "No sessions yet" (`web/src/screens/sessions-screen.tsx`), "Host not found".
 
 Buttons are imperative: Save, Cancel, Restart, Remove, Update, Install update, Add host, Load more. In-flight labels are present-participle with a literal three-dot ellipsis: "Saving...", "Restarting...", "Removing...", "Loading...".
 
@@ -219,7 +219,7 @@ Changing state must not move the layout. A row that grows when its badge arrives
 
 ## 12. List rows
 
-The row anatomy is a content column with an optional trailing slot. Inside a card the row is shadcn's `Item`. Inside a sidebar list the row carries its own padding and `borderRadius.md` per item (`web/src/sidebar/workspace-row.tsx`).
+The row anatomy is a content column with an optional trailing slot. Inside a card the row is shadcn's `Item`. Inside a sidebar list the row carries its own padding and `borderRadius.md` per item (`web/src/sidebar/workspace-row.tsx`). Sidebar sections — Chief, Pinned, active status buckets, and Done project blocks — never collapse or carry chevrons; empty or all-active projects are omitted (see [ADR-0002](adr/0002-asymmetric-flat-sidebar.md)).
 
 Rows that drill into a detail lead with a chevron in the trailing slot (`ChevronRight`, `iconSize.sm`, `foregroundMuted`). The whole row is the button. Pair-device row (`web/src/settings/host-page.tsx`), provider row (`web/src/settings/providers-section.tsx`), project row in the projects list. Chevron means navigation.
 

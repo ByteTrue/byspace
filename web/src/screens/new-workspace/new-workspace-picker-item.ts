@@ -275,6 +275,7 @@ export function buildPickerOptionData(input: {
   branchDetails: readonly BranchPickerDetail[];
   prItems: readonly ForgeSearchItem[];
   baseItem: PickerItem | null;
+  occupiedCheckoutBranches?: ReadonlySet<string>;
 }): PickerOptionData {
   const itemById = new Map<string, PickerItem>();
   const timedOptions: TimedOption[] = [];
@@ -289,8 +290,11 @@ export function buildPickerOptionData(input: {
     });
   }
 
+  const occupied = input.occupiedCheckoutBranches;
   for (const pr of input.prItems) {
-    if (!pr.headRefName) continue;
+    const headBranch = pr.headRefName?.trim();
+    if (!headBranch) continue;
+    if (occupied?.has(headBranch)) continue;
     const id = prPickerOptionId(pr.number);
     itemById.set(id, { kind: "github-pr", item: pr });
     const updatedAtMs = pr.updatedAt ? Date.parse(pr.updatedAt) : 0;

@@ -77,3 +77,70 @@ func TestWorkspaceStateBucketPriorityOrdersAsTheSidebarDoes(t *testing.T) {
 		t.Fatalf("an unknown bucket ranked %d; it must sit with done", got)
 	}
 }
+
+func TestPendingInitialAgentSurvivesIdleBroadcast(t *testing.T) {
+	srv := newTestServer(t, t.TempDir())
+	const workspaceID = "wks_pending_init"
+
+	srv.markPendingInitialAgent(workspaceID)
+	if got := srv.workspaceStatus(workspaceID); got != bucketRunning {
+		t.Fatalf("status while awaiting initial agent = %q, want %q", got, bucketRunning)
+	}
+
+	// Intermediate idle agent broadcasts (e.g. provisional title before turn start) must keep the
+	// pending guard armed so the workspace does not flash under Done before the first turn begins.
+	srv.broadcastAgentUpdate(store.AgentRecord{
+		ID:          "agt_pending_init",
+		WorkspaceID: workspaceID,
+		LastStatus:  "idle",
+	})
+	if got := srv.workspaceStatus(workspaceID); got != bucketRunning {
+		t.Fatalf("status after idle agent broadcast = %q, want %q", got, bucketRunning)
+	}
+
+	// Once the initial agent actively starts (or raises attention/archives), clear the pending guard.
+	srv.broadcastAgentUpdate(store.AgentRecord{
+		ID:          "agt_pending_init",
+		WorkspaceID: workspaceID,
+		LastStatus:  "running",
+	})
+	srv.mu.Lock()
+	_, stillPending := srv.pendingInitialAgentDeadlines[workspaceID]
+	srv.mu.Unlock()
+	if stillPending {
+		t.Fatalf("pending initial-agent guard remained armed after running agent broadcast")
+	}
+}
+
+func TestWorkspaceStatusMetadataIncludesActivityAndTransitionTime(t *testing.T) {
+	srv := newTestServer(t, t.TempDir())
+	prj, ws, err := srv.store.EnsureWorkspaceForCwd(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const activityTs = "2026-06-15T10:30:00Z"
+	if err := srv.store.UpsertAgent(store.AgentRecord{
+		ID:             "agt_meta_1",
+		Provider:       "mock",
+		Cwd:            ws.Cwd,
+		WorkspaceID:    ws.WorkspaceID,
+		CreatedAt:      activityTs,
+		UpdatedAt:      activityTs,
+		LastActivityAt: activityTs,
+		LastStatus:     "idle",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	srv.refreshWorkspaceStatusBuckets()
+
+	desc := srv.workspaceDescriptor(ws, prj)
+	if desc["status"] != bucketDone {
+		t.Fatalf("status = %v, want %q", desc["status"], bucketDone)
+	}
+	if desc["activityAt"] != activityTs {
+		t.Fatalf("activityAt = %v, want %q", desc["activityAt"], activityTs)
+	}
+	if desc["statusEnteredAt"] == nil || desc["statusEnteredAt"] == "" {
+		t.Fatalf("statusEnteredAt should be populated after agent state computation, got %v", desc["statusEnteredAt"])
+	}
+}

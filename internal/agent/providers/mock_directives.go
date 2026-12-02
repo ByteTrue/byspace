@@ -132,7 +132,8 @@ func ParseMockDirectives(prompt string) MockDirectives {
 // isStructuredBranchPrompt matches the workspace auto-name request: the daemon asks the agent for a
 // title and a git branch name as JSON. Node keys on the instruction text plus the field names.
 func isStructuredBranchPrompt(text string) bool {
-	hasBranchNamePrompt := strings.Contains(text, "Generate a title and a git branch name for a coding agent") &&
+	hasBranchNamePrompt := (strings.Contains(text, "Generate a title and a git branch name for a coding agent") ||
+		strings.Contains(text, "Generate a title and a git branch name for a coding task")) &&
 		(strings.Contains(text, "Return JSON only with fields 'title' and 'branch'.") ||
 			strings.Contains(text, `"title"`) ||
 			strings.Contains(text, `"branch"`))

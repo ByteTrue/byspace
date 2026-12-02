@@ -35,7 +35,7 @@ func TestDeferredWorktreeCleanupWaitsForCreationRegistration(t *testing.T) {
 	}
 	creationDone := make(chan creationResult, 1)
 	go func() {
-		ws, _, err := srv.createWorktreeWorkspace(context.Background(), repo, nil, workspace.WorktreeIntentInput{WorktreeSlug: "creation-race"}, nil)
+		ws, _, err := srv.createWorktreeWorkspace(context.Background(), repo, workspace.WorktreeIntentInput{WorktreeSlug: "creation-race"}, nil)
 		creationDone <- creationResult{workspace: ws, err: err}
 	}()
 	select {
@@ -210,7 +210,7 @@ func TestCreateWorktreeReactivatesManagedSourceBeforeCreation(t *testing.T) {
 	if err := srv.store.UpsertWorkspace(source); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := srv.createWorktreeWorkspace(context.Background(), sourcePath, nil, workspace.WorktreeIntentInput{WorktreeSlug: "created-from-source"}, nil); err != nil {
+	if _, _, err := srv.createWorktreeWorkspace(context.Background(), sourcePath, workspace.WorktreeIntentInput{WorktreeSlug: "created-from-source"}, nil); err != nil {
 		t.Fatalf("createWorktreeWorkspace() error = %v", err)
 	}
 	source, ok := srv.workspaceRecord(source.WorkspaceID)

@@ -16,7 +16,6 @@ vi.mock("@/platform/local-storage-async", () => ({
 describe("sidebar view store", () => {
   beforeEach(() => {
     useSidebarViewStore.setState({
-      groupMode: "project",
       hostFilters: [],
       projectFilters: [],
       labelFilter: { labels: [] },
@@ -61,7 +60,6 @@ describe("sidebar view store", () => {
 
   it("clears only the label facet", () => {
     useSidebarViewStore.setState({
-      groupMode: "status",
       hostFilters: ["host-a"],
       labelFilter: { labels: ["urgent", "blocked"] },
     });
@@ -69,7 +67,6 @@ describe("sidebar view store", () => {
     useSidebarViewStore.getState().clearLabelFilter();
 
     expect(useSidebarViewStore.getState()).toMatchObject({
-      groupMode: "status",
       hostFilters: ["host-a"],
       labelFilter: { labels: [] },
     });
@@ -128,7 +125,6 @@ describe("sidebar view store", () => {
 
   it("keeps the other facets when the project filter is cleared", () => {
     useSidebarViewStore.setState({
-      groupMode: "status",
       hostFilters: ["host-a"],
       projectFilters: ["project-a"],
       labelFilter: { labels: ["urgent"] },
@@ -137,7 +133,6 @@ describe("sidebar view store", () => {
     useSidebarViewStore.getState().clearProjectFilters();
 
     expect(useSidebarViewStore.getState()).toMatchObject({
-      groupMode: "status",
       hostFilters: ["host-a"],
       projectFilters: [],
       labelFilter: { labels: ["urgent"] },

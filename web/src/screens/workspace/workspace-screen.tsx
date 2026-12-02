@@ -183,6 +183,7 @@ import { findAdjacentPane } from "@/screens/workspace/split-navigation";
 import { supportsDesktopPaneSplits, useIsCompactFormFactor } from "@/constants/layout";
 import type { SurfaceBackdrop } from "@/styles/surface-backdrop";
 import { buildHostRootRoute, buildSettingsHostRoute } from "@/utils/host-routes";
+import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
 import { useWorkspaceTerminals } from "@/screens/workspace/terminals/use-workspace-terminals";
 import type { TerminalProfile } from "@/protocol/messages";
 import {
@@ -1171,6 +1172,7 @@ function useWorkspaceRouteActions(normalizedServerId: string): {
   handleRetryHost: () => void;
   handleManageHost: () => void;
   handleDismissMissingWorkspace: () => void;
+  handleOpenExistingWorkspace: (workspaceId: string) => void;
 } {
   const router = useRouter();
   const handleRetryHost = useCallback(() => {
@@ -1196,11 +1198,21 @@ function useWorkspaceRouteActions(normalizedServerId: string): {
     }
     router.replace("/" as Href);
   }, [normalizedServerId, router]);
+  const handleOpenExistingWorkspace = useCallback(
+    (workspaceId: string) => {
+      if (!normalizedServerId || !workspaceId) {
+        return;
+      }
+      navigateToWorkspace({ serverId: normalizedServerId, workspaceId });
+    },
+    [normalizedServerId],
+  );
 
   return {
     handleRetryHost,
     handleManageHost,
     handleDismissMissingWorkspace,
+    handleOpenExistingWorkspace,
   };
 }
 
@@ -1499,8 +1511,12 @@ function WorkspaceScreenContent({
       .catch(() => undefined);
   }, [normalizedServerId, normalizedWorkspaceId, workspaceDescriptor]);
   const workspaceScripts = getWorkspaceScripts(workspaceDescriptor);
-  const { handleRetryHost, handleManageHost, handleDismissMissingWorkspace } =
-    useWorkspaceRouteActions(normalizedServerId);
+  const {
+    handleRetryHost,
+    handleManageHost,
+    handleDismissMissingWorkspace,
+    handleOpenExistingWorkspace,
+  } = useWorkspaceRouteActions(normalizedServerId);
 
   const workspaceTerminalScopeKey = useMemo(
     () => buildWorkspaceTerminalScopeKey(normalizedServerId, normalizedWorkspaceId),
@@ -3612,6 +3628,7 @@ function WorkspaceScreenContent({
       onRetryHost: handleRetryHost,
       onManageHost: handleManageHost,
       onDismissMissingWorkspace: handleDismissMissingWorkspace,
+      onOpenExistingWorkspace: handleOpenExistingWorkspace,
       onRecoverWorkspace: workspaceRecovery.restore,
       onRetryRecoveryInspection: workspaceRecovery.retryInspection,
     },

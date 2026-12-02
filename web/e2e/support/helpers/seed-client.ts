@@ -74,13 +74,15 @@ export interface SeedDaemonClient {
           action?: "branch-off" | "checkout";
           refName?: string;
           baseBranch?: string;
+          branchName?: string;
           githubPrNumber?: number;
           worktreeSlug?: string;
         };
-    title?: string;
   }): Promise<{
     workspace: SeedWorkspaceDescriptor | null;
     error: string | null;
+    errorCode?: string | null;
+    existingWorkspaceId?: string | null;
   }>;
   archiveWorkspace(workspaceId: string): Promise<{ error: string | null }>;
   /**
@@ -234,7 +236,6 @@ export interface SeededWorkspace {
 
 export async function seedWorkspace(options: {
   repoPrefix: string;
-  title?: string;
   port?: number;
   /** Repo fixture options; only applies to git projects (the default). */
   repo?: Parameters<typeof createTempGitRepo>[1];
@@ -249,7 +250,6 @@ export async function seedWorkspace(options: {
   try {
     const created = await client.createWorkspace({
       source: { kind: "directory", path: project.path },
-      title: options.title,
     });
     if (!created.workspace) {
       throw new Error(created.error ?? `Failed to create workspace ${project.path}`);

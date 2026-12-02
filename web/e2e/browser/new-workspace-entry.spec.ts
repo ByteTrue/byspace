@@ -2,6 +2,7 @@ import { buildSettingsHostSectionRoute } from "@/utils/host-routes";
 import { expect, test } from "../support/fixtures";
 import { gotoAppShell } from "../support/helpers/app";
 import {
+  addProjectViaDaemon,
   connectNewWorkspaceDaemonClient,
   expectNewWorkspaceControlsEnabled,
   expectNewWorkspaceProjectSelected,
@@ -21,6 +22,7 @@ import {
   clickArchiveWorkspaceMenuItem,
   expectWorkspaceAbsentFromSidebar,
 } from "../support/helpers/sidebar";
+import { createTempDirectory } from "../support/helpers/workspace";
 import {
   switchWorkspaceViaSidebar,
   waitForSidebarHydration,
@@ -306,19 +308,19 @@ test.describe("New workspace entry points", () => {
     page,
   }) => {
     const gitProject: SeededWorkspace = await seedWorkspace({ repoPrefix: "entry-iso-git-" });
-    const nonGitProject: SeededWorkspace = await seedWorkspace({
-      repoPrefix: "entry-iso-nongit-",
-      git: false,
-    });
+    const nonGitDir = await createTempDirectory("entry-iso-nongit-");
+    const nonGitClient = await connectNewWorkspaceDaemonClient();
 
     try {
+      const nonGitProject = await addProjectViaDaemon(nonGitClient, nonGitDir.path);
+
       await gotoAppShell(page);
       await waitForSidebarHydration(page);
       await expect(projectRow(page, gitProject.projectKey)).toBeVisible({ timeout: 30_000 });
-      await expect(projectRow(page, nonGitProject.projectKey)).toBeVisible({ timeout: 30_000 });
+      await expect(projectRow(page, nonGitProject.projectKey)).toHaveCount(0);
 
-      // Open New Workspace for the non-git project via the global button, then
-      // select it in the picker (the per-row icon would preselect it too).
+      // Open New Workspace via the global button, then pick the empty non-git project.
+      // (Occupied non-git projects accept only one workspace and are omitted from the picker.)
       await openGlobalNewWorkspaceComposer(page);
       const trigger = page.getByTestId("new-workspace-project-picker-trigger");
       await expect(trigger).toBeVisible({ timeout: 30_000 });
@@ -348,7 +350,8 @@ test.describe("New workspace entry points", () => {
       });
     } finally {
       await gitProject.cleanup();
-      await nonGitProject.cleanup();
+      await nonGitClient.close();
+      await nonGitDir.cleanup();
     }
   });
 });

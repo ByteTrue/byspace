@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 
 	"github.com/ByteTrue/byspace/internal/proc"
 	"regexp"
@@ -19,7 +20,6 @@ import (
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
 	"github.com/ByteTrue/byspace/internal/daemon"
 	"github.com/ByteTrue/byspace/internal/gui/autostart"
-	"github.com/ByteTrue/byspace/internal/naming"
 
 	"github.com/ByteTrue/byspace/internal/store"
 	"github.com/ByteTrue/byspace/internal/terminal"
@@ -47,6 +47,111 @@ func checkoutErr(msg string) map[string]any {
 	}
 }
 
+func (s *Server) occupiedBranchesForCwd(ctx context.Context, cwd string) []string {
+	seen := make(map[string]struct{})
+	add := func(branch string) {
+		b := strings.TrimSpace(branch)
+		if b != "" && b != "HEAD" {
+			seen[b] = struct{}{}
+		}
+	}
+	mainRepoRoot := ""
+	if worktrees, err := workspace.ListWorktrees(ctx, cwd); err == nil {
+		if len(worktrees) > 0 {
+			mainRepoRoot = worktrees[0].WorktreePath
+		}
+		for _, wt := range worktrees {
+			add(wt.Branch)
+		}
+	}
+	if s != nil && s.store != nil {
+		for _, b := range s.store.ListOccupiedBranchesForRepo(cwd, mainRepoRoot) {
+			add(b)
+		}
+	}
+	out := make([]string, 0, len(seen))
+	for b := range seen {
+		out = append(out, b)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func (s *Server) hasAttachedPullRequest(cwd, currentBranch string) bool {
+	if s == nil {
+		return false
+	}
+	runtime, _ := s.prStatusRuntime(cwd)
+	if runtime == nil {
+		return false
+	}
+	pr, ok := runtime["pullRequest"].(map[string]any)
+	if !ok || pr == nil {
+		return false
+	}
+	headRef, _ := pr["headRefName"].(string)
+	if strings.TrimSpace(headRef) != "" && strings.TrimSpace(headRef) != currentBranch {
+		return false
+	}
+	return true
+}
+
+func (s *Server) validateBranchRenameTarget(
+	ctx context.Context,
+	cwd string,
+	status workspace.CheckoutStatus,
+	currentBranch string,
+	targetBranch string,
+) error {
+	if status.DefaultBranch != nil && strings.TrimSpace(*status.DefaultBranch) == currentBranch {
+		return fmt.Errorf("cannot rename default branch %q", currentBranch)
+	}
+	if status.UpstreamRef != nil && strings.TrimSpace(*status.UpstreamRef) != "" {
+		return fmt.Errorf("cannot rename published or upstream-tracking branch %q", currentBranch)
+	}
+	if s.hasAttachedPullRequest(cwd, currentBranch) {
+		return fmt.Errorf("cannot rename branch %q because it has an associated change request", currentBranch)
+	}
+	for _, occupied := range s.occupiedBranchesForCwd(ctx, cwd) {
+		if occupied == targetBranch {
+			return fmt.Errorf("branch %q is already occupied by another workspace or worktree", targetBranch)
+		}
+	}
+	return nil
+}
+
+func (s *Server) renameCheckoutBranch(ctx context.Context, cwd, targetBranch string) (string, error) {
+	trimmed := strings.TrimSpace(targetBranch)
+	if trimmed == "" {
+		return "", fmt.Errorf("invalid branch name: branch name cannot be empty")
+	}
+	if err := workspace.AssertSafeGitRef(trimmed, "branch name"); err != nil {
+		return "", err
+	}
+	status := workspace.GetCheckoutStatus(ctx, cwd, "")
+	if !status.IsGit {
+		return "", fmt.Errorf("not a git repository")
+	}
+	if status.CurrentBranch == nil || strings.TrimSpace(*status.CurrentBranch) == "" {
+		return "", fmt.Errorf("cannot rename branch while HEAD is detached")
+	}
+	currentBranch := strings.TrimSpace(*status.CurrentBranch)
+	if trimmed == currentBranch {
+		return "", fmt.Errorf("cannot rename branch: new name matches current branch %q", currentBranch)
+	}
+	if err := s.validateBranchRenameTarget(ctx, cwd, status, currentBranch, trimmed); err != nil {
+		return "", err
+	}
+	renamed, err := workspace.RenameBranch(ctx, cwd, trimmed)
+	if err != nil {
+		return "", err
+	}
+	if err := s.store.ClearWorkspaceBranchAutoNameEligibilityAtCwd(cwd); err != nil {
+		log.Printf("clear branch auto-name eligibility at %s: %v", cwd, err)
+	}
+	return renamed, nil
+}
+
 // classifyCheckoutError maps git's own wording onto the protocol's codes.
 func classifyCheckoutError(msg string) string {
 	lowered := strings.ToLower(msg)
@@ -56,7 +161,13 @@ func classifyCheckoutError(msg string) string {
 		return CheckoutErrNotGitRepo
 	case strings.Contains(lowered, "would be overwritten"),
 		strings.Contains(lowered, "not allowed"),
+		strings.Contains(lowered, "cannot rename"),
 		strings.Contains(lowered, "refusing to"),
+		strings.Contains(lowered, "already checked out"),
+		strings.Contains(lowered, "already used by worktree"),
+		strings.Contains(lowered, "already occupied"),
+		strings.Contains(lowered, "already exists"),
+		strings.Contains(lowered, "invalid branch name"),
 		strings.Contains(lowered, "permission denied"):
 		return CheckoutErrNotAllowed
 	case strings.Contains(lowered, "merge conflict"),
@@ -165,14 +276,16 @@ func (s *Server) handleGitParityOps(ctx context.Context, sink frameSink, msgType
 		for _, suggestion := range suggestions {
 			branches = append(branches, suggestion.Name)
 		}
+		occupiedBranches := s.occupiedBranchesForCwd(ctx, suggestCwd)
 		_ = sendSessionMsg(ctx, sink, "branch_suggestions_response", map[string]any{
 			"branches": branches,
 			// The picker labels each row "Local", "Remote" or "Local • Remote" from these two flags, and shows how
 			// far the two sides have diverged. Sending an empty list dropped every annotation and, worse, hid any
 			// branch that existed only on origin — it was not in `branches` either.
-			"branchDetails": suggestions,
-			"error":         nil,
-			"requestId":     base.RequestID,
+			"branchDetails":    suggestions,
+			"occupiedBranches": occupiedBranches,
+			"error":            nil,
+			"requestId":        base.RequestID,
 		})
 
 	case "checkout_switch_branch_request":
@@ -201,7 +314,11 @@ func (s *Server) handleGitParityOps(ctx context.Context, sink frameSink, msgType
 			"error":     nil,
 			"requestId": req.RequestID,
 		})
+		if err := s.store.ClearWorkspaceBranchAutoNameEligibilityAtCwd(req.Cwd); err != nil {
+			log.Printf("clear branch auto-name eligibility at %s: %v", req.Cwd, err)
+		}
 		s.refreshWorkspacePlacementAtCwd(ctx, req.Cwd)
+		s.broadcastCheckoutStatusUpdate(ctx, req.Cwd)
 
 	case "checkout.rename_branch.request":
 		var req struct {
@@ -212,7 +329,7 @@ func (s *Server) handleGitParityOps(ctx context.Context, sink frameSink, msgType
 			Branch string `json:"branch"`
 		}
 		_ = json.Unmarshal(raw, &req)
-		cur, err := workspace.RenameBranch(ctx, req.Cwd, req.Branch)
+		cur, err := s.renameCheckoutBranch(ctx, req.Cwd, req.Branch)
 		if err != nil {
 			_ = sendSessionMsg(ctx, sink, "checkout.rename_branch.response", map[string]any{
 				"requestId":     req.RequestID,
@@ -230,6 +347,8 @@ func (s *Server) handleGitParityOps(ctx context.Context, sink frameSink, msgType
 			"currentBranch": cur,
 			"error":         nil,
 		})
+		s.refreshWorkspacePlacementAtCwd(ctx, req.Cwd)
+		s.broadcastCheckoutStatusUpdate(ctx, req.Cwd)
 
 	case "checkout_push_request":
 		err := workspace.Push(ctx, base.Cwd)
@@ -243,6 +362,9 @@ func (s *Server) handleGitParityOps(ctx context.Context, sink frameSink, msgType
 			"error":     errObj,
 			"requestId": base.RequestID,
 		})
+		if err == nil {
+			s.broadcastCheckoutStatusUpdate(ctx, base.Cwd)
+		}
 
 	case "checkout_pull_request":
 		err := workspace.Pull(ctx, base.Cwd)
@@ -251,10 +373,11 @@ func (s *Server) handleGitParityOps(ctx context.Context, sink frameSink, msgType
 		// field for it, so it travels as a separate update the client already understands.
 		if refs, nonRemote, fetchErr := workspace.FetchRemote(ctx, base.Cwd); fetchErr == nil && (len(refs) > 0 || nonRemote) {
 			_ = sendSessionMsg(ctx, sink, "branch_suggestions_response", map[string]any{
-				"requestId":     base.RequestID,
-				"branches":      listLocalBranches(ctx, base.Cwd),
-				"branchDetails": []any{},
-				"error":         nil,
+				"requestId":        base.RequestID,
+				"branches":         listLocalBranches(ctx, base.Cwd),
+				"branchDetails":    []any{},
+				"occupiedBranches": s.occupiedBranchesForCwd(ctx, base.Cwd),
+				"error":            nil,
 			})
 			s.broadcastCheckoutStatusUpdate(ctx, base.Cwd)
 		}
@@ -432,7 +555,7 @@ func (s *Server) handleForgeParityOps(ctx context.Context, sink frameSink, msgTy
 		if prTitle == "" || prBody == "" {
 			if diff, diffErr := workspace.GetDiffSummaryForPrompt(ctx, req.Cwd); diffErr == nil && strings.TrimSpace(diff) != "" {
 				genCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
-				generated, genErr := naming.PiGenerator{Command: s.piCommand, Model: s.namingModel(), Overrides: naming.ReadProjectOverrides(base.Cwd)}.GeneratePRText(genCtx, diff)
+				generated, genErr := s.generatePRText(genCtx, base.Cwd, diff)
 				cancel()
 				if genErr == nil {
 					if prTitle == "" {

@@ -113,11 +113,11 @@ export interface WorkspaceDescriptor {
   projectKind: WorkspaceDescriptorPayload["projectKind"];
   workspaceKind: WorkspaceDescriptorPayload["workspaceKind"];
   name: string;
-  title?: string | null;
   pinnedAt?: string | null;
   labels?: string[];
   status: WorkspaceDescriptorPayload["status"];
   statusEnteredAt: Date | null;
+  activityAt?: Date | null;
   archivingAt: string | null;
   diffStat: { additions: number; deletions: number } | null;
   scripts: WorkspaceDescriptorPayload["scripts"];
@@ -135,6 +135,11 @@ export function normalizeWorkspaceDescriptor(
     typeof statusEnteredAtRaw === "string" && statusEnteredAtRaw.length > 0
       ? new Date(statusEnteredAtRaw)
       : null;
+  const activityAtRaw = payload.activityAt;
+  const parsedActivityAt =
+    typeof activityAtRaw === "string" && activityAtRaw.length > 0 ? new Date(activityAtRaw) : null;
+  const activityAt =
+    parsedActivityAt && !Number.isNaN(parsedActivityAt.getTime()) ? parsedActivityAt : null;
   return {
     id: normalizeWorkspaceOpaqueId(payload.id) ?? payload.id,
     projectId: payload.projectId,
@@ -150,12 +155,12 @@ export function normalizeWorkspaceDescriptor(
     projectKind: payload.projectKind,
     workspaceKind: payload.workspaceKind,
     name: payload.name,
-    title: payload.title ?? null,
     pinnedAt: payload.pinnedAt ?? null,
     // The daemon omits the key when a workspace has no label assignments.
     labels: payload.labels ?? [],
     status: payload.status,
     statusEnteredAt,
+    activityAt,
     archivingAt: payload.archivingAt ?? null,
     diffStat: payload.diffStat ?? null,
     scripts: (payload.scripts ?? []).map((s) => Object.assign({}, s)),

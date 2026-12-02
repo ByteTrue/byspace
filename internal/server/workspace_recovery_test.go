@@ -22,7 +22,7 @@ func seedArchivedWorktree(t *testing.T, srv *Server) (store.WorkspaceRecord, str
 	branch := "feature/x"
 	rec := store.WorkspaceRecord{
 		WorkspaceID: "ws_restore", ProjectID: "p_restore", Cwd: wtPath, Kind: "worktree",
-		DisplayName: "w", Title: ptrString("My worktree"), CreatedAt: "2026-01-01T00:00:00Z",
+		DisplayName: branch, CreatedAt: "2026-01-01T00:00:00Z",
 		Branch: &branch, WorktreeRoot: &wtPath, MainRepoRoot: &repoRoot, IsBySpaceOwnedWorktree: true,
 	}
 	if err := srv.store.UpsertProject(store.ProjectRecord{
@@ -56,8 +56,8 @@ func TestResolveWorkspaceRecoveryReportsRestoreForDeletedWorktree(t *testing.T) 
 	if state["action"] != "restore" || state["kind"] != "recoverable" {
 		t.Fatalf("unexpected state: %+v", state)
 	}
-	// The title wins over the derived display name, matching resolveWorkspaceDisplayName.
-	if state["workspaceName"] != "My worktree" {
+	// Without standalone titles, recovery names the workspace after its branch/display name.
+	if state["workspaceName"] != "feature/x" {
 		t.Fatalf("workspaceName = %v", state["workspaceName"])
 	}
 	if state["branch"] != "feature/x" {
@@ -165,6 +165,60 @@ func TestRestoreWorkspaceFailsWhenSourceRepositoryMissing(t *testing.T) {
 	}
 	if isDirectory(rec.Cwd) {
 		t.Fatal("a failed restore left a directory behind")
+	}
+}
+
+func TestResolveAndRestoreWorkspaceRejectConflictWhenDirectoryOrBranchOccupied(t *testing.T) {
+	srv := newTunnelTestServer(t, false)
+	rec, repoRoot := seedArchivedWorktree(t, srv)
+
+	// Another active workspace now occupies the same branch "feature/x" in the same repo.
+	activeBranch := "feature/x"
+	if err := srv.store.UpsertWorkspace(store.WorkspaceRecord{
+		WorkspaceID: "ws_active_replacement",
+		ProjectID:   rec.ProjectID,
+		Cwd:         filepath.Join(srv.worktreesBaseDir(), filepath.Base(repoRoot), "replacement"),
+		Kind:        "worktree",
+		DisplayName: activeBranch,
+		Branch:      &activeBranch,
+		CreatedAt:   "2026-02-10T00:00:00Z",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	_, refusal := srv.resolveWorkspaceRecovery(rec.WorkspaceID)
+	if refusal == nil || refusal.Reason != store.WorkspaceConflictBranchOccupied || refusal.ConflictingWorkspaceID != "ws_active_replacement" {
+		t.Fatalf("refusal = %+v, want %s / ws_active_replacement", refusal, store.WorkspaceConflictBranchOccupied)
+	}
+
+	if err := srv.restoreWorkspace(context.Background(), rec.WorkspaceID); err == nil {
+		t.Fatal("restore unexpectedly succeeded while branch was occupied")
+	}
+
+	// Also verify directory conflict on a local checkout workspace.
+	dir := t.TempDir()
+	if err := srv.store.UpsertProject(store.ProjectRecord{
+		ProjectID: "p_dir_conflict", RootPath: dir, Kind: "non_git", DisplayName: "plain",
+		CreatedAt: "2026-01-01T00:00:00Z",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.store.UpsertWorkspace(store.WorkspaceRecord{
+		WorkspaceID: "ws_old_dir", ProjectID: "p_dir_conflict", Cwd: dir, Kind: "directory",
+		DisplayName: "plain", CreatedAt: "2026-01-01T00:00:00Z", ArchivedAt: ptrString("2026-02-01T00:00:00Z"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.store.UpsertWorkspace(store.WorkspaceRecord{
+		WorkspaceID: "ws_new_dir", ProjectID: "p_dir_conflict", Cwd: dir, Kind: "directory",
+		DisplayName: "plain", CreatedAt: "2026-02-05T00:00:00Z",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	_, dirRefusal := srv.resolveWorkspaceRecovery("ws_old_dir")
+	if dirRefusal == nil || dirRefusal.Reason != store.WorkspaceConflictAlreadyExists || dirRefusal.ConflictingWorkspaceID != "ws_new_dir" {
+		t.Fatalf("dirRefusal = %+v, want %s / ws_new_dir", dirRefusal, store.WorkspaceConflictAlreadyExists)
 	}
 }
 

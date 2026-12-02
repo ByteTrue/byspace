@@ -11,6 +11,7 @@ import { withProjectOwnership } from "./project-ownership";
 
 type NewWorkspaceDaemonClient = Pick<
   InternalDaemonClient,
+  | "addProject"
   | "archiveBySpaceWorktree"
   | "archiveWorkspace"
   | "checkoutRefresh"
@@ -28,7 +29,6 @@ type NewWorkspaceDaemonClient = Pick<
   | "on"
   | "patchDaemonConfig"
   | "removeProject"
-  | "setWorkspaceTitle"
 >;
 
 type CreateWorkspacePayload = Awaited<ReturnType<NewWorkspaceDaemonClient["createWorkspace"]>>;
@@ -42,6 +42,12 @@ export interface OpenedProject {
   projectDisplayName: string;
   workspaceName: string;
   workspaceDirectory: string;
+}
+
+export interface RegisteredProject {
+  projectId: string;
+  projectKey: string;
+  projectDisplayName: string;
 }
 
 function requireWorkspace(payload: WorkspacePayload) {
@@ -130,6 +136,30 @@ export async function openProjectViaDaemon(
     }),
   );
   return openedProjectFromWorkspace(client, workspace);
+}
+
+/** Registers a directory as a project (0 workspaces) and resolves its key. */
+export async function addProjectViaDaemon(
+  client: NewWorkspaceDaemonClient,
+  repoPath: string,
+): Promise<RegisteredProject> {
+  const added = await client.addProject(repoPath);
+  if (added.error || !added.project) {
+    throw new Error(added.error ?? `project.add returned no project for ${repoPath}`);
+  }
+  const projectKey =
+    added.project.projectKey ??
+    (await client.listProjects()).projects.find(
+      (candidate) => candidate.projectId === added.project?.projectId,
+    )?.projectKey;
+  if (!projectKey) {
+    throw new Error(`Project ${added.project.projectId} has no project key`);
+  }
+  return {
+    projectId: added.project.projectId,
+    projectKey,
+    projectDisplayName: added.project.projectDisplayName,
+  };
 }
 
 export async function archiveWorkspaceFromDaemon(
@@ -489,7 +519,7 @@ export async function assertNewWorkspaceSidebarAndHeader(
   input: {
     serverId: string;
     client: NewWorkspaceDaemonClient;
-    previousWorkspaceId: string;
+    previousWorkspaceId?: string;
     projectDisplayName: string;
     assertSidebarRow?: boolean;
     assertHeader?: boolean;
@@ -500,14 +530,20 @@ export async function assertNewWorkspaceSidebarAndHeader(
     .poll(
       () => {
         const workspaceId = parseWorkspaceIdFromPageUrl(page, input.serverId);
-        return workspaceId && workspaceId !== input.previousWorkspaceId ? workspaceId : null;
+        return workspaceId &&
+          (input.previousWorkspaceId === undefined || workspaceId !== input.previousWorkspaceId)
+          ? workspaceId
+          : null;
       },
       { timeout: 60_000 },
     )
     .not.toBeNull();
 
   const workspaceId = parseWorkspaceIdFromPageUrl(page, input.serverId);
-  if (!workspaceId || workspaceId === input.previousWorkspaceId) {
+  if (
+    !workspaceId ||
+    (input.previousWorkspaceId !== undefined && workspaceId === input.previousWorkspaceId)
+  ) {
     throw new Error(`Expected URL to redirect to a new workspace.\nCurrent URL: ${page.url()}`);
   }
 

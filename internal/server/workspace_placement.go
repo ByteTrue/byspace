@@ -45,7 +45,25 @@ func reconcileWorkspacePlacement(ctx context.Context, rec store.WorkspaceRecord)
 	}
 	if !ptrEqual(next.Branch, branch) {
 		next.Branch = branch
+		next.BranchAutoNameEligible = false
 		changed = true
+	}
+
+	if !isHomeWorkspaceRecord(next) {
+		derivedName := ""
+		if branch != nil {
+			derivedName = *branch
+		} else if status.IsGit {
+			if sha := workspace.ShortHeadSHA(ctx, rec.Cwd); sha != "" {
+				derivedName = sha
+			}
+		} else if next.DisplayName == "" || changed {
+			derivedName = store.DeriveWorkspaceDisplayName(rec.Cwd)
+		}
+		if derivedName != "" && next.DisplayName != derivedName {
+			next.DisplayName = derivedName
+			changed = true
+		}
 	}
 
 	// Adopt the repository root only when the record does not already claim one: a worktree

@@ -89,11 +89,13 @@ export async function seedParentWithCrossWorkspaceSubagent(
   });
   const createdWorkspace = await workspace.client.createWorkspace({
     source: {
-      kind: "directory",
-      path: workspace.repoPath,
+      kind: "worktree",
+      cwd: workspace.repoPath,
       projectId: workspace.projectId,
+      action: "branch-off",
+      baseBranch: "main",
+      worktreeSlug: `subagent-workspace-${Date.now()}`,
     },
-    title: "Subagent workspace",
   });
   if (!createdWorkspace.workspace) {
     throw new Error(createdWorkspace.error ?? "Failed to create subagent workspace");
@@ -101,7 +103,7 @@ export async function seedParentWithCrossWorkspaceSubagent(
 
   const child = await workspace.client.createAgent({
     provider: "mock",
-    cwd: workspace.repoPath,
+    cwd: createdWorkspace.workspace.workspaceDirectory,
     workspaceId: createdWorkspace.workspace.id,
     title: input.childTitle,
     modeId: "load-test",

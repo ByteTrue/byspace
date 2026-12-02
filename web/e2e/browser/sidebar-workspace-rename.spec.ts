@@ -1,7 +1,12 @@
+import { execFileSync } from "node:child_process";
 import { test, expect, type Page } from "../support/fixtures";
 import { gotoAppShell } from "../support/helpers/app";
 import { seedWorkspace } from "../support/helpers/seed-client";
 import { getServerId } from "../support/helpers/server-id";
+import {
+  switchWorkspaceViaSidebar,
+  waitForSidebarHydration,
+} from "../support/helpers/workspace-ui";
 
 function workspaceRowTestId(workspaceId: string): string {
   return `sidebar-workspace-row-${getServerId()}:${workspaceId}`;
@@ -9,6 +14,10 @@ function workspaceRowTestId(workspaceId: string): string {
 
 function workspaceRenameModalTestId(workspaceId: string, suffix: string): string {
   return `sidebar-workspace-rename-modal-${getServerId()}:${workspaceId}-${suffix}`;
+}
+
+function runGit(cwd: string, args: string[]): string {
+  return execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
 }
 
 async function openWorkspaceMenu(page: Page, workspaceId: string) {
@@ -22,12 +31,16 @@ async function openWorkspaceMenu(page: Page, workspaceId: string) {
   await kebab.click();
 }
 
+function renameMenuItem(page: Page, workspaceId: string) {
+  return page.getByTestId(`sidebar-workspace-menu-rename-${getServerId()}:${workspaceId}`);
+}
+
 async function openRenameModal(page: Page, workspaceId: string) {
-  const serverId = getServerId();
   await openWorkspaceMenu(page, workspaceId);
 
-  const renameItem = page.getByTestId(`sidebar-workspace-menu-rename-${serverId}:${workspaceId}`);
+  const renameItem = renameMenuItem(page, workspaceId);
   await expect(renameItem).toBeVisible({ timeout: 10_000 });
+  await expect(renameItem).toBeEnabled();
   await renameItem.click();
 
   const input = page.getByTestId(workspaceRenameModalTestId(workspaceId, "input"));
@@ -35,114 +48,235 @@ async function openRenameModal(page: Page, workspaceId: string) {
   return input;
 }
 
-function readClipboard(page: Page): Promise<string> {
-  return page.evaluate(() => navigator.clipboard.readText());
-}
-
-// In Model B the workspace title is its identity: renaming sets a custom title
-// layered over the derived branch/directory name, and reconciliation never
-// touches it. The sidebar row shows the title verbatim — no branch mutation.
-test.describe("Sidebar workspace rename", () => {
-  test("renaming via kebab sets a custom title that survives reload", async ({ page }) => {
-    const workspace = await seedWorkspace({ repoPrefix: "sidebar-rename-" });
+test.describe("Sidebar workspace branch rename", () => {
+  test("renaming a local branch via kebab updates the branch, sidebar row, and header across reload", async ({
+    page,
+  }) => {
+    const project = await seedWorkspace({ repoPrefix: "sidebar-branch-rename-" });
+    let wtWorkspaceId: string | null = null;
 
     try {
-      expect(workspace.workspaceName).toBe("main");
+      const created = await project.client.createWorkspace({
+        source: {
+          kind: "worktree",
+          cwd: project.repoPath,
+          projectId: project.projectId,
+          action: "branch-off",
+          refName: "main",
+          branchName: "feat/initial-branch",
+          worktreeSlug: "branch-rename-ok",
+        },
+      });
+      if (!created.workspace) {
+        throw new Error(created.error ?? "Failed to create worktree workspace");
+      }
+      wtWorkspaceId = created.workspace.id;
+      const worktreePath = created.workspace.workspaceDirectory;
 
       await gotoAppShell(page);
-      await expect(page.getByTestId(workspaceRowTestId(workspace.workspaceId))).toBeVisible({
-        timeout: 30_000,
+      await waitForSidebarHydration(page);
+      await switchWorkspaceViaSidebar({
+        page,
+        serverId: getServerId(),
+        workspaceId: wtWorkspaceId,
       });
 
-      const input = await openRenameModal(page, workspace.workspaceId);
-      await expect(input).toHaveValue("main");
+      const input = await openRenameModal(page, wtWorkspaceId);
+      await expect(input).toHaveValue("feat/initial-branch");
 
-      const customTitle = "Payments Refactor";
-      await input.fill(customTitle);
-      await page.getByTestId(workspaceRenameModalTestId(workspace.workspaceId, "submit")).click();
+      const renamedBranch = "feat/renamed-branch";
+      await input.fill(renamedBranch);
+      await page.getByTestId(workspaceRenameModalTestId(wtWorkspaceId, "submit")).click();
 
       await expect(input).toHaveCount(0, { timeout: 15_000 });
-      // The title is shown exactly as typed — not slugified into a branch name.
-      await expect(page.getByTestId(workspaceRowTestId(workspace.workspaceId))).toContainText(
-        customTitle,
+      await expect(page.getByTestId(workspaceRowTestId(wtWorkspaceId))).toContainText(
+        renamedBranch,
         { timeout: 15_000 },
       );
+      await expect(
+        page.getByTestId("workspace-header-title").filter({ visible: true }).first(),
+      ).toHaveText(renamedBranch, { timeout: 15_000 });
+      await expect
+        .poll(() => runGit(worktreePath, ["branch", "--show-current"]), { timeout: 15_000 })
+        .toBe(renamedBranch);
 
-      // The custom title is backing metadata on the workspace: a full reload
-      // re-resolves the descriptor from persistence and must not lose it. This
-      // exercises the same descriptor resolution reconciliation re-runs against,
-      // so a reconcile pass cannot overwrite the user's title either.
       await page.reload();
-      await expect(page.getByTestId(workspaceRowTestId(workspace.workspaceId))).toContainText(
-        customTitle,
+      await expect(page.getByTestId(workspaceRowTestId(wtWorkspaceId))).toContainText(
+        renamedBranch,
         { timeout: 30_000 },
       );
     } finally {
-      await workspace.cleanup();
+      if (wtWorkspaceId) {
+        await project.client.archiveWorkspace(wtWorkspaceId).catch(() => undefined);
+      }
+      await project.cleanup();
     }
   });
 
-  test("copies the agent rename prompt with visible feedback", async ({ page }) => {
-    const workspace = await seedWorkspace({ repoPrefix: "sidebar-agent-rename-" });
+  test("guards default, published, and detached branches while omitting rename on non-git workspaces", async ({
+    page,
+  }) => {
+    const defaultRepo = await seedWorkspace({
+      repoPrefix: "sidebar-rename-default-",
+      repo: { branches: ["main", "feat/published"], withRemote: true },
+    });
+    const nonGit = await seedWorkspace({ repoPrefix: "sidebar-rename-nongit-", git: false });
+    let publishedWorktreeId: string | null = null;
+    let detachedWorktreeId: string | null = null;
 
     try {
-      await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
-      await gotoAppShell(page);
-      await openWorkspaceMenu(page, workspace.workspaceId);
-      const urlBefore = page.url();
-
-      const renameWithAgent = page.getByTestId(
-        `sidebar-workspace-menu-rename-with-agent-${getServerId()}:${workspace.workspaceId}`,
-      );
-      await expect(renameWithAgent).toBeVisible({ timeout: 10_000 });
-      await renameWithAgent.click();
-
-      await expect(
-        page.getByText(
-          "Prompt copied. Paste it into the agent that best understands this workspace.",
-        ),
-      ).toBeVisible();
-      await expect
-        .poll(() => readClipboard(page))
-        .toContain("First set a concise, distinctive workspace title.");
-      expect(page.url()).toBe(urlBefore);
-      await expect(
-        page.getByTestId(workspaceRenameModalTestId(workspace.workspaceId, "input")),
-      ).toHaveCount(0);
-    } finally {
-      await workspace.cleanup();
-    }
-  });
-
-  test("shows an error when the agent rename prompt cannot be copied", async ({ page }) => {
-    const workspace = await seedWorkspace({ repoPrefix: "sidebar-agent-rename-failure-" });
-
-    try {
-      await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
-      await gotoAppShell(page);
-      await page.evaluate(() => {
-        Object.defineProperty(navigator.clipboard, "writeText", {
-          configurable: true,
-          value: () => Promise.reject(new Error("clipboard unavailable")),
-        });
-        Object.defineProperty(document, "execCommand", {
-          configurable: true,
-          value: () => {
-            throw new Error("clipboard fallback unavailable");
-          },
-        });
+      // Push feat/published and track origin/feat/published before attaching worktree.
+      runGit(defaultRepo.repoPath, ["push", "-u", "origin", "feat/published"]);
+      const pubRes = await defaultRepo.client.createWorkspace({
+        source: {
+          kind: "worktree",
+          cwd: defaultRepo.repoPath,
+          projectId: defaultRepo.projectId,
+          action: "checkout",
+          refName: "feat/published",
+          worktreeSlug: "published-wt",
+        },
       });
-      await openWorkspaceMenu(page, workspace.workspaceId);
+      if (!pubRes.workspace) {
+        throw new Error(pubRes.error ?? "Failed to create published worktree");
+      }
+      publishedWorktreeId = pubRes.workspace.id;
 
-      await page
-        .getByTestId(
-          `sidebar-workspace-menu-rename-with-agent-${getServerId()}:${workspace.workspaceId}`,
-        )
-        .click();
+      // Create a detached HEAD worktree and confirm it derives its name from short SHA.
+      const detRes = await defaultRepo.client.createWorkspace({
+        source: {
+          kind: "worktree",
+          cwd: defaultRepo.repoPath,
+          projectId: defaultRepo.projectId,
+          action: "branch-off",
+          refName: "main",
+          branchName: "feat/will-detach",
+          worktreeSlug: "detach-wt",
+        },
+      });
+      if (!detRes.workspace) {
+        throw new Error(detRes.error ?? "Failed to create detach worktree");
+      }
+      detachedWorktreeId = detRes.workspace.id;
+      const detShortSha = runGit(detRes.workspace.workspaceDirectory, [
+        "rev-parse",
+        "--short",
+        "HEAD",
+      ]);
+      runGit(detRes.workspace.workspaceDirectory, ["checkout", "--detach"]);
+      await defaultRepo.client.checkoutRefresh(detRes.workspace.workspaceDirectory);
 
-      await expect(page.getByText("Failed to copy prompt")).toBeVisible();
+      await gotoAppShell(page);
+      await waitForSidebarHydration(page);
+
+      // Default branch is disabled with explicit explanation.
+      await openWorkspaceMenu(page, defaultRepo.workspaceId);
+      const defaultRename = renameMenuItem(page, defaultRepo.workspaceId);
+      await expect(defaultRename).toBeVisible();
+      await expect(defaultRename).toHaveAttribute("aria-disabled", "true");
+      await expect(
+        page.getByTestId(
+          `sidebar-workspace-menu-rename-reason-${getServerId()}:${defaultRepo.workspaceId}`,
+        ),
+      ).toContainText("Default branch cannot be renamed");
+      await expect(
+        page.getByTestId(
+          `sidebar-workspace-menu-rename-with-agent-${getServerId()}:${defaultRepo.workspaceId}`,
+        ),
+      ).toHaveCount(0);
+      await page.keyboard.press("Escape");
+      await expect(page.getByRole("menu")).toHaveCount(0);
+
+      // Published / upstream-tracking branch is disabled with explicit explanation.
+      await openWorkspaceMenu(page, publishedWorktreeId);
+      const publishedRename = renameMenuItem(page, publishedWorktreeId);
+      await expect(publishedRename).toHaveAttribute("aria-disabled", "true");
+      await expect(
+        page.getByTestId(
+          `sidebar-workspace-menu-rename-reason-${getServerId()}:${publishedWorktreeId}`,
+        ),
+      ).toContainText("Published or upstream-tracking branches cannot be renamed");
+      await page.keyboard.press("Escape");
+      await expect(page.getByRole("menu")).toHaveCount(0);
+
+      // Detached HEAD displays short SHA and disables Rename branch.
+      await expect(page.getByTestId(workspaceRowTestId(detachedWorktreeId))).toContainText(
+        detShortSha,
+        { timeout: 15_000 },
+      );
+      await openWorkspaceMenu(page, detachedWorktreeId);
+      const detachedRename = renameMenuItem(page, detachedWorktreeId);
+      await expect(detachedRename).toHaveAttribute("aria-disabled", "true");
+      await expect(
+        page.getByTestId(
+          `sidebar-workspace-menu-rename-reason-${getServerId()}:${detachedWorktreeId}`,
+        ),
+      ).toContainText("Detached HEAD has no branch to rename");
+      await page.keyboard.press("Escape");
+      await expect(page.getByRole("menu")).toHaveCount(0);
+
+      // Non-Git workspace omits Rename branch altogether.
+      await openWorkspaceMenu(page, nonGit.workspaceId);
+      await expect(renameMenuItem(page, nonGit.workspaceId)).toHaveCount(0);
     } finally {
-      await workspace.cleanup();
+      if (publishedWorktreeId) {
+        await defaultRepo.client.archiveWorkspace(publishedWorktreeId).catch(() => undefined);
+      }
+      if (detachedWorktreeId) {
+        await defaultRepo.client.archiveWorkspace(detachedWorktreeId).catch(() => undefined);
+      }
+      await defaultRepo.cleanup();
+      await nonGit.cleanup();
+    }
+  });
+
+  test("keeps the modal open and displays an inline error when renaming fails", async ({
+    page,
+  }) => {
+    const project = await seedWorkspace({ repoPrefix: "sidebar-branch-rename-err-" });
+    let wtWorkspaceId: string | null = null;
+
+    try {
+      const created = await project.client.createWorkspace({
+        source: {
+          kind: "worktree",
+          cwd: project.repoPath,
+          projectId: project.projectId,
+          action: "branch-off",
+          refName: "main",
+          branchName: "feat/error-case",
+          worktreeSlug: "branch-rename-err",
+        },
+      });
+      if (!created.workspace) {
+        throw new Error(created.error ?? "Failed to create worktree workspace");
+      }
+      wtWorkspaceId = created.workspace.id;
+
+      await gotoAppShell(page);
+      await waitForSidebarHydration(page);
+
+      const input = await openRenameModal(page, wtWorkspaceId);
+      // Occupied branch ("main") is rejected by the daemon and surfaces inline in the modal.
+      await input.fill("main");
+      await page.getByTestId(workspaceRenameModalTestId(wtWorkspaceId, "submit")).click();
+
+      await expect(input).toBeVisible();
+      await expect(
+        page.getByTestId(workspaceRenameModalTestId(wtWorkspaceId, "error")),
+      ).toContainText("main", { timeout: 15_000 });
+
+      // Invalid git ref fails cleanly inline as well.
+      await input.fill("bad..branch");
+      await page.getByTestId(workspaceRenameModalTestId(wtWorkspaceId, "submit")).click();
+      await expect(
+        page.getByTestId(workspaceRenameModalTestId(wtWorkspaceId, "error")),
+      ).toContainText("Invalid branch name");
+    } finally {
+      if (wtWorkspaceId) {
+        await project.client.archiveWorkspace(wtWorkspaceId).catch(() => undefined);
+      }
+      await project.cleanup();
     }
   });
 });

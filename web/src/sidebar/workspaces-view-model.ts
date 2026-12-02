@@ -39,13 +39,13 @@ export interface SidebarStatusWorkspacePlacement extends SidebarWorkspacePlaceme
 export interface SidebarWorkspaceEntry extends SidebarStatusWorkspacePlacement {
   workspaceDirectory: string;
   workspaceDirectoryLabel: string;
-  // Raw user-set title (null when the name is derived from branch/directory).
-  // Prefills the rename input and signals whether a reset is available.
-  title: string | null;
   pinnedAt?: string | null;
   labels?: string[];
   // Checkout branch (null when not a git checkout or detached HEAD).
   currentBranch: string | null;
+  defaultBranch?: string | null;
+  upstreamRef?: string | null;
+  hasPullRequest?: boolean;
   archivingAt: string | null;
   diffStat: { additions: number; deletions: number } | null;
   prHint: PrHint | null;
@@ -172,6 +172,8 @@ export function createSidebarWorkspaceEntry(input: {
 }): SidebarWorkspaceEntry {
   const projectViewKey = input.projectViewKey ?? input.workspace.projectId;
   const effectiveStatus = deriveEffectiveWorkspaceStatus(input);
+  const currentBranch = normalizeCurrentBranch(input.workspace.gitRuntime?.currentBranch);
+  const pullRequest = input.workspace.githubRuntime?.pullRequest;
   return {
     workspaceKey: `${input.serverId}:${input.workspace.id}`,
     serverId: input.serverId,
@@ -185,10 +187,14 @@ export function createSidebarWorkspaceEntry(input: {
     projectKind: input.workspace.projectKind,
     workspaceKind: input.workspace.workspaceKind,
     name: input.workspace.name,
-    title: input.workspace.title ?? null,
     pinnedAt: input.workspace.pinnedAt,
     labels: input.workspace.labels ?? EMPTY_WORKSPACE_LABELS,
-    currentBranch: normalizeCurrentBranch(input.workspace.gitRuntime?.currentBranch),
+    currentBranch,
+    defaultBranch: normalizeCurrentBranch(input.workspace.gitRuntime?.defaultBranch),
+    upstreamRef: input.workspace.gitRuntime?.upstreamRef?.trim() || null,
+    hasPullRequest: Boolean(
+      pullRequest && (!pullRequest.headRefName || pullRequest.headRefName === currentBranch),
+    ),
     statusBucket: effectiveStatus.status,
     statusEnteredAt: effectiveStatus.enteredAt,
     archivingAt: input.workspace.archivingAt,
@@ -212,8 +218,12 @@ function deriveEffectiveWorkspaceStatus(input: {
   pendingCreateAttempts?: Record<string, PendingCreateAttempt>;
   workspaceAgentActivity?: ReadonlyMap<string, WorkspaceAgentActivity>;
 }): EffectiveWorkspaceStatus {
+  const rootAgentActivity = input.workspaceAgentActivity?.get(input.workspace.id);
   if (input.workspace.status !== "done") {
-    return { status: input.workspace.status, enteredAt: input.workspace.statusEnteredAt };
+    return {
+      status: input.workspace.status,
+      enteredAt: input.workspace.statusEnteredAt ?? rootAgentActivity?.enteredAt ?? null,
+    };
   }
 
   const pendingStartedAt = getPendingInitialAgentCreateStartedAt({
@@ -225,12 +235,18 @@ function deriveEffectiveWorkspaceStatus(input: {
     return { status: "running", enteredAt: pendingStartedAt };
   }
 
-  const rootAgentActivity = input.workspaceAgentActivity?.get(input.workspace.id);
   if (rootAgentActivity && rootAgentActivity.status !== "done") {
     return rootAgentActivity;
   }
 
-  return { status: input.workspace.status, enteredAt: input.workspace.statusEnteredAt };
+  return {
+    status: input.workspace.status,
+    enteredAt:
+      input.workspace.activityAt ??
+      rootAgentActivity?.enteredAt ??
+      input.workspace.statusEnteredAt ??
+      null,
+  };
 }
 
 function getPendingInitialAgentCreateStartedAt(input: {
@@ -595,16 +611,14 @@ export function prependMissingOrderKeys(input: {
 
 export interface SidebarOrderUpdates {
   projectOrder: string[] | null;
-  workspaceOrders: Array<{ projectViewKey: string; order: string[] }>;
 }
 
 export function computeSidebarOrderUpdates(input: {
   projects: SidebarProjectEntry[];
   persistedProjectOrder: string[];
-  getWorkspaceOrder: (projectViewKey: string) => string[];
 }): SidebarOrderUpdates {
   if (input.projects.length === 0) {
-    return { projectOrder: null, workspaceOrders: [] };
+    return { projectOrder: null };
   }
 
   const nextProjectOrder = appendMissingOrderKeys({
@@ -613,19 +627,44 @@ export function computeSidebarOrderUpdates(input: {
   });
   const projectOrder = nextProjectOrder === input.persistedProjectOrder ? null : nextProjectOrder;
 
-  const workspaceOrders: Array<{ projectViewKey: string; order: string[] }> = [];
-  for (const project of input.projects) {
-    const persistedWorkspaceOrder = input.getWorkspaceOrder(project.viewKey);
-    const nextWorkspaceOrder = prependMissingOrderKeys({
-      currentOrder: persistedWorkspaceOrder,
-      visibleKeys: project.workspaces.map((workspace) => workspace.workspaceKey),
-    });
-    if (nextWorkspaceOrder !== persistedWorkspaceOrder) {
-      workspaceOrders.push({ projectViewKey: project.viewKey, order: nextWorkspaceOrder });
-    }
-  }
+  return { projectOrder };
+}
 
-  return { projectOrder, workspaceOrders };
+/**
+ * Automatically orders a Project's idle (`Done`) Workspaces: the main checkout
+ * (`local_checkout`) comes first when present, followed by Worktrees sorted by
+ * most recent activity descending.
+ */
+export function sortDoneProjectWorkspaces(
+  workspaces: readonly SidebarWorkspacePlacement[],
+  workspaceEntriesByKey: ReadonlyMap<string, SidebarWorkspaceEntry>,
+): SidebarWorkspacePlacement[] {
+  return [...workspaces].sort((a, b) => {
+    const aKind = workspaceEntriesByKey.get(a.workspaceKey)?.workspaceKind ?? a.workspaceKind;
+    const bKind = workspaceEntriesByKey.get(b.workspaceKey)?.workspaceKind ?? b.workspaceKind;
+    const aIsWorktree = aKind === "worktree" ? 1 : 0;
+    const bIsWorktree = bKind === "worktree" ? 1 : 0;
+    if (aIsWorktree !== bIsWorktree) {
+      return aIsWorktree - bIsWorktree;
+    }
+
+    const aTime = workspaceEntriesByKey.get(a.workspaceKey)?.statusEnteredAt?.getTime() ?? null;
+    const bTime = workspaceEntriesByKey.get(b.workspaceKey)?.statusEnteredAt?.getTime() ?? null;
+    if (aTime !== bTime) {
+      if (aTime === null) return 1;
+      if (bTime === null) return -1;
+      return bTime - aTime;
+    }
+
+    const nameDiff = a.name.localeCompare(b.name, undefined, {
+      sensitivity: "base",
+      numeric: true,
+    });
+    if (nameDiff !== 0) {
+      return nameDiff;
+    }
+    return a.workspaceKey.localeCompare(b.workspaceKey);
+  });
 }
 
 export interface SidebarLoadingState {

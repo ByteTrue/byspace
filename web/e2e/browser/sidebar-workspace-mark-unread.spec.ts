@@ -75,9 +75,14 @@ async function markAsRead(page: Page, workspaceId: string) {
 const STATUS_SETTLE_TIMEOUT_MS = 90_000;
 
 async function expectStatus(page: Page, workspaceId: string, status: "done" | "attention") {
-  await expect(
-    workspaceRow(page, workspaceId).getByTestId(`workspace-status-indicator-${status}`),
-  ).toBeVisible({ timeout: STATUS_SETTLE_TIMEOUT_MS });
+  const row = workspaceRow(page, workspaceId);
+  const indicator =
+    status === "attention"
+      ? row.locator(
+          '[data-testid="workspace-status-indicator-attention"], [data-testid="project-status-badge"][aria-label="Ready to review"]',
+        )
+      : row.getByTestId("workspace-status-indicator-done");
+  await expect(indicator).toBeVisible({ timeout: STATUS_SETTLE_TIMEOUT_MS });
 }
 
 async function markBackgroundWorkspaceAndReopen(page: Page, workspaceId: string) {

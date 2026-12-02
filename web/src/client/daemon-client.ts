@@ -1089,6 +1089,16 @@ function relayHandshakeAuth(input: {
   return { headers: {} };
 }
 
+export class WorkspaceRecoveryConflictError extends Error {
+  readonly conflictingWorkspaceId: string;
+
+  constructor(message: string, conflictingWorkspaceId: string) {
+    super(message);
+    this.name = "WorkspaceRecoveryConflictError";
+    this.conflictingWorkspaceId = conflictingWorkspaceId;
+  }
+}
+
 export class DaemonClient {
   private readonly providerSnapshotUpdates = new ProviderSnapshotUpdates({
     fetch: (cwd) => this.requestProvidersSnapshot({ cwd }),
@@ -2784,26 +2794,6 @@ export class DaemonClient {
     return { removedWorkspaceIds: payload.removedWorkspaceIds };
   }
 
-  async setWorkspaceTitle(
-    workspaceId: string,
-    title: string | null,
-    requestId?: string,
-  ): Promise<{ title: string | null }> {
-    const payload = await this.sendCorrelatedSessionRequest({
-      requestId,
-      message: {
-        type: "workspace.title.set.request",
-        workspaceId,
-        title,
-      },
-      responseType: "workspace.title.set.response",
-    });
-    if (!payload.accepted) {
-      throw new Error(payload.error ?? "setWorkspaceTitle rejected");
-    }
-    return { title: payload.title };
-  }
-
   async setWorkspacePinned(
     workspaceId: string,
     pinned: boolean,
@@ -2850,7 +2840,11 @@ export class DaemonClient {
         timeout: 150_000,
       });
     if (!payload.accepted) {
-      throw new Error(payload.error ?? "Workspace recovery was rejected by the host");
+      const message = payload.error ?? "Workspace recovery was rejected by the host";
+      if (payload.conflictingWorkspaceId) {
+        throw new WorkspaceRecoveryConflictError(message, payload.conflictingWorkspaceId);
+      }
+      throw new Error(message);
     }
   }
 
@@ -4054,7 +4048,6 @@ export class DaemonClient {
   async createWorkspace(
     input: {
       source: WorkspaceCreateRequest["source"];
-      title?: string;
       firstAgentContext?: WorkspaceCreateRequest["firstAgentContext"];
     },
     requestId?: string,
@@ -4064,7 +4057,6 @@ export class DaemonClient {
       message: {
         type: "workspace.create.request",
         source: input.source,
-        ...(input.title !== undefined ? { title: input.title } : {}),
         ...(input.firstAgentContext !== undefined
           ? { firstAgentContext: input.firstAgentContext }
           : {}),

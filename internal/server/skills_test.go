@@ -4,7 +4,21 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
+
+func waitForProviderCatalogIdle(srv *Server) {
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		srv.providerCatalogMu.Lock()
+		busy := len(srv.providerCatalogBuilding) > 0
+		srv.providerCatalogMu.Unlock()
+		if !busy {
+			return
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+}
 
 // sandboxUserHome redirects os.UserHomeDir() at a temp dir.
 //
@@ -30,6 +44,7 @@ func TestSkillInstallRequiresAnExplicitSelection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer waitForProviderCatalogIdle(srv)
 	defer srv.Close()
 
 	installedAt := func() []string {

@@ -93,7 +93,7 @@ function projectCanCreateWorktree(project: HostProjectListItem): boolean {
   return project.hosts.some((host) => host.worktreeSupport !== "unsupported");
 }
 
-function getHostProjectPlacement(
+export function getHostProjectPlacement(
   project: HostProjectListItem,
   serverId: string,
 ): WorkspaceStructureHostPlacement | null {
@@ -101,6 +101,15 @@ function getHostProjectPlacement(
     if (host.serverId === serverId) return host;
   }
   return null;
+}
+
+export function canHostPlacementAcceptNewWorkspace(
+  placement: WorkspaceStructureHostPlacement,
+): boolean {
+  if (placement.worktreeSupport !== "unsupported") {
+    return true;
+  }
+  return !placement.hasActiveLocalWorkspace && (placement.activeWorkspaceCount ?? 0) === 0;
 }
 
 export function getWorktreeSupportForHostProject(input: {
@@ -125,7 +134,8 @@ export function canCreateWorkspaceForHostProject(input: {
   project: HostProjectListItem;
   serverId: string;
 }): boolean {
-  return getHostProjectPlacement(input.project, input.serverId) !== null;
+  const placement = getHostProjectPlacement(input.project, input.serverId);
+  return placement !== null && canHostPlacementAcceptNewWorkspace(placement);
 }
 
 /**

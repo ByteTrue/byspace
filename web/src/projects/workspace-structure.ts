@@ -9,6 +9,9 @@ export interface WorkspaceStructureHostPlacement {
   worktreeSupport: "supported" | "unsupported" | "unknown";
   customIconRevision?: string | null;
   iconRevision?: string;
+  hasActiveLocalWorkspace?: boolean;
+  activeWorkspaceCount?: number;
+  occupiedBranches?: string[];
 }
 
 export interface WorkspaceStructureProject {
@@ -42,11 +45,35 @@ interface ProjectDraft {
   workspaces: Array<{ workspaceId: string; workspaceName: string; workspaceKey: string }>;
 }
 
-/** The single app boundary that turns host-local projects into grouped display projects. */
-export function buildWorkspaceStructureProjects(input: {
-  sessions: WorkspaceStructureSession[];
-}): WorkspaceStructureProject[] {
-  const byProject = new Map<string, ProjectDraft>();
+function resolveWorkspaceBranchName(workspace: WorkspaceDescriptor): string {
+  if (workspace.projectKind !== "git") {
+    return "";
+  }
+  const branch =
+    workspace.gitRuntime?.currentBranch?.trim() ||
+    workspace.worktreeSlug?.trim() ||
+    workspace.name.trim();
+  return branch && branch !== "HEAD" ? branch : "";
+}
+
+function recordWorkspacePlacementOccupancy(input: {
+  placement: WorkspaceStructureHostPlacement | undefined;
+  workspace: WorkspaceDescriptor;
+  occupiedBranchesByPlacement: Map<WorkspaceStructureHostPlacement, Set<string>>;
+}): void {
+  const { placement, workspace, occupiedBranchesByPlacement } = input;
+  if (!placement || workspace.archivingAt) return;
+  placement.activeWorkspaceCount = (placement.activeWorkspaceCount ?? 0) + 1;
+  if (workspace.workspaceKind !== "worktree") {
+    placement.hasActiveLocalWorkspace = true;
+  }
+  const branch = resolveWorkspaceBranchName(workspace);
+  if (branch) {
+    getOrCreate(occupiedBranchesByPlacement, placement, () => new Set()).add(branch);
+  }
+}
+
+function collectSessionProjectEntries(sessions: WorkspaceStructureSession[]) {
   const projectEntries: Array<{
     serverId: string;
     project: ProjectDescriptor;
@@ -54,13 +81,9 @@ export function buildWorkspaceStructureProjects(input: {
   }> = [];
   const workspacesByServer = new Map<string, WorkspaceDescriptor[]>();
   const keyCountsByServer = new Map<string, Map<string, number>>();
-  const viewKeyByServerProjectId = new Map<string, Map<string, string>>();
 
-  for (const session of input.sessions) {
+  for (const session of sessions) {
     const workspaces = Array.from(session.workspaces);
-    // The project a host's Home workspace belongs to is that host's Home project: a
-    // directory workspace without a projectId materializes one of its own, and the
-    // label is the only field that survives renames of either.
     const homeProjectIds = new Set<string>();
     const nonHomeProjectIds = new Set<string>();
     for (const workspace of workspaces) {
@@ -73,14 +96,9 @@ export function buildWorkspaceStructureProjects(input: {
     workspacesByServer.set(session.serverId, workspaces);
 
     for (const project of session.projects) {
-      // Only a project the daemon created for Home and nobody else shares it: a directory
-      // workspace without a projectId materializes one, and if the user also keeps their own
-      // workspaces under that same directory the project is theirs and stays a normal row.
       const isHomeProject =
         homeProjectIds.has(project.projectId) && !nonHomeProjectIds.has(project.projectId);
       projectEntries.push({ serverId: session.serverId, project, isHomeProject });
-      // Home projects never group by their persisted key: that key carries the host, so
-      // two machines' Homes would land in two rows. HOME_PROJECT_VIEW_KEY replaces it.
       const sharedKey = isHomeProject ? null : (project.projectKey ?? null);
       if (sharedKey) {
         const counts = getOrCreate(keyCountsByServer, session.serverId, () => new Map());
@@ -89,12 +107,30 @@ export function buildWorkspaceStructureProjects(input: {
     }
   }
 
+  return { projectEntries, workspacesByServer, keyCountsByServer };
+}
+
+/** The single app boundary that turns host-local projects into grouped display projects. */
+export function buildWorkspaceStructureProjects(input: {
+  sessions: WorkspaceStructureSession[];
+}): WorkspaceStructureProject[] {
+  const byProject = new Map<string, ProjectDraft>();
+  const { projectEntries, workspacesByServer, keyCountsByServer } = collectSessionProjectEntries(
+    input.sessions,
+  );
+  const viewKeyByServerProjectId = new Map<string, Map<string, string>>();
   const allocatedViewKeys = new Set(
     projectEntries.flatMap(({ project }) => (project.projectKey ? [project.projectKey] : [])),
   );
 
+  const placementByServerProjectId = new Map<
+    string,
+    Map<string, WorkspaceStructureHostPlacement>
+  >();
+  const occupiedBranchesByPlacement = new Map<WorkspaceStructureHostPlacement, Set<string>>();
+
   for (const { serverId, project, isHomeProject } of projectEntries) {
-    const viewKey = addProjectToView({
+    const { viewKey, placement } = addProjectToView({
       byProject,
       keyCountsByServer,
       allocatedViewKeys,
@@ -105,6 +141,10 @@ export function buildWorkspaceStructureProjects(input: {
     getOrCreate(viewKeyByServerProjectId, serverId, () => new Map()).set(
       project.projectId,
       viewKey,
+    );
+    getOrCreate(placementByServerProjectId, serverId, () => new Map()).set(
+      project.projectId,
+      placement,
     );
   }
 
@@ -118,7 +158,16 @@ export function buildWorkspaceStructureProjects(input: {
         workspaceName: workspace.name,
         workspaceKey: `${session.serverId}:${workspace.id}`,
       });
+      recordWorkspacePlacementOccupancy({
+        placement: placementByServerProjectId.get(session.serverId)?.get(workspace.projectId),
+        workspace,
+        occupiedBranchesByPlacement,
+      });
     }
+  }
+
+  for (const [placement, branches] of occupiedBranchesByPlacement) {
+    placement.occupiedBranches = Array.from(branches).sort();
   }
 
   return Array.from(byProject.values())
@@ -178,7 +227,7 @@ function addProjectToView(input: {
   serverId: string;
   project: ProjectDescriptor;
   isHomeProject: boolean;
-}): string {
+}): { viewKey: string; placement: WorkspaceStructureHostPlacement } {
   const { byProject, keyCountsByServer, serverId, project, isHomeProject } = input;
   const sharedKey = isHomeProject ? null : (project.projectKey ?? null);
   const canUseSharedKey =
@@ -198,6 +247,9 @@ function addProjectToView(input: {
     worktreeSupport: project.projectKind === "git" ? "supported" : "unsupported",
     customIconRevision: project.projectCustomIconRevision,
     iconRevision: project.projectIconRevision,
+    hasActiveLocalWorkspace: false,
+    activeWorkspaceCount: 0,
+    occupiedBranches: [],
   };
   const draft = byProject.get(viewKey);
   if (!draft) {
@@ -221,7 +273,7 @@ function addProjectToView(input: {
     }
     draft.hosts.set(serverId, placement);
   }
-  return viewKey;
+  return { viewKey, placement };
 }
 
 function getOrCreate<K, V>(map: Map<K, V>, key: K, create: () => V): V {

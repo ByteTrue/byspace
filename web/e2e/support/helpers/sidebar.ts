@@ -92,7 +92,7 @@ export async function expectWorkspaceContextMenuActions(
   const workspaceKey = `${getServerId()}:${workspaceId}`;
   const menu = page.getByTestId(`sidebar-workspace-context-menu-${workspaceKey}`);
   await expect(menu.getByRole("menuitem", { name: "Copy path" })).toBeVisible();
-  await expect(menu.getByRole("menuitem", { name: "Rename workspace" })).toBeVisible();
+  await expect(menu.getByRole("menuitem", { name: "Rename branch" })).toBeVisible();
   await expect(menu.getByRole("menuitem", { name: "Archive" })).toBeVisible();
 }
 
@@ -212,11 +212,6 @@ export async function selectAllProjectsFilter(page: Page): Promise<void> {
 export async function closeSidebarDisplayPreferences(page: Page): Promise<void> {
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("sidebar-display-preferences-content")).toHaveCount(0);
-}
-
-export async function selectSidebarStatusGrouping(page: Page): Promise<void> {
-  await openSidebarDisplayPage(page, "sidebar-display-grouping");
-  await page.getByTestId("sidebar-grouping-status").click();
 }
 
 export async function openMobileAgentSidebar(page: Page): Promise<void> {

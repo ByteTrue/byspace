@@ -1,42 +1,12 @@
 import { useCallback } from "react";
-import { ArrowDownAZ } from "lucide-react";
-import { useTranslation } from "react-i18next";
 import { useSidebarModel } from "@/sidebar/sidebar-model";
 import {
   SIDEBAR_NAV_TEST_IDS,
   useSidebarHeaderNavEntries,
 } from "@/sidebar-nav/use-sidebar-nav-entries";
-import { useSidebarOrderStore } from "@/sidebar/order-store";
 import { useSidebarViewStore } from "@/sidebar/view-store";
-import { hasVisibleOrderChanged, mergeWithRemainder } from "@/sidebar/reorder";
-import { sortProjectsByRules } from "@/sidebar/sort-projects";
 import { SidebarDisplayPreferencesMenu } from "@/sidebar/display-preferences-menu";
 import { SidebarIconButton } from "@/sidebar/sidebar-icon-button";
-
-function SortProjectsButton() {
-  const { t } = useTranslation();
-  const { allProjects, workspaceEntriesByKey } = useSidebarModel();
-  const getProjectOrder = useSidebarOrderStore((state) => state.getProjectOrder);
-  const setProjectOrder = useSidebarOrderStore((state) => state.setProjectOrder);
-  const sort = useCallback(() => {
-    if (allProjects.length === 0) return;
-    const sortedKeys = sortProjectsByRules(allProjects, workspaceEntriesByKey).map(
-      (project) => project.viewKey,
-    );
-    const currentOrder = getProjectOrder();
-    if (!hasVisibleOrderChanged({ currentOrder, reorderedVisibleKeys: sortedKeys })) return;
-    setProjectOrder(mergeWithRemainder({ currentOrder, reorderedVisibleKeys: sortedKeys }));
-  }, [allProjects, getProjectOrder, setProjectOrder, workspaceEntriesByKey]);
-  return (
-    <SidebarIconButton
-      label={t("sidebar.sortProjects.label", { defaultValue: "Sort projects" })}
-      onClick={sort}
-      data-testid="sidebar-sort-projects-button"
-    >
-      <ArrowDownAZ />
-    </SidebarIconButton>
-  );
-}
 
 type HeaderEntry = ReturnType<typeof useSidebarHeaderNavEntries>[number];
 
@@ -65,8 +35,7 @@ function HeaderNavButton({
 }
 
 /**
- * The Expo app's WorkspacesSectionHeader: the "Workspaces" title with New workspace and History,
- * plus sorting and display preferences once there is a list to control.
+ * The "Workspaces" header with New workspace, History, and display preferences.
  */
 export function WorkspacesSectionHeader({ onBeforeNavigate }: { onBeforeNavigate?: () => void }) {
   const headerEntries = useSidebarHeaderNavEntries();
@@ -82,12 +51,7 @@ export function WorkspacesSectionHeader({ onBeforeNavigate }: { onBeforeNavigate
         {headerEntries.map((entry) => (
           <HeaderNavButton key={entry.id} entry={entry} onBeforeNavigate={onBeforeNavigate} />
         ))}
-        {hasListControls ? (
-          <>
-            <SortProjectsButton />
-            <SidebarDisplayPreferencesMenu />
-          </>
-        ) : null}
+        {hasListControls ? <SidebarDisplayPreferencesMenu /> : null}
       </span>
     </div>
   );

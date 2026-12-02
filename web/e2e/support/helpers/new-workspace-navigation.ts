@@ -4,6 +4,7 @@ import { buildHostWorkspaceRoute } from "@/utils/host-routes";
 import { gotoAppShell } from "./app";
 import { scrollTimelineToOldestLoadedEdge } from "./timeline-pagination";
 import {
+  addProjectViaDaemon,
   archiveLocalWorkspaceFromDaemon,
   archiveWorkspaceFromDaemon,
   connectNewWorkspaceDaemonClient,
@@ -12,8 +13,10 @@ import {
   delayBrowserWorkspaceCreatedResponse,
   expectNewWorkspaceDraft,
   fillNewWorkspaceDraft,
+  openGlobalNewWorkspaceComposer,
   openNewWorkspaceComposer,
   openProjectViaDaemon,
+  selectNewWorkspaceProject,
   selectWorkspaceIsolation,
   submitNewWorkspaceEmpty,
   submitNewWorkspacePrompt,
@@ -63,23 +66,34 @@ export async function verifyDelayedWorkspaceCreation(
 ): Promise<void> {
   const client = await connectNewWorkspaceDaemonClient();
   const repo = await createTempGitRepo("workspace-focus-");
+  const localTargetRepo =
+    isolation === "local" ? await createTempGitRepo("workspace-focus-local-") : null;
   const profileSeed = await seedTerminalProfiles([PROFILE]);
   const delay = await delayBrowserWorkspaceCreatedResponse(page);
   const serverId = getServerId();
   let localWorkspaceId: string | undefined;
+  let createdId: string | undefined;
   let createdDirectory: string | undefined;
   let newDraftRoute = "";
 
   try {
     const project = await openProjectViaDaemon(client, repo.path);
     localWorkspaceId = project.workspaceId;
+    const localTargetProject = localTargetRepo
+      ? await addProjectViaDaemon(client, localTargetRepo.path)
+      : null;
     const knownIds = new Set((await client.fetchWorkspaces()).entries.map((entry) => entry.id));
     await gotoAppShell(page);
     await waitForSidebarHydration(page);
     await switchWorkspaceViaSidebar({ page, serverId, workspaceId: project.workspaceId });
 
     await test.step("Submit workspace creation with the requested content", async () => {
-      await openNewWorkspaceComposer(page, project);
+      if (localTargetProject) {
+        await openGlobalNewWorkspaceComposer(page);
+        await selectNewWorkspaceProject(page, localTargetProject);
+      } else {
+        await openNewWorkspaceComposer(page, project);
+      }
       await selectWorkspaceIsolation(page, isolation);
       if (launch === "chat") {
         await dropFileOnComposer(page, CONTEXT);
@@ -114,6 +128,7 @@ export async function verifyDelayedWorkspaceCreation(
     });
 
     const created = await waitForCreatedWorkspace(client, knownIds);
+    createdId = created.id;
     createdDirectory = created.workspaceDirectory;
     expect(created.workspaceKind).toBe(isolation === "worktree" ? "worktree" : "local_checkout");
     await test.step("Completion creates exactly the requested resource and preserves focus", async () => {
@@ -198,10 +213,17 @@ export async function verifyDelayedWorkspaceCreation(
     throw error;
   } finally {
     delay.release();
-    if (createdDirectory) await archiveWorkspaceFromDaemon(client, createdDirectory);
-    if (localWorkspaceId) await archiveLocalWorkspaceFromDaemon(client, localWorkspaceId);
+    if (isolation === "worktree" && createdDirectory) {
+      await archiveWorkspaceFromDaemon(client, createdDirectory).catch(() => undefined);
+    } else if (createdId) {
+      await archiveLocalWorkspaceFromDaemon(client, createdId).catch(() => undefined);
+    }
+    if (localWorkspaceId) {
+      await archiveLocalWorkspaceFromDaemon(client, localWorkspaceId).catch(() => undefined);
+    }
     await profileSeed.restore();
     await client.close();
     await repo.cleanup();
+    if (localTargetRepo) await localTargetRepo.cleanup();
   }
 }

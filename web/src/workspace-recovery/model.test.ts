@@ -27,6 +27,42 @@ describe("resolveWorkspaceRecoveryModel", () => {
       action: "repair_from_snapshot",
     });
   });
+
+  it("turns a conflicting restore rejection into unavailable with the conflicting workspace id", () => {
+    expect(
+      resolveWorkspaceRecoveryModel({
+        enabled: true,
+        connected: true,
+        hasClient: true,
+        hasServerInfo: true,
+        inspection: {
+          pending: false,
+          error: null,
+          data: {
+            kind: "recoverable",
+            workspaceId: "workspace-1",
+            workspaceName: "feature",
+            action: "restore",
+            branch: "feature",
+          },
+        },
+        restore: {
+          pending: false,
+          error: 'Branch "feature" already has an active workspace.',
+          conflictingWorkspaceId: "workspace-active",
+        },
+      }),
+    ).toEqual({
+      kind: "unavailable",
+      recovery: {
+        kind: "unavailable",
+        workspaceId: "workspace-1",
+        reason: "workspace_conflict",
+        message: 'Branch "feature" already has an active workspace.',
+        conflictingWorkspaceId: "workspace-active",
+      },
+    });
+  });
 });
 
 describe("recoverWorkspaceSelection", () => {

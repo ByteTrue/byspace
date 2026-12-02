@@ -283,4 +283,48 @@ describe("buildWorkspaceStructureProjects", () => {
     expect(result[0]?.viewKey).not.toBe(HOME_PROJECT_VIEW_KEY);
     expect(result[0]?.workspaceKeys).toEqual(["host-a:ws_home", "host-a:ws_mine"]);
   });
+
+  test("records host placement occupancy metadata for local, worktree, and non-git workspaces", () => {
+    const result = buildWorkspaceStructureProjects({
+      sessions: [
+        {
+          serverId: "host-a",
+          projects: [
+            project({ id: "prj_git", key: "remote:github.com/acme/git", root: "/git" }),
+            {
+              ...project({ id: "prj_nongit", key: null, root: "/plain", name: "plain" }),
+              projectKind: "directory",
+            },
+          ],
+          workspaces: [
+            {
+              ...workspace("ws_wt", "prj_git", "/wt/feat-a"),
+              workspaceKind: "worktree",
+              name: "Custom Worktree Title",
+              gitRuntime: { currentBranch: "feat-a" },
+            },
+            {
+              ...workspace("ws_nongit", "prj_nongit", "/plain"),
+              projectKind: "directory",
+              workspaceKind: "directory",
+              name: "plain",
+            },
+          ],
+        },
+      ],
+    });
+
+    const gitProject = result.find((entry) => entry.projectKey === "remote:github.com/acme/git");
+    const nonGitProject = result.find((entry) => entry.projectName === "plain");
+    expect(gitProject?.hosts[0]).toMatchObject({
+      hasActiveLocalWorkspace: false,
+      activeWorkspaceCount: 1,
+      occupiedBranches: ["feat-a"],
+    });
+    expect(nonGitProject?.hosts[0]).toMatchObject({
+      hasActiveLocalWorkspace: true,
+      activeWorkspaceCount: 1,
+      occupiedBranches: [],
+    });
+  });
 });
