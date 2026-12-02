@@ -35,5 +35,8 @@ pre-commit:
     - name: go-parity
       glob: "*.{go,ts}"
       run: npm run audit:go-parity && npm run audit:emit
+    - name: web-platform-related
+      glob: "web/src/platform/*.{ts,tsx}"
+      run: npm run test:web:related -- {staged_files}
     - name: repo-guards
       run: node --test scripts/*.test.mjs

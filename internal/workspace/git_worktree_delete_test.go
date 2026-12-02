@@ -73,6 +73,19 @@ func TestDeleteOwnedWorktreePrunesAfterDirectoryFallback(t *testing.T) {
 	assertWorktreePruned(t, repo, linked)
 }
 
+func TestRemoveWorktreeFromDiskStopsAtFilesystemRootWithoutGit(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "orphan-dir")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := RemoveWorktreeFromDisk(context.Background(), dir); err != nil {
+		t.Fatalf("RemoveWorktreeFromDisk() error = %v", err)
+	}
+	if !pathAbsent(dir) {
+		t.Fatalf("directory %s still exists", dir)
+	}
+}
+
 func testLinkedWorktree(t *testing.T) (string, string) {
 	t.Helper()
 	repo := t.TempDir()

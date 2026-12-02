@@ -120,6 +120,14 @@ func newTestServer(t *testing.T, homeDir string) *Server {
 	return srv
 }
 
+// newIsolatedTestServer disables Home/Chief bootstrap so tests unrelated to Home/Chief stay
+// fast and isolated from local machine home state.
+func newIsolatedTestServer(t *testing.T, homeDir string) *Server {
+	t.Helper()
+	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "1")
+	return newTestServer(t, homeDir)
+}
+
 func setDaemonPassword(t *testing.T, srv *Server, plaintext string) {
 	t.Helper()
 	hash, err := HashDaemonPassword(plaintext)

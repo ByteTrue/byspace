@@ -66,6 +66,7 @@ CLAUDE.local.md
 
 # Local agent/tooling artifacts (do not commit)
 PLAN.md
+docs/research/
 **/.playwright-mcp/
 **/.byspace-provider-history/
 .claude/settings.local.json

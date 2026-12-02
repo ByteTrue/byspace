@@ -94,13 +94,14 @@ function stripComments(source) {
     .join("\n");
 }
 
-function classify(file, source, imports = []) {
+function classify(file, source, imports = [], options = {}) {
+  const platform = options.platform ?? process.platform;
   source = stripComments(source);
   // 两跳：spec → helper → 该 helper 直接 import 的文件名。`assistant-images.ts` 自己不含 mock，
   // 它的 import 里有 `mock-agent`。这是文件名事实链，不是散文匹配。
   const helperNames = imports.flatMap((entry) => [
     entry.name,
-    ...directImports(entry.path).map((nested) => nested.name),
+    ...(entry.path ? directImports(entry.path) : []).map((nested) => nested.name),
   ]);
   const helperCode = imports.map((entry) => stripComments(entry.text)).join("\n");
   // `.real.` 后缀的 spec 需要真实凭据、网络或已安装的 CLI，本机不成立。
@@ -136,6 +137,9 @@ function classify(file, source, imports = []) {
   );
   if (cliHit) {
     return `EXTERNAL_CLI(${cliHit})`;
+  }
+  if (platform === "win32" && /(?:\bsh\s+-c\s+['"]|\/bin\/sh\b)/.test(`${source}\n${helperCode}`)) {
+    return "POSIX_SHELL";
   }
   return "RUNNABLE";
 }

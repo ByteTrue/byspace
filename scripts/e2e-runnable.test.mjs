@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 
 // The classifier exists because a hand-written list of "specs that need the Node mock provider" was wrong twice,
@@ -21,7 +24,7 @@ test("mock identified by model name, not by provider", () => {
 test("mock reached through a helper import", () => {
   // The second list missed specs that import the helper rather than naming the provider. The file NAME is the
   // evidence: a helper called `mock-agent.ts` cannot be provider-agnostic.
-  const mockHelper = [{ name: "mock-agent.ts", path: "/dev/null", text: "" }];
+  const mockHelper = [{ name: "mock-agent.ts", text: "" }];
   assert.equal(
     classifyForTest(
       "x.spec.ts",
@@ -31,7 +34,7 @@ test("mock reached through a helper import", () => {
     "MOCK_PROVIDER",
   );
 
-  const pagination = [{ name: "timeline-pagination.ts", path: "/dev/null", text: "" }];
+  const pagination = [{ name: "timeline-pagination.ts", text: "" }];
   assert.equal(
     classifyForTest(
       "x.spec.ts",
@@ -47,7 +50,6 @@ test("a helper that merely mentions mock in prose does not count", () => {
   const helper = [
     {
       name: "archive-tab.ts",
-      path: "/dev/null",
       text: `// unlike the mock provider, this one is real\ncreateAgent({ provider: "opencode" })`,
     },
   ];
@@ -57,9 +59,7 @@ test("a helper that merely mentions mock in prose does not count", () => {
 test("real specs and external CLIs are named separately", () => {
   assert.equal(classifyForTest("x.real.spec.ts", `anything`), "REAL");
   assert.equal(
-    classifyForTest("x.spec.ts", "", [
-      { name: "h.ts", path: "/dev/null", text: `provider: "codex"` },
-    ]),
+    classifyForTest("x.spec.ts", "", [{ name: "h.ts", text: `provider: "codex"` }]),
     "EXTERNAL_CLI(codex)",
   );
 });
@@ -71,10 +71,32 @@ test("a pi-only spec is runnable", () => {
 test("load-test mode names the mock provider without naming it", () => {
   // directory-bootstrap.spec.ts imports a scenario helper that sets modeId: "load-test"; the provider literal is another
   // hop away, so the mode id is the evidence.
-  const helper = [
-    { name: "scenario.ts", path: "/dev/null", text: `provider: "mock", modeId: "load-test"` },
-  ];
+  const helper = [{ name: "scenario.ts", text: `provider: "mock", modeId: "load-test"` }];
   assert.equal(classifyForTest("x.spec.ts", "", helper), "MOCK_PROVIDER");
+});
+
+test("resolves real two-hop file imports without OS-specific dummy paths", () => {
+  const root = mkdtempSync(join(tmpdir(), "byspace-e2e-runnable-"));
+  try {
+    mkdirSync(join(root, "helpers"), { recursive: true });
+    writeFileSync(join(root, "helpers/mock-agent.ts"), "");
+    const helperPath = join(root, "helpers/assistant-images.ts");
+    writeFileSync(helperPath, `import { seed } from "./mock-agent";\n`);
+    assert.equal(
+      classifyForTest("x.spec.ts", "", [
+        { name: "assistant-images.ts", path: helperPath, text: "" },
+      ]),
+      "MOCK_PROVIDER",
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("flags POSIX sh -c setup specs on Windows while leaving Linux runnable", () => {
+  const src = `setup: ["sh -c 'echo setup complete'"]`;
+  assert.equal(classifyForTest("x.spec.ts", src, [], { platform: "win32" }), "POSIX_SHELL");
+  assert.equal(classifyForTest("x.spec.ts", src, [], { platform: "linux" }), "RUNNABLE");
 });
 
 test("a test id naming the provider is evidence too", () => {

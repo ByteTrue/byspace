@@ -361,7 +361,7 @@ test("lefthook runs repository guards on pre-commit", () => {
 // ensure it exists before tests import protocol modules.
 test("web test scripts and CI prebuilt bundle keep protocol validators generated", () => {
   const webPkg = JSON.parse(readFileSync(join(repoRoot, "web/package.json"), "utf8"));
-  for (const script of ["test", "test:browser", "test:e2e"]) {
+  for (const script of ["test", "test:unit", "test:related", "test:browser", "test:e2e"]) {
     const preScript = `pre${script}`;
     assert.match(
       webPkg.scripts?.[preScript] ?? "",

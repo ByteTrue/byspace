@@ -171,8 +171,8 @@ Match what an element is, and scope the match to where it lives.
 
 ### Test setup
 
-- Daemon: Go tests, `go test ./...` (or `npm run test:go`). There is no JS test setup for the daemon — it left with the Node server.
-- App: `web/vitest.config.ts` resolves modules the way the build does (`@/` to `web/src`) and swaps `@xterm/addon-ligatures` for a stub, since it reads Node's `diagnostics_channel` at import. `web/vitest.setup.ts` sets `__DEV__`, gives jsdom `matchMedia` and `requestAnimationFrame`, and records `@/platform/navigation` calls instead of mounting React Router. Stubbing there is for modules that have no meaningful Node behavior — not a license to mock app code. `*.browser.test.ts(x)` files run in Chromium (the `browser` project).
+- Daemon: Go tests, `go test ./...` (or `npm run test:go`). Use `newIsolatedTestServer` (or set `BYSPACE_DISABLE_HOME_WORKSPACE=1`, as `newTunnelTestServer` does) in `internal/server` tests unless the test explicitly verifies Home/Chief workspace bootstrap. There is no JS test setup for the daemon — it left with the Node server.
+- App: `web/vitest.config.ts` resolves modules the way the build does (`@/` to `web/src`) and swaps `@xterm/addon-ligatures` for a stub, since it reads Node's `diagnostics_channel` at import. `web/vitest.setup.ts` sets `__DEV__`, gives jsdom `matchMedia` and `requestAnimationFrame`, and records `@/platform/navigation` calls instead of mounting React Router. Stubbing there is for modules that have no meaningful Node behavior — not a license to mock app code. `*.browser.test.ts(x)` files run in Chromium (the `browser` project). Use `npm run test:web:unit` or `npm run test:web:related -- <files>` for Node-only `web/src/` changes.
 
 ## Running tests locally
 
@@ -181,7 +181,7 @@ Test suites in this repo are heavy. Running them in bulk freezes the machine, es
 - Run only the file you changed from `web/`: `cd web && npx vitest run <path> --bail=1`
 - **Never invoke Vitest without a path filter.** `web/vitest.config.ts` is the sole Vitest configuration; a bare `npx vitest` or `npx vitest list` collects every test in `web/` and imports every collected module.
 - Never run `npm run test` for a whole workspace unless asked.
-- For a broad sweep, redirect to a file and read it after: `npx vitest run <path> --bail=1 > /tmp/test-output.txt 2>&1`. Redirect rather than pipe — `... | tail -40` exits with `tail`'s status, so a run with failures exits 0, and Playwright prints the pass count _after_ the failure count, so the last line of a red run reads `44 passed`. Read the summary lines, not the last one.
+- For a broad sweep, redirect output to a scratch file outside the repo (or in `.dev/`) and read it after — do not pipe through `| tail -40` (which exits with `tail`'s status so failures exit 0). Playwright prints the pass count _after_ the failure count, so the last line of a red run reads `44 passed`. Read the summary lines, not the last one.
 - Never re-run a suite another agent already reported green.
 - For full-suite confidence, push to CI and check GitHub Actions.
 - Never run the full Playwright E2E suite locally — defer whole-suite verification to CI. Targeted Playwright specs are allowed when you changed or need to prove that specific flow.

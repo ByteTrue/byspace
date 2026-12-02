@@ -89,6 +89,7 @@ jobs:
           scripts/terminal-hook-providers.test.mjs
           scripts/web-layout.test.mjs
           scripts/e2e-runnable.test.mjs
+          scripts/vitest-related-unit.test.mjs
 
   format:
     name: format
