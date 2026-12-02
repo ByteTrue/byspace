@@ -955,9 +955,10 @@ test.describe("New workspace flow", () => {
       prs: [{ title: "Review selected start ref", state: "open" }],
     });
     const pr = ghRepo.prs[0]!;
+    const defaultClone = await cloneGithubRepoDefaultBranchOnly(ghRepo);
 
     try {
-      const openedProject = await openProjectViaDaemon(client, pr.localPath);
+      const openedProject = await openProjectViaDaemon(client, defaultClone.path);
       localWorkspaceIds.add(openedProject.workspaceId);
 
       await gotoAppShell(page);
@@ -980,6 +981,7 @@ test.describe("New workspace flow", () => {
         title: pr.title,
       });
     } finally {
+      await defaultClone.cleanup();
       await ghRepo.cleanup();
     }
   });

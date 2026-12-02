@@ -450,17 +450,9 @@ func (s *Server) maybeScheduleAgentAutoNameOnFirstMessage(agentID, prompt string
 	if trimmed == "" {
 		return
 	}
-	var scheduleWorktreeBranch *store.WorkspaceRecord
 	provisionalApplied := false
 	updated, _, err := s.store.UpdateAgent(agentID, func(rec *store.AgentRecord) bool {
-		if rec.ArchivedAt != nil {
-			return false
-		}
-		if rec.ManualTitleSet || rec.AutoTitleApplied {
-			if ws := s.findWorkspaceRecord(rec.WorkspaceID); ws != nil && ws.BranchAutoNameEligible {
-				wsCopy := *ws
-				scheduleWorktreeBranch = &wsCopy
-			}
+		if rec.ArchivedAt != nil || rec.ManualTitleSet || rec.AutoTitleApplied {
 			return false
 		}
 		currentTitle := ""
@@ -484,15 +476,16 @@ func (s *Server) maybeScheduleAgentAutoNameOnFirstMessage(agentID, prompt string
 		log.Printf("persist provisional agent title for %s: %v", agentID, err)
 		return
 	}
-	if scheduleWorktreeBranch != nil {
-		s.scheduleWorktreeBranchAutoName(*scheduleWorktreeBranch, trimmed)
+	if updated == nil || updated.ArchivedAt != nil {
 		return
 	}
-	if updated == nil || updated.ArchivedAt != nil || updated.ManualTitleSet || updated.AutoTitleApplied {
+	if updated.ManualTitleSet || updated.AutoTitleApplied {
+		if ws := s.findWorkspaceRecord(updated.WorkspaceID); ws != nil && ws.BranchAutoNameEligible {
+			s.scheduleWorktreeBranchAutoName(*ws, trimmed)
+		}
 		return
 	}
 	if !provisionalApplied {
-		// Re-check blank title when UpdateAgent returned false only because Title was already set vs blank without provisional.
 		if updated.Title != nil && strings.TrimSpace(*updated.Title) != "" {
 			return
 		}

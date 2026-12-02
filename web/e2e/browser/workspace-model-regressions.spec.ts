@@ -814,7 +814,7 @@ test.describe("Worktree branch and session tab auto-naming", () => {
       const branchInput = page.getByTestId("new-workspace-branch-input");
       await branchInput.fill("invalid..branch");
       await submitNewWorkspacePrompt(page, prompt);
-      await expect(page.getByRole("main").getByText("Enter a valid git branch name.")).toBeVisible({
+      await expect(page.getByRole("main").getByText("Enter a valid git branch name")).toBeVisible({
         timeout: 15_000,
       });
 

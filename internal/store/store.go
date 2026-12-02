@@ -901,6 +901,7 @@ func (s *Store) upsertAgentLocked(record AgentRecord) error {
 
 // UpdateAgent atomically reads, mutates, and persists one agent record under the store mutex.
 // When mutate returns false, nothing is written and updated is false.
+// Callers must not invoke other Store methods inside mutate because s.mu is held.
 func (s *Store) UpdateAgent(agentID string, mutate func(rec *AgentRecord) bool) (*AgentRecord, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

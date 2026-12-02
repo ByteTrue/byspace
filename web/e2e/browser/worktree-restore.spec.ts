@@ -27,10 +27,7 @@ import {
 import { connectSeedClient } from "../support/helpers/seed-client";
 import { getServerId } from "../support/helpers/server-id";
 import { createTempGitRepo } from "../support/helpers/workspace";
-import {
-  waitForSidebarHydration,
-  waitForWorkspaceInSidebar,
-} from "../support/helpers/workspace-ui";
+import { waitForWorkspaceInSidebar } from "../support/helpers/workspace-ui";
 
 async function renameWithRetry(from: string, to: string): Promise<void> {
   let lastError: unknown;
@@ -113,10 +110,17 @@ test.describe("Worktree restore", () => {
     return { agent, agents, worktree };
   }
 
+  async function waitForSidebarSettled(page: Page) {
+    await page
+      .locator('[data-testid^="sidebar-project-row-"], [data-testid="sidebar-empty-new-workspace"]')
+      .first()
+      .waitFor({ state: "visible", timeout: 60_000 });
+  }
+
   async function openArchivedWorkspaceFromHistory(page: Page, prefix: string) {
     const seeded = await createArchivedMissingWorktree(prefix);
     await gotoAppShell(page);
-    await waitForSidebarHydration(page);
+    await waitForSidebarSettled(page);
     await openSessions(page);
     await expectSessionRowNotArchived(page, seeded.agent.title);
     await page.getByTestId(`agent-row-${getServerId()}-${seeded.agent.id}`).click();
@@ -177,7 +181,7 @@ test.describe("Worktree restore", () => {
     expect(await fetchAgentArchivedAt(client, agent.id)).toBeNull();
 
     await gotoAppShell(page);
-    await waitForSidebarHydration(page);
+    await waitForSidebarSettled(page);
     await openSessions(page);
     await expectSessionRowNotArchived(page, agent.title);
 
@@ -293,7 +297,7 @@ test.describe("Worktree restore", () => {
     }
 
     await gotoAppShell(page);
-    await waitForSidebarHydration(page);
+    await waitForSidebarSettled(page);
     await openSessions(page);
     await page.getByTestId(`agent-row-${getServerId()}-${firstAgent.id}`).click();
 
@@ -375,7 +379,7 @@ test.describe("Worktree restore", () => {
     await renameWithRetry(tempRepo.path, displacedProjectPath);
     try {
       await gotoAppShell(page);
-      await waitForSidebarHydration(page);
+      await waitForSidebarSettled(page);
       await openSessions(page);
       await expectSessionRowNotArchived(page, agent.title);
       await page.getByTestId(`agent-row-${getServerId()}-${agent.id}`).click();
@@ -414,7 +418,7 @@ test.describe("Worktree restore", () => {
     createdWorktreeDirectories.add(occupying.workspace.workspaceDirectory);
 
     await gotoAppShell(page);
-    await waitForSidebarHydration(page);
+    await waitForSidebarSettled(page);
     await openSessions(page);
     await expectSessionRowNotArchived(page, agent.title);
     await page.getByTestId(`agent-row-${getServerId()}-${agent.id}`).click();
