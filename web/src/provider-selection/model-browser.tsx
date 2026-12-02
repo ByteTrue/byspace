@@ -46,7 +46,9 @@ import {
   groupProfilesByProviderModel,
   resolveInitialModelBrowserView,
   resolveModelBrowserAllView,
+  resolveModelBrowserView,
   type ModelBrowserView,
+  type ModelBrowserViewState,
 } from "@/provider-selection/model-browser-view";
 import { cn } from "cn";
 import { Spinner } from "@/ui/spinner";
@@ -230,7 +232,7 @@ export function useModelBrowser({
   serverId = null,
 }: ModelBrowserInput): ModelBrowserState {
   const { t } = useTranslation();
-  const [view, setView] = useState<ModelBrowserView>({ kind: "all" });
+  const [viewState, setViewState] = useState<ModelBrowserViewState>({ kind: "all" });
   const [searchQuery, setSearchQuery] = useState("");
   const [isSearchFocused, setIsSearchFocused] = useState(false);
   const [searchResetKey, bumpSearchResetKey] = useReducer((key: number) => key + 1, 0);
@@ -241,28 +243,47 @@ export function useModelBrowser({
       resolveInitialModelBrowserView({ providers, selectedProvider, selectedModel, hasProfiles }),
     [hasProfiles, providers, selectedModel, selectedProvider],
   );
+  const view = useMemo(
+    () =>
+      resolveModelBrowserView({
+        state: viewState,
+        providers,
+        selectedProvider,
+        selectedModel,
+        hasProfiles,
+      }),
+    [hasProfiles, providers, selectedModel, selectedProvider, viewState],
+  );
   const prepareToOpen = useCallback(() => {
-    setView(initialView);
-  }, [initialView]);
+    setViewState(providers.length > 0 ? initialView : { kind: "pendingInitial" });
+  }, [initialView, providers.length]);
   const reset = useCallback(() => {
     setSearchQuery("");
     setIsSearchFocused(false);
     bumpSearchResetKey();
   }, []);
   const showAll = useCallback(() => {
-    setView({ kind: "all" });
+    setViewState({ kind: "all" });
     reset();
   }, [reset]);
   const drillDown = useCallback(
     (providerId: string, providerLabel: string) => {
-      setView({ kind: "provider", providerId, providerLabel });
+      setViewState({ kind: "provider", providerId, providerLabel });
       reset();
     },
     [reset],
   );
-  const handleSearchQueryChange = useCallback((value: string) => {
-    setSearchQuery(value);
-  }, []);
+  const handleSearchQueryChange = useCallback(
+    (value: string) => {
+      // Lock the view once typing starts so a background snapshot cannot swap screens mid-query.
+      setViewState((current) => {
+        if (current.kind !== "pendingInitial") return current;
+        return providers.length > 0 ? initialView : { kind: "all" };
+      });
+      setSearchQuery(value);
+    },
+    [initialView, providers.length],
+  );
 
   const singleProviderView = providers.length === 1;
   const header = useMemo<SheetHeader>(() => {

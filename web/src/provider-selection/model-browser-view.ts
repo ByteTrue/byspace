@@ -9,6 +9,8 @@ export type ModelBrowserView =
   | { kind: "all" }
   | { kind: "provider"; providerId: string; providerLabel: string };
 
+export type ModelBrowserViewState = ModelBrowserView | { kind: "pendingInitial" };
+
 export function resolveModelBrowserScrolling({
   isCompact,
 }: {
@@ -106,4 +108,25 @@ export function resolveInitialModelBrowserView({
   }
 
   return { kind: "all" };
+}
+
+/**
+ * Keeps an unopened-empty picker bound to initial resolution until providers load or the user navigates.
+ */
+export function resolveModelBrowserView(input: {
+  state: ModelBrowserViewState;
+  providers: ProviderSelectorProvider[];
+  selectedProvider: string;
+  selectedModel: string;
+  hasProfiles: boolean;
+}): ModelBrowserView {
+  if (input.state.kind !== "pendingInitial") {
+    return input.state;
+  }
+  return resolveInitialModelBrowserView({
+    providers: input.providers,
+    selectedProvider: input.selectedProvider,
+    selectedModel: input.selectedModel,
+    hasProfiles: input.hasProfiles,
+  });
 }
