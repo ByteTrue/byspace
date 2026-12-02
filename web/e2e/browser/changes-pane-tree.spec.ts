@@ -49,12 +49,19 @@ test("changes file actions open below the right-click without a reserved kebab",
   const clickPoint = { x: fileRowBounds!.x + 80, y: fileRowBounds!.y + 10 };
   await page.mouse.click(clickPoint.x, clickPoint.y, { button: "right" });
   await expect(page.getByTestId("diff-file-0-open-file")).toBeVisible();
-  const menuBounds = await page.getByTestId("diff-file-0-context-menu").boundingBox();
+  const menu = page.getByTestId("diff-file-0-context-menu");
+  // Radix zooms the menu from 95% while it opens. Wait for the real animation instead of measuring
+  // a transformed frame as though it were the popper's final position.
+  await menu.evaluate(async (element) => {
+    await Promise.all(element.getAnimations().map((animation) => animation.finished));
+  });
+  const menuBounds = await menu.boundingBox();
   expect(menuBounds).not.toBeNull();
-  // Radix's context menu uses a 4px vertical side offset. The popper can round its anchor against
-  // the click's fractional row position, so keep a 3px subpixel tolerance around that geometry.
+  // Radix anchors this context menu at the pointer with no vertical side offset. Allow its
+  // fractional rounding while proving the menu did not move to a reserved kebab.
   expect(Math.abs(menuBounds!.x - clickPoint.x)).toBeLessThanOrEqual(2);
-  expect(Math.abs(menuBounds!.y - (clickPoint.y + 4))).toBeLessThanOrEqual(3);
+  expect(menuBounds!.y).toBeGreaterThanOrEqual(clickPoint.y);
+  expect(menuBounds!.y - clickPoint.y).toBeLessThanOrEqual(2);
   await page.getByTestId("diff-file-0-open-file").click();
 
   await expect(page.getByTestId("workspace-file-pane")).toBeVisible();

@@ -101,7 +101,7 @@ test.describe("Project picker search", () => {
     const input = addProjectFlowInput(page);
     await input.fill("byspace-loading-state-no-match");
 
-    await expect(page.getByText("Searching...", { exact: true })).toBeVisible();
+    await expect(page.getByTestId("add-project-flow-loading")).toHaveText("Searching folders...");
   });
 });
 

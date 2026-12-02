@@ -368,10 +368,10 @@ export async function selectNewWorkspaceProject(
 
 type IsolationChoice = "local" | "worktree" | "existing";
 
-// The isolation trigger renders the active isolation's label ("Project directory" / "New
-// worktree" / "Existing worktree"), so asserting its text proves what the screen remembers.
+// The isolation trigger renders the active isolation's label ("Local" / "New worktree" /
+// "Existing worktree"), so asserting its text proves what the screen remembers.
 const ISOLATION_TRIGGER_LABEL: Record<IsolationChoice, string> = {
-  local: "Project directory",
+  local: "Local",
   worktree: "New worktree",
   existing: "Existing worktree",
 };
