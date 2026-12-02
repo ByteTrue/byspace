@@ -370,23 +370,20 @@ func (s *MockSession) Steer(ctx context.Context, message string, images []sdk.Im
 // stops producing events leaves the row spinning forever. Node emits the same event and clears its active turn.
 func (s *MockSession) Abort(ctx context.Context) error {
 	s.mu.Lock()
-	cancel := s.cancel
 	turnID := s.activeTurnID
-	started := s.turnStarted
-	s.mu.Unlock()
 	if turnID == "" {
+		s.mu.Unlock()
 		return nil
 	}
+	cancel := s.cancel
+	started := s.turnStarted
+	s.pendingPermissions = nil
+	// Clear turn state before cancelling turnCtx so a goroutine waking from <-turnCtx.Done()
+	// cannot clear activeTurnID first via its defer backstop and swallow turn_canceled.
+	s.endTurnLocked(turnID)
+	s.mu.Unlock()
 	if cancel != nil {
 		cancel()
-	}
-	s.mu.Lock()
-	s.pendingPermissions = nil
-	s.mu.Unlock()
-	// State goes before the event: the daemon snapshots Status() and ActiveTurn() into the agent_update
-	// it broadcasts beside turn_canceled, and a snapshot that still names a turn re-opens it on the client.
-	if !s.endTurn(turnID) {
-		return nil
 	}
 	// A turn cancelled inside the delay window never emitted turn_started. The client still ends the run on
 	// turn_canceled, but it needs the pair to leave the row clean, and emitting only the cancel left the running
@@ -1193,6 +1190,10 @@ func (s *MockSession) completeTurn(turnID, fullText string, usage *sdk.AgentUsag
 func (s *MockSession) endTurn(turnID string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.endTurnLocked(turnID)
+}
+
+func (s *MockSession) endTurnLocked(turnID string) bool {
 	if s.activeTurnID != turnID {
 		return false
 	}

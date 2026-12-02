@@ -86,8 +86,16 @@ test.describe("Settings host page", () => {
     await page.keyboard.press("Space");
     await expect(secondHandle).toHaveAttribute("aria-pressed", "true");
     await expect(announcements).toContainText(`droppable area ${secondId}`);
-    await page.keyboard.press("ArrowUp");
-    await expect(announcements).toContainText(`droppable area direct:${firstEndpoint}`);
+    // @dnd-kit KeyboardSensor defers attaching its keydown listener via setTimeout on drag start.
+    await expect(async () => {
+      const status = (await announcements.textContent()) ?? "";
+      if (!status.includes(`droppable area direct:${firstEndpoint}`)) {
+        await page.keyboard.press("ArrowUp");
+      }
+      await expect(announcements).toContainText(`droppable area direct:${firstEndpoint}`, {
+        timeout: 1_000,
+      });
+    }).toPass({ timeout: 10_000 });
     await page.keyboard.press("Space");
 
     await expect(rows.nth(0)).toHaveAttribute("data-testid", `host-connection-${secondId}`);

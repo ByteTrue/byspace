@@ -65,6 +65,9 @@ For testing rules, see [testing.md](testing.md).
 
 ## Structure and modules
 
+- Keep `web/src/platform/` and other Node-imported modules free of module-scope raw DOM access; inject browser/platform globals via an explicit adapter factory (e.g., `createLocalStorageAsync`).
+- Never call `store`-locking methods or helpers inside callbacks passed to `store` lock-holding mutators such as `MutateLabelCatalog` or `UpdateAgent` (`internal/server/lock_hygiene_test.go` checks this statically).
+
 - A directory is a module, not a namespace. One intentional public surface; internal files stay internal.
 - Path is part of the name — prefer `provider/registry.ts` over `provider/provider-registry.ts`. If the filename has to do double duty, deepen the path.
 - Filenames ending in `-utils`, `-helpers`, `-manager`, `-handler`, `-controller`, `-formatter`, `-builder` are a smell — the path didn't carry enough domain.

@@ -51,13 +51,18 @@ const skipBuild =
 
 if (!skipBuild) {
   const target = process.env.BYSPACE_DEV_BUILD_WEB_UI === "1" ? "build-full" : "build";
-  try {
-    execFileSync("make", [target], { cwd: rootDir, stdio: "inherit" });
-  } catch (error) {
-    // Windows without make (no WSL, no MSYS): `make build` is one `go build` line, so run it here.
-    // Without this fallback `npm run dev:daemon` dies on spawnSync ENOENT and the dev daemon can
-    // never start, which pushes people to test against the production daemon instead.
-    if (error.code !== "ENOENT") throw error;
+  let ranMake = false;
+  // Windows shells (cmd.exe under GnuWin32 make) reject POSIX `CGO_ENABLED=0` recipes without
+  // throwing ENOENT, so build via Node directly on win32 and reserve `make` for POSIX hosts.
+  if (process.platform !== "win32") {
+    try {
+      execFileSync("make", [target], { cwd: rootDir, stdio: "inherit" });
+      ranMake = true;
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
+  }
+  if (!ranMake) {
     if (target === "build-full") {
       execFileSync("npm", ["run", "build:daemon-web-ui"], { cwd: rootDir, stdio: "inherit" });
     }

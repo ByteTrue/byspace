@@ -37,14 +37,33 @@ const EXTERNAL = /^(https?:|mailto:|tel:|#|data:)/;
 // /download stays out: no directly downloadable artifacts exist (issue 074).
 const EXTERNAL_ROUTES = new Set(["/download"]);
 
+function gitIgnoredSet(relPaths) {
+  if (relPaths.length === 0) return new Set();
+  const res = spawnSync("git", ["check-ignore", "--stdin"], {
+    cwd: repoRoot,
+    input: relPaths.join("\n"),
+    encoding: "utf8",
+  });
+  if (res.status !== 0 && res.status !== 1) return new Set();
+  return new Set(
+    res.stdout
+      .split(/\r?\n/)
+      .map((line) => line.replaceAll("\\", "/").trim())
+      .filter(Boolean),
+  );
+}
+
 function markdownFiles(root) {
   const absolute = join(repoRoot, root);
   if (!existsSync(absolute)) return [];
   if (absolute.endsWith(".md")) return [absolute];
 
-  return readdirSync(absolute, { recursive: true, withFileTypes: true })
+  const candidates = readdirSync(absolute, { recursive: true, withFileTypes: true })
     .filter((entry) => entry.isFile() && entry.name.endsWith(".md"))
     .map((entry) => join(entry.parentPath, entry.name));
+  const relPaths = candidates.map((file) => relativePath(repoRoot, file).replaceAll("\\", "/"));
+  const ignoredFiles = gitIgnoredSet(relPaths);
+  return candidates.filter((_, index) => !ignoredFiles.has(relPaths[index]));
 }
 
 function linksIn(text) {
@@ -173,4 +192,10 @@ test("code paths cited in prose exist", () => {
     [],
     `code paths cited in docs that no longer exist:\n${broken.join("\n")}`,
   );
+});
+
+test("skips gitignored research drafts when scanning markdown files", () => {
+  const ignoredSet = gitIgnoredSet(["docs/research/draft.md", "AGENTS.md"]);
+  assert.equal(ignoredSet.has("docs/research/draft.md"), true);
+  assert.equal(ignoredSet.has("AGENTS.md"), false);
 });

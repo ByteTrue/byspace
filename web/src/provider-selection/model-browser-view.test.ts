@@ -6,6 +6,7 @@ import type {
 import {
   resolveInitialModelBrowserView,
   resolveModelBrowserAllView,
+  resolveModelBrowserView,
   groupProfilesByProviderModel,
   resolveModelBrowserScrolling,
 } from "./model-browser-view";
@@ -102,6 +103,38 @@ describe("model browser initial view", () => {
         providers: [codex, pi],
         selectedProvider: "gemini",
         selectedModel: "gemini-3",
+        hasProfiles: false,
+      }),
+    ).toEqual({ kind: "all" });
+  });
+
+  it("defers landing resolution while opened before providers load, then jumps once available", () => {
+    expect(
+      resolveModelBrowserView({
+        state: { kind: "pendingInitial" },
+        providers: [],
+        selectedProvider: "pi",
+        selectedModel: "pi-pro",
+        hasProfiles: false,
+      }),
+    ).toEqual({ kind: "all" });
+
+    expect(
+      resolveModelBrowserView({
+        state: { kind: "pendingInitial" },
+        providers: [pi],
+        selectedProvider: "pi",
+        selectedModel: "pi-pro",
+        hasProfiles: false,
+      }),
+    ).toEqual({ kind: "provider", providerId: "pi", providerLabel: "Pi" });
+
+    expect(
+      resolveModelBrowserView({
+        state: { kind: "all" },
+        providers: [pi],
+        selectedProvider: "pi",
+        selectedModel: "pi-pro",
         hasProfiles: false,
       }),
     ).toEqual({ kind: "all" });

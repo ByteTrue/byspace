@@ -1499,12 +1499,17 @@ func RemoveWorktreeFromDisk(ctx context.Context, worktreePath string) error {
 	if strings.TrimSpace(worktreePath) == "" {
 		return nil
 	}
-	parent := filepath.Dir(worktreePath)
-	for dir := parent; dir != "/" && dir != "."; dir = filepath.Dir(dir) {
+	parent := filepath.Dir(filepath.Clean(worktreePath))
+	for dir := parent; ; {
 		if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
 			_, rmErr := runGit(ctx, dir, "worktree", "remove", "--force", worktreePath)
 			return rmErr
 		}
+		next := filepath.Dir(dir)
+		if next == dir || next == "." {
+			break
+		}
+		dir = next
 	}
 	return os.RemoveAll(worktreePath)
 }

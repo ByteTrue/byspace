@@ -20,6 +20,7 @@
 
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -31,11 +32,98 @@ const args = new Set(process.argv.slice(2));
 const skipBrowser = args.has("--no-browser");
 const verbose = args.has("--verbose");
 
+function runCommand(cmd, cmdArgs, options = {}) {
+  const { quiet = false, cwd = ROOT } = options;
+  try {
+    const out = execFileSync(cmd, cmdArgs, {
+      cwd,
+      encoding: "utf8",
+      stdio: !quiet && verbose ? "inherit" : "pipe",
+      env: { ...process.env, FORCE_COLOR: "0" },
+    });
+    return { ok: true, out: out ?? "" };
+  } catch (error) {
+    return {
+      ok: false,
+      out: `${error.stdout ?? ""}${error.stderr ?? ""}`,
+      status: error.status,
+    };
+  }
+}
+
+function runGoTests() {
+  if (process.platform !== "win32") {
+    return runCommand("go", verbose ? ["test", "-v", "./..."] : ["test", "./..."]);
+  }
+  // On Windows, `go test` hangs inside `go.exe` after `internal/server` completes (observed
+  // spinning post-`ok` cleanup/cache handling). Compiling per package with `go test -c` and
+  // running each `.test.exe` directly in its package directory avoids both handle contention and
+  // the post-test `go.exe` stall while keeping identical `cwd` and runtime coverage.
+  const listResult = runCommand(
+    "go",
+    [
+      "list",
+      "-f",
+      "{{.ImportPath}}\t{{.Dir}}\t{{len .TestGoFiles}}\t{{len .XTestGoFiles}}",
+      "./...",
+    ],
+    { quiet: true },
+  );
+  if (!listResult.ok) return listResult;
+  const packages = listResult.out
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => {
+      const [importPath, dir, testFiles, xTestFiles] = line.split("\t");
+      return {
+        importPath,
+        dir,
+        hasTests: Number(testFiles) + Number(xTestFiles) > 0,
+      };
+    })
+    .filter((pkg) => pkg.hasTests);
+
+  const gitRootMarker = path.join(ROOT, ".git");
+  const hadGitRoot = fs.existsSync(gitRootMarker);
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "byspace-go-audit-"));
+  let combinedOut = "";
+  try {
+    for (const [index, pkg] of packages.entries()) {
+      const testBin = path.join(tmpDir, `${index}.test.exe`);
+      if (verbose) process.stdout.write(`\n▸ ${pkg.importPath}\n`);
+      const compile = runCommand("go", ["test", "-c", "-o", testBin, pkg.importPath], {
+        quiet: true,
+      });
+      combinedOut += compile.out;
+      if (!compile.ok) {
+        if (verbose && compile.out) process.stderr.write(compile.out);
+        return { ok: false, out: combinedOut, status: compile.status };
+      }
+      const runArgs = verbose ? ["-test.v"] : [];
+      const res = runCommand(testBin, runArgs, { cwd: pkg.dir });
+      combinedOut += res.out;
+      if (hadGitRoot && !fs.existsSync(gitRootMarker)) {
+        const msg = `\nFATAL: ${pkg.importPath} deleted ${gitRootMarker} during execution.\n`;
+        combinedOut += msg;
+        process.stderr.write(msg);
+        return { ok: false, out: combinedOut, status: 1 };
+      }
+      if (!res.ok) {
+        return { ok: false, out: combinedOut, status: res.status };
+      }
+    }
+    return { ok: true, out: combinedOut };
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
 /** 每一步：名字 + 命令 + 失败时的解释。 */
 const STEPS = [
   {
     name: "Go 测试",
-    run: ["go", ["test", "./..."]],
+    exec: runGoTests,
     why: "单测挂了说明代码本身有问题，先修这个，其余检查没有意义。",
   },
   {
@@ -59,22 +147,9 @@ const STEPS = [
 ];
 
 function runStep(step) {
+  if (step.exec) return step.exec();
   const [cmd, cmdArgs] = step.run;
-  try {
-    const out = execFileSync(cmd, cmdArgs, {
-      cwd: ROOT,
-      encoding: "utf8",
-      stdio: verbose ? "inherit" : "pipe",
-      env: { ...process.env, FORCE_COLOR: "0" },
-    });
-    return { ok: true, out: out ?? "" };
-  } catch (error) {
-    return {
-      ok: false,
-      out: `${error.stdout ?? ""}${error.stderr ?? ""}`,
-      status: error.status,
-    };
-  }
+  return runCommand(cmd, cmdArgs);
 }
 
 /** 从输出里抽一行摘要，避免整屏日志。 */
@@ -96,7 +171,7 @@ function markFor(result, guard) {
   return guard.ok ? "!" : "✘";
 }
 
-function summarize(step, out) {
+function summarize(step, out, ok) {
   if (step.name === "入站字段对账") {
     const m = out.match(/入站字段缺口 \((\d+) 条消息\)/);
     const u = out.match(/未路由入站消息 \((\d+)\)/);
@@ -116,7 +191,8 @@ function summarize(step, out) {
   if (step.name === "Go 测试") {
     const failed = [...out.matchAll(/^--- FAIL: (\S+)/gm)].map((x) => x[1]);
     if (failed.length) return `失败 ${failed.length} 个: ${failed.slice(0, 3).join(", ")}`;
-    return "全部通过";
+    if (ok) return "全部通过";
+    return verbose ? "存在失败（见上方日志）" : "存在失败（详见 --verbose）";
   }
   return "";
 }
@@ -177,7 +253,7 @@ for (const step of STEPS) {
   const started = Date.now();
   const result = runStep(step);
   const elapsed = ((Date.now() - started) / 1000).toFixed(1);
-  const summary = summarize(step, result.out);
+  const summary = summarize(step, result.out, result.ok);
   const guard = result.ok ? { ok: true } : checkBaseline(step, result.out, baseline);
   results.push({ step, result, summary, elapsed, guard });
   const mark = markFor(result, guard);
@@ -191,10 +267,14 @@ const skipped = results.filter((r) => r.skipped);
 
 if (failures.length > 0) {
   console.log("\n失败项：");
-  for (const { step, summary, guard } of failures) {
+  for (const { step, result, summary, guard } of failures) {
     console.log(`\n  ✘ ${step.name} — ${summary}`);
     console.log(`     ${step.why}`);
     if (guard?.reason) console.log(`     ${guard.reason}`);
+    if (!verbose && step.name === "Go 测试" && result.out) {
+      const tail = result.out.trim().split(/\r?\n/).slice(-30).join("\n     ");
+      if (tail) console.log(`     --- 输出末尾 ---\n     ${tail}`);
+    }
     // 只给「怎么查」，不倾倒几百行字段名——真正需要细节时用 --verbose 或单独跑该脚本。
     console.log(`     详情：npm run ${detailScript(step)}  （或 npm run audit -- --verbose）`);
   }

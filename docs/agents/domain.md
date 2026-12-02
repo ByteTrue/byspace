@@ -4,7 +4,7 @@ How the engineering skills should consume this repo's domain documentation when 
 
 ## Before exploring, read these
 
-- **`docs/glossary.md`**: this repo's authoritative glossary.
+- **`docs/glossary.md`**: this repo's authoritative and sole glossary (never create a parallel glossary at the repository root).
 - **`docs/adr/`**: read ADRs that touch the area you're about to work in when present.
 
 If `docs/adr/` does not exist yet, **proceed silently**. Don't flag its absence; don't suggest creating it upfront. The `/domain-modeling` skill creates ADRs lazily when architectural decisions get recorded.

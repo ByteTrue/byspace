@@ -41,6 +41,7 @@ func startEchoPort(t *testing.T) (int, func()) {
 // newTunnelTestServer builds a Server with tunnels enabled in its config when tunnelsEnabled is set.
 func newTunnelTestServer(t *testing.T, tunnelsEnabled bool) *Server {
 	t.Helper()
+	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "1")
 	deviceDir := t.TempDir()
 	srv, err := New(Options{HomeDir: filepath.Join(deviceDir, "home"), Version: "test", PiCommand: writeFaithfulFakePi(t)})
 	if err != nil {

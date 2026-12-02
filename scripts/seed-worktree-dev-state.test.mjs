@@ -22,6 +22,18 @@ function write(path, content) {
   writeFileSync(path, content);
 }
 
+function trySymlinkFile(target, linkPath) {
+  try {
+    symlinkSync(target, linkPath);
+    return true;
+  } catch (error) {
+    if (process.platform === "win32" && (error?.code === "EPERM" || error?.code === "EACCES")) {
+      return false;
+    }
+    throw error;
+  }
+}
+
 function runSetup(sourceRoot, targetRoot, extraEnv = {}) {
   return execFileSync(process.execPath, [script], {
     cwd: targetRoot,
@@ -65,7 +77,7 @@ test("seeds durable BySpace metadata without shell syntax", () => {
   write(join(source, ".dev/byspace-home/byspace.pid"), "123");
   const external = join(root, "external.json");
   write(external, '{"secret":true}');
-  symlinkSync(external, join(source, ".dev/byspace-home/agents/link.json"));
+  const hasSymlink = trySymlinkFile(external, join(source, ".dev/byspace-home/agents/link.json"));
 
   runSetup(source, target);
 
@@ -82,11 +94,13 @@ test("seeds durable BySpace metadata without shell syntax", () => {
     '{"version":1}',
   );
   assert.equal(existsSync(join(target, ".dev/byspace-home/agents/ignored.log")), false);
-  assert.equal(existsSync(join(target, ".dev/byspace-home/agents/link.json")), false);
+  if (hasSymlink) {
+    assert.equal(existsSync(join(target, ".dev/byspace-home/agents/link.json")), false);
+  }
   assert.equal(existsSync(join(target, ".dev/byspace-home/byspace.pid")), false);
 });
 
-test("does not copy a symlinked config file", () => {
+test("does not copy a symlinked config file", (t) => {
   const root = mkdtempSync(join(tmpdir(), "byspace-worktree-config-link-"));
   const source = join(root, "source");
   const target = join(root, "target");
@@ -94,7 +108,10 @@ test("does not copy a symlinked config file", () => {
   write(external, '{"secret":true}');
   mkdirSync(join(source, ".dev/byspace-home"), { recursive: true });
   mkdirSync(target, { recursive: true });
-  symlinkSync(external, join(source, ".dev/byspace-home/config.json"));
+  if (!trySymlinkFile(external, join(source, ".dev/byspace-home/config.json"))) {
+    t.skip("Windows file symlink privilege unavailable");
+    return;
+  }
 
   runSetup(source, target);
 

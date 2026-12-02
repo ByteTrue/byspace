@@ -73,7 +73,10 @@ Before creating or editing files in `docs/`, read [docs/coding-standards.md#writ
 ## Quick start
 
 ```bash
-npm run dev:daemon                   # Start the Go dev daemon (runs make build first)
+npm run build:daemon                 # Build ./.dev/bin/byspace across platforms
+npm run dev:daemon                   # Start the Go dev daemon (builds ./.dev/bin/byspace first)
+npm run test:web:unit                # Run unit tests in web/src
+npm run test:web:related -- <files>  # Run web unit tests related to changed files (runs make build first)
 npm run dev:app                      # Start the web app (web/, Vite on 8082) against the dev daemon
 npm run cli -- ls -a -g              # List all agents
 npm run cli -- daemon status         # Check daemon status
@@ -97,6 +100,8 @@ and updating `next`, integrating it after a release, and releasing a hotfix from
 
 ## Critical rules
 
+- **Run `npm run test:web:related -- <files>` for shared web modules (`web/src/platform/`, `web/src/stores/`, `web/src/runtime/`).**
+
 - **NEVER restart the BySpace daemon on port 6777 without permission** — it manages running agents. If you're an agent, restarting it can kill your own process.
 - **NEVER change the production home's relay, tunnel, or listen config** (`byspace onboard --relay-endpoint`, `daemon reload` that applies it) while a session is running over it. The `~/.byspace` daemon's relay endpoint is the path a remote session travels over; rewriting it strands the client and stops the work mid-task, including your own. Test relay and pairing changes on `.dev/byspace-home` (`npm run cli -- onboard …`, `npm run dev:daemon`). See [docs/development.md](docs/development.md#never-rewrite-the-production-home-to-test-something).
 - **Never start a BySpace daemon to reproduce or isolate something.** `byspace daemon start --home <tmp> --port <n>` is not isolated — it ends up binding 6777 and crash-loops the real supervisor. Use the in-process harness in [docs/ad-hoc-daemon-testing.md](docs/ad-hoc-daemon-testing.md) or a Vitest run. The dev daemon is the sanctioned end-to-end path: `npm run dev:daemon` binds `127.0.0.1:6778` against `.dev/byspace-home`; see [docs/ad-hoc-daemon-testing.md](docs/ad-hoc-daemon-testing.md).
@@ -106,13 +111,14 @@ and updating `next`, integrating it after a release, and releasing a hotfix from
 - **Before changing app routes, startup routing, remembered workspace restore, or active workspace selection, read [docs/routing.md](docs/routing.md).**
 - **Run targeted Vitest files from `web/` for every test file you touch** (`cd web && npx vitest run <file> --bail=1`). Leave full-suite runs (`npm run test`) to CI so local runs do not freeze the machine. Go's full suite runs through `npm run audit` below. Rules:
   - Always pass an explicit file path to `npx vitest run <file> --bail=1` from `web/`.
-  - If a test file produces large output, redirect it to a file (`cd web && npx vitest run <file> --bail=1 > /tmp/test-output.txt 2>&1`) and read the file afterward.
+  - For broad sweeps, follow [docs/testing.md](docs/testing.md#running-tests-locally) rather than piping through `tail`.
   - Trust green test results already reported by another agent in the same workflow instead of re-running them.
 - **Run the checks for the language you changed: `npm run typecheck` and `npm run lint` after JS/TS changes, and `gofmt -w` after Go changes.**
 - **Before handing back Go work, run `npm run audit`.** It chains the four checks that catch what unit tests miss: `go test ./...`, inbound field parity, outbound field parity, and real-browser conformance. Each one guards a different failure mode — a field the daemon does not parse, a field it does not send, and a payload that is sent but invalid. `--no-browser` skips the browser step when no daemon is running. 详见 `docs/go-parity-audit.md`。
 - **Regenerate outbound validators after protocol schema changes.** `npm run typecheck`, `npm run build`, and `npm run dev:app` run `npm run generate:validators` automatically; run `npm run generate:validators` directly if a standalone test or audit script needs `web/src/protocol/generated/validation/ws-outbound.aot.ts` refreshed first.
-- **Go code is built with `make build`.** It produces `./.dev/bin/byspace`, which the e2e suite and `npm run cli` both use, so a Go change is invisible until you rebuild. `gofmt -w` is the Go formatter — `npm run format` only handles JS/TS.
-- **Spawn subprocesses in Go with `internal/proc.Command` (`proc.Command` / `proc.CommandContext`), never `os/exec.Command`.** In Windows GUI builds (`-H windowsgui`), raw `exec.Command` flashes a console window; `internal/proc/no_raw_exec_test.go` enforces this across `internal/`.
+- **Go code is built with `npm run build:daemon` (or `make build` on POSIX).** It produces `./.dev/bin/byspace`, which the e2e suite and `npm run cli` both use, so a Go change is invisible until you rebuild. `gofmt -w` is the Go formatter — `npm run format` only handles JS/TS.
+- **Use `internal/proc.Command` (`proc.Command` / `proc.CommandContext`) for Go subprocesses** (`internal/proc/no_raw_exec_test.go` enforces this across `internal/` so Windows GUI builds do not flash a console window).
+- **Use `newIsolatedTestServer` in `internal/server` tests unless explicitly verifying Home/Chief bootstrap** (sets `BYSPACE_DISABLE_HOME_WORKSPACE=1`).
 - **Run `npm run format` before committing.** This repo uses `oxfmt` for formatting. Do not manually fix formatting — let the formatter handle it.
 - **Always use npm scripts for linting and formatting.** Do not run tools directly with `npx eslint`, `npx oxfmt`, `npx oxlint`, or package-local binaries. For targeted checks, pass file paths through the npm script:
   - `npm run lint -- web/src/agent-stream/message.tsx`
@@ -133,14 +139,7 @@ single-panel vs split. For development-only code use the `__DEV__` global, which
 
 ### Rules
 
-- **NEVER use raw DOM APIs in a module that can be imported outside a browser.** A DOM
-  call at module scope breaks non-browser importers (the e2e harness and unit tests import
-  `web/src` modules in Node).
-- **Hover-to-show UI is CSS.** Reveal kebabs and action buttons with Tailwind `group-hover` (in the
-  sidebar, shadcn's `SidebarMenuAction showOnHover`), and show them always on compact layouts.
-  Pointer-enter handlers are for code that must know about hover, never the only way to a control.
-  [docs/hover.md](docs/hover.md) owns this pattern.
-- **Use breakpoints for layout decisions** (`useIsCompactFormFactor()`), not the user agent.
+Follow the platform-safety, DOM/Node boundary, and layout rules in [docs/coding-standards.md](docs/coding-standards.md) and CSS hover-reveal rules in [docs/hover.md](docs/hover.md).
 
 ## Debugging
 
