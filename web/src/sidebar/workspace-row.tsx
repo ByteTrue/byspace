@@ -95,6 +95,41 @@ interface WorkspaceMenuActions {
   archiveShortcutKeys: ShortcutKey[][] | null;
 }
 
+function WorkspaceRenameBranchMenuItem({
+  kit,
+  workspaceKey,
+  renameBranch,
+}: {
+  kit: MenuKit;
+  workspaceKey: string;
+  renameBranch: NonNullable<WorkspaceMenuActions["renameBranch"]>;
+}) {
+  const { t } = useTranslation();
+  const disabledReason = renameBranch.disabledReason;
+  return (
+    <kit.Item
+      disabled={disabledReason !== null}
+      onSelect={disabledReason === null ? renameBranch.onSelect : undefined}
+      title={disabledReason ?? undefined}
+      data-testid={`sidebar-workspace-menu-rename-${workspaceKey}`}
+      className={disabledReason ? "h-auto items-start py-1.5" : undefined}
+    >
+      <GitBranch className={disabledReason ? "mt-0.5" : undefined} />
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span>{t("sidebar.workspace.actions.rename")}</span>
+        {disabledReason ? (
+          <span
+            className="text-xs leading-snug font-normal whitespace-normal text-muted-foreground"
+            data-testid={`sidebar-workspace-menu-rename-reason-${workspaceKey}`}
+          >
+            {disabledReason}
+          </span>
+        ) : null}
+      </span>
+    </kit.Item>
+  );
+}
+
 /** The workspace actions, shared by the kebab menu and the right-click menu. */
 function WorkspaceMenuItems({ kit, actions }: { kit: MenuKit; actions: WorkspaceMenuActions }) {
   const { t } = useTranslation();
@@ -118,28 +153,11 @@ function WorkspaceMenuItems({ kit, actions }: { kit: MenuKit; actions: Workspace
         </kit.Item>
       ) : null}
       {actions.renameBranch ? (
-        <kit.Item
-          disabled={actions.renameBranch.disabledReason !== null}
-          onSelect={
-            actions.renameBranch.disabledReason === null ? actions.renameBranch.onSelect : undefined
-          }
-          title={actions.renameBranch.disabledReason ?? undefined}
-          data-testid={`sidebar-workspace-menu-rename-${key}`}
-          className={actions.renameBranch.disabledReason ? "h-auto items-start py-1.5" : undefined}
-        >
-          <GitBranch className={actions.renameBranch.disabledReason ? "mt-0.5" : undefined} />
-          <span className="flex min-w-0 flex-1 flex-col">
-            <span>{t("sidebar.workspace.actions.rename")}</span>
-            {actions.renameBranch.disabledReason ? (
-              <span
-                className="text-xs leading-snug font-normal whitespace-normal text-muted-foreground"
-                data-testid={`sidebar-workspace-menu-rename-reason-${key}`}
-              >
-                {actions.renameBranch.disabledReason}
-              </span>
-            ) : null}
-          </span>
-        </kit.Item>
+        <WorkspaceRenameBranchMenuItem
+          kit={kit}
+          workspaceKey={key}
+          renameBranch={actions.renameBranch}
+        />
       ) : null}
       {actions.onMarkAsRead ? (
         <kit.Item

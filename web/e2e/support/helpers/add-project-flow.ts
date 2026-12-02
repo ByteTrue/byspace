@@ -30,12 +30,17 @@ export async function expectAddProjectTab(page: Page, tab: AddProjectTab): Promi
   });
 }
 
-/** Opens Add project from the sidebar; it starts on Existing with the search focused. */
-export async function openAddProjectFlow(page: Page): Promise<void> {
+/** Opens Add project from the sidebar. Hardware keyboards focus the initial search. */
+export async function openAddProjectFlow(
+  page: Page,
+  options: { expectFocus?: boolean } = {},
+): Promise<void> {
   await page.locator('[data-testid="sidebar-add-project"]:visible').click();
   await expect(addProjectFlow(page)).toBeVisible({ timeout: 30_000 });
   await expectAddProjectTab(page, "existing");
-  await expect(addProjectFlowInput(page)).toBeFocused();
+  if (options.expectFocus !== false) {
+    await expect(addProjectFlowInput(page)).toBeFocused();
+  }
 }
 
 export async function chooseAddProjectTab(page: Page, tab: AddProjectTab): Promise<void> {
@@ -52,7 +57,7 @@ export async function chooseAddProjectHost(page: Page, serverId: string): Promis
 export async function chooseAddProjectLocation(page: Page, location: string): Promise<void> {
   await page.getByTestId("add-project-flow-location").click();
   await page.getByPlaceholder("Search folders or enter a path").last().fill(location);
-  await page.getByText("Use this folder", { exact: true }).click();
+  await page.getByTestId(`add-project-flow-path-${encodeURIComponent(location)}`).click();
   await expect(page.getByTestId("add-project-flow-location")).toContainText(
     path.basename(location),
   );
@@ -111,8 +116,10 @@ export async function chooseAddHostFromProjectFlow(page: Page): Promise<void> {
 export async function navigateAndDismissAddProject(page: Page): Promise<void> {
   // Keep both keys in one task so Escape closes with a selection update still queued.
   await page.evaluate(() => {
+    const target = document.activeElement;
+    if (!(target instanceof HTMLElement)) throw new Error("Add project input is not focused");
     for (const key of ["ArrowDown", "Escape"]) {
-      window.dispatchEvent(
+      target.dispatchEvent(
         new KeyboardEvent("keydown", { key, code: key, bubbles: true, cancelable: true }),
       );
     }

@@ -30,8 +30,8 @@ function workspace(input: {
   };
 }
 
-function agent(id: string, title: string): CommandCenterWorkspaceAgent {
-  return { id, title, provider: "mock" };
+function agent(id: string, title: string, cwd = "/repo"): CommandCenterWorkspaceAgent {
+  return { id, title, provider: "mock", cwd };
 }
 
 function ids(rows: readonly CommandCenterWorkspaceResult[], query: string): string[] {
@@ -72,6 +72,18 @@ describe("workspace ranking", () => {
   it("still matches on title and branch text", () => {
     expect(ids([subject], "checkout")).toEqual(["payments"]);
     expect(ids([subject], "payments")).toEqual(["payments"]);
+    expect(
+      ids(
+        [
+          workspace({
+            id: "branch-match",
+            title: "command-center-scroll-IRTbtr",
+            subtitle: "command-center-scroll-IRTbtr · command-center-scroll-00",
+          }),
+        ],
+        "command-center-scroll-00",
+      ),
+    ).toHaveLength(1);
   });
 
   it("leaves a workspace without a change request unaffected", () => {
@@ -143,6 +155,14 @@ describe("workspace ranking", () => {
     const [ranked] = createWorkspaceRanker()([row], "receipt");
     expect(ranked.id).toBe("onboarding");
     expect(ranked.matchedAgent).toEqual(receipts);
+  });
+
+  it("matches an agent working directory as a hidden keyword", () => {
+    const checkout = agent("agent-checkout", "Fix checkout retries", "/repo/payments");
+    const row = workspace({ id: "payments", title: "Payments refactor", agents: [checkout] });
+    const [ranked] = createWorkspaceRanker()([row], "/repo/payments");
+    expect(ranked?.id).toBe("payments");
+    expect(ranked?.matchedAgent).toEqual(checkout);
   });
 
   it("names no agent when the workspace's own text matched", () => {

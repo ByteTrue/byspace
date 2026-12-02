@@ -27,7 +27,7 @@ function workspace(
     changeRequestNumber: null,
     activityAt: new Date(Date.UTC(2026, 9, 30) - (options.daysAgo ?? 0) * 86_400_000),
     agents: options.agentTitle
-      ? [{ id: `${id}-agent`, title: options.agentTitle, provider: "mock" }]
+      ? [{ id: `${id}-agent`, title: options.agentTitle, provider: "mock", cwd: `/repo/${id}` }]
       : [],
     matchedAgent: null,
     archived: options.archived ?? false,

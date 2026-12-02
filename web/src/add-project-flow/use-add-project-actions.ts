@@ -54,22 +54,22 @@ export function useAddProjectActions({
   const setHasHydratedWorkspaces = useSessionStore((store) => store.setHasHydratedWorkspaces);
 
   const attemptRef = useRef<{ id: number; hostId: string | null }>({ id: 0, hostId });
+  const inFlightRef = useRef<string | null>(null);
   useEffect(() => {
+    inFlightRef.current = null;
     attemptRef.current = { id: attemptRef.current.id + 1, hostId };
     return () => {
+      inFlightRef.current = null;
       attemptRef.current = { id: attemptRef.current.id + 1, hostId: null };
     };
   }, [hostId]);
 
   const beginAttempt = useCallback((): number | null => {
-    if (!hostId) return null;
-    let started = false;
-    setState((current) => {
-      const next = startAddProjectSubmission(current);
-      started = next !== current;
-      return next;
-    });
-    if (!started) return null;
+    if (!hostId || inFlightRef.current !== null) return null;
+    // React can defer a functional state updater. Guard I/O with a ref instead of assuming the
+    // updater ran eagerly, or Enter can show a perpetual spinner without sending the request.
+    inFlightRef.current = hostId;
+    setState((current) => startAddProjectSubmission(current));
     const id = attemptRef.current.id + 1;
     attemptRef.current = { id, hostId };
     return id;
@@ -84,6 +84,7 @@ export function useAddProjectActions({
   const failAttempt = useCallback(
     (id: number, targetHostId: string, message: string) => {
       if (!isCurrentAttempt(id, targetHostId)) return;
+      inFlightRef.current = null;
       setState((current) => failAddProjectSubmission(current, message));
     },
     [isCurrentAttempt, setState],
@@ -92,6 +93,7 @@ export function useAddProjectActions({
   const completeProjectOpen = useCallback(
     (id: number, targetHostId: string, project: WorkspaceProjectDescriptorPayload) => {
       if (!isCurrentAttempt(id, targetHostId)) return;
+      inFlightRef.current = null;
       onClose();
       void router.push(
         buildNewWorkspaceRoute({

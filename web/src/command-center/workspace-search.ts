@@ -57,7 +57,7 @@ function agentSearchFields(
   workspace: CommandCenterWorkspaceResult,
   agent: CommandCenterWorkspaceAgent,
 ) {
-  return { visible: [workspace.title, workspace.subtitle, agent.title], hidden: [] };
+  return { visible: [workspace.title, workspace.subtitle, agent.title], hidden: [agent.cwd] };
 }
 
 function scoreCandidate(query: string, fields: CommandCenterSearchFields): Candidate | null {

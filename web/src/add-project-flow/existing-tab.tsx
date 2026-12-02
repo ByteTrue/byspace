@@ -51,21 +51,19 @@ export function useExistingTab({
   const canOpen = Boolean(host && host.online && host.canAddProject);
   const search = useDirectorySearch(hostId, query, canOpen);
 
-  const rows = useMemo<ExistingOption[]>(() => {
-    if (!canOpen) return [];
-    const trimmedQuery = query.trim();
-    const options = buildProjectPickerOptions({
-      query,
-      recommendedPaths,
-      serverPaths: search.items,
-    });
-    if (trimmedQuery && search.pending) {
-      return options.filter((option) => option.kind === "path").map(toExistingOption);
-    }
-    return options.map(toExistingOption);
-  }, [canOpen, query, recommendedPaths, search.items, search.pending]);
+  const options = useMemo(
+    () =>
+      canOpen
+        ? buildProjectPickerOptions({ query, recommendedPaths, serverPaths: search.items })
+        : [],
+    [canOpen, query, recommendedPaths, search.items],
+  );
+  const rows = useMemo<ExistingOption[]>(() => options.map(toExistingOption), [options]);
 
-  const activeIndex = canOpen ? resolveActiveIndex(rows, selectedId) : -1;
+  // Pending rows still answer the previous query. Do not default to one until the new answer
+  // arrives, but allow an explicit keyboard or pointer pick; a typed path stays submittable.
+  const awaitingRows = search.pending && selectedId === null && options[0]?.kind !== "path";
+  const activeIndex = canOpen && !awaitingRows ? resolveActiveIndex(rows, selectedId) : -1;
   const activeOption = activeIndex >= 0 ? (rows[activeIndex] ?? null) : null;
 
   const submit = useCallback(() => {
@@ -125,7 +123,7 @@ export function ExistingTab({
             ref={inputRef}
             value={query}
             onChangeText={onQueryChange}
-            placeholder="Search folders or paste a path..."
+            placeholder="Search folders or enter a path"
             disabled={disabled}
             testID="add-project-flow-input"
           />

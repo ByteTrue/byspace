@@ -35,6 +35,7 @@ import { WORKSPACE_DECK_MAX_MOUNTED_WORKSPACES } from "@/screens/workspace/works
 import { delayBrowserAgentCreatedStatus } from "../support/helpers/new-workspace";
 import { installDaemonWebSocketGate } from "../support/helpers/daemon-websocket-gate";
 import { gotoAppShell, openSettings, selectModel } from "../support/helpers/app";
+import { openSettingsSection } from "../support/helpers/settings";
 import { observeTimelineSubscriptions } from "../support/helpers/timeline-delivery";
 import {
   expectResumeOverflowFallsBackToOneTail,
@@ -322,6 +323,7 @@ async function selectSendBehaviorInSettings(
   behaviorLabel: string,
   stored: string,
 ): Promise<void> {
+  await openSettingsSection(page, "chat");
   const trigger = page.getByRole("combobox", { name: /^Default send: / });
   // Steer is the default: re-selecting the current value fires no change and writes nothing,
   // so waiting for a localStorage write would time out. The behavior is already in effect.

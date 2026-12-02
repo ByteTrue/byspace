@@ -46,15 +46,15 @@ test("changes file actions open below the right-click without a reserved kebab",
   const fileRow = page.getByTestId("diff-file-0-toggle");
   const fileRowBounds = await fileRow.boundingBox();
   expect(fileRowBounds).not.toBeNull();
-  await fileRow.click({ button: "right", position: { x: 80, y: 10 } });
+  const clickPoint = { x: fileRowBounds!.x + 80, y: fileRowBounds!.y + 10 };
+  await page.mouse.click(clickPoint.x, clickPoint.y, { button: "right" });
   await expect(page.getByTestId("diff-file-0-open-file")).toBeVisible();
   const menuBounds = await page.getByTestId("diff-file-0-context-menu").boundingBox();
   expect(menuBounds).not.toBeNull();
-  // The popper rounds its anchor against the click's fractional row position; on a loaded runner
-  // the same click can land 1.4px off. The point is that the menu is anchored to the right-click,
-  // not to a reserved kebab, so a 2px tolerance still proves it.
-  expect(Math.abs(menuBounds!.x - (fileRowBounds!.x + 80))).toBeLessThanOrEqual(2);
-  expect(menuBounds!.y).toBeGreaterThan(fileRowBounds!.y + 10);
+  // Radix's context menu uses a 4px vertical side offset. The popper can round its anchor against
+  // the click's fractional row position, so keep a 3px subpixel tolerance around that geometry.
+  expect(Math.abs(menuBounds!.x - clickPoint.x)).toBeLessThanOrEqual(2);
+  expect(Math.abs(menuBounds!.y - (clickPoint.y + 4))).toBeLessThanOrEqual(3);
   await page.getByTestId("diff-file-0-open-file").click();
 
   await expect(page.getByTestId("workspace-file-pane")).toBeVisible();
@@ -147,10 +147,11 @@ test("changes context menu recursively collapses descendant folders", async ({ p
   await expect(tree.getByTestId("diff-folder-src/zz-folder/nested")).toBeVisible();
   const rootRow = tree.getByTestId("diff-folder-src-toggle");
   const rootLabel = tree.getByTestId("diff-folder-src-toggle").getByText("src", { exact: true });
+  const restColor = await rootLabel.evaluate((element) => getComputedStyle(element).color);
   await expect(rootRow).toHaveCSS("opacity", "1");
-  await expect(rootLabel).toHaveCSS("opacity", "0.76");
-  await rootRow.hover();
   await expect(rootLabel).toHaveCSS("opacity", "1");
+  await rootRow.hover();
+  await expect(rootLabel).not.toHaveCSS("color", restColor);
   await page.mouse.move(0, 0);
   const nestedLabel = tree
     .getByTestId("diff-folder-src/zz-folder-toggle")
@@ -160,7 +161,8 @@ test("changes context menu recursively collapses descendant folders", async ({ p
     nestedLabel.boundingBox(),
   ]);
   if (!rootBounds || !nestedBounds) throw new Error("Changes tree rows have no bounds");
-  expect(nestedBounds.x - rootBounds.x).toBe(12);
+  // The shared Files/Changes tree primitive uses a 16px indent per level.
+  expect(nestedBounds.x - rootBounds.x).toBe(16);
 
   await tree.getByTestId("diff-folder-src-toggle").click({ button: "right" });
   await page.getByTestId("diff-folder-src-collapse-folder").click();

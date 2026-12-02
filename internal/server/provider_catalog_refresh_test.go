@@ -13,6 +13,10 @@ import (
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
 )
 
+// A catalog build also probes the other installed provider CLIs. Allow their 30s probe budget
+// plus scheduling time instead of assuming the fake Pi is the only command that runs.
+const providerCatalogProbeWait = 40 * time.Second
+
 // A workspace may answer immediately from the host catalog, but it still needs its own background
 // probe: Pi can discover a different model list in that checkout.
 func TestProviderCatalogHostFallbackStartsWorkspaceBuild(t *testing.T) {
@@ -23,17 +27,14 @@ func TestProviderCatalogHostFallbackStartsWorkspaceBuild(t *testing.T) {
 	}
 	defer srv.Close()
 
-	firstHost := srv.providerCatalogOrBuild("")
-	waitForCondition(t, 10*time.Second, func() bool {
-		return srv.cachedProviderCatalog("") != firstHost
-	}, "host provider catalog probe")
+	waitForHostProviderCatalogProbe(t, srv)
 	host := &providerCatalog{hash: "psh_host"}
 	srv.storeProviderCatalog("", host)
 	project := t.TempDir()
 	if got := srv.providerCatalogOrBuild(project); got != host {
 		t.Fatalf("workspace cold read did not use the host fast path: %#v", got)
 	}
-	waitForCondition(t, 10*time.Second, func() bool {
+	waitForCondition(t, providerCatalogProbeWait, func() bool {
 		return srv.cachedProviderCatalog(project) != nil
 	}, "workspace provider catalog probe")
 	catalog := srv.cachedProviderCatalog(project)
@@ -80,6 +81,33 @@ func requirePiModel(t *testing.T, srv *Server, cwd, want string) {
 	}
 }
 
+// New starts the host probe immediately. Waiting for the cache pointer to change races with a fast
+// fake Pi: the first read may already be the completed catalog. The cwd-specific fake model is the
+// unambiguous completion signal, whether the read happened before or after the probe landed.
+func waitForHostProviderCatalogProbe(t *testing.T, srv *Server) *providerCatalog {
+	t.Helper()
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantModel := "anthropic/" + filepath.Base(cwd)
+	waitForCondition(t, providerCatalogProbeWait, func() bool {
+		catalog := srv.cachedProviderCatalog("")
+		if catalog == nil {
+			return false
+		}
+		for _, entry := range catalog.entries {
+			if entry["provider"] != "pi" {
+				continue
+			}
+			models, _ := entry["models"].([]sdk.CatalogModel)
+			return len(models) == 1 && models[0].ID == wantModel
+		}
+		return false
+	}, "host provider catalog probe")
+	return srv.providerCatalogOrBuild("")
+}
+
 func writeCwdCatalogFakePi(t *testing.T, dir string) string {
 	t.Helper()
 	if runtime.GOOS == "windows" {
@@ -120,18 +148,11 @@ func TestProviderCatalogRetriesBuildInvalidatedWhileProbing(t *testing.T) {
 	}
 	defer srv.Close()
 
-	firstHost := srv.providerCatalogOrBuild("")
-	waitForCondition(t, 10*time.Second, func() bool {
-		return srv.cachedProviderCatalog("") != firstHost
-	}, "host provider catalog probe")
-	host := srv.cachedProviderCatalog("")
-	if host == firstHost {
-		t.Fatal("host probe did not finish")
-	}
+	host := waitForHostProviderCatalogProbe(t, srv)
 	if got := srv.providerCatalogOrBuild(project); got != host {
 		t.Fatal("workspace cold read did not use the host catalog")
 	}
-	waitForCondition(t, 10*time.Second, func() bool {
+	waitForCondition(t, providerCatalogProbeWait, func() bool {
 		return hasFile(started)
 	}, "workspace probe to start")
 
@@ -147,7 +168,7 @@ func TestProviderCatalogRetriesBuildInvalidatedWhileProbing(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	waitForCondition(t, 10*time.Second, func() bool {
+	waitForCondition(t, providerCatalogProbeWait, func() bool {
 		return srv.cachedProviderCatalog(project) != nil
 	}, "replacement workspace provider catalog")
 }
@@ -162,16 +183,12 @@ func TestProviderCatalogRetriesWithFreshProbeDeadline(t *testing.T) {
 	}
 	defer srv.Close()
 
-	firstHost := srv.providerCatalogOrBuild("")
-	waitForCondition(t, 10*time.Second, func() bool {
-		return srv.cachedProviderCatalog("") != firstHost
-	}, "host provider catalog probe")
+	host := waitForHostProviderCatalogProbe(t, srv)
 	srv.providerCatalogProbeTimeout = 50 * time.Millisecond
-	host := srv.cachedProviderCatalog("")
 	if got := srv.providerCatalogOrBuild(project); got != host {
 		t.Fatal("workspace cold read did not use the host catalog")
 	}
-	waitForCondition(t, 10*time.Second, func() bool {
+	waitForCondition(t, providerCatalogProbeWait, func() bool {
 		return hasFile(started)
 	}, "workspace probe to start")
 
@@ -181,10 +198,10 @@ func TestProviderCatalogRetriesWithFreshProbeDeadline(t *testing.T) {
 	if got := srv.providerCatalogOrBuild(project); got != refreshedHost {
 		t.Fatal("workspace refetch did not use the refreshed host catalog")
 	}
-	waitForCondition(t, 10*time.Second, func() bool {
+	waitForCondition(t, providerCatalogProbeWait, func() bool {
 		return hasFile(started + ".retry")
 	}, "replacement probe after the first attempt timed out")
-	waitForCondition(t, 10*time.Second, func() bool {
+	waitForCondition(t, providerCatalogProbeWait, func() bool {
 		return srv.cachedProviderCatalog(project) != nil
 	}, "workspace catalog after the first attempt timed out")
 }

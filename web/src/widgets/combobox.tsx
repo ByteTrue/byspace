@@ -10,8 +10,10 @@ import {
   useEffect,
   useLayoutEffect,
   useMemo,
+  useRef,
   useState,
   type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
   type ReactElement,
   type ReactNode,
   type RefObject,
@@ -475,6 +477,8 @@ export function Combobox({
     { open, onOpenChange, onSearchQueryChange },
   );
   const anchorWidth = useAnchorWidth(anchorRef, isOpen && !isMobile);
+  const remoteQueryDirtyRef = useRef(false);
+  const remoteKeyboardHighlightRef = useRef(false);
   const visibleOptions = useMemo(
     () =>
       buildVisibleComboboxOptions({
@@ -548,16 +552,45 @@ export function Combobox({
     (query: string, details: { reason: string }) => {
       // Only typing edits the query; a pick or a close does not refill it with a label.
       if (details.reason !== "input-change" && details.reason !== "input-clear") return;
+      if (remoteSearch) {
+        // This ref is set before React re-renders, closing the debounce window where the visible
+        // rows and remoteSearchPending still describe the previous input value.
+        remoteQueryDirtyRef.current = true;
+        remoteKeyboardHighlightRef.current = false;
+      }
       if (headerSearch) {
         setHeaderQuery(query);
         headerSearch.onChange(query);
       } else setQuery(query);
     },
-    [headerSearch, setQuery],
+    [headerSearch, remoteSearch, setQuery],
   );
   useEffect(() => {
-    if (isOpen) setHeaderQuery("");
-  }, [isOpen]);
+    remoteKeyboardHighlightRef.current = false;
+    if (!remoteSearchPending) remoteQueryDirtyRef.current = false;
+  }, [isOpen, remoteSearchPending, searchQuery]);
+  const handleInputKeyDownCapture = useCallback(
+    (event: ReactKeyboardEvent<HTMLInputElement>) => {
+      if (!remoteSearch || event.nativeEvent.isComposing) return;
+      const modified = event.altKey || event.ctrlKey || event.metaKey || event.shiftKey;
+      if (!modified && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+        remoteKeyboardHighlightRef.current = true;
+        return;
+      }
+      if (
+        event.key !== "Enter" ||
+        remoteKeyboardHighlightRef.current ||
+        (!remoteSearchPending && !remoteQueryDirtyRef.current)
+      ) {
+        return;
+      }
+      // Base UI otherwise accepts the custom/first row even with autoHighlight off. While the
+      // visible rows answer an older query, only an explicitly highlighted row may be submitted.
+      event.preventDefault();
+      event.stopPropagation();
+    },
+    [remoteSearch, remoteSearchPending],
+  );
   const frameStyle = useMemo(
     () =>
       frameStyleFor({
@@ -636,6 +669,7 @@ export function Combobox({
         onSelect={handleSelect}
         renderOption={renderOption}
         footer={footer}
+        onInputKeyDownCapture={handleInputKeyDownCapture}
       />
     </ComboboxRoot>
   );
@@ -659,6 +693,7 @@ function ListPopup({
   onSelect,
   renderOption,
   footer,
+  onInputKeyDownCapture,
 }: {
   open: boolean;
   isMobile: boolean;
@@ -677,6 +712,7 @@ function ListPopup({
   onSelect: (id: string) => void;
   renderOption: RenderOptionFn | undefined;
   footer: ReactNode;
+  onInputKeyDownCapture: ((event: ReactKeyboardEvent<HTMLInputElement>) => void) | undefined;
 }) {
   const { t } = useTranslation();
   const label = searchLabel ?? t("common.placeholders.search");
@@ -707,6 +743,7 @@ function ListPopup({
           placeholder={label}
           aria-label={label}
           autoCapitalize="none"
+          onKeyDownCapture={onInputKeyDownCapture}
           data-testid={searchTestID}
         />
       ) : (

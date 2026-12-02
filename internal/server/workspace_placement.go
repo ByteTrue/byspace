@@ -31,6 +31,8 @@ func reconcileWorkspacePlacement(ctx context.Context, rec store.WorkspaceRecord)
 		kind = "local_checkout"
 		if rec.IsBySpaceOwnedWorktree {
 			kind = "worktree"
+		} else if _, linked := linkedWorktreeRoot(ctx, rec.Cwd); linked {
+			kind = "worktree"
 		}
 	}
 	if next.Kind != kind {
@@ -78,6 +80,17 @@ func reconcileWorkspacePlacement(ctx context.Context, rec store.WorkspaceRecord)
 		next.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
 	}
 	return next, changed
+}
+
+// linkedWorktreeRoot distinguishes a linked worktree from a main checkout or submodule. Git's
+// administrative and common directories differ only for a linked worktree; ownership is
+// deliberately independent so opening an existing worktree never makes it daemon-managed.
+func linkedWorktreeRoot(ctx context.Context, cwd string) (string, bool) {
+	worktreeDir, commonDir, err := workspace.ResolveGitDirs(ctx, cwd)
+	if err != nil || worktreeDir == commonDir {
+		return "", false
+	}
+	return filepath.Clean(cwd), true
 }
 
 // refreshWorkspacePlacementAtCwd re-reads the git facts for every active workspace on a checkout

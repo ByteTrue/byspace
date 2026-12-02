@@ -81,7 +81,7 @@ test.afterEach(async () => {
   await workspace?.cleanup();
 });
 
-test("file explorer rows share the workspace title opacity treatment", async ({ page }) => {
+test("file explorer rows use muted label color until hover", async ({ page }) => {
   await gotoWorkspace(page, workspace.workspaceId);
   await openFileExplorer(page);
 
@@ -90,10 +90,11 @@ test("file explorer rows share the workspace title opacity treatment", async ({ 
     .getByTestId(/^file-explorer-row-\d+$/)
     .first();
   const name = row.getByTestId(/-name$/);
+  const restColor = await name.evaluate((element) => getComputedStyle(element).color);
   await expect(row).toHaveCSS("opacity", "1");
-  await expect(name).toHaveCSS("opacity", "0.76");
-  await row.hover();
   await expect(name).toHaveCSS("opacity", "1");
+  await row.hover();
+  await expect(name).not.toHaveCSS("color", restColor);
 });
 
 test("creates, renames, copies, and deletes entries through the file explorer", async ({
@@ -201,12 +202,12 @@ test("creates, renames, copies, and deletes entries through the file explorer", 
   const collapsedChevronSlotBounds = await gitRow
     .locator("svg")
     .first()
-    .locator("xpath=../..")
+    .locator("xpath=..")
     .boundingBox();
   const expandedChevronSlotBounds = await folderRow
     .locator("svg")
     .first()
-    .locator("xpath=../..")
+    .locator("xpath=..")
     .boundingBox();
   expect(collapsedChevronBounds).not.toBeNull();
   expect(expandedChevronBounds).not.toBeNull();

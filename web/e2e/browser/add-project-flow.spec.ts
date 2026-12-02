@@ -74,18 +74,17 @@ async function expectProjectHasNoWorkspaces(projectId: string): Promise<void> {
 test.describe("Add project sheet", () => {
   test.describe.configure({ timeout: 180_000 });
 
-  test("Add host replaces the project sheet when no hosts are connected", async ({ page }) => {
+  test("Add host opens host setup when no hosts are connected", async ({ page }) => {
     await gotoAppShell(page);
     await disconnectAllHostsAndReload(page);
     await page.locator('[data-testid="sidebar-add-project"]:visible').click();
-    await expect(addProjectFlow(page)).toContainText("No connected hosts");
-    const originalUrl = page.url();
+    await expect(addProjectFlow(page)).toContainText("Connect a host to open a folder");
     await chooseAddHostFromProjectFlow(page);
     await expect(addProjectFlow(page)).toBeHidden();
     await expect(
       page.getByRole("button", { name: "Direct connection", exact: true }),
     ).toBeVisible();
-    await expect(page).toHaveURL(originalUrl);
+    await expect(page).toHaveURL(/\/settings\/general\?addHost=\d+$/);
   });
 
   test("opens on Existing, switches tabs with Mod+1/2/3, keeps each draft, and closes on Escape", async ({
@@ -202,7 +201,7 @@ test.describe("Add project sheet", () => {
       await addProjectFlowInput(page).fill(homedir());
 
       await droppingHost.close();
-      await expect(page.getByTestId("add-project-flow-error")).toHaveText(
+      await expect(page.getByTestId("add-project-flow-empty")).toHaveText(
         "Dropping Host is offline",
         { timeout: 30_000 },
       );
@@ -346,8 +345,13 @@ test.describe("Add project sheet", () => {
 
     const remote = "https://github.invalid/acme/manual.git";
     await addProjectFlowInput(page).fill(remote);
-    await expect(addProjectFlow(page).getByText("manual", { exact: true })).toBeVisible();
-    await expect(page.getByTestId("add-project-flow-location")).toContainText("/manual");
+    await expect(
+      addProjectFlow(page).getByRole("button", {
+        name: `Clone manual ${remote}`,
+        exact: true,
+      }),
+    ).toBeVisible();
+    await expect(addProjectFlow(page).getByText("~/manual", { exact: true })).toBeVisible();
     await expect(addProjectFlowSubmit(page)).toBeEnabled();
   });
 
@@ -464,17 +468,13 @@ test.describe("Add project sheet", () => {
 
 test.describe("Compact Add project context", () => {
   test.use({ viewport: { width: 390, height: 844 } });
-  test("canceling Add project preserves the sidebar", async ({ page }) => {
+  test("canceling Add project leaves the compact sidebar closed", async ({ page }) => {
     await gotoAppShell(page);
     await page.getByRole("button", { name: "Open menu", exact: true }).click();
-    await openAddProjectFlow(page);
+    await openAddProjectFlow(page, { expectFocus: false });
     await page.keyboard.press("Escape");
     await expect(addProjectFlow(page)).not.toBeVisible();
-    await expect(page.getByRole("button", { name: "Close menu", exact: true })).toHaveAttribute(
-      "aria-expanded",
-      "true",
-    );
-    await expect(page.getByTestId("sidebar-search")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Open menu", exact: true })).toBeVisible();
   });
   test("successful Add project reveals the new workspace page", async ({
     page,
@@ -482,7 +482,7 @@ test.describe("Compact Add project context", () => {
   }) => {
     await gotoAppShell(page);
     await page.getByRole("button", { name: "Open menu", exact: true }).click();
-    await openAddProjectFlow(page);
+    await openAddProjectFlow(page, { expectFocus: false });
     await addProjectFlowInput(page).fill(projectPickerFixture.fuzzyQuery);
     await expect(
       page.getByRole("button", { name: new RegExp(projectPickerFixture.projectName) }).first(),

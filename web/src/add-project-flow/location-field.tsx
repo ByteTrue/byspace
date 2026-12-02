@@ -1,11 +1,11 @@
 import { useCallback, useMemo, useRef, useState, type ReactElement } from "react";
 import { Folder } from "lucide-react";
+import { buildProjectPickerOptions } from "@/app/project-picker-options";
 import { Combobox, ComboboxItem, type ComboboxOption } from "@/widgets/combobox";
-import { Field, FieldDescription, FieldLabel } from "@/ui/field";
+import { Field, FieldLabel } from "@/ui/field";
 import { Button } from "@/ui/button";
 import { SelectFieldTrigger, SELECT_FIELD_BUTTON_CLASS } from "@/widgets/select-field";
 import { shortenPath } from "@/lib/shorten-path";
-import { pathBaseName } from "./options";
 import { useDirectorySearch } from "./searches";
 
 const LOCATION_LEADING_ICON = <Folder className="size-4 text-muted-foreground" />;
@@ -30,26 +30,26 @@ export function LocationField({
   const [searchQuery, setSearchQuery] = useState("");
   const search = useDirectorySearch(hostId, searchQuery, open && Boolean(hostId));
 
-  const options = useMemo<ComboboxOption[]>(() => {
-    const trimmedQuery = searchQuery.trim();
-    const paths = trimmedQuery ? search.items : suggestedDirectories;
-    const seen = new Set<string>();
-    const result: ComboboxOption[] = [];
-    for (const rawPath of paths) {
-      const path = rawPath.trim();
-      if (!path || seen.has(path)) continue;
-      seen.add(path);
-      const short = shortenPath(path);
-      const title = path === "~" ? "Home" : pathBaseName(path);
-      result.push({
-        id: path,
-        label: title,
-        description: short !== title ? short : undefined,
+  const pickerOptions = useMemo(
+    () =>
+      buildProjectPickerOptions({
+        query: searchQuery,
+        recommendedPaths: [value, ...suggestedDirectories.filter((path) => path !== value)],
+        serverPaths: search.items,
+      }),
+    [search.items, searchQuery, suggestedDirectories, value],
+  );
+  const options = useMemo<ComboboxOption[]>(
+    () =>
+      pickerOptions.map((option) => ({
+        id: option.path,
+        label: shortenPath(option.path),
+        description: option.kind === "path" ? "Use this folder" : undefined,
         kind: "directory",
-      });
-    }
-    return result;
-  }, [search.items, searchQuery, suggestedDirectories]);
+      })),
+    [pickerOptions],
+  );
+  const awaitingOptions = search.pending && pickerOptions[0]?.kind !== "path";
 
   const handleOpen = useCallback(() => {
     setOpen(true);
@@ -86,17 +86,12 @@ export function LocationField({
         className={SELECT_FIELD_BUTTON_CLASS}
       >
         <SelectFieldTrigger
-          label={shortenPath(value)}
+          label={shortenPath(previewPath ?? value)}
           isPlaceholder={false}
           placeholder="Select folder..."
           leading={LOCATION_LEADING_ICON}
         />
       </Button>
-      {previewPath ? (
-        <FieldDescription className="font-mono text-xs" data-testid="add-project-flow-path-preview">
-          {shortenPath(previewPath)}
-        </FieldDescription>
-      ) : null}
       <Combobox
         open={open}
         onOpenChange={handleOpenChange}
@@ -106,12 +101,9 @@ export function LocationField({
         onSelect={onChange}
         onSearchQueryChange={setSearchQuery}
         remoteSearch
-        remoteSearchPending={search.pending}
-        allowCustomValue
-        customValuePrefix="Use"
-        customValueKind="directory"
+        remoteSearchPending={awaitingOptions}
         title="Location"
-        searchPlaceholder="Search or paste a path..."
+        searchPlaceholder="Search folders or enter a path"
         emptyText={
           search.error ?? (search.pending ? "Searching folders..." : "No matching folders")
         }

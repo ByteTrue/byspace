@@ -15,6 +15,9 @@ type ScrollOracleWindow = Window & {
   __commandCenterScrollObservation?: CommandCenterScrollObservation;
 };
 
+const COMMAND_CENTER_WORKSPACE_ROWS =
+  '[data-testid^="command-center-workspace-"]:not([data-testid="command-center-workspace-title"]):not([data-testid="command-center-workspace-subtitle"]):not([data-testid="command-center-workspace-agent"])';
+
 export async function observeCommandCenterScroll(page: Page): Promise<void> {
   await page.evaluate(() => {
     const oracleWindow = window as ScrollOracleWindow;
@@ -142,9 +145,7 @@ export async function expectVisibleKeyboardNavigationNotToScroll(
 }
 
 export async function expectWorkspaceResultsToBeLimitedUntilSearch(panel: Locator): Promise<void> {
-  const workspaces = panel.locator(
-    '[data-testid^="command-center-workspace-"]:not([data-testid="command-center-workspace-subtitle"])',
-  );
+  const workspaces = panel.locator(COMMAND_CENTER_WORKSPACE_ROWS);
   const distinctWorkspaceCount = async () =>
     new Set(
       await workspaces.evaluateAll((elements) =>
@@ -152,7 +153,7 @@ export async function expectWorkspaceResultsToBeLimitedUntilSearch(panel: Locato
       ),
     ).size;
 
-  await expect.poll(distinctWorkspaceCount).toBe(5);
+  await expect.poll(distinctWorkspaceCount).toBe(3);
 
   await panel.getByTestId("command-center-input").fill("command-center-scroll");
   await expect.poll(distinctWorkspaceCount).toBe(9);
@@ -162,14 +163,17 @@ export async function expectTightTwoLineResultSpacing(
   panel: Locator,
   title: string,
 ): Promise<void> {
-  const row = panel.getByText(title, { exact: true }).locator("..");
-  const titleBox = await row.getByText(title, { exact: true }).evaluate((element) => {
+  const row = panel.locator(COMMAND_CENTER_WORKSPACE_ROWS).filter({ hasText: title });
+  await expect(row).toHaveCount(1);
+  const titleElement = row.getByTestId("command-center-workspace-title");
+  await expect(titleElement).toHaveText(title);
+  const titleBox = await titleElement.evaluate((element) => {
     const rect = element.getBoundingClientRect();
     return { top: rect.top, height: rect.height };
   });
   const subtitleTop = await row
     .getByTestId("command-center-workspace-subtitle")
     .evaluate((element) => element.getBoundingClientRect().top);
-  // The subtitle sits on the line right under the title, with no gap between them.
-  expect(subtitleTop - titleBox.top).toBeLessThanOrEqual(titleBox.height + 1);
+  // The subtitle sits directly under the title with at most the row model's 2px gap.
+  expect(subtitleTop - titleBox.top).toBeLessThanOrEqual(titleBox.height + 2);
 }

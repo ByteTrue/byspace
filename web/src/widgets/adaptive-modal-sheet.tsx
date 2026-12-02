@@ -267,7 +267,7 @@ export function AdaptiveModalSheet({
   }, []);
   const handleKeyDown = useCallback(
     (event: ReactKeyboardEvent<HTMLElement>) => {
-      if (event.defaultPrevented || event.key === "Escape") return;
+      if (event.defaultPrevented) return;
       if (!keyboard || typeof keyboard !== "object" || !keyboard.onKeyDown) return;
       if (
         event.target instanceof Element &&

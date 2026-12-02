@@ -54,9 +54,9 @@ const ESCAPE_HINT_KEYS = ["Esc"];
 const HANDLE_KEYS = ["1", "2", "3", "ArrowDown", "ArrowUp", "Enter"];
 
 const TAB_TEST_IDS: Record<AddProjectTab, string> = {
-  existing: "add-project-flow-method-existing",
-  clone: "add-project-flow-method-github",
-  "new-folder": "add-project-flow-method-new-folder",
+  existing: "add-project-flow-tab-existing",
+  clone: "add-project-flow-tab-clone",
+  "new-folder": "add-project-flow-tab-new-folder",
 };
 
 function HostPill({
@@ -148,7 +148,7 @@ function HostPill({
         disabled={disabled}
         onClick={handleOpen}
         aria-label={`Host: ${host.label}`}
-        data-testid="add-project-flow-host"
+        data-testid="add-project-flow-host-trigger"
         className="gap-1.5 text-muted-foreground"
       >
         <Server className="size-3.5" />

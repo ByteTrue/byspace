@@ -2360,7 +2360,6 @@ function renderNewWorkspaceFormStackLayout(input: {
       </div>
       {input.branchControl}
     </>
-
   );
 }
 
@@ -2821,7 +2820,6 @@ export function NewWorkspaceScreen({
       setIsolationPickerOpen(false);
     },
     [canSelectLocal, chooseExistingWorktree, existingWorktrees, setIsolation],
-
   );
 
   const renderIsolationOption = useCallback(

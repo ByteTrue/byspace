@@ -32,7 +32,7 @@ async function closeButtonRightEdge(page: Page): Promise<number> {
   return box ? box.x + box.width : -1;
 }
 
-test.describe("Sidebar items in Appearance settings", () => {
+test.describe("Sidebar items in Sidebar settings", () => {
   test("owner reorders, toggles full-row vs icon-only, and hides top-level sidebar items", async ({
     page,
   }) => {

@@ -3,7 +3,12 @@ import { Github } from "lucide-react";
 import type { ProjectGithubCloneProtocol } from "@/hooks/open-project";
 import { SearchField } from "@/widgets/search-field";
 import type { AddProjectHost, GithubRepositoryChoice } from "./model";
-import { buildManualGithubRepositoryChoices, checkoutName, joinDirectoryPath } from "./options";
+import {
+  buildManualGithubRepositoryChoices,
+  checkoutName,
+  joinDirectoryPath,
+  MANUAL_CHOICE_PREFIX,
+} from "./options";
 import { LocationField } from "./location-field";
 import { ResultList, type ResultRow } from "./result-list";
 import { useGithubRepositorySearch } from "./searches";
@@ -67,9 +72,6 @@ export function useCloneTab({
   const rows = useMemo<CloneOption[]>(() => {
     if (!canClone) return [];
     const manualChoices = buildManualGithubRepositoryChoices(query);
-    if (query.trim() && search.pending) {
-      return manualChoices.map(toCloneOption);
-    }
     const seen = new Set<string>();
     const combined: GithubRepositoryChoice[] = [];
     for (const choice of [...manualChoices, ...search.items]) {
@@ -78,9 +80,12 @@ export function useCloneTab({
       combined.push(choice);
     }
     return combined.map(toCloneOption);
-  }, [canClone, query, search.items, search.pending]);
+  }, [canClone, query, search.items]);
 
-  const activeIndex = canClone ? resolveActiveIndex(rows, selectedId) : -1;
+  // As in directory search, stale rows need an explicit pick while the new request is pending.
+  const awaitingRows =
+    search.pending && selectedId === null && rows[0]?.id.startsWith(MANUAL_CHOICE_PREFIX) !== true;
+  const activeIndex = canClone && !awaitingRows ? resolveActiveIndex(rows, selectedId) : -1;
   const activeOption = activeIndex >= 0 ? (rows[activeIndex] ?? null) : null;
   const repoFolderName = activeOption ? checkoutName(activeOption.repository.nameWithOwner) : "";
   const previewPath =

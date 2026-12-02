@@ -92,18 +92,18 @@ function groupWorkspaceAgents(
     if (!agent.workspaceId || !title) continue;
     const key = `${agent.serverId}:${agent.workspaceId}`;
     const list = byWorkspace.get(key) ?? [];
-    list.push({ id: agent.id, title, provider: agent.provider });
+    list.push({ id: agent.id, title, provider: agent.provider, cwd: agent.cwd });
     byWorkspace.set(key, list);
   }
   return byWorkspace;
 }
 
 function titledAgents(
-  agents: readonly { id: string; title: string | null; provider: string }[],
+  agents: readonly { id: string; title: string | null; provider: string; cwd: string }[],
 ): CommandCenterWorkspaceAgent[] {
   return agents.flatMap((agent) => {
     const title = resolveAgentTitle(agent.title);
-    return title ? [{ id: agent.id, title, provider: agent.provider }] : [];
+    return title ? [{ id: agent.id, title, provider: agent.provider, cwd: agent.cwd }] : [];
   });
 }
 
@@ -534,7 +534,9 @@ function ResultContent({ result }: { result: CommandCenterResult }) {
         </span>
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span className="flex min-w-0 items-center gap-2">
-            <span className="min-w-0 flex-1 truncate">{result.title}</span>
+            <span className="min-w-0 flex-1 truncate" data-testid="command-center-workspace-title">
+              {result.title}
+            </span>
             {result.archived ? (
               <Badge variant="outline" className="h-4 shrink-0 gap-1 px-1.5 text-[10px]">
                 <Archive className="size-2.5" />

@@ -58,6 +58,8 @@ export interface CommandCenterWorkspaceAgent {
   id: string;
   title: string;
   provider: string;
+  /** Hidden search keyword; never rendered in the workspace row. */
+  cwd: string;
 }
 
 export interface CommandCenterWorkspaceResult {

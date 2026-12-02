@@ -31,7 +31,7 @@ const SECTION_LABELS = {
   hosts: "Hosts",
   appearance: "Appearance",
   sidebar: "Sidebar",
-  chat: "Chat & panes",
+  chat: "Chat",
   notifications: "Notifications",
   shortcuts: "Shortcuts",
   about: "About",
