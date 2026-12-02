@@ -2,7 +2,7 @@
 /**
  * Go ⇄ Node 协议字段对账器。
  *
- * 为什么要它：`packages/protocol` 里大量功能字段是 `.optional()`，Go 端漏解析不会让
+ * 为什么要它：`web/src/protocol` 里大量功能字段是 `.optional()`，Go 端漏解析不会让
  * `WSOutboundMessageSchema.safeParse` 报错，但前端特性会静默退化（典型：图片附件被丢弃、
  * workspace labels 缺失导致 Chief 不置顶）。人工逐条比对会漏，所以把它写成可重复运行的检查。
  *
@@ -277,10 +277,7 @@ export function auditOutbound(schemas, goSource) {
 }
 
 export function runAudit(root = ROOT) {
-  const protocolSource = fs.readFileSync(
-    path.join(root, "packages/protocol/src/messages.ts"),
-    "utf8",
-  );
+  const protocolSource = fs.readFileSync(path.join(root, "web/src/protocol/messages.ts"), "utf8");
   const schemas = parseProtocolSchemas(protocolSource);
   const inboundMembers = parseInboundUnionMembers(protocolSource);
   const goSource = readGoSource();

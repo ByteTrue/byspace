@@ -107,9 +107,7 @@ When a test is labeled end-to-end, it calls the real service. No environment var
 
 A package that imports something it only lists as a `peerDependency` resolves fine in this hoisted workspace, passes every test, and then throws `ERR_MODULE_NOT_FOUND` once bundled — killing the daemon at startup. That shipped twice from `@replit/codemirror-lang-*` grammars, which are interactive editor extensions published as if they were bare parsers.
 
-`packages/highlight/src/__tests__/dependency-closure.test.ts` replicates the packer's traversal statically and runs with the normal unit tests. It is scoped to `@bytetrue/highlight` on purpose: that tree is small and pure, so the check is exact. Running the same walk over `@bytetrue/server` produces dozens of false positives from optional dependencies loaded behind `try`/`catch`.
-
-Prefer a `@lezer/*` grammar. When a language only ships inside an editor extension, vendor the grammar into `packages/highlight/src/<lang>/` — see `svelte/`, `nix/`, and `csharp/`.
+`web/src/highlight/__tests__/dependency-closure.test.ts` walks the declared dependency closure reachable from `web/src/highlight` statically and runs with the unit tests. Prefer a `@lezer/*` grammar. When a language only ships inside an editor extension, vendor the grammar into `web/src/highlight/<lang>/` — see `svelte/`, `nix/`, and `csharp/`.
 
 ## Before debugging a failure, check the test reached its subject
 
@@ -180,9 +178,8 @@ Match what an element is, and scope the match to where it lives.
 
 Test suites in this repo are heavy. Running them in bulk freezes the machine, especially with multiple agents in parallel.
 
-- Run only the file you changed: `npx vitest run <path> --bail=1`
-- **Never invoke Vitest from the repo root with no path filter.** The root `vitest.config.ts` is shared by the packages without their own config, so a bare `npx vitest` / `npx vitest list` collects the whole repo by default. `list` imports every collected module, and some trees run code on import: `scripts/*.test.mjs` are `node --test` files whose assertions execute the moment they load. The root config excludes those and `web/` (which has its own config). This is why the rule is "pass a path", not "don't run the full suite".
-- Picking a package directory is not enough on its own — the root config excludes `web/`, so `npx vitest run web/src/foo.test.ts` from the root finds nothing. Work inside the package (`cd web`) and name the file you changed.
+- Run only the file you changed from `web/`: `cd web && npx vitest run <path> --bail=1`
+- **Never invoke Vitest without a path filter.** `web/vitest.config.ts` is the sole Vitest configuration; a bare `npx vitest` or `npx vitest list` collects every test in `web/` and imports every collected module.
 - Never run `npm run test` for a whole workspace unless asked.
 - For a broad sweep, redirect to a file and read it after: `npx vitest run <path> --bail=1 > /tmp/test-output.txt 2>&1`. Redirect rather than pipe — `... | tail -40` exits with `tail`'s status, so a run with failures exits 0, and Playwright prints the pass count _after_ the failure count, so the last line of a red run reads `44 passed`. Read the summary lines, not the last one.
 - Never re-run a suite another agent already reported green.
@@ -201,24 +198,14 @@ Test suites in this repo are heavy. Running them in bulk freezes the machine, es
 - Close a fixture's daemon client before deleting its directories. The daemon holds a native watcher on every fixture repo, and an open handle turns `rmdir` into `EBUSY: resource busy or locked`. `TEMP_CLEANUP_RETRIES` is sized for the handles the daemon has not dropped yet; a 5 x 100ms budget loses that race on several tests per batch.
 - Live GitHub specs create `byspacetmp-*` repositories in whatever account `gh` is logged into and delete them afterwards, so they need a token with the `delete_repo` scope, not just `gh auth login`. `canCreateGithubFixtures()` gates on the scope; without it the specs skip, because every run would leak a repository and enough leaks make `repo create` fail with "too many repositories, too quickly". CI has no `gh` auth and skips them. To skip them locally, point `GH_CONFIG_DIR` at an empty directory.
 - A temporary repository must not outlive its run. Create it first and put every later step, the clone included, inside the `try` whose `finally` deletes it; `createTempGithubRepo` deletes the repository itself when its own setup fails after `repo create`. Give a hook or test that seeds one a timeout longer than the seeding: on a timeout the cleanup runs while the fixture is still being created, gets nothing to delete, and the fixture finishes afterwards. Global setup and teardown sweep up what slips through. Every repository name carries the run's id, and teardown deletes the run's own leftovers and their local clones. Setup deletes every `byspacetmp-*` repository and clone older than 30 minutes, which covers runs killed before their teardown; younger ones may belong to a run in progress.
-- The `asdf`-backed local Elixir relay stays POSIX-only, so the `relay-deployment` Playwright project is unavailable on Windows.
 
 ## Pull-request test routing
 
-PR checks are routed by the behavior each suite proves, using `.github/ci-paths.yml`. A package does not inherit every test suite of its runtime consumers: app changes do not run CLI or desktop-host tests, and protocol changes do not run every package that imports the protocol. Cross-package static compatibility belongs to `typecheck`; full integration coverage runs after merge on main and in manual CI runs.
+PR checks are routed by the behavior each suite proves, using `.github/ci-paths.yml`. Static compatibility belongs to `typecheck`; full integration coverage runs after merge on `main` and in manual `workflow_dispatch` runs.
 
-A routed-out job is reported as **success**, not skipped — the job keeps its required-check name while its test step is skipped. So a green run does not by itself mean the suite ran. When a change spans packages, confirm the step, not the job:
+Required matrix legs are declared as statically named jobs. Job-level `if` conditions let GitHub skip an unaffected leg without allocating a runner or losing the required-check name. When verifying a CI run for a change, confirm that the relevant job (`go-tests`, `app-tests`, `playwright`) actually executed rather than being skipped by path filters or cancelled by a later push (`cancel-in-progress`).
 
-```bash
-gh run view <run-id> --json jobs \
-  --jq '.jobs[] | select(.name|startswith("server-tests")) | .steps[] | "\(.conclusion)  \(.name)"'
-```
-
-`Run server tests  skipped` is the signal that this run proved nothing about the server. The same applies to a run cancelled by a later push (`cancel-in-progress`), whose conclusion is `cancelled` rather than green.
-
-Required matrix legs are declared as statically named jobs. Their shared steps use YAML anchors, while job-level `if` conditions let GitHub report an unaffected leg as genuinely skipped without allocating a runner or losing the exact required-check name.
-
-The smallest meaningful contract wins over package ownership. Tiny structural invariants such as daemon launch supervision run unconditionally in the always-running routing job instead of maintaining a transitive file list; this check reads source entrypoints and builds no product. Routed integration contracts use stable domain directories. Browser changes select the required Playwright shards. Repository scripts and the shared Vitest configuration run every PR contract because they are cross-cutting toolchain inputs.
+Small structural contract tests (`scripts/*.test.mjs`) run unconditionally in the routing job without installing dependencies.
 
 ## Agent authentication in tests
 

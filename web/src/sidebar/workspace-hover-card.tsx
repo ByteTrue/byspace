@@ -5,7 +5,7 @@ import { useCallback, useState, type ComponentType, type ReactElement } from "re
 import { Check, Copy, ExternalLink, FileDiff, Folder, GitBranch, Server } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useShallow } from "zustand/shallow";
-import type { AgentLifecycleStatus } from "@bytetrue/protocol/agent-lifecycle";
+import type { AgentLifecycleStatus } from "@/protocol/agent-lifecycle";
 import {
   COUNTED_CHECK_PRESENTATIONS,
   countCheckPresentations,

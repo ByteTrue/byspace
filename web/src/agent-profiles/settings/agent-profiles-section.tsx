@@ -3,7 +3,7 @@
 import { useCallback, useMemo, useState, type ReactElement } from "react";
 import { useTranslation } from "react-i18next";
 import { Plus } from "lucide-react";
-import type { AgentProfile } from "@bytetrue/protocol/messages";
+import type { AgentProfile } from "@/protocol/messages";
 import { Button } from "@/ui/button";
 import { useProvidersSnapshot } from "@/hooks/use-providers-snapshot";
 import { useHostRuntimeIsConnected } from "@/runtime/host-runtime";

@@ -1,4 +1,4 @@
-import type { DaemonClient } from "@bytetrue/client/internal/daemon-client";
+import type { DaemonClient } from "@/client/daemon-client";
 import { expect, type Page } from "../fixtures";
 import { drillIntoProvider, openModelPicker } from "./agent-profiles";
 

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { DaemonClient } from "@bytetrue/client/internal/daemon-client";
+import type { DaemonClient } from "@/client/daemon-client";
 import { requestWorkspaceDraftAgent } from "./create-agent-request";
 
 vi.mock("@/attachments/encode-images", () => ({

@@ -210,8 +210,6 @@ export const RELEASE_REQUIRED_JOBS = [
   "lint",
   "typecheck",
   "go-tests",
-  "sdk-tests",
-  "relay-tests",
   "build-e2e",
   "app-tests",
   "playwright",

@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
-import type { DaemonClient } from "@bytetrue/client/internal/daemon-client";
-import type { WorkspaceDescriptorPayload } from "@bytetrue/protocol/messages";
+import type { DaemonClient } from "@/client/daemon-client";
+import type { WorkspaceDescriptorPayload } from "@/protocol/messages";
 import {
   normalizeProjectDescriptor,
   normalizeWorkspaceDescriptor,

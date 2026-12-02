@@ -11,11 +11,8 @@ import React, {
 } from "react";
 import { keepPreviousData, useMutation, useQueries, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import type {
-  DaemonClient,
-  FetchRecentProviderSessionEntry,
-} from "@bytetrue/client/internal/daemon-client";
-import type { AgentProvider } from "@bytetrue/protocol/agent-types";
+import type { DaemonClient, FetchRecentProviderSessionEntry } from "@/client/daemon-client";
+import type { AgentProvider } from "@/protocol/agent-types";
 import { ChevronDown, Inbox, Layers, RotateCw } from "lucide-react";
 import { AdaptiveModalSheet, type SheetHeader } from "@/widgets/adaptive-modal-sheet";
 import { Button } from "@/ui/button";

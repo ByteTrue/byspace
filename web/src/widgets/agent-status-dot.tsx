@@ -1,7 +1,4 @@
-import {
-  AGENT_LIFECYCLE_STATUSES,
-  type AgentLifecycleStatus,
-} from "@bytetrue/protocol/agent-lifecycle";
+import { AGENT_LIFECYCLE_STATUSES, type AgentLifecycleStatus } from "@/protocol/agent-lifecycle";
 import { deriveSidebarStateBucket, type SidebarStateBucket } from "@/sidebar/agent-state";
 import { cn } from "cn";
 

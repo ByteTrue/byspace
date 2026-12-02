@@ -1,5 +1,5 @@
-import type { WorkspaceLabelDefinition } from "@bytetrue/protocol/workspace-labels";
-import { workspaceLabelKey } from "@bytetrue/protocol/workspace-labels";
+import type { WorkspaceLabelDefinition } from "@/protocol/workspace-labels";
+import { workspaceLabelKey } from "@/protocol/workspace-labels";
 
 export interface HostLabelCatalog {
   serverId: string;

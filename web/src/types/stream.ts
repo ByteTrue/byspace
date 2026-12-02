@@ -1,5 +1,5 @@
-import type { AgentProvider, JsonValue, ToolCallDetail } from "@bytetrue/protocol/agent-types";
-import type { AgentAttachment, AgentStreamEventPayload } from "@bytetrue/protocol/messages";
+import type { AgentProvider, JsonValue, ToolCallDetail } from "@/protocol/agent-types";
+import type { AgentAttachment, AgentStreamEventPayload } from "@/protocol/messages";
 import type { AttachmentMetadata } from "@/attachments/types";
 import { extractTaskEntriesFromToolCall } from "../tool-calls/tool-call-parsers";
 import { splitMarkdownBlocks } from "@/panels/split-markdown-blocks";

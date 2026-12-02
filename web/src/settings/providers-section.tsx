@@ -5,7 +5,7 @@ import type { Theme } from "@/styles/theme";
 import { useCallback, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
-import type { AgentProvider } from "@bytetrue/protocol/agent-types";
+import type { AgentProvider } from "@/protocol/agent-types";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { useProvidersSnapshot } from "@/hooks/use-providers-snapshot";

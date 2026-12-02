@@ -1,8 +1,4 @@
-import {
-  compareMatchScores,
-  type MatchScore,
-  scoreTextFields,
-} from "@bytetrue/protocol/search/text-match";
+import { compareMatchScores, type MatchScore, scoreTextFields } from "@/protocol/search/text-match";
 
 export type ComboboxOptionKind = "directory" | "file";
 

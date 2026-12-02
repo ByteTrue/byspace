@@ -8,7 +8,7 @@ import {
   type ReactNode,
   type ChangeEvent,
 } from "react";
-import type { ScheduleCadence } from "@bytetrue/protocol/schedule/types";
+import type { ScheduleCadence } from "@/protocol/schedule/types";
 import { SelectField, type SelectFieldOption } from "@/widgets/select-field";
 import {
   CADENCE_PRESET_OPTIONS,

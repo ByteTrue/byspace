@@ -1,4 +1,4 @@
-import type { AgentTimelinePromptIndexPayload } from "@bytetrue/client/internal/daemon-client";
+import type { AgentTimelinePromptIndexPayload } from "@/client/daemon-client";
 
 export type ChatOutlinePrompt = AgentTimelinePromptIndexPayload["prompts"][number];
 

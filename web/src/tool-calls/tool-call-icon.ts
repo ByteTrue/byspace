@@ -10,7 +10,7 @@ import {
   SquareTerminal,
   Wrench,
 } from "lucide-react";
-import type { ToolCallDetail } from "@bytetrue/protocol/agent-types";
+import type { ToolCallDetail } from "@/protocol/agent-types";
 import { BySpaceLogo } from "@/components/icons/byspace-logo";
 import { resolveToolCallIconName, type ToolCallIcon } from "./tool-call-icon-name";
 

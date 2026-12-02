@@ -1,5 +1,5 @@
-import { FORGE_DEFINITIONS } from "@bytetrue/protocol/forge-manifest";
-import { normalizeHost, parseGitRemoteLocation } from "@bytetrue/protocol/git-remote";
+import { FORGE_DEFINITIONS } from "@/protocol/forge-manifest";
+import { normalizeHost, parseGitRemoteLocation } from "@/protocol/git-remote";
 import type { ForgeReferencePath } from "@/git/client-forge-module";
 import { CLIENT_FORGE_LOGIC_MODULES } from "@/git/forges";
 

@@ -43,7 +43,7 @@ import type {
   AgentCapabilityFlags,
   AgentPermissionAction,
   AgentPermissionResponse,
-} from "@bytetrue/protocol/agent-types";
+} from "@/protocol/agent-types";
 import type { AgentScreenAgent } from "@/hooks/use-agent-screen-state-machine";
 import { useSessionStore } from "@/stores/session-store";
 import { useRevealedText } from "@/agent-stream/use-revealed-text";
@@ -58,7 +58,7 @@ import {
 } from "@/hooks/use-settings/storage";
 import type { ToastApi } from "@/widgets/toast-host";
 import { returnToTimelineTail } from "@/agent-stream/timeline-tail-navigation";
-import type { DaemonClient } from "@bytetrue/client/internal/daemon-client";
+import type { DaemonClient } from "@/client/daemon-client";
 import { ToolCallDetailsContent } from "@/tool-calls/tool-call-details";
 import { QuestionFormCard } from "@/agent-stream/question-form-card";
 import { ToolCallSheetProvider } from "@/tool-calls/tool-call-sheet";
@@ -72,7 +72,7 @@ import {
 } from "@/tool-calls/detail-level/nested-codemode";
 import { useProviderSubagentsByToolCallId } from "@/subagents/select";
 import type { ToolCallSubagentBinding } from "@/agent-stream/message";
-import type { ProviderSubagentDescriptorPayload } from "@bytetrue/protocol/messages";
+import type { ProviderSubagentDescriptorPayload } from "@/protocol/messages";
 import { OverviewToolCallGroupView } from "@/tool-calls/detail-level/overview/view";
 import type { OverviewToolCallGroup } from "@/tool-calls/detail-level/overview/model";
 import { formatDuration } from "@/lib/time";

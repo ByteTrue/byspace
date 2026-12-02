@@ -3,8 +3,8 @@ import {
   AgentStatusSchema,
   AgentTimelineItemPayloadSchema,
   WorkspaceGitHubRuntimePayloadSchema,
-} from "@bytetrue/protocol/messages";
-import { AgentProviderSchema } from "@bytetrue/protocol/provider-manifest";
+} from "@/protocol/messages";
+import { AgentProviderSchema } from "@/protocol/provider-manifest";
 import {
   normalizeProjectDescriptor,
   normalizeWorkspaceDescriptor,

@@ -8,7 +8,7 @@ import {
   MessageSquareCode,
   MousePointer2,
 } from "lucide-react";
-import type { AgentAttachment } from "@bytetrue/protocol/messages";
+import type { AgentAttachment } from "@/protocol/messages";
 import type { WorkspaceComposerAttachment } from "@/attachments/types";
 import { getFileTypeLabel } from "@/attachments/file-types";
 import { isPullRequestContextAttachment } from "@/attachments/workspace-attachment-utils";

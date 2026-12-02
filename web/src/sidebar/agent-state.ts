@@ -1,7 +1,4 @@
-import {
-  deriveAgentStateBucket,
-  type AgentStateBucketInput,
-} from "@bytetrue/protocol/agent-state-bucket";
+import { deriveAgentStateBucket, type AgentStateBucketInput } from "@/protocol/agent-state-bucket";
 
 export type SidebarStateBucket = "needs_input" | "failed" | "running" | "attention" | "done";
 

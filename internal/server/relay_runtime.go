@@ -188,7 +188,7 @@ func (r *relayRuntime) Stop() {
 
 // hostedRelayEndpoint is the relay a daemon reaches when its config says only `enabled`.
 //
-// Matches `DEFAULT_RELAY_ENDPOINT` in packages/protocol/src/daemon-endpoints.ts and the fallback
+// Matches `DEFAULT_RELAY_ENDPOINT` in web/src/protocol/daemon-endpoints.ts and the fallback
 // in the node daemon's resolveRelayConfig. Without it, `"relay": {"enabled": true}` — the shape
 // every existing home has, since the endpoint is optional — left Endpoint empty and the daemon
 // never dialled: relay looked on, and remote access was silently dead.

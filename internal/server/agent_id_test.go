@@ -6,7 +6,7 @@ import (
 )
 
 // The schedule protocol validates agent ids as GUIDs (ScheduleRunSchema.agentId and the agent
-// target in packages/protocol/src/schedule/types.ts), as Node's randomUUID ids always were.
+// target in web/src/protocol/schedule/types.ts), as Node's randomUUID ids always were.
 var guidPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
 
 func TestNewAgentIDIsUUIDv4(t *testing.T) {

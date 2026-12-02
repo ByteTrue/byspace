@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { ToolCallDetail } from "@bytetrue/protocol/agent-types";
+import type { ToolCallDetail } from "@/protocol/agent-types";
 import { agentToolCallItemId, type ToolCallItem } from "@/types/stream";
 import { projectNestedCodemodeCalls } from "./nested-codemode";
 

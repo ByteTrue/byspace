@@ -39,12 +39,7 @@ test("terminal activity hook providers agree across Go, protocol, and web", () =
   const goIds = [...goProviders.matchAll(/\bID:\s+"([^"]+)"/g)].map((match) => match[1]);
 
   const protocolIds = quoted(
-    literalBody(
-      read("packages/protocol/src/messages.ts"),
-      "TERMINAL_AGENT_HOOK_PROVIDER_IDS",
-      "[",
-      "]",
-    ),
+    literalBody(read("web/src/protocol/messages.ts"), "TERMINAL_AGENT_HOOK_PROVIDER_IDS", "[", "]"),
   );
 
   const webProviders = literalBody(

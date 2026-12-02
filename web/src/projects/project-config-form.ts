@@ -3,7 +3,7 @@ import type {
   BySpaceMetadataGeneration,
   BySpaceMetadataGenerationEntry,
   BySpaceScriptEntryRaw,
-} from "@bytetrue/protocol/messages";
+} from "@/protocol/messages";
 
 export type LifecycleOriginalKind = "string" | "array" | "missing";
 

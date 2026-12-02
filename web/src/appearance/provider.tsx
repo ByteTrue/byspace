@@ -2,7 +2,7 @@
 // here the same settings land on <html>: `dark` plus a variant class pick the palette
 // (index.css, styles/themes.css), and CSS variables carry the type settings.
 import { type ReactNode, useEffect, useMemo } from "react";
-import { resolveSyntaxColors } from "@bytetrue/highlight";
+import { resolveSyntaxColors } from "@/highlight";
 import { DEFAULT_UI_BASE_FONT_SIZE, useAppSettings, type AppSettings } from "@/hooks/use-settings";
 import { useResolvedColorScheme } from "@/app/color-scheme";
 import { useThemeObject } from "@/app/theme-object";

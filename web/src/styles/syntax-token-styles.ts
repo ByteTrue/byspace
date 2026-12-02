@@ -31,7 +31,7 @@ export const syntaxTokenStyles: Record<string, CSSProperties> = {
 };
 
 // Accepts a plain string so diff tokens (server-typed `string | null`) and
-// @bytetrue/highlight tokens (typed `HighlightStyle | null`) share one path.
+// @/highlight tokens (typed `HighlightStyle | null`) share one path.
 // Unknown styles fall back to the base color.
 export function syntaxTokenStyleFor(style: string | null | undefined): CSSProperties {
   if (!style) return syntaxTokenStyles.base;

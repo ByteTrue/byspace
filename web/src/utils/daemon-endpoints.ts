@@ -10,9 +10,9 @@ import {
   serializeConnectionUri,
   serializeConnectionUriForStorage,
   type HostPortParts,
-} from "@bytetrue/protocol/daemon-endpoints";
+} from "@/protocol/daemon-endpoints";
 
-export { decodeOfferFragmentPayload } from "@bytetrue/protocol/connection-offer";
+export { decodeOfferFragmentPayload } from "@/protocol/connection-offer";
 
 export type { HostPortParts };
 

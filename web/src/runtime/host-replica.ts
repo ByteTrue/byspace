@@ -1,5 +1,5 @@
-import type { HostSyncRecord } from "@bytetrue/protocol/messages";
-import { normalizeEndpoint } from "@bytetrue/protocol/daemon-endpoints";
+import type { HostSyncRecord } from "@/protocol/messages";
+import { normalizeEndpoint } from "@/protocol/daemon-endpoints";
 import {
   normalizeStoredHostProfile,
   withoutSecrets,

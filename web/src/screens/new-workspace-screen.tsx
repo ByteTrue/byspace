@@ -33,8 +33,8 @@ import { ensureCheckoutStatus } from "@/git/checkout-status-cache";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
 import { useLocalDaemonServerId } from "@/hooks/use-is-local-daemon";
 import { useSettings } from "@/hooks/use-settings";
-import { resolveTerminalProfiles } from "@bytetrue/protocol/terminal-profiles";
-import type { TerminalProfile } from "@bytetrue/protocol/messages";
+import { resolveTerminalProfiles } from "@/protocol/terminal-profiles";
+import type { TerminalProfile } from "@/protocol/messages";
 import { LaunchControl } from "@/new-workspace-launch/launch-control";
 import { resolveLaunchTarget, type LaunchTarget } from "@/new-workspace-launch/target";
 import { useTerminalComposerState } from "@/new-workspace-launch/composer-state";
@@ -88,9 +88,9 @@ import { requestWorkspaceDraftAgent } from "@/composer/draft/create-agent-reques
 import { buildWorkspaceDraftAgentConfig } from "@/screens/workspace/workspace-draft-agent-config";
 import type { MessagePayload } from "@/composer/types";
 import type { UserComposerAttachment } from "@/attachments/types";
-import type { AgentAttachment, ForgeSearchItem } from "@bytetrue/protocol/messages";
-import type { DaemonClient } from "@bytetrue/client/internal/daemon-client";
-import type { AgentProvider } from "@bytetrue/protocol/agent-types";
+import type { AgentAttachment, ForgeSearchItem } from "@/protocol/messages";
+import type { DaemonClient } from "@/client/daemon-client";
+import type { AgentProvider } from "@/protocol/agent-types";
 import type { WorkspaceDraftTabSetup, WorkspaceTabTarget } from "@/workspace-tabs/model";
 import {
   isEmptyWorkspaceSubmission,

@@ -5,5 +5,5 @@ export interface WorkspaceTabDescriptor {
   tabId: string;
   kind: WorkspaceTabTarget["kind"];
   target: WorkspaceTabTarget;
-  state?: import("@bytetrue/protocol/agent-types").JsonValue;
+  state?: import("@/protocol/agent-types").JsonValue;
 }

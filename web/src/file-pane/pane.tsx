@@ -3,7 +3,7 @@
 // Converted from the Expo file by archive/expo-app:web/scripts/port/file-pane.py; edit it directly.
 import { Button } from "@/ui/button";
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import type { DaemonClient } from "@bytetrue/client/internal/daemon-client";
+import type { DaemonClient } from "@/client/daemon-client";
 import { useTranslation } from "react-i18next";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { useSessionStore, type ExplorerFile } from "@/stores/session-store";

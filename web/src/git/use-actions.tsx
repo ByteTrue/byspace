@@ -17,7 +17,7 @@ import {
   type GitActions,
 } from "@/git/policy";
 import { deriveMergeCapability } from "@/git/merge-capability";
-import type { CheckoutPrMergeMethod } from "@bytetrue/protocol/messages";
+import type { CheckoutPrMergeMethod } from "@/protocol/messages";
 import { openExternalUrl } from "@/platform/open-external-url";
 import { useToast } from "@/contexts/toast-context";
 import { useSessionStore, type WorkspaceDescriptor } from "@/stores/session-store";

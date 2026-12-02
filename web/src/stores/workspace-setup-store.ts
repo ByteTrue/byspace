@@ -1,4 +1,4 @@
-import type { SessionOutboundMessage } from "@bytetrue/protocol/messages";
+import type { SessionOutboundMessage } from "@/protocol/messages";
 import { create } from "zustand";
 import { buildWorkspaceTabPersistenceKey } from "@/workspace-tabs/model";
 

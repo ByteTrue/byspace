@@ -1,13 +1,13 @@
 import localStorageAsync from "@/platform/local-storage-async";
 import { Buffer } from "buffer";
-import type { ProviderSnapshotEntry } from "@bytetrue/protocol/agent-types";
+import type { ProviderSnapshotEntry } from "@/protocol/agent-types";
 import {
   expandProviderSnapshot,
   type CompactProviderSnapshot,
-} from "@bytetrue/protocol/provider-snapshot-codec";
-import { CompactProviderSnapshotSchema } from "@bytetrue/protocol/messages";
+} from "@/protocol/provider-snapshot-codec";
+import { CompactProviderSnapshotSchema } from "@/protocol/messages";
 import { z } from "zod";
-import type { GetProvidersSnapshotResponseMessage } from "@bytetrue/protocol/messages";
+import type { GetProvidersSnapshotResponseMessage } from "@/protocol/messages";
 type SnapshotPayload = GetProvidersSnapshotResponseMessage["payload"];
 
 const CACHE_VERSION = 2;

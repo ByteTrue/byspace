@@ -6,7 +6,7 @@ import { SelectField } from "@/widgets/select-field";
 import { SettingsSection } from "@/components/settings/headings/settings-section";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
 import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
-import type { DetectedShell } from "@bytetrue/protocol/messages";
+import type { DetectedShell } from "@/protocol/messages";
 import { ItemGroup } from "@/ui/item";
 
 const AUTO_SHELL_VALUE = "__auto__";

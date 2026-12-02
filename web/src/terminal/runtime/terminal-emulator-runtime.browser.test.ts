@@ -1,6 +1,6 @@
 import { page } from "@vitest/browser/context";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { TerminalInputModeState } from "@bytetrue/protocol/terminal-input-mode";
+import type { TerminalInputModeState } from "@/protocol/terminal-input-mode";
 import {
   encodeTerminalOutput,
   TerminalEmulatorRuntime,

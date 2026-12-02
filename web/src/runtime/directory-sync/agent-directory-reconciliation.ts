@@ -1,4 +1,4 @@
-import type { FetchAgentsEntry } from "@bytetrue/client/internal/daemon-client";
+import type { FetchAgentsEntry } from "@/client/daemon-client";
 import type { AgentDirectoryDelta } from "./agent-directory-sync";
 import { acceptAgentDirectoryUpdate } from "./agent-directory-update-policy";
 

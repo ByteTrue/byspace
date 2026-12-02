@@ -1,8 +1,5 @@
-import {
-  encodeTerminalKeyInput,
-  type TerminalKeyInput,
-} from "@bytetrue/protocol/terminal-key-input";
-import type { TerminalInputModeState } from "@bytetrue/protocol/terminal-input-mode";
+import { encodeTerminalKeyInput, type TerminalKeyInput } from "@/protocol/terminal-key-input";
+import type { TerminalInputModeState } from "@/protocol/terminal-input-mode";
 import { normalizeTerminalTransportKey } from "@/terminal/keys";
 
 export interface TerminalKeyModifierState {

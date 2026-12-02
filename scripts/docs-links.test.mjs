@@ -133,11 +133,15 @@ const CODE_PATH =
 // Names the docs invent to show a pattern rather than point at a file.
 const ILLUSTRATIVE = /(^|\/)(acme|thing|your-script)[._-]/;
 
-const repoDirs = new Set(
-  readdirSync(repoRoot, { withFileTypes: true })
+// Keep retired top-level roots in the prefix set so stale citations in docs are still caught
+// after retiring a top-level directory.
+const RETIRED_ROOTS = ["packages", "apps", "server", "cli"];
+const repoDirs = new Set([
+  ...readdirSync(repoRoot, { withFileTypes: true })
     .filter((e) => e.isDirectory() && !e.name.startsWith("."))
     .map((e) => e.name),
-);
+  ...RETIRED_ROOTS,
+]);
 
 // Build outputs the docs name deliberately (docs/protocol-validation.md says ws-outbound.aot.ts
 // "is generated runtime code and is gitignored") are absent from a fresh checkout. Existence on
@@ -151,16 +155,12 @@ test("code paths cited in prose exist", () => {
   for (const root of SCANNED) {
     for (const file of markdownFiles(root)) {
       const relative = relativePath(repoRoot, file);
-      // archive-parity.md is a guide to reading the tagged Node tree; its paths are tag-relative
-      // on purpose and resolve with `git show v0.20.0:<path>`, not on disk.
-      const readsArchive = relative === "docs/archive-parity.md";
       const text = readFileSync(file, "utf8");
 
       for (const match of text.matchAll(CODE_PATH)) {
         const target = match[1];
         if (!repoDirs.has(target.split("/")[0])) continue;
         if (ILLUSTRATIVE.test(target)) continue;
-        if (readsArchive && /^packages\/(server|cli)\//.test(target)) continue;
         if (existsSync(join(repoRoot, target))) continue;
         if (ignored(target)) continue;
         broken.push(`${relative}: ${target}`);

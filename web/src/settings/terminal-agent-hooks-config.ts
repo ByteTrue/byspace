@@ -2,7 +2,7 @@ import {
   type MutableDaemonConfigPatch,
   type TerminalAgentHookProviderId,
   type TerminalAgentHookSettings,
-} from "@bytetrue/protocol/messages";
+} from "@/protocol/messages";
 
 export const TERMINAL_AGENT_HOOK_PROVIDERS = [
   { id: "claude", label: "Claude Code" },

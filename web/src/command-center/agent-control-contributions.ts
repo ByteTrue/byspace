@@ -3,7 +3,7 @@ import type {
   AgentMode,
   AgentProvider,
   AgentSelectOption,
-} from "@bytetrue/protocol/agent-types";
+} from "@/protocol/agent-types";
 import type { ProviderSelectorProvider } from "@/provider-selection/provider-selection";
 import { formatAgentModeLabel, formatThinkingOptionLabel } from "@/agent-controls/labels";
 import {

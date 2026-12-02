@@ -42,11 +42,13 @@ When the release is ready, the final stable tag is `v0.1.92` — not `v0.1.93`. 
 
 The stable channel is the default, and it is what most users should run.
 
-The stable Web/PWA is served at [app.byspace.cc.cd](https://app.byspace.cc.cd). A browser loads the current build on each visit, so there is nothing to update. Update the CLI and daemon with npm:
+The stable Web/PWA is served at [app.byspace.cc.cd](https://app.byspace.cc.cd). A browser loads the current build on each visit, so there is nothing to update. Update a standalone CLI/daemon or macOS app bundle from the terminal:
 
 ```bash
-npm install -g @bytetrue/byspace
+byspace update
 ```
+
+For the Desktop app, you can also check and install updates from the desktop tray menu or **Settings → your host → Overview** in the app.
 
 ## Beta channel
 
@@ -54,18 +56,10 @@ The beta channel gets every prerelease as soon as it's published. When a beta is
 
 Betas are the best way to get fixes and features early. If you hit a bug, report it — beta feedback is what makes stable releases reliable.
 
-The beta Web/PWA is served at [app-beta.byspace.cc.cd](https://app-beta.byspace.cc.cd). Install the beta CLI and daemon with:
-
-```bash
-npm install -g @bytetrue/byspace@beta
-```
+The beta Web/PWA is served at [app-beta.byspace.cc.cd](https://app-beta.byspace.cc.cd). Prerelease desktop bundles and standalone binaries are published on [GitHub Releases](https://github.com/ByteTrue/byspace/releases).
 
 ## What to do if something breaks
 
-Beta builds are expected to have rough edges. If a beta causes problems, install the stable release again:
-
-```bash
-npm install -g @bytetrue/byspace@latest
-```
+Beta builds are expected to have rough edges. If a beta causes problems, download the latest stable binary or desktop bundle from [GitHub Releases](https://github.com/ByteTrue/byspace/releases).
 
 If you need a fix that hasn't shipped to stable yet, stay on beta and report the issue. Most problems found in beta are fixed before the stable release.

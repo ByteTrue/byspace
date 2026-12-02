@@ -2,8 +2,8 @@ import type {
   DaemonClient,
   FetchAgentHistoryOptions,
   FetchAgentHistoryPageInfo,
-} from "@bytetrue/client/internal/daemon-client";
-import type { AgentSearchMatch } from "@bytetrue/protocol/messages";
+} from "@/client/daemon-client";
+import type { AgentSearchMatch } from "@/protocol/messages";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { useCallback, useMemo, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";

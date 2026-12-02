@@ -1,5 +1,5 @@
-import type { TerminalProfile } from "@bytetrue/protocol/messages";
-import { findTerminalProfileForProvider } from "@bytetrue/protocol/terminal-profiles";
+import type { TerminalProfile } from "@/protocol/messages";
+import { findTerminalProfileForProvider } from "@/protocol/terminal-profiles";
 import type { ProfileDraft } from "@/settings/terminal-profile-edit-modal";
 
 /**

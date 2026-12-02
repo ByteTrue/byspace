@@ -3,7 +3,7 @@ import {
   BUILTIN_PROVIDER_ICON_NAMES,
   KNOWN_PROVIDER_ICON_NAMES,
   TERMINAL_PROFILE_ICON_NAMES,
-} from "@bytetrue/protocol/provider-icon-names";
+} from "@/protocol/provider-icon-names";
 import { ACP_PROVIDER_ICON_SVGS } from "@/assets/acp-provider-icons";
 import {
   ACP_PROVIDER_ICON_ALIASES,

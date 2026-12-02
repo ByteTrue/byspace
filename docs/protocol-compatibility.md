@@ -12,7 +12,7 @@ is not a supported peer. There is no shim for it.
 
 ## Schema rules
 
-Schemas live in `packages/protocol/src/messages.ts`. New RPC names follow [rpc-namespacing.md](rpc-namespacing.md).
+Schemas live in `web/src/protocol/messages.ts`. New RPC names follow [rpc-namespacing.md](rpc-namespacing.md).
 
 - Change both sides in the same commit. Removing a field, narrowing a type, and flipping optional to required are all allowed — the daemon and app that parse the new shape ship together.
 - Wire schemas are pure structural declarations. No `.transform()`, `.catch()`, or `.preprocess()` on WebSocket message schemas — normalization happens in an explicit pass after validation. The reason is in [protocol-validation.md](protocol-validation.md): inbound validators are generated, and the generator only compiles pure schemas.
@@ -41,16 +41,16 @@ without requesting streams. Application caches and which agents are visible rema
 
 ## Relay wire contract
 
-The relay is a separate deployable (hosted Worker, self-hosted Node container), so its wire contract has to be explicit. It is v2 only; v1 (one socket per role) was removed. The relay deploys with the daemon; there is no mixed-version support.
+The relay is a separate deployable (hosted Cloudflare Worker, self-hosted Go container), so its wire contract has to be explicit. It is v2 only; v1 (one socket per role) was removed. The relay deploys with the daemon; there is no mixed-version support.
 
 - Endpoint: `GET /ws` upgrade with `role` (`client` | `server`), `serverId`, and `v=2`. `/health` returns `{"status":"ok"}`.
 - Missing/invalid params are rejected with HTTP 400 and fixed message strings (`Missing or invalid role parameter`, `Missing serverId parameter`, `Invalid v parameter (expected 2)`).
 - One control socket per server (`server-control`), one data socket per connection id (`server:{connectionId}`), many clients per connection id. Clients get `connected`/`disconnected` control notifications; buffered frames (cap 200) flush when the server data socket attaches.
-- Frame type is part of the contract: text must arrive as text, binary as binary. `ws` reports it separately from the value (both arrive as a `Buffer`), so inferring "not a string therefore binary" silently converts the plaintext hello and the daemon rejects the handshake. `node-adapter.ts` threads `isBinary` through `normalizeIncoming` for this reason.
+- Frame type is part of the contract: text must arrive as text, binary as binary. Inferring frame kind from payload bytes silently converts the plaintext hello and the daemon rejects the handshake.
 - The relay never inspects message payloads beyond plaintext handshake frames; E2EE applies to everything after `e2ee_hello`/`e2ee_ready`.
 
 Behavioral spec: `internal/relay/protocol.go` (the frame router) with two hosts — `internal/relay/relay.go` for the self-hosted relay subcommand and `workers/relay` for the hosted Worker. Both run the same router, so the Worker and the self-hosted relay cannot drift.
 
 ## QA
 
-If you touched `packages/protocol`, the question is not "does an old peer still parse this" — it's "did both sides land in the same change, and does `npm run audit` pass". See [qa.md](qa.md).
+If you touched `web/src/protocol`, the question is not "does an old peer still parse this" — it's "did both sides land in the same change, and does `npm run audit` pass". See [qa.md](qa.md).

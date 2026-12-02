@@ -1,6 +1,6 @@
 import { realpathSync } from "node:fs";
 import { expect, type Page } from "@playwright/test";
-import type { DaemonClient as InternalDaemonClient } from "@bytetrue/client/internal/daemon-client";
+import type { DaemonClient as InternalDaemonClient } from "@/client/daemon-client";
 import { parseHostWorkspaceRouteFromPathname } from "../../../src/utils/host-routes";
 import { gotoAppShell } from "./app";
 import { clickTopLevelNavItem } from "./sidebar-chrome";
@@ -8,7 +8,7 @@ import { connectDaemonClient } from "./daemon-client-loader";
 import { getServerId } from "./server-id";
 import { withProjectOwnership } from "./project-ownership";
 import { switchWorkspaceViaSidebar } from "./workspace-ui";
-import type { SessionOutboundMessage } from "@bytetrue/protocol/messages";
+import type { SessionOutboundMessage } from "@/protocol/messages";
 import { pressOutsideMenu } from "./press-outside-menu";
 
 type WorkspaceSetupDaemonClient = Pick<

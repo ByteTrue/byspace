@@ -1,4 +1,4 @@
-import type { CreateTerminalResponse, ListTerminalsResponse } from "@bytetrue/protocol/messages";
+import type { CreateTerminalResponse, ListTerminalsResponse } from "@/protocol/messages";
 import { upsertTerminalListEntry } from "@/screens/workspace/terminals/terminal-list";
 
 export type ListTerminalsPayload = ListTerminalsResponse["payload"];

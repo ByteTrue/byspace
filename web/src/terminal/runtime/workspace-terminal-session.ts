@@ -1,4 +1,4 @@
-import type { TerminalState } from "@bytetrue/protocol/messages";
+import type { TerminalState } from "@/protocol/messages";
 
 export interface WorkspaceTerminalSnapshots {
   get: (input: { terminalId: string }) => TerminalState | null;

@@ -32,9 +32,9 @@ import {
   shouldAllowEmptyDraftText,
   validateDraftSubmission,
 } from "@/composer/draft/workspace-tab-core";
-import type { AgentCapabilityFlags } from "@bytetrue/protocol/agent-types";
-import type { AgentSnapshotPayload } from "@bytetrue/protocol/messages";
-import type { DaemonClient } from "@bytetrue/client/internal/daemon-client";
+import type { AgentCapabilityFlags } from "@/protocol/agent-types";
+import type { AgentSnapshotPayload } from "@/protocol/messages";
+import type { DaemonClient } from "@/client/daemon-client";
 import type { WorkspaceComposerAttachment } from "@/attachments/types";
 import {
   useDraftWorkspaceAttachmentScopeKey,

@@ -1,20 +1,18 @@
 # Self-hosting BySpace
 
-BySpace has no server to babysit: the daemon runs on your own machine (npm
-package `@bytetrue/byspace`), and the web UI is static files. What you can
-self-host is one container, `ghcr.io/bytetrue/byspace`, which serves the web
-UI and the relay from the same port:
+BySpace has no server to babysit: the daemon runs on your own machine
+(Desktop app or standalone `byspace` binary from GitHub Releases), and the web
+UI is static files. What you can self-host is one container,
+`ghcr.io/bytetrue/byspace`, which serves the web UI and the relay from the
+same port:
 
 - `https://your-host/` — the web UI (static build, no daemon inside).
 - `wss://your-host/ws` — the relay, for clients that prefer your relay over
   the hosted one.
 
-The daemon image that used to bundle daemon + web was retired: agents need
-your real dev environment, so the daemon belongs on your machine. Already
-running it? `ghcr.io/bytetrue/byspace:<version>` keeps its published tags but
-gets no new ones, and `ghcr.io/bytetrue/byspace:latest` stays at the last
-daemon release. Move to the npm package on the machine that holds your
-repositories, or build your own image — see
+Agents need your real dev environment, so the daemon belongs on the machine
+that holds your repositories. If you want a containerized daemon anyway, build
+your own image — see
 [Running the daemon in a container](#running-the-daemon-in-a-container).
 
 Image sources live in [`docker/`](../docker/).
@@ -27,8 +25,8 @@ curl -O https://raw.githubusercontent.com/ByteTrue/byspace/main/docker/Caddyfile
 docker compose up -d
 ```
 
-Open `http://localhost:8080` and follow the connect guide: install the daemon
-on your machine with `npm install -g @bytetrue/byspace`, pair, done.
+Open `http://localhost:8080` and follow the connect guide: install `byspace`
+on your machine from GitHub Releases, pair, done.
 
 Without TLS this is fine for trying things out on a trusted LAN. For anything
 else, read [TLS](#tls) and [the HTTP cost table](#what-you-lose-on-plain-http)
@@ -39,7 +37,7 @@ first.
 | Piece  | Runs where                             | Notes                                                                                                                       |
 | ------ | -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
 | Web UI | container `byspace`, port `:8080`      | static build, no daemon inside                                                                                              |
-| Daemon | your machine, npm package              | `byspace onboard --web-origin http://your-host:8080` points pairing links at your web (see the connect guide in the web UI) |
+| Daemon | your machine (`byspace` binary)        | `byspace onboard --web-origin http://your-host:8080` points pairing links at your web (see the connect guide in the web UI) |
 | Relay  | same container, or `app.byspace.cc.cd` | the daemon normally uses the hosted relay; a self-hosted one needs `--relay` at onboard time                                |
 
 Sessions on a self-hosted relay live in memory only; restarting the container
@@ -112,14 +110,16 @@ regardless of TLS.
 ## Running the daemon in a container
 
 Agents run your real project toolchains, so the daemon normally belongs next
-to them, on your machine. If you want a headless daemon anyway, install the
-npm package in your own image and add the CLIs you use:
+to them, on your machine. If you want a headless daemon anyway, copy the
+`byspace` binary into your own image and add the CLIs you use:
 
 ```Dockerfile
+FROM ghcr.io/bytetrue/byspace:latest AS byspace
 FROM node:22
-RUN npm install -g @bytetrue/byspace @anthropic-ai/claude-code @openai/codex opencode-ai
+COPY --from=byspace /usr/local/bin/byspace /usr/local/bin/byspace
+RUN npm install -g @anthropic-ai/claude-code @openai/codex opencode-ai
 EXPOSE 6777
-CMD ["byspace", "daemon", "start"]
+CMD ["byspace", "serve", "--addr", "0.0.0.0:6777"]
 ```
 
 Set `BYSPACE_HOME` to a volume for persistent state, and `BYSPACE_PASSWORD`
@@ -142,8 +142,8 @@ See [SECURITY.md](../SECURITY.md) for the full trust model.
 docker build -f docker/Dockerfile -t byspace:local .
 ```
 
-The build compiles from source in this checkout: the web UI is built, the
-relay package is packed, and one runtime image carries both. `BYSPACE_VERSION`
+The build compiles from source in this checkout: the web UI is built into
+`internal/webui/dist` and embedded into the single Go `byspace` binary (`byspace relay --addr 0.0.0.0:8080`). `BYSPACE_VERSION`
 is an optional build arg that asserts the source-tree version. On release
 tags, CI publishes the image multi-arch (amd64/arm64) to
 `ghcr.io/bytetrue/byspace`.

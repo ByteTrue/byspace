@@ -18,10 +18,9 @@ To connect from your phone, open **Settings → your host → Pair Device**.
 
 ## Server / CLI
 
-For headless machines, dev boxes, or any setup where you want the daemon running without a browser open:
+For headless machines, dev boxes, or any setup where you want the daemon running without the desktop app, download the `byspace` binary for your platform from [GitHub Releases](https://github.com/ByteTrue/byspace/releases), place it on your `PATH`, and run:
 
 ```bash
-npm install -g @bytetrue/byspace@beta
 byspace
 ```
 
@@ -41,7 +40,7 @@ curl -O https://raw.githubusercontent.com/ByteTrue/byspace/main/docker/Caddyfile
 docker compose up -d
 ```
 
-Then open `http://localhost:8080` and follow the connect guide to pair your daemon. The daemon is not in the container — it runs on your own machine, installed via npm. See [Docker](/docs/docker) for TLS, version pinning, and security notes.
+Then open `http://localhost:8080` and follow the connect guide to pair your daemon. The daemon is not in the container — it runs on your own machine. See [Docker](/docs/docker) for TLS, version pinning, and security notes.
 
 ## Where next
 

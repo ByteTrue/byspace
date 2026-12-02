@@ -1,4 +1,4 @@
-import type { FileReadResult } from "@bytetrue/client/internal/daemon-client";
+import type { FileReadResult } from "@/client/daemon-client";
 import type { LiveFileSnapshot } from "../live-file/model";
 import { describe, expect, it } from "vitest";
 import {

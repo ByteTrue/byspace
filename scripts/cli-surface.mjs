@@ -75,6 +75,22 @@ export function groupDispatchTables(source) {
   return tables;
 }
 
+// CLI subcommands deliberately retired from the Node surface, with the decision that removed them.
+// Mirrors scripts/parity-surface.mjs: keeps node-surface-snapshot.json as an untouched historical
+// record while ensuring deliberate removals are explicitly accounted for.
+const RETIRED_CLI_SUBCOMMANDS = {
+  workspace: new Map([
+    [
+      "rename",
+      "docs/adr/0001-one-workspace-per-branch.md (workspaces are named directly by their git branch; replaced by branch rename)",
+    ],
+  ]),
+};
+
+export function retiredCliSubcommands() {
+  return RETIRED_CLI_SUBCOMMANDS;
+}
+
 // surfaceGaps reports what the node CLI accepted and the Go CLI does not.
 export function surfaceGaps(root = repoRoot) {
   const node = nodeSurface();
@@ -84,7 +100,8 @@ export function surfaceGaps(root = repoRoot) {
   const missingSubcommands = {};
   for (const [group, names] of Object.entries(node.groups)) {
     const available = go.groups[group] ?? [];
-    const missing = names.filter((name) => !available.includes(name));
+    const retired = RETIRED_CLI_SUBCOMMANDS[group];
+    const missing = names.filter((name) => !available.includes(name) && !retired?.has(name));
     if (missing.length > 0) missingSubcommands[group] = missing;
   }
   return { missingTopLevel, missingSubcommands };

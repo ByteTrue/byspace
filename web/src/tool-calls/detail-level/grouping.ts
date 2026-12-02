@@ -1,5 +1,5 @@
 import { isTurnBoundary } from "@/agent-stream/turn-membership";
-import type { ToolCallDetail } from "@bytetrue/protocol/agent-types";
+import type { ToolCallDetail } from "@/protocol/agent-types";
 import type { StreamItem, ThoughtItem, ToolCallItem } from "@/types/stream";
 
 export interface ToolCallDescriptor {

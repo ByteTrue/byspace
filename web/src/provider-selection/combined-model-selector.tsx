@@ -3,7 +3,7 @@
 import { Button } from "@/ui/button";
 import { useCallback, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import type { AgentProvider } from "@bytetrue/protocol/agent-types";
+import type { AgentProvider } from "@/protocol/agent-types";
 import type { AgentProfilePicker, AgentProfileSeed } from "@/agent-profiles";
 import { Combobox, type ComboboxOption, type ComboboxProps } from "@/widgets/combobox";
 import { ComboboxTrigger } from "@/widgets/combobox-trigger";

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { forkBySpaceHomeMetadata, resolveBySpaceHomePath } from "./byspace-home-fork";
 import { startIsolatedHostDaemon } from "./isolated-host-daemon";
-import { startLocalWranglerRelay, type LocalWranglerRelay } from "./local-wrangler-relay";
+import { startLocalGoRelay, type LocalGoRelay } from "./local-go-relay";
 
 export interface E2EWorker {
   close(): Promise<void>;
@@ -177,7 +177,7 @@ export async function startE2EWorker(
   const editorRecordPath = path.join(byspaceHome, "editor-open-records.jsonl");
   const serverId = `srv_e2e_worker_${workerIndex}`;
 
-  let relay: LocalWranglerRelay | null = null;
+  let relay: LocalGoRelay | null = null;
   let daemon: Awaited<ReturnType<typeof startIsolatedHostDaemon>> | null = null;
   try {
     await applyMetadataFork(byspaceHome, options.forkProviders ?? []);
@@ -193,7 +193,7 @@ export async function startE2EWorker(
       await enableBySpaceTools(byspaceHome);
     }
     if (process.env.BYSPACE_TERMINAL_TRANSPORT === "relay") {
-      relay = await startLocalWranglerRelay();
+      relay = await startLocalGoRelay();
     }
     daemon = await startIsolatedHostDaemon(serverId, {
       byspaceHome,

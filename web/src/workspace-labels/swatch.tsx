@@ -2,10 +2,7 @@
 // Converted from the Expo file by archive/expo-app:web/scripts/port/workspace-label-swatch.py; edit it directly.
 import { ToggleGroup, ToggleGroupItem } from "@/ui/toggle-group";
 import { useCallback, useMemo, type CSSProperties, type ReactElement } from "react";
-import {
-  WORKSPACE_LABEL_COLORS,
-  type WorkspaceLabelColor,
-} from "@bytetrue/protocol/workspace-labels";
+import { WORKSPACE_LABEL_COLORS, type WorkspaceLabelColor } from "@/protocol/workspace-labels";
 import { identityForeground } from "@/styles/identity-colors";
 import { i18n } from "@/i18n/i18next";
 import { useThemeObject } from "@/app/theme-object";

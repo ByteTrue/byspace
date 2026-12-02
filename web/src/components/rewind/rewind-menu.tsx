@@ -3,7 +3,7 @@
 import { memo, useCallback, useMemo, useState, type ReactElement } from "react";
 import { FileText, Layers, MessageSquare, Undo2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import type { AgentCapabilityFlags } from "@bytetrue/protocol/agent-types";
+import type { AgentCapabilityFlags } from "@/protocol/agent-types";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/ui/tooltip";
 import {
   type RewindMode,

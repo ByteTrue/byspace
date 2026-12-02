@@ -10,8 +10,8 @@ import type {
   CreateScheduleOptions,
   DaemonClient,
   UpdateScheduleOptions,
-} from "@bytetrue/client/internal/daemon-client";
-import type { ScheduleSummary } from "@bytetrue/protocol/schedule/types";
+} from "@/client/daemon-client";
+import type { ScheduleSummary } from "@/protocol/schedule/types";
 import type {
   AggregatedSchedule,
   FetchAggregatedSchedulesState,

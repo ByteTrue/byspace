@@ -6,7 +6,7 @@ import {
   type DaemonClientConfig,
   type ConnectionState,
   type FetchAgentsOptions,
-} from "@bytetrue/client/internal/daemon-client";
+} from "@/client/daemon-client";
 import {
   connectionFromListen,
   normalizeStoredHostProfile,
@@ -16,7 +16,7 @@ import {
   type HostConnection,
   type HostProfile,
 } from "@/types/host-connection";
-import type { HostSyncRecord } from "@bytetrue/protocol/messages";
+import type { HostSyncRecord } from "@/protocol/messages";
 import { exchangeReplica, pushReplica, replicaDiff } from "@/runtime/host-replica";
 import { guardHostKey, memoryKeyStore } from "@/runtime/host-keys";
 import { confirmDialog } from "@/utils/confirm-dialog";
@@ -29,7 +29,7 @@ import {
   normalizeRelayEndpointHostPort,
 } from "@/utils/daemon-endpoints";
 import { resolveAppVersion } from "@/utils/app-version";
-import { ConnectionOfferSchema, type ConnectionOffer } from "@bytetrue/protocol/connection-offer";
+import { ConnectionOfferSchema, type ConnectionOffer } from "@/protocol/connection-offer";
 import { assertDirectTcpConnectionAllowed, connectToDaemon } from "@/utils/test-daemon-connection";
 import { getOrCreateClientId } from "@/utils/client-id";
 import { z } from "zod";

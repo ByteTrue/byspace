@@ -11,7 +11,7 @@ import { useHosts, useHostMutations } from "@/runtime/host-runtime";
 import { buildSetupCommands } from "@/app/setup-commands";
 import { pairWithOfferUrl, parsePairingOfferUrl } from "@/utils/pair-offer";
 import { readStoredRelayEndpoint, storeRelayEndpoint } from "@/app/setup-guide-storage";
-import { isBySpaceHostedAppBaseUrl } from "@bytetrue/protocol/release-channel";
+import { isBySpaceHostedAppBaseUrl } from "@/protocol/release-channel";
 import { AdaptiveModalSheet, type SheetHeader } from "@/widgets/adaptive-modal-sheet";
 import { Button } from "@/ui/button";
 import { Input } from "@/ui/input";

@@ -1,4 +1,4 @@
-import type { AgentFeature } from "@bytetrue/protocol/agent-types";
+import type { AgentFeature } from "@/protocol/agent-types";
 
 export function pruneFeatureValues(
   featureValues: Record<string, unknown>,

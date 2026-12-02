@@ -1,4 +1,4 @@
-import { isChiefMainSession } from "@bytetrue/protocol/agent-labels";
+import { isChiefMainSession } from "@/protocol/agent-labels";
 import type { Agent } from "@/stores/session-store";
 
 // Tab closability and auto-open ordering span 6 files (see docs/agent-lifecycle.md#tabs-vs-archive):

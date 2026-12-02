@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { AgentStreamEventPayload } from "@bytetrue/protocol/messages";
-import type { AgentTimelineItem, ToolCallDetail } from "@bytetrue/protocol/agent-types";
+import type { AgentStreamEventPayload } from "@/protocol/messages";
+import type { AgentTimelineItem, ToolCallDetail } from "@/protocol/agent-types";
 import {
   createUserMessage,
   hydrateStreamState,

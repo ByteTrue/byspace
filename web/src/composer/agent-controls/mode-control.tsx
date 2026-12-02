@@ -20,8 +20,8 @@ import { resolveProviderDefinition } from "@/utils/provider-definitions";
 import { useToast } from "@/contexts/toast-context";
 import { toErrorMessage } from "@/lib/error-messages";
 import { showProviderNoticeToast } from "@/utils/provider-notice-toast";
-import type { AgentMode } from "@bytetrue/protocol/agent-types";
-import type { AgentProviderDefinition } from "@bytetrue/protocol/provider-manifest";
+import type { AgentMode } from "@/protocol/agent-types";
+import type { AgentProviderDefinition } from "@/protocol/provider-manifest";
 import { getAgentModeIcon, getAgentModeOptionIcon } from "@/agent-controls/icons";
 import { useThemeObject } from "@/app/theme-object";
 interface ModeComboboxOptionProps {

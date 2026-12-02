@@ -8,7 +8,7 @@ import {
   useProviderSubagentStore,
   type ProviderSubagentState,
 } from "./provider-store";
-import type { ProviderSubagentDescriptorPayload } from "@bytetrue/protocol/messages";
+import type { ProviderSubagentDescriptorPayload } from "@/protocol/messages";
 
 export interface BySpaceSubagentRow {
   kind: "byspace";

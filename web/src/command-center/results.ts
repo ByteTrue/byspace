@@ -1,9 +1,5 @@
 import type { AggregatedAgent } from "@/hooks/use-aggregated-agents";
-import {
-  compareMatchScores,
-  type MatchScore,
-  scoreTextFields,
-} from "@bytetrue/protocol/search/text-match";
+import { compareMatchScores, type MatchScore, scoreTextFields } from "@/protocol/search/text-match";
 import type { CommandCenterContribution } from "./contributions";
 
 /** Sections that reorder by how well they match the query. */

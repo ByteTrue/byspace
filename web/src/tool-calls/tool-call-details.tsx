@@ -14,11 +14,11 @@ import {
 } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
-import type { ToolCallDetail } from "@bytetrue/protocol/agent-types";
+import type { ToolCallDetail } from "@/protocol/agent-types";
 import {
   buildBySpaceToolDetailSections,
   type BySpaceToolDetailSection,
-} from "@bytetrue/protocol/byspace-tool-call-detail";
+} from "@/protocol/byspace-tool-call-detail";
 import { DiffViewer } from "@/git/diff-viewer";
 import { HighlightedLines } from "@/widgets/highlighted-content";
 import { highlightDiffLines } from "@/git/diff-highlight";

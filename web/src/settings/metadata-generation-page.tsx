@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowUpRight } from "lucide-react";
 import { Button } from "@/ui/button";
-import type { AgentProvider } from "@bytetrue/protocol/agent-types";
+import type { AgentProvider } from "@/protocol/agent-types";
 import { CombinedModelSelector } from "@/provider-selection/combined-model-selector";
 import { Spinner } from "@/ui/spinner";
 import { Tabs, TabsList, TabsTrigger } from "@/ui/tabs";

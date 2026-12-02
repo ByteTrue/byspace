@@ -7,7 +7,7 @@ Go 重写把 Node 的每个能力逐条翻译过来，所以「翻译漏了」�
 
 ## 为什么协议校验不够
 
-`packages/protocol` 的功能字段几乎全是 `.optional()`。方向相反的两个漏法都不会触发校验：
+`web/src/protocol` 的功能字段几乎全是 `.optional()`。方向相反的两个漏法都不会触发校验：
 
 - **入站漏解析**：客户端发了，Go 的 struct 没这个字段。`json.Unmarshal` 不报错，值静默丢失。
   真实案例：`project.create_directory` 读的是 `parentDirectory`，协议字段是 `parentPath`，
@@ -118,6 +118,4 @@ Go 重写把 Node 的每个能力逐条翻译过来，所以「翻译漏了」�
 `web/e2e/browser/` 下的 spec 断言的是「一串操作之后界面该是什么」。这类缺陷字段对账结构上看不见：归档
 workspace 时 `kind: "remove"` 确实发了、字段都在，错在缺一个双方约定好的 `emptyProject`，缺了客户端就多删一个项目组。
 
-185 个 spec 里只有 92 个能对 Go daemon 说话，其余依赖 Node 的 mock provider（61）、真实凭据或外部 CLI（32）。
-手工筛这份清单错了两次，每次错都产生约 26 条看起来和真缺陷一样的失败 —— 用 `node scripts/e2e-runnable.mjs`，
-判据是 import 链上的**文件名**与**代码里**（去注释）的 provider 字面量，不看散文。
+Go daemon 内置了 mock provider（`internal/agent/providers/mock_provider.go`），因此除 `*.real.spec.ts`（依赖真实凭据与外部 CLI）外的常规浏览器 spec 均直接对 Go daemon 运行。

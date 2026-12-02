@@ -1,6 +1,6 @@
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { expect, it } from "vitest";
-import type { SessionOutboundMessage } from "@bytetrue/protocol/messages";
+import type { SessionOutboundMessage } from "@/protocol/messages";
 import { providersSnapshotQueryKey } from "@/data/providers-snapshot";
 import { applyProvidersSnapshotUpdate } from "@/data/push-router";
 

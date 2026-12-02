@@ -1,6 +1,6 @@
 import { expect, type Page } from "@playwright/test";
-import { parseConnectionOfferFromUrl } from "@bytetrue/protocol/connection-offer";
-import type { LocalElixirRelay } from "./local-elixir-relay";
+import { parseConnectionOfferFromUrl } from "@/protocol/connection-offer";
+import type { LocalGoRelay } from "./local-go-relay";
 import type { PackagedWebDaemon } from "./packaged-web-daemon";
 import { expectRunningAgentChrome } from "./agent-stream";
 import { buildCreateAgentPreferences } from "./daemon-registry";
@@ -88,7 +88,7 @@ async function expectRunningStatusPreserved(page: Page, agentTitle: string): Pro
 
 export async function measureRelayRestartDuringStream(input: {
   page: Page;
-  relay: LocalElixirRelay;
+  relay: LocalGoRelay;
   agentTitle: string;
 }): Promise<RelayDeploymentMeasurements> {
   const { page, relay, agentTitle } = input;

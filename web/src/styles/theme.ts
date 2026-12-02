@@ -1,4 +1,4 @@
-import { darkHighlightColors, lightHighlightColors } from "@bytetrue/highlight";
+import { darkHighlightColors, lightHighlightColors } from "@/highlight";
 
 export const baseColors = {
   // Base colors

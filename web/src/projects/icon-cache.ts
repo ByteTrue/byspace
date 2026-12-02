@@ -1,5 +1,5 @@
-import type { ProjectIcon } from "@bytetrue/protocol/messages";
-import type { DaemonClient } from "@bytetrue/client/internal/daemon-client";
+import type { ProjectIcon } from "@/protocol/messages";
+import type { DaemonClient } from "@/client/daemon-client";
 import { projectIconCacheStorage } from "./icon-cache-storage";
 import type { ProjectIconTarget } from "./icon-target";
 

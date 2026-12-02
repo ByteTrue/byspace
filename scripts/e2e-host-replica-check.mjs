@@ -2,7 +2,13 @@
 //
 // It proves the whole chain the unit tests can only imitate: permission for hosts.sync.exchange,
 // the record round trip, per-record merge, tombstones and the 256 KB rejection.
-import { DaemonClient } from "../packages/client/dist/daemon-client.js";
+import path from "node:path";
+import { createJiti } from "jiti";
+
+const jiti = createJiti(import.meta.url, {
+  alias: { "@": path.resolve(import.meta.dirname, "../web/src") },
+});
+const { DaemonClient } = await jiti.import("../web/src/client/daemon-client.ts");
 
 const url = process.env.DAEMON_URL ?? "ws://127.0.0.1:6799/ws";
 const client = new DaemonClient({ url, appVersion: "0.25.0", clientId: "e2e_host_replica" });

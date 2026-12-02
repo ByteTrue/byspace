@@ -1,6 +1,6 @@
 import { useMemo, useRef } from "react";
 import { useQueries } from "@tanstack/react-query";
-import type { ProjectIcon } from "@bytetrue/protocol/messages";
+import type { ProjectIcon } from "@/protocol/messages";
 import { projectIconCache } from "@/projects/icon-cache";
 import type { ProjectIconTarget } from "@/projects/icon-target";
 import { getHostRuntimeStore, isHostRuntimeConnected } from "@/runtime/host-runtime";

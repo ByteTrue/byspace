@@ -23,7 +23,7 @@ Establish two facts:
 
 1. **Where and how the daemon runs**
    - **Desktop-managed:** BySpace Desktop bundles, starts, and updates a daemon on that computer. No separate daemon install is required.
-   - **Standalone:** the daemon was installed separately, commonly through the npm CLI, and runs independently of the desktop app.
+   - **Standalone:** the daemon was installed separately as the standalone `byspace` binary from GitHub Releases and runs independently of the desktop app.
    - **Docker:** the daemon, its home, provider CLIs, credentials, and code mounts live in the container runtime.
 2. **How the affected client reaches it**
    - same-machine local connection
@@ -40,7 +40,7 @@ Apply later checks to the daemon runtime, not automatically to the client device
 - Provider binaries, credentials, `PATH`, workspaces, config, and daemon logs live on the daemon machine or inside its container.
 - App version and app logs live on the client device.
 - A desktop-managed daemon follows the Desktop app lifecycle and update path.
-- A standalone daemon follows its own CLI/npm lifecycle and may use a different `BYSPACE_HOME` or listen address.
+- A standalone daemon follows its own `byspace update` / binary lifecycle and may use a different `BYSPACE_HOME` or listen address.
 - A Docker daemon uses container paths, volumes, user permissions, image versions, and container lifecycle commands.
 
 ## Diagnose before changing state
@@ -64,20 +64,13 @@ For a missing provider or `command not found`, run `byspace provider diagnostic 
 Use these defaults on the machine where the daemon or Desktop app actually runs. Do not look for a remote daemon's files on the client device.
 
 - Daemon config: `~/.byspace/config.json`
-- Daemon log: `~/.byspace/daemon.log`
+- Daemon and desktop supervisor log: `~/.byspace/daemon.log`
 - Agent state directory: `~/.byspace/agents/`
 - Default managed worktree root: `~/.byspace/worktrees/`
-- macOS desktop log: `~/Library/Logs/BySpace/main.log`
-- Linux desktop log: `~/.config/BySpace/logs/main.log`
-- Windows desktop log: `%APPDATA%\BySpace\logs\main.log`
 
-Substitute the status-reported `BYSPACE_HOME` for `~/.byspace`. In the official Docker image, the default is `/home/byspace/.byspace`; its host path depends on the volume mount, and container stdout is available through Docker. Desktop app logs describe the Desktop process; daemon logs describe the selected daemon. Read the narrowest useful slice and redact credentials, pairing offers, tokens, passwords, and user code before sharing logs.
+Substitute the status-reported `BYSPACE_HOME` for `~/.byspace`. Both the desktop tray host (`byspace tray`) and the daemon (`byspace serve`) log to `$BYSPACE_HOME/daemon.log`. Read the narrowest useful slice and redact credentials, pairing offers, tokens, passwords, and user code before sharing logs.
 
-If diagnosing the bundled daemon on a computer with BySpace Desktop installed, but `byspace` is not on `PATH`, the bundled CLI is at:
-
-- macOS: `/Applications/BySpace.app/Contents/Resources/bin/byspace`
-- Linux: `<install-dir>/resources/bin/byspace`
-- Windows: `C:\Program Files\BySpace\resources\bin\byspace.cmd`
+If diagnosing the bundled daemon on macOS with BySpace Desktop installed, but `byspace` is not on `PATH`, the unified binary inside the app bundle is at `/Applications/BySpace.app/Contents/MacOS/byspace`.
 
 Offer to fix the PATH or symlink; do not change shell configuration silently.
 

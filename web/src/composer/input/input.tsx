@@ -18,7 +18,7 @@ import { ICON_SIZE } from "@/styles/theme";
 import { ArrowUp, CornerDownLeft, Plus } from "lucide-react";
 import { cn } from "cn";
 import { Spinner } from "@/ui/spinner";
-import type { DaemonClient } from "@bytetrue/client/internal/daemon-client";
+import type { DaemonClient } from "@/client/daemon-client";
 import { useToast } from "@/contexts/toast-context";
 import {
   collectImageFilesFromClipboardData,

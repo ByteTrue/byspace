@@ -1525,7 +1525,7 @@ func daemonAuthView(raw any) map[string]any {
 
 // nestedAgentSettingKey maps a flat setting onto its path inside the persisted `agents` block.
 //
-// These are the keys `PersistedConfigSchema` declares under `agents` (packages/protocol and
+// These are the keys `PersistedConfigSchema` declares under `agents` (web/src/protocol and
 // archive/packages/server/src/server/persisted-config.ts), and the keys the reload diff reports to
 // the user. Writing them flat under `daemon` worked only for this daemon, which lifts them back on
 // load; anything else reading the home — the node daemon, the app's own config schema — saw

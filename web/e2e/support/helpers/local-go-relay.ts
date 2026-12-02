@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import net from "node:net";
 import path from "node:path";
 import { goDaemonBinary } from "./daemon-binary";
@@ -7,13 +7,12 @@ import { killProcessTree } from "./spawn-node";
 export interface LocalGoRelay {
   port: number;
   endpoint: string;
+  start(): Promise<void>;
+  stop(): Promise<void>;
   close(): Promise<void>;
 }
 
-// Runs a real relay for the pairing spec. The relay used to be a Node entrypoint
-// (packages/relay/dist/node-main.js) that the release artifacts shipped; it moved to
-// internal/relay and now ships inside the Go binary (`byspace relay`), so this starts that
-// instead. Mirrors local-wrangler-relay, which runs the Cloudflare worker variant.
+// Runs a real relay (`byspace relay`) for pairing and relay-deployment E2E specs.
 const REPO_ROOT = path.resolve(import.meta.dirname, "../../../..");
 
 async function getAvailablePort(): Promise<number> {
@@ -52,12 +51,9 @@ async function probeHealth(port: number): Promise<boolean> {
 
 export async function startLocalGoRelay(): Promise<LocalGoRelay> {
   const port = await getAvailablePort();
-  const logs: string[] = [];
-  const child = spawn(goDaemonBinary(), ["relay", "--addr", `127.0.0.1:${port}`], {
-    cwd: REPO_ROOT,
-    env: process.env,
-    stdio: ["ignore", "pipe", "pipe"],
-  });
+  let child: ChildProcess | null = null;
+  let logs: string[] = [];
+
   const record = (chunk: Buffer) => {
     logs.push(chunk.toString());
     if (logs.length > 400) logs.shift();
@@ -65,26 +61,51 @@ export async function startLocalGoRelay(): Promise<LocalGoRelay> {
     // needs to see which socket said what.
     if (process.env.E2E_PRINT_CONSOLE === "1") console.log("[relay] " + chunk.toString().trimEnd());
   };
-  child.stdout?.on("data", record);
-  child.stderr?.on("data", record);
 
-  const close = async () => {
-    child.stdout?.off("data", record);
-    child.stderr?.off("data", record);
-    await killProcessTree(child);
+  const stop = async () => {
+    if (!child) return;
+    const running = child;
+    child = null;
+    running.stdout?.off("data", record);
+    running.stderr?.off("data", record);
+    await killProcessTree(running);
   };
 
-  const deadline = Date.now() + 60_000;
-  while (Date.now() < deadline) {
-    if (child.exitCode !== null || child.signalCode !== null) {
-      await close();
-      throw new Error("Local relay exited before readiness: " + logs.join(""));
+  const start = async () => {
+    if (child && child.exitCode === null && child.signalCode === null) {
+      throw new Error("Local relay is already running");
     }
-    if (await probeHealth(port)) {
-      return { port, endpoint: "127.0.0.1:" + port, close };
+    logs = [];
+    const nextChild = spawn(goDaemonBinary(), ["relay", "--addr", `127.0.0.1:${port}`], {
+      cwd: REPO_ROOT,
+      env: process.env,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    child = nextChild;
+    nextChild.stdout?.on("data", record);
+    nextChild.stderr?.on("data", record);
+
+    const deadline = Date.now() + 60_000;
+    while (Date.now() < deadline) {
+      if (nextChild.exitCode !== null || nextChild.signalCode !== null) {
+        await stop();
+        throw new Error("Local relay exited before readiness: " + logs.join(""));
+      }
+      if (await probeHealth(port)) {
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 250));
     }
-    await new Promise((resolve) => setTimeout(resolve, 250));
-  }
-  await close();
-  throw new Error("Local relay did not become ready on port " + port + ": " + logs.join(""));
+    await stop();
+    throw new Error("Local relay did not become ready on port " + port + ": " + logs.join(""));
+  };
+
+  await start();
+  return {
+    port,
+    endpoint: "127.0.0.1:" + port,
+    start,
+    stop,
+    close: stop,
+  };
 }

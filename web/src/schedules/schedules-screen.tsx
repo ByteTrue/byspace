@@ -38,7 +38,7 @@ import {
   buildProjectNameByCwd,
   buildScheduleProjectTargets,
 } from "@/schedules/schedule-project-targets";
-import type { ScheduleSummary } from "@bytetrue/protocol/schedule/types";
+import type { ScheduleSummary } from "@/protocol/schedule/types";
 import { cn } from "cn";
 import {
   Empty,

@@ -13,7 +13,7 @@ import {
   Tag,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { workspaceLabelKey } from "@bytetrue/protocol/workspace-labels";
+import { workspaceLabelKey } from "@/protocol/workspace-labels";
 import { isHomeProjectViewKey } from "@/chief/home-workspace";
 import {
   SIDEBAR_CHECKS_DISPLAYS,

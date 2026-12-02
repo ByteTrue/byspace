@@ -1,7 +1,7 @@
 import { test } from "@playwright/test";
 import { buildHostAgentDetailRoute } from "@/utils/host-routes";
 import { expectRunningAgentChrome } from "../support/helpers/agent-stream";
-import { startLocalElixirRelay } from "../support/helpers/local-elixir-relay";
+import { startLocalGoRelay } from "../support/helpers/local-go-relay";
 import { seedMockAgentWorkspace } from "../support/helpers/mock-agent";
 import {
   startPackagedWebDaemon,
@@ -16,7 +16,7 @@ test("a streaming chat recovers from a relay deployment without user action", as
   page,
 }, testInfo) => {
   test.setTimeout(180_000);
-  const relay = await startLocalElixirRelay();
+  const relay = await startLocalGoRelay();
   let daemon: PackagedWebDaemon | null = null;
   let cleanupChat = async () => {};
 

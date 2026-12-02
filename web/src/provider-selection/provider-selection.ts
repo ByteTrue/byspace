@@ -3,11 +3,11 @@ import type {
   AgentModelDefinition,
   AgentProvider,
   ProviderSnapshotEntry,
-} from "@bytetrue/protocol/agent-types";
-import type { AgentProviderDefinition } from "@bytetrue/protocol/provider-manifest";
+} from "@/protocol/agent-types";
+import type { AgentProviderDefinition } from "@/protocol/provider-manifest";
 import type { DraftCommandConfig } from "@/hooks/use-agent-commands-query";
 import { i18n } from "@/i18n/i18next";
-import { compareMatchScores, scoreTextFields } from "@bytetrue/protocol/search/text-match";
+import { compareMatchScores, scoreTextFields } from "@/protocol/search/text-match";
 import { filterSelectableModels } from "./model-catalog";
 
 export interface ProviderSelectionModelRow {

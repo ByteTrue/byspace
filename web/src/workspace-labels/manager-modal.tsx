@@ -15,7 +15,7 @@ import {
   workspaceLabelKey,
   type WorkspaceLabelColor,
   type WorkspaceLabelDefinition,
-} from "@bytetrue/protocol/workspace-labels";
+} from "@/protocol/workspace-labels";
 import { AdaptiveModalSheet, type SheetHeader } from "@/widgets/adaptive-modal-sheet";
 import { HostFilter } from "@/hosts/host-filter";
 import { Button } from "@/ui/button";

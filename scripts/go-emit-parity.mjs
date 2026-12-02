@@ -5,7 +5,7 @@
 /**
  * 出站消息字段对账：协议声明了哪些字段，Go 实际发了哪些。
  *
- * 为什么需要它：`packages/protocol` 的功能字段几乎全是 `.optional()`。Go 漏发一个不会让
+ * 为什么需要它：`web/src/protocol` 的功能字段几乎全是 `.optional()`。Go 漏发一个不会让
  * `WSOutboundMessageSchema` 报错，只会在界面上静默退化——上下文用量环不显示、工作区状态不
  * 更新、导入列表不显示「已导入 N 条」。这些都是用户先看到的，不是测试先看到的。
  *
@@ -763,7 +763,7 @@ export function goEmitSitesFromText(text) {
 const isMain =
   process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
 if (isMain) {
-  const protocolPath = path.join(ROOT, "packages/protocol/src/messages.ts");
+  const protocolPath = path.join(ROOT, "web/src/protocol/messages.ts");
   const source = fs.readFileSync(protocolPath, "utf8");
   const schemas = parseSchemas(source);
   const members = outboundMembers(source);
