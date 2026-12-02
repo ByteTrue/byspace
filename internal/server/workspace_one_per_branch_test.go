@@ -31,7 +31,8 @@ func decodeLastWorkspaceCreatePayload(t *testing.T, sink *recordingSink) map[str
 }
 
 func TestProjectAddLeavesZeroWorkspacesAndWorktreeDoesNotMintLocalWorkspace(t *testing.T) {
-	srv := newTunnelTestServer(t, false)
+	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "1")
+	srv := newTestServer(t, t.TempDir())
 	repo := t.TempDir()
 	gitInit(t, repo)
 
@@ -78,7 +79,8 @@ func TestProjectAddLeavesZeroWorkspacesAndWorktreeDoesNotMintLocalWorkspace(t *t
 }
 
 func TestWorkspaceCreateRejectsDuplicateDirectoryAndBranch(t *testing.T) {
-	srv := newTunnelTestServer(t, false)
+	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "1")
+	srv := newTestServer(t, t.TempDir())
 	repo := t.TempDir()
 	gitInit(t, repo)
 
@@ -148,7 +150,8 @@ func TestWorkspaceCreateRejectsDuplicateDirectoryAndBranch(t *testing.T) {
 }
 
 func TestWorkspaceCreateRejectsSecondWorkspaceInNonGitProject(t *testing.T) {
-	srv := newTunnelTestServer(t, false)
+	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "1")
+	srv := newTestServer(t, t.TempDir())
 	root := t.TempDir()
 	sub := filepath.Join(root, "sub")
 	if err := os.MkdirAll(sub, 0o755); err != nil {

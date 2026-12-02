@@ -80,7 +80,7 @@ export async function openHomeWithProject(page: Page, repoPath: string): Promise
   await gotoAppShell(page);
   await page
     .locator(
-      `[data-testid="sidebar-workspaces-empty-state"], [data-testid^="sidebar-project-row-"]:has-text("${projectName}")`,
+      `[data-testid="sidebar-workspaces-empty-state"], [data-testid^="sidebar-project-row-"]:has-text("${projectName}"), [data-testid^="sidebar-workspace-row-"]:has-text("${projectName}")`,
     )
     .first()
     .waitFor({ state: "visible", timeout: 30_000 });

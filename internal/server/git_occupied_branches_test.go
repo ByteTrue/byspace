@@ -42,7 +42,8 @@ func decodeLastSessionPayload(t *testing.T, sink *recordingSink, msgType string)
 }
 
 func TestBranchSuggestionsOccupiedBranchesAndSwitchStderr(t *testing.T) {
-	srv := newTunnelTestServer(t, false)
+	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "1")
+	srv := newTestServer(t, filepath.Join(t.TempDir(), "home"))
 	repo := t.TempDir()
 	runServerGit(t, repo, "init", "-b", "main")
 	runServerGit(t, repo, "config", "user.email", "test@example.com")

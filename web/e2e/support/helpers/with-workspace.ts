@@ -48,6 +48,7 @@ export function createWithWorkspace(page: Page): WithWorkspaceHandle {
     repos.push(repo);
 
     let workspacePath = repo.path;
+    let projectId: string | undefined;
     if (options?.worktree) {
       const tempRoot = await resolveTempRoot();
       workspacePath = path.join(
@@ -65,11 +66,12 @@ export function createWithWorkspace(page: Page): WithWorkspaceHandle {
       if (!added.project) {
         throw new Error(added.error ?? `Failed to add project ${repo.path}`);
       }
-      projectIds.add(added.project.projectId);
+      projectId = added.project.projectId;
+      projectIds.add(projectId);
     }
 
     const created = await client.createWorkspace({
-      source: { kind: "directory", path: workspacePath },
+      source: { kind: "directory", path: workspacePath, ...(projectId ? { projectId } : {}) },
     });
     if (!created.workspace) {
       throw new Error(created.error ?? `Failed to create workspace ${workspacePath}`);
