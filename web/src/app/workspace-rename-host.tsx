@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { isHomeWorkspace } from "@/chief/home-workspace";
+import { useToast } from "@/contexts/toast-context";
+import { useCheckoutStatusQuery } from "@/git/use-status-query";
+import {
+  BRANCH_RENAME_BLOCK_REASON_KEYS,
+  getBranchRenameGuard,
+} from "@/workspace/branch-rename-guard";
 import { WorkspaceRenameModal } from "@/workspace/workspace-rename-modal";
 import { useKeyboardActionHandler } from "@/hooks/use-keyboard-action-handler";
 import type { KeyboardActionId } from "@/keyboard/keyboard-action-dispatcher";
@@ -9,28 +16,58 @@ import { useWorkspaceFields } from "@/stores/session-store-hooks";
 const WORKSPACE_RENAME_ACTIONS: readonly KeyboardActionId[] = ["workspace.rename"];
 
 /**
- * The rename dialog used to live only on the sidebar row, so it was unreachable whenever that row
- * was not rendered — a collapsed project or status group, a collapsed Pinned section, or focus
- * mode. This is the same fix `use-global-workspace-pin-action.ts` applies to pin: one registration
- * keyed on the active route selection.
+ * The branch rename dialog used to live only on the sidebar row, so it was unreachable whenever
+ * that row was not rendered — a collapsed group, a collapsed Pinned section, or focus mode.
  *
- * Sidebar rows keep their own modal instances. They rename *their* workspace, not the active one.
+ * Sidebar rows keep their own modal instances so right-clicking an inactive row renames that
+ * workspace's branch rather than the active route selection.
  */
 export function WorkspaceRenameHost() {
+  const { t } = useTranslation();
+  const toast = useToast();
   const selection = useActiveWorkspaceSelection();
   const serverId = selection?.serverId ?? null;
   const routeWorkspaceId = selection?.workspaceId ?? null;
-  // Narrow projection so the dialog doesn't re-render on every gitRuntime/diffStat tick.
-  // `id` is projected rather than reusing the route id: the route carries an opaque workspace id
-  // that is not guaranteed to equal the descriptor id, and setWorkspaceTitle needs the descriptor.
-  const fields = useWorkspaceFields(serverId, routeWorkspaceId, (workspace) => ({
-    id: workspace.id,
-    name: workspace.name,
-    title: workspace.title ?? null,
-    // Read from the cached descriptor, not from a row: the dialog opens on the active workspace
-    // whether or not its sidebar row is on screen.
-    isHome: isHomeWorkspace(workspace),
-  }));
+  const fields = useWorkspaceFields(serverId, routeWorkspaceId, (workspace) => {
+    const rawBranch = workspace.gitRuntime?.currentBranch?.trim();
+    const currentBranch = rawBranch && rawBranch !== "HEAD" ? rawBranch : null;
+    const pr = workspace.githubRuntime?.pullRequest;
+    return {
+      id: workspace.id,
+      name: workspace.name,
+      workspaceDirectory: workspace.workspaceDirectory,
+      projectKind: workspace.projectKind,
+      workspaceKind: workspace.workspaceKind,
+      currentBranch,
+      defaultBranch: workspace.gitRuntime?.defaultBranch ?? null,
+      upstreamRef: workspace.gitRuntime?.upstreamRef ?? null,
+      hasPullRequest: Boolean(pr && (!pr.headRefName || pr.headRefName === currentBranch)),
+      isHome: isHomeWorkspace(workspace),
+    };
+  });
+  const { status: checkoutStatus } = useCheckoutStatusQuery({
+    serverId: serverId ?? "",
+    cwd: fields?.workspaceDirectory ?? "",
+  });
+  const effectiveCurrentBranch =
+    checkoutStatus?.isGit && checkoutStatus.currentBranch?.trim()
+      ? checkoutStatus.currentBranch.trim()
+      : (fields?.currentBranch ?? null);
+  const renameGuard = useMemo(
+    () =>
+      fields
+        ? getBranchRenameGuard({
+            isHome: fields.isHome,
+            projectKind: fields.projectKind,
+            workspaceKind: fields.workspaceKind,
+            currentBranch: effectiveCurrentBranch,
+            defaultBranch: checkoutStatus?.defaultBranch ?? fields.defaultBranch,
+            upstreamRef: checkoutStatus?.upstreamRef ?? fields.upstreamRef,
+            hasPullRequest: fields.hasPullRequest,
+          })
+        : ({ visible: false, allowed: false, reason: null } as const),
+    [checkoutStatus?.defaultBranch, checkoutStatus?.upstreamRef, effectiveCurrentBranch, fields],
+  );
   const [isOpen, setIsOpen] = useState(false);
   const openFrameRef = useRef<number | null>(null);
 
@@ -43,26 +80,25 @@ export function WorkspaceRenameHost() {
 
   useEffect(() => cancelPendingOpen, [cancelPendingOpen]);
 
-  // The command center closes and dispatches in the same React batch, so opening synchronously
-  // would mount this modal while the palette is still unmounting — on Android the portal stacking
-  // lands the dialog behind it, and on web the palette's teardown steals focus back from the
-  // input. Wait a frame. (The caller has already cleared the focus-restore element.)
   const handle = useCallback(() => {
-    if (!fields || fields.isHome) return false;
+    if (!fields || !renameGuard.visible) return false;
+    if (!renameGuard.allowed) {
+      toast.error(t(BRANCH_RENAME_BLOCK_REASON_KEYS[renameGuard.reason]));
+      return true;
+    }
     cancelPendingOpen();
     openFrameRef.current = requestAnimationFrame(() => {
       openFrameRef.current = null;
       setIsOpen(true);
     });
     return true;
-  }, [cancelPendingOpen, fields]);
+  }, [cancelPendingOpen, fields, renameGuard, t, toast]);
 
   const handleClose = useCallback(() => {
     cancelPendingOpen();
     setIsOpen(false);
   }, [cancelPendingOpen]);
 
-  // Closing on workspace change avoids renaming whatever the user navigated to instead.
   useEffect(() => {
     cancelPendingOpen();
     setIsOpen(false);
@@ -71,7 +107,7 @@ export function WorkspaceRenameHost() {
   useKeyboardActionHandler({
     handlerId: "workspace-rename-global",
     actions: WORKSPACE_RENAME_ACTIONS,
-    enabled: serverId !== null && fields !== null && !fields?.isHome,
+    enabled: serverId !== null && fields !== null && renameGuard.visible,
     priority: 0,
     handle,
   });
@@ -79,12 +115,18 @@ export function WorkspaceRenameHost() {
   const workspace = useMemo(
     () =>
       serverId && fields
-        ? { serverId, workspaceId: fields.id, name: fields.name, title: fields.title }
+        ? {
+            serverId,
+            workspaceId: fields.id,
+            workspaceDirectory: fields.workspaceDirectory,
+            currentBranch: effectiveCurrentBranch,
+            name: fields.name,
+          }
         : null,
-    [fields, serverId],
+    [effectiveCurrentBranch, fields, serverId],
   );
 
-  if (!workspace) return null;
+  if (!workspace || !renameGuard.visible) return null;
 
   return (
     <WorkspaceRenameModal

@@ -13,6 +13,7 @@ import {
   deriveProjectStatusBucket,
   deriveSidebarLoadingState,
   selectWorkspaceAgents,
+  sortDoneProjectWorkspaces,
   resolveProjectHostBadge,
   shouldShowProjectHostLabels,
   type ProjectStatusSession,
@@ -30,7 +31,6 @@ function workspaceWithForge(forge: string | undefined, prUrl: string): Workspace
     projectKind: "git",
     workspaceKind: "worktree",
     name: "feature",
-    title: null,
     status: "done",
     statusEnteredAt: null,
     archivingAt: null,
@@ -150,6 +150,7 @@ function workspace(input: {
   projectDisplayName: string;
   status?: WorkspaceDescriptor["status"];
   statusEnteredAt?: Date | null;
+  activityAt?: Date | null;
 }): WorkspaceDescriptor {
   return {
     id: input.id,
@@ -162,6 +163,7 @@ function workspace(input: {
     name: input.name,
     status: input.status ?? "done",
     statusEnteredAt: input.statusEnteredAt ?? null,
+    activityAt: input.activityAt ?? null,
     archivingAt: null,
     diffStat: null,
     scripts: [],
@@ -602,13 +604,12 @@ describe("computeSidebarOrderUpdates", () => {
     const updates = computeSidebarOrderUpdates({
       projects: [],
       persistedProjectOrder: ["stale-project"],
-      getWorkspaceOrder: () => [],
     });
 
-    expect(updates).toEqual({ projectOrder: null, workspaceOrders: [] });
+    expect(updates).toEqual({ projectOrder: null });
   });
 
-  it("appends unseen projects while putting unseen workspaces before the saved order", () => {
+  it("appends unseen projects to persisted order", () => {
     const projects = [
       sidebarProject({ projectKey: "project-a", workspaceKeys: ["ws-1", "ws-2"] }),
       sidebarProject({ projectKey: "project-b", workspaceKeys: ["ws-3"] }),
@@ -617,36 +618,9 @@ describe("computeSidebarOrderUpdates", () => {
     const updates = computeSidebarOrderUpdates({
       projects,
       persistedProjectOrder: ["project-a"],
-      getWorkspaceOrder: (projectKey) => (projectKey === "project-a" ? ["srv:ws-1"] : []),
     });
 
     expect(updates.projectOrder).toEqual(["project-a", "project-b"]);
-    expect(updates.workspaceOrders).toEqual([
-      { projectViewKey: "project-a", order: ["srv:ws-2", "srv:ws-1"] },
-      { projectViewKey: "project-b", order: ["srv:ws-3"] },
-    ]);
-  });
-
-  it("preserves the saved workspace order behind multiple newly discovered workspaces", () => {
-    const projects = [
-      sidebarProject({
-        projectKey: "project-a",
-        workspaceKeys: ["newest", "newer", "old-a", "old-b"],
-      }),
-    ];
-
-    const updates = computeSidebarOrderUpdates({
-      projects,
-      persistedProjectOrder: ["project-a"],
-      getWorkspaceOrder: () => ["srv:old-b", "srv:old-a"],
-    });
-
-    expect(updates.workspaceOrders).toEqual([
-      {
-        projectViewKey: "project-a",
-        order: ["srv:newest", "srv:newer", "srv:old-b", "srv:old-a"],
-      },
-    ]);
   });
 
   it("returns no project-order update when persisted order already covers visible keys", () => {
@@ -658,11 +632,9 @@ describe("computeSidebarOrderUpdates", () => {
     const updates = computeSidebarOrderUpdates({
       projects,
       persistedProjectOrder: ["project-b", "project-a"],
-      getWorkspaceOrder: (projectKey) => (projectKey === "project-a" ? ["srv:ws-1"] : ["srv:ws-2"]),
     });
 
     expect(updates.projectOrder).toBeNull();
-    expect(updates.workspaceOrders).toEqual([]);
   });
 });
 
@@ -1099,5 +1071,132 @@ describe("deriveProjectStatusBucket", () => {
         },
       }),
     ).toBe("done");
+  });
+});
+
+describe("sortDoneProjectWorkspaces", () => {
+  it("puts local_checkout workspaces before worktrees, then worktrees by statusEnteredAt desc (nulls last)", () => {
+    const placements: SidebarWorkspacePlacement[] = [
+      workspacePlacement({ workspaceId: "wt-null" }),
+      workspacePlacement({ workspaceId: "wt-old" }),
+      workspacePlacement({ workspaceId: "wt-new" }),
+      { ...workspacePlacement({ workspaceId: "main-local" }), workspaceKind: "local_checkout" },
+    ];
+    const entries = buildSidebarWorkspaceEntries({
+      placements,
+      sessions: [
+        {
+          serverId: "srv",
+          workspaceAgentActivity: new Map(),
+          workspaces: new Map([
+            [
+              "wt-null",
+              workspace({
+                id: "wt-null",
+                name: "alpha",
+                projectId: "proj",
+                projectDisplayName: "proj",
+                statusEnteredAt: null,
+              }),
+            ],
+            [
+              "wt-old",
+              workspace({
+                id: "wt-old",
+                name: "beta",
+                projectId: "proj",
+                projectDisplayName: "proj",
+                statusEnteredAt: new Date("2026-06-01T00:00:00.000Z"),
+              }),
+            ],
+            [
+              "wt-new",
+              workspace({
+                id: "wt-new",
+                name: "gamma",
+                projectId: "proj",
+                projectDisplayName: "proj",
+                statusEnteredAt: new Date("2026-06-10T00:00:00.000Z"),
+              }),
+            ],
+            [
+              "main-local",
+              workspace({
+                id: "main-local",
+                name: "main",
+                projectId: "proj",
+                projectDisplayName: "proj",
+                statusEnteredAt: new Date("2026-05-01T00:00:00.000Z"),
+              }),
+            ],
+          ]),
+        },
+      ],
+    });
+
+    const sorted = sortDoneProjectWorkspaces(placements, entries);
+    expect(sorted.map((placement) => placement.workspaceId)).toEqual([
+      "main-local",
+      "wt-new",
+      "wt-old",
+      "wt-null",
+    ]);
+  });
+
+  it("uses activityAt and idle root agent activity when statusEnteredAt is null", () => {
+    const placements: SidebarWorkspacePlacement[] = [
+      workspacePlacement({ workspaceId: "wt-older-agent" }),
+      workspacePlacement({ workspaceId: "wt-newer-descriptor" }),
+    ];
+    const entries = buildSidebarWorkspaceEntries({
+      placements,
+      sessions: [
+        {
+          serverId: "srv",
+          workspaceAgentActivity: new Map([
+            [
+              "wt-older-agent",
+              {
+                agentId: "agt-1",
+                status: "done",
+                enteredAt: new Date("2026-06-05T00:00:00.000Z"),
+              },
+            ],
+          ]),
+          workspaces: new Map([
+            [
+              "wt-older-agent",
+              workspace({
+                id: "wt-older-agent",
+                name: "alpha",
+                projectId: "proj",
+                projectDisplayName: "proj",
+                status: "done",
+                statusEnteredAt: null,
+                activityAt: null,
+              }),
+            ],
+            [
+              "wt-newer-descriptor",
+              workspace({
+                id: "wt-newer-descriptor",
+                name: "beta",
+                projectId: "proj",
+                projectDisplayName: "proj",
+                status: "done",
+                statusEnteredAt: null,
+                activityAt: new Date("2026-06-12T00:00:00.000Z"),
+              }),
+            ],
+          ]),
+        },
+      ],
+    });
+
+    const sorted = sortDoneProjectWorkspaces(placements, entries);
+    expect(sorted.map((placement) => placement.workspaceId)).toEqual([
+      "wt-newer-descriptor",
+      "wt-older-agent",
+    ]);
   });
 });

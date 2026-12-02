@@ -26,14 +26,17 @@ export function AppSidebar({ onImportSession }: { onImportSession: () => void })
   // On a phone the sidebar is a sheet over the page, so it gets out of the way of any navigation.
   const closeOnNavigate = isCompact ? showMobileAgent : undefined;
   const {
+    allProjects,
     projects,
     hasProjectsBeforeFilter,
+    resolvedProjectFilters,
     workspaceEntriesByKey,
     isInitialLoad,
-    workspaceGroups,
+    chiefWorkspaces,
+    pinnedWorkspaces,
+    activeStatusGroups,
+    doneProjects,
     projectIconTargets,
-    pinnedGroups,
-    groupMode,
     shortcutModel,
   } = useSidebarModel();
   const hasActiveHostFilter = useSidebarViewStore((state) => state.hostFilters.length > 0);
@@ -73,25 +76,23 @@ export function AppSidebar({ onImportSession }: { onImportSession: () => void })
       {/* overflow-x hidden as the Expo app's list: it scrolls up and down only. */}
       <SidebarContent
         className="gap-0 overflow-x-hidden pb-4"
-        // The Expo app scrolls each grouping in its own list, so the id names the grouping.
-        data-testid={
-          groupMode === "project"
-            ? "sidebar-project-workspace-list-scroll"
-            : "sidebar-status-list-scroll"
-        }
+        data-testid="sidebar-workspace-list-scroll"
       >
         {isInitialLoad && !hasActiveHostFilter ? (
           <SidebarListSkeleton />
         ) : (
           <SidebarWorkspaceList
-            workspaceGroups={workspaceGroups}
+            chiefWorkspaces={chiefWorkspaces}
+            pinnedWorkspaces={pinnedWorkspaces}
+            activeStatusGroups={activeStatusGroups}
+            doneProjects={doneProjects}
             projectIconTargets={projectIconTargets}
-            pinnedGroups={pinnedGroups}
+            allProjects={allProjects}
             projects={projects}
             hasProjectsBeforeFilter={hasProjectsBeforeFilter}
+            hasActiveProjectFilter={resolvedProjectFilters.length > 0}
             workspaceEntriesByKey={workspaceEntriesByKey}
             shortcutIndexByWorkspaceKey={shortcutModel.shortcutIndexByWorkspaceKey}
-            groupMode={groupMode}
             onWorkspacePress={closeOnNavigate}
             onAddProject={addProject}
             onImportSession={importSession}

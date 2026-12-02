@@ -171,7 +171,6 @@ var InboundPermission = map[string][]string{
 	"workspace.script.start.request":               {"workspace.write"},
 	"workspace.script.stop.request":                {"workspace.write"},
 	"workspace.setup.run.request":                  {"workspace.write"},
-	"workspace.title.set.request":                  {"workspace.manage"},
 	"workspace_setup_status_request":               {"workspace.read"},
 	"write_project_config_request":                 {"workspace.write"},
 }
@@ -343,7 +342,6 @@ var OutboundPermission = map[string][]string{
 	"workspace.script.start.response":                {"workspace.write"},
 	"workspace.script.stop.response":                 {"workspace.write"},
 	"workspace.setup.run.response":                   {"workspace.write"},
-	"workspace.title.set.response":                   {"workspace.manage"},
 	"workspace_setup_progress":                       {"workspace.read"},
 	"workspace_setup_status_response":                {"workspace.read"},
 	"workspace_update":                               {"workspace.read"},

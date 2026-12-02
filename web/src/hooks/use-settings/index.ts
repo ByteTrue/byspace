@@ -42,7 +42,6 @@ import {
   type SettingsDeps,
   type TerminalAppearance,
   type TimelineDetailLevel,
-  type WorkspaceTitleSource,
 } from "./storage";
 
 export {
@@ -82,7 +81,6 @@ export type {
   SidebarWorkspaceTrailing,
   TerminalAppearance,
   TimelineDetailLevel,
-  WorkspaceTitleSource,
 };
 
 /**

@@ -30,6 +30,7 @@ type CheckoutStatus struct {
 	IsGit         bool    `json:"isGit"`
 	RepoRoot      *string `json:"repoRoot"`
 	CurrentBranch *string `json:"currentBranch"`
+	DefaultBranch *string `json:"defaultBranch"`
 	IsDirty       *bool   `json:"isDirty"`
 	BaseRef       *string `json:"baseRef"`
 	// UpstreamRef is the full ref currentBranch tracks, as git reports it for `<branch>@{upstream}`:
@@ -188,6 +189,19 @@ func runGit(ctx context.Context, cwd string, args ...string) (string, error) {
 	return runGitInput(ctx, cwd, "", args...)
 }
 
+type gitCommandError struct {
+	err    error
+	stderr string
+}
+
+func (e *gitCommandError) Error() string {
+	return e.stderr
+}
+
+func (e *gitCommandError) Unwrap() error {
+	return e.err
+}
+
 func runGitInput(ctx context.Context, cwd, input string, args ...string) (string, error) {
 	return runGitInputMode(ctx, cwd, input, true, args...)
 }
@@ -216,9 +230,16 @@ func runGitInputMode(ctx context.Context, cwd, input string, trimSpace bool, arg
 		cmd.Stdin = strings.NewReader(input)
 	}
 	var out bytes.Buffer
+	var stderr bytes.Buffer
 	cmd.Stdout = &out
+	cmd.Stderr = &stderr
 	startedAt := time.Now()
 	err := cmd.Run()
+	if err != nil {
+		if stderrMsg := strings.TrimSpace(stderr.String()); stderrMsg != "" {
+			err = &gitCommandError{err: err, stderr: stderrMsg}
+		}
+	}
 	traceGitCommand(cwd, args, startedAt, time.Since(startedAt), out.String(), err)
 	if err != nil {
 		return "", err
@@ -345,11 +366,17 @@ func GetCheckoutStatus(ctx context.Context, cwd, requestID string) CheckoutStatu
 		}
 	}
 
+	var defaultBranchPtr *string
+	if def := DetectDefaultBranch(ctx, topLevel); def != "" {
+		defaultBranchPtr = &def
+	}
+
 	return CheckoutStatus{
 		Cwd:                    cwd,
 		IsGit:                  true,
 		RepoRoot:               &topLevel,
 		CurrentBranch:          branchPtr,
+		DefaultBranch:          defaultBranchPtr,
 		IsDirty:                &dirty,
 		BaseRef:                baseRefPtr,
 		UpstreamRef:            upstreamRefPtr,
@@ -674,10 +701,22 @@ func unpushedCommitShas(ctx context.Context, cwd string) map[string]bool {
 
 // CreateWorktree creates a new git worktree with branch `slug` under worktreesBaseDir.
 func CreateWorktree(ctx context.Context, repoCwd, worktreesBaseDir, slug, baseRef string) (string, string, error) {
-	// Validate before a single git call: the slug becomes a path component and the ref becomes
-	// a positional argument that git still parses for options.
+	return createWorktree(ctx, repoCwd, worktreesBaseDir, slug, "", baseRef)
+}
+
+// createWorktree creates a new git worktree at `slug` checked out on a new branch `branchName`
+// (defaulting to the resolved directory slug when `branchName` is empty).
+func createWorktree(ctx context.Context, repoCwd, worktreesBaseDir, slug, branchName, baseRef string) (string, string, error) {
+	// Validate before a single git call: the slug becomes a path component and the branch/base become
+	// positional arguments that git still parses for options.
 	if err := AssertSafeWorktreeSlug(slug); err != nil {
 		return "", "", err
+	}
+	targetBranch := strings.TrimSpace(branchName)
+	if targetBranch != "" {
+		if err := AssertSafeGitRef(targetBranch, "branch"); err != nil {
+			return "", "", err
+		}
 	}
 	if strings.TrimSpace(baseRef) != "" {
 		if err := AssertSafeGitRef(baseRef, "base ref"); err != nil {
@@ -692,15 +731,18 @@ func CreateWorktree(ctx context.Context, repoCwd, worktreesBaseDir, slug, baseRe
 	if cleanSlug == "" {
 		cleanSlug = "wt-" + strconv.FormatInt(time.Now().Unix(), 36)
 	}
+	if targetBranch == "" {
+		targetBranch = cleanSlug
+	}
 	wtPath := filepath.Join(worktreesBaseDir, filepath.Base(topLevel), cleanSlug)
-	args := []string{"worktree", "add", "-b", cleanSlug, wtPath}
+	args := []string{"worktree", "add", "-b", targetBranch, wtPath}
 	if strings.TrimSpace(baseRef) != "" {
 		args = append(args, baseRef)
 	}
 	if _, err := runGit(ctx, topLevel, args...); err != nil {
 		return "", "", err
 	}
-	return wtPath, cleanSlug, nil
+	return wtPath, targetBranch, nil
 }
 
 // ListWorktrees parses `git worktree list --porcelain` for repoCwd.
@@ -1674,7 +1716,7 @@ func checkoutExistingBranch(ctx context.Context, repoCwd, worktreesBaseDir, slug
 	if err := AssertSafeGitRef(branch, "branch"); err != nil {
 		return "", "", err
 	}
-	topLevel, wtPath, cleanSlug, err := worktreeLayout(ctx, repoCwd, worktreesBaseDir, slug)
+	topLevel, wtPath, _, err := worktreeLayout(ctx, repoCwd, worktreesBaseDir, slug)
 	if err != nil {
 		return "", "", err
 	}
@@ -1689,7 +1731,7 @@ func checkoutExistingBranch(ctx context.Context, repoCwd, worktreesBaseDir, slug
 	if _, err := runGit(ctx, topLevel, "worktree", "add", wtPath, target); err != nil {
 		return "", "", err
 	}
-	return wtPath, cleanSlug, nil
+	return wtPath, branch, nil
 }
 
 // checkoutChangeRequest fetches and checks out a pull/merge request's head.
@@ -1713,6 +1755,13 @@ func checkoutChangeRequest(ctx context.Context, repoCwd, worktreesBaseDir, slug 
 	candidate := strings.TrimSpace(intent.HeadRef)
 	if candidate == "" {
 		candidate = strings.TrimSpace(slug)
+	}
+	if wts, wtErr := ListWorktrees(ctx, topLevel); wtErr == nil {
+		for _, wt := range wts {
+			if strings.TrimSpace(wt.Branch) == candidate {
+				return "", "", fmt.Errorf("branch %q is already checked out in %s", candidate, wt.WorktreePath)
+			}
+		}
 	}
 	branchName, err := resolveUniqueLocalBranchName(ctx, topLevel, candidate)
 	if err != nil {
@@ -1762,12 +1811,63 @@ func resolveUniqueLocalBranchName(ctx context.Context, cwd, candidate string) (s
 }
 
 func localBranchExists(ctx context.Context, cwd, branch string) (bool, error) {
+	return LocalBranchExists(ctx, cwd, branch)
+}
+
+// LocalBranchExists reports whether refs/heads/<branch> exists in cwd's repository.
+func LocalBranchExists(ctx context.Context, cwd, branch string) (bool, error) {
 	if _, err := runGit(ctx, cwd, "show-ref", "--verify", "--quiet", "refs/heads/"+branch); err != nil {
 		// show-ref exits non-zero for a missing ref; anything else is a real failure, but the
 		// caller only needs the boolean and a second git call per candidate is not worth it.
 		return false, nil
 	}
 	return true, nil
+}
+
+// BranchHasAnyRemoteRef reports whether any remote-tracking ref (`refs/remotes/*/<branch>`) exists.
+func BranchHasAnyRemoteRef(ctx context.Context, cwd, branch string) bool {
+	trimmed := strings.TrimSpace(branch)
+	if trimmed == "" {
+		return false
+	}
+	out, err := runGit(ctx, cwd, "for-each-ref", "--format=%(refname)", "refs/remotes")
+	if err != nil || strings.TrimSpace(out) == "" {
+		return false
+	}
+	suffix := "/" + trimmed
+	for _, line := range strings.Split(out, "\n") {
+		ref := strings.TrimPrefix(strings.TrimSpace(line), "refs/remotes/")
+		if ref == "" || strings.HasSuffix(ref, "/HEAD") {
+			continue
+		}
+		if strings.HasSuffix(ref, suffix) && strings.IndexByte(ref, '/') > 0 {
+			// Match `remote/<branch>` where the remote prefix is a single component so
+			// `origin/other/<branch>` does not count as `<branch>` itself.
+			if idx := strings.IndexByte(ref, '/'); idx >= 0 && ref[idx+1:] == trimmed {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// DetectDefaultBranch reports the repository's default branch without falling back to arbitrary
+// feature branches when no remote HEAD or well-known default ref exists.
+func DetectDefaultBranch(ctx context.Context, repoRoot string) string {
+	if out, err := runGit(ctx, repoRoot, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"); err == nil {
+		if name := strings.TrimPrefix(strings.TrimSpace(out), "origin/"); name != "" && name != "HEAD" {
+			return name
+		}
+	}
+	for _, candidate := range []string{"main", "master", "trunk", "develop"} {
+		if _, err := runGit(ctx, repoRoot, "rev-parse", "--verify", "--quiet", "refs/heads/"+candidate); err == nil {
+			return candidate
+		}
+		if _, err := runGit(ctx, repoRoot, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/"+candidate); err == nil {
+			return candidate
+		}
+	}
+	return ""
 }
 
 // ResolveDefaultBranch reports the repository's default branch.
@@ -2054,4 +2154,13 @@ func BranchName(ctx context.Context, cwd string) (string, error) {
 		return "", nil
 	}
 	return branch, nil
+}
+
+// ShortHeadSHA returns the abbreviated commit SHA of HEAD at cwd, or "" if unavailable.
+func ShortHeadSHA(ctx context.Context, cwd string) string {
+	out, err := runGit(ctx, cwd, "rev-parse", "--short", "HEAD")
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(out)
 }

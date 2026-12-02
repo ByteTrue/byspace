@@ -1086,14 +1086,6 @@ export const ProjectRemoveRequestSchema = z.object({
   requestId: z.string(),
 });
 
-export const WorkspaceTitleSetRequestSchema = z.object({
-  type: z.literal("workspace.title.set.request"),
-  workspaceId: z.string(),
-  // Null or empty string clears the title and reverts to the derived name.
-  title: z.string().nullable(),
-  requestId: z.string(),
-});
-
 export const WorkspacePinSetRequestSchema = z.object({
   type: z.literal("workspace.pin.set.request"),
   workspaceId: z.string(),
@@ -2043,19 +2035,6 @@ export const ProjectRemoveResponseSchema = z.object({
   payload: ProjectRemoveResponsePayloadSchema,
 });
 
-export const WorkspaceTitleSetResponsePayloadSchema = z.object({
-  requestId: z.string(),
-  workspaceId: z.string(),
-  accepted: z.boolean(),
-  title: z.string().nullable(),
-  error: z.string().nullable(),
-});
-
-export const WorkspaceTitleSetResponseSchema = z.object({
-  type: z.literal("workspace.title.set.response"),
-  payload: WorkspaceTitleSetResponsePayloadSchema,
-});
-
 export const WorkspacePinSetResponsePayloadSchema = z.object({
   requestId: z.string(),
   workspaceId: z.string(),
@@ -2082,6 +2061,7 @@ export const WorkspaceRecoveryStateSchema = z.discriminatedUnion("kind", [
     workspaceId: z.string(),
     reason: z.string(),
     message: z.string(),
+    conflictingWorkspaceId: z.string().optional(),
   }),
 ]);
 
@@ -2100,6 +2080,7 @@ export const WorkspaceRecoveryRestoreResponseSchema = z.object({
     workspaceId: z.string(),
     accepted: z.boolean(),
     error: z.string().nullable(),
+    conflictingWorkspaceId: z.string().optional(),
   }),
 });
 
@@ -2497,15 +2478,13 @@ export const ArchiveWorkspaceRequestSchema = z.object({
   requestId: z.string(),
 });
 
-// Create a new workspace record. Unlike open_project, this never deduplicates by
-// directory: it always produces a fresh workspace. The source discriminates
-// between an existing local directory and a newly created byspace worktree.
+// Create a new workspace record (enforcing one active workspace per branch/directory
+// per host). The source discriminates between an existing local directory and a newly
+// created BySpace worktree.
 export const WorkspaceCreateRequestSchema = z.object({
   type: z.literal("workspace.create.request"),
   requestId: z.string(),
-  // Optional user-set title applied to the created workspace.
-  title: z.string().optional(),
-  // Optional prompt context for workspace-level name/branch generation.
+  // Optional prompt context for workspace-level branch/tab naming.
   firstAgentContext: FirstAgentContextSchema.optional(),
   source: z.discriminatedUnion("kind", [
     z.object({
@@ -3016,7 +2995,6 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   ProjectRenameRequestSchema,
   ProjectIconSetRequestSchema,
   ProjectRemoveRequestSchema,
-  WorkspaceTitleSetRequestSchema,
   WorkspacePinSetRequestSchema,
   WorkspaceLabelListRequestSchema,
   WorkspaceLabelAssignmentSetRequestSchema,
@@ -3388,6 +3366,8 @@ export const WorkspaceScriptPayloadSchema = z.object({
 const WorkspaceGitRuntimePayloadSchema = z
   .object({
     currentBranch: z.string().nullable().optional(),
+    defaultBranch: z.string().nullable().optional(),
+    upstreamRef: z.string().nullable().optional(),
     remoteUrl: z.string().nullable().optional(),
     isBySpaceOwnedWorktree: z.boolean().optional(),
     isDirty: z.boolean().nullable().optional(),
@@ -3466,11 +3446,6 @@ export const WorkspaceDescriptorPayloadSchema = z.object({
   projectKind: z.enum(["git", "non_git", "directory"]),
   workspaceKind: z.enum(["directory", "local_checkout", "worktree"]),
   name: z.string(),
-  // When the user has titled a workspace, `name` carries the resolved value
-  // (title) and `title` mirrors the raw override so the rename UI can prefill
-  // its input and offer a "reset to branch name" action. Null means the name
-  // is derived from the branch/directory.
-  title: z.string().nullable().optional(),
   pinnedAt: z.string().nullable().optional(),
   labels: z.array(z.string()).optional(),
   archivingAt: z.string().nullable().optional().default(null),
@@ -4244,6 +4219,7 @@ export const WorkspaceCreateResponseSchema = z.object({
     setupSkippedReason: z.string().optional(),
     error: z.string().nullable(),
     errorCode: z.string().optional(),
+    existingWorkspaceId: z.string().optional(),
     requestId: z.string(),
   }),
 });
@@ -4581,6 +4557,7 @@ const CheckoutStatusCommonSchema = z.object({
   cwd: z.string(),
   error: CheckoutErrorSchema.nullable(),
   requestId: z.string(),
+  defaultBranch: z.string().nullable().optional(),
   // The full ref currentBranch tracks, as git resolves `<branch>@{upstream}`:
   // "refs/remotes/origin/main", "refs/remotes/upstream/main" on a fork, or a
   // "refs/heads/..." ref for a branch tracking a local branch. Null when there is no
@@ -5165,6 +5142,7 @@ export const BranchSuggestionsResponseSchema = z.object({
         }),
       )
       .optional(),
+    occupiedBranches: z.array(z.string()).optional(),
     error: z.string().nullable(),
     requestId: z.string(),
   }),
@@ -5789,7 +5767,6 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   ProjectRenameResponseSchema,
   ProjectIconSetResponseSchema,
   ProjectRemoveResponseSchema,
-  WorkspaceTitleSetResponseSchema,
   WorkspacePinSetResponseSchema,
   WorkspaceRecoveryInspectResponseSchema,
   WorkspaceRecoveryRestoreResponseSchema,
@@ -5959,10 +5936,6 @@ export type UpdateAgentResponseMessage = z.infer<typeof UpdateAgentResponseMessa
 export type ProjectRenameResponse = z.infer<typeof ProjectRenameResponseSchema>;
 export type ProjectIconSetResponse = z.infer<typeof ProjectIconSetResponseSchema>;
 export type ProjectRemoveResponse = z.infer<typeof ProjectRemoveResponseSchema>;
-export type WorkspaceTitleSetResponse = z.infer<typeof WorkspaceTitleSetResponseSchema>;
-export type WorkspaceTitleSetResponsePayload = z.infer<
-  typeof WorkspaceTitleSetResponsePayloadSchema
->;
 export type WorkspacePinSetResponse = z.infer<typeof WorkspacePinSetResponseSchema>;
 export type WorkspacePinSetResponsePayload = z.infer<typeof WorkspacePinSetResponsePayloadSchema>;
 export type WorkspaceRecoveryState = z.infer<typeof WorkspaceRecoveryStateSchema>;
@@ -6068,7 +6041,6 @@ export type ProjectIconSource = z.infer<typeof ProjectIconSourceSchema>;
 export type ProjectRenameRequest = z.infer<typeof ProjectRenameRequestSchema>;
 export type ProjectIconSetRequest = z.infer<typeof ProjectIconSetRequestSchema>;
 export type ProjectRemoveRequest = z.infer<typeof ProjectRemoveRequestSchema>;
-export type WorkspaceTitleSetRequest = z.infer<typeof WorkspaceTitleSetRequestSchema>;
 export type WorkspacePinSetRequest = z.infer<typeof WorkspacePinSetRequestSchema>;
 export type WorkspaceRecoveryInspectRequest = z.infer<typeof WorkspaceRecoveryInspectRequestSchema>;
 export type WorkspaceRecoveryRestoreRequest = z.infer<typeof WorkspaceRecoveryRestoreRequestSchema>;

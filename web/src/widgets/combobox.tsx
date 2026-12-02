@@ -138,6 +138,7 @@ export function ComboboxItem({
     <span
       className="flex min-w-0 flex-1 items-center gap-2"
       aria-label={accessibilityLabel ?? label}
+      aria-disabled={disabled || undefined}
       data-testid={testID}
     >
       {leading}
@@ -165,14 +166,22 @@ function OptionRow({
   onSelect: (id: string) => void;
   renderOption: RenderOptionFn | undefined;
 }) {
-  const handleSelect = useCallback(() => onSelect(option.id), [onSelect, option.id]);
+  const handleSelect = useCallback(() => {
+    if (option.disabled) return;
+    onSelect(option.id);
+  }, [onSelect, option.disabled, option.id]);
   return (
-    <ComboboxListItem value={option}>
+    <ComboboxListItem value={option} disabled={option.disabled}>
       <InListContext value>
         {renderOption ? (
           renderOption({ option, selected, active: false, onPress: handleSelect })
         ) : (
-          <ComboboxItem label={option.label} description={option.description} kind={option.kind} />
+          <ComboboxItem
+            label={option.label}
+            description={option.description}
+            kind={option.kind}
+            disabled={option.disabled}
+          />
         )}
       </InListContext>
     </ComboboxListItem>
@@ -499,7 +508,7 @@ export function Combobox({
   );
   const handleValueChange = useCallback(
     (next: ComboboxOption | null) => {
-      if (next) handleSelect(next.id);
+      if (next && !next.disabled) handleSelect(next.id);
     },
     [handleSelect],
   );

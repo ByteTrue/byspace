@@ -1,22 +1,38 @@
+import type { Locator } from "@playwright/test";
 import { test, expect, type Page } from "../support/fixtures";
 import { gotoAppShell } from "../support/helpers/app";
+import { openCommandCenter } from "../support/helpers/command-center";
+import { startIsolatedHostDaemon } from "../support/helpers/isolated-host-daemon";
 import { gotoWorkspace, clickNewTerminal } from "../support/helpers/launcher";
-import { seedWorkspace, type SeededWorkspace } from "../support/helpers/seed-client";
 import { seedMockAgentWorkspace } from "../support/helpers/mock-agent";
-import { getServerId } from "../support/helpers/server-id";
 import { projectEquivalenceViewKey } from "../support/helpers/project-view-key";
-import { selectSidebarStatusGrouping } from "../support/helpers/sidebar";
+import { seedWorkspace, type SeededWorkspace } from "../support/helpers/seed-client";
+import { getServerId } from "../support/helpers/server-id";
+import { seedSavedSettingsHosts } from "../support/helpers/settings";
+import {
+  closeSidebarDisplayPreferences,
+  pinWorkspaceFromSidebar,
+} from "../support/helpers/sidebar";
 import { pinnedSidebar, topLevelNavItem } from "../support/helpers/sidebar-chrome";
-import { waitForSidebarHydration } from "../support/helpers/workspace-ui";
 import { getVisibleWorkspaceAgentTabIds } from "../support/helpers/workspace-tabs";
+import { waitForSidebarHydration } from "../support/helpers/workspace-ui";
 
-// Model B sidebar shape: every project — git or non-git, single- or
-// multi-workspace — renders as the same expandable parent, the deepest sidebar
-// level is the workspace row, and tabs/agents/terminals NEVER appear in the
-// sidebar. These specs prove all three invariants end to end.
+// Unified asymmetric flat sidebar invariants:
+// - Chief fixed at top without a "BySpace-WorkSpace" enclosing project header
+// - Pinned above Workspaces header, never duplicated in Active or Done sections
+// - Active status buckets (Needs input -> Failed -> Ready to review -> Working)
+// - Always-expanded idle Done Project blocks sorted local_checkout first, then worktrees by recency
+// - Empty or all-active projects omitted; zero collapse chevrons, Show more, Grouping, or Sort projects
+// - Deepest sidebar level is the workspace row (never tabs, agents, or terminals)
 
-function workspaceRow(page: Page, workspaceId: string) {
-  return page.getByTestId(`sidebar-workspace-row-${getServerId()}:${workspaceId}`);
+async function readWorkspaceRowTestIds(rows: Locator): Promise<Array<string | null>> {
+  return rows.evaluateAll((elements) =>
+    elements.map((element) => element.getAttribute("data-testid")),
+  );
+}
+
+function workspaceRow(page: Page, workspaceId: string, serverId = getServerId()) {
+  return page.getByTestId(`sidebar-workspace-row-${serverId}:${workspaceId}`);
 }
 
 function projectRow(page: Page, projectKey: string) {
@@ -27,10 +43,17 @@ function projectNewWorktreeIcon(page: Page, projectKey: string) {
   return page.getByTestId(`sidebar-project-new-worktree-${projectEquivalenceViewKey(projectKey)}`);
 }
 
-async function seedSecondWorkspace(seeded: SeededWorkspace, title: string): Promise<string> {
+async function seedSecondWorktree(seeded: SeededWorkspace, branchName: string): Promise<string> {
   const created = await seeded.client.createWorkspace({
-    source: { kind: "directory", path: seeded.repoPath, projectId: seeded.projectId },
-    title,
+    source: {
+      kind: "worktree",
+      cwd: seeded.repoPath,
+      projectId: seeded.projectId,
+      action: "branch-off",
+      baseBranch: "main",
+      branchName,
+      worktreeSlug: `git-second-${Date.now()}`,
+    },
   });
   if (!created.workspace) {
     throw new Error(created.error ?? `Failed to create second workspace for ${seeded.projectId}`);
@@ -38,51 +61,63 @@ async function seedSecondWorkspace(seeded: SeededWorkspace, title: string): Prom
   return created.workspace.id;
 }
 
-test.describe("Model B sidebar shape", () => {
+test.describe("Asymmetric flat sidebar shape", () => {
   test.describe.configure({ timeout: 180_000 });
 
-  test("git and non-git projects both render as expandable parents, both show a per-row New workspace icon, and the global button covers both", async ({
+  test("git and non-git projects render in always-expanded Done blocks, enforce 1:1 per directory, and order local_checkout first", async ({
     page,
   }) => {
     const gitProject = await seedWorkspace({ repoPrefix: "model-b-git-" });
     const nonGitProject = await seedWorkspace({ repoPrefix: "model-b-nongit-", git: false });
+    let gitSecondId: string | null = null;
 
     try {
-      const gitSecondId = await seedSecondWorkspace(gitProject, "Git second");
-      const nonGitSecondId = await seedSecondWorkspace(nonGitProject, "Non-git second");
+      gitSecondId = await seedSecondWorktree(gitProject, "feat/git-second");
+      const nonGitDuplicate = await nonGitProject.client.createWorkspace({
+        source: {
+          kind: "directory",
+          path: nonGitProject.repoPath,
+          projectId: nonGitProject.projectId,
+        },
+      });
+      expect(nonGitDuplicate.workspace).toBeNull();
+      expect(nonGitDuplicate.errorCode).toBe("workspace_already_exists");
 
       await gotoAppShell(page);
       await waitForSidebarHydration(page);
 
-      // Both projects are expandable parents — the non-git one is NOT flattened
-      // into a bare workspace link.
       await expect(projectRow(page, gitProject.projectKey)).toBeVisible({ timeout: 30_000 });
       await expect(projectRow(page, nonGitProject.projectKey)).toBeVisible({ timeout: 30_000 });
 
-      // Each parent shows both of its workspace rows underneath.
       await expect(workspaceRow(page, gitProject.workspaceId)).toBeVisible({ timeout: 30_000 });
       await expect(workspaceRow(page, gitSecondId)).toBeVisible({ timeout: 30_000 });
       await expect(workspaceRow(page, nonGitProject.workspaceId)).toBeVisible({ timeout: 30_000 });
-      await expect(workspaceRow(page, nonGitSecondId)).toBeVisible({ timeout: 30_000 });
 
-      // Both projects show a per-row New workspace icon (revealed on hover): the
-      // git project can branch off a worktree, and the non-git project can add
-      // another workspace because the host supports workspaceMultiplicity.
+      // Within Done Project blocks: local_checkout renders first ahead of worktrees.
+      const gitListRows = page
+        .getByTestId(`sidebar-workspace-list-${projectEquivalenceViewKey(gitProject.projectKey)}`)
+        .locator('[data-testid^="sidebar-workspace-row-"]');
+      await expect
+        .poll(() => readWorkspaceRowTestIds(gitListRows))
+        .toEqual([
+          `sidebar-workspace-row-${getServerId()}:${gitProject.workspaceId}`,
+          `sidebar-workspace-row-${getServerId()}:${gitSecondId}`,
+        ]);
+
+      // The git project can branch off a worktree from its per-row hover icon.
       await projectRow(page, gitProject.projectKey).hover();
       await expect(projectNewWorktreeIcon(page, gitProject.projectKey)).toBeVisible({
         timeout: 30_000,
       });
-      await projectRow(page, nonGitProject.projectKey).hover();
-      await expect(projectNewWorktreeIcon(page, nonGitProject.projectKey)).toBeVisible({
-        timeout: 30_000,
-      });
 
-      // The global new-workspace entry is the universal one — present for both kinds
-      // regardless of their per-row affordance. It lives on the Workspaces header.
+      // The global new-workspace entry is on the Workspaces header.
       await expect(topLevelNavItem(page, "sidebar-global-new-workspace")).toBeVisible({
         timeout: 30_000,
       });
     } finally {
+      if (gitSecondId) {
+        await gitProject.client.archiveWorkspace(gitSecondId).catch(() => undefined);
+      }
       await gitProject.cleanup();
       await nonGitProject.cleanup();
     }
@@ -95,7 +130,6 @@ test.describe("Model B sidebar shape", () => {
     });
 
     try {
-      // Open the workspace and materialize both an agent tab and a terminal tab.
       await gotoWorkspace(page, mock.workspaceId);
       const agentTabs = await getVisibleWorkspaceAgentTabIds(page);
       expect(agentTabs).toContain(`workspace-tab-agent_${mock.agentId}`);
@@ -105,8 +139,6 @@ test.describe("Model B sidebar shape", () => {
         page.locator('[data-testid^="workspace-tab-terminal_"]').filter({ visible: true }).first(),
       ).toBeVisible({ timeout: 30_000 });
 
-      // The deepest level inside the sidebar is the workspace row: no tab,
-      // agent, or terminal element appears as a sidebar descendant.
       const sidebar = pinnedSidebar(page);
       await expect(sidebar).toBeVisible({ timeout: 30_000 });
       await expect(workspaceRow(page, mock.workspaceId).first()).toBeVisible({ timeout: 30_000 });
@@ -118,12 +150,12 @@ test.describe("Model B sidebar shape", () => {
     }
   });
 
-  test("status grouping shows only workspace rows and moves a single row when its status changes", async ({
+  test("puts active workspaces in status buckets, omits active-only projects, pins without duplication, and removes collapse/grouping controls", async ({
     page,
   }) => {
-    const idleProject = await seedWorkspace({ repoPrefix: "model-b-status-idle-" });
+    const doneProject = await seedWorkspace({ repoPrefix: "model-b-flat-done-" });
     const activeMock = await seedMockAgentWorkspace({
-      repoPrefix: "model-b-status-active-",
+      repoPrefix: "model-b-flat-active-",
       title: "Working workspace",
       initialPrompt: "stay busy",
       model: "one-minute-stream",
@@ -132,63 +164,126 @@ test.describe("Model B sidebar shape", () => {
     try {
       await gotoAppShell(page);
       await waitForSidebarHydration(page);
-      await expect(workspaceRow(page, idleProject.workspaceId)).toBeVisible({ timeout: 30_000 });
-
-      // Switch to status grouping.
-      await selectSidebarStatusGrouping(page);
 
       const sidebar = pinnedSidebar(page);
       await expect(sidebar).toBeVisible({ timeout: 30_000 });
 
-      // The idle workspace lands in the Done bucket; the busy mock-agent workspace
-      // lands in the Working bucket. Each workspace is bucketed independently.
-      await expect(page.getByTestId("sidebar-status-group-done")).toBeVisible({ timeout: 30_000 });
+      // Active workspace sits in the Working bucket with its project icon and omitted Done Project block.
       await expect(page.getByTestId("sidebar-status-group-running")).toBeVisible({
         timeout: 60_000,
       });
-      await expect(workspaceRow(page, idleProject.workspaceId).first()).toBeVisible({
-        timeout: 30_000,
-      });
-      await expect(workspaceRow(page, activeMock.workspaceId).first()).toBeVisible({
-        timeout: 60_000,
-      });
-      await expect(workspaceRow(page, idleProject.workspaceId).first()).toHaveAccessibleName(
-        `${idleProject.projectDisplayName}, ${idleProject.workspaceName}`,
-      );
-      await expect(workspaceRow(page, activeMock.workspaceId).first()).toHaveAccessibleName(
-        /Working$/,
-      );
-
-      // Only workspace rows are shown — no tab/agent/terminal leaves leak into
-      // the status view.
-      await expect(sidebar.locator('[data-testid^="workspace-tab-"]')).toHaveCount(0);
-
-      // Status mode drops the project grouping, so each row leads its subtitle
-      // with the project's icon to keep projects distinguishable.
-      for (const workspaceId of [idleProject.workspaceId, activeMock.workspaceId]) {
-        await expect(
-          page.getByTestId(`sidebar-row-project-icon-${getServerId()}:${workspaceId}`).first(),
-        ).toBeVisible({ timeout: 60_000 });
-      }
-
-      // The busy workspace is grouped under Working, the idle one under Done:
-      // changing one workspace's status moved only that row.
       const workingRows = page.getByTestId("sidebar-status-group-rows-running");
-      const doneRows = page.getByTestId("sidebar-status-group-rows-done");
       await expect(
         workingRows.getByTestId(`sidebar-workspace-row-${getServerId()}:${activeMock.workspaceId}`),
       ).toBeVisible({ timeout: 60_000 });
       await expect(
-        doneRows.getByTestId(`sidebar-workspace-row-${getServerId()}:${idleProject.workspaceId}`),
+        page.getByTestId(`sidebar-row-project-icon-${getServerId()}:${activeMock.workspaceId}`),
       ).toBeVisible({ timeout: 30_000 });
-      // The busy workspace is NOT also sitting in the Done bucket — only its own
-      // row moved.
+      const activeWs = (await activeMock.client.fetchWorkspaces()).entries.find(
+        (entry) => entry.id === activeMock.workspaceId,
+      );
+      const activeProj = (await activeMock.client.listProjects()).projects.find(
+        (entry) => entry.projectId === activeWs?.projectId,
+      );
+      if (!activeProj?.projectKey) {
+        throw new Error("Expected active mock project key");
+      }
+      await expect(projectRow(page, activeProj.projectKey)).toHaveCount(0);
+      await expect(page.getByTestId("sidebar-status-group-done")).toHaveCount(0);
+
+      // Done workspace renders inside its always-expanded bottom Done Project block.
+      const doneList = page.getByTestId(
+        `sidebar-workspace-list-${projectEquivalenceViewKey(doneProject.projectKey)}`,
+      );
+      await expect(doneList).toBeVisible({ timeout: 30_000 });
       await expect(
-        doneRows.getByTestId(`sidebar-workspace-row-${getServerId()}:${activeMock.workspaceId}`),
+        doneList.getByTestId(`sidebar-workspace-row-${getServerId()}:${doneProject.workspaceId}`),
+      ).toBeVisible();
+
+      // Zero collapse chevrons, zero Show more buttons, zero Sort projects button.
+      const scroller = page.getByTestId("sidebar-workspace-list-scroll");
+      await expect(
+        scroller.locator(
+          '[data-testid^="sidebar-status-group-"][aria-expanded], [data-testid="sidebar-pinned-section-header"] button, [data-testid^="sidebar-project-row-"] svg.lucide-chevron-right, [data-testid^="sidebar-project-row-"] svg.lucide-chevron-down, [data-testid^="sidebar-status-group-"] svg.lucide-chevron-right, [data-testid^="sidebar-status-group-"] svg.lucide-chevron-down',
+        ),
+      ).toHaveCount(0);
+      await expect(scroller.locator('[data-testid*="show-more"]')).toHaveCount(0);
+      await expect(page.getByTestId("sidebar-sort-projects-button")).toHaveCount(0);
+
+      // Display preferences no longer expose Grouping or Show -> Project.
+      await page.getByTestId("sidebar-display-preferences-menu").click();
+      await expect(page.getByTestId("sidebar-display-preferences-content")).toBeVisible();
+      await expect(page.getByTestId("sidebar-display-grouping")).toHaveCount(0);
+      await page.getByTestId("sidebar-display-show").click();
+      await expect(page.getByTestId("sidebar-row-item-project")).toHaveCount(0);
+      await closeSidebarDisplayPreferences(page);
+
+      // Command center no longer lists grouping mode switches.
+      const panel = await openCommandCenter(page);
+      await panel.getByTestId("command-center-input").fill("group by");
+      await expect(panel.getByText("Group by status", { exact: true })).toHaveCount(0);
+      await expect(panel.getByText("Group by project", { exact: true })).toHaveCount(0);
+      await page.keyboard.press("Escape");
+      await expect(panel).toHaveCount(0);
+
+      // Pinning moves the Done workspace to Pinned with project icon and omits its now-empty Project block.
+      await pinWorkspaceFromSidebar(page, doneProject.workspaceId);
+      const pinned = page.getByTestId("sidebar-pinned-section");
+      await expect(pinned).toBeVisible({ timeout: 15_000 });
+      await expect(
+        pinned.getByTestId(`sidebar-workspace-row-${getServerId()}:${doneProject.workspaceId}`),
+      ).toBeVisible();
+      await expect(
+        pinned.getByTestId(`sidebar-row-project-icon-${getServerId()}:${doneProject.workspaceId}`),
+      ).toBeVisible();
+      await expect(projectRow(page, doneProject.projectKey)).toHaveCount(0);
+
+      // Pinning the active workspace moves it out of Working into Pinned without duplication.
+      await activeMock.client.setWorkspacePinned(activeMock.workspaceId, true);
+      await expect(
+        pinned.getByTestId(`sidebar-workspace-row-${getServerId()}:${activeMock.workspaceId}`),
+      ).toBeVisible({ timeout: 15_000 });
+      await expect(
+        workingRows.getByTestId(`sidebar-workspace-row-${getServerId()}:${activeMock.workspaceId}`),
       ).toHaveCount(0);
     } finally {
-      await idleProject.cleanup();
+      await doneProject.cleanup();
       await activeMock.cleanup();
+    }
+  });
+
+  test("renders Chief at top without an enclosing BySpace-WorkSpace project header", async ({
+    page,
+  }) => {
+    const chiefDaemon = await startIsolatedHostDaemon("model-b-chief", {
+      environment: { BYSPACE_DISABLE_HOME_WORKSPACE: "0" },
+    });
+
+    try {
+      await seedSavedSettingsHosts(page, [
+        {
+          serverId: chiefDaemon.serverId,
+          label: "Chief Host",
+          endpoint: `127.0.0.1:${chiefDaemon.port}`,
+        },
+      ]);
+
+      await gotoAppShell(page);
+
+      const chiefSection = page.getByTestId("sidebar-chief-section");
+      await expect(chiefSection).toBeVisible({ timeout: 30_000 });
+      await expect(chiefSection).toContainText("Chief");
+      await expect(chiefSection.locator('[data-testid^="sidebar-row-project-icon-"]')).toHaveCount(
+        0,
+      );
+      await expect(page.getByTestId("sidebar-workspace-list-scroll")).not.toContainText(
+        "BySpace-WorkSpace",
+      );
+      await expect(page.getByTestId("sidebar-project-empty-state")).toBeVisible({
+        timeout: 30_000,
+      });
+    } finally {
+      await chiefDaemon.close();
     }
   });
 });

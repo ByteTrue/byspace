@@ -1,8 +1,13 @@
 package server
 
 import (
+	"strings"
+	"time"
+
 	"github.com/ByteTrue/byspace/internal/store"
 )
+
+const pendingInitialAgentTTL = 15 * time.Second
 
 const (
 	bucketNeedsInput = "needs_input"
@@ -46,10 +51,40 @@ func deriveAgentStateBucket(rec store.AgentRecord, pendingPermissionCount int) s
 	}
 }
 
-func (s *Server) computeWorkspaceStatusBuckets() map[string]string {
+func laterRFC3339(left, right string) string {
+	l := strings.TrimSpace(left)
+	r := strings.TrimSpace(right)
+	if l == "" {
+		return r
+	}
+	if r == "" {
+		return l
+	}
+	lt, lErr := time.Parse(time.RFC3339Nano, l)
+	rt, rErr := time.Parse(time.RFC3339Nano, r)
+	if lErr == nil && rErr == nil {
+		if rt.After(lt) {
+			return r
+		}
+		return l
+	}
+	if r > l {
+		return r
+	}
+	return l
+}
+
+func agentStatusTimestamp(rec store.AgentRecord) string {
+	if rec.AttentionTimestamp != nil && strings.TrimSpace(*rec.AttentionTimestamp) != "" {
+		return strings.TrimSpace(*rec.AttentionTimestamp)
+	}
+	return laterRFC3339(rec.LastActivityAt, rec.UpdatedAt)
+}
+
+func (s *Server) computeWorkspaceStatusState() (map[string]string, map[string]string, map[string]string) {
 	agents, err := s.store.ListAgents()
 	if err != nil {
-		return map[string]string{}
+		return map[string]string{}, map[string]string{}, map[string]string{}
 	}
 	active := make(map[string]store.AgentRecord, len(agents))
 	for _, rec := range agents {
@@ -62,11 +97,16 @@ func (s *Server) computeWorkspaceStatusBuckets() map[string]string {
 	pendingByAgent := s.overlayLoadedAgentRecords(active)
 
 	buckets := make(map[string]string, len(active))
+	bucketTimestamps := make(map[string]string, len(active))
+	activityAt := make(map[string]string, len(active))
 	for _, rec := range active {
 		root := resolveWorkspaceRootAgent(rec, active)
 		if root == nil || root.WorkspaceID == "" {
 			continue
 		}
+		ts := agentStatusTimestamp(rec)
+		activityAt[root.WorkspaceID] = laterRFC3339(activityAt[root.WorkspaceID], laterRFC3339(rec.LastActivityAt, rec.UpdatedAt))
+
 		isRoot := root.ID == rec.ID
 		if !isRoot && rec.LastStatus != "running" {
 			continue
@@ -78,9 +118,12 @@ func (s *Server) computeWorkspaceStatusBuckets() map[string]string {
 		existing, seen := buckets[root.WorkspaceID]
 		if !seen || workspaceStateBucketPriority(bucket) < workspaceStateBucketPriority(existing) {
 			buckets[root.WorkspaceID] = bucket
+			bucketTimestamps[root.WorkspaceID] = ts
+		} else if bucket == existing {
+			bucketTimestamps[root.WorkspaceID] = laterRFC3339(bucketTimestamps[root.WorkspaceID], ts)
 		}
 	}
-	return buckets
+	return buckets, bucketTimestamps, activityAt
 }
 
 func (s *Server) overlayLoadedAgentRecords(active map[string]store.AgentRecord) map[string]int {
@@ -105,15 +148,37 @@ func (s *Server) overlayLoadedAgentRecords(active map[string]store.AgentRecord) 
 }
 
 func (s *Server) refreshWorkspaceStatusBuckets() map[string]string {
-	buckets := s.computeWorkspaceStatusBuckets()
+	buckets, bucketTimestamps, activityAt := s.computeWorkspaceStatusState()
 	changed := make(map[string]string)
+	now := time.Now().UTC().Format(time.RFC3339Nano)
 	s.mu.Lock()
+	if s.workspaceStatusEnteredAt == nil {
+		s.workspaceStatusEnteredAt = make(map[string]string, len(buckets))
+	}
+	nextEnteredAt := make(map[string]string, len(buckets))
 	for workspaceID, bucket := range buckets {
-		if previous, ok := s.workspaceStatusBuckets[workspaceID]; !ok || previous != bucket {
+		previous, ok := s.workspaceStatusBuckets[workspaceID]
+		if !ok || previous != bucket {
 			changed[workspaceID] = bucket
+			if ts := bucketTimestamps[workspaceID]; ts != "" {
+				nextEnteredAt[workspaceID] = ts
+			} else {
+				nextEnteredAt[workspaceID] = now
+			}
+		} else if existing := s.workspaceStatusEnteredAt[workspaceID]; existing != "" {
+			nextEnteredAt[workspaceID] = existing
+		} else if ts := bucketTimestamps[workspaceID]; ts != "" {
+			nextEnteredAt[workspaceID] = ts
+		}
+	}
+	for workspaceID := range s.workspaceStatusBuckets {
+		if _, stillPresent := buckets[workspaceID]; !stillPresent {
+			changed[workspaceID] = bucketDone
 		}
 	}
 	s.workspaceStatusBuckets = buckets
+	s.workspaceStatusEnteredAt = nextEnteredAt
+	s.workspaceActivityAt = activityAt
 	s.mu.Unlock()
 	return changed
 }
@@ -140,14 +205,73 @@ func (s *Server) publishWorkspaceStatusChanges() {
 	}
 }
 
-func (s *Server) workspaceStatus(workspaceID string) string {
+func (s *Server) markPendingInitialAgent(workspaceID string) {
+	if strings.TrimSpace(workspaceID) == "" {
+		return
+	}
+	s.mu.Lock()
+	if s.pendingInitialAgentDeadlines == nil {
+		s.pendingInitialAgentDeadlines = make(map[string]time.Time)
+	}
+	s.pendingInitialAgentDeadlines[workspaceID] = time.Now().Add(pendingInitialAgentTTL)
+	s.mu.Unlock()
+}
+
+func (s *Server) clearPendingInitialAgent(workspaceID string) {
+	if strings.TrimSpace(workspaceID) == "" {
+		return
+	}
+	s.mu.Lock()
+	delete(s.pendingInitialAgentDeadlines, workspaceID)
+	s.mu.Unlock()
+}
+
+func nonEmptyTimestampPtr(value string) any {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" {
+		return nil
+	}
+	return trimmed
+}
+
+func (s *Server) workspaceStatusMetadata(workspaceID, wsUpdatedAt string) (string, any, any) {
+	s.mu.Lock()
+	initialized := s.workspaceStatusBuckets != nil
+	s.mu.Unlock()
+	if !initialized {
+		_ = s.refreshWorkspaceStatusBuckets()
+	}
+
 	s.mu.Lock()
 	bucket, ok := s.workspaceStatusBuckets[workspaceID]
+	entered := s.workspaceStatusEnteredAt[workspaceID]
+	activity := s.workspaceActivityAt[workspaceID]
+	if !ok || bucket == bucketDone {
+		if deadline, pending := s.pendingInitialAgentDeadlines[workspaceID]; pending {
+			if time.Now().Before(deadline) {
+				s.mu.Unlock()
+				enteredVal := nonEmptyTimestampPtr(entered)
+				if enteredVal == nil {
+					enteredVal = nonEmptyTimestampPtr(wsUpdatedAt)
+				}
+				return bucketRunning, enteredVal, nonEmptyTimestampPtr(laterRFC3339(activity, wsUpdatedAt))
+			}
+			delete(s.pendingInitialAgentDeadlines, workspaceID)
+		}
+	}
 	s.mu.Unlock()
 	if !ok {
-		return bucketDone
+		bucket = bucketDone
 	}
-	return bucket
+	if activity == "" && bucket == bucketDone {
+		activity = strings.TrimSpace(wsUpdatedAt)
+	}
+	return bucket, nonEmptyTimestampPtr(entered), nonEmptyTimestampPtr(activity)
+}
+
+func (s *Server) workspaceStatus(workspaceID string) string {
+	status, _, _ := s.workspaceStatusMetadata(workspaceID, "")
+	return status
 }
 
 func (s *Server) HasActiveAgentWork() bool {

@@ -20,7 +20,6 @@ const LABELS: WorkspaceLabelDefinition[] = [{ name: "Urgent", color: "red" }];
 
 function select(overrides: Partial<Parameters<typeof selectMetaRowItems>[0]> = {}) {
   return selectMetaRowItems({
-    currentBranch: "feature/sidebar-badges",
     projectName: "BySpace",
     hasHostBadge: true,
     prHint: PR_HINT,
@@ -35,10 +34,8 @@ function select(overrides: Partial<Parameters<typeof selectMetaRowItems>[0]> = {
 const kinds = (items: ReturnType<typeof selectMetaRowItems>) => items.map((item) => item.kind);
 
 describe("selectMetaRowItems", () => {
-  it("puts the enabled branch and project badges first", () => {
-    const visible = { ...DEFAULT_SIDEBAR_ROW_ITEMS, branch: true, project: true };
-    expect(kinds(select({ visible }))).toEqual([
-      "branch",
+  it("puts the project item first when a project name is provided", () => {
+    expect(kinds(select())).toEqual([
       "project",
       "host",
       "changeRequest",
@@ -49,14 +46,19 @@ describe("selectMetaRowItems", () => {
   });
 
   it("reads identity, then the change, then its state, then what is running, then labels", () => {
-    expect(kinds(select())).toEqual(["host", "changeRequest", "checks", "services", "labels"]);
+    expect(kinds(select({ projectName: null }))).toEqual([
+      "host",
+      "changeRequest",
+      "checks",
+      "services",
+      "labels",
+    ]);
   });
 
   it("omits what the workspace does not have", () => {
     expect(
       kinds(
         select({
-          currentBranch: null,
           projectName: null,
           hasHostBadge: false,
           prHint: null,
@@ -65,17 +67,6 @@ describe("selectMetaRowItems", () => {
         }),
       ),
     ).toEqual([]);
-  });
-
-  it("only draws identity badges when enabled and available", () => {
-    const visible = { ...DEFAULT_SIDEBAR_ROW_ITEMS, branch: true, project: true };
-    expect(kinds(select({ currentBranch: null, projectName: null, visible }))).toEqual([
-      "host",
-      "changeRequest",
-      "checks",
-      "services",
-      "labels",
-    ]);
   });
 
   it("carries every label as one item, so the line keeps one separator however many there are", () => {
@@ -87,9 +78,9 @@ describe("selectMetaRowItems", () => {
   });
 
   it.each([
-    ["changeRequest", ["host", "checks", "services", "labels"]],
-    ["services", ["host", "changeRequest", "checks", "labels"]],
-    ["labels", ["host", "changeRequest", "checks", "services"]],
+    ["changeRequest", ["project", "host", "checks", "services", "labels"]],
+    ["services", ["project", "host", "changeRequest", "checks", "labels"]],
+    ["labels", ["project", "host", "changeRequest", "checks", "services"]],
   ] as const)("drops %s and only %s when it is switched off", (item, expected) => {
     expect(kinds(select({ visible: { ...DEFAULT_SIDEBAR_ROW_ITEMS, [item]: false } }))).toEqual(
       expected,
@@ -98,6 +89,7 @@ describe("selectMetaRowItems", () => {
 
   it("drops checks and only checks when they are hidden", () => {
     expect(kinds(select({ checksDisplay: "none" }))).toEqual([
+      "project",
       "host",
       "changeRequest",
       "services",
@@ -109,7 +101,7 @@ describe("selectMetaRowItems", () => {
     // Each control answers for itself. A checks setting that drew nothing because a different
     // switch was off would be lying about its own state.
     const items = select({ visible: { ...DEFAULT_SIDEBAR_ROW_ITEMS, changeRequest: false } });
-    expect(kinds(items)).toEqual(["host", "checks", "services", "labels"]);
+    expect(kinds(items)).toEqual(["project", "host", "checks", "services", "labels"]);
   });
 
   it("draws nothing for checks when both are off", () => {
@@ -117,7 +109,7 @@ describe("selectMetaRowItems", () => {
       visible: { ...DEFAULT_SIDEBAR_ROW_ITEMS, changeRequest: false },
       checksDisplay: "none",
     });
-    expect(kinds(items)).toEqual(["host", "services", "labels"]);
+    expect(kinds(items)).toEqual(["project", "host", "services", "labels"]);
   });
 
   it("carries the resolved check summary rather than the raw hint", () => {
@@ -140,14 +132,11 @@ describe("selectMetaRowItems", () => {
 
   it("keeps a change request whose forge reports no checks", () => {
     const items = select({ prHint: { ...PR_HINT, checksStatus: undefined } });
-    expect(kinds(items)).toEqual(["host", "changeRequest", "services", "labels"]);
+    expect(kinds(items)).toEqual(["project", "host", "changeRequest", "services", "labels"]);
   });
 
   it("hangs the same-name cue on the project item, not beside it as a peer", () => {
-    // The cue explains the name, so it travels with it: a peer item would survive the project
-    // item being switched off and leave a sentence with nothing to explain.
-    const visible = { ...DEFAULT_SIDEBAR_ROW_ITEMS, project: true };
-    expect(select({ visible, projectNameCue: "mac-mini · ~/dev/chat" })).toContainEqual({
+    expect(select({ projectNameCue: "mac-mini · ~/dev/chat" })).toContainEqual({
       kind: "project",
       name: "BySpace",
       cue: "mac-mini · ~/dev/chat",
@@ -155,13 +144,11 @@ describe("selectMetaRowItems", () => {
   });
 
   it("carries no cue when the name is unambiguous", () => {
-    const visible = { ...DEFAULT_SIDEBAR_ROW_ITEMS, project: true };
-    expect(select({ visible })).toContainEqual({ kind: "project", name: "BySpace", cue: null });
+    expect(select()).toContainEqual({ kind: "project", name: "BySpace", cue: null });
   });
 
-  it("drops the cue with the project item", () => {
-    const visible = { ...DEFAULT_SIDEBAR_ROW_ITEMS, project: false };
-    const items = select({ visible, projectNameCue: "mac-mini · ~/dev/chat" });
+  it("drops the cue when no project name is provided", () => {
+    const items = select({ projectName: null, projectNameCue: "mac-mini · ~/dev/chat" });
     expect(items.some((item) => item.kind === "project")).toBe(false);
   });
 });

@@ -120,10 +120,12 @@ export interface WorkspaceCommandCenterSource {
   currentBranch: string | null;
   isPinned: boolean;
   /**
-   * The daemon's Home workspace. It can be copied from but not managed: its title and directory
+   * The daemon's Home workspace. It can be copied from but not managed: its identity and directory
    * are re-asserted on every boot, so pin and rename are omitted rather than shown and failing.
    */
   isHome: boolean;
+  /** Whether the workspace's Git branch may be renamed right now (non-default, unpublished, attached). */
+  canRenameBranch?: boolean;
   /**
    * The host's label catalog, each entry told whether the current workspace carries it. Null
    * before the catalog has loaded — omits the whole group rather than showing it empty.
@@ -591,14 +593,14 @@ export function buildWorkspaceCommandCenterContributions(
     );
   }
 
-  if (!source.isHome) {
+  if (!source.isHome && source.capabilities.isGit && source.canRenameBranch !== false) {
     contributions.push(
       buildWorkspaceAction({
         source,
         id: "workspace:rename",
         rank: 21,
         title: source.labels.rename,
-        keywords: ["rename", "title", "name", "label"],
+        keywords: ["rename", "branch", "git", "name"],
         icon: source.icons.rename,
         action: { id: "workspace.rename", scope: "workspace" },
         visibility: "query",

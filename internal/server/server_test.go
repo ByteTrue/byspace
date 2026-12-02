@@ -618,8 +618,13 @@ func TestServerFileExplorerPiSessionImportAndTerminalRPC(t *testing.T) {
 	}
 
 	// 8. Workspace label persistence. The workspace has to exist: an assignment to an unknown one is
-	// refused (workspace_not_found), as in Node.
-	_, labelledWorkspace, err := srv.store.CreateWorkspaceForDirectory(workDir, "labelled", "")
+	// refused (workspace_not_found), as in Node. Use a dedicated directory rather than workDir because
+	// step 5's scheduled run may have already created an active workspace on workDir.
+	labelDir := filepath.Join(tmp, "label-repo")
+	if err := os.MkdirAll(labelDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_, labelledWorkspace, err := srv.store.CreateWorkspaceForDirectory(labelDir, "")
 	if err != nil {
 		t.Fatal(err)
 	}

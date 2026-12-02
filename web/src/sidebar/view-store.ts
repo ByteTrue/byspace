@@ -5,10 +5,8 @@ import { z } from "zod";
 import { workspaceLabelKey } from "@/protocol/workspace-labels";
 import { createValidatedPersistStorage } from "@/storage/validated-persist-storage";
 
-export type SidebarGroupMode = "project" | "status";
-
 const SIDEBAR_VIEW_STORAGE_KEY = "sidebar-view";
-const SIDEBAR_VIEW_STORE_VERSION = 7;
+const SIDEBAR_VIEW_STORE_VERSION = 8;
 
 /**
  * The key standing for "this workspace carries no labels at all".
@@ -45,7 +43,6 @@ function toggleFilterEntry(list: readonly string[], key: string): string[] {
 }
 
 interface SidebarViewStoreState {
-  groupMode: SidebarGroupMode;
   // Empty means "all hosts". A non-empty list pins the sidebar to those hosts.
   hostFilters: string[];
   /**
@@ -60,7 +57,6 @@ interface SidebarViewStoreState {
    */
   projectFilters: string[];
   labelFilter: SidebarLabelFilter;
-  setGroupMode: (mode: SidebarGroupMode) => void;
   toggleHostFilter: (serverId: string) => void;
   clearHostFilters: () => void;
   toggleProjectFilter: (viewKey: string) => void;
@@ -75,7 +71,6 @@ const SidebarLabelFilterSchema = z.strictObject({
   labels: z.array(z.string()),
 });
 const SidebarViewPersistedStateSchema = z.strictObject({
-  groupMode: z.enum(["project", "status"]),
   hostFilters: z.array(z.string()),
   projectFilters: z.array(z.string()),
   labelFilter: SidebarLabelFilterSchema,
@@ -84,11 +79,9 @@ const SidebarViewPersistedStateSchema = z.strictObject({
 export const useSidebarViewStore = create<SidebarViewStoreState>()(
   persist(
     (set) => ({
-      groupMode: "project",
       hostFilters: [],
       projectFilters: [],
       labelFilter: emptyLabelFilter(),
-      setGroupMode: (mode) => set({ groupMode: mode }),
       toggleHostFilter: (serverId) =>
         set((state) => ({ hostFilters: toggleFilterEntry(state.hostFilters, serverId) })),
       clearHostFilters: () => set({ hostFilters: [] }),
@@ -131,7 +124,6 @@ export const useSidebarViewStore = create<SidebarViewStoreState>()(
       version: SIDEBAR_VIEW_STORE_VERSION,
       storage: createValidatedPersistStorage(localStorageAsync, SidebarViewPersistedStateSchema),
       partialize: (state) => ({
-        groupMode: state.groupMode,
         hostFilters: state.hostFilters,
         projectFilters: state.projectFilters,
         labelFilter: state.labelFilter,

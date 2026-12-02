@@ -2,13 +2,15 @@ package store
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"github.com/ByteTrue/byspace/internal/proc"
 )
 
-// A checkout shows its branch, because that is how a user tells two checkouts of one repository
-// apart; a detached HEAD or a plain directory falls back to the directory name.
+// A Git workspace shows its branch, a detached HEAD shows its short commit SHA, and a plain
+// non-Git directory falls back to the directory name.
 func TestDeriveWorkspaceDisplayName(t *testing.T) {
 	tmp := t.TempDir()
 	repo := filepath.Join(tmp, "my-project")
@@ -18,27 +20,30 @@ func TestDeriveWorkspaceDisplayName(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(repo, "f"), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	run := func(args ...string) {
-		cmd := exec.Command("git", args...)
+	run := func(args ...string) string {
+		cmd := proc.Command("git", args...)
 		cmd.Dir = repo
-		if out, err := cmd.CombinedOutput(); err != nil {
+		out, err := cmd.CombinedOutput()
+		if err != nil {
 			t.Fatalf("git %v: %v\n%s", args, err, out)
 		}
+		return strings.TrimSpace(string(out))
 	}
 	run("init", "-q", "-b", "feature-x")
 	run("config", "user.email", "a@b")
 	run("config", "user.name", "a")
 	run("add", "f")
 	run("commit", "-qm", "init")
+	shortSHA := run("rev-parse", "--short", "HEAD")
 
 	if got := DeriveWorkspaceDisplayName(repo); got != "feature-x" {
 		t.Fatalf("branch should win: %q", got)
 	}
 
-	// Detached HEAD: the branch is literally "HEAD", which is not a name.
+	// Detached HEAD: derive from the short commit SHA, not "HEAD" or directory name.
 	run("checkout", "-q", "--detach")
-	if got := DeriveWorkspaceDisplayName(repo); got != "my-project" {
-		t.Fatalf("detached HEAD should fall back to the directory name: %q", got)
+	if got := DeriveWorkspaceDisplayName(repo); got != shortSHA {
+		t.Fatalf("detached HEAD should resolve to short SHA %q, got %q", shortSHA, got)
 	}
 }
 

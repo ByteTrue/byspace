@@ -4,7 +4,9 @@ import { type HostProjectListItem } from "@/projects/host-project-model";
 export {
   canCreateWorkspaceForHostProject,
   canCreateWorktreeForProjectKind,
+  canHostPlacementAcceptNewWorkspace,
   filterWorkspaceProjectsForHost,
+  getHostProjectPlacement,
   getHostProjectSourceDirectory,
   getHostProjectId,
   getWorktreeSupportForHostProject,

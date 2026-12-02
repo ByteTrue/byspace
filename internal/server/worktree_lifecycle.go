@@ -40,12 +40,12 @@ func (s *Server) ensureWorkspaceForCwd(cwd string) (store.ProjectRecord, store.W
 	return project, workspace, err
 }
 
-func (s *Server) createWorkspaceForDirectory(cwd, title, sourceProjectID string) (store.ProjectRecord, store.WorkspaceRecord, error) {
+func (s *Server) createWorkspaceForDirectory(cwd, sourceProjectID string) (store.ProjectRecord, store.WorkspaceRecord, error) {
 	var project store.ProjectRecord
 	var workspace store.WorkspaceRecord
 	err := s.withWorktreeLifecycle(cwd, func() error {
 		var err error
-		project, workspace, err = s.store.CreateWorkspaceForDirectory(cwd, title, sourceProjectID)
+		project, workspace, err = s.store.CreateWorkspaceForDirectory(cwd, sourceProjectID)
 		return err
 	})
 	return project, workspace, err

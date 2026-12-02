@@ -9,6 +9,8 @@ func TestClassifyCheckoutError(t *testing.T) {
 		"fatal: not a git repository (or any of the parent directories): .git": CheckoutErrNotGitRepo,
 		"error: Your local changes would be overwritten by merge":              CheckoutErrNotAllowed,
 		"error: refusing to merge unrelated histories":                         CheckoutErrNotAllowed,
+		"fatal: 'main' is already checked out at '/repo'":                      CheckoutErrNotAllowed,
+		"fatal: 'main' is already used by worktree at '/repo'":                 CheckoutErrNotAllowed,
 		"Auto-merging f\nCONFLICT (content): Merge conflict in f":              CheckoutErrMergeConflict,
 		"error: Merging is not possible because you have unmerged files.":      CheckoutErrMergeConflict,
 		"something unexpected": CheckoutErrUnknown,

@@ -6,8 +6,6 @@ import { useTranslation } from "react-i18next";
 import {
   ArrowRightLeft,
   CalendarClock,
-  CircleDashed,
-  Folder,
   FolderPlus,
   History,
   Home,
@@ -26,7 +24,6 @@ import { useKeyboardShortcutsAvailable } from "@/keyboard/availability";
 import { resolveShortcutKeysForAction } from "@/keyboard/keyboard-shortcuts";
 import { useKeyboardShortcutsStore } from "@/keyboard/shortcuts-store";
 import { usePanelStore } from "@/stores/panel-store";
-import { useSidebarViewStore } from "@/sidebar/view-store";
 import { clearCommandCenterFocusRestoreElement } from "@/command-center/command-center-focus-restore";
 import {
   buildOpenProjectRoute,
@@ -41,7 +38,6 @@ import type {
   CommandCenterIconProps,
 } from "@/command-center/contributions";
 import { useCommandCenterActions } from "@/command-center/provider";
-import { buildGroupingContribution } from "@/command-center/root-contributions";
 
 const ICON_CLASS = "text-muted-foreground";
 
@@ -81,14 +77,6 @@ function ImportIcon({ size }: CommandCenterIconProps) {
   return <Import size={size} strokeWidth={2.2} className={ICON_CLASS} />;
 }
 
-function FolderIcon({ size }: CommandCenterIconProps) {
-  return <Folder size={size} strokeWidth={2.2} className={ICON_CLASS} />;
-}
-
-function CircleDashedIcon({ size }: CommandCenterIconProps) {
-  return <CircleDashed size={size} strokeWidth={2.2} className={ICON_CLASS} />;
-}
-
 function PanelLeftIcon({ size }: CommandCenterIconProps) {
   return <PanelLeft size={size} strokeWidth={2.2} className={ICON_CLASS} />;
 }
@@ -106,10 +94,6 @@ export function CommandCenterRootActions() {
   const schedulesRoute = useMemo<Href>(() => buildSchedulesRoute(), []);
   const tunnelsRoute = useMemo<Href>(() => buildTunnelsRoute(), []);
   const setShortcutsDialogOpen = useKeyboardShortcutsStore((state) => state.setShortcutsDialogOpen);
-  // Narrow selector on purpose: a whole-store subscription would re-register every root action
-  // each time host filters are reconciled.
-  const groupMode = useSidebarViewStore((state) => state.groupMode);
-  const setGroupMode = useSidebarViewStore((state) => state.setGroupMode);
   const isCompact = useIsCompactFormFactor();
   const toggleMobileAgentList = usePanelStore((state) => state.toggleMobileAgentList);
   const toggleDesktopAgentList = usePanelStore((state) => state.toggleDesktopAgentList);
@@ -318,22 +302,8 @@ export function CommandCenterRootActions() {
       });
     }
 
-    availableActions.push(
-      buildGroupingContribution({
-        groupMode,
-        labels: {
-          section: t("shell.commandCenter.actions"),
-          groupByProject: t("shell.commandCenter.groupByProject"),
-          groupByStatus: t("shell.commandCenter.groupByStatus"),
-        },
-        icons: { project: FolderIcon, status: CircleDashedIcon },
-        setGroupMode,
-      }),
-    );
-
     return availableActions;
   }, [
-    groupMode,
     homeRoute,
     keyboardActionDispatcher,
     openAddProject,
@@ -341,7 +311,6 @@ export function CommandCenterRootActions() {
     overrides,
     schedulesRoute,
     sessionsRoute,
-    setGroupMode,
     setShortcutsDialogOpen,
     settingsRoute,
     shortcutPlatform,

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { SidebarWorkspaceEntry } from "./workspaces-view-model";
 import {
+  buildActiveStatusGroups,
   buildStatusGroups,
   buildStatusShortcutIndex,
   STATUS_BUCKET_LABELS,
@@ -22,7 +23,6 @@ function ws(
     projectKind: input.projectKind ?? "git",
     workspaceKind: input.workspaceKind ?? "worktree",
     name: input.name ?? "main",
-    title: input.title ?? null,
     currentBranch: input.currentBranch ?? null,
     statusBucket: input.statusBucket ?? "done",
     statusEnteredAt: input.statusEnteredAt ?? null,
@@ -72,6 +72,18 @@ describe("buildStatusGroups", () => {
     const groups = buildStatusGroups(workspaces, emptyProjectNames);
 
     expect(groups.map((g) => g.bucket)).toEqual(["running", "done"]);
+  });
+
+  it("buildActiveStatusGroups omits done workspaces and keeps only active urgency buckets", () => {
+    const workspaces = [
+      ws({ workspaceKey: "srv:dn", statusBucket: "done" }),
+      ws({ workspaceKey: "srv:run", statusBucket: "running" }),
+      ws({ workspaceKey: "srv:ni", statusBucket: "needs_input" }),
+    ];
+
+    const groups = buildActiveStatusGroups(workspaces, emptyProjectNames);
+
+    expect(groups.map((g) => g.bucket)).toEqual(["needs_input", "running"]);
   });
 
   it("sorts by statusEnteredAt desc within a bucket", () => {

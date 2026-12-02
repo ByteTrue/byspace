@@ -69,8 +69,15 @@ function tabIdentityKey(snapshot: Array<{ id: string }>): string {
 test.beforeAll(async () => {
   workspace = await seedWorkspace({ repoPrefix: "launcher-e2e-" });
   const created = await workspace.client.createWorkspace({
-    source: { kind: "directory", path: workspace.repoPath, projectId: workspace.projectId },
-    title: "launcher-e2e-cmd-t-switch-target",
+    source: {
+      kind: "worktree",
+      cwd: workspace.repoPath,
+      projectId: workspace.projectId,
+      action: "branch-off",
+      refName: "main",
+      branchName: "feat/launcher-cmd-t-target",
+      worktreeSlug: "launcher-cmd-t-target",
+    },
   });
   if (!created.workspace) {
     throw new Error(created.error ?? "Failed to create secondary workspace for cmd+t switch test");

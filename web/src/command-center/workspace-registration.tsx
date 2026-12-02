@@ -14,7 +14,6 @@ import {
   ListChecks,
   Move,
   PanelRight,
-  Pencil,
   Pin,
   PinOff,
   RotateCw,
@@ -26,6 +25,7 @@ import {
 import { supportsDesktopPaneSplits, useIsCompactFormFactor } from "@/constants/layout";
 import { GIT_ACTION_ICONS } from "@/git/action-icons";
 import { useGitActionRunner, useGitActions } from "@/git/use-actions";
+import { getBranchRenameGuard } from "@/workspace/branch-rename-guard";
 import { useKeyboardShortcutOverrides } from "@/hooks/use-keyboard-shortcut-overrides";
 import { useWorkspaceClipboardActions } from "@/hooks/use-workspace-clipboard-actions";
 import { useToast } from "@/contexts/toast-context";
@@ -71,7 +71,7 @@ const WORKSPACE_COMMAND_CENTER_ICONS = {
   previousTab: getCommandCenterIcon(ArrowLeft),
   nextTab: getCommandCenterIcon(ArrowRight),
   close: getCommandCenterIcon(X),
-  rename: getCommandCenterIcon(Pencil),
+  rename: getCommandCenterIcon(GitBranch),
   reload: getCommandCenterIcon(RotateCw),
   copy: getCommandCenterIcon(Copy),
   focusPane: getCommandCenterIcon(Focus),
@@ -180,13 +180,23 @@ export function useWorkspaceCommandCenterActions(): void {
   // dedup is unreachable (registry.ts spreads a fresh object per contribution, then compares by
   // reference), so the array-identity guard in registry.replace() is the only thing stopping a
   // re-render — a churny subscription here rebuilds the list while the user is looking at it.
-  const fields = useWorkspaceFields(serverId, workspaceId, (workspace) => ({
-    id: workspace.id,
-    workspaceDirectory: workspace.workspaceDirectory ?? null,
-    currentBranch: workspace.gitRuntime?.currentBranch ?? null,
-    pinnedAt: workspace.pinnedAt ?? null,
-    labels: workspace.labels ?? [],
-  }));
+  const fields = useWorkspaceFields(serverId, workspaceId, (workspace) => {
+    const rawBranch = workspace.gitRuntime?.currentBranch?.trim();
+    const normalizedBranch = rawBranch && rawBranch !== "HEAD" ? rawBranch : null;
+    const pr = workspace.githubRuntime?.pullRequest;
+    return {
+      id: workspace.id,
+      workspaceDirectory: workspace.workspaceDirectory ?? null,
+      projectKind: workspace.projectKind,
+      workspaceKind: workspace.workspaceKind,
+      currentBranch: normalizedBranch,
+      defaultBranch: workspace.gitRuntime?.defaultBranch ?? null,
+      upstreamRef: workspace.gitRuntime?.upstreamRef ?? null,
+      hasPullRequest: Boolean(pr && (!pr.headRefName || pr.headRefName === normalizedBranch)),
+      pinnedAt: workspace.pinnedAt ?? null,
+      labels: workspace.labels ?? [],
+    };
+  });
   // Its own projection rather than a field on the one above: the palette is reachable from
   // anywhere the route points, so the Home rule has to come from the descriptor — neither a
   // sidebar row nor a project block is necessarily on screen.
@@ -194,6 +204,18 @@ export function useWorkspaceCommandCenterActions(): void {
   const cwd = useWorkspaceDirectory(serverId, workspaceId);
   const currentBranch = fields?.currentBranch ?? null;
   const isPinned = fields?.pinnedAt != null;
+  const canRenameBranch = useMemo(() => {
+    if (!fields) return false;
+    return getBranchRenameGuard({
+      isHome,
+      projectKind: fields.projectKind,
+      workspaceKind: fields.workspaceKind,
+      currentBranch: fields.currentBranch,
+      defaultBranch: fields.defaultBranch,
+      upstreamRef: fields.upstreamRef,
+      hasPullRequest: fields.hasPullRequest,
+    }).allowed;
+  }, [fields, isHome]);
   const isCompact = useIsCompactFormFactor();
   const persistenceKey =
     serverId && fields
@@ -293,6 +315,7 @@ export function useWorkspaceCommandCenterActions(): void {
         currentBranch,
         isPinned,
         isHome,
+        canRenameBranch,
         labelCatalog,
         dispatch: (action) => {
           clearCommandCenterFocusRestoreElement();
@@ -306,6 +329,7 @@ export function useWorkspaceCommandCenterActions(): void {
     [
       activeTabIndex,
       activeTabKind,
+      canRenameBranch,
       canShowSetup,
       copyBranchName,
       copyPath,

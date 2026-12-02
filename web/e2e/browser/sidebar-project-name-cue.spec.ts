@@ -7,7 +7,7 @@ import { getServerId } from "../support/helpers/server-id";
 import {
   closeSidebarDisplayPreferences,
   openSidebarDisplayPage,
-  selectSidebarStatusGrouping,
+  pinWorkspaceFromSidebar,
 } from "../support/helpers/sidebar";
 import { waitForSidebarHydration } from "../support/helpers/workspace-ui";
 import type { SeededWorkspace } from "../support/helpers/seed-client";
@@ -105,9 +105,9 @@ test.describe("Sidebar same-name project cue", () => {
     }
   });
 
-  test("carries the cue into status grouping, where no project row exists", async ({ page }) => {
-    const first = await seedWorkspace({ repoPrefix: "cue-status-a-", git: false });
-    const second = await seedWorkspace({ repoPrefix: "cue-status-b-", git: false });
+  test("carries the cue into pinned rows, where no project header row exists", async ({ page }) => {
+    const first = await seedWorkspace({ repoPrefix: "cue-pinned-a-", git: false });
+    const second = await seedWorkspace({ repoPrefix: "cue-pinned-b-", git: false });
 
     try {
       await renameSeededProject(first, COLLIDING_NAME);
@@ -116,19 +116,15 @@ test.describe("Sidebar same-name project cue", () => {
       await gotoAppShell(page);
       await waitForSidebarHydration(page);
 
-      // The project item is off by default; status rows only name their project when it is on.
-      await openSidebarDisplayPage(page, "sidebar-display-show");
-      await page.getByTestId("sidebar-row-item-project").click();
-      await closeSidebarDisplayPreferences(page);
+      // Pinning moves both rows out of their Done Project blocks into Pinned, where each detached
+      // row renders its own project item and collision cue.
+      await pinWorkspaceFromSidebar(page, first.workspaceId);
+      await pinWorkspaceFromSidebar(page, second.workspaceId);
 
-      await selectSidebarStatusGrouping(page);
-
-      // Status grouping renders workspace rows with no project header above them, so the cue has
-      // to ride on the row's own name. Both rows are in one bucket (neither has an agent running).
       for (const workspace of [first, second]) {
-        const row = page.getByTestId(
-          `sidebar-workspace-row-${getServerId()}:${workspace.workspaceId}`,
-        );
+        const row = page
+          .getByTestId("sidebar-pinned-section")
+          .getByTestId(`sidebar-workspace-row-${getServerId()}:${workspace.workspaceId}`);
         await expect(row).toBeVisible({ timeout: 30_000 });
         const cue = row.getByTestId("sidebar-workspace-project-cue");
         await expect(cue).toBeVisible();

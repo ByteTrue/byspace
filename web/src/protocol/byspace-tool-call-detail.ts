@@ -95,7 +95,6 @@ const TOOL_SPECS: Readonly<Record<string, ToolDetailSpec>> = {
     inputOrder: ["workspaceId"],
     outputFields: ["workspaceId", "archivedAgentIds", "removedDirectory"],
   },
-  rename_workspace: { inputOrder: ["title", "workspaceId"] },
   create_agent: {
     promptField: "initialPrompt",
     inputOrder: AGENT_FIELDS,

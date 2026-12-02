@@ -74,13 +74,17 @@ export function resolveSidebarProjectLocalPath(
   return project.hosts.find((host) => host.serverId === localServerId)?.iconWorkingDir.trim() ?? "";
 }
 
-// Every host runs multiple independent workspaces per directory, so any host
-// carrying the project can host a brand-new workspace.
+// Under 1:1 per directory, git projects can always add another worktree, while
+// non-git projects can host at most one active workspace per host placement.
 function resolveNewWorkspaceTarget(
   project: SidebarProjectEntry,
   preferredServerIds: readonly string[],
 ): SidebarProjectHostTarget | null {
-  const eligibleHosts = project.hosts;
+  const eligibleHosts = project.hosts.filter(
+    (host) =>
+      host.worktreeSupport !== "unsupported" ||
+      !project.workspaces.some((workspace) => workspace.serverId === host.serverId),
+  );
   // The trailing action's host becomes the new-workspace route's serverId, and the
   // screen's resolver honors a known route serverId unconditionally — so the 062
   // default-host preference (project pin, then the local daemon host) has to be

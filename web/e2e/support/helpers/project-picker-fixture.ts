@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import type { SeedDaemonClient } from "./seed-client";
+import { TEMP_CLEANUP_RETRIES, TEMP_CLEANUP_RETRY_DELAY_MS } from "./workspace";
 
 export interface ProjectPickerFixture {
   projectPath: string;
@@ -27,7 +28,13 @@ export async function createProjectPickerFixture(): Promise<ProjectPickerFixture
       projectName: path.basename(projectPath),
       fuzzyQuery: `bsdfzt${nonce}`,
     },
-    removeDirectory: () => rm(root, { recursive: true, force: true }),
+    removeDirectory: () =>
+      rm(root, {
+        recursive: true,
+        force: true,
+        maxRetries: TEMP_CLEANUP_RETRIES,
+        retryDelay: TEMP_CLEANUP_RETRY_DELAY_MS,
+      }),
   };
 }
 

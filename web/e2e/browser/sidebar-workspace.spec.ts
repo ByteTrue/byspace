@@ -12,7 +12,6 @@ import {
 import { seedWorkspace } from "../support/helpers/seed-client";
 import { expectWorkspaceHeader } from "../support/helpers/workspace-ui";
 import { getServerId } from "../support/helpers/server-id";
-import { projectEquivalenceViewKey } from "../support/helpers/project-view-key";
 import { escapeRegex } from "../support/helpers/regex";
 import { openFilesPanel } from "../support/helpers/workspace-tabs";
 import { pinnedSidebar, topLevelNavItem } from "../support/helpers/sidebar-chrome";
@@ -385,32 +384,34 @@ test.describe("Half-screen desktop layout", () => {
   test.use({ viewport: { width: 800, height: 982 } });
 
   test("keeps the sidebar scroll position across close and reopen", async ({ page }) => {
+    test.setTimeout(180_000);
     const workspace = await seedWorkspace({ repoPrefix: "sidebar-retained-scroll-" });
 
+    const createdWorktreeIds: string[] = [];
     try {
       let lastWorkspaceId = workspace.workspaceId;
       for (let index = 0; index < 28; index += 1) {
         const created = await workspace.client.createWorkspace({
           source: {
-            kind: "directory",
-            path: workspace.repoPath,
+            kind: "worktree",
+            cwd: workspace.repoPath,
             projectId: workspace.projectId,
+            action: "branch-off",
+            baseBranch: "main",
+            worktreeSlug: `retained-${index + 1}`,
           },
-          title: `Retained sidebar ${index + 1}`,
         });
         if (!created.workspace) {
           throw new Error(created.error ?? "Failed to fill the retained sidebar");
         }
+        createdWorktreeIds.push(created.workspace.id);
         lastWorkspaceId = created.workspace.id;
       }
 
       await gotoAppShell(page);
-      await page
-        .getByTestId(`sidebar-project-show-more-${projectEquivalenceViewKey(workspace.projectKey)}`)
-        .click();
       await waitForSidebarWorkspace(page, lastWorkspaceId);
 
-      const sidebarScroll = page.getByTestId("sidebar-project-workspace-list-scroll");
+      const sidebarScroll = page.getByTestId("sidebar-workspace-list-scroll");
       // Halfway down rather than a fixed offset, so the row height does not decide whether the
       // list can scroll that far.
       const scrollTop = await sidebarScroll.evaluate((element) => {
@@ -426,6 +427,9 @@ test.describe("Half-screen desktop layout", () => {
       await expect(pinnedSidebar(page)).toHaveCount(1);
       await expect(sidebarScroll).toHaveJSProperty("scrollTop", scrollTop);
     } finally {
+      for (const workspaceId of createdWorktreeIds) {
+        await workspace.client.archiveWorkspace(workspaceId).catch(() => undefined);
+      }
       await workspace.cleanup();
     }
   });
@@ -447,7 +451,7 @@ test.describe("Half-screen desktop layout", () => {
   test("lists top toolbar icons and More menu above the workspace list", async ({ page }) => {
     await gotoAppShell(page);
     await expect(pinnedSidebar(page)).toBeVisible();
-    const list = page.getByTestId("sidebar-project-workspace-list-scroll");
+    const list = page.getByTestId("sidebar-workspace-list-scroll");
     const listTop = (await list.boundingBox())?.y ?? 0;
     for (const testID of ["sidebar-add-project", "sidebar-search", "sidebar-nav-more"]) {
       const row = topLevelNavItem(page, testID);

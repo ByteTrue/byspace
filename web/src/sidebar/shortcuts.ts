@@ -12,7 +12,6 @@ export interface SidebarShortcutModel {
 
 export interface SidebarShortcutSection {
   workspaces: readonly SidebarWorkspacePlacement[];
-  collapsed?: boolean;
 }
 
 function createShortcutTarget(
@@ -33,10 +32,6 @@ export function buildSidebarShortcutSections(input: {
   const shortcutIndexByWorkspaceKey = new Map<string, number>();
 
   for (const section of input.sections) {
-    if (section.collapsed) {
-      continue;
-    }
-
     for (const workspace of section.workspaces) {
       if (shortcutTargets.length >= maxShortcuts) {
         break;

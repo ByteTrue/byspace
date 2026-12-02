@@ -51,7 +51,6 @@ import {
   type LocalGhPrFixture,
 } from "../support/helpers/github-fixtures";
 import { getServerId } from "../support/helpers/server-id";
-import { selectSidebarStatusGrouping } from "../support/helpers/sidebar";
 import { getE2EDaemonPort } from "../support/helpers/daemon-port";
 import { chooseAddProjectMethod, expectAddProjectPage } from "../support/helpers/add-project-flow";
 import { seedSavedSettingsHosts } from "../support/helpers/settings";
@@ -78,11 +77,6 @@ interface WorkspaceStatusGroupEvent {
   at: number;
 }
 
-async function switchSidebarToStatusGrouping(page: import("@playwright/test").Page) {
-  await selectSidebarStatusGrouping(page);
-  await expect(page.getByTestId("sidebar-status-group-done")).toBeVisible({ timeout: 30_000 });
-}
-
 async function startTrackingSidebarStatusGroups(page: import("@playwright/test").Page) {
   await page.evaluate(() => {
     interface StatusGroupEvent {
@@ -99,37 +93,49 @@ async function startTrackingSidebarStatusGroups(page: import("@playwright/test")
     win.__workspaceStatusGroupEvents = [];
     win.__workspaceStatusGroupObserver?.disconnect();
 
-    const capture = () => {
+    const recordRow = (row: HTMLElement, bucket: string, label: string) => {
       const events = win.__workspaceStatusGroupEvents;
       if (!events) return;
+      const rowTestId = row.getAttribute("data-testid");
+      if (!rowTestId) return;
+      const indicatorTestId =
+        row
+          .querySelector<HTMLElement>('[data-testid^="workspace-status-indicator-"]')
+          ?.getAttribute("data-testid") ?? null;
+      const last = events.at(-1);
+      if (
+        last?.rowTestId === rowTestId &&
+        last.bucket === bucket &&
+        last.indicatorTestId === indicatorTestId
+      ) {
+        return;
+      }
+      events.push({ rowTestId, bucket, indicatorTestId, label, at: performance.now() });
+    };
+
+    const capture = () => {
       const groups = document.querySelectorAll<HTMLElement>(
-        '[data-testid^="sidebar-status-group-"]',
+        '[data-testid^="sidebar-status-group-rows-"]',
       );
-      for (const group of groups) {
-        const groupTestId = group.getAttribute("data-testid") ?? "";
-        const bucket = groupTestId.replace("sidebar-status-group-", "");
-        // Headers only; each group's rows sit in its own rows container, whatever the nesting.
-        if (bucket.startsWith("rows-") || bucket.startsWith("show-more-")) continue;
-        const label = group.textContent ?? "";
-        const block = document.querySelector(`[data-testid="sidebar-status-group-rows-${bucket}"]`);
-        if (!block) continue;
-        const rows = block.querySelectorAll<HTMLElement>('[data-testid^="sidebar-workspace-row-"]');
-        for (const row of rows) {
-          const rowTestId = row.getAttribute("data-testid");
-          if (!rowTestId) continue;
-          const indicatorTestId =
-            row
-              .querySelector<HTMLElement>('[data-testid^="workspace-status-indicator-"]')
-              ?.getAttribute("data-testid") ?? null;
-          const last = events.at(-1);
-          if (
-            last?.rowTestId === rowTestId &&
-            last.bucket === bucket &&
-            last.indicatorTestId === indicatorTestId
-          ) {
-            continue;
-          }
-          events.push({ rowTestId, bucket, indicatorTestId, label, at: performance.now() });
+      for (const block of groups) {
+        const rowsTestId = block.getAttribute("data-testid") ?? "";
+        const bucket = rowsTestId.replace("sidebar-status-group-rows-", "");
+        const header = document.querySelector(`[data-testid="sidebar-status-group-${bucket}"]`);
+        const label = header?.textContent ?? bucket;
+        for (const row of block.querySelectorAll<HTMLElement>(
+          '[data-testid^="sidebar-workspace-row-"]',
+        )) {
+          recordRow(row, bucket, label);
+        }
+      }
+      const doneLists = document.querySelectorAll<HTMLElement>(
+        '[data-testid^="sidebar-workspace-list-"]:not([data-testid="sidebar-workspace-list-scroll"])',
+      );
+      for (const list of doneLists) {
+        for (const row of list.querySelectorAll<HTMLElement>(
+          '[data-testid^="sidebar-workspace-row-"]',
+        )) {
+          recordRow(row, "done", "Done");
         }
       }
     };
@@ -609,7 +615,6 @@ test.describe("New workspace flow", () => {
         subtitle: openedProject.projectDisplayName,
       });
 
-      await switchSidebarToStatusGrouping(page);
       await startTrackingSidebarStatusGroups(page);
 
       await openGlobalNewWorkspaceComposer(page);
@@ -638,7 +643,7 @@ test.describe("New workspace flow", () => {
     }
   });
 
-  test("new workspace without an initial agent appears in the Done status group", async ({
+  test("new workspace without an initial agent lands directly in its Done Project block", async ({
     page,
   }) => {
     const serverId = getServerId();
@@ -662,7 +667,6 @@ test.describe("New workspace flow", () => {
         subtitle: openedProject.projectDisplayName,
       });
 
-      await switchSidebarToStatusGrouping(page);
       await startTrackingSidebarStatusGroups(page);
 
       await openGlobalNewWorkspaceComposer(page);
@@ -951,9 +955,10 @@ test.describe("New workspace flow", () => {
       prs: [{ title: "Review selected start ref", state: "open" }],
     });
     const pr = ghRepo.prs[0]!;
+    const defaultClone = await cloneGithubRepoDefaultBranchOnly(ghRepo);
 
     try {
-      const openedProject = await openProjectViaDaemon(client, pr.localPath);
+      const openedProject = await openProjectViaDaemon(client, defaultClone.path);
       localWorkspaceIds.add(openedProject.workspaceId);
 
       await gotoAppShell(page);
@@ -976,6 +981,7 @@ test.describe("New workspace flow", () => {
         title: pr.title,
       });
     } finally {
+      await defaultClone.cleanup();
       await ghRepo.cleanup();
     }
   });
@@ -1128,5 +1134,49 @@ test.describe("New workspace flow", () => {
       await mainCheckout?.cleanup();
       await ghRepo.cleanup();
     }
+  });
+
+  test("filters PR checkout items whose head branch is occupied while keeping main available for branch-off", async ({
+    page,
+  }) => {
+    const fixture = await createLocalGithubPrFixture();
+    localGithubFixtures.add(fixture);
+    const { pr, mainCheckout } = fixture;
+
+    const openedProject = await openProjectViaDaemon(client, mainCheckout.path);
+    localWorkspaceIds.add(openedProject.workspaceId);
+    localProjectIds.add(openedProject.projectId);
+
+    // Check out the PR's head branch name in an active worktree so it is occupied on disk and in daemon store.
+    const occupying = await client.createWorkspace({
+      source: {
+        kind: "worktree",
+        cwd: mainCheckout.path,
+        projectId: openedProject.projectId,
+        action: "branch-off",
+        baseBranch: "main",
+        worktreeSlug: pr.branch,
+      },
+    });
+    if (!occupying.workspace) {
+      throw new Error(occupying.error ?? "Failed to create occupying worktree for PR head branch");
+    }
+    createdWorktreeDirectories.add(occupying.workspace.workspaceDirectory);
+
+    await gotoAppShell(page);
+    await waitForSidebarHydration(page);
+    await openNewWorkspaceComposer(page, {
+      projectKey: openedProject.projectKey,
+      projectDisplayName: openedProject.projectDisplayName,
+    });
+    await selectWorkspaceIsolation(page, "worktree");
+    await openStartingRefPicker(page);
+
+    // Main stays available for branch-off even though mainCheckout is on main,
+    // while the PR whose head branch is occupied is filtered from checkout options.
+    await expect(page.getByTestId("new-workspace-ref-picker-branch-main")).toBeVisible({
+      timeout: 30_000,
+    });
+    await expect(page.getByTestId(`new-workspace-ref-picker-pr-${pr.number}`)).toHaveCount(0);
   });
 });

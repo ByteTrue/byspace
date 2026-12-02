@@ -1,18 +1,39 @@
 // localStorage behind the promise API the app's stores and caches persist through. It is what
 // React Native's AsyncStorage was on the web, which they were written against.
+// Gracefully no-ops outside a browser (Node / Vitest without --localstorage-file) without retaining
+// module-global state across unrelated tests.
+function browserStorage(): Storage | null {
+  try {
+    return typeof window !== "undefined" && window.localStorage ? window.localStorage : null;
+  } catch {
+    return null;
+  }
+}
+
 const localStorageAsync = {
-  getItem: async (key: string): Promise<string | null> => window.localStorage.getItem(key),
+  getItem: async (key: string): Promise<string | null> => {
+    return browserStorage()?.getItem(key) ?? null;
+  },
   setItem: async (key: string, value: string): Promise<void> => {
-    window.localStorage.setItem(key, value);
+    browserStorage()?.setItem(key, value);
   },
   removeItem: async (key: string): Promise<void> => {
-    window.localStorage.removeItem(key);
+    browserStorage()?.removeItem(key);
   },
-  getAllKeys: async (): Promise<string[]> => Object.keys(window.localStorage),
-  multiGet: async (keys: readonly string[]): Promise<Array<[string, string | null]>> =>
-    keys.map((key) => [key, window.localStorage.getItem(key)]),
+  getAllKeys: async (): Promise<string[]> => {
+    const storage = browserStorage();
+    return storage ? Object.keys(storage) : [];
+  },
+  multiGet: async (keys: readonly string[]): Promise<Array<[string, string | null]>> => {
+    const storage = browserStorage();
+    return keys.map((key) => [key, storage?.getItem(key) ?? null]);
+  },
   multiRemove: async (keys: readonly string[]): Promise<void> => {
-    for (const key of keys) window.localStorage.removeItem(key);
+    const storage = browserStorage();
+    if (!storage) return;
+    for (const key of keys) {
+      storage.removeItem(key);
+    }
   },
 };
 

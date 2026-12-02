@@ -16,7 +16,6 @@ import type { WorkspaceServiceSummary } from "./service-summary";
  * carries.
  */
 export type MetaRowItem =
-  | { kind: "branch"; name: string }
   /**
    * `cue` is the same "which one is this" line a project row carries under its title, for the
    * modes that have no project row. It rides on the name rather than beside it as a peer: it
@@ -40,7 +39,6 @@ export type MetaRowItem =
  * has no badge to hand down, so by the time a row sees one it is meant to be drawn.
  */
 export function selectMetaRowItems(input: {
-  currentBranch: string | null;
   projectName: string | null;
   /**
    * The same-name disambiguation line, when this project's name collides with another visible
@@ -56,7 +54,6 @@ export function selectMetaRowItems(input: {
   checksDisplay: SidebarChecksDisplay;
 }): MetaRowItem[] {
   const {
-    currentBranch,
     projectName,
     projectNameCue,
     hasHostBadge,
@@ -68,10 +65,7 @@ export function selectMetaRowItems(input: {
   } = input;
   const items: MetaRowItem[] = [];
 
-  if (currentBranch && visible.branch) {
-    items.push({ kind: "branch", name: currentBranch });
-  }
-  if (projectName && visible.project) {
+  if (projectName) {
     items.push({ kind: "project", name: projectName, cue: projectNameCue ?? null });
   }
   if (hasHostBadge) {

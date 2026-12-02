@@ -18,7 +18,6 @@ test.describe("Settings host selection", () => {
     const remoteWorkspace = await seedWorkspace({
       port: remoteDaemon.port,
       repoPrefix: "settings-host-selection-remote-workspace-",
-      title: "Remote workspace",
     });
 
     try {

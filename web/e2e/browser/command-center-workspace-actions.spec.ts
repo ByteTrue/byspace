@@ -13,16 +13,14 @@ import { seedWorkspace } from "../support/helpers/seed-client";
 test("workspace actions use the Git policy and dispatch through the active workspace", async ({
   page,
 }) => {
-  const title = "Command Center Workspace Actions";
   const seeded = await seedWorkspace({
     repoPrefix: "command-center-workspace-actions-",
-    title,
   });
 
   try {
     await makeWorkspacePrimaryGitActionCommit(seeded);
     await gotoAppShell(page);
-    await openWorkspaceFromCommandCenter(page, seeded, title);
+    await openWorkspaceFromCommandCenter(page, seeded, seeded.projectDisplayName);
 
     const panel = await openCommandCenter(page);
     await expectDefaultWorkspaceActions(panel);

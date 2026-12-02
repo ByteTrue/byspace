@@ -20,7 +20,6 @@ function workspace(
     projectKind: "git",
     workspaceKind: "worktree",
     name: workspaceId,
-    title: null,
     pinnedAt,
     labels,
     currentBranch: "main",

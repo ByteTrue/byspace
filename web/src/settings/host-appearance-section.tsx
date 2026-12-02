@@ -262,7 +262,6 @@ function BadgePreview({
         {t("settings.host.appearance.preview.workspaceName")}
       </span>
       <WorkspaceMetaRow
-        currentBranch={null}
         projectName={null}
         hostBadge={hostBadge}
         prHint={null}

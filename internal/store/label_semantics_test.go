@@ -2,7 +2,6 @@ package store
 
 import (
 	"errors"
-	"fmt"
 	"slices"
 	"testing"
 )
@@ -15,8 +14,8 @@ func newLabelStore(t *testing.T, n int) (*Store, []string) {
 	t.Helper()
 	st := New(t.TempDir())
 	ids := make([]string, 0, n)
-	for i := range n {
-		_, workspace, err := st.CreateWorkspaceForDirectory(t.TempDir(), fmt.Sprintf("ws %d", i), "")
+	for range n {
+		_, workspace, err := st.CreateWorkspaceForDirectory(t.TempDir(), "")
 		if err != nil {
 			t.Fatalf("create workspace: %v", err)
 		}
