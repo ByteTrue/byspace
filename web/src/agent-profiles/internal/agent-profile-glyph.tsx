@@ -42,6 +42,7 @@ import {
 import { identityForeground } from "@/styles/identity-colors";
 import { ICON_SIZE } from "@/styles/theme";
 import { useThemeObject } from "@/app/theme-object";
+import { getProviderIcon } from "@/widgets/provider-icons";
 
 const ICONS: Record<AgentProfileIconKey, LucideIcon> = {
   code: Code,
@@ -82,20 +83,34 @@ export function useAgentProfileColorValue(color: AgentProfileColor): string {
 }
 
 /**
- * How a profile is drawn everywhere it appears — settings list, model picker,
- * and the picker grid's own cells. One component so the three can't drift.
+ * How a profile is drawn everywhere it appears — settings roster, model picker,
+ * drawer/sheet header, and the picker grid's own cells. When no custom icon is
+ * chosen and a provider is known, it falls back to that provider's mark instead
+ * of repeating identical generic stars across every row.
  */
 export function AgentProfileGlyph({
   icon,
   color,
+  provider,
+  serverId,
   size = ICON_SIZE.md,
 }: {
   icon?: string | undefined;
   color?: string | undefined;
+  provider?: string | undefined;
+  serverId?: string | null | undefined;
   size?: number;
 }) {
   const iconKey = resolveAgentProfileIconKey(icon);
   const colorValue = useAgentProfileColorValue(resolveAgentProfileColor(color));
-  const Icon = iconKey ? ICONS[iconKey] : Star;
-  return <Icon size={size} color={colorValue} />;
+  if (iconKey) {
+    const Icon = ICONS[iconKey];
+    return <Icon size={size} color={colorValue} />;
+  }
+  const trimmedProvider = provider?.trim();
+  if (trimmedProvider) {
+    const ProviderIcon = getProviderIcon(trimmedProvider, serverId);
+    return <ProviderIcon size={size} color={colorValue} />;
+  }
+  return <Star size={size} color={colorValue} />;
 }

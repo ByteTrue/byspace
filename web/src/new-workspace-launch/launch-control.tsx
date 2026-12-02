@@ -124,7 +124,7 @@ export function LaunchControl({
     [onChange],
   );
   const openProfileSettings = useCallback(() => {
-    router.push(buildSettingsHostSectionRoute(serverId, "agents"));
+    router.push(buildSettingsHostSectionRoute(serverId, "terminals"));
   }, [router, serverId]);
 
   return (

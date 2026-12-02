@@ -7,8 +7,8 @@ import {
   GitPullRequest,
   GitPullRequestClosed,
   Globe,
-  Server,
 } from "lucide-react";
+import { HostIconGlyph } from "@/hosts/host-icon-glyph";
 import { useTranslation } from "react-i18next";
 import { workspaceLabelKey, type WorkspaceLabelDefinition } from "@/protocol/workspace-labels";
 import { useSidebarMetaPreferences } from "@/sidebar/display-preferences/model";
@@ -133,8 +133,7 @@ export function HostBadge({ badge }: { badge: HostBadgeModel }) {
       data-testid={`host-badge-${badge.serverId}`}
       aria-label={badge.label}
     >
-      {/* The colour as the glyph's stroke, as the Expo app's badge draws it. */}
-      <Server className="size-3 shrink-0 text-muted-foreground" color={color} />
+      <HostIconGlyph icon={badge.icon} color={badge.color} size={12} className="shrink-0" />
       {badge.showLabel ? (
         <span className="truncate" style={colorStyle}>
           {badge.label}

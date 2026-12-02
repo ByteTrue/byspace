@@ -8,7 +8,9 @@ import {
   FilePlus,
   FileText,
   FolderMinus,
+  FolderOpen,
   FolderPlus,
+  FolderTree,
   MessageSquarePlus,
   Pencil,
   Trash2,
@@ -51,8 +53,12 @@ interface FileActionsContextMenuContentProps {
   onOpenInEditor?: () => void;
   editorTargetName?: string;
   onOpenToSide?: () => void;
+  /** Only for a row listed outside the tree, such as a filter match. */
+  onRevealInFiles?: () => void;
   onCopyPath?: () => void;
   onCopyRelativePath?: () => void;
+  onReveal?: () => void;
+  revealTargetName?: string;
   onDownload?: () => void;
   onAddToChat?: () => void;
   onNewFile?: () => void;
@@ -76,8 +82,11 @@ export function FileActionsContextMenuContent({
   onOpenInEditor,
   editorTargetName,
   onOpenToSide,
+  onRevealInFiles,
   onCopyPath,
   onCopyRelativePath,
+  onReveal,
+  revealTargetName,
   onDownload,
   onAddToChat,
   onNewFile,
@@ -149,6 +158,12 @@ export function FileActionsContextMenuContent({
         label: t("workspace.fileActions.openToSide"),
         icon: ArrowRightToLine,
       }),
+      optionalFileAction(true, onRevealInFiles, {
+        key: "reveal-in-files",
+        group: "open",
+        label: t("workspace.fileActions.revealInFiles"),
+        icon: FolderTree,
+      }),
       onCopyPath
         ? {
             key: "copy-path",
@@ -165,6 +180,15 @@ export function FileActionsContextMenuContent({
             label: t("workspace.fileActions.copyRelativePath"),
             icon: Copy,
             onSelect: onCopyRelativePath,
+          }
+        : null,
+      onReveal && revealTargetName
+        ? {
+            key: "reveal",
+            group: "reference",
+            label: t("workspace.fileActions.revealIn", { target: revealTargetName }),
+            icon: FolderOpen,
+            onSelect: onReveal,
           }
         : null,
       availableFile && onDownload
@@ -247,7 +271,10 @@ export function FileActionsContextMenuContent({
     openInEditorAction,
     onOpenToSide,
     onRename,
+    onReveal,
+    onRevealInFiles,
     onRevert,
+    revealTargetName,
     t,
     testIDPrefix,
   ]);

@@ -24,10 +24,19 @@ import { Spinner } from "@/ui/spinner";
 import { focusWithRetries } from "@/platform/web-focus";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import * as Clipboard from "@/platform/clipboard";
-import { ChevronDown, Eye, EyeOff, FilePlus, FolderPlus, RotateCw } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronRight,
+  Eye,
+  EyeOff,
+  FilePlus,
+  FolderPlus,
+  RotateCw,
+} from "lucide-react";
 import { MaterialFileIcon } from "@/widgets/material-file-icon";
 import {
   TreeChevron,
+  TreeIndentGuides,
   treeRowPaddingLeft,
   workspaceTreeRowClassNames,
   WORKSPACE_TREE_ICON_SIZE,
@@ -48,6 +57,16 @@ import { FileActionsContextMenuContent } from "@/components/file-actions-menu";
 import { useFileDownload } from "@/hooks/use-file-download";
 import { useFileExplorerActions } from "@/file-explorer/use-file-explorer-actions";
 import { buildWorkspaceExplorerStateKey } from "@/file-explorer/use-file-explorer-actions";
+import {
+  clearFileFilter,
+  FileFilterField,
+  FileFilterResults,
+  useFileFilterQuery,
+  useRefreshFileFilterResults,
+  type FileFilterMatch,
+} from "@/file-explorer/filter";
+import { useScrollToRevealedEntry } from "@/file-explorer/use-scroll-to-revealed-entry";
+import { useWorkspaceFileActions, type WorkspaceFileCommands } from "@/workspace/file-actions";
 import { usePanelStore, type ExpandedPathsUpdate, type SortOption } from "@/stores/panel-store";
 import { buildAbsoluteExplorerPath } from "@/file-explorer/explorer-paths";
 import { isHiddenExplorerPath } from "@/file-explorer/visibility";
@@ -120,6 +139,7 @@ interface TreeRowItemProps {
   onRenameEntry?: (entry: ExplorerEntry) => void;
   onDuplicateEntry?: (entry: ExplorerEntry) => void;
   onDeleteEntry?: (entry: ExplorerEntry) => void;
+  fileActions: WorkspaceFileCommands;
   testID?: string;
 }
 
@@ -221,6 +241,7 @@ function EntryNameInputRow({
 
   return (
     <div className={workspaceTreeRowClassNames.row} style={rowStyle}>
+      <TreeIndentGuides depth={depth} />
       <div className="flex min-w-0 flex-1 items-center gap-2">
         <span className="flex size-4 shrink-0 items-center justify-center">
           {kind === "directory" ? (
@@ -272,6 +293,7 @@ function TreeRowItem({
   onRenameEntry,
   onDuplicateEntry,
   onDeleteEntry,
+  fileActions,
   testID,
 }: TreeRowItemProps) {
   const isDirectory = entry.kind === "directory";
@@ -339,6 +361,12 @@ function TreeRowItem({
     onDeleteEntry?.(entry);
   }, [onDeleteEntry, entry]);
 
+  const handleReveal = useCallback(() => {
+    if (fileActions.revealInFileManager) {
+      void fileActions.revealInFileManager(entry.path);
+    }
+  }, [entry.path, fileActions]);
+
   return (
     <ContextMenu>
       <ContextMenuTrigger
@@ -355,6 +383,7 @@ function TreeRowItem({
         aria-selected={isSelected}
         testID={testID}
       >
+        <TreeIndentGuides depth={depth} />
         <div
           ref={dragSourceRef as RefCallback<HTMLDivElement>}
           className="flex min-w-0 flex-1 items-center gap-2"
@@ -381,12 +410,155 @@ function TreeRowItem({
         fileKind={entry.kind}
         onCopyPath={handleCopy}
         onCopyRelativePath={handleCopyRelativePath}
+        onReveal={fileActions.revealTargetName ? handleReveal : undefined}
+        revealTargetName={fileActions.revealTargetName ?? undefined}
         onDownload={handleDownload}
         onAddToChat={onAddToChat ? handleAddToChat : undefined}
         onOpenToSide={!isDirectory && onOpenFileToSide ? handleOpenToSide : undefined}
         onNewFile={onNewEntry ? handleNewFile : undefined}
         onNewFolder={onNewEntry ? handleNewFolder : undefined}
         onCollapseFolder={isDirectory && isExpanded ? handleCollapseDirectory : undefined}
+        onRename={onRenameEntry ? handleRename : undefined}
+        onDuplicate={onDuplicateEntry ? handleDuplicate : undefined}
+        onDelete={onDeleteEntry ? handleDelete : undefined}
+        testIDPrefix={testID}
+      />
+    </ContextMenu>
+  );
+}
+
+function FilterMatchRowItem({
+  serverId,
+  workspaceId,
+  match,
+  isSelected,
+  fileActions,
+  onPress,
+  onSelect,
+  onRevealInFiles,
+  onOpenFile,
+  onOpenFileToSide,
+  onAddToChat,
+  onRenameEntry,
+  onDuplicateEntry,
+  onDeleteEntry,
+}: {
+  serverId: string;
+  workspaceId?: string | null;
+  match: FileFilterMatch;
+  isSelected: boolean;
+  fileActions: WorkspaceFileCommands;
+  onPress: (match: FileFilterMatch) => void;
+  onSelect: (entry: ExplorerEntry) => void;
+  onRevealInFiles: (match: FileFilterMatch) => void;
+  onOpenFile?: (path: string) => void;
+  onOpenFileToSide?: (path: string) => void;
+  onAddToChat?: (path: string) => void;
+  onRenameEntry?: (match: FileFilterMatch) => void;
+  onDuplicateEntry?: (entry: ExplorerEntry) => void;
+  onDeleteEntry?: (entry: ExplorerEntry) => void;
+}) {
+  const isDirectory = match.kind === "directory";
+  const entry = useMemo<ExplorerEntry>(
+    () => ({ name: match.name, path: match.path, kind: match.kind, size: 0, modifiedAt: "" }),
+    [match.kind, match.name, match.path],
+  );
+  const testID = `file-filter-row-${match.path}`;
+  const dragSourceRef = useWorkspaceFileDragSource({
+    enabled: !isDirectory,
+    serverId,
+    workspaceId,
+    path: match.path,
+  });
+
+  const handlePress = useCallback(() => {
+    const selection = window.getSelection();
+    if (selection && !selection.isCollapsed && selection.toString().length > 0) {
+      return;
+    }
+    onPress(match);
+  }, [match, onPress]);
+  const handleSelect = useCallback(() => onSelect(entry), [entry, onSelect]);
+  const handleOpen = useCallback(() => onOpenFile?.(match.path), [match.path, onOpenFile]);
+  const handleOpenToSide = useCallback(
+    () => onOpenFileToSide?.(match.path),
+    [match.path, onOpenFileToSide],
+  );
+  const handleRevealInFiles = useCallback(() => onRevealInFiles(match), [match, onRevealInFiles]);
+  const handleCopyPath = useCallback(
+    () => void fileActions.copyPath(match.path),
+    [fileActions, match.path],
+  );
+  const handleCopyRelativePath = useCallback(
+    () => void fileActions.copyRelativePath(match.path),
+    [fileActions, match.path],
+  );
+  const handleReveal = useCallback(() => {
+    if (fileActions.revealInFileManager) {
+      void fileActions.revealInFileManager(match.path);
+    }
+  }, [fileActions, match.path]);
+  const handleDownload = useCallback(
+    () => fileActions.download(match.path),
+    [fileActions, match.path],
+  );
+  const handleAddToChat = useCallback(() => onAddToChat?.(match.path), [match.path, onAddToChat]);
+  const handleRename = useCallback(() => onRenameEntry?.(match), [match, onRenameEntry]);
+  const handleDuplicate = useCallback(() => onDuplicateEntry?.(entry), [entry, onDuplicateEntry]);
+  const handleDelete = useCallback(() => onDeleteEntry?.(entry), [entry, onDeleteEntry]);
+
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger
+        onPress={handlePress}
+        onLongPress={handleSelect}
+        onContextMenu={handleSelect}
+        className={cn(
+          workspaceTreeRowClassNames.row,
+          workspaceTreeRowClassNames.hoverable,
+          "cursor-pointer px-2 outline-none focus-visible:bg-sidebar-accent",
+          isSelected && workspaceTreeRowClassNames.active,
+        )}
+        aria-selected={isSelected}
+        testID={testID}
+      >
+        <div
+          ref={dragSourceRef as RefCallback<HTMLDivElement>}
+          className="flex min-w-0 flex-1 items-center gap-2"
+        >
+          <span className="flex size-4 shrink-0 items-center justify-center">
+            {isDirectory ? (
+              <ChevronRight className="size-3.5 text-muted-foreground" />
+            ) : (
+              <MaterialFileIcon fileName={match.name} size={WORKSPACE_TREE_ICON_SIZE} />
+            )}
+          </span>
+          <span
+            className={cn(
+              "min-w-0 shrink truncate text-sm select-none",
+              workspaceTreeRowClassNames.name,
+            )}
+          >
+            {match.name}
+          </span>
+          {match.directory ? (
+            <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground/75 select-none">
+              {match.directory}
+            </span>
+          ) : null}
+        </div>
+      </ContextMenuTrigger>
+      <FileActionsContextMenuContent
+        fileKind={match.kind}
+        onOpenFile={!isDirectory && onOpenFile ? handleOpen : undefined}
+        onOpenToSide={!isDirectory && onOpenFileToSide ? handleOpenToSide : undefined}
+        onRevealInFiles={handleRevealInFiles}
+        onCopyPath={handleCopyPath}
+        onCopyRelativePath={handleCopyRelativePath}
+        onReveal={fileActions.revealTargetName ? handleReveal : undefined}
+        revealTargetName={fileActions.revealTargetName ?? undefined}
+        onDownload={!isDirectory ? handleDownload : undefined}
+        onAddToChat={!isDirectory && onAddToChat ? handleAddToChat : undefined}
         onRename={onRenameEntry ? handleRename : undefined}
         onDuplicate={onDuplicateEntry ? handleDuplicate : undefined}
         onDelete={onDeleteEntry ? handleDelete : undefined}
@@ -434,6 +606,8 @@ export function FileExplorerPane({
 
   const {
     requestDirectoryListing,
+    revealDirectory,
+    revealEntry,
     createEntry,
     renameEntry,
     duplicateEntry,
@@ -444,6 +618,15 @@ export function FileExplorerPane({
     workspaceId,
     workspaceRoot: normalizedWorkspaceRoot,
   });
+  const fileActions = useWorkspaceFileActions({
+    serverId,
+    workspaceId,
+    workspaceRoot: normalizedWorkspaceRoot,
+  });
+  const filterStateKey = workspaceStateKey ?? "";
+  const filterQuery = useFileFilterQuery(filterStateKey);
+  const isFiltering = filterQuery.trim().length > 0;
+  const refreshFilterResults = useRefreshFileFilterResults(serverId);
   const toast = useToast();
   const [pendingEdit, setPendingEdit] = useState<ExplorerPendingEdit | null>(null);
   const downloadFile = useFileDownload({
@@ -828,15 +1011,17 @@ export function FileExplorerPane({
     workspaceStateKey,
   ]);
 
-  const refreshExplorer = useCallback(
-    () =>
+  const refreshExplorer = useCallback(async () => {
+    await Promise.all([
       refreshExplorerDirectories({
         hasWorkspaceScope,
         expandedPaths,
         requestDirectoryListing,
       }),
-    [expandedPaths, hasWorkspaceScope, requestDirectoryListing],
-  );
+      refreshFilterResults(),
+    ]);
+    return null;
+  }, [expandedPaths, hasWorkspaceScope, refreshFilterResults, requestDirectoryListing]);
   const { refetch: refetchExplorer, isFetching: isRefreshFetching } = useQuery({
     queryKey: ["fileExplorerRefresh", serverId, workspaceStateKey],
     queryFn: refreshExplorer,
@@ -888,6 +1073,107 @@ export function FileExplorerPane({
     });
     return rows;
   }, [pendingEdit, treeRows]);
+
+  const rowPaths = useMemo(
+    () => listRows.map((row) => (row.type === "entry" ? row.row.entry.path : null)),
+    [listRows],
+  );
+  useScrollToRevealedEntry({
+    stateKey: workspaceStateKey,
+    listRef: treeListRef,
+    rowPaths,
+  });
+
+  const handleRevealInFiles = useCallback(
+    (match: FileFilterMatch) => {
+      clearFileFilter(filterStateKey);
+      if (match.kind === "directory") {
+        void revealDirectory(match.path).then((revealed) => {
+          if (!revealed) {
+            toast.error(t("workspace.fileActions.notFoundInFiles"));
+          }
+          return null;
+        });
+        return;
+      }
+      void revealEntry(match.path).then((revealed) => {
+        if (!revealed) {
+          toast.error(t("workspace.fileActions.notFoundInFiles"));
+        }
+        return null;
+      });
+    },
+    [filterStateKey, revealDirectory, revealEntry, t, toast],
+  );
+
+  const handleFilterMatchPress = useCallback(
+    (match: FileFilterMatch) => {
+      selectExplorerEntry(match.path);
+      if (match.kind === "directory") {
+        handleRevealInFiles(match);
+        return;
+      }
+      onOpenFile?.(match.path);
+    },
+    [handleRevealInFiles, onOpenFile, selectExplorerEntry],
+  );
+
+  const handleRenameFromFilter = useCallback(
+    (match: FileFilterMatch) => {
+      clearFileFilter(filterStateKey);
+      const entry: ExplorerEntry = {
+        name: match.name,
+        path: match.path,
+        kind: match.kind,
+        size: 0,
+        modifiedAt: "",
+      };
+      void revealEntry(match.path).then((revealed) => {
+        if (revealed) {
+          setPendingEdit({ type: "rename", entry });
+        }
+        return null;
+      });
+    },
+    [filterStateKey, revealEntry],
+  );
+
+  const renderFilterMatch = useCallback(
+    (match: FileFilterMatch) => (
+      <FilterMatchRowItem
+        key={match.path}
+        serverId={serverId}
+        workspaceId={workspaceId}
+        match={match}
+        isSelected={selectedEntryPath === match.path}
+        fileActions={fileActions}
+        onPress={handleFilterMatchPress}
+        onSelect={handleSelectEntry}
+        onRevealInFiles={handleRevealInFiles}
+        onOpenFile={onOpenFile}
+        onOpenFileToSide={onOpenFileToSide}
+        onAddToChat={onAddToChat}
+        onRenameEntry={handleRenameFromFilter}
+        onDuplicateEntry={handleDuplicateEntry}
+        onDeleteEntry={handleDeleteEntry}
+      />
+    ),
+    [
+      fileActions,
+      handleDeleteEntry,
+      handleDuplicateEntry,
+      handleFilterMatchPress,
+      handleRenameFromFilter,
+      handleRevealInFiles,
+      handleSelectEntry,
+      onAddToChat,
+      onOpenFile,
+      onOpenFileToSide,
+      selectedEntryPath,
+      serverId,
+      workspaceId,
+    ],
+  );
 
   const showInitialLoading = resolveShowInitialLoading({
     directories,
@@ -941,6 +1227,7 @@ export function FileExplorerPane({
           onRenameEntry={handleRenameEntry}
           onDuplicateEntry={handleDuplicateEntry}
           onDeleteEntry={handleDeleteEntry}
+          fileActions={fileActions}
         />
       );
     },
@@ -963,6 +1250,7 @@ export function FileExplorerPane({
       selectedEntryPath,
       onAddToChat,
       onOpenFileToSide,
+      fileActions,
       serverId,
       workspaceId,
     ],
@@ -999,16 +1287,22 @@ export function FileExplorerPane({
   return (
     <div onContextMenu={preventContextMenu} className="flex min-h-0 flex-1 flex-col">
       <FileExplorerPaneContent
+        serverId={serverId}
+        workspaceRoot={normalizedWorkspaceRoot}
+        workspaceStateKey={filterStateKey}
         error={error}
         isCompact={isCompact}
         showInitialLoading={showInitialLoading}
         showBackFromError={showBackFromError}
+        isFiltering={isFiltering}
+        filterQuery={filterQuery}
         listRows={listRows}
         onNewEntryAtRoot={handleNewEntry}
         currentSortLabel={currentSortLabel}
         isRefreshFetching={isRefreshFetching}
         treeListRef={treeListRef}
         renderTreeRow={renderTreeRow}
+        renderFilterMatch={renderFilterMatch}
         handleSortCycle={handleSortCycle}
         handleToggleHiddenFiles={handleToggleHiddenFiles}
         handleRefresh={handleRefresh}
@@ -1020,16 +1314,22 @@ export function FileExplorerPane({
 }
 
 interface FileExplorerPaneContentProps {
+  serverId: string;
+  workspaceRoot: string;
+  workspaceStateKey: string;
   error: string | null;
   isCompact: boolean;
   showInitialLoading: boolean;
   showBackFromError: boolean;
+  isFiltering: boolean;
+  filterQuery: string;
   listRows: ExplorerListRow[];
   onNewEntryAtRoot?: (parentPath: string, kind: "file" | "directory") => void;
   currentSortLabel: string;
   isRefreshFetching: boolean;
   treeListRef: RefObject<HTMLDivElement | null>;
   renderTreeRow: (info: ListRenderItemInfo<ExplorerListRow>) => ReactElement;
+  renderFilterMatch: (match: FileFilterMatch) => ReactElement;
   handleSortCycle: () => void;
   handleToggleHiddenFiles: () => void;
   handleRefresh: () => void;
@@ -1040,16 +1340,22 @@ interface FileExplorerPaneContentProps {
 function FileExplorerPaneContent(props: FileExplorerPaneContentProps) {
   const { t } = useTranslation();
   const {
+    serverId,
+    workspaceRoot,
+    workspaceStateKey,
     error,
     isCompact,
     showInitialLoading,
     showBackFromError,
+    isFiltering,
+    filterQuery,
     listRows,
     onNewEntryAtRoot,
     currentSortLabel,
     isRefreshFetching,
     treeListRef,
     renderTreeRow,
+    renderFilterMatch,
     handleSortCycle,
     handleToggleHiddenFiles,
     handleRefresh,
@@ -1175,43 +1481,54 @@ function FileExplorerPaneContent(props: FileExplorerPaneContentProps) {
           </ToolbarButton>
         </ToolbarControls>
       </PaneContentToolbar>
-      <ContextMenu>
-        {/* Right-clicking a row opens the row's menu; the empty area opens New file / folder. */}
-        <ContextMenuTrigger
-          contextOnly
-          enabled={Boolean(onNewEntryAtRoot)}
-          testID="files-empty-area"
-          className="relative flex min-h-0 flex-1 flex-col"
-        >
-          {listRows.length === 0 ? (
-            <div className={CENTER_STATE}>
-              <span className="text-center text-sm text-muted-foreground">{emptyLabel}</span>
-            </div>
-          ) : (
-            <div
-              ref={treeListRef}
-              data-testid="file-explorer-tree-scroll"
-              className="min-h-0 flex-1 scrollbar-thin overflow-y-auto"
-            >
-              <div className="flex min-h-full flex-col pt-2 pb-4">
-                {listRows.map((row, index) => (
-                  <Fragment key={listRowKeyExtractor(row)}>
-                    {renderTreeRow({ item: row, index })}
-                  </Fragment>
-                ))}
+      <FileFilterField stateKey={workspaceStateKey} />
+      {isFiltering ? (
+        <FileFilterResults
+          serverId={serverId}
+          cwd={workspaceRoot}
+          query={filterQuery}
+          showHiddenFiles={showHiddenFiles}
+          renderMatch={renderFilterMatch}
+        />
+      ) : (
+        <ContextMenu>
+          {/* Right-clicking a row opens the row's menu; the empty area opens New file / folder. */}
+          <ContextMenuTrigger
+            contextOnly
+            enabled={Boolean(onNewEntryAtRoot)}
+            testID="files-empty-area"
+            className="relative flex min-h-0 flex-1 flex-col"
+          >
+            {listRows.length === 0 ? (
+              <div className={CENTER_STATE}>
+                <span className="text-center text-sm text-muted-foreground">{emptyLabel}</span>
               </div>
-            </div>
-          )}
-        </ContextMenuTrigger>
-        {onNewEntryAtRoot ? (
-          <FileActionsContextMenuContent
-            fileKind="directory"
-            onNewFile={handleNewFileAtRoot}
-            onNewFolder={handleNewFolderAtRoot}
-            testIDPrefix="files-empty-area"
-          />
-        ) : null}
-      </ContextMenu>
+            ) : (
+              <div
+                ref={treeListRef}
+                data-testid="file-explorer-tree-scroll"
+                className="min-h-0 flex-1 scrollbar-thin overflow-y-auto"
+              >
+                <div className="flex min-h-full flex-col pt-2 pb-4">
+                  {listRows.map((row, index) => (
+                    <Fragment key={listRowKeyExtractor(row)}>
+                      {renderTreeRow({ item: row, index })}
+                    </Fragment>
+                  ))}
+                </div>
+              </div>
+            )}
+          </ContextMenuTrigger>
+          {onNewEntryAtRoot ? (
+            <FileActionsContextMenuContent
+              fileKind="directory"
+              onNewFile={handleNewFileAtRoot}
+              onNewFolder={handleNewFolderAtRoot}
+              testIDPrefix="files-empty-area"
+            />
+          ) : null}
+        </ContextMenu>
+      )}
     </div>
   );
 }
@@ -1322,6 +1639,7 @@ function TreeRowDispatcher({
   onRenameEntry,
   onDuplicateEntry,
   onDeleteEntry,
+  fileActions,
 }: {
   serverId: string;
   workspaceId?: string | null;
@@ -1342,6 +1660,7 @@ function TreeRowDispatcher({
   onRenameEntry?: (entry: ExplorerEntry) => void;
   onDuplicateEntry?: (entry: ExplorerEntry) => void;
   onDeleteEntry?: (entry: ExplorerEntry) => void;
+  fileActions: WorkspaceFileCommands;
 }) {
   const entry = row.entry;
   const depth = row.depth;
@@ -1371,6 +1690,7 @@ function TreeRowDispatcher({
       onRenameEntry={onRenameEntry}
       onDuplicateEntry={onDuplicateEntry}
       onDeleteEntry={onDeleteEntry}
+      fileActions={fileActions}
       testID={`file-explorer-row-${index}`}
     />
   );

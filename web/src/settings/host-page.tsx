@@ -29,9 +29,11 @@ import {
 import { useTranslation } from "react-i18next";
 import type { TerminalProfile } from "@/protocol/messages";
 import { getTerminalProfileIcon, DEFAULT_TERMINAL_PROFILES } from "@/protocol/terminal-profiles";
-import { AgentProfilesSection } from "@/agent-profiles";
+import { AgentProfilesPage, AgentProfilesSection } from "@/agent-profiles";
 import { AgentSkillsSection } from "@/agent-skills";
 import { ChiefRoutingSection } from "@/settings/chief-routing-section";
+import { ProviderList, ProviderRefreshButton, useProviderListRefresh } from "@/provider-settings";
+import { openProviderSettings } from "@/navigation/settings-navigation";
 import { AdaptiveModalSheet, type SheetHeader } from "@/widgets/adaptive-modal-sheet";
 import { SortableList, type SortableItemProps } from "@/widgets/sortable-list";
 import { SettingsTextArea } from "@/widgets/settings-textarea";
@@ -309,6 +311,177 @@ export function HostConnectionsPage({ serverId }: { serverId: string }) {
   );
 }
 
+export function HostDevicesPage({ serverId }: { serverId: string }) {
+  const host = useHostProfile(serverId);
+
+  if (!host) {
+    return <HostNotFound />;
+  }
+
+  return (
+    <div className="flex flex-col">
+      <HostConnectionError serverId={serverId} />
+      <HostPasswordPrompt host={host} />
+      <PairDeviceRow serverId={serverId} />
+      <NetworkSection serverId={serverId} />
+      <DevicesSection serverId={serverId} />
+    </div>
+  );
+}
+
+export function HostToolsPage({ serverId }: { serverId: string }) {
+  const { t } = useTranslation();
+  const host = useHostProfile(serverId);
+  const isConnected = useHostRuntimeIsConnected(serverId);
+
+  if (!host) {
+    return <HostNotFound />;
+  }
+
+  return (
+    <div className="flex flex-col">
+      {isConnected ? (
+        <SettingsSection title={t("settings.host.tools.systemPromptSectionTitle")}>
+          <AppendSystemPromptCard serverId={serverId} />
+        </SettingsSection>
+      ) : (
+        <ItemGroup className="items-center p-4">
+          <span className="text-sm leading-[normal] text-muted-foreground">
+            {t("settings.host.tools.unavailable")}
+          </span>
+        </ItemGroup>
+      )}
+      <AgentSkillsSection serverId={serverId} />
+    </div>
+  );
+}
+
+export function HostChiefPage({ serverId }: { serverId: string }) {
+  const host = useHostProfile(serverId);
+
+  if (!host) {
+    return <HostNotFound />;
+  }
+
+  return (
+    <div className="flex flex-col">
+      <HostConnectionError serverId={serverId} />
+      <ChiefRoutingSection serverId={serverId} />
+    </div>
+  );
+}
+
+export function HostAgentProfilesPage({ serverId }: { serverId: string }) {
+  const host = useHostProfile(serverId);
+
+  if (!host) {
+    return <HostNotFound />;
+  }
+
+  return <AgentProfilesPage serverId={serverId} />;
+}
+
+export function HostWorkspacesPage({ serverId }: { serverId: string }) {
+  const { t } = useTranslation();
+  const host = useHostProfile(serverId);
+  const isConnected = useHostRuntimeIsConnected(serverId);
+
+  if (!host) {
+    return <HostNotFound />;
+  }
+
+  return (
+    <div className="flex flex-col">
+      <HostConnectionError serverId={serverId} />
+      {isConnected ? (
+        <>
+          <SettingsSection
+            title={t("settings.hostSections.workspaces")}
+            testID="host-page-workspaces-section"
+          >
+            <AutoArchiveMergedWorkspacesCard serverId={serverId} />
+          </SettingsSection>
+          <MetadataGenerationPage serverId={serverId} />
+        </>
+      ) : (
+        <ItemGroup className="items-center p-4">
+          <span className="text-sm leading-[normal] text-muted-foreground">
+            {t("settings.host.workspaces.unavailable")}
+          </span>
+        </ItemGroup>
+      )}
+    </div>
+  );
+}
+
+export function HostProvidersPage({ serverId }: { serverId: string }) {
+  const { t } = useTranslation();
+  const host = useHostProfile(serverId);
+  const refresh = useProviderListRefresh(serverId);
+  const openProvider = useCallback(
+    (providerId: string) => openProviderSettings(serverId, providerId),
+    [serverId],
+  );
+  const trailing = useMemo(
+    () => <ProviderRefreshButton refresh={refresh} form="icon" />,
+    [refresh],
+  );
+
+  if (!host) {
+    return <HostNotFound />;
+  }
+
+  return (
+    <div className="flex flex-col">
+      <HostConnectionError serverId={serverId} />
+      <SettingsSection
+        title={t("settings.providers.title")}
+        trailing={trailing}
+        testID="providers-section"
+      >
+        <ProviderList serverId={serverId} onSelectProvider={openProvider} />
+      </SettingsSection>
+    </div>
+  );
+}
+
+export function HostTerminalsPage({ serverId }: { serverId: string }) {
+  const host = useHostProfile(serverId);
+
+  if (!host) {
+    return <HostNotFound />;
+  }
+
+  return (
+    <div className="flex flex-col">
+      <DefaultShellSection serverId={serverId} />
+      <TerminalProfilesSection serverId={serverId} />
+    </div>
+  );
+}
+
+export function HostDaemonPage({ serverId }: { serverId: string }) {
+  const { t } = useTranslation();
+  const host = useHostProfile(serverId);
+  const isServingDaemon = useIsServingDaemon(serverId);
+
+  if (!host) {
+    return <HostNotFound />;
+  }
+
+  return (
+    <div className="flex flex-col">
+      <HostStatusBadges serverId={serverId} />
+      <HostConnectionError serverId={serverId} />
+      <DaemonServiceSection serverId={serverId} />
+      {!isServingDaemon ? <UpdateDaemonCard key={host.serverId} host={host} /> : null}
+      <SettingsSection title={t("settings.host.daemon.dangerZone")}>
+        <RestartDaemonCard host={host} />
+      </SettingsSection>
+    </div>
+  );
+}
+
 export function HostAgentsPage({ serverId }: { serverId: string }) {
   const { t } = useTranslation();
   const host = useHostProfile(serverId);
@@ -533,7 +706,7 @@ function getConnectionId(connection: HostConnection): string {
   return connection.id;
 }
 
-function ConnectionsSection({ host }: { host: HostProfile }) {
+export function ConnectionsSection({ host }: { host: HostProfile }) {
   const { t } = useTranslation();
   const { removeConnection, reorderConnections } = useHostMutations();
   const snapshot = useHostRuntimeSnapshot(host.serverId);

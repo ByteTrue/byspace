@@ -1,4 +1,4 @@
-import { AddProjectFlow } from "@/app/add-project-flow";
+import { AddProjectFlow } from "@/add-project-flow";
 import { useAddProjectFlowStore } from "@/add-project-flow/add-project-flow-store";
 
 export function AddProjectFlowHost() {

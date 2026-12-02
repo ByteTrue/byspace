@@ -718,11 +718,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"status":   "server_info",
-			"serverId": s.serverID,
-			"hostname": hostname,
-			"version":  s.version,
-			"listen":   r.Host,
+			"status":      "server_info",
+			"serverId":    s.serverID,
+			"hostname":    hostname,
+			"version":     s.version,
+			"machineKind": detectHostMachineKind(),
+			"listen":      r.Host,
 		})
 		return
 	}
@@ -1357,6 +1358,7 @@ func (s *Server) buildServerInfoPayload() map[string]any {
 		"serverId":         s.serverID,
 		"hostname":         hostname,
 		"version":          s.version,
+		"machineKind":      detectHostMachineKind(),
 		"webPushPublicKey": s.vapidKeys.PublicKey,
 		// Runtime-state gates only. App and daemon ship together,
 		// so every always-on capability is unconditional — no version gates.
@@ -1694,6 +1696,9 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 
 	case "checkout.commits.list.request":
 		s.handleCheckoutCommitsList(ctx, sink, raw)
+
+	case "checkout.worktrees.list.request":
+		s.handleCheckoutWorktreesList(ctx, sink, raw)
 
 	case "fetch_recent_provider_sessions_request":
 		s.handleFetchRecentProviderSessions(ctx, sink, raw)

@@ -70,6 +70,7 @@ export interface AgentMode {
 }
 
 export type ProviderStatus = "ready" | "loading" | "error" | "unavailable";
+export type ProviderSnapshotStatus = ProviderStatus;
 
 export interface AgentModelDefinition {
   provider: AgentProvider;
@@ -83,6 +84,8 @@ export interface AgentModelDefinition {
   contextWindowMaxTokens?: number;
   thinkingOptions?: AgentSelectOption[];
   defaultThinkingOptionId?: string;
+  /** A previous-release model. Pickers fold it behind the current models; search still finds it. */
+  legacy?: boolean;
 }
 
 export interface AgentSelectOption {
@@ -106,6 +109,8 @@ export interface ProviderSnapshotEntry {
   description?: string;
   iconSvg?: string;
   defaultModeId?: string | null;
+  /** User-picked model IDs, in display order. Pickers show these first and fold the rest. */
+  shownModels?: string[];
 }
 
 export interface AgentFeatureToggle {

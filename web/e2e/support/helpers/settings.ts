@@ -8,6 +8,7 @@ import {
 import { getServerId } from "./server-id";
 import { expectAppRoute } from "./route-assertions";
 import {
+  type HostSectionSlug,
   buildSettingsHostSectionRoute,
   buildSettingsRoute,
   buildSettingsSectionRoute,
@@ -33,7 +34,7 @@ const SECTION_LABELS = {
 
 export type SettingsSection = keyof typeof SECTION_LABELS;
 
-type HostSection = "projects" | "connections" | "agents" | "host";
+type HostSection = HostSectionSlug;
 
 export async function openSettingsSection(page: Page, section: SettingsSection): Promise<void> {
   const sidebar = page.getByTestId("settings-sidebar");
@@ -220,7 +221,7 @@ export async function clickSettingsBackToWorkspace(page: Page): Promise<void> {
 }
 
 export async function expectHostSettingsUrl(page: Page, serverId: string): Promise<void> {
-  await expectAppRoute(page, buildSettingsHostSectionRoute(serverId, "connections"));
+  await expectAppRoute(page, buildSettingsHostSectionRoute(serverId, "devices"));
 }
 
 export async function openCompactSettingsHost(page: Page): Promise<void> {
@@ -314,7 +315,7 @@ export async function openHostSection(
 export async function expectHostActionCards(page: Page, serverId: string): Promise<void> {
   // Restart + remove cards live on the Host section; providers moved to its
   // own Providers section (asserted via expectHostProvidersCard).
-  await openSettingsHostSection(page, serverId, "host");
+  await openSettingsHostSection(page, serverId, "daemon");
   await expect(page.getByTestId("host-page-restart-card")).toBeVisible();
   await expect(page.getByTestId("host-page-restart-button")).toBeVisible();
   await expect(page.getByTestId("host-page-remove-host-card")).toBeVisible();
@@ -323,7 +324,7 @@ export async function expectHostActionCards(page: Page, serverId: string): Promi
 
 export async function expectHostProvidersCard(page: Page, serverId: string): Promise<void> {
   // Providers folded into the Agents page as the page's first section, expanded.
-  await openSettingsHostSection(page, serverId, "agents");
+  await openSettingsHostSection(page, serverId, "providers");
   await expect(page.getByTestId("host-page-providers-card")).toBeVisible();
 }
 

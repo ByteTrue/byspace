@@ -19,7 +19,7 @@ export function useFileDownload({
   serverId,
   workspaceId,
   workspaceRoot,
-}: UseFileDownloadParams): (input: { fileName: string; path: string }) => void {
+}: UseFileDownloadParams): (input: { fileName: string; path: string; cwd?: string }) => void {
   const daemons = useHosts();
   const daemonProfile = useMemo(
     () => daemons.find((daemon) => daemon.serverId === serverId),
@@ -38,7 +38,7 @@ export function useFileDownload({
   const startDownload = useDownloadStore((state) => state.startDownload);
 
   return useCallback(
-    ({ fileName, path }) => {
+    ({ fileName, path, cwd }) => {
       if (!workspaceScopeId) {
         return;
       }
@@ -48,7 +48,7 @@ export function useFileDownload({
         fileName,
         path,
         daemonProfile,
-        requestFileDownloadToken: (targetPath) => requestFileDownloadToken(targetPath),
+        requestFileDownloadToken: (targetPath) => requestFileDownloadToken(targetPath, cwd),
       });
     },
     [daemonProfile, requestFileDownloadToken, serverId, startDownload, workspaceScopeId],

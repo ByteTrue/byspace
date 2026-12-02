@@ -1,7 +1,13 @@
-import type { AggregatedAgent } from "@/hooks/use-aggregated-agents";
-import { compareMatchScores, type MatchScore, scoreTextFields } from "@/protocol/search/text-match";
+import {
+  type MatchClass,
+  scoreMatch,
+  textFieldsMatchClass,
+  tokenizeQuery,
+} from "@/protocol/search/text-match";
 import type { CommandCenterContribution } from "./contributions";
 
+/** Sections pinned above every contribution section. */
+export const LEADING_SECTION_BAND = -1;
 /** Sections that reorder by how well they match the query. */
 export const CONTRIBUTION_SECTION_BAND = 0;
 /** Sections pinned below every contribution section regardless of match quality. */
@@ -12,31 +18,46 @@ const VISIBLE_FIELD_RANK = 0;
 /** At least one token only matched a hidden keyword. */
 const KEYWORD_FIELD_RANK = 1;
 
+/**
+ * Left-edge match ranks for Command Center scoring, best to worst.
+ *
+ * Right-edge promotions (`TIER_EXACT`, `TIER_WHOLE_WORD`) are deliberately excluded here:
+ * whether a word or title happens to end on the latest keystroke flips row order mid-word as
+ * the user types (e.g., `"renam"` → `"rename"` jumping a shorter title ahead of `"Rename
+ * workspace"`, or `"t"` → `"to"` jumping `"Pin to top"` ahead of `"Toggle Explorer sidebar"`).
+ * Left-edge ranks can only stay the same or worsen as characters are appended to a token, so
+ * two rows that keep matching at the same left edge never swap places.
+ */
+const FIELD_START_RANK = 0;
+const WORD_START_RANK = 1;
+const INSIDE_WORD_RANK = 2;
+const SCATTERED_RANK = 3;
+
 export interface CommandCenterScore {
   /** VISIBLE_FIELD_RANK or KEYWORD_FIELD_RANK. Compared before match quality. */
   fieldRank: number;
-  match: MatchScore;
+  /** Sum of per-token left-edge ranks (FIELD_START..SCATTERED). Lower is better. */
+  matchRank: number;
 }
 
-/**
- * Rank by which fields matched before ranking by how well they matched. A row whose visible
- * label matches always outranks one that only matches through a hidden keyword, however good
- * the keyword match is.
- *
- * Scoring purely by tier is not enough: "aut" is a string-prefix of both "Auto mode" and
- * Schedules' hidden keyword "automation", so the tiers tie and the order falls back to group
- * rank, which puts Schedules first. It only came out right at the full word "auto". Order that
- * flips mid-word as you type is worse than order that is merely wrong.
- *
- * The cost is deliberate: an exact hidden-keyword match now loses to any visible match. No
- * query over the contributions registered today hits that case — hidden keywords here are
- * synonyms nothing else displays ("automation", "recurring", "repo", "shell", "hotkeys").
- */
 export function compareCommandCenterScores(
   left: CommandCenterScore,
   right: CommandCenterScore,
 ): number {
-  return left.fieldRank - right.fieldRank || compareMatchScores(left.match, right.match);
+  return left.fieldRank - right.fieldRank || left.matchRank - right.matchRank;
+}
+
+export interface CommandCenterWorkspaceProject {
+  viewKey: string;
+  name: string;
+  iconDataUri: string | null;
+}
+
+/** An agent a workspace can be found by. Agents are never results of their own. */
+export interface CommandCenterWorkspaceAgent {
+  id: string;
+  title: string;
+  provider: string;
 }
 
 export interface CommandCenterWorkspaceResult {
@@ -44,18 +65,24 @@ export interface CommandCenterWorkspaceResult {
   id: string;
   title: string;
   subtitle: string;
+  serverId: string;
+  workspaceId: string;
+  project: CommandCenterWorkspaceProject;
   /** PR/MR number backing this workspace, so a number query can match it exactly. */
   changeRequestNumber: number | null;
+  /** Last activity, or when it was archived for an archived workspace. */
+  activityAt: Date | null;
+  /** The workspace's agents, most recent first. Part of what the workspace matches on. */
+  agents: readonly CommandCenterWorkspaceAgent[];
+  /** The agent the query matched better than the workspace's own text. Drawn as a third line. */
+  matchedAgent: CommandCenterWorkspaceAgent | null;
+  archived: boolean;
+  /** Started by automation rather than the user. Found by a query, never listed as recent. */
+  background: boolean;
+  /** Opens the workspace and lets its default tab selection apply. */
   run(): void;
-}
-
-export interface CommandCenterAgentResult {
-  kind: "agent";
-  id: string;
-  agent: AggregatedAgent;
-  title: string;
-  subtitle: string;
-  run(): void;
+  /** Opens the workspace on this agent's tab. */
+  openAgent(agentId: string): void;
 }
 
 export interface CommandCenterFileResult {
@@ -78,13 +105,12 @@ export interface CommandCenterContributionResult {
 
 export type CommandCenterResult =
   | CommandCenterWorkspaceResult
-  | CommandCenterAgentResult
   | CommandCenterFileResult
   | CommandCenterContributionResult;
 
 export interface CommandCenterResultSection {
   id: string;
-  /** CONTRIBUTION_SECTION_BAND or PINNED_SECTION_BAND. Compared before anything else. */
+  /** LEADING, CONTRIBUTION or PINNED_SECTION_BAND. Compared before anything else. */
   band: number;
   rank: number;
   title?: string;
@@ -102,7 +128,6 @@ interface MutableCommandCenterResultSection {
   results: CommandCenterResult[];
 }
 
-/** A section as the list shows it: shadcn's CommandGroup, its heading the title. */
 export interface CommandCenterListGroup {
   key: string;
   title?: string;
@@ -111,45 +136,58 @@ export interface CommandCenterListGroup {
 
 export interface CommandCenterListProjection {
   groups: readonly CommandCenterListGroup[];
-  /** Every result in list order, for the arrow keys. */
   selectableResults: readonly CommandCenterResult[];
 }
 
-/**
- * Fields a row can be matched on, split by whether the user can read them. A row that matches
- * only through `hidden` still matches, but always ranks below one whose `visible` text did.
- */
 export interface CommandCenterSearchFields {
   visible: readonly string[];
   hidden: readonly string[];
 }
 
-const MATCH_OPTIONS = { subsequence: false } as const;
+function scoreTokenInField(token: string, field: string): number | null {
+  if (field.toLowerCase().startsWith(token)) return FIELD_START_RANK;
+  const score = scoreMatch(token, field);
+  if (!score) return null;
+  if (score.tier <= 3) return WORD_START_RANK;
+  if (score.tier === 4) return INSIDE_WORD_RANK;
+  return SCATTERED_RANK;
+}
 
-/**
- * The one definition of "how well did this row match", shared by every scored row kind. Null
- * means the row is filtered out, so scoring and filtering are the same pass — a separate boolean
- * predicate would throw this result away and force the token scan a second time.
- *
- * Matching is per-token (`scoreTextFields` splits on whitespace and every token must land in
- * some field), so token order does not matter and `lab des` finds "Label as Design". This can
- * only ever widen the result set: tokens hold no whitespace, so any token that was found in the
- * old space-joined haystack lies entirely within one field and is still found here.
- *
- * Subsequence matching is off, unlike the composer's slash-command list. Each token has to be a
- * run of adjacent characters, so `lab des` matches and `labdes` does not. It widens hard enough
- * that almost any typo finds something, and this list preselects its first row: a query the user
- * expects to find nothing would instead put an unrelated action under Enter.
- */
+function scoreFieldsLeftEdge(tokens: readonly string[], fields: readonly string[]): number | null {
+  let total = 0;
+  for (const token of tokens) {
+    let best: number | null = null;
+    for (const field of fields) {
+      const rank = scoreTokenInField(token, field);
+      if (rank !== null && (best === null || rank < best)) {
+        best = rank;
+        if (best === FIELD_START_RANK) break;
+      }
+    }
+    if (best === null) return null;
+    total += best;
+  }
+  return total;
+}
+
 export function scoreSearchFields(
   query: string,
   fields: CommandCenterSearchFields,
 ): CommandCenterScore | null {
-  const visible = scoreTextFields(query, [...fields.visible], MATCH_OPTIONS);
-  if (visible) return { fieldRank: VISIBLE_FIELD_RANK, match: visible };
+  const tokens = tokenizeQuery(query);
+  const visible = scoreFieldsLeftEdge(tokens, fields.visible);
+  if (visible !== null) return { fieldRank: VISIBLE_FIELD_RANK, matchRank: visible };
   if (fields.hidden.length === 0) return null;
-  const match = scoreTextFields(query, [...fields.visible, ...fields.hidden], MATCH_OPTIONS);
-  return match ? { fieldRank: KEYWORD_FIELD_RANK, match } : null;
+  const matchRank = scoreFieldsLeftEdge(tokens, [...fields.visible, ...fields.hidden]);
+  return matchRank !== null ? { fieldRank: KEYWORD_FIELD_RANK, matchRank } : null;
+}
+
+/** How closely the query matched the fields; see `MatchClass`. Null when it does not match. */
+export function searchFieldsMatchClass(
+  query: string,
+  fields: CommandCenterSearchFields,
+): MatchClass | null {
+  return textFieldsMatchClass(query, [...fields.visible, ...fields.hidden]);
 }
 
 /** Join non-empty subtitle parts with " · ", dropping null/undefined/empty. */
@@ -157,10 +195,6 @@ export function joinSubtitleParts(parts: readonly (string | null | undefined)[])
   return parts.filter((part): part is string => Boolean(part)).join(" · ");
 }
 
-/**
- * Field order carries no meaning: every token is scored against each field on its own, so
- * ["Mode", "Auto mode"] and its reverse both match "mode auto" and "auto mode".
- */
 function contributionSearchFields(
   contribution: CommandCenterContribution,
 ): CommandCenterSearchFields {
@@ -171,12 +205,6 @@ function contributionSearchFields(
   return { visible, hidden: contribution.keywords };
 }
 
-/**
- * Order two sections. Total and transitive: the mixed case (one score present, one absent)
- * cannot occur, because scores exist exactly on band-0 sections with a non-empty query, band is
- * compared first so cross-band pairs never reach the score clause, and within band 0 either
- * every section has a score or none does.
- */
 function compareResultSections(
   left: CommandCenterResultSection,
   right: CommandCenterResultSection,
@@ -193,18 +221,19 @@ function resultScore(result: CommandCenterResult): CommandCenterScore | undefine
   return result.kind === "contribution" ? result.score : undefined;
 }
 
+/** A built-in row that orders by how recently it saw activity. */
+export interface CommandCenterRecentRow {
+  activityAt: Date | null;
+}
+
+/** Most recent first. A row with no timestamp sorts after every row that has one. */
+export function compareByRecency(left: CommandCenterRecentRow, right: CommandCenterRecentRow) {
+  return (right.activityAt?.getTime() ?? 0) - (left.activityAt?.getTime() ?? 0);
+}
+
 /** Rows shown when nothing has been typed, per pinned category. */
 const DEFAULT_CATEGORY_RESULT_LIMIT = 5;
 
-/**
- * Filter and rank already-built rows. Rows in, rows out — building them needs translations,
- * navigation callbacks and the project tree, none of which matching cares about, so that stays
- * with the caller and this stays testable without mounting React.
- *
- * `tiebreak` is the caller's own ordering (alphabetical for workspaces, status and recency for
- * agents). It decides equal-scoring rows, so an agent awaiting input still outranks an idle one
- * that matched exactly as well.
- */
 export function filterAndRankBuiltInResults<Row>(
   rows: readonly Row[],
   query: string,
@@ -228,16 +257,16 @@ export function filterAndRankBuiltInResults<Row>(
 export function buildContributionSections(
   contributions: readonly CommandCenterContribution[],
   query: string,
+  options: { includeQueryOnly?: boolean } = {},
 ): CommandCenterResultSection[] {
   const groups = new Map<string, MutableCommandCenterResultSection>();
   const registryIndexById = new Map<string, number>();
   const hasQuery = Boolean(query.trim());
 
   for (const [index, contribution] of contributions.entries()) {
-    if (contribution.visibility === "query" && !hasQuery) continue;
+    if (contribution.visibility === "query" && !hasQuery && !options.includeQueryOnly) continue;
     let score: CommandCenterScore | undefined;
     if (hasQuery) {
-      // The score is the filter: null means no token found a home, so the row is out.
       const matched = scoreSearchFields(query, contributionSearchFields(contribution));
       if (!matched) continue;
       score = matched;
@@ -269,7 +298,6 @@ export function buildContributionSections(
   }
 
   const sections = [...groups.values()];
-  // With no query there is nothing to rank by, so leave the registry order untouched.
   if (!hasQuery) return sections;
 
   for (const section of sections) {

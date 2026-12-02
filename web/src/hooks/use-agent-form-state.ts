@@ -57,6 +57,7 @@ export interface UseAgentFormStateResult {
   setModelFromUser: (modelId: string) => void;
   selectedThinkingOptionId: string;
   setThinkingOptionFromUser: (thinkingOptionId: string) => void;
+  selectedSystemPrompt: string;
   workingDir: string;
   providerDefinitions: AgentProviderDefinition[];
   providerDefinitionMap: Map<AgentProvider, AgentProviderDefinition>;
@@ -172,7 +173,7 @@ export function useAgentFormState(options: UseAgentFormStateOptions): UseAgentFo
   );
 
   const [{ form: formState, userModified, resolution }, dispatch] = useReducer(resolveAgentForm, {
-    form: { provider: null, modeId: "", model: "", thinkingOptionId: "" },
+    form: { provider: null, modeId: "", model: "", thinkingOptionId: "", systemPrompt: "" },
     userModified: INITIAL_USER_MODIFIED,
     resolution: INITIAL_AGENT_FORM_RESOLUTION,
   });
@@ -328,6 +329,7 @@ export function useAgentFormState(options: UseAgentFormStateOptions): UseAgentFo
         modelId: profile.modelId,
         modeId: profile.modeId,
         thinkingOptionId: profile.thinkingOptionId,
+        systemPrompt: profile.systemPrompt,
         providerDef,
         providerModels,
         providerPrefs,
@@ -481,6 +483,7 @@ export function useAgentFormState(options: UseAgentFormStateOptions): UseAgentFo
       setModelFromUser,
       selectedThinkingOptionId: formState.thinkingOptionId,
       setThinkingOptionFromUser,
+      selectedSystemPrompt: formState.systemPrompt,
       workingDir,
       providerDefinitions,
       providerDefinitionMap,
@@ -509,6 +512,7 @@ export function useAgentFormState(options: UseAgentFormStateOptions): UseAgentFo
       formState.modeId,
       formState.model,
       formState.thinkingOptionId,
+      formState.systemPrompt,
       workingDir,
       setModeFromUser,
       setModelFromUser,

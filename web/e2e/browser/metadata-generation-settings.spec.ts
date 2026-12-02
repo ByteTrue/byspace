@@ -13,7 +13,7 @@ async function openMetadataGenerationSettings(page: Page) {
   await gotoAppShell(page);
   await openSettings(page);
   await openSettingsHost(page, serverId);
-  await openHostSection(page, serverId, "agents");
+  await openHostSection(page, serverId, "workspaces");
   await expectSettingsHeader(page, "Agents");
   // The metadata section renders inside the Agents page since the consolidation.
   await expect(page.getByTestId("metadata-generation-settings")).toBeVisible();

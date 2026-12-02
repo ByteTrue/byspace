@@ -8,7 +8,10 @@ import {
   useRef,
   type ChangeEvent,
   type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactElement,
   type ReactNode,
+  type RefObject,
 } from "react";
 import { ArrowLeft, Search } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -33,13 +36,23 @@ import {
 } from "@/ui/drawer";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/ui/input-group";
 
+export type SheetKeyboard =
+  | "interactive"
+  | "none"
+  | {
+      keys?: readonly string[];
+      onKeyDown?: (event: KeyboardEvent) => boolean | void;
+    };
+
 export interface SheetHeaderSearch {
+  value?: string;
   onChange: (value: string) => void;
   onFocus?: () => void;
   onBlur?: () => void;
   resetKey?: string | number;
   placeholder?: string;
   autoFocus?: boolean;
+  inputRef?: RefObject<HTMLInputElement | null>;
   testID?: string;
 }
 
@@ -51,11 +64,40 @@ export interface SheetHeaderBack {
 
 export interface SheetHeader {
   title: string;
+  titleTestID?: string;
   subtitle?: ReactNode;
   back?: SheetHeaderBack;
   leading?: ReactNode;
   actions?: ReactNode;
   search?: SheetHeaderSearch;
+}
+
+/** An icon button in the sheet header actions slot. */
+export function SheetHeaderIconButton({
+  label,
+  onPress,
+  disabled = false,
+  testID,
+  children,
+}: {
+  label: string;
+  onPress: () => void;
+  disabled?: boolean;
+  testID?: string;
+  children: ReactNode;
+}): ReactElement {
+  return (
+    <Button
+      variant="ghost"
+      size="icon-sm"
+      onClick={onPress}
+      disabled={disabled}
+      aria-label={label}
+      data-testid={testID}
+    >
+      {children}
+    </Button>
+  );
 }
 
 // The dialog's close animation (shadcn's data-closed duration).
@@ -76,7 +118,9 @@ export function SheetSearchField({ search }: { search: SheetHeaderSearch }) {
         <Search />
       </InputGroupAddon>
       <InputGroupInput
+        ref={search.inputRef}
         key={search.resetKey}
+        {...(search.value !== undefined ? { value: search.value } : {})}
         placeholder={placeholder}
         aria-label={placeholder}
         onChange={handleChange}
@@ -117,7 +161,9 @@ function SheetHeaderRow({
       ) : null}
       {header.leading}
       <div className="flex min-w-0 flex-1 flex-col gap-1 text-left">
-        <Title className="truncate">{header.title}</Title>
+        <Title className="truncate" data-testid={header.titleTestID}>
+          {header.title}
+        </Title>
         {header.subtitle ? <Description asChild>{header.subtitle}</Description> : null}
       </div>
       {header.actions ? <div className="flex items-center gap-2">{header.actions}</div> : null}
@@ -126,7 +172,8 @@ function SheetHeaderRow({
 }
 
 export interface AdaptiveModalSheetProps {
-  header: SheetHeader;
+  header?: SheetHeader;
+  title?: string;
   visible: boolean;
   onClose: () => void;
   /** After the close animation has finished. */
@@ -136,10 +183,17 @@ export interface AdaptiveModalSheetProps {
   footer?: ReactNode;
   footerClassName?: string;
   testID?: string;
+  closeTestID?: string;
   /** Override the max width of the desktop dialog. */
   desktopMaxWidth?: number;
   /** Bound an author-owned list without changing content-sized dialogs. */
   desktopHeight?: number | string;
+  /** Snap points on mobile drawers (accepted for cross-platform parity). */
+  snapPoints?: readonly string[];
+  /** Whether clicking outside or pressing Escape dismisses the sheet. */
+  dismissable?: boolean;
+  /** Keyboard handling mode on mobile sheets. */
+  keyboard?: SheetKeyboard;
   /** Whether the dialog supplies the scroll container. */
   scrollable?: boolean;
   /** Full body viewport below the header, including space beyond the content. */
@@ -147,10 +201,13 @@ export interface AdaptiveModalSheetProps {
   /** Layout for the body. */
   contentClassName?: string;
   contentStyle?: CSSProperties;
+  /** Whether to show the top-right close button on desktop DialogContent. */
+  showCloseButton?: boolean;
 }
 
 export function AdaptiveModalSheet({
-  header,
+  header: headerProp,
+  title,
   visible,
   onClose,
   onDismiss,
@@ -160,11 +217,18 @@ export function AdaptiveModalSheet({
   testID,
   desktopMaxWidth,
   desktopHeight,
+  dismissable = true,
+  keyboard,
   scrollable = true,
   contentClassName,
   contentStyle,
   bodyClassName,
+  showCloseButton = true,
 }: AdaptiveModalSheetProps) {
+  const header = useMemo<SheetHeader>(
+    () => headerProp ?? { title: title ?? "" },
+    [headerProp, title],
+  );
   const isMobile = useIsCompactFormFactor();
   const onDismissRef = useRef(onDismiss);
   onDismissRef.current = onDismiss;
@@ -194,13 +258,32 @@ export function AdaptiveModalSheet({
 
   const handleOpenChange = useCallback(
     (open: boolean) => {
-      if (!open) onClose();
+      if (!open && dismissable) onClose();
     },
-    [onClose],
+    [dismissable, onClose],
   );
   const handleDrawerAnimationEnd = useCallback((open: boolean) => {
     if (!open) onDismissRef.current?.();
   }, []);
+  const handleKeyDown = useCallback(
+    (event: ReactKeyboardEvent<HTMLElement>) => {
+      if (event.defaultPrevented || event.key === "Escape") return;
+      if (!keyboard || typeof keyboard !== "object" || !keyboard.onKeyDown) return;
+      if (
+        event.target instanceof Element &&
+        event.target.closest(
+          '[data-testid="combobox-desktop-container"], [data-testid="combobox-sheet"], [data-radix-popper-content-wrapper]',
+        )
+      ) {
+        return;
+      }
+      if (keyboard.keys && !keyboard.keys.includes(event.key)) return;
+      if (keyboard.onKeyDown(event.nativeEvent)) {
+        event.preventDefault();
+      }
+    },
+    [keyboard],
+  );
   const desktopStyle = useMemo(
     () => ({ maxWidth: desktopMaxWidth ?? 520, height: desktopHeight }),
     [desktopHeight, desktopMaxWidth],
@@ -238,11 +321,13 @@ export function AdaptiveModalSheet({
         open={visible}
         onOpenChange={handleOpenChange}
         onAnimationEnd={handleDrawerAnimationEnd}
+        dismissible={dismissable}
       >
         <DrawerContent
           data-testid={testID}
           aria-describedby={undefined}
           onCloseAutoFocus={handleCloseAutoFocus}
+          onKeyDown={handleKeyDown}
         >
           <DrawerHeader>
             <SheetHeaderRow header={header} Title={DrawerTitle} Description={DrawerDescription} />
@@ -262,10 +347,12 @@ export function AdaptiveModalSheet({
         aria-describedby={undefined}
         onOpenAutoFocus={handleOpenAutoFocus}
         onCloseAutoFocus={handleCloseAutoFocus}
+        onKeyDown={handleKeyDown}
+        showCloseButton={showCloseButton}
         className="flex max-h-[85vh] flex-col"
         style={desktopStyle}
       >
-        <DialogHeader className="pr-8">
+        <DialogHeader className={cn(showCloseButton && "pr-8")}>
           <SheetHeaderRow header={header} Title={DialogTitle} Description={DialogDescription} />
           {header.search ? <SheetSearchField search={header.search} /> : null}
         </DialogHeader>

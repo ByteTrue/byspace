@@ -16,6 +16,7 @@ export interface FormInitialValues {
   modeId?: string | null;
   model?: string | null;
   thinkingOptionId?: string | null;
+  systemPrompt?: string | null;
 }
 
 export interface FormState {
@@ -23,6 +24,8 @@ export interface FormState {
   modeId: string;
   model: string;
   thinkingOptionId: string;
+  /** Profile-sourced creation-only prompt; cleared when the user picks a raw model. */
+  systemPrompt: string;
 }
 
 export interface UserModifiedFields {
@@ -102,6 +105,7 @@ export type AgentFormAction =
       modelId: string;
       modeId: string;
       thinkingOptionId: string;
+      systemPrompt: string;
       providerDef: AgentProviderDefinition | undefined;
       providerModels: AgentModelDefinition[] | null;
       providerPrefs?: ProviderPrefs | undefined;
@@ -227,7 +231,8 @@ export function hasFormStateChanged(prev: FormState, next: FormState): boolean {
     prev.provider !== next.provider ||
     prev.modeId !== next.modeId ||
     prev.model !== next.model ||
-    prev.thinkingOptionId !== next.thinkingOptionId
+    prev.thinkingOptionId !== next.thinkingOptionId ||
+    prev.systemPrompt !== next.systemPrompt
   );
 }
 
@@ -409,6 +414,10 @@ export function resolveFormState(
     });
   }
 
+  if (!userModified.provider && !result.systemPrompt && initialValues?.systemPrompt) {
+    result.systemPrompt = initialValues.systemPrompt.trim();
+  }
+
   return result;
 }
 
@@ -558,6 +567,7 @@ function applyProfile(state: AgentFormReducerState, action: ApplyProfileAction) 
       model: nextModelId,
       modeId: nextModeId,
       thinkingOptionId: nextThinkingOptionId,
+      systemPrompt: action.systemPrompt,
     },
     userModified: {
       ...state.userModified,
@@ -574,7 +584,8 @@ function sameInitialValues(left: FormInitialValues = {}, right: FormInitialValue
     left.provider === right.provider &&
     left.model === right.model &&
     left.modeId === right.modeId &&
-    left.thinkingOptionId === right.thinkingOptionId
+    left.thinkingOptionId === right.thinkingOptionId &&
+    left.systemPrompt === right.systemPrompt
   );
 }
 
@@ -644,6 +655,7 @@ export function resolveAgentForm(
           model: nextModelId,
           modeId: nextModeId,
           thinkingOptionId: nextThinkingOptionId,
+          systemPrompt: "",
         },
         userModified: { ...state.userModified, provider: true, model: true },
       };
@@ -691,6 +703,7 @@ export function resolveAgentForm(
           model: "",
           modeId: "",
           thinkingOptionId: "",
+          systemPrompt: "",
         },
         userModified: {
           ...state.userModified,

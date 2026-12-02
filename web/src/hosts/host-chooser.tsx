@@ -1,11 +1,9 @@
-// Port of archive/expo-app:packages/app/src/hosts/host-chooser.tsx: the same chooser store and hook (no hosts:
-// go add one; one host: use it; several: ask), with the picker on shadcn's CommandDialog.
-import { useCallback, useMemo } from "react";
+import { useCallback, useEffect, useMemo } from "react";
 import { router } from "@/platform/navigation";
-import { Server } from "lucide-react";
 import { create } from "zustand";
 import { useLocalDaemonServerId } from "@/hooks/use-is-local-daemon";
-import { useHosts } from "@/runtime/host-runtime";
+import { HostConnectionLine, HostIcon, HostLatencyLabel } from "@/hosts/host-icon";
+import { getHostRuntimeStore, useHosts } from "@/runtime/host-runtime";
 import { orderHostsLocalFirst, type HostProfile } from "@/types/host-connection";
 import { buildSettingsAddHostRoute } from "@/utils/host-routes";
 import { HostStatusDot } from "@/widgets/host-status-dot";
@@ -95,12 +93,15 @@ function HostChooserItem({
       onSelect={handleSelect}
       data-testid={`host-chooser-row-${host.serverId}`}
     >
-      <HostStatusDot serverId={host.serverId} />
-      <span className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate">{host.label}</span>
-        <span className="truncate text-xs text-muted-foreground">{host.serverId}</span>
+      <span className="flex shrink-0 items-center gap-2">
+        <HostStatusDot serverId={host.serverId} />
+        <HostIcon serverId={host.serverId} size={16} />
       </span>
-      <Server className="text-muted-foreground" />
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="truncate font-medium">{host.label}</span>
+        <HostConnectionLine serverId={host.serverId} />
+      </span>
+      <HostLatencyLabel serverId={host.serverId} />
     </CommandItem>
   );
 }
@@ -117,6 +118,12 @@ export function HostChooserModal() {
       return host ? [host] : [];
     });
   }, [hosts, request]);
+
+  useEffect(() => {
+    if (!request || requestHosts.length === 0) return;
+    getHostRuntimeStore().refreshActiveLatencies(requestHosts.map((host) => host.serverId));
+  }, [request, requestHosts]);
+
   const handleOpenChange = useCallback(
     (open: boolean) => {
       if (!open) close();

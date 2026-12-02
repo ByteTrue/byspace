@@ -6,6 +6,24 @@ export type HostColor = "none" | IdentityColorName;
 
 export const HOST_COLORS: readonly HostColor[] = ["none", ...IDENTITY_COLOR_NAMES];
 
+export const HOST_ICONS = [
+  "server",
+  "laptop",
+  "desktop",
+  "mini",
+  "workstation",
+  "cloud",
+  "container",
+  "board",
+  "terminal",
+] as const;
+
+export type HostIcon = (typeof HOST_ICONS)[number];
+
+export const DEFAULT_HOST_ICON: HostIcon = "server";
+
+const HOST_ICON_SET: ReadonlySet<string> = new Set(HOST_ICONS);
+
 export type HostBadgeDisplay = "auto" | "name" | "icon" | "hidden";
 
 export const HOST_BADGE_DISPLAYS: readonly HostBadgeDisplay[] = ["auto", "name", "icon", "hidden"];
@@ -14,15 +32,38 @@ export const HOST_BADGE_DISPLAYS: readonly HostBadgeDisplay[] = ["auto", "name",
 export interface HostAppearance {
   color: HostColor;
   badgeDisplay: HostBadgeDisplay;
+  icon?: string;
 }
 
 export const HostAppearanceSchema: z.ZodType<HostAppearance> = z.strictObject({
   color: z.enum(["none", ...IDENTITY_COLOR_NAMES]),
   badgeDisplay: z.enum(["auto", "name", "icon", "hidden"]),
-});
+  icon: z.string().nullable().optional(),
+}) as unknown as z.ZodType<HostAppearance>;
+
+export const DEFAULT_HOST_APPEARANCE: HostAppearance = {
+  color: "none",
+  badgeDisplay: "auto",
+};
 
 export function defaultHostAppearance(): HostAppearance {
   return { color: "none", badgeDisplay: "auto" };
+}
+
+export function normalizeDetectedHostIcon(value: string | null | undefined): HostIcon | null {
+  const trimmed = value?.trim();
+  return trimmed && HOST_ICON_SET.has(trimmed) ? (trimmed as HostIcon) : null;
+}
+
+export function resolveHostIcon(input: {
+  appearance?: { icon?: string | null } | null;
+  detectedMachineKind?: string | null;
+}): HostIcon {
+  return (
+    normalizeDetectedHostIcon(input.appearance?.icon) ??
+    normalizeDetectedHostIcon(input.detectedMachineKind) ??
+    DEFAULT_HOST_ICON
+  );
 }
 
 export function normalizeStoredHostAppearance(value: unknown): HostAppearance {
@@ -30,7 +71,12 @@ export function normalizeStoredHostAppearance(value: unknown): HostAppearance {
   if (!result.success) {
     return defaultHostAppearance();
   }
-  return result.data;
+  const icon = normalizeDetectedHostIcon(result.data.icon);
+  return {
+    color: result.data.color,
+    badgeDisplay: result.data.badgeDisplay,
+    ...(icon ? { icon } : {}),
+  };
 }
 
 export function resolveHostBadgeDisplay(input: { appearance: HostAppearance }): HostBadgeDisplay {
@@ -41,6 +87,7 @@ export interface HostBadgeModel {
   serverId: string;
   label: string;
   color: HostColor;
+  icon: HostIcon;
   showLabel: boolean;
   display: HostBadgeDisplay;
 }
@@ -74,6 +121,7 @@ export function resolveHostBadgeWithoutProjectContext(input: {
 export function selectHostBadges(input: {
   hosts: readonly HostAppearanceSource[];
   enabled: boolean;
+  detectedMachineKindByServerId?: ReadonlyMap<string, string | null>;
 }): ReadonlyMap<string, HostBadgeModel> {
   const badges = new Map<string, HostBadgeModel>();
   if (!input.enabled) {
@@ -84,10 +132,15 @@ export function selectHostBadges(input: {
     if (display === "hidden") {
       continue;
     }
+    const icon = resolveHostIcon({
+      appearance: host.appearance,
+      detectedMachineKind: input.detectedMachineKindByServerId?.get(host.serverId),
+    });
     badges.set(host.serverId, {
       serverId: host.serverId,
       label: host.label.trim() || host.serverId,
       color: host.appearance.color,
+      icon,
       showLabel: display === "name",
       display,
     });

@@ -35,6 +35,7 @@ import type {
   AgentForkContextResponseMessage,
   CheckoutStatusResponse,
   CheckoutCommit,
+  CheckoutWorktree,
   CheckoutDiffUpdate,
   ParsedDiffFile,
   CheckoutCommitResponse,
@@ -3778,6 +3779,25 @@ export class DaemonClient {
       throw new Error(payload.error.message);
     }
     return { baseRef: payload.baseRef, commits: payload.commits };
+  }
+
+  async listCheckoutWorktrees(
+    cwd: string,
+    requestId?: string,
+  ): Promise<{ worktrees: CheckoutWorktree[] }> {
+    const payload =
+      await this.sendNamespacedCorrelatedSessionRequest<"checkout.worktrees.list.response">({
+        requestId,
+        message: {
+          type: "checkout.worktrees.list.request",
+          cwd,
+        },
+        timeout: 60000,
+      });
+    if (payload.error) {
+      throw new Error(payload.error.message);
+    }
+    return { worktrees: payload.worktrees };
   }
 
   async getCommitFileDiff(

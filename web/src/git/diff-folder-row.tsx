@@ -5,6 +5,7 @@ import { DiffStat } from "@/widgets/diff-stat";
 import { FileActionsContextMenuContent } from "@/components/file-actions-menu";
 import {
   TreeChevron,
+  TreeIndentGuides,
   treeRowPaddingLeft,
   workspaceTreeRowClassNames,
 } from "@/widgets/tree-primitives";
@@ -25,6 +26,9 @@ interface DiffFolderRowProps {
   onCollapse: (dirPath: string) => void;
   onSelect: (dirPath: string) => void;
   onHeightChange?: (height: number) => void;
+  onRevealInFiles?: (path: string) => void;
+  onReveal?: (path: string) => void;
+  revealTargetName?: string;
   onCopyPath?: (path: string) => void;
   onCopyRelativePath?: (path: string) => void;
   onDuplicate?: (path: string) => void;
@@ -43,6 +47,9 @@ export function DiffFolderRow({
   onToggle,
   onCollapse,
   onSelect,
+  onRevealInFiles,
+  onReveal,
+  revealTargetName,
   onCopyPath,
   onCopyRelativePath,
   onDuplicate,
@@ -64,6 +71,11 @@ export function DiffFolderRow({
   }, [dirPath, handleSelect, onToggle]);
 
   const handleCollapse = useCallback(() => onCollapse(dirPath), [dirPath, onCollapse]);
+  const handleRevealInFiles = useCallback(
+    () => onRevealInFiles?.(dirPath),
+    [dirPath, onRevealInFiles],
+  );
+  const handleReveal = useCallback(() => onReveal?.(dirPath), [dirPath, onReveal]);
   const handleCopyPath = useCallback(() => onCopyPath?.(dirPath), [dirPath, onCopyPath]);
   const handleCopyRelativePath = useCallback(
     () => onCopyRelativePath?.(dirPath),
@@ -91,6 +103,7 @@ export function DiffFolderRow({
           aria-selected={isSelected}
           testID={testID ? `${testID}-toggle` : undefined}
         >
+          <TreeIndentGuides depth={depth} />
           <div className="flex min-w-0 flex-1 items-center gap-2" style={leftStyle}>
             <span className="flex size-4 items-center justify-center">
               <TreeChevron expanded={!collapsed} />
@@ -116,6 +129,9 @@ export function DiffFolderRow({
         <FileActionsContextMenuContent
           fileKind="directory"
           onCollapseFolder={!collapsed ? handleCollapse : undefined}
+          onRevealInFiles={onRevealInFiles ? handleRevealInFiles : undefined}
+          onReveal={onReveal ? handleReveal : undefined}
+          revealTargetName={revealTargetName}
           onCopyPath={onCopyPath ? handleCopyPath : undefined}
           onCopyRelativePath={onCopyRelativePath ? handleCopyRelativePath : undefined}
           onDuplicate={onDuplicate ? handleDuplicate : undefined}

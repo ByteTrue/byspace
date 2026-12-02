@@ -303,7 +303,8 @@ func BuildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 				}
 			}
 		}
-		entries = append(entries, withCatalog(map[string]any{
+		override, _ := customProviders[spec.ID].(map[string]any)
+		entries = append(entries, withShownModels(withCatalog(map[string]any{
 			"provider":      spec.ID,
 			"label":         spec.Label,
 			"status":        status,
@@ -312,7 +313,7 @@ func BuildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 			"fetchedAt":     now,
 			"defaultModeId": spec.DefaultModeID,
 			"description":   spec.Description,
-		}, models, spec.Modes))
+		}, models, spec.Modes), override))
 	}
 
 	// The scripted providers follow the built-ins, matching node's registry which lists every registered
@@ -333,7 +334,8 @@ func BuildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 		if enabled {
 			status = "ready"
 		}
-		entries = append(entries, withCatalog(map[string]any{
+		override, _ := customProviders[spec.ID].(map[string]any)
+		entries = append(entries, withShownModels(withCatalog(map[string]any{
 			"provider":    spec.ID,
 			"label":       spec.Label,
 			"status":      status,
@@ -341,7 +343,7 @@ func BuildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 			"source":      "builtin",
 			"fetchedAt":   now,
 			"description": spec.Description,
-		}, spec.Models, spec.Modes))
+		}, spec.Models, spec.Modes), override))
 	}
 
 	// Append user-added custom/plugin providers (e.g. Cursor, Kimi, Kiro, Trae, Z.AI, etc.)
@@ -394,7 +396,7 @@ func BuildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 				runtimeModes = discovered.Modes
 			}
 		}
-		entries = append(entries, withCatalog(map[string]any{
+		entries = append(entries, withShownModels(withCatalog(map[string]any{
 			"provider":    id,
 			"label":       label,
 			"status":      status,
@@ -402,7 +404,7 @@ func BuildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 			"source":      "custom",
 			"fetchedAt":   now,
 			"description": desc,
-		}, MergeProviderModels(id, cfgMap, runtimeModels), runtimeModes))
+		}, MergeProviderModels(id, cfgMap, runtimeModels), runtimeModes), cfgMap))
 	}
 	return entries
 }
@@ -418,6 +420,49 @@ func withCatalog(entry map[string]any, models []sdk.CatalogModel, modes []ModeDe
 		entry["modes"] = modes
 	}
 	return entry
+}
+
+func withShownModels(entry map[string]any, cfg map[string]any) map[string]any {
+	if shown := shownModelsFromConfig(cfg); len(shown) > 0 {
+		entry["shownModels"] = shown
+	}
+	return entry
+}
+
+func shownModelsFromConfig(cfg map[string]any) []string {
+	if cfg == nil {
+		return nil
+	}
+	raw := cfg["shownModels"]
+	if raw == nil {
+		return nil
+	}
+	seen := make(map[string]bool)
+	out := make([]string, 0)
+	add := func(id string) {
+		trimmed := strings.TrimSpace(id)
+		if trimmed == "" || seen[trimmed] {
+			return
+		}
+		seen[trimmed] = true
+		out = append(out, trimmed)
+	}
+	switch list := raw.(type) {
+	case []string:
+		for _, id := range list {
+			add(id)
+		}
+	case []any:
+		for _, item := range list {
+			if id, ok := item.(string); ok {
+				add(id)
+			}
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 // BuildAvailableProviders builds the `providers` array for `list_available_providers_response`.
@@ -675,6 +720,9 @@ func BuildCompactSnapshot(entries []map[string]any) map[string]any {
 				// dropping them here lost the mapping for every client that read the compact snapshot.
 				if len(model.Aliases) > 0 {
 					m["aliases"] = model.Aliases
+				}
+				if model.Legacy {
+					m["legacy"] = true
 				}
 				if model.Description != "" {
 					m["description"] = model.Description

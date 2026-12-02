@@ -563,6 +563,7 @@ describe("project-scoped automatic host labels", () => {
         serverId: "host-a",
         label: "Host A",
         color: "none" as const,
+        icon: "server" as const,
         showLabel,
         display,
       };
@@ -576,6 +577,7 @@ describe("project-scoped automatic host labels", () => {
       serverId: "host-a",
       label: "Host A",
       color: "none" as const,
+      icon: "server" as const,
       showLabel: false,
       display: "auto" as const,
     };
@@ -588,6 +590,7 @@ describe("project-scoped automatic host labels", () => {
       serverId: "host-a",
       label: "Host A",
       color: "none" as const,
+      icon: "server" as const,
       showLabel: false,
       display: "auto" as const,
     };

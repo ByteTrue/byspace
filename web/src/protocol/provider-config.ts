@@ -24,6 +24,7 @@ export const ProviderOverrideSchema = z.object({
   params: z.record(z.string(), z.unknown()).optional(),
   models: z.array(ProviderProfileModelSchema).optional(),
   additionalModels: z.array(ProviderProfileModelSchema).optional(),
+  shownModels: z.array(z.string().min(1)).optional(),
   disallowedTools: z.array(z.string()).optional(),
   enabled: z.boolean().optional(),
 });

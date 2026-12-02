@@ -21,6 +21,9 @@ export interface WorkingDiffMode {
   workspaceFileDragScope?: { serverId: string; workspaceId: string };
   onOpenFile?: (path: string) => void;
   onOpenToSide?: (path: string) => void;
+  onRevealInFiles?: (path: string) => void;
+  onReveal?: (path: string) => void;
+  revealTargetName?: string;
   onAddToChat?: (path: string) => void;
   onCopyPath?: (path: string) => void;
   onCopyRelativePath?: (path: string) => void;

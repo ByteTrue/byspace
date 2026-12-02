@@ -96,45 +96,74 @@ export function assertDirectTcpConnectionAllowed(
   );
 }
 
-function isIncorrectPasswordFailure(input: {
+export type DaemonAuthFailureReason = "password_required" | "incorrect_password";
+
+function detectAuthFailureReason(input: {
   config: DaemonClientConfig;
   reason: string | null;
   lastError: string | null;
-}): boolean {
-  if (!input.config.password) {
-    return false;
-  }
+}): DaemonAuthFailureReason | null {
+  const hasPassword = Boolean(input.config.password);
   const details = [input.reason, input.lastError].filter(Boolean).join("\n").toLowerCase();
   if (
     details.includes("401") ||
     details.includes("4004") ||
     details.includes("unauthorized") ||
     details.includes("wrong daemon password") ||
-    details.includes("password required")
+    details.includes("password required") ||
+    details.includes("incorrect password")
   ) {
-    return true;
+    return hasPassword ? "incorrect_password" : "password_required";
+  }
+  if (!hasPassword) {
+    return null;
   }
   // A relay closes an unproven or wrong password with 4004; a 4001 there is the hello deadline
   // and a 1006 is an abnormal drop. Reporting either as a password error sent a relay outage
   // hunting for a password that was already correct.
   if (input.config.e2ee?.enabled === true) {
-    return false;
+    return null;
   }
   // A direct browser WebSocket upgrade rejected with 401 surfaces as a bare 1006, with no status
   // to read, so it is the only auth signal available on that path.
-  return details.includes("code 1006");
+  return details.includes("code 1006") ? "incorrect_password" : null;
 }
 
 export class DaemonConnectionTestError extends Error {
   reason: string | null;
   lastError: string | null;
+  authFailureReason: DaemonAuthFailureReason | null;
 
-  constructor(message: string, details: { reason: string | null; lastError: string | null }) {
+  constructor(
+    message: string,
+    details: {
+      reason: string | null;
+      lastError: string | null;
+      authFailureReason?: DaemonAuthFailureReason | null;
+    },
+  ) {
     super(message);
     this.name = "DaemonConnectionTestError";
     this.reason = details.reason;
     this.lastError = details.lastError;
+    this.authFailureReason = details.authFailureReason ?? null;
   }
+}
+
+export function getConnectionAuthFailureReason(error: unknown): DaemonAuthFailureReason | null {
+  if (error instanceof DaemonConnectionTestError) {
+    return error.authFailureReason;
+  }
+  if (error instanceof Error) {
+    const msg = error.message.toLowerCase();
+    if (msg.includes("incorrect password") || msg.includes("wrong daemon password")) {
+      return "incorrect_password";
+    }
+    if (msg.includes("password required")) {
+      return "password_required";
+    }
+  }
+  return null;
 }
 
 export async function buildClientConfig(
@@ -243,11 +272,15 @@ export function connectAndProbe(
             error instanceof Error ? error.message : String(error),
           );
           const lastError = normalizeNonEmptyString(client.lastError);
-          const message = isIncorrectPasswordFailure({ config, reason, lastError })
-            ? "Incorrect password"
-            : pickBestReason(reason, lastError);
+          const authFailureReason = detectAuthFailureReason({ config, reason, lastError });
+          let message = pickBestReason(reason, lastError);
+          if (authFailureReason === "incorrect_password") {
+            message = "Incorrect password";
+          } else if (authFailureReason === "password_required") {
+            message = "Password required";
+          }
           void client.close().catch(() => undefined);
-          reject(new DaemonConnectionTestError(message, { reason, lastError }));
+          reject(new DaemonConnectionTestError(message, { reason, lastError, authFailureReason }));
         });
     },
   );

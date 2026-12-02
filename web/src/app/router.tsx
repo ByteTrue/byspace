@@ -12,8 +12,10 @@ import StartupIndexRoute from "@/app/index";
 import SettingsHostIndexRoute from "@/app/settings/hosts/[serverId]/index";
 import SettingsSectionRoute from "@/app/settings/[section]";
 import SettingsHostSectionRoute from "@/app/settings/hosts/[serverId]/[hostSection]";
+import SettingsClientHostRoute from "@/app/settings/device-hosts/[serverId]";
 import SettingsHostProjectsRoute from "@/app/settings/hosts/[serverId]/projects/index";
 import SettingsHostProjectDetailRoute from "@/app/settings/hosts/[serverId]/projects/[projectId]";
+import SettingsHostProviderDetailRoute from "@/app/settings/hosts/[serverId]/providers/[providerId]";
 import { Root } from "@/app/root";
 import { HostLayout, SettingsIndexRoute } from "@/app/routes";
 import { WORKSPACE_ROUTE } from "@/app/workspace-layer";
@@ -33,6 +35,7 @@ export const router = createBrowserRouter([
       { path: "tunnels", element: <TunnelsRoute /> },
       { path: "settings", element: <SettingsIndexRoute /> },
       { path: "settings/:section", element: <SettingsSectionRoute /> },
+      { path: "settings/device-hosts/:serverId", element: <SettingsClientHostRoute /> },
       { path: "settings/hosts/:serverId", element: <SettingsHostIndexRoute /> },
       {
         path: "settings/hosts/:serverId/:hostSection",
@@ -45,6 +48,10 @@ export const router = createBrowserRouter([
       {
         path: "settings/hosts/:serverId/projects/:projectId",
         element: <SettingsHostProjectDetailRoute />,
+      },
+      {
+        path: "settings/hosts/:serverId/providers/:providerId",
+        element: <SettingsHostProviderDetailRoute />,
       },
       {
         path: "h/:serverId",

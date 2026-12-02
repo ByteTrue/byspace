@@ -1,5 +1,4 @@
-// Port of archive/expo-app:packages/app/src/screens/settings/host-appearance-section.tsx: host name, colour and badge, with a preview row; DOM view.
-// Converted from the Expo file by archive/expo-app:web/scripts/port/host-appearance-section.py; edit it directly.
+// Port of archive/expo-app:packages/app/src/screens/settings/host-appearance-section.tsx: host name, icon, colour and badge, with a preview row; DOM view.
 import { useCallback, useMemo, useState } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
@@ -11,11 +10,17 @@ import { SettingsSection } from "@/components/settings/headings/settings-section
 import {
   HOST_BADGE_DISPLAYS,
   HOST_COLORS,
+  HOST_ICONS,
+  normalizeDetectedHostIcon,
   resolveHostBadgeDisplay,
+  resolveHostIcon,
   type HostBadgeDisplay,
   type HostColor,
+  type HostIcon,
 } from "@/hosts/appearance";
+import { HostIconGlyph } from "@/hosts/host-icon-glyph";
 import { useHostMutations } from "@/runtime/host-runtime";
+import { useSessionStore } from "@/stores/session-store";
 import { identityColor } from "@/styles/identity-colors";
 import { ICON_SIZE, type Theme } from "@/styles/theme";
 import type { HostProfile } from "@/types/host-connection";
@@ -24,6 +29,7 @@ import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
   DropdownMenuContent,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/ui/dropdown-menu";
 import { keepFocusElsewhere } from "@/platform/menu-focus";
@@ -83,8 +89,105 @@ function colorLabel(t: TFunction, color: HostColor): string {
   return t(`settings.host.appearance.color.options.${color}`);
 }
 
+function iconLabel(t: TFunction, icon: HostIcon): string {
+  return t(`settings.host.appearance.icon.options.${icon}`);
+}
+
+function autoIconLabel(t: TFunction, detectedIcon: HostIcon | null): string {
+  if (detectedIcon) {
+    return t("settings.host.appearance.icon.autoDetected", {
+      icon: iconLabel(t, detectedIcon),
+    });
+  }
+  return t("settings.host.appearance.icon.auto");
+}
+
 function badgeDisplayLabel(t: TFunction, display: HostBadgeDisplay): string {
   return t(`settings.host.appearance.badge.options.${display}`);
+}
+
+function IconMenuItem({
+  icon,
+  color,
+  selected,
+  onChange,
+}: {
+  icon: HostIcon;
+  color: HostColor;
+  selected: boolean;
+  onChange: (icon: HostIcon | null) => void;
+}) {
+  const { t } = useTranslation();
+  const handleSelect = useCallback(() => onChange(icon), [icon, onChange]);
+  return (
+    <DropdownMenuCheckboxItem checked={selected} onSelect={handleSelect}>
+      <HostIconGlyph icon={icon} color={color} size={ICON_SIZE.sm} />
+      {iconLabel(t, icon)}
+    </DropdownMenuCheckboxItem>
+  );
+}
+
+function IconRow({
+  icon,
+  detectedIcon,
+  resolvedIcon,
+  color,
+  onChange,
+}: {
+  icon: HostIcon | null;
+  detectedIcon: HostIcon | null;
+  resolvedIcon: HostIcon;
+  color: HostColor;
+  onChange: (icon: HostIcon | null) => void;
+}) {
+  const { t } = useTranslation();
+  const autoLabel = autoIconLabel(t, detectedIcon);
+  const selectedLabel = icon ? iconLabel(t, icon) : autoLabel;
+  const handleSelectAuto = useCallback(() => onChange(null), [onChange]);
+  return (
+    <Item variant="outline">
+      <ItemContent>
+        <ItemTitle>{t("settings.host.appearance.icon.label")}</ItemTitle>
+      </ItemContent>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button
+            variant="outline"
+            size="sm"
+            data-testid="host-appearance-icon"
+            aria-label={t("settings.host.appearance.icon.accessibilityLabel", {
+              value: selectedLabel,
+            })}
+          >
+            <HostIconGlyph icon={resolvedIcon} color={color} size={ICON_SIZE.sm} />
+            <span className="text-sm leading-[normal] text-foreground">{selectedLabel}</span>
+            <ThemedChevronDown size={ICON_SIZE.sm} themeProps={mutedColorMapping} />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent
+          side="bottom"
+          align="end"
+          className="w-[220px]"
+          onCloseAutoFocus={keepFocusElsewhere}
+        >
+          <DropdownMenuCheckboxItem checked={icon === null} onSelect={handleSelectAuto}>
+            <HostIconGlyph icon={detectedIcon ?? "server"} color={color} size={ICON_SIZE.sm} />
+            {autoLabel}
+          </DropdownMenuCheckboxItem>
+          <DropdownMenuSeparator />
+          {HOST_ICONS.map((option) => (
+            <IconMenuItem
+              key={option}
+              icon={option}
+              color={color}
+              selected={option === icon}
+              onChange={onChange}
+            />
+          ))}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </Item>
+  );
 }
 
 function ColorSwatch({ color }: { color: HostColor }) {
@@ -230,9 +333,11 @@ function BadgeDisplayMenuItem({
  */
 function BadgePreview({
   host,
+  resolvedIcon,
   badgeDisplay,
 }: {
   host: HostProfile;
+  resolvedIcon: HostIcon;
   badgeDisplay: HostBadgeDisplay;
 }) {
   const { t } = useTranslation();
@@ -244,10 +349,11 @@ function BadgePreview({
             serverId: host.serverId,
             label: host.label,
             color: host.appearance.color,
+            icon: resolvedIcon,
             showLabel: badgeDisplay === "auto" || badgeDisplay === "name",
             display: badgeDisplay,
           },
-    [badgeDisplay, host.serverId, host.label, host.appearance.color],
+    [badgeDisplay, host.serverId, host.label, host.appearance.color, resolvedIcon],
   );
   // Use the real sidebar row so badge styling stays aligned with the setting's visible form.
   return (
@@ -274,7 +380,13 @@ function BadgePreview({
 export function HostAppearanceSection({ host }: { host: HostProfile }) {
   const { t } = useTranslation();
   const toast = useToast();
-  const { setHostColor, setHostBadgeDisplay } = useHostMutations();
+  const { setHostColor, setHostIcon, setHostBadgeDisplay } = useHostMutations();
+  const detectedMachineKind = useSessionStore(
+    (state) => state.sessions[host.serverId]?.serverInfo?.machineKind ?? null,
+  );
+  const detectedIcon = normalizeDetectedHostIcon(detectedMachineKind);
+  const selectedIcon = normalizeDetectedHostIcon(host.appearance.icon);
+  const resolvedIcon = resolveHostIcon({ appearance: host.appearance, detectedMachineKind });
   const badgeDisplay = resolveHostBadgeDisplay({ appearance: host.appearance });
 
   const handleColorChange = useCallback(
@@ -286,6 +398,16 @@ export function HostAppearanceSection({ host }: { host: HostProfile }) {
       }
     },
     [host.serverId, setHostColor, t, toast],
+  );
+  const handleIconChange = useCallback(
+    async (icon: HostIcon | null) => {
+      try {
+        await setHostIcon(host.serverId, icon);
+      } catch {
+        toast.error(t("common.errors.unableToSave"));
+      }
+    },
+    [host.serverId, setHostIcon, t, toast],
   );
   const handleBadgeDisplayChange = useCallback(
     async (next: HostBadgeDisplay) => {
@@ -312,9 +434,16 @@ export function HostAppearanceSection({ host }: { host: HostProfile }) {
             <HostRenameButton host={host} />
           </div>
         </Item>
+        <IconRow
+          icon={selectedIcon}
+          detectedIcon={detectedIcon}
+          resolvedIcon={resolvedIcon}
+          color={host.appearance.color}
+          onChange={handleIconChange}
+        />
         <ColorRow color={host.appearance.color} onChange={handleColorChange} />
         <BadgeDisplayRow badgeDisplay={badgeDisplay} onChange={handleBadgeDisplayChange} />
-        <BadgePreview host={host} badgeDisplay={badgeDisplay} />
+        <BadgePreview host={host} resolvedIcon={resolvedIcon} badgeDisplay={badgeDisplay} />
       </ItemGroup>
     </SettingsSection>
   );

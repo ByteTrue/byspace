@@ -1,0 +1,109 @@
+import { useEffect, useMemo, useState } from "react";
+import { useShallow } from "zustand/shallow";
+import { type AgentHistoryHostError, useAgentHistory } from "@/screens/use-agent-history";
+import { useSessionStore } from "@/stores/session-store";
+import { type ArchivedWorkspace, groupArchivedWorkspaces } from "./group";
+
+const SEARCH_DEBOUNCE_MS = 180;
+
+export function useDebouncedSearch(value: string): string {
+  const trimmed = value.trim();
+  const [debounced, setDebounced] = useState(trimmed);
+
+  useEffect(() => {
+    if (!trimmed) {
+      setDebounced("");
+      return;
+    }
+    const timer = setTimeout(() => setDebounced(trimmed), SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [trimmed]);
+
+  return trimmed ? debounced : "";
+}
+
+export interface ArchivedWorkspaceSearchResult {
+  workspaces: ArchivedWorkspace[];
+  isLoading: boolean;
+  isInitialLoad: boolean;
+  isError: boolean;
+  hasMore: boolean;
+  isLoadingMore: boolean;
+  isSearchSupported: boolean;
+  isSearchTruncated: boolean;
+  isSearching: boolean;
+  matchedByHost: boolean;
+  pending: boolean;
+  hostErrors: AgentHistoryHostError[];
+  refreshAll: () => Promise<void>;
+  loadMore: () => void;
+}
+
+export function useArchivedWorkspaceSearch(
+  queryOrOptions:
+    | string
+    | {
+        query: string;
+        enabled?: boolean;
+        requireQuery?: boolean;
+      },
+  maybeOptions?: {
+    enabled?: boolean;
+    requireQuery?: boolean;
+  },
+): ArchivedWorkspaceSearchResult {
+  const options =
+    typeof queryOrOptions === "string"
+      ? {
+          query: queryOrOptions,
+          enabled: maybeOptions?.enabled,
+          requireQuery: maybeOptions?.requireQuery ?? true,
+        }
+      : queryOrOptions;
+  const enabled = options.enabled ?? true;
+  const requireQuery = options.requireQuery ?? false;
+  const trimmedQuery = options.query.trim();
+  const search = useDebouncedSearch(options.query);
+  const shouldFetch = enabled && (!requireQuery || search.length > 0);
+
+  const history = useAgentHistory({
+    enabled: shouldFetch,
+    search,
+    keepPreviousResults: !requireQuery,
+  });
+
+  const activeIds = useSessionStore(
+    useShallow((state) => {
+      const byServer = new Map<string, ReadonlySet<string>>();
+      for (const [serverId, session] of Object.entries(state.sessions)) {
+        if (session.workspaces.size > 0) {
+          byServer.set(serverId, new Set(session.workspaces.keys()));
+        }
+      }
+      return byServer;
+    }),
+  );
+
+  const workspaces = useMemo(
+    () => (shouldFetch ? groupArchivedWorkspaces({ agents: history.agents, activeIds }) : []),
+    [activeIds, history.agents, shouldFetch],
+  );
+  const isSearching = trimmedQuery !== search || history.isPreviousResults;
+
+  return {
+    workspaces,
+    isLoading: history.isLoading,
+    isInitialLoad: history.isInitialLoad,
+    isError: history.isError,
+    hasMore: history.hasMore,
+    isLoadingMore: history.isLoadingMore,
+    isSearchSupported: true,
+    isSearchTruncated: history.isSearchTruncated,
+    isSearching,
+    matchedByHost: search.length > 0,
+    pending: shouldFetch && (history.isLoading || isSearching),
+    hostErrors: history.hostErrors,
+    refreshAll: history.refreshAll,
+    loadMore: history.loadMore,
+  };
+}

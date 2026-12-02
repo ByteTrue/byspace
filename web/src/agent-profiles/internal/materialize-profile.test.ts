@@ -24,6 +24,7 @@ describe("materializeAgentProfile", () => {
           modeId: "plan",
           thinkingOptionId: "think-hard",
           featureValues: { web_search: true },
+          systemPrompt: "Always check docs/design.md.",
         }),
       ),
     ).toEqual({
@@ -32,16 +33,20 @@ describe("materializeAgentProfile", () => {
       modeId: "plan",
       thinkingOptionId: "think-hard",
       featureValues: { web_search: true },
+      systemPrompt: "Always check docs/design.md.",
     });
   });
 
   it("treats omitted and blank fields the same", () => {
-    expect(materializeAgentProfile(profile({ model: "   ", modeId: "" }))).toEqual({
+    expect(
+      materializeAgentProfile(profile({ model: "   ", modeId: "", systemPrompt: "  " })),
+    ).toEqual({
       provider: "claude",
       modelId: "",
       modeId: "",
       thinkingOptionId: "",
       featureValues: {},
+      systemPrompt: "",
     });
   });
 
@@ -62,6 +67,7 @@ describe("toAgentConfigApply", () => {
             modeId: "plan",
             thinkingOptionId: "think-hard",
             featureValues: { web_search: true },
+            systemPrompt: "Creation-only prompt",
           }),
         ),
       ),

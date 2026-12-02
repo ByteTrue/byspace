@@ -114,8 +114,8 @@ test.describe("Settings host page", () => {
     await openSettings(page);
     await openSettingsHost(page, serverId);
 
-    await openHostSection(page, serverId, "agents");
-    await expectSettingsHeader(page, "Agents");
+    await openHostSection(page, serverId, "tools");
+    await expectSettingsHeader(page, "Tools & skills");
     await expect(page.getByTestId("host-page-append-system-prompt-edit")).toBeVisible();
   });
 
@@ -125,7 +125,7 @@ test.describe("Settings host page", () => {
     await gotoAppShell(page);
     await openSettings(page);
     await openSettingsHost(page, serverId);
-    await openHostSection(page, serverId, "agents");
+    await openHostSection(page, serverId, "providers");
 
     // Terminal integration lives in the provider detail sheet: one switch per
     // provider, on the Terminal face of that provider. The switcher is in the
@@ -168,8 +168,8 @@ test.describe("Settings host page", () => {
     await openSettings(page);
     await openSettingsHost(page, serverId);
 
-    await openHostSection(page, serverId, "host");
-    await expectSettingsHeader(page, "Overview");
+    await openHostSection(page, serverId, "daemon");
+    await expectSettingsHeader(page, "Daemon");
     await expectHostLabelDisplayed(page);
     await expectHostActionCards(page, serverId);
   });
@@ -182,7 +182,7 @@ test.describe("Settings host page", () => {
     await page.reload();
     await openSettings(page);
     await openSettingsHost(page, outdatedDaemon.serverId);
-    await openHostSection(page, outdatedDaemon.serverId, "host");
+    await openHostSection(page, outdatedDaemon.serverId, "daemon");
 
     void onceConfirm(page, (dialog) => dialog.accept());
     const updateButton = page.getByTestId("host-page-update-button");
@@ -205,7 +205,7 @@ test.describe("Settings host page", () => {
     await gotoAppShell(page);
     await openSettings(page);
     await openSettingsHost(page, serverId);
-    await openHostSection(page, serverId, "host");
+    await openHostSection(page, serverId, "daemon");
 
     await expectHostLabelDisplayed(page);
     await clickEditHostLabel(page);
@@ -220,7 +220,7 @@ test.describe("Settings host page", () => {
     await gotoAppShell(page);
     await openSettings(page);
     await openSettingsHost(page, serverId);
-    await openHostSection(page, serverId, "host");
+    await openHostSection(page, serverId, "daemon");
 
     // TODO: add a local-daemon fixture for positive daemon lifecycle coverage.
     await expectHostNoDaemonLifecycleRow(page);
@@ -243,7 +243,7 @@ test.describe("Settings host page", () => {
 
     await expectHostPageVisible(page, serverId);
     await expectSettingsHeader(page, "Connections");
-    await openHostSection(page, serverId, "host");
+    await openHostSection(page, serverId, "daemon");
     await expectHostLabelDisplayed(page);
     await expectHostActionCards(page, serverId);
   });

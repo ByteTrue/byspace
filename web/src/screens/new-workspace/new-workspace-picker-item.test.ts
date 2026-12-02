@@ -10,7 +10,9 @@ import {
   pinnedBasePickerItem,
   pickerItemToCheckoutRequest,
   prPickerOptionId,
+  refListOptions,
   resolveNewWorkspaceBaseItem,
+  startsNewBranch,
   type PickerItem,
 } from "./new-workspace-picker-item";
 
@@ -50,6 +52,10 @@ describe("pickerItemToCheckoutRequest", () => {
       action: "branch-off",
       refName: "refs/heads/dev",
     });
+    expect(pickerItemToCheckoutRequest(item, "checkout")).toEqual({
+      action: "checkout",
+      refName: "dev",
+    });
   });
 
   it("maps a github-pr row to checkout using the head ref and pr number", () => {
@@ -59,6 +65,11 @@ describe("pickerItemToCheckoutRequest", () => {
     };
     expect(pickerItemToCheckoutRequest(item)).toEqual({
       action: "checkout",
+      refName: "feature/picker",
+      checkoutSource: { kind: "change_request", forge: "github", number: 42 },
+    });
+    expect(pickerItemToCheckoutRequest(item, "branch-off")).toEqual({
+      action: "branch-off",
       refName: "feature/picker",
       checkoutSource: { kind: "change_request", forge: "github", number: 42 },
     });
@@ -474,5 +485,32 @@ describe("occupied checkout branch filtering", () => {
     expect(data.options.some((option) => option.id.includes("main"))).toBe(true);
     expect(data.itemById.has(prPickerOptionId(101))).toBe(false);
     expect(data.itemById.has(prPickerOptionId(102))).toBe(true);
+  });
+});
+
+describe("startsNewBranch", () => {
+  it("returns true for branch-off or undefined requests", () => {
+    expect(startsNewBranch(undefined)).toBe(true);
+    expect(startsNewBranch({ action: "branch-off", refName: "main" })).toBe(true);
+    expect(startsNewBranch({ action: "checkout", refName: "main" })).toBe(false);
+  });
+});
+
+describe("refListOptions", () => {
+  it("deduplicates origin and local branch rows when checking out", () => {
+    const data = buildPickerOptionData({
+      branchDetails: [mainRow],
+      prItems: [prItem],
+      baseItem: null,
+    });
+    expect(
+      refListOptions({
+        options: data.options,
+        itemById: data.itemById,
+        selectedOptionId: data.selectedOptionId,
+        kind: "branch",
+        action: "checkout",
+      }).map((option) => option.label),
+    ).toEqual(["main"]);
   });
 });

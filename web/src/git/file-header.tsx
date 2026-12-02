@@ -17,6 +17,7 @@ import { FileActionsContextMenuContent } from "@/components/file-actions-menu";
 import { FileChangeIcon } from "@/git/file-change-icon";
 import { MaterialFileIcon } from "@/widgets/material-file-icon";
 import {
+  TreeIndentGuides,
   treeRowPaddingLeft,
   workspaceTreeRowClassNames,
   WORKSPACE_TREE_ICON_SIZE,
@@ -51,6 +52,9 @@ export interface FileHeaderProps {
   onSelect?: (path: string) => void;
   onOpenFile?: (path: string) => void;
   onOpenToSide?: (path: string) => void;
+  onRevealInFiles?: (path: string) => void;
+  onReveal?: (path: string) => void;
+  revealTargetName?: string;
   onAddToChat?: (path: string) => void;
   onCopyPath?: (path: string) => void;
   onCopyRelativePath?: (path: string) => void;
@@ -182,6 +186,9 @@ function FileHeaderMenu({
   file,
   onOpenFile,
   onOpenToSide,
+  onRevealInFiles,
+  onReveal,
+  revealTargetName,
   onAddToChat,
   onCopyPath,
   onCopyRelativePath,
@@ -192,6 +199,11 @@ function FileHeaderMenu({
 }: FileHeaderProps) {
   const openFile = useCallback(() => onOpenFile?.(file.path), [file.path, onOpenFile]);
   const openToSide = useCallback(() => onOpenToSide?.(file.path), [file.path, onOpenToSide]);
+  const revealInFiles = useCallback(
+    () => onRevealInFiles?.(file.path),
+    [file.path, onRevealInFiles],
+  );
+  const reveal = useCallback(() => onReveal?.(file.path), [file.path, onReveal]);
   const addToChat = useCallback(() => onAddToChat?.(file.path), [file.path, onAddToChat]);
   const copyPath = useCallback(() => onCopyPath?.(file.path), [file.path, onCopyPath]);
   const copyRelativePath = useCallback(
@@ -210,6 +222,9 @@ function FileHeaderMenu({
       fileExists={!file.isDeleted}
       onOpenFile={onOpenFile ? openFile : undefined}
       onOpenToSide={onOpenToSide ? openToSide : undefined}
+      onRevealInFiles={!file.isDeleted && onRevealInFiles ? revealInFiles : undefined}
+      onReveal={!file.isDeleted && onReveal ? reveal : undefined}
+      revealTargetName={revealTargetName}
       onCopyPath={onCopyPath ? copyPath : undefined}
       onCopyRelativePath={onCopyRelativePath ? copyRelativePath : undefined}
       onDownload={onDownload ? download : undefined}
@@ -259,13 +274,16 @@ export const FileHeader = memo(function FileHeader({
   const renderedContent = canvasRendered ? (
     <div ref={dragSourceRef} className="min-w-0 flex-1 self-stretch" />
   ) : (
-    <FileHeaderContent
-      file={file}
-      showDir={showDir}
-      showsBodyState={showsBodyState}
-      dragSourceRef={dragSourceRef}
-      testID={testID}
-    />
+    <>
+      {!showsBodyState && depth > 0 ? <TreeIndentGuides depth={depth} /> : null}
+      <FileHeaderContent
+        file={file}
+        showDir={showDir}
+        showsBodyState={showsBodyState}
+        dragSourceRef={dragSourceRef}
+        testID={testID}
+      />
+    </>
   );
   const accessibilityLabel = fileHeaderAccessibilityLabel(canvasRendered, file);
   const handlePressIn = useCallback(() => {

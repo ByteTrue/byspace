@@ -1,0 +1,315 @@
+import { ChevronRight, Trash2 } from "lucide-react";
+import type { TFunction } from "i18next";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
+
+import { useThemeObject } from "@/app/theme-object";
+import {
+  SettingsAddRow,
+  SettingsCard,
+  SettingsDetailHeader,
+  SettingsRow,
+  SettingsSection,
+} from "@/components/settings";
+import { useIsServingDaemon } from "@/hooks/use-is-local-daemon";
+import { resolveHostIcon } from "@/hosts/appearance";
+import { HostConnectionLine, HostIconGlyph, HostLatencyLabel } from "@/hosts/host-icon";
+import { isVersionMismatch } from "@/lib/version-display";
+import { showAlert } from "@/platform/alert";
+import {
+  getHostRuntimeStore,
+  useHostMutations,
+  useHostRuntimeSnapshot,
+  useHosts,
+  type HostRuntimeConnectionStatus,
+} from "@/runtime/host-runtime";
+import { HostStatusDot } from "@/widgets/host-status-dot";
+import { HostAppearanceSection } from "@/settings/host-appearance-section";
+import { ConnectionsSection } from "@/settings/host-page";
+import { useSessionStore } from "@/stores/session-store";
+import { ICON_SIZE } from "@/styles/theme";
+import type { HostProfile } from "@/types/host-connection";
+import { Button } from "@/ui/button";
+import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/ui/item";
+import { resolveAppVersion } from "@/utils/app-version";
+import { confirmDialog } from "@/utils/confirm-dialog";
+
+function formatDaemonVersion(version: string | null): string | null {
+  const trimmed = version?.trim();
+  if (!trimmed) return null;
+  return trimmed.startsWith("v") ? trimmed : `v${trimmed}`;
+}
+
+function summarizeHostStatus(
+  connectionStatus: HostRuntimeConnectionStatus,
+  daemonVersion: string | null,
+  t: TFunction,
+): string | null {
+  if (connectionStatus === "offline" || connectionStatus === "error") {
+    return t("settings.about.hosts.offline");
+  }
+  if (connectionStatus === "connecting") return t("settings.about.hosts.connecting");
+  return formatDaemonVersion(daemonVersion);
+}
+
+function ClientHostRow({
+  host,
+  appVersion,
+  onSelect,
+}: {
+  host: HostProfile;
+  appVersion: string;
+  onSelect: (serverId: string) => void;
+}) {
+  const { t } = useTranslation();
+  const theme = useThemeObject();
+  const snapshot = useHostRuntimeSnapshot(host.serverId);
+  const daemonVersion = useSessionStore(
+    (state) => state.sessions[host.serverId]?.serverInfo?.version ?? null,
+  );
+  const detectedMachineKind = useSessionStore(
+    (state) => state.sessions[host.serverId]?.serverInfo?.machineKind ?? null,
+  );
+  const appearance = host.appearance;
+  const hostIcon = useMemo(
+    () => resolveHostIcon({ appearance, detectedMachineKind }),
+    [appearance, detectedMachineKind],
+  );
+  const hostLeading = useMemo(
+    () => (
+      <div className="flex flex-row items-center gap-2">
+        <HostStatusDot serverId={host.serverId} />
+        <HostIconGlyph
+          icon={hostIcon}
+          color={appearance?.color}
+          size={ICON_SIZE.sm}
+          fallbackColor={theme.colors.foregroundMuted}
+        />
+      </div>
+    ),
+    [appearance?.color, host.serverId, hostIcon, theme.colors.foregroundMuted],
+  );
+
+  const connectionStatus = snapshot?.connectionStatus ?? "connecting";
+  const statusSummary = summarizeHostStatus(connectionStatus, daemonVersion, t);
+  const hasMismatch = connectionStatus === "online" && isVersionMismatch(appVersion, daemonVersion);
+  const latencyTrailing = useMemo(
+    () => <HostLatencyLabel serverId={host.serverId} />,
+    [host.serverId],
+  );
+  const hint = useMemo(
+    () => <HostConnectionLine serverId={host.serverId} trailing={latencyTrailing} />,
+    [host.serverId, latencyTrailing],
+  );
+
+  const handlePress = useCallback(() => {
+    onSelect(host.serverId);
+  }, [host.serverId, onSelect]);
+
+  return (
+    <SettingsRow
+      label={host.label}
+      leading={hostLeading}
+      hint={hint}
+      onPress={handlePress}
+      testID={`client-host-row-${host.serverId}`}
+    >
+      <div className="flex flex-row items-center gap-2">
+        {statusSummary ? (
+          <span
+            className={
+              hasMismatch
+                ? "text-xs leading-[normal] text-status-warning"
+                : "text-xs leading-[normal] text-muted-foreground"
+            }
+          >
+            {statusSummary}
+          </span>
+        ) : null}
+        <ChevronRight size={ICON_SIZE.sm} color={theme.colors.foregroundMuted} />
+      </div>
+    </SettingsRow>
+  );
+}
+
+export function ClientHostsSection({
+  onSelectHost,
+  onAddHost,
+}: {
+  onSelectHost: (serverId: string) => void;
+  onAddHost: () => void;
+}) {
+  const { t } = useTranslation();
+  const hosts = useHosts();
+  const appVersion = useMemo(() => resolveAppVersion() ?? "", []);
+
+  useEffect(() => {
+    getHostRuntimeStore().refreshActiveLatencies(hosts.map((host) => host.serverId));
+  }, [hosts]);
+
+  return (
+    <SettingsSection title={t("settings.clientHosts.sectionTitle")}>
+      <SettingsCard testID="client-hosts-card">
+        {hosts.map((host) => (
+          <ClientHostRow
+            key={host.serverId}
+            host={host}
+            appVersion={appVersion}
+            onSelect={onSelectHost}
+          />
+        ))}
+        <SettingsAddRow
+          label={t("settings.clientHosts.addHost")}
+          onPress={onAddHost}
+          testID="client-hosts-add-button"
+        />
+      </SettingsCard>
+    </SettingsSection>
+  );
+}
+
+function RemoveClientHostSection({
+  host,
+  onRemoved,
+}: {
+  host: HostProfile;
+  onRemoved?: () => void;
+}) {
+  const { t } = useTranslation();
+  const { removeHost } = useHostMutations();
+  const isServingDaemon = useIsServingDaemon(host.serverId);
+  const [isRemoving, setIsRemoving] = useState(false);
+
+  const handleRemove = useCallback(() => {
+    void confirmDialog({
+      title: isServingDaemon
+        ? t("settings.host.daemon.remove.localConfirmTitle")
+        : t("settings.host.daemon.remove.title"),
+      message: isServingDaemon
+        ? t("settings.host.daemon.remove.localConfirmMessage")
+        : t("settings.host.daemon.remove.confirmMessage", { name: host.label }),
+      confirmLabel: isServingDaemon
+        ? t("settings.host.daemon.remove.localAction")
+        : t("settings.host.daemon.remove.confirm"),
+      cancelLabel: t("common.actions.cancel"),
+      destructive: true,
+    })
+      .then((confirmed) => {
+        if (!confirmed) return;
+        setIsRemoving(true);
+        void removeHost(host.serverId)
+          .then(() => {
+            onRemoved?.();
+            return;
+          })
+          .catch((error) => {
+            console.error("[ClientHostsPage] Failed to remove host", error);
+            showAlert(
+              t("settings.host.daemon.remove.errorTitle"),
+              isServingDaemon
+                ? t("settings.host.daemon.remove.localErrorMessage")
+                : t("settings.host.daemon.remove.errorMessage"),
+            );
+          })
+          .finally(() => setIsRemoving(false));
+        return;
+      })
+      .catch((error) => {
+        console.error(
+          `[ClientHostsPage] Failed to open remove confirmation for ${host.label}`,
+          error,
+        );
+        showAlert(
+          t("settings.host.daemon.remove.errorTitle"),
+          t("settings.host.daemon.remove.dialogFailedMessage"),
+        );
+      });
+  }, [host.label, host.serverId, isServingDaemon, onRemoved, removeHost, t]);
+
+  return (
+    <SettingsSection
+      title={t("settings.host.daemon.dangerZone")}
+      testID="host-page-remove-host-card"
+    >
+      <ItemGroup>
+        <Item variant="outline">
+          <ItemContent>
+            <ItemTitle>
+              {isServingDaemon
+                ? t("settings.host.daemon.remove.localTitle")
+                : t("settings.host.daemon.remove.title")}
+            </ItemTitle>
+            <ItemDescription>
+              {isServingDaemon
+                ? t("settings.host.daemon.remove.localHint")
+                : t("settings.host.daemon.remove.hint")}
+            </ItemDescription>
+          </ItemContent>
+          <Button
+            variant="outline"
+            size="sm"
+            className="text-destructive"
+            onClick={handleRemove}
+            disabled={isRemoving}
+            data-testid="host-page-remove-host-button"
+          >
+            <Trash2 aria-hidden="true" />
+            {isRemoving
+              ? t("settings.host.daemon.remove.removing")
+              : t(
+                  isServingDaemon
+                    ? "settings.host.daemon.remove.localAction"
+                    : "settings.host.daemon.remove.action",
+                )}
+          </Button>
+        </Item>
+      </ItemGroup>
+    </SettingsSection>
+  );
+}
+
+export function ClientHostDetailPage({
+  serverId,
+  onBack,
+  onHostRemoved,
+}: {
+  serverId: string;
+  onBack: () => void;
+  onHostRemoved: () => void;
+}) {
+  const { t } = useTranslation();
+  const hosts = useHosts();
+  const host = hosts.find((entry) => entry.serverId === serverId) ?? null;
+
+  if (!host) {
+    return (
+      <div className="flex flex-col">
+        <SettingsDetailHeader
+          title={t("settings.host.notFound")}
+          backLabel={t("settings.sections.hosts")}
+          onBack={onBack}
+          backTestID="client-host-detail-back"
+        />
+        <ItemGroup className="items-center p-4">
+          <span className="text-sm leading-[normal] text-muted-foreground">
+            {t("settings.host.notFound")}
+          </span>
+        </ItemGroup>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex flex-col" data-testid="client-host-detail-page">
+      <SettingsDetailHeader
+        title={host.label}
+        backLabel={t("settings.sections.hosts")}
+        onBack={onBack}
+        backTestID="client-host-detail-back"
+      />
+      <ConnectionsSection host={host} />
+      <HostAppearanceSection host={host} />
+      <RemoveClientHostSection host={host} onRemoved={onHostRemoved} />
+    </div>
+  );
+}

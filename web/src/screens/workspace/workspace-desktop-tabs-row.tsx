@@ -4,6 +4,7 @@
 // there is one), each tab has a tooltip, a right-click menu, a close button and middle-click
 // close. The view is DOM and shadcn.
 import {
+  Fragment,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -15,6 +16,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type SetStateAction,
 } from "react";
+import { useFileTabMenu } from "@/screens/workspace/use-file-tab-menu";
 import {
   ArrowLeftToLine,
   ArrowRightToLine,
@@ -628,6 +630,7 @@ function TabCloseButton({
 
 function TabChip({
   serverId,
+  workspaceId,
   tab,
   isActive,
   isDragging,
@@ -647,6 +650,7 @@ function TabChip({
   dragHandleProps,
 }: {
   serverId: string;
+  workspaceId: string;
   tab: WorkspaceTabDescriptor;
   isActive: boolean;
   isDragging: boolean;
@@ -666,6 +670,12 @@ function TabChip({
   dragHandleProps: DraggableListDragHandleProps | undefined;
 }) {
   const { closeButtonTestId, contextMenuTestId, menuEntries } = resolvedTab;
+  const fileMenu = useFileTabMenu({
+    serverId,
+    workspaceId,
+    tab,
+    testIDBase: contextMenuTestId,
+  });
   const isCompact = useIsCompactFormFactor();
   const [hovered, setHovered] = useState(false);
   // An active tab in a pane without focus stays legible but quiet: a soft underline and the muted
@@ -769,13 +779,20 @@ function TabChip({
           data-testid={contextMenuTestId}
           onCloseAutoFocus={keepFocusElsewhere}
         >
-          {menuEntries.map((entry) =>
-            entry.kind === "separator" ? (
-              <ContextMenuSeparator key={entry.key} />
-            ) : (
-              <TabContextMenuItem key={entry.key} entry={entry} />
-            ),
-          )}
+          {menuEntries.map((entry) => {
+            if (entry.kind === "separator") {
+              return <ContextMenuSeparator key={entry.key} />;
+            }
+            if (entry.key === "copy-file-path" && fileMenu) {
+              return (
+                <Fragment key={entry.key}>
+                  {fileMenu}
+                  <ContextMenuSeparator />
+                </Fragment>
+              );
+            }
+            return <TabContextMenuItem key={entry.key} entry={entry} />;
+          })}
         </ContextMenuContent>
       </ContextMenu>
     </div>
@@ -784,6 +801,7 @@ function TabChip({
 
 function ResolvedDesktopTabChip({
   serverId,
+  workspaceId,
   item,
   isFocused,
   isDragging,
@@ -800,6 +818,7 @@ function ResolvedDesktopTabChip({
   showDropIndicatorAfter,
 }: {
   serverId: string;
+  workspaceId: string;
   item: ResolvedWorkspaceDesktopTabRowItem;
   isFocused: boolean;
   isDragging: boolean;
@@ -846,6 +865,7 @@ function ResolvedDesktopTabChip({
       {showDropIndicatorBefore ? <div className={cn(indicator, "-left-1")} /> : null}
       <TabChip
         serverId={serverId}
+        workspaceId={workspaceId}
         tab={item.tab}
         isActive={item.isActive}
         isDragging={isDragging}
@@ -1230,6 +1250,7 @@ function ResolvedWorkspaceDesktopTabsRow({
         <ResolvedDesktopTabChip
           key={`${item.tab.key}:${item.tab.kind}`}
           serverId={normalizedServerId}
+          workspaceId={normalizedWorkspaceId}
           item={item}
           isFocused={isFocused}
           isDragging={isActive}
@@ -1259,6 +1280,7 @@ function ResolvedWorkspaceDesktopTabsRow({
       layout.closeButtonPolicy,
       layout.items,
       normalizedServerId,
+      normalizedWorkspaceId,
       setHoveredCloseTabKey,
       tabDropPreviewIndex,
       tabMenuLabels,

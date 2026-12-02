@@ -128,6 +128,11 @@ func validateAgentProfiles(raw any) (map[string]string, error) {
 			if !isMap {
 				return nil, fmt.Errorf("agentProfiles.%s: must be an object", name)
 			}
+			if rawPrompt, hasPrompt := profile["systemPrompt"]; hasPrompt && rawPrompt != nil {
+				if _, isString := rawPrompt.(string); !isString {
+					return nil, fmt.Errorf("agentProfiles.%s: systemPrompt must be a string", name)
+				}
+			}
 			tier, err := validateProfileTierField(profile, fmt.Sprintf("agentProfiles.%s", name))
 			if err != nil {
 				return nil, err
@@ -198,6 +203,11 @@ func validateAgentProfiles(raw any) (map[string]string, error) {
 			}
 		}
 
+		if rawPrompt, hasPrompt := profile["systemPrompt"]; hasPrompt && rawPrompt != nil {
+			if _, isString := rawPrompt.(string); !isString {
+				return nil, fmt.Errorf("agentProfiles[%d] (%s): systemPrompt must be a string", index, name)
+			}
+		}
 		tier, err := validateProfileTierField(profile, fmt.Sprintf("agentProfiles[%d] (%s)", index, name))
 		if err != nil {
 			return nil, err
@@ -416,6 +426,25 @@ func validateProviders(raw any, served map[string]bool) error {
 		}
 		if !canLaunchProvider(id, config, served) {
 			return fmt.Errorf("providers.%s: needs one of command, extends or baseUrl", id)
+		}
+		if rawShown, ok := config["shownModels"]; ok && rawShown != nil {
+			switch list := rawShown.(type) {
+			case []string:
+				for i, item := range list {
+					if strings.TrimSpace(item) == "" {
+						return fmt.Errorf("providers.%s.shownModels[%d]: must be a non-empty string", id, i)
+					}
+				}
+			case []any:
+				for i, item := range list {
+					str, isString := item.(string)
+					if !isString || strings.TrimSpace(str) == "" {
+						return fmt.Errorf("providers.%s.shownModels[%d]: must be a non-empty string", id, i)
+					}
+				}
+			default:
+				return fmt.Errorf("providers.%s.shownModels: must be an array of model ids", id)
+			}
 		}
 	}
 	return nil

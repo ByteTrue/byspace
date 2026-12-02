@@ -1,27 +1,34 @@
-// Port of archive/expo-app:packages/app/src/provider-selection/combined-model-selector.tsx: the model trigger (provider
-// glyph + model label, or a caller-drawn trigger) and the model browser in a combobox.
-import { Button } from "@/ui/button";
-import { useCallback, useRef, useState, type ReactNode } from "react";
+import { useCallback, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
+import { cn } from "cn";
 import type { AgentProvider } from "@/protocol/agent-types";
-import type { AgentProfilePicker, AgentProfileSeed } from "@/agent-profiles";
-import { Combobox, type ComboboxOption, type ComboboxProps } from "@/widgets/combobox";
-import { ComboboxTrigger } from "@/widgets/combobox-trigger";
+import type { AgentProfile, AgentProfilePicker, AgentProfileSeed } from "@/agent-profiles";
+import { Button } from "@/ui/button";
 import {
-  ModelBrowser,
-  ModelProviderGlyph,
-  useModelBrowser,
-} from "@/provider-selection/model-browser";
-import { resolveModelBrowserScrolling } from "@/provider-selection/model-browser-view";
+  AdaptiveModalSheet,
+  type SheetHeader,
+  type SheetKeyboard,
+} from "@/widgets/adaptive-modal-sheet";
+import type { ComboboxProps } from "@/widgets/combobox";
+import { ComboboxTrigger } from "@/widgets/combobox-trigger";
+import { ModelProviderGlyph, useSelectedModelLabels } from "@/provider-selection/model-browser";
+import {
+  DesktopModelPicker,
+  type ModelPickerActions,
+} from "@/provider-selection/model-browser-panes";
+import {
+  MobileModelPageView,
+  SheetSearchDock,
+  useMobileModelPage,
+} from "@/provider-selection/mobile-model-page";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import type { ProviderSelectorProvider } from "@/provider-selection/provider-selection";
 import { ICON_SIZE } from "@/styles/theme";
-import { cn } from "cn";
 
-const EMPTY_COMBOBOX_OPTIONS: ComboboxOption[] = [];
-function noop() {}
+const SHEET_SNAP_POINTS = ["80%", "90%"];
+const ESCAPE_KEYS = ["Escape"] as const;
 
-interface CombinedModelSelectorProps {
+export interface CombinedModelSelectorProps {
   providers: ProviderSelectorProvider[];
   selectedProvider: string;
   selectedModel: string;
@@ -30,13 +37,15 @@ interface CombinedModelSelectorProps {
   profiles?: AgentProfilePicker | null;
   onApplyProfile?: (profileId: string) => void;
   onEditProfiles?: () => void;
-  onCreateProfile?: (seed: AgentProfileSeed) => void;
+  onCreateProfile?: (seed: AgentProfileSeed) => Promise<AgentProfile | null> | void;
   onEditProfile?: (profileId: string) => void;
   renderTrigger?: (input: {
     selectedModelLabel: string;
     onPress: () => void;
     disabled: boolean;
     isOpen: boolean;
+    hovered: boolean;
+    pressed: boolean;
   }) => ReactNode;
   onOpen?: () => void;
   onClose?: () => void;
@@ -49,12 +58,22 @@ interface CombinedModelSelectorProps {
   /** A caller-drawn trigger fills its container as a form field instead of a toolbar chip. */
   triggerFill?: boolean;
   toolbar?: {
-    glyphSize: number;
+    glyphSize?: number;
     showCaret: boolean;
+    tooltip?: ReactNode;
   };
 }
 
-export function CombinedModelSelector({
+export function CombinedModelSelector(props: CombinedModelSelectorProps) {
+  const isCompact = useIsCompactFormFactor();
+  return isCompact ? (
+    <CompactCombinedModelSelector {...props} />
+  ) : (
+    <DesktopCombinedModelSelector {...props} />
+  );
+}
+
+function DesktopCombinedModelSelector({
   providers,
   selectedProvider,
   selectedModel,
@@ -73,152 +92,353 @@ export function CombinedModelSelector({
   disabled = false,
   serverId = null,
   desktopPlacement,
-  desktopMinWidth,
+  triggerFill = false,
+  toolbar,
+}: CombinedModelSelectorProps) {
+  const anchorRef = useRef<HTMLButtonElement | null>(null);
+  const [isOpen, setIsOpen] = useState(false);
+  const labels = useSelectedModelLabels({ providers, selectedProvider, selectedModel, isLoading });
+
+  const handleOpenChange = useCallback(
+    (open: boolean) => {
+      setIsOpen(open);
+      if (open) onOpen?.();
+      else onClose?.();
+    },
+    [onClose, onOpen],
+  );
+  const handleTriggerPress = useCallback(() => {
+    handleOpenChange(!isOpen);
+  }, [handleOpenChange, isOpen]);
+  const actions = useModelSelectorActions({
+    onOpenChange: handleOpenChange,
+    onSelect,
+    onApplyProfile,
+    onEditProfiles,
+    onCreateProfile,
+    onEditProfile,
+  });
+
+  return (
+    <>
+      <ModelSelectorTrigger
+        anchorRef={anchorRef}
+        isOpen={isOpen}
+        disabled={disabled}
+        onPress={handleTriggerPress}
+        labels={labels}
+        selectedProvider={selectedProvider}
+        serverId={serverId}
+        renderTrigger={renderTrigger}
+        triggerFill={triggerFill}
+        toolbar={toolbar}
+      />
+      <DesktopModelPicker
+        open={isOpen}
+        onOpenChange={handleOpenChange}
+        anchorRef={anchorRef}
+        desktopPlacement={desktopPlacement}
+        providers={providers}
+        selectedProvider={selectedProvider}
+        selectedModel={selectedModel}
+        profiles={profiles}
+        serverId={serverId}
+        onSelect={actions.handleSelect}
+        onApplyProfile={actions.handleApplyProfile}
+        onEditProfiles={onEditProfiles ? actions.handleEditProfiles : undefined}
+        onCreateProfile={onCreateProfile ? actions.handleCreateProfile : undefined}
+        onEditProfile={onEditProfile ? actions.handleEditProfile : undefined}
+        onRetryProvider={onRetryProvider}
+        isRetryingProvider={isRetryingProvider}
+      />
+    </>
+  );
+}
+
+function CompactCombinedModelSelector({
+  providers,
+  selectedProvider,
+  selectedModel,
+  onSelect,
+  isLoading,
+  profiles = null,
+  onApplyProfile,
+  onEditProfiles,
+  onCreateProfile,
+  onEditProfile,
+  renderTrigger,
+  onOpen,
+  onClose,
+  onRetryProvider,
+  isRetryingProvider = false,
+  disabled = false,
+  serverId = null,
   triggerFill = false,
   toolbar,
 }: CombinedModelSelectorProps) {
   const { t } = useTranslation();
-  const isCompact = useIsCompactFormFactor();
-  const modelBrowserScrolling = resolveModelBrowserScrolling({ isCompact });
   const anchorRef = useRef<HTMLButtonElement | null>(null);
   const [isOpen, setIsOpen] = useState(false);
-  const browser = useModelBrowser({
+  const labels = useSelectedModelLabels({ providers, selectedProvider, selectedModel, isLoading });
+  const page = useMobileModelPage({
     providers,
+    profiles: profiles?.rows ?? null,
+    canCreateProfile: Boolean(onEditProfiles),
     selectedProvider,
     selectedModel,
-    isLoading,
-    profiles,
-    serverId,
   });
-  const { prepareToOpen, reset } = browser;
+  const { reset, clearQuery } = page;
 
   const handleOpenChange = useCallback(
     (open: boolean) => {
       setIsOpen(open);
       if (open) {
-        prepareToOpen();
+        reset();
         onOpen?.();
         return;
       }
-      reset();
       onClose?.();
     },
-    [onClose, onOpen, prepareToOpen, reset],
+    [onClose, onOpen, reset],
   );
+  const handleClose = useCallback(() => handleOpenChange(false), [handleOpenChange]);
+  const handleTriggerPress = useCallback(() => {
+    handleOpenChange(!isOpen);
+  }, [handleOpenChange, isOpen]);
+
+  const actions = useModelSelectorActions({
+    onOpenChange: handleOpenChange,
+    onSelect,
+    onApplyProfile,
+    onEditProfiles,
+    onCreateProfile,
+    onEditProfile,
+  });
+  const pickerActions = useMemo<ModelPickerActions>(
+    () => ({
+      onSelect: actions.handleSelect,
+      onApplyProfile: actions.handleApplyProfile,
+      onEditProfiles: onEditProfiles ? actions.handleEditProfiles : undefined,
+      onCreateProfile: onCreateProfile ? actions.handleCreateProfile : undefined,
+      onEditProfile: onEditProfile ? actions.handleEditProfile : undefined,
+      onRetryProvider,
+      isRetryingProvider,
+    }),
+    [actions, isRetryingProvider, onCreateProfile, onEditProfile, onEditProfiles, onRetryProvider],
+  );
+
+  const query = page.query;
+  const keyboard = useMemo<SheetKeyboard>(
+    () => ({
+      keys: ESCAPE_KEYS,
+      onKeyDown: (event) => {
+        if (event.key !== "Escape" || query.trim().length === 0) return false;
+        clearQuery();
+        return true;
+      },
+    }),
+    [clearQuery, query],
+  );
+  const header = useMemo<SheetHeader>(() => ({ title: t("modelSelector.selectModel") }), [t]);
+  const footer = useMemo(() => {
+    let placeholder = t("modelSelector.searchPlaceholder");
+    if (profiles && profiles.rows.length > 0) {
+      placeholder = t("modelSelector.searchModelsAndProfilesPlaceholder");
+    } else if (providers.length > 1) {
+      placeholder = t("modelSelector.searchAllPlaceholder");
+    }
+    return (
+      <SheetSearchDock
+        query={page.query}
+        searchKey={page.searchKey}
+        onChangeText={page.setQuery}
+        placeholder={placeholder}
+        testID="model-search-all-input"
+      />
+    );
+  }, [page.query, page.searchKey, page.setQuery, profiles, providers.length, t]);
+
+  return (
+    <>
+      <ModelSelectorTrigger
+        anchorRef={anchorRef}
+        isOpen={isOpen}
+        disabled={disabled}
+        onPress={handleTriggerPress}
+        labels={labels}
+        selectedProvider={selectedProvider}
+        serverId={serverId}
+        renderTrigger={renderTrigger}
+        triggerFill={triggerFill}
+        toolbar={toolbar}
+      />
+      <AdaptiveModalSheet
+        header={header}
+        visible={isOpen}
+        onClose={handleClose}
+        snapPoints={SHEET_SNAP_POINTS}
+        scrollable={false}
+        footer={footer}
+        keyboard={keyboard}
+        contentClassName="gap-0 px-0 py-0"
+        testID="model-selector-sheet"
+      >
+        <MobileModelPageView
+          page={page}
+          selectedProvider={selectedProvider}
+          selectedModel={selectedModel}
+          serverId={serverId}
+          profiles={profiles?.rows ?? null}
+          actions={pickerActions}
+        />
+      </AdaptiveModalSheet>
+    </>
+  );
+}
+
+function useModelSelectorActions({
+  onOpenChange,
+  onSelect,
+  onApplyProfile,
+  onEditProfiles,
+  onCreateProfile,
+  onEditProfile,
+}: Pick<
+  CombinedModelSelectorProps,
+  "onSelect" | "onApplyProfile" | "onEditProfiles" | "onCreateProfile" | "onEditProfile"
+> & { onOpenChange: (open: boolean) => void }) {
   const handleSelect = useCallback(
     (provider: string, modelId: string) => {
       onSelect(provider, modelId);
-      handleOpenChange(false);
+      onOpenChange(false);
     },
-    [handleOpenChange, onSelect],
-  );
-  const handleTriggerPress = useCallback(
-    () => handleOpenChange(!isOpen),
-    [handleOpenChange, isOpen],
+    [onOpenChange, onSelect],
   );
   const handleApplyProfile = useCallback(
     (profileId: string) => {
       onApplyProfile?.(profileId);
-      handleOpenChange(false);
+      onOpenChange(false);
     },
-    [handleOpenChange, onApplyProfile],
+    [onApplyProfile, onOpenChange],
   );
   const handleEditProfiles = useCallback(() => {
-    handleOpenChange(false);
+    onOpenChange(false);
     onEditProfiles?.();
-  }, [handleOpenChange, onEditProfiles]);
+  }, [onEditProfiles, onOpenChange]);
   const handleCreateProfile = useCallback(
     (seed: AgentProfileSeed) => {
-      handleOpenChange(false);
-      onCreateProfile?.(seed);
+      if (seed.modelId) {
+        onSelect(seed.provider, seed.modelId);
+      }
+      onOpenChange(false);
+      void onCreateProfile?.(seed);
     },
-    [handleOpenChange, onCreateProfile],
+    [onCreateProfile, onOpenChange, onSelect],
   );
   const handleEditProfile = useCallback(
     (profileId: string) => {
-      handleOpenChange(false);
+      onOpenChange(false);
       onEditProfile?.(profileId);
     },
-    [handleOpenChange, onEditProfile],
+    [onEditProfile, onOpenChange],
   );
-  const accessibilityLabel = t("modelSelector.selectedModel", {
-    model: browser.selectedModelLabel,
-  });
+  return {
+    handleSelect,
+    handleApplyProfile,
+    handleEditProfiles,
+    handleCreateProfile,
+    handleEditProfile,
+  };
+}
 
-  return (
-    <>
-      {renderTrigger ? (
-        <Button
-          ref={anchorRef}
-          type="button"
-          variant="outline"
-          disabled={disabled}
-          onClick={handleTriggerPress}
-          aria-label={accessibilityLabel}
-          aria-expanded={isOpen}
-          data-testid="combined-model-selector"
-          className={cn("min-w-0 justify-start font-normal", triggerFill ? "w-full" : "shrink")}
-        >
-          {renderTrigger({
-            selectedModelLabel: browser.triggerLabel,
-            onPress: handleTriggerPress,
-            disabled,
-            isOpen,
-          })}
-        </Button>
-      ) : (
-        <ComboboxTrigger
-          ref={anchorRef}
-          disabled={disabled}
-          onPress={handleTriggerPress}
-          accessibilityLabel={accessibilityLabel}
-          aria-expanded={isOpen}
-          testID="combined-model-selector"
-          chevron={toolbar?.showCaret === false ? null : undefined}
-          className="shrink"
-        >
-          {selectedProvider.trim().length > 0 ? (
-            <span className={cn("flex shrink-0", toolbar?.glyphSize === 20 ? "size-5" : "size-4")}>
-              <ModelProviderGlyph
-                provider={selectedProvider}
-                serverId={serverId}
-                size={toolbar?.glyphSize ?? ICON_SIZE.md}
-              />
-            </span>
-          ) : null}
-          <span className="min-w-0 shrink truncate text-sm text-muted-foreground">
-            {browser.triggerLabel}
-          </span>
-        </ComboboxTrigger>
-      )}
-      <Combobox
-        options={EMPTY_COMBOBOX_OPTIONS}
-        value=""
-        onSelect={noop}
-        open={isOpen}
-        onOpenChange={handleOpenChange}
-        anchorRef={anchorRef}
-        desktopPlacement={desktopPlacement}
-        desktopMinWidth={desktopMinWidth}
-        desktopLockWidth
-        desktopFixedHeight={browser.desktopFixedHeight}
-        desktopChildrenScrollEnabled={false}
-        header={browser.header}
-        mobileChildrenScrollEnabled
-        mobileChildrenContentClassName="px-0"
+function ModelSelectorTrigger({
+  anchorRef,
+  isOpen,
+  disabled,
+  onPress,
+  labels,
+  selectedProvider,
+  serverId,
+  renderTrigger,
+  triggerFill,
+  toolbar,
+}: {
+  anchorRef: RefObject<HTMLButtonElement | null>;
+  isOpen: boolean;
+  disabled: boolean;
+  onPress: () => void;
+  labels: { selectedModelLabel: string; triggerLabel: string };
+  selectedProvider: string;
+  serverId: string | null;
+  renderTrigger: CombinedModelSelectorProps["renderTrigger"];
+  triggerFill: boolean;
+  toolbar: CombinedModelSelectorProps["toolbar"];
+}) {
+  const { t } = useTranslation();
+  const [hovered, setHovered] = useState(false);
+  const [pressed, setPressed] = useState(false);
+  const accessibilityLabel = t("modelSelector.selectedModel", {
+    model: labels.selectedModelLabel,
+  });
+  const handleMouseEnter = useCallback(() => setHovered(true), []);
+  const handleMouseLeave = useCallback(() => {
+    setHovered(false);
+    setPressed(false);
+  }, []);
+  const handleMouseDown = useCallback(() => setPressed(true), []);
+  const handleMouseUp = useCallback(() => setPressed(false), []);
+
+  if (renderTrigger) {
+    return (
+      <Button
+        ref={anchorRef}
+        type="button"
+        variant="outline"
+        disabled={disabled}
+        onClick={onPress}
+        onMouseEnter={handleMouseEnter}
+        onMouseLeave={handleMouseLeave}
+        onMouseDown={handleMouseDown}
+        onMouseUp={handleMouseUp}
+        aria-label={accessibilityLabel}
+        aria-expanded={isOpen}
+        data-testid="combined-model-selector"
+        className={cn("min-w-0 justify-start font-normal", triggerFill ? "w-full" : "shrink")}
       >
-        <ModelBrowser
-          state={browser}
-          onSelect={handleSelect}
-          onApplyProfile={handleApplyProfile}
-          onEditProfiles={onEditProfiles ? handleEditProfiles : undefined}
-          onCreateProfile={onCreateProfile ? handleCreateProfile : undefined}
-          onEditProfile={onEditProfile ? handleEditProfile : undefined}
-          onRetryProvider={onRetryProvider}
-          isRetryingProvider={isRetryingProvider}
-          scrolling={modelBrowserScrolling}
-        />
-      </Combobox>
-    </>
+        {renderTrigger({
+          selectedModelLabel: labels.triggerLabel,
+          onPress,
+          disabled,
+          isOpen,
+          hovered,
+          pressed,
+        })}
+      </Button>
+    );
+  }
+  return (
+    <ComboboxTrigger
+      ref={anchorRef}
+      disabled={disabled}
+      onPress={onPress}
+      accessibilityLabel={accessibilityLabel}
+      aria-expanded={isOpen}
+      testID="combined-model-selector"
+      chevron={toolbar?.showCaret === false ? null : undefined}
+      className="shrink"
+    >
+      {selectedProvider.trim().length > 0 ? (
+        <span className={cn("flex shrink-0", toolbar?.glyphSize === 20 ? "size-5" : "size-4")}>
+          <ModelProviderGlyph
+            provider={selectedProvider}
+            serverId={serverId}
+            size={toolbar?.glyphSize ?? ICON_SIZE.md}
+          />
+        </span>
+      ) : null}
+      <span className="min-w-0 shrink truncate text-sm text-muted-foreground">
+        {labels.triggerLabel}
+      </span>
+    </ComboboxTrigger>
   );
 }

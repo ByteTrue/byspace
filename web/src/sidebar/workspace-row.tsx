@@ -1,6 +1,7 @@
 import { memo, useCallback, useMemo, useState, type ComponentProps, type MouseEvent } from "react";
 import {
   Archive,
+  CheckSquare,
   Circle,
   CircleCheck,
   Copy,
@@ -43,6 +44,13 @@ import { buildHostWorkspaceRoute } from "@/utils/host-routes";
 import { redirectIfArchivingActiveWorkspace } from "@/sidebar/workspace-archive-redirect";
 import { useWorkspaceLabelDefinitions } from "@/workspace-labels";
 import { useWorkspaceArchive } from "@/workspace/use-workspace-archive";
+import {
+  useIsSidebarSelectionMode,
+  useIsWorkspaceBulkSelected,
+  useSidebarSelectionStore,
+  useWorkspaceSelectionPress,
+} from "@/sidebar-selection";
+import { Checkbox } from "@/ui/checkbox";
 import { cn } from "cn";
 import { contextMenuKit, dropdownMenuKit, type MenuKit } from "@/widgets/menu-kit";
 import type { SortableItemProps } from "@/widgets/sortable-list";
@@ -81,6 +89,7 @@ interface WorkspaceMenuActions {
   isPinned: boolean;
   onTogglePin?: () => void;
   showLabels: boolean;
+  onSelect?: () => void;
   onArchive?: () => void;
   isArchiving: boolean;
   archiveShortcutKeys: ShortcutKey[][] | null;
@@ -166,6 +175,12 @@ function WorkspaceMenuItems({ kit, actions }: { kit: MenuKit; actions: Workspace
           assignedLabels={actions.workspace.labels ?? NO_LABELS}
           testId={`sidebar-workspace-menu-labels-${key}`}
         />
+      ) : null}
+      {actions.onSelect ? (
+        <kit.Item onSelect={actions.onSelect} data-testid={`sidebar-workspace-menu-select-${key}`}>
+          <CheckSquare />
+          {t("sidebar.workspace.actions.select")}
+        </kit.Item>
       ) : null}
       {actions.onArchive ? (
         <kit.Item
@@ -324,6 +339,10 @@ function useWorkspaceMenuActions({
     () => onToggleWorkspacePin(workspace),
     [onToggleWorkspacePin, workspace],
   );
+  const isSelectionMode = useIsSidebarSelectionMode();
+  const selectWorkspace = useCallback(() => {
+    useSidebarSelectionStore.getState().enter(workspace.workspaceKey);
+  }, [workspace.workspaceKey]);
   const editable = !isFixedActionRow;
   const renameGuard = useMemo(
     () =>
@@ -366,6 +385,7 @@ function useWorkspaceMenuActions({
       isPinned: workspace.pinnedAt != null && editable,
       onTogglePin: canPin && editable ? togglePin : undefined,
       showLabels: editable,
+      onSelect: editable && !isSelectionMode ? selectWorkspace : undefined,
       onArchive: editable ? archive : undefined,
       isArchiving,
       archiveShortcutKeys: selected && editable ? archiveShortcutKeys : null,
@@ -381,11 +401,13 @@ function useWorkspaceMenuActions({
       editable,
       hasClearableAttention,
       isArchiving,
+      isSelectionMode,
       markAsRead,
       markAsUnread,
       openRename,
       renameDisabledReason,
       renameGuard.visible,
+      selectWorkspace,
       selected,
       togglePin,
       workspace,
@@ -480,13 +502,29 @@ function WorkspaceRowLeading({
   leadingProjectIconDataUri,
   loading,
   reserveIdleSpace,
+  isSelectionMode,
+  isBulkSelected,
 }: {
   workspace: SidebarWorkspaceEntry;
   leadingProjectName: string | null;
   leadingProjectIconDataUri: string | null;
   loading: boolean;
   reserveIdleSpace: boolean;
+  isSelectionMode: boolean;
+  isBulkSelected: boolean;
 }) {
+  if (isSelectionMode && !isHomeWorkspace(workspace)) {
+    return (
+      <span className="flex h-5 shrink-0 items-center">
+        <Checkbox
+          checked={isBulkSelected}
+          tabIndex={-1}
+          className="pointer-events-none size-4"
+          data-testid={`sidebar-workspace-checkbox-${workspace.workspaceKey}`}
+        />
+      </span>
+    );
+  }
   return (
     <span className="flex h-5 shrink-0 items-center">
       {leadingProjectName ? (
@@ -594,16 +632,32 @@ function WorkspaceRowLink({
   const connectionStatus = useHostRuntimeConnectionStatus(workspace.serverId);
   const isHostDisconnected = connectionStatus === "offline" || connectionStatus === "error";
   const accessibilityLabel = useRowAccessibilityLabel(workspace, leadingProjectName, hostBadge);
+  const isSelectionMode = useIsSidebarSelectionMode();
+  const isBulkSelected = useIsWorkspaceBulkSelected(workspace.workspaceKey);
+  const isFixedActionRow = isHomeWorkspace(workspace);
+  const navigate = useCallback(() => {
+    if (isArchiving) return;
+    onWorkspacePress?.();
+    navigateToWorkspace({ serverId: workspace.serverId, workspaceId: workspace.workspaceId });
+  }, [isArchiving, onWorkspacePress, workspace.serverId, workspace.workspaceId]);
+  const selectionPress = useWorkspaceSelectionPress({
+    workspaceKey: workspace.workspaceKey,
+    onNavigate: navigate,
+  });
   const handleClick = useCallback(
     (event: MouseEvent<HTMLAnchorElement>) => {
       onClick?.(event);
-      if (!isPlainLeftClick(event)) return;
+      if (isFixedActionRow) {
+        if (!isPlainLeftClick(event)) return;
+        event.preventDefault();
+        navigate();
+        return;
+      }
+      if (event.button !== 0 || event.altKey) return;
       event.preventDefault();
-      if (isArchiving) return;
-      onWorkspacePress?.();
-      navigateToWorkspace({ serverId: workspace.serverId, workspaceId: workspace.workspaceId });
+      selectionPress.onPress(event);
     },
-    [isArchiving, onClick, onWorkspacePress, workspace.serverId, workspace.workspaceId],
+    [isFixedActionRow, navigate, onClick, selectionPress],
   );
   return (
     <a
@@ -617,6 +671,7 @@ function WorkspaceRowLink({
       // What the e2e helpers read for selection (the Expo app's row carried aria-selected, which a
       // link does not take; aria-current is the link's).
       data-selected={selected ? "true" : "false"}
+      data-sidebar-workspace-key={isFixedActionRow ? undefined : workspace.workspaceKey}
       data-testid={`sidebar-workspace-row-${workspace.workspaceKey}`}
       className={cn(className, isHostDisconnected && "opacity-60")}
     >
@@ -626,6 +681,8 @@ function WorkspaceRowLink({
         leadingProjectIconDataUri={leadingProjectIconDataUri}
         loading={isArchiving || isCreating}
         reserveIdleSpace={reserveIdleStatusIndicatorSpace}
+        isSelectionMode={isSelectionMode}
+        isBulkSelected={isBulkSelected}
       />
       <WorkspaceRowText
         workspace={workspace}
@@ -667,6 +724,8 @@ export const WorkspaceRow = memo(function WorkspaceRow(props: WorkspaceRowProps)
     serviceSummary: selectWorkspaceServiceSummary(workspace.scripts),
     labels,
   });
+  const isSelectionMode = useIsSidebarSelectionMode();
+  const isBulkSelected = useIsWorkspaceBulkSelected(workspace.workspaceKey);
   const showShortcut = props.showShortcutBadge && props.shortcutNumber !== null;
   // As in the Expo app, only rows that can be archived carry the kebab; the right-click menu is always there.
   const hasKebab = actions.onArchive !== undefined;
@@ -682,7 +741,7 @@ export const WorkspaceRow = memo(function WorkspaceRow(props: WorkspaceRowProps)
           <ContextMenuTrigger asChild>
             <SidebarMenuButton
               asChild
-              isActive={selected}
+              isActive={isSelectionMode && !isHomeWorkspace(workspace) ? isBulkSelected : selected}
               size={metaItems.length > 0 ? "lg" : "default"}
             >
               <WorkspaceRowLink

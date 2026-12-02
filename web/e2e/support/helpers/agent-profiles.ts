@@ -115,7 +115,7 @@ export async function openAgentProfileSettings(page: Page): Promise<void> {
   await openSettings(page);
   await openSettingsHost(page, serverId);
   await page.getByRole("button", { name: "Agents", exact: true }).click();
-  await expectAppRoute(page, buildSettingsHostSectionRoute(serverId, "agents"));
+  await expectAppRoute(page, buildSettingsHostSectionRoute(serverId, "agent-profiles"));
   await expect(page.getByTestId("agent-profiles-card")).toBeVisible({ timeout: 30_000 });
 }
 

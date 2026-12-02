@@ -137,7 +137,7 @@ test.describe("New workspace entry points", () => {
       const manageProfiles = page.getByTestId("new-workspace-launch-manage-profiles");
       await expect(manageProfiles).toBeVisible();
       const expectedUrl = new URL(
-        buildSettingsHostSectionRoute(selectedServerId, "agents"),
+        buildSettingsHostSectionRoute(selectedServerId, "agent-profiles"),
         page.url(),
       ).href;
       await manageProfiles.click();

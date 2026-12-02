@@ -280,6 +280,7 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
       serverId: serverInfo.serverId,
       hostname: serverInfo.hostname,
       version: serverInfo.version,
+      ...(serverInfo.machineKind !== undefined ? { machineKind: serverInfo.machineKind } : {}),
       ...(serverInfo.features ? { features: serverInfo.features } : {}),
     });
   }, [client, serverId, updateSessionServerInfo]);
@@ -520,6 +521,7 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
           serverId: serverInfo.serverId,
           hostname: serverInfo.hostname,
           version: serverInfo.version,
+          ...(serverInfo.machineKind !== undefined ? { machineKind: serverInfo.machineKind } : {}),
           ...(serverInfo.features ? { features: serverInfo.features } : {}),
         });
         return;

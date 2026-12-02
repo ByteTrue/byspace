@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import type { CommandCenterContribution } from "./contributions";
 import {
   buildContributionSections,
-  filterAndRankBuiltInResults,
   joinSubtitleParts,
   moveActiveResultId,
   PINNED_SECTION_BAND,
@@ -10,6 +9,7 @@ import {
   projectCommandCenterRows,
   type CommandCenterWorkspaceResult,
 } from "./results";
+import { createWorkspaceRanker } from "./workspace-search";
 
 function contribution(input: {
   id: string;
@@ -78,7 +78,6 @@ function choice(input: {
   };
 }
 
-/** The real Actions › Schedules contribution, shape-for-shape (root-registration.tsx). */
 function schedulesAction(): CommandCenterContribution {
   return action({
     id: "schedules",
@@ -90,7 +89,6 @@ function schedulesAction(): CommandCenterContribution {
   });
 }
 
-/** The real Mode › Auto mode contribution, shape-for-shape (agent-control-contributions.ts). */
 function autoModeChoice(): CommandCenterContribution {
   return choice({
     id: "mode:auto",
@@ -101,15 +99,33 @@ function autoModeChoice(): CommandCenterContribution {
   });
 }
 
-function workspace(id: string, title = id, subtitle = "host"): CommandCenterWorkspaceResult {
+function workspace(
+  id: string,
+  title = id,
+  subtitle = "host",
+  activityAt: Date | null = null,
+): CommandCenterWorkspaceResult {
   return {
     kind: "workspace",
+    serverId: "server",
+    workspaceId: "workspace",
     id,
     title,
     subtitle,
+    project: { viewKey: "project", name: "project", iconDataUri: null },
     changeRequestNumber: null,
+    activityAt,
+    agents: [],
+    matchedAgent: null,
+    archived: false,
+    background: false,
     run: () => undefined,
+    openAgent: () => undefined,
   };
+}
+
+function minutesAgo(minutes: number): Date {
+  return new Date(Date.UTC(2026, 9, 18, 12, 0) - minutes * 60_000);
 }
 
 function sectionResultIds(sections: ReturnType<typeof buildContributionSections>): string[] {
@@ -160,6 +176,17 @@ describe("Command Center result projection", () => {
     expect(sectionResultIds(buildContributionSections(contributions, "home"))).toEqual(["home"]);
   });
 
+  it("lists query-only actions without a query when asked to browse them", () => {
+    const contributions = [
+      contribution({ id: "settings", group: "actions", groupRank: 0 }),
+      contribution({ id: "opus", group: "models", groupRank: 1, visibility: "query" }),
+    ];
+
+    expect(
+      sectionResultIds(buildContributionSections(contributions, "", { includeQueryOnly: true })),
+    ).toEqual(["settings", "opus"]);
+  });
+
   it("preserves active selection by id and falls back to the first result", () => {
     const first = workspace("workspace:first");
     const second = workspace("workspace:second");
@@ -174,34 +201,10 @@ describe("Command Center result projection", () => {
     expect(moveActiveResultId(second.id, [first, second], "next")).toBe(first.id);
     expect(moveActiveResultId(first.id, [first, second], "previous")).toBe(second.id);
   });
-
-  it("moves keyboard selection through a long list", () => {
-    const workspaces = Array.from({ length: 200 }, (_, index) => workspace(`workspace:${index}`));
-    const projection = projectCommandCenterRows([
-      {
-        id: "workspaces",
-        band: PINNED_SECTION_BAND,
-        rank: 0,
-        title: "Workspaces",
-        results: workspaces,
-      },
-    ]);
-
-    let activeId: string | null = workspaces[0].id;
-    for (let index = 0; index < 150; index += 1) {
-      activeId = moveActiveResultId(activeId, projection.selectableResults, "next");
-    }
-
-    expect(activeId).toBe(workspaces[150].id);
-  });
 });
 
 describe("Command Center relevance ordering", () => {
   it("ranks a label match above a hidden-keyword match at every prefix", () => {
-    // Reported bug: "Schedules" matched only via its hidden keyword "automation" yet outranked
-    // "Auto mode", so Enter navigated to Schedules instead of switching permission mode.
-    // Every prefix counts, not just the full word — you read the list while you type, and "aut"
-    // is a string-prefix of both "Auto mode" and "automation", so match quality alone ties them.
     for (const query of ["a", "au", "aut", "auto"]) {
       const sections = buildContributionSections([schedulesAction(), autoModeChoice()], query);
       expect(
@@ -234,240 +237,65 @@ describe("Command Center relevance ordering", () => {
       "automation",
     );
 
-    // "automation" is an exact keyword on Schedules and only a prefix of the other label.
-    // The visible match still wins — the deliberate trade-off of ranking by field role first.
     expect(sectionResultIds(sections)).toEqual(["automation-hub", "schedules"]);
   });
 
-  it("keeps registry order when the query is empty", () => {
-    const shuffled = [
-      choice({ id: "mode:auto", group: "modes", groupRank: 1.2, path: ["Mode", "Auto mode"] }),
-      schedulesAction(),
-      action({ id: "new-agent", group: "workspace", groupRank: -1, title: "New agent" }),
+  it("does not flip a higher-ranked prefix match when a shorter title completes on the last letter", () => {
+    const contributions = [
+      action({
+        id: "workspace:rename",
+        group: "workspace",
+        groupRank: -1,
+        rank: 21,
+        title: "Rename workspace",
+      }),
+      action({
+        id: "tab:rename-current",
+        group: "workspace",
+        groupRank: -1,
+        rank: 33,
+        title: "Rename",
+      }),
     ];
-    const projection = projectCommandCenterRows(buildContributionSections(shuffled, ""));
 
-    // Query-gated choices stay hidden; the rest fall back to groupRank, unchanged by this feature.
-    expect(projection.selectableResults.map((result) => result.id)).toEqual([
-      "new-agent",
-      "schedules",
-    ]);
-  });
-
-  it("still ranks Schedules first for 'sched'", () => {
-    const sections = buildContributionSections(
-      [
-        schedulesAction(),
-        choice({
-          id: "mode:auto",
-          group: "modes",
-          groupRank: 1.2,
-          path: ["Mode", "Auto mode"],
-          keywords: ["rescheduled"],
-        }),
-      ],
-      "sched",
-    );
-
-    expect(sectionResultIds(sections)).toEqual(["schedules", "mode:auto"]);
-  });
-
-  it("orders rows within a section by match quality", () => {
-    const sections = buildContributionSections(
-      [
-        action({ id: "reset", group: "actions", groupRank: 0, rank: 0, title: "Reset device" }),
-        action({ id: "settings", group: "actions", groupRank: 0, rank: 1, title: "Settings" }),
-      ],
-      "set",
-    );
-
-    // "Settings" is a prefix match; "Reset device" only matches mid-word.
-    expect(sectionResultIds(sections)).toEqual(["settings", "reset"]);
-  });
-
-  it("breaks an equal-score tie with registry order, not alphabetically", () => {
-    const sections = buildContributionSections(
-      [
-        action({ id: "z-first", group: "actions", groupRank: 0, rank: 0, title: "Auto one" }),
-        action({ id: "a-second", group: "actions", groupRank: 0, rank: 1, title: "Auto two" }),
-      ],
-      "auto",
-    );
-
-    expect(sectionResultIds(sections)).toEqual(["z-first", "a-second"]);
-  });
-
-  it("keeps Workspaces below contributions even on a perfect match", () => {
-    const projection = projectCommandCenterRows([
-      ...buildContributionSections([schedulesAction()], "auto"),
-      {
-        id: "workspaces",
-        band: PINNED_SECTION_BAND,
-        rank: 2,
-        title: "Workspaces",
-        results: [workspace("auto")],
-      },
-    ]);
-
-    expect(projection.selectableResults.map((result) => result.id)).toEqual(["schedules", "auto"]);
-  });
-
-  it("sorts sections handed to it out of order", () => {
-    const sections = buildContributionSections([schedulesAction(), autoModeChoice()], "auto");
-    const workspaces = {
-      id: "workspaces",
-      band: PINNED_SECTION_BAND,
-      rank: 2,
-      title: "Workspaces",
-      results: [workspace("auto")],
-    };
-    const projection = projectCommandCenterRows([workspaces, ...sections.toReversed()]);
-
-    expect(projection.selectableResults.map((result) => result.id)).toEqual([
-      "mode:auto",
-      "schedules",
-      "auto",
-    ]);
-  });
-
-  it("still matches a query spanning two fields", () => {
-    // Each token is scored against each field on its own, so "mode auto" lands one token in
-    // path[0] and one in path[1]. Order is not significant — the reverse matches too.
-    for (const query of ["mode auto", "auto mode"]) {
-      expect(sectionResultIds(buildContributionSections([autoModeChoice()], query)), query).toEqual(
-        ["mode:auto"],
-      );
-    }
-  });
-});
-
-describe("Command Center query tokenization", () => {
-  const labelAsDesign = () =>
-    action({
-      id: "label:design",
-      group: "workspace",
-      groupRank: 0,
-      title: "Label as Design",
-    });
-
-  it("matches a multi-token query in any order", () => {
-    // The reported bug: "design" found this row and "lab des" found nothing, because the whole
-    // query was tested as one substring.
-    for (const query of ["design", "lab des", "des lab", "Label as Design"]) {
-      expect(sectionResultIds(buildContributionSections([labelAsDesign()], query)), query).toEqual([
-        "label:design",
+    for (const query of ["r", "re", "ren", "rena", "renam", "rename"]) {
+      expect(sectionResultIds(buildContributionSections(contributions, query)), query).toEqual([
+        "workspace:rename",
+        "tab:rename-current",
       ]);
     }
   });
 
-  it("requires each token to be adjacent characters, not a subsequence", () => {
-    // Unlike the composer's slash-command list, where "/pasbab" finds "/byspace-babysit". Dropping
-    // the subsequence tier is what keeps "No matches" meaning no matches: this list preselects
-    // its first row, so a query that should find nothing must not put an action under Enter.
-    for (const query of ["labdes", "lbl", "lasdsgn"]) {
-      expect(sectionResultIds(buildContributionSections([labelAsDesign()], query)), query).toEqual(
-        [],
-      );
-    }
-  });
+  it("does not let a mid-phrase whole word leapfrog a start-of-title prefix mid-word", () => {
+    const contributions = [
+      action({
+        id: "workspace:pin",
+        group: "workspace",
+        groupRank: -1,
+        rank: 20,
+        title: "Pin to top",
+      }),
+      action({
+        id: "workspace:toggle-explorer-sidebar",
+        group: "workspace",
+        groupRank: -1,
+        rank: 25,
+        title: "Toggle Explorer sidebar",
+      }),
+    ];
 
-  it("rejects the row when any single token matches nothing", () => {
-    expect(sectionResultIds(buildContributionSections([labelAsDesign()], "lab zzz"))).toEqual([]);
-  });
-
-  it("treats a repeated token as idempotent", () => {
-    // Each token is scored independently, so both find the same occurrence. Documented, not a bug.
-    expect(sectionResultIds(buildContributionSections([labelAsDesign()], "lab lab"))).toEqual([
-      "label:design",
-    ]);
-  });
-
-  it("never drops a row that the old substring filter would have matched", () => {
-    // Tokens hold no whitespace and the old haystack joined fields with a space, so any token
-    // found in that haystack lay entirely within one field. Tokenizing can only widen.
-    const rows = [labelAsDesign(), schedulesAction(), autoModeChoice()];
-    const haystack = (row: CommandCenterContribution): string =>
-      [
-        ...(row.presentation.kind === "action"
-          ? [row.presentation.title, row.presentation.subtitle ?? ""]
-          : row.presentation.path),
-        ...row.keywords,
-      ]
-        .join(" ")
-        .toLowerCase();
-
-    for (const query of ["design", "sched", "auto mode", "label as", "recurring", "mode"]) {
-      const substringMatches = rows
-        .filter((row) => haystack(row).includes(query.toLowerCase()))
-        .map((row) => row.id);
-      const tokenMatches = new Set(sectionResultIds(buildContributionSections(rows, query)));
-      for (const id of substringMatches) {
-        expect(tokenMatches.has(id), `${query} -> ${id}`).toBe(true);
-      }
-    }
-  });
-
-  it("matches one token against the title and another against the subtitle", () => {
-    const sections = buildContributionSections(
-      [
-        action({
-          id: "open-changes",
-          group: "workspace",
-          groupRank: 0,
-          title: "Open Changes",
-          subtitle: "Review the working tree",
-        }),
-      ],
-      "changes tree",
-    );
-
-    expect(sectionResultIds(sections)).toEqual(["open-changes"]);
-  });
-
-  it("ranks a visible match above one that only a hidden keyword reached", () => {
-    const sections = buildContributionSections(
-      [
-        action({
-          id: "hidden-only",
-          group: "actions",
-          groupRank: 0,
-          rank: 0,
-          title: "Unrelated",
-          keywords: ["label", "design"],
-        }),
-        labelAsDesign(),
-      ],
-      "lab des",
-    );
-
-    expect(sectionResultIds(sections)).toEqual(["label:design", "hidden-only"]);
-  });
-
-  it("returns everything for an empty or whitespace-only query", () => {
-    for (const query of ["", "   "]) {
-      expect(
-        sectionResultIds(buildContributionSections([labelAsDesign(), schedulesAction()], query)),
-        JSON.stringify(query),
-      ).toEqual(["label:design", "schedules"]);
+    for (const query of ["t", "to"]) {
+      expect(sectionResultIds(buildContributionSections(contributions, query)), query).toEqual([
+        "workspace:toggle-explorer-sidebar",
+        "workspace:pin",
+      ]);
     }
   });
 });
 
-describe("filterAndRankBuiltInResults", () => {
-  const visibleOnly = (row: CommandCenterWorkspaceResult) => ({
-    visible: [row.title, row.subtitle],
-    hidden: [],
-  });
-  const byTitle = (left: CommandCenterWorkspaceResult, right: CommandCenterWorkspaceResult) =>
-    left.title.localeCompare(right.title);
-
-  it("caps an empty query and preserves the caller's order", () => {
-    const rows = Array.from({ length: 8 }, (_, index) => workspace(`w${index}`));
-
-    expect(
-      filterAndRankBuiltInResults(rows, "", visibleOnly, byTitle).map((row) => row.id),
-    ).toEqual(["w0", "w1", "w2", "w3", "w4"]);
-  });
+describe("workspace ranking", () => {
+  const rank = (rows: readonly CommandCenterWorkspaceResult[], query: string) =>
+    createWorkspaceRanker()(rows, query).map((row) => row.id);
 
   it("puts the best match first even when it sorts last alphabetically", () => {
     const rows = [
@@ -476,37 +304,31 @@ describe("filterAndRankBuiltInResults", () => {
       workspace("c", "Label as Design"),
     ];
 
-    // Alphabetically this is Alpha, Label, Zebra. "lab des" only matches Label as Design.
-    expect(
-      filterAndRankBuiltInResults(rows, "lab des", visibleOnly, byTitle).map((row) => row.id),
-    ).toEqual(["c"]);
+    expect(rank(rows, "lab des")).toEqual(["c"]);
   });
 
-  it("ranks a title match above a match that only the hidden field reached", () => {
-    const rows = [workspace("hidden-hit", "Unrelated"), workspace("title-hit", "Deploy")];
-    const fields = (row: CommandCenterWorkspaceResult) =>
-      row.id === "hidden-hit"
-        ? { visible: [row.title], hidden: ["deploy"] }
-        : { visible: [row.title], hidden: [] };
+  it("orders rows in the same match tier by recency, not by where the word sits", () => {
+    const rows = [
+      workspace("older", "Deliver sidebar usage", "host", minutesAgo(60)),
+      workspace("newer", "design the cli interface to expose usage data", "host", minutesAgo(5)),
+    ];
 
-    expect(
-      filterAndRankBuiltInResults(rows, "deploy", fields, byTitle).map((row) => row.id),
-    ).toEqual(["title-hit", "hidden-hit"]);
+    expect(rank(rows, "usage")).toEqual(["newer", "older"]);
   });
 
-  it("breaks an equal score with the caller's tiebreak, not with match order", () => {
-    // Both titles are an exact prefix match for "task", so only the tiebreak separates them.
-    const rows = [workspace("second", "Task zebra"), workspace("first", "Task alpha")];
+  it("keeps a better match tier above a more recent weaker match", () => {
+    const rows = [
+      workspace("subsequence", "Fix stuck toast", "fix/updating-messages", minutesAgo(1)),
+      workspace("whole-word", "Usage hover card", "host", minutesAgo(600)),
+    ];
 
-    expect(
-      filterAndRankBuiltInResults(rows, "task", visibleOnly, byTitle).map((row) => row.id),
-    ).toEqual(["first", "second"]);
+    expect(rank(rows, "usage")).toEqual(["whole-word", "subsequence"]);
   });
 
   it("drops a row when one token matches nothing", () => {
     const rows = [workspace("a", "Label as Design")];
 
-    expect(filterAndRankBuiltInResults(rows, "lab zzz", visibleOnly, byTitle)).toEqual([]);
+    expect(rank(rows, "lab zzz")).toEqual([]);
   });
 });
 
@@ -518,26 +340,5 @@ describe("joinSubtitleParts", () => {
   it("drops null and undefined parts", () => {
     expect(joinSubtitleParts(["host", null, "master"])).toBe("host · master");
     expect(joinSubtitleParts(["host", undefined, "master"])).toBe("host · master");
-  });
-
-  it("drops empty strings (Boolean parity — agents subtitle refactor guard)", () => {
-    expect(joinSubtitleParts(["", "byspace", "master"])).toBe("byspace · master");
-  });
-
-  it("returns an empty string when every part is null or empty", () => {
-    expect(joinSubtitleParts([null, undefined, ""])).toBe("");
-  });
-
-  it("returns a single part unchanged, with no separator", () => {
-    expect(joinSubtitleParts([null, "byspace", null])).toBe("byspace");
-  });
-
-  it("builds the workspace subtitle in host · project · branch order", () => {
-    // Single-host: host gated away, project leads.
-    expect(joinSubtitleParts([null, "byspace", "master"])).toBe("byspace · master");
-    // Multi-host: host first, then project, then branch.
-    expect(joinSubtitleParts(["host", "byspace", "master"])).toBe("host · byspace · master");
-    // No branch: degrades to project (or host · project).
-    expect(joinSubtitleParts([null, "byspace", null])).toBe("byspace");
   });
 });

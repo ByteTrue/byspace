@@ -1,0 +1,95 @@
+import { describe, expect, it } from "vitest";
+import {
+  describeActiveConnection,
+  describeHostConnection,
+  formatConnectionEndpoint,
+  isTailscaleEndpoint,
+} from "./connection-display";
+
+describe("formatConnectionEndpoint", () => {
+  it("strips the default daemon port and standard web ports", () => {
+    expect(formatConnectionEndpoint("100.84.12.9:6777")).toBe("100.84.12.9");
+    expect(formatConnectionEndpoint("mac-mini.tail123.ts.net:6767")).toBe(
+      "mac-mini.tail123.ts.net",
+    );
+    expect(formatConnectionEndpoint("relay.byspace.sh:443")).toBe("relay.byspace.sh");
+  });
+
+  it("keeps custom ports and IPv6 brackets", () => {
+    expect(formatConnectionEndpoint("192.168.1.20:7000")).toBe("192.168.1.20:7000");
+    expect(formatConnectionEndpoint("[fd7a:115c:a1e0::1]:6777")).toBe("[fd7a:115c:a1e0::1]");
+    expect(formatConnectionEndpoint("[fd7a:115c:a1e0::1]:7000")).toBe("[fd7a:115c:a1e0::1]:7000");
+  });
+});
+
+describe("isTailscaleEndpoint", () => {
+  it("matches MagicDNS, Tailscale CGNAT IPv4, and Tailscale IPv6", () => {
+    expect(isTailscaleEndpoint("studio.tail99.ts.net:6777")).toBe(true);
+    expect(isTailscaleEndpoint("100.64.0.1:6777")).toBe(true);
+    expect(isTailscaleEndpoint("100.127.255.254:6777")).toBe(true);
+    expect(isTailscaleEndpoint("[fd7a:115c:a1e0::abcd]:6777")).toBe(true);
+  });
+
+  it("ignores non-Tailscale 100.x ranges and LAN addresses", () => {
+    expect(isTailscaleEndpoint("100.63.255.255:6777")).toBe(false);
+    expect(isTailscaleEndpoint("100.128.0.1:6777")).toBe(false);
+    expect(isTailscaleEndpoint("192.168.1.44:6777")).toBe(false);
+  });
+});
+
+describe("describeActiveConnection", () => {
+  it("describes local, Tailscale, LAN direct, and relay connections", () => {
+    expect(
+      describeActiveConnection({
+        type: "directTcp",
+        endpoint: "localhost:6777",
+        display: "localhost:6777",
+      }),
+    ).toEqual({ kind: "local", detail: null });
+
+    expect(
+      describeActiveConnection({
+        type: "directTcp",
+        endpoint: "mini.tail42.ts.net:6777",
+        display: "mini.tail42.ts.net:6777",
+      }),
+    ).toEqual({ kind: "tailscale", detail: "mini.tail42.ts.net" });
+
+    expect(
+      describeActiveConnection({
+        type: "directTcp",
+        endpoint: "192.168.1.10:6777",
+        display: "192.168.1.10:6777",
+      }),
+    ).toEqual({ kind: "direct", detail: "192.168.1.10" });
+
+    expect(
+      describeActiveConnection({
+        type: "relay",
+        endpoint: "relay.byspace.sh:443",
+        display: "relay",
+      }),
+    ).toEqual({ kind: "relay", detail: "relay.byspace.sh" });
+  });
+});
+
+describe("describeHostConnection", () => {
+  it("falls back to stored connection metadata when offline", () => {
+    expect(
+      describeHostConnection({
+        id: "direct:100.90.1.2:6777",
+        type: "directTcp",
+        endpoint: "100.90.1.2:6777",
+      }),
+    ).toEqual({ kind: "tailscale", detail: "100.90.1.2" });
+
+    expect(
+      describeHostConnection({
+        id: "relay:relay.byspace.sh:443",
+        type: "relay",
+        relayEndpoint: "relay.byspace.sh:443",
+        daemonPublicKeyB64: "pk",
+      }),
+    ).toEqual({ kind: "relay", detail: "relay.byspace.sh" });
+  });
+});

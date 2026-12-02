@@ -11,6 +11,7 @@ import {
   type ChangeEvent,
 } from "react";
 import { Brain, Folder, GitBranch } from "lucide-react";
+import { useTranslation } from "react-i18next";
 import type { AgentProvider } from "@/protocol/agent-types";
 import type { ScheduleCadence, ScheduleSummary } from "@/protocol/schedule/types";
 import { useStoreWithEqualityFn } from "zustand/traditional";
@@ -763,26 +764,32 @@ function ScheduleIsolationField({
   model: ScheduleFormModel;
   state: ScheduleFormState;
 }): ReactElement {
+  const { t } = useTranslation();
   const options = useMemo<SelectFieldOption<"local" | "worktree">[]>(
     () => [
       {
         id: "local",
         value: "local",
-        label: "Local",
+        label: t("newWorkspace.isolation.local"),
         testID: "schedule-isolation-local",
       },
       {
         id: "worktree",
         value: "worktree",
-        label: "Worktree",
+        label: t("newWorkspace.isolation.worktree"),
         testID: "schedule-isolation-worktree",
       },
     ],
-    [],
+    [t],
   );
   const selectedDisplay = useMemo<SelectFieldDisplay>(
-    () => ({ label: state.effectiveIsolation === "worktree" ? "Worktree" : "Local" }),
-    [state.effectiveIsolation],
+    () => ({
+      label:
+        state.effectiveIsolation === "worktree"
+          ? t("newWorkspace.isolation.worktree")
+          : t("newWorkspace.isolation.local"),
+    }),
+    [state.effectiveIsolation, t],
   );
   const triggerLeading = useMemo(
     () => (

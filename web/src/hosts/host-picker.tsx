@@ -1,9 +1,6 @@
-// Port of archive/expo-app:packages/app/src/hosts/host-picker.tsx: the host list as a combobox —
-// local daemon first, optional All hosts / Add host / Enable built-in daemon rows, each host with
-// its connection dot and, when asked, its active connection and a settings button. Same props;
-// the rows are DOM.
 import {
   useCallback,
+  useEffect,
   useMemo,
   type MouseEvent,
   type ReactElement,
@@ -18,9 +15,10 @@ import {
   ENABLE_BUILT_IN_DAEMON_OPTION_ID,
   getHostPickerLabel,
 } from "@/hosts/host-picker-constants";
+import { HostConnectionLine, HostIcon, HostLatencyLabel } from "@/hosts/host-icon";
 import { Combobox, ComboboxItem, type ComboboxProps } from "@/widgets/combobox";
 import { useLocalDaemonServerId } from "@/hooks/use-is-local-daemon";
-import { useHostRuntimeSnapshot, type ActiveConnection } from "@/runtime/host-runtime";
+import { getHostRuntimeStore, useHostRuntimeSnapshot } from "@/runtime/host-runtime";
 import { ICON_SIZE } from "@/styles/theme";
 import { orderHostsLocalFirst } from "@/types/host-connection";
 
@@ -46,13 +44,15 @@ export function HostStatusDotSlot({ serverId }: { serverId: string }): ReactElem
   );
 }
 
-// Standard secure/plain web ports carry no information in the host display.
-function formatConnectionEndpoint(endpoint: string): string {
-  return endpoint.replace(/:(?:443|80)$/, "");
-}
-
-function formatActiveConnectionLabel(connection: ActiveConnection): string {
-  return formatConnectionEndpoint(connection.endpoint);
+export function HostStatusIconSlot({ serverId }: { serverId: string }): ReactElement {
+  return (
+    <span className="flex items-center gap-1.5">
+      <span className="flex size-3 items-center justify-center">
+        <HostStatusDot serverId={serverId} />
+      </span>
+      <HostIcon serverId={serverId} size={ICON_SIZE.sm} className="text-muted-foreground" />
+    </span>
+  );
 }
 
 export interface HostPickerOptionProps {
@@ -77,40 +77,45 @@ export function HostPickerOption({
   testID,
 }: HostPickerOptionProps): ReactElement {
   const activeConnection = useHostRuntimeSnapshot(serverId)?.activeConnection ?? null;
-  const connectionLabel =
-    showActiveConnection && activeConnection
-      ? formatActiveConnectionLabel(activeConnection)
-      : undefined;
-  const leadingSlot = useMemo(() => <HostStatusDotSlot serverId={serverId} />, [serverId]);
+  const description = useMemo(
+    () =>
+      showActiveConnection && activeConnection ? (
+        <HostConnectionLine serverId={serverId} />
+      ) : undefined,
+    [activeConnection, serverId, showActiveConnection],
+  );
+  const leadingSlot = useMemo(() => <HostStatusIconSlot serverId={serverId} />, [serverId]);
   const handleSettingsPress = useCallback(
     (event: MouseEvent) => {
-      // The gear sits inside the row; the press is the gear's, not the row's.
       event.stopPropagation();
       onOpenHostSettings?.(serverId);
     },
     [onOpenHostSettings, serverId],
   );
   const trailingSlot = useMemo(() => {
-    if (!onOpenHostSettings) return undefined;
     return (
-      // A span, not a button: the row is already a button.
-      <span
-        role="button"
-        tabIndex={-1}
-        onClick={handleSettingsPress}
-        aria-label={`Open ${label} settings`}
-        // The Expo app: the bare 14px gear, no padding (its 8px hit slop is invisible), no hover tint
-        className="flex text-muted-foreground"
-      >
-        <Settings size={ICON_SIZE.sm} />
+      <span className="flex items-center gap-1.5">
+        <HostLatencyLabel serverId={serverId} />
+        {onOpenHostSettings ? (
+          <span
+            role="button"
+            tabIndex={-1}
+            onClick={handleSettingsPress}
+            aria-label={`Open ${label} settings`}
+            className="flex text-muted-foreground"
+          >
+            <Settings size={ICON_SIZE.sm} />
+          </span>
+        ) : null}
       </span>
     );
-  }, [handleSettingsPress, label, onOpenHostSettings]);
+  }, [handleSettingsPress, label, onOpenHostSettings, serverId]);
 
   return (
     <ComboboxItem
       label={label}
-      description={connectionLabel}
+      description={description}
+      stackedDescription={Boolean(description)}
       leadingSlot={leadingSlot}
       trailingSlot={trailingSlot}
       selected={selected}
@@ -207,6 +212,11 @@ export function HostPicker({
     () => orderHostsLocalFirst(hosts, localServerId),
     [hosts, localServerId],
   );
+
+  useEffect(() => {
+    if (!open) return;
+    getHostRuntimeStore().refreshActiveLatencies(orderedHosts.map((host) => host.serverId));
+  }, [open, orderedHosts]);
 
   const options = useMemo(() => {
     const hostOptions = orderedHosts.map((host) => ({ id: host.serverId, label: host.label }));

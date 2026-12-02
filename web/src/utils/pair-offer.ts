@@ -1,6 +1,7 @@
 import {
   decodeOfferFragmentPayload,
   normalizeRelayEndpointHostPort,
+  parseRelayConnectionUri,
 } from "@/utils/daemon-endpoints";
 import { connectToDaemon } from "@/utils/test-daemon-connection";
 import type { HostProfile } from "@/types/host-connection";
@@ -19,6 +20,14 @@ export type ParsedPairingOffer =
 export function parsePairingOfferUrl(raw: string): ParsedPairingOffer {
   if (!raw) {
     return { ok: false, errorKey: "required" };
+  }
+  const trimmed = raw.trim();
+  if (trimmed.startsWith("relay://") || trimmed.includes("#connect=")) {
+    try {
+      return { ok: true, offer: parseRelayConnectionUri(trimmed).offer };
+    } catch {
+      return { ok: false, errorKey: "invalid" };
+    }
   }
   if (!raw.includes("#offer=")) {
     return { ok: false, errorKey: "missingOffer" };
@@ -49,6 +58,18 @@ export async function pairWithOfferUrl(args: {
   // against a host that has none set — which is exactly what this probe finds out.
   daemonPassword?: string;
 }): Promise<{ profile: HostProfile; hostname: string | null; isNewHost: boolean }> {
+  let effectivePassword = args.daemonPassword;
+  const trimmedUrl = args.rawUrl.trim();
+  if (
+    !effectivePassword &&
+    (trimmedUrl.startsWith("relay://") || trimmedUrl.includes("#connect="))
+  ) {
+    try {
+      effectivePassword = parseRelayConnectionUri(trimmedUrl).password ?? undefined;
+    } catch {
+      // ignore
+    }
+  }
   const { client, hostname } = await connectToDaemon(
     {
       id: "probe",
@@ -59,13 +80,13 @@ export async function pairWithOfferUrl(args: {
       ),
       useTls: args.offer.relay.useTls,
       daemonPublicKeyB64: args.offer.daemonPublicKeyB64,
-      ...(args.daemonPassword ? { password: args.daemonPassword } : {}),
+      ...(effectivePassword ? { password: effectivePassword } : {}),
     },
     { serverId: args.offer.serverId },
   );
   await client.close().catch(() => undefined);
 
   const isNewHost = !args.knownServerIds.includes(args.offer.serverId);
-  const profile = await args.upsert(args.rawUrl, hostname ?? undefined, args.daemonPassword);
+  const profile = await args.upsert(args.rawUrl, hostname ?? undefined, effectivePassword);
   return { profile, hostname, isNewHost };
 }

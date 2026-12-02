@@ -227,7 +227,7 @@ test.describe("Settings — compact master-detail", () => {
     await page.getByTestId("sidebar-hosts-trigger").click();
     await page.getByRole("button", { name: /Open .* settings/ }).click();
 
-    await expectAppRoute(page, buildSettingsHostSectionRoute(getServerId(), "host"));
+    await expectAppRoute(page, buildSettingsHostSectionRoute(getServerId(), "daemon"));
     await expect(page.getByText("Overview", { exact: true })).toBeVisible();
 
     await goBackInSettings(page);
@@ -258,7 +258,7 @@ test.describe("Settings — compact master-detail", () => {
     await expectSettingsSidebarVisible(page);
     await expectSettingsHostPickerLabel(page, secondaryHostLabel);
 
-    await openSettingsHostSection(page, secondaryServerId, "connections");
+    await openSettingsHostSection(page, secondaryServerId, "devices");
   });
 
   test("removing the last active host returns to welcome after settings closes", async ({
@@ -269,7 +269,7 @@ test.describe("Settings — compact master-detail", () => {
 
     await openWorkspace(page, workspace);
     await openCompactSettings(page, buildHostWorkspaceRoute(getServerId(), workspace.workspaceId));
-    await openSettingsHostSection(page, getServerId(), "host");
+    await openSettingsHostSection(page, getServerId(), "daemon");
     await removeCurrentHostFromSettings(page);
     await closeCompactSettings(page);
 

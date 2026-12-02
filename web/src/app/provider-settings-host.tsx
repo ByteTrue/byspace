@@ -1,6 +1,6 @@
-import { useCallback } from "react";
-import { ProviderDiagnosticSheet } from "@/app/provider-diagnostic-sheet";
+import { useCallback, useMemo } from "react";
 import { OverlayLayerProvider } from "@/lib/overlay-root";
+import { ProviderDetailSheet } from "@/provider-settings";
 import { useProviderSettingsStore } from "@/settings/provider-settings-store";
 
 export function ProviderSettingsHost() {
@@ -14,19 +14,14 @@ export function ProviderSettingsHost() {
     close();
   }, [close]);
 
-  if (!serverId || !provider) {
-    return null;
-  }
+  const target = useMemo(
+    () => (visible && serverId && provider ? { serverId, provider } : null),
+    [provider, serverId, visible],
+  );
 
   return (
     <OverlayLayerProvider layer={overlayParentLayer}>
-      <ProviderDiagnosticSheet
-        key={`${serverId}:${provider}`}
-        provider={provider}
-        serverId={serverId}
-        visible={visible}
-        onClose={handleClose}
-      />
+      <ProviderDetailSheet target={target} onClose={handleClose} />
     </OverlayLayerProvider>
   );
 }

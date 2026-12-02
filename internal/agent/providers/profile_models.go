@@ -116,6 +116,7 @@ func catalogModelsFromConfig(raw any, providerID string) []sdk.CatalogModel {
 			Description: configStringField(model, "description"),
 			Provider:    providerID,
 			IsDefault:   configBoolField(model, "isDefault", false),
+			Legacy:      configBoolField(model, "legacy", false),
 			// A model the config names is offered by definition. Leaving IsSelectable at its zero value
 			// sent `isSelectable: false` on the wire (the field is `omitempty`, so only an explicit true
 			// survives), and the picker filters those out — the provider drilled down to an empty list.
