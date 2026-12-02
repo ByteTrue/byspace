@@ -193,3 +193,37 @@ func TestShutdownProcessTreeKillsDescendantAfterRootExits(t *testing.T) {
 		pid, rootPID, parent, parentErr, remaining, descendantsErr, currentIdentity, identity, rootExists, identityErr,
 	)
 }
+
+func TestQueryProcessIdentityRetriesTransientTeardownAccessDenied(t *testing.T) {
+	oldOpen := openProcessForIdentity
+	t.Cleanup(func() { openProcessForIdentity = oldOpen })
+
+	calls := 0
+	openProcessForIdentity = func(uint32, bool, uint32) (windows.Handle, error) {
+		calls++
+		if calls < 3 {
+			return 0, windows.ERROR_ACCESS_DENIED
+		}
+		return 0, windows.ERROR_INVALID_PARAMETER
+	}
+	identity, exists, err := queryProcessIdentityPlatform(12345)
+	if err != nil || exists || identity != "" {
+		t.Fatalf("transient teardown got (%q, %v, %v), want (\"\", false, nil)", identity, exists, err)
+	}
+	if calls != 3 {
+		t.Fatalf("open calls = %d, want 3", calls)
+	}
+
+	calls = 0
+	openProcessForIdentity = func(uint32, bool, uint32) (windows.Handle, error) {
+		calls++
+		return 0, windows.ERROR_ACCESS_DENIED
+	}
+	identity, exists, err = queryProcessIdentityPlatform(12345)
+	if !errors.Is(err, windows.ERROR_ACCESS_DENIED) || !exists || identity != "" {
+		t.Fatalf("persistent access denied got (%q, %v, %v), want (\"\", true, ERROR_ACCESS_DENIED)", identity, exists, err)
+	}
+	if calls != 8 {
+		t.Fatalf("open calls = %d, want 8", calls)
+	}
+}
