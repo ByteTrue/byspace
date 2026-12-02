@@ -34,7 +34,7 @@ async function rememberModel(page: Page) {
 
 async function expectRecoveredModelInPicker(page: Page) {
   await openModelPicker(page);
-  await page.getByRole("dialog").getByRole("button", { name: "Back", exact: true }).click();
+  // The desktop picker keeps the provider rail visible; there is no Back step.
   await drillIntoProvider(page, PROVIDER);
   await expect(
     page.getByTestId("combobox-desktop-container").getByText(LABEL, { exact: true }),

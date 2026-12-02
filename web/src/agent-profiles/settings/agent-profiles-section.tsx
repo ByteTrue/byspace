@@ -10,7 +10,6 @@ import { useProvidersSnapshot } from "@/hooks/use-providers-snapshot";
 import { Button } from "@/ui/button";
 import { confirmDialog } from "@/utils/confirm-dialog";
 import { toErrorMessage } from "@/lib/error-messages";
-import { ScreenTitle } from "@/components/headers/screen-title";
 import {
   Empty,
   EmptyContent,
@@ -88,6 +87,141 @@ function matchesProfileQuery(
   return haystack.includes(query);
 }
 
+function AgentProfilesTableHeader({ isFiltering }: { isFiltering: boolean }): ReactElement {
+  const { t } = useTranslation();
+  return (
+    <div
+      className="flex flex-row items-center gap-3 border-b border-border bg-muted/40 px-3 py-2"
+      data-testid="agent-profiles-roster-header"
+    >
+      {!isFiltering ? <div className="size-5 shrink-0" /> : null}
+      <div className="min-w-[160px] flex-[1.25]">
+        <span className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+          {t("settings.host.agentProfiles.columns.profile")}
+        </span>
+      </div>
+      <div className="min-w-[140px] flex-1">
+        <span className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+          {t("settings.host.agentProfiles.columns.runtime")}
+        </span>
+      </div>
+      <div className="min-w-[140px] flex-[1.1]">
+        <span className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+          {t("settings.host.agentProfiles.columns.whenToUse")}
+        </span>
+      </div>
+      <div className="w-7 shrink-0" />
+    </div>
+  );
+}
+
+interface AgentProfilesBodyProps {
+  profiles: AgentProfile[];
+  filteredProfiles: AgentProfile[];
+  isFiltering: boolean;
+  isCompact: boolean;
+  hideHeader: boolean;
+  isMutating: boolean;
+  searchQuery: string;
+  getKey: (entry: AgentProfile) => string;
+  onReorder: (nextItems: AgentProfile[]) => void;
+  renderSortableItem: (entry: AgentProfile, sortable: SortableItemProps) => ReactElement;
+  renderProfileRow: (
+    entry: AgentProfile,
+    index: number,
+    listLength: number,
+    sortable?: SortableItemProps,
+  ) => ReactElement;
+  onAdd: () => void;
+}
+
+function AgentProfilesBody({
+  profiles,
+  filteredProfiles,
+  isFiltering,
+  isCompact,
+  hideHeader,
+  isMutating,
+  searchQuery,
+  getKey,
+  onReorder,
+  renderSortableItem,
+  renderProfileRow,
+  onAdd,
+}: AgentProfilesBodyProps): ReactElement {
+  const { t } = useTranslation();
+
+  if (profiles.length === 0) {
+    return (
+      <SettingsCard testID="agent-profiles-card">
+        <Empty data-testid="agent-profiles-empty">
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <Sparkles />
+            </EmptyMedia>
+            <EmptyTitle>{t("settings.host.agentProfiles.emptyState")}</EmptyTitle>
+            <EmptyDescription>{t("settings.host.agentProfiles.emptyStateHint")}</EmptyDescription>
+          </EmptyHeader>
+          <EmptyContent>
+            <Button
+              size="sm"
+              onClick={onAdd}
+              disabled={isMutating}
+              data-testid="agent-profiles-empty-add-button"
+            >
+              <Plus />
+              {t("settings.host.agentProfiles.newProfile")}
+            </Button>
+          </EmptyContent>
+        </Empty>
+      </SettingsCard>
+    );
+  }
+
+  if (isFiltering && filteredProfiles.length === 0) {
+    return (
+      <SettingsCard testID="agent-profiles-card">
+        <div className="px-4 py-6" data-testid="agent-profiles-no-matches">
+          <span className="text-sm text-muted-foreground">
+            {t("settings.host.agentProfiles.noSearchMatches", { query: searchQuery.trim() })}
+          </span>
+        </div>
+      </SettingsCard>
+    );
+  }
+
+  if (!isCompact && !isFiltering) {
+    return (
+      <SettingsCard testID="agent-profiles-card">
+        {!isCompact ? <AgentProfilesTableHeader isFiltering={isFiltering} /> : null}
+        <SortableList
+          items={profiles}
+          getId={getKey}
+          onReorder={onReorder}
+          render={renderSortableItem}
+        />
+      </SettingsCard>
+    );
+  }
+
+  const rows = isFiltering ? filteredProfiles : profiles;
+  return (
+    <SettingsCard testID="agent-profiles-card">
+      {!isCompact ? <AgentProfilesTableHeader isFiltering={isFiltering} /> : null}
+      {rows.map((entry, index) => renderProfileRow(entry, index, rows.length))}
+      {isCompact && !hideHeader ? (
+        <SettingsAddRow
+          label={t("settings.host.agentProfiles.newProfile")}
+          onPress={onAdd}
+          disabled={isMutating}
+          separated={rows.length > 0}
+          testID="agent-profiles-add-row"
+        />
+      ) : null}
+    </SettingsCard>
+  );
+}
+
 export function AgentProfilesSection({
   serverId,
   hideHeader = false,
@@ -131,7 +265,7 @@ export function AgentProfilesSection({
   );
 
   const isFiltering = searchQuery.trim().length > 0;
-  const showToolbar = !isCompact && profiles.length > 0;
+  const showSearch = profiles.length >= 2 || isFiltering;
   const useTableVariant = !isCompact;
 
   const persistProfiles = useCallback(
@@ -171,25 +305,18 @@ export function AgentProfilesSection({
 
   const handleSaveModal = useCallback(
     async (value: AgentProfileValue) => {
-      let savedId: string | null = null;
       await persistProfiles((current) => {
         if (activeEdit?.mode === "edit") {
-          savedId = activeEdit.profileId;
           return current.map((entry) =>
             entry.id === activeEdit.profileId ? { id: entry.id, ...value } : entry,
           );
         }
         const id = generateAgentProfileId();
-        savedId = id;
         return [...current, { id, ...value }];
       });
-      if (presentation === "drawer" && savedId) {
-        setActiveEdit({ mode: "edit", profileId: savedId });
-      } else {
-        setActiveEdit(null);
-      }
+      setActiveEdit(null);
     },
-    [activeEdit, persistProfiles, presentation, setActiveEdit],
+    [activeEdit, persistProfiles, setActiveEdit],
   );
 
   const handleDuplicate = useCallback(
@@ -395,105 +522,30 @@ export function AgentProfilesSection({
     [profiles, renderProfileRow],
   );
 
-  const tableHeader = useTableVariant ? (
-    <div
-      className="flex flex-row items-center gap-3 border-b border-border bg-muted/40 px-3 py-2"
-      data-testid="agent-profiles-roster-header"
-    >
-      {!isFiltering ? <div className="size-5 shrink-0" /> : null}
-      <div className="min-w-[160px] flex-[1.25]">
-        <span className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
-          {t("settings.host.agentProfiles.columnProfile")}
-        </span>
-      </div>
-      <div className="min-w-[140px] flex-1">
-        <span className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
-          {t("settings.host.agentProfiles.columnModel")}
-        </span>
-      </div>
-      <div className="min-w-[140px] flex-[1.1]">
-        <span className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
-          {t("settings.host.agentProfiles.columnDefaults")}
-        </span>
-      </div>
-      <div className="w-7 shrink-0" />
-    </div>
-  ) : null;
-
-  let body: ReactElement;
-  if (profiles.length === 0) {
-    body = (
-      <SettingsCard>
-        <Empty data-testid="agent-profiles-empty">
-          <EmptyHeader>
-            <EmptyMedia variant="icon">
-              <Sparkles />
-            </EmptyMedia>
-            <EmptyTitle>{t("settings.host.agentProfiles.emptyStateTitle")}</EmptyTitle>
-            <EmptyDescription>{t("settings.host.agentProfiles.emptyStateHint")}</EmptyDescription>
-          </EmptyHeader>
-          <EmptyContent>
-            <Button
-              size="sm"
-              onClick={handleOpenAdd}
-              disabled={isMutating}
-              data-testid="agent-profile-add"
-            >
-              <Plus />
-              {t("settings.host.agentProfiles.addAction")}
-            </Button>
-          </EmptyContent>
-        </Empty>
-      </SettingsCard>
-    );
-  } else if (isFiltering && filteredProfiles.length === 0) {
-    body = (
-      <SettingsCard>
-        <div className="px-4 py-6" data-testid="agent-profiles-no-matches">
-          <span className="text-sm text-muted-foreground">
-            {t("settings.host.agentProfiles.noMatchingProfiles")}
-          </span>
-        </div>
-      </SettingsCard>
-    );
-  } else if (!isCompact && !isFiltering) {
-    body = (
-      <SettingsCard>
-        {tableHeader}
-        <SortableList
-          items={profiles}
-          getId={getKey}
-          onReorder={handleReorder}
-          render={renderSortableItem}
-        />
-      </SettingsCard>
-    );
-  } else {
-    const rows = isFiltering ? filteredProfiles : profiles;
-    body = (
-      <SettingsCard>
-        {tableHeader}
-        {rows.map((entry, index) => renderProfileRow(entry, index, rows.length))}
-        {isCompact ? (
-          <SettingsAddRow
-            label={t("settings.host.agentProfiles.addAction")}
-            onPress={handleOpenAdd}
-            disabled={isMutating}
-            separated={rows.length > 0}
-            testID="agent-profile-add"
-          />
-        ) : null}
-      </SettingsCard>
-    );
-  }
+  const body = (
+    <AgentProfilesBody
+      profiles={profiles}
+      filteredProfiles={filteredProfiles}
+      isFiltering={isFiltering}
+      isCompact={isCompact}
+      hideHeader={hideHeader}
+      isMutating={isMutating}
+      searchQuery={searchQuery}
+      getKey={getKey}
+      onReorder={handleReorder}
+      renderSortableItem={renderSortableItem}
+      renderProfileRow={renderProfileRow}
+      onAdd={handleOpenAdd}
+    />
+  );
 
   return (
     <SettingsSection
-      title={hideHeader ? undefined : t("settings.host.agentProfiles.title")}
-      description={hideHeader ? undefined : t("settings.host.agentProfiles.description")}
+      title={hideHeader ? undefined : t("settings.host.agentProfiles.sectionTitle")}
+      description={hideHeader ? undefined : t("settings.host.agentProfiles.sectionDescription")}
       testID="agent-profiles-section"
     >
-      {showToolbar ? (
+      {showSearch ? (
         <div
           className="flex flex-row items-center justify-between gap-2.5 pb-2.5"
           data-testid="agent-profiles-toolbar"
@@ -505,19 +557,22 @@ export function AgentProfilesSection({
               placeholder={t("settings.host.agentProfiles.searchPlaceholder")}
               size="sm"
               clearOnEscape
-              clearAccessibilityLabel={t("common.actions.clearSearch")}
-              testID="agent-profiles-search"
+              clearAccessibilityLabel={t("settings.host.agentProfiles.clearSearch")}
+              testID="agent-profiles-search-input"
             />
           </div>
-          <Button
-            size="sm"
-            onClick={handleOpenAdd}
-            disabled={isMutating}
-            data-testid="agent-profile-add"
-          >
-            <Plus />
-            {t("settings.host.agentProfiles.addAction")}
-          </Button>
+          {!hideHeader ? (
+            <Button
+              size="sm"
+              onClick={handleOpenAdd}
+              disabled={isMutating}
+              aria-label={t("settings.host.agentProfiles.addProfileTitle")}
+              data-testid="agent-profiles-add-button"
+            >
+              <Plus />
+              {t("settings.host.agentProfiles.newProfile")}
+            </Button>
+          ) : null}
         </div>
       ) : null}
       {body}
@@ -591,26 +646,27 @@ export function AgentProfilesPage({ serverId }: AgentProfilesPageProps): ReactEl
     useDrawer && activeEdit !== null && (activeEdit.mode === "create" || Boolean(editingProfile));
   const dockDrawer = pageWidth === 0 || pageWidth >= DOCKED_DRAWER_MIN_PAGE_WIDTH;
 
+  const handleOpenAdd = useCallback(() => {
+    setActiveEdit({ mode: "create" });
+  }, []);
+
   const handleCloseDrawer = useCallback(() => {
     setActiveEdit(null);
   }, []);
 
   const handleSaveDrawer = useCallback(
     async (value: AgentProfileValue) => {
-      let savedId: string | null = null;
       const written = await mutateProfiles((current) => {
         if (activeEdit?.mode === "edit") {
-          savedId = activeEdit.profileId;
           return current.map((entry) =>
             entry.id === activeEdit.profileId ? { id: entry.id, ...value } : entry,
           );
         }
         const id = generateAgentProfileId();
-        savedId = id;
         return [...current, { id, ...value }];
       });
-      if (written && savedId) {
-        setActiveEdit({ mode: "edit", profileId: savedId });
+      if (written) {
+        setActiveEdit(null);
       }
     },
     [activeEdit, mutateProfiles],
@@ -734,11 +790,19 @@ export function AgentProfilesPage({ serverId }: AgentProfilesPageProps): ReactEl
           className="mx-auto flex w-full max-w-[960px] flex-col gap-5 px-6 pt-6 pb-8"
           style={contentPaddingStyle}
         >
-          <div className="flex flex-col gap-1">
-            <ScreenTitle>{t("settings.hostSections.agentProfiles")}</ScreenTitle>
-            <p className="text-sm text-muted-foreground">
-              {t("settings.host.agentProfiles.description")}
+          <div className="flex flex-row items-start justify-between gap-4">
+            <p className="text-sm text-muted-foreground" data-testid="agent-profiles-description">
+              {t("settings.host.agentProfiles.sectionDescription")}
             </p>
+            <Button
+              size="sm"
+              onClick={handleOpenAdd}
+              aria-label={t("settings.host.agentProfiles.addProfileTitle")}
+              data-testid="agent-profiles-add-button"
+            >
+              <Plus />
+              {t("settings.host.agentProfiles.newProfile")}
+            </Button>
           </div>
           <AgentProfilesSection
             serverId={serverId}

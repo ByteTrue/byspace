@@ -154,15 +154,15 @@ function DrawerActionsMenu({
           variant="ghost"
           size="icon-xs"
           disabled={disabled}
-          aria-label={t("settings.host.agentProfiles.moreActionsLabel", { name: profileName })}
-          data-testid="agent-profile-drawer-actions"
+          aria-label={t("settings.host.agentProfiles.profileActions", { name: profileName })}
+          data-testid="agent-profile-drawer-more"
         >
           <Ellipsis />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
         {canDuplicate ? (
-          <DropdownMenuItem onClick={onDuplicate} data-testid="agent-profile-duplicate">
+          <DropdownMenuItem onClick={onDuplicate} data-testid="agent-profile-drawer-duplicate">
             <Copy />
             {t("settings.host.agentProfiles.duplicate")}
           </DropdownMenuItem>
@@ -171,7 +171,7 @@ function DrawerActionsMenu({
           <DropdownMenuItem
             variant="destructive"
             onClick={onRemove}
-            data-testid="agent-profile-remove"
+            data-testid="agent-profile-drawer-remove"
           >
             <Trash2 />
             {t("settings.host.agentProfiles.remove")}
@@ -200,16 +200,6 @@ function resolveDrawerHeroSubtitle(
   t: (key: string) => string,
 ): string {
   return modelLabel ?? providerLabel ?? t("settings.host.agentProfiles.chooseModelPlaceholder");
-}
-
-function canSubmitDrawer(
-  canSubmitState: boolean,
-  isSubmitting: boolean,
-  isEditing: boolean,
-  isDirty: boolean,
-): boolean {
-  if (!canSubmitState || isSubmitting) return false;
-  return !isEditing || isDirty;
 }
 
 function DrawerHeaderActions({
@@ -267,7 +257,7 @@ function DrawerHeaderActions({
         onClick={onClose}
         disabled={isSubmitting}
         aria-label={t("common.actions.close")}
-        data-testid="agent-profile-close"
+        data-testid="agent-profile-drawer-close"
       >
         <X />
       </Button>
@@ -281,10 +271,31 @@ function resolveDrawerKindLabel(isEditing: boolean, t: (key: string) => string):
     : t("settings.host.agentProfiles.addTitle");
 }
 
-function resolveDrawerSubmitLabel(isEditing: boolean, t: (key: string) => string): string {
-  return isEditing
-    ? t("settings.host.agentProfiles.save")
-    : t("settings.host.agentProfiles.create");
+function DrawerOverlayBackdrop({
+  overlay,
+  onClose,
+  closeLabel,
+  children,
+}: {
+  overlay: boolean;
+  onClose: () => void;
+  closeLabel: string;
+  children: ReactElement;
+}): ReactElement {
+  if (!overlay) {
+    return children;
+  }
+  return (
+    <div className="fixed inset-0 z-40 flex flex-row justify-end">
+      <div
+        className="flex-1 bg-black/30"
+        onClick={onClose}
+        aria-label={closeLabel}
+        data-testid="agent-profile-drawer-backdrop"
+      />
+      {children}
+    </div>
+  );
 }
 
 export function AgentProfileDrawer({
@@ -344,18 +355,18 @@ export function AgentProfileDrawer({
     [model],
   );
 
-  const canDuplicate = Boolean(isEditing && profile && onDuplicate);
-  const canRemove = Boolean(isEditing && profile && onRemove);
+  const canDuplicate = Boolean(isEditing && onDuplicate);
+  const canRemove = Boolean(isEditing && onRemove);
   const showSteppers = Boolean(isEditing && (onSelectPrev || onSelectNext));
   const kindLabel = resolveDrawerKindLabel(isEditing, t);
-  const submitLabel = resolveDrawerSubmitLabel(isEditing, t);
+  const submitLabel = t("settings.host.agentProfiles.save");
   const heroTitle = resolveDrawerHeroTitle(isEditing, state.name, profile?.name, t);
   const heroSubtitle = resolveDrawerHeroSubtitle(
     state.modelDisplay?.label,
     state.providerDisplay?.label,
     t,
   );
-  const canSubmit = canSubmitDrawer(state.canSubmit, state.isSubmitting, isEditing, isDirty);
+  const canSubmit = state.canSubmit && !state.isSubmitting;
 
   const shortcutsRef = useRef<DrawerShortcutContext>({
     canSubmit,
@@ -475,7 +486,7 @@ export function AgentProfileDrawer({
           size="sm"
           onClick={handleClose}
           disabled={state.isSubmitting}
-          data-testid="agent-profile-cancel"
+          data-testid="agent-profile-cancel-button"
         >
           {t("common.actions.cancel")}
         </Button>
@@ -483,7 +494,7 @@ export function AgentProfileDrawer({
           size="sm"
           onClick={handleSubmit}
           disabled={!canSubmit}
-          data-testid="agent-profile-save"
+          data-testid="agent-profile-save-button"
         >
           {state.isSubmitting ? <Spinner className="size-3.5" /> : null}
           {submitLabel}
@@ -492,19 +503,13 @@ export function AgentProfileDrawer({
     </div>
   );
 
-  if (!overlay) {
-    return panel;
-  }
-
   return (
-    <div className="fixed inset-0 z-40 flex flex-row justify-end">
-      <div
-        className="flex-1 bg-black/30"
-        onClick={handleClose}
-        aria-label={t("common.actions.close")}
-        data-testid="agent-profile-drawer-backdrop"
-      />
+    <DrawerOverlayBackdrop
+      overlay={overlay}
+      onClose={handleClose}
+      closeLabel={t("common.actions.close")}
+    >
       {panel}
-    </div>
+    </DrawerOverlayBackdrop>
   );
 }

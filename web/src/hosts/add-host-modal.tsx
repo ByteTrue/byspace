@@ -431,11 +431,12 @@ export function AddHostModal({ visible, onClose, onCancel, onSaved }: AddHostMod
                 </label>
                 <Input
                   id="direct-host-input"
-                  data-testid="direct-host"
+                  data-testid="direct-host-input"
+                  aria-label={t("pairing.direct.fields.host")}
                   value={input.host}
                   onChange={handleHostChange}
                   onKeyDown={handleEnterKey}
-                  placeholder="192.168.1.10"
+                  placeholder="localhost"
                   autoCapitalize="none"
                   autoCorrect="off"
                   readOnly={isSaving}
@@ -447,7 +448,8 @@ export function AddHostModal({ visible, onClose, onCancel, onSaved }: AddHostMod
                 </label>
                 <Input
                   id="direct-port-input"
-                  data-testid="direct-port"
+                  data-testid="direct-port-input"
+                  aria-label={t("pairing.direct.fields.port")}
                   value={input.port}
                   onChange={handlePortChange}
                   onKeyDown={handleEnterKey}
@@ -457,6 +459,22 @@ export function AddHostModal({ visible, onClose, onCancel, onSaved }: AddHostMod
                 />
               </div>
             </div>
+
+            <Field orientation="horizontal" className="items-center gap-2">
+              <Checkbox
+                id="direct-ssl-toggle"
+                data-testid="direct-ssl-toggle"
+                checked={input.useTls}
+                onCheckedChange={handleToggleUseTls}
+                disabled={isSaving}
+              />
+              <FieldLabel
+                htmlFor="direct-ssl-toggle"
+                className="cursor-pointer text-sm font-normal"
+              >
+                {t("pairing.direct.fields.useSsl")}
+              </FieldLabel>
+            </Field>
 
             <div className="flex flex-col gap-2">
               <div className="flex items-center justify-between">
@@ -470,7 +488,9 @@ export function AddHostModal({ visible, onClose, onCancel, onSaved }: AddHostMod
               <InputGroup>
                 <InputGroupInput
                   id="direct-password-input"
-                  data-testid="direct-password"
+                  data-testid="direct-password-input"
+                  aria-label={t("pairing.direct.fields.password")}
+                  placeholder={t("pairing.direct.fields.optional")}
                   type={isPasswordVisible ? "text" : "password"}
                   value={input.password}
                   onChange={handlePasswordChange}
@@ -487,36 +507,21 @@ export function AddHostModal({ visible, onClose, onCancel, onSaved }: AddHostMod
                 />
               </InputGroup>
             </div>
-
-            <Field orientation="horizontal" className="items-center gap-2">
-              <Checkbox
-                id="direct-ssl-checkbox"
-                data-testid="direct-ssl"
-                checked={input.useTls}
-                onCheckedChange={handleToggleUseTls}
-                disabled={isSaving}
-              />
-              <FieldLabel
-                htmlFor="direct-ssl-checkbox"
-                className="cursor-pointer text-sm font-normal"
-              >
-                {t("pairing.direct.fields.useSsl")}
-              </FieldLabel>
-            </Field>
           </>
         ) : (
           <>
             <div className="flex flex-col gap-2">
-              <label className={LABEL} htmlFor="direct-uri-input">
+              <label className={LABEL} htmlFor="direct-host-uri-input">
                 {t("pairing.direct.fields.connectionUri")}
               </label>
               <Input
-                id="direct-uri-input"
-                data-testid="direct-uri"
+                id="direct-host-uri-input"
+                data-testid="direct-host-uri-input"
+                aria-label={t("pairing.direct.fields.connectionUri")}
                 value={input.uri}
                 onChange={handleUriChange}
                 onKeyDown={handleEnterKey}
-                placeholder="tcp://192.168.1.10:6777"
+                placeholder="tcp://localhost:6777?ssl=true"
                 autoCapitalize="none"
                 autoCorrect="off"
                 inputMode="url"
@@ -537,7 +542,9 @@ export function AddHostModal({ visible, onClose, onCancel, onSaved }: AddHostMod
                 <InputGroup>
                   <InputGroupInput
                     id="direct-uri-password-input"
-                    data-testid="direct-password"
+                    data-testid="direct-uri-password-input"
+                    aria-label={t("pairing.hostPassword.label")}
+                    placeholder={t("pairing.hostPassword.label")}
                     type={isPasswordVisible ? "text" : "password"}
                     value={input.passwordPrompt.password}
                     onChange={handlePasswordChange}
@@ -581,7 +588,7 @@ export function AddHostModal({ visible, onClose, onCancel, onSaved }: AddHostMod
             className="flex-1"
             variant="default"
             onClick={handleConnectClick}
-            data-testid="direct-connect"
+            data-testid="direct-host-submit"
             disabled={isSaving}
           >
             {connectIcon}

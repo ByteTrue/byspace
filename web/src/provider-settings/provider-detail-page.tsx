@@ -10,14 +10,20 @@ import { ProviderGlyph } from "./internal/provider-glyph";
 export function ProviderDetailPage({
   serverId,
   providerId,
+  onBack,
 }: {
   serverId: string;
   providerId: string;
+  onBack?: () => void;
 }) {
   const { t } = useTranslation();
   const handleBack = useCallback(() => {
+    if (onBack) {
+      onBack();
+      return;
+    }
     router.replace(buildSettingsHostSectionRoute(serverId, "providers"));
-  }, [serverId]);
+  }, [onBack, serverId]);
 
   const { label, subtitle, body } = useProviderDetail({
     serverId,
@@ -37,6 +43,7 @@ export function ProviderDetailPage({
         backTestID="provider-detail-back"
         leading={leading}
         title={label}
+        titleTestID="provider-detail-title"
         subtitle={subtitle}
       />
       {body}

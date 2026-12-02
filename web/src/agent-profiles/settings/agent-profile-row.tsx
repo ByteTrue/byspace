@@ -12,6 +12,7 @@ import {
   Copy,
   Ellipsis,
   GripVertical,
+  Pencil,
   Trash2,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -64,10 +65,9 @@ function ProfileActionsMenu({
   profileName,
   disabled,
   canReorder,
-  canMakeDefault,
-  hasSortable,
   isFirst,
   isLast,
+  onEdit,
   onDuplicate,
   onMoveToTop,
   onMoveUp,
@@ -78,10 +78,9 @@ function ProfileActionsMenu({
   profileName: string;
   disabled: boolean;
   canReorder: boolean;
-  canMakeDefault: boolean;
-  hasSortable: boolean;
   isFirst: boolean;
   isLast: boolean;
+  onEdit: () => void;
   onDuplicate: () => void;
   onMoveToTop: () => void;
   onMoveUp: () => void;
@@ -89,6 +88,8 @@ function ProfileActionsMenu({
   onRemove: () => void;
 }) {
   const { t } = useTranslation();
+  const canMoveUp = canReorder && !isFirst;
+  const canMoveDown = canReorder && !isLast;
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -97,13 +98,17 @@ function ProfileActionsMenu({
           size="icon-xs"
           disabled={disabled}
           onClick={stopClickPropagation}
-          aria-label={t("settings.host.agentProfiles.moreActionsLabel", { name: profileName })}
-          data-testid={`agent-profile-actions-${profileId}`}
+          aria-label={t("settings.host.agentProfiles.profileActions", { name: profileName })}
+          data-testid={`agent-profile-menu-${profileId}`}
         >
           <Ellipsis />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
+        <DropdownMenuItem onClick={onEdit} data-testid={`agent-profile-edit-${profileId}`}>
+          <Pencil />
+          {t("settings.host.agentProfiles.editProfile")}
+        </DropdownMenuItem>
         <DropdownMenuItem
           onClick={onDuplicate}
           data-testid={`agent-profile-duplicate-${profileId}`}
@@ -111,33 +116,36 @@ function ProfileActionsMenu({
           <Copy />
           {t("settings.host.agentProfiles.duplicate")}
         </DropdownMenuItem>
-        {canMakeDefault ? (
-          <DropdownMenuItem
-            onClick={onMoveToTop}
-            data-testid={`agent-profile-make-default-${profileId}`}
-          >
-            <ArrowUpToLine />
-            {t("settings.host.agentProfiles.makeDefault")}
-          </DropdownMenuItem>
-        ) : null}
-        {canReorder && !hasSortable ? (
+        {canMoveUp || canMoveDown ? (
           <>
-            <DropdownMenuItem
-              onClick={onMoveUp}
-              disabled={isFirst}
-              data-testid={`agent-profile-move-up-${profileId}`}
-            >
-              <ArrowUp />
-              {t("settings.host.agentProfiles.moveUp")}
-            </DropdownMenuItem>
-            <DropdownMenuItem
-              onClick={onMoveDown}
-              disabled={isLast}
-              data-testid={`agent-profile-move-down-${profileId}`}
-            >
-              <ArrowDown />
-              {t("settings.host.agentProfiles.moveDown")}
-            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            {canMoveUp ? (
+              <DropdownMenuItem
+                onClick={onMoveUp}
+                data-testid={`agent-profile-move-up-${profileId}`}
+              >
+                <ArrowUp />
+                {t("settings.host.agentProfiles.moveUp")}
+              </DropdownMenuItem>
+            ) : null}
+            {canMoveDown ? (
+              <DropdownMenuItem
+                onClick={onMoveDown}
+                data-testid={`agent-profile-move-down-${profileId}`}
+              >
+                <ArrowDown />
+                {t("settings.host.agentProfiles.moveDown")}
+              </DropdownMenuItem>
+            ) : null}
+            {canMoveUp ? (
+              <DropdownMenuItem
+                onClick={onMoveToTop}
+                data-testid={`agent-profile-move-top-${profileId}`}
+              >
+                <ArrowUpToLine />
+                {t("settings.host.agentProfiles.moveToTop")}
+              </DropdownMenuItem>
+            ) : null}
           </>
         ) : null}
         <DropdownMenuSeparator />
@@ -193,7 +201,6 @@ export function AgentProfileRow({
   );
 
   const canReorder = count > 1;
-  const canMakeDefault = canReorder && !isFirst;
 
   const actionsMenu = useMemo(
     () => (
@@ -202,10 +209,9 @@ export function AgentProfileRow({
         profileName={profile.name}
         disabled={disabled}
         canReorder={canReorder}
-        canMakeDefault={canMakeDefault}
-        hasSortable={Boolean(sortable)}
         isFirst={isFirst}
         isLast={isLast}
+        onEdit={handleEdit}
         onDuplicate={handleDuplicate}
         onMoveToTop={handleMoveToTop}
         onMoveUp={handleMoveUp}
@@ -214,10 +220,10 @@ export function AgentProfileRow({
       />
     ),
     [
-      canMakeDefault,
       canReorder,
       disabled,
       handleDuplicate,
+      handleEdit,
       handleMoveDown,
       handleMoveToTop,
       handleMoveUp,
@@ -226,7 +232,6 @@ export function AgentProfileRow({
       isLast,
       profile.id,
       profile.name,
-      sortable,
     ],
   );
 
@@ -300,9 +305,7 @@ function AgentProfileTableRow({
     systemPromptLabel: t("settings.host.agentProfiles.systemPromptLabel"),
   });
   const modelLine = roster.modelLabel || roster.providerLabel;
-  const rosterTags = roster.allTags
-    .filter((tag) => tag.id !== "provider" && tag.id !== "model")
-    .map((tag) => tag.label);
+  const runtimeSubline = roster.runtimeDetails.join(" · ");
   const rosterNotes = profile.notes?.trim() || null;
 
   return (
@@ -353,14 +356,6 @@ function AgentProfileTableRow({
         </div>
         <div className="flex min-w-0 flex-1 flex-row items-center gap-1.5">
           <span className="truncate text-sm font-medium text-foreground">{profile.name}</span>
-          {isFirst ? (
-            <span
-              className="shrink-0 rounded-sm bg-muted px-1.5 py-0.5 text-xs font-medium text-muted-foreground"
-              data-testid={`agent-profile-default-badge-${profile.id}`}
-            >
-              {t("settings.host.agentProfiles.defaultBadge")}
-            </span>
-          ) : null}
         </div>
       </div>
       <div className="flex min-w-[140px] flex-1 flex-col gap-0.5">
@@ -370,29 +365,11 @@ function AgentProfileTableRow({
         >
           {modelLine}
         </span>
-        {roster.modelLabel ? (
-          <span className="truncate text-xs text-muted-foreground">{roster.providerLabel}</span>
+        {runtimeSubline ? (
+          <span className="truncate text-xs text-muted-foreground">{runtimeSubline}</span>
         ) : null}
       </div>
       <div className="flex min-w-[140px] flex-[1.1] flex-col gap-0.5">
-        {rosterTags.length > 0 ? (
-          <div
-            className="flex flex-row flex-wrap items-center gap-1"
-            data-testid={`agent-profile-tags-${profile.id}`}
-          >
-            {rosterTags.map((tag) => (
-              <span
-                key={tag}
-                className="rounded-sm bg-muted px-1.5 py-0.5 text-xs text-muted-foreground"
-              >
-                {tag}
-              </span>
-            ))}
-          </div>
-        ) : null}
-        {rosterTags.length === 0 && !rosterNotes ? (
-          <span className="text-xs text-muted-foreground">—</span>
-        ) : null}
         {rosterNotes ? (
           <span
             className="truncate text-xs text-muted-foreground"
@@ -400,7 +377,11 @@ function AgentProfileTableRow({
           >
             {rosterNotes}
           </span>
-        ) : null}
+        ) : (
+          <span className="text-xs text-muted-foreground">
+            {t("settings.host.agentProfiles.noRoutingNote")}
+          </span>
+        )}
       </div>
       <div className="flex w-7 shrink-0 flex-row items-center justify-end">{actionsMenu}</div>
     </div>
@@ -459,14 +440,6 @@ function AgentProfileStackedRow({
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <div className="flex flex-row flex-wrap items-center gap-1.5">
             <span className="truncate text-sm font-medium text-foreground">{profile.name}</span>
-            {isFirst ? (
-              <span
-                className="rounded-sm bg-muted px-1.5 py-0.5 text-xs font-medium text-muted-foreground"
-                data-testid={`agent-profile-default-badge-${profile.id}`}
-              >
-                {t("settings.host.agentProfiles.defaultBadge")}
-              </span>
-            ) : null}
           </div>
           <span
             className="truncate text-xs text-muted-foreground"

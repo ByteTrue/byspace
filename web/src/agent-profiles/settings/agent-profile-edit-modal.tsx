@@ -82,7 +82,7 @@ export function AgentProfileEditModal({
               aria-label={t("settings.host.agentProfiles.removeProfileLabel", {
                 name: profile?.name ?? "",
               })}
-              data-testid="agent-profile-remove"
+              data-testid="agent-profile-modal-remove-button"
               className="text-destructive hover:text-destructive"
             >
               <Trash2 />
@@ -96,7 +96,7 @@ export function AgentProfileEditModal({
             size={buttonSize}
             onClick={handleClose}
             disabled={state.isSubmitting}
-            data-testid="agent-profile-cancel"
+            data-testid="agent-profile-cancel-button"
           >
             {t("common.actions.cancel")}
           </Button>
@@ -104,12 +104,10 @@ export function AgentProfileEditModal({
             size={buttonSize}
             onClick={handleSubmit}
             disabled={!state.canSubmit || state.isSubmitting}
-            data-testid="agent-profile-save"
+            data-testid="agent-profile-save-button"
           >
             {state.isSubmitting ? <Spinner className="size-3.5" /> : null}
-            {isEditing
-              ? t("settings.host.agentProfiles.save")
-              : t("settings.host.agentProfiles.create")}
+            {t("settings.host.agentProfiles.save")}
           </Button>
         </div>
       </div>
@@ -120,7 +118,6 @@ export function AgentProfileEditModal({
       handleClose,
       handleRemove,
       handleSubmit,
-      isEditing,
       profile?.name,
       state.canSubmit,
       state.isSubmitting,
@@ -141,7 +138,7 @@ export function AgentProfileEditModal({
       dismissable={!state.isSubmitting}
       scrollable
       footer={footer}
-      testID="agent-profile-modal"
+      testID="agent-profile-edit-modal"
       closeTestID="agent-profile-close"
     >
       <AgentProfileFormFields

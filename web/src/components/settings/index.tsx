@@ -300,6 +300,7 @@ export function SettingsDetailHeader({
   onBack,
   backTestID,
   testID,
+  titleTestID,
 }: {
   title: string;
   subtitle?: ReactNode;
@@ -309,17 +310,24 @@ export function SettingsDetailHeader({
   onBack?: () => void;
   backTestID?: string;
   testID?: string;
+  titleTestID?: string;
 }) {
+  const isCompact = useIsCompactFormFactor();
   return (
     <div className="mb-6 flex flex-col" data-testid={testID}>
-      {onBack && backLabel ? (
+      {!isCompact && onBack && backLabel ? (
         <SettingsBackLink label={backLabel} onPress={onBack} testID={backTestID} />
       ) : null}
       <div className="flex flex-row items-center justify-between gap-3">
         <div className="flex min-w-0 flex-row items-center gap-3">
           {leading}
           <div className="flex min-w-0 flex-col">
-            <span className="truncate text-base font-medium text-foreground">{title}</span>
+            <span
+              className="truncate text-base font-medium text-foreground"
+              data-testid={titleTestID ?? "settings-detail-header-title"}
+            >
+              {title}
+            </span>
             {subtitle ? (
               <span className="truncate text-xs text-muted-foreground">{subtitle}</span>
             ) : null}

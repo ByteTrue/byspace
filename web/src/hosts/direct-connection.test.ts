@@ -69,10 +69,15 @@ describe("Direct connection input", () => {
     });
   });
 
-  test("typing a tcp:// URI into Host parses into Form mode with its password and SSL", () => {
+  test("typing a tcp:// URI into Host switches to URI mode and converts back to Form with its password and SSL", () => {
     const state = editHost(openDirectConnection(), "tcp://100.64.0.12:7777?ssl=true&password=pw");
 
     expect(state).toEqual({
+      type: "uri",
+      uri: "tcp://100.64.0.12:7777?ssl=true&password=pw",
+      passwordPrompt: null,
+    });
+    expect(switchMode(state, "form")).toEqual({
       type: "form",
       host: "100.64.0.12",
       port: "7777",
@@ -148,6 +153,7 @@ describe("Direct connection input", () => {
       type: "uri",
       uri: "tcp://100.64.0.12:6777",
       passwordPrompt: {
+        host: "100.64.0.12:6777",
         reason: "password_required",
         password: "",
       },
@@ -163,10 +169,22 @@ describe("Direct connection input", () => {
 
     state = promptForPassword(state, "incorrect_password");
     expect(state.type === "uri" && state.passwordPrompt).toEqual({
+      host: "100.64.0.12:6777",
       reason: "incorrect_password",
       password: "retry-secret",
     });
 
+    state = editUri(state, "tcp://100.64.0.12:6777?password=uri-secret");
+    expect(state.type === "uri" && state.passwordPrompt).toBeNull();
+    expect(resolveConnection(state)).toEqual({
+      kind: "tcp",
+      endpoint: "100.64.0.12:6777",
+      useTls: false,
+      password: "uri-secret",
+    });
+
+    state = promptForPassword(state, "incorrect_password");
+    state = editPromptPassword(state, "another-stale-secret");
     state = editUri(state, "tcp://100.64.0.99:6777");
     expect(state.type === "uri" && state.passwordPrompt).toBeNull();
   });

@@ -13,6 +13,7 @@ export const en = {
       search: "Search",
       select: "Select",
       selectAll: "Select all",
+      clearSearch: "Clear search",
     },
     placeholders: {
       search: "Search...",
@@ -39,6 +40,7 @@ export const en = {
       daemonClientDisconnected: "Daemon client is disconnected",
       noFileFound: "No file found for {{token}}",
       folderOutsideWorkspace: "{{path}} is outside this workspace",
+      unexpected: "An unexpected error occurred.",
     },
     connectionStatus: {
       online: "Online",
@@ -191,6 +193,9 @@ export const en = {
       title: "Mode",
       searchPlaceholder: "Search modes...",
       selectWithValue: "Select agent mode ({{value}})",
+    },
+    settings: {
+      title: "Agent settings",
     },
     hints: {
       thinking: "Thinking mode",
@@ -463,6 +468,8 @@ export const en = {
       copyPath: "Copy path",
       copyRelativePath: "Copy relative path",
       revealIn: "Reveal in {{target}}",
+      revealInTarget: "Reveal in {{target}}",
+      revealInFileManager: "Reveal in file manager",
       download: "Download",
       addToChat: "Add to chat",
       moreActions: "More actions",
@@ -997,6 +1004,9 @@ export const en = {
           activityLoadFailed: "Unable to load pull request activity",
         },
       },
+      statuses: {
+        archived: "Archived",
+      },
       forgeSetup: {
         installCli: "Install the {{cli}} CLI to use {{brand}} features.",
         signIn: "Run {{command}} to use {{brand}} features.",
@@ -1330,7 +1340,11 @@ export const en = {
       noMatchingRefs: "No matching refs.",
       searchPlaceholder: "Search branches and PRs",
       searchBranches: "Search branches",
+      searchBranchesPlaceholder: "Search branches",
       searchPullRequests: "Search pull requests",
+      searchPullRequestsPlaceholder: "Search pull requests",
+      noMatchingBranches: "No matching branches.",
+      noMatchingPullRequests: "No matching pull requests.",
       searchPullRequests_mr: "Search merge requests",
       branches: "Branches",
       pullRequests: "Pull requests",
@@ -1494,10 +1508,22 @@ export const en = {
     noMatches: "No models match your search",
     noMatchesForQuery: 'No models match "{{query}}"',
     searchAllPlaceholder: "Search all models...",
+    searchModelsAndProfilesPlaceholder: "Search models and profiles...",
     searchPlaceholder: "Search models...",
     openProviderSettings: "Open {{provider}} settings",
+    backToProviders: "Providers",
+    models: "Models",
+    olderTag: "Older",
+    allModelsTag: "All models",
+    profileSaved: 'Saved "{{name}}"',
+    undoProfileSave: "Undo saving profile",
+    undo: "Undo",
   },
   providerCatalog: {
+    clearSearch: "Clear search",
+    actions: {
+      addProvider: "Add {{provider}}",
+    },
     claude: {
       summary: "Anthropic's coding agent",
     },
@@ -1561,6 +1587,10 @@ export const en = {
     },
   },
   pairing: {
+    hostPassword: {
+      title: "Password for {{host}}",
+      label: "Host password",
+    },
     connectionMethods: {
       setupGuide: {
         title: "Set up a new daemon",
@@ -1940,6 +1970,8 @@ export const en = {
     },
     clientHosts: {
       title: "Hosts",
+      sectionTitle: "Saved hosts",
+      addHost: "Add host",
       empty: "No hosts saved on this device.",
       backToHosts: "Back to hosts",
       openHostSettings: "Open host settings",
@@ -2011,6 +2043,8 @@ export const en = {
     },
     general: {
       title: "General",
+      sending: "Sending",
+      terminal: "Terminal",
       browserData: {
         title: "Browser data",
         siteData: "Cookies and site data",
@@ -2098,6 +2132,10 @@ export const en = {
       connectedHosts: "Connected hosts",
       offline: "Offline",
       versionDiffers: "Version differs from this device",
+      hosts: {
+        offline: "Offline",
+        connecting: "Connecting...",
+      },
     },
     appearance: {
       terminal: {
@@ -2173,6 +2211,7 @@ export const en = {
       searchPlaceholder: "Search shortcuts",
       unavailableOnMobile: "Keyboard shortcuts are only available on desktop",
       capturePrompt: "Press shortcut...",
+      captureIndexPrompt: "End with a number from 1 to 9.",
       unassigned: "Not set",
       actions: {
         menu: "Actions for {{name}}",
@@ -2386,9 +2425,12 @@ export const en = {
       },
       tools: {
         instructionsTitle: "Agent instructions",
+        systemPromptSectionTitle: "System prompt",
+        unavailable: "Connect to this host to manage tools & skills",
       },
       workspaces: {
         pullRequestsTitle: "Pull requests",
+        unavailable: "Connect to this host to manage workspaces",
       },
       agents: {
         unavailable: "Connect to this host to manage agents",
@@ -2438,9 +2480,44 @@ export const en = {
         updateErrorTitle: "Unable to update terminal agent hooks",
       },
       agentProfiles: {
+        title: "Agent profiles",
+        description:
+          "Save agent settings that you can pick quickly and that agents can use to delegate work",
+        sectionDescription:
+          "Save agent settings that you can pick quickly and that agents can use to delegate work",
+        noSearchMatches: 'No profiles match "{{query}}"',
+        noRoutingNote: "No note",
+        profileActions: "Actions for {{name}}",
+        columns: {
+          profile: "Profile",
+          runtime: "Model",
+          whenToUse: "When to use",
+        },
         sectionTitle: "Agent profiles",
         pageSubtitle:
           "Reusable presets for providers, models, and defaults. Used from the composer and when agents delegate.",
+        previousProfile: "Previous profile",
+        nextProfile: "Next profile",
+        moreActionsLabel: "Actions for {{name}}",
+        duplicate: "Duplicate",
+        editTitle: "Edit profile",
+        untitledTitle: "Untitled profile",
+        chooseModelPlaceholder: "Select a model",
+        inspectorLabel: "Profile inspector",
+        addTitle: "New profile",
+        create: "Create profile",
+        unsavedBadge: "Unsaved",
+        removeProfileLabel: "Remove {{name}}",
+        providerOptionsLabel: "{{provider}} options",
+        addRoutingNoteShort: "Add a note",
+        customizeSettings: "Customize settings",
+        makeDefault: "Set as default",
+        dragToReorderLabel: "Reorder {{name}}",
+        copySuffix: "copy",
+        columnModel: "Model",
+        columnDefaults: "Defaults",
+        addAction: "Add profile",
+        noMatchingProfiles: "No matching profiles",
         unavailable: "Connect to this host to manage agent profiles",
         emptyState: "No profiles yet. Add one to start agents from a saved provider and model.",
         emptyStateTitle: "No agent profiles yet",
@@ -2722,6 +2799,11 @@ export const en = {
           confirmMessage: "Remove {{name}}? This will delete its saved connections.",
           localConfirmMessage:
             "This will remove the localhost connection, turn off built-in daemon management, and stop the managed daemon. Remote hosts remain connected.",
+          localAction: "Remove localhost",
+          action: "Remove",
+          confirm: "Remove",
+          removing: "Removing...",
+          dialogFailedMessage: "Unable to open the remove confirmation dialog.",
           errorTitle: "Error",
           errorMessage: "Unable to remove host",
           localErrorMessage: "Unable to remove localhost connection",
@@ -2735,8 +2817,14 @@ export const en = {
       providerDetails: "{{name}} provider details",
       enableProvider: "Enable {{name}}",
       unavailable: "Connect to this host to see providers",
+      unableToLoad: "Unable to load providers",
+      installHint: "Install command",
       loading: "Loading...",
       addErrorTitle: "Unable to add provider",
+      addSheet: {
+        title: "Add provider",
+        added: "Added",
+      },
       acpOnboarding: {
         description:
           "Paste this prompt into your agent to configure an ACP provider. The guide is read on demand and is not installed as a skill.",
@@ -2748,10 +2836,17 @@ export const en = {
         enabled: "Enabled",
         available: "Available",
         other: "Other",
+        addProvider: "Add provider",
       },
       detail: {
         backToProviders: "Providers",
         notFound: "Provider not found",
+        enabled: "Enabled",
+        setup: "Setup",
+        diagnostics: "Inspect diagnostic",
+        removeLabel: "Remove provider",
+        removeAction: "Remove",
+        checked: "Checked {{time}}",
         enableLabel: "Enable in BySpace",
         enableHint: "Show {{name}} in the model picker when starting an agent",
         installSectionTitle: "Installation",
@@ -2762,7 +2857,9 @@ export const en = {
       },
       catalog: {
         search: "Search providers",
+        searchPlaceholder: "Search providers...",
         noProviders: "No providers found",
+        noMatches: "No matching providers",
         add: "Add",
         addProvider: "Add {{provider}}",
         adding: "Adding",
@@ -2776,6 +2873,7 @@ export const en = {
         removing: "Removing...",
       },
       remove: {
+        action: "Remove {{name}}",
         confirmTitle: "Remove {{name}}?",
         confirmMessage: "This deletes the provider entry from config.json. It cannot be undone.",
         confirm: "Remove",
@@ -2784,6 +2882,11 @@ export const en = {
       tabs: {
         agent: "Agent",
         terminal: "Terminal",
+      },
+      status: {
+        notDetected: "Not detected",
+        checkFailed: "Check failed",
+        checking: "Checking...",
       },
       statuses: {
         disabled: "Disabled",
@@ -2796,6 +2899,15 @@ export const en = {
         updateAvailable: "Update available ({{current}} → {{latest}})",
       },
       models: {
+        title: "Models",
+        noCustom: "No custom models",
+        shownInfo: "Checked models show first in pickers. Search still finds the rest.",
+        shownCount: "Shown ({{count}})",
+        allShown: "All models shown",
+        resetShownLabel: "Show all models in pickers",
+        resetShown: "Reset",
+        failedToSaveShown: "Couldn't save shown models",
+        shownReset: "Showing all models",
         one: "1 model",
         many: "{{count}} models",
         shownSummary: "{{shown}} of {{total}} models shown",

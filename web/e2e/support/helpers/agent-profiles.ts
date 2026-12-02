@@ -114,7 +114,7 @@ export async function openAgentProfileSettings(page: Page): Promise<void> {
   await gotoAppShell(page);
   await openSettings(page);
   await openSettingsHost(page, serverId);
-  await page.getByRole("button", { name: "Agents", exact: true }).click();
+  await page.getByRole("button", { name: "Agent profiles", exact: true }).click();
   await expectAppRoute(page, buildSettingsHostSectionRoute(serverId, "agent-profiles"));
   await expect(page.getByTestId("agent-profiles-card")).toBeVisible({ timeout: 30_000 });
 }
@@ -128,7 +128,9 @@ export async function expectNoAgentProfiles(page: Page): Promise<void> {
 // ─── Settings: the profile list ────────────────────────────────────────────
 
 export function agentProfileRow(page: Page, name: string): Locator {
-  return page.locator('[data-testid^="agent-profile-row-"]').filter({ hasText: name });
+  return page
+    .locator('[data-testid^="agent-profile-row-"]')
+    .filter({ has: page.getByText(name, { exact: true }) });
 }
 
 export async function expectAgentProfile(
@@ -137,9 +139,12 @@ export async function expectAgentProfile(
 ): Promise<void> {
   const row = agentProfileRow(page, expected.name);
   await expect(row).toBeVisible({ timeout: 30_000 });
-  await expect(row.getByText(expected.tags.join(" · "), { exact: true })).toBeVisible();
+  // Wide layouts split profile, model, and defaults into separate table cells.
+  for (const tag of expected.tags) {
+    await expect(row).toContainText(tag);
+  }
   if (expected.notes !== undefined) {
-    await expect(row.getByText(expected.notes, { exact: true })).toBeVisible();
+    await expect(row).toContainText(expected.notes);
   }
 }
 
@@ -168,12 +173,18 @@ export async function expectAgentProfileOrder(page: Page, names: string[]): Prom
     .toEqual(names);
 }
 
+async function chooseAgentProfileAction(page: Page, name: string, action: string): Promise<void> {
+  const row = agentProfileRow(page, name);
+  await row.locator('[data-testid^="agent-profile-menu-"]').click();
+  await page.getByRole("menuitem", { name: action, exact: true }).click();
+}
+
 export async function moveAgentProfileUp(page: Page, name: string): Promise<void> {
-  await agentProfileRow(page, name).getByRole("button", { name: "Move up", exact: true }).click();
+  await chooseAgentProfileAction(page, name, "Move up");
 }
 
 export async function moveAgentProfileDown(page: Page, name: string): Promise<void> {
-  await agentProfileRow(page, name).getByRole("button", { name: "Move down", exact: true }).click();
+  await chooseAgentProfileAction(page, name, "Move down");
 }
 
 /**
@@ -187,7 +198,7 @@ export async function removeAgentProfile(page: Page, name: string): Promise<void
     await dialog.accept();
     return message;
   });
-  await agentProfileRow(page, name).getByRole("button", { name: "Remove", exact: true }).click();
+  await chooseAgentProfileAction(page, name, "Remove");
   expect(await dialogMessage).toContain(`Remove "${name}"?`);
   await expect(agentProfileRow(page, name)).toHaveCount(0, { timeout: 30_000 });
 }
@@ -204,26 +215,56 @@ export interface AgentProfileDraft {
 }
 
 function editModal(page: Page): Locator {
-  return page.getByTestId("agent-profile-edit-modal");
+  return page.locator(
+    '[data-testid="agent-profile-drawer"], [data-testid="agent-profile-edit-modal"]',
+  );
+}
+
+async function ensureAdvancedFieldsExpanded(page: Page): Promise<void> {
+  const toggle = editModal(page).getByTestId("agent-profile-customize");
+  if ((await toggle.count()) > 0 && (await toggle.getAttribute("aria-expanded")) === "false") {
+    await toggle.click();
+  }
 }
 
 async function chooseSelectFieldOption(
   page: Page,
-  input: { field: "provider" | "model" | "mode" | "thinking"; option: string },
+  input: { field: "mode" | "thinking"; option: string },
 ): Promise<void> {
+  await ensureAdvancedFieldsExpanded(page);
+  if (input.field === "thinking") {
+    await editModal(page).getByRole("tab", { name: input.option, exact: true }).click();
+    await expect(
+      editModal(page).getByRole("tab", { name: input.option, exact: true }),
+    ).toHaveAttribute("aria-selected", "true");
+    return;
+  }
   await editModal(page).getByTestId(`agent-profile-${input.field}-trigger`).click();
   const option = page
     .getByTestId("combobox-desktop-container")
     .getByRole("option", { name: input.option, exact: true });
   await expect(option).toBeVisible({ timeout: 30_000 });
   await option.click();
-  await expect(
-    page.getByRole("button", { name: `${capitalize(input.field)} (${input.option})` }),
-  ).toBeVisible({ timeout: 30_000 });
+  await expect(editModal(page).getByTestId(`agent-profile-${input.field}-trigger`)).toContainText(
+    input.option,
+  );
 }
 
-function capitalize(value: string): string {
-  return value.charAt(0).toUpperCase() + value.slice(1);
+async function chooseAgentProfileModel(
+  page: Page,
+  provider: string,
+  model?: string,
+): Promise<void> {
+  const modal = editModal(page);
+  await modal.getByTestId("agent-profile-model-trigger").click();
+  const picker = page.getByTestId("combobox-desktop-container");
+  await picker.locator('[data-testid^="model-provider-"]').filter({ hasText: provider }).click();
+  if (model !== undefined) {
+    await picker.locator('[data-testid^="model-row-"]').filter({ hasText: model }).click();
+  }
+  if (model !== undefined) {
+    await expect(modal.getByTestId("agent-profile-model-trigger")).toContainText(model);
+  }
 }
 
 async function fillAgentProfileForm(page: Page, draft: AgentProfileDraft): Promise<void> {
@@ -231,15 +272,18 @@ async function fillAgentProfileForm(page: Page, draft: AgentProfileDraft): Promi
   if (draft.name !== undefined) {
     await modal.getByRole("textbox", { name: "Name", exact: true }).fill(draft.name);
   }
-  // Provider first: it resets every provider-scoped field below it.
+  // Provider and model share the new combined model picker.
   if (draft.provider !== undefined) {
-    await chooseSelectFieldOption(page, { field: "provider", option: draft.provider });
+    await chooseAgentProfileModel(page, draft.provider, draft.model);
+  } else if (draft.model !== undefined) {
+    await modal.getByTestId("agent-profile-model-trigger").click();
+    await page
+      .getByTestId("combobox-desktop-container")
+      .locator('[data-testid^="model-row-"]')
+      .filter({ hasText: draft.model })
+      .click();
   }
-  // Thinking after model: thinking levels hang off the model, and switching the
-  // model drops a level the new one does not offer.
-  if (draft.model !== undefined) {
-    await chooseSelectFieldOption(page, { field: "model", option: draft.model });
-  }
+  // Thinking after model: switching the model can change its available levels.
   if (draft.thinking !== undefined) {
     await chooseSelectFieldOption(page, { field: "thinking", option: draft.thinking });
   }
@@ -252,12 +296,12 @@ async function fillAgentProfileForm(page: Page, draft: AgentProfileDraft): Promi
 }
 
 async function saveAgentProfile(page: Page): Promise<void> {
-  await editModal(page).getByRole("button", { name: "Save", exact: true }).click();
+  await editModal(page).getByTestId("agent-profile-save-button").click();
   await expect(editModal(page)).toHaveCount(0, { timeout: 30_000 });
 }
 
 export async function createAgentProfile(page: Page, draft: AgentProfileDraft): Promise<void> {
-  await page.getByRole("button", { name: "Add agent profile", exact: true }).click();
+  await page.getByTestId("agent-profiles-add-button").click();
   await expect(editModal(page)).toBeVisible({ timeout: 30_000 });
   await fillAgentProfileForm(page, draft);
   await saveAgentProfile(page);
@@ -281,9 +325,7 @@ export async function editAgentProfile(
   name: string,
   changes: AgentProfileDraft,
 ): Promise<void> {
-  await agentProfileRow(page, name)
-    .getByRole("button", { name: "Edit profile", exact: true })
-    .click();
+  await agentProfileRow(page, name).click();
   await expect(editModal(page)).toBeVisible({ timeout: 30_000 });
   await fillAgentProfileForm(page, changes);
   await saveAgentProfile(page);
@@ -295,9 +337,7 @@ export async function expectAgentProfileForm(
   name: string,
   expected: { provider?: string; model?: string; mode?: string; notes?: string },
 ): Promise<void> {
-  await agentProfileRow(page, name)
-    .getByRole("button", { name: "Edit profile", exact: true })
-    .click();
+  await agentProfileRow(page, name).click();
   const modal = editModal(page);
   await expect(modal).toBeVisible({ timeout: 30_000 });
   await expect(modal.getByRole("textbox", { name: "Name", exact: true })).toHaveValue(name);
@@ -308,16 +348,27 @@ export async function expectAgentProfileForm(
   expect(await notesHint.evaluate((element) => getComputedStyle(element).webkitLineClamp)).not.toBe(
     "1",
   );
-  for (const [field, value] of Object.entries(expected)) {
-    if (field === "notes") {
-      await expect(modal.getByRole("textbox", { name: "When to use", exact: true })).toHaveValue(
-        value,
-      );
-      continue;
-    }
-    await expect(
-      modal.getByRole("button", { name: `${capitalize(field)} (${value})` }),
-    ).toBeVisible({ timeout: 30_000 });
+  if (expected.provider !== undefined) {
+    await modal.getByTestId("agent-profile-model-trigger").click();
+    const activeProvider = pickerViewport(page).locator(
+      '[data-testid^="model-provider-"][data-active="true"]',
+    );
+    await expect(activeProvider).toContainText(expected.provider);
+    await page.keyboard.press("Escape");
+    await expect(pickerViewport(page)).toHaveCount(0);
+    await expect(modal).toBeVisible();
+  }
+  if (expected.model !== undefined) {
+    await expect(modal.getByTestId("agent-profile-model-trigger")).toContainText(expected.model);
+  }
+  if (expected.mode !== undefined) {
+    await ensureAdvancedFieldsExpanded(page);
+    await expect(modal.getByTestId("agent-profile-mode-trigger")).toContainText(expected.mode);
+  }
+  if (expected.notes !== undefined) {
+    await expect(modal.getByRole("textbox", { name: "When to use", exact: true })).toHaveValue(
+      expected.notes,
+    );
   }
   await modal.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(editModal(page)).toHaveCount(0, { timeout: 30_000 });
@@ -435,6 +486,10 @@ async function boxTop(locator: Locator): Promise<number> {
 }
 
 export async function applyProfileFromPicker(page: Page, name: string): Promise<void> {
+  const profilesRail = pickerViewport(page).getByTestId("model-picker-rail-profiles");
+  if ((await profilesRail.count()) > 0) {
+    await profilesRail.click();
+  }
   await profilePickerRow(page, name).click();
   await expect(pickerViewport(page)).toHaveCount(0, { timeout: 30_000 });
 }
@@ -470,7 +525,7 @@ export async function expectModelRowSelected(
 // ─── Cross-provider model search ───────────────────────────────────────────
 
 export async function searchAllModels(page: Page, query: string): Promise<void> {
-  const input = page.getByTestId("model-search-all-input");
+  const input = pickerViewport(page).getByTestId("model-search-input");
   await expect(input).toBeVisible({ timeout: 30_000 });
   await input.fill(query);
 }

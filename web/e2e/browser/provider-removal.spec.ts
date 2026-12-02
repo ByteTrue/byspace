@@ -5,6 +5,8 @@ import { getServerId } from "../support/helpers/server-id";
 import { seedModelProvider } from "../support/helpers/agent-profiles";
 import {
   expectProviderInstalledInSettings,
+  leaveProviderDetail,
+  openProviderDetail,
   openSettingsHost,
   openSettingsHostSection,
 } from "../support/helpers/settings";
@@ -48,7 +50,7 @@ async function clickRemoveProviderAndAcceptWarning(page: Page): Promise<ConfirmP
     expect(dialog.message()).toContain("This deletes the provider entry from config.json.");
     void dialog.accept();
   });
-  await page.getByTestId(`provider-remove-${CUSTOM_PROVIDER.id}`).click();
+  await page.getByTestId("provider-remove").click();
   await answered;
   if (!warning) {
     throw new Error("Expected a provider removal confirmation dialog, but none was shown.");
@@ -76,13 +78,17 @@ test.describe("provider removal", () => {
       await openSettingsHost(page, getServerId());
       await openSettingsHostSection(page, getServerId(), "providers");
 
-      await expect(page.getByTestId("provider-actions-claude")).toHaveCount(0);
+      await openProviderDetail(page, "Claude");
+      await expect(page.getByTestId("provider-remove")).toHaveCount(0);
+      await leaveProviderDetail(page);
+
       await expectProviderInstalledInSettings(page, CUSTOM_PROVIDER.name);
       await expectProviderSource(client, "custom");
 
-      await page.getByTestId(`provider-actions-${CUSTOM_PROVIDER.id}`).click();
-      await expect(page.getByTestId(`provider-remove-${CUSTOM_PROVIDER.id}`)).toBeVisible();
+      await openProviderDetail(page, CUSTOM_PROVIDER.name);
+      await expect(page.getByTestId("provider-remove")).toBeVisible();
       await clickRemoveProviderAndAcceptWarning(page);
+      await expect(page.getByTestId("provider-list")).toBeVisible();
 
       await expect(
         page.getByRole("button", {

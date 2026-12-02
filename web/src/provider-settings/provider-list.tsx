@@ -40,22 +40,24 @@ export function ProviderList({
   } else {
     const list = entries ?? [];
     body = (
-      <SettingsCard>
-        {list.map((entry) => (
-          <ConfiguredProviderRow
-            key={entry.provider}
-            serverId={serverId}
-            entry={entry}
-            entries={entries}
-            onSelect={onSelectProvider}
+      <div data-testid="host-page-providers-card">
+        <SettingsCard testID="provider-list">
+          {list.map((entry) => (
+            <ConfiguredProviderRow
+              key={entry.provider}
+              serverId={serverId}
+              entry={entry}
+              entries={entries}
+              onSelect={onSelectProvider}
+            />
+          ))}
+          <SettingsAddRow
+            label={t("settings.providers.list.addProvider")}
+            onPress={handleOpenAdd}
+            testID="providers-add"
           />
-        ))}
-        <SettingsAddRow
-          label={t("settings.providers.list.addProvider")}
-          onPress={handleOpenAdd}
-          testID="providers-add"
-        />
-      </SettingsCard>
+        </SettingsCard>
+      </div>
     );
   }
 
@@ -116,6 +118,7 @@ function ConfiguredProviderRow({
       error={summary.tone === "danger" ? summary.text : null}
       muted={!entry.enabled || entry.status === "unavailable"}
       onPress={handlePress}
+      accessibilityLabel={t("settings.providers.providerDetails", { name: label })}
       testID={`provider-row-${entry.provider}`}
     />
   );

@@ -20,6 +20,7 @@ export function ProviderRow({
   right,
   onPress,
   disabled,
+  accessibilityLabel,
   testID,
 }: {
   serverId: string;
@@ -32,6 +33,7 @@ export function ProviderRow({
   right?: ReactNode;
   onPress?: () => void;
   disabled?: boolean;
+  accessibilityLabel?: string;
   testID?: string;
 }) {
   const leading = useMemo(
@@ -49,6 +51,7 @@ export function ProviderRow({
       right={right}
       onPress={onPress}
       disabled={disabled}
+      accessibilityLabel={accessibilityLabel}
       testID={testID}
     />
   );

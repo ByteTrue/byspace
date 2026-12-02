@@ -13,7 +13,8 @@ import {
 } from "lucide-react";
 import { cn } from "cn";
 import type { HostColor, HostIcon } from "@/hosts/appearance";
-import { identityColor } from "@/styles/identity-colors";
+import { identityForeground } from "@/styles/identity-colors";
+import { useResolvedColorScheme } from "@/app/color-scheme";
 
 const HOST_ICON_COMPONENTS: Record<HostIcon, LucideIcon> = {
   server: Server,
@@ -49,7 +50,8 @@ export function HostIconGlyph({
   style?: CSSProperties;
 }) {
   const IconComponent = getHostIconComponent(icon);
-  const resolvedColor = color === "none" ? fallbackColor : identityColor(color);
+  const scheme = useResolvedColorScheme();
+  const resolvedColor = color === "none" ? fallbackColor : identityForeground(color, scheme);
   return (
     <IconComponent
       size={size}

@@ -87,19 +87,22 @@ test("settings Refresh updates the workspace picker and its persisted catalog", 
     const picker = page.getByTestId("combobox-desktop-container").filter({ visible: true });
     await picker.getByPlaceholder("Search models...").fill("Refresh model 20");
     await expect(picker.getByTestId(`model-row-${PROVIDER}-refresh-20`)).toHaveCount(0);
+    // Search results replace the provider chrome, including its settings action.
+    await picker.getByPlaceholder("Search models...").fill("");
     await page.getByTestId(`selector-header-settings-${PROVIDER}`).click();
 
-    const settings = page.getByTestId("provider-settings-sheet");
+    const settings = page.getByTestId("provider-detail-sheet");
     await expect(settings).toBeVisible();
-    const discovered = settings.getByText("Discovered", { exact: true }).locator("..");
-    await expect(discovered).toContainText("17");
+    const catalogStatus = settings.getByText(/^\d+ · Checked/);
+    await expect(catalogStatus).toContainText("17");
 
     await writeCatalogModels(21);
     await settings.getByRole("button", { name: "Refresh", exact: true }).click();
-    await expect(discovered).toContainText("21");
+    await expect(catalogStatus).toContainText("21");
 
     await settings.getByRole("button", { name: "Close", exact: true }).click();
     await expect(settings).not.toBeVisible();
+    await picker.getByPlaceholder("Search models...").fill("Refresh model 20");
     await expect(picker.getByTestId(`model-row-${PROVIDER}-refresh-20`)).toBeVisible();
 
     await page.reload();

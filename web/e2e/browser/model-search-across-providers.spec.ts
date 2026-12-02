@@ -31,9 +31,8 @@ const STUDIO = {
   ],
 };
 
-// The cross-provider search lives on the picker's root view, and a profile is
-// what keeps the picker opening there.
-const ROOT_VIEW_PROFILE = {
+// A pinned profile also proves that host-wide search replaces profile shortcuts.
+const PINNED_SEARCH_PROFILE = {
   id: "agent_profile_e2e_search_root",
   name: "Search anchor",
   provider: "mock",
@@ -51,11 +50,11 @@ const LARGE_CATALOG = {
 };
 
 test.describe("Cross-provider model search", () => {
-  test("one query over the picker root reaches every provider and names each result's provider", async ({
+  test("one query over the picker reaches every provider and names each result's provider", async ({
     page,
   }) => {
     const provider = await seedModelProvider(STUDIO);
-    const profile = await seedAgentProfiles([ROOT_VIEW_PROFILE]);
+    const profile = await seedAgentProfiles([PINNED_SEARCH_PROFILE]);
     const workspace = await seedWorkspace({ repoPrefix: "model-search-providers-" });
 
     try {
@@ -116,7 +115,7 @@ test.describe("Cross-provider model search", () => {
     page,
   }) => {
     const provider = await seedModelProvider(LARGE_CATALOG);
-    const profile = await seedAgentProfiles([ROOT_VIEW_PROFILE]);
+    const profile = await seedAgentProfiles([PINNED_SEARCH_PROFILE]);
     const workspace = await seedWorkspace({ repoPrefix: "model-search-large-catalog-" });
 
     try {
@@ -125,14 +124,10 @@ test.describe("Cross-provider model search", () => {
         await clickNewChat(page);
         await expectComposerVisible(page);
         await openModelPicker(page);
-        // The frame height is derived from the loaded catalog, so the resting
-        // sample has to wait for the provider's model count. Sampling earlier
-        // records the loading frame and makes the search frame look like a resize.
-        await expect(
-          page
-            .locator('[data-testid^="model-provider-"]')
-            .filter({ hasText: `${LARGE_CATALOG_SIZE} models` }),
-        ).toBeVisible();
+        // Wait for the large provider to finish loading and render its pane.
+        // This also proves the two-pane frame has settled before measuring it.
+        await page.getByTestId(`model-provider-${LARGE_CATALOG.id}`).click();
+        await expect(page.getByTestId(`model-row-${LARGE_CATALOG.id}-bulk-0`)).toBeVisible();
       });
 
       const restingHeight = await readModelPickerHeight(page);
@@ -146,6 +141,24 @@ test.describe("Cross-provider model search", () => {
         });
         await expectModelPickerHeight(page, restingHeight);
         await expectModelPickerWidth(page, restingWidth);
+      });
+
+      await test.step("keyboard navigation reveals rows beyond the mounted window", async () => {
+        // Search initially highlights Bulk model 0, so 25 ArrowDowns reach a
+        // row that starts beyond the visible window and its overscan.
+        for (let index = 0; index < 25; index += 1) {
+          await page.keyboard.press("ArrowDown");
+        }
+        const activeRow = page.locator('[data-model-browser-row="true"][data-active="true"]');
+        await expect(activeRow).toBeVisible();
+        await expect(activeRow).toHaveAttribute(
+          "data-testid",
+          new RegExp(`^model-row-${LARGE_CATALOG.id}-`),
+        );
+        await expectSearchResultsVirtualized(page, {
+          provider: LARGE_CATALOG.id,
+          total: LARGE_CATALOG_SIZE,
+        });
       });
 
       await test.step("narrowing to one result does not resize the picker", async () => {

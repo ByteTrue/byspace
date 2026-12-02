@@ -31,6 +31,7 @@ function CatalogProviderRowItem({
   disabled: boolean;
   onSelect: (entry: AcpProviderCatalogItem) => void;
 }) {
+  const { t } = useTranslation();
   const right = useMemo<ReactNode>(() => {
     if (adding) {
       return <CatalogAddingIndicator />;
@@ -55,6 +56,11 @@ function CatalogProviderRowItem({
       right={right}
       disabled={disabled}
       onPress={handlePress}
+      accessibilityLabel={
+        added
+          ? t("settings.providers.providerDetails", { name: entry.title })
+          : t("providerCatalog.actions.addProvider", { provider: entry.title })
+      }
       testID={`catalog-provider-${entry.id}`}
     />
   );

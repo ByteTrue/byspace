@@ -9,6 +9,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import { useTranslation } from "react-i18next";
 import { AlertTriangle, ChevronDown, ChevronRight, Layers, Pencil, Plus } from "lucide-react";
 import type { AgentProvider } from "@/protocol/agent-types";
@@ -505,74 +506,155 @@ function ListPane({
   const inSearch = pane.kind === "search";
   const { selectedProvider, selectedModel } = input;
   const paneListKey = inSearch ? `search:${query}` : `${pane.kind}:${projection.railKey}`;
-  const activeItemRef = useRef<HTMLButtonElement | null>(null);
-
-  useEffect(() => {
-    activeItemRef.current?.scrollIntoView?.({ block: "nearest" });
-  }, [activeKey, paneListKey]);
 
   const inlineStateFooter = useMemo(
     () => (entries.length > 0 ? <PaneState pane={pane} actions={actions} /> : null),
     [actions, entries.length, pane],
+  );
+  const renderEntry = useCallback(
+    (entry: ListEntry): ReactNode => {
+      if (entry.kind === "heading") {
+        let headingAction: ReactNode = null;
+        if (entry.action?.kind === "editProfiles" && actions.onEditProfiles) {
+          headingAction = <EditProfilesButton onPress={actions.onEditProfiles} />;
+        } else if (entry.action?.kind === "customizeProvider" && serverId) {
+          headingAction = (
+            <CustomizeProviderButton
+              serverId={serverId}
+              providerId={entry.action.providerId}
+              providerLabel={entry.action.providerLabel}
+            />
+          );
+        }
+        return <ModelBrowserSectionHeading title={entry.title} action={headingAction} />;
+      }
+      const { item } = entry;
+      return (
+        <ModelPickerItemRow
+          item={item}
+          active={item.key === activeKey}
+          selected={
+            item.kind === "model" &&
+            item.row.provider === selectedProvider &&
+            item.row.modelId === selectedModel
+          }
+          inSearch={inSearch}
+          serverId={serverId}
+          profiledLookup={profiledLookup}
+          onToggleFold={onToggleFold}
+          onActivate={onActivate}
+          actions={actions}
+        />
+      );
+    },
+    [
+      actions,
+      activeKey,
+      inSearch,
+      onActivate,
+      onToggleFold,
+      profiledLookup,
+      selectedModel,
+      selectedProvider,
+      serverId,
+    ],
   );
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-testid="model-picker-list">
       <ListPaneHeader pane={pane} serverId={serverId} onEditProfiles={actions.onEditProfiles} />
       {entries.length > 0 ? (
-        <div
+        <VirtualizedListEntries
           key={paneListKey}
-          className="min-h-0 flex-1 overflow-y-auto pb-2"
-          data-testid="model-picker-model-list"
-        >
-          {entries.map((entry) => {
-            if (entry.kind === "heading") {
-              let headingAction: ReactNode = null;
-              if (entry.action?.kind === "editProfiles" && actions.onEditProfiles) {
-                headingAction = <EditProfilesButton onPress={actions.onEditProfiles} />;
-              } else if (entry.action?.kind === "customizeProvider" && serverId) {
-                headingAction = (
-                  <CustomizeProviderButton
-                    serverId={serverId}
-                    providerId={entry.action.providerId}
-                    providerLabel={entry.action.providerLabel}
-                  />
-                );
-              }
-              return (
-                <ModelBrowserSectionHeading
-                  key={entry.key}
-                  title={entry.title}
-                  action={headingAction}
-                />
-              );
-            }
-            const { item } = entry;
-            return (
-              <ModelPickerItemRow
-                key={entry.key}
-                item={item}
-                active={item.key === activeKey}
-                selected={
-                  item.kind === "model" &&
-                  item.row.provider === selectedProvider &&
-                  item.row.modelId === selectedModel
-                }
-                inSearch={inSearch}
-                serverId={serverId}
-                profiledLookup={profiledLookup}
-                activeItemRef={activeItemRef}
-                onToggleFold={onToggleFold}
-                onActivate={onActivate}
-                actions={actions}
-              />
-            );
-          })}
-          {inlineStateFooter}
-        </div>
+          entries={entries}
+          activeKey={activeKey}
+          renderEntry={renderEntry}
+          footer={inlineStateFooter}
+        />
       ) : (
         <PaneState pane={pane} actions={actions} />
       )}
+    </div>
+  );
+}
+
+const ESTIMATED_LIST_ENTRY_HEIGHT = 36;
+
+/** Keep large host-wide searches and catalogs to the visible window plus overscan. */
+function VirtualizedListEntries({
+  entries,
+  activeKey,
+  renderEntry,
+  footer,
+}: {
+  entries: ListEntry[];
+  activeKey: string | null;
+  renderEntry: (entry: ListEntry) => ReactNode;
+  footer: ReactNode;
+}) {
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const getScrollElement = useCallback(() => scrollRef.current, []);
+  const estimateSize = useCallback(() => ESTIMATED_LIST_ENTRY_HEIGHT, []);
+  const getItemKey = useCallback((index: number) => entries[index]?.key ?? index, [entries]);
+  const virtualizer = useVirtualizer({
+    count: entries.length,
+    getScrollElement,
+    estimateSize,
+    getItemKey,
+    overscan: 10,
+  });
+  const activeIndex = activeKey ? entries.findIndex((entry) => entry.key === activeKey) : -1;
+
+  useEffect(() => {
+    if (activeIndex >= 0) {
+      virtualizer.scrollToIndex(activeIndex, { align: "auto" });
+    }
+  }, [activeIndex, virtualizer]);
+
+  const totalSize = virtualizer.getTotalSize();
+  const listStyle = useMemo(() => ({ height: totalSize }), [totalSize]);
+  return (
+    <div
+      ref={scrollRef}
+      className="min-h-0 flex-1 overflow-y-auto pb-2"
+      data-testid="model-picker-model-list"
+    >
+      <div className="relative" style={listStyle}>
+        {virtualizer.getVirtualItems().map((virtualEntry) => {
+          const entry = entries[virtualEntry.index];
+          if (!entry) return null;
+          return (
+            <VirtualizedListEntry
+              key={virtualEntry.key}
+              index={virtualEntry.index}
+              offset={virtualEntry.start}
+              measure={virtualizer.measureElement}
+            >
+              {renderEntry(entry)}
+            </VirtualizedListEntry>
+          );
+        })}
+      </div>
+      {footer}
+    </div>
+  );
+}
+
+function VirtualizedListEntry({
+  index,
+  offset,
+  measure,
+  children,
+}: {
+  index: number;
+  offset: number;
+  measure: (node: Element | null) => void;
+  children: ReactNode;
+}) {
+  const style = useMemo(() => ({ transform: `translateY(${offset}px)` }), [offset]);
+  return (
+    <div data-index={index} ref={measure} className="absolute top-0 left-0 w-full" style={style}>
+      {children}
     </div>
   );
 }

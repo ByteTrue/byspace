@@ -21,6 +21,7 @@ import {
 } from "../support/helpers/isolated-host-daemon";
 import { seedWorkspace, type SeededWorkspace } from "../support/helpers/seed-client";
 import { getServerId } from "../support/helpers/server-id";
+import { clickSettingsBackToWorkspace } from "../support/helpers/settings";
 import { waitForSidebarHydration } from "../support/helpers/workspace-ui";
 
 const PRIMARY_HOST_LABEL = "Primary Host";
@@ -244,3 +245,34 @@ test.describe("Host appearance", () => {
     });
   });
 });
+
+base(
+  "activates Add host from the sidebar host picker via click and Arrow+Enter",
+  async ({ page }) => {
+    await gotoAppShell(page);
+    const trigger = page.getByTestId("sidebar-hosts-trigger");
+    await expect(trigger).toBeVisible();
+
+    const directConnectionOption = page.getByRole("button", {
+      name: "Direct connection",
+      exact: true,
+    });
+    await trigger.click();
+    const addHostOption = page.getByRole("option", { name: "Add host", exact: true });
+    await expect(addHostOption).toBeVisible();
+    await addHostOption.click();
+    await expect(directConnectionOption).toBeVisible();
+    await directConnectionOption.click();
+    await expect(page.getByText("Add connection", { exact: true })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(directConnectionOption).toBeHidden();
+    await clickSettingsBackToWorkspace(page);
+
+    await trigger.click();
+    await expect(addHostOption).toBeVisible();
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Enter");
+    await expect(directConnectionOption).toBeVisible();
+  },
+);

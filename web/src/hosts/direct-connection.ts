@@ -2,7 +2,6 @@ import {
   parseHostPort,
   parseRelayConnectionUri,
   parseConnectionUri,
-  serializeConnectionUriForStorage,
 } from "@/utils/daemon-endpoints";
 import { parsePairingOfferUrl } from "@/utils/pair-offer";
 import type { DaemonAuthFailureReason } from "@/utils/test-daemon-connection";
@@ -17,6 +16,7 @@ export interface DirectConnectionFormValue {
 }
 
 export interface DirectConnectionPasswordPrompt {
+  host?: string;
   reason: DaemonAuthFailureReason;
   password: string;
 }
@@ -96,9 +96,60 @@ export function openDirectConnection(
   return openFormConnection(initialValue);
 }
 
+function isPairingLink(value: string): boolean {
+  const trimmed = value.trim();
+  return (
+    trimmed.toLowerCase().startsWith("relay://") ||
+    trimmed.includes("#connect=") ||
+    trimmed.includes("#offer=")
+  );
+}
+
 function isUriLikeText(value: string): boolean {
   const trimmed = value.trim();
-  return /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) || trimmed.startsWith("#offer=");
+  return /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) || isPairingLink(trimmed);
+}
+
+const SCHEME_PATTERN = /^[a-z][a-z0-9+.-]*:\/\//i;
+const BRACKETED_IPV6_PATTERN = /^\[([^\]]*)\](?::(.*))?$/;
+
+function splitLenientUri(uri: string): {
+  host: string;
+  port: string | null;
+  isIpv6: boolean;
+  query: URLSearchParams;
+} {
+  const rest = uri.trim().replace(SCHEME_PATTERN, "");
+  const queryIndex = rest.indexOf("?");
+  const query = new URLSearchParams(
+    queryIndex === -1 ? "" : rest.slice(queryIndex + 1).split("#")[0],
+  );
+  const authority = rest.split(/[/?#]/)[0] ?? "";
+  const bracketed = BRACKETED_IPV6_PATTERN.exec(authority);
+  if (bracketed) {
+    return { host: bracketed[1] ?? "", port: bracketed[2] || null, isIpv6: true, query };
+  }
+  const parts = authority.split(":");
+  if (parts.length === 2) {
+    return { host: parts[0] ?? "", port: parts[1] || null, isIpv6: false, query };
+  }
+  return { host: authority, port: null, isIpv6: parts.length > 2, query };
+}
+
+function uriHostLabel(uri: string): string | null {
+  const trimmed = uri.trim();
+  if (isPairingLink(trimmed)) {
+    try {
+      const offerRes = parsePairingOfferUrl(trimmed);
+      if (offerRes.ok) return offerRes.offer.serverId;
+      return parseRelayConnectionUri(trimmed).offer.serverId;
+    } catch {
+      return null;
+    }
+  }
+  const address = splitLenientUri(trimmed);
+  if (!address.host || !address.port) return null;
+  return address.isIpv6 ? `[${address.host}]:${address.port}` : `${address.host}:${address.port}`;
 }
 
 function tryParseFormFromUri(uri: string): DirectConnectionFormValue | null {
@@ -112,6 +163,10 @@ function tryParseFormFromUri(uri: string): DirectConnectionFormValue | null {
     };
   }
 
+  if (isPairingLink(trimmed)) {
+    return null;
+  }
+
   try {
     const parsed = parseConnectionUri(trimmed);
     return {
@@ -121,50 +176,46 @@ function tryParseFormFromUri(uri: string): DirectConnectionFormValue | null {
       password: parsed.password ?? "",
     };
   } catch {
-    // Try bare host or host:port below.
+    // Try lenient tcp:// or bare host below.
   }
 
-  if (isUriLikeText(trimmed)) {
-    return null;
-  }
-
-  try {
-    const parsed = parseHostPort(trimmed);
-    return {
-      host: parsed.host,
-      port: String(parsed.port),
-      useTls: false,
-      password: "",
-    };
-  } catch {
-    if (!trimmed.includes("/") && !trimmed.includes("?") && !trimmed.includes("#")) {
+  if (/^tcp:\/\//i.test(trimmed) || !isUriLikeText(trimmed)) {
+    const address = splitLenientUri(trimmed);
+    if (!address.host) {
       return {
-        host: trimmed,
+        host: "",
         port: DEFAULT_PORT,
         useTls: false,
         password: "",
       };
     }
-    return null;
+    const sslParam =
+      address.query.get("ssl") ?? address.query.get("tls") ?? address.query.get("useTls");
+    const useTls = sslParam ? TLS_QUERY_VALUES.has(sslParam.trim().toLowerCase()) : false;
+    return {
+      host: address.host,
+      port: address.port ?? DEFAULT_PORT,
+      useTls,
+      password: address.query.get("password") ?? "",
+    };
   }
+
+  return null;
 }
 
 function serializeFormUri(form: DirectConnectionFormValue): string {
-  const host = form.host.trim();
-  if (!host) {
+  const rawHost = form.host.trim();
+  if (!rawHost) {
     return "";
   }
-  const portNum = Number(form.port.trim() || DEFAULT_PORT);
-  const validPort =
-    Number.isInteger(portNum) && portNum >= 1 && portNum <= 65535 ? portNum : Number(DEFAULT_PORT);
-  const isIpv6 = host.includes(":") && !host.startsWith("[") && !host.endsWith("]");
-  return serializeConnectionUriForStorage({
-    host,
-    port: validPort,
-    isIpv6,
-    useTls: form.useTls,
-    password: form.password.trim() || undefined,
-  });
+  const isIpv6 = rawHost.includes(":") && !rawHost.startsWith("[") && !rawHost.endsWith("]");
+  const host = isIpv6 ? `[${rawHost}]` : rawHost;
+  const port = form.port.trim() || DEFAULT_PORT;
+  const query = new URLSearchParams();
+  if (form.useTls) query.set("ssl", "true");
+  if (form.password.trim()) query.set("password", form.password.trim());
+  const search = query.toString();
+  return `tcp://${host}:${port}${search ? `?${search}` : ""}`;
 }
 
 export function canSwitchToForm(input: DirectConnectionInput): boolean {
@@ -221,13 +272,6 @@ export function editForm(
 export function editHost(input: DirectConnectionInput, rawValue: string): DirectConnectionInput {
   const trimmed = rawValue.trim();
   if (isUriLikeText(trimmed)) {
-    const parsedForm = tryParseFormFromUri(trimmed);
-    if (parsedForm) {
-      return {
-        type: "form",
-        ...parsedForm,
-      };
-    }
     return {
       type: "uri",
       uri: trimmed,
@@ -261,7 +305,10 @@ export function editUri(input: DirectConnectionInput, uri: string): DirectConnec
   return {
     type: "uri",
     uri,
-    passwordPrompt: null,
+    // A retry password belongs to the exact URI that was rejected. Once the
+    // user edits that URI, its explicit credentials must not be overridden by
+    // the stale prompt, even when the host stays the same.
+    passwordPrompt: input.type === "uri" && input.uri === uri ? input.passwordPrompt : null,
   };
 }
 
@@ -275,6 +322,7 @@ export function promptForPassword(
   return {
     ...input,
     passwordPrompt: {
+      host: uriHostLabel(input.uri) ?? "host",
       reason,
       password: input.passwordPrompt?.password ?? "",
     },
@@ -404,6 +452,17 @@ function resolveUriConnection(
         ...(passwordOverride ? { password: passwordOverride } : {}),
       },
     };
+  }
+
+  if (/^tcp:\/\//i.test(trimmed)) {
+    const address = splitLenientUri(trimmed);
+    if (!address.host) {
+      return { ok: false, error: "host_required" };
+    }
+    const portNum = Number(address.port ?? DEFAULT_PORT);
+    if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) {
+      return { ok: false, error: "invalid_port" };
+    }
   }
 
   if (!isUriLikeText(trimmed)) {

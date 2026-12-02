@@ -777,6 +777,156 @@ export interface SettingsScreenProps {
   openAddHostIntent?: string | null;
 }
 
+function resolveActiveSettingsView(view: SettingsView, isCompactLayout: boolean): SettingsView {
+  if (view.kind === "root" && !isCompactLayout) {
+    return { kind: "section", section: "general" };
+  }
+  if (view.kind === "section") {
+    const normalized = normalizeSettingsSectionSlug(view.section);
+    return normalized ? { kind: "section", section: normalized } : view;
+  }
+  if (view.kind === "host") {
+    const normalized = normalizeHostSectionSlug(view.section);
+    return normalized ? { kind: "host", serverId: view.serverId, section: normalized } : view;
+  }
+  return view;
+}
+
+interface SettingsDetailHeader {
+  title: string;
+  Icon: ComponentType<{ size: number; color: string }>;
+  titleAccessory?: ReactNode;
+}
+
+function resolveSettingsDetailHeader(
+  activeView: SettingsView,
+  t: TFunction,
+): SettingsDetailHeader | null {
+  if (activeView.kind === "host") {
+    const item = HOST_SECTION_ITEMS.find((s) => s.id === activeView.section);
+    if (!item) return null;
+    return { title: t(item.labelKey), Icon: item.icon };
+  }
+  if (activeView.kind === "section") {
+    const item = SIDEBAR_SECTION_ITEMS.find((s) => s.id === activeView.section);
+    if (!item) return null;
+    return { title: t(item.labelKey), Icon: item.icon };
+  }
+  if (activeView.kind === "clientHost") {
+    const item = SIDEBAR_SECTION_ITEMS.find((s) => s.id === "hosts");
+    return { title: t("settings.sections.hosts"), Icon: item?.icon ?? Server };
+  }
+  if (activeView.kind === "project") {
+    return { title: t("settings.projects"), Icon: FolderGit2 };
+  }
+  if (activeView.kind === "provider") {
+    return { title: t("settings.hostSections.providers"), Icon: Cpu };
+  }
+  return null;
+}
+
+interface SettingsContentInput {
+  activeView: SettingsView;
+  settings: AppSettings;
+  appVersionText: string;
+  isCompactLayout: boolean;
+  onBackFromDetail: () => void;
+  onClientHostRemoved: () => void;
+  onSelectClientHost: (serverId: string) => void;
+  onAddHost: () => void;
+  onLanguageChange: (language: AppLanguage) => void;
+  onSendBehaviorChange: (behavior: SendBehavior) => void;
+  onVimKeybindingsChange: (value: boolean) => void;
+  onTerminalScrollbackLinesChange: (value: number) => void;
+}
+
+function renderSettingsContent({
+  activeView,
+  settings,
+  appVersionText,
+  isCompactLayout,
+  onBackFromDetail,
+  onClientHostRemoved,
+  onSelectClientHost,
+  onAddHost,
+  onLanguageChange,
+  onSendBehaviorChange,
+  onVimKeybindingsChange,
+  onTerminalScrollbackLinesChange,
+}: SettingsContentInput): ReactNode {
+  if (
+    activeView.kind === "section" &&
+    !SIDEBAR_SECTION_ITEMS.some((item) => item.id === activeView.section)
+  ) {
+    return null;
+  }
+  if (activeView.kind === "host") {
+    return renderHostSettingsContent(activeView);
+  }
+  if (activeView.kind === "project") {
+    return (
+      <ProjectSettingsScreen
+        serverId={activeView.serverId}
+        projectId={activeView.projectId}
+        onBackToProjects={onBackFromDetail}
+        showBackToProjects={!isCompactLayout}
+      />
+    );
+  }
+  if (activeView.kind === "provider") {
+    return (
+      <ProviderDetailPage
+        serverId={activeView.serverId}
+        providerId={activeView.providerId}
+        onBack={onBackFromDetail}
+      />
+    );
+  }
+  if (activeView.kind === "clientHost") {
+    return (
+      <ClientHostDetailPage
+        serverId={activeView.serverId}
+        onBack={onBackFromDetail}
+        onHostRemoved={onClientHostRemoved}
+      />
+    );
+  }
+  if (activeView.kind === "section") {
+    switch (activeView.section) {
+      case "general":
+        return <GeneralSection settings={settings} handleLanguageChange={onLanguageChange} />;
+      case "hosts":
+        return <ClientHostsSection onSelectHost={onSelectClientHost} onAddHost={onAddHost} />;
+      case "appearance":
+        return <AppearanceSection />;
+      case "sidebar":
+        return <SidebarNavSection />;
+      case "chat":
+        return (
+          <>
+            <SendingSection settings={settings} handleSendBehaviorChange={onSendBehaviorChange} />
+            <ChatSection />
+            <EditorSection
+              settings={settings}
+              handleVimKeybindingsChange={onVimKeybindingsChange}
+            />
+            <TerminalSection
+              settings={settings}
+              handleTerminalScrollbackLinesChange={onTerminalScrollbackLinesChange}
+            />
+          </>
+        );
+      case "shortcuts":
+        return <KeyboardShortcutsSection />;
+      case "notifications":
+        return <WebPushSection />;
+      case "about":
+        return <AboutSection appVersionText={appVersionText} />;
+    }
+  }
+  return null;
+}
+
 export default function SettingsScreen({ view, openAddHostIntent = null }: SettingsScreenProps) {
   const router = useRouter();
   const theme = useThemeObject();
@@ -809,20 +959,10 @@ export default function SettingsScreen({ view, openAddHostIntent = null }: Setti
   const appVersion = resolveAppVersion();
   const appVersionText = formatVersionWithPrefix(appVersion);
   const isCompactLayout = useIsCompactFormFactor();
-  const activeView = useMemo<SettingsView>(() => {
-    if (view.kind === "root" && !isCompactLayout) {
-      return { kind: "section", section: "general" };
-    }
-    if (view.kind === "section") {
-      const normalized = normalizeSettingsSectionSlug(view.section);
-      return normalized ? { kind: "section", section: normalized } : view;
-    }
-    if (view.kind === "host") {
-      const normalized = normalizeHostSectionSlug(view.section);
-      return normalized ? { kind: "host", serverId: view.serverId, section: normalized } : view;
-    }
-    return view;
-  }, [isCompactLayout, view]);
+  const activeView = useMemo<SettingsView>(
+    () => resolveActiveSettingsView(view, isCompactLayout),
+    [isCompactLayout, view],
+  );
   const hosts = useHosts();
   const localServerId = useLocalDaemonServerId();
   const sortedHosts = useSortedHosts(hosts, localServerId);
@@ -921,6 +1061,7 @@ export default function SettingsScreen({ view, openAddHostIntent = null }: Setti
   }, []);
 
   const handleHostAdded = useCallback(({ serverId }: { serverId: string }) => {
+    setSelectedSettingsHostServerId(serverId);
     openClientHostSettings(serverId);
   }, []);
 
@@ -999,7 +1140,7 @@ export default function SettingsScreen({ view, openAddHostIntent = null }: Setti
   const handleClientHostRemoved = useCallback(() => {
     const fallback = buildSettingsSectionRoute("hosts");
     if (isCompactLayout) {
-      router.replace("/settings");
+      router.dismissTo(fallback);
     } else {
       router.replace(fallback);
     }
@@ -1007,9 +1148,13 @@ export default function SettingsScreen({ view, openAddHostIntent = null }: Setti
 
   const handleBackFromDetail = useCallback(() => {
     runWhenAllowed(() => {
+      if (activeView.kind === "clientHost" && !isCompactLayout) {
+        router.replace(buildSettingsSectionRoute("hosts"));
+        return;
+      }
       returnFromSettings(activeView);
     });
-  }, [activeView, runWhenAllowed]);
+  }, [activeView, isCompactLayout, router, runWhenAllowed]);
 
   const handleBackToWorkspace = useCallback(() => {
     runWhenAllowed(() => {
@@ -1017,112 +1162,22 @@ export default function SettingsScreen({ view, openAddHostIntent = null }: Setti
     });
   }, [runWhenAllowed]);
 
-  const detailHeader = ((): {
-    title: string;
-    Icon: ComponentType<{ size: number; color: string }>;
-    titleAccessory?: ReactNode;
-  } | null => {
-    if (activeView.kind === "host") {
-      const item = HOST_SECTION_ITEMS.find((s) => s.id === activeView.section);
-      if (!item) return null;
-      return { title: t(item.labelKey), Icon: item.icon };
-    }
-    if (activeView.kind === "section") {
-      const item = SIDEBAR_SECTION_ITEMS.find((s) => s.id === activeView.section);
-      if (!item) return null;
-      return { title: t(item.labelKey), Icon: item.icon };
-    }
-    if (activeView.kind === "clientHost") {
-      const item = SIDEBAR_SECTION_ITEMS.find((s) => s.id === "hosts");
-      return { title: t("settings.sections.hosts"), Icon: item?.icon ?? Server };
-    }
-    if (activeView.kind === "project") {
-      return { title: t("settings.projects"), Icon: FolderGit2 };
-    }
-    if (activeView.kind === "provider") {
-      return { title: t("settings.hostSections.providers"), Icon: Cpu };
-    }
-    return null;
-  })();
+  const detailHeader = resolveSettingsDetailHeader(activeView, t);
 
-  let content: ReactNode;
-  if (
-    activeView.kind === "section" &&
-    !SIDEBAR_SECTION_ITEMS.some((item) => item.id === activeView.section)
-  ) {
-    content = null;
-  } else {
-    content = (() => {
-      if (activeView.kind === "host") {
-        return renderHostSettingsContent(activeView);
-      }
-      if (activeView.kind === "project") {
-        return (
-          <ProjectSettingsScreen
-            serverId={activeView.serverId}
-            projectId={activeView.projectId}
-            onBackToProjects={handleBackFromDetail}
-            showBackToProjects={!isCompactLayout}
-          />
-        );
-      }
-      if (activeView.kind === "provider") {
-        return (
-          <ProviderDetailPage serverId={activeView.serverId} providerId={activeView.providerId} />
-        );
-      }
-      if (activeView.kind === "clientHost") {
-        return (
-          <ClientHostDetailPage
-            serverId={activeView.serverId}
-            onBack={handleBackFromDetail}
-            onHostRemoved={handleClientHostRemoved}
-          />
-        );
-      }
-      if (activeView.kind === "section") {
-        switch (activeView.section) {
-          case "general":
-            return (
-              <GeneralSection settings={settings} handleLanguageChange={handleLanguageChange} />
-            );
-          case "hosts":
-            return (
-              <ClientHostsSection onSelectHost={handleSelectClientHost} onAddHost={handleAddHost} />
-            );
-          case "appearance":
-            return <AppearanceSection />;
-          case "sidebar":
-            return <SidebarNavSection />;
-          case "chat":
-            return (
-              <>
-                <SendingSection
-                  settings={settings}
-                  handleSendBehaviorChange={handleSendBehaviorChange}
-                />
-                <ChatSection />
-                <EditorSection
-                  settings={settings}
-                  handleVimKeybindingsChange={handleVimKeybindingsChange}
-                />
-                <TerminalSection
-                  settings={settings}
-                  handleTerminalScrollbackLinesChange={handleTerminalScrollbackLinesChange}
-                />
-              </>
-            );
-          case "shortcuts":
-            return <KeyboardShortcutsSection />;
-          case "notifications":
-            return <WebPushSection />;
-          case "about":
-            return <AboutSection appVersionText={appVersionText} />;
-        }
-      }
-      return null;
-    })();
-  }
+  const content = renderSettingsContent({
+    activeView,
+    settings,
+    appVersionText,
+    isCompactLayout,
+    onBackFromDetail: handleBackFromDetail,
+    onClientHostRemoved: handleClientHostRemoved,
+    onSelectClientHost: handleSelectClientHost,
+    onAddHost: handleAddHost,
+    onLanguageChange: handleLanguageChange,
+    onSendBehaviorChange: handleSendBehaviorChange,
+    onVimKeybindingsChange: handleVimKeybindingsChange,
+    onTerminalScrollbackLinesChange: handleTerminalScrollbackLinesChange,
+  });
 
   if (settingsLoading) {
     return (
@@ -1132,15 +1187,17 @@ export default function SettingsScreen({ view, openAddHostIntent = null }: Setti
     );
   }
 
-  const desktopDetailHeaderLeft = detailHeader ? (
-    <>
-      <HeaderIconBadge>
-        <detailHeader.Icon size={theme.iconSize.md} color={theme.colors.foregroundMuted} />
-      </HeaderIconBadge>
-      <ScreenTitle testID="settings-detail-header-title">{detailHeader.title}</ScreenTitle>
-      {detailHeader.titleAccessory}
-    </>
-  ) : null;
+  const hasInlineDetailHeader = activeView.kind === "provider" || activeView.kind === "clientHost";
+  const desktopDetailHeaderLeft =
+    detailHeader && !hasInlineDetailHeader ? (
+      <>
+        <HeaderIconBadge>
+          <detailHeader.Icon size={theme.iconSize.md} color={theme.colors.foregroundMuted} />
+        </HeaderIconBadge>
+        <ScreenTitle testID="settings-detail-header-title">{detailHeader.title}</ScreenTitle>
+        {detailHeader.titleAccessory}
+      </>
+    ) : null;
 
   const isWideDetail = activeView.kind === "host" && activeView.section === "agent-profiles";
   const detailContainerClass = cn(

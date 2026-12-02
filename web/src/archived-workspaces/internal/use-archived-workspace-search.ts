@@ -72,17 +72,34 @@ export function useArchivedWorkspaceSearch(
     keepPreviousResults: !requireQuery,
   });
 
-  const activeIds = useSessionStore(
+  // Select the per-server workspaces maps by reference so `useShallow` stays
+  // a cheap `Object.is` check on every store write while `CommandCenter` is
+  // closed, instead of allocating fresh `Set`s on each snapshot.
+  const workspacesByServer = useSessionStore(
     useShallow((state) => {
-      const byServer = new Map<string, ReadonlySet<string>>();
+      if (!shouldFetch) {
+        return undefined;
+      }
+      const next: Record<string, (typeof state.sessions)[string]["workspaces"]> = {};
       for (const [serverId, session] of Object.entries(state.sessions)) {
         if (session.workspaces.size > 0) {
-          byServer.set(serverId, new Set(session.workspaces.keys()));
+          next[serverId] = session.workspaces;
         }
       }
-      return byServer;
+      return next;
     }),
   );
+
+  const activeIds = useMemo(() => {
+    const byServer = new Map<string, ReadonlySet<string>>();
+    if (!workspacesByServer) {
+      return byServer;
+    }
+    for (const [serverId, workspaces] of Object.entries(workspacesByServer)) {
+      byServer.set(serverId, new Set(workspaces.keys()));
+    }
+    return byServer;
+  }, [workspacesByServer]);
 
   const workspaces = useMemo(
     () => (shouldFetch ? groupArchivedWorkspaces({ agents: history.agents, activeIds }) : []),

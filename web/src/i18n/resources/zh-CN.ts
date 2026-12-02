@@ -15,6 +15,7 @@ export const zhCN: TranslationResources = {
       search: "搜索",
       select: "选择",
       selectAll: "全选",
+      clearSearch: "清除搜索",
     },
     placeholders: {
       search: "搜索...",
@@ -41,6 +42,7 @@ export const zhCN: TranslationResources = {
       daemonClientDisconnected: "Daemon client 已断开连接",
       noFileFound: "未找到 {{token}} 对应的文件",
       folderOutsideWorkspace: "{{path}} 不在此工作区内",
+      unexpected: "发生未知错误。",
     },
     connectionStatus: {
       online: "在线",
@@ -193,6 +195,9 @@ export const zhCN: TranslationResources = {
       title: "Mode",
       searchPlaceholder: "搜索 modes...",
       selectWithValue: "选择 Agent mode（{{value}}）",
+    },
+    settings: {
+      title: "Agent 设置",
     },
     hints: {
       thinking: "Thinking mode",
@@ -464,6 +469,8 @@ export const zhCN: TranslationResources = {
       copyPath: "复制路径",
       copyRelativePath: "复制相对路径",
       revealIn: "在 {{target}} 中显示",
+      revealInTarget: "在 {{target}} 中显示",
+      revealInFileManager: "在文件管理器中显示",
       download: "下载",
       addToChat: "添加到聊天",
       moreActions: "更多操作",
@@ -978,6 +985,9 @@ export const zhCN: TranslationResources = {
           activityLoadFailed: "无法加载 Pull Request 活动",
         },
       },
+      statuses: {
+        archived: "已归档",
+      },
       forgeSetup: {
         installCli: "安装 {{cli}} CLI 以使用 {{brand}} 功能。",
         signIn: "运行 {{command}} 以使用 {{brand}} 功能。",
@@ -1306,7 +1316,11 @@ export const zhCN: TranslationResources = {
       noMatchingRefs: "没有匹配的 refs。",
       searchPlaceholder: "搜索分支和 PR",
       searchBranches: "搜索分支",
+      searchBranchesPlaceholder: "搜索分支",
       searchPullRequests: "搜索 PR",
+      searchPullRequestsPlaceholder: "搜索 PR",
+      noMatchingBranches: "没有匹配的分支。",
+      noMatchingPullRequests: "没有匹配的 PR。",
       searchPullRequests_mr: "搜索 MR",
       branches: "分支",
       pullRequests: "Pull request",
@@ -1468,10 +1482,22 @@ export const zhCN: TranslationResources = {
     noMatches: "没有匹配的模型",
     noMatchesForQuery: "没有与“{{query}}”匹配的模型",
     searchAllPlaceholder: "搜索所有模型...",
+    searchModelsAndProfilesPlaceholder: "搜索模型和配置文件...",
     searchPlaceholder: "搜索模型...",
     openProviderSettings: "打开 {{provider}} 设置",
+    backToProviders: "提供方",
+    models: "模型",
+    olderTag: "旧版",
+    allModelsTag: "所有模型",
+    profileSaved: "已保存“{{name}}”",
+    undoProfileSave: "撤销保存配置文件",
+    undo: "撤销",
   },
   providerCatalog: {
+    clearSearch: "清除搜索",
+    actions: {
+      addProvider: "添加 {{provider}}",
+    },
     claude: {
       summary: "Anthropic 的编程智能体",
     },
@@ -1535,6 +1561,10 @@ export const zhCN: TranslationResources = {
     },
   },
   pairing: {
+    hostPassword: {
+      title: "{{host}} 的密码",
+      label: "主机密码",
+    },
     connectionMethods: {
       setupGuide: {
         title: "设置新 daemon",
@@ -1909,6 +1939,8 @@ export const zhCN: TranslationResources = {
     },
     clientHosts: {
       title: "主机",
+      sectionTitle: "已保存的主机",
+      addHost: "添加主机",
       empty: "此设备上未保存任何主机。",
       backToHosts: "返回主机",
       openHostSettings: "打开主机设置",
@@ -1978,6 +2010,8 @@ export const zhCN: TranslationResources = {
     },
     general: {
       title: "通用",
+      sending: "发送",
+      terminal: "终端",
       browserData: {
         title: "浏览器数据",
         siteData: "Cookie 和网站数据",
@@ -2064,6 +2098,10 @@ export const zhCN: TranslationResources = {
       connectedHosts: "已连接的 Host",
       offline: "离线",
       versionDiffers: "版本与此设备不同",
+      hosts: {
+        offline: "离线",
+        connecting: "正在连接...",
+      },
     },
     appearance: {
       terminal: {
@@ -2138,6 +2176,7 @@ export const zhCN: TranslationResources = {
       searchPlaceholder: "搜索快捷键",
       unavailableOnMobile: "键盘快捷键仅在桌面端可用",
       capturePrompt: "按下快捷键...",
+      captureIndexPrompt: "请以 1 到 9 的数字结尾。",
       unassigned: "未设置",
       actions: {
         menu: "{{name}} 的操作",
@@ -2348,9 +2387,12 @@ export const zhCN: TranslationResources = {
       },
       tools: {
         instructionsTitle: "Agent 指令",
+        systemPromptSectionTitle: "系统提示词",
+        unavailable: "连接到这个 Host 以管理工具与技能",
       },
       workspaces: {
         pullRequestsTitle: "拉取请求",
+        unavailable: "连接到这个 Host 以管理 Workspace",
       },
       agents: {
         unavailable: "连接到这个 Host 以管理 Agent",
@@ -2400,9 +2442,42 @@ export const zhCN: TranslationResources = {
         updateErrorTitle: "无法更新终端 agent 钩子",
       },
       agentProfiles: {
+        title: "Agent 配置",
+        description: "保存常用的 Agent 设置，便于快速选用或在 Agent 委派任务时调用",
+        sectionDescription: "保存可快速选用的 Agent 设置，Agent 委派工作时也可以使用这些配置",
+        noSearchMatches: "没有匹配“{{query}}”的配置文件",
+        noRoutingNote: "无说明",
+        profileActions: "{{name}} 的操作",
+        columns: {
+          profile: "配置",
+          runtime: "模型",
+          whenToUse: "适用场景",
+        },
         sectionTitle: "Agent 配置",
         pageSubtitle:
           "可复用的 Provider、Model 和默认项预设。在消息输入框和 Agent 委派任务时均可调用。",
+        previousProfile: "上一个配置文件",
+        nextProfile: "下一个配置文件",
+        moreActionsLabel: "{{name}} 的操作",
+        duplicate: "复制",
+        editTitle: "编辑配置",
+        untitledTitle: "未命名配置",
+        chooseModelPlaceholder: "选择模型",
+        inspectorLabel: "配置详情",
+        addTitle: "新建配置",
+        create: "创建配置",
+        unsavedBadge: "未保存",
+        removeProfileLabel: "移除 {{name}}",
+        providerOptionsLabel: "{{provider}} 选项",
+        addRoutingNoteShort: "添加说明",
+        customizeSettings: "自定义设置",
+        makeDefault: "设为默认",
+        dragToReorderLabel: "调整 {{name}} 顺序",
+        copySuffix: "副本",
+        columnModel: "模型",
+        columnDefaults: "默认项",
+        addAction: "添加配置",
+        noMatchingProfiles: "没有匹配的配置",
         unavailable: "连接到这个 Host 以管理 Agent 配置",
         emptyState: "还没有配置。添加一个以便使用保存的 Provider 和 Model 启动 Agent。",
         emptyStateTitle: "还没有 Agent 配置",
@@ -2674,6 +2749,11 @@ export const zhCN: TranslationResources = {
           confirmMessage: "移除 {{name}}？这会删除其已保存连接。",
           localConfirmMessage:
             "这会移除 localhost 连接、关闭内置 Daemon 管理，并停止托管 Daemon。远程 Host 会保持连接。",
+          localAction: "移除 localhost",
+          action: "移除",
+          confirm: "移除",
+          removing: "正在移除...",
+          dialogFailedMessage: "无法打开移除确认对话框。",
           errorTitle: "错误",
           errorMessage: "无法移除 Host",
           localErrorMessage: "无法移除 localhost 连接",
@@ -2687,8 +2767,14 @@ export const zhCN: TranslationResources = {
       providerDetails: "{{name}} Provider 详情",
       enableProvider: "启用 {{name}}",
       unavailable: "连接到这个 Host 以查看 Providers",
+      unableToLoad: "无法加载 Providers",
+      installHint: "安装命令",
       loading: "正在加载...",
       addErrorTitle: "无法添加 Provider",
+      addSheet: {
+        title: "添加 Provider",
+        added: "已添加",
+      },
       acpOnboarding: {
         description:
           "将提示词粘贴到你的 agent 中以配置 ACP provider。指南按需读取，不会安装为 skill。",
@@ -2700,10 +2786,17 @@ export const zhCN: TranslationResources = {
         enabled: "已启用",
         available: "可用",
         other: "其他",
+        addProvider: "添加 Provider",
       },
       detail: {
         backToProviders: "Providers",
         notFound: "未找到该 Provider",
+        enabled: "已启用",
+        setup: "安装与配置",
+        diagnostics: "查看诊断",
+        removeLabel: "移除 Provider",
+        removeAction: "移除",
+        checked: "{{time}}检查",
         enableLabel: "在 BySpace 中启用",
         enableHint: "启动 Agent 时在模型选择器中显示 {{name}}",
         installSectionTitle: "安装状态",
@@ -2714,7 +2807,9 @@ export const zhCN: TranslationResources = {
       },
       catalog: {
         search: "搜索 Providers",
+        searchPlaceholder: "搜索 Providers...",
         noProviders: "未找到 Providers",
+        noMatches: "没有匹配的 Providers",
         add: "添加",
         addProvider: "添加 {{provider}}",
         adding: "正在添加",
@@ -2728,6 +2823,7 @@ export const zhCN: TranslationResources = {
         removing: "Removing...",
       },
       remove: {
+        action: "移除 {{name}}",
         confirmTitle: "Remove {{name}}?",
         confirmMessage: "This deletes the provider entry from config.json. It cannot be undone.",
         confirm: "Remove",
@@ -2736,6 +2832,11 @@ export const zhCN: TranslationResources = {
       tabs: {
         agent: "Agent",
         terminal: "终端",
+      },
+      status: {
+        notDetected: "未检测到",
+        checkFailed: "检查失败",
+        checking: "正在检查...",
       },
       statuses: {
         disabled: "已禁用",
@@ -2748,6 +2849,15 @@ export const zhCN: TranslationResources = {
         updateAvailable: "有更新可用 ({{current}} → {{latest}})",
       },
       models: {
+        title: "Models",
+        noCustom: "没有自定义模型",
+        shownInfo: "勾选的 Model 会优先显示在选择器中。其余 Model 仍可搜索。",
+        shownCount: "已显示 ({{count}})",
+        allShown: "显示全部 Model",
+        resetShownLabel: "在选择器中显示全部 Model",
+        resetShown: "重置",
+        failedToSaveShown: "无法保存显示的 Model",
+        shownReset: "正在显示全部 Model",
         one: "1 个 Model",
         many: "{{count}} 个 Model",
         shownSummary: "已展示 {{shown}} / {{total}} 个模型",
