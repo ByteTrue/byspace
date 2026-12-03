@@ -5,6 +5,46 @@
      release and must find only versioned, dated headings. Move content under
      the next version heading when cutting a release. -->
 
+## 0.31.0 - 2026-12-03
+
+### Added
+
+- Added one active Workspace per Branch or non-Git directory per Host, with occupied branches filtered from checkout pickers ([#67](https://github.com/ByteTrue/byspace/pull/67))
+- Added an always-expanded sidebar with Chief, pinned, active-status, and done-project sections ([#67](https://github.com/ByteTrue/byspace/pull/67))
+- Added semantic auto-naming for unpublished worktree branches and Agent session tabs ([#67](https://github.com/ByteTrue/byspace/pull/67))
+- Added dedicated device and host settings pages ([#68](https://github.com/ByteTrue/byspace/pull/68))
+- Added curated model browsing and per-provider model visibility controls ([#68](https://github.com/ByteTrue/byspace/pull/68))
+- Added creation-time system prompts for Agent Profiles ([#68](https://github.com/ByteTrue/byspace/pull/68))
+- Added existing worktrees and PR branch-off as New Workspace sources ([#68](https://github.com/ByteTrue/byspace/pull/68))
+- Added workspace-wide file filtering ([#68](https://github.com/ByteTrue/byspace/pull/68))
+- Added multi-select Workspace archiving ([#68](https://github.com/ByteTrue/byspace/pull/68))
+- Added archived Workspace search to Command Center ([#68](https://github.com/ByteTrue/byspace/pull/68))
+- Added paginated model and model-specific reasoning controls to Chief on Telegram
+- Added native skills, commands, and dynamic slash commands to Chief on Telegram
+- Added Chief native session management on Telegram and in the CLI
+- Added custom Chief workspaces and derived-provider options
+- Added persistent provider model catalogs across daemon restarts
+
+### Changed
+
+- Changed Workspace names to follow Git branches and replaced title editing with guarded Rename branch ([#67](https://github.com/ByteTrue/byspace/pull/67))
+- Replaced Agent Roles with Agent Profiles ([#59](https://github.com/ByteTrue/byspace/pull/59))
+- Unified Add Project into Existing, Clone, and New folder flows ([#68](https://github.com/ByteTrue/byspace/pull/68))
+- Changed `byspace chief reload` to reload provider sessions and `dream run` to wait for the summary
+- Isolated Dream and unassigned Cron runs in temporary provider sessions
+
+### Removed
+
+- Removed sidebar collapsing, manual sorting, and legacy grouping controls ([#67](https://github.com/ByteTrue/byspace/pull/67))
+
+### Fixed
+
+- Fixed Cron and Heartbeat reporting completion before the provider turn finished
+- Fixed Dream advancing memory after failed or canceled runs
+- Fixed Chief reload using stale workspace or provider configuration
+- Fixed Windows worktree removal and transient process-cleanup failures ([#69](https://github.com/ByteTrue/byspace/pull/69))
+- Fixed the model picker resolving a pending selection before providers loaded ([#69](https://github.com/ByteTrue/byspace/pull/69))
+
 ## 0.30.0 - 2026-12-01
 
 ### Added
