@@ -302,6 +302,15 @@ func formatDaemonTrayLabel(st DaemonHostStatus) string {
 // installed desktop PWA) when showMain is true or initialLink is non-empty.
 func Run(version string, showMain bool, initialLink string) error {
 	selfupdate.AwaitPredecessor()
+	if from, to := selfupdate.Settle(); to != "" {
+		if err := selfupdate.Forward(from, to); err == nil {
+			return nil
+		} else {
+			log.Printf("byspace gui: forward to %s failed: %v", to, err)
+		}
+	}
+	selfupdate.Settled()
+	selfupdate.ReportStarted()
 	homeDir, err := home.Resolve("")
 	if err != nil {
 		return fmt.Errorf("resolve byspace home: %w", err)
