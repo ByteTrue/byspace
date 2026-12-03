@@ -44,7 +44,7 @@ func TestCheckoutFactsFollowGitWithoutPolling(t *testing.T) {
 		}},
 		{"push", func(t *testing.T) { gitIn(t, repo, "push", "-q", "origin", branch) }},
 		{"pull", func(t *testing.T) {
-			other := filepath.Join(t.TempDir(), "other")
+			other := filepath.Join(tempCheckoutDir(t), "other")
 			gitIn(t, origin, "clone", "-q", origin, other, "--branch", branch)
 			gitIn(t, other, "config", "user.email", "other@example.com")
 			gitIn(t, other, "config", "user.name", "Other")
@@ -63,7 +63,7 @@ func TestCheckoutFactsFollowGitWithoutPolling(t *testing.T) {
 			writeRepoFile(t, repo, "rebased.txt", "one\n")
 			gitIn(t, repo, "add", "rebased.txt")
 			gitIn(t, repo, "commit", "-q", "-m", "to be rebased")
-			other := filepath.Join(t.TempDir(), "rebaser")
+			other := filepath.Join(tempCheckoutDir(t), "rebaser")
 			gitIn(t, origin, "clone", "-q", origin, other, "--branch", branch)
 			gitIn(t, other, "config", "user.email", "other@example.com")
 			gitIn(t, other, "config", "user.name", "Other")
@@ -120,8 +120,8 @@ func waitForFacts(t *testing.T, srv *Server, cwd, after string) {
 // stat needs a comparison ref and the ahead/behind counts need an upstream.
 func seedDifferentialRepo(t *testing.T) (repo, origin, branch string) {
 	t.Helper()
-	repo = t.TempDir()
-	origin = filepath.Join(t.TempDir(), "origin.git")
+	repo = tempCheckoutDir(t)
+	origin = filepath.Join(tempCheckoutDir(t), "origin.git")
 	gitOut(t, filepath.Dir(origin), "init", "-q", "--bare", origin)
 	gitInit(t, repo)
 	writeRepoFile(t, repo, "tracked.txt", "original\n")
@@ -142,4 +142,42 @@ func writeRepoFile(t *testing.T, repo, name, content string) {
 	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 		t.Fatalf("write %s: %v", name, err)
 	}
+}
+
+const (
+	// checkoutRemoveAttempts times checkoutRemoveDelay covers the window in which a directory an
+	// observed checkout lived in is still reported busy. It is a budget, not a wait: a directory
+	// that unlocks on the first try costs nothing.
+	checkoutRemoveAttempts = 20
+	checkoutRemoveDelay    = 250 * time.Millisecond
+)
+
+// tempCheckoutDir returns a directory for a checkout the daemon observes, removed when the test
+// ends. Unlike t.TempDir, the removal is retried. The observation backend holds a native handle on
+// every watched checkout and releases it when the server closes, and git detaches an automatic gc
+// whose working directory is the checkout it just wrote; while either is outstanding, Windows
+// refuses to remove the directory with a sharing violation and t.TempDir's single RemoveAll fails
+// the test after its assertions have passed. docs/testing.md sizes TEMP_CLEANUP_RETRIES for the
+// same race on the web side. A checkout that is still busy when the budget runs out is reported:
+// that is a handle nobody released, which is exactly what this test is here to catch.
+func tempCheckoutDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp(t.TempDir(), "checkout-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		for attempt := 1; ; attempt++ {
+			err := os.RemoveAll(dir)
+			if err == nil {
+				return
+			}
+			if attempt >= checkoutRemoveAttempts {
+				t.Errorf("remove %s after %d attempts: %v", dir, attempt, err)
+				return
+			}
+			time.Sleep(checkoutRemoveDelay)
+		}
+	})
+	return dir
 }

@@ -306,10 +306,17 @@ test("AGENTS.md names every root directory and every doc", () => {
   assert.deepEqual(unnamed, [], `AGENTS.md repo map omits: ${unnamed.join(", ")}`);
 
   const undocumented = tracked
-    .filter((path) => path.startsWith("docs/") && path.endsWith(".md"))
+    .filter(
+      (path) => path.startsWith("docs/") && path.endsWith(".md") && !path.startsWith("docs/adr/"),
+    )
     .filter((path) => !agents.includes(`(${path})`))
     .sort();
   assert.deepEqual(undocumented, [], `AGENTS.md docs table omits: ${undocumented.join(", ")}`);
+  assert.ok(agents.includes("(docs/adr/)"), "AGENTS.md docs table must point to docs/adr/");
+  assert.ok(
+    !exists("GLOSSARY.md"),
+    "GLOSSARY.md at repo root conflicts with docs/glossary.md (docs/agents/domain.md)",
+  );
 });
 
 // A gitignore entry for a tree that is *supposed* to be absent (`/relay`, `local.properties`) is the
@@ -333,6 +340,15 @@ test("gitignore does not name retired workspaces", () => {
     stale,
     [],
     `.gitignore names paths under retired workspaces:\n${stale.join("\n")}`,
+  );
+
+  const trackedPackages = execFileSync("git", ["ls-files", "packages"], {
+    cwd: repoRoot,
+    encoding: "utf8",
+  }).trim();
+  assert.ok(
+    trackedPackages !== "" || !exists("packages"),
+    "retired packages/ directory has leftover ignored artifacts on disk; remove it (rm -rf packages)",
   );
 });
 
@@ -376,4 +392,39 @@ test("web test scripts and CI prebuilt bundle keep protocol validators generated
     /web\/src\/protocol\/generated\/validation\/ws-outbound\.aot\.ts/,
     "ci.yml e2e-prebuilt artifact must include generated ws-outbound.aot.ts",
   );
+});
+
+test("unified release matrix removes nogui/byspace-cli splits and retired platforms", () => {
+  const unifiedFiles = [
+    "Makefile",
+    "package.json",
+    "docker/Dockerfile",
+    ".github/workflows/ci.yml",
+    ".github/workflows/release.yml",
+    "scripts/dev-daemon.mjs",
+    "web/e2e/support/helpers/daemon-update.ts",
+    "web/public/install.sh",
+    "web/public/install.ps1",
+  ];
+  for (const rel of unifiedFiles) {
+    const body = readFileSync(join(repoRoot, rel), "utf8");
+    assert.doesNotMatch(body, /nogui/, `${rel} must not use the retired nogui build tag`);
+    assert.doesNotMatch(
+      body,
+      /byspace-cli-/,
+      `${rel} must not reference retired byspace-cli-* assets`,
+    );
+  }
+
+  const makefile = readFileSync(join(repoRoot, "Makefile"), "utf8");
+  assert.doesNotMatch(makefile, /release-cli|darwin\/amd64|android\/arm64/);
+
+  const releaseWorkflow = readFileSync(join(repoRoot, ".github/workflows/release.yml"), "utf8");
+  assert.match(releaseWorkflow, /goarch:\s*\[arm64\]/);
+  assert.doesNotMatch(releaseWorkflow, /goarch:\s*\[arm64,\s*amd64\]/);
+
+  for (const installer of ["web/public/install.sh", "web/public/install.ps1"]) {
+    const body = readFileSync(join(repoRoot, installer), "utf8");
+    assert.doesNotMatch(body, /Wails/, `${installer} should not carry stale Wails comments`);
+  }
 });

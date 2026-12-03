@@ -27,9 +27,6 @@ import (
 // Repo is the GitHub repository where BySpace releases are published.
 const Repo = "ByteTrue/byspace"
 
-// GUI reports whether this binary was built with the desktop system tray (!nogui).
-var GUI bool
-
 // Release describes one published BySpace release and its downloadable assets.
 type Release struct {
 	Version string           `json:"version"` // "0.22.0", no leading v
@@ -262,16 +259,17 @@ func AppAsset() string {
 	return "byspace-darwin-" + runtime.GOARCH + ".zip"
 }
 
-// BinaryAsset returns the release binary name for this build and platform.
-func BinaryAsset() string {
-	name := "byspace-cli-" + runtime.GOOS + "-" + runtime.GOARCH
-	if GUI && runtime.GOOS != "darwin" {
-		name = "byspace-" + runtime.GOOS + "-" + runtime.GOARCH
-	}
-	if runtime.GOOS == "windows" {
+func binaryAssetFor(goos, goarch string) string {
+	name := "byspace-" + goos + "-" + goarch
+	if goos == "windows" {
 		name += ".exe"
 	}
 	return name
+}
+
+// BinaryAsset returns the release binary name for this build and platform.
+func BinaryAsset() string {
+	return binaryAssetFor(runtime.GOOS, runtime.GOARCH)
 }
 
 // Bundle returns the enclosing macOS .app path when the running binary (or symlink target)

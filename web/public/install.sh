@@ -1,13 +1,10 @@
 #!/bin/sh
-# BySpace CLI installer: curl -fsSL https://app.byspace.cc.cd/install.sh | sh
+# BySpace installer: curl -fsSL https://app.byspace.cc.cd/install.sh | sh
 #
-# By default on every platform (macOS, Linux, Android Termux), this installs ONLY the
-# standalone `byspace` CLI binary into ~/.local/bin (or $PREFIX/bin on Termux).
-# Desktop app installers (.dmg, .exe, Linux desktop binary, Android .apk) are available on
-# the GitHub Releases page, or by passing --app.
+# Installs the unified `byspace` binary (macOS Apple Silicon BySpace.app + ~/.local/bin/byspace
+# symlink, or Linux ~/.local/bin/byspace).
 #
 # Options (curl -fsSL https://app.byspace.cc.cd/install.sh | sh -s -- --proxy ...):
-#   --app, --desktop   install the Wails desktop app instead of the standalone CLI (or BYSPACE_APP=1)
 #   --proxy <url>      http://, https://, socks5:// or socks5h:// proxy (or BYSPACE_PROXY=)
 #   --mirror <prefix>  GitHub download mirror prefix put before github.com URLs (or BYSPACE_MIRROR=)
 #   --version <tag>    specific version/tag to install (default: latest)
@@ -16,7 +13,6 @@ set -eu
 repo="ByteTrue/byspace"
 github_url="${BYSPACE_GITHUB_URL:-https://github.com}"
 bin="${BYSPACE_BIN_DIR:-$HOME/.local/bin}"
-want_app="${BYSPACE_APP:-${BYSPACE_DESKTOP:-}}"
 proxy="${BYSPACE_PROXY:-}"
 mirror="${BYSPACE_MIRROR:-}"
 target_version="${BYSPACE_VERSION:-latest}"
@@ -26,8 +22,7 @@ die() { printf 'byspace: %s\n' "$*" >&2; exit 1; }
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --cli) want_app=; shift ;;
-    --app|--desktop) want_app=1; shift ;;
+    --cli|--app|--desktop) shift ;;
     --proxy) [ $# -ge 2 ] || die "--proxy needs a value"; proxy=$2; shift 2 ;;
     --proxy=*) proxy=${1#--proxy=}; shift ;;
     --mirror) [ $# -ge 2 ] || die "--mirror needs a value"; mirror=$2; shift 2 ;;
@@ -35,9 +30,9 @@ while [ $# -gt 0 ]; do
     --version) [ $# -ge 2 ] || die "--version needs a value"; target_version=$2; shift 2 ;;
     --version=*) target_version=${1#--version=}; shift ;;
     -h|--help)
-      printf '%s\n' "usage: curl -fsSL https://app.byspace.cc.cd/install.sh | sh -s -- [--app] [--proxy <url>] [--mirror <prefix>] [--version <tag>]"
+      printf '%s\n' "usage: curl -fsSL https://app.byspace.cc.cd/install.sh | sh -s -- [--proxy <url>] [--mirror <prefix>] [--version <tag>]"
       exit 0 ;;
-    *) die "unknown option $1 (--app, --proxy <url>, --mirror <prefix>, --version <tag>)" ;;
+    *) die "unknown option $1 (--proxy <url>, --mirror <prefix>, --version <tag>)" ;;
   esac
 done
 
@@ -63,19 +58,12 @@ esac
 
 case "$(uname -s)" in
   Darwin)
+    [ "$arch" = "arm64" ] || die "BySpace on macOS requires Apple Silicon (arm64), got $arch"
     os=darwin
-    if [ -n "$want_app" ]; then file="byspace-darwin-$arch.zip"; else file="byspace-cli-darwin-$arch"; fi ;;
+    file="byspace-darwin-$arch.zip" ;;
   Linux)
-    termux="${TERMUX_VERSION:-}"
-    case "${PREFIX:-}" in */com.termux/files/usr) termux=1 ;; esac
-    if [ -n "$termux" ]; then
-      [ -n "${PREFIX:-}" ] || die "Termux requires PREFIX to locate its bin directory"
-      os=android; file="byspace-cli-android-$arch"
-      bin="${BYSPACE_BIN_DIR:-$PREFIX/bin}"
-    else
-      os=linux
-      if [ -n "$want_app" ]; then file="byspace-linux-$arch"; else file="byspace-cli-linux-$arch"; fi
-    fi ;;
+    os=linux
+    file="byspace-linux-$arch" ;;
   *) die "unsupported OS: $(uname -s)" ;;
 esac
 
@@ -95,10 +83,6 @@ sums_url="$github_url/$repo/releases/download/$tag/SHA256SUMS"
 sums=$(get "$sums_url" 2>/dev/null || get "${sums_url}.txt" 2>/dev/null) || die "could not fetch SHA256SUMS for $tag"
 
 sum=$(printf '%s\n' "$sums" | awk -v f="$file" '$2 == f || $2 == "*"f { print tolower($1); exit }')
-if [ -z "$sum" ] && [ "$file" = "byspace-cli-$os-$arch" ]; then
-  file="byspace-$os-$arch"
-  sum=$(printf '%s\n' "$sums" | awk -v f="$file" '$2 == f || $2 == "*"f { print tolower($1); exit }')
-fi
 [ -n "$sum" ] || die "release $tag has no checksum entry for $file"
 
 url="$github_url/$repo/releases/download/$tag/$file"

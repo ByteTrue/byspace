@@ -339,6 +339,19 @@ export async function submitNewWorkspacePrompt(
     .getByTestId("message-input-root")
     .getByRole("button", { name: "Create" });
   await expect(createButton).toBeVisible({ timeout: 30_000 });
+  const createComposer = page
+    .getByTestId("message-input-root")
+    .filter({ has: page.getByTestId("workspace-create-submit") });
+  const modelSelector = createComposer.getByTestId("combined-model-selector");
+  if ((await modelSelector.count()) > 0) {
+    // Wait for the scoped providers snapshot / form resolution to settle after opening `/new`
+    // or switching projects; clicking Create while still `Loading...` fails with "Select a model".
+    await expect(modelSelector).toHaveAttribute(
+      "aria-label",
+      /^Select model \((?!Loading\.\.\.\)|Select model\)|Error\)).+\)$/,
+      { timeout: 30_000 },
+    );
+  }
   await createButton.click();
 }
 

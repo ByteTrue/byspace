@@ -68,21 +68,17 @@ if (!skipBuild) {
     }
     const { version } = JSON.parse(readFileSync(join(rootDir, "package.json"), "utf8"));
     const ldflags = `-s -w -X main.version=${version} -X github.com/ByteTrue/byspace/internal/cli.DefaultVersion=${version}`;
-    execFileSync(
-      "go",
-      ["build", "-tags", "nogui", "-trimpath", "-ldflags", ldflags, "-o", binary, "."],
-      {
-        cwd: rootDir,
-        stdio: "inherit",
-        env: { ...process.env, CGO_ENABLED: "0" },
-      },
-    );
+    execFileSync("go", ["build", "-trimpath", "-ldflags", ldflags, "-o", binary, "."], {
+      cwd: rootDir,
+      stdio: "inherit",
+      env: { ...process.env, CGO_ENABLED: "0" },
+    });
   }
 }
 
 if (!existsSync(binary)) {
   process.stderr.write(
-    `${binary} is missing. Run \`make build\` (or \`go build -tags nogui -o ${binary} .\`).\n`,
+    `${binary} is missing. Run \`make build\` (or \`go build -o ${binary} .\`).\n`,
   );
   process.exit(1);
 }

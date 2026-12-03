@@ -302,6 +302,15 @@ func formatDaemonTrayLabel(st DaemonHostStatus) string {
 // installed desktop PWA) when showMain is true or initialLink is non-empty.
 func Run(version string, showMain bool, initialLink string) error {
 	selfupdate.AwaitPredecessor()
+	if from, to := selfupdate.Settle(askInstallFolder()); to != "" {
+		if err := selfupdate.Forward(from, to); err == nil {
+			return nil
+		} else {
+			log.Printf("byspace gui: forward to %s failed: %v", to, err)
+		}
+	}
+	selfupdate.Settled()
+	selfupdate.ReportStarted()
 	homeDir, err := home.Resolve("")
 	if err != nil {
 		return fmt.Errorf("resolve byspace home: %w", err)
@@ -438,7 +447,8 @@ func Run(version string, showMain bool, initialLink string) error {
 	updater.Start()
 	syncTray()
 
-	if showMain || strings.TrimSpace(initialLink) != "" {
+	if (showMain || strings.TrimSpace(initialLink) != "") &&
+		canLaunchDesktopBrowser(runtime.GOOS, os.Getenv("DISPLAY"), os.Getenv("WAYLAND_DISPLAY")) {
 		_ = OpenLocalWebApp(BuildLocalWebURL(sup.Addr, initialLink))
 	}
 

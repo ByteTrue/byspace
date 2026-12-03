@@ -80,7 +80,7 @@ jobs:
           path: internal/webui/dist
           if-no-files-found: error
 
-  build-cli-and-windows:
+  build-windows:
     needs: [context, web-assets]
     runs-on: ubuntu-latest
     steps:
@@ -96,14 +96,14 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-      - run: make release-cli release-windows VERSION="${{ needs.context.outputs.version }}"
+      - run: make release-windows VERSION="${{ needs.context.outputs.version }}"
       - uses: actions/upload-artifact@v4
         with:
-          name: dist-cli-windows
-          path: dist/byspace-*
+          name: dist-windows
+          path: dist/byspace-windows-*.exe
           if-no-files-found: error
 
-  build-linux-desktop:
+  build-linux:
     needs: [context, web-assets]
     strategy:
       fail-fast: false
@@ -127,10 +127,10 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-      - run: make release-linux-desktop GOARCH="${{ matrix.goarch }}" VERSION="${{ needs.context.outputs.version }}"
+      - run: make release-linux GOARCH="${{ matrix.goarch }}" VERSION="${{ needs.context.outputs.version }}"
       - uses: actions/upload-artifact@v4
         with:
-          name: dist-linux-desktop-${{ matrix.goarch }}
+          name: dist-linux-${{ matrix.goarch }}
           path: dist/byspace-linux-*
           if-no-files-found: error
 
@@ -139,7 +139,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        goarch: [arm64, amd64]
+        goarch: [arm64]
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v6
@@ -164,7 +164,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: [context, build-cli-and-windows, build-linux-desktop, build-macos]
+    needs: [context, build-windows, build-linux, build-macos]
     if: needs.context.outputs.publish == 'true'
     runs-on: ubuntu-latest
     permissions:

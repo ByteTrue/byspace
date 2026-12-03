@@ -91,3 +91,18 @@ func TestBuildLocalWebURL(t *testing.T) {
 		t.Fatalf("got %q, want http://127.0.0.1:6777/#offer=abc", got)
 	}
 }
+
+func TestCanLaunchDesktopBrowser(t *testing.T) {
+	if canLaunchDesktopBrowser("linux", "", "") {
+		t.Fatal("headless Linux without DISPLAY or WAYLAND_DISPLAY must skip browser launch")
+	}
+	if !canLaunchDesktopBrowser("linux", ":0", "") {
+		t.Fatal("Linux with DISPLAY must allow browser launch")
+	}
+	if !canLaunchDesktopBrowser("linux", "", "wayland-0") {
+		t.Fatal("Linux with WAYLAND_DISPLAY must allow browser launch")
+	}
+	if !canLaunchDesktopBrowser("windows", "", "") || !canLaunchDesktopBrowser("darwin", "", "") {
+		t.Fatal("Windows and macOS must allow browser launch regardless of X11/Wayland env")
+	}
+}

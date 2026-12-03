@@ -1,12 +1,11 @@
-# Go 侧构建与全平台分发入口（同构单入口 + -tags nogui 分离 + 二进制直发）：
-#   make build                 → 编译无头单二进制（-tags nogui, CGO_ENABLED=0，供 CLI / Daemon / Docker 使用）
-#   make build-app             → 编译带系统托盘宿主的桌面单二进制（macOS / Windows / Linux）
-#   make app                   → 打包 macOS BySpace.app bundle 及 dist/byspace-darwin-<arch>.zip
-#   make dmg                   → 打包 macOS dist/byspace-darwin-<arch>.dmg 安装镜像
-#   make release-cli           → 交叉编译全平台 CLI 二进制 (dist/byspace-cli-<os>-<arch>)
-#   make release-windows       → 交叉编译 Windows 桌面托盘客户端 (dist/byspace-windows-<arch>.exe)
-#   make release-linux-desktop → 编译 Linux 桌面客户端 (dist/byspace-linux-<arch>)
-#   make checksums             → 生成 dist/SHA256SUMS
+# Go 侧构建与全平台分发入口（统一单二进制 + 五目标发布）：
+#   make build           → 编译本地开发单二进制（CGO_ENABLED=0，供 dev daemon / CLI / Docker 使用）
+#   make build-app       → 编译本机带原生托盘的桌面单二进制（macOS 需 CGO_ENABLED=1）
+#   make app             → 打包 macOS BySpace.app bundle 及 dist/byspace-darwin-$(GOARCH).zip
+#   make dmg             → 打包 macOS dist/byspace-darwin-$(GOARCH).dmg 安装镜像
+#   make release-windows → 交叉编译 Windows 桌面/CLI 统一二进制 (dist/byspace-windows-<arch>.exe)
+#   make release-linux   → 编译 Linux 统一二进制 (dist/byspace-linux-<arch>)
+#   make checksums       → 生成 dist/SHA256SUMS
 
 VERSION    ?= $(shell node -p "require('./package.json').version" 2>/dev/null || echo dev)
 GOARCH     ?= $(shell go env GOARCH)
@@ -15,7 +14,6 @@ LDFLAGS    := -s -w -X main.version=$(VERSION) -X github.com/ByteTrue/byspace/in
 BINARY     := .dev/bin/byspace
 APP_BINARY := .dev/bin/byspace-app
 BUILD_DIR  := .dev/build
-CLI_TARGETS := darwin/arm64 darwin/amd64 linux/amd64 linux/arm64 windows/amd64 windows/arm64 android/arm64
 
 ifeq ($(shell uname -s),Darwin)
   export CGO_CFLAGS  = -mmacosx-version-min=13.0
@@ -24,17 +22,17 @@ endif
 
 ifeq ($(OS),Windows_NT)
   # Node's spawn goes through CreateProcess, which appends .exe to an extension-less name instead
-  # of running the file as-is, so a headless binary without the suffix cannot be launched by
+  # of running the file as-is, so a binary without the suffix cannot be launched by
   # `npm run dev:daemon`, `npm run cli`, or the e2e restart spec.
   BINARY := .dev/bin/byspace.exe
   APP_BINARY := .dev/bin/byspace-app.exe
 endif
 
-.PHONY: build build-app app dmg release-cli release-windows release-linux-desktop checksums build-web build-full test vet clean
+.PHONY: build build-app app dmg release-windows release-linux checksums build-web build-full test vet clean
 
-## build: 编译无头单二进制（-tags nogui，零 CGO）
+## build: 编译本地开发单二进制（零 CGO）
 build:
-	CGO_ENABLED=0 go build -tags nogui -trimpath -ldflags "$(LDFLAGS)" -o $(BINARY) .
+	CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)" -o $(BINARY) .
 
 ## build-app: 编译带系统托盘宿主的桌面单二进制
 build-app:
@@ -64,29 +62,20 @@ dmg: app
 	@rm -rf $(BUILD_DIR)/dmg
 	@echo "● Built dist/byspace-darwin-$(GOARCH).dmg"
 
-## release-cli: 交叉编译全平台无头 CLI 二进制到 dist/
-release-cli:
-	@mkdir -p dist
-	@for t in $(CLI_TARGETS); do \
-		os=$${t%/*}; arch=$${t#*/}; ext=""; [ $$os = windows ] && ext=.exe; \
-		echo "  $$os/$$arch (cli)"; \
-		CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build -tags nogui -trimpath -ldflags="$(LDFLAGS)" -o dist/byspace-cli-$$os-$$arch$$ext . || exit 1; \
-	done
-
 WINVER = $(shell echo $(VERSION) | sed -E 's/^v//; s/[^0-9.].*//')
 
-## release-windows: 交叉编译 Windows 桌面托盘客户端到 dist/ (含 PE 图标/版本/DPI Manifest)
+## release-windows: 交叉编译 Windows 统一二进制到 dist/ (含 PE 图标/版本/DPI Manifest)
 release-windows:
 	@mkdir -p dist
 	@go run github.com/tc-hib/go-winres@v0.3.3 make --in build/windows/winres.json --arch amd64,arm64 --out rsrc \
 		--file-version "$(or $(WINVER),0.0.0)" --product-version "$(or $(WINVER),0.0.0)"
 	@for arch in amd64 arm64; do \
-		echo "  windows/$$arch (desktop app)"; \
+		echo "  windows/$$arch (unified)"; \
 		CGO_ENABLED=0 GOOS=windows GOARCH=$$arch go build -trimpath -ldflags="$(LDFLAGS) -H windowsgui" -o dist/byspace-windows-$$arch.exe . || exit 1; \
 	done; rm -f rsrc_windows_*.syso
 
-## release-linux-desktop: 编译 Linux 桌面客户端
-release-linux-desktop:
+## release-linux: 编译 Linux 统一二进制
+release-linux:
 	@mkdir -p dist
 	CGO_ENABLED=0 GOOS=linux GOARCH=$(GOARCH) go build -trimpath -ldflags="$(LDFLAGS)" -o dist/byspace-linux-$(GOARCH) .
 	@echo "● Built dist/byspace-linux-$(GOARCH)"
@@ -105,13 +94,13 @@ build-web:
 ## build-full: 打前端并嵌入单二进制
 build-full: build-web build
 
-## test: Go 单元与集成测试（默认 -tags nogui 无头快速测试）
+## test: Go 单元与集成测试
 test:
-	go test -tags nogui ./...
+	go test ./...
 
 ## vet: 静态检查
 vet:
-	go vet -tags nogui ./...
+	go vet ./...
 
 ## clean: 清掉构建产物（保留 .dev/byspace-home 等开发状态）
 clean:
