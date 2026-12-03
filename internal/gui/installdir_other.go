@@ -2,4 +2,4 @@
 
 package gui
 
-func askInstallFolder() {}
+func askInstallFolder() func(suggest string, check func(string) error) string { return nil }

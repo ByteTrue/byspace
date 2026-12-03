@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"syscall"
 	"unsafe"
 
@@ -17,22 +18,26 @@ import (
 )
 
 const (
-	idInstall = 100
-	idChange  = 101
+	idInstall        = 100
+	idChange         = 101
+	vtUnknownRelease = 2
 )
 
-var (
-	showInstallTaskDialog = taskDialog
-	pickInstallDir        = pickInstallFolder
-)
+type installDialogDriver struct {
+	showTaskDialog func(w installWords, dir, note, footer string) (int, error)
+	pickFolder     func(title, dir string) (string, error)
+}
 
-func askInstallFolder() {
-	if why := unanswerable(os.Getenv("CI"), visibleDesktop()); why != "" {
-		selfupdate.AskFolder = nil
+func askInstallFolder() func(suggest string, check func(string) error) string {
+	if why := dialogSkipReason(os.Getenv("CI"), visibleDesktop()); why != "" {
 		log.Println("install: not asking where to install:", why)
-		return
+		return nil
 	}
-	selfupdate.AskFolder = func(suggest string, check func(string) error) string {
+	driver := installDialogDriver{
+		showTaskDialog: taskDialog,
+		pickFolder:     pickInstallFolder,
+	}
+	return func(suggest string, check func(string) error) string {
 		w := installWordsFor(systemDialogLang())
 		exe, err := selfupdate.Executable()
 		if err != nil {
@@ -43,17 +48,17 @@ func askInstallFolder() {
 		go func() {
 			runtime.LockOSThread()
 			defer close(done)
-			out = installDialog(w, suggest, w.footer(exe), check)
+			out = installDialog(w, suggest, w.footer(exe), check, driver)
 		}()
 		<-done
 		return out
 	}
 }
 
-func installDialog(w installWords, dir, footer string, check func(string) error) string {
+func installDialog(w installWords, dir, footer string, check func(string) error, driver installDialogDriver) string {
 	note := ""
 	for {
-		btn, err := showInstallTaskDialog(w, dir, note, footer)
+		btn, err := driver.showTaskDialog(w, dir, note, footer)
 		if err != nil {
 			log.Println("install: folder dialog:", err)
 			return dir
@@ -66,15 +71,25 @@ func installDialog(w installWords, dir, footer string, check func(string) error)
 			}
 			return dir
 		case idChange:
-			picked, err := pickInstallDir(w.pick, dir)
+			picked, err := driver.pickFolder(w.pick, dir)
 			if err != nil {
 				log.Println("install: folder picker:", err)
 			}
 			if picked == "" {
 				continue
 			}
-			dir, note = selfupdate.InstallDir(picked), ""
-			if err := check(dir); err != nil {
+			// Check the picked folder itself before appending \BySpace so picking Downloads or
+			// Desktop refuses the download folder rather than slipping into Downloads\BySpace.
+			candidate := picked
+			if err := check(candidate); err == nil {
+				candidate = selfupdate.InstallDir(picked)
+				err = check(candidate)
+			} else {
+				note = w.refusal(candidate, err)
+				continue
+			}
+			dir, note = candidate, ""
+			if err != nil {
 				note = w.refusal(dir, err)
 			}
 		default:
@@ -87,19 +102,10 @@ func systemDialogLang() string {
 	id, _, _ := procGetUserDefaultUILang.Call()
 	primary := id & 0x3ff
 	sub := (id >> 10) & 0x3f
-	switch primary {
-	case 0x04:
-		if sub == 0x02 || sub == 0x04 {
-			return "zh"
-		}
-		return "zh-TW"
-	case 0x11:
-		return "ja"
-	case 0x07:
-		return "de"
-	default:
-		return "en"
+	if primary == 0x04 && (sub == 0x02 || sub == 0x04) {
+		return "zh-CN"
 	}
+	return "en"
 }
 
 func visibleDesktop() bool {
@@ -137,11 +143,38 @@ func taskDialog(w installWords, dir, note, footer string) (int, error) {
 	if err := procTaskDialogIndi.Find(); err != nil {
 		return 0, err
 	}
-	keep := [][]uint16{}
-	str := func(s string) uintptr {
-		u, _ := windows.UTF16FromString(s)
+	var keep [][]uint16
+	str := func(s string) (uintptr, error) {
+		clean := strings.ReplaceAll(s, "\x00", "")
+		u, err := windows.UTF16FromString(clean)
+		if err != nil {
+			return 0, err
+		}
 		keep = append(keep, u)
-		return uintptr(unsafe.Pointer(&u[0]))
+		return uintptr(unsafe.Pointer(&u[0])), nil
+	}
+	titlePtr, err := str(w.title)
+	if err != nil {
+		return 0, err
+	}
+	askPtr, err := str(w.ask)
+	if err != nil {
+		return 0, err
+	}
+	content := dir
+	if note != "" {
+		content = note
+	}
+	contentPtr, err := str(content)
+	if err != nil {
+		return 0, err
+	}
+	var footerPtr uintptr
+	if footer != "" {
+		footerPtr, err = str(footer)
+		if err != nil {
+			return 0, err
+		}
 	}
 	// TASKDIALOG_BUTTON and TASKDIALOGCONFIG use pshpack1 (1-byte alignment).
 	buttons := make([]byte, 2*12)
@@ -149,12 +182,12 @@ func taskDialog(w installWords, dir, note, footer string) (int, error) {
 		id    int32
 		label string
 	}{{idInstall, w.install}, {idChange, w.change}} {
+		labelPtr, labelErr := str(b.label)
+		if labelErr != nil {
+			return 0, labelErr
+		}
 		binary.LittleEndian.PutUint32(buttons[i*12:], uint32(b.id))
-		binary.LittleEndian.PutUint64(buttons[i*12+4:], uint64(str(b.label)))
-	}
-	content := dir
-	if note != "" {
-		content = note
+		binary.LittleEndian.PutUint64(buttons[i*12+4:], uint64(labelPtr))
 	}
 	const (
 		tdfAllowCancel = 0x0008
@@ -173,15 +206,15 @@ func taskDialog(w installWords, dir, note, footer string) (int, error) {
 		le.PutUint64(cfg[12:], uint64(mod))
 		le.PutUint32(cfg[20:], tdfAllowCancel|tdfSizeToFit)
 		le.PutUint32(cfg[24:], tdcbfCancel)
-		le.PutUint64(cfg[28:], uint64(str(w.title)))
+		le.PutUint64(cfg[28:], uint64(titlePtr))
 		le.PutUint64(cfg[36:], uint64(icon))
-		le.PutUint64(cfg[44:], uint64(str(w.ask)))
-		le.PutUint64(cfg[52:], uint64(str(content)))
+		le.PutUint64(cfg[44:], uint64(askPtr))
+		le.PutUint64(cfg[52:], uint64(contentPtr))
 		le.PutUint32(cfg[60:], 2)
 		le.PutUint64(cfg[64:], uint64(uintptr(unsafe.Pointer(&buttons[0]))))
 		le.PutUint32(cfg[72:], idInstall)
-		if footer != "" {
-			le.PutUint64(cfg[132:], uint64(str(footer)))
+		if footerPtr != 0 {
+			le.PutUint64(cfg[132:], uint64(footerPtr))
 		}
 		var pressed int32
 		hr, _, _ := procTaskDialogIndi.Call(uintptr(unsafe.Pointer(&cfg[0])), uintptr(unsafe.Pointer(&pressed)), 0, 0)
@@ -202,6 +235,38 @@ func taskDialog(w installWords, dir, note, footer string) (int, error) {
 		return 0, syscall.Errno(hr)
 	}
 	return pressed, nil
+}
+
+func callCOM(target unsafe.Pointer, idx int, args ...uintptr) uintptr {
+	vt := *(*unsafe.Pointer)(target)
+	fn := *(*uintptr)(unsafe.Add(vt, idx*int(unsafe.Sizeof(uintptr(0)))))
+	r, _, _ := syscall.SyscallN(fn, append([]uintptr{uintptr(target)}, args...)...)
+	return r
+}
+
+func setInitialPickerFolder(dialogObj unsafe.Pointer, setFolderIdx int, dir string) {
+	start := filepath.Dir(filepath.Clean(dir))
+	for !isExistingDir(start) && filepath.Dir(start) != start {
+		start = filepath.Dir(start)
+	}
+	if !isExistingDir(start) {
+		return
+	}
+	p, err := windows.UTF16PtrFromString(start)
+	if err != nil {
+		return
+	}
+	iidShellItem, err := windows.GUIDFromString("{43826d1e-e718-42ee-bc55-a1e261c37bfe}")
+	if err != nil {
+		return
+	}
+	var item unsafe.Pointer
+	hr, _, _ := procSHCreateItem.Call(uintptr(unsafe.Pointer(p)), 0, uintptr(unsafe.Pointer(&iidShellItem)), uintptr(unsafe.Pointer(&item)))
+	if hr != 0 || item == nil {
+		return
+	}
+	callCOM(dialogObj, setFolderIdx, uintptr(item))
+	callCOM(item, vtUnknownRelease)
 }
 
 func pickInstallFolder(title, dir string) (string, error) {
@@ -235,13 +300,7 @@ func pickInstallFolder(title, dir string) (string, error) {
 	if int32(hr) < 0 || obj == nil {
 		return "", syscall.Errno(hr)
 	}
-	call := func(target unsafe.Pointer, idx int, args ...uintptr) uintptr {
-		vt := *(*unsafe.Pointer)(target)
-		fn := *(*uintptr)(unsafe.Add(vt, idx*int(unsafe.Sizeof(uintptr(0)))))
-		r, _, _ := syscall.SyscallN(fn, append([]uintptr{uintptr(target)}, args...)...)
-		return r
-	}
-	defer call(obj, 2) // IUnknown::Release
+	defer callCOM(obj, vtUnknownRelease)
 
 	const (
 		show        = 3
@@ -256,30 +315,17 @@ func pickInstallFolder(title, dir string) (string, error) {
 		cancelled   = 0x800704C7
 	)
 	var opts uint32
-	if hr := call(obj, getOptions, uintptr(unsafe.Pointer(&opts))); hr != 0 {
-		return "", syscall.Errno(hr)
+	if r := callCOM(obj, getOptions, uintptr(unsafe.Pointer(&opts))); r != 0 {
+		return "", syscall.Errno(r)
 	}
-	if hr := call(obj, setOptions, uintptr(opts|pickFolders|forceFS|pathMust)); hr != 0 {
-		return "", syscall.Errno(hr)
+	if r := callCOM(obj, setOptions, uintptr(opts|pickFolders|forceFS|pathMust)); r != 0 {
+		return "", syscall.Errno(r)
 	}
 	if t, err := windows.UTF16PtrFromString(title); err == nil {
-		call(obj, setTitle, uintptr(unsafe.Pointer(t)))
+		callCOM(obj, setTitle, uintptr(unsafe.Pointer(t)))
 	}
-	start := filepath.Dir(filepath.Clean(dir))
-	for !isExistingDir(start) && filepath.Dir(start) != start {
-		start = filepath.Dir(start)
-	}
-	if p, err := windows.UTF16PtrFromString(start); err == nil && isExistingDir(start) {
-		iidShellItem, guidErr := windows.GUIDFromString("{43826d1e-e718-42ee-bc55-a1e261c37bfe}")
-		if guidErr == nil {
-			var item unsafe.Pointer
-			if hr, _, _ := procSHCreateItem.Call(uintptr(unsafe.Pointer(p)), 0, uintptr(unsafe.Pointer(&iidShellItem)), uintptr(unsafe.Pointer(&item))); hr == 0 && item != nil {
-				call(obj, setFolder, uintptr(item))
-				call(item, 2)
-			}
-		}
-	}
-	switch showHR := uint32(call(obj, show, 0)); showHR {
+	setInitialPickerFolder(obj, setFolder, dir)
+	switch showHR := uint32(callCOM(obj, show, 0)); showHR {
 	case 0:
 	case cancelled:
 		return "", nil
@@ -287,14 +333,14 @@ func pickInstallFolder(title, dir string) (string, error) {
 		return "", syscall.Errno(showHR)
 	}
 	var res unsafe.Pointer
-	if hr := call(obj, getResult, uintptr(unsafe.Pointer(&res))); hr != 0 || res == nil {
-		return "", syscall.Errno(hr)
+	if r := callCOM(obj, getResult, uintptr(unsafe.Pointer(&res))); r != 0 || res == nil {
+		return "", syscall.Errno(r)
 	}
-	defer call(res, 2)
+	defer callCOM(res, vtUnknownRelease)
 	const getDisplayName, sigdnFileSysPath = 5, 0x80058000
 	var name *uint16
-	if hr := call(res, getDisplayName, sigdnFileSysPath, uintptr(unsafe.Pointer(&name))); hr != 0 || name == nil {
-		return "", syscall.Errno(hr)
+	if r := callCOM(res, getDisplayName, sigdnFileSysPath, uintptr(unsafe.Pointer(&name))); r != 0 || name == nil {
+		return "", syscall.Errno(r)
 	}
 	defer windows.CoTaskMemFree(unsafe.Pointer(name))
 	return windows.UTF16PtrToString(name), nil

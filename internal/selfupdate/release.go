@@ -254,14 +254,9 @@ func parseSemver(v string) *semver {
 	return &s
 }
 
-// AppAssetFor returns the macOS .app zip asset name for goarch.
-func AppAssetFor(goarch string) string {
-	return "byspace-darwin-" + goarch + ".zip"
-}
-
 // AppAsset returns the macOS .app zip asset name for the current architecture.
 func AppAsset() string {
-	return AppAssetFor(runtime.GOARCH)
+	return "byspace-darwin-" + runtime.GOARCH + ".zip"
 }
 
 func binaryAssetFor(goos, goarch string) string {

@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -263,7 +264,7 @@ func TestBinaryAssetUsesUnifiedTargets(t *testing.T) {
 			t.Fatalf("binaryAssetFor(%q, %q) = %q, want %q", tc.goos, tc.goarch, got, tc.want)
 		}
 	}
-	if got := AppAssetFor("arm64"); got != "byspace-darwin-arm64.zip" {
-		t.Fatalf("AppAssetFor(arm64) = %q, want byspace-darwin-arm64.zip", got)
+	if got := AppAsset(); got != "byspace-darwin-"+runtime.GOARCH+".zip" {
+		t.Fatalf("AppAsset() = %q", got)
 	}
 }

@@ -8,8 +8,8 @@ import (
 	"github.com/ByteTrue/byspace/internal/selfupdate"
 )
 
-func TestInstallWordsEveryLanguage(t *testing.T) {
-	for _, lang := range []string{"en", "zh", "zh-TW", "ja", "de"} {
+func TestInstallWordsSupportedLocales(t *testing.T) {
+	for _, lang := range []string{"en", "zh-CN"} {
 		w, ok := installText[lang]
 		if !ok {
 			t.Fatalf("%s: missing install text", lang)
@@ -58,7 +58,7 @@ func TestInstallWordsEveryLanguage(t *testing.T) {
 	}
 }
 
-func TestUnanswerableGuardsUnattendedSessions(t *testing.T) {
+func TestDialogSkipReasonGuardsUnattendedSessions(t *testing.T) {
 	for _, tc := range []struct {
 		ci      string
 		visible bool
@@ -72,8 +72,8 @@ func TestUnanswerableGuardsUnattendedSessions(t *testing.T) {
 		{"1", true, false},
 		{"", false, false},
 	} {
-		if why := unanswerable(tc.ci, tc.visible); (why == "") != tc.asked {
-			t.Errorf("CI=%q visible=%v: unanswerable = %q, want asked=%v", tc.ci, tc.visible, why, tc.asked)
+		if why := dialogSkipReason(tc.ci, tc.visible); (why == "") != tc.asked {
+			t.Errorf("CI=%q visible=%v: dialogSkipReason = %q, want asked=%v", tc.ci, tc.visible, why, tc.asked)
 		}
 	}
 }

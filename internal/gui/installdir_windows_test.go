@@ -11,49 +11,44 @@ import (
 )
 
 func TestAskInstallFolderSkipsOnCI(t *testing.T) {
-	was := selfupdate.AskFolder
-	t.Cleanup(func() { selfupdate.AskFolder = was })
-
-	selfupdate.AskFolder = func(string, func(string) error) string { return "" }
 	t.Setenv("CI", "true")
-	askInstallFolder()
-	if selfupdate.AskFolder != nil {
-		t.Fatal("askInstallFolder must clear AskFolder when CI=true")
+	if prompt := askInstallFolder(); prompt != nil {
+		t.Fatal("askInstallFolder must return nil when CI=true")
 	}
 }
 
 func TestInstallDialogLoopValidationAndCancel(t *testing.T) {
-	origDialog := showInstallTaskDialog
-	origPicker := pickInstallDir
-	t.Cleanup(func() {
-		showInstallTaskDialog = origDialog
-		pickInstallDir = origPicker
-	})
-
 	root := t.TempDir()
 	downloads := filepath.Join(root, "Downloads")
-	picked := filepath.Join(root, "Tools")
-	wantDir := filepath.Join(picked, "BySpace")
+	tools := filepath.Join(root, "Tools")
+	wantDir := filepath.Join(tools, "BySpace")
 
 	var notes []string
+	var pickedQueue = []string{downloads, tools}
 	step := 0
-	showInstallTaskDialog = func(_ installWords, dir, note, _ string) (int, error) {
-		notes = append(notes, note)
-		step++
-		switch step {
-		case 1:
-			return idInstall, nil // hits ErrDownloadFolder on downloads
-		case 2:
-			return idChange, nil // picks Tools -> becomes Tools\BySpace
-		default:
-			if !strings.EqualFold(dir, wantDir) {
-				t.Fatalf("dir after Change = %q, want %q", dir, wantDir)
+	driver := installDialogDriver{
+		showTaskDialog: func(_ installWords, dir, note, _ string) (int, error) {
+			notes = append(notes, note)
+			step++
+			switch step {
+			case 1:
+				return idInstall, nil // default dir is downloads -> refused
+			case 2:
+				return idChange, nil // picks downloads -> refused directly before appending \BySpace
+			case 3:
+				return idChange, nil // picks tools -> becomes tools\BySpace
+			default:
+				if !strings.EqualFold(dir, wantDir) {
+					t.Fatalf("dir after Change = %q, want %q", dir, wantDir)
+				}
+				return idInstall, nil
 			}
-			return idInstall, nil
-		}
-	}
-	pickInstallDir = func(_, _ string) (string, error) {
-		return picked, nil
+		},
+		pickFolder: func(_, _ string) (string, error) {
+			picked := pickedQueue[0]
+			pickedQueue = pickedQueue[1:]
+			return picked, nil
+		},
 	}
 
 	got := installDialog(installWordsFor("en"), downloads, "", func(dir string) error {
@@ -61,18 +56,20 @@ func TestInstallDialogLoopValidationAndCancel(t *testing.T) {
 			return selfupdate.ErrDownloadFolder
 		}
 		return nil
-	})
+	}, driver)
 	if !strings.EqualFold(got, wantDir) {
 		t.Fatalf("installDialog = %q, want %q", got, wantDir)
 	}
-	if len(notes) != 3 || !strings.Contains(notes[1], downloads) {
-		t.Fatalf("expected download refusal note on retry, got %v", notes)
+	if len(notes) != 4 || !strings.Contains(notes[1], downloads) || !strings.Contains(notes[2], downloads) {
+		t.Fatalf("expected download refusal notes on initial install and Change->Downloads, got %v", notes)
 	}
 
-	showInstallTaskDialog = func(_ installWords, _, _, _ string) (int, error) {
-		return 2 /* IDCANCEL */, nil
+	cancelDriver := installDialogDriver{
+		showTaskDialog: func(_ installWords, _, _, _ string) (int, error) {
+			return 2 /* IDCANCEL */, nil
+		},
 	}
-	if cancelled := installDialog(installWordsFor("en"), wantDir, "", func(string) error { return nil }); cancelled != "" {
+	if cancelled := installDialog(installWordsFor("en"), wantDir, "", func(string) error { return nil }, cancelDriver); cancelled != "" {
 		t.Fatalf("cancelled dialog = %q, want empty", cancelled)
 	}
 }

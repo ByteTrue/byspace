@@ -27,23 +27,6 @@ const (
 	exeName          = "byspace.exe"
 )
 
-var (
-	installTarget  = installPath
-	downloadFolder = isDownloadFolder
-	fileVersion    = exeVersion
-	legacyCLI      = isLegacyCLIBinary
-	installCLI     = installCLIToUserPath
-	recordedDir    = readInstallDir
-	recordDir      = writeInstallDir
-	declinedExe    = readDeclined
-	declineExe     = writeDeclined
-	launchProcess  = startForwardedProcess
-)
-
-// AskFolder, when set, asks the user where to install a Windows download, offering suggest and
-// validating choices with check. Returning "" keeps the download running in place.
-var AskFolder func(suggest string, check func(dir string) error) string
-
 // ErrNeedsAdmin reports that the chosen folder requires administrator elevation to write.
 var ErrNeedsAdmin = errors.New("only an administrator can write to this folder")
 
@@ -51,6 +34,38 @@ var ErrNeedsAdmin = errors.New("only an administrator can write to this folder")
 var ErrDownloadFolder = errors.New("downloads land in this folder")
 
 var downloadName = regexp.MustCompile(`(?i)^byspace-windows-(amd64|arm64)\b[^\\/]*\.exe$`)
+
+type folderPromptFunc func(suggest string, check func(dir string) error) string
+
+type settleHost struct {
+	defaultInstallPath func() string
+	isDownloadDir      func(string) bool
+	exeVersion         func(string) uint64
+	isLegacyCLI        func(string) bool
+	addCLIToPath       func(string) error
+	readInstallDir     func() string
+	writeInstallDir    func(string) error
+	hasDeclined        func(string) bool
+	recordDeclined     func(string) error
+	askFolder          folderPromptFunc
+	launch             func(exe string, args, env []string) (<-chan error, func(), error)
+}
+
+func defaultSettleHost(askFolder folderPromptFunc) settleHost {
+	return settleHost{
+		defaultInstallPath: installPath,
+		isDownloadDir:      isDownloadFolder,
+		exeVersion:         exeVersion,
+		isLegacyCLI:        isLegacyCLIBinary,
+		addCLIToPath:       installCLIToUserPath,
+		readInstallDir:     readInstallDir,
+		writeInstallDir:    writeInstallDir,
+		hasDeclined:        hasDeclinedExe,
+		recordDeclined:     writeDeclined,
+		askFolder:          askFolder,
+		launch:             startForwardedProcess,
+	}
+}
 
 func isLegacyCLIBinary(path string) bool {
 	f, err := pe.Open(path)
@@ -77,15 +92,14 @@ func hasPortableMarker(exe string) bool {
 	return err == nil
 }
 
-func isDownload(exe string, ask bool) bool {
-	if downloadFolder(filepath.Dir(exe)) {
+func isDownloadCandidate(exe string, canPrompt bool, host settleHost) bool {
+	if host.isDownloadDir(filepath.Dir(exe)) {
 		return true
 	}
-	if !ask || !downloadName.MatchString(filepath.Base(exe)) {
+	if !canPrompt || !downloadName.MatchString(filepath.Base(exe)) {
 		return false
 	}
-	d := declinedExe()
-	return d == "" || !samePath(exe, d)
+	return !host.hasDeclined(exe)
 }
 
 // InstallDir maps a folder picked in the Windows folder picker to the destination directory.
@@ -101,10 +115,14 @@ func InstallDir(picked string) string {
 
 // Installable reports whether dir can host a settled Windows executable.
 func Installable(dir string) error {
+	return checkInstallable(dir, isDownloadFolder)
+}
+
+func checkInstallable(dir string, isDownloadDir func(string) bool) error {
 	if !filepath.IsAbs(dir) {
 		return fmt.Errorf("%s is not a full path", dir)
 	}
-	if downloadFolder(dir) {
+	if isDownloadDir(dir) {
 		return ErrDownloadFolder
 	}
 	var missing []string
@@ -168,19 +186,19 @@ func exists(path string) bool {
 	return ok
 }
 
-func installed() (to string, ok bool) {
-	def := installTarget()
+func resolveInstallTarget(host settleHost) (to string, isInstalled bool) {
+	def := host.defaultInstallPath()
 	if def == "" {
 		return "", false
 	}
 	var chosen string
-	if d := recordedDir(); d != "" && filepath.IsAbs(d) {
+	if d := host.readInstallDir(); d != "" && filepath.IsAbs(d) {
 		chosen = filepath.Join(d, exeName)
-		if exists(chosen) || restoreAside(chosen) {
+		if exists(chosen) {
 			return chosen, true
 		}
 	}
-	if exists(def) || restoreAside(def) {
+	if exists(def) {
 		return def, true
 	}
 	if chosen != "" {
@@ -189,37 +207,9 @@ func installed() (to string, ok bool) {
 	return def, false
 }
 
-func restoreAside(exe string) bool {
-	if _, err := os.Lstat(exe); !errors.Is(err, fs.ErrNotExist) {
-		return false
-	}
-	olds, _ := filepath.Glob(exe + ".old-*")
-	olds = append([]string{exe + ".old"}, olds...)
-	var best string
-	var bestV uint64
-	for _, o := range olds {
-		fi, err := os.Stat(o)
-		if err != nil || !fi.Mode().IsRegular() || fi.Size() == 0 {
-			continue
-		}
-		if v := fileVersion(o); best == "" || v > bestV {
-			best, bestV = o, v
-		}
-	}
-	if best == "" {
-		return false
-	}
-	if err := moveIn(best, exe); err != nil {
-		log.Printf("install: putting %s back from %s: %v", exe, filepath.Base(best), err)
-		return false
-	}
-	log.Printf("install: %s was missing; put back from %s", exe, filepath.Base(best))
-	return true
-}
-
 // Settle installs a Windows download into its permanent user directory when appropriate and returns
 // (from, to) when execution should forward to the settled copy, or ("", "") to run in place.
-func Settle() (from, to string) {
+func Settle(askFolder func(suggest string, check func(dir string) error) string) (from, to string) {
 	if runtime.GOOS != "windows" || os.Getenv(NoInstallEnv) == "1" {
 		return "", ""
 	}
@@ -227,7 +217,7 @@ func Settle() (from, to string) {
 	if err != nil {
 		return "", ""
 	}
-	to, err = settle(exe)
+	to, err = settleWith(exe, defaultSettleHost(askFolder))
 	if err != nil {
 		log.Println("install:", err)
 		return "", ""
@@ -238,47 +228,64 @@ func Settle() (from, to string) {
 	return exe, to
 }
 
-func settle(exe string) (string, error) {
-	to, ok := installed()
-	if to == "" || samePath(exe, to) || !isDownload(exe, ok || AskFolder != nil) || hasPortableMarker(exe) {
+func shouldSettle(exe, to string, isInstalled bool, host settleHost) bool {
+	if to == "" || samePath(exe, to) || hasPortableMarker(exe) {
+		return false
+	}
+	canPrompt := isInstalled || host.askFolder != nil
+	return isDownloadCandidate(exe, canPrompt, host)
+}
+
+func chooseInstallTarget(exe, suggestedTarget string, host settleHost) (string, bool, error) {
+	dir := filepath.Dir(suggestedTarget)
+	if host.askFolder != nil {
+		dir = host.askFolder(dir, func(candidate string) error {
+			return checkInstallable(candidate, host.isDownloadDir)
+		})
+		if dir == "" {
+			if !host.isDownloadDir(filepath.Dir(exe)) {
+				if err := host.recordDeclined(exe); err != nil {
+					log.Println("install: keeping the answer:", err)
+				}
+			}
+			return "", false, nil
+		}
+	}
+	to := filepath.Join(dir, exeName)
+	if samePath(exe, to) {
+		return "", false, nil
+	}
+	if !samePath(to, host.defaultInstallPath()) || host.readInstallDir() != "" {
+		if err := host.writeInstallDir(dir); err != nil {
+			log.Println("install: keeping the folder chosen:", err)
+		}
+	}
+	there, err := present(to)
+	if err != nil {
+		return "", false, fmt.Errorf("can't tell whether %s is there: %w", to, err)
+	}
+	return to, !there, nil
+}
+
+func settleWith(exe string, host settleHost) (string, error) {
+	to, isInstalled := resolveInstallTarget(host)
+	if !shouldSettle(exe, to, isInstalled, host) {
 		return "", nil
 	}
-	if !ok {
-		dir := filepath.Dir(to)
-		if AskFolder != nil {
-			if dir = AskFolder(dir, Installable); dir == "" {
-				if !downloadFolder(filepath.Dir(exe)) {
-					if err := declineExe(exe); err != nil {
-						log.Println("install: keeping the answer:", err)
-					}
-				}
-				return "", nil
-			}
+	if !isInstalled {
+		chosenTo, needFresh, err := chooseInstallTarget(exe, to, host)
+		if err != nil || chosenTo == "" {
+			return "", err
 		}
-		to = filepath.Join(dir, exeName)
-		if samePath(exe, to) {
-			return "", nil
-		}
-		if !samePath(to, installTarget()) || recordedDir() != "" {
-			if err := recordDir(dir); err != nil {
-				log.Println("install: keeping the folder chosen:", err)
-			}
-		}
-		there, err := present(to)
-		if err != nil {
-			return "", fmt.Errorf("can't tell whether %s is there: %w", to, err)
-		}
-		if !there {
-			if err := installFresh(exe, to); err != nil {
+		to = chosenTo
+		if needFresh {
+			if err := installFreshWith(exe, to, host); err != nil {
 				return "", err
 			}
 			return to, nil
 		}
 	}
-	if sameFile(exe, to) || sameBytes(exe, to) {
-		return to, nil
-	}
-	if !shouldUpgradeInstalled(exe, to) {
+	if sameFile(exe, to) || sameBytes(exe, to) || !shouldUpgradeInstalled(exe, to, host) {
 		return to, nil
 	}
 	staged, err := copyBeside(exe, to)
@@ -292,15 +299,15 @@ func settle(exe string) (string, error) {
 	return to, nil
 }
 
-func shouldUpgradeInstalled(exe, to string) bool {
-	if legacyCLI(to) {
+func shouldUpgradeInstalled(exe, to string, host settleHost) bool {
+	if host.isLegacyCLI(to) {
 		return true
 	}
-	mine, theirs := fileVersion(exe), fileVersion(to)
+	mine, theirs := host.exeVersion(exe), host.exeVersion(to)
 	return mine > 0 && theirs > 0 && mine > theirs
 }
 
-func installFresh(exe, to string) error {
+func installFreshWith(exe, to string, host settleHost) error {
 	dir := filepath.Dir(to)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
@@ -313,7 +320,7 @@ func installFresh(exe, to string) error {
 		_ = os.Remove(staged)
 		return fmt.Errorf("installing to %s: %w", to, err)
 	}
-	if err := installCLI(to); err != nil {
+	if err := host.addCLIToPath(to); err != nil {
 		log.Println("install: adding byspace to PATH:", err)
 	}
 	return nil
@@ -357,7 +364,7 @@ func sameBytes(a, b string) bool {
 	return ha != "" && ha == hb
 }
 
-func startForwardedProcess(exe string, args []string, env []string) (<-chan error, func(), error) {
+func startForwardedProcess(exe string, args, env []string) (<-chan error, func(), error) {
 	cmd := proc.Command(exe, args...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, nil, nil
 	cmd.Env = env
@@ -381,6 +388,10 @@ func startForwardedProcess(exe string, args []string, env []string) (<-chan erro
 // it signals readiness (or exits cleanly via single-instance handoff), and returns nil so the
 // caller can exit. If launching fails, the caller continues running in place.
 func Forward(from, to string) error {
+	return forwardWith(from, to, defaultSettleHost(nil))
+}
+
+func forwardWith(from, to string, host settleHost) error {
 	marker := filepath.Join(os.TempDir(), fmt.Sprintf(".byspace-started-%d-%d", os.Getpid(), time.Now().UnixNano()))
 	_ = os.Remove(marker)
 	defer os.Remove(marker)
@@ -393,7 +404,7 @@ func Forward(from, to string) error {
 	}
 	env = append(env, startedEnv+"="+marker, installedFromEnv+"="+from)
 
-	exited, kill, err := launchProcess(to, os.Args[1:], env)
+	exited, kill, err := host.launch(to, os.Args[1:], env)
 	if err != nil {
 		return fmt.Errorf("opening %s: %w", to, err)
 	}

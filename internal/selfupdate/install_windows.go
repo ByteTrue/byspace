@@ -5,6 +5,7 @@ package selfupdate
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unsafe"
 
@@ -12,27 +13,34 @@ import (
 	"golang.org/x/sys/windows/registry"
 )
 
-var installKey = `Software\BySpace`
+const (
+	defaultInstallKey = `Software\BySpace`
+	installDirValue   = "InstallLocation"
+	declinedValue     = "NotInstalled"
+)
 
-const declinedValue = "NotInstalled"
+func userHomeDir() string {
+	if h := strings.TrimSpace(os.Getenv("USERPROFILE")); h != "" {
+		return h
+	}
+	h, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return h
+}
 
 func installPath() string {
-	home := strings.TrimSpace(os.Getenv("USERPROFILE"))
+	home := userHomeDir()
 	if home == "" {
-		var err error
-		home, err = os.UserHomeDir()
-		if err != nil || home == "" {
-			return ""
-		}
+		return ""
 	}
 	return filepath.Join(home, ".local", "bin", exeName)
 }
 
 func isDownloadFolder(dir string) bool {
 	var dirs []string
-	if h := strings.TrimSpace(os.Getenv("USERPROFILE")); h != "" {
-		dirs = append(dirs, filepath.Join(h, "Downloads"), filepath.Join(h, "Desktop"))
-	} else if h, err := os.UserHomeDir(); err == nil && h != "" {
+	if h := userHomeDir(); h != "" {
 		dirs = append(dirs, filepath.Join(h, "Downloads"), filepath.Join(h, "Desktop"))
 	}
 	for _, id := range []*windows.KNOWNFOLDERID{windows.FOLDERID_Downloads, windows.FOLDERID_Desktop} {
@@ -78,46 +86,75 @@ func exeVersion(path string) uint64 {
 	return uint64(fixed.FileVersionMS)<<32 | uint64(fixed.FileVersionLS)
 }
 
-func readInstallDir() string {
-	k, err := registry.OpenKey(registry.CURRENT_USER, installKey, registry.QUERY_VALUE)
+func readRegistryString(keyPath, valueName string) string {
+	k, err := registry.OpenKey(registry.CURRENT_USER, keyPath, registry.QUERY_VALUE)
 	if err != nil {
 		return ""
 	}
 	defer k.Close()
-	v, _, err := k.GetStringValue("InstallLocation")
+	v, _, err := k.GetStringValue(valueName)
 	if err != nil {
 		return ""
 	}
 	return v
+}
+
+func writeRegistryString(keyPath, valueName, value string) error {
+	k, _, err := registry.CreateKey(registry.CURRENT_USER, keyPath, registry.SET_VALUE)
+	if err != nil {
+		return err
+	}
+	defer k.Close()
+	return k.SetStringValue(valueName, value)
+}
+
+func readInstallDir() string {
+	return readRegistryString(defaultInstallKey, installDirValue)
 }
 
 func writeInstallDir(dir string) error {
-	k, _, err := registry.CreateKey(registry.CURRENT_USER, installKey, registry.SET_VALUE)
+	return writeRegistryString(defaultInstallKey, installDirValue, dir)
+}
+
+func readDeclinedListAt(keyPath string) []string {
+	k, err := registry.OpenKey(registry.CURRENT_USER, keyPath, registry.QUERY_VALUE)
+	if err != nil {
+		return nil
+	}
+	defer k.Close()
+	list, _, err := k.GetStringsValue(declinedValue)
+	if err == nil {
+		return list
+	}
+	if single, _, singleErr := k.GetStringValue(declinedValue); singleErr == nil && single != "" {
+		return []string{single}
+	}
+	return nil
+}
+
+func hasDeclinedAt(keyPath, exe string) bool {
+	return slices.ContainsFunc(readDeclinedListAt(keyPath), func(entry string) bool {
+		return samePath(entry, exe)
+	})
+}
+
+func writeDeclinedAt(keyPath, exe string) error {
+	existing := readDeclinedListAt(keyPath)
+	if slices.ContainsFunc(existing, func(entry string) bool { return samePath(entry, exe) }) {
+		return nil
+	}
+	k, _, err := registry.CreateKey(registry.CURRENT_USER, keyPath, registry.SET_VALUE)
 	if err != nil {
 		return err
 	}
 	defer k.Close()
-	return k.SetStringValue("InstallLocation", dir)
+	return k.SetStringsValue(declinedValue, append(existing, filepath.Clean(exe)))
 }
 
-func readDeclined() string {
-	k, err := registry.OpenKey(registry.CURRENT_USER, installKey, registry.QUERY_VALUE)
-	if err != nil {
-		return ""
-	}
-	defer k.Close()
-	v, _, err := k.GetStringValue(declinedValue)
-	if err != nil {
-		return ""
-	}
-	return v
+func hasDeclinedExe(exe string) bool {
+	return hasDeclinedAt(defaultInstallKey, exe)
 }
 
 func writeDeclined(exe string) error {
-	k, _, err := registry.CreateKey(registry.CURRENT_USER, installKey, registry.SET_VALUE)
-	if err != nil {
-		return err
-	}
-	defer k.Close()
-	return k.SetStringValue(declinedValue, exe)
+	return writeDeclinedAt(defaultInstallKey, exe)
 }

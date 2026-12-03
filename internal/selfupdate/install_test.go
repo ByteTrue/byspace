@@ -5,7 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -19,8 +19,9 @@ type installFixture struct {
 	legacy    map[string]bool
 	placed    []string
 	record    string
-	declined  string
+	declined  []string
 	asked     []string
+	askReply  string
 }
 
 func newInstallFixture(t *testing.T) *installFixture {
@@ -40,58 +41,57 @@ func newInstallFixture(t *testing.T) *installFixture {
 	if err := os.WriteFile(f.exe, []byte("MZ new download"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-
-	origTarget := installTarget
-	origDownload := downloadFolder
-	origVersion := fileVersion
-	origLegacy := legacyCLI
-	origCLI := installCLI
-	origReadDir := recordedDir
-	origWriteDir := recordDir
-	origReadDeclined := declinedExe
-	origWriteDeclined := declineExe
-	origAsk := AskFolder
-	t.Cleanup(func() {
-		installTarget = origTarget
-		downloadFolder = origDownload
-		fileVersion = origVersion
-		legacyCLI = origLegacy
-		installCLI = origCLI
-		recordedDir = origReadDir
-		recordDir = origWriteDir
-		declinedExe = origReadDeclined
-		declineExe = origWriteDeclined
-		AskFolder = origAsk
-	})
-
-	installTarget = func() string { return f.to }
-	downloadFolder = func(dir string) bool { return samePath(dir, f.downloads) }
-	fileVersion = func(p string) uint64 {
-		for k, v := range f.versions {
-			if samePath(k, p) {
-				return v
-			}
-		}
-		return 0
-	}
-	legacyCLI = func(p string) bool {
-		for k, v := range f.legacy {
-			if samePath(k, p) {
-				return v
-			}
-		}
-		return false
-	}
-	installCLI = func(exe string) error {
-		f.placed = append(f.placed, filepath.Dir(exe))
-		return nil
-	}
-	recordedDir = func() string { return f.record }
-	recordDir = func(dir string) error { f.record = dir; return nil }
-	declinedExe = func() string { return f.declined }
-	declineExe = func(exe string) error { f.declined = exe; return nil }
-	AskFolder = nil
 	return f
+}
+
+func (f *installFixture) host(withAsk bool) settleHost {
+	var prompt folderPromptFunc
+	if withAsk {
+		prompt = func(suggest string, check func(string) error) string {
+			f.asked = append(f.asked, suggest)
+			if f.askReply == "" {
+				return ""
+			}
+			if err := check(f.askReply); err != nil {
+				return ""
+			}
+			return f.askReply
+		}
+	}
+	return settleHost{
+		defaultInstallPath: func() string { return f.to },
+		isDownloadDir:      func(dir string) bool { return samePath(dir, f.downloads) },
+		exeVersion: func(p string) uint64 {
+			for k, v := range f.versions {
+				if samePath(k, p) {
+					return v
+				}
+			}
+			return 0
+		},
+		isLegacyCLI: func(p string) bool {
+			for k, v := range f.legacy {
+				if samePath(k, p) {
+					return v
+				}
+			}
+			return false
+		},
+		addCLIToPath: func(exe string) error {
+			f.placed = append(f.placed, filepath.Dir(exe))
+			return nil
+		},
+		readInstallDir:  func() string { return f.record },
+		writeInstallDir: func(dir string) error { f.record = dir; return nil },
+		hasDeclined: func(exe string) bool {
+			return slices.ContainsFunc(f.declined, func(d string) bool { return samePath(d, exe) })
+		},
+		recordDeclined: func(exe string) error {
+			f.declined = append(f.declined, exe)
+			return nil
+		},
+		askFolder: prompt,
+	}
 }
 
 func readInstallString(t *testing.T, p string) string {
@@ -105,7 +105,7 @@ func readInstallString(t *testing.T, p string) string {
 
 func TestSettleInstallsDownloadToLocalBinAndAddsPath(t *testing.T) {
 	f := newInstallFixture(t)
-	to, err := settle(f.exe)
+	to, err := settleWith(f.exe, f.host(false))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,6 +132,8 @@ func TestSettleInstallsDownloadToLocalBinAndAddsPath(t *testing.T) {
 
 func TestSettleRespectsEscapeHatches(t *testing.T) {
 	f := newInstallFixture(t)
+	host := f.host(false)
+
 	tools := filepath.Join(f.home, "Tools", "byspace.exe")
 	if err := os.MkdirAll(filepath.Dir(tools), 0o755); err != nil {
 		t.Fatal(err)
@@ -139,19 +141,19 @@ func TestSettleRespectsEscapeHatches(t *testing.T) {
 	if err := os.WriteFile(tools, []byte("MZ tools"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if to, err := settle(tools); to != "" || err != nil {
+	if to, err := settleWith(tools, host); to != "" || err != nil {
 		t.Fatalf("renamed non-download opened %q (%v)", to, err)
 	}
 
 	if err := os.WriteFile(filepath.Join(f.downloads, ".portable"), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if to, err := settle(f.exe); to != "" || err != nil {
+	if to, err := settleWith(f.exe, host); to != "" || err != nil {
 		t.Fatalf(".portable marker still settled to %q (%v)", to, err)
 	}
 	_ = os.Remove(filepath.Join(f.downloads, ".portable"))
 
-	if to, err := settle(f.to); to != "" || err != nil {
+	if to, err := settleWith(f.to, host); to != "" || err != nil {
 		t.Fatalf("already-installed exe settled to %q (%v)", to, err)
 	}
 	if exists(f.to) {
@@ -159,7 +161,7 @@ func TestSettleRespectsEscapeHatches(t *testing.T) {
 	}
 
 	t.Setenv(NoInstallEnv, "1")
-	if from, to := Settle(); from != "" || to != "" {
+	if from, to := Settle(nil); from != "" || to != "" {
 		t.Fatalf("BYSPACE_NO_INSTALL=1 returned (%q, %q)", from, to)
 	}
 }
@@ -191,7 +193,7 @@ func TestSettleUpgradesNewerAndLegacyCLIBinary(t *testing.T) {
 			f.versions[f.to] = tc.theirs
 			f.legacy[f.to] = tc.legacy
 
-			to, err := settle(f.exe)
+			to, err := settleWith(f.exe, f.host(false))
 			if err != nil || to != f.to {
 				t.Fatalf("settle = %q, %v; want %q", to, err, f.to)
 			}
@@ -276,7 +278,6 @@ func TestSettledClearsSourceLeftoversOnly(t *testing.T) {
 		}
 	}
 
-	// A byspace.cmd written for a different executable must be preserved.
 	foreignShim := filepath.Join(dir, shimName)
 	if err := os.WriteFile(foreignShim, []byte("@echo off\r\n\"%~dp0other.exe\" %*\r\n"), 0o755); err != nil {
 		t.Fatal(err)
@@ -289,67 +290,152 @@ func TestSettledClearsSourceLeftoversOnly(t *testing.T) {
 }
 
 func TestForwardSignalsAndHandlesChildLifecycle(t *testing.T) {
-	origLaunch := launchProcess
-	t.Cleanup(func() { launchProcess = origLaunch })
-
 	dir := t.TempDir()
 	from := filepath.Join(dir, "byspace-windows-amd64.exe")
 	to := filepath.Join(dir, "byspace.exe")
 
 	// 1. Child touches the BYSPACE_STARTED marker -> Forward succeeds.
-	launchProcess = func(exe string, args []string, env []string) (<-chan error, func(), error) {
-		marker := ""
-		var gotFrom string
-		for _, kv := range env {
-			if v, ok := strings.CutPrefix(kv, startedEnv+"="); ok {
-				marker = v
+	host := settleHost{
+		launch: func(exe string, _ []string, env []string) (<-chan error, func(), error) {
+			marker, gotFrom := "", ""
+			for _, kv := range env {
+				if v, ok := strings.CutPrefix(kv, startedEnv+"="); ok {
+					marker = v
+				}
+				if v, ok := strings.CutPrefix(kv, installedFromEnv+"="); ok {
+					gotFrom = v
+				}
 			}
-			if v, ok := strings.CutPrefix(kv, installedFromEnv+"="); ok {
-				gotFrom = v
+			if exe != to || gotFrom != from || marker == "" {
+				t.Fatalf("unexpected launch params: exe=%q from=%q marker=%q", exe, gotFrom, marker)
 			}
-		}
-		if exe != to || gotFrom != from || marker == "" {
-			t.Fatalf("unexpected launch params: exe=%q from=%q marker=%q", exe, gotFrom, marker)
-		}
-		if err := os.WriteFile(marker, []byte("ok"), 0o644); err != nil {
-			return nil, nil, err
-		}
-		ch := make(chan error, 1)
-		return ch, func() {}, nil
+			if err := os.WriteFile(marker, []byte("ok"), 0o644); err != nil {
+				return nil, nil, err
+			}
+			ch := make(chan error, 1)
+			return ch, func() {}, nil
+		},
 	}
-	if err := Forward(from, to); err != nil {
+	if err := forwardWith(from, to, host); err != nil {
 		t.Fatalf("Forward with marker failed: %v", err)
 	}
 
 	// 2. Child exits 0 immediately (e.g. handed off to existing GUI instance) -> Forward succeeds.
-	launchProcess = func(_ string, _ []string, _ []string) (<-chan error, func(), error) {
+	host.launch = func(_ string, _ []string, _ []string) (<-chan error, func(), error) {
 		ch := make(chan error, 1)
 		ch <- nil
 		return ch, func() {}, nil
 	}
-	if err := Forward(from, to); err != nil {
+	if err := forwardWith(from, to, host); err != nil {
 		t.Fatalf("Forward on clean exit failed: %v", err)
 	}
 
 	// 3. Child exits non-zero before signalling -> Forward returns error so caller falls back.
-	launchProcess = func(_ string, _ []string, _ []string) (<-chan error, func(), error) {
+	host.launch = func(_ string, _ []string, _ []string) (<-chan error, func(), error) {
 		ch := make(chan error, 1)
 		ch <- errors.New("exit status 1")
 		return ch, func() {}, nil
 	}
-	if err := Forward(from, to); err == nil {
+	if err := forwardWith(from, to, host); err == nil {
 		t.Fatal("expected Forward error when child exits non-zero before signalling")
 	}
 }
 
-func TestInstallPathUsesUserProfileLocalBin(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		return
+func TestInstallDirAppendsBySpaceUnlessBinOrBySpace(t *testing.T) {
+	root := t.TempDir()
+	for _, tc := range []struct {
+		in, want string
+	}{
+		{filepath.Join(root, "Tools"), filepath.Join(root, "Tools", "BySpace")},
+		{filepath.Join(root, "Tools", "BySpace"), filepath.Join(root, "Tools", "BySpace")},
+		{filepath.Join(root, "Tools", "byspace"), filepath.Join(root, "Tools", "byspace")},
+		{filepath.Join(root, ".local", "bin"), filepath.Join(root, ".local", "bin")},
+	} {
+		if got := InstallDir(tc.in); !samePath(got, tc.want) {
+			t.Fatalf("InstallDir(%q) = %q, want %q", tc.in, got, tc.want)
+		}
 	}
-	home := t.TempDir()
-	t.Setenv("USERPROFILE", home)
-	want := filepath.Join(home, ".local", "bin", "byspace.exe")
-	if got := installPath(); !samePath(got, want) {
-		t.Fatalf("installPath() = %q, want %q", got, want)
+}
+
+func TestInstallableRefusesDownloadFolderAndCleansProbeDirs(t *testing.T) {
+	f := newInstallFixture(t)
+	if err := checkInstallable(f.downloads, f.host(false).isDownloadDir); !errors.Is(err, ErrDownloadFolder) {
+		t.Fatalf("checkInstallable(downloads) = %v, want ErrDownloadFolder", err)
+	}
+	candidate := filepath.Join(f.home, "Apps", "NewSub", "BySpace")
+	if err := checkInstallable(candidate, f.host(false).isDownloadDir); err != nil {
+		t.Fatalf("checkInstallable(%q) failed: %v", candidate, err)
+	}
+	if exists(filepath.Join(f.home, "Apps")) {
+		t.Fatal("checkInstallable left probe directories behind")
+	}
+}
+
+func TestSettleAsksFirstTimeRemembersChosenFolderAndDeclines(t *testing.T) {
+	// 1. Site-named download outside Downloads asks via prompt and remembers chosen dir.
+	f := newInstallFixture(t)
+	altDir := filepath.Join(f.home, "CustomDownloads")
+	altExe := filepath.Join(altDir, "byspace-windows-amd64 (1).exe")
+	if err := os.MkdirAll(altDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(altExe, []byte("MZ alt"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	chosen := filepath.Join(f.home, "Apps", "BySpace")
+	f.askReply = chosen
+	host := f.host(true)
+
+	to, err := settleWith(altExe, host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantChosenExe := filepath.Join(chosen, "byspace.exe")
+	if !samePath(to, wantChosenExe) {
+		t.Fatalf("settle = %q, want %q", to, wantChosenExe)
+	}
+	if !samePath(f.record, chosen) {
+		t.Fatalf("recordedDir = %q, want %q", f.record, chosen)
+	}
+
+	// Next download opened from Downloads silently targets the remembered chosen folder without asking.
+	f.asked = nil
+	f.versions[altExe] = 1<<32 | 100<<16
+	f.versions[wantChosenExe] = 1<<32 | 100<<16
+	f.versions[f.exe] = 1<<32 | 200<<16
+	to2, err := settleWith(f.exe, host)
+	if err != nil || !samePath(to2, wantChosenExe) {
+		t.Fatalf("second settle = %q, %v; want %q", to2, err, wantChosenExe)
+	}
+	if len(f.asked) != 0 {
+		t.Fatalf("should not ask again once installed, asked: %v", f.asked)
+	}
+	if got := readInstallString(t, wantChosenExe); got != "MZ new download" {
+		t.Fatalf("remembered install holds %q", got)
+	}
+
+	// 2. Cancelling on a site-named download outside download folders records per-path decline and stops asking.
+	f2 := newInstallFixture(t)
+	otherDir := filepath.Join(f2.home, "KeepHere")
+	otherExe := filepath.Join(otherDir, "byspace-windows-arm64.exe")
+	if err := os.MkdirAll(otherDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(otherExe, []byte("MZ keep"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	host2 := f2.host(true)
+	if to3, err := settleWith(otherExe, host2); to3 != "" || err != nil {
+		t.Fatalf("cancelled settle = %q, %v; want empty", to3, err)
+	}
+	if len(f2.declined) != 1 || !samePath(f2.declined[0], otherExe) {
+		t.Fatalf("declined = %v, want [%q]", f2.declined, otherExe)
+	}
+	f2.asked = nil
+	if to4, err := settleWith(otherExe, host2); to4 != "" || err != nil {
+		t.Fatalf("re-run after cancel = %q, %v; want empty", to4, err)
+	}
+	if len(f2.asked) != 0 {
+		t.Fatalf("re-prompted declined executable: %v", f2.asked)
 	}
 }
