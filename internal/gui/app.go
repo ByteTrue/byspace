@@ -302,6 +302,7 @@ func formatDaemonTrayLabel(st DaemonHostStatus) string {
 // installed desktop PWA) when showMain is true or initialLink is non-empty.
 func Run(version string, showMain bool, initialLink string) error {
 	selfupdate.AwaitPredecessor()
+	askInstallFolder()
 	if from, to := selfupdate.Settle(); to != "" {
 		if err := selfupdate.Forward(from, to); err == nil {
 			return nil
