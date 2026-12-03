@@ -651,7 +651,6 @@ esac
 	}
 }
 
-
 func TestChiefAutomaticTurnFailsWhenProviderProcessExits(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("spawns /bin/sh")
