@@ -35,12 +35,12 @@ func TestProviderCatalogPersistsAcrossServerRestart(t *testing.T) {
 	saveProviderCatalogCacheConfig(st, 18082)
 	srv := newProviderCatalogCacheServer(home)
 	srv.cacheStaticProviderCatalog("/static-only")
-	catalog := srv.buildCatalog(st.LoadDaemonConfig(), func(providerID string) providers.ProviderCatalog {
-		if providerID == "opencode" {
-			return providers.ProviderCatalog{Models: []sdk.CatalogModel{{ID: "custom/model-after-restart", Label: "Discovered model", Provider: "opencode"}}}
-		}
-		return providers.ProviderCatalog{}
-	})
+	// Build the committed catalog directly: persistence must not depend on whether the CI host has
+	// the OpenCode binary installed (BuildSnapshotEntries probes only available providers).
+	catalog := &providerCatalog{entries: []map[string]any{{
+		"provider": "opencode", "status": "ready",
+		"models": []sdk.CatalogModel{{ID: "custom/model-after-restart", Label: "Discovered model", Provider: "opencode"}},
+	}}}
 	if !srv.commitProviderCatalog("", 1, catalog) {
 		t.Fatal("catalog commit was rejected")
 	}
