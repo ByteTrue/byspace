@@ -1,4 +1,5 @@
 import type { AgentModelDefinition } from "@/protocol/agent-types";
+import { ChiefProviderOptionsSchema } from "@/protocol/messages";
 import type { ChiefConfig, ChiefConfigPatch, ChiefProvider } from "@/protocol/messages";
 import type { TFunction } from "i18next";
 import { Check, CircleAlert, Copy, QrCode, RefreshCw } from "lucide-react";
@@ -42,7 +43,9 @@ const AUTO_OPTION_VALUE = "__auto__";
 const FALLBACK_THINKING_IDS = ["off", "minimal", "low", "medium", "high", "xhigh"] as const;
 
 export interface ChiefSettingsDraft {
+  workspace: string;
   provider: ChiefProvider;
+  providerOptions: string;
   model: string;
   thinking: string;
   mode: string;
@@ -62,6 +65,7 @@ export interface ChiefSettingsDraft {
 export interface ChiefSettingsValidationResult {
   heartbeatError: string | null;
   dreamError: string | null;
+  providerOptionsError: string | null;
   hasErrors: boolean;
 }
 
@@ -115,9 +119,11 @@ function resolveSchedulerDraft(
 }
 
 export function buildChiefSettingsDraft(chief: ChiefConfig | undefined): ChiefSettingsDraft {
-  const provider: ChiefProvider = chief?.provider === "opencode" ? "opencode" : "pi";
+  const provider: ChiefProvider = chief?.provider || DEFAULT_CHIEF_PROVIDER;
   return {
+    workspace: normalizeTrimmedString(chief?.workspace),
     provider,
+    providerOptions: chief?.providerOptions ? JSON.stringify(chief.providerOptions) : "",
     model: normalizeTrimmedString(chief?.model),
     thinking: normalizeTrimmedString(chief?.thinkingOptionId),
     mode: normalizeTrimmedString(chief?.modeId, DEFAULT_CHIEF_MODE),
@@ -127,7 +133,9 @@ export function buildChiefSettingsDraft(chief: ChiefConfig | undefined): ChiefSe
 }
 
 const DRAFT_KEYS: readonly (keyof ChiefSettingsDraft)[] = [
+  "workspace",
   "provider",
+  "providerOptions",
   "model",
   "thinking",
   "mode",
@@ -174,11 +182,29 @@ export function validateChiefSettingsDraft(
     dreamError = t("settings.host.chief.errors.invalidDreamMinEntries");
   }
 
+  let providerOptionsError: string | null = null;
+  if (parseChiefProviderOptions(draft.providerOptions) === undefined) {
+    providerOptionsError = t("settings.host.chief.errors.invalidProviderOptions");
+  }
+
   return {
     heartbeatError,
     dreamError,
-    hasErrors: Boolean(heartbeatError || dreamError),
+    providerOptionsError,
+    hasErrors: Boolean(heartbeatError || dreamError || providerOptionsError),
   };
+}
+
+function parseChiefProviderOptions(
+  raw: string,
+): NonNullable<ChiefConfig["providerOptions"]> | null | undefined {
+  if (!raw.trim()) return null;
+  try {
+    const parsed = ChiefProviderOptionsSchema.safeParse(JSON.parse(raw));
+    return parsed.success ? parsed.data : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 export function buildChiefConfigPatch(draft: ChiefSettingsDraft): ChiefConfigPatch | null {
@@ -189,6 +215,9 @@ export function buildChiefConfigPatch(draft: ChiefSettingsDraft): ChiefConfigPat
     return null;
   }
 
+  const providerOptions = parseChiefProviderOptions(draft.providerOptions);
+  if (providerOptions === undefined) return null;
+
   const allowFrom = draft.telegramAllowFrom
     .split(/[\s,]+/)
     .map((entry) => entry.trim())
@@ -196,7 +225,9 @@ export function buildChiefConfigPatch(draft: ChiefSettingsDraft): ChiefConfigPat
     .join(", ");
 
   return {
+    workspace: draft.workspace.trim() || null,
     provider: draft.provider,
+    providerOptions,
     model: draft.model.trim() || null,
     thinkingOptionId: draft.thinking.trim() || null,
     modeId: draft.mode.trim() || DEFAULT_CHIEF_MODE,
@@ -342,6 +373,7 @@ function usePairingQrSvg(pairingLink: string, showQr: boolean): string | null {
 
 interface ChiefAgentCardProps {
   draft: ChiefSettingsDraft;
+  customProviders: readonly string[];
   isSaving: boolean;
   modelOptions: SelectFieldOption<string>[];
   thinkingOptions: SelectFieldOption<string>[];
@@ -352,6 +384,7 @@ interface ChiefAgentCardProps {
 
 function ChiefAgentConfigCard({
   draft,
+  customProviders,
   isSaving,
   modelOptions,
   thinkingOptions,
@@ -363,9 +396,7 @@ function ChiefAgentConfigCard({
 
   const handleProviderChange = useCallback(
     (value: string) => {
-      if (value !== "pi" && value !== "opencode") {
-        return;
-      }
+      if (!value) return;
       clearSaveError();
       setDraft((current) => ({
         ...current,
@@ -373,6 +404,22 @@ function ChiefAgentConfigCard({
         model: "",
         thinking: "",
       }));
+    },
+    [clearSaveError, setDraft],
+  );
+
+  const handleWorkspaceChange = useCallback(
+    (event: ChangeEvent<HTMLInputElement>) => {
+      clearSaveError();
+      setDraft((current) => ({ ...current, workspace: event.target.value }));
+    },
+    [clearSaveError, setDraft],
+  );
+
+  const handleProviderOptionsChange = useCallback(
+    (event: ChangeEvent<HTMLInputElement>) => {
+      clearSaveError();
+      setDraft((current) => ({ ...current, providerOptions: event.target.value }));
     },
     [clearSaveError, setDraft],
   );
@@ -446,10 +493,26 @@ function ChiefAgentConfigCard({
   return (
     <ItemGroup data-testid="chief-agent-config-card">
       <Item variant="outline">
+        <div className="flex w-full flex-col gap-2">
+          <ItemTitle>{t("settings.host.chief.workspace.label")}</ItemTitle>
+          <ItemDescription>{t("settings.host.chief.workspace.hint")}</ItemDescription>
+          <Input
+            value={draft.workspace}
+            onChange={handleWorkspaceChange}
+            placeholder={t("settings.host.chief.workspace.placeholder")}
+            disabled={isSaving}
+            data-testid="chief-workspace-input"
+          />
+        </div>
+      </Item>
+
+      <Item variant="outline">
         <ItemContent>
           <ItemTitle>{t("settings.host.chief.provider.label")}</ItemTitle>
           <ItemDescription>
-            {t(`settings.host.chief.provider.descriptions.${draft.provider}`)}
+            {CHIEF_PROVIDERS.includes(draft.provider)
+              ? t(`settings.host.chief.provider.descriptions.${draft.provider}`)
+              : t("settings.host.chief.provider.descriptions.custom")}
           </ItemDescription>
         </ItemContent>
         <Tabs
@@ -458,14 +521,16 @@ function ChiefAgentConfigCard({
           data-testid="chief-provider-tabs"
         >
           <TabsList>
-            {CHIEF_PROVIDERS.map((provider) => (
+            {[...CHIEF_PROVIDERS, ...customProviders].map((provider) => (
               <TabsTrigger
                 key={provider}
                 value={provider}
                 disabled={isSaving}
                 data-testid={`chief-provider-${provider}`}
               >
-                {t(`settings.host.chief.provider.options.${provider}`)}
+                {CHIEF_PROVIDERS.includes(provider)
+                  ? t(`settings.host.chief.provider.options.${provider}`)
+                  : provider}
               </TabsTrigger>
             ))}
           </TabsList>
@@ -533,6 +598,20 @@ function ChiefAgentConfigCard({
             title={t("settings.host.chief.mode.label")}
             testID="chief-mode-field"
             triggerTestID="chief-mode-trigger"
+          />
+        </div>
+      </Item>
+
+      <Item variant="outline">
+        <div className="flex w-full flex-col gap-2">
+          <ItemTitle>{t("settings.host.chief.providerOptions.label")}</ItemTitle>
+          <ItemDescription>{t("settings.host.chief.providerOptions.hint")}</ItemDescription>
+          <Input
+            value={draft.providerOptions}
+            onChange={handleProviderOptionsChange}
+            placeholder='{"agent":"reviewer"}'
+            disabled={isSaving}
+            data-testid="chief-provider-options-input"
           />
         </div>
       </Item>
@@ -1024,6 +1103,13 @@ export function ChiefRoutingSection({ serverId }: { serverId: string }): ReactEl
     draft.model,
     t,
   );
+  const customProviders = useMemo(
+    () =>
+      providersSnapshot.entries
+        ?.map((entry) => String(entry.provider))
+        .filter((provider) => !CHIEF_PROVIDERS.includes(provider)) ?? [],
+    [providersSnapshot.entries],
+  );
 
   const validation = useMemo(() => validateChiefSettingsDraft(draft, t), [draft, t]);
   const isDirty = useMemo(
@@ -1088,6 +1174,7 @@ export function ChiefRoutingSection({ serverId }: { serverId: string }): ReactEl
     >
       <ChiefAgentConfigCard
         draft={draft}
+        customProviders={customProviders}
         isSaving={isSaving}
         modelOptions={modelOptions}
         thinkingOptions={thinkingOptions}

@@ -162,16 +162,29 @@ func New(homeDir string) *Store {
 // EnsureHomeWorkspace ensures the daemon-owned Chief home workspace ($BYSPACE_HOME/chief)
 // exists with the reserved "byspace.home-workspace" label and "BySpace-WorkSpace" project name.
 func (s *Store) EnsureHomeWorkspace(serverID string) error {
+	return s.EnsureHomeWorkspaceAt(serverID, filepath.Join(s.homeDir, HomeWorkspaceDirName))
+}
+
+// EnsureHomeWorkspaceAt applies the optional Chief workspace setting while preserving the
+// reserved Home identity. Existing agent records keep their workspace ID when the path changes.
+func (s *Store) EnsureHomeWorkspaceAt(serverID, homeCwd string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	homeCwd := filepath.Join(s.homeDir, HomeWorkspaceDirName)
+	if strings.TrimSpace(homeCwd) == "" {
+		homeCwd = filepath.Join(s.homeDir, HomeWorkspaceDirName)
+	}
+	homeCwd = filepath.Clean(homeCwd)
 	if err := os.MkdirAll(homeCwd, 0o700); err != nil {
 		return err
 	}
 
 	projects, _ := readJSONArray[ProjectRecord](s.projectsPath())
 	workspaces, _ := readJSONArray[WorkspaceRecord](s.workspacesPath())
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	customName := HomeProjectName
+	prjKey := "host:" + serverID + ":" + homeCwd
+	homeIndex := -1
 
 	// Presentation is re-asserted on every boot, not only at creation: the names and the label
 	// are the daemon's, and a release may change them. A record whose label was lost (hand
@@ -197,15 +210,28 @@ func (s *Store) EnsureHomeWorkspace(serverID string) error {
 			workspaces[i].DisplayName = HomeWorkspaceTitle
 			changed = true
 		}
+		if filepath.Clean(workspaces[i].Cwd) != homeCwd {
+			workspaces[i].Cwd = homeCwd
+			workspaces[i].ProjectID = ""
+			workspaces[i].UpdatedAt = now
+			changed = true
+		}
 		if changed {
 			_ = writeJSONArray(s.workspacesPath(), workspaces)
 		}
-		return nil
+		if workspaces[i].ProjectID == "" {
+			homeIndex = i
+			break
+		}
+		return s.moveHomeAgentsLocked(workspaces[i].WorkspaceID, homeCwd, now)
 	}
 
 	// No record carries the label. If one lives at the Home directory, re-badge it instead of
 	// creating a duplicate.
 	for i := range workspaces {
+		if homeIndex >= 0 {
+			break
+		}
 		if filepath.Clean(workspaces[i].Cwd) != filepath.Clean(homeCwd) || workspaces[i].ArchivedAt != nil {
 			continue
 		}
@@ -221,9 +247,6 @@ func (s *Store) EnsureHomeWorkspace(serverID string) error {
 		return writeJSONArray(s.workspacesPath(), workspaces)
 	}
 
-	now := time.Now().UTC().Format(time.RFC3339Nano)
-	customName := HomeProjectName
-	prjKey := "host:" + serverID + ":" + homeCwd
 	var prjID string
 	for i := range projects {
 		if projects[i].RootPath == homeCwd && projects[i].ArchivedAt == nil {
@@ -250,6 +273,13 @@ func (s *Store) EnsureHomeWorkspace(serverID string) error {
 		_ = writeJSONArray(s.projectsPath(), projects)
 		prjID = prj.ProjectID
 	}
+	if homeIndex >= 0 {
+		workspaces[homeIndex].ProjectID = prjID
+		if err := writeJSONArray(s.workspacesPath(), workspaces); err != nil {
+			return err
+		}
+		return s.moveHomeAgentsLocked(workspaces[homeIndex].WorkspaceID, homeCwd, now)
+	}
 
 	ws := WorkspaceRecord{
 		WorkspaceID: NewWorkspaceID(),
@@ -263,6 +293,31 @@ func (s *Store) EnsureHomeWorkspace(serverID string) error {
 	}
 	workspaces = append([]WorkspaceRecord{ws}, workspaces...)
 	return writeJSONArray(s.workspacesPath(), workspaces)
+}
+
+func (s *Store) moveHomeAgentsLocked(workspaceID, homeCwd, now string) error {
+	agents, err := s.listAgentsLocked()
+	if err != nil {
+		return err
+	}
+	for _, record := range agents {
+		if record.WorkspaceID != workspaceID || filepath.Clean(record.Cwd) == filepath.Clean(homeCwd) {
+			continue
+		}
+		oldPath := filepath.Join(s.agentsBaseDir(), ProjectDirNameFromCwd(record.Cwd), record.ID+".json")
+		record.Cwd = homeCwd
+		record.UpdatedAt = now
+		if err := s.upsertAgentLocked(record); err != nil {
+			return err
+		}
+		newPath := filepath.Join(s.agentsBaseDir(), ProjectDirNameFromCwd(record.Cwd), record.ID+".json")
+		if oldPath != newPath {
+			if err := os.Remove(oldPath); err != nil && !os.IsNotExist(err) {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func (s *Store) projectsPath() string {

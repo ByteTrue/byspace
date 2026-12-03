@@ -2596,6 +2596,15 @@ export const en = {
         sectionTitle: "Chief assistant",
         sectionHint:
           "Default agent provider, model, thinking level, Telegram IM channel, and background schedulers for Chief.",
+        workspace: {
+          label: "Chief workspace",
+          hint: "Directory for SOUL, USER, memory, skills, and scheduler state",
+          placeholder: "Default: ~/.byspace/chief",
+        },
+        providerOptions: {
+          label: "Provider options (JSON)",
+          hint: 'Advanced provider settings, for example {"agent":"reviewer"} for OpenCode',
+        },
         provider: {
           label: "Default provider",
           options: {
@@ -2605,6 +2614,7 @@ export const en = {
           descriptions: {
             pi: "Run Chief sessions with Pi",
             opencode: "Run Chief sessions with OpenCode",
+            custom: "Run Chief sessions with this derived provider",
           },
         },
         model: {
@@ -2669,6 +2679,7 @@ export const en = {
         },
         errors: {
           saveTitle: "Unable to save Chief settings",
+          invalidProviderOptions: "Provider options must be a JSON object.",
           invalidHeartbeatInterval: "Heartbeat interval must be a positive integer (minutes).",
           invalidDreamInterval: "Dream interval must be a positive integer (hours).",
           invalidDreamMinEntries: "Minimum journal entries must be a positive integer.",

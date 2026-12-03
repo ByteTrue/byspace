@@ -233,8 +233,10 @@ type SlashCommand struct {
 	ArgumentHint string `json:"argumentHint"`
 	// Kind is "command" or "skill". Optional on the wire, defaulting to "command".
 	Kind string `json:"kind,omitempty"`
-	// Source is provider bookkeeping, not part of AgentSlashCommand.
+	// Source, Scope, and Path are provider bookkeeping, not part of AgentSlashCommand.
 	Source string `json:"-"`
+	Scope  string `json:"-"`
+	Path   string `json:"-"`
 }
 
 // CatalogModel is a BySpace-formatted model definition shown in the model picker.
@@ -307,6 +309,8 @@ type BackgroundTask struct {
 // ImportableSession is a provider-owned transcript that can be imported as an agent.
 // Mirrors RecentProviderSessionDescriptorPayloadSchema in web/src/protocol.
 type ImportableSession struct {
+	SessionID          string  `json:"sessionId,omitempty"`
+	MessageCount       int     `json:"messageCount,omitempty"`
 	Provider           string  `json:"providerId"`
 	ProviderLabel      string  `json:"providerLabel"`
 	ProviderHandleID   string  `json:"providerHandleId"`

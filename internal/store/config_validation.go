@@ -12,11 +12,6 @@ var validProfileTiers = map[string]int{
 	"strong":   3,
 }
 
-var validChiefProviders = map[string]bool{
-	"pi":       true,
-	"opencode": true,
-}
-
 // ValidateDaemonConfig checks the parts the daemon acts on.
 func ValidateDaemonConfig(patch map[string]any) error {
 	return ValidateDaemonConfigForProviders(patch, nil)
@@ -243,12 +238,17 @@ func validateChiefConfig(raw any) error {
 
 	if rawProvider, ok := chief["provider"]; ok && rawProvider != nil {
 		provider, isString := rawProvider.(string)
-		if !isString || !validChiefProviders[provider] {
-			return fmt.Errorf("chief.provider: must be one of pi, opencode")
+		if !isString || strings.TrimSpace(provider) == "" {
+			return fmt.Errorf("chief.provider: must be a non-empty provider id")
+		}
+	}
+	if rawOptions, ok := chief["providerOptions"]; ok && rawOptions != nil {
+		if _, isObject := rawOptions.(map[string]any); !isObject {
+			return fmt.Errorf("chief.providerOptions: must be an object")
 		}
 	}
 
-	for _, strField := range []string{"model", "thinking", "thinkingOptionId", "mode", "modeId"} {
+	for _, strField := range []string{"workspace", "model", "thinking", "thinkingOptionId", "mode", "modeId"} {
 		if val, ok := chief[strField]; ok && val != nil {
 			if _, isString := val.(string); !isString {
 				return fmt.Errorf("chief.%s: must be a string", strField)

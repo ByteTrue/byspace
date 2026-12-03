@@ -2556,6 +2556,15 @@ export const zhCN: TranslationResources = {
         sectionTitle: "Chief 助手",
         sectionHint:
           "配置 Chief 的默认 Agent Provider、模型、思考等级、Telegram IM 通道及后台调度器。",
+        workspace: {
+          label: "Chief 工作区",
+          hint: "存放 SOUL、USER、记忆、skills 和调度器状态的目录",
+          placeholder: "默认：~/.byspace/chief",
+        },
+        providerOptions: {
+          label: "Provider 选项（JSON）",
+          hint: '高级 Provider 设置，例如 OpenCode 的 {"agent":"reviewer"}',
+        },
         provider: {
           label: "默认 Provider",
           options: {
@@ -2565,6 +2574,7 @@ export const zhCN: TranslationResources = {
           descriptions: {
             pi: "使用 Pi 运行 Chief 会话",
             opencode: "使用 OpenCode 运行 Chief 会话",
+            custom: "使用此派生 Provider 运行 Chief 会话",
           },
         },
         model: {
@@ -2628,6 +2638,7 @@ export const zhCN: TranslationResources = {
         },
         errors: {
           saveTitle: "无法保存 Chief 设置",
+          invalidProviderOptions: "Provider 选项必须是 JSON 对象。",
           invalidHeartbeatInterval: "心跳间隔必须为正整数（分钟）。",
           invalidDreamInterval: "整理间隔必须为正整数（小时）。",
           invalidDreamMinEntries: "最小触发日志条数必须为正整数。",

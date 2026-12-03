@@ -24,6 +24,9 @@ Usage:
   byspace chief heartbeat <status|run|pause|resume> [options]
   byspace chief dream <status|run> [options]
   byspace chief memory <show|sync> [options]
+  byspace chief skills [--all] [--session-key <key>]
+  byspace chief commands [--session-key <key>]
+  byspace chief session <list|main|switch|archive|unarchive> [options]
 
 Cron subcommands:
   cron list                      list scheduled cron/reminder jobs
@@ -99,8 +102,14 @@ func runChiefCmd(args []string, stdout io.Writer) error {
 		return runChiefDreamCmd(rest, stdout)
 	case "memory":
 		return runChiefMemoryCmd(rest, stdout)
+	case "skills":
+		return runChiefInventoryCmd(rest, stdout, true)
+	case "commands":
+		return runChiefInventoryCmd(rest, stdout, false)
+	case "session", "sessions":
+		return runChiefSessionCmd(rest, stdout)
 	case "reload":
-		return runChiefMemoryCmd([]string{"sync"}, stdout)
+		return runChiefReloadCmd(rest, stdout)
 	default:
 		return fmt.Errorf("unknown chief subcommand %q\n\n%s", group, chiefUsageText)
 	}
@@ -383,7 +392,7 @@ func runChiefDreamCmd(args []string, stdout io.Writer) error {
 		fmt.Fprintln(stdout, ds.StatusText())
 		return nil
 	case "run", "force":
-		return doChiefTriggerCLI(*addr, "dream", true, *asJSON, stdout)
+		return doChiefTriggerRequestCLI(*addr, "dream", true, true, 6*time.Minute, *asJSON, stdout)
 	default:
 		return fmt.Errorf("unknown chief dream subcommand %q (expected status|run)", sub)
 	}
@@ -423,13 +432,20 @@ func runChiefMemoryCmd(args []string, stdout io.Writer) error {
 }
 
 func doChiefTriggerCLI(addr, action string, force, asJSON bool, stdout io.Writer) error {
+	return doChiefTriggerRequestCLI(addr, action, force, false, chiefWriteTimeout, asJSON, stdout)
+}
+
+func doChiefTriggerRequestCLI(addr, action string, force, wait bool, timeout time.Duration, asJSON bool, stdout io.Writer) error {
 	req := map[string]any{
 		"type":      "chief.trigger.request",
 		"requestId": "cli_chief_trigger_" + action,
 		"action":    action,
 		"force":     force,
 	}
-	resp, err := doChiefRPC(addr, chiefWriteTimeout, req, "chief.trigger.response")
+	if wait {
+		req["wait"] = true
+	}
+	resp, err := doChiefRPC(addr, timeout, req, "chief.trigger.response")
 	if err != nil {
 		return err
 	}

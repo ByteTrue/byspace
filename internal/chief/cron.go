@@ -162,6 +162,9 @@ func (s *CronStore) MarkRun(id string, runErr error, removeIfOneShot bool) {
 			if removeIfOneShot && j.RunAt != "" && j.CronExpr == "" && runErr == nil {
 				s.jobs = append(s.jobs[:i], s.jobs[i+1:]...)
 			} else {
+				if removeIfOneShot && j.RunAt != "" && j.CronExpr == "" {
+					j.Enabled = false
+				}
 				j.LastRun = time.Now()
 				if runErr != nil {
 					j.LastError = runErr.Error()
@@ -210,6 +213,7 @@ type CronScheduler struct {
 	mu          sync.Mutex
 	entryMap    map[string]cron.EntryID
 	timers      map[string]*time.Timer
+	running     map[string]bool
 	lastModTime time.Time
 	stopCh      chan struct{}
 	doneCh      chan struct{}
@@ -227,6 +231,7 @@ func NewCronScheduler(store *CronStore, runner CronRunnerFunc) *CronScheduler {
 		cronEngine: cron.New(),
 		entryMap:   make(map[string]cron.EntryID),
 		timers:     make(map[string]*time.Timer),
+		running:    make(map[string]bool),
 		stopCh:     make(chan struct{}),
 		doneCh:     make(chan struct{}),
 	}
@@ -322,6 +327,20 @@ func (cs *CronScheduler) Reload() {
 }
 
 func (cs *CronScheduler) fire(job *CronJob, oneShot bool) {
+	cs.mu.Lock()
+	if cs.running[job.ID] {
+		cs.mu.Unlock()
+		slog.Warn("cron: skipping overlapping run", "id", job.ID)
+		return
+	}
+	cs.running[job.ID] = true
+	cs.mu.Unlock()
+	defer func() {
+		cs.mu.Lock()
+		delete(cs.running, job.ID)
+		cs.mu.Unlock()
+	}()
+
 	slog.Info("cron: firing job", "id", job.ID, "desc", job.Description)
 	err := cs.runner(job)
 	cs.store.MarkRun(job.ID, err, oneShot)

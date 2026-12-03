@@ -131,6 +131,7 @@ func (s *Server) providerConfigFor(providerID string) map[string]any {
 }
 
 func (s *Server) cachedProviderCatalog(cwd string) *providerCatalog {
+	s.loadProviderCatalogCache()
 	s.providerCatalogMu.Lock()
 	defer s.providerCatalogMu.Unlock()
 	return s.providerCatalogs[providerCatalogKey(cwd)]
@@ -144,6 +145,7 @@ func (s *Server) storeProviderCatalog(cwd string, catalog *providerCatalog) {
 	defer s.providerCatalogMu.Unlock()
 	if catalog == nil {
 		delete(s.providerCatalogs, key)
+		delete(s.providerCatalogDiscovered, key)
 		return
 	}
 	s.providerCatalogs[key] = catalog
@@ -184,6 +186,12 @@ func (s *Server) commitProviderCatalog(cwd string, ticket uint64, catalog *provi
 	}
 	s.providerCatalogPublished[key] = ticket
 	s.providerCatalogs[key] = catalog
+	if s.providerCatalogDiscovered == nil {
+		s.providerCatalogDiscovered = make(map[string]bool)
+	}
+	s.providerCatalogDiscovered[key] = true
+	s.providerCatalogCacheLoaded = true
+	s.persistProviderCatalogCacheLocked()
 	return true
 }
 
@@ -197,7 +205,10 @@ func (s *Server) invalidateProviderCatalogs() {
 	s.providerCatalogMu.Lock()
 	defer s.providerCatalogMu.Unlock()
 	s.providerCatalogs = make(map[string]*providerCatalog)
+	s.providerCatalogDiscovered = make(map[string]bool)
 	s.providerCatalogFloor = s.providerCatalogSeq
+	s.providerCatalogCacheLoaded = true
+	s.clearProviderCatalogCache()
 }
 
 // providerCatalogOrBuild returns the cached catalog, or the spec-only one while the probing build

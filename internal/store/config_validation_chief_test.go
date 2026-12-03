@@ -62,6 +62,16 @@ func TestValidateEffectiveDaemonConfigAcceptsValidMergedPatches(t *testing.T) {
 			patch: map[string]any{"chief": map[string]any{"provider": "opencode", "model": "openai/gpt-5"}},
 		},
 		{
+			name: "derived Chief provider with workspace and provider options",
+			patch: map[string]any{
+				"providers": map[string]any{"chief-opencode": map[string]any{"extends": "opencode", "command": []any{"opencode"}}},
+				"chief": map[string]any{
+					"provider": "chief-opencode", "workspace": "~/chief-custom",
+					"providerOptions": map[string]any{"agent": "reviewer"},
+				},
+			},
+		},
+		{
 			name:  "clearing entire chief block with null",
 			patch: map[string]any{"chief": nil},
 		},
@@ -90,9 +100,14 @@ func TestValidateEffectiveDaemonConfigRejectsInvalidChiefShapes(t *testing.T) {
 		want  string
 	}{
 		{
-			name:  "invalid chief provider",
-			patch: map[string]any{"chief": map[string]any{"provider": "claude"}},
+			name:  "empty chief provider",
+			patch: map[string]any{"chief": map[string]any{"provider": "  "}},
 			want:  "chief.provider",
+		},
+		{
+			name:  "non-object chief provider options",
+			patch: map[string]any{"chief": map[string]any{"providerOptions": []any{"agent"}}},
+			want:  "chief.providerOptions",
 		},
 		{
 			name:  "non-boolean telegram enabled",

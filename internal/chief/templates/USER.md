@@ -1,6 +1,6 @@
 # User Profile
 
-> **Onboarding Instruction (delete this block once completed)**: If the fields below are still default placeholders, briefly introduce yourself in conversation (after handling any immediate request from the user) and casually ask how to address them, their timezone/language, and their preferred communication style & work context. Once they reply, update `USER.md` with their answers, delete this Onboarding Instruction block, and run `bychief memory sync`.
+> **Onboarding Instruction (delete this block once completed)**: If the fields below are still default placeholders, briefly introduce yourself in conversation (after handling any immediate request from the user) and casually ask how to address them, their timezone/language, and their preferred communication style & work context. Once they reply, update `USER.md` with their answers, delete this Onboarding Instruction block, and run `byspace chief memory sync`.
 
 Information about the user to help personalize interactions.
 

@@ -1,9 +1,10 @@
 import type { CreateAgentInitialValues } from "@/hooks/use-agent-form-state";
+import type { ChiefProvider } from "@/protocol/messages";
 import { resolveSubmissionReadiness } from "@/provider-selection/provider-selection";
 import type { WorkspaceDraftTabSetup } from "@/workspace-tabs/model";
 
 export interface ChiefDraftDefaults {
-  provider?: "pi" | "opencode";
+  provider?: ChiefProvider;
   model?: string | null;
   thinkingOptionId?: string | null;
   modeId?: string | null;

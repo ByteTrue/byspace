@@ -30,13 +30,15 @@ type DreamConfig struct {
 }
 
 type Config struct {
-	Provider  string          `json:"provider"`
-	Model     string          `json:"model,omitempty"`
-	Thinking  string          `json:"thinkingOptionId,omitempty"`
-	Mode      string          `json:"modeId,omitempty"`
-	Telegram  TelegramConfig  `json:"telegram"`
-	Heartbeat HeartbeatConfig `json:"heartbeat"`
-	Dream     DreamConfig     `json:"dream"`
+	Workspace       string          `json:"workspace,omitempty"`
+	Provider        string          `json:"provider"`
+	ProviderOptions map[string]any  `json:"providerOptions,omitempty"`
+	Model           string          `json:"model,omitempty"`
+	Thinking        string          `json:"thinkingOptionId,omitempty"`
+	Mode            string          `json:"modeId,omitempty"`
+	Telegram        TelegramConfig  `json:"telegram"`
+	Heartbeat       HeartbeatConfig `json:"heartbeat"`
+	Dream           DreamConfig     `json:"dream"`
 }
 
 func DefaultConfig() Config {
@@ -67,10 +69,10 @@ func DefaultConfig() Config {
 
 func NormalizeProvider(provider string) string {
 	p := strings.ToLower(strings.TrimSpace(provider))
-	if p == "opencode" {
-		return "opencode"
+	if p == "" {
+		return "pi"
 	}
-	return "pi"
+	return p
 }
 
 func ParseConfigAny(rawAny any) Config {
@@ -88,8 +90,14 @@ func ParseConfigMap(raw map[string]any) Config {
 	if raw == nil {
 		return cfg
 	}
+	if v, ok := raw["workspace"].(string); ok {
+		cfg.Workspace = ExpandPath(v)
+	}
 	if v, ok := raw["provider"].(string); ok && strings.TrimSpace(v) != "" {
 		cfg.Provider = NormalizeProvider(v)
+	}
+	if v, ok := raw["providerOptions"].(map[string]any); ok {
+		cfg.ProviderOptions = v
 	}
 	if v, ok := raw["model"].(string); ok {
 		cfg.Model = strings.TrimSpace(v)

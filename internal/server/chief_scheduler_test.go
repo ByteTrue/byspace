@@ -1,0 +1,320 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	agentlabels "github.com/ByteTrue/byspace/internal/agent/labels"
+	"github.com/ByteTrue/byspace/internal/agent/providers"
+	"github.com/ByteTrue/byspace/internal/agent/sdk"
+	"github.com/ByteTrue/byspace/internal/chief"
+)
+
+type chiefPromptSignalSession struct {
+	providers.ManagedSession
+	prompted chan struct{}
+}
+
+func (s *chiefPromptSignalSession) Prompt(context.Context, string, []sdk.ImageContent) error {
+	close(s.prompted)
+	return nil
+}
+
+func TestChiefCronUsesExactSessionKeyWithoutMutatingMain(t *testing.T) {
+	tmp := t.TempDir()
+	srv, err := New(Options{HomeDir: filepath.Join(tmp, "home"), Version: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	if err := os.MkdirAll(srv.chief.workspaceDir(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mainRec, err := srv.chief.EnsureMainAgent()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sideRec, err := srv.chief.createSideAgent("telegram:42:topic:7", "Side")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sideSession := &chiefPromptSignalSession{
+		ManagedSession: providers.StartMockSession(providers.MockLaunchOptions{Cwd: sideRec.Cwd}),
+		prompted:       make(chan struct{}),
+	}
+	srv.mu.Lock()
+	srv.agents[sideRec.ID] = &managedPi{record: *sideRec, session: sideSession}
+	srv.mu.Unlock()
+
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- srv.chief.runCronJob(&chief.CronJob{ID: "job-1", SessionKey: "telegram:42:topic:7", Prompt: "side prompt"})
+	}()
+	select {
+	case <-sideSession.prompted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("cron did not prompt the session selected by SessionKey")
+	}
+	srv.chief.OnAgentTurnCompleted(*sideRec, "side done")
+	if err := <-errCh; err != nil {
+		t.Fatalf("runCronJob: %v", err)
+	}
+	currentMain := srv.chief.findExistingMainAgent()
+	if got := currentMain.Labels[agentlabels.ChiefSessionKeyLabel]; got != "main" {
+		t.Fatalf("main session key = %q, want main", got)
+	}
+
+	defaultSession := &chiefPromptSignalSession{
+		ManagedSession: providers.StartMockSession(providers.MockLaunchOptions{Cwd: sideRec.Cwd}),
+		prompted:       make(chan struct{}),
+	}
+	srv.mu.Lock()
+	srv.agents[sideRec.ID] = &managedPi{record: *sideRec, session: defaultSession}
+	srv.mu.Unlock()
+	srv.store.SaveDaemonConfig(map[string]any{
+		"chief": map[string]any{"telegram": map[string]any{"defaultSessionKey": "telegram:42:topic:7"}},
+	})
+	if got := srv.chief.loadConfig().Telegram.DefaultSessionKey; got != "telegram:42:topic:7" {
+		t.Fatalf("saved default session key = %q", got)
+	}
+	defaultDone := make(chan error, 1)
+	go func() {
+		defaultDone <- srv.chief.runCronJob(&chief.CronJob{ID: "job-default", Prompt: "default prompt"})
+	}()
+	select {
+	case <-defaultSession.prompted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("cron did not resolve an empty SessionKey from the current default")
+	}
+	srv.chief.OnAgentTurnCompleted(*sideRec, "default done")
+	if err := <-defaultDone; err != nil {
+		t.Fatalf("runCronJob with default session: %v", err)
+	}
+
+	if err := srv.chief.runCronJob(&chief.CronJob{ID: "job-2", SessionKey: "telegram:missing", Prompt: "no fallback"}); err == nil {
+		t.Fatal("unknown SessionKey unexpectedly fell back to another Chief session")
+	}
+	if got := mainRec.Labels[agentlabels.ChiefSessionKeyLabel]; got != "main" {
+		t.Fatalf("main record was mutated to %q", got)
+	}
+}
+
+func TestChiefAutomaticPromptsWaitForTurnCompletion(t *testing.T) {
+	tests := map[string]func(*chiefBridge) error{
+		"cron": func(bridge *chiefBridge) error {
+			return bridge.runCronJob(&chief.CronJob{Description: "check", SessionKey: "main", Prompt: "run cron", Mute: true})
+		},
+		"heartbeat": func(bridge *chiefBridge) error {
+			return bridge.runHeartbeatPrompt("run heartbeat")
+		},
+	}
+	for name, run := range tests {
+		t.Run(name, func(t *testing.T) {
+			srv := newTestServer(t, t.TempDir())
+			bridge := newChiefBridge(srv)
+			main, err := bridge.EnsureMainAgent()
+			if err != nil {
+				t.Fatal(err)
+			}
+			rec := *main
+			session := &chiefPromptSignalSession{
+				ManagedSession: providers.StartMockSession(providers.MockLaunchOptions{Cwd: rec.Cwd}),
+				prompted:       make(chan struct{}),
+			}
+			mp := &managedPi{record: rec, session: session}
+			srv.mu.Lock()
+			srv.agents[rec.ID] = mp
+			srv.mu.Unlock()
+
+			done := make(chan error, 1)
+			go func() { done <- run(bridge) }()
+			select {
+			case <-session.prompted:
+			case <-time.After(5 * time.Second):
+				t.Fatal("automatic prompt was not submitted")
+			}
+			bridge.OnAgentTurnCompleted(rec, "finished")
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Fatalf("%s returned error after successful turn: %v", name, err)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatalf("%s did not return after turn completion", name)
+			}
+		})
+	}
+}
+
+func TestChiefDreamTriggerWaitReturnsSummary(t *testing.T) {
+	srv := newTestServer(t, t.TempDir())
+	bridge := srv.chief
+	started := make(chan struct{})
+	release := make(chan struct{})
+	defer func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	}()
+	bridge.mu.Lock()
+	bridge.dream = chief.NewDreamScheduler(bridge.workspaceDir(), chief.DefaultConfig().Dream, func(string) (string, error) {
+		close(started)
+		<-release
+		return "dream summary", nil
+	})
+	bridge.dream.Start()
+	bridge.mu.Unlock()
+	responded := make(chan string, 1)
+	sink := &recordingSink{onText: func(text string) {
+		if strings.Contains(text, "chief.trigger.response") {
+			responded <- text
+		}
+	}}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		srv.handleChiefTrigger(context.Background(), sink, json.RawMessage(`{"type":"chief.trigger.request","requestId":"dream-wait","action":"dream","wait":true}`))
+	}()
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("synchronous Dream did not start")
+	}
+	close(release)
+	select {
+	case text := <-responded:
+		if !strings.Contains(text, "dream summary") {
+			t.Fatalf("Dream response did not include summary: %s", text)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Dream summary response was not sent")
+	}
+	<-done
+}
+
+func TestChiefDreamUsesEphemeralSession(t *testing.T) {
+	tmp := t.TempDir()
+	faithful := writeFaithfulFakePi(t)
+	argvLog := filepath.Join(tmp, "argv.log")
+	wrapper := filepath.Join(tmp, "fake-pi-with-log")
+	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"" + argvLog + "\"\nexec \"" + faithful + "\" \"$@\"\n"
+	if err := os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	srv, err := New(Options{HomeDir: filepath.Join(tmp, "home"), Version: "test", PiCommand: wrapper})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = srv.Close() })
+	bridge := newChiefBridge(srv)
+	srv.chief = bridge
+	if _, err := bridge.runDreamPrompt("dream task"); err != nil {
+		t.Fatalf("run Dream: %v", err)
+	}
+	argv, err := os.ReadFile(argvLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(argv), "--no-session") {
+		t.Fatalf("Dream did not use an ephemeral provider session: %s", argv)
+	}
+	agents, err := srv.store.ListAgents()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(agents) != 0 {
+		t.Fatalf("ephemeral Dream leaked %d persisted agents", len(agents))
+	}
+	srv.mu.Lock()
+	loaded := len(srv.agents)
+	srv.mu.Unlock()
+	if loaded != 0 {
+		t.Fatalf("ephemeral Dream leaked %d loaded agents", loaded)
+	}
+}
+
+func TestChiefCronWithoutDefaultSessionUsesEphemeralSession(t *testing.T) {
+	tmp := t.TempDir()
+	faithful := writeFaithfulFakePi(t)
+	argvLog := filepath.Join(tmp, "argv.log")
+	wrapper := filepath.Join(tmp, "fake-pi-with-log")
+	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"" + argvLog + "\"\nexec \"" + faithful + "\" \"$@\"\n"
+	if err := os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	srv, err := New(Options{HomeDir: filepath.Join(tmp, "home"), Version: "test", PiCommand: wrapper})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = srv.Close() })
+	bridge := newChiefBridge(srv)
+	srv.chief = bridge
+	if err := bridge.runCronJob(&chief.CronJob{Prompt: "run without a default session"}); err != nil {
+		t.Fatalf("run cron: %v", err)
+	}
+	argv, err := os.ReadFile(argvLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(argv), "--no-session") {
+		t.Fatalf("cron did not use an ephemeral provider session: %s", argv)
+	}
+	agents, err := srv.store.ListAgents()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(agents) != 0 {
+		t.Fatalf("ephemeral cron leaked %d persisted agents", len(agents))
+	}
+}
+
+func TestChiefAutomaticTurnReturnsFailure(t *testing.T) {
+	srv := newTestServer(t, t.TempDir())
+	bridge := newChiefBridge(srv)
+	main, err := bridge.EnsureMainAgent()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := *main
+	rec.LastStatus = "running"
+	session := &chiefPromptSignalSession{
+		ManagedSession: providers.StartMockSession(providers.MockLaunchOptions{Cwd: rec.Cwd}),
+		prompted:       make(chan struct{}),
+	}
+	mp := &managedPi{record: rec, session: session}
+	srv.mu.Lock()
+	srv.agents[rec.ID] = mp
+	srv.mu.Unlock()
+
+	type dreamResult struct {
+		text string
+		err  error
+	}
+	done := make(chan dreamResult, 1)
+	go func() {
+		text, err := bridge.runChiefTurn(context.Background(), mp, "consolidate memory", true)
+		done <- dreamResult{text: text, err: err}
+	}()
+	select {
+	case <-session.prompted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Dream prompt was not submitted")
+	}
+
+	bridge.OnAgentTurnFailed(rec, "provider exploded")
+	select {
+	case result := <-done:
+		if result.err == nil || !strings.Contains(result.err.Error(), "provider exploded") {
+			t.Fatalf("Dream error = %v, want provider failure", result.err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Dream did not finish after the provider turn failed")
+	}
+}

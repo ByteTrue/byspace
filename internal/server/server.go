@@ -30,6 +30,7 @@ import (
 	"github.com/ByteTrue/byspace/internal/agent/title"
 	"github.com/ByteTrue/byspace/internal/attachment"
 	"github.com/ByteTrue/byspace/internal/attention"
+	"github.com/ByteTrue/byspace/internal/chief"
 	"github.com/ByteTrue/byspace/internal/e2ee"
 	"github.com/ByteTrue/byspace/internal/gitdiff"
 	"github.com/ByteTrue/byspace/internal/home"
@@ -376,8 +377,11 @@ type Server struct {
 	// providerCatalogMu guards providerCatalogValue, which is the provider snapshot served to
 	// clients. It has its own lock: building one shells out to every provider CLI, and holding s.mu
 	// for that would stall every other request.
-	providerCatalogMu sync.Mutex
-	providerCatalogs  map[string]*providerCatalog
+	providerCatalogMu          sync.Mutex
+	providerCatalogs           map[string]*providerCatalog
+	providerCatalogCacheLoaded bool
+	providerCatalogCacheClosed bool
+	providerCatalogDiscovered  map[string]bool
 	// providerCatalogSeq numbers catalog builds as they start; providerCatalogPublished holds, per
 	// scope, the number of the build that is cached; providerCatalogFloor is the last number issued
 	// before a providers-config edit. A build at or below either is stale (provider_catalog.go).
@@ -435,7 +439,13 @@ func New(opts Options) (*Server, error) {
 	_, _ = st.RebuildWorkspaceRegistryFromAgents()
 
 	if strings.TrimSpace(os.Getenv("BYSPACE_DISABLE_HOME_WORKSPACE")) != "1" {
-		_ = st.EnsureHomeWorkspace(serverID)
+		homeCwd := filepath.Join(homeDir, store.HomeWorkspaceDirName)
+		if raw, _ := st.LoadDaemonConfig()["chief"].(map[string]any); raw != nil {
+			if configured := chief.ParseConfigMap(raw).Workspace; configured != "" {
+				homeCwd = configured
+			}
+		}
+		_ = st.EnsureHomeWorkspaceAt(serverID, homeCwd)
 	}
 	// The CLI's own credential, created here so the first command on a protected home finds it.
 	// Written on every start rather than only when a password exists: setting one later must not
@@ -539,6 +549,7 @@ func (s *Server) Store() *store.Store  { return s.store }
 
 // Close shuts down any live Pi agent subprocesses and PTY sessions.
 func (s *Server) Close() error {
+	s.closeProviderCatalogCache()
 	if s.bgCancel != nil {
 		s.bgCancel()
 	}
@@ -2044,6 +2055,12 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		s.handleChiefGetStatus(ctx, sink, raw)
 	case "chief.trigger.request":
 		s.handleChiefTrigger(ctx, sink, raw)
+	case "chief.inventory.list.request":
+		s.handleChiefInventoryList(ctx, sink, raw)
+	case "chief.session.list.request":
+		s.handleChiefSessionList(ctx, sink, raw)
+	case "chief.session.manage.request":
+		s.handleChiefSessionManage(ctx, sink, raw)
 	}
 }
 
@@ -3566,6 +3583,7 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 		SystemPrompt:     s.systemPromptFor(rec),
 		MCPServers:       mcpServersOf(rec),
 		HomeDir:          s.homeDir,
+		NoSession:        rec.Labels[agentlabels.ChiefEphemeralSessionLabel] == "true",
 	})
 	if err != nil {
 		return nil, err
@@ -4011,6 +4029,9 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 				}
 			}
 			s.broadcastAgentUpdate(recCopy)
+			if s.chief != nil {
+				s.chief.OnAgentTurnFailed(recCopy, reason)
+			}
 		}
 	})
 

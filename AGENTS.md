@@ -54,6 +54,7 @@ At the start of non-trivial work, list `docs/` and skim anything relevant to the
 | [docs/i18n.md](docs/i18n.md)                                                           | UI translations — supported locales, where strings live, adding a key                                          |
 | [docs/file-observation.md](docs/file-observation.md)                                   | Recursive watcher ownership, Linux constraints, teardown invariants, and Parcel comparison                     |
 | [docs/go-parity-audit.md](docs/go-parity-audit.md)                                     | Go 版本对齐审计 — 四个检查各挡什么、基线守卫、出站审计的下钻与局限                                             |
+| [docs/bychief-absorption-audit.md](docs/bychief-absorption-audit.md)                   | ByChief 吸收审计 — 功能对照、可复用设计与归档结论                                                              |
 | [docs/testing.md](docs/testing.md)                                                     | TDD workflow, determinism, real dependencies over mocks, test organization                                     |
 | [docs/qa.md](docs/qa.md)                                                               | QA evidence bar for pull requests — platform matrix, performance, UI proof                                     |
 | [docs/explorer-sidebar.md](docs/explorer-sidebar.md)                                   | Explorer sidebar and ordinary side-pane host contracts, lifecycle, placement, and routing preferences          |

@@ -27,21 +27,21 @@ npx --yes clawhub@latest search "web scraping" --limit 5
 ## Install
 
 ```bash
-npx --yes clawhub@latest install <slug> --workdir ~/.bychief/workspace/.agents
+npx --yes clawhub@latest install <slug> --workdir .agents
 ```
 
-Replace `<slug>` with the skill name from search results. This places the skill into `~/.bychief/workspace/.agents/skills/`, where ByChief loads workspace skills from. Always include `--workdir`.
+Replace `<slug>` with the skill name from search results. This places the skill into `.agents/skills/`, where BySpace Chief loads workspace skills from. Always include `--workdir`.
 
 ## Update
 
 ```bash
-npx --yes clawhub@latest update --all --workdir ~/.bychief/workspace/.agents
+npx --yes clawhub@latest update --all --workdir .agents
 ```
 
 ## List installed
 
 ```bash
-npx --yes clawhub@latest list --workdir ~/.bychief/workspace/.agents
+npx --yes clawhub@latest list --workdir .agents
 ```
 
 ## Notes
@@ -49,5 +49,5 @@ npx --yes clawhub@latest list --workdir ~/.bychief/workspace/.agents
 - Requires Node.js (`npx` comes with it).
 - No API key needed for search and install.
 - Login (`npx --yes clawhub@latest login`) is only required for publishing.
-- `--workdir ~/.bychief/workspace/.agents` is critical — without it, skills install to the current directory instead of the ByChief workspace.
+- `--workdir .agents` is critical — without it, skills install to the current directory instead of the ByChief workspace.
 - After install, remind the user to start a new session to load the skill.

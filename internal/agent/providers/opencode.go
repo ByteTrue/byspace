@@ -35,6 +35,7 @@ type OpenCodeSession struct {
 	model               string
 	modelProvider       string
 	modeID              string
+	providerAgent       string
 	thinking            string
 	systemPrompt        string
 	mcpServers          map[string]sdk.MCPServerConfig
@@ -63,6 +64,11 @@ type OpenCodeSession struct {
 	toolIndexByID      map[string]int
 	pendingPermissions map[string]map[string]any
 	eventTimelineIndex int
+}
+
+func openCodeProviderAgent(options map[string]any) string {
+	agent, _ := options["agent"].(string)
+	return strings.TrimSpace(agent)
 }
 
 // StartOpenCodeSession starts or attaches to an OpenCode agent session.
@@ -127,6 +133,7 @@ func newHTTPOpenCodeSessionForVersion(cfg LaunchConfig, baseURL string, version 
 		model:            cfg.Model,
 		modelProvider:    cfg.ModelProvider,
 		modeID:           cfg.ModeID,
+		providerAgent:    openCodeProviderAgent(cfg.ProviderOptions),
 		thinking:         cfg.ThinkingOptionID,
 		sessionID:        cfg.SessionHandle,
 		eventSubscribers: make(map[int]func(map[string]any)),
@@ -1038,10 +1045,24 @@ func (s *OpenCodeSession) listCommandsFromServer(ctx context.Context) []sdk.Slas
 			Name:         entry.Name,
 			Description:  entry.Description,
 			ArgumentHint: strings.Join(entry.Hints, " "),
-			Source:       kind,
+			Kind:         kind,
+			Source:       entry.Source,
 		})
 	}
-	return out
+	skills := s.listSkillsFromServer(ctx)
+	if len(skills) > 0 {
+		// /command also reports skills on some OpenCode versions. Once the native
+		// /skill inventory answers, it is authoritative and carries the scope/path
+		// metadata that the command projection cannot provide.
+		commands := out[:0]
+		for _, command := range out {
+			if command.Kind != "skill" && command.Source != "skill" {
+				commands = append(commands, command)
+			}
+		}
+		out = commands
+	}
+	return append(out, skills...)
 }
 
 // openCodePoolEnv extracts the environment a pooled server can carry.

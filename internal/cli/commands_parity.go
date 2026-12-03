@@ -452,7 +452,7 @@ func runAgentReload(args []string, stdout io.Writer) error {
 		"requestId": "cli_rel_1",
 		"agentId":   agentID,
 	})
-	_, err = waitSessionResp(ctx, ws, "status", "agent_updated")
+	_, err = waitSessionResp(ctx, ws, "status", "agent_refreshed")
 	if err != nil {
 		return err
 	}

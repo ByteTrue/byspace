@@ -133,7 +133,8 @@ export function resolveAgentProfileTier(
 }
 
 export const CHIEF_PROVIDERS = ["pi", "opencode"] as const;
-export const ChiefProviderSchema = z.enum(CHIEF_PROVIDERS);
+// Chief accepts derived profiles whose resolved protocol is Pi RPC or OpenCode HTTP.
+export const ChiefProviderSchema = z.string().min(1);
 export type ChiefProvider = z.infer<typeof ChiefProviderSchema>;
 
 export const ChiefTelegramConfigSchema = z
@@ -198,9 +199,13 @@ export const ChiefDreamPatchConfigSchema = z
   })
   .passthrough();
 
+export const ChiefProviderOptionsSchema = z.record(z.string(), z.json());
+
 export const ChiefConfigSchema = z
   .object({
+    workspace: z.string().optional(),
     provider: ChiefProviderSchema.default("pi"),
+    providerOptions: ChiefProviderOptionsSchema.optional(),
     model: z.string().optional(),
     thinkingOptionId: z.string().optional(),
     modeId: z.string().optional(),
@@ -214,7 +219,9 @@ export type ChiefConfig = z.infer<typeof ChiefConfigSchema>;
 
 export const ChiefConfigPatchSchema = z
   .object({
+    workspace: z.string().nullable().optional(),
     provider: ChiefProviderSchema.optional(),
+    providerOptions: ChiefProviderOptionsSchema.nullable().optional(),
     model: z.string().nullable().optional(),
     thinkingOptionId: z.string().nullable().optional(),
     modeId: z.string().nullable().optional(),
@@ -2982,6 +2989,7 @@ export const ChiefTriggerActionSchema = z.enum([
   "dream",
   "sync_context",
   "regenerate_pair_link",
+  "reload",
 ]);
 export type ChiefTriggerAction = z.infer<typeof ChiefTriggerActionSchema>;
 
@@ -2990,6 +2998,29 @@ export const ChiefTriggerRequestSchema = z.object({
   requestId: z.string(),
   action: ChiefTriggerActionSchema,
   force: z.boolean().optional(),
+  wait: z.boolean().optional(),
+});
+
+export const ChiefInventoryListRequestSchema = z.object({
+  type: z.literal("chief.inventory.list.request"),
+  requestId: z.string(),
+  sessionKey: z.string().optional(),
+});
+
+export const ChiefSessionListRequestSchema = z.object({
+  type: z.literal("chief.session.list.request"),
+  requestId: z.string(),
+  sessionKey: z.string().optional(),
+  all: z.boolean().optional(),
+});
+
+export const ChiefSessionManageActionSchema = z.enum(["main", "switch", "archive", "unarchive"]);
+export const ChiefSessionManageRequestSchema = z.object({
+  type: z.literal("chief.session.manage.request"),
+  requestId: z.string(),
+  sessionKey: z.string().optional(),
+  action: ChiefSessionManageActionSchema,
+  target: z.string().optional(),
 });
 
 export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
@@ -3153,6 +3184,9 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   ScheduleUpdateRequestSchema,
   ChiefGetStatusRequestSchema,
   ChiefTriggerRequestSchema,
+  ChiefInventoryListRequestSchema,
+  ChiefSessionListRequestSchema,
+  ChiefSessionManageRequestSchema,
 ]);
 
 export type SessionInboundMessage = z.infer<typeof SessionInboundMessageSchema>;
@@ -5708,6 +5742,60 @@ export const ChiefTriggerResponseSchema = z.object({
   }),
 });
 
+export const ChiefInventoryCommandSchema = z.object({
+  name: z.string(),
+  description: z.string(),
+  argumentHint: z.string(),
+  kind: z.enum(["command", "skill"]),
+  source: z.string(),
+  scope: z.enum(["project", "user", ""]),
+  path: z.string(),
+});
+
+export const ChiefInventoryListResponseSchema = z.object({
+  type: z.literal("chief.inventory.list.response"),
+  payload: z.object({
+    requestId: z.string(),
+    commands: z.array(ChiefInventoryCommandSchema),
+    error: z.string().nullable().optional(),
+  }),
+});
+
+export const ChiefNativeSessionSchema = z.object({
+  id: z.string(),
+  providerHandleId: z.string(),
+  agentId: z.string().nullable(),
+  title: z.string(),
+  messageCount: z.number().int().nonnegative(),
+  modifiedAt: z.string(),
+  active: z.boolean(),
+  main: z.boolean(),
+  archived: z.boolean(),
+});
+
+export const ChiefSessionListResponseSchema = z.object({
+  type: z.literal("chief.session.list.response"),
+  payload: z.object({
+    requestId: z.string(),
+    provider: z.string(),
+    sessions: z.array(ChiefNativeSessionSchema),
+    archivedCount: z.number().int().nonnegative(),
+    error: z.string().nullable().optional(),
+  }),
+});
+
+export const ChiefSessionManageResponseSchema = z.object({
+  type: z.literal("chief.session.manage.response"),
+  payload: z.object({
+    requestId: z.string(),
+    action: ChiefSessionManageActionSchema,
+    sessionKey: z.string(),
+    sessionId: z.string().nullable().optional(),
+    count: z.number().int().nonnegative(),
+    error: z.string().nullable().optional(),
+  }),
+});
+
 export const ChiefStatusUpdateMessageSchema = z.object({
   type: z.literal("chief.status.update"),
   payload: z.object({
@@ -5885,6 +5973,9 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   DaemonUpdateResponseSchema,
   ChiefGetStatusResponseSchema,
   ChiefTriggerResponseSchema,
+  ChiefInventoryListResponseSchema,
+  ChiefSessionListResponseSchema,
+  ChiefSessionManageResponseSchema,
   ChiefStatusUpdateMessageSchema,
 ]);
 
@@ -6247,6 +6338,12 @@ export type ChiefGetStatusRequest = z.infer<typeof ChiefGetStatusRequestSchema>;
 export type ChiefGetStatusResponse = z.infer<typeof ChiefGetStatusResponseSchema>;
 export type ChiefTriggerRequest = z.infer<typeof ChiefTriggerRequestSchema>;
 export type ChiefTriggerResponse = z.infer<typeof ChiefTriggerResponseSchema>;
+export type ChiefInventoryListRequest = z.infer<typeof ChiefInventoryListRequestSchema>;
+export type ChiefInventoryListResponse = z.infer<typeof ChiefInventoryListResponseSchema>;
+export type ChiefSessionListRequest = z.infer<typeof ChiefSessionListRequestSchema>;
+export type ChiefSessionListResponse = z.infer<typeof ChiefSessionListResponseSchema>;
+export type ChiefSessionManageRequest = z.infer<typeof ChiefSessionManageRequestSchema>;
+export type ChiefSessionManageResponse = z.infer<typeof ChiefSessionManageResponseSchema>;
 export type ChiefStatusUpdateMessage = z.infer<typeof ChiefStatusUpdateMessageSchema>;
 
 // Terminal message types

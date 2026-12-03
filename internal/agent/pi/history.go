@@ -15,6 +15,8 @@ import (
 
 // ImportableSession describes a persisted Pi .jsonl session on disk.
 type ImportableSession struct {
+	SessionID          string  `json:"sessionId,omitempty"`
+	MessageCount       int     `json:"messageCount,omitempty"`
 	ProviderHandleID   string  `json:"providerHandleId"`
 	Cwd                string  `json:"cwd"`
 	Title              *string `json:"title"`
@@ -171,14 +173,16 @@ func ParseSessionFile(filePath string, fallbackMtime time.Time) (*ImportableSess
 	scanner.Buffer(make([]byte, 64*1024), 16*1024*1024)
 
 	var (
-		hasHeader   bool
-		cwd         string
-		title       *string
-		firstPrompt *string
-		lastPrompt  *string
-		model       *string
-		thinking    *string
-		lastTS      string
+		hasHeader    bool
+		sessionID    string
+		cwd          string
+		title        *string
+		firstPrompt  *string
+		lastPrompt   *string
+		model        *string
+		thinking     *string
+		lastTS       string
+		messageCount int
 	)
 
 	lineIdx := 0
@@ -205,6 +209,7 @@ func ParseSessionFile(filePath string, fallbackMtime time.Time) (*ImportableSess
 				return nil, nil
 			}
 			hasHeader = true
+			sessionID = id
 			cwd = c
 			if ts, _ := rec["timestamp"].(string); ts != "" {
 				lastTS = ts
@@ -241,6 +246,9 @@ func ParseSessionFile(filePath string, fallbackMtime time.Time) (*ImportableSess
 				continue
 			}
 			role, _ := msg["role"].(string)
+			if role == "user" || role == "assistant" {
+				messageCount++
+			}
 			if role == "user" {
 				if txt := extractUserContentText(msg["content"]); txt != "" {
 					preview := truncatePreview(txt)
@@ -274,6 +282,8 @@ func ParseSessionFile(filePath string, fallbackMtime time.Time) (*ImportableSess
 	}
 
 	return &ImportableSession{
+		SessionID:          sessionID,
+		MessageCount:       messageCount,
 		ProviderHandleID:   filePath,
 		Cwd:                cwd,
 		Title:              title,

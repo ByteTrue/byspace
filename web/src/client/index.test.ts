@@ -256,6 +256,7 @@ test("createBySpaceApi borrows daemon capabilities without exposing connection o
     | "heartbeat_pause"
     | "heartbeat_resume"
     | "dream"
+    | "reload"
     | "sync_context"
     | "regenerate_pair_link"
   >();

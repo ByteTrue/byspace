@@ -1156,6 +1156,16 @@ func (s *Session) completePromptWithoutAgent(turnID, turnToken string) {
 	})
 }
 
+// Compact asks Pi to compact the session without routing custom instructions through slash parsing.
+func (s *Session) Compact(ctx context.Context, instructions string) error {
+	cmd := map[string]any{"type": "compact"}
+	if instructions = strings.TrimSpace(instructions); instructions != "" {
+		cmd["customInstructions"] = instructions
+	}
+	_, err := s.proc.Request(ctx, cmd)
+	return err
+}
+
 // Steer sends a steering message during an active turn.
 func (s *Session) Steer(ctx context.Context, message string, images []ImageContent) error {
 	cmd := map[string]any{
@@ -1356,6 +1366,10 @@ type piRPCCommand struct {
 	Input       *struct {
 		Hint string `json:"hint"`
 	} `json:"input"`
+	SourceInfo *struct {
+		Scope string `json:"scope"`
+		Path  string `json:"path"`
+	} `json:"sourceInfo"`
 }
 
 func mapPiCommands(entries []piRPCCommand) []SlashCommand {
@@ -1370,6 +1384,11 @@ func mapPiCommands(entries []piRPCCommand) []SlashCommand {
 	}
 	for _, entry := range entries {
 		name := strings.TrimSpace(entry.Name)
+		kind := "command"
+		if entry.Source == "skill" {
+			kind = "skill"
+			name = strings.TrimPrefix(name, "skill:")
+		}
 		if name == "" || seen[name] {
 			continue
 		}
@@ -1383,11 +1402,12 @@ func mapPiCommands(entries []piRPCCommand) []SlashCommand {
 		if entry.Input != nil {
 			hint = entry.Input.Hint
 		}
-		kind := "command"
-		if entry.Source == "skill" {
-			kind = "skill"
+		command := SlashCommand{Name: name, Description: description, ArgumentHint: hint, Kind: kind, Source: entry.Source}
+		if entry.SourceInfo != nil {
+			command.Scope = entry.SourceInfo.Scope
+			command.Path = entry.SourceInfo.Path
 		}
-		commands = append(commands, SlashCommand{Name: name, Description: description, ArgumentHint: hint, Kind: kind})
+		commands = append(commands, command)
 	}
 	return commands
 }

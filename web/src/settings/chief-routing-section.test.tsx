@@ -146,7 +146,9 @@ describe("chief-routing-section helpers", () => {
       telegramAllowFrom: "111, 222",
     });
     expect(patch).toEqual({
+      workspace: null,
       provider: "opencode",
+      providerOptions: null,
       model: "gpt-5",
       thinkingOptionId: "high",
       modeId: "yolo",
@@ -168,6 +170,29 @@ describe("chief-routing-section helpers", () => {
         minEntries: 6,
       },
     });
+  });
+
+  it("preserves custom workspace, derived providers, and provider options", () => {
+    const draft = buildChiefSettingsDraft({
+      workspace: "~/chief-custom",
+      provider: "chief-opencode",
+      providerOptions: { agent: "reviewer" },
+    });
+    expect(draft.workspace).toBe("~/chief-custom");
+    expect(draft.provider).toBe("chief-opencode");
+    expect(draft.providerOptions).toBe('{"agent":"reviewer"}');
+
+    const patch = buildChiefConfigPatch(draft);
+    expect(patch).toMatchObject({
+      workspace: "~/chief-custom",
+      provider: "chief-opencode",
+      providerOptions: { agent: "reviewer" },
+    });
+
+    expect(validateChiefSettingsDraft({ ...draft, providerOptions: "[]" }, tStub).hasErrors).toBe(
+      true,
+    );
+    expect(buildChiefConfigPatch({ ...draft, providerOptions: "not-json" })).toBeNull();
   });
 
   it("flags invalid positive integer fields", () => {

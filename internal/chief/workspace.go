@@ -24,6 +24,12 @@ const (
 
 const defaultWikiIndexMD = "# Knowledge Wiki Index\n\nIndex of detailed knowledge pages under memory/wiki/.\n\n- [index.md](index.md) — This index page\n"
 
+var obsoleteWorkspaceReferences = strings.NewReplacer(
+	"`bychief gateway`", "the BySpace daemon",
+	"`bychief memory sync`", "`byspace chief memory sync`",
+	"~/.bychief/workspace/.agents", ".agents",
+)
+
 func MustReadEmbeddedTemplate(relPath string) string {
 	data, err := embeddedTemplates.ReadFile("templates/" + relPath)
 	if err != nil {
@@ -61,6 +67,9 @@ func EnsureWorkspace(workspaceDir string) error {
 				return err
 			}
 		}
+		if err := repairObsoleteWorkspaceReferences(path); err != nil {
+			return err
+		}
 	}
 
 	err := fs.WalkDir(embeddedTemplates, "templates/skills", func(path string, d fs.DirEntry, err error) error {
@@ -76,7 +85,7 @@ func EnsureWorkspace(workspaceDir string) error {
 			return os.MkdirAll(target, 0o755)
 		}
 		if _, statErr := os.Stat(target); statErr == nil {
-			return nil
+			return repairObsoleteWorkspaceReferences(target)
 		}
 		data, err := embeddedTemplates.ReadFile(path)
 		if err != nil {
@@ -103,6 +112,22 @@ func EnsureWorkspace(workspaceDir string) error {
 	}
 
 	return nil
+}
+
+func repairObsoleteWorkspaceReferences(path string) error {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	updated := obsoleteWorkspaceReferences.Replace(string(raw))
+	if updated == string(raw) {
+		return nil
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	return AtomicWriteFile(path, []byte(updated), info.Mode().Perm())
 }
 
 // SyncWorkspaceContext embeds SOUL.md, USER.md, and memory/MEMORY.md into AGENTS.md

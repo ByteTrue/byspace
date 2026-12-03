@@ -1,0 +1,104 @@
+package server
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/ByteTrue/byspace/internal/agent/providers"
+	"github.com/ByteTrue/byspace/internal/agent/sdk"
+	"github.com/ByteTrue/byspace/internal/store"
+)
+
+func newProviderCatalogCacheServer(home string) *Server {
+	return &Server{
+		homeDir: home, store: store.New(home),
+		providerCatalogs:        make(map[string]*providerCatalog),
+		providerCatalogBuilding: make(map[string]bool),
+	}
+}
+
+func saveProviderCatalogCacheConfig(st *store.Store, port int) {
+	st.SaveDaemonConfig(map[string]any{
+		"providers": []any{map[string]any{
+			"id": "opencode", "name": "OpenCode", "protocol": "opencode-http",
+			"host": "127.0.0.1", "port": float64(port), "cwd": "/repo", "command": "opencode",
+		}},
+	})
+}
+
+func TestProviderCatalogPersistsAcrossServerRestart(t *testing.T) {
+	home := t.TempDir()
+	st := store.New(home)
+	saveProviderCatalogCacheConfig(st, 18082)
+	srv := newProviderCatalogCacheServer(home)
+	srv.cacheStaticProviderCatalog("/static-only")
+	catalog := srv.buildCatalog(st.LoadDaemonConfig(), func(providerID string) providers.ProviderCatalog {
+		if providerID == "opencode" {
+			return providers.ProviderCatalog{Models: []sdk.CatalogModel{{ID: "custom/model-after-restart", Label: "Discovered model", Provider: "opencode"}}}
+		}
+		return providers.ProviderCatalog{}
+	})
+	if !srv.commitProviderCatalog("", 1, catalog) {
+		t.Fatal("catalog commit was rejected")
+	}
+	if _, err := os.Stat(filepath.Join(home, "provider-catalog.json")); err != nil {
+		t.Fatalf("provider catalog cache was not persisted: %v", err)
+	}
+
+	restarted := newProviderCatalogCacheServer(home)
+	cached := restarted.cachedProviderCatalog("")
+	if cached == nil {
+		t.Fatal("restart did not restore the discovered provider catalog")
+	}
+	encoded, _ := json.Marshal(cached.entries)
+	if !strings.Contains(string(encoded), "custom/model-after-restart") {
+		t.Fatalf("restored catalog = %s, want discovered model", encoded)
+	}
+	if cached := restarted.cachedProviderCatalog("/static-only"); cached != nil {
+		t.Fatal("static fallback was persisted as a discovered catalog and would never refresh")
+	}
+}
+
+func TestProviderCatalogCacheIsScopedByWorkspaceAndProviderConfig(t *testing.T) {
+	home := t.TempDir()
+	st := store.New(home)
+	saveProviderCatalogCacheConfig(st, 18082)
+	srv := newProviderCatalogCacheServer(home)
+	catalog := srv.buildCatalog(st.LoadDaemonConfig(), func(string) providers.ProviderCatalog {
+		return providers.ProviderCatalog{Models: []sdk.CatalogModel{{ID: "cached/model", Label: "Cached model", Provider: "opencode"}}}
+	})
+	if !srv.commitProviderCatalog("", 1, catalog) {
+		t.Fatal("catalog commit was rejected")
+	}
+
+	otherWorkspace := newProviderCatalogCacheServer(home)
+	if cached := otherWorkspace.cachedProviderCatalog("/different-project"); cached != nil {
+		t.Fatal("catalog leaked across workspace scopes")
+	}
+	saveProviderCatalogCacheConfig(st, 18083)
+	changedConfig := newProviderCatalogCacheServer(home)
+	if cached := changedConfig.cachedProviderCatalog("/repo"); cached != nil {
+		t.Fatal("stale catalog survived a provider configuration change")
+	}
+}
+
+func TestProviderCatalogCacheDoesNotWriteAfterServerClose(t *testing.T) {
+	homeDir := t.TempDir()
+	srv := &Server{
+		homeDir: homeDir,
+		providerCatalogs: map[string]*providerCatalog{
+			"": {entries: []map[string]any{{"id": "late-model"}}},
+		},
+		providerCatalogDiscovered: map[string]bool{"": true},
+	}
+	srv.closeProviderCatalogCache()
+	srv.providerCatalogMu.Lock()
+	srv.persistProviderCatalogCacheLocked()
+	srv.providerCatalogMu.Unlock()
+	if _, err := os.Stat(providerCatalogCachePath(homeDir)); !os.IsNotExist(err) {
+		t.Fatalf("late catalog write created %s after Close", providerCatalogCachePath(homeDir))
+	}
+}

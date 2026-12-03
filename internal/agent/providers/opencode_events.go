@@ -414,6 +414,10 @@ func (s *OpenCodeSession) dispatchOpenCodePrompt(ctx context.Context, message st
 	s.mu.Lock()
 	sid, cwd := s.sessionID, s.cwd
 	model, provider, mode, variant, system := s.model, s.modelProvider, s.modeID, s.thinking, s.systemPrompt
+	agent := s.providerAgent
+	if agent == "" {
+		agent = mode
+	}
 	s.mu.Unlock()
 	body := map[string]any{}
 	endpoint := ""
@@ -456,8 +460,8 @@ func (s *OpenCodeSession) dispatchOpenCodePrompt(ctx context.Context, message st
 				return err
 			}
 		}
-		if mode != "" {
-			if err := s.postOpenCodeV2(ctx, "/api/session/"+url.PathEscape(sid)+"/agent", map[string]any{"agent": mode}); err != nil {
+		if agent != "" {
+			if err := s.postOpenCodeV2(ctx, "/api/session/"+url.PathEscape(sid)+"/agent", map[string]any{"agent": agent}); err != nil {
 				return err
 			}
 		}
@@ -466,8 +470,8 @@ func (s *OpenCodeSession) dispatchOpenCodePrompt(ctx context.Context, message st
 			provider, model = openCodeModelParts(provider, model)
 			body["model"] = map[string]any{"providerID": provider, "modelID": model}
 		}
-		if mode != "" {
-			body["agent"] = mode
+		if agent != "" {
+			body["agent"] = agent
 		}
 		if variant != "" && variant != "default" {
 			body["variant"] = variant

@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -647,6 +648,66 @@ esac
 			t.Fatal("dead provider runtime is still registered; the next send would fail silently")
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+
+func TestChiefAutomaticTurnFailsWhenProviderProcessExits(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("spawns /bin/sh")
+	}
+	tmp := t.TempDir()
+	dying := filepath.Join(tmp, "dying-chief-pi.sh")
+	script := `#!/bin/sh
+read -r line || exit 0
+case "$line" in
+  *'"type":"prompt"'*) exit 1 ;;
+esac
+`
+	if err := os.WriteFile(dying, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	srv, err := New(Options{HomeDir: filepath.Join(tmp, "home"), Version: "test", PiCommand: dying})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	ts := httptest.NewServer(srv)
+	defer ts.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	ws, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(ts.URL, "http")+"/ws", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ws.CloseNow()
+	if err := ws.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","clientId":"chief-exit","protocolVersion":1}`)); err != nil {
+		t.Fatal(err)
+	}
+	readUntilSessionType(t, ctx, ws, "status", "server_info")
+	createReq, _ := json.Marshal(map[string]any{
+		"type": "session",
+		"message": map[string]any{
+			"type": "create_agent_request", "requestId": "chief-exit-create",
+			"config": map[string]any{"provider": "pi", "cwd": tmp},
+		},
+	})
+	if err := ws.Write(ctx, websocket.MessageText, createReq); err != nil {
+		t.Fatal(err)
+	}
+	agentID, _ := subscribeTimelineOnly(t, ctx, ws)
+	srv.mu.Lock()
+	mp := srv.agents[agentID]
+	srv.mu.Unlock()
+	if mp == nil {
+		t.Fatal("created agent runtime is missing")
+	}
+	srv.chief = newChiefBridge(srv)
+	turnCtx, turnCancel := context.WithTimeout(ctx, 2*time.Second)
+	defer turnCancel()
+	_, err = srv.chief.runChiefTurn(turnCtx, mp, "kill the provider", true)
+	if err == nil || errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("automatic turn error = %v, want provider process failure", err)
 	}
 }
 

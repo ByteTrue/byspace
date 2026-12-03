@@ -13,6 +13,8 @@ const (
 	ChiefMainSessionLabel = "byspace.chief-main"
 	// ChiefSessionKeyLabel binds a Chief agent to its IM/gateway session key.
 	ChiefSessionKeyLabel = "byspace.chief-session-key"
+	// ChiefEphemeralSessionLabel marks a temporary scheduler session that is deleted after its turn.
+	ChiefEphemeralSessionLabel = "byspace.chief-ephemeral"
 )
 
 // IsReservedLabel reports whether a label key is daemon-owned and must not be set or cleared by clients.
@@ -21,6 +23,7 @@ func IsReservedLabel(key string) bool {
 	return normalized == AutoArchiveLabel ||
 		normalized == ChiefMainSessionLabel ||
 		normalized == ChiefSessionKeyLabel ||
+		normalized == ChiefEphemeralSessionLabel ||
 		strings.HasPrefix(normalized, ScheduleLabelPrefix)
 }
 

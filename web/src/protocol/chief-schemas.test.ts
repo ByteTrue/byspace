@@ -111,7 +111,12 @@ describe("chief protocol schemas & labels", () => {
     expect(patch.chief?.provider).toBe("opencode");
     expect(
       MutableDaemonConfigPatchSchema.safeParse({
-        chief: { provider: "claude" },
+        chief: { provider: "chief-opencode" },
+      }).success,
+    ).toBe(true);
+    expect(
+      MutableDaemonConfigPatchSchema.safeParse({
+        chief: { provider: "" },
       }).success,
     ).toBe(false);
   });
@@ -201,6 +206,83 @@ describe("chief protocol schemas & labels", () => {
       expect(
         GeneratedWSOutboundMessageSchema.safeParse({ type: "session", message }).success,
         `zod-aot parse failed for ${message.type}`,
+      ).toBe(true);
+    }
+  });
+
+  it("validates Chief native inventory and session RPCs", () => {
+    const requests = [
+      { type: "chief.inventory.list.request", requestId: "inv-1", sessionKey: "telegram:42" },
+      { type: "chief.session.list.request", requestId: "list-1", all: true },
+      {
+        type: "chief.session.manage.request",
+        requestId: "manage-1",
+        action: "archive",
+        target: "7d",
+      },
+    ];
+    for (const request of requests) {
+      expect(SessionInboundMessageSchema.safeParse(request).success, request.type).toBe(true);
+    }
+
+    const responses = [
+      {
+        type: "chief.inventory.list.response",
+        payload: {
+          requestId: "inv-1",
+          commands: [
+            {
+              name: "review",
+              description: "Review changes",
+              argumentHint: "[files]",
+              kind: "skill",
+              source: "skill",
+              scope: "project",
+              path: "/repo/.agents/skills/review",
+            },
+          ],
+          error: null,
+        },
+      },
+      {
+        type: "chief.session.list.response",
+        payload: {
+          requestId: "list-1",
+          provider: "pi",
+          sessions: [
+            {
+              id: "session-native",
+              providerHandleId: "/tmp/session-native.jsonl",
+              agentId: "agt_chief",
+              title: "Chief",
+              messageCount: 3,
+              modifiedAt: "2026-12-03T00:00:00Z",
+              active: true,
+              main: true,
+              archived: false,
+            },
+          ],
+          archivedCount: 0,
+          error: null,
+        },
+      },
+      {
+        type: "chief.session.manage.response",
+        payload: {
+          requestId: "manage-1",
+          action: "archive",
+          sessionKey: "telegram:42",
+          sessionId: null,
+          count: 2,
+          error: null,
+        },
+      },
+    ];
+    for (const message of responses) {
+      expect(SessionOutboundMessageSchema.safeParse(message).success, message.type).toBe(true);
+      expect(
+        GeneratedWSOutboundMessageSchema.safeParse({ type: "session", message }).success,
+        message.type,
       ).toBe(true);
     }
   });

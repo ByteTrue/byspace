@@ -43,6 +43,15 @@ function schemaPaths(schema) {
   return paths;
 }
 
+test("published Chief schema accepts custom provider configuration", () => {
+  const schema = JSON.parse(read("web/public/schemas/byspace.config.v1.json"));
+  const chief = schema.properties.daemon?.properties?.chief ?? schema.properties.chief;
+  assert.ok(chief, "Chief schema exists");
+  assert.equal(chief.properties.provider.enum, undefined, "derived provider ids are not an enum");
+  assert.equal(chief.properties.workspace?.type, "string");
+  assert.equal(chief.properties.providerOptions?.type, "object");
+});
+
 test("every daemon setting path exists in the published config schema", () => {
   const source = read("internal/server/config_reload.go");
   const reloadable = [...literalBody(source, "var reloadablePaths").matchAll(/"([^"]+)"/g)].map(

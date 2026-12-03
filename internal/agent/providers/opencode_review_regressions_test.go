@@ -70,7 +70,7 @@ func TestOpenCodeV2CommandsAndMCPUseCurrentAPI(t *testing.T) {
 	s := newOpenCodeEventFixture()
 	s.baseURL, s.httpClient, s.version = server.URL, server.Client(), 2
 	commands := s.listCommandsFromServer(context.Background())
-	if len(commands) != 1 || commands[0].Name != "review" || commands[0].ArgumentHint != "[path]" || commands[0].Source != "skill" {
+	if len(commands) != 1 || commands[0].Name != "review" || commands[0].ArgumentHint != "[path]" || commands[0].Source != "skill" || commands[0].Kind != "skill" {
 		t.Fatalf("commands = %#v", commands)
 	}
 	s.mcpServers = map[string]sdk.MCPServerConfig{"demo": {Type: "stdio", Command: "demo"}}
@@ -79,6 +79,76 @@ func TestOpenCodeV2CommandsAndMCPUseCurrentAPI(t *testing.T) {
 	}
 	if mcpMethod != http.MethodPut || mcpBody["location"] != nil || mcpBody["config"] == nil {
 		t.Fatalf("method=%q body=%v", mcpMethod, mcpBody)
+	}
+}
+
+func TestOpenCodeV2CommandsIncludeNativeSkills(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/command":
+			_, _ = w.Write([]byte(`{"data":[{"name":"review","description":"Review","source":"prompt"}]}`))
+		case "/api/skill":
+			if got := r.URL.Query().Get("location[directory]"); got != "/repo" {
+				t.Errorf("skill directory = %q", got)
+			}
+			_, _ = w.Write([]byte(`[{"name":"project-skill","description":"Project","location":"/repo/.agents/skills/project/SKILL.md"},{"name":"global-skill","description":"Global","location":"/Users/test/.agents/skills/global/SKILL.md"}]`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	s := newOpenCodeEventFixture()
+	s.baseURL, s.httpClient, s.version, s.cwd = server.URL, server.Client(), 2, "/repo"
+	commands, err := s.GetCommands(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	byName := make(map[string]sdk.SlashCommand, len(commands))
+	for _, command := range commands {
+		byName[command.Name] = command
+	}
+	if got := byName["project-skill"]; got.Kind != "skill" || got.Scope != "project" || got.Path != "/repo/.agents/skills/project/SKILL.md" {
+		t.Fatalf("project skill = %#v", got)
+	}
+	if got := byName["global-skill"]; got.Kind != "skill" || got.Scope != "user" {
+		t.Fatalf("global skill = %#v", got)
+	}
+}
+
+func TestOpenCodeProviderAgentIsIndependentFromPermissionMode(t *testing.T) {
+	agentBodies := make(chan map[string]any, 2)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/session/session-1/agent":
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			agentBodies <- body
+			_, _ = w.Write([]byte("{}"))
+		case "/api/session/session-1/prompt":
+			_, _ = w.Write([]byte("{}"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	s, err := newOpenCodeV2Session(LaunchConfig{
+		Cwd: "/repo", SessionHandle: "session-1", ModeID: "plan",
+		ProviderOptions: map[string]any{"agent": "reviewer"},
+	}, server.URL, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.dispatchOpenCodePrompt(context.Background(), "hello", nil, nil, "queue"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case body := <-agentBodies:
+		if body["agent"] != "reviewer" {
+			t.Fatalf("agent = %v, want reviewer instead of permission mode plan", body["agent"])
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("provider agent was not applied")
 	}
 }
 

@@ -481,6 +481,8 @@ func BuildAvailableProviders(piCommandOverride string) []map[string]any {
 
 // LaunchConfig holds the parameters needed to start any provider session.
 type LaunchConfig struct {
+	// NoSession starts a provider session without writing or resuming native conversation history.
+	NoSession        bool
 	Provider         string
 	CommandOverride  string
 	Cwd              string
@@ -576,6 +578,7 @@ func StartProviderSession(cfg LaunchConfig) (ManagedSession, error) {
 			Session:          cfg.SessionHandle,
 			ExtensionPaths:   []string{extPath},
 			HomeDir:          cfg.HomeDir,
+			NoSession:        cfg.NoSession,
 		})
 		if err != nil {
 			extCleanup()

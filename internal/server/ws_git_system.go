@@ -1095,12 +1095,13 @@ func (s *Server) handleAgentParityOps(ctx context.Context, sink frameSink, msgTy
 		})
 
 	case "refresh_agent_request":
-		// Refreshing is the client's "reload this agent from disk" call. Two things the Node daemon
+		// Refreshing is the client's "reload this agent from disk" call. Three things the Node daemon
 		// did here and this port dropped, both of which the restore flow depends on:
 		//
 		//   - An archived agent is unarchived first. Restore calls refresh after recreating the
 		//     workspace, and the agent was archived together with it; without this the record stays
 		//     archived and the row the user just restored is still history.
+		//   - A loaded provider is relaunched so it discovers MCP servers and skills again.
 		//   - Failures are reported. The old code returned silently, so a client waiting for
 		//     agent_refreshed hung until its own timeout and the cause never reached the log.
 		if _, archiveErr := s.unarchiveAgent(ctx, base.AgentID); archiveErr != nil {
@@ -1112,7 +1113,13 @@ func (s *Server) handleAgentParityOps(ctx context.Context, sink frameSink, msgTy
 			})
 			return
 		}
+		s.mu.Lock()
+		_, wasLoaded := s.agents[base.AgentID]
+		s.mu.Unlock()
 		mp, err := s.ensureAgentLoaded(base.AgentID)
+		if err == nil && wasLoaded {
+			mp, err = s.restartAgentSession(ctx, mp)
+		}
 		if err != nil {
 			_ = sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
 				"requestId":   base.RequestID,

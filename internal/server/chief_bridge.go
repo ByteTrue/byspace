@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 	"sync"
@@ -17,6 +19,7 @@ import (
 	"encoding/hex"
 	agentlabels "github.com/ByteTrue/byspace/internal/agent/labels"
 	"github.com/ByteTrue/byspace/internal/agent/pi"
+	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
 	"github.com/ByteTrue/byspace/internal/chief"
 	"github.com/ByteTrue/byspace/internal/store"
@@ -36,6 +39,17 @@ type chiefBridge struct {
 	closed       bool
 }
 
+type chiefTurnResult struct {
+	text string
+	err  error
+}
+
+type chiefCommandPlatform interface {
+	Reply(context.Context, chief.TelegramReplyContext, string) error
+	SendWithButtons(context.Context, chief.TelegramReplyContext, string, [][]chief.ButtonOption) error
+	StartTyping(context.Context, chief.TelegramReplyContext) func()
+}
+
 type chiefTelegramStream struct {
 	agentID        string
 	sessionKey     string
@@ -49,7 +63,8 @@ type chiefTelegramStream struct {
 	showTools      bool
 	sentTools      map[string]bool
 	suppressOutput bool
-	doneCh         chan string
+	muteTelegram   bool
+	doneCh         chan chiefTurnResult
 }
 
 func newChiefBridge(srv *Server) *chiefBridge {
@@ -64,6 +79,9 @@ func (b *chiefBridge) workspaceDir() string {
 	if b.srv == nil || b.srv.homeDir == "" {
 		return ""
 	}
+	if configured := b.loadConfig().Workspace; configured != "" {
+		return configured
+	}
 	return filepath.Join(b.srv.homeDir, store.HomeWorkspaceDirName)
 }
 
@@ -71,9 +89,7 @@ func (b *chiefBridge) loadConfig() chief.Config {
 	var raw map[string]any
 	if b.srv != nil && b.srv.store != nil {
 		if cfg := b.srv.store.LoadDaemonConfig(); cfg != nil {
-			if daemonRaw, ok := cfg["daemon"].(map[string]any); ok && daemonRaw != nil {
-				raw, _ = daemonRaw["chief"].(map[string]any)
-			}
+			raw, _ = cfg["chief"].(map[string]any)
 		}
 	}
 	return chief.ParseConfigMap(raw)
@@ -198,31 +214,44 @@ func (b *chiefBridge) ApplyConfig() {
 
 func (b *chiefBridge) syncMainAgentConfig(rec store.AgentRecord, cfg chief.Config) {
 	changed := false
-	if cfg.Provider != "" && rec.Provider != cfg.Provider {
+	provider := b.resolveChiefProvider(cfg.Provider)
+	if provider != "" && rec.Provider != provider {
 		// Only update provider if agent has no active runtime session yet
 		b.srv.mu.Lock()
 		loaded := b.srv.agents[rec.ID]
 		b.srv.mu.Unlock()
 		if loaded == nil {
-			rec.Provider = cfg.Provider
+			rec.Provider = provider
 			changed = true
 		}
 	}
 	if rec.Config == nil {
 		rec.Config = &store.AgentConfig{}
 	}
-	if cfg.Model != "" && (rec.Config.Model == nil || *rec.Config.Model != cfg.Model) {
-		m := cfg.Model
-		rec.Config.Model = &m
+	if !reflect.DeepEqual(rec.Config.ProviderOptions, cfg.ProviderOptions) {
+		rec.Config.ProviderOptions = cfg.ProviderOptions
 		changed = true
 	}
-	if cfg.Thinking != "" && (rec.Config.ThinkingOptionID == nil || *rec.Config.ThinkingOptionID != cfg.Thinking) {
-		t := cfg.Thinking
-		rec.Config.ThinkingOptionID = &t
+	var model *string
+	if cfg.Model != "" {
+		value := cfg.Model
+		model = &value
+	}
+	if !reflect.DeepEqual(rec.Config.Model, model) {
+		rec.Config.Model = model
+		changed = true
+	}
+	var thinking *string
+	if cfg.Thinking != "" {
+		value := cfg.Thinking
+		thinking = &value
+	}
+	if !reflect.DeepEqual(rec.Config.ThinkingOptionID, thinking) {
+		rec.Config.ThinkingOptionID = thinking
 		changed = true
 	}
 	if cfg.Mode != "" {
-		normMode := strings.TrimSpace(cfg.Mode)
+		normMode := b.chiefModeForProvider(provider, cfg.Mode)
 		if rec.Config.ModeID == nil || *rec.Config.ModeID != normMode {
 			rec.Config.ModeID = &normMode
 			changed = true
@@ -256,10 +285,13 @@ func (b *chiefBridge) homeWorkspace() (*store.WorkspaceRecord, error) {
 		}
 		return nil, nil
 	}
-	if ws, err := findHome(); err != nil || ws != nil {
-		return ws, err
+	desiredCwd := b.workspaceDir()
+	if ws, err := findHome(); err != nil {
+		return nil, err
+	} else if ws != nil && filepath.Clean(ws.Cwd) == filepath.Clean(desiredCwd) {
+		return ws, nil
 	}
-	if err := b.srv.store.EnsureHomeWorkspace(b.srv.serverID); err != nil {
+	if err := b.srv.store.EnsureHomeWorkspaceAt(b.srv.serverID, desiredCwd); err != nil {
 		return nil, err
 	}
 	return findHome()
@@ -334,15 +366,37 @@ func (b *chiefBridge) resolveMainAgent() (*store.AgentRecord, bool, error) {
 	return &rec, true, nil
 }
 
+func (b *chiefBridge) resolveChiefProvider(provider string) string {
+	provider = chief.NormalizeProvider(provider)
+	spec, _ := providers.ProviderSpecForLaunch(provider, b.srv.providerConfigFor(provider))
+	if spec.Protocol == "pi-rpc" || spec.Protocol == "opencode-http" {
+		return provider
+	}
+	return "pi"
+}
+
+func (b *chiefBridge) chiefModeForProvider(provider, modeID string) string {
+	modeID = strings.TrimSpace(modeID)
+	spec, _ := providers.ProviderSpecForLaunch(provider, b.srv.providerConfigFor(provider))
+	if spec.Protocol != "opencode-http" {
+		return modeID
+	}
+	switch strings.ToLower(modeID) {
+	case "", "default", "yolo", "auto", "force", "bypasspermissions", "build":
+		return "build"
+	case "plan":
+		return "plan"
+	default:
+		return modeID
+	}
+}
+
 func (b *chiefBridge) buildChiefAgentRecord(ws *store.WorkspaceRecord, title string, labels map[string]string) store.AgentRecord {
 	cfg := b.loadConfig()
-	provider := cfg.Provider
-	if provider != "pi" && provider != "opencode" {
-		provider = "pi"
-	}
+	provider := b.resolveChiefProvider(cfg.Provider)
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	normMode := strings.TrimSpace(cfg.Mode)
-	agentCfg := &store.AgentConfig{}
+	normMode := b.chiefModeForProvider(provider, cfg.Mode)
+	agentCfg := &store.AgentConfig{ProviderOptions: cfg.ProviderOptions}
 	if normMode != "" {
 		agentCfg.ModeID = &normMode
 	}
@@ -367,6 +421,23 @@ func (b *chiefBridge) buildChiefAgentRecord(ws *store.WorkspaceRecord, title str
 		Labels:         labels,
 		Config:         agentCfg,
 	}
+}
+
+func (b *chiefBridge) loadSessionForKey(sessionKey string) (*managedPi, error) {
+	if sessionKey == "" || sessionKey == "main" {
+		return b.loadMainSession()
+	}
+	for _, rec := range b.listChiefAgents() {
+		if rec.Labels[agentlabels.ChiefSessionKeyLabel] != sessionKey {
+			continue
+		}
+		mp, err := b.srv.ensureAgentLoaded(rec.ID)
+		if err != nil {
+			return nil, fmt.Errorf("load Chief session %s: %w", sessionKey, err)
+		}
+		return mp, nil
+	}
+	return nil, fmt.Errorf("Chief session key not found: %s", sessionKey)
 }
 
 func (b *chiefBridge) loadMainSession() (*managedPi, error) {
@@ -638,14 +709,14 @@ func (b *chiefBridge) OnAgentTurnCompleted(rec store.AgentRecord, finalText stri
 	}
 	if st.doneCh != nil {
 		select {
-		case st.doneCh <- finalText:
+		case st.doneCh <- chiefTurnResult{text: finalText}:
 		default:
 		}
 	}
 	if st.suppressOutput && strings.TrimSpace(finalText) == "HEARTBEAT_OK" {
 		return
 	}
-	if tg != nil && strings.TrimSpace(finalText) != "" {
+	if tg != nil && !st.muteTelegram && strings.TrimSpace(finalText) != "" {
 		ctx := context.Background()
 		if st.preview != nil && len([]rune(finalText)) <= 4000 {
 			_ = tg.UpdateMessage(ctx, st.preview, finalText)
@@ -668,12 +739,15 @@ func (b *chiefBridge) OnAgentTurnFailed(rec store.AgentRecord, errMsg string) {
 		st.stopTyping()
 	}
 	if st.doneCh != nil {
+		if errMsg == "" {
+			errMsg = "Chief turn failed"
+		}
 		select {
-		case st.doneCh <- "":
+		case st.doneCh <- chiefTurnResult{err: errors.New(errMsg)}:
 		default:
 		}
 	}
-	if tg != nil && errMsg != "" {
+	if tg != nil && !st.muteTelegram && errMsg != "" {
 		_ = tg.Reply(context.Background(), st.replyCtx, "❌ Error: "+errMsg)
 	}
 }
@@ -691,15 +765,23 @@ func (b *chiefBridge) OnAgentTurnCanceled(rec store.AgentRecord) {
 	}
 	if st.doneCh != nil {
 		select {
-		case st.doneCh <- "":
+		case st.doneCh <- chiefTurnResult{err: errors.New("Chief turn canceled")}:
 		default:
 		}
 	}
 }
 
 func (b *chiefBridge) handleTelegramMessage(p *chief.TelegramPlatform, msg *chief.TelegramMessage) {
+	b.handleTelegramPrompt(p, msg)
+}
+
+func (b *chiefBridge) handleTelegramPrompt(p chiefCommandPlatform, msg *chief.TelegramMessage) {
+	b.handleTelegramText(p, msg, true)
+}
+
+func (b *chiefBridge) handleTelegramText(p chiefCommandPlatform, msg *chief.TelegramMessage, dispatchCommand bool) {
 	text := strings.TrimSpace(msg.Content)
-	if strings.HasPrefix(text, "/") && len(msg.Images) == 0 && len(msg.Files) == 0 {
+	if dispatchCommand && strings.HasPrefix(text, "/") && len(msg.Images) == 0 && len(msg.Files) == 0 {
 		if b.handleTelegramCommand(p, msg, text) {
 			return
 		}
@@ -795,7 +877,54 @@ func (b *chiefBridge) handleTelegramMessage(p *chief.TelegramPlatform, msg *chie
 	b.srv.appendSubmittedPromptRow(mp.record, mp.session, clientMsgID, promptText)
 }
 
-func (b *chiefBridge) handleTelegramCommand(p *chief.TelegramPlatform, msg *chief.TelegramMessage, text string) bool {
+func (b *chiefBridge) nativeCommandsForTelegram(sessionKey string) ([]sdk.SlashCommand, error) {
+	rec, err := b.activeAgentForSessionKey(sessionKey)
+	if err != nil {
+		return nil, err
+	}
+	commands, errText := b.srv.listCommands(context.Background(), rec.ID, nil)
+	if errText != nil {
+		return nil, fmt.Errorf("%v", errText)
+	}
+	return commands, nil
+}
+
+func (b *chiefBridge) sendTelegramCommandPrompt(p chiefCommandPlatform, msg *chief.TelegramMessage, prompt string) {
+	promptMsg := *msg
+	promptMsg.Content = prompt
+	promptMsg.Images = nil
+	promptMsg.Files = nil
+	b.handleTelegramText(p, &promptMsg, false)
+}
+
+func sanitizeChiefTelegramCommandName(raw string) string {
+	lowered := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(raw, "/")))
+	lowered = strings.ReplaceAll(lowered, "-", "_")
+	var out strings.Builder
+	previousUnderscore := false
+	for _, r := range lowered {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			out.WriteRune(r)
+			previousUnderscore = false
+		} else if r == '_' && !previousUnderscore && out.Len() > 0 {
+			out.WriteRune('_')
+			previousUnderscore = true
+		} else if (r >= 'A' && r <= 'Z') || r > 127 {
+			return ""
+		}
+	}
+	result := strings.Trim(out.String(), "_")
+	if len(result) > 32 {
+		result = strings.TrimRight(result[:32], "_")
+	}
+	return result
+}
+
+func isChiefNativeSkill(command sdk.SlashCommand) bool {
+	return command.Kind == "skill" || command.Source == "skill"
+}
+
+func (b *chiefBridge) handleTelegramCommand(p chiefCommandPlatform, msg *chief.TelegramMessage, text string) bool {
 	ctx := context.Background()
 	fields := strings.Fields(text)
 	if len(fields) == 0 {
@@ -814,17 +943,21 @@ func (b *chiefBridge) handleTelegramCommand(p *chief.TelegramPlatform, msg *chie
 			"**核心控制：**\n" +
 			"• `/status` — 查看当前状态与快捷控制面板\n" +
 			"• `/agent [pi|opencode]` — 查看或切换底层 Harness\n" +
-			"• `/model [provider/model]` — 查看或切换模型\n" +
-			"• `/reasoning [level]` — 切换思考强度 (off/minimal/low/medium/high/xhigh)\n" +
-			"• `/skills` — 列出所有可用 Skills\n" +
+			"• `/model [provider/model|page N]` — 模型目录与分页选择\n" +
+			"• `/reasoning [level]` — 查看当前模型支持的思考强度\n" +
+			"• `/skills` — 列出原生工作区与全局 Skills\n" +
+			"• `/commands` — 列出当前 Harness 原生命令\n" +
+			"• `/skill <name> [args]` — 直接触发 Skill\n" +
+			"• `/run_cmd <name> [args]` — 直接触发原生命令\n" +
+			"• `/compact [instructions]` — 压缩当前会话上下文\n" +
 			"• `/stop` — 停止当前正在生成的回复\n\n" +
 			"**会话管理（常驻主会话 + 临时支线）：**\n" +
 			"• `/main` — 回到**常驻主会话**（永不丢失长期上下文）\n" +
 			"• `/new [标题]` — 开启一个**临时支线会话**处理独立任务\n" +
-			"• `/list` — 查看所有会话\n" +
+			"• `/list [all]` — 查看会话与已归档会话\n" +
 			"• `/switch <id>` — 切换到指定会话\n" +
-			"• `/archive [all|side|<id>]` — 归档支线会话\n" +
-			"• `/reload` — 重载 SOUL.md / USER.md / MEMORY.md 到 AGENTS.md\n\n" +
+			"• `/archive [others|7d|<id>|unarchive]` — 归档或恢复会话\n" +
+			"• `/reload` — 重载工作区上下文与 MCP/Skills\n\n" +
 			"**主动性与记忆：**\n" +
 			"• `/cron` — 查看定时任务\n" +
 			"• `/heartbeat [run|pause|resume]` — 查看或立即触发 Heartbeat\n" +
@@ -839,6 +972,7 @@ func (b *chiefBridge) handleTelegramCommand(p *chief.TelegramPlatform, msg *chie
 		cfg := b.cfg
 		hb := b.heartbeat
 		ds := b.dream
+		cs := b.cronStore
 		b.mu.Unlock()
 		roleTag := "🌿 临时支线会话"
 		sessID := "none"
@@ -874,18 +1008,27 @@ func (b *chiefBridge) handleTelegramCommand(p *chief.TelegramPlatform, msg *chie
 		if ds != nil {
 			dreamLine = ds.StatusText()
 		}
-		statusText := fmt.Sprintf("📊 **Chief Status**\n• Harness: `%s`\n• Model: `%s`\n• Thinking: `%s`\n• Workspace: `%s`\n• Session Role: %s\n• Active Session: `%s`\n\n%s\n\n%s",
-			provider, model, thinking, b.workspaceDir(), roleTag, sessID, hbLine, dreamLine)
+		cronCount := 0
+		if cs != nil {
+			cronCount = len(cs.List())
+		}
+		statusText := fmt.Sprintf("📊 **Chief Status**\n• Harness: `%s`\n• Model: `%s`\n• Thinking: `%s`\n• Workspace: `%s`\n• Session Role: %s\n• Active Session: `%s`\n• ⏰ Cron Jobs: %d\n\n%s\n\n%s",
+			provider, model, thinking, b.workspaceDir(), roleTag, sessID, cronCount, hbLine, dreamLine)
 		buttons := [][]chief.ButtonOption{
 			{
-				{Text: "🏠 常驻主会话", Data: "cmd:/main"},
-				{Text: "🌿 新建支线", Data: "cmd:/new"},
-				{Text: "📋 会话列表", Data: "cmd:/list"},
+				{Text: "🧠 模型", Data: "cmd:/model"},
+				{Text: "🎚 思考强度", Data: "cmd:/reasoning"},
+				{Text: "🤖 Agent", Data: "cmd:/agent"},
 			},
 			{
-				{Text: "🤖 切换 Agent", Data: "cmd:/agent"},
-				{Text: "🧠 思考强度", Data: "cmd:/reasoning"},
-				{Text: "🌙 立即 Dream", Data: "cmd:/dream run"},
+				{Text: "📋 会话列表", Data: "cmd:/list"},
+				{Text: "🏠 常驻主会话", Data: "cmd:/main"},
+				{Text: "🛠 Skills", Data: "cmd:/skills"},
+			},
+			{
+				{Text: "🔄 Reload", Data: "cmd:/reload"},
+				{Text: "🗜 Compact", Data: "cmd:/compact"},
+				{Text: "🌙 Dream", Data: "cmd:/dream run"},
 			},
 		}
 		_ = p.SendWithButtons(ctx, msg.ReplyCtx, statusText, buttons)
@@ -911,75 +1054,37 @@ func (b *chiefBridge) handleTelegramCommand(p *chief.TelegramPlatform, msg *chie
 		return true
 
 	case "/list", "/sessions":
-		agents := b.listChiefAgents()
-		if len(agents) == 0 {
-			_ = p.Reply(ctx, msg.ReplyCtx, "No active Chief sessions.")
-			return true
-		}
-		var sb strings.Builder
-		sb.WriteString("📋 **Chief Sessions:**\n")
-		var buttons [][]chief.ButtonOption
-		for i, a := range agents {
-			tag := "🌿"
-			if agentlabels.IsChiefMainSession(a.Labels) {
-				tag = "🏠 [主会话]"
-			}
-			activeMark := ""
-			if a.Labels != nil && a.Labels[agentlabels.ChiefSessionKeyLabel] == msg.SessionKey {
-				activeMark = " 👈 *(当前)*"
-			}
-			title := a.ID
-			if a.Title != nil && *a.Title != "" {
-				title = *a.Title
-			}
-			sb.WriteString(fmt.Sprintf("%d. %s `%s` — %s%s\n", i+1, tag, a.ID[:8], title, activeMark))
-			buttons = append(buttons, []chief.ButtonOption{
-				{Text: fmt.Sprintf("切换: %s (%s)", title, a.ID[:6]), Data: "cmd:/switch " + a.ID},
-			})
-		}
-		buttons = append(buttons, []chief.ButtonOption{
-			{Text: "🧹 归档全部支线会话", Data: "cmd:/archive side"},
-		})
-		_ = p.SendWithButtons(ctx, msg.ReplyCtx, sb.String(), buttons)
+		b.handleTelegramSessionList(p, msg, len(args) > 0 && strings.EqualFold(args[0], "all"))
 		return true
 
 	case "/switch":
 		if len(args) == 0 {
-			_ = p.Reply(ctx, msg.ReplyCtx, "Usage: `/switch <session_id>`")
+			_ = p.Reply(ctx, msg.ReplyCtx, "Usage: /switch <session_id>")
 			return true
 		}
-		target, err := b.switchSessionKeyToAgent(msg.SessionKey, args[0])
+		target, err := b.switchTelegramSession(msg.SessionKey, args[0])
 		if err != nil {
 			_ = p.Reply(ctx, msg.ReplyCtx, "❌ "+err.Error())
 			return true
 		}
-		_ = p.Reply(ctx, msg.ReplyCtx, fmt.Sprintf("✅ Switched to session `%s`.", target.ID))
+		_ = p.Reply(ctx, msg.ReplyCtx, fmt.Sprintf("✅ Switched to session %s.", target.ID))
 		return true
 
 	case "/archive":
-		targetArg := "side"
+		targetArg := ""
 		if len(args) > 0 {
 			targetArg = args[0]
 		}
-		agents := b.listChiefAgents()
-		now := time.Now().UTC().Format(time.RFC3339Nano)
-		count := 0
-		for _, a := range agents {
-			if agentlabels.IsChiefMainSession(a.Labels) {
-				continue
-			}
-			if targetArg == "all" || targetArg == "side" || strings.HasPrefix(a.ID, targetArg) {
-				archived := store.BuildArchivedAgentRecord(a, now)
-				_ = b.srv.store.UpsertAgent(archived)
-				b.srv.broadcastAgentUpdate(archived)
-				b.srv.broadcastSessionMsg("agent_archived", map[string]any{"agentId": a.ID, "archivedAt": now})
-				count++
-			}
+		count, err := b.archiveTelegramSessions(msg.SessionKey, targetArg)
+		if err != nil {
+			_ = p.Reply(ctx, msg.ReplyCtx, "⚠️ 归档操作失败: "+err.Error())
+			return true
 		}
-		if mainRec, err := b.EnsureMainAgent(); err == nil && mainRec != nil {
-			_, _ = b.switchSessionKeyToAgent(msg.SessionKey, mainRec.ID)
+		if strings.EqualFold(targetArg, "unarchive") {
+			_ = p.Reply(ctx, msg.ReplyCtx, fmt.Sprintf("♻️ 已恢复 %d 个归档会话。", count))
+			return true
 		}
-		_ = p.Reply(ctx, msg.ReplyCtx, fmt.Sprintf("🧹 Archived %d side session(s) and returned to Main session.", count))
+		_ = p.Reply(ctx, msg.ReplyCtx, fmt.Sprintf("📦 已归档 %d 个会话（常驻主会话与当前会话已自动保护）。", count))
 		return true
 
 	case "/stop":
@@ -1031,62 +1136,142 @@ func (b *chiefBridge) handleTelegramCommand(p *chief.TelegramPlatform, msg *chie
 		return true
 
 	case "/model":
-		if len(args) == 0 {
-			_ = p.Reply(ctx, msg.ReplyCtx, fmt.Sprintf("Current model: `%s`\nUsage: `/model <provider/model>`", b.loadConfig().Model))
-			return true
-		}
-		mName := strings.TrimSpace(rawArgs)
-		b.updateChiefConfigField("model", mName)
-		if rec, _ := b.activeAgentForSessionKey(msg.SessionKey); rec != nil {
-			if rec.Config == nil {
-				rec.Config = &store.AgentConfig{}
-			}
-			rec.Config.Model = &mName
-			_ = b.srv.store.UpsertAgent(*rec)
-			b.srv.broadcastAgentUpdate(*rec)
-		}
-		_ = p.Reply(ctx, msg.ReplyCtx, fmt.Sprintf("✅ Model updated to `%s`.", mName))
+		b.handleTelegramModel(p, msg, rawArgs)
 		return true
 
 	case "/reasoning", "/thinking":
-		if len(args) == 0 {
-			buttons := [][]chief.ButtonOption{
-				{{Text: "off", Data: "cmd:/reasoning off"}, {Text: "minimal", Data: "cmd:/reasoning minimal"}, {Text: "low", Data: "cmd:/reasoning low"}},
-				{{Text: "medium", Data: "cmd:/reasoning medium"}, {Text: "high", Data: "cmd:/reasoning high"}, {Text: "xhigh", Data: "cmd:/reasoning xhigh"}},
-			}
-			_ = p.SendWithButtons(ctx, msg.ReplyCtx, fmt.Sprintf("Current thinking level: `%s`", b.loadConfig().Thinking), buttons)
-			return true
-		}
-		level := strings.ToLower(strings.TrimSpace(args[0]))
-		b.updateChiefConfigField("thinking", level)
-		if rec, _ := b.activeAgentForSessionKey(msg.SessionKey); rec != nil {
-			if rec.Config == nil {
-				rec.Config = &store.AgentConfig{}
-			}
-			rec.Config.ThinkingOptionID = &level
-			_ = b.srv.store.UpsertAgent(*rec)
-			b.srv.broadcastAgentUpdate(*rec)
-		}
-		_ = p.Reply(ctx, msg.ReplyCtx, fmt.Sprintf("✅ Thinking level updated to `%s`.", level))
+		b.handleTelegramReasoning(p, msg, rawArgs)
 		return true
 
 	case "/skills":
-		skills := chief.DiscoverWorkspaceSkills(b.workspaceDir())
-		if len(skills) == 0 {
-			_ = p.Reply(ctx, msg.ReplyCtx, "No skills found in workspace.")
+		commands, err := b.nativeCommandsForTelegram(msg.SessionKey)
+		if err != nil {
+			_ = p.Reply(ctx, msg.ReplyCtx, "⚠️ 查询 Harness Skills 失败: "+err.Error())
+			return true
+		}
+		var projectSkills, globalSkills []sdk.SlashCommand
+		for _, command := range commands {
+			if !isChiefNativeSkill(command) {
+				continue
+			}
+			if command.Scope == "project" {
+				projectSkills = append(projectSkills, command)
+			} else {
+				globalSkills = append(globalSkills, command)
+			}
+		}
+		if len(projectSkills)+len(globalSkills) == 0 {
+			_ = p.Reply(ctx, msg.ReplyCtx, "📭 当前 Harness 未发现可用 Skills。")
 			return true
 		}
 		var sb strings.Builder
-		sb.WriteString(fmt.Sprintf("🧩 **Workspace Skills (%d):**\n", len(skills)))
-		for _, sk := range skills {
-			sb.WriteString(fmt.Sprintf("• `%s` — %s\n", sk.Name, sk.Description))
+		sb.WriteString(fmt.Sprintf("🛠 **可用 Skills (%d)**\n💡 直接发送下方 `/命令` 即可触发：\n", len(projectSkills)+len(globalSkills)))
+		writeSkills := func(title string, skills []sdk.SlashCommand) {
+			if len(skills) == 0 {
+				return
+			}
+			sb.WriteString(fmt.Sprintf("\n%s **(%d)**\n", title, len(skills)))
+			for _, skill := range skills {
+				name := sanitizeChiefTelegramCommandName(skill.Name)
+				if name == "" {
+					name = skill.Name
+				}
+				sb.WriteString(fmt.Sprintf("• /%s — %s\n", name, skill.Description))
+			}
 		}
+		writeSkills("🏠 工作区 Skills", projectSkills)
+		writeSkills("🌐 全局 Skills", globalSkills)
 		_ = p.Reply(ctx, msg.ReplyCtx, sb.String())
 		return true
 
+	case "/skill":
+		if rawArgs == "" {
+			_ = p.Reply(ctx, msg.ReplyCtx, "用法: `/skill <skill-name> [参数]`，或发送 `/skills` 点选。")
+			return true
+		}
+		skillFields := strings.Fields(rawArgs)
+		skillName := strings.TrimPrefix(skillFields[0], "skill:")
+		rest := strings.TrimSpace(strings.TrimPrefix(rawArgs, skillFields[0]))
+		rec, err := b.activeAgentForSessionKey(msg.SessionKey)
+		if err != nil {
+			_ = p.Reply(ctx, msg.ReplyCtx, "❌ Failed to resolve Chief session: "+err.Error())
+			return true
+		}
+		prompt := "/" + skillName
+		if rec.Provider == "pi" {
+			prompt = "/skill:" + skillName
+		}
+		if rest != "" {
+			prompt += " " + rest
+		}
+		b.sendTelegramCommandPrompt(p, msg, prompt)
+		return true
+
+	case "/commands":
+		commands, err := b.nativeCommandsForTelegram(msg.SessionKey)
+		if err != nil {
+			_ = p.Reply(ctx, msg.ReplyCtx, "⚠️ 查询原生命令失败: "+err.Error())
+			return true
+		}
+		var sb strings.Builder
+		count := 0
+		for _, command := range commands {
+			if isChiefNativeSkill(command) {
+				continue
+			}
+			name := sanitizeChiefTelegramCommandName(command.Name)
+			if name == "" {
+				name = command.Name
+			}
+			sb.WriteString(fmt.Sprintf("• /%s (%s) — %s\n", name, command.Source, command.Description))
+			count++
+		}
+		if count == 0 {
+			_ = p.Reply(ctx, msg.ReplyCtx, "📭 当前 Harness 没有注册额外的扩展或模板命令。")
+			return true
+		}
+		_ = p.Reply(ctx, msg.ReplyCtx, fmt.Sprintf("⚡ **原生命令 (%d)**\n\n", count)+sb.String())
+		return true
+
+	case "/run_cmd":
+		if rawArgs != "" {
+			b.sendTelegramCommandPrompt(p, msg, "/"+strings.TrimPrefix(rawArgs, "/"))
+		}
+		return true
+
+	case "/compact":
+		rec, err := b.activeAgentForSessionKey(msg.SessionKey)
+		if err != nil {
+			_ = p.Reply(ctx, msg.ReplyCtx, "❌ Failed to resolve Chief session: "+err.Error())
+			return true
+		}
+		mp, err := b.srv.ensureAgentLoaded(rec.ID)
+		if err != nil {
+			_ = p.Reply(ctx, msg.ReplyCtx, "⚠️ Compact 失败: "+err.Error())
+			return true
+		}
+		if compactor, ok := mp.session.(interface {
+			Compact(context.Context, string) error
+		}); ok {
+			_ = p.Reply(ctx, msg.ReplyCtx, "🗜 正在压缩当前会话上下文...")
+			if err := compactor.Compact(ctx, rawArgs); err != nil {
+				_ = p.Reply(ctx, msg.ReplyCtx, "⚠️ Compact 失败: "+err.Error())
+			}
+			return true
+		}
+		prompt := "/compact"
+		if rawArgs != "" {
+			prompt += " " + rawArgs
+		}
+		b.sendTelegramCommandPrompt(p, msg, prompt)
+		return true
+
 	case "/reload":
-		_ = chief.SyncWorkspaceContext(b.workspaceDir())
-		_ = p.Reply(ctx, msg.ReplyCtx, "🔄 Reloaded `SOUL.md`, `USER.md`, and `memory/MEMORY.md` into `AGENTS.md`.")
+		if err := b.srv.reloadChiefSessions(ctx); err != nil {
+			_ = p.Reply(ctx, msg.ReplyCtx, "⚠️ Reload 失败: "+err.Error())
+			return true
+		}
+		_ = p.Reply(ctx, msg.ReplyCtx, "🔄 Chief 会话已重载，SOUL/USER/MEMORY、MCP 与 Skills 将在下一轮生效。")
 		return true
 
 	case "/memory":
@@ -1172,6 +1357,62 @@ func (b *chiefBridge) handleTelegramCommand(p *chief.TelegramPlatform, msg *chie
 		_ = p.Reply(ctx, msg.ReplyCtx, sb.String())
 		return true
 	}
+
+	rawCommand := strings.ToLower(strings.TrimPrefix(cmd, "/"))
+	sanitizedCommand := sanitizeChiefTelegramCommandName(rawCommand)
+	commands, err := b.nativeCommandsForTelegram(msg.SessionKey)
+	if err == nil {
+		commandByName := make(map[string]string)
+		skillByName := make(map[string]string)
+		for _, command := range commands {
+			names := []string{strings.ToLower(command.Name)}
+			if sanitized := sanitizeChiefTelegramCommandName(command.Name); sanitized != "" {
+				names = append(names, sanitized)
+			}
+			for _, name := range names {
+				if isChiefNativeSkill(command) {
+					skillByName[name] = command.Name
+				} else {
+					commandByName[name] = command.Name
+				}
+			}
+		}
+		if name := commandByName[rawCommand]; name != "" {
+			prompt := "/" + name
+			if rawArgs != "" {
+				prompt += " " + rawArgs
+			}
+			b.sendTelegramCommandPrompt(p, msg, prompt)
+			return true
+		}
+		if name := commandByName[sanitizedCommand]; name != "" {
+			prompt := "/" + name
+			if rawArgs != "" {
+				prompt += " " + rawArgs
+			}
+			b.sendTelegramCommandPrompt(p, msg, prompt)
+			return true
+		}
+		skillName := skillByName[rawCommand]
+		if skillName == "" {
+			skillName = skillByName[sanitizedCommand]
+		}
+		if skillName != "" {
+			rec, recErr := b.activeAgentForSessionKey(msg.SessionKey)
+			if recErr != nil {
+				return false
+			}
+			prompt := fmt.Sprintf("Use the %q skill.", skillName)
+			if rec.Provider == "pi" {
+				prompt = "/skill:" + skillName
+			}
+			if rawArgs != "" {
+				prompt += " " + rawArgs
+			}
+			b.sendTelegramCommandPrompt(p, msg, prompt)
+			return true
+		}
+	}
 	return false
 }
 
@@ -1188,12 +1429,20 @@ func (b *chiefBridge) updateChiefConfigField(key string, value any) {
 }
 
 func (b *chiefBridge) runCronJob(job *chief.CronJob) error {
-	mp, err := b.loadMainSession()
+	preamble := chief.MustReadEmbeddedTemplate("agent/cron_reminder.md")
+	prompt := strings.TrimSpace(preamble) + "\n\nScheduled Task (" + job.Description + "):\n" + job.Prompt
+	sessionKey := strings.TrimSpace(job.SessionKey)
+	if sessionKey == "" {
+		sessionKey = strings.TrimSpace(b.loadConfig().Telegram.DefaultSessionKey)
+	}
+	if sessionKey == "" {
+		_, err := b.runEphemeralChiefTurn(context.Background(), prompt, job.Mute)
+		return err
+	}
+	mp, err := b.loadSessionForKey(sessionKey)
 	if err != nil {
 		return err
 	}
-	preamble := chief.MustReadEmbeddedTemplate("agent/cron_reminder.md")
-	prompt := strings.TrimSpace(preamble) + "\n\nScheduled Task (" + job.Description + "):\n" + job.Prompt
 	return b.promptMainSession(mp, prompt, job.Mute)
 }
 
@@ -1206,44 +1455,56 @@ func (b *chiefBridge) runHeartbeatPrompt(prompt string) error {
 }
 
 func (b *chiefBridge) runDreamPrompt(prompt string) (string, error) {
-	mp, err := b.loadMainSession()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	return b.runEphemeralChiefTurn(ctx, prompt, true)
+}
+
+func (b *chiefBridge) runEphemeralChiefTurn(ctx context.Context, prompt string, muteTelegram bool) (string, error) {
+	ws, err := b.homeWorkspace()
 	if err != nil {
 		return "", err
 	}
-	rec := mp.record
-	doneCh := make(chan string, 1)
-	b.mu.Lock()
-	b.streams[rec.ID] = &chiefTelegramStream{
-		agentID:        rec.ID,
-		suppressOutput: true,
-		doneCh:         doneCh,
-		sentTools:      make(map[string]bool),
+	if ws == nil {
+		return "", fmt.Errorf("Chief Home workspace is unavailable")
 	}
-	b.mu.Unlock()
-
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-	defer cancel()
-	clientMsgID := newMessageID()
-	mp.session.SetNextClientMessageID(clientMsgID)
-	if err := mp.session.Prompt(ctx, prompt, nil); err != nil {
-		b.mu.Lock()
-		delete(b.streams, rec.ID)
-		b.mu.Unlock()
+	rec := b.buildChiefAgentRecord(ws, "Chief temporary task", map[string]string{
+		agentlabels.ChiefEphemeralSessionLabel: "true",
+	})
+	rec.Persistence = &store.AgentPersistenceHandle{}
+	if err := b.srv.store.UpsertAgent(rec); err != nil {
 		return "", err
 	}
-	b.srv.appendSubmittedPromptRow(mp.record, mp.session, clientMsgID, prompt)
-	select {
-	case out := <-doneCh:
-		return out, nil
-	case <-ctx.Done():
-		return "", ctx.Err()
+	mp, err := b.srv.startOrGetPiAgent(rec)
+	if err != nil {
+		b.srv.discardCreatedAgent(nil, rec.ID)
+		return "", err
 	}
+	defer b.srv.discardCreatedAgent(mp, rec.ID)
+	return b.runChiefTurn(ctx, mp, prompt, muteTelegram)
 }
 
 func (b *chiefBridge) promptMainSession(mp *managedPi, prompt string, muteTelegram bool) error {
-	ctx := context.Background()
+	_, err := b.runChiefTurn(context.Background(), mp, prompt, muteTelegram)
+	return err
+}
+
+func (b *chiefBridge) runChiefTurn(ctx context.Context, mp *managedPi, prompt string, muteTelegram bool) (string, error) {
 	rec := mp.record
+	doneCh := make(chan chiefTurnResult, 1)
+	stream := &chiefTelegramStream{
+		agentID:        rec.ID,
+		suppressOutput: true,
+		muteTelegram:   muteTelegram,
+		doneCh:         doneCh,
+		sentTools:      make(map[string]bool),
+	}
+
 	b.mu.Lock()
+	if existing := b.streams[rec.ID]; existing != nil && existing.doneCh != nil {
+		b.mu.Unlock()
+		return "", fmt.Errorf("Chief automatic turn already running for session %s", rec.ID)
+	}
 	cfg := b.cfg
 	tg := b.telegram
 	if !muteTelegram && tg != nil && cfg.Telegram.Enabled {
@@ -1252,27 +1513,35 @@ func (b *chiefBridge) promptMainSession(mp *managedPi, prompt string, muteTelegr
 			sk = chief.MakeTelegramSessionKey(cfg.Telegram.DefaultChatID, 0)
 		}
 		if rc, err := chief.ReconstructTelegramReplyCtx(sk); err == nil {
-			b.streams[rec.ID] = &chiefTelegramStream{
-				agentID:        rec.ID,
-				sessionKey:     sk,
-				replyCtx:       rc,
-				suppressOutput: true, // suppress HEARTBEAT_OK, send real reply on completion
-				sentTools:      make(map[string]bool),
-			}
+			stream.sessionKey = sk
+			stream.replyCtx = rc
 		}
 	}
+	b.streams[rec.ID] = stream
 	b.mu.Unlock()
 
+	cleanup := func() {
+		b.mu.Lock()
+		if b.streams[rec.ID] == stream {
+			delete(b.streams, rec.ID)
+		}
+		b.mu.Unlock()
+	}
 	clientMsgID := newMessageID()
 	mp.session.SetNextClientMessageID(clientMsgID)
 	if err := mp.session.Prompt(ctx, prompt, nil); err != nil {
-		b.mu.Lock()
-		delete(b.streams, rec.ID)
-		b.mu.Unlock()
-		return err
+		cleanup()
+		return "", err
 	}
 	b.srv.appendSubmittedPromptRow(mp.record, mp.session, clientMsgID, prompt)
-	return nil
+	select {
+	case result := <-doneCh:
+		return result.text, result.err
+	case <-ctx.Done():
+		cleanup()
+		_ = mp.session.Abort(context.Background())
+		return "", ctx.Err()
+	}
 }
 
 func (b *chiefBridge) StatusPayload(ensureMain bool) map[string]any {
@@ -1419,11 +1688,34 @@ func (s *Server) handleChiefGetStatus(ctx context.Context, sink frameSink, raw j
 	})
 }
 
+func (s *Server) reloadChiefSessions(ctx context.Context) error {
+	if err := chief.SyncWorkspaceContext(s.chief.workspaceDir()); err != nil {
+		return err
+	}
+	for _, rec := range s.chief.listChiefAgents() {
+		s.mu.Lock()
+		mp := s.agents[rec.ID]
+		if mp != nil && mp.session != nil {
+			// The persisted record is authoritative after a Chief workspace move or config patch.
+			// Restarting from managedPi's stale copy would reopen the old cwd and provider options.
+			mp.record = rec
+		}
+		s.mu.Unlock()
+		if mp != nil && mp.session != nil {
+			if _, err := s.restartAgentSession(ctx, mp); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 func (s *Server) handleChiefTrigger(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var req struct {
 		RequestID string `json:"requestId"`
 		Action    string `json:"action"`
 		Force     bool   `json:"force"`
+		Wait      bool   `json:"wait"`
 	}
 	_ = json.Unmarshal(raw, &req)
 	if s.chief == nil {
@@ -1468,11 +1760,25 @@ func (s *Server) handleChiefTrigger(ctx context.Context, sink frameSink, raw jso
 		ds := s.chief.dream
 		s.chief.mu.Unlock()
 		if ds != nil {
-			go func() {
-				_, _ = ds.Run(true)
+			if req.Wait {
+				var summary string
+				summary, runErr = ds.Run(true)
+				if runErr == nil {
+					msg = summary
+				}
 				s.chief.broadcastStatusUpdate()
-			}()
-			msg = "Dream consolidation started."
+			} else {
+				go func() {
+					_, _ = ds.Run(true)
+					s.chief.broadcastStatusUpdate()
+				}()
+				msg = "Dream consolidation started."
+			}
+		}
+	case "reload":
+		runErr = s.reloadChiefSessions(ctx)
+		if runErr == nil {
+			msg = "Chief providers reloaded; MCP and skills will apply on the next turn."
 		}
 	case "sync_context", "reload_context":
 		runErr = chief.SyncWorkspaceContext(s.chief.workspaceDir())

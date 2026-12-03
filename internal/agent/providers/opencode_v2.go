@@ -25,6 +25,7 @@ func newOpenCodeV2Session(cfg LaunchConfig, baseURL, password string) (*OpenCode
 		model:            cfg.Model,
 		modelProvider:    cfg.ModelProvider,
 		modeID:           cfg.ModeID,
+		providerAgent:    openCodeProviderAgent(cfg.ProviderOptions),
 		thinking:         cfg.ThinkingOptionID,
 		sessionID:        cfg.SessionHandle,
 		eventSubscribers: make(map[int]func(map[string]any)),

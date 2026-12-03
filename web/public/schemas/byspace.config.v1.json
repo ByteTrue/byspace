@@ -206,10 +206,13 @@
           "properties": {
             "provider": {
               "type": "string",
-              "enum": [
-                "pi",
-                "opencode"
-              ]
+              "minLength": 1
+            },
+            "workspace": {
+              "type": "string"
+            },
+            "providerOptions": {
+              "type": "object"
             },
             "model": {
               "type": "string"

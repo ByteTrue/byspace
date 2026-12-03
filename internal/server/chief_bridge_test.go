@@ -6,10 +6,12 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
 	agentlabels "github.com/ByteTrue/byspace/internal/agent/labels"
+	"github.com/ByteTrue/byspace/internal/chief"
 	"github.com/ByteTrue/byspace/internal/store"
 )
 
@@ -252,5 +254,181 @@ func TestChiefBridgeEnsureMainAgentAndProtection(t *testing.T) {
 	}
 	if !os.IsNotExist(err) && len(journalData) == 0 {
 		t.Fatal("expected non-empty memory journal after OnWebPromptSubmitted")
+	}
+}
+
+func TestChiefCustomWorkspaceControlsHomeAndMemoryPaths(t *testing.T) {
+	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "")
+	homeDir := t.TempDir()
+	customWorkspace := filepath.Join(homeDir, "custom-chief")
+	store.New(homeDir).SaveDaemonConfig(map[string]any{
+		"chief": map[string]any{"workspace": customWorkspace},
+	})
+	srv, err := New(Options{HomeDir: homeDir, DisableWebUI: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+
+	ws, err := srv.chief.homeWorkspace()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ws == nil || ws.Cwd != customWorkspace {
+		t.Fatalf("Home workspace = %#v, want cwd %q", ws, customWorkspace)
+	}
+	main, err := srv.chief.EnsureMainAgent()
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.chief.OnWebPromptSubmitted(*main, "remember the custom workspace")
+	journal, err := os.ReadFile(filepath.Join(customWorkspace, "memory", ".journal.jsonl"))
+	if err != nil {
+		t.Fatalf("custom Chief journal: %v", err)
+	}
+	if !strings.Contains(string(journal), "remember the custom workspace") {
+		t.Fatalf("custom journal = %s", journal)
+	}
+	if _, err := os.Stat(filepath.Join(homeDir, store.HomeWorkspaceDirName, "memory", ".journal.jsonl")); !os.IsNotExist(err) {
+		t.Fatalf("default Chief journal was used despite custom workspace: %v", err)
+	}
+
+	nextWorkspace := filepath.Join(homeDir, "next-chief")
+	srv.store.SaveDaemonConfig(map[string]any{"chief": map[string]any{"workspace": nextWorkspace}})
+	movedWorkspace, err := srv.chief.homeWorkspace()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if movedWorkspace.Cwd != nextWorkspace || movedWorkspace.WorkspaceID != ws.WorkspaceID {
+		t.Fatalf("Home did not move in place: before=%#v after=%#v", ws, movedWorkspace)
+	}
+	movedMain, err := srv.chief.EnsureMainAgent()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if movedMain.ID != main.ID || movedMain.Cwd != nextWorkspace {
+		t.Fatalf("main agent did not follow Home: before=%#v after=%#v", main, movedMain)
+	}
+}
+
+func TestChiefMapsProviderOptions(t *testing.T) {
+	srv := newTestServer(t, t.TempDir())
+	srv.store.SaveDaemonConfig(map[string]any{
+		"providers": map[string]any{"chief-opencode": map[string]any{"extends": "opencode", "command": []any{"opencode"}}},
+		"chief": map[string]any{
+			"provider": "chief-opencode", "modeId": "yolo",
+			"providerOptions": map[string]any{"agent": "reviewer"},
+		},
+	})
+	ws, err := srv.chief.homeWorkspace()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := srv.chief.buildChiefAgentRecord(ws, "profile test", nil)
+	if rec.Config == nil || rec.Config.ProviderOptions["agent"] != "reviewer" {
+		t.Fatalf("provider options = %#v, want reviewer", rec.Config)
+	}
+}
+
+func TestChiefReloadUsesMovedWorkspaceForLoadedSessions(t *testing.T) {
+	tmp := t.TempDir()
+	srv, err := New(Options{HomeDir: filepath.Join(tmp, "home"), Version: "test", PiCommand: writeFakePiScript(t, tmp)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = srv.Close() })
+	srv.chief = newChiefBridge(srv)
+	main, err := srv.chief.EnsureMainAgent()
+	if err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := srv.chief.loadMainSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldCwd := loaded.record.Cwd
+	custom := filepath.Join(tmp, "next-chief")
+	srv.chief.updateChiefConfigField("workspace", custom)
+	if _, err := srv.chief.homeWorkspace(); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.reloadChiefSessions(context.Background()); err != nil {
+		t.Fatalf("reload after workspace move: %v", err)
+	}
+	srv.mu.Lock()
+	restarted := srv.agents[main.ID]
+	gotCwd := ""
+	if restarted != nil {
+		gotCwd = restarted.record.Cwd
+	}
+	srv.mu.Unlock()
+	if gotCwd == oldCwd || gotCwd != custom {
+		t.Fatalf("reloaded main Cwd = %q, want moved workspace %q (old %q)", gotCwd, custom, oldCwd)
+	}
+}
+
+func TestChiefSyncClearsRemovedProviderConfiguration(t *testing.T) {
+	srv := newTestServer(t, t.TempDir())
+	main, err := srv.chief.EnsureMainAgent()
+	if err != nil {
+		t.Fatal(err)
+	}
+	model := "old/model"
+	thinking := "high"
+	main.Config = &store.AgentConfig{
+		Model: &model, ThinkingOptionID: &thinking,
+		ProviderOptions: map[string]any{"agent": "old-agent"},
+	}
+	if err := srv.store.UpsertAgent(*main); err != nil {
+		t.Fatal(err)
+	}
+	srv.chief.syncMainAgentConfig(*main, chief.Config{Provider: "pi"})
+	stored, err := srv.store.GetAgent(main.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.Config.Model != nil || stored.Config.ThinkingOptionID != nil || stored.Config.ProviderOptions != nil {
+		t.Fatalf("removed Chief configuration was retained: %#v", stored.Config)
+	}
+}
+
+func TestChiefBuildsSessionsFromDerivedProviderProfiles(t *testing.T) {
+	srv := newTestServer(t, t.TempDir())
+	srv.store.SaveDaemonConfig(map[string]any{
+		"providers": map[string]any{
+			"chief-opencode": map[string]any{"extends": "opencode", "command": []any{"opencode"}},
+			"chief-pi":       map[string]any{"extends": "pi", "command": []any{"pi"}},
+			"chief-acp":      map[string]any{"extends": "acp", "command": []any{"other-agent", "--acp"}},
+		},
+	})
+	ws, err := srv.chief.homeWorkspace()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		provider string
+		mode     string
+		wantMode string
+	}{
+		{provider: "chief-opencode", mode: "yolo", wantMode: "build"},
+		{provider: "chief-opencode", mode: "plan", wantMode: "plan"},
+		{provider: "chief-pi", mode: "yolo", wantMode: "yolo"},
+		{provider: "chief-acp", mode: "yolo", wantMode: "yolo"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.provider+"/"+tt.mode, func(t *testing.T) {
+			srv.store.SaveDaemonConfig(map[string]any{"chief": map[string]any{"provider": tt.provider, "modeId": tt.mode}})
+			rec := srv.chief.buildChiefAgentRecord(ws, "profile test", nil)
+			wantProvider := tt.provider
+			if tt.provider == "chief-acp" {
+				wantProvider = "pi"
+			}
+			if rec.Provider != wantProvider {
+				t.Fatalf("provider = %q, want %q", rec.Provider, wantProvider)
+			}
+			if rec.Config == nil || rec.Config.ModeID == nil || *rec.Config.ModeID != tt.wantMode {
+				t.Fatalf("mode = %#v, want %q", rec.Config, tt.wantMode)
+			}
+		})
 	}
 }

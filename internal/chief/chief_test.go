@@ -37,6 +37,77 @@ func TestEnsureWorkspaceAndMemoryJournal(t *testing.T) {
 	}
 }
 
+func TestEnsureWorkspaceUsesBySpaceCommandsAndPaths(t *testing.T) {
+	workspaceDir := t.TempDir()
+	if err := EnsureWorkspace(workspaceDir); err != nil {
+		t.Fatalf("EnsureWorkspace failed: %v", err)
+	}
+
+	for _, rel := range []string{
+		"HEARTBEAT.md",
+		"USER.md",
+		".agents/skills/clawhub/SKILL.md",
+		".agents/skills/skill-creator/SKILL.md",
+	} {
+		raw, err := os.ReadFile(filepath.Join(workspaceDir, rel))
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := string(raw)
+		for _, obsolete := range []string{"bychief gateway", "bychief memory sync", "~/.bychief"} {
+			if strings.Contains(text, obsolete) {
+				t.Errorf("%s still contains obsolete command or path %q", rel, obsolete)
+			}
+		}
+	}
+
+	userRaw, err := os.ReadFile(filepath.Join(workspaceDir, "USER.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(userRaw), "byspace chief memory sync") {
+		t.Fatal("USER.md does not tell the agent how to sync memory through BySpace")
+	}
+}
+
+func TestEnsureWorkspaceRepairsObsoleteCommandsWithoutOverwritingCustomization(t *testing.T) {
+	workspaceDir := t.TempDir()
+	if err := EnsureWorkspace(workspaceDir); err != nil {
+		t.Fatal(err)
+	}
+
+	userPath := filepath.Join(workspaceDir, "USER.md")
+	customized := "# Custom profile\n\nKeep this paragraph. Run `bychief memory sync` after edits.\n"
+	if err := os.WriteFile(userPath, []byte(customized), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	clawhubPath := filepath.Join(workspaceDir, ".agents", "skills", "clawhub", "SKILL.md")
+	if err := os.WriteFile(clawhubPath, []byte("install --workdir ~/.bychief/workspace/.agents\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := EnsureWorkspace(workspaceDir); err != nil {
+		t.Fatal(err)
+	}
+	userRaw, err := os.ReadFile(userPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(userRaw), "Keep this paragraph") {
+		t.Fatal("EnsureWorkspace overwrote user customization")
+	}
+	if strings.Contains(string(userRaw), "bychief memory sync") || !strings.Contains(string(userRaw), "byspace chief memory sync") {
+		t.Fatalf("EnsureWorkspace did not repair the memory command: %s", userRaw)
+	}
+	clawhubRaw, err := os.ReadFile(clawhubPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(clawhubRaw), "~/.bychief") || !strings.Contains(string(clawhubRaw), "--workdir .agents") {
+		t.Fatalf("EnsureWorkspace did not repair the skill path: %s", clawhubRaw)
+	}
+}
+
 func TestCronStoreLifecycle(t *testing.T) {
 	tmpDir := t.TempDir()
 	cs, err := NewCronStore(tmpDir)

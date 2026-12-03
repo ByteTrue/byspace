@@ -407,11 +407,17 @@ func TestClaudeCommandsFromInit(t *testing.T) {
 // OpenCode keeps its command list server-side; a hardcoded answer hid project commands.
 func TestOpenCodeCommandsFromServer(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/command" {
+		switch r.URL.Path {
+		case "/command":
+			if got := r.URL.Query().Get("directory"); got != "/repo" {
+				t.Errorf("directory = %q", got)
+			}
+		case "/skill":
+			if got := r.URL.Query().Get("location[directory]"); got != "/repo" {
+				t.Errorf("skill directory = %q", got)
+			}
+		default:
 			t.Errorf("path = %s", r.URL.Path)
-		}
-		if got := r.URL.Query().Get("directory"); got != "/repo" {
-			t.Errorf("directory = %q", got)
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`[
@@ -426,10 +432,13 @@ func TestOpenCodeCommandsFromServer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(commands) != 2 {
+	if len(commands) != 3 {
+		t.Fatalf("commands = %+v; skills must not be duplicated by /command and /skill", commands)
+	}
+	if commands[0].Name != "review" || commands[0].Kind != "command" || commands[0].ArgumentHint != "<path>" {
 		t.Fatalf("commands = %+v", commands)
 	}
-	if commands[0].Name != "review" || commands[0].ArgumentHint != "<path>" || commands[1].Source != "skill" {
+	if commands[1].Name != "review" || commands[1].Kind != "skill" || commands[2].Name != "my-skill" || commands[2].Kind != "skill" {
 		t.Fatalf("commands = %+v", commands)
 	}
 }

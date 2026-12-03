@@ -268,7 +268,7 @@ Skip this step only if the skill being developed already exists, and iteration o
 
 When creating a new skill from scratch, always run the `init_skill.py` script. The script conveniently generates a new template skill directory that automatically includes everything a skill requires, making the skill creation process much more efficient and reliable.
 
-For `ByChief`, custom skills should live under the active workspace `.agents/skills/` directory so they can be discovered automatically at runtime (for example, `<workspace>/.agents/skills/my-skill/SKILL.md`).
+For `BySpace Chief`, custom skills should live under the active workspace `.agents/skills/` directory so they can be discovered automatically at runtime (for example, `<workspace>/.agents/skills/my-skill/SKILL.md`).
 
 Usage:
 
@@ -279,9 +279,9 @@ scripts/init_skill.py <skill-name> --path <output-directory> [--resources script
 Examples:
 
 ```bash
-scripts/init_skill.py my-skill --path ~/.bychief/workspace/.agents/skills
-scripts/init_skill.py my-skill --path ~/.bychief/workspace/.agents/skills --resources scripts,references
-scripts/init_skill.py my-skill --path ~/.bychief/workspace/.agents/skills --resources scripts --examples
+scripts/init_skill.py my-skill --path .agents/skills
+scripts/init_skill.py my-skill --path .agents/skills --resources scripts,references
+scripts/init_skill.py my-skill --path .agents/skills --resources scripts --examples
 ```
 
 The script:
