@@ -306,10 +306,17 @@ test("AGENTS.md names every root directory and every doc", () => {
   assert.deepEqual(unnamed, [], `AGENTS.md repo map omits: ${unnamed.join(", ")}`);
 
   const undocumented = tracked
-    .filter((path) => path.startsWith("docs/") && path.endsWith(".md"))
+    .filter(
+      (path) => path.startsWith("docs/") && path.endsWith(".md") && !path.startsWith("docs/adr/"),
+    )
     .filter((path) => !agents.includes(`(${path})`))
     .sort();
   assert.deepEqual(undocumented, [], `AGENTS.md docs table omits: ${undocumented.join(", ")}`);
+  assert.ok(agents.includes("(docs/adr/)"), "AGENTS.md docs table must point to docs/adr/");
+  assert.ok(
+    !exists("GLOSSARY.md"),
+    "GLOSSARY.md at repo root conflicts with docs/glossary.md (docs/agents/domain.md)",
+  );
 });
 
 // A gitignore entry for a tree that is *supposed* to be absent (`/relay`, `local.properties`) is the
@@ -333,6 +340,15 @@ test("gitignore does not name retired workspaces", () => {
     stale,
     [],
     `.gitignore names paths under retired workspaces:\n${stale.join("\n")}`,
+  );
+
+  const trackedPackages = execFileSync("git", ["ls-files", "packages"], {
+    cwd: repoRoot,
+    encoding: "utf8",
+  }).trim();
+  assert.ok(
+    trackedPackages !== "" || !exists("packages"),
+    "retired packages/ directory has leftover ignored artifacts on disk; remove it (rm -rf packages)",
   );
 });
 

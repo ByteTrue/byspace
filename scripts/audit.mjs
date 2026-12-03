@@ -13,9 +13,10 @@
  * 浏览器检查需要 daemon 在跑；`--no-browser` 可跳过（例如没有 Chrome 的环境）。
  *
  * 用法：
- *   npm run audit                     全跑
- *   npm run audit -- --no-browser     跳过浏览器验证
- *   npm run audit -- --verbose        打印每一步的完整输出
+ *   npm run audit                                  全跑
+ *   npm run audit -- --no-browser                  跳过浏览器验证
+ *   npm run audit -- --packages=./internal/gui     仅跑指定 Go 包测试 + 全量字段对账
+ *   npm run audit -- --verbose                     打印每一步的完整输出
  */
 
 import { execFileSync } from "node:child_process";
@@ -28,9 +29,18 @@ import { fileURLToPath } from "node:url";
 // nonexistent cwd and makes every step fail with ENOENT in 0.0s.
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const BASELINE = path.join(ROOT, "scripts", "audit-baseline.json");
-const args = new Set(process.argv.slice(2));
-const skipBrowser = args.has("--no-browser");
-const verbose = args.has("--verbose");
+const args = process.argv.slice(2);
+const argSet = new Set(args);
+const skipBrowser = argSet.has("--no-browser");
+const verbose = argSet.has("--verbose");
+const packagesArg =
+  args.find((arg) => arg.startsWith("--packages="))?.slice("--packages=".length) ?? "";
+const goTargets = packagesArg
+  ? packagesArg
+      .split(",")
+      .map((entry) => entry.trim())
+      .filter(Boolean)
+  : ["./..."];
 
 function runCommand(cmd, cmdArgs, options = {}) {
   const { quiet = false, cwd = ROOT } = options;
@@ -53,7 +63,8 @@ function runCommand(cmd, cmdArgs, options = {}) {
 
 function runGoTests() {
   if (process.platform !== "win32") {
-    return runCommand("go", verbose ? ["test", "-v", "./..."] : ["test", "./..."]);
+    const cmdArgs = verbose ? ["test", "-v", ...goTargets] : ["test", ...goTargets];
+    return runCommand("go", cmdArgs);
   }
   // On Windows, `go test` hangs inside `go.exe` after `internal/server` completes (observed
   // spinning post-`ok` cleanup/cache handling). Compiling per package with `go test -c` and
@@ -65,7 +76,7 @@ function runGoTests() {
       "list",
       "-f",
       "{{.ImportPath}}\t{{.Dir}}\t{{len .TestGoFiles}}\t{{len .XTestGoFiles}}",
-      "./...",
+      ...goTargets,
     ],
     { quiet: true },
   );
