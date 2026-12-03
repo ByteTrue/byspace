@@ -5,6 +5,7 @@ import { TEST_HOST_LABEL } from "../support/helpers/daemon-registry";
 import { getServerId } from "../support/helpers/server-id";
 import {
   expectSettingsHeader,
+  openClientHostSettings,
   openSettingsHost,
   openHostSection,
   expectHostLabelDisplayed,
@@ -13,6 +14,8 @@ import {
   expectHostConnectionsCard,
   expectHostActionCards,
   expectHostProvidersCard,
+  openProviderDetail,
+  leaveProviderDetail,
   expectHostNoDaemonLifecycleRow,
   expectRetiredSidebarSectionsAbsent,
   expectHostPageVisible,
@@ -20,12 +23,6 @@ import {
 } from "../support/helpers/settings";
 import { onceConfirm } from "../support/helpers/confirm-dialog";
 import { normalizeStoredHostProfile } from "@/types/host-connection";
-
-async function closeProviderSheet(page: Page) {
-  const sheet = page.getByTestId("provider-settings-sheet");
-  await sheet.getByRole("button", { name: "Close", exact: true }).click();
-  await expect(sheet).not.toBeVisible({ timeout: 10_000 });
-}
 
 async function readStoredConnectionPriority(page: Page) {
   const stored = await page.evaluate(() => localStorage.getItem("@byspace:daemon-registry"));
@@ -44,9 +41,9 @@ test.describe("Settings host page", () => {
 
     await gotoAppShell(page);
     await openSettings(page);
-    await openSettingsHost(page, serverId);
+    await openClientHostSettings(page, serverId);
 
-    await expectSettingsHeader(page, "Connections");
+    await expectHostLabelDisplayed(page);
     await expectHostConnectionsCard(page, port);
   });
 
@@ -67,7 +64,7 @@ test.describe("Settings host page", () => {
     ]);
     await page.reload();
     await openSettings(page);
-    await openSettingsHost(page, serverId);
+    await openClientHostSettings(page, serverId);
 
     const card = page.getByTestId("host-page-connections-card");
     const rows = card.locator('[data-testid^="host-connection-"]');
@@ -114,8 +111,8 @@ test.describe("Settings host page", () => {
     await openSettings(page);
     await openSettingsHost(page, serverId);
 
-    await openHostSection(page, serverId, "agents");
-    await expectSettingsHeader(page, "Agents");
+    await openHostSection(page, serverId, "tools");
+    await expectSettingsHeader(page, "Tools & skills");
     await expect(page.getByTestId("host-page-append-system-prompt-edit")).toBeVisible();
   });
 
@@ -125,28 +122,19 @@ test.describe("Settings host page", () => {
     await gotoAppShell(page);
     await openSettings(page);
     await openSettingsHost(page, serverId);
-    await openHostSection(page, serverId, "agents");
+    await openHostSection(page, serverId, "providers");
 
-    // Terminal integration lives in the provider detail sheet: one switch per
-    // provider, on the Terminal face of that provider. The switcher is in the
-    // header next to the provider name.
     for (const [providerId, label] of [
       ["claude", "Claude"],
       ["codex", "Codex"],
       ["opencode", "OpenCode"],
       ["pi", "Pi"],
     ] as const) {
-      // Exact: the accessible-name match is a substring by default, so "Pi"
-      // would also resolve "Oh My Pi".
-      await page.getByRole("button", { name: `${label} provider details`, exact: true }).click();
-      const sheet = page.getByTestId("provider-settings-sheet");
-      await expect(sheet).toBeVisible();
-      await sheet.getByTestId("provider-sheet-tabs").getByRole("tab", { name: "Terminal" }).click();
+      await openProviderDetail(page, label);
       await expect(
         page.getByTestId(`provider-terminal-hooks-${providerId}-switch`),
       ).toHaveAttribute("aria-checked", "false");
-      await closeProviderSheet(page);
-      await expect(sheet).toHaveCount(0);
+      await leaveProviderDetail(page);
     }
   });
 
@@ -158,7 +146,7 @@ test.describe("Settings host page", () => {
     await openSettingsHost(page, serverId);
 
     await expectHostProvidersCard(page, serverId);
-    await expectSettingsHeader(page, "Agents");
+    await expectSettingsHeader(page, "Providers");
   });
 
   test("host section shows the host label and restart/remove action cards", async ({ page }) => {
@@ -168,10 +156,10 @@ test.describe("Settings host page", () => {
     await openSettings(page);
     await openSettingsHost(page, serverId);
 
-    await openHostSection(page, serverId, "host");
-    await expectSettingsHeader(page, "Overview");
-    await expectHostLabelDisplayed(page);
+    await openHostSection(page, serverId, "daemon");
+    await expectSettingsHeader(page, "Daemon");
     await expectHostActionCards(page, serverId);
+    await expectHostLabelDisplayed(page);
   });
 
   test("a failed remote daemon update remains visible in the host UI", async ({
@@ -182,7 +170,7 @@ test.describe("Settings host page", () => {
     await page.reload();
     await openSettings(page);
     await openSettingsHost(page, outdatedDaemon.serverId);
-    await openHostSection(page, outdatedDaemon.serverId, "host");
+    await openHostSection(page, outdatedDaemon.serverId, "daemon");
 
     void onceConfirm(page, (dialog) => dialog.accept());
     const updateButton = page.getByTestId("host-page-update-button");
@@ -204,8 +192,7 @@ test.describe("Settings host page", () => {
 
     await gotoAppShell(page);
     await openSettings(page);
-    await openSettingsHost(page, serverId);
-    await openHostSection(page, serverId, "host");
+    await openClientHostSettings(page, serverId);
 
     await expectHostLabelDisplayed(page);
     await clickEditHostLabel(page);
@@ -220,7 +207,7 @@ test.describe("Settings host page", () => {
     await gotoAppShell(page);
     await openSettings(page);
     await openSettingsHost(page, serverId);
-    await openHostSection(page, serverId, "host");
+    await openHostSection(page, serverId, "daemon");
 
     // TODO: add a local-daemon fixture for positive daemon lifecycle coverage.
     await expectHostNoDaemonLifecycleRow(page);
@@ -233,7 +220,7 @@ test.describe("Settings host page", () => {
     await expectRetiredSidebarSectionsAbsent(page);
   });
 
-  test("navigating to /settings/hosts/[serverId] redirects to the connections section", async ({
+  test("navigating to /settings/hosts/[serverId] redirects to the daemon section", async ({
     page,
   }) => {
     const serverId = getServerId();
@@ -242,9 +229,8 @@ test.describe("Settings host page", () => {
     await page.goto(`/settings/hosts/${encodeURIComponent(serverId)}`);
 
     await expectHostPageVisible(page, serverId);
-    await expectSettingsHeader(page, "Connections");
-    await openHostSection(page, serverId, "host");
-    await expectHostLabelDisplayed(page);
+    await expectSettingsHeader(page, "Daemon");
     await expectHostActionCards(page, serverId);
+    await expectHostLabelDisplayed(page);
   });
 });

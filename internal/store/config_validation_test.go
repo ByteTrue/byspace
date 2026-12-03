@@ -12,7 +12,7 @@ func TestValidateDaemonConfigAcceptsValid(t *testing.T) {
 		{},
 		{"autoArchiveAfterMerge": true},
 		{"agentProfiles": []any{
-			map[string]any{"name": "fast", "provider": "pi", "model": "x"},
+			map[string]any{"name": "fast", "provider": "pi", "model": "x", "systemPrompt": "Be concise."},
 			map[string]any{"name": "careful", "provider": "claude"},
 		}},
 		{"agentProfiles": map[string]any{"fast": map[string]any{"provider": "pi"}}},

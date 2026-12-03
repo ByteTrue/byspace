@@ -275,9 +275,8 @@ test.describe("Tab creation", () => {
     await expect(editProfiles).toHaveAccessibleName("Edit profiles");
 
     await editProfiles.click();
-    // Terminal profiles moved to the Agents page (issue 052); the launcher action
-    // deep-links to that section rather than the retired /terminals slug.
-    await expect(page).toHaveURL(/\/settings\/hosts\/[^/]+\/agents$/);
+    // Terminal profiles live in their own Host settings section.
+    await expect(page).toHaveURL(/\/settings\/hosts\/[^/]+\/terminals$/);
   });
 
   test("tab bar shows action buttons per pane", async ({ page }) => {

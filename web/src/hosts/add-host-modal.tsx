@@ -1,44 +1,34 @@
-// Port of archive/expo-app:packages/app/src/hosts/add-host-modal.tsx: the direct connection form; DOM view.
-// Converted from the Expo file by archive/expo-app:web/scripts/port/add-host-modals.py; edit it directly.
-import { Field, FieldLabel } from "@/ui/field";
-import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/ui/input-group";
-import { Checkbox } from "@/ui/checkbox";
-import {
-  useCallback,
-  useMemo,
-  useReducer,
-  useState,
-  type ChangeEvent,
-  type KeyboardEvent,
-} from "react";
+import { useCallback, useMemo, useState, type ChangeEvent, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronDown, ChevronRight, Eye, EyeOff, Link2 } from "lucide-react";
-import type { HostProfile } from "@/types/host-connection";
-import { useHosts, useHostMutations } from "@/runtime/host-runtime";
-import {
-  parseConnectionUri,
-  serializeConnectionUri,
-  serializeConnectionUriForStorage,
-} from "@/utils/daemon-endpoints";
-import { DaemonConnectionTestError } from "@/utils/test-daemon-connection";
-import { AdaptiveModalSheet, type SheetHeader } from "@/widgets/adaptive-modal-sheet";
-import { Button } from "@/ui/button";
+import { Eye, EyeOff, Link2 } from "lucide-react";
 import { useThemeObject } from "@/app/theme-object";
+import {
+  canSwitchToForm,
+  editForm,
+  editHost,
+  editPromptPassword,
+  editUri,
+  openDirectConnection,
+  promptForPassword,
+  resolveDirectConnectionResult,
+  switchMode,
+  type DirectConnectionInput,
+  type DirectConnectionMode,
+} from "@/hosts/direct-connection";
+import { useHostMutations, useHosts } from "@/runtime/host-runtime";
+import type { HostProfile } from "@/types/host-connection";
+import { Button } from "@/ui/button";
+import { Checkbox } from "@/ui/checkbox";
+import { Field, FieldLabel } from "@/ui/field";
 import { Input } from "@/ui/input";
-
-interface DirectConnectionDraft {
-  host: string;
-  port: string;
-  useTls: boolean;
-  password: string;
-}
-
-interface PreparedDirectConnection {
-  uri: string;
-  endpoint: string;
-  useTls: boolean;
-  password?: string;
-}
+import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/ui/input-group";
+import { Tabs, TabsList, TabsTrigger } from "@/ui/tabs";
+import { pairWithOfferUrl, parsePairingOfferUrl } from "@/utils/pair-offer";
+import {
+  DaemonConnectionTestError,
+  getConnectionAuthFailureReason,
+} from "@/utils/test-daemon-connection";
+import { AdaptiveModalSheet, type SheetHeader } from "@/widgets/adaptive-modal-sheet";
 
 interface DirectConnectionLabels {
   hostRequired: string;
@@ -56,64 +46,10 @@ interface DirectConnectionLabels {
 
 const LABEL = "text-sm leading-[normal] font-medium text-muted-foreground";
 
-function isIpv6Host(host: string): boolean {
-  return host.includes(":") && !host.startsWith("[") && !host.endsWith("]");
-}
-
-function buildConnectionUriFromDraft(
-  draft: DirectConnectionDraft,
-  labels: DirectConnectionLabels,
-): string {
-  const host = draft.host.trim();
-  const port = Number(draft.port.trim());
-  if (!host) {
-    throw new Error(labels.hostRequired);
-  }
-  if (!Number.isInteger(port) || port < 1 || port > 65535) {
-    throw new Error(labels.invalidPort);
-  }
-
-  return serializeConnectionUriForStorage({
-    host,
-    port,
-    isIpv6: isIpv6Host(host),
-    useTls: draft.useTls,
-    ...(draft.password ? { password: draft.password } : {}),
-  });
-}
-
-function prepareDirectConnection(
-  draft: DirectConnectionDraft,
-  labels: DirectConnectionLabels,
-): PreparedDirectConnection {
-  const parsed = parseConnectionUri(buildConnectionUriFromDraft(draft, labels));
-  const endpoint = parsed.isIpv6
-    ? `[${parsed.host}]:${parsed.port}`
-    : `${parsed.host}:${parsed.port}`;
-
-  return {
-    uri: serializeConnectionUri(parsed),
-    endpoint,
-    useTls: parsed.useTls,
-    ...(parsed.password ? { password: parsed.password } : {}),
-  };
-}
-
-function draftFromConnectionUri(uri: string): DirectConnectionDraft {
-  const parsed = parseConnectionUri(uri);
-  return {
-    host: parsed.host,
-    port: String(parsed.port),
-    useTls: parsed.useTls,
-    password: parsed.password ?? "",
-  };
-}
-
 function normalizeTransportMessage(message: string | null | undefined): string | null {
   if (!message) return null;
   const trimmed = message.trim();
-  if (!trimmed) return null;
-  return trimmed;
+  return trimmed.length > 0 ? trimmed : null;
 }
 
 function formatTechnicalTransportDetails(
@@ -124,9 +60,7 @@ function formatTechnicalTransportDetails(
     new Set(
       details
         .map((value) => normalizeTransportMessage(value))
-        .filter((value): value is string => Boolean(value))
-        .map((value) => value.trim())
-        .filter((value) => value.length > 0),
+        .filter((value): value is string => Boolean(value)),
     ),
   );
 
@@ -207,48 +141,47 @@ export interface AddHostModalProps {
   }) => void;
 }
 
+function PasswordVisibilityButton({
+  visible,
+  onToggle,
+  hideLabel,
+  showLabel,
+}: {
+  visible: boolean;
+  onToggle: () => void;
+  hideLabel: string;
+  showLabel: string;
+}) {
+  return (
+    <InputGroupAddon align="inline-end">
+      <InputGroupButton
+        size="icon-xs"
+        onClick={onToggle}
+        aria-label={visible ? hideLabel : showLabel}
+        data-testid="direct-password-visibility-toggle"
+      >
+        {visible ? <EyeOff /> : <Eye />}
+      </InputGroupButton>
+    </InputGroupAddon>
+  );
+}
+
 export function AddHostModal({ visible, onClose, onCancel, onSaved }: AddHostModalProps) {
   const theme = useThemeObject();
   const { t } = useTranslation();
   const daemons = useHosts();
-  const { probeAndUpsertDirectConnection } = useHostMutations();
+  const hostMutations = useHostMutations();
+  const { probeAndUpsertDirectConnection, upsertRelayConnection } = hostMutations;
 
+  const [input, setInput] = useState<DirectConnectionInput>(() => openDirectConnection());
+  const [isPasswordVisible, setIsPasswordVisible] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
-  const [host, setHost] = useState("");
-  const handleHostInput = useCallback(
-    (event: ChangeEvent<HTMLInputElement>) => setHost(event.target.value),
-    [setHost],
-  );
-  const [port, setPort] = useState("6777");
-  const handlePortInput = useCallback(
-    (event: ChangeEvent<HTMLInputElement>) => setPort(event.target.value),
-    [setPort],
-  );
-  const [useTls, setUseTls] = useState(false);
-  const [password, setPassword] = useState("");
-  const handlePasswordInput = useCallback(
-    (event: ChangeEvent<HTMLInputElement>) => setPassword(event.target.value),
-    [setPassword],
-  );
-  const [isPasswordVisible, setIsPasswordVisible] = useState(false);
-  const [isAdvancedOpen, setIsAdvancedOpen] = useState(false);
-  const [advancedUri, setAdvancedUri] = useState("");
-  const handleAdvancedUriInput = useCallback(
-    (event: ChangeEvent<HTMLInputElement>) => setAdvancedUri(event.target.value),
-    [setAdvancedUri],
-  );
-  const [inputResetKey, bumpInputResetKey] = useReducer((key: number) => key + 1, 0);
 
   const clearInput = useCallback(() => {
-    setHost("");
-    setPort("6777");
-    setUseTls(false);
-    setPassword("");
+    setInput(openDirectConnection());
     setIsPasswordVisible(false);
-    setIsAdvancedOpen(false);
-    setAdvancedUri("");
-    bumpInputResetKey();
+    setErrorMessage("");
   }, []);
 
   const connectIcon = useMemo(
@@ -276,291 +209,394 @@ export function AddHostModal({ visible, onClose, onCancel, onSaved }: AddHostMod
   const handleClose = useCallback(() => {
     if (isSaving) return;
     clearInput();
-    setErrorMessage("");
     onClose();
-  }, [isSaving, clearInput, onClose]);
+  }, [clearInput, isSaving, onClose]);
 
   const handleCancel = useCallback(() => {
     if (isSaving) return;
     clearInput();
-    setErrorMessage("");
     (onCancel ?? onClose)();
-  }, [isSaving, clearInput, onCancel, onClose]);
+  }, [clearInput, isSaving, onCancel, onClose]);
+
+  const formSwitchAllowed = canSwitchToForm(input);
+
+  const handleModeChange = useCallback(
+    (nextMode: string) => {
+      if (nextMode !== "form" && nextMode !== "uri") return;
+      if (nextMode === "form" && !formSwitchAllowed) return;
+      setErrorMessage("");
+      setInput((prev) => switchMode(prev, nextMode as DirectConnectionMode));
+    },
+    [formSwitchAllowed],
+  );
+
+  const handleHostChange = useCallback((event: ChangeEvent<HTMLInputElement>) => {
+    setErrorMessage("");
+    setInput((prev) => editHost(prev, event.target.value));
+  }, []);
+
+  const handlePortChange = useCallback((event: ChangeEvent<HTMLInputElement>) => {
+    setErrorMessage("");
+    setInput((prev) => editForm(prev, { port: event.target.value }));
+  }, []);
+
+  const handlePasswordChange = useCallback((event: ChangeEvent<HTMLInputElement>) => {
+    setErrorMessage("");
+    setInput((prev) =>
+      prev.type === "uri"
+        ? editPromptPassword(prev, event.target.value)
+        : editForm(prev, { password: event.target.value }),
+    );
+  }, []);
+
+  const handleUriChange = useCallback((event: ChangeEvent<HTMLInputElement>) => {
+    setErrorMessage("");
+    setInput((prev) => editUri(prev, event.target.value));
+  }, []);
+
+  const handleToggleUseTls = useCallback(() => {
+    setErrorMessage("");
+    setInput((prev) => (prev.type === "form" ? editForm(prev, { useTls: !prev.useTls }) : prev));
+  }, []);
+
+  const togglePasswordVisibility = useCallback(() => {
+    setIsPasswordVisible((prev) => !prev);
+  }, []);
+
+  const executeResolvedSave = useCallback(
+    async (
+      resolved: Extract<ReturnType<typeof resolveDirectConnectionResult>, { ok: true }>["value"],
+    ) => {
+      if (resolved.kind === "offer") {
+        const parsedOffer = parsePairingOfferUrl(resolved.offerUrl);
+        if (!parsedOffer.ok) {
+          setErrorMessage(directConnectionLabels.invalidConnection);
+          return;
+        }
+        const { profile, hostname, isNewHost } = await pairWithOfferUrl({
+          rawUrl: resolved.offerUrl,
+          offer: parsedOffer.offer,
+          knownServerIds: daemons.map((daemon) => daemon.serverId),
+          upsert: hostMutations.upsertConnectionFromOfferUrl,
+          ...(resolved.password ? { daemonPassword: resolved.password } : {}),
+        });
+        onSaved?.({ profile, serverId: parsedOffer.offer.serverId, hostname, isNewHost });
+        handleClose();
+        return;
+      }
+
+      if (resolved.kind === "relay") {
+        const isNewHost = !daemons.some((daemon) => daemon.serverId === resolved.serverId);
+        const profile = await upsertRelayConnection({
+          serverId: resolved.serverId,
+          relayEndpoint: resolved.relayEndpoint,
+          useTls: resolved.useTls,
+          daemonPublicKeyB64: resolved.daemonPublicKeyB64,
+          ...(resolved.password ? { password: resolved.password } : {}),
+        });
+        onSaved?.({ profile, serverId: resolved.serverId, hostname: profile.label, isNewHost });
+        handleClose();
+        return;
+      }
+
+      const { profile, serverId, hostname } = await probeAndUpsertDirectConnection({
+        endpoint: resolved.endpoint,
+        useTls: resolved.useTls,
+        ...(resolved.password ? { password: resolved.password } : {}),
+      });
+      const isNewHost = !daemons.some((daemon) => daemon.serverId === serverId);
+      onSaved?.({ profile, serverId, hostname, isNewHost });
+      handleClose();
+    },
+    [
+      daemons,
+      directConnectionLabels.invalidConnection,
+      handleClose,
+      hostMutations,
+      onSaved,
+      probeAndUpsertDirectConnection,
+      upsertRelayConnection,
+    ],
+  );
 
   const handleSave = useCallback(async () => {
     if (isSaving) return;
 
-    let connection: PreparedDirectConnection;
-    try {
-      connection = prepareDirectConnection(
-        { host, port, useTls, password },
-        directConnectionLabels,
-      );
-    } catch (error) {
-      const message =
-        error instanceof Error ? error.message : directConnectionLabels.invalidConnection;
-      setErrorMessage(message);
+    const resolution = resolveDirectConnectionResult(input);
+    if (!resolution.ok) {
+      let copy = directConnectionLabels.invalidConnection;
+      if (resolution.error === "host_required") {
+        copy = directConnectionLabels.hostRequired;
+      } else if (resolution.error === "invalid_port") {
+        copy = directConnectionLabels.invalidPort;
+      }
+      setErrorMessage(copy);
       return;
     }
 
+    const resolved = resolution.value;
+    setIsSaving(true);
+    setErrorMessage("");
+
     try {
-      setIsSaving(true);
-      setErrorMessage("");
-
-      const { profile, serverId, hostname } = await probeAndUpsertDirectConnection({
-        endpoint: connection.endpoint,
-        useTls: connection.useTls,
-        ...(connection.password ? { password: connection.password } : {}),
-      });
-      const isNewHost = !daemons.some((daemon) => daemon.serverId === serverId);
-
-      onSaved?.({ profile, serverId, hostname, isNewHost });
-      handleClose();
+      await executeResolvedSave(resolved);
     } catch (error) {
+      const authFailure = getConnectionAuthFailureReason(error);
+      if (authFailure && input.type === "uri") {
+        setInput((prev) => promptForPassword(prev, authFailure));
+      }
+      let endpointLabel = "";
+      if (resolved.kind === "tcp") {
+        endpointLabel = resolved.endpoint;
+      } else if (resolved.kind === "relay") {
+        endpointLabel = resolved.relayEndpoint;
+      } else {
+        endpointLabel = resolved.offerUrl;
+      }
       const {
         title,
         detail,
         raw: rawDetail,
       } = buildConnectionFailureCopy({
-        endpoint: connection.uri,
+        endpoint: endpointLabel,
         error,
         labels: directConnectionLabels,
       });
-      let combined: string;
+      let combined = title;
       if (rawDetail && detail && rawDetail !== detail) {
         combined = `${title}\n${detail}\n${t("pairing.direct.errors.details", {
           detail: rawDetail,
         })}`;
       } else if (detail) {
         combined = `${title}\n${detail}`;
-      } else {
-        combined = title;
       }
       setErrorMessage(combined);
     } finally {
       setIsSaving(false);
     }
-  }, [
-    daemons,
-    directConnectionLabels,
-    handleClose,
-    host,
-    isSaving,
-    onSaved,
-    password,
-    port,
-    probeAndUpsertDirectConnection,
-    t,
-    useTls,
-  ]);
+  }, [directConnectionLabels, executeResolvedSave, input, isSaving, t]);
 
-  const handleSubmitEditing = useCallback(() => {
+  const handleConnectClick = useCallback(() => {
     void handleSave();
   }, [handleSave]);
-  const handleSubmitEditingEnter = useCallback(
+
+  const handleEnterKey = useCallback(
     (event: KeyboardEvent<HTMLInputElement>) => {
-      if (event.key === "Enter" && !event.nativeEvent.isComposing) handleSubmitEditing();
-    },
-    [handleSubmitEditing],
-  );
-
-  const handleSavePress = useCallback(() => {
-    void handleSave();
-  }, [handleSave]);
-
-  const handleToggleUseTls = useCallback(() => {
-    if (isSaving) return;
-    setUseTls((current) => !current);
-  }, [isSaving]);
-
-  const handleTogglePasswordVisibility = useCallback(() => {
-    setIsPasswordVisible((current) => !current);
-  }, []);
-
-  const handleToggleAdvanced = useCallback(() => {
-    if (!isAdvancedOpen) {
-      try {
-        setAdvancedUri(
-          buildConnectionUriFromDraft({ host, port, useTls, password }, directConnectionLabels),
-        );
-      } catch {
-        setAdvancedUri("");
+      if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+        void handleSave();
       }
-      setErrorMessage("");
-      setIsAdvancedOpen(true);
-      return;
-    }
-
-    try {
-      const next = draftFromConnectionUri(advancedUri);
-      setHost(next.host);
-      setPort(next.port);
-      setUseTls(next.useTls);
-      setPassword(next.password);
-      setErrorMessage("");
-      bumpInputResetKey();
-    } catch {
-      setErrorMessage("");
-    }
-    setIsAdvancedOpen(false);
-  }, [advancedUri, directConnectionLabels, host, isAdvancedOpen, password, port, useTls]);
-  const handleToggleAdvancedEnter = useCallback(
-    (event: KeyboardEvent<HTMLInputElement>) => {
-      if (event.key === "Enter" && !event.nativeEvent.isComposing) handleToggleAdvanced();
     },
-    [handleToggleAdvanced],
+    [handleSave],
   );
-
-  const AdvancedIcon = isAdvancedOpen ? ChevronDown : ChevronRight;
-  const PasswordIcon = isPasswordVisible ? EyeOff : Eye;
 
   return (
     <AdaptiveModalSheet
-      header={header}
       visible={visible}
       onClose={handleClose}
+      header={header}
       testID="add-host-modal"
     >
-      <span className="text-sm leading-[normal] text-muted-foreground">
-        {t("pairing.direct.helper")}
-      </span>
-
-      <div className="flex flex-row gap-3">
-        <div className="flex min-w-0 flex-1 flex-col gap-2">
-          <span className={LABEL}>{t("pairing.direct.fields.host")}</span>
-          <Input
-            data-testid="direct-host-input"
-            aria-label={t("pairing.direct.fields.host")}
-            defaultValue={host}
-            key={`direct-host-${inputResetKey}`}
-            onChange={handleHostInput}
-            placeholder="localhost"
-            autoCapitalize="none"
-            autoCorrect="off"
-            inputMode="url"
-            readOnly={isSaving}
-            enterKeyHint="next"
-          />
+      <div className="flex flex-col gap-4">
+        <div className="flex items-center justify-between gap-3">
+          <span className="text-sm text-muted-foreground">{t("pairing.direct.helper")}</span>
+          <Tabs value={input.type} onValueChange={handleModeChange} data-testid="direct-mode">
+            <TabsList className="h-7">
+              <TabsTrigger
+                value="form"
+                disabled={!formSwitchAllowed || isSaving}
+                title={!formSwitchAllowed ? t("pairing.direct.modes.uriOnlyLink") : undefined}
+                className="px-2.5 py-0.5 text-xs"
+                data-testid="direct-mode-form"
+              >
+                {t("pairing.direct.modes.form")}
+              </TabsTrigger>
+              <TabsTrigger
+                value="uri"
+                disabled={isSaving}
+                className="px-2.5 py-0.5 text-xs"
+                data-testid="direct-mode-uri"
+              >
+                {t("pairing.direct.modes.uri")}
+              </TabsTrigger>
+            </TabsList>
+          </Tabs>
         </div>
-        <div className="flex w-28 flex-col gap-2">
-          <span className={LABEL}>{t("pairing.direct.fields.port")}</span>
-          <Input
-            data-testid="direct-port-input"
-            aria-label={t("pairing.direct.fields.port")}
-            defaultValue={port}
-            key={`direct-port-${inputResetKey}`}
-            onChange={handlePortInput}
-            placeholder="6777"
-            autoCapitalize="none"
-            autoCorrect="off"
-            inputMode="numeric"
-            readOnly={isSaving}
-            enterKeyHint="done"
-            onKeyDown={handleSubmitEditingEnter}
-          />
-        </div>
-      </div>
 
-      <Field orientation="horizontal">
-        <Checkbox
-          id="direct-ssl-toggle"
-          checked={useTls}
-          onCheckedChange={handleToggleUseTls}
-          disabled={isSaving}
-          data-testid="direct-ssl-toggle"
-        />
-        <FieldLabel htmlFor="direct-ssl-toggle">{t("pairing.direct.fields.useSsl")}</FieldLabel>
-      </Field>
+        {input.type === "form" ? (
+          <>
+            <div className="grid grid-cols-[1fr_110px] gap-3">
+              <div className="flex flex-col gap-2">
+                <label className={LABEL} htmlFor="direct-host-input">
+                  {t("pairing.direct.fields.host")}
+                </label>
+                <Input
+                  id="direct-host-input"
+                  data-testid="direct-host-input"
+                  aria-label={t("pairing.direct.fields.host")}
+                  value={input.host}
+                  onChange={handleHostChange}
+                  onKeyDown={handleEnterKey}
+                  placeholder="localhost"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  readOnly={isSaving}
+                />
+              </div>
+              <div className="flex flex-col gap-2">
+                <label className={LABEL} htmlFor="direct-port-input">
+                  {t("pairing.direct.fields.port")}
+                </label>
+                <Input
+                  id="direct-port-input"
+                  data-testid="direct-port-input"
+                  aria-label={t("pairing.direct.fields.port")}
+                  value={input.port}
+                  onChange={handlePortChange}
+                  onKeyDown={handleEnterKey}
+                  placeholder="6777"
+                  inputMode="numeric"
+                  readOnly={isSaving}
+                />
+              </div>
+            </div>
 
-      <div className="flex flex-col gap-2">
-        <span className={LABEL}>{t("pairing.direct.fields.password")}</span>
-        <InputGroup>
-          <InputGroupInput
-            data-testid="direct-password-input"
-            aria-label={t("pairing.direct.fields.password")}
-            defaultValue={password}
-            key={`direct-password-${inputResetKey}`}
-            onChange={handlePasswordInput}
-            placeholder={t("pairing.direct.fields.optional")}
-            autoCapitalize="none"
-            autoCorrect="off"
-            type={isPasswordVisible ? "text" : "password"}
-            readOnly={isSaving}
-            enterKeyHint="done"
-            onKeyDown={handleSubmitEditingEnter}
-          />
-          <InputGroupAddon align="inline-end">
-            <InputGroupButton
-              size="icon-xs"
-              onClick={handleTogglePasswordVisibility}
-              disabled={isSaving}
-              aria-label={
-                isPasswordVisible
-                  ? t("pairing.direct.passwordVisibility.hide")
-                  : t("pairing.direct.passwordVisibility.show")
-              }
-              data-testid="direct-password-visibility-toggle"
-            >
-              <PasswordIcon />
-            </InputGroupButton>
-          </InputGroupAddon>
-        </InputGroup>
-      </div>
+            <Field orientation="horizontal" className="items-center gap-2">
+              <Checkbox
+                id="direct-ssl-toggle"
+                data-testid="direct-ssl-toggle"
+                checked={input.useTls}
+                onCheckedChange={handleToggleUseTls}
+                disabled={isSaving}
+              />
+              <FieldLabel
+                htmlFor="direct-ssl-toggle"
+                className="cursor-pointer text-sm font-normal"
+              >
+                {t("pairing.direct.fields.useSsl")}
+              </FieldLabel>
+            </Field>
 
-      <div className="flex flex-col gap-2">
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          className="self-start"
-          onClick={handleToggleAdvanced}
-          disabled={isSaving}
-          aria-label={
-            isAdvancedOpen ? t("pairing.direct.advanced.hide") : t("pairing.direct.advanced.show")
-          }
-          aria-expanded={isAdvancedOpen}
-          data-testid="direct-host-advanced-toggle"
-        >
-          <AdvancedIcon data-icon="inline-start" />
-          {t("pairing.direct.advanced.label")}
-        </Button>
-        {isAdvancedOpen ? (
-          <Input
-            data-testid="direct-host-uri-input"
-            aria-label={t("pairing.direct.fields.connectionUri")}
-            defaultValue={advancedUri}
-            key={`direct-host-uri-${inputResetKey}`}
-            onChange={handleAdvancedUriInput}
-            placeholder="tcp://localhost:6777?ssl=true"
-            autoCapitalize="none"
-            autoCorrect="off"
-            inputMode="url"
-            readOnly={isSaving}
-            enterKeyHint="done"
-            onKeyDown={handleToggleAdvancedEnter}
-          />
-        ) : null}
+            <div className="flex flex-col gap-2">
+              <div className="flex items-center justify-between">
+                <label className={LABEL} htmlFor="direct-password-input">
+                  {t("pairing.direct.fields.password")}
+                </label>
+                <span className="text-xs text-muted-foreground">
+                  {t("pairing.direct.fields.optional")}
+                </span>
+              </div>
+              <InputGroup>
+                <InputGroupInput
+                  id="direct-password-input"
+                  data-testid="direct-password-input"
+                  aria-label={t("pairing.direct.fields.password")}
+                  placeholder={t("pairing.direct.fields.optional")}
+                  type={isPasswordVisible ? "text" : "password"}
+                  value={input.password}
+                  onChange={handlePasswordChange}
+                  onKeyDown={handleEnterKey}
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  readOnly={isSaving}
+                />
+                <PasswordVisibilityButton
+                  visible={isPasswordVisible}
+                  onToggle={togglePasswordVisibility}
+                  hideLabel={t("pairing.direct.passwordVisibility.hide")}
+                  showLabel={t("pairing.direct.passwordVisibility.show")}
+                />
+              </InputGroup>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="flex flex-col gap-2">
+              <label className={LABEL} htmlFor="direct-host-uri-input">
+                {t("pairing.direct.fields.connectionUri")}
+              </label>
+              <Input
+                id="direct-host-uri-input"
+                data-testid="direct-host-uri-input"
+                aria-label={t("pairing.direct.fields.connectionUri")}
+                value={input.uri}
+                onChange={handleUriChange}
+                onKeyDown={handleEnterKey}
+                placeholder="tcp://localhost:6777?ssl=true"
+                autoCapitalize="none"
+                autoCorrect="off"
+                inputMode="url"
+                readOnly={isSaving}
+              />
+              {!formSwitchAllowed ? (
+                <span className="text-xs text-muted-foreground">
+                  {t("pairing.direct.modes.uriOnlyLink")}
+                </span>
+              ) : null}
+            </div>
+
+            {input.passwordPrompt ? (
+              <div className="flex flex-col gap-2">
+                <label className={LABEL} htmlFor="direct-uri-password-input">
+                  {t("pairing.direct.fields.password")}
+                </label>
+                <InputGroup>
+                  <InputGroupInput
+                    id="direct-uri-password-input"
+                    data-testid="direct-uri-password-input"
+                    aria-label={t("pairing.hostPassword.label")}
+                    placeholder={t("pairing.hostPassword.label")}
+                    type={isPasswordVisible ? "text" : "password"}
+                    value={input.passwordPrompt.password}
+                    onChange={handlePasswordChange}
+                    onKeyDown={handleEnterKey}
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    readOnly={isSaving}
+                  />
+                  <PasswordVisibilityButton
+                    visible={isPasswordVisible}
+                    onToggle={togglePasswordVisibility}
+                    hideLabel={t("pairing.direct.passwordVisibility.hide")}
+                    showLabel={t("pairing.direct.passwordVisibility.show")}
+                  />
+                </InputGroup>
+              </div>
+            ) : null}
+          </>
+        )}
+
         {errorMessage ? (
-          <span className="whitespace-pre-line text-sm leading-[normal] text-destructive">
+          <span
+            className="whitespace-pre-line text-sm leading-[normal] text-destructive"
+            data-testid="direct-error"
+          >
             {errorMessage}
           </span>
         ) : null}
-      </div>
 
-      <div className="mt-2 flex flex-row gap-3">
-        <Button className="flex-1" variant="secondary" onClick={handleCancel} disabled={isSaving}>
-          {t("pairing.direct.actions.cancel")}
-        </Button>
-        <Button
-          className="flex-1"
-          variant="default"
-          onClick={handleSavePress}
-          data-testid="direct-host-submit"
-          disabled={isSaving}
-        >
-          {connectIcon}
-          {isSaving ? t("pairing.direct.actions.connecting") : t("pairing.direct.actions.connect")}
-        </Button>
+        <div className="mt-2 flex flex-row gap-3">
+          <Button
+            className="flex-1"
+            variant="secondary"
+            onClick={handleCancel}
+            disabled={isSaving}
+            data-testid="direct-cancel"
+          >
+            {t("pairing.direct.actions.cancel")}
+          </Button>
+          <Button
+            className="flex-1"
+            variant="default"
+            onClick={handleConnectClick}
+            data-testid="direct-host-submit"
+            disabled={isSaving}
+          >
+            {connectIcon}
+            {isSaving
+              ? t("pairing.direct.actions.connecting")
+              : t("pairing.direct.actions.connect")}
+          </Button>
+        </div>
       </div>
     </AdaptiveModalSheet>
   );

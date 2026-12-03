@@ -46,7 +46,7 @@ export function OpenProjectScreen() {
     chooseHost({
       title: "Choose host",
       onChooseHost: (serverId) => {
-        router.push(buildSettingsHostSectionRoute(serverId, "agents"));
+        router.push(buildSettingsHostSectionRoute(serverId, "providers"));
       },
     });
   }, [chooseHost, router]);

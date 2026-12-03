@@ -1,5 +1,4 @@
 // Port of archive/expo-app:packages/app/src/screens/settings-screen.tsx: the settings sidebar, detail pane, General and About. Same logic, DOM view.
-// Converted from the Expo file by archive/expo-app:web/scripts/port/settings-screen.py; edit it directly.
 import { SidebarSlotPortal } from "@/app/sidebar-slot";
 import {
   useCallback,
@@ -22,9 +21,17 @@ import {
   ArrowLeft,
   Settings,
   Palette,
+  PanelLeft,
+  MessageSquare,
+  Keyboard,
   Server,
-  Network,
   Bot,
+  Cpu,
+  Crown,
+  GitBranch,
+  Smartphone,
+  Sparkles,
+  SquareTerminal,
   Info,
   Bell,
   Plus,
@@ -45,20 +52,21 @@ import {
   SidebarMenuItem,
   SidebarSeparator,
 } from "@/ui/sidebar";
+import { HostIcon } from "@/hosts/host-icon";
 import { HostPicker as SharedHostPicker } from "@/hosts/host-picker";
 import { HostStatusDot } from "@/widgets/host-status-dot";
 import { ScreenTitle } from "@/components/headers/screen-title";
 import { HeaderIconBadge } from "@/components/headers/header-icon-badge";
 import { SettingsSection } from "@/components/settings/headings/settings-section";
-import { AppearanceSection } from "@/settings/appearance/appearance-section";
+import { AppearanceSection, ChatSection } from "@/settings/appearance/appearance-section";
+import { SidebarNavSection } from "@/settings/appearance/sidebar-nav-section";
 import {
   useAppSettings,
   parseTerminalScrollbackLines,
   type AppSettings,
   type SendBehavior,
 } from "@/hooks/use-settings";
-import { useHostRuntimeIsConnected, useHosts } from "@/runtime/host-runtime";
-import { useSessionStore } from "@/stores/session-store";
+import { useHosts } from "@/runtime/host-runtime";
 import {
   orderHostsLocalFirst,
   resolveActiveHostServerId,
@@ -74,6 +82,9 @@ import { Button } from "@/ui/button";
 import { CommunityLinks } from "@/screens/community-links";
 import { DesktopAboutCardContent, DesktopGeneralRows } from "@/settings/desktop-app-section";
 import { WebPushSection } from "@/settings/web-push-section";
+import { KeyboardShortcutsSection } from "@/settings/keyboard-shortcuts-section";
+import { ClientHostDetailPage, ClientHostsSection } from "@/settings/client-hosts-page";
+import { ProviderDetailPage } from "@/provider-settings";
 import { resolveAppVersion } from "@/utils/app-version";
 import { openChangelog } from "@/changelog";
 import { useAppDiagnosticStore } from "@/diagnostics/store";
@@ -84,7 +95,16 @@ import {
   type AppLanguage,
   type SupportedLocale,
 } from "@/i18n/locales";
-import { HostConnectionsPage, HostAgentsPage, HostSettingsPage } from "@/settings/host-page";
+import {
+  HostAgentProfilesPage,
+  HostChiefPage,
+  HostDaemonPage,
+  HostDevicesPage,
+  HostProvidersPage,
+  HostTerminalsPage,
+  HostToolsPage,
+  HostWorkspacesPage,
+} from "@/settings/host-page";
 
 import ProjectsScreen from "@/projects/projects-screen";
 import ProjectSettingsScreen from "@/projects/project-settings-screen";
@@ -93,12 +113,19 @@ import { useLocalDaemonServerId } from "@/hooks/use-is-local-daemon";
 import {
   buildSettingsHostSectionRoute,
   buildSettingsSectionRoute,
+  normalizeHostSectionSlug,
+  normalizeSettingsSectionSlug,
   type HostSectionSlug,
   type SettingsSectionSlug,
 } from "@/utils/host-routes";
 import { useLastWorkspaceSelection } from "@/stores/navigation-active-workspace-store";
-import { returnFromSettings, type SettingsView } from "@/navigation/settings-navigation";
+import {
+  openClientHostSettings,
+  returnFromSettings,
+  type SettingsView,
+} from "@/navigation/settings-navigation";
 import { useThemeObject } from "@/app/theme-object";
+import { ICON_SIZE } from "@/styles/theme";
 import { Input } from "@/ui/input";
 import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/ui/item";
 
@@ -118,7 +145,11 @@ interface SidebarSectionItem {
 
 const SIDEBAR_SECTION_ITEMS: SidebarSectionItem[] = [
   { id: "general", labelKey: "settings.sections.general", icon: Settings },
+  { id: "hosts", labelKey: "settings.sections.hosts", icon: Server },
   { id: "appearance", labelKey: "settings.sections.appearance", icon: Palette },
+  { id: "sidebar", labelKey: "settings.sections.sidebar", icon: PanelLeft },
+  { id: "chat", labelKey: "settings.sections.chat", icon: MessageSquare },
+  { id: "shortcuts", labelKey: "settings.sections.shortcuts", icon: Keyboard },
   { id: "notifications", labelKey: "settings.sections.notifications", icon: Bell },
   { id: "about", labelKey: "settings.sections.about", icon: Info },
 ];
@@ -130,25 +161,38 @@ interface HostSectionItem {
 }
 
 const HOST_SECTION_ITEMS: HostSectionItem[] = [
-  { id: "host", labelKey: "settings.hostSections.host", icon: Server },
+  { id: "providers", labelKey: "settings.hostSections.providers", icon: Cpu },
+  { id: "agent-profiles", labelKey: "settings.hostSections.agentProfiles", icon: Bot },
+  { id: "tools", labelKey: "settings.hostSections.tools", icon: Sparkles },
+  { id: "chief", labelKey: "settings.hostSections.chief", icon: Crown },
   { id: "projects", labelKey: "settings.hostSections.projects", icon: FolderGit2 },
-  { id: "connections", labelKey: "settings.hostSections.connections", icon: Network },
-  { id: "agents", labelKey: "settings.hostSections.agents", icon: Bot },
+  { id: "workspaces", labelKey: "settings.hostSections.workspaces", icon: GitBranch },
+  { id: "terminals", labelKey: "settings.hostSections.terminals", icon: SquareTerminal },
+  { id: "devices", labelKey: "settings.hostSections.devices", icon: Smartphone },
+  { id: "daemon", labelKey: "settings.hostSections.daemon", icon: Server },
 ];
 
-function renderHostSettingsContent(
-  view: Extract<SettingsView, { kind: "host" }>,
-  onHostRemoved: () => void,
-): ReactNode {
-  switch (view.section) {
+function renderHostSettingsContent(view: Extract<SettingsView, { kind: "host" }>): ReactNode {
+  const section = normalizeHostSectionSlug(view.section) ?? "daemon";
+  switch (section) {
+    case "providers":
+      return <HostProvidersPage serverId={view.serverId} />;
+    case "agent-profiles":
+      return <HostAgentProfilesPage serverId={view.serverId} />;
+    case "tools":
+      return <HostToolsPage serverId={view.serverId} />;
+    case "chief":
+      return <HostChiefPage serverId={view.serverId} />;
     case "projects":
       return <ProjectsScreen serverId={view.serverId} />;
-    case "connections":
-      return <HostConnectionsPage serverId={view.serverId} />;
-    case "agents":
-      return <HostAgentsPage serverId={view.serverId} />;
-    case "host":
-      return <HostSettingsPage serverId={view.serverId} onHostRemoved={onHostRemoved} />;
+    case "workspaces":
+      return <HostWorkspacesPage serverId={view.serverId} />;
+    case "terminals":
+      return <HostTerminalsPage serverId={view.serverId} />;
+    case "devices":
+      return <HostDevicesPage serverId={view.serverId} />;
+    case "daemon":
+      return <HostDaemonPage serverId={view.serverId} />;
   }
 }
 
@@ -175,29 +219,12 @@ function getActiveLocale(language: string | undefined): SupportedLocale {
 
 interface GeneralSectionProps {
   settings: AppSettings;
-  handleSendBehaviorChange: (behavior: SendBehavior) => void;
   handleLanguageChange: (language: AppLanguage) => void;
-  handleTerminalScrollbackLinesChange: (lines: number) => void;
-  handleVimKeybindingsChange: (enabled: boolean) => void;
 }
 
-function GeneralSection({
-  settings,
-  handleSendBehaviorChange,
-  handleLanguageChange,
-  handleTerminalScrollbackLinesChange,
-  handleVimKeybindingsChange,
-}: GeneralSectionProps) {
+function GeneralSection({ settings, handleLanguageChange }: GeneralSectionProps) {
   const { t, i18n } = useTranslation();
   const activeLocale = getActiveLocale(i18n.language);
-  const sendBehaviorOptions = useMemo(() => getSendBehaviorOptions(t), [t]);
-  const handleSendBehaviorValue = useCallback(
-    (value: string) => {
-      const option = sendBehaviorOptions.find((candidate) => candidate.value === value);
-      if (option) handleSendBehaviorChange(option.value);
-    },
-    [handleSendBehaviorChange, sendBehaviorOptions],
-  );
   const handleLanguageValue = useCallback(
     (value: string) => {
       const option = LANGUAGE_OPTIONS.find((candidate) => candidate.value === value);
@@ -205,10 +232,6 @@ function GeneralSection({
     },
     [handleLanguageChange],
   );
-  const selectedSendBehaviorLabel =
-    sendBehaviorOptions.find((option) => option.value === settings.sendBehavior)?.label ??
-    settings.sendBehavior;
-  const sendBehaviorDescriptionKey = `settings.general.defaultSend.descriptions.${settings.sendBehavior}`;
   const selectedLanguageOption = LANGUAGE_OPTIONS.find(
     (option) => option.value === settings.language,
   );
@@ -219,6 +242,117 @@ function GeneralSection({
         t(selectedLanguageOption.labelKey),
       )
     : settings.language;
+
+  return (
+    <SettingsSection title={t("settings.general.title")}>
+      <ItemGroup>
+        <Item variant="outline">
+          <ItemContent>
+            <ItemTitle>{t("settings.general.language.label")}</ItemTitle>
+            <ItemDescription>{t("settings.general.language.description")}</ItemDescription>
+          </ItemContent>
+          <Select value={settings.language} onValueChange={handleLanguageValue}>
+            <SelectTrigger aria-label={selectedLanguageLabel}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent align="end">
+              {LANGUAGE_OPTIONS.map((option) => (
+                <SelectItem key={option.value} value={option.value}>
+                  {formatLanguageOptionLabel(option, activeLocale, t(option.labelKey))}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </Item>
+        <DesktopGeneralRows />
+      </ItemGroup>
+    </SettingsSection>
+  );
+}
+
+interface SendingSectionProps {
+  settings: AppSettings;
+  handleSendBehaviorChange: (behavior: SendBehavior) => void;
+}
+
+function SendingSection({ settings, handleSendBehaviorChange }: SendingSectionProps) {
+  const { t } = useTranslation();
+  const sendBehaviorOptions = useMemo(() => getSendBehaviorOptions(t), [t]);
+  const handleSendBehaviorValue = useCallback(
+    (value: string) => {
+      const option = sendBehaviorOptions.find((candidate) => candidate.value === value);
+      if (option) handleSendBehaviorChange(option.value);
+    },
+    [handleSendBehaviorChange, sendBehaviorOptions],
+  );
+  const selectedSendBehaviorLabel =
+    sendBehaviorOptions.find((option) => option.value === settings.sendBehavior)?.label ??
+    settings.sendBehavior;
+  const sendBehaviorDescriptionKey = `settings.general.defaultSend.descriptions.${settings.sendBehavior}`;
+
+  return (
+    <SettingsSection title={t("settings.general.sending")}>
+      <ItemGroup>
+        <Item variant="outline">
+          <ItemContent>
+            <ItemTitle>{t("settings.general.defaultSend.label")}</ItemTitle>
+            <ItemDescription>{t(sendBehaviorDescriptionKey)}</ItemDescription>
+          </ItemContent>
+          <Select value={settings.sendBehavior} onValueChange={handleSendBehaviorValue}>
+            <SelectTrigger
+              aria-label={`${t("settings.general.defaultSend.label")}: ${selectedSendBehaviorLabel}`}
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent align="end">
+              {sendBehaviorOptions.map((option) => (
+                <SelectItem key={option.value} value={option.value}>
+                  {option.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </Item>
+      </ItemGroup>
+    </SettingsSection>
+  );
+}
+
+interface EditorSectionProps {
+  settings: AppSettings;
+  handleVimKeybindingsChange: (enabled: boolean) => void;
+}
+
+function EditorSection({ settings, handleVimKeybindingsChange }: EditorSectionProps) {
+  const { t } = useTranslation();
+
+  return (
+    <SettingsSection title={t("settings.editor.title")}>
+      <ItemGroup>
+        <Item variant="outline">
+          <ItemContent>
+            <ItemTitle>{t("settings.editor.vimKeybindings")}</ItemTitle>
+            <ItemDescription>{t("settings.editor.vimHint")}</ItemDescription>
+          </ItemContent>
+          <Switch
+            checked={settings.vimKeybindings}
+            onCheckedChange={handleVimKeybindingsChange}
+            aria-label={t("settings.editor.vimKeybindings")}
+            data-testid="vim-keybindings-toggle"
+          />
+        </Item>
+      </ItemGroup>
+    </SettingsSection>
+  );
+}
+
+interface TerminalSectionProps {
+  settings: AppSettings;
+  handleTerminalScrollbackLinesChange: (lines: number) => void;
+}
+
+function TerminalSection({ settings, handleTerminalScrollbackLinesChange }: TerminalSectionProps) {
+  const { t } = useTranslation();
   const [terminalScrollbackValue, setTerminalScrollbackValue] = useState(
     String(settings.terminalScrollbackLines),
   );
@@ -256,46 +390,8 @@ function GeneralSection({
   }, [settings.terminalScrollbackLines]);
 
   return (
-    <SettingsSection title={t("settings.general.title")}>
+    <SettingsSection title={t("settings.general.terminal")}>
       <ItemGroup>
-        <Item variant="outline">
-          <ItemContent>
-            <ItemTitle>{t("settings.general.defaultSend.label")}</ItemTitle>
-            <ItemDescription>{t(sendBehaviorDescriptionKey)}</ItemDescription>
-          </ItemContent>
-          <Select value={settings.sendBehavior} onValueChange={handleSendBehaviorValue}>
-            <SelectTrigger
-              aria-label={`${t("settings.general.defaultSend.label")}: ${selectedSendBehaviorLabel}`}
-            >
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent align="end">
-              {sendBehaviorOptions.map((option) => (
-                <SelectItem key={option.value} value={option.value}>
-                  {option.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </Item>
-        <Item variant="outline">
-          <ItemContent>
-            <ItemTitle>{t("settings.general.language.label")}</ItemTitle>
-            <ItemDescription>{t("settings.general.language.description")}</ItemDescription>
-          </ItemContent>
-          <Select value={settings.language} onValueChange={handleLanguageValue}>
-            <SelectTrigger aria-label={selectedLanguageLabel}>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent align="end">
-              {LANGUAGE_OPTIONS.map((option) => (
-                <SelectItem key={option.value} value={option.value}>
-                  {formatLanguageOptionLabel(option, activeLocale, t(option.labelKey))}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </Item>
         <Item variant="outline">
           <ItemContent>
             <ItemTitle>{t("settings.general.terminalScrollback.label")}</ItemTitle>
@@ -314,30 +410,16 @@ function GeneralSection({
             aria-label={t("settings.general.terminalScrollback.accessibilityLabel")}
           />
         </Item>
-        <Item variant="outline">
-          <ItemContent>
-            <ItemTitle>{t("settings.editor.vimKeybindings")}</ItemTitle>
-            <ItemDescription>{t("settings.editor.vimHint")}</ItemDescription>
-          </ItemContent>
-          <Switch
-            checked={settings.vimKeybindings}
-            onCheckedChange={handleVimKeybindingsChange}
-            aria-label={t("settings.editor.vimKeybindings")}
-            data-testid="vim-keybindings-toggle"
-          />
-        </Item>
-        <DesktopGeneralRows />
       </ItemGroup>
     </SettingsSection>
   );
 }
 
 interface AboutSectionProps {
-  appVersion: string | null;
   appVersionText: string;
 }
 
-function AboutSection({ appVersion, appVersionText }: AboutSectionProps) {
+function AboutSection({ appVersionText }: AboutSectionProps) {
   const { t } = useTranslation();
   const openAppDiagnostic = useAppDiagnosticStore((state) => state.open);
   const whatsNewRow = useMemo(() => <WhatsNewRow />, []);
@@ -366,7 +448,6 @@ function AboutSection({ appVersion, appVersionText }: AboutSectionProps) {
           />
         </ItemGroup>
       </SettingsSection>
-      <ConnectedHostsSection clientVersion={appVersion} />
       <div className="mt-4">
         <CommunityLinks />
       </div>
@@ -390,71 +471,6 @@ function WhatsNewRow() {
           className="text-muted-foreground group-hover/whats-new:text-foreground"
         />
       </button>
-    </Item>
-  );
-}
-
-function normalizeVersion(version: string | null | undefined): string | null {
-  const trimmed = version?.trim();
-  if (!trimmed) return null;
-  return trimmed.replace(/^v/i, "");
-}
-
-function ConnectedHostsSection({ clientVersion }: { clientVersion: string | null }) {
-  const { t } = useTranslation();
-  const hosts = useHosts();
-  if (hosts.length === 0) {
-    return null;
-  }
-  return (
-    <SettingsSection title={t("settings.about.connectedHosts")}>
-      <ItemGroup>
-        {hosts.map((host) => (
-          <HostVersionRow key={host.serverId} host={host} clientVersion={clientVersion} />
-        ))}
-      </ItemGroup>
-    </SettingsSection>
-  );
-}
-
-function HostVersionRow({
-  host,
-  clientVersion,
-}: {
-  host: HostProfile;
-  clientVersion: string | null;
-}) {
-  const { t } = useTranslation();
-  const isConnected = useHostRuntimeIsConnected(host.serverId);
-  const daemonVersion = useSessionStore(
-    (state) => state.sessions[host.serverId]?.serverInfo?.version ?? null,
-  );
-
-  const normalizedHost = normalizeVersion(daemonVersion);
-  const normalizedClient = normalizeVersion(clientVersion);
-  const isMismatch =
-    normalizedHost !== null && normalizedClient !== null && normalizedHost !== normalizedClient;
-
-  let valueText: string;
-  if (!isConnected) {
-    valueText = t("settings.about.offline");
-  } else if (normalizedHost) {
-    valueText = formatVersionWithPrefix(normalizedHost);
-  } else {
-    valueText = "—";
-  }
-
-  return (
-    <Item variant="outline">
-      <ItemContent>
-        <ItemTitle className="truncate">{host.label}</ItemTitle>
-        {isMismatch ? (
-          <ItemDescription>{t("settings.about.versionDiffers")}</ItemDescription>
-        ) : null}
-      </ItemContent>
-      <span className={cn("text-sm text-muted-foreground", isMismatch && "text-amber-500")}>
-        {valueText}
-      </span>
     </Item>
   );
 }
@@ -504,6 +520,7 @@ function SidebarSectionButton({
         isActive={isSelected}
         aria-current={isSelected ? "page" : undefined}
         onClick={handlePress}
+        data-testid={`settings-section-${itemId}`}
       >
         <IconComponent />
         <span>{label}</span>
@@ -553,13 +570,6 @@ interface HostPickerProps {
   enableBuiltInDaemonOption: { visible: boolean; onPress: () => void };
 }
 
-/**
- * Scopes the host sections to a host. Reuses the canonical sidebar host
- * switcher pattern (left-sidebar.tsx): a quiet row-styled trigger opening a
- * <Combobox>. The local host is listed first, each row shows the connection it
- * is using right now; an "Add host" row is always reachable from the list —
- * even with a single host.
- */
 function HostPicker({
   activeServerId,
   sortedHosts,
@@ -568,6 +578,7 @@ function HostPicker({
   enableBuiltInDaemonOption,
 }: HostPickerProps) {
   const { t } = useTranslation();
+  const theme = useThemeObject();
   const [isOpen, setIsOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const activeHost =
@@ -606,8 +617,13 @@ function HostPicker({
           data-testid="settings-host-picker"
         >
           {activeHost ? (
-            <span className="flex size-4 items-center justify-center">
+            <span className="flex flex-row items-center gap-1.5">
               <HostStatusDot serverId={activeHost.serverId} />
+              <HostIcon
+                serverId={activeHost.serverId}
+                size={ICON_SIZE.sm}
+                fallbackColor={theme.colors.foregroundMuted}
+              />
             </span>
           ) : null}
           <span>{activeHost?.label ?? t("settings.groups.host")}</span>
@@ -647,15 +663,18 @@ function SettingsSidebar({
   const enableBuiltInDaemonOption = useEnableBuiltInDaemonOption();
   const items = SIDEBAR_SECTION_ITEMS;
   const isDesktop = layout === "desktop";
-  const selectedSectionId = view.kind === "section" ? view.section : null;
+  let selectedSectionId: SettingsSectionSlug | null = null;
+  if (view.kind === "section") selectedSectionId = view.section;
+  if (view.kind === "clientHost") selectedSectionId = "hosts";
   let selectedHostSection: HostSectionSlug | null = null;
   if (view.kind === "host") selectedHostSection = view.section;
   if (view.kind === "project") selectedHostSection = "projects";
+  if (view.kind === "provider") selectedHostSection = "providers";
 
   const sidebarBody = (
     <>
       <SidebarGroup>
-        <SidebarGroupLabel>{t("settings.groups.app")}</SidebarGroupLabel>
+        <SidebarGroupLabel>{t("settings.groups.device")}</SidebarGroupLabel>
         <SidebarGroupContent>
           <SidebarMenu>
             {items.map((item) => (
@@ -732,7 +751,6 @@ function SettingsSidebar({
       </nav>
     );
   }
-  // Rendered into the app's desktop sidebar (SidebarSlotPortal), which owns its width and rail.
   return (
     <nav
       aria-label={t("settings.title")}
@@ -759,6 +777,156 @@ export interface SettingsScreenProps {
   openAddHostIntent?: string | null;
 }
 
+function resolveActiveSettingsView(view: SettingsView, isCompactLayout: boolean): SettingsView {
+  if (view.kind === "root" && !isCompactLayout) {
+    return { kind: "section", section: "general" };
+  }
+  if (view.kind === "section") {
+    const normalized = normalizeSettingsSectionSlug(view.section);
+    return normalized ? { kind: "section", section: normalized } : view;
+  }
+  if (view.kind === "host") {
+    const normalized = normalizeHostSectionSlug(view.section);
+    return normalized ? { kind: "host", serverId: view.serverId, section: normalized } : view;
+  }
+  return view;
+}
+
+interface SettingsDetailHeader {
+  title: string;
+  Icon: ComponentType<{ size: number; color: string }>;
+  titleAccessory?: ReactNode;
+}
+
+function resolveSettingsDetailHeader(
+  activeView: SettingsView,
+  t: TFunction,
+): SettingsDetailHeader | null {
+  if (activeView.kind === "host") {
+    const item = HOST_SECTION_ITEMS.find((s) => s.id === activeView.section);
+    if (!item) return null;
+    return { title: t(item.labelKey), Icon: item.icon };
+  }
+  if (activeView.kind === "section") {
+    const item = SIDEBAR_SECTION_ITEMS.find((s) => s.id === activeView.section);
+    if (!item) return null;
+    return { title: t(item.labelKey), Icon: item.icon };
+  }
+  if (activeView.kind === "clientHost") {
+    const item = SIDEBAR_SECTION_ITEMS.find((s) => s.id === "hosts");
+    return { title: t("settings.sections.hosts"), Icon: item?.icon ?? Server };
+  }
+  if (activeView.kind === "project") {
+    return { title: t("settings.projects"), Icon: FolderGit2 };
+  }
+  if (activeView.kind === "provider") {
+    return { title: t("settings.hostSections.providers"), Icon: Cpu };
+  }
+  return null;
+}
+
+interface SettingsContentInput {
+  activeView: SettingsView;
+  settings: AppSettings;
+  appVersionText: string;
+  isCompactLayout: boolean;
+  onBackFromDetail: () => void;
+  onClientHostRemoved: () => void;
+  onSelectClientHost: (serverId: string) => void;
+  onAddHost: () => void;
+  onLanguageChange: (language: AppLanguage) => void;
+  onSendBehaviorChange: (behavior: SendBehavior) => void;
+  onVimKeybindingsChange: (value: boolean) => void;
+  onTerminalScrollbackLinesChange: (value: number) => void;
+}
+
+function renderSettingsContent({
+  activeView,
+  settings,
+  appVersionText,
+  isCompactLayout,
+  onBackFromDetail,
+  onClientHostRemoved,
+  onSelectClientHost,
+  onAddHost,
+  onLanguageChange,
+  onSendBehaviorChange,
+  onVimKeybindingsChange,
+  onTerminalScrollbackLinesChange,
+}: SettingsContentInput): ReactNode {
+  if (
+    activeView.kind === "section" &&
+    !SIDEBAR_SECTION_ITEMS.some((item) => item.id === activeView.section)
+  ) {
+    return null;
+  }
+  if (activeView.kind === "host") {
+    return renderHostSettingsContent(activeView);
+  }
+  if (activeView.kind === "project") {
+    return (
+      <ProjectSettingsScreen
+        serverId={activeView.serverId}
+        projectId={activeView.projectId}
+        onBackToProjects={onBackFromDetail}
+        showBackToProjects={!isCompactLayout}
+      />
+    );
+  }
+  if (activeView.kind === "provider") {
+    return (
+      <ProviderDetailPage
+        serverId={activeView.serverId}
+        providerId={activeView.providerId}
+        onBack={onBackFromDetail}
+      />
+    );
+  }
+  if (activeView.kind === "clientHost") {
+    return (
+      <ClientHostDetailPage
+        serverId={activeView.serverId}
+        onBack={onBackFromDetail}
+        onHostRemoved={onClientHostRemoved}
+      />
+    );
+  }
+  if (activeView.kind === "section") {
+    switch (activeView.section) {
+      case "general":
+        return <GeneralSection settings={settings} handleLanguageChange={onLanguageChange} />;
+      case "hosts":
+        return <ClientHostsSection onSelectHost={onSelectClientHost} onAddHost={onAddHost} />;
+      case "appearance":
+        return <AppearanceSection />;
+      case "sidebar":
+        return <SidebarNavSection />;
+      case "chat":
+        return (
+          <>
+            <SendingSection settings={settings} handleSendBehaviorChange={onSendBehaviorChange} />
+            <ChatSection />
+            <EditorSection
+              settings={settings}
+              handleVimKeybindingsChange={onVimKeybindingsChange}
+            />
+            <TerminalSection
+              settings={settings}
+              handleTerminalScrollbackLinesChange={onTerminalScrollbackLinesChange}
+            />
+          </>
+        );
+      case "shortcuts":
+        return <KeyboardShortcutsSection />;
+      case "notifications":
+        return <WebPushSection />;
+      case "about":
+        return <AboutSection appVersionText={appVersionText} />;
+    }
+  }
+  return null;
+}
+
 export default function SettingsScreen({ view, openAddHostIntent = null }: SettingsScreenProps) {
   const router = useRouter();
   const theme = useThemeObject();
@@ -768,15 +936,41 @@ export default function SettingsScreen({ view, openAddHostIntent = null }: Setti
   const [isDirectHostVisible, setIsDirectHostVisible] = useState(false);
   const [isPasteLinkVisible, setIsPasteLinkVisible] = useState(false);
   const lastOpenedAddHostIntentRef = useRef<string | null>(null);
+  const beforeLeaveRef = useRef<(() => boolean | Promise<boolean>) | null>(null);
+  const _registerBeforeLeave = useCallback((guard: (() => boolean | Promise<boolean>) | null) => {
+    beforeLeaveRef.current = guard;
+  }, []);
+  const runWhenAllowed = useCallback((action: () => void) => {
+    const guard = beforeLeaveRef.current;
+    if (!guard) {
+      action();
+      return;
+    }
+    const result = guard();
+    if (typeof result === "boolean") {
+      if (result) action();
+      return;
+    }
+    void result.then((allowed) => {
+      if (allowed) action();
+      return;
+    });
+  }, []);
   const appVersion = resolveAppVersion();
   const appVersionText = formatVersionWithPrefix(appVersion);
   const isCompactLayout = useIsCompactFormFactor();
+  const activeView = useMemo<SettingsView>(
+    () => resolveActiveSettingsView(view, isCompactLayout),
+    [isCompactLayout, view],
+  );
   const hosts = useHosts();
   const localServerId = useLocalDaemonServerId();
   const sortedHosts = useSortedHosts(hosts, localServerId);
   const lastWorkspaceSelection = useLastWorkspaceSelection();
   const routedSettingsHostServerId =
-    view.kind === "host" || view.kind === "project" ? view.serverId : null;
+    activeView.kind === "host" || activeView.kind === "project" || activeView.kind === "provider"
+      ? activeView.serverId
+      : null;
   const [selectedSettingsHostServerId, setSelectedSettingsHostServerId] = useState<string | null>(
     routedSettingsHostServerId ?? lastWorkspaceSelection?.serverId ?? null,
   );
@@ -788,17 +982,21 @@ export default function SettingsScreen({ view, openAddHostIntent = null }: Setti
     }, [lastWorkspaceSelection?.serverId, routedSettingsHostServerId]),
   );
 
-  // The host the four sections scope to: the host on the active view, otherwise
-  // the picker choice, otherwise the connected local daemon, otherwise the first host.
   const activeHostServerId = useMemo(() => {
-    if (view.kind === "host" || view.kind === "project") return view.serverId;
+    if (
+      activeView.kind === "host" ||
+      activeView.kind === "project" ||
+      activeView.kind === "provider"
+    ) {
+      return activeView.serverId;
+    }
     return resolveActiveHostServerId({
       selectedServerId: selectedSettingsHostServerId,
       localServerId,
       hosts,
       orderedHosts: sortedHosts,
     });
-  }, [view, selectedSettingsHostServerId, localServerId, hosts, sortedHosts]);
+  }, [activeView, selectedSettingsHostServerId, localServerId, hosts, sortedHosts]);
 
   const handleSendBehaviorChange = useCallback(
     (behavior: SendBehavior) => {
@@ -862,154 +1060,124 @@ export default function SettingsScreen({ view, openAddHostIntent = null }: Setti
     setIsPasteLinkVisible(true);
   }, []);
 
-  const handleHostAdded = useCallback(
-    ({ serverId }: { serverId: string }) => {
-      const target = buildSettingsHostSectionRoute(serverId, "connections");
-      if (isCompactLayout) {
-        router.push(target);
-      } else {
-        router.replace(target);
-      }
-    },
-    [isCompactLayout, router],
-  );
+  const handleHostAdded = useCallback(({ serverId }: { serverId: string }) => {
+    setSelectedSettingsHostServerId(serverId);
+    openClientHostSettings(serverId);
+  }, []);
+
+  const handleSelectClientHost = useCallback((serverId: string) => {
+    openClientHostSettings(serverId);
+  }, []);
 
   const handleSelectSection = useCallback(
     (section: SettingsSectionSlug) => {
-      const target = buildSettingsSectionRoute(section);
-      if (isCompactLayout) {
-        router.push(target);
-      } else {
-        router.replace(target);
-      }
-    },
-    [isCompactLayout, router],
-  );
-
-  // Picker: choose the host for host-section rows. If the user is already on a
-  // host detail route, keep that detail section and swap only the host segment.
-  const handleSelectHost = useCallback(
-    (serverId: string) => {
-      setSelectedSettingsHostServerId(serverId);
-      if (view.kind === "project") {
-        const target = buildSettingsHostSectionRoute(serverId, "projects");
+      runWhenAllowed(() => {
+        const target = buildSettingsSectionRoute(section);
         if (isCompactLayout) {
           router.push(target);
         } else {
           router.replace(target);
         }
-        return;
-      }
-      if (view.kind !== "host") {
-        return;
-      }
-      const target = buildSettingsHostSectionRoute(serverId, view.section);
-      if (isCompactLayout) {
-        router.push(target);
-      } else {
-        router.replace(target);
-      }
+      });
     },
-    [isCompactLayout, router, view],
+    [isCompactLayout, router, runWhenAllowed],
+  );
+
+  const handleSelectHost = useCallback(
+    (serverId: string) => {
+      runWhenAllowed(() => {
+        setSelectedSettingsHostServerId(serverId);
+        if (activeView.kind === "project") {
+          const target = buildSettingsHostSectionRoute(serverId, "projects");
+          if (isCompactLayout) {
+            router.push(target);
+          } else {
+            router.replace(target);
+          }
+          return;
+        }
+        if (activeView.kind === "provider") {
+          const target = buildSettingsHostSectionRoute(serverId, "providers");
+          if (isCompactLayout) {
+            router.push(target);
+          } else {
+            router.replace(target);
+          }
+          return;
+        }
+        if (activeView.kind !== "host") {
+          return;
+        }
+        const target = buildSettingsHostSectionRoute(serverId, activeView.section);
+        if (isCompactLayout) {
+          router.push(target);
+        } else {
+          router.replace(target);
+        }
+      });
+    },
+    [activeView, isCompactLayout, router, runWhenAllowed],
   );
 
   const handleSelectHostSection = useCallback(
     (section: HostSectionSlug) => {
-      if (!activeHostServerId) {
-        handleAddHost();
-        return;
-      }
-      const target = buildSettingsHostSectionRoute(activeHostServerId, section);
-      if (isCompactLayout) {
-        router.push(target);
-      } else {
-        router.replace(target);
-      }
+      runWhenAllowed(() => {
+        if (!activeHostServerId) {
+          handleAddHost();
+          return;
+        }
+        const target = buildSettingsHostSectionRoute(activeHostServerId, section);
+        if (isCompactLayout) {
+          router.push(target);
+        } else {
+          router.replace(target);
+        }
+      });
     },
-    [activeHostServerId, handleAddHost, isCompactLayout, router],
+    [activeHostServerId, handleAddHost, isCompactLayout, router, runWhenAllowed],
   );
 
-  const handleHostRemoved = useCallback(() => {
-    const fallback = buildSettingsSectionRoute("general");
+  const handleClientHostRemoved = useCallback(() => {
+    const fallback = buildSettingsSectionRoute("hosts");
     if (isCompactLayout) {
-      router.replace("/settings");
+      router.dismissTo(fallback);
     } else {
       router.replace(fallback);
     }
   }, [isCompactLayout, router]);
 
   const handleBackFromDetail = useCallback(() => {
-    returnFromSettings(view);
-  }, [view]);
+    runWhenAllowed(() => {
+      if (activeView.kind === "clientHost" && !isCompactLayout) {
+        router.replace(buildSettingsSectionRoute("hosts"));
+        return;
+      }
+      returnFromSettings(activeView);
+    });
+  }, [activeView, isCompactLayout, router, runWhenAllowed]);
 
   const handleBackToWorkspace = useCallback(() => {
-    returnFromSettings({ kind: "root" });
-  }, []);
+    runWhenAllowed(() => {
+      returnFromSettings({ kind: "root" });
+    });
+  }, [runWhenAllowed]);
 
-  const detailHeader = ((): {
-    title: string;
-    Icon: ComponentType<{ size: number; color: string }>;
-    titleAccessory?: ReactNode;
-  } | null => {
-    if (view.kind === "host") {
-      const item = HOST_SECTION_ITEMS.find((s) => s.id === view.section);
-      if (!item) return null;
-      return { title: t(item.labelKey), Icon: item.icon };
-    }
-    if (view.kind === "section") {
-      const item = SIDEBAR_SECTION_ITEMS.find((s) => s.id === view.section);
-      if (!item) return null;
-      return { title: t(item.labelKey), Icon: item.icon };
-    }
-    if (view.kind === "project") {
-      return { title: t("settings.projects"), Icon: FolderGit2 };
-    }
-    return null;
-  })();
+  const detailHeader = resolveSettingsDetailHeader(activeView, t);
 
-  let content: ReactNode;
-  if (view.kind === "section" && !SIDEBAR_SECTION_ITEMS.some((item) => item.id === view.section)) {
-    // Unknown/retired section slugs fall back to an empty page; the route layer
-    // already redirects unknown /settings/* to general.
-    content = null;
-  } else {
-    content = (() => {
-      if (view.kind === "host") {
-        return renderHostSettingsContent(view, handleHostRemoved);
-      }
-      if (view.kind === "project") {
-        return (
-          <ProjectSettingsScreen
-            serverId={view.serverId}
-            projectId={view.projectId}
-            onBackToProjects={handleBackFromDetail}
-            showBackToProjects={!isCompactLayout}
-          />
-        );
-      }
-      if (view.kind === "section") {
-        switch (view.section) {
-          case "general":
-            return (
-              <GeneralSection
-                settings={settings}
-                handleSendBehaviorChange={handleSendBehaviorChange}
-                handleLanguageChange={handleLanguageChange}
-                handleTerminalScrollbackLinesChange={handleTerminalScrollbackLinesChange}
-                handleVimKeybindingsChange={handleVimKeybindingsChange}
-              />
-            );
-          case "appearance":
-            return <AppearanceSection />;
-          case "notifications":
-            return <WebPushSection />;
-          case "about":
-            return <AboutSection appVersion={appVersion} appVersionText={appVersionText} />;
-        }
-      }
-      return null;
-    })();
-  }
+  const content = renderSettingsContent({
+    activeView,
+    settings,
+    appVersionText,
+    isCompactLayout,
+    onBackFromDetail: handleBackFromDetail,
+    onClientHostRemoved: handleClientHostRemoved,
+    onSelectClientHost: handleSelectClientHost,
+    onAddHost: handleAddHost,
+    onLanguageChange: handleLanguageChange,
+    onSendBehaviorChange: handleSendBehaviorChange,
+    onVimKeybindingsChange: handleVimKeybindingsChange,
+    onTerminalScrollbackLinesChange: handleTerminalScrollbackLinesChange,
+  });
 
   if (settingsLoading) {
     return (
@@ -1019,15 +1187,23 @@ export default function SettingsScreen({ view, openAddHostIntent = null }: Setti
     );
   }
 
-  const desktopDetailHeaderLeft = detailHeader ? (
-    <>
-      <HeaderIconBadge>
-        <detailHeader.Icon size={theme.iconSize.md} color={theme.colors.foregroundMuted} />
-      </HeaderIconBadge>
-      <ScreenTitle testID="settings-detail-header-title">{detailHeader.title}</ScreenTitle>
-      {detailHeader.titleAccessory}
-    </>
-  ) : null;
+  const hasInlineDetailHeader = activeView.kind === "provider" || activeView.kind === "clientHost";
+  const desktopDetailHeaderLeft =
+    detailHeader && !hasInlineDetailHeader ? (
+      <>
+        <HeaderIconBadge>
+          <detailHeader.Icon size={theme.iconSize.md} color={theme.colors.foregroundMuted} />
+        </HeaderIconBadge>
+        <ScreenTitle testID="settings-detail-header-title">{detailHeader.title}</ScreenTitle>
+        {detailHeader.titleAccessory}
+      </>
+    ) : null;
+
+  const isWideDetail = activeView.kind === "host" && activeView.section === "agent-profiles";
+  const detailContainerClass = cn(
+    "mx-auto flex w-full flex-col p-4 pt-6",
+    isWideDetail ? "max-w-[1040px]" : "max-w-[720px]",
+  );
 
   const addHostModals = (
     <>
@@ -1053,13 +1229,13 @@ export default function SettingsScreen({ view, openAddHostIntent = null }: Setti
   );
 
   // Mobile root: full-screen sidebar-as-list.
-  if (isCompactLayout && view.kind === "root") {
+  if (isCompactLayout && activeView.kind === "root") {
     return (
       <div className="flex h-full min-h-0 flex-1 flex-col bg-sidebar">
         <BackHeader title={t("settings.title")} onBack={handleBackToWorkspace} />
         <div className="min-h-0 flex-1 overflow-y-auto pb-[env(safe-area-inset-bottom)]">
           <SettingsSidebar
-            view={view}
+            view={activeView}
             onSelectSection={handleSelectSection}
             onSelectHostSection={handleSelectHostSection}
             onSelectHost={handleSelectHost}
@@ -1083,20 +1259,18 @@ export default function SettingsScreen({ view, openAddHostIntent = null }: Setti
           onBack={handleBackFromDetail}
         />
         <div className="min-h-0 flex-1 overflow-y-auto pb-[env(safe-area-inset-bottom)]">
-          <div className="mx-auto flex w-full max-w-[720px] flex-col p-4 pt-6">{content}</div>
+          <div className={detailContainerClass}>{content}</div>
         </div>
         {addHostModals}
       </div>
     );
   }
 
-  // Desktop: the navigation goes into the app's sidebar and the detail fills the app's inset
-  // card, the same frame every other route has.
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col" data-testid="settings-detail-pane">
       <SidebarSlotPortal>
         <SettingsSidebar
-          view={view}
+          view={activeView}
           onSelectSection={handleSelectSection}
           onSelectHostSection={handleSelectHostSection}
           onSelectHost={handleSelectHost}
@@ -1112,7 +1286,7 @@ export default function SettingsScreen({ view, openAddHostIntent = null }: Setti
         leftClassName="gap-2"
       />
       <div className="min-h-0 flex-1 overflow-y-auto pb-[env(safe-area-inset-bottom)]">
-        <div className="mx-auto flex w-full max-w-[720px] flex-col p-4 pt-6">{content}</div>
+        <div className={detailContainerClass}>{content}</div>
       </div>
       {addHostModals}
     </div>

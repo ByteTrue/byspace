@@ -7,3 +7,7 @@ export function keyboardShortcutsAvailable(isCompact: boolean): boolean {
 export function useKeyboardShortcutsAvailable(): boolean {
   return keyboardShortcutsAvailable(useIsCompactFormFactor());
 }
+
+export function useHardwareKeyboardPresent(): boolean {
+  return !useIsCompactFormFactor();
+}

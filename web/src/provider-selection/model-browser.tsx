@@ -3,7 +3,9 @@
 // loading, error and no-match states. `useModelBrowser` is the Expo file's state model.
 import { Separator } from "@/ui/separator";
 import {
+  type FocusEvent,
   type KeyboardEvent,
+  type RefObject,
   useCallback,
   useLayoutEffect,
   useMemo,
@@ -20,10 +22,12 @@ import { AlertTriangle, Check, ChevronRight, Pencil, Plus, Search, Settings } fr
 import type { AgentProvider } from "@/protocol/agent-types";
 import {
   AgentProfileGlyph,
+  type AgentProfile,
   type AgentProfilePicker,
   type AgentProfilePickerRow as AgentProfilePickerRowModel,
   type AgentProfileSeed,
 } from "@/agent-profiles";
+import { focusCameFromKeyboard } from "@/provider-selection/model-browser-focus";
 import type { SheetHeader } from "@/widgets/adaptive-modal-sheet";
 import { Button } from "@/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/ui/tooltip";
@@ -58,6 +62,10 @@ const DESKTOP_PROVIDER_VIEW_MIN_HEIGHT = 220;
 const DESKTOP_PROVIDER_VIEW_MAX_HEIGHT = 400;
 const DESKTOP_PROVIDER_VIEW_BASE_HEIGHT = 80;
 const DESKTOP_MODEL_ROW_HEIGHT = 40;
+
+/** Fixed picker row heights so virtualized lists can mount directly at the selected row via `getItemLayout`. */
+export const MODEL_PICKER_ROW_HEIGHT = 36;
+export const MODEL_PICKER_HEADING_HEIGHT = 32;
 
 const ICON_BUTTON =
   "flex size-6 shrink-0 items-center justify-center rounded-full hover:bg-accent active:bg-muted";
@@ -153,7 +161,7 @@ interface ModelBrowserProps {
   /** Applying a profile resolves the pick and dismisses, exactly like a model row. */
   onApplyProfile?: (profileId: string) => void;
   onEditProfiles?: () => void;
-  onCreateProfile?: (seed: AgentProfileSeed) => void;
+  onCreateProfile?: (seed: AgentProfileSeed) => Promise<AgentProfile | null> | void;
   onEditProfile?: (profileId: string) => void;
   onRetryProvider?: (provider: AgentProvider) => void;
   isRetryingProvider?: boolean;
@@ -190,6 +198,7 @@ export function ModelProviderGlyph({
   provider: string;
   serverId: string | null;
   size: number;
+  strokeWidth?: number;
   tone?: "muted" | "foreground";
 }) {
   const Icon = getProviderIcon(provider, serverId);
@@ -200,6 +209,38 @@ export function ModelProviderGlyph({
       <Icon size={size} color="currentColor" />
     </span>
   );
+}
+
+/** The selected model's full label and the shorter one a trigger shows. */
+export function useSelectedModelLabels({
+  providers,
+  selectedProvider,
+  selectedModel,
+  isLoading,
+}: {
+  providers: ProviderSelectorProvider[];
+  selectedProvider: string;
+  selectedModel: string;
+  isLoading: boolean;
+}): { selectedModelLabel: string; triggerLabel: string } {
+  const { t } = useTranslation();
+  const selectedModelLabel = useMemo(
+    () =>
+      resolveSelectedModelLabel({
+        providers,
+        selectedProvider,
+        selectedModel,
+        isLoading,
+      }),
+    [isLoading, providers, selectedModel, selectedProvider],
+  );
+  const triggerLabel = useMemo(() => {
+    const isPlaceholder =
+      selectedModelLabel === t("modelSelector.loading") ||
+      selectedModelLabel === t("modelSelector.selectModel");
+    return isPlaceholder ? selectedModelLabel : buildSelectedTriggerLabel(selectedModelLabel);
+  }, [selectedModelLabel, t]);
+  return { selectedModelLabel, triggerLabel };
 }
 
 function countModelsInView(view: ModelBrowserView, providers: ProviderSelectorProvider[]): number {
@@ -394,14 +435,16 @@ function stopAnd(onPress: () => void) {
 function RowLabel({
   label,
   description,
+  tag,
   muted = false,
 }: {
   label: string;
   description?: string;
+  tag?: string;
   muted?: boolean;
 }) {
   return (
-    <span className={cn("min-w-0 flex-1", description && "flex items-baseline gap-2")}>
+    <span className={cn("min-w-0 flex-1", (description || tag) && "flex items-baseline gap-2")}>
       <span
         className={cn(
           "block shrink-0 truncate text-sm",
@@ -410,6 +453,11 @@ function RowLabel({
       >
         {label}
       </span>
+      {tag ? (
+        <span className="shrink-0 self-center rounded bg-accent px-1 text-xs text-muted-foreground">
+          {tag}
+        </span>
+      ) : null}
       {description ? (
         <span className="block min-w-0 shrink truncate text-xs text-muted-foreground">
           {description}
@@ -419,15 +467,21 @@ function RowLabel({
   );
 }
 
-function ModelBrowserRow({
+export type ModelBrowserRowTone = "default" | "elevated" | "drillDown";
+
+export function ModelBrowserRow({
   label,
   description,
   leadingSlot,
   trailingSlot,
   selected = false,
+  active = false,
   selectionIndicator = false,
+  tone = "default",
   labelMuted = false,
   onPress,
+  onFocus,
+  activeItemRef,
   testID,
 }: {
   label: string;
@@ -435,21 +489,42 @@ function ModelBrowserRow({
   leadingSlot: ReactNode;
   trailingSlot?: ReactNode;
   selected?: boolean;
+  active?: boolean;
   selectionIndicator?: boolean;
+  tone?: ModelBrowserRowTone;
   /** For rows that offer an action rather than name a thing you can pick. */
   labelMuted?: boolean;
+  spacing?: "model" | "provider";
   onPress: () => void;
+  onFocus?: () => void;
+  activeItemRef?: RefObject<HTMLButtonElement | null>;
   testID?: string;
 }) {
   const hasTrailing = selected || trailingSlot;
+  const handleFocus = useCallback(
+    (event: FocusEvent<HTMLButtonElement>) => {
+      if (onFocus && focusCameFromKeyboard(event.target)) {
+        onFocus();
+      }
+    },
+    [onFocus],
+  );
   return (
     <Item asChild size="xs" className="text-left">
       <button
+        ref={active ? activeItemRef : undefined}
         type="button"
         onClick={stopAnd(onPress)}
+        onFocus={handleFocus}
         aria-selected={selectionIndicator ? selected : undefined}
+        data-model-browser-row="true"
+        data-active={active ? "true" : undefined}
         data-testid={testID}
-        className="hover:bg-muted"
+        className={cn(
+          "h-9",
+          tone === "elevated" ? "hover:bg-accent" : "hover:bg-muted",
+          active && (tone === "elevated" ? "bg-accent" : "bg-muted"),
+        )}
       >
         <span className="flex w-4 shrink-0 items-center justify-center">{leadingSlot}</span>
         <RowLabel label={label} description={description} muted={labelMuted} />
@@ -514,12 +589,16 @@ function ModelRowProfileAction({
   );
 }
 
-function ModelRow({
+export function ModelRow({
   row,
   serverId,
   isSelected,
+  isActive = false,
   showProviderLabel = false,
+  tag,
   onPress,
+  onFocus,
+  activeItemRef,
   profiledRows,
   onCreateProfile,
   onEditProfile,
@@ -528,10 +607,15 @@ function ModelRow({
   row: ProviderSelectionModelRow;
   serverId: string | null;
   isSelected: boolean;
+  isActive?: boolean;
   showProviderLabel?: boolean;
+  /** A short note beside the label, such as the fold a search result comes from. */
+  tag?: string;
   onPress: () => void;
+  onFocus?: () => void;
+  activeItemRef?: RefObject<HTMLButtonElement | null>;
   profiledRows: AgentProfilePickerRowModel[];
-  onCreateProfile?: (seed: AgentProfileSeed) => void;
+  onCreateProfile?: (seed: AgentProfileSeed) => Promise<AgentProfile | null> | void;
   onEditProfile?: (profileId: string) => void;
   onEditProfiles?: () => void;
 }) {
@@ -540,7 +624,7 @@ function ModelRow({
   const description = showProviderLabel ? buildProviderQualifiedDescription(row) : row.description;
   const primary = profiledRows[profiledRows.length - 1];
   const handleCreateProfile = useCallback(() => {
-    onCreateProfile?.({ provider: row.provider, modelId: row.modelId, name: row.modelLabel });
+    void onCreateProfile?.({ provider: row.provider, modelId: row.modelId, name: row.modelLabel });
   }, [onCreateProfile, row.modelId, row.modelLabel, row.provider]);
   const handleEditProfile = useCallback(() => {
     onEditProfile?.(primary.id);
@@ -550,6 +634,14 @@ function ModelRow({
   }, [onEditProfiles]);
   const handlePointerEnter = useCallback(() => setIsHovered(true), []);
   const handlePointerLeave = useCallback(() => setIsHovered(false), []);
+  const handleFocus = useCallback(
+    (event: FocusEvent<HTMLButtonElement>) => {
+      if (onFocus && focusCameFromKeyboard(event.target)) {
+        onFocus();
+      }
+    },
+    [onFocus],
+  );
 
   let profileAction: ReactNode = null;
   if (row.modelId.length > 0) {
@@ -575,7 +667,13 @@ function ModelRow({
             label={t("modelSelector.editProfileLabel", { name: primary.name })}
             testID={`model-edit-profile-${row.provider}-${row.modelId}`}
           >
-            <AgentProfileGlyph icon={primary.icon} color={primary.color} size={ICON_SIZE.xs} />
+            <AgentProfileGlyph
+              icon={primary.icon}
+              color={primary.color}
+              provider={primary.provider}
+              serverId={serverId}
+              size={ICON_SIZE.xs}
+            />
           </ModelRowProfileAction>
         );
       }
@@ -587,7 +685,13 @@ function ModelRow({
           label={t("modelSelector.editProfilesCount", { count: profiledRows.length })}
           testID={`model-edit-profiles-${row.provider}-${row.modelId}`}
         >
-          <AgentProfileGlyph icon={primary.icon} color={primary.color} size={ICON_SIZE.xs} />
+          <AgentProfileGlyph
+            icon={primary.icon}
+            color={primary.color}
+            provider={primary.provider}
+            serverId={serverId}
+            size={ICON_SIZE.xs}
+          />
         </ModelRowProfileAction>
       );
     }
@@ -601,16 +705,20 @@ function ModelRow({
     >
       <Item asChild size="xs" className="text-left">
         <button
+          ref={isActive ? activeItemRef : undefined}
           type="button"
           onClick={stopAnd(onPress)}
+          onFocus={handleFocus}
           aria-selected={isSelected}
+          data-model-browser-row="true"
+          data-active={isActive ? "true" : undefined}
           data-testid={`model-row-${row.provider}-${row.modelId}`}
-          className="hover:bg-muted"
+          className={cn("h-9 hover:bg-muted", isActive && "bg-muted")}
         >
           <span className="flex w-4 shrink-0 items-center justify-center">
             <ModelProviderGlyph provider={row.provider} serverId={serverId} size={ICON_SIZE.sm} />
           </span>
-          <RowLabel label={row.modelLabel} description={description} />
+          <RowLabel label={row.modelLabel} description={description} tag={tag} />
           <span className="ml-auto flex items-center gap-1">
             <span className="flex w-4 items-center justify-center">
               {isSelected ? <Check size={ICON_SIZE.sm} className="text-muted-foreground" /> : null}
@@ -634,7 +742,7 @@ function SelectableModelRow({
   showProviderLabel?: boolean;
   onSelect: (provider: string, modelId: string) => void;
   profiledRows: AgentProfilePickerRowModel[];
-  onCreateProfile?: (seed: AgentProfileSeed) => void;
+  onCreateProfile?: (seed: AgentProfileSeed) => Promise<AgentProfile | null> | void;
   onEditProfile?: (profileId: string) => void;
   onEditProfiles?: () => void;
 }) {
@@ -840,7 +948,7 @@ function ModelRowList({
   header?: ReactElement;
   scrolling: "sheet" | "independent";
   profiledLookup: Map<string, AgentProfilePickerRowModel[]>;
-  onCreateProfile?: (seed: AgentProfileSeed) => void;
+  onCreateProfile?: (seed: AgentProfileSeed) => Promise<AgentProfile | null> | void;
   onEditProfile?: (profileId: string) => void;
   onEditProfiles?: () => void;
 }) {
@@ -984,7 +1092,7 @@ function EmptyState({
   );
 }
 
-function ProviderErrorEmptyState({
+export function ProviderErrorEmptyState({
   providerId,
   message,
   onRetryProvider,
@@ -1009,6 +1117,49 @@ function ProviderErrorEmptyState({
         </Button>
       ) : null}
     </EmptyState>
+  );
+}
+
+export function ModelBrowserLoadingState() {
+  const { t } = useTranslation();
+  return (
+    <EmptyState icon={LOADING_ICON}>
+      <span className="text-sm">{t("modelSelector.loadingShort")}</span>
+    </EmptyState>
+  );
+}
+
+export function ModelBrowserNoProviders() {
+  const { t } = useTranslation();
+  return (
+    <EmptyState icon={ALERT_ICON} testID="model-browser-no-providers">
+      <span className="text-sm">{t("providerSelection.readiness.noProviders")}</span>
+    </EmptyState>
+  );
+}
+
+export function ModelSearchNoMatches({ query }: { query: string }) {
+  const { t } = useTranslation();
+  return (
+    <EmptyState icon={SEARCH_ICON} testID="model-search-empty">
+      <span className="text-sm">{t("modelSelector.noMatchesForQuery", { query })}</span>
+    </EmptyState>
+  );
+}
+
+/** A muted label above a group of rows, with an optional action on its right. */
+export function ModelBrowserSectionHeading({
+  title,
+  action,
+}: {
+  title: string;
+  action?: ReactNode;
+}) {
+  return (
+    <div className={cn("flex h-8 items-center gap-2", ROW_INSET)}>
+      <span className="min-w-0 flex-1 text-xs text-muted-foreground">{title}</span>
+      {action ? <div className="flex shrink-0 items-center justify-center">{action}</div> : null}
+    </div>
   );
 }
 
@@ -1050,7 +1201,7 @@ function ProviderModelBrowserContent({
   onSelect: (provider: string, modelId: string) => void;
   onApplyProfile?: (profileId: string) => void;
   onEditProfiles?: () => void;
-  onCreateProfile?: (seed: AgentProfileSeed) => void;
+  onCreateProfile?: (seed: AgentProfileSeed) => Promise<AgentProfile | null> | void;
   onEditProfile?: (profileId: string) => void;
   profiledLookup: Map<string, AgentProfilePickerRowModel[]>;
   showProfilesSection?: boolean;

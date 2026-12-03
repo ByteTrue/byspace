@@ -3,7 +3,7 @@ import { test, expect, type Page } from "../support/fixtures";
 import { gotoAppShell } from "../support/helpers/app";
 import {
   addProjectFlowInput,
-  chooseAddProjectMethod,
+  addProjectFlowSubmit,
   openAddProjectFlow,
 } from "../support/helpers/add-project-flow";
 import { expectOpenedProject } from "../support/helpers/project-picker-ui";
@@ -54,7 +54,6 @@ async function removeProjectFromSidebar(page: Page, projectViewKey: string): Pro
 
 async function addEmptyProjectFromPicker(page: Page, projectPath: string): Promise<void> {
   await openAddProjectFlow(page);
-  await chooseAddProjectMethod(page, "directory-search");
 
   const input = addProjectFlowInput(page);
   await input.fill(projectPath);
@@ -79,7 +78,6 @@ test.describe("Project picker search", () => {
     await gotoAppShell(page);
     await waitForSidebarProjectListReady(page);
     await openAddProjectFlow(page);
-    await chooseAddProjectMethod(page, "directory-search");
 
     const input = addProjectFlowInput(page);
     await input.fill(projectPickerFixture.fuzzyQuery);
@@ -87,6 +85,7 @@ test.describe("Project picker search", () => {
     const suggestion = page.getByText(projectPickerFixture.projectName, { exact: false }).first();
     await expect(suggestion).toBeVisible({ timeout: 30_000 });
     await suggestion.click();
+    await addProjectFlowSubmit(page).click();
 
     const projectId = await expectOpenedProject(page, projectPickerFixture.projectName);
     projectPickerFixture.rememberProjectId(projectId);
@@ -98,13 +97,11 @@ test.describe("Project picker search", () => {
     await gotoAppShell(page);
     await waitForSidebarProjectListReady(page);
     await openAddProjectFlow(page);
-    await chooseAddProjectMethod(page, "directory-search");
 
     const input = addProjectFlowInput(page);
     await input.fill("byspace-loading-state-no-match");
 
-    await expect(page.getByText("Start typing a path", { exact: true })).toHaveCount(0);
-    await expect(page.getByText("Loading...", { exact: true })).toBeVisible();
+    await expect(page.getByTestId("add-project-flow-loading")).toHaveText("Searching folders...");
   });
 });
 

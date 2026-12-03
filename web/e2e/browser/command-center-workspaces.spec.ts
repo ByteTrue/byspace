@@ -34,7 +34,7 @@ test.describe("Command center workspaces", () => {
       if (!refreshed.success) {
         throw new Error(`Failed to refresh checkout: ${JSON.stringify(refreshed.error)}`);
       }
-      const agent = await createMockIdleAgent(seeded.client, {
+      await createMockIdleAgent(seeded.client, {
         cwd: seeded.repoPath,
         workspaceId: seeded.workspaceId,
         title: AGENT_TITLE,
@@ -60,41 +60,31 @@ test.describe("Command center workspaces", () => {
       await expect(subtitle).toContainText(seeded.projectDisplayName);
       await expect(subtitle).toContainText(WORKSPACE_BRANCH);
 
-      // The agent subtitle shows host · workspace (now branch name) · timestamp.
-      const agentRow = panel.getByTestId(`command-center-agent-${getServerId()}:${agent.id}`);
-      await expect(agentRow).toContainText(AGENT_TITLE);
-      await expect(agentRow).toContainText(PRIMARY_HOST_LABEL);
-      await expect(agentRow).toContainText(WORKSPACE_BRANCH);
-      await expect(agentRow).not.toContainText(seeded.repoPath);
-
-      const workspaceSectionTop = await panel
-        .getByText("Workspaces", { exact: true })
-        .evaluate((element) => element.getBoundingClientRect().top);
-      const agentSectionTop = await panel
-        .getByText("Agents", { exact: true })
-        .evaluate((element) => element.getBoundingClientRect().top);
-      expect(workspaceSectionTop).toBeLessThan(agentSectionTop);
+      await expect(panel.getByText("Workspaces", { exact: true })).toBeVisible();
 
       const input = panel.getByTestId("command-center-input");
+      const agentLine = row.getByTestId("command-center-workspace-agent");
       await input.fill(PRIMARY_HOST_LABEL);
       await expect(row).toBeVisible();
-      await expect(agentRow).toBeVisible();
+      await expect(agentLine).not.toBeVisible();
 
       await input.fill(WORKSPACE_BRANCH);
       await expect(row).toBeVisible();
-      await expect(agentRow).toBeVisible();
+      await expect(agentLine).not.toBeVisible();
 
+      // Agent working directories remain searchable without exposing the path in the row.
       await input.fill(seeded.repoPath);
-      await expect(agentRow).toBeVisible();
-      await expect(row).not.toBeVisible();
+      await expect(row).toBeVisible();
+      await expect(agentLine).toContainText(AGENT_TITLE);
+      await expect(agentLine).not.toContainText(seeded.repoPath);
 
       // The project name is part of the workspace searchText.
       await input.fill(seeded.projectDisplayName);
       await expect(row).toBeVisible();
 
       await input.fill(AGENT_TITLE);
-      await expect(agentRow).toBeVisible();
-      await expect(row).not.toBeVisible();
+      await expect(row).toBeVisible();
+      await expect(agentLine).toContainText(AGENT_TITLE);
 
       await input.fill(WORKSPACE_BRANCH);
       await page.keyboard.press("Enter");

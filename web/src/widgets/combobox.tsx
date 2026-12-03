@@ -10,8 +10,10 @@ import {
   useEffect,
   useLayoutEffect,
   useMemo,
+  useRef,
   useState,
   type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
   type ReactElement,
   type ReactNode,
   type RefObject,
@@ -34,7 +36,7 @@ import { Drawer, DrawerContent, DrawerHeader, DrawerTitle } from "@/ui/drawer";
 import { Popover, PopoverAnchor, PopoverContent } from "@/ui/popover";
 
 export type ComboboxOption = ComboboxOptionModel;
-export type ComboboxDesktopPlacement = "top-start" | "bottom-start";
+export type ComboboxDesktopPlacement = "top-start" | "bottom-start" | "bottom-end";
 
 export interface ComboboxProps {
   options: ComboboxOption[];
@@ -48,6 +50,13 @@ export interface ComboboxProps {
   }) => ReactElement;
   onSearchQueryChange?: (query: string) => void;
   searchable?: boolean;
+  /** The caller answers the search query itself, so the options are shown as given. */
+  remoteSearch?: boolean;
+  /**
+   * With `remoteSearch`, the options still answer an earlier query. No option is picked until
+   * the user moves to one, so Enter cannot confirm a row the new query may not match.
+   */
+  remoteSearchPending?: boolean;
   placeholder?: string;
   searchPlaceholder?: string;
   emptyText?: string;
@@ -74,6 +83,8 @@ export interface ComboboxProps {
   desktopFixedHeight?: number;
   /** Content rendered above the list. */
   stickyHeader?: ReactNode;
+  /** A row of controls between the search input and the list. */
+  toolbar?: ReactNode;
   /** Content rendered below the list. */
   footer?: ReactNode;
   /** When true, selecting an option does not close the picker (multi-select mode). */
@@ -84,7 +95,10 @@ export interface ComboboxProps {
 
 export interface ComboboxItemProps {
   label: string;
-  description?: string;
+  /** Secondary identifier before the label (e.g. a PR number `#42`). */
+  labelPrefix?: string;
+  description?: ReactNode;
+  stackedDescription?: boolean;
   kind?: "directory" | "file";
   leadingSlot?: ReactNode;
   trailingSlot?: ReactNode;
@@ -105,7 +119,9 @@ const InListContext = createContext(false);
 /** A list row's content: leading icon, label, description, trailing slot. */
 export function ComboboxItem({
   label,
+  labelPrefix,
   description,
+  stackedDescription = false,
   kind,
   leadingSlot,
   trailingSlot,
@@ -142,8 +158,18 @@ export function ComboboxItem({
       data-testid={testID}
     >
       {leading}
-      <span className="flex min-w-0 flex-1 items-baseline gap-2">
-        <span className="truncate">{label}</span>
+      <span
+        className={cn(
+          "flex min-w-0 flex-1",
+          stackedDescription ? "flex-col gap-0.5" : "items-baseline gap-2",
+        )}
+      >
+        <span className="flex min-w-0 items-baseline gap-1.5 truncate">
+          {labelPrefix ? (
+            <span className="shrink-0 text-muted-foreground tabular-nums">{labelPrefix}</span>
+          ) : null}
+          <span className="truncate">{label}</span>
+        </span>
         {description ? (
           <span className="min-w-0 truncate text-xs text-muted-foreground">{description}</span>
         ) : null}
@@ -370,7 +396,7 @@ function ContentFrame({
       <PopoverAnchor virtualRef={anchorRef as RefObject<HTMLElement>} />
       <PopoverContent
         side={placement === "top-start" ? "top" : "bottom"}
-        align="start"
+        align={placement === "bottom-end" ? "end" : "start"}
         collisionPadding={16}
         data-testid={open ? "combobox-desktop-container" : undefined}
         onInteractOutside={onInteractOutside}
@@ -418,6 +444,8 @@ export function Combobox({
   renderOption,
   onSearchQueryChange,
   searchable = true,
+  remoteSearch,
+  remoteSearchPending,
   placeholder,
   searchPlaceholder,
   emptyText,
@@ -437,6 +465,7 @@ export function Combobox({
   desktopLockWidth = false,
   desktopFixedHeight,
   stickyHeader,
+  toolbar,
   footer,
   keepOpenOnSelect = false,
   anchorRef,
@@ -448,12 +477,15 @@ export function Combobox({
     { open, onOpenChange, onSearchQueryChange },
   );
   const anchorWidth = useAnchorWidth(anchorRef, isOpen && !isMobile);
+  const remoteQueryDirtyRef = useRef(false);
+  const remoteKeyboardHighlightRef = useRef(false);
   const visibleOptions = useMemo(
     () =>
       buildVisibleComboboxOptions({
         options,
         searchQuery,
         searchable,
+        remoteSearch,
         allowCustomValue,
         customValuePrefix,
         customValueDescription,
@@ -465,6 +497,7 @@ export function Combobox({
       customValueKind,
       customValuePrefix,
       options,
+      remoteSearch,
       searchQuery,
       searchable,
     ],
@@ -519,16 +552,45 @@ export function Combobox({
     (query: string, details: { reason: string }) => {
       // Only typing edits the query; a pick or a close does not refill it with a label.
       if (details.reason !== "input-change" && details.reason !== "input-clear") return;
+      if (remoteSearch) {
+        // This ref is set before React re-renders, closing the debounce window where the visible
+        // rows and remoteSearchPending still describe the previous input value.
+        remoteQueryDirtyRef.current = true;
+        remoteKeyboardHighlightRef.current = false;
+      }
       if (headerSearch) {
         setHeaderQuery(query);
         headerSearch.onChange(query);
       } else setQuery(query);
     },
-    [headerSearch, setQuery],
+    [headerSearch, remoteSearch, setQuery],
   );
   useEffect(() => {
-    if (isOpen) setHeaderQuery("");
-  }, [isOpen]);
+    remoteKeyboardHighlightRef.current = false;
+    if (!remoteSearchPending) remoteQueryDirtyRef.current = false;
+  }, [isOpen, remoteSearchPending, searchQuery]);
+  const handleInputKeyDownCapture = useCallback(
+    (event: ReactKeyboardEvent<HTMLInputElement>) => {
+      if (!remoteSearch || event.nativeEvent.isComposing) return;
+      const modified = event.altKey || event.ctrlKey || event.metaKey || event.shiftKey;
+      if (!modified && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+        remoteKeyboardHighlightRef.current = true;
+        return;
+      }
+      if (
+        event.key !== "Enter" ||
+        remoteKeyboardHighlightRef.current ||
+        (!remoteSearchPending && !remoteQueryDirtyRef.current)
+      ) {
+        return;
+      }
+      // Base UI otherwise accepts the custom/first row even with autoHighlight off. While the
+      // visible rows answer an older query, only an explicitly highlighted row may be submitted.
+      event.preventDefault();
+      event.stopPropagation();
+    },
+    [remoteSearch, remoteSearchPending],
+  );
   const frameStyle = useMemo(
     () =>
       frameStyleFor({
@@ -587,7 +649,7 @@ export function Combobox({
       itemToStringValue={optionId}
       itemToStringLabel={optionLabel}
       isItemEqualToValue={sameOption}
-      autoHighlight
+      autoHighlight={!remoteSearchPending}
     >
       <ListPopup
         open={isOpen}
@@ -601,11 +663,13 @@ export function Combobox({
         searchLabel={resolvePlaceholder(headerSearch?.placeholder, searchPlaceholder, placeholder)}
         searchTestID={headerSearch?.testID}
         stickyHeader={stickyHeader}
+        toolbar={toolbar}
         emptyText={emptyText}
         value={value}
         onSelect={handleSelect}
         renderOption={renderOption}
         footer={footer}
+        onInputKeyDownCapture={handleInputKeyDownCapture}
       />
     </ComboboxRoot>
   );
@@ -623,11 +687,13 @@ function ListPopup({
   searchLabel,
   searchTestID,
   stickyHeader,
+  toolbar,
   emptyText,
   value,
   onSelect,
   renderOption,
   footer,
+  onInputKeyDownCapture,
 }: {
   open: boolean;
   isMobile: boolean;
@@ -640,11 +706,13 @@ function ListPopup({
   searchLabel: string | undefined;
   searchTestID: string | undefined;
   stickyHeader: ReactNode;
+  toolbar: ReactNode;
   emptyText: string | undefined;
   value: string;
   onSelect: (id: string) => void;
   renderOption: RenderOptionFn | undefined;
   footer: ReactNode;
+  onInputKeyDownCapture: ((event: ReactKeyboardEvent<HTMLInputElement>) => void) | undefined;
 }) {
   const { t } = useTranslation();
   const label = searchLabel ?? t("common.placeholders.search");
@@ -656,6 +724,7 @@ function ListPopup({
       anchor={anchorRef}
       container={container}
       side={placement === "top-start" ? "top" : "bottom"}
+      align={placement === "bottom-end" ? "end" : "start"}
       // The phone layout keeps the test id its drawer had. A list still closing has none, so it
       // is not mistaken for the next one opening.
       data-testid={open ? listTestId(isMobile) : undefined}
@@ -674,6 +743,7 @@ function ListPopup({
           placeholder={label}
           aria-label={label}
           autoCapitalize="none"
+          onKeyDownCapture={onInputKeyDownCapture}
           data-testid={searchTestID}
         />
       ) : (
@@ -683,6 +753,11 @@ function ListPopup({
           <ComboboxInput showTrigger={false} readOnly aria-label={title} />
         </div>
       )}
+      {toolbar ? (
+        <div className="flex items-center justify-between gap-2 border-b px-2 py-1.5">
+          {toolbar}
+        </div>
+      ) : null}
       {stickyHeader}
       <ComboboxEmptyRow data-testid="combobox-empty-text">
         {emptyText ?? t("common.empty.noOptionsMatchSearch")}

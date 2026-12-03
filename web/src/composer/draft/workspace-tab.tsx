@@ -76,6 +76,7 @@ interface AutoSubmitConfig {
   model: string | null;
   thinkingOptionId: string | null;
   featureValues: Record<string, unknown>;
+  systemPrompt?: string;
 }
 
 function resolveAutoSubmitConfig(
@@ -85,6 +86,7 @@ function resolveAutoSubmitConfig(
     model?: string | null;
     thinkingOptionId?: string | null;
     featureValues?: Record<string, unknown>;
+    systemPrompt?: string;
   } | null,
 ): AutoSubmitConfig | null {
   if (!pending) return null;
@@ -94,6 +96,7 @@ function resolveAutoSubmitConfig(
     model: pending.model ?? null,
     thinkingOptionId: pending.thinkingOptionId ?? null,
     featureValues: pending.featureValues ?? {},
+    ...(pending.systemPrompt ? { systemPrompt: pending.systemPrompt } : {}),
   };
 }
 
@@ -158,6 +161,7 @@ async function submitDraftCreateRequest(input: {
     effectiveModelId: string | null;
     effectiveThinkingOptionId: string | null;
     featureValues: Record<string, unknown> | undefined;
+    selectedSystemPrompt?: string;
   };
   hostDisconnectedMessage: string;
   selectModelMessage: string;
@@ -198,6 +202,8 @@ async function submitDraftCreateRequest(input: {
     thinkingOptionId:
       autoSubmitConfig?.thinkingOptionId ?? (composerState.effectiveThinkingOptionId || undefined),
     featureValues: autoSubmitConfig?.featureValues ?? composerState.featureValues,
+    systemPrompt:
+      autoSubmitConfig?.systemPrompt ?? (composerState.selectedSystemPrompt || undefined),
   });
 
   const attachmentsArray = Array.isArray(attachments) ? attachments : undefined;

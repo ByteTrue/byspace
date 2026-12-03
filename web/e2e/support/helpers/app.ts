@@ -361,8 +361,10 @@ export const selectModel = async (page: Page, model: string) => {
   // Type to search/filter models
   await searchInput.fill(normalizedModel);
 
+  const desktopPicker = page.getByTestId("combobox-desktop-container");
   const dialog = page.getByRole("dialog");
-  const exactOption = dialog
+  const picker = (await desktopPicker.isVisible().catch(() => false)) ? desktopPicker : dialog;
+  const exactOption = picker
     .getByText(new RegExp(`^${escapeRegex(normalizedModel)}$`, "i"))
     .first();
   const exactVisible = await exactOption.isVisible().catch(() => false);
@@ -374,9 +376,12 @@ export const selectModel = async (page: Page, model: string) => {
     await searchInput.press("Enter");
   }
 
-  // Wait for dropdown to close
+  // Wait for dropdown to close (first Escape clears query if still open, second closes)
   if (await searchInput.isVisible().catch(() => false)) {
     await page.keyboard.press("Escape").catch(() => undefined);
+    if (await searchInput.isVisible().catch(() => false)) {
+      await page.keyboard.press("Escape").catch(() => undefined);
+    }
   }
   await expect(searchInput).not.toBeVisible({ timeout: 5000 });
 };

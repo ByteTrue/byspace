@@ -1952,7 +1952,7 @@ func (s *Server) createWorktreeWorkspaceWithProject(
 	// A worktree checked out from someone else's change request carries that author's
 	// byspace.json. Remember where it came from so setup and scripts stay blocked until the user
 	// explicitly allows them; both create paths have to record it, or the gate never arms.
-	if intent.Kind == workspace.IntentCheckoutChangeRequest && intent.HeadRepository != "" {
+	if (intent.Kind == workspace.IntentCheckoutChangeRequest || intent.ChangeRequestNumber > 0) && intent.HeadRepository != "" {
 		wsRec.UntrustedSource = &store.UntrustedSource{
 			Kind:           "change_request",
 			Forge:          intent.Forge,

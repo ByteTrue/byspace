@@ -5,8 +5,12 @@ import {
   type AgentFileExplorerState,
   type ExplorerDirectory,
 } from "@/stores/session-store";
+import { usePanelStore } from "@/stores/panel-store";
 import { explorerFileFromReadResult } from "@/file-explorer/read-result";
 import { parentExplorerPath } from "@/file-explorer/explorer-paths";
+import { revealExplorerDirectory, revealExplorerEntry } from "@/file-explorer/tree";
+import { useExplorerRevealStore } from "@/file-explorer/reveal-request";
+import { clearFileFilter } from "@/file-explorer/filter";
 
 function createExplorerState(): AgentFileExplorerState {
   return {
@@ -172,6 +176,92 @@ export function useFileExplorerActions(params: { serverId: string } & FileExplor
     [client, normalizedWorkspaceRoot, t, updateExplorerState, workspaceStateKey],
   );
 
+  const showHiddenFiles = useCallback(() => {
+    const panel = usePanelStore.getState();
+    if (!panel.explorerShowHiddenFiles) {
+      panel.toggleExplorerShowHiddenFiles();
+    }
+  }, []);
+
+  const expandPaths = useCallback(
+    (paths: string[]) => {
+      if (!workspaceStateKey) {
+        return;
+      }
+      usePanelStore
+        .getState()
+        .setExpandedPathsForWorkspace(workspaceStateKey, (current) =>
+          Array.from(new Set([...current, ...paths])),
+        );
+    },
+    [workspaceStateKey],
+  );
+
+  const selectExplorerEntry = useCallback(
+    (path: string | null) => {
+      updateExplorerState((state) => ({
+        ...state,
+        selectedEntryPath: path,
+      }));
+    },
+    [updateExplorerState],
+  );
+
+  const showEntry = useCallback(
+    (entryPath: string) => {
+      if (!workspaceStateKey) {
+        return;
+      }
+      selectExplorerEntry(entryPath);
+      useExplorerRevealStore.getState().request(workspaceStateKey, entryPath);
+    },
+    [selectExplorerEntry, workspaceStateKey],
+  );
+
+  const revealDirectory = useCallback(
+    async (
+      directoryPath: string,
+      { select = false }: { select?: boolean } = {},
+    ): Promise<boolean> => {
+      if (!workspaceStateKey) {
+        return false;
+      }
+      const listed = await revealExplorerDirectory({
+        directoryPath,
+        requestDirectoryListing,
+        showHiddenFiles,
+        expandPaths,
+      });
+      clearFileFilter(workspaceStateKey);
+      if (listed && select) {
+        showEntry(directoryPath);
+      }
+      return listed;
+    },
+    [expandPaths, requestDirectoryListing, showEntry, showHiddenFiles, workspaceStateKey],
+  );
+
+  const revealEntry = useCallback(
+    async (entryPath: string): Promise<boolean> => {
+      if (!workspaceStateKey) {
+        return false;
+      }
+      const found = await revealExplorerEntry({
+        entryPath,
+        requestDirectoryListing: (path) =>
+          requestDirectoryListing(path, { recordHistory: false, setCurrentPath: false }),
+        showHiddenFiles,
+        expandPaths,
+      });
+      if (found) {
+        clearFileFilter(workspaceStateKey);
+        showEntry(entryPath);
+      }
+      return found;
+    },
+    [expandPaths, requestDirectoryListing, showEntry, showHiddenFiles, workspaceStateKey],
+  );
+
   const requestFilePreview = useCallback(
     async (path: string) => {
       if (!workspaceStateKey) {
@@ -237,14 +327,14 @@ export function useFileExplorerActions(params: { serverId: string } & FileExplor
   );
 
   const requestFileDownloadToken = useCallback(
-    async (path: string) => {
-      if (!normalizedWorkspaceRoot) {
+    async (path: string, root: string | null = normalizedWorkspaceRoot) => {
+      if (!root) {
         throw new Error(t("workspace.fileExplorer.states.unavailable"));
       }
       if (!client) {
         throw new Error(t("workspace.terminal.hostDisconnected"));
       }
-      const payload = await client.requestDownloadToken(normalizedWorkspaceRoot, path);
+      const payload = await client.requestDownloadToken(root, path);
       if (payload.error) {
         throw new Error(payload.error);
       }
@@ -327,18 +417,10 @@ export function useFileExplorerActions(params: { serverId: string } & FileExplor
     [client, normalizedWorkspaceRoot, requestDirectoryListing],
   );
 
-  const selectExplorerEntry = useCallback(
-    (path: string | null) => {
-      updateExplorerState((state) => ({
-        ...state,
-        selectedEntryPath: path,
-      }));
-    },
-    [updateExplorerState],
-  );
-
   return {
     workspaceStateKey,
+    revealDirectory,
+    revealEntry,
     requestDirectoryListing,
     requestFilePreview,
     requestFileDownloadToken,

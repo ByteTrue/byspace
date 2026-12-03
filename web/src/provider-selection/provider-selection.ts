@@ -23,6 +23,8 @@ export interface ProviderSelectionModelRow {
   modelLabel: string;
   description?: string;
   isDefault?: boolean;
+  /** A previous release, folded behind the current models. */
+  legacy?: boolean;
 }
 
 function buildModelRowKey(provider: string, modelId: string): string {
@@ -38,6 +40,8 @@ export interface ProviderSelectorProvider {
   id: string;
   label: string;
   modelSelection: ProviderModelSelection;
+  /** User-picked model IDs, in display order. Absent means the user picked none. */
+  shownModels?: readonly string[];
 }
 
 export interface ProviderSelectionState {
@@ -67,6 +71,7 @@ function buildModelRows(
     modelLabel: model.label,
     description: model.description ?? model.id,
     isDefault: model.isDefault,
+    ...(model.legacy ? { legacy: true } : {}),
   }));
 }
 
@@ -103,6 +108,7 @@ function buildModelSelection(
 function buildEntryModelSelection(
   entry: ProviderSnapshotEntry,
   label: string,
+  isConnected = true,
 ): ProviderModelSelection {
   if ((entry.models?.length ?? 0) > 0) {
     return buildModelSelection(entry.provider, label, entry.models ?? null);
@@ -111,7 +117,9 @@ function buildEntryModelSelection(
     return buildModelSelection(entry.provider, label, entry.models ?? null);
   }
   if (entry.status === "loading") {
-    return { kind: "loading" };
+    return isConnected
+      ? { kind: "loading" }
+      : { kind: "error", message: i18n.t("providerSelection.readiness.hostDisconnected") };
   }
   return {
     kind: "error",
@@ -140,19 +148,42 @@ export function buildProviderSelectorProviders(input: {
   }));
 }
 
+/** One provider in a selector, whatever its state. */
+export function buildSelectorProvider(
+  entry: ProviderSnapshotEntry,
+  isConnected = true,
+): ProviderSelectorProvider {
+  const label = entry.label ?? entry.provider;
+  return {
+    id: entry.provider,
+    label,
+    modelSelection: buildEntryModelSelection(entry, label, isConnected),
+    ...(entry.shownModels ? { shownModels: entry.shownModels } : {}),
+  };
+}
+
+/**
+ * The providers a user can pick a model from: enabled, and installed or still being probed. The
+ * provider of the picker's current choice stays whatever its state, so the selector still names
+ * it.
+ */
 export function buildSelectableProviderSelectorProviders(
   entries: ProviderSnapshotEntry[] | undefined,
+  options?: { isConnected?: boolean; selectedProvider?: string | null },
 ): ProviderSelectorProvider[] {
+  const isConnected = options?.isConnected ?? true;
+  if (options && "selectedProvider" in options) {
+    const selectedProvider = options.selectedProvider ?? null;
+    return (entries ?? [])
+      .filter(
+        (entry) =>
+          entry.provider === selectedProvider || (entry.enabled && entry.status !== "unavailable"),
+      )
+      .map((entry) => buildSelectorProvider(entry, isConnected));
+  }
   return (entries ?? [])
     .filter((entry) => entry.enabled)
-    .map((entry) => {
-      const label = entry.label ?? entry.provider;
-      return {
-        id: entry.provider,
-        label,
-        modelSelection: buildEntryModelSelection(entry, label),
-      };
-    });
+    .map((entry) => buildSelectorProvider(entry, isConnected));
 }
 
 export function getProviderModelRows(

@@ -30,6 +30,19 @@ func gitInit(t *testing.T, dir string) {
 	}
 }
 
+func createExternalTestWorktree(t *testing.T) (repo string, wt string) {
+	t.Helper()
+	repo = t.TempDir()
+	gitInit(t, repo)
+	wt = filepath.Join(t.TempDir(), "feature")
+	cmd := exec.Command("git", "worktree", "add", "-q", "-b", "feature/external", wt)
+	cmd.Dir = repo
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git worktree add: %v\n%s", err, out)
+	}
+	return repo, wt
+}
+
 // A directory that becomes a repository must stop being classified as a plain directory, and a
 // branch switched outside the app must show up in the record.
 func TestReconcileWorkspacePlacementPicksUpGitFacts(t *testing.T) {
@@ -68,6 +81,21 @@ func TestReconcileWorkspacePlacementPicksUpGitFacts(t *testing.T) {
 	}
 	if after.Branch == nil || *after.Branch != "feature/x" {
 		t.Fatalf("branch = %v, want feature/x", after.Branch)
+	}
+}
+
+func TestReconcileWorkspacePlacementPreservesExternalLinkedWorktree(t *testing.T) {
+	_, wt := createExternalTestWorktree(t)
+
+	next, _ := reconcileWorkspacePlacement(context.Background(), store.WorkspaceRecord{
+		WorkspaceID: "w", Cwd: wt, Kind: "worktree", DisplayName: "feature",
+		CreatedAt: "2026-01-01T00:00:00Z",
+	})
+	if next.Kind != "worktree" {
+		t.Fatalf("kind = %q, want external linked worktree to stay a worktree", next.Kind)
+	}
+	if next.IsBySpaceOwnedWorktree {
+		t.Fatal("reconcile claimed ownership of an external worktree")
 	}
 }
 

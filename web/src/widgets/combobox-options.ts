@@ -6,6 +6,7 @@ export interface ComboboxOptionModel {
   id: string;
   label: string;
   description?: string;
+  searchText?: string;
   kind?: ComboboxOptionKind;
   disabled?: boolean;
 }
@@ -13,7 +14,7 @@ export interface ComboboxOptionModel {
 const DESCRIPTION_FALLBACK_TIER = 99;
 
 function scoreOption(opt: ComboboxOptionModel, search: string): MatchScore | null {
-  const best = scoreTextFields(search, [opt.label, opt.id]);
+  const best = scoreTextFields(search, [opt.label, opt.searchText ?? opt.id]);
   if (best) return best;
   if (!opt.description) return null;
   const descriptionScore = scoreTextFields(search, [opt.description]);
@@ -25,6 +26,7 @@ export interface BuildVisibleComboboxOptionsInput {
   options: ComboboxOptionModel[];
   searchQuery: string;
   searchable: boolean;
+  remoteSearch?: boolean;
   allowCustomValue: boolean;
   customValuePrefix: string;
   customValueDescription?: string;
@@ -70,7 +72,8 @@ export function filterAndRankComboboxOptions(
 export function buildVisibleComboboxOptions(
   input: BuildVisibleComboboxOptionsInput,
 ): ComboboxOptionModel[] {
-  const normalizedSearch = input.searchable ? input.searchQuery.trim().toLowerCase() : "";
+  const normalizedSearch =
+    input.searchable && !input.remoteSearch ? input.searchQuery.trim().toLowerCase() : "";
   const filteredOptions = filterAndRankComboboxOptions(input.options, normalizedSearch);
 
   const sanitizedSearchValue = input.searchQuery.trim();

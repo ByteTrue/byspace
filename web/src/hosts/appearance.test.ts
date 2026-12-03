@@ -5,6 +5,7 @@ import {
   normalizeStoredHostAppearance,
   resolveHostBadgeDisplay,
   resolveHostBadgeWithoutProjectContext,
+  resolveHostIcon,
   selectHostBadges,
 } from "@/hosts/appearance";
 
@@ -35,10 +36,51 @@ describe("normalizeStoredHostAppearance", () => {
   });
 
   it("round-trips a value the user actually chose", () => {
-    expect(normalizeStoredHostAppearance({ color: "teal", badgeDisplay: "icon" })).toEqual({
+    expect(
+      normalizeStoredHostAppearance({ color: "teal", badgeDisplay: "icon", icon: "laptop" }),
+    ).toEqual({
+      color: "teal",
+      badgeDisplay: "icon",
+      icon: "laptop",
+    });
+  });
+
+  it("drops unknown icon values instead of rejecting the profile", () => {
+    expect(
+      normalizeStoredHostAppearance({ color: "teal", badgeDisplay: "icon", icon: "spaceship" }),
+    ).toEqual({
       color: "teal",
       badgeDisplay: "icon",
     });
+  });
+});
+
+describe("resolveHostIcon", () => {
+  it("prefers an explicit appearance icon over detected machine kind", () => {
+    expect(
+      resolveHostIcon({
+        appearance: { icon: "cloud" },
+        detectedMachineKind: "laptop",
+      }),
+    ).toBe("cloud");
+  });
+
+  it("uses the daemon-detected machine kind in auto mode", () => {
+    expect(
+      resolveHostIcon({
+        appearance: defaultHostAppearance(),
+        detectedMachineKind: "laptop",
+      }),
+    ).toBe("laptop");
+  });
+
+  it("falls back to server when neither override nor detection is known", () => {
+    expect(
+      resolveHostIcon({
+        appearance: { icon: "unknown" },
+        detectedMachineKind: "also-unknown",
+      }),
+    ).toBe("server");
   });
 });
 
@@ -59,6 +101,7 @@ describe("resolveHostBadgeWithoutProjectContext", () => {
     serverId: "alpha",
     label: "Alpha",
     color: "none",
+    icon: "server",
     showLabel: false,
     display: "auto",
   } as const;
@@ -117,6 +160,7 @@ describe("selectHostBadges", () => {
       serverId: "alpha",
       label: "Alpha",
       color: "none",
+      icon: "server",
       showLabel: false,
       display: "auto",
     });
@@ -135,6 +179,7 @@ describe("selectHostBadges", () => {
       serverId: "beta",
       label: "Beta",
       color: "none",
+      icon: "server",
       showLabel: true,
       display: "name",
     });
@@ -142,16 +187,26 @@ describe("selectHostBadges", () => {
 
   it("keeps an icon-only host in the map without its label", () => {
     const badges = selectHostBadges({
-      hosts: [host("alpha", "Alpha", { color: "teal", badgeDisplay: "icon" })],
+      hosts: [host("alpha", "Alpha", { color: "teal", badgeDisplay: "icon", icon: "mini" })],
       enabled: true,
     });
     expect(badges.get("alpha")).toEqual({
       serverId: "alpha",
       label: "Alpha",
       color: "teal",
+      icon: "mini",
       showLabel: false,
       display: "icon",
     });
+  });
+
+  it("uses detectedMachineKindByServerId when the host icon is automatic", () => {
+    const badges = selectHostBadges({
+      hosts: [host("alpha", "Alpha")],
+      enabled: true,
+      detectedMachineKindByServerId: new Map([["alpha", "laptop"]]),
+    });
+    expect(badges.get("alpha")?.icon).toBe("laptop");
   });
 
   it("falls back to the server id when the label is blank", () => {

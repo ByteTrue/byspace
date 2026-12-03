@@ -4,6 +4,7 @@ import { createMockIdleAgent, openWorkspaceWithAgents } from "../support/helpers
 import { waitForTabBar, expectAgentTabActive } from "../support/helpers/launcher";
 import { seedWorkspace } from "../support/helpers/seed-client";
 import { getServerId } from "../support/helpers/server-id";
+import { openSettingsSection } from "../support/helpers/settings";
 
 async function pressSettingsToggleShortcut(page: import("@playwright/test").Page) {
   const modifier = process.platform === "darwin" ? "Meta" : "Control";
@@ -121,6 +122,7 @@ test.describe("Settings toggle tab regression", () => {
 
       await pressSettingsToggleShortcut(page);
       await expect(page).toHaveURL(/\/settings\/general$/);
+      await openSettingsSection(page, "chat");
 
       const defaultSendTrigger = page.getByRole("combobox", {
         name: "Default send: Steer",

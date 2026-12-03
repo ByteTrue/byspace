@@ -8,6 +8,8 @@ import {
   buildOpenProjectRoute,
   resolveKnownHostRoute,
   buildSessionsRoute,
+  buildClientHostSettingsRoute,
+  buildProviderSettingsRoute,
   buildSettingsAddHostRoute,
   buildProjectSettingsRoute,
   buildProjectsSettingsRoute,
@@ -17,6 +19,7 @@ import {
   encodeWorkspaceIdForPathSegment,
   isSettingsSectionSlug,
   normalizeHostSectionSlug,
+  normalizeSettingsSectionSlug,
   normalizeProjectSettingsRouteId,
   parseHostAgentRouteFromPathname,
   parseHostWorkspaceOpenIntentFromPathname,
@@ -237,35 +240,58 @@ describe("global routes", () => {
   });
 });
 
+describe("provider settings routes", () => {
+  it("buildProviderSettingsRoute addresses one provider on a host", () => {
+    expect(buildProviderSettingsRoute("host a", "acp/gemini")).toBe(
+      "/settings/hosts/host%20a/providers/acp%2Fgemini",
+    );
+  });
+});
+
 describe("host settings section slugs", () => {
   it("keeps current host settings sections", () => {
-    expect(normalizeHostSectionSlug("connections")).toBe("connections");
-    expect(normalizeHostSectionSlug("agents")).toBe("agents");
+    expect(normalizeHostSectionSlug("providers")).toBe("providers");
+    expect(normalizeHostSectionSlug("agent-profiles")).toBe("agent-profiles");
+    expect(normalizeHostSectionSlug("tools")).toBe("tools");
+    expect(normalizeHostSectionSlug("chief")).toBe("chief");
     expect(normalizeHostSectionSlug("projects")).toBe("projects");
-    expect(normalizeHostSectionSlug("host")).toBe("host");
+    expect(normalizeHostSectionSlug("workspaces")).toBe("workspaces");
+    expect(normalizeHostSectionSlug("terminals")).toBe("terminals");
+    expect(normalizeHostSectionSlug("devices")).toBe("devices");
+    expect(normalizeHostSectionSlug("daemon")).toBe("daemon");
   });
 
-  // Terminals and Providers folded into Agents/Overview. BySpace keeps no
-  // back-compat, so these are unknown slugs, not retired aliases: a stale deep
-  // link lands on the route's fallback instead of a mapping table.
-  it("rejects the folded host settings sections outright", () => {
-    expect(normalizeHostSectionSlug("providers")).toBeNull();
-    expect(normalizeHostSectionSlug("terminals")).toBeNull();
-  });
-
-  it("rejects retired host settings sections outright", () => {
-    expect(normalizeHostSectionSlug("orchestration")).toBeNull();
-    expect(normalizeHostSectionSlug("daemon")).toBeNull();
-    expect(normalizeHostSectionSlug("pair-device")).toBeNull();
-    expect(normalizeHostSectionSlug("metadata")).toBeNull();
-    expect(normalizeHostSectionSlug("workspaces")).toBeNull();
-    expect(normalizeHostSectionSlug("plugins")).toBeNull();
+  it("maps legacy host settings sections to their new names", () => {
+    expect(normalizeHostSectionSlug("pair-device")).toBe("devices");
+    expect(normalizeHostSectionSlug("connections")).toBe("devices");
+    expect(normalizeHostSectionSlug("agents")).toBe("tools");
+    expect(normalizeHostSectionSlug("orchestration")).toBe("tools");
+    expect(normalizeHostSectionSlug("metadata")).toBe("workspaces");
+    expect(normalizeHostSectionSlug("host")).toBe("daemon");
   });
 });
 
 describe("settings section slugs", () => {
-  it("includes desktop notification settings", () => {
+  it("includes consolidated app settings sections", () => {
+    expect(isSettingsSectionSlug("general")).toBe(true);
+    expect(isSettingsSectionSlug("hosts")).toBe(true);
+    expect(isSettingsSectionSlug("appearance")).toBe(true);
+    expect(isSettingsSectionSlug("sidebar")).toBe(true);
+    expect(isSettingsSectionSlug("chat")).toBe(true);
+    expect(isSettingsSectionSlug("shortcuts")).toBe(true);
     expect(isSettingsSectionSlug("notifications")).toBe(true);
+    expect(isSettingsSectionSlug("about")).toBe(true);
+    expect(buildClientHostSettingsRoute("host a")).toBe("/settings/device-hosts/host%20a");
+  });
+
+  it("maps legacy app settings sections to their consolidated sections", () => {
+    expect(normalizeSettingsSectionSlug("terminal")).toBe("chat");
+    expect(normalizeSettingsSectionSlug("browser")).toBe("chat");
+    expect(normalizeSettingsSectionSlug("editor")).toBe("chat");
+    expect(normalizeSettingsSectionSlug("files")).toBe("chat");
+    expect(normalizeSettingsSectionSlug("integrations")).toBe("general");
+    expect(normalizeSettingsSectionSlug("permissions")).toBe("notifications");
+    expect(normalizeSettingsSectionSlug("diagnostics")).toBe("about");
   });
 
   it("no longer treats daemon as a valid app-level settings section", () => {

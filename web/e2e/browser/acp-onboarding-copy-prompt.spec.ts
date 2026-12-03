@@ -12,7 +12,7 @@ test.describe("ACP onboarding", () => {
     await gotoAppShell(page);
     await openSettings(page);
     await openSettingsHost(page, getServerId());
-    await openSettingsHostSection(page, getServerId(), "agents");
+    await openSettingsHostSection(page, getServerId(), "providers");
 
     await openAddProviderArea(page);
     await expect(page.getByRole("textbox", { name: "Search providers" })).toBeVisible();

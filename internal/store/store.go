@@ -1628,6 +1628,7 @@ func (s *Store) SaveDaemonConfigChecked(patch map[string]any) (map[string]any, e
 	// after an unrelated toggle, and toggling one provider back on resurrected nothing.
 	cur = mergeConfigPatch(cur, patch)
 	cur = dropRemovedProviders(cur)
+	normalizeProvidersShownModels(cur)
 
 	cfgPath := filepath.Join(s.homeDir, "config.json")
 	if _, ok := disk["version"]; !ok {
@@ -1691,7 +1692,9 @@ func (s *Store) SaveDaemonConfigChecked(patch map[string]any) (map[string]any, e
 	// has one source of truth.
 	delete(daemon, "network")
 	disk["daemon"] = daemon
+	normalizeProvidersShownModels(daemon)
 	if agentsTouched {
+		normalizeProvidersShownModels(agents)
 		disk["agents"] = agents
 	}
 
@@ -1746,8 +1749,54 @@ var unionPatchKeys = map[string]bool{
 	"plugins":         true,
 }
 
+// normalizeProvidersShownModels deduplicates each provider's shownModels in first-picked order
+// and deletes an empty list so `shownModels: []` resets the provider to showing every model.
+func normalizeProvidersShownModels(config map[string]any) {
+	providers, ok := config["providers"].(map[string]any)
+	if !ok || providers == nil {
+		return
+	}
+	for _, rawEntry := range providers {
+		entry, ok := rawEntry.(map[string]any)
+		if !ok || entry == nil {
+			continue
+		}
+		rawShown, hasShown := entry["shownModels"]
+		if !hasShown {
+			continue
+		}
+		seen := make(map[string]bool)
+		unique := make([]string, 0)
+		add := func(id string) {
+			trimmed := strings.TrimSpace(id)
+			if trimmed == "" || seen[trimmed] {
+				return
+			}
+			seen[trimmed] = true
+			unique = append(unique, trimmed)
+		}
+		switch list := rawShown.(type) {
+		case []string:
+			for _, id := range list {
+				add(id)
+			}
+		case []any:
+			for _, item := range list {
+				if id, ok := item.(string); ok {
+					add(id)
+				}
+			}
+		}
+		if len(unique) == 0 {
+			delete(entry, "shownModels")
+		} else {
+			entry["shownModels"] = unique
+		}
+	}
+}
+
 // dropRemovedProviders applies the `removeProviders` instruction to a merged config. It is an
-// instruction, not state: Node applies it to the merged providers map and never stores it, so a
+// instruction, not state: it applies to the merged providers map and is never stored, so a
 // later `providers` patch does not resurrect an entry the user deleted.
 func dropRemovedProviders(config map[string]any) map[string]any {
 	raw, ok := config["removeProviders"]

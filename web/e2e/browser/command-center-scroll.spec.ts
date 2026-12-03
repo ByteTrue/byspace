@@ -52,7 +52,9 @@ test("opening the command center keeps its first result fully visible", async ({
     await expectCommandCenterToRemainAtTheTop(page);
     await expectPrimaryCommandCenterActions(panel);
     await expectVisibleKeyboardNavigationNotToScroll(page, panel);
+    await panel.getByTestId("command-center-input").fill("command-center-scroll-00");
     await expectTightTwoLineResultSpacing(panel, "command-center-scroll-00");
+    await panel.getByTestId("command-center-input").fill("");
     await expectWorkspaceResultsToBeLimitedUntilSearch(panel);
   } finally {
     await seeded.cleanup();

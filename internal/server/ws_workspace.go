@@ -294,6 +294,30 @@ func (s *Server) handleCheckoutCommitsList(ctx context.Context, sink frameSink, 
 	})
 }
 
+func (s *Server) handleCheckoutWorktreesList(ctx context.Context, sink frameSink, raw json.RawMessage) {
+	var req struct {
+		RequestID string `json:"requestId"`
+		Cwd       string `json:"cwd"`
+	}
+	_ = json.Unmarshal(raw, &req)
+	worktrees, err := workspace.ListCheckoutWorktrees(ctx, req.Cwd)
+	if err != nil {
+		_ = sendSessionMsg(ctx, sink, "checkout.worktrees.list.response", map[string]any{
+			"cwd":       req.Cwd,
+			"worktrees": []any{},
+			"error":     map[string]any{"code": "git_error", "message": err.Error()},
+			"requestId": req.RequestID,
+		})
+		return
+	}
+	_ = sendSessionMsg(ctx, sink, "checkout.worktrees.list.response", map[string]any{
+		"cwd":       req.Cwd,
+		"worktrees": worktrees,
+		"error":     nil,
+		"requestId": req.RequestID,
+	})
+}
+
 func (s *Server) handleFetchRecentProviderSessions(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var req struct {
 		RequestID string   `json:"requestId"`

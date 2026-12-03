@@ -42,6 +42,9 @@ export const DocumentFileHeader = memo(function DocumentFileHeader({
       onSelect={onSelectPath}
       onOpenFile={working?.onOpenFile}
       onOpenToSide={working?.onOpenToSide}
+      onRevealInFiles={working?.onRevealInFiles}
+      onReveal={working?.onReveal}
+      revealTargetName={working?.revealTargetName}
       onAddToChat={working?.onAddToChat}
       onCopyPath={working?.onCopyPath}
       onCopyRelativePath={working?.onCopyRelativePath}
@@ -66,6 +69,9 @@ function documentFileHeaderPropsEqual(
     previous.mode.workspaceFileDragScope === next.mode.workspaceFileDragScope &&
     previous.mode.onOpenFile === next.mode.onOpenFile &&
     previous.mode.onOpenToSide === next.mode.onOpenToSide &&
+    previous.mode.onRevealInFiles === next.mode.onRevealInFiles &&
+    previous.mode.onReveal === next.mode.onReveal &&
+    previous.mode.revealTargetName === next.mode.revealTargetName &&
     previous.mode.onAddToChat === next.mode.onAddToChat &&
     previous.mode.onCopyPath === next.mode.onCopyPath &&
     previous.mode.onCopyRelativePath === next.mode.onCopyRelativePath &&

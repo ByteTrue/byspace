@@ -53,9 +53,7 @@ import {
 import { CommitsSection } from "@/git/commits-section/commits-section";
 import { useAppSettings } from "@/hooks/use-settings";
 import { useChangesPreferences } from "@/hooks/use-changes-preferences";
-import * as Clipboard from "@/platform/clipboard";
-import { useFileDownload } from "@/hooks/use-file-download";
-import { buildAbsoluteExplorerPath } from "@/file-explorer/explorer-paths";
+
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/ui/tooltip";
 import { GitActionsSplitButton } from "@/git/actions-split-button";
 import type { GitActions } from "@/git/policy";
@@ -85,6 +83,7 @@ import { buildWorkspaceTabPersistenceKey } from "@/workspace-tabs/model";
 import { usePublishWorkingDiffAttachment, useWorkingDiff } from "@/git/use-working-diff";
 import type { CheckoutStatusPayload } from "@/git/use-status-query";
 import { DiffTooLargeState } from "@/git/diff-too-large-state";
+import { useWorkspaceFileActions } from "@/workspace/file-actions";
 import { PullRequestStateIcon } from "@/git/pull-request-state-icon";
 import { openExternalUrl } from "@/platform/open-external-url";
 import { openWorkspacePullRequest } from "@/workspace-tabs/open-supporting-view";
@@ -1209,6 +1208,9 @@ function ChangedFilesTree({
             onToggle={handleToggleFolder}
             onCollapse={handleCollapseFolder}
             onSelect={handleSelectPath}
+            onRevealInFiles={mode.onRevealInFiles}
+            onReveal={mode.onReveal}
+            revealTargetName={mode.revealTargetName}
             onCopyPath={mode.onCopyPath}
             onCopyRelativePath={mode.onCopyRelativePath}
             onDuplicate={mode.onDuplicate}
@@ -1230,6 +1232,9 @@ function ChangedFilesTree({
           onSelect={handleSelectPath}
           onOpenFile={mode.onOpenFile}
           onOpenToSide={mode.onOpenToSide}
+          onRevealInFiles={mode.onRevealInFiles}
+          onReveal={mode.onReveal}
+          revealTargetName={mode.revealTargetName}
           onAddToChat={mode.onAddToChat}
           onCopyPath={mode.onCopyPath}
           onCopyRelativePath={mode.onCopyRelativePath}
@@ -1596,22 +1601,7 @@ export function ChangesSurface({
     }),
     [appSettings.monoFontFamily, codeFontSize, effectiveLayout, wrapLines],
   );
-  const downloadFile = useFileDownload({ serverId, workspaceId, workspaceRoot: cwd });
-  const handleCopyPath = useCallback(
-    (path: string) => {
-      void Clipboard.writeText(buildAbsoluteExplorerPath({ workspaceRoot: cwd, entryPath: path }));
-    },
-    [cwd],
-  );
-  const handleCopyRelativePath = useCallback((path: string) => {
-    void Clipboard.writeText(path);
-  }, []);
-  const handleDownloadPath = useCallback(
-    (path: string) => {
-      downloadFile({ fileName: path.split("/").pop() ?? path, path });
-    },
-    [downloadFile],
-  );
+  const fileActions = useWorkspaceFileActions({ serverId, workspaceId, workspaceRoot: cwd });
   const handleDuplicatePath = useCallback(
     async (path: string) => {
       if (!client) {
@@ -1664,10 +1654,13 @@ export function ChangesSurface({
       workspaceFileDragScope: workspaceId ? { serverId, workspaceId } : undefined,
       onOpenFile,
       onOpenToSide,
+      onRevealInFiles: fileActions.revealInFiles,
+      onReveal: fileActions.revealTargetName ? fileActions.revealInFileManager : undefined,
+      revealTargetName: fileActions.revealTargetName ?? undefined,
       onAddToChat,
-      onCopyPath: handleCopyPath,
-      onCopyRelativePath: handleCopyRelativePath,
-      onDownload: handleDownloadPath,
+      onCopyPath: fileActions.copyPath,
+      onCopyRelativePath: fileActions.copyRelativePath,
+      onDownload: fileActions.download,
       onDuplicate: handleDuplicatePath,
       onRevert: onRevertPath,
     }),
@@ -1679,10 +1672,8 @@ export function ChangesSurface({
       workspaceId,
       onOpenFile,
       onOpenToSide,
+      fileActions,
       onAddToChat,
-      handleCopyPath,
-      handleCopyRelativePath,
-      handleDownloadPath,
       handleDuplicatePath,
       onRevertPath,
     ],

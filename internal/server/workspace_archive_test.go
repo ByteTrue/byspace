@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/ByteTrue/byspace/internal/pathutil"
 	"github.com/ByteTrue/byspace/internal/store"
 	"github.com/ByteTrue/byspace/internal/workspace"
 )
@@ -28,6 +29,29 @@ func createTestWorktree(t *testing.T, srv *Server) string {
 		t.Fatalf("git worktree add: %v\n%s", err, out)
 	}
 	return filepath.Join(base, filepath.Base(repo), "feature-x")
+}
+
+func TestAdoptWorktreePlacementClassifiesExternalLinkedWorktree(t *testing.T) {
+	srv := newTunnelTestServer(t, false)
+	repo, wt := createExternalTestWorktree(t)
+
+	rec := &store.WorkspaceRecord{
+		WorkspaceID: "ws_external", ProjectID: "p", Cwd: wt, Kind: "local_checkout",
+		DisplayName: "feature", CreatedAt: "2026-01-01T00:00:00Z",
+	}
+	srv.adoptWorktreePlacement(context.Background(), rec)
+	if rec.Kind != "worktree" {
+		t.Fatalf("kind = %q, want worktree", rec.Kind)
+	}
+	if rec.IsBySpaceOwnedWorktree {
+		t.Fatal("adopt claimed ownership of an external worktree")
+	}
+	if rec.WorktreeRoot == nil || !pathutil.AreEquivalent(*rec.WorktreeRoot, wt) {
+		t.Fatalf("worktree root = %v, want %s", rec.WorktreeRoot, wt)
+	}
+	if rec.MainRepoRoot == nil || !pathutil.AreEquivalent(*rec.MainRepoRoot, repo) {
+		t.Fatalf("main repo root = %v, want %s", rec.MainRepoRoot, repo)
+	}
 }
 
 // A BySpace-owned worktree is deleted once its last workspace is archived. The Node daemon derived
@@ -96,6 +120,27 @@ func TestArchiveWorkspacesKeepsWorktreeWithSiblingWorkspace(t *testing.T) {
 	}
 	if _, err := os.Stat(wtPath); !os.IsNotExist(err) {
 		t.Fatalf("worktree still on disk: %v", err)
+	}
+}
+
+func TestArchiveWorkspacesKeepsExternalLinkedWorktree(t *testing.T) {
+	srv := newTunnelTestServer(t, false)
+	repo, wt := createExternalTestWorktree(t)
+	if err := srv.store.UpsertWorkspace(store.WorkspaceRecord{
+		WorkspaceID: "ws_external", ProjectID: "p", Cwd: wt, Kind: "worktree",
+		DisplayName: "feature", CreatedAt: "2026-01-01T00:00:00Z",
+		WorktreeRoot: &wt, MainRepoRoot: &repo,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if message, _, _, err := srv.archiveWorkspaces(context.Background(), []string{"ws_external"}, "2026-02-01T00:00:00Z"); err != nil {
+		t.Fatalf("archiveWorkspaces() error = %v", err)
+	} else if message != nil {
+		t.Fatalf("no delete was expected, got: %s", *message)
+	}
+	if _, err := os.Stat(wt); err != nil {
+		t.Fatalf("external linked worktree was deleted: %v", err)
 	}
 }
 

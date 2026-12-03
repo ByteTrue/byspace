@@ -9,6 +9,7 @@ export interface WorkspaceSummary {
   title?: string;
   workspaceKind: WorkspaceDescriptor["workspaceKind"];
   status: WorkspaceDescriptor["status"];
+  statusEnteredAt?: Date | null;
   currentBranch: string | null;
   archivingAt?: string;
   /** Pull/merge request number backing this workspace, so a query can find it. */
@@ -157,6 +158,7 @@ function toWorkspaceSummary(workspace: WorkspaceDescriptor): WorkspaceSummary {
     name: workspace.name,
     workspaceKind: workspace.workspaceKind,
     status: workspace.status,
+    statusEnteredAt: workspace.statusEnteredAt ?? null,
     currentBranch: currentBranch && currentBranch !== "HEAD" ? currentBranch : null,
     ...(workspace.archivingAt ? { archivingAt: workspace.archivingAt } : {}),
     changeRequestNumber: toChangeRequestNumber(workspace),

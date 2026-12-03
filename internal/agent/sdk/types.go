@@ -248,6 +248,7 @@ type CatalogModel struct {
 	Metadata                map[string]string `json:"metadata,omitempty"`
 	IsDefault               bool              `json:"isDefault,omitempty"`
 	IsSelectable            bool              `json:"isSelectable,omitempty"`
+	Legacy                  bool              `json:"legacy,omitempty"`
 	ThinkingOptions         []ThinkingOption  `json:"thinkingOptions,omitempty"`
 	DefaultThinkingOptionID string            `json:"defaultThinkingOptionId,omitempty"`
 }

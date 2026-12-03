@@ -80,6 +80,7 @@ export class DirectoryBootstrapScenario {
     await expect(workspaceLink).toHaveCount(1);
     await expect(workspaceLink).toBeVisible();
     await openCommandCenter(this.page);
+    await this.page.getByTestId("command-center-input").fill(agent.title);
     const agentLink = this.page.getByText(agent.title, { exact: true });
     await expect(agentLink).toHaveCount(1);
     await expect(agentLink).toBeVisible();
@@ -113,6 +114,7 @@ export class DirectoryBootstrapScenario {
     await expect(workspaceLink).toHaveCount(1);
     await expect(workspaceLink).toBeVisible();
     await openCommandCenter(this.page);
+    await this.page.getByTestId("command-center-input").fill(agent.title);
     const agentLink = this.page.getByText(agent.title, { exact: true });
     await expect(agentLink).toHaveCount(1);
     await expect(agentLink).toBeVisible();

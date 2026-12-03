@@ -6,6 +6,7 @@ import type {
   ProviderSnapshotEntry,
 } from "@/protocol/agent-types";
 import {
+  DEFAULT_AGENT_PROFILE_TIER,
   type AgentProfile,
   type AgentProfileTier,
   resolveAgentProfileTier,
@@ -13,23 +14,22 @@ import {
 import { formatAgentModeLabel, formatThinkingOptionLabel } from "@/agent-controls/labels";
 import { applyFeatureValues, pruneFeatureValues } from "@/agent-profiles/feature-preferences";
 import { filterSelectableModels } from "@/provider-selection/model-catalog";
+import { formatShortModelLabel } from "./profile-summary";
 
-/**
- * The persisted profile minus the id; the list owns identity.
- *
- * `Omit` does not work here. `AgentProfileSchema` is `.passthrough()`, so
- * `AgentProfile` carries a `[key: string]: unknown` index signature, and
- * `Exclude<keyof AgentProfile, "id">` stays `string | number` — the named keys
- * come back as `unknown` and `name`/`provider` stop being required. Mapping
- * `keyof` with an `as` filter drops the index signature and the id together.
- */
-export type AgentProfileValue = {
-  [K in keyof AgentProfile as string extends K
-    ? never
-    : K extends "id"
-      ? never
-      : K]: AgentProfile[K];
-};
+export interface AgentProfileValue {
+  name: string;
+  provider: string;
+  tier?: AgentProfileTier;
+  icon?: string;
+  color?: string;
+  notes?: string;
+  systemPrompt?: string;
+  model?: string;
+  modeId?: string;
+  thinkingOptionId?: string;
+  options?: Record<string, string | boolean>;
+  featureValues?: Record<string, unknown>;
+}
 
 export interface AgentProfileFormDisplay {
   label: string;
@@ -44,10 +44,18 @@ export interface AgentProfileFormOption {
   testID: string;
 }
 
-/**
- * Pre-fill values for create mode. Only used when `mode === "create"`; edit
- * mode always seeds from the stored `profile` and ignores this.
- */
+export interface AgentProfileUnifiedModelOption {
+  id: string;
+  value: string;
+  provider: string;
+  providerLabel: string;
+  modelId: string;
+  modelLabel: string;
+  label: string;
+  description?: string;
+  testID: string;
+}
+
 export interface AgentProfileSeed {
   provider: string;
   modelId?: string;
@@ -58,12 +66,10 @@ export interface AgentProfileFormSnapshot {
   mode: "create" | "edit";
   profile?: AgentProfile;
   seed?: AgentProfileSeed;
+  /** Optional synchronous catalog so the first render is already resolved. */
+  entries?: readonly ProviderSnapshotEntry[];
 }
 
-/**
- * The inputs a feature listing needs. Features are provider-scoped and change
- * with model/mode/thinking, so every one of those is part of the request.
- */
 export interface AgentProfileFeatureRequest {
   provider: string;
   model?: string;
@@ -86,6 +92,7 @@ export interface AgentProfileFormState {
   icon: string;
   color: string;
   notes: string;
+  systemPrompt: string;
   provider: string;
   modelId: string;
   modeId: string;
@@ -95,6 +102,7 @@ export interface AgentProfileFormState {
 
   providerOptions: AgentProfileFormOption[];
   modelOptions: AgentProfileFormOption[];
+  unifiedModelOptions: AgentProfileUnifiedModelOption[];
   modeOptions: AgentProfileFormOption[];
   thinkingOptions: AgentProfileFormOption[];
   features: AgentFeature[];
@@ -113,6 +121,9 @@ export interface AgentProfileFormState {
   isSubmitting: boolean;
   submitError: string | null;
   canSubmit: boolean;
+  isDirty: boolean;
+  /** Monotonic counter of user-initiated field mutations; ignores catalog hydration. */
+  draftRevision: number;
   submitValue: AgentProfileValue | null;
 }
 
@@ -129,8 +140,18 @@ export interface AgentProfileFormModel {
   setName: (value: string) => void;
   setAppearance: (value: { icon: string; color: string }) => void;
   setNotes: (value: string) => void;
+  setSystemPrompt: (value: string) => void;
   setProvider: (providerId: string, display: AgentProfileFormDisplay) => void;
   setModel: (modelId: string, display: AgentProfileFormDisplay | null) => void;
+  /** Combined provider + model selection used by the unified model picker. */
+  setProviderModel: (
+    providerId: string,
+    modelId: string,
+    display?: {
+      provider?: AgentProfileFormDisplay | null;
+      model?: AgentProfileFormDisplay | null;
+    },
+  ) => void;
   setMode: (modeId: string, display: AgentProfileFormDisplay | null) => void;
   setThinking: (thinkingOptionId: string, display: AgentProfileFormDisplay | null) => void;
   setTier: (tier: AgentProfileTier) => void;
@@ -160,11 +181,6 @@ function resolveModes(entries: readonly ProviderSnapshotEntry[], provider: strin
   return findEntry(entries, provider)?.modes ?? [];
 }
 
-/**
- * Thinking options hang off a model, so an unset model still has to resolve to
- * the model the daemon would pick — otherwise the field disappears whenever the
- * user leaves the model on "provider default".
- */
 function resolveEffectiveModel(
   models: readonly AgentModelDefinition[],
   modelId: string,
@@ -184,7 +200,6 @@ function resolveThinkingOptions(
   return resolveEffectiveModel(resolveModels(entries, provider), modelId)?.thinkingOptions ?? [];
 }
 
-/** Every real option is selected by its own id; only the unset row differs. */
 function formOption(input: {
   id: string;
   label: string;
@@ -218,12 +233,54 @@ function buildModelOptions(models: readonly AgentModelDefinition[]): AgentProfil
     formOption({
       id: model.id,
       label: model.label,
-      // Models are labelled by family, so the id is the only thing that
-      // distinguishes two entries with the same label.
       description: model.description ?? model.id,
       testID: `agent-profile-model-option-${model.id}`,
     }),
   );
+}
+
+function buildUnifiedModelOptions(
+  entries: readonly ProviderSnapshotEntry[],
+): AgentProfileUnifiedModelOption[] {
+  const result: AgentProfileUnifiedModelOption[] = [];
+  for (const entry of entries) {
+    if (!entry.enabled) {
+      continue;
+    }
+    const providerLabel = entry.label ?? entry.provider;
+    const models = filterSelectableModels(entry.models ?? null) ?? [];
+    if (models.length === 0) {
+      const value = `${entry.provider}::`;
+      result.push({
+        id: value,
+        value,
+        provider: entry.provider,
+        providerLabel,
+        modelId: "",
+        modelLabel: providerLabel,
+        label: providerLabel,
+        ...(entry.description ? { description: entry.description } : {}),
+        testID: `agent-profile-unified-model-option-${entry.provider}`,
+      });
+      continue;
+    }
+    for (const model of models) {
+      const value = `${entry.provider}::${model.id}`;
+      const shortModelLabel = formatShortModelLabel(model.label).name;
+      result.push({
+        id: value,
+        value,
+        provider: entry.provider,
+        providerLabel,
+        modelId: model.id,
+        modelLabel: shortModelLabel,
+        label: `${shortModelLabel} · ${providerLabel}`,
+        description: model.description ?? model.id,
+        testID: `agent-profile-unified-model-option-${entry.provider}-${model.id}`,
+      });
+    }
+  }
+  return result;
 }
 
 function buildModeOptions(modes: readonly AgentMode[]): AgentProfileFormOption[] {
@@ -248,16 +305,6 @@ function buildThinkingOptions(options: readonly AgentSelectOption[]): AgentProfi
   );
 }
 
-/**
- * Every selection resolves to a concrete id.
- *
- * Each list used to carry a synthetic "Provider default" row. It read as a value
- * you could choose but stored an absent one, so a profile that looked fully
- * specified would apply whatever the host preferred at the time — and two hosts
- * would materialize the same profile differently. The schedule form never
- * offered that row; this form now matches it and seeds the catalog's own default
- * instead, so what the form shows is what the profile stores.
- */
 function defaultModelId(models: readonly AgentModelDefinition[]): string {
   return models.find((model) => model.isDefault)?.id ?? models[0]?.id ?? "";
 }
@@ -274,6 +321,106 @@ function defaultThinkingOptionId(model: AgentModelDefinition | null): string {
     options[0]?.id ??
     ""
   );
+}
+
+/**
+ * Builds a ready-to-save profile synchronously from a seed (or the host's first
+ * enabled provider + default model when no seed is passed). Used by the 1-tap
+ * "Save as profile" action in the model picker and the instant "+ New" button
+ * on the Agent profiles page so creating a profile never requires a pre-creation
+ * modal.
+ */
+function resolveSeedEntry(
+  entries: readonly ProviderSnapshotEntry[],
+  seedProvider: string,
+): ProviderSnapshotEntry | null {
+  if (seedProvider) {
+    const matched = findEntry(entries, seedProvider);
+    if (matched) return matched;
+  }
+  return entries.find((entry) => entry.enabled) ?? entries[0] ?? null;
+}
+
+function resolvePreferredOptionId(
+  preferred: string | undefined,
+  options: readonly { id: string }[],
+  fallback: string,
+): string {
+  const trimmed = preferred?.trim() ?? "";
+  return trimmed && options.some((opt) => opt.id === trimmed) ? trimmed : fallback;
+}
+
+function resolveInstantProfileName(input: {
+  seedName?: string;
+  models: readonly AgentModelDefinition[];
+  effectiveModel: AgentModelDefinition | null;
+  modelId: string;
+  fallbackName?: string;
+  entryLabel?: string;
+  provider: string;
+}): string {
+  const rawModelLabel =
+    input.models.find((candidate) => candidate.id === input.modelId)?.label ??
+    input.effectiveModel?.label ??
+    input.modelId;
+  const shortModel = formatShortModelLabel(rawModelLabel).name;
+  return (
+    input.seedName?.trim() ||
+    shortModel ||
+    input.fallbackName?.trim() ||
+    input.entryLabel ||
+    input.provider
+  );
+}
+
+export function buildInstantAgentProfile(input: {
+  seed?: AgentProfileSeed;
+  entries?: readonly ProviderSnapshotEntry[];
+  fallbackName?: string;
+  preferredModeId?: string;
+  preferredThinkingOptionId?: string;
+}): AgentProfileValue | null {
+  const entries = input.entries ?? [];
+  const seedProvider = input.seed?.provider?.trim() ?? "";
+  const entry = resolveSeedEntry(entries, seedProvider);
+  const provider = seedProvider || entry?.provider || "";
+  if (!provider) {
+    return null;
+  }
+
+  const models = resolveModels(entries, provider);
+  const modes = resolveModes(entries, provider);
+  const modelId = input.seed?.modelId?.trim() || defaultModelId(models);
+  const effectiveModel = resolveEffectiveModel(models, modelId);
+  const modeId = resolvePreferredOptionId(
+    input.preferredModeId,
+    modes,
+    defaultModeId(entry, modes),
+  );
+  const thinkingOptionId = resolvePreferredOptionId(
+    input.preferredThinkingOptionId,
+    effectiveModel?.thinkingOptions ?? [],
+    defaultThinkingOptionId(effectiveModel),
+  );
+  const name = resolveInstantProfileName({
+    seedName: input.seed?.name,
+    models,
+    effectiveModel,
+    modelId,
+    fallbackName: input.fallbackName,
+    entryLabel: entry?.label,
+    provider,
+  });
+
+  const value: AgentProfileValue = {
+    name,
+    provider,
+    tier: DEFAULT_AGENT_PROFILE_TIER,
+  };
+  if (modelId) value.model = modelId;
+  if (modeId) value.modeId = modeId;
+  if (thinkingOptionId) value.thinkingOptionId = thinkingOptionId;
+  return value;
 }
 
 function seedSelections(
@@ -298,12 +445,6 @@ function seedSelections(
   return { ...next, modelId, modeId, thinkingOptionId };
 }
 
-/**
- * Selected labels upgrade from the stored id to the catalog label once the
- * catalog lands, and fall back to the id when the catalog does not know the
- * value. They never blank out — a profile pointing at a retired model still
- * reads as that model.
- */
 function refineDisplay(
   current: AgentProfileFormDisplay | null,
   selectedId: string,
@@ -342,9 +483,112 @@ export function buildFeatureRequestKey(request: AgentProfileFeatureRequest | nul
   ].join("|");
 }
 
+function buildFormDisclosure(
+  state: AgentProfileFormState,
+  modelCount: number,
+  modeCount: number,
+  thinkingCount: number,
+  featureCount: number,
+): AgentProfileFormDisclosure {
+  const hasProvider = Boolean(state.provider);
+  return {
+    showModelField: hasProvider && (modelCount > 0 || Boolean(state.modelId)),
+    showModeField: hasProvider && (modeCount > 0 || Boolean(state.modeId)),
+    showThinkingField: hasProvider && (thinkingCount > 0 || Boolean(state.thinkingOptionId)),
+    showFeaturesField: hasProvider && featureCount > 0,
+  };
+}
+
+function resolveSelectionDisplays(input: {
+  current: AgentProfileFormState;
+  entry: ProviderSnapshotEntry | null;
+  modelDef: AgentModelDefinition | null;
+  providerId: string;
+  modelId: string;
+  providerChanged: boolean;
+  display?: { provider?: AgentProfileFormDisplay | null; model?: AgentProfileFormDisplay | null };
+}): {
+  providerDisplay: AgentProfileFormDisplay | null;
+  modelDisplay: AgentProfileFormDisplay | null;
+} {
+  let fallbackProviderDisplay = input.current.providerDisplay;
+  if (input.entry?.label) {
+    fallbackProviderDisplay = { label: input.entry.label };
+  } else if (input.providerChanged) {
+    fallbackProviderDisplay = { label: input.providerId };
+  }
+
+  let fallbackModelDisplay: AgentProfileFormDisplay | null = null;
+  if (input.modelDef?.label) {
+    fallbackModelDisplay = { label: input.modelDef.label };
+  } else if (input.modelId) {
+    fallbackModelDisplay = { label: input.modelId };
+  }
+
+  return {
+    providerDisplay: input.display?.provider ?? fallbackProviderDisplay,
+    modelDisplay: input.display?.model ?? fallbackModelDisplay,
+  };
+}
+
+function applyProviderModelSelection(
+  current: AgentProfileFormState,
+  entries: readonly ProviderSnapshotEntry[],
+  providerId: string,
+  modelId: string,
+  display:
+    | { provider?: AgentProfileFormDisplay | null; model?: AgentProfileFormDisplay | null }
+    | undefined,
+  nameTouchedByUser: boolean,
+): AgentProfileFormState {
+  const providerChanged = current.provider !== providerId;
+  const modelChanged = current.modelId !== modelId;
+  if (!providerChanged && !modelChanged) {
+    return current;
+  }
+  const entry = findEntry(entries, providerId);
+  const models = resolveModels(entries, providerId);
+  const modelDef = models.find((candidate) => candidate.id === modelId) ?? null;
+  const { providerDisplay, modelDisplay } = resolveSelectionDisplays({
+    current,
+    entry,
+    modelDef,
+    providerId,
+    modelId,
+    providerChanged,
+    display,
+  });
+
+  const nextThinking = resolveThinkingOptions(entries, providerId, modelId);
+  const keepsThinking =
+    !providerChanged &&
+    current.thinkingOptionId.length > 0 &&
+    nextThinking.some((option) => option.id === current.thinkingOptionId);
+
+  const rawSuggestedName = modelDisplay?.label ?? modelDef?.label ?? providerDisplay?.label ?? "";
+  const suggestedName = formatShortModelLabel(rawSuggestedName).name;
+  const nextName =
+    current.mode === "create" && !nameTouchedByUser && suggestedName ? suggestedName : current.name;
+
+  return {
+    ...current,
+    name: nextName,
+    provider: providerId,
+    providerDisplay,
+    modelId,
+    modelDisplay,
+    modeId: providerChanged ? "" : current.modeId,
+    modeDisplay: providerChanged ? null : current.modeDisplay,
+    thinkingOptionId: keepsThinking ? current.thinkingOptionId : "",
+    thinkingDisplay: keepsThinking ? current.thinkingDisplay : null,
+    featureValues: providerChanged ? {} : current.featureValues,
+  };
+}
+
 function buildSubmitValue(state: AgentProfileFormState): AgentProfileValue | null {
   const name = state.name.trim();
   const notes = state.notes.trim();
+  const systemPrompt = state.systemPrompt.trim();
   if (!name || !state.provider) {
     return null;
   }
@@ -359,6 +603,7 @@ function buildSubmitValue(state: AgentProfileFormState): AgentProfileValue | nul
     tier: state.tier,
     ...(Object.keys(state.featureValues).length > 0 ? { featureValues: state.featureValues } : {}),
     ...(notes ? { notes } : {}),
+    ...(systemPrompt ? { systemPrompt } : {}),
   };
 }
 
@@ -374,15 +619,10 @@ function resolveFeatureStatus(
 
 const BLANK_PROFILE: AgentProfileValue = { name: "", provider: "" };
 
-/** A stored id doubles as its own label until the catalog can upgrade it. */
 function seedDisplay(value: string | undefined): AgentProfileFormDisplay | null {
   return value ? { label: value } : null;
 }
 
-/**
- * Edit mode seeds every value AND display from the stored profile alone: the
- * catalog is not loaded yet, so `applyProviderCatalog` does the upgrading later.
- */
 function buildInitialState(snapshot: AgentProfileFormSnapshot): AgentProfileFormState {
   const profile = snapshot.profile ?? BLANK_PROFILE;
   const seed = snapshot.mode === "create" ? snapshot.seed : undefined;
@@ -395,6 +635,7 @@ function buildInitialState(snapshot: AgentProfileFormSnapshot): AgentProfileForm
     icon: profile.icon ?? "",
     color: profile.color ?? "",
     notes: profile.notes ?? "",
+    systemPrompt: profile.systemPrompt ?? "",
     provider,
     modelId,
     modeId: profile.modeId ?? "",
@@ -403,6 +644,7 @@ function buildInitialState(snapshot: AgentProfileFormSnapshot): AgentProfileForm
     featureValues: { ...profile.featureValues },
     providerOptions: [],
     modelOptions: [],
+    unifiedModelOptions: [],
     modeOptions: [],
     thinkingOptions: [],
     features: [],
@@ -423,17 +665,61 @@ function buildInitialState(snapshot: AgentProfileFormSnapshot): AgentProfileForm
     isSubmitting: false,
     submitError: null,
     canSubmit: false,
+    isDirty: false,
+    draftRevision: 0,
     submitValue: null,
   };
 }
 
+function shallowEqualFeatureValues(
+  a: Record<string, unknown> | undefined,
+  b: Record<string, unknown> | undefined,
+): boolean {
+  const left = a ?? {};
+  const right = b ?? {};
+  const leftKeys = Object.keys(left);
+  const rightKeys = Object.keys(right);
+  if (leftKeys.length !== rightKeys.length) {
+    return false;
+  }
+  return leftKeys.every((key) => left[key] === right[key]);
+}
+
+function normalizeComparableProfileValue(value: AgentProfileValue): string {
+  return JSON.stringify([
+    value.name,
+    value.icon ?? "",
+    value.color ?? "",
+    value.provider,
+    value.model ?? "",
+    value.modeId ?? "",
+    value.thinkingOptionId ?? "",
+    value.tier ?? DEFAULT_AGENT_PROFILE_TIER,
+    value.notes ?? "",
+    value.systemPrompt ?? "",
+  ]);
+}
+
+function isProfileValueEqual(a: AgentProfileValue | null, b: AgentProfileValue | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    normalizeComparableProfileValue(a) === normalizeComparableProfileValue(b) &&
+    shallowEqualFeatureValues(a.featureValues, b.featureValues)
+  );
+}
+
 export function openAgentProfileForm(snapshot: AgentProfileFormSnapshot): AgentProfileFormModel {
-  let entries: readonly ProviderSnapshotEntry[] = [];
-  let catalogResolution: AgentProfileResolutionStatus = "idle";
+  let entries: readonly ProviderSnapshotEntry[] = snapshot.entries ? [...snapshot.entries] : [];
+  let catalogResolution: AgentProfileResolutionStatus = snapshot.entries ? "complete" : "idle";
   let resolvedFeatureKey: string | null = null;
   let resolvedFeatures: AgentFeature[] = [];
   let listeners = new Set<() => void>();
   let closed = false;
+  let nameTouchedByUser =
+    snapshot.mode === "edit" || Boolean((snapshot.seed?.name ?? snapshot.profile?.name)?.trim());
+  let baselineSubmitValue: AgentProfileValue | null = null;
+  let baselineIncludesCatalog = false;
 
   function derive(incoming: AgentProfileFormState): AgentProfileFormState {
     const models = resolveModels(entries, incoming.provider);
@@ -457,6 +743,7 @@ export function openAgentProfileForm(snapshot: AgentProfileFormSnapshot): AgentP
       ...next,
       providerOptions: buildProviderOptions(entries),
       modelOptions: buildModelOptions(models),
+      unifiedModelOptions: buildUnifiedModelOptions(entries),
       modeOptions: buildModeOptions(modes),
       thinkingOptions: buildThinkingOptions(thinking),
       features,
@@ -492,31 +779,52 @@ export function openAgentProfileForm(snapshot: AgentProfileFormSnapshot): AgentP
       featureRequestKey,
     };
 
-    // A field appears once the catalog can populate it, and stays visible while
-    // a stored value needs a home even if this host cannot resolve it.
-    const hasProvider = Boolean(withOptions.provider);
-    const disclosure: AgentProfileFormDisclosure = {
-      showModelField: hasProvider && (models.length > 0 || Boolean(withOptions.modelId)),
-      showModeField: hasProvider && (modes.length > 0 || Boolean(withOptions.modeId)),
-      showThinkingField:
-        hasProvider && (thinking.length > 0 || Boolean(withOptions.thinkingOptionId)),
-      showFeaturesField: hasProvider && features.length > 0,
-    };
+    const disclosure = buildFormDisclosure(
+      withOptions,
+      models.length,
+      modes.length,
+      thinking.length,
+      features.length,
+    );
     const canSubmit =
       withOptions.name.trim().length > 0 &&
       withOptions.provider.length > 0 &&
       !withOptions.isSubmitting;
     const resolved: AgentProfileFormState = { ...withOptions, disclosure, canSubmit };
-    return { ...resolved, submitValue: canSubmit ? buildSubmitValue(resolved) : null };
+    const submitValue = canSubmit ? buildSubmitValue(resolved) : null;
+    if (snapshot.mode === "edit" && submitValue !== null) {
+      if (
+        baselineSubmitValue === null ||
+        (!baselineIncludesCatalog && catalogResolution === "complete" && !resolved.isDirty)
+      ) {
+        baselineSubmitValue = submitValue;
+        baselineIncludesCatalog = catalogResolution === "complete";
+      }
+    }
+    const isDirty =
+      snapshot.mode === "create"
+        ? canSubmit
+        : submitValue !== null && !isProfileValueEqual(submitValue, baselineSubmitValue);
+    return { ...resolved, isDirty, submitValue };
   }
 
   let state: AgentProfileFormState = derive(buildInitialState(snapshot));
 
-  function publish(mutate: (current: AgentProfileFormState) => AgentProfileFormState): void {
+  function publish(
+    mutate: (current: AgentProfileFormState) => AgentProfileFormState,
+    options?: { userEdit?: boolean },
+  ): void {
     if (closed) {
       return;
     }
-    state = derive(mutate(state));
+    const mutated = mutate(state);
+    const nextRevision =
+      options?.userEdit && mutated !== state ? state.draftRevision + 1 : state.draftRevision;
+    state = derive(
+      nextRevision === mutated.draftRevision
+        ? mutated
+        : { ...mutated, draftRevision: nextRevision },
+    );
     for (const listener of listeners) {
       listener();
     }
@@ -558,61 +866,89 @@ export function openAgentProfileForm(snapshot: AgentProfileFormSnapshot): AgentP
       resolvedFeatures = [];
       publish((current) => current);
     },
-    setName: (value) => publish((current) => ({ ...current, name: value })),
+    setName: (value) => {
+      nameTouchedByUser = value.trim().length > 0;
+      publish((current) => ({ ...current, name: value }), { userEdit: true });
+    },
     setAppearance: (value) =>
-      publish((current) => ({ ...current, icon: value.icon, color: value.color })),
-    setNotes: (value) => publish((current) => ({ ...current, notes: value })),
+      publish((current) => ({ ...current, icon: value.icon, color: value.color }), {
+        userEdit: true,
+      }),
+    setNotes: (value) => publish((current) => ({ ...current, notes: value }), { userEdit: true }),
+    setSystemPrompt: (value) =>
+      publish((current) => ({ ...current, systemPrompt: value }), { userEdit: true }),
     setProvider: (providerId, display) =>
-      publish((current) => {
-        if (current.provider === providerId) {
-          return current;
-        }
-        // Everything below the provider is provider-scoped: a model id, mode id,
-        // thinking id or feature id from the old provider means nothing here.
-        // Clearing them is enough — `derive` seeds the new provider's defaults.
-        return {
-          ...current,
-          provider: providerId,
-          providerDisplay: display,
-          modelId: "",
-          modelDisplay: null,
-          modeId: "",
-          modeDisplay: null,
-          thinkingOptionId: "",
-          thinkingDisplay: null,
-          featureValues: {},
-        };
-      }),
+      publish(
+        (current) => {
+          if (current.provider === providerId) {
+            return current;
+          }
+          return {
+            ...current,
+            provider: providerId,
+            providerDisplay: display,
+            modelId: "",
+            modelDisplay: null,
+            modeId: "",
+            modeDisplay: null,
+            thinkingOptionId: "",
+            thinkingDisplay: null,
+            featureValues: {},
+          };
+        },
+        { userEdit: true },
+      ),
     setModel: (modelId, display) =>
-      publish((current) => {
-        if (current.modelId === modelId) {
-          return current;
-        }
-        // Thinking options are a property of the model, so a level the new model
-        // does not offer has to go.
-        const nextThinking = resolveThinkingOptions(entries, current.provider, modelId);
-        const keepsThinking =
-          current.thinkingOptionId.length > 0 &&
-          nextThinking.some((option) => option.id === current.thinkingOptionId);
-        return {
-          ...current,
-          modelId,
-          modelDisplay: display,
-          thinkingOptionId: keepsThinking ? current.thinkingOptionId : "",
-          thinkingDisplay: keepsThinking ? current.thinkingDisplay : null,
-        };
-      }),
+      publish(
+        (current) => {
+          if (current.modelId === modelId) {
+            return current;
+          }
+          const nextThinking = resolveThinkingOptions(entries, current.provider, modelId);
+          const keepsThinking =
+            current.thinkingOptionId.length > 0 &&
+            nextThinking.some((option) => option.id === current.thinkingOptionId);
+          return {
+            ...current,
+            modelId,
+            modelDisplay: display,
+            thinkingOptionId: keepsThinking ? current.thinkingOptionId : "",
+            thinkingDisplay: keepsThinking ? current.thinkingDisplay : null,
+          };
+        },
+        { userEdit: true },
+      ),
+    setProviderModel: (providerId, modelId, display) =>
+      publish(
+        (current) =>
+          applyProviderModelSelection(
+            current,
+            entries,
+            providerId,
+            modelId,
+            display,
+            nameTouchedByUser,
+          ),
+        { userEdit: true },
+      ),
     setMode: (modeId, display) =>
-      publish((current) => ({ ...current, modeId, modeDisplay: display })),
+      publish((current) => ({ ...current, modeId, modeDisplay: display }), { userEdit: true }),
     setThinking: (thinkingOptionId, display) =>
-      publish((current) => ({ ...current, thinkingOptionId, thinkingDisplay: display })),
+      publish((current) => ({ ...current, thinkingOptionId, thinkingDisplay: display }), {
+        userEdit: true,
+      }),
     setTier: (tier) =>
-      publish((current) => (current.tier === tier ? current : { ...current, tier })),
+      publish((current) => (current.tier === tier ? current : { ...current, tier }), {
+        userEdit: true,
+      }),
     setFeatureValue: (featureId, value) =>
-      publish((current) => ({
-        ...current,
-        featureValues: { ...current.featureValues, [featureId]: value },
-      })),
+      publish(
+        (current) => ({
+          ...current,
+          featureValues: { ...current.featureValues, [featureId]: value },
+        }),
+        { userEdit: true },
+      ),
     setSubmitting: (value) => publish((current) => ({ ...current, isSubmitting: value })),
     setSubmitError: (value) => publish((current) => ({ ...current, submitError: value })),
   };

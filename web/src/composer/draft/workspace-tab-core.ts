@@ -24,6 +24,7 @@ function mergeDraftInitialFields(
     modeId: pickDraftField(setup.modeId, chief.modeId),
     model: pickDraftField(setup.model, chief.model),
     thinkingOptionId: pickDraftField(setup.thinkingOptionId, chief.thinkingOptionId),
+    ...(setup.systemPrompt ? { systemPrompt: setup.systemPrompt } : {}),
   };
 }
 

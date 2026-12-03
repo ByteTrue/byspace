@@ -1153,6 +1153,9 @@ function ComposerContentImpl({
     | null
   >(null);
   const onSubmitMessageRef = useRef(onSubmitMessage);
+  // The controls can paint a resolved provider before passive effects run. Keep the parent
+  // callback in the same render so an immediate Create click cannot submit the previous state.
+  onSubmitMessageRef.current = onSubmitMessage;
 
   const addImages = useCallback(
     (images: ImageAttachment[]) => {
@@ -1253,10 +1256,6 @@ function ComposerContentImpl({
       onAttentionPromptSend?.();
     };
   }, [appSettings.sendBehavior, client, onAttentionPromptSend, serverId, t]);
-
-  useEffect(() => {
-    onSubmitMessageRef.current = onSubmitMessage;
-  }, [onSubmitMessage]);
 
   const hasActiveTurn = useSessionStore(
     (state) => selectAgentTurnPresentation(state.sessions[serverId], agentId).isActive,

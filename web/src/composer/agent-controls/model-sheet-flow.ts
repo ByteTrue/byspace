@@ -1,6 +1,26 @@
 import type { ModelBrowserView } from "@/provider-selection/model-browser-view";
 import type { ProviderSelectorProvider } from "@/provider-selection/provider-selection";
 
+export type AgentSheetPage =
+  | { kind: "home" }
+  | { kind: "model" }
+  | { kind: "select"; controlId: string };
+
+export const AGENT_SHEET_HOME: AgentSheetPage = { kind: "home" };
+
+export type AgentSheetEscapeOutcome = "clearQuery" | "home" | "close";
+
+export function resolveAgentSheetEscape({
+  page,
+  query,
+}: {
+  page: AgentSheetPage;
+  query: string;
+}): AgentSheetEscapeOutcome {
+  if (page.kind === "model" && query.trim().length > 0) return "clearQuery";
+  return page.kind === "home" ? "close" : "home";
+}
+
 export function resolveModelSheetOpening({
   canSwitchProvider,
   providers,

@@ -86,7 +86,7 @@ test.describe("Timeline detail level", () => {
   // reaches the trigger would leave the level unreachable however correct the timeline is.
   test("the settings picker offers every level and applies the choice", async ({ page }) => {
     await page.goto("/settings");
-    await openSettingsSection(page, "appearance");
+    await openSettingsSection(page, "chat");
 
     const trigger = page.getByLabel(/^Select timeline detail/);
     await expect(trigger).toBeVisible();

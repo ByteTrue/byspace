@@ -45,6 +45,8 @@ type claudeManifestEntry struct {
 	EffortLevels             []string
 	SupportsThinkingDisabled bool
 	SupportsFastMode         bool
+	// Legacy marks previous-release models so pickers can fold them behind current flagships.
+	Legacy bool
 	// DefaultPriority picks the default model: the highest wins. Zero means "not a candidate".
 	DefaultPriority int
 }
@@ -64,25 +66,25 @@ var claudeModelManifest = []claudeManifestEntry{
 		EffortLevels: claudeEffortXHigh},
 	{ID: "claude-fable-5", Label: "Fable 5", Aliases: []string{"claude-fable-5[1m]"},
 		ContextWindowMaxTokens: 1_000_000, EffortLevels: claudeEffortXHigh},
-	{ID: "claude-opus-4-8[1m]", Label: "Opus 4.8 1M", ContextWindowMaxTokens: 1_000_000,
+	{ID: "claude-opus-4-8[1m]", Label: "Opus 4.8 1M", Legacy: true, ContextWindowMaxTokens: 1_000_000,
 		EffortLevels: claudeEffortXHigh, SupportsThinkingDisabled: true, SupportsFastMode: true},
-	{ID: "claude-opus-4-8", Label: "Opus 4.8", DefaultPriority: 1, ContextWindowMaxTokens: 200_000,
+	{ID: "claude-opus-4-8", Label: "Opus 4.8", Legacy: true, DefaultPriority: 1, ContextWindowMaxTokens: 200_000,
 		EffortLevels: claudeEffortXHigh, SupportsThinkingDisabled: true, SupportsFastMode: true},
 	{ID: "claude-sonnet-5", Label: "Sonnet 5", ContextWindowMaxTokens: 200_000,
 		EffortLevels: claudeEffortXHigh, SupportsThinkingDisabled: true},
 	{ID: "claude-sonnet-5[1m]", Label: "Sonnet 5 1M", ContextWindowMaxTokens: 1_000_000,
 		EffortLevels: claudeEffortXHigh, SupportsThinkingDisabled: true},
-	{ID: "claude-opus-4-7[1m]", Label: "Opus 4.7 1M", ContextWindowMaxTokens: 1_000_000,
+	{ID: "claude-opus-4-7[1m]", Label: "Opus 4.7 1M", Legacy: true, ContextWindowMaxTokens: 1_000_000,
 		EffortLevels: claudeEffortXHigh, SupportsThinkingDisabled: true, SupportsFastMode: true},
-	{ID: "claude-opus-4-7", Label: "Opus 4.7", ContextWindowMaxTokens: 200_000,
+	{ID: "claude-opus-4-7", Label: "Opus 4.7", Legacy: true, ContextWindowMaxTokens: 200_000,
 		EffortLevels: claudeEffortXHigh, SupportsThinkingDisabled: true, SupportsFastMode: true},
-	{ID: "claude-opus-4-6[1m]", Label: "Opus 4.6 1M", ContextWindowMaxTokens: 1_000_000,
+	{ID: "claude-opus-4-6[1m]", Label: "Opus 4.6 1M", Legacy: true, ContextWindowMaxTokens: 1_000_000,
 		EffortLevels: claudeEffortStandard, SupportsThinkingDisabled: true, SupportsFastMode: true},
-	{ID: "claude-opus-4-6", Label: "Opus 4.6", ContextWindowMaxTokens: 200_000,
+	{ID: "claude-opus-4-6", Label: "Opus 4.6", Legacy: true, ContextWindowMaxTokens: 200_000,
 		EffortLevels: claudeEffortStandard, SupportsThinkingDisabled: true, SupportsFastMode: true},
-	{ID: "claude-sonnet-4-6[1m]", Label: "Sonnet 4.6 1M", ContextWindowMaxTokens: 1_000_000,
+	{ID: "claude-sonnet-4-6[1m]", Label: "Sonnet 4.6 1M", Legacy: true, ContextWindowMaxTokens: 1_000_000,
 		EffortLevels: claudeEffortStandard, SupportsThinkingDisabled: true},
-	{ID: "claude-sonnet-4-6", Label: "Sonnet 4.6", ContextWindowMaxTokens: 200_000,
+	{ID: "claude-sonnet-4-6", Label: "Sonnet 4.6", Legacy: true, ContextWindowMaxTokens: 200_000,
 		EffortLevels: claudeEffortStandard, SupportsThinkingDisabled: true},
 	{ID: "claude-haiku-4-5", Label: "Haiku 4.5", Description: "Haiku 4.5 · Fastest for quick answers",
 		ContextWindowMaxTokens: 200_000},
@@ -112,6 +114,7 @@ func ClaudeManifestModels() []sdk.CatalogModel {
 			Provider:                "claude",
 			IsSelectable:            true,
 			IsDefault:               entry.ID == defaultID,
+			Legacy:                  entry.ID != defaultID && entry.Legacy,
 			ThinkingOptions:         claudeThinkingOptions(entry),
 			DefaultThinkingOptionID: "",
 		}

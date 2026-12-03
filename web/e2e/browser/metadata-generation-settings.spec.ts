@@ -13,9 +13,8 @@ async function openMetadataGenerationSettings(page: Page) {
   await gotoAppShell(page);
   await openSettings(page);
   await openSettingsHost(page, serverId);
-  await openHostSection(page, serverId, "agents");
-  await expectSettingsHeader(page, "Agents");
-  // The metadata section renders inside the Agents page since the consolidation.
+  await openHostSection(page, serverId, "workspaces");
+  await expectSettingsHeader(page, "Workspaces");
   await expect(page.getByTestId("metadata-generation-settings")).toBeVisible();
 }
 
@@ -43,15 +42,15 @@ test("chooses a metadata model and can return to automatic selection", async ({
   });
 
   await openManualMetadataModelPicker(page);
-  // Scope to the picker: the Providers section now renders on this same page and
-  // also carries the provider's label, so a page-wide text match is ambiguous.
-  await page.getByTestId("model-provider-mock").click();
-  await expect(page.getByText("Ten second stream", { exact: true })).toBeVisible();
+  const picker = page.getByTestId("combobox-desktop-container");
+  await picker.getByTestId("model-provider-mock").click();
+  const modelRow = picker.getByTestId("model-row-mock-ten-second-stream");
+  await expect(modelRow).toBeVisible();
   await page.screenshot({
     path: testInfo.outputPath("metadata-model-picker.png"),
     fullPage: true,
   });
-  await page.getByText("Ten second stream", { exact: true }).click();
+  await modelRow.click();
 
   await expect(
     page.getByRole("button", { name: "Select model (Ten second stream)", exact: true }),
@@ -101,7 +100,9 @@ test("replaces only the first configured metadata model", async ({ page }) => {
       "true",
     );
     await openManualMetadataModelPicker(page);
-    await page.getByText("Ten second stream", { exact: true }).click();
+    const picker = page.getByTestId("combobox-desktop-container");
+    await picker.getByTestId("model-provider-mock").click();
+    await picker.getByTestId("model-row-mock-ten-second-stream").click();
 
     await expect
       .poll(async () => (await client.getDaemonConfig()).config.metadataGeneration.providers)

@@ -2,7 +2,12 @@ import { expect, type Page } from "@playwright/test";
 import type { IsolatedHostDaemon } from "./isolated-host-daemon";
 import type { OutdatedDaemon } from "./daemon-update";
 import { openSettings, gotoAppShell } from "./app";
-import { openSettingsHost, seedSavedSettingsHosts, selectSettingsHost } from "./settings";
+import {
+  openHostSection,
+  openSettingsHost,
+  seedSavedSettingsHosts,
+  selectSettingsHost,
+} from "./settings";
 import { expectAppRoute } from "./route-assertions";
 import { buildSettingsHostSectionRoute } from "@/utils/host-routes";
 
@@ -72,6 +77,7 @@ export async function preparePairingHost(
   await openSettings(page);
   // Pairing lives on the Connections page since the settings consolidation.
   await openSettingsHost(page, daemon.serverId);
+  await openHostSection(page, daemon.serverId, "devices");
   await expect(page.getByTestId("host-page-pair-device-row")).toBeVisible();
 }
 
@@ -196,7 +202,7 @@ export async function expectPairingDisconnected(page: Page): Promise<void> {
 
 export async function switchPairDeviceToHost(page: Page, serverId: string): Promise<void> {
   await selectSettingsHost(page, serverId);
-  await expectAppRoute(page, buildSettingsHostSectionRoute(serverId, "connections"));
+  await expectAppRoute(page, buildSettingsHostSectionRoute(serverId, "devices"));
   await expect(page.getByTestId("host-page-pair-device-row")).toBeVisible();
 }
 

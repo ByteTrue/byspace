@@ -1,6 +1,22 @@
 import { useEffect, useState } from "react";
 import { subscribeToRelativeTimeTick, type TickResolution } from "@/lib/relative-time-ticker";
-import { describeCompactTimeAgo } from "@/lib/time";
+import { describeCompactTimeAgo, type CompactTimeAgo } from "@/lib/time";
+
+function describeProseTimeAgo(date: Date, now: Date = new Date()): CompactTimeAgo {
+  const compact = describeCompactTimeAgo(date, now);
+  if (compact.label === "now") {
+    return { label: "just now", resolution: compact.resolution };
+  }
+  if (compact.resolution !== "static") {
+    return { label: `${compact.label} ago`, resolution: compact.resolution };
+  }
+  return compact;
+}
+
+/** A prose relative timestamp ("just now", "5m ago") that keeps itself current. */
+export function useTimeAgo(date: Date | null): string {
+  return useRelativeTimeLabel(date, describeProseTimeAgo);
+}
 
 /**
  * A compact relative timestamp that keeps itself current.
@@ -19,7 +35,11 @@ import { describeCompactTimeAgo } from "@/lib/time";
  *   never changes again.
  */
 export function useCompactTimeAgo(date: Date | null): string {
-  const [label, setLabel] = useState(() => (date ? describeCompactTimeAgo(date).label : ""));
+  return useRelativeTimeLabel(date, describeCompactTimeAgo);
+}
+
+function useRelativeTimeLabel(date: Date | null, describe: (date: Date) => CompactTimeAgo): string {
+  const [label, setLabel] = useState(() => (date ? describe(date).label : ""));
 
   // Keyed on the instant, not the Date object: the store parses a fresh Date on every payload, so
   // depending on identity would tear down and rebuild the subscription for an unchanged time.
@@ -32,13 +52,13 @@ export function useCompactTimeAgo(date: Date | null): string {
     }
 
     const source = new Date(time);
-    let current = describeCompactTimeAgo(source);
+    let current = describe(source);
     setLabel(current.label);
 
     let unsubscribe: (() => void) | null = null;
 
     const handleTick = () => {
-      const next = describeCompactTimeAgo(source);
+      const next = describe(source);
       if (next.label !== current.label) {
         setLabel(next.label);
       }
@@ -62,7 +82,7 @@ export function useCompactTimeAgo(date: Date | null): string {
     return () => {
       unsubscribe?.();
     };
-  }, [time]);
+  }, [time, describe]);
 
   return label;
 }

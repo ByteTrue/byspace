@@ -26,17 +26,15 @@ async function openProviderSettingsFromModelSelector(page: Page) {
   await expect(configuration).toBeVisible({ timeout: 10_000 });
   await page.getByTestId("agent-controls-model").click();
 
-  const modelBrowser = page.getByTestId("agent-controls-model-browser-sheet");
-  await expect(modelBrowser).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByTestId("model-search-all-input")).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByRole("button", { name: /Open .* settings/ })).toBeVisible();
 
   await page.getByRole("button", { name: /Open .* settings/ }).click();
-  await expect(page.getByTestId("provider-settings-sheet")).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByTestId("provider-detail-sheet")).toBeVisible({ timeout: 10_000 });
 }
 
 async function expectModelBrowserVisible(page: Page) {
-  await expect(page.getByTestId("agent-controls-model-browser-sheet")).toBeVisible({
-    timeout: 10_000,
-  });
+  await expect(page.getByTestId("model-search-all-input")).toBeVisible({ timeout: 10_000 });
   await expect(page.getByRole("button", { name: /Open .* settings/ })).toBeVisible();
 }
 
@@ -108,9 +106,9 @@ async function hasFocusWithin(locator: Locator): Promise<boolean> {
 }
 
 async function expectProviderSettingsVisible(page: Page) {
-  await expect(page.getByTestId("provider-settings-sheet")).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByTestId("provider-detail-sheet")).toBeVisible({ timeout: 10_000 });
   await expect(page.getByRole("button", { name: "Add model" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Diagnostic", exact: true })).toBeVisible();
+  await expect(page.getByTestId("provider-open-diagnostic")).toBeVisible();
 }
 
 async function exerciseProviderSettingsStack(page: Page) {
@@ -122,14 +120,14 @@ async function exerciseProviderSettingsStack(page: Page) {
   await expect(page.getByPlaceholder("e.g. openai/gpt-5")).not.toBeVisible({ timeout: 10_000 });
   await expectProviderSettingsVisible(page);
 
-  await page.getByRole("button", { name: "Diagnostic", exact: true }).click();
+  await page.getByTestId("provider-open-diagnostic").click();
   await expect(page.getByTestId("provider-diagnostic-sheet")).toBeVisible({ timeout: 10_000 });
   await page.getByRole("button", { name: /Refresh diagnostic/ }).click();
   await expect(page.getByTestId("provider-diagnostic-sheet")).toBeVisible({ timeout: 10_000 });
   await closeSheetByHeaderButton(page, "provider-diagnostic-sheet");
   await expectProviderSettingsVisible(page);
 
-  await page.getByRole("button", { name: "Refresh", exact: true }).click();
+  await page.getByTestId("provider-refresh").first().click();
   await expectProviderSettingsVisible(page);
 }
 
@@ -200,9 +198,9 @@ test.describe("provider settings overlay stack", () => {
       const settingsButton = page.getByTestId("selector-header-settings-mock");
       await settingsButton.click();
 
-      const settings = page.getByTestId("provider-settings-sheet");
+      const settings = page.getByTestId("provider-detail-sheet");
       await expect(settings).toBeVisible({ timeout: 10_000 });
-      await expectOverlayAbove(page, "provider-settings-sheet", "combobox-desktop-container");
+      await expectOverlayAbove(page, "provider-detail-sheet", "combobox-desktop-container");
 
       await page.keyboard.press("Escape");
       await expect(settings).not.toBeVisible({ timeout: 10_000 });
@@ -223,21 +221,23 @@ test.describe("provider settings overlay stack", () => {
     try {
       await openProviderSettingsFromModelSelector(page);
       await exerciseProviderSettingsStack(page);
-      await closeSheetByHeaderButton(page, "provider-settings-sheet");
+      await closeSheetByHeaderButton(page, "provider-detail-sheet");
 
       await expectModelBrowserVisible(page);
       await page.getByRole("button", { name: /Open .* settings/ }).click();
-      await expect(page.getByTestId("provider-settings-sheet")).toBeVisible({ timeout: 10_000 });
+      await expect(page.getByTestId("provider-detail-sheet")).toBeVisible({ timeout: 10_000 });
       await exerciseProviderSettingsStack(page);
-      await closeSheetByHeaderButton(page, "provider-settings-sheet");
+      await closeSheetByHeaderButton(page, "provider-detail-sheet");
 
       await expectModelBrowserVisible(page);
+      await page.keyboard.press("Escape");
+      await expect(page.getByTestId("model-search-all-input")).not.toBeVisible();
+      await expect(page.getByTestId("agent-controls-settings-list")).toBeVisible();
+      await expect(page.getByTestId("agent-controls-model-sheet")).toBeVisible();
       await closeTopSheet(page);
-      await expect(page.getByTestId("agent-controls-model-browser-sheet")).not.toBeVisible({
+      await expect(page.getByTestId("agent-controls-model-sheet")).not.toBeVisible({
         timeout: 10_000,
       });
-      await expect(page.getByTestId("agent-controls-settings-list")).toBeVisible();
-      await closeTopSheet(page);
     } finally {
       await session.cleanup();
     }

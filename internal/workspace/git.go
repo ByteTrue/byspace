@@ -745,6 +745,112 @@ func createWorktree(ctx context.Context, repoCwd, worktreesBaseDir, slug, branch
 	return wtPath, targetBranch, nil
 }
 
+// CheckoutWorktree describes one existing git worktree returned by checkout.worktrees.list.
+type CheckoutWorktree struct {
+	Path        string  `json:"path"`
+	BranchName  *string `json:"branchName"`
+	Head        *string `json:"head"`
+	CreatedAt   string  `json:"createdAt"`
+	ContainsCwd bool    `json:"containsCwd"`
+}
+
+// ListCheckoutWorktrees returns usable git worktrees for repoCwd (excluding bare and prunable
+// entries and missing directories), matching Paseo's listGitWorktrees.
+func ListCheckoutWorktrees(ctx context.Context, repoCwd string) ([]CheckoutWorktree, error) {
+	out, err := runGit(ctx, repoCwd, "worktree", "list", "--porcelain")
+	if err != nil {
+		lowered := strings.ToLower(err.Error())
+		if strings.Contains(lowered, "not a git repository") {
+			return []CheckoutWorktree{}, nil
+		}
+		return []CheckoutWorktree{}, err
+	}
+
+	activeWorktreeRoot := ""
+	if topOut, topErr := runGit(ctx, repoCwd, "rev-parse", "--show-toplevel"); topErr == nil {
+		activeWorktreeRoot = normalizeWorktreePathForCompare(strings.TrimSpace(topOut))
+	}
+
+	type rawWorktree struct {
+		path       string
+		branchName *string
+		head       *string
+		bare       bool
+		prunable   bool
+	}
+	var parsed []rawWorktree
+	var cur rawWorktree
+	flush := func() {
+		if cur.path != "" && !cur.bare && !cur.prunable {
+			parsed = append(parsed, cur)
+		}
+		cur = rawWorktree{}
+	}
+	for _, line := range strings.Split(out, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			flush()
+			continue
+		}
+		switch {
+		case strings.HasPrefix(line, "worktree "):
+			cur.path = strings.TrimPrefix(line, "worktree ")
+		case strings.HasPrefix(line, "HEAD "):
+			h := strings.TrimPrefix(line, "HEAD ")
+			cur.head = &h
+		case strings.HasPrefix(line, "branch "):
+			rawRef := strings.TrimPrefix(line, "branch ")
+			branch := strings.TrimPrefix(rawRef, "refs/heads/")
+			cur.branchName = &branch
+		case line == "detached":
+			cur.branchName = nil
+		case line == "bare":
+			cur.bare = true
+		case line == "prunable" || strings.HasPrefix(line, "prunable "):
+			cur.prunable = true
+		}
+	}
+	flush()
+
+	result := make([]CheckoutWorktree, 0, len(parsed))
+	for _, entry := range parsed {
+		createdAt, ok := readWorktreeCreatedAtISO(entry.path)
+		if !ok {
+			continue
+		}
+		result = append(result, CheckoutWorktree{
+			Path:        entry.path,
+			BranchName:  entry.branchName,
+			Head:        entry.head,
+			CreatedAt:   createdAt,
+			ContainsCwd: activeWorktreeRoot != "" && normalizeWorktreePathForCompare(entry.path) == activeWorktreeRoot,
+		})
+	}
+	return result, nil
+}
+
+func normalizeWorktreePathForCompare(p string) string {
+	cleaned := filepath.Clean(strings.TrimSpace(p))
+	if real, err := filepath.EvalSymlinks(cleaned); err == nil {
+		return filepath.Clean(real)
+	}
+	return cleaned
+}
+
+func readWorktreeCreatedAtISO(worktreePath string) (string, bool) {
+	info, err := os.Stat(worktreePath)
+	if err != nil {
+		return "", false
+	}
+	t := info.ModTime()
+	if gitInfo, gitErr := os.Stat(filepath.Join(worktreePath, ".git")); gitErr == nil {
+		if gitInfo.ModTime().Before(t) {
+			t = gitInfo.ModTime()
+		}
+	}
+	return t.UTC().Format(time.RFC3339Nano), true
+}
+
 // ListWorktrees parses `git worktree list --porcelain` for repoCwd.
 func ListWorktrees(ctx context.Context, repoCwd string) ([]WorktreeEntry, error) {
 	out, err := runGit(ctx, repoCwd, "worktree", "list", "--porcelain")
@@ -1796,6 +1902,27 @@ func checkoutChangeRequest(ctx context.Context, repoCwd, worktreesBaseDir, slug 
 		_, _ = runGit(ctx, wtPath, "branch", "--set-upstream-to=origin/"+intent.HeadRef, branchName)
 	}
 	return wtPath, branchName, nil
+}
+
+func branchOffChangeRequest(ctx context.Context, repoCwd, worktreesBaseDir, slug string, intent WorktreeIntent) (string, string, error) {
+	if intent.HeadRef != "" {
+		if err := AssertSafeGitRef(intent.HeadRef, "change request head ref"); err != nil {
+			return "", "", err
+		}
+	}
+	topLevel, _, _, err := worktreeLayout(ctx, repoCwd, worktreesBaseDir, slug)
+	if err != nil {
+		return "", "", err
+	}
+	remoteRef := fmt.Sprintf("refs/pull/%d/head", intent.ChangeRequestNumber)
+	if intent.Forge != "" && intent.Forge != "github" {
+		remoteRef = intent.HeadRef
+	}
+	startPoint := fmt.Sprintf("refs/byspace/change-requests/%d", intent.ChangeRequestNumber)
+	if _, err := runGit(ctx, topLevel, "fetch", "origin", "+"+remoteRef+":"+startPoint, "--force"); err != nil {
+		return "", "", err
+	}
+	return createWorktree(ctx, repoCwd, worktreesBaseDir, slug, intent.BranchName, startPoint)
 }
 
 // resolveUniqueLocalBranchName appends -1, -2, ... until the name is free, matching

@@ -113,7 +113,27 @@ func ResolveWorktreeIntent(ctx context.Context, input WorktreeIntentInput, repoR
 	}
 	refName := strings.TrimSpace(input.RefName)
 
+	changeRequest, err := resolveInputChangeRequest(input, deps.Forge)
+	if err != nil {
+		return WorktreeIntent{}, err
+	}
+
 	if input.Action == "branch-off" {
+		if changeRequest != nil {
+			crIntent, err := resolveChangeRequestIntent(ctx, refName, *changeRequest, repoRoot, deps)
+			if err != nil {
+				return WorktreeIntent{}, err
+			}
+			baseName := crIntent.BaseRefName
+			if !crIntent.IsCrossRepository && crIntent.HeadRef != "" {
+				baseName = crIntent.HeadRef
+			}
+			crIntent.Kind = IntentBranchOff
+			crIntent.BranchName = branchName
+			crIntent.BaseBranch = baseName
+			crIntent.BaseRef = resolveBaseRef(baseName)
+			return crIntent, nil
+		}
 		base := refName
 		if base == "" {
 			resolved, err := deps.DefaultBranch(ctx, repoRoot)
@@ -123,11 +143,6 @@ func ResolveWorktreeIntent(ctx context.Context, input WorktreeIntentInput, repoR
 			base = resolved
 		}
 		return WorktreeIntent{Kind: IntentBranchOff, BaseBranch: base, BaseRef: resolveBaseRef(base), BranchName: branchName}, nil
-	}
-
-	changeRequest, err := resolveInputChangeRequest(input, deps.Forge)
-	if err != nil {
-		return WorktreeIntent{}, err
 	}
 
 	if input.Action == "checkout" {
@@ -222,6 +237,9 @@ func CreateWorktreeFromIntent(ctx context.Context, repoCwd, worktreesBaseDir str
 	case IntentCheckoutChangeRequest:
 		return checkoutChangeRequest(ctx, repoCwd, worktreesBaseDir, slug, intent)
 	default:
+		if intent.ChangeRequestNumber > 0 {
+			return branchOffChangeRequest(ctx, repoCwd, worktreesBaseDir, slug, intent)
+		}
 		return createWorktree(ctx, repoCwd, worktreesBaseDir, slug, intent.BranchName, intent.BaseBranch)
 	}
 }

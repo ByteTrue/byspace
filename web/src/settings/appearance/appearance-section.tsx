@@ -40,7 +40,6 @@ import {
   type Theme,
 } from "@/styles/theme";
 import { AppearancePreview } from "@/settings/appearance/appearance-preview";
-import { SidebarNavSection } from "@/settings/appearance/sidebar-nav-section";
 import type { CSSProperties } from "react";
 import { withTheme } from "@/app/theme-object";
 import { Input } from "@/ui/input";
@@ -565,6 +564,37 @@ function SyntaxRow({ value, onChange }: SyntaxRowProps) {
   );
 }
 
+export function ChatSection() {
+  const { t } = useTranslation();
+  const { settings, updateSettings } = useAppSettings();
+
+  const handleTimelineDetailLevelChange = useCallback(
+    (timelineDetailLevel: TimelineDetailLevel) => {
+      void updateSettings({ timelineDetailLevel });
+    },
+    [updateSettings],
+  );
+
+  const handleChatOutlineChange = useCallback(
+    (chatOutlineEnabled: boolean) => {
+      void updateSettings({ chatOutlineEnabled });
+    },
+    [updateSettings],
+  );
+
+  return (
+    <SettingsSection title={t("settings.appearance.detailLevel.title")}>
+      <SettingsCard>
+        <TimelineDetailRow
+          value={settings.timelineDetailLevel}
+          onChange={handleTimelineDetailLevelChange}
+        />
+        <ChatOutlineRow value={settings.chatOutlineEnabled} onChange={handleChatOutlineChange} />
+      </SettingsCard>
+    </SettingsSection>
+  );
+}
+
 // ---------------------------------------------------------------------------
 // Page
 // ---------------------------------------------------------------------------
@@ -609,20 +639,6 @@ export function AppearanceSection() {
   const handleSyntaxThemeChange = useCallback(
     (syntaxTheme: SyntaxThemeId) => {
       void updateSettings({ syntaxTheme });
-    },
-    [updateSettings],
-  );
-
-  const handleTimelineDetailLevelChange = useCallback(
-    (timelineDetailLevel: TimelineDetailLevel) => {
-      void updateSettings({ timelineDetailLevel });
-    },
-    [updateSettings],
-  );
-
-  const handleChatOutlineChange = useCallback(
-    (chatOutlineEnabled: boolean) => {
-      void updateSettings({ chatOutlineEnabled });
     },
     [updateSettings],
   );
@@ -728,16 +744,7 @@ export function AppearanceSection() {
           />
         </ItemGroup>
       </SettingsSection>
-      <SettingsSection title={t("settings.appearance.detailLevel.title")}>
-        <SettingsCard>
-          <TimelineDetailRow
-            value={settings.timelineDetailLevel}
-            onChange={handleTimelineDetailLevelChange}
-          />
-          <ChatOutlineRow value={settings.chatOutlineEnabled} onChange={handleChatOutlineChange} />
-        </SettingsCard>
-      </SettingsSection>
-      <SidebarNavSection />
+
       <SettingsSection title={t("settings.appearance.fonts.title")}>
         <ItemGroup>
           <FontFamilyRow

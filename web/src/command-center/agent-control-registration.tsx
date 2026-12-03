@@ -13,13 +13,16 @@ import {
   PlanModeIcon,
   ThinkingIcon,
 } from "@/agent-controls/icons";
+import { AgentProfileGlyph, type AgentProfilePicker } from "@/agent-profiles";
 import { getProviderIcon } from "@/widgets/provider-icons";
 import type { ProviderSelectorProvider } from "@/provider-selection/provider-selection";
 import {
   buildAgentControlContributions,
   buildAgentControlContributionLabels,
   type AgentControlContributionSource,
+  type AgentControlProfile,
 } from "./agent-control-contributions";
+import type { CommandCenterIcon, CommandCenterIconProps } from "./contributions";
 import { getCommandCenterIcon } from "./icon";
 import { useCommandCenterActions } from "./provider";
 
@@ -28,6 +31,8 @@ export interface AgentControlCommandCenterSource {
   ownerKey: string;
   provider: string | null | undefined;
   providerDefinitions: AgentProviderDefinition[];
+  /** The same profiles the model picker offers this composer; `null` when the host has none. */
+  profiles?: AgentProfilePicker | null;
   models: {
     providers: readonly ProviderSelectorProvider[];
     selectedProvider: string | null | undefined;
@@ -48,6 +53,33 @@ export interface AgentControlCommandCenterSource {
     list: readonly AgentFeature[] | undefined;
     set?: (featureId: string, value: unknown) => void | Promise<void>;
   };
+}
+
+const profileIcons = new Map<string, CommandCenterIcon>();
+
+function renderProfileGlyph(
+  icon: AgentControlProfile["icon"],
+  color: AgentControlProfile["color"],
+  size: CommandCenterIconProps["size"],
+) {
+  return <AgentProfileGlyph icon={icon} color={color} size={size} />;
+}
+
+function getProfileCommandCenterIcon(profile: AgentControlProfile): CommandCenterIcon {
+  const key = `${profile.icon}:${profile.color}`;
+  const cached = profileIcons.get(key);
+  if (cached) return cached;
+  const iconComponent: CommandCenterIcon = ({ size }) =>
+    renderProfileGlyph(profile.icon, profile.color, size);
+  profileIcons.set(key, iconComponent);
+  return iconComponent;
+}
+
+function buildProfileContributionSource(
+  profiles: AgentProfilePicker | null | undefined,
+): Pick<AgentControlContributionSource, "profiles"> {
+  if (!profiles) return {};
+  return { profiles: { rows: profiles.rows, apply: profiles.applyProfile } };
 }
 
 function ignoreAgentFeatureChange(): void {
@@ -87,7 +119,7 @@ export function useAgentControlCommandCenterActions(input: {
 }): void {
   const { t } = useTranslation();
   const { controls } = input;
-  const { features, models, modes, thinking } = controls;
+  const { features, models, modes, profiles, thinking } = controls;
   const actions = useMemo(
     () =>
       buildAgentControlContributions({
@@ -96,6 +128,7 @@ export function useAgentControlCommandCenterActions(input: {
         provider: controls.provider ?? null,
         labels: buildAgentControlContributionLabels(t),
         icons: {
+          profile: getProfileCommandCenterIcon,
           provider: (provider) =>
             getCommandCenterIcon(getProviderIcon(provider, controls.serverId)),
           thinking: getCommandCenterIcon(ThinkingIcon),
@@ -106,6 +139,7 @@ export function useAgentControlCommandCenterActions(input: {
             ),
           feature: (feature) => getCommandCenterIcon(getAgentFeatureIcon(feature.icon)),
         },
+        ...buildProfileContributionSource(profiles),
         models: {
           providers: models.providers,
           selectedProvider: models.selectedProvider ?? null,
@@ -142,6 +176,7 @@ export function useAgentControlCommandCenterActions(input: {
       modes?.options,
       modes?.select,
       modes?.selectedId,
+      profiles,
       thinking.options,
       thinking.select,
       thinking.selectedId,

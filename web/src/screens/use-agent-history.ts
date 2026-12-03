@@ -4,7 +4,7 @@ import type {
   FetchAgentHistoryPageInfo,
 } from "@/client/daemon-client";
 import type { AgentSearchMatch } from "@/protocol/messages";
-import { useInfiniteQuery } from "@tanstack/react-query";
+import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query";
 import { useCallback, useMemo, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import type { AggregatedAgent } from "@/hooks/use-aggregated-agents";
@@ -28,6 +28,8 @@ export interface AgentHistoryResult {
   isLoadingMore: boolean;
   /** More sessions matched than the ranked page holds. Narrow the query. */
   isSearchTruncated: boolean;
+  /** The agents answer the previous query; the current one is loading (`keepPreviousResults`). */
+  isPreviousResults: boolean;
   /** Where the query matched each row, keyed by `serverId:agentId`. */
   searchMatchesByAgentKey: Record<string, AgentSearchMatch[]>;
   /** Hosts that failed while others succeeded. The list still renders. */
@@ -293,6 +295,7 @@ export function useAgentHistory(options: {
   serverId?: string | null;
   enabled?: boolean;
   search?: string;
+  keepPreviousResults?: boolean;
 }): AgentHistoryResult {
   const { t } = useTranslation();
   const daemons = useHosts();
@@ -355,6 +358,7 @@ export function useAgentHistory(options: {
     queryKey,
     enabled: Boolean(enabled && targetHosts.length > 0),
     staleTime: 30_000,
+    placeholderData: options.keepPreviousResults ? keepPreviousData : undefined,
     initialPageParam: null,
     getNextPageParam: getNextAgentHistoryPageParam,
     queryFn: async ({ pageParam }) => {
@@ -376,6 +380,7 @@ export function useAgentHistory(options: {
     isFetching,
     isFetchingNextPage,
     isLoading,
+    isPlaceholderData,
     refetch,
   } = historyQuery;
 
@@ -439,6 +444,7 @@ export function useAgentHistory(options: {
     hasMore: search ? false : hasNextPage,
     isLoadingMore: isFetchingNextPage,
     isSearchTruncated,
+    isPreviousResults: isPlaceholderData,
     searchMatchesByAgentKey,
     hostErrors,
     refreshAll,

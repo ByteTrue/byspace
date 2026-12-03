@@ -168,7 +168,7 @@ export function WorkspaceHeaderMenuMobile({
     [config?.terminalProfiles],
   );
   const handleEditProfiles = useCallback(() => {
-    router.push(buildSettingsHostSectionRoute(normalizedServerId, "agents"));
+    router.push(buildSettingsHostSectionRoute(normalizedServerId, "terminals"));
   }, [normalizedServerId]);
   return (
     <DropdownMenu>

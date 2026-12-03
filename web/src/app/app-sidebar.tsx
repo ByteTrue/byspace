@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { useSidebarModel } from "@/sidebar/sidebar-model";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { SidebarCalloutViewport } from "@/sidebar/sidebar-callout-context";
+import { SidebarSelectionHost } from "@/sidebar-selection";
 import { useOpenAddProject } from "@/hooks/use-open-add-project";
 import { usePanelStore } from "@/stores/panel-store";
 import { useSidebarViewStore } from "@/sidebar/view-store";
@@ -99,6 +100,7 @@ export function AppSidebar({ onImportSession }: { onImportSession: () => void })
           />
         )}
       </SidebarContent>
+      <SidebarSelectionHost workspaceEntriesByKey={workspaceEntriesByKey} />
       {/* As the Expo app's MobileSidebar, the phone panel has no callouts and no build label. */}
       {isCompact ? null : (
         <div className="shrink-0 empty:hidden">

@@ -65,7 +65,7 @@ func TestProviderCatalogColdReadSkipsProbes(t *testing.T) {
 	}
 
 	// The probing build replaces the placeholder once the CLI answers.
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(providerCatalogProbeWait)
 	for srv.cachedProviderCatalog("") == catalog && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}

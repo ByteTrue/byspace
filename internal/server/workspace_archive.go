@@ -76,14 +76,24 @@ func (s *Server) archiveWorkspaces(ctx context.Context, ids []string, now string
 // the sidebar loses the worktree badge, and archiving either workspace cannot tell that the
 // directory is BySpace's to delete once both are gone.
 func (s *Server) adoptWorktreePlacement(ctx context.Context, rec *store.WorkspaceRecord) {
-	ownership := workspace.ResolveWorktreeOwnership(s.worktreesBaseDir(), rec.Cwd)
-	if !ownership.Owned || rec.IsBySpaceOwnedWorktree {
+	if rec.IsBySpaceOwnedWorktree {
 		return
 	}
+	ownership := workspace.ResolveWorktreeOwnership(s.worktreesBaseDir(), rec.Cwd)
+	root := ""
+	if ownership.Owned {
+		root = filepath.Clean(ownership.Path)
+		rec.IsBySpaceOwnedWorktree = true
+	} else {
+		var linked bool
+		root, linked = linkedWorktreeRoot(ctx, rec.Cwd)
+		if !linked {
+			return
+		}
+	}
 	rec.Kind = "worktree"
-	rec.IsBySpaceOwnedWorktree = true
-	rec.WorktreeRoot = &ownership.Path
-	if repoRoot := workspace.WorktreeMainRepoRoot(ctx, ownership.Path); repoRoot != "" {
+	rec.WorktreeRoot = &root
+	if repoRoot := workspace.WorktreeMainRepoRoot(ctx, root); repoRoot != "" {
 		rec.MainRepoRoot = &repoRoot
 	}
 	_ = s.store.UpsertWorkspace(*rec)

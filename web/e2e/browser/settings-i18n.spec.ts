@@ -9,15 +9,15 @@ test("Settings language selector switches General labels", async ({ page }) => {
   await openSettings(page);
   await openSettingsSection(page, "general");
 
-  await expect(page.getByText("Default send", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText("Language", { exact: true }).first()).toBeVisible();
 
   await page.getByRole("combobox", { name: "System", exact: true }).click();
   await page.getByRole("option", { name: "简体中文 - Simplified Chinese", exact: true }).click();
 
-  await expect(page.getByText("默认发送", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText("语言", { exact: true }).first()).toBeVisible();
 
   await page.getByRole("combobox", { name: "简体中文", exact: true }).click();
   await page.getByRole("option", { name: "English - 英语", exact: true }).click();
 
-  await expect(page.getByText("Default send", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText("Language", { exact: true }).first()).toBeVisible();
 });

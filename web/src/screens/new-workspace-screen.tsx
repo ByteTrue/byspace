@@ -7,7 +7,18 @@ import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { createNameId } from "mnemonic-id";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronDown, Folder, FolderPlus, GitBranch, GitPullRequest } from "lucide-react";
+import {
+  ChevronDown,
+  Folder,
+  FolderGit2,
+  FolderPlus,
+  GitBranch,
+  GitPullRequest,
+} from "lucide-react";
+import { Tabs, TabsList, TabsTrigger } from "@/ui/tabs";
+import { useCompactTimeAgo } from "@/hooks/use-compact-time-ago";
+import { shortenPath } from "@/lib/shorten-path";
+import { getForgePresentation } from "@/git/forge";
 import { Composer } from "@/composer";
 import { KeyboardTranslateView } from "@/keyboard/translate-view";
 import { FileDropZone } from "@/components/file-drop/file-drop-zone";
@@ -88,7 +99,7 @@ import { requestWorkspaceDraftAgent } from "@/composer/draft/create-agent-reques
 import { buildWorkspaceDraftAgentConfig } from "@/screens/workspace/workspace-draft-agent-config";
 import type { MessagePayload } from "@/composer/types";
 import type { UserComposerAttachment } from "@/attachments/types";
-import type { AgentAttachment, ForgeSearchItem } from "@/protocol/messages";
+import type { AgentAttachment, CheckoutWorktree, ForgeSearchItem } from "@/protocol/messages";
 import type { DaemonClient } from "@/client/daemon-client";
 import type { AgentProvider } from "@/protocol/agent-types";
 import type { WorkspaceDraftTabSetup, WorkspaceTabTarget } from "@/workspace-tabs/model";
@@ -101,16 +112,27 @@ import {
   remapDraftCwdToWorkspace,
 } from "@/screens/new-workspace/new-workspace-fork-context";
 import {
+  branchNameFromRef,
   buildPickerOptionData,
+  DEFAULT_REF_ACTION,
   pinnedBasePickerItem,
   pickerItemLabel,
   pickerItemToCheckoutRequest,
+  refListOptions,
   resolveNewWorkspaceBaseItem,
   type BranchPickerDetail,
   type PickerCheckoutRequest,
   type PickerItem,
   type PickerOptionData,
+  type RefAction,
 } from "@/screens/new-workspace/new-workspace-picker-item";
+import {
+  BranchInWorktreeError,
+  useExistingWorktrees,
+  useProjectWorktrees,
+  worktreeHoldingBranch,
+  type ExistingWorktree,
+} from "@/screens/new-workspace/existing-worktrees";
 import {
   clearPickerPrAttachmentForTargetChange,
   initialPickerSelectionState,
@@ -428,6 +450,10 @@ function PickerOptionItem({
   );
 }
 
+type IsolationChoice = "local" | "worktree" | "existing";
+type RefList = PickerItem["kind"];
+type BranchHolder = "project-directory" | "worktree" | null;
+
 function IsolationOptionItem({
   optionId,
   label,
@@ -449,18 +475,15 @@ function IsolationOptionItem({
   iconColor: string;
   iconSize: number;
 }) {
-  const leadingSlot = useMemo(
-    () => (
-      <span className="flex size-4 items-center justify-center">
-        {optionId === "worktree" ? (
-          <GitBranch size={iconSize} color={iconColor} />
-        ) : (
-          <Folder size={iconSize} color={iconColor} />
-        )}
-      </span>
-    ),
-    [optionId, iconSize, iconColor],
-  );
+  const leadingSlot = useMemo(() => {
+    let icon = <Folder size={iconSize} color={iconColor} />;
+    if (optionId === "worktree") {
+      icon = <GitBranch size={iconSize} color={iconColor} />;
+    } else if (optionId === "existing") {
+      icon = <FolderGit2 size={iconSize} color={iconColor} />;
+    }
+    return <span className="flex size-4 items-center justify-center">{icon}</span>;
+  }, [optionId, iconSize, iconColor]);
   return (
     <ComboboxItem
       testID={`workspace-create-isolation-${optionId}`}
@@ -472,6 +495,168 @@ function IsolationOptionItem({
       onPress={onPress}
       leadingSlot={leadingSlot}
     />
+  );
+}
+
+function WorktreePickerTrigger({
+  pickerAnchorRef,
+  onPress,
+  disabled,
+  badgeClassName,
+  label,
+  tooltipLabel,
+  iconColor,
+  iconSize,
+}: {
+  pickerAnchorRef: React.RefObject<HTMLButtonElement | null>;
+  onPress: () => void;
+  disabled: boolean;
+  badgeClassName: string;
+  label: string;
+  tooltipLabel: string;
+  iconColor: string;
+  iconSize: number;
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <ComboboxTrigger
+          chevron={metaChevron}
+          ref={pickerAnchorRef}
+          testID="new-workspace-worktree-picker-trigger"
+          onPress={onPress}
+          disabled={disabled}
+          className={badgeClassName}
+          accessibilityLabel="Worktree"
+        >
+          <span className="flex size-4 shrink-0 items-center justify-center">
+            <GitBranch size={iconSize} color={iconColor} />
+          </span>
+          <span className="min-w-0 shrink truncate text-sm text-muted-foreground">{label}</span>
+        </ComboboxTrigger>
+      </TooltipTrigger>
+      <TooltipContent side="top" align="center">
+        {tooltipLabel}
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
+function WorktreeOptionItem({
+  worktree,
+  selected,
+  active,
+  disabled,
+  onPress,
+  iconColor,
+  iconSize,
+}: {
+  worktree: ExistingWorktree | undefined;
+  selected: boolean;
+  active: boolean;
+  disabled: boolean;
+  onPress: () => void;
+  iconColor: string;
+  iconSize: number;
+}) {
+  const age = useCompactTimeAgo(worktree?.createdAt ?? null);
+  const leadingSlot = useMemo(
+    () => (
+      <span className="flex size-4 items-center justify-center">
+        <GitBranch size={iconSize} color={iconColor} />
+      </span>
+    ),
+    [iconColor, iconSize],
+  );
+  const trailingSlot = useMemo(
+    () =>
+      age ? <span className="text-xs text-muted-foreground tabular-nums">{age}</span> : undefined,
+    [age],
+  );
+  if (!worktree) return null;
+  return (
+    <ComboboxItem
+      testID={`new-workspace-worktree-picker-option-${worktree.name}`}
+      label={worktree.name}
+      selected={selected}
+      active={active}
+      disabled={disabled}
+      onPress={onPress}
+      leadingSlot={leadingSlot}
+      trailingSlot={trailingSlot}
+    />
+  );
+}
+
+function RefPickerToolbar({
+  list,
+  onListChange,
+  action,
+  onActionChange,
+}: {
+  list: RefList;
+  onListChange: (list: RefList) => void;
+  action: RefAction;
+  onActionChange: (action: RefAction) => void;
+}) {
+  const { t } = useTranslation();
+  const handleListChange = useCallback(
+    (value: string) => {
+      if (value === "branch" || value === "github-pr") onListChange(value);
+    },
+    [onListChange],
+  );
+  const handleActionChange = useCallback(
+    (value: string) => {
+      if (value === "branch-off" || value === "checkout") onActionChange(value);
+    },
+    [onActionChange],
+  );
+  return (
+    <>
+      <Tabs
+        value={list}
+        onValueChange={handleListChange}
+        data-testid="new-workspace-ref-picker-tabs"
+      >
+        <TabsList>
+          <TabsTrigger value="branch" data-testid="new-workspace-ref-picker-tab-branches">
+            {t("newWorkspace.refPicker.branches")}
+          </TabsTrigger>
+          <TabsTrigger value="github-pr" data-testid="new-workspace-ref-picker-tab-pull-requests">
+            {t("newWorkspace.refPicker.pullRequests")}
+          </TabsTrigger>
+        </TabsList>
+      </Tabs>
+      <Tabs
+        value={action}
+        onValueChange={handleActionChange}
+        data-testid="new-workspace-ref-picker-action"
+      >
+        <TabsList>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <TabsTrigger value="branch-off" data-testid="new-workspace-ref-picker-branch-off">
+                {t("newWorkspace.refPicker.branchOff")}
+              </TabsTrigger>
+            </TooltipTrigger>
+            <TooltipContent side="bottom">
+              {t("newWorkspace.refPicker.branchOffHint")}
+            </TooltipContent>
+          </Tooltip>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <TabsTrigger value="checkout" data-testid="new-workspace-ref-picker-checkout">
+                {t("newWorkspace.refPicker.checkout")}
+              </TabsTrigger>
+            </TooltipTrigger>
+            <TooltipContent side="bottom">
+              {t("newWorkspace.refPicker.checkoutHint")}
+            </TooltipContent>
+          </Tooltip>
+        </TabsList>
+      </Tabs>
+    </>
   );
 }
 
@@ -527,12 +712,25 @@ function ProjectOptionItem({
   );
 }
 
+function branchHolderOf(
+  item: PickerItem | undefined,
+  action: RefAction,
+  worktrees: readonly CheckoutWorktree[],
+): BranchHolder {
+  if (item?.kind !== "branch" || action !== "checkout") return null;
+  const holder = worktreeHoldingBranch(worktrees, branchNameFromRef(item.refName));
+  if (!holder) return null;
+  return holder.containsCwd ? "project-directory" : "worktree";
+}
+
 function NewWorkspacePickerOption({
   option,
   selected,
   active,
   onPress,
   itemById,
+  action,
+  worktrees,
   isPending,
 }: {
   option: ComboboxOptionType;
@@ -540,14 +738,31 @@ function NewWorkspacePickerOption({
   active: boolean;
   onPress: () => void;
   itemById: Map<string, PickerItem>;
+  action: RefAction;
+  worktrees: readonly CheckoutWorktree[];
   isPending: boolean;
 }) {
   const theme = useThemeObject();
   const { t } = useTranslation();
+  const prLeadingSlot = useMemo(
+    () => (
+      <span className="flex size-4 items-center justify-center">
+        <GitPullRequest size={theme.iconSize.sm} color={theme.colors.foregroundMuted} />
+      </span>
+    ),
+    [theme.colors.foregroundMuted, theme.iconSize.sm],
+  );
   const item = itemById.get(option.id);
   if (!item) return null;
 
   const isBranch = item.kind === "branch";
+  const heldIn = branchHolderOf(item, action, worktrees);
+  let heldLabel: string | undefined;
+  if (heldIn === "project-directory") {
+    heldLabel = t("newWorkspace.refPicker.inProjectDirectory");
+  } else if (heldIn === "worktree") {
+    heldLabel = t("newWorkspace.refPicker.inWorktree");
+  }
   const testID = isBranch
     ? `new-workspace-ref-picker-branch-${item.name}`
     : `new-workspace-ref-picker-pr-${item.item.number}`;
@@ -556,18 +771,36 @@ function NewWorkspacePickerOption({
       ? t("newWorkspace.refPicker.intoBase", { baseRef: item.item.baseRefName })
       : undefined;
 
+  if (!isBranch) {
+    const { numberPrefix } = getForgePresentation(item.item.forge ?? "github");
+    return (
+      <ComboboxItem
+        testID={testID}
+        labelPrefix={`${numberPrefix}${item.item.number}`}
+        label={item.item.title}
+        description={description}
+        selected={selected}
+        active={active}
+        disabled={isPending}
+        onPress={onPress}
+        leadingSlot={prLeadingSlot}
+        accessibilityLabel={pickerItemLabel(item)}
+      />
+    );
+  }
+
   return (
     <PickerOptionItem
       testID={testID}
-      label={pickerItemLabel(item)}
+      label={option.label}
       description={description}
       selected={selected}
       active={active}
       disabled={isPending}
       onPress={onPress}
       isBranch={isBranch}
-      trailingLabel={isBranch ? item.divergenceLabel : undefined}
-      accessibilityLabel={isBranch ? item.accessibilityLabel : undefined}
+      trailingLabel={heldLabel ?? item.divergenceLabel}
+      accessibilityLabel={item.accessibilityLabel}
       iconColor={theme.colors.foregroundMuted}
       iconSize={theme.iconSize.sm}
     />
@@ -651,7 +884,7 @@ function IsolationPickerTrigger({
   onPress: () => void;
   disabled: boolean;
   badgeClassName: string;
-  isolation: "local" | "worktree";
+  isolation: IsolationChoice;
   label: string;
   tooltipLabel: string;
   iconColor: string;
@@ -670,11 +903,9 @@ function IsolationPickerTrigger({
           accessibilityLabel="Workspace isolation"
         >
           <span className="flex size-4 shrink-0 items-center justify-center">
-            {isolation === "worktree" ? (
-              <GitBranch size={iconSize} color={iconColor} />
-            ) : (
-              <Folder size={iconSize} color={iconColor} />
-            )}
+            {isolation === "worktree" ? <GitBranch size={iconSize} color={iconColor} /> : null}
+            {isolation === "existing" ? <FolderGit2 size={iconSize} color={iconColor} /> : null}
+            {isolation === "local" ? <Folder size={iconSize} color={iconColor} /> : null}
           </span>
           <span className="min-w-0 shrink truncate text-sm text-muted-foreground">{label}</span>
         </ComboboxTrigger>
@@ -764,6 +995,10 @@ interface WorkspaceIsolationState {
   isolation: "local" | "worktree";
   setIsolation: (value: "local" | "worktree") => void;
   effectiveIsolation: "local" | "worktree";
+  choice: IsolationChoice;
+  existingWorktreePath: string | null;
+  chooseExistingWorktree: (path: string | null) => void;
+  workingDirectory: string | null;
   canCreateWorktree: boolean;
   canSelectLocal: boolean;
   showRefPicker: boolean;
@@ -776,41 +1011,87 @@ function useWorkspaceIsolation(input: {
   worktreeSupport: "supported" | "unsupported" | "unknown";
   projectIsolation?: "local" | "worktree" | null;
   hasActiveLocalWorkspace?: boolean;
+  existingWorktrees: readonly ExistingWorktree[];
+  projectDirectory: string | null;
 }): WorkspaceIsolationState {
-  const { worktreeSupport, projectIsolation, hasActiveLocalWorkspace = false } = input;
+  const {
+    worktreeSupport,
+    projectIsolation,
+    hasActiveLocalWorkspace = false,
+    existingWorktrees,
+    projectDirectory,
+  } = input;
   // Precedence: manual pick > project default (issue 068) > remembered global choice.
   // A manual in-screen pick overrides the defaults until the screen remounts.
   const { preferences, updatePreferences } = useFormPreferences();
   const [manualIsolation, setManualIsolation] = useState<"local" | "worktree" | null>(null);
+  const [chosenWorktreePath, setChosenWorktreePath] = useState<string | null>(null);
   // Precedence: manual pick > project default (issue 068) > remembered global choice > local.
   const isolation = manualIsolation ?? projectIsolation ?? preferences.isolation ?? "local";
   const canCreateWorktree = worktreeSupport !== "unsupported";
   const canSelectLocal = !hasActiveLocalWorkspace;
-  const isWorktree = canCreateWorktree && (!canSelectLocal || isolation === "worktree");
+  const existingWorktreePath =
+    canCreateWorktree && existingWorktrees.some((worktree) => worktree.path === chosenWorktreePath)
+      ? chosenWorktreePath
+      : null;
+  const isWorktree =
+    canCreateWorktree && !existingWorktreePath && (!canSelectLocal || isolation === "worktree");
+  const worktreeChoice = isWorktree ? "worktree" : "local";
 
   const setIsolation = useCallback(
     (value: "local" | "worktree") => {
       if (value === "local" && !canSelectLocal) return;
       setManualIsolation(value);
+      setChosenWorktreePath(null);
       void updatePreferences({ isolation: value });
     },
     [canSelectLocal, updatePreferences],
   );
 
+  const chooseExistingWorktree = useCallback((path: string | null) => {
+    setChosenWorktreePath(path);
+  }, []);
+
   return {
     isolation,
     setIsolation,
     effectiveIsolation: isWorktree ? "worktree" : "local",
+    choice: existingWorktreePath ? "existing" : worktreeChoice,
+    existingWorktreePath,
+    chooseExistingWorktree,
+    workingDirectory: existingWorktreePath ?? projectDirectory,
     canCreateWorktree,
     canSelectLocal,
     showRefPicker: isWorktree,
   };
 }
 
-function isolationLabel(t: TFunction, isolation: "local" | "worktree"): string {
+function isolationLabel(t: TFunction, isolation: IsolationChoice): string {
+  if (isolation === "existing") return t("newWorkspace.isolation.existing");
   return isolation === "worktree"
     ? t("newWorkspace.isolation.worktree")
     : t("newWorkspace.isolation.local");
+}
+
+function checkoutRequestOrExplain(
+  resolve: () => PickerCheckoutRequest | undefined,
+  t: TFunction,
+): PickerCheckoutRequest | undefined {
+  try {
+    return resolve();
+  } catch (error) {
+    if (!(error instanceof BranchInWorktreeError)) throw error;
+    const branch = error.branchName;
+    throw new Error(
+      error.worktree.containsCwd
+        ? t("newWorkspace.errors.branchInProjectDirectory", { branch })
+        : t("newWorkspace.errors.branchInWorktree", {
+            branch,
+            path: shortenPath(error.worktree.path),
+          }),
+      { cause: error },
+    );
+  }
 }
 
 function getContentLayout(input: { isCompact: boolean }): {
@@ -916,6 +1197,7 @@ function buildIsolationOptions(input: {
   t: TFunction;
   canCreateWorktree: boolean;
   canSelectLocal: boolean;
+  hasExistingWorktrees?: boolean;
 }): ComboboxOptionType[] {
   const localOption: ComboboxOptionType = {
     id: "local",
@@ -928,7 +1210,11 @@ function buildIsolationOptions(input: {
         }),
   };
   if (!input.canCreateWorktree) return [localOption];
-  return [localOption, { id: "worktree", label: isolationLabel(input.t, "worktree") }];
+  const options = [localOption, { id: "worktree", label: isolationLabel(input.t, "worktree") }];
+  if (input.hasExistingWorktrees) {
+    options.push({ id: "existing", label: isolationLabel(input.t, "existing") });
+  }
+  return options;
 }
 
 function useNewWorkspaceRefPickerData(input: {
@@ -1103,6 +1389,7 @@ interface WorkspaceDraftSubmissionConfig {
   model: string | null;
   thinkingOptionId: string | null;
   featureValues: Record<string, unknown> | undefined;
+  systemPrompt: string | undefined;
   target: WorkspaceTabTarget;
 }
 
@@ -1197,6 +1484,9 @@ function buildWorkspaceDraftSetupFromComposer(input: {
     model: input.composerState.effectiveModelId || null,
     thinkingOptionId: input.composerState.effectiveThinkingOptionId || null,
     featureValues: input.composerState.featureValues ?? {},
+    ...(input.composerState.selectedSystemPrompt
+      ? { systemPrompt: input.composerState.selectedSystemPrompt }
+      : {}),
   };
 }
 
@@ -1229,6 +1519,7 @@ function buildComposerInitialValues(input: {
       modeId: input.initialSetup.modeId,
       model: input.initialSetup.model,
       thinkingOptionId: input.initialSetup.thinkingOptionId,
+      ...(input.initialSetup.systemPrompt ? { systemPrompt: input.initialSetup.systemPrompt } : {}),
     };
   }
   return undefined;
@@ -1323,6 +1614,7 @@ function resolveWorkspaceDraftSubmissionConfig(input: {
       model: initialSetup.model,
       thinkingOptionId: initialSetup.thinkingOptionId,
       featureValues: initialSetup.featureValues,
+      systemPrompt: initialSetup.systemPrompt,
       target: { kind: "draft", draftId, setup: initialSetup },
     };
   }
@@ -1333,6 +1625,7 @@ function resolveWorkspaceDraftSubmissionConfig(input: {
     model: composerState.effectiveModelId || null,
     thinkingOptionId: composerState.effectiveThinkingOptionId || null,
     featureValues: composerState.featureValues,
+    systemPrompt: composerState.selectedSystemPrompt || undefined,
     target: { kind: "draft", draftId },
   };
 }
@@ -1378,6 +1671,7 @@ async function submitWorkspaceDraft(input: SubmitDraftInput): Promise<SubmitOutc
               ? { thinkingOptionId: submission.thinkingOptionId }
               : {}),
             ...(submission.featureValues ? { featureValues: submission.featureValues } : {}),
+            ...(submission.systemPrompt ? { systemPrompt: submission.systemPrompt } : {}),
           }),
           text: text.trim(),
           clientMessageId,
@@ -1413,6 +1707,7 @@ async function submitWorkspaceDraft(input: SubmitDraftInput): Promise<SubmitOutc
     ...(submission.model ? { model: submission.model } : {}),
     ...(submission.thinkingOptionId ? { thinkingOptionId: submission.thinkingOptionId } : {}),
     ...(submission.featureValues ? { featureValues: submission.featureValues } : {}),
+    ...(submission.systemPrompt ? { systemPrompt: submission.systemPrompt } : {}),
     allowEmptyText: true,
   });
   clearDraft("sent");
@@ -1678,11 +1973,14 @@ interface NewWorkspaceFormStackInput {
     onSelect: (id: string) => void;
   };
   isolation: FormPickerControl & {
-    effectiveIsolation: "local" | "worktree";
+    choice: IsolationChoice;
     options: ComboboxOptionType[];
     onSelect: (id: string) => void;
     renderOption: RefPickerRenderOption;
     canCreateWorktree: boolean;
+    existingWorktrees: readonly ExistingWorktree[];
+    existingWorktreePath: string | null;
+    onChooseExistingWorktree: (path: string) => void;
   };
   base: FormPickerControl & {
     selectedSourceDirectory: string | null;
@@ -1692,7 +1990,9 @@ interface NewWorkspaceFormStackInput {
     selectedOptionId: string;
     onSelect: (id: string) => void;
     setSearchQuery: (query: string) => void;
+    searchPlaceholder: string;
     emptyText: string;
+    toolbar: ReactElement;
     renderOption: RefPickerRenderOption;
     showRefPicker: boolean;
   };
@@ -1790,7 +2090,48 @@ function useNewWorkspaceFormStack(input: NewWorkspaceFormStackInput): ReactEleme
   const selectedHostLabel =
     systemHosts.find((h) => h.serverId === host.selectedServerId)?.label ?? "Host";
   const showHostControl = systemHosts.length > 1;
-  const isolationTriggerLabel = isolationLabel(t, isolation.effectiveIsolation);
+  const isolationTriggerLabel = isolationLabel(t, isolation.choice);
+  const worktreeAnchorRef = useRef<HTMLButtonElement>(null);
+  const [worktreePickerOpen, setWorktreePickerOpen] = useState(false);
+  const selectedExistingWorktree = useMemo(
+    () =>
+      isolation.existingWorktrees.find(
+        (worktree) => worktree.path === isolation.existingWorktreePath,
+      ),
+    [isolation.existingWorktreePath, isolation.existingWorktrees],
+  );
+  const worktreeOptions = useMemo<ComboboxOptionType[]>(
+    () =>
+      isolation.existingWorktrees.map((worktree) => ({
+        id: worktree.path,
+        label: worktree.name,
+      })),
+    [isolation.existingWorktrees],
+  );
+  const openWorktreePicker = useCallback(() => {
+    setWorktreePickerOpen(true);
+  }, []);
+  const handleSelectWorktreeOption = useCallback(
+    (path: string) => {
+      isolation.onChooseExistingWorktree(path);
+      setWorktreePickerOpen(false);
+    },
+    [isolation],
+  );
+  const renderWorktreeOption = useCallback<RefPickerRenderOption>(
+    ({ option, selected, active, onPress }) => (
+      <WorktreeOptionItem
+        worktree={isolation.existingWorktrees.find((worktree) => worktree.path === option.id)}
+        selected={selected}
+        active={active}
+        disabled={isPending}
+        onPress={onPress}
+        iconColor={theme.colors.foregroundMuted}
+        iconSize={theme.iconSize.sm}
+      />
+    ),
+    [isolation.existingWorktrees, isPending, theme.colors.foregroundMuted, theme.iconSize.sm],
+  );
   const addProjectAction = useMemo(
     () => <AddProjectPickerAction onPress={project.onAddProject} />,
     [project.onAddProject],
@@ -1856,7 +2197,7 @@ function useNewWorkspaceFormStack(input: NewWorkspaceFormStackInput): ReactEleme
         onPress={isolation.open}
         disabled={isPending}
         badgeClassName={badgeClassName}
-        isolation={isolation.effectiveIsolation}
+        isolation={isolation.choice}
         label={isolationTriggerLabel}
         tooltipLabel={t("newWorkspace.tooltips.isolation")}
         iconColor={theme.colors.foregroundMuted}
@@ -1864,7 +2205,7 @@ function useNewWorkspaceFormStack(input: NewWorkspaceFormStackInput): ReactEleme
       />
       <Combobox
         options={isolation.options}
-        value={isolation.effectiveIsolation}
+        value={isolation.choice}
         onSelect={isolation.onSelect}
         title={t("newWorkspace.isolation.label")}
         open={isolation.openState}
@@ -1876,37 +2217,74 @@ function useNewWorkspaceFormStack(input: NewWorkspaceFormStackInput): ReactEleme
     </div>
   ) : null;
 
-  const baseControl = base.showRefPicker ? (
-    <div className={desktopControlClassName}>
-      <RefPickerTrigger
-        pickerAnchorRef={base.anchorRef}
-        onPress={base.open}
-        disabled={isPending || !base.selectedSourceDirectory}
-        badgeClassName={badgeClassName}
-        selectedItem={base.selectedItem}
-        triggerLabel={base.triggerLabel}
-        accessibilityLabel={t("newWorkspace.refPicker.startingRef")}
-        tooltipLabel={t("newWorkspace.tooltips.startingRef")}
-        iconColor={theme.colors.foregroundMuted}
-        iconSize={theme.iconSize.sm}
-      />
-      <Combobox
-        options={base.options}
-        value={base.selectedOptionId}
-        onSelect={base.onSelect}
-        searchable
-        searchPlaceholder={t("newWorkspace.refPicker.searchPlaceholder")}
-        title={t("newWorkspace.refPicker.title")}
-        open={base.openState}
-        onOpenChange={base.onOpenChange}
-        onSearchQueryChange={base.setSearchQuery}
-        desktopPlacement="bottom-start"
-        anchorRef={base.anchorRef}
-        emptyText={base.emptyText}
-        renderOption={base.renderOption}
-      />
-    </div>
-  ) : null;
+  const worktreeControl =
+    isolation.choice === "existing" && selectedExistingWorktree ? (
+      <div className={desktopControlClassName}>
+        <WorktreePickerTrigger
+          pickerAnchorRef={worktreeAnchorRef}
+          onPress={openWorktreePicker}
+          disabled={isPending}
+          badgeClassName={badgeClassName}
+          label={selectedExistingWorktree.name}
+          tooltipLabel={t("newWorkspace.tooltips.worktree")}
+          iconColor={theme.colors.foregroundMuted}
+          iconSize={theme.iconSize.sm}
+        />
+        <Combobox
+          options={worktreeOptions}
+          value={selectedExistingWorktree.path}
+          onSelect={handleSelectWorktreeOption}
+          searchable
+          searchPlaceholder={t("newWorkspace.worktreePicker.searchPlaceholder")}
+          title={t("newWorkspace.worktreePicker.title")}
+          open={worktreePickerOpen}
+          onOpenChange={setWorktreePickerOpen}
+          desktopPlacement="bottom-start"
+          desktopMinWidth={360}
+          anchorRef={worktreeAnchorRef}
+          emptyText={t("newWorkspace.worktreePicker.empty")}
+          renderOption={renderWorktreeOption}
+        />
+      </div>
+    ) : null;
+
+  const refControl =
+    base.showRefPicker && !worktreeControl ? (
+      <div className={desktopControlClassName}>
+        <RefPickerTrigger
+          pickerAnchorRef={base.anchorRef}
+          onPress={base.open}
+          disabled={isPending || !base.selectedSourceDirectory}
+          badgeClassName={badgeClassName}
+          selectedItem={base.selectedItem}
+          triggerLabel={base.triggerLabel}
+          accessibilityLabel={t("newWorkspace.refPicker.startingRef")}
+          tooltipLabel={t("newWorkspace.tooltips.startingRef")}
+          iconColor={theme.colors.foregroundMuted}
+          iconSize={theme.iconSize.sm}
+        />
+        <Combobox
+          options={base.options}
+          value={base.selectedOptionId}
+          onSelect={base.onSelect}
+          searchable
+          searchPlaceholder={base.searchPlaceholder}
+          title={t("newWorkspace.refPicker.title")}
+          open={base.openState}
+          onOpenChange={base.onOpenChange}
+          onSearchQueryChange={base.setSearchQuery}
+          desktopPlacement="bottom-start"
+          desktopMinWidth={440}
+          desktopFixedHeight={400}
+          anchorRef={base.anchorRef}
+          emptyText={base.emptyText}
+          toolbar={base.toolbar}
+          renderOption={base.renderOption}
+        />
+      </div>
+    ) : null;
+
+  const baseControl = worktreeControl ?? refControl;
 
   const launchControl = (
     <LaunchControl
@@ -1985,6 +2363,26 @@ function renderNewWorkspaceFormStackLayout(input: {
   );
 }
 
+function resolveRefPickerCopy(input: {
+  pickerList: RefList;
+  branchFetching: boolean;
+  prFetching: boolean;
+  t: TFunction;
+}): { pickerSearchPlaceholder: string; pickerEmptyText: string } {
+  const isBranchesList = input.pickerList === "branch";
+  const activeListFetching = isBranchesList ? input.branchFetching : input.prFetching;
+  const pickerSearchPlaceholder = isBranchesList
+    ? input.t("newWorkspace.refPicker.searchBranchesPlaceholder")
+    : input.t("newWorkspace.refPicker.searchPullRequestsPlaceholder");
+  let pickerEmptyText = input.t("newWorkspace.refPicker.noMatchingPullRequests");
+  if (activeListFetching) {
+    pickerEmptyText = input.t("newWorkspace.refPicker.searching");
+  } else if (isBranchesList) {
+    pickerEmptyText = input.t("newWorkspace.refPicker.noMatchingBranches");
+  }
+  return { pickerSearchPlaceholder, pickerEmptyText };
+}
+
 export function NewWorkspaceScreen({
   serverId,
   sourceDirectory: sourceDirectoryProp,
@@ -2041,6 +2439,16 @@ export function NewWorkspaceScreen({
   const [pendingAction, setPendingAction] = useState<"chat" | "empty" | "terminal" | null>(null);
   const [explicitBranchName, setExplicitBranchName] = useState("");
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [pickerList, setPickerList] = useState<RefList>("branch");
+  const [refActionByKind, setRefActionByKind] =
+    useState<Record<RefList, RefAction>>(DEFAULT_REF_ACTION);
+  const refAction = refActionByKind[pickerList];
+  const setRefAction = useCallback(
+    (nextAction: RefAction) => {
+      setRefActionByKind((prev) => ({ ...prev, [pickerList]: nextAction }));
+    },
+    [pickerList],
+  );
   const [projectPickerOpen, setProjectPickerOpen] = useState(false);
   const openAddProjectPicker = useOpenAddProject();
   const [isolationPickerOpen, setIsolationPickerOpen] = useState(false);
@@ -2188,8 +2596,31 @@ export function NewWorkspaceScreen({
   const worktreeSupport = selectedHostPlacement.worktreeSupport;
   const hasActiveLocalWorkspace = selectedHostPlacement.hasActiveLocalWorkspace;
   const isPending = isNewWorkspacePending({ pendingAction, isDraftHandoffActive });
-  const { effectiveIsolation, setIsolation, canCreateWorktree, canSelectLocal, showRefPicker } =
-    useWorkspaceIsolation({ worktreeSupport, projectIsolation, hasActiveLocalWorkspace });
+  const worktreesQueryEnabled = clientReady && hasSelectedSourceDirectory;
+  const projectWorktrees = useProjectWorktrees({
+    client,
+    serverId: selectedServerId,
+    cwd: selectedSourceDirectory,
+    enabled: worktreesQueryEnabled && worktreeSupport !== "unsupported",
+  });
+  const existingWorktrees = useExistingWorktrees(projectWorktrees);
+  const {
+    effectiveIsolation,
+    choice: isolationChoice,
+    existingWorktreePath,
+    chooseExistingWorktree,
+    workingDirectory,
+    setIsolation,
+    canCreateWorktree,
+    canSelectLocal,
+    showRefPicker,
+  } = useWorkspaceIsolation({
+    worktreeSupport,
+    projectIsolation,
+    hasActiveLocalWorkspace,
+    existingWorktrees,
+    projectDirectory: selectedSourceDirectory,
+  });
   const isOccupiedNonGitProject =
     selectedHostPlacement.placement !== null && !canCreateWorktree && !canSelectLocal;
   const showBranchInput = shouldShowOptionalBranchInput(
@@ -2237,6 +2668,17 @@ export function NewWorkspaceScreen({
       });
     },
     [occupiedCheckoutBranches, t],
+  );
+  const visibleOptions = useMemo(
+    () =>
+      refListOptions({
+        options,
+        itemById,
+        selectedOptionId,
+        kind: pickerList,
+        action: refAction,
+      }),
+    [itemById, options, pickerList, refAction, selectedOptionId],
   );
   const selectPickerItem = useCallback(
     (item: PickerItem) => {
@@ -2351,19 +2793,33 @@ export function NewWorkspaceScreen({
   }, []);
 
   // "New worktree" is omitted entirely (not disabled) when the project isn't a
-  // git checkout, since worktree isolation is impossible there.
+  // git checkout, since worktree isolation is impossible there. "Existing worktree"
+  // only appears once git worktree list returns at least one linked worktree.
   const isolationOptions = useMemo<ComboboxOptionType[]>(
-    () => buildIsolationOptions({ t, canCreateWorktree, canSelectLocal }),
-    [canCreateWorktree, canSelectLocal, t],
+    () =>
+      buildIsolationOptions({
+        t,
+        canCreateWorktree,
+        canSelectLocal,
+        hasExistingWorktrees: existingWorktrees.length > 0,
+      }),
+    [canCreateWorktree, canSelectLocal, existingWorktrees.length, t],
   );
 
   const handleSelectIsolationOption = useCallback(
     (id: string) => {
-      if (id !== "worktree" && !canSelectLocal) return;
-      setIsolation(id === "worktree" ? "worktree" : "local");
+      if (id === "existing") {
+        const firstWorktree = existingWorktrees[0];
+        if (firstWorktree) {
+          chooseExistingWorktree(firstWorktree.path);
+        }
+      } else {
+        if (id !== "worktree" && !canSelectLocal) return;
+        setIsolation(id === "worktree" ? "worktree" : "local");
+      }
       setIsolationPickerOpen(false);
     },
-    [canSelectLocal, setIsolation],
+    [canSelectLocal, chooseExistingWorktree, existingWorktrees, setIsolation],
   );
 
   const renderIsolationOption = useCallback(
@@ -2423,7 +2879,7 @@ export function NewWorkspaceScreen({
       if (!selectedProject) {
         throw new Error("Choose a project");
       }
-      if (!selectedSourceDirectory) {
+      if (!selectedSourceDirectory || !workingDirectory) {
         throw new Error("Choose a host for this project");
       }
       if (isOccupiedNonGitProject) {
@@ -2445,19 +2901,28 @@ export function NewWorkspaceScreen({
           })
         : null;
       const checkoutRequest = checkoutStatusForCreate
-        ? pickerItemToCheckoutRequest(
-            resolveNewWorkspaceBaseItem({
+        ? checkoutRequestOrExplain(() => {
+            const resolvedBaseItem = resolveNewWorkspaceBaseItem({
               selectedItem,
               pinnedBaseItem,
               checkoutStatus: checkoutStatusForCreate,
-            }),
-          )
+            });
+            const resolvedAction = resolvedBaseItem
+              ? refActionByKind[resolvedBaseItem.kind]
+              : refActionByKind.branch;
+            if (resolvedAction === "checkout" && resolvedBaseItem?.kind === "branch") {
+              const branchName = branchNameFromRef(resolvedBaseItem.name);
+              const holder = worktreeHoldingBranch(projectWorktrees, branchName);
+              if (holder) throw new BranchInWorktreeError({ branchName, worktree: holder });
+            }
+            return pickerItemToCheckoutRequest(resolvedBaseItem, resolvedAction);
+          }, t)
         : undefined;
       const normalizedWorkspace = await createMultiplicityWorkspace({
         client: connectedClient,
         isolation: effectiveIsolation,
         project: selectedProject,
-        sourceDirectory: selectedSourceDirectory,
+        sourceDirectory: workingDirectory,
         checkoutRequest,
         explicitBranchName: explicitBranch,
         withInitialAgent: input.withInitialAgent,
@@ -2476,8 +2941,10 @@ export function NewWorkspaceScreen({
       explicitBranchName,
       isOccupiedNonGitProject,
       mergeWorkspaces,
-      queryClient,
       pinnedBaseItem,
+      projectWorktrees,
+      queryClient,
+      refActionByKind,
       selectedItem,
       selectedProject,
       selectedServerId,
@@ -2485,6 +2952,7 @@ export function NewWorkspaceScreen({
       showBranchInput,
       t,
       withConnectedClient,
+      workingDirectory,
     ],
   );
 
@@ -2643,8 +3111,16 @@ export function NewWorkspaceScreen({
       selected: boolean;
       active: boolean;
       onPress: () => void;
-    }) => <NewWorkspacePickerOption {...props} itemById={itemById} isPending={isPending} />,
-    [isPending, itemById],
+    }) => (
+      <NewWorkspacePickerOption
+        {...props}
+        itemById={itemById}
+        action={refAction}
+        worktrees={projectWorktrees}
+        isPending={isPending}
+      />
+    ),
+    [isPending, itemById, projectWorktrees, refAction],
   );
 
   const renderProjectOption = useCallback(
@@ -2678,9 +3154,23 @@ export function NewWorkspaceScreen({
     [composerState, isPending],
   );
 
-  const pickerEmptyText = isPickerFetching
-    ? t("newWorkspace.refPicker.searching")
-    : t("newWorkspace.refPicker.noMatchingRefs");
+  const { pickerSearchPlaceholder, pickerEmptyText } = resolveRefPickerCopy({
+    pickerList,
+    branchFetching: isPickerFetching,
+    prFetching: isPickerFetching,
+    t,
+  });
+  const pickerToolbar = useMemo(
+    () => (
+      <RefPickerToolbar
+        list={pickerList}
+        onListChange={setPickerList}
+        action={refAction}
+        onActionChange={setRefAction}
+      />
+    ),
+    [pickerList, refAction, setRefAction],
+  );
 
   const formStack = useNewWorkspaceFormStack({
     isCompact,
@@ -2712,13 +3202,16 @@ export function NewWorkspaceScreen({
     isolation: {
       anchorRef: isolationPickerAnchorRef,
       open: openIsolationPicker,
-      effectiveIsolation,
+      choice: isolationChoice,
       options: isolationOptions,
       onSelect: handleSelectIsolationOption,
       openState: isolationPickerOpen,
       onOpenChange: handleIsolationPickerOpenChange,
       renderOption: renderIsolationOption,
       canCreateWorktree,
+      existingWorktrees,
+      existingWorktreePath,
+      onChooseExistingWorktree: chooseExistingWorktree,
     },
     base: {
       anchorRef: pickerAnchorRef,
@@ -2726,13 +3219,15 @@ export function NewWorkspaceScreen({
       selectedSourceDirectory,
       selectedItem,
       triggerLabel,
-      options,
+      options: visibleOptions,
       selectedOptionId,
       onSelect: handleSelectOption,
       openState: pickerOpen,
       onOpenChange: handlePickerOpenChange,
       setSearchQuery: setPickerSearchQuery,
+      searchPlaceholder: pickerSearchPlaceholder,
       emptyText: pickerEmptyText,
+      toolbar: pickerToolbar,
       renderOption: renderPickerOption,
       showRefPicker,
     },

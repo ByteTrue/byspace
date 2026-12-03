@@ -14,7 +14,7 @@ import {
   expectSettingsHeader,
   openAddHostFlow,
   selectHostConnectionType,
-  toggleHostAdvanced,
+  selectDirectConnectionMode,
   openCompactSettings,
   expectCompactSettingsList,
   expectSettingsSidebarVisible,
@@ -37,6 +37,7 @@ import {
   seedSavedSettingsHosts,
   selectSettingsHost,
   expectSettingsHostPickerLabel,
+  openClientHostSettings,
   openSettingsHostSection,
   removeCurrentHostFromSettings,
 } from "../support/helpers/settings";
@@ -85,12 +86,12 @@ test.describe("Settings sidebar navigation", () => {
     await openAddHostFlow(page);
     await selectHostConnectionType(page, "direct");
 
-    await toggleHostAdvanced(page);
+    await selectDirectConnectionMode(page, "uri");
     await fillDirectHostUri(
       page,
       "tcp://example.byspace.test:7443?ssl=true&password=shared-secret",
     );
-    await toggleHostAdvanced(page);
+    await selectDirectConnectionMode(page, "form");
 
     await expectDirectHostFormValues(page, {
       host: "example.byspace.test",
@@ -100,12 +101,12 @@ test.describe("Settings sidebar navigation", () => {
     await expectDirectHostSslEnabled(page);
     await expectDirectHostUriHidden(page);
 
-    await toggleHostAdvanced(page);
+    await selectDirectConnectionMode(page, "uri");
     await expectDirectHostUriValue(
       page,
       "tcp://example.byspace.test:7443?ssl=true&password=shared-secret",
     );
-    await toggleHostAdvanced(page);
+    await selectDirectConnectionMode(page, "form");
     await expectDirectHostUriHidden(page);
   });
 
@@ -227,8 +228,8 @@ test.describe("Settings — compact master-detail", () => {
     await page.getByTestId("sidebar-hosts-trigger").click();
     await page.getByRole("button", { name: /Open .* settings/ }).click();
 
-    await expectAppRoute(page, buildSettingsHostSectionRoute(getServerId(), "host"));
-    await expect(page.getByText("Overview", { exact: true })).toBeVisible();
+    await expectAppRoute(page, buildSettingsHostSectionRoute(getServerId(), "daemon"));
+    await expect(page.getByText("Daemon", { exact: true }).first()).toBeVisible();
 
     await goBackInSettings(page);
     await expectCompactSettingsList(page);
@@ -258,7 +259,7 @@ test.describe("Settings — compact master-detail", () => {
     await expectSettingsSidebarVisible(page);
     await expectSettingsHostPickerLabel(page, secondaryHostLabel);
 
-    await openSettingsHostSection(page, secondaryServerId, "connections");
+    await openSettingsHostSection(page, secondaryServerId, "devices");
   });
 
   test("removing the last active host returns to welcome after settings closes", async ({
@@ -269,8 +270,9 @@ test.describe("Settings — compact master-detail", () => {
 
     await openWorkspace(page, workspace);
     await openCompactSettings(page, buildHostWorkspaceRoute(getServerId(), workspace.workspaceId));
-    await openSettingsHostSection(page, getServerId(), "host");
+    await openClientHostSettings(page, getServerId());
     await removeCurrentHostFromSettings(page);
+    await goBackInSettings(page);
     await closeCompactSettings(page);
 
     await expect(page).toHaveURL(/\/welcome$/);
