@@ -48,6 +48,13 @@ func OpenLocalWebApp(targetURL string) error {
 	return OpenDefaultBrowser(trimmed)
 }
 
+func canLaunchDesktopBrowser(goos, display, waylandDisplay string) bool {
+	if goos != "linux" {
+		return true
+	}
+	return strings.TrimSpace(display) != "" || strings.TrimSpace(waylandDisplay) != ""
+}
+
 // OpenDefaultBrowser opens targetURL in the operating system's default web browser.
 func OpenDefaultBrowser(targetURL string) error {
 	var cmd *exec.Cmd

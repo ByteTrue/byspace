@@ -1,10 +1,9 @@
-# BySpace CLI installer for Windows: irm https://app.byspace.cc.cd/install.ps1 | iex
+# BySpace installer for Windows: irm https://app.byspace.cc.cd/install.ps1 | iex
 #
-# By default, this installs ONLY the standalone `byspace` CLI binary into $HOME\.local\bin.
-# Desktop app installers are available on the GitHub Releases page, or by setting $env:BYSPACE_APP='1'.
+# Installs the unified `byspace.exe` binary (desktop tray + daemon + CLI + embedded web UI) into
+# $HOME\.local\bin and adds that folder to your User PATH.
 #
 # Environment overrides:
-#   $env:BYSPACE_APP = '1'          # install Wails desktop GUI binary instead of CLI
 #   $env:BYSPACE_PROXY = 'http://...' # proxy URL
 #   $env:BYSPACE_MIRROR = 'https://...' # GitHub download mirror prefix
 #   $env:BYSPACE_VERSION = 'v0.22.0'  # specific release tag (default: latest)
@@ -16,7 +15,6 @@ $binDir = if ($env:BYSPACE_BIN_DIR) { $env:BYSPACE_BIN_DIR } else { Join-Path $H
 $targetVersion = if ($env:BYSPACE_VERSION) { $env:BYSPACE_VERSION } else { "latest" }
 $mirror = if ($env:BYSPACE_MIRROR) { $env:BYSPACE_MIRROR.TrimEnd("/") + "/" } else { "" }
 $proxy = $env:BYSPACE_PROXY
-$wantApp = ($env:BYSPACE_APP -eq "1") -or ($env:BYSPACE_DESKTOP -eq "1")
 
 $arch = switch ($env:PROCESSOR_ARCHITECTURE) {
   "ARM64" { "arm64" }
@@ -24,7 +22,7 @@ $arch = switch ($env:PROCESSOR_ARCHITECTURE) {
   default { throw "Unsupported Windows architecture: $($env:PROCESSOR_ARCHITECTURE)" }
 }
 
-$file = if ($wantApp) { "byspace-windows-$arch.exe" } else { "byspace-cli-windows-$arch.exe" }
+$file = "byspace-windows-$arch.exe"
 
 $iwParams = @{ UseBasicParsing = $true }
 if ($proxy) { $iwParams.Proxy = $proxy }
@@ -66,17 +64,6 @@ foreach ($line in ($sumsText -split "`r?`n")) {
   if ($parts.Length -ge 2) {
     $name = $parts[1].TrimStart("*")
     if ($name -eq $file) { $expectedHash = $parts[0].ToLowerInvariant(); break }
-  }
-}
-if (-not $expectedHash -and $file -eq "byspace-cli-windows-$arch.exe") {
-  $fallback = "byspace-windows-$arch.exe"
-  foreach ($line in ($sumsText -split "`r?`n")) {
-    $parts = $line.Trim() -split '\s+'
-    if ($parts.Length -ge 2 -and $parts[1].TrimStart("*") -eq $fallback) {
-      $file = $fallback
-      $expectedHash = $parts[0].ToLowerInvariant()
-      break
-    }
   }
 }
 if (-not $expectedHash) { throw "Release $tag has no SHA256SUMS entry for $file" }

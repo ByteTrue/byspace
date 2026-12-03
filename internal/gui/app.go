@@ -438,7 +438,8 @@ func Run(version string, showMain bool, initialLink string) error {
 	updater.Start()
 	syncTray()
 
-	if showMain || strings.TrimSpace(initialLink) != "" {
+	if (showMain || strings.TrimSpace(initialLink) != "") &&
+		canLaunchDesktopBrowser(runtime.GOOS, os.Getenv("DISPLAY"), os.Getenv("WAYLAND_DISPLAY")) {
 		_ = OpenLocalWebApp(BuildLocalWebURL(sup.Addr, initialLink))
 	}
 

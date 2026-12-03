@@ -247,3 +247,23 @@ func TestEnsureBundleCLISymlinkLinksAndRespectsStandaloneCopyUnlessForced(t *tes
 		t.Fatalf("readlink after force = %q (err=%v), want %q", dest, err, target)
 	}
 }
+
+func TestBinaryAssetUsesUnifiedTargets(t *testing.T) {
+	cases := []struct {
+		goos, goarch, want string
+	}{
+		{"linux", "amd64", "byspace-linux-amd64"},
+		{"linux", "arm64", "byspace-linux-arm64"},
+		{"windows", "amd64", "byspace-windows-amd64.exe"},
+		{"windows", "arm64", "byspace-windows-arm64.exe"},
+		{"darwin", "arm64", "byspace-darwin-arm64"},
+	}
+	for _, tc := range cases {
+		if got := binaryAssetFor(tc.goos, tc.goarch); got != tc.want {
+			t.Fatalf("binaryAssetFor(%q, %q) = %q, want %q", tc.goos, tc.goarch, got, tc.want)
+		}
+	}
+	if got := AppAssetFor("arm64"); got != "byspace-darwin-arm64.zip" {
+		t.Fatalf("AppAssetFor(arm64) = %q, want byspace-darwin-arm64.zip", got)
+	}
+}

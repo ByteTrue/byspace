@@ -377,3 +377,38 @@ test("web test scripts and CI prebuilt bundle keep protocol validators generated
     "ci.yml e2e-prebuilt artifact must include generated ws-outbound.aot.ts",
   );
 });
+
+test("unified release matrix removes nogui/byspace-cli splits and retired platforms", () => {
+  const unifiedFiles = [
+    "Makefile",
+    "package.json",
+    "docker/Dockerfile",
+    ".github/workflows/ci.yml",
+    ".github/workflows/release.yml",
+    "scripts/dev-daemon.mjs",
+    "web/e2e/support/helpers/daemon-update.ts",
+    "web/public/install.sh",
+    "web/public/install.ps1",
+  ];
+  for (const rel of unifiedFiles) {
+    const body = readFileSync(join(repoRoot, rel), "utf8");
+    assert.doesNotMatch(body, /nogui/, `${rel} must not use the retired nogui build tag`);
+    assert.doesNotMatch(
+      body,
+      /byspace-cli-/,
+      `${rel} must not reference retired byspace-cli-* assets`,
+    );
+  }
+
+  const makefile = readFileSync(join(repoRoot, "Makefile"), "utf8");
+  assert.doesNotMatch(makefile, /release-cli|darwin\/amd64|android\/arm64/);
+
+  const releaseWorkflow = readFileSync(join(repoRoot, ".github/workflows/release.yml"), "utf8");
+  assert.match(releaseWorkflow, /goarch:\s*\[arm64\]/);
+  assert.doesNotMatch(releaseWorkflow, /goarch:\s*\[arm64,\s*amd64\]/);
+
+  for (const installer of ["web/public/install.sh", "web/public/install.ps1"]) {
+    const body = readFileSync(join(repoRoot, installer), "utf8");
+    assert.doesNotMatch(body, /Wails/, `${installer} should not carry stale Wails comments`);
+  }
+});

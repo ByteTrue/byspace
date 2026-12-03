@@ -160,7 +160,7 @@ jobs:
         run: npm run lint
 
       - name: Vet Go
-        run: go vet -tags nogui ./...
+        run: go vet ./...
 
   typecheck:
     name: typecheck
@@ -221,7 +221,7 @@ jobs:
         run: node scripts/npm-retry.mjs install -g @anthropic-ai/claude-code opencode-ai@1.19.4
 
       - name: Run Go tests
-        run: go test -tags nogui ./...
+        run: go test ./...
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
@@ -270,7 +270,7 @@ jobs:
           cache: true
 
       - name: Run Go tests
-        run: go test -tags nogui ./...
+        run: go test ./...
 
   app-tests:
     name: app-tests
