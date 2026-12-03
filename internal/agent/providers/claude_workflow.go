@@ -120,12 +120,25 @@ func claudeTaskNotificationOutputFile(ev map[string]any) string {
 }
 
 // Claude can emit task_notification just before the output file is durable on Windows.
+const (
+	claudeWorkflowOutputAttempts = 10
+	claudeWorkflowOutputDelay    = 50 * time.Millisecond
+)
+
 func readClaudeWorkflowOutputWithWait(path string) string {
-	for attempt := 0; attempt < 10; attempt++ {
-		if text := readClaudeWorkflowOutput(path); text != "" {
+	return waitForClaudeWorkflowOutput(func() string { return readClaudeWorkflowOutput(path) })
+}
+
+// waitForClaudeWorkflowOutput keeps asking until the read returns text, then gives up once the
+// budget is spent. The read is a parameter so a test can arm the file on a chosen attempt instead
+// of racing a timer against the budget: on a loaded runner the write can land after the whole
+// window has closed, which fails the test without saying anything about the waiter.
+func waitForClaudeWorkflowOutput(read func() string) string {
+	for attempt := 0; attempt < claudeWorkflowOutputAttempts; attempt++ {
+		if text := read(); text != "" {
 			return text
 		}
-		time.Sleep(50 * time.Millisecond)
+		time.Sleep(claudeWorkflowOutputDelay)
 	}
 	return ""
 }

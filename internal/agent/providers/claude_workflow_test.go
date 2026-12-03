@@ -4,19 +4,28 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
 )
 
 func TestClaudeWorkflowOutputWaitsForNativeFile(t *testing.T) {
 	output := filepath.Join(t.TempDir(), "workflow-output.json")
-	go func() {
-		time.Sleep(50 * time.Millisecond)
-		_ = os.WriteFile(output, []byte(`{"result":{"report":"report ready"}}`), 0o600)
-	}()
-	if got := readClaudeWorkflowOutputWithWait(output); got != "report ready" {
+	attempts := 0
+	got := waitForClaudeWorkflowOutput(func() string {
+		attempts++
+		if attempts == 2 {
+			if err := os.WriteFile(output, []byte(`{"result":{"report":"report ready"}}`), 0o600); err != nil {
+				t.Errorf("write %s: %v", output, err)
+				return ""
+			}
+		}
+		return readClaudeWorkflowOutput(output)
+	})
+	if got != "report ready" {
 		t.Fatalf("workflow output = %q", got)
+	}
+	if attempts != 2 {
+		t.Fatalf("workflow output attempts = %d, want the file picked up on the second poll", attempts)
 	}
 }
 
