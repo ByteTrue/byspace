@@ -5,6 +5,27 @@
      release and must find only versioned, dated headings. Move content under
      the next version heading when cutting a release. -->
 
+## 0.32.0 - 2026-12-04
+
+### Added
+
+- Added Windows self-install that moves the downloaded executable to `%USERPROFILE%\.local\bin\byspace.exe` and adds that folder to the user PATH
+- Added a first-run Windows install dialog with Install, Change folder, and Cancel
+- Added upgrade-in-place on Windows when launching a newer downloaded executable, including legacy CLI installs
+- Added portable Windows use via a `.portable` marker, `BYSPACE_NO_INSTALL=1`, or a renamed executable outside download folders
+- Added console attachment to the unified Windows executable so CLI commands run from the same file
+
+### Changed
+
+- Changed each release artifact into one complete binary containing the desktop tray host, daemon, CLI, and web UI
+- Changed the install scripts to install that single binary, dropping `--app` and `--cli`
+- Changed Linux startup to skip opening a browser when no display session is available
+
+### Removed
+
+- Removed separate `byspace-cli-*` release downloads
+- Removed macOS Intel and Android Termux builds
+
 ## 0.31.0 - 2026-12-03
 
 ### Added
