@@ -595,3 +595,30 @@ func TestBuildLaunchArgsResolvesPiManagedInstall(t *testing.T) {
 		t.Fatalf("command = %q, want the managed install %q", cmd, want)
 	}
 }
+
+// A compaction the provider ended on its own threshold or on an overflow is the moment a session
+// lost its older context: the row carries the reason so the Chief archiver can checkpoint. A
+// compaction that failed or was aborted compacted nothing.
+func TestPiCompactionEndCarriesWhyTheProviderCompacted(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		end  map[string]any
+		want string
+	}{
+		{"threshold", map[string]any{"type": "compaction_end", "reason": "threshold"}, "threshold"},
+		{"overflow", map[string]any{"type": "compaction_end", "reason": "overflow"}, "overflow"},
+		{"manual", map[string]any{"type": "compaction_end", "reason": "manual"}, "manual"},
+		{"failed", map[string]any{"type": "compaction_end", "reason": "overflow", "errorMessage": "model refused"}, ""},
+		{"aborted", map[string]any{"type": "compaction_end", "reason": "threshold", "aborted": true}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, _ := newEventSession(t)
+			s.handleRawEvent(map[string]any{"type": "compaction_start", "reason": tc.end["reason"]})
+			s.handleRawEvent(tc.end)
+			got := s.timeline[0].Item
+			if got.Type != "compaction" || got.Status != "completed" || got.CompactionReason != tc.want {
+				t.Fatalf("compaction = %+v, want reason %q", got, tc.want)
+			}
+		})
+	}
+}

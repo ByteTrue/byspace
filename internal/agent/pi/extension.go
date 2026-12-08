@@ -159,6 +159,9 @@ type ExtensionOptions struct {
 	// DisableTools makes the session tool-less. It is enforced by the extension — the active
 	// tool set is emptied and every tool call is blocked — never by prompt wording.
 	DisableTools bool
+	// ProtectedPaths are runtime-owned files the session may read but never write: the Chief
+	// journal and its cursors. A shell command or file tool that would write one is blocked.
+	ProtectedPaths []string
 }
 
 // piToolGuard is injected into a tool-less session's extension. setActiveTools empties the
@@ -181,6 +184,115 @@ const piToolGuard = `  const byspaceDisableEveryTool = () => {
 `
 
 var piMCPName = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+
+// protectedFileNames reduces the protected paths to the file names the guard matches on, so a
+// relative path, an absolute path and a Windows path all hit the same rule.
+func protectedFileNames(paths []string) []string {
+	seen := map[string]bool{}
+	var names []string
+	for _, path := range paths {
+		name := strings.ToLower(strings.TrimSpace(path))
+		if idx := strings.LastIndexAny(name, `/\\`); idx >= 0 {
+			name = name[idx+1:]
+		}
+		if name == "" || seen[name] {
+			continue
+		}
+		seen[name] = true
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// protectedWritePatterns returns the ways a command writes the named file. Reading it is not
+// among them: the memory skill tells the agent to read the journal.
+func protectedWritePatterns(name string) []string {
+	q := regexp.QuoteMeta(name)
+	end := `(?:["']|\b|$)`
+	mutators := `(?:rm|mv|cp|ln|install|rsync|truncate|touch|shred|chmod|chown|sponge|unlink|rename)`
+	inPlace := `\b(?:sed|perl|ruby)\b[^|;&<>]*(?:\s-[a-z]*i\b|--in-place)`
+	writers := `(?:writefilesync|writefile|appendfilesync|appendfile|createwritestream|outputfilesync|outputfile|copyfilesync|copyfile|renamesync|unlinksync|rmsync|truncatesync)`
+	return []string{
+		// a redirection whose target is the file
+		`(?:\d*|&)?>{1,2}\s*\|?\s*["']?[^|;&<>\s]*` + q + end,
+		`\btee\b[^|;&<>]*` + q,
+		`\bdd\b[^|;&<>]*\bof=\S*` + q,
+		inPlace + `[^|;&<>]*` + q,
+		`\b` + mutators + `\b[^|;&<>]*` + q,
+		`\b(?:set-content|add-content|out-file|remove-item|move-item|copy-item|new-item|clear-content|rename-item)\b[^|;&<>]*` + q,
+		// a write from inside the command itself
+		`\b` + writers + `\b[^|;&<>]*` + q,
+		q + `[^|;&<>]*\b` + writers + `\b`,
+		q + `["']?\s*,\s*["'](?:w|a|x|r\+)\+?["']`,
+	}
+}
+
+// piProtectedPathGuard is injected into the extension of a session that may read runtime-owned
+// files but must not write them. The rules are deny patterns on the command text: a command that
+// names a protected file and writes it is blocked, and one that only reads it is left alone.
+func piProtectedPathGuard(paths []string) string {
+	names := protectedFileNames(paths)
+	if len(names) == 0 {
+		return ""
+	}
+	encodedNames, _ := json.Marshal(names)
+	patterns := make([]string, 0, len(names)*9)
+	for _, name := range names {
+		for _, pattern := range protectedWritePatterns(name) {
+			encoded, _ := json.Marshal(pattern)
+			patterns = append(patterns, "    new RegExp("+string(encoded)+", \"i\")")
+		}
+	}
+	return "  const byspaceProtectedNames = " + string(encodedNames) + ";\n" +
+		"  const byspaceProtectedReason = \"The journal and its cursors are written by the BySpace runtime only. Read them, and keep your own notes elsewhere.\";\n" +
+		"  const byspaceProtectedWrite = [\n" + strings.Join(patterns, ",\n") + ",\n  ];\n" +
+		`  const byspaceProtectedFile = (value) => {
+    if (typeof value !== "string") {
+      return false;
+    }
+    const lower = value.toLowerCase();
+    return byspaceProtectedNames.some((name) => lower === name || lower.endsWith("/" + name) || lower.endsWith("\\" + name));
+  };
+  const byspaceProtectedShellWrite = (command) => {
+    if (typeof command !== "string" || command === "") {
+      return false;
+    }
+    const lower = command.toLowerCase();
+    if (!byspaceProtectedNames.some((name) => lower.includes(name))) {
+      return false;
+    }
+    return byspaceProtectedWrite.some((pattern) => pattern.test(command));
+  };
+  const byspaceProtectedShell = new Set(["bash", "shell", "exec", "terminal", "powershell"]);
+  const byspaceProtectedFileTools = new Set(["write", "edit", "multiedit", "multi_edit", "apply_patch", "patch", "notebook_edit"]);
+  pi.on("tool_call", async (event) => {
+    const toolName = typeof event?.toolName === "string" ? event.toolName.toLowerCase() : "";
+    const input = event && typeof event.input === "object" && event.input !== null ? event.input : {};
+    if (byspaceProtectedShell.has(toolName)) {
+      const command = [input.command, input.cmd, input.script].find((value) => typeof value === "string") || "";
+      if (byspaceProtectedShellWrite(command)) {
+        return { block: true, reason: byspaceProtectedReason };
+      }
+      return undefined;
+    }
+    if (!byspaceProtectedFileTools.has(toolName)) {
+      return undefined;
+    }
+    const target = [input.path, input.file_path, input.filePath, input.file, input.filename, input.target_file].find((value) => typeof value === "string") || "";
+    if (byspaceProtectedFile(target)) {
+      return { block: true, reason: byspaceProtectedReason };
+    }
+    if (toolName === "apply_patch" || toolName === "patch") {
+      const raw = JSON.stringify(input).toLowerCase();
+      if (byspaceProtectedNames.some((name) => raw.includes(name))) {
+        return { block: true, reason: byspaceProtectedReason };
+      }
+    }
+    return undefined;
+  });
+`
+}
 
 func piMCPRegistrations(servers map[string]sdk.MCPServerConfig) (string, error) {
 	names := make([]string, 0, len(servers))
@@ -236,6 +348,10 @@ func WriteIntegrationExtension(opts ExtensionOptions) (string, func(), error) {
 		source = strings.Replace(source,
 			"export default function byspaceIntegration(pi) {",
 			"export default function byspaceIntegration(pi) {\n"+piToolGuard, 1)
+	} else if guard := piProtectedPathGuard(opts.ProtectedPaths); guard != "" {
+		source = strings.Replace(source,
+			"export default function byspaceIntegration(pi) {",
+			"export default function byspaceIntegration(pi) {\n"+guard, 1)
 	}
 	if len(opts.MCPServers) > 0 {
 		registrations, err := piMCPRegistrations(opts.MCPServers)

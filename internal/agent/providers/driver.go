@@ -514,14 +514,18 @@ type LaunchConfig struct {
 	// generated extension empties the active tool set and blocks every tool call), so any other
 	// protocol is refused instead of being asked in words.
 	DisableTools bool
+	// ProtectedPaths are runtime-owned files the session may read but never write. The pi
+	// integration extension blocks a tool call that would write one of them.
+	ProtectedPaths []string
 }
 
 // piExtensionOptionsFor maps a launch onto the per-agent pieces of the pi integration extension.
 func piExtensionOptionsFor(cfg LaunchConfig) pi.ExtensionOptions {
 	return pi.ExtensionOptions{
-		SystemPrompt: cfg.SystemPrompt,
-		MCPServers:   cfg.MCPServers,
-		DisableTools: cfg.DisableTools,
+		SystemPrompt:   cfg.SystemPrompt,
+		MCPServers:     cfg.MCPServers,
+		DisableTools:   cfg.DisableTools,
+		ProtectedPaths: cfg.ProtectedPaths,
 	}
 }
 
