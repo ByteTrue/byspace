@@ -65,9 +65,9 @@ func TestVisionValidation(t *testing.T) {
 }
 
 func TestVisionLoadsEveryProtocol(t *testing.T) {
-	for _, api := range []string{"openai-completions", "openai-responses", "anthropic-messages", "google-generative-ai"} {
+	for _, api := range []VisionAPI{VisionOpenAICompletions, VisionOpenAIResponses, VisionAnthropicMessages, VisionGoogleGenerativeAI} {
 		home := t.TempDir()
-		file := `{"version":1,"vision":{"api":"` + api + `","baseUrl":"$VISION_BASE","apiKey":"$VISION_KEY","model":"m","headers":{"X-A":"b"}}}`
+		file := `{"version":1,"vision":{"api":"` + string(api) + `","baseUrl":"$VISION_BASE","apiKey":"$VISION_KEY","model":"m","headers":{"X-A":"b"}}}`
 		if err := os.WriteFile(filepath.Join(home, FileName), []byte(file), 0o600); err != nil {
 			t.Fatal(err)
 		}

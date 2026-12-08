@@ -27,7 +27,7 @@ func applyHeaders(current map[string]string, intents map[string]SecretIntent, la
 			return nil, fmt.Errorf("%s: invalid header name %q", label, name)
 		}
 		stored, ok := current[name]
-		if intent.Action == "keep" && !ok {
+		if intent.Action == SecretKeep && !ok {
 			return nil, fmt.Errorf("%s: header %s has no stored value to keep", label, name)
 		}
 		value, err := applySecret(stored, intent, label+" header "+name)

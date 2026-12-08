@@ -9,8 +9,9 @@ import (
 )
 
 // The Image capability's part of the settings page: image vendors with the default vendor, model
-// and resolution, the video vendor, and their output directories. Keys and header values are
-// secrets: the page sees only whether each one is set (see settings_headers.go).
+// and resolution, and the image output directory. The video vendor is in settings_video.go. Keys
+// and header values are secrets: the page sees only whether each one is set (see
+// settings_headers.go).
 
 // ImageSettings is the image section as the settings page sees it.
 type ImageSettings struct {
@@ -29,30 +30,16 @@ type ImageDefaultSettings struct {
 
 // ImageVendorSettings is one named image vendor without its secrets.
 type ImageVendorSettings struct {
-	API     string                 `json:"api"`
-	BaseURL string                 `json:"baseUrl"`
-	APIKey  SecretState            `json:"apiKey"`
-	Headers map[string]SecretState `json:"headers"`
-}
-
-// VideoSettings is the video vendor without its secrets. An empty API means no video vendor.
-type VideoSettings struct {
-	API       string                 `json:"api"`
-	BaseURL   string                 `json:"baseUrl"`
-	APIKey    SecretState            `json:"apiKey"`
-	Model     string                 `json:"model"`
-	OutputDir string                 `json:"outputDir"`
-	Headers   map[string]SecretState `json:"headers"`
+	API string `json:"api"`
+	VendorConnection
 }
 
 func imageSettingsOf(image config.ImageConfig) ImageSettings {
 	vendors := make(map[string]ImageVendorSettings, len(image.Vendors))
 	for name, vendor := range image.Vendors {
 		vendors[name] = ImageVendorSettings{
-			API:     vendor.API,
-			BaseURL: vendor.BaseURL,
-			APIKey:  SecretState{Set: vendor.APIKey != ""},
-			Headers: HeaderStates(vendor.Headers),
+			API:              vendor.API,
+			VendorConnection: vendorConnectionOf(vendor.BaseURL, vendor.APIKey, vendor.Headers),
 		}
 	}
 	return ImageSettings{
@@ -63,17 +50,6 @@ func imageSettingsOf(image config.ImageConfig) ImageSettings {
 		},
 		OutputDir: image.OutputDir,
 		Vendors:   vendors,
-	}
-}
-
-func videoSettingsOf(video config.VideoConfig) VideoSettings {
-	return VideoSettings{
-		API:       video.API,
-		BaseURL:   video.BaseURL,
-		APIKey:    SecretState{Set: video.APIKey != ""},
-		Model:     video.Model,
-		OutputDir: video.OutputDir,
-		Headers:   HeaderStates(video.Headers),
 	}
 }
 
@@ -99,21 +75,8 @@ type ImageSettingsUpdate struct {
 // ImageVendorUpdate is one image vendor in a save. Headers is the whole set of custom headers;
 // a header left out is removed, and "keep" keeps a stored header's value.
 type ImageVendorUpdate struct {
-	API     string                  `json:"api"`
-	BaseURL string                  `json:"baseUrl"`
-	APIKey  SecretIntent            `json:"apiKey"`
-	Headers map[string]SecretIntent `json:"headers"`
-}
-
-// VideoSettingsUpdate replaces the video section; secrets follow their intents, and Headers is
-// the whole set of custom headers, as for an image vendor.
-type VideoSettingsUpdate struct {
-	API       string                  `json:"api"`
-	BaseURL   string                  `json:"baseUrl"`
-	APIKey    SecretIntent            `json:"apiKey"`
-	Model     string                  `json:"model"`
-	OutputDir string                  `json:"outputDir"`
-	Headers   map[string]SecretIntent `json:"headers"`
+	API string `json:"api"`
+	VendorConnectionUpdate
 }
 
 func (update ImageSettingsUpdate) apply(image *config.ImageConfig) error {
@@ -131,11 +94,7 @@ func (update ImageSettingsUpdate) apply(image *config.ImageConfig) error {
 		}
 		vendorUpdate := update.Vendors[name]
 		current := image.Vendors[name]
-		apiKey, err := applySecret(current.APIKey, vendorUpdate.APIKey, "image vendor "+name+" apiKey")
-		if err != nil {
-			return err
-		}
-		headers, err := applyHeaders(current.Headers, vendorUpdate.Headers, "image vendor "+name)
+		apiKey, headers, err := vendorUpdate.secrets(current.APIKey, current.Headers, "image vendor "+name)
 		if err != nil {
 			return err
 		}
@@ -149,26 +108,6 @@ func (update ImageSettingsUpdate) apply(image *config.ImageConfig) error {
 		Default:   config.ImageDefault{Vendor: selection.Vendor, Model: selection.Model, Resolution: resolution},
 		OutputDir: update.OutputDir,
 		Vendors:   vendors,
-	}
-	return nil
-}
-
-func (update VideoSettingsUpdate) apply(video *config.VideoConfig) error {
-	apiKey, err := applySecret(video.APIKey, update.APIKey, "video apiKey")
-	if err != nil {
-		return err
-	}
-	headers, err := applyHeaders(video.Headers, update.Headers, "video")
-	if err != nil {
-		return err
-	}
-	*video = config.VideoConfig{
-		API:       update.API,
-		BaseURL:   update.BaseURL,
-		APIKey:    apiKey,
-		Model:     update.Model,
-		OutputDir: update.OutputDir,
-		Headers:   headers,
 	}
 	return nil
 }

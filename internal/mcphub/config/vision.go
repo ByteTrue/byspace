@@ -2,10 +2,20 @@ package config
 
 import "fmt"
 
+// VisionAPI is the protocol a vision vendor speaks.
+type VisionAPI string
+
+const (
+	VisionOpenAICompletions  VisionAPI = "openai-completions"
+	VisionOpenAIResponses    VisionAPI = "openai-responses"
+	VisionAnthropicMessages  VisionAPI = "anthropic-messages"
+	VisionGoogleGenerativeAI VisionAPI = "google-generative-ai"
+)
+
 // VisionConfig is the vision model analyze_image asks. BaseURL, APIKey and header values may be
 // $NAME environment references.
 type VisionConfig struct {
-	API     string            `json:"api"`
+	API     VisionAPI         `json:"api"`
 	BaseURL string            `json:"baseUrl,omitempty"`
 	APIKey  string            `json:"apiKey,omitempty"`
 	Model   string            `json:"model"`
@@ -49,9 +59,9 @@ func validateVision(vision VisionConfig) error {
 	return nil
 }
 
-func supportedVisionAPI(api string) bool {
+func supportedVisionAPI(api VisionAPI) bool {
 	switch api {
-	case "openai-completions", "openai-responses", "anthropic-messages", "google-generative-ai":
+	case VisionOpenAICompletions, VisionOpenAIResponses, VisionAnthropicMessages, VisionGoogleGenerativeAI:
 		return true
 	default:
 		return false

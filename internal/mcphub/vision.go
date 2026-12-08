@@ -53,7 +53,7 @@ func (s *Server) analyzeImage(ctx context.Context, _ *mcp.CallToolRequest, input
 		return nil, analyzeImageOutput{}, err
 	}
 	answer, err := vision.Analyze(ctx, vision.Vendor{
-		API: settings.API, BaseURL: settings.BaseURL, APIKey: settings.APIKey, Model: settings.Model, Headers: settings.Headers,
+		API: string(settings.API), BaseURL: settings.BaseURL, APIKey: settings.APIKey, Model: settings.Model, Headers: settings.Headers,
 	}, input.Image, input.Prompt)
 	if err != nil {
 		return nil, analyzeImageOutput{}, err

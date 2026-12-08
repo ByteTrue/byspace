@@ -82,11 +82,23 @@ type WebSettingsUpdate struct {
 	Proxy    SecretIntent            `json:"proxy"`
 }
 
+// SecretAction is what a save does to one secret.
+type SecretAction string
+
+const (
+	// SecretKeep keeps the stored value.
+	SecretKeep SecretAction = "keep"
+	// SecretReplace replaces the stored value with the intent's Value.
+	SecretReplace SecretAction = "replace"
+	// SecretClear removes the stored value.
+	SecretClear SecretAction = "clear"
+)
+
 // SecretIntent is what a save does to one secret: keep its value, replace it with Value, or clear
 // it.
 type SecretIntent struct {
-	Action string `json:"action"`
-	Value  string `json:"value,omitempty"`
+	Action SecretAction `json:"action"`
+	Value  string       `json:"value,omitempty"`
 }
 
 // Apply writes the update into cfg.
@@ -150,11 +162,11 @@ func applySwitch(target *bool, value *bool) {
 
 func applySecret(current string, intent SecretIntent, label string) (string, error) {
 	switch intent.Action {
-	case "keep":
+	case SecretKeep:
 		return current, nil
-	case "clear":
+	case SecretClear:
 		return "", nil
-	case "replace":
+	case SecretReplace:
 		if intent.Value == "" {
 			return "", fmt.Errorf("%s: replace needs a value; clear it instead", label)
 		}
