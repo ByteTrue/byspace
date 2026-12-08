@@ -339,7 +339,7 @@ function renderCard(harness: Harness): void {
 }
 
 describe("chief memory helpers", () => {
-  it("reads the idle window the daemon would use, including the alias and the default", () => {
+  it("reads the idle window the daemon would use, including the default", () => {
     expect(buildChiefMemoryDraft(undefined)).toEqual({
       idleWindowMinutes: "15",
       timezone: "",
@@ -350,14 +350,9 @@ describe("chief memory helpers", () => {
     expect(buildChiefMemoryDraft(chiefConfig({ sessionTtlMinutes: 0 })).idleWindowMinutes).toBe(
       "0",
     );
-    expect(
-      buildChiefMemoryDraft(chiefConfig({ idleCompactAfterMinutes: 30 })).idleWindowMinutes,
-    ).toBe("30");
-    // The canonical key wins over the alias, the way the daemon reads it.
-    expect(
-      buildChiefMemoryDraft(chiefConfig({ sessionTtlMinutes: 5, idleCompactAfterMinutes: 30 }))
-        .idleWindowMinutes,
-    ).toBe("5");
+    expect(buildChiefMemoryDraft(chiefConfig({ sessionTtlMinutes: 30 })).idleWindowMinutes).toBe(
+      "30",
+    );
   });
 
   it("infers manual for a zone pinned without a mode, the way the daemon does", () => {

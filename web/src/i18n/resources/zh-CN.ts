@@ -2659,7 +2659,7 @@ export const zhCN: TranslationResources = {
         sectionHint: "配置 Chief 空闲会话的归档时机、调度使用的时区，以及 Dream 的记忆整理方式。",
         idleWindow: {
           title: "空闲窗口（分钟）",
-          hint: "Chief 会话空闲达到该分钟数后归档。0 表示关闭空闲归档。保存为 chief.sessionTtlMinutes；旧键 chief.idleCompactAfterMinutes 仍可读取。",
+          hint: "Chief 会话空闲达到该分钟数后归档。0 表示关闭空闲归档。保存为 chief.sessionTtlMinutes。",
           placeholder: "15",
         },
         timezoneMode: {

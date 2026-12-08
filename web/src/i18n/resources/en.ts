@@ -2702,7 +2702,7 @@ export const en = {
           "When idle Chief sessions are archived, the timezone its schedules run in, and how Dream consolidates memory.",
         idleWindow: {
           title: "Idle window (minutes)",
-          hint: "Archive a Chief session after this many idle minutes. 0 turns idle archiving off. Saved as chief.sessionTtlMinutes; the older chief.idleCompactAfterMinutes key is still read.",
+          hint: "Archive a Chief session after this many idle minutes. 0 turns idle archiving off. Saved as chief.sessionTtlMinutes.",
           placeholder: "15",
         },
         timezoneMode: {

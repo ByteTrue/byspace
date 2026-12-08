@@ -63,8 +63,8 @@ function resolveTimezoneMode(
 }
 
 /**
- * The draft mirrors how the daemon reads the config: the canonical idle window key first, then the
- * documented alias, then the default; and a zone pinned without a mode counts as manual.
+ * The draft mirrors how the daemon reads the config: the idle window it stored, or the default; and
+ * a zone pinned without a mode counts as manual.
  */
 export function buildChiefMemoryDraft(
   chief: ChiefConfig | undefined,
@@ -72,8 +72,7 @@ export function buildChiefMemoryDraft(
 ): ChiefMemoryDraft {
   const timezone = chief?.timezone?.trim() ?? "";
   const persistedMode = chief?.timezoneMode?.trim() ?? "";
-  const idleWindowMinutes =
-    chief?.sessionTtlMinutes ?? chief?.idleCompactAfterMinutes ?? DEFAULT_IDLE_WINDOW_MINUTES;
+  const idleWindowMinutes = chief?.sessionTtlMinutes ?? DEFAULT_IDLE_WINDOW_MINUTES;
   return {
     idleWindowMinutes: String(idleWindowMinutes),
     timezone,
@@ -117,9 +116,8 @@ export function validateChiefMemoryDraft(
 }
 
 /**
- * Always writes the canonical idle window key, so a config that still carries the alias gets the
- * value the card shows. In auto mode the pin is dropped rather than left behind as a value the
- * daemon would ignore.
+ * Writes sessionTtlMinutes, the only idle window key the daemon reads. In auto mode the pin is
+ * dropped rather than left behind as a value the daemon would ignore.
  */
 export function buildChiefMemoryPatch(draft: ChiefMemoryDraft): ChiefConfigPatch | null {
   const idleWindowMinutes = parseIdleWindowMinutes(draft.idleWindowMinutes);
