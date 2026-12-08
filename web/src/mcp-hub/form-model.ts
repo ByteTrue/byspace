@@ -35,8 +35,22 @@ import {
 
 export type McpHubCapability = keyof McpHubSettings["capabilities"];
 
-// Vendors that search without a key; their rows have no key field.
-const KEYLESS_VENDORS: ReadonlySet<McpHubWebVendor> = new Set(["exa-free", "bing", "searxng"]);
+// Whether a vendor takes an API key: "none" rows have no key field, and an "optional" key only
+// lifts the free tier's limits (You.com searches for free without one).
+export type McpHubVendorKey = "required" | "optional" | "none";
+
+function vendorKey(vendor: McpHubWebVendor): McpHubVendorKey {
+  switch (vendor) {
+    case "exa-free":
+    case "bing":
+    case "searxng":
+      return "none";
+    case "you":
+      return "optional";
+    default:
+      return "required";
+  }
+}
 
 // Why a load or save failed: the daemon's error code, or "unreachable" when the request got no
 // answer. The page words each one; the detail stays in the daemon log or the browser console.
@@ -88,7 +102,7 @@ export type McpHubFieldError = "invalidUrl" | "required";
 
 export interface McpHubVendorRow {
   vendor: McpHubWebVendor;
-  needsKey: boolean;
+  key: McpHubVendorKey;
   apiKey: McpHubSecretField;
   baseUrl: string;
   baseUrlError: McpHubFieldError | null;
@@ -290,7 +304,7 @@ export function openMcpHubForm(): McpHubFormModel {
             const baseUrl = current.baseUrls[vendor] ?? "";
             return {
               vendor,
-              needsKey: !KEYLESS_VENDORS.has(vendor),
+              key: vendorKey(vendor),
               apiKey: {
                 stored: settings.web.apiKeys[vendor]?.set ?? false,
                 action: edit.action,

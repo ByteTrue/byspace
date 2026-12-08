@@ -20,7 +20,7 @@ You set the Hub up once per host, then add it to each agent's own MCP configurat
 
 ## Turn on capabilities
 
-Open **Settings → your host → MCP Hub**. Each capability has its own section with a switch. Out of the box, **Web search** is on with the keyless **Exa Free** vendor, and **Vision** and **Image** are off.
+Open **Settings → your host → MCP Hub**. Each capability has its own section with a switch. Out of the box, **Web search** is on with the vendors that need no key, tried in this order: **Exa Free**, **You.com**, **Bing**. **Vision** and **Image** are off.
 
 Vendor, model, and key changes apply on the agent's next tool call. Turning a capability on or off changes which tools the Hub offers, so it applies in each agent's next session.
 
@@ -30,13 +30,14 @@ API keys and custom header values are write-only: once saved, the field shows **
 
 Add vendors under **Vendors** and drag them into the order you want them tried. When a vendor fails or is rate-limited, the search falls through to the next one.
 
-| Vendor                                                                                           | Needs                     |
-| ------------------------------------------------------------------------------------------------ | ------------------------- |
-| Exa Free, Bing                                                                                   | Nothing                   |
-| SearXNG                                                                                          | Base URL of your instance |
-| Bocha, Tavily, Exa, Brave, Jina, Firecrawl, You.com, DeepSeek, Volcengine, Tencent WSA, TinyFish | API key                   |
+| Vendor                                                                                  | Needs                                                      |
+| --------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| Exa Free, Bing                                                                          | Nothing                                                    |
+| You.com                                                                                 | Nothing for 100 searches a day; an API key lifts the limit |
+| SearXNG                                                                                 | Base URL of your instance                                  |
+| Bocha, Tavily, Exa, Brave, Jina, Firecrawl, DeepSeek, Volcengine, Tencent WSA, TinyFish | API key                                                    |
 
-Exa Free rate-limits busy users. If searches fail with a rate-limit error, add a key-backed vendor such as Tavily, Exa, or Brave after it.
+The free vendors rate-limit busy users, and Bing can block automated searches. If searches keep failing, add a key-backed vendor such as Tavily, Exa, or Brave and drag it where you want it in the chain.
 
 **Web fetch proxy** sets an HTTP proxy that `web_fetch` uses to reach pages.
 

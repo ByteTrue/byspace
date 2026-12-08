@@ -2034,6 +2034,7 @@ export const zhCN: TranslationResources = {
         removeVendor: "移除 {{vendor}}",
         apiKey: "API 密钥",
         keyless: "无需 API 密钥。",
+        keyOptional: "选填。不填时 You.com 每天可免费搜索 100 次。",
         baseUrl: "Base URL",
         baseUrlPlaceholder: "服务商默认地址",
         baseUrlRequired: "请输入你的 SearXNG 实例地址",

@@ -67,9 +67,10 @@ type Vendor struct {
 	baseConfigured bool
 }
 
-// DefaultVendors returns the keyless vendor used when no chain was configured.
+// DefaultVendors returns the keyless chain used when no chain was configured, the same as the
+// MCP Hub configuration's default.
 func DefaultVendors() []Vendor {
-	return []Vendor{{Name: "exa-free"}}
+	return []Vendor{{Name: "exa-free"}, {Name: "you"}, {Name: "bing"}}
 }
 
 // Hit is one normalized search result. Age is empty when the API gave none.

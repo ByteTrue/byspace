@@ -2067,6 +2067,7 @@ export const en = {
         removeVendor: "Remove {{vendor}}",
         apiKey: "API key",
         keyless: "Works without an API key.",
+        keyOptional: "Optional. Without a key, You.com allows 100 free searches a day.",
         baseUrl: "Base URL",
         baseUrlPlaceholder: "Vendor default",
         baseUrlRequired: "Enter the URL of your SearXNG instance",

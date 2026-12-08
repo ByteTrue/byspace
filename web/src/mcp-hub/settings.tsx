@@ -296,10 +296,13 @@ function VendorRow({
       <ItemContent className="gap-3">
         <ItemTitle>{name}</ItemTitle>
         <FieldGroup className="gap-3">
-          {row.needsKey ? (
+          {row.key !== "none" ? (
             <SecretField
               id={`mcp-hub-vendor-${row.vendor}-key`}
               label={t("settings.mcpHub.webSearch.apiKey")}
+              description={
+                row.key === "optional" ? t("settings.mcpHub.webSearch.keyOptional") : undefined
+              }
               field={row.apiKey}
               error={null}
               disabled={disabled}

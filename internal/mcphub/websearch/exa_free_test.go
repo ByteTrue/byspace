@@ -302,7 +302,7 @@ func TestParseExaSearchTextFallbacks(t *testing.T) {
 func TestDefaultVendorsAndNilSearch(t *testing.T) {
 	isolateKeys(t)
 	vendors := DefaultVendors()
-	if len(vendors) != 1 || vendors[0].Name != "exa-free" {
+	if len(vendors) != 3 || vendors[0].Name != "exa-free" || vendors[1].Name != "you" || vendors[2].Name != "bing" {
 		t.Fatalf("DefaultVendors = %+v", vendors)
 	}
 	fake := newFakeExaMCP(t)

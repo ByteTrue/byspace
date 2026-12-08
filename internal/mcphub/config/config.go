@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -59,14 +60,19 @@ type WebVendor struct {
 	BaseURL string
 }
 
+// DefaultWebVendors is the Web search chain used when the file is absent: every vendor that
+// searches with no key and no address, best results first. Bing scrapes a results page, so it is
+// the most likely to be blocked and goes last.
+var DefaultWebVendors = []string{"exa-free", "you", "bing"}
+
 // Default is the configuration used when the file is absent: Web search on through the keyless
-// exa-free vendor, Vision and Image off.
+// vendors, Vision and Image off.
 func Default() *Config {
 	return &Config{
 		Version:      currentVersion,
 		Capabilities: Capabilities{WebSearch: true},
 		Web: WebConfig{
-			Vendors: []string{"exa-free"},
+			Vendors: slices.Clone(DefaultWebVendors),
 			APIKeys: make(map[string]string), BaseURLs: make(map[string]string),
 		},
 		Image: ImageConfig{Vendors: make(map[string]ImageVendor)},

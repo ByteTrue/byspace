@@ -63,6 +63,23 @@ describe("mcpHubFormLoad", () => {
   });
 });
 
+describe("openMcpHubForm vendor keys", () => {
+  it("says per vendor whether its key is required, optional or not taken", () => {
+    const form = openMcpHubForm();
+    form.applyLoad({
+      status: "loaded",
+      data: payload({ vendors: ["tavily", "you", "exa-free", "bing", "searxng"] }),
+    });
+    expect(form.getState().chain.map((row) => [row.vendor, row.key])).toEqual([
+      ["tavily", "required"],
+      ["you", "optional"],
+      ["exa-free", "none"],
+      ["bing", "none"],
+      ["searxng", "none"],
+    ]);
+  });
+});
+
 describe("openMcpHubForm load gating", () => {
   it("renders nothing editable until the configuration arrives", () => {
     const form = openMcpHubForm();
