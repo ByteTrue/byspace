@@ -3197,7 +3197,7 @@ func (s *Server) handleFetchAgentTimeline(ctx context.Context, sink frameSink, r
 		projection = "projected"
 	}
 
-	mp, err := s.ensureAgentLoaded(req.AgentID)
+	read, err := s.historyForRead(req.AgentID)
 	if err != nil {
 		// Node's shape for an agent that cannot be loaded (session.ts): every required field present
 		// and empty. Leaving out agent/window/cursors/hasOlder/hasNewer made the client reject the
@@ -3224,9 +3224,8 @@ func (s *Server) handleFetchAgentTimeline(ctx context.Context, sink frameSink, r
 		return
 	}
 
-	allTL := mp.session.Timeline()
+	allTL := read.rows
 
-	streamMax := mp.session.StreamSeq()
 	// The window describes the whole timeline, not the page: minSeq/maxSeq are its bounds and
 	// nextSeq is where the next live event lands. Pagination reads the same bounds so hasOlder and
 	// hasNewer agree with what the window claims.
@@ -3263,7 +3262,7 @@ func (s *Server) handleFetchAgentTimeline(ctx context.Context, sink frameSink, r
 			ranges = append(ranges, map[string]any{"startSeq": r.StartSeq, "endSeq": r.EndSeq})
 		}
 		entry := map[string]any{
-			"provider":        mp.record.Provider,
+			"provider":        read.record.Provider,
 			"item":            e.Item,
 			"timestamp":       e.Timestamp,
 			"seqStart":        e.SeqStart,
@@ -3288,7 +3287,7 @@ func (s *Server) handleFetchAgentTimeline(ctx context.Context, sink frameSink, r
 	_ = sendSessionMsg(ctx, sink, "fetch_agent_timeline_response", map[string]any{
 		"requestId":   req.RequestID,
 		"agentId":     req.AgentID,
-		"agent":       s.buildAgentSnapshotPayload(mp.record),
+		"agent":       s.buildAgentSnapshotPayload(read.record),
 		"direction":   direction,
 		"projection":  projection,
 		"epoch":       s.epoch,
@@ -3298,7 +3297,7 @@ func (s *Server) handleFetchAgentTimeline(ctx context.Context, sink frameSink, r
 		"window": map[string]any{
 			"minSeq":  winMin,
 			"maxSeq":  winMax,
-			"nextSeq": streamMax + 1,
+			"nextSeq": read.nextSeq,
 		},
 		"startCursor": startCursor,
 		"endCursor":   endCursor,
