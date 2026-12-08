@@ -3,6 +3,7 @@ package providers
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"github.com/ByteTrue/byspace/internal/execres"
 	"os"
 	"strings"
@@ -509,6 +510,19 @@ type LaunchConfig struct {
 	// (which runtime the provider inherits: protocol, binary, modes) and the launch argv, which a
 	// profile may set to `[interpreter, script]`.
 	ProviderConfig map[string]any
+	// DisableTools asks for a session with no tools at all. Only pi can enforce it (the
+	// generated extension empties the active tool set and blocks every tool call), so any other
+	// protocol is refused instead of being asked in words.
+	DisableTools bool
+}
+
+// piExtensionOptionsFor maps a launch onto the per-agent pieces of the pi integration extension.
+func piExtensionOptionsFor(cfg LaunchConfig) pi.ExtensionOptions {
+	return pi.ExtensionOptions{
+		SystemPrompt: cfg.SystemPrompt,
+		MCPServers:   cfg.MCPServers,
+		DisableTools: cfg.DisableTools,
+	}
 }
 
 func resolveProviderLaunch(cfg LaunchConfig) (ProviderSpec, string, []string) {
@@ -539,6 +553,14 @@ func resolveProviderLaunch(cfg LaunchConfig) (ProviderSpec, string, []string) {
 
 // StartProviderSession launches the appropriate host session for any built-in or custom provider.
 func StartProviderSession(cfg LaunchConfig) (ManagedSession, error) {
+	// Fail closed before anything is resolved or spawned: a session that must not touch the
+	// workspace cannot run on a protocol with no way to enforce that.
+	if cfg.DisableTools {
+		spec, _ := ProviderSpecForLaunch(cfg.Provider, cfg.ProviderConfig)
+		if spec.Protocol != "pi-rpc" {
+			return nil, fmt.Errorf("provider %q cannot start a session with every tool disabled: only pi can enforce it", spec.ID)
+		}
+	}
 	spec, cmd, argv := resolveProviderLaunch(cfg)
 	// A profile's command may name an interpreter plus the script to run. Dropping the tail started
 	// the interpreter with the provider's flags instead of the program the user configured.
@@ -557,10 +579,7 @@ func StartProviderSession(cfg LaunchConfig) (ManagedSession, error) {
 		// The integration extension is what makes rewind possible: pi exposes entry capture and
 		// tree navigation only through extensions, so without it `agent.rewind` has no way to
 		// reach the provider.
-		extPath, extCleanup, extErr := pi.WriteIntegrationExtension(pi.ExtensionOptions{
-			SystemPrompt: cfg.SystemPrompt,
-			MCPServers:   cfg.MCPServers,
-		})
+		extPath, extCleanup, extErr := pi.WriteIntegrationExtension(piExtensionOptionsFor(cfg))
 		if extErr != nil {
 			return nil, extErr
 		}

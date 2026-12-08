@@ -5,6 +5,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestDreamFailureDoesNotAdvanceCursorOrSummary(t *testing.T) {
@@ -12,7 +13,7 @@ func TestDreamFailureDoesNotAdvanceCursorOrSummary(t *testing.T) {
 	if err := EnsureWorkspace(workspace); err != nil {
 		t.Fatal(err)
 	}
-	if err := AppendMemoryJournal(workspace, "main", "user", "remember this decision"); err != nil {
+	if _, err := AppendCheckpoint(workspace, "main", "remember this decision", time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC)); err != nil {
 		t.Fatal(err)
 	}
 	ds := NewDreamScheduler(workspace, DefaultConfig().Dream, func(string) (string, error) {

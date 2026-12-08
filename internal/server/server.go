@@ -80,6 +80,10 @@ type Options struct {
 	DesktopSettingsHandler http.Handler
 }
 
+// startProviderSession is the launch seam every agent session goes through. Tests replace it to
+// inspect a launch without spawning a provider.
+var startProviderSession = providers.StartProviderSession
+
 type managedPi struct {
 	record  store.AgentRecord
 	session providers.ManagedSession
@@ -3584,7 +3588,7 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 	if err != nil {
 		return nil, fmt.Errorf("issue agent credential: %w", err)
 	}
-	sess, err := providers.StartProviderSession(providers.LaunchConfig{
+	sess, err := startProviderSession(providers.LaunchConfig{
 		Provider:         rec.Provider,
 		ProviderConfig:   s.providerConfigFor(rec.Provider),
 		CommandOverride:  cmdOverride,
@@ -3601,6 +3605,7 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 		MCPServers:       mcpServersOf(rec),
 		HomeDir:          s.homeDir,
 		NoSession:        rec.Labels[agentlabels.ChiefEphemeralSessionLabel] == "true",
+		DisableTools:     rec.Labels[agentlabels.ChiefNoToolsLabel] == "true",
 	})
 	if err != nil {
 		return nil, err

@@ -37,6 +37,8 @@ type chiefBridge struct {
 	telegram     *chief.TelegramPlatform
 	streams      map[string]*chiefTelegramStream
 	closed       bool
+	// archiveRunner runs one tool-less archiver turn. Nil uses the real throwaway Pi session.
+	archiveRunner func(prompt string) (string, error)
 }
 
 type chiefTurnResult struct {
@@ -464,7 +466,6 @@ func (b *chiefBridge) OnWebPromptSubmitted(rec store.AgentRecord, text string) {
 	if sessionKey == "" {
 		sessionKey = "main"
 	}
-	_ = chief.AppendMemoryJournal(b.workspaceDir(), sessionKey, "user", trimmed)
 
 	b.mu.Lock()
 	cfg := b.cfg
@@ -686,13 +687,6 @@ func (b *chiefBridge) flushTelegramPreview(tg *chief.TelegramPlatform, st *chief
 }
 
 func (b *chiefBridge) OnAgentTurnCompleted(rec store.AgentRecord, finalText string) {
-	if b.isHomeAgent(rec) && strings.TrimSpace(finalText) != "" && strings.TrimSpace(finalText) != "HEARTBEAT_OK" {
-		sessionKey := rec.Labels[agentlabels.ChiefSessionKeyLabel]
-		if sessionKey == "" {
-			sessionKey = "main"
-		}
-		_ = chief.AppendMemoryJournal(b.workspaceDir(), sessionKey, "assistant", finalText)
-	}
 	b.mu.Lock()
 	st := b.streams[rec.ID]
 	delete(b.streams, rec.ID)
@@ -833,8 +827,6 @@ func (b *chiefBridge) handleTelegramText(p chiefCommandPlatform, msg *chief.Tele
 	if strings.TrimSpace(promptText) == "" && len(images) > 0 {
 		promptText = "Please inspect the attached image(s)."
 	}
-
-	_ = chief.AppendMemoryJournal(b.workspaceDir(), msg.SessionKey, "user", promptText)
 
 	ctx := context.Background()
 	stopTyping := p.StartTyping(ctx, msg.ReplyCtx)
@@ -1248,6 +1240,12 @@ func (b *chiefBridge) handleTelegramCommand(p chiefCommandPlatform, msg *chief.T
 			_ = p.Reply(ctx, msg.ReplyCtx, "⚠️ Compact 失败: "+err.Error())
 			return true
 		}
+		// Archive before compacting: the checkpoint of what was said has to exist before the
+		// provider compacts its own context away. A failed archive leaves the session untouched.
+		if err := b.archiveSession(mp, rec); err != nil {
+			_ = p.Reply(ctx, msg.ReplyCtx, "⚠️ 归档失败，未压缩会话: "+err.Error())
+			return true
+		}
 		if compactor, ok := mp.session.(interface {
 			Compact(context.Context, string) error
 		}); ok {
@@ -1456,6 +1454,103 @@ func (b *chiefBridge) runDreamPrompt(prompt string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	return b.runEphemeralChiefTurn(ctx, prompt, true)
+}
+
+// runArchiverPrompt runs one throwaway archiver turn and returns its raw answer.
+func (b *chiefBridge) runArchiverPrompt(prompt string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	rec, cleanup, err := b.newArchiverAgent()
+	if err != nil {
+		return "", err
+	}
+	defer cleanup()
+	if err := b.srv.store.UpsertAgent(rec); err != nil {
+		return "", err
+	}
+	mp, err := b.srv.startOrGetPiAgent(rec)
+	if err != nil {
+		b.srv.discardCreatedAgent(nil, rec.ID)
+		return "", err
+	}
+	defer b.srv.discardCreatedAgent(mp, rec.ID)
+	return b.runChiefTurn(ctx, mp, prompt, true)
+}
+
+// newArchiverAgent builds the throwaway archiver record: an ephemeral Pi session in an empty
+// temporary directory with every tool disabled, no MCP servers and no system prompt. It can
+// neither see the Chief workspace (its AGENTS.md is not in its working directory) nor change it
+// (no tool can run). The returned cleanup removes the temporary directory.
+func (b *chiefBridge) newArchiverAgent() (store.AgentRecord, func(), error) {
+	ws, err := b.homeWorkspace()
+	if err != nil {
+		return store.AgentRecord{}, nil, err
+	}
+	if ws == nil {
+		return store.AgentRecord{}, nil, fmt.Errorf("Chief Home workspace is unavailable")
+	}
+	dir, err := os.MkdirTemp("", "byspace-chief-archiver-")
+	if err != nil {
+		return store.AgentRecord{}, nil, err
+	}
+	cleanup := func() { _ = os.RemoveAll(dir) }
+	rec := b.buildChiefAgentRecord(ws, "Chief archiver", map[string]string{
+		agentlabels.ChiefEphemeralSessionLabel: "true",
+		agentlabels.ChiefNoToolsLabel:          "true",
+	})
+	// The archiver is always a Pi session: only Pi can enforce a session with no tools. Another
+	// provider's model, mode and option ids mean nothing to Pi, so they are dropped.
+	if rec.Provider != "pi" {
+		rec.Provider = "pi"
+		rec.Config = &store.AgentConfig{}
+	}
+	rec.Cwd = dir
+	rec.Persistence = &store.AgentPersistenceHandle{}
+	return rec, cleanup, nil
+}
+
+// archiveSession writes one checkpoint for everything said since the last archive of this
+// session's timeline.
+func (b *chiefBridge) archiveSession(mp *managedPi, rec *store.AgentRecord) error {
+	if mp == nil || mp.session == nil || rec == nil {
+		return fmt.Errorf("Chief session unavailable")
+	}
+	b.mu.Lock()
+	runner := b.archiveRunner
+	b.mu.Unlock()
+	if runner == nil {
+		runner = b.runArchiverPrompt
+	}
+	sessionKey := rec.Labels[agentlabels.ChiefSessionKeyLabel]
+	if sessionKey == "" {
+		sessionKey = "main"
+	}
+	archiver := chief.NewArchiver(b.workspaceDir(), runner)
+	_, err := archiver.Archive(rec.ID, sessionKey, chiefTranscript(mp.session.Timeline()))
+	return err
+}
+
+// chiefTranscript keeps what was said: user and assistant text. Tool calls, reasoning and
+// compaction rows are not part of the conversation the archiver summarises.
+func chiefTranscript(timeline []sdk.TimelineEntry) []chief.TranscriptMessage {
+	var out []chief.TranscriptMessage
+	for _, entry := range timeline {
+		role := ""
+		switch entry.Item.Type {
+		case "user_message":
+			role = "user"
+		case "assistant_message":
+			role = "assistant"
+		default:
+			continue
+		}
+		seq := entry.Seq
+		if entry.SeqEnd > seq {
+			seq = entry.SeqEnd
+		}
+		out = append(out, chief.TranscriptMessage{Seq: seq, Role: role, Text: entry.Item.Text})
+	}
+	return out
 }
 
 func (b *chiefBridge) runEphemeralChiefTurn(ctx context.Context, prompt string, muteTelegram bool) (string, error) {

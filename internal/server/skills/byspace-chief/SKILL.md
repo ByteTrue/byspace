@@ -15,7 +15,7 @@ Chief runs as your personal AI assistant in `$BYSPACE_HOME/chief`, connected sim
 - `HEARTBEAT.md` — Periodic tasks checked automatically every 30 minutes
 - `memory/MEMORY.md` — Compact long-term memory index (< 100 lines)
 - `memory/wiki/` — Detailed structured knowledge pages (`memory/wiki/index.md`, `memory/wiki/<topic>.md`)
-- `memory/.journal.jsonl` — Conversation journal used by Dream consolidation
+- `memory/history.jsonl` — Conversation checkpoints written by the archiver, read by Dream consolidation
 - `.agents/skills/` — Built-in and custom skills inside the Chief workspace
 
 ## `byspace chief` CLI reference
