@@ -560,14 +560,8 @@ func (s *Server) handleListCommands(ctx context.Context, sink frameSink, raw jso
 
 func (s *Server) listCommands(ctx context.Context, agentID string, draft map[string]any) ([]sdk.SlashCommand, any) {
 	if id := strings.TrimSpace(agentID); id != "" {
-		if mp := s.runtimeForRead(id); mp != nil {
-			commands, err := mp.session.GetCommands(ctx)
-			if err != nil {
-				return []sdk.SlashCommand{}, err.Error()
-			}
-			return dedupeSlashCommands(commands), nil
-		}
-		if _, err := s.recordForRead(id); err != nil {
+		mp, _, err := s.readRuntime(id)
+		if err != nil {
 			// New-agent composers use a placeholder id before the agent exists. Their draft is
 			// authoritative; a real agent that cannot be resumed still reports the failure.
 			if draft != nil {
@@ -577,9 +571,17 @@ func (s *Server) listCommands(ctx context.Context, agentID string, draft map[str
 			// list would hide "/" for the rest of the app session.
 			return []sdk.SlashCommand{}, err.Error()
 		}
-		// A collected agent has no session to ask. Only its provider process knows which commands it
-		// offers, so the answer is none — the composer keeps the commands it always has.
-		return []sdk.SlashCommand{}, nil
+		if mp == nil {
+			// A collected agent has no session to ask. Only its provider process knows which
+			// commands it offers, so the answer is none — the composer keeps the commands it
+			// always has.
+			return []sdk.SlashCommand{}, nil
+		}
+		commands, err := mp.session.GetCommands(ctx)
+		if err != nil {
+			return []sdk.SlashCommand{}, err.Error()
+		}
+		return dedupeSlashCommands(commands), nil
 	}
 	return s.listDraftCommands(ctx, draft)
 }
@@ -1291,12 +1293,12 @@ func (s *Server) handleProviderSubagentsList(ctx context.Context, sink frameSink
 		ParentAgentID string `json:"parentAgentId"`
 	}
 	_ = json.Unmarshal(raw, &req)
-	mp := s.runtimeForRead(req.ParentAgentID)
-	if mp == nil {
+	mp, _, err := s.readRuntime(req.ParentAgentID)
+	if err != nil || mp == nil {
 		// The roster lives in the running provider process; a collected agent has none to report.
 		// An agent that cannot be resumed at all still says why.
 		var responseError any
-		if _, err := s.recordForRead(req.ParentAgentID); err != nil {
+		if err != nil {
 			responseError = err.Error()
 		}
 		_ = sendSessionMsg(ctx, sink, "agent.provider_subagents.list.response", map[string]any{
@@ -1334,13 +1336,13 @@ func (s *Server) handleProviderSubagentTimeline(ctx context.Context, sink frameS
 		dir = "tail"
 	}
 
-	mp := s.runtimeForRead(req.ParentAgentID)
-	if mp == nil {
+	mp, _, err := s.readRuntime(req.ParentAgentID)
+	if err != nil || mp == nil {
 		// A subagent's transcript is only reachable through the parent's provider process, so a
 		// collected parent answers with an empty window. An agent that cannot be resumed at all
 		// still says why.
 		var responseError any
-		if _, err := s.recordForRead(req.ParentAgentID); err != nil {
+		if err != nil {
 			responseError = err.Error()
 		}
 		_ = sendSessionMsg(ctx, sink, "agent.provider_subagents.timeline.get.response", map[string]any{

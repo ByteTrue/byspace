@@ -1618,7 +1618,12 @@ func (b *chiefBridge) archiveSessionInBackground(sessionKey string) {
 // archiveAgentInBackground archives one known Chief session without the caller waiting for it.
 func (b *chiefBridge) archiveAgentInBackground(rec store.AgentRecord) {
 	go func() {
-		if mp := b.srv.runtimeForRead(rec.ID); mp != nil {
+		mp, collected, err := b.srv.readRuntime(rec.ID)
+		if err != nil {
+			slog.Warn("chief: background archive failed", "agent", rec.ID, "err", err)
+			return
+		}
+		if mp != nil {
 			if err := b.archiveSession(mp, &rec); err != nil {
 				slog.Warn("chief: background archive failed", "agent", rec.ID, "err", err)
 			}
@@ -1626,7 +1631,7 @@ func (b *chiefBridge) archiveAgentInBackground(rec store.AgentRecord) {
 		}
 		// A collected session has no process to ask for its transcript, so archive what its session
 		// file still holds rather than waking the provider to read it.
-		rows, ok := historyOnDisk(rec)
+		rows, ok := historyOnDisk(*collected)
 		if !ok {
 			slog.Warn("chief: background archive skipped", "agent", rec.ID, "err", "no readable history on disk")
 			return
