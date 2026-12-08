@@ -60,7 +60,7 @@ Use the agent workspace identified in the system prompt, or the current workspac
 | `thinkingOptionId` | the reasoning effort |
 | `modeId` | the permission mode |
 | `timezone`, `timezoneMode` | the wall clock cron and heartbeat follow (`auto` or `manual`) |
-| `sessionTtlMinutes` | how long an idle session is kept before it is compacted |
+| `sessionTtlMinutes` | how long a session may sit idle before its checkpoint is archived and its runtime is collected; `0` turns that off |
 | `heartbeat.enabled`, `heartbeat.intervalMins` | the periodic check and its interval |
 | `dream.enabled`, `dream.intervalHours`, `dream.cron` | memory consolidation and when it runs |
 | `dream.modelOverride` | the model Dream runs on; empty means the session model |
