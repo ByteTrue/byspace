@@ -7,6 +7,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	agentlabels "github.com/ByteTrue/byspace/internal/agent/labels"
+	"github.com/ByteTrue/byspace/internal/store"
 )
 
 const (
@@ -95,12 +98,27 @@ func TestChiefWorkspaceContextRegionThroughTheDaemon(t *testing.T) {
 		t.Errorf("the customised profile is missing from the region:\n%s", updated)
 	}
 
-	// The region is the only channel: the agent gets no system prompt on top of it.
+	// The region is the only channel: the agent gets no system prompt on top of it, not even the
+	// daemon-wide one that every other agent receives.
+	srv.store.SaveDaemonConfig(map[string]any{"appendSystemPrompt": "Answer in one word."})
 	mainRec, err := srv.chief.EnsureMainAgent()
 	if err != nil {
 		t.Fatalf("EnsureMainAgent failed: %v", err)
 	}
-	if prompt := srv.systemPromptFor(*mainRec); prompt != "" {
-		t.Fatalf("the agent must not receive a system prompt: %q", prompt)
+	chiefRecords := map[string]store.AgentRecord{
+		"main session":       *mainRec,
+		"side session":       {ID: "agt_side", Labels: map[string]string{agentlabels.ChiefSessionKeyLabel: "tg:1"}},
+		"throwaway session":  {ID: "agt_ephemeral", Labels: map[string]string{agentlabels.ChiefEphemeralSessionLabel: "true"}},
+		"archiver session":   {ID: "agt_archiver", Labels: map[string]string{agentlabels.ChiefNoToolsLabel: "true"}},
+		"dream session":      {ID: "agt_dream", Labels: map[string]string{agentlabels.ChiefDreamSessionLabel: "true"}},
+		"main session again": {ID: "agt_main", Labels: map[string]string{agentlabels.ChiefMainSessionLabel: "true"}},
+	}
+	for name, rec := range chiefRecords {
+		if prompt := srv.systemPromptFor(rec); prompt != "" {
+			t.Errorf("the %s must not receive a system prompt: %q", name, prompt)
+		}
+	}
+	if prompt := srv.systemPromptFor(store.AgentRecord{ID: "agt_plain", Labels: map[string]string{"team": "infra"}}); prompt != "Answer in one word." {
+		t.Fatalf("an ordinary agent must still receive the daemon-wide prompt, got %q", prompt)
 	}
 }

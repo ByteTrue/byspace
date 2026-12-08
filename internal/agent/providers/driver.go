@@ -519,8 +519,9 @@ type LaunchConfig struct {
 	ProtectedPaths []string
 	// ToolPolicy narrows the session to a fixed set of tools and writable paths. Only pi can
 	// enforce it (the generated extension narrows the active tool set and blocks every other
-	// call), so any other protocol is refused instead of being asked in words. Ignored when
-	// DisableTools is set, which is stricter.
+	// call), so any other protocol is refused instead of being asked in words. It takes
+	// precedence over DisableTools and ProtectedPaths, which it subsumes: a policy states the
+	// tools and paths the session may use, and DisableTools is the policy that allows none.
 	ToolPolicy *pi.ToolPolicy
 }
 

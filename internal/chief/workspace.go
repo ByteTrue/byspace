@@ -237,8 +237,9 @@ func splitAroundContextRegion(agents string) (before, after string) {
 }
 
 // buildContextRegion assembles the region body the way nanobot v0.5.0 assembles its system prompt:
-// identity, the bootstrap files, the tool contract, long-term memory, the skills summary, and
-// finally Chief's own workspace section.
+// identity, the bootstrap files, the tool contract, long-term memory, and the skills summary.
+// Chief's own workspace layout is part of the identity, so the summary of what the agent can do
+// closes the region.
 func buildContextRegion(workspaceDir string) (string, error) {
 	platformPolicy, err := renderAgentTemplate("agent/platform_policy.md", map[string]string{"system": hostSystem()})
 	if err != nil {
@@ -277,7 +278,6 @@ func buildContextRegion(workspaceDir string) (string, error) {
 		}
 		parts = append(parts, skillsSection)
 	}
-	parts = append(parts, bundledSection("agent/chief_workspace.md"))
 	return strings.Join(parts, contextSectionSeparator), nil
 }
 

@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -326,6 +327,78 @@ func (f *collectableChiefFixture) assertHourlyFallback(rt collectableChiefRuntim
 	clock.Advance(time.Hour)
 	f.srv.idleCleanup.Sweep()
 	f.assertCollected(rt)
+}
+
+// hourlySweep runs the ordinary idle sweep with the idle window disabled, one hour after the
+// session's last activity.
+func (f *collectableChiefFixture) hourlySweep() {
+	f.t.Helper()
+	f.saveChiefConfig(map[string]any{"sessionTtlMinutes": 0})
+	clock := &idleTestClock{now: time.Now().UTC()}
+	f.srv.idleCleanup = idlecleanup.New(idlecleanup.Options{
+		Enabled:  f.srv.idleRuntimeCleanupEnabled,
+		Runtimes: f.srv.idleRuntimeCandidates,
+		Now:      clock.Now,
+		After:    func(time.Duration) <-chan time.Time { return make(chan time.Time) },
+	})
+	clock.Advance(time.Hour)
+	f.srv.idleCleanup.Sweep()
+}
+
+// Whatever closes a Chief runtime, what it said since the last checkpoint is journalled first and
+// the region it will read on resume is rebuilt: the hourly sweep and a context change follow the
+// same order the idle window does.
+func TestEveryChiefCollectionJournalsACheckpointAndSyncsTheRegion(t *testing.T) {
+	t.Run("hourly sweep", func(t *testing.T) {
+		f := newCollectableChiefFixture(t)
+		f.writeMemory("the deploy target is staging")
+
+		f.hourlySweep()
+
+		if entries := f.journal(); len(entries) != 1 || entries[0].Content != idleChiefCheckpoint {
+			t.Fatalf("journal = %#v, want one checkpoint", entries)
+		}
+		if region := f.contextRegion(); !strings.Contains(region, "the deploy target is staging") {
+			t.Fatal("the context region was not re-synced")
+		}
+		f.assertCollected(f.runtime)
+		f.assertNothingSent(f.runtime)
+	})
+
+	t.Run("context change at the end of a turn", func(t *testing.T) {
+		f := newCollectableChiefFixture(t)
+		f.writeMemory("the deploy target is staging")
+		f.syncMemoryFromOutside()
+
+		f.bridge.OnAgentTurnCompleted(f.rec, "done")
+
+		waitForCondition(t, 10*time.Second, func() bool { return !f.registered(f.runtime) },
+			"the runtime was not collected at the end of the turn")
+		if entries := f.journal(); len(entries) != 1 || entries[0].Content != idleChiefCheckpoint {
+			t.Fatalf("journal = %#v, want one checkpoint", entries)
+		}
+		f.assertCollected(f.runtime)
+	})
+}
+
+// A checkpoint that could not be written keeps the runtime: closing it would leave the
+// conversation out of the journal until the session is resumed and goes quiet again.
+func TestChiefCollectionKeepsTheRuntimeWhenTheCheckpointFails(t *testing.T) {
+	f := newCollectableChiefFixture(t)
+	f.bridge.archiveRunner = func(string) (string, error) { return "", errors.New("archiver down") }
+
+	if f.srv.idleCleanup.Collect(f.rec.ID) {
+		t.Fatal("collected a session whose checkpoint could not be written")
+	}
+	if !f.registered(f.runtime) {
+		t.Fatal("the runtime was closed without a checkpoint")
+	}
+	if got := f.runtime.session.closeCount(); got != 0 {
+		t.Fatalf("close calls = %d, want 0", got)
+	}
+	if entries := f.journal(); len(entries) != 0 {
+		t.Fatalf("journal = %#v, want nothing", entries)
+	}
 }
 
 // An automatic Chief turn in flight vetoes the collection.

@@ -332,9 +332,22 @@ func (s *Server) collectIdleRuntime(mp *managedPi, revalidate func() bool) bool 
 	}
 	s.mu.Lock()
 	agentID := mp.record.ID
+	rec := mp.record
 	s.mu.Unlock()
 	if s.chief != nil && s.chief.automaticTurnRunning(agentID) {
 		return false
+	}
+	if s.chief != nil && s.chief.isChiefSession(rec) {
+		// A Chief runtime goes only after what it said is journalled and the region it will read on
+		// resume is current. This runs while the runtime is still registered and admissible, so a
+		// prompt that arrives meanwhile is admitted and the checks below keep the runtime.
+		if err := s.chief.prepareChiefCollection(mp, &rec); err != nil {
+			slog.Warn("idle runtime cleanup: keeping the Chief runtime, its checkpoint could not be written", "agent", agentID, "err", err)
+			return false
+		}
+		if revalidate != nil && !revalidate() {
+			return false
+		}
 	}
 
 	s.mu.Lock()
@@ -342,7 +355,7 @@ func (s *Server) collectIdleRuntime(mp *managedPi, revalidate func() bool) bool 
 		s.mu.Unlock()
 		return false
 	}
-	rec := mp.record
+	rec = mp.record
 	// Unregistering before the close is what makes the provider's exit silent: the exit handler
 	// leaves a runtime that is no longer the registered one alone.
 	delete(s.agents, agentID)
@@ -382,7 +395,7 @@ func (s *Server) collectIdleRuntime(mp *managedPi, revalidate func() bool) bool 
 	mp.record = rec
 	s.mu.Unlock()
 	if s.chief != nil {
-		s.chief.noteContextCollected(agentID)
+		s.chief.noteRuntimeCollected(agentID)
 	}
 	// Stamp the closed status onto the record that is actually stored. An agent that was archived or
 	// removed on disk while its runtime was closing must not be brought back by this write.
@@ -398,29 +411,4 @@ func (s *Server) collectIdleRuntime(mp *managedPi, revalidate func() bool) bool 
 	}
 	s.broadcastAgentUpdate(*stored)
 	return true
-}
-
-// switchAgentHarness points an agent at another provider and stops its runtime, so the next message
-// launches the new harness.
-func (s *Server) switchAgentHarness(rec *store.AgentRecord, provider string) {
-	if rec == nil || rec.Provider == provider {
-		return
-	}
-	// The lifecycle gate waits for an idle collection that is already closing this runtime and keeps
-	// a new one away: a sweep that interleaved would write its own record, with the old provider and
-	// its persistence handle, over the switch. The session is closed outside the server mutex.
-	release := s.beginLifecycleMutation(rec.ID)
-	defer release()
-	rec.Provider = provider
-	rec.Persistence = nil
-	rec.RuntimeInfo = nil
-	_ = s.store.UpsertAgent(*rec)
-	s.mu.Lock()
-	mp := s.agents[rec.ID]
-	delete(s.agents, rec.ID)
-	s.mu.Unlock()
-	if mp != nil && mp.session != nil {
-		_ = mp.closeSession()
-	}
-	s.broadcastAgentUpdate(*rec)
 }

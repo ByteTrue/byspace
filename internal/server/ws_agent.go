@@ -1386,15 +1386,19 @@ func (s *Server) handleProviderSubagentTimeline(ctx context.Context, sink frameS
 	}
 
 	var entries []sdk.TimelineEntry
+	// A transcript the provider could not hand over is reported. An empty window would read as a
+	// subagent that said nothing.
+	var transcriptError any
 	if file := pi.LocateSubagentSessionFile(sub, s.piSessionDir); sub.Provider == "pi" && file != "" {
 		entries, _ = pi.LoadTimelineFromJSONL(file)
 	} else if native, ok := mp.session.(interface {
 		SubagentTimeline(string, string) ([]sdk.TimelineEntry, error)
 	}); ok {
 		loaded, nativeErr := native.SubagentTimeline(req.ParentAgentID, req.SubagentID)
-		if nativeErr == nil {
-			entries = loaded
+		if nativeErr != nil {
+			transcriptError = nativeErr.Error()
 		}
+		entries = loaded
 	}
 	rows := make([]map[string]any, 0, len(entries))
 	for _, e := range entries {
@@ -1469,7 +1473,7 @@ func (s *Server) handleProviderSubagentTimeline(ctx context.Context, sink frameS
 		"hasOlder": hasOlder,
 		"hasNewer": hasNewer,
 		"rows":     rows,
-		"error":    nil,
+		"error":    transcriptError,
 	})
 }
 

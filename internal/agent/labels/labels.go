@@ -45,6 +45,29 @@ func IsChiefMainSession(labels map[string]string) bool {
 	return v == "true" || v == "1"
 }
 
+// IsChiefSession reports whether an agent label map belongs to any Chief session: the main one,
+// a side session bound to a session key, or a throwaway scheduler session. Every Chief session
+// takes its instructions from the context region of its workspace, so the daemon hands none of
+// them a system prompt on top of it.
+func IsChiefSession(labels map[string]string) bool {
+	if len(labels) == 0 {
+		return false
+	}
+	if IsChiefMainSession(labels) {
+		return true
+	}
+	if strings.TrimSpace(labels[ChiefSessionKeyLabel]) != "" {
+		return true
+	}
+	for _, key := range []string{ChiefEphemeralSessionLabel, ChiefNoToolsLabel, ChiefDreamSessionLabel} {
+		v := strings.ToLower(strings.TrimSpace(labels[key]))
+		if v == "true" || v == "1" {
+			return true
+		}
+	}
+	return false
+}
+
 // StripReserved removes daemon-owned keys from a client-supplied label map.
 func StripReserved(labels map[string]string) map[string]string {
 	stripped := make(map[string]string, len(labels))

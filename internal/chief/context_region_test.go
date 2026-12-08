@@ -84,6 +84,37 @@ func TestContextRegionChangesWhenAMemorySyncRewritesIt(t *testing.T) {
 	}
 }
 
+// The workspace layout belongs to the identity, so the summary of what the agent can do closes
+// the region and nothing follows it.
+func TestContextRegionEndsWithTheSkillsSummary(t *testing.T) {
+	workspaceDir := t.TempDir()
+	if _, err := EnsureWorkspace(workspaceDir); err != nil {
+		t.Fatalf("EnsureWorkspace failed: %v", err)
+	}
+	region, err := ContextRegion(workspaceDir)
+	if err != nil {
+		t.Fatalf("ContextRegion failed: %v", err)
+	}
+
+	layout := strings.Index(region, "memory/history.jsonl")
+	skills := strings.LastIndex(region, "# Skills")
+	if layout < 0 {
+		t.Fatalf("the region does not describe the workspace layout:\n%s", region)
+	}
+	if skills < 0 {
+		t.Fatalf("the region does not carry the skills summary:\n%s", region)
+	}
+	if layout > skills {
+		t.Fatalf("the workspace layout comes after the skills summary:\n%s", region)
+	}
+	if tail := strings.TrimSpace(region[skills:]); strings.Contains(tail, "\n# ") {
+		t.Fatalf("a section follows the skills summary:\n%s", tail)
+	}
+	if strings.Contains(region, "# Chief Workspace") {
+		t.Fatalf("the region still carries a separate workspace section:\n%s", region)
+	}
+}
+
 func TestContextRegionReportsAMissingAgentsFile(t *testing.T) {
 	if _, err := ContextRegion(t.TempDir()); err == nil {
 		t.Fatal("ContextRegion reported no error for a workspace without AGENTS.md")

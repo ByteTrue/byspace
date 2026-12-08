@@ -79,31 +79,43 @@ func (b *chiefBridge) collectChangedContextRuntime(rec store.AgentRecord) {
 	}
 }
 
-// noteContextCollected clears the region-changed flag of a session that was collected. The collector
-// calls it for every successful collection, whatever brought it about, so an ordinary hourly sweep
-// cannot leave a stale flag behind.
-func (b *chiefBridge) noteContextCollected(agentID string) {
+// prepareChiefCollection makes a Chief runtime ready to be closed: what it said since the last
+// checkpoint is journalled, and the context region it will read on resume is rebuilt from the
+// workspace. Every path that closes a Chief runtime goes through the collector, so this is where
+// the order the idle window follows is kept for the hourly sweep and for a context change alike.
+//
+// A checkpoint that could not be written is an error, and the caller keeps the runtime: closing it
+// would leave the conversation out of the journal until the session is resumed and goes quiet
+// again. A region that could not be rebuilt is only logged: the file on disk stays what it is, and
+// the resumed runtime reads it as it is.
+func (b *chiefBridge) prepareChiefCollection(mp *managedPi, rec *store.AgentRecord) error {
+	if err := b.archiveSession(mp, rec); err != nil {
+		return err
+	}
+	if _, err := chief.SyncWorkspaceContext(b.workspaceDir()); err != nil {
+		slog.Warn("chief: context sync before collection failed", "agent_id", rec.ID, "err", err)
+	}
+	return nil
+}
+
+// noteRuntimeCollected records that the runtime of a session was closed deliberately. The region
+// the next runtime will read is the one on disk now, so the bridge remembers it and the end of the
+// first turn after the resume does not read the rewrite as a change. The collector calls it for
+// every successful collection, whatever brought it about, so an ordinary hourly sweep cannot leave
+// a stale flag behind.
+func (b *chiefBridge) noteRuntimeCollected(agentID string) {
+	b.observeContextRegion()
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	delete(b.contextDirty, agentID)
 }
 
-// syncAndCollectIdleRuntime closes the runtime of a session whose idle window elapsed, so the next
-// message resumes it against a freshly synced context region. The order matters: the checkpoint is
-// journalled first, then the region is rebuilt from the workspace, and only then does the runtime go.
-func (b *chiefBridge) syncAndCollectIdleRuntime(rec store.AgentRecord) {
-	changed, err := chief.SyncWorkspaceContext(b.workspaceDir())
-	if err != nil {
-		slog.Warn("chief: context sync after the idle archive failed", "agent_id", rec.ID, "err", err)
-	}
-	collected := false
+// collectIdleChiefRuntime closes the runtime of a session whose idle window elapsed, so the next
+// message resumes it against a freshly synced context region. The collector journals what the
+// session said and rebuilds the region before it closes anything; the sweep only gets here once
+// its own checkpoint is on disk, and a veto leaves the runtime for the next window.
+func (b *chiefBridge) collectIdleChiefRuntime(rec store.AgentRecord) {
 	if cleanup := b.srv.idleCleanupRunner(); cleanup != nil {
-		collected = cleanup.Collect(rec.ID)
-	}
-	if !changed || collected {
-		// A collected session resumes against the region this sync wrote, so the end of its first
-		// turn must not read the rewrite as a change. A session the collector vetoed still runs with
-		// the old context, so the change stays visible for the end of its next completed turn.
-		b.observeContextRegion()
+		cleanup.Collect(rec.ID)
 	}
 }
