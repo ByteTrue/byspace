@@ -4,13 +4,17 @@ import (
 	"context"
 	"errors"
 	"os"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/ByteTrue/byspace/internal/agent/labels"
 	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
 	"github.com/ByteTrue/byspace/internal/chief"
+	"github.com/ByteTrue/byspace/internal/store"
 )
 
 // orderingChiefSession records when compaction happens relative to archiving.
@@ -209,5 +213,191 @@ func TestChiefArchiverLaunchesToollessPiInEmptyDirectory(t *testing.T) {
 	}
 	if captured.Cwd != rec.Cwd {
 		t.Fatalf("launch cwd = %q, want the archiver's empty directory %q", captured.Cwd, rec.Cwd)
+	}
+}
+
+func waitForJournalEntries(t *testing.T, workspaceDir string, want int) []chief.JournalEntry {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		entries, err := chief.ReadJournal(workspaceDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(entries) >= want {
+			return entries
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("journal has %d entries, want %d", len(entries), want)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// /new leaves a session: the checkpoint of what was said is archived in the background, and the
+// new session starts without waiting for the archiver.
+func TestChiefNewArchivesPreviousSessionInBackground(t *testing.T) {
+	bridge, _, msg, platform, _ := newChiefArchiveFixture(t)
+	previous, err := bridge.activeAgentForSessionKey(msg.SessionKey)
+	if err != nil || previous == nil {
+		t.Fatalf("session agent: %v", err)
+	}
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	var promptMu sync.Mutex
+	var prompts []string
+	bridge.archiveRunner = func(prompt string) (string, error) {
+		promptMu.Lock()
+		prompts = append(prompts, prompt)
+		promptMu.Unlock()
+		once.Do(func() { close(started) })
+		<-release
+		return "[durable] the database is Postgres", nil
+	}
+
+	handled := make(chan bool, 1)
+	go func() { handled <- bridge.handleTelegramCommand(platform, msg, "/new") }()
+	select {
+	case ok := <-handled:
+		if !ok {
+			t.Fatal("/new was not handled")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("/new waited for the archiver")
+	}
+
+	next, err := bridge.activeAgentForSessionKey(msg.SessionKey)
+	if err != nil || next == nil || next.ID == previous.ID {
+		t.Fatalf("/new did not start a new session: %v %v", next, err)
+	}
+
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the previous session was never archived")
+	}
+	close(release)
+
+	entries := waitForJournalEntries(t, bridge.workspaceDir(), 1)
+	if entries[0].Content != "[durable] the database is Postgres" || entries[0].SessionKey != "telegram:1" {
+		t.Fatalf("journal = %#v", entries)
+	}
+	promptMu.Lock()
+	defer promptMu.Unlock()
+	if len(prompts) != 1 || !strings.Contains(prompts[0], "we decided to use Postgres") {
+		t.Fatalf("archived the wrong conversation: %#v", prompts)
+	}
+}
+
+// A compaction the provider ended on its own threshold or on an overflow is the moment a session
+// lost its older context: the checkpoint of what was said is written without anyone asking.
+func TestChiefCompactionEndOnThresholdArchivesCheckpoint(t *testing.T) {
+	for _, reason := range []string{"threshold", "overflow"} {
+		t.Run(reason, func(t *testing.T) {
+			bridge, _, msg, _, _ := newChiefArchiveFixture(t)
+			rec, err := bridge.activeAgentForSessionKey(msg.SessionKey)
+			if err != nil || rec == nil {
+				t.Fatalf("session agent: %v", err)
+			}
+			bridge.archiveRunner = func(string) (string, error) { return "[durable] the database is Postgres", nil }
+
+			bridge.OnAgentStreamItem(*rec, sdk.TimelineItem{Type: "compaction", Status: "completed", Trigger: "auto", CompactionReason: reason})
+
+			entries := waitForJournalEntries(t, bridge.workspaceDir(), 1)
+			if entries[0].Content != "[durable] the database is Postgres" || entries[0].SessionKey != "telegram:1" {
+				t.Fatalf("journal = %#v", entries)
+			}
+		})
+	}
+}
+
+// A manual compaction was archived before it ran, a provider that reports no reason compacted
+// nothing the bridge can act on, and a session that is not a Chief session is not ours to
+// archive: none of them writes a checkpoint of its own.
+func TestChiefCompactionEndWithoutProviderReasonDoesNotArchive(t *testing.T) {
+	home, _, msg, _, _ := newChiefArchiveFixture(t)
+	rec, err := home.activeAgentForSessionKey(msg.SessionKey)
+	if err != nil || rec == nil {
+		t.Fatalf("session agent: %v", err)
+	}
+	other := *rec
+	other.ID = "agent-other"
+	other.WorkspaceID = "ws-other"
+	throwaway := *rec
+	throwaway.ID = "agent-throwaway"
+	throwaway.Labels = map[string]string{agentlabels.ChiefEphemeralSessionLabel: "true"}
+	done := sdk.TimelineItem{Type: "compaction", Status: "completed", Trigger: "auto", CompactionReason: "threshold"}
+
+	for _, tc := range []struct {
+		name string
+		rec  store.AgentRecord
+		item sdk.TimelineItem
+	}{
+		{"manual", *rec, sdk.TimelineItem{Type: "compaction", Status: "completed", Trigger: "manual", CompactionReason: "manual"}},
+		{"no reason", *rec, sdk.TimelineItem{Type: "compaction", Status: "completed", Trigger: "auto"}},
+		{"still running", *rec, sdk.TimelineItem{Type: "compaction", Status: "loading", Trigger: "auto", CompactionReason: "threshold"}},
+		{"other workspace", other, done},
+		{"archiver session", throwaway, done},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bridge, _, _, _, _ := newChiefArchiveFixture(t)
+			ran := make(chan struct{}, 1)
+			bridge.archiveRunner = func(string) (string, error) {
+				ran <- struct{}{}
+				return "[durable] the database is Postgres", nil
+			}
+			bridge.OnAgentStreamItem(tc.rec, tc.item)
+			select {
+			case <-ran:
+				t.Fatalf("%+v started an archive", tc.item)
+			case <-time.After(200 * time.Millisecond):
+			}
+			if _, err := os.Stat(chief.JournalPath(bridge.workspaceDir())); !os.IsNotExist(err) {
+				t.Fatalf("%+v journalled something: %v", tc.item, err)
+			}
+		})
+	}
+}
+
+// A Chief session may read the journal but never write it: its launch carries the journal and
+// its cursors as runtime-owned files, and an agent in another workspace carries none.
+func TestChiefSessionLaunchProtectsTheJournalFiles(t *testing.T) {
+	bridge, _, _, _, _ := newChiefArchiveFixture(t)
+	var captured []providers.LaunchConfig
+	original := startProviderSession
+	startProviderSession = func(cfg providers.LaunchConfig) (providers.ManagedSession, error) {
+		captured = append(captured, cfg)
+		return providers.StartMockSession(providers.MockLaunchOptions{Cwd: cfg.Cwd}), nil
+	}
+	t.Cleanup(func() { startProviderSession = original })
+
+	side, err := bridge.createSideAgent("telegram:2", "side")
+	if err != nil || side == nil {
+		t.Fatalf("side session: %v", err)
+	}
+	mp, err := bridge.srv.startOrGetPiAgent(*side)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer bridge.srv.discardCreatedAgent(mp, side.ID)
+
+	ws := bridge.workspaceDir()
+	want := []string{chief.JournalPath(ws), chief.CursorPath(ws), chief.DreamCursorPath(ws), chief.ArchivePositionPath(ws)}
+	if got := captured[len(captured)-1].ProtectedPaths; !slices.Equal(got, want) {
+		t.Fatalf("protected paths = %#v, want %#v", got, want)
+	}
+
+	other := *side
+	other.ID = "agent-other"
+	other.WorkspaceID = "ws-other"
+	otherMp, err := bridge.srv.startOrGetPiAgent(other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer bridge.srv.discardCreatedAgent(otherMp, other.ID)
+	if got := captured[len(captured)-1].ProtectedPaths; len(got) != 0 {
+		t.Fatalf("an agent outside the Chief workspace protects %#v", got)
 	}
 }

@@ -2,8 +2,10 @@ package chief
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -23,6 +25,25 @@ type JournalEntry struct {
 
 // journalTimestampLayout matches nanobot's history timestamp.
 const journalTimestampLayout = "2006-01-02 15:04"
+
+// journalEntryMaxChars caps one checkpoint. A checkpoint is always one entry, so an oversized
+// one is cut down to the cap instead of being split across two cursors.
+const journalEntryMaxChars = 64_000
+
+// journalTruncatedMarker makes the cut visible to whoever reads the journal.
+const journalTruncatedMarker = "\n... (truncated)"
+
+// journalRetainedEntries is how many entries retention keeps at most.
+const journalRetainedEntries = 1_000
+
+// truncateEntryContent cuts content to the entry cap, marker included.
+func truncateEntryContent(content string) string {
+	runes := []rune(content)
+	if len(runes) <= journalEntryMaxChars {
+		return content
+	}
+	return string(runes[:journalEntryMaxChars-len([]rune(journalTruncatedMarker))]) + journalTruncatedMarker
+}
 
 // journalMu serializes cursor allocation and the appends that consume it.
 var journalMu sync.Mutex
@@ -62,30 +83,84 @@ func AppendCheckpoint(workspaceDir, sessionKey, content string, now time.Time) (
 	if err != nil {
 		return 0, err
 	}
-	line, err := json.Marshal(JournalEntry{
-		Cursor:     cursor,
-		Timestamp:  now.Format(journalTimestampLayout),
-		Content:    content,
-		SessionKey: sessionKey,
-	})
-	if err != nil {
-		return 0, err
-	}
-	f, err := os.OpenFile(jpath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
-	if err != nil {
-		return 0, err
-	}
-	if _, err := f.Write(append(line, '\n')); err != nil {
-		f.Close()
-		return 0, err
-	}
-	if err := f.Close(); err != nil {
-		return 0, err
-	}
-	if err := writeCursorFile(workspaceDir, cursor+1); err != nil {
+	if err := appendCheckpointLocked(workspaceDir, sessionKey, content, now, cursor); err != nil {
 		return 0, err
 	}
 	return cursor, nil
+}
+
+// appendCheckpointLocked writes one entry with the cursor it was given, advances the cursor
+// file and applies retention. The caller holds journalMu and chose the cursor.
+func appendCheckpointLocked(workspaceDir, sessionKey, content string, now time.Time, cursor int) error {
+	line, err := json.Marshal(JournalEntry{
+		Cursor:     cursor,
+		Timestamp:  now.Format(journalTimestampLayout),
+		Content:    truncateEntryContent(content),
+		SessionKey: sessionKey,
+	})
+	if err != nil {
+		return err
+	}
+	f, err := os.OpenFile(JournalPath(workspaceDir), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(append(line, '\n')); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	if err := writeCursorFile(workspaceDir, cursor+1); err != nil {
+		return err
+	}
+	pruneJournalLocked(workspaceDir)
+	return nil
+}
+
+// pruneJournalLocked applies retention: the newest journalRetainedEntries entries stay, and the
+// dream cursor is a floor — an entry Dream has not processed yet is never dropped, even when
+// that leaves more than the limit. Trimming is best effort: the checkpoint that was just
+// journalled is safe either way, and the next append trims again.
+func pruneJournalLocked(workspaceDir string) {
+	entries, err := readJournalLocked(workspaceDir)
+	if err != nil {
+		slog.Warn("chief: journal retention skipped", "err", err)
+		return
+	}
+	if len(entries) <= journalRetainedEntries {
+		return
+	}
+	dream, err := ReadDreamCursor(workspaceDir)
+	if err != nil {
+		slog.Warn("chief: journal retention skipped", "err", err)
+		return
+	}
+	firstUnprocessed := len(entries)
+	for i, entry := range entries {
+		if entry.Cursor > dream {
+			firstUnprocessed = i
+			break
+		}
+	}
+	keepFrom := min(len(entries)-journalRetainedEntries, firstUnprocessed)
+	if keepFrom <= 0 {
+		return
+	}
+	var buf bytes.Buffer
+	for _, entry := range entries[keepFrom:] {
+		line, err := json.Marshal(entry)
+		if err != nil {
+			slog.Warn("chief: journal retention skipped", "err", err)
+			return
+		}
+		buf.Write(line)
+		buf.WriteByte('\n')
+	}
+	if err := AtomicWriteFile(JournalPath(workspaceDir), buf.Bytes(), 0o644); err != nil {
+		slog.Warn("chief: journal retention failed", "err", err)
+	}
 }
 
 // NextCursor is the cursor the next checkpoint will take.

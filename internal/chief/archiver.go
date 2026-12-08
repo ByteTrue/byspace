@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -31,6 +32,8 @@ type Archiver struct {
 	workspaceDir string
 	runner       ArchiverRunnerFunc
 	now          func() time.Time
+	// savePosition persists one position-file write; tests replace it to fail a write.
+	savePosition func(positionKey string, position, cursor int, committed bool) error
 	mu           sync.Mutex
 }
 
@@ -68,18 +71,104 @@ func (a *Archiver) Archive(positionKey, sessionKey string, timeline []Transcript
 		return "", errors.New("chief: archiver returned an empty checkpoint")
 	}
 	position := pending[len(pending)-1].Seq
+	cursor := 0
 	if checkpoint != NothingCheckpoint {
-		if _, err := AppendCheckpoint(a.workspaceDir, sessionKey, checkpoint, a.now()); err != nil {
+		cursor, err = a.appendCheckpoint(positionKey, sessionKey, checkpoint, position)
+		if err != nil {
 			return "", err
 		}
 	}
-	if err := saveArchivePosition(a.workspaceDir, positionKey, position); err != nil {
+	if err := a.writePosition(positionKey, position, cursor, true); err != nil {
 		return "", err
 	}
 	if checkpoint == NothingCheckpoint {
 		return "", nil
 	}
 	return checkpoint, nil
+}
+
+// archiveLocks serializes the archives of one timeline. /new, a compaction end and /compact can
+// all archive the same session at once, and each of them has to start from what the previous one
+// left behind. An entry lives only while somebody holds its lock or waits for it.
+type archiveLockEntry struct {
+	mu   sync.Mutex
+	refs int // guarded by archiveLocksMu
+}
+
+var (
+	archiveLocks   = map[string]*archiveLockEntry{}
+	archiveLocksMu sync.Mutex
+)
+
+// lockArchive takes the archive lock of one timeline and returns the function that releases it.
+func lockArchive(workspaceDir, positionKey string) func() {
+	key := ExpandPath(workspaceDir) + "\x00" + positionKey
+
+	archiveLocksMu.Lock()
+	entry := archiveLocks[key]
+	if entry == nil {
+		entry = &archiveLockEntry{}
+		archiveLocks[key] = entry
+	}
+	entry.refs++
+	archiveLocksMu.Unlock()
+
+	entry.mu.Lock()
+	return func() {
+		entry.mu.Unlock()
+
+		archiveLocksMu.Lock()
+		entry.refs--
+		if entry.refs == 0 {
+			delete(archiveLocks, key)
+		}
+		archiveLocksMu.Unlock()
+	}
+}
+
+// ArchiveLive archives a session whose timeline is still growing. The timeline is read inside the
+// per-session lock, so an archive that waits for another one sees what that one archived instead
+// of a snapshot taken before it.
+func (a *Archiver) ArchiveLive(positionKey, sessionKey string, timeline func() []TranscriptMessage) (string, error) {
+	if timeline == nil {
+		return "", errors.New("chief: archiver has no timeline")
+	}
+	release := lockArchive(a.workspaceDir, positionKey)
+	defer release()
+	return a.Archive(positionKey, sessionKey, timeline())
+}
+
+// appendCheckpoint journals one checkpoint for the timeline position it covers. The position is
+// written as pending first, under the journal lock, so the cursor the checkpoint takes and the
+// cursor the position file remembers can never disagree.
+func (a *Archiver) appendCheckpoint(positionKey, sessionKey, checkpoint string, position int) (int, error) {
+	journalMu.Lock()
+	defer journalMu.Unlock()
+
+	cursor, err := nextCursorLocked(a.workspaceDir)
+	if err != nil {
+		return 0, err
+	}
+	if err := a.savePositionLocked(positionKey, position, cursor, false); err != nil {
+		return 0, err
+	}
+	if err := appendCheckpointLocked(a.workspaceDir, sessionKey, checkpoint, a.now(), cursor); err != nil {
+		return 0, err
+	}
+	return cursor, nil
+}
+
+func (a *Archiver) writePosition(positionKey string, position, cursor int, committed bool) error {
+	journalMu.Lock()
+	defer journalMu.Unlock()
+	return a.savePositionLocked(positionKey, position, cursor, committed)
+}
+
+func (a *Archiver) savePositionLocked(positionKey string, position, cursor int, committed bool) error {
+	if a.savePosition != nil {
+		return a.savePosition(positionKey, position, cursor, committed)
+	}
+	return saveArchivePositionLocked(a.workspaceDir, positionKey, position, cursor, committed)
 }
 
 // Pending is what the next archive would send: the user and assistant text after the archived
@@ -134,24 +223,50 @@ func buildArchivePrompt(messages []TranscriptMessage) string {
 	return b.String()
 }
 
-func readArchivePositions(workspaceDir string) map[string]int {
-	positions := map[string]int{}
-	raw, err := os.ReadFile(ArchivePositionPath(workspaceDir))
-	if err != nil {
-		return positions
-	}
-	if err := json.Unmarshal(raw, &positions); err != nil {
-		return map[string]int{}
-	}
-	return positions
+// pendingArchivePosition is a position whose checkpoint may or may not have reached the
+// journal: it is written before the append and committed after it.
+type pendingArchivePosition struct {
+	Position int `json:"position"`
+	Cursor   int `json:"cursor"`
 }
 
-func saveArchivePosition(workspaceDir, positionKey string, position int) error {
-	journalMu.Lock()
-	defer journalMu.Unlock()
-	positions := readArchivePositions(workspaceDir)
-	positions[positionKey] = position
-	data, err := json.Marshal(positions)
+type archivePositionFile struct {
+	Committed map[string]int                    `json:"committed,omitempty"`
+	Pending   map[string]pendingArchivePosition `json:"pending,omitempty"`
+}
+
+// readArchivePositionFile reads the file as it is. A flat key-to-position object is the format
+// written before positions carried a pending cursor, and still loads as committed.
+func readArchivePositionFile(workspaceDir string) (map[string]int, map[string]pendingArchivePosition) {
+	positions := map[string]int{}
+	pending := map[string]pendingArchivePosition{}
+	raw, err := os.ReadFile(ArchivePositionPath(workspaceDir))
+	if err != nil {
+		return positions, pending
+	}
+	var file archivePositionFile
+	if err := json.Unmarshal(raw, &file); err == nil && (file.Committed != nil || file.Pending != nil) {
+		for key, position := range file.Committed {
+			positions[key] = position
+		}
+		for key, record := range file.Pending {
+			if record.Position > 0 && record.Cursor > 0 {
+				pending[key] = record
+			}
+		}
+		return positions, pending
+	}
+	var legacy map[string]int
+	if err := json.Unmarshal(raw, &legacy); err == nil {
+		for key, position := range legacy {
+			positions[key] = position
+		}
+	}
+	return positions, pending
+}
+
+func writeArchivePositionFile(workspaceDir string, positions map[string]int, pending map[string]pendingArchivePosition) error {
+	data, err := json.Marshal(archivePositionFile{Committed: positions, Pending: pending})
 	if err != nil {
 		return err
 	}
@@ -160,4 +275,50 @@ func saveArchivePosition(workspaceDir, positionKey string, position int) error {
 		return err
 	}
 	return AtomicWriteFile(path, append(data, '\n'), 0o644)
+}
+
+// saveArchivePositionLocked records one position. A pending write remembers the cursor the
+// checkpoint is about to take; a committed write makes the position final and clears the
+// pending record.
+func saveArchivePositionLocked(workspaceDir, positionKey string, position, cursor int, committed bool) error {
+	positions, pending := readArchivePositionFile(workspaceDir)
+	if committed {
+		positions[positionKey] = position
+		delete(pending, positionKey)
+	} else {
+		pending[positionKey] = pendingArchivePosition{Position: position, Cursor: cursor}
+	}
+	return writeArchivePositionFile(workspaceDir, positions, pending)
+}
+
+// readArchivePositions returns the position every timeline is archived up to. A pending position
+// whose checkpoint is in the journal is promoted: the checkpoint was appended and only its
+// commit write failed, so the next archive must not append it again. A pending position whose
+// checkpoint is missing never happened, and the committed position stands.
+func readArchivePositions(workspaceDir string) map[string]int {
+	journalMu.Lock()
+	defer journalMu.Unlock()
+
+	positions, pending := readArchivePositionFile(workspaceDir)
+	if len(pending) == 0 {
+		return positions
+	}
+	entries, err := readJournalLocked(workspaceDir)
+	if err != nil {
+		return positions
+	}
+	journalled := make(map[int]bool, len(entries))
+	for _, entry := range entries {
+		journalled[entry.Cursor] = true
+	}
+	for key, record := range pending {
+		if journalled[record.Cursor] {
+			positions[key] = record.Position
+		}
+		delete(pending, key)
+	}
+	if err := writeArchivePositionFile(workspaceDir, positions, pending); err != nil {
+		slog.Warn("chief: archive position recovery not persisted", "err", err)
+	}
+	return positions
 }

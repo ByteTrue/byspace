@@ -41,6 +41,9 @@ type TimelineItem struct {
 	// Trigger distinguishes manual and automatic compaction rows.
 	Trigger   string `json:"-"`
 	PreTokens int    `json:"-"`
+	// CompactionReason is why the provider compacted: "manual", "threshold" or "overflow". It is
+	// a daemon-side signal for the Chief archiver and stays off the wire.
+	CompactionReason string `json:"-"`
 }
 
 // TaskItem is one row of a todo item. Mirrors AgentTaskItem in web/src/protocol.

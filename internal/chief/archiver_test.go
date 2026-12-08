@@ -2,8 +2,10 @@ package chief
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -201,5 +203,253 @@ func TestArchiverRearchivesWhenTimelineShrank(t *testing.T) {
 	}
 	if len(prompts) != 2 || !strings.Contains(prompts[1], "fresh conversation") || strings.Contains(prompts[1], "old conversation") {
 		t.Fatalf("reset timeline was not archived from the start:\n%s", prompts[1])
+	}
+}
+
+// A checkpoint that reached the journal before the position write failed must not be journalled
+// a second time: the retry sees that the pending position's cursor is already in the journal.
+func TestArchiverDoesNotDuplicateCheckpointWhenPositionWriteFails(t *testing.T) {
+	ws := t.TempDir()
+	runs := 0
+	a := NewArchiver(ws, func(string) (string, error) {
+		runs++
+		return "[durable] the database is Postgres", nil
+	})
+	a.now = fixedClock
+	commitFailed := false
+	a.savePosition = func(positionKey string, position, cursor int, committed bool) error {
+		if committed && !commitFailed {
+			commitFailed = true
+			return errors.New("position write failed")
+		}
+		return saveArchivePositionLocked(ws, positionKey, position, cursor, committed)
+	}
+	timeline := []TranscriptMessage{
+		{Seq: 1, Role: "user", Text: "we decided to use Postgres"},
+		{Seq: 2, Role: "assistant", Text: "noted: Postgres it is"},
+	}
+
+	if _, err := a.Archive("agent-1", "main", timeline); err == nil {
+		t.Fatal("archive reported success although the position write failed")
+	}
+	entries, err := ReadJournal(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("journal has %d records after the failed archive, want 1", len(entries))
+	}
+
+	checkpoint, err := a.Archive("agent-1", "main", timeline)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if checkpoint != "" {
+		t.Fatalf("retry journalled %q a second time", checkpoint)
+	}
+	if runs != 1 {
+		t.Fatalf("archiver ran %d times, want 1", runs)
+	}
+	entries, _ = ReadJournal(ws)
+	if len(entries) != 1 {
+		t.Fatalf("retry duplicated the checkpoint: %#v", entries)
+	}
+
+	// The recovered position still moves on: the next message is archived as the delta.
+	grown := append(append([]TranscriptMessage(nil), timeline...), TranscriptMessage{Seq: 3, Role: "user", Text: "also keep the migration order"})
+	if _, err := a.Archive("agent-1", "main", grown); err != nil {
+		t.Fatal(err)
+	}
+	if runs != 2 {
+		t.Fatalf("archiver ran %d times, want 2", runs)
+	}
+	entries, _ = ReadJournal(ws)
+	if len(entries) != 2 || entries[0].Cursor != 1 || entries[1].Cursor != 2 {
+		t.Fatalf("journal after the delta = %#v", entries)
+	}
+}
+
+// The other half of the same edge: a pending position whose checkpoint never reached the
+// journal is not a position. The next archive offers the conversation again.
+func TestArchiverRerunsWhenPendingCheckpointNeverReachedTheJournal(t *testing.T) {
+	ws := t.TempDir()
+	var prompts []string
+	a := NewArchiver(ws, func(prompt string) (string, error) {
+		prompts = append(prompts, prompt)
+		return "[durable] the database is Postgres", nil
+	})
+	a.now = fixedClock
+	timeline := []TranscriptMessage{{Seq: 1, Role: "user", Text: "we decided to use Postgres"}}
+
+	// A directory where the journal belongs makes the append fail after the position was written.
+	if err := os.MkdirAll(JournalPath(ws), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Archive("agent-1", "main", timeline); err == nil {
+		t.Fatal("archive reported success although the checkpoint could not be journalled")
+	}
+	if err := os.Remove(JournalPath(ws)); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := a.Archive("agent-1", "main", timeline); err != nil {
+		t.Fatal(err)
+	}
+	if len(prompts) != 2 || !strings.Contains(prompts[1], "we decided to use Postgres") {
+		t.Fatalf("archiver ran %d times and the retry lost the conversation", len(prompts))
+	}
+	entries, err := ReadJournal(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("journal has %d records, want 1: %#v", len(entries), entries)
+	}
+	if got := readArchivePositions(ws)["agent-1"]; got != 1 {
+		t.Fatalf("archived position = %d, want 1", got)
+	}
+}
+
+// /new, a compaction end and /compact can all archive one session at once. Each archive reads
+// the timeline only after the previous one has finished, so no message is offered twice and the
+// checkpoints stay in order.
+func TestArchiveLiveSerializesConcurrentArchivesOfOneSession(t *testing.T) {
+	ws := t.TempDir()
+	var promptMu sync.Mutex
+	var prompts []string
+	a := NewArchiver(ws, func(prompt string) (string, error) {
+		promptMu.Lock()
+		prompts = append(prompts, prompt)
+		promptMu.Unlock()
+		return "[ephemeral] working state", nil
+	})
+	a.now = fixedClock
+
+	var timelineMu sync.Mutex
+	timeline := []TranscriptMessage{
+		{Seq: 1, Role: "user", Text: "first"},
+		{Seq: 2, Role: "assistant", Text: "second"},
+	}
+	reads := make(chan struct{}, 2)
+	release := make(chan struct{})
+	provider := func() []TranscriptMessage {
+		timelineMu.Lock()
+		snapshot := append([]TranscriptMessage(nil), timeline...)
+		timelineMu.Unlock()
+		reads <- struct{}{}
+		<-release
+		return snapshot
+	}
+
+	done := make(chan error, 2)
+	go func() {
+		_, err := a.ArchiveLive("agent-1", "main", provider)
+		done <- err
+	}()
+	<-reads
+	go func() {
+		_, err := a.ArchiveLive("agent-1", "main", provider)
+		done <- err
+	}()
+	select {
+	case <-reads:
+		t.Fatal("the second archive read the timeline while the first one was still running")
+	case <-time.After(100 * time.Millisecond):
+	}
+	timelineMu.Lock()
+	timeline = append(timeline, TranscriptMessage{Seq: 3, Role: "user", Text: "third"})
+	timelineMu.Unlock()
+	close(release)
+	for i := 0; i < 2; i++ {
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	promptMu.Lock()
+	defer promptMu.Unlock()
+	if len(prompts) != 2 {
+		t.Fatalf("archiver ran %d times, want 2", len(prompts))
+	}
+	if !strings.Contains(prompts[0], "first") || !strings.Contains(prompts[0], "second") || strings.Contains(prompts[0], "third") {
+		t.Fatalf("first prompt = %s", prompts[0])
+	}
+	if !strings.Contains(prompts[1], "third") || strings.Contains(prompts[1], "first") {
+		t.Fatalf("second prompt is not the delta: %s", prompts[1])
+	}
+	entries, err := ReadJournal(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 2 || entries[0].Cursor != 1 || entries[1].Cursor != 2 {
+		t.Fatalf("journal = %#v", entries)
+	}
+}
+
+// The entry cap is a property of the journal, not of one caller: an archiver answer that runs past
+// the cap is truncated the same way AppendCheckpoint truncates one.
+func TestArchiverTruncatesOversizedCheckpoint(t *testing.T) {
+	ws := t.TempDir()
+	oversized := strings.Repeat("记", journalEntryMaxChars+5_000)
+	a := NewArchiver(ws, func(string) (string, error) { return oversized, nil })
+	a.now = fixedClock
+
+	if _, err := a.Archive("agent-1", "main", []TranscriptMessage{{Seq: 1, Role: "user", Text: "hi"}}); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := ReadJournal(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("an oversized checkpoint became %d entries: %#v", len(entries), entries)
+	}
+	kept := entries[0].Content
+	if got := len([]rune(kept)); got > journalEntryMaxChars {
+		t.Fatalf("entry holds %d characters, cap is %d", got, journalEntryMaxChars)
+	}
+	if !strings.HasSuffix(kept, journalTruncatedMarker) {
+		t.Fatalf("truncation is not visible in the entry: %q", kept[len(kept)-40:])
+	}
+}
+
+// The per-session archive lock is released with its last holder; the map must not remember every
+// session the daemon ever archived.
+func TestArchiveLocksDoNotOutliveTheirArchives(t *testing.T) {
+	ws := t.TempDir()
+	a := NewArchiver(ws, func(string) (string, error) { return "[ephemeral] working state", nil })
+	a.now = fixedClock
+	timeline := func() []TranscriptMessage {
+		return []TranscriptMessage{{Seq: 1, Role: "user", Text: "hello"}}
+	}
+
+	var wg sync.WaitGroup
+	errs := make(chan error, 8)
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			_, err := a.ArchiveLive(fmt.Sprintf("agent-%d", i), "main", timeline)
+			errs <- err
+		}(i)
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	kept := 0
+	archiveLocksMu.Lock()
+	for key := range archiveLocks {
+		if strings.Contains(key, ExpandPath(ws)) {
+			kept++
+		}
+	}
+	archiveLocksMu.Unlock()
+	if kept != 0 {
+		t.Fatalf("%d archive locks outlived their archives", kept)
 	}
 }

@@ -3586,6 +3586,17 @@ func (s *Server) loadAgent(agentID string) (*managedPi, error) {
 	return s.startOrGetPiAgent(*rec)
 }
 
+// chiefProtectedPaths are the files a Chief session may read but never write: the journal, its
+// cursors and the archive position. The generated pi extension blocks a tool call that writes
+// one of them, so only the runtime ever does.
+func (s *Server) chiefProtectedPaths(rec store.AgentRecord) []string {
+	if s.chief == nil || !s.chief.isHomeAgent(rec) {
+		return nil
+	}
+	ws := s.chief.workspaceDir()
+	return []string{chief.JournalPath(ws), chief.CursorPath(ws), chief.DreamCursorPath(ws), chief.ArchivePositionPath(ws)}
+}
+
 func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 	s.mu.Lock()
 	if s.closing {
@@ -3648,6 +3659,7 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 		HomeDir:          s.homeDir,
 		NoSession:        rec.Labels[agentlabels.ChiefEphemeralSessionLabel] == "true",
 		DisableTools:     rec.Labels[agentlabels.ChiefNoToolsLabel] == "true",
+		ProtectedPaths:   s.chiefProtectedPaths(rec),
 	})
 	if err != nil {
 		return nil, err
