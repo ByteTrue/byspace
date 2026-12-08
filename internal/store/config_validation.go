@@ -283,6 +283,16 @@ func validateChiefConfig(raw any) error {
 		}
 	}
 
+	// The idle archive window, canonical key and documented alias. 0 is legal here — it turns idle
+	// archiving off — so unlike the heartbeat and dream intervals it only has to be non-negative.
+	for _, windowField := range []string{"sessionTtlMinutes", "idleCompactAfterMinutes"} {
+		if val, ok := chief[windowField]; ok && val != nil {
+			if _, ok := toNonNegativeIntValue(val); !ok {
+				return fmt.Errorf("chief.%s: must be a non-negative integer", windowField)
+			}
+		}
+	}
+
 	if rawTelegram, ok := chief["telegram"]; ok && rawTelegram != nil {
 		if err := validateChiefTelegram(rawTelegram); err != nil {
 			return err
@@ -401,6 +411,22 @@ func toPositiveIntValue(value any) (int, bool) {
 		return int(v), v > 0
 	case float64:
 		if math.IsNaN(v) || math.IsInf(v, 0) || v <= 0 || v != math.Trunc(v) {
+			return 0, false
+		}
+		return int(v), true
+	default:
+		return 0, false
+	}
+}
+
+func toNonNegativeIntValue(value any) (int, bool) {
+	switch v := value.(type) {
+	case int:
+		return v, v >= 0
+	case int64:
+		return int(v), v >= 0
+	case float64:
+		if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 || v != math.Trunc(v) {
 			return 0, false
 		}
 		return int(v), true

@@ -37,6 +37,10 @@ type chiefBridge struct {
 	telegram     *chief.TelegramPlatform
 	streams      map[string]*chiefTelegramStream
 	closed       bool
+	// now is the clock the bridge stamps activity with. Tests inject one.
+	now func() time.Time
+	// lastActivity is when each Chief session last saw activity, per agent id.
+	lastActivity map[string]time.Time
 	// archiveRunner runs one tool-less archiver turn. Nil uses the real throwaway Pi session.
 	archiveRunner func(prompt string) (string, error)
 }
@@ -71,8 +75,10 @@ type chiefTelegramStream struct {
 
 func newChiefBridge(srv *Server) *chiefBridge {
 	b := &chiefBridge{
-		srv:     srv,
-		streams: make(map[string]*chiefTelegramStream),
+		srv:          srv,
+		streams:      make(map[string]*chiefTelegramStream),
+		now:          time.Now,
+		lastActivity: make(map[string]time.Time),
 	}
 	return b
 }
@@ -462,6 +468,7 @@ func (b *chiefBridge) OnWebPromptSubmitted(rec store.AgentRecord, text string) {
 	if trimmed == "" {
 		return
 	}
+	b.noteActivity(rec.ID)
 	sessionKey := rec.Labels[agentlabels.ChiefSessionKeyLabel]
 	if sessionKey == "" {
 		sessionKey = "main"
@@ -635,6 +642,7 @@ func (b *chiefBridge) handleTelegramPaired(userID string, chatID int64, sessionK
 }
 
 func (b *chiefBridge) OnAgentStreamItem(rec store.AgentRecord, item sdk.TimelineItem) {
+	b.noteActivity(rec.ID)
 	if compactionLostContext(item) {
 		b.archiveCompactedAgent(rec)
 	}
@@ -709,6 +717,7 @@ func (b *chiefBridge) flushTelegramPreview(tg *chief.TelegramPlatform, st *chief
 }
 
 func (b *chiefBridge) OnAgentTurnCompleted(rec store.AgentRecord, finalText string) {
+	b.noteActivity(rec.ID)
 	b.mu.Lock()
 	st := b.streams[rec.ID]
 	delete(b.streams, rec.ID)
@@ -743,6 +752,7 @@ func (b *chiefBridge) OnAgentTurnCompleted(rec store.AgentRecord, finalText stri
 }
 
 func (b *chiefBridge) OnAgentTurnFailed(rec store.AgentRecord, errMsg string) {
+	b.noteActivity(rec.ID)
 	b.mu.Lock()
 	st := b.streams[rec.ID]
 	delete(b.streams, rec.ID)
@@ -769,6 +779,7 @@ func (b *chiefBridge) OnAgentTurnFailed(rec store.AgentRecord, errMsg string) {
 }
 
 func (b *chiefBridge) OnAgentTurnCanceled(rec store.AgentRecord) {
+	b.noteActivity(rec.ID)
 	b.mu.Lock()
 	st := b.streams[rec.ID]
 	delete(b.streams, rec.ID)
@@ -796,6 +807,7 @@ func (b *chiefBridge) handleTelegramPrompt(p chiefCommandPlatform, msg *chief.Te
 }
 
 func (b *chiefBridge) handleTelegramText(p chiefCommandPlatform, msg *chief.TelegramMessage, dispatchCommand bool) {
+	b.noteTelegramActivity(msg.SessionKey)
 	text := strings.TrimSpace(msg.Content)
 	if dispatchCommand && strings.HasPrefix(text, "/") && len(msg.Images) == 0 && len(msg.Files) == 0 {
 		if b.handleTelegramCommand(p, msg, text) {
@@ -1639,6 +1651,7 @@ func (b *chiefBridge) promptMainSession(mp *managedPi, prompt string, muteTelegr
 
 func (b *chiefBridge) runChiefTurn(ctx context.Context, mp *managedPi, prompt string, muteTelegram bool) (string, error) {
 	rec := mp.record
+	b.noteActivity(rec.ID)
 	doneCh := make(chan chiefTurnResult, 1)
 	stream := &chiefTelegramStream{
 		agentID:        rec.ID,

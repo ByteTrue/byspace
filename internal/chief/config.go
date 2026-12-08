@@ -2,6 +2,7 @@ package chief
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -29,18 +30,34 @@ type DreamConfig struct {
 	MinEntries    int  `json:"minEntries"`
 }
 
+// DefaultSessionTTLMinutes is how long a Chief session may sit without any activity before it
+// archives a checkpoint on its own.
+const DefaultSessionTTLMinutes = 15
+
+const (
+	// SessionTTLMinutesKey is the canonical config key of the idle archive window.
+	SessionTTLMinutesKey = "sessionTtlMinutes"
+	// SessionTTLMinutesAliasKey is the documented alias of SessionTTLMinutesKey, kept so a config
+	// written against the old spelling keeps working. It is read but never written back.
+	SessionTTLMinutesAliasKey = "idleCompactAfterMinutes"
+)
+
 type Config struct {
-	Workspace       string          `json:"workspace,omitempty"`
-	Provider        string          `json:"provider"`
-	ProviderOptions map[string]any  `json:"providerOptions,omitempty"`
-	Model           string          `json:"model,omitempty"`
-	Thinking        string          `json:"thinkingOptionId,omitempty"`
-	Mode            string          `json:"modeId,omitempty"`
-	Timezone        string          `json:"timezone,omitempty"`
-	TimezoneMode    string          `json:"timezoneMode,omitempty"`
-	Telegram        TelegramConfig  `json:"telegram"`
-	Heartbeat       HeartbeatConfig `json:"heartbeat"`
-	Dream           DreamConfig     `json:"dream"`
+	Workspace       string         `json:"workspace,omitempty"`
+	Provider        string         `json:"provider"`
+	ProviderOptions map[string]any `json:"providerOptions,omitempty"`
+	Model           string         `json:"model,omitempty"`
+	Thinking        string         `json:"thinkingOptionId,omitempty"`
+	Mode            string         `json:"modeId,omitempty"`
+	Timezone        string         `json:"timezone,omitempty"`
+	TimezoneMode    string         `json:"timezoneMode,omitempty"`
+	// SessionTTLMinutes is the idle archive window in minutes: a Chief session with no activity for
+	// this long archives a checkpoint without compacting its provider context. 0 turns idle
+	// archiving off. Configured as sessionTtlMinutes, or as the alias idleCompactAfterMinutes.
+	SessionTTLMinutes int             `json:"sessionTtlMinutes"`
+	Telegram          TelegramConfig  `json:"telegram"`
+	Heartbeat         HeartbeatConfig `json:"heartbeat"`
+	Dream             DreamConfig     `json:"dream"`
 }
 
 func DefaultConfig() Config {
@@ -50,6 +67,8 @@ func DefaultConfig() Config {
 		Thinking:     "medium",
 		Mode:         "yolo",
 		TimezoneMode: TimezoneModeAuto,
+
+		SessionTTLMinutes: DefaultSessionTTLMinutes,
 		Telegram: TelegramConfig{
 			Enabled:       false,
 			Token:         "",
@@ -124,6 +143,7 @@ func ParseConfigMap(raw map[string]any) Config {
 	if v, ok := raw["timezone"].(string); ok {
 		cfg.Timezone = strings.TrimSpace(v)
 	}
+	cfg.SessionTTLMinutes = parseSessionTTLMinutes(raw, cfg.SessionTTLMinutes)
 
 	if tgRaw, ok := raw["telegram"].(map[string]any); ok && tgRaw != nil {
 		if v, ok := tgRaw["enabled"].(bool); ok {
@@ -213,6 +233,41 @@ func ParseConfigMap(raw map[string]any) Config {
 	return cfg
 }
 
+// parseSessionTTLMinutes reads the idle archive window from the canonical key or its documented
+// alias; the canonical key wins when both are usable. Config validation refuses anything but a
+// non-negative integer, so a value that is not one (a hand-edited file) leaves the fallback in
+// place instead of turning into a window that never elapses or one that elapses instantly.
+func parseSessionTTLMinutes(raw map[string]any, fallback int) int {
+	for _, key := range []string{SessionTTLMinutesKey, SessionTTLMinutesAliasKey} {
+		value, present := raw[key]
+		if !present {
+			continue
+		}
+		if minutes, ok := nonNegativeIntValue(value); ok {
+			return minutes
+		}
+	}
+	return fallback
+}
+
+func nonNegativeIntValue(value any) (int, bool) {
+	switch v := value.(type) {
+	case int:
+		return v, v >= 0
+	case int64:
+		if v < 0 || v > math.MaxInt32 {
+			return 0, false
+		}
+		return int(v), true
+	case float64:
+		if v < 0 || v > math.MaxInt32 || v != math.Trunc(v) {
+			return 0, false
+		}
+		return int(v), true
+	}
+	return 0, false
+}
+
 func (c Config) ToMap() map[string]any {
 	tg := map[string]any{
 		"enabled":       c.Telegram.Enabled,
@@ -229,11 +284,12 @@ func (c Config) ToMap() map[string]any {
 		tg["defaultSessionKey"] = c.Telegram.DefaultSessionKey
 	}
 	cfg := map[string]any{
-		"provider": NormalizeProvider(c.Provider),
-		"model":    c.Model,
-		"thinking": c.Thinking,
-		"mode":     c.Mode,
-		"telegram": tg,
+		"provider":           NormalizeProvider(c.Provider),
+		"model":              c.Model,
+		"thinking":           c.Thinking,
+		"mode":               c.Mode,
+		SessionTTLMinutesKey: c.SessionTTLMinutes,
+		"telegram":           tg,
 		"heartbeat": map[string]any{
 			"enabled":      c.Heartbeat.Enabled,
 			"intervalMins": c.Heartbeat.IntervalMins,

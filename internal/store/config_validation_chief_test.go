@@ -84,6 +84,18 @@ func TestValidateEffectiveDaemonConfigAcceptsValidMergedPatches(t *testing.T) {
 			patch: map[string]any{"chief": map[string]any{"timezone": "", "timezoneMode": "auto"}},
 		},
 		{
+			name:  "chief idle archive window",
+			patch: map[string]any{"chief": map[string]any{"sessionTtlMinutes": 5}},
+		},
+		{
+			name:  "chief idle archive window through its alias",
+			patch: map[string]any{"chief": map[string]any{"idleCompactAfterMinutes": 7}},
+		},
+		{
+			name:  "chief idle archive window of zero turns it off",
+			patch: map[string]any{"chief": map[string]any{"sessionTtlMinutes": 0}},
+		},
+		{
 			name:   "served scripted provider toggle",
 			patch:  map[string]any{"providers": map[string]any{"mock": map[string]any{"enabled": false}}},
 			served: map[string]bool{"mock": true},
@@ -161,6 +173,31 @@ func TestValidateEffectiveDaemonConfigRejectsInvalidChiefShapes(t *testing.T) {
 			name:  "non-string chief timezone mode",
 			patch: map[string]any{"chief": map[string]any{"timezoneMode": true}},
 			want:  "chief.timezoneMode",
+		},
+		{
+			name:  "negative chief idle archive window",
+			patch: map[string]any{"chief": map[string]any{"sessionTtlMinutes": -1}},
+			want:  "chief.sessionTtlMinutes",
+		},
+		{
+			name:  "fractional chief idle archive window",
+			patch: map[string]any{"chief": map[string]any{"sessionTtlMinutes": 1.5}},
+			want:  "chief.sessionTtlMinutes",
+		},
+		{
+			name:  "non-numeric chief idle archive window",
+			patch: map[string]any{"chief": map[string]any{"sessionTtlMinutes": "15"}},
+			want:  "chief.sessionTtlMinutes",
+		},
+		{
+			name:  "negative chief idle archive window alias",
+			patch: map[string]any{"chief": map[string]any{"idleCompactAfterMinutes": -1}},
+			want:  "chief.idleCompactAfterMinutes",
+		},
+		{
+			name:  "fractional chief idle archive window alias",
+			patch: map[string]any{"chief": map[string]any{"idleCompactAfterMinutes": 0.5}},
+			want:  "chief.idleCompactAfterMinutes",
 		},
 	}
 
