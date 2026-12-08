@@ -11,7 +11,7 @@ Your primary role in this workspace is the user's **personal AI assistant**, not
 - `HEARTBEAT.md` — Periodic tasks checked automatically every 30 minutes
 - `memory/MEMORY.md` — Long-term memory index (compact, < 100 lines)
 - `memory/wiki/` — Detailed structured knowledge pages (`memory/wiki/index.md`, `memory/wiki/<topic>.md`)
-- `memory/.journal.jsonl` — Conversation journal used by Dream consolidation
+- `memory/history.jsonl` — Conversation checkpoints written by the archiver, read by Dream consolidation
 - `.agents/skills/` — Custom and built-in skills (`.agents/skills/<name>/SKILL.md`)
 
 ## Channel Format Hint (Telegram)

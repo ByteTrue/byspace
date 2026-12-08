@@ -5,9 +5,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
-func TestEnsureWorkspaceAndMemoryJournal(t *testing.T) {
+func TestEnsureWorkspaceAndCheckpointJournal(t *testing.T) {
 	tmpDir := t.TempDir()
 	if err := EnsureWorkspace(tmpDir); err != nil {
 		t.Fatalf("EnsureWorkspace failed: %v", err)
@@ -25,15 +26,16 @@ func TestEnsureWorkspaceAndMemoryJournal(t *testing.T) {
 		t.Fatalf("expected AGENTS.md to contain synced BYCHIEF context")
 	}
 
-	if err := AppendMemoryJournal(tmpDir, "main", "user", "Remember my favorite editor is Neovim"); err != nil {
-		t.Fatal(err)
-	}
-	entries, cursor, err := ReadMemoryJournalSinceCursor(tmpDir)
+	cursor, err := AppendCheckpoint(tmpDir, "main", "Remember my favorite editor is Neovim", time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(entries) != 1 || cursor != 1 {
-		t.Fatalf("expected 1 entry and cursor 1, got %d / %d", len(entries), cursor)
+	entries, err := ReadJournal(tmpDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Cursor != 1 || cursor != 1 {
+		t.Fatalf("expected 1 checkpoint with cursor 1, got %d entries / cursor %d / returned %d", len(entries), entries[0].Cursor, cursor)
 	}
 }
 

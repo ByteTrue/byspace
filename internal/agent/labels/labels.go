@@ -15,6 +15,9 @@ const (
 	ChiefSessionKeyLabel = "byspace.chief-session-key"
 	// ChiefEphemeralSessionLabel marks a temporary scheduler session that is deleted after its turn.
 	ChiefEphemeralSessionLabel = "byspace.chief-ephemeral"
+	// ChiefNoToolsLabel marks a session that must run with no tools at all. The launcher enforces
+	// it (empty active tool set plus a tool-call guard), so it is never a prompt instruction.
+	ChiefNoToolsLabel = "byspace.chief-no-tools"
 )
 
 // IsReservedLabel reports whether a label key is daemon-owned and must not be set or cleared by clients.
@@ -24,6 +27,7 @@ func IsReservedLabel(key string) bool {
 		normalized == ChiefMainSessionLabel ||
 		normalized == ChiefSessionKeyLabel ||
 		normalized == ChiefEphemeralSessionLabel ||
+		normalized == ChiefNoToolsLabel ||
 		strings.HasPrefix(normalized, ScheduleLabelPrefix)
 }
 

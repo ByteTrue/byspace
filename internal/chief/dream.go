@@ -102,9 +102,17 @@ func (ds *DreamScheduler) Run(force bool) (string, error) {
 		ds.mu.Unlock()
 	}()
 
-	entries, newCursor, err := ReadMemoryJournalSinceCursor(ds.workspaceDir)
+	cursor, err := ReadDreamCursor(ds.workspaceDir)
 	if err != nil {
 		return "", err
+	}
+	entries, err := ReadJournalSinceCursor(ds.workspaceDir, cursor)
+	if err != nil {
+		return "", err
+	}
+	newCursor := cursor
+	if len(entries) > 0 {
+		newCursor = entries[len(entries)-1].Cursor
 	}
 	if !force && len(entries) < ds.minEntries {
 		slog.Debug("dream: not enough new journal entries, skipping", "entries", len(entries), "min", ds.minEntries)
@@ -123,7 +131,11 @@ func (ds *DreamScheduler) Run(force bool) (string, error) {
 			if len([]rune(content)) > 1500 {
 				content = string([]rune(content)[:1500]) + "...(truncated)"
 			}
-			sb.WriteString(fmt.Sprintf("- [%s] (%s) **%s**: %s\n", e.Timestamp, e.SessionKey, e.Role, content))
+			line := fmt.Sprintf("- [cursor %d] [%s]", e.Cursor, e.Timestamp)
+			if e.SessionKey != "" {
+				line += fmt.Sprintf(" (%s)", e.SessionKey)
+			}
+			sb.WriteString(line + ": " + content + "\n")
 		}
 	}
 
@@ -150,7 +162,8 @@ func (ds *DreamScheduler) Run(force bool) (string, error) {
 func (ds *DreamScheduler) Status() DreamStatus {
 	ds.mu.Lock()
 	defer ds.mu.Unlock()
-	entries, cursor, _ := ReadMemoryJournalSinceCursor(ds.workspaceDir)
+	cursor, _ := ReadDreamCursor(ds.workspaceDir)
+	entries, _ := ReadJournalSinceCursor(ds.workspaceDir, cursor)
 	var last string
 	if !ds.lastRun.IsZero() {
 		last = ds.lastRun.Format(time.RFC3339)

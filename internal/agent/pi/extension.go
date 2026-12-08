@@ -156,7 +156,29 @@ export default function byspaceIntegration(pi) {
 type ExtensionOptions struct {
 	SystemPrompt string
 	MCPServers   map[string]sdk.MCPServerConfig
+	// DisableTools makes the session tool-less. It is enforced by the extension — the active
+	// tool set is emptied and every tool call is blocked — never by prompt wording.
+	DisableTools bool
 }
+
+// piToolGuard is injected into a tool-less session's extension. setActiveTools empties the
+// active set; the tool_call handler is the hard backstop for anything still reachable (tools a
+// script can call directly, nested calls).
+const piToolGuard = `  const byspaceDisableEveryTool = () => {
+    if (typeof pi.setActiveTools === "function") {
+      pi.setActiveTools([]);
+    }
+  };
+  byspaceDisableEveryTool();
+  pi.on("before_agent_start", async () => {
+    byspaceDisableEveryTool();
+  });
+  pi.on("tool_call", async () => ({
+    block: true,
+    reason: "This BySpace session runs with every tool disabled.",
+    terminate: true,
+  }));
+`
 
 var piMCPName = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
@@ -203,10 +225,18 @@ func piMCPRegistrations(servers map[string]sdk.MCPServerConfig) (string, error) 
 func WriteIntegrationExtension(opts ExtensionOptions) (string, func(), error) {
 	// An explicit override wins, which is how a user can inspect or patch the bridge.
 	if override := strings.TrimSpace(os.Getenv("BYSPACE_PI_EXTENSION_PATH")); override != "" {
+		if opts.DisableTools {
+			return "", nil, fmt.Errorf("pi cannot disable every tool while BYSPACE_PI_EXTENSION_PATH is set: the override carries no guard")
+		}
 		return override, func() {}, nil
 	}
 
 	source := piIntegrationExtension
+	if opts.DisableTools {
+		source = strings.Replace(source,
+			"export default function byspaceIntegration(pi) {",
+			"export default function byspaceIntegration(pi) {\n"+piToolGuard, 1)
+	}
 	if len(opts.MCPServers) > 0 {
 		registrations, err := piMCPRegistrations(opts.MCPServers)
 		if err != nil {
