@@ -10,14 +10,25 @@ export const McpHubCapabilitiesSchema = z.object({
   webSearch: z.boolean(),
 });
 
+// Custom request headers count as secrets, since gateways take keys in them: the view names the
+// stored headers, and a save sends the whole header set with an intent per name. A name left out
+// is dropped, and "keep" needs a stored value.
+export const McpHubHeaderStatesSchema = z.record(z.string(), McpHubSecretStateSchema);
+
+// Vision's vendor. `api` is one of the four vision protocols, or "" while Vision is unconfigured.
+export const McpHubVisionSettingsSchema = z.object({
+  api: z.string(),
+  baseUrl: z.string(),
+  model: z.string(),
+  apiKey: McpHubSecretStateSchema,
+  headers: McpHubHeaderStatesSchema,
+});
+
 // The Image capability: image vendors with the default vendor, model and resolution, and the
-// video vendor. Custom header values are secrets too: vendors that authenticate with a custom
-// header carry the key there.
+// video vendor.
 export const MCP_HUB_IMAGE_APIS = ["openai", "gemini", "dashscope", "ark", "openrouter"] as const;
 export const MCP_HUB_IMAGE_RESOLUTIONS = ["1K", "2K", "4K", "auto"] as const;
 export const MCP_HUB_VIDEO_APIS = ["openai-videos", "ark"] as const;
-
-export const McpHubHeadersStateSchema = z.record(z.string(), McpHubSecretStateSchema);
 
 const McpHubImageDefaultSchema = z.object({
   vendor: z.string(),
@@ -34,7 +45,7 @@ export const McpHubImageSettingsSchema = z.object({
       api: z.enum(MCP_HUB_IMAGE_APIS),
       baseUrl: z.string(),
       apiKey: McpHubSecretStateSchema,
-      headers: McpHubHeadersStateSchema,
+      headers: McpHubHeaderStatesSchema,
     }),
   ),
 });
@@ -46,7 +57,7 @@ export const McpHubVideoSettingsSchema = z.object({
   apiKey: McpHubSecretStateSchema,
   model: z.string(),
   outputDir: z.string(),
-  headers: McpHubHeadersStateSchema,
+  headers: McpHubHeaderStatesSchema,
 });
 
 export const McpHubSettingsSchema = z.object({
@@ -58,6 +69,7 @@ export const McpHubSettingsSchema = z.object({
     // The web fetch proxy counts as a secret because its URL may carry credentials.
     proxy: McpHubSecretStateSchema,
   }),
+  vision: McpHubVisionSettingsSchema,
   image: McpHubImageSettingsSchema,
   video: McpHubVideoSettingsSchema,
 });
@@ -69,8 +81,15 @@ export const McpHubSecretIntentSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("clear") }),
 ]);
 
-// A save names every custom header to keep: a header left out is removed.
 export const McpHubHeaderIntentsSchema = z.record(z.string(), McpHubSecretIntentSchema);
+
+export const McpHubVisionUpdateSchema = z.object({
+  api: z.string(),
+  baseUrl: z.string(),
+  model: z.string(),
+  apiKey: McpHubSecretIntentSchema,
+  headers: McpHubHeaderIntentsSchema,
+});
 
 // The image section of a save replaces the vendor set: a vendor left out is removed with its key.
 // The default must name one of the vendors.
@@ -121,6 +140,7 @@ export const McpHubConfigSetRequestSchema = z.object({
       proxy: McpHubSecretIntentSchema,
     })
     .optional(),
+  vision: McpHubVisionUpdateSchema.optional(),
   image: McpHubImageUpdateSchema.optional(),
   video: McpHubVideoUpdateSchema.optional(),
 });
@@ -147,6 +167,8 @@ export const McpHubConfigSetResponseSchema = z.object({
 
 export type McpHubSettings = z.infer<typeof McpHubSettingsSchema>;
 export type McpHubSecretIntent = z.infer<typeof McpHubSecretIntentSchema>;
+export type McpHubVisionSettings = z.infer<typeof McpHubVisionSettingsSchema>;
+export type McpHubVisionUpdate = z.infer<typeof McpHubVisionUpdateSchema>;
 export type McpHubImageSettings = z.infer<typeof McpHubImageSettingsSchema>;
 export type McpHubVideoSettings = z.infer<typeof McpHubVideoSettingsSchema>;
 export type McpHubImageApi = (typeof MCP_HUB_IMAGE_APIS)[number];

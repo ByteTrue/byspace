@@ -4,7 +4,18 @@ import type {
   McpHubSecretIntent,
   McpHubSettings,
 } from "@/protocol/mcp-hub/rpc-schemas";
-import { urlError, type McpHubFieldError } from "./mcp-hub-field-validation";
+import { mcpHubUrlError } from "./mcp-hub-url";
+import { newHeaderEdit, removeHeader, setHeaderName, setHeaderValue } from "./mcp-hub-headers";
+import {
+  type McpHubVisionEdit,
+  type McpHubVisionFormState,
+  UNCONFIGURED_VISION,
+  visionDirty,
+  visionEditFrom,
+  visionFormState,
+  visionUpdate,
+  visionValid,
+} from "./mcp-hub-vision-form";
 import {
   applyImageAction,
   deriveImageSection,
@@ -15,8 +26,6 @@ import {
   type McpHubImageEdits,
   type McpHubImageSection,
 } from "./mcp-hub-image-form";
-
-export type { McpHubFieldError } from "./mcp-hub-field-validation";
 
 // The MCP Hub settings form. Secrets are write-only: the daemon reports only whether each one is
 // stored, and a save says per secret whether to keep, replace or clear it.
@@ -83,6 +92,8 @@ export interface McpHubSecretField {
   value: string;
 }
 
+export type McpHubFieldError = "invalidUrl" | "required";
+
 export interface McpHubVendorRow {
   vendor: string;
   needsKey: boolean;
@@ -98,6 +109,7 @@ export interface McpHubFormState {
   availableVendors: string[];
   proxy: McpHubSecretField;
   proxyError: McpHubFieldError | null;
+  vision: McpHubVisionFormState;
   connectEntry: string | null;
   setupPrompts: McpHubConfigPayload["setupPrompts"];
   dirty: boolean;
@@ -129,6 +141,16 @@ export interface McpHubFormModel {
   setProxy: (value: string) => void;
   clearProxy: () => void;
   keepProxy: () => void;
+  setVisionApi: (api: string) => void;
+  setVisionBaseUrl: (value: string) => void;
+  setVisionModel: (value: string) => void;
+  setVisionKey: (value: string) => void;
+  clearVisionKey: () => void;
+  keepVisionKey: () => void;
+  addVisionHeader: () => void;
+  setVisionHeaderName: (id: string, name: string) => void;
+  setVisionHeaderValue: (id: string, value: string) => void;
+  removeVisionHeader: (id: string) => void;
   discard: () => void;
   // Returns the update to send, or null when there is nothing to save; marks the form saving.
   startSave: () => McpHubFormUpdate | null;
@@ -149,6 +171,7 @@ interface Edits {
   baseUrls: Record<string, string>;
   apiKeys: Record<string, SecretEdit>;
   proxy: SecretEdit;
+  vision: McpHubVisionEdit;
   image: McpHubImageEdits;
 }
 
@@ -161,6 +184,7 @@ function editsFrom(settings: McpHubSettings): Edits {
     baseUrls: { ...settings.web.baseUrls },
     apiKeys: {},
     proxy: KEEP,
+    vision: visionEditFrom(settings.vision),
     image: imageEditsFrom(settings.image, settings.video),
   };
 }
@@ -186,7 +210,7 @@ function baseUrlError(vendor: string, baseUrl: string): McpHubFieldError | null 
   if (!trimmed) {
     return vendor === "searxng" ? "required" : null;
   }
-  return urlError(trimmed, false);
+  return mcpHubUrlError(trimmed, false);
 }
 
 function secretIntent(edit: SecretEdit): McpHubSecretIntent {
@@ -198,6 +222,16 @@ function secretIntent(edit: SecretEdit): McpHubSecretIntent {
 
 function secretEdit(value: string): SecretEdit {
   return value === "" ? KEEP : { action: "replace", value };
+}
+
+function imageSectionOf(current: Edits | null): McpHubImageSection {
+  return deriveImageSection(current?.image ?? emptyImageEdits());
+}
+
+// The Image section only blocks a save while Image is on; while it is off it is neither shown
+// nor sent.
+function imageSectionValid(current: Edits | null, image: McpHubImageSection): boolean {
+  return !current?.capabilities.image || image.valid;
 }
 
 export function openMcpHubForm(): McpHubFormModel {
@@ -235,6 +269,7 @@ export function openMcpHubForm(): McpHubFormModel {
       !sameRecord(savedBaseUrls(edits.baseUrls), savedBaseUrls(baseline.web.baseUrls)) ||
       edits.proxy.action !== "keep" ||
       Object.values(edits.apiKeys).some((edit) => edit.action !== "keep") ||
+      visionDirty(baseline.vision, edits.vision) ||
       Object.keys(imageChanges()).length > 0
     );
   }
@@ -262,13 +297,18 @@ export function openMcpHubForm(): McpHubFormModel {
         : [];
     const proxyEdit = current?.proxy ?? KEEP;
     const proxyError =
-      proxyEdit.action === "replace" ? urlError(proxyEdit.value.trim(), true) : null;
+      proxyEdit.action === "replace" ? mcpHubUrlError(proxyEdit.value.trim(), true) : null;
+    const vision = visionFormState(
+      settings?.vision ?? UNCONFIGURED_VISION,
+      current?.vision ?? visionEditFrom(UNCONFIGURED_VISION),
+    );
     const dirty = isDirty();
-    const image = deriveImageSection(current?.image ?? emptyImageEdits());
+    const image = imageSectionOf(current);
     const valid =
       proxyError === null &&
       chain.every((row) => row.baseUrlError === null) &&
-      (!current?.capabilities.image || image.valid);
+      visionValid(vision) &&
+      imageSectionValid(current, image);
     return {
       load,
       capabilities: current
@@ -282,6 +322,7 @@ export function openMcpHubForm(): McpHubFormModel {
         value: proxyEdit.value,
       },
       proxyError,
+      vision,
       connectEntry,
       setupPrompts,
       dirty,
@@ -318,6 +359,10 @@ export function openMcpHubForm(): McpHubFormModel {
     edits = change(edits);
     saveError = null;
     publish();
+  }
+
+  function editVision(change: (vision: McpHubVisionEdit) => McpHubVisionEdit): void {
+    applyEdit((current) => ({ ...current, vision: change(current.vision) }));
   }
 
   function setApiKey(vendor: string, next: SecretEdit): void {
@@ -420,6 +465,36 @@ export function openMcpHubForm(): McpHubFormModel {
     keepProxy() {
       applyEdit((current) => ({ ...current, proxy: KEEP }));
     },
+    setVisionApi(api) {
+      editVision((vision) => ({ ...vision, api }));
+    },
+    setVisionBaseUrl(baseUrl) {
+      editVision((vision) => ({ ...vision, baseUrl }));
+    },
+    setVisionModel(model) {
+      editVision((vision) => ({ ...vision, model }));
+    },
+    setVisionKey(value) {
+      editVision((vision) => ({ ...vision, apiKey: secretEdit(value) }));
+    },
+    clearVisionKey() {
+      editVision((vision) => ({ ...vision, apiKey: { action: "clear", value: "" } }));
+    },
+    keepVisionKey() {
+      editVision((vision) => ({ ...vision, apiKey: KEEP }));
+    },
+    addVisionHeader() {
+      editVision((vision) => ({ ...vision, headers: [...vision.headers, newHeaderEdit()] }));
+    },
+    setVisionHeaderName(id, name) {
+      editVision((vision) => ({ ...vision, headers: setHeaderName(vision.headers, id, name) }));
+    },
+    setVisionHeaderValue(id, value) {
+      editVision((vision) => ({ ...vision, headers: setHeaderValue(vision.headers, id, value) }));
+    },
+    removeVisionHeader(id) {
+      editVision((vision) => ({ ...vision, headers: removeHeader(vision.headers, id) }));
+    },
     discard() {
       if (closed || !baseline || saving) {
         return;
@@ -452,6 +527,9 @@ export function openMcpHubForm(): McpHubFormModel {
         },
         ...imageChanges(),
       };
+      if (baseline && visionDirty(baseline.vision, edits.vision)) {
+        update.vision = visionUpdate(edits.vision);
+      }
       saving = true;
       saveError = null;
       publish();

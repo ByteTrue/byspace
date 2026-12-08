@@ -14,6 +14,7 @@ function payload(overrides: Partial<NonNullable<McpHubConfigPayload["config"]>["
         proxy: { set: false },
         ...overrides,
       },
+      vision: { api: "", baseUrl: "", model: "", apiKey: { set: false }, headers: {} },
       image: {
         default: { vendor: "", model: "", resolution: "auto" },
         outputDir: "",

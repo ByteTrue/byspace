@@ -24,6 +24,7 @@ function payload(
     config: {
       capabilities: { vision: false, image: true, webSearch: false },
       web: { vendors: [], apiKeys: {}, baseUrls: {}, proxy: { set: false } },
+      vision: { api: "", baseUrl: "", model: "", apiKey: { set: false }, headers: {} },
       image: {
         default: { vendor: "openai", model: "gpt-image-1", resolution: "2K" },
         outputDir: "/Users/me/Pictures/hub",
@@ -63,7 +64,7 @@ describe("openMcpHubForm image section", () => {
     expect(openai.apiKey).toEqual({ stored: true, action: "keep", value: "" });
     expect(openai.baseUrl).toBe("https://images.example.test/v1");
     expect(openai.headers).toEqual([
-      expect.objectContaining({ name: "X-Tenant", stored: true, value: "", nameError: null }),
+      expect.objectContaining({ name: "X-Tenant", stored: true, value: "", error: null }),
     ]);
     expect(image.defaultVendor).toBe("openai");
     expect(image.model).toBe("gpt-image-1");
@@ -208,18 +209,17 @@ describe("openMcpHubForm image section", () => {
     form.editImage({ type: "addHeader", owner });
     let headers = form.getState().image.vendors[1]!.headers;
     const added = headers[1]!;
-    expect(added).toMatchObject({ name: "", stored: false, nameError: "required" });
-    expect(added.valueError).toBe("required");
+    expect(added).toMatchObject({ name: "", stored: false, error: "required" });
     expect(form.getState().canSave).toBe(false);
 
-    form.editImage({ type: "setHeaderName", owner, id: added.id, name: "x-tenant" });
-    expect(form.getState().image.vendors[1]!.headers[1]!.nameError).toBe("duplicateHeader");
-    form.editImage({ type: "setHeaderName", owner, id: added.id, name: "Bad Header" });
-    expect(form.getState().image.vendors[1]!.headers[1]!.nameError).toBe("invalidHeaderName");
-    form.editImage({ type: "setHeaderName", owner, id: added.id, name: "X-Org" });
     form.editImage({ type: "setHeaderValue", owner, id: added.id, value: "org-1" });
+    form.editImage({ type: "setHeaderName", owner, id: added.id, name: "x-tenant" });
+    expect(form.getState().image.vendors[1]!.headers[1]!.error).toBe("duplicateHeader");
+    form.editImage({ type: "setHeaderName", owner, id: added.id, name: "Bad Header" });
+    expect(form.getState().image.vendors[1]!.headers[1]!.error).toBe("invalidHeaderName");
+    form.editImage({ type: "setHeaderName", owner, id: added.id, name: "X-Org" });
     headers = form.getState().image.vendors[1]!.headers;
-    expect(headers[1]).toMatchObject({ nameError: null, valueError: null });
+    expect(headers[1]).toMatchObject({ error: null });
     expect(form.getState().canSave).toBe(true);
 
     expect(form.startSave()?.image?.vendors.openai?.headers).toEqual({

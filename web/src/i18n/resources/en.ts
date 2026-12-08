@@ -2063,6 +2063,30 @@ export const en = {
         proxy: "Web fetch proxy",
         proxyHint: "An HTTP proxy web_fetch uses to reach pages. It may carry credentials.",
       },
+      vision: {
+        title: "Vision",
+        description:
+          "Gives agents analyze_image, so they can read screenshots, charts and photos through a vision model you choose.",
+        capability: "Vision",
+        protocol: "Protocol",
+        protocolPlaceholder: "Choose a protocol",
+        baseUrl: "Base URL",
+        baseUrlPlaceholder: "Protocol default",
+        apiKey: "API key",
+        model: "Model",
+        modelRequired: "Enter the model to use",
+      },
+      headers: {
+        advanced: "Advanced",
+        title: "Custom headers",
+        add: "Add header",
+        name: "Header name",
+        value: "Value",
+        remove: "Remove header {{name}}",
+        required: "Enter a name and a value",
+        invalidName: "Enter a valid header name",
+        duplicate: "This header is already in the list",
+      },
       connect: {
         title: "Connect",
         description:
