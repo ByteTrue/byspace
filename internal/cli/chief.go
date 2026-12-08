@@ -389,7 +389,8 @@ func runChiefDreamCmd(args []string, stdout io.Writer) error {
 	case "status":
 		wsDir := resolveChiefWorkspaceDir(*homeFlag)
 		_, _ = chief.EnsureWorkspace(wsDir)
-		ds := chief.NewDreamScheduler(wsDir, chief.DefaultConfig().Dream, nil)
+		chiefCfg := chief.DefaultConfig()
+		ds := chief.NewDreamScheduler(wsDir, chiefCfg.Dream, chiefCfg.Location(), nil)
 		st := ds.Status()
 		if *asJSON {
 			return writeJSON(stdout, st)

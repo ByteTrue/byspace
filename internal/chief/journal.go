@@ -19,6 +19,9 @@ type JournalEntry struct {
 	Timestamp  string `json:"timestamp"`
 	Content    string `json:"content"`
 	SessionKey string `json:"session_key,omitempty"`
+	// Line is the 1-based physical line the record occupies in the journal. It is derived from
+	// the file and never persisted, so Dream can name the exact range an agent has to read.
+	Line int `json:"-"`
 }
 
 // journalTimestampLayout matches nanobot's history timestamp.
@@ -141,13 +144,16 @@ func readJournalLocked(workspaceDir string) ([]JournalEntry, error) {
 	var entries []JournalEntry
 	scanner := bufio.NewScanner(f)
 	scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
+	lineNo := 0
 	for scanner.Scan() {
+		lineNo++
 		line := strings.TrimSpace(scanner.Text())
 		if line == "" {
 			continue
 		}
 		var entry JournalEntry
 		if err := json.Unmarshal([]byte(line), &entry); err == nil {
+			entry.Line = lineNo
 			entries = append(entries, entry)
 		}
 	}
