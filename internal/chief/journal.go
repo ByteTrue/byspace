@@ -67,7 +67,7 @@ func DreamCursorPath(workspaceDir string) string {
 // derived from both the cursor file and the journal, so losing the cursor file can never hand
 // out a cursor that history already used.
 func AppendCheckpoint(workspaceDir, sessionKey, content string, now time.Time) (int, error) {
-	content = truncateEntryContent(strings.TrimSpace(content))
+	content = strings.TrimSpace(content)
 	if content == "" {
 		return 0, fmt.Errorf("chief: refusing to journal an empty checkpoint")
 	}
@@ -95,7 +95,7 @@ func appendCheckpointLocked(workspaceDir, sessionKey, content string, now time.T
 	line, err := json.Marshal(JournalEntry{
 		Cursor:     cursor,
 		Timestamp:  now.Format(journalTimestampLayout),
-		Content:    content,
+		Content:    truncateEntryContent(content),
 		SessionKey: sessionKey,
 	})
 	if err != nil {

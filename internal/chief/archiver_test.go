@@ -2,6 +2,7 @@ package chief
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"sync"
@@ -382,5 +383,73 @@ func TestArchiveLiveSerializesConcurrentArchivesOfOneSession(t *testing.T) {
 	}
 	if len(entries) != 2 || entries[0].Cursor != 1 || entries[1].Cursor != 2 {
 		t.Fatalf("journal = %#v", entries)
+	}
+}
+
+// The entry cap is a property of the journal, not of one caller: an archiver answer that runs past
+// the cap is truncated the same way AppendCheckpoint truncates one.
+func TestArchiverTruncatesOversizedCheckpoint(t *testing.T) {
+	ws := t.TempDir()
+	oversized := strings.Repeat("记", journalEntryMaxChars+5_000)
+	a := NewArchiver(ws, func(string) (string, error) { return oversized, nil })
+	a.now = fixedClock
+
+	if _, err := a.Archive("agent-1", "main", []TranscriptMessage{{Seq: 1, Role: "user", Text: "hi"}}); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := ReadJournal(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("an oversized checkpoint became %d entries: %#v", len(entries), entries)
+	}
+	kept := entries[0].Content
+	if got := len([]rune(kept)); got > journalEntryMaxChars {
+		t.Fatalf("entry holds %d characters, cap is %d", got, journalEntryMaxChars)
+	}
+	if !strings.HasSuffix(kept, journalTruncatedMarker) {
+		t.Fatalf("truncation is not visible in the entry: %q", kept[len(kept)-40:])
+	}
+}
+
+// The per-session archive lock is released with its last holder; the map must not remember every
+// session the daemon ever archived.
+func TestArchiveLocksDoNotOutliveTheirArchives(t *testing.T) {
+	ws := t.TempDir()
+	a := NewArchiver(ws, func(string) (string, error) { return "[ephemeral] working state", nil })
+	a.now = fixedClock
+	timeline := func() []TranscriptMessage {
+		return []TranscriptMessage{{Seq: 1, Role: "user", Text: "hello"}}
+	}
+
+	var wg sync.WaitGroup
+	errs := make(chan error, 8)
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			_, err := a.ArchiveLive(fmt.Sprintf("agent-%d", i), "main", timeline)
+			errs <- err
+		}(i)
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	kept := 0
+	archiveLocksMu.Lock()
+	for key := range archiveLocks {
+		if strings.Contains(key, ExpandPath(ws)) {
+			kept++
+		}
+	}
+	archiveLocksMu.Unlock()
+	if kept != 0 {
+		t.Fatalf("%d archive locks outlived their archives", kept)
 	}
 }

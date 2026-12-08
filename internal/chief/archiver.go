@@ -89,13 +89,41 @@ func (a *Archiver) Archive(positionKey, sessionKey string, timeline []Transcript
 
 // archiveLocks serializes the archives of one timeline. /new, a compaction end and /compact can
 // all archive the same session at once, and each of them has to start from what the previous one
-// left behind.
-var archiveLocks sync.Map // map[string]*sync.Mutex
+// left behind. An entry lives only while somebody holds its lock or waits for it.
+type archiveLockEntry struct {
+	mu   sync.Mutex
+	refs int // guarded by archiveLocksMu
+}
 
-func archiveLock(workspaceDir, positionKey string) *sync.Mutex {
+var (
+	archiveLocks   = map[string]*archiveLockEntry{}
+	archiveLocksMu sync.Mutex
+)
+
+// lockArchive takes the archive lock of one timeline and returns the function that releases it.
+func lockArchive(workspaceDir, positionKey string) func() {
 	key := ExpandPath(workspaceDir) + "\x00" + positionKey
-	lock, _ := archiveLocks.LoadOrStore(key, &sync.Mutex{})
-	return lock.(*sync.Mutex)
+
+	archiveLocksMu.Lock()
+	entry := archiveLocks[key]
+	if entry == nil {
+		entry = &archiveLockEntry{}
+		archiveLocks[key] = entry
+	}
+	entry.refs++
+	archiveLocksMu.Unlock()
+
+	entry.mu.Lock()
+	return func() {
+		entry.mu.Unlock()
+
+		archiveLocksMu.Lock()
+		entry.refs--
+		if entry.refs == 0 {
+			delete(archiveLocks, key)
+		}
+		archiveLocksMu.Unlock()
+	}
 }
 
 // ArchiveLive archives a session whose timeline is still growing. The timeline is read inside the
@@ -105,9 +133,8 @@ func (a *Archiver) ArchiveLive(positionKey, sessionKey string, timeline func() [
 	if timeline == nil {
 		return "", errors.New("chief: archiver has no timeline")
 	}
-	lock := archiveLock(a.workspaceDir, positionKey)
-	lock.Lock()
-	defer lock.Unlock()
+	release := lockArchive(a.workspaceDir, positionKey)
+	defer release()
 	return a.Archive(positionKey, sessionKey, timeline())
 }
 
