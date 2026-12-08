@@ -231,6 +231,8 @@ home keeps whatever endpoint you set there, so a dev daemon started later reconn
 
 Automation uses `byspace project create/ls/rename/delete`, `byspace workspace create/ls/rename/archive`, `byspace heartbeat create/delete`, and the full `byspace schedule` group. Heartbeats stay deliberately smaller than schedules: create and delete only. Detach remains an explicit user lifecycle action rather than an agent command. `byspace run --new-workspace local|worktree` composes workspace creation with agent creation. `byspace worktree create/ls/archive` provides direct worktree operations.
 
+The `byspace chief` group manages the Chief assistant: `status`, `cron <list|add|delete|enable|disable|mute|unmute>`, `config <get|set>`, `heartbeat <status|run|pause|resume>`, `dream <status|run>`, `memory <show|sync>`, `skills`, `commands`, `session <list|main|switch|archive|unarchive>`, and `reload`. `config get` reads `$BYSPACE_HOME/config.json` without a daemon; `config set` goes through the daemon so validation and reload apply. `memory show` and `memory sync` work on the workspace files directly. The settable keys are `model`, `thinkingOptionId`, `modeId`, `timezone`, `timezoneMode`, `sessionTtlMinutes`, `heartbeat.enabled`, `heartbeat.intervalMins`, `dream.enabled`, `dream.intervalHours`, `dream.cron`, `dream.modelOverride`; anything else is refused before a request leaves the CLI.
+
 An agent runs automation through the CLI like any other caller. `byspace heartbeat` and `byspace run` default their target to `BYSPACE_AGENT_ID`, which the daemon sets in the agent's own process environment, so a live session can schedule itself without looking its id up in `$BYSPACE_HOME/agents/*/*.json`.
 
 ```bash
@@ -279,6 +281,9 @@ Find by content:
 ```bash
 rg -l "some title text" $BYSPACE_HOME/agents/
 ```
+
+The Chief workspace is `$BYSPACE_HOME/chief`, or `chief.workspace` when that is set. Its files and their
+writers are listed in [data-model.md](data-model.md#chief-workspace).
 
 ## Provider session files
 
