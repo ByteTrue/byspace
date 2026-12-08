@@ -1,6 +1,6 @@
 # MCP Hub Is a Stdio Subcommand the User Connects by Hand
 
-BySpace absorbs the Satchel capability toolbox (image understanding, image and video generation, web search and fetch) as the **MCP Hub**: an MCP server run as a stdio subcommand of the `byspace` binary, configured in the host's settings, and connected to each agent by the user from a copyable MCP server entry and a setup prompt. This does not reverse the retirement of BySpace's own MCP tools (agent, workspace, and schedule control stay with the bundled skill and CLI): the Hub is a capability toolbox the user opts into, not BySpace's control surface, and BySpace never injects it into the agents it launches.
+BySpace absorbs Satchel's capabilities (image understanding, image and video generation, web search and fetch) as the **MCP Hub**: an MCP server run as a stdio subcommand of the `byspace` binary, configured in the host's settings, and connected to each agent by the user from a copyable MCP server entry and a setup prompt. This does not reverse the retirement of BySpace's own MCP tools (agent, workspace, and schedule control stay with the bundled skill and CLI): the Hub is a set of capabilities the user opts into, not BySpace's control surface, and BySpace never injects it into the agents it launches.
 
 ## Considered Options
 

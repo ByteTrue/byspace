@@ -184,14 +184,11 @@ calls the daemon.
 
 ### MCP Hub — `internal/mcphub`
 
-The [MCP Hub](glossary.md) is an MCP server the agent runs, not the daemon:
-`byspace mcp-hub serve` speaks MCP over stdio as a child of the agent, so it inherits the agent's
-working directory and relative paths in tool calls resolve there. It reads `$BYSPACE_HOME/mcp-hub.json`
-on every tool call, so vendor and credential changes apply at once; the capability switches are read
-at process start because they decide the tool list. The daemon's only part is the settings page's
-`mcp_hub.config.get` / `mcp_hub.config.set` RPC pair, which writes that file and never sends a stored
-secret back. Why stdio and not an HTTP endpoint on the daemon, and why BySpace never injects the Hub
-into the agents it launches: [ADR-0004](adr/0004-mcp-hub-over-stdio.md).
+The [MCP Hub](glossary.md) is the stdio MCP server `byspace mcp-hub serve`, started by the agent, not
+the daemon. `internal/mcphub` holds the server and its tools, `internal/mcphub/config` the
+`$BYSPACE_HOME/mcp-hub.json` settings file, `internal/server/ws_mcp_hub.go` the settings page's
+`mcp_hub.config.*` RPCs, and `web/src/mcp-hub/` the settings page. Design and trade-offs:
+[ADR-0004](adr/0004-mcp-hub-over-stdio.md).
 
 ### Relay — `internal/relay`, `workers/relay`
 

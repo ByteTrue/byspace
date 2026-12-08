@@ -8,7 +8,7 @@ category: Configuration
 
 # MCP Hub
 
-The MCP Hub is a toolbox your host offers to agents as one MCP server, `byspace-mcp-hub`. It has three capabilities:
+The MCP Hub is a set of tools your host offers to agents as one MCP server, `byspace-mcp-hub`. It has three capabilities:
 
 | Capability     | Tools                                                   | What the agent can do                                                       |
 | -------------- | ------------------------------------------------------- | --------------------------------------------------------------------------- |
