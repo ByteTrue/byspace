@@ -1,5 +1,5 @@
 // Package mcphub is the MCP Hub: an MCP server over stdio that gives local agents BySpace's
-// capabilities (Vision and Web search; Image follows) without a daemon route.
+// capabilities (Vision, Image and Web search) without a daemon route.
 //
 // Adapted from Satchel's internal/mcpserver/server.go, which follows Magpie's MCP tools
 // (internal/mcp/ in github.com/magpie-sh/magpie). Tool names, input schemas, defaults and
