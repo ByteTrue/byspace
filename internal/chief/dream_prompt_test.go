@@ -23,7 +23,7 @@ func promptForOnePendingRecord(t *testing.T, workspace string) string {
 		prompts = append(prompts, prompt)
 		return "consolidated", nil
 	})
-	if _, err := ds.Run(); err != nil {
+	if _, err := ds.Run(true); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
 	if len(prompts) != 1 {

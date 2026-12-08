@@ -1351,7 +1351,7 @@ func (b *chiefBridge) handleTelegramCommand(p chiefCommandPlatform, msg *chief.T
 		if len(args) > 0 && args[0] == "run" {
 			_ = p.Reply(ctx, msg.ReplyCtx, "🌙 Starting Dream memory consolidation...")
 			go func() {
-				out, err := ds.Run()
+				out, err := ds.Run(true)
 				if err != nil {
 					_ = p.Reply(ctx, msg.ReplyCtx, "❌ Dream error: "+err.Error())
 				} else {
@@ -1939,14 +1939,14 @@ func (s *Server) handleChiefTrigger(ctx context.Context, sink frameSink, raw jso
 		if ds != nil {
 			if req.Wait {
 				var summary string
-				summary, runErr = ds.Run()
+				summary, runErr = ds.Run(true)
 				if runErr == nil {
 					msg = summary
 				}
 				s.chief.broadcastStatusUpdate()
 			} else {
 				go func() {
-					_, _ = ds.Run()
+					_, _ = ds.Run(true)
 					s.chief.broadcastStatusUpdate()
 				}()
 				msg = "Dream consolidation started."

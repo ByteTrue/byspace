@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -265,7 +266,12 @@ func readArchivePositionFile(workspaceDir string) (map[string]int, map[string]pe
 	return positions, pending
 }
 
+// archivePositionWrites counts the daemon's own writes to the archive position file, so a Dream
+// run that checks the workspace afterwards can tell the archiver's work from the run's.
+var archivePositionWrites atomic.Int64
+
 func writeArchivePositionFile(workspaceDir string, positions map[string]int, pending map[string]pendingArchivePosition) error {
+	archivePositionWrites.Add(1)
 	data, err := json.Marshal(archivePositionFile{Committed: positions, Pending: pending})
 	if err != nil {
 		return err
