@@ -57,6 +57,13 @@ func JournalPath(workspaceDir string) string {
 	return filepath.Join(ExpandPath(workspaceDir), "memory", "history.jsonl")
 }
 
+// ScratchpadPath is where a session keeps temporary notes for itself. The scratchpad belongs to
+// the running sessions: it is never committed to the memory repository, never archived into the
+// journal, and never part of the workspace context.
+func ScratchpadPath(workspaceDir string) string {
+	return filepath.Join(ExpandPath(workspaceDir), "memory", "scratchpad.md")
+}
+
 // CursorPath holds the cursor the next checkpoint will take.
 func CursorPath(workspaceDir string) string {
 	return filepath.Join(ExpandPath(workspaceDir), "memory", ".cursor")

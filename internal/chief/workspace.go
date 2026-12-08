@@ -108,6 +108,9 @@ func EnsureWorkspace(workspaceDir string) (bool, error) {
 		if err != nil {
 			return err
 		}
+		// An adaptation note documents the bundled skill for whoever edits it; it is not an
+		// instruction, so the copy the agent reads carries none.
+		data = []byte(adaptationNote.ReplaceAllString(string(data), ""))
 		perm := os.FileMode(0o644)
 		if strings.HasSuffix(target, ".sh") || strings.HasSuffix(target, ".py") {
 			perm = 0o755

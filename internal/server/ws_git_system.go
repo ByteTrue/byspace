@@ -1251,7 +1251,7 @@ func (s *Server) handleAgentParityOps(ctx context.Context, sink frameSink, msgTy
 			} `json:"boundaryCursor"`
 		}
 		_ = json.Unmarshal(raw, &forkReq)
-		mp, err := s.ensureAgentLoaded(base.AgentID)
+		read, err := s.historyForRead(base.AgentID)
 		if err != nil {
 			_ = sendSessionMsg(ctx, sink, "agent.fork_context.response", map[string]any{
 				"requestId":         base.RequestID,
@@ -1264,18 +1264,32 @@ func (s *Server) handleAgentParityOps(ctx context.Context, sink frameSink, msgTy
 			})
 			return
 		}
+		if !read.readable {
+			// A fork that carried no history would hand the new agent an empty conversation the user
+			// believes is the old one, so an unreadable history is reported instead.
+			_ = sendSessionMsg(ctx, sink, "agent.fork_context.response", map[string]any{
+				"requestId":         base.RequestID,
+				"agentId":           base.AgentID,
+				"attachment":        nil,
+				"itemCount":         0,
+				"boundaryMessageId": nil,
+				"boundaryCursor":    nil,
+				"error":             fmt.Sprintf("agent %s has no history on disk to fork from", base.AgentID),
+			})
+			return
+		}
 		// The boundary the client sends came from fetch_agent_timeline_response, which stamps cursors
 		// with s.epoch — not currentTimelineEpoch(), a separate field with a different value. Validating
 		// against the wrong one would reject every boundary as stale.
 		agentTitle := ""
-		if mp.record.Title != nil {
-			agentTitle = *mp.record.Title
+		if read.record.Title != nil {
+			agentTitle = *read.record.Title
 		}
 		var cursor *forkCursorBoundary
 		if forkReq.BoundaryCursor != nil {
 			cursor = &forkCursorBoundary{Epoch: forkReq.BoundaryCursor.Epoch, Seq: forkReq.BoundaryCursor.Seq}
 		}
-		result, forkErr := buildForkContextAttachment(mp.session.Timeline(), cursor, forkReq.BoundaryMessageID, s.epoch, agentTitle, mp.record.Cwd)
+		result, forkErr := buildForkContextAttachment(read.rows, cursor, forkReq.BoundaryMessageID, s.epoch, agentTitle, read.record.Cwd)
 		if forkErr != nil {
 			_ = sendSessionMsg(ctx, sink, "agent.fork_context.response", map[string]any{
 				"requestId":         base.RequestID,
@@ -1299,7 +1313,7 @@ func (s *Server) handleAgentParityOps(ctx context.Context, sink frameSink, msgTy
 		})
 
 	case "agent.timeline.list_prompts.request":
-		mp, err := s.ensureAgentLoaded(base.AgentID)
+		read, err := s.historyForRead(base.AgentID)
 		if err != nil {
 			_ = sendSessionMsg(ctx, sink, "agent.timeline.list_prompts.response", map[string]any{
 				"requestId": base.RequestID,
@@ -1310,7 +1324,7 @@ func (s *Server) handleAgentParityOps(ctx context.Context, sink frameSink, msgTy
 			})
 			return
 		}
-		tl := dedupeSubmittedPrompts(mp.session.Timeline())
+		tl := dedupeSubmittedPrompts(read.rows)
 		prompts := make([]map[string]any, 0)
 		for _, e := range tl {
 			if e.Item.Type == "user_message" {

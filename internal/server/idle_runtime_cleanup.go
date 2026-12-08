@@ -133,14 +133,16 @@ func idleRuntimeActivityTime(rec store.AgentRecord) time.Time {
 }
 
 func idleRuntimeStopProber(rec store.AgentRecord, sess providers.ManagedSession) runtimeStopProber {
-	if sess == nil || !idleRuntimeIsPiBacked(rec) {
+	if sess == nil || !recordIsPiBacked(rec) {
 		return nil
 	}
 	prober, _ := sess.(runtimeStopProber)
 	return prober
 }
 
-func idleRuntimeIsPiBacked(rec store.AgentRecord) bool {
+// recordIsPiBacked reports whether the record's provider is Pi, the provider that keeps its
+// transcript in a session file a read can parse.
+func recordIsPiBacked(rec store.AgentRecord) bool {
 	return rec.Provider == "" || rec.Provider == "pi"
 }
 

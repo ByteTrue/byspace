@@ -1598,6 +1598,14 @@ func (b *chiefBridge) archiveSession(mp *managedPi, rec *store.AgentRecord) erro
 	if mp == nil || mp.session == nil || rec == nil {
 		return fmt.Errorf("Chief session unavailable")
 	}
+	return b.archiveTranscript(rec, func() []chief.TranscriptMessage {
+		return chiefTranscript(mp.session.Timeline())
+	})
+}
+
+// archiveTranscript writes one checkpoint for whatever the source reads when the archiver is ready
+// for it.
+func (b *chiefBridge) archiveTranscript(rec *store.AgentRecord, transcript func() []chief.TranscriptMessage) error {
 	b.mu.Lock()
 	runner := b.archiveRunner
 	b.mu.Unlock()
@@ -1609,11 +1617,9 @@ func (b *chiefBridge) archiveSession(mp *managedPi, rec *store.AgentRecord) erro
 		sessionKey = "main"
 	}
 	archiver := chief.NewArchiver(b.workspaceDir(), runner)
-	// The timeline is read inside the archiver's per-session lock: an archive that starts while
+	// The transcript is read inside the archiver's per-session lock: an archive that starts while
 	// another one is running has to see what that one archived, not a copy taken before it.
-	_, err := archiver.ArchiveLive(rec.ID, sessionKey, func() []chief.TranscriptMessage {
-		return chiefTranscript(mp.session.Timeline())
-	})
+	_, err := archiver.ArchiveLive(rec.ID, sessionKey, transcript)
 	return err
 }
 
@@ -1632,12 +1638,25 @@ func (b *chiefBridge) archiveSessionInBackground(sessionKey string) {
 // archiveAgentInBackground archives one known Chief session without the caller waiting for it.
 func (b *chiefBridge) archiveAgentInBackground(rec store.AgentRecord) {
 	go func() {
-		mp, err := b.srv.ensureAgentLoaded(rec.ID)
+		mp, collected, err := b.srv.readRuntime(rec.ID)
 		if err != nil {
 			slog.Warn("chief: background archive failed", "agent", rec.ID, "err", err)
 			return
 		}
-		if err := b.archiveSession(mp, &rec); err != nil {
+		if mp != nil {
+			if err := b.archiveSession(mp, &rec); err != nil {
+				slog.Warn("chief: background archive failed", "agent", rec.ID, "err", err)
+			}
+			return
+		}
+		// A collected session has no process to ask for its transcript, so archive what its session
+		// file still holds rather than waking the provider to read it.
+		rows, ok := historyOnDisk(*collected)
+		if !ok {
+			slog.Warn("chief: background archive skipped", "agent", rec.ID, "err", "no readable history on disk")
+			return
+		}
+		if err := b.archiveTranscript(&rec, func() []chief.TranscriptMessage { return chiefTranscript(rows) }); err != nil {
 			slog.Warn("chief: background archive failed", "agent", rec.ID, "err", err)
 		}
 	}()
