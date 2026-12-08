@@ -165,6 +165,12 @@ func TestAnalyzeDataURLPassesThroughUnchanged(t *testing.T) {
 	}
 }
 
+func TestVisionTimeoutBudgets(t *testing.T) {
+	if requestTimeout != 3*time.Minute || visionWaitMost != 10*time.Minute {
+		t.Fatalf("timeouts = %s per model response, %s overall; want 3m and 10m", requestTimeout, visionWaitMost)
+	}
+}
+
 func TestVisionTimeouts(t *testing.T) {
 	oldRequest, oldWait := requestTimeout, visionWaitMost
 	t.Cleanup(func() { requestTimeout, visionWaitMost = oldRequest, oldWait })
