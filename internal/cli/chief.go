@@ -22,7 +22,7 @@ Usage:
   byspace chief status [--addr <host:port>] [--json]
   byspace chief cron <list|add|delete|enable|disable|mute|unmute> [options]
   byspace chief heartbeat <status|run|pause|resume> [options]
-  byspace chief dream <status|run> [options]
+  byspace chief dream <status|run|log|restore|prompt> [options]
   byspace chief memory <show|sync> [options]
   byspace chief skills [--all] [--session-key <key>]
   byspace chief commands [--session-key <key>]
@@ -47,6 +47,9 @@ Heartbeat subcommands:
 Dream subcommands:
   dream status                   show Dream memory consolidation status
   dream run (force)              immediately run Dream memory consolidation on the daemon
+  dream log [sha]                list recent Dream memory commits, or show one commit
+  dream restore <sha>            undo the memory changes of one Dream commit
+  dream prompt [init]            show the Dream prompt, or write the bundled prompt to prompts/dream.md
 
 Memory subcommands:
   memory show                    print $BYSPACE_HOME/chief/memory/MEMORY.md
@@ -399,8 +402,14 @@ func runChiefDreamCmd(args []string, stdout io.Writer) error {
 		return nil
 	case "run", "force":
 		return doChiefTriggerRequestCLI(*addr, "dream", true, true, 6*time.Minute, *asJSON, stdout)
+	case "log":
+		return runChiefDreamLogCmd(resolveChiefWorkspaceDir(*homeFlag), fs.Args(), *asJSON, stdout)
+	case "restore":
+		return runChiefDreamRestoreCmd(resolveChiefWorkspaceDir(*homeFlag), *addr, fs.Args(), *asJSON, stdout)
+	case "prompt":
+		return runChiefDreamPromptCmd(resolveChiefWorkspaceDir(*homeFlag), fs.Args(), *asJSON, stdout)
 	default:
-		return fmt.Errorf("unknown chief dream subcommand %q (expected status|run)", sub)
+		return fmt.Errorf("unknown chief dream subcommand %q (expected status|run|log|restore|prompt)", sub)
 	}
 }
 
