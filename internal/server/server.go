@@ -3406,9 +3406,14 @@ func (s *Server) handleWaitForFinish(ctx context.Context, sink frameSink, raw js
 		return
 	}
 
+	s.mu.Lock()
 	mp.record.LastStatus = resolveAgentStatus(mp.record.LastStatus, mp.session.Status())
 	mp.record.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
-	_ = s.store.UpsertAgent(mp.record)
+	// The event goroutine writes the same record under s.mu when the turn completes, which is what
+	// this request was waiting for. Every read below is from the copy taken here, under the lock.
+	finalRecord := mp.record
+	s.mu.Unlock()
+	_ = s.store.UpsertAgent(finalRecord)
 
 	// The schema's enum is idle | error | permission | timeout. A finished turn is "idle", not
 	// "completed" — an invented value made the client reject the response and reject its promise, so
@@ -3424,7 +3429,7 @@ func (s *Server) handleWaitForFinish(ctx context.Context, sink frameSink, raw js
 	// fact by a different route.
 	finalStatus := "idle"
 	switch {
-	case mp.record.LastStatus == "error":
+	case finalRecord.LastStatus == "error":
 		finalStatus = "error"
 	case len(mp.session.PendingPermissions()) > 0:
 		finalStatus = "permission"
@@ -3433,8 +3438,8 @@ func (s *Server) handleWaitForFinish(ctx context.Context, sink frameSink, raw js
 	var waitErr any
 	if finalStatus == "error" {
 		message := "Agent failed"
-		if mp.record.LastError != nil && strings.TrimSpace(*mp.record.LastError) != "" {
-			message = *mp.record.LastError
+		if finalRecord.LastError != nil && strings.TrimSpace(*finalRecord.LastError) != "" {
+			message = *finalRecord.LastError
 		}
 		waitErr = message
 	}
@@ -3444,7 +3449,7 @@ func (s *Server) handleWaitForFinish(ctx context.Context, sink frameSink, raw js
 		"status":    finalStatus,
 		// `final` is the full agent snapshot, not an ad-hoc summary: clients merge it into
 		// their agent map, and `lastMessage` is what `byspace wait` prints.
-		"final":       s.buildAgentSnapshotPayload(mp.record),
+		"final":       s.buildAgentSnapshotPayload(finalRecord),
 		"error":       waitErr,
 		"lastMessage": finalText,
 	})
