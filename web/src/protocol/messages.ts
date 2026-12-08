@@ -26,6 +26,12 @@ import {
   ScheduleUpdateResponseSchema,
 } from "./schedule/rpc-schemas.js";
 import {
+  McpHubConfigGetRequestSchema,
+  McpHubConfigGetResponseSchema,
+  McpHubConfigSetRequestSchema,
+  McpHubConfigSetResponseSchema,
+} from "./mcp-hub/rpc-schemas.js";
+import {
   BySpaceConfigRawSchema,
   BySpaceLifecycleCommandRawSchema,
   BySpaceMetadataGenerationEntrySchema,
@@ -3086,6 +3092,8 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   FetchAgentTimelineRequestMessageSchema,
   AgentTimelineListPromptsRequestMessageSchema,
   AcpOnboardingPromptRequestMessageSchema,
+  McpHubConfigGetRequestSchema,
+  McpHubConfigSetRequestSchema,
   PiManageBackgroundTerminalRequestMessageSchema,
   ProviderSubagentListRequestMessageSchema,
   ProviderSubagentTimelineRequestMessageSchema,
@@ -5847,6 +5855,8 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   AgentTimelineReplacementMessageSchema,
   AgentTimelineListPromptsResponseMessageSchema,
   AcpOnboardingPromptResponseMessageSchema,
+  McpHubConfigGetResponseSchema,
+  McpHubConfigSetResponseSchema,
   PiManageBackgroundTerminalResponseMessageSchema,
   ProviderSubagentListResponseMessageSchema,
   ProviderSubagentTimelineResponseMessageSchema,
