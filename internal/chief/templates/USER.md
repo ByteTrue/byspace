@@ -46,4 +46,4 @@ Information about the user to help personalize interactions.
 
 ---
 
-_Edit this file to customize nanobot's behavior for your needs._
+_Edit this file to customize BySpace Chief's behavior for your needs._

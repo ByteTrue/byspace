@@ -273,16 +273,20 @@ func TestBundledTemplatesFollowNanobotV050(t *testing.T) {
 	if got := MustReadEmbeddedTemplate("AGENTS.md"); got != wantAgents {
 		t.Errorf("AGENTS.md template is not nanobot's base:\n%s", got)
 	}
-	if got := MustReadEmbeddedTemplate("SOUL.md"); !strings.Contains(got, "I am nanobot 🐈, a personal AI assistant.") {
-		t.Errorf("SOUL.md template is not nanobot's copy:\n%s", got)
+	// The assistant's name is the one adaptation in the workspace files: the copy names BySpace Chief.
+	if got := MustReadEmbeddedTemplate("SOUL.md"); !strings.Contains(got, "I am BySpace Chief, a personal AI assistant.") || strings.Contains(got, "nanobot") {
+		t.Errorf("SOUL.md template is not nanobot's copy under BySpace Chief's name:\n%s", got)
 	}
 	user := MustReadEmbeddedTemplate("USER.md")
 	if strings.Contains(strings.ToLower(user), "onboarding") {
 		t.Errorf("USER.md template still carries an onboarding block:\n%s", user)
 	}
 	// The emphasis markers around this line are the repository formatter's choice, so match the sentence.
-	if !strings.Contains(user, "Edit this file to customize nanobot's behavior for your needs.") {
-		t.Errorf("USER.md template is not nanobot's copy:\n%s", user)
+	if !strings.Contains(user, "Edit this file to customize BySpace Chief's behavior for your needs.") || strings.Contains(user, "nanobot") {
+		t.Errorf("USER.md template is not nanobot's copy under BySpace Chief's name:\n%s", user)
+	}
+	if got := MustReadEmbeddedTemplate("memory/MEMORY.md"); !strings.Contains(got, "automatically updated by BySpace Chief") || strings.Contains(got, "nanobot") {
+		t.Errorf("MEMORY.md template is not nanobot's copy under BySpace Chief's name:\n%s", got)
 	}
 	if got := MustReadEmbeddedTemplate("skills/memory/SKILL.md"); !strings.Contains(got, "memory/history.jsonl") {
 		t.Errorf("memory skill does not point at the journal:\n%s", got)
@@ -299,9 +303,10 @@ func TestAdaptationNotesMarkTemplatesWithoutReachingTheAgent(t *testing.T) {
 			t.Errorf("%s does not mark how it deviates from nanobot v0.5.0:\n%s", name, note)
 		}
 	}
+	// These files are written into the workspace and reach the agent, so a note would land in its context.
 	for _, name := range []string{"AGENTS.md", "SOUL.md", "USER.md", "memory/MEMORY.md", "skills/memory/SKILL.md", "agent/_snippets/untrusted_content.md"} {
 		if note := MustReadEmbeddedTemplate(name); strings.Contains(note, "Adapted from nanobot") {
-			t.Errorf("%s is a verbatim nanobot copy and must carry no adaptation note:\n%s", name, note)
+			t.Errorf("%s must carry no adaptation note:\n%s", name, note)
 		}
 	}
 
