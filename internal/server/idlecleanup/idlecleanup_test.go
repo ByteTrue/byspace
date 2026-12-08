@@ -124,6 +124,94 @@ func TestSweepCollectsARuntimeIdleForTheFullPeriod(t *testing.T) {
 	}
 }
 
+// A collected runtime leaves the registry, so its baseline vetoes from then on. The sweep must
+// still close a whole idle family in one pass whatever order the snapshot lists it in: the daemon
+// builds the snapshot from a map, so a descendant can come before its ancestor.
+func TestSweepCollectsAWholeFamilyInOnePassWhateverTheSnapshotOrder(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		order []string
+	}{
+		{name: "descendant first", order: []string{"child", "grandchild", "parent"}},
+		{name: "ancestor first", order: []string{"parent", "child", "grandchild"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			parent := idleRuntime("parent")
+			child := idleRuntime("child")
+			child.parentAgentID = parent.agentID
+			grandchild := idleRuntime("grandchild")
+			grandchild.parentAgentID = child.agentID
+			byAgentID := map[string]*fakeRuntime{"parent": parent, "child": child, "grandchild": grandchild}
+			for _, runtime := range byAgentID {
+				// The daemon's baseline vetoes a runtime that is no longer the registered one.
+				runtime := runtime
+				runtime.onClose = func() { runtime.eligible = false }
+			}
+			host := newFakeHost()
+			for _, agentID := range tc.order {
+				host.runtimes = append(host.runtimes, byAgentID[agentID])
+			}
+
+			host.cleanup().Sweep()
+
+			for _, agentID := range []string{"parent", "child", "grandchild"} {
+				if got := byAgentID[agentID].closeCalls; got != 1 {
+					t.Fatalf("%s close calls = %d, want 1: the whole family closes in one sweep", agentID, got)
+				}
+			}
+		})
+	}
+}
+
+// A descendant that is ineligible, vetoed by its probe or uncollectable still protects its
+// ancestors, whatever order the snapshot lists it in.
+func TestSweepKeepsAnAncestorOfAVetoingDescendantWhateverTheSnapshotOrder(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		prepare func(*fakeRuntime)
+	}{
+		{name: "baseline veto", prepare: func(r *fakeRuntime) { r.eligible = false }},
+		{
+			name: "probe refusal",
+			prepare: func(r *fakeRuntime) {
+				r.probe = func(context.Context) (bool, error) { return false, nil }
+			},
+		},
+		{name: "no probe", prepare: func(r *fakeRuntime) { r.probe = nil }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			parent := idleRuntime("parent")
+			child := idleRuntime("child")
+			child.parentAgentID = parent.agentID
+			tc.prepare(child)
+
+			newFakeHost(child, parent).cleanup().Sweep()
+
+			if parent.closeCalls != 0 {
+				t.Fatalf("parent close calls with a descendant that vetoes = %d, want 0", parent.closeCalls)
+			}
+			if child.closeCalls != 0 {
+				t.Fatalf("child close calls with %s = %d, want 0", tc.name, child.closeCalls)
+			}
+		})
+	}
+}
+
+// A descendant that left the registry for any other reason than this sweep's own collection still
+// vetoes its ancestors.
+func TestSweepKeepsAnAncestorWhoseDescendantLeftTheRegistry(t *testing.T) {
+	parent := idleRuntime("parent")
+	child := idleRuntime("child")
+	child.parentAgentID = parent.agentID
+	child.eligible = false
+
+	newFakeHost(child, parent).cleanup().Sweep()
+
+	if parent.closeCalls != 0 {
+		t.Fatalf("parent close calls with an unregistered descendant = %d, want 0", parent.closeCalls)
+	}
+}
+
 func TestVetoRestartsTheFullIdlePeriod(t *testing.T) {
 	host := newFakeHost()
 	runtime := idleRuntime("a")

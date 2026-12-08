@@ -7,6 +7,7 @@ package idlecleanup
 
 import (
 	"context"
+	"sort"
 	"sync"
 	"time"
 )
@@ -123,7 +124,13 @@ func (c *Cleanup) Sweep() {
 	timestamp := c.now()
 	runtimes := c.runtimes()
 	c.forgetRuntimesGoneFrom(runtimes)
-	for _, runtime := range runtimes {
+	// Identities this sweep released itself: they left the registry by design, so neither their
+	// baseline veto nor their probe may keep the rest of their family open.
+	collected := map[any]bool{}
+	for _, runtime := range ancestorsFirst(runtimes) {
+		if collected[runtime.Identity] {
+			continue
+		}
 		if !c.mayAct(runtime) {
 			continue
 		}
@@ -131,7 +138,7 @@ func (c *Cleanup) Sweep() {
 			continue
 		}
 		family := familyOf(runtime, runtimes)
-		if !c.allows(runtime, family) {
+		if !c.allows(runtime, family, collected) {
 			if !c.mayAct(runtime) {
 				continue
 			}
@@ -148,9 +155,11 @@ func (c *Cleanup) Sweep() {
 		if timestamp.Sub(idleSince) < IdlePeriod {
 			continue
 		}
-		if !runtime.CloseIfEligible(c.revalidate(runtime, family)) && c.mayAct(runtime) {
+		if !runtime.CloseIfEligible(c.revalidate(runtime, family, collected)) && c.mayAct(runtime) {
 			c.setStamp(runtime.Identity, stamp{at: timestamp, protected: true})
+			continue
 		}
+		collected[runtime.Identity] = true
 	}
 }
 
@@ -167,10 +176,10 @@ func (c *Cleanup) Collect(agentID string) bool {
 			return false
 		}
 		family := familyOf(runtime, runtimes)
-		if !c.allows(runtime, family) {
+		if !c.allows(runtime, family, nil) {
 			return false
 		}
-		return runtime.CloseIfEligible(c.revalidate(runtime, family))
+		return runtime.CloseIfEligible(c.revalidate(runtime, family, nil))
 	}
 	return false
 }
@@ -196,13 +205,19 @@ func (c *Cleanup) mayAct(runtime Candidate) bool {
 	return !stopped && (runtime.AlwaysCollectable || c.enabled())
 }
 
-func (c *Cleanup) allows(root Candidate, family []Candidate) bool {
+func (c *Cleanup) allows(root Candidate, family []Candidate, collected map[any]bool) bool {
 	for _, member := range family {
+		if collected[member.Identity] {
+			continue
+		}
 		if !member.Eligible() {
 			return false
 		}
 	}
 	for _, member := range family {
+		if collected[member.Identity] {
+			continue
+		}
 		if member.CanStopRuntime == nil {
 			return false
 		}
@@ -238,21 +253,27 @@ func (c *Cleanup) probe(member Candidate) (bool, error) {
 
 // revalidate re-checks, inside the close lane, that the family still has the captured shape and
 // still passes the baseline.
-func (c *Cleanup) revalidate(runtime Candidate, family []Candidate) func() bool {
+func (c *Cleanup) revalidate(runtime Candidate, family []Candidate, collected map[any]bool) func() bool {
 	return func() bool {
 		if !c.mayAct(runtime) {
 			return false
 		}
+		expected := make([]Candidate, 0, len(family))
+		for _, member := range family {
+			if !collected[member.Identity] {
+				expected = append(expected, member)
+			}
+		}
 		current := familyOf(runtime, c.runtimes())
-		if len(current) != len(family) {
+		if len(current) != len(expected) {
 			return false
 		}
 		for _, member := range current {
-			if !containsIdentity(family, member.Identity) {
+			if !containsIdentity(expected, member.Identity) {
 				return false
 			}
 		}
-		for _, member := range family {
+		for _, member := range expected {
 			if !member.Eligible() {
 				return false
 			}
@@ -281,6 +302,41 @@ func (c *Cleanup) forgetRuntimesGoneFrom(runtimes []Candidate) {
 			delete(c.stamps, identity)
 		}
 	}
+}
+
+// ancestorsFirst returns the snapshot ordered so that a runtime never comes before its parent.
+// The daemon builds the snapshot from a map, so its order is arbitrary: a descendant closed early
+// in a sweep would look like a runtime that left the registry and would veto its own family.
+func ancestorsFirst(runtimes []Candidate) []Candidate {
+	parentOf := make(map[string]string, len(runtimes))
+	for _, runtime := range runtimes {
+		if _, seen := parentOf[runtime.AgentID]; !seen {
+			parentOf[runtime.AgentID] = runtime.ParentAgentID
+		}
+	}
+	depths := make(map[string]int, len(runtimes))
+	ordered := make([]Candidate, len(runtimes))
+	copy(ordered, runtimes)
+	sort.SliceStable(ordered, func(i, j int) bool {
+		return depthOf(ordered[i], parentOf, depths) < depthOf(ordered[j], parentOf, depths)
+	})
+	return ordered
+}
+
+// depthOf counts the ancestors one runtime names. A parent the snapshot does not carry ends the
+// walk, and a cycle stops at the first repeat, so a depth is always finite.
+func depthOf(runtime Candidate, parentOf map[string]string, depths map[string]int) int {
+	if depth, known := depths[runtime.AgentID]; known {
+		return depth
+	}
+	depth := 0
+	seen := map[string]bool{runtime.AgentID: true}
+	for parent := parentOf[runtime.AgentID]; parent != "" && !seen[parent]; parent = parentOf[parent] {
+		seen[parent] = true
+		depth++
+	}
+	depths[runtime.AgentID] = depth
+	return depth
 }
 
 // familyOf returns the runtime and every descendant of it.
