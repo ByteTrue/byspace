@@ -54,6 +54,11 @@ func validateDaemonConfigMap(cfg map[string]any, served map[string]bool) error {
 			return fmt.Errorf("autoArchiveAfterMerge: must be a boolean")
 		}
 	}
+	if raw, ok := cfg["idleRuntimeCleanup"]; ok && raw != nil {
+		if _, isBool := raw.(bool); !isBool {
+			return fmt.Errorf("idleRuntimeCleanup: must be a boolean")
+		}
+	}
 	if raw, ok := cfg["network"]; ok && raw != nil {
 		if err := validateNetwork(raw); err != nil {
 			return err
