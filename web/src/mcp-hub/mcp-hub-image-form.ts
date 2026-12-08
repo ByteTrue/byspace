@@ -131,6 +131,7 @@ export interface McpHubImageEdits {
 
 const KEEP: SecretEdit = { action: "keep", value: "" };
 const CLEAR: SecretEdit = { action: "clear", value: "" };
+
 export function imageEditsFrom(
   image: McpHubImageSettings,
   video: McpHubVideoSettings,

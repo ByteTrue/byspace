@@ -29,6 +29,7 @@ import type {
   McpHubVendorRow,
 } from "./mcp-hub-form-model";
 import { SecretField } from "./mcp-hub-secret-field";
+import { McpHubImageSection } from "./mcp-hub-image-section";
 import { McpHubVisionSection } from "./mcp-hub-vision-section";
 import { useMcpHubForm } from "./use-mcp-hub-form";
 
@@ -96,6 +97,7 @@ export function McpHubSettings({ serverId }: { serverId: string }) {
         <div className="flex flex-col">
           <WebSearchSection model={model} state={state} />
           <McpHubVisionSection model={model} state={state} />
+          <McpHubImageSection model={model} state={state} />
           <SaveBar model={model} state={state} onSave={save} />
           <ConnectSection model={model} state={state} />
         </div>
