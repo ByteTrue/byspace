@@ -1488,7 +1488,7 @@ func (b *chiefBridge) runHeartbeatPrompt(prompt string) error {
 func (b *chiefBridge) runDreamPrompt(prompt string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	return b.runEphemeralChiefTurn(ctx, prompt, true, b.dreamModelOverride())
+	return b.runChiefTurnWithRecord(ctx, prompt, true, b.newDreamAgentRecord)
 }
 
 // dreamModelOverride is the model configured for Dream runs only; empty means the Chief model.
@@ -1497,9 +1497,12 @@ func (b *chiefBridge) dreamModelOverride() string {
 }
 
 // newDreamAgentRecord is the throwaway Dream agent: an ephemeral session on the Dream model
-// override when one is configured.
+// override when one is configured, narrowed to the memory it may write. The marker is what the
+// launcher reads to enforce the Dream write policy.
 func (b *chiefBridge) newDreamAgentRecord(ws *store.WorkspaceRecord) store.AgentRecord {
-	return b.newEphemeralAgentRecord(ws, b.dreamModelOverride())
+	rec := b.newEphemeralAgentRecord(ws, b.dreamModelOverride())
+	rec.Labels[agentlabels.ChiefDreamSessionLabel] = "true"
+	return rec
 }
 
 // newEphemeralAgentRecord is the throwaway Chief agent for a background turn, optionally on a
@@ -1638,6 +1641,14 @@ func chiefTranscript(timeline []sdk.TimelineEntry) []chief.TranscriptMessage {
 }
 
 func (b *chiefBridge) runEphemeralChiefTurn(ctx context.Context, prompt string, muteTelegram bool, modelOverride string) (string, error) {
+	return b.runChiefTurnWithRecord(ctx, prompt, muteTelegram, func(ws *store.WorkspaceRecord) store.AgentRecord {
+		return b.newEphemeralAgentRecord(ws, modelOverride)
+	})
+}
+
+// runChiefTurnWithRecord runs one throwaway Chief turn on a record the caller built, so a turn
+// that needs its own session shape (a Dream run, with its write policy) does not get the default.
+func (b *chiefBridge) runChiefTurnWithRecord(ctx context.Context, prompt string, muteTelegram bool, newRecord func(*store.WorkspaceRecord) store.AgentRecord) (string, error) {
 	ws, err := b.homeWorkspace()
 	if err != nil {
 		return "", err
@@ -1645,7 +1656,7 @@ func (b *chiefBridge) runEphemeralChiefTurn(ctx context.Context, prompt string, 
 	if ws == nil {
 		return "", fmt.Errorf("Chief Home workspace is unavailable")
 	}
-	rec := b.newEphemeralAgentRecord(ws, modelOverride)
+	rec := newRecord(ws)
 	rec.Persistence = &store.AgentPersistenceHandle{}
 	if err := b.srv.store.UpsertAgent(rec); err != nil {
 		return "", err

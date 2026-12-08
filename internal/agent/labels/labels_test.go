@@ -2,6 +2,20 @@ package agentlabels
 
 import "testing"
 
+// The Dream marker is daemon-owned like the other Chief markers: a client must not be able to
+// put its own session under the Dream write policy by labelling it.
+func TestDreamSessionLabelIsReserved(t *testing.T) {
+	if !IsReservedLabel(ChiefDreamSessionLabel) {
+		t.Fatal("the Dream session marker is not reserved")
+	}
+	if !IsReservedLabel(" BYSPACE.CHIEF-DREAM ") {
+		t.Fatal("the Dream session marker is not reserved when a client spells it differently")
+	}
+	if _, present := StripReserved(map[string]string{ChiefDreamSessionLabel: "true"})[ChiefDreamSessionLabel]; present {
+		t.Fatal("a client could label its own session as a Dream run")
+	}
+}
+
 func TestStripReservedRemovesDaemonLabels(t *testing.T) {
 	got := StripReserved(map[string]string{
 		AutoArchiveLabel:                 "true",

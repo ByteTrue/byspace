@@ -12,14 +12,30 @@ import (
 	"strings"
 )
 
-// dreamWritablePaths is everything a Dream run may change: the workspace skills, the memory wiki,
-// the long-term memory, SOUL and the user profile. Anything else in the workspace is put back
-// after the run.
-var dreamWritablePaths = []string{".agents/skills", "memory/wiki", "memory/MEMORY.md", "SOUL.md", "USER.md"}
+// dreamWritableDirs and dreamWritableFiles are everything a Dream run may change: the workspace
+// skills, the memory wiki, the long-term memory, SOUL and the user profile. Anything else in the
+// workspace is put back after the run.
+var (
+	dreamWritableDirs  = []string{".agents/skills", "memory/wiki"}
+	dreamWritableFiles = []string{"memory/MEMORY.md", "SOUL.md", "USER.md"}
+	dreamWritablePaths = append(append([]string{}, dreamWritableFiles...), dreamWritableDirs...)
+)
 
 // DreamWritablePaths returns the workspace-relative paths a Dream run may write.
 func DreamWritablePaths() []string {
 	return slices.Clone(dreamWritablePaths)
+}
+
+// DreamWritableFiles returns the workspace-relative files a Dream run may write, and nothing
+// under them: the long-term memory, SOUL and the user profile.
+func DreamWritableFiles() []string {
+	return slices.Clone(dreamWritableFiles)
+}
+
+// DreamWritableDirs returns the workspace-relative directories a Dream run may write into:
+// everything under the workspace skills and under the memory wiki.
+func DreamWritableDirs() []string {
+	return slices.Clone(dreamWritableDirs)
 }
 
 // dreamWriteAllowed reports whether a workspace-relative path is inside the Dream write scope.
