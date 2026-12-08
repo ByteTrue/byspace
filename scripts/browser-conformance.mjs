@@ -368,21 +368,21 @@ try {
   // ---------------------------------------------------------------- 侧边栏结构
   let snap = await ensureSidebarVisible();
 
-  if (!snap.includes("BySpace-WorkSpace") || !snap.includes("Chief")) {
+  if (!/link "Chief"/.test(snap)) {
     console.log(`Sidebar startup snapshot:\n${snap}`);
   }
-  expectContains("Sidebar lists the Chief home workspace", snap, ["BySpace-WorkSpace", "Chief"]);
+  expectContains("Sidebar lists the Chief home workspace", snap, ['link "Chief"']);
 
-  // Chief 子行位于 Home 项目组标题之后；这里验证两者都属于固定首位的 `home:chief` 组，
-  // 不把组内父子顺序误当成 Chief 没有固定在其他项目之前。
+  // The flat sidebar (ADR-0002) renders the Home workspace as its own Chief section, above the
+  // "Workspaces" header that every ordinary project sits under.
   const chiefIdx = snap.search(/link "Chief"/);
-  const homeProjectIdx = snap.search(/button "(?:\S )?BySpace-WorkSpace\b/);
-  const homeGroupExists =
-    (await page.locator('[data-testid="sidebar-project-row-home:chief"]').count()) === 1;
+  const workspacesHeaderIdx = snap.search(/text: Workspaces\b/);
+  const chiefSectionExists =
+    (await page.locator('[data-testid="sidebar-chief-section"]').count()) === 1;
   record(
-    "Chief home project is pinned above ordinary projects",
-    homeGroupExists && homeProjectIdx >= 0 && chiefIdx > homeProjectIdx,
-    `homeProject@${homeProjectIdx} chief@${chiefIdx} homeGroup=${homeGroupExists}`,
+    "Chief home workspace is pinned above ordinary projects",
+    chiefSectionExists && chiefIdx >= 0 && workspacesHeaderIdx > chiefIdx,
+    `chief@${chiefIdx} workspacesHeader@${workspacesHeaderIdx} chiefSection=${chiefSectionExists}`,
   );
 
   // 非 git 的 home workspace 不应显示 diff 计数。
@@ -393,9 +393,9 @@ try {
   if (!(await hasButton("Settings"))) failFast("Open settings", "no Settings button in snapshot");
   await button("Settings").click();
   await sleep(1200);
-  if (!(await hasButton("Agents")))
-    failFast("Open Agents settings", "no Agents entry in settings sidebar");
-  await button("Agents").click();
+  if (!(await hasButton("Providers")))
+    failFast("Open Providers settings", "no Providers entry in settings sidebar");
+  await button("Providers").click();
   await sleep(1500);
   snap = await observe();
 
