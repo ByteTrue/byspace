@@ -89,6 +89,7 @@ not retain non-Git directories.
 | `internal/server/relay_runtime.go`                         | Outbound relay connection with E2E encryption               |
 | `internal/relay/`                                          | Relay rooms and frame routing                               |
 | `internal/schedule/`, `internal/server/schedule_runner.go` | Cron schedules and their daemon runner                      |
+| `internal/mcphub/`                                         | The MCP Hub, served over stdio by `byspace mcp-hub serve`   |
 
 ### Checkout observation and diff delivery
 
@@ -176,8 +177,21 @@ The Go CLI shares the `byspace` binary with the daemon and uses Docker-style com
 - `byspace permit allow/deny/ls`
 - `byspace provider ls/models`
 - `byspace worktree create/ls/archive`
+- `byspace mcp-hub serve/config`
 
-Communicates with the daemon via the same WebSocket protocol as the app.
+Communicates with the daemon via the same WebSocket protocol as the app, except `mcp-hub`, which never
+calls the daemon.
+
+### MCP Hub — `internal/mcphub`
+
+The [MCP Hub](glossary.md) is an MCP server the agent runs, not the daemon:
+`byspace mcp-hub serve` speaks MCP over stdio as a child of the agent, so it inherits the agent's
+working directory and relative paths in tool calls resolve there. It reads `$BYSPACE_HOME/mcp-hub.json`
+on every tool call, so vendor and credential changes apply at once; the capability switches are read
+at process start because they decide the tool list. The daemon's only part is the settings page's
+`mcp_hub.config.get` / `mcp_hub.config.set` RPC pair, which writes that file and never sends a stored
+secret back. Why stdio and not an HTTP endpoint on the daemon, and why BySpace never injects the Hub
+into the agents it launches: [ADR-0004](adr/0004-mcp-hub-over-stdio.md).
 
 ### Relay — `internal/relay`, `workers/relay`
 
@@ -395,6 +409,7 @@ $BYSPACE_HOME/
 ├── projects/icons/                             # Custom project icon images
 ├── schedules/                                  # Scheduled-agent definitions and runs
 ├── config.json                                 # Daemon config (mutable)
+├── mcp-hub.json                                # MCP Hub settings and credentials (owner-only)
 ├── daemon-keypair.json                         # Daemon identity for relay/E2EE
 ├── push-tokens.json                            # Mobile push tokens
 ├── byspace.sock / byspace.pid                      # Local IPC socket and pidfile
