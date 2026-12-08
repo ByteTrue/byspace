@@ -2434,6 +2434,17 @@ export const en = {
       },
       agents: {
         unavailable: "Connect to this host to manage agents",
+        idleRuntimeCleanup: {
+          sectionTitle: "Idle runtime cleanup",
+          sectionHint:
+            "Close the runtime of an agent that has been idle for an hour. The agent starts again on its next message.",
+          title: "Collect idle agent runtimes",
+          description:
+            "An agent that has been idle for an hour has its runtime closed and starts again on its next message. Chief sessions are always collected, regardless of this setting.",
+          errors: {
+            saveTitle: "Unable to save idle runtime cleanup",
+          },
+        },
       },
       terminalDefaultShell: {
         sectionTitle: "Default shell",

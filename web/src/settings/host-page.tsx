@@ -32,6 +32,7 @@ import { getTerminalProfileIcon, DEFAULT_TERMINAL_PROFILES } from "@/protocol/te
 import { AgentProfilesPage, AgentProfilesSection } from "@/agent-profiles";
 import { AgentSkillsSection } from "@/agent-skills";
 import { ChiefRoutingSection } from "@/settings/chief-routing-section";
+import { IdleRuntimeCleanupSection } from "@/settings/idle-runtime-cleanup-section";
 import { ProviderList, ProviderRefreshButton, useProviderListRefresh } from "@/provider-settings";
 import { openProviderSettings } from "@/navigation/settings-navigation";
 import { AdaptiveModalSheet, type SheetHeader } from "@/widgets/adaptive-modal-sheet";
@@ -508,6 +509,7 @@ export function HostAgentsPage({ serverId }: { serverId: string }) {
       <AgentSkillsSection serverId={serverId} />
       <TerminalProfilesSection serverId={serverId} />
       <AgentProfilesSection serverId={serverId} />
+      <IdleRuntimeCleanupSection serverId={serverId} />
       <ChiefRoutingSection serverId={serverId} />
       <MetadataGenerationPage serverId={serverId} />
       <AddProviderSection serverId={serverId} />
