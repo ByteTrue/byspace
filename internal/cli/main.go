@@ -64,6 +64,7 @@ const usageText = `byspace — single-binary AI coding agent host, desktop & mob
                                   create, list and archive git worktree workspaces
   byspace chief <status|cron|heartbeat|dream|memory> ...
                                   manage Chief personal assistant, cron reminders, heartbeat, and memory
+  byspace mcp-hub <serve|config>  serve the MCP Hub to an agent over stdio, or print its connect entry
   byspace pair [--home <dir>] [--relay <host:port>] [--app-url <url>]
                                   print a remote pairing offer URL (#offer=...)
   byspace status                  alias for "byspace daemon status"
@@ -366,6 +367,12 @@ func Main(version string, args []string, stdout, stderr io.Writer) int {
 	case "hooks":
 		if err := runHooks(rest, stdout); err != nil {
 			fmt.Fprintln(stderr, "byspace hooks:", err)
+			return 1
+		}
+		return 0
+	case "mcp-hub":
+		if err := runMCPHubCmd(version, rest, stdout); err != nil {
+			fmt.Fprintln(stderr, "byspace mcp-hub:", err)
 			return 1
 		}
 		return 0

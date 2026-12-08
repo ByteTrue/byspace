@@ -17,7 +17,11 @@ func TestMain(m *testing.M) {
 	if os.Getenv("BYSPACE_PROVIDER_HELPER") == "acp-conformance" {
 		os.Exit(runCLIACPConformanceHelper())
 	}
-	os.Exit(m.Run())
+	code := m.Run()
+	if builtBySpaceDir != "" {
+		_ = os.RemoveAll(builtBySpaceDir)
+	}
+	os.Exit(code)
 }
 
 func cliACPConformanceConfig(t *testing.T, failure string) map[string]any {
