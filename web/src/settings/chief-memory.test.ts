@@ -4,6 +4,7 @@ import type { ChiefConfig } from "@/protocol/messages";
 import {
   buildChiefMemoryDraft,
   buildChiefMemoryPatch,
+  chiefMemoryDraftHasUnsavedChanges,
   validateChiefMemoryDraft,
 } from "./chief-memory";
 
@@ -163,6 +164,63 @@ describe("chief memory helpers", () => {
     });
     expect(validateChiefMemoryDraft({ ...draft, timezoneMode: "auto" }, tStub).hasErrors).toBe(
       false,
+    );
+  });
+});
+
+describe("chief memory unsaved changes", () => {
+  const seeded = {
+    idleWindowMinutes: "15",
+    timezone: "Europe/Berlin",
+    timezoneMode: "manual",
+    dreamCron: "0 3 * * *",
+    dreamModelOverride: "",
+  };
+  const savedAuto = { ...seeded, timezone: "", timezoneMode: "auto" };
+
+  it("is clean once auto mode has dropped the pin the daemon no longer holds", () => {
+    expect(chiefMemoryDraftHasUnsavedChanges(seeded, seeded)).toBe(false);
+    // Saving in auto mode leaves the pin in the draft, and the daemon now holds no zone.
+    expect(chiefMemoryDraftHasUnsavedChanges({ ...seeded, timezoneMode: "auto" }, savedAuto)).toBe(
+      false,
+    );
+    // Switching to auto is a change until it is saved, and switching back re-pins the zone.
+    expect(chiefMemoryDraftHasUnsavedChanges({ ...seeded, timezoneMode: "auto" }, seeded)).toBe(
+      true,
+    );
+    expect(chiefMemoryDraftHasUnsavedChanges(seeded, savedAuto)).toBe(true);
+  });
+
+  it("ignores the whitespace and number formatting the patch normalises away", () => {
+    expect(
+      chiefMemoryDraftHasUnsavedChanges(
+        {
+          ...seeded,
+          idleWindowMinutes: " 15 ",
+          timezone: " Europe/Berlin ",
+          dreamCron: " 0 3 * * * ",
+          dreamModelOverride: "  ",
+        },
+        seeded,
+      ),
+    ).toBe(false);
+    expect(chiefMemoryDraftHasUnsavedChanges({ ...seeded, idleWindowMinutes: "015" }, seeded)).toBe(
+      false,
+    );
+    expect(chiefMemoryDraftHasUnsavedChanges({ ...seeded, idleWindowMinutes: "16" }, seeded)).toBe(
+      true,
+    );
+    expect(
+      chiefMemoryDraftHasUnsavedChanges({ ...seeded, timezone: "Asia/Shanghai" }, seeded),
+    ).toBe(true);
+  });
+
+  it("counts a window the patch cannot read, so Reset can discard it", () => {
+    expect(chiefMemoryDraftHasUnsavedChanges({ ...seeded, idleWindowMinutes: "abc" }, seeded)).toBe(
+      true,
+    );
+    expect(chiefMemoryDraftHasUnsavedChanges({ ...seeded, idleWindowMinutes: "" }, seeded)).toBe(
+      true,
     );
   });
 });

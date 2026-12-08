@@ -11,7 +11,7 @@ import { toErrorMessage } from "@/lib/error-messages";
 import {
   buildChiefMemoryDraft,
   buildChiefMemoryPatch,
-  chiefMemoryDraftsEqual,
+  chiefMemoryDraftHasUnsavedChanges,
   TIMEZONE_MODE_AUTO,
   TIMEZONE_MODE_MANUAL,
   validateChiefMemoryDraft,
@@ -53,9 +53,9 @@ function useChiefMemoryForm(persistedDraft: ChiefMemoryDraft, t: TFunction): Chi
   // Late data: adopt the values this card owns when the daemon sends new ones, and never over an
   // edit in progress. Re-seeding against the last seeded values keeps an unrelated config push
   // from resetting the form.
-  if (!chiefMemoryDraftsEqual(seededDraft, persistedDraft)) {
+  if (chiefMemoryDraftHasUnsavedChanges(seededDraft, persistedDraft)) {
     setSeededDraft(persistedDraft);
-    if (chiefMemoryDraftsEqual(draft, seededDraft)) {
+    if (!chiefMemoryDraftHasUnsavedChanges(draft, seededDraft)) {
       setDraft(persistedDraft);
       setSaveError(null);
     }
@@ -76,7 +76,7 @@ function useChiefMemoryForm(persistedDraft: ChiefMemoryDraft, t: TFunction): Chi
   return {
     draft,
     validation,
-    isDirty: !chiefMemoryDraftsEqual(draft, seededDraft),
+    isDirty: chiefMemoryDraftHasUnsavedChanges(draft, seededDraft),
     saveError,
     setSaveError,
     updateField,

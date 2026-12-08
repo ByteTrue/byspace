@@ -343,6 +343,9 @@ test("disables the zone field in auto mode and saves each mode switch", async ({
         return `${values.timezoneMode}|${values.timezone}`;
       })
       .toBe(`${TIMEZONE_MODE_AUTO}|`);
+    // The pin is still in the draft, but auto mode sends no zone, so there is nothing to save.
+    await expect(save).toBeDisabled();
+    await expect(page.getByTestId("chief-memory-reset")).toBeDisabled();
 
     await page.getByTestId("chief-memory-timezone-mode-manual").click();
     // The draft kept the pin the auto patch dropped, so switching back restores it instead of

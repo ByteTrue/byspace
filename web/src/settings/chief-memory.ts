@@ -113,12 +113,31 @@ export function buildChiefMemoryPatch(draft: ChiefMemoryDraft): ChiefConfigPatch
   };
 }
 
-export function chiefMemoryDraftsEqual(a: ChiefMemoryDraft, b: ChiefMemoryDraft): boolean {
+function chiefMemoryPatchesEqual(a: ChiefConfigPatch, b: ChiefConfigPatch): boolean {
   return (
-    a.idleWindowMinutes === b.idleWindowMinutes &&
+    a.sessionTtlMinutes === b.sessionTtlMinutes &&
     a.timezone === b.timezone &&
     a.timezoneMode === b.timezoneMode &&
-    a.dreamCron === b.dreamCron &&
-    a.dreamModelOverride === b.dreamModelOverride
+    a.dream?.cron === b.dream?.cron &&
+    a.dream?.modelOverride === b.dream?.modelOverride
   );
+}
+
+/**
+ * Whether saving the draft would send something other than what the seeded draft already holds.
+ * It compares what would be sent rather than the text in the fields: a zone left in the disabled
+ * field while auto mode drops the pin, or the whitespace and number formatting the patch
+ * normalises away, is not an unsaved change. A window the patch cannot read is one, so it can be
+ * discarded with Reset.
+ */
+export function chiefMemoryDraftHasUnsavedChanges(
+  draft: ChiefMemoryDraft,
+  seeded: ChiefMemoryDraft,
+): boolean {
+  const draftPatch = buildChiefMemoryPatch(draft);
+  const seededPatch = buildChiefMemoryPatch(seeded);
+  if (!draftPatch || !seededPatch) {
+    return true;
+  }
+  return !chiefMemoryPatchesEqual(draftPatch, seededPatch);
 }
