@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -451,5 +452,46 @@ func TestArchiveLocksDoNotOutliveTheirArchives(t *testing.T) {
 	archiveLocksMu.Unlock()
 	if kept != 0 {
 		t.Fatalf("%d archive locks outlived their archives", kept)
+	}
+}
+
+// The scratchpad never reaches the journal: the archiver builds its prompt from the conversation
+// timeline alone, so notes kept in the scratchpad reach neither the prompt nor the record.
+func TestArchiverNeverArchivesTheScratchpad(t *testing.T) {
+	ws := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(ws, "memory"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const marker = "scratchpad-only-note-7f3a"
+	if err := os.WriteFile(ScratchpadPath(ws), []byte(marker+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var prompts []string
+	a := NewArchiver(ws, func(prompt string) (string, error) {
+		prompts = append(prompts, prompt)
+		return "[durable] the database is Postgres", nil
+	})
+	a.now = fixedClock
+
+	timeline := []TranscriptMessage{
+		{Seq: 1, Role: "user", Text: "we decided to use Postgres"},
+		{Seq: 2, Role: "assistant", Text: "noted: Postgres it is"},
+	}
+	if _, err := a.Archive("agent-1", "main", timeline); err != nil {
+		t.Fatal(err)
+	}
+
+	if len(prompts) != 1 {
+		t.Fatalf("archiver ran %d times", len(prompts))
+	}
+	if strings.Contains(prompts[0], marker) {
+		t.Fatalf("the archiver prompt carries the scratchpad:\n%s", prompts[0])
+	}
+	journal, err := os.ReadFile(JournalPath(ws))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(journal), marker) {
+		t.Fatalf("the journal carries the scratchpad: %s", journal)
 	}
 }
