@@ -76,6 +76,14 @@ func TestValidateEffectiveDaemonConfigAcceptsValidMergedPatches(t *testing.T) {
 			patch: map[string]any{"chief": nil},
 		},
 		{
+			name:  "pinned chief timezone",
+			patch: map[string]any{"chief": map[string]any{"timezone": "Asia/Shanghai", "timezoneMode": "manual"}},
+		},
+		{
+			name:  "automatic chief timezone without a zone",
+			patch: map[string]any{"chief": map[string]any{"timezone": "", "timezoneMode": "auto"}},
+		},
+		{
 			name:   "served scripted provider toggle",
 			patch:  map[string]any{"providers": map[string]any{"mock": map[string]any{"enabled": false}}},
 			served: map[string]bool{"mock": true},
@@ -128,6 +136,31 @@ func TestValidateEffectiveDaemonConfigRejectsInvalidChiefShapes(t *testing.T) {
 			name:  "empty allowFrom item",
 			patch: map[string]any{"chief": map[string]any{"telegram": map[string]any{"allowFrom": []any{""}}}},
 			want:  "chief.telegram.allowFrom",
+		},
+		{
+			name:  "unknown chief timezone",
+			patch: map[string]any{"chief": map[string]any{"timezone": "Mars/Olympus"}},
+			want:  "chief.timezone",
+		},
+		{
+			name:  "chief timezone named Local",
+			patch: map[string]any{"chief": map[string]any{"timezone": "Local"}},
+			want:  "chief.timezone",
+		},
+		{
+			name:  "non-string chief timezone",
+			patch: map[string]any{"chief": map[string]any{"timezone": 8}},
+			want:  "chief.timezone",
+		},
+		{
+			name:  "unknown chief timezone mode",
+			patch: map[string]any{"chief": map[string]any{"timezoneMode": "sometimes"}},
+			want:  "chief.timezoneMode",
+		},
+		{
+			name:  "non-string chief timezone mode",
+			patch: map[string]any{"chief": map[string]any{"timezoneMode": true}},
+			want:  "chief.timezoneMode",
 		},
 	}
 
