@@ -98,7 +98,10 @@ func TestChiefConfigSetSendsTheChiefPatchToTheDaemon(t *testing.T) {
 	mock := startMockChiefDaemon(t, func(req map[string]any) mockChiefResponse {
 		return mockChiefResponse{
 			MessageType: "set_daemon_config_response",
-			Payload:     map[string]any{"requestId": req["requestId"], "config": map[string]any{"chief": map[string]any{}}},
+			Payload: map[string]any{
+				"requestId": req["requestId"],
+				"config":    map[string]any{"chief": map[string]any{"telegram": map[string]any{"token": "tg-secret-token"}}},
+			},
 		}
 	})
 
@@ -142,6 +145,23 @@ func TestChiefConfigSetSendsTheChiefPatchToTheDaemon(t *testing.T) {
 	chiefBlock, _ = patch["chief"].(map[string]any)
 	if chiefBlock["model"] != "gpt-5-codex" {
 		t.Fatalf("model patch = %#v", chiefBlock["model"])
+	}
+
+	// --json reports the change itself, not the daemon's whole config view, which carries the
+	// Telegram token.
+	code, stdout, stderr = runChiefCLI(t, "config", "set", "model", "gpt-5-codex", "--json", "--addr", mock.addr)
+	if code != 0 {
+		t.Fatalf("config set model --json: exit %d (stderr=%s)", code, stderr)
+	}
+	var changed map[string]any
+	if err := json.Unmarshal([]byte(stdout), &changed); err != nil {
+		t.Fatalf("config set --json is not JSON: %v (%s)", err, stdout)
+	}
+	if changed["key"] != "model" || changed["value"] != "gpt-5-codex" {
+		t.Fatalf("config set --json = %#v", changed)
+	}
+	if strings.Contains(stdout, "tg-secret-token") {
+		t.Fatalf("config set --json printed the Telegram token: %s", stdout)
 	}
 }
 

@@ -171,7 +171,9 @@ func runChiefConfigSetCmd(args []string, stdout io.Writer) error {
 		return errors.New(strings.TrimSpace(errMsg))
 	}
 	if *asJSON {
-		return writeJSON(stdout, resp)
+		// The daemon's response carries its whole config view, Telegram token included; the JSON
+		// output is the change and nothing else.
+		return writeJSON(stdout, map[string]any{"key": key, "value": value})
 	}
 	fmt.Fprintf(stdout, "✓ chief.%s = %s\n", key, formatChiefSettingValue(value))
 	return nil
