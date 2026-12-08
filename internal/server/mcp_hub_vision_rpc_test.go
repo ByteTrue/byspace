@@ -7,6 +7,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/ByteTrue/byspace/internal/mcphub"
+	"github.com/ByteTrue/byspace/internal/mcphub/config"
 )
 
 // mcpHubVisionPayload is the Vision part of mcp_hub.config.get.response and
@@ -226,11 +229,19 @@ func TestMCPHubConfigSetRejectsAnInvalidVisionChangeWithoutWriting(t *testing.T)
 			response, frames := mcpHubVisionRPC(t, srv, map[string]any{
 				"type": "mcp_hub.config.set.request", "requestId": "vision-invalid", "vision": tc.vision,
 			})
-			if response.Error == nil || !strings.Contains(*response.Error, tc.want) {
-				t.Fatalf("response = %s, want an error naming %q", frames, tc.want)
+			if response.Error == nil || *response.Error != "settings_rejected" || strings.Contains(frames, tc.want) {
+				t.Fatalf("response = %s, want settings_rejected without the detail", frames)
 			}
 			if _, err := os.Stat(filepath.Join(homeDir, "mcp-hub.json")); !os.IsNotExist(err) {
 				t.Fatalf("an invalid change was written: %v", err)
+			}
+			// The detail the daemon logs names what was wrong.
+			var update mcphub.SettingsUpdate
+			if err := json.Unmarshal([]byte(mustJSON(t, map[string]any{"vision": tc.vision})), &update); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := config.Update(homeDir, update.Apply); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("detail = %v, want one naming %q", err, tc.want)
 			}
 		})
 	}

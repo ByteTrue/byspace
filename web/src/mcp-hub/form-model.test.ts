@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
-import type { McpHubConfigPayload } from "@/protocol/mcp-hub/rpc-schemas";
+import type { McpHubConfigResult } from "@/protocol/mcp-hub/rpc-schemas";
 import { mcpHubFormLoad, openMcpHubForm } from "./form-model";
 
-function payload(overrides: Partial<NonNullable<McpHubConfigPayload["config"]>["web"]> = {}) {
+function payload(overrides: Partial<McpHubConfigResult["config"]["web"]> = {}) {
   return {
+    status: "ok",
     requestId: "req",
     config: {
       capabilities: { vision: false, image: false, webSearch: true },
@@ -31,11 +32,10 @@ function payload(overrides: Partial<NonNullable<McpHubConfigPayload["config"]>["
     },
     connectEntry: '{ "mcpServers": {} }',
     setupPrompts: { en: "en prompt", "zh-CN": "zh prompt" },
-    error: null,
-  } satisfies McpHubConfigPayload;
+  } satisfies McpHubConfigResult;
 }
 
-function loadedForm(data: McpHubConfigPayload = payload()) {
+function loadedForm(data: McpHubConfigResult = payload()) {
   const form = openMcpHubForm();
   form.applyLoad({ status: "loaded", data });
   return form;
@@ -54,7 +54,7 @@ describe("mcpHubFormLoad", () => {
     });
     expect(
       mcpHubFormLoad({ connected: true, data: undefined, error: new Error("timeout") }),
-    ).toEqual({ status: "failed", message: "timeout" });
+    ).toEqual({ status: "failed", failure: "unreachable" });
     const data = payload();
     expect(mcpHubFormLoad({ connected: false, data, error: null })).toEqual({
       status: "loaded",
@@ -84,14 +84,14 @@ describe("openMcpHubForm load gating", () => {
 
   it("shows a daemon error, such as a malformed file, instead of an empty form", () => {
     const form = openMcpHubForm();
-    form.applyLoad({
-      status: "failed",
-      message: "MCP Hub config is invalid; fix or remove the file",
-    });
-    expect(form.getState().load).toEqual({
-      status: "failed",
-      message: "MCP Hub config is invalid; fix or remove the file",
-    });
+    form.applyLoad(
+      mcpHubFormLoad({
+        connected: true,
+        data: { status: "error", requestId: "req", error: "config_unreadable" },
+        error: null,
+      }),
+    );
+    expect(form.getState().load).toEqual({ status: "failed", failure: "config_unreadable" });
     expect(form.getState().canSave).toBe(false);
   });
 
@@ -115,7 +115,7 @@ describe("openMcpHubForm load gating", () => {
 
   it("keeps the loaded form when a later fetch fails", () => {
     const form = loadedForm();
-    form.applyLoad({ status: "failed", message: "socket closed" });
+    form.applyLoad({ status: "failed", failure: "unreachable" });
     expect(form.getState().load).toEqual({ status: "loaded" });
   });
 });
@@ -314,19 +314,28 @@ describe("openMcpHubForm saving", () => {
     expect(state.chain[1]!.apiKey).toEqual({ stored: true, action: "keep", value: "" });
   });
 
-  it("keeps the edits and shows the error when the save fails", () => {
+  it("keeps the edits and shows the daemon's error code when the save is rejected", () => {
     const form = loadedForm();
     form.setVendorKey("tavily", "tvly-new");
     form.startSave();
-    form.applySaveFailed(
-      "web search vendor tavily baseUrl must be an absolute http:// or https:// URL",
-    );
+    form.applySaved({ status: "error", requestId: "req", error: "settings_rejected" });
 
     const state = form.getState();
     expect(state.saving).toBe(false);
-    expect(state.saveError).toBe(
-      "web search vendor tavily baseUrl must be an absolute http:// or https:// URL",
-    );
+    expect(state.saveError).toBe("settings_rejected");
+    expect(state.chain[0]!.apiKey.value).toBe("tvly-new");
+    expect(state.canSave).toBe(true);
+  });
+
+  it("keeps the edits when the save gets no answer", () => {
+    const form = loadedForm();
+    form.setVendorKey("tavily", "tvly-new");
+    form.startSave();
+    form.applySaveFailed("unreachable");
+
+    const state = form.getState();
+    expect(state.saving).toBe(false);
+    expect(state.saveError).toBe("unreachable");
     expect(state.chain[0]!.apiKey.value).toBe("tvly-new");
     expect(state.canSave).toBe(true);
 

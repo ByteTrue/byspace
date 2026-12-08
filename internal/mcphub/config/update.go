@@ -24,7 +24,7 @@ func Update(home string, change func(*Config) error) (*Config, error) {
 		return nil, err
 	}
 	if err := change(cfg); err != nil {
-		return nil, err
+		return nil, failed(FailureRejected, err)
 	}
 	cfg.Version = currentVersion
 	data, err := json.MarshalIndent(cfg, "", "  ")
@@ -34,10 +34,10 @@ func Update(home string, change func(*Config) error) (*Config, error) {
 	// Decode what is about to be written, so a change Load would refuse never reaches the disk.
 	saved, err := decode(data)
 	if err != nil {
-		return nil, err
+		return nil, failed(FailureRejected, err)
 	}
 	if err := byspacehome.WriteAtomic(Path(home), append(data, '\n'), 0o600); err != nil {
-		return nil, fmt.Errorf("write MCP Hub config %s: %w", Path(home), err)
+		return nil, failed(FailureWrite, fmt.Errorf("write MCP Hub config %s: %w", Path(home), err))
 	}
 	return saved, nil
 }

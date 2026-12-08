@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type {
-  McpHubConfigPayload,
+  McpHubConfigResult,
   McpHubImageSettings,
   McpHubVideoSettings,
 } from "@/protocol/mcp-hub/rpc-schemas";
@@ -18,8 +18,9 @@ const NO_VIDEO: McpHubVideoSettings = {
 function payload(
   image: Partial<McpHubImageSettings> = {},
   video: Partial<McpHubVideoSettings> = {},
-): McpHubConfigPayload {
+): McpHubConfigResult {
   return {
+    status: "ok",
     requestId: "req",
     config: {
       capabilities: { vision: false, image: true, webSearch: false },
@@ -43,11 +44,10 @@ function payload(
     },
     connectEntry: "{}",
     setupPrompts: { en: "en", "zh-CN": "zh" },
-    error: null,
   };
 }
 
-function loadedForm(data: McpHubConfigPayload = payload()) {
+function loadedForm(data: McpHubConfigResult = payload()) {
   const form = openMcpHubForm();
   form.applyLoad({ status: "loaded", data });
   return form;
@@ -82,6 +82,19 @@ describe("openMcpHubForm image section", () => {
     expect(update).not.toHaveProperty("video");
   });
 
+  it("numbers vendors that share a protocol so the page can tell them apart", () => {
+    const form = loadedForm();
+    form.editImage({ type: "addVendor", api: "openai" });
+    expect(form.getState().image.vendors.map((row) => [row.vendor, row.api, row.ordinal])).toEqual([
+      ["gemini", "gemini", null],
+      ["openai", "openai", 1],
+      ["openai-2", "openai", 2],
+    ]);
+
+    form.editImage({ type: "setVendorApi", vendor: "openai-2", api: "ark" });
+    expect(form.getState().image.vendors.map((row) => row.ordinal)).toEqual([null, null, null]);
+  });
+
   it("names an added vendor after its protocol and makes the first one the default", () => {
     const form = loadedForm(
       payload({ default: { vendor: "", model: "", resolution: "auto" }, vendors: {} }),
@@ -92,8 +105,11 @@ describe("openMcpHubForm image section", () => {
     let image = form.getState().image;
     expect(image.vendors.map((row) => row.vendor)).toEqual(["ark", "ark-2"]);
     expect(image.defaultVendor).toBe("ark");
-    expect(image.modelError).toBe("required");
+    // An untouched model field is incomplete but not yet wrong.
+    expect(image.modelError).toBeNull();
     expect(form.getState().canSave).toBe(false);
+    form.editImage({ type: "touchModel" });
+    expect(form.getState().image.modelError).toBe("required");
 
     form.editImage({ type: "setModel", value: " seedream-4 " });
     form.editImage({ type: "setVendorKey", vendor: "ark", value: "ark-key" });
@@ -262,8 +278,10 @@ describe("openMcpHubForm video section", () => {
   it("needs a model once a video vendor is chosen and sends its key intent", () => {
     const form = loadedForm();
     form.editImage({ type: "setVideoApi", api: "openai-videos" });
-    expect(form.getState().image.video.modelError).toBe("required");
+    expect(form.getState().image.video.modelError).toBeNull();
     expect(form.getState().canSave).toBe(false);
+    form.editImage({ type: "touchVideoModel" });
+    expect(form.getState().image.video.modelError).toBe("required");
 
     form.editImage({ type: "setVideoModel", value: "sora-2" });
     form.editImage({ type: "setVideoKey", value: "sk-video" });

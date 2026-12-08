@@ -1899,7 +1899,7 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		s.handleMCPHubConfigGet(ctx, sink, base.RequestID)
 
 	case "mcp_hub.config.set.request":
-		s.handleMCPHubConfigSet(ctx, sink, raw)
+		s.handleMCPHubConfigSet(ctx, sink, base.RequestID, raw)
 
 	case "agent.pi.manage_background_terminal.request":
 		s.handlePiManageBackgroundTerminal(ctx, sink, raw)

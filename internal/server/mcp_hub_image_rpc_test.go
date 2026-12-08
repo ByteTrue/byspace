@@ -243,7 +243,7 @@ func TestMCPHubConfigSetRejectsAnImageDefaultThatNamesNoConfiguredVendor(t *test
 			response, frames := mcpHubImageRPC(t, srv, map[string]any{
 				"type": "mcp_hub.config.set.request", "requestId": "image-bad-default", "image": image,
 			})
-			if response.Error == nil || !strings.Contains(*response.Error, "default image vendor") {
+			if response.Error == nil || *response.Error != "settings_rejected" {
 				t.Fatalf("set = %s", frames)
 			}
 			if _, err := os.Stat(filepath.Join(homeDir, "mcp-hub.json")); !os.IsNotExist(err) {
@@ -270,7 +270,7 @@ func TestMCPHubConfigSetRejectsRelativeOutputDirectories(t *testing.T) {
 				message[key] = value
 			}
 			response, frames := mcpHubImageRPC(t, srv, message)
-			if response.Error == nil || !strings.Contains(*response.Error, "outputDir must be an absolute path") {
+			if response.Error == nil || *response.Error != "settings_rejected" {
 				t.Fatalf("set = %s", frames)
 			}
 		})

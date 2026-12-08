@@ -22,7 +22,9 @@ import { Item, ItemContent, ItemGroup, ItemTitle } from "@/ui/item";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/ui/select";
 import { Spinner } from "@/ui/spinner";
 import { SortableList, type SortableItemProps } from "@/widgets/sortable-list";
+import type { McpHubWebVendor } from "@/protocol/mcp-hub/rpc-schemas";
 import type {
+  McpHubFailure,
   McpHubFieldError,
   McpHubFormModel,
   McpHubFormState,
@@ -34,7 +36,7 @@ import { McpHubVisionSection } from "./vision-section";
 import { useMcpHubForm } from "./use-form";
 
 // Vendor names are brands; they stay untranslated.
-const VENDOR_LABELS: Record<string, string> = {
+const VENDOR_LABELS: Record<McpHubWebVendor, string> = {
   "exa-free": "Exa Free",
   bing: "Bing",
   searxng: "SearXNG",
@@ -51,8 +53,21 @@ const VENDOR_LABELS: Record<string, string> = {
   tinyfish: "TinyFish",
 };
 
-function vendorLabel(vendor: string): string {
-  return VENDOR_LABELS[vendor] ?? vendor;
+function failureText(failure: McpHubFailure, t: TFunction): string {
+  switch (failure) {
+    case "config_unreadable":
+      return t("settings.mcpHub.failure.configUnreadable");
+    case "request_invalid":
+      return t("settings.mcpHub.failure.requestInvalid");
+    case "settings_rejected":
+      return t("settings.mcpHub.failure.settingsRejected");
+    case "write_failed":
+      return t("settings.mcpHub.failure.writeFailed");
+    case "internal":
+      return t("settings.mcpHub.failure.internal");
+    case "unreachable":
+      return t("settings.mcpHub.failure.unreachable");
+  }
 }
 
 function fieldErrorText(error: McpHubFieldError | null, t: TFunction): string | null {
@@ -89,7 +104,7 @@ export function McpHubSettings({ serverId }: { serverId: string }) {
       return (
         <Alert variant="destructive">
           <AlertTitle>{t("settings.mcpHub.loadFailed")}</AlertTitle>
-          {state.load.message ? <AlertDescription>{state.load.message}</AlertDescription> : null}
+          <AlertDescription>{failureText(state.load.failure, t)}</AlertDescription>
         </Alert>
       );
     case "loaded":
@@ -200,14 +215,21 @@ function AddVendorRow({
   disabled,
 }: {
   model: McpHubFormModel;
-  vendors: string[];
+  vendors: McpHubWebVendor[];
   disabled: boolean;
 }) {
   const { t } = useTranslation();
+  const add = useCallback(
+    (value: string) => {
+      const vendor = vendors.find((option) => option === value);
+      if (vendor) model.addVendor(vendor);
+    },
+    [model, vendors],
+  );
   return (
     <Item variant="outline">
       <ItemContent>
-        <Select value="" onValueChange={model.addVendor} disabled={disabled}>
+        <Select value="" onValueChange={add} disabled={disabled}>
           <SelectTrigger
             aria-label={t("settings.mcpHub.webSearch.addVendor")}
             data-testid="mcp-hub-add-vendor"
@@ -217,7 +239,7 @@ function AddVendorRow({
           <SelectContent>
             {vendors.map((vendor) => (
               <SelectItem key={vendor} value={vendor}>
-                {vendorLabel(vendor)}
+                {VENDOR_LABELS[vendor]}
               </SelectItem>
             ))}
           </SelectContent>
@@ -239,7 +261,7 @@ function VendorRow({
   disabled: boolean;
 }) {
   const { t } = useTranslation();
-  const name = vendorLabel(row.vendor);
+  const name = VENDOR_LABELS[row.vendor];
   const baseUrlError = fieldErrorText(row.baseUrlError, t);
   const baseUrlId = `mcp-hub-vendor-${row.vendor}-base-url`;
   const { vendor } = row;
@@ -332,7 +354,7 @@ function SaveBar({
       {state.saveError ? (
         <Alert variant="destructive">
           <AlertTitle>{t("settings.mcpHub.saveFailed")}</AlertTitle>
-          <AlertDescription>{state.saveError}</AlertDescription>
+          <AlertDescription>{failureText(state.saveError, t)}</AlertDescription>
         </Alert>
       ) : null}
       <div className="flex justify-end gap-2">
@@ -409,7 +431,8 @@ function ConnectSection({ model, state }: { model: McpHubFormModel; state: McpHu
                 </Button>
               </CodeBlockActions>
             </CodeBlockHeader>
-            <CodeBlockContent>{entry}</CodeBlockContent>
+            {/* The entry carries long paths; wrapping keeps all of it visible on a narrow page. */}
+            <CodeBlockContent wrap>{entry}</CodeBlockContent>
           </CodeBlock>
         ) : null}
         <p className="text-sm text-muted-foreground">

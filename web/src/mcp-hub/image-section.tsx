@@ -53,6 +53,12 @@ const IMAGE_API_OPTIONS: SelectOption[] = MCP_HUB_IMAGE_APIS.map((api) => ({
   label: IMAGE_API_LABELS[api],
 }));
 
+// A vendor is titled by its protocol; vendors sharing one are numbered.
+function imageVendorTitle(row: McpHubImageVendorRow): string {
+  const label = IMAGE_API_LABELS[row.api];
+  return row.ordinal === null ? label : `${label} ${row.ordinal}`;
+}
+
 // Radix Select can't offer an empty value, so "no video vendor" travels under this one.
 const NO_VIDEO = "none";
 
@@ -228,7 +234,7 @@ function ImageVendorRow({
   return (
     <Item variant="outline" className="items-start" data-testid={id}>
       <ItemContent className="gap-3">
-        <ItemTitle>{vendor}</ItemTitle>
+        <ItemTitle>{imageVendorTitle(row)}</ItemTitle>
         <FieldGroup className="gap-3">
           <SelectField
             id={`${id}-api`}
@@ -308,12 +314,13 @@ function ImageDefaults({
     },
     [model],
   );
+  const touchModel = useCallback(() => model.editImage({ type: "touchModel" }), [model]);
   const setOutputDir = useCallback(
     (value: string) => model.editImage({ type: "setOutputDir", value }),
     [model],
   );
   const vendorOptions = useMemo(
-    () => image.vendors.map((row) => ({ value: row.vendor, label: row.vendor })),
+    () => image.vendors.map((row) => ({ value: row.vendor, label: imageVendorTitle(row) })),
     [image.vendors],
   );
   const resolutionOptions = useMemo(
@@ -355,6 +362,7 @@ function ImageDefaults({
                 error={errorText(image.modelError, t("settings.mcpHub.image.modelRequired"), t)}
                 disabled={disabled}
                 onChange={setModel}
+                onBlur={touchModel}
               />
               <SelectField
                 id="mcp-hub-image-resolution"
@@ -411,6 +419,7 @@ function VideoVendor({
     (value: string) => model.editImage({ type: "setVideoModel", value }),
     [model],
   );
+  const touchModel = useCallback(() => model.editImage({ type: "touchVideoModel" }), [model]);
   const setOutputDir = useCallback(
     (value: string) => model.editImage({ type: "setVideoOutputDir", value }),
     [model],
@@ -453,6 +462,7 @@ function VideoVendor({
                     error={errorText(video.modelError, t("settings.mcpHub.video.modelRequired"), t)}
                     disabled={disabled}
                     onChange={setModel}
+                    onBlur={touchModel}
                   />
                   <TextField
                     id="mcp-hub-video-base-url"
@@ -586,6 +596,7 @@ function TextField({
   error,
   disabled,
   onChange,
+  onBlur,
 }: {
   id: string;
   label: string;
@@ -595,6 +606,7 @@ function TextField({
   error: string | null;
   disabled: boolean;
   onChange: (value: string) => void;
+  onBlur?: () => void;
 }) {
   const change = useCallback(
     (event: ChangeEvent<HTMLInputElement>) => onChange(event.target.value),
@@ -612,6 +624,7 @@ function TextField({
         aria-invalid={error ? true : undefined}
         disabled={disabled}
         onChange={change}
+        onBlur={onBlur}
       />
       {error ? <FieldError>{error}</FieldError> : null}
     </Field>

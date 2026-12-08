@@ -16,6 +16,7 @@ import (
 // mcp_hub.config.set.response.
 type mcpHubConfigPayload struct {
 	RequestID string `json:"requestId"`
+	Status    string `json:"status"`
 	Config    *struct {
 		Capabilities struct {
 			Vision    bool `json:"vision"`
@@ -275,16 +276,35 @@ func TestMCPHubConfigRefusesToOverwriteAMalformedFile(t *testing.T) {
 		"type": "mcp_hub.config.set.request", "requestId": "set-bad",
 		"capabilities": map[string]any{"webSearch": false},
 	})
-	if set.Error == nil || set.Config != nil || !strings.Contains(*set.Error, "fix or remove the file") {
+	if set.Status != "error" || set.Error == nil || *set.Error != "config_unreadable" || set.Config != nil {
 		t.Fatalf("set on a malformed file = %s", frames)
+	}
+	if strings.Contains(frames, "mcp-hub.json") {
+		t.Fatalf("the error detail reached the client: %s", frames)
 	}
 	data, err := os.ReadFile(filepath.Join(homeDir, "mcp-hub.json"))
 	if err != nil || string(data) != malformed {
 		t.Fatalf("the malformed file was rewritten: %q (%v)", data, err)
 	}
 	get, frames := mcpHubRPC(t, srv, map[string]any{"type": "mcp_hub.config.get.request", "requestId": "get-bad"})
-	if get.Error == nil || get.Config != nil {
+	if get.Status != "error" || get.Error == nil || *get.Error != "config_unreadable" || get.Config != nil {
 		t.Fatalf("get on a malformed file = %s", frames)
+	}
+}
+
+func TestMCPHubConfigSetAnswersAnUndecodableRequestWithItsRequestID(t *testing.T) {
+	homeDir := t.TempDir()
+	srv := newIsolatedTestServer(t, homeDir)
+
+	response, frames := mcpHubRPC(t, srv, map[string]any{
+		"type": "mcp_hub.config.set.request", "requestId": "set-undecodable",
+		"capabilities": map[string]any{"webSearch": "yes"},
+	})
+	if response.RequestID != "set-undecodable" || response.Status != "error" || response.Error == nil || *response.Error != "request_invalid" {
+		t.Fatalf("undecodable set = %s", frames)
+	}
+	if _, err := os.Stat(filepath.Join(homeDir, "mcp-hub.json")); !os.IsNotExist(err) {
+		t.Fatalf("an undecodable request was written: %v", err)
 	}
 }
 
@@ -301,7 +321,7 @@ func TestMCPHubConfigSetRejectsAnInvalidChangeWithoutWriting(t *testing.T) {
 			"proxy":    map[string]any{"action": "keep"},
 		},
 	})
-	if response.Error == nil || !strings.Contains(*response.Error, "baseUrl") {
+	if response.Status != "error" || response.Error == nil || *response.Error != "settings_rejected" {
 		t.Fatalf("invalid base URL = %s", frames)
 	}
 	if _, err := os.Stat(filepath.Join(homeDir, "mcp-hub.json")); !os.IsNotExist(err) {

@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { useTranslation } from "react-i18next";
 import type { McpHubConfigPayload } from "@/protocol/mcp-hub/rpc-schemas";
 import { useFetchQuery } from "@/data/query";
 import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
@@ -9,7 +8,6 @@ import { mcpHubFormLoad, openMcpHubForm } from "./form-model";
 // Binds the MCP Hub form model to one host: the config fetch feeds its load state, and save sends
 // the model's update and hands the answer back to it.
 export function useMcpHubForm(serverId: string) {
-  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const client = useHostRuntimeClient(serverId);
   const connected = useHostRuntimeIsConnected(serverId);
@@ -17,7 +15,7 @@ export function useMcpHubForm(serverId: string) {
   const query = useFetchQuery<McpHubConfigPayload, Error>({
     queryKey,
     queryFn: () => {
-      if (!client) throw new Error(t("settings.mcpHub.unavailable"));
+      if (!client) throw new Error("MCP Hub config fetch without a host client");
       return client.getMcpHubConfig();
     },
     enabled: client !== null && connected,
@@ -43,20 +41,26 @@ export function useMcpHubForm(serverId: string) {
     const update = model.startSave();
     if (!update) return;
     if (!client) {
-      model.applySaveFailed(t("settings.mcpHub.unavailable"));
+      model.applySaveFailed("unreachable");
       return;
     }
+    let payload: McpHubConfigPayload;
     try {
-      const payload = await client.setMcpHubConfig(update);
-      model.applySaved(payload);
-      if (payload.config) {
-        // A later refetch must find what was saved, not reseed the form from the old answer.
-        queryClient.setQueryData(queryKey, payload);
-      }
+      payload = await client.setMcpHubConfig(update);
     } catch (error) {
-      model.applySaveFailed(error instanceof Error ? error.message : String(error));
+      // The daemon client fails a request it got no answer to (dropped connection, timeout) with
+      // an Error; anything else is a bug and propagates.
+      if (!(error instanceof Error)) throw error;
+      console.warn("[mcp-hub] save got no answer", error);
+      model.applySaveFailed("unreachable");
+      return;
     }
-  }, [client, model, queryClient, queryKey, t]);
+    model.applySaved(payload);
+    if (payload.status === "ok") {
+      // A later refetch must find what was saved, not reseed the form from the old answer.
+      queryClient.setQueryData(queryKey, payload);
+    }
+  }, [client, model, queryClient, queryKey]);
 
   return { model, state, save };
 }

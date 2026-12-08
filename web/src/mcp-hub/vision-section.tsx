@@ -9,11 +9,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import type { McpHubFormModel, McpHubFormState } from "./form-model";
 import { McpHubHeadersField } from "./headers-field";
 import { SecretField } from "./secret-field";
-import {
-  MCP_HUB_VISION_APIS,
-  type McpHubVisionApi,
-  type McpHubVisionFormState,
-} from "./vision-form";
+import { MCP_HUB_VISION_APIS, type McpHubVisionApi } from "@/protocol/mcp-hub/rpc-schemas";
+import type { McpHubVisionFormState } from "./vision-form";
 
 // Protocol names are product names; they stay untranslated.
 const VISION_API_LABELS: Record<McpHubVisionApi, string> = {
@@ -87,6 +84,7 @@ function VisionVendorFields({
             error={vision.modelError ? t("settings.mcpHub.vision.modelRequired") : null}
             disabled={disabled}
             onChange={model.setVisionModel}
+            onBlur={model.touchVisionModel}
           />
           <TextField
             id="mcp-hub-vision-base-url"
@@ -128,14 +126,21 @@ function ProtocolField({
   disabled,
 }: {
   model: McpHubFormModel;
-  api: string;
+  api: McpHubVisionFormState["api"];
   disabled: boolean;
 }) {
   const { t } = useTranslation();
+  const setApi = useCallback(
+    (value: string) => {
+      const option = MCP_HUB_VISION_APIS.find((candidate) => candidate === value);
+      if (option) model.setVisionApi(option);
+    },
+    [model],
+  );
   return (
     <Field>
       <FieldLabel htmlFor="mcp-hub-vision-api">{t("settings.mcpHub.vision.protocol")}</FieldLabel>
-      <Select value={api} onValueChange={model.setVisionApi} disabled={disabled}>
+      <Select value={api} onValueChange={setApi} disabled={disabled}>
         <SelectTrigger id="mcp-hub-vision-api" data-testid="mcp-hub-vision-api">
           <SelectValue placeholder={t("settings.mcpHub.vision.protocolPlaceholder")} />
         </SelectTrigger>
@@ -159,6 +164,7 @@ function TextField({
   error,
   disabled,
   onChange,
+  onBlur,
 }: {
   id: string;
   label: string;
@@ -167,6 +173,7 @@ function TextField({
   error: string | null;
   disabled: boolean;
   onChange: (value: string) => void;
+  onBlur?: () => void;
 }) {
   const change = useCallback(
     (event: ChangeEvent<HTMLInputElement>) => onChange(event.target.value),
@@ -183,6 +190,7 @@ function TextField({
         aria-invalid={error ? true : undefined}
         disabled={disabled}
         onChange={change}
+        onBlur={onBlur}
       />
       {error ? <FieldError>{error}</FieldError> : null}
     </Field>

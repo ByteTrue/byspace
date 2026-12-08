@@ -15,13 +15,46 @@ export const McpHubCapabilitiesSchema = z.object({
 // is dropped, and "keep" needs a stored value.
 export const McpHubHeaderStatesSchema = z.record(z.string(), McpHubSecretStateSchema);
 
-// Vision's vendor. `api` is one of the four vision protocols, or "" while Vision is unconfigured.
-export const McpHubVisionSettingsSchema = z.object({
-  api: z.string(),
+// How the Hub reaches one vendor; Vision, every image vendor and the video vendor share it.
+const McpHubVendorConnectionSchema = z.object({
   baseUrl: z.string(),
-  model: z.string(),
   apiKey: McpHubSecretStateSchema,
   headers: McpHubHeaderStatesSchema,
+});
+
+// The web search vendors the daemon accepts, in the order the settings page offers them. The daemon's
+// own list is supportedWebVendor in internal/mcphub/config/config.go; a script test keeps the two
+// equal.
+export const MCP_HUB_WEB_VENDORS = [
+  "exa-free",
+  "bing",
+  "searxng",
+  "bocha",
+  "tavily",
+  "exa",
+  "brave",
+  "jina",
+  "firecrawl",
+  "you",
+  "deepseek",
+  "volcengine",
+  "wsa",
+  "tinyfish",
+] as const;
+
+export const MCP_HUB_VISION_APIS = [
+  "openai-completions",
+  "openai-responses",
+  "anthropic-messages",
+  "google-generative-ai",
+] as const;
+
+// An empty api means Vision is unconfigured.
+const McpHubVisionApiSchema = z.union([z.enum(MCP_HUB_VISION_APIS), z.literal("")]);
+
+export const McpHubVisionSettingsSchema = McpHubVendorConnectionSchema.extend({
+  api: McpHubVisionApiSchema,
+  model: z.string(),
 });
 
 // The Image capability: image vendors with the default vendor, model and resolution, and the
@@ -41,29 +74,23 @@ export const McpHubImageSettingsSchema = z.object({
   outputDir: z.string(),
   vendors: z.record(
     z.string(),
-    z.object({
-      api: z.enum(MCP_HUB_IMAGE_APIS),
-      baseUrl: z.string(),
-      apiKey: McpHubSecretStateSchema,
-      headers: McpHubHeaderStatesSchema,
-    }),
+    McpHubVendorConnectionSchema.extend({ api: z.enum(MCP_HUB_IMAGE_APIS) }),
   ),
 });
 
 // An empty api means no video vendor.
-export const McpHubVideoSettingsSchema = z.object({
-  api: z.union([z.enum(MCP_HUB_VIDEO_APIS), z.literal("")]),
-  baseUrl: z.string(),
-  apiKey: McpHubSecretStateSchema,
+const McpHubVideoApiSchema = z.union([z.enum(MCP_HUB_VIDEO_APIS), z.literal("")]);
+
+export const McpHubVideoSettingsSchema = McpHubVendorConnectionSchema.extend({
+  api: McpHubVideoApiSchema,
   model: z.string(),
   outputDir: z.string(),
-  headers: McpHubHeaderStatesSchema,
 });
 
 export const McpHubSettingsSchema = z.object({
   capabilities: McpHubCapabilitiesSchema,
   web: z.object({
-    vendors: z.array(z.string()),
+    vendors: z.array(z.enum(MCP_HUB_WEB_VENDORS)),
     apiKeys: z.record(z.string(), McpHubSecretStateSchema),
     baseUrls: z.record(z.string(), z.string()),
     // The web fetch proxy counts as a secret because its URL may carry credentials.
@@ -83,12 +110,16 @@ export const McpHubSecretIntentSchema = z.discriminatedUnion("action", [
 
 export const McpHubHeaderIntentsSchema = z.record(z.string(), McpHubSecretIntentSchema);
 
-export const McpHubVisionUpdateSchema = z.object({
-  api: z.string(),
+// What a save does to one vendor connection.
+const McpHubVendorConnectionUpdateSchema = z.object({
   baseUrl: z.string(),
-  model: z.string(),
   apiKey: McpHubSecretIntentSchema,
   headers: McpHubHeaderIntentsSchema,
+});
+
+export const McpHubVisionUpdateSchema = McpHubVendorConnectionUpdateSchema.extend({
+  api: McpHubVisionApiSchema,
+  model: z.string(),
 });
 
 // The image section of a save replaces the vendor set: a vendor left out is removed with its key.
@@ -98,22 +129,14 @@ const McpHubImageUpdateSchema = z.object({
   outputDir: z.string(),
   vendors: z.record(
     z.string(),
-    z.object({
-      api: z.enum(MCP_HUB_IMAGE_APIS),
-      baseUrl: z.string(),
-      apiKey: McpHubSecretIntentSchema,
-      headers: McpHubHeaderIntentsSchema,
-    }),
+    McpHubVendorConnectionUpdateSchema.extend({ api: z.enum(MCP_HUB_IMAGE_APIS) }),
   ),
 });
 
-const McpHubVideoUpdateSchema = z.object({
-  api: z.union([z.enum(MCP_HUB_VIDEO_APIS), z.literal("")]),
-  baseUrl: z.string(),
-  apiKey: McpHubSecretIntentSchema,
+const McpHubVideoUpdateSchema = McpHubVendorConnectionUpdateSchema.extend({
+  api: McpHubVideoApiSchema,
   model: z.string(),
   outputDir: z.string(),
-  headers: McpHubHeaderIntentsSchema,
 });
 
 export const McpHubSetupPromptsSchema = z.object({
@@ -134,7 +157,7 @@ export const McpHubConfigSetRequestSchema = z.object({
   capabilities: McpHubCapabilitiesSchema.partial().optional(),
   web: z
     .object({
-      vendors: z.array(z.string()),
+      vendors: z.array(z.enum(MCP_HUB_WEB_VENDORS)),
       apiKeys: z.record(z.string(), McpHubSecretIntentSchema),
       baseUrls: z.record(z.string(), z.string()),
       proxy: McpHubSecretIntentSchema,
@@ -145,15 +168,32 @@ export const McpHubConfigSetRequestSchema = z.object({
   video: McpHubVideoUpdateSchema.optional(),
 });
 
-const McpHubConfigPayloadSchema = z.object({
-  requestId: z.string(),
-  config: McpHubSettingsSchema.nullable(),
-  // The `mcpServers` JSON entry an agent registers, from the same generator as
-  // `byspace mcp-hub config`.
-  connectEntry: z.string().nullable(),
-  setupPrompts: McpHubSetupPromptsSchema.nullable(),
-  error: z.string().nullable(),
-});
+// Why the daemon could not answer. The settings page turns each into its own copy; the detail stays in
+// the daemon log.
+export const MCP_HUB_ERROR_CODES = [
+  "config_unreadable",
+  "request_invalid",
+  "settings_rejected",
+  "write_failed",
+  "internal",
+] as const;
+
+const McpHubConfigPayloadSchema = z.discriminatedUnion("status", [
+  z.object({
+    status: z.literal("ok"),
+    requestId: z.string(),
+    config: McpHubSettingsSchema,
+    // The `mcpServers` JSON entry an agent registers, from the same generator as
+    // `byspace mcp-hub config`.
+    connectEntry: z.string(),
+    setupPrompts: McpHubSetupPromptsSchema,
+  }),
+  z.object({
+    status: z.literal("error"),
+    requestId: z.string(),
+    error: z.enum(MCP_HUB_ERROR_CODES),
+  }),
+]);
 
 export const McpHubConfigGetResponseSchema = z.object({
   type: z.literal("mcp_hub.config.get.response"),
@@ -176,3 +216,7 @@ export type McpHubImageResolution = (typeof MCP_HUB_IMAGE_RESOLUTIONS)[number];
 export type McpHubVideoApi = (typeof MCP_HUB_VIDEO_APIS)[number];
 export type McpHubConfigSetRequest = z.infer<typeof McpHubConfigSetRequestSchema>;
 export type McpHubConfigPayload = z.infer<typeof McpHubConfigPayloadSchema>;
+export type McpHubConfigResult = Extract<McpHubConfigPayload, { status: "ok" }>;
+export type McpHubErrorCode = (typeof MCP_HUB_ERROR_CODES)[number];
+export type McpHubWebVendor = (typeof MCP_HUB_WEB_VENDORS)[number];
+export type McpHubVisionApi = (typeof MCP_HUB_VISION_APIS)[number];

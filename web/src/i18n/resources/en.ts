@@ -2037,6 +2037,16 @@ export const en = {
       save: "Save",
       discard: "Discard",
       saveFailed: "Couldn't save the MCP Hub settings",
+      failure: {
+        configUnreadable:
+          "The MCP Hub settings file (mcp-hub.json) on this host can't be read. Fix or remove it, then reload.",
+        requestInvalid: "The host couldn't read this save. Reload the page and try again.",
+        settingsRejected: "The host didn't accept these settings. Check them and try again.",
+        writeFailed:
+          "The host couldn't write the MCP Hub settings file. Check that its BySpace home is writable.",
+        internal: "Something went wrong on the host. Try again.",
+        unreachable: "The host didn't answer. Check the connection and try again.",
+      },
       secret: {
         stored: "Saved. Type to replace it.",
         notSet: "Not set",

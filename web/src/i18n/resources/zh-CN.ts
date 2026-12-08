@@ -2005,6 +2005,15 @@ export const zhCN: TranslationResources = {
       save: "保存",
       discard: "放弃更改",
       saveFailed: "无法保存 MCP Hub 设置",
+      failure: {
+        configUnreadable:
+          "无法读取此主机上的 MCP Hub 设置文件（mcp-hub.json）。请修复或删除该文件后重新加载。",
+        requestInvalid: "主机无法读取这次保存的内容。请重新加载页面后再试。",
+        settingsRejected: "主机未接受这些设置。请检查后再试。",
+        writeFailed: "主机无法写入 MCP Hub 设置文件。请确认其 BySpace 目录可写。",
+        internal: "主机出错了。请再试一次。",
+        unreachable: "主机没有响应。请检查连接后再试。",
+      },
       secret: {
         stored: "已保存。输入新值即可替换。",
         notSet: "未设置",

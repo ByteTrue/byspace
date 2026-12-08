@@ -1,8 +1,12 @@
-import type {
-  McpHubConfigPayload,
-  McpHubConfigSetRequest,
-  McpHubSecretIntent,
-  McpHubSettings,
+import {
+  MCP_HUB_WEB_VENDORS,
+  type McpHubConfigPayload,
+  type McpHubConfigResult,
+  type McpHubConfigSetRequest,
+  type McpHubErrorCode,
+  type McpHubSecretIntent,
+  type McpHubSettings,
+  type McpHubWebVendor,
 } from "@/protocol/mcp-hub/rpc-schemas";
 import { mcpHubUrlError } from "./url";
 import { newHeaderEdit, removeHeader, setHeaderName, setHeaderValue } from "./headers";
@@ -14,7 +18,6 @@ import {
   visionEditFrom,
   visionFormState,
   visionUpdate,
-  visionValid,
 } from "./vision-form";
 import {
   applyImageAction,
@@ -30,40 +33,26 @@ import {
 // The MCP Hub settings form. Secrets are write-only: the daemon reports only whether each one is
 // stored, and a save says per secret whether to keep, replace or clear it.
 
-export const MCP_HUB_WEB_VENDORS = [
-  "exa-free",
-  "bing",
-  "searxng",
-  "bocha",
-  "tavily",
-  "exa",
-  "brave",
-  "jina",
-  "firecrawl",
-  "you",
-  "deepseek",
-  "volcengine",
-  "wsa",
-  "tinyfish",
-] as const;
-
-export type McpHubWebVendor = (typeof MCP_HUB_WEB_VENDORS)[number];
 export type McpHubCapability = keyof McpHubSettings["capabilities"];
 
 // Vendors that search without a key; their rows have no key field.
-const KEYLESS_VENDORS: ReadonlySet<string> = new Set(["exa-free", "bing", "searxng"]);
+const KEYLESS_VENDORS: ReadonlySet<McpHubWebVendor> = new Set(["exa-free", "bing", "searxng"]);
+
+// Why a load or save failed: the daemon's error code, or "unreachable" when the request got no
+// answer. The page words each one; the detail stays in the daemon log or the browser console.
+export type McpHubFailure = McpHubErrorCode | "unreachable";
 
 export type McpHubFormLoad =
   | { status: "connecting" }
   | { status: "loading" }
-  | { status: "loaded"; data: McpHubConfigPayload }
-  | { status: "failed"; message: string };
+  | { status: "loaded"; data: McpHubConfigResult }
+  | { status: "failed"; failure: McpHubFailure };
 
 export type McpHubFormLoadState =
   | { status: "connecting" }
   | { status: "loading" }
   | { status: "loaded" }
-  | { status: "failed"; message: string };
+  | { status: "failed"; failure: McpHubFailure };
 
 // Maps the host connection and the config fetch onto the form's load state: a fetch can't have
 // answered while the host is still connecting.
@@ -72,14 +61,17 @@ export function mcpHubFormLoad(input: {
   data: McpHubConfigPayload | undefined;
   error: Error | null;
 }): McpHubFormLoad {
-  if (input.data) {
+  if (input.data?.status === "ok") {
     return { status: "loaded", data: input.data };
+  }
+  if (input.data?.status === "error") {
+    return { status: "failed", failure: input.data.error };
   }
   if (!input.connected) {
     return { status: "connecting" };
   }
   if (input.error) {
-    return { status: "failed", message: input.error.message };
+    return { status: "failed", failure: "unreachable" };
   }
   return { status: "loading" };
 }
@@ -95,7 +87,7 @@ export interface McpHubSecretField {
 export type McpHubFieldError = "invalidUrl" | "required";
 
 export interface McpHubVendorRow {
-  vendor: string;
+  vendor: McpHubWebVendor;
   needsKey: boolean;
   apiKey: McpHubSecretField;
   baseUrl: string;
@@ -106,16 +98,16 @@ export interface McpHubFormState {
   load: McpHubFormLoadState;
   capabilities: McpHubSettings["capabilities"];
   chain: McpHubVendorRow[];
-  availableVendors: string[];
+  availableVendors: McpHubWebVendor[];
   proxy: McpHubSecretField;
   proxyError: McpHubFieldError | null;
   vision: McpHubVisionFormState;
   connectEntry: string | null;
-  setupPrompts: McpHubConfigPayload["setupPrompts"];
+  setupPrompts: McpHubConfigResult["setupPrompts"] | null;
   dirty: boolean;
   canSave: boolean;
   saving: boolean;
-  saveError: string | null;
+  saveError: McpHubFailure | null;
   // A save changed the capabilities, so the agent's copy of the entry is out of date.
   recopyNeeded: boolean;
   // The Image section: checked and saved only while Image is on.
@@ -130,20 +122,22 @@ export interface McpHubFormModel {
   close: () => void;
   applyLoad: (load: McpHubFormLoad) => void;
   setCapability: (capability: McpHubCapability, enabled: boolean) => void;
-  addVendor: (vendor: string) => void;
-  removeVendor: (vendor: string) => void;
+  addVendor: (vendor: McpHubWebVendor) => void;
+  removeVendor: (vendor: McpHubWebVendor) => void;
   // Takes the chain in a new order; anything but a permutation of the chain is ignored.
-  reorderVendors: (vendors: readonly string[]) => void;
-  setVendorKey: (vendor: string, value: string) => void;
-  clearVendorKey: (vendor: string) => void;
-  keepVendorKey: (vendor: string) => void;
-  setVendorBaseUrl: (vendor: string, value: string) => void;
+  reorderVendors: (vendors: readonly McpHubWebVendor[]) => void;
+  setVendorKey: (vendor: McpHubWebVendor, value: string) => void;
+  clearVendorKey: (vendor: McpHubWebVendor) => void;
+  keepVendorKey: (vendor: McpHubWebVendor) => void;
+  setVendorBaseUrl: (vendor: McpHubWebVendor, value: string) => void;
   setProxy: (value: string) => void;
   clearProxy: () => void;
   keepProxy: () => void;
-  setVisionApi: (api: string) => void;
+  setVisionApi: (api: McpHubVisionEdit["api"]) => void;
   setVisionBaseUrl: (value: string) => void;
   setVisionModel: (value: string) => void;
+  // The user left the model field; from now on a missing model shows as an error.
+  touchVisionModel: () => void;
   setVisionKey: (value: string) => void;
   clearVisionKey: () => void;
   keepVisionKey: () => void;
@@ -155,7 +149,7 @@ export interface McpHubFormModel {
   // Returns the update to send, or null when there is nothing to save; marks the form saving.
   startSave: () => McpHubFormUpdate | null;
   applySaved: (payload: McpHubConfigPayload) => void;
-  applySaveFailed: (message: string) => void;
+  applySaveFailed: (failure: McpHubFailure) => void;
   markEntryCopied: () => void;
   editImage: (action: McpHubImageAction) => void;
 }
@@ -167,7 +161,7 @@ interface SecretEdit {
 
 interface Edits {
   capabilities: McpHubSettings["capabilities"];
-  vendors: string[];
+  vendors: McpHubWebVendor[];
   baseUrls: Record<string, string>;
   apiKeys: Record<string, SecretEdit>;
   proxy: SecretEdit;
@@ -224,6 +218,18 @@ function secretEdit(value: string): SecretEdit {
   return value === "" ? KEEP : { action: "replace", value };
 }
 
+// A save that changed the capabilities leaves the agent's copy of the entry out of date.
+function capabilitiesChanged(
+  before: McpHubSettings["capabilities"],
+  after: McpHubSettings["capabilities"],
+): boolean {
+  return (
+    before.vision !== after.vision ||
+    before.image !== after.image ||
+    before.webSearch !== after.webSearch
+  );
+}
+
 function imageSectionOf(current: Edits | null): McpHubImageSection {
   return deriveImageSection(current?.image ?? emptyImageEdits());
 }
@@ -241,9 +247,9 @@ export function openMcpHubForm(): McpHubFormModel {
   let baseline: McpHubSettings | null = null;
   let edits: Edits | null = null;
   let connectEntry: string | null = null;
-  let setupPrompts: McpHubConfigPayload["setupPrompts"] = null;
+  let setupPrompts: McpHubConfigResult["setupPrompts"] | null = null;
   let saving = false;
-  let saveError: string | null = null;
+  let saveError: McpHubFailure | null = null;
   let recopyNeeded = false;
   let state = derive();
 
@@ -307,7 +313,7 @@ export function openMcpHubForm(): McpHubFormModel {
     const valid =
       proxyError === null &&
       chain.every((row) => row.baseUrlError === null) &&
-      visionValid(vision) &&
+      vision.valid &&
       imageSectionValid(current, image);
     return {
       load,
@@ -344,9 +350,9 @@ export function openMcpHubForm(): McpHubFormModel {
     }
   }
 
-  function seed(payload: McpHubConfigPayload, settings: McpHubSettings): void {
-    baseline = settings;
-    edits = editsFrom(settings);
+  function seed(payload: McpHubConfigResult): void {
+    baseline = payload.config;
+    edits = editsFrom(payload.config);
     connectEntry = payload.connectEntry;
     setupPrompts = payload.setupPrompts;
   }
@@ -365,7 +371,7 @@ export function openMcpHubForm(): McpHubFormModel {
     applyEdit((current) => ({ ...current, vision: change(current.vision) }));
   }
 
-  function setApiKey(vendor: string, next: SecretEdit): void {
+  function setApiKey(vendor: McpHubWebVendor, next: SecretEdit): void {
     applyEdit((current) => ({ ...current, apiKeys: { ...current.apiKeys, [vendor]: next } }));
   }
 
@@ -397,16 +403,8 @@ export function openMcpHubForm(): McpHubFormModel {
         }
         return;
       }
-      const settings = next.data.config;
-      if (!settings) {
-        if (load.status !== "loaded") {
-          load = { status: "failed", message: next.data.error ?? "" };
-          publish();
-        }
-        return;
-      }
       if (load.status !== "loaded" || (!isDirty() && !saving)) {
-        seed(next.data, settings);
+        seed(next.data);
       }
       load = { status: "loaded" };
       publish();
@@ -472,7 +470,13 @@ export function openMcpHubForm(): McpHubFormModel {
       editVision((vision) => ({ ...vision, baseUrl }));
     },
     setVisionModel(model) {
-      editVision((vision) => ({ ...vision, model }));
+      editVision((vision) => ({ ...vision, model, modelTouched: true }));
+    },
+    touchVisionModel() {
+      if (edits?.vision.modelTouched) {
+        return;
+      }
+      editVision((vision) => ({ ...vision, modelTouched: true }));
     },
     setVisionKey(value) {
       editVision((vision) => ({ ...vision, apiKey: secretEdit(value) }));
@@ -540,32 +544,25 @@ export function openMcpHubForm(): McpHubFormModel {
         return;
       }
       saving = false;
-      if (!payload.config) {
-        saveError = payload.error ?? "";
+      if (payload.status === "error") {
+        saveError = payload.error;
         publish();
         return;
       }
-      const before = baseline?.capabilities;
-      const after = payload.config.capabilities;
-      if (
-        before &&
-        (before.vision !== after.vision ||
-          before.image !== after.image ||
-          before.webSearch !== after.webSearch)
-      ) {
+      if (baseline && capabilitiesChanged(baseline.capabilities, payload.config.capabilities)) {
         recopyNeeded = true;
       }
-      seed(payload, payload.config);
+      seed(payload);
       saveError = null;
       load = { status: "loaded" };
       publish();
     },
-    applySaveFailed(message) {
+    applySaveFailed(failure) {
       if (closed) {
         return;
       }
       saving = false;
-      saveError = message;
+      saveError = failure;
       publish();
     },
     markEntryCopied() {

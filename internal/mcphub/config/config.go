@@ -87,11 +87,11 @@ func Load(home string) (*Config, error) {
 		return Default(), nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("read MCP Hub config %s: %w", path, err)
+		return nil, failed(FailureUnreadable, fmt.Errorf("read MCP Hub config %s: %w", path, err))
 	}
 	cfg, err := decode(data)
 	if err != nil {
-		return nil, fmt.Errorf("MCP Hub config %s is invalid: %w; fix or remove the file", path, err)
+		return nil, failed(FailureUnreadable, fmt.Errorf("MCP Hub config %s is invalid: %w; fix or remove the file", path, err))
 	}
 	return cfg, nil
 }

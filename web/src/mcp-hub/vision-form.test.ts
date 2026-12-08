@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
-import type { McpHubConfigPayload, McpHubVisionSettings } from "@/protocol/mcp-hub/rpc-schemas";
+import {
+  MCP_HUB_VISION_APIS,
+  type McpHubConfigResult,
+  type McpHubVisionSettings,
+} from "@/protocol/mcp-hub/rpc-schemas";
 import { openMcpHubForm } from "./form-model";
-import { MCP_HUB_VISION_APIS } from "./vision-form";
 
 const UNCONFIGURED: McpHubVisionSettings = {
   api: "",
@@ -19,8 +22,9 @@ const CONFIGURED: McpHubVisionSettings = {
   headers: { "X-Api-Key": { set: true } },
 };
 
-function payload(vision: McpHubVisionSettings, visionOn = true): McpHubConfigPayload {
+function payload(vision: McpHubVisionSettings, visionOn = true): McpHubConfigResult {
   return {
+    status: "ok",
     requestId: "req",
     config: {
       capabilities: { vision: visionOn, image: false, webSearch: true },
@@ -38,7 +42,6 @@ function payload(vision: McpHubVisionSettings, visionOn = true): McpHubConfigPay
     },
     connectEntry: "{}",
     setupPrompts: { en: "en", "zh-CN": "zh" },
-    error: null,
   };
 }
 
@@ -126,8 +129,11 @@ describe("openMcpHubForm Vision", () => {
   it("validates the base URL and asks for a model once a protocol is chosen", () => {
     const form = loadedForm(UNCONFIGURED);
     form.setVisionApi("openai-responses");
-    expect(form.getState().vision.modelError).toBe("required");
+    // An untouched model field is incomplete but not yet wrong.
+    expect(form.getState().vision.modelError).toBeNull();
     expect(form.getState().canSave).toBe(false);
+    form.touchVisionModel();
+    expect(form.getState().vision.modelError).toBe("required");
 
     form.setVisionModel("gpt-vision");
     form.setVisionBaseUrl("https://vision.example.test/?key=1");
