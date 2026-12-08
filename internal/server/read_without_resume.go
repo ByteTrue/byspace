@@ -66,19 +66,43 @@ type historyRead struct {
 	readable bool
 }
 
-// historyForRead collects what a read-only request answers from, never starting a provider: the
-// loaded runtime when there is one, the session file on disk when the runtime was collected.
-func (s *Server) historyForRead(agentID string) (historyRead, error) {
+// readRuntime answers where a read-only request gets its answers from: the agent's runtime when
+// one is loaded, or the stored record of an agent whose runtime was deliberately closed and must
+// not be resumed for a read. An agent that is merely unloaded — because the daemon has not opened
+// it since it started — is loaded the way it always was: its history may exist only in its
+// provider, and a read that answered with nothing would look like the conversation was lost.
+func (s *Server) readRuntime(agentID string) (*managedPi, *store.AgentRecord, error) {
 	if mp := s.runtimeForRead(agentID); mp != nil {
-		rows := mp.session.Timeline()
-		return historyRead{record: mp.record, rows: rows, nextSeq: mp.session.StreamSeq() + 1, readable: true}, nil
+		return mp, nil, nil
 	}
 	rec, err := s.recordForRead(agentID)
 	if err != nil {
+		return nil, nil, err
+	}
+	if rec.LastStatus == "closed" {
+		return nil, rec, nil
+	}
+	mp, err := s.ensureAgentLoaded(agentID)
+	if err != nil {
+		return nil, nil, err
+	}
+	return mp, nil, nil
+}
+
+// historyForRead collects what a read-only request answers from, never starting a provider for a
+// runtime that was collected: the loaded runtime when there is one, the session file on disk when
+// the runtime was closed.
+func (s *Server) historyForRead(agentID string) (historyRead, error) {
+	mp, collected, err := s.readRuntime(agentID)
+	if err != nil {
 		return historyRead{}, err
 	}
-	rows, ok := historyOnDisk(*rec)
-	read := historyRead{record: *rec, rows: rows, readable: ok}
+	if mp != nil {
+		rows := mp.session.Timeline()
+		return historyRead{record: mp.record, rows: rows, nextSeq: mp.session.StreamSeq() + 1, readable: true}, nil
+	}
+	rows, ok := historyOnDisk(*collected)
+	read := historyRead{record: *collected, rows: rows, readable: ok}
 	// A collected agent has no live event stream to place the next sequence in, so a history with
 	// no rows reports an empty window instead of a position nothing will ever use.
 	if len(rows) > 0 {
