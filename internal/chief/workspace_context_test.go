@@ -318,3 +318,56 @@ func TestAdaptationNotesMarkTemplatesWithoutReachingTheAgent(t *testing.T) {
 		t.Errorf("adaptation notes must not reach the agent:\n%s", region)
 	}
 }
+
+// The my skill ships in the workspace, is listed in the skills summary with the description its
+// frontmatter gives, and reaches the agent without the note that marks how it deviates from
+// nanobot.
+func TestMySkillIsListedInTheContextRegion(t *testing.T) {
+	workspaceDir := t.TempDir()
+	if _, err := EnsureWorkspace(workspaceDir); err != nil {
+		t.Fatalf("EnsureWorkspace failed: %v", err)
+	}
+
+	skill, err := os.ReadFile(filepath.Join(workspaceDir, ".agents", "skills", "my", "SKILL.md"))
+	if err != nil {
+		t.Fatalf("the workspace has no my skill: %v", err)
+	}
+	if !strings.Contains(string(skill), "name: my") {
+		t.Errorf("the my skill does not declare its name:\n%s", skill)
+	}
+	if strings.Contains(string(skill), "Adapted from nanobot") {
+		t.Errorf("the workspace copy of the my skill carries an adaptation note:\n%s", skill)
+	}
+	if bundled := MustReadEmbeddedTemplate("skills/my/SKILL.md"); !strings.Contains(bundled, "Adapted from nanobot v0.5.0") {
+		t.Errorf("the bundled my skill does not mark how it deviates from nanobot v0.5.0:\n%s", bundled)
+	}
+
+	want := "- **my** — Inspect or troubleshoot the agent's runtime state, adjust runtime settings, or keep temporary session notes.  `my/SKILL.md`"
+	if region := readContextRegion(t, workspaceDir); !strings.Contains(region, want) {
+		t.Errorf("skills summary line for the my skill is wrong:\n%s", region)
+	}
+}
+
+// The scratchpad is a session's own notes: it never becomes part of the workspace context.
+func TestScratchpadNeverReachesTheContextRegion(t *testing.T) {
+	workspaceDir := t.TempDir()
+	if _, err := EnsureWorkspace(workspaceDir); err != nil {
+		t.Fatalf("EnsureWorkspace failed: %v", err)
+	}
+	const marker = "scratchpad-only-note-7f3a"
+	if err := os.WriteFile(ScratchpadPath(workspaceDir), []byte(marker+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := SyncWorkspaceContext(workspaceDir); err != nil {
+		t.Fatalf("SyncWorkspaceContext failed: %v", err)
+	}
+
+	agents := readAgentsFile(t, workspaceDir)
+	if strings.Contains(agents, marker) {
+		t.Errorf("the scratchpad's notes reached AGENTS.md:\n%s", agents)
+	}
+	if region := readContextRegion(t, workspaceDir); strings.Contains(region, "scratchpad") {
+		t.Errorf("the context region mentions the scratchpad:\n%s", region)
+	}
+}

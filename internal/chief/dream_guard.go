@@ -150,8 +150,9 @@ func (s *workspaceSnapshot) restoreHistory(workspaceDir string) (bool, error) {
 }
 
 // restore puts the workspace back the way the snapshot found it and returns the paths it had to
-// put back, sorted. Files another session owns at runtime keep that session's work.
-func (s *workspaceSnapshot) restore(workspaceDir string) ([]string, error) {
+// put back, sorted, and the session notes it left alone, sorted. Files another session owns at
+// runtime keep that session's work.
+func (s *workspaceSnapshot) restore(workspaceDir string) ([]string, []string, error) {
 	keep := map[string]bool{}
 	for _, rel := range runtimeOwnedPaths(workspaceDir) {
 		keep[rel] = s.runtimeOwnedIntact(workspaceDir, rel)
@@ -159,6 +160,15 @@ func (s *workspaceSnapshot) restore(workspaceDir string) ([]string, error) {
 
 	var reverted []string
 	var failures []error
+
+	// Session notes that changed while the run was in flight are the sessions' work: they stay,
+	// and the caller is told which ones so it can say so.
+	var leftAlone []string
+	for _, rel := range sessionNotePaths(workspaceDir) {
+		if keep[rel] && s.changedDuringRun(workspaceDir, rel) {
+			leftAlone = append(leftAlone, rel)
+		}
+	}
 
 	// History the run made on its own goes back to the commit the snapshot found.
 	moved, err := s.restoreHistory(workspaceDir)
@@ -258,22 +268,42 @@ func (s *workspaceSnapshot) restore(workspaceDir string) ([]string, error) {
 	}
 
 	sort.Strings(reverted)
-	return reverted, errors.Join(failures...)
+	sort.Strings(leftAlone)
+	return reverted, leftAlone, errors.Join(failures...)
 }
 
 // runtimeOwnedPaths are the workspace files another session writes while a Dream run is in
-// flight: the journal, its cursor and the archive position.
+// flight: the journal, its cursor, the archive position and the session scratchpad.
 func runtimeOwnedPaths(workspaceDir string) []string {
 	return []string{
 		workspaceRelPath(workspaceDir, JournalPath(workspaceDir)),
 		workspaceRelPath(workspaceDir, CursorPath(workspaceDir)),
 		workspaceRelPath(workspaceDir, ArchivePositionPath(workspaceDir)),
+		workspaceRelPath(workspaceDir, ScratchpadPath(workspaceDir)),
 	}
+}
+
+// sessionNotePaths are the runtime-owned files whose changes the Dream result names as left
+// alone: the scratchpad the sessions keep temporary notes in.
+func sessionNotePaths(workspaceDir string) []string {
+	return []string{workspaceRelPath(workspaceDir, ScratchpadPath(workspaceDir))}
+}
+
+// changedDuringRun reports whether a file is there when the snapshot did not find it, or no
+// longer holds what the snapshot copied.
+func (s *workspaceSnapshot) changedDuringRun(workspaceDir, rel string) bool {
+	current, err := os.ReadFile(filepath.Join(workspaceDir, filepath.FromSlash(rel)))
+	if err != nil {
+		return false
+	}
+	before, existed := s.files[rel]
+	return !existed || !bytes.Equal(current, before.data)
 }
 
 // runtimeOwnedIntact reports whether a runtime-owned file still holds only its owner's work: a
 // journal that only grew, a cursor that only moved forward, an archive position the daemon's
-// archiver rewrote. Anything else is the Dream run's change and is put back.
+// archiver rewrote, a scratchpad the sessions are still writing. Anything else is the Dream run's
+// change and is put back.
 func (s *workspaceSnapshot) runtimeOwnedIntact(workspaceDir, rel string) bool {
 	current, err := os.ReadFile(filepath.Join(workspaceDir, filepath.FromSlash(rel)))
 	if err != nil {
@@ -281,6 +311,11 @@ func (s *workspaceSnapshot) runtimeOwnedIntact(workspaceDir, rel string) bool {
 	}
 	before, existed := s.files[rel]
 	switch rel {
+	case workspaceRelPath(workspaceDir, ScratchpadPath(workspaceDir)):
+		// A Pi Dream run cannot write the scratchpad at all; on any other provider whatever is
+		// there is the sessions' own notes and stays. A scratchpad the run deleted is not
+		// readable here, so it is put back.
+		return true
 	case workspaceRelPath(workspaceDir, JournalPath(workspaceDir)):
 		return !existed || bytes.HasPrefix(current, before.data)
 	case workspaceRelPath(workspaceDir, CursorPath(workspaceDir)):

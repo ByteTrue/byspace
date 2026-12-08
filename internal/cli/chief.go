@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -21,6 +22,7 @@ const chiefUsageText = `byspace chief — manage Chief personal assistant, cron 
 Usage:
   byspace chief status [--addr <host:port>] [--json]
   byspace chief cron <list|add|delete|enable|disable|mute|unmute> [options]
+  byspace chief config <get|set> [options]
   byspace chief heartbeat <status|run|pause|resume> [options]
   byspace chief dream <status|run> [options]
   byspace chief memory <show|sync> [options]
@@ -47,6 +49,10 @@ Heartbeat subcommands:
 Dream subcommands:
   dream status                   show Dream memory consolidation status
   dream run (force)              immediately run Dream memory consolidation on the daemon
+
+Config subcommands:
+  config get [key]               print the effective Chief settings, or one of them
+  config set <key> <value>       change one Chief setting through the daemon
 
 Memory subcommands:
   memory show                    print $BYSPACE_HOME/chief/memory/MEMORY.md
@@ -100,6 +106,8 @@ func runChiefCmd(args []string, stdout io.Writer) error {
 		return runChiefStatusCmd(rest, stdout)
 	case "cron":
 		return runChiefCronCmd(rest, stdout)
+	case "config":
+		return runChiefConfigCmd(rest, stdout)
 	case "heartbeat":
 		return runChiefHeartbeatCmd(rest, stdout)
 	case "dream":
@@ -502,7 +510,7 @@ func parseInterspersedChiefFlags(fs *flag.FlagSet, args []string) error {
 			posArgs = append(posArgs, args[i+1:]...)
 			break
 		}
-		if !strings.HasPrefix(arg, "-") || arg == "-" {
+		if !strings.HasPrefix(arg, "-") || arg == "-" || isNegativeNumberArg(arg) {
 			posArgs = append(posArgs, arg)
 			continue
 		}
@@ -531,6 +539,17 @@ func parseInterspersedChiefFlags(fs *flag.FlagSet, args []string) error {
 	}
 	reordered = append(reordered, posArgs...)
 	return fs.Parse(reordered)
+}
+
+// isNegativeNumberArg reports whether arg is a negative number. No chief flag is named like one,
+// so it is a value — `config set dream.intervalHours -1` must reach the daemon, which is the one
+// that judges it — and not an unknown flag.
+func isNegativeNumberArg(arg string) bool {
+	if !strings.HasPrefix(arg, "-") {
+		return false
+	}
+	_, err := strconv.ParseFloat(arg, 64)
+	return err == nil
 }
 
 func firstNonEmpty(values ...string) string {

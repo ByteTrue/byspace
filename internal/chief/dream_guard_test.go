@@ -43,7 +43,6 @@ func TestDreamRunRevertsChangesOutsideTheMemory(t *testing.T) {
 		writeWorkspaceFile(t, workspace, "AGENTS.md", "rewritten by the run\n")
 		writeWorkspaceFile(t, workspace, "memory/history.jsonl", "")
 		writeWorkspaceFile(t, workspace, "memory/.cursor", "0\n")
-		writeWorkspaceFile(t, workspace, "memory/scratchpad.md", "temporary\n")
 		if err := os.Remove(filepath.Join(workspace, "HEARTBEAT.md")); err != nil {
 			return "", err
 		}
@@ -57,7 +56,7 @@ func TestDreamRunRevertsChangesOutsideTheMemory(t *testing.T) {
 		t.Fatalf("Run: %v", err)
 	}
 
-	for _, rel := range []string{"notes.md", "memory/scratchpad.md"} {
+	for _, rel := range []string{"notes.md"} {
 		if _, err := os.Stat(filepath.Join(workspace, filepath.FromSlash(rel))); !os.IsNotExist(err) {
 			t.Fatalf("%s survived the run: %v", rel, err)
 		}
@@ -74,7 +73,7 @@ func TestDreamRunRevertsChangesOutsideTheMemory(t *testing.T) {
 	if agents := readWorkspaceFile(t, workspace, "AGENTS.md"); strings.Contains(agents, "rewritten by the run") {
 		t.Fatalf("the run's rewrite of AGENTS.md survived:\n%s", agents)
 	}
-	for _, rel := range []string{"notes.md", "AGENTS.md", "memory/history.jsonl", "memory/.cursor", "memory/scratchpad.md", "HEARTBEAT.md"} {
+	for _, rel := range []string{"notes.md", "AGENTS.md", "memory/history.jsonl", "memory/.cursor", "HEARTBEAT.md"} {
 		if !strings.Contains(summary, rel) {
 			t.Fatalf("the result does not report %s:\n%s", rel, summary)
 		}
@@ -101,6 +100,61 @@ func TestDreamRunRevertsChangesOutsideTheMemory(t *testing.T) {
 	}
 	if strings.Contains(files, "AGENTS.md") || strings.Contains(files, "notes.md") {
 		t.Fatalf("commit recorded a path outside the memory: %q", files)
+	}
+}
+
+// The scratchpad belongs to the running sessions, not to Dream: notes written there while a
+// run is in flight stay, the result names them as left alone, and the memory commit never
+// records them.
+func TestDreamRunLeavesTheScratchpadAlone(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		before string
+		after  string
+	}{
+		{name: "changed during the run", before: "before\n", after: "before\nnote taken during the run\n"},
+		{name: "created during the run", before: "", after: "note taken during the run\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			workspace := newMemoryRepo(t)
+			if _, err := AppendCheckpoint(workspace, "main", "checkpoint", time.Now()); err != nil {
+				t.Fatalf("append checkpoint: %v", err)
+			}
+			if tc.before != "" {
+				writeWorkspaceFile(t, workspace, "memory/scratchpad.md", tc.before)
+			}
+
+			ds := NewDreamScheduler(workspace, DefaultConfig().Dream, time.UTC, func(string) (string, error) {
+				writeWorkspaceFile(t, workspace, "memory/scratchpad.md", tc.after)
+				writeWorkspaceFile(t, workspace, "notes.md", "scratch\n")
+				return "consolidated", nil
+			})
+
+			summary, err := ds.Run(true)
+			if err != nil {
+				t.Fatalf("Run: %v", err)
+			}
+
+			if now := readWorkspaceFile(t, workspace, "memory/scratchpad.md"); now != tc.after {
+				t.Fatalf("scratchpad = %q, want the session's notes %q", now, tc.after)
+			}
+			if !strings.Contains(summary, "left alone") || !strings.Contains(summary, "memory/scratchpad.md") {
+				t.Fatalf("the result does not report the scratchpad as left alone:\n%s", summary)
+			}
+			if !strings.Contains(summary, "Reverted changes outside the memory: notes.md") {
+				t.Fatalf("the result does not report notes.md as reverted:\n%s", summary)
+			}
+			if _, err := os.Stat(filepath.Join(workspace, "notes.md")); !os.IsNotExist(err) {
+				t.Fatalf("notes.md survived the run: %v", err)
+			}
+			files := runWorkspaceGit(t, workspace, "show", "--name-only", "--format=", "HEAD")
+			if strings.Contains(files, "scratchpad") {
+				t.Fatalf("the memory commit recorded the scratchpad: %q", files)
+			}
+			if tracked := runWorkspaceGit(t, workspace, "ls-files", "memory/scratchpad.md"); strings.TrimSpace(tracked) != "" {
+				t.Fatalf("the scratchpad is tracked: %q", tracked)
+			}
+		})
 	}
 }
 
@@ -207,10 +261,11 @@ func TestDreamFailedRunRevertsChangesOutsideTheMemory(t *testing.T) {
 	if _, err := ds.Run(true); err == nil {
 		t.Fatal("expected the run to fail")
 	}
-	for _, rel := range []string{"notes.md", "memory/scratchpad.md"} {
-		if _, err := os.Stat(filepath.Join(workspace, filepath.FromSlash(rel))); !os.IsNotExist(err) {
-			t.Fatalf("%s survived the failed run: %v", rel, err)
-		}
+	if _, err := os.Stat(filepath.Join(workspace, "notes.md")); !os.IsNotExist(err) {
+		t.Fatalf("notes.md survived the failed run: %v", err)
+	}
+	if now := readWorkspaceFile(t, workspace, "memory/scratchpad.md"); now != "temporary\n" {
+		t.Fatalf("scratchpad = %q, want the notes written during the run", now)
 	}
 	if now := readWorkspaceFile(t, workspace, "memory/history.jsonl"); now != journalBefore {
 		t.Fatalf("journal = %q, want %q", now, journalBefore)
