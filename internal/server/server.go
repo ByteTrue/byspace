@@ -3597,6 +3597,27 @@ func (s *Server) chiefProtectedPaths(rec store.AgentRecord) []string {
 	return []string{chief.JournalPath(ws), chief.CursorPath(ws), chief.DreamCursorPath(ws), chief.ArchivePositionPath(ws)}
 }
 
+// chiefDreamToolPolicy is the write policy of a Dream run: read, write and edit, and only the
+// memory it is allowed to consolidate. The generated pi extension narrows the active tool set
+// and blocks every other call, so it is never a prompt instruction. Only pi can carry the guard,
+// so a Dream run on any other protocol gets no policy: it keeps its tools and is verified after
+// the fact instead (see chief.DreamScheduler.Run).
+func (s *Server) chiefDreamToolPolicy(rec store.AgentRecord) *pi.ToolPolicy {
+	if rec.Labels[agentlabels.ChiefDreamSessionLabel] != "true" {
+		return nil
+	}
+	spec, _ := providers.ProviderSpecForLaunch(rec.Provider, s.providerConfigFor(rec.Provider))
+	if spec.Protocol != "pi-rpc" {
+		return nil
+	}
+	return &pi.ToolPolicy{
+		Tools:         []string{"read", "write", "edit"},
+		WritableFiles: chief.DreamWritableFiles(),
+		WritableDirs:  chief.DreamWritableDirs(),
+		Root:          rec.Cwd,
+	}
+}
+
 func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 	s.mu.Lock()
 	if s.closing {
@@ -3660,6 +3681,7 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 		NoSession:        rec.Labels[agentlabels.ChiefEphemeralSessionLabel] == "true",
 		DisableTools:     rec.Labels[agentlabels.ChiefNoToolsLabel] == "true",
 		ProtectedPaths:   s.chiefProtectedPaths(rec),
+		ToolPolicy:       s.chiefDreamToolPolicy(rec),
 	})
 	if err != nil {
 		return nil, err

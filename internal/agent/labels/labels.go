@@ -18,6 +18,10 @@ const (
 	// ChiefNoToolsLabel marks a session that must run with no tools at all. The launcher enforces
 	// it (empty active tool set plus a tool-call guard), so it is never a prompt instruction.
 	ChiefNoToolsLabel = "byspace.chief-no-tools"
+	// ChiefDreamSessionLabel marks a Dream run: a session narrowed to read, write and edit and
+	// to the memory it may write. The launcher enforces it (narrowed active tool set plus a
+	// tool-call guard), so it is never a prompt instruction.
+	ChiefDreamSessionLabel = "byspace.chief-dream"
 )
 
 // IsReservedLabel reports whether a label key is daemon-owned and must not be set or cleared by clients.
@@ -28,6 +32,7 @@ func IsReservedLabel(key string) bool {
 		normalized == ChiefSessionKeyLabel ||
 		normalized == ChiefEphemeralSessionLabel ||
 		normalized == ChiefNoToolsLabel ||
+		normalized == ChiefDreamSessionLabel ||
 		strings.HasPrefix(normalized, ScheduleLabelPrefix)
 }
 

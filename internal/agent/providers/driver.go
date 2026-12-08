@@ -517,6 +517,11 @@ type LaunchConfig struct {
 	// ProtectedPaths are runtime-owned files the session may read but never write. The pi
 	// integration extension blocks a tool call that would write one of them.
 	ProtectedPaths []string
+	// ToolPolicy narrows the session to a fixed set of tools and writable paths. Only pi can
+	// enforce it (the generated extension narrows the active tool set and blocks every other
+	// call), so any other protocol is refused instead of being asked in words. Ignored when
+	// DisableTools is set, which is stricter.
+	ToolPolicy *pi.ToolPolicy
 }
 
 // piExtensionOptionsFor maps a launch onto the per-agent pieces of the pi integration extension.
@@ -526,6 +531,7 @@ func piExtensionOptionsFor(cfg LaunchConfig) pi.ExtensionOptions {
 		MCPServers:     cfg.MCPServers,
 		DisableTools:   cfg.DisableTools,
 		ProtectedPaths: cfg.ProtectedPaths,
+		ToolPolicy:     cfg.ToolPolicy,
 	}
 }
 
@@ -563,6 +569,12 @@ func StartProviderSession(cfg LaunchConfig) (ManagedSession, error) {
 		spec, _ := ProviderSpecForLaunch(cfg.Provider, cfg.ProviderConfig)
 		if spec.Protocol != "pi-rpc" {
 			return nil, fmt.Errorf("provider %q cannot start a session with every tool disabled: only pi can enforce it", spec.ID)
+		}
+	}
+	if cfg.ToolPolicy != nil {
+		spec, _ := ProviderSpecForLaunch(cfg.Provider, cfg.ProviderConfig)
+		if spec.Protocol != "pi-rpc" {
+			return nil, fmt.Errorf("provider %q cannot start a session under a tool policy: only pi can enforce it", spec.ID)
 		}
 	}
 	spec, cmd, argv := resolveProviderLaunch(cfg)
