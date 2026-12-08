@@ -10,6 +10,45 @@ export const McpHubCapabilitiesSchema = z.object({
   webSearch: z.boolean(),
 });
 
+// The Image capability: image vendors with the default vendor, model and resolution, and the
+// video vendor. Custom header values are secrets too: vendors that authenticate with a custom
+// header carry the key there.
+export const MCP_HUB_IMAGE_APIS = ["openai", "gemini", "dashscope", "ark", "openrouter"] as const;
+export const MCP_HUB_IMAGE_RESOLUTIONS = ["1K", "2K", "4K", "auto"] as const;
+export const MCP_HUB_VIDEO_APIS = ["openai-videos", "ark"] as const;
+
+export const McpHubHeadersStateSchema = z.record(z.string(), McpHubSecretStateSchema);
+
+const McpHubImageDefaultSchema = z.object({
+  vendor: z.string(),
+  model: z.string(),
+  resolution: z.enum(MCP_HUB_IMAGE_RESOLUTIONS),
+});
+
+export const McpHubImageSettingsSchema = z.object({
+  default: McpHubImageDefaultSchema,
+  outputDir: z.string(),
+  vendors: z.record(
+    z.string(),
+    z.object({
+      api: z.enum(MCP_HUB_IMAGE_APIS),
+      baseUrl: z.string(),
+      apiKey: McpHubSecretStateSchema,
+      headers: McpHubHeadersStateSchema,
+    }),
+  ),
+});
+
+// An empty api means no video vendor.
+export const McpHubVideoSettingsSchema = z.object({
+  api: z.union([z.enum(MCP_HUB_VIDEO_APIS), z.literal("")]),
+  baseUrl: z.string(),
+  apiKey: McpHubSecretStateSchema,
+  model: z.string(),
+  outputDir: z.string(),
+  headers: McpHubHeadersStateSchema,
+});
+
 export const McpHubSettingsSchema = z.object({
   capabilities: McpHubCapabilitiesSchema,
   web: z.object({
@@ -19,6 +58,8 @@ export const McpHubSettingsSchema = z.object({
     // The web fetch proxy counts as a secret because its URL may carry credentials.
     proxy: McpHubSecretStateSchema,
   }),
+  image: McpHubImageSettingsSchema,
+  video: McpHubVideoSettingsSchema,
 });
 
 // What a save does to one secret. "keep" leaves the stored value as it is.
@@ -27,6 +68,34 @@ export const McpHubSecretIntentSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("replace"), value: z.string().min(1) }),
   z.object({ action: z.literal("clear") }),
 ]);
+
+// A save names every custom header to keep: a header left out is removed.
+export const McpHubHeaderIntentsSchema = z.record(z.string(), McpHubSecretIntentSchema);
+
+// The image section of a save replaces the vendor set: a vendor left out is removed with its key.
+// The default must name one of the vendors.
+const McpHubImageUpdateSchema = z.object({
+  default: McpHubImageDefaultSchema,
+  outputDir: z.string(),
+  vendors: z.record(
+    z.string(),
+    z.object({
+      api: z.enum(MCP_HUB_IMAGE_APIS),
+      baseUrl: z.string(),
+      apiKey: McpHubSecretIntentSchema,
+      headers: McpHubHeaderIntentsSchema,
+    }),
+  ),
+});
+
+const McpHubVideoUpdateSchema = z.object({
+  api: z.union([z.enum(MCP_HUB_VIDEO_APIS), z.literal("")]),
+  baseUrl: z.string(),
+  apiKey: McpHubSecretIntentSchema,
+  model: z.string(),
+  outputDir: z.string(),
+  headers: McpHubHeaderIntentsSchema,
+});
 
 export const McpHubSetupPromptsSchema = z.object({
   en: z.string(),
@@ -52,6 +121,8 @@ export const McpHubConfigSetRequestSchema = z.object({
       proxy: McpHubSecretIntentSchema,
     })
     .optional(),
+  image: McpHubImageUpdateSchema.optional(),
+  video: McpHubVideoUpdateSchema.optional(),
 });
 
 const McpHubConfigPayloadSchema = z.object({
@@ -76,5 +147,10 @@ export const McpHubConfigSetResponseSchema = z.object({
 
 export type McpHubSettings = z.infer<typeof McpHubSettingsSchema>;
 export type McpHubSecretIntent = z.infer<typeof McpHubSecretIntentSchema>;
+export type McpHubImageSettings = z.infer<typeof McpHubImageSettingsSchema>;
+export type McpHubVideoSettings = z.infer<typeof McpHubVideoSettingsSchema>;
+export type McpHubImageApi = (typeof MCP_HUB_IMAGE_APIS)[number];
+export type McpHubImageResolution = (typeof MCP_HUB_IMAGE_RESOLUTIONS)[number];
+export type McpHubVideoApi = (typeof MCP_HUB_VIDEO_APIS)[number];
 export type McpHubConfigSetRequest = z.infer<typeof McpHubConfigSetRequestSchema>;
 export type McpHubConfigPayload = z.infer<typeof McpHubConfigPayloadSchema>;

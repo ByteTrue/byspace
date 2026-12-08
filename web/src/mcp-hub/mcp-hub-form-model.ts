@@ -4,6 +4,19 @@ import type {
   McpHubSecretIntent,
   McpHubSettings,
 } from "@/protocol/mcp-hub/rpc-schemas";
+import { urlError, type McpHubFieldError } from "./mcp-hub-field-validation";
+import {
+  applyImageAction,
+  deriveImageSection,
+  emptyImageEdits,
+  imageEditsFrom,
+  imageUpdate,
+  type McpHubImageAction,
+  type McpHubImageEdits,
+  type McpHubImageSection,
+} from "./mcp-hub-image-form";
+
+export type { McpHubFieldError } from "./mcp-hub-field-validation";
 
 // The MCP Hub settings form. Secrets are write-only: the daemon reports only whether each one is
 // stored, and a save says per secret whether to keep, replace or clear it.
@@ -70,8 +83,6 @@ export interface McpHubSecretField {
   value: string;
 }
 
-export type McpHubFieldError = "invalidUrl" | "required";
-
 export interface McpHubVendorRow {
   vendor: string;
   needsKey: boolean;
@@ -95,6 +106,8 @@ export interface McpHubFormState {
   saveError: string | null;
   // A save changed the capabilities, so the agent's copy of the entry is out of date.
   recopyNeeded: boolean;
+  // The Image section: checked and saved only while Image is on.
+  image: McpHubImageSection;
 }
 
 export type McpHubFormUpdate = Omit<McpHubConfigSetRequest, "type" | "requestId">;
@@ -122,6 +135,7 @@ export interface McpHubFormModel {
   applySaved: (payload: McpHubConfigPayload) => void;
   applySaveFailed: (message: string) => void;
   markEntryCopied: () => void;
+  editImage: (action: McpHubImageAction) => void;
 }
 
 interface SecretEdit {
@@ -135,10 +149,10 @@ interface Edits {
   baseUrls: Record<string, string>;
   apiKeys: Record<string, SecretEdit>;
   proxy: SecretEdit;
+  image: McpHubImageEdits;
 }
 
 const KEEP: SecretEdit = { action: "keep", value: "" };
-const ENV_REFERENCE = /^\$[A-Za-z_][A-Za-z0-9_]*$/;
 
 function editsFrom(settings: McpHubSettings): Edits {
   return {
@@ -147,6 +161,7 @@ function editsFrom(settings: McpHubSettings): Edits {
     baseUrls: { ...settings.web.baseUrls },
     apiKeys: {},
     proxy: KEEP,
+    image: imageEditsFrom(settings.image, settings.video),
   };
 }
 
@@ -164,28 +179,6 @@ function savedBaseUrls(baseUrls: Record<string, string>): Record<string, string>
 function sameRecord(a: Record<string, string>, b: Record<string, string>): boolean {
   const keys = Object.keys(a);
   return keys.length === Object.keys(b).length && keys.every((key) => a[key] === b[key]);
-}
-
-function urlError(value: string, allowCredentials: boolean): McpHubFieldError | null {
-  if (ENV_REFERENCE.test(value)) {
-    return null;
-  }
-  let url: URL;
-  try {
-    url = new URL(value);
-  } catch {
-    return "invalidUrl";
-  }
-  if (url.protocol !== "http:" && url.protocol !== "https:") {
-    return "invalidUrl";
-  }
-  if (!url.hostname || url.search || url.hash || value.endsWith("?") || value.endsWith("#")) {
-    return "invalidUrl";
-  }
-  if (!allowCredentials && (url.username || url.password)) {
-    return "invalidUrl";
-  }
-  return null;
 }
 
 function baseUrlError(vendor: string, baseUrl: string): McpHubFieldError | null {
@@ -220,6 +213,14 @@ export function openMcpHubForm(): McpHubFormModel {
   let recopyNeeded = false;
   let state = derive();
 
+  // The image and video parts of a save; empty while Image is off or nothing there changed.
+  function imageChanges(): ReturnType<typeof imageUpdate> {
+    if (!baseline || !edits?.capabilities.image) {
+      return {};
+    }
+    return imageUpdate(edits.image, imageEditsFrom(baseline.image, baseline.video));
+  }
+
   function isDirty(): boolean {
     if (!baseline || !edits) {
       return false;
@@ -233,7 +234,8 @@ export function openMcpHubForm(): McpHubFormModel {
       edits.vendors.join("\n") !== baseline.web.vendors.join("\n") ||
       !sameRecord(savedBaseUrls(edits.baseUrls), savedBaseUrls(baseline.web.baseUrls)) ||
       edits.proxy.action !== "keep" ||
-      Object.values(edits.apiKeys).some((edit) => edit.action !== "keep")
+      Object.values(edits.apiKeys).some((edit) => edit.action !== "keep") ||
+      Object.keys(imageChanges()).length > 0
     );
   }
 
@@ -262,7 +264,11 @@ export function openMcpHubForm(): McpHubFormModel {
     const proxyError =
       proxyEdit.action === "replace" ? urlError(proxyEdit.value.trim(), true) : null;
     const dirty = isDirty();
-    const valid = proxyError === null && chain.every((row) => row.baseUrlError === null);
+    const image = deriveImageSection(current?.image ?? emptyImageEdits());
+    const valid =
+      proxyError === null &&
+      chain.every((row) => row.baseUrlError === null) &&
+      (!current?.capabilities.image || image.valid);
     return {
       load,
       capabilities: current
@@ -283,6 +289,7 @@ export function openMcpHubForm(): McpHubFormModel {
       saving,
       saveError,
       recopyNeeded,
+      image,
     };
   }
 
@@ -443,6 +450,7 @@ export function openMcpHubForm(): McpHubFormModel {
               : edits.proxy,
           ),
         },
+        ...imageChanges(),
       };
       saving = true;
       saveError = null;
@@ -488,6 +496,9 @@ export function openMcpHubForm(): McpHubFormModel {
       }
       recopyNeeded = false;
       publish();
+    },
+    editImage(action) {
+      applyEdit((current) => ({ ...current, image: applyImageAction(current.image, action) }));
     },
   };
 }
