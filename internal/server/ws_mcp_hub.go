@@ -33,7 +33,7 @@ func (s *Server) handleMCPHubConfigSet(ctx context.Context, sink frameSink, raw 
 func (s *Server) sendMCPHubConfig(ctx context.Context, sink frameSink, responseType, requestID string, cfg *config.Config, err error) {
 	var entry string
 	if err == nil {
-		entry, err = mcphub.ConnectJSON(s.homeDir, cfg.Capabilities)
+		entry, err = mcphub.ConnectJSON(s.homeDir, cfg)
 	}
 	if err != nil {
 		_ = sendSessionMsg(ctx, sink, responseType, map[string]any{

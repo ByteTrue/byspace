@@ -20,10 +20,15 @@ type VideoConfig struct {
 	Headers   map[string]string `json:"headers,omitempty"`
 }
 
+// Configured reports whether a video vendor and model are chosen.
+func (video VideoConfig) Configured() bool {
+	return video.API != "" && video.Model != ""
+}
+
 // ResolveVideo returns the video settings with environment references resolved, or the setup
 // error when no video vendor and model are configured.
 func ResolveVideo(cfg *Config) (VideoConfig, error) {
-	if cfg == nil || cfg.Video.Model == "" || cfg.Video.API == "" {
+	if cfg == nil || !cfg.Video.Configured() {
 		return VideoConfig{}, setupError("video is not configured")
 	}
 	video := cfg.Video

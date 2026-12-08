@@ -132,7 +132,7 @@ func TestMCPHubConfigPrintsTheConnectEntry(t *testing.T) {
 			want := map[string]map[string]map[string]any{"mcpServers": {"byspace-mcp-hub": {
 				"command":     test.wantCommand,
 				"args":        []any{"mcp-hub", "serve"},
-				"description": mcphub.Description(test.wantCaps),
+				"description": mcphub.Description(&config.Config{Capabilities: test.wantCaps}),
 				"env":         map[string]any{"BYSPACE_HOME": homeDir},
 			}}}
 			if got, wantJSON := mustJSON(t, entry), mustJSON(t, want); got != wantJSON {

@@ -22,12 +22,12 @@ type ServerEntry struct {
 	Env         map[string]string `json:"env,omitempty"`
 }
 
-// Connect builds the connect entry for the BySpace home and the capabilities it enables.
+// Connect builds the connect entry for the BySpace home and its Hub config.
 //
 // The command is ~/.local/bin/byspace when that link leads to the running binary, so the entry
 // survives app updates; otherwise it is the running binary's resolved path. BYSPACE_HOME is set
 // only for a home other than the default ~/.byspace.
-func Connect(home string, capabilities config.Capabilities) (ConnectEntry, error) {
+func Connect(home string, cfg *config.Config) (ConnectEntry, error) {
 	executable, err := os.Executable()
 	if err != nil {
 		return ConnectEntry{}, err
@@ -52,7 +52,7 @@ func Connect(home string, capabilities config.Capabilities) (ConnectEntry, error
 	entry := ServerEntry{
 		Command:     command,
 		Args:        []string{"mcp-hub", "serve"},
-		Description: Description(capabilities),
+		Description: Description(cfg),
 	}
 	if filepath.Clean(home) != filepath.Join(userHome, ".byspace") {
 		entry.Env = map[string]string{"BYSPACE_HOME": home}
@@ -62,8 +62,8 @@ func Connect(home string, capabilities config.Capabilities) (ConnectEntry, error
 
 // ConnectJSON is the connect entry as the indented JSON that `byspace mcp-hub config` prints and
 // the settings page shows.
-func ConnectJSON(home string, capabilities config.Capabilities) (string, error) {
-	entry, err := Connect(home, capabilities)
+func ConnectJSON(home string, cfg *config.Config) (string, error) {
+	entry, err := Connect(home, cfg)
 	if err != nil {
 		return "", err
 	}

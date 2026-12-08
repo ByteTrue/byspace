@@ -65,8 +65,20 @@ func TestDescriptionNamesExactlyTheEnabledCapabilities(t *testing.T) {
 		{
 			name:    "all on",
 			config:  `{"version":1,"capabilities":{"vision":true,"image":true,"webSearch":true}}`,
-			want:    []string{"Vision", "screenshots", "Image", "images and videos", "Web search", "news", "current events"},
-			notWant: []string{"No capabilities"},
+			want:    []string{"Vision", "screenshots", "Image", "generate images", "Web search", "news", "current events"},
+			notWant: []string{"No capabilities", "video"},
+		},
+		{
+			name:    "image with a video vendor",
+			config:  `{"version":1,"capabilities":{"image":true,"webSearch":false},"video":{"api":"ark","model":"seedance"}}`,
+			want:    []string{"Image: generate images and videos."},
+			notWant: []string{"Web search"},
+		},
+		{
+			name:    "video vendor without Image",
+			config:  `{"version":1,"capabilities":{"image":false},"video":{"api":"ark","model":"seedance"}}`,
+			want:    []string{"Web search"},
+			notWant: []string{"Image", "video"},
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -173,8 +185,25 @@ func TestWebSearchUsesKeylessExaFreeByDefault(t *testing.T) {
 		t.Errorf("Exa numResults = %d, want the default 6", gotCount)
 	}
 	structured, ok := result.StructuredContent.(map[string]any)
-	if !ok || structured["unverified"] != true || structured["vendor"] != "exa-free" {
-		t.Errorf("structured = %#v, want an unverified exa-free result", result.StructuredContent)
+	// The structured key stays Magpie's "provider" (see webSearchOutput), and web results are
+	// marked as untrusted external content.
+	if !ok || structured["unverified"] != true || structured["provider"] != "exa-free" || structured["untrusted"] != true {
+		t.Errorf("structured = %#v, want an unverified, untrusted exa-free result under provider", result.StructuredContent)
+	}
+	if _, renamed := structured["vendor"]; renamed {
+		t.Errorf("structured = %#v carries a vendor key; Magpie clients read provider", result.StructuredContent)
+	}
+}
+
+func TestInstructionsMarkWebResultsAsUntrusted(t *testing.T) {
+	instructions := connectHub(t, t.TempDir()).InitializeResult().Instructions
+	if !strings.Contains(instructions, "untrusted external content") {
+		t.Errorf("instructions %q don't mark web results as untrusted external content", instructions)
+	}
+	home := t.TempDir()
+	writeHubConfig(t, home, `{"version":1,"capabilities":{"webSearch":false,"vision":true}}`)
+	if instructions := connectHub(t, home).InitializeResult().Instructions; strings.Contains(instructions, "untrusted") {
+		t.Errorf("instructions %q mention web results with Web search off", instructions)
 	}
 }
 
@@ -299,7 +328,7 @@ func TestWebFetchReadsAPageInParts(t *testing.T) {
 	if want := "URL: http://93.184.216.34/page\nTitle: Hub fetch\n\naaaaaaaaaa\n\n[20 more characters: call web_fetch with offset=10 to read on]"; resultText(result) != want {
 		t.Errorf("text = %q, want %q", resultText(result), want)
 	}
-	if structured := result.StructuredContent.(map[string]any); structured["next_offset"] != float64(10) || structured["title"] != "Hub fetch" {
+	if structured := result.StructuredContent.(map[string]any); structured["next_offset"] != float64(10) || structured["title"] != "Hub fetch" || structured["untrusted"] != true {
 		t.Errorf("structured = %#v", structured)
 	}
 }

@@ -27,6 +27,7 @@ type Server struct {
 	home         string
 	version      string
 	capabilities config.Capabilities
+	description  string
 
 	// generationWait is how long a generation tool call waits before answering with a task id;
 	// generationProgress is how often a waiting call reports progress; videoWait bounds one wait
@@ -45,7 +46,7 @@ func New(home, version string) (*Server, error) {
 		return nil, err
 	}
 	return &Server{
-		home: home, version: version, capabilities: cfg.Capabilities,
+		home: home, version: version, capabilities: cfg.Capabilities, description: Description(cfg),
 		generationWait: defaultGenerationWait, generationProgress: defaultGenerationProgress,
 		videoWait: defaultVideoWait,
 	}, nil
@@ -53,8 +54,7 @@ func New(home, version string) (*Server, error) {
 
 // Serve runs the MCP session over transport until the client disconnects or ctx ends.
 func (s *Server) Serve(ctx context.Context, transport mcp.Transport) error {
-	description := Description(s.capabilities)
-	instructions := []string{description}
+	instructions := []string{s.description}
 	if s.capabilities.Vision {
 		instructions = append(instructions, visionInstructions)
 	}
@@ -65,7 +65,7 @@ func (s *Server) Serve(ctx context.Context, transport mcp.Transport) error {
 		instructions = append(instructions, imageInstructions)
 	}
 	server := mcp.NewServer(
-		&mcp.Implementation{Name: ServerName, Title: Title, Description: description, Version: s.version},
+		&mcp.Implementation{Name: ServerName, Title: Title, Description: s.description, Version: s.version},
 		&mcp.ServerOptions{HasTools: true, Instructions: strings.Join(instructions, "\n")},
 	)
 	if s.capabilities.Vision {

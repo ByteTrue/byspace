@@ -70,7 +70,7 @@ func TestAnalyzeImageIsMagpieCompatible(t *testing.T) {
 	}
 	properties := schemaProperties(t, analyze, "image")
 	for name, want := range map[string]string{
-		"image":  "The image: an absolute path to an image file on this computer (PNG, JPEG, GIF or WebP), an http(s) URL, or a data URL (data:image/png;base64,...).",
+		"image":  "The image: a path to an image file on this computer (PNG, JPEG, GIF or WebP), absolute or relative to the MCP process's working directory, an http(s) URL, or a data URL (data:image/png;base64,...).",
 		"prompt": "What to find out about the image. Without it the image is described in full: its text transcribed, its layout, charts and diagrams.",
 	} {
 		if got := properties[name].(map[string]any)["description"]; got != want {

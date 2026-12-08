@@ -329,8 +329,20 @@ func TestMCPHubConnectEntryDescriptionFollowsTheImageSwitch(t *testing.T) {
 	if on.Error != nil || !on.Config.Capabilities.Image {
 		t.Fatalf("switching Image on = %s", frames)
 	}
-	if description := mcpHubEntry(t, mcpHubConfigPayload{ConnectEntry: on.ConnectEntry}).Description; !strings.Contains(description, "Image: generate images and videos") {
+	if description := mcpHubEntry(t, mcpHubConfigPayload{ConnectEntry: on.ConnectEntry}).Description; !strings.Contains(description, "Image: generate images.") {
 		t.Fatalf("description with Image on = %q", description)
+	}
+	withVideo, frames := mcpHubImageRPC(t, srv, map[string]any{
+		"type": "mcp_hub.config.set.request", "requestId": "video-vendor",
+		"video": map[string]any{
+			"api": "ark", "baseUrl": "", "apiKey": map[string]any{"action": "keep"}, "model": "seedance", "outputDir": "", "headers": map[string]any{},
+		},
+	})
+	if withVideo.Error != nil {
+		t.Fatalf("choosing a video vendor = %s", frames)
+	}
+	if description := mcpHubEntry(t, mcpHubConfigPayload{ConnectEntry: withVideo.ConnectEntry}).Description; !strings.Contains(description, "Image: generate images and videos.") {
+		t.Fatalf("description with a video vendor = %q", description)
 	}
 	off, frames := mcpHubImageRPC(t, srv, map[string]any{
 		"type": "mcp_hub.config.set.request", "requestId": "image-off", "capabilities": map[string]any{"image": false},

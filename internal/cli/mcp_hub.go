@@ -66,7 +66,7 @@ func runMCPHubConfig(stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	entry, err := mcphub.ConnectJSON(homeDir, cfg.Capabilities)
+	entry, err := mcphub.ConnectJSON(homeDir, cfg)
 	if err != nil {
 		return err
 	}

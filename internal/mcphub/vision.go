@@ -16,7 +16,7 @@ import (
 
 const visionInstructions = "analyze_image looks at an image with the vision model chosen in BySpace's MCP Hub settings and answers in text: for a model or agent that can't see images, or to read a screenshot, chart or diagram."
 
-var analyzeImageSchema = json.RawMessage(`{"type":"object","properties":{"image":{"type":"string","description":"The image: an absolute path to an image file on this computer (PNG, JPEG, GIF or WebP), an http(s) URL, or a data URL (data:image/png;base64,...)."},"prompt":{"type":"string","description":"What to find out about the image. Without it the image is described in full: its text transcribed, its layout, charts and diagrams."}},"required":["image"]}`)
+var analyzeImageSchema = json.RawMessage(`{"type":"object","properties":{"image":{"type":"string","description":"The image: a path to an image file on this computer (PNG, JPEG, GIF or WebP), absolute or relative to the MCP process's working directory, an http(s) URL, or a data URL (data:image/png;base64,...)."},"prompt":{"type":"string","description":"What to find out about the image. Without it the image is described in full: its text transcribed, its layout, charts and diagrams."}},"required":["image"]}`)
 
 type analyzeImageInput struct {
 	Image  string `json:"image"`
