@@ -83,8 +83,16 @@ func resolveChiefHome(explicitHome string) string {
 	return h
 }
 
+// resolveChiefWorkspaceDir is the Chief workspace the CLI acts on: the one the daemon is
+// configured with (chief.workspace), or the default home workspace when that is unset. Reading the
+// home config is enough — the daemon does not have to be running.
 func resolveChiefWorkspaceDir(explicitHome string) string {
-	return filepath.Join(resolveChiefHome(explicitHome), store.HomeWorkspaceDirName)
+	home := resolveChiefHome(explicitHome)
+	cfg := chief.ParseConfigAny(store.New(home).LoadDaemonConfig()["chief"])
+	if strings.TrimSpace(cfg.Workspace) != "" {
+		return cfg.Workspace
+	}
+	return filepath.Join(home, store.HomeWorkspaceDirName)
 }
 
 func stringField(m map[string]any, key string) string {

@@ -2,8 +2,10 @@ package chief
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -94,15 +96,50 @@ func commitSubject(message string) string {
 // DefaultDreamCommitLimit bounds how many Dream commits ListDreamCommits returns by default.
 const DefaultDreamCommitLimit = 20
 
-// memoryGit runs git in the workspace repository with machine-readable path output.
-func memoryGit(workspaceDir string, args ...string) ([]byte, error) {
+// The refusals a Dream command answers with. They are sentinels so a surface can tell "there is
+// nothing to undo" from git failing, and say so, instead of reading a formatted string.
+var (
+	// ErrMemoryCommitNotFound reports an id that names no commit in the workspace repository.
+	ErrMemoryCommitNotFound = errors.New("chief: memory commit was not found")
+	// ErrNotDreamCommit reports a commit Dream did not make, so there is nothing to undo.
+	ErrNotDreamCommit = errors.New("chief: commit is not a Dream commit")
+	// ErrMemoryDirty reports uncommitted changes in the tracked tree.
+	ErrMemoryDirty = errors.New("chief: memory has uncommitted changes")
+	// ErrNothingToUndo reports a commit whose memory changes are no longer there to undo.
+	ErrNothingToUndo = errors.New("chief: there is nothing to undo")
+)
+
+// memoryGitRun runs git in the workspace repository and reports its output, what it wrote to
+// stderr and the error, so a caller can tell a revision that does not exist from git failing.
+func memoryGitRun(workspaceDir string, env []string, args ...string) ([]byte, string, error) {
+	return memoryGitInput(workspaceDir, env, nil, args...)
+}
+
+// memoryGitInput is memoryGitRun with something on git's standard input.
+func memoryGitInput(workspaceDir string, env []string, stdin []byte, args ...string) ([]byte, string, error) {
 	full := append([]string{"-C", workspaceDir, "-c", "core.quotepath=false"}, args...)
 	cmd := proc.Command("git", full...)
+	if len(env) > 0 {
+		cmd.Env = append(os.Environ(), env...)
+	}
+	if stdin != nil {
+		cmd.Stdin = bytes.NewReader(stdin)
+	}
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
+	return out, strings.TrimSpace(stderr.String()), err
+}
+
+// memoryGit runs git in the workspace repository with machine-readable path output.
+func memoryGit(workspaceDir string, args ...string) ([]byte, error) {
+	return memoryGitEnv(workspaceDir, nil, args...)
+}
+
+// memoryGitEnv runs git with extra environment, for the commands that work on a second index.
+func memoryGitEnv(workspaceDir string, env []string, args ...string) ([]byte, error) {
+	out, reason, err := memoryGitRun(workspaceDir, env, args...)
 	if err != nil {
-		reason := strings.TrimSpace(stderr.String())
 		if reason == "" {
 			reason = err.Error()
 		}
@@ -310,8 +347,9 @@ func memoryGitHasHEAD(workspaceDir string) bool {
 	return err == nil
 }
 
-// ListDreamCommits returns the commits a Dream run made, newest first. A limit of zero or less
-// uses DefaultDreamCommitLimit.
+// ListDreamCommits returns the Dream history newest first: the commits a Dream run made and the
+// reverts that undid one of them, so an undo is visible in the history it happened to. A limit of
+// zero or less uses DefaultDreamCommitLimit.
 func ListDreamCommits(workspaceDir string, limit int) ([]DreamCommit, error) {
 	workspaceDir = ExpandPath(workspaceDir)
 	if limit <= 0 {
@@ -331,7 +369,7 @@ func ListDreamCommits(workspaceDir string, limit int) ([]DreamCommit, error) {
 			continue
 		}
 		message := strings.TrimSpace(fields[2])
-		if !strings.HasPrefix(message, dreamCommitPrefix) {
+		if !strings.HasPrefix(message, dreamCommitPrefix) && !strings.HasPrefix(message, dreamRevertPrefix) {
 			continue
 		}
 		commits = append(commits, DreamCommit{SHA: fields[0], Message: message, Date: fields[1]})
@@ -342,22 +380,42 @@ func ListDreamCommits(workspaceDir string, limit int) ([]DreamCommit, error) {
 	return commits, nil
 }
 
-// ShowMemoryCommit reads one commit of the workspace memory history from the repository itself:
-// its identity and the tracked memory it changed. An id that names no commit is an error.
-func ShowMemoryCommit(workspaceDir, sha string) (MemoryCommitDetail, error) {
-	workspaceDir = ExpandPath(workspaceDir)
-	notFound := fmt.Errorf("chief: memory commit %q was not found", sha)
+// resolveMemoryCommit resolves an id a user typed to a commit object and its short sha. An id
+// that names no commit, an empty one and one that starts with a dash are all
+// ErrMemoryCommitNotFound; git failing for any other reason is that failure, reported as it is.
+func resolveMemoryCommit(workspaceDir, sha string) (commit, short string, err error) {
 	rev := strings.TrimSpace(sha)
 	if rev == "" || strings.HasPrefix(rev, "-") {
-		return MemoryCommitDetail{}, notFound
+		return "", "", fmt.Errorf("%w: %q", ErrMemoryCommitNotFound, sha)
 	}
-	// Resolve to a commit object first, so an unknown or ambiguous id fails before any diff.
-	out, err := memoryGit(workspaceDir, "rev-parse", "--verify", "--quiet", rev+"^{commit}")
+	// Resolve to a commit object first, so an unknown or ambiguous id fails before any diff. With
+	// --quiet git says nothing on stderr when the revision does not exist, and does say something
+	// when it failed for another reason.
+	out, reason, runErr := memoryGitRun(workspaceDir, nil, "rev-parse", "--verify", "--quiet", rev+"^{commit}")
+	if runErr != nil {
+		var exitErr *exec.ExitError
+		if reason == "" && errors.As(runErr, &exitErr) {
+			return "", "", fmt.Errorf("%w: %q", ErrMemoryCommitNotFound, sha)
+		}
+		if reason == "" {
+			reason = runErr.Error()
+		}
+		return "", "", fmt.Errorf("chief: git rev-parse %s: %s", rev, reason)
+	}
+	commit = strings.TrimSpace(string(out))
+	short, err = memoryGitShortSHA(workspaceDir, commit)
 	if err != nil {
-		return MemoryCommitDetail{}, notFound
+		return "", "", err
 	}
-	commit := strings.TrimSpace(string(out))
-	short, err := memoryGitShortSHA(workspaceDir, commit)
+	return commit, short, nil
+}
+
+// ShowMemoryCommit reads one commit of the workspace memory history from the repository itself:
+// its identity and the tracked memory it changed. An id that names no commit is
+// ErrMemoryCommitNotFound.
+func ShowMemoryCommit(workspaceDir, sha string) (MemoryCommitDetail, error) {
+	workspaceDir = ExpandPath(workspaceDir)
+	commit, short, err := resolveMemoryCommit(workspaceDir, sha)
 	if err != nil {
 		return MemoryCommitDetail{}, err
 	}
@@ -388,22 +446,25 @@ func ShowMemoryCommit(workspaceDir, sha string) (MemoryCommitDetail, error) {
 	return detail, nil
 }
 
-// RevertDreamCommit restores the tracked memory to the state it had before the Dream commit sha
-// and records that as a "revert: undo <sha>" commit. It touches tracked memory paths only, and
-// refuses before changing anything when the memory has uncommitted changes, so a revert that
-// would conflict leaves the workspace exactly as it was.
+// RevertDreamCommit undoes the memory changes of the Dream commit sha and records that as a
+// "revert: undo <sha>" commit. Only that commit is undone: what later Dream commits wrote stays,
+// and a memory file sha still had that a later commit deleted comes back. The Dream cursor never
+// moves backwards. It holds the workspace memory lock for the whole operation, so it is refused
+// while a Dream run or another restore is in flight, and it leaves the memory, the index and HEAD
+// exactly as they were when the revert cannot be recorded.
 func RevertDreamCommit(workspaceDir, sha string) (string, error) {
 	workspaceDir = ExpandPath(workspaceDir)
-	sha = strings.TrimSpace(sha)
-	if sha == "" {
-		return "", fmt.Errorf("chief: no memory commit to undo")
-	}
-	out, err := memoryGit(workspaceDir, "rev-parse", "--verify", "--quiet", sha+"^{commit}")
+	release, err := AcquireDreamLock(workspaceDir)
 	if err != nil {
-		return "", fmt.Errorf("chief: memory commit %q was not found", sha)
+		return "", err
 	}
-	commit := strings.TrimSpace(string(out))
-	short, err := memoryGitShortSHA(workspaceDir, commit)
+	defer release()
+	return revertDreamCommit(workspaceDir, sha)
+}
+
+// revertDreamCommit is RevertDreamCommit for a caller that already holds the workspace memory lock.
+func revertDreamCommit(workspaceDir, sha string) (string, error) {
+	commit, short, err := resolveMemoryCommit(workspaceDir, sha)
 	if err != nil {
 		return "", err
 	}
@@ -412,41 +473,241 @@ func RevertDreamCommit(workspaceDir, sha string) (string, error) {
 		return "", err
 	}
 	if !strings.HasPrefix(strings.TrimSpace(string(subject)), dreamCommitPrefix) {
-		return "", fmt.Errorf("chief: commit %s is not a Dream commit", short)
+		return "", fmt.Errorf("%w: %s", ErrNotDreamCommit, short)
 	}
 	parentOut, err := memoryGit(workspaceDir, "rev-parse", "--verify", "--quiet", commit+"^")
 	if err != nil {
 		return "", fmt.Errorf("chief: commit %s has no earlier memory state to restore", short)
 	}
 	parent := strings.TrimSpace(string(parentOut))
-
-	paths, err := trackedMemoryPaths(workspaceDir)
+	headOut, err := memoryGit(workspaceDir, "rev-parse", "--verify", "--quiet", "HEAD")
 	if err != nil {
 		return "", err
 	}
-	if len(paths) == 0 {
-		return "", fmt.Errorf("chief: the workspace repository tracks no memory")
-	}
-	status, err := memoryGit(workspaceDir, append([]string{"status", "--porcelain", "--"}, paths...)...)
+	head := strings.TrimSpace(string(headOut))
+
+	// The revert rewrites the index and the worktree and puts them back from HEAD when it cannot
+	// be recorded, so nothing tracked may be uncommitted when it starts.
+	status, err := memoryGit(workspaceDir, "status", "--porcelain", "--untracked-files=no")
 	if err != nil {
 		return "", err
 	}
 	if len(bytes.TrimSpace(status)) > 0 {
-		return "", fmt.Errorf("chief: memory has uncommitted changes; commit or discard them before undoing %s", short)
+		return "", fmt.Errorf("%w; commit or discard them before undoing %s", ErrMemoryDirty, short)
 	}
 
-	restore := append([]string{"restore", "--source=" + parent, "--staged", "--worktree", "--"}, paths...)
-	if _, err := memoryGit(workspaceDir, restore...); err != nil {
-		// The memory was clean a moment ago, so HEAD is the state to fall back to.
-		_, _ = memoryGit(workspaceDir, append([]string{"restore", "--source=HEAD", "--staged", "--worktree", "--"}, paths...)...)
-		return "", err
-	}
-	staged, err := memoryGit(workspaceDir, "diff", "--cached", "--name-only")
+	tree, err := undoneMemoryTree(workspaceDir, commit, head, parent)
 	if err != nil {
 		return "", err
 	}
-	if len(bytes.TrimSpace(staged)) == 0 {
-		return "", fmt.Errorf("chief: commit %s changed no memory; there is nothing to undo", short)
+	if _, err := memoryGit(workspaceDir, "read-tree", "-u", "--reset", tree); err != nil {
+		resetMemoryToHEAD(workspaceDir)
+		return "", err
 	}
-	return commitMemoryHistory(workspaceDir, dreamRevertPrefix+short)
+	staged, err := memoryGit(workspaceDir, "diff", "--cached", "--name-only", "-z")
+	if err != nil {
+		resetMemoryToHEAD(workspaceDir)
+		return "", err
+	}
+	paths := memoryGitLines(staged)
+	if len(paths) == 0 {
+		resetMemoryToHEAD(workspaceDir)
+		return "", fmt.Errorf("%w: commit %s changed no memory", ErrNothingToUndo, short)
+	}
+	for _, path := range paths {
+		if !inMemoryScope(path) {
+			resetMemoryToHEAD(workspaceDir)
+			return "", fmt.Errorf("chief: undoing %s would change %s, which is not tracked memory", short, path)
+		}
+	}
+	revertSHA, err := commitMemoryHistory(workspaceDir, dreamRevertPrefix+short)
+	if err != nil {
+		resetMemoryToHEAD(workspaceDir)
+		return "", err
+	}
+	return revertSHA, nil
+}
+
+// resetMemoryToHEAD puts the index and the worktree back to HEAD. A revert never moves HEAD and
+// the tracked tree was clean when it started, so this is the state before the call.
+func resetMemoryToHEAD(workspaceDir string) {
+	_, _ = memoryGit(workspaceDir, "read-tree", "-u", "--reset", "HEAD")
+}
+
+// memoryIndexEntry is one tree entry: the file mode and the blob it points at.
+type memoryIndexEntry struct {
+	mode string
+	blob string
+}
+
+func sameMemoryEntry(a, b *memoryIndexEntry) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return a.mode == b.mode && a.blob == b.blob
+}
+
+// memoryTreeEntry reads what rev holds for path, or nil when rev does not have it.
+func memoryTreeEntry(workspaceDir, rev, path string) (*memoryIndexEntry, error) {
+	out, err := memoryGit(workspaceDir, "ls-tree", rev, "--", path)
+	if err != nil {
+		return nil, err
+	}
+	return parseLsTreeEntry(out), nil
+}
+
+// undoneMemoryTree computes the tree that undoes commit on top of head: commit's memory changes
+// inverse-applied to the memory head has now. What later Dream commits wrote stays wherever it
+// does not overlap what commit wrote, and a memory file commit still had that a later commit
+// deleted comes back. The Dream cursor is put back to head's, so undoing a commit never replays
+// journal records that were already consolidated.
+func undoneMemoryTree(workspaceDir, commit, head, parent string) (string, error) {
+	// The result is built in a second index inside the repository, so the real index and the
+	// worktree stay untouched until the whole result is known.
+	dir, err := os.MkdirTemp(filepath.Join(workspaceDir, ".git"), "dream-revert-")
+	if err != nil {
+		return "", fmt.Errorf("chief: could not prepare a second index: %w", err)
+	}
+	defer os.RemoveAll(dir)
+	env := []string{"GIT_INDEX_FILE=" + filepath.Join(dir, "index")}
+	if _, err := memoryGitEnv(workspaceDir, env, "read-tree", head); err != nil {
+		return "", err
+	}
+
+	cursor := memoryStatePaths[0]
+	changed, err := memoryGit(workspaceDir, append([]string{"diff", "--name-only", "-z", parent, commit, "--"}, MemoryTrackedPaths()...)...)
+	if err != nil {
+		return "", err
+	}
+	for _, path := range memoryGitLines(changed) {
+		// The cursor is state, not memory: it is put back below.
+		if path == cursor || !inMemoryScope(path) {
+			continue
+		}
+		base, err := memoryTreeEntry(workspaceDir, commit, path)
+		if err != nil {
+			return "", err
+		}
+		ours, err := memoryTreeEntry(workspaceDir, head, path)
+		if err != nil {
+			return "", err
+		}
+		theirs, err := memoryTreeEntry(workspaceDir, parent, path)
+		if err != nil {
+			return "", err
+		}
+		entry, err := undoneMemoryEntry(workspaceDir, dir, base, ours, theirs)
+		if err != nil {
+			return "", err
+		}
+		if entry == nil {
+			if _, err := memoryGitEnv(workspaceDir, env, "update-index", "--force-remove", "--", path); err != nil {
+				return "", err
+			}
+			continue
+		}
+		if _, err := memoryGitEnv(workspaceDir, env, "update-index", "--add", "--cacheinfo", entry.mode+","+entry.blob+","+path); err != nil {
+			return "", err
+		}
+	}
+
+	// The Dream cursor records which journal records were consolidated, and undoing a commit must
+	// not make the next run read them again.
+	headCursor, err := memoryTreeEntry(workspaceDir, head, cursor)
+	if err != nil {
+		return "", err
+	}
+	if headCursor != nil {
+		if _, err := memoryGitEnv(workspaceDir, env, "update-index", "--add", "--cacheinfo", headCursor.mode+","+headCursor.blob+","+cursor); err != nil {
+			return "", err
+		}
+	} else if _, err := memoryGitEnv(workspaceDir, env, "update-index", "--force-remove", "--", cursor); err != nil {
+		return "", err
+	}
+
+	tree, err := memoryGitEnv(workspaceDir, env, "write-tree")
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(tree)), nil
+}
+
+// undoneMemoryEntry is what a path holds once a commit is undone: base is what the commit left,
+// ours what the memory has now and theirs what was there before the commit.
+func undoneMemoryEntry(workspaceDir, dir string, base, ours, theirs *memoryIndexEntry) (*memoryIndexEntry, error) {
+	switch {
+	case sameMemoryEntry(base, ours):
+		// Nothing after the commit touched the path, so undoing the commit is the state before it.
+		return theirs, nil
+	case sameMemoryEntry(base, theirs):
+		// The commit left the path as it was; whatever the memory has now stays.
+		return ours, nil
+	case theirs == nil:
+		// The commit added the path, so undoing the commit removes it.
+		return nil, nil
+	case ours == nil:
+		// A later commit deleted the path: undoing the commit brings back what was there before it.
+		return theirs, nil
+	default:
+		// Both sides changed the path. Merge them against what the commit left, so a later Dream
+		// commit keeps the lines the undone commit did not write.
+		merged, clean, err := mergeMemoryBlobs(workspaceDir, dir, base, ours, theirs)
+		if err != nil {
+			return nil, err
+		}
+		if !clean {
+			// The two changes overlap and cannot both stand: the state before the commit wins, so
+			// the undo always ends at memory that was really there before the commit.
+			return theirs, nil
+		}
+		out, reason, err := memoryGitInput(workspaceDir, nil, merged, "hash-object", "-w", "--stdin")
+		if err != nil {
+			if reason == "" {
+				reason = err.Error()
+			}
+			return nil, fmt.Errorf("chief: git hash-object: %s", reason)
+		}
+		return &memoryIndexEntry{mode: theirs.mode, blob: strings.TrimSpace(string(out))}, nil
+	}
+}
+
+// mergeMemoryBlobs merges what the memory has now with what was there before the undone commit,
+// against what the commit left. It reports false when the two changes overlap, or when the
+// content cannot be merged as text.
+func mergeMemoryBlobs(workspaceDir, dir string, base, ours, theirs *memoryIndexEntry) ([]byte, bool, error) {
+	names := []string{"base", "ours", "theirs"}
+	entries := []*memoryIndexEntry{base, ours, theirs}
+	files := make([]string, 0, len(names))
+	for i, entry := range entries {
+		content, err := memoryGit(workspaceDir, "cat-file", "blob", entry.blob)
+		if err != nil {
+			return nil, false, err
+		}
+		file := filepath.Join(dir, names[i])
+		if err := os.WriteFile(file, content, 0o600); err != nil {
+			return nil, false, fmt.Errorf("chief: could not stage the memory merge: %w", err)
+		}
+		files = append(files, file)
+	}
+	// git merge-file exits with the number of conflicts, so anything but a clean exit means the
+	// two changes cannot both stand.
+	out, _, err := memoryGitRun(workspaceDir, nil, "merge-file", "-p", "-q", "-L", "now", "-L", "undone", "-L", "before", files[1], files[0], files[2])
+	if err != nil {
+		return nil, false, nil
+	}
+	return out, true, nil
+}
+
+// parseLsTreeEntry reads one "git ls-tree" line into the entry it names, or nil when there is none.
+func parseLsTreeEntry(out []byte) *memoryIndexEntry {
+	line := strings.TrimSpace(string(out))
+	meta, _, ok := strings.Cut(line, "\t")
+	if !ok {
+		return nil
+	}
+	fields := strings.Fields(meta)
+	if len(fields) != 3 {
+		return nil
+	}
+	return &memoryIndexEntry{mode: fields[0], blob: fields[2]}
 }

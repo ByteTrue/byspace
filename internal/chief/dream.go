@@ -137,6 +137,15 @@ func (ds *DreamScheduler) Run(manual bool) (string, error) {
 		ds.mu.Unlock()
 	}()
 
+	// The workspace memory lock keeps a memory restore from rewriting the memory while the run
+	// writes it, and keeps two restores from colliding. It is taken before the snapshot, so the
+	// lock file is part of the state a run compares itself against.
+	release, err := AcquireDreamLock(ds.workspaceDir)
+	if err != nil {
+		return "", err
+	}
+	defer release()
+
 	// The prompt names physical journal lines, so retention must not rewrite the file from here
 	// until the agent is done reading them.
 	endRead := beginDreamRead()
@@ -146,6 +155,7 @@ func (ds *DreamScheduler) Run(manual bool) (string, error) {
 	if err != nil {
 		return "", err
 	}
+
 	entries, err := ReadJournalSinceCursor(ds.workspaceDir, cursor)
 	if err != nil {
 		return "", err
@@ -318,7 +328,8 @@ func BundledDreamPrompt(workspaceDir string) string {
 
 // InitializeDreamPromptOverride writes the bundled Dream prompt into the workspace override file
 // when that file is missing or blank, and reports whether it wrote it. An override that already
-// has content, or a path whose current content cannot be read, is left exactly as it is.
+// has content is left exactly as it is; an override that cannot be read is an error, because
+// writing over it could destroy a prompt the user cannot see.
 func InitializeDreamPromptOverride(workspaceDir string) (bool, error) {
 	path := DreamPromptOverridePath(workspaceDir)
 	if raw, err := os.ReadFile(path); err == nil {
@@ -326,7 +337,7 @@ func InitializeDreamPromptOverride(workspaceDir string) (bool, error) {
 			return false, nil
 		}
 	} else if !os.IsNotExist(err) {
-		return false, nil
+		return false, fmt.Errorf("chief: could not read %s: %w", path, err)
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return false, err
