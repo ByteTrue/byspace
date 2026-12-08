@@ -39,6 +39,10 @@ type Candidate struct {
 	// CanStopRuntime asks the provider whether it owns any work. A candidate without a probe
 	// is never collected.
 	CanStopRuntime func(context.Context) (bool, error)
+	// AlwaysCollectable exempts a runtime from the host switch: the host closes it whatever
+	// its own setting says, because the runtime is tied to something the setting knows nothing
+	// about. Every other gate still applies.
+	AlwaysCollectable bool
 	// CloseIfEligible runs the close lane. It must re-check revalidate inside the lane and
 	// report whether the runtime was released; false keeps ownership.
 	CloseIfEligible func(revalidate func() bool) bool
@@ -92,7 +96,8 @@ func New(opts Options) *Cleanup {
 
 // Sweep walks the snapshot once and collects every runtime that has been idle for the full
 // period and whose whole family allows it. A sweep that arrives while another one is running
-// waits for that one instead of starting a second.
+// waits for that one instead of starting a second. A runtime the host switch does not cover is
+// skipped without a probe and without touching its clock.
 func (c *Cleanup) Sweep() {
 	c.mu.Lock()
 	if c.stopped {
@@ -115,23 +120,20 @@ func (c *Cleanup) Sweep() {
 		close(done)
 	}()
 
-	if !c.enabled() {
-		return
-	}
 	timestamp := c.now()
 	runtimes := c.runtimes()
 	c.forgetRuntimesGoneFrom(runtimes)
 	for _, runtime := range runtimes {
-		if !c.isCurrent() {
-			return
+		if !c.mayAct(runtime) {
+			continue
 		}
 		if runtime.SessionID == "" {
 			continue
 		}
 		family := familyOf(runtime, runtimes)
-		if !c.allows(family) {
-			if !c.isCurrent() {
-				return
+		if !c.allows(runtime, family) {
+			if !c.mayAct(runtime) {
+				continue
 			}
 			c.setStamp(runtime.Identity, stamp{at: timestamp, protected: true})
 			continue
@@ -146,10 +148,31 @@ func (c *Cleanup) Sweep() {
 		if timestamp.Sub(idleSince) < IdlePeriod {
 			continue
 		}
-		if !runtime.CloseIfEligible(c.revalidate(runtime, family)) && c.isCurrent() {
+		if !runtime.CloseIfEligible(c.revalidate(runtime, family)) && c.mayAct(runtime) {
 			c.setStamp(runtime.Identity, stamp{at: timestamp, protected: true})
 		}
 	}
+}
+
+// Collect closes one runtime now, without waiting for the idle period: the host asks for it
+// deliberately. It runs every gate a sweep runs, so a veto keeps the runtime, and it leaves the
+// idle clocks alone because it never waited on one.
+func (c *Cleanup) Collect(agentID string) bool {
+	runtimes := c.runtimes()
+	for _, runtime := range runtimes {
+		if runtime.AgentID != agentID {
+			continue
+		}
+		if !c.mayAct(runtime) || runtime.SessionID == "" {
+			return false
+		}
+		family := familyOf(runtime, runtimes)
+		if !c.allows(runtime, family) {
+			return false
+		}
+		return runtime.CloseIfEligible(c.revalidate(runtime, family))
+	}
+	return false
 }
 
 // Close stops every later sweep and waits for a sweep that is already running: a close that
@@ -164,16 +187,16 @@ func (c *Cleanup) Close() {
 	}
 }
 
-// isCurrent reports whether this sweep may still act. Turning the host switch off invalidates
-// the sweep wherever it is, and an invalidated sweep never restarts a clock.
-func (c *Cleanup) isCurrent() bool {
+// mayAct reports whether this cleanup may still touch one runtime. Close vetoes everything,
+// and the host switch vetoes every runtime that is not exempt from it.
+func (c *Cleanup) mayAct(runtime Candidate) bool {
 	c.mu.Lock()
 	stopped := c.stopped
 	c.mu.Unlock()
-	return !stopped && c.enabled()
+	return !stopped && (runtime.AlwaysCollectable || c.enabled())
 }
 
-func (c *Cleanup) allows(family []Candidate) bool {
+func (c *Cleanup) allows(root Candidate, family []Candidate) bool {
 	for _, member := range family {
 		if !member.Eligible() {
 			return false
@@ -186,7 +209,7 @@ func (c *Cleanup) allows(family []Candidate) bool {
 		if ok, err := c.probe(member); err != nil || !ok {
 			return false
 		}
-		if !c.isCurrent() {
+		if !c.mayAct(root) {
 			return false
 		}
 	}
@@ -217,7 +240,7 @@ func (c *Cleanup) probe(member Candidate) (bool, error) {
 // still passes the baseline.
 func (c *Cleanup) revalidate(runtime Candidate, family []Candidate) func() bool {
 	return func() bool {
-		if !c.isCurrent() {
+		if !c.mayAct(runtime) {
 			return false
 		}
 		current := familyOf(runtime, c.runtimes())
