@@ -282,3 +282,29 @@ func TestRevertDreamCommitRefusesDirtyMemory(t *testing.T) {
 		t.Fatal("RevertDreamCommit accepted an unknown commit")
 	}
 }
+
+// The scratchpad is a session's own notes, not memory: a memory commit never stages or records
+// it, and it stays untracked even when something else put it in the index.
+func TestCommitMemoryLeavesTheScratchpadUntracked(t *testing.T) {
+	workspace := newMemoryRepo(t)
+	writeWorkspaceFile(t, workspace, "memory/scratchpad.md", "temporary note\n")
+	writeWorkspaceFile(t, workspace, "memory/MEMORY.md", "durable\n")
+	runWorkspaceGit(t, workspace, "add", "memory/scratchpad.md")
+
+	if _, changed, err := CommitMemory(workspace, dreamCommitManual); err != nil || !changed {
+		t.Fatalf("CommitMemory changed=%v err=%v, want a memory commit", changed, err)
+	}
+
+	if files := runWorkspaceGit(t, workspace, "show", "--name-only", "--format=", "HEAD"); strings.Contains(files, "scratchpad") {
+		t.Fatalf("the memory commit recorded the scratchpad: %q", files)
+	}
+	if tracked := runWorkspaceGit(t, workspace, "ls-files", "memory/scratchpad.md"); tracked != "" {
+		t.Fatalf("the scratchpad is in the index: %q", tracked)
+	}
+	if status := runWorkspaceGit(t, workspace, "status", "--porcelain", "-uall", "--", "memory/scratchpad.md"); status != "?? memory/scratchpad.md" {
+		t.Fatalf("scratchpad status = %q, want it untracked", status)
+	}
+	if now := readWorkspaceFile(t, workspace, "memory/scratchpad.md"); now != "temporary note\n" {
+		t.Fatalf("scratchpad = %q, want the notes untouched", now)
+	}
+}

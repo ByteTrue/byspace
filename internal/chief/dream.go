@@ -168,9 +168,12 @@ func (ds *DreamScheduler) Run(manual bool) (string, error) {
 	summary, runErr := ds.runner(ds.buildPrompt(cursor, entries, newCursor))
 
 	// Whatever the run touched outside the memory goes back, whether it finished or not.
-	reverted := ds.revertChangesOutsideMemory(snapshot)
+	reverted, leftAlone := ds.revertChangesOutsideMemory(snapshot)
 	if len(reverted) > 0 {
 		slog.Warn("dream: reverted changes outside the memory", "workspace", ds.workspaceDir, "paths", reverted)
+	}
+	if len(leftAlone) > 0 {
+		slog.Info("dream: left the session notes written during the run alone", "workspace", ds.workspaceDir, "paths", leftAlone)
 	}
 	if runErr != nil {
 		return "", runErr
@@ -200,6 +203,9 @@ func (ds *DreamScheduler) Run(manual bool) (string, error) {
 	if len(reverted) > 0 {
 		summary += "\n\nReverted changes outside the memory: " + strings.Join(reverted, ", ")
 	}
+	if len(leftAlone) > 0 {
+		summary += "\n\nSession notes left alone (written while the run was in flight): " + strings.Join(leftAlone, ", ")
+	}
 
 	ds.mu.Lock()
 	ds.lastRun = ds.now()
@@ -210,16 +216,16 @@ func (ds *DreamScheduler) Run(manual bool) (string, error) {
 }
 
 // revertChangesOutsideMemory puts back whatever the run touched outside the Dream write scope and
-// returns the paths it had to put back.
-func (ds *DreamScheduler) revertChangesOutsideMemory(snapshot *workspaceSnapshot) []string {
+// returns the paths it had to put back and the session notes it left alone.
+func (ds *DreamScheduler) revertChangesOutsideMemory(snapshot *workspaceSnapshot) ([]string, []string) {
 	if snapshot == nil {
-		return nil
+		return nil, nil
 	}
-	reverted, err := snapshot.restore(ds.workspaceDir)
+	reverted, leftAlone, err := snapshot.restore(ds.workspaceDir)
 	if err != nil {
 		slog.Warn("dream: could not fully put back changes outside the memory", "workspace", ds.workspaceDir, "err", err)
 	}
-	return reverted
+	return reverted, leftAlone
 }
 
 // lastPendingCursor is the newest pending record: the cursor Dream advances to once the run

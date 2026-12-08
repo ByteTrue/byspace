@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/ByteTrue/byspace/internal/agent/providers"
+	"github.com/ByteTrue/byspace/internal/agent/sdk"
 	"github.com/ByteTrue/byspace/internal/chief"
 	"github.com/ByteTrue/byspace/internal/store"
 )
@@ -402,6 +403,10 @@ func TestChiefBackgroundArchiveDoesNotResumeACollectedRuntime(t *testing.T) {
 	}
 	sessionPath := writePersistedPiSession(t)
 	rec.Persistence = &store.AgentPersistenceHandle{Provider: "pi", SessionID: sessionPath, NativeHandle: sessionPath}
+	// The idle collector is what closes a runtime, and it stamps the closed status on the stored
+	// record. A read must not resume a runtime that was collected; one that was merely never opened
+	// still has to be, because its history may live only in its provider.
+	rec.LastStatus = "closed"
 	if err := srv.store.UpsertAgent(*rec); err != nil {
 		t.Fatal(err)
 	}
@@ -437,5 +442,182 @@ func TestChiefBackgroundArchiveDoesNotResumeACollectedRuntime(t *testing.T) {
 	}
 	if !strings.Contains(archived[0], "remember the launch code") || !strings.Contains(archived[0], "the launch code is 4411") {
 		t.Fatalf("archiver prompt lost what was said: %s", archived[0])
+	}
+}
+
+// coldProviderSession is a provider session whose history only exists inside its process: nothing
+// on disk can answer for it.
+type coldProviderSession struct {
+	*idleStubSession
+}
+
+func (s *coldProviderSession) StreamSeq() int {
+	rows := s.Timeline()
+	if len(rows) == 0 {
+		return 0
+	}
+	return rows[len(rows)-1].SeqEnd
+}
+
+func (s *coldProviderSession) GetCommands(context.Context) ([]sdk.SlashCommand, error) {
+	return []sdk.SlashCommand{{Name: "cold"}}, nil
+}
+
+// coldAgent stores an agent that has no runtime because the daemon has not opened it yet — after a
+// restart, say — and not because its runtime was collected.
+func coldAgent(t *testing.T, srv *Server, id, provider string) store.AgentRecord {
+	t.Helper()
+	rec := storedAgent(t, srv, id, provider, "")
+	rec.LastStatus = "idle"
+	if err := srv.store.UpsertAgent(rec); err != nil {
+		t.Fatal(err)
+	}
+	return rec
+}
+
+// resumeProvider replaces the launch seam with a session that holds one exchange in memory, and
+// counts how often a request started it.
+func resumeProvider(t *testing.T) *int {
+	t.Helper()
+	launches := 0
+	previous := startProviderSession
+	startProviderSession = func(providers.LaunchConfig) (providers.ManagedSession, error) {
+		launches++
+		sess := &coldProviderSession{idleStubSession: &idleStubSession{}}
+		sess.SeedTimeline([]sdk.TimelineEntry{
+			{Seq: 1, SeqEnd: 1, Timestamp: "2026-01-01T00:00:00Z", Item: sdk.TimelineItem{Type: "user_message", Text: "remember the launch code"}},
+			{Seq: 2, SeqEnd: 2, Timestamp: "2026-01-01T00:00:01Z", Item: sdk.TimelineItem{Type: "assistant_message", Text: "the launch code is 4411"}},
+		})
+		return sess, nil
+	}
+	t.Cleanup(func() { startProviderSession = previous })
+	return &launches
+}
+
+// An agent without a runtime because the daemon never opened it is not a collected agent: its
+// provider may be the only place its history exists, so opening its history still loads it.
+func TestFetchAgentTimelineResumesAnAgentThatWasNotCollected(t *testing.T) {
+	launches := resumeProvider(t)
+	srv := newIsolatedTestServer(t, t.TempDir())
+	rec := coldAgent(t, srv, "agent_cold", "codex")
+
+	sink := &recordingSink{}
+	srv.handleFetchAgentTimeline(context.Background(), sink, request(t, map[string]any{"requestId": "r1", "agentId": rec.ID}))
+
+	payload := responsePayload(t, sink)
+	if payload["error"] != nil {
+		t.Fatalf("error = %v, want none", payload["error"])
+	}
+	entries, _ := payload["entries"].([]any)
+	if len(entries) != 2 {
+		t.Fatalf("entries = %v, want the history the provider holds", entries)
+	}
+	if item := entryItem(t, entries[1]); item["text"] != "the launch code is 4411" {
+		t.Fatalf("second entry = %v", item)
+	}
+	if *launches != 1 {
+		t.Fatalf("provider launches = %d, want 1", *launches)
+	}
+}
+
+func TestListCommandsResumesAnAgentThatWasNotCollected(t *testing.T) {
+	launches := resumeProvider(t)
+	srv := newIsolatedTestServer(t, t.TempDir())
+	rec := coldAgent(t, srv, "agent_cold", "codex")
+
+	commands, errMsg := srv.listCommands(context.Background(), rec.ID, nil)
+	if errMsg != nil {
+		t.Fatalf("error = %v, want none", errMsg)
+	}
+	if len(commands) != 1 || commands[0].Name != "cold" {
+		t.Fatalf("commands = %v, want the provider's own", commands)
+	}
+	if *launches != 1 {
+		t.Fatalf("provider launches = %d, want 1", *launches)
+	}
+}
+
+func TestProviderSubagentsListResumesAnAgentThatWasNotCollected(t *testing.T) {
+	launches := resumeProvider(t)
+	srv := newIsolatedTestServer(t, t.TempDir())
+	rec := coldAgent(t, srv, "agent_cold", "codex")
+
+	sink := &recordingSink{}
+	srv.handleProviderSubagentsList(context.Background(), sink, request(t, map[string]any{"requestId": "r1", "parentAgentId": rec.ID}))
+
+	payload := responsePayload(t, sink)
+	if payload["error"] != nil {
+		t.Fatalf("error = %v, want none", payload["error"])
+	}
+	if *launches != 1 {
+		t.Fatalf("provider launches = %d, want 1", *launches)
+	}
+}
+
+func TestForkContextResumesAnAgentThatWasNotCollected(t *testing.T) {
+	launches := resumeProvider(t)
+	srv := newIsolatedTestServer(t, t.TempDir())
+	rec := coldAgent(t, srv, "agent_cold", "codex")
+
+	sink := &recordingSink{}
+	srv.handleAgentParityOps(context.Background(), sink, "agent.fork_context.request", request(t, map[string]any{"requestId": "r1", "agentId": rec.ID}))
+
+	payload := responsePayload(t, sink)
+	if payload["error"] != nil {
+		t.Fatalf("error = %v, want none", payload["error"])
+	}
+	if count, _ := payload["itemCount"].(float64); count != 2 {
+		t.Fatalf("itemCount = %v, want 2", payload["itemCount"])
+	}
+	if *launches != 1 {
+		t.Fatalf("provider launches = %d, want 1", *launches)
+	}
+}
+
+func TestChiefBackgroundArchiveResumesASessionThatWasNotCollected(t *testing.T) {
+	launches := resumeProvider(t)
+	srv := newTestServer(t, t.TempDir())
+	bridge := newChiefBridge(srv)
+	srv.chief = bridge
+	rec, err := bridge.createSideAgent("side:1", "Cold")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.LastStatus = "idle"
+	if err := srv.store.UpsertAgent(*rec); err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var archived []string
+	bridge.archiveRunner = func(prompt string) (string, error) {
+		mu.Lock()
+		archived = append(archived, prompt)
+		mu.Unlock()
+		return "[durable] the launch code is 4411", nil
+	}
+
+	bridge.archiveSessionInBackground("side:1")
+
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		entries, readErr := chief.ReadJournal(bridge.workspaceDir())
+		if readErr == nil && len(entries) == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no checkpoint was journalled: %v", readErr)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(archived) != 1 {
+		t.Fatalf("archiver ran %d times, want 1", len(archived))
+	}
+	if !strings.Contains(archived[0], "remember the launch code") || !strings.Contains(archived[0], "the launch code is 4411") {
+		t.Fatalf("archiver prompt lost what was said: %s", archived[0])
+	}
+	if *launches != 1 {
+		t.Fatalf("provider launches = %d, want 1", *launches)
 	}
 }
