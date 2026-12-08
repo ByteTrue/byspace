@@ -77,6 +77,8 @@ The entry runs the `byspace` binary itself. When `~/.local/bin/byspace` links to
 
 The `description` lists the capabilities that are on, so an agent that shows MCP servers as one-line summaries knows when to reach for the Hub. Keep it if your agent's config accepts the field. After you turn a capability on or off, copy the entry into your agents again so the description matches.
 
+An agent with its own web search tool may use it instead of the Hub. Turn the built-in tool off to send searches through your Hub vendors; in OpenCode, set `"permission": { "websearch": "deny" }`.
+
 If your host runs with a non-default `BYSPACE_HOME`, the entry also carries it in `env`, so the Hub reads the same settings.
 
 You can print the same entry from a terminal with `byspace mcp-hub config`. See the [CLI reference](/docs/cli#mcp-hub).
