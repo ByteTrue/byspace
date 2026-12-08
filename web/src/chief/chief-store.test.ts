@@ -15,6 +15,8 @@ function makeStatus(overrides: Partial<ChiefStatusPayload> = {}): ChiefStatusPay
     model: "claude-sonnet-4-5",
     thinkingOptionId: "high",
     modeId: "yolo",
+    timezone: "Asia/Singapore",
+    timezoneMode: "auto",
     telegram: {
       configured: true,
       connected: true,
