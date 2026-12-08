@@ -323,12 +323,18 @@ func (s *Server) runScheduledTurn(ctx context.Context, mp *managedPi, text strin
 
 	clientMessageID := newMessageID()
 	mp.session.SetNextClientMessageID(clientMessageID)
+	// Admitted until the run has started: a sweep that lands between the load and the provider
+	// taking the prompt must not collect a runtime that is about to run.
+	s.holdPromptAdmission(mp)
 	if err := mp.session.Prompt(ctx, text, nil); err != nil {
+		s.releasePromptAdmission(mp)
 		return false, err
 	}
 	s.appendSubmittedPromptRow(record, mp.session, clientMessageID, text)
-	if err := s.waitForRunStart(ctx, record.ID, record.Provider); err != nil {
-		return false, err
+	runStartErr := s.waitForRunStart(ctx, record.ID, record.Provider)
+	s.releasePromptAdmission(mp)
+	if runStartErr != nil {
+		return false, runStartErr
 	}
 	s.mu.Lock()
 	mp.record.LastStatus = resolveAgentStatus(mp.record.LastStatus, mp.session.Status())

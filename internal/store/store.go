@@ -1627,7 +1627,7 @@ func daemonAuthView(raw any) map[string]any {
 // nothing.
 func nestedAgentSettingKey(flat string) (string, bool) {
 	switch flat {
-	case "providers", "metadataGeneration":
+	case "providers", "metadataGeneration", "idleRuntimeCleanup":
 		return flat, true
 	case "skillsSelection":
 		return "selection", true
@@ -1666,6 +1666,9 @@ func liftAgentSettings(cfg map[string]any, agentsRaw any) {
 		}
 		cfg[key] = value
 	}
+	if value, present := agents["idleRuntimeCleanup"]; present {
+		cfg["idleRuntimeCleanup"] = value
+	}
 	if skills, ok := agents["skills"].(map[string]any); ok {
 		if selection, present := skills["selection"]; present {
 			cfg["skillsSelection"] = selection
@@ -1681,6 +1684,7 @@ func daemonConfigDefaults() map[string]any {
 		"providers":             map[string]any{},
 		"metadataGeneration":    map[string]any{"providers": []any{}},
 		"autoArchiveAfterMerge": false,
+		"idleRuntimeCleanup":    true,
 		"terminalAgentHooks":    map[string]bool{},
 		"appendSystemPrompt":    "",
 		"agentProfiles":         []any{},
