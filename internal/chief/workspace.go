@@ -127,7 +127,9 @@ func EnsureWorkspace(workspaceDir string) (bool, error) {
 	gitDir := filepath.Join(workspaceDir, ".git")
 	if _, err := os.Stat(gitDir); os.IsNotExist(err) {
 		_ = proc.Command("git", "-C", workspaceDir, "init", "-q").Run()
-		_ = GitCommitWorkspace(workspaceDir, "chore: initialize bychief workspace")
+		if _, _, err := CommitMemory(workspaceDir, "chore: initialize bychief workspace"); err != nil {
+			slog.Warn("chief: could not record the initial memory state", "workspace", workspaceDir, "error", err)
+		}
 	}
 
 	return contextChanged, nil
@@ -337,21 +339,6 @@ func readTrimmed(path string) string {
 		return ""
 	}
 	return strings.TrimSpace(string(data))
-}
-
-func GitCommitWorkspace(workspaceDir, message string) error {
-	workspaceDir = ExpandPath(workspaceDir)
-	_ = proc.Command("git", "-C", workspaceDir, "add", "-A").Run()
-	statusOut, err := proc.Command("git", "-C", workspaceDir, "status", "--porcelain").Output()
-	if err != nil || len(strings.TrimSpace(string(statusOut))) == 0 {
-		return nil
-	}
-	cmd := proc.Command("git", "-C", workspaceDir,
-		"-c", "user.name=bychief",
-		"-c", "user.email=bychief@local",
-		"commit", "-q", "-m", message,
-	)
-	return cmd.Run()
 }
 
 // WorkspaceSkill represents a discovered skill in .agents/skills/<name>/SKILL.md.

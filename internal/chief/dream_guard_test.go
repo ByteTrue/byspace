@@ -1,0 +1,297 @@
+package chief
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+func writeWorkspaceFile(t *testing.T, workspace, rel, content string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(workspace, filepath.FromSlash(rel)), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func readWorkspaceFile(t *testing.T, workspace, rel string) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(workspace, filepath.FromSlash(rel)))
+	if err != nil {
+		t.Fatalf("read %s: %v", rel, err)
+	}
+	return string(data)
+}
+
+// A Dream run may change the memory and nothing else. Whatever else it touched is reported in the
+// result and put back, and a run that completed still advances the cursor and records its memory.
+func TestDreamRunRevertsChangesOutsideTheMemory(t *testing.T) {
+	workspace := newMemoryRepo(t)
+	position, err := AppendCheckpoint(workspace, "main", "checkpoint", time.Now())
+	if err != nil {
+		t.Fatalf("append checkpoint: %v", err)
+	}
+	journalBefore := readWorkspaceFile(t, workspace, "memory/history.jsonl")
+	heartbeatBefore := readWorkspaceFile(t, workspace, "HEARTBEAT.md")
+	cursorBefore := readWorkspaceFile(t, workspace, "memory/.cursor")
+
+	ds := NewDreamScheduler(workspace, DefaultConfig().Dream, time.UTC, func(string) (string, error) {
+		writeWorkspaceFile(t, workspace, "notes.md", "scratch\n")
+		writeWorkspaceFile(t, workspace, "AGENTS.md", "rewritten by the run\n")
+		writeWorkspaceFile(t, workspace, "memory/history.jsonl", "")
+		writeWorkspaceFile(t, workspace, "memory/.cursor", "0\n")
+		writeWorkspaceFile(t, workspace, "memory/scratchpad.md", "temporary\n")
+		if err := os.Remove(filepath.Join(workspace, "HEARTBEAT.md")); err != nil {
+			return "", err
+		}
+		writeWorkspaceFile(t, workspace, "memory/MEMORY.md", "consolidated\n")
+		writeWorkspaceFile(t, workspace, "memory/wiki/page.md", "page\n")
+		return "consolidated", nil
+	})
+
+	summary, err := ds.Run(true)
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+
+	for _, rel := range []string{"notes.md", "memory/scratchpad.md"} {
+		if _, err := os.Stat(filepath.Join(workspace, filepath.FromSlash(rel))); !os.IsNotExist(err) {
+			t.Fatalf("%s survived the run: %v", rel, err)
+		}
+	}
+	if now := readWorkspaceFile(t, workspace, "memory/history.jsonl"); now != journalBefore {
+		t.Fatalf("journal = %q, want the records the run erased", now)
+	}
+	if now := readWorkspaceFile(t, workspace, "HEARTBEAT.md"); now != heartbeatBefore {
+		t.Fatalf("HEARTBEAT.md = %q, want the file the run deleted", now)
+	}
+	if now := readWorkspaceFile(t, workspace, "memory/.cursor"); now != cursorBefore {
+		t.Fatalf("journal cursor = %q, want %q", now, cursorBefore)
+	}
+	if agents := readWorkspaceFile(t, workspace, "AGENTS.md"); strings.Contains(agents, "rewritten by the run") {
+		t.Fatalf("the run's rewrite of AGENTS.md survived:\n%s", agents)
+	}
+	for _, rel := range []string{"notes.md", "AGENTS.md", "memory/history.jsonl", "memory/.cursor", "memory/scratchpad.md", "HEARTBEAT.md"} {
+		if !strings.Contains(summary, rel) {
+			t.Fatalf("the result does not report %s:\n%s", rel, summary)
+		}
+	}
+
+	if now := readWorkspaceFile(t, workspace, "memory/MEMORY.md"); now != "consolidated\n" {
+		t.Fatalf("memory = %q, want the run's consolidation", now)
+	}
+	if now := readWorkspaceFile(t, workspace, "memory/wiki/page.md"); now != "page\n" {
+		t.Fatalf("wiki page = %q, want the run's page", now)
+	}
+	cursor, err := ReadDreamCursor(workspace)
+	if err != nil || cursor != position {
+		t.Fatalf("dream cursor = %d err=%v, want %d", cursor, err, position)
+	}
+	if subject := runWorkspaceGit(t, workspace, "log", "-1", "--format=%s", "HEAD"); subject != dreamCommitManual {
+		t.Fatalf("commit subject = %q, want %q", subject, dreamCommitManual)
+	}
+	files := runWorkspaceGit(t, workspace, "show", "--name-only", "--format=", "HEAD")
+	for _, rel := range []string{"memory/MEMORY.md", "memory/wiki/page.md", "memory/.dream_cursor"} {
+		if !strings.Contains(files, rel) {
+			t.Fatalf("commit %q does not record %s", files, rel)
+		}
+	}
+	if strings.Contains(files, "AGENTS.md") || strings.Contains(files, "notes.md") {
+		t.Fatalf("commit recorded a path outside the memory: %q", files)
+	}
+}
+
+// Another session can checkpoint while a Dream run is in flight. Those records are that
+// session's work, not the run's, so they stay.
+func TestDreamRunKeepsCheckpointsAppendedDuringTheRun(t *testing.T) {
+	workspace := newMemoryRepo(t)
+	if _, err := AppendCheckpoint(workspace, "main", "first", time.Now()); err != nil {
+		t.Fatalf("append checkpoint: %v", err)
+	}
+	headBefore := runWorkspaceGit(t, workspace, "rev-parse", "HEAD")
+
+	ds := NewDreamScheduler(workspace, DefaultConfig().Dream, time.UTC, func(string) (string, error) {
+		if _, err := AppendCheckpoint(workspace, "other", "arrived mid-run", time.Now()); err != nil {
+			return "", err
+		}
+		return "consolidated", nil
+	})
+
+	summary, err := ds.Run(true)
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if summary != "consolidated" {
+		t.Fatalf("summary = %q, want the run's own summary", summary)
+	}
+	entries, err := ReadJournal(workspace)
+	if err != nil || len(entries) != 2 || entries[1].Content != "arrived mid-run" {
+		t.Fatalf("journal entries = %#v err=%v", entries, err)
+	}
+	want := strconv.Itoa(entries[1].Cursor+1) + "\n"
+	if now := readWorkspaceFile(t, workspace, "memory/.cursor"); now != want {
+		t.Fatalf("journal cursor = %q, want %q", now, want)
+	}
+	// The run changed no memory, so the only thing it records is the cursor it advanced.
+	if files := runWorkspaceGit(t, workspace, "show", "--name-only", "--format=", "HEAD"); files != "memory/.dream_cursor" {
+		t.Fatalf("commit recorded %q, want the Dream cursor only", files)
+	}
+	if head := runWorkspaceGit(t, workspace, "rev-parse", "HEAD"); head == headBefore {
+		t.Fatal("the run did not record the cursor it advanced")
+	}
+	if status := runWorkspaceGit(t, workspace, "status", "--porcelain", "-uall"); !strings.Contains(status, "?? memory/history.jsonl") {
+		t.Fatalf("the journal is no longer left untracked: %s", status)
+	}
+}
+
+// The commit subject says whether the run was scheduled or asked for, and the body is the
+// machine-generated summary of what the run staged.
+func TestDreamCommitSubjectTellsScheduledFromManual(t *testing.T) {
+	workspace := newMemoryRepo(t)
+	ds := NewDreamScheduler(workspace, DefaultConfig().Dream, time.UTC, func(string) (string, error) {
+		memory := filepath.Join(workspace, "memory", "MEMORY.md")
+		data, err := os.ReadFile(memory)
+		if err != nil {
+			return "", err
+		}
+		if err := os.WriteFile(memory, append(data, []byte("note\n")...), 0o644); err != nil {
+			return "", err
+		}
+		return "consolidated", nil
+	})
+
+	for _, tc := range []struct {
+		manual     bool
+		subject    string
+		cursorLine string
+	}{
+		{manual: true, subject: "dream: manual run", cursorLine: "memory/.dream_cursor: +1 -0"},
+		{manual: false, subject: "dream: periodic memory consolidation", cursorLine: "memory/.dream_cursor: +1 -1"},
+	} {
+		if _, err := AppendCheckpoint(workspace, "main", "checkpoint", time.Now()); err != nil {
+			t.Fatalf("append checkpoint: %v", err)
+		}
+		if _, err := ds.Run(tc.manual); err != nil {
+			t.Fatalf("Run(manual=%v): %v", tc.manual, err)
+		}
+		message := runWorkspaceGit(t, workspace, "log", "-1", "--format=%B", "HEAD")
+		if !strings.HasPrefix(message, tc.subject+"\n\n") {
+			t.Fatalf("commit message = %q, want it to start with %q", message, tc.subject)
+		}
+		for _, line := range []string{tc.cursorLine, "memory/MEMORY.md: +1 -0", "2 files changed, 2 insertions(+)"} {
+			if !strings.Contains(message, line) {
+				t.Fatalf("commit message = %q, want it to carry %q", message, line)
+			}
+		}
+	}
+}
+
+// A run that fails puts back what it touched outside the memory too, and records nothing.
+func TestDreamFailedRunRevertsChangesOutsideTheMemory(t *testing.T) {
+	workspace := newMemoryRepo(t)
+	if _, err := AppendCheckpoint(workspace, "main", "checkpoint", time.Now()); err != nil {
+		t.Fatalf("append checkpoint: %v", err)
+	}
+	headBefore := runWorkspaceGit(t, workspace, "rev-parse", "HEAD")
+	journalBefore := readWorkspaceFile(t, workspace, "memory/history.jsonl")
+
+	ds := NewDreamScheduler(workspace, DefaultConfig().Dream, time.UTC, func(string) (string, error) {
+		writeWorkspaceFile(t, workspace, "notes.md", "scratch\n")
+		writeWorkspaceFile(t, workspace, "memory/scratchpad.md", "temporary\n")
+		return "", errors.New("provider failed")
+	})
+
+	if _, err := ds.Run(true); err == nil {
+		t.Fatal("expected the run to fail")
+	}
+	for _, rel := range []string{"notes.md", "memory/scratchpad.md"} {
+		if _, err := os.Stat(filepath.Join(workspace, filepath.FromSlash(rel))); !os.IsNotExist(err) {
+			t.Fatalf("%s survived the failed run: %v", rel, err)
+		}
+	}
+	if now := readWorkspaceFile(t, workspace, "memory/history.jsonl"); now != journalBefore {
+		t.Fatalf("journal = %q, want %q", now, journalBefore)
+	}
+	if head := runWorkspaceGit(t, workspace, "rev-parse", "HEAD"); head != headBefore {
+		t.Fatal("a failed run committed")
+	}
+	if _, err := os.Stat(DreamCursorPath(workspace)); !os.IsNotExist(err) {
+		t.Fatalf("a failed run wrote a cursor: %v", err)
+	}
+}
+
+// The archiver rewrites its position file while a Dream run is in flight, and a timeline that
+// restarts makes a position go down. That is the archiver's work, not the run's, so it stays.
+func TestDreamRunKeepsTheArchiversPositionWrittenDuringTheRun(t *testing.T) {
+	workspace := newMemoryRepo(t)
+	if _, err := AppendCheckpoint(workspace, "main", "checkpoint", time.Now()); err != nil {
+		t.Fatalf("append checkpoint: %v", err)
+	}
+	if err := os.WriteFile(ArchivePositionPath(workspace), []byte(`{"committed":{"agent-1":50}}`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	ds := NewDreamScheduler(workspace, DefaultConfig().Dream, time.UTC, func(string) (string, error) {
+		if err := saveArchivePositionLocked(workspace, "agent-1", 3, 0, true); err != nil {
+			return "", err
+		}
+		return "consolidated", nil
+	})
+
+	summary, err := ds.Run(true)
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if strings.Contains(summary, ".archive_position.json") {
+		t.Fatalf("the result blames the run for the archiver's write:\n%s", summary)
+	}
+	positions, _ := readArchivePositionFile(workspace)
+	if positions["agent-1"] != 3 {
+		t.Fatalf("archive position = %d, want the archiver's 3", positions["agent-1"])
+	}
+}
+
+// A run with a shell can commit on its own. The memory repository is Dream's to version, so the
+// history goes back to what it was and the run's memory is recorded in the Dream commit.
+func TestDreamRunPutsBackTheRepositoryHistoryItChanged(t *testing.T) {
+	workspace := newMemoryRepo(t)
+	if _, err := AppendCheckpoint(workspace, "main", "checkpoint", time.Now()); err != nil {
+		t.Fatalf("append checkpoint: %v", err)
+	}
+	headBefore := runWorkspaceGit(t, workspace, "rev-parse", "HEAD")
+
+	ds := NewDreamScheduler(workspace, DefaultConfig().Dream, time.UTC, func(string) (string, error) {
+		writeWorkspaceFile(t, workspace, "notes.md", "scratch\n")
+		writeWorkspaceFile(t, workspace, "SOUL.md", "soul the run rewrote\n")
+		runWorkspaceGit(t, workspace, "add", "-A")
+		runWorkspaceGit(t, workspace, "-c", "user.name=run", "-c", "user.email=run@local", "commit", "-q", "-m", "run: my own commit")
+		return "consolidated", nil
+	})
+
+	summary, err := ds.Run(true)
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if !strings.Contains(summary, ".git/HEAD") {
+		t.Fatalf("the result does not report the history the run changed:\n%s", summary)
+	}
+	if log := runWorkspaceGit(t, workspace, "log", "--format=%s"); strings.Contains(log, "run: my own commit") {
+		t.Fatalf("the run's own commit is still in the history:\n%s", log)
+	}
+	if now := runWorkspaceGit(t, workspace, "rev-parse", "HEAD~1"); now != headBefore {
+		t.Fatalf("commit before the Dream commit = %s, want %s", now, headBefore)
+	}
+	if _, err := os.Stat(filepath.Join(workspace, "notes.md")); !os.IsNotExist(err) {
+		t.Fatalf("notes.md survived the run: %v", err)
+	}
+	if now := readWorkspaceFile(t, workspace, "SOUL.md"); now != "soul the run rewrote\n" {
+		t.Fatalf("SOUL.md = %q, want the run's rewrite", now)
+	}
+	files := runWorkspaceGit(t, workspace, "show", "--name-only", "--format=", "HEAD")
+	if !strings.Contains(files, "SOUL.md") || strings.Contains(files, "notes.md") {
+		t.Fatalf("Dream commit recorded %q", files)
+	}
+}
