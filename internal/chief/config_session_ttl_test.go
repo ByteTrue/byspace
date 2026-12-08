@@ -16,21 +16,16 @@ func TestSessionTTLDefaultsToFifteenMinutes(t *testing.T) {
 	}
 }
 
-// idleCompactAfterMinutes is the documented alias of sessionTtlMinutes, and 0 turns idle
-// archiving off instead of falling back to the default.
-func TestSessionTTLReadsCanonicalKeyAliasAndZero(t *testing.T) {
+// 0 turns idle archiving off instead of falling back to the default.
+func TestSessionTTLReadsItsKeyAndZero(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		raw  map[string]any
 		want int
 	}{
-		{"canonical int", map[string]any{"sessionTtlMinutes": 5}, 5},
-		{"canonical json number", map[string]any{"sessionTtlMinutes": float64(9)}, 9},
-		{"alias", map[string]any{"idleCompactAfterMinutes": 7}, 7},
-		{"alias json number", map[string]any{"idleCompactAfterMinutes": float64(3)}, 3},
-		{"canonical wins", map[string]any{"sessionTtlMinutes": 5, "idleCompactAfterMinutes": 7}, 5},
+		{"int", map[string]any{"sessionTtlMinutes": 5}, 5},
+		{"json number", map[string]any{"sessionTtlMinutes": float64(9)}, 9},
 		{"zero disables", map[string]any{"sessionTtlMinutes": 0}, 0},
-		{"alias zero disables", map[string]any{"idleCompactAfterMinutes": 0}, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := ParseConfigMap(tc.raw).SessionTTLMinutes; got != tc.want {
@@ -48,8 +43,6 @@ func TestSessionTTLIgnoresUnusableValues(t *testing.T) {
 		{"sessionTtlMinutes": 1.5},
 		{"sessionTtlMinutes": "15"},
 		{"sessionTtlMinutes": true},
-		{"idleCompactAfterMinutes": -1},
-		{"idleCompactAfterMinutes": "0"},
 	} {
 		if got := ParseConfigMap(raw).SessionTTLMinutes; got != 15 {
 			t.Fatalf("%v -> sessionTtlMinutes = %d, want the default 15", raw, got)
@@ -57,16 +50,11 @@ func TestSessionTTLIgnoresUnusableValues(t *testing.T) {
 	}
 }
 
-// ToMap writes the canonical key only, so a config written back from a parsed alias keeps the
-// window and never grows a second spelling of it.
-func TestSessionTTLToMapEmitsCanonicalKeyOnly(t *testing.T) {
-	cfg := ParseConfigMap(map[string]any{"idleCompactAfterMinutes": 3})
-	out := cfg.ToMap()
+// ToMap writes the key ParseConfigMap reads, so a config written back keeps the window.
+func TestSessionTTLToMapRoundTrips(t *testing.T) {
+	out := ParseConfigMap(map[string]any{"sessionTtlMinutes": 3}).ToMap()
 	if out["sessionTtlMinutes"] != 3 {
 		t.Fatalf("ToMap sessionTtlMinutes = %v, want 3", out["sessionTtlMinutes"])
-	}
-	if _, present := out["idleCompactAfterMinutes"]; present {
-		t.Fatalf("ToMap emitted the alias: %#v", out)
 	}
 	if got := ParseConfigMap(out).SessionTTLMinutes; got != 3 {
 		t.Fatalf("round-tripped sessionTtlMinutes = %d, want 3", got)

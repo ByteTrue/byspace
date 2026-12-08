@@ -35,13 +35,8 @@ type DreamConfig struct {
 // archives a checkpoint on its own.
 const DefaultSessionTTLMinutes = 15
 
-const (
-	// SessionTTLMinutesKey is the canonical config key of the idle archive window.
-	SessionTTLMinutesKey = "sessionTtlMinutes"
-	// SessionTTLMinutesAliasKey is the documented alias of SessionTTLMinutesKey, kept so a config
-	// written against the old spelling keeps working. It is read but never written back.
-	SessionTTLMinutesAliasKey = "idleCompactAfterMinutes"
-)
+// SessionTTLMinutesKey is the config key of the idle archive window.
+const SessionTTLMinutesKey = "sessionTtlMinutes"
 
 type Config struct {
 	Workspace       string         `json:"workspace,omitempty"`
@@ -54,7 +49,7 @@ type Config struct {
 	TimezoneMode    string         `json:"timezoneMode,omitempty"`
 	// SessionTTLMinutes is the idle archive window in minutes: a Chief session with no activity for
 	// this long archives a checkpoint without compacting its provider context. 0 turns idle
-	// archiving off. Configured as sessionTtlMinutes, or as the alias idleCompactAfterMinutes.
+	// archiving off. Configured as sessionTtlMinutes.
 	SessionTTLMinutes int             `json:"sessionTtlMinutes"`
 	Telegram          TelegramConfig  `json:"telegram"`
 	Heartbeat         HeartbeatConfig `json:"heartbeat"`
@@ -231,19 +226,17 @@ func ParseConfigMap(raw map[string]any) Config {
 	return cfg
 }
 
-// parseSessionTTLMinutes reads the idle archive window from the canonical key or its documented
-// alias; the canonical key wins when both are usable. Config validation refuses anything but a
-// non-negative integer, so a value that is not one (a hand-edited file) leaves the fallback in
-// place instead of turning into a window that never elapses or one that elapses instantly.
+// parseSessionTTLMinutes reads the idle archive window from SessionTTLMinutesKey. Config
+// validation refuses anything but a non-negative integer, so a value that is not one (a
+// hand-edited file) leaves the fallback in place instead of turning into a window that never
+// elapses or one that elapses instantly.
 func parseSessionTTLMinutes(raw map[string]any, fallback int) int {
-	for _, key := range []string{SessionTTLMinutesKey, SessionTTLMinutesAliasKey} {
-		value, present := raw[key]
-		if !present {
-			continue
-		}
-		if minutes, ok := nonNegativeIntValue(value); ok {
-			return minutes
-		}
+	value, present := raw[SessionTTLMinutesKey]
+	if !present {
+		return fallback
+	}
+	if minutes, ok := nonNegativeIntValue(value); ok {
+		return minutes
 	}
 	return fallback
 }

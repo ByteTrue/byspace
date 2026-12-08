@@ -290,13 +290,11 @@ func validateChiefConfig(raw any) error {
 		}
 	}
 
-	// The idle archive window, canonical key and documented alias. 0 is legal here — it turns idle
-	// archiving off — so unlike the heartbeat and dream intervals it only has to be non-negative.
-	for _, windowField := range []string{"sessionTtlMinutes", "idleCompactAfterMinutes"} {
-		if val, ok := chief[windowField]; ok && val != nil {
-			if _, ok := toNonNegativeIntValue(val); !ok {
-				return fmt.Errorf("chief.%s: must be a non-negative integer", windowField)
-			}
+	// The idle archive window. 0 is legal here — it turns idle archiving off — so unlike the
+	// heartbeat and dream intervals it only has to be non-negative.
+	if val, ok := chief["sessionTtlMinutes"]; ok && val != nil {
+		if _, ok := toNonNegativeIntValue(val); !ok {
+			return fmt.Errorf("chief.sessionTtlMinutes: must be a non-negative integer")
 		}
 	}
 

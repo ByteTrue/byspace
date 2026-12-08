@@ -108,10 +108,6 @@ func TestValidateEffectiveDaemonConfigAcceptsValidMergedPatches(t *testing.T) {
 			patch: map[string]any{"chief": map[string]any{"sessionTtlMinutes": 5}},
 		},
 		{
-			name:  "chief idle archive window through its alias",
-			patch: map[string]any{"chief": map[string]any{"idleCompactAfterMinutes": 7}},
-		},
-		{
 			name:  "chief idle archive window of zero turns it off",
 			patch: map[string]any{"chief": map[string]any{"sessionTtlMinutes": 0}},
 		},
@@ -223,16 +219,6 @@ func TestValidateEffectiveDaemonConfigRejectsInvalidChiefShapes(t *testing.T) {
 			name:  "non-numeric chief idle archive window",
 			patch: map[string]any{"chief": map[string]any{"sessionTtlMinutes": "15"}},
 			want:  "chief.sessionTtlMinutes",
-		},
-		{
-			name:  "negative chief idle archive window alias",
-			patch: map[string]any{"chief": map[string]any{"idleCompactAfterMinutes": -1}},
-			want:  "chief.idleCompactAfterMinutes",
-		},
-		{
-			name:  "fractional chief idle archive window alias",
-			patch: map[string]any{"chief": map[string]any{"idleCompactAfterMinutes": 0.5}},
-			want:  "chief.idleCompactAfterMinutes",
 		},
 	}
 

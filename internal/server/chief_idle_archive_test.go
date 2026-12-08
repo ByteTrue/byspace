@@ -328,21 +328,6 @@ func TestIdleChiefArchiveWindowComesFromConfig(t *testing.T) {
 		}
 	})
 
-	t.Run("alias", func(t *testing.T) {
-		f := newIdleChiefFixture(t)
-		f.saveChiefConfig(map[string]any{"idleCompactAfterMinutes": 2})
-
-		f.sweep()
-		f.sweepAfter(119 * time.Second)
-		if entries := f.journal(); len(entries) != 0 {
-			t.Fatalf("archived before the aliased window: %#v", entries)
-		}
-		f.sweepAfter(2 * time.Minute)
-		if entries := f.journal(); len(entries) != 1 {
-			t.Fatalf("journal = %#v, want one checkpoint", entries)
-		}
-	})
-
 	t.Run("zero disables idle archiving", func(t *testing.T) {
 		f := newIdleChiefFixture(t)
 		f.saveChiefConfig(map[string]any{"sessionTtlMinutes": 0})
