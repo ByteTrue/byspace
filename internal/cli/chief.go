@@ -187,7 +187,7 @@ func runChiefCronCmd(args []string, stdout io.Writer) error {
 	}
 
 	wsDir := resolveChiefWorkspaceDir(*homeFlag)
-	_ = chief.EnsureWorkspace(wsDir)
+	_, _ = chief.EnsureWorkspace(wsDir)
 	cs, err := chief.NewCronStore(wsDir)
 	if err != nil {
 		return err
@@ -340,7 +340,7 @@ func runChiefHeartbeatCmd(args []string, stdout io.Writer) error {
 	switch sub {
 	case "status":
 		wsDir := resolveChiefWorkspaceDir(*homeFlag)
-		_ = chief.EnsureWorkspace(wsDir)
+		_, _ = chief.EnsureWorkspace(wsDir)
 		data, err := os.ReadFile(filepath.Join(wsDir, "HEARTBEAT.md"))
 		if err != nil {
 			return err
@@ -383,7 +383,7 @@ func runChiefDreamCmd(args []string, stdout io.Writer) error {
 	switch sub {
 	case "status":
 		wsDir := resolveChiefWorkspaceDir(*homeFlag)
-		_ = chief.EnsureWorkspace(wsDir)
+		_, _ = chief.EnsureWorkspace(wsDir)
 		ds := chief.NewDreamScheduler(wsDir, chief.DefaultConfig().Dream, nil)
 		st := ds.Status()
 		if *asJSON {
@@ -411,7 +411,10 @@ func runChiefMemoryCmd(args []string, stdout io.Writer) error {
 		return err
 	}
 	wsDir := resolveChiefWorkspaceDir(*homeFlag)
-	_ = chief.EnsureWorkspace(wsDir)
+	contextChanged, err := chief.EnsureWorkspace(wsDir)
+	if err != nil {
+		return err
+	}
 	switch sub {
 	case "show":
 		data, err := os.ReadFile(filepath.Join(wsDir, "memory", "MEMORY.md"))
@@ -421,10 +424,11 @@ func runChiefMemoryCmd(args []string, stdout io.Writer) error {
 		fmt.Fprintln(stdout, string(data))
 		return nil
 	case "sync", "reload":
-		if err := chief.SyncWorkspaceContext(wsDir); err != nil {
-			return err
+		if contextChanged {
+			fmt.Fprintln(stdout, "✓ Synced the workspace context into AGENTS.md")
+		} else {
+			fmt.Fprintln(stdout, "✓ Workspace context in AGENTS.md is already up to date")
 		}
-		fmt.Fprintln(stdout, "✓ Synced SOUL.md, USER.md, and memory/MEMORY.md into AGENTS.md")
 		return nil
 	default:
 		return fmt.Errorf("unknown chief memory subcommand %q (expected show|sync)", sub)

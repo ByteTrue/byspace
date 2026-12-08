@@ -9,7 +9,7 @@ import (
 
 func TestDreamFailureDoesNotAdvanceCursorOrSummary(t *testing.T) {
 	workspace := t.TempDir()
-	if err := EnsureWorkspace(workspace); err != nil {
+	if _, err := EnsureWorkspace(workspace); err != nil {
 		t.Fatal(err)
 	}
 	if err := AppendMemoryJournal(workspace, "main", "user", "remember this decision"); err != nil {

@@ -1,0 +1,314 @@
+package chief
+
+import (
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+)
+
+const (
+	startMarker = "<!-- BYCHIEF:CONTEXT:START -->"
+	endMarker   = "<!-- BYCHIEF:CONTEXT:END -->"
+)
+
+func readAgentsFile(t *testing.T, workspaceDir string) string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(workspaceDir, "AGENTS.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
+// readContextRegion returns the text between the region markers in the workspace's AGENTS.md.
+func readContextRegion(t *testing.T, workspaceDir string) string {
+	t.Helper()
+	agents := readAgentsFile(t, workspaceDir)
+	start := strings.Index(agents, startMarker)
+	end := strings.Index(agents, endMarker)
+	if start < 0 || end < start {
+		t.Fatalf("AGENTS.md has no context region:\n%s", agents)
+	}
+	return agents[start:end]
+}
+
+func TestSyncWorkspaceContextOrdersSectionsLikeNanobot(t *testing.T) {
+	workspaceDir := t.TempDir()
+	if _, err := EnsureWorkspace(workspaceDir); err != nil {
+		t.Fatalf("EnsureWorkspace failed: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(workspaceDir, "USER.md"), []byte("# User Profile\n\nThe user lives in Berlin.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(workspaceDir, "memory", "MEMORY.md"), []byte("# Long-term Memory\n\nThe user ships releases on Fridays.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := SyncWorkspaceContext(workspaceDir); err != nil {
+		t.Fatalf("SyncWorkspaceContext failed: %v", err)
+	}
+
+	// The platform policy text is nanobot v0.5.0's template for the host OS.
+	wantPolicy := "- Prefer UTF-8 and standard shell tools."
+	if runtime.GOOS == "windows" {
+		wantPolicy = "- Do not assume GNU tools like `grep`, `sed`, or `awk` exist."
+	}
+	region := readContextRegion(t, workspaceDir)
+	ordered := []string{
+		"## Runtime",
+		wantPolicy,
+		"## SOUL.md",
+		"## USER.md",
+		"The user lives in Berlin.",
+		"# Tool Usage Notes",
+		"The user ships releases on Fridays.",
+		"# Skills",
+	}
+	last := -1
+	for _, needle := range ordered {
+		idx := strings.Index(region, needle)
+		if idx < 0 {
+			t.Fatalf("region is missing %q:\n%s", needle, region)
+		}
+		if idx <= last {
+			t.Fatalf("%q is out of order in the region:\n%s", needle, region)
+		}
+		last = idx
+	}
+}
+
+func TestSyncWorkspaceContextSkipsUnchangedDefaultsAndRuntimeFiles(t *testing.T) {
+	workspaceDir := t.TempDir()
+	if _, err := EnsureWorkspace(workspaceDir); err != nil {
+		t.Fatalf("EnsureWorkspace failed: %v", err)
+	}
+	// Files only the runtime reads must never reach the region, whatever they contain.
+	if err := os.WriteFile(filepath.Join(workspaceDir, "HEARTBEAT.md"), []byte("# Heartbeat Tasks\n\n## Active Tasks\n\n- Watch the deploy pipeline\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := AppendMemoryJournal(workspaceDir, "main", "user", "journal marker 9f3a"); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveDreamCursor(workspaceDir, 7); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := SyncWorkspaceContext(workspaceDir); err != nil {
+		t.Fatalf("SyncWorkspaceContext failed: %v", err)
+	}
+
+	region := readContextRegion(t, workspaceDir)
+	if strings.Contains(region, "## USER.md") {
+		t.Errorf("the bundled user profile must stay out of the region until it is customised:\n%s", region)
+	}
+	if strings.Contains(region, "# Long-term Memory") {
+		t.Errorf("the bundled long-term memory must stay out of the region until it is customised:\n%s", region)
+	}
+	if !strings.Contains(region, "## SOUL.md") {
+		t.Errorf("SOUL.md is always part of the region:\n%s", region)
+	}
+	for _, runtimeOnly := range []string{"Watch the deploy pipeline", "journal marker 9f3a", ".journal.jsonl", ".dream_cursor"} {
+		if strings.Contains(region, runtimeOnly) {
+			t.Errorf("region contains %q from a runtime-only file:\n%s", runtimeOnly, region)
+		}
+	}
+}
+
+func TestSyncWorkspaceContextSkipsEmptyFiles(t *testing.T) {
+	workspaceDir := t.TempDir()
+	if _, err := EnsureWorkspace(workspaceDir); err != nil {
+		t.Fatalf("EnsureWorkspace failed: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(workspaceDir, "SOUL.md"), []byte("  \n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(workspaceDir, "USER.md"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := SyncWorkspaceContext(workspaceDir); err != nil {
+		t.Fatalf("SyncWorkspaceContext failed: %v", err)
+	}
+
+	region := readContextRegion(t, workspaceDir)
+	for _, heading := range []string{"## SOUL.md", "## USER.md"} {
+		if strings.Contains(region, heading) {
+			t.Errorf("an empty file must not get a %q section:\n%s", heading, region)
+		}
+	}
+}
+
+func TestSyncWorkspaceContextFollowsTheUserProfile(t *testing.T) {
+	workspaceDir := t.TempDir()
+	if _, err := EnsureWorkspace(workspaceDir); err != nil {
+		t.Fatalf("EnsureWorkspace failed: %v", err)
+	}
+	userPath := filepath.Join(workspaceDir, "USER.md")
+	bundled, err := os.ReadFile(userPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	changed, err := SyncWorkspaceContext(workspaceDir)
+	if err != nil {
+		t.Fatalf("SyncWorkspaceContext failed: %v", err)
+	}
+	if changed {
+		t.Fatal("a sync of unchanged files must report no change")
+	}
+
+	if err := os.WriteFile(userPath, append(bundled, []byte("\n- **Name**: Ada\n")...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	changed, err = SyncWorkspaceContext(workspaceDir)
+	if err != nil {
+		t.Fatalf("SyncWorkspaceContext failed: %v", err)
+	}
+	if !changed {
+		t.Fatal("editing the user profile must report a change")
+	}
+	region := readContextRegion(t, workspaceDir)
+	if !strings.Contains(region, "## USER.md") || !strings.Contains(region, "- **Name**: Ada") {
+		t.Errorf("the customised profile is missing from the region:\n%s", region)
+	}
+
+	if err := os.WriteFile(userPath, bundled, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	changed, err = SyncWorkspaceContext(workspaceDir)
+	if err != nil {
+		t.Fatalf("SyncWorkspaceContext failed: %v", err)
+	}
+	if !changed {
+		t.Fatal("reverting the user profile must report a change")
+	}
+	if region := readContextRegion(t, workspaceDir); strings.Contains(region, "## USER.md") {
+		t.Errorf("the reverted profile is still in the region:\n%s", region)
+	}
+
+	changed, err = SyncWorkspaceContext(workspaceDir)
+	if err != nil {
+		t.Fatalf("SyncWorkspaceContext failed: %v", err)
+	}
+	if changed {
+		t.Fatal("a second sync after the revert must report no change")
+	}
+}
+
+func TestSyncWorkspaceContextKeepsContentOutsideTheRegion(t *testing.T) {
+	workspaceDir := t.TempDir()
+	if _, err := EnsureWorkspace(workspaceDir); err != nil {
+		t.Fatalf("EnsureWorkspace failed: %v", err)
+	}
+	agents := readAgentsFile(t, workspaceDir)
+	start := strings.Index(agents, startMarker)
+	end := strings.Index(agents, endMarker) + len(endMarker)
+	note := "# Workspace Instructions\n\nRun the linter before committing.\n\n"
+	trailing := "\n\n## Notes\n\nKeep this trailing note.\n"
+	agentsPath := filepath.Join(workspaceDir, "AGENTS.md")
+	if err := os.WriteFile(agentsPath, []byte(note+agents[start:end]+trailing), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(workspaceDir, "USER.md"), []byte("# User Profile\n\nThe user lives in Berlin.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := SyncWorkspaceContext(workspaceDir); err != nil {
+		t.Fatalf("SyncWorkspaceContext failed: %v", err)
+	}
+
+	updated := readAgentsFile(t, workspaceDir)
+	if !strings.Contains(updated[:strings.Index(updated, startMarker)], "Run the linter before committing.") {
+		t.Errorf("content above the region markers was lost:\n%s", updated)
+	}
+	if !strings.Contains(updated[strings.Index(updated, endMarker):], "Keep this trailing note.") {
+		t.Errorf("content below the region markers was lost:\n%s", updated)
+	}
+	if strings.Count(updated, startMarker) != 1 || strings.Count(updated, endMarker) != 1 {
+		t.Errorf("expected exactly one region:\n%s", updated)
+	}
+}
+
+func TestSyncWorkspaceContextListsEveryWorkspaceSkill(t *testing.T) {
+	workspaceDir := t.TempDir()
+	if _, err := EnsureWorkspace(workspaceDir); err != nil {
+		t.Fatalf("EnsureWorkspace failed: %v", err)
+	}
+	region := readContextRegion(t, workspaceDir)
+
+	entries, err := os.ReadDir(filepath.Join(workspaceDir, ".agents", "skills"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed := 0
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		listed++
+		name := entry.Name()
+		if !strings.Contains(region, "- **"+name+"** — ") {
+			t.Errorf("skills summary does not list %q:\n%s", name, region)
+		}
+		if !strings.Contains(region, "`"+name+"/SKILL.md`") {
+			t.Errorf("skills summary does not give the relative path of %q:\n%s", name, region)
+		}
+	}
+	if listed == 0 {
+		t.Fatal("expected the workspace to ship skills")
+	}
+	// The memory skill's line carries the description from its SKILL.md frontmatter.
+	want := "- **memory** — Recall stored knowledge, search past conversations, and update memory on request or when you learn a confirmed, lasting preference, correction, or fact.  `memory/SKILL.md`"
+	if !strings.Contains(region, want) {
+		t.Errorf("skills summary line for the memory skill is wrong:\n%s", region)
+	}
+}
+
+func TestBundledTemplatesFollowNanobotV050(t *testing.T) {
+	// Chief's own guidance lives in the generated region, so the base stays nanobot's two lines.
+	wantAgents := "# Workspace Instructions\n\nAdd project-specific instructions here, such as how to run tests or which files not to edit. Put preferences that apply across workspaces in `USER.md`.\n"
+	if got := MustReadEmbeddedTemplate("AGENTS.md"); got != wantAgents {
+		t.Errorf("AGENTS.md template is not nanobot's base:\n%s", got)
+	}
+	if got := MustReadEmbeddedTemplate("SOUL.md"); !strings.Contains(got, "I am nanobot 🐈, a personal AI assistant.") {
+		t.Errorf("SOUL.md template is not nanobot's copy:\n%s", got)
+	}
+	user := MustReadEmbeddedTemplate("USER.md")
+	if strings.Contains(strings.ToLower(user), "onboarding") {
+		t.Errorf("USER.md template still carries an onboarding block:\n%s", user)
+	}
+	// The emphasis markers around this line are the repository formatter's choice, so match the sentence.
+	if !strings.Contains(user, "Edit this file to customize nanobot's behavior for your needs.") {
+		t.Errorf("USER.md template is not nanobot's copy:\n%s", user)
+	}
+	if got := MustReadEmbeddedTemplate("skills/memory/SKILL.md"); !strings.Contains(got, "memory/history.jsonl") {
+		t.Errorf("memory skill does not point at the journal:\n%s", got)
+	}
+	// Heartbeat reads only "Active Tasks", so the template must not invite a completed list.
+	if got := MustReadEmbeddedTemplate("HEARTBEAT.md"); strings.Contains(got, "## Completed") {
+		t.Errorf("HEARTBEAT.md template must not have a completed section:\n%s", got)
+	}
+}
+
+func TestAdaptationNotesMarkTemplatesWithoutReachingTheAgent(t *testing.T) {
+	for _, name := range []string{"agent/identity.md", "agent/platform_policy.md", "agent/tool_contract.md", "agent/skills_section.md"} {
+		if note := MustReadEmbeddedTemplate(name); !strings.Contains(note, "Adapted from nanobot v0.5.0") {
+			t.Errorf("%s does not mark how it deviates from nanobot v0.5.0:\n%s", name, note)
+		}
+	}
+	for _, name := range []string{"AGENTS.md", "SOUL.md", "USER.md", "memory/MEMORY.md", "skills/memory/SKILL.md", "agent/_snippets/untrusted_content.md"} {
+		if note := MustReadEmbeddedTemplate(name); strings.Contains(note, "Adapted from nanobot") {
+			t.Errorf("%s is a verbatim nanobot copy and must carry no adaptation note:\n%s", name, note)
+		}
+	}
+
+	workspaceDir := t.TempDir()
+	if _, err := EnsureWorkspace(workspaceDir); err != nil {
+		t.Fatalf("EnsureWorkspace failed: %v", err)
+	}
+	if region := readContextRegion(t, workspaceDir); strings.Contains(region, "Adapted from nanobot") {
+		t.Errorf("adaptation notes must not reach the agent:\n%s", region)
+	}
+}

@@ -26,4 +26,4 @@ Read the relevant file first, replace superseded information in place, and updat
 
 ## Search Past Events
 
-Search `memory/.journal.jsonl` by topic or date with an available text-search or shell tool. Each entry has `ts`, `session_key`, `role`, and `content`; inspect neighboring entries when context matters. Only the runtime may modify the journal or its cursors.
+Search `memory/history.jsonl` by topic or date with an available text-search tool. Each entry has `cursor`, `timestamp`, and `content`; inspect neighboring entries when context matters. Only the runtime may modify the journal or its cursors.

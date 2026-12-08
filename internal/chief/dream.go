@@ -133,7 +133,11 @@ func (ds *DreamScheduler) Run(force bool) (string, error) {
 		return "", err
 	}
 
-	_ = SyncWorkspaceContext(ds.workspaceDir)
+	if contextChanged, syncErr := SyncWorkspaceContext(ds.workspaceDir); syncErr != nil {
+		slog.Warn("dream: workspace context sync failed", "err", syncErr)
+	} else {
+		slog.Info("dream: workspace context synced", "changed", contextChanged)
+	}
 	_ = GitCommitWorkspace(ds.workspaceDir, "dream: consolidate memory and workspace")
 	if newCursor > 0 {
 		_ = SaveDreamCursor(ds.workspaceDir, newCursor)
