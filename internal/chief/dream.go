@@ -166,7 +166,7 @@ func (ds *DreamScheduler) Run() (string, error) {
 	} else {
 		slog.Info("dream: workspace context synced", "changed", contextChanged)
 	}
-	_ = GitCommitWorkspace(ds.workspaceDir, "dream: consolidate memory and workspace")
+	_, _, _ = CommitMemory(ds.workspaceDir, "dream: consolidate memory and workspace")
 	if newCursor > 0 {
 		_ = SaveDreamCursor(ds.workspaceDir, newCursor)
 	}
