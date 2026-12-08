@@ -41,6 +41,12 @@ type chiefBridge struct {
 	now func() time.Time
 	// lastActivity is when each Chief session last saw activity, per agent id.
 	lastActivity map[string]time.Time
+	// contextRegion is the AGENTS.md context region as the bridge last saw it. A difference at the
+	// end of a Chief turn means the session has been running against a stale context.
+	contextRegion string
+	// contextDirty flags the Chief sessions whose runtime has to be collected at the end of their
+	// next completed turn because the context region changed under them.
+	contextDirty map[string]bool
 	// archiveRunner runs one tool-less archiver turn. Nil uses the real throwaway Pi session.
 	archiveRunner func(prompt string) (string, error)
 }
@@ -70,7 +76,9 @@ type chiefTelegramStream struct {
 	sentTools      map[string]bool
 	suppressOutput bool
 	muteTelegram   bool
-	doneCh         chan chiefTurnResult
+	// automatic marks a turn runChiefTurn owns, as opposed to a web prompt mirrored to Telegram.
+	automatic bool
+	doneCh    chan chiefTurnResult
 }
 
 func newChiefBridge(srv *Server) *chiefBridge {
@@ -79,6 +87,7 @@ func newChiefBridge(srv *Server) *chiefBridge {
 		streams:      make(map[string]*chiefTelegramStream),
 		now:          time.Now,
 		lastActivity: make(map[string]time.Time),
+		contextDirty: make(map[string]bool),
 	}
 	return b
 }
@@ -115,6 +124,9 @@ func (b *chiefBridge) Start() {
 		if _, err := chief.EnsureWorkspace(wsDir); err != nil {
 			slog.Warn("chief: EnsureWorkspace failed", "err", err)
 		}
+		// Nothing is loaded yet, so this only records the region the first Chief turn end compares
+		// against.
+		b.observeContextRegion()
 	}
 	b.ApplyConfig()
 }
@@ -733,6 +745,14 @@ func (b *chiefBridge) OnAgentTurnCompleted(rec store.AgentRecord, finalText stri
 	delete(b.streams, rec.ID)
 	tg := b.telegram
 	b.mu.Unlock()
+	// Only the file shows that the context region changed, so every Chief turn end looks. An
+	// automatic turn collects in runChiefTurn, which still has to release the prompt admission the
+	// collector vetoes on; any other turn collects from here.
+	if due := b.contextChangedAtTurnEnd(rec); due && (st == nil || !st.automatic) {
+		// This hook runs on the provider's event-delivery goroutine, which the collector's probe
+		// must not block.
+		b.srv.startChiefEventTask(func() { b.collectChangedContextRuntime(rec) })
+	}
 	if st == nil {
 		return
 	}
@@ -1689,12 +1709,20 @@ func (b *chiefBridge) runChiefTurn(ctx context.Context, mp *managedPi, prompt st
 	// Admitted for the whole turn: the stream registration below is what the sweep reads as a
 	// running Chief automatic turn, and this covers the gap before it is in place.
 	b.srv.holdPromptAdmission(mp)
-	defer b.srv.releasePromptAdmission(mp)
+	admitted := true
+	release := func() {
+		if admitted {
+			admitted = false
+			b.srv.releasePromptAdmission(mp)
+		}
+	}
+	defer release()
 	doneCh := make(chan chiefTurnResult, 1)
 	stream := &chiefTelegramStream{
 		agentID:        rec.ID,
 		suppressOutput: true,
 		muteTelegram:   muteTelegram,
+		automatic:      true,
 		doneCh:         doneCh,
 		sentTools:      make(map[string]bool),
 	}
@@ -1735,6 +1763,12 @@ func (b *chiefBridge) runChiefTurn(ctx context.Context, mp *managedPi, prompt st
 	b.srv.appendSubmittedPromptRow(mp.record, mp.session, clientMsgID, prompt)
 	select {
 	case result := <-doneCh:
+		// The collector vetoes an admitted prompt, so this turn's own admission goes first. Only a
+		// completed turn collects: a failed or canceled one leaves the change for the next one.
+		release()
+		if result.err == nil {
+			b.collectChangedContextRuntime(rec)
+		}
 		return result.text, result.err
 	case <-ctx.Done():
 		cleanup()

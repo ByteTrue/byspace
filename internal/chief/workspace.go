@@ -195,6 +195,26 @@ func SyncWorkspaceContext(workspaceDir string) (bool, error) {
 	return true, nil
 }
 
+// ContextRegion returns the generated context region of the workspace's AGENTS.md: the
+// standing context a Chief session reads when it starts. The daemon compares it to notice a
+// memory sync that rewrote the file in another process, which never tells the daemon it ran.
+func ContextRegion(workspaceDir string) (string, error) {
+	raw, err := os.ReadFile(filepath.Join(ExpandPath(workspaceDir), "AGENTS.md"))
+	if err != nil {
+		return "", err
+	}
+	agents := string(raw)
+	start := strings.Index(agents, contextStartMarker)
+	if start < 0 {
+		return "", nil
+	}
+	rest := agents[start+len(contextStartMarker):]
+	if end := strings.Index(rest, contextEndMarker); end >= 0 {
+		return rest[:end], nil
+	}
+	return rest, nil
+}
+
 // splitAroundContextRegion returns the text before the region and the text after it. A start marker
 // without an end marker means the region runs to the end of the file, so it is dropped as well;
 // keeping it would leave a second, stale region behind.

@@ -17,12 +17,14 @@ type fakeRuntime struct {
 	sessionID      string
 	lastActivityAt time.Time
 	eligible       bool
-	probe          func(context.Context) (bool, error)
-	probeCalls     int
-	closeCalls     int
-	closeResult    bool
-	onClose        func()
-	decide         func(revalidate func() bool) bool
+	// alwaysCollectable marks a runtime the host collects whatever its switch says.
+	alwaysCollectable bool
+	probe             func(context.Context) (bool, error)
+	probeCalls        int
+	closeCalls        int
+	closeResult       bool
+	onClose           func()
+	decide            func(revalidate func() bool) bool
 }
 
 func (f *fakeRuntime) candidate() Candidate {
@@ -33,7 +35,9 @@ func (f *fakeRuntime) candidate() Candidate {
 		SessionID:      f.sessionID,
 		LastActivityAt: f.lastActivityAt,
 		Eligible:       func() bool { return f.eligible },
-		CanStopRuntime: f.wrapProbe(),
+
+		AlwaysCollectable: f.alwaysCollectable,
+		CanStopRuntime:    f.wrapProbe(),
 		CloseIfEligible: func(revalidate func() bool) bool {
 			f.closeCalls++
 			if f.onClose != nil {
@@ -58,6 +62,8 @@ func (f *fakeRuntime) wrapProbe() func(context.Context) (bool, error) {
 }
 
 func stoppable(context.Context) (bool, error) { return true, nil }
+
+var errProbe = errors.New("provider gone")
 
 var sweepTime = time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
 

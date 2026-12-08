@@ -46,6 +46,13 @@ func (s *Server) startIdleRuntimeCleanup() {
 	}()
 }
 
+// idleCleanupRunner returns the sweep the daemon built, or nil when it never started.
+func (s *Server) idleCleanupRunner() *idlecleanup.Cleanup {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.idleCleanup
+}
+
 // idleRuntimeCleanupEnabled reports the daemon setting. Collection is on unless it is explicitly
 // switched off, and the sweep reads it on every pass, so a change takes effect without a restart.
 func (s *Server) idleRuntimeCleanupEnabled() bool {
@@ -90,6 +97,11 @@ func (s *Server) idleRuntimeCandidates() []idlecleanup.Candidate {
 			LastActivityAt:  idleRuntimeActivityTime(rec),
 			Eligible:        func() bool { return s.idleRuntimeEligible(mp) },
 			CloseIfEligible: func(revalidate func() bool) bool { return s.collectIdleRuntime(mp, revalidate) },
+		}
+		// A Chief session is collected whatever the setting says: its runtime is closed on purpose
+		// so the next message resumes it against the current AGENTS.md.
+		if s.chief != nil && s.chief.isChiefSession(rec) {
+			candidate.AlwaysCollectable = true
 		}
 		if prober := idleRuntimeStopProber(rec, entry.sess); prober != nil {
 			candidate.CanStopRuntime = prober.CanStopRuntime
@@ -367,6 +379,9 @@ func (s *Server) collectIdleRuntime(mp *managedPi, revalidate func() bool) bool 
 	rec.LastError = nil
 	mp.record = rec
 	s.mu.Unlock()
+	if s.chief != nil {
+		s.chief.noteContextCollected(agentID)
+	}
 	// Stamp the closed status onto the record that is actually stored. An agent that was archived or
 	// removed on disk while its runtime was closing must not be brought back by this write.
 	stored, err := s.store.GetAgent(agentID)

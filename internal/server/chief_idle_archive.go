@@ -162,6 +162,10 @@ func (b *chiefBridge) sweepIdleSessions(now time.Time) {
 		}
 		if err := b.archiveSession(mp, &rec); err != nil {
 			slog.Warn("chief: idle archive failed", "agent_id", rec.ID, "err", err)
+		} else {
+			// The checkpoint is on disk now, so the runtime can go. A session whose checkpoint could
+			// not be written keeps its runtime: the next window retries.
+			b.syncAndCollectIdleRuntime(rec)
 		}
 		// This pass is done with the session either way: a failed archive or a nothing checkpoint
 		// must not make the next sweep run the archiver again.
