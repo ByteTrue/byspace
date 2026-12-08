@@ -284,7 +284,7 @@ func TestChiefTelegramHelpListsCompleteCommands(t *testing.T) {
 		t.Fatal("help command was not handled")
 	}
 	got := p.lastReply()
-	for _, want := range []string{"/commands", "/compact", "/skill", "/run_cmd", "others|7d|<id>|unarchive", "MCP/Skills"} {
+	for _, want := range []string{"/commands", "/compact", "/skill", "/run_cmd", "others|7d|<id>|unarchive", "MCP/Skills", "/dream-log", "/dream-restore", "/dream-prompt"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("help omitted %q:\n%s", want, got)
 		}

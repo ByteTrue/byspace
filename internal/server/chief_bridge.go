@@ -1002,6 +1002,9 @@ func (b *chiefBridge) handleTelegramCommand(p chiefCommandPlatform, msg *chief.T
 			"• `/cron` — 查看定时任务\n" +
 			"• `/heartbeat [run|pause|resume]` — 查看或立即触发 Heartbeat\n" +
 			"• `/dream [run]` — 查看或立即触发 Dream 长期记忆整理\n" +
+			"• `/dream-log [sha]` — 查看 Dream 记忆提交历史或单次提交\n" +
+			"• `/dream-restore <sha>` — 撤销一次 Dream 记忆提交\n" +
+			"• `/dream-prompt [init]` — 查看 Dream 提示词，或写入默认提示词\n" +
 			"• `/memory` — 查看长期记忆 `MEMORY.md`"
 		_ = p.Reply(ctx, msg.ReplyCtx, helpText)
 		return true
@@ -1258,10 +1261,10 @@ func (b *chiefBridge) handleTelegramCommand(p chiefCommandPlatform, msg *chief.T
 			count++
 		}
 		if count == 0 {
-			_ = p.Reply(ctx, msg.ReplyCtx, "📭 当前 Harness 没有注册额外的扩展或模板命令。")
+			_ = p.Reply(ctx, msg.ReplyCtx, chiefTelegramDreamCommandsHelp+"📭 当前 Harness 没有注册额外的扩展或模板命令。")
 			return true
 		}
-		_ = p.Reply(ctx, msg.ReplyCtx, fmt.Sprintf("⚡ **原生命令 (%d)**\n\n", count)+sb.String())
+		_ = p.Reply(ctx, msg.ReplyCtx, fmt.Sprintf("⚡ **原生命令 (%d)**\n\n", count)+sb.String()+"\n"+chiefTelegramDreamCommandsHelp)
 		return true
 
 	case "/run_cmd":
@@ -1367,6 +1370,18 @@ func (b *chiefBridge) handleTelegramCommand(p chiefCommandPlatform, msg *chief.T
 			return true
 		}
 		_ = p.Reply(ctx, msg.ReplyCtx, "🌙 "+ds.StatusText())
+		return true
+
+	case "/dream-log":
+		b.replyDreamLog(p, msg, args)
+		return true
+
+	case "/dream-restore":
+		b.replyDreamRestore(p, msg, args)
+		return true
+
+	case "/dream-prompt":
+		b.replyDreamPrompt(p, msg, args)
 		return true
 
 	case "/cron":
