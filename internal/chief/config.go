@@ -25,9 +25,10 @@ type HeartbeatConfig struct {
 }
 
 type DreamConfig struct {
-	Enabled       bool `json:"enabled"`
-	IntervalHours int  `json:"intervalHours"`
-	MinEntries    int  `json:"minEntries"`
+	Enabled       bool   `json:"enabled"`
+	IntervalHours int    `json:"intervalHours"`
+	Cron          string `json:"cron,omitempty"`
+	ModelOverride string `json:"modelOverride,omitempty"`
 }
 
 // DefaultSessionTTLMinutes is how long a Chief session may sit without any activity before it
@@ -83,8 +84,7 @@ func DefaultConfig() Config {
 		},
 		Dream: DreamConfig{
 			Enabled:       true,
-			IntervalHours: 6,
-			MinEntries:    6,
+			IntervalHours: 2,
 		},
 	}
 }
@@ -218,15 +218,13 @@ func ParseConfigMap(raw map[string]any) Config {
 				cfg.Dream.IntervalHours = v
 			}
 		}
-		switch v := drRaw["minEntries"].(type) {
-		case float64:
-			if int(v) > 0 {
-				cfg.Dream.MinEntries = int(v)
-			}
-		case int:
-			if v > 0 {
-				cfg.Dream.MinEntries = v
-			}
+		// An older daemon wrote a minimum-entry threshold under "minEntries". Dream has no
+		// threshold any more, so the key is ignored whatever it holds.
+		if v, ok := drRaw["cron"].(string); ok {
+			cfg.Dream.Cron = strings.TrimSpace(v)
+		}
+		if v, ok := drRaw["modelOverride"].(string); ok {
+			cfg.Dream.ModelOverride = strings.TrimSpace(v)
 		}
 	}
 
@@ -283,6 +281,16 @@ func (c Config) ToMap() map[string]any {
 	if c.Telegram.DefaultSessionKey != "" {
 		tg["defaultSessionKey"] = c.Telegram.DefaultSessionKey
 	}
+	dream := map[string]any{
+		"enabled":       c.Dream.Enabled,
+		"intervalHours": c.Dream.IntervalHours,
+	}
+	if c.Dream.Cron != "" {
+		dream["cron"] = c.Dream.Cron
+	}
+	if c.Dream.ModelOverride != "" {
+		dream["modelOverride"] = c.Dream.ModelOverride
+	}
 	cfg := map[string]any{
 		"provider":           NormalizeProvider(c.Provider),
 		"model":              c.Model,
@@ -294,11 +302,7 @@ func (c Config) ToMap() map[string]any {
 			"enabled":      c.Heartbeat.Enabled,
 			"intervalMins": c.Heartbeat.IntervalMins,
 		},
-		"dream": map[string]any{
-			"enabled":       c.Dream.Enabled,
-			"intervalHours": c.Dream.IntervalHours,
-			"minEntries":    c.Dream.MinEntries,
-		},
+		"dream": dream,
 	}
 	if c.TimezoneMode != "" {
 		cfg["timezoneMode"] = c.TimezoneMode

@@ -2971,7 +2971,6 @@ export const ChiefRuntimeStatusSchema = z.object({
   heartbeatIntervalMins: z.number().int(),
   dreamEnabled: z.boolean(),
   dreamIntervalHours: z.number().int(),
-  dreamMinEntries: z.number().int(),
   pendingJournalEntries: z.number().int(),
   cronJobs: z.array(ChiefCronJobSnapshotSchema),
 });

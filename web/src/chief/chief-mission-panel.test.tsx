@@ -74,7 +74,6 @@ function makeStatus(overrides: Partial<ChiefStatusPayload> = {}): ChiefStatusPay
     heartbeatIntervalMins: 30,
     dreamEnabled: true,
     dreamIntervalHours: 6,
-    dreamMinEntries: 6,
     pendingJournalEntries: 0,
     cronJobs: [
       {

@@ -3,18 +3,26 @@ package chief
 import (
 	"fmt"
 	"log/slog"
+	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/robfig/cron/v3"
 )
 
 type DreamRunnerFunc func(prompt string) (string, error)
+
+// defaultDreamIntervalHours is how often Dream runs when neither an interval nor a cron
+// expression is configured.
+const defaultDreamIntervalHours = 2
 
 type DreamStatus struct {
 	Enabled        bool   `json:"enabled"`
 	Running        bool   `json:"running"`
 	IntervalHours  int    `json:"intervalHours"`
-	MinEntries     int    `json:"minEntries"`
 	PendingEntries int    `json:"pendingEntries"`
 	Cursor         int    `json:"cursor"`
 	LastRun        string `json:"lastRun,omitempty"`
@@ -24,9 +32,13 @@ type DreamStatus struct {
 type DreamScheduler struct {
 	workspaceDir  string
 	intervalHours int
-	minEntries    int
+	cronExpr      string
+	schedule      cron.Schedule
+	loc           *time.Location
 	enabled       bool
 	runner        DreamRunnerFunc
+	now           func() time.Time
+	after         func(time.Duration) <-chan time.Time
 	mu            sync.Mutex
 	running       bool
 	lastRun       time.Time
@@ -36,24 +48,35 @@ type DreamScheduler struct {
 	stopOnce      sync.Once
 }
 
-func NewDreamScheduler(workspaceDir string, cfg DreamConfig, runner DreamRunnerFunc) *DreamScheduler {
+func NewDreamScheduler(workspaceDir string, cfg DreamConfig, loc *time.Location, runner DreamRunnerFunc) *DreamScheduler {
 	hours := cfg.IntervalHours
 	if hours <= 0 {
-		hours = 6
+		hours = defaultDreamIntervalHours
 	}
-	minE := cfg.MinEntries
-	if minE <= 0 {
-		minE = 6
+	if loc == nil {
+		loc = time.Local
 	}
-	return &DreamScheduler{
+	ds := &DreamScheduler{
 		workspaceDir:  ExpandPath(workspaceDir),
 		intervalHours: hours,
-		minEntries:    minE,
+		cronExpr:      cfg.Cron,
+		loc:           loc,
 		enabled:       cfg.Enabled,
 		runner:        runner,
+		now:           time.Now,
+		after:         time.After,
 		stopCh:        make(chan struct{}),
 		doneCh:        make(chan struct{}),
 	}
+	if cfg.Cron != "" {
+		schedule, err := cron.ParseStandard(cfg.Cron)
+		if err != nil {
+			slog.Warn("dream: cron expression does not parse, falling back to the interval", "cron", cfg.Cron, "err", err)
+		} else {
+			ds.schedule = schedule
+		}
+	}
+	return ds
 }
 
 func (ds *DreamScheduler) Start() {
@@ -74,20 +97,30 @@ func (ds *DreamScheduler) Stop() {
 	})
 }
 
+// nextRun is the next time Dream runs after now: the cron expression on the Chief timezone's
+// wall clock when one is configured, otherwise one interval from now.
+func (ds *DreamScheduler) nextRun(now time.Time) time.Time {
+	if ds.schedule != nil {
+		return ds.schedule.Next(now.In(ds.loc))
+	}
+	return now.Add(time.Duration(ds.intervalHours) * time.Hour)
+}
+
 func (ds *DreamScheduler) loop() {
-	ticker := time.NewTicker(time.Duration(ds.intervalHours) * time.Hour)
-	defer ticker.Stop()
 	for {
+		wait := ds.nextRun(ds.now()).Sub(ds.now())
 		select {
 		case <-ds.stopCh:
 			return
-		case <-ticker.C:
-			_, _ = ds.Run(false)
+		case <-ds.after(wait):
+			if _, err := ds.Run(); err != nil {
+				slog.Warn("dream: scheduled run failed", "err", err)
+			}
 		}
 	}
 }
 
-func (ds *DreamScheduler) Run(force bool) (string, error) {
+func (ds *DreamScheduler) Run() (string, error) {
 	ds.mu.Lock()
 	if ds.running {
 		ds.mu.Unlock()
@@ -102,6 +135,11 @@ func (ds *DreamScheduler) Run(force bool) (string, error) {
 		ds.mu.Unlock()
 	}()
 
+	// The prompt names physical journal lines, so retention must not rewrite the file from here
+	// until the agent is done reading them.
+	endRead := beginDreamRead()
+	defer endRead()
+
 	cursor, err := ReadDreamCursor(ds.workspaceDir)
 	if err != nil {
 		return "", err
@@ -110,37 +148,15 @@ func (ds *DreamScheduler) Run(force bool) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	newCursor := cursor
-	if len(entries) > 0 {
-		newCursor = entries[len(entries)-1].Cursor
-	}
-	if !force && len(entries) < ds.minEntries {
-		slog.Debug("dream: not enough new journal entries, skipping", "entries", len(entries), "min", ds.minEntries)
-		return fmt.Sprintf("Skipped: only %d new journal entries (min %d). Use force to run anyway.", len(entries), ds.minEntries), nil
-	}
 
-	dreamTemplate := MustReadEmbeddedTemplate("agent/dream.md")
-	var sb strings.Builder
-	sb.WriteString(strings.TrimSpace(dreamTemplate))
-	sb.WriteString("\n\n## New Conversation Journal Entries\n\n")
 	if len(entries) == 0 {
-		sb.WriteString("(No new journal entries since last cursor; review existing memory/MEMORY.md and memory/wiki/ for consistency and cleanup.)\n")
-	} else {
-		for _, e := range entries {
-			content := e.Content
-			if len([]rune(content)) > 1500 {
-				content = string([]rune(content)[:1500]) + "...(truncated)"
-			}
-			line := fmt.Sprintf("- [cursor %d] [%s]", e.Cursor, e.Timestamp)
-			if e.SessionKey != "" {
-				line += fmt.Sprintf(" (%s)", e.SessionKey)
-			}
-			sb.WriteString(line + ": " + content + "\n")
-		}
+		slog.Debug("dream: no pending journal records, skipping", "cursor", cursor)
+		return "Nothing to consolidate: no journal records after the last processed cursor.", nil
 	}
+	newCursor := lastPendingCursor(entries)
 
-	slog.Info("dream: starting consolidation", "entries", len(entries), "new_cursor", newCursor)
-	summary, err := ds.runner(sb.String())
+	slog.Info("dream: starting consolidation", "entries", len(entries), "since_cursor", cursor, "new_cursor", newCursor)
+	summary, err := ds.runner(ds.buildPrompt(cursor, entries, newCursor))
 	if err != nil {
 		return "", err
 	}
@@ -156,11 +172,89 @@ func (ds *DreamScheduler) Run(force bool) (string, error) {
 	}
 
 	ds.mu.Lock()
-	ds.lastRun = time.Now()
+	ds.lastRun = ds.now()
 	ds.lastSummary = strings.TrimSpace(summary)
 	ds.mu.Unlock()
 
 	return strings.TrimSpace(summary), nil
+}
+
+// lastPendingCursor is the newest pending record: the cursor Dream advances to once the run
+// completes.
+func lastPendingCursor(pending []JournalEntry) int {
+	last := pending[0].Cursor
+	for _, entry := range pending {
+		if entry.Cursor > last {
+			last = entry.Cursor
+		}
+	}
+	return last
+}
+
+// buildPrompt is the Dream instruction followed by the history range the agent has to read. The
+// journal contents stay in the journal: the agent reads the named lines itself.
+func (ds *DreamScheduler) buildPrompt(cursor int, pending []JournalEntry, lastCursor int) string {
+	dream := dreamPrompt(ds.workspaceDir)
+	history := strings.TrimRight(renderDreamHistory(ds.workspaceDir, cursor, pending, lastCursor), " \t\r\n")
+	return dream + "\n\n" + history
+}
+
+// DreamPromptOverrideMaxChars caps a workspace prompt override so a runaway file cannot fill the
+// agent's context.
+const DreamPromptOverrideMaxChars = 32_000
+
+const dreamPromptTruncationMarker = "\n... (truncated)"
+
+// DreamPromptOverridePath is the workspace file that replaces the bundled Dream prompt. It
+// sits inside the Chief workspace, next to the files the agent owns, so it travels with them.
+func DreamPromptOverridePath(workspaceDir string) string {
+	return filepath.Join(ExpandPath(workspaceDir), "prompts", "dream.md")
+}
+
+// dreamPrompt is the instruction part of the prompt: the workspace override when there is one,
+// the bundled prompt otherwise. An unreadable, empty or blank override falls back to the bundle,
+// and an oversized one is truncated with a visible marker inside the cap.
+func dreamPrompt(workspaceDir string) string {
+	path := DreamPromptOverridePath(workspaceDir)
+	if raw, err := os.ReadFile(path); err == nil {
+		text := strings.TrimRight(string(raw), " \t\r\n")
+		if text != "" {
+			runes := []rune(text)
+			if len(runes) <= DreamPromptOverrideMaxChars {
+				return text
+			}
+			slog.Warn("dream: workspace prompt override exceeds the cap, truncating", "path", path, "chars", len(runes), "cap", DreamPromptOverrideMaxChars)
+			keep := DreamPromptOverrideMaxChars - len([]rune(dreamPromptTruncationMarker))
+			return string(runes[:keep]) + dreamPromptTruncationMarker
+		}
+	}
+	return strings.TrimRight(renderDreamTemplate(workspaceDir), " \t\r\n")
+}
+
+// renderDreamTemplate substitutes nanobot's placeholders, which are not Go template actions.
+func renderDreamTemplate(workspaceDir string) string {
+	return strings.NewReplacer(
+		"{{ skill_creator_path }}", absolutePath(filepath.Join(ExpandPath(workspaceDir), ".agents", "skills", "skill-creator", "SKILL.md")),
+	).Replace(bundledSection("agent/dream.md"))
+}
+
+func renderDreamHistory(workspaceDir string, cursor int, pending []JournalEntry, lastCursor int) string {
+	last := pending[len(pending)-1]
+	return strings.NewReplacer(
+		"{{ path }}", absolutePath(JournalPath(workspaceDir)),
+		"{{ start_line }}", strconv.Itoa(pending[0].Line),
+		"{{ end_line }}", strconv.Itoa(last.Line),
+		"{{ count }}", strconv.Itoa(len(pending)),
+		"{{ since_cursor }}", strconv.Itoa(cursor),
+		"{{ last_cursor }}", strconv.Itoa(lastCursor),
+	).Replace(bundledSection("agent/dream_history.md"))
+}
+
+func absolutePath(path string) string {
+	if abs, err := filepath.Abs(path); err == nil {
+		return abs
+	}
+	return path
 }
 
 func (ds *DreamScheduler) Status() DreamStatus {
@@ -176,7 +270,6 @@ func (ds *DreamScheduler) Status() DreamStatus {
 		Enabled:        ds.enabled,
 		Running:        ds.running,
 		IntervalHours:  ds.intervalHours,
-		MinEntries:     ds.minEntries,
 		PendingEntries: len(entries),
 		Cursor:         cursor,
 		LastRun:        last,
@@ -190,8 +283,12 @@ func (ds *DreamScheduler) StatusText() string {
 	if st.LastRun != "" {
 		last = st.LastRun
 	}
-	out := fmt.Sprintf("Dream: enabled=%v (every %dh, min %d entries)\nPending journal entries: %d (total lines: %d)\nLast run: %s",
-		st.Enabled, st.IntervalHours, st.MinEntries, st.PendingEntries, st.Cursor, last)
+	schedule := fmt.Sprintf("every %dh", st.IntervalHours)
+	if ds.cronExpr != "" {
+		schedule = "cron " + ds.cronExpr + " " + ds.loc.String()
+	}
+	out := fmt.Sprintf("Dream: enabled=%v (%s)\nPending journal entries: %d (total lines: %d)\nLast run: %s",
+		st.Enabled, schedule, st.PendingEntries, st.Cursor, last)
 	if st.LastSummary != "" {
 		out += "\nLast summary:\n" + st.LastSummary
 	}

@@ -164,13 +164,17 @@ func TestChiefDreamTriggerWaitReturnsSummary(t *testing.T) {
 		}
 	}()
 	bridge.mu.Lock()
-	bridge.dream = chief.NewDreamScheduler(bridge.workspaceDir(), chief.DefaultConfig().Dream, func(string) (string, error) {
+	bridge.dream = chief.NewDreamScheduler(bridge.workspaceDir(), chief.DefaultConfig().Dream, chief.DefaultConfig().Location(), func(string) (string, error) {
 		close(started)
 		<-release
 		return "dream summary", nil
 	})
 	bridge.dream.Start()
 	bridge.mu.Unlock()
+	// Dream only runs the agent when a journal record is pending after the last cursor.
+	if _, err := chief.AppendCheckpoint(bridge.workspaceDir(), "test", "checkpoint", time.Now()); err != nil {
+		t.Fatalf("append checkpoint: %v", err)
+	}
 	responded := make(chan string, 1)
 	sink := &recordingSink{onText: func(text string) {
 		if strings.Contains(text, "chief.trigger.response") {

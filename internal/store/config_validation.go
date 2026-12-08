@@ -6,6 +6,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/robfig/cron/v3"
+
 	_ "time/tzdata" // a pinned zone must validate on hosts without a system zone database
 )
 
@@ -395,9 +397,22 @@ func validateChiefDream(raw any) error {
 			return fmt.Errorf("chief.dream.intervalHours: must be a positive integer")
 		}
 	}
-	if val, ok := dream["minEntries"]; ok && val != nil {
-		if _, ok := toPositiveIntValue(val); !ok {
-			return fmt.Errorf("chief.dream.minEntries: must be a positive integer")
+	// A "minEntries" key written by an older daemon is ignored: Dream has no minimum-entry
+	// threshold any more.
+	if val, ok := dream["cron"]; ok && val != nil {
+		expr, isString := val.(string)
+		if !isString {
+			return fmt.Errorf("chief.dream.cron: must be a string")
+		}
+		if strings.TrimSpace(expr) != "" {
+			if _, err := cron.ParseStandard(strings.TrimSpace(expr)); err != nil {
+				return fmt.Errorf("chief.dream.cron: %v", err)
+			}
+		}
+	}
+	if val, ok := dream["modelOverride"]; ok && val != nil {
+		if _, isString := val.(string); !isString {
+			return fmt.Errorf("chief.dream.modelOverride: must be a string")
 		}
 	}
 	return nil

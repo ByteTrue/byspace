@@ -196,7 +196,7 @@ func (b *chiefBridge) ApplyConfig() {
 	hbSched := chief.NewHeartbeatScheduler(wsDir, cfg.Heartbeat, b.runHeartbeatPrompt)
 	hbSched.Start()
 
-	dreamSched := chief.NewDreamScheduler(wsDir, cfg.Dream, b.runDreamPrompt)
+	dreamSched := chief.NewDreamScheduler(wsDir, cfg.Dream, cfg.Location(), b.runDreamPrompt)
 	dreamSched.Start()
 
 	tgPlatform := chief.NewTelegramPlatform(cfg.Telegram, wsDir, b.handleTelegramMessage, b.handleTelegramPaired)
@@ -400,6 +400,12 @@ func (b *chiefBridge) chiefModeForProvider(provider, modeID string) string {
 }
 
 func (b *chiefBridge) buildChiefAgentRecord(ws *store.WorkspaceRecord, title string, labels map[string]string) store.AgentRecord {
+	return b.buildChiefAgentRecordWithModel(ws, title, labels, "")
+}
+
+// buildChiefAgentRecordWithModel is buildChiefAgentRecord with a model that replaces the Chief
+// model for this agent only. An empty override keeps the Chief model.
+func (b *chiefBridge) buildChiefAgentRecordWithModel(ws *store.WorkspaceRecord, title string, labels map[string]string, modelOverride string) store.AgentRecord {
 	cfg := b.loadConfig()
 	provider := b.resolveChiefProvider(cfg.Provider)
 	now := time.Now().UTC().Format(time.RFC3339Nano)
@@ -408,8 +414,12 @@ func (b *chiefBridge) buildChiefAgentRecord(ws *store.WorkspaceRecord, title str
 	if normMode != "" {
 		agentCfg.ModeID = &normMode
 	}
-	if cfg.Model != "" {
-		m := cfg.Model
+	model := cfg.Model
+	if override := strings.TrimSpace(modelOverride); override != "" {
+		model = override
+	}
+	if model != "" {
+		m := model
 		agentCfg.Model = &m
 	}
 	if cfg.Thinking != "" {
@@ -1353,7 +1363,7 @@ func (b *chiefBridge) handleTelegramCommand(p chiefCommandPlatform, msg *chief.T
 		if len(args) > 0 && args[0] == "run" {
 			_ = p.Reply(ctx, msg.ReplyCtx, "🌙 Starting Dream memory consolidation...")
 			go func() {
-				out, err := ds.Run(true)
+				out, err := ds.Run()
 				if err != nil {
 					_ = p.Reply(ctx, msg.ReplyCtx, "❌ Dream error: "+err.Error())
 				} else {
@@ -1469,7 +1479,7 @@ func (b *chiefBridge) runCronJob(job *chief.CronJob) error {
 		sessionKey = strings.TrimSpace(b.loadConfig().Telegram.DefaultSessionKey)
 	}
 	if sessionKey == "" {
-		_, err := b.runEphemeralChiefTurn(context.Background(), prompt, job.Mute)
+		_, err := b.runEphemeralChiefTurn(context.Background(), prompt, job.Mute, "")
 		return err
 	}
 	mp, err := b.loadSessionForKey(sessionKey)
@@ -1490,7 +1500,26 @@ func (b *chiefBridge) runHeartbeatPrompt(prompt string) error {
 func (b *chiefBridge) runDreamPrompt(prompt string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	return b.runEphemeralChiefTurn(ctx, prompt, true)
+	return b.runEphemeralChiefTurn(ctx, prompt, true, b.dreamModelOverride())
+}
+
+// dreamModelOverride is the model configured for Dream runs only; empty means the Chief model.
+func (b *chiefBridge) dreamModelOverride() string {
+	return strings.TrimSpace(b.loadConfig().Dream.ModelOverride)
+}
+
+// newDreamAgentRecord is the throwaway Dream agent: an ephemeral session on the Dream model
+// override when one is configured.
+func (b *chiefBridge) newDreamAgentRecord(ws *store.WorkspaceRecord) store.AgentRecord {
+	return b.newEphemeralAgentRecord(ws, b.dreamModelOverride())
+}
+
+// newEphemeralAgentRecord is the throwaway Chief agent for a background turn, optionally on a
+// model that overrides the Chief model for this turn only.
+func (b *chiefBridge) newEphemeralAgentRecord(ws *store.WorkspaceRecord, modelOverride string) store.AgentRecord {
+	return b.buildChiefAgentRecordWithModel(ws, "Chief temporary task", map[string]string{
+		agentlabels.ChiefEphemeralSessionLabel: "true",
+	}, modelOverride)
 }
 
 // runArchiverPrompt runs one throwaway archiver turn and returns its raw answer.
@@ -1620,7 +1649,7 @@ func chiefTranscript(timeline []sdk.TimelineEntry) []chief.TranscriptMessage {
 	return out
 }
 
-func (b *chiefBridge) runEphemeralChiefTurn(ctx context.Context, prompt string, muteTelegram bool) (string, error) {
+func (b *chiefBridge) runEphemeralChiefTurn(ctx context.Context, prompt string, muteTelegram bool, modelOverride string) (string, error) {
 	ws, err := b.homeWorkspace()
 	if err != nil {
 		return "", err
@@ -1628,9 +1657,7 @@ func (b *chiefBridge) runEphemeralChiefTurn(ctx context.Context, prompt string, 
 	if ws == nil {
 		return "", fmt.Errorf("Chief Home workspace is unavailable")
 	}
-	rec := b.buildChiefAgentRecord(ws, "Chief temporary task", map[string]string{
-		agentlabels.ChiefEphemeralSessionLabel: "true",
-	})
+	rec := b.newEphemeralAgentRecord(ws, modelOverride)
 	rec.Persistence = &store.AgentPersistenceHandle{}
 	if err := b.srv.store.UpsertAgent(rec); err != nil {
 		return "", err
@@ -1730,7 +1757,7 @@ func (b *chiefBridge) StatusPayload(ensureMain bool) map[string]any {
 	if hb != nil {
 		hbStatus = hb.Status()
 	}
-	dreamStatus := chief.DreamStatus{Enabled: cfg.Dream.Enabled, IntervalHours: cfg.Dream.IntervalHours, MinEntries: cfg.Dream.MinEntries}
+	dreamStatus := chief.DreamStatus{Enabled: cfg.Dream.Enabled, IntervalHours: cfg.Dream.IntervalHours}
 	if ds != nil {
 		dreamStatus = ds.Status()
 	}
@@ -1806,7 +1833,6 @@ func (b *chiefBridge) StatusPayload(ensureMain bool) map[string]any {
 		"heartbeatIntervalMins": hbStatus.IntervalMins,
 		"dreamEnabled":          dreamStatus.Enabled,
 		"dreamIntervalHours":    dreamStatus.IntervalHours,
-		"dreamMinEntries":       dreamStatus.MinEntries,
 		"pendingJournalEntries": dreamStatus.PendingEntries,
 		"cronJobs":              cronJobs,
 		"telegram": map[string]any{
@@ -1926,14 +1952,14 @@ func (s *Server) handleChiefTrigger(ctx context.Context, sink frameSink, raw jso
 		if ds != nil {
 			if req.Wait {
 				var summary string
-				summary, runErr = ds.Run(true)
+				summary, runErr = ds.Run()
 				if runErr == nil {
 					msg = summary
 				}
 				s.chief.broadcastStatusUpdate()
 			} else {
 				go func() {
-					_, _ = ds.Run(true)
+					_, _ = ds.Run()
 					s.chief.broadcastStatusUpdate()
 				}()
 				msg = "Dream consolidation started."

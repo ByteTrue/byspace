@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -21,6 +22,9 @@ type JournalEntry struct {
 	Timestamp  string `json:"timestamp"`
 	Content    string `json:"content"`
 	SessionKey string `json:"session_key,omitempty"`
+	// Line is the 1-based physical line the record occupies in the journal. It is derived from
+	// the file and never persisted, so Dream can name the exact range an agent has to read.
+	Line int `json:"-"`
 }
 
 // journalTimestampLayout matches nanobot's history timestamp.
@@ -123,7 +127,22 @@ func appendCheckpointLocked(workspaceDir, sessionKey, content string, now time.T
 // dream cursor is a floor — an entry Dream has not processed yet is never dropped, even when
 // that leaves more than the limit. Trimming is best effort: the checkpoint that was just
 // journalled is safe either way, and the next append trims again.
+// dreamReads counts the Dream runs that currently hold a line range open in the journal.
+// Retention rewrites the file in place, so it must not run underneath them: a Dream prompt names
+// physical lines, and trimming processed records would move the range the agent was told to read.
+var dreamReads atomic.Int32
+
+// beginDreamRead opens a Dream read window. The returned function closes it.
+func beginDreamRead() func() {
+	dreamReads.Add(1)
+	return func() { dreamReads.Add(-1) }
+}
+
 func pruneJournalLocked(workspaceDir string) {
+	if dreamReads.Load() > 0 {
+		// A Dream prompt names physical lines; trimming now would move the range the agent reads.
+		return
+	}
 	entries, err := readJournalLocked(workspaceDir)
 	if err != nil {
 		slog.Warn("chief: journal retention skipped", "err", err)
@@ -216,13 +235,16 @@ func readJournalLocked(workspaceDir string) ([]JournalEntry, error) {
 	var entries []JournalEntry
 	scanner := bufio.NewScanner(f)
 	scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
+	lineNo := 0
 	for scanner.Scan() {
+		lineNo++
 		line := strings.TrimSpace(scanner.Text())
 		if line == "" {
 			continue
 		}
 		var entry JournalEntry
 		if err := json.Unmarshal([]byte(line), &entry); err == nil {
+			entry.Line = lineNo
 			entries = append(entries, entry)
 		}
 	}

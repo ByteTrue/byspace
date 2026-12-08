@@ -80,6 +80,26 @@ func TestValidateEffectiveDaemonConfigAcceptsValidMergedPatches(t *testing.T) {
 			patch: map[string]any{"chief": map[string]any{"timezone": "Asia/Shanghai", "timezoneMode": "manual"}},
 		},
 		{
+			name:  "dream cron and model override",
+			patch: map[string]any{"chief": map[string]any{"dream": map[string]any{"cron": "0 3 * * *", "modelOverride": "anthropic/claude-haiku-4-5"}}},
+		},
+		{
+			name:  "dream cron descriptor",
+			patch: map[string]any{"chief": map[string]any{"dream": map[string]any{"cron": "@daily"}}},
+		},
+		{
+			name:  "dream cron cleared with an empty string",
+			patch: map[string]any{"chief": map[string]any{"dream": map[string]any{"cron": ""}}},
+		},
+		{
+			name:  "stale dream minimum entries key",
+			patch: map[string]any{"chief": map[string]any{"dream": map[string]any{"minEntries": 6}}},
+		},
+		{
+			name:  "stale dream minimum entries key with a nonsense value",
+			patch: map[string]any{"chief": map[string]any{"dream": map[string]any{"minEntries": "six"}}},
+		},
+		{
 			name:  "automatic chief timezone without a zone",
 			patch: map[string]any{"chief": map[string]any{"timezone": "", "timezoneMode": "auto"}},
 		},
@@ -143,6 +163,21 @@ func TestValidateEffectiveDaemonConfigRejectsInvalidChiefShapes(t *testing.T) {
 			name:  "negative dream interval",
 			patch: map[string]any{"chief": map[string]any{"dream": map[string]any{"intervalHours": -1}}},
 			want:  "chief.dream.intervalHours",
+		},
+		{
+			name:  "malformed dream cron",
+			patch: map[string]any{"chief": map[string]any{"dream": map[string]any{"cron": "not a cron"}}},
+			want:  "chief.dream.cron",
+		},
+		{
+			name:  "non-string dream cron",
+			patch: map[string]any{"chief": map[string]any{"dream": map[string]any{"cron": 5}}},
+			want:  "chief.dream.cron",
+		},
+		{
+			name:  "non-string dream model override",
+			patch: map[string]any{"chief": map[string]any{"dream": map[string]any{"modelOverride": 5}}},
+			want:  "chief.dream.modelOverride",
 		},
 		{
 			name:  "empty allowFrom item",
