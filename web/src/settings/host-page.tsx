@@ -31,6 +31,7 @@ import type { TerminalProfile } from "@/protocol/messages";
 import { getTerminalProfileIcon, DEFAULT_TERMINAL_PROFILES } from "@/protocol/terminal-profiles";
 import { AgentProfilesPage, AgentProfilesSection } from "@/agent-profiles";
 import { AgentSkillsSection } from "@/agent-skills";
+import { ChiefMemorySection } from "@/settings/chief-memory-section";
 import { ChiefRoutingSection } from "@/settings/chief-routing-section";
 import { IdleRuntimeCleanupSection } from "@/settings/idle-runtime-cleanup-section";
 import { ProviderList, ProviderRefreshButton, useProviderListRefresh } from "@/provider-settings";
@@ -368,6 +369,7 @@ export function HostChiefPage({ serverId }: { serverId: string }) {
     <div className="flex flex-col">
       <HostConnectionError serverId={serverId} />
       <ChiefRoutingSection serverId={serverId} />
+      <ChiefMemorySection serverId={serverId} />
     </div>
   );
 }

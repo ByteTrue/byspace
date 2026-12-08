@@ -146,6 +146,8 @@ describe("chief protocol schemas & labels", () => {
       model: "anthropic/claude-sonnet-4-6",
       thinkingOptionId: "high",
       modeId: "yolo",
+      timezone: "Asia/Singapore",
+      timezoneMode: "auto",
       telegram: {
         configured: true,
         connected: true,

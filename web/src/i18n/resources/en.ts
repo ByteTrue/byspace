@@ -2696,6 +2696,52 @@ export const en = {
           invalidDreamMinEntries: "Minimum journal entries must be a positive integer.",
         },
       },
+      chiefMemory: {
+        sectionTitle: "Chief memory and archiving",
+        sectionHint:
+          "When idle Chief sessions are archived, the timezone its schedules run in, and how Dream consolidates memory.",
+        idleWindow: {
+          title: "Idle window (minutes)",
+          hint: "Archive a Chief session after this many idle minutes. 0 turns idle archiving off. Saved as chief.sessionTtlMinutes.",
+          placeholder: "15",
+        },
+        timezoneMode: {
+          title: "Timezone mode",
+          hint: "Auto follows the host timezone; manual pins the zone below.",
+          auto: "Auto",
+          manual: "Manual",
+        },
+        timezone: {
+          title: "Timezone",
+          hint: "IANA zone name Chief's schedules run in, for example Asia/Shanghai.",
+          placeholder: "Asia/Shanghai",
+          effective: "Chief is scheduling in {{zone}}.",
+        },
+        dreamCron: {
+          title: "Dream cron",
+          hint: "Five-field cron for Dream runs, read in Chief's timezone. Leave empty to use the Dream interval.",
+          placeholder: "0 3 * * *",
+        },
+        dreamModelOverride: {
+          title: "Dream model",
+          hint: "Model id for Dream runs. Leave empty to use the Chief model.",
+          placeholder: "Model ID (leave empty for the Chief model)",
+        },
+        actions: {
+          save: "Save",
+          saving: "Saving...",
+          reset: "Reset",
+        },
+        errors: {
+          saveTitle: "Unable to save Chief memory settings",
+          statusTitle: "Unable to load Chief status",
+          invalidIdleWindow: "Idle window must be a number of minutes (0 turns archiving off).",
+          requiredIdleWindow:
+            "Idle window is required. Enter the idle minutes before archiving (0 turns archiving off).",
+          requiredTimezone:
+            "Timezone is required in manual mode. Enter an IANA zone name, or switch to auto.",
+        },
+      },
       daemon: {
         runtimeTitle: "Runtime",
         rename: {

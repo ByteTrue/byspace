@@ -1896,6 +1896,13 @@ func (b *chiefBridge) StatusPayload(ensureMain bool) map[string]any {
 	if tgStatus.Error != "" {
 		lastErrorVal = tgStatus.Error
 	}
+	// The effective zone and mode, not the stored ones: an unknown pin or a mode the config
+	// validation would reject runs on the host zone, and the settings card has to show what Chief
+	// actually schedules in.
+	timezoneMode := chief.TimezoneModeAuto
+	if cfg.TimezoneMode == chief.TimezoneModeManual {
+		timezoneMode = chief.TimezoneModeManual
+	}
 
 	return map[string]any{
 		"workspaceDir":          b.workspaceDir(),
@@ -1904,6 +1911,8 @@ func (b *chiefBridge) StatusPayload(ensureMain bool) map[string]any {
 		"model":                 modelVal,
 		"thinkingOptionId":      thinkingVal,
 		"modeId":                modeVal,
+		"timezone":              cfg.Location().String(),
+		"timezoneMode":          timezoneMode,
 		"heartbeatEnabled":      hbStatus.Enabled,
 		"heartbeatIntervalMins": hbStatus.IntervalMins,
 		"dreamEnabled":          dreamStatus.Enabled,
