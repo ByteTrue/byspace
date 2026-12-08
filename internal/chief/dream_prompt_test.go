@@ -47,7 +47,7 @@ func writeDreamPromptOverride(t *testing.T, workspace, content string) {
 // runtime's own and is always appended, so the override cannot hide the records to read.
 func TestDreamPromptOverrideReplacesBundledPrompt(t *testing.T) {
 	workspace := t.TempDir()
-	want := filepath.Join(workspace, "chief", "prompts", "dream.md")
+	want := filepath.Join(workspace, "prompts", "dream.md")
 	if got := DreamPromptOverridePath(workspace); got != want {
 		t.Fatalf("DreamPromptOverridePath = %q, want %q", got, want)
 	}

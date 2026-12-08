@@ -3,6 +3,7 @@ package chief
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -89,5 +90,45 @@ func TestDreamFailedRunLeavesWorkspaceAndCommitsUntouched(t *testing.T) {
 	}
 	if cursor, err := ReadDreamCursor(workspace); err != nil || cursor != 1 {
 		t.Fatalf("completed run left the cursor at %d (err %v)", cursor, err)
+	}
+}
+
+// A Dream run holds its line range open from the moment it reads the pending records until the
+// agent is done, so an append from another session cannot move the lines the prompt named.
+func TestDreamHoldsItsLineRangeWhileTheAgentRuns(t *testing.T) {
+	workspace := t.TempDir()
+	if _, err := EnsureWorkspace(workspace); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC)
+	seedJournalRecords(t, workspace, 1, journalRetainedEntries+1, at)
+	if err := SaveDreamCursor(workspace, journalRetainedEntries); err != nil {
+		t.Fatal(err)
+	}
+	var prompt string
+	ds := NewDreamScheduler(workspace, DefaultConfig().Dream, time.UTC, func(p string) (string, error) {
+		prompt = p
+		if _, err := AppendCheckpoint(workspace, "main", "checkpoint 1002", at); err != nil {
+			return "", err
+		}
+		entries, err := ReadJournal(workspace)
+		if err != nil {
+			return "", err
+		}
+		if len(entries) <= journalRetainedEntries {
+			return "", fmt.Errorf("journal shrank to %d entries while the agent was reading", len(entries))
+		}
+		pending := entries[journalRetainedEntries]
+		if pending.Cursor != journalRetainedEntries+1 || pending.Line != journalRetainedEntries+1 {
+			return "", fmt.Errorf("pending record moved to cursor %d line %d while the agent was reading", pending.Cursor, pending.Line)
+		}
+		return "consolidated", nil
+	})
+	if _, err := ds.Run(); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	want := fmt.Sprintf("Read lines %d-%d (inclusive): 1 pending records, with %d < cursor <= %d.", journalRetainedEntries+1, journalRetainedEntries+1, journalRetainedEntries, journalRetainedEntries+1)
+	if !strings.Contains(prompt, want) {
+		t.Fatalf("prompt did not name the pending range %q:\n%s", want, prompt)
 	}
 }

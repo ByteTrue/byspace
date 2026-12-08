@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -126,7 +127,22 @@ func appendCheckpointLocked(workspaceDir, sessionKey, content string, now time.T
 // dream cursor is a floor — an entry Dream has not processed yet is never dropped, even when
 // that leaves more than the limit. Trimming is best effort: the checkpoint that was just
 // journalled is safe either way, and the next append trims again.
+// dreamReads counts the Dream runs that currently hold a line range open in the journal.
+// Retention rewrites the file in place, so it must not run underneath them: a Dream prompt names
+// physical lines, and trimming processed records would move the range the agent was told to read.
+var dreamReads atomic.Int32
+
+// beginDreamRead opens a Dream read window. The returned function closes it.
+func beginDreamRead() func() {
+	dreamReads.Add(1)
+	return func() { dreamReads.Add(-1) }
+}
+
 func pruneJournalLocked(workspaceDir string) {
+	if dreamReads.Load() > 0 {
+		// A Dream prompt names physical lines; trimming now would move the range the agent reads.
+		return
+	}
 	entries, err := readJournalLocked(workspaceDir)
 	if err != nil {
 		slog.Warn("chief: journal retention skipped", "err", err)

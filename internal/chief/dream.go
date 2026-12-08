@@ -135,6 +135,11 @@ func (ds *DreamScheduler) Run() (string, error) {
 		ds.mu.Unlock()
 	}()
 
+	// The prompt names physical journal lines, so retention must not rewrite the file from here
+	// until the agent is done reading them.
+	endRead := beginDreamRead()
+	defer endRead()
+
 	cursor, err := ReadDreamCursor(ds.workspaceDir)
 	if err != nil {
 		return "", err
@@ -143,6 +148,7 @@ func (ds *DreamScheduler) Run() (string, error) {
 	if err != nil {
 		return "", err
 	}
+
 	if len(entries) == 0 {
 		slog.Debug("dream: no pending journal records, skipping", "cursor", cursor)
 		return "Nothing to consolidate: no journal records after the last processed cursor.", nil
@@ -199,9 +205,10 @@ const DreamPromptOverrideMaxChars = 32_000
 
 const dreamPromptTruncationMarker = "\n... (truncated)"
 
-// DreamPromptOverridePath is the workspace file that replaces the bundled Dream prompt.
+// DreamPromptOverridePath is the workspace file that replaces the bundled Dream prompt. It
+// sits inside the Chief workspace, next to the files the agent owns, so it travels with them.
 func DreamPromptOverridePath(workspaceDir string) string {
-	return filepath.Join(ExpandPath(workspaceDir), "chief", "prompts", "dream.md")
+	return filepath.Join(ExpandPath(workspaceDir), "prompts", "dream.md")
 }
 
 // dreamPrompt is the instruction part of the prompt: the workspace override when there is one,
