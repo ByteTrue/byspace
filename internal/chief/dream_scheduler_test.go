@@ -33,7 +33,7 @@ func TestDreamFailureDoesNotAdvanceCursorOrSummary(t *testing.T) {
 	ds := NewDreamScheduler(workspace, DefaultConfig().Dream, time.UTC, func(string) (string, error) {
 		return "", errors.New("provider failed")
 	})
-	if _, err := ds.Run(); err == nil {
+	if _, err := ds.Run(true); err == nil {
 		t.Fatal("Dream unexpectedly succeeded")
 	}
 	status := ds.Status()
@@ -48,7 +48,7 @@ func TestDreamFailureDoesNotAdvanceCursorOrSummary(t *testing.T) {
 	}
 
 	ds.runner = func(string) (string, error) { return "consolidated", nil }
-	if summary, err := ds.Run(); err != nil || summary != "consolidated" {
+	if summary, err := ds.Run(true); err != nil || summary != "consolidated" {
 		t.Fatalf("retry summary=%q err=%v", summary, err)
 	}
 	if status := ds.Status(); status.LastSummary != "consolidated" {
@@ -87,7 +87,7 @@ func TestDreamPromptDescribesPendingRangeAndAdvancesCursor(t *testing.T) {
 		prompts = append(prompts, prompt)
 		return "consolidated", nil
 	})
-	summary, err := ds.Run()
+	summary, err := ds.Run(true)
 	if err != nil || summary != "consolidated" {
 		t.Fatalf("Run summary=%q err=%v", summary, err)
 	}
@@ -146,7 +146,7 @@ func TestDreamWithoutPendingRecordsDoesNotRunTheAgent(t *testing.T) {
 		called = true
 		return "should not run", nil
 	})
-	out, err := ds.Run()
+	out, err := ds.Run(true)
 	if err != nil {
 		t.Fatalf("Run with nothing pending: %v", err)
 	}

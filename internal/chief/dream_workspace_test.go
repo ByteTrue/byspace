@@ -55,7 +55,7 @@ func TestDreamFailedRunLeavesWorkspaceAndCommitsUntouched(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			ds.runner = func(string) (string, error) { return "", failure }
-			if _, err := ds.Run(); err == nil {
+			if _, err := ds.Run(true); err == nil {
 				t.Fatal("expected the run to fail")
 			}
 			if head := runWorkspaceGit(t, workspace, "rev-parse", "HEAD"); head != baseline {
@@ -79,7 +79,7 @@ func TestDreamFailedRunLeavesWorkspaceAndCommitsUntouched(t *testing.T) {
 		}
 		return "consolidated", nil
 	}
-	if _, err := ds.Run(); err != nil {
+	if _, err := ds.Run(true); err != nil {
 		t.Fatalf("completed run: %v", err)
 	}
 	if head := runWorkspaceGit(t, workspace, "rev-parse", "HEAD"); head == baseline {
@@ -124,7 +124,7 @@ func TestDreamHoldsItsLineRangeWhileTheAgentRuns(t *testing.T) {
 		}
 		return "consolidated", nil
 	})
-	if _, err := ds.Run(); err != nil {
+	if _, err := ds.Run(true); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
 	want := fmt.Sprintf("Read lines %d-%d (inclusive): 1 pending records, with %d < cursor <= %d.", journalRetainedEntries+1, journalRetainedEntries+1, journalRetainedEntries, journalRetainedEntries+1)
