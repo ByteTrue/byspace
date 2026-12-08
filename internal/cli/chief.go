@@ -24,7 +24,7 @@ Usage:
   byspace chief cron <list|add|delete|enable|disable|mute|unmute> [options]
   byspace chief config <get|set> [options]
   byspace chief heartbeat <status|run|pause|resume> [options]
-  byspace chief dream <status|run> [options]
+  byspace chief dream <status|run|log|restore|prompt> [options]
   byspace chief memory <show|sync> [options]
   byspace chief skills [--all] [--session-key <key>]
   byspace chief commands [--session-key <key>]
@@ -49,6 +49,9 @@ Heartbeat subcommands:
 Dream subcommands:
   dream status                   show Dream memory consolidation status
   dream run (force)              immediately run Dream memory consolidation on the daemon
+  dream log [sha]                list recent Dream memory commits, or show one commit
+  dream restore <sha>            undo the memory changes of one Dream commit
+  dream prompt [init]            show the Dream prompt, or write the bundled prompt to prompts/dream.md
 
 Config subcommands:
   config get [key]               print the effective Chief settings, or one of them
@@ -80,8 +83,16 @@ func resolveChiefHome(explicitHome string) string {
 	return h
 }
 
+// resolveChiefWorkspaceDir is the Chief workspace the CLI acts on: the one the daemon is
+// configured with (chief.workspace), or the default home workspace when that is unset. Reading the
+// home config is enough — the daemon does not have to be running.
 func resolveChiefWorkspaceDir(explicitHome string) string {
-	return filepath.Join(resolveChiefHome(explicitHome), store.HomeWorkspaceDirName)
+	home := resolveChiefHome(explicitHome)
+	cfg := chief.ParseConfigAny(store.New(home).LoadDaemonConfig()["chief"])
+	if strings.TrimSpace(cfg.Workspace) != "" {
+		return cfg.Workspace
+	}
+	return filepath.Join(home, store.HomeWorkspaceDirName)
 }
 
 func stringField(m map[string]any, key string) string {
@@ -407,8 +418,14 @@ func runChiefDreamCmd(args []string, stdout io.Writer) error {
 		return nil
 	case "run", "force":
 		return doChiefTriggerRequestCLI(*addr, "dream", true, true, 6*time.Minute, *asJSON, stdout)
+	case "log":
+		return runChiefDreamLogCmd(resolveChiefWorkspaceDir(*homeFlag), fs.Args(), *asJSON, stdout)
+	case "restore":
+		return runChiefDreamRestoreCmd(resolveChiefWorkspaceDir(*homeFlag), *addr, fs.Args(), *asJSON, stdout)
+	case "prompt":
+		return runChiefDreamPromptCmd(resolveChiefWorkspaceDir(*homeFlag), fs.Args(), *asJSON, stdout)
 	default:
-		return fmt.Errorf("unknown chief dream subcommand %q (expected status|run)", sub)
+		return fmt.Errorf("unknown chief dream subcommand %q (expected status|run|log|restore|prompt)", sub)
 	}
 }
 

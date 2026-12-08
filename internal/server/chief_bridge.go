@@ -1022,6 +1022,9 @@ func (b *chiefBridge) handleTelegramCommand(p chiefCommandPlatform, msg *chief.T
 			"• `/cron` — 查看定时任务\n" +
 			"• `/heartbeat [run|pause|resume]` — 查看或立即触发 Heartbeat\n" +
 			"• `/dream [run]` — 查看或立即触发 Dream 长期记忆整理\n" +
+			"• `/dream-log [sha]` — 查看 Dream 记忆提交历史或单次提交\n" +
+			"• `/dream-restore <sha>` — 撤销一次 Dream 记忆提交\n" +
+			"• `/dream-prompt [init]` — 查看 Dream 提示词，或写入默认提示词\n" +
 			"• `/memory` — 查看长期记忆 `MEMORY.md`"
 		_ = p.Reply(ctx, msg.ReplyCtx, helpText)
 		return true
@@ -1278,10 +1281,10 @@ func (b *chiefBridge) handleTelegramCommand(p chiefCommandPlatform, msg *chief.T
 			count++
 		}
 		if count == 0 {
-			_ = p.Reply(ctx, msg.ReplyCtx, "📭 当前 Harness 没有注册额外的扩展或模板命令。")
+			_ = p.Reply(ctx, msg.ReplyCtx, chiefTelegramDreamCommandsHelp+"📭 当前 Harness 没有注册额外的扩展或模板命令。")
 			return true
 		}
-		_ = p.Reply(ctx, msg.ReplyCtx, fmt.Sprintf("⚡ **原生命令 (%d)**\n\n", count)+sb.String())
+		_ = p.Reply(ctx, msg.ReplyCtx, fmt.Sprintf("⚡ **原生命令 (%d)**\n\n", count)+sb.String()+"\n"+chiefTelegramDreamCommandsHelp)
 		return true
 
 	case "/run_cmd":
@@ -1324,8 +1327,13 @@ func (b *chiefBridge) handleTelegramCommand(p chiefCommandPlatform, msg *chief.T
 		return true
 
 	case "/reload":
-		if err := b.srv.reloadChiefSessions(ctx); err != nil {
+		pending, err := b.srv.reloadChiefSessions(ctx)
+		if err != nil {
 			_ = p.Reply(ctx, msg.ReplyCtx, "⚠️ Reload 失败: "+err.Error())
+			return true
+		}
+		if len(pending) > 0 {
+			_ = p.Reply(ctx, msg.ReplyCtx, "⚠️ Reload 未完成："+chief.DreamReloadPendingText(pending)+"。其余 Chief 会话已重载。")
 			return true
 		}
 		_ = p.Reply(ctx, msg.ReplyCtx, "🔄 Chief 会话已重载，SOUL/USER/MEMORY、MCP 与 Skills 将在下一轮生效。")
@@ -1387,6 +1395,18 @@ func (b *chiefBridge) handleTelegramCommand(p chiefCommandPlatform, msg *chief.T
 			return true
 		}
 		_ = p.Reply(ctx, msg.ReplyCtx, "🌙 "+ds.StatusText())
+		return true
+
+	case "/dream-log":
+		b.replyDreamLog(ctx, p, msg, args)
+		return true
+
+	case "/dream-restore":
+		b.replyDreamRestore(ctx, p, msg, args)
+		return true
+
+	case "/dream-prompt":
+		b.replyDreamPrompt(ctx, p, msg, args)
 		return true
 
 	case "/cron":
@@ -1959,13 +1979,19 @@ func (s *Server) handleChiefGetStatus(ctx context.Context, sink frameSink, raw j
 	})
 }
 
-func (s *Server) reloadChiefSessions(ctx context.Context) error {
+// reloadChiefSessions re-syncs the workspace context and restarts every loaded Chief session so
+// the restored memory is what the next turn reads. A session that cannot be restarted right now
+// (a turn is streaming, say) does not stop the others: the names of the sessions that have not
+// reloaded yet are returned, and the caller says so instead of reporting a reload that did not
+// happen. An error means the workspace context could not be re-synced at all.
+func (s *Server) reloadChiefSessions(ctx context.Context) ([]string, error) {
 	contextChanged, err := chief.SyncWorkspaceContext(s.chief.workspaceDir())
 	if err != nil {
-		return err
+		return nil, err
 	}
 	slog.Debug("chief: workspace context synced on reload", "changed", contextChanged)
 
+	var pending []string
 	for _, rec := range s.chief.listChiefAgents() {
 		s.mu.Lock()
 		mp := s.agents[rec.ID]
@@ -1975,13 +2001,19 @@ func (s *Server) reloadChiefSessions(ctx context.Context) error {
 			mp.record = rec
 		}
 		s.mu.Unlock()
-		if mp != nil && mp.session != nil {
-			if _, err := s.restartAgentSession(ctx, mp); err != nil {
-				return err
+		if mp == nil || mp.session == nil {
+			continue
+		}
+		if _, err := s.restartAgentSession(ctx, mp); err != nil {
+			name := rec.Labels[agentlabels.ChiefSessionKeyLabel]
+			if name == "" {
+				name = rec.ID
 			}
+			slog.Warn("chief: session did not reload", "session", name, "err", err)
+			pending = append(pending, name)
 		}
 	}
-	return nil
+	return pending, nil
 }
 
 func (s *Server) handleChiefTrigger(ctx context.Context, sink frameSink, raw json.RawMessage) {
@@ -2050,9 +2082,14 @@ func (s *Server) handleChiefTrigger(ctx context.Context, sink frameSink, raw jso
 			}
 		}
 	case "reload":
-		runErr = s.reloadChiefSessions(ctx)
+		var pending []string
+		pending, runErr = s.reloadChiefSessions(ctx)
 		if runErr == nil {
 			msg = "Chief providers reloaded; MCP and skills will apply on the next turn."
+			if len(pending) > 0 {
+				// The reload did not finish: say which sessions still hold the old memory.
+				runErr = errors.New(chief.DreamReloadPendingText(pending))
+			}
 		}
 	case "sync_context", "reload_context":
 		var contextChanged bool

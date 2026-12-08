@@ -239,10 +239,13 @@ func TestRevertDreamCommitRestoresTheMemoryBeforeIt(t *testing.T) {
 	if now, err := os.ReadFile(agents); err != nil || string(now) != "left alone\n" {
 		t.Fatalf("revert changed an untracked file: %q err=%v", now, err)
 	}
-	// A revert is not a Dream commit, so it is not offered as one to undo.
+	// The undo is part of the history, so it is visible where it happened.
 	commits, err := ListDreamCommits(workspace, 0)
-	if err != nil || len(commits) != 1 || commits[0].SHA != sha {
+	if err != nil || len(commits) != 2 || commits[0].SHA != revertSHA || commits[1].SHA != sha {
 		t.Fatalf("history after the revert = %#v err=%v", commits, err)
+	}
+	if !strings.HasPrefix(commits[0].Message, "revert: undo "+sha) {
+		t.Fatalf("newest history entry = %#v, want the revert of %s", commits[0], sha)
 	}
 }
 

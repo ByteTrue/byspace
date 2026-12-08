@@ -359,8 +359,8 @@ func TestChiefReloadUsesMovedWorkspaceForLoadedSessions(t *testing.T) {
 	if _, err := srv.chief.homeWorkspace(); err != nil {
 		t.Fatal(err)
 	}
-	if err := srv.reloadChiefSessions(context.Background()); err != nil {
-		t.Fatalf("reload after workspace move: %v", err)
+	if pending, err := srv.reloadChiefSessions(context.Background()); err != nil || len(pending) > 0 {
+		t.Fatalf("reload after workspace move: pending=%v err=%v", pending, err)
 	}
 	srv.mu.Lock()
 	restarted := srv.agents[main.ID]
