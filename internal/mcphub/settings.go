@@ -12,6 +12,8 @@ import (
 type Settings struct {
 	Capabilities config.Capabilities `json:"capabilities"`
 	Web          WebSettings         `json:"web"`
+	Image        ImageSettings       `json:"image"`
+	Video        VideoSettings       `json:"video"`
 }
 
 // WebSettings is Web search's vendor chain, per-vendor keys and base URLs, and the web fetch
@@ -47,14 +49,18 @@ func SettingsOf(cfg *config.Config) Settings {
 			BaseURLs: baseURLs,
 			Proxy:    SecretState{Set: cfg.Web.Proxy != ""},
 		},
+		Image: imageSettingsOf(cfg.Image),
+		Video: videoSettingsOf(cfg.Video),
 	}
 }
 
 // SettingsUpdate is a save from the settings page. A section left out stays as it is, secrets
 // included, so a page that edits only some sections can't drop the others.
 type SettingsUpdate struct {
-	Capabilities *CapabilitiesUpdate `json:"capabilities,omitempty"`
-	Web          *WebSettingsUpdate  `json:"web,omitempty"`
+	Capabilities *CapabilitiesUpdate  `json:"capabilities,omitempty"`
+	Web          *WebSettingsUpdate   `json:"web,omitempty"`
+	Image        *ImageSettingsUpdate `json:"image,omitempty"`
+	Video        *VideoSettingsUpdate `json:"video,omitempty"`
 }
 
 // CapabilitiesUpdate switches capabilities; a switch left out keeps its value.
@@ -114,6 +120,16 @@ func (update SettingsUpdate) Apply(cfg *config.Config) error {
 			return err
 		}
 		cfg.Web.Proxy = proxy
+	}
+	if update.Image != nil {
+		if err := update.Image.apply(&cfg.Image); err != nil {
+			return err
+		}
+	}
+	if update.Video != nil {
+		if err := update.Video.apply(&cfg.Video); err != nil {
+			return err
+		}
 	}
 	return nil
 }
