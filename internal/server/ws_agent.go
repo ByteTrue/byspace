@@ -378,7 +378,7 @@ func (s *Server) handleDeleteAgent(ctx context.Context, sink frameSink, raw json
 				"subagentId":    sub.ID,
 			})
 		}
-		_ = mp.session.Close()
+		_ = mp.closeSession()
 	}
 	_ = s.store.DeleteAgent(req.AgentID)
 
@@ -426,7 +426,7 @@ func (s *Server) archiveAgentByID(ctx context.Context, agentID, requestID string
 		if turnID, _ := mp.session.ActiveTurn(); turnID != "" {
 			s.broadcastTurnCanceled(mp.record, turnID, "agent archived")
 		}
-		_ = mp.session.Close()
+		_ = mp.closeSession()
 	}
 	if rec, _ := s.store.GetAgent(agentID); rec != nil {
 		// BuildArchivedAgentRecord normalizes the status and clears attention; writing the fields

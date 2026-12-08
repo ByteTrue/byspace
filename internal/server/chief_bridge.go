@@ -1124,9 +1124,7 @@ func (b *chiefBridge) handleTelegramCommand(p chiefCommandPlatform, msg *chief.T
 			_ = b.srv.store.UpsertAgent(*rec)
 			b.srv.mu.Lock()
 			if mp := b.srv.agents[rec.ID]; mp != nil {
-				if mp.session != nil {
-					_ = mp.session.Close()
-				}
+				_ = mp.closeSession()
 				delete(b.srv.agents, rec.ID)
 			}
 			b.srv.mu.Unlock()

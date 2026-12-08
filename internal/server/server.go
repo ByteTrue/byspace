@@ -86,6 +86,20 @@ type managedPi struct {
 	// usageStop closes the in-flight usage sampler for this turn.
 	usageStop chan struct{}
 	turnSeq   int64
+	// closing marks a session the daemon is closing on purpose. A provider reports process_exit from
+	// cmd.Wait even when the daemon is the one that killed it, so without this flag every deliberate
+	// close (restart, unload, archive, harness switch, shutdown) is indistinguishable from a crash.
+	closing atomic.Bool
+}
+
+// closeSession closes the provider session and records that the close was deliberate, so the
+// process_exit the provider reports afterwards is not mistaken for a failed turn.
+func (mp *managedPi) closeSession() error {
+	if mp == nil || mp.session == nil {
+		return nil
+	}
+	mp.closing.Store(true)
+	return mp.session.Close()
 }
 
 type downloadTokenEntry struct {
@@ -619,6 +633,9 @@ func (s *Server) Close() error {
 		if a.session == nil {
 			continue
 		}
+		// Shutting down is a deliberate close: the provider's process_exit must not mark every
+		// loaded agent failed and raise an attention badge on the way out.
+		a.closing.Store(true)
 		// ACP and Codex Close is deliberately nonblocking inside an event callback. Drain that
 		// callback before closing the launch gate so its valid completion persistence is counted.
 		if session, ok := a.session.(interface{ CloseAndWait() error }); ok {
@@ -3995,13 +4012,30 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 
 		case "process_exit":
 			mp.stopUsagePolling()
+			// A provider reports this from cmd.Wait even when the daemon is the one that killed it,
+			// and a session that has already been replaced reports it late. Neither is a failed turn:
+			// nothing was lost, so the record, the timeline and the attention state stay as they are.
+			// Failing here is what turned an empty chat red after every restart, unload, archive,
+			// harness switch and daemon shutdown, and what dropped a freshly relaunched session from
+			// the runtime map when the session it replaced exited late.
+			s.mu.Lock()
+			deliberate := mp.closing.Load()
+			registered := s.agents[rec.ID] == mp
+			if !registered || deliberate {
+				if registered {
+					// Whoever closed this session may not have dropped it, and a dead runtime must
+					// not stay registered or the next prompt writes into a closed pipe.
+					delete(s.agents, rec.ID)
+				}
+				s.mu.Unlock()
+				return
+			}
 			reason := "provider process exited"
 			if mp.session != nil {
 				if detail := mp.session.LastError(); detail != "" {
 					reason = detail
 				}
 			}
-			s.mu.Lock()
 			turnSeq := mp.turnSeq
 			mp.record.LastStatus = "error"
 			mp.record.LastError = &reason
@@ -5455,9 +5489,7 @@ func (s *Server) ensureUnarchivedAgentLoaded(agentID string) (*managedPi, error)
 		s.mu.Lock()
 		delete(s.agents, agentID)
 		s.mu.Unlock()
-		if mp.session != nil {
-			_ = mp.session.Close()
-		}
+		_ = mp.closeSession()
 		return nil, fmt.Errorf("agent is archived: %s", agentID)
 	}
 	return mp, nil
@@ -5789,7 +5821,7 @@ func (s *Server) restartAgentSession(ctx context.Context, mp *managedPi) (*manag
 	s.mu.Lock()
 	delete(s.agents, rec.ID)
 	s.mu.Unlock()
-	_ = mp.session.Close()
+	_ = mp.closeSession()
 
 	restarted, err := s.startOrGetPiAgent(rec)
 	if err != nil {
@@ -5813,9 +5845,7 @@ func (s *Server) restartAgentSession(ctx context.Context, mp *managedPi) (*manag
 // starting one has to take both back: otherwise the caller gets an error and `byspace ls` shows an
 // idle agent nothing will ever close.
 func (s *Server) discardCreatedAgent(mp *managedPi, agentID string) {
-	if mp != nil && mp.session != nil {
-		_ = mp.session.Close()
-	}
+	_ = mp.closeSession()
 	s.mu.Lock()
 	delete(s.agents, agentID)
 	s.mu.Unlock()

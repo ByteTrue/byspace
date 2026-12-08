@@ -710,23 +710,54 @@ func (s *Store) ListOccupiedBranchesForRepo(cwd, mainRepoRoot string) []string {
 	return out
 }
 
-func (s *Store) resolveActiveProjectForDirectory(absCwd, projectID string) (ProjectRecord, error) {
+// resolveProjectForDirectory resolves the project a caller named, or derives one for the directory,
+// without touching persisted state. archived reports that the named project is currently archived, so
+// the caller can reopen it only once it has decided to go ahead.
+//
+// A named archived project is not an error: project.list hides archived projects, but a projectId
+// still reaches workspace.create from routes and workspace descriptors the client cached earlier, and
+// a bare "archived project" refusal leaves the user with a directory they can see and no way to open
+// a workspace in it. EnsureWorkspaceForCwd already reopens the owning project when an archived
+// workspace is reopened, for the same reason.
+func (s *Store) resolveProjectForDirectory(absCwd, projectID string) (ProjectRecord, bool, error) {
 	if projectID != "" {
 		projects, listErr := s.ListProjects()
 		if listErr != nil {
-			return ProjectRecord{}, listErr
+			return ProjectRecord{}, false, listErr
 		}
 		for _, candidate := range projects {
 			if candidate.ProjectID == projectID {
-				if candidate.ArchivedAt != nil {
-					return ProjectRecord{}, fmt.Errorf("archived project: %s", projectID)
-				}
-				return candidate, nil
+				return candidate, candidate.ArchivedAt != nil, nil
 			}
 		}
-		return ProjectRecord{}, fmt.Errorf("unknown project: %s", projectID)
+		return ProjectRecord{}, false, fmt.Errorf("unknown project: %s", projectID)
 	}
-	return s.FindOrCreateProjectForDirectory(absCwd)
+	project, err := s.FindOrCreateProjectForDirectory(absCwd)
+	if err != nil {
+		return ProjectRecord{}, false, err
+	}
+	return project, false, nil
+}
+
+// reopenProject clears a project's archive stamp and persists it.
+func (s *Store) reopenProject(project ProjectRecord) (ProjectRecord, error) {
+	project.ArchivedAt = nil
+	project.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+	if err := s.UpsertProject(project); err != nil {
+		return ProjectRecord{}, err
+	}
+	return project, nil
+}
+
+func (s *Store) resolveActiveProjectForDirectory(absCwd, projectID string) (ProjectRecord, error) {
+	project, archived, err := s.resolveProjectForDirectory(absCwd, projectID)
+	if err != nil {
+		return ProjectRecord{}, err
+	}
+	if archived {
+		return s.reopenProject(project)
+	}
+	return project, nil
 }
 
 // EnsureProjectForWorktree resolves the active project for projectRoot (or projectID) without
@@ -772,7 +803,7 @@ func (s *Store) CreateWorkspaceForDirectory(cwd, projectID string) (ProjectRecor
 		}
 	}
 
-	project, err := s.resolveActiveProjectForDirectory(absCwd, trimmedProjectID)
+	project, archived, err := s.resolveProjectForDirectory(absCwd, trimmedProjectID)
 	if err != nil {
 		return ProjectRecord{}, WorkspaceRecord{}, err
 	}
@@ -781,6 +812,15 @@ func (s *Store) CreateWorkspaceForDirectory(cwd, projectID string) (ProjectRecor
 		return ProjectRecord{}, WorkspaceRecord{}, conflictErr
 	} else if conflict != nil {
 		return ProjectRecord{}, WorkspaceRecord{}, conflict
+	}
+
+	// Reopen only now that the create is going ahead: a rejected call must not leave an
+	// unarchived project behind.
+	if archived {
+		project, err = s.reopenProject(project)
+		if err != nil {
+			return ProjectRecord{}, WorkspaceRecord{}, err
+		}
 	}
 
 	rootCopy := absCwd

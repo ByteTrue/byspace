@@ -1570,7 +1570,7 @@ func (s *Server) teardownArchivedWorkspaceLocal(workspaceID, archivedAt string) 
 				if turnID, _ := mp.session.ActiveTurn(); turnID != "" {
 					s.broadcastTurnCanceled(mp.record, turnID, "workspace archived")
 				}
-				_ = mp.session.Close()
+				_ = mp.closeSession()
 			}
 			archived := store.BuildArchivedAgentRecord(agent, archivedAt)
 			_ = s.store.UpsertAgent(archived)

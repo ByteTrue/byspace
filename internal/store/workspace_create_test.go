@@ -171,6 +171,135 @@ func TestCreateWorkspaceForDirectoryHonoursProjectID(t *testing.T) {
 	}
 }
 
+// An archived project the client names explicitly is reopened, not rejected.
+//
+// project.list hides archived projects, but a projectId still reaches workspace.create from routes
+// and workspace descriptors the client cached earlier, so refusing with a bare "archived project"
+// error leaves the user with a directory they can see and no way to open a workspace in it.
+// EnsureWorkspaceForCwd already unarchives the owning project when an archived workspace is
+// reopened, for the same reason: the sidebar does not render an archived project.
+func TestCreateWorkspaceForDirectoryReopensArchivedProject(t *testing.T) {
+	s := New(t.TempDir())
+	dir := t.TempDir()
+
+	project, first, err := s.CreateWorkspaceForDirectory(dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	archivedAt := "2026-02-01T00:00:00Z"
+	first.ArchivedAt = &archivedAt
+	if err := s.UpsertWorkspace(first); err != nil {
+		t.Fatal(err)
+	}
+	project.ArchivedAt = &archivedAt
+	if err := s.UpsertProject(project); err != nil {
+		t.Fatal(err)
+	}
+
+	got, ws, err := s.CreateWorkspaceForDirectory(dir, project.ProjectID)
+	if err != nil {
+		t.Fatalf("creating a workspace in an explicitly named archived project failed: %v", err)
+	}
+	if got.ProjectID != project.ProjectID || ws.ProjectID != project.ProjectID {
+		t.Fatalf("project = %q / %q, want %q", got.ProjectID, ws.ProjectID, project.ProjectID)
+	}
+	if got.ArchivedAt != nil {
+		t.Fatalf("returned project is still archived: %v", *got.ArchivedAt)
+	}
+
+	projects, err := s.ListProjects()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stored *ProjectRecord
+	for i := range projects {
+		if projects[i].ProjectID == project.ProjectID {
+			stored = &projects[i]
+		}
+	}
+	if stored == nil {
+		t.Fatalf("project %q disappeared", project.ProjectID)
+	}
+	if stored.ArchivedAt != nil {
+		t.Fatalf("persisted project is still archived: %v", *stored.ArchivedAt)
+	}
+}
+
+// The worktree flow resolves its project through EnsureProjectForWorktree, so naming an archived
+// project there reopens it the same way.
+func TestEnsureProjectForWorktreeReopensArchivedProject(t *testing.T) {
+	s := New(t.TempDir())
+	root := t.TempDir()
+
+	project, err := s.FindOrCreateProjectForDirectory(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archivedAt := "2026-02-01T00:00:00Z"
+	project.ArchivedAt = &archivedAt
+	if err := s.UpsertProject(project); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := s.EnsureProjectForWorktree(root, project.ProjectID)
+	if err != nil {
+		t.Fatalf("resolving an archived project for a worktree failed: %v", err)
+	}
+	if got.ArchivedAt != nil {
+		t.Fatalf("returned project is still archived: %v", *got.ArchivedAt)
+	}
+	projects, err := s.ListProjects()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, prj := range projects {
+		if prj.ProjectID == project.ProjectID && prj.ArchivedAt != nil {
+			t.Fatalf("persisted project is still archived: %v", *prj.ArchivedAt)
+		}
+	}
+}
+
+// A rejected create leaves the named project archived: reopening it is a side effect of going ahead,
+// not of asking.
+func TestCreateWorkspaceForDirectoryKeepsProjectArchivedWhenConflictRejectsTheCreate(t *testing.T) {
+	s := New(t.TempDir())
+	dir := t.TempDir()
+
+	project, err := s.FindOrCreateProjectForDirectory(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpsertWorkspace(WorkspaceRecord{
+		WorkspaceID: "ws_active",
+		ProjectID:   project.ProjectID,
+		Cwd:         dir,
+		Kind:        "directory",
+		DisplayName: "active",
+		CreatedAt:   "2026-01-01T00:00:00Z",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	archivedAt := "2026-02-01T00:00:00Z"
+	project.ArchivedAt = &archivedAt
+	if err := s.UpsertProject(project); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, _, err := s.CreateWorkspaceForDirectory(dir, project.ProjectID); err == nil {
+		t.Fatal("expected the active workspace in this directory to reject the create")
+	}
+	projects, err := s.ListProjects()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, prj := range projects {
+		if prj.ProjectID == project.ProjectID && prj.ArchivedAt == nil {
+			t.Fatal("a rejected create unarchived the project")
+		}
+	}
+}
+
 func TestCreateWorkspaceForDirectoryDoesNotCreateOrphanProjectOnConflict(t *testing.T) {
 	s := New(t.TempDir())
 	repoRoot := t.TempDir()

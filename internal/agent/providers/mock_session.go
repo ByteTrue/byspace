@@ -550,6 +550,26 @@ func (s *MockSession) Close() error {
 	return s.WaitForFinish(ctx)
 }
 
+// SimulateProcessExit delivers the `process_exit` event a real provider emits when its process goes
+// away, whether it crashed or the daemon killed it during a deliberate close.
+//
+// The mock's Close deliberately stays quiet, so a daemon test that needs the late-exit path has no
+// other way to drive it: the real jsonl process reports `process_exit` from cmd.Wait even for a
+// Close the daemon asked for, and the daemon has to tell those two apart.
+func (s *MockSession) SimulateProcessExit(reason string) {
+	s.mu.Lock()
+	s.status = "closed"
+	s.lastError = reason
+	s.activeTurnID = ""
+	s.activeTurnAssistantMsg = ""
+	s.turnToken = ""
+	s.mu.Unlock()
+	s.emit(map[string]any{
+		"type":  "process_exit",
+		"error": reason,
+	})
+}
+
 // ---------------------------------------------------------------- emit helpers
 
 // emit sends an event to the daemon.

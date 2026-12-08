@@ -91,7 +91,7 @@ func (s *Server) cascadeArchiveChildren(parentID string) {
 		delete(s.agents, child.ID)
 		s.mu.Unlock()
 		if mp != nil && mp.session != nil {
-			_ = mp.session.Close()
+			_ = mp.closeSession()
 		}
 
 		archivedChild := store.BuildArchivedAgentRecord(*child, now)
