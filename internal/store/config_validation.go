@@ -4,6 +4,9 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"time"
+
+	_ "time/tzdata" // a pinned zone must validate on hosts without a system zone database
 )
 
 var validProfileTiers = map[string]int{
@@ -253,6 +256,30 @@ func validateChiefConfig(raw any) error {
 			if _, isString := val.(string); !isString {
 				return fmt.Errorf("chief.%s: must be a string", strField)
 			}
+		}
+	}
+
+	if rawTimezone, ok := chief["timezone"]; ok && rawTimezone != nil {
+		timezone, isString := rawTimezone.(string)
+		if !isString {
+			return fmt.Errorf("chief.timezone: must be a string")
+		}
+		name := strings.TrimSpace(timezone)
+		// "Local" loads on every host but names no IANA zone, so a pin to it would not be reproducible.
+		if name == "Local" {
+			return fmt.Errorf("chief.timezone: unknown time zone %q", name)
+		}
+		if name != "" {
+			if _, err := time.LoadLocation(name); err != nil {
+				return fmt.Errorf("chief.timezone: unknown time zone %q", name)
+			}
+		}
+	}
+
+	if rawTimezoneMode, ok := chief["timezoneMode"]; ok && rawTimezoneMode != nil {
+		mode, isString := rawTimezoneMode.(string)
+		if !isString || (mode != "auto" && mode != "manual") {
+			return fmt.Errorf("chief.timezoneMode: must be \"auto\" or \"manual\"")
 		}
 	}
 

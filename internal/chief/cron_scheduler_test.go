@@ -24,7 +24,7 @@ func TestCronSchedulerDoesNotOverlapRecurringJob(t *testing.T) {
 		started <- struct{}{}
 		<-release
 		return nil
-	})
+	}, time.UTC)
 	firstDone := make(chan struct{})
 	go func() {
 		scheduler.fire(job, false)
@@ -68,4 +68,53 @@ func TestCronOneShotFailureIsRecordedAndDisabled(t *testing.T) {
 	if jobs[0].LastError != "provider failed" {
 		t.Fatalf("last error = %q", jobs[0].LastError)
 	}
+}
+
+func TestRecurringJobFiresInTheChiefTimezone(t *testing.T) {
+	scheduler := newSchedulerWithJob(t, "0 9 * * *", pinnedTo("America/New_York"))
+
+	engineZone := scheduler.cronEngine.Location()
+	if engineZone.String() != "America/New_York" {
+		t.Fatalf("engine zone = %q, want America/New_York", engineZone)
+	}
+	entries := scheduler.cronEngine.Entries()
+	if len(entries) != 1 {
+		t.Fatalf("entries = %d, want 1", len(entries))
+	}
+	// The engine evaluates a naive expression in its own zone, so 09:00 New York is 14:00 UTC in January.
+	reference := time.Date(2026, 1, 1, 12, 30, 0, 0, time.UTC)
+	want := time.Date(2026, 1, 1, 14, 0, 0, 0, time.UTC)
+	if got := entries[0].Schedule.Next(reference.In(engineZone)); !got.Equal(want) {
+		t.Fatalf("next fire = %s, want %s", got, want)
+	}
+}
+
+func TestRecurringJobKeepsAnExplicitZone(t *testing.T) {
+	scheduler := newSchedulerWithJob(t, "CRON_TZ=Asia/Tokyo 0 9 * * *", pinnedTo("America/New_York"))
+
+	entries := scheduler.cronEngine.Entries()
+	if len(entries) != 1 {
+		t.Fatalf("entries = %d, want 1", len(entries))
+	}
+	// 09:00 in Asia/Tokyo is 00:00 UTC.
+	reference := time.Date(2025, 12, 31, 23, 30, 0, 0, time.UTC)
+	want := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	if got := entries[0].Schedule.Next(reference); !got.Equal(want) {
+		t.Fatalf("next fire = %s, want %s", got, want)
+	}
+}
+
+func newSchedulerWithJob(t *testing.T, cronExpr string, cfg Config) *CronScheduler {
+	t.Helper()
+	store, err := NewCronStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	job := &CronJob{ID: "morning", CronExpr: cronExpr, Prompt: "run", Enabled: true}
+	if err := store.Add(job); err != nil {
+		t.Fatal(err)
+	}
+	scheduler := NewCronScheduler(store, func(*CronJob) error { return nil }, cfg.Location())
+	scheduler.Reload()
+	return scheduler
 }

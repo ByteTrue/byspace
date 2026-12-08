@@ -36,6 +36,8 @@ type Config struct {
 	Model           string          `json:"model,omitempty"`
 	Thinking        string          `json:"thinkingOptionId,omitempty"`
 	Mode            string          `json:"modeId,omitempty"`
+	Timezone        string          `json:"timezone,omitempty"`
+	TimezoneMode    string          `json:"timezoneMode,omitempty"`
 	Telegram        TelegramConfig  `json:"telegram"`
 	Heartbeat       HeartbeatConfig `json:"heartbeat"`
 	Dream           DreamConfig     `json:"dream"`
@@ -43,10 +45,11 @@ type Config struct {
 
 func DefaultConfig() Config {
 	return Config{
-		Provider: "pi",
-		Model:    "",
-		Thinking: "medium",
-		Mode:     "yolo",
+		Provider:     "pi",
+		Model:        "",
+		Thinking:     "medium",
+		Mode:         "yolo",
+		TimezoneMode: TimezoneModeAuto,
 		Telegram: TelegramConfig{
 			Enabled:       false,
 			Token:         "",
@@ -111,6 +114,15 @@ func ParseConfigMap(raw map[string]any) Config {
 		cfg.Mode = strings.TrimSpace(v)
 	} else if v, ok := raw["mode"].(string); ok && strings.TrimSpace(v) != "" {
 		cfg.Mode = strings.TrimSpace(v)
+	}
+	if v, ok := raw["timezoneMode"].(string); ok && strings.TrimSpace(v) != "" {
+		cfg.TimezoneMode = strings.TrimSpace(v)
+	} else if v, ok := raw["timezone"].(string); ok && strings.TrimSpace(v) != "" {
+		// A zone written without a mode pins it, so an explicit zone is never silently ignored.
+		cfg.TimezoneMode = TimezoneModeManual
+	}
+	if v, ok := raw["timezone"].(string); ok {
+		cfg.Timezone = strings.TrimSpace(v)
 	}
 
 	if tgRaw, ok := raw["telegram"].(map[string]any); ok && tgRaw != nil {
@@ -216,7 +228,7 @@ func (c Config) ToMap() map[string]any {
 	if c.Telegram.DefaultSessionKey != "" {
 		tg["defaultSessionKey"] = c.Telegram.DefaultSessionKey
 	}
-	return map[string]any{
+	cfg := map[string]any{
 		"provider": NormalizeProvider(c.Provider),
 		"model":    c.Model,
 		"thinking": c.Thinking,
@@ -232,6 +244,13 @@ func (c Config) ToMap() map[string]any {
 			"minEntries":    c.Dream.MinEntries,
 		},
 	}
+	if c.TimezoneMode != "" {
+		cfg["timezoneMode"] = c.TimezoneMode
+	}
+	if c.Timezone != "" {
+		cfg["timezone"] = c.Timezone
+	}
+	return cfg
 }
 
 func ExpandPath(p string) string {

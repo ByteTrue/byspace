@@ -184,7 +184,7 @@ func (b *chiefBridge) ApplyConfig() {
 	}
 
 	cronStore, _ := chief.NewCronStore(wsDir)
-	cronSched := chief.NewCronScheduler(cronStore, b.runCronJob)
+	cronSched := chief.NewCronScheduler(cronStore, b.runCronJob, cfg.Location())
 	cronSched.Start()
 
 	hbSched := chief.NewHeartbeatScheduler(wsDir, cfg.Heartbeat, b.runHeartbeatPrompt)

@@ -65,13 +65,17 @@ const (
 
 var dialChiefWS = dialDaemonWS
 
-func resolveChiefWorkspaceDir(explicitHome string) string {
+func resolveChiefHome(explicitHome string) string {
 	h := strings.TrimSpace(explicitHome)
 	if h == "" {
 		resolved, _ := home.Resolve("")
 		h = resolved
 	}
-	return filepath.Join(h, store.HomeWorkspaceDirName)
+	return h
+}
+
+func resolveChiefWorkspaceDir(explicitHome string) string {
+	return filepath.Join(resolveChiefHome(explicitHome), store.HomeWorkspaceDirName)
 }
 
 func stringField(m map[string]any, key string) string {
@@ -224,7 +228,8 @@ func runChiefCronCmd(args []string, stdout io.Writer) error {
 		cronExpr := strings.TrimSpace(*exprFlag)
 		runAt := strings.TrimSpace(*atFlag)
 		if runAt != "" {
-			parsedAt, err := chief.ParseAtTime(runAt)
+			cfg := chief.ParseConfigAny(store.New(resolveChiefHome(*homeFlag)).LoadDaemonConfig()["chief"])
+			parsedAt, err := chief.ParseAtTime(runAt, cfg.Location())
 			if err != nil {
 				return fmt.Errorf("invalid --at time %q: %w", runAt, err)
 			}
