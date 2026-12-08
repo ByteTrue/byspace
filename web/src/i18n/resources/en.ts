@@ -2427,13 +2427,6 @@ export const en = {
         instructionsTitle: "Agent instructions",
         systemPromptSectionTitle: "System prompt",
         unavailable: "Connect to this host to manage tools & skills",
-      },
-      workspaces: {
-        pullRequestsTitle: "Pull requests",
-        unavailable: "Connect to this host to manage workspaces",
-      },
-      agents: {
-        unavailable: "Connect to this host to manage agents",
         idleRuntimeCleanup: {
           sectionTitle: "Idle runtime cleanup",
           sectionHint:
@@ -2445,6 +2438,13 @@ export const en = {
             saveTitle: "Unable to save idle runtime cleanup",
           },
         },
+      },
+      workspaces: {
+        pullRequestsTitle: "Pull requests",
+        unavailable: "Connect to this host to manage workspaces",
+      },
+      agents: {
+        unavailable: "Connect to this host to manage agents",
       },
       terminalDefaultShell: {
         sectionTitle: "Default shell",

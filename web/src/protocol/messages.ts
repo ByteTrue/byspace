@@ -341,10 +341,10 @@ export const MutableDaemonConfigSchema = z
     providers: z.record(z.string(), MutableDaemonProviderConfigSchema).default({}),
     metadataGeneration: MutableMetadataGenerationConfigSchema.default({ providers: [] }),
     autoArchiveAfterMerge: z.boolean().default(false),
-    // Flat on the wire; the daemon nests it under `agents` on disk. Optional
-    // with no default so an older daemon that never sends the key reads as
-    // undefined and the app mirrors the daemon rule: on unless explicitly off.
-    idleRuntimeCleanup: z.boolean().optional(),
+    // Flat on the wire; the daemon nests it under `agents` on disk. Required:
+    // the daemon always sends it, defaulting to true, so a view without the key
+    // is a malformed config rather than a daemon that predates the setting.
+    idleRuntimeCleanup: z.boolean(),
     terminalAgentHooks: TerminalAgentHookSettingsSchema.optional(),
     appendSystemPrompt: z.string().default(""),
     terminalProfiles: z.array(TerminalProfileSchema).optional(),

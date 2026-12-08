@@ -59,6 +59,7 @@ describe("chief protocol schemas & labels", () => {
 
   it("parses MutableDaemonConfig.chief defaults and patches", () => {
     const config = MutableDaemonConfigSchema.parse({
+      idleRuntimeCleanup: true,
       chief: {
         provider: "pi",
         model: "anthropic/claude-sonnet-4-6",

@@ -343,9 +343,12 @@ export function HostToolsPage({ serverId }: { serverId: string }) {
   return (
     <div className="flex flex-col">
       {isConnected ? (
-        <SettingsSection title={t("settings.host.tools.systemPromptSectionTitle")}>
-          <AppendSystemPromptCard serverId={serverId} />
-        </SettingsSection>
+        <>
+          <SettingsSection title={t("settings.host.tools.systemPromptSectionTitle")}>
+            <AppendSystemPromptCard serverId={serverId} />
+          </SettingsSection>
+          <IdleRuntimeCleanupSection serverId={serverId} />
+        </>
       ) : (
         <ItemGroup className="items-center p-4">
           <span className="text-sm leading-[normal] text-muted-foreground">
@@ -511,7 +514,6 @@ export function HostAgentsPage({ serverId }: { serverId: string }) {
       <AgentSkillsSection serverId={serverId} />
       <TerminalProfilesSection serverId={serverId} />
       <AgentProfilesSection serverId={serverId} />
-      <IdleRuntimeCleanupSection serverId={serverId} />
       <ChiefRoutingSection serverId={serverId} />
       <MetadataGenerationPage serverId={serverId} />
       <AddProviderSection serverId={serverId} />

@@ -4,6 +4,7 @@ import { MutableDaemonConfigPatchSchema, MutableDaemonConfigSchema } from "./mes
 const baseConfig = {
   providers: {},
   metadataGeneration: { providers: [] },
+  idleRuntimeCleanup: true,
 };
 
 describe("terminal agent hook provider settings", () => {

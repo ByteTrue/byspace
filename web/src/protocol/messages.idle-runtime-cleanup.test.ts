@@ -4,6 +4,7 @@ import { MutableDaemonConfigPatchSchema, MutableDaemonConfigSchema } from "./mes
 const baseConfig = {
   providers: {},
   metadataGeneration: { providers: [] },
+  idleRuntimeCleanup: true,
 };
 
 describe("idle runtime cleanup daemon setting", () => {
@@ -15,18 +16,21 @@ describe("idle runtime cleanup daemon setting", () => {
     const patch = MutableDaemonConfigPatchSchema.parse({ idleRuntimeCleanup: true });
 
     // Declared keys, not unknown passthrough keys: the settings card reads and writes them by name.
-    const fromConfig: boolean | undefined = parsed.idleRuntimeCleanup;
+    const fromConfig: boolean = parsed.idleRuntimeCleanup;
     const fromPatch: boolean | undefined = patch.idleRuntimeCleanup;
 
     expect(fromConfig).toBe(false);
     expect(fromPatch).toBe(true);
   });
 
-  it("leaves the key undefined when the daemon does not send it", () => {
-    const parsed = MutableDaemonConfigSchema.parse(baseConfig);
+  it("requires the key in the config view but not in a patch", () => {
+    // The daemon always sends it, so a view without the key is malformed. A
+    // patch leaves a setting the user did not touch alone.
+    const withoutKey = { providers: {}, metadataGeneration: { providers: [] } };
     const patch = MutableDaemonConfigPatchSchema.parse({});
 
-    expect(parsed.idleRuntimeCleanup).toBeUndefined();
+    expect(MutableDaemonConfigSchema.safeParse(baseConfig).success).toBe(true);
+    expect(MutableDaemonConfigSchema.safeParse(withoutKey).success).toBe(false);
     expect(patch.idleRuntimeCleanup).toBeUndefined();
   });
 

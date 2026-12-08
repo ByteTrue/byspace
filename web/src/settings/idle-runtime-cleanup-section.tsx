@@ -1,26 +1,17 @@
-import type { MutableDaemonConfig, MutableDaemonConfigPatch } from "@/protocol/messages";
 import { CircleAlert } from "lucide-react";
 import { useCallback, useState, type ReactElement } from "react";
 import { useTranslation } from "react-i18next";
 import { SettingsSection } from "@/components/settings/headings/settings-section";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
 import { toErrorMessage } from "@/lib/error-messages";
+import {
+  buildIdleRuntimeCleanupPatch,
+  isIdleRuntimeCleanupEnabled,
+} from "@/settings/idle-runtime-cleanup";
 import { Alert, AlertDescription, AlertTitle } from "@/ui/alert";
 import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/ui/item";
 import { Spinner } from "@/ui/spinner";
 import { Switch } from "@/ui/switch";
-
-/**
- * The daemon collects idle runtimes unless the setting is explicitly false, so an
- * absent key — an older daemon, or a view that never carried it — reads as on.
- */
-export function isIdleRuntimeCleanupEnabled(config: MutableDaemonConfig | null): boolean {
-  return config?.idleRuntimeCleanup !== false;
-}
-
-export function buildIdleRuntimeCleanupPatch(enabled: boolean): MutableDaemonConfigPatch {
-  return { idleRuntimeCleanup: enabled };
-}
 
 export function IdleRuntimeCleanupSection({ serverId }: { serverId: string }): ReactElement {
   const { t } = useTranslation();
@@ -51,8 +42,8 @@ export function IdleRuntimeCleanupSection({ serverId }: { serverId: string }): R
   if (isConfigLoading && !config) {
     return (
       <SettingsSection
-        title={t("settings.host.agents.idleRuntimeCleanup.sectionTitle")}
-        info={t("settings.host.agents.idleRuntimeCleanup.sectionHint")}
+        title={t("settings.host.tools.idleRuntimeCleanup.sectionTitle")}
+        info={t("settings.host.tools.idleRuntimeCleanup.sectionHint")}
         testID="idle-runtime-cleanup-section"
       >
         <div
@@ -67,23 +58,23 @@ export function IdleRuntimeCleanupSection({ serverId }: { serverId: string }): R
 
   return (
     <SettingsSection
-      title={t("settings.host.agents.idleRuntimeCleanup.sectionTitle")}
-      info={t("settings.host.agents.idleRuntimeCleanup.sectionHint")}
+      title={t("settings.host.tools.idleRuntimeCleanup.sectionTitle")}
+      info={t("settings.host.tools.idleRuntimeCleanup.sectionHint")}
       testID="idle-runtime-cleanup-section"
     >
       <ItemGroup data-testid="idle-runtime-cleanup-card">
         <Item variant="outline">
           <ItemContent>
-            <ItemTitle>{t("settings.host.agents.idleRuntimeCleanup.title")}</ItemTitle>
+            <ItemTitle>{t("settings.host.tools.idleRuntimeCleanup.title")}</ItemTitle>
             <ItemDescription>
-              {t("settings.host.agents.idleRuntimeCleanup.description")}
+              {t("settings.host.tools.idleRuntimeCleanup.description")}
             </ItemDescription>
           </ItemContent>
           <Switch
             checked={isIdleRuntimeCleanupEnabled(config)}
             onCheckedChange={handleCheckedChange}
             disabled={isSaving}
-            aria-label={t("settings.host.agents.idleRuntimeCleanup.title")}
+            aria-label={t("settings.host.tools.idleRuntimeCleanup.title")}
             data-testid="idle-runtime-cleanup-switch"
           />
         </Item>
@@ -92,7 +83,7 @@ export function IdleRuntimeCleanupSection({ serverId }: { serverId: string }): R
       {saveError ? (
         <Alert variant="destructive" data-testid="idle-runtime-cleanup-save-error">
           <CircleAlert />
-          <AlertTitle>{t("settings.host.agents.idleRuntimeCleanup.errors.saveTitle")}</AlertTitle>
+          <AlertTitle>{t("settings.host.tools.idleRuntimeCleanup.errors.saveTitle")}</AlertTitle>
           <AlertDescription>{saveError}</AlertDescription>
         </Alert>
       ) : null}

@@ -40,6 +40,7 @@ const daemonConfig: MutableDaemonConfig = {
   providers: {},
   metadataGeneration: { providers: [] },
   autoArchiveAfterMerge: false,
+  idleRuntimeCleanup: true,
   appendSystemPrompt: "",
 };
 

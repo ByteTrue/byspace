@@ -10,6 +10,7 @@ import { WSOutboundMessageSchema as GeneratedWSOutboundMessageSchema } from "./g
 const baseConfig = {
   providers: {},
   metadataGeneration: { providers: [] },
+  idleRuntimeCleanup: true,
 };
 
 const chiefStatus = {

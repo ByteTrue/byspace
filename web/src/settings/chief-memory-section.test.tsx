@@ -204,6 +204,7 @@ function daemonConfig(chief?: ChiefConfig): MutableDaemonConfig {
     providers: {},
     metadataGeneration: { providers: [] },
     autoArchiveAfterMerge: false,
+    idleRuntimeCleanup: true,
     appendSystemPrompt: "",
     ...(chief ? { chief } : {}),
   };

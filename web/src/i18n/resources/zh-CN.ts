@@ -2389,13 +2389,6 @@ export const zhCN: TranslationResources = {
         instructionsTitle: "Agent 指令",
         systemPromptSectionTitle: "系统提示词",
         unavailable: "连接到这个 Host 以管理工具与技能",
-      },
-      workspaces: {
-        pullRequestsTitle: "拉取请求",
-        unavailable: "连接到这个 Host 以管理 Workspace",
-      },
-      agents: {
-        unavailable: "连接到这个 Host 以管理 Agent",
         idleRuntimeCleanup: {
           sectionTitle: "空闲运行时清理",
           sectionHint: "关闭闲置满一小时的 Agent 运行时，Agent 会在下一条消息时重新启动。",
@@ -2406,6 +2399,13 @@ export const zhCN: TranslationResources = {
             saveTitle: "无法保存空闲运行时清理设置",
           },
         },
+      },
+      workspaces: {
+        pullRequestsTitle: "拉取请求",
+        unavailable: "连接到这个 Host 以管理 Workspace",
+      },
+      agents: {
+        unavailable: "连接到这个 Host 以管理 Agent",
       },
       terminalDefaultShell: {
         sectionTitle: "默认 shell",
