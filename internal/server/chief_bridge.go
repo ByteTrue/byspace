@@ -635,6 +635,9 @@ func (b *chiefBridge) handleTelegramPaired(userID string, chatID int64, sessionK
 }
 
 func (b *chiefBridge) OnAgentStreamItem(rec store.AgentRecord, item sdk.TimelineItem) {
+	if compactionLostContext(item) {
+		b.archiveCompactedAgent(rec)
+	}
 	b.mu.Lock()
 	st := b.streams[rec.ID]
 	tg := b.telegram
@@ -669,6 +672,25 @@ func (b *chiefBridge) OnAgentStreamItem(rec store.AgentRecord, item sdk.Timeline
 			}
 		}
 	}
+}
+
+// compactionLostContext reports whether the provider compacted a session because it ran out of
+// room. A manual compaction was archived before it ran, and a provider that reports no reason
+// gives the bridge nothing to act on.
+func compactionLostContext(item sdk.TimelineItem) bool {
+	if item.Type != "compaction" || item.Status != "completed" {
+		return false
+	}
+	return item.CompactionReason == "threshold" || item.CompactionReason == "overflow"
+}
+
+// archiveCompactedAgent checkpoints a Chief session whose provider compacted it on its own. The
+// archive runs in the background: the session keeps working while the archiver summarises.
+func (b *chiefBridge) archiveCompactedAgent(rec store.AgentRecord) {
+	if !b.isHomeAgent(rec) || rec.Labels[agentlabels.ChiefEphemeralSessionLabel] == "true" {
+		return
+	}
+	b.archiveAgentInBackground(rec)
 }
 
 func (b *chiefBridge) flushTelegramPreview(tg *chief.TelegramPlatform, st *chiefTelegramStream, content string, force bool) {
@@ -1037,6 +1059,9 @@ func (b *chiefBridge) handleTelegramCommand(p chiefCommandPlatform, msg *chief.T
 		return true
 
 	case "/new":
+		// The checkpoint of the session we are leaving is archived in the background: /new must
+		// not wait for the archiver, and the new session starts right away.
+		b.archiveSessionInBackground(msg.SessionKey)
 		sideRec, err := b.createSideAgent(msg.SessionKey, rawArgs)
 		if err != nil || sideRec == nil {
 			_ = p.Reply(ctx, msg.ReplyCtx, "❌ Failed to create side session: "+err.Error())
@@ -1526,8 +1551,38 @@ func (b *chiefBridge) archiveSession(mp *managedPi, rec *store.AgentRecord) erro
 		sessionKey = "main"
 	}
 	archiver := chief.NewArchiver(b.workspaceDir(), runner)
-	_, err := archiver.Archive(rec.ID, sessionKey, chiefTranscript(mp.session.Timeline()))
+	// The timeline is read inside the archiver's per-session lock: an archive that starts while
+	// another one is running has to see what that one archived, not a copy taken before it.
+	_, err := archiver.ArchiveLive(rec.ID, sessionKey, func() []chief.TranscriptMessage {
+		return chiefTranscript(mp.session.Timeline())
+	})
 	return err
+}
+
+// archiveSessionInBackground starts archiving the session a key points at and returns at once.
+// The caller is leaving that session, so the archive must not delay it; the archiver's own
+// per-session guard keeps the checkpoints of one session in order.
+func (b *chiefBridge) archiveSessionInBackground(sessionKey string) {
+	rec, err := b.activeAgentForSessionKey(sessionKey)
+	if err != nil || rec == nil {
+		slog.Warn("chief: background archive skipped", "session_key", sessionKey, "err", err)
+		return
+	}
+	b.archiveAgentInBackground(*rec)
+}
+
+// archiveAgentInBackground archives one known Chief session without the caller waiting for it.
+func (b *chiefBridge) archiveAgentInBackground(rec store.AgentRecord) {
+	go func() {
+		mp, err := b.srv.ensureAgentLoaded(rec.ID)
+		if err != nil {
+			slog.Warn("chief: background archive failed", "agent", rec.ID, "err", err)
+			return
+		}
+		if err := b.archiveSession(mp, &rec); err != nil {
+			slog.Warn("chief: background archive failed", "agent", rec.ID, "err", err)
+		}
+	}()
 }
 
 // chiefTranscript keeps what was said: user and assistant text. Tool calls, reasoning and

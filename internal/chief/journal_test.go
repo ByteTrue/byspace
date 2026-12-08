@@ -2,7 +2,9 @@ package chief
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -130,5 +132,127 @@ func TestSaveDreamCursorLeavesWriteCursorAlone(t *testing.T) {
 	}
 	if pending, err := ReadJournalSinceCursor(ws, 1); err != nil || len(pending) != 0 {
 		t.Fatalf("entries after dream cursor = %#v, %v", pending, err)
+	}
+}
+
+// One checkpoint is one cursor. A checkpoint longer than the journal's per-entry cap is cut to
+// the cap with a visible marker, never split across two entries.
+func TestAppendCheckpointTruncatesOversizedEntry(t *testing.T) {
+	const entryCap = 64_000
+	ws := t.TempDir()
+	at := time.Date(2026, 12, 8, 15, 24, 0, 0, time.UTC)
+	oversized := strings.Repeat("记", entryCap+5_000)
+	cursor, err := AppendCheckpoint(ws, "main", oversized, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, err := ReadJournal(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Cursor != cursor {
+		t.Fatalf("an oversized checkpoint became %d entries: %#v", len(entries), entries)
+	}
+	kept := entries[0].Content
+	if got := len([]rune(kept)); got > entryCap {
+		t.Fatalf("entry holds %d characters, cap is %d", got, entryCap)
+	}
+	if !strings.HasSuffix(kept, "(truncated)") {
+		t.Fatalf("truncation is not visible in the entry: %q", kept[len(kept)-40:])
+	}
+	if !strings.HasPrefix(kept, strings.Repeat("记", 1_000)) {
+		t.Fatal("the head of the checkpoint was not kept")
+	}
+}
+
+// Retention trims the journal to the newest entries, but the dream cursor is a floor: an entry
+// Dream has not processed yet is never dropped, even when that leaves more than the limit.
+func TestJournalRetentionKeepsNewestAndNeverDropsUnprocessed(t *testing.T) {
+	const retained = 1_000
+	ws := t.TempDir()
+	at := time.Date(2026, 12, 8, 15, 24, 0, 0, time.UTC)
+	seed := func(from, to int) {
+		t.Helper()
+		var buf strings.Builder
+		for i := from; i <= to; i++ {
+			line, err := json.Marshal(JournalEntry{Cursor: i, Timestamp: at.Format(journalTimestampLayout), Content: fmt.Sprintf("checkpoint %d", i), SessionKey: "main"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			buf.Write(line)
+			buf.WriteByte('\n')
+		}
+		if err := os.MkdirAll(filepath.Dir(JournalPath(ws)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(JournalPath(ws), []byte(buf.String()), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	appendOne := func(i int) {
+		t.Helper()
+		if _, err := AppendCheckpoint(ws, "main", fmt.Sprintf("checkpoint %d", i), at); err != nil {
+			t.Fatalf("append %d: %v", i, err)
+		}
+	}
+	cursors := func() []int {
+		t.Helper()
+		entries, err := ReadJournal(ws)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := make([]int, len(entries))
+		for i, entry := range entries {
+			out[i] = entry.Cursor
+		}
+		return out
+	}
+	span := func(got []int) string {
+		if len(got) == 0 {
+			return "no entries"
+		}
+		return fmt.Sprintf("%d entries from cursor %d to %d", len(got), got[0], got[len(got)-1])
+	}
+
+	// Dream has processed nothing: every entry is still owed to Dream, so nothing may go.
+	seed(1, retained+5)
+	appendOne(retained + 6)
+	if got := cursors(); len(got) != retained+6 {
+		t.Fatalf("Dream has processed nothing but the journal holds %s, want all %d entries", span(got), retained+6)
+	}
+
+	// Dream processed the first five: the unprocessed floor wins over the entry limit.
+	if err := SaveDreamCursor(ws, 5); err != nil {
+		t.Fatal(err)
+	}
+	appendOne(retained + 7)
+	if got := cursors(); len(got) != retained+2 || got[0] != 6 || got[len(got)-1] != retained+7 {
+		t.Fatalf("after dream cursor 5 the journal holds %s, want %d entries from cursor 6 to %d", span(got), retained+2, retained+7)
+	}
+
+	// Dream processed most of it: the limit applies, and the newest entries stay with every
+	// unprocessed entry among them.
+	if err := SaveDreamCursor(ws, 900); err != nil {
+		t.Fatal(err)
+	}
+	appendOne(retained + 8)
+	got := cursors()
+	if len(got) != retained || got[0] != 9 || got[len(got)-1] != retained+8 {
+		t.Fatalf("after dream cursor 900 the journal holds %s, want %d entries from cursor 9 to %d", span(got), retained, retained+8)
+	}
+	for i := 1; i < len(got); i++ {
+		if got[i] != got[i-1]+1 {
+			t.Fatalf("cursors are not contiguous after retention: %d then %d", got[i-1], got[i])
+		}
+	}
+	pending, err := ReadJournalSinceCursor(ws, 900)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pending) != retained+8-900 {
+		t.Fatalf("Dream is owed %d entries, want %d", len(pending), retained+8-900)
+	}
+	if next, err := NextCursor(ws); err != nil || next != retained+9 {
+		t.Fatalf("next cursor after retention = %d, %v", next, err)
 	}
 }
