@@ -247,7 +247,7 @@ snapshot so a mixed edit can apply its live subset and still name the paths that
     modeId?: string,
     timezone?: string,              // IANA name; only schedules use it
     timezoneMode?: "auto" | "manual",
-    sessionTtlMinutes?: number,     // idle archive window; 0 disables; read alias idleCompactAfterMinutes
+    sessionTtlMinutes?: number,     // idle archive window; 0 disables
     telegram?: { enabled, token, allowFrom, defaultChatId, defaultSessionKey, groupReplyAll, showThinking, showTools },
     heartbeat?: { enabled: boolean, intervalMins: number },
     dream?: { enabled: boolean, intervalHours: number, cron?: string, modelOverride?: string }
@@ -495,22 +495,22 @@ The Chief agent's working directory and its memory. `chief.EnsureWorkspace` crea
 files from bundled templates and never overwrites an existing one; the context region in `AGENTS.md`
 is regenerated from the files below.
 
-| Path                                | Written by                | Notes                                                                          |
-| ----------------------------------- | ------------------------- | ------------------------------------------------------------------------------ |
-| `AGENTS.md`                         | BySpace                   | The region between the `BYCHIEF:CONTEXT` markers is generated; the rest is the user's. |
-| `SOUL.md`                           | Chief session, Dream      | Always in the context region when it has content.                              |
-| `USER.md`                           | Chief session, Dream      | In the context region unless it still equals the bundled template.             |
-| `HEARTBEAT.md`                      | User, Chief session       | Heartbeat prompt file; never in the context region.                            |
-| `memory/MEMORY.md`                  | Chief session, Dream      | Long-term memory; in the context region unless it still equals the template.   |
-| `memory/wiki/`                      | Chief session, Dream      | Reference pages; never in the context region.                                  |
-| `memory/scratchpad.md`              | Chief session             | Session notes; never journalled, committed, or in the context region.          |
-| `memory/history.jsonl`              | Runtime only              | Journal of checkpoints; a session write is blocked.                            |
-| `memory/.cursor`                    | Runtime only              | Cursor the next checkpoint takes.                                              |
-| `memory/.dream_cursor`              | Runtime only              | Last cursor Dream processed; also tracked by the memory repository.            |
-| `memory/.archive_position.json`     | Runtime only              | Per provider timeline, the last position the archiver consumed.                |
-| `.agents/skills/<name>/SKILL.md`    | Chief session, Dream      | Workspace skills; summarised in the context region.                            |
-| `prompts/dream.md`                  | User                      | Optional Dream prompt override.                                                |
-| `.git/`                             | Runtime                   | Tracks `SOUL.md`, `USER.md`, `memory/MEMORY.md`, `memory/wiki/` and `memory/.dream_cursor` only. |
+| Path                             | Written by           | Notes                                                                                            |
+| -------------------------------- | -------------------- | ------------------------------------------------------------------------------------------------ |
+| `AGENTS.md`                      | BySpace              | The region between the `BYCHIEF:CONTEXT` markers is generated; the rest is the user's.           |
+| `SOUL.md`                        | Chief session, Dream | Always in the context region when it has content.                                                |
+| `USER.md`                        | Chief session, Dream | In the context region unless it still equals the bundled template.                               |
+| `HEARTBEAT.md`                   | User, Chief session  | Heartbeat prompt file; never in the context region.                                              |
+| `memory/MEMORY.md`               | Chief session, Dream | Long-term memory; in the context region unless it still equals the template.                     |
+| `memory/wiki/`                   | Chief session, Dream | Reference pages; never in the context region.                                                    |
+| `memory/scratchpad.md`           | Chief session        | Session notes; never journalled, committed, or in the context region.                            |
+| `memory/history.jsonl`           | Runtime only         | Journal of checkpoints; a session write is blocked.                                              |
+| `memory/.cursor`                 | Runtime only         | Cursor the next checkpoint takes.                                                                |
+| `memory/.dream_cursor`           | Runtime only         | Last cursor Dream processed; also tracked by the memory repository.                              |
+| `memory/.archive_position.json`  | Runtime only         | Per provider timeline, the last position the archiver consumed.                                  |
+| `.agents/skills/<name>/SKILL.md` | Chief session, Dream | Workspace skills; summarised in the context region.                                              |
+| `prompts/dream.md`               | User                 | Optional Dream prompt override.                                                                  |
+| `.git/`                          | Runtime              | Tracks `SOUL.md`, `USER.md`, `memory/MEMORY.md`, `memory/wiki/` and `memory/.dream_cursor` only. |
 
 ---
 

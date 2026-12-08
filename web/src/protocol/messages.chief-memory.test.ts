@@ -36,7 +36,6 @@ describe("chief memory and archiving wire schema", () => {
       ...baseConfig,
       chief: {
         sessionTtlMinutes: 45,
-        idleCompactAfterMinutes: 30,
         timezone: "Asia/Shanghai",
         timezoneMode: "manual",
         dream: { enabled: true, cron: "0 3 * * *", modelOverride: "anthropic/claude-opus-4-6" },
@@ -45,7 +44,6 @@ describe("chief memory and archiving wire schema", () => {
 
     // Declared keys, not unknown passthrough keys: the settings card reads them by name.
     expect(parsed.chief?.sessionTtlMinutes).toBe(45);
-    expect(parsed.chief?.idleCompactAfterMinutes).toBe(30);
     expect(parsed.chief?.timezone).toBe("Asia/Shanghai");
     expect(parsed.chief?.timezoneMode).toBe("manual");
     expect(parsed.chief?.dream?.cron).toBe("0 3 * * *");
@@ -59,7 +57,6 @@ describe("chief memory and archiving wire schema", () => {
     });
 
     expect(parsed.chief?.sessionTtlMinutes).toBeUndefined();
-    expect(parsed.chief?.idleCompactAfterMinutes).toBeUndefined();
     expect(parsed.chief?.timezone).toBeUndefined();
     expect(parsed.chief?.timezoneMode).toBeUndefined();
     expect(parsed.chief?.dream?.cron).toBeUndefined();

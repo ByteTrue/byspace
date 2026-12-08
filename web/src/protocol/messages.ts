@@ -219,8 +219,6 @@ export const ChiefConfigSchema = z
     modeId: z.string().optional(),
     /** Minutes an idle session is kept before it is archived; 0 turns idle archiving off. */
     sessionTtlMinutes: z.number().optional(),
-    /** Accepted alias for sessionTtlMinutes. Read only: the card always writes the canonical key. */
-    idleCompactAfterMinutes: z.number().optional(),
     /** IANA zone name; empty means not pinned. */
     timezone: z.string().optional(),
     /** `auto` follows the host zone, `manual` pins `timezone`; absent means the daemon infers it. */

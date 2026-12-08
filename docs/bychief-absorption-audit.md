@@ -63,7 +63,7 @@
 
 ### 空闲归档与运行时回收
 
-- `chief.sessionTtlMinutes`（读取别名 `idleCompactAfterMinutes`，`0` 关闭）到期后，daemon 每分钟扫一次已加载的 Chief 会话：先写 checkpoint 并归档，成功后同步上下文区域并回收运行时；checkpoint 写不成的会话保留运行时。
+- `chief.sessionTtlMinutes`（`0` 关闭）到期后，daemon 每分钟扫一次已加载的 Chief 会话：先写 checkpoint 并归档，成功后同步上下文区域并回收运行时；checkpoint 写不成的会话保留运行时。
 - 空闲运行时回收（`internal/server/idlecleanup/idlecleanup.go`）在整族都合格且每个 provider 探针都允许时关闭空闲一小时的运行时；否决或探针失败会重新保护并重算整段空闲时间，没有探针的 provider 永不被回收。
 - `agents.idleRuntimeCleanup` 默认 `true`；Chief 会话始终可回收，这是它换上新上下文区域的机制。
 - 被回收的运行时是主动关闭：记录落在 `closed` 且没有 `lastError`，不标记失败或需要处理，读请求直接用 daemon 状态或会话文件回答（`internal/server/read_without_resume.go`）。
@@ -81,7 +81,7 @@
 - Chief 可使用 extends Pi/OpenCode 的派生 provider；不支持的协议回退到 Pi，与其他 Chief 配置路径一致。
 - `chief.providerOptions` 传递到通用 AgentConfig。OpenCode 的 plugin `agent` 与 permission/native mode 分开处理。
 - `chief.timezone` 与 `chief.timezoneMode`（`auto` 探测宿主时区，`manual` 加载 IANA 名称，未知时回退宿主时区并告警）只决定 cron 与 Dream 的触发时刻，不进上下文区域；只写 `timezone` 而不写 `timezoneMode` 视为手动。
-- `chief.sessionTtlMinutes` 与 `idleCompactAfterMinutes` 必须是非负整数；heartbeat 与 Dream 的间隔必须是正整数；Dream 的 `minEntries` 被忽略。
+- `chief.sessionTtlMinutes` 必须是非负整数；heartbeat 与 Dream 的间隔必须是正整数；Dream 的 `minEntries` 被忽略。
 - 清除 model、thinking 或 providerOptions 会同步清除主会话配置。
 - daemon 配置校验、Web 协议、公开 JSON Schema 和设置页使用同一组字段。
 - OpenCode v1/v2 都支持 native skills/commands；`/command` 与 `/skill` 的重复 skill 投影会去重。
