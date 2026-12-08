@@ -32,6 +32,7 @@ type Config struct {
 	Web          WebConfig    `json:"web"`
 	Vision       VisionConfig `json:"vision"`
 	Image        ImageConfig  `json:"image"`
+	Video        VideoConfig  `json:"video"`
 }
 
 // Capabilities are the Hub's switches. The serve process reads them once at start, so a change
@@ -148,7 +149,7 @@ func decode(data []byte) (*Config, error) {
 	if err := json.Unmarshal(trimmed, &fields); err != nil {
 		return nil, fmt.Errorf("decode fields: %w", err)
 	}
-	for _, name := range []string{"capabilities", "web", "vision", "image"} {
+	for _, name := range []string{"capabilities", "web", "vision", "image", "video"} {
 		if value, ok := fields[name]; ok && bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
 			return nil, fmt.Errorf("field %q must be an object, not null", name)
 		}
@@ -175,6 +176,9 @@ func validate(cfg *Config) error {
 		return fmt.Errorf("unsupported version %d (want %d)", cfg.Version, currentVersion)
 	}
 	if err := validateImage(cfg.Image); err != nil {
+		return err
+	}
+	if err := validateVideo(cfg.Video); err != nil {
 		return err
 	}
 	seen := make(map[string]bool)
