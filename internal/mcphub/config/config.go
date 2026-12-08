@@ -30,6 +30,7 @@ type Config struct {
 	Version      int          `json:"version"`
 	Capabilities Capabilities `json:"capabilities"`
 	Web          WebConfig    `json:"web"`
+	Image        ImageConfig  `json:"image"`
 }
 
 // Capabilities are the Hub's switches. The serve process reads them once at start, so a change
@@ -66,6 +67,7 @@ func Default() *Config {
 			Vendors: []string{"exa-free"},
 			APIKeys: make(map[string]string), BaseURLs: make(map[string]string),
 		},
+		Image: ImageConfig{Vendors: make(map[string]ImageVendor)},
 	}
 }
 
@@ -145,7 +147,7 @@ func decode(data []byte) (*Config, error) {
 	if err := json.Unmarshal(trimmed, &fields); err != nil {
 		return nil, fmt.Errorf("decode fields: %w", err)
 	}
-	for _, name := range []string{"capabilities", "web"} {
+	for _, name := range []string{"capabilities", "web", "image"} {
 		if value, ok := fields[name]; ok && bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
 			return nil, fmt.Errorf("field %q must be an object, not null", name)
 		}
@@ -170,6 +172,9 @@ func decode(data []byte) (*Config, error) {
 func validate(cfg *Config) error {
 	if cfg.Version != currentVersion {
 		return fmt.Errorf("unsupported version %d (want %d)", cfg.Version, currentVersion)
+	}
+	if err := validateImage(cfg.Image); err != nil {
+		return err
 	}
 	seen := make(map[string]bool)
 	for _, name := range cfg.Web.Vendors {
