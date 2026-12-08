@@ -1139,17 +1139,7 @@ func (b *chiefBridge) handleTelegramCommand(p chiefCommandPlatform, msg *chief.T
 		}
 		b.updateChiefConfigField("provider", pName)
 		if rec, _ := b.activeAgentForSessionKey(msg.SessionKey); rec != nil && rec.Provider != pName {
-			rec.Provider = pName
-			rec.Persistence = nil
-			rec.RuntimeInfo = nil
-			_ = b.srv.store.UpsertAgent(*rec)
-			b.srv.mu.Lock()
-			if mp := b.srv.agents[rec.ID]; mp != nil {
-				_ = mp.closeSession()
-				delete(b.srv.agents, rec.ID)
-			}
-			b.srv.mu.Unlock()
-			b.srv.broadcastAgentUpdate(*rec)
+			b.srv.switchAgentHarness(rec, pName)
 		}
 		_ = p.Reply(ctx, msg.ReplyCtx, fmt.Sprintf("✅ Default Chief harness set to `%s`.", pName))
 		return true

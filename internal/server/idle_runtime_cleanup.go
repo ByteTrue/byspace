@@ -367,9 +367,43 @@ func (s *Server) collectIdleRuntime(mp *managedPi, revalidate func() bool) bool 
 	rec.LastError = nil
 	mp.record = rec
 	s.mu.Unlock()
-	if err := s.store.UpsertAgent(rec); err != nil {
+	// Stamp the closed status onto the record that is actually stored. An agent that was archived or
+	// removed on disk while its runtime was closing must not be brought back by this write.
+	stored, err := s.store.GetAgent(agentID)
+	if err != nil || stored == nil || stored.ArchivedAt != nil {
+		slog.Warn("idle runtime cleanup: skipping the closed status, the stored agent changed", "agent", agentID, "err", err)
+		return true
+	}
+	stored.LastStatus = "closed"
+	stored.LastError = nil
+	if err := s.store.UpsertAgent(*stored); err != nil {
 		slog.Warn("idle runtime cleanup: could not store the closed status", "agent", agentID, "err", err)
 	}
-	s.broadcastAgentUpdate(rec)
+	s.broadcastAgentUpdate(*stored)
 	return true
+}
+
+// switchAgentHarness points an agent at another provider and stops its runtime, so the next message
+// launches the new harness.
+func (s *Server) switchAgentHarness(rec *store.AgentRecord, provider string) {
+	if rec == nil || rec.Provider == provider {
+		return
+	}
+	// The lifecycle gate waits for an idle collection that is already closing this runtime and keeps
+	// a new one away: a sweep that interleaved would write its own record, with the old provider and
+	// its persistence handle, over the switch. The session is closed outside the server mutex.
+	release := s.beginLifecycleMutation(rec.ID)
+	defer release()
+	rec.Provider = provider
+	rec.Persistence = nil
+	rec.RuntimeInfo = nil
+	_ = s.store.UpsertAgent(*rec)
+	s.mu.Lock()
+	mp := s.agents[rec.ID]
+	delete(s.agents, rec.ID)
+	s.mu.Unlock()
+	if mp != nil && mp.session != nil {
+		_ = mp.closeSession()
+	}
+	s.broadcastAgentUpdate(*rec)
 }

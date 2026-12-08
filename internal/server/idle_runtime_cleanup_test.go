@@ -1070,3 +1070,215 @@ func TestPromptAdmittedThroughTheHandlerKeepsTheRuntime(t *testing.T) {
 		t.Fatal("the handler never returned")
 	}
 }
+
+// Archiving a parent while one of its children is being collected waits for the collection. The
+// child has to end up archived: a sweep that wrote its own closed record afterwards would bring
+// the child back as a live agent.
+func TestCascadeArchiveWaitsForAnInFlightIdleCollection(t *testing.T) {
+	f := newIdleFixture(t)
+	srv := f.srv
+	parent := idleTestAgentRecord(f.ws, "agent_parent", "pi", f.clock.Now())
+	if err := srv.store.UpsertAgent(parent); err != nil {
+		t.Fatal(err)
+	}
+	child, sess := f.piRuntime(t, "agent_child", 2*time.Hour)
+	child.record.Labels = map[string]string{ParentAgentIDLabel: parent.ID}
+	if err := srv.store.UpsertAgent(child.record); err != nil {
+		t.Fatal(err)
+	}
+	closeGate := make(chan struct{})
+	releaseClose := sync.OnceFunc(func() { close(closeGate) })
+	defer releaseClose()
+	sess.closeHook = func() { <-closeGate }
+
+	sweepDone := make(chan struct{})
+	go func() {
+		srv.idleCleanup.Sweep()
+		close(sweepDone)
+	}()
+	waitForCondition(t, 2*time.Second, func() bool { return sess.closeCount() == 1 }, "the collection to start closing")
+
+	cascadeDone := make(chan struct{})
+	go func() {
+		srv.cascadeArchiveChildren(parent.ID)
+		close(cascadeDone)
+	}()
+	select {
+	case <-cascadeDone:
+		t.Fatal("the cascade archived the child while its runtime was being collected")
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	releaseClose()
+	select {
+	case <-sweepDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the sweep never finished")
+	}
+	select {
+	case <-cascadeDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the cascade never finished")
+	}
+	stored, err := srv.store.GetAgent(child.record.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.ArchivedAt == nil {
+		t.Fatal("the collected child is not archived: the sweep wrote its own record over the archived one")
+	}
+	if got := sess.closeCount(); got != 1 {
+		t.Fatalf("close calls = %d, want 1", got)
+	}
+}
+
+// Switching a Chief session to another harness while its runtime is being collected waits for the
+// collection, and the switch survives: the stored record keeps the new provider and no persistence
+// handle, and the collected session is not closed twice.
+func TestHarnessSwitchWaitsForAnInFlightIdleCollection(t *testing.T) {
+	f := newIdleFixture(t)
+	srv := f.srv
+	mp, sess := f.piRuntime(t, "agent_harness", 2*time.Hour)
+	closeGate := make(chan struct{})
+	releaseClose := sync.OnceFunc(func() { close(closeGate) })
+	defer releaseClose()
+	sess.closeHook = func() { <-closeGate }
+
+	sweepDone := make(chan struct{})
+	go func() {
+		srv.idleCleanup.Sweep()
+		close(sweepDone)
+	}()
+	waitForCondition(t, 2*time.Second, func() bool { return sess.closeCount() == 1 }, "the collection to start closing")
+
+	rec := mp.record
+	switchDone := make(chan struct{})
+	go func() {
+		srv.switchAgentHarness(&rec, "opencode")
+		close(switchDone)
+	}()
+	select {
+	case <-switchDone:
+		t.Fatal("the harness switch ran while the runtime was being collected")
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	releaseClose()
+	select {
+	case <-sweepDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the sweep never finished")
+	}
+	select {
+	case <-switchDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the harness switch never finished")
+	}
+	stored, err := srv.store.GetAgent(rec.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.Provider != "opencode" {
+		t.Fatalf("stored provider = %q, want opencode: the sweep wrote its own record over the switch", stored.Provider)
+	}
+	if stored.Persistence != nil {
+		t.Fatal("the switch did not clear the persistence handle")
+	}
+	if got := sess.closeCount(); got != 1 {
+		t.Fatalf("close calls = %d, want 1", got)
+	}
+}
+
+// Tearing a workspace down while one of its agents is being collected waits for the collection, and
+// the agent stays archived afterwards.
+func TestWorkspaceTeardownWaitsForAnInFlightIdleCollection(t *testing.T) {
+	f := newIdleFixture(t)
+	srv := f.srv
+	mp, sess := f.piRuntime(t, "agent_teardown", 2*time.Hour)
+	closeGate := make(chan struct{})
+	releaseClose := sync.OnceFunc(func() { close(closeGate) })
+	defer releaseClose()
+	sess.closeHook = func() { <-closeGate }
+
+	sweepDone := make(chan struct{})
+	go func() {
+		srv.idleCleanup.Sweep()
+		close(sweepDone)
+	}()
+	waitForCondition(t, 2*time.Second, func() bool { return sess.closeCount() == 1 }, "the collection to start closing")
+
+	teardownDone := make(chan struct{})
+	go func() {
+		srv.teardownArchivedWorkspaceLocal(f.ws.WorkspaceID, f.clock.Now().Format(time.RFC3339Nano))
+		close(teardownDone)
+	}()
+	select {
+	case <-teardownDone:
+		t.Fatal("the teardown archived the agent while its runtime was being collected")
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	releaseClose()
+	select {
+	case <-sweepDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the sweep never finished")
+	}
+	select {
+	case <-teardownDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the teardown never finished")
+	}
+	stored, err := srv.store.GetAgent(mp.record.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.ArchivedAt == nil {
+		t.Fatal("the collected agent is not archived: the sweep wrote its own record over the archived one")
+	}
+	if got := sess.closeCount(); got != 1 {
+		t.Fatalf("close calls = %d, want 1", got)
+	}
+}
+
+// A collection never resurrects an agent that was archived on disk while its runtime was closing:
+// the closed status is only stamped onto the record that is actually stored.
+func TestIdleCollectionDoesNotResurrectAnArchivedRecord(t *testing.T) {
+	f := newIdleFixture(t)
+	srv := f.srv
+	mp, sess := f.piRuntime(t, "agent_archived_mid_close", 2*time.Hour)
+	closeGate := make(chan struct{})
+	releaseClose := sync.OnceFunc(func() { close(closeGate) })
+	defer releaseClose()
+	sess.closeHook = func() { <-closeGate }
+
+	sweepDone := make(chan struct{})
+	go func() {
+		srv.idleCleanup.Sweep()
+		close(sweepDone)
+	}()
+	waitForCondition(t, 2*time.Second, func() bool { return sess.closeCount() == 1 }, "the collection to start closing")
+
+	stored, err := srv.store.GetAgent(mp.record.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archived := store.BuildArchivedAgentRecord(*stored, f.clock.Now().Format(time.RFC3339Nano))
+	if err := srv.store.UpsertAgent(archived); err != nil {
+		t.Fatal(err)
+	}
+
+	releaseClose()
+	select {
+	case <-sweepDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the sweep never finished")
+	}
+	after, err := srv.store.GetAgent(mp.record.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.ArchivedAt == nil {
+		t.Fatal("the sweep resurrected an archived agent by writing its own closed record")
+	}
+}
