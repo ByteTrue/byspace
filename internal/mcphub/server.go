@@ -9,6 +9,7 @@ package mcphub
 import (
 	"context"
 	"strings"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -26,6 +27,11 @@ type Server struct {
 	home         string
 	version      string
 	capabilities config.Capabilities
+
+	// generationWait is how long a generation tool call waits before answering with a task id;
+	// generationProgress is how often a waiting call reports progress.
+	generationWait     time.Duration
+	generationProgress time.Duration
 }
 
 // New reads the capability switches from the home's Hub config. They stay fixed for the
@@ -36,7 +42,10 @@ func New(home, version string) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Server{home: home, version: version, capabilities: cfg.Capabilities}, nil
+	return &Server{
+		home: home, version: version, capabilities: cfg.Capabilities,
+		generationWait: defaultGenerationWait, generationProgress: defaultGenerationProgress,
+	}, nil
 }
 
 // Serve runs the MCP session over transport until the client disconnects or ctx ends.
@@ -46,12 +55,21 @@ func (s *Server) Serve(ctx context.Context, transport mcp.Transport) error {
 	if s.capabilities.WebSearch {
 		instructions = append(instructions, webSearchInstructions)
 	}
+	if s.capabilities.Image {
+		instructions = append(instructions, imageInstructions)
+	}
 	server := mcp.NewServer(
 		&mcp.Implementation{Name: ServerName, Title: Title, Description: description, Version: s.version},
 		&mcp.ServerOptions{HasTools: true, Instructions: strings.Join(instructions, "\n")},
 	)
 	if s.capabilities.WebSearch {
 		s.addWebTools(server)
+	}
+	if s.capabilities.Image {
+		jobs := newGenerationManager(ctx, s.generationWait)
+		jobs.progressEvery = s.generationProgress
+		defer jobs.Close()
+		s.addImageTools(server, jobs)
 	}
 	return server.Run(ctx, transport)
 }
