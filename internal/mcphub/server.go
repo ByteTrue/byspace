@@ -1,5 +1,5 @@
 // Package mcphub is the MCP Hub: an MCP server over stdio that gives local agents BySpace's
-// capabilities (Web search; Vision and Image follow) without a daemon route.
+// capabilities (Vision and Web search; Image follows) without a daemon route.
 //
 // Adapted from Satchel's internal/mcpserver/server.go, which follows Magpie's MCP tools
 // (internal/mcp/ in github.com/magpie-sh/magpie). Tool names, input schemas, defaults and
@@ -52,6 +52,9 @@ func New(home, version string) (*Server, error) {
 func (s *Server) Serve(ctx context.Context, transport mcp.Transport) error {
 	description := Description(s.capabilities)
 	instructions := []string{description}
+	if s.capabilities.Vision {
+		instructions = append(instructions, visionInstructions)
+	}
 	if s.capabilities.WebSearch {
 		instructions = append(instructions, webSearchInstructions)
 	}
@@ -62,6 +65,9 @@ func (s *Server) Serve(ctx context.Context, transport mcp.Transport) error {
 		&mcp.Implementation{Name: ServerName, Title: Title, Description: description, Version: s.version},
 		&mcp.ServerOptions{HasTools: true, Instructions: strings.Join(instructions, "\n")},
 	)
+	if s.capabilities.Vision {
+		s.addVisionTools(server)
+	}
 	if s.capabilities.WebSearch {
 		s.addWebTools(server)
 	}

@@ -30,6 +30,7 @@ type Config struct {
 	Version      int          `json:"version"`
 	Capabilities Capabilities `json:"capabilities"`
 	Web          WebConfig    `json:"web"`
+	Vision       VisionConfig `json:"vision"`
 	Image        ImageConfig  `json:"image"`
 }
 
@@ -147,7 +148,7 @@ func decode(data []byte) (*Config, error) {
 	if err := json.Unmarshal(trimmed, &fields); err != nil {
 		return nil, fmt.Errorf("decode fields: %w", err)
 	}
-	for _, name := range []string{"capabilities", "web", "image"} {
+	for _, name := range []string{"capabilities", "web", "vision", "image"} {
 		if value, ok := fields[name]; ok && bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
 			return nil, fmt.Errorf("field %q must be an object, not null", name)
 		}
@@ -206,7 +207,7 @@ func validate(cfg *Config) error {
 			return err
 		}
 	}
-	return nil
+	return validateVision(cfg.Vision)
 }
 
 func supportedWebVendor(name string) bool {

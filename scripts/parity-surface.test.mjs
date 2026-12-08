@@ -43,7 +43,7 @@ test("the extractors actually find a surface", () => {
   );
   assert.deepEqual(
     [...goMcpTools(root)].sort(),
-    ["generate_image", "generation_result", "web_fetch", "web_search"],
+    ["analyze_image", "generate_image", "generation_result", "web_fetch", "web_search"],
     "Go's MCP surface is not the MCP Hub's tools",
   );
   assert.ok(

@@ -17,7 +17,7 @@ Upstream files whose code, prompts, tool metadata, or visible text are represent
 - Web search and fetch: `internal/gateway/search_api.go`, `internal/gateway/search_mcp.go`, `internal/gateway/searchopts.go`, `internal/gateway/search_fetch.go`, `internal/provider/search_api.go`.
 - Network safety: `internal/gateway/image_fetch_guard.go`, `internal/netguard/netguard.go`.
 
-The 2026-12-01 alignment baseline added or updated, among other things, the two vision system prompts, image resolution/complexity metadata and tier mapping, Ark/DashScope/OpenRouter/Gemini payload fields, image/video result and pending text, video busy backoff and resumability, web search count/scope and `pagesSaid` text, the You/DeepSeek/Volcengine/WSA/TinyFish search protocols, fake-IP proxy handling, and MCP progress notifications. Local adaptations live under `internal/mcphub`: `websearch`, `webfetch`, and `netguard` so far, with the Vision and Image capabilities following as they are ported.
+The 2026-12-01 alignment baseline added or updated, among other things, the two vision system prompts, image resolution/complexity metadata and tier mapping, Ark/DashScope/OpenRouter/Gemini payload fields, image/video result and pending text, video busy backoff and resumability, web search count/scope and `pagesSaid` text, the You/DeepSeek/Volcengine/WSA/TinyFish search protocols, fake-IP proxy handling, and MCP progress notifications. Local adaptations live under `internal/mcphub`: `websearch`, `webfetch`, `netguard`, `vision`, and `localfile` so far, with the Image capability following as it is ported.
 
 Copied source files identify their upstream paths. Modifications replace Magpie's gateway/provider registry with the MCP Hub's narrow configuration and HTTP boundaries.
 
