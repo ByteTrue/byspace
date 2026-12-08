@@ -165,12 +165,10 @@ func TestChiefPromptPathsWriteNoJournal(t *testing.T) {
 func TestChiefArchiverLaunchesToollessPiInEmptyDirectory(t *testing.T) {
 	bridge, _, _, _, _ := newChiefArchiveFixture(t)
 	var captured providers.LaunchConfig
-	original := startProviderSession
-	startProviderSession = func(cfg providers.LaunchConfig) (providers.ManagedSession, error) {
+	bridge.srv.startProviderSession = func(cfg providers.LaunchConfig) (providers.ManagedSession, error) {
 		captured = cfg
 		return providers.StartMockSession(providers.MockLaunchOptions{Cwd: cfg.Cwd}), nil
 	}
-	t.Cleanup(func() { startProviderSession = original })
 
 	rec, cleanup, err := bridge.newArchiverAgent()
 	if err != nil {
@@ -366,12 +364,10 @@ func TestChiefCompactionEndWithoutProviderReasonDoesNotArchive(t *testing.T) {
 func TestChiefSessionLaunchProtectsTheJournalFiles(t *testing.T) {
 	bridge, _, _, _, _ := newChiefArchiveFixture(t)
 	var captured []providers.LaunchConfig
-	original := startProviderSession
-	startProviderSession = func(cfg providers.LaunchConfig) (providers.ManagedSession, error) {
+	bridge.srv.startProviderSession = func(cfg providers.LaunchConfig) (providers.ManagedSession, error) {
 		captured = append(captured, cfg)
 		return providers.StartMockSession(providers.MockLaunchOptions{Cwd: cfg.Cwd}), nil
 	}
-	t.Cleanup(func() { startProviderSession = original })
 
 	side, err := bridge.createSideAgent("telegram:2", "side")
 	if err != nil || side == nil {

@@ -181,11 +181,7 @@ const idleChiefCheckpoint = "[durable] the database is Postgres"
 func newIdleChiefFixture(t *testing.T) *idleChiefFixture {
 	t.Helper()
 	// The server starts its own sweep goroutine; keep it away from the injected clock.
-	previousInterval := chiefIdleSweepInterval
-	chiefIdleSweepInterval = time.Hour
-	t.Cleanup(func() { chiefIdleSweepInterval = previousInterval })
-
-	srv, err := New(Options{HomeDir: t.TempDir(), Version: "test"})
+	srv, err := New(Options{HomeDir: t.TempDir(), Version: "test", ChiefIdleSweepInterval: time.Hour})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -395,12 +391,10 @@ func TestIdleChiefArchiveNeverWakesASessionThatIsNotLoaded(t *testing.T) {
 	delete(f.srv.agents, f.rec.ID)
 	f.srv.mu.Unlock()
 
-	previous := startProviderSession
-	startProviderSession = func(providers.LaunchConfig) (providers.ManagedSession, error) {
+	f.srv.startProviderSession = func(providers.LaunchConfig) (providers.ManagedSession, error) {
 		t.Error("the idle sweep loaded a session")
 		return nil, errors.New("unexpected launch")
 	}
-	t.Cleanup(func() { startProviderSession = previous })
 
 	f.sweep()
 	f.sweepAfter(time.Hour)
@@ -673,11 +667,7 @@ func goroutineWaitingInsideArchiver() bool {
 }
 
 func TestChiefIdleSweepRunsFromTheServerAndStopsOnClose(t *testing.T) {
-	previousInterval := chiefIdleSweepInterval
-	chiefIdleSweepInterval = 5 * time.Millisecond
-	t.Cleanup(func() { chiefIdleSweepInterval = previousInterval })
-
-	srv, err := New(Options{HomeDir: t.TempDir(), Version: "test"})
+	srv, err := New(Options{HomeDir: t.TempDir(), Version: "test", ChiefIdleSweepInterval: 5 * time.Millisecond})
 	if err != nil {
 		t.Fatal(err)
 	}

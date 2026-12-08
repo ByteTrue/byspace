@@ -49,6 +49,10 @@ type chiefBridge struct {
 	contextDirty map[string]bool
 	// archiveRunner runs one tool-less archiver turn. Nil uses the real throwaway Pi session.
 	archiveRunner func(prompt string) (string, error)
+	// idleSweepInterval is how often the server looks for Chief sessions that have gone idle.
+	// newChiefBridge sets the one-minute default; a test shortens it through Options or on the
+	// bridge it built.
+	idleSweepInterval time.Duration
 }
 
 type chiefTurnResult struct {
@@ -83,11 +87,12 @@ type chiefTelegramStream struct {
 
 func newChiefBridge(srv *Server) *chiefBridge {
 	b := &chiefBridge{
-		srv:          srv,
-		streams:      make(map[string]*chiefTelegramStream),
-		now:          time.Now,
-		lastActivity: make(map[string]time.Time),
-		contextDirty: make(map[string]bool),
+		srv:               srv,
+		streams:           make(map[string]*chiefTelegramStream),
+		now:               time.Now,
+		lastActivity:      make(map[string]time.Time),
+		contextDirty:      make(map[string]bool),
+		idleSweepInterval: time.Minute,
 	}
 	return b
 }

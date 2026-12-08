@@ -672,12 +672,10 @@ func TestNextPromptResumesTheDurableSessionWithItsHistory(t *testing.T) {
 
 	resumed := newIdleStubPiSession()
 	var handle string
-	original := startProviderSession
-	startProviderSession = func(cfg providers.LaunchConfig) (providers.ManagedSession, error) {
+	srv.startProviderSession = func(cfg providers.LaunchConfig) (providers.ManagedSession, error) {
 		handle = cfg.SessionHandle
 		return resumed, nil
 	}
-	t.Cleanup(func() { startProviderSession = original })
 
 	next, err := srv.admitPrompt(rec.ID)
 	if err != nil {
@@ -713,9 +711,7 @@ func TestIdleCollectionKeepsTheClosedAgentNotRedWhenTheProviderReportsExit(t *te
 		t.Fatal(err)
 	}
 	sess := newIdleStubPiSession()
-	original := startProviderSession
-	startProviderSession = func(providers.LaunchConfig) (providers.ManagedSession, error) { return sess, nil }
-	t.Cleanup(func() { startProviderSession = original })
+	srv.startProviderSession = func(providers.LaunchConfig) (providers.ManagedSession, error) { return sess, nil }
 	if _, err := srv.ensureAgentLoaded(rec.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -833,15 +829,13 @@ func TestPromptDuringCollectionWaitsForReleaseAndResumesOnce(t *testing.T) {
 	var launchMu sync.Mutex
 	launches := 0
 	var handles []string
-	original := startProviderSession
-	startProviderSession = func(cfg providers.LaunchConfig) (providers.ManagedSession, error) {
+	srv.startProviderSession = func(cfg providers.LaunchConfig) (providers.ManagedSession, error) {
 		launchMu.Lock()
 		launches++
 		handles = append(handles, cfg.SessionHandle)
 		launchMu.Unlock()
 		return resumed, nil
 	}
-	t.Cleanup(func() { startProviderSession = original })
 
 	mp, sess := f.piRuntime(t, "agent_collecting", 2*time.Hour)
 	closeGate := make(chan struct{})
@@ -990,14 +984,12 @@ func TestRestartAfterACollectionResumesInsteadOfClosingTwice(t *testing.T) {
 	resumed := newIdleStubPiSession()
 	var launchMu sync.Mutex
 	launches := 0
-	original := startProviderSession
-	startProviderSession = func(cfg providers.LaunchConfig) (providers.ManagedSession, error) {
+	srv.startProviderSession = func(cfg providers.LaunchConfig) (providers.ManagedSession, error) {
 		launchMu.Lock()
 		launches++
 		launchMu.Unlock()
 		return resumed, nil
 	}
-	t.Cleanup(func() { startProviderSession = original })
 
 	mp, sess := f.piRuntime(t, "agent_restart", 2*time.Hour)
 	sess.mu.Lock()

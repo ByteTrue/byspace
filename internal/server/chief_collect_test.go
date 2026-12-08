@@ -227,12 +227,10 @@ func TestNextMessageResumesTheCollectedChiefSession(t *testing.T) {
 
 	resumed := newIdleStubPiSession()
 	var handle string
-	original := startProviderSession
-	startProviderSession = func(cfg providers.LaunchConfig) (providers.ManagedSession, error) {
+	f.srv.startProviderSession = func(cfg providers.LaunchConfig) (providers.ManagedSession, error) {
 		handle = cfg.SessionHandle
 		return resumed, nil
 	}
-	t.Cleanup(func() { startProviderSession = original })
 
 	next, err := f.srv.admitPrompt(f.rec.ID)
 	if err != nil {

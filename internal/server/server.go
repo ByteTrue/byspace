@@ -79,11 +79,10 @@ type Options struct {
 	RelayUseTLS bool
 	// DesktopSettingsHandler serves /_byspace/desktop/settings for local loopback browser clients.
 	DesktopSettingsHandler http.Handler
+	// ChiefIdleSweepInterval overrides how often the server looks for Chief sessions that have gone
+	// idle. Zero keeps the one-minute default the chief bridge carries.
+	ChiefIdleSweepInterval time.Duration
 }
-
-// startProviderSession is the launch seam every agent session goes through. Tests replace it to
-// inspect a launch without spawning a provider.
-var startProviderSession = providers.StartProviderSession
 
 type managedPi struct {
 	record  store.AgentRecord
@@ -296,6 +295,10 @@ type Server struct {
 	allowedHostnames []string
 	// agentLoads deduplicates concurrent cold-start attempts for one agent.
 	agentLoads map[string]*agentLoad
+	// startProviderSession is the launch seam every agent session goes through. New sets it to
+	// providers.StartProviderSession; a test sets it on the instance it builds to inspect a launch
+	// without spawning a provider.
+	startProviderSession func(providers.LaunchConfig) (providers.ManagedSession, error)
 	// idleCleanup collects a runtime that has been idle for an hour. It reads the daemon setting
 	// on every pass, so switching collection off or on takes effect without a restart.
 	idleCleanup *idlecleanup.Cleanup
@@ -527,6 +530,7 @@ func New(opts Options) (*Server, error) {
 		gitRefs:                newGitRefProbe(),
 		diffEngine:             gitdiff.New(),
 		skillsQueue:            newSerialQueue(),
+		startProviderSession:   providers.StartProviderSession,
 	}
 	// BYSPACE_HOSTNAMES / BYSPACE_ALLOWED_HOSTS accept a comma-separated allow-list, and
 	// config.daemon.hostnames takes precedence when present.
@@ -568,6 +572,9 @@ func New(opts Options) (*Server, error) {
 	srv.startObservation()
 	srv.startCheckoutObservation()
 	srv.chief = newChiefBridge(srv)
+	if opts.ChiefIdleSweepInterval > 0 {
+		srv.chief.idleSweepInterval = opts.ChiefIdleSweepInterval
+	}
 	srv.chief.Start()
 	srv.startChiefIdleSweep()
 	// Last: recovering an interrupted run archives its workspace, which needs the rest of the
@@ -3662,7 +3669,10 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 	if err != nil {
 		return nil, fmt.Errorf("issue agent credential: %w", err)
 	}
-	sess, err := startProviderSession(providers.LaunchConfig{
+	if s.startProviderSession == nil {
+		return nil, errors.New("server was built without a provider launch seam")
+	}
+	sess, err := s.startProviderSession(providers.LaunchConfig{
 		Provider:         rec.Provider,
 		ProviderConfig:   s.providerConfigFor(rec.Provider),
 		CommandOverride:  cmdOverride,

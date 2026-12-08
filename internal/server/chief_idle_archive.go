@@ -10,10 +10,6 @@ import (
 	"github.com/ByteTrue/byspace/internal/store"
 )
 
-// chiefIdleSweepInterval is how often the server looks for Chief sessions that have gone idle. It is
-// a package var so a test can shorten it before the server starts its sweep goroutine.
-var chiefIdleSweepInterval = time.Minute
-
 // noteActivity records that a Chief session was active at the injected clock.
 //
 // The idle window is measured from here rather than from a record timestamp: a turn that ends, fails
@@ -259,7 +255,7 @@ func (s *Server) startChiefIdleSweep() {
 	if s.chief == nil {
 		return
 	}
-	interval := chiefIdleSweepInterval
+	interval := s.chief.idleSweepInterval
 	if interval <= 0 {
 		return
 	}
