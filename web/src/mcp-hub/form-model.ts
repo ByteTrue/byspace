@@ -4,8 +4,8 @@ import type {
   McpHubSecretIntent,
   McpHubSettings,
 } from "@/protocol/mcp-hub/rpc-schemas";
-import { mcpHubUrlError } from "./mcp-hub-url";
-import { newHeaderEdit, removeHeader, setHeaderName, setHeaderValue } from "./mcp-hub-headers";
+import { mcpHubUrlError } from "./url";
+import { newHeaderEdit, removeHeader, setHeaderName, setHeaderValue } from "./headers";
 import {
   type McpHubVisionEdit,
   type McpHubVisionFormState,
@@ -15,7 +15,7 @@ import {
   visionFormState,
   visionUpdate,
   visionValid,
-} from "./mcp-hub-vision-form";
+} from "./vision-form";
 import {
   applyImageAction,
   deriveImageSection,
@@ -25,7 +25,7 @@ import {
   type McpHubImageAction,
   type McpHubImageEdits,
   type McpHubImageSection,
-} from "./mcp-hub-image-form";
+} from "./image-form";
 
 // The MCP Hub settings form. Secrets are write-only: the daemon reports only whether each one is
 // stored, and a save says per secret whether to keep, replace or clear it.

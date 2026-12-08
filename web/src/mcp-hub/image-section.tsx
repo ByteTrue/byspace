@@ -17,17 +17,17 @@ import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/u
 import { Input } from "@/ui/input";
 import { Item, ItemContent, ItemTitle } from "@/ui/item";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/ui/select";
-import type { McpHubFormModel, McpHubFormState } from "./mcp-hub-form-model";
-import type { McpHubHeaderRow } from "./mcp-hub-headers";
-import { McpHubHeadersField } from "./mcp-hub-headers-field";
+import type { McpHubFormModel, McpHubFormState } from "./form-model";
+import type { McpHubHeaderRow } from "./headers";
+import { McpHubHeadersField } from "./headers-field";
 import type {
   McpHubHeaderOwner,
   McpHubImageFieldError,
   McpHubImageSection as McpHubImageSectionState,
   McpHubImageVendorRow,
   McpHubVideoSection,
-} from "./mcp-hub-image-form";
-import { SecretField } from "./mcp-hub-secret-field";
+} from "./image-form";
+import { SecretField } from "./secret-field";
 
 // Protocol names are product names; they stay untranslated.
 const IMAGE_API_LABELS: Record<McpHubImageApi, string> = {

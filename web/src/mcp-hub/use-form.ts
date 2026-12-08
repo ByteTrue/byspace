@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import type { McpHubConfigPayload } from "@/protocol/mcp-hub/rpc-schemas";
 import { useFetchQuery } from "@/data/query";
 import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
-import { mcpHubFormLoad, openMcpHubForm } from "./mcp-hub-form-model";
+import { mcpHubFormLoad, openMcpHubForm } from "./form-model";
 
 // Binds the MCP Hub form model to one host: the config fetch feeds its load state, and save sends
 // the model's update and hands the answer back to it.

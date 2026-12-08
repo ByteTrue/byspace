@@ -6,14 +6,14 @@ import { Field, FieldError, FieldGroup, FieldLabel } from "@/ui/field";
 import { Input } from "@/ui/input";
 import { Item, ItemContent } from "@/ui/item";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/ui/select";
-import type { McpHubFormModel, McpHubFormState } from "./mcp-hub-form-model";
-import { McpHubHeadersField } from "./mcp-hub-headers-field";
-import { SecretField } from "./mcp-hub-secret-field";
+import type { McpHubFormModel, McpHubFormState } from "./form-model";
+import { McpHubHeadersField } from "./headers-field";
+import { SecretField } from "./secret-field";
 import {
   MCP_HUB_VISION_APIS,
   type McpHubVisionApi,
   type McpHubVisionFormState,
-} from "./mcp-hub-vision-form";
+} from "./vision-form";
 
 // Protocol names are product names; they stay untranslated.
 const VISION_API_LABELS: Record<McpHubVisionApi, string> = {

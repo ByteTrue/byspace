@@ -4,7 +4,7 @@ import type {
   McpHubImageSettings,
   McpHubVideoSettings,
 } from "@/protocol/mcp-hub/rpc-schemas";
-import { openMcpHubForm } from "./mcp-hub-form-model";
+import { openMcpHubForm } from "./form-model";
 
 const NO_VIDEO: McpHubVideoSettings = {
   api: "",

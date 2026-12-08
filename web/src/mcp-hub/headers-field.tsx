@@ -6,7 +6,7 @@ import { Button } from "@/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/ui/collapsible";
 import { Field, FieldError, FieldLabel } from "@/ui/field";
 import { Input } from "@/ui/input";
-import type { McpHubHeaderError, McpHubHeaderRow } from "./mcp-hub-headers";
+import type { McpHubHeaderError, McpHubHeaderRow } from "./headers";
 
 // Custom request headers behind an "Advanced" disclosure, open from the start when any are
 // stored. A stored header shows its name and keeps its value until one is typed.

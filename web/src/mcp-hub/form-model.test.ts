@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { McpHubConfigPayload } from "@/protocol/mcp-hub/rpc-schemas";
-import { mcpHubFormLoad, openMcpHubForm } from "./mcp-hub-form-model";
+import { mcpHubFormLoad, openMcpHubForm } from "./form-model";
 
 function payload(overrides: Partial<NonNullable<McpHubConfigPayload["config"]>["web"]> = {}) {
   return {

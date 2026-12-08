@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { McpHubConfigPayload, McpHubVisionSettings } from "@/protocol/mcp-hub/rpc-schemas";
-import { openMcpHubForm } from "./mcp-hub-form-model";
-import { MCP_HUB_VISION_APIS } from "./mcp-hub-vision-form";
+import { openMcpHubForm } from "./form-model";
+import { MCP_HUB_VISION_APIS } from "./vision-form";
 
 const UNCONFIGURED: McpHubVisionSettings = {
   api: "",

@@ -10,8 +10,8 @@ import {
   headersDirty,
   type McpHubHeaderEdit,
   type McpHubHeaderRow,
-} from "./mcp-hub-headers";
-import { mcpHubUrlError } from "./mcp-hub-url";
+} from "./headers";
+import { mcpHubUrlError } from "./url";
 
 // The Vision section of the MCP Hub form: one vendor, chosen by protocol, with a write-only key
 // and write-only custom headers. The form model owns the edits; these functions derive and

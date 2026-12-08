@@ -32,7 +32,7 @@ import { getTerminalProfileIcon, DEFAULT_TERMINAL_PROFILES } from "@/protocol/te
 import { AgentProfilesPage, AgentProfilesSection } from "@/agent-profiles";
 import { AgentSkillsSection } from "@/agent-skills";
 import { ChiefRoutingSection } from "@/settings/chief-routing-section";
-import { McpHubSettings } from "@/mcp-hub/mcp-hub-settings";
+import { McpHubSettings } from "@/mcp-hub/settings";
 import { ProviderList, ProviderRefreshButton, useProviderListRefresh } from "@/provider-settings";
 import { openProviderSettings } from "@/navigation/settings-navigation";
 import { AdaptiveModalSheet, type SheetHeader } from "@/widgets/adaptive-modal-sheet";

@@ -27,11 +27,11 @@ import type {
   McpHubFormModel,
   McpHubFormState,
   McpHubVendorRow,
-} from "./mcp-hub-form-model";
-import { SecretField } from "./mcp-hub-secret-field";
-import { McpHubImageSection } from "./mcp-hub-image-section";
-import { McpHubVisionSection } from "./mcp-hub-vision-section";
-import { useMcpHubForm } from "./use-mcp-hub-form";
+} from "./form-model";
+import { SecretField } from "./secret-field";
+import { McpHubImageSection } from "./image-section";
+import { McpHubVisionSection } from "./vision-section";
+import { useMcpHubForm } from "./use-form";
 
 // Vendor names are brands; they stay untranslated.
 const VENDOR_LABELS: Record<string, string> = {

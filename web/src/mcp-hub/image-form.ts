@@ -17,8 +17,8 @@ import {
   setHeaderValue,
   type McpHubHeaderEdit,
   type McpHubHeaderRow,
-} from "./mcp-hub-headers";
-import { mcpHubUrlError } from "./mcp-hub-url";
+} from "./headers";
+import { mcpHubUrlError } from "./url";
 
 // The Image section of the MCP Hub settings form: image vendors with the default vendor, model and
 // resolution, and the video vendor. The settings form model holds these edits and applies the

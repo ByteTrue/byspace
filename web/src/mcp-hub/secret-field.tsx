@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/ui/button";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/ui/field";
 import { Input } from "@/ui/input";
-import type { McpHubSecretField } from "./mcp-hub-form-model";
+import type { McpHubSecretField } from "./form-model";
 
 // A write-only field: it shows whether the daemon holds a value, never the value. Typing replaces
 // it, Clear removes it on save, and Undo returns to keeping it.
