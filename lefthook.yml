@@ -40,3 +40,10 @@ pre-commit:
       run: npm run test:web:related -- {staged_files}
     - name: repo-guards
       run: node --test scripts/*.test.mjs
+
+# {1} is git's path to the commit message file. The guard rejects WIP and autosquash markers in the
+# subject, which nothing else would catch before they reach a merged branch.
+commit-msg:
+  jobs:
+    - name: commit-message
+      run: node scripts/commit-msg-guard.mjs {1}
