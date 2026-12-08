@@ -9,7 +9,7 @@ When a user asks to be reminded at a specific time ("remind me in 10 minutes", "
 
 ## Usage
 
-1. **One-time reminder** (`--at` accepts `RFC3339` like `2026-05-01T15:00:00+08:00` or local `YYYY-MM-DD HH:MM`):
+1. **One-time reminder** (`--at` accepts `RFC3339` with an explicit offset like `2026-05-01T15:00:00+08:00`, or `YYYY-MM-DD HH:MM` without a zone):
 
    ```bash
    byspace chief cron add --at "2026-05-01 15:00" --prompt "Remind the user to drink water" --desc "Drink water reminder"
@@ -35,6 +35,10 @@ When a user asks to be reminded at a specific time ("remind me in 10 minutes", "
    byspace chief cron mute <id>
    byspace chief cron unmute <id>
    ```
+
+## Timezone
+
+A time or cron expression without an explicit zone runs in the Chief timezone: the host timezone the daemon detects by default, or the timezone pinned in Chief settings. Pass an explicit offset (`2026-05-01T15:00:00+08:00`) or an explicit `CRON_TZ=` prefix when the schedule must run in a specific zone.
 
 ## Important Rules
 

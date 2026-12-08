@@ -10,7 +10,7 @@ import (
 
 func TestEnsureWorkspaceAndCheckpointJournal(t *testing.T) {
 	tmpDir := t.TempDir()
-	if err := EnsureWorkspace(tmpDir); err != nil {
+	if _, err := EnsureWorkspace(tmpDir); err != nil {
 		t.Fatalf("EnsureWorkspace failed: %v", err)
 	}
 	for _, rel := range []string{"AGENTS.md", "SOUL.md", "USER.md", "HEARTBEAT.md", "memory/MEMORY.md", "memory/wiki/index.md", ".agents/skills/cron/SKILL.md"} {
@@ -41,7 +41,7 @@ func TestEnsureWorkspaceAndCheckpointJournal(t *testing.T) {
 
 func TestEnsureWorkspaceUsesBySpaceCommandsAndPaths(t *testing.T) {
 	workspaceDir := t.TempDir()
-	if err := EnsureWorkspace(workspaceDir); err != nil {
+	if _, err := EnsureWorkspace(workspaceDir); err != nil {
 		t.Fatalf("EnsureWorkspace failed: %v", err)
 	}
 
@@ -63,18 +63,18 @@ func TestEnsureWorkspaceUsesBySpaceCommandsAndPaths(t *testing.T) {
 		}
 	}
 
-	userRaw, err := os.ReadFile(filepath.Join(workspaceDir, "USER.md"))
+	agentsRaw, err := os.ReadFile(filepath.Join(workspaceDir, "AGENTS.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(userRaw), "byspace chief memory sync") {
-		t.Fatal("USER.md does not tell the agent how to sync memory through BySpace")
+	if !strings.Contains(string(agentsRaw), "byspace chief memory sync") {
+		t.Fatal("the context region does not tell the agent how to sync memory through BySpace")
 	}
 }
 
 func TestEnsureWorkspaceRepairsObsoleteCommandsWithoutOverwritingCustomization(t *testing.T) {
 	workspaceDir := t.TempDir()
-	if err := EnsureWorkspace(workspaceDir); err != nil {
+	if _, err := EnsureWorkspace(workspaceDir); err != nil {
 		t.Fatal(err)
 	}
 
@@ -88,7 +88,7 @@ func TestEnsureWorkspaceRepairsObsoleteCommandsWithoutOverwritingCustomization(t
 		t.Fatal(err)
 	}
 
-	if err := EnsureWorkspace(workspaceDir); err != nil {
+	if _, err := EnsureWorkspace(workspaceDir); err != nil {
 		t.Fatal(err)
 	}
 	userRaw, err := os.ReadFile(userPath)

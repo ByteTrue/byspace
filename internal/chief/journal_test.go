@@ -15,7 +15,7 @@ import (
 // hand out a cursor that history already used.
 func TestAppendCheckpointAssignsMonotonicCursors(t *testing.T) {
 	ws := t.TempDir()
-	if err := EnsureWorkspace(ws); err != nil {
+	if _, err := EnsureWorkspace(ws); err != nil {
 		t.Fatal(err)
 	}
 	at := time.Date(2026, 12, 8, 15, 24, 0, 0, time.UTC)

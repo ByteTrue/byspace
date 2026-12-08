@@ -106,7 +106,7 @@ func (b *chiefBridge) Start() {
 	}
 	wsDir := b.workspaceDir()
 	if wsDir != "" {
-		if err := chief.EnsureWorkspace(wsDir); err != nil {
+		if _, err := chief.EnsureWorkspace(wsDir); err != nil {
 			slog.Warn("chief: EnsureWorkspace failed", "err", err)
 		}
 	}
@@ -184,7 +184,7 @@ func (b *chiefBridge) ApplyConfig() {
 	}
 
 	cronStore, _ := chief.NewCronStore(wsDir)
-	cronSched := chief.NewCronScheduler(cronStore, b.runCronJob)
+	cronSched := chief.NewCronScheduler(cronStore, b.runCronJob, cfg.Location())
 	cronSched.Start()
 
 	hbSched := chief.NewHeartbeatScheduler(wsDir, cfg.Heartbeat, b.runHeartbeatPrompt)
@@ -1837,9 +1837,12 @@ func (s *Server) handleChiefGetStatus(ctx context.Context, sink frameSink, raw j
 }
 
 func (s *Server) reloadChiefSessions(ctx context.Context) error {
-	if err := chief.SyncWorkspaceContext(s.chief.workspaceDir()); err != nil {
+	contextChanged, err := chief.SyncWorkspaceContext(s.chief.workspaceDir())
+	if err != nil {
 		return err
 	}
+	slog.Debug("chief: workspace context synced on reload", "changed", contextChanged)
+
 	for _, rec := range s.chief.listChiefAgents() {
 		s.mu.Lock()
 		mp := s.agents[rec.ID]
@@ -1929,9 +1932,14 @@ func (s *Server) handleChiefTrigger(ctx context.Context, sink frameSink, raw jso
 			msg = "Chief providers reloaded; MCP and skills will apply on the next turn."
 		}
 	case "sync_context", "reload_context":
-		runErr = chief.SyncWorkspaceContext(s.chief.workspaceDir())
+		var contextChanged bool
+		contextChanged, runErr = chief.SyncWorkspaceContext(s.chief.workspaceDir())
 		if runErr == nil {
-			msg = "Workspace context synced into AGENTS.md."
+			if contextChanged {
+				msg = "Workspace context synced into AGENTS.md."
+			} else {
+				msg = "Workspace context is already up to date."
+			}
 		}
 	case "regenerate_pair_link", "telegram_regenerate_pairing":
 		s.chief.mu.Lock()

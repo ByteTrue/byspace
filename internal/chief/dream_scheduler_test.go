@@ -10,7 +10,7 @@ import (
 
 func TestDreamFailureDoesNotAdvanceCursorOrSummary(t *testing.T) {
 	workspace := t.TempDir()
-	if err := EnsureWorkspace(workspace); err != nil {
+	if _, err := EnsureWorkspace(workspace); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := AppendCheckpoint(workspace, "main", "remember this decision", time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC)); err != nil {
