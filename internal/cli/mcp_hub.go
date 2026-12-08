@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -67,14 +66,10 @@ func runMCPHubConfig(stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	entry, err := mcphub.Connect(homeDir, cfg.Capabilities)
+	entry, err := mcphub.ConnectJSON(homeDir, cfg.Capabilities)
 	if err != nil {
 		return err
 	}
-	data, err := json.MarshalIndent(entry, "", "  ")
-	if err != nil {
-		return err
-	}
-	_, err = fmt.Fprintf(stdout, "%s\n", data)
+	_, err = fmt.Fprintf(stdout, "%s\n", entry)
 	return err
 }

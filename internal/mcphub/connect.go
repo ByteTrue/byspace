@@ -1,6 +1,7 @@
 package mcphub
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -57,4 +58,18 @@ func Connect(home string, capabilities config.Capabilities) (ConnectEntry, error
 		entry.Env = map[string]string{"BYSPACE_HOME": home}
 	}
 	return ConnectEntry{MCPServers: map[string]ServerEntry{ServerName: entry}}, nil
+}
+
+// ConnectJSON is the connect entry as the indented JSON that `byspace mcp-hub config` prints and
+// the settings page shows.
+func ConnectJSON(home string, capabilities config.Capabilities) (string, error) {
+	entry, err := Connect(home, capabilities)
+	if err != nil {
+		return "", err
+	}
+	data, err := json.MarshalIndent(entry, "", "  ")
+	if err != nil {
+		return "", err
+	}
+	return string(data), nil
 }

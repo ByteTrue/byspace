@@ -1895,6 +1895,12 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 	case "provider.acp.get_onboarding_prompt.request":
 		s.handleACPOnboardingPrompt(ctx, sink, base.RequestID)
 
+	case "mcp_hub.config.get.request":
+		s.handleMCPHubConfigGet(ctx, sink, base.RequestID)
+
+	case "mcp_hub.config.set.request":
+		s.handleMCPHubConfigSet(ctx, sink, raw)
+
 	case "agent.pi.manage_background_terminal.request":
 		s.handlePiManageBackgroundTerminal(ctx, sink, raw)
 
