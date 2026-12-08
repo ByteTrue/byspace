@@ -25,8 +25,21 @@ Reload releases the old runtime before resuming its durable session: an idle pro
 still own an exclusive writer. A close failure retains that runtime for cleanup and blocks the
 replacement. Once closure succeeds, a failed resume leaves the durable agent closed and retryable.
 
-Idle agents remain resident indefinitely. Runtime closure happens only through an explicit lifecycle
-action such as archive, replacement, reload, workspace teardown, or daemon shutdown.
+Idle runtimes are not kept forever. The idle runtime cleanup sweep
+(`internal/server/idlecleanup/idlecleanup.go`) closes a runtime that has been idle for an hour when its
+whole family — the runtime and every descendant — is eligible and each member's provider probe allows
+it; a veto or a failed probe restarts the full hour. `agents.idleRuntimeCleanup` (default `true`)
+turns the sweep off for every agent except a Chief session, which is always collectable so that its
+next prompt resumes against the current workspace context. A Chief session is archived and collected
+earlier, after `chief.sessionTtlMinutes` of idleness
+([ADR-0005](adr/0005-journal-of-checkpoints-not-messages.md)). Runtime closure also happens through an
+explicit lifecycle action such as archive, replacement, reload, workspace teardown, or daemon
+shutdown.
+
+A collected runtime is closed on purpose: the record lands in `closed` with no `lastError`, which is
+the resumable state and not a failure. Nothing reports that exit as a turn failure, and a read
+request answers from the daemon's own state or from the session file instead of waking the provider
+(`internal/server/read_without_resume.go`).
 
 A provider runtime can still die on its own — crash, OOM kill, host suspend. Work the agent parked
 inside that process dies with it: Claude Code's background Bash shells, `Monitor` watches, and
