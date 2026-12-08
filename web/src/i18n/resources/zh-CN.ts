@@ -2396,6 +2396,16 @@ export const zhCN: TranslationResources = {
       },
       agents: {
         unavailable: "连接到这个 Host 以管理 Agent",
+        idleRuntimeCleanup: {
+          sectionTitle: "空闲运行时清理",
+          sectionHint: "关闭闲置满一小时的 Agent 运行时，Agent 会在下一条消息时重新启动。",
+          title: "清理空闲的 Agent 运行时",
+          description:
+            "闲置满一小时的 Agent 会关闭其运行时，并在下一条消息时重新启动。Chief 会话始终会被清理，不受此设置影响。",
+          errors: {
+            saveTitle: "无法保存空闲运行时清理设置",
+          },
+        },
       },
       terminalDefaultShell: {
         sectionTitle: "默认 shell",

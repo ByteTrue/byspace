@@ -783,6 +783,28 @@ func TestIdleRuntimeCleanupChangeShowsUpInTheConfigSnapshot(t *testing.T) {
 	}
 }
 
+// The settings card reads the flat wire view and writes a flat patch: the key the client sends has
+// to survive daemon validation and come back on the config the daemon answers with.
+func TestIdleRuntimeCleanupRoundTripsThroughTheWireConfigPath(t *testing.T) {
+	srv, _ := newIdleCleanupTestServer(t)
+
+	if got := srv.loadDaemonConfigWithService()["idleRuntimeCleanup"]; got != true {
+		t.Fatalf("wire config idleRuntimeCleanup = %#v, want true by default", got)
+	}
+	if err := store.ValidateEffectiveDaemonConfig(srv.store.LoadDaemonConfig(), map[string]any{"idleRuntimeCleanup": false}, nil); err != nil {
+		t.Fatalf("daemon rejected the flat patch the settings card sends: %v", err)
+	}
+	if _, err := srv.store.SaveDaemonConfigChecked(map[string]any{"idleRuntimeCleanup": false}); err != nil {
+		t.Fatal(err)
+	}
+	if got := srv.loadDaemonConfigWithService()["idleRuntimeCleanup"]; got != false {
+		t.Fatalf("wire config idleRuntimeCleanup = %#v, want false after saving the patch", got)
+	}
+	if err := store.ValidateEffectiveDaemonConfig(srv.store.LoadDaemonConfig(), map[string]any{"idleRuntimeCleanup": "yes"}, nil); err == nil {
+		t.Fatal("daemon accepted a non-boolean idleRuntimeCleanup patch")
+	}
+}
+
 // A prompt the daemon has admitted but not yet handed to the provider makes the candidate ineligible.
 func TestIdleSweepKeepsARuntimeWithAnAdmittedPrompt(t *testing.T) {
 	f := newIdleFixture(t)
