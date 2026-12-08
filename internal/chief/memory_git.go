@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/ByteTrue/byspace/internal/proc"
@@ -57,6 +58,37 @@ type DreamCommit struct {
 	SHA     string `json:"sha"`
 	Message string `json:"message"`
 	Date    string `json:"date"`
+}
+
+// Subject is the first line of the commit message: what a history list shows.
+func (c DreamCommit) Subject() string { return commitSubject(c.Message) }
+
+// MemoryFileChange is what a commit did to one file.
+type MemoryFileChange struct {
+	Path    string `json:"path"`
+	Added   int    `json:"added"`
+	Removed int    `json:"removed"`
+	Binary  bool   `json:"binary"`
+}
+
+// MemoryCommitDetail is one commit of the workspace memory history with the tracked memory it
+// changed, read from the repository itself.
+type MemoryCommitDetail struct {
+	SHA     string             `json:"sha"`
+	Message string             `json:"message"`
+	Date    string             `json:"date"`
+	Files   []MemoryFileChange `json:"files"`
+	// Summary is the same rendering a commit body carries: one "path: +N -M" line per file,
+	// then git's totals.
+	Summary string `json:"summary"`
+}
+
+// Subject is the first line of the commit message.
+func (d MemoryCommitDetail) Subject() string { return commitSubject(d.Message) }
+
+func commitSubject(message string) string {
+	subject, _, _ := strings.Cut(message, "\n")
+	return strings.TrimRight(subject, " \t\r")
 }
 
 // DefaultDreamCommitLimit bounds how many Dream commits ListDreamCommits returns by default.
@@ -159,27 +191,50 @@ func stagedMemorySummary(workspaceDir string) (string, bool, error) {
 	if err != nil {
 		return "", false, err
 	}
-	var lines []string
-	for _, record := range memoryGitLines(out) {
-		fields := strings.SplitN(record, "\t", 3)
-		if len(fields) != 3 {
-			continue
-		}
-		added, removed, path := fields[0], fields[1], fields[2]
-		if added == "-" || removed == "-" {
-			lines = append(lines, path+": binary file changed")
-			continue
-		}
-		lines = append(lines, path+": +"+added+" -"+removed)
-	}
-	if len(lines) == 0 {
+	files := parseNumstat(out)
+	if len(files) == 0 {
 		return "", false, nil
 	}
 	totals, err := memoryGit(workspaceDir, "diff", "--cached", "--shortstat")
 	if err != nil {
 		return "", false, err
 	}
-	return strings.Join(lines, "\n") + "\n\n" + strings.TrimSpace(string(totals)), true, nil
+	return memoryDiffSummary(files, totals), true, nil
+}
+
+// parseNumstat reads git's NUL-separated --numstat output into one change per file.
+func parseNumstat(out []byte) []MemoryFileChange {
+	var files []MemoryFileChange
+	for _, record := range memoryGitLines(out) {
+		fields := strings.SplitN(record, "\t", 3)
+		if len(fields) != 3 {
+			continue
+		}
+		added, removed, path := fields[0], fields[1], fields[2]
+		file := MemoryFileChange{Path: path}
+		if added == "-" || removed == "-" {
+			file.Binary = true
+		} else {
+			file.Added, _ = strconv.Atoi(added)
+			file.Removed, _ = strconv.Atoi(removed)
+		}
+		files = append(files, file)
+	}
+	return files
+}
+
+// memoryDiffSummary renders per-file changes the way a commit body reads: one "path: +N -M"
+// line per file, then git's totals.
+func memoryDiffSummary(files []MemoryFileChange, totals []byte) string {
+	lines := make([]string, 0, len(files))
+	for _, file := range files {
+		if file.Binary {
+			lines = append(lines, file.Path+": binary file changed")
+			continue
+		}
+		lines = append(lines, fmt.Sprintf("%s: +%d -%d", file.Path, file.Added, file.Removed))
+	}
+	return strings.Join(lines, "\n") + "\n\n" + strings.TrimSpace(string(totals))
 }
 
 // BuildDreamCommitMessage puts the machine-generated diff summary under the commit subject.
@@ -285,6 +340,52 @@ func ListDreamCommits(workspaceDir string, limit int) ([]DreamCommit, error) {
 		}
 	}
 	return commits, nil
+}
+
+// ShowMemoryCommit reads one commit of the workspace memory history from the repository itself:
+// its identity and the tracked memory it changed. An id that names no commit is an error.
+func ShowMemoryCommit(workspaceDir, sha string) (MemoryCommitDetail, error) {
+	workspaceDir = ExpandPath(workspaceDir)
+	notFound := fmt.Errorf("chief: memory commit %q was not found", sha)
+	rev := strings.TrimSpace(sha)
+	if rev == "" || strings.HasPrefix(rev, "-") {
+		return MemoryCommitDetail{}, notFound
+	}
+	// Resolve to a commit object first, so an unknown or ambiguous id fails before any diff.
+	out, err := memoryGit(workspaceDir, "rev-parse", "--verify", "--quiet", rev+"^{commit}")
+	if err != nil {
+		return MemoryCommitDetail{}, notFound
+	}
+	commit := strings.TrimSpace(string(out))
+	short, err := memoryGitShortSHA(workspaceDir, commit)
+	if err != nil {
+		return MemoryCommitDetail{}, err
+	}
+	meta, err := memoryGit(workspaceDir, "show", "-s", "--format=%aI%x1f%B", commit)
+	if err != nil {
+		return MemoryCommitDetail{}, err
+	}
+	date, message, _ := strings.Cut(strings.TrimRight(string(meta), "\n"), "\x1f")
+	paths := MemoryTrackedPaths()
+	numstat, err := memoryGit(workspaceDir, append([]string{"show", "--numstat", "--no-renames", "-z", "--format=", commit, "--"}, paths...)...)
+	if err != nil {
+		return MemoryCommitDetail{}, err
+	}
+	detail := MemoryCommitDetail{
+		SHA:     short,
+		Message: strings.TrimSpace(message),
+		Date:    date,
+		Files:   parseNumstat(numstat),
+	}
+	if len(detail.Files) == 0 {
+		return detail, nil
+	}
+	totals, err := memoryGit(workspaceDir, append([]string{"show", "--shortstat", "--format=", commit, "--"}, paths...)...)
+	if err != nil {
+		return MemoryCommitDetail{}, err
+	}
+	detail.Summary = memoryDiffSummary(detail.Files, totals)
+	return detail, nil
 }
 
 // RevertDreamCommit restores the tracked memory to the state it had before the Dream commit sha

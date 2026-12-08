@@ -255,23 +255,80 @@ func DreamPromptOverridePath(workspaceDir string) string {
 }
 
 // dreamPrompt is the instruction part of the prompt: the workspace override when there is one,
-// the bundled prompt otherwise. An unreadable, empty or blank override falls back to the bundle,
-// and an oversized one is truncated with a visible marker inside the cap.
+// the bundled prompt otherwise.
 func dreamPrompt(workspaceDir string) string {
+	if text, ok := dreamPromptOverride(workspaceDir); ok {
+		return text
+	}
+	return BundledDreamPrompt(workspaceDir)
+}
+
+// dreamPromptOverride reads the workspace override. An unreadable, empty or blank override is no
+// override, and an oversized one is truncated with a visible marker inside the cap.
+func dreamPromptOverride(workspaceDir string) (string, bool) {
+	path := DreamPromptOverridePath(workspaceDir)
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return "", false
+	}
+	text := strings.TrimRight(string(raw), " \t\r\n")
+	if text == "" {
+		return "", false
+	}
+	runes := []rune(text)
+	if len(runes) <= DreamPromptOverrideMaxChars {
+		return text, true
+	}
+	slog.Warn("dream: workspace prompt override exceeds the cap, truncating", "path", path, "chars", len(runes), "cap", DreamPromptOverrideMaxChars)
+	keep := DreamPromptOverrideMaxChars - len([]rune(dreamPromptTruncationMarker))
+	return string(runes[:keep]) + dreamPromptTruncationMarker, true
+}
+
+// DreamPromptInfo describes the prompt a Dream run would use and where it comes from.
+type DreamPromptInfo struct {
+	// Override reports whether the workspace file replaces the bundled prompt.
+	Override bool   `json:"override"`
+	Path     string `json:"path"`
+	Prompt   string `json:"prompt"`
+}
+
+// DreamPromptState reports the effective Dream prompt, the override file it would come from, and
+// whether that file is in use. It reads the same state a run reads.
+func DreamPromptState(workspaceDir string) DreamPromptInfo {
+	override, inUse := dreamPromptOverride(workspaceDir)
+	info := DreamPromptInfo{Override: inUse, Path: DreamPromptOverridePath(workspaceDir)}
+	if inUse {
+		info.Prompt = override
+		return info
+	}
+	info.Prompt = BundledDreamPrompt(workspaceDir)
+	return info
+}
+
+// BundledDreamPrompt is the Dream prompt BySpace ships, with its workspace paths filled in.
+func BundledDreamPrompt(workspaceDir string) string {
+	return strings.TrimRight(renderDreamTemplate(workspaceDir), " \t\r\n")
+}
+
+// InitializeDreamPromptOverride writes the bundled Dream prompt into the workspace override file
+// when that file is missing or blank, and reports whether it wrote it. An override that already
+// has content, or a path whose current content cannot be read, is left exactly as it is.
+func InitializeDreamPromptOverride(workspaceDir string) (bool, error) {
 	path := DreamPromptOverridePath(workspaceDir)
 	if raw, err := os.ReadFile(path); err == nil {
-		text := strings.TrimRight(string(raw), " \t\r\n")
-		if text != "" {
-			runes := []rune(text)
-			if len(runes) <= DreamPromptOverrideMaxChars {
-				return text
-			}
-			slog.Warn("dream: workspace prompt override exceeds the cap, truncating", "path", path, "chars", len(runes), "cap", DreamPromptOverrideMaxChars)
-			keep := DreamPromptOverrideMaxChars - len([]rune(dreamPromptTruncationMarker))
-			return string(runes[:keep]) + dreamPromptTruncationMarker
+		if strings.TrimSpace(string(raw)) != "" {
+			return false, nil
 		}
+	} else if !os.IsNotExist(err) {
+		return false, nil
 	}
-	return strings.TrimRight(renderDreamTemplate(workspaceDir), " \t\r\n")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return false, err
+	}
+	if err := os.WriteFile(path, []byte(BundledDreamPrompt(workspaceDir)+"\n"), 0o644); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // renderDreamTemplate substitutes nanobot's placeholders, which are not Go template actions.
