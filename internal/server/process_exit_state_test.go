@@ -74,3 +74,135 @@ func TestDeliberateSessionCloseDoesNotFailTheAgent(t *testing.T) {
 		}
 	}
 }
+
+// A deliberate close must hold on its own, while the session is still registered.
+//
+// Unregistering first is the usual shape but not the only one: an agent discarded after a refused
+// create and the daemon's own shutdown both close a session that is still in the runtime map, and
+// the provider reports the exit before the record leaves it. If the deliberate-close flag only
+// worked on an unregistered session, those exits would still fail the agent.
+func TestDeliberateCloseOfARegisteredSessionDoesNotFailTheAgent(t *testing.T) {
+	// The mock provider exists only in a development build.
+	t.Setenv("BYSPACE_NODE_ENV", "development")
+	srv := newIsolatedTestServer(t, t.TempDir())
+
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	rec := store.AgentRecord{
+		ID: "agt_registered_close", Provider: "mock", Cwd: t.TempDir(),
+		CreatedAt: now, UpdatedAt: now, LastStatus: "idle",
+	}
+	if err := srv.store.UpsertAgent(rec); err != nil {
+		t.Fatal(err)
+	}
+	mp, err := srv.startOrGetPiAgent(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, ok := mp.session.(*providers.MockSession)
+	if !ok {
+		t.Fatalf("session type = %T, want *providers.MockSession", mp.session)
+	}
+
+	if err := mp.closeSession(); err != nil {
+		t.Fatalf("close failed: %v", err)
+	}
+	// The close is deliberate, but the session is still the registered runtime for this agent.
+	srv.mu.Lock()
+	registered := srv.agents[rec.ID] == mp
+	srv.mu.Unlock()
+	if !registered {
+		t.Fatal("the session left the runtime map before its exit was reported; this test no longer covers a registered deliberate close")
+	}
+	session.SimulateProcessExit("process exited (exit status 0x40010004)")
+
+	srv.mu.Lock()
+	live := srv.agents[rec.ID]
+	srv.mu.Unlock()
+	if live != nil {
+		t.Errorf("a dead runtime stayed registered after its deliberate close")
+	}
+
+	stored, err := srv.store.GetAgent(rec.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.LastStatus == "error" {
+		t.Errorf("a deliberate close marked the agent failed: lastStatus=%q lastError=%v", stored.LastStatus, stored.LastError)
+	}
+	if stored.RequiresAttention {
+		reason := ""
+		if stored.AttentionReason != nil {
+			reason = *stored.AttentionReason
+		}
+		t.Errorf("a deliberate close raised an attention badge: reason=%q", reason)
+	}
+	for _, entry := range session.Timeline() {
+		if strings.HasPrefix(entry.Item.Text, systemErrorPrefix) {
+			t.Errorf("a deliberate close appended a failure row to the timeline: %q", entry.Item.Text)
+		}
+	}
+}
+
+// An exit the daemon did not ask for is still a failed turn.
+//
+// The deliberate-close guard sits in front of the failure path, so the guard is only correct if the
+// path behind it still reports what it always did: an error status, an attention badge and a row the
+// reader can see in the transcript. Without this the guard could swallow every exit and an agent
+// whose provider crashed would look like one that was closed on purpose.
+func TestUnexpectedSessionExitFailsTheAgent(t *testing.T) {
+	// The mock provider exists only in a development build.
+	t.Setenv("BYSPACE_NODE_ENV", "development")
+	srv := newIsolatedTestServer(t, t.TempDir())
+
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	rec := store.AgentRecord{
+		ID: "agt_crash", Provider: "mock", Cwd: t.TempDir(),
+		CreatedAt: now, UpdatedAt: now, LastStatus: "idle",
+	}
+	if err := srv.store.UpsertAgent(rec); err != nil {
+		t.Fatal(err)
+	}
+	mp, err := srv.startOrGetPiAgent(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, ok := mp.session.(*providers.MockSession)
+	if !ok {
+		t.Fatalf("session type = %T, want *providers.MockSession", mp.session)
+	}
+
+	reason := "process exited (exit status 1)"
+	session.SimulateProcessExit(reason)
+
+	srv.mu.Lock()
+	live := srv.agents[rec.ID]
+	srv.mu.Unlock()
+	if live != nil {
+		t.Errorf("a crashed runtime stayed registered")
+	}
+
+	stored, err := srv.store.GetAgent(rec.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.LastStatus != "error" {
+		t.Errorf("an unexpected exit left the agent at lastStatus=%q, want error", stored.LastStatus)
+	}
+	if stored.LastError == nil || *stored.LastError != reason {
+		t.Errorf("an unexpected exit recorded lastError=%v, want %q", stored.LastError, reason)
+	}
+	if !stored.RequiresAttention {
+		t.Errorf("an unexpected exit raised no attention badge")
+	} else if stored.AttentionReason == nil || *stored.AttentionReason != AttentionReasonError {
+		t.Errorf("an unexpected exit raised attention reason %v, want %q", stored.AttentionReason, AttentionReasonError)
+	}
+	found := false
+	for _, entry := range session.Timeline() {
+		if strings.HasPrefix(entry.Item.Text, systemErrorPrefix) {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("an unexpected exit left no %s row in the timeline", systemErrorPrefix)
+	}
+}

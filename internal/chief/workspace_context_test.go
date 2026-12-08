@@ -6,6 +6,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 const (
@@ -88,7 +89,7 @@ func TestSyncWorkspaceContextSkipsUnchangedDefaultsAndRuntimeFiles(t *testing.T)
 	if err := os.WriteFile(filepath.Join(workspaceDir, "HEARTBEAT.md"), []byte("# Heartbeat Tasks\n\n## Active Tasks\n\n- Watch the deploy pipeline\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := AppendMemoryJournal(workspaceDir, "main", "user", "journal marker 9f3a"); err != nil {
+	if _, err := AppendCheckpoint(workspaceDir, "main", "journal marker 9f3a", time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC)); err != nil {
 		t.Fatal(err)
 	}
 	if err := SaveDreamCursor(workspaceDir, 7); err != nil {
@@ -109,7 +110,7 @@ func TestSyncWorkspaceContextSkipsUnchangedDefaultsAndRuntimeFiles(t *testing.T)
 	if !strings.Contains(region, "## SOUL.md") {
 		t.Errorf("SOUL.md is always part of the region:\n%s", region)
 	}
-	for _, runtimeOnly := range []string{"Watch the deploy pipeline", "journal marker 9f3a", ".journal.jsonl", ".dream_cursor"} {
+	for _, runtimeOnly := range []string{"Watch the deploy pipeline", "journal marker 9f3a", ".cursor", ".dream_cursor"} {
 		if strings.Contains(region, runtimeOnly) {
 			t.Errorf("region contains %q from a runtime-only file:\n%s", runtimeOnly, region)
 		}

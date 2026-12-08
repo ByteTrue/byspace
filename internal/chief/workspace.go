@@ -1,9 +1,7 @@
 package chief
 
 import (
-	"bufio"
 	"embed"
-	"encoding/json"
 	"fmt"
 	"github.com/ByteTrue/byspace/internal/proc"
 	"io/fs"
@@ -12,10 +10,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
-	"strconv"
 	"strings"
 	"text/template"
-	"time"
 )
 
 //go:embed all:templates
@@ -334,92 +330,6 @@ func GitCommitWorkspace(workspaceDir, message string) error {
 		"commit", "-q", "-m", message,
 	)
 	return cmd.Run()
-}
-
-type JournalEntry struct {
-	Timestamp  string `json:"ts"`
-	SessionKey string `json:"session_key"`
-	Role       string `json:"role"`
-	Content    string `json:"content"`
-}
-
-func JournalPath(workspaceDir string) string {
-	return filepath.Join(ExpandPath(workspaceDir), "memory", ".journal.jsonl")
-}
-
-func DreamCursorPath(workspaceDir string) string {
-	return filepath.Join(ExpandPath(workspaceDir), "memory", ".dream_cursor")
-}
-
-func AppendMemoryJournal(workspaceDir, sessionKey, role, content string) error {
-	content = strings.TrimSpace(content)
-	if content == "" {
-		return nil
-	}
-	jpath := JournalPath(workspaceDir)
-	if err := os.MkdirAll(filepath.Dir(jpath), 0o755); err != nil {
-		return err
-	}
-	entry := JournalEntry{
-		Timestamp:  time.Now().Format(time.RFC3339),
-		SessionKey: sessionKey,
-		Role:       role,
-		Content:    content,
-	}
-	line, err := json.Marshal(entry)
-	if err != nil {
-		return err
-	}
-	f, err := os.OpenFile(jpath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	_, err = f.Write(append(line, '\n'))
-	return err
-}
-
-func ReadMemoryJournalSinceCursor(workspaceDir string) ([]JournalEntry, int, error) {
-	jpath := JournalPath(workspaceDir)
-	f, err := os.Open(jpath)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, 0, nil
-		}
-		return nil, 0, err
-	}
-	defer f.Close()
-
-	cursor := 0
-	if raw, err := os.ReadFile(DreamCursorPath(workspaceDir)); err == nil {
-		if n, err := strconv.Atoi(strings.TrimSpace(string(raw))); err == nil && n >= 0 {
-			cursor = n
-		}
-	}
-
-	var entries []JournalEntry
-	scanner := bufio.NewScanner(f)
-	scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
-	lineNo := 0
-	for scanner.Scan() {
-		lineNo++
-		if lineNo <= cursor {
-			continue
-		}
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" {
-			continue
-		}
-		var e JournalEntry
-		if err := json.Unmarshal([]byte(line), &e); err == nil {
-			entries = append(entries, e)
-		}
-	}
-	return entries, lineNo, scanner.Err()
-}
-
-func SaveDreamCursor(workspaceDir string, cursor int) error {
-	return AtomicWriteFile(DreamCursorPath(workspaceDir), []byte(fmt.Sprintf("%d\n", cursor)), 0o644)
 }
 
 // WorkspaceSkill represents a discovered skill in .agents/skills/<name>/SKILL.md.
