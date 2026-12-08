@@ -29,9 +29,11 @@ type Server struct {
 	capabilities config.Capabilities
 
 	// generationWait is how long a generation tool call waits before answering with a task id;
-	// generationProgress is how often a waiting call reports progress.
+	// generationProgress is how often a waiting call reports progress; videoWait bounds one wait
+	// on a vendor's video task.
 	generationWait     time.Duration
 	generationProgress time.Duration
+	videoWait          time.Duration
 }
 
 // New reads the capability switches from the home's Hub config. They stay fixed for the
@@ -45,6 +47,7 @@ func New(home, version string) (*Server, error) {
 	return &Server{
 		home: home, version: version, capabilities: cfg.Capabilities,
 		generationWait: defaultGenerationWait, generationProgress: defaultGenerationProgress,
+		videoWait: defaultVideoWait,
 	}, nil
 }
 

@@ -35,7 +35,7 @@ func TestImageCapabilitySwitchesTheGenerationTools(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(toolNames(list.Tools), ","); got != "generate_image,generation_result" {
+	if got := strings.Join(toolNames(list.Tools), ","); got != "generate_image,generate_video,generation_result" {
 		t.Fatalf("tools with Image on = %s", got)
 	}
 
@@ -48,7 +48,7 @@ func TestImageCapabilitySwitchesTheGenerationTools(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, name := range toolNames(list.Tools) {
-		if name == "generate_image" || name == "generation_result" {
+		if name == "generate_image" || name == "generate_video" || name == "generation_result" {
 			t.Errorf("%s listed with Image off", name)
 		}
 	}
@@ -719,6 +719,12 @@ func connectHubWith(t *testing.T, home string, wait, progressEvery time.Duration
 		t.Fatal(err)
 	}
 	server.generationWait, server.generationProgress = wait, progressEvery
+	return serveHub(t, server, clientOptions)
+}
+
+// serveHub serves an already configured Hub over in-memory transports until the test ends.
+func serveHub(t *testing.T, server *Server, clientOptions *mcp.ClientOptions) *mcp.ClientSession {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	clientTransport, serverTransport := mcp.NewInMemoryTransports()
 	serveDone := make(chan error, 1)

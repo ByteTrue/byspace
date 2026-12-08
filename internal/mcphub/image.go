@@ -19,7 +19,7 @@ import (
 // Adapted from Satchel's internal/mcpserver/server.go (generation tools) and internal/cli/mcp.go
 // (the image adapter).
 
-const imageInstructions = "generate_image draws or edits images with the vendor and model chosen in BySpace's MCP Hub settings and saves them without overwriting. When one is not ready within about 20 seconds it answers with an id: wait for it with generation_result instead of asking again."
+const imageInstructions = "generate_image draws or edits images and generate_video makes short videos with the vendors and models chosen in BySpace's MCP Hub settings, saving them without overwriting. When one is not ready within about 20 seconds it answers with an id: wait for it with generation_result instead of asking again."
 
 const (
 	defaultGenerationWait     = 20 * time.Second
@@ -98,10 +98,11 @@ func (s *Server) addImageTools(server *mcp.Server, jobs *generationManager) {
 	}, func(ctx context.Context, req *mcp.CallToolRequest, input GenerateInput) (*mcp.CallToolResult, generationToolOutput, error) {
 		return s.startImage(ctx, req, jobs, input)
 	})
+	s.addVideoTool(server, jobs)
 	mcp.AddTool(server, &mcp.Tool{
 		Name:  "generation_result",
 		Title: "Generation result",
-		Description: "Wait for an image that generate_image said is still being made, by the id it gave, and get it. " +
+		Description: "Wait for an image or video that generate_image or generate_video said is still being made, by the id it gave, and get it. " +
 			"It answers within about 20 seconds: if it is still not ready, call this again with the same id (don't generate it again).",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: boolPointer(false)},
 		InputSchema: generationResultSchema,
@@ -263,6 +264,10 @@ func waitGeneration(ctx context.Context, req *mcp.CallToolRequest, jobs *generat
 		return nil, generationToolOutput{}, errors.New("generation_result needs an id")
 	}
 	result, meta, pending, err := jobs.Wait(ctx, input.ID, progressNotifier(req))
+	var resumable *ResumableGenerationError
+	if errors.As(err, &resumable) {
+		return nil, generationToolOutput{}, fmt.Errorf("%v; it is still being made: call generation_result with id %q again to wait for it", err, input.ID)
+	}
 	if err != nil {
 		return nil, generationToolOutput{}, err
 	}
@@ -275,6 +280,9 @@ func waitGeneration(ctx context.Context, req *mcp.CallToolRequest, jobs *generat
 }
 
 func completedGenerationText(result GenerationResult) string {
+	if result.Kind == "video" {
+		return completedVideoText(result)
+	}
 	return completedImageText(result)
 }
 
