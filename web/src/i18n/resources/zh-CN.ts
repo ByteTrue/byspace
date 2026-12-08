@@ -2691,7 +2691,10 @@ export const zhCN: TranslationResources = {
         },
         errors: {
           saveTitle: "无法保存 Chief 记忆设置",
+          statusTitle: "无法加载 Chief 状态",
           invalidIdleWindow: "空闲窗口必须是分钟数（0 表示关闭归档）。",
+          requiredIdleWindow: "必须填写空闲窗口。请输入归档前的空闲分钟数（0 表示关闭归档）。",
+          requiredTimezone: "手动模式下必须填写时区。请输入 IANA 时区名称，或切换为自动。",
         },
       },
       daemon: {

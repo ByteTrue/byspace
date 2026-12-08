@@ -4525,6 +4525,8 @@ export const SetDaemonConfigResponseMessageSchema = z.object({
     .object({
       requestId: z.string(),
       config: MutableDaemonConfigSchema,
+      // Present when the daemon refused the write: the config is the unchanged one it still holds.
+      error: z.string().optional(),
     })
     .passthrough(),
 });

@@ -21,6 +21,7 @@ import { Card, CardContent } from "@/ui/card";
 import { CodeBlock, CodeBlockContent } from "@/ui/code-block";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { useToast } from "@/contexts/toast-context";
+import { showAlert } from "@/platform/alert";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
 import { useProvidersSnapshot } from "@/hooks/use-providers-snapshot";
 import { useHostRuntimeClient } from "@/runtime/host-runtime";
@@ -643,11 +644,17 @@ export function ProviderDiagnosticSheet({
         },
       })
         .then(() => refresh([provider]))
+        .catch((error: unknown) => {
+          showAlert(
+            t("settings.providers.updateErrorTitle"),
+            error instanceof Error ? error.message : String(error),
+          );
+        })
         .finally(() => {
           setDeletingModelId((current) => (current === modelId ? null : current));
         });
     },
-    [additionalModels, patchConfig, provider, refresh],
+    [additionalModels, patchConfig, provider, refresh, t],
   );
 
   const isTerminalProvider = useMemo(

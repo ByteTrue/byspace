@@ -2734,7 +2734,12 @@ export const en = {
         },
         errors: {
           saveTitle: "Unable to save Chief memory settings",
+          statusTitle: "Unable to load Chief status",
           invalidIdleWindow: "Idle window must be a number of minutes (0 turns archiving off).",
+          requiredIdleWindow:
+            "Idle window is required. Enter the idle minutes before archiving (0 turns archiving off).",
+          requiredTimezone:
+            "Timezone is required in manual mode. Enter an IANA zone name, or switch to auto.",
         },
       },
       daemon: {

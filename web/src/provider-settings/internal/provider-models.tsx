@@ -16,6 +16,7 @@ import type { ProviderProfileModel } from "@/protocol/provider-config";
 import { compareMatchScores, scoreTextFields } from "@/protocol/search/text-match";
 import { AdaptiveModalSheet, type SheetHeader } from "@/widgets/adaptive-modal-sheet";
 import { SettingsCard, SettingsRow, SettingsSection } from "@/components/settings";
+import { showAlert } from "@/platform/alert";
 import { Button } from "@/ui/button";
 import { Checkbox } from "@/ui/checkbox";
 import { Input } from "@/ui/input";
@@ -117,11 +118,18 @@ export function ProviderModels({
             additionalModels: additionalModels.filter((model) => model.id !== modelId),
           },
         },
-      }).finally(() => {
-        setDeletingModelId((current) => (current === modelId ? null : current));
-      });
+      })
+        .catch((error: unknown) => {
+          showAlert(
+            t("settings.providers.updateErrorTitle"),
+            error instanceof Error ? error.message : String(error),
+          );
+        })
+        .finally(() => {
+          setDeletingModelId((current) => (current === modelId ? null : current));
+        });
     },
-    [additionalModels, patchConfig, provider],
+    [additionalModels, patchConfig, provider, t],
   );
 
   const customTrailing = useMemo(

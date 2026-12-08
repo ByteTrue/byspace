@@ -513,7 +513,6 @@ export function HostAgentsPage({ serverId }: { serverId: string }) {
       <AgentProfilesSection serverId={serverId} />
       <IdleRuntimeCleanupSection serverId={serverId} />
       <ChiefRoutingSection serverId={serverId} />
-      <ChiefMemorySection serverId={serverId} />
       <MetadataGenerationPage serverId={serverId} />
       <AddProviderSection serverId={serverId} />
     </div>
