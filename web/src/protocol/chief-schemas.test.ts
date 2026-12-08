@@ -159,7 +159,6 @@ describe("chief protocol schemas & labels", () => {
       heartbeatIntervalMins: 30,
       dreamEnabled: true,
       dreamIntervalHours: 6,
-      dreamMinEntries: 6,
       pendingJournalEntries: 2,
       cronJobs: [
         {

@@ -42,7 +42,6 @@ const { configState, patchConfigMock, chiefStatusState } = vi.hoisted(() => ({
       heartbeatIntervalMins: 30,
       dreamEnabled: true,
       dreamIntervalHours: 6,
-      dreamMinEntries: 6,
       pendingJournalEntries: 0,
       cronJobs: [],
     },

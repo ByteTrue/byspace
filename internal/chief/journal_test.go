@@ -256,3 +256,66 @@ func TestJournalRetentionKeepsNewestAndNeverDropsUnprocessed(t *testing.T) {
 		t.Fatalf("next cursor after retention = %d, %v", next, err)
 	}
 }
+
+// seedJournalRecords writes records with cursors from..to straight to the journal, bypassing
+// append and retention.
+func seedJournalRecords(t *testing.T, workspace string, from, to int, at time.Time) {
+	t.Helper()
+	var buf strings.Builder
+	for i := from; i <= to; i++ {
+		line, err := json.Marshal(JournalEntry{Cursor: i, Timestamp: at.Format(journalTimestampLayout), Content: fmt.Sprintf("checkpoint %d", i), SessionKey: "main"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		buf.Write(line)
+		buf.WriteByte('\n')
+	}
+	if err := os.MkdirAll(filepath.Dir(JournalPath(workspace)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(JournalPath(workspace), []byte(buf.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Retention rewrites the journal in place, which moves every physical line. A Dream prompt names
+// the lines its records sit on, so retention waits until the run reading them is done.
+func TestJournalRetentionWaitsForAnOpenDreamRead(t *testing.T) {
+	ws := t.TempDir()
+	at := time.Date(2026, 12, 8, 15, 24, 0, 0, time.UTC)
+	seedJournalRecords(t, ws, 1, journalRetainedEntries+1, at)
+	if err := SaveDreamCursor(ws, journalRetainedEntries); err != nil {
+		t.Fatal(err)
+	}
+
+	endRead := beginDreamRead()
+	if _, err := AppendCheckpoint(ws, "main", "checkpoint 1002", at); err != nil {
+		t.Fatalf("append during dream read: %v", err)
+	}
+	entries, err := ReadJournal(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != journalRetainedEntries+2 {
+		t.Fatalf("journal holds %d entries while a Dream read is open, want %d", len(entries), journalRetainedEntries+2)
+	}
+	pending := entries[journalRetainedEntries]
+	if pending.Cursor != journalRetainedEntries+1 || pending.Line != journalRetainedEntries+1 {
+		t.Fatalf("pending record moved to cursor %d line %d while a Dream read is open", pending.Cursor, pending.Line)
+	}
+
+	endRead()
+	if _, err := AppendCheckpoint(ws, "main", "checkpoint 1003", at); err != nil {
+		t.Fatalf("append after dream read: %v", err)
+	}
+	entries, err = ReadJournal(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != journalRetainedEntries {
+		t.Fatalf("journal holds %d entries after the Dream read closed, want %d", len(entries), journalRetainedEntries)
+	}
+	if entries[0].Cursor != 4 || entries[len(entries)-1].Cursor != journalRetainedEntries+3 {
+		t.Fatalf("retention kept cursors %d..%d, want 4..%d", entries[0].Cursor, entries[len(entries)-1].Cursor, journalRetainedEntries+3)
+	}
+}
