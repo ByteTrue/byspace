@@ -362,6 +362,9 @@ func (s *Server) handleDeleteAgent(ctx context.Context, sink frameSink, raw json
 		return
 	}
 
+	// A delete replaces the runtime: wait for a collection that is already closing it, and veto a
+	// sweep that starts while this one is in flight.
+	defer s.beginLifecycleMutation(req.AgentID)()
 	s.mu.Lock()
 	mp := s.agents[req.AgentID]
 	delete(s.agents, req.AgentID)
@@ -409,6 +412,9 @@ func (s *Server) archiveAgentByID(ctx context.Context, agentID, requestID string
 		return fmt.Errorf("Chief main session cannot be archived")
 	}
 
+	// An archive replaces the runtime: wait for a collection that is already closing it, and veto a
+	// sweep that starts while this one is in flight.
+	defer s.beginLifecycleMutation(agentID)()
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	s.mu.Lock()
 	mp := s.agents[agentID]

@@ -37,6 +37,7 @@ import (
 	"github.com/ByteTrue/byspace/internal/hostsync"
 	"github.com/ByteTrue/byspace/internal/naming"
 	"github.com/ByteTrue/byspace/internal/schedule"
+	"github.com/ByteTrue/byspace/internal/server/idlecleanup"
 	"github.com/ByteTrue/byspace/internal/store"
 	"github.com/ByteTrue/byspace/internal/terminal"
 	"github.com/ByteTrue/byspace/internal/tunnel"
@@ -90,6 +91,9 @@ type managedPi struct {
 	// usageStop closes the in-flight usage sampler for this turn.
 	usageStop chan struct{}
 	turnSeq   int64
+	// admittedPrompts counts prompts the daemon has admitted and not yet handed off to the
+	// provider. While it is non-zero the runtime is not idle and must not be collected.
+	admittedPrompts int
 	// closing marks a session the daemon is closing on purpose. A provider reports process_exit from
 	// cmd.Wait even when the daemon is the one that killed it, so without this flag every deliberate
 	// close (restart, unload, archive, harness switch, shutdown) is indistinguishable from a crash.
@@ -292,6 +296,15 @@ type Server struct {
 	allowedHostnames []string
 	// agentLoads deduplicates concurrent cold-start attempts for one agent.
 	agentLoads map[string]*agentLoad
+	// idleCleanup collects a runtime that has been idle for an hour. It reads the daemon setting
+	// on every pass, so switching collection off or on takes effect without a restart.
+	idleCleanup *idlecleanup.Cleanup
+	// lifecycleMutations counts archive, delete, restart and discard operations per agent. A
+	// runtime whose count is non-zero is being replaced, so it must not be collected underneath.
+	lifecycleMutations map[string]int
+	// idleGates holds one closed-on-release channel per agent whose runtime a collection is closing.
+	// A prompt or a lifecycle mutation waits on it instead of racing the close.
+	idleGates map[string]chan struct{}
 	// closing rejects new session loads before the final agent snapshot.
 	closing bool
 	// agentPersistenceClosing is set only after active provider event deliveries drain.
@@ -499,6 +512,7 @@ func New(opts Options) (*Server, error) {
 		workspaceScripts:       make(map[string]*workspaceScript),
 		scriptPorts:            newServicePortAllocator(),
 		agentLoads:             make(map[string]*agentLoad),
+		lifecycleMutations:     make(map[string]int),
 		terminalUnsubscribers:  make(map[frameSink]map[string][]func()),
 		terminalDelivered:      make(map[frameSink]map[string]int64),
 		idempotentAgents:       make(map[string]string),
@@ -549,11 +563,13 @@ func New(opts Options) (*Server, error) {
 	// developer's machine. The daemon entry points call AutoUpdateInstalledSkills after New instead.
 
 	srv.startRuntimeMetrics()
+	srv.startIdleRuntimeCleanup()
 	srv.startBackgroundGitFetch()
 	srv.startObservation()
 	srv.startCheckoutObservation()
 	srv.chief = newChiefBridge(srv)
 	srv.chief.Start()
+	srv.startChiefIdleSweep()
 	// Last: recovering an interrupted run archives its workspace, which needs the rest of the
 	// server. Then the clock fires due schedules every second.
 	srv.schedules.Start()
@@ -606,6 +622,12 @@ func (s *Server) Close() error {
 	}
 	if s.observation != nil {
 		s.observation.close()
+	}
+	s.mu.Lock()
+	idleCleanup := s.idleCleanup
+	s.mu.Unlock()
+	if idleCleanup != nil {
+		idleCleanup.Close()
 	}
 	s.bgWg.Wait()
 	s.diffEngine.Close()
@@ -2935,7 +2957,12 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 		if s.chief != nil {
 			s.chief.OnWebPromptSubmitted(mp.record, createdText)
 		}
-		if err := mp.session.Prompt(ctx, createdText, createdImages); err != nil {
+		// Admitted before the provider takes it, so a sweep that starts in between leaves the
+		// freshly created runtime alone.
+		s.holdPromptAdmission(mp)
+		promptErr := mp.session.Prompt(ctx, createdText, createdImages)
+		s.releasePromptAdmission(mp)
+		if promptErr != nil {
 			s.discardCreatedAgent(mp, rec.ID)
 			_ = sendSessionMsg(ctx, sink, "status", map[string]any{
 				"status":    "agent_create_failed",
@@ -3019,7 +3046,7 @@ func (s *Server) handleSendAgentMessage(ctx context.Context, sink frameSink, raw
 		}
 	}
 
-	mp, err := s.ensureAgentLoaded(req.AgentID)
+	mp, err := s.admitPrompt(req.AgentID)
 	if err != nil {
 		_ = sendSessionMsg(ctx, sink, "send_agent_message_response", map[string]any{
 			"requestId": req.RequestID,
@@ -3029,6 +3056,10 @@ func (s *Server) handleSendAgentMessage(ctx context.Context, sink frameSink, raw
 		})
 		return
 	}
+	// The prompt is admitted from here until the handler is done with it: a sweep that starts
+	// between the load and the provider taking the work must not collect a runtime that is about
+	// to run, and a prompt that arrived during a collection has already waited for the release.
+	defer s.releasePromptAdmission(mp)
 
 	// Stamped before the prompt: the provider's turn_started event can fire while Prompt is still
 	// blocked, and the agent_update it triggers must already carry the new message time.
@@ -3473,6 +3504,9 @@ func (s *Server) handleWaitForFinish(ctx context.Context, sink frameSink, raw js
 
 func (s *Server) ensureAgentLoaded(agentID string) (*managedPi, error) {
 	s.mu.Lock()
+	// A collection that is closing this agent's runtime holds a gate. Loading now would resurrect a
+	// runtime that is on its way out, so wait for the release first.
+	s.waitForIdleCollectionLocked(agentID)
 	if s.closing {
 		s.mu.Unlock()
 		return nil, errors.New("server is closing")
@@ -3494,7 +3528,9 @@ func (s *Server) ensureAgentLoaded(agentID string) (*managedPi, error) {
 		}
 		mp, exists := s.agents[agentID]
 		loadErr := pending.err
-		delete(s.agentLoads, agentID)
+		if s.agentLoads[agentID] == pending {
+			delete(s.agentLoads, agentID)
+		}
 		s.mu.Unlock()
 		if exists {
 			return mp, nil
@@ -3516,6 +3552,13 @@ func (s *Server) ensureAgentLoaded(agentID string) (*managedPi, error) {
 	s.mu.Lock()
 	load.err = err
 	close(load.done)
+	// A finished load must not stay in the map. The idle sweep reads this map to learn whether a
+	// load is in flight, and a stale entry would veto collection forever; worse, the next prompt
+	// after a collection would wait on it and be told the agent "failed to load" instead of
+	// resuming the durable session.
+	if s.agentLoads[agentID] == load {
+		delete(s.agentLoads, agentID)
+	}
 	s.mu.Unlock()
 	return mp, err
 }
@@ -5525,10 +5568,18 @@ func (s *Server) ensureUnarchivedAgentLoaded(agentID string) (*managedPi, error)
 
 	// The second read is the point: it catches an archive that landed during the load.
 	if record, readErr := s.store.GetAgent(agentID); readErr == nil && record != nil && record.ArchivedAt != nil {
+		// Closing the runtime we just loaded is a lifecycle mutation: wait for a collection that is
+		// already closing it, and close only the runtime that is still registered.
+		defer s.beginLifecycleMutation(agentID)()
 		s.mu.Lock()
-		delete(s.agents, agentID)
+		stillRegistered := s.agents[agentID] == mp
+		if stillRegistered {
+			delete(s.agents, agentID)
+		}
 		s.mu.Unlock()
-		_ = mp.closeSession()
+		if stillRegistered {
+			_ = mp.closeSession()
+		}
 		return nil, fmt.Errorf("agent is archived: %s", agentID)
 	}
 	return mp, nil
@@ -5851,16 +5902,37 @@ func (s *Server) restartAgentSession(ctx context.Context, mp *managedPi) (*manag
 	if mp == nil || mp.session == nil {
 		return nil, errors.New("no session to restart")
 	}
-	state, err := mp.session.GetState(ctx)
-	if err == nil && state != nil && state.IsStreaming {
-		return nil, errors.New("stop the running turn before changing this setting")
-	}
-	previous := mp.session.Timeline()
+	// A restart replaces the runtime, so it waits for a collection that is already closing this one
+	// and vetoes a sweep that starts while it runs.
+	defer s.beginLifecycleMutation(mp.record.ID)()
 	rec := mp.record
 	s.mu.Lock()
-	delete(s.agents, rec.ID)
+	registered := s.agents[rec.ID] == mp
 	s.mu.Unlock()
-	_ = mp.closeSession()
+	if registered {
+		state, err := mp.session.GetState(ctx)
+		if err == nil && state != nil && state.IsStreaming {
+			return nil, errors.New("stop the running turn before changing this setting")
+		}
+	}
+	previous := mp.session.Timeline()
+	if registered {
+		s.mu.Lock()
+		if s.agents[rec.ID] == mp {
+			delete(s.agents, rec.ID)
+		}
+		s.mu.Unlock()
+		_ = mp.closeSession()
+	} else {
+		// The runtime was collected while this call waited, or an archive took it out of the map.
+		// Closing it again would close a session the sweep already closed, and relaunching an
+		// archived or deleted conversation would bring back something the user removed.
+		if stored, err := s.store.GetAgent(rec.ID); err != nil || stored == nil {
+			return nil, fmt.Errorf("agent no longer exists: %s", rec.ID)
+		} else if stored.ArchivedAt != nil {
+			return nil, fmt.Errorf("agent is archived: %s", rec.ID)
+		}
+	}
 
 	restarted, err := s.startOrGetPiAgent(rec)
 	if err != nil {
@@ -5884,9 +5956,15 @@ func (s *Server) restartAgentSession(ctx context.Context, mp *managedPi) (*manag
 // starting one has to take both back: otherwise the caller gets an error and `byspace ls` shows an
 // idle agent nothing will ever close.
 func (s *Server) discardCreatedAgent(mp *managedPi, agentID string) {
-	_ = mp.closeSession()
+	defer s.beginLifecycleMutation(agentID)()
 	s.mu.Lock()
-	delete(s.agents, agentID)
+	registered := s.agents[agentID] == mp
+	if registered {
+		delete(s.agents, agentID)
+	}
 	s.mu.Unlock()
+	if registered {
+		_ = mp.closeSession()
+	}
 	_ = s.store.DeleteAgent(agentID)
 }
