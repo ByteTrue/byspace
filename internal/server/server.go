@@ -669,7 +669,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// the local UI unreachable in the one situation it exists for: a browser opened at
 	// http://127.0.0.1:6777 answers `{"error":"Unauthorized"}` and a password box it never gets.
 	//
-	// Safe because TryServe refuses /api, /mcp, /public, /ws, /health and /_byspace itself.
+	// Safe because TryServe refuses /api, /public, /ws, /health and /_byspace itself.
 	if s.webUI != nil && s.webUI.TryServe(w, r) {
 		return
 	}
