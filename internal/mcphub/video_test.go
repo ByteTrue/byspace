@@ -245,10 +245,7 @@ func TestSlowVideoIsPendingWithoutAnEmptyFileAndFinishesThroughGenerationResult(
 	}
 
 	vendor.release()
-	result, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "generation_result", Arguments: map[string]any{"id": id}})
-	if err != nil || result.IsError {
-		t.Fatalf("generation_result = %q, %v", resultText(result), err)
-	}
+	result := awaitGenerationResult(t, session, id)
 	files := savedFiles(t, outputDir)
 	if len(files) != 1 || !strings.Contains(resultText(result), files[0]) {
 		t.Fatalf("generation_result %q, saved %v", resultText(result), files)
@@ -289,10 +286,7 @@ func TestVideoWaitTimeoutNamesTheTaskAndResumes(t *testing.T) {
 	}
 
 	vendor.setStatus("completed")
-	result, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "generation_result", Arguments: map[string]any{"id": id}})
-	if err != nil || result.IsError {
-		t.Fatalf("resumed generation_result = %q, %v", resultText(result), err)
-	}
+	result := awaitGenerationResult(t, session, id)
 	if files := savedFiles(t, outputDir); len(files) != 1 || !strings.Contains(resultText(result), files[0]) {
 		t.Fatalf("resumed result %q, saved %v", resultText(result), files)
 	}

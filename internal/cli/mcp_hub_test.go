@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -97,7 +96,7 @@ func TestMCPHubConfigPrintsTheConnectEntry(t *testing.T) {
 		t.Fatal(err)
 	}
 	linkedBinDir := t.TempDir()
-	if err := os.Symlink(binary, filepath.Join(linkedBinDir, byspaceFileName())); err != nil {
+	if err := os.Symlink(binary, filepath.Join(linkedBinDir, byspaceFileName)); err != nil {
 		t.Fatal(err)
 	}
 	for _, test := range []struct {
@@ -109,7 +108,7 @@ func TestMCPHubConfigPrintsTheConnectEntry(t *testing.T) {
 	}{
 		{name: "running binary", binDir: t.TempDir(), wantCommand: resolvedBinary, wantCaps: config.Capabilities{WebSearch: true}},
 		{
-			name: "linked CLI", binDir: linkedBinDir, wantCommand: filepath.Join(linkedBinDir, byspaceFileName()),
+			name: "linked CLI", binDir: linkedBinDir, wantCommand: filepath.Join(linkedBinDir, byspaceFileName),
 			hubConfig: `{"version":1,"capabilities":{"vision":true,"webSearch":false}}`, wantCaps: config.Capabilities{Vision: true},
 		},
 	} {
@@ -179,7 +178,7 @@ var buildBySpace = sync.OnceValues(func() (string, error) {
 		return "", err
 	}
 	builtBySpaceDir = dir
-	binary := filepath.Join(dir, byspaceFileName())
+	binary := filepath.Join(dir, byspaceFileName)
 	build := exec.Command("go", "build", "-o", binary, ".")
 	build.Dir = filepath.Join("..", "..")
 	if output, err := build.CombinedOutput(); err != nil {
@@ -187,14 +186,6 @@ var buildBySpace = sync.OnceValues(func() (string, error) {
 	}
 	return binary, nil
 })
-
-// byspaceFileName is the binary's file name; Windows only starts executables that carry a known extension.
-func byspaceFileName() string {
-	if runtime.GOOS == "windows" {
-		return "byspace.exe"
-	}
-	return "byspace"
-}
 
 // builtBySpace builds the byspace binary once per test run.
 func builtBySpace(t *testing.T) string {

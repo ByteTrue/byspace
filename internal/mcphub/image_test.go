@@ -408,10 +408,7 @@ func TestGenerationTaskRoundTripOverMCP(t *testing.T) {
 	}
 
 	vendor.release()
-	result, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "generation_result", Arguments: map[string]any{"id": id}})
-	if err != nil || result.IsError {
-		t.Fatalf("generation_result = %+v, %v", result, err)
-	}
+	result := awaitGenerationResult(t, session, id)
 	files := savedFiles(t, outputDir)
 	if len(files) != 1 || !strings.Contains(resultText(result), files[0]) {
 		t.Fatalf("generation_result %q, saved %v", resultText(result), files)
@@ -681,6 +678,33 @@ func pendingID(t *testing.T, result *mcp.CallToolResult) string {
 		t.Fatalf("result is not pending: %#v (%q)", result.StructuredContent, resultText(result))
 	}
 	return id
+}
+
+// awaitGenerationResult calls generation_result until the task completes. The Hub's wait budget
+// is shorter than a generation, so one call can come back pending; a client keeps calling.
+func awaitGenerationResult(t *testing.T, session *mcp.ClientSession, id string) *mcp.CallToolResult {
+	t.Helper()
+	const timeout = 30 * time.Second
+	deadline := time.Now().Add(timeout)
+	for {
+		result, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "generation_result", Arguments: map[string]any{"id": id}})
+		if err != nil || result.IsError {
+			t.Fatalf("generation_result = %+v, %v", result, err)
+		}
+		if generationStatus(result) == "completed" {
+			return result
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("generation %s is %q after %s: %q", id, generationStatus(result), timeout, resultText(result))
+		}
+	}
+}
+
+// generationStatus reads the status a generation tool result reports.
+func generationStatus(result *mcp.CallToolResult) string {
+	structured, _ := result.StructuredContent.(map[string]any)
+	status, _ := structured["status"].(string)
+	return status
 }
 
 type progressRecorder struct {
