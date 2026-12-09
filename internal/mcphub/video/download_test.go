@@ -64,6 +64,7 @@ func TestLoadReferenceAcceptsLocalForms(t *testing.T) {
 	root := t.TempDir()
 	t.Chdir(root)
 	t.Setenv("HOME", filepath.Join(root, "home"))
+	t.Setenv("USERPROFILE", filepath.Join(root, "home"))
 	if err := os.MkdirAll(filepath.Join(root, "home"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +74,7 @@ func TestLoadReferenceAcceptsLocalForms(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "home", "home.png"), testPNG, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for _, value := range []string{"first.png", "file://" + filepath.Join(root, "first.png"), "~/home.png"} {
+	for _, value := range []string{"first.png", "file:///" + strings.TrimPrefix(filepath.ToSlash(filepath.Join(root, "first.png")), "/"), "~/home.png"} {
 		ref, err := loadReference(context.Background(), nil, value)
 		if err != nil {
 			t.Fatalf("loadReference(%q): %v", value, err)

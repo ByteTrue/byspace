@@ -1,6 +1,7 @@
 package config
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -9,17 +10,18 @@ import (
 
 func TestResolveVideo(t *testing.T) {
 	t.Setenv("BYSPACE_MCP_HUB_TEST_VIDEO_KEY", "resolved-video-key")
+	outputDir := filepath.Join(t.TempDir(), "videos")
 	cfg := Default()
 	cfg.Video = VideoConfig{
 		API: "ark", BaseURL: "https://video.example.test/api/v3", APIKey: "$BYSPACE_MCP_HUB_TEST_VIDEO_KEY",
-		Model: "video-model", OutputDir: "/tmp/videos", Headers: map[string]string{"X-Key": "header-secret"},
+		Model: "video-model", OutputDir: outputDir, Headers: map[string]string{"X-Key": "header-secret"},
 	}
 	resolved, err := ResolveVideo(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if resolved.API != "ark" || resolved.BaseURL != "https://video.example.test/api/v3" || resolved.APIKey != "resolved-video-key" ||
-		resolved.Model != "video-model" || resolved.OutputDir != "/tmp/videos" || resolved.Headers["X-Key"] != "header-secret" {
+		resolved.Model != "video-model" || resolved.OutputDir != outputDir || resolved.Headers["X-Key"] != "header-secret" {
 		t.Fatalf("resolved video = %+v", resolved)
 	}
 	if cfg.Video.APIKey != "$BYSPACE_MCP_HUB_TEST_VIDEO_KEY" {
@@ -61,13 +63,14 @@ func TestLoadRejectsBadVideoConfig(t *testing.T) {
 }
 
 func TestLoadAcceptsBothVideoAPIs(t *testing.T) {
+	outputDir := filepath.ToSlash(filepath.Join(t.TempDir(), "videos"))
 	for _, api := range []string{"openai-videos", "ark"} {
 		t.Run(api, func(t *testing.T) {
-			cfg, err := loadImageConfig(t, `{"version":1,"video":{"api":"`+api+`","model":"m","outputDir":"/tmp/videos","baseUrl":"$VIDEO_BASE"}}`)
+			cfg, err := loadImageConfig(t, `{"version":1,"video":{"api":"`+api+`","model":"m","outputDir":"`+outputDir+`","baseUrl":"$VIDEO_BASE"}}`)
 			if err != nil {
 				t.Fatalf("Load() rejected %s video: %v", api, err)
 			}
-			if cfg.Video.API != api || cfg.Video.OutputDir != "/tmp/videos" {
+			if cfg.Video.API != api || cfg.Video.OutputDir != outputDir {
 				t.Fatalf("video = %+v", cfg.Video)
 			}
 		})

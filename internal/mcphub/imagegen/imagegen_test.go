@@ -74,6 +74,7 @@ func TestLoadReferencesAcceptsLocalForms(t *testing.T) {
 	root := t.TempDir()
 	t.Chdir(root)
 	t.Setenv("HOME", filepath.Join(root, "home"))
+	t.Setenv("USERPROFILE", filepath.Join(root, "home"))
 	if err := os.MkdirAll(filepath.Join(root, "home"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +87,7 @@ func TestLoadReferencesAcceptsLocalForms(t *testing.T) {
 	data := "data:image/png;base64," + base64.StdEncoding.EncodeToString(testPNG)
 	values := []string{
 		"relative.png",
-		"file://" + filepath.Join(root, "relative.png"),
+		"file:///" + strings.TrimPrefix(filepath.ToSlash(filepath.Join(root, "relative.png")), "/"),
 		"~/home.png",
 		data,
 	}

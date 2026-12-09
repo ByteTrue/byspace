@@ -3,6 +3,7 @@ package localfile
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -10,6 +11,7 @@ func TestResolve(t *testing.T) {
 	root := t.TempDir()
 	t.Chdir(root)
 	t.Setenv("HOME", filepath.Join(root, "home"))
+	t.Setenv("USERPROFILE", filepath.Join(root, "home"))
 
 	tests := []struct {
 		name  string
@@ -19,7 +21,7 @@ func TestResolve(t *testing.T) {
 		{name: "absolute", value: filepath.Join(root, "a.png"), want: filepath.Join(root, "a.png")},
 		{name: "relative", value: "assets/a.png", want: filepath.Join(root, "assets", "a.png")},
 		{name: "home", value: "~/a.png", want: filepath.Join(root, "home", "a.png")},
-		{name: "file URL", value: "file://" + filepath.Join(root, "a b.png"), want: filepath.Join(root, "a b.png")},
+		{name: "file URL", value: "file:///" + strings.TrimPrefix(filepath.ToSlash(filepath.Join(root, "a b.png")), "/"), want: filepath.Join(root, "a b.png")},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

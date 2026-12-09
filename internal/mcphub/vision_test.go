@@ -178,6 +178,7 @@ func TestAnalyzeImageResolvesImageReferences(t *testing.T) {
 	work := t.TempDir()
 	t.Chdir(work)
 	t.Setenv("HOME", work)
+	t.Setenv("USERPROFILE", work)
 	writeVisionImage(t, filepath.Join(work, "shot.png"))
 	encoded := base64.StdEncoding.EncodeToString(visionTestPNG)
 	dataURL := "data:image/png;base64," + encoded
@@ -187,7 +188,7 @@ func TestAnalyzeImageResolvesImageReferences(t *testing.T) {
 	}{
 		{name: "relative to the serve process's directory", image: "shot.png"},
 		{name: "home", image: "~/shot.png"},
-		{name: "file URL", image: "file://" + filepath.ToSlash(filepath.Join(work, "shot.png"))},
+		{name: "file URL", image: "file:///" + strings.TrimPrefix(filepath.ToSlash(filepath.Join(work, "shot.png")), "/")},
 		{name: "data URL", image: dataURL},
 	} {
 		t.Run(test.name, func(t *testing.T) {

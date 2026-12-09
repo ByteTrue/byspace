@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/ByteTrue/byspace/internal/mcphub/config"
@@ -45,7 +46,7 @@ func Connect(home string, cfg *config.Config) (ConnectEntry, error) {
 		binDir = filepath.Join(userHome, ".local", "bin")
 	}
 	command := executable
-	cliPath := filepath.Join(binDir, "byspace")
+	cliPath := filepath.Join(binDir, cliFileName())
 	if target, err := filepath.EvalSymlinks(cliPath); err == nil && target == executable {
 		command = cliPath
 	}
@@ -58,6 +59,14 @@ func Connect(home string, cfg *config.Config) (ConnectEntry, error) {
 		entry.Env = map[string]string{"BYSPACE_HOME": home}
 	}
 	return ConnectEntry{MCPServers: map[string]ServerEntry{ServerName: entry}}, nil
+}
+
+// cliFileName is the name the installers give the binary in the bin directory.
+func cliFileName() string {
+	if runtime.GOOS == "windows" {
+		return "byspace.exe"
+	}
+	return "byspace"
 }
 
 // ConnectJSON is the connect entry as the indented JSON that `byspace mcp-hub config` prints and

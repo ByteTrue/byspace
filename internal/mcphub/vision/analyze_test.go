@@ -265,8 +265,9 @@ func TestAnalyzeAcceptsRelativeFileAndHomePaths(t *testing.T) {
 	dir := t.TempDir()
 	writeTestImage(t, filepath.Join(dir, "image.png"), testPNG)
 	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
 	t.Chdir(dir)
-	for _, input := range []string{"image.png", "file://" + filepath.Join(dir, "image.png"), "~/image.png"} {
+	for _, input := range []string{"image.png", "file:///" + strings.TrimPrefix(filepath.ToSlash(filepath.Join(dir, "image.png")), "/"), "~/image.png"} {
 		t.Run(input, func(t *testing.T) {
 			captured := make(chan capturedRequest, 1)
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
