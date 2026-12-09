@@ -191,7 +191,6 @@ export const ChiefDreamConfigSchema = z
   .object({
     enabled: z.boolean().default(false),
     intervalHours: z.number().int().positive().default(6),
-    minEntries: z.number().int().positive().default(6),
     /** Five-field cron in the Chief timezone; empty falls back to intervalHours. */
     cron: z.string().optional(),
     /** Model id for the Dream run; empty uses the Chief model. */
@@ -205,7 +204,6 @@ export const ChiefDreamPatchConfigSchema = z
   .object({
     enabled: z.boolean().optional(),
     intervalHours: z.number().int().positive().optional(),
-    minEntries: z.number().int().positive().optional(),
     // The patch side stays deliberately loose: the daemon validates the cron expression and the
     // settings card shows its message, so a bad expression must reach the daemon, not fail here.
     cron: z.string().optional(),

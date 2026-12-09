@@ -2801,8 +2801,6 @@ export const en = {
           enableHint: "Consolidate journal entries into long-term MEMORY.md and wiki pages",
           intervalTitle: "Dream interval (hours)",
           intervalHint: "How often Chief checks for pending journal entries",
-          minEntriesTitle: "Minimum journal entries",
-          minEntriesHint: "Minimum new journal entries required before Dream runs",
         },
         actions: {
           save: "Save",
@@ -2814,7 +2812,6 @@ export const en = {
           invalidProviderOptions: "Provider options must be a JSON object.",
           invalidHeartbeatInterval: "Heartbeat interval must be a positive integer (minutes).",
           invalidDreamInterval: "Dream interval must be a positive integer (hours).",
-          invalidDreamMinEntries: "Minimum journal entries must be a positive integer.",
         },
       },
       chiefMemory: {

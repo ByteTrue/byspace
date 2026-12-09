@@ -2756,8 +2756,6 @@ export const zhCN: TranslationResources = {
           enableHint: "自动将日志条目整理合并至长期记忆 MEMORY.md 与知识库页面",
           intervalTitle: "整理间隔（小时）",
           intervalHint: "Chief 检查待整理日志条目的时间间隔",
-          minEntriesTitle: "最小触发日志条数",
-          minEntriesHint: "触发 Dream 记忆整理所需的最少新增日志条数",
         },
         actions: {
           save: "保存",
@@ -2769,7 +2767,6 @@ export const zhCN: TranslationResources = {
           invalidProviderOptions: "Provider 选项必须是 JSON 对象。",
           invalidHeartbeatInterval: "心跳间隔必须为正整数（分钟）。",
           invalidDreamInterval: "整理间隔必须为正整数（小时）。",
-          invalidDreamMinEntries: "最小触发日志条数必须为正整数。",
         },
       },
       chiefMemory: {

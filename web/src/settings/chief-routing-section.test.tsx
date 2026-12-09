@@ -132,7 +132,6 @@ describe("chief-routing-section helpers", () => {
     expect(draft.heartbeatIntervalMins).toBe("30");
     expect(draft.dreamEnabled).toBe(true);
     expect(draft.dreamIntervalHours).toBe("6");
-    expect(draft.dreamMinEntries).toBe("6");
 
     const validation = validateChiefSettingsDraft(draft, tStub);
     expect(validation.hasErrors).toBe(false);
@@ -168,7 +167,6 @@ describe("chief-routing-section helpers", () => {
       dream: {
         enabled: true,
         intervalHours: 6,
-        minEntries: 6,
       },
     });
   });
@@ -235,7 +233,6 @@ describe("ChiefRoutingSection component", () => {
         dream: {
           enabled: true,
           intervalHours: 6,
-          minEntries: 6,
         },
       },
     } as unknown as MutableDaemonConfig;

@@ -37,7 +37,6 @@ export const DEFAULT_CHIEF_PROVIDER: ChiefProvider = "pi";
 export const DEFAULT_CHIEF_MODE = "yolo";
 export const DEFAULT_HEARTBEAT_INTERVAL_MINS = 30;
 export const DEFAULT_DREAM_INTERVAL_HOURS = 6;
-export const DEFAULT_DREAM_MIN_ENTRIES = 6;
 
 const AUTO_OPTION_VALUE = "__auto__";
 const FALLBACK_THINKING_IDS = ["off", "minimal", "low", "medium", "high", "xhigh"] as const;
@@ -59,7 +58,6 @@ export interface ChiefSettingsDraft {
   heartbeatIntervalMins: string;
   dreamEnabled: boolean;
   dreamIntervalHours: string;
-  dreamMinEntries: string;
 }
 
 export interface ChiefSettingsValidationResult {
@@ -107,14 +105,12 @@ function resolveSchedulerDraft(
   heartbeatIntervalMins: string;
   dreamEnabled: boolean;
   dreamIntervalHours: string;
-  dreamMinEntries: string;
 } {
   return {
     heartbeatEnabled: heartbeat?.enabled ?? true,
     heartbeatIntervalMins: String(heartbeat?.intervalMins ?? DEFAULT_HEARTBEAT_INTERVAL_MINS),
     dreamEnabled: dream?.enabled ?? true,
     dreamIntervalHours: String(dream?.intervalHours ?? DEFAULT_DREAM_INTERVAL_HOURS),
-    dreamMinEntries: String(dream?.minEntries ?? DEFAULT_DREAM_MIN_ENTRIES),
   };
 }
 
@@ -149,7 +145,6 @@ const DRAFT_KEYS: readonly (keyof ChiefSettingsDraft)[] = [
   "heartbeatIntervalMins",
   "dreamEnabled",
   "dreamIntervalHours",
-  "dreamMinEntries",
 ];
 
 export function chiefSettingsDraftsEqual(a: ChiefSettingsDraft, b: ChiefSettingsDraft): boolean {
@@ -174,12 +169,9 @@ export function validateChiefSettingsDraft(
     hbInterval === null ? t("settings.host.chief.errors.invalidHeartbeatInterval") : null;
 
   const dreamHours = parsePositiveInt(draft.dreamIntervalHours);
-  const dreamEntries = parsePositiveInt(draft.dreamMinEntries);
   let dreamError: string | null = null;
   if (dreamHours === null) {
     dreamError = t("settings.host.chief.errors.invalidDreamInterval");
-  } else if (dreamEntries === null) {
-    dreamError = t("settings.host.chief.errors.invalidDreamMinEntries");
   }
 
   let providerOptionsError: string | null = null;
@@ -210,8 +202,7 @@ function parseChiefProviderOptions(
 export function buildChiefConfigPatch(draft: ChiefSettingsDraft): ChiefConfigPatch | null {
   const hbInterval = parsePositiveInt(draft.heartbeatIntervalMins);
   const dreamHours = parsePositiveInt(draft.dreamIntervalHours);
-  const dreamEntries = parsePositiveInt(draft.dreamMinEntries);
-  if (hbInterval === null || dreamHours === null || dreamEntries === null) {
+  if (hbInterval === null || dreamHours === null) {
     return null;
   }
 
@@ -246,7 +237,6 @@ export function buildChiefConfigPatch(draft: ChiefSettingsDraft): ChiefConfigPat
     dream: {
       enabled: draft.dreamEnabled,
       intervalHours: dreamHours,
-      minEntries: dreamEntries,
     },
   };
 }
@@ -941,15 +931,6 @@ function ChiefSchedulersCard({
     [clearSaveError, setDraft],
   );
 
-  const handleDreamMinEntriesChange = useCallback(
-    (event: ChangeEvent<HTMLInputElement>) => {
-      clearSaveError();
-      const value = event.target.value;
-      setDraft((current) => ({ ...current, dreamMinEntries: value }));
-    },
-    [clearSaveError, setDraft],
-  );
-
   return (
     <ItemGroup data-testid="chief-schedulers-card">
       <Item variant="outline">
@@ -1010,6 +991,11 @@ function ChiefSchedulersCard({
         <ItemContent>
           <ItemTitle>{t("settings.host.chief.dream.intervalTitle")}</ItemTitle>
           <ItemDescription>{t("settings.host.chief.dream.intervalHint")}</ItemDescription>
+          {validation.dreamError ? (
+            <ItemDescription className="text-destructive" data-testid="chief-dream-error">
+              {validation.dreamError}
+            </ItemDescription>
+          ) : null}
         </ItemContent>
         <Input
           type="number"
@@ -1021,29 +1007,6 @@ function ChiefSchedulersCard({
           className="w-28 text-right tabular-nums"
           aria-label={t("settings.host.chief.dream.intervalTitle")}
           data-testid="chief-dream-interval-input"
-        />
-      </Item>
-
-      <Item variant="outline">
-        <ItemContent>
-          <ItemTitle>{t("settings.host.chief.dream.minEntriesTitle")}</ItemTitle>
-          <ItemDescription>{t("settings.host.chief.dream.minEntriesHint")}</ItemDescription>
-          {validation.dreamError ? (
-            <ItemDescription className="text-destructive" data-testid="chief-dream-error">
-              {validation.dreamError}
-            </ItemDescription>
-          ) : null}
-        </ItemContent>
-        <Input
-          type="number"
-          min={1}
-          step={1}
-          value={draft.dreamMinEntries}
-          onChange={handleDreamMinEntriesChange}
-          disabled={isSaving}
-          className="w-28 text-right tabular-nums"
-          aria-label={t("settings.host.chief.dream.minEntriesTitle")}
-          data-testid="chief-dream-min-entries-input"
         />
       </Item>
     </ItemGroup>

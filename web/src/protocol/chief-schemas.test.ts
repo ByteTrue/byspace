@@ -95,7 +95,6 @@ describe("chief protocol schemas & labels", () => {
       dream: {
         enabled: false,
         intervalHours: 6,
-        minEntries: 6,
       },
     });
 
