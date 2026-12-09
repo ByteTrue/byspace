@@ -209,6 +209,10 @@ type Server struct {
 	bgCtx    context.Context
 	bgCancel context.CancelFunc
 	bgWg     sync.WaitGroup
+	// bgSpawnMu serializes a request-path bgWg.Add with the bgWg.Wait in Close: a WaitGroup Add may
+	// not run concurrently with a Wait. bgSpawnClosing is set once, right before that Wait.
+	bgSpawnMu      sync.Mutex
+	bgSpawnClosing bool
 	// directory orders the app's directory replica: projects, workspaces and agents each get a
 	// sequence, and a deletion is remembered as a tombstone so a polling client can be told the row
 	// is gone. See internal/workspace/directorysync.
@@ -645,6 +649,11 @@ func (s *Server) Close() error {
 	if idleCleanup != nil {
 		idleCleanup.Close()
 	}
+	// A handler that is not tracked by bgWg can still be finishing and spawn background work.
+	// Closing the gate first keeps its Add from racing the Wait below.
+	s.bgSpawnMu.Lock()
+	s.bgSpawnClosing = true
+	s.bgSpawnMu.Unlock()
 	s.bgWg.Wait()
 	s.diffEngine.Close()
 	s.mu.Lock()
@@ -4276,6 +4285,20 @@ func (s *Server) registerAgentPersistence() bool {
 		return false
 	}
 	s.agentPersistence.Add(1)
+	return true
+}
+
+// registerBackgroundGoroutine registers one goroutine on bgWg and reports whether it may start. It
+// returns false once Close has closed the gate: Close waits on bgWg, and a WaitGroup Add that runs
+// concurrently with that Wait is a data race the runtime can panic on. The caller owns the matching
+// bgWg.Done.
+func (s *Server) registerBackgroundGoroutine() bool {
+	s.bgSpawnMu.Lock()
+	defer s.bgSpawnMu.Unlock()
+	if s.bgSpawnClosing {
+		return false
+	}
+	s.bgWg.Add(1)
 	return true
 }
 

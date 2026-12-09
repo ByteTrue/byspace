@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"strings"
@@ -21,6 +22,10 @@ type autoNameFlight struct {
 	err               error
 	branchWorkClaimed bool
 }
+
+// errBackgroundSpawnRefused marks a naming flight that never started because the server began
+// closing. Waiters treat it like any other failure: nothing is named.
+var errBackgroundSpawnRefused = errors.New("server is closing")
 
 // firstAgentContextSeedAny extracts the prompt text from an untyped firstAgentContext payload.
 func firstAgentContextSeedAny(ctx any) string {
@@ -209,14 +214,19 @@ func (s *Server) namingGeneratorForCwd(cwd string) naming.Generator {
 	return daemonNamingGenerator{server: s, cwd: cwd}
 }
 
-func (s *Server) spawnAutoName(fn func()) {
-	s.bgWg.Add(1)
+// spawnAutoName runs fn on a goroutine tracked by bgWg and autoNameWg. It reports false when the
+// server has begun closing, in which case fn never runs.
+func (s *Server) spawnAutoName(fn func()) bool {
+	if !s.registerBackgroundGoroutine() {
+		return false
+	}
 	s.autoNameWg.Add(1)
 	go func() {
 		defer s.autoNameWg.Done()
 		defer s.bgWg.Done()
 		fn()
 	}()
+	return true
 }
 
 // getOrStartWorkspaceNamingFlight returns an active or newly started naming flight for (workspaceID, prompt).
@@ -248,7 +258,7 @@ func (s *Server) getOrStartWorkspaceNamingFlight(workspaceID, cwd, prompt string
 	s.autoNameFlights[workspaceID] = flight
 	s.autoNameMu.Unlock()
 
-	s.spawnAutoName(func() {
+	if !s.spawnAutoName(func() {
 		ctx, cancel := context.WithTimeout(s.backgroundContext(), 60*time.Second)
 		defer cancel()
 
@@ -261,7 +271,19 @@ func (s *Server) getOrStartWorkspaceNamingFlight(workspaceID, cwd, prompt string
 			}
 			s.autoNameMu.Unlock()
 		})
-	})
+	}) {
+		// Shutdown began before the flight could start. Resolve it now so a waiter admitted just
+		// before the gate closed is not left on a channel nobody closes, and drop it so the next
+		// caller does not join a flight that will never run.
+		s.autoNameMu.Lock()
+		if s.autoNameFlights[workspaceID] == flight {
+			delete(s.autoNameFlights, workspaceID)
+		}
+		s.autoNameMu.Unlock()
+		flight.err = errBackgroundSpawnRefused
+		close(flight.done)
+		return flight, false
+	}
 
 	return flight, claimBranch
 }
@@ -321,12 +343,17 @@ func (s *Server) scheduleAgentAutoName(agent store.AgentRecord, prompt string) {
 	if flight == nil {
 		// Unattached or isolated agent without a workspace id runs its own naming turn directly.
 		flight = &autoNameFlight{prompt: trimmed, done: make(chan struct{})}
-		s.spawnAutoName(func() {
+		if !s.spawnAutoName(func() {
 			ctx, cancel := context.WithTimeout(s.backgroundContext(), 60*time.Second)
 			defer cancel()
 			flight.result, flight.err = s.namingGeneratorForCwd(agent.Cwd).Generate(ctx, namingSeed(trimmed))
 			close(flight.done)
-		})
+		}) {
+			// Shutdown began before the flight could start: resolve it so the title step below
+			// does not wait on a channel nobody closes.
+			flight.err = errBackgroundSpawnRefused
+			close(flight.done)
+		}
 	} else if runBranch && ws != nil {
 		s.launchBranchAutoNameCompletion(flight, ws.WorkspaceID, initialBranch)
 	}
