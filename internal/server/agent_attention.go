@@ -149,7 +149,7 @@ func (s *Server) workspaceAttentionCandidates(workspaceID string) []store.AgentR
 	}
 	out := make([]store.AgentRecord, 0, 4)
 	for _, rec := range agents {
-		if rec.WorkspaceID != workspaceID || rec.ArchivedAt != nil {
+		if rec.WorkspaceID != workspaceID || rec.ArchivedAt != nil || isClientHiddenAgent(rec) {
 			continue
 		}
 		out = append(out, rec)
@@ -174,7 +174,7 @@ func (s *Server) firstMarkableAgent(workspaceID string) (store.AgentRecord, bool
 	var best store.AgentRecord
 	found := false
 	for _, rec := range agents {
-		if rec.WorkspaceID != workspaceID || rec.ArchivedAt != nil {
+		if rec.WorkspaceID != workspaceID || rec.ArchivedAt != nil || isClientHiddenAgent(rec) {
 			continue
 		}
 		if root := resolveWorkspaceRootAgent(rec, byID); root == nil || root.ID != rec.ID {

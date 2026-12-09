@@ -45,6 +45,17 @@ func IsChiefMainSession(labels map[string]string) bool {
 	return v == "true" || v == "1"
 }
 
+// IsEphemeralSession reports whether an agent label map marks a throwaway Chief turn: the
+// archiver, a Dream run or a temporary task. Such a record exists for one turn and is deleted
+// afterwards, so it is not a conversation and no client may see it.
+func IsEphemeralSession(labels map[string]string) bool {
+	if len(labels) == 0 {
+		return false
+	}
+	v := strings.ToLower(strings.TrimSpace(labels[ChiefEphemeralSessionLabel]))
+	return v == "true" || v == "1"
+}
+
 // IsChiefSession reports whether an agent label map belongs to any Chief session: the main one,
 // a side session bound to a session key, or a throwaway scheduler session. Every Chief session
 // takes its instructions from the context region of its workspace, so the daemon hands none of

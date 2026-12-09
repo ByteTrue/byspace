@@ -88,7 +88,7 @@ func (s *Server) computeWorkspaceStatusState() (map[string]string, map[string]st
 	}
 	active := make(map[string]store.AgentRecord, len(agents))
 	for _, rec := range agents {
-		if rec.ArchivedAt != nil {
+		if rec.ArchivedAt != nil || isClientHiddenAgent(rec) {
 			continue
 		}
 		active[rec.ID] = rec

@@ -49,6 +49,37 @@ func TestIsChiefSessionCoversEveryChiefMarker(t *testing.T) {
 	}
 }
 
+// A throwaway Chief turn is recognised by its own marker and by nothing else: a client that could
+// label an ordinary session as one would hide its own conversation from every other client.
+func TestIsEphemeralSessionReadsOnlyTheEphemeralMarker(t *testing.T) {
+	ephemeral := []map[string]string{
+		{ChiefEphemeralSessionLabel: "true"},
+		{ChiefEphemeralSessionLabel: "1"},
+		{ChiefEphemeralSessionLabel: " TRUE "},
+	}
+	for _, labels := range ephemeral {
+		if !IsEphemeralSession(labels) {
+			t.Fatalf("a throwaway Chief turn was not recognised: %+v", labels)
+		}
+	}
+	ordinary := []map[string]string{
+		nil,
+		{},
+		{"team": "infra"},
+		{ChiefEphemeralSessionLabel: "false"},
+		{ChiefMainSessionLabel: "true"},
+		{ChiefSessionKeyLabel: "tg:1"},
+		{ChiefDreamSessionLabel: "true"},
+		{ChiefNoToolsLabel: "true"},
+		{"byspace.chief-ephemeral-session": "true"},
+	}
+	for _, labels := range ordinary {
+		if IsEphemeralSession(labels) {
+			t.Fatalf("an ordinary agent was taken for a throwaway turn: %+v", labels)
+		}
+	}
+}
+
 func TestStripReservedRemovesDaemonLabels(t *testing.T) {
 	got := StripReserved(map[string]string{
 		AutoArchiveLabel:                 "true",

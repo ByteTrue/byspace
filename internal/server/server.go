@@ -2465,6 +2465,9 @@ func (s *Server) handleFetchAgents(ctx context.Context, sink frameSink, reqType 
 	allRecords, _ := s.store.ListAgents()
 	activeOrHist := make([]store.AgentRecord, 0, len(allRecords))
 	for _, rec := range allRecords {
+		if isClientHiddenAgent(rec) {
+			continue
+		}
 		switch scope {
 		case "all":
 			activeOrHist = append(activeOrHist, rec)
@@ -4410,6 +4413,9 @@ func (s *Server) syncPiPersistenceChecked(mp *managedPi) error {
 }
 
 func (s *Server) broadcastAgentUpdate(rec store.AgentRecord) {
+	if isClientHiddenAgent(rec) {
+		return
+	}
 	if rec.WorkspaceID != "" && (rec.LastStatus != "idle" || rec.RequiresAttention || rec.ArchivedAt != nil) {
 		s.clearPendingInitialAgent(rec.WorkspaceID)
 	}
@@ -6052,4 +6058,5 @@ func (s *Server) discardCreatedAgent(mp *managedPi, agentID string) {
 		_ = mp.closeSession()
 	}
 	_ = s.store.DeleteAgent(agentID)
+	s.broadcastAgentRemoval(agentID)
 }

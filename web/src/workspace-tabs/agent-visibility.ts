@@ -1,4 +1,4 @@
-import { isChiefMainSession } from "@/protocol/agent-labels";
+import { isChiefEphemeralSession, isChiefMainSession } from "@/protocol/agent-labels";
 import type { Agent } from "@/stores/session-store";
 import type { WorkspaceTabSnapshot } from "@/stores/workspace-layout-actions";
 import { isWorkspaceRootAgent } from "@/subagents/policies";
@@ -25,6 +25,11 @@ function collectSessionAgentVisibility(
   const deferredAutoOpenAgentIds: string[] = [];
   for (const agent of sessionAgents) {
     if (!agentBelongsToWorkspace(agent, workspaceId)) {
+      continue;
+    }
+    // A throwaway Chief turn (the archiver, a Dream run, a temporary task) is deleted after its
+    // turn, so it is not a conversation and must never earn a tab.
+    if (isChiefEphemeralSession(agent.labels)) {
       continue;
     }
     knownAgentIds.add(agent.id);
@@ -79,7 +84,7 @@ export function deriveWorkspaceAgentVisibility(input: {
     );
   }
   for (const agent of agentDetails?.values() ?? []) {
-    if (agentBelongsToWorkspace(agent, workspaceId)) {
+    if (agentBelongsToWorkspace(agent, workspaceId) && !isChiefEphemeralSession(agent.labels)) {
       knownAgentIds.add(agent.id);
     }
   }

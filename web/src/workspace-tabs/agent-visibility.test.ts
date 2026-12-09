@@ -15,6 +15,7 @@ function makeAgent(input: {
   archivedAt?: Date | null;
   createdAt?: Date;
   lastActivityAt?: Date;
+  labels?: Record<string, string>;
 }): Agent {
   const createdAt = input.createdAt ?? new Date("2026-03-04T00:00:00.000Z");
   const lastActivityAt = input.lastActivityAt ?? createdAt;
@@ -53,7 +54,7 @@ function makeAgent(input: {
     model: null,
     thinkingOptionId: null,
     parentAgentId: input.parentAgentId ?? null,
-    labels: {},
+    labels: input.labels ?? {},
     requiresAttention: false,
     attentionReason: null,
     attentionTimestamp: null,
@@ -220,6 +221,33 @@ describe("workspace agent visibility", () => {
 
     expect(result.activeAgentIds).toEqual(new Set(["active-agent"]));
     expect(result.knownAgentIds).toEqual(new Set(["active-agent", "historical-agent"]));
+  });
+
+  it("ignores a throwaway Chief turn so it never earns a tab", () => {
+    const ordinary = makeAgent({
+      id: "ordinary-agent",
+      cwd: "/repo/worktree",
+      workspaceId: WORKSPACE_ID,
+    });
+    const throwaway = makeAgent({
+      id: "chief-archiver",
+      cwd: "/repo/worktree",
+      workspaceId: WORKSPACE_ID,
+      labels: { "byspace.chief-ephemeral": "true" },
+    });
+
+    const result = deriveWorkspaceAgentVisibility({
+      sessionAgents: new Map<string, Agent>([
+        [ordinary.id, ordinary],
+        [throwaway.id, throwaway],
+      ]),
+      agentDetails: new Map<string, Agent>([[throwaway.id, throwaway]]),
+      workspaceId: WORKSPACE_ID,
+    });
+
+    expect(result.activeAgentIds).toEqual(new Set(["ordinary-agent"]));
+    expect(result.autoOpenAgentIds).toEqual(new Set(["ordinary-agent"]));
+    expect(result.knownAgentIds).toEqual(new Set(["ordinary-agent"]));
   });
 
   it("prunes archived agent tabs so archiving on one client closes tabs on all clients", () => {
