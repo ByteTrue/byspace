@@ -5,11 +5,12 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
-func TestEnsureWorkspaceAndMemoryJournal(t *testing.T) {
+func TestEnsureWorkspaceAndCheckpointJournal(t *testing.T) {
 	tmpDir := t.TempDir()
-	if err := EnsureWorkspace(tmpDir); err != nil {
+	if _, err := EnsureWorkspace(tmpDir); err != nil {
 		t.Fatalf("EnsureWorkspace failed: %v", err)
 	}
 	for _, rel := range []string{"AGENTS.md", "SOUL.md", "USER.md", "HEARTBEAT.md", "memory/MEMORY.md", "memory/wiki/index.md", ".agents/skills/cron/SKILL.md"} {
@@ -25,21 +26,22 @@ func TestEnsureWorkspaceAndMemoryJournal(t *testing.T) {
 		t.Fatalf("expected AGENTS.md to contain synced BYCHIEF context")
 	}
 
-	if err := AppendMemoryJournal(tmpDir, "main", "user", "Remember my favorite editor is Neovim"); err != nil {
-		t.Fatal(err)
-	}
-	entries, cursor, err := ReadMemoryJournalSinceCursor(tmpDir)
+	cursor, err := AppendCheckpoint(tmpDir, "main", "Remember my favorite editor is Neovim", time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(entries) != 1 || cursor != 1 {
-		t.Fatalf("expected 1 entry and cursor 1, got %d / %d", len(entries), cursor)
+	entries, err := ReadJournal(tmpDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Cursor != 1 || cursor != 1 {
+		t.Fatalf("expected 1 checkpoint with cursor 1, got %d entries / cursor %d / returned %d", len(entries), entries[0].Cursor, cursor)
 	}
 }
 
 func TestEnsureWorkspaceUsesBySpaceCommandsAndPaths(t *testing.T) {
 	workspaceDir := t.TempDir()
-	if err := EnsureWorkspace(workspaceDir); err != nil {
+	if _, err := EnsureWorkspace(workspaceDir); err != nil {
 		t.Fatalf("EnsureWorkspace failed: %v", err)
 	}
 
@@ -61,18 +63,18 @@ func TestEnsureWorkspaceUsesBySpaceCommandsAndPaths(t *testing.T) {
 		}
 	}
 
-	userRaw, err := os.ReadFile(filepath.Join(workspaceDir, "USER.md"))
+	agentsRaw, err := os.ReadFile(filepath.Join(workspaceDir, "AGENTS.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(userRaw), "byspace chief memory sync") {
-		t.Fatal("USER.md does not tell the agent how to sync memory through BySpace")
+	if !strings.Contains(string(agentsRaw), "byspace chief memory sync") {
+		t.Fatal("the context region does not tell the agent how to sync memory through BySpace")
 	}
 }
 
 func TestEnsureWorkspaceRepairsObsoleteCommandsWithoutOverwritingCustomization(t *testing.T) {
 	workspaceDir := t.TempDir()
-	if err := EnsureWorkspace(workspaceDir); err != nil {
+	if _, err := EnsureWorkspace(workspaceDir); err != nil {
 		t.Fatal(err)
 	}
 
@@ -86,7 +88,7 @@ func TestEnsureWorkspaceRepairsObsoleteCommandsWithoutOverwritingCustomization(t
 		t.Fatal(err)
 	}
 
-	if err := EnsureWorkspace(workspaceDir); err != nil {
+	if _, err := EnsureWorkspace(workspaceDir); err != nil {
 		t.Fatal(err)
 	}
 	userRaw, err := os.ReadFile(userPath)

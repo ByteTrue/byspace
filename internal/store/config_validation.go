@@ -4,6 +4,11 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"time"
+
+	"github.com/robfig/cron/v3"
+
+	_ "time/tzdata" // a pinned zone must validate on hosts without a system zone database
 )
 
 var validProfileTiers = map[string]int{
@@ -47,6 +52,11 @@ func validateDaemonConfigMap(cfg map[string]any, served map[string]bool) error {
 	if raw, ok := cfg["autoArchiveAfterMerge"]; ok && raw != nil {
 		if _, isBool := raw.(bool); !isBool {
 			return fmt.Errorf("autoArchiveAfterMerge: must be a boolean")
+		}
+	}
+	if raw, ok := cfg["idleRuntimeCleanup"]; ok && raw != nil {
+		if _, isBool := raw.(bool); !isBool {
+			return fmt.Errorf("idleRuntimeCleanup: must be a boolean")
 		}
 	}
 	if raw, ok := cfg["network"]; ok && raw != nil {
@@ -256,6 +266,38 @@ func validateChiefConfig(raw any) error {
 		}
 	}
 
+	if rawTimezone, ok := chief["timezone"]; ok && rawTimezone != nil {
+		timezone, isString := rawTimezone.(string)
+		if !isString {
+			return fmt.Errorf("chief.timezone: must be a string")
+		}
+		name := strings.TrimSpace(timezone)
+		// "Local" loads on every host but names no IANA zone, so a pin to it would not be reproducible.
+		if name == "Local" {
+			return fmt.Errorf("chief.timezone: unknown time zone %q", name)
+		}
+		if name != "" {
+			if _, err := time.LoadLocation(name); err != nil {
+				return fmt.Errorf("chief.timezone: unknown time zone %q", name)
+			}
+		}
+	}
+
+	if rawTimezoneMode, ok := chief["timezoneMode"]; ok && rawTimezoneMode != nil {
+		mode, isString := rawTimezoneMode.(string)
+		if !isString || (mode != "auto" && mode != "manual") {
+			return fmt.Errorf("chief.timezoneMode: must be \"auto\" or \"manual\"")
+		}
+	}
+
+	// The idle archive window. 0 is legal here — it turns idle archiving off — so unlike the
+	// heartbeat and dream intervals it only has to be non-negative.
+	if val, ok := chief["sessionTtlMinutes"]; ok && val != nil {
+		if _, ok := toNonNegativeIntValue(val); !ok {
+			return fmt.Errorf("chief.sessionTtlMinutes: must be a non-negative integer")
+		}
+	}
+
 	if rawTelegram, ok := chief["telegram"]; ok && rawTelegram != nil {
 		if err := validateChiefTelegram(rawTelegram); err != nil {
 			return err
@@ -358,9 +400,22 @@ func validateChiefDream(raw any) error {
 			return fmt.Errorf("chief.dream.intervalHours: must be a positive integer")
 		}
 	}
-	if val, ok := dream["minEntries"]; ok && val != nil {
-		if _, ok := toPositiveIntValue(val); !ok {
-			return fmt.Errorf("chief.dream.minEntries: must be a positive integer")
+	// A "minEntries" key written by an older daemon is ignored: Dream has no minimum-entry
+	// threshold any more.
+	if val, ok := dream["cron"]; ok && val != nil {
+		expr, isString := val.(string)
+		if !isString {
+			return fmt.Errorf("chief.dream.cron: must be a string")
+		}
+		if strings.TrimSpace(expr) != "" {
+			if _, err := cron.ParseStandard(strings.TrimSpace(expr)); err != nil {
+				return fmt.Errorf("chief.dream.cron: %v", err)
+			}
+		}
+	}
+	if val, ok := dream["modelOverride"]; ok && val != nil {
+		if _, isString := val.(string); !isString {
+			return fmt.Errorf("chief.dream.modelOverride: must be a string")
 		}
 	}
 	return nil
@@ -374,6 +429,22 @@ func toPositiveIntValue(value any) (int, bool) {
 		return int(v), v > 0
 	case float64:
 		if math.IsNaN(v) || math.IsInf(v, 0) || v <= 0 || v != math.Trunc(v) {
+			return 0, false
+		}
+		return int(v), true
+	default:
+		return 0, false
+	}
+}
+
+func toNonNegativeIntValue(value any) (int, bool) {
+	switch v := value.(type) {
+	case int:
+		return v, v >= 0
+	case int64:
+		return int(v), v >= 0
+	case float64:
+		if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 || v != math.Trunc(v) {
 			return 0, false
 		}
 		return int(v), true

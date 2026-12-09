@@ -1316,6 +1316,7 @@ test("config actions delegate to existing daemon config RPCs", async () => {
         config: {
           providers: {},
           autoArchiveAfterMerge: false,
+          idleRuntimeCleanup: true,
         },
       },
     }),
@@ -1326,6 +1327,7 @@ test("config actions delegate to existing daemon config RPCs", async () => {
       providers: {},
       metadataGeneration: { providers: [] },
       autoArchiveAfterMerge: false,
+      idleRuntimeCleanup: true,
       appendSystemPrompt: "",
     },
   });
@@ -1363,6 +1365,7 @@ test("config actions delegate to existing daemon config RPCs", async () => {
             },
           },
           autoArchiveAfterMerge: false,
+          idleRuntimeCleanup: true,
         },
       },
     }),
@@ -1377,6 +1380,7 @@ test("config actions delegate to existing daemon config RPCs", async () => {
       },
       metadataGeneration: { providers: [] },
       autoArchiveAfterMerge: false,
+      idleRuntimeCleanup: true,
       appendSystemPrompt: "",
     },
   });

@@ -152,13 +152,277 @@ export default function byspaceIntegration(pi) {
 }
 `
 
+// ToolPolicy narrows a session to a fixed set of tools and a fixed set of paths it may write.
+// It is enforced by the extension — the active tool set is narrowed and every other call is
+// blocked — never by prompt wording.
+type ToolPolicy struct {
+	// Tools are the only tools the session may call.
+	Tools []string
+	// WritableFiles are the only files the session may write, relative to Root or absolute.
+	WritableFiles []string
+	// WritableDirs are the only directories the session may write into, relative to Root or
+	// absolute. Everything under one of them is writable.
+	WritableDirs []string
+	// Root is the directory relative paths resolve against: the session's working directory.
+	Root string
+}
+
 // ExtensionOptions are the per-agent pieces baked into the generated extension.
 type ExtensionOptions struct {
 	SystemPrompt string
 	MCPServers   map[string]sdk.MCPServerConfig
+	// DisableTools makes the session tool-less. It is enforced by the extension — the active
+	// tool set is emptied and every tool call is blocked — never by prompt wording.
+	DisableTools bool
+	// ProtectedPaths are runtime-owned files the session may read but never write: the Chief
+	// journal and its cursors. A shell command or file tool that would write one is blocked.
+	ProtectedPaths []string
+	// ToolPolicy narrows the session to its own tools and writable paths. It takes precedence
+	// over DisableTools and ProtectedPaths, which it subsumes.
+	ToolPolicy *ToolPolicy
+}
+
+// piToolGuard is injected into a tool-less session's extension. setActiveTools empties the
+// active set; the tool_call handler is the hard backstop for anything still reachable (tools a
+// script can call directly, nested calls).
+const piToolGuard = `  const byspaceDisableEveryTool = () => {
+    if (typeof pi.setActiveTools === "function") {
+      pi.setActiveTools([]);
+    }
+  };
+  byspaceDisableEveryTool();
+  pi.on("before_agent_start", async () => {
+    byspaceDisableEveryTool();
+  });
+  pi.on("tool_call", async () => ({
+    block: true,
+    reason: "This BySpace session runs with every tool disabled.",
+    terminate: true,
+  }));
+`
+
+// piToolPolicyGuard is injected into a session's extension. setActiveTools narrows the active
+// set; the tool_call handler is the hard backstop for whatever is still reachable (a tool a
+// script calls directly, a nested call) and for every write outside the policy's paths. A blocked
+// call tells the model why and lets the run carry on, so a mis-step costs a step, not the run.
+func piToolPolicyGuard(policy ToolPolicy) (string, error) {
+	tools := []string{}
+	seen := map[string]bool{}
+	for _, tool := range policy.Tools {
+		name := strings.ToLower(strings.TrimSpace(tool))
+		if name == "" || seen[name] {
+			continue
+		}
+		seen[name] = true
+		tools = append(tools, name)
+	}
+	if len(tools) == 0 {
+		return "", fmt.Errorf("pi tool policy needs at least one tool")
+	}
+	root := strings.TrimSpace(policy.Root)
+	if root == "" {
+		return "", fmt.Errorf("pi tool policy needs the root directory relative paths resolve against")
+	}
+	entries := []string{}
+	for _, path := range append(append([]string{}, policy.WritableFiles...), policy.WritableDirs...) {
+		if trimmed := strings.TrimSpace(path); trimmed != "" {
+			entries = append(entries, trimmed)
+		}
+	}
+	if len(entries) == 0 {
+		return "", fmt.Errorf("pi tool policy needs at least one writable path")
+	}
+	encode := func(value any) string {
+		encoded, _ := json.Marshal(value)
+		return string(encoded)
+	}
+	reason := "This BySpace session may only write " + strings.Join(entries, ", ") + "."
+	return "  const byspacePolicyTools = new Set(" + encode(tools) + ");\n" +
+		"  const byspacePolicyFiles = " + encode(policy.WritableFiles) + ";\n" +
+		"  const byspacePolicyDirs = " + encode(policy.WritableDirs) + ";\n" +
+		"  const byspacePolicyRawRoot = " + encode(root) + ";\n" +
+		`  // The root is resolved like a path too, so a Windows root and a slash-spelled
+  // target (or the other way round) compare as the same directory.
+  const byspacePolicyRoot = (() => {
+    const raw = byspacePolicyRawRoot.split("\\").join("/");
+    return raw.startsWith("/") ? raw : "/" + raw;
+  })();
+` +
+		`  const byspacePolicyFold = (value) => (process.platform === "win32" ? value.toLowerCase() : value);
+  // The same resolution the file tools do, without touching the disk: relative paths hang off
+  // the root, "." and ".." collapse, and Windows paths compare case-insensitively.
+  const byspacePolicyNormalize = (value) => {
+    const path = String(value).split("\\").join("/");
+    const absolute = /^([A-Za-z]:)?\//.test(path);
+    const full = absolute ? path : byspacePolicyRoot + "/" + path;
+    const parts = [];
+    for (const part of full.split("/")) {
+      if (part === "" || part === ".") {
+        continue;
+      }
+      if (part === "..") {
+        parts.pop();
+        continue;
+      }
+      parts.push(part);
+    }
+    return byspacePolicyFold("/" + parts.join("/"));
+  };
+  const byspacePolicyWritable = (value) => {
+    if (typeof value !== "string" || value.trim() === "") {
+      return false;
+    }
+    const target = byspacePolicyNormalize(value);
+    if (byspacePolicyFiles.some((entry) => byspacePolicyNormalize(entry) === target)) {
+      return true;
+    }
+    return byspacePolicyDirs.some((entry) => {
+      const dir = byspacePolicyNormalize(entry);
+      return target.startsWith(dir.endsWith("/") ? dir : dir + "/");
+    });
+  };
+  const byspacePolicyApply = () => {
+    if (typeof pi.setActiveTools === "function") {
+      pi.setActiveTools(Array.from(byspacePolicyTools));
+    }
+  };
+  byspacePolicyApply();
+  pi.on("before_agent_start", async () => {
+    byspacePolicyApply();
+  });
+  pi.on("tool_call", async (event) => {
+    const toolName = typeof event?.toolName === "string" ? event.toolName.toLowerCase() : "";
+    if (!byspacePolicyTools.has(toolName)) {
+      return {
+        block: true,
+        reason: "This BySpace session may only use these tools: " + Array.from(byspacePolicyTools).join(", ") + ".",
+      };
+    }
+    if (toolName !== "write" && toolName !== "edit") {
+      return undefined;
+    }
+    const input = event && typeof event.input === "object" && event.input !== null ? event.input : {};
+    const target = [input.path, input.file_path, input.filePath, input.file, input.filename, input.target_file].find(
+      (value) => typeof value === "string",
+    );
+    if (typeof target !== "string" || !byspacePolicyWritable(target)) {
+      return { block: true, reason: ` + encode(reason) + ` };
+    }
+    return undefined;
+  });
+` + "\n", nil
 }
 
 var piMCPName = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+
+// protectedFileNames reduces the protected paths to the file names the guard matches on, so a
+// relative path, an absolute path and a Windows path all hit the same rule.
+func protectedFileNames(paths []string) []string {
+	seen := map[string]bool{}
+	var names []string
+	for _, path := range paths {
+		name := strings.ToLower(strings.TrimSpace(path))
+		if idx := strings.LastIndexAny(name, `/\\`); idx >= 0 {
+			name = name[idx+1:]
+		}
+		if name == "" || seen[name] {
+			continue
+		}
+		seen[name] = true
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// protectedWritePatterns returns the ways a command writes the named file. Reading it is not
+// among them: the memory skill tells the agent to read the journal.
+func protectedWritePatterns(name string) []string {
+	q := regexp.QuoteMeta(name)
+	end := `(?:["']|\b|$)`
+	mutators := `(?:rm|mv|cp|ln|install|rsync|truncate|touch|shred|chmod|chown|sponge|unlink|rename)`
+	inPlace := `\b(?:sed|perl|ruby)\b[^|;&<>]*(?:\s-[a-z]*i\b|--in-place)`
+	writers := `(?:writefilesync|writefile|appendfilesync|appendfile|createwritestream|outputfilesync|outputfile|copyfilesync|copyfile|renamesync|unlinksync|rmsync|truncatesync)`
+	return []string{
+		// a redirection whose target is the file
+		`(?:\d*|&)?>{1,2}\s*\|?\s*["']?[^|;&<>\s]*` + q + end,
+		`\btee\b[^|;&<>]*` + q,
+		`\bdd\b[^|;&<>]*\bof=\S*` + q,
+		inPlace + `[^|;&<>]*` + q,
+		`\b` + mutators + `\b[^|;&<>]*` + q,
+		`\b(?:set-content|add-content|out-file|remove-item|move-item|copy-item|new-item|clear-content|rename-item)\b[^|;&<>]*` + q,
+		// a write from inside the command itself
+		`\b` + writers + `\b[^|;&<>]*` + q,
+		q + `[^|;&<>]*\b` + writers + `\b`,
+		q + `["']?\s*,\s*["'](?:w|a|x|r\+)\+?["']`,
+	}
+}
+
+// piProtectedPathGuard is injected into the extension of a session that may read runtime-owned
+// files but must not write them. The rules are deny patterns on the command text: a command that
+// names a protected file and writes it is blocked, and one that only reads it is left alone.
+func piProtectedPathGuard(paths []string) string {
+	names := protectedFileNames(paths)
+	if len(names) == 0 {
+		return ""
+	}
+	encodedNames, _ := json.Marshal(names)
+	patterns := make([]string, 0, len(names)*9)
+	for _, name := range names {
+		for _, pattern := range protectedWritePatterns(name) {
+			encoded, _ := json.Marshal(pattern)
+			patterns = append(patterns, "    new RegExp("+string(encoded)+", \"i\")")
+		}
+	}
+	return "  const byspaceProtectedNames = " + string(encodedNames) + ";\n" +
+		"  const byspaceProtectedReason = \"The journal and its cursors are written by the BySpace runtime only. Read them, and keep your own notes elsewhere.\";\n" +
+		"  const byspaceProtectedWrite = [\n" + strings.Join(patterns, ",\n") + ",\n  ];\n" +
+		`  const byspaceProtectedFile = (value) => {
+    if (typeof value !== "string") {
+      return false;
+    }
+    const lower = value.toLowerCase();
+    return byspaceProtectedNames.some((name) => lower === name || lower.endsWith("/" + name) || lower.endsWith("\\" + name));
+  };
+  const byspaceProtectedShellWrite = (command) => {
+    if (typeof command !== "string" || command === "") {
+      return false;
+    }
+    const lower = command.toLowerCase();
+    if (!byspaceProtectedNames.some((name) => lower.includes(name))) {
+      return false;
+    }
+    return byspaceProtectedWrite.some((pattern) => pattern.test(command));
+  };
+  const byspaceProtectedShell = new Set(["bash", "shell", "exec", "terminal", "powershell"]);
+  const byspaceProtectedFileTools = new Set(["write", "edit", "multiedit", "multi_edit", "apply_patch", "patch", "notebook_edit"]);
+  pi.on("tool_call", async (event) => {
+    const toolName = typeof event?.toolName === "string" ? event.toolName.toLowerCase() : "";
+    const input = event && typeof event.input === "object" && event.input !== null ? event.input : {};
+    if (byspaceProtectedShell.has(toolName)) {
+      const command = [input.command, input.cmd, input.script].find((value) => typeof value === "string") || "";
+      if (byspaceProtectedShellWrite(command)) {
+        return { block: true, reason: byspaceProtectedReason };
+      }
+      return undefined;
+    }
+    if (!byspaceProtectedFileTools.has(toolName)) {
+      return undefined;
+    }
+    const target = [input.path, input.file_path, input.filePath, input.file, input.filename, input.target_file].find((value) => typeof value === "string") || "";
+    if (byspaceProtectedFile(target)) {
+      return { block: true, reason: byspaceProtectedReason };
+    }
+    if (toolName === "apply_patch" || toolName === "patch") {
+      const raw = JSON.stringify(input).toLowerCase();
+      if (byspaceProtectedNames.some((name) => raw.includes(name))) {
+        return { block: true, reason: byspaceProtectedReason };
+      }
+    }
+    return undefined;
+  });
+`
+}
 
 func piMCPRegistrations(servers map[string]sdk.MCPServerConfig) (string, error) {
 	names := make([]string, 0, len(servers))
@@ -203,10 +467,36 @@ func piMCPRegistrations(servers map[string]sdk.MCPServerConfig) (string, error) 
 func WriteIntegrationExtension(opts ExtensionOptions) (string, func(), error) {
 	// An explicit override wins, which is how a user can inspect or patch the bridge.
 	if override := strings.TrimSpace(os.Getenv("BYSPACE_PI_EXTENSION_PATH")); override != "" {
+		if opts.DisableTools {
+			return "", nil, fmt.Errorf("pi cannot disable every tool while BYSPACE_PI_EXTENSION_PATH is set: the override carries no guard")
+		}
+		if opts.ToolPolicy != nil {
+			return "", nil, fmt.Errorf("pi cannot enforce a tool policy while BYSPACE_PI_EXTENSION_PATH is set: the override carries no guard")
+		}
 		return override, func() {}, nil
 	}
 
 	source := piIntegrationExtension
+	switch {
+	case opts.ToolPolicy != nil:
+		guard, err := piToolPolicyGuard(*opts.ToolPolicy)
+		if err != nil {
+			return "", nil, err
+		}
+		source = strings.Replace(source,
+			"export default function byspaceIntegration(pi) {",
+			"export default function byspaceIntegration(pi) {\n"+guard, 1)
+	case opts.DisableTools:
+		source = strings.Replace(source,
+			"export default function byspaceIntegration(pi) {",
+			"export default function byspaceIntegration(pi) {\n"+piToolGuard, 1)
+	default:
+		if guard := piProtectedPathGuard(opts.ProtectedPaths); guard != "" {
+			source = strings.Replace(source,
+				"export default function byspaceIntegration(pi) {",
+				"export default function byspaceIntegration(pi) {\n"+guard, 1)
+		}
+	}
 	if len(opts.MCPServers) > 0 {
 		registrations, err := piMCPRegistrations(opts.MCPServers)
 		if err != nil {

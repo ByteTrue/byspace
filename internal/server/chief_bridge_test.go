@@ -11,6 +11,8 @@ import (
 	"time"
 
 	agentlabels "github.com/ByteTrue/byspace/internal/agent/labels"
+	"github.com/ByteTrue/byspace/internal/agent/providers"
+	"github.com/ByteTrue/byspace/internal/agent/sdk"
 	"github.com/ByteTrue/byspace/internal/chief"
 	"github.com/ByteTrue/byspace/internal/store"
 )
@@ -246,14 +248,10 @@ func TestChiefBridgeEnsureMainAgentAndProtection(t *testing.T) {
 		t.Fatal("expected archive_agent_response")
 	}
 
-	// Verify OnWebPromptSubmitted records user prompt in memory/.journal.jsonl without a role label.
+	// A prompt no longer appends a raw message to the journal: history is archiver checkpoints.
 	srv.chief.OnWebPromptSubmitted(*rec, "Hello Chief from Web UI")
-	journalData, err := os.ReadFile(filepath.Join(wsDir, "memory", ".journal.jsonl"))
-	if err != nil {
-		t.Fatalf("expected memory/.journal.jsonl to exist: %v", err)
-	}
-	if !os.IsNotExist(err) && len(journalData) == 0 {
-		t.Fatal("expected non-empty memory journal after OnWebPromptSubmitted")
+	if _, err := os.Stat(filepath.Join(wsDir, "memory", ".journal.jsonl")); !os.IsNotExist(err) {
+		t.Fatalf("OnWebPromptSubmitted wrote a raw journal entry: %v", err)
 	}
 }
 
@@ -281,15 +279,24 @@ func TestChiefCustomWorkspaceControlsHomeAndMemoryPaths(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv.chief.OnWebPromptSubmitted(*main, "remember the custom workspace")
-	journal, err := os.ReadFile(filepath.Join(customWorkspace, "memory", ".journal.jsonl"))
+	// The custom workspace is where checkpoints land.
+	session := providers.StartMockSession(providers.MockLaunchOptions{Cwd: customWorkspace})
+	session.AppendTimelineItem(sdk.TimelineItem{Type: "user_message", Text: "remember the custom workspace"})
+	srv.mu.Lock()
+	srv.agents[main.ID] = &managedPi{record: *main, session: session}
+	srv.mu.Unlock()
+	srv.chief.archiveRunner = func(string) (string, error) { return "[durable] the custom workspace decision", nil }
+	if err := srv.chief.archiveSession(srv.agents[main.ID], main); err != nil {
+		t.Fatalf("archive into the custom workspace: %v", err)
+	}
+	journal, err := os.ReadFile(filepath.Join(customWorkspace, "memory", "history.jsonl"))
 	if err != nil {
 		t.Fatalf("custom Chief journal: %v", err)
 	}
-	if !strings.Contains(string(journal), "remember the custom workspace") {
+	if !strings.Contains(string(journal), "the custom workspace decision") {
 		t.Fatalf("custom journal = %s", journal)
 	}
-	if _, err := os.Stat(filepath.Join(homeDir, store.HomeWorkspaceDirName, "memory", ".journal.jsonl")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(homeDir, store.HomeWorkspaceDirName, "memory", "history.jsonl")); !os.IsNotExist(err) {
 		t.Fatalf("default Chief journal was used despite custom workspace: %v", err)
 	}
 
@@ -352,8 +359,8 @@ func TestChiefReloadUsesMovedWorkspaceForLoadedSessions(t *testing.T) {
 	if _, err := srv.chief.homeWorkspace(); err != nil {
 		t.Fatal(err)
 	}
-	if err := srv.reloadChiefSessions(context.Background()); err != nil {
-		t.Fatalf("reload after workspace move: %v", err)
+	if pending, err := srv.reloadChiefSessions(context.Background()); err != nil || len(pending) > 0 {
+		t.Fatalf("reload after workspace move: pending=%v err=%v", pending, err)
 	}
 	srv.mu.Lock()
 	restarted := srv.agents[main.ID]

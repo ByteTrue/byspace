@@ -20,4 +20,4 @@ This file stores important information that should persist across sessions.
 
 ---
 
-_This file is automatically updated by ByChief when important information should be remembered._
+_This file is automatically updated by BySpace Chief when important information should be remembered._

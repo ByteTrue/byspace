@@ -34,6 +34,7 @@ var reloadablePaths = []string{
 	"app.baseUrl",
 	"agents.providers",
 	"agents.metadataGeneration",
+	"agents.idleRuntimeCleanup",
 	"agents.skills.selection",
 	"agents.skills.targets",
 	"pluginsEnabled",
@@ -189,7 +190,7 @@ func (s *Server) daemonConfigSnapshot() map[string]any {
 
 	for key, value := range cfg {
 		switch key {
-		case "providers", "metadataGeneration", "skills", "skillTargets":
+		case "providers", "metadataGeneration", "skills", "skillTargets", "idleRuntimeCleanup":
 			agents[key] = value
 		case "pluginsEnabled":
 			snapshot[key] = value

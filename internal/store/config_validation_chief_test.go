@@ -76,6 +76,42 @@ func TestValidateEffectiveDaemonConfigAcceptsValidMergedPatches(t *testing.T) {
 			patch: map[string]any{"chief": nil},
 		},
 		{
+			name:  "pinned chief timezone",
+			patch: map[string]any{"chief": map[string]any{"timezone": "Asia/Shanghai", "timezoneMode": "manual"}},
+		},
+		{
+			name:  "dream cron and model override",
+			patch: map[string]any{"chief": map[string]any{"dream": map[string]any{"cron": "0 3 * * *", "modelOverride": "anthropic/claude-haiku-4-5"}}},
+		},
+		{
+			name:  "dream cron descriptor",
+			patch: map[string]any{"chief": map[string]any{"dream": map[string]any{"cron": "@daily"}}},
+		},
+		{
+			name:  "dream cron cleared with an empty string",
+			patch: map[string]any{"chief": map[string]any{"dream": map[string]any{"cron": ""}}},
+		},
+		{
+			name:  "stale dream minimum entries key",
+			patch: map[string]any{"chief": map[string]any{"dream": map[string]any{"minEntries": 6}}},
+		},
+		{
+			name:  "stale dream minimum entries key with a nonsense value",
+			patch: map[string]any{"chief": map[string]any{"dream": map[string]any{"minEntries": "six"}}},
+		},
+		{
+			name:  "automatic chief timezone without a zone",
+			patch: map[string]any{"chief": map[string]any{"timezone": "", "timezoneMode": "auto"}},
+		},
+		{
+			name:  "chief idle archive window",
+			patch: map[string]any{"chief": map[string]any{"sessionTtlMinutes": 5}},
+		},
+		{
+			name:  "chief idle archive window of zero turns it off",
+			patch: map[string]any{"chief": map[string]any{"sessionTtlMinutes": 0}},
+		},
+		{
 			name:   "served scripted provider toggle",
 			patch:  map[string]any{"providers": map[string]any{"mock": map[string]any{"enabled": false}}},
 			served: map[string]bool{"mock": true},
@@ -125,9 +161,64 @@ func TestValidateEffectiveDaemonConfigRejectsInvalidChiefShapes(t *testing.T) {
 			want:  "chief.dream.intervalHours",
 		},
 		{
+			name:  "malformed dream cron",
+			patch: map[string]any{"chief": map[string]any{"dream": map[string]any{"cron": "not a cron"}}},
+			want:  "chief.dream.cron",
+		},
+		{
+			name:  "non-string dream cron",
+			patch: map[string]any{"chief": map[string]any{"dream": map[string]any{"cron": 5}}},
+			want:  "chief.dream.cron",
+		},
+		{
+			name:  "non-string dream model override",
+			patch: map[string]any{"chief": map[string]any{"dream": map[string]any{"modelOverride": 5}}},
+			want:  "chief.dream.modelOverride",
+		},
+		{
 			name:  "empty allowFrom item",
 			patch: map[string]any{"chief": map[string]any{"telegram": map[string]any{"allowFrom": []any{""}}}},
 			want:  "chief.telegram.allowFrom",
+		},
+		{
+			name:  "unknown chief timezone",
+			patch: map[string]any{"chief": map[string]any{"timezone": "Mars/Olympus"}},
+			want:  "chief.timezone",
+		},
+		{
+			name:  "chief timezone named Local",
+			patch: map[string]any{"chief": map[string]any{"timezone": "Local"}},
+			want:  "chief.timezone",
+		},
+		{
+			name:  "non-string chief timezone",
+			patch: map[string]any{"chief": map[string]any{"timezone": 8}},
+			want:  "chief.timezone",
+		},
+		{
+			name:  "unknown chief timezone mode",
+			patch: map[string]any{"chief": map[string]any{"timezoneMode": "sometimes"}},
+			want:  "chief.timezoneMode",
+		},
+		{
+			name:  "non-string chief timezone mode",
+			patch: map[string]any{"chief": map[string]any{"timezoneMode": true}},
+			want:  "chief.timezoneMode",
+		},
+		{
+			name:  "negative chief idle archive window",
+			patch: map[string]any{"chief": map[string]any{"sessionTtlMinutes": -1}},
+			want:  "chief.sessionTtlMinutes",
+		},
+		{
+			name:  "fractional chief idle archive window",
+			patch: map[string]any{"chief": map[string]any{"sessionTtlMinutes": 1.5}},
+			want:  "chief.sessionTtlMinutes",
+		},
+		{
+			name:  "non-numeric chief idle archive window",
+			patch: map[string]any{"chief": map[string]any{"sessionTtlMinutes": "15"}},
+			want:  "chief.sessionTtlMinutes",
 		},
 	}
 

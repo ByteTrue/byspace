@@ -37,6 +37,22 @@ type chiefBridge struct {
 	telegram     *chief.TelegramPlatform
 	streams      map[string]*chiefTelegramStream
 	closed       bool
+	// now is the clock the bridge stamps activity with. Tests inject one.
+	now func() time.Time
+	// lastActivity is when each Chief session last saw activity, per agent id.
+	lastActivity map[string]time.Time
+	// contextRegion is the AGENTS.md context region as the bridge last saw it. A difference at the
+	// end of a Chief turn means the session has been running against a stale context.
+	contextRegion string
+	// contextDirty flags the Chief sessions whose runtime has to be collected at the end of their
+	// next completed turn because the context region changed under them.
+	contextDirty map[string]bool
+	// archiveRunner runs one tool-less archiver turn. Nil uses the real throwaway Pi session.
+	archiveRunner func(prompt string) (string, error)
+	// idleSweepInterval is how often the server looks for Chief sessions that have gone idle.
+	// newChiefBridge sets the one-minute default; a test shortens it through Options or on the
+	// bridge it built.
+	idleSweepInterval time.Duration
 }
 
 type chiefTurnResult struct {
@@ -64,13 +80,19 @@ type chiefTelegramStream struct {
 	sentTools      map[string]bool
 	suppressOutput bool
 	muteTelegram   bool
-	doneCh         chan chiefTurnResult
+	// automatic marks a turn runChiefTurn owns, as opposed to a web prompt mirrored to Telegram.
+	automatic bool
+	doneCh    chan chiefTurnResult
 }
 
 func newChiefBridge(srv *Server) *chiefBridge {
 	b := &chiefBridge{
-		srv:     srv,
-		streams: make(map[string]*chiefTelegramStream),
+		srv:               srv,
+		streams:           make(map[string]*chiefTelegramStream),
+		now:               time.Now,
+		lastActivity:      make(map[string]time.Time),
+		contextDirty:      make(map[string]bool),
+		idleSweepInterval: time.Minute,
 	}
 	return b
 }
@@ -104,9 +126,12 @@ func (b *chiefBridge) Start() {
 	}
 	wsDir := b.workspaceDir()
 	if wsDir != "" {
-		if err := chief.EnsureWorkspace(wsDir); err != nil {
+		if _, err := chief.EnsureWorkspace(wsDir); err != nil {
 			slog.Warn("chief: EnsureWorkspace failed", "err", err)
 		}
+		// Nothing is loaded yet, so this only records the region the first Chief turn end compares
+		// against.
+		b.observeContextRegion()
 	}
 	b.ApplyConfig()
 }
@@ -182,13 +207,13 @@ func (b *chiefBridge) ApplyConfig() {
 	}
 
 	cronStore, _ := chief.NewCronStore(wsDir)
-	cronSched := chief.NewCronScheduler(cronStore, b.runCronJob)
+	cronSched := chief.NewCronScheduler(cronStore, b.runCronJob, cfg.Location())
 	cronSched.Start()
 
 	hbSched := chief.NewHeartbeatScheduler(wsDir, cfg.Heartbeat, b.runHeartbeatPrompt)
 	hbSched.Start()
 
-	dreamSched := chief.NewDreamScheduler(wsDir, cfg.Dream, b.runDreamPrompt)
+	dreamSched := chief.NewDreamScheduler(wsDir, cfg.Dream, cfg.Location(), b.runDreamPrompt)
 	dreamSched.Start()
 
 	tgPlatform := chief.NewTelegramPlatform(cfg.Telegram, wsDir, b.handleTelegramMessage, b.handleTelegramPaired)
@@ -392,6 +417,12 @@ func (b *chiefBridge) chiefModeForProvider(provider, modeID string) string {
 }
 
 func (b *chiefBridge) buildChiefAgentRecord(ws *store.WorkspaceRecord, title string, labels map[string]string) store.AgentRecord {
+	return b.buildChiefAgentRecordWithModel(ws, title, labels, "")
+}
+
+// buildChiefAgentRecordWithModel is buildChiefAgentRecord with a model that replaces the Chief
+// model for this agent only. An empty override keeps the Chief model.
+func (b *chiefBridge) buildChiefAgentRecordWithModel(ws *store.WorkspaceRecord, title string, labels map[string]string, modelOverride string) store.AgentRecord {
 	cfg := b.loadConfig()
 	provider := b.resolveChiefProvider(cfg.Provider)
 	now := time.Now().UTC().Format(time.RFC3339Nano)
@@ -400,8 +431,12 @@ func (b *chiefBridge) buildChiefAgentRecord(ws *store.WorkspaceRecord, title str
 	if normMode != "" {
 		agentCfg.ModeID = &normMode
 	}
-	if cfg.Model != "" {
-		m := cfg.Model
+	model := cfg.Model
+	if override := strings.TrimSpace(modelOverride); override != "" {
+		model = override
+	}
+	if model != "" {
+		m := model
 		agentCfg.Model = &m
 	}
 	if cfg.Thinking != "" {
@@ -460,11 +495,11 @@ func (b *chiefBridge) OnWebPromptSubmitted(rec store.AgentRecord, text string) {
 	if trimmed == "" {
 		return
 	}
+	b.noteActivity(rec.ID)
 	sessionKey := rec.Labels[agentlabels.ChiefSessionKeyLabel]
 	if sessionKey == "" {
 		sessionKey = "main"
 	}
-	_ = chief.AppendMemoryJournal(b.workspaceDir(), sessionKey, "user", trimmed)
 
 	b.mu.Lock()
 	cfg := b.cfg
@@ -634,6 +669,10 @@ func (b *chiefBridge) handleTelegramPaired(userID string, chatID int64, sessionK
 }
 
 func (b *chiefBridge) OnAgentStreamItem(rec store.AgentRecord, item sdk.TimelineItem) {
+	b.noteActivity(rec.ID)
+	if compactionLostContext(item) {
+		b.archiveCompactedAgent(rec)
+	}
 	b.mu.Lock()
 	st := b.streams[rec.ID]
 	tg := b.telegram
@@ -670,6 +709,25 @@ func (b *chiefBridge) OnAgentStreamItem(rec store.AgentRecord, item sdk.Timeline
 	}
 }
 
+// compactionLostContext reports whether the provider compacted a session because it ran out of
+// room. A manual compaction was archived before it ran, and a provider that reports no reason
+// gives the bridge nothing to act on.
+func compactionLostContext(item sdk.TimelineItem) bool {
+	if item.Type != "compaction" || item.Status != "completed" {
+		return false
+	}
+	return item.CompactionReason == "threshold" || item.CompactionReason == "overflow"
+}
+
+// archiveCompactedAgent checkpoints a Chief session whose provider compacted it on its own. The
+// archive runs in the background: the session keeps working while the archiver summarises.
+func (b *chiefBridge) archiveCompactedAgent(rec store.AgentRecord) {
+	if !b.isHomeAgent(rec) || rec.Labels[agentlabels.ChiefEphemeralSessionLabel] == "true" {
+		return
+	}
+	b.archiveAgentInBackground(rec)
+}
+
 func (b *chiefBridge) flushTelegramPreview(tg *chief.TelegramPlatform, st *chiefTelegramStream, content string, force bool) {
 	if !force && time.Since(st.lastUpdate) < 1200*time.Millisecond {
 		return
@@ -686,18 +744,20 @@ func (b *chiefBridge) flushTelegramPreview(tg *chief.TelegramPlatform, st *chief
 }
 
 func (b *chiefBridge) OnAgentTurnCompleted(rec store.AgentRecord, finalText string) {
-	if b.isHomeAgent(rec) && strings.TrimSpace(finalText) != "" && strings.TrimSpace(finalText) != "HEARTBEAT_OK" {
-		sessionKey := rec.Labels[agentlabels.ChiefSessionKeyLabel]
-		if sessionKey == "" {
-			sessionKey = "main"
-		}
-		_ = chief.AppendMemoryJournal(b.workspaceDir(), sessionKey, "assistant", finalText)
-	}
+	b.noteActivity(rec.ID)
 	b.mu.Lock()
 	st := b.streams[rec.ID]
 	delete(b.streams, rec.ID)
 	tg := b.telegram
 	b.mu.Unlock()
+	// Only the file shows that the context region changed, so every Chief turn end looks. An
+	// automatic turn collects in runChiefTurn, which still has to release the prompt admission the
+	// collector vetoes on; any other turn collects from here.
+	if due := b.contextChangedAtTurnEnd(rec); due && (st == nil || !st.automatic) {
+		// This hook runs on the provider's event-delivery goroutine, which the collector's probe
+		// must not block.
+		b.srv.startChiefEventTask(func() { b.collectChangedContextRuntime(rec) })
+	}
 	if st == nil {
 		return
 	}
@@ -727,6 +787,7 @@ func (b *chiefBridge) OnAgentTurnCompleted(rec store.AgentRecord, finalText stri
 }
 
 func (b *chiefBridge) OnAgentTurnFailed(rec store.AgentRecord, errMsg string) {
+	b.noteActivity(rec.ID)
 	b.mu.Lock()
 	st := b.streams[rec.ID]
 	delete(b.streams, rec.ID)
@@ -753,6 +814,7 @@ func (b *chiefBridge) OnAgentTurnFailed(rec store.AgentRecord, errMsg string) {
 }
 
 func (b *chiefBridge) OnAgentTurnCanceled(rec store.AgentRecord) {
+	b.noteActivity(rec.ID)
 	b.mu.Lock()
 	st := b.streams[rec.ID]
 	delete(b.streams, rec.ID)
@@ -780,6 +842,7 @@ func (b *chiefBridge) handleTelegramPrompt(p chiefCommandPlatform, msg *chief.Te
 }
 
 func (b *chiefBridge) handleTelegramText(p chiefCommandPlatform, msg *chief.TelegramMessage, dispatchCommand bool) {
+	b.noteTelegramActivity(msg.SessionKey)
 	text := strings.TrimSpace(msg.Content)
 	if dispatchCommand && strings.HasPrefix(text, "/") && len(msg.Images) == 0 && len(msg.Files) == 0 {
 		if b.handleTelegramCommand(p, msg, text) {
@@ -798,6 +861,10 @@ func (b *chiefBridge) handleTelegramText(p chiefCommandPlatform, msg *chief.Tele
 		_ = p.Reply(context.Background(), msg.ReplyCtx, "❌ Failed to load Chief session: "+err.Error())
 		return
 	}
+	// Admitted until the turn has started, so a sweep that lands before the stream is registered
+	// cannot collect a session that is about to answer.
+	defer b.srv.releasePromptAdmission(mp)
+	b.srv.holdPromptAdmission(mp)
 
 	// Prepare attachments & images
 	var images []pi.ImageContent
@@ -833,8 +900,6 @@ func (b *chiefBridge) handleTelegramText(p chiefCommandPlatform, msg *chief.Tele
 	if strings.TrimSpace(promptText) == "" && len(images) > 0 {
 		promptText = "Please inspect the attached image(s)."
 	}
-
-	_ = chief.AppendMemoryJournal(b.workspaceDir(), msg.SessionKey, "user", promptText)
 
 	ctx := context.Background()
 	stopTyping := p.StartTyping(ctx, msg.ReplyCtx)
@@ -962,6 +1027,9 @@ func (b *chiefBridge) handleTelegramCommand(p chiefCommandPlatform, msg *chief.T
 			"• `/cron` — 查看定时任务\n" +
 			"• `/heartbeat [run|pause|resume]` — 查看或立即触发 Heartbeat\n" +
 			"• `/dream [run]` — 查看或立即触发 Dream 长期记忆整理\n" +
+			"• `/dream-log [sha]` — 查看 Dream 记忆提交历史或单次提交\n" +
+			"• `/dream-restore <sha>` — 撤销一次 Dream 记忆提交\n" +
+			"• `/dream-prompt [init]` — 查看 Dream 提示词，或写入默认提示词\n" +
 			"• `/memory` — 查看长期记忆 `MEMORY.md`"
 		_ = p.Reply(ctx, msg.ReplyCtx, helpText)
 		return true
@@ -1045,6 +1113,9 @@ func (b *chiefBridge) handleTelegramCommand(p chiefCommandPlatform, msg *chief.T
 		return true
 
 	case "/new":
+		// The checkpoint of the session we are leaving is archived in the background: /new must
+		// not wait for the archiver, and the new session starts right away.
+		b.archiveSessionInBackground(msg.SessionKey)
 		sideRec, err := b.createSideAgent(msg.SessionKey, rawArgs)
 		if err != nil || sideRec == nil {
 			_ = p.Reply(ctx, msg.ReplyCtx, "❌ Failed to create side session: "+err.Error())
@@ -1118,19 +1189,7 @@ func (b *chiefBridge) handleTelegramCommand(p chiefCommandPlatform, msg *chief.T
 		}
 		b.updateChiefConfigField("provider", pName)
 		if rec, _ := b.activeAgentForSessionKey(msg.SessionKey); rec != nil && rec.Provider != pName {
-			rec.Provider = pName
-			rec.Persistence = nil
-			rec.RuntimeInfo = nil
-			_ = b.srv.store.UpsertAgent(*rec)
-			b.srv.mu.Lock()
-			if mp := b.srv.agents[rec.ID]; mp != nil {
-				if mp.session != nil {
-					_ = mp.session.Close()
-				}
-				delete(b.srv.agents, rec.ID)
-			}
-			b.srv.mu.Unlock()
-			b.srv.broadcastAgentUpdate(*rec)
+			b.srv.switchAgentHarness(rec, pName)
 		}
 		_ = p.Reply(ctx, msg.ReplyCtx, fmt.Sprintf("✅ Default Chief harness set to `%s`.", pName))
 		return true
@@ -1227,10 +1286,10 @@ func (b *chiefBridge) handleTelegramCommand(p chiefCommandPlatform, msg *chief.T
 			count++
 		}
 		if count == 0 {
-			_ = p.Reply(ctx, msg.ReplyCtx, "📭 当前 Harness 没有注册额外的扩展或模板命令。")
+			_ = p.Reply(ctx, msg.ReplyCtx, chiefTelegramDreamCommandsHelp+"📭 当前 Harness 没有注册额外的扩展或模板命令。")
 			return true
 		}
-		_ = p.Reply(ctx, msg.ReplyCtx, fmt.Sprintf("⚡ **原生命令 (%d)**\n\n", count)+sb.String())
+		_ = p.Reply(ctx, msg.ReplyCtx, fmt.Sprintf("⚡ **原生命令 (%d)**\n\n", count)+sb.String()+"\n"+chiefTelegramDreamCommandsHelp)
 		return true
 
 	case "/run_cmd":
@@ -1250,6 +1309,12 @@ func (b *chiefBridge) handleTelegramCommand(p chiefCommandPlatform, msg *chief.T
 			_ = p.Reply(ctx, msg.ReplyCtx, "⚠️ Compact 失败: "+err.Error())
 			return true
 		}
+		// Archive before compacting: the checkpoint of what was said has to exist before the
+		// provider compacts its own context away. A failed archive leaves the session untouched.
+		if err := b.archiveSession(mp, rec); err != nil {
+			_ = p.Reply(ctx, msg.ReplyCtx, "⚠️ 归档失败，未压缩会话: "+err.Error())
+			return true
+		}
 		if compactor, ok := mp.session.(interface {
 			Compact(context.Context, string) error
 		}); ok {
@@ -1267,8 +1332,13 @@ func (b *chiefBridge) handleTelegramCommand(p chiefCommandPlatform, msg *chief.T
 		return true
 
 	case "/reload":
-		if err := b.srv.reloadChiefSessions(ctx); err != nil {
+		pending, err := b.srv.reloadChiefSessions(ctx)
+		if err != nil {
 			_ = p.Reply(ctx, msg.ReplyCtx, "⚠️ Reload 失败: "+err.Error())
+			return true
+		}
+		if len(pending) > 0 {
+			_ = p.Reply(ctx, msg.ReplyCtx, "⚠️ Reload 未完成："+chief.DreamReloadPendingText(pending)+"。其余 Chief 会话已重载。")
 			return true
 		}
 		_ = p.Reply(ctx, msg.ReplyCtx, "🔄 Chief 会话已重载，SOUL/USER/MEMORY、MCP 与 Skills 将在下一轮生效。")
@@ -1330,6 +1400,18 @@ func (b *chiefBridge) handleTelegramCommand(p chiefCommandPlatform, msg *chief.T
 			return true
 		}
 		_ = p.Reply(ctx, msg.ReplyCtx, "🌙 "+ds.StatusText())
+		return true
+
+	case "/dream-log":
+		b.replyDreamLog(ctx, p, msg, args)
+		return true
+
+	case "/dream-restore":
+		b.replyDreamRestore(ctx, p, msg, args)
+		return true
+
+	case "/dream-prompt":
+		b.replyDreamPrompt(ctx, p, msg, args)
 		return true
 
 	case "/cron":
@@ -1436,7 +1518,7 @@ func (b *chiefBridge) runCronJob(job *chief.CronJob) error {
 		sessionKey = strings.TrimSpace(b.loadConfig().Telegram.DefaultSessionKey)
 	}
 	if sessionKey == "" {
-		_, err := b.runEphemeralChiefTurn(context.Background(), prompt, job.Mute)
+		_, err := b.runEphemeralChiefTurn(context.Background(), prompt, job.Mute, "")
 		return err
 	}
 	mp, err := b.loadSessionForKey(sessionKey)
@@ -1457,10 +1539,186 @@ func (b *chiefBridge) runHeartbeatPrompt(prompt string) error {
 func (b *chiefBridge) runDreamPrompt(prompt string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	return b.runEphemeralChiefTurn(ctx, prompt, true)
+	return b.runChiefTurnWithRecord(ctx, prompt, true, b.newDreamAgentRecord)
 }
 
-func (b *chiefBridge) runEphemeralChiefTurn(ctx context.Context, prompt string, muteTelegram bool) (string, error) {
+// dreamModelOverride is the model configured for Dream runs only; empty means the Chief model.
+func (b *chiefBridge) dreamModelOverride() string {
+	return strings.TrimSpace(b.loadConfig().Dream.ModelOverride)
+}
+
+// newDreamAgentRecord is the throwaway Dream agent: an ephemeral session on the Dream model
+// override when one is configured, narrowed to the memory it may write. The marker is what the
+// launcher reads to enforce the Dream write policy.
+func (b *chiefBridge) newDreamAgentRecord(ws *store.WorkspaceRecord) store.AgentRecord {
+	rec := b.newEphemeralAgentRecord(ws, b.dreamModelOverride())
+	rec.Labels[agentlabels.ChiefDreamSessionLabel] = "true"
+	return rec
+}
+
+// newEphemeralAgentRecord is the throwaway Chief agent for a background turn, optionally on a
+// model that overrides the Chief model for this turn only.
+func (b *chiefBridge) newEphemeralAgentRecord(ws *store.WorkspaceRecord, modelOverride string) store.AgentRecord {
+	return b.buildChiefAgentRecordWithModel(ws, "Chief temporary task", map[string]string{
+		agentlabels.ChiefEphemeralSessionLabel: "true",
+	}, modelOverride)
+}
+
+// runArchiverPrompt runs one throwaway archiver turn and returns its raw answer.
+func (b *chiefBridge) runArchiverPrompt(prompt string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	rec, cleanup, err := b.newArchiverAgent()
+	if err != nil {
+		return "", err
+	}
+	defer cleanup()
+	if err := b.srv.store.UpsertAgent(rec); err != nil {
+		return "", err
+	}
+	mp, err := b.srv.startOrGetPiAgent(rec)
+	if err != nil {
+		b.srv.discardCreatedAgent(nil, rec.ID)
+		return "", err
+	}
+	defer b.srv.discardCreatedAgent(mp, rec.ID)
+	return b.runChiefTurn(ctx, mp, prompt, true)
+}
+
+// newArchiverAgent builds the throwaway archiver record: an ephemeral Pi session in an empty
+// temporary directory with every tool disabled, no MCP servers and no system prompt. It can
+// neither see the Chief workspace (its AGENTS.md is not in its working directory) nor change it
+// (no tool can run). The returned cleanup removes the temporary directory.
+func (b *chiefBridge) newArchiverAgent() (store.AgentRecord, func(), error) {
+	ws, err := b.homeWorkspace()
+	if err != nil {
+		return store.AgentRecord{}, nil, err
+	}
+	if ws == nil {
+		return store.AgentRecord{}, nil, fmt.Errorf("Chief Home workspace is unavailable")
+	}
+	dir, err := os.MkdirTemp("", "byspace-chief-archiver-")
+	if err != nil {
+		return store.AgentRecord{}, nil, err
+	}
+	cleanup := func() { _ = os.RemoveAll(dir) }
+	rec := b.buildChiefAgentRecord(ws, "Chief archiver", map[string]string{
+		agentlabels.ChiefEphemeralSessionLabel: "true",
+		agentlabels.ChiefNoToolsLabel:          "true",
+	})
+	// The archiver is always a Pi session: only Pi can enforce a session with no tools. Another
+	// provider's model, mode and option ids mean nothing to Pi, so they are dropped.
+	if rec.Provider != "pi" {
+		rec.Provider = "pi"
+		rec.Config = &store.AgentConfig{}
+	}
+	rec.Cwd = dir
+	rec.Persistence = &store.AgentPersistenceHandle{}
+	return rec, cleanup, nil
+}
+
+// archiveSession writes one checkpoint for everything said since the last archive of this
+// session's timeline.
+func (b *chiefBridge) archiveSession(mp *managedPi, rec *store.AgentRecord) error {
+	if mp == nil || mp.session == nil || rec == nil {
+		return fmt.Errorf("Chief session unavailable")
+	}
+	return b.archiveTranscript(rec, func() []chief.TranscriptMessage {
+		return chiefTranscript(mp.session.Timeline())
+	})
+}
+
+// archiveTranscript writes one checkpoint for whatever the source reads when the archiver is ready
+// for it.
+func (b *chiefBridge) archiveTranscript(rec *store.AgentRecord, transcript func() []chief.TranscriptMessage) error {
+	b.mu.Lock()
+	runner := b.archiveRunner
+	b.mu.Unlock()
+	if runner == nil {
+		runner = b.runArchiverPrompt
+	}
+	sessionKey := rec.Labels[agentlabels.ChiefSessionKeyLabel]
+	if sessionKey == "" {
+		sessionKey = "main"
+	}
+	archiver := chief.NewArchiver(b.workspaceDir(), runner)
+	// The transcript is read inside the archiver's per-session lock: an archive that starts while
+	// another one is running has to see what that one archived, not a copy taken before it.
+	_, err := archiver.ArchiveLive(rec.ID, sessionKey, transcript)
+	return err
+}
+
+// archiveSessionInBackground starts archiving the session a key points at and returns at once.
+// The caller is leaving that session, so the archive must not delay it; the archiver's own
+// per-session guard keeps the checkpoints of one session in order.
+func (b *chiefBridge) archiveSessionInBackground(sessionKey string) {
+	rec, err := b.activeAgentForSessionKey(sessionKey)
+	if err != nil || rec == nil {
+		slog.Warn("chief: background archive skipped", "session_key", sessionKey, "err", err)
+		return
+	}
+	b.archiveAgentInBackground(*rec)
+}
+
+// archiveAgentInBackground archives one known Chief session without the caller waiting for it.
+func (b *chiefBridge) archiveAgentInBackground(rec store.AgentRecord) {
+	go func() {
+		mp, collected, err := b.srv.readRuntime(rec.ID)
+		if err != nil {
+			slog.Warn("chief: background archive failed", "agent", rec.ID, "err", err)
+			return
+		}
+		if mp != nil {
+			if err := b.archiveSession(mp, &rec); err != nil {
+				slog.Warn("chief: background archive failed", "agent", rec.ID, "err", err)
+			}
+			return
+		}
+		// A collected session has no process to ask for its transcript, so archive what its session
+		// file still holds rather than waking the provider to read it.
+		rows, ok := historyOnDisk(*collected)
+		if !ok {
+			slog.Warn("chief: background archive skipped", "agent", rec.ID, "err", "no readable history on disk")
+			return
+		}
+		if err := b.archiveTranscript(&rec, func() []chief.TranscriptMessage { return chiefTranscript(rows) }); err != nil {
+			slog.Warn("chief: background archive failed", "agent", rec.ID, "err", err)
+		}
+	}()
+}
+
+// chiefTranscript keeps what was said: user and assistant text. Tool calls, reasoning and
+// compaction rows are not part of the conversation the archiver summarises.
+func chiefTranscript(timeline []sdk.TimelineEntry) []chief.TranscriptMessage {
+	var out []chief.TranscriptMessage
+	for _, entry := range timeline {
+		role := ""
+		switch entry.Item.Type {
+		case "user_message":
+			role = "user"
+		case "assistant_message":
+			role = "assistant"
+		default:
+			continue
+		}
+		seq := entry.Seq
+		if entry.SeqEnd > seq {
+			seq = entry.SeqEnd
+		}
+		out = append(out, chief.TranscriptMessage{Seq: seq, Role: role, Text: entry.Item.Text})
+	}
+	return out
+}
+
+func (b *chiefBridge) runEphemeralChiefTurn(ctx context.Context, prompt string, muteTelegram bool, modelOverride string) (string, error) {
+	return b.runChiefTurnWithRecord(ctx, prompt, muteTelegram, func(ws *store.WorkspaceRecord) store.AgentRecord {
+		return b.newEphemeralAgentRecord(ws, modelOverride)
+	})
+}
+
+// runChiefTurnWithRecord runs one throwaway Chief turn on a record the caller built, so a turn
+// that needs its own session shape (a Dream run, with its write policy) does not get the default.
+func (b *chiefBridge) runChiefTurnWithRecord(ctx context.Context, prompt string, muteTelegram bool, newRecord func(*store.WorkspaceRecord) store.AgentRecord) (string, error) {
 	ws, err := b.homeWorkspace()
 	if err != nil {
 		return "", err
@@ -1468,9 +1726,7 @@ func (b *chiefBridge) runEphemeralChiefTurn(ctx context.Context, prompt string, 
 	if ws == nil {
 		return "", fmt.Errorf("Chief Home workspace is unavailable")
 	}
-	rec := b.buildChiefAgentRecord(ws, "Chief temporary task", map[string]string{
-		agentlabels.ChiefEphemeralSessionLabel: "true",
-	})
+	rec := newRecord(ws)
 	rec.Persistence = &store.AgentPersistenceHandle{}
 	if err := b.srv.store.UpsertAgent(rec); err != nil {
 		return "", err
@@ -1489,13 +1745,39 @@ func (b *chiefBridge) promptMainSession(mp *managedPi, prompt string, muteTelegr
 	return err
 }
 
+// automaticTurnRunning reports whether a Chief automatic turn currently owns the session.
+// It takes only the bridge mutex: the daemon reads this while deciding whether a runtime may be
+// collected, and the bridge itself takes the server mutex afterwards.
+func (b *chiefBridge) automaticTurnRunning(agentID string) bool {
+	if b == nil {
+		return false
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	_, running := b.streams[agentID]
+	return running
+}
+
 func (b *chiefBridge) runChiefTurn(ctx context.Context, mp *managedPi, prompt string, muteTelegram bool) (string, error) {
 	rec := mp.record
+	b.noteActivity(rec.ID)
+	// Admitted for the whole turn: the stream registration below is what the sweep reads as a
+	// running Chief automatic turn, and this covers the gap before it is in place.
+	b.srv.holdPromptAdmission(mp)
+	admitted := true
+	release := func() {
+		if admitted {
+			admitted = false
+			b.srv.releasePromptAdmission(mp)
+		}
+	}
+	defer release()
 	doneCh := make(chan chiefTurnResult, 1)
 	stream := &chiefTelegramStream{
 		agentID:        rec.ID,
 		suppressOutput: true,
 		muteTelegram:   muteTelegram,
+		automatic:      true,
 		doneCh:         doneCh,
 		sentTools:      make(map[string]bool),
 	}
@@ -1536,6 +1818,12 @@ func (b *chiefBridge) runChiefTurn(ctx context.Context, mp *managedPi, prompt st
 	b.srv.appendSubmittedPromptRow(mp.record, mp.session, clientMsgID, prompt)
 	select {
 	case result := <-doneCh:
+		// The collector vetoes an admitted prompt, so this turn's own admission goes first. Only a
+		// completed turn collects: a failed or canceled one leaves the change for the next one.
+		release()
+		if result.err == nil {
+			b.collectChangedContextRuntime(rec)
+		}
 		return result.text, result.err
 	case <-ctx.Done():
 		cleanup()
@@ -1569,7 +1857,7 @@ func (b *chiefBridge) StatusPayload(ensureMain bool) map[string]any {
 	if hb != nil {
 		hbStatus = hb.Status()
 	}
-	dreamStatus := chief.DreamStatus{Enabled: cfg.Dream.Enabled, IntervalHours: cfg.Dream.IntervalHours, MinEntries: cfg.Dream.MinEntries}
+	dreamStatus := chief.DreamStatus{Enabled: cfg.Dream.Enabled, IntervalHours: cfg.Dream.IntervalHours}
 	if ds != nil {
 		dreamStatus = ds.Status()
 	}
@@ -1633,6 +1921,13 @@ func (b *chiefBridge) StatusPayload(ensureMain bool) map[string]any {
 	if tgStatus.Error != "" {
 		lastErrorVal = tgStatus.Error
 	}
+	// The effective zone and mode, not the stored ones: an unknown pin or a mode the config
+	// validation would reject runs on the host zone, and the settings card has to show what Chief
+	// actually schedules in.
+	timezoneMode := chief.TimezoneModeAuto
+	if cfg.TimezoneMode == chief.TimezoneModeManual {
+		timezoneMode = chief.TimezoneModeManual
+	}
 
 	return map[string]any{
 		"workspaceDir":          b.workspaceDir(),
@@ -1641,11 +1936,12 @@ func (b *chiefBridge) StatusPayload(ensureMain bool) map[string]any {
 		"model":                 modelVal,
 		"thinkingOptionId":      thinkingVal,
 		"modeId":                modeVal,
+		"timezone":              cfg.Location().String(),
+		"timezoneMode":          timezoneMode,
 		"heartbeatEnabled":      hbStatus.Enabled,
 		"heartbeatIntervalMins": hbStatus.IntervalMins,
 		"dreamEnabled":          dreamStatus.Enabled,
 		"dreamIntervalHours":    dreamStatus.IntervalHours,
-		"dreamMinEntries":       dreamStatus.MinEntries,
 		"pendingJournalEntries": dreamStatus.PendingEntries,
 		"cronJobs":              cronJobs,
 		"telegram": map[string]any{
@@ -1688,10 +1984,19 @@ func (s *Server) handleChiefGetStatus(ctx context.Context, sink frameSink, raw j
 	})
 }
 
-func (s *Server) reloadChiefSessions(ctx context.Context) error {
-	if err := chief.SyncWorkspaceContext(s.chief.workspaceDir()); err != nil {
-		return err
+// reloadChiefSessions re-syncs the workspace context and restarts every loaded Chief session so
+// the restored memory is what the next turn reads. A session that cannot be restarted right now
+// (a turn is streaming, say) does not stop the others: the names of the sessions that have not
+// reloaded yet are returned, and the caller says so instead of reporting a reload that did not
+// happen. An error means the workspace context could not be re-synced at all.
+func (s *Server) reloadChiefSessions(ctx context.Context) ([]string, error) {
+	contextChanged, err := chief.SyncWorkspaceContext(s.chief.workspaceDir())
+	if err != nil {
+		return nil, err
 	}
+	slog.Debug("chief: workspace context synced on reload", "changed", contextChanged)
+
+	var pending []string
 	for _, rec := range s.chief.listChiefAgents() {
 		s.mu.Lock()
 		mp := s.agents[rec.ID]
@@ -1701,13 +2006,19 @@ func (s *Server) reloadChiefSessions(ctx context.Context) error {
 			mp.record = rec
 		}
 		s.mu.Unlock()
-		if mp != nil && mp.session != nil {
-			if _, err := s.restartAgentSession(ctx, mp); err != nil {
-				return err
+		if mp == nil || mp.session == nil {
+			continue
+		}
+		if _, err := s.restartAgentSession(ctx, mp); err != nil {
+			name := rec.Labels[agentlabels.ChiefSessionKeyLabel]
+			if name == "" {
+				name = rec.ID
 			}
+			slog.Warn("chief: session did not reload", "session", name, "err", err)
+			pending = append(pending, name)
 		}
 	}
-	return nil
+	return pending, nil
 }
 
 func (s *Server) handleChiefTrigger(ctx context.Context, sink frameSink, raw json.RawMessage) {
@@ -1776,14 +2087,24 @@ func (s *Server) handleChiefTrigger(ctx context.Context, sink frameSink, raw jso
 			}
 		}
 	case "reload":
-		runErr = s.reloadChiefSessions(ctx)
+		var pending []string
+		pending, runErr = s.reloadChiefSessions(ctx)
 		if runErr == nil {
 			msg = "Chief providers reloaded; MCP and skills will apply on the next turn."
+			if len(pending) > 0 {
+				// The reload did not finish: say which sessions still hold the old memory.
+				runErr = errors.New(chief.DreamReloadPendingText(pending))
+			}
 		}
 	case "sync_context", "reload_context":
-		runErr = chief.SyncWorkspaceContext(s.chief.workspaceDir())
+		var contextChanged bool
+		contextChanged, runErr = chief.SyncWorkspaceContext(s.chief.workspaceDir())
 		if runErr == nil {
-			msg = "Workspace context synced into AGENTS.md."
+			if contextChanged {
+				msg = "Workspace context synced into AGENTS.md."
+			} else {
+				msg = "Workspace context is already up to date."
+			}
 		}
 	case "regenerate_pair_link", "telegram_regenerate_pairing":
 		s.chief.mu.Lock()

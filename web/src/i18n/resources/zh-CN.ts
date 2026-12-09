@@ -2507,6 +2507,16 @@ export const zhCN: TranslationResources = {
         instructionsTitle: "Agent 指令",
         systemPromptSectionTitle: "系统提示词",
         unavailable: "连接到这个 Host 以管理工具与技能",
+        idleRuntimeCleanup: {
+          sectionTitle: "空闲运行时清理",
+          sectionHint: "关闭闲置满一小时的 Agent 运行时，Agent 会在下一条消息时重新启动。",
+          title: "清理空闲的 Agent 运行时",
+          description:
+            "闲置满一小时的 Agent 会关闭其运行时，并在下一条消息时重新启动。Chief 会话始终会被清理，不受此设置影响。",
+          errors: {
+            saveTitle: "无法保存空闲运行时清理设置",
+          },
+        },
       },
       workspaces: {
         pullRequestsTitle: "拉取请求",
@@ -2760,6 +2770,49 @@ export const zhCN: TranslationResources = {
           invalidHeartbeatInterval: "心跳间隔必须为正整数（分钟）。",
           invalidDreamInterval: "整理间隔必须为正整数（小时）。",
           invalidDreamMinEntries: "最小触发日志条数必须为正整数。",
+        },
+      },
+      chiefMemory: {
+        sectionTitle: "Chief 记忆与归档",
+        sectionHint: "配置 Chief 空闲会话的归档时机、调度使用的时区，以及 Dream 的记忆整理方式。",
+        idleWindow: {
+          title: "空闲窗口（分钟）",
+          hint: "Chief 会话空闲达到该分钟数后归档。0 表示关闭空闲归档。保存为 chief.sessionTtlMinutes。",
+          placeholder: "15",
+        },
+        timezoneMode: {
+          title: "时区模式",
+          hint: "自动跟随主机时区；手动则固定为下方时区。",
+          auto: "自动",
+          manual: "手动",
+        },
+        timezone: {
+          title: "时区",
+          hint: "Chief 调度使用的 IANA 时区名称，例如 Asia/Shanghai。",
+          placeholder: "Asia/Shanghai",
+          effective: "Chief 当前按 {{zone}} 调度。",
+        },
+        dreamCron: {
+          title: "Dream 定时",
+          hint: "Dream 运行的五段式 cron，按 Chief 时区解析。留空则使用 Dream 间隔。",
+          placeholder: "0 3 * * *",
+        },
+        dreamModelOverride: {
+          title: "Dream 模型",
+          hint: "Dream 运行使用的模型 ID。留空则使用 Chief 模型。",
+          placeholder: "模型 ID（留空则使用 Chief 模型）",
+        },
+        actions: {
+          save: "保存",
+          saving: "保存中...",
+          reset: "重置",
+        },
+        errors: {
+          saveTitle: "无法保存 Chief 记忆设置",
+          statusTitle: "无法加载 Chief 状态",
+          invalidIdleWindow: "空闲窗口必须是分钟数（0 表示关闭归档）。",
+          requiredIdleWindow: "必须填写空闲窗口。请输入归档前的空闲分钟数（0 表示关闭归档）。",
+          requiredTimezone: "手动模式下必须填写时区。请输入 IANA 时区名称，或切换为自动。",
         },
       },
       daemon: {

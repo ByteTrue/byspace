@@ -85,18 +85,22 @@ func (s *Server) cascadeArchiveChildren(parentID string) {
 		}
 
 		// Stop the provider before archiving: an archived record with a live process keeps
-		// spending tokens.
+		// spending tokens. The lifecycle gate waits for an idle collection that is already closing
+		// this runtime and keeps a new one away: a sweep that interleaved would close the session
+		// twice and write its own record over the archived one.
+		release := s.beginLifecycleMutation(child.ID)
 		s.mu.Lock()
 		mp := s.agents[child.ID]
 		delete(s.agents, child.ID)
 		s.mu.Unlock()
 		if mp != nil && mp.session != nil {
-			_ = mp.session.Close()
+			_ = mp.closeSession()
 		}
 
 		archivedChild := store.BuildArchivedAgentRecord(*child, now)
 		*child = archivedChild
 		_ = s.store.UpsertAgent(archivedChild)
+		release()
 		s.noteAgentArchived(archivedChild.ID)
 		s.broadcastAgentUpdate(archivedChild)
 		s.broadcastSessionMsg("agent_archived", map[string]any{

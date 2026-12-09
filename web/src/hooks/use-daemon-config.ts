@@ -9,7 +9,7 @@ import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-
 interface UseDaemonConfigResult {
   config: MutableDaemonConfig | null;
   isLoading: boolean;
-  patchConfig: (patch: MutableDaemonConfigPatch) => Promise<MutableDaemonConfig | undefined>;
+  patchConfig: (patch: MutableDaemonConfigPatch) => Promise<MutableDaemonConfig>;
 }
 
 export function useDaemonConfig(serverId: string | null): UseDaemonConfigResult {
@@ -35,13 +35,13 @@ export function useDaemonConfig(serverId: string | null): UseDaemonConfigResult 
   const patchConfig = useCallback(
     async (patch: MutableDaemonConfigPatch) => {
       if (!client) {
-        return undefined;
+        throw new Error(t("workspace.terminal.hostDisconnected"));
       }
       const result = await client.patchDaemonConfig(patch);
       queryClient.setQueryData(queryKey, result.config);
       return result.config;
     },
-    [client, queryClient, queryKey],
+    [client, queryClient, queryKey, t],
   );
 
   return {

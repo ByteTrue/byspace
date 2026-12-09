@@ -178,7 +178,8 @@ func (s *CronStore) MarkRun(id string, runErr error, removeIfOneShot bool) {
 	}
 }
 
-func ParseAtTime(raw string) (time.Time, error) {
+// ParseAtTime resolves a one-shot time; a time without an explicit zone is read in loc.
+func ParseAtTime(raw string, loc *time.Location) (time.Time, error) {
 	raw = strings.TrimSpace(raw)
 	layouts := []string{
 		time.RFC3339,
@@ -193,7 +194,7 @@ func ParseAtTime(raw string) (time.Time, error) {
 				return t, nil
 			}
 		} else {
-			if t, err := time.ParseInLocation(l, raw, time.Local); err == nil {
+			if t, err := time.ParseInLocation(l, raw, loc); err == nil {
 				return t, nil
 			}
 		}
@@ -224,11 +225,11 @@ func (cs *CronScheduler) Store() *CronStore {
 	return cs.store
 }
 
-func NewCronScheduler(store *CronStore, runner CronRunnerFunc) *CronScheduler {
+func NewCronScheduler(store *CronStore, runner CronRunnerFunc, loc *time.Location) *CronScheduler {
 	return &CronScheduler{
 		store:      store,
 		runner:     runner,
-		cronEngine: cron.New(),
+		cronEngine: cron.New(cron.WithLocation(loc)),
 		entryMap:   make(map[string]cron.EntryID),
 		timers:     make(map[string]*time.Timer),
 		running:    make(map[string]bool),

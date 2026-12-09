@@ -31,7 +31,9 @@ import type { TerminalProfile } from "@/protocol/messages";
 import { getTerminalProfileIcon, DEFAULT_TERMINAL_PROFILES } from "@/protocol/terminal-profiles";
 import { AgentProfilesPage, AgentProfilesSection } from "@/agent-profiles";
 import { AgentSkillsSection } from "@/agent-skills";
+import { ChiefMemorySection } from "@/settings/chief-memory-section";
 import { ChiefRoutingSection } from "@/settings/chief-routing-section";
+import { IdleRuntimeCleanupSection } from "@/settings/idle-runtime-cleanup-section";
 import { McpHubSettings } from "@/mcp-hub/settings";
 import { ProviderList, ProviderRefreshButton, useProviderListRefresh } from "@/provider-settings";
 import { openProviderSettings } from "@/navigation/settings-navigation";
@@ -342,9 +344,12 @@ export function HostToolsPage({ serverId }: { serverId: string }) {
   return (
     <div className="flex flex-col">
       {isConnected ? (
-        <SettingsSection title={t("settings.host.tools.systemPromptSectionTitle")}>
-          <AppendSystemPromptCard serverId={serverId} />
-        </SettingsSection>
+        <>
+          <SettingsSection title={t("settings.host.tools.systemPromptSectionTitle")}>
+            <AppendSystemPromptCard serverId={serverId} />
+          </SettingsSection>
+          <IdleRuntimeCleanupSection serverId={serverId} />
+        </>
       ) : (
         <ItemGroup className="items-center p-4">
           <span className="text-sm leading-[normal] text-muted-foreground">
@@ -378,6 +383,7 @@ export function HostChiefPage({ serverId }: { serverId: string }) {
     <div className="flex flex-col">
       <HostConnectionError serverId={serverId} />
       <ChiefRoutingSection serverId={serverId} />
+      <ChiefMemorySection serverId={serverId} />
     </div>
   );
 }

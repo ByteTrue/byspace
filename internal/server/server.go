@@ -37,6 +37,7 @@ import (
 	"github.com/ByteTrue/byspace/internal/hostsync"
 	"github.com/ByteTrue/byspace/internal/naming"
 	"github.com/ByteTrue/byspace/internal/schedule"
+	"github.com/ByteTrue/byspace/internal/server/idlecleanup"
 	"github.com/ByteTrue/byspace/internal/store"
 	"github.com/ByteTrue/byspace/internal/terminal"
 	"github.com/ByteTrue/byspace/internal/tunnel"
@@ -78,6 +79,9 @@ type Options struct {
 	RelayUseTLS bool
 	// DesktopSettingsHandler serves /_byspace/desktop/settings for local loopback browser clients.
 	DesktopSettingsHandler http.Handler
+	// ChiefIdleSweepInterval overrides how often the server looks for Chief sessions that have gone
+	// idle. Zero keeps the one-minute default the chief bridge carries.
+	ChiefIdleSweepInterval time.Duration
 }
 
 type managedPi struct {
@@ -86,6 +90,23 @@ type managedPi struct {
 	// usageStop closes the in-flight usage sampler for this turn.
 	usageStop chan struct{}
 	turnSeq   int64
+	// admittedPrompts counts prompts the daemon has admitted and not yet handed off to the
+	// provider. While it is non-zero the runtime is not idle and must not be collected.
+	admittedPrompts int
+	// closing marks a session the daemon is closing on purpose. A provider reports process_exit from
+	// cmd.Wait even when the daemon is the one that killed it, so without this flag every deliberate
+	// close (restart, unload, archive, harness switch, shutdown) is indistinguishable from a crash.
+	closing atomic.Bool
+}
+
+// closeSession closes the provider session and records that the close was deliberate, so the
+// process_exit the provider reports afterwards is not mistaken for a failed turn.
+func (mp *managedPi) closeSession() error {
+	if mp == nil || mp.session == nil {
+		return nil
+	}
+	mp.closing.Store(true)
+	return mp.session.Close()
 }
 
 type downloadTokenEntry struct {
@@ -274,6 +295,19 @@ type Server struct {
 	allowedHostnames []string
 	// agentLoads deduplicates concurrent cold-start attempts for one agent.
 	agentLoads map[string]*agentLoad
+	// startProviderSession is the launch seam every agent session goes through. New sets it to
+	// providers.StartProviderSession; a test sets it on the instance it builds to inspect a launch
+	// without spawning a provider.
+	startProviderSession func(providers.LaunchConfig) (providers.ManagedSession, error)
+	// idleCleanup collects a runtime that has been idle for an hour. It reads the daemon setting
+	// on every pass, so switching collection off or on takes effect without a restart.
+	idleCleanup *idlecleanup.Cleanup
+	// lifecycleMutations counts archive, delete, restart and discard operations per agent. A
+	// runtime whose count is non-zero is being replaced, so it must not be collected underneath.
+	lifecycleMutations map[string]int
+	// idleGates holds one closed-on-release channel per agent whose runtime a collection is closing.
+	// A prompt or a lifecycle mutation waits on it instead of racing the close.
+	idleGates map[string]chan struct{}
 	// closing rejects new session loads before the final agent snapshot.
 	closing bool
 	// agentPersistenceClosing is set only after active provider event deliveries drain.
@@ -481,6 +515,7 @@ func New(opts Options) (*Server, error) {
 		workspaceScripts:       make(map[string]*workspaceScript),
 		scriptPorts:            newServicePortAllocator(),
 		agentLoads:             make(map[string]*agentLoad),
+		lifecycleMutations:     make(map[string]int),
 		terminalUnsubscribers:  make(map[frameSink]map[string][]func()),
 		terminalDelivered:      make(map[frameSink]map[string]int64),
 		idempotentAgents:       make(map[string]string),
@@ -495,6 +530,7 @@ func New(opts Options) (*Server, error) {
 		gitRefs:                newGitRefProbe(),
 		diffEngine:             gitdiff.New(),
 		skillsQueue:            newSerialQueue(),
+		startProviderSession:   providers.StartProviderSession,
 	}
 	// BYSPACE_HOSTNAMES / BYSPACE_ALLOWED_HOSTS accept a comma-separated allow-list, and
 	// config.daemon.hostnames takes precedence when present.
@@ -531,11 +567,16 @@ func New(opts Options) (*Server, error) {
 	// developer's machine. The daemon entry points call AutoUpdateInstalledSkills after New instead.
 
 	srv.startRuntimeMetrics()
+	srv.startIdleRuntimeCleanup()
 	srv.startBackgroundGitFetch()
 	srv.startObservation()
 	srv.startCheckoutObservation()
 	srv.chief = newChiefBridge(srv)
+	if opts.ChiefIdleSweepInterval > 0 {
+		srv.chief.idleSweepInterval = opts.ChiefIdleSweepInterval
+	}
 	srv.chief.Start()
+	srv.startChiefIdleSweep()
 	// Last: recovering an interrupted run archives its workspace, which needs the rest of the
 	// server. Then the clock fires due schedules every second.
 	srv.schedules.Start()
@@ -589,6 +630,12 @@ func (s *Server) Close() error {
 	if s.observation != nil {
 		s.observation.close()
 	}
+	s.mu.Lock()
+	idleCleanup := s.idleCleanup
+	s.mu.Unlock()
+	if idleCleanup != nil {
+		idleCleanup.Close()
+	}
 	s.bgWg.Wait()
 	s.diffEngine.Close()
 	s.mu.Lock()
@@ -619,6 +666,9 @@ func (s *Server) Close() error {
 		if a.session == nil {
 			continue
 		}
+		// Shutting down is a deliberate close: the provider's process_exit must not mark every
+		// loaded agent failed and raise an attention badge on the way out.
+		a.closing.Store(true)
 		// ACP and Codex Close is deliberately nonblocking inside an event callback. Drain that
 		// callback before closing the launch gate so its valid completion persistence is counted.
 		if session, ok := a.session.(interface{ CloseAndWait() error }); ok {
@@ -2920,12 +2970,17 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 		if s.chief != nil {
 			s.chief.OnWebPromptSubmitted(mp.record, createdText)
 		}
-		if err := mp.session.Prompt(ctx, createdText, createdImages); err != nil {
+		// Admitted before the provider takes it, so a sweep that starts in between leaves the
+		// freshly created runtime alone.
+		s.holdPromptAdmission(mp)
+		promptErr := mp.session.Prompt(ctx, createdText, createdImages)
+		s.releasePromptAdmission(mp)
+		if promptErr != nil {
 			s.discardCreatedAgent(mp, rec.ID)
 			_ = sendSessionMsg(ctx, sink, "status", map[string]any{
 				"status":    "agent_create_failed",
 				"requestId": req.RequestID,
-				"error":     err.Error(),
+				"error":     promptErr.Error(),
 			})
 			return
 		}
@@ -3004,7 +3059,7 @@ func (s *Server) handleSendAgentMessage(ctx context.Context, sink frameSink, raw
 		}
 	}
 
-	mp, err := s.ensureAgentLoaded(req.AgentID)
+	mp, err := s.admitPrompt(req.AgentID)
 	if err != nil {
 		_ = sendSessionMsg(ctx, sink, "send_agent_message_response", map[string]any{
 			"requestId": req.RequestID,
@@ -3014,6 +3069,10 @@ func (s *Server) handleSendAgentMessage(ctx context.Context, sink frameSink, raw
 		})
 		return
 	}
+	// The prompt is admitted from here until the handler is done with it: a sweep that starts
+	// between the load and the provider taking the work must not collect a runtime that is about
+	// to run, and a prompt that arrived during a collection has already waited for the release.
+	defer s.releasePromptAdmission(mp)
 
 	// Stamped before the prompt: the provider's turn_started event can fire while Prompt is still
 	// blocked, and the agent_update it triggers must already carry the new message time.
@@ -3151,7 +3210,7 @@ func (s *Server) handleFetchAgentTimeline(ctx context.Context, sink frameSink, r
 		projection = "projected"
 	}
 
-	mp, err := s.ensureAgentLoaded(req.AgentID)
+	read, err := s.historyForRead(req.AgentID)
 	if err != nil {
 		// Node's shape for an agent that cannot be loaded (session.ts): every required field present
 		// and empty. Leaving out agent/window/cursors/hasOlder/hasNewer made the client reject the
@@ -3178,9 +3237,8 @@ func (s *Server) handleFetchAgentTimeline(ctx context.Context, sink frameSink, r
 		return
 	}
 
-	allTL := mp.session.Timeline()
+	allTL := read.rows
 
-	streamMax := mp.session.StreamSeq()
 	// The window describes the whole timeline, not the page: minSeq/maxSeq are its bounds and
 	// nextSeq is where the next live event lands. Pagination reads the same bounds so hasOlder and
 	// hasNewer agree with what the window claims.
@@ -3217,7 +3275,7 @@ func (s *Server) handleFetchAgentTimeline(ctx context.Context, sink frameSink, r
 			ranges = append(ranges, map[string]any{"startSeq": r.StartSeq, "endSeq": r.EndSeq})
 		}
 		entry := map[string]any{
-			"provider":        mp.record.Provider,
+			"provider":        read.record.Provider,
 			"item":            e.Item,
 			"timestamp":       e.Timestamp,
 			"seqStart":        e.SeqStart,
@@ -3242,7 +3300,7 @@ func (s *Server) handleFetchAgentTimeline(ctx context.Context, sink frameSink, r
 	_ = sendSessionMsg(ctx, sink, "fetch_agent_timeline_response", map[string]any{
 		"requestId":   req.RequestID,
 		"agentId":     req.AgentID,
-		"agent":       s.buildAgentSnapshotPayload(mp.record),
+		"agent":       s.buildAgentSnapshotPayload(read.record),
 		"direction":   direction,
 		"projection":  projection,
 		"epoch":       s.epoch,
@@ -3252,7 +3310,7 @@ func (s *Server) handleFetchAgentTimeline(ctx context.Context, sink frameSink, r
 		"window": map[string]any{
 			"minSeq":  winMin,
 			"maxSeq":  winMax,
-			"nextSeq": streamMax + 1,
+			"nextSeq": read.nextSeq,
 		},
 		"startCursor": startCursor,
 		"endCursor":   endCursor,
@@ -3463,6 +3521,9 @@ func (s *Server) handleWaitForFinish(ctx context.Context, sink frameSink, raw js
 
 func (s *Server) ensureAgentLoaded(agentID string) (*managedPi, error) {
 	s.mu.Lock()
+	// A collection that is closing this agent's runtime holds a gate. Loading now would resurrect a
+	// runtime that is on its way out, so wait for the release first.
+	s.waitForIdleCollectionLocked(agentID)
 	if s.closing {
 		s.mu.Unlock()
 		return nil, errors.New("server is closing")
@@ -3484,7 +3545,9 @@ func (s *Server) ensureAgentLoaded(agentID string) (*managedPi, error) {
 		}
 		mp, exists := s.agents[agentID]
 		loadErr := pending.err
-		delete(s.agentLoads, agentID)
+		if s.agentLoads[agentID] == pending {
+			delete(s.agentLoads, agentID)
+		}
 		s.mu.Unlock()
 		if exists {
 			return mp, nil
@@ -3506,6 +3569,13 @@ func (s *Server) ensureAgentLoaded(agentID string) (*managedPi, error) {
 	s.mu.Lock()
 	load.err = err
 	close(load.done)
+	// A finished load must not stay in the map. The idle sweep reads this map to learn whether a
+	// load is in flight, and a stale entry would veto collection forever; worse, the next prompt
+	// after a collection would wait on it and be told the agent "failed to load" instead of
+	// resuming the durable session.
+	if s.agentLoads[agentID] == load {
+		delete(s.agentLoads, agentID)
+	}
 	s.mu.Unlock()
 	return mp, err
 }
@@ -3532,6 +3602,38 @@ func (s *Server) loadAgent(agentID string) (*managedPi, error) {
 		return nil, fmt.Errorf("agent %s references unavailable provider %q", agentID, rec.Provider)
 	}
 	return s.startOrGetPiAgent(*rec)
+}
+
+// chiefProtectedPaths are the files a Chief session may read but never write: the journal, its
+// cursors and the archive position. The generated pi extension blocks a tool call that writes
+// one of them, so only the runtime ever does.
+func (s *Server) chiefProtectedPaths(rec store.AgentRecord) []string {
+	if s.chief == nil || !s.chief.isHomeAgent(rec) {
+		return nil
+	}
+	ws := s.chief.workspaceDir()
+	return []string{chief.JournalPath(ws), chief.CursorPath(ws), chief.DreamCursorPath(ws), chief.ArchivePositionPath(ws)}
+}
+
+// chiefDreamToolPolicy is the write policy of a Dream run: read, write and edit, and only the
+// memory it is allowed to consolidate. The generated pi extension narrows the active tool set
+// and blocks every other call, so it is never a prompt instruction. Only pi can carry the guard,
+// so a Dream run on any other protocol gets no policy: it keeps its tools and is verified after
+// the fact instead (see chief.DreamScheduler.Run).
+func (s *Server) chiefDreamToolPolicy(rec store.AgentRecord) *pi.ToolPolicy {
+	if rec.Labels[agentlabels.ChiefDreamSessionLabel] != "true" {
+		return nil
+	}
+	spec, _ := providers.ProviderSpecForLaunch(rec.Provider, s.providerConfigFor(rec.Provider))
+	if spec.Protocol != "pi-rpc" {
+		return nil
+	}
+	return &pi.ToolPolicy{
+		Tools:         []string{"read", "write", "edit"},
+		WritableFiles: chief.DreamWritableFiles(),
+		WritableDirs:  chief.DreamWritableDirs(),
+		Root:          rec.Cwd,
+	}
 }
 
 func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
@@ -3578,7 +3680,10 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 	if err != nil {
 		return nil, fmt.Errorf("issue agent credential: %w", err)
 	}
-	sess, err := providers.StartProviderSession(providers.LaunchConfig{
+	if s.startProviderSession == nil {
+		return nil, errors.New("server was built without a provider launch seam")
+	}
+	sess, err := s.startProviderSession(providers.LaunchConfig{
 		Provider:         rec.Provider,
 		ProviderConfig:   s.providerConfigFor(rec.Provider),
 		CommandOverride:  cmdOverride,
@@ -3595,6 +3700,9 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 		MCPServers:       mcpServersOf(rec),
 		HomeDir:          s.homeDir,
 		NoSession:        rec.Labels[agentlabels.ChiefEphemeralSessionLabel] == "true",
+		DisableTools:     rec.Labels[agentlabels.ChiefNoToolsLabel] == "true",
+		ProtectedPaths:   s.chiefProtectedPaths(rec),
+		ToolPolicy:       s.chiefDreamToolPolicy(rec),
 	})
 	if err != nil {
 		return nil, err
@@ -4006,13 +4114,30 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 
 		case "process_exit":
 			mp.stopUsagePolling()
+			// A provider reports this from cmd.Wait even when the daemon is the one that killed it,
+			// and a session that has already been replaced reports it late. Neither is a failed turn:
+			// nothing was lost, so the record, the timeline and the attention state stay as they are.
+			// Failing here is what turned an empty chat red after every restart, unload, archive,
+			// harness switch and daemon shutdown, and what dropped a freshly relaunched session from
+			// the runtime map when the session it replaced exited late.
+			s.mu.Lock()
+			deliberate := mp.closing.Load()
+			registered := s.agents[rec.ID] == mp
+			if !registered || deliberate {
+				if registered {
+					// Whoever closed this session may not have dropped it, and a dead runtime must
+					// not stay registered or the next prompt writes into a closed pipe.
+					delete(s.agents, rec.ID)
+				}
+				s.mu.Unlock()
+				return
+			}
 			reason := "provider process exited"
 			if mp.session != nil {
 				if detail := mp.session.LastError(); detail != "" {
 					reason = detail
 				}
 			}
-			s.mu.Lock()
 			turnSeq := mp.turnSeq
 			mp.record.LastStatus = "error"
 			mp.record.LastError = &reason
@@ -5463,11 +5588,17 @@ func (s *Server) ensureUnarchivedAgentLoaded(agentID string) (*managedPi, error)
 
 	// The second read is the point: it catches an archive that landed during the load.
 	if record, readErr := s.store.GetAgent(agentID); readErr == nil && record != nil && record.ArchivedAt != nil {
+		// Closing the runtime we just loaded is a lifecycle mutation: wait for a collection that is
+		// already closing it, and close only the runtime that is still registered.
+		defer s.beginLifecycleMutation(agentID)()
 		s.mu.Lock()
-		delete(s.agents, agentID)
+		stillRegistered := s.agents[agentID] == mp
+		if stillRegistered {
+			delete(s.agents, agentID)
+		}
 		s.mu.Unlock()
-		if mp.session != nil {
-			_ = mp.session.Close()
+		if stillRegistered {
+			_ = mp.closeSession()
 		}
 		return nil, fmt.Errorf("agent is archived: %s", agentID)
 	}
@@ -5791,16 +5922,37 @@ func (s *Server) restartAgentSession(ctx context.Context, mp *managedPi) (*manag
 	if mp == nil || mp.session == nil {
 		return nil, errors.New("no session to restart")
 	}
-	state, err := mp.session.GetState(ctx)
-	if err == nil && state != nil && state.IsStreaming {
-		return nil, errors.New("stop the running turn before changing this setting")
-	}
-	previous := mp.session.Timeline()
+	// A restart replaces the runtime, so it waits for a collection that is already closing this one
+	// and vetoes a sweep that starts while it runs.
+	defer s.beginLifecycleMutation(mp.record.ID)()
 	rec := mp.record
 	s.mu.Lock()
-	delete(s.agents, rec.ID)
+	registered := s.agents[rec.ID] == mp
 	s.mu.Unlock()
-	_ = mp.session.Close()
+	if registered {
+		state, err := mp.session.GetState(ctx)
+		if err == nil && state != nil && state.IsStreaming {
+			return nil, errors.New("stop the running turn before changing this setting")
+		}
+	}
+	previous := mp.session.Timeline()
+	if registered {
+		s.mu.Lock()
+		if s.agents[rec.ID] == mp {
+			delete(s.agents, rec.ID)
+		}
+		s.mu.Unlock()
+		_ = mp.closeSession()
+	} else {
+		// The runtime was collected while this call waited, or an archive took it out of the map.
+		// Closing it again would close a session the sweep already closed, and relaunching an
+		// archived or deleted conversation would bring back something the user removed.
+		if stored, err := s.store.GetAgent(rec.ID); err != nil || stored == nil {
+			return nil, fmt.Errorf("agent no longer exists: %s", rec.ID)
+		} else if stored.ArchivedAt != nil {
+			return nil, fmt.Errorf("agent is archived: %s", rec.ID)
+		}
+	}
 
 	restarted, err := s.startOrGetPiAgent(rec)
 	if err != nil {
@@ -5824,11 +5976,15 @@ func (s *Server) restartAgentSession(ctx context.Context, mp *managedPi) (*manag
 // starting one has to take both back: otherwise the caller gets an error and `byspace ls` shows an
 // idle agent nothing will ever close.
 func (s *Server) discardCreatedAgent(mp *managedPi, agentID string) {
-	if mp != nil && mp.session != nil {
-		_ = mp.session.Close()
-	}
+	defer s.beginLifecycleMutation(agentID)()
 	s.mu.Lock()
-	delete(s.agents, agentID)
+	registered := s.agents[agentID] == mp
+	if registered {
+		delete(s.agents, agentID)
+	}
 	s.mu.Unlock()
+	if registered {
+		_ = mp.closeSession()
+	}
 	_ = s.store.DeleteAgent(agentID)
 }

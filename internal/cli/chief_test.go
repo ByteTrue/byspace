@@ -211,3 +211,41 @@ func TestChiefCronAndMemoryCLI(t *testing.T) {
 		t.Fatalf("expected context block in AGENTS.md")
 	}
 }
+
+func TestChiefMemorySyncReportsWhetherTheRegionChanged(t *testing.T) {
+	tmpHome := t.TempDir()
+
+	code, stdout, stderr := runChiefCLI(t, "memory", "sync", "--home", tmpHome)
+	if code != 0 {
+		t.Fatalf("expected exit 0, got %d (stderr=%s)", code, stderr)
+	}
+	if !strings.Contains(stdout, "Synced the workspace context into AGENTS.md") {
+		t.Fatalf("the first sync must report a change, got: %s", stdout)
+	}
+
+	code, stdout, stderr = runChiefCLI(t, "memory", "sync", "--home", tmpHome)
+	if code != 0 {
+		t.Fatalf("expected exit 0, got %d (stderr=%s)", code, stderr)
+	}
+	if !strings.Contains(stdout, "already up to date") {
+		t.Fatalf("a sync of unchanged files must report no change, got: %s", stdout)
+	}
+
+	if err := os.WriteFile(filepath.Join(tmpHome, "chief", "USER.md"), []byte("# User Profile\n\nThe user lives in Berlin.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, stdout, stderr = runChiefCLI(t, "memory", "sync", "--home", tmpHome)
+	if code != 0 {
+		t.Fatalf("expected exit 0, got %d (stderr=%s)", code, stderr)
+	}
+	if !strings.Contains(stdout, "Synced the workspace context into AGENTS.md") {
+		t.Fatalf("a sync after a profile edit must report a change, got: %s", stdout)
+	}
+	agentsMD, err := os.ReadFile(filepath.Join(tmpHome, "chief", "AGENTS.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(agentsMD), "The user lives in Berlin.") {
+		t.Fatalf("the edited profile is missing from AGENTS.md")
+	}
+}

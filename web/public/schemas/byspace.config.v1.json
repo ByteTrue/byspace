@@ -678,6 +678,9 @@
           },
           "additionalProperties": false
         },
+        "idleRuntimeCleanup": {
+          "type": "boolean"
+        },
         "skills": {
           "type": "object",
           "properties": {

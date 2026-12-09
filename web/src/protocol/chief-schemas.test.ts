@@ -59,6 +59,7 @@ describe("chief protocol schemas & labels", () => {
 
   it("parses MutableDaemonConfig.chief defaults and patches", () => {
     const config = MutableDaemonConfigSchema.parse({
+      idleRuntimeCleanup: true,
       chief: {
         provider: "pi",
         model: "anthropic/claude-sonnet-4-6",
@@ -146,6 +147,8 @@ describe("chief protocol schemas & labels", () => {
       model: "anthropic/claude-sonnet-4-6",
       thinkingOptionId: "high",
       modeId: "yolo",
+      timezone: "Asia/Singapore",
+      timezoneMode: "auto",
       telegram: {
         configured: true,
         connected: true,
@@ -159,7 +162,6 @@ describe("chief protocol schemas & labels", () => {
       heartbeatIntervalMins: 30,
       dreamEnabled: true,
       dreamIntervalHours: 6,
-      dreamMinEntries: 6,
       pendingJournalEntries: 2,
       cronJobs: [
         {

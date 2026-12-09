@@ -572,8 +572,9 @@ func (s *Session) handleRawEvent(ev map[string]any) {
 		}
 
 	case "compaction_start", "compaction_end":
+		reason, _ := ev["reason"].(string)
 		trigger := "auto"
-		if reason, _ := ev["reason"].(string); reason == "manual" {
+		if reason == "manual" {
 			trigger = "manual"
 		}
 		if evType == "compaction_start" {
@@ -581,12 +582,23 @@ func (s *Session) handleRawEvent(ev map[string]any) {
 			s.activeCompactionID = idx
 			extraEvents = append(extraEvents, map[string]any{"type": "byspace_stream_timeline", "seq": s.timeline[idx].SeqEnd, "turnId": s.activeTurnID, "item": s.timeline[idx].Item})
 		} else {
+			// A compaction that ended on the provider's own threshold or on an overflow is the
+			// moment the session lost its older context; the row carries the reason so the Chief
+			// archiver can checkpoint. A compaction that failed or was aborted compacted nothing.
+			compactedReason := reason
+			if message, _ := ev["errorMessage"].(string); message != "" {
+				compactedReason = ""
+			}
+			if aborted, _ := ev["aborted"].(bool); aborted {
+				compactedReason = ""
+			}
 			idx := s.activeCompactionID
 			if idx < 0 || idx >= len(s.timeline) {
-				idx = s.appendItemLocked(TimelineItem{Type: "compaction", Status: "completed", Trigger: trigger})
+				idx = s.appendItemLocked(TimelineItem{Type: "compaction", Status: "completed", Trigger: trigger, CompactionReason: compactedReason})
 			} else {
 				s.timeline[idx].Item.Status = "completed"
 				s.timeline[idx].Item.Trigger = trigger
+				s.timeline[idx].Item.CompactionReason = compactedReason
 			}
 			s.activeCompactionID = -1
 			extraEvents = append(extraEvents, map[string]any{"type": "byspace_stream_timeline", "seq": s.timeline[idx].SeqEnd, "turnId": s.activeTurnID, "item": s.timeline[idx].Item})

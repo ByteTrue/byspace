@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -21,8 +22,9 @@ const chiefUsageText = `byspace chief — manage Chief personal assistant, cron 
 Usage:
   byspace chief status [--addr <host:port>] [--json]
   byspace chief cron <list|add|delete|enable|disable|mute|unmute> [options]
+  byspace chief config <get|set> [options]
   byspace chief heartbeat <status|run|pause|resume> [options]
-  byspace chief dream <status|run> [options]
+  byspace chief dream <status|run|log|restore|prompt> [options]
   byspace chief memory <show|sync> [options]
   byspace chief skills [--all] [--session-key <key>]
   byspace chief commands [--session-key <key>]
@@ -47,6 +49,13 @@ Heartbeat subcommands:
 Dream subcommands:
   dream status                   show Dream memory consolidation status
   dream run (force)              immediately run Dream memory consolidation on the daemon
+  dream log [sha]                list recent Dream memory commits, or show one commit
+  dream restore <sha>            undo the memory changes of one Dream commit
+  dream prompt [init]            show the Dream prompt, or write the bundled prompt to prompts/dream.md
+
+Config subcommands:
+  config get [key]               print the effective Chief settings, or one of them
+  config set <key> <value>       change one Chief setting through the daemon
 
 Memory subcommands:
   memory show                    print $BYSPACE_HOME/chief/memory/MEMORY.md
@@ -65,13 +74,25 @@ const (
 
 var dialChiefWS = dialDaemonWS
 
-func resolveChiefWorkspaceDir(explicitHome string) string {
+func resolveChiefHome(explicitHome string) string {
 	h := strings.TrimSpace(explicitHome)
 	if h == "" {
 		resolved, _ := home.Resolve("")
 		h = resolved
 	}
-	return filepath.Join(h, store.HomeWorkspaceDirName)
+	return h
+}
+
+// resolveChiefWorkspaceDir is the Chief workspace the CLI acts on: the one the daemon is
+// configured with (chief.workspace), or the default home workspace when that is unset. Reading the
+// home config is enough — the daemon does not have to be running.
+func resolveChiefWorkspaceDir(explicitHome string) string {
+	home := resolveChiefHome(explicitHome)
+	cfg := chief.ParseConfigAny(store.New(home).LoadDaemonConfig()["chief"])
+	if strings.TrimSpace(cfg.Workspace) != "" {
+		return cfg.Workspace
+	}
+	return filepath.Join(home, store.HomeWorkspaceDirName)
 }
 
 func stringField(m map[string]any, key string) string {
@@ -96,6 +117,8 @@ func runChiefCmd(args []string, stdout io.Writer) error {
 		return runChiefStatusCmd(rest, stdout)
 	case "cron":
 		return runChiefCronCmd(rest, stdout)
+	case "config":
+		return runChiefConfigCmd(rest, stdout)
 	case "heartbeat":
 		return runChiefHeartbeatCmd(rest, stdout)
 	case "dream":
@@ -187,7 +210,7 @@ func runChiefCronCmd(args []string, stdout io.Writer) error {
 	}
 
 	wsDir := resolveChiefWorkspaceDir(*homeFlag)
-	_ = chief.EnsureWorkspace(wsDir)
+	_, _ = chief.EnsureWorkspace(wsDir)
 	cs, err := chief.NewCronStore(wsDir)
 	if err != nil {
 		return err
@@ -224,7 +247,8 @@ func runChiefCronCmd(args []string, stdout io.Writer) error {
 		cronExpr := strings.TrimSpace(*exprFlag)
 		runAt := strings.TrimSpace(*atFlag)
 		if runAt != "" {
-			parsedAt, err := chief.ParseAtTime(runAt)
+			cfg := chief.ParseConfigAny(store.New(resolveChiefHome(*homeFlag)).LoadDaemonConfig()["chief"])
+			parsedAt, err := chief.ParseAtTime(runAt, cfg.Location())
 			if err != nil {
 				return fmt.Errorf("invalid --at time %q: %w", runAt, err)
 			}
@@ -340,7 +364,7 @@ func runChiefHeartbeatCmd(args []string, stdout io.Writer) error {
 	switch sub {
 	case "status":
 		wsDir := resolveChiefWorkspaceDir(*homeFlag)
-		_ = chief.EnsureWorkspace(wsDir)
+		_, _ = chief.EnsureWorkspace(wsDir)
 		data, err := os.ReadFile(filepath.Join(wsDir, "HEARTBEAT.md"))
 		if err != nil {
 			return err
@@ -383,8 +407,9 @@ func runChiefDreamCmd(args []string, stdout io.Writer) error {
 	switch sub {
 	case "status":
 		wsDir := resolveChiefWorkspaceDir(*homeFlag)
-		_ = chief.EnsureWorkspace(wsDir)
-		ds := chief.NewDreamScheduler(wsDir, chief.DefaultConfig().Dream, nil)
+		_, _ = chief.EnsureWorkspace(wsDir)
+		chiefCfg := chief.DefaultConfig()
+		ds := chief.NewDreamScheduler(wsDir, chiefCfg.Dream, chiefCfg.Location(), nil)
 		st := ds.Status()
 		if *asJSON {
 			return writeJSON(stdout, st)
@@ -393,8 +418,14 @@ func runChiefDreamCmd(args []string, stdout io.Writer) error {
 		return nil
 	case "run", "force":
 		return doChiefTriggerRequestCLI(*addr, "dream", true, true, 6*time.Minute, *asJSON, stdout)
+	case "log":
+		return runChiefDreamLogCmd(resolveChiefWorkspaceDir(*homeFlag), fs.Args(), *asJSON, stdout)
+	case "restore":
+		return runChiefDreamRestoreCmd(resolveChiefWorkspaceDir(*homeFlag), *addr, fs.Args(), *asJSON, stdout)
+	case "prompt":
+		return runChiefDreamPromptCmd(resolveChiefWorkspaceDir(*homeFlag), fs.Args(), *asJSON, stdout)
 	default:
-		return fmt.Errorf("unknown chief dream subcommand %q (expected status|run)", sub)
+		return fmt.Errorf("unknown chief dream subcommand %q (expected status|run|log|restore|prompt)", sub)
 	}
 }
 
@@ -411,7 +442,10 @@ func runChiefMemoryCmd(args []string, stdout io.Writer) error {
 		return err
 	}
 	wsDir := resolveChiefWorkspaceDir(*homeFlag)
-	_ = chief.EnsureWorkspace(wsDir)
+	contextChanged, err := chief.EnsureWorkspace(wsDir)
+	if err != nil {
+		return err
+	}
 	switch sub {
 	case "show":
 		data, err := os.ReadFile(filepath.Join(wsDir, "memory", "MEMORY.md"))
@@ -421,10 +455,11 @@ func runChiefMemoryCmd(args []string, stdout io.Writer) error {
 		fmt.Fprintln(stdout, string(data))
 		return nil
 	case "sync", "reload":
-		if err := chief.SyncWorkspaceContext(wsDir); err != nil {
-			return err
+		if contextChanged {
+			fmt.Fprintln(stdout, "✓ Synced the workspace context into AGENTS.md")
+		} else {
+			fmt.Fprintln(stdout, "✓ Workspace context in AGENTS.md is already up to date")
 		}
-		fmt.Fprintln(stdout, "✓ Synced SOUL.md, USER.md, and memory/MEMORY.md into AGENTS.md")
 		return nil
 	default:
 		return fmt.Errorf("unknown chief memory subcommand %q (expected show|sync)", sub)
@@ -492,7 +527,7 @@ func parseInterspersedChiefFlags(fs *flag.FlagSet, args []string) error {
 			posArgs = append(posArgs, args[i+1:]...)
 			break
 		}
-		if !strings.HasPrefix(arg, "-") || arg == "-" {
+		if !strings.HasPrefix(arg, "-") || arg == "-" || isNegativeNumberArg(arg) {
 			posArgs = append(posArgs, arg)
 			continue
 		}
@@ -521,6 +556,17 @@ func parseInterspersedChiefFlags(fs *flag.FlagSet, args []string) error {
 	}
 	reordered = append(reordered, posArgs...)
 	return fs.Parse(reordered)
+}
+
+// isNegativeNumberArg reports whether arg is a negative number. No chief flag is named like one,
+// so it is a value — `config set dream.intervalHours -1` must reach the daemon, which is the one
+// that judges it — and not an unknown flag.
+func isNegativeNumberArg(arg string) bool {
+	if !strings.HasPrefix(arg, "-") {
+		return false
+	}
+	_, err := strconv.ParseFloat(arg, 64)
+	return err == nil
 }
 
 func firstNonEmpty(values ...string) string {

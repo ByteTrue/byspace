@@ -192,6 +192,10 @@ export const ChiefDreamConfigSchema = z
     enabled: z.boolean().default(false),
     intervalHours: z.number().int().positive().default(6),
     minEntries: z.number().int().positive().default(6),
+    /** Five-field cron in the Chief timezone; empty falls back to intervalHours. */
+    cron: z.string().optional(),
+    /** Model id for the Dream run; empty uses the Chief model. */
+    modelOverride: z.string().optional(),
   })
   .passthrough();
 
@@ -202,6 +206,10 @@ export const ChiefDreamPatchConfigSchema = z
     enabled: z.boolean().optional(),
     intervalHours: z.number().int().positive().optional(),
     minEntries: z.number().int().positive().optional(),
+    // The patch side stays deliberately loose: the daemon validates the cron expression and the
+    // settings card shows its message, so a bad expression must reach the daemon, not fail here.
+    cron: z.string().optional(),
+    modelOverride: z.string().optional(),
   })
   .passthrough();
 
@@ -215,6 +223,12 @@ export const ChiefConfigSchema = z
     model: z.string().optional(),
     thinkingOptionId: z.string().optional(),
     modeId: z.string().optional(),
+    /** Minutes an idle session is kept before it is archived; 0 turns idle archiving off. */
+    sessionTtlMinutes: z.number().optional(),
+    /** IANA zone name; empty means not pinned. */
+    timezone: z.string().optional(),
+    /** `auto` follows the host zone, `manual` pins `timezone`; absent means the daemon infers it. */
+    timezoneMode: z.string().optional(),
     telegram: ChiefTelegramConfigSchema.optional(),
     heartbeat: ChiefHeartbeatConfigSchema.optional(),
     dream: ChiefDreamConfigSchema.optional(),
@@ -231,6 +245,11 @@ export const ChiefConfigPatchSchema = z
     model: z.string().nullable().optional(),
     thinkingOptionId: z.string().nullable().optional(),
     modeId: z.string().nullable().optional(),
+    // Loose on purpose: an unknown zone, a negative window, or a mode the daemon rejects has to
+    // reach set_daemon_config_request so the card can show the daemon's validation message.
+    sessionTtlMinutes: z.number().optional(),
+    timezone: z.string().optional(),
+    timezoneMode: z.string().optional(),
     telegram: ChiefTelegramPatchConfigSchema.nullable().optional(),
     heartbeat: ChiefHeartbeatPatchConfigSchema.nullable().optional(),
     dream: ChiefDreamPatchConfigSchema.nullable().optional(),
@@ -328,6 +347,10 @@ export const MutableDaemonConfigSchema = z
     providers: z.record(z.string(), MutableDaemonProviderConfigSchema).default({}),
     metadataGeneration: MutableMetadataGenerationConfigSchema.default({ providers: [] }),
     autoArchiveAfterMerge: z.boolean().default(false),
+    // Flat on the wire; the daemon nests it under `agents` on disk. Required:
+    // the daemon always sends it, defaulting to true, so a view without the key
+    // is a malformed config rather than a daemon that predates the setting.
+    idleRuntimeCleanup: z.boolean(),
     terminalAgentHooks: TerminalAgentHookSettingsSchema.optional(),
     appendSystemPrompt: z.string().default(""),
     terminalProfiles: z.array(TerminalProfileSchema).optional(),
@@ -394,6 +417,7 @@ export const MutableDaemonConfigPatchSchema = z
     removeProviders: z.array(z.string().min(1)).optional(),
     metadataGeneration: MutableMetadataGenerationConfigSchema.partial().optional(),
     autoArchiveAfterMerge: z.boolean().optional(),
+    idleRuntimeCleanup: z.boolean().optional(),
     terminalAgentHooks: TerminalAgentHookSettingsSchema.optional(),
     appendSystemPrompt: z.string().optional(),
     terminalProfiles: z.array(TerminalProfileSchema).optional(),
@@ -2972,12 +2996,15 @@ export const ChiefRuntimeStatusSchema = z.object({
   model: z.string().nullable(),
   thinkingOptionId: z.string().nullable(),
   modeId: z.string().nullable(),
+  /** The zone Chief schedules in, which is the host zone unless a manual pin loaded. */
+  timezone: z.string(),
+  /** The mode in effect: the daemon reports `auto` for any mode it does not honour. */
+  timezoneMode: z.enum(["auto", "manual"]),
   telegram: ChiefTelegramRuntimeStatusSchema,
   heartbeatEnabled: z.boolean(),
   heartbeatIntervalMins: z.number().int(),
   dreamEnabled: z.boolean(),
   dreamIntervalHours: z.number().int(),
-  dreamMinEntries: z.number().int(),
   pendingJournalEntries: z.number().int(),
   cronJobs: z.array(ChiefCronJobSnapshotSchema),
 });
@@ -4504,6 +4531,8 @@ export const SetDaemonConfigResponseMessageSchema = z.object({
     .object({
       requestId: z.string(),
       config: MutableDaemonConfigSchema,
+      // Present when the daemon refused the write: the config is the unchanged one it still holds.
+      error: z.string().optional(),
     })
     .passthrough(),
 });

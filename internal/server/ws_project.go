@@ -1562,6 +1562,10 @@ func (s *Server) teardownArchivedWorkspaceLocal(workspaceID, archivedAt string) 
 			if agent.ArchivedAt != nil {
 				continue
 			}
+			// The lifecycle gate waits for an idle collection that is already closing this runtime
+			// and keeps a new one away: a sweep that interleaved would close the session twice and
+			// write its own record over the archived one.
+			release := s.beginLifecycleMutation(agent.ID)
 			s.mu.Lock()
 			mp := s.agents[agent.ID]
 			delete(s.agents, agent.ID)
@@ -1570,10 +1574,11 @@ func (s *Server) teardownArchivedWorkspaceLocal(workspaceID, archivedAt string) 
 				if turnID, _ := mp.session.ActiveTurn(); turnID != "" {
 					s.broadcastTurnCanceled(mp.record, turnID, "workspace archived")
 				}
-				_ = mp.session.Close()
+				_ = mp.closeSession()
 			}
 			archived := store.BuildArchivedAgentRecord(agent, archivedAt)
 			_ = s.store.UpsertAgent(archived)
+			release()
 			s.noteAgentArchived(archived.ID)
 			s.broadcastAgentUpdate(archived)
 			s.cascadeArchiveChildren(agent.ID)

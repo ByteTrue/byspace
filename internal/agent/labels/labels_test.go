@@ -2,6 +2,53 @@ package agentlabels
 
 import "testing"
 
+// The Dream marker is daemon-owned like the other Chief markers: a client must not be able to
+// put its own session under the Dream write policy by labelling it.
+func TestDreamSessionLabelIsReserved(t *testing.T) {
+	if !IsReservedLabel(ChiefDreamSessionLabel) {
+		t.Fatal("the Dream session marker is not reserved")
+	}
+	if !IsReservedLabel(" BYSPACE.CHIEF-DREAM ") {
+		t.Fatal("the Dream session marker is not reserved when a client spells it differently")
+	}
+	if _, present := StripReserved(map[string]string{ChiefDreamSessionLabel: "true"})[ChiefDreamSessionLabel]; present {
+		t.Fatal("a client could label its own session as a Dream run")
+	}
+}
+
+// Every Chief session is recognised by its own marker, and nothing else is: a prompt the daemon
+// layers on top of a Chief session would be an instruction the workspace files do not carry.
+func TestIsChiefSessionCoversEveryChiefMarker(t *testing.T) {
+	chief := []map[string]string{
+		{ChiefMainSessionLabel: "true"},
+		{ChiefMainSessionLabel: "1"},
+		{ChiefSessionKeyLabel: "tg:1"},
+		{ChiefEphemeralSessionLabel: "true"},
+		{ChiefNoToolsLabel: "true"},
+		{ChiefDreamSessionLabel: "true"},
+		{ChiefDreamSessionLabel: " TRUE "},
+	}
+	for _, labels := range chief {
+		if !IsChiefSession(labels) {
+			t.Fatalf("a Chief session was not recognised: %+v", labels)
+		}
+	}
+	ordinary := []map[string]string{
+		nil,
+		{},
+		{"team": "infra"},
+		{ChiefMainSessionLabel: "false"},
+		{ChiefEphemeralSessionLabel: "false"},
+		{ChiefSessionKeyLabel: "  "},
+		{"byspace.chief-main-session": "true"}, // a look-alike key is not the reserved one
+	}
+	for _, labels := range ordinary {
+		if IsChiefSession(labels) {
+			t.Fatalf("an ordinary agent was taken for a Chief session: %+v", labels)
+		}
+	}
+}
+
 func TestStripReservedRemovesDaemonLabels(t *testing.T) {
 	got := StripReserved(map[string]string{
 		AutoArchiveLabel:                 "true",

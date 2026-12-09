@@ -4593,7 +4593,7 @@ export class DaemonClient {
     config: MutableDaemonConfigPatch,
     requestId?: string,
   ): Promise<{ requestId: string; config: MutableDaemonConfig }> {
-    return this.sendCorrelatedSessionRequest({
+    const payload = await this.sendCorrelatedSessionRequest({
       requestId,
       message: {
         type: "set_daemon_config_request",
@@ -4601,6 +4601,12 @@ export class DaemonClient {
       },
       responseType: "set_daemon_config_response",
     });
+    // A refused write answers with the unchanged config plus the daemon's reason, so without this
+    // the caller reads a rejection as a save.
+    if (payload.error) {
+      throw new DaemonRpcError({ requestId: payload.requestId, error: payload.error });
+    }
+    return payload;
   }
 
   async readProjectConfig(repoRoot: string, requestId?: string): Promise<ReadProjectConfigPayload> {

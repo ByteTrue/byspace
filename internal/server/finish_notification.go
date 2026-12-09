@@ -87,10 +87,11 @@ func (s *Server) notifyParentChildFinished(ctx context.Context, childID, turnKey
 	body := s.formatFinishNotificationBody(*record, reason)
 	prompt := sdk.FormatSystemNotificationPrompt(body)
 
-	mp, loadErr := s.ensureAgentLoaded(*parentID)
+	mp, loadErr := s.admitPrompt(*parentID)
 	if loadErr != nil || mp == nil || mp.session == nil {
 		return
 	}
+	defer s.releasePromptAdmission(mp)
 
 	// Best effort with its own deadline: the child's turn is already over, so this must not
 	// block the caller while a parent is busy.

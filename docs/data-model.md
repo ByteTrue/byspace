@@ -53,6 +53,7 @@ $BYSPACE_HOME/
 ├── agents/
 │   └── {sanitized-cwd}/
 │       └── {agentId}.json               # One file per agent
+├── chief/                               # Chief workspace; see "Chief workspace"
 ├── schedules/
 │   └── {scheduleId}.json                # One file per schedule
 ├── terminals/
@@ -234,7 +235,22 @@ snapshot so a mixed edit can apply its live subset and still name the paths that
     providers: Record<providerId, ProviderOverride>,
     metadataGeneration: {
       providers: [{ provider, model?, thinkingOptionId? }]
-    }
+    },
+    idleRuntimeCleanup: boolean   // close idle provider runtimes; default true
+  },
+  chief: {
+    workspace?: string,             // defaults to $BYSPACE_HOME/chief
+    provider?: string,
+    providerOptions?: object,
+    model?: string,
+    thinkingOptionId?: string,
+    modeId?: string,
+    timezone?: string,              // IANA name; only schedules use it
+    timezoneMode?: "auto" | "manual",
+    sessionTtlMinutes?: number,     // idle archive window; 0 disables
+    telegram?: { enabled, token, allowFrom, defaultChatId, defaultSessionKey, groupReplyAll, showThinking, showTools },
+    heartbeat?: { enabled: boolean, intervalMins: number },
+    dream?: { enabled: boolean, intervalHours: number, cron?: string, modelOverride?: string }
   },
   log: {
     level, format,
@@ -244,7 +260,11 @@ snapshot so a mixed edit can apply its live subset and still name the paths that
 }
 ```
 
-All fields are optional with sensible defaults.
+All fields are optional with sensible defaults. `internal/store/config_validation.go` validates the
+flat config: it rejects a non-boolean `idleRuntimeCleanup`, and `validateChiefConfig` rejects an
+unknown `chief.timezone`, a `chief.timezoneMode` outside `auto`/`manual`, a negative
+`chief.sessionTtlMinutes`, and non-positive heartbeat or Dream intervals. `agents.idleRuntimeCleanup`
+is persisted under `agents` and read as the flat `idleRuntimeCleanup` key.
 
 ### Profile lists
 
@@ -464,6 +484,33 @@ These small files are persisted under `$BYSPACE_HOME` for daemon identity and ru
 | `daemon-keypair.json` | `{ v: 2, publicKeyB64, secretKeyB64 }` (libsodium box keypair) | E2EE relay identity. Written with mode `0600`. Regenerated if file is unreadable. |
 | `byspace.pid`         | JSON `{ pid, startedAt, ... }`                                 | PID lock; prevents two daemons sharing one `$BYSPACE_HOME`.                       |
 | `daemon.log`          | Go `log/slog` output                                           | Default location; path/rotation configurable via `log.file` in `config.json`.     |
+
+---
+
+## Chief workspace
+
+**Path:** `$BYSPACE_HOME/chief` (`store.HomeWorkspaceDirName`), or `chief.workspace` when set.
+
+The Chief agent's working directory and its memory. `chief.EnsureWorkspace` creates the missing
+files from bundled templates and never overwrites an existing one; the context region in `AGENTS.md`
+is regenerated from the files below.
+
+| Path                             | Written by           | Notes                                                                                            |
+| -------------------------------- | -------------------- | ------------------------------------------------------------------------------------------------ |
+| `AGENTS.md`                      | BySpace              | The region between the `BYCHIEF:CONTEXT` markers is generated; the rest is the user's.           |
+| `SOUL.md`                        | Chief session, Dream | Always in the context region when it has content.                                                |
+| `USER.md`                        | Chief session, Dream | In the context region unless it still equals the bundled template.                               |
+| `HEARTBEAT.md`                   | User, Chief session  | Heartbeat prompt file; never in the context region.                                              |
+| `memory/MEMORY.md`               | Chief session, Dream | Long-term memory; in the context region unless it still equals the template.                     |
+| `memory/wiki/`                   | Chief session, Dream | Reference pages; never in the context region.                                                    |
+| `memory/scratchpad.md`           | Chief session        | Session notes; never journalled, committed, or in the context region.                            |
+| `memory/history.jsonl`           | Runtime only         | Journal of checkpoints; a session write is blocked.                                              |
+| `memory/.cursor`                 | Runtime only         | Cursor the next checkpoint takes.                                                                |
+| `memory/.dream_cursor`           | Runtime only         | Last cursor Dream processed; also tracked by the memory repository.                              |
+| `memory/.archive_position.json`  | Runtime only         | Per provider timeline, the last position the archiver consumed.                                  |
+| `.agents/skills/<name>/SKILL.md` | Chief session, Dream | Workspace skills; summarised in the context region.                                              |
+| `prompts/dream.md`               | User                 | Optional Dream prompt override.                                                                  |
+| `.git/`                          | Runtime              | Tracks `SOUL.md`, `USER.md`, `memory/MEMORY.md`, `memory/wiki/` and `memory/.dream_cursor` only. |
 
 ---
 

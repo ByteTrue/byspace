@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -10,9 +11,22 @@ import (
 	"github.com/ByteTrue/byspace/internal/store"
 )
 
-func TestCreateAgentSubmitsImageOnlyInitialPrompt(t *testing.T) {
+// newAgentCreateTestServer builds a server for the create path alone. It leaves out the shell
+// script that stands in for Pi, which these tests never launch, so they run on every platform.
+func newAgentCreateTestServer(t *testing.T) *Server {
+	t.Helper()
+	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "1")
 	t.Setenv("BYSPACE_NODE_ENV", "development")
-	srv := newTunnelTestServer(t, false)
+	srv, err := New(Options{HomeDir: filepath.Join(t.TempDir(), "home"), Version: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = srv.Close() })
+	return srv
+}
+
+func TestCreateAgentSubmitsImageOnlyInitialPrompt(t *testing.T) {
+	srv := newAgentCreateTestServer(t)
 	sink := &recordingSink{}
 	raw := []byte(`{
 		"requestId": "image-only-initial-prompt",
@@ -37,8 +51,7 @@ func TestCreateAgentSubmitsImageOnlyInitialPrompt(t *testing.T) {
 }
 
 func TestCreateAgentFailsWhenInitialPromptIsRejected(t *testing.T) {
-	t.Setenv("BYSPACE_NODE_ENV", "development")
-	srv := newTunnelTestServer(t, false)
+	srv := newAgentCreateTestServer(t)
 	sink := &recordingSink{}
 	raw := []byte(`{
 		"requestId": "reject-initial-prompt",
