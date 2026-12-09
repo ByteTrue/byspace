@@ -1,0 +1,5 @@
+# The Chief templates are embedded into the daemon, so every checkout has to hand the compiler
+# the same bytes. Without this, core.autocrlf=true (the Git for Windows default) checks them out
+# with CRLF and a daemon built on Windows would embed templates that differ from one built
+# anywhere else.
+internal/chief/templates/** text eol=lf

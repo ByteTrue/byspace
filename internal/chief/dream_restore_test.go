@@ -215,6 +215,41 @@ func TestRevertDreamCommitRollsBackWhenTheCommitCannotBeRecorded(t *testing.T) {
 	}
 }
 
+// A machine whose git converts line endings on checkout still gets back exactly the bytes the
+// undo took, and a revert that cannot be recorded puts the same bytes back: git must not rewrite
+// the memory behind the daemon's back.
+func TestRevertDreamCommitKeepsLineEndingsWhenGitConvertsThem(t *testing.T) {
+	t.Setenv("GIT_CONFIG_COUNT", "1")
+	t.Setenv("GIT_CONFIG_KEY_0", "core.autocrlf")
+	t.Setenv("GIT_CONFIG_VALUE_0", "true")
+
+	workspace := newMemoryRepo(t)
+	writeWorkspaceFile(t, workspace, "memory/MEMORY.md", "alpha\n")
+	commitDreamMemory(t, workspace)
+	writeWorkspaceFile(t, workspace, "memory/MEMORY.md", "alpha\nbeta\n")
+	shaB := commitDreamMemory(t, workspace)
+
+	if _, err := RevertDreamCommit(workspace, shaB); err != nil {
+		t.Fatalf("RevertDreamCommit: %v", err)
+	}
+	if got := readWorkspaceFile(t, workspace, "memory/MEMORY.md"); got != "alpha\n" {
+		t.Fatalf("memory after the undo = %q, want the bytes the earlier commit had", got)
+	}
+
+	writeWorkspaceFile(t, workspace, "memory/MEMORY.md", "alpha\ngamma\n")
+	shaC := commitDreamMemory(t, workspace)
+	hook := filepath.Join(workspace, ".git", "hooks", "pre-commit")
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := RevertDreamCommit(workspace, shaC); err == nil {
+		t.Fatal("RevertDreamCommit recorded a revert the hook refused")
+	}
+	if got := readWorkspaceFile(t, workspace, "memory/MEMORY.md"); got != "alpha\ngamma\n" {
+		t.Fatalf("memory after the failed revert = %q, want the bytes it had", got)
+	}
+}
+
 // An id that names no commit is not the same as git failing: the first is "no memory commit
 // matches", the second is a failure that says why.
 func TestRevertDreamCommitTellsAnUnknownIdFromAGitFailure(t *testing.T) {

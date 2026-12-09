@@ -115,9 +115,11 @@ func memoryGitRun(workspaceDir string, env []string, args ...string) ([]byte, st
 	return memoryGitInput(workspaceDir, env, nil, args...)
 }
 
-// memoryGitInput is memoryGitRun with something on git's standard input.
+// memoryGitInput is memoryGitRun with something on git's standard input. Line endings are pinned
+// to the bytes on disk: the daemon writes the memory itself, and an undo that let the machine's
+// core.autocrlf rewrite the files it checks out would change bytes nobody asked to change.
 func memoryGitInput(workspaceDir string, env []string, stdin []byte, args ...string) ([]byte, string, error) {
-	full := append([]string{"-C", workspaceDir, "-c", "core.quotepath=false"}, args...)
+	full := append([]string{"-C", workspaceDir, "-c", "core.quotepath=false", "-c", "core.autocrlf=false"}, args...)
 	cmd := proc.Command("git", full...)
 	if len(env) > 0 {
 		cmd.Env = append(os.Environ(), env...)
