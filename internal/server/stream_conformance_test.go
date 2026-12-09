@@ -644,7 +644,7 @@ esac
 			break
 		}
 		if time.Now().After(deadlineDrop) {
-			t.Logf("DEBUG agentID=%s sawTurnFailed=%v mp.record.LastStatus=%s", agentID, sawTurnFailed, mp.record.LastStatus)
+			t.Logf("DEBUG agentID=%s sawTurnFailed=%v record.LastStatus=%s", agentID, sawTurnFailed, mp.recordSnapshot().LastStatus)
 			t.Fatal("dead provider runtime is still registered; the next send would fail silently")
 		}
 		time.Sleep(20 * time.Millisecond)

@@ -918,10 +918,12 @@ func (b *chiefBridge) handleTelegramText(p chiefCommandPlatform, msg *chief.Tele
 
 	stampedAt := time.Now().UTC().Format(time.RFC3339Nano)
 	b.srv.mu.Lock()
-	mp.record.UpdatedAt = stampedAt
-	mp.record.LastUserMessageAt = &stampedAt
+	stamped := mp.mutateRecord(func(rec *store.AgentRecord) {
+		rec.UpdatedAt = stampedAt
+		rec.LastUserMessageAt = &stampedAt
+	})
 	b.srv.mu.Unlock()
-	_ = b.srv.store.UpsertAgent(mp.record)
+	_ = b.srv.store.UpsertAgent(stamped)
 
 	clientMsgID := newMessageID()
 	mp.session.SetNextClientMessageID(clientMsgID)
@@ -939,7 +941,7 @@ func (b *chiefBridge) handleTelegramText(p chiefCommandPlatform, msg *chief.Tele
 		_ = p.Reply(ctx, msg.ReplyCtx, "❌ Prompt failed: "+err.Error())
 		return
 	}
-	b.srv.appendSubmittedPromptRow(mp.record, mp.session, clientMsgID, promptText)
+	b.srv.appendSubmittedPromptRow(stamped, mp.session, clientMsgID, promptText)
 }
 
 func (b *chiefBridge) nativeCommandsForTelegram(sessionKey string) ([]sdk.SlashCommand, error) {
@@ -1759,7 +1761,7 @@ func (b *chiefBridge) automaticTurnRunning(agentID string) bool {
 }
 
 func (b *chiefBridge) runChiefTurn(ctx context.Context, mp *managedPi, prompt string, muteTelegram bool) (string, error) {
-	rec := mp.record
+	rec := mp.recordSnapshot()
 	b.noteActivity(rec.ID)
 	// Admitted for the whole turn: the stream registration below is what the sweep reads as a
 	// running Chief automatic turn, and this covers the gap before it is in place.
@@ -1815,7 +1817,7 @@ func (b *chiefBridge) runChiefTurn(ctx context.Context, mp *managedPi, prompt st
 		cleanup()
 		return "", err
 	}
-	b.srv.appendSubmittedPromptRow(mp.record, mp.session, clientMsgID, prompt)
+	b.srv.appendSubmittedPromptRow(rec, mp.session, clientMsgID, prompt)
 	select {
 	case result := <-doneCh:
 		// The collector vetoes an admitted prompt, so this turn's own admission goes first. Only a
@@ -2003,7 +2005,7 @@ func (s *Server) reloadChiefSessions(ctx context.Context) ([]string, error) {
 		if mp != nil && mp.session != nil {
 			// The persisted record is authoritative after a Chief workspace move or config patch.
 			// Restarting from managedPi's stale copy would reopen the old cwd and provider options.
-			mp.record = rec
+			mp.replaceRecord(rec)
 		}
 		s.mu.Unlock()
 		if mp == nil || mp.session == nil {

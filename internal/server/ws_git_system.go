@@ -1221,7 +1221,7 @@ func (s *Server) handleAgentParityOps(ctx context.Context, sink frameSink, msgTy
 			}
 			if target == "" {
 				rewindErr = fmt.Errorf("rewind needs a message id")
-			} else if s.isUnacknowledgedSubmittedPrompt(mp.session, mp.record.ID, target) {
+			} else if s.isUnacknowledgedSubmittedPrompt(mp.session, mp.recordSnapshot().ID, target) {
 				rewindErr = fmt.Errorf("Cannot rewind before the provider acknowledges the submitted prompt")
 			} else if err := s.rewindConversation(ctx, mp, target, req.Mode); err != nil {
 				rewindErr = err
@@ -1830,19 +1830,20 @@ func rewindCapabilitiesForSession(provider string, session providers.ManagedSess
 // the integration extension captured. Returns a clear error when the mapping is missing rather
 // than silently doing nothing.
 func (s *Server) rewindConversation(ctx context.Context, mp *managedPi, target, mode string) error {
+	agentRecord := mp.recordSnapshot()
 	rw, ok := mp.session.(interface {
 		RewindConversation(context.Context, string) error
 		TreeEntryForMessage(string) (string, bool)
 	})
 	if !ok {
-		return fmt.Errorf("provider %s does not support conversation rewind", mp.record.Provider)
+		return fmt.Errorf("provider %s does not support conversation rewind", agentRecord.Provider)
 	}
-	capabilities := rewindCapabilitiesForSession(mp.record.Provider, mp.session)
+	capabilities := rewindCapabilitiesForSession(agentRecord.Provider, mp.session)
 	if mode == "files" && !capabilities.Files {
-		return fmt.Errorf("provider %s does not support files-only rewind", mp.record.Provider)
+		return fmt.Errorf("provider %s does not support files-only rewind", agentRecord.Provider)
 	}
 	if mode == "both" && !capabilities.SupportsRewindBoth() {
-		return fmt.Errorf("provider %s does not support combined rewind", mp.record.Provider)
+		return fmt.Errorf("provider %s does not support combined rewind", agentRecord.Provider)
 	}
 	var retained []sdk.TimelineEntry
 	if mode != "files" {
@@ -1861,13 +1862,13 @@ func (s *Server) rewindConversation(ctx context.Context, mp *managedPi, target, 
 	})
 	if mode == "files" {
 		if !hasNativeFiles {
-			return fmt.Errorf("provider %s does not support files-only rewind", mp.record.Provider)
+			return fmt.Errorf("provider %s does not support files-only rewind", agentRecord.Provider)
 		}
 		if err := nativeFiles.RewindFiles(ctx, entryID); err != nil {
 			return err
 		}
 		s.broadcastSessionMsg("agent.timeline.replacement", map[string]any{
-			"agentId": mp.record.ID, "epoch": s.epoch,
+			"agentId": agentRecord.ID, "epoch": s.epoch,
 		})
 		return nil
 	}
@@ -1888,7 +1889,7 @@ func (s *Server) rewindConversation(ctx context.Context, mp *managedPi, target, 
 				}
 			}
 			s.broadcastSessionMsg("agent.timeline.replacement", map[string]any{
-				"agentId": mp.record.ID, "epoch": s.epoch,
+				"agentId": agentRecord.ID, "epoch": s.epoch,
 			})
 			return nil
 		}
@@ -1920,7 +1921,7 @@ func (s *Server) rewindConversation(ctx context.Context, mp *managedPi, target, 
 		fileErr = nativeFiles.RewindFiles(ctx, entryID)
 	}
 	s.broadcastSessionMsg("agent.timeline.replacement", map[string]any{
-		"agentId": mp.record.ID, "epoch": s.epoch,
+		"agentId": agentRecord.ID, "epoch": s.epoch,
 	})
 	if fileErr != nil {
 		return fmt.Errorf("conversation rewind succeeded but file rewind failed: %w", fileErr)

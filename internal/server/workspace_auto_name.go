@@ -377,9 +377,11 @@ func (s *Server) applyGeneratedAgentTitle(agentID, provisionalTitle, generatedTi
 
 	s.mu.Lock()
 	if mp, ok := s.agents[agentID]; ok {
-		mp.record.Title = updated.Title
-		mp.record.AutoTitleApplied = updated.AutoTitleApplied
-		mp.record.UpdatedAt = updated.UpdatedAt
+		mp.mutateRecord(func(rec *store.AgentRecord) {
+			rec.Title = updated.Title
+			rec.AutoTitleApplied = updated.AutoTitleApplied
+			rec.UpdatedAt = updated.UpdatedAt
+		})
 	}
 	s.mu.Unlock()
 
@@ -492,8 +494,10 @@ func (s *Server) maybeScheduleAgentAutoNameOnFirstMessage(agentID, prompt string
 	} else {
 		s.mu.Lock()
 		if mp, ok := s.agents[agentID]; ok {
-			mp.record.Title = updated.Title
-			mp.record.UpdatedAt = updated.UpdatedAt
+			mp.mutateRecord(func(rec *store.AgentRecord) {
+				rec.Title = updated.Title
+				rec.UpdatedAt = updated.UpdatedAt
+			})
 		}
 		s.mu.Unlock()
 		s.broadcastAgentUpdate(*updated)

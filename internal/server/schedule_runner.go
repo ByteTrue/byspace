@@ -107,7 +107,7 @@ func (s *Server) executeScheduledRun(ctx context.Context, sched schedule.StoredS
 	if err != nil {
 		return schedule.ExecutionResult{}, err
 	}
-	id := mp.record.ID
+	id := mp.recordSnapshot().ID
 	agentID = &id
 	run.RecordWorkspace(ws.WorkspaceID, agentID)
 
@@ -292,12 +292,13 @@ func (s *Server) startScheduledAgent(sched schedule.StoredSchedule, runID string
 	if err != nil {
 		return nil, err
 	}
-	if err := s.store.UpsertAgent(mp.record); err != nil {
+	record := mp.recordSnapshot()
+	if err := s.store.UpsertAgent(record); err != nil {
 		return nil, err
 	}
-	s.broadcastAgentUpdate(mp.record)
-	if !mp.record.ManualTitleSet && strings.TrimSpace(sched.Prompt) != "" {
-		s.scheduleAgentAutoName(mp.record, sched.Prompt)
+	s.broadcastAgentUpdate(record)
+	if !record.ManualTitleSet && strings.TrimSpace(sched.Prompt) != "" {
+		s.scheduleAgentAutoName(record, sched.Prompt)
 	}
 	return mp, nil
 }
@@ -315,9 +316,10 @@ func (s *Server) runScheduledTurn(ctx context.Context, mp *managedPi, text strin
 
 	stampedAt := time.Now().UTC().Format(time.RFC3339Nano)
 	s.mu.Lock()
-	mp.record.UpdatedAt = stampedAt
-	mp.record.LastUserMessageAt = &stampedAt
-	record := mp.record
+	record := mp.mutateRecord(func(rec *store.AgentRecord) {
+		rec.UpdatedAt = stampedAt
+		rec.LastUserMessageAt = &stampedAt
+	})
 	s.mu.Unlock()
 	_ = s.store.UpsertAgent(record)
 
@@ -337,8 +339,9 @@ func (s *Server) runScheduledTurn(ctx context.Context, mp *managedPi, text strin
 		return false, runStartErr
 	}
 	s.mu.Lock()
-	mp.record.LastStatus = resolveAgentStatus(mp.record.LastStatus, mp.session.Status())
-	record = mp.record
+	record = mp.mutateRecord(func(rec *store.AgentRecord) {
+		rec.LastStatus = resolveAgentStatus(rec.LastStatus, mp.session.Status())
+	})
 	s.mu.Unlock()
 	_ = s.store.UpsertAgent(record)
 
@@ -355,10 +358,12 @@ func (s *Server) runScheduledTurn(ctx context.Context, mp *managedPi, text strin
 // ended in error.
 func (s *Server) scheduledTurnError(mp *managedPi) error {
 	s.mu.Lock()
-	mp.record.LastStatus = resolveAgentStatus(mp.record.LastStatus, mp.session.Status())
-	status := mp.record.LastStatus
-	agentID := mp.record.ID
+	record := mp.mutateRecord(func(rec *store.AgentRecord) {
+		rec.LastStatus = resolveAgentStatus(rec.LastStatus, mp.session.Status())
+	})
 	s.mu.Unlock()
+	status := record.LastStatus
+	agentID := record.ID
 	if len(mp.session.PendingPermissions()) > 0 {
 		return fmt.Errorf("Scheduled agent %s is waiting for permission", agentID)
 	}

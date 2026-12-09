@@ -266,7 +266,7 @@ func TestChiefTelegramDynamicSkillUsesNaturalPromptForOpenCode(t *testing.T) {
 			if err := bridge.srv.store.UpsertAgent(rec); err != nil {
 				t.Fatal(err)
 			}
-			bridge.srv.agents[rec.ID].record.Provider = "opencode"
+			bridge.srv.agents[rec.ID].replaceRecord(rec)
 		}
 	}
 	session.commands = []sdk.SlashCommand{{Kind: "skill", Source: "skill", Name: "review", Scope: "project"}}

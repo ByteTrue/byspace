@@ -623,19 +623,20 @@ func (s *Server) handleImportAgent(ctx context.Context, sink frameSink, raw json
 	if len(history) > 0 {
 		mp.session.SeedTimeline(history)
 	}
-	_ = s.store.UpsertAgent(mp.record)
+	agentRecord := mp.recordSnapshot()
+	_ = s.store.UpsertAgent(agentRecord)
 	// The importing client learns about the agent from the response, but every other socket — and
 	// this one's directory store, which the agent panel reads titles and status from — needs the
 	// same upsert Node emits when it registers the imported session.
-	s.broadcastAgentUpdate(mp.record)
+	s.broadcastAgentUpdate(agentRecord)
 	// The client waits for `agent_resumed`: that is the status its import request selects on, and
 	// answering with `agent_created` left the import sheet open forever.
 	_ = sendSessionMsg(ctx, sink, "status", map[string]any{
 		"status":       "agent_resumed",
-		"agentId":      mp.record.ID,
+		"agentId":      agentRecord.ID,
 		"requestId":    req.RequestID,
 		"timelineSize": mp.session.StreamSeq(),
-		"agent":        s.buildAgentSnapshotPayload(mp.record),
+		"agent":        s.buildAgentSnapshotPayload(agentRecord),
 	})
 }
 

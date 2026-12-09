@@ -47,7 +47,7 @@ func (s *Server) setAgentAttention(agentID, reason, timestamp string, notify boo
 	mp, live := s.agents[agentID]
 	var rec store.AgentRecord
 	if live && mp != nil {
-		rec = mp.record
+		rec = mp.recordSnapshot()
 	} else {
 		stored, err := s.store.GetAgent(agentID)
 		if err != nil || stored == nil || stored.ArchivedAt != nil {
@@ -80,7 +80,7 @@ func (s *Server) setAgentAttention(agentID, reason, timestamp string, notify boo
 	rec.AttentionReason = &r
 	rec.AttentionTimestamp = &ts
 	if live {
-		mp.record = rec
+		mp.replaceRecord(rec)
 	} else {
 		rec.UpdatedAt = ts
 	}
@@ -99,11 +99,12 @@ func (s *Server) clearAgentAttention(agentID string) bool {
 	s.mu.Lock()
 	mp, live := s.agents[agentID]
 	var rec store.AgentRecord
-	if live && mp != nil && mp.record.RequiresAttention {
-		mp.record.RequiresAttention = false
-		mp.record.AttentionReason = nil
-		mp.record.AttentionTimestamp = nil
-		rec = mp.record
+	if live && mp != nil && mp.recordSnapshot().RequiresAttention {
+		rec = mp.mutateRecord(func(rec *store.AgentRecord) {
+			rec.RequiresAttention = false
+			rec.AttentionReason = nil
+			rec.AttentionTimestamp = nil
+		})
 	} else {
 		stored, err := s.store.GetAgent(agentID)
 		if err != nil || stored == nil || !stored.RequiresAttention {

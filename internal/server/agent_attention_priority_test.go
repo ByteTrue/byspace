@@ -86,7 +86,7 @@ func requireAgentAttention(t *testing.T, srv *Server, id, reason, timestamp stri
 	mp := srv.agents[id]
 	var live store.AgentRecord
 	if mp != nil {
-		live = mp.record
+		live = mp.recordSnapshot()
 	}
 	srv.mu.Unlock()
 	if mp != nil {

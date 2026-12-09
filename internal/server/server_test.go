@@ -77,6 +77,31 @@ func mustBase64(t *testing.T, raw []byte) []byte {
 	return decoded
 }
 
+// matchSessionFrame decodes one session frame and reports whether it carries wantType with payload
+// status wantStatus (empty matches any), returning that payload.
+func matchSessionFrame(data []byte, wantType string, wantStatus string) (map[string]any, bool) {
+	var env struct {
+		Type    string `json:"type"`
+		Message struct {
+			Type    string         `json:"type"`
+			Payload map[string]any `json:"payload"`
+		} `json:"message"`
+	}
+	if err := json.Unmarshal(data, &env); err != nil || env.Type != "session" || env.Message.Type != wantType {
+		return nil, false
+	}
+	if wantStatus != "" {
+		st, _ := env.Message.Payload["status"].(string)
+		if st != wantStatus {
+			return nil, false
+		}
+	}
+	return env.Message.Payload, true
+}
+
+// readUntilSessionType reads frames until a session message of wantType with payload status wantStatus
+// (empty matches any) arrives. Any other frame is skipped: the daemon can push a message, such as a
+// provider catalog snapshot, between a request and its reply.
 func readUntilSessionType(t *testing.T, ctx context.Context, ws *websocket.Conn, wantType string, wantStatus string) map[string]any {
 	t.Helper()
 	for {
@@ -84,26 +109,100 @@ func readUntilSessionType(t *testing.T, ctx context.Context, ws *websocket.Conn,
 		if err != nil {
 			t.Fatalf("read waiting for %s(%s): %v", wantType, wantStatus, err)
 		}
-		var env struct {
-			Type    string `json:"type"`
-			Message struct {
-				Type    string         `json:"type"`
-				Payload map[string]any `json:"payload"`
-			} `json:"message"`
+		if payload, ok := matchSessionFrame(data, wantType, wantStatus); ok {
+			return payload
 		}
-		if err := json.Unmarshal(data, &env); err != nil || env.Type != "session" {
-			continue
+	}
+}
+
+// readEncryptedUntilSessionType is readUntilSessionType for an E2EE socket, where every frame is base64
+// ciphertext under sharedKey.
+func readEncryptedUntilSessionType(t *testing.T, ctx context.Context, ws *websocket.Conn, sharedKey e2ee.SharedKey, wantType string, wantStatus string) map[string]any {
+	t.Helper()
+	for {
+		_, data, err := ws.Read(ctx)
+		if err != nil {
+			t.Fatalf("read waiting for %s(%s): %v", wantType, wantStatus, err)
 		}
-		if env.Message.Type != wantType {
-			continue
+		plain, err := e2ee.Decrypt(sharedKey, mustBase64(t, data))
+		if err != nil {
+			t.Fatalf("decrypt frame waiting for %s(%s): %v", wantType, wantStatus, err)
 		}
-		if wantStatus != "" {
-			st, _ := env.Message.Payload["status"].(string)
-			if st != wantStatus {
-				continue
+		if payload, ok := matchSessionFrame(plain, wantType, wantStatus); ok {
+			return payload
+		}
+	}
+}
+
+func TestMatchSessionFrame(t *testing.T) {
+	serverInfo := []byte(`{"type":"session","message":{"type":"status","payload":{"status":"server_info","serverId":"srv_1"}}}`)
+	push := []byte(`{"type":"session","message":{"type":"providers_snapshot_update","payload":{"snapshotHash":"psh_1"}}}`)
+	notSession := []byte(`{"type":"relay","message":{"type":"status","payload":{"status":"server_info"}}}`)
+
+	for name, frame := range map[string][]byte{"a push": push, "a non-session frame": notSession} {
+		if _, ok := matchSessionFrame(frame, "status", "server_info"); ok {
+			t.Fatalf("%s must not match a server_info frame", name)
+		}
+	}
+	if _, ok := matchSessionFrame(serverInfo, "status", "server_ready"); ok {
+		t.Fatal("another status must not match")
+	}
+	if payload, ok := matchSessionFrame(serverInfo, "status", "server_info"); !ok || payload["serverId"] != "srv_1" {
+		t.Fatalf("expected the server_info payload, got %+v (ok=%v)", payload, ok)
+	}
+	if payload, ok := matchSessionFrame(push, "providers_snapshot_update", ""); !ok || payload["snapshotHash"] != "psh_1" {
+		t.Fatalf("expected the push payload, got %+v (ok=%v)", payload, ok)
+	}
+}
+
+func TestReadEncryptedUntilSessionTypeSkipsPushes(t *testing.T) {
+	keyPair, err := e2ee.GenerateKeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sharedKey, err := e2ee.DeriveSharedKey(keyPair.SecretKey, keyPair.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encrypt := func(plain string) string {
+		cipher, err := e2ee.Encrypt(sharedKey, []byte(plain))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return base64.StdEncoding.EncodeToString(cipher)
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ws, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer ws.CloseNow()
+		// A provider catalog push lands before the reply to the hello.
+		frames := []string{
+			encrypt(`{"type":"session","message":{"type":"providers_snapshot_update","payload":{"snapshotHash":"psh_1"}}}`),
+			encrypt(`{"type":"session","message":{"type":"status","payload":{"status":"server_info","serverId":"srv_1"}}}`),
+		}
+		for _, frame := range frames {
+			if err := ws.Write(r.Context(), websocket.MessageText, []byte(frame)); err != nil {
+				return
 			}
 		}
-		return env.Message.Payload
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	ws, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ws.CloseNow()
+
+	payload := readEncryptedUntilSessionType(t, ctx, ws, sharedKey, "status", "server_info")
+	if payload["serverId"] != "srv_1" {
+		t.Fatalf("expected the server_info payload, got %+v", payload)
 	}
 }
 
@@ -231,7 +330,9 @@ func TestServerOverRelayE2EEHandshake(t *testing.T) {
 	defer relayTS.Close()
 
 	relayWSURL := "ws" + strings.TrimPrefix(relayTS.URL, "http") + "/ws"
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	// The handshake hashes and verifies the daemon password, which a -race build runs several
+	// times slower. This deadline only stops a hang.
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
 	go func() {
@@ -291,10 +392,9 @@ func TestServerOverRelayE2EEHandshake(t *testing.T) {
 	if err := cliWS.Write(ctx, websocket.MessageText, []byte(base64.StdEncoding.EncodeToString(cipherProof))); err != nil {
 		t.Fatal(err)
 	}
-	if _, proofReply, err := cliWS.Read(ctx); err != nil {
-		t.Fatal(err)
-	} else if plain, derr := e2ee.Decrypt(sharedKey, mustBase64(t, proofReply)); derr != nil || !strings.Contains(string(plain), `"ok":true`) {
-		t.Fatalf("password was not accepted: %s (err=%v)", plain, derr)
+	proofReply := readEncryptedUntilSessionType(t, ctx, cliWS, sharedKey, "auth.password.submit.response", "")
+	if ok, _ := proofReply["ok"].(bool); !ok {
+		t.Fatalf("password was not accepted: %+v", proofReply)
 	}
 
 	// Send encrypted BySpace hello
@@ -306,20 +406,9 @@ func TestServerOverRelayE2EEHandshake(t *testing.T) {
 	}
 
 	// Receive encrypted server_info
-	_, encInfoRaw, err := cliWS.Read(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cipherInfo, err := base64.StdEncoding.DecodeString(string(encInfoRaw))
-	if err != nil {
-		t.Fatal(err)
-	}
-	plainInfo, err := e2ee.Decrypt(sharedKey, cipherInfo)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(plainInfo), `"status":"server_info"`) || !strings.Contains(string(plainInfo), srv.ServerID()) {
-		t.Fatalf("unexpected decrypted server_info: %s", string(plainInfo))
+	info := readEncryptedUntilSessionType(t, ctx, cliWS, sharedKey, "status", "server_info")
+	if info["serverId"] != srv.ServerID() {
+		t.Fatalf("unexpected server_info: %+v", info)
 	}
 }
 

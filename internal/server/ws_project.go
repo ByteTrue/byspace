@@ -1332,7 +1332,7 @@ func (s *Server) archiveWorkspaceContents(ctx context.Context, workspaceID, arch
 			continue
 		}
 		if mp, ok := s.agents[rec.ID]; ok && mp.session != nil {
-			toClose = append(toClose, liveAgent{id: rec.ID, sess: mp.session, record: mp.record})
+			toClose = append(toClose, liveAgent{id: rec.ID, sess: mp.session, record: mp.recordSnapshot()})
 			delete(s.agents, rec.ID)
 		}
 	}
@@ -1572,7 +1572,7 @@ func (s *Server) teardownArchivedWorkspaceLocal(workspaceID, archivedAt string) 
 			s.mu.Unlock()
 			if mp != nil && mp.session != nil {
 				if turnID, _ := mp.session.ActiveTurn(); turnID != "" {
-					s.broadcastTurnCanceled(mp.record, turnID, "workspace archived")
+					s.broadcastTurnCanceled(mp.recordSnapshot(), turnID, "workspace archived")
 				}
 				_ = mp.closeSession()
 			}
