@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"golang.org/x/crypto/bcrypt"
 )
 
 // A home with a password must let its own CLI in without the password.
@@ -128,13 +129,20 @@ func newIsolatedTestServer(t *testing.T, homeDir string) *Server {
 	return newTestServer(t, homeDir)
 }
 
+// setDaemonPassword stores the daemon password a test has to authenticate against.
+//
+// The hash is generated at bcrypt's minimum cost rather than through HashDaemonPassword. Verification
+// reads the cost from the stored hash, so a production-strength hash puts a deliberate quarter second
+// of key derivation inside every request these tests make — and past their deadlines once the race
+// detector is on and the runner is busy. What HashDaemonPassword produces is covered by its own unit
+// tests in the store package; these tests are about the auth path, not about the work factor.
 func setDaemonPassword(t *testing.T, srv *Server, plaintext string) {
 	t.Helper()
-	hash, err := HashDaemonPassword(plaintext)
+	hash, err := bcrypt.GenerateFromPassword([]byte(plaintext), bcrypt.MinCost)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := srv.Store().SetDaemonPasswordHash(hash); err != nil {
+	if err := srv.Store().SetDaemonPasswordHash(string(hash)); err != nil {
 		t.Fatal(err)
 	}
 }
