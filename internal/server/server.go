@@ -90,6 +90,12 @@ type managedPi struct {
 	recordMu sync.Mutex
 	record   store.AgentRecord
 	session  providers.ManagedSession
+	// usageMu guards usageStop. A turn can end from several goroutines at once — the provider's
+	// event stream reports process_exit while the prompt call returns its own error — and each of
+	// them stops the sampler, so an unguarded hand-off panics with "close of closed channel".
+	// Start it through startUsagePolling and read it through usagePollingActive; only
+	// stopUsagePolling closes it. A test seeds the field directly to pin a running sampler.
+	usageMu sync.Mutex
 	// usageStop closes the in-flight usage sampler for this turn.
 	usageStop chan struct{}
 	turnSeq   int64
@@ -5090,16 +5096,10 @@ func (mp *managedPi) startUsagePolling(s *Server, sess providers.ManagedSession)
 	// pi emits one turn_started per model step (a tool-using turn has several), so this must
 	// be idempotent: restarting the ticker on every step means it never reaches its first tick
 	// when steps are short.
-	s.mu.Lock()
-	already := mp.usageStop != nil
-	s.mu.Unlock()
-	if already {
+	stop, started := mp.beginUsagePolling()
+	if !started {
 		return
 	}
-	stop := make(chan struct{})
-	s.mu.Lock()
-	mp.usageStop = stop
-	s.mu.Unlock()
 	go func() {
 		ticker := time.NewTicker(3 * time.Second)
 		defer ticker.Stop()
@@ -5125,12 +5125,36 @@ func (mp *managedPi) startUsagePolling(s *Server, sess providers.ManagedSession)
 	}()
 }
 
-// stopUsagePolling ends the in-flight usage sampler; safe to call when none is running.
+// beginUsagePolling hands out a fresh stop channel unless a sampler is already running. The check
+// and the assignment have to be one step: two turn_started events racing would otherwise both see
+// no sampler, and the second would drop the first one's channel on a goroutine nobody can stop.
+func (mp *managedPi) beginUsagePolling() (chan struct{}, bool) {
+	mp.usageMu.Lock()
+	defer mp.usageMu.Unlock()
+	if mp.usageStop != nil {
+		return nil, false
+	}
+	stop := make(chan struct{})
+	mp.usageStop = stop
+	return stop, true
+}
+
+// stopUsagePolling ends the in-flight usage sampler; safe to call when none is running, and from
+// several goroutines at once — only the first caller closes the channel.
 func (mp *managedPi) stopUsagePolling() {
+	mp.usageMu.Lock()
+	defer mp.usageMu.Unlock()
 	if mp.usageStop != nil {
 		close(mp.usageStop)
 		mp.usageStop = nil
 	}
+}
+
+// usagePollingActive reports whether a usage sampler is running for this turn.
+func (mp *managedPi) usagePollingActive() bool {
+	mp.usageMu.Lock()
+	defer mp.usageMu.Unlock()
+	return mp.usageStop != nil
 }
 
 // captureFinalUsage samples token/cost accounting once the provider has gone idle.
