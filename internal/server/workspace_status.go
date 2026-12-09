@@ -135,8 +135,9 @@ func (s *Server) overlayLoadedAgentRecords(active map[string]store.AgentRecord) 
 		if mp == nil {
 			continue
 		}
-		if mp.record.ArchivedAt == nil {
-			active[id] = mp.record
+		record := mp.recordSnapshot()
+		if record.ArchivedAt == nil {
+			active[id] = record
 		}
 		if mp.session != nil {
 			if n := len(mp.session.PendingPermissions()); n > 0 {
@@ -281,10 +282,14 @@ func (s *Server) HasActiveAgentWork() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, mp := range s.agents {
-		if mp == nil || mp.record.ArchivedAt != nil {
+		if mp == nil {
 			continue
 		}
-		if mp.record.LastStatus == "running" {
+		record := mp.recordSnapshot()
+		if record.ArchivedAt != nil {
+			continue
+		}
+		if record.LastStatus == "running" {
 			return true
 		}
 		if mp.session != nil && len(mp.session.PendingPermissions()) > 0 {

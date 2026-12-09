@@ -82,7 +82,7 @@ func (s *Server) idleRuntimeCandidates() []idlecleanup.Candidate {
 		if mp == nil {
 			continue
 		}
-		snapshot = append(snapshot, idleRuntimeSnapshot{mp: mp, rec: mp.record, sess: mp.session})
+		snapshot = append(snapshot, idleRuntimeSnapshot{mp: mp, rec: mp.recordSnapshot(), sess: mp.session})
 	}
 	s.mu.Unlock()
 
@@ -153,7 +153,7 @@ func (s *Server) idleRuntimeEligible(mp *managedPi) bool {
 		return false
 	}
 	s.mu.Lock()
-	agentID := mp.record.ID
+	agentID := mp.recordSnapshot().ID
 	registered := s.agents[agentID] == mp
 	s.mu.Unlock()
 	if !registered {
@@ -173,7 +173,7 @@ func (s *Server) idleRuntimeEligibleLocked(mp *managedPi) bool {
 	if s.closing || mp.session == nil {
 		return false
 	}
-	rec := mp.record
+	rec := mp.recordSnapshot()
 	if s.agents[rec.ID] != mp || rec.ArchivedAt != nil {
 		return false
 	}
@@ -331,8 +331,8 @@ func (s *Server) collectIdleRuntime(mp *managedPi, revalidate func() bool) bool 
 		return false
 	}
 	s.mu.Lock()
-	agentID := mp.record.ID
-	rec := mp.record
+	rec := mp.recordSnapshot()
+	agentID := rec.ID
 	s.mu.Unlock()
 	if s.chief != nil && s.chief.automaticTurnRunning(agentID) {
 		return false
@@ -355,7 +355,7 @@ func (s *Server) collectIdleRuntime(mp *managedPi, revalidate func() bool) bool 
 		s.mu.Unlock()
 		return false
 	}
-	rec = mp.record
+	rec = mp.recordSnapshot()
 	// Unregistering before the close is what makes the provider's exit silent: the exit handler
 	// leaves a runtime that is no longer the registered one alone.
 	delete(s.agents, agentID)
@@ -390,9 +390,10 @@ func (s *Server) collectIdleRuntime(mp *managedPi, revalidate func() bool) bool 
 	}
 
 	s.mu.Lock()
-	rec.LastStatus = "closed"
-	rec.LastError = nil
-	mp.record = rec
+	mp.mutateRecord(func(rec *store.AgentRecord) {
+		rec.LastStatus = "closed"
+		rec.LastError = nil
+	})
 	s.mu.Unlock()
 	if s.chief != nil {
 		s.chief.noteRuntimeCollected(agentID)

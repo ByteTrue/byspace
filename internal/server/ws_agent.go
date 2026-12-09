@@ -87,7 +87,8 @@ func (s *Server) handleSetAgentModel(ctx context.Context, sink frameSink, raw js
 	// would leave no way to change it at all.
 	var applyErr error
 	if req.ModelID != nil && strings.TrimSpace(*req.ModelID) != "" {
-		prov, mod, resolveErr := providers.ResolveModelIdentity(mp.record.Provider, *req.ModelID, providerOptionsOf(mp.record))
+		current := mp.recordSnapshot()
+		prov, mod, resolveErr := providers.ResolveModelIdentity(current.Provider, *req.ModelID, providerOptionsOf(current))
 		if resolveErr != nil {
 			applyErr = resolveErr
 		} else if _, err := mp.session.SetModel(ctx, prov, mod); err != nil {
@@ -96,12 +97,13 @@ func (s *Server) handleSetAgentModel(ctx context.Context, sink frameSink, raw js
 	}
 
 	s.mu.Lock()
-	if mp.record.Config == nil {
-		mp.record.Config = &store.AgentConfig{}
-	}
-	mp.record.Config.Model = req.ModelID
-	mp.record.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
-	recCopy := mp.record
+	recCopy := mp.mutateRecord(func(rec *store.AgentRecord) {
+		if rec.Config == nil {
+			rec.Config = &store.AgentConfig{}
+		}
+		rec.Config.Model = req.ModelID
+		rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+	})
 	s.mu.Unlock()
 	_ = s.store.UpsertAgent(recCopy)
 	// The response only reaches the caller. Every other client — including this one's replicas on
@@ -152,15 +154,16 @@ func (s *Server) handleSetAgentThinking(ctx context.Context, sink frameSink, raw
 	}
 
 	s.mu.Lock()
-	if mp.record.Config == nil {
-		mp.record.Config = &store.AgentConfig{}
-	}
-	mp.record.Config.ThinkingOptionID = req.ThinkingOptionID
-	mp.record.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
-	recCopy := mp.record
+	recCopy := mp.mutateRecord(func(rec *store.AgentRecord) {
+		if rec.Config == nil {
+			rec.Config = &store.AgentConfig{}
+		}
+		rec.Config.ThinkingOptionID = req.ThinkingOptionID
+		rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+	})
 	// A provider keeps the running turn on its original level and applies the new one next turn.
 	// Without telling the user, changing the level mid-turn looks like it did nothing.
-	midTurn := mp.record.LastStatus == "running"
+	midTurn := recCopy.LastStatus == "running"
 	s.mu.Unlock()
 	_ = s.store.UpsertAgent(recCopy)
 
@@ -210,21 +213,22 @@ func (s *Server) handleSetAgentMode(ctx context.Context, sink frameSink, raw jso
 		applyErr = setter.SetMode(ctx, req.ModeID)
 	} else {
 		// A launch-only mode is applied by relaunching the provider, which the daemon does below.
-		applyErr = fmt.Errorf("%w: %s reads its mode at launch", providers.ErrSettingNeedsRestart, mp.record.Provider)
+		applyErr = fmt.Errorf("%w: %s reads its mode at launch", providers.ErrSettingNeedsRestart, mp.recordSnapshot().Provider)
 	}
 
 	s.mu.Lock()
-	if mp.record.Config == nil {
-		mp.record.Config = &store.AgentConfig{}
-	}
 	modeCopy := req.ModeID
-	mp.record.Config.ModeID = &modeCopy
-	mp.record.LastModeID = &modeCopy
-	mp.record.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
-	recCopy := mp.record
+	recCopy := mp.mutateRecord(func(rec *store.AgentRecord) {
+		if rec.Config == nil {
+			rec.Config = &store.AgentConfig{}
+		}
+		rec.Config.ModeID = &modeCopy
+		rec.LastModeID = &modeCopy
+		rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+	})
 	// Same as the thinking level: the running turn keeps its mode, and the user needs to know the
 	// change is not in effect yet.
-	midTurn := mp.record.LastStatus == "running"
+	midTurn := recCopy.LastStatus == "running"
 	s.mu.Unlock()
 	_ = s.store.UpsertAgent(recCopy)
 
@@ -300,41 +304,42 @@ func (s *Server) handleAgentConfigApply(ctx context.Context, sink frameSink, raw
 		if setter, ok := mp.session.(providers.ModeSetter); ok {
 			_ = setter.SetMode(ctx, *req.Config.ModeID)
 		} else if applyErr == nil {
-			applyErr = fmt.Errorf("%s reads its mode at launch; restart the agent to change it", mp.record.Provider)
+			applyErr = fmt.Errorf("%s reads its mode at launch; restart the agent to change it", mp.recordSnapshot().Provider)
 		}
 	}
 	if len(req.Config.FeatureValues) > 0 {
 		if setter, ok := mp.session.(providers.FeatureValueSetter); ok {
 			setter.SetFeatureValues(req.Config.FeatureValues)
 		} else if applyErr == nil {
-			applyErr = fmt.Errorf("%s reads its feature toggles at launch; restart the agent to apply", mp.record.Provider)
+			applyErr = fmt.Errorf("%s reads its feature toggles at launch; restart the agent to apply", mp.recordSnapshot().Provider)
 		}
 	}
 
 	s.mu.Lock()
-	if mp.record.Config == nil {
-		mp.record.Config = &store.AgentConfig{}
-	}
-	if req.Config.ModelID != nil {
-		mp.record.Config.Model = req.Config.ModelID
-	}
-	if req.Config.ModeID != nil {
-		mp.record.Config.ModeID = req.Config.ModeID
-		mp.record.LastModeID = req.Config.ModeID
-	}
-	if req.Config.ThinkingOptionID != nil {
-		mp.record.Config.ThinkingOptionID = req.Config.ThinkingOptionID
-	}
-	if len(req.Config.FeatureValues) > 0 {
-		if mp.record.Config.FeatureValues == nil {
-			mp.record.Config.FeatureValues = map[string]any{}
+	recCopy := mp.mutateRecord(func(rec *store.AgentRecord) {
+		if rec.Config == nil {
+			rec.Config = &store.AgentConfig{}
 		}
-		for key, value := range req.Config.FeatureValues {
-			mp.record.Config.FeatureValues[key] = value
+		if req.Config.ModelID != nil {
+			rec.Config.Model = req.Config.ModelID
 		}
-	}
-	mp.record.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
-	recCopy := mp.record
+		if req.Config.ModeID != nil {
+			rec.Config.ModeID = req.Config.ModeID
+			rec.LastModeID = req.Config.ModeID
+		}
+		if req.Config.ThinkingOptionID != nil {
+			rec.Config.ThinkingOptionID = req.Config.ThinkingOptionID
+		}
+		if len(req.Config.FeatureValues) > 0 {
+			if rec.Config.FeatureValues == nil {
+				rec.Config.FeatureValues = map[string]any{}
+			}
+			for key, value := range req.Config.FeatureValues {
+				rec.Config.FeatureValues[key] = value
+			}
+		}
+		rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+	})
 	s.mu.Unlock()
 	_ = s.store.UpsertAgent(recCopy)
 	// A bundle changes several fields at once; the composer and the picker both read them from the
@@ -430,7 +435,7 @@ func (s *Server) archiveAgentByID(ctx context.Context, agentID, requestID string
 		// Clients waiting on this turn (a `wait_for_finish`, a blocking CLI) need a terminal
 		// event; otherwise they sit until their own timeout on an agent that no longer exists.
 		if turnID, _ := mp.session.ActiveTurn(); turnID != "" {
-			s.broadcastTurnCanceled(mp.record, turnID, "agent archived")
+			s.broadcastTurnCanceled(mp.recordSnapshot(), turnID, "agent archived")
 		}
 		_ = mp.closeSession()
 	}
@@ -521,7 +526,7 @@ func (s *Server) handleUpdateAgent(ctx context.Context, sink frameSink, raw json
 
 	s.mu.Lock()
 	if mp, ok := s.agents[req.AgentID]; ok {
-		mp.record = *updatedRec
+		mp.replaceRecord(*updatedRec)
 	}
 	s.mu.Unlock()
 
@@ -1218,11 +1223,11 @@ func (s *Server) handleAgentPermissionResponse(ctx context.Context, _ frameSink,
 	nowStr := time.Now().UTC().Format(time.RFC3339Nano)
 	s.broadcastSessionMsg("agent_stream", map[string]any{
 		"agentId":   req.AgentID,
-		"provider":  mp.record.Provider,
+		"provider":  mp.recordSnapshot().Provider,
 		"timestamp": nowStr,
 		"event": map[string]any{
 			"type":       "permission_resolved",
-			"provider":   mp.record.Provider,
+			"provider":   mp.recordSnapshot().Provider,
 			"requestId":  req.RequestID,
 			"resolution": req.Response,
 		},

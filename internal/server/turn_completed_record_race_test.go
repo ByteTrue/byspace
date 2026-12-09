@@ -86,7 +86,7 @@ func TestHandleTurnCompletedRecordUpdateRace(t *testing.T) {
 	updaterDone := make(chan struct{})
 	go func() {
 		srv.mu.Lock()
-		mp.record = updated
+		mp.replaceRecord(updated)
 		srv.mu.Unlock()
 		close(updaterDone)
 	}()
@@ -95,7 +95,7 @@ func TestHandleTurnCompletedRecordUpdateRace(t *testing.T) {
 	<-completionDone
 
 	srv.mu.Lock()
-	got := mp.record
+	got := mp.recordSnapshot()
 	srv.mu.Unlock()
 	if got.ID != updated.ID {
 		t.Fatalf("agent ID = %q, want %q", got.ID, updated.ID)

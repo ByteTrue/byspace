@@ -99,7 +99,7 @@ func (s *Server) historyForRead(agentID string) (historyRead, error) {
 	}
 	if mp != nil {
 		rows := mp.session.Timeline()
-		return historyRead{record: mp.record, rows: rows, nextSeq: mp.session.StreamSeq() + 1, readable: true}, nil
+		return historyRead{record: mp.recordSnapshot(), rows: rows, nextSeq: mp.session.StreamSeq() + 1, readable: true}, nil
 	}
 	rows, ok := historyOnDisk(*collected)
 	read := historyRead{record: *collected, rows: rows, readable: ok}

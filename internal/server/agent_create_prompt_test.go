@@ -129,21 +129,21 @@ func TestDiscardedAgentCannotBeRecreatedByPersistenceSync(t *testing.T) {
 		record:  store.AgentRecord{ID: "discarded-during-sync", Provider: "mock", Cwd: cwd},
 		session: session,
 	}
-	srv.agents[mp.record.ID] = mp
-	if err := srv.store.UpsertAgent(mp.record); err != nil {
+	srv.agents[mp.recordSnapshot().ID] = mp
+	if err := srv.store.UpsertAgent(mp.recordSnapshot()); err != nil {
 		t.Fatal(err)
 	}
 
 	syncDone := make(chan error, 1)
 	go func() { syncDone <- srv.syncPiPersistenceChecked(mp) }()
 	<-session.entered
-	srv.discardCreatedAgent(mp, mp.record.ID)
+	srv.discardCreatedAgent(mp, mp.recordSnapshot().ID)
 	close(session.release)
 	if err := <-syncDone; err != nil {
 		t.Fatal(err)
 	}
 
-	persisted, err := srv.store.GetAgent(mp.record.ID)
+	persisted, err := srv.store.GetAgent(mp.recordSnapshot().ID)
 	if err != nil {
 		t.Fatal(err)
 	}

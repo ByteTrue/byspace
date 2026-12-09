@@ -122,7 +122,8 @@ func (b *chiefBridge) handleTelegramModel(p chiefCommandPlatform, msg *chief.Tel
 
 func (b *chiefBridge) setChiefTelegramModel(rec *store.AgentRecord, modelID string) error {
 	for _, mp := range b.loadedChiefSessions() {
-		providerID, id, err := providers.ResolveModelIdentity(mp.record.Provider, modelID, providerOptionsOf(mp.record))
+		current := mp.recordSnapshot()
+		providerID, id, err := providers.ResolveModelIdentity(current.Provider, modelID, providerOptionsOf(current))
 		if err != nil {
 			return err
 		}
@@ -141,7 +142,7 @@ func (b *chiefBridge) setChiefTelegramModel(rec *store.AgentRecord, modelID stri
 	}
 	b.srv.mu.Lock()
 	if mp := b.srv.agents[rec.ID]; mp != nil {
-		mp.record = *rec
+		mp.replaceRecord(*rec)
 	}
 	b.srv.mu.Unlock()
 	b.srv.broadcastAgentUpdate(*rec)
@@ -152,7 +153,7 @@ func (b *chiefBridge) loadedChiefSessions() []*managedPi {
 	b.srv.mu.Lock()
 	sessions := make([]*managedPi, 0, len(b.srv.agents))
 	for _, mp := range b.srv.agents {
-		if mp != nil && b.isHomeAgent(mp.record) {
+		if mp != nil && b.isHomeAgent(mp.recordSnapshot()) {
 			sessions = append(sessions, mp)
 		}
 	}
@@ -231,7 +232,7 @@ func (b *chiefBridge) setChiefTelegramThinking(rec *store.AgentRecord, level str
 	}
 	b.srv.mu.Lock()
 	if mp := b.srv.agents[rec.ID]; mp != nil {
-		mp.record = *rec
+		mp.replaceRecord(*rec)
 	}
 	b.srv.mu.Unlock()
 	b.srv.broadcastAgentUpdate(*rec)

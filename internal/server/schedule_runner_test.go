@@ -255,7 +255,7 @@ func TestHeartbeatPromptsItsAgent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := srv.store.UpsertAgent(mp.record); err != nil {
+	if err := srv.store.UpsertAgent(mp.recordSnapshot()); err != nil {
 		t.Fatal(err)
 	}
 	name := "standup"

@@ -353,7 +353,7 @@ func TestChiefReloadUsesMovedWorkspaceForLoadedSessions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	oldCwd := loaded.record.Cwd
+	oldCwd := loaded.recordSnapshot().Cwd
 	custom := filepath.Join(tmp, "next-chief")
 	srv.chief.updateChiefConfigField("workspace", custom)
 	if _, err := srv.chief.homeWorkspace(); err != nil {
@@ -366,7 +366,7 @@ func TestChiefReloadUsesMovedWorkspaceForLoadedSessions(t *testing.T) {
 	restarted := srv.agents[main.ID]
 	gotCwd := ""
 	if restarted != nil {
-		gotCwd = restarted.record.Cwd
+		gotCwd = restarted.recordSnapshot().Cwd
 	}
 	srv.mu.Unlock()
 	if gotCwd == oldCwd || gotCwd != custom {

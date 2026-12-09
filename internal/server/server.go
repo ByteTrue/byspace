@@ -85,8 +85,11 @@ type Options struct {
 }
 
 type managedPi struct {
-	record  store.AgentRecord
-	session providers.ManagedSession
+	// recordMu guards record. Read it through recordSnapshot and write it through mutateRecord or
+	// replaceRecord; nothing else touches the field.
+	recordMu sync.Mutex
+	record   store.AgentRecord
+	session  providers.ManagedSession
 	// usageStop closes the in-flight usage sampler for this turn.
 	usageStop chan struct{}
 	turnSeq   int64
@@ -1868,7 +1871,7 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		s.mu.Lock()
 		var snapshotRecord *store.AgentRecord
 		if mp2 := s.agents[req.AgentID]; mp2 != nil {
-			rec := mp2.record
+			rec := mp2.recordSnapshot()
 			snapshotRecord = &rec
 		}
 		s.mu.Unlock()
@@ -2920,7 +2923,7 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 		return
 	}
 
-	if err := s.store.UpsertAgent(mp.record); err != nil {
+	if err := s.store.UpsertAgent(mp.recordSnapshot()); err != nil {
 		// The provider process is already running; a create that cannot be recorded has to take it
 		// back, or nothing will ever close it.
 		s.discardCreatedAgent(mp, rec.ID)
@@ -2968,7 +2971,7 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 		}
 		createdText := appendAttachmentHints(*req.InitialPrompt, req.Attachments)
 		if s.chief != nil {
-			s.chief.OnWebPromptSubmitted(mp.record, createdText)
+			s.chief.OnWebPromptSubmitted(mp.recordSnapshot(), createdText)
 		}
 		// Admitted before the provider takes it, so a sweep that starts in between leaves the
 		// freshly created runtime alone.
@@ -2984,26 +2987,27 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 			})
 			return
 		}
-		s.appendSubmittedPromptRow(mp.record, mp.session, initialClientMessageID, createdText)
-		s.mu.Lock()
-		mp.record.LastStatus = resolveAgentStatus(mp.record.LastStatus, mp.session.Status())
-		mp.record.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
-		s.mu.Unlock()
-		_ = s.store.UpsertAgent(mp.record)
+		s.appendSubmittedPromptRow(mp.recordSnapshot(), mp.session, initialClientMessageID, createdText)
+		createdRecord := mp.mutateRecord(func(rec *store.AgentRecord) {
+			rec.LastStatus = resolveAgentStatus(rec.LastStatus, mp.session.Status())
+			rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+		})
+		_ = s.store.UpsertAgent(createdRecord)
 		s.rememberIdempotentAgent(req.IdempotencyKey, agentID)
 	}
 
+	createdSnapshot := mp.recordSnapshot()
 	_ = sendSessionMsg(ctx, sink, "status", map[string]any{
 		"status":    "agent_created",
 		"agentId":   agentID,
 		"requestId": req.RequestID,
-		"agent":     s.buildAgentSnapshotPayload(mp.record),
+		"agent":     s.buildAgentSnapshotPayload(createdSnapshot),
 	})
-	s.broadcastAgentUpdate(mp.record)
+	s.broadcastAgentUpdate(createdSnapshot)
 	if req.InitialPrompt != nil && strings.TrimSpace(*req.InitialPrompt) != "" {
-		if !mp.record.ManualTitleSet {
-			s.scheduleAgentAutoName(mp.record, *req.InitialPrompt)
-		} else if ws := s.findWorkspaceRecord(mp.record.WorkspaceID); ws != nil && ws.BranchAutoNameEligible {
+		if !createdSnapshot.ManualTitleSet {
+			s.scheduleAgentAutoName(createdSnapshot, *req.InitialPrompt)
+		} else if ws := s.findWorkspaceRecord(createdSnapshot.WorkspaceID); ws != nil && ws.BranchAutoNameEligible {
 			s.scheduleWorktreeBranchAutoName(*ws, *req.InitialPrompt)
 		}
 	}
@@ -3077,11 +3081,11 @@ func (s *Server) handleSendAgentMessage(ctx context.Context, sink frameSink, raw
 	// Stamped before the prompt: the provider's turn_started event can fire while Prompt is still
 	// blocked, and the agent_update it triggers must already carry the new message time.
 	stampedAt := time.Now().UTC().Format(time.RFC3339Nano)
-	s.mu.Lock()
-	mp.record.UpdatedAt = stampedAt
-	mp.record.LastUserMessageAt = &stampedAt
-	s.mu.Unlock()
-	_ = s.store.UpsertAgent(mp.record)
+	stamped := mp.mutateRecord(func(rec *store.AgentRecord) {
+		rec.UpdatedAt = stampedAt
+		rec.LastUserMessageAt = &stampedAt
+	})
+	_ = s.store.UpsertAgent(stamped)
 
 	// The row goes in after the prompt is accepted but before the turn can be observed: the provider
 	// may echo it late or not at all, and the client that just sent it must be able to see it (and
@@ -3089,7 +3093,7 @@ func (s *Server) handleSendAgentMessage(ctx context.Context, sink frameSink, raw
 	// answers itself — those come back with a row already, and storeSubmittedPromptRow leaves it
 	// alone, which is what keeps a rewind trigger off a message the provider never took ownership of.
 	if s.chief != nil {
-		s.chief.OnWebPromptSubmitted(mp.record, text)
+		s.chief.OnWebPromptSubmitted(mp.recordSnapshot(), text)
 	}
 	mp.session.SetNextClientMessageID(clientMsgID)
 	// Node's steerOrReplaceActiveTurn returns {status:"inactive"} when the agent has no
@@ -3145,13 +3149,13 @@ func (s *Server) handleSendAgentMessage(ctx context.Context, sink frameSink, raw
 	// that just sent it has to be able to fetch the timeline and find it. A command the provider
 	// answers itself already wrote its own row inside Prompt, and storeSubmittedPromptRow leaves that
 	// one alone — which is what keeps a rewind trigger off a message the provider never owned.
-	s.appendSubmittedPromptRow(mp.record, mp.session, clientMsgID, text)
+	s.appendSubmittedPromptRow(mp.recordSnapshot(), mp.session, clientMsgID, text)
 
 	// A provider can accept the prompt and never start the turn. Without this wait the client shows
 	// "working" with no way to tell it apart from a hung agent, and the message appears to vanish.
 	// A steer has no new turn to wait for — the turn it joins is already running — so it is skipped.
 	if !wantSteer {
-		if startErr := s.waitForRunStart(ctx, req.AgentID, mp.record.Provider); startErr != nil {
+		if startErr := s.waitForRunStart(ctx, req.AgentID, mp.recordSnapshot().Provider); startErr != nil {
 			_ = sendSessionMsg(ctx, sink, "send_agent_message_response", map[string]any{
 				"requestId": req.RequestID,
 				"agentId":   req.AgentID,
@@ -3162,13 +3166,15 @@ func (s *Server) handleSendAgentMessage(ctx context.Context, sink frameSink, raw
 		}
 	}
 
-	mp.record.LastStatus = resolveAgentStatus(mp.record.LastStatus, mp.session.Status())
-	_ = s.store.UpsertAgent(mp.record)
+	sent := mp.mutateRecord(func(rec *store.AgentRecord) {
+		rec.LastStatus = resolveAgentStatus(rec.LastStatus, mp.session.Status())
+	})
+	_ = s.store.UpsertAgent(sent)
 
 	// A steer into a running turn produces no provider turn event, so nothing else would tell the
 	// clients that this agent has a new message time.
 	if joinRunningTurn {
-		s.broadcastAgentUpdate(mp.record)
+		s.broadcastAgentUpdate(sent)
 	}
 
 	s.maybeScheduleAgentAutoNameOnFirstMessage(req.AgentID, text)
@@ -3470,13 +3476,12 @@ func (s *Server) handleWaitForFinish(ctx context.Context, sink frameSink, raw js
 		return
 	}
 
-	s.mu.Lock()
-	mp.record.LastStatus = resolveAgentStatus(mp.record.LastStatus, mp.session.Status())
-	mp.record.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
-	// The event goroutine writes the same record under s.mu when the turn completes, which is what
-	// this request was waiting for. Every read below is from the copy taken here, under the lock.
-	finalRecord := mp.record
-	s.mu.Unlock()
+	// The event goroutine writes the same record when the turn completes, which is what this
+	// request was waiting for. Every read below is from the copy mutateRecord returns.
+	finalRecord := mp.mutateRecord(func(rec *store.AgentRecord) {
+		rec.LastStatus = resolveAgentStatus(rec.LastStatus, mp.session.Status())
+		rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+	})
 	_ = s.store.UpsertAgent(finalRecord)
 
 	// The schema's enum is idle | error | permission | timeout. A finished turn is "idle", not
@@ -3766,13 +3771,14 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 			mp.startUsagePolling(s, sess)
 			s.mu.Lock()
 			mp.turnSeq++
-			mp.record.LastStatus = "running"
-			mp.record.UpdatedAt = nowStr
-			// LastActivityAt is "when did this agent last do work", which is not the same as
-			// when the record changed (a rename touches UpdatedAt). The client sorts and
-			// groups by activity, so it has to be maintained separately.
-			mp.record.LastActivityAt = nowStr
-			recStartCopy := mp.record
+			recStartCopy := mp.mutateRecord(func(rec *store.AgentRecord) {
+				rec.LastStatus = "running"
+				rec.UpdatedAt = nowStr
+				// LastActivityAt is "when did this agent last do work", which is not the same as
+				// when the record changed (a rename touches UpdatedAt). The client sorts and
+				// groups by activity, so it has to be maintained separately.
+				rec.LastActivityAt = nowStr
+			})
 			s.mu.Unlock()
 			s.broadcastSessionMsg("agent_stream", map[string]any{
 				"agentId":   rec.ID,
@@ -3790,10 +3796,11 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 			if !isPi {
 				s.mu.Lock()
 				mp.turnSeq++
-				mp.record.LastStatus = "running"
-				mp.record.UpdatedAt = nowStr
-				mp.record.LastActivityAt = nowStr
-				recStartCopy := mp.record
+				recStartCopy := mp.mutateRecord(func(rec *store.AgentRecord) {
+					rec.LastStatus = "running"
+					rec.UpdatedAt = nowStr
+					rec.LastActivityAt = nowStr
+				})
 				s.mu.Unlock()
 				s.broadcastSessionMsg("agent_stream", map[string]any{
 					"agentId":   rec.ID,
@@ -3973,9 +3980,10 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 			// interruption.
 			mp.stopUsagePolling()
 			s.mu.Lock()
-			mp.record.LastStatus = "idle"
-			mp.record.UpdatedAt = nowStr
-			recCanceledCopy := mp.record
+			recCanceledCopy := mp.mutateRecord(func(rec *store.AgentRecord) {
+				rec.LastStatus = "idle"
+				rec.UpdatedAt = nowStr
+			})
 			s.mu.Unlock()
 			s.broadcastSessionMsg("agent_stream", map[string]any{
 				"agentId":   rec.ID,
@@ -4005,18 +4013,17 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 			// card and wait_for_finish all read that difference.
 			mp.stopUsagePolling()
 			s.mu.Lock()
-			mp.record.LastStatus = "error"
-			if message, ok := ev["error"].(string); ok && message != "" {
-				mp.record.LastError = &message
-			}
-			mp.record.UpdatedAt = nowStr
-			recFailedCopy := mp.record
+			recFailedCopy := mp.mutateRecord(func(rec *store.AgentRecord) {
+				rec.LastStatus = "error"
+				if message, ok := ev["error"].(string); ok && message != "" {
+					rec.LastError = &message
+				}
+				rec.UpdatedAt = nowStr
+			})
 			s.mu.Unlock()
 			_ = s.store.UpsertAgent(recFailedCopy)
 			s.markAgentAttention(recFailedCopy.ID, AttentionReasonError, nowStr)
-			s.mu.Lock()
-			recFailedCopy = mp.record
-			s.mu.Unlock()
+			recFailedCopy = mp.recordSnapshot()
 			s.broadcastSessionMsg("agent_stream", map[string]any{
 				"agentId":   rec.ID,
 				"provider":  rec.Provider,
@@ -4104,9 +4111,10 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 		case "agent_settled":
 			if !isPi {
 				s.mu.Lock()
-				mp.record.LastStatus = sess.Status()
-				mp.record.UpdatedAt = nowStr
-				recCopy := mp.record
+				recCopy := mp.mutateRecord(func(rec *store.AgentRecord) {
+					rec.LastStatus = sess.Status()
+					rec.UpdatedAt = nowStr
+				})
 				s.mu.Unlock()
 				_ = s.store.UpsertAgent(recCopy)
 				s.broadcastAgentUpdate(recCopy)
@@ -4139,10 +4147,11 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 				}
 			}
 			turnSeq := mp.turnSeq
-			mp.record.LastStatus = "error"
-			mp.record.LastError = &reason
-			mp.record.UpdatedAt = nowStr
-			recCopy := mp.record
+			recCopy := mp.mutateRecord(func(rec *store.AgentRecord) {
+				rec.LastStatus = "error"
+				rec.LastError = &reason
+				rec.UpdatedAt = nowStr
+			})
 			delete(s.agents, rec.ID)
 			s.mu.Unlock()
 			_ = s.store.UpsertAgent(recCopy)
@@ -4178,7 +4187,7 @@ func (s *Server) currentRecordSnapshot(fallback store.AgentRecord) store.AgentRe
 	s.mu.Lock()
 	mp := s.agents[fallback.ID]
 	if mp != nil {
-		rec := mp.record
+		rec := mp.recordSnapshot()
 		s.mu.Unlock()
 		return rec
 	}
@@ -4192,7 +4201,11 @@ func (s *Server) currentRecordSnapshot(fallback store.AgentRecord) store.AgentRe
 func (s *Server) clearAgentPermissionAttention(agentID string) {
 	s.mu.Lock()
 	mp := s.agents[agentID]
-	shouldClear := mp != nil && mp.record.RequiresAttention && mp.record.AttentionReason != nil && *mp.record.AttentionReason == AttentionReasonPermission
+	shouldClear := false
+	if mp != nil {
+		rec := mp.recordSnapshot()
+		shouldClear = rec.RequiresAttention && rec.AttentionReason != nil && *rec.AttentionReason == AttentionReasonPermission
+	}
 	s.mu.Unlock()
 	if !shouldClear {
 		if rec, err := s.store.GetAgent(agentID); err == nil && rec != nil && rec.RequiresAttention && rec.AttentionReason != nil && *rec.AttentionReason == AttentionReasonPermission {
@@ -4210,9 +4223,10 @@ func (s *Server) handleTurnCompleted(mp *managedPi, sess providers.ManagedSessio
 
 	s.mu.Lock()
 	turnSeq := mp.turnSeq
-	mp.record.LastStatus = "idle"
-	mp.record.UpdatedAt = nowStr
-	recCopy := mp.record
+	recCopy := mp.mutateRecord(func(rec *store.AgentRecord) {
+		rec.LastStatus = "idle"
+		rec.UpdatedAt = nowStr
+	})
 	s.mu.Unlock()
 
 	turnKey := strings.TrimSpace(turnID)
@@ -4223,9 +4237,7 @@ func (s *Server) handleTurnCompleted(mp *managedPi, sess providers.ManagedSessio
 
 	_ = s.store.UpsertAgent(recCopy)
 	s.markAgentAttention(rec.ID, AttentionReasonFinished, nowStr)
-	s.mu.Lock()
-	recCopy = mp.record
-	s.mu.Unlock()
+	recCopy = mp.recordSnapshot()
 	s.startAgentPersistenceSync(mp)
 
 	event := map[string]any{
@@ -4338,12 +4350,13 @@ func (s *Server) syncPiPersistenceChecked(mp *managedPi) error {
 	defer s.mu.Unlock()
 	// A failed create can discard the agent while GetState is in flight. Keep the liveness check
 	// and the write under the same lock so that background sync cannot recreate the deleted record.
-	if s.agents[mp.record.ID] != mp {
+	rec := mp.recordSnapshot()
+	if s.agents[rec.ID] != mp {
 		return nil
 	}
-	provider := strings.TrimSpace(mp.record.Provider)
+	provider := strings.TrimSpace(rec.Provider)
 	var existingMeta map[string]any
-	if prev := mp.record.Persistence; prev != nil {
+	if prev := rec.Persistence; prev != nil {
 		if provider == "" {
 			provider = strings.TrimSpace(prev.Provider)
 		}
@@ -4358,13 +4371,13 @@ func (s *Server) syncPiPersistenceChecked(mp *managedPi) error {
 	if provider == "" {
 		provider = "pi"
 	}
-	mp.record.Persistence = &store.AgentPersistenceHandle{
+	rec.Persistence = &store.AgentPersistenceHandle{
 		Provider:     provider,
 		SessionID:    sid,
 		NativeHandle: handle,
 		Metadata:     existingMeta,
 	}
-	return s.store.UpsertAgent(mp.record)
+	return s.store.UpsertAgent(mp.replaceRecord(rec))
 }
 
 func (s *Server) broadcastAgentUpdate(rec store.AgentRecord) {
@@ -4434,8 +4447,10 @@ func (s *Server) getAgentPayload(agentID string) any {
 	mp, ok := s.agents[agentID]
 	s.mu.Unlock()
 	if ok {
-		mp.record.LastStatus = resolveAgentStatus(mp.record.LastStatus, mp.session.Status())
-		return s.buildAgentSnapshotPayload(mp.record)
+		rec := mp.mutateRecord(func(rec *store.AgentRecord) {
+			rec.LastStatus = resolveAgentStatus(rec.LastStatus, mp.session.Status())
+		})
+		return s.buildAgentSnapshotPayload(rec)
 	}
 	rec, err := s.store.GetAgent(agentID)
 	if err != nil || rec == nil {
@@ -5100,8 +5115,9 @@ func (mp *managedPi) startUsagePolling(s *Server, sess providers.ManagedSession)
 					continue
 				}
 				s.mu.Lock()
-				mp.record.Usage = usage
-				recCopy := mp.record
+				recCopy := mp.mutateRecord(func(rec *store.AgentRecord) {
+					rec.Usage = usage
+				})
 				s.mu.Unlock()
 				s.broadcastAgentUpdate(recCopy)
 			}
@@ -5141,8 +5157,9 @@ func (s *Server) captureFinalUsage(mp *managedPi, sess providers.ManagedSession)
 		return
 	}
 	s.mu.Lock()
-	mp.record.Usage = usage
-	recCopy := mp.record
+	recCopy := mp.mutateRecord(func(rec *store.AgentRecord) {
+		rec.Usage = usage
+	})
 	s.mu.Unlock()
 	s.broadcastAgentUpdate(recCopy)
 }
@@ -5637,7 +5654,7 @@ func (s *Server) waitForRunStart(ctx context.Context, agentID, provider string) 
 		mp := s.agents[agentID]
 		status := ""
 		if mp != nil {
-			status = mp.record.LastStatus
+			status = mp.recordSnapshot().LastStatus
 		}
 		s.mu.Unlock()
 		if status == "" {
@@ -5924,8 +5941,8 @@ func (s *Server) restartAgentSession(ctx context.Context, mp *managedPi) (*manag
 	}
 	// A restart replaces the runtime, so it waits for a collection that is already closing this one
 	// and vetoes a sweep that starts while it runs.
-	defer s.beginLifecycleMutation(mp.record.ID)()
-	rec := mp.record
+	rec := mp.recordSnapshot()
+	defer s.beginLifecycleMutation(rec.ID)()
 	s.mu.Lock()
 	registered := s.agents[rec.ID] == mp
 	s.mu.Unlock()
@@ -5962,8 +5979,9 @@ func (s *Server) restartAgentSession(ctx context.Context, mp *managedPi) (*manag
 	// already sees must survive the relaunch.
 	restarted.session.SeedTimeline(previous)
 	s.mu.Lock()
-	restarted.record.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
-	recCopy := restarted.record
+	recCopy := restarted.mutateRecord(func(rec *store.AgentRecord) {
+		rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+	})
 	s.mu.Unlock()
 	_ = s.store.UpsertAgent(recCopy)
 	s.broadcastAgentUpdate(recCopy)
