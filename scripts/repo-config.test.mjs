@@ -372,6 +372,19 @@ test("lefthook runs repository guards on pre-commit", () => {
   );
 });
 
+// A guard script nobody invokes is coverage in the file listing only: the WIP subject that motivated
+// it (953b7588e) was written while every other pre-commit job was green.
+test("lefthook guards commit subjects", () => {
+  const jobs = hookJobs();
+  const guard = Object.values(jobs).find((job) => /commit-msg-guard\.mjs/.test(job.run ?? ""));
+  assert.ok(guard, "no hook runs scripts/commit-msg-guard.mjs, so a WIP subject can still land");
+  assert.match(
+    guard.run,
+    /\{1\}/,
+    "the guard needs git's commit message file path; without it every commit fails the usage check",
+  );
+});
+
 // web/src/protocol/generated/validation/ws-outbound.aot.ts is gitignored runtime code imported by
 // web/src/protocol/ws-client.ts. Every web test entry point and the CI e2e-prebuilt artifact must
 // ensure it exists before tests import protocol modules.

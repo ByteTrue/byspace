@@ -487,6 +487,7 @@ export const HOST_SECTION_SLUGS = [
   "providers",
   "agent-profiles",
   "tools",
+  "mcp-hub",
   "chief",
   "projects",
   "workspaces",

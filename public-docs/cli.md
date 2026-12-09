@@ -259,6 +259,15 @@ Reload validates the whole file, applies runtime-safe changes, and reports `appl
 
 Use `BYSPACE_HOME` to run multiple isolated daemon instances.
 
+## MCP Hub
+
+```bash
+byspace mcp-hub config           # Print the MCP server entry for this host's MCP Hub
+byspace mcp-hub serve            # Run the MCP Hub as an MCP server over stdio
+```
+
+`config` prints the same entry as **Copy MCP server entry** in **Settings → your host → MCP Hub**, with a description of the capabilities that are on. `serve` is the command that entry runs: your agent starts it and talks MCP over stdin and stdout, so you don't run it by hand. Both read `BYSPACE_HOME` to find the Hub's settings. See [MCP Hub](/docs/mcp-hub).
+
 ## Connecting to a remote daemon
 
 The global `--host` option accepts either a local target (`host:port`, a unix socket, or a Windows pipe) or a pairing offer URL, the same `https://app.byspace.cc.cd/#offer=...` link the mobile app uses for QR pairing. With an offer URL the CLI connects through the BySpace relay with end-to-end encryption, so you can drive a daemon on another machine without exposing it to the network.

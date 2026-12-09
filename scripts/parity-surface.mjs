@@ -50,7 +50,9 @@ function readAll(files) {
 
 // --- MCP tools -------------------------------------------------------------------------------
 //
-// node registers with `registerTool(\n  "name",`; Go declares each with mcpToolDef("name", ...).
+// node registers with `registerTool(\n  "name",`. Go registers with the go-sdk,
+// `mcp.AddTool(server, &mcp.Tool{Name: "name", ...})`; the daemon's retired tools used
+// mcpToolDef("name", ...), which still counts so a revived one is caught.
 
 export function nodeMcpTools() {
   return new Set(loadSnapshot().mcpTools);
@@ -58,9 +60,15 @@ export function nodeMcpTools() {
 
 export function goMcpTools(root) {
   const source = readAll(
-    walk(join(root, "internal/server"), { extensions: [".go"], skipTests: true }),
+    walk(join(root, "internal"), { extensions: [".go"] }).filter(
+      (file) => !file.endsWith("_test.go"),
+    ),
   );
-  return new Set([...source.matchAll(/mcpToolDef\(\s*"([a-z][a-z0-9_]*)"/g)].map((m) => m[1]));
+  const patterns = [
+    /mcpToolDef\(\s*"([a-z][a-z0-9_]*)"/g,
+    /mcp\.AddTool\(\s*\w+,\s*&mcp\.Tool\{\s*Name:\s*"([a-z][a-z0-9_]*)"/g,
+  ];
+  return new Set(patterns.flatMap((pattern) => [...source.matchAll(pattern)].map((m) => m[1])));
 }
 
 // --- HTTP routes -----------------------------------------------------------------------------

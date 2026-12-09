@@ -168,6 +168,8 @@ It runs `npm run build:daemon-web-ui`, which builds `web/` and copies `web/dist`
 
 `npm run build --workspace=@bytetrue/web` alone does not change what the daemon origin serves: the running binary answers from the UI embedded when it was compiled. Rebuilding `web/dist` and pressing reload shows the old page, which reads as a frontend change that "did nothing". Run `make build-web` (or `npm run build:daemon-web-ui`), then rebuild and restart the binary. The desktop window is different: with `BYSPACE_WEB_DIR` set it reads `web/dist` from disk.
 
+`npm run audit` drives the dev daemon origin with `scripts/browser-conformance.mjs`. A dev daemon started from a binary without the embedded UI answers every page with 404, and the audit's browser step fails there.
+
 Measured size of the daemon web UI at v0.23.6 (`web/`), counting every file in the build; `gzip` and `brotli` count only the precompressed copies, so `raw` excludes them:
 
 - raw: 13.29 MiB
@@ -320,11 +322,15 @@ The e2e harness runs `.dev/bin/byspace.exe` on Windows and `.dev/bin/byspace` el
 invisible to a local browser spec until that exact file is rebuilt — `go build -o .dev/bin/byspace` on
 Windows silently leaves the stale `.exe` in place.
 
-## Testing with Playwright MCP
+## Testing with browser MCP tools
 
 Point Playwright MCP at the running web app. For root checkout dev, `npm run dev:app` reserves `http://localhost:8082`. For BySpace-managed worktree app services, use the service URL or port shown by BySpace for that worktree.
 
 Do NOT use browser history (back/forward). Always navigate by clicking UI elements or using `browser_navigate` with the full URL — the app uses client-side routing and browser history breaks state.
+
+A host-scoped settings route (`/settings/hosts/<id>/…`) shows only "Connect to this host…" until that host is the connected one. Pick the connected host under **Switch host** first.
+
+The browse MCP drives your own Chrome through an extension, and its sandbox is not Playwright's. It has no `page.snapshot`: the page snapshot is `snapshot({ within: "body", interactive: true })`, also reachable as `browse.snapshot(...)`. `page.screenshot` needs a relative `path` or one in a private subdirectory; a path directly in a shared temporary directory such as `/tmp` is refused.
 
 ## App web deploys
 
