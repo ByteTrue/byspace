@@ -2974,7 +2974,7 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 			_ = sendSessionMsg(ctx, sink, "status", map[string]any{
 				"status":    "agent_create_failed",
 				"requestId": req.RequestID,
-				"error":     err.Error(),
+				"error":     promptErr.Error(),
 			})
 			return
 		}
