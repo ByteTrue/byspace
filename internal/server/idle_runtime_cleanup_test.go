@@ -337,7 +337,7 @@ func idleTestAgentStatus(t *testing.T, srv *Server, agentID string) (string, boo
 	if !ok {
 		return "", false
 	}
-	return mp.record.LastStatus, true
+	return mp.recordSnapshot().LastStatus, true
 }
 
 func idleTestFrameTypes(sink *recordingSink) []string {
@@ -450,7 +450,7 @@ func TestIdleSweepKeepsAVetoedRuntimeAndRestartsTheIdlePeriod(t *testing.T) {
 	sess.setTurn("turn_1")
 
 	f.srv.idleCleanup.Sweep()
-	idleTestAssertRegistered(t, f.srv, mp.record.ID, true)
+	idleTestAssertRegistered(t, f.srv, mp.recordSnapshot().ID, true)
 	if got := sess.closeCount(); got != 0 {
 		t.Fatalf("close calls = %d, want 0", got)
 	}
@@ -458,15 +458,15 @@ func TestIdleSweepKeepsAVetoedRuntimeAndRestartsTheIdlePeriod(t *testing.T) {
 	sess.setTurn("")
 	f.clock.Advance(59 * time.Minute)
 	f.srv.idleCleanup.Sweep()
-	idleTestAssertRegistered(t, f.srv, mp.record.ID, true)
+	idleTestAssertRegistered(t, f.srv, mp.recordSnapshot().ID, true)
 
 	f.clock.Advance(59 * time.Minute)
 	f.srv.idleCleanup.Sweep()
-	idleTestAssertRegistered(t, f.srv, mp.record.ID, true)
+	idleTestAssertRegistered(t, f.srv, mp.recordSnapshot().ID, true)
 
 	f.clock.Advance(2 * time.Minute)
 	f.srv.idleCleanup.Sweep()
-	idleTestAssertRegistered(t, f.srv, mp.record.ID, false)
+	idleTestAssertRegistered(t, f.srv, mp.recordSnapshot().ID, false)
 	if got := sess.closeCount(); got != 1 {
 		t.Fatalf("close calls = %d, want 1", got)
 	}
@@ -480,7 +480,7 @@ func TestIdleSweepKeepsARuntimeWhenTheSafetyProbeFails(t *testing.T) {
 
 	f.srv.idleCleanup.Sweep()
 
-	idleTestAssertRegistered(t, f.srv, mp.record.ID, true)
+	idleTestAssertRegistered(t, f.srv, mp.recordSnapshot().ID, true)
 	if got := sess.closeCount(); got != 0 {
 		t.Fatalf("close calls = %d, want 0", got)
 	}
@@ -517,7 +517,7 @@ func TestIdleSweepKeepsARuntimeWhenTheSafetyProbeTimesOut(t *testing.T) {
 
 	f.srv.idleCleanup.Sweep()
 
-	idleTestAssertRegistered(t, f.srv, mp.record.ID, true)
+	idleTestAssertRegistered(t, f.srv, mp.recordSnapshot().ID, true)
 	if got := sess.closeCount(); got != 0 {
 		t.Fatalf("close calls = %d, want 0", got)
 	}
@@ -531,14 +531,14 @@ func TestIdleSweepKeepsARuntimeWhenTheCloseFails(t *testing.T) {
 
 	f.srv.idleCleanup.Sweep()
 
-	idleTestAssertRegistered(t, f.srv, mp.record.ID, true)
+	idleTestAssertRegistered(t, f.srv, mp.recordSnapshot().ID, true)
 	if got := sess.closeCount(); got != 1 {
 		t.Fatalf("close calls = %d, want 1", got)
 	}
 	if mp.closing.Load() {
 		t.Fatal("a failed close left the runtime marked as deliberately closed")
 	}
-	stored, err := f.srv.store.GetAgent(mp.record.ID)
+	stored, err := f.srv.store.GetAgent(mp.recordSnapshot().ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -558,7 +558,7 @@ func TestIdleSweepNeverCollectsARuntimeOnAnotherProvider(t *testing.T) {
 
 	f.srv.idleCleanup.Sweep()
 
-	idleTestAssertRegistered(t, f.srv, mp.record.ID, true)
+	idleTestAssertRegistered(t, f.srv, mp.recordSnapshot().ID, true)
 	if got := sess.closeCount(); got != 0 {
 		t.Fatalf("close calls = %d, want 0", got)
 	}
@@ -577,7 +577,7 @@ func TestIdleSweepNeverCollectsAPiRuntimeWithoutASafetyProbe(t *testing.T) {
 
 	f.srv.idleCleanup.Sweep()
 
-	idleTestAssertRegistered(t, f.srv, mp.record.ID, true)
+	idleTestAssertRegistered(t, f.srv, mp.recordSnapshot().ID, true)
 	if got := sess.closeCount(); got != 0 {
 		t.Fatalf("close calls = %d, want 0", got)
 	}
@@ -589,28 +589,28 @@ func TestIdleSweepCollectsAParentOnlyTogetherWithItsDescendants(t *testing.T) {
 	f := newIdleFixture(t)
 	parent, parentSess := f.piRuntime(t, "agent_parent", 2*time.Hour)
 	child, childSess := f.piRuntime(t, "agent_child", 2*time.Hour)
-	childRec := child.record
-	childRec.Labels = map[string]string{ParentAgentIDLabel: parent.record.ID}
-	child.record = childRec
+	childRec := child.mutateRecord(func(rec *store.AgentRecord) {
+		rec.Labels = map[string]string{ParentAgentIDLabel: parent.recordSnapshot().ID}
+	})
 	if err := f.srv.store.UpsertAgent(childRec); err != nil {
 		t.Fatal(err)
 	}
 	childSess.setTurn("turn_child")
 
 	f.srv.idleCleanup.Sweep()
-	idleTestAssertRegistered(t, f.srv, parent.record.ID, true)
-	idleTestAssertRegistered(t, f.srv, child.record.ID, true)
+	idleTestAssertRegistered(t, f.srv, parent.recordSnapshot().ID, true)
+	idleTestAssertRegistered(t, f.srv, child.recordSnapshot().ID, true)
 
 	childSess.setTurn("")
 	f.clock.Advance(time.Hour)
 	f.srv.idleCleanup.Sweep()
-	idleTestAssertRegistered(t, f.srv, parent.record.ID, true)
-	idleTestAssertRegistered(t, f.srv, child.record.ID, true)
+	idleTestAssertRegistered(t, f.srv, parent.recordSnapshot().ID, true)
+	idleTestAssertRegistered(t, f.srv, child.recordSnapshot().ID, true)
 
 	f.clock.Advance(time.Hour)
 	f.srv.idleCleanup.Sweep()
-	idleTestAssertRegistered(t, f.srv, parent.record.ID, false)
-	idleTestAssertRegistered(t, f.srv, child.record.ID, false)
+	idleTestAssertRegistered(t, f.srv, parent.recordSnapshot().ID, false)
+	idleTestAssertRegistered(t, f.srv, child.recordSnapshot().ID, false)
 	if got := parentSess.closeCount(); got != 1 {
 		t.Fatalf("parent close calls = %d, want 1", got)
 	}
@@ -624,12 +624,12 @@ func TestIdleSweepKeepsARuntimeWhileALoadIsInFlight(t *testing.T) {
 	f := newIdleFixture(t)
 	mp, sess := f.piRuntime(t, "agent_loading", 2*time.Hour)
 	f.srv.mu.Lock()
-	f.srv.agentLoads[mp.record.ID] = &agentLoad{done: make(chan struct{})}
+	f.srv.agentLoads[mp.recordSnapshot().ID] = &agentLoad{done: make(chan struct{})}
 	f.srv.mu.Unlock()
 
 	f.srv.idleCleanup.Sweep()
 
-	idleTestAssertRegistered(t, f.srv, mp.record.ID, true)
+	idleTestAssertRegistered(t, f.srv, mp.recordSnapshot().ID, true)
 	if got := sess.closeCount(); got != 0 {
 		t.Fatalf("close calls = %d, want 0", got)
 	}
@@ -640,12 +640,12 @@ func TestIdleSweepKeepsARuntimeWhileALifecycleMutationIsInFlight(t *testing.T) {
 	f := newIdleFixture(t)
 	mp, sess := f.piRuntime(t, "agent_mutating", 2*time.Hour)
 	f.srv.mu.Lock()
-	f.srv.lifecycleMutations[mp.record.ID] = 1
+	f.srv.lifecycleMutations[mp.recordSnapshot().ID] = 1
 	f.srv.mu.Unlock()
 
 	f.srv.idleCleanup.Sweep()
 
-	idleTestAssertRegistered(t, f.srv, mp.record.ID, true)
+	idleTestAssertRegistered(t, f.srv, mp.recordSnapshot().ID, true)
 	if got := sess.closeCount(); got != 0 {
 		t.Fatalf("close calls = %d, want 0", got)
 	}
@@ -749,13 +749,13 @@ func TestIdleRuntimeCleanupSettingIsOnByDefaultAndTakesEffectWithoutRestart(t *t
 		t.Fatal(err)
 	}
 	srv.idleCleanup.Sweep()
-	idleTestAssertRegistered(t, srv, mp.record.ID, true)
+	idleTestAssertRegistered(t, srv, mp.recordSnapshot().ID, true)
 
 	if _, err := srv.store.SaveDaemonConfigChecked(map[string]any{"idleRuntimeCleanup": true}); err != nil {
 		t.Fatal(err)
 	}
 	srv.idleCleanup.Sweep()
-	idleTestAssertRegistered(t, srv, mp.record.ID, false)
+	idleTestAssertRegistered(t, srv, mp.recordSnapshot().ID, false)
 }
 
 // Switching collection off or on is applied live: the settings page must not tell the user to
@@ -808,7 +808,7 @@ func TestIdleSweepKeepsARuntimeWithAnAdmittedPrompt(t *testing.T) {
 
 	f.srv.holdPromptAdmission(mp)
 	f.srv.idleCleanup.Sweep()
-	idleTestAssertRegistered(t, f.srv, mp.record.ID, true)
+	idleTestAssertRegistered(t, f.srv, mp.recordSnapshot().ID, true)
 	if got := sess.closeCount(); got != 0 {
 		t.Fatalf("close calls = %d, want 0", got)
 	}
@@ -817,7 +817,7 @@ func TestIdleSweepKeepsARuntimeWithAnAdmittedPrompt(t *testing.T) {
 	f.srv.idleCleanup.Sweep()
 	f.clock.Advance(time.Hour)
 	f.srv.idleCleanup.Sweep()
-	idleTestAssertRegistered(t, f.srv, mp.record.ID, false)
+	idleTestAssertRegistered(t, f.srv, mp.recordSnapshot().ID, false)
 }
 
 // A prompt that arrives while the runtime is being collected waits for the release and resumes the
@@ -854,7 +854,7 @@ func TestPromptDuringCollectionWaitsForReleaseAndResumesOnce(t *testing.T) {
 	}
 	results := make(chan admitted, 1)
 	go func() {
-		next, err := srv.admitPrompt(mp.record.ID)
+		next, err := srv.admitPrompt(mp.recordSnapshot().ID)
 		results <- admitted{mp: next, err: err}
 	}()
 	select {
@@ -890,7 +890,7 @@ func TestPromptDuringCollectionWaitsForReleaseAndResumesOnce(t *testing.T) {
 	if launches != 1 {
 		t.Fatalf("launches = %d, want exactly 1", launches)
 	}
-	idleTestAssertRegistered(t, srv, mp.record.ID, true)
+	idleTestAssertRegistered(t, srv, mp.recordSnapshot().ID, true)
 }
 
 // Usage sampling still running means the daemon is watching the runtime, so it is not idle.
@@ -903,7 +903,7 @@ func TestIdleSweepKeepsARuntimeWhileUsageSamplingRuns(t *testing.T) {
 
 	f.srv.idleCleanup.Sweep()
 
-	idleTestAssertRegistered(t, f.srv, mp.record.ID, true)
+	idleTestAssertRegistered(t, f.srv, mp.recordSnapshot().ID, true)
 	if got := sess.closeCount(); got != 0 {
 		t.Fatalf("close calls = %d, want 0", got)
 	}
@@ -915,9 +915,9 @@ func TestIdleSweepKeepsARuntimeWhileALifecycleMutationRuns(t *testing.T) {
 	f := newIdleFixture(t)
 	mp, sess := f.piRuntime(t, "agent_mutating", 2*time.Hour)
 
-	release := f.srv.beginLifecycleMutation(mp.record.ID)
+	release := f.srv.beginLifecycleMutation(mp.recordSnapshot().ID)
 	f.srv.idleCleanup.Sweep()
-	idleTestAssertRegistered(t, f.srv, mp.record.ID, true)
+	idleTestAssertRegistered(t, f.srv, mp.recordSnapshot().ID, true)
 	if got := sess.closeCount(); got != 0 {
 		t.Fatalf("close calls = %d, want 0", got)
 	}
@@ -927,7 +927,7 @@ func TestIdleSweepKeepsARuntimeWhileALifecycleMutationRuns(t *testing.T) {
 	f.srv.idleCleanup.Sweep()
 	f.clock.Advance(time.Hour)
 	f.srv.idleCleanup.Sweep()
-	idleTestAssertRegistered(t, f.srv, mp.record.ID, false)
+	idleTestAssertRegistered(t, f.srv, mp.recordSnapshot().ID, false)
 }
 
 // A lifecycle mutation that arrives while a runtime is being collected waits for the release, and
@@ -947,7 +947,7 @@ func TestLifecycleMutationWaitsForAnInFlightCollection(t *testing.T) {
 	waitForCondition(t, 2*time.Second, func() bool { return sess.closeCount() == 1 }, "the collection to start closing")
 
 	started := make(chan func(), 1)
-	go func() { started <- srv.beginLifecycleMutation(mp.record.ID) }()
+	go func() { started <- srv.beginLifecycleMutation(mp.recordSnapshot().ID) }()
 	select {
 	case <-started:
 		t.Fatal("the mutation started while the runtime was being collected")
@@ -966,10 +966,10 @@ func TestLifecycleMutationWaitsForAnInFlightCollection(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("the mutation never started after the collection released the runtime")
 	}
-	idleTestAssertRegistered(t, srv, mp.record.ID, false)
+	idleTestAssertRegistered(t, srv, mp.recordSnapshot().ID, false)
 	release()
 	srv.mu.Lock()
-	inFlight := srv.lifecycleMutations[mp.record.ID]
+	inFlight := srv.lifecycleMutations[mp.recordSnapshot().ID]
 	srv.mu.Unlock()
 	if inFlight != 0 {
 		t.Fatalf("lifecycle mutations in flight = %d, want 0", inFlight)
@@ -1050,7 +1050,7 @@ func TestRestartAfterACollectionResumesInsteadOfClosingTwice(t *testing.T) {
 	if len(seeded) != 1 || seeded[0].Item.Text != "keep me" {
 		t.Fatalf("seeded entries = %+v, want the conversation the user still sees", seeded)
 	}
-	idleTestAssertRegistered(t, srv, mp.record.ID, true)
+	idleTestAssertRegistered(t, srv, mp.recordSnapshot().ID, true)
 }
 
 // A prompt the daemon admitted through the real handler keeps the runtime: the sweep must not
@@ -1072,7 +1072,7 @@ func TestPromptAdmittedThroughTheHandlerKeepsTheRuntime(t *testing.T) {
 	waitForCondition(t, 2*time.Second, func() bool { return len(sess.promptedTexts()) == 1 }, "the handler to hand the prompt to the provider")
 
 	srv.idleCleanup.Sweep()
-	idleTestAssertRegistered(t, srv, mp.record.ID, true)
+	idleTestAssertRegistered(t, srv, mp.recordSnapshot().ID, true)
 	if got := sess.closeCount(); got != 0 {
 		t.Fatalf("close calls = %d, want 0", got)
 	}
@@ -1096,8 +1096,10 @@ func TestCascadeArchiveWaitsForAnInFlightIdleCollection(t *testing.T) {
 		t.Fatal(err)
 	}
 	child, sess := f.piRuntime(t, "agent_child", 2*time.Hour)
-	child.record.Labels = map[string]string{ParentAgentIDLabel: parent.ID}
-	if err := srv.store.UpsertAgent(child.record); err != nil {
+	childRec := child.mutateRecord(func(rec *store.AgentRecord) {
+		rec.Labels = map[string]string{ParentAgentIDLabel: parent.ID}
+	})
+	if err := srv.store.UpsertAgent(childRec); err != nil {
 		t.Fatal(err)
 	}
 	closeGate := make(chan struct{})
@@ -1134,7 +1136,7 @@ func TestCascadeArchiveWaitsForAnInFlightIdleCollection(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("the cascade never finished")
 	}
-	stored, err := srv.store.GetAgent(child.record.ID)
+	stored, err := srv.store.GetAgent(child.recordSnapshot().ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1165,7 +1167,7 @@ func TestHarnessSwitchWaitsForAnInFlightIdleCollection(t *testing.T) {
 	}()
 	waitForCondition(t, 2*time.Second, func() bool { return sess.closeCount() == 1 }, "the collection to start closing")
 
-	rec := mp.record
+	rec := mp.recordSnapshot()
 	switchDone := make(chan struct{})
 	go func() {
 		srv.switchAgentHarness(&rec, "opencode")
@@ -1243,7 +1245,7 @@ func TestWorkspaceTeardownWaitsForAnInFlightIdleCollection(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("the teardown never finished")
 	}
-	stored, err := srv.store.GetAgent(mp.record.ID)
+	stored, err := srv.store.GetAgent(mp.recordSnapshot().ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1273,7 +1275,7 @@ func TestIdleCollectionDoesNotResurrectAnArchivedRecord(t *testing.T) {
 	}()
 	waitForCondition(t, 2*time.Second, func() bool { return sess.closeCount() == 1 }, "the collection to start closing")
 
-	stored, err := srv.store.GetAgent(mp.record.ID)
+	stored, err := srv.store.GetAgent(mp.recordSnapshot().ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1288,7 +1290,7 @@ func TestIdleCollectionDoesNotResurrectAnArchivedRecord(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("the sweep never finished")
 	}
-	after, err := srv.store.GetAgent(mp.record.ID)
+	after, err := srv.store.GetAgent(mp.recordSnapshot().ID)
 	if err != nil {
 		t.Fatal(err)
 	}
