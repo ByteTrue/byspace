@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/ByteTrue/byspace/internal/agent/pi"
@@ -942,30 +941,17 @@ func (s *Server) handleSubscribeTerminal(ctx context.Context, sink frameSink, ra
 	// Output is buffered until the restore frames above have been written by the single sender
 	// below: the session's publishers run on their own goroutines, so writing straight from the
 	// callback lets a live chunk overtake the backlog it follows.
-	var bufMu sync.Mutex
-	var buffered []terminal.OutputEvent
-	signal := make(chan struct{}, 1)
-	unsubscribe, currentRevision := sess.Subscribe(func(ev terminal.OutputEvent) {
-		bufMu.Lock()
-		buffered = append(buffered, ev)
-		bufMu.Unlock()
-		select {
-		case signal <- struct{}{}:
-		default:
-		}
-	})
+	buffer := newTerminalOutputBuffer()
+	unsubscribe, currentRevision := sess.Subscribe(buffer.publish)
 	s.markTerminalDelivered(sink, req.TerminalID, currentRevision)
 	go func() {
 		// Bytes this client has been sent since its last snapshot. Node's
 		// outputBytesSinceSnapshot: it only decides anything at the moment backpressure appears, so
 		// it accumulates harmlessly while the client keeps draining.
 		var outputSinceSnapshot int64
-		for range signal {
+		for range buffer.signals() {
 			for {
-				bufMu.Lock()
-				batch := buffered
-				buffered = nil
-				bufMu.Unlock()
+				batch := buffer.take()
 				if len(batch) == 0 {
 					break
 				}
@@ -993,7 +979,7 @@ func (s *Server) handleSubscribeTerminal(ctx context.Context, sink frameSink, ra
 	}()
 	s.registerTerminalSubscription(sink, req.TerminalID, func() {
 		unsubscribe()
-		close(signal)
+		buffer.close()
 	})
 }
 

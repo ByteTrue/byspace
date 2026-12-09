@@ -40,6 +40,7 @@
 - Fixed agent reads returning a half-updated status, attention flag, title or usage when a turn finished during the read
 - Fixed a daemon crash when a turn ended as the provider process exited
 - Fixed an intermittent daemon shutdown crash when auto-naming started as the daemon closed
+- Fixed a daemon crash when a terminal delivered output to a viewer that had just been detached
 - Fixed `byspace chief config set --json` printing the Telegram token
 
 ## 0.32.0 - 2026-12-04
