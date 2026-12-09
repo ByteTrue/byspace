@@ -63,6 +63,9 @@ test.describe("Cross-provider model search", () => {
         await clickNewChat(page);
         await expectComposerVisible(page);
         await openModelPicker(page);
+        // The pane count decides the frame, so a provider that is still loading would move the
+        // width between this read and the search.
+        await expect(page.getByTestId(`model-provider-${STUDIO.id}`)).toBeVisible();
       });
       const restingWidth = await readModelPickerWidth(page);
 
