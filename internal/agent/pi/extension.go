@@ -185,12 +185,18 @@ type ExtensionOptions struct {
 // piToolGuard is injected into a tool-less session's extension. setActiveTools empties the
 // active set; the tool_call handler is the hard backstop for anything still reachable (tools a
 // script can call directly, nested calls).
+//
+// The narrowing starts at session_start, never while the extension is still loading: pi stubs
+// every action method with a thrower until the runtime is bound, so a load-time setActiveTools
+// fails the extension and the session process exits before its first turn.
 const piToolGuard = `  const byspaceDisableEveryTool = () => {
     if (typeof pi.setActiveTools === "function") {
       pi.setActiveTools([]);
     }
   };
-  byspaceDisableEveryTool();
+  pi.on("session_start", async () => {
+    byspaceDisableEveryTool();
+  });
   pi.on("before_agent_start", async () => {
     byspaceDisableEveryTool();
   });
@@ -205,6 +211,10 @@ const piToolGuard = `  const byspaceDisableEveryTool = () => {
 // set; the tool_call handler is the hard backstop for whatever is still reachable (a tool a
 // script calls directly, a nested call) and for every write outside the policy's paths. A blocked
 // call tells the model why and lets the run carry on, so a mis-step costs a step, not the run.
+//
+// The narrowing starts at session_start, never while the extension is still loading: pi stubs
+// every action method with a thrower until the runtime is bound, so a load-time setActiveTools
+// fails the extension and the session process exits before its first turn.
 func piToolPolicyGuard(policy ToolPolicy) (string, error) {
 	tools := []string{}
 	seen := map[string]bool{}
@@ -286,7 +296,9 @@ func piToolPolicyGuard(policy ToolPolicy) (string, error) {
       pi.setActiveTools(Array.from(byspacePolicyTools));
     }
   };
-  byspacePolicyApply();
+  pi.on("session_start", async () => {
+    byspacePolicyApply();
+  });
   pi.on("before_agent_start", async () => {
     byspacePolicyApply();
   });

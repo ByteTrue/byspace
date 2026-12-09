@@ -35,13 +35,31 @@ func TestIntegrationExtensionEnforcesTheDreamToolPolicy(t *testing.T) {
 
 const handlers = [];
 const active = [];
+// pi stubs every action method with a thrower until the runtime is bound, so a guard that
+// narrows the tools while the extension is still loading takes the session process down with it.
+let loading = true;
 const pi = {
   on: (name, handler) => handlers.push({ name, handler }),
   registerCommand: () => {},
   registerMcpServer: () => {},
-  setActiveTools: (names) => active.push(names),
+  setActiveTools: (names) => {
+    if (loading) {
+      throw new Error("Extension runtime not initialized. Action methods cannot be called during extension loading.");
+    }
+    active.push(names);
+  },
 };
-byspaceIntegration(pi);
+try {
+  byspaceIntegration(pi);
+} catch (error) {
+  console.log(JSON.stringify({ error: String(error && error.message ? error.message : error) }));
+  process.exit(0);
+}
+loading = false;
+const ctx = { sessionManager: { getEntries: () => [] }, ui: { notify: () => {} } };
+for (const entry of handlers.filter((candidate) => candidate.name === "session_start")) {
+  await entry.handler({}, ctx);
+}
 const guard = handlers.filter((entry) => entry.name === "tool_call").pop();
 const before = handlers.filter((entry) => entry.name === "before_agent_start").pop();
 if (!guard || !before) {
@@ -150,7 +168,7 @@ console.log(
 	}
 
 	if len(result.Active) != 2 {
-		t.Fatalf("setActiveTools calls = %v, want one at load and one before the agent starts", result.Active)
+		t.Fatalf("setActiveTools calls = %v, want one when the session starts and one before the agent starts", result.Active)
 	}
 	for _, names := range result.Active {
 		if len(names) != 3 || names[0] != "read" || names[1] != "write" || names[2] != "edit" {
