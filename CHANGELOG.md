@@ -5,6 +5,13 @@
      release and must find only versioned, dated headings. Move content under
      the next version heading when cutting a release. -->
 
+## 0.33.1 - 2026-12-09
+
+### Fixed
+
+- Fixed Chief checkpoints and Dream runs failing to start, which left an idle Chief session's memory unarchived
+- Fixed a throwaway Chief turn (the archiver, a Dream run, a temporary task) opening an agent tab that could no longer load
+
 ## 0.33.0 - 2026-12-09
 
 ### Added
