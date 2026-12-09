@@ -5,6 +5,43 @@
      release and must find only versioned, dated headings. Move content under
      the next version heading when cutting a release. -->
 
+## 0.33.0 - 2026-12-09
+
+### Added
+
+- Added MCP Hub to host settings, with independent Vision, Image and Web search tools and per-vendor API keys
+- Added `byspace mcp-hub config` and `byspace mcp-hub serve` to connect MCP Hub tools to an agent manually
+- Added automatic release of an idle Pi agent's provider process after an hour without activity, with a setting to turn it off; the next message resumes the same session
+- Added a Chief memory settings card for the idle window, timezone, Dream schedule and Dream model
+- Added Dream log, restore and prompt commands to Chief on Telegram and the CLI
+- Added Git versioning of Chief memory, so any Dream run can be undone
+- Added a Chief timezone setting for cron schedules, one-shot times and Dream, detected from the host by default
+- Added `byspace chief config get` and `byspace chief config set` for editing Chief settings from the CLI
+- Added a `my` skill that lets Chief inspect and change its own settings and keep session notes
+
+### Changed
+
+- Changed the default Dream interval from six hours to two hours
+- Changed Chief to save a checkpoint of a session when it goes idle or is compacted, instead of recording every message
+- Changed Chief to include its user profile and long-term memory in its instructions only after you customize them
+- Changed Chief sessions to reload their workspace instructions when they change or after 15 minutes idle
+- Changed the Chief workspace memory files; an existing Chief workspace keeps its current files until you delete them
+
+### Removed
+
+- Removed the first-run prompt that asked for your name, timezone and language in Chief
+- Removed the minimum journal entries threshold for Chief Dream runs
+
+### Fixed
+
+- Fixed an `archived project` error when creating a Workspace for a directory whose Project was archived
+- Fixed an agent session marked as failed after the daemon closed it on purpose
+- Fixed read-only requests such as viewing history starting a provider process for an idle agent
+- Fixed agent reads returning a half-updated status, attention flag, title or usage when a turn finished during the read
+- Fixed a daemon crash when a turn ended as the provider process exited
+- Fixed an intermittent daemon shutdown crash when auto-naming started as the daemon closed
+- Fixed `byspace chief config set --json` printing the Telegram token
+
 ## 0.32.0 - 2026-12-04
 
 ### Added
