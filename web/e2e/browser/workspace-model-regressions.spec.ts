@@ -744,6 +744,9 @@ test.describe("Worktree branch and session tab auto-naming", () => {
         client: daemonClient,
         previousWorkspaceId: seeded.workspaceId,
         projectDisplayName: seeded.projectDisplayName,
+        // Auto-naming replaces the workspace name once the generated title lands, so the header
+        // can hold either name here. The test checks it after the rename below.
+        assertHeader: false,
       });
       createdWorkspaceId = created.workspaceId;
       const targetWorkspaceId = createdWorkspaceId;
