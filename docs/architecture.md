@@ -89,6 +89,7 @@ not retain non-Git directories.
 | `internal/server/relay_runtime.go`                         | Outbound relay connection with E2E encryption               |
 | `internal/relay/`                                          | Relay rooms and frame routing                               |
 | `internal/schedule/`, `internal/server/schedule_runner.go` | Cron schedules and their daemon runner                      |
+| `internal/mcphub/`                                         | The MCP Hub, served over stdio by `byspace mcp-hub serve`   |
 
 ### Checkout observation and diff delivery
 
@@ -176,8 +177,18 @@ The Go CLI shares the `byspace` binary with the daemon and uses Docker-style com
 - `byspace permit allow/deny/ls`
 - `byspace provider ls/models`
 - `byspace worktree create/ls/archive`
+- `byspace mcp-hub serve/config`
 
-Communicates with the daemon via the same WebSocket protocol as the app.
+Communicates with the daemon via the same WebSocket protocol as the app, except `mcp-hub`, which never
+calls the daemon.
+
+### MCP Hub — `internal/mcphub`
+
+The [MCP Hub](glossary.md) is the stdio MCP server `byspace mcp-hub serve`, started by the agent, not
+the daemon. `internal/mcphub` holds the server and its tools, `internal/mcphub/config` the
+`$BYSPACE_HOME/mcp-hub.json` settings file, `internal/server/ws_mcp_hub.go` the settings page's
+`mcp_hub.config.*` RPCs, and `web/src/mcp-hub/` the settings page. Design and trade-offs:
+[ADR-0004](adr/0004-mcp-hub-over-stdio.md).
 
 ### Relay — `internal/relay`, `workers/relay`
 
@@ -395,6 +406,7 @@ $BYSPACE_HOME/
 ├── projects/icons/                             # Custom project icon images
 ├── schedules/                                  # Scheduled-agent definitions and runs
 ├── config.json                                 # Daemon config (mutable)
+├── mcp-hub.json                                # MCP Hub settings and credentials (owner-only)
 ├── daemon-keypair.json                         # Daemon identity for relay/E2EE
 ├── push-tokens.json                            # Mobile push tokens
 ├── byspace.sock / byspace.pid                      # Local IPC socket and pidfile

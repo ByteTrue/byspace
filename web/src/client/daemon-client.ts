@@ -2,6 +2,7 @@ import { ProviderSnapshotUpdates } from "./provider-snapshots/index.js";
 import { ConnectionSubscriptions, type TimelineSubscription } from "./connection/index.js";
 import type { z } from "zod";
 import type { AgentAttentionNotificationPayload } from "@/protocol/agent-attention-notification";
+import type { McpHubConfigSetRequest } from "@/protocol/mcp-hub/rpc-schemas";
 import {
   AgentCreateFailedStatusPayloadSchema,
   AgentCreatedStatusPayloadSchema,
@@ -3018,6 +3019,18 @@ export class DaemonClient {
         message: { type: "provider.acp.get_onboarding_prompt.request" },
       },
     );
+  }
+
+  getMcpHubConfig() {
+    return this.sendNamespacedCorrelatedSessionRequest<"mcp_hub.config.get.response">({
+      message: { type: "mcp_hub.config.get.request" },
+    });
+  }
+
+  setMcpHubConfig(update: Omit<McpHubConfigSetRequest, "type" | "requestId">) {
+    return this.sendNamespacedCorrelatedSessionRequest<"mcp_hub.config.set.response">({
+      message: { type: "mcp_hub.config.set.request", ...update },
+    });
   }
 
   managePiBackgroundTerminal(agentId: string, taskId?: string) {

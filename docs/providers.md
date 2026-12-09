@@ -226,6 +226,9 @@ The skill comes from `internal/server/skills/byspace/SKILL.md` and installs into
 `~/.claude/skills` when the user selects it; nothing is installed by default. A client that reads neither
 has no BySpace tools.
 
+Adapters do not deliver the [MCP Hub](glossary.md) either; see
+[ADR-0004](adr/0004-mcp-hub-over-stdio.md).
+
 Provider binaries are resolved from the daemon's `PATH` plus standard install locations, including Pi's
 managed `~/.pi/agent/bin` and `~/.pi/agents/bin`. A desktop app does not inherit the shell `PATH`, so a
 provider that works in a terminal can still be missing without the standard-location search.
