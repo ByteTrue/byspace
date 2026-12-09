@@ -180,7 +180,7 @@ func (s *Server) idleRuntimeEligibleLocked(mp *managedPi) bool {
 	if rec.LastStatus == "running" || mp.admittedPrompts > 0 {
 		return false
 	}
-	if mp.usageStop != nil || s.agentLoads[rec.ID] != nil || s.lifecycleMutations[rec.ID] > 0 {
+	if mp.usagePollingActive() || s.agentLoads[rec.ID] != nil || s.lifecycleMutations[rec.ID] > 0 {
 		return false
 	}
 	if turnID, _ := mp.session.ActiveTurn(); turnID != "" {
