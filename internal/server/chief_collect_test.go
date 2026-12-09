@@ -103,23 +103,30 @@ func (f *collectableChiefFixture) registered(rt collectableChiefRuntime) bool {
 // assertCollected is the contract every deliberate Chief collection has to meet: the runtime is
 // gone, its close was deliberate, and the session is closed rather than failed or asking for
 // attention.
+//
+// Unregistering is the collector's first step: it has to block new prompts before it closes
+// anything, and it cannot write "closed" until the session did close. A test that only watched the
+// registry can therefore be reading the record while the collection is still in progress, so wait
+// for the last thing the collector does before reading what it left behind.
 func (f *collectableChiefFixture) assertCollected(rt collectableChiefRuntime) {
 	f.t.Helper()
 	if f.registered(rt) {
 		f.t.Fatal("the runtime is still registered")
 	}
+	var stored store.AgentRecord
+	waitForCondition(f.t, 10*time.Second, func() bool {
+		rec, err := f.srv.store.GetAgent(rt.rec.ID)
+		if err != nil || rec == nil {
+			return false
+		}
+		stored = *rec
+		return stored.LastStatus == "closed"
+	}, "the stored record to be marked closed")
 	if got := rt.session.closeCount(); got != 1 {
 		f.t.Fatalf("close calls = %d, want 1", got)
 	}
 	if !rt.mp.closing.Load() {
 		f.t.Fatal("the close was not marked deliberate")
-	}
-	stored, err := f.srv.store.GetAgent(rt.rec.ID)
-	if err != nil {
-		f.t.Fatal(err)
-	}
-	if stored.LastStatus != "closed" {
-		f.t.Fatalf("stored status = %q, want closed", stored.LastStatus)
 	}
 	if stored.LastError != nil {
 		f.t.Fatalf("stored error = %v, want none", *stored.LastError)
