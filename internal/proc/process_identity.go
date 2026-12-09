@@ -1,6 +1,26 @@
 package proc
 
+import (
+	"strconv"
+	"strings"
+)
+
 var queryProcessIdentity = queryProcessIdentityPlatform
+
+// rootStartFromIdentity reads the root's start time back out of the identity a capture recorded,
+// so the tree stays anchored on the process the caller spawned even after its PID is recycled.
+// A missing or unparsable identity is not an anchor.
+func rootStartFromIdentity(identity string) (int64, bool) {
+	trimmed := strings.TrimSpace(identity)
+	if trimmed == "" {
+		return 0, false
+	}
+	value, err := strconv.ParseInt(trimmed, 10, 64)
+	if err != nil || value <= 0 {
+		return 0, false
+	}
+	return value, true
+}
 
 // CaptureProcessIdentity records the root's start identity. An empty value is not trusted by
 // shutdown: it means the process exited before capture or the platform query failed.

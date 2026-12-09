@@ -30,9 +30,10 @@ func cancelTree(cmd *exec.Cmd) {
 var createProcessSnapshot = windows.CreateToolhelp32Snapshot
 var listDescendants = descendants
 var terminateProcesses = killAll
+var processStartTime = procStartTime
 
 func killDescendants(pid int) {
-	pids, err := listDescendants(uint32(pid))
+	pids, err := listDescendants(uint32(pid), 0)
 	if err != nil {
 		return
 	}
@@ -50,7 +51,15 @@ func killAll(pids []uint32) {
 	}
 }
 
-func descendants(pid uint32) ([]uint32, error) {
+// descendants lists the tree hanging off pid. rootStart is the start time of the process the
+// tree was anchored on, or 0 when the caller has no anchor.
+//
+// The anchor is what keeps a recycled PID from hiding the tree. A PID belongs to the newest
+// process that claimed it, so a child older than the current holder cannot be that holder's; it
+// belongs to an earlier owner, and the only earlier owner this tree cares about is the root the
+// caller spawned. Such a child is kept when it was created after that root started, and every
+// child of a foreign holder is dropped.
+func descendants(pid uint32, rootStart int64) ([]uint32, error) {
 	var snap windows.Handle
 	var err error
 	// Windows documents ERROR_BAD_LENGTH as transient while processes are being created or exited.
@@ -80,24 +89,52 @@ func descendants(pid uint32) ([]uint32, error) {
 	seen := map[uint32]bool{pid: true}
 	queue := []uint32{pid}
 	for len(queue) > 0 {
-		p := queue[0]
+		parent := queue[0]
 		queue = queue[1:]
-		born, rootAlive := procStartTime(p)
-		for _, k := range kids[p] {
-			if seen[k] {
+		parentStart, parentResolves := processStartTime(parent)
+		for _, child := range kids[parent] {
+			if seen[child] {
 				continue
 			}
-			if rootAlive {
-				if t, ok := procStartTime(k); !ok || t < born {
+			if parent == pid && rootStart > 0 {
+				if !rootChildIsOurs(child, rootStart, parentStart, parentResolves) {
+					continue
+				}
+			} else if parentResolves {
+				// Deeper in the tree, or unanchored: a child must be newer than the parent it hangs
+				// off, which is what keeps a recycled PID out of the walk.
+				if childStart, readable := processStartTime(child); !readable || childStart < parentStart {
 					continue
 				}
 			}
-			seen[k] = true
-			out = append(out, k)
-			queue = append(queue, k)
+			seen[child] = true
+			out = append(out, child)
+			queue = append(queue, child)
 		}
 	}
 	return out, nil
+}
+
+// rootChildIsOurs reports whether a child of the root PID belongs to the tree anchored on
+// rootStart. holderStart is the start time of whatever holds the root PID now, when it resolves.
+func rootChildIsOurs(child uint32, rootStart, holderStart int64, holderResolves bool) bool {
+	childStart, readable := processStartTime(child)
+	switch {
+	case holderResolves && holderStart != rootStart:
+		// Somebody else owns the root PID now: only a child created while our root was alive can
+		// be ours, and none of them can belong to the new holder.
+		return readable && childStart >= rootStart && childStart < holderStart
+	case holderResolves:
+		// Our root still holds the PID, so a child is ours once its start time proves it was
+		// created after the root.
+		return readable && childStart >= rootStart
+	case readable:
+		return childStart >= rootStart
+	default:
+		// Nothing holds the root PID and the child's start time cannot be read: the PID was ours
+		// until the root exited, so its children are ours.
+		return true
+	}
 }
 
 func procStartTime(pid uint32) (int64, bool) {
