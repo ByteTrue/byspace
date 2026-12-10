@@ -5,6 +5,18 @@
      release and must find only versioned, dated headings. Move content under
      the next version heading when cutting a release. -->
 
+## 0.33.2 - 2026-12-10
+
+### Fixed
+
+- Fixed Windows agent shutdown leaving spawned processes running when the agent's process ID had been taken over by another process
+- Fixed a shutdown signal reaching an unrelated process when an agent's process ID had been taken over by another process
+- Fixed `byspace update` printing nothing while it looks up the latest release
+
+### Changed
+
+- Changed `byspace update` to say that nothing was installed when you are already on the latest release, to report the version it upgraded from and to, and to note that a running daemon keeps its version until it restarts
+
 ## 0.33.1 - 2026-12-09
 
 ### Fixed
