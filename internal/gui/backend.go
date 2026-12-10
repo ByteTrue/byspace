@@ -406,6 +406,9 @@ func (d *DaemonSupervisor) startInProcess() error {
 	// command construct a server too, and this writes to the real user skill homes.
 	srv.AutoUpdateInstalledSkills()
 	srv.SyncTerminalAgentHooks()
+	// The daemon's own update cadence: the periodic check and the idle watcher that relaunches it
+	// into an installed update. It reaches the release feed, so it starts here too.
+	srv.StartUpdateWatcher()
 
 	myPID := os.Getpid()
 	exeName := ""

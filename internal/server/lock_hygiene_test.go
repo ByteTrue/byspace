@@ -45,6 +45,8 @@ var selfLockingMethods = map[string]bool{
 	"broadcastWorkspaceRecords":     true,
 	"workspaceStatus":               true,
 	"HasActiveAgentWork":            true,
+	"workInProgress":                true,
+	"terminalProducedOutputWithin":  true,
 	// The schedule runner's turn helpers lock to read and stamp the agent record.
 	"runScheduledTurn":   true,
 	"scheduledTurnError": true,

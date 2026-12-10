@@ -433,6 +433,9 @@ func runServe(version string, args []string, stdout io.Writer) error {
 	srv.AutoUpdateInstalledSkills()
 	// Hook installation has the same constraint: it writes to the real agent config homes.
 	srv.SyncTerminalAgentHooks()
+	// The daemon's own update cadence: the periodic check and the idle watcher that relaunches it
+	// into an installed update. It reaches the release feed, so it starts here too.
+	srv.StartUpdateWatcher()
 	// Closed explicitly before a restart spawns its replacement, so the successor reads settled
 	// agent and terminal state instead of racing this process's teardown. The deferred call covers
 	// every other exit.

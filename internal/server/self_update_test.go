@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -25,6 +26,7 @@ type updateFeed struct {
 	version  string
 	served   []byte
 	checksum string
+	lookups  atomic.Int64
 }
 
 func startUpdateFeed(t *testing.T, version string, payload []byte) *updateFeed {
@@ -33,6 +35,7 @@ func startUpdateFeed(t *testing.T, version string, payload []byte) *updateFeed {
 	feed := &updateFeed{version: version, served: payload, checksum: hex.EncodeToString(sum[:])}
 	host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/feed" {
+			feed.lookups.Add(1)
 			_ = json.NewEncoder(w).Encode(selfupdate.Release{
 				Version: feed.version,
 				URL:     "https://example.invalid/releases/" + feed.version,

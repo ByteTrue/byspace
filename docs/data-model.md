@@ -214,6 +214,12 @@ snapshot so a mixed edit can apply its live subset and still name the paths that
     agentProfiles: AgentProfile[],        // named agent launch bundles; omitted means none
     cors: { allowedOrigins: string[] },
     relay: { enabled: boolean, endpoint: string, publicEndpoint: string, useTls: boolean, publicUseTls: boolean }, // new homes materialize enabled: false
+    update: {                      // the daemon's own update cadence; read on every pass
+      autoCheck: boolean,          // look the newest release up on a schedule; default true
+      autoDownload: boolean,       // a scheduled check installs what it finds; default true
+      idleAutoRestart: boolean,    // relaunch into an installed update once nothing is busy; default true
+      checkIntervalMinutes: number // default 360
+    },
     auth: { password: string }    // bcrypt hash, optional
   },
   app: {

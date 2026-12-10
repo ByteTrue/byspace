@@ -82,6 +82,11 @@ type Options struct {
 	// ChiefIdleSweepInterval overrides how often the server looks for Chief sessions that have gone
 	// idle. Zero keeps the one-minute default the chief bridge carries.
 	ChiefIdleSweepInterval time.Duration
+	// UpdateClock is the clock the daemon's own update cadence reads: the periodic check and the
+	// idle watcher that hands a pending restart to the process owner. Nil uses the wall clock.
+	UpdateClock func() time.Time
+	// UpdateWatchInterval overrides how often that cadence wakes. Zero keeps the five-second default.
+	UpdateWatchInterval time.Duration
 }
 
 type managedPi struct {
@@ -412,6 +417,10 @@ type Server struct {
 	update daemonUpdate
 	// updateExecutable is the binary an install replaces; empty resolves the running one.
 	updateExecutable string
+	// updateNow and updateWatchInterval are the clock and cadence the update watcher runs on.
+	updateNow           func() time.Time
+	updateWatchInterval time.Duration
+	updateWatchOnce     sync.Once
 	// notifiedChildren records which (child, reason) pairs already prompted their parent.
 	notifiedChildren   map[string]bool
 	notifiedChildrenMu sync.Mutex
@@ -504,6 +513,8 @@ func New(opts Options) (*Server, error) {
 		providerCatalogs:       make(map[string]*providerCatalog),
 		controlRequests:        make(chan ControlRequest, 1),
 		update:                 daemonUpdate{phase: updatePhaseIdle},
+		updateNow:              opts.UpdateClock,
+		updateWatchInterval:    opts.UpdateWatchInterval,
 		homeDir:                homeDir,
 		listenAddr:             opts.ListenAddr,
 		relay:                  newRelayRuntime(RelayConfig{}),

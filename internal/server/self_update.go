@@ -42,6 +42,12 @@ type daemonUpdate struct {
 	busy           bool
 	installed      string
 	pendingRestart bool
+	// restartHandedOff marks that the idle watcher has already asked the process owner to restart.
+	restartHandedOff bool
+	// lastBusyAt is when the idle watcher last saw work in progress.
+	lastBusyAt time.Time
+	// lastCheckAt is when the daemon last ran its own periodic check.
+	lastCheckAt    time.Time
 	latest         string
 	phase          string
 	downloaded     int64
@@ -230,6 +236,9 @@ func (s *Server) recordUpdateInstalled(version string) {
 	defer s.update.mu.Unlock()
 	s.update.installed = version
 	s.update.pendingRestart = true
+	// A new executable is a new pending restart, even when an earlier one was already handed off:
+	// the owner may have failed to relaunch, and this install would otherwise never be applied.
+	s.update.restartHandedOff = false
 	s.update.latest = version
 }
 
