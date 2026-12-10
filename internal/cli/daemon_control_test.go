@@ -253,7 +253,7 @@ func TestReloadAsksTheDaemonAndRendersItsReport(t *testing.T) {
 		t.Fatalf("reload failed (code %d): %s", code, errOut.String())
 	}
 
-	for _, want := range []string{"restart required (1)", "  daemon.listen"} {
+	for _, want := range []string{"restart required (1)", "  daemon.listen", "restart pending", "next idle moment"} {
 		if !strings.Contains(out.String(), want) {
 			t.Fatalf("output = %q, want it to render %q", out.String(), want)
 		}

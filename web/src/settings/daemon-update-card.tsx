@@ -66,9 +66,10 @@ function describeUpdateState(
     return t("settings.host.daemon.update.loading");
   }
   if (state.pendingRestart) {
-    return t("settings.host.daemon.update.pendingRestart", {
-      version: state.installedVersion ?? "",
-    });
+    // A restart with nothing installed is a configuration change a reload scheduled.
+    return state.installedVersion
+      ? t("settings.host.daemon.update.pendingRestart", { version: state.installedVersion })
+      : t("settings.host.daemon.update.pendingRestartConfig");
   }
   if (state.updateAvailable) {
     return t("settings.host.daemon.update.available", { version: state.latestVersion ?? "" });

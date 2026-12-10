@@ -2958,6 +2958,7 @@ export const en = {
           restarting: "Restarting...",
           loading: "Reading this daemon's update state...",
           pendingRestart: "Version {{version}} is installed. Restart to run it.",
+          pendingRestartConfig: "A configuration change is waiting for a restart.",
           available: "Version {{version}} is available.",
           upToDate: "This daemon is up to date.",
           offline: "This daemon is offline.",

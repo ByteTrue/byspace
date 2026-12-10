@@ -111,6 +111,20 @@ describe("DaemonUpdateCard", () => {
     cleanup();
   });
 
+  it("renders a configuration-driven pending restart, which has no installed version", async () => {
+    const fake = createFakeDaemonUpdate({
+      state: { ...runningState, pendingRestart: true, updateAvailable: false },
+      checkAndInstall: (requestId) =>
+        Promise.resolve({ requestId, installed: false, refusal: null, state: runningState }),
+    });
+    renderCard(fake);
+
+    await waitFor(() =>
+      expect(screen.getByText("A configuration change is waiting for a restart.")).toBeDefined(),
+    );
+    expect(screen.getByTestId("host-page-update-restart-button")).toBeDefined();
+  });
+
   it("triggers the daemon's one check-and-install operation and renders the pending restart it returns", async () => {
     const fake = createFakeDaemonUpdate({
       state: runningState,

@@ -51,6 +51,23 @@ func TestConfigReloadReportMatchesPrefixes(t *testing.T) {
 	}
 }
 
+// The default shell and the daemon password are read from the store on every use, so a reload
+// applies them; reporting them as restart-required would schedule a restart nobody needs.
+func TestConfigReloadReportTreatsPerRequestSettingsAsReloadable(t *testing.T) {
+	// An empty BYSPACE_PASSWORD is how a shell clears the variable, and it owns nothing.
+	t.Setenv("BYSPACE_PASSWORD", "")
+	report := configReloadReport(nil, nil, []string{
+		"daemon.terminalDefaultShell",
+		"daemon.auth.password",
+	})
+	if applied := report["appliedPaths"].([]string); len(applied) != 2 {
+		t.Fatalf("applied = %v", applied)
+	}
+	if restart := report["restartRequiredPaths"].([]string); len(restart) != 0 {
+		t.Fatalf("restart = %v", restart)
+	}
+}
+
 // Only paths whose values actually changed are reported; touching a setting and saving the same
 // value must not claim it was applied.
 func TestDiffConfigPathsOnlyChanged(t *testing.T) {

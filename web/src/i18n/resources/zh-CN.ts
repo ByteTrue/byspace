@@ -2901,6 +2901,7 @@ export const zhCN: TranslationResources = {
           restarting: "正在重启…",
           loading: "正在读取此 Daemon 的更新状态…",
           pendingRestart: "已安装 {{version}}，重启后生效。",
+          pendingRestartConfig: "配置已更改，重启后生效。",
           available: "有新版本 {{version}} 可用。",
           upToDate: "此 Daemon 已是最新版本。",
           offline: "此 Daemon 已离线。",

@@ -13,6 +13,7 @@ import (
 
 	"github.com/ByteTrue/byspace/internal/daemon"
 	"github.com/ByteTrue/byspace/internal/home"
+	"github.com/ByteTrue/byspace/internal/server"
 )
 
 // runDaemonReload re-reads config.json inside the running daemon.
@@ -43,8 +44,33 @@ func runDaemonReload(args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
+	// A restart the reload scheduled runs at the daemon's next idle moment unless the user turned
+	// idle auto-restart off. The command says which, so nobody is surprised by a restart.
+	restartHint := func() string {
+		const restartNow = "byspace restart restarts now"
+		if err := sendSessionReq(ctx, ws, map[string]any{
+			"type":      "get_daemon_config_request",
+			"requestId": "cli_reload_config",
+		}); err != nil {
+			return restartNow
+		}
+		configPayload, configErr := waitSessionResp(ctx, ws, "get_daemon_config_response", "")
+		if configErr != nil {
+			return restartNow
+		}
+		config, _ := configPayload["config"].(map[string]any)
+		stored, _ := config["update"].(map[string]any)
+		if server.ResolveUpdatePreferences(stored).IdleAutoRestart {
+			return "it runs at the next idle moment (" + restartNow + ")"
+		}
+		return "idle auto-restart is off, so run byspace restart to apply it"
+	}
+
 	printPathList(stdout, "applied", payload["appliedPaths"])
 	printPathList(stdout, "restart required", payload["restartRequiredPaths"])
+	if len(asStringSlice(payload["restartRequiredPaths"])) > 0 {
+		fmt.Fprintf(stdout, "  restart pending — %s\n", restartHint())
+	}
 	printPathList(stdout, "overridden by the environment", payload["overrideControlledPaths"])
 	if len(asStringSlice(payload["appliedPaths"])) == 0 &&
 		len(asStringSlice(payload["restartRequiredPaths"])) == 0 &&
