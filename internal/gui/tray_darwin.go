@@ -17,26 +17,21 @@ static NSStatusItem *gStatusItem = nil;
 static NSMenuItem *gVersionItem = nil;
 static NSMenuItem *gDaemonItem = nil;
 static NSMenuItem *gUpdateItem = nil;
-static int gUpdateAction = 0;
 
 static void handleOpen(id self, SEL _cmd, id sender) {
 	byspaceTrayAction(1);
 }
 
-static void handleUpdate(id self, SEL _cmd, id sender) {
-	if (gUpdateAction == 1) {
-		byspaceTrayAction(2);
-	} else if (gUpdateAction == 2) {
-		byspaceTrayAction(3);
-	}
+static void handleRestart(id self, SEL _cmd, id sender) {
+	byspaceTrayAction(2);
 }
 
 static void handleCheck(id self, SEL _cmd, id sender) {
-	byspaceTrayAction(4);
+	byspaceTrayAction(3);
 }
 
 static void handleQuit(id self, SEL _cmd, id sender) {
-	byspaceTrayAction(5);
+	byspaceTrayAction(4);
 }
 
 static void handleOpenURLs(id self, SEL _cmd, NSApplication *app, NSArray<NSURL *> *urls) {
@@ -53,7 +48,7 @@ static id createTrayDelegate(void) {
 	if (cls == nil) {
 		cls = objc_allocateClassPair([NSObject class], "BySpaceTrayDelegate", 0);
 		class_addMethod(cls, @selector(onOpen:), (IMP)handleOpen, "v@:@");
-		class_addMethod(cls, @selector(onUpdate:), (IMP)handleUpdate, "v@:@");
+		class_addMethod(cls, @selector(onRestart:), (IMP)handleRestart, "v@:@");
 		class_addMethod(cls, @selector(onCheck:), (IMP)handleCheck, "v@:@");
 		class_addMethod(cls, @selector(onQuit:), (IMP)handleQuit, "v@:@");
 		class_addMethod(cls, @selector(application:openURLs:), (IMP)handleOpenURLs, "v@:@@");
@@ -62,16 +57,15 @@ static id createTrayDelegate(void) {
 	return [[cls alloc] init];
 }
 
-static void byspaceTrayUpdate(const char *daemonLabel, const char *updateLabel, int updateAction) {
+static void byspaceTrayUpdate(const char *daemonLabel, const char *updateLabel) {
 	NSString *dStr = daemonLabel ? [NSString stringWithUTF8String:daemonLabel] : @"";
 	NSString *uStr = updateLabel ? [NSString stringWithUTF8String:updateLabel] : @"";
 	dispatch_async(dispatch_get_main_queue(), ^{
 		if (gDaemonItem != nil && dStr != nil) {
 			[gDaemonItem setTitle:dStr];
 		}
-		gUpdateAction = updateAction;
 		if (gUpdateItem != nil) {
-			if (updateAction == 0 || uStr == nil || [uStr length] == 0) {
+			if ([uStr length] == 0) {
 				[gUpdateItem setHidden:YES];
 			} else {
 				[gUpdateItem setTitle:uStr];
@@ -128,7 +122,7 @@ static void byspaceTrayRun(const void *iconBytes, int iconLen, const char *versi
 		NSMenu *menu = [[NSMenu alloc] initWithTitle:@"BySpace"];
 		[menu setAutoenablesItems:NO];
 
-		NSMenuItem *openItem = [[NSMenuItem alloc] initWithTitle:@"Open BySpace" action:@selector(onOpen:) keyEquivalent:@""];
+		NSMenuItem *openItem = [[NSMenuItem alloc] initWithTitle:@"Open interface" action:@selector(onOpen:) keyEquivalent:@""];
 		[openItem setTarget:delegate];
 		[openItem setEnabled:YES];
 		[menu addItem:openItem];
@@ -147,21 +141,27 @@ static void byspaceTrayRun(const void *iconBytes, int iconLen, const char *versi
 		[menu addItem:dItem];
 		gDaemonItem = dItem;
 
-		NSMenuItem *uItem = [[NSMenuItem alloc] initWithTitle:@"" action:@selector(onUpdate:) keyEquivalent:@""];
-		[uItem setTarget:delegate];
-		[uItem setEnabled:YES];
+		// The daemon's update state, rendered. It is never an action: the menu's actions all ask
+		// the daemon.
+		NSMenuItem *uItem = [[NSMenuItem alloc] initWithTitle:@"" action:nil keyEquivalent:@""];
+		[uItem setEnabled:NO];
 		[uItem setHidden:YES];
 		[menu addItem:uItem];
 		gUpdateItem = uItem;
 
-		NSMenuItem *checkItem = [[NSMenuItem alloc] initWithTitle:@"Check for Updates…" action:@selector(onCheck:) keyEquivalent:@""];
+		NSMenuItem *checkItem = [[NSMenuItem alloc] initWithTitle:@"Check for updates" action:@selector(onCheck:) keyEquivalent:@""];
 		[checkItem setTarget:delegate];
 		[checkItem setEnabled:YES];
 		[menu addItem:checkItem];
 
+		NSMenuItem *restartItem = [[NSMenuItem alloc] initWithTitle:@"Restart now" action:@selector(onRestart:) keyEquivalent:@""];
+		[restartItem setTarget:delegate];
+		[restartItem setEnabled:YES];
+		[menu addItem:restartItem];
+
 		[menu addItem:[NSMenuItem separatorItem]];
 
-		NSMenuItem *quitItem = [[NSMenuItem alloc] initWithTitle:@"Quit BySpace" action:@selector(onQuit:) keyEquivalent:@"q"];
+		NSMenuItem *quitItem = [[NSMenuItem alloc] initWithTitle:@"Quit" action:@selector(onQuit:) keyEquivalent:@"q"];
 		[quitItem setTarget:delegate];
 		[quitItem setEnabled:YES];
 		[menu addItem:quitItem];
@@ -205,18 +205,14 @@ func byspaceTrayAction(action C.int) {
 			go cb.onOpen()
 		}
 	case 2:
-		if cb.onDownload != nil {
-			go cb.onDownload()
-		}
-	case 3:
 		if cb.onRestart != nil {
 			go cb.onRestart()
 		}
-	case 4:
+	case 3:
 		if cb.onCheck != nil {
 			go cb.onCheck()
 		}
-	case 5:
+	case 4:
 		if cb.onQuit != nil {
 			go cb.onQuit()
 		}
@@ -271,21 +267,20 @@ func updatePlatformTray(st trayViewState) {
 	}
 	dStr := C.CString(st.daemonLabel)
 	uStr := C.CString(st.updateLabel)
-	C.byspaceTrayUpdate(dStr, uStr, C.int(st.updateAction))
+	C.byspaceTrayUpdate(dStr, uStr)
 	C.free(unsafe.Pointer(dStr))
 	C.free(unsafe.Pointer(uStr))
 }
 
 func stopPlatformTray() {
+	// Taken out under the lock so two stops cannot both close it: Quit asks the daemon to stop and
+	// stops the tray itself, and the daemon's answer arrives on the control goroutine.
 	darwinTrayMu.Lock()
 	ch := darwinStopChan
+	darwinStopChan = nil
 	darwinTrayMu.Unlock()
 	if ch != nil {
-		select {
-		case <-ch:
-		default:
-			close(ch)
-		}
+		close(ch)
 	}
 	if os.Getenv("BYSPACE_E2E") == "1" || os.Getenv("BYSPACE_HEADLESS_TRAY") == "1" {
 		return

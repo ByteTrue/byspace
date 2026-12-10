@@ -19,7 +19,6 @@ func TestDesktopSettingsAPIGetAndPost(t *testing.T) {
 		},
 		func() { takeOverCalled = true },
 		nil,
-		nil,
 	)
 
 	getRec := httptest.NewRecorder()
@@ -53,43 +52,4 @@ func TestDesktopSettingsAPIGetAndPost(t *testing.T) {
 	if !body.Desktop || body.Settings.KeepAwake != "display" || !body.Settings.NoAutoDownload {
 		t.Fatalf("unexpected response body: %+v", body)
 	}
-}
-
-func TestDesktopSettingsRestartToUpdateInvokesAutoRelaunch(t *testing.T) {
-	homeDir := t.TempDir()
-	relaunchCh := make(chan struct{}, 1)
-	updater := &ClientUpdater{
-		Version: "0.20.2",
-		HomeDir: homeDir,
-		AutoRelaunch: func() {
-			select {
-			case relaunchCh <- struct{}{}:
-			default:
-			}
-		},
-	}
-	handler := withDesktopSettingsAPI(
-		http.NotFoundHandler(),
-		homeDir,
-		func() DaemonHostStatus {
-			return DaemonHostStatus{InProcess: true, Healthy: true, Addr: "127.0.0.1:6777"}
-		},
-		nil,
-		updater,
-		nil,
-	)
-
-	rec := httptest.NewRecorder()
-	handler.ServeHTTP(
-		rec,
-		httptest.NewRequest(
-			http.MethodPost,
-			"/_byspace/desktop/settings",
-			strings.NewReader(`{"restartToUpdate":true}`),
-		),
-	)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("POST returned %d: %s", rec.Code, rec.Body.String())
-	}
-	<-relaunchCh
 }

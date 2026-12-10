@@ -80,19 +80,6 @@ func TestDaemonSupervisorAttachesAndTakesOverOnExit(t *testing.T) {
 		addr, sup.OwnsInProcessDaemon(), ProbeDaemonHealth(addr))
 }
 
-func TestIdleAtRequiresNoActiveAgentsAndSettleElapsed(t *testing.T) {
-	now := time.Now()
-	if IdleAt(true, now, now, 10*time.Second) {
-		t.Fatal("must not be idle while an agent is running")
-	}
-	if IdleAt(false, now.Add(-5*time.Second), now, 10*time.Second) {
-		t.Fatal("must not be idle before the 10s settle window has elapsed")
-	}
-	if !IdleAt(false, now.Add(-11*time.Second), now, 10*time.Second) {
-		t.Fatal("expected idle once agents finished >10s ago")
-	}
-}
-
 func TestDesktopSettingsDefaultsAndPersistence(t *testing.T) {
 	dir := t.TempDir()
 	def := LoadDesktopSettings(dir)
@@ -112,19 +99,6 @@ func TestDesktopSettingsDefaultsAndPersistence(t *testing.T) {
 	}
 	if got.EffectiveKeepAwake() != "system" {
 		t.Fatalf("expected default EffectiveKeepAwake=system, got %s", got.EffectiveKeepAwake())
-	}
-}
-
-func TestClientUpdaterNeverDownloadsSameOrOlderVersion(t *testing.T) {
-	u := &ClientUpdater{
-		Version: "0.23.1",
-		HomeDir: t.TempDir(),
-		state:   "latest",
-	}
-	// Calling DownloadFound when state is "latest" (or when no newer release exists) must be a no-op.
-	u.DownloadFound()
-	if st, _ := u.State(); st != "latest" {
-		t.Fatalf("expected state to remain 'latest', got %q", st)
 	}
 }
 

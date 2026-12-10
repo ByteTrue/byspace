@@ -36,11 +36,10 @@ const (
 	tpmReturnCmd   = 0x0100
 	tpmNonotify    = 0x0080
 
-	cmdOpen     = 1001
-	cmdDownload = 1002
-	cmdRestart  = 1003
-	cmdCheck    = 1004
-	cmdQuit     = 1005
+	cmdOpen    = 1001
+	cmdRestart = 1002
+	cmdCheck   = 1003
+	cmdQuit    = 1004
 )
 
 type notifyIconDataW struct {
@@ -252,18 +251,17 @@ func showWinTrayMenu(hwnd uintptr) {
 	}
 	defer procDestroyMenu.Call(hMenu)
 
-	appendMenuItem(hMenu, mfString, cmdOpen, "Open BySpace")
+	appendMenuItem(hMenu, mfString, cmdOpen, "Open interface")
 	procAppendMenuW.Call(hMenu, mfSeparator, 0, 0)
 	appendMenuItem(hMenu, mfString|mfGrayed|mfDisabled, 0, "Version "+st.version)
 	appendMenuItem(hMenu, mfString|mfGrayed|mfDisabled, 0, st.daemonLabel)
-	if st.updateAction == 1 && st.updateLabel != "" {
-		appendMenuItem(hMenu, mfString, cmdDownload, st.updateLabel)
-	} else if st.updateAction == 2 && st.updateLabel != "" {
-		appendMenuItem(hMenu, mfString, cmdRestart, st.updateLabel)
+	if st.updateLabel != "" {
+		appendMenuItem(hMenu, mfString|mfGrayed|mfDisabled, 0, st.updateLabel)
 	}
-	appendMenuItem(hMenu, mfString, cmdCheck, "Check for Updates…")
+	appendMenuItem(hMenu, mfString, cmdCheck, "Check for updates")
+	appendMenuItem(hMenu, mfString, cmdRestart, "Restart now")
 	procAppendMenuW.Call(hMenu, mfSeparator, 0, 0)
-	appendMenuItem(hMenu, mfString, cmdQuit, "Quit BySpace")
+	appendMenuItem(hMenu, mfString, cmdQuit, "Quit")
 
 	var pt point
 	procGetCursorPos.Call(uintptr(unsafe.Pointer(&pt)))
@@ -281,10 +279,6 @@ func showWinTrayMenu(hwnd uintptr) {
 	case cmdOpen:
 		if cb.onOpen != nil {
 			go cb.onOpen()
-		}
-	case cmdDownload:
-		if cb.onDownload != nil {
-			go cb.onDownload()
 		}
 	case cmdRestart:
 		if cb.onRestart != nil {

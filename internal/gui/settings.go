@@ -5,16 +5,12 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"time"
 
 	"github.com/ByteTrue/byspace/internal/gui/awake"
 	"github.com/ByteTrue/byspace/internal/home"
 )
 
-const (
-	desktopSettingsFile = "desktop.json"
-	IdleSettle          = 10 * time.Second
-)
+const desktopSettingsFile = "desktop.json"
 
 var ValidUpdateEveries = []int{30, 60, 360, 1440}
 
@@ -66,16 +62,4 @@ func SaveDesktopSettings(homeDir string, s DesktopSettings) error {
 		return err
 	}
 	return home.WriteAtomic(filepath.Join(homeDir, desktopSettingsFile), append(b, '\n'), 0o600)
-}
-
-// IdleAt reports whether a staged update can safely auto-restart at now without interrupting
-// active agents or a recent turn transition (settle window).
-func IdleAt(agentBusy bool, lastBusy, now time.Time, settle time.Duration) bool {
-	if agentBusy {
-		return false
-	}
-	if !lastBusy.IsZero() && now.Sub(lastBusy) < settle {
-		return false
-	}
-	return true
 }

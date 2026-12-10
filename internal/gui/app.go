@@ -33,26 +33,21 @@ var trayIconPNG []byte
 var trayTemplatePNG []byte
 
 type trayCallbacks struct {
-	onOpen     func()
-	onOpenURL  func(url string)
-	onDownload func()
-	onRestart  func()
-	onCheck    func()
-	onQuit     func()
+	onOpen    func()
+	onOpenURL func(url string)
+	onRestart func()
+	onCheck   func()
+	onQuit    func()
 }
 
 type trayViewState struct {
-	version      string
-	daemonLabel  string
-	updateLabel  string
-	updateAction int // 0 = hidden, 1 = download, 2 = restart
+	version     string
+	daemonLabel string
+	// updateLabel is the daemon's update state, rendered; it is never an action.
+	updateLabel string
 }
 
-func buildDesktopStatusPayload(homeDir string, daemonSt DaemonHostStatus, updater *ClientUpdater) map[string]any {
-	var upd UpdateStatusSnapshot
-	if updater != nil {
-		upd = updater.Status()
-	}
+func buildDesktopStatusPayload(homeDir string, daemonSt DaemonHostStatus) map[string]any {
 	prefs := LoadDesktopSettings(homeDir)
 	prefs.KeepAwake = string(prefs.EffectiveKeepAwake())
 	prefs.UpdateEvery = prefs.EffectiveUpdateEvery()
@@ -66,9 +61,6 @@ func buildDesktopStatusPayload(homeDir string, daemonSt DaemonHostStatus, update
 		"configFolder":     selfupdate.TildePath(homeDir),
 		"configFolderFull": homeDir,
 		"cliStatus":        selfupdate.ReadCLIStatus(),
-		"update":           upd,
-		"updateState":      upd.State,
-		"latestVersion":    upd.LatestVersion,
 	}
 }
 
@@ -77,7 +69,6 @@ func withDesktopSettingsAPI(
 	homeDir string,
 	daemonStatus func() DaemonHostStatus,
 	onTakeOver func(),
-	updater *ClientUpdater,
 	onOpenConfigFolder func(),
 ) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -99,7 +90,7 @@ func withDesktopSettingsAPI(
 		}
 		switch r.Method {
 		case http.MethodGet:
-			_ = json.NewEncoder(w).Encode(buildDesktopStatusPayload(homeDir, readDaemonStatus(), updater))
+			_ = json.NewEncoder(w).Encode(buildDesktopStatusPayload(homeDir, readDaemonStatus()))
 			return
 		case http.MethodPost:
 			current := LoadDesktopSettings(homeDir)
@@ -113,9 +104,6 @@ func withDesktopSettingsAPI(
 				LinkCLI          bool    `json:"linkCLI"`
 				AddCLIToPath     bool    `json:"addCLIToPath"`
 				OpenConfigFolder bool    `json:"openConfigFolder"`
-				CheckForUpdates  bool    `json:"checkForUpdates"`
-				DownloadUpdate   bool    `json:"downloadUpdate"`
-				RestartToUpdate  bool    `json:"restartToUpdate"`
 				TakeOverDaemon   bool    `json:"takeOverDaemon"`
 				CreateBackup     bool    `json:"createBackup"`
 			}
@@ -158,23 +146,7 @@ func withDesktopSettingsAPI(
 			if patch.CreateBackup {
 				_, _, _ = backup.Snapshot(homeDir)
 			}
-			if updater != nil {
-				if patch.CheckForUpdates {
-					go updater.Check(false)
-				} else if patch.DownloadUpdate {
-					updater.DownloadFound()
-				} else if patch.RestartToUpdate && updater.AutoRelaunch != nil {
-					go updater.AutoRelaunch()
-				} else {
-					if patch.NoAutoDownload != nil && !*patch.NoAutoDownload {
-						updater.DownloadFound()
-					}
-					if patch.AutoRestart != nil && *patch.AutoRestart {
-						go updater.AutoTick()
-					}
-				}
-			}
-			_ = json.NewEncoder(w).Encode(buildDesktopStatusPayload(homeDir, readDaemonStatus(), updater))
+			_ = json.NewEncoder(w).Encode(buildDesktopStatusPayload(homeDir, readDaemonStatus()))
 			return
 		default:
 			w.WriteHeader(http.StatusMethodNotAllowed)
@@ -185,7 +157,7 @@ func withDesktopSettingsAPI(
 // NewStandaloneSettingsHandler builds a /_byspace/desktop/settings handler for a standalone
 // `byspace serve` daemon process so the Local Web Settings screen works even when launched
 // directly via `byspace serve`.
-func NewStandaloneSettingsHandler(homeDir, version, listenAddr string, hasActiveWork func() bool, requestRestart func(reason string)) (http.Handler, func()) {
+func NewStandaloneSettingsHandler(homeDir, version, listenAddr string, hasActiveWork func() bool) (http.Handler, func()) {
 	bgCtx, cancelBg := context.WithCancel(context.Background())
 
 	var busyMu sync.Mutex
@@ -218,30 +190,6 @@ func NewStandaloneSettingsHandler(homeDir, version, listenAddr string, hasActive
 		go backup.StartPeriodic(bgCtx, homeDir)
 	}
 
-	var relaunchOnce sync.Once
-	updater := &ClientUpdater{
-		Version: version,
-		HomeDir: homeDir,
-		IsIdle: func() bool {
-			busy, last := false, time.Time{}
-			if isBusy != nil {
-				busy, last = isBusy()
-			}
-			return IdleAt(busy, last, time.Now(), IdleSettle)
-		},
-	}
-	updater.AutoRelaunch = func() {
-		relaunchOnce.Do(func() {
-			if !updater.InstallStaged() {
-				return
-			}
-			if requestRestart != nil {
-				requestRestart("desktop_update")
-			}
-		})
-	}
-	updater.Start()
-
 	dialAddr := daemon.DialAddress(listenAddr)
 	statusFn := func() DaemonHostStatus {
 		return DaemonHostStatus{
@@ -256,12 +204,10 @@ func NewStandaloneSettingsHandler(homeDir, version, listenAddr string, hasActive
 		homeDir,
 		statusFn,
 		nil,
-		updater,
 		func() { _ = openFolder(homeDir) },
 	)
 	cleanup := func() {
 		cancelBg()
-		updater.Stop()
 	}
 	return h, cleanup
 }
@@ -353,15 +299,14 @@ func Run(version string, showMain bool, initialLink string) error {
 		os.Exit(0)
 	}
 
-	var updater *ClientUpdater
-	triggerRelaunch := func(reopenWeb bool) {
-		relaunchOnce.Do(func() {
-			sup.StopExternalDaemon()
-			if updater == nil || !updater.InstallAndRelaunch(reopenWeb) {
-				return
-			}
-			exitForRelaunch()
-		})
+	// The tray's side of the daemon API: every menu action asks the daemon through it.
+	client := &daemonClient{
+		addr: func() string {
+			sup.mu.Lock()
+			defer sup.mu.Unlock()
+			return sup.Addr
+		},
+		homeDir: homeDir,
 	}
 
 	sup.SetControlHandler(func(req server.ControlRequest) {
@@ -389,44 +334,27 @@ func Run(version string, showMain bool, initialLink string) error {
 	}
 	syncTray := func() {
 		st := sup.Status()
-		var updState, updVer string
-		if updater != nil {
-			updState, updVer = updater.State()
+		trayMu.Lock()
+		label := curTray.updateLabel
+		trayMu.Unlock()
+		// Reading the state the daemon holds is not a check: the periodic check belongs to the
+		// daemon, and a daemon that cannot be reached leaves the last line on screen.
+		if state, err := client.UpdateState(context.Background()); err == nil {
+			label = trayUpdateLabel(state)
 		}
 		trayMu.Lock()
 		curTray.daemonLabel = formatDaemonTrayLabel(st)
-		switch updState {
-		case "found":
-			curTray.updateLabel = "Download update v" + updVer
-			curTray.updateAction = 1
-		case "ready":
-			curTray.updateLabel = "Restart to update to v" + updVer
-			curTray.updateAction = 2
-		default:
-			curTray.updateLabel = ""
-			curTray.updateAction = 0
-		}
+		curTray.updateLabel = label
 		snap := curTray
 		trayMu.Unlock()
 		updatePlatformTray(snap)
 	}
-
-	updater = &ClientUpdater{
-		Version: version,
-		HomeDir: homeDir,
-		OnFound: func(_ string) {
-			syncTray()
-		},
-		OnReady: func(_ string) {
-			syncTray()
-		},
-		IsIdle: func() bool {
-			agentBusy, lastBusy := sup.BusyState()
-			return IdleAt(agentBusy, lastBusy, time.Now(), IdleSettle)
-		},
-		AutoRelaunch: func() {
-			triggerRelaunch(false)
-		},
+	renderUpdateLabel := func(label string) {
+		trayMu.Lock()
+		curTray.updateLabel = label
+		snap := curTray
+		trayMu.Unlock()
+		updatePlatformTray(snap)
 	}
 
 	sup.DesktopSettingsHandler = withDesktopSettingsAPI(
@@ -437,14 +365,12 @@ func Run(version string, showMain bool, initialLink string) error {
 			sup.TakeOver()
 			syncTray()
 		},
-		updater,
 		func() { _ = openFolder(homeDir) },
 	)
 
 	if err := sup.Start(); err != nil {
 		log.Printf("byspace gui: daemon supervisor warning: %v", err)
 	}
-	updater.Start()
 	syncTray()
 
 	if (showMain || strings.TrimSpace(initialLink) != "") &&
@@ -480,36 +406,11 @@ func Run(version string, showMain bool, initialLink string) error {
 	initialSnap := curTray
 	trayMu.Unlock()
 
-	runErr := runPlatformTray(initialSnap, trayCallbacks{
-		onOpen: func() {
-			_ = OpenLocalWebApp(BuildLocalWebURL(sup.Addr, ""))
-		},
-		onOpenURL: func(rawURL string) {
-			_ = OpenLocalWebApp(BuildLocalWebURL(sup.Addr, rawURL))
-		},
-		onDownload: func() {
-			updater.DownloadFound()
-			syncTray()
-		},
-		onRestart: func() {
-			triggerRelaunch(true)
-		},
-		onCheck: func() {
-			go func() {
-				updater.CheckNow()
-				syncTray()
-			}()
-		},
-		onQuit: func() {
-			stopPlatformTray()
-		},
-	})
+	runErr := runPlatformTray(initialSnap, trayMenuActions(client, OpenLocalWebApp, stopPlatformTray, renderUpdateLabel))
 
 	close(stopPoll)
 	signal.Stop(sigCh)
 	cancelBg()
-	updater.Stop()
 	closeDaemonBounded(sup)
-	updater.InstallStaged()
 	return runErr
 }

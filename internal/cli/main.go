@@ -423,7 +423,7 @@ func runServe(version string, args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	settingsHandler, cleanupSettings := gui.NewStandaloneSettingsHandler(resolvedHome, version, listenAddr, srv.HasActiveAgentWork, srv.RequestRestart)
+	settingsHandler, cleanupSettings := gui.NewStandaloneSettingsHandler(resolvedHome, version, listenAddr, srv.HasActiveAgentWork)
 	defer cleanupSettings()
 	srv.SetDesktopSettingsHandler(settingsHandler)
 	// The daemon ships the skills, so an installed copy can be stale after an update. This runs on
