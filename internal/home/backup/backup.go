@@ -30,7 +30,6 @@ const (
 var CoreFiles = []string{
 	"config.json",
 	"projects.json",
-	"desktop.json",
 	"schedules.json",
 	"heartbeats.json",
 }
