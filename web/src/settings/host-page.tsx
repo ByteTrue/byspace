@@ -45,7 +45,6 @@ import { DefaultShellSection } from "@/settings/default-shell-section";
 import { ProfileDraft, TerminalProfileEditModal } from "@/settings/terminal-profile-edit-modal";
 import { PairDeviceModal } from "@/settings/pair-device-modal";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
-import { useIsServingDaemon } from "@/hooks/use-is-local-daemon";
 import { NetworkSection } from "@/settings/network-section";
 import { DaemonServiceSection } from "@/settings/daemon-service-section";
 import { DaemonUpdateCard } from "@/settings/daemon-update-card";
@@ -534,7 +533,6 @@ export function HostSettingsPage({
 }) {
   const { t } = useTranslation();
   const host = useHostProfile(serverId);
-  const isServingDaemon = useIsServingDaemon(serverId);
   const isConnected = useHostRuntimeIsConnected(serverId);
 
   if (!host) {
@@ -570,7 +568,7 @@ export function HostSettingsPage({
 
       <DaemonServiceSection serverId={serverId} />
 
-      <RemoveHostSection host={host} isServingDaemon={isServingDaemon} onRemoved={onHostRemoved} />
+      <RemoveHostSection host={host} onRemoved={onHostRemoved} />
     </div>
   );
 }
@@ -1256,15 +1254,7 @@ function PairDeviceRow({ serverId }: { serverId: string }) {
   );
 }
 
-function RemoveHostSection({
-  host,
-  isServingDaemon,
-  onRemoved,
-}: {
-  host: HostProfile;
-  isServingDaemon: boolean;
-  onRemoved?: () => void;
-}) {
+function RemoveHostSection({ host, onRemoved }: { host: HostProfile; onRemoved?: () => void }) {
   const { t } = useTranslation();
   const theme = useThemeObject();
   const { removeHost } = useHostMutations();
@@ -1272,11 +1262,9 @@ function RemoveHostSection({
   const [isRemoving, setIsRemoving] = useState(false);
   const removeHostHeader = useMemo<SheetHeader>(
     () => ({
-      title: isServingDaemon
-        ? t("settings.host.daemon.remove.localConfirmTitle")
-        : t("settings.host.daemon.remove.title"),
+      title: t("settings.host.daemon.remove.title"),
     }),
-    [isServingDaemon, t],
+    [t],
   );
 
   const handleOpenConfirm = useCallback(() => setIsConfirming(true), []);
@@ -1302,13 +1290,11 @@ function RemoveHostSection({
         console.error("[HostPage] Failed to remove host", error);
         showAlert(
           t("settings.host.daemon.remove.errorTitle"),
-          isServingDaemon
-            ? t("settings.host.daemon.remove.localErrorMessage")
-            : t("settings.host.daemon.remove.errorMessage"),
+          t("settings.host.daemon.remove.errorMessage"),
         );
       })
       .finally(() => setIsRemoving(false));
-  }, [host.serverId, isServingDaemon, onRemoved, removeHost, t]);
+  }, [host.serverId, onRemoved, removeHost, t]);
 
   const removeIcon = useMemo(
     () => <Trash2 size={theme.iconSize.sm} color={theme.colors.destructive} />,
@@ -1325,16 +1311,8 @@ function RemoveHostSection({
       <ItemGroup>
         <Item variant="outline">
           <ItemContent>
-            <ItemTitle>
-              {isServingDaemon
-                ? t("settings.host.daemon.remove.localTitle")
-                : t("settings.host.daemon.remove.title")}
-            </ItemTitle>
-            <ItemDescription>
-              {isServingDaemon
-                ? t("settings.host.daemon.remove.localHint")
-                : t("settings.host.daemon.remove.hint")}
-            </ItemDescription>
+            <ItemTitle>{t("settings.host.daemon.remove.title")}</ItemTitle>
+            <ItemDescription>{t("settings.host.daemon.remove.hint")}</ItemDescription>
           </ItemContent>
           <Button
             variant="outline"
@@ -1357,9 +1335,7 @@ function RemoveHostSection({
           testID="remove-host-confirm-modal"
         >
           <span className="block text-sm leading-[normal] text-muted-foreground">
-            {isServingDaemon
-              ? t("settings.host.daemon.remove.localConfirmMessage")
-              : t("settings.host.daemon.remove.confirmMessage", { name: host.label })}
+            {t("settings.host.daemon.remove.confirmMessage", { name: host.label })}
           </span>
           <div className="mt-4 flex flex-row items-center justify-end gap-2">
             <Button variant="secondary" size="sm" onClick={handleCancel} disabled={isRemoving}>

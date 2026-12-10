@@ -11,7 +11,6 @@ import {
   SettingsRow,
   SettingsSection,
 } from "@/components/settings";
-import { useIsServingDaemon } from "@/hooks/use-is-local-daemon";
 import { resolveHostIcon } from "@/hosts/appearance";
 import { HostConnectionLine, HostIconGlyph, HostLatencyLabel } from "@/hosts/host-icon";
 import { isVersionMismatch } from "@/lib/version-display";
@@ -177,20 +176,13 @@ function RemoveClientHostSection({
 }) {
   const { t } = useTranslation();
   const { removeHost } = useHostMutations();
-  const isServingDaemon = useIsServingDaemon(host.serverId);
   const [isRemoving, setIsRemoving] = useState(false);
 
   const handleRemove = useCallback(() => {
     void confirmDialog({
-      title: isServingDaemon
-        ? t("settings.host.daemon.remove.localConfirmTitle")
-        : t("settings.host.daemon.remove.title"),
-      message: isServingDaemon
-        ? t("settings.host.daemon.remove.localConfirmMessage")
-        : t("settings.host.daemon.remove.confirmMessage", { name: host.label }),
-      confirmLabel: isServingDaemon
-        ? t("settings.host.daemon.remove.localAction")
-        : t("settings.host.daemon.remove.confirm"),
+      title: t("settings.host.daemon.remove.title"),
+      message: t("settings.host.daemon.remove.confirmMessage", { name: host.label }),
+      confirmLabel: t("settings.host.daemon.remove.confirm"),
       cancelLabel: t("common.actions.cancel"),
       destructive: true,
     })
@@ -206,9 +198,7 @@ function RemoveClientHostSection({
             console.error("[ClientHostsPage] Failed to remove host", error);
             showAlert(
               t("settings.host.daemon.remove.errorTitle"),
-              isServingDaemon
-                ? t("settings.host.daemon.remove.localErrorMessage")
-                : t("settings.host.daemon.remove.errorMessage"),
+              t("settings.host.daemon.remove.errorMessage"),
             );
           })
           .finally(() => setIsRemoving(false));
@@ -224,7 +214,7 @@ function RemoveClientHostSection({
           t("settings.host.daemon.remove.dialogFailedMessage"),
         );
       });
-  }, [host.label, host.serverId, isServingDaemon, onRemoved, removeHost, t]);
+  }, [host.label, host.serverId, onRemoved, removeHost, t]);
 
   return (
     <SettingsSection
@@ -234,16 +224,8 @@ function RemoveClientHostSection({
       <ItemGroup>
         <Item variant="outline">
           <ItemContent>
-            <ItemTitle>
-              {isServingDaemon
-                ? t("settings.host.daemon.remove.localTitle")
-                : t("settings.host.daemon.remove.title")}
-            </ItemTitle>
-            <ItemDescription>
-              {isServingDaemon
-                ? t("settings.host.daemon.remove.localHint")
-                : t("settings.host.daemon.remove.hint")}
-            </ItemDescription>
+            <ItemTitle>{t("settings.host.daemon.remove.title")}</ItemTitle>
+            <ItemDescription>{t("settings.host.daemon.remove.hint")}</ItemDescription>
           </ItemContent>
           <Button
             variant="outline"
@@ -256,11 +238,7 @@ function RemoveClientHostSection({
             <Trash2 aria-hidden="true" />
             {isRemoving
               ? t("settings.host.daemon.remove.removing")
-              : t(
-                  isServingDaemon
-                    ? "settings.host.daemon.remove.localAction"
-                    : "settings.host.daemon.remove.action",
-                )}
+              : t("settings.host.daemon.remove.action")}
           </Button>
         </Item>
       </ItemGroup>
