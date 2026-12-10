@@ -48,6 +48,7 @@ import { useDaemonConfig } from "@/hooks/use-daemon-config";
 import { NetworkSection } from "@/settings/network-section";
 import { DaemonServiceSection } from "@/settings/daemon-service-section";
 import { DaemonUpdateCard } from "@/settings/daemon-update-card";
+import { DaemonLifecycleSection } from "@/settings/daemon-lifecycle-section";
 import { MetadataGenerationPage } from "@/settings/metadata-generation-page";
 import { hostPublicKey } from "@/runtime/host-keys";
 import {
@@ -484,6 +485,7 @@ export function HostDaemonPage({ serverId }: { serverId: string }) {
       <HostConnectionError serverId={serverId} />
       <DaemonServiceSection serverId={serverId} />
       <DaemonUpdateCard serverId={serverId} client={daemonClient} isConnected={isConnected} />
+      <DaemonLifecycleSection serverId={serverId} />
       <SettingsSection title={t("settings.host.daemon.dangerZone")}>
         <RestartDaemonCard host={host} />
       </SettingsSection>

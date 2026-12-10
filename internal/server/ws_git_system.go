@@ -1661,6 +1661,23 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 				return
 			}
 		}
+		// The machine follows the configuration: a start-at-login preference this patch carries is
+		// applied before it is stored, so a registration that could not be written leaves the
+		// setting where it was instead of storing a preference the machine does not honour.
+		if raw, carries := req.Config["startAtLogin"]; carries {
+			// Only a stated preference reaches the machine. Validation has already refused a value
+			// that is not a boolean; a null is not a statement, so the resolved view answers it.
+			if enabled, isBool := raw.(bool); isBool {
+				if err := s.applyStartAtLogin(enabled); err != nil {
+					_ = sendSessionMsg(ctx, sink, "set_daemon_config_response", map[string]any{
+						"requestId": req.RequestID,
+						"config":    s.loadDaemonConfigWithService(),
+						"error":     fmt.Sprintf("start at login: %v", err),
+					})
+					return
+				}
+			}
+		}
 		// Hook switches are files on disk, not a live setting: snapshot the previous switches so
 		// only the providers the user just toggled are written.
 		previousConfig := s.store.LoadDaemonConfig()
@@ -1721,6 +1738,11 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 		// A reload may follow a hand edit of config.json: reconcile the switches, not only the
 		// ones this process saw change.
 		s.SyncTerminalAgentHooks()
+		// The machine follows a start-at-login preference the file states. A registration that
+		// cannot be written is logged; the report still says what the daemon picked up.
+		if err := s.applyStoredStartAtLogin(); err != nil {
+			log.Printf("byspace daemon: could not apply start at login: %v", err)
+		}
 		if s.chief != nil {
 			s.chief.ApplyConfig()
 		}
@@ -2098,7 +2120,8 @@ func supportsDaemonServiceInstall() bool {
 }
 
 func (s *Server) loadDaemonConfigWithService() map[string]any {
-	cfg := withDaemonNetworkView(s.store.LoadDaemonConfig(), s.listenIntent(s.store.PersistedListenAddr()))
+	cfg := withLifecycleSettingsView(s.store.LoadDaemonConfig())
+	withDaemonNetworkView(cfg, s.listenIntent(s.store.PersistedListenAddr()))
 	if svc := daemon.BuildServiceView(); svc != nil {
 		cfg["service"] = svc
 	}
@@ -2150,7 +2173,7 @@ func (s *Server) applyDaemonServicePatch(install bool) error {
 		return daemon.UninstallLoginService()
 	}
 	if autostart.Enabled() == autostart.On {
-		return fmt.Errorf("BySpace already opens at login from the desktop app (Settings → General → Open at login)")
+		return fmt.Errorf("BySpace already opens at login; turn Open at login off in this host's daemon settings first")
 	}
 	exe, err := os.Executable()
 	if err != nil {

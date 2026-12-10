@@ -3,11 +3,9 @@ package gui
 import (
 	"context"
 	_ "embed"
-	"encoding/json"
 	"fmt"
 	"io"
 	"log"
-	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -24,6 +22,7 @@ import (
 	"github.com/ByteTrue/byspace/internal/home/backup"
 	"github.com/ByteTrue/byspace/internal/selfupdate"
 	"github.com/ByteTrue/byspace/internal/server"
+	"github.com/ByteTrue/byspace/internal/store"
 )
 
 //go:embed tray.png
@@ -47,169 +46,38 @@ type trayViewState struct {
 	updateLabel string
 }
 
-func buildDesktopStatusPayload(homeDir string, daemonSt DaemonHostStatus) map[string]any {
-	prefs := LoadDesktopSettings(homeDir)
-	prefs.KeepAwake = string(prefs.EffectiveKeepAwake())
-	prefs.UpdateEvery = prefs.EffectiveUpdateEvery()
-	return map[string]any{
-		"desktop":          true,
-		"platform":         runtime.GOOS,
-		"settings":         prefs,
-		"openAtLogin":      autostart.Enabled() == autostart.On,
-		"daemonStatus":     daemonSt,
-		"backupCount":      len(backup.List(homeDir)),
-		"configFolder":     selfupdate.TildePath(homeDir),
-		"configFolderFull": homeDir,
-		"cliStatus":        selfupdate.ReadCLIStatus(),
-	}
-}
-
-func withDesktopSettingsAPI(
-	next http.Handler,
-	homeDir string,
-	daemonStatus func() DaemonHostStatus,
-	onTakeOver func(),
-	onOpenConfigFolder func(),
-) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/_byspace/desktop/settings" {
-			if next != nil {
-				next.ServeHTTP(w, r)
-			} else {
-				http.NotFound(w, r)
-			}
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("Cache-Control", "no-store")
-		readDaemonStatus := func() DaemonHostStatus {
-			if daemonStatus != nil {
-				return daemonStatus()
-			}
-			return DaemonHostStatus{}
-		}
-		switch r.Method {
-		case http.MethodGet:
-			_ = json.NewEncoder(w).Encode(buildDesktopStatusPayload(homeDir, readDaemonStatus()))
-			return
-		case http.MethodPost:
-			current := LoadDesktopSettings(homeDir)
-			var patch struct {
-				KeepAwake        *string `json:"keepAwake"`
-				OpenAtLogin      *bool   `json:"openAtLogin"`
-				NoAutoUpdate     *bool   `json:"noAutoUpdate"`
-				UpdateEvery      *int    `json:"updateEvery"`
-				NoAutoDownload   *bool   `json:"noAutoDownload"`
-				AutoRestart      *bool   `json:"autoRestart"`
-				LinkCLI          bool    `json:"linkCLI"`
-				AddCLIToPath     bool    `json:"addCLIToPath"`
-				OpenConfigFolder bool    `json:"openConfigFolder"`
-				TakeOverDaemon   bool    `json:"takeOverDaemon"`
-				CreateBackup     bool    `json:"createBackup"`
-			}
-			if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&patch); err != nil {
-				http.Error(w, err.Error(), http.StatusBadRequest)
-				return
-			}
-			if patch.KeepAwake != nil {
-				current.KeepAwake = string(awake.NormalizeLevel(*patch.KeepAwake))
-				awake.Notify()
-			}
-			if patch.NoAutoUpdate != nil {
-				current.NoAutoUpdate = *patch.NoAutoUpdate
-			}
-			if patch.UpdateEvery != nil {
-				current.UpdateEvery = *patch.UpdateEvery
-			}
-			if patch.NoAutoDownload != nil {
-				current.NoAutoDownload = *patch.NoAutoDownload
-			}
-			if patch.AutoRestart != nil {
-				current.AutoRestart = *patch.AutoRestart
-			}
-			if err := SaveDesktopSettings(homeDir, current); err != nil {
-				http.Error(w, err.Error(), http.StatusInternalServerError)
-				return
-			}
-			if patch.OpenAtLogin != nil {
-				_ = autostart.Set(*patch.OpenAtLogin)
-			}
-			if patch.LinkCLI || patch.AddCLIToPath {
-				_, _ = selfupdate.AddCLIToPath()
-			}
-			if patch.OpenConfigFolder && onOpenConfigFolder != nil {
-				go onOpenConfigFolder()
-			}
-			if patch.TakeOverDaemon && onTakeOver != nil {
-				onTakeOver()
-			}
-			if patch.CreateBackup {
-				_, _, _ = backup.Snapshot(homeDir)
-			}
-			_ = json.NewEncoder(w).Encode(buildDesktopStatusPayload(homeDir, readDaemonStatus()))
-			return
-		default:
-			w.WriteHeader(http.StatusMethodNotAllowed)
-		}
-	})
-}
-
-// NewStandaloneSettingsHandler builds a /_byspace/desktop/settings handler for a standalone
-// `byspace serve` daemon process so the Local Web Settings screen works even when launched
-// directly via `byspace serve`.
-func NewStandaloneSettingsHandler(homeDir, version, listenAddr string, hasActiveWork func() bool) (http.Handler, func()) {
+// StartLocalHostJobs runs the background jobs a local host owns and returns the function that
+// stops them: holding sleep off while agents work, at the level the daemon's configuration names,
+// and the periodic configuration backup.
+//
+// The keep-awake executor stays where it is; what changed is where its level comes from. The host
+// keeps no setting of its own: it reads the daemon's configuration, the one channel the web
+// settings and the CLI write.
+func StartLocalHostJobs(homeDir string, hasActiveWork func() bool) func() {
 	bgCtx, cancelBg := context.WithCancel(context.Background())
 
 	var busyMu sync.Mutex
 	var lastBusy time.Time
-	isBusy := func() (bool, time.Time) {
+	go awake.Keep(bgCtx, func() awake.Level {
+		return awake.NormalizeLevel(server.ResolveKeepAwake(store.New(homeDir).LoadDaemonConfig()["keepAwake"]))
+	}, func() awake.State {
 		if hasActiveWork != nil && hasActiveWork() {
 			now := time.Now()
 			busyMu.Lock()
 			lastBusy = now
 			busyMu.Unlock()
-			return true, now
+			return awake.State{Busy: true, Last: now}
 		}
 		busyMu.Lock()
 		last := lastBusy
 		busyMu.Unlock()
-		return false, last
-	}
-
-	go awake.Keep(bgCtx, func() awake.Level {
-		return LoadDesktopSettings(homeDir).EffectiveKeepAwake()
-	}, func() awake.State {
-		if isBusy == nil {
-			return awake.State{}
-		}
-		busy, last := isBusy()
-		return awake.State{Busy: busy, Last: last}
+		return awake.State{Last: last}
 	})
 
 	if os.Getenv("BYSPACE_E2E") != "1" {
 		go backup.StartPeriodic(bgCtx, homeDir)
 	}
-
-	dialAddr := daemon.DialAddress(listenAddr)
-	statusFn := func() DaemonHostStatus {
-		return DaemonHostStatus{
-			InProcess:      true,
-			Healthy:        true,
-			Addr:           dialAddr,
-			RunningVersion: version,
-		}
-	}
-	h := withDesktopSettingsAPI(
-		nil,
-		homeDir,
-		statusFn,
-		nil,
-		func() { _ = openFolder(homeDir) },
-	)
-	cleanup := func() {
-		cancelBg()
-	}
-	return h, cleanup
+	return cancelBg
 }
 
 func setupDesktopLogFile(homeDir string) *os.File {
@@ -270,9 +138,6 @@ func Run(version string, showMain bool, initialLink string) error {
 	}
 	_ = autostart.Refresh()
 
-	bgCtx, cancelBg := context.WithCancel(context.Background())
-	defer cancelBg()
-
 	listenAddr := ResolveDesktopListenAddr(homeDir)
 	sup := &DaemonSupervisor{
 		Addr:       daemon.DialAddress(listenAddr),
@@ -281,20 +146,15 @@ func Run(version string, showMain bool, initialLink string) error {
 		Version:    version,
 	}
 
-	go awake.Keep(bgCtx, func() awake.Level {
-		return LoadDesktopSettings(homeDir).EffectiveKeepAwake()
-	}, func() awake.State {
-		busy, last := sup.BusyState()
-		return awake.State{Busy: busy, Last: last}
+	stopJobs := StartLocalHostJobs(homeDir, func() bool {
+		busy, _ := sup.BusyState()
+		return busy
 	})
-
-	if os.Getenv("BYSPACE_E2E") != "1" {
-		go backup.StartPeriodic(bgCtx, homeDir)
-	}
+	defer stopJobs()
 
 	var relaunchOnce sync.Once
 	exitForRelaunch := func() {
-		cancelBg()
+		stopJobs()
 		closeDaemonBounded(sup)
 		os.Exit(0)
 	}
@@ -357,17 +217,6 @@ func Run(version string, showMain bool, initialLink string) error {
 		updatePlatformTray(snap)
 	}
 
-	sup.DesktopSettingsHandler = withDesktopSettingsAPI(
-		nil,
-		homeDir,
-		sup.Status,
-		func() {
-			sup.TakeOver()
-			syncTray()
-		},
-		func() { _ = openFolder(homeDir) },
-	)
-
 	if err := sup.Start(); err != nil {
 		log.Printf("byspace gui: daemon supervisor warning: %v", err)
 	}
@@ -410,7 +259,7 @@ func Run(version string, showMain bool, initialLink string) error {
 
 	close(stopPoll)
 	signal.Stop(sigCh)
-	cancelBg()
+	stopJobs()
 	closeDaemonBounded(sup)
 	return runErr
 }

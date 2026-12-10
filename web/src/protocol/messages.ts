@@ -324,6 +324,21 @@ export type TerminalAgentHookProviderId = z.infer<typeof TerminalAgentHookProvid
 export const TerminalAgentHookSettingsSchema = z.record(z.string().min(1), z.boolean());
 export type TerminalAgentHookSettings = z.infer<typeof TerminalAgentHookSettingsSchema>;
 
+/** How much sleep the daemon holds off while agents work. */
+export const KeepAwakeLevelSchema = z.enum(["off", "system", "display"]);
+export type KeepAwakeLevel = z.infer<typeof KeepAwakeLevelSchema>;
+
+/**
+ * The daemon's own update preferences, as its configuration reports them: every preference
+ * resolved, so a door renders the daemon's answer instead of resolving defaults of its own.
+ */
+export const DaemonUpdatePreferencesSchema = z.object({
+  autoCheck: z.boolean(),
+  autoDownload: z.boolean(),
+  idleAutoRestart: z.boolean(),
+  checkIntervalMinutes: z.number().positive(),
+});
+
 export const MutableDaemonConfigSchema = z
   .object({
     relay: MutableRelayConfigSchema.optional(),
@@ -403,6 +418,12 @@ export const MutableDaemonConfigSchema = z
       })
       .passthrough()
       .optional(),
+    // The daemon's own lifecycle settings: its update preferences, keep-awake and start-at-login.
+    // It always reports them resolved; they are optional here so a view from a daemon that does
+    // not report them still parses, and the settings section shows only what it is told.
+    update: DaemonUpdatePreferencesSchema.optional(),
+    keepAwake: KeepAwakeLevelSchema.optional(),
+    startAtLogin: z.boolean().optional(),
   })
   .passthrough();
 
@@ -455,6 +476,11 @@ export const MutableDaemonConfigPatchSchema = z
     // Set by `byspace onboard --web-origin`: pairing links point at a self-hosted
     // web app and its origin is allowlisted for WebSocket upgrades.
     app: z.object({ baseUrl: z.string().optional() }).passthrough().optional(),
+    // The daemon's own lifecycle settings. A patch carries only what the user touched, so the
+    // preferences inside `update` stay partial.
+    update: DaemonUpdatePreferencesSchema.partial().optional(),
+    keepAwake: KeepAwakeLevelSchema.optional(),
+    startAtLogin: z.boolean().optional(),
     cors: z
       .object({
         allowedOrigins: z.array(z.string()).optional(),

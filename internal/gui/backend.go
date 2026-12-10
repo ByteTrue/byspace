@@ -16,6 +16,7 @@ import (
 	"strconv"
 
 	"github.com/ByteTrue/byspace/internal/daemon"
+	"github.com/ByteTrue/byspace/internal/gui/autostart"
 	"github.com/ByteTrue/byspace/internal/proc"
 	"github.com/ByteTrue/byspace/internal/server"
 	"github.com/ByteTrue/byspace/internal/store"
@@ -126,11 +127,10 @@ type DaemonSupervisor struct {
 	// not always the bind target.
 	Addr string
 	// ListenAddr is the target the in-process daemon binds: it may be a wildcard host or a socket.
-	ListenAddr             string
-	HomeDir                string
-	Version                string
-	WatchInterval          time.Duration
-	DesktopSettingsHandler http.Handler
+	ListenAddr    string
+	HomeDir       string
+	Version       string
+	WatchInterval time.Duration
 
 	// onControlRequest handles a client's restart/stop ask; the app supplies it (see SetControlHandler).
 	onControlRequest func(server.ControlRequest)
@@ -376,7 +376,6 @@ func (d *DaemonSupervisor) startInProcess() error {
 	listenAddr := d.ListenAddr
 	homeDir := d.HomeDir
 	version := d.Version
-	settingsHandler := d.DesktopSettingsHandler
 	d.mu.Unlock()
 	if listenAddr == "" {
 		listenAddr = addr
@@ -393,15 +392,17 @@ func (d *DaemonSupervisor) startInProcess() error {
 	boundAddr := target.Address()
 
 	srv, err := server.New(server.Options{
-		HomeDir:                homeDir,
-		Version:                version,
-		ListenAddr:             boundAddr,
-		DesktopSettingsHandler: settingsHandler,
+		HomeDir:    homeDir,
+		Version:    version,
+		ListenAddr: boundAddr,
 	})
 	if err != nil {
 		_ = ln.Close()
 		return err
 	}
+	// The daemon owns the start-at-login preference; the registration itself stays in the
+	// autostart executor, which the process serving the daemon installs.
+	srv.SetStartAtLoginApplier(autostart.Set)
 	// Daemon startup maintenance belongs here, not in server.New: tests and the offline pairing
 	// command construct a server too, and this writes to the real user skill homes.
 	srv.AutoUpdateInstalledSkills()

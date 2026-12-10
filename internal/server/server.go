@@ -77,8 +77,6 @@ type Options struct {
 	DisableWebUI bool
 	// RelayUseTLS marks pairing offers as wss://. Set from `serve --relay-use-tls`.
 	RelayUseTLS bool
-	// DesktopSettingsHandler serves /_byspace/desktop/settings for local loopback browser clients.
-	DesktopSettingsHandler http.Handler
 	// ChiefIdleSweepInterval overrides how often the server looks for Chief sessions that have gone
 	// idle. Zero keeps the one-minute default the chief bridge carries.
 	ChiefIdleSweepInterval time.Duration
@@ -233,11 +231,15 @@ type Server struct {
 	schedules *schedule.Service
 	chief     *chiefBridge
 	// prStatus keeps the PR status of every live checkout fresh while a client is connected.
-	prStatus               *prStatusState
-	webUI                  *webui.Handler
-	desktopSettingsHandler http.Handler
-	piCommand              string
-	piSessionDir           string
+	prStatus *prStatusState
+	webUI    *webui.Handler
+	// startAtLoginApplier registers BySpace to start at login. The preference lives in the daemon
+	// configuration; the registration is applied through this executor, which the process that
+	// serves the daemon installs (see SetStartAtLoginApplier).
+	startAtLoginMu      sync.Mutex
+	startAtLoginApplier func(enabled bool) error
+	piCommand           string
+	piSessionDir        string
 
 	mu                sync.Mutex
 	agents            map[string]*managedPi
@@ -520,53 +522,52 @@ func New(opts Options) (*Server, error) {
 	_ = EnsureCLICredential(homeDir)
 
 	srv := &Server{
-		providerCatalogs:       make(map[string]*providerCatalog),
-		controlRequests:        make(chan ControlRequest, 1),
-		updateNow:              opts.UpdateClock,
-		updateWatchInterval:    opts.UpdateWatchInterval,
-		updateExecutable:       opts.UpdateExecutable,
-		homeDir:                homeDir,
-		listenAddr:             opts.ListenAddr,
-		relay:                  newRelayRuntime(RelayConfig{}),
-		relayUseTLS:            opts.RelayUseTLS,
-		serverID:               serverID,
-		version:                ver,
-		epoch:                  fmt.Sprintf("ep_%d", time.Now().UnixMilli()),
-		startedAt:              time.Now(),
-		metrics:                newRuntimeMetrics(),
-		directory:              directorysync.NewService(),
-		keyPair:                kp,
-		pubKeyB64:              pubB64,
-		vapidKeys:              vapidKeys,
-		store:                  st,
-		webUI:                  ui,
-		desktopSettingsHandler: opts.DesktopSettingsHandler,
-		piCommand:              opts.PiCommand,
-		piSessionDir:           opts.PiSessionDir,
-		agents:                 make(map[string]*managedPi),
-		terminals:              make(map[uint8]*terminal.Session),
-		terminalSlotsByID:      make(map[string]uint8),
-		downloadTokens:         make(map[string]downloadTokenEntry),
-		setupSnapshots:         make(map[string]*setupSnapshot),
-		workspaceScripts:       make(map[string]*workspaceScript),
-		scriptPorts:            newServicePortAllocator(),
-		agentLoads:             make(map[string]*agentLoad),
-		lifecycleMutations:     make(map[string]int),
-		terminalUnsubscribers:  make(map[frameSink]map[string][]func()),
-		terminalDelivered:      make(map[frameSink]map[string]int64),
-		idempotentAgents:       make(map[string]string),
-		fileSubs:               make(map[string]fileSubscription),
-		diffSubs:               make(map[string]diffSubscription),
-		clients:                make(map[frameSink]bool),
-		timelineViews:          make(map[frameSink]map[string]bool),
-		clientPresence:         make(map[frameSink]attention.ClientPresence),
-		directorySyncSinks:     make(map[frameSink]bool),
-		pollStop:               make(chan struct{}),
-		gitInvalidations:       newGitInvalidationQueue(),
-		gitRefs:                newGitRefProbe(),
-		diffEngine:             gitdiff.New(),
-		skillsQueue:            newSerialQueue(),
-		startProviderSession:   providers.StartProviderSession,
+		providerCatalogs:      make(map[string]*providerCatalog),
+		controlRequests:       make(chan ControlRequest, 1),
+		updateNow:             opts.UpdateClock,
+		updateWatchInterval:   opts.UpdateWatchInterval,
+		updateExecutable:      opts.UpdateExecutable,
+		homeDir:               homeDir,
+		listenAddr:            opts.ListenAddr,
+		relay:                 newRelayRuntime(RelayConfig{}),
+		relayUseTLS:           opts.RelayUseTLS,
+		serverID:              serverID,
+		version:               ver,
+		epoch:                 fmt.Sprintf("ep_%d", time.Now().UnixMilli()),
+		startedAt:             time.Now(),
+		metrics:               newRuntimeMetrics(),
+		directory:             directorysync.NewService(),
+		keyPair:               kp,
+		pubKeyB64:             pubB64,
+		vapidKeys:             vapidKeys,
+		store:                 st,
+		webUI:                 ui,
+		piCommand:             opts.PiCommand,
+		piSessionDir:          opts.PiSessionDir,
+		agents:                make(map[string]*managedPi),
+		terminals:             make(map[uint8]*terminal.Session),
+		terminalSlotsByID:     make(map[string]uint8),
+		downloadTokens:        make(map[string]downloadTokenEntry),
+		setupSnapshots:        make(map[string]*setupSnapshot),
+		workspaceScripts:      make(map[string]*workspaceScript),
+		scriptPorts:           newServicePortAllocator(),
+		agentLoads:            make(map[string]*agentLoad),
+		lifecycleMutations:    make(map[string]int),
+		terminalUnsubscribers: make(map[frameSink]map[string][]func()),
+		terminalDelivered:     make(map[frameSink]map[string]int64),
+		idempotentAgents:      make(map[string]string),
+		fileSubs:              make(map[string]fileSubscription),
+		diffSubs:              make(map[string]diffSubscription),
+		clients:               make(map[frameSink]bool),
+		timelineViews:         make(map[frameSink]map[string]bool),
+		clientPresence:        make(map[frameSink]attention.ClientPresence),
+		directorySyncSinks:    make(map[frameSink]bool),
+		pollStop:              make(chan struct{}),
+		gitInvalidations:      newGitInvalidationQueue(),
+		gitRefs:               newGitRefProbe(),
+		diffEngine:            gitdiff.New(),
+		skillsQueue:           newSerialQueue(),
+		startProviderSession:  providers.StartProviderSession,
 	}
 	srv.update = NewUpdateCore(ver, srv.updateExecutablePath)
 	// BYSPACE_HOSTNAMES / BYSPACE_ALLOWED_HOSTS accept a comma-separated allow-list, and
@@ -733,11 +734,6 @@ func (s *Server) Close() error {
 	return errors.Join(closeErrors...)
 }
 
-// SetDesktopSettingsHandler installs the loopback-only /_byspace/desktop/settings HTTP handler.
-func (s *Server) SetDesktopSettingsHandler(h http.Handler) {
-	s.desktopSettingsHandler = h
-}
-
 // ServeHTTP handles /health, /ws, and embedded/external Web UI routes.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// CORS mirrors archive/packages/server/src/server/bootstrap.ts: an allow-list from
@@ -763,17 +759,6 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	//
 	// Safe because TryServe refuses /api, /public, /ws, /health and /_byspace itself.
 	if s.webUI != nil && s.webUI.TryServe(w, r) {
-		return
-	}
-
-	if r.URL.Path == "/_byspace/desktop/settings" && s.desktopSettingsHandler != nil {
-		secFetchSite := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")))
-		sameSiteFetch := secFetchSite == "" || secFetchSite == "same-origin" || secFetchSite == "same-site" || secFetchSite == "none"
-		if !webui.IsDirectLoopbackRequest(r) || !webui.IsLoopbackOrigin(r.Header.Get("Origin")) || !sameSiteFetch {
-			http.Error(w, "Forbidden", http.StatusForbidden)
-			return
-		}
-		s.desktopSettingsHandler.ServeHTTP(w, r)
 		return
 	}
 

@@ -24,6 +24,7 @@ import (
 
 	"github.com/ByteTrue/byspace/internal/daemon"
 	"github.com/ByteTrue/byspace/internal/gui"
+	"github.com/ByteTrue/byspace/internal/gui/autostart"
 	"github.com/ByteTrue/byspace/internal/home"
 	"github.com/ByteTrue/byspace/internal/relay"
 	"github.com/ByteTrue/byspace/internal/selfupdate"
@@ -423,9 +424,11 @@ func runServe(version string, args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	settingsHandler, cleanupSettings := gui.NewStandaloneSettingsHandler(resolvedHome, version, listenAddr, srv.HasActiveAgentWork)
-	defer cleanupSettings()
-	srv.SetDesktopSettingsHandler(settingsHandler)
+	// The daemon owns the start-at-login preference; the registration itself stays in the
+	// autostart executor, which the process serving the daemon installs.
+	srv.SetStartAtLoginApplier(autostart.Set)
+	stopJobs := gui.StartLocalHostJobs(resolvedHome, srv.HasActiveAgentWork)
+	defer stopJobs()
 	// The daemon ships the skills, so an installed copy can be stale after an update. This runs on
 	// the real entry point, not in server.New: constructing a server must not write to the user's
 	// skill homes (tests and the offline pairing command also construct one).

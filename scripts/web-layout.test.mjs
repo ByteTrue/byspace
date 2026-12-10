@@ -142,7 +142,6 @@ const PALETTE_STATUS_EXEMPT = new Set([
   "web/src/schedules/cadence-editor.tsx",
   "web/src/schedules/schedule-form-sheet.tsx",
   "web/src/screens/workspace/workspace-scripts-button.tsx",
-  "web/src/settings/desktop-app-section.tsx",
   "web/src/settings/host-page.tsx",
   "web/src/settings/providers-section.tsx",
   "web/src/settings/settings-screen.tsx",

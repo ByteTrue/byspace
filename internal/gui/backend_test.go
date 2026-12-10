@@ -80,28 +80,6 @@ func TestDaemonSupervisorAttachesAndTakesOverOnExit(t *testing.T) {
 		addr, sup.OwnsInProcessDaemon(), ProbeDaemonHealth(addr))
 }
 
-func TestDesktopSettingsDefaultsAndPersistence(t *testing.T) {
-	dir := t.TempDir()
-	def := LoadDesktopSettings(dir)
-	if def.NoAutoUpdate || def.NoAutoDownload || def.AutoRestart {
-		t.Fatalf("expected all booleans false by default, got %+v", def)
-	}
-	want := DesktopSettings{
-		NoAutoDownload: true,
-		AutoRestart:    true,
-	}
-	if err := SaveDesktopSettings(dir, want); err != nil {
-		t.Fatalf("SaveDesktopSettings: %v", err)
-	}
-	got := LoadDesktopSettings(dir)
-	if got != want {
-		t.Fatalf("LoadDesktopSettings = %+v, want %+v", got, want)
-	}
-	if got.EffectiveKeepAwake() != "system" {
-		t.Fatalf("expected default EffectiveKeepAwake=system, got %s", got.EffectiveKeepAwake())
-	}
-}
-
 // The desktop app must bind the address the settings page saved, and dial it through loopback.
 func TestResolveDesktopListenAddr(t *testing.T) {
 	t.Setenv("BYSPACE_LISTEN", "")

@@ -3,6 +3,7 @@ package store
 import (
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -16,6 +17,17 @@ var validProfileTiers = map[string]int{
 	"standard": 2,
 	"strong":   3,
 }
+
+// The keep-awake levels a daemon configuration may carry. "system" holds system sleep off while
+// agents work and lets the display dim; "display" holds both; "off" holds nothing.
+const (
+	KeepAwakeOff     = "off"
+	KeepAwakeSystem  = "system"
+	KeepAwakeDisplay = "display"
+)
+
+// KeepAwakeLevels lists the levels in the order a picker offers them.
+var KeepAwakeLevels = []string{KeepAwakeOff, KeepAwakeSystem, KeepAwakeDisplay}
 
 // ValidateDaemonConfig checks the parts the daemon acts on.
 func ValidateDaemonConfig(patch map[string]any) error {
@@ -57,6 +69,16 @@ func validateDaemonConfigMap(cfg map[string]any, served map[string]bool) error {
 	if raw, ok := cfg["idleRuntimeCleanup"]; ok && raw != nil {
 		if _, isBool := raw.(bool); !isBool {
 			return fmt.Errorf("idleRuntimeCleanup: must be a boolean")
+		}
+	}
+	if raw, ok := cfg["keepAwake"]; ok && raw != nil {
+		if err := validateKeepAwake(raw); err != nil {
+			return err
+		}
+	}
+	if raw, ok := cfg["startAtLogin"]; ok && raw != nil {
+		if _, isBool := raw.(bool); !isBool {
+			return fmt.Errorf("startAtLogin: must be a boolean")
 		}
 	}
 	if raw, ok := cfg["network"]; ok && raw != nil {
@@ -538,6 +560,19 @@ func commandValue(raw any) string {
 		return strings.TrimSpace(value[0])
 	}
 	return ""
+}
+
+// validateKeepAwake rejects a level the daemon does not act on, so a typo is reported next to
+// the edit that caused it instead of silently falling back to the default.
+func validateKeepAwake(raw any) error {
+	level, isString := raw.(string)
+	if !isString {
+		return fmt.Errorf("keepAwake: must be a string")
+	}
+	if !slices.Contains(KeepAwakeLevels, level) {
+		return fmt.Errorf("keepAwake: must be one of %s", strings.Join(KeepAwakeLevels, ", "))
+	}
+	return nil
 }
 
 func validateNetwork(raw any) error {

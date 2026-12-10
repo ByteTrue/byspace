@@ -359,6 +359,17 @@
             }
           },
           "additionalProperties": false
+        },
+        "keepAwake": {
+          "type": "string",
+          "enum": [
+            "off",
+            "system",
+            "display"
+          ]
+        },
+        "startAtLogin": {
+          "type": "boolean"
         }
       },
       "additionalProperties": false

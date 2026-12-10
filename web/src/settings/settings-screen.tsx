@@ -81,7 +81,6 @@ import { PairLinkModal } from "@/hosts/pair-link-modal";
 import { Button } from "@/ui/button";
 
 import { CommunityLinks } from "@/screens/community-links";
-import { DesktopAboutCardContent, DesktopGeneralRows } from "@/settings/desktop-app-section";
 import { WebPushSection } from "@/settings/web-push-section";
 import { KeyboardShortcutsSection } from "@/settings/keyboard-shortcuts-section";
 import { ClientHostDetailPage, ClientHostsSection } from "@/settings/client-hosts-page";
@@ -269,7 +268,6 @@ function GeneralSection({ settings, handleLanguageChange }: GeneralSectionProps)
             </SelectContent>
           </Select>
         </Item>
-        <DesktopGeneralRows />
       </ItemGroup>
     </SettingsSection>
   );
@@ -446,11 +444,15 @@ function AboutSection({ appVersionText }: AboutSectionProps) {
     <>
       <SettingsSection title={t("settings.about.title")}>
         <ItemGroup>
-          <DesktopAboutCardContent
-            appVersionText={appVersionText}
-            whatsNewRow={whatsNewRow}
-            diagnosticRow={diagnosticRow}
-          />
+          <Item variant="outline">
+            <ItemContent>
+              <ItemTitle>{t("settings.about.appVersion")}</ItemTitle>
+              <ItemDescription>{t("settings.about.thisDevice")}</ItemDescription>
+            </ItemContent>
+            <span className="text-xs text-muted-foreground">{appVersionText}</span>
+          </Item>
+          {whatsNewRow}
+          {diagnosticRow}
         </ItemGroup>
       </SettingsSection>
       <div className="mt-4">

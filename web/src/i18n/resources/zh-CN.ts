@@ -2916,6 +2916,41 @@ export const zhCN: TranslationResources = {
           refusalChecksumMissing: "该版本未发布校验和，无法验证，未安装任何内容。",
           refusalAlreadyUpdating: "此 Daemon 正在更新中。",
         },
+        lifecycle: {
+          sectionTitle: "更新与启动",
+          autoCheck: {
+            title: "自动更新",
+            hint: "此 Daemon 会自行检查是否有新版本 BySpace",
+          },
+          checkInterval: {
+            title: "检查频率",
+            hint: "此 Daemon 多久检查一次是否有新版本",
+            every30Minutes: "30 分钟",
+            everyHour: "1 小时",
+            every6Hours: "6 小时",
+            every24Hours: "24 小时",
+          },
+          autoDownload: {
+            title: "自动下载更新",
+            hint: "检查发现新版本后立即安装，包括你手动发起的检查。使用按流量计费的网络或代理时可关闭",
+          },
+          idleAutoRestart: {
+            title: "空闲时自动重启",
+            hint: "更新安装完成后，一旦没有任务在运行就重启生效。关闭后可让此 Daemon 保持当前版本，直到你手动重启",
+          },
+          keepAwake: {
+            title: "防止休眠",
+            hint: "当 BySpace 正在运行 Agent 任务时阻止电脑进入休眠",
+            off: "关闭",
+            system: "开启",
+            display: "保持亮屏",
+          },
+          startAtLogin: {
+            title: "开机自启",
+            hint: "登录时在这台电脑上启动 BySpace",
+          },
+          saveErrorTitle: "无法保存这些设置",
+        },
         dangerZone: "危险区域",
         remove: {
           title: "移除 Host",

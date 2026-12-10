@@ -2974,6 +2974,41 @@ export const en = {
             "The release publishes no checksum, so it cannot be verified. Nothing was installed.",
           refusalAlreadyUpdating: "An update is already running on this daemon.",
         },
+        lifecycle: {
+          sectionTitle: "Updates and startup",
+          autoCheck: {
+            title: "Automatic updates",
+            hint: "This daemon looks for a newer BySpace on its own",
+          },
+          checkInterval: {
+            title: "Check every",
+            hint: "How often this daemon looks for a newer version",
+            every30Minutes: "30 min",
+            everyHour: "1 h",
+            every6Hours: "6 h",
+            every24Hours: "24 h",
+          },
+          autoDownload: {
+            title: "Download updates automatically",
+            hint: "Installs a newer version as soon as a check finds one, including a check you start. Turn off on a metered network or a proxy billed by traffic",
+          },
+          idleAutoRestart: {
+            title: "Restart automatically when idle",
+            hint: "Once an update is installed, restarts into it as soon as nothing is busy. Turn off to keep this daemon on its current version until you restart it",
+          },
+          keepAwake: {
+            title: "Prevent sleep",
+            hint: "Keeps this computer awake while BySpace runs agents",
+            off: "Off",
+            system: "On",
+            display: "Screen on too",
+          },
+          startAtLogin: {
+            title: "Open at login",
+            hint: "Starts BySpace on this machine when you log in",
+          },
+          saveErrorTitle: "Unable to save these settings",
+        },
         dangerZone: "Danger zone",
         remove: {
           title: "Remove host",
