@@ -1,15 +1,21 @@
 package cli
 
 import (
+	"bytes"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/ByteTrue/byspace/internal/daemon"
+	"github.com/ByteTrue/byspace/internal/server"
+	"github.com/ByteTrue/byspace/internal/store"
 )
 
 // A restart is only proven by a live, different pid.
@@ -50,5 +56,206 @@ func TestAwaitDaemonRestartNeedsALiveDifferentPID(t *testing.T) {
 	pid, restarted := awaitDaemonRestart(addr, homeDir, 0, 2*time.Second)
 	if !restarted || pid != os.Getpid() {
 		t.Fatalf("expected the live successor to be accepted, got pid=%d restarted=%v", pid, restarted)
+	}
+}
+
+// lifecycleDaemon is an isolated in-process daemon the CLI finds the way it finds a real one:
+// through the pid lock its home recorded. A test plays the process owner: it reads the daemon's
+// control channel and decides what answers on the address afterwards, the way a restart's
+// successor or a stopped daemon does.
+type lifecycleDaemon struct {
+	addr    string
+	home    string
+	serving atomic.Value
+	asks    chan server.ControlRequest
+}
+
+func startLifecycleDaemon(t *testing.T, version string) *lifecycleDaemon {
+	t.Helper()
+	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "1")
+	homeDir := daemonHome(t)
+	t.Setenv("BYSPACE_HOME", homeDir)
+	srv, err := server.New(server.Options{HomeDir: homeDir, Version: version})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = srv.Close() })
+	d := &lifecycleDaemon{home: homeDir, asks: make(chan server.ControlRequest, 4)}
+	d.serving.Store(http.HandlerFunc(srv.ServeHTTP))
+	host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		d.serving.Load().(http.HandlerFunc)(w, r)
+	}))
+	t.Cleanup(host.Close)
+	d.addr = strings.TrimPrefix(host.URL, "http://")
+	// This daemon is the only one the CLI may dial: an address it cannot reach must never fall
+	// through to the daemon on the default port.
+	t.Setenv("BYSPACE_HOST", d.addr)
+	done := make(chan struct{})
+	t.Cleanup(func() { close(done) })
+	go func() {
+		for {
+			select {
+			case req := <-srv.ControlRequests():
+				d.asks <- req
+			case <-done:
+				return
+			}
+		}
+	}()
+	return d
+}
+
+// record writes the pid lock the CLI reads to find this daemon.
+func (d *lifecycleDaemon) record(pid int) error {
+	return daemon.WritePIDLock(d.home, daemon.PIDLockInfo{PID: pid, Listen: &d.addr})
+}
+
+// playOwner runs act when the daemon hands its next control ask over, the way the process that
+// owns the daemon does, and reports the ask it was handed.
+func (d *lifecycleDaemon) playOwner(t *testing.T, act func(server.ControlRequest)) <-chan server.ControlRequest {
+	t.Helper()
+	asked := make(chan server.ControlRequest, 1)
+	go func() {
+		req := <-d.asks
+		act(req)
+		asked <- req
+	}()
+	return asked
+}
+
+// standInEnv marks the child that stands in for the process a restart replaced.
+const standInEnv = "BYSPACE_CLI_STAND_IN"
+
+// TestCLIProcessStandIn is not a test of anything: run as a child with standInEnv set, it is a
+// process that does nothing until it is killed. `daemon restart` reports success only once a
+// different, live pid answers on the address, and a test needs a second live process to stand in
+// for the one that was replaced.
+func TestCLIProcessStandIn(t *testing.T) {
+	if os.Getenv(standInEnv) != "1" {
+		t.Skip("runs only as the stand-in child")
+	}
+	time.Sleep(time.Minute)
+}
+
+// liveOtherProcess starts a process that is not this one and returns its pid.
+func liveOtherProcess(t *testing.T) int {
+	t.Helper()
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(executable, "-test.run=^TestCLIProcessStandIn$")
+	cmd.Env = append(os.Environ(), standInEnv+"=1")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	exited := make(chan struct{})
+	go func() {
+		_ = cmd.Wait()
+		close(exited)
+	}()
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		<-exited
+	})
+	return cmd.Process.Pid
+}
+
+// unsetEnv removes an environment variable for the duration of a test, so what a command reports
+// does not depend on the shell it was run from.
+func unsetEnv(t *testing.T, name string) {
+	t.Helper()
+	if previous, present := os.LookupEnv(name); present {
+		_ = os.Unsetenv(name)
+		t.Cleanup(func() { _ = os.Setenv(name, previous) })
+	}
+}
+
+// `byspace restart` is a trigger. It asks the running daemon to restart, the daemon hands the ask
+// to the process that owns it, and the command reports the successor that answers afterwards.
+func TestRestartAsksTheDaemonAndReportsItsSuccessor(t *testing.T) {
+	d := startLifecycleDaemon(t, "0.21.2")
+	successor, err := server.New(server.Options{HomeDir: d.home, Version: "0.21.3"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = successor.Close() })
+	if err := d.record(liveOtherProcess(t)); err != nil {
+		t.Fatal(err)
+	}
+	asked := d.playOwner(t, func(req server.ControlRequest) {
+		if !req.Restart {
+			return
+		}
+		d.serving.Store(http.HandlerFunc(successor.ServeHTTP))
+		if err := d.record(os.Getpid()); err != nil {
+			t.Errorf("record the successor: %v", err)
+		}
+	})
+
+	var out, errOut bytes.Buffer
+	if code := Main("0.21.2", []string{"restart"}, &out, &errOut); code != 0 {
+		t.Fatalf("restart failed (code %d): %s", code, errOut.String())
+	}
+
+	req := <-asked
+	if !req.Restart || req.Reason != "requested by byspace daemon restart" {
+		t.Fatalf("the daemon handed its owner %+v, want the restart the command asked for", req)
+	}
+	if want := fmt.Sprintf("restarted  pid=%d  addr=%s", os.Getpid(), d.addr); !strings.Contains(out.String(), want) {
+		t.Fatalf("output = %q, want %q", out.String(), want)
+	}
+}
+
+// `byspace daemon stop` is a trigger too: the daemon hands the ask to its process owner, and the
+// command reports the daemon that stopped. It signals nothing itself while the daemon answers.
+func TestDaemonStopAsksTheDaemonAndReportsItStopped(t *testing.T) {
+	d := startLifecycleDaemon(t, "0.21.2")
+	if err := d.record(os.Getpid()); err != nil {
+		t.Fatal(err)
+	}
+	asked := d.playOwner(t, func(req server.ControlRequest) {
+		if req.Restart {
+			return
+		}
+		d.serving.Store(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, "stopped", http.StatusServiceUnavailable)
+		}))
+	})
+
+	var out, errOut bytes.Buffer
+	if code := Main("0.21.2", []string{"daemon", "stop"}, &out, &errOut); code != 0 {
+		t.Fatalf("daemon stop failed (code %d): %s", code, errOut.String())
+	}
+
+	req := <-asked
+	if req.Restart || req.Reason != "requested by byspace daemon stop" {
+		t.Fatalf("the daemon handed its owner %+v, want the stop the command asked for", req)
+	}
+	if want := fmt.Sprintf("stopped  pid=%d  home=%s", os.Getpid(), d.home); !strings.Contains(out.String(), want) {
+		t.Fatalf("output = %q, want %q", out.String(), want)
+	}
+}
+
+// `byspace reload` is a trigger: it asks the daemon to re-read its configuration and renders the
+// report the daemon answers with.
+func TestReloadAsksTheDaemonAndRendersItsReport(t *testing.T) {
+	unsetEnv(t, "BYSPACE_LISTEN")
+	d := startLifecycleDaemon(t, "0.21.2")
+	if err := d.record(os.Getpid()); err != nil {
+		t.Fatal(err)
+	}
+	// The listen address is read when the daemon starts; nothing picks it up while it runs.
+	store.New(d.home).SaveDaemonConfig(map[string]any{"listen": "127.0.0.1:6799"})
+
+	var out, errOut bytes.Buffer
+	if code := Main("0.21.2", []string{"reload"}, &out, &errOut); code != 0 {
+		t.Fatalf("reload failed (code %d): %s", code, errOut.String())
+	}
+
+	for _, want := range []string{"restart required (1)", "  daemon.listen"} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("output = %q, want it to render %q", out.String(), want)
+		}
 	}
 }

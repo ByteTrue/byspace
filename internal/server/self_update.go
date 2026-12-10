@@ -347,6 +347,17 @@ func (c *UpdateCore) recordInstalled(version string) {
 	c.latest = version
 }
 
+// markRestartPending records that the running process has to be replaced for a change to take
+// effect. It writes the same pending-restart state an install writes, so the idle watcher hands it
+// to the process owner once nothing is busy, and asks again even when a restart was already handed
+// off: the owner may have failed to relaunch.
+func (c *UpdateCore) markRestartPending() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.pendingRestart = true
+	c.restartHandedOff = false
+}
+
 func (c *UpdateCore) recordFailure(err error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()

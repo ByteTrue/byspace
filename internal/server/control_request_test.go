@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
@@ -66,5 +67,74 @@ func TestControlRequestIsAckedAndReachesTheProcessOwner(t *testing.T) {
 		case <-time.After(2 * time.Second):
 			t.Fatalf("%s never reached the process owner", tc.msgType)
 		}
+	}
+}
+
+// Every ask reaches the process owner, in order, however many are already waiting for it.
+//
+// The control channel held one ask and turned the rest away, so a client pressing restart while
+// another ask was still unread was told nothing and the daemon kept running.
+func TestEveryControlAskReachesTheProcessOwner(t *testing.T) {
+	srv := newIsolatedTestServer(t, filepath.Join(t.TempDir(), "home"))
+	ctx, ws := dialUpdateSession(t, srv)
+
+	reasons := []string{"first", "second", "third"}
+	for i, reason := range reasons {
+		requestID := fmt.Sprintf("req_restart_%d", i)
+		sendSessionFrame(t, ctx, ws, map[string]any{
+			"type":      "restart_server_request",
+			"requestId": requestID,
+			"reason":    reason,
+		})
+		if ack := readUntilSessionType(t, ctx, ws, "status", "restart_requested"); ack["requestId"] != requestID {
+			t.Fatalf("ask %d was acked with requestId %v", i, ack["requestId"])
+		}
+	}
+
+	for i, reason := range reasons {
+		select {
+		case got := <-srv.ControlRequests():
+			if !got.Restart || got.Reason != reason {
+				t.Fatalf("ask %d handed the owner %+v, want the %q restart", i, got, reason)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("the owner never received ask %d (%q): an ask that was already pending dropped it", i, reason)
+		}
+	}
+}
+
+// An explicit restart is immediate: work in progress does not hold it.
+//
+// Waiting for an idle moment is what the idle watcher does for a restart the daemon scheduled
+// itself. A user who asks for a restart means now, so the ask goes straight to the process owner
+// while a turn is running and an installed update is still waiting.
+func TestExplicitRestartIsNotHeldByWorkInProgress(t *testing.T) {
+	startUpdateFeed(t, "0.20.3", []byte("new-binary-0.20.3"))
+	srv, clock := newUpdateWatchDaemon(t, "0.20.2")
+	ctx, ws := dialUpdateSession(t, srv)
+	setUpdatePreferences(t, ctx, ws, map[string]any{"autoCheck": false})
+
+	newWatchSession(t, srv, "agent_restart")
+	startAgentTurn(t, ctx, ws, "agent_restart")
+	installUpdate(t, ctx, ws)
+	srv.StartUpdateWatcher()
+	clock.Advance(3 * time.Hour)
+	requireNoRestartHandoff(t, srv)
+
+	sendSessionFrame(t, ctx, ws, map[string]any{
+		"type":      "restart_server_request",
+		"requestId": "req_restart_now",
+		"reason":    "apply the installed update now",
+	})
+	if ack := readUntilSessionType(t, ctx, ws, "status", "restart_requested"); ack["requestId"] != "req_restart_now" {
+		t.Fatalf("the explicit restart was acked with requestId %v", ack["requestId"])
+	}
+	select {
+	case got := <-srv.ControlRequests():
+		if !got.Restart || got.Reason != "apply the installed update now" {
+			t.Fatalf("the owner was handed %+v, want the explicit restart", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the explicit restart never reached the process owner")
 	}
 }

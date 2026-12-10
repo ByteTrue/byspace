@@ -31,6 +31,7 @@ var reloadablePaths = []string{
 	"daemon.terminalProfiles",
 	"daemon.agentProfiles",
 	"daemon.chief",
+	"daemon.update",
 	"app.baseUrl",
 	"agents.providers",
 	"agents.metadataGeneration",

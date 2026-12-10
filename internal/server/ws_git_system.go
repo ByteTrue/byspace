@@ -1700,6 +1700,11 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 		changed := diffConfigPaths(s.lastConfigSnapshot, next)
 		s.lastConfigSnapshot = next
 		report := configReloadReport(s.lastConfigSnapshot, next, changed)
+		// A setting the daemon only reads at startup needs a new process. Schedule that restart for
+		// the next idle moment instead of leaving the user to run a restart command by hand.
+		if restartRequired, _ := report["restartRequiredPaths"].([]string); len(restartRequired) > 0 {
+			s.update.markRestartPending()
+		}
 		// Settings that drive live behaviour are re-read from disk on each use, so a reload
 		// only needs to drop the caches that memoise them.
 		s.corsMu.Lock()

@@ -158,8 +158,20 @@ func (s *Server) idleRestartPass(now time.Time, prefs UpdatePreferences) {
 	}
 	s.update.mu.Unlock()
 	if handOff {
-		s.RequestRestart("restarting into the installed update")
+		s.RequestRestart(s.restartHandoffReason())
 	}
+}
+
+// restartHandoffReason says what the successor will be running: an installed update, or the
+// configuration the running process cannot pick up. The owner logs it before it goes away.
+func (s *Server) restartHandoffReason() string {
+	s.update.mu.Lock()
+	installed := s.update.installed
+	s.update.mu.Unlock()
+	if installed != "" {
+		return "restarting into the installed update"
+	}
+	return "restarting to apply a configuration change"
 }
 
 // workInProgress reports whether a restart would interrupt work: an agent turn running or a

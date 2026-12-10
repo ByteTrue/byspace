@@ -416,6 +416,12 @@ type Server struct {
 	// controlRequests receives a client's restart/stop ask. The process owner listens: the CLI's
 	// `serve` loop, or the desktop app whose daemon runs in-process. A server cannot restart itself.
 	controlRequests chan ControlRequest
+	// controlQueue holds the asks waiting for the owner, oldest first, and controlDraining reports
+	// whether a goroutine is handing them over. An ask is never turned away because another one is
+	// still waiting.
+	controlMu       sync.Mutex
+	controlQueue    []ControlRequest
+	controlDraining bool
 	// update is the daemon's own update core: what a lookup found, what is installed and waiting
 	// for a restart, and the phase of a run in flight. Every door renders its snapshot.
 	update *UpdateCore
@@ -5595,17 +5601,45 @@ type ControlRequest struct {
 	Reason  string
 }
 
-// ControlRequests reports the channel a client's restart/stop ask arrives on.
+// ControlRequests reports the channel a client's restart/stop ask arrives on. Asks arrive oldest
+// first, and none is dropped because the owner has not read the one before it yet.
 func (s *Server) ControlRequests() <-chan ControlRequest { return s.controlRequests }
 
 // requestControl asks the process owner to restart or stop.
 //
-// Buffered with one slot and non-blocking: two clients pressing restart must not deadlock the
-// second one waiting for the owner to drain the first.
+// Every ask is kept, oldest first, and handed over in order: a restart pressed while another ask
+// was still waiting for the owner used to be dropped, so that client was told nothing and the
+// daemon kept running. Queueing rather than sending here keeps the client from waiting on the
+// owner.
 func (s *Server) requestControl(req ControlRequest) {
-	select {
-	case s.controlRequests <- req:
-	default:
+	s.controlMu.Lock()
+	s.controlQueue = append(s.controlQueue, req)
+	start := !s.controlDraining
+	s.controlDraining = true
+	s.controlMu.Unlock()
+	if start {
+		go s.deliverControlRequests()
+	}
+}
+
+// deliverControlRequests hands the queued asks to the process owner, one at a time, until none
+// is left. It waits for the owner, never for the client that asked.
+func (s *Server) deliverControlRequests() {
+	for {
+		s.controlMu.Lock()
+		if len(s.controlQueue) == 0 {
+			s.controlDraining = false
+			s.controlMu.Unlock()
+			return
+		}
+		req := s.controlQueue[0]
+		s.controlQueue = s.controlQueue[1:]
+		s.controlMu.Unlock()
+		select {
+		case s.controlRequests <- req:
+		case <-s.pollStop:
+			return
+		}
 	}
 }
 

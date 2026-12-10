@@ -5,91 +5,169 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"testing"
+	"time"
 )
 
-// A pid from a file is not a handle: after a crash the number can be reused. Signalling it
-// blindly means `daemon stop` kills something unrelated — an editor, another daemon.
-func TestProcessMatchesRejectsRecycledPid(t *testing.T) {
-	// Our own test process is alive but is not a daemon.
-	if ProcessMatches(os.Getpid(), daemonProcessIdentity) {
-		t.Fatal("the test process must not look like a daemon")
+// standInEnv marks the child that stands in for a daemon process.
+const standInEnv = "BYSPACE_DAEMON_STAND_IN"
+
+// TestDaemonProcessStandIn is not a test of anything: run as a child with standInEnv set, it is a
+// process that does nothing until it is signalled. It binds no port and serves nothing. What it
+// stands in for is the one thing a stop has to recognise about a daemon process — the executable
+// it runs and the command line it was given.
+func TestDaemonProcessStandIn(t *testing.T) {
+	if os.Getenv(standInEnv) != "1" {
+		t.Skip("runs only as the stand-in child")
 	}
-	if ProcessMatches(os.Getpid(), "") {
-		t.Fatal("an empty identity must never match")
-	}
-	if ProcessMatches(0, daemonProcessIdentity) || ProcessMatches(-1, daemonProcessIdentity) {
-		t.Fatal("an invalid pid must never match")
-	}
+	time.Sleep(time.Minute)
 }
 
-// A real child whose command line carries the identity words must match, so the check is not
-// simply always false.
-func TestProcessMatchesAcceptsRealProcess(t *testing.T) {
+// standInFileName is what an executable called name is called on this platform.
+func standInFileName(name string) string {
 	if runtime.GOOS == "windows" {
-		t.Skip("spawns /bin/sh")
+		return name + ".exe"
 	}
-	cmd := exec.Command("/bin/sh", "-c", "exec -a 'byspace serve' sleep 5")
-	if err := cmd.Start(); err != nil {
-		t.Skip("cannot spawn a named process here:", err)
-	}
-	defer func() { _ = cmd.Process.Kill() }()
-
-	commandLine := ProcessCommandLine(cmd.Process.Pid)
-	if commandLine == "" {
-		t.Skip("command line unavailable on this platform")
-	}
-	if ProcessMatches(cmd.Process.Pid, daemonProcessIdentity) {
-		t.Log("matched as expected")
-		return
-	}
-	// On platforms where `exec -a` is not honoured the name will be "sleep 5"; the assertion
-	// that matters is that a live non-daemon does not match, which the previous test covers.
-	t.Logf("exec -a not honoured here; command line was %q", commandLine)
+	return name
 }
 
-// When the command line cannot be read the answer must be "no": refusing to kill is
-// recoverable, killing the wrong process is not.
-func TestProcessMatchesUnreadableIsFalse(t *testing.T) {
-	if ProcessMatches(999999, daemonProcessIdentity) {
-		t.Fatal("a pid that does not exist must not match")
-	}
-}
-
-// The identity recorded in the pid lock must be the one checked, not a literal "byspace".
-//
-// A renamed or symlinked binary — a downloaded release, a test build, a wrapper — does not contain
-// "byspace" in its command line. Checking the literal made ProcessMatches return false, and a false
-// there does not report an error: it reclaims the lock and leaves the process running, so
-// `daemon stop` says "not stopped" while the daemon keeps serving.
-func TestProtocolIdentityUsesRecordedExeName(t *testing.T) {
-	home := t.TempDir()
-	// A self-describing lock: the exe name is whatever this test binary is called.
-	exe, err := os.Executable()
+// startDaemonStandIn runs a copy of this test binary named fileName with args, the way a daemon
+// process is launched, and reaps it in the background so a signalled process disappears at once
+// instead of lingering as a zombie. It returns the path the executable was written to.
+func startDaemonStandIn(t *testing.T, fileName string, args ...string) (string, *exec.Cmd) {
+	t.Helper()
+	body, err := os.ReadFile(currentExecutable(t))
 	if err != nil {
 		t.Fatal(err)
 	}
-	name := filepath.Base(exe)
-	if err := WritePIDLock(home, PIDLockInfo{PID: os.Getpid(), ExeName: name}); err != nil {
+	dir, err := os.MkdirTemp("", "byspace-stand-in-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	executable := filepath.Join(dir, fileName)
+	if err := os.WriteFile(executable, body, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(executable, append([]string{"-test.run=^TestDaemonProcessStandIn$"}, args...)...)
+	cmd.Env = append(os.Environ(), standInEnv+"=1")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	exited := make(chan struct{})
+	go func() {
+		_ = cmd.Wait()
+		close(exited)
+	}()
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		<-exited
+	})
+	if !ProcessAlive(cmd.Process.Pid) {
+		t.Fatalf("the stand-in process %d is not running", cmd.Process.Pid)
+	}
+	return executable, cmd
+}
+
+func currentExecutable(t *testing.T) string {
+	t.Helper()
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return executable
+}
+
+// requireStopped asserts that stop ended the process the lock recorded.
+func requireStopped(t *testing.T, home string, cmd *exec.Cmd) {
+	t.Helper()
+	pid, stopped, err := StopRunningWithTimeout(home, 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !stopped || pid != cmd.Process.Pid {
+		t.Fatalf("stop reported pid=%d stopped=%v, want process %d stopped", pid, stopped, cmd.Process.Pid)
+	}
+	if ProcessAlive(cmd.Process.Pid) {
+		t.Fatalf("process %d is still running", cmd.Process.Pid)
+	}
+	if _, ok := ReadPIDLock(home); ok {
+		t.Fatal("the lock still describes a daemon")
+	}
+}
+
+// Stop works against any daemon process: the executable the lock recorded is the identity, not
+// the command line the process was started with.
+//
+// Requiring `serve` on the command line left a daemon hosted by the tray out of reach: stop
+// reclaimed the lock, reported "not running", and the daemon kept serving.
+func TestStopRunningSignalsADaemonProcessThatIsNotServe(t *testing.T) {
+	name := standInFileName("byspace")
+	_, cmd := startDaemonStandIn(t, name, "tray")
+	home := t.TempDir()
+	if err := WritePIDLock(home, PIDLockInfo{PID: cmd.Process.Pid, ExeName: name}); err != nil {
 		t.Fatal(err)
 	}
 
-	lock, ok := ReadPIDLock(home)
-	if !ok {
-		t.Fatal("the lock did not round-trip")
-	}
-	if lock.ExeName != name {
-		t.Fatalf("ExeName = %q, want %q", lock.ExeName, name)
+	requireStopped(t, home, cmd)
+}
+
+// A lock that names no executable — an older home, or a caller that wrote only a pid — leaves the
+// BySpace executable itself as the identity, whatever the process was asked to do.
+func TestStopRunningSignalsADaemonTheLockDoesNotName(t *testing.T) {
+	_, cmd := startDaemonStandIn(t, standInFileName("byspace"), "app")
+	home := t.TempDir()
+	if err := WritePIDLock(home, PIDLockInfo{PID: cmd.Process.Pid}); err != nil {
+		t.Fatal(err)
 	}
 
-	// The recorded identity is what StopRunning derives; it must match this process.
-	if !ProcessMatches(os.Getpid(), lock.ExeName+" serve") {
-		// The test binary's command line carries its own name but not the "serve" verb, so a
-		// failure here is expected only if the name itself is wrong.
-		if !strings.Contains(ProcessCommandLine(os.Getpid()), lock.ExeName) {
-			t.Fatalf("the recorded exe name %q is not in this process's command line: %s",
-				lock.ExeName, ProcessCommandLine(os.Getpid()))
-		}
+	requireStopped(t, home, cmd)
+}
+
+// A daemon with an update installed runs an executable the lock did not name: installing on
+// Windows moves the running file aside as `.old`. It is still the daemon to stop.
+func TestStopRunningSignalsADaemonWhoseExecutableWasMovedAside(t *testing.T) {
+	name := standInFileName("byspace")
+	executable, cmd := startDaemonStandIn(t, name)
+	if err := os.Rename(executable, executable+".old"); err != nil {
+		t.Fatal(err)
+	}
+	home := t.TempDir()
+	if err := WritePIDLock(home, PIDLockInfo{PID: cmd.Process.Pid, ExeName: name}); err != nil {
+		t.Fatal(err)
+	}
+
+	requireStopped(t, home, cmd)
+}
+
+// A pid that is alive but runs something else has been recycled, and must not be signalled: stop
+// reclaims the lock and leaves the process alone.
+func TestStopRunningLeavesARecycledPidAlone(t *testing.T) {
+	for name, lock := range map[string]PIDLockInfo{
+		"a lock that names an executable": {ExeName: standInFileName("byspace")},
+		"a lock that names none":          {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, cmd := startDaemonStandIn(t, standInFileName("editor"))
+			lock.PID = cmd.Process.Pid
+			home := t.TempDir()
+			if err := WritePIDLock(home, lock); err != nil {
+				t.Fatal(err)
+			}
+
+			pid, stopped, err := StopRunningWithTimeout(home, time.Second)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if stopped {
+				t.Fatalf("stop reported pid %d as stopped", pid)
+			}
+			if !ProcessAlive(cmd.Process.Pid) {
+				t.Fatalf("stop signalled process %d, which is not the daemon", cmd.Process.Pid)
+			}
+			if _, ok := ReadPIDLock(home); ok {
+				t.Fatal("the lock was not reclaimed")
+			}
+		})
 	}
 }

@@ -257,16 +257,12 @@ func StopRunningWithTimeout(homeDir string, grace time.Duration) (int, bool, err
 		RemovePID(homeDir, 0)
 		return 0, false, nil
 	}
-	// Prefer the identity the lock recorded. A literal "byspace serve" check fails for a renamed
-	// binary, and a failing check does not report an error: it reclaims the lock and leaves the
-	// process running, so `daemon stop` says "not running" while the daemon still serves.
-	identity := daemonProcessIdentity
-	if lock, ok := ReadPIDLock(homeDir); ok && strings.TrimSpace(lock.ExeName) != "" {
-		identity = lock.ExeName + " serve"
-	}
-	if !ProcessMatches(pid, identity) {
+	lock, _ := ReadPIDLock(homeDir)
+	if !processRunsDaemonExecutable(pid, lock) {
 		// Alive but not ours: the pid was recycled after a crash. Reclaim the lock instead of
-		// signalling whatever now owns that number.
+		// signalling whatever now owns that number. The check failing does not report an error: it
+		// reclaims the lock and leaves the process running, so `daemon stop` says "not running"
+		// while the daemon still serves.
 		RemovePID(homeDir, 0)
 		return pid, false, nil
 	}
