@@ -40,8 +40,14 @@ func TestByspaceUpdateCheckAndUpToDate(t *testing.T) {
 	if code := Main("0.21.2", []string{"update", "check"}, &out, &errOut); code != 0 {
 		t.Fatalf("update check failed (code %d): %s", code, errOut.String())
 	}
+	if !strings.HasPrefix(out.String(), "checking for a newer byspace (you have 0.21.2)") {
+		t.Fatalf("the command did not say what it was doing before the lookup: %q", out.String())
+	}
 	if !strings.Contains(out.String(), "byspace 0.25.0 is available (you have 0.21.2)") {
 		t.Fatalf("unexpected output: %q", out.String())
+	}
+	if !strings.Contains(out.String(), "run `byspace update` to install it") {
+		t.Fatalf("check mode did not say how to install: %q", out.String())
 	}
 
 	// 2. `byspace update` when already on the latest version.
@@ -50,7 +56,7 @@ func TestByspaceUpdateCheckAndUpToDate(t *testing.T) {
 	if code := Main("0.25.0", []string{"update"}, &out, &errOut); code != 0 {
 		t.Fatalf("update failed (code %d): %s", code, errOut.String())
 	}
-	if !strings.Contains(out.String(), "✓ byspace 0.25.0 is the latest") {
+	if !strings.Contains(out.String(), "✓ already up to date · byspace 0.25.0 is the latest release · nothing was installed") {
 		t.Fatalf("unexpected output: %q", out.String())
 	}
 }
