@@ -87,6 +87,10 @@ type Options struct {
 	UpdateClock func() time.Time
 	// UpdateWatchInterval overrides how often that cadence wakes. Zero keeps the five-second default.
 	UpdateWatchInterval time.Duration
+	// UpdateExecutable is the binary an install replaces. Empty resolves the one this process runs
+	// from, which is what a daemon always uses; a fixture that must not overwrite the binary it is
+	// running from names a file of its own.
+	UpdateExecutable string
 }
 
 type managedPi struct {
@@ -412,9 +416,9 @@ type Server struct {
 	// controlRequests receives a client's restart/stop ask. The process owner listens: the CLI's
 	// `serve` loop, or the desktop app whose daemon runs in-process. A server cannot restart itself.
 	controlRequests chan ControlRequest
-	// update is the daemon's own update state: what a lookup found, what is installed and waiting
-	// for a restart, and the phase of a run in flight. Every door renders this snapshot.
-	update daemonUpdate
+	// update is the daemon's own update core: what a lookup found, what is installed and waiting
+	// for a restart, and the phase of a run in flight. Every door renders its snapshot.
+	update *UpdateCore
 	// updateExecutable is the binary an install replaces; empty resolves the running one.
 	updateExecutable string
 	// updateNow and updateWatchInterval are the clock and cadence the update watcher runs on.
@@ -512,9 +516,9 @@ func New(opts Options) (*Server, error) {
 	srv := &Server{
 		providerCatalogs:       make(map[string]*providerCatalog),
 		controlRequests:        make(chan ControlRequest, 1),
-		update:                 daemonUpdate{phase: updatePhaseIdle},
 		updateNow:              opts.UpdateClock,
 		updateWatchInterval:    opts.UpdateWatchInterval,
+		updateExecutable:       opts.UpdateExecutable,
 		homeDir:                homeDir,
 		listenAddr:             opts.ListenAddr,
 		relay:                  newRelayRuntime(RelayConfig{}),
@@ -558,6 +562,7 @@ func New(opts Options) (*Server, error) {
 		skillsQueue:            newSerialQueue(),
 		startProviderSession:   providers.StartProviderSession,
 	}
+	srv.update = NewUpdateCore(ver, srv.updateExecutablePath)
 	// BYSPACE_HOSTNAMES / BYSPACE_ALLOWED_HOSTS accept a comma-separated allow-list, and
 	// config.daemon.hostnames takes precedence when present.
 	srv.allowedHostnames = resolveAllowedHostnames(st)
@@ -1574,7 +1579,9 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 
 	case "daemon.get_status.request":
 		hostname, _ := os.Hostname()
-		exe, _ := os.Executable()
+		// The executable the daemon runs and the one an install replaces are the same file, so a
+		// door that has to say whether it is that executable reads it from here.
+		exe, _ := s.updateExecutablePath()
 		_ = sendSessionMsg(ctx, sink, "daemon.get_status.response", map[string]any{
 			"requestId":    base.RequestID,
 			"serverId":     s.serverID,

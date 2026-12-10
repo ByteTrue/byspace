@@ -25,39 +25,46 @@ const defaultUpdateCheckInterval = 6 * time.Hour
 // updateRunTimeout bounds one scheduled check or install.
 const updateRunTimeout = 10 * time.Minute
 
-// updatePreferences are the daemon's own update preferences. They live in its configuration and
+// UpdatePreferences are the daemon's own update preferences. They live in its configuration and
 // are read on every pass, so a change takes effect without a restart.
-type updatePreferences struct {
-	autoCheck       bool
-	autoDownload    bool
-	idleAutoRestart bool
-	checkInterval   time.Duration
+type UpdatePreferences struct {
+	AutoCheck       bool
+	AutoDownload    bool
+	IdleAutoRestart bool
+	CheckInterval   time.Duration
 }
 
-// configuredUpdatePreferences reads the `update` block of the daemon configuration. Every
-// preference is on unless the configuration turns it off.
-func (s *Server) configuredUpdatePreferences() updatePreferences {
-	prefs := updatePreferences{
-		autoCheck:       true,
-		autoDownload:    true,
-		idleAutoRestart: true,
-		checkInterval:   defaultUpdateCheckInterval,
-	}
+// configuredUpdatePreferences reads the `update` block of the daemon configuration.
+func (s *Server) configuredUpdatePreferences() UpdatePreferences {
 	stored, _ := s.store.LoadDaemonConfig()["update"].(map[string]any)
+	return ResolveUpdatePreferences(stored)
+}
+
+// ResolveUpdatePreferences turns a stored `update` block into the preferences the daemon acts on.
+// Every preference is on unless the configuration turns it off. A door that renders preferences
+// reads the configuration through the one channel and resolves it here, so the defaults live in
+// one place.
+func ResolveUpdatePreferences(stored map[string]any) UpdatePreferences {
+	prefs := UpdatePreferences{
+		AutoCheck:       true,
+		AutoDownload:    true,
+		IdleAutoRestart: true,
+		CheckInterval:   defaultUpdateCheckInterval,
+	}
 	if stored == nil {
 		return prefs
 	}
 	if value, ok := stored["autoCheck"].(bool); ok {
-		prefs.autoCheck = value
+		prefs.AutoCheck = value
 	}
 	if value, ok := stored["autoDownload"].(bool); ok {
-		prefs.autoDownload = value
+		prefs.AutoDownload = value
 	}
 	if value, ok := stored["idleAutoRestart"].(bool); ok {
-		prefs.idleAutoRestart = value
+		prefs.IdleAutoRestart = value
 	}
 	if minutes, ok := stored["checkIntervalMinutes"].(float64); ok && minutes > 0 {
-		prefs.checkInterval = time.Duration(minutes) * time.Minute
+		prefs.CheckInterval = time.Duration(minutes) * time.Minute
 	}
 	return prefs
 }
@@ -109,12 +116,12 @@ func (s *Server) updateWatchPass(now time.Time) {
 
 // scheduledUpdateCheck looks the newest release up once the check interval has elapsed and, with
 // auto-download on, installs it. A run that fails is left to the next interval or to a door.
-func (s *Server) scheduledUpdateCheck(now time.Time, prefs updatePreferences) {
-	if !prefs.autoCheck {
+func (s *Server) scheduledUpdateCheck(now time.Time, prefs UpdatePreferences) {
+	if !prefs.AutoCheck {
 		return
 	}
 	s.update.mu.Lock()
-	due := s.update.lastCheckAt.IsZero() || now.Sub(s.update.lastCheckAt) >= prefs.checkInterval
+	due := s.update.lastCheckAt.IsZero() || now.Sub(s.update.lastCheckAt) >= prefs.CheckInterval
 	if due {
 		s.update.lastCheckAt = now
 	}
@@ -126,14 +133,14 @@ func (s *Server) scheduledUpdateCheck(now time.Time, prefs updatePreferences) {
 	defer cancel()
 	// A build that is not a release build has no release executable to replace, so its check only
 	// reports what the feed publishes.
-	s.runDaemonUpdate(ctx, discardFrameSink{}, "", prefs.autoDownload && selfupdate.Released(s.version))
+	s.runDaemonUpdate(ctx, discardFrameSink{}, "", prefs.AutoDownload && selfupdate.Released(s.version))
 }
 
 // idleRestartPass hands a pending restart to the process owner once nothing has been busy for the
 // settle window. A restart that was already handed off is not asked for again: the owner is on its
 // way out.
-func (s *Server) idleRestartPass(now time.Time, prefs updatePreferences) {
-	if !prefs.idleAutoRestart {
+func (s *Server) idleRestartPass(now time.Time, prefs UpdatePreferences) {
+	if !prefs.IdleAutoRestart {
 		return
 	}
 	working := s.workInProgress()

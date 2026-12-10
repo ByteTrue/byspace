@@ -18,26 +18,62 @@ import (
 
 // Phases of a run in flight, rendered by every door.
 const (
-	updatePhaseIdle        = "idle"
-	updatePhaseChecking    = "checking"
-	updatePhaseDownloading = "downloading"
-	updatePhaseInstalling  = "installing"
-	updatePhaseComplete    = "complete"
+	UpdatePhaseIdle        = "idle"
+	UpdatePhaseChecking    = "checking"
+	UpdatePhaseDownloading = "downloading"
+	UpdatePhaseInstalling  = "installing"
+	UpdatePhaseComplete    = "complete"
 )
 
 // Why an install was refused. A refusal never touches the executable.
 const (
-	updateRefusalNotReleaseBuild = "not_a_release_build"
-	updateRefusalNotNewer        = "not_newer"
-	updateRefusalChecksumMissing = "checksum_missing"
-	updateRefusalAlreadyUpdating = "already_updating"
+	UpdateRefusalNotReleaseBuild = "not_a_release_build"
+	UpdateRefusalNotNewer        = "not_newer"
+	UpdateRefusalChecksumMissing = "checksum_missing"
+	UpdateRefusalAlreadyUpdating = "already_updating"
 )
 
 // updateProgressInterval keeps byte progress from flooding the socket: a download reads in 32 KB
 // chunks, which would be thousands of frames for one release.
 const updateProgressInterval = 100 * time.Millisecond
 
-type daemonUpdate struct {
+// UpdateProgress is one report of a run in flight: the phase, and while downloading the bytes so
+// far. Every door renders it; the CLI streams it to the terminal.
+type UpdateProgress struct {
+	Phase           string
+	DownloadedBytes int64
+	TotalBytes      int64
+}
+
+// UpdateOutcome is what one check or install did. Why a run failed travels in the state, so
+// every door reads one snapshot rather than a per-request error.
+type UpdateOutcome struct {
+	Installed bool
+	Refusal   string
+}
+
+// UpdateState is the snapshot every door renders: what this build runs, what is installed and
+// waiting for a restart, and what the last lookup found.
+type UpdateState struct {
+	CurrentVersion   string  `json:"currentVersion"`
+	InstalledVersion *string `json:"installedVersion"`
+	PendingRestart   bool    `json:"pendingRestart"`
+	LatestVersion    *string `json:"latestVersion"`
+	UpdateAvailable  bool    `json:"updateAvailable"`
+	Phase            string  `json:"phase"`
+	DownloadedBytes  int64   `json:"downloadedBytes"`
+	TotalBytes       int64   `json:"totalBytes"`
+	Error            *string `json:"error"`
+}
+
+// UpdateCore is the update the daemon owns: it looks the newest release up, verifies the download
+// against the published checksum, installs it over one executable, and holds the state every door
+// renders. The daemon runs it in its own process; a CLI process with no daemon to ask runs the
+// same core, and there is nothing for that process to restart.
+type UpdateCore struct {
+	version    string
+	executable func() (string, error)
+
 	mu             sync.Mutex
 	busy           bool
 	installed      string
@@ -47,20 +83,18 @@ type daemonUpdate struct {
 	// lastBusyAt is when the idle watcher last saw work in progress.
 	lastBusyAt time.Time
 	// lastCheckAt is when the daemon last ran its own periodic check.
-	lastCheckAt    time.Time
-	latest         string
-	phase          string
-	downloaded     int64
-	total          int64
-	err            string
-	lastProgressAt time.Time
+	lastCheckAt time.Time
+	latest      string
+	phase       string
+	downloaded  int64
+	total       int64
+	err         string
 }
 
-// updateRun is the outcome of one check or install. Why a run failed travels in the state, so
-// every door reads one snapshot rather than a per-request error.
-type updateRun struct {
-	installed bool
-	refusal   string
+// NewUpdateCore builds the core for a build at version. executable resolves the binary an install
+// replaces; nil resolves the one this process runs from.
+func NewUpdateCore(version string, executable func() (string, error)) *UpdateCore {
+	return &UpdateCore{version: version, executable: executable, phase: UpdatePhaseIdle}
 }
 
 func (s *Server) handleDaemonUpdateGetState(ctx context.Context, sink frameSink, raw json.RawMessage) {
@@ -70,7 +104,7 @@ func (s *Server) handleDaemonUpdateGetState(ctx context.Context, sink frameSink,
 	_ = json.Unmarshal(raw, &req)
 	_ = sendSessionMsg(ctx, sink, "daemon.update.get_state.response", map[string]any{
 		"requestId": req.RequestID,
-		"state":     s.updateStatePayload(),
+		"state":     s.update.Snapshot(),
 	})
 }
 
@@ -82,7 +116,7 @@ func (s *Server) handleDaemonUpdateCheck(ctx context.Context, sink frameSink, ra
 	s.runDaemonUpdate(ctx, sink, req.RequestID, false)
 	_ = sendSessionMsg(ctx, sink, "daemon.update.check.response", map[string]any{
 		"requestId": req.RequestID,
-		"state":     s.updateStatePayload(),
+		"state":     s.update.Snapshot(),
 	})
 }
 
@@ -94,60 +128,84 @@ func (s *Server) handleDaemonUpdateInstall(ctx context.Context, sink frameSink, 
 	run := s.runDaemonUpdate(ctx, sink, req.RequestID, true)
 	_ = sendSessionMsg(ctx, sink, "daemon.update.install.response", map[string]any{
 		"requestId": req.RequestID,
-		"installed": run.installed,
-		"refusal":   nullableUpdateString(run.refusal),
-		"state":     s.updateStatePayload(),
+		"installed": run.Installed,
+		"refusal":   nullableUpdateString(run.Refusal),
+		"state":     s.update.Snapshot(),
 	})
 }
 
-// runDaemonUpdate looks the newest release up and, for an install, downloads it, verifies it
-// against the published checksum and replaces the executable. The daemon keeps running the old
-// image afterwards: nothing here asks the process owner for a restart.
-func (s *Server) runDaemonUpdate(ctx context.Context, sink frameSink, requestID string, install bool) updateRun {
-	s.update.mu.Lock()
-	if s.update.busy {
-		s.update.mu.Unlock()
-		return updateRun{refusal: updateRefusalAlreadyUpdating}
-	}
-	s.update.busy = true
-	s.update.err = ""
-	s.update.downloaded, s.update.total = 0, 0
-	s.update.phase = updatePhaseChecking
-	s.update.mu.Unlock()
-	defer func() {
-		s.update.mu.Lock()
-		s.update.busy = false
-		s.update.phase = updatePhaseIdle
-		s.update.downloaded, s.update.total = 0, 0
-		s.update.mu.Unlock()
-	}()
-	s.emitUpdateProgress(ctx, sink, requestID, updatePhaseChecking)
+// runDaemonUpdate asks the core for one check or install and streams its progress to the door
+// that asked. A phase change always goes out; byte progress inside one phase is throttled.
+func (s *Server) runDaemonUpdate(ctx context.Context, sink frameSink, requestID string, install bool) UpdateOutcome {
+	lastPhase := ""
+	lastProgressAt := time.Time{}
+	return s.update.Run(ctx, install, func(progress UpdateProgress) {
+		if progress.Phase == lastPhase {
+			now := time.Now()
+			if now.Sub(lastProgressAt) < updateProgressInterval {
+				return
+			}
+			lastProgressAt = now
+		} else {
+			lastPhase = progress.Phase
+		}
+		_ = sendSessionMsg(ctx, sink, "daemon.update.progress", map[string]any{
+			"requestId":       requestID,
+			"phase":           progress.Phase,
+			"downloadedBytes": progress.DownloadedBytes,
+			"totalBytes":      progress.TotalBytes,
+		})
+	})
+}
 
-	if install && !selfupdate.Released(s.version) {
-		return updateRun{refusal: updateRefusalNotReleaseBuild}
+// Run looks the newest release up and, for an install, downloads it, verifies it against the
+// published checksum and replaces the executable. The process keeps running the old image
+// afterwards: nothing here asks the process owner for a restart.
+func (c *UpdateCore) Run(ctx context.Context, install bool, progress func(UpdateProgress)) UpdateOutcome {
+	c.mu.Lock()
+	if c.busy {
+		c.mu.Unlock()
+		return UpdateOutcome{Refusal: UpdateRefusalAlreadyUpdating}
+	}
+	c.busy = true
+	c.err = ""
+	c.downloaded, c.total = 0, 0
+	c.phase = UpdatePhaseChecking
+	c.mu.Unlock()
+	defer func() {
+		c.mu.Lock()
+		c.busy = false
+		c.phase = UpdatePhaseIdle
+		c.downloaded, c.total = 0, 0
+		c.mu.Unlock()
+	}()
+	c.report(progress, UpdatePhaseChecking)
+
+	if install && !selfupdate.Released(c.version) {
+		return UpdateOutcome{Refusal: UpdateRefusalNotReleaseBuild}
 	}
 
 	rel, err := selfupdate.Latest(ctx)
 	if err != nil {
 		if install && errors.Is(err, selfupdate.ErrNoChecksums) {
-			return updateRun{refusal: updateRefusalChecksumMissing}
+			return UpdateOutcome{Refusal: UpdateRefusalChecksumMissing}
 		}
-		s.recordUpdateFailure(err)
-		return updateRun{}
+		c.recordFailure(err)
+		return UpdateOutcome{}
 	}
-	s.recordUpdateRelease(rel.Version)
+	c.recordRelease(rel.Version)
 
 	if !install {
-		return updateRun{}
+		return UpdateOutcome{}
 	}
-	if !selfupdate.Newer(rel.Version, s.version) || rel.Version == s.updateInstalledVersion() {
-		return updateRun{refusal: updateRefusalNotNewer}
+	if !selfupdate.Newer(rel.Version, c.version) || rel.Version == c.installedVersion() {
+		return UpdateOutcome{Refusal: UpdateRefusalNotNewer}
 	}
 
-	exe, err := s.updateExecutablePath()
+	exe, err := c.executablePath()
 	if err != nil {
-		s.recordUpdateFailure(err)
-		return updateRun{}
+		c.recordFailure(err)
+		return UpdateOutcome{}
 	}
 	bundle := selfupdate.BundleOf(exe)
 	assetName := selfupdate.BinaryAsset()
@@ -156,25 +214,25 @@ func (s *Server) runDaemonUpdate(ctx context.Context, sink frameSink, requestID 
 	}
 	asset, ok := rel.Assets[assetName]
 	if !ok {
-		s.recordUpdateFailure(fmt.Errorf("release %s has no %s", rel.Version, assetName))
-		return updateRun{}
+		c.recordFailure(fmt.Errorf("release %s has no %s", rel.Version, assetName))
+		return UpdateOutcome{}
 	}
 	if asset.SHA256 == "" {
-		return updateRun{refusal: updateRefusalChecksumMissing}
+		return UpdateOutcome{Refusal: UpdateRefusalChecksumMissing}
 	}
 	target := exe
 	if bundle != "" {
 		target = bundle
 	}
 	if !selfupdate.Writable(filepath.Dir(target)) {
-		s.recordUpdateFailure(fmt.Errorf("cannot update: %s is not writable", filepath.Dir(target)))
-		return updateRun{}
+		c.recordFailure(fmt.Errorf("cannot update: %s is not writable", filepath.Dir(target)))
+		return UpdateOutcome{}
 	}
 
-	s.setUpdatePhase(updatePhaseDownloading)
-	s.emitUpdateProgress(ctx, sink, requestID, updatePhaseDownloading)
+	c.setPhase(UpdatePhaseDownloading)
+	c.report(progress, UpdatePhaseDownloading)
 	ctx = selfupdate.WithProgress(ctx, func(done, total int64) {
-		s.recordUpdateProgress(ctx, sink, requestID, done, total)
+		c.recordProgress(progress, done, total)
 	})
 	var staged string
 	if bundle != "" {
@@ -183,29 +241,58 @@ func (s *Server) runDaemonUpdate(ctx context.Context, sink frameSink, requestID 
 		staged, err = selfupdate.StageBinary(ctx, rel, exe)
 	}
 	if err != nil {
-		s.recordUpdateFailure(err)
-		return updateRun{}
+		c.recordFailure(err)
+		return UpdateOutcome{}
 	}
 
-	s.setUpdatePhase(updatePhaseInstalling)
-	s.emitUpdateProgress(ctx, sink, requestID, updatePhaseInstalling)
+	c.setPhase(UpdatePhaseInstalling)
+	c.report(progress, UpdatePhaseInstalling)
 	if bundle != "" {
 		err = selfupdate.InstallApp(staged, bundle)
 	} else {
 		err = selfupdate.InstallBinary(staged, exe)
 	}
 	if err != nil {
-		s.recordUpdateFailure(err)
-		return updateRun{}
+		c.recordFailure(err)
+		return UpdateOutcome{}
 	}
 
-	s.recordUpdateInstalled(rel.Version)
-	s.setUpdatePhase(updatePhaseComplete)
-	s.emitUpdateProgress(ctx, sink, requestID, updatePhaseComplete)
-	return updateRun{installed: true}
+	c.recordInstalled(rel.Version)
+	c.setPhase(UpdatePhaseComplete)
+	c.report(progress, UpdatePhaseComplete)
+	return UpdateOutcome{Installed: true}
 }
 
-// updateExecutablePath is the binary an install replaces: the daemon's own.
+// Snapshot is the state every door renders.
+func (c *UpdateCore) Snapshot() UpdateState {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return UpdateState{
+		CurrentVersion:   c.version,
+		InstalledVersion: nullableUpdateString(c.installed),
+		PendingRestart:   c.pendingRestart,
+		LatestVersion:    nullableUpdateString(c.latest),
+		UpdateAvailable:  c.isInstallableLocked(),
+		Phase:            c.phase,
+		DownloadedBytes:  c.downloaded,
+		TotalBytes:       c.total,
+		Error:            nullableUpdateString(c.err),
+	}
+}
+
+// executablePath is the binary an install replaces: this process's own.
+func (c *UpdateCore) executablePath() (string, error) {
+	if c.executable != nil {
+		return c.executable()
+	}
+	exe, err := selfupdate.Executable()
+	if err != nil {
+		return "", fmt.Errorf("cannot locate the running binary: %w", err)
+	}
+	return exe, nil
+}
+
+// updateExecutablePath is the binary the daemon's own install replaces.
 func (s *Server) updateExecutablePath() (string, error) {
 	if s.updateExecutable != "" {
 		return s.updateExecutable, nil
@@ -217,98 +304,71 @@ func (s *Server) updateExecutablePath() (string, error) {
 	return exe, nil
 }
 
-func (s *Server) updateInstalledVersion() string {
-	s.update.mu.Lock()
-	defer s.update.mu.Unlock()
-	return s.update.installed
+func (c *UpdateCore) installedVersion() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.installed
 }
 
-// recordUpdateRelease remembers what the newest published release is, so a door that only renders
-// state can say whether an install is possible without looking the feed up again.
-func (s *Server) recordUpdateRelease(version string) {
-	s.update.mu.Lock()
-	defer s.update.mu.Unlock()
-	s.update.latest = version
+// recordRelease remembers what the newest published release is, so a door that only renders state
+// can say whether an install is possible without looking the feed up again.
+func (c *UpdateCore) recordRelease(version string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.latest = version
 }
 
-func (s *Server) recordUpdateInstalled(version string) {
-	s.update.mu.Lock()
-	defer s.update.mu.Unlock()
-	s.update.installed = version
-	s.update.pendingRestart = true
+func (c *UpdateCore) recordInstalled(version string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.installed = version
+	c.pendingRestart = true
 	// A new executable is a new pending restart, even when an earlier one was already handed off:
 	// the owner may have failed to relaunch, and this install would otherwise never be applied.
-	s.update.restartHandedOff = false
-	s.update.latest = version
+	c.restartHandedOff = false
+	c.latest = version
 }
 
-func (s *Server) recordUpdateFailure(err error) {
-	s.update.mu.Lock()
-	defer s.update.mu.Unlock()
-	s.update.err = err.Error()
+func (c *UpdateCore) recordFailure(err error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.err = err.Error()
 }
 
-func (s *Server) setUpdatePhase(phase string) {
-	s.update.mu.Lock()
-	defer s.update.mu.Unlock()
-	s.update.phase = phase
+func (c *UpdateCore) setPhase(phase string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.phase = phase
 }
 
-func (s *Server) recordUpdateProgress(ctx context.Context, sink frameSink, requestID string, done, total int64) {
-	s.update.mu.Lock()
-	s.update.downloaded, s.update.total = done, total
-	now := time.Now()
-	emit := now.Sub(s.update.lastProgressAt) >= updateProgressInterval
-	phase := s.update.phase
-	if emit {
-		s.update.lastProgressAt = now
+func (c *UpdateCore) recordProgress(progress func(UpdateProgress), done, total int64) {
+	c.mu.Lock()
+	c.downloaded, c.total = done, total
+	c.mu.Unlock()
+	c.report(progress, UpdatePhaseDownloading)
+}
+
+func (c *UpdateCore) report(progress func(UpdateProgress), phase string) {
+	if progress == nil {
+		return
 	}
-	s.update.mu.Unlock()
-	if emit {
-		s.emitUpdateProgress(ctx, sink, requestID, phase)
-	}
+	c.mu.Lock()
+	downloaded, total := c.downloaded, c.total
+	c.mu.Unlock()
+	progress(UpdateProgress{Phase: phase, DownloadedBytes: downloaded, TotalBytes: total})
 }
 
-func (s *Server) emitUpdateProgress(ctx context.Context, sink frameSink, requestID, phase string) {
-	s.update.mu.Lock()
-	downloaded, total := s.update.downloaded, s.update.total
-	s.update.mu.Unlock()
-	_ = sendSessionMsg(ctx, sink, "daemon.update.progress", map[string]any{
-		"requestId":       requestID,
-		"phase":           phase,
-		"downloadedBytes": downloaded,
-		"totalBytes":      total,
-	})
+// isInstallableLocked reports whether an install would be accepted right now: the running build is
+// a release build, the newest release is newer than it, and it is not already installed.
+func (c *UpdateCore) isInstallableLocked() bool {
+	return selfupdate.Released(c.version) &&
+		selfupdate.Newer(c.latest, c.version) &&
+		c.latest != c.installed
 }
 
-// updateStatePayload is the snapshot every door renders.
-func (s *Server) updateStatePayload() map[string]any {
-	s.update.mu.Lock()
-	defer s.update.mu.Unlock()
-	return map[string]any{
-		"currentVersion":   s.version,
-		"installedVersion": nullableUpdateString(s.update.installed),
-		"pendingRestart":   s.update.pendingRestart,
-		"latestVersion":    nullableUpdateString(s.update.latest),
-		"updateAvailable":  s.updateIsInstallableLocked(),
-		"phase":            s.update.phase,
-		"downloadedBytes":  s.update.downloaded,
-		"totalBytes":       s.update.total,
-		"error":            nullableUpdateString(s.update.err),
-	}
-}
-
-// updateIsInstallableLocked reports whether an install would be accepted right now: the running
-// build is a release build, the newest release is newer than it, and it is not already installed.
-func (s *Server) updateIsInstallableLocked() bool {
-	return selfupdate.Released(s.version) &&
-		selfupdate.Newer(s.update.latest, s.version) &&
-		s.update.latest != s.update.installed
-}
-
-func nullableUpdateString(value string) any {
+func nullableUpdateString(value string) *string {
 	if value == "" {
 		return nil
 	}
-	return value
+	return &value
 }

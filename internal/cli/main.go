@@ -72,8 +72,7 @@ const usageText = `byspace — single-binary AI coding agent host, desktop & mob
   byspace restart                 alias for "byspace daemon restart"
   byspace daemon <status|start|stop|restart|reload|set-password|print-plist|print-unit>
                                   manage daemon lifecycle, config reload and service definitions
-  byspace update [check] [--proxy <url>] [--mirror <prefix>]
-                                  check for or install the newest BySpace release
+  byspace update [check]           ask the running daemon to install the newest BySpace release, or only report it
   byspace version                 print version
 `
 
@@ -270,7 +269,7 @@ func Main(version string, args []string, stdout, stderr io.Writer) int {
 			}
 			return 0
 		}
-		if err := runSelfUpdateCmd(version, rest, stdout); err != nil {
+		if err := runUpdateCmd(version, rest, stdout); err != nil {
 			fmt.Fprintln(stderr, "byspace update:", err)
 			return 1
 		}
@@ -1386,6 +1385,7 @@ func runDaemonCmd(cliVersion string, args []string, stdout io.Writer) error {
 				fmt.Fprintf(stdout, "warning: daemon runs %s but this CLI is %s; restart the daemon\n",
 					st.Version, cliVersion)
 			}
+			reportUpdateStatus(stdout, st.addr)
 			reportProviderHealth(stdout)
 			reportRelayStatus(stdout, *homeDir, st.Relay)
 			return nil
