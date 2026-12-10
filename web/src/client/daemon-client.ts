@@ -16,7 +16,7 @@ import {
   ShutdownRequestedStatusPayloadSchema,
   DaemonUpdateGetStateResponseSchema,
   DaemonUpdateCheckResponseSchema,
-  DaemonUpdateInstallResponseSchema,
+  DaemonUpdateCheckAndInstallResponseSchema,
   SessionInboundMessageSchema,
   type ActiveTurnBehavior,
   type ServerInfoStatusPayload,
@@ -626,7 +626,9 @@ export interface DaemonPairingOfferOptions {
   timeout?: number;
 }
 type DaemonUpdateState = z.infer<typeof DaemonUpdateGetStateResponseSchema>["payload"]["state"];
-type DaemonUpdateInstallResult = z.infer<typeof DaemonUpdateInstallResponseSchema>["payload"];
+type DaemonUpdateCheckAndInstallResult = z.infer<
+  typeof DaemonUpdateCheckAndInstallResponseSchema
+>["payload"];
 type FetchAgentsPayload = Extract<
   SessionOutboundMessage,
   { type: "fetch_agents_response" }
@@ -3552,10 +3554,16 @@ export class DaemonClient {
     });
   }
 
-  async installDaemonUpdate(requestId?: string): Promise<DaemonUpdateInstallResult> {
+  /**
+   * The app doors' "Check for updates": the daemon looks the newest release up and installs what
+   * it found only when its own auto-download preference allows it. The caller decides nothing.
+   */
+  async checkAndInstallDaemonUpdate(
+    requestId?: string,
+  ): Promise<DaemonUpdateCheckAndInstallResult> {
     const resolvedRequestId = this.createRequestId(requestId);
     const message = SessionInboundMessageSchema.parse({
-      type: "daemon.update.install.request",
+      type: "daemon.update.check_and_install.request",
       requestId: resolvedRequestId,
     });
     return this.sendRequest({
@@ -3564,7 +3572,7 @@ export class DaemonClient {
       timeout: 600_000, // a release download on a slow or proxied link takes minutes
       options: { skipQueue: true },
       select: (msg) => {
-        const parsed = DaemonUpdateInstallResponseSchema.safeParse(msg);
+        const parsed = DaemonUpdateCheckAndInstallResponseSchema.safeParse(msg);
         if (!parsed.success || parsed.data.payload.requestId !== resolvedRequestId) {
           return null;
         }

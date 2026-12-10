@@ -1732,6 +1732,9 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 	case "daemon.update.check.request":
 		s.handleDaemonUpdateCheck(ctx, sink, raw)
 
+	case "daemon.update.check_and_install.request":
+		s.handleDaemonUpdateCheckAndInstall(ctx, sink, raw)
+
 	case "daemon.update.install.request":
 		s.handleDaemonUpdateInstall(ctx, sink, raw)
 

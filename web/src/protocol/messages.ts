@@ -1857,6 +1857,13 @@ export const DaemonUpdateInstallRequestMessageSchema = z.object({
   requestId: z.string(),
 });
 
+// The one operation the tray's and the web card's "Check for updates" trigger. What it does is
+// the daemon's own auto-download preference, never the door's.
+export const DaemonUpdateCheckAndInstallRequestMessageSchema = z.object({
+  type: z.literal("daemon.update.check_and_install.request"),
+  requestId: z.string(),
+});
+
 export const AgentTimelineCursorSchema = z.object({
   epoch: z.string(),
   seq: z.number().int().nonnegative(),
@@ -3126,6 +3133,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   DaemonUpdateGetStateRequestMessageSchema,
   DaemonUpdateCheckRequestMessageSchema,
   DaemonUpdateInstallRequestMessageSchema,
+  DaemonUpdateCheckAndInstallRequestMessageSchema,
   FetchAgentTimelineRequestMessageSchema,
   AgentTimelineListPromptsRequestMessageSchema,
   AcpOnboardingPromptRequestMessageSchema,
@@ -5794,6 +5802,22 @@ export const DaemonUpdateInstallResponseSchema = z.object({
 
 export type DaemonUpdateInstallResponse = z.infer<typeof DaemonUpdateInstallResponseSchema>;
 
+// The answer to the app doors' check: what was installed (nothing, when the daemon's auto-download
+// preference is off), why an install was refused, and the snapshot every door renders.
+export const DaemonUpdateCheckAndInstallResponseSchema = z.object({
+  type: z.literal("daemon.update.check_and_install.response"),
+  payload: z.object({
+    requestId: z.string(),
+    installed: z.boolean(),
+    refusal: DaemonUpdateRefusalSchema.nullable(),
+    state: DaemonUpdateStateSchema,
+  }),
+});
+
+export type DaemonUpdateCheckAndInstallResponse = z.infer<
+  typeof DaemonUpdateCheckAndInstallResponseSchema
+>;
+
 export const DaemonUpdateProgressMessageSchema = z.object({
   type: z.literal("daemon.update.progress"),
   payload: z.object({
@@ -6080,6 +6104,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   DaemonUpdateGetStateResponseSchema,
   DaemonUpdateCheckResponseSchema,
   DaemonUpdateInstallResponseSchema,
+  DaemonUpdateCheckAndInstallResponseSchema,
   ChiefGetStatusResponseSchema,
   ChiefTriggerResponseSchema,
   ChiefInventoryListResponseSchema,

@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import { ArrowUpToLine, CircleAlert, RotateCw } from "lucide-react";
 import { useFetchQuery } from "@/data/query";
 import type {
-  DaemonUpdateInstallResponse,
+  DaemonUpdateCheckAndInstallResponse,
   DaemonUpdateProgressPhase,
   DaemonUpdateRefusal,
   DaemonUpdateState,
@@ -18,7 +18,9 @@ import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/ui/i
 /** The daemon calls this card makes. `DaemonClient` is the production adapter. */
 export interface DaemonUpdateClient {
   getDaemonUpdateState(): Promise<DaemonUpdateState>;
-  installDaemonUpdate(requestId: string): Promise<DaemonUpdateInstallResponse["payload"]>;
+  checkAndInstallDaemonUpdate(
+    requestId: string,
+  ): Promise<DaemonUpdateCheckAndInstallResponse["payload"]>;
   restartServer(reason: string): Promise<unknown>;
   on<TType extends SessionOutboundMessage["type"]>(
     type: TType,
@@ -34,7 +36,7 @@ interface DaemonUpdateCardProps {
 
 type UpdateAction =
   | { status: "idle" }
-  | { status: "installing"; requestId: string; phase: DaemonUpdateProgressPhase }
+  | { status: "checking"; requestId: string; phase: DaemonUpdateProgressPhase }
   | { status: "restarting" }
   | { status: "failed"; title: string; message: string };
 
@@ -96,7 +98,8 @@ function resolveFailure(
 /**
  * One update card per Host: it triggers that Host's daemon and renders the state the daemon
  * returns. It holds no update logic of its own — installing, verifying and the pending-restart
- * state all live in the daemon.
+ * state all live in the daemon, and whether a check installs is the daemon's auto-download
+ * preference, which this card never reads.
  */
 export function DaemonUpdateCard({ serverId, client, isConnected }: DaemonUpdateCardProps) {
   const { t } = useTranslation();
@@ -118,34 +121,37 @@ export function DaemonUpdateCard({ serverId, client, isConnected }: DaemonUpdate
   });
   const state = stateQuery.data ?? null;
 
-  const installingRequestId = action.status === "installing" ? action.requestId : null;
+  const checkingRequestId = action.status === "checking" ? action.requestId : null;
   useEffect(() => {
-    if (!client || !installingRequestId) {
+    if (!client || !checkingRequestId) {
       return;
     }
     return client.on("daemon.update.progress", (message) => {
-      if (message.payload.requestId !== installingRequestId) {
+      if (message.payload.requestId !== checkingRequestId) {
         return;
       }
       setAction((current) =>
-        current.status === "installing" && current.requestId === installingRequestId
+        current.status === "checking" && current.requestId === checkingRequestId
           ? { ...current, phase: message.payload.phase }
           : current,
       );
     });
-  }, [client, installingRequestId]);
+  }, [client, checkingRequestId]);
 
   const handleCheck = useCallback(async () => {
     if (!client) {
       return;
     }
     const requestId = `settings_daemon_update_${serverId}_${Date.now()}`;
-    setAction({ status: "installing", requestId, phase: "checking" });
+    setAction({ status: "checking", requestId, phase: "checking" });
     try {
-      const result = await client.installDaemonUpdate(requestId);
+      const result = await client.checkAndInstallDaemonUpdate(requestId);
       queryClient.setQueryData(queryKey, result.state);
       const refusal = result.refusal;
-      if (result.installed || refusal === "not_newer") {
+      // Nothing failed when the daemon installed nothing without refusing or erroring: with its
+      // auto-download preference off it reports the newer release and installs nothing, and the
+      // snapshot says that.
+      if (result.installed || refusal === "not_newer" || (!refusal && !result.state.error)) {
         setAction({ status: "idle" });
         return;
       }
@@ -187,7 +193,7 @@ export function DaemonUpdateCard({ serverId, client, isConnected }: DaemonUpdate
     }
   }, [client, serverId, t]);
 
-  const isBusy = action.status === "installing" || action.status === "restarting";
+  const isBusy = action.status === "checking" || action.status === "restarting";
   const description = stateQuery.isError
     ? t("settings.host.daemon.update.stateFailedMessage", { error: stateQuery.error.message })
     : describeUpdateState(t, state, isConnected);
@@ -226,7 +232,7 @@ export function DaemonUpdateCard({ serverId, client, isConnected }: DaemonUpdate
             disabled={isBusy || !client || !isConnected}
           >
             <ArrowUpToLine aria-hidden="true" />
-            {action.status === "installing"
+            {action.status === "checking"
               ? t(PHASE_LABEL_KEYS[action.phase])
               : t("settings.host.daemon.update.check")}
           </Button>

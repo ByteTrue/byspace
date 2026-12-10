@@ -166,6 +166,72 @@ func TestDaemonUpdateCheckReportsTheNewestReleaseWithoutInstalling(t *testing.T)
 	}
 }
 
+// The tray's and the web card's "Check for updates" is one daemon operation: the daemon looks the
+// newest release up and installs what it found only when its own auto-download preference allows
+// it. No door reads the preference or chooses between a check and an install.
+func TestDaemonUpdateCheckAndInstallFollowsTheAutoDownloadPreference(t *testing.T) {
+	for name, tc := range map[string]struct {
+		autoDownload bool
+	}{
+		"auto-download on":  {true},
+		"auto-download off": {false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			payload := []byte("new-binary-0.20.3")
+			startUpdateFeed(t, "0.20.3", payload)
+			srv, executable := newUpdateTestDaemon(t, "0.20.2")
+			ctx, ws := dialUpdateSession(t, srv)
+			setUpdatePreferences(t, ctx, ws, map[string]any{"autoDownload": tc.autoDownload})
+
+			resp, _ := requestUpdate(t, ctx, ws, "daemon.update.check_and_install.request", "daemon.update.check_and_install.response", "req_door")
+			state := updateStateOf(t, resp)
+
+			if state["latestVersion"] != "0.20.3" {
+				t.Fatalf("the check did not report the newest release: %+v", state)
+			}
+			if !tc.autoDownload {
+				if resp["installed"] != false || resp["refusal"] != nil {
+					t.Fatalf("with auto-download off the check installed something: %+v", resp)
+				}
+				if state["updateAvailable"] != true || state["installedVersion"] != nil || state["pendingRestart"] != false {
+					t.Fatalf("with auto-download off the check did not only report the release: %+v", state)
+				}
+				if body := executableContents(t, executable); body != "old-binary" {
+					t.Fatalf("with auto-download off the executable became %q", body)
+				}
+				return
+			}
+			if resp["installed"] != true || resp["refusal"] != nil {
+				t.Fatalf("with auto-download on the check installed nothing: %+v", resp)
+			}
+			if state["installedVersion"] != "0.20.3" || state["pendingRestart"] != true {
+				t.Fatalf("with auto-download on the daemon did not enter a pending restart: %+v", state)
+			}
+			if body := executableContents(t, executable); body != string(payload) {
+				t.Fatalf("with auto-download on the executable holds %q, want the verified release payload", body)
+			}
+		})
+	}
+}
+
+// The install door is unconditional: `byspace update` installs what the daemon finds whatever
+// the auto-download preference says. Only the app doors' check consults the preference.
+func TestDaemonUpdateInstallIgnoresTheAutoDownloadPreference(t *testing.T) {
+	payload := []byte("new-binary-0.20.3")
+	startUpdateFeed(t, "0.20.3", payload)
+	srv, executable := newUpdateTestDaemon(t, "0.20.2")
+	ctx, ws := dialUpdateSession(t, srv)
+	setUpdatePreferences(t, ctx, ws, map[string]any{"autoDownload": false})
+
+	resp, _ := requestUpdate(t, ctx, ws, "daemon.update.install.request", "daemon.update.install.response", "req_install")
+	if resp["installed"] != true || resp["refusal"] != nil {
+		t.Fatalf("an install was refused because of the auto-download preference: %+v", resp)
+	}
+	if body := executableContents(t, executable); body != string(payload) {
+		t.Fatalf("the executable holds %q, want the verified release payload", body)
+	}
+}
+
 func TestDaemonUpdateInstallReplacesTheExecutableAndWaitsForARestart(t *testing.T) {
 	payload := []byte("new-binary-0.20.3")
 	startUpdateFeed(t, "0.20.3", payload)

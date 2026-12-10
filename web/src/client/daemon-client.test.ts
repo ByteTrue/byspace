@@ -5346,7 +5346,7 @@ test("does not reject a request for an invalid correlated progress event", async
   mock.triggerOpen();
   await connectPromise;
 
-  const response = client.installDaemonUpdate("req-update");
+  const response = client.checkAndInstallDaemonUpdate("req-update");
 
   mock.triggerMessage(
     wrapSessionMessage({
@@ -5361,7 +5361,7 @@ test("does not reject a request for an invalid correlated progress event", async
   );
   mock.triggerMessage(
     wrapSessionMessage({
-      type: "daemon.update.install.response",
+      type: "daemon.update.check_and_install.response",
       payload: {
         requestId: "req-update",
         installed: true,
@@ -5384,6 +5384,58 @@ test("does not reject a request for an invalid correlated progress event", async
   await expect(response).resolves.toMatchObject({
     requestId: "req-update",
     installed: true,
+    refusal: null,
+  });
+});
+
+test("checkAndInstallDaemonUpdate sends the one check-and-install request and resolves its answer", async () => {
+  const mock = createMockTransport();
+  const client = new DaemonClient({
+    url: "ws://test",
+    clientId: "clsk_unit_test",
+    logger: noopLogger,
+    reconnect: { enabled: false },
+    transportFactory: () => mock.transport,
+  });
+  clients.push(client);
+
+  const connectPromise = client.connect();
+  mock.triggerOpen();
+  await connectPromise;
+
+  const response = client.checkAndInstallDaemonUpdate("req-door");
+
+  expect(mock.sent).toHaveLength(1);
+  expect(parseSentFrame(mock.sent[0])).toEqual({
+    type: "daemon.update.check_and_install.request",
+    requestId: "req-door",
+  });
+
+  mock.triggerMessage(
+    wrapSessionMessage({
+      type: "daemon.update.check_and_install.response",
+      payload: {
+        requestId: "req-door",
+        installed: false,
+        refusal: null,
+        state: {
+          currentVersion: "0.33.2",
+          installedVersion: null,
+          pendingRestart: false,
+          latestVersion: "0.34.0",
+          updateAvailable: true,
+          phase: "idle",
+          downloadedBytes: 0,
+          totalBytes: 0,
+          error: null,
+        },
+      },
+    }),
+  );
+
+  await expect(response).resolves.toMatchObject({
+    requestId: "req-door",
+    installed: false,
     refusal: null,
   });
 });

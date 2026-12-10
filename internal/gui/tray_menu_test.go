@@ -50,12 +50,6 @@ func (d *recordingDaemon) client() *daemonClient {
 	return &daemonClient{addr: d.addr}
 }
 
-func (d *recordingDaemon) setAutoDownload(on bool) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	d.config["autoDownload"] = on
-}
-
 func (d *recordingDaemon) setState(state map[string]any) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -126,11 +120,18 @@ func (d *recordingDaemon) answer(ctx context.Context, ws *websocket.Conn, messag
 	case "daemon.update.check.request":
 		d.send(ctx, ws, "daemon.update.check.response", map[string]any{"requestId": requestID, "state": state})
 	case "daemon.update.install.request":
+		d.send(ctx, ws, "daemon.update.install.response", map[string]any{
+			"requestId": requestID,
+			"installed": true,
+			"refusal":   nil,
+			"state":     state,
+		})
+	case "daemon.update.check_and_install.request":
 		for _, frame := range progress {
 			frame["requestId"] = requestID
 			d.send(ctx, ws, "daemon.update.progress", frame)
 		}
-		d.send(ctx, ws, "daemon.update.install.response", map[string]any{
+		d.send(ctx, ws, "daemon.update.check_and_install.response", map[string]any{
 			"requestId": requestID,
 			"installed": true,
 			"refusal":   nil,
@@ -154,33 +155,18 @@ func (d *recordingDaemon) send(ctx context.Context, ws *websocket.Conn, messageT
 	_ = ws.Write(ctx, websocket.MessageText, frame)
 }
 
-// Check for updates asks the daemon, and what it asks follows the daemon's own auto-download
-// preference: with it on, the install the web card's "Check for updates" sends; with it off, the
-// read-only check, so a check never installs something the user did not ask to install.
-func TestTrayCheckForUpdatesAsksTheDaemonAndRespectsAutoDownload(t *testing.T) {
-	for name, tc := range map[string]struct {
-		autoDownload bool
-		want         string
-		unwanted     string
-	}{
-		"auto-download on":  {true, "daemon.update.install.request", "daemon.update.check.request"},
-		"auto-download off": {false, "daemon.update.check.request", "daemon.update.install.request"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			daemon := newRecordingDaemon(t)
-			daemon.setAutoDownload(tc.autoDownload)
-			menu := trayMenuActions(daemon.client(), func(string) error { return nil }, func() {}, func(string) {})
+// Check for updates asks the daemon for the one operation that looks the release up and installs
+// what it found only when the daemon's own auto-download preference allows it. The tray reads no
+// preference and picks nothing: what a check does is the daemon's answer.
+func TestTrayCheckForUpdatesAsksTheDaemonForTheOneOperation(t *testing.T) {
+	daemon := newRecordingDaemon(t)
+	menu := trayMenuActions(daemon.client(), func(string) error { return nil }, func() {}, func(string) {})
 
-			menu.onCheck()
+	menu.onCheck()
 
-			asks := daemon.askedTypes()
-			if !slices.Contains(asks, tc.want) {
-				t.Fatalf("the tray asked the daemon for %v, want %s", asks, tc.want)
-			}
-			if slices.Contains(asks, tc.unwanted) {
-				t.Fatalf("the tray asked the daemon for %v; %s must not be sent", asks, tc.unwanted)
-			}
-		})
+	want := []string{"daemon.update.check_and_install.request"}
+	if asks := daemon.askedTypes(); !slices.Equal(asks, want) {
+		t.Fatalf("the tray asked the daemon for %v, want %v", asks, want)
 	}
 }
 
@@ -254,7 +240,6 @@ func TestTrayOpenInterfaceOnlyOpensTheLocalDaemonWebAddress(t *testing.T) {
 // installed and waiting for an idle moment afterwards.
 func TestTrayRendersTheDaemonUpdateState(t *testing.T) {
 	daemon := newRecordingDaemon(t)
-	daemon.setAutoDownload(true)
 	daemon.setProgress(map[string]any{"phase": "downloading", "downloadedBytes": 50, "totalBytes": 100})
 	daemon.setState(map[string]any{
 		"currentVersion":   "0.33.2",

@@ -120,6 +120,24 @@ func (s *Server) handleDaemonUpdateCheck(ctx context.Context, sink frameSink, ra
 	})
 }
 
+// handleDaemonUpdateCheckAndInstall is the one operation the tray's and the web card's "Check for
+// updates" trigger. The daemon looks the newest release up and installs what it found only when
+// its own auto-download preference allows it; with the preference off it reports the release and
+// installs nothing. No door reads the preference or chooses between a check and an install.
+func (s *Server) handleDaemonUpdateCheckAndInstall(ctx context.Context, sink frameSink, raw json.RawMessage) {
+	var req struct {
+		RequestID string `json:"requestId"`
+	}
+	_ = json.Unmarshal(raw, &req)
+	run := s.runDaemonUpdate(ctx, sink, req.RequestID, s.configuredUpdatePreferences().AutoDownload)
+	_ = sendSessionMsg(ctx, sink, "daemon.update.check_and_install.response", map[string]any{
+		"requestId": req.RequestID,
+		"installed": run.Installed,
+		"refusal":   nullableUpdateString(run.Refusal),
+		"state":     s.update.Snapshot(),
+	})
+}
+
 func (s *Server) handleDaemonUpdateInstall(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var req struct {
 		RequestID string `json:"requestId"`

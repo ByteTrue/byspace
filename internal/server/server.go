@@ -2136,6 +2136,7 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		"daemon.config.reload.request",
 		"daemon.update.get_state.request",
 		"daemon.update.check.request",
+		"daemon.update.check_and_install.request",
 		"daemon.update.install.request",
 		"restart_server_request",
 		"shutdown_server_request",

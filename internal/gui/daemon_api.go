@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"log"
 	"net"
 	"net/http"
 	"path/filepath"
@@ -54,22 +53,12 @@ func (c *daemonClient) UpdateState(ctx context.Context) (server.UpdateState, err
 	return updateStateOf(payload)
 }
 
-// CheckForUpdates asks the daemon to look the newest release up and, when the daemon's own
-// auto-download preference allows it, to install what it found: with auto-download on the tray
-// sends the install the web card's "Check for updates" sends, with it off the read-only check, so
-// a check never installs something the user did not ask to install. progress receives the phases
-// the daemon reports while it works.
+// CheckForUpdates asks the daemon to look the newest release up and install what it found when
+// the daemon's own auto-download preference allows it. It is one operation, the same one the web
+// card's "Check for updates" sends: the tray reads no preference and chooses nothing. progress
+// receives the phases the daemon reports while it works.
 func (c *daemonClient) CheckForUpdates(ctx context.Context, progress func(server.UpdateProgress)) (server.UpdateState, string, error) {
-	requestType, responseType := "daemon.update.check.request", "daemon.update.check.response"
-	prefs, err := c.updatePreferences(ctx)
-	if err != nil {
-		// Without the preference there is no way to honour it, and installing what the user may
-		// have refused is worse than reporting what is available.
-		log.Printf("byspace tray: cannot read the daemon's update preferences, checking only: %v", err)
-	} else if prefs.AutoDownload {
-		requestType, responseType = "daemon.update.install.request", "daemon.update.install.response"
-	}
-	payload, err := c.ask(ctx, trayUpdateTimeout, trayRequest(requestType, "tray_update_check"), responseType, "", progress)
+	payload, err := c.ask(ctx, trayUpdateTimeout, trayRequest("daemon.update.check_and_install.request", "tray_update_check"), "daemon.update.check_and_install.response", "", progress)
 	if err != nil {
 		return server.UpdateState{}, "", err
 	}
@@ -96,17 +85,6 @@ func (c *daemonClient) Stop(ctx context.Context) error {
 	message["reason"] = "stop requested from the tray"
 	_, err := c.ask(ctx, trayAskTimeout, message, "status", "shutdown_requested", nil)
 	return err
-}
-
-// updatePreferences reads the daemon's update preferences through the one settings channel.
-func (c *daemonClient) updatePreferences(ctx context.Context) (server.UpdatePreferences, error) {
-	payload, err := c.ask(ctx, trayAskTimeout, trayRequest("get_daemon_config_request", "tray_daemon_config"), "get_daemon_config_response", "", nil)
-	if err != nil {
-		return server.UpdatePreferences{}, err
-	}
-	config, _ := payload["config"].(map[string]any)
-	stored, _ := config["update"].(map[string]any)
-	return server.ResolveUpdatePreferences(stored), nil
 }
 
 // ask sends one session request to the daemon and reads frames until the daemon answers with

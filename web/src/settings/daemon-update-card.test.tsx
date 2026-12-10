@@ -7,7 +7,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it } from "vitest";
 import { i18n as testI18n } from "@/i18n/i18next";
 import type {
-  DaemonUpdateInstallResponse,
+  DaemonUpdateCheckAndInstallResponse,
   DaemonUpdateProgressPhase,
   DaemonUpdateState,
   SessionOutboundMessage,
@@ -37,7 +37,7 @@ const pendingRestartState: DaemonUpdateState = {
 
 interface FakeDaemonUpdate {
   client: DaemonUpdateClient;
-  installCalls: string[];
+  checkAndInstallCalls: string[];
   restartCalls: string[];
   emitProgress: (requestId: string, phase: DaemonUpdateProgressPhase) => void;
 }
@@ -51,17 +51,17 @@ function isMessageOf<TType extends SessionOutboundMessage["type"]>(
 
 function createFakeDaemonUpdate(options: {
   state: DaemonUpdateState;
-  install: (requestId: string) => Promise<DaemonUpdateInstallResponse["payload"]>;
+  checkAndInstall: (requestId: string) => Promise<DaemonUpdateCheckAndInstallResponse["payload"]>;
 }): FakeDaemonUpdate {
   const listeners = new Set<(message: SessionOutboundMessage) => void>();
-  const installCalls: string[] = [];
+  const checkAndInstallCalls: string[] = [];
   const restartCalls: string[] = [];
 
   const client: DaemonUpdateClient = {
     getDaemonUpdateState: () => Promise.resolve(options.state),
-    installDaemonUpdate: (requestId) => {
-      installCalls.push(requestId);
-      return options.install(requestId);
+    checkAndInstallDaemonUpdate: (requestId) => {
+      checkAndInstallCalls.push(requestId);
+      return options.checkAndInstall(requestId);
     },
     restartServer: (reason) => {
       restartCalls.push(reason);
@@ -82,7 +82,7 @@ function createFakeDaemonUpdate(options: {
 
   return {
     client,
-    installCalls,
+    checkAndInstallCalls,
     restartCalls,
     emitProgress(requestId, phase) {
       const message: SessionOutboundMessage = {
@@ -111,10 +111,10 @@ describe("DaemonUpdateCard", () => {
     cleanup();
   });
 
-  it("triggers the daemon's install and renders the pending restart it returns", async () => {
+  it("triggers the daemon's one check-and-install operation and renders the pending restart it returns", async () => {
     const fake = createFakeDaemonUpdate({
       state: runningState,
-      install: (requestId) =>
+      checkAndInstall: (requestId) =>
         Promise.resolve({
           requestId,
           installed: true,
@@ -132,7 +132,7 @@ describe("DaemonUpdateCard", () => {
 
     fireEvent.click(screen.getByTestId("host-page-update-button"));
 
-    expect(fake.installCalls).toHaveLength(1);
+    expect(fake.checkAndInstallCalls).toHaveLength(1);
     expect(
       await screen.findByText("Version 0.34.0 is installed. Restart to run it."),
     ).toBeDefined();
@@ -143,10 +143,11 @@ describe("DaemonUpdateCard", () => {
     await waitFor(() => expect(fake.restartCalls).toEqual(["settings_daemon_restart_srv_1"]));
   });
 
-  it("renders the phase the daemon reports while the install runs", async () => {
+  it("renders the phase the daemon reports while the check runs", async () => {
     const fake = createFakeDaemonUpdate({
       state: runningState,
-      install: () => new Promise<DaemonUpdateInstallResponse["payload"]>(() => undefined),
+      checkAndInstall: () =>
+        new Promise<DaemonUpdateCheckAndInstallResponse["payload"]>(() => undefined),
     });
     renderCard(fake);
 
@@ -157,16 +158,46 @@ describe("DaemonUpdateCard", () => {
     expect(screen.getByTestId("host-page-update-button").textContent).toContain("Checking...");
 
     act(() => {
-      fake.emitProgress(fake.installCalls[0], "downloading");
+      fake.emitProgress(fake.checkAndInstallCalls[0], "downloading");
     });
 
     expect(screen.getByTestId("host-page-update-button").textContent).toContain("Downloading...");
   });
 
+  // The daemon installs only when its own auto-download preference allows it. When it does not,
+  // the answer reports the newer release and installed nothing: the card shows the release and
+  // no failure, because nothing failed.
+  it("reports the newer release and no failure when the daemon's answer installed nothing", async () => {
+    const fake = createFakeDaemonUpdate({
+      state: runningState,
+      checkAndInstall: (requestId) =>
+        Promise.resolve({
+          requestId,
+          installed: false,
+          refusal: null,
+          state: runningState,
+        }),
+    });
+    renderCard(fake);
+
+    await waitFor(() =>
+      expect(screen.getByTestId("host-page-update-version").textContent).toBe("0.33.2"),
+    );
+    fireEvent.click(screen.getByTestId("host-page-update-button"));
+
+    await waitFor(() => expect(fake.checkAndInstallCalls).toHaveLength(1));
+    expect(screen.getByText("Version 0.34.0 is available.")).toBeDefined();
+    expect(screen.queryByTestId("host-page-update-error")).toBeNull();
+    expect(screen.queryByTestId("host-page-update-restart-button")).toBeNull();
+    expect(screen.getByTestId("host-page-update-button").textContent).toContain(
+      "Check for updates",
+    );
+  });
+
   it("keeps a refused install visible and the card usable", async () => {
     const fake = createFakeDaemonUpdate({
       state: runningState,
-      install: (requestId) =>
+      checkAndInstall: (requestId) =>
         Promise.resolve({
           requestId,
           installed: false,
@@ -187,6 +218,6 @@ describe("DaemonUpdateCard", () => {
 
     fireEvent.click(screen.getByTestId("host-page-update-button"));
 
-    await waitFor(() => expect(fake.installCalls).toHaveLength(2));
+    await waitFor(() => expect(fake.checkAndInstallCalls).toHaveLength(2));
   });
 });
