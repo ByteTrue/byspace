@@ -82,6 +82,9 @@ test("classifies a concluded non-success as failed", () => {
 test("normalizeJobName collapses matrix variants", () => {
   assert.equal(normalizeJobName("playwright (shard 3/16)"), "playwright");
   assert.equal(normalizeJobName("go-tests (windows-latest)"), "go-tests");
+  for (const shard of ["server-a", "server-b", "rest"]) {
+    assert.equal(normalizeJobName(`go-tests (windows-latest, ${shard})`), "go-tests");
+  }
   assert.equal(normalizeJobName("app-tests"), "app-tests");
 });
 

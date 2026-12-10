@@ -296,11 +296,20 @@ jobs:
       - name: Test checkout observation
         run: go test ./internal/server -run 'TestCheckoutFactsFollowGitWithoutPolling|TestObservation|TestGitMetadataInvalidates' -count=1
 
+  # Windows runs the whole suite again because platform behaviour is what this job is for.
+  # internal/server alone was the long pole (four to nine minutes on a runner), so its tests are
+  # split by name across two shards and every other package runs in a third. The two server
+  # patterns are complements, and shard A checks that no listed test falls between them, so a new
+  # test can never be silently skipped. Rebalance the boundary if the package test names shift.
   go-tests-windows:
-    name: go-tests (windows-latest)
+    name: go-tests (windows-latest, ${{ matrix.shard }})
     needs: changes
     if: ${{ !cancelled() && (needs.changes.outputs.full != 'false' || needs.changes.outputs.go != 'false') }}
     runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [server-a, server-b, rest]
     steps:
       - uses: actions/checkout@v4
 
@@ -309,8 +318,35 @@ jobs:
           go-version: ${{ env.GO_VERSION }}
           cache: true
 
-      - name: Run Go tests
-        run: go test ./...
+      - name: Run Go tests (server shard A)
+        if: ${{ matrix.shard == 'server-a' }}
+        shell: pwsh
+        run: |
+          $listed = @(go test ./internal/server -list '.*' | Where-Object { $_ -match '^(Test|Example|Fuzz)' })
+          if ($LASTEXITCODE -ne 0 -or $listed.Count -eq 0) {
+            throw "go test -list produced no tests (exit $LASTEXITCODE)"
+          }
+          $uncovered = @($listed | Where-Object { $_ -notmatch '^Test[A-C]' -and $_ -notmatch '^Test([^A-C]|$)' })
+          if ($uncovered.Count -gt 0) {
+            throw "tests no server shard runs: $($uncovered -join ', ')"
+          }
+          go test ./internal/server -run '^Test[A-C]'
+
+      - name: Run Go tests (server shard B)
+        if: ${{ matrix.shard == 'server-b' }}
+        run: go test ./internal/server -run '^Test([^A-C]|$)'
+
+      - name: Run Go tests (rest shard)
+        if: ${{ matrix.shard == 'rest' }}
+        shell: pwsh
+        run: |
+          $packages = @(go list ./... | Where-Object { $_ -and $_ -notmatch '/internal/server$' })
+          # A failed or empty `go list` would leave `go test` with nothing to run and still exit
+          # green, which would report a shard that tested nothing as a pass.
+          if ($LASTEXITCODE -ne 0 -or $packages.Count -eq 0) {
+            throw "go list produced no packages to test (exit $LASTEXITCODE)"
+          }
+          go test @packages
 
   app-tests:
     name: app-tests

@@ -19,13 +19,23 @@ func OwnProcessGroup(attr *syscall.SysProcAttr) *syscall.SysProcAttr {
 }
 
 func processTreeAlivePlatform(pid int, rootComplete bool, identity string) bool {
-	if pid <= 0 || !processIdentityMatches(pid, identity) {
+	rootStart, anchored := rootStartFromIdentity(identity)
+	if pid <= 0 || !anchored {
+		// Without an anchor nothing under this PID can be proven to be ours.
 		return false
 	}
-	if !rootComplete && processAlive(pid) {
+	current, exists, err := queryProcessIdentity(pid)
+	if err != nil {
+		// The holder cannot be identified, so nothing here may be treated as ours.
+		return false
+	}
+	rootIsOurs := exists && current == identity
+	if !rootComplete && rootIsOurs && processAlive(pid) {
 		return true
 	}
-	descendants, err := listDescendants(uint32(pid))
+	// The root may be gone, or its PID may already belong to somebody else. The tree is still
+	// anchored on the root's start time, so its descendants are found either way.
+	descendants, err := listDescendants(uint32(pid), rootStart)
 	if err != nil {
 		// A failed snapshot is not evidence that the tree exited; the force phase must still run.
 		return true
@@ -54,10 +64,10 @@ func processAlive(pid int) bool {
 	return code == 259 // STILL_ACTIVE
 }
 
-func forceKillDescendants(pid int, timeout time.Duration) {
+func forceKillDescendants(pid int, rootStart int64, timeout time.Duration) {
 	deadline := time.Now().Add(timeout)
 	for {
-		pids, err := listDescendants(uint32(pid))
+		pids, err := listDescendants(uint32(pid), rootStart)
 		if err == nil {
 			live := make([]uint32, 0, len(pids))
 			for _, descendant := range pids {
@@ -78,10 +88,29 @@ func forceKillDescendants(pid int, timeout time.Duration) {
 }
 
 func signalOwnedProcessTree(pid int, force bool, identity string) {
-	if !processIdentityMatches(pid, identity) {
+	rootStart, anchored := rootStartFromIdentity(identity)
+	if !anchored {
+		// Without an anchor nothing under this PID can be proven to be ours.
 		return
 	}
-	SignalProcessTree(pid, force)
+	// Only the process the caller spawned may be signalled. A recycled PID belongs to somebody
+	// else and is left alone, while the descendants of the original root are still cleaned up.
+	signalTree(pid, force, rootStillOurs(pid, identity), rootStart)
+}
+
+// rootStillOurs reports whether pid is still held by the process identity was captured from.
+// Unlike processIdentityMatches, an absent PID is not ours: taskkill cannot reach the
+// descendants of a PID that no longer exists, and a PID that is free now may belong to somebody
+// else by the time the signal lands.
+func rootStillOurs(pid int, identity string) bool {
+	if identity == "" {
+		return false
+	}
+	current, exists, err := queryProcessIdentity(pid)
+	if err != nil {
+		return false
+	}
+	return exists && current != "" && current == identity
 }
 
 // SignalProcessTree ends the root and everything it spawned. taskkill without /F is the
@@ -90,6 +119,22 @@ func SignalProcessTree(pid int, force bool) {
 	if pid <= 0 {
 		return
 	}
+	signalTree(pid, force, true, 0)
+}
+
+// signalTree signals the root when the caller still owns it, then force-kills the descendants
+// anchored on rootStart (0 when the caller has no anchor).
+func signalTree(pid int, force bool, signalTheRoot bool, rootStart int64) {
+	if signalTheRoot {
+		signalRoot(pid, force)
+	}
+	if force {
+		// An exited root cannot anchor taskkill /T. Keep retrying snapshots through the bounded force phase.
+		forceKillDescendants(pid, rootStart, processTreeShutdownPhase)
+	}
+}
+
+func signalRoot(pid int, force bool) {
 	args := []string{"/PID", strconv.Itoa(pid), "/T"}
 	if force {
 		args = append(args, "/F")
@@ -97,8 +142,4 @@ func SignalProcessTree(pid int, force bool) {
 	cmd := Command("taskkill", args...)
 	cmd.SysProcAttr = OwnProcessGroup(cmd.SysProcAttr)
 	_ = cmd.Run()
-	if force {
-		// An exited root cannot anchor taskkill /T. Keep retrying snapshots through the bounded force phase.
-		forceKillDescendants(pid, processTreeShutdownPhase)
-	}
 }
