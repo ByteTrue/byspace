@@ -471,6 +471,10 @@ func latestFromGitHubRedirect(ctx context.Context) (*Release, error) {
 	return rel, nil
 }
 
+// ErrNoChecksums reports that a release publishes no checksum file, so nothing it ships can be
+// verified. An install is refused rather than trusted.
+var ErrNoChecksums = errors.New("the release publishes no SHA256SUMS")
+
 func fetchChecksums(ctx context.Context, tag string) (map[string]string, error) {
 	client := httpClientFor(ctx, 30*time.Second)
 	base := releaseBaseURL()
@@ -493,7 +497,7 @@ func fetchChecksums(ctx context.Context, tag string) (map[string]string, error) 
 			}
 		}
 	}
-	return nil, fmt.Errorf("release %s has no SHA256SUMS", tag)
+	return nil, fmt.Errorf("release %s: %w", tag, ErrNoChecksums)
 }
 
 // ParseChecksums parses standard sha256sum / shasum output ("<64-hex>  <filename>").

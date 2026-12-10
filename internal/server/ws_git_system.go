@@ -1726,8 +1726,14 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 			"overrideControlledPaths": report["overrideControlledPaths"],
 		})
 
-	case "daemon.update.request":
-		s.handleDaemonUpdate(ctx, sink, raw)
+	case "daemon.update.get_state.request":
+		s.handleDaemonUpdateGetState(ctx, sink, raw)
+
+	case "daemon.update.check.request":
+		s.handleDaemonUpdateCheck(ctx, sink, raw)
+
+	case "daemon.update.install.request":
+		s.handleDaemonUpdateInstall(ctx, sink, raw)
 
 	case "restart_server_request", "shutdown_server_request":
 		// The reason is what the daemon logs before exiting. It used to be dropped along with the

@@ -14,7 +14,9 @@ import {
   TerminalShellDetectResponseSchema,
   RestartRequestedStatusPayloadSchema,
   ShutdownRequestedStatusPayloadSchema,
-  DaemonUpdateResponseSchema,
+  DaemonUpdateGetStateResponseSchema,
+  DaemonUpdateCheckResponseSchema,
+  DaemonUpdateInstallResponseSchema,
   SessionInboundMessageSchema,
   type ActiveTurnBehavior,
   type ServerInfoStatusPayload,
@@ -623,7 +625,8 @@ export interface DaemonPairingOfferOptions {
   requestId?: string;
   timeout?: number;
 }
-type DaemonUpdateResponse = z.infer<typeof DaemonUpdateResponseSchema>;
+type DaemonUpdateState = z.infer<typeof DaemonUpdateGetStateResponseSchema>["payload"]["state"];
+type DaemonUpdateInstallResult = z.infer<typeof DaemonUpdateInstallResponseSchema>["payload"];
 type FetchAgentsPayload = Extract<
   SessionOutboundMessage,
   { type: "fetch_agents_response" }
@@ -3509,23 +3512,60 @@ export class DaemonClient {
     });
   }
 
-  async updateDaemon(requestId?: string): Promise<DaemonUpdateResponse["payload"]> {
+  async getDaemonUpdateState(requestId?: string): Promise<DaemonUpdateState> {
     const resolvedRequestId = this.createRequestId(requestId);
     const message = SessionInboundMessageSchema.parse({
-      type: "daemon.update.request",
+      type: "daemon.update.get_state.request",
       requestId: resolvedRequestId,
     });
     return this.sendRequest({
       requestId: resolvedRequestId,
       message,
-      timeout: 300_000, // 5 minutes — npm update can be slow on remote machines
       options: { skipQueue: true },
       select: (msg) => {
-        const parsed = DaemonUpdateResponseSchema.safeParse(msg);
-        if (!parsed.success) {
+        const parsed = DaemonUpdateGetStateResponseSchema.safeParse(msg);
+        if (!parsed.success || parsed.data.payload.requestId !== resolvedRequestId) {
           return null;
         }
-        if (parsed.data.payload.requestId !== resolvedRequestId) {
+        return parsed.data.payload.state;
+      },
+    });
+  }
+
+  async checkDaemonUpdate(requestId?: string): Promise<DaemonUpdateState> {
+    const resolvedRequestId = this.createRequestId(requestId);
+    const message = SessionInboundMessageSchema.parse({
+      type: "daemon.update.check.request",
+      requestId: resolvedRequestId,
+    });
+    return this.sendRequest({
+      requestId: resolvedRequestId,
+      message,
+      options: { skipQueue: true },
+      select: (msg) => {
+        const parsed = DaemonUpdateCheckResponseSchema.safeParse(msg);
+        if (!parsed.success || parsed.data.payload.requestId !== resolvedRequestId) {
+          return null;
+        }
+        return parsed.data.payload.state;
+      },
+    });
+  }
+
+  async installDaemonUpdate(requestId?: string): Promise<DaemonUpdateInstallResult> {
+    const resolvedRequestId = this.createRequestId(requestId);
+    const message = SessionInboundMessageSchema.parse({
+      type: "daemon.update.install.request",
+      requestId: resolvedRequestId,
+    });
+    return this.sendRequest({
+      requestId: resolvedRequestId,
+      message,
+      timeout: 600_000, // a release download on a slow or proxied link takes minutes
+      options: { skipQueue: true },
+      select: (msg) => {
+        const parsed = DaemonUpdateInstallResponseSchema.safeParse(msg);
+        if (!parsed.success || parsed.data.payload.requestId !== resolvedRequestId) {
           return null;
         }
         return parsed.data.payload;

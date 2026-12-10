@@ -402,10 +402,6 @@ export async function leaveProviderDetail(page: Page): Promise<void> {
   await expect(page.getByTestId("provider-list")).toBeVisible();
 }
 
-export async function expectHostNoDaemonLifecycleRow(page: Page): Promise<void> {
-  await expect(page.getByTestId("host-page-daemon-lifecycle-card")).toHaveCount(0);
-}
-
 export async function expectRetiredSidebarSectionsAbsent(page: Page): Promise<void> {
   const sidebar = page.getByTestId("settings-sidebar");
   await expect(sidebar).toBeVisible();

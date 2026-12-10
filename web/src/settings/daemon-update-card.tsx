@@ -1,0 +1,246 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import type { TFunction } from "i18next";
+import { useTranslation } from "react-i18next";
+import { ArrowUpToLine, CircleAlert, RotateCw } from "lucide-react";
+import { useFetchQuery } from "@/data/query";
+import type {
+  DaemonUpdateInstallResponse,
+  DaemonUpdateProgressPhase,
+  DaemonUpdateRefusal,
+  DaemonUpdateState,
+  SessionOutboundMessage,
+} from "@/protocol/messages";
+import { Alert, AlertDescription, AlertTitle } from "@/ui/alert";
+import { Button } from "@/ui/button";
+import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/ui/item";
+
+/** The daemon calls this card makes. `DaemonClient` is the production adapter. */
+export interface DaemonUpdateClient {
+  getDaemonUpdateState(): Promise<DaemonUpdateState>;
+  installDaemonUpdate(requestId: string): Promise<DaemonUpdateInstallResponse["payload"]>;
+  restartServer(reason: string): Promise<unknown>;
+  on<TType extends SessionOutboundMessage["type"]>(
+    type: TType,
+    handler: (message: Extract<SessionOutboundMessage, { type: TType }>) => void,
+  ): () => void;
+}
+
+interface DaemonUpdateCardProps {
+  serverId: string;
+  client: DaemonUpdateClient | null;
+  isConnected: boolean;
+}
+
+type UpdateAction =
+  | { status: "idle" }
+  | { status: "installing"; requestId: string; phase: DaemonUpdateProgressPhase }
+  | { status: "restarting" }
+  | { status: "failed"; title: string; message: string };
+
+const PHASE_LABEL_KEYS: Record<DaemonUpdateProgressPhase, string> = {
+  checking: "settings.host.daemon.update.phaseChecking",
+  downloading: "settings.host.daemon.update.phaseDownloading",
+  installing: "settings.host.daemon.update.phaseInstalling",
+  complete: "settings.host.daemon.update.phaseComplete",
+};
+
+// "not_newer" only means the daemon is already current, which the card's own description says.
+const REFUSAL_MESSAGE_KEYS: Record<Exclude<DaemonUpdateRefusal, "not_newer">, string> = {
+  not_a_release_build: "settings.host.daemon.update.refusalNotReleaseBuild",
+  checksum_missing: "settings.host.daemon.update.refusalChecksumMissing",
+  already_updating: "settings.host.daemon.update.refusalAlreadyUpdating",
+};
+
+function describeUpdateState(
+  t: TFunction,
+  state: DaemonUpdateState | null,
+  isConnected: boolean,
+): string {
+  if (!isConnected) {
+    return t("settings.host.daemon.update.offline");
+  }
+  if (!state) {
+    return t("settings.host.daemon.update.loading");
+  }
+  if (state.pendingRestart) {
+    return t("settings.host.daemon.update.pendingRestart", {
+      version: state.installedVersion ?? "",
+    });
+  }
+  if (state.updateAvailable) {
+    return t("settings.host.daemon.update.available", { version: state.latestVersion ?? "" });
+  }
+  return t("settings.host.daemon.update.upToDate");
+}
+
+// The failure a door has to keep on screen: the ask this card made, or whatever the daemon last
+// failed at when nobody on this card asked.
+function resolveFailure(
+  t: TFunction,
+  action: UpdateAction,
+  state: DaemonUpdateState | null,
+): { title: string; message: string } | null {
+  if (action.status === "failed") {
+    return { title: action.title, message: action.message };
+  }
+  if (state?.error) {
+    return {
+      title: t("settings.host.daemon.update.requestFailedTitle"),
+      message: t("settings.host.daemon.update.requestFailedMessage", { error: state.error }),
+    };
+  }
+  return null;
+}
+
+/**
+ * One update card per Host: it triggers that Host's daemon and renders the state the daemon
+ * returns. It holds no update logic of its own — installing, verifying and the pending-restart
+ * state all live in the daemon.
+ */
+export function DaemonUpdateCard({ serverId, client, isConnected }: DaemonUpdateCardProps) {
+  const { t } = useTranslation();
+  const queryClient = useQueryClient();
+  const [action, setAction] = useState<UpdateAction>({ status: "idle" });
+  const queryKey = useMemo(() => ["daemon-update-state", serverId] as const, [serverId]);
+
+  const stateQuery = useFetchQuery({
+    queryKey,
+    dataShape: "value",
+    staleTimeMs: 0,
+    enabled: Boolean(client && isConnected),
+    queryFn: async () => {
+      if (!client) {
+        throw new Error(t("settings.host.daemon.update.offline"));
+      }
+      return client.getDaemonUpdateState();
+    },
+  });
+  const state = stateQuery.data ?? null;
+
+  const installingRequestId = action.status === "installing" ? action.requestId : null;
+  useEffect(() => {
+    if (!client || !installingRequestId) {
+      return;
+    }
+    return client.on("daemon.update.progress", (message) => {
+      if (message.payload.requestId !== installingRequestId) {
+        return;
+      }
+      setAction((current) =>
+        current.status === "installing" && current.requestId === installingRequestId
+          ? { ...current, phase: message.payload.phase }
+          : current,
+      );
+    });
+  }, [client, installingRequestId]);
+
+  const handleCheck = useCallback(async () => {
+    if (!client) {
+      return;
+    }
+    const requestId = `settings_daemon_update_${serverId}_${Date.now()}`;
+    setAction({ status: "installing", requestId, phase: "checking" });
+    try {
+      const result = await client.installDaemonUpdate(requestId);
+      queryClient.setQueryData(queryKey, result.state);
+      const refusal = result.refusal;
+      if (result.installed || refusal === "not_newer") {
+        setAction({ status: "idle" });
+        return;
+      }
+      setAction({
+        status: "failed",
+        title: t("settings.host.daemon.update.requestFailedTitle"),
+        message: refusal
+          ? t(REFUSAL_MESSAGE_KEYS[refusal])
+          : t("settings.host.daemon.update.requestFailedMessage", {
+              error: result.state.error ?? "",
+            }),
+      });
+    } catch (error) {
+      setAction({
+        status: "failed",
+        title: t("settings.host.daemon.update.requestFailedTitle"),
+        message: t("settings.host.daemon.update.requestFailedMessage", {
+          error: error instanceof Error ? error.message : String(error),
+        }),
+      });
+    }
+  }, [client, queryClient, queryKey, serverId, t]);
+
+  const handleRestart = useCallback(async () => {
+    if (!client) {
+      return;
+    }
+    setAction({ status: "restarting" });
+    try {
+      await client.restartServer(`settings_daemon_restart_${serverId}`);
+      // The daemon goes away and comes back; the state query refetches once it reconnects.
+      setAction({ status: "idle" });
+    } catch {
+      setAction({
+        status: "failed",
+        title: t("settings.host.daemon.restart.requestFailedTitle"),
+        message: t("settings.host.daemon.restart.requestFailedMessage"),
+      });
+    }
+  }, [client, serverId, t]);
+
+  const isBusy = action.status === "installing" || action.status === "restarting";
+  const description = stateQuery.isError
+    ? t("settings.host.daemon.update.stateFailedMessage", { error: stateQuery.error.message })
+    : describeUpdateState(t, state, isConnected);
+  const failure = resolveFailure(t, action, state);
+
+  return (
+    <ItemGroup data-testid="host-page-update-card">
+      <Item variant="outline">
+        <ItemContent>
+          <ItemTitle>{t("settings.host.daemon.update.title")}</ItemTitle>
+          <ItemDescription>{description}</ItemDescription>
+        </ItemContent>
+        <div className="flex flex-row items-center gap-2">
+          <span className="text-xs text-muted-foreground" data-testid="host-page-update-version">
+            {state?.currentVersion ?? ""}
+          </span>
+          {state?.pendingRestart ? (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={handleRestart}
+              data-testid="host-page-update-restart-button"
+              disabled={isBusy || !isConnected}
+            >
+              <RotateCw aria-hidden="true" />
+              {action.status === "restarting"
+                ? t("settings.host.daemon.update.restarting")
+                : t("settings.host.daemon.update.restartNow")}
+            </Button>
+          ) : null}
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={handleCheck}
+            data-testid="host-page-update-button"
+            disabled={isBusy || !client || !isConnected}
+          >
+            <ArrowUpToLine aria-hidden="true" />
+            {action.status === "installing"
+              ? t(PHASE_LABEL_KEYS[action.phase])
+              : t("settings.host.daemon.update.check")}
+          </Button>
+        </div>
+      </Item>
+      {failure ? (
+        <div className="mx-4 mb-4">
+          <Alert variant="destructive" data-testid="host-page-update-error">
+            <CircleAlert />
+            <AlertTitle>{failure.title}</AlertTitle>
+            <AlertDescription>{failure.message}</AlertDescription>
+          </Alert>
+        </div>
+      ) : null}
+    </ItemGroup>
+  );
+}

@@ -5346,7 +5346,7 @@ test("does not reject a request for an invalid correlated progress event", async
   mock.triggerOpen();
   await connectPromise;
 
-  const response = client.updateDaemon("req-update");
+  const response = client.installDaemonUpdate("req-update");
 
   mock.triggerMessage(
     wrapSessionMessage({
@@ -5354,25 +5354,37 @@ test("does not reject a request for an invalid correlated progress event", async
       payload: {
         requestId: "req-update",
         phase: "verifying",
+        downloadedBytes: 0,
+        totalBytes: 0,
       },
     }),
   );
   mock.triggerMessage(
     wrapSessionMessage({
-      type: "daemon.update.response",
+      type: "daemon.update.install.response",
       payload: {
         requestId: "req-update",
-        success: true,
-        error: null,
-        previousVersion: "0.1.106",
-        newVersion: "0.1.107",
+        installed: true,
+        refusal: null,
+        state: {
+          currentVersion: "0.1.106",
+          installedVersion: "0.1.107",
+          pendingRestart: true,
+          latestVersion: "0.1.107",
+          updateAvailable: false,
+          phase: "idle",
+          downloadedBytes: 0,
+          totalBytes: 0,
+          error: null,
+        },
       },
     }),
   );
 
   await expect(response).resolves.toMatchObject({
     requestId: "req-update",
-    success: true,
+    installed: true,
+    refusal: null,
   });
 });
 

@@ -3,9 +3,7 @@
 import {
   ArrowDown,
   ArrowUp,
-  ArrowUpToLine,
   ChevronRight,
-  CircleAlert,
   Globe,
   GripVertical,
   Monitor,
@@ -16,7 +14,6 @@ import {
   Trash2,
 } from "lucide-react";
 import type { TFunction } from "i18next";
-import { Alert, AlertDescription, AlertTitle } from "@/ui/alert";
 import {
   useCallback,
   useEffect,
@@ -51,6 +48,7 @@ import { useDaemonConfig } from "@/hooks/use-daemon-config";
 import { useIsServingDaemon } from "@/hooks/use-is-local-daemon";
 import { NetworkSection } from "@/settings/network-section";
 import { DaemonServiceSection } from "@/settings/daemon-service-section";
+import { DaemonUpdateCard } from "@/settings/daemon-update-card";
 import { MetadataGenerationPage } from "@/settings/metadata-generation-page";
 import { hostPublicKey } from "@/runtime/host-keys";
 import {
@@ -76,17 +74,11 @@ import { SettingsSection } from "@/components/settings/headings/settings-section
 import { useSessionStore } from "@/stores/session-store";
 import type { HostConnection, HostProfile } from "@/types/host-connection";
 import { confirmDialog } from "@/utils/confirm-dialog";
-import { isVersionMismatch } from "@/lib/version-display";
-import { resolveAppVersion } from "@/utils/app-version";
 import { formatConnectionStatus, getConnectionStatusTone } from "@/utils/daemons";
 import { formatLatency } from "@/lib/latency";
 import { ICON_SIZE } from "@/styles/theme";
 import type { Theme } from "@/styles/theme";
 import { getProviderIcon } from "@/widgets/provider-icons";
-import {
-  hasDaemonReconnectedAfter,
-  type DaemonConnectionMarker,
-} from "@/settings/daemon-reconnect";
 import { restartDaemonFromSettings } from "@/settings/daemon-restart";
 import { useThemeObject, withTheme } from "@/app/theme-object";
 import { showAlert } from "@/platform/alert";
@@ -480,7 +472,8 @@ export function HostTerminalsPage({ serverId }: { serverId: string }) {
 export function HostDaemonPage({ serverId }: { serverId: string }) {
   const { t } = useTranslation();
   const host = useHostProfile(serverId);
-  const isServingDaemon = useIsServingDaemon(serverId);
+  const daemonClient = useHostRuntimeClient(serverId);
+  const isConnected = useHostRuntimeIsConnected(serverId);
 
   if (!host) {
     return <HostNotFound />;
@@ -491,7 +484,7 @@ export function HostDaemonPage({ serverId }: { serverId: string }) {
       <HostStatusBadges serverId={serverId} />
       <HostConnectionError serverId={serverId} />
       <DaemonServiceSection serverId={serverId} />
-      {!isServingDaemon ? <UpdateDaemonCard key={host.serverId} host={host} /> : null}
+      <DaemonUpdateCard serverId={serverId} client={daemonClient} isConnected={isConnected} />
       <SettingsSection title={t("settings.host.daemon.dangerZone")}>
         <RestartDaemonCard host={host} />
       </SettingsSection>
@@ -576,8 +569,6 @@ export function HostSettingsPage({
       <DevicesSection serverId={serverId} />
 
       <DaemonServiceSection serverId={serverId} />
-
-      {!isServingDaemon ? <UpdateDaemonCard key={host.serverId} host={host} /> : null}
 
       <RemoveHostSection host={host} isServingDaemon={isServingDaemon} onRemoved={onHostRemoved} />
     </div>
@@ -1081,244 +1072,6 @@ function RestartDaemonCard({ host }: { host: HostProfile }) {
             : t("settings.host.daemon.restart.confirm")}
         </Button>
       </Item>
-    </ItemGroup>
-  );
-}
-
-type DaemonUpdateState =
-  | { status: "idle" }
-  | { status: "updating"; phase: string }
-  | { status: "failed"; title: string; message: string };
-
-function UpdateDaemonCard({ host }: { host: HostProfile }) {
-  const { t } = useTranslation();
-  const theme = useThemeObject();
-  const daemonClient = useHostRuntimeClient(host.serverId);
-  const isConnected = useHostRuntimeIsConnected(host.serverId);
-  const runtime = getHostRuntimeStore();
-  const [updateState, setUpdateState] = useState<DaemonUpdateState>({ status: "idle" });
-  const isMountedRef = useRef(true);
-  const unsubscribeRef = useRef<(() => void) | null>(null);
-
-  const daemonVersion = useSessionStore(
-    (state) => state.sessions[host.serverId]?.serverInfo?.version ?? null,
-  );
-  const appVersion = resolveAppVersion();
-  const hasVersionMismatch = isVersionMismatch(appVersion, daemonVersion);
-
-  useEffect(() => {
-    return () => {
-      isMountedRef.current = false;
-      unsubscribeRef.current?.();
-    };
-  }, []);
-
-  const isHostConnected = useCallback(
-    () => isHostRuntimeConnected(runtime.getSnapshot(host.serverId)),
-    [host.serverId, runtime],
-  );
-  const hasReconnectedAfter = useCallback(
-    (startMarker: DaemonConnectionMarker | null) =>
-      hasDaemonReconnectedAfter(runtime.getSnapshot(host.serverId), startMarker),
-    [host.serverId, runtime],
-  );
-
-  const waitForCondition = useCallback(
-    async (predicate: () => boolean, timeoutMs: number, intervalMs = 250) => {
-      const deadline = Date.now() + timeoutMs;
-      while (Date.now() < deadline) {
-        if (!isMountedRef.current) return false;
-        if (predicate()) return true;
-        await delay(intervalMs);
-      }
-      return predicate();
-    },
-    [],
-  );
-
-  const waitForDaemonRestart = useCallback(
-    async (startMarker: DaemonConnectionMarker | null) => {
-      const disconnectTimeoutMs = 15000;
-      const reconnectTimeoutMs = 120000; // 2 minutes — npm update + restart can take a while
-      if (!hasReconnectedAfter(startMarker) && isHostConnected()) {
-        await waitForCondition(
-          () => !isHostConnected() || hasReconnectedAfter(startMarker),
-          disconnectTimeoutMs,
-        );
-      }
-      const reconnected =
-        hasReconnectedAfter(startMarker) ||
-        (await waitForCondition(() => hasReconnectedAfter(startMarker), reconnectTimeoutMs));
-      if (isMountedRef.current) {
-        if (!reconnected) {
-          setUpdateState({
-            status: "failed",
-            title: t("settings.host.daemon.update.unableToReconnectTitle"),
-            message: t("settings.host.daemon.update.unableToReconnectMessage", {
-              name: host.label,
-            }),
-          });
-          return;
-        }
-        setUpdateState({ status: "idle" });
-      }
-    },
-    [hasReconnectedAfter, host.label, isHostConnected, t, waitForCondition],
-  );
-
-  const handleUpdate = useCallback(() => {
-    if (!daemonClient) {
-      setUpdateState({
-        status: "failed",
-        title: t("settings.host.daemon.update.unavailableTitle"),
-        message: t("settings.host.daemon.update.unavailableMessage"),
-      });
-      return;
-    }
-    if (!isHostConnected()) {
-      setUpdateState({
-        status: "failed",
-        title: t("settings.host.daemon.update.offlineTitle"),
-        message: t("settings.host.daemon.update.offlineMessage"),
-      });
-      return;
-    }
-
-    void confirmDialog({
-      title: t("settings.host.daemon.update.confirmTitle", { name: host.label }),
-      message: t("settings.host.daemon.update.confirmMessage"),
-      confirmLabel: t("settings.host.daemon.update.confirm"),
-      cancelLabel: t("common.actions.cancel"),
-      destructive: false,
-    })
-      .then((confirmed) => {
-        if (!confirmed || !isMountedRef.current) return;
-        const startSnapshot = runtime.getSnapshot(host.serverId);
-        const startMarker = startSnapshot
-          ? {
-              clientGeneration: startSnapshot.clientGeneration,
-              lastOnlineAt: startSnapshot.lastOnlineAt,
-            }
-          : null;
-        setUpdateState({
-          status: "updating",
-          phase: t("settings.host.daemon.update.phaseStarting"),
-        });
-        const requestId = `settings_daemon_update_${host.serverId}`;
-
-        const unsubscribe = daemonClient.on("daemon.update.progress", (message) => {
-          if (message.payload.requestId !== requestId) return;
-          if (!isMountedRef.current) return;
-          const { phase } = message.payload;
-          if (phase === "starting")
-            setUpdateState({
-              status: "updating",
-              phase: t("settings.host.daemon.update.phaseStarting"),
-            });
-          else if (phase === "downloading")
-            setUpdateState({
-              status: "updating",
-              phase: t("settings.host.daemon.update.phaseDownloading"),
-            });
-          else if (phase === "installing")
-            setUpdateState({
-              status: "updating",
-              phase: t("settings.host.daemon.update.phaseInstalling"),
-            });
-          else if (phase === "complete")
-            setUpdateState({
-              status: "updating",
-              phase: t("settings.host.daemon.update.phaseComplete"),
-            });
-        });
-        unsubscribeRef.current = unsubscribe;
-
-        void daemonClient
-          .updateDaemon(requestId)
-          .then((response) => {
-            unsubscribeRef.current = null;
-            unsubscribe();
-            if (!response.success) {
-              if (!isMountedRef.current) return undefined;
-              setUpdateState({
-                status: "failed",
-                title: t("settings.host.daemon.update.requestFailedTitle"),
-                message: t("settings.host.daemon.update.requestFailedMessage", {
-                  error: response.error ?? "Unknown error",
-                }),
-              });
-              return undefined;
-            }
-            // Update succeeded — wait for daemon to restart and reconnect
-            void waitForDaemonRestart(startMarker);
-            return undefined;
-          })
-          .catch((error) => {
-            unsubscribeRef.current = null;
-            unsubscribe();
-            console.error(`[HostPage] Failed to update daemon ${host.label}`, error);
-            if (!isMountedRef.current) return;
-            setUpdateState({
-              status: "failed",
-              title: t("settings.host.daemon.update.requestFailedTitle"),
-              message: t("settings.host.daemon.update.requestFailedMessage", {
-                error: error instanceof Error ? error.message : "Unknown error",
-              }),
-            });
-          });
-        return;
-      })
-      .catch((error) => {
-        console.error(`[HostPage] Failed to open update confirmation for ${host.label}`, error);
-        if (!isMountedRef.current) return;
-        setUpdateState({
-          status: "failed",
-          title: t("settings.host.daemon.update.requestFailedTitle"),
-          message: t("settings.host.daemon.update.dialogFailedMessage"),
-        });
-      });
-  }, [daemonClient, host.label, host.serverId, isHostConnected, runtime, t, waitForDaemonRestart]);
-
-  const updateIcon = useMemo(
-    () => <ArrowUpToLine size={theme.iconSize.sm} color={theme.colors.foreground} />,
-    [theme.iconSize.sm, theme.colors.foreground],
-  );
-
-  const shouldShowUpdate = hasVersionMismatch;
-  if (!shouldShowUpdate) {
-    return null;
-  }
-
-  const isUpdating = updateState.status === "updating";
-  const buttonLabel = isUpdating ? updateState.phase : t("settings.host.daemon.update.confirm");
-
-  return (
-    <ItemGroup data-testid="host-page-update-card">
-      <Item variant="outline">
-        <ItemContent>
-          <ItemTitle>{t("settings.host.daemon.update.title")}</ItemTitle>
-          <ItemDescription>{t("settings.host.daemon.update.hint")}</ItemDescription>
-        </ItemContent>
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={handleUpdate}
-          data-testid="host-page-update-button"
-          disabled={isUpdating || !daemonClient || !isConnected}
-        >
-          {updateIcon}
-          {buttonLabel}
-        </Button>
-      </Item>
-      {updateState.status === "failed" ? (
-        <div className="mx-4 mb-4">
-          <Alert variant="destructive" data-testid="host-page-update-error">
-            <CircleAlert />
-            <AlertTitle>{updateState.title}</AlertTitle>
-            <AlertDescription>{updateState.message}</AlertDescription>
-          </Alert>
-        </div>
-      ) : null}
     </ItemGroup>
   );
 }

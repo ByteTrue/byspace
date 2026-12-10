@@ -1842,8 +1842,18 @@ export const ShutdownServerRequestMessageSchema = z.object({
   requestId: z.string(),
 });
 
-export const DaemonUpdateRequestMessageSchema = z.object({
-  type: z.literal("daemon.update.request"),
+export const DaemonUpdateGetStateRequestMessageSchema = z.object({
+  type: z.literal("daemon.update.get_state.request"),
+  requestId: z.string(),
+});
+
+export const DaemonUpdateCheckRequestMessageSchema = z.object({
+  type: z.literal("daemon.update.check.request"),
+  requestId: z.string(),
+});
+
+export const DaemonUpdateInstallRequestMessageSchema = z.object({
+  type: z.literal("daemon.update.install.request"),
   requestId: z.string(),
 });
 
@@ -3113,7 +3123,9 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   CancelAgentRequestMessageSchema,
   ShutdownServerRequestMessageSchema,
   RestartServerRequestMessageSchema,
-  DaemonUpdateRequestMessageSchema,
+  DaemonUpdateGetStateRequestMessageSchema,
+  DaemonUpdateCheckRequestMessageSchema,
+  DaemonUpdateInstallRequestMessageSchema,
   FetchAgentTimelineRequestMessageSchema,
   AgentTimelineListPromptsRequestMessageSchema,
   AcpOnboardingPromptRequestMessageSchema,
@@ -5713,24 +5725,82 @@ export const TerminalAttentionRequiredSchema = z.object({
   }),
 });
 
-export const DaemonUpdateResponseSchema = z.object({
-  type: z.literal("daemon.update.response"),
+export const DaemonUpdatePhaseSchema = z.enum([
+  "idle",
+  "checking",
+  "downloading",
+  "installing",
+  "complete",
+]);
+
+// A run in flight never reports "idle"; only the snapshot does.
+export const DaemonUpdateProgressPhaseSchema = z.enum([
+  "checking",
+  "downloading",
+  "installing",
+  "complete",
+]);
+
+export const DaemonUpdateRefusalSchema = z.enum([
+  "not_a_release_build",
+  "not_newer",
+  "checksum_missing",
+  "already_updating",
+]);
+
+// The snapshot every door renders: what the daemon runs, what it has installed and is waiting to
+// restart into, and what the last lookup found.
+export const DaemonUpdateStateSchema = z.object({
+  currentVersion: z.string(),
+  installedVersion: z.string().nullable(),
+  pendingRestart: z.boolean(),
+  latestVersion: z.string().nullable(),
+  updateAvailable: z.boolean(),
+  phase: DaemonUpdatePhaseSchema,
+  downloadedBytes: z.number().int().nonnegative(),
+  totalBytes: z.number().int().nonnegative(),
+  error: z.string().nullable(),
+});
+
+export type DaemonUpdateState = z.infer<typeof DaemonUpdateStateSchema>;
+export type DaemonUpdateRefusal = z.infer<typeof DaemonUpdateRefusalSchema>;
+export type DaemonUpdateProgressPhase = z.infer<typeof DaemonUpdateProgressPhaseSchema>;
+
+export const DaemonUpdateGetStateResponseSchema = z.object({
+  type: z.literal("daemon.update.get_state.response"),
   payload: z.object({
     requestId: z.string(),
-    success: z.boolean(),
-    error: z.string().nullable(),
-    previousVersion: z.string().nullable(),
-    newVersion: z.string().nullable(),
+    state: DaemonUpdateStateSchema,
   }),
 });
 
-export type DaemonUpdateResponse = z.infer<typeof DaemonUpdateResponseSchema>;
+export const DaemonUpdateCheckResponseSchema = z.object({
+  type: z.literal("daemon.update.check.response"),
+  payload: z.object({
+    requestId: z.string(),
+    state: DaemonUpdateStateSchema,
+  }),
+});
+
+export const DaemonUpdateInstallResponseSchema = z.object({
+  type: z.literal("daemon.update.install.response"),
+  payload: z.object({
+    requestId: z.string(),
+    installed: z.boolean(),
+    refusal: DaemonUpdateRefusalSchema.nullable(),
+    state: DaemonUpdateStateSchema,
+  }),
+});
+
+export type DaemonUpdateInstallResponse = z.infer<typeof DaemonUpdateInstallResponseSchema>;
 
 export const DaemonUpdateProgressMessageSchema = z.object({
   type: z.literal("daemon.update.progress"),
   payload: z.object({
     requestId: z.string(),
-    phase: z.enum(["starting", "downloading", "installing", "complete"]),
+    phase: DaemonUpdateProgressPhaseSchema,
+    downloadedBytes: z.number().int().nonnegative(),
+    totalBytes: z.number().int().nonnegative(),
   }),
 });
 
@@ -6007,7 +6077,9 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   ScheduleRunOnceResponseSchema,
   ScheduleUpdateResponseSchema,
   DaemonUpdateProgressMessageSchema,
-  DaemonUpdateResponseSchema,
+  DaemonUpdateGetStateResponseSchema,
+  DaemonUpdateCheckResponseSchema,
+  DaemonUpdateInstallResponseSchema,
   ChiefGetStatusResponseSchema,
   ChiefTriggerResponseSchema,
   ChiefInventoryListResponseSchema,

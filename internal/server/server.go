@@ -406,11 +406,12 @@ type Server struct {
 	worktreeCleanups                map[string]*worktreeCleanup
 	// controlRequests receives a client's restart/stop ask. The process owner listens: the CLI's
 	// `serve` loop, or the desktop app whose daemon runs in-process. A server cannot restart itself.
-	controlRequests      chan ControlRequest
-	selfUpdateMu         sync.Mutex
-	selfUpdateBusy       bool
-	selfUpdateExecutable string
-	selfUpdateFetch      func(ctx context.Context, version string) ([]byte, error)
+	controlRequests chan ControlRequest
+	// update is the daemon's own update state: what a lookup found, what is installed and waiting
+	// for a restart, and the phase of a run in flight. Every door renders this snapshot.
+	update daemonUpdate
+	// updateExecutable is the binary an install replaces; empty resolves the running one.
+	updateExecutable string
 	// notifiedChildren records which (child, reason) pairs already prompted their parent.
 	notifiedChildren   map[string]bool
 	notifiedChildrenMu sync.Mutex
@@ -502,6 +503,7 @@ func New(opts Options) (*Server, error) {
 	srv := &Server{
 		providerCatalogs:       make(map[string]*providerCatalog),
 		controlRequests:        make(chan ControlRequest, 1),
+		update:                 daemonUpdate{phase: updatePhaseIdle},
 		homeDir:                homeDir,
 		listenAddr:             opts.ListenAddr,
 		relay:                  newRelayRuntime(RelayConfig{}),
@@ -2114,7 +2116,9 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		"provider_diagnostic_request",
 		"set_daemon_config_request",
 		"daemon.config.reload.request",
-		"daemon.update.request",
+		"daemon.update.get_state.request",
+		"daemon.update.check.request",
+		"daemon.update.install.request",
 		"restart_server_request",
 		"shutdown_server_request",
 		"tunnel.list.request",
