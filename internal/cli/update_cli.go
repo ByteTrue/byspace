@@ -88,6 +88,10 @@ func runSelfUpdateCmd(currentVersion string, args []string, stdout io.Writer) er
 	defer cancel()
 	ctx = selfupdate.WithMirror(selfupdate.WithProxy(ctx, proxy), mirror)
 
+	// The feed lookup can take a while on a slow or proxied connection. Say what is happening
+	// before it starts, so the command never looks like it did nothing.
+	fmt.Fprintf(stdout, "checking for a newer byspace (you have %s) …\n", currentVersion)
+
 	rel, err := selfupdate.Latest(ctx)
 	if err != nil {
 		return err
@@ -95,15 +99,16 @@ func runSelfUpdateCmd(currentVersion string, args []string, stdout io.Writer) er
 
 	if !selfupdate.Newer(rel.Version, currentVersion) {
 		if selfupdate.Released(currentVersion) {
-			fmt.Fprintf(stdout, "✓ byspace %s is the latest\n", currentVersion)
+			fmt.Fprintf(stdout, "✓ already up to date · byspace %s is the latest release · nothing was installed\n", currentVersion)
 		} else {
-			fmt.Fprintf(stdout, "byspace %s was built from source; the latest release is %s\n", currentVersion, rel.Version)
+			fmt.Fprintf(stdout, "byspace %s was built from source · the latest release is %s · nothing was installed\n", currentVersion, rel.Version)
 		}
 		return nil
 	}
 
 	fmt.Fprintf(stdout, "byspace %s is available (you have %s) · %s\n", rel.Version, currentVersion, rel.URL)
 	if checkOnly {
+		fmt.Fprintln(stdout, "  run `byspace update` to install it")
 		return nil
 	}
 	if !selfupdate.Released(currentVersion) {
@@ -127,7 +132,7 @@ func runSelfUpdateCmd(currentVersion string, args []string, stdout io.Writer) er
 		if installErr := selfupdate.InstallApp(staged, appBundle); installErr != nil {
 			return installErr
 		}
-		fmt.Fprintf(stdout, "✓ updated %s to %s · quit and reopen BySpace to use it\n", appBundle, rel.Version)
+		fmt.Fprintf(stdout, "✓ updated %s from %s to %s · quit and reopen BySpace to use it\n", appBundle, currentVersion, rel.Version)
 		if copied := selfupdate.CopiedCLI(); copied != "" {
 			binInApp := filepath.Join(appBundle, "Contents", "MacOS", "byspace")
 			fmt.Fprintf(stdout, "  note: %s is a standalone copy; link it to follow app updates: ln -sf %s %s\n", copied, binInApp, copied)
@@ -155,6 +160,7 @@ func runSelfUpdateCmd(currentVersion string, args []string, stdout io.Writer) er
 	if err := selfupdate.InstallBinary(staged, exe); err != nil {
 		return err
 	}
-	fmt.Fprintf(stdout, "✓ updated to %s\n", rel.Version)
+	fmt.Fprintf(stdout, "✓ updated byspace %s → %s\n", currentVersion, rel.Version)
+	fmt.Fprintf(stdout, "  note: a running daemon keeps %s until it restarts (`byspace restart` ends its running agents)\n", currentVersion)
 	return nil
 }
