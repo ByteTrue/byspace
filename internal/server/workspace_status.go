@@ -281,6 +281,10 @@ func (s *Server) HasActiveAgentWork() bool {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.hasActiveAgentWorkLocked()
+}
+
+func (s *Server) hasActiveAgentWorkLocked() bool {
 	for _, mp := range s.agents {
 		if mp == nil {
 			continue

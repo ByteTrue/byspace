@@ -1,34 +1,21 @@
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
-import net from "node:net";
-import { tmpdir } from "node:os";
+import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
+
+import { goDaemonBinary } from "./daemon-binary";
+import { startIsolatedHostDaemon } from "./isolated-host-daemon";
 
 const execFileAsync = promisify(execFile);
 
 export interface PackagedWebDaemon {
-  home: string;
   origin: string;
   port: number;
   serverId: string;
+  password: string;
   pairingOfferUrl(): Promise<string>;
   close(): Promise<void>;
-}
-
-async function availablePort(): Promise<number> {
-  return await new Promise((resolve, reject) => {
-    const server = net.createServer();
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => {
-      const address = server.address();
-      if (!address || typeof address === "string") {
-        server.close(() => reject(new Error("Could not allocate a daemon port")));
-        return;
-      }
-      server.close(() => resolve(address.port));
-    });
-  });
 }
 
 async function waitForWebUi(origin: string, home: string): Promise<void> {
@@ -54,60 +41,59 @@ async function waitForWebUi(origin: string, home: string): Promise<void> {
 export async function startPackagedWebDaemon(input: {
   relayEndpoint: string;
 }): Promise<PackagedWebDaemon> {
-  const port = await availablePort();
-  const home = await mkdtemp(path.join(tmpdir(), "byspace-relay-deployment-e2e-"));
-  const serverId = `relay-deployment-${Date.now().toString(36)}`;
-  const byspace = path.resolve(import.meta.dirname, "../../../../node_modules/.bin/byspace");
-  const env: NodeJS.ProcessEnv = {
-    ...process.env,
-    CI: "true",
-    NODE_ENV: "development",
-    BYSPACE_NODE_ENV: "development",
-    BYSPACE_SERVER_ID: serverId,
-    BYSPACE_RELAY_ENDPOINT: input.relayEndpoint,
-    BYSPACE_RELAY_PUBLIC_ENDPOINT: input.relayEndpoint,
-    BYSPACE_RELAY_USE_TLS: "false",
-    BYSPACE_RELAY_PUBLIC_USE_TLS: "false",
-  };
+  const serverId = "relay-deployment-" + randomUUID();
+  const password = randomUUID();
+  const binary = goDaemonBinary();
+  const daemon = await startIsolatedHostDaemon(serverId, {
+    daemonBinary: binary,
+    mutableRelay: { enabled: true, endpoint: input.relayEndpoint },
+    daemonConfig: { update: { autoCheck: false, idleAutoRestart: false } },
+    environment: {
+      BYSPACE_RELAY_ENDPOINT: "",
+      BYSPACE_RELAY_PUBLIC_ENDPOINT: "",
+      BYSPACE_HEADLESS_TRAY: "1",
+      BYSPACE_NO_INSTALL: "1",
+      BYSPACE_E2E: "1",
+    },
+  });
+  const { port, byspaceHome } = daemon;
+  const addr = "127.0.0.1:" + port;
+  const origin = "http://" + addr;
 
   try {
-    await execFileAsync(
-      byspace,
-      ["daemon", "start", "--home", home, "--port", String(port), "--relay", "--web-ui"],
-      { env },
-    );
-    const origin = `http://127.0.0.1:${port}`;
-    await waitForWebUi(origin, home);
-
+    await waitForWebUi(origin, byspaceHome);
+    const env = {
+      ...process.env,
+      BYSPACE_HOME: byspaceHome,
+      BYSPACE_HOST: addr,
+      BYSPACE_PASSWORD: "",
+      BYSPACE_NO_INSTALL: "1",
+      BYSPACE_RELAY_ENDPOINT: "",
+      BYSPACE_APP_BASE_URL: "",
+    };
+    const setPassword = execFileAsync(binary, ["daemon", "set-password", "--addr", addr], {
+      env,
+      timeout: 35_000,
+    });
+    setPassword.child.stdin?.end(password + "\n" + password + "\n");
+    await setPassword;
     return {
-      home,
       origin,
       port,
       serverId,
+      password,
       pairingOfferUrl: async () => {
         const { stdout } = await execFileAsync(
-          byspace,
-          ["daemon", "pair", "--home", home, "--relay", "--json"],
-          { env },
+          binary,
+          ["pair", "--home", byspaceHome, "--addr", addr, "--no-qr"],
+          { env, timeout: 10_000 },
         );
-        const result = JSON.parse(stdout) as { url?: unknown };
-        if (typeof result.url !== "string") {
-          throw new Error(`Pairing command returned no URL: ${stdout}`);
-        }
-        return result.url;
+        return stdout.trim();
       },
-      close: async () => {
-        await execFileAsync(byspace, ["daemon", "stop", "--home", home], { env }).catch(
-          () => undefined,
-        );
-        await rm(home, { recursive: true, force: true });
-      },
+      close: daemon.close,
     };
   } catch (error) {
-    await execFileAsync(byspace, ["daemon", "stop", "--home", home], { env }).catch(
-      () => undefined,
-    );
-    await rm(home, { recursive: true, force: true });
+    await daemon.close();
     throw error;
   }
 }

@@ -872,9 +872,14 @@ function ChatAgentContent({
   const hasHydratedHistoryBefore =
     hasAppliedAuthoritativeHistory || replicaTimelineStatus === "painted";
 
+  const readLatestAttention = useCallback(
+    () => selectChatAgentState(useSessionStore.getState(), serverId, agentId),
+    [agentId, serverId],
+  );
   const attentionController = useAgentAttentionClear({
     agentId,
     connection,
+    readLatestAttention,
     isConnected,
     requiresAttention: agentState.requiresAttention,
     attentionReason: agentState.attentionReason,

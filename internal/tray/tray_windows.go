@@ -251,6 +251,16 @@ func appendMenuItem(hMenu uintptr, flags uintptr, id uintptr, label string) {
 	procAppendMenuW.Call(hMenu, flags, id, uintptr(unsafe.Pointer(p)))
 }
 
+func platformTrayLocale() string {
+	var locale [85]uint16 // LOCALE_NAME_MAX_LENGTH
+	proc := windows.NewLazySystemDLL("kernel32.dll").NewProc("GetUserDefaultLocaleName")
+	n, _, _ := proc.Call(uintptr(unsafe.Pointer(&locale[0])), uintptr(len(locale)))
+	if n == 0 {
+		return ""
+	}
+	return windows.UTF16ToString(locale[:])
+}
+
 func showWinTrayMenu(hwnd uintptr) {
 	winTrayMu.Lock()
 	st := winTrayState
@@ -263,17 +273,17 @@ func showWinTrayMenu(hwnd uintptr) {
 	}
 	defer procDestroyMenu.Call(hMenu)
 
-	appendMenuItem(hMenu, mfString, cmdOpen, "Open interface")
+	appendMenuItem(hMenu, mfString, cmdOpen, st.words.open)
 	procAppendMenuW.Call(hMenu, mfSeparator, 0, 0)
-	appendMenuItem(hMenu, mfString|mfGrayed|mfDisabled, 0, "Version "+st.version)
+	appendMenuItem(hMenu, mfString|mfGrayed|mfDisabled, 0, st.words.version+st.version)
 	appendMenuItem(hMenu, mfString|mfGrayed|mfDisabled, 0, st.daemonLabel)
 	if st.updateLabel != "" {
 		appendMenuItem(hMenu, mfString|mfGrayed|mfDisabled, 0, st.updateLabel)
 	}
-	appendMenuItem(hMenu, mfString, cmdCheck, "Check for updates")
-	appendMenuItem(hMenu, mfString, cmdRestart, "Restart now")
+	appendMenuItem(hMenu, mfString, cmdCheck, st.words.check)
+	appendMenuItem(hMenu, mfString, cmdRestart, st.words.restart)
 	procAppendMenuW.Call(hMenu, mfSeparator, 0, 0)
-	appendMenuItem(hMenu, mfString, cmdQuit, "Quit")
+	appendMenuItem(hMenu, mfString, cmdQuit, st.words.quit)
 
 	var pt point
 	procGetCursorPos.Call(uintptr(unsafe.Pointer(&pt)))

@@ -201,6 +201,7 @@ export interface SeedDaemonConnection {
 
 export async function connectSeedConnection(options?: {
   port?: number;
+  password?: string;
   /** Use only with a private host whose teardown removes its entire BYSPACE_HOME. */
   projectOwnership?: "client" | "host";
 }): Promise<SeedDaemonConnection> {
@@ -208,6 +209,7 @@ export async function connectSeedConnection(options?: {
     connectionIdPrefix: "seed",
     appVersion: loadAppVersion(),
     port: options?.port,
+    password: options?.password,
   });
   return options?.projectOwnership === "host" ? connection : withProjectOwnership(connection);
 }
@@ -237,6 +239,7 @@ export interface SeededWorkspace {
 export async function seedWorkspace(options: {
   repoPrefix: string;
   port?: number;
+  password?: string;
   /** Repo fixture options; only applies to git projects (the default). */
   repo?: Parameters<typeof createTempGitRepo>[1];
   /** Set to false to seed a plain non-git directory instead of a git repo. */
@@ -246,7 +249,10 @@ export async function seedWorkspace(options: {
     options.git === false
       ? await createTempDirectory(options.repoPrefix)
       : await createTempGitRepo(options.repoPrefix, options.repo);
-  const connection = await connectSeedConnection({ port: options.port });
+  const connection = await connectSeedConnection({
+    port: options.port,
+    password: options.password,
+  });
   try {
     const created = await connection.createWorkspace({
       source: { kind: "directory", path: project.path },

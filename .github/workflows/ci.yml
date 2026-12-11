@@ -298,6 +298,9 @@ jobs:
           go-version: ${{ env.GO_VERSION }}
           cache: true
 
+      - name: Test native tray
+        run: CGO_ENABLED=1 go test ./internal/tray
+
       - name: Test file observation
         run: go test ./internal/filewatch -count=1
 
@@ -411,7 +414,7 @@ jobs:
 
       - name: Build static web UI and daemon binary once for all shards
         run: |
-          npm run build --workspace=@bytetrue/web
+          npm run build:daemon-web-ui
           make build
 
       - name: Upload prebuilt E2E bundle
@@ -480,6 +483,10 @@ jobs:
         run: npm run test:e2e --workspace=@bytetrue/web -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+
+      - name: Test relay deployment reconnect
+        if: matrix.shard == 1
+        run: npm exec --workspace=@bytetrue/web -- playwright test --project=relay-deployment
 
       - name: Upload test artifacts
         uses: actions/upload-artifact@v4

@@ -116,14 +116,20 @@ func (s *Server) handleWorkspaceSetupProject(ctx context.Context, sink frameSink
 	if target.Branch != nil {
 		branch = *target.Branch
 	}
+	run, err := s.reserveWorkspaceSetup(req.WorkspaceID)
+	var setupError any
+	if err != nil {
+		setupError = err.Error()
+	}
 	_ = sendSessionMsg(ctx, sink, "workspace.setup.run.response", map[string]any{
 		"requestId":   req.RequestID,
 		"workspaceId": req.WorkspaceID,
-		"started":     true,
-		"error":       nil,
+		"started":     err == nil,
+		"error":       setupError,
 	})
-
-	go s.runWorkspaceSetup(target.WorkspaceID, target.Cwd, branch, commands)
+	if run != nil {
+		go s.executeWorkspaceSetup(run, target.WorkspaceID, target.Cwd, branch, commands)
+	}
 }
 
 // worktreeIdentityEnv resolves the BYSPACE_SOURCE_CHECKOUT_PATH / BYSPACE_WORKTREE_PATH /
@@ -146,20 +152,35 @@ func (s *Server) worktreeIdentityEnv(ctx context.Context, workspaceID, cwd, bran
 }
 
 func (s *Server) runWorkspaceSetup(workspaceID, cwd, branch string, commands []string) {
+	run, err := s.reserveWorkspaceSetup(workspaceID)
+	if err == nil && run != nil {
+		s.executeWorkspaceSetup(run, workspaceID, cwd, branch, commands)
+	}
+}
+
+func (s *Server) reserveWorkspaceSetup(workspaceID string) (*workspaceSetupRun, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.idleRestartCommitted {
+		return nil, errIdleRestartCommitted
+	}
 	// One run per workspace. Two concurrent setups of the same worktree race on the same
 	// node_modules and lockfiles, and the second one's failure looks like the project is broken.
 	// A duplicate request is dropped rather than queued: the caller wanted the setup done, and it is.
 	s.setupRunsMu.Lock()
+	defer s.setupRunsMu.Unlock()
 	if s.setupRuns == nil {
 		s.setupRuns = make(map[string]*workspaceSetupRun)
 	}
 	if s.setupRuns[workspaceID] != nil {
-		s.setupRunsMu.Unlock()
-		return
+		return nil, nil
 	}
 	run := &workspaceSetupRun{done: make(chan struct{})}
 	s.setupRuns[workspaceID] = run
-	s.setupRunsMu.Unlock()
+	return run, nil
+}
+
+func (s *Server) executeWorkspaceSetup(run *workspaceSetupRun, workspaceID, cwd, branch string, commands []string) {
 	defer func() {
 		s.setupRunsMu.Lock()
 		delete(s.setupRuns, workspaceID)

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/coder/websocket"
@@ -137,4 +138,40 @@ func TestExplicitRestartIsNotHeldByWorkInProgress(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("the explicit restart never reached the process owner")
 	}
+}
+
+func TestControlDeliveryWaitsForEachAcknowledgement(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		srv := &Server{controlRequests: make(chan ControlRequest), pollStop: make(chan struct{})}
+		defer close(srv.pollStop)
+		srv.requestControl(ControlRequest{Reason: "first"})
+		synctest.Wait()
+		ackStarted := make(chan struct{})
+		finishAck := make(chan struct{})
+		defer func() {
+			if finishAck != nil {
+				close(finishAck)
+			}
+		}()
+		gate := finishAck
+		go srv.requestControlAfterAck(ControlRequest{Reason: "second"}, func() { close(ackStarted); <-gate })
+		<-ackStarted
+		srv.requestControl(ControlRequest{Reason: "third"})
+		if got := <-srv.ControlRequests(); got.Reason != "first" {
+			t.Fatalf("first delivery: %+v", got)
+		}
+		synctest.Wait()
+		select {
+		case got := <-srv.ControlRequests():
+			t.Fatalf("delivered before acknowledgement: %+v", got)
+		default:
+		}
+		close(finishAck)
+		finishAck = nil
+		for _, want := range []string{"second", "third"} {
+			if got := <-srv.ControlRequests(); got.Reason != want {
+				t.Fatalf("got %+v, want %s", got, want)
+			}
+		}
+	})
 }

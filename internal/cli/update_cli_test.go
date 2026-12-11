@@ -427,3 +427,35 @@ func TestUpdateRefusesToInstallOverASourceBuild(t *testing.T) {
 		t.Fatalf("a refused install replaced the executable with %q", body)
 	}
 }
+
+func TestUpdateCheckReportsNewerReleaseOnSourceBuild(t *testing.T) {
+	startUpdateFeed(t, "0.25.0", []byte("new-binary"))
+	d := startUpdateDaemon(t, "0.21.2-3-gabc123")
+	var out, errOut bytes.Buffer
+	if code := Main("0.21.2-3-gabc123", []string{"update", "check"}, &out, &errOut); code != 0 {
+		t.Fatalf("check failed: %s", errOut.String())
+	}
+	if !strings.Contains(out.String(), "byspace 0.25.0 is available") || d.executableContents(t) != "old-binary" {
+		t.Fatalf("check did not report the release without installing: %s", out.String())
+	}
+}
+
+func TestUpdateDoesNotFallBackWhenLivePIDLockOwnerDoesNotAnswer(t *testing.T) {
+	feed := startUpdateFeed(t, "0.25.0", []byte("new-binary"))
+	homeDir := t.TempDir()
+	t.Setenv("BYSPACE_HOME", homeDir)
+	t.Setenv("BYSPACE_HOST", "")
+	// A live PID with a listener that cannot answer the daemon health probe.
+	listener := httptest.NewServer(http.NotFoundHandler())
+	defer listener.Close()
+	addr := strings.TrimPrefix(listener.URL, "http://")
+	if err := daemon.WritePIDLock(homeDir, daemon.PIDLockInfo{PID: os.Getpid(), Listen: &addr}); err != nil {
+		t.Fatal(err)
+	}
+	if err := runUpdateCmd("0.21.2", nil, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "holds this home's pid lock") {
+		t.Fatalf("expected live PID lock refusal, got %v", err)
+	}
+	if got := feed.lookups.Load(); got != 0 {
+		t.Fatalf("offline core looked up %d releases", got)
+	}
+}

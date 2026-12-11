@@ -12,7 +12,7 @@ import (
 // and Quit. Each one asks the daemon: nothing here decides what an update, a restart or a stop
 // does. open is what "Open interface" opens the local daemon's web address with, quit stops the
 // tray, and render shows one line of the daemon's update state in the menu.
-func trayMenuActions(connection *daemonConnection, open func(url string) error, quit func(), render func(label string)) trayCallbacks {
+func trayMenuActions(words trayWords, connection *daemonConnection, open func(url string) error, quit func(), render func(label string)) trayCallbacks {
 	return trayCallbacks{
 		onOpen: func() {
 			_ = open(BuildLocalWebURL(connection.addr(), ""))
@@ -22,18 +22,18 @@ func trayMenuActions(connection *daemonConnection, open func(url string) error, 
 		},
 		onCheck: func() {
 			state, refusal, err := connection.CheckForUpdates(context.Background(), func(progress server.UpdateProgress) {
-				if label := trayProgressLabel(progress); label != "" {
+				if label := words.progressLabel(progress); label != "" {
 					render(label)
 				}
 			})
 			switch {
 			case err != nil:
 				log.Printf("byspace tray: check for updates failed: %v", err)
-				render("Update failed: " + err.Error())
+				render(words.failed + err.Error())
 			case refusal != "" && refusal != server.UpdateRefusalNotNewer:
-				render(trayRefusalLabel(refusal))
+				render(words.refusalLabel(refusal))
 			default:
-				render(trayUpdateLabel(state))
+				render(words.updateLabel(state))
 			}
 		},
 		onRestart: func() {
@@ -52,51 +52,48 @@ func trayMenuActions(connection *daemonConnection, open func(url string) error, 
 	}
 }
 
-// trayUpdateLabel renders the daemon's snapshot as the menu's one update line. An empty label
+// updateLabel renders the daemon's snapshot as the menu's one update line. An empty label
 // hides the line: nothing is installed, nothing is available and nothing is in flight.
-func trayUpdateLabel(state server.UpdateState) string {
+func (words trayWords) updateLabel(state server.UpdateState) string {
+	if label := words.progressLabel(server.UpdateProgress{Phase: state.Phase, DownloadedBytes: state.DownloadedBytes, TotalBytes: state.TotalBytes}); label != "" {
+		return label
+	}
 	switch {
-	case state.Phase == server.UpdatePhaseChecking:
-		return "Checking for updates…"
-	case state.Phase == server.UpdatePhaseDownloading:
-		return "Downloading update" + trayDownloadPercent(state.DownloadedBytes, state.TotalBytes)
-	case state.Phase == server.UpdatePhaseInstalling:
-		return "Installing update…"
 	case state.PendingRestart && state.InstalledVersion != nil:
-		return fmt.Sprintf("Update %s installed · waiting for an idle moment", *state.InstalledVersion)
+		return fmt.Sprintf(words.installed, *state.InstalledVersion)
 	case state.Error != nil:
-		return "Update failed: " + *state.Error
+		return words.failed + *state.Error
 	case state.UpdateAvailable && state.LatestVersion != nil:
-		return fmt.Sprintf("Update %s available", *state.LatestVersion)
+		return fmt.Sprintf(words.available, *state.LatestVersion)
 	default:
 		return ""
 	}
 }
 
-// trayProgressLabel renders one phase the daemon reported while a run is in flight.
-func trayProgressLabel(progress server.UpdateProgress) string {
+// progressLabel renders one phase the daemon reported while a run is in flight.
+func (words trayWords) progressLabel(progress server.UpdateProgress) string {
 	switch progress.Phase {
 	case server.UpdatePhaseChecking:
-		return "Checking for updates…"
+		return words.checking
 	case server.UpdatePhaseDownloading:
-		return "Downloading update" + trayDownloadPercent(progress.DownloadedBytes, progress.TotalBytes)
+		return words.downloading + trayDownloadPercent(progress.DownloadedBytes, progress.TotalBytes)
 	case server.UpdatePhaseInstalling:
-		return "Installing update…"
+		return words.installing
 	default:
 		return ""
 	}
 }
 
-// trayRefusalLabel says why the daemon refused an install. A refusal that means "already current"
+// refusalLabel says why the daemon refused an install. A refusal that means "already current"
 // says nothing: the snapshot says that already.
-func trayRefusalLabel(refusal string) string {
+func (words trayWords) refusalLabel(refusal string) string {
 	switch refusal {
 	case server.UpdateRefusalNotReleaseBuild:
-		return "Update refused: this build is not a release build"
+		return words.notRelease
 	case server.UpdateRefusalChecksumMissing:
-		return "Update refused: the release publishes no checksum"
+		return words.noChecksum
 	case server.UpdateRefusalAlreadyUpdating:
-		return "An update is already running"
+		return words.alreadyUpdating
 	default:
 		return ""
 	}

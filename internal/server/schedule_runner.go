@@ -327,7 +327,9 @@ func (s *Server) runScheduledTurn(ctx context.Context, mp *managedPi, text strin
 	mp.session.SetNextOptimisticMessageID(optimisticMessageID)
 	// Admitted until the run has started: a sweep that lands between the load and the provider
 	// taking the prompt must not collect a runtime that is about to run.
-	s.holdPromptAdmission(mp)
+	if !s.holdPromptAdmission(mp) {
+		return false, errIdleRestartCommitted
+	}
 	if err := mp.session.Prompt(ctx, text, nil); err != nil {
 		s.releasePromptAdmission(mp)
 		return false, err

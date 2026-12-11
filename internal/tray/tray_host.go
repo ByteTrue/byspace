@@ -2,7 +2,6 @@ package tray
 
 import (
 	"context"
-	"fmt"
 	"sync"
 	"time"
 )
@@ -46,7 +45,8 @@ func (t *TrayHost) Available() bool { return trayAvailable() }
 func (t *TrayHost) Run() error {
 	t.mu.Lock()
 	t.connection = &daemonConnection{addr: func() string { return t.Addr }, homeDir: t.HomeDir}
-	t.state = trayViewState{version: t.Version, daemonLabel: t.daemonLabel()}
+	words := trayWordsForLocale(platformTrayLocale())
+	t.state = trayViewState{words: words, version: t.Version, daemonLabel: words.daemon + t.Addr}
 	connection := t.connection
 	t.mu.Unlock()
 
@@ -56,13 +56,11 @@ func (t *TrayHost) Run() error {
 	t.sync(connection)
 	go t.poll(stop, connection)
 
-	return runPlatformTray(t.snapshot(), trayMenuActions(connection, OpenLocalWebApp, t.Stop, t.renderUpdateLabel))
+	return runPlatformTray(t.snapshot(), trayMenuActions(words, connection, OpenLocalWebApp, t.Stop, t.renderUpdateLabel))
 }
 
 // Stop asks the tray to go away. The daemon keeps serving until the process is told to stop.
 func (t *TrayHost) Stop() { stopPlatformTray() }
-
-func (t *TrayHost) daemonLabel() string { return fmt.Sprintf("Daemon: %s", t.Addr) }
 
 // poll re-reads the state the daemon holds. Reading it is not a check: the periodic check belongs
 // to the daemon, and a daemon that cannot be reached leaves the last line on screen.
@@ -82,10 +80,9 @@ func (t *TrayHost) poll(stop <-chan struct{}, connection *daemonConnection) {
 func (t *TrayHost) sync(connection *daemonConnection) {
 	label := ""
 	if state, err := connection.UpdateState(context.Background()); err == nil {
-		label = trayUpdateLabel(state)
+		label = t.snapshot().words.updateLabel(state)
 	}
 	t.mu.Lock()
-	t.state.daemonLabel = t.daemonLabel()
 	t.state.updateLabel = label
 	snap := t.state
 	t.mu.Unlock()

@@ -178,7 +178,7 @@ func (s *Server) commitProviderCatalog(cwd string, ticket uint64, catalog *provi
 	key := providerCatalogKey(cwd)
 	s.providerCatalogMu.Lock()
 	defer s.providerCatalogMu.Unlock()
-	if ticket <= s.providerCatalogFloor || ticket <= s.providerCatalogPublished[key] {
+	if s.providerCatalogCacheClosed || ticket <= s.providerCatalogFloor || ticket <= s.providerCatalogPublished[key] {
 		return false
 	}
 	if s.providerCatalogPublished == nil {
@@ -204,6 +204,9 @@ func (s *Server) commitProviderCatalog(cwd string, ticket uint64, catalog *provi
 func (s *Server) invalidateProviderCatalogs() {
 	s.providerCatalogMu.Lock()
 	defer s.providerCatalogMu.Unlock()
+	if s.providerCatalogCacheClosed {
+		return
+	}
 	s.providerCatalogs = make(map[string]*providerCatalog)
 	s.providerCatalogDiscovered = make(map[string]bool)
 	s.providerCatalogFloor = s.providerCatalogSeq
@@ -273,7 +276,7 @@ func (s *Server) startProviderCatalogBuild(cwd string) bool {
 	}
 	key := providerCatalogKey(cwd)
 	s.providerCatalogMu.Lock()
-	if s.providerCatalogBuilding[key] {
+	if s.providerCatalogCacheClosed || s.providerCatalogBuilding[key] {
 		s.providerCatalogMu.Unlock()
 		return false
 	}
@@ -290,6 +293,9 @@ func (s *Server) startProviderCatalogBuild(cwd string) bool {
 			s.providerCatalogMu.Unlock()
 		}()
 		ctx := s.backgroundContext()
+		if ctx.Err() != nil {
+			return
+		}
 		probeTimeout := s.providerCatalogProbeTimeout
 		if probeTimeout == 0 {
 			probeTimeout = 30 * time.Second
