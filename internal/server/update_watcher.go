@@ -120,13 +120,7 @@ func (s *Server) scheduledUpdateCheck(now time.Time, prefs UpdatePreferences) {
 	if !prefs.AutoCheck {
 		return
 	}
-	s.update.mu.Lock()
-	due := s.update.lastCheckAt.IsZero() || now.Sub(s.update.lastCheckAt) >= prefs.CheckInterval
-	if due {
-		s.update.lastCheckAt = now
-	}
-	s.update.mu.Unlock()
-	if !due {
+	if !s.update.CheckDue(now, prefs.CheckInterval) {
 		return
 	}
 	ctx, cancel := context.WithTimeout(s.bgCtx, updateRunTimeout)
@@ -146,41 +140,23 @@ func (s *Server) idleRestartPass(now time.Time, prefs UpdatePreferences) {
 	if !prefs.IdleAutoRestart {
 		return
 	}
-	working := s.workInProgress()
 	// Output already carries the settle window, so it holds the restart without arming the timer
 	// again: a terminal that stops printing is quiet ten seconds later, not twenty.
-	producingOutput := s.terminalProducedOutputWithin(now, updateSettleWindow)
-	s.update.mu.Lock()
-	if working {
-		s.update.lastBusyAt = now
-	}
-	settled := !working && !producingOutput && (s.update.lastBusyAt.IsZero() || now.Sub(s.update.lastBusyAt) >= updateSettleWindow)
-	handOff := settled && s.update.pendingRestart && !s.update.restartHandedOff
-	if handOff {
-		s.update.restartHandedOff = true
-	}
-	s.update.mu.Unlock()
-	if handOff {
-		s.RequestRestart(s.restartHandoffReason())
+	busy := s.workInProgress()
+	quiet := s.terminalProducedOutputWithin(now, updateSettleWindow)
+	if s.update.RestartHandoffDue(now, updateSettleWindow, busy, quiet) {
+		s.RequestRestart(s.update.HandoffReason())
 	}
 }
 
-// restartHandoffReason says what the successor will be running: an installed update, or the
-// configuration the running process cannot pick up. The owner logs it before it goes away.
-func (s *Server) restartHandoffReason() string {
-	s.update.mu.Lock()
-	installed := s.update.installed
-	s.update.mu.Unlock()
-	if installed != "" {
-		return "restarting into the installed update"
-	}
-	return "restarting to apply a configuration change"
-}
-
-// workInProgress reports whether a restart would interrupt work: an agent turn running or a
-// permission waiting for an answer, a workspace script running, or a terminal whose job is running.
+// workInProgress reports whether a restart would interrupt work: an agent turn running, a prompt
+// admitted but not handed to the provider yet, a permission waiting for an answer, a workspace
+// script or a worktree setup running, or a terminal whose job is running.
 func (s *Server) workInProgress() bool {
 	if s.HasActiveAgentWork() {
+		return true
+	}
+	if s.workspaceSetupRunning() {
 		return true
 	}
 	s.mu.Lock()
@@ -196,6 +172,15 @@ func (s *Server) workInProgress() bool {
 		}
 	}
 	return false
+}
+
+// workspaceSetupRunning reports whether a worktree setup run is in progress. Setup runs the
+// project's own commands; a restart in the middle of one leaves a half-provisioned worktree, and
+// nothing else reports it as busy.
+func (s *Server) workspaceSetupRunning() bool {
+	s.setupRunsMu.Lock()
+	defer s.setupRunsMu.Unlock()
+	return len(s.setupRuns) > 0
 }
 
 // terminalProducedOutputWithin reports whether any terminal emitted output in the last window.

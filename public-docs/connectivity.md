@@ -62,13 +62,17 @@ Relay is disabled until you enable it.
 
 ### Enable relay from the CLI
 
-Run:
-
 ```bash
-byspace daemon pair
+byspace onboard --relay
 ```
 
-Confirm when prompted. BySpace prints a QR code and pairing link. Scan the QR code with BySpace on your phone, or choose **Paste pairing link** in the phone app.
+Then print a pairing offer:
+
+```bash
+byspace pair
+```
+
+BySpace prints a QR code and pairing link. Scan the QR code with BySpace on your phone, or choose **Paste pairing link** in the phone app. `byspace pair` prints an offer for the daemon as it is configured; `byspace onboard --no-relay` turns the relay off again.
 
 ## Daemon tunnels
 

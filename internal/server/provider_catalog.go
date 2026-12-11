@@ -259,12 +259,23 @@ func (s *Server) cacheStaticProviderCatalog(cwd string) (*providerCatalog, bool)
 
 // startProviderCatalogBuild probes one scope in the background and broadcasts the catalog when it
 // lands. One build per scope at a time: the clients that ask meanwhile read the static catalog.
-func (s *Server) startProviderCatalogBuild(cwd string) {
+//
+// It reports whether a build started. A daemon that is shutting down starts none: the probes
+// would outlive it.
+//
+// The build is deliberately not registered on bgWg. Close cancels the background context, which
+// stops an in-flight build, and closeProviderCatalogCache rejects a late write — but registering
+// it would make every shutdown wait for a provider probe that takes seconds, and a restart must
+// not hang behind one.
+func (s *Server) startProviderCatalogBuild(cwd string) bool {
+	if s.backgroundContext().Err() != nil {
+		return false
+	}
 	key := providerCatalogKey(cwd)
 	s.providerCatalogMu.Lock()
 	if s.providerCatalogBuilding[key] {
 		s.providerCatalogMu.Unlock()
-		return
+		return false
 	}
 	if s.providerCatalogBuilding == nil {
 		s.providerCatalogBuilding = make(map[string]bool)
@@ -298,6 +309,7 @@ func (s *Server) startProviderCatalogBuild(cwd string) {
 			// replacement, so retry while this goroutine owns the single-flight marker.
 		}
 	}()
+	return true
 }
 
 // backgroundContext bounds work that outlives the request that asked for it.

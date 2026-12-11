@@ -51,7 +51,7 @@ The rest of this page builds from local to public. **Verify a direct connection 
 By default the daemon listens on `127.0.0.1:6777`, reachable only from the same machine. To reach it from other devices, bind it to a network interface:
 
 ```bash
-byspace daemon start --listen 0.0.0.0:6777
+byspace daemon start --addr 0.0.0.0:6777
 ```
 
 > **Anyone who can reach the listening address can use your agents.** Before you bind beyond localhost, set a password and review your host allowlist. The relay pairing path avoids this entirely by keeping the daemon bound to localhost, see [Security](/docs/security).
@@ -61,7 +61,7 @@ Two things to configure when you expose the daemon directly:
 1. **Set a password** so only authorized clients can connect:
 
    ```bash
-   BYSPACE_PASSWORD=my-secret byspace daemon start --listen 0.0.0.0:6777
+   BYSPACE_PASSWORD=my-secret byspace daemon start --addr 0.0.0.0:6777
    ```
 
    See [password authentication](/docs/configuration#password-authentication) for the persistent setup. Password auth controls access; it does not encrypt traffic, put TLS in front of it (below) on any untrusted network.
@@ -69,7 +69,7 @@ Two things to configure when you expose the daemon directly:
 2. **Allow your hostname** so the daemon's DNS-rebinding protection accepts requests for your domain:
 
    ```bash
-   byspace daemon start --listen 0.0.0.0:6777 --hostnames ".example.com"
+   BYSPACE_HOSTNAMES=".example.com" byspace daemon start --addr 0.0.0.0:6777
    ```
 
    See [DNS rebinding protection](/docs/security#dns-rebinding-protection) for how the host allowlist works.
@@ -203,7 +203,7 @@ For the full threat model, relay encryption, and DNS-rebinding details, see [Sec
 - **Page loads but never connects.** The proxy isn't forwarding the WebSocket upgrade, or it's stripping the `Host` header. Check the upgrade headers in your proxy config.
 - **Connects, then output freezes.** Response buffering is on, or read timeouts are too short. Disable buffering and raise the timeouts.
 - **"Mixed content" / connection blocked over HTTPS.** The app fell back to `ws://`. Either the proxy isn't sending `X-Forwarded-Proto: https`, or the daemon doesn't trust the proxy address. Forward the header and configure `daemon.trustedProxies` if the proxy is not loopback.
-- **`403 Invalid Host header`.** Your domain isn't in the allowlist. Add it with `--hostnames` or `daemon.hostnames`, see [DNS rebinding protection](/docs/security#dns-rebinding-protection).
+- **`403 Invalid Host header`.** Your domain isn't in the allowlist. Add it with `BYSPACE_HOSTNAMES` or `daemon.hostnames`, see [DNS rebinding protection](/docs/security#dns-rebinding-protection).
 - **Large prompts or uploads fail.** Raise the proxy's max body size (`client_max_body_size` in Nginx).
 
 ## See also

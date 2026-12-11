@@ -27,15 +27,13 @@ Schemas live in `web/src/protocol/messages.ts`. New RPC names follow [rpc-namesp
 - Runtime-state gates stay: `webPush` (VAPID keys configured). These vary per host at the same version.
 - Version gates don't exist. Don't add a flag to detect an old daemon; there are no old daemons.
 
-## Client capability ownership
+## Subscription ownership
 
-The client package advertises the protocol behavior it implements. Add each new capability to
-its exhaustive defaults and implement the associated subscription or decoding behavior there.
-The app and CLI inherit those defaults; they supply only host resources such as browser
-automation, or explicit overrides. A schema accepting a message does not establish support for
-its delivery semantics.
+The hello carries no capabilities: it names the connection, the protocol version and the app
+version. A schema accepting a message does not establish support for its delivery semantics, so
+implement the subscription or decoding behavior where the message is consumed.
 
-Connecting creates no timeline or event demand. Client subscriptions own their network membership,
+Connecting creates no timeline or event demand. Subscriptions own their network membership,
 release it on unsubscribe, and restore it after reconnect. Raw message observers inspect traffic
 without requesting streams. Application caches and which agents are visible remain caller-owned.
 
