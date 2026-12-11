@@ -52,7 +52,7 @@ func directoryTestServer(t *testing.T) (*Server, *recordingSink) {
 	srv := newTestServer(t, t.TempDir())
 	sink := &recordingSink{}
 	srv.mu.Lock()
-	srv.clients[sink] = true
+	srv.connections[sink] = true
 	srv.mu.Unlock()
 	return srv, sink
 }
@@ -175,8 +175,8 @@ func TestBroadcastStampsSequenceOnlyForCursorSinks(t *testing.T) {
 	srv := newTestServer(t, t.TempDir())
 	sequenced, plain := &recordingSink{}, &recordingSink{}
 	srv.mu.Lock()
-	srv.clients[sequenced] = true
-	srv.clients[plain] = true
+	srv.connections[sequenced] = true
+	srv.connections[plain] = true
 	srv.directorySyncSinks[sequenced] = true
 	srv.mu.Unlock()
 

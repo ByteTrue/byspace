@@ -44,8 +44,8 @@ app: build-app
 	@mkdir -p $(BUILD_DIR)/BySpace.app/Contents/MacOS $(BUILD_DIR)/BySpace.app/Contents/Resources $(BUILD_DIR)/BySpace.iconset dist
 	@cp $(APP_BINARY) $(BUILD_DIR)/BySpace.app/Contents/MacOS/byspace
 	@for s in 16 32 128 256 512; do \
-		sips -z $$s $$s internal/gui/icon.png --out $(BUILD_DIR)/BySpace.iconset/icon_$${s}x$${s}.png >/dev/null 2>&1; \
-		sips -z $$((s*2)) $$((s*2)) internal/gui/icon.png --out $(BUILD_DIR)/BySpace.iconset/icon_$${s}x$${s}@2x.png >/dev/null 2>&1; \
+		sips -z $$s $$s internal/tray/icon.png --out $(BUILD_DIR)/BySpace.iconset/icon_$${s}x$${s}.png >/dev/null 2>&1; \
+		sips -z $$((s*2)) $$((s*2)) internal/tray/icon.png --out $(BUILD_DIR)/BySpace.iconset/icon_$${s}x$${s}@2x.png >/dev/null 2>&1; \
 	done
 	@iconutil -c icns $(BUILD_DIR)/BySpace.iconset -o $(BUILD_DIR)/BySpace.app/Contents/Resources/BySpace.icns && rm -rf $(BUILD_DIR)/BySpace.iconset
 	@sed 's/@VERSION@/$(VERSION)/g' build/darwin/Info.plist > $(BUILD_DIR)/BySpace.app/Contents/Info.plist

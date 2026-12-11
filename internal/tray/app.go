@@ -1,4 +1,4 @@
-package gui
+package tray
 
 import (
 	"context"
@@ -11,10 +11,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ByteTrue/byspace/internal/gui/awake"
 	"github.com/ByteTrue/byspace/internal/home/backup"
 	"github.com/ByteTrue/byspace/internal/server"
 	"github.com/ByteTrue/byspace/internal/store"
+	"github.com/ByteTrue/byspace/internal/tray/awake"
 )
 
 //go:embed tray.png

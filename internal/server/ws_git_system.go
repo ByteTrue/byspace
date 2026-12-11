@@ -1958,7 +1958,7 @@ func timelineBeforeUserMessage(entries []sdk.TimelineEntry, messageID string) ([
 		if entry.Item.Type != "user_message" {
 			continue
 		}
-		if entry.Item.MessageID == messageID || entry.Item.ClientMessageID == messageID {
+		if entry.Item.MessageID == messageID || entry.Item.OptimisticMessageID == messageID {
 			return append([]sdk.TimelineEntry(nil), entries[:index]...), true
 		}
 	}

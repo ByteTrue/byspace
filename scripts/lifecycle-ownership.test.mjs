@@ -140,7 +140,7 @@ test("one login registration per home", () => {
     "a second login registration is written outside the daemon's own",
   );
   const trayWriters = matches(/\bLaunchAgents\b|systemd\/user|CurrentVersion\\+Run|\bautostart\b/, {
-    files: (file) => file.startsWith("internal/gui/"),
+    files: (file) => file.startsWith("internal/tray/"),
   });
   assert.deepEqual(describe(trayWriters), [], "the tray writes a login registration of its own");
 });
@@ -154,7 +154,7 @@ const PREFERENCE_HOLDERS = (file) =>
   file.startsWith("web/src/protocol/") ||
   file.startsWith("web/src/i18n/") ||
   file === "internal/cli/login_registration.go" ||
-  file === "internal/gui/app.go" ||
+  file === "internal/tray/app.go" ||
   file === "web/src/settings/daemon-lifecycle-section.tsx";
 
 test("the lifecycle settings have one channel", () => {

@@ -17,17 +17,17 @@ import (
 // This exact bug shipped twice: handleEntryCaptureNotification and handleCommandResultNotification
 // (notes/013), then attentionIsFocused. A comment was not enough, so it is checked mechanically.
 var selfLockingMethods = map[string]bool{
-	"markAgentAttention":      true,
-	"broadcastAgentAttention": true,
-	"presenceSnapshot":        true,
-	"recordClientPresence":    true,
-	"markAgentUnread":         true,
-	"setAgentAttention":       true,
-	"clearAgentAttention":     true,
-	"canMarkUnread":           true,
-	"firstMarkableAgent":      true,
-	"broadcastAgentUpdate":    true,
-	"broadcastSessionMsg":     true,
+	"markAgentAttention":       true,
+	"broadcastAgentAttention":  true,
+	"presenceSnapshot":         true,
+	"recordConnectionPresence": true,
+	"markAgentUnread":          true,
+	"setAgentAttention":        true,
+	"clearAgentAttention":      true,
+	"canMarkUnread":            true,
+	"firstMarkableAgent":       true,
+	"broadcastAgentUpdate":     true,
+	"broadcastSessionMsg":      true,
 	// broadcastDirectoryUpdate locks to classify its sinks by cursor capability.
 	"broadcastDirectoryUpdate": true,
 	// appendSystemErrorRow broadcasts, so it self-locks through broadcastSessionMsg.
@@ -51,8 +51,8 @@ var selfLockingMethods = map[string]bool{
 	"runScheduledTurn":   true,
 	"scheduledTurnError": true,
 	// The PR status poll reads the client list and re-sends workspaces.
-	"hasClients":                        true,
-	"notePRStatusClientsChanged":        true,
+	"hasConnections":                    true,
+	"notePRStatusConnectionsChanged":    true,
 	"notePRStatusWorkspaceTouched":      true,
 	"notePRStatusCheckoutChanged":       true,
 	"syncPRStatusTargets":               true,

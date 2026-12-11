@@ -27,7 +27,7 @@ type ManagedSession interface {
 	LastError() string
 	ActiveTurn() (string, string)
 	LastAssistantText() string
-	SetNextClientMessageID(id string)
+	SetNextOptimisticMessageID(id string)
 	Prompt(ctx context.Context, message string, images []sdk.ImageContent) error
 	Steer(ctx context.Context, message string, images []sdk.ImageContent) error
 	Abort(ctx context.Context) error

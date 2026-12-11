@@ -43,8 +43,6 @@ type TunnelReconnector struct {
 	// tell which daemon is connecting and check its grants. Unset, a fresh key is used and the
 	// target cannot authorize the connection.
 	LocalKey *e2ee.KeyPair
-	// ClientID identifies this initiator in relay logs.
-	ClientID string
 
 	// OnPeer receives each connection: the caller attaches it to a Manager.
 	OnPeer func(PeerConn)
@@ -271,9 +269,6 @@ func (r *TunnelReconnector) clientURL() (string, error) {
 	q.Set("serverId", r.PeerServerID)
 	q.Set("role", "client")
 	q.Set("v", "2")
-	if strings.TrimSpace(r.ClientID) != "" {
-		q.Set("clientId", r.ClientID)
-	}
 	u.RawQuery = q.Encode()
 	// Set by hand: url.Encode escapes nothing here, but the relay rejects an empty v or role and
 	// silently 404s on a path it does not recognise, which is a much worse error to debug than a

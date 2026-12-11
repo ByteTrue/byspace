@@ -59,15 +59,15 @@ func storeSubmittedPromptRow(session providers.ManagedSession, clientMessageID, 
 	}
 	for _, entry := range session.Timeline() {
 		item := entry.Item
-		if item.Type == submittedPromptRowType && item.ClientMessageID == clientMessageID {
+		if item.Type == submittedPromptRowType && item.OptimisticMessageID == clientMessageID {
 			return sdk.TimelineEntry{}, false
 		}
 	}
 	entry := session.AppendTimelineItem(sdk.TimelineItem{
-		Type:            submittedPromptRowType,
-		Text:            text,
-		MessageID:       clientMessageID,
-		ClientMessageID: clientMessageID,
+		Type:                submittedPromptRowType,
+		Text:                text,
+		MessageID:           clientMessageID,
+		OptimisticMessageID: clientMessageID,
 	})
 	return entry, true
 }
@@ -85,7 +85,7 @@ func (s *Server) submittedPromptAcknowledged(session providers.ManagedSession, a
 	ownSeq := s.submittedPromptSeq(agentID, clientMessageID)
 	for _, entry := range session.Timeline() {
 		item := entry.Item
-		if item.Type != submittedPromptRowType || item.ClientMessageID != clientMessageID {
+		if item.Type != submittedPromptRowType || item.OptimisticMessageID != clientMessageID {
 			continue
 		}
 		if ownSeq == 0 || entry.Seq != ownSeq {
@@ -143,8 +143,8 @@ func (s *Server) appendSubmittedPromptRow(rec store.AgentRecord, session provide
 func dedupeSubmittedPrompts(rows []pi.TimelineEntry) []pi.TimelineEntry {
 	lastIndex := make(map[string]int, len(rows))
 	for index, row := range rows {
-		if row.Item.Type == submittedPromptRowType && row.Item.ClientMessageID != "" {
-			lastIndex[row.Item.ClientMessageID] = index
+		if row.Item.Type == submittedPromptRowType && row.Item.OptimisticMessageID != "" {
+			lastIndex[row.Item.OptimisticMessageID] = index
 		}
 	}
 	if len(lastIndex) == 0 {
@@ -152,8 +152,8 @@ func dedupeSubmittedPrompts(rows []pi.TimelineEntry) []pi.TimelineEntry {
 	}
 	out := make([]pi.TimelineEntry, 0, len(rows))
 	for index, row := range rows {
-		if row.Item.Type == submittedPromptRowType && row.Item.ClientMessageID != "" {
-			if lastIndex[row.Item.ClientMessageID] != index {
+		if row.Item.Type == submittedPromptRowType && row.Item.OptimisticMessageID != "" {
+			if lastIndex[row.Item.OptimisticMessageID] != index {
 				continue
 			}
 		}

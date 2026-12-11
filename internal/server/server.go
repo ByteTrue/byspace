@@ -283,7 +283,7 @@ type Server struct {
 	// pendingInitialAgentDeadlines keeps newly created workspaces paired with an initial
 	// agent request in the Running bucket until the agent record lands or the grace window expires.
 	pendingInitialAgentDeadlines map[string]time.Time
-	clients                      map[frameSink]bool
+	connections                  map[frameSink]bool
 	// timelineViews holds each socket's viewed-agent set from
 	// agent.timeline.set_subscription.request. It scopes agent_stream to the chats a
 	// client is actually showing; without it every socket receives every agent's tokens.
@@ -351,10 +351,10 @@ type Server struct {
 	// relayUseTLS mirrors --relay-use-tls, which the stored config cannot express for a
 	// flag-only endpoint.
 	relayUseTLS bool
-	// clientPresence is what each connected connection last reported in connection_heartbeat: whether
+	// connectionPresence is what each connected connection last reported in connection_heartbeat: whether
 	// the app is visible, what it is focused on, when the user last acted. The attention policy
-	// picks from it the one client that shows an in-app notification, or none and a push.
-	clientPresence map[frameSink]attention.ClientPresence
+	// picks from it the one connection that shows an in-app notification, or none and a push.
+	connectionPresence map[frameSink]attention.ConnectionPresence
 	// sinkPermissions holds the granted permissions per connection. A connection absent from
 	// this map acts as the owner, which is how a direct local connection behaves.
 	sinkPermissions map[frameSink][]string
@@ -556,9 +556,9 @@ func New(opts Options) (*Server, error) {
 		idempotentAgents:      make(map[string]string),
 		fileSubs:              make(map[string]fileSubscription),
 		diffSubs:              make(map[string]diffSubscription),
-		clients:               make(map[frameSink]bool),
+		connections:           make(map[frameSink]bool),
 		timelineViews:         make(map[frameSink]map[string]bool),
-		clientPresence:        make(map[frameSink]attention.ClientPresence),
+		connectionPresence:    make(map[frameSink]attention.ConnectionPresence),
 		directorySyncSinks:    make(map[frameSink]bool),
 		pollStop:              make(chan struct{}),
 		gitInvalidations:      newGitInvalidationQueue(),
@@ -689,8 +689,8 @@ func (s *Server) Close() error {
 	for _, t := range s.terminals {
 		terms = append(terms, t)
 	}
-	sinks := make([]frameSink, 0, len(s.clients))
-	for sink := range s.clients {
+	sinks := make([]frameSink, 0, len(s.connections))
+	for sink := range s.connections {
 		sinks = append(sinks, sink)
 	}
 	s.mu.Unlock()
@@ -1138,14 +1138,14 @@ func (s *Server) serveSessionOnSinkGreeted(
 	greeted bool,
 ) {
 	s.mu.Lock()
-	s.clients[sink] = greeted
+	s.connections[sink] = greeted
 	s.mu.Unlock()
-	s.notePRStatusClientsChanged()
+	s.notePRStatusConnectionsChanged()
 	defer func() {
 		s.mu.Lock()
-		delete(s.clients, sink)
+		delete(s.connections, sink)
 		delete(s.timelineViews, sink)
-		delete(s.clientPresence, sink)
+		delete(s.connectionPresence, sink)
 		delete(s.terminalDelivered, sink)
 		// Permissions outlive nothing: a socket that proved the password and then dropped must not
 		// leave its grant behind for a future sink pointer to inherit.
@@ -1153,7 +1153,7 @@ func (s *Server) serveSessionOnSinkGreeted(
 		delete(s.sinkAgentIDs, sink)
 		s.mu.Unlock()
 		s.relayAuthForget(sink)
-		s.notePRStatusClientsChanged()
+		s.notePRStatusConnectionsChanged()
 		// A closed socket must stop receiving terminal output; the terminal outlives it.
 		s.releaseTerminalSubscriptions(sink, "")
 	}()
@@ -1169,7 +1169,7 @@ func (s *Server) serveSessionOnSinkGreeted(
 	if !greeted {
 		helloDeadline = time.AfterFunc(wsHelloTimeout, func() {
 			s.mu.Lock()
-			accepted := s.clients[sink]
+			accepted := s.connections[sink]
 			s.mu.Unlock()
 			if accepted {
 				return
@@ -1361,7 +1361,7 @@ func (s *Server) handleTextFrame(ctx context.Context, sink frameSink, raw []byte
 			return
 		}
 		s.mu.Lock()
-		s.clients[sink] = true
+		s.connections[sink] = true
 		s.mu.Unlock()
 		_ = sendSessionMsg(ctx, sink, "status", s.buildServerInfoPayload())
 	case "session":
@@ -1535,7 +1535,7 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		if err := json.Unmarshal(raw, &beat); err != nil {
 			return
 		}
-		s.recordClientPresence(sink, beat.AppVisible, beat.FocusedAgentID, beat.FocusedTerminalID, beat.LastActivityAt)
+		s.recordConnectionPresence(sink, beat.AppVisible, beat.FocusedAgentID, beat.FocusedTerminalID, beat.LastActivityAt)
 		if beat.AppVisible && beat.FocusedTerminalID != nil {
 			if id := strings.TrimSpace(*beat.FocusedTerminalID); id != "" {
 				s.clearTerminalAttention(id)
@@ -2990,7 +2990,7 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 			}
 		}
 		initialClientMessageID := normalizeClientMessageID(req.MessageID)
-		mp.session.SetNextClientMessageID(initialClientMessageID)
+		mp.session.SetNextOptimisticMessageID(initialClientMessageID)
 		createdImages := make([]pi.ImageContent, 0, len(req.Images))
 		for _, img := range req.Images {
 			if img.Data == "" {
@@ -3120,7 +3120,7 @@ func (s *Server) handleSendAgentMessage(ctx context.Context, sink frameSink, raw
 	if s.chief != nil {
 		s.chief.OnWebPromptSubmitted(mp.recordSnapshot(), text)
 	}
-	mp.session.SetNextClientMessageID(clientMsgID)
+	mp.session.SetNextOptimisticMessageID(clientMsgID)
 	// Node's steerOrReplaceActiveTurn returns {status:"inactive"} when the agent has no
 	// active turn, and the caller then starts a normal turn. Steering unconditionally
 	// would send `steer` to a provider whose turn already finished: pi accepts it as a
@@ -3848,8 +3848,8 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 			// (the stream conformance test counts these) and move the client's copy from the row it
 			// submitted onto a second one. Timeline fetches pick the echo up through dedupe, so the
 			// client still ends up with the provider's message id.
-			if item, ok := ev["item"].(sdk.TimelineItem); ok && item.Type == "user_message" && item.ClientMessageID != "" {
-				if own := s.submittedPromptSeq(rec.ID, item.ClientMessageID); own != 0 && own != seq {
+			if item, ok := ev["item"].(sdk.TimelineItem); ok && item.Type == "user_message" && item.OptimisticMessageID != "" {
+				if own := s.submittedPromptSeq(rec.ID, item.OptimisticMessageID); own != 0 && own != seq {
 					break
 				}
 			}
@@ -4457,8 +4457,8 @@ func (s *Server) broadcastSessionMsg(msgType string, payload any) {
 	}
 
 	s.mu.Lock()
-	sinks := make([]frameSink, 0, len(s.clients))
-	for sink, handshaked := range s.clients {
+	sinks := make([]frameSink, 0, len(s.connections))
+	for sink, handshaked := range s.connections {
 		if !handshaked {
 			continue
 		}
@@ -5367,7 +5367,7 @@ func (s *Server) broadcastProjectRemoval(projectID string) {
 func (s *Server) broadcastDirectoryUpdate(msgType string, build func(includeSequence bool) map[string]any) {
 	var sequenced, plain []frameSink
 	s.mu.Lock()
-	for sink, handshaked := range s.clients {
+	for sink, handshaked := range s.connections {
 		if !handshaked {
 			continue
 		}

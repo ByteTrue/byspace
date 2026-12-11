@@ -17,10 +17,10 @@ import (
 	"time"
 
 	"github.com/ByteTrue/byspace/internal/daemon"
-	"github.com/ByteTrue/byspace/internal/gui"
 	"github.com/ByteTrue/byspace/internal/home"
 	"github.com/ByteTrue/byspace/internal/selfupdate"
 	"github.com/ByteTrue/byspace/internal/server"
+	"github.com/ByteTrue/byspace/internal/tray"
 )
 
 // errRestartUnderSupervisor ends a supervised daemon so the service manager starts the replacement.
@@ -91,7 +91,7 @@ func runDaemonProcess(version string, args []string, stdout io.Writer) error {
 	if err := srv.ApplyStartAtLogin(); err != nil {
 		fmt.Fprintf(os.Stderr, "byspace daemon: could not apply start at login: %v\n", err)
 	}
-	stopJobs := gui.StartLocalHostJobs(resolvedHome, srv.HasActiveAgentWork)
+	stopJobs := tray.StartLocalHostJobs(resolvedHome, srv.HasActiveAgentWork)
 	defer stopJobs()
 	// The daemon ships the skills, so an installed copy can be stale after an update. This runs on
 	// the real entry point, not in server.New: constructing a server must not write to the user's
@@ -170,7 +170,7 @@ func runDaemonProcess(version string, args []string, stdout io.Writer) error {
 	// Headed and headless differ only by the tray. The tray has to own the main thread on the
 	// platforms that have one, so the decision to stop or restart is taken on a goroutine and the
 	// main thread waits for the tray - or, with no tray, for that decision.
-	tray := &gui.TrayHost{
+	trayHost := &tray.TrayHost{
 		Version: version,
 		Addr:    daemon.DialAddress(boundAddr),
 		HomeDir: srv.HomeDir(),
@@ -216,15 +216,15 @@ func runDaemonProcess(version string, args []string, stdout io.Writer) error {
 		}
 	}()
 
-	if tray.Available() {
-		if logFile := gui.SetupDaemonLogFile(srv.HomeDir()); logFile != nil {
+	if trayHost.Available() {
+		if logFile := tray.SetupDaemonLogFile(srv.HomeDir()); logFile != nil {
 			defer logFile.Close()
 		}
 		go func() {
 			<-done
-			tray.Stop()
+			trayHost.Stop()
 		}()
-		_ = tray.Run()
+		_ = trayHost.Run()
 		close(trayGone)
 	}
 	<-done
@@ -251,13 +251,13 @@ func runOpenInterface(args []string, stdout io.Writer) error {
 	if daemonAddr == "" {
 		return fmt.Errorf("no byspace daemon is running for %s; start it with byspace", resolvedHome)
 	}
-	url := gui.BuildLocalWebURL(daemonAddr, link)
+	url := tray.BuildLocalWebURL(daemonAddr, link)
 	fmt.Fprintln(stdout, url)
 	if os.Getenv("BYSPACE_E2E") == "1" {
 		return nil
 	}
-	if !gui.CanLaunchDesktopBrowser(runtime.GOOS, os.Getenv("DISPLAY"), os.Getenv("WAYLAND_DISPLAY")) {
+	if !tray.CanLaunchDesktopBrowser(runtime.GOOS, os.Getenv("DISPLAY"), os.Getenv("WAYLAND_DISPLAY")) {
 		return nil
 	}
-	return gui.OpenLocalWebApp(url)
+	return tray.OpenLocalWebApp(url)
 }

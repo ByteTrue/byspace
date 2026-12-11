@@ -49,7 +49,7 @@ func TestCodexNativeItemsReconcilePromptAndFinishAssistantOnce(t *testing.T) {
 	var events []map[string]any
 	s := newCodexStreamTestSession(&events)
 	s.timeline = append(s.timeline, sdk.TimelineEntry{Seq: 1, Item: sdk.TimelineItem{
-		Type: "user_message", Text: "hello", MessageID: "client-1", ClientMessageID: "client-1",
+		Type: "user_message", Text: "hello", MessageID: "client-1", OptimisticMessageID: "client-1",
 	}})
 	s.pendingUserLocal = true
 	s.pendingUserIndex = 0
@@ -59,7 +59,7 @@ func TestCodexNativeItemsReconcilePromptAndFinishAssistantOnce(t *testing.T) {
 	}}
 	s.handleNotificationOrRequest("item/started", nil, codexItem("item/started", nativeUser))
 	s.handleNotificationOrRequest("item/completed", nil, codexItem("item/completed", nativeUser))
-	if len(s.timeline) != 1 || s.timeline[0].Item.MessageID != "native-user" || s.timeline[0].Item.ClientMessageID != "client-1" {
+	if len(s.timeline) != 1 || s.timeline[0].Item.MessageID != "native-user" || s.timeline[0].Item.OptimisticMessageID != "client-1" {
 		t.Fatalf("reconciled user rows = %#v", s.timeline)
 	}
 	s.handleNotificationOrRequest("item/agentMessage/delta", nil, map[string]any{"params": map[string]any{"delta": "OK"}})
@@ -97,7 +97,7 @@ func TestCodexRewindForksBeforeTargetTurn(t *testing.T) {
 		stdin: writer, pending: map[int64]chan map[string]any{}, threadID: "old-thread",
 		turnIDs: []string{"turn-1"}, activeTextIdx: -1, activeThinkIdx: -1,
 		timeline: []sdk.TimelineEntry{{Seq: 1, SeqEnd: 1, Item: sdk.TimelineItem{
-			Type: "user_message", Text: "first", MessageID: "native-user", ClientMessageID: "client-1",
+			Type: "user_message", Text: "first", MessageID: "native-user", OptimisticMessageID: "client-1",
 		}}},
 	}
 	requests := make(chan map[string]any, 1)

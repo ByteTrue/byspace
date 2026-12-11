@@ -27,8 +27,8 @@ func TestStoreSubmittedPromptRowCarriesTheClientID(t *testing.T) {
 	if entry.Item.Type != "user_message" {
 		t.Fatalf("item type = %q, want user_message", entry.Item.Type)
 	}
-	if entry.Item.MessageID != "cid_1" || entry.Item.ClientMessageID != "cid_1" {
-		t.Fatalf("ids = (%q, %q), want both cid_1", entry.Item.MessageID, entry.Item.ClientMessageID)
+	if entry.Item.MessageID != "cid_1" || entry.Item.OptimisticMessageID != "cid_1" {
+		t.Fatalf("ids = (%q, %q), want both cid_1", entry.Item.MessageID, entry.Item.OptimisticMessageID)
 	}
 	if got := len(session.Timeline()); got != 1 {
 		t.Fatalf("timeline length = %d, want 1", got)
@@ -86,10 +86,10 @@ func TestIsUnacknowledgedSubmittedPromptAfterEcho(t *testing.T) {
 	srv.recordSubmittedPromptSeq("agt_1", "cid_1", entry.Seq)
 
 	echo := session.AppendTimelineItem(sdk.TimelineItem{
-		Type:            "user_message",
-		Text:            "hello",
-		MessageID:       "cid_1",
-		ClientMessageID: "cid_1",
+		Type:                "user_message",
+		Text:                "hello",
+		MessageID:           "cid_1",
+		OptimisticMessageID: "cid_1",
 	})
 	if echo.Seq == entry.Seq {
 		t.Fatalf("echo reused seq %d", echo.Seq)
@@ -114,8 +114,8 @@ func TestIsUnacknowledgedSubmittedPromptIgnoresUnknownIDs(t *testing.T) {
 // row keeps the provider's turn id and seq so the client places it in the turn it belongs to.
 func TestDedupeSubmittedPromptsKeepsTheEcho(t *testing.T) {
 	rows := []pi.TimelineEntry{
-		{Seq: 1, Item: sdk.TimelineItem{Type: "user_message", Text: "hi", MessageID: "cid_1", ClientMessageID: "cid_1"}},
-		{Seq: 2, Item: sdk.TimelineItem{Type: "user_message", Text: "hi", MessageID: "cid_1", ClientMessageID: "cid_1"}},
+		{Seq: 1, Item: sdk.TimelineItem{Type: "user_message", Text: "hi", MessageID: "cid_1", OptimisticMessageID: "cid_1"}},
+		{Seq: 2, Item: sdk.TimelineItem{Type: "user_message", Text: "hi", MessageID: "cid_1", OptimisticMessageID: "cid_1"}},
 		{Seq: 3, Item: sdk.TimelineItem{Type: "assistant_message", Text: "hello"}},
 	}
 	got := dedupeSubmittedPrompts(rows)
@@ -135,8 +135,8 @@ func TestDedupeSubmittedPromptsKeepsTheEcho(t *testing.T) {
 func TestDedupeSubmittedPromptsLeavesUnpairedRowsAlone(t *testing.T) {
 	rows := []pi.TimelineEntry{
 		{Seq: 1, Item: sdk.TimelineItem{Type: "user_message", Text: "a"}},
-		{Seq: 2, Item: sdk.TimelineItem{Type: "user_message", Text: "b", ClientMessageID: "cid_b"}},
-		{Seq: 3, Item: sdk.TimelineItem{Type: "user_message", Text: "c", ClientMessageID: "cid_c"}},
+		{Seq: 2, Item: sdk.TimelineItem{Type: "user_message", Text: "b", OptimisticMessageID: "cid_b"}},
+		{Seq: 3, Item: sdk.TimelineItem{Type: "user_message", Text: "c", OptimisticMessageID: "cid_c"}},
 	}
 	if got := len(dedupeSubmittedPrompts(rows)); got != 3 {
 		t.Fatalf("row count = %d, want 3", got)

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -24,36 +23,6 @@ func detectInstalledShells() []shellSpec {
 		{Name: "PowerShell", Default: true},
 		{Name: "cmd", Default: false},
 	}
-}
-
-func readShellPathDirs(_ string) []string {
-	var dirs []string
-	seen := map[string]bool{}
-	add := func(raw string) {
-		for _, p := range strings.Split(raw, ";") {
-			p = strings.TrimSpace(p)
-			if p == "" {
-				continue
-			}
-			expanded, err := registry.ExpandString(p)
-			if err == nil && expanded != "" {
-				p = expanded
-			}
-			key := strings.ToLower(strings.TrimRight(p, `\`))
-			if !seen[key] {
-				seen[key] = true
-				dirs = append(dirs, p)
-			}
-		}
-	}
-	if k, err := registry.OpenKey(registry.CURRENT_USER, `Environment`, registry.QUERY_VALUE); err == nil {
-		if v, _, valErr := k.GetStringValue("Path"); valErr == nil {
-			add(v)
-		}
-		_ = k.Close()
-	}
-	add(os.Getenv("PATH"))
-	return dirs
 }
 
 func targetCLIDir(exe string) string {

@@ -1,6 +1,6 @@
 //go:build darwin && cgo
 
-package gui
+package tray
 
 /*
 #cgo CFLAGS: -x objective-c

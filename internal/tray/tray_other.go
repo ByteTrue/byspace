@@ -1,6 +1,6 @@
 //go:build (!darwin || !cgo) && !windows
 
-package gui
+package tray
 
 import "sync"
 

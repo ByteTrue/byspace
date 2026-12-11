@@ -142,7 +142,7 @@ test("every caller of a lifecycle trigger is a declared door", () => {
 });
 
 test("every tray menu action is a declared door", () => {
-  const fields = structFields("internal/gui/app.go", "trayCallbacks");
+  const fields = structFields("internal/tray/app.go", "trayCallbacks");
   assert.ok(
     fields && fields.length >= 4,
     "the tray's menu callbacks are gone, so this guard has nothing to check",

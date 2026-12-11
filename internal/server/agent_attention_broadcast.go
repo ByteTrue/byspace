@@ -9,9 +9,9 @@ import (
 	"github.com/ByteTrue/byspace/internal/store"
 )
 
-// recordClientPresence keeps what a connection_heartbeat says about its sender.
-func (s *Server) recordClientPresence(sink frameSink, appVisible bool, focusedAgentID, focusedTerminalID *string, lastActivityAt string) {
-	presence := attention.ClientPresence{AppVisible: appVisible}
+// recordConnectionPresence keeps what a connection_heartbeat says about its sender.
+func (s *Server) recordConnectionPresence(sink frameSink, appVisible bool, focusedAgentID, focusedTerminalID *string, lastActivityAt string) {
+	presence := attention.ConnectionPresence{AppVisible: appVisible}
 	if focusedAgentID != nil {
 		presence.FocusedAgentID = strings.TrimSpace(*focusedAgentID)
 	}
@@ -22,36 +22,36 @@ func (s *Server) recordClientPresence(sink frameSink, appVisible bool, focusedAg
 		presence.LastActivityAt = &at
 	}
 	s.mu.Lock()
-	if _, connected := s.clients[sink]; connected {
-		if s.clientPresence == nil {
-			s.clientPresence = make(map[frameSink]attention.ClientPresence)
+	if _, connected := s.connections[sink]; connected {
+		if s.connectionPresence == nil {
+			s.connectionPresence = make(map[frameSink]attention.ConnectionPresence)
 		}
-		s.clientPresence[sink] = presence
+		s.connectionPresence[sink] = presence
 	}
 	s.mu.Unlock()
 }
 
-// presenceSnapshot lists the handshaked clients with what each last reported; a client that has
-// not sent a heartbeat yet counts as absent.
-func (s *Server) presenceSnapshot() ([]frameSink, []attention.ClientPresence) {
+// presenceSnapshot lists the handshaked connections with what each last reported; a
+// connection that has not sent a heartbeat yet counts as absent.
+func (s *Server) presenceSnapshot() ([]frameSink, []attention.ConnectionPresence) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	sinks := make([]frameSink, 0, len(s.clients))
-	states := make([]attention.ClientPresence, 0, len(s.clients))
-	for sink, handshaked := range s.clients {
+	sinks := make([]frameSink, 0, len(s.connections))
+	states := make([]attention.ConnectionPresence, 0, len(s.connections))
+	for sink, handshaked := range s.connections {
 		if !handshaked {
 			continue
 		}
 		sinks = append(sinks, sink)
-		states = append(states, s.clientPresence[sink])
+		states = append(states, s.connectionPresence[sink])
 	}
 	return sinks, states
 }
 
-// broadcastAgentAttention tells every client an agent wants the user, and the presence policy
-// picks who notifies: the one most recently active client shows the in-app (OS) notification,
-// nobody does while a visible client is looking at the agent, and with nobody present it is a
-// push. Port of websocket-server.ts broadcastAgentAttention; without it no client ever got a
+// broadcastAgentAttention tells every connection an agent wants the user, and the presence policy
+// picks who notifies: the one most recently active connection shows the in-app (OS) notification,
+// nobody does while a visible connection is looking at the agent, and with nobody present it is a
+// push. Port of websocket-server.ts broadcastAgentAttention; without it no connection ever got a
 // shouldNotify, so the apps never notified.
 func (s *Server) broadcastAgentAttention(rec store.AgentRecord, reason, timestamp string) {
 	sinks, states := s.presenceSnapshot()

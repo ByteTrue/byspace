@@ -14,10 +14,10 @@ func TestClaudeTreeEntryForMessageResolvesCanonicalMessageID(t *testing.T) {
 		providerMessageIDs: map[string]string{"client-1": "native-1"},
 		timeline: []sdk.TimelineEntry{{
 			Item: sdk.TimelineItem{
-				Type:            "user_message",
-				MessageID:       "msg-1",
-				ClientMessageID: "client-1",
-				Text:            "hello",
+				Type:                "user_message",
+				MessageID:           "msg-1",
+				OptimisticMessageID: "client-1",
+				Text:                "hello",
 			},
 		}},
 	}

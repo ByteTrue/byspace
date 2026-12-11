@@ -55,11 +55,11 @@ func attachTestBroadcastClient(t *testing.T, srv *Server) *recordingSink {
 	t.Helper()
 	sink := &recordingSink{}
 	srv.mu.Lock()
-	srv.clients[sink] = true
+	srv.connections[sink] = true
 	srv.mu.Unlock()
 	t.Cleanup(func() {
 		srv.mu.Lock()
-		delete(srv.clients, sink)
+		delete(srv.connections, sink)
 		srv.mu.Unlock()
 	})
 	return sink

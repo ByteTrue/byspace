@@ -169,7 +169,7 @@ func (s *OpenCodeSession) appendOpenCodeImportedUser(messageID, text string) {
 	}
 	for index := range s.timeline {
 		item := &s.timeline[index].Item
-		if item.Type == "user_message" && item.Text == text && (item.MessageID == "" || item.MessageID == item.ClientMessageID) {
+		if item.Type == "user_message" && item.Text == text && (item.MessageID == "" || item.MessageID == item.OptimisticMessageID) {
 			item.MessageID = messageID
 			return
 		}

@@ -28,19 +28,19 @@ type OpenCodeSession struct {
 	cmd              *exec.Cmd
 	acpFallbk        *ACPSession
 
-	mu                  sync.Mutex
-	status              string
-	sessionID           string
-	cwd                 string
-	model               string
-	modelProvider       string
-	modeID              string
-	providerAgent       string
-	thinking            string
-	systemPrompt        string
-	mcpServers          map[string]sdk.MCPServerConfig
-	turnCounter         int
-	nextClientMessageID string
+	mu                      sync.Mutex
+	status                  string
+	sessionID               string
+	cwd                     string
+	model                   string
+	modelProvider           string
+	modeID                  string
+	providerAgent           string
+	thinking                string
+	systemPrompt            string
+	mcpServers              map[string]sdk.MCPServerConfig
+	turnCounter             int
+	nextOptimisticMessageID string
 	// nextOutputSchema constrains the next reply (the prompt's json_schema format), then clears.
 	nextOutputSchema map[string]any
 	activeTurnID     string
@@ -189,9 +189,9 @@ func (s *OpenCodeSession) SeedTimeline(entries []sdk.TimelineEntry) {
 	copy(s.timeline, entries)
 }
 
-func (s *OpenCodeSession) SetNextClientMessageID(id string) {
+func (s *OpenCodeSession) SetNextOptimisticMessageID(id string) {
 	s.mu.Lock()
-	s.nextClientMessageID = id
+	s.nextOptimisticMessageID = id
 	s.mu.Unlock()
 }
 
@@ -296,10 +296,10 @@ func (s *OpenCodeSession) Prompt(_ context.Context, message string, images []sdk
 	dispatchCtx, dispatchCancel := context.WithCancel(context.Background())
 	s.dispatchCancel = dispatchCancel
 	s.status = "running"
-	clientMsgID := takeClientMessageID(&s.nextClientMessageID)
+	optimisticMsgID := takeOptimisticMessageID(&s.nextOptimisticMessageID)
 	userEntry := sdk.TimelineEntry{
 		Seq: len(s.timeline) + 1, TurnID: s.activeTurnID, Timestamp: time.Now().UTC().Format(time.RFC3339Nano),
-		Item: userMessage(message, clientMsgID),
+		Item: userMessage(message, optimisticMsgID),
 	}
 	s.timeline = append(s.timeline, userEntry)
 	outputSchema := s.nextOutputSchema
@@ -397,9 +397,9 @@ func (s *OpenCodeSession) Steer(ctx context.Context, message string, images []sd
 		return err
 	}
 	s.mu.Lock()
-	clientMsgID := takeClientMessageID(&s.nextClientMessageID)
+	optimisticMsgID := takeOptimisticMessageID(&s.nextOptimisticMessageID)
 	turnID := s.activeTurnID
-	entry := sdk.TimelineEntry{Seq: len(s.timeline) + 1, TurnID: turnID, Timestamp: time.Now().UTC().Format(time.RFC3339Nano), Item: userMessage(message, clientMsgID)}
+	entry := sdk.TimelineEntry{Seq: len(s.timeline) + 1, TurnID: turnID, Timestamp: time.Now().UTC().Format(time.RFC3339Nano), Item: userMessage(message, optimisticMsgID)}
 	s.timeline = append(s.timeline, entry)
 	subs := s.copyOpenCodeSubscribersLocked()
 	s.mu.Unlock()
@@ -916,10 +916,10 @@ func (s *OpenCodeSession) resolveOpenCodeMessageID(ctx context.Context, messageI
 		defer s.mu.Unlock()
 		for _, entry := range s.timeline {
 			item := entry.Item
-			if item.Type != "user_message" || (item.MessageID != messageID && item.ClientMessageID != messageID) {
+			if item.Type != "user_message" || (item.MessageID != messageID && item.OptimisticMessageID != messageID) {
 				continue
 			}
-			if item.MessageID != "" && item.MessageID != item.ClientMessageID {
+			if item.MessageID != "" && item.MessageID != item.OptimisticMessageID {
 				return item.MessageID
 			}
 		}

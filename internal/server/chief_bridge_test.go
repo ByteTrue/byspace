@@ -157,7 +157,7 @@ func TestChiefBridgeEnsureMainAgentReusesSessionDuringBroadcast(t *testing.T) {
 		}
 	}}
 	srv.mu.Lock()
-	srv.clients[sink] = true
+	srv.connections[sink] = true
 	srv.mu.Unlock()
 
 	created := make(chan error, 1)

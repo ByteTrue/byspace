@@ -112,13 +112,13 @@ func TestNoNewConditionalOSSkipsInGoTests(t *testing.T) {
 }
 
 // TestNoGlobalHookOverridesInDesktopTests guards against monkey-patching package-level func vars
-// in internal/selfupdate and internal/gui tests; inject port/adapter structs instead (docs/testing.md).
+// in internal/selfupdate and internal/tray tests; inject port/adapter structs instead (docs/testing.md).
 func TestNoGlobalHookOverridesInDesktopTests(t *testing.T) {
 	root := filepath.Clean("../..")
 	fset := token.NewFileSet()
 	var violations []string
 
-	for _, pkgDir := range []string{"internal/selfupdate", "internal/gui"} {
+	for _, pkgDir := range []string{"internal/selfupdate", "internal/tray"} {
 		absDir := filepath.Join(root, pkgDir)
 		entries, err := os.ReadDir(absDir)
 		if err != nil {

@@ -57,8 +57,8 @@ type MockSession struct {
 	// pair the client needs to clear its running state.
 	turnStarted bool
 
-	nextClientMessageID string
-	lastAssistantText   string
+	nextOptimisticMessageID string
+	lastAssistantText       string
 
 	pendingPermissions []map[string]any
 	subagents          []sdk.SubagentDescriptor
@@ -276,10 +276,10 @@ func (s *MockSession) LastAssistantText() string {
 	return s.lastAssistantText
 }
 
-func (s *MockSession) SetNextClientMessageID(id string) {
+func (s *MockSession) SetNextOptimisticMessageID(id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.nextClientMessageID = strings.TrimSpace(id)
+	s.nextOptimisticMessageID = strings.TrimSpace(id)
 }
 
 // Prompt starts a turn.
@@ -300,25 +300,25 @@ func (s *MockSession) Prompt(ctx context.Context, message string, images []sdk.I
 	// A command the provider answers itself is out-of-band: it produces a reply without opening a
 	// turn, so it neither cancels a running one nor shows the running affordance. Node routes this
 	// through tryHandleOutOfBand; the prompt has to match exactly, or a sentence quoting the command
-	// would be swallowed. The client message id is consumed here only on this path — startTurn reads
+	// would be swallowed. The optimistic identity is consumed here only on this path — startTurn reads
 	// it for every turn it opens, so it must stay set on the main path.
 	handled := message == MockHandledCommand
-	clientMessageID := ""
+	optimisticMessageID := ""
 	if handled {
-		clientMessageID = s.nextClientMessageID
-		s.nextClientMessageID = ""
+		optimisticMessageID = s.nextOptimisticMessageID
+		s.nextOptimisticMessageID = ""
 	}
 	s.mu.Unlock()
 
 	if handled {
 		// No provider message id on this row. Node records a daemon-handled command through
-		// recordSubmittedPrompt with only the client id, and the client renders the rewind trigger on
+		// recordSubmittedPrompt with only the optimistic identity, and the app renders the rewind trigger on
 		// `capabilities && messageId` — so a message the provider never took ownership of has nothing
 		// to rewind to and must not offer one.
 		s.appendItem(sdk.TimelineItem{
-			Type:            "user_message",
-			ClientMessageID: clientMessageID,
-			Text:            message,
+			Type:                "user_message",
+			OptimisticMessageID: optimisticMessageID,
+			Text:                message,
 		})
 		s.appendItem(sdk.TimelineItem{
 			Type:      "assistant_message",
@@ -344,22 +344,22 @@ func (s *MockSession) Steer(ctx context.Context, message string, images []sdk.Im
 		return errors.New("Requested mock steer transport failure")
 	}
 	active := s.activeTurnID != ""
-	clientMessageID := s.nextClientMessageID
-	s.nextClientMessageID = ""
+	optimisticMessageID := s.nextOptimisticMessageID
+	s.nextOptimisticMessageID = ""
 	s.mu.Unlock()
 	if !active {
 		// No turn to join: the caller's message becomes its own turn, which is what the daemon does when
 		// steer has nothing to attach to.
 		s.mu.Lock()
-		s.nextClientMessageID = clientMessageID
+		s.nextOptimisticMessageID = optimisticMessageID
 		s.mu.Unlock()
 		return s.Prompt(ctx, message, images)
 	}
 	s.appendItem(sdk.TimelineItem{
-		Type:            "user_message",
-		MessageID:       newMockID("msg"),
-		ClientMessageID: clientMessageID,
-		Text:            message,
+		Type:                "user_message",
+		MessageID:           newMockID("msg"),
+		OptimisticMessageID: optimisticMessageID,
+		Text:                message,
 	})
 	return nil
 }
@@ -634,8 +634,8 @@ func toTimelineItem(item map[string]any) sdk.TimelineItem {
 	if text, ok := item["messageId"].(string); ok {
 		out.MessageID = text
 	}
-	if text, ok := item["clientMessageId"].(string); ok {
-		out.ClientMessageID = text
+	if text, ok := item["optimisticMessageId"].(string); ok {
+		out.OptimisticMessageID = text
 	}
 	if text, ok := item["callId"].(string); ok {
 		out.CallID = text
@@ -685,19 +685,19 @@ func (s *MockSession) startTurn(ctx context.Context, message string) error {
 	s.finished = finished
 	turnCtx, cancel := context.WithCancel(ctx)
 	s.cancel = cancel
-	clientMessageID := s.nextClientMessageID
-	s.nextClientMessageID = ""
+	optimisticMessageID := s.nextOptimisticMessageID
+	s.nextOptimisticMessageID = ""
 	s.mu.Unlock()
 
-	// The prompt is recorded as a user message with the client's own id, so the optimistic bubble the
+	// The prompt is recorded as a user message with the optimistic identity, so the optimistic bubble the
 	// composer already rendered is merged rather than duplicated.
 	userItem := sdk.TimelineItem{
 		Type:      "user_message",
 		MessageID: newMockID("msg"),
 		Text:      message,
 	}
-	if clientMessageID != "" {
-		userItem.ClientMessageID = clientMessageID
+	if optimisticMessageID != "" {
+		userItem.OptimisticMessageID = optimisticMessageID
 	}
 
 	// Ordering is a contract the client is written against. By default the turn starts first and the echoed
@@ -750,7 +750,7 @@ func (s *MockSession) startTurn(ctx context.Context, message string) error {
 
 	// A withheld prompt never runs a turn body: the session holds it open until something cancels
 	// it, which is the window "interrupt before the first turn" exercises. The user's row still has
-	// to land, carrying the client's own id: that echo is what retires the optimistic bubble's
+	// to land, carrying the optimistic identity: that echo is what retires the optimistic bubble.s
 	// pending state, and without it the row stays aria-busy and the tab keeps spinning after the
 	// interrupt. Node supplies this from the daemon's recordSubmittedPrompt; Go's providers each
 	// echo their own user message, so the mock does it here.

@@ -1487,7 +1487,7 @@ func cliWSDialOptions(transport *http.Transport) *websocket.DialOptions {
 	// A launched agent uses its own credential; an ordinary human CLI uses the home credential.
 	// BYSPACE_PASSWORD supports a CLI whose home credential file is not reachable.
 	credential := ""
-	if homeDir := homeDirForClientID(); homeDir != "" {
+	if homeDir := homeDirForConnectionID(); homeDir != "" {
 		credential = server.LoadCLICredential(homeDir)
 	}
 	if credential == "" {
@@ -1525,7 +1525,7 @@ func dialDaemonWSAt(ctx context.Context, addr string) (*websocket.Conn, error) {
 	}
 	ws.SetReadLimit(64 * 1024 * 1024)
 
-	hello := fmt.Sprintf(`{"type":"hello","connectionId":%q,"protocolVersion":1}`, cliClientKey(homeDirForClientID()))
+	hello := fmt.Sprintf(`{"type":"hello","connectionId":%q,"protocolVersion":1}`, cliConnectionKey(homeDirForConnectionID()))
 	if err := ws.Write(ctx, websocket.MessageText, []byte(hello)); err != nil {
 		ws.CloseNow()
 		return nil, err
@@ -1708,7 +1708,7 @@ func dialUnixSocket(ctx context.Context, socketPath string) (*websocket.Conn, er
 	}
 	ws.SetReadLimit(64 * 1024 * 1024)
 
-	hello := fmt.Sprintf(`{"type":"hello","connectionId":%q,"protocolVersion":1}`, cliClientKey(homeDirForClientID()))
+	hello := fmt.Sprintf(`{"type":"hello","connectionId":%q,"protocolVersion":1}`, cliConnectionKey(homeDirForConnectionID()))
 	if err := ws.Write(ctx, websocket.MessageText, []byte(hello)); err != nil {
 		ws.CloseNow()
 		return nil, err

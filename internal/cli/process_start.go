@@ -5,8 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/ByteTrue/byspace/internal/gui"
 	"github.com/ByteTrue/byspace/internal/selfupdate"
+	"github.com/ByteTrue/byspace/internal/tray"
 )
 
 // processStart runs what has to happen before this process does anything else, and reports
@@ -26,7 +26,7 @@ import (
 func processStart() bool {
 	selfupdate.AwaitPredecessor()
 	if isBySpaceExecutable() {
-		if from, to := selfupdate.Settle(gui.AskInstallFolder()); to != "" {
+		if from, to := selfupdate.Settle(tray.AskInstallFolder()); to != "" {
 			if err := selfupdate.Forward(from, to); err == nil {
 				return true
 			} else {

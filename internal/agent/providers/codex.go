@@ -53,9 +53,9 @@ type CodexSession struct {
 	collaborationModes []codexCollaborationMode
 	// collabAttempts bounds the retries: a build that never answers the list must not cost a
 	// request (or the deadline) before every turn.
-	collabAttempts      int
-	turnCounter         int
-	nextClientMessageID string
+	collabAttempts          int
+	turnCounter             int
+	nextOptimisticMessageID string
 	// nextOutputSchema constrains the next turn's reply (turn/start outputSchema), then clears.
 	nextOutputSchema map[string]any
 	nextInputPrefix  []map[string]any
@@ -764,9 +764,9 @@ func (s *CodexSession) SeedTimeline(entries []sdk.TimelineEntry) {
 	}
 }
 
-func (s *CodexSession) SetNextClientMessageID(id string) {
+func (s *CodexSession) SetNextOptimisticMessageID(id string) {
 	s.mu.Lock()
-	s.nextClientMessageID = id
+	s.nextOptimisticMessageID = id
 	s.mu.Unlock()
 }
 
@@ -852,10 +852,10 @@ func (s *CodexSession) prompt(ctx context.Context, message string, images []sdk.
 	s.status = "running"
 	s.activeTextIdx = -1
 	s.activeThinkIdx = -1
-	// The client's own id comes back on this row so it can reconcile the bubble it rendered
+	// The optimistic identity comes back on this row so the app can reconcile the bubble it rendered
 	// optimistically instead of leaving a duplicate, and can settle the pending submission.
-	clientMsgID := takeClientMessageID(&s.nextClientMessageID)
-	s.appendUserMessageLocked(userMessage(message, clientMsgID))
+	optimisticMsgID := takeOptimisticMessageID(&s.nextOptimisticMessageID)
+	s.appendUserMessageLocked(userMessage(message, optimisticMsgID))
 	s.pendingUserIndex = len(s.timeline) - 1
 	s.pendingUserText = message
 	s.pendingUserLocal = true
@@ -912,8 +912,8 @@ func (s *CodexSession) Steer(ctx context.Context, message string, images []sdk.I
 		// this is an ordinary prompt. Without this the RPC would be rejected and the message lost.
 		return s.Prompt(ctx, message, images)
 	}
-	clientMsgID := takeClientMessageID(&s.nextClientMessageID)
-	s.appendUserMessageLocked(userMessage(message, clientMsgID))
+	optimisticMsgID := takeOptimisticMessageID(&s.nextOptimisticMessageID)
+	s.appendUserMessageLocked(userMessage(message, optimisticMsgID))
 	s.mu.Unlock()
 
 	input := []map[string]any{{"type": "text", "text": message}}
@@ -921,8 +921,8 @@ func (s *CodexSession) Steer(ctx context.Context, message string, images []sdk.I
 	params := map[string]any{
 		"threadId": threadID, "expectedTurnId": expectedTurnID, "input": input,
 	}
-	if clientMsgID != "" {
-		params["clientUserMessageId"] = clientMsgID
+	if optimisticMsgID != "" {
+		params["clientUserMessageId"] = optimisticMsgID
 	}
 	result, err := s.rpcCall(ctx, "turn/steer", params)
 	if err != nil {
@@ -1628,7 +1628,7 @@ func (s *CodexSession) RewindConversation(ctx context.Context, messageID string)
 	turns := append([]string(nil), s.turnIDs...)
 	targetIndex := -1
 	for index, entry := range s.timeline {
-		if (entry.Item.MessageID == trimmed || entry.Item.ClientMessageID == trimmed) && entry.Item.Type == "user_message" {
+		if (entry.Item.MessageID == trimmed || entry.Item.OptimisticMessageID == trimmed) && entry.Item.Type == "user_message" {
 			// Count the turns that started at or before this message.
 			targetIndex = index
 			break

@@ -1,6 +1,6 @@
 //go:build !windows
 
-package gui
+package tray
 
 // AskInstallFolder returns nil on the platforms that have nothing to settle: a Windows download
 // is the only executable that has to be installed somewhere before it runs.

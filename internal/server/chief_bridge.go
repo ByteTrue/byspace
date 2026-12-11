@@ -926,7 +926,7 @@ func (b *chiefBridge) handleTelegramText(p chiefCommandPlatform, msg *chief.Tele
 	_ = b.srv.store.UpsertAgent(stamped)
 
 	clientMsgID := newMessageID()
-	mp.session.SetNextClientMessageID(clientMsgID)
+	mp.session.SetNextOptimisticMessageID(clientMsgID)
 	if turnID, _ := mp.session.ActiveTurn(); turnID != "" {
 		_ = mp.session.Abort(ctx)
 		waitCtx, waitCancel := context.WithTimeout(ctx, 5*time.Second)
@@ -1812,7 +1812,7 @@ func (b *chiefBridge) runChiefTurn(ctx context.Context, mp *managedPi, prompt st
 		b.mu.Unlock()
 	}
 	clientMsgID := newMessageID()
-	mp.session.SetNextClientMessageID(clientMsgID)
+	mp.session.SetNextOptimisticMessageID(clientMsgID)
 	if err := mp.session.Prompt(ctx, prompt, nil); err != nil {
 		cleanup()
 		return "", err

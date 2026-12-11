@@ -9,17 +9,17 @@ import (
 )
 
 // The id identifies "the BySpace CLI on this machine" rather than one process, so it persists across invocations.
-func TestCliClientKeyPersists(t *testing.T) {
-	resetClientID()
+func TestCliConnectionKeyPersists(t *testing.T) {
+	resetConnectionID()
 	dir := t.TempDir()
 
-	first := cliClientKey(dir)
+	first := cliConnectionKey(dir)
 	if !strings.HasPrefix(first, "cid_") || len(first) != len("cid_")+32 {
 		t.Fatalf("id = %q", first)
 	}
 
 	// Stored where the next invocation will find it.
-	raw, err := os.ReadFile(filepath.Join(dir, cliClientKeyFile))
+	raw, err := os.ReadFile(filepath.Join(dir, cliConnectionKeyFile))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -28,42 +28,42 @@ func TestCliClientKeyPersists(t *testing.T) {
 	}
 
 	// A second process reads the same value rather than minting a new one.
-	resetClientID()
-	if second := cliClientKey(dir); second != first {
+	resetConnectionID()
+	if second := cliConnectionKey(dir); second != first {
 		t.Fatalf("second run = %q, first = %q", second, first)
 	}
 }
 
 // A blank stored value is not an id: two machines would share "".
-func TestCliClientKeyIgnoresBlankFile(t *testing.T) {
-	resetClientID()
+func TestCliConnectionKeyIgnoresBlankFile(t *testing.T) {
+	resetConnectionID()
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, cliClientKeyFile), []byte("  \n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, cliConnectionKeyFile), []byte("  \n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	got := cliClientKey(dir)
+	got := cliConnectionKey(dir)
 	if !strings.HasPrefix(got, "cid_") {
 		t.Fatalf("id = %q", got)
 	}
 }
 
 // A read-only home must not stop `byspace ls`: the id is bookkeeping.
-func TestCliClientKeySurvivesUnwritableHome(t *testing.T) {
-	resetClientID()
+func TestCliConnectionKeySurvivesUnwritableHome(t *testing.T) {
+	resetConnectionID()
 	dir := t.TempDir()
 	if err := os.Chmod(dir, 0o500); err != nil {
 		t.Skip("cannot make the directory unwritable")
 	}
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
 
-	got := cliClientKey(dir)
+	got := cliConnectionKey(dir)
 	if !strings.HasPrefix(got, "cid_") {
 		t.Fatalf("id = %q", got)
 	}
 }
 
-// resetClientID clears the cached id so a test can observe the first-use path.
-func resetClientID() {
-	cliClientOnce = sync.Once{}
-	cliClientID = ""
+// resetConnectionID clears the cached id so a test can observe the first-use path.
+func resetConnectionID() {
+	cliConnectionOnce = sync.Once{}
+	cliConnectionID = ""
 }

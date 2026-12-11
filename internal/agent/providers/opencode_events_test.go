@@ -255,7 +255,7 @@ func TestOpenCodePromptPublishesCanonicalUserMessage(t *testing.T) {
 	s.status = "idle"
 	var events []map[string]any
 	s.OnEvent(func(event map[string]any) { events = append(events, event) })
-	s.SetNextClientMessageID("client-1")
+	s.SetNextOptimisticMessageID("client-1")
 	if err := s.Prompt(context.Background(), "hello", nil); err != nil {
 		t.Fatal(err)
 	}
@@ -263,7 +263,7 @@ func TestOpenCodePromptPublishesCanonicalUserMessage(t *testing.T) {
 		t.Fatalf("events = %#v", events)
 	}
 	item, ok := events[1]["item"].(sdk.TimelineItem)
-	if !ok || item.Type != "user_message" || item.ClientMessageID != "client-1" {
+	if !ok || item.Type != "user_message" || item.OptimisticMessageID != "client-1" {
 		t.Fatalf("user event = %#v", events[1])
 	}
 	s.handleOpenCodeEvent(openCodeTestEvent("session.idle", map[string]any{"sessionID": "session-1"}))
@@ -320,7 +320,7 @@ func TestOpenCodeCurrentV2HistoryReconcilesLiveRows(t *testing.T) {
 	defer server.Close()
 	s := newOpenCodeEventFixture()
 	s.baseURL, s.httpClient, s.version = server.URL, server.Client(), 2
-	s.timeline = append(s.timeline, sdk.TimelineEntry{Seq: 1, Item: sdk.TimelineItem{Type: "user_message", Text: "hello", MessageID: "client-1", ClientMessageID: "client-1"}})
+	s.timeline = append(s.timeline, sdk.TimelineEntry{Seq: 1, Item: sdk.TimelineItem{Type: "user_message", Text: "hello", MessageID: "client-1", OptimisticMessageID: "client-1"}})
 	s.handleOpenCodeEvent(map[string]any{"type": "session.text.delta", "data": map[string]any{"sessionID": "session-1", "assistantMessageID": "msg-1", "ordinal": 0, "delta": "OK"}})
 	complete, err := s.replayOpenCodeHistory(context.Background(), "session-1")
 	if err != nil || !complete {
@@ -330,12 +330,12 @@ func TestOpenCodeCurrentV2HistoryReconcilesLiveRows(t *testing.T) {
 		t.Fatalf("path = %q", requestPath)
 	}
 	timeline := s.Timeline()
-	if len(timeline) != 2 || timeline[0].Item.MessageID != "user-native" || timeline[0].Item.ClientMessageID != "client-1" || timeline[1].Item.Text != "OK" {
+	if len(timeline) != 2 || timeline[0].Item.MessageID != "user-native" || timeline[0].Item.OptimisticMessageID != "client-1" || timeline[1].Item.Text != "OK" {
 		t.Fatalf("timeline = %#v", timeline)
 	}
 }
 
-func TestOpenCodeRewindResolvesClientMessageID(t *testing.T) {
+func TestOpenCodeRewindResolvesTheOptimisticMessageID(t *testing.T) {
 	var stagedMessageID string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -356,7 +356,7 @@ func TestOpenCodeRewindResolvesClientMessageID(t *testing.T) {
 	defer server.Close()
 	s := newOpenCodeEventFixture()
 	s.baseURL, s.httpClient, s.version = server.URL, server.Client(), 2
-	s.timeline = append(s.timeline, sdk.TimelineEntry{Seq: 1, Item: sdk.TimelineItem{Type: "user_message", Text: "hello", MessageID: "client-1", ClientMessageID: "client-1"}})
+	s.timeline = append(s.timeline, sdk.TimelineEntry{Seq: 1, Item: sdk.TimelineItem{Type: "user_message", Text: "hello", MessageID: "client-1", OptimisticMessageID: "client-1"}})
 	if err := s.RewindConversation(context.Background(), "client-1"); err != nil {
 		t.Fatal(err)
 	}

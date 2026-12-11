@@ -324,7 +324,7 @@ func (s *Server) runScheduledTurn(ctx context.Context, mp *managedPi, text strin
 	_ = s.store.UpsertAgent(record)
 
 	clientMessageID := newMessageID()
-	mp.session.SetNextClientMessageID(clientMessageID)
+	mp.session.SetNextOptimisticMessageID(clientMessageID)
 	// Admitted until the run has started: a sweep that lands between the load and the provider
 	// taking the prompt must not collect a runtime that is about to run.
 	s.holdPromptAdmission(mp)

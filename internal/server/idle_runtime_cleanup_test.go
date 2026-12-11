@@ -94,7 +94,7 @@ func (s *idleStubSession) ActiveTurn() (string, string) {
 
 func (s *idleStubSession) LastAssistantText() string { return "" }
 
-func (s *idleStubSession) SetNextClientMessageID(string) {}
+func (s *idleStubSession) SetNextOptimisticMessageID(string) {}
 
 func (s *idleStubSession) Prompt(_ context.Context, message string, _ []sdk.ImageContent) error {
 	s.mu.Lock()
@@ -324,7 +324,7 @@ func idleTestSink(t *testing.T, srv *Server) *recordingSink {
 	t.Helper()
 	sink := &recordingSink{}
 	srv.mu.Lock()
-	srv.clients[sink] = true
+	srv.connections[sink] = true
 	srv.mu.Unlock()
 	return sink
 }
