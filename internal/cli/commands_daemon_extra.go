@@ -82,9 +82,9 @@ func runDaemonReload(args []string, stdout io.Writer) error {
 
 // daemonControl asks the daemon on addr to restart or stop itself and reports whether it acked.
 //
-// The ask goes over the RPC instead of a signal because the process serving the daemon is not always
-// a `serve` process: in the desktop app the daemon runs inside `byspace tray`, and only that process
-// can bring the daemon back. No ack means the daemon is unreachable, so the caller signals instead.
+// The ask goes over the RPC instead of a signal because only the running executable can hand its
+// replacement the listener: it knows how it was started and what has to wait for it.
+// No ack means the daemon is unreachable, so the caller signals instead.
 func daemonControl(addr, reason string, restart bool) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
