@@ -91,7 +91,7 @@ func runDaemonProcess(version string, args []string, stdout io.Writer) error {
 	if err := srv.ApplyStartAtLogin(); err != nil {
 		fmt.Fprintf(os.Stderr, "byspace daemon: could not apply start at login: %v\n", err)
 	}
-	stopJobs := tray.StartLocalHostJobs(resolvedHome, srv.HasActiveAgentWork)
+	stopJobs := server.StartLocalHostJobs(resolvedHome, srv.HasActiveAgentWork)
 	defer stopJobs()
 	// The daemon ships the skills, so an installed copy can be stale after an update. This runs on
 	// the real entry point, not in server.New: constructing a server must not write to the user's
@@ -217,7 +217,7 @@ func runDaemonProcess(version string, args []string, stdout io.Writer) error {
 	}()
 
 	if trayHost.Available() {
-		if logFile := tray.SetupDaemonLogFile(srv.HomeDir()); logFile != nil {
+		if logFile := server.SetupDaemonLogFile(srv.HomeDir()); logFile != nil {
 			defer logFile.Close()
 		}
 		go func() {

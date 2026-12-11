@@ -154,7 +154,6 @@ const PREFERENCE_HOLDERS = (file) =>
   file.startsWith("web/src/protocol/") ||
   file.startsWith("web/src/i18n/") ||
   file === "internal/cli/login_registration.go" ||
-  file === "internal/tray/app.go" ||
   file === "web/src/settings/daemon-lifecycle-section.tsx";
 
 test("the lifecycle settings have one channel", () => {

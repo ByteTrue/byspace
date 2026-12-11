@@ -9,6 +9,8 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+
+	"github.com/ByteTrue/byspace/internal/proc"
 )
 
 const (
@@ -126,7 +128,7 @@ func trayAvailable() bool {
 	if os.Getenv("BYSPACE_HEADLESS_TRAY") == "1" {
 		return false
 	}
-	return visibleDesktop()
+	return proc.VisibleDesktop()
 }
 
 func runPlatformTray(initial trayViewState, cb trayCallbacks) error {

@@ -1,8 +1,7 @@
-package tray
+package server
 
 import (
 	"context"
-	_ "embed"
 	"io"
 	"log"
 	"os"
@@ -11,47 +10,24 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ByteTrue/byspace/internal/daemon/awake"
 	"github.com/ByteTrue/byspace/internal/home/backup"
-	"github.com/ByteTrue/byspace/internal/server"
 	"github.com/ByteTrue/byspace/internal/store"
-	"github.com/ByteTrue/byspace/internal/tray/awake"
 )
-
-//go:embed tray.png
-var trayIconPNG []byte
-
-//go:embed tray-template.png
-var trayTemplatePNG []byte
-
-type trayCallbacks struct {
-	onOpen    func()
-	onOpenURL func(url string)
-	onRestart func()
-	onCheck   func()
-	onQuit    func()
-}
-
-type trayViewState struct {
-	version     string
-	daemonLabel string
-	// updateLabel is the daemon's update state, rendered; it is never an action.
-	updateLabel string
-}
 
 // StartLocalHostJobs runs the background jobs a local host owns and returns the function that
 // stops them: holding sleep off while agents work, at the level the daemon's configuration names,
 // and the periodic configuration backup.
 //
-// The keep-awake executor stays where it is; what changed is where its level comes from. The host
-// keeps no setting of its own: it reads the daemon's configuration, the one channel the web
-// settings and the CLI write.
+// The executor reads the daemon's configuration, the one channel the web settings and the CLI
+// write; nothing here keeps a setting of its own.
 func StartLocalHostJobs(homeDir string, hasActiveWork func() bool) func() {
 	bgCtx, cancelBg := context.WithCancel(context.Background())
 
 	var busyMu sync.Mutex
 	var lastBusy time.Time
 	go awake.Keep(bgCtx, func() awake.Level {
-		return awake.NormalizeLevel(server.ResolveKeepAwake(store.New(homeDir).LoadDaemonConfig()["keepAwake"]))
+		return awake.NormalizeLevel(ResolveKeepAwake(store.New(homeDir).LoadDaemonConfig()["keepAwake"]))
 	}, func() awake.State {
 		if hasActiveWork != nil && hasActiveWork() {
 			now := time.Now()

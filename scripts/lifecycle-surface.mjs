@@ -749,17 +749,6 @@ export const DOORS = [
     via: ["daemonClient.UpdateState"],
     asks: ["daemon.update.get_state.request"],
   },
-  {
-    verb: "settings",
-    door: "tray",
-    entry: "keep-awake executor",
-    file: "internal/tray/app.go",
-    symbol: "StartLocalHostJobs",
-    via: [],
-    asks: [],
-    // The executor stays where it is; the level it acts on comes from the daemon's configuration.
-    renders: "server.ResolveKeepAwake",
-  },
   // ---- web ----
   {
     verb: "update",

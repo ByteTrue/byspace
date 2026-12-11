@@ -1,11 +1,9 @@
-package tray
+package selfupdate
 
 import (
 	"errors"
 	"strings"
 	"testing"
-
-	"github.com/ByteTrue/byspace/internal/selfupdate"
 )
 
 func TestInstallWordsSupportedLocales(t *testing.T) {
@@ -30,8 +28,8 @@ func TestInstallWordsSupportedLocales(t *testing.T) {
 			err  error
 			want []string
 		}{
-			{selfupdate.ErrNeedsAdmin, []string{dir}},
-			{selfupdate.ErrDownloadFolder, []string{dir}},
+			{ErrNeedsAdmin, []string{dir}},
+			{ErrDownloadFolder, []string{dir}},
 			{errors.New("disk full"), []string{dir, "disk full"}},
 		} {
 			got := w.refusal(dir, tc.err)

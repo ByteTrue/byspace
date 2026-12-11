@@ -1,13 +1,11 @@
 //go:build windows
 
-package tray
+package selfupdate
 
 import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/ByteTrue/byspace/internal/selfupdate"
 )
 
 func TestAskInstallFolderSkipsOnCI(t *testing.T) {
@@ -53,7 +51,7 @@ func TestInstallDialogLoopValidationAndCancel(t *testing.T) {
 
 	got := installDialog(installWordsFor("en"), downloads, "", func(dir string) error {
 		if strings.EqualFold(dir, downloads) {
-			return selfupdate.ErrDownloadFolder
+			return ErrDownloadFolder
 		}
 		return nil
 	}, driver)

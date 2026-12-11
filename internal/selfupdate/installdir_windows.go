@@ -1,6 +1,6 @@
 //go:build windows
 
-package tray
+package selfupdate
 
 import (
 	"encoding/binary"
@@ -14,7 +14,7 @@ import (
 
 	"golang.org/x/sys/windows"
 
-	"github.com/ByteTrue/byspace/internal/selfupdate"
+	"github.com/ByteTrue/byspace/internal/proc"
 )
 
 const (
@@ -31,7 +31,7 @@ type installDialogDriver struct {
 // AskInstallFolder returns the prompt that asks where a downloaded Windows executable should
 // live, or nil when nobody can be asked. It is what process start hands to selfupdate.Settle.
 func AskInstallFolder() func(suggest string, check func(string) error) string {
-	if why := dialogSkipReason(os.Getenv("CI"), visibleDesktop()); why != "" {
+	if why := dialogSkipReason(os.Getenv("CI"), proc.VisibleDesktop()); why != "" {
 		log.Println("install: not asking where to install:", why)
 		return nil
 	}
@@ -41,7 +41,7 @@ func AskInstallFolder() func(suggest string, check func(string) error) string {
 	}
 	return func(suggest string, check func(string) error) string {
 		w := installWordsFor(systemDialogLang())
-		exe, err := selfupdate.Executable()
+		exe, err := Executable()
 		if err != nil {
 			exe = ""
 		}
@@ -84,7 +84,7 @@ func installDialog(w installWords, dir, footer string, check func(string) error,
 			// Desktop refuses the download folder rather than slipping into Downloads\BySpace.
 			candidate := picked
 			if err := check(candidate); err == nil {
-				candidate = selfupdate.InstallDir(picked)
+				candidate = InstallDir(picked)
 				err = check(candidate)
 			} else {
 				note = w.refusal(candidate, err)
@@ -110,24 +110,7 @@ func systemDialogLang() string {
 	return "en"
 }
 
-func visibleDesktop() bool {
-	ws, _, _ := procGetWinStation.Call()
-	if ws == 0 {
-		return true
-	}
-	var flags struct{ inherit, reserved, flags uint32 }
-	var n uint32
-	const uoiFlags, wsfVisible = 1, 1
-	ok, _, _ := procGetUserObjInfo.Call(ws, uoiFlags, uintptr(unsafe.Pointer(&flags)), unsafe.Sizeof(flags), uintptr(unsafe.Pointer(&n)))
-	if ok == 0 {
-		return true
-	}
-	return flags.flags&wsfVisible != 0
-}
-
 var (
-	procGetWinStation        = windows.NewLazySystemDLL("user32.dll").NewProc("GetProcessWindowStation")
-	procGetUserObjInfo       = windows.NewLazySystemDLL("user32.dll").NewProc("GetUserObjectInformationW")
 	procGetUserDefaultUILang = windows.NewLazySystemDLL("kernel32.dll").NewProc("GetUserDefaultUILanguage")
 	comctl32                 = windows.NewLazySystemDLL("comctl32.dll")
 	procTaskDialogIndi       = comctl32.NewProc("TaskDialogIndirect")

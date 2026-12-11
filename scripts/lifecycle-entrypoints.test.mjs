@@ -142,7 +142,7 @@ test("every caller of a lifecycle trigger is a declared door", () => {
 });
 
 test("every tray menu action is a declared door", () => {
-  const fields = structFields("internal/tray/app.go", "trayCallbacks");
+  const fields = structFields("internal/tray/tray_state.go", "trayCallbacks");
   assert.ok(
     fields && fields.length >= 4,
     "the tray's menu callbacks are gone, so this guard has nothing to check",
@@ -305,7 +305,10 @@ const COVERAGE = {
   stop: ["cli", "tray"],
   reload: ["cli"],
   start: ["cli"],
-  settings: ["cli", "tray", "web"],
+  // The tray renders the daemon's update state and asks for update, restart, stop and open; it
+  // applies no setting of its own. The keep-awake executor used to sit in the tray package and
+  // read the daemon's configuration; it is daemon-side now, so the tray has no settings door.
+  settings: ["cli", "web"],
   open: ["cli", "tray"],
 };
 
@@ -338,5 +341,6 @@ test("the manifest is honest about what it lists", () => {
       `the manifest lists no ${surface} door`,
     );
   }
-  assert.ok(DOORS.length >= 25, `only ${DOORS.length} doors are listed; the manifest has shrunk`);
+  // 24 since the keep-awake executor moved to the daemon side and stopped being a door.
+  assert.ok(DOORS.length >= 24, `only ${DOORS.length} doors are listed; the manifest has shrunk`);
 });

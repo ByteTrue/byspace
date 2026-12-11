@@ -1,11 +1,9 @@
-package tray
+package selfupdate
 
 import (
 	"errors"
 	"fmt"
 	"strings"
-
-	"github.com/ByteTrue/byspace/internal/selfupdate"
 )
 
 type installWords struct {
@@ -61,9 +59,9 @@ func (w installWords) footer(exe string) string {
 
 func (w installWords) refusal(dir string, err error) string {
 	switch {
-	case errors.Is(err, selfupdate.ErrNeedsAdmin):
+	case errors.Is(err, ErrNeedsAdmin):
 		return fmt.Sprintf(w.admin, dir)
-	case errors.Is(err, selfupdate.ErrDownloadFolder):
+	case errors.Is(err, ErrDownloadFolder):
 		return fmt.Sprintf(w.downloads, dir)
 	default:
 		return fmt.Sprintf(w.failed, dir, err)
