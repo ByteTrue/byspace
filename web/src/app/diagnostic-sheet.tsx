@@ -89,7 +89,7 @@ export function AppDiagnosticSheet({
 
     const sections: string[] = [];
     try {
-      updateRunProgress("client", t("settings.diagnostics.app.progress.client"), "running");
+      updateRunProgress("app", t("settings.diagnostics.app.progress.app"), "running");
       sections.push(
         formatAppDiagnosticHeader({
           appVersion,
@@ -98,7 +98,7 @@ export function AppDiagnosticSheet({
           hostCount: hosts.length,
         }),
       );
-      updateRunProgress("client", t("settings.diagnostics.app.progress.client"), "done");
+      updateRunProgress("app", t("settings.diagnostics.app.progress.app"), "done");
 
       const store = getHostRuntimeStore();
       for (const host of hosts) {

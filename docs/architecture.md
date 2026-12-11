@@ -109,8 +109,8 @@ and web client.
 
 ### `web/src/client` — Daemon client library and E2EE transport
 
-Owns the low-level daemon WebSocket driver (`web/src/client/daemon-client.ts`), the E2EE relay channel primitives (`web/src/client/e2ee/`),
-and the higher-level `BySpaceClient` facade (`web/src/client/index.ts`).
+Owns the low-level daemon WebSocket driver (`web/src/daemon/daemon-connection.ts`), the E2EE relay channel primitives (`web/src/daemon/e2ee/`),
+and the higher-level `BySpaceConnection` facade (`web/src/daemon/index.ts`).
 
 `BySpaceApi` is the capability-only boundary over workspaces, agents, terminals, providers, and config.
 `BySpaceClient` adds connection lifecycle. App plugin surfaces borrow an API over their selected
@@ -212,7 +212,7 @@ The hosted worker also has a `RelayMeter` Durable Object bound as `RELAY_METER`.
 
 This meter is per Worker namespace: production and beta have independent counters, and other DO consumers are outside it. It observes usage rather than enforcing a quota. Cloudflare's account quota remains the hard platform limit; hibernation, daemon stream coalescing, and data-socket lifecycle keep ordinary usage below it. Self-hosted relays do not enable this Cloudflare-specific meter.
 
-There is one Worker build (`workers/relay`). Client-side E2EE primitives live in `web/src/client/e2ee/`. See [protocol-compatibility.md](protocol-compatibility.md) for the wire contract.
+There is one Worker build (`workers/relay`). Client-side E2EE primitives live in `web/src/daemon/e2ee/`. See [protocol-compatibility.md](protocol-compatibility.md) for the wire contract.
 
 See [SECURITY.md](../SECURITY.md) for the full threat model.
 
@@ -286,7 +286,7 @@ Terminal PTY size is last-interacting-client-wins. A client claims the PTY size 
 
 There is also a separate file-transfer binary frame format in the same directory, used for download/upload streams.
 
-Diff revisions use the same binary channel: `Begin (0x30)` carries the revision, comparison and entry list as JSON, `Bodies (0x31)` carries only the files whose identity changed, and `End (0x32)` carries the budgets and error. `web/src/client/diff-frame-assembler.ts` folds them into the same payload the JSON `checkout_diff_update` used to carry, retaining the bodies a revision did not resend.
+Diff revisions use the same binary channel: `Begin (0x30)` carries the revision, comparison and entry list as JSON, `Bodies (0x31)` carries only the files whose identity changed, and `End (0x32)` carries the budgets and error. `web/src/daemon/diff-frame-assembler.ts` folds them into the same payload the JSON `checkout_diff_update` used to carry, retaining the bodies a revision did not resend.
 File downloads keep the existing `FileBegin`/`FileChunk`/`FileEnd` framing and stream 256 KiB chunks
 from one stable file handle. Each transfer awaits completion of its own physical WebSocket send before
 reading the next chunk; it is scoped to the requesting physical socket and does not queue unrelated
