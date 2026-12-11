@@ -14,6 +14,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/ByteTrue/byspace/internal/daemon"
 	"github.com/ByteTrue/byspace/internal/home"
 	"github.com/ByteTrue/byspace/internal/selfupdate"
 	"github.com/ByteTrue/byspace/internal/server"
@@ -83,6 +84,11 @@ func runUpdateCmd(version string, args []string, stdout io.Writer) error {
 	}
 	if addr, _ := runningDaemonAddr("", homeDir); addr != "" {
 		return runDaemonUpdateCmd(version, addr, checkOnly, stdout)
+	}
+	// A daemon that holds this home's lock owns the update even when it does not answer: replacing
+	// this process's executable would update the wrong file and be a second update path.
+	if lock, ok := daemon.ReadPIDLock(homeDir); ok && !daemon.IsStale(homeDir, lock) {
+		return fmt.Errorf("a daemon holds this home's pid lock but does not answer; it may be restarting — try again, or stop it with `byspace daemon stop` first")
 	}
 	return runCoreUpdateCmd(version, checkOnly, stdout)
 }
@@ -408,7 +414,7 @@ func runCoreUpdateCmd(version string, checkOnly bool, stdout io.Writer) error {
 
 	printer := &updateProgressPrinter{out: stdout}
 	core := server.NewUpdateCore(version, updateExecutable)
-	outcome := core.Run(ctx, !checkOnly, printer.report)
+	outcome := core.Run(ctx, server.UpdateRun{Install: !checkOnly, Progress: printer.report})
 	answer := updateAnswer{Installed: outcome.Installed, Refusal: outcome.Refusal, State: core.Snapshot()}
 	return renderUpdateAnswer(stdout, checkOnly, subject, answer, updateNextNothing)
 }

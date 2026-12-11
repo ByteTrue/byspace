@@ -133,7 +133,10 @@ func (s *Server) scheduledUpdateCheck(now time.Time, prefs UpdatePreferences) {
 	defer cancel()
 	// A build that is not a release build has no release executable to replace, so its check only
 	// reports what the feed publishes.
-	s.runDaemonUpdate(ctx, discardFrameSink{}, "", prefs.AutoDownload && selfupdate.Released(s.version))
+	s.runDaemonUpdate(ctx, daemonUpdateAsk{
+		sink:    discardFrameSink{},
+		install: prefs.AutoDownload && selfupdate.Released(s.version),
+	})
 }
 
 // idleRestartPass hands a pending restart to the process owner once nothing has been busy for the

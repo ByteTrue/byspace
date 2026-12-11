@@ -27,47 +27,47 @@ const submittedPromptRowType = "user_message"
 // prompt. It is what separates the daemon's row from the provider's echo: both carry the same
 // optimisticMessageId, and only the seq tells them apart, because some providers reuse that id as
 // their own message id (pi does) and the ids alone cannot distinguish the two rows.
-func (s *Server) recordSubmittedPromptSeq(agentID, clientMessageID string, seq int) {
+func (s *Server) recordSubmittedPromptSeq(agentID, optimisticMessageID string, seq int) {
 	s.submittedPromptMu.Lock()
 	if s.submittedPromptSeqs == nil {
 		s.submittedPromptSeqs = make(map[string]map[string]int)
 	}
-	byClient := s.submittedPromptSeqs[agentID]
-	if byClient == nil {
-		byClient = make(map[string]int)
-		s.submittedPromptSeqs[agentID] = byClient
+	byOptimisticMessageID := s.submittedPromptSeqs[agentID]
+	if byOptimisticMessageID == nil {
+		byOptimisticMessageID = make(map[string]int)
+		s.submittedPromptSeqs[agentID] = byOptimisticMessageID
 	}
-	byClient[clientMessageID] = seq
+	byOptimisticMessageID[optimisticMessageID] = seq
 	s.submittedPromptMu.Unlock()
 }
 
 // submittedPromptSeq returns the seq of the row this daemon wrote for a submitted prompt, or 0 when
 // the prompt was never recorded here (a restored agent, or a prompt from before a restart).
-func (s *Server) submittedPromptSeq(agentID, clientMessageID string) int {
+func (s *Server) submittedPromptSeq(agentID, optimisticMessageID string) int {
 	s.submittedPromptMu.Lock()
 	defer s.submittedPromptMu.Unlock()
-	return s.submittedPromptSeqs[agentID][clientMessageID]
+	return s.submittedPromptSeqs[agentID][optimisticMessageID]
 }
 
 // storeSubmittedPromptRow writes the row for a submitted prompt and returns it along with its seq.
 //
 // A prompt that already has a row is left alone: a retry of the same message would otherwise stack
 // identical rows, and an accepted prompt is written exactly once.
-func storeSubmittedPromptRow(session providers.ManagedSession, clientMessageID, text string) (sdk.TimelineEntry, bool) {
-	if session == nil || clientMessageID == "" {
+func storeSubmittedPromptRow(session providers.ManagedSession, optimisticMessageID, text string) (sdk.TimelineEntry, bool) {
+	if session == nil || optimisticMessageID == "" {
 		return sdk.TimelineEntry{}, false
 	}
 	for _, entry := range session.Timeline() {
 		item := entry.Item
-		if item.Type == submittedPromptRowType && item.OptimisticMessageID == clientMessageID {
+		if item.Type == submittedPromptRowType && item.OptimisticMessageID == optimisticMessageID {
 			return sdk.TimelineEntry{}, false
 		}
 	}
 	entry := session.AppendTimelineItem(sdk.TimelineItem{
 		Type:                submittedPromptRowType,
 		Text:                text,
-		MessageID:           clientMessageID,
-		OptimisticMessageID: clientMessageID,
+		MessageID:           optimisticMessageID,
+		OptimisticMessageID: optimisticMessageID,
 	})
 	return entry, true
 }
@@ -78,14 +78,14 @@ func storeSubmittedPromptRow(session providers.ManagedSession, clientMessageID, 
 // to tell it apart — pi reuses the client id as the provider id — so the two rows are separated by
 // the seq this daemon recorded when it wrote its own. Without a recorded seq the prompt was not
 // submitted through this process, and a row that exists is whatever the provider reported.
-func (s *Server) submittedPromptAcknowledged(session providers.ManagedSession, agentID, clientMessageID string) bool {
-	if session == nil || clientMessageID == "" {
+func (s *Server) submittedPromptAcknowledged(session providers.ManagedSession, agentID, optimisticMessageID string) bool {
+	if session == nil || optimisticMessageID == "" {
 		return false
 	}
-	ownSeq := s.submittedPromptSeq(agentID, clientMessageID)
+	ownSeq := s.submittedPromptSeq(agentID, optimisticMessageID)
 	for _, entry := range session.Timeline() {
 		item := entry.Item
-		if item.Type != submittedPromptRowType || item.OptimisticMessageID != clientMessageID {
+		if item.Type != submittedPromptRowType || item.OptimisticMessageID != optimisticMessageID {
 			continue
 		}
 		if ownSeq == 0 || entry.Seq != ownSeq {
@@ -114,12 +114,12 @@ func (s *Server) isUnacknowledgedSubmittedPrompt(session providers.ManagedSessio
 // Broadcast rather than rely on the fetch that follows: a client that is already attached never
 // refetches, and the sequence number the row got is what orders it against the provider's echo.
 // Must not hold s.mu — it broadcasts.
-func (s *Server) appendSubmittedPromptRow(rec store.AgentRecord, session providers.ManagedSession, clientMessageID, text string) {
-	entry, stored := storeSubmittedPromptRow(session, clientMessageID, text)
+func (s *Server) appendSubmittedPromptRow(rec store.AgentRecord, session providers.ManagedSession, optimisticMessageID, text string) {
+	entry, stored := storeSubmittedPromptRow(session, optimisticMessageID, text)
 	if !stored {
 		return
 	}
-	s.recordSubmittedPromptSeq(rec.ID, clientMessageID, entry.Seq)
+	s.recordSubmittedPromptSeq(rec.ID, optimisticMessageID, entry.Seq)
 	s.broadcastSessionMsg("agent_stream", map[string]any{
 		"agentId":   rec.ID,
 		"provider":  rec.Provider,

@@ -520,25 +520,25 @@ export const TRIGGERS = {
     asks: ["set_daemon_config_request"],
     forbids: ["restart"],
   },
-  "daemonClient.UpdateState": {
+  "daemonConnection.UpdateState": {
     file: "internal/tray/daemon_api.go",
     symbol: "UpdateState",
     asks: ["daemon.update.get_state.request"],
     forbids: ["restart", "preferences"],
   },
-  "daemonClient.CheckForUpdates": {
+  "daemonConnection.CheckForUpdates": {
     file: "internal/tray/daemon_api.go",
     symbol: "CheckForUpdates",
     asks: ["daemon.update.check_and_install.request"],
     forbids: ["restart", "preferences"],
   },
-  "daemonClient.RestartNow": {
+  "daemonConnection.RestartNow": {
     file: "internal/tray/daemon_api.go",
     symbol: "RestartNow",
     asks: ["restart_server_request"],
     forbids: ["update"],
   },
-  "daemonClient.Stop": {
+  "daemonConnection.Stop": {
     file: "internal/tray/daemon_api.go",
     symbol: "Stop",
     asks: ["shutdown_server_request"],
@@ -693,7 +693,7 @@ export const DOORS = [
     file: "internal/tray/tray_menu.go",
     symbol: "trayMenuActions",
     callback: "onCheck",
-    via: ["daemonClient.CheckForUpdates"],
+    via: ["daemonConnection.CheckForUpdates"],
     asks: ["daemon.update.check_and_install.request"],
     // The tray reads no preference: whether a check installs is the daemon's answer.
     forbids: ["restart", "preferences"],
@@ -705,7 +705,7 @@ export const DOORS = [
     file: "internal/tray/tray_menu.go",
     symbol: "trayMenuActions",
     callback: "onRestart",
-    via: ["daemonClient.RestartNow"],
+    via: ["daemonConnection.RestartNow"],
     asks: ["restart_server_request"],
   },
   {
@@ -715,7 +715,7 @@ export const DOORS = [
     file: "internal/tray/tray_menu.go",
     symbol: "trayMenuActions",
     callback: "onQuit",
-    via: ["daemonClient.Stop"],
+    via: ["daemonConnection.Stop"],
     asks: ["shutdown_server_request"],
   },
   {
@@ -746,7 +746,7 @@ export const DOORS = [
     entry: "menu refresh",
     file: "internal/tray/tray_host.go",
     symbol: "sync",
-    via: ["daemonClient.UpdateState"],
+    via: ["daemonConnection.UpdateState"],
     asks: ["daemon.update.get_state.request"],
   },
   // ---- web ----
@@ -851,8 +851,7 @@ export const FORBIDDEN = {
   restart:
     /\b(?:restart_server_request|daemonControl|RestartNow|RequestRestart)\b|\b(?:daemon\.StartBackground\w*|daemon\.StopRunning\w*)\b|\brestartServer\s*\(/,
   // A restart door never looks a release up.
-  update:
-    /daemon\.update\.|(?:getDaemonUpdateState|checkDaemonUpdate|checkAndInstallDaemonUpdate)\s*\(/,
+  update: /daemon\.update\.|(?:getDaemonUpdateState|checkAndInstallDaemonUpdate)\s*\(/,
   // A reload never signals the process; it reports what needs a restart.
   signal: /\bdaemon\.(?:StopRunning|StopRunningWithTimeout|WaitForShutdown)\b/,
   // A door that checks for updates reads no preference: whether a check installs is the daemon's.

@@ -17,7 +17,7 @@ import (
 )
 
 // The tray is tested as a trigger: every menu action is asserted to call the daemon API, over the
-// wire, with the production client. The daemon on the other end is either a recording stand-in
+// wire, with the production connection. The daemon on the other end is either a recording stand-in
 // that answers what the tray asks, or the real in-process daemon (see the control-channel test).
 
 // recordingDaemon answers the RPCs the tray asks and records every session request it receives.
@@ -46,8 +46,8 @@ func (d *recordingDaemon) addr() string {
 	return strings.TrimPrefix(d.server.URL, "http://")
 }
 
-func (d *recordingDaemon) client() *daemonClient {
-	return &daemonClient{addr: d.addr}
+func (d *recordingDaemon) connection() *daemonConnection {
+	return &daemonConnection{addr: d.addr}
 }
 
 func (d *recordingDaemon) setState(state map[string]any) {
@@ -160,7 +160,7 @@ func (d *recordingDaemon) send(ctx context.Context, ws *websocket.Conn, messageT
 // preference and picks nothing: what a check does is the daemon's answer.
 func TestTrayCheckForUpdatesAsksTheDaemonForTheOneOperation(t *testing.T) {
 	daemon := newRecordingDaemon(t)
-	menu := trayMenuActions(daemon.client(), func(string) error { return nil }, func() {}, func(string) {})
+	menu := trayMenuActions(daemon.connection(), func(string) error { return nil }, func() {}, func(string) {})
 
 	menu.onCheck()
 
@@ -183,12 +183,12 @@ func TestTrayRestartAndQuitReachTheDaemonControlChannel(t *testing.T) {
 	ts := httptest.NewServer(srv)
 	t.Cleanup(ts.Close)
 
-	client := &daemonClient{
+	connection := &daemonConnection{
 		addr:    func() string { return strings.TrimPrefix(ts.URL, "http://") },
 		homeDir: homeDir,
 	}
 	quit := make(chan struct{}, 1)
-	menu := trayMenuActions(client, func(string) error { return nil }, func() { quit <- struct{}{} }, func(string) {})
+	menu := trayMenuActions(connection, func(string) error { return nil }, func() { quit <- struct{}{} }, func(string) {})
 
 	menu.onRestart()
 	select {
@@ -221,7 +221,7 @@ func TestTrayRestartAndQuitReachTheDaemonControlChannel(t *testing.T) {
 func TestTrayOpenInterfaceOnlyOpensTheLocalDaemonWebAddress(t *testing.T) {
 	daemon := newRecordingDaemon(t)
 	var opened []string
-	menu := trayMenuActions(daemon.client(), func(url string) error {
+	menu := trayMenuActions(daemon.connection(), func(url string) error {
 		opened = append(opened, url)
 		return nil
 	}, func() {}, func(string) {})
@@ -249,7 +249,7 @@ func TestTrayRendersTheDaemonUpdateState(t *testing.T) {
 		"phase":            "idle",
 	})
 	var labels []string
-	menu := trayMenuActions(daemon.client(), func(string) error { return nil }, func() {}, func(label string) {
+	menu := trayMenuActions(daemon.connection(), func(string) error { return nil }, func() {}, func(label string) {
 		labels = append(labels, label)
 	})
 
@@ -278,7 +278,7 @@ func TestTrayStateReadAsksTheDaemonForNothingButItsState(t *testing.T) {
 		"phase":            "idle",
 	})
 
-	state, err := daemon.client().UpdateState(context.Background())
+	state, err := daemon.connection().UpdateState(context.Background())
 	if err != nil {
 		t.Fatalf("UpdateState: %v", err)
 	}

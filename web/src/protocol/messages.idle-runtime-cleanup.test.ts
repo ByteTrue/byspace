@@ -5,6 +5,9 @@ const baseConfig = {
   providers: {},
   metadataGeneration: { providers: [] },
   idleRuntimeCleanup: true,
+  update: { autoCheck: true, autoDownload: true, idleAutoRestart: true, checkIntervalMinutes: 360 },
+  keepAwake: "system",
+  startAtLogin: true,
 };
 
 describe("idle runtime cleanup daemon setting", () => {
@@ -26,7 +29,13 @@ describe("idle runtime cleanup daemon setting", () => {
   it("requires the key in the config view but not in a patch", () => {
     // The daemon always sends it, so a view without the key is malformed. A
     // patch leaves a setting the user did not touch alone.
-    const withoutKey = { providers: {}, metadataGeneration: { providers: [] } };
+    const withoutKey = {
+      providers: {},
+      metadataGeneration: { providers: [] },
+      update: baseConfig.update,
+      keepAwake: baseConfig.keepAwake,
+      startAtLogin: baseConfig.startAtLogin,
+    };
     const patch = MutableDaemonConfigPatchSchema.parse({});
 
     expect(MutableDaemonConfigSchema.safeParse(baseConfig).success).toBe(true);

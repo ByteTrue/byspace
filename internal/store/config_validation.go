@@ -81,6 +81,11 @@ func validateDaemonConfigMap(cfg map[string]any, served map[string]bool) error {
 			return fmt.Errorf("startAtLogin: must be a boolean")
 		}
 	}
+	if raw, ok := cfg["update"]; ok && raw != nil {
+		if err := validateUpdatePreferences(raw); err != nil {
+			return err
+		}
+	}
 	if raw, ok := cfg["network"]; ok && raw != nil {
 		if err := validateNetwork(raw); err != nil {
 			return err
@@ -571,6 +576,30 @@ func validateKeepAwake(raw any) error {
 	}
 	if !slices.Contains(KeepAwakeLevels, level) {
 		return fmt.Errorf("keepAwake: must be one of %s", strings.Join(KeepAwakeLevels, ", "))
+	}
+	return nil
+}
+
+// validateUpdatePreferences refuses a block the daemon would have to guess at: every preference it
+// carries is one it acts on, so a malformed entry is reported next to the edit that caused it
+// rather than defaulted silently later.
+func validateUpdatePreferences(raw any) error {
+	block, isObject := raw.(map[string]any)
+	if !isObject {
+		return fmt.Errorf("update: must be an object")
+	}
+	for _, key := range []string{"autoCheck", "autoDownload", "idleAutoRestart"} {
+		if value, ok := block[key]; ok && value != nil {
+			if _, isBool := value.(bool); !isBool {
+				return fmt.Errorf("update.%s: must be a boolean", key)
+			}
+		}
+	}
+	if value, ok := block["checkIntervalMinutes"]; ok && value != nil {
+		minutes, isNumber := value.(float64)
+		if !isNumber || minutes <= 0 {
+			return fmt.Errorf("update.checkIntervalMinutes: must be a positive number of minutes")
+		}
 	}
 	return nil
 }

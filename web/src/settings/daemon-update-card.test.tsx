@@ -39,7 +39,12 @@ interface FakeDaemonUpdate {
   connection: DaemonUpdateConnection;
   checkAndInstallCalls: string[];
   restartCalls: string[];
-  emitProgress: (requestId: string, phase: DaemonUpdateProgressPhase) => void;
+  emitProgress: (
+    requestId: string,
+    phase: DaemonUpdateProgressPhase,
+    downloadedBytes?: number,
+    totalBytes?: number,
+  ) => void;
 }
 
 function isMessageOf<TType extends SessionOutboundMessage["type"]>(
@@ -84,10 +89,10 @@ function createFakeDaemonUpdate(options: {
     connection,
     checkAndInstallCalls,
     restartCalls,
-    emitProgress(requestId, phase) {
+    emitProgress(requestId, phase, downloadedBytes = 0, totalBytes = 0) {
       const message: SessionOutboundMessage = {
         type: "daemon.update.progress",
-        payload: { requestId, phase, downloadedBytes: 0, totalBytes: 0 },
+        payload: { requestId, phase, downloadedBytes, totalBytes },
       };
       for (const listener of listeners) {
         listener(message);
@@ -176,6 +181,26 @@ describe("DaemonUpdateCard", () => {
     });
 
     expect(screen.getByTestId("host-page-update-button").textContent).toContain("Downloading...");
+  });
+
+  it("shows how much of the download has arrived", async () => {
+    const fake = createFakeDaemonUpdate({
+      state: runningState,
+      checkAndInstall: () =>
+        new Promise<DaemonUpdateCheckAndInstallResponse["payload"]>(() => undefined),
+    });
+    renderCard(fake);
+
+    await waitFor(() =>
+      expect(screen.getByTestId("host-page-update-version").textContent).toBe("0.33.2"),
+    );
+    fireEvent.click(screen.getByTestId("host-page-update-button"));
+
+    act(() => {
+      fake.emitProgress(fake.checkAndInstallCalls[0], "downloading", 512, 1024);
+    });
+
+    expect(screen.getByTestId("host-page-update-button").textContent).toContain("50%");
   });
 
   // The daemon installs only when its own auto-download preference allows it. When it does not,

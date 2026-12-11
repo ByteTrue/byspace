@@ -5,6 +5,9 @@ const baseConfig = {
   providers: {},
   metadataGeneration: { providers: [] },
   idleRuntimeCleanup: true,
+  update: { autoCheck: true, autoDownload: true, idleAutoRestart: true, checkIntervalMinutes: 360 },
+  keepAwake: "system",
+  startAtLogin: true,
 };
 
 describe("terminal agent hook provider settings", () => {

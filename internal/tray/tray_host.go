@@ -27,9 +27,9 @@ type TrayHost struct {
 	// HomeDir is the home whose CLI credential the tray presents, the way the CLI does.
 	HomeDir string
 
-	mu     sync.Mutex
-	client *daemonClient
-	state  trayViewState
+	mu         sync.Mutex
+	connection *daemonConnection
+	state      trayViewState
 }
 
 // Available reports whether this process can show a tray.
@@ -45,18 +45,18 @@ func (t *TrayHost) Available() bool { return trayAvailable() }
 // the process's main thread.
 func (t *TrayHost) Run() error {
 	t.mu.Lock()
-	t.client = &daemonClient{addr: func() string { return t.Addr }, homeDir: t.HomeDir}
+	t.connection = &daemonConnection{addr: func() string { return t.Addr }, homeDir: t.HomeDir}
 	t.state = trayViewState{version: t.Version, daemonLabel: t.daemonLabel()}
-	client := t.client
+	connection := t.connection
 	t.mu.Unlock()
 
 	stop := make(chan struct{})
 	defer close(stop)
 
-	t.sync(client)
-	go t.poll(stop, client)
+	t.sync(connection)
+	go t.poll(stop, connection)
 
-	return runPlatformTray(t.snapshot(), trayMenuActions(client, OpenLocalWebApp, t.Stop, t.renderUpdateLabel))
+	return runPlatformTray(t.snapshot(), trayMenuActions(connection, OpenLocalWebApp, t.Stop, t.renderUpdateLabel))
 }
 
 // Stop asks the tray to go away. The daemon keeps serving until the process is told to stop.
@@ -66,7 +66,7 @@ func (t *TrayHost) daemonLabel() string { return fmt.Sprintf("Daemon: %s", t.Add
 
 // poll re-reads the state the daemon holds. Reading it is not a check: the periodic check belongs
 // to the daemon, and a daemon that cannot be reached leaves the last line on screen.
-func (t *TrayHost) poll(stop <-chan struct{}, client *daemonClient) {
+func (t *TrayHost) poll(stop <-chan struct{}, connection *daemonConnection) {
 	ticker := time.NewTicker(trayPollInterval)
 	defer ticker.Stop()
 	for {
@@ -74,14 +74,14 @@ func (t *TrayHost) poll(stop <-chan struct{}, client *daemonClient) {
 		case <-stop:
 			return
 		case <-ticker.C:
-			t.sync(client)
+			t.sync(connection)
 		}
 	}
 }
 
-func (t *TrayHost) sync(client *daemonClient) {
+func (t *TrayHost) sync(connection *daemonConnection) {
 	label := ""
-	if state, err := client.UpdateState(context.Background()); err == nil {
+	if state, err := connection.UpdateState(context.Background()); err == nil {
 		label = trayUpdateLabel(state)
 	}
 	t.mu.Lock()

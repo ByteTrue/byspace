@@ -2881,6 +2881,7 @@ export const zhCN: TranslationResources = {
           offline: "此 Daemon 已离线。",
           phaseChecking: "正在检查…",
           phaseDownloading: "正在下载…",
+          phaseDownloadingProgress: "正在下载… {{percent}}%",
           phaseInstalling: "正在安装…",
           phaseComplete: "已安装",
           requestFailedTitle: "更新失败",

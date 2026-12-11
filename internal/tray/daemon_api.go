@@ -34,8 +34,8 @@ const (
 	trayReadLimit = 8 << 20
 )
 
-// daemonClient is the tray's side of the daemon API.
-type daemonClient struct {
+// daemonConnection is the tray's side of the daemon API.
+type daemonConnection struct {
 	// addr reports where the daemon answers. It is read per ask: the tray host can end up serving
 	// the daemon on a port other than the one it first asked for.
 	addr func() string
@@ -45,7 +45,7 @@ type daemonClient struct {
 
 // UpdateState reads the snapshot the daemon holds. It reaches nothing but the daemon's own
 // memory, so the tray can render it as often as it likes: the periodic check belongs to the daemon.
-func (c *daemonClient) UpdateState(ctx context.Context) (server.UpdateState, error) {
+func (c *daemonConnection) UpdateState(ctx context.Context) (server.UpdateState, error) {
 	payload, err := c.ask(ctx, trayStateTimeout, trayRequest("daemon.update.get_state.request", "tray_update_state"), "daemon.update.get_state.response", "", nil)
 	if err != nil {
 		return server.UpdateState{}, err
@@ -57,7 +57,7 @@ func (c *daemonClient) UpdateState(ctx context.Context) (server.UpdateState, err
 // the daemon's own auto-download preference allows it. It is one operation, the same one the web
 // card's "Check for updates" sends: the tray reads no preference and chooses nothing. progress
 // receives the phases the daemon reports while it works.
-func (c *daemonClient) CheckForUpdates(ctx context.Context, progress func(server.UpdateProgress)) (server.UpdateState, string, error) {
+func (c *daemonConnection) CheckForUpdates(ctx context.Context, progress func(server.UpdateProgress)) (server.UpdateState, string, error) {
 	payload, err := c.ask(ctx, trayUpdateTimeout, trayRequest("daemon.update.check_and_install.request", "tray_update_check"), "daemon.update.check_and_install.response", "", progress)
 	if err != nil {
 		return server.UpdateState{}, "", err
@@ -72,7 +72,7 @@ func (c *daemonClient) CheckForUpdates(ctx context.Context, progress func(server
 
 // RestartNow asks the daemon to restart. The daemon hands the restart to the process that owns
 // it, so the tray holds no relaunch of its own.
-func (c *daemonClient) RestartNow(ctx context.Context) error {
+func (c *daemonConnection) RestartNow(ctx context.Context) error {
 	message := trayRequest("restart_server_request", "tray_restart")
 	message["reason"] = "restart requested from the tray"
 	_, err := c.ask(ctx, trayAskTimeout, message, "status", "restart_requested", nil)
@@ -80,7 +80,7 @@ func (c *daemonClient) RestartNow(ctx context.Context) error {
 }
 
 // Stop asks the daemon to stop.
-func (c *daemonClient) Stop(ctx context.Context) error {
+func (c *daemonConnection) Stop(ctx context.Context) error {
 	message := trayRequest("shutdown_server_request", "tray_quit")
 	message["reason"] = "stop requested from the tray"
 	_, err := c.ask(ctx, trayAskTimeout, message, "status", "shutdown_requested", nil)
@@ -90,7 +90,7 @@ func (c *daemonClient) Stop(ctx context.Context) error {
 // ask sends one session request to the daemon and reads frames until the daemon answers with
 // wantType (and wantStatus, when the answer is a status frame). progress, when set, receives the
 // update phases the daemon reports on the way.
-func (c *daemonClient) ask(ctx context.Context, timeout time.Duration, message map[string]any, wantType, wantStatus string, progress func(server.UpdateProgress)) (map[string]any, error) {
+func (c *daemonConnection) ask(ctx context.Context, timeout time.Duration, message map[string]any, wantType, wantStatus string, progress func(server.UpdateProgress)) (map[string]any, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	ws, err := c.dial(ctx)
@@ -144,7 +144,7 @@ func (c *daemonClient) ask(ctx context.Context, timeout time.Duration, message m
 }
 
 // dial opens a WebSocket to the daemon and completes the handshake, the way the CLI does.
-func (c *daemonClient) dial(ctx context.Context) (*websocket.Conn, error) {
+func (c *daemonConnection) dial(ctx context.Context) (*websocket.Conn, error) {
 	addr := strings.TrimSpace(c.addr())
 	if addr == "" {
 		return nil, errors.New("the daemon's address is unknown")

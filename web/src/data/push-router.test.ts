@@ -42,6 +42,9 @@ const daemonConfig: MutableDaemonConfig = {
   autoArchiveAfterMerge: false,
   idleRuntimeCleanup: true,
   appendSystemPrompt: "",
+  update: { autoCheck: true, autoDownload: true, idleAutoRestart: true, checkIntervalMinutes: 360 },
+  keepAwake: "system",
+  startAtLogin: true,
 };
 
 function createFakeConnection(config: { rejectCheckoutDiffSubscribe?: boolean } = {}): {

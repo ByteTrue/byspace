@@ -83,8 +83,6 @@ type Registrar struct {
 	Supervised func() bool
 }
 
-func (r Registrar) store() LoginStore { return r.Store }
-
 func (r Registrar) executable() (string, error) {
 	if r.Executable != nil {
 		return r.Executable()
@@ -119,7 +117,7 @@ func (r Registrar) Register(homeDir string) error {
 	if err != nil {
 		return err
 	}
-	if err := r.store().Put(loginEntryName(homeDir), []string{exe, "--home", homeDir}); err != nil {
+	if err := r.Store.Put(loginEntryName(homeDir), []string{exe, "--home", homeDir}); err != nil {
 		return err
 	}
 	return r.removeLegacyServices(homeDir)
@@ -128,7 +126,7 @@ func (r Registrar) Register(homeDir string) error {
 // Unregister takes away this home's login entry. The daemon it belongs to keeps running:
 // removing a registration never starts or stops anything.
 func (r Registrar) Unregister(homeDir string) error {
-	if err := r.store().Drop(loginEntryName(homeDir)); err != nil {
+	if err := r.Store.Drop(loginEntryName(homeDir)); err != nil {
 		return err
 	}
 	return r.removeLegacyServices(homeDir)
@@ -137,8 +135,8 @@ func (r Registrar) Unregister(homeDir string) error {
 // Entry reports what the machine currently does for a home at login.
 func (r Registrar) Entry(homeDir string) (LoginEntry, error) {
 	label := loginEntryName(homeDir)
-	entry := LoginEntry{Label: label, Location: r.store().Location(label), State: LoginAbsent}
-	exists, err := r.store().Exists(label)
+	entry := LoginEntry{Label: label, Location: r.Store.Location(label), State: LoginAbsent}
+	exists, err := r.Store.Exists(label)
 	if err != nil {
 		return entry, err
 	}
@@ -146,7 +144,7 @@ func (r Registrar) Entry(homeDir string) (LoginEntry, error) {
 		return entry, nil
 	}
 	entry.State = LoginRegistered
-	if r.store().SwitchedOff(label) {
+	if r.Store.SwitchedOff(label) {
 		entry.State = LoginSwitchedOff
 	}
 	return entry, nil

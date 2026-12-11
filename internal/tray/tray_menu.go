@@ -12,16 +12,16 @@ import (
 // and Quit. Each one asks the daemon: nothing here decides what an update, a restart or a stop
 // does. open is what "Open interface" opens the local daemon's web address with, quit stops the
 // tray, and render shows one line of the daemon's update state in the menu.
-func trayMenuActions(client *daemonClient, open func(url string) error, quit func(), render func(label string)) trayCallbacks {
+func trayMenuActions(connection *daemonConnection, open func(url string) error, quit func(), render func(label string)) trayCallbacks {
 	return trayCallbacks{
 		onOpen: func() {
-			_ = open(BuildLocalWebURL(client.addr(), ""))
+			_ = open(BuildLocalWebURL(connection.addr(), ""))
 		},
 		onOpenURL: func(rawURL string) {
-			_ = open(BuildLocalWebURL(client.addr(), rawURL))
+			_ = open(BuildLocalWebURL(connection.addr(), rawURL))
 		},
 		onCheck: func() {
-			state, refusal, err := client.CheckForUpdates(context.Background(), func(progress server.UpdateProgress) {
+			state, refusal, err := connection.CheckForUpdates(context.Background(), func(progress server.UpdateProgress) {
 				if label := trayProgressLabel(progress); label != "" {
 					render(label)
 				}
@@ -37,12 +37,12 @@ func trayMenuActions(client *daemonClient, open func(url string) error, quit fun
 			}
 		},
 		onRestart: func() {
-			if err := client.RestartNow(context.Background()); err != nil {
+			if err := connection.RestartNow(context.Background()); err != nil {
 				log.Printf("byspace tray: restart ask failed: %v", err)
 			}
 		},
 		onQuit: func() {
-			if err := client.Stop(context.Background()); err != nil {
+			if err := connection.Stop(context.Background()); err != nil {
 				log.Printf("byspace tray: stop ask failed: %v", err)
 			}
 			// The tray stops whether or not the daemon answered: quitting must not hang on a

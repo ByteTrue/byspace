@@ -121,34 +121,13 @@ func awaitExit(t *testing.T, exited <-chan int, errOut *bytes.Buffer) {
 }
 
 // Running the executable is the daemon: the root command serves this home's daemon in this
-// process, it always serves the web interface it ships with, and it opens nothing.
-func TestTheExecutableIsTheDaemonAndAlwaysServesItsInterface(t *testing.T) {
+// process, and it opens nothing.
+func TestTheExecutableIsTheDaemonAndOpensNothing(t *testing.T) {
 	homeDir := isolatedDaemonHome(t)
 	addr := freeLoopbackAddr(t)
 
 	var out, errOut bytes.Buffer
 	exited := startTheDaemon(t, homeDir, addr, &out, &errOut)
-
-	// The interface is part of the daemon: whatever a build embeds is what it serves. A plain
-	// `go test` binary embeds none — the bundle is exported into it by the daemon-web-ui build —
-	// so there is nothing to serve there, and the flags below are refused either way.
-	if webui.NewHandler("") != nil {
-		resp, err := (&http.Client{Timeout: 5 * time.Second}).Get("http://" + addr + "/")
-		if err != nil {
-			t.Fatalf("GET / : %v", err)
-		}
-		body, _ := io.ReadAll(resp.Body)
-		_ = resp.Body.Close()
-		if resp.StatusCode != http.StatusOK {
-			t.Fatalf("GET / = %d, want 200: the daemon always serves its own interface", resp.StatusCode)
-		}
-		if !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/html") {
-			t.Fatalf("GET / content type = %q, want the web interface", resp.Header.Get("Content-Type"))
-		}
-		if !strings.Contains(strings.ToLower(string(body)), "<html") {
-			t.Fatalf("GET / body = %q, want the embedded index document", string(body))
-		}
-	}
 
 	askTheDaemonToStop(t, addr)
 	awaitExit(t, exited, &errOut)
@@ -160,6 +139,39 @@ func TestTheExecutableIsTheDaemonAndAlwaysServesItsInterface(t *testing.T) {
 	if strings.Contains(out.String(), "http://") || strings.Contains(errOut.String(), "http://") {
 		t.Fatalf("starting opened the interface: stdout=%q stderr=%q", out.String(), errOut.String())
 	}
+}
+
+// The interface is part of the daemon: whatever a build embeds is what it serves. A plain
+// `go test` binary embeds none — the bundle is exported into it by the daemon-web-ui build —
+// so this is the one test the go-tests job runs again after exporting the bundle.
+func TestTheDaemonServesTheInterfaceItEmbeds(t *testing.T) {
+	if webui.NewHandler("") == nil {
+		t.Skip("this build embeds no web interface; the go-tests job runs this after exporting the bundle")
+	}
+	homeDir := isolatedDaemonHome(t)
+	addr := freeLoopbackAddr(t)
+
+	var out, errOut bytes.Buffer
+	exited := startTheDaemon(t, homeDir, addr, &out, &errOut)
+
+	resp, err := (&http.Client{Timeout: 5 * time.Second}).Get("http://" + addr + "/")
+	if err != nil {
+		t.Fatalf("GET / : %v", err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET / = %d, want 200: the daemon always serves its own interface", resp.StatusCode)
+	}
+	if !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/html") {
+		t.Fatalf("GET / content type = %q, want the web interface", resp.Header.Get("Content-Type"))
+	}
+	if !strings.Contains(strings.ToLower(string(body)), "<html") {
+		t.Fatalf("GET / body = %q, want the embedded index document", string(body))
+	}
+
+	askTheDaemonToStop(t, addr)
+	awaitExit(t, exited, &errOut)
 }
 
 // The headless server command and the app, gui and tray commands are gone.

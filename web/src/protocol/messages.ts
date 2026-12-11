@@ -403,11 +403,11 @@ export const MutableDaemonConfigSchema = z
       .passthrough()
       .optional(),
     // The daemon's own lifecycle settings: its update preferences, keep-awake and start-at-login.
-    // It always reports them resolved; they are optional here so a view from a daemon that does
-    // not report them still parses, and the settings section shows only what it is told.
-    update: DaemonUpdatePreferencesSchema.optional(),
-    keepAwake: KeepAwakeLevelSchema.optional(),
-    startAtLogin: z.boolean().optional(),
+    // Every view reports them resolved — the daemon writes all three on each one — so they are
+    // part of the shape rather than something a view may leave out.
+    update: DaemonUpdatePreferencesSchema,
+    keepAwake: KeepAwakeLevelSchema,
+    startAtLogin: z.boolean(),
   })
   .passthrough();
 

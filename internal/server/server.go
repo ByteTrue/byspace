@@ -2989,8 +2989,8 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 				return
 			}
 		}
-		initialClientMessageID := normalizeClientMessageID(req.MessageID)
-		mp.session.SetNextOptimisticMessageID(initialClientMessageID)
+		initialOptimisticMessageID := normalizeOptimisticMessageID(req.MessageID)
+		mp.session.SetNextOptimisticMessageID(initialOptimisticMessageID)
 		createdImages := make([]pi.ImageContent, 0, len(req.Images))
 		for _, img := range req.Images {
 			if img.Data == "" {
@@ -3016,7 +3016,7 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 			})
 			return
 		}
-		s.appendSubmittedPromptRow(mp.recordSnapshot(), mp.session, initialClientMessageID, createdText)
+		s.appendSubmittedPromptRow(mp.recordSnapshot(), mp.session, initialOptimisticMessageID, createdText)
 		createdRecord := mp.mutateRecord(func(rec *store.AgentRecord) {
 			rec.LastStatus = resolveAgentStatus(rec.LastStatus, mp.session.Status())
 			rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
@@ -3063,7 +3063,7 @@ func (s *Server) handleSendAgentMessage(ctx context.Context, sink frameSink, raw
 	}
 	// A whitespace-only id is absent, not an id: two messages carrying " " would collide and one
 	// would be dropped as a duplicate of the other.
-	clientMsgID := resolveClientMessageID(req.MessageID, newMessageID())
+	optimisticMessageID := resolveOptimisticMessageID(req.MessageID, newMessageID())
 
 	images := make([]pi.ImageContent, 0, len(req.Images))
 	for _, img := range req.Images {
@@ -3120,7 +3120,7 @@ func (s *Server) handleSendAgentMessage(ctx context.Context, sink frameSink, raw
 	if s.chief != nil {
 		s.chief.OnWebPromptSubmitted(mp.recordSnapshot(), text)
 	}
-	mp.session.SetNextOptimisticMessageID(clientMsgID)
+	mp.session.SetNextOptimisticMessageID(optimisticMessageID)
 	// Node's steerOrReplaceActiveTurn returns {status:"inactive"} when the agent has no
 	// active turn, and the caller then starts a normal turn. Steering unconditionally
 	// would send `steer` to a provider whose turn already finished: pi accepts it as a
@@ -3174,7 +3174,7 @@ func (s *Server) handleSendAgentMessage(ctx context.Context, sink frameSink, raw
 	// that just sent it has to be able to fetch the timeline and find it. A command the provider
 	// answers itself already wrote its own row inside Prompt, and storeSubmittedPromptRow leaves that
 	// one alone — which is what keeps a rewind trigger off a message the provider never owned.
-	s.appendSubmittedPromptRow(mp.recordSnapshot(), mp.session, clientMsgID, text)
+	s.appendSubmittedPromptRow(mp.recordSnapshot(), mp.session, optimisticMessageID, text)
 
 	// A provider can accept the prompt and never start the turn. Without this wait the client shows
 	// "working" with no way to tell it apart from a hung agent, and the message appears to vanish.

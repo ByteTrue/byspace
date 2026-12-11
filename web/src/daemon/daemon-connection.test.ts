@@ -1455,45 +1455,6 @@ test("honors explicit getDaemonPairingOffer timeout below the session RPC defaul
   await expect(responsePromise).rejects.toThrow("Timeout waiting for message (1500ms)");
 });
 
-test("sends and parses daemon config reload", async () => {
-  const mock = createMockTransport();
-  const connection = new DaemonConnection({
-    url: "ws://test",
-    connectionId: "clsk_unit_test",
-    logger: createMockLogger(),
-    reconnect: { enabled: false },
-    transportFactory: () => mock.transport,
-  });
-  connections.push(connection);
-  const connectPromise = connection.connect();
-  mock.triggerOpen();
-  await connectPromise;
-
-  const response = connection.reloadDaemonConfig("reload-new-host");
-  expect(parseSentFrame(mock.sent[0])).toEqual({
-    type: "daemon.config.reload.request",
-    requestId: "reload-new-host",
-  });
-  mock.triggerMessage(
-    wrapSessionMessage({
-      type: "daemon.config.reload.response",
-      payload: {
-        requestId: "reload-new-host",
-        appliedPaths: ["daemon.appendSystemPrompt"],
-        restartRequiredPaths: ["daemon.listen"],
-        overrideControlledPaths: [],
-      },
-    }),
-  );
-
-  await expect(response).resolves.toEqual({
-    requestId: "reload-new-host",
-    appliedPaths: ["daemon.appendSystemPrompt"],
-    restartRequiredPaths: ["daemon.listen"],
-    overrideControlledPaths: [],
-  });
-});
-
 test("keeps waitForAgentUpsert initial fetch inside the requested deadline", async () => {
   useHeartbeatClock();
   const logger = createMockLogger();

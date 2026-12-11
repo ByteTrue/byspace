@@ -15,7 +15,6 @@ import {
   RestartRequestedStatusPayloadSchema,
   ShutdownRequestedStatusPayloadSchema,
   DaemonUpdateGetStateResponseSchema,
-  DaemonUpdateCheckResponseSchema,
   DaemonUpdateCheckAndInstallResponseSchema,
   SessionInboundMessageSchema,
   type ActiveTurnBehavior,
@@ -85,7 +84,6 @@ import type {
   ProviderDiagnosticResponseMessage,
   DaemonGetStatusResponse,
   DaemonGetPairingOfferResponse,
-  DaemonConfigReloadResponse,
   TunnelOpenResponse,
   TunnelListResponse,
   TunnelCreateResponse,
@@ -3535,26 +3533,6 @@ export class DaemonConnection {
     });
   }
 
-  async checkDaemonUpdate(requestId?: string): Promise<DaemonUpdateState> {
-    const resolvedRequestId = this.createRequestId(requestId);
-    const message = SessionInboundMessageSchema.parse({
-      type: "daemon.update.check.request",
-      requestId: resolvedRequestId,
-    });
-    return this.sendRequest({
-      requestId: resolvedRequestId,
-      message,
-      options: { skipQueue: true },
-      select: (msg) => {
-        const parsed = DaemonUpdateCheckResponseSchema.safeParse(msg);
-        if (!parsed.success || parsed.data.payload.requestId !== resolvedRequestId) {
-          return null;
-        }
-        return parsed.data.payload.state;
-      },
-    });
-  }
-
   /**
    * The app doors' "Check for updates": the daemon looks the newest release up and installs what
    * it found only when its own auto-download preference allows it. The caller decides nothing.
@@ -4606,13 +4584,6 @@ export class DaemonConnection {
         ...(input.changes ? { changes: input.changes } : {}),
       },
       responseType: "hosts.sync.exchange.response",
-    });
-  }
-
-  async reloadDaemonConfig(requestId?: string): Promise<DaemonConfigReloadResponse["payload"]> {
-    return this.sendNamespacedCorrelatedSessionRequest({
-      requestId,
-      message: { type: "daemon.config.reload.request" },
     });
   }
 

@@ -1316,6 +1316,14 @@ test("config actions delegate to existing daemon config RPCs", async () => {
           providers: {},
           autoArchiveAfterMerge: false,
           idleRuntimeCleanup: true,
+          update: {
+            autoCheck: true,
+            autoDownload: true,
+            idleAutoRestart: true,
+            checkIntervalMinutes: 360,
+          },
+          keepAwake: "system",
+          startAtLogin: true,
         },
       },
     }),
@@ -1328,6 +1336,14 @@ test("config actions delegate to existing daemon config RPCs", async () => {
       autoArchiveAfterMerge: false,
       idleRuntimeCleanup: true,
       appendSystemPrompt: "",
+      update: {
+        autoCheck: true,
+        autoDownload: true,
+        idleAutoRestart: true,
+        checkIntervalMinutes: 360,
+      },
+      keepAwake: "system",
+      startAtLogin: true,
     },
   });
 
@@ -1365,6 +1381,14 @@ test("config actions delegate to existing daemon config RPCs", async () => {
           },
           autoArchiveAfterMerge: false,
           idleRuntimeCleanup: true,
+          update: {
+            autoCheck: true,
+            autoDownload: true,
+            idleAutoRestart: true,
+            checkIntervalMinutes: 360,
+          },
+          keepAwake: "system",
+          startAtLogin: true,
         },
       },
     }),
@@ -1381,6 +1405,14 @@ test("config actions delegate to existing daemon config RPCs", async () => {
       autoArchiveAfterMerge: false,
       idleRuntimeCleanup: true,
       appendSystemPrompt: "",
+      update: {
+        autoCheck: true,
+        autoDownload: true,
+        idleAutoRestart: true,
+        checkIntervalMinutes: 360,
+      },
+      keepAwake: "system",
+      startAtLogin: true,
     },
   });
 

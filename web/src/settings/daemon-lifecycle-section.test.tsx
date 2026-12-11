@@ -114,16 +114,8 @@ describe("DaemonLifecycleSection", () => {
     vi.unstubAllGlobals();
   });
 
-  it("renders nothing before the daemon has answered and nothing for settings it does not report", () => {
-    const { container, rerender } = render(<DaemonLifecycleSection serverId="srv_1" />);
-    expect(container.textContent).toBe("");
-
-    configState.config = configWith({
-      update: undefined,
-      keepAwake: undefined,
-      startAtLogin: undefined,
-    });
-    rerender(<DaemonLifecycleSection serverId="srv_1" />);
+  it("renders nothing before the daemon has answered", () => {
+    const { container } = render(<DaemonLifecycleSection serverId="srv_1" />);
     expect(container.textContent).toBe("");
   });
 });

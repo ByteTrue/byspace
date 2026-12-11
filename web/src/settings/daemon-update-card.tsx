@@ -36,7 +36,13 @@ interface DaemonUpdateCardProps {
 
 type UpdateAction =
   | { status: "idle" }
-  | { status: "checking"; requestId: string; phase: DaemonUpdateProgressPhase }
+  | {
+      status: "checking";
+      requestId: string;
+      phase: DaemonUpdateProgressPhase;
+      downloadedBytes: number;
+      totalBytes: number;
+    }
   | { status: "restarting" }
   | { status: "failed"; title: string; message: string };
 
@@ -53,6 +59,19 @@ const REFUSAL_MESSAGE_KEYS: Record<Exclude<DaemonUpdateRefusal, "not_newer">, st
   checksum_missing: "settings.host.daemon.update.refusalChecksumMissing",
   already_updating: "settings.host.daemon.update.refusalAlreadyUpdating",
 };
+
+// The button's label while a check runs: the phase the daemon reported, with how much of the
+// download has arrived once there is a total to show.
+function checkingLabel(
+  t: TFunction,
+  action: Extract<UpdateAction, { status: "checking" }>,
+): string {
+  if (action.phase === "downloading" && action.totalBytes > 0) {
+    const percent = Math.min(100, Math.floor((action.downloadedBytes * 100) / action.totalBytes));
+    return t("settings.host.daemon.update.phaseDownloadingProgress", { percent });
+  }
+  return t(PHASE_LABEL_KEYS[action.phase]);
+}
 
 function describeUpdateState(
   t: TFunction,
@@ -133,7 +152,12 @@ export function DaemonUpdateCard({ serverId, connection, isConnected }: DaemonUp
       }
       setAction((current) =>
         current.status === "checking" && current.requestId === checkingRequestId
-          ? { ...current, phase: message.payload.phase }
+          ? {
+              ...current,
+              phase: message.payload.phase,
+              downloadedBytes: message.payload.downloadedBytes,
+              totalBytes: message.payload.totalBytes,
+            }
           : current,
       );
     });
@@ -144,7 +168,13 @@ export function DaemonUpdateCard({ serverId, connection, isConnected }: DaemonUp
       return;
     }
     const requestId = `settings_daemon_update_${serverId}_${Date.now()}`;
-    setAction({ status: "checking", requestId, phase: "checking" });
+    setAction({
+      status: "checking",
+      requestId,
+      phase: "checking",
+      downloadedBytes: 0,
+      totalBytes: 0,
+    });
     try {
       const result = await connection.checkAndInstallDaemonUpdate(requestId);
       queryClient.setQueryData(queryKey, result.state);
@@ -234,7 +264,7 @@ export function DaemonUpdateCard({ serverId, connection, isConnected }: DaemonUp
           >
             <ArrowUpToLine aria-hidden="true" />
             {action.status === "checking"
-              ? t(PHASE_LABEL_KEYS[action.phase])
+              ? checkingLabel(t, action)
               : t("settings.host.daemon.update.check")}
           </Button>
         </div>

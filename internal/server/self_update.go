@@ -113,7 +113,7 @@ func (s *Server) handleDaemonUpdateCheck(ctx context.Context, sink frameSink, ra
 		RequestID string `json:"requestId"`
 	}
 	_ = json.Unmarshal(raw, &req)
-	s.runDaemonUpdate(ctx, sink, req.RequestID, false)
+	s.runDaemonUpdate(ctx, daemonUpdateAsk{sink: sink, requestID: req.RequestID})
 	_ = sendSessionMsg(ctx, sink, "daemon.update.check.response", map[string]any{
 		"requestId": req.RequestID,
 		"state":     s.update.Snapshot(),
@@ -129,7 +129,11 @@ func (s *Server) handleDaemonUpdateCheckAndInstall(ctx context.Context, sink fra
 		RequestID string `json:"requestId"`
 	}
 	_ = json.Unmarshal(raw, &req)
-	run := s.runDaemonUpdate(ctx, sink, req.RequestID, s.configuredUpdatePreferences().AutoDownload)
+	run := s.runDaemonUpdate(ctx, daemonUpdateAsk{
+		sink:      sink,
+		requestID: req.RequestID,
+		install:   s.configuredUpdatePreferences().AutoDownload,
+	})
 	_ = sendSessionMsg(ctx, sink, "daemon.update.check_and_install.response", map[string]any{
 		"requestId": req.RequestID,
 		"installed": run.Installed,
@@ -143,7 +147,7 @@ func (s *Server) handleDaemonUpdateInstall(ctx context.Context, sink frameSink, 
 		RequestID string `json:"requestId"`
 	}
 	_ = json.Unmarshal(raw, &req)
-	run := s.runDaemonUpdate(ctx, sink, req.RequestID, true)
+	run := s.runDaemonUpdate(ctx, daemonUpdateAsk{sink: sink, requestID: req.RequestID, install: true})
 	_ = sendSessionMsg(ctx, sink, "daemon.update.install.response", map[string]any{
 		"requestId": req.RequestID,
 		"installed": run.Installed,
@@ -152,34 +156,54 @@ func (s *Server) handleDaemonUpdateInstall(ctx context.Context, sink frameSink, 
 	})
 }
 
+// daemonUpdateAsk is one door's ask for a check or an install, and the sink its progress goes to.
+type daemonUpdateAsk struct {
+	sink      frameSink
+	requestID string
+	// install asks the run to install what it finds; otherwise it only reports.
+	install bool
+}
+
 // runDaemonUpdate asks the core for one check or install and streams its progress to the door
 // that asked. A phase change always goes out; byte progress inside one phase is throttled.
-func (s *Server) runDaemonUpdate(ctx context.Context, sink frameSink, requestID string, install bool) UpdateOutcome {
+func (s *Server) runDaemonUpdate(ctx context.Context, ask daemonUpdateAsk) UpdateOutcome {
 	lastPhase := ""
 	lastProgressAt := time.Time{}
-	return s.update.Run(ctx, install, func(progress UpdateProgress) {
-		if progress.Phase == lastPhase {
-			now := time.Now()
-			if now.Sub(lastProgressAt) < updateProgressInterval {
-				return
+	return s.update.Run(ctx, UpdateRun{
+		Install: ask.install,
+		Progress: func(progress UpdateProgress) {
+			if progress.Phase == lastPhase {
+				now := time.Now()
+				if now.Sub(lastProgressAt) < updateProgressInterval {
+					return
+				}
+				lastProgressAt = now
+			} else {
+				lastPhase = progress.Phase
 			}
-			lastProgressAt = now
-		} else {
-			lastPhase = progress.Phase
-		}
-		_ = sendSessionMsg(ctx, sink, "daemon.update.progress", map[string]any{
-			"requestId":       requestID,
-			"phase":           progress.Phase,
-			"downloadedBytes": progress.DownloadedBytes,
-			"totalBytes":      progress.TotalBytes,
-		})
+			_ = sendSessionMsg(ctx, ask.sink, "daemon.update.progress", map[string]any{
+				"requestId":       ask.requestID,
+				"phase":           progress.Phase,
+				"downloadedBytes": progress.DownloadedBytes,
+				"totalBytes":      progress.TotalBytes,
+			})
+		},
 	})
+}
+
+// UpdateRun is one run of the update core: what it may do and where its progress goes.
+type UpdateRun struct {
+	// Install asks the run to install what it finds; otherwise it only reports.
+	Install bool
+	// Progress receives every phase change and the byte counts a door renders.
+	Progress func(UpdateProgress)
 }
 
 // Run looks the newest release up and, for an install, downloads it, verifies it against the
 // published checksum and replaces the executable. The process keeps running the old image
 // afterwards: nothing here asks the process owner for a restart.
-func (c *UpdateCore) Run(ctx context.Context, install bool, progress func(UpdateProgress)) UpdateOutcome {
+func (c *UpdateCore) Run(ctx context.Context, run UpdateRun) UpdateOutcome {
+	install, progress := run.Install, run.Progress
 	c.mu.Lock()
 	if c.busy {
 		c.mu.Unlock()
@@ -290,7 +314,7 @@ func (c *UpdateCore) Snapshot() UpdateState {
 		InstalledVersion: nullableUpdateString(c.installed),
 		PendingRestart:   c.pendingRestart,
 		LatestVersion:    nullableUpdateString(c.latest),
-		UpdateAvailable:  c.isInstallableLocked(),
+		UpdateAvailable:  c.updateAvailableLocked(),
 		Phase:            c.phase,
 		DownloadedBytes:  c.downloaded,
 		TotalBytes:       c.total,
@@ -303,11 +327,7 @@ func (c *UpdateCore) executablePath() (string, error) {
 	if c.executable != nil {
 		return c.executable()
 	}
-	exe, err := selfupdate.Executable()
-	if err != nil {
-		return "", fmt.Errorf("cannot locate the running binary: %w", err)
-	}
-	return exe, nil
+	return runningExecutable()
 }
 
 // updateExecutablePath is the binary the daemon's own install replaces.
@@ -315,6 +335,11 @@ func (s *Server) updateExecutablePath() (string, error) {
 	if s.updateExecutable != "" {
 		return s.updateExecutable, nil
 	}
+	return runningExecutable()
+}
+
+// runningExecutable is this process's own binary, the one an install replaces.
+func runningExecutable() (string, error) {
 	exe, err := selfupdate.Executable()
 	if err != nil {
 		return "", fmt.Errorf("cannot locate the running binary: %w", err)
@@ -387,12 +412,11 @@ func (c *UpdateCore) report(progress func(UpdateProgress), phase string) {
 	progress(UpdateProgress{Phase: phase, DownloadedBytes: downloaded, TotalBytes: total})
 }
 
-// isInstallableLocked reports whether an install would be accepted right now: the running build is
-// a release build, the newest release is newer than it, and it is not already installed.
-func (c *UpdateCore) isInstallableLocked() bool {
-	return selfupdate.Released(c.version) &&
-		selfupdate.Newer(c.latest, c.version) &&
-		c.latest != c.installed
+// updateAvailableLocked reports whether the newest release the daemon knows about is newer than
+// what runs and is not already installed. Whether an install would be accepted — a release build,
+// a published checksum — is decided when one is asked for: a check reports what the feed says.
+func (c *UpdateCore) updateAvailableLocked() bool {
+	return selfupdate.Newer(c.latest, c.version) && c.latest != c.installed
 }
 
 func nullableUpdateString(value string) *string {

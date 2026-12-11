@@ -323,8 +323,8 @@ func (s *Server) runScheduledTurn(ctx context.Context, mp *managedPi, text strin
 	s.mu.Unlock()
 	_ = s.store.UpsertAgent(record)
 
-	clientMessageID := newMessageID()
-	mp.session.SetNextOptimisticMessageID(clientMessageID)
+	optimisticMessageID := newMessageID()
+	mp.session.SetNextOptimisticMessageID(optimisticMessageID)
 	// Admitted until the run has started: a sweep that lands between the load and the provider
 	// taking the prompt must not collect a runtime that is about to run.
 	s.holdPromptAdmission(mp)
@@ -332,7 +332,7 @@ func (s *Server) runScheduledTurn(ctx context.Context, mp *managedPi, text strin
 		s.releasePromptAdmission(mp)
 		return false, err
 	}
-	s.appendSubmittedPromptRow(record, mp.session, clientMessageID, text)
+	s.appendSubmittedPromptRow(record, mp.session, optimisticMessageID, text)
 	runStartErr := s.waitForRunStart(ctx, record.ID, record.Provider)
 	s.releasePromptAdmission(mp)
 	if runStartErr != nil {

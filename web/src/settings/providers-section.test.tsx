@@ -220,6 +220,14 @@ function makeConfig(providers: MutableDaemonConfig["providers"] = {}): MutableDa
     autoArchiveAfterMerge: false,
     idleRuntimeCleanup: true,
     appendSystemPrompt: "",
+    update: {
+      autoCheck: true,
+      autoDownload: true,
+      idleAutoRestart: true,
+      checkIntervalMinutes: 360,
+    },
+    keepAwake: "system",
+    startAtLogin: true,
   };
 }
 

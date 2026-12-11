@@ -238,7 +238,7 @@ jobs:
       - name: Check the daemon serves the interface it embeds
         run: |
           npm run build:daemon-web-ui
-          go test ./internal/cli -run TestTheExecutableIsTheDaemonAndAlwaysServesItsInterface -count=1
+          go test ./internal/cli -run TestTheDaemonServesTheInterfaceItEmbeds -count=1
 
       # workers/relay is behind a js/wasm build tag, so go test ./... never sees
       # it. Compiling it here is what keeps a broken Worker from reaching main:

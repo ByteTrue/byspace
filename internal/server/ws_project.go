@@ -1664,22 +1664,22 @@ func (s *Server) stopWorkspaceSetup(workspaceID string) {
 	}
 }
 
-// normalizeClientMessageID trims a client message id, returning "" when it carries nothing.
+// normalizeOptimisticMessageID trims an optimistic message id, returning "" when it carries nothing.
 //
-// Ported from client-message-id.ts. The id is what lets the client match its optimistic bubble to the
+// Ported from client-message-id.ts. The id is what lets the app match its optimistic bubble to the
 // confirmed user_message, so a whitespace-only id must be treated as absent rather than used — two
 // messages with id " " would collide and one would be silently dropped as a duplicate.
-func normalizeClientMessageID(raw string) string {
+func normalizeOptimisticMessageID(raw string) string {
 	return strings.TrimSpace(raw)
 }
 
-// resolveClientMessageID returns the id the user_message should carry.
+// resolveOptimisticMessageID returns the id the user_message should carry.
 //
-// Ported from resolveClientMessageId: the client's id when it sent one, a generated one otherwise. A
+// Ported from resolveClientMessageId: the id the app sent when it sent one, a generated one otherwise. A
 // user_message without an id cannot be matched to the optimistic bubble, which is what made a sent
 // message render twice.
-func resolveClientMessageID(raw, fallback string) string {
-	if trimmed := normalizeClientMessageID(raw); trimmed != "" {
+func resolveOptimisticMessageID(raw, fallback string) string {
+	if trimmed := normalizeOptimisticMessageID(raw); trimmed != "" {
 		return trimmed
 	}
 	return fallback

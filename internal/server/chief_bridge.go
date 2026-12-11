@@ -925,8 +925,8 @@ func (b *chiefBridge) handleTelegramText(p chiefCommandPlatform, msg *chief.Tele
 	b.srv.mu.Unlock()
 	_ = b.srv.store.UpsertAgent(stamped)
 
-	clientMsgID := newMessageID()
-	mp.session.SetNextOptimisticMessageID(clientMsgID)
+	optimisticMessageID := newMessageID()
+	mp.session.SetNextOptimisticMessageID(optimisticMessageID)
 	if turnID, _ := mp.session.ActiveTurn(); turnID != "" {
 		_ = mp.session.Abort(ctx)
 		waitCtx, waitCancel := context.WithTimeout(ctx, 5*time.Second)
@@ -941,7 +941,7 @@ func (b *chiefBridge) handleTelegramText(p chiefCommandPlatform, msg *chief.Tele
 		_ = p.Reply(ctx, msg.ReplyCtx, "❌ Prompt failed: "+err.Error())
 		return
 	}
-	b.srv.appendSubmittedPromptRow(stamped, mp.session, clientMsgID, promptText)
+	b.srv.appendSubmittedPromptRow(stamped, mp.session, optimisticMessageID, promptText)
 }
 
 func (b *chiefBridge) nativeCommandsForTelegram(sessionKey string) ([]sdk.SlashCommand, error) {
@@ -1811,13 +1811,13 @@ func (b *chiefBridge) runChiefTurn(ctx context.Context, mp *managedPi, prompt st
 		}
 		b.mu.Unlock()
 	}
-	clientMsgID := newMessageID()
-	mp.session.SetNextOptimisticMessageID(clientMsgID)
+	optimisticMessageID := newMessageID()
+	mp.session.SetNextOptimisticMessageID(optimisticMessageID)
 	if err := mp.session.Prompt(ctx, prompt, nil); err != nil {
 		cleanup()
 		return "", err
 	}
-	b.srv.appendSubmittedPromptRow(rec, mp.session, clientMsgID, prompt)
+	b.srv.appendSubmittedPromptRow(rec, mp.session, optimisticMessageID, prompt)
 	select {
 	case result := <-doneCh:
 		// The collector vetoes an admitted prompt, so this turn's own admission goes first. Only a

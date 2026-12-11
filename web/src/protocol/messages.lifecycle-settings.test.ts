@@ -28,7 +28,7 @@ describe("daemon lifecycle settings", () => {
 
     // Declared keys, not unknown passthrough keys: the settings section reads and writes them by
     // name, and a patch leaves the preferences the user did not touch alone.
-    expect(parsed.update?.checkIntervalMinutes).toBe(360);
+    expect(parsed.update.checkIntervalMinutes).toBe(360);
     expect(parsed.keepAwake).toBe("display");
     expect(parsed.startAtLogin).toBe(false);
     expect(patch.update).toEqual({ autoCheck: true });
@@ -43,8 +43,8 @@ describe("daemon lifecycle settings", () => {
     expect(Object.keys(MutableDaemonConfigPatchSchema.shape)).not.toContain("service");
   });
 
-  it("leaves a view without the settings parseable, so a daemon that does not report them is not a broken one", () => {
-    expect(MutableDaemonConfigSchema.safeParse(baseConfig).success).toBe(true);
+  it("requires the lifecycle settings: every view the daemon sends reports them", () => {
+    expect(MutableDaemonConfigSchema.safeParse(baseConfig).success).toBe(false);
   });
 
   it("rejects a value the daemon does not act on", () => {

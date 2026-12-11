@@ -2936,6 +2936,7 @@ export const en = {
           offline: "This daemon is offline.",
           phaseChecking: "Checking...",
           phaseDownloading: "Downloading...",
+          phaseDownloadingProgress: "Downloading... {{percent}}%",
           phaseInstalling: "Installing...",
           phaseComplete: "Installed",
           requestFailedTitle: "Update failed",

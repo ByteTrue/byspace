@@ -169,7 +169,6 @@ test("the web reaches the daemon's lifecycle only through its connection layer",
     "shutdownServer",
     "getDaemonUpdateState",
     "checkAndInstallDaemonUpdate",
-    "reloadDaemonConfig",
   ]) {
     assert.ok(methods.has(expected), `${WEB_CONNECTION_FILE} no longer has ${expected}`);
   }

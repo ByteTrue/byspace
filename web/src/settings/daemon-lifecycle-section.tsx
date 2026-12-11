@@ -39,10 +39,6 @@ export function DaemonLifecycleSection({ serverId }: { serverId: string }): Reac
   // guard is a ref.
   const savingRef = useRef(false);
 
-  const update = config?.update;
-  const keepAwake = config?.keepAwake;
-  const startAtLogin = config?.startAtLogin;
-
   const apply = useCallback(
     (patch: MutableDaemonConfigPatch) => {
       if (savingRef.current) {
@@ -90,10 +86,11 @@ export function DaemonLifecycleSection({ serverId }: { serverId: string }): Reac
     [apply],
   );
 
-  // Nothing before the daemon has answered, and nothing for settings it does not report.
-  if (!config || (!update && keepAwake === undefined && startAtLogin === undefined)) {
+  // Nothing before the daemon has answered.
+  if (!config) {
     return null;
   }
+  const { update, keepAwake, startAtLogin } = config;
 
   return (
     <SettingsSection
@@ -101,121 +98,109 @@ export function DaemonLifecycleSection({ serverId }: { serverId: string }): Reac
       testID="daemon-lifecycle-section"
     >
       <ItemGroup data-testid="daemon-lifecycle-card">
-        {update ? (
-          <>
-            <Item variant="outline">
-              <ItemContent>
-                <ItemTitle>{t("settings.host.daemon.lifecycle.autoCheck.title")}</ItemTitle>
-                <ItemDescription>
-                  {t("settings.host.daemon.lifecycle.autoCheck.hint")}
-                </ItemDescription>
-              </ItemContent>
-              <Switch
-                checked={update.autoCheck}
-                disabled={isSaving}
-                onCheckedChange={handleAutoCheckChange}
-                aria-label={t("settings.host.daemon.lifecycle.autoCheck.title")}
-                data-testid="daemon-lifecycle-auto-check"
-              />
-            </Item>
-            <Item variant="outline">
-              <ItemContent>
-                <ItemTitle>{t("settings.host.daemon.lifecycle.checkInterval.title")}</ItemTitle>
-                <ItemDescription>
-                  {t("settings.host.daemon.lifecycle.checkInterval.hint")}
-                </ItemDescription>
-              </ItemContent>
-              <Tabs
-                value={String(update.checkIntervalMinutes)}
-                onValueChange={handleCheckIntervalChange}
-              >
-                <TabsList>
-                  {CHECK_INTERVAL_OPTIONS.map((option) => (
-                    <TabsTrigger
-                      key={option.minutes}
-                      value={String(option.minutes)}
-                      disabled={isSaving}
-                      data-testid={`daemon-lifecycle-check-interval-${option.minutes}`}
-                    >
-                      {t(option.labelKey)}
-                    </TabsTrigger>
-                  ))}
-                </TabsList>
-              </Tabs>
-            </Item>
-            <Item variant="outline">
-              <ItemContent>
-                <ItemTitle>{t("settings.host.daemon.lifecycle.autoDownload.title")}</ItemTitle>
-                <ItemDescription>
-                  {t("settings.host.daemon.lifecycle.autoDownload.hint")}
-                </ItemDescription>
-              </ItemContent>
-              <Switch
-                checked={update.autoDownload}
-                disabled={isSaving}
-                onCheckedChange={handleAutoDownloadChange}
-                aria-label={t("settings.host.daemon.lifecycle.autoDownload.title")}
-                data-testid="daemon-lifecycle-auto-download"
-              />
-            </Item>
-            <Item variant="outline">
-              <ItemContent>
-                <ItemTitle>{t("settings.host.daemon.lifecycle.idleAutoRestart.title")}</ItemTitle>
-                <ItemDescription>
-                  {t("settings.host.daemon.lifecycle.idleAutoRestart.hint")}
-                </ItemDescription>
-              </ItemContent>
-              <Switch
-                checked={update.idleAutoRestart}
-                disabled={isSaving}
-                onCheckedChange={handleIdleAutoRestartChange}
-                aria-label={t("settings.host.daemon.lifecycle.idleAutoRestart.title")}
-                data-testid="daemon-lifecycle-idle-auto-restart"
-              />
-            </Item>
-          </>
-        ) : null}
-        {keepAwake !== undefined ? (
-          <Item variant="outline">
-            <ItemContent>
-              <ItemTitle>{t("settings.host.daemon.lifecycle.keepAwake.title")}</ItemTitle>
-              <ItemDescription>
-                {t("settings.host.daemon.lifecycle.keepAwake.hint")}
-              </ItemDescription>
-            </ItemContent>
-            <Tabs value={keepAwake} onValueChange={handleKeepAwakeChange}>
-              <TabsList>
-                {KEEP_AWAKE_OPTIONS.map((option) => (
-                  <TabsTrigger
-                    key={option.level}
-                    value={option.level}
-                    disabled={isSaving}
-                    data-testid={`daemon-lifecycle-keep-awake-${option.level}`}
-                  >
-                    {t(option.labelKey)}
-                  </TabsTrigger>
-                ))}
-              </TabsList>
-            </Tabs>
-          </Item>
-        ) : null}
-        {startAtLogin !== undefined ? (
-          <Item variant="outline">
-            <ItemContent>
-              <ItemTitle>{t("settings.host.daemon.lifecycle.startAtLogin.title")}</ItemTitle>
-              <ItemDescription>
-                {t("settings.host.daemon.lifecycle.startAtLogin.hint")}
-              </ItemDescription>
-            </ItemContent>
-            <Switch
-              checked={startAtLogin}
-              disabled={isSaving}
-              onCheckedChange={handleStartAtLoginChange}
-              aria-label={t("settings.host.daemon.lifecycle.startAtLogin.title")}
-              data-testid="daemon-lifecycle-start-at-login"
-            />
-          </Item>
-        ) : null}
+        <Item variant="outline">
+          <ItemContent>
+            <ItemTitle>{t("settings.host.daemon.lifecycle.autoCheck.title")}</ItemTitle>
+            <ItemDescription>{t("settings.host.daemon.lifecycle.autoCheck.hint")}</ItemDescription>
+          </ItemContent>
+          <Switch
+            checked={update.autoCheck}
+            disabled={isSaving}
+            onCheckedChange={handleAutoCheckChange}
+            aria-label={t("settings.host.daemon.lifecycle.autoCheck.title")}
+            data-testid="daemon-lifecycle-auto-check"
+          />
+        </Item>
+        <Item variant="outline">
+          <ItemContent>
+            <ItemTitle>{t("settings.host.daemon.lifecycle.checkInterval.title")}</ItemTitle>
+            <ItemDescription>
+              {t("settings.host.daemon.lifecycle.checkInterval.hint")}
+            </ItemDescription>
+          </ItemContent>
+          <Tabs
+            value={String(update.checkIntervalMinutes)}
+            onValueChange={handleCheckIntervalChange}
+          >
+            <TabsList>
+              {CHECK_INTERVAL_OPTIONS.map((option) => (
+                <TabsTrigger
+                  key={option.minutes}
+                  value={String(option.minutes)}
+                  disabled={isSaving}
+                  data-testid={`daemon-lifecycle-check-interval-${option.minutes}`}
+                >
+                  {t(option.labelKey)}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </Tabs>
+        </Item>
+        <Item variant="outline">
+          <ItemContent>
+            <ItemTitle>{t("settings.host.daemon.lifecycle.autoDownload.title")}</ItemTitle>
+            <ItemDescription>
+              {t("settings.host.daemon.lifecycle.autoDownload.hint")}
+            </ItemDescription>
+          </ItemContent>
+          <Switch
+            checked={update.autoDownload}
+            disabled={isSaving}
+            onCheckedChange={handleAutoDownloadChange}
+            aria-label={t("settings.host.daemon.lifecycle.autoDownload.title")}
+            data-testid="daemon-lifecycle-auto-download"
+          />
+        </Item>
+        <Item variant="outline">
+          <ItemContent>
+            <ItemTitle>{t("settings.host.daemon.lifecycle.idleAutoRestart.title")}</ItemTitle>
+            <ItemDescription>
+              {t("settings.host.daemon.lifecycle.idleAutoRestart.hint")}
+            </ItemDescription>
+          </ItemContent>
+          <Switch
+            checked={update.idleAutoRestart}
+            disabled={isSaving}
+            onCheckedChange={handleIdleAutoRestartChange}
+            aria-label={t("settings.host.daemon.lifecycle.idleAutoRestart.title")}
+            data-testid="daemon-lifecycle-idle-auto-restart"
+          />
+        </Item>
+        <Item variant="outline">
+          <ItemContent>
+            <ItemTitle>{t("settings.host.daemon.lifecycle.keepAwake.title")}</ItemTitle>
+            <ItemDescription>{t("settings.host.daemon.lifecycle.keepAwake.hint")}</ItemDescription>
+          </ItemContent>
+          <Tabs value={keepAwake} onValueChange={handleKeepAwakeChange}>
+            <TabsList>
+              {KEEP_AWAKE_OPTIONS.map((option) => (
+                <TabsTrigger
+                  key={option.level}
+                  value={option.level}
+                  disabled={isSaving}
+                  data-testid={`daemon-lifecycle-keep-awake-${option.level}`}
+                >
+                  {t(option.labelKey)}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </Tabs>
+        </Item>
+        <Item variant="outline">
+          <ItemContent>
+            <ItemTitle>{t("settings.host.daemon.lifecycle.startAtLogin.title")}</ItemTitle>
+            <ItemDescription>
+              {t("settings.host.daemon.lifecycle.startAtLogin.hint")}
+            </ItemDescription>
+          </ItemContent>
+          <Switch
+            checked={startAtLogin}
+            disabled={isSaving}
+            onCheckedChange={handleStartAtLoginChange}
+            aria-label={t("settings.host.daemon.lifecycle.startAtLogin.title")}
+            data-testid="daemon-lifecycle-start-at-login"
+          />
+        </Item>
       </ItemGroup>
 
       {saveError ? (

@@ -9,6 +9,14 @@ function configWith(idleRuntimeCleanup: boolean): MutableDaemonConfig {
     autoArchiveAfterMerge: false,
     idleRuntimeCleanup,
     appendSystemPrompt: "",
+    update: {
+      autoCheck: true,
+      autoDownload: true,
+      idleAutoRestart: true,
+      checkIntervalMinutes: 360,
+    },
+    keepAwake: "system",
+    startAtLogin: true,
   };
 }
 
