@@ -1,37 +1,34 @@
 # Changelog
 
-<!-- Working notes for the next release. Keep this as a comment, not a "##"
-     heading: the in-app changelog parser treats every "##" as a published
-     release and must find only versioned, dated headings. Move content under
-     the next version heading when cutting a release.
+## 0.34.0 - 2026-12-11
 
 ### Added
 
-- Added an update card on every host's `Settings → your host → Daemon` page, showing that daemon's version, an installed update waiting for a restart, and `Restart now`
-- Added update preferences (automatic updates, check interval, automatic download, restart when idle), prevent sleep and open at login to the daemon's settings, under `Settings → your host → Daemon → Updates and startup`
-- Added an update section to `byspace daemon status`, reporting the current version, an installed version waiting for an idle moment, and the update preferences
-- Added `Restart now` to the tray menu
+- Added an update card on every host's `Settings → your host → Daemon` page, showing that daemon's version, an installed update waiting for a restart, and `Restart now` ([#135](https://github.com/ByteTrue/byspace/pull/135))
+- Added update preferences (automatic updates, check interval, automatic download, restart when idle), prevent sleep and open at login to the daemon's settings, under `Settings → your host → Daemon → Updates and startup` ([#135](https://github.com/ByteTrue/byspace/pull/135))
+- Added an update section to `byspace daemon status`, reporting the current version, an installed version waiting for an idle moment, and the update preferences ([#135](https://github.com/ByteTrue/byspace/pull/135))
+- Added `Restart now` to the tray menu ([#135](https://github.com/ByteTrue/byspace/pull/135))
 
 ### Changed
 
-- Changed `byspace update` to install the newest release for the running daemon and never restart on its own; the daemon restarts into it as soon as nothing is busy, so an update never interrupts a running Agent session
-- Changed an update to be refused when the release publishes no checksum, when it is not newer than what you run, or when the build was not built from a release, whichever door you start it from
-- Changed `Check for updates` in the tray and the app to respect the automatic-download preference, so a check installs nothing when you turned it off
-- Changed `byspace restart`, the tray's `Restart now` and the app's restart control to restart immediately, without waiting for an idle moment, and to be honoured even when another restart is already pending
-- Changed `byspace daemon stop` and `byspace restart` to work against any daemon process, including one that shows a tray
-- Changed a configuration reload that needs a restart to schedule that restart for the next idle moment instead of leaving you to restart by hand
-- Changed starting BySpace: running the executable is the daemon, `byspace daemon start` only makes sure it is running, and a second launch for the same home reports the running daemon's pid and address and exits
-- Changed `byspace web` to open the running daemon's web interface, optionally at a deep link, and to start nothing
-- Changed the Windows first-run install to run at process start, so a downloaded executable settles into place however it was launched
+- Changed `byspace update` to install the newest release for the running daemon and never restart on its own; the daemon restarts into it as soon as nothing is busy, so an update never interrupts a running Agent session ([#135](https://github.com/ByteTrue/byspace/pull/135))
+- Changed an update to be refused when the release publishes no checksum, when it is not newer than what you run, or when the build was not built from a release, whichever door you start it from ([#135](https://github.com/ByteTrue/byspace/pull/135))
+- Changed `Check for updates` in the tray and the app to respect the automatic-download preference, so a check installs nothing when you turned it off ([#135](https://github.com/ByteTrue/byspace/pull/135))
+- Changed `byspace restart`, the tray's `Restart now` and the app's restart control to restart immediately, without waiting for an idle moment, and to be honoured even when another restart is already pending ([#135](https://github.com/ByteTrue/byspace/pull/135))
+- Changed `byspace daemon stop` and `byspace restart` to work against any daemon process, including one that shows a tray ([#135](https://github.com/ByteTrue/byspace/pull/135))
+- Changed a configuration reload that needs a restart to schedule that restart for the next idle moment instead of leaving you to restart by hand ([#135](https://github.com/ByteTrue/byspace/pull/135))
+- Changed starting BySpace: running the executable is the daemon, `byspace daemon start` only makes sure it is running, and a second launch for the same home reports the running daemon's pid and address and exits ([#135](https://github.com/ByteTrue/byspace/pull/135))
+- Changed `byspace web` to open the running daemon's web interface, optionally at a deep link, and to start nothing ([#135](https://github.com/ByteTrue/byspace/pull/135))
+- Changed the Windows first-run install to run at process start, so a downloaded executable settles into place however it was launched ([#135](https://github.com/ByteTrue/byspace/pull/135))
+- Changed the WebSocket handshake and message fields to name connections instead of clients; an app older than the daemon it connects to can no longer connect ([#135](https://github.com/ByteTrue/byspace/pull/135))
 
 ### Removed
 
-- Removed the `byspace serve`, `byspace app`, `byspace gui` and `byspace tray` commands and the `--foreground` flag; `--addr`, `--home`, `--relay` and `--relay-use-tls` are flags on the root command
-- Removed `--no-web-ui` and the daemon's static-directory override; the daemon always serves its embedded web interface, and starting never opens it
-- Removed `--proxy` and `--mirror` from `byspace update`; the daemon that runs the update reads `BYSPACE_PROXY` and `BYSPACE_MIRROR`
-- Removed the separate desktop settings file and its settings endpoint; update preferences, prevent sleep and open at login live in the daemon's configuration
-- Removed the second start-at-login registration; one registration per home starts the daemon at login, and the daemon applies it as it starts
--->
+- Removed the `byspace serve`, `byspace app`, `byspace gui` and `byspace tray` commands and the `--foreground` flag; `--addr`, `--home`, `--relay` and `--relay-use-tls` are flags on the root command ([#135](https://github.com/ByteTrue/byspace/pull/135))
+- Removed `--no-web-ui` and the daemon's static-directory override; the daemon always serves its embedded web interface, and starting never opens it ([#135](https://github.com/ByteTrue/byspace/pull/135))
+- Removed `--proxy` and `--mirror` from `byspace update`; the daemon that runs the update reads `BYSPACE_PROXY` and `BYSPACE_MIRROR` ([#135](https://github.com/ByteTrue/byspace/pull/135))
+- Removed the separate desktop settings file and its settings endpoint; update preferences, prevent sleep and open at login live in the daemon's configuration ([#135](https://github.com/ByteTrue/byspace/pull/135))
+- Removed the second start-at-login registration; one registration per home starts the daemon at login, and the daemon applies it as it starts ([#135](https://github.com/ByteTrue/byspace/pull/135))
 
 ## 0.33.2 - 2026-12-10
 
