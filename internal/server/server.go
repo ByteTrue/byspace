@@ -5590,8 +5590,23 @@ func (s *Server) ControlRequests() <-chan ControlRequest { return s.controlReque
 // daemon kept running. Queueing rather than sending here keeps the client from waiting on the
 // owner.
 func (s *Server) requestControl(req ControlRequest) {
+	s.enqueueControl(req)
+	s.startControlDelivery()
+}
+
+// enqueueControl keeps an ask for the process owner without handing it over yet.
+//
+// A door queues before it acknowledges: an ask is only as old as its place in this queue, so a
+// door that acknowledges first lets the next ask overtake this one.
+func (s *Server) enqueueControl(req ControlRequest) {
 	s.controlMu.Lock()
 	s.controlQueue = append(s.controlQueue, req)
+	s.controlMu.Unlock()
+}
+
+// startControlDelivery hands the queued asks over, oldest first, unless a goroutine already is.
+func (s *Server) startControlDelivery() {
+	s.controlMu.Lock()
 	start := !s.controlDraining
 	s.controlDraining = true
 	s.controlMu.Unlock()

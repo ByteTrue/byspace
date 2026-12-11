@@ -1771,6 +1771,9 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 		if restart {
 			status = "restart_requested"
 		}
+		// Queued before the acknowledgement: an ask is ordered by when it was queued, so
+		// acknowledging first would let the next ask overtake this one.
+		s.enqueueControl(ControlRequest{Restart: restart, Reason: reason})
 		// Acknowledge before the owner takes the socket down: the client's restart flow waits for
 		// this status. `connectionId` is required by the schema and empty because the frame is for this
 		// connection; the request used to sit in a channel nobody read, so the button did nothing.
@@ -1781,7 +1784,7 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 			"reason":       reason,
 		})
 		fmt.Fprintf(os.Stderr, "daemon control: %s\n", reason)
-		s.requestControl(ControlRequest{Restart: restart, Reason: reason})
+		s.startControlDelivery()
 		return
 
 	case "tunnel.list.request":
