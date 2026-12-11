@@ -23,7 +23,7 @@ func TestNoRawExecCommandInWindowsCompiledPackages(t *testing.T) {
 		}
 		rel, _ := filepath.Rel(root, path)
 		rel = filepath.ToSlash(rel)
-		if rel == "internal/proc/proc.go" || rel == "internal/cli/output.go" || rel == "internal/daemon/service.go" || rel == "internal/terminal/shells.go" || rel == "internal/selfupdate/release.go" {
+		if rel == "internal/proc/proc.go" || rel == "internal/cli/output.go" || rel == "internal/terminal/shells.go" {
 			return nil
 		}
 		raw, readErr := os.ReadFile(path)
