@@ -119,6 +119,16 @@ var (
 	winStopChan  chan struct{}
 )
 
+func trayAvailable() bool {
+	// BYSPACE_HEADLESS_TRAY is the switch for a machine that has a desktop and must not be given
+	// an icon. A session with no visible window station — a service, an SSH login — has no tray
+	// to show, and the daemon runs exactly the same without one.
+	if os.Getenv("BYSPACE_HEADLESS_TRAY") == "1" {
+		return false
+	}
+	return visibleDesktop()
+}
+
 func runPlatformTray(initial trayViewState, cb trayCallbacks) error {
 	winTrayMu.Lock()
 	winTrayState = initial

@@ -8,14 +8,34 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/ByteTrue/byspace/internal/daemon"
 	"github.com/ByteTrue/byspace/internal/proc"
 )
 
-// ResolveLocalWebURL builds the http://<listenAddr>/<deepLink> URL for the local daemon's web UI.
-func ResolveLocalWebURL(homeDir, initialLink string) string {
-	addr := daemon.DialAddress(ResolveDesktopListenAddr(homeDir))
-	return BuildLocalWebURL(addr, initialLink)
+// defaultDesktopDaemonAddr is where a packaged daemon listens when nothing else says otherwise.
+// It is only the fallback for a URL built without an address.
+const defaultDesktopDaemonAddr = "127.0.0.1:6777"
+
+// NormalizeDeepLink turns a byspace:// URL or #offer=... fragment into the initial SPA path/hash.
+func NormalizeDeepLink(link string) string {
+	trimmed := strings.TrimSpace(link)
+	if trimmed == "" {
+		return "/"
+	}
+	if strings.HasPrefix(trimmed, "byspace://") {
+		rest := strings.TrimPrefix(trimmed, "byspace://")
+		rest = strings.TrimPrefix(rest, "/")
+		if strings.HasPrefix(rest, "#") {
+			return "/" + rest
+		}
+		if strings.HasPrefix(rest, "offer=") {
+			return "/#" + rest
+		}
+		return "/" + rest
+	}
+	if strings.HasPrefix(trimmed, "#") {
+		return "/" + trimmed
+	}
+	return "/"
 }
 
 // BuildLocalWebURL combines a dialable host:port with an optional byspace:// or #offer= deep link.
@@ -48,7 +68,8 @@ func OpenLocalWebApp(targetURL string) error {
 	return OpenDefaultBrowser(trimmed)
 }
 
-func canLaunchDesktopBrowser(goos, display, waylandDisplay string) bool {
+// CanLaunchDesktopBrowser reports whether a browser could be opened on this machine.
+func CanLaunchDesktopBrowser(goos, display, waylandDisplay string) bool {
 	if goos != "linux" {
 		return true
 	}

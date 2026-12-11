@@ -48,14 +48,14 @@ func plist(exe string) []byte {
 <dict>
 	<key>Label</key><string>%s</string>
 	<key>ProgramArguments</key>
-	<array><string>%s</string><string>%s</string></array>
+	<array><string>%s</string></array>
 	<key>RunAtLoad</key><true/>
 	<key>LimitLoadToSessionType</key><string>Aqua</string>
 	<key>ProcessType</key><string>Interactive</string>
 	<key>AbandonProcessGroup</key><true/>
 %s</dict>
 </plist>
-`, label, html.EscapeString(exe), Arg, associated(exe)))
+`, label, html.EscapeString(exe), associated(exe)))
 }
 
 func associated(exe string) string {

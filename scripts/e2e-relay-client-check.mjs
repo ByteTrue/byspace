@@ -11,7 +11,7 @@
 // Usage (from the repo root, with `.dev/bin/byspace`):
 //
 //   BYSPACE_HOME=/tmp/e2e .dev/bin/byspace relay --addr 127.0.0.1:7001 &
-//   BYSPACE_HOME=/tmp/e2e .dev/bin/byspace serve --addr 127.0.0.1:6799 --home /tmp/e2e \
+//   BYSPACE_HOME=/tmp/e2e .dev/bin/byspace --addr 127.0.0.1:6799 --home /tmp/e2e \
 //     --relay ws://127.0.0.1:7001/ws &
 //   printf 'e2e-pass\ne2e-pass\n' | .dev/bin/byspace daemon set-password --addr 127.0.0.1:6799
 //   E2E_HOME=/tmp/e2e node scripts/e2e-relay-client-check.mjs

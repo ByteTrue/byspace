@@ -23,11 +23,8 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/ByteTrue/byspace/internal/daemon"
-	"github.com/ByteTrue/byspace/internal/gui"
-	"github.com/ByteTrue/byspace/internal/gui/autostart"
 	"github.com/ByteTrue/byspace/internal/home"
 	"github.com/ByteTrue/byspace/internal/relay"
-	"github.com/ByteTrue/byspace/internal/selfupdate"
 	"github.com/ByteTrue/byspace/internal/server"
 	"github.com/ByteTrue/byspace/internal/store"
 )
@@ -39,11 +36,9 @@ const DefaultDevAddr = "127.0.0.1:6778"
 
 const usageText = `byspace — single-binary AI coding agent host, desktop & mobile app, web workbench, CLI & E2EE relay
 
-  byspace [app|gui|tray]          start the desktop system tray and open the local web app
-  byspace serve [--addr host:port] [--home <dir>] [--relay <ws-url>] [--web-dir <dir>]
+  byspace [--addr host:port] [--home <dir>] [--relay <ws-url>] [--relay-use-tls]
                                   run the daemon, Pi agent host, and web UI (default 127.0.0.1:6777)
-  byspace web [--addr host:port] [--lan] [--home <dir>] [--web-dir <dir>]
-                                  serve the web workbench in a browser alongside the daemon
+  byspace web [link]              open the running daemon's web UI, optionally at a deep link
   byspace relay [--addr host:port] [--web-dir <dir>]
                                   run the high-performance E2EE WebSocket relay (default 0.0.0.0:8787)
   byspace healthcheck [--url http://host:port]
@@ -79,9 +74,17 @@ const usageText = `byspace — single-binary AI coding agent host, desktop & mob
 
 // Main dispatches command-line arguments and returns the process exit code.
 func Main(version string, args []string, stdout, stderr io.Writer) int {
+	// What has to happen before this process does anything else: a successor waits for the
+	// process it replaces, and a Windows download settles into place and forwards to it.
+	if processStart() {
+		return 0
+	}
+
 	if len(args) == 0 {
-		if err := runDefaultNoArgs(version, stdout); err != nil {
-			fmt.Fprintln(stderr, "byspace:", err)
+		if err := runDaemonProcess(version, nil, stdout); err != nil {
+			if !errors.Is(err, errRestartUnderSupervisor) {
+				fmt.Fprintln(stderr, "byspace:", err)
+			}
 			return 1
 		}
 		return 0
@@ -90,9 +93,31 @@ func Main(version string, args []string, stdout, stderr io.Writer) int {
 	cmd := args[0]
 	rest := args[1:]
 
+	// A deep link opens the running daemon's interface at that link. It starts nothing: starting
+	// never opens the interface, and opening never starts.
 	if strings.HasPrefix(cmd, "byspace://") {
-		if err := runGUI(version, true, cmd); err != nil {
+		if err := runOpenInterface([]string{cmd}, stdout); err != nil {
 			fmt.Fprintln(stderr, "byspace:", err)
+			return 1
+		}
+		return 0
+	}
+
+	switch cmd {
+	case "-h", "--help", "help":
+		fmt.Fprint(stdout, usageText)
+		return 0
+	case "-v", "--version", "version":
+		fmt.Fprintln(stdout, version)
+		return 0
+	}
+
+	// Running the executable is the daemon, so the root command takes the daemon's own flags.
+	if strings.HasPrefix(cmd, "-") {
+		if err := runDaemonProcess(version, args, stdout); err != nil {
+			if !errors.Is(err, errRestartUnderSupervisor) {
+				fmt.Fprintln(stderr, "byspace:", err)
+			}
 			return 1
 		}
 		return 0
@@ -112,38 +137,8 @@ func Main(version string, args []string, stdout, stderr io.Writer) int {
 	}
 
 	switch cmd {
-	case "-h", "--help", "help":
-		fmt.Fprint(stdout, usageText)
-		return 0
-	case "-v", "--version", "version":
-		fmt.Fprintln(stdout, version)
-		return 0
-	case "app", "gui":
-		link := ""
-		if len(rest) > 0 {
-			link = rest[0]
-		}
-		if err := runGUI(version, true, link); err != nil {
-			fmt.Fprintf(stderr, "byspace %s: %v\n", cmd, err)
-			return 1
-		}
-		return 0
-	case "tray":
-		if err := runGUI(version, false, ""); err != nil {
-			fmt.Fprintln(stderr, "byspace tray:", err)
-			return 1
-		}
-		return 0
-	case "serve":
-		if err := runServe(version, rest, stdout); err != nil {
-			if !errors.Is(err, errRestartUnderSupervisor) {
-				fmt.Fprintln(stderr, "byspace serve:", err)
-			}
-			return 1
-		}
-		return 0
 	case "web":
-		if err := runWeb(version, rest, stdout); err != nil {
+		if err := runOpenInterface(rest, stdout); err != nil {
 			fmt.Fprintln(stderr, "byspace web:", err)
 			return 1
 		}
@@ -386,227 +381,6 @@ func Main(version string, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "byspace: unknown command %q\n\n%s", cmd, usageText)
 		return 1
 	}
-}
-
-func runServe(version string, args []string, stdout io.Writer) error {
-	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
-	addr := fs.String("addr", "", "listen address (default "+defaultListenAddr()+")")
-	homeDir := fs.String("home", "", "byspace home directory")
-	relayURL := fs.String("relay", os.Getenv("BYSPACE_RELAY_URL"), "optional relay ws:// or wss:// endpoint")
-	webDir := fs.String("web-dir", os.Getenv("BYSPACE_WEB_DIR"), "optional static web UI directory")
-	// The flags the node daemon accepts. Each one changes what the daemon does; accepting it and
-	// ignoring it would be worse than rejecting it, because the user believes it worked.
-	noWebUI := fs.Bool("no-web-ui", false, "do not serve the bundled web UI")
-	webUI := fs.Bool("web-ui", false, "serve the bundled web UI (the default)")
-	relayUseTLS := fs.Bool("relay-use-tls", false, "use wss:// for the relay and pairing offers")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	addrExplicit := flagWasSet(fs, "addr")
-	resolvedHome, err := home.Resolve(*homeDir)
-	if err != nil {
-		return err
-	}
-	// The settings page saves `daemon.listen`; honouring it here is what makes the LAN toggle
-	// take effect after a restart. An explicit --addr or BYSPACE_LISTEN still outranks it.
-	listenAddr := resolveServeListenAddr(*addr, resolvedHome)
-
-	srv, err := server.New(server.Options{
-		HomeDir: resolvedHome,
-		Version: version,
-		WebDir:  *webDir,
-		// Agents learn the address the daemon actually binds as BYSPACE_HOST, which for a unix
-		// socket or a wildcard bind is not what was passed on the command line.
-		ListenAddr:   listenAddr,
-		DisableWebUI: *noWebUI && !*webUI,
-		RelayUseTLS:  *relayUseTLS,
-	})
-	if err != nil {
-		return err
-	}
-	// The daemon owns the start-at-login preference; the registration itself stays in the
-	// autostart executor, which the process serving the daemon installs.
-	srv.SetStartAtLoginApplier(autostart.Set)
-	stopJobs := gui.StartLocalHostJobs(resolvedHome, srv.HasActiveAgentWork)
-	defer stopJobs()
-	// The daemon ships the skills, so an installed copy can be stale after an update. This runs on
-	// the real entry point, not in server.New: constructing a server must not write to the user's
-	// skill homes (tests and the offline pairing command also construct one).
-	srv.AutoUpdateInstalledSkills()
-	// Hook installation has the same constraint: it writes to the real agent config homes.
-	srv.SyncTerminalAgentHooks()
-	// The daemon's own update cadence: the periodic check and the idle watcher that relaunches it
-	// into an installed update. It reaches the release feed, so it starts here too.
-	srv.StartUpdateWatcher()
-	// Closed explicitly before a restart spawns its replacement, so the successor reads settled
-	// agent and terminal state instead of racing this process's teardown. The deferred call covers
-	// every other exit.
-	srvClosed := false
-	defer func() {
-		if !srvClosed {
-			_ = srv.Close()
-		}
-	}()
-
-	// BYSPACE_LISTEN accepts tcp, unix socket and windows named pipe forms; see
-	// daemon.ParseListenTarget for why sockets matter in restricted environments.
-	myPID := os.Getpid()
-	// Check the PID lock before binding the listener so running `byspace serve` when the desktop
-	// app or a background daemon is already up reports the running PID clearly instead of a raw
-	// EADDRINUSE socket error.
-	if existing, ok := daemon.ReadPIDLock(srv.HomeDir()); ok && !daemon.IsStale(srv.HomeDir(), existing) && existing.PID != myPID {
-		return fmt.Errorf("another byspace daemon is already running (pid %d, started %s)", existing.PID, existing.StartedAt)
-	}
-	listenTarget, err := daemon.ParseListenTarget(listenAddr)
-	if err != nil {
-		return err
-	}
-	ln, err := listenTarget.Listen()
-	if err != nil {
-		return err
-	}
-	boundAddr := listenTarget.Address()
-	startupExe, _ := selfupdate.Executable()
-	exeName := ""
-	if startupExe != "" {
-		exeName = filepath.Base(startupExe)
-	} else if exe, exeErr := os.Executable(); exeErr == nil {
-		exeName = filepath.Base(exe)
-	}
-	_ = daemon.WritePIDLock(srv.HomeDir(), daemon.PIDLockInfo{
-		PID:     myPID,
-		Listen:  &boundAddr,
-		ExeName: exeName,
-	})
-	defer daemon.RemovePID(srv.HomeDir(), myPID)
-
-	heartbeatStop := make(chan struct{})
-	defer close(heartbeatStop)
-	go func() {
-		ticker := time.NewTicker(30 * time.Second)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-heartbeatStop:
-				return
-			case <-ticker.C:
-				daemon.TouchPIDLock(srv.HomeDir())
-			}
-		}
-	}()
-
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-
-	// The relay's lifecycle is owned by the server so a settings change takes effect without a
-	// restart (see internal/server/relay_runtime.go). A --relay flag is an explicit override: an
-	// operator launching the daemon with an endpoint means it, whatever an old config holds.
-	if strings.TrimSpace(*relayURL) != "" {
-		srv.SetRelayOverride(*relayURL)
-		srv.ApplyRelayConfig(ctx)
-	}
-
-	httpSrv := &http.Server{Handler: srv}
-	shutdownHTTP := func() {
-		sctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		_ = httpSrv.Shutdown(sctx)
-	}
-	serveErr := make(chan error, 1)
-	go func() { serveErr <- httpSrv.Serve(ln) }()
-
-	fmt.Fprintf(stdout, "● byspace daemon (%s) listening on %s [serverId=%s]\n", version, listenTarget.Address(), srv.ServerID())
-
-	// A client's restart/stop ask lands here: the server cannot restart itself, this process owns
-	// it. Both asks end the process, and this select has to hold the main goroutine — closing the
-	// listener returns Serve immediately, so a restart handled in a goroutine loses that race and
-	// the process exits without a replacement.
-	control := server.ControlRequest{}
-	select {
-	case err := <-serveErr:
-		if errors.Is(err, http.ErrServerClosed) {
-			return nil
-		}
-		return err
-	case <-ctx.Done():
-	case control = <-srv.ControlRequests():
-	}
-	shutdownHTTP()
-	if !control.Restart {
-		return nil
-	}
-	// The pid lock has to go before the replacement starts, or it fails the pre-bind check and
-	// exits into an empty port.
-	daemon.RemovePID(srv.HomeDir(), myPID)
-	srvClosed = true
-	_ = srv.Close()
-	if daemon.Supervised() {
-		return errRestartUnderSupervisor
-	}
-	// A restart asked for from the app has to pick up a saved daemon.listen. The address resolved
-	// at this process's own startup is baked into the command line (or was never there); unless the
-	// user or the environment owns it, drop it so the replacement resolves the saved setting.
-	restartArgs := args
-	if !addrExplicit && strings.TrimSpace(os.Getenv("BYSPACE_LISTEN")) == "" {
-		restartArgs = withoutFlag(args, "addr")
-	}
-	if _, spawnErr := daemon.StartBackgroundArgs(startupExe, srv.HomeDir(), restartArgs); spawnErr != nil {
-		fmt.Fprintf(os.Stderr, "daemon restart: %v\n", spawnErr)
-	}
-	return nil
-}
-
-// errRestartUnderSupervisor ends a supervised `serve` so the service manager starts the replacement.
-//
-// Not a failure: both systemd's Restart=on-failure and launchd's KeepAlive/ SuccessfulExit=false
-// restart on a non-zero exit and leave a clean exit alone, which is what makes `daemon stop` stick.
-var errRestartUnderSupervisor = errors.New("restarting under the service manager")
-
-func runWeb(version string, args []string, stdout io.Writer) error {
-	fs := flag.NewFlagSet("web", flag.ContinueOnError)
-	addr := fs.String("addr", "", "listen address (default "+defaultListenAddr()+")")
-	lan := fs.Bool("lan", false, "expose on 0.0.0.0")
-	homeDir := fs.String("home", "", "byspace home directory")
-	webDir := fs.String("web-dir", os.Getenv("BYSPACE_WEB_DIR"), "static web UI directory")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	resolvedHome, err := home.Resolve(*homeDir)
-	if err != nil {
-		return err
-	}
-
-	listenAddr := resolveServeListenAddr(*addr, resolvedHome)
-	if *lan {
-		_, port, splitErr := net.SplitHostPort(listenAddr)
-		if splitErr == nil {
-			listenAddr = "0.0.0.0:" + port
-		}
-	}
-
-	// If a daemon is already answering /health on this address, report its URL instead of failing on EADDRINUSE.
-	if st, err := probeHealth(listenAddr); err == nil {
-		fmt.Fprintf(stdout, "● byspace web already served on http://%s [serverId=%s]\n", listenAddr, st.ServerID)
-		if os.Getenv("BYSPACE_E2E") != "1" {
-			_ = gui.OpenLocalWebApp(gui.BuildLocalWebURL(daemon.DialAddress(listenAddr), ""))
-		}
-		return nil
-	}
-
-	if os.Getenv("BYSPACE_E2E") != "1" {
-		go func() {
-			deadline := time.Now().Add(3 * time.Second)
-			for time.Now().Before(deadline) {
-				if _, err := probeHealth(listenAddr); err == nil {
-					_ = gui.OpenLocalWebApp(gui.BuildLocalWebURL(daemon.DialAddress(listenAddr), ""))
-					return
-				}
-				time.Sleep(50 * time.Millisecond)
-			}
-		}()
-	}
-
-	return runServe(version, []string{"--addr", listenAddr, "--home", resolvedHome, "--web-dir", *webDir}, stdout)
 }
 
 func runRelay(args []string, stdout io.Writer) error {
@@ -1403,9 +1177,6 @@ func runDaemonCmd(cliVersion string, args []string, stdout io.Writer) error {
 		homeDir := fs.String("home", "", "byspace home directory")
 		relayURL := fs.String("relay", os.Getenv("BYSPACE_RELAY_URL"), "optional relay URL")
 		relayUseTLS := fs.Bool("relay-use-tls", false, "use wss:// for the relay and pairing offers")
-		noWebUI := fs.Bool("no-web-ui", false, "do not serve the bundled web UI")
-		foreground := fs.Bool("foreground", false, "run in the foreground instead of daemonizing")
-		webUI := fs.Bool("web-ui", false, "serve the bundled web UI (the default)")
 		if err := fs.Parse(rest); err != nil {
 			return err
 		}
@@ -1417,12 +1188,16 @@ func runDaemonCmd(cliVersion string, args []string, stdout io.Writer) error {
 		// Probe the address this daemon will actually use, which may be the home's saved
 		// daemon.listen rather than the packaged default.
 		listenAddr := resolveServeListenAddr(*addr, resolvedHome)
+		recordedPID := 0
+		if lock, ok := daemon.ReadPIDLock(resolvedHome); ok && daemon.ProcessAlive(lock.PID) {
+			recordedPID = lock.PID
+		}
 		if st, probeErr := probeHealth(listenAddr); probeErr == nil {
 			srvID, _ := home.GetOrCreateServerID(resolvedHome)
 			if st.ServerID == "" || st.ServerID != srvID {
 				return fmt.Errorf("a daemon that is not this build is already listening on %s; stop it first", listenAddr)
 			}
-			fmt.Fprintf(stdout, "already running  addr=%s  serverId=%s\n", listenAddr, st.ServerID)
+			fmt.Fprintf(stdout, "already running  pid=%d  addr=%s  serverId=%s\n", recordedPID, listenAddr, st.ServerID)
 			return nil
 		}
 		// The home may already have a daemon on another address. Starting a second one for the same
@@ -1434,43 +1209,31 @@ func runDaemonCmd(cliVersion string, args []string, stdout io.Writer) error {
 			if recorded != "" && recorded != listenAddr {
 				recorded = daemonHostCandidatesForHome(recorded, resolvedHome)[0]
 				if st, recErr := probeHealth(recorded); recErr == nil {
-					fmt.Fprintf(stdout, "already running  addr=%s  serverId=%s\n", recorded, st.ServerID)
+					fmt.Fprintf(stdout, "already running  pid=%d  addr=%s  serverId=%s\n", recordedPID, recorded, st.ServerID)
 					fmt.Fprintf(stdout, "note: asked for %s; stop the daemon before changing its address\n", listenAddr)
 					return nil
 				}
 			}
 		}
-		// The flags are forwarded to the serve process: accepting them here and not passing them on
-		// would leave the user believing a setting took effect. --addr is the exception: a value
-		// the user did not type must stay unresolved so the daemon reads the saved setting on each
-		// start, including the restart a client asks for from the app.
-		serveArgs := []string{"--home", resolvedHome}
+		// The flags are forwarded to the executable that will serve the daemon: accepting them here
+		// and not passing them on would leave the user believing a setting took effect. --addr is
+		// the exception: a value the user did not type must stay unresolved so the daemon reads the
+		// saved setting on each start, including the restart a client asks for from the app.
+		startArgs := []string{"--home", resolvedHome}
 		if addrExplicit {
-			serveArgs = append(serveArgs, "--addr", *addr)
+			startArgs = append(startArgs, "--addr", *addr)
 		}
 		if strings.TrimSpace(*relayURL) != "" {
-			serveArgs = append(serveArgs, "--relay", *relayURL)
+			startArgs = append(startArgs, "--relay", *relayURL)
 		}
 		if *relayUseTLS {
-			serveArgs = append(serveArgs, "--relay-use-tls")
-		}
-		switch {
-		case *noWebUI && !*webUI:
-			serveArgs = append(serveArgs, "--no-web-ui")
-		case *webUI && !*noWebUI:
-			serveArgs = append(serveArgs, "--web-ui")
-		}
-		if *foreground {
-			// Foreground means "the daemon is this process": no pid lock, no detach, logs on the
-			// terminal. That is what a container entrypoint or a debugger needs, and it is why the
-			// flag exists rather than being sugar for --web-ui.
-			return runServe(cliVersion, serveArgs, stdout)
+			startArgs = append(startArgs, "--relay-use-tls")
 		}
 
 		// Record how much log already exists: a failed start has to be diagnosed from what this
 		// attempt wrote, not from the previous daemon's periodic metrics.
 		logStart := daemonLogSize(resolvedHome)
-		pid, err := daemon.StartBackgroundArgs("", resolvedHome, serveArgs)
+		pid, err := daemon.StartBackgroundArgs("", resolvedHome, startArgs)
 		if err != nil {
 			return err
 		}
@@ -1479,7 +1242,7 @@ func runDaemonCmd(cliVersion string, args []string, stdout io.Writer) error {
 		// Reporting "started" on a timeout is worse than reporting failure: the PID file exists
 		// and the health check never answered, so the user believes the daemon is up and the
 		// next command times out with no clue why. The most common cause is a port already in
-		// use, which the child logs and exits from — so the log tail is the useful part of the
+		// use, which the child logs and exits from - so the log tail is the useful part of the
 		// message.
 		deadline := time.Now().Add(daemonStartTimeout)
 		for time.Now().Before(deadline) {
@@ -1616,7 +1379,7 @@ func runDaemonCmd(cliVersion string, args []string, stdout io.Writer) error {
 		// Only an address the operator typed is baked into the unit. Otherwise the service would
 		// pin the value from install time and the settings page's daemon.listen could never take
 		// effect on the next start.
-		serviceArgs := []string{"serve", "--home", resolvedHome}
+		serviceArgs := []string{"--home", resolvedHome}
 		if flagWasSet(fs, "addr") || flagWasSet(fs, "listen") {
 			serviceArgs = append(serviceArgs, "--addr", *addr)
 		}
@@ -1697,12 +1460,12 @@ func runDaemonCmd(cliVersion string, args []string, stdout io.Writer) error {
 
 	case "print-plist":
 		exe, _ := os.Executable()
-		fmt.Fprint(stdout, daemon.RenderLaunchdPlist(exe, []string{"serve"}, daemon.CarriedEnviron(), ""))
+		fmt.Fprint(stdout, daemon.RenderLaunchdPlist(exe, nil, daemon.CarriedEnviron(), ""))
 		return nil
 
 	case "print-unit":
 		exe, _ := os.Executable()
-		fmt.Fprint(stdout, daemon.RenderSystemdUnit(exe, []string{"serve"}, daemon.CarriedEnviron()))
+		fmt.Fprint(stdout, daemon.RenderSystemdUnit(exe, nil, daemon.CarriedEnviron()))
 		return nil
 
 	default:

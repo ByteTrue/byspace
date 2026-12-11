@@ -182,7 +182,7 @@ func TestRelayConfigInfersTLSFromTheEndpoint(t *testing.T) {
 // printed the configured address while dialling somewhere else — a command that exists to report
 // runtime state was reporting intent. /health carries the live answer now.
 func TestHealthReportsTheLiveRelayEndpoint(t *testing.T) {
-	srv, err := New(Options{HomeDir: t.TempDir(), Version: "test", DisableWebUI: true})
+	srv, err := New(Options{HomeDir: t.TempDir(), Version: "test"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -219,7 +219,7 @@ func TestHealthReportsTheLiveRelayEndpoint(t *testing.T) {
 
 // A daemon that never reached its relay must say so rather than implying it is up.
 func TestHealthOmitsConnectedWhenTheDialNeverSucceeded(t *testing.T) {
-	srv, err := New(Options{HomeDir: t.TempDir(), Version: "test", DisableWebUI: true})
+	srv, err := New(Options{HomeDir: t.TempDir(), Version: "test"})
 	if err != nil {
 		t.Fatal(err)
 	}

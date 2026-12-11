@@ -898,71 +898,6 @@ func InstallApp(staged, bundle string) error {
 	return nil
 }
 
-var openWaits = []string{"0.5", "1", "1", "2", "2", "3", "4"}
-
-func shellQuote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'"
-}
-
-func relaunchLogPath() string {
-	homeDir, err := os.UserHomeDir()
-	if err != nil || homeDir == "" {
-		return os.DevNull
-	}
-	dir := filepath.Join(homeDir, ".byspace")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return os.DevNull
-	}
-	p := filepath.Join(dir, "relaunch.log")
-	if fi, err := os.Stat(p); err == nil && fi.Size() > 64<<10 {
-		_ = os.Rename(p, p+".old")
-	}
-	return p
-}
-
-// BuildRelaunchScript builds the shell command that reopens bundle after the parent pid exits
-// (ported from magpie's relaunchScript):
-//   - uses `open -n` so LaunchServices does not send a reopen event to the dying process (-600 procNotFound);
-//   - retries across waits (~13.5s total);
-//   - falls back to exec'ing Contents/MacOS/byspace directly when LaunchServices refuses `open`
-//     (e.g. during an idle auto-update while the macOS screen is locked).
-func BuildRelaunchScript(bundle string, showWindow bool, logFile string, waits []string) string {
-	if logFile == "" {
-		logFile = os.DevNull
-	}
-	exe := filepath.ToSlash(filepath.Join(bundle, "Contents", "MacOS", "byspace"))
-	run := shellQuote(exe)
-	openCmd := "open -n " + shellQuote(bundle)
-	if !showWindow {
-		run += " 'tray'"
-		openCmd += " --args 'tray'"
-	}
-	var b strings.Builder
-	b.WriteString("log=" + shellQuote(logFile) + "; ")
-	b.WriteString(`note() { echo "$(date '+%Y-%m-%d %H:%M:%S %z') $*" >> "$log" 2>/dev/null; }; `)
-	b.WriteString(`try() { n=$((n+1)); e=$(` + openCmd + ` 2>&1 >/dev/null); s=$?; note "open try $n: exit $s $(printf '%s' "$e" | tr '\n' ' ')"; return $s; }; `)
-	b.WriteString("n=0; note " + shellQuote("byspace has exited; opening "+bundle) + "; ")
-	if len(waits) == 0 {
-		b.WriteString("try")
-	} else {
-		b.WriteString(fmt.Sprintf("for w in %s; do try && exit 0; sleep $w; done; try", strings.Join(waits, " ")))
-	}
-	b.WriteString(` || { note "open gave up after $n tries; starting ` + exe + `"; `)
-	b.WriteString("[ -x " + shellQuote(exe) + " ] || exit 1; ")
-	b.WriteString("exec " + run + " </dev/null >/dev/null 2>&1; }")
-	return b.String()
-}
-
-// RelaunchApp reopens a macOS .app bundle in its own detached session after the current process exits.
-func RelaunchApp(bundle string, showWindow bool) error {
-	inner := BuildRelaunchScript(bundle, showWindow, relaunchLogPath(), openWaits)
-	script := fmt.Sprintf("while kill -0 %d 2>/dev/null; do sleep 0.2; done; %s", os.Getpid(), inner)
-	cmd := exec.Command("/bin/sh", "-c", script)
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, nil, nil
-	detachProcess(cmd)
-	return cmd.Start()
-}
-
 // EnsureAppCLISymlink links ~/.local/bin/byspace to the running macOS .app bundle's binary
 // when the user installed BySpace.app via .dmg drag-and-drop and ~/.local/bin/byspace is either
 // absent or already a symlink. If force is true, a standalone regular file at ~/.local/bin/byspace
@@ -1020,19 +955,6 @@ func EnsureBundleCLISymlink(bundle, binDir string, force bool) (string, bool) {
 		return "", false
 	}
 	return linkPath, true
-}
-
-// RelaunchBinary spawns the updated binary with BYSPACE_REPLACES=<pid>.
-func RelaunchBinary(exe string, showWindow bool) error {
-	args := []string{"app"}
-	if !showWindow {
-		args = []string{"tray"}
-	}
-	cmd := exec.Command(exe, args...)
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, nil, nil
-	detachProcess(cmd)
-	cmd.Env = append(os.Environ(), "BYSPACE_REPLACES="+strconv.Itoa(os.Getpid()))
-	return cmd.Start()
 }
 
 // AwaitPredecessor waits up to 15s for the process named in BYSPACE_REPLACES to exit

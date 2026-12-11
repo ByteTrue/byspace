@@ -66,16 +66,12 @@ const (
 type Options struct {
 	HomeDir      string
 	Version      string
-	WebDir       string
 	WebUI        *webui.Handler
 	PiCommand    string
 	PiSessionDir string
 	// ListenAddr is the address the daemon bound to; agents learn it as BYSPACE_HOST.
 	ListenAddr string
-	// DisableWebUI turns off the bundled web UI. Set from `serve --no-web-ui`, which matters when
-	// the daemon is one half of a split deployment and the UI is served elsewhere.
-	DisableWebUI bool
-	// RelayUseTLS marks pairing offers as wss://. Set from `serve --relay-use-tls`.
+	// RelayUseTLS marks pairing offers as wss://. Set from the root command's --relay-use-tls.
 	RelayUseTLS bool
 	// ChiefIdleSweepInterval overrides how often the server looks for Chief sessions that have gone
 	// idle. Zero keeps the one-minute default the chief bridge carries.
@@ -352,7 +348,7 @@ type Server struct {
 	relay *relayRuntime
 	// relayOverride is a --relay flag that outranks the stored config.
 	relayOverride string
-	// relayUseTLS mirrors `serve --relay-use-tls`, which the stored config cannot express for a
+	// relayUseTLS mirrors --relay-use-tls, which the stored config cannot express for a
 	// flag-only endpoint.
 	relayUseTLS bool
 	// clientPresence is what each connected client last reported in client_heartbeat: whether
@@ -415,8 +411,8 @@ type Server struct {
 	worktreeLifecycleLocks          sync.Map
 	worktreeCleanupMu               sync.Mutex
 	worktreeCleanups                map[string]*worktreeCleanup
-	// controlRequests receives a client's restart/stop ask. The process owner listens: the CLI's
-	// `serve` loop, or the desktop app whose daemon runs in-process. A server cannot restart itself.
+	// controlRequests receives a client's restart/stop ask. The process owner listens: the
+	// executable that started the daemon. A server cannot restart itself.
 	controlRequests chan ControlRequest
 	// controlQueue holds the asks waiting for the owner, oldest first, and controlDraining reports
 	// whether a goroutine is handing them over. An ask is never turned away because another one is
@@ -489,8 +485,10 @@ func New(opts Options) (*Server, error) {
 		ver = "dev"
 	}
 	ui := opts.WebUI
-	if ui == nil && !opts.DisableWebUI {
-		ui = webui.NewHandler(opts.WebDir)
+	if ui == nil {
+		// The daemon always serves the interface it ships with: there is no deployment that runs
+		// without it, so there is no flag to turn it off and no directory to serve instead.
+		ui = webui.NewHandler("")
 	}
 	if ui != nil {
 		localToken := EnsureCLICredential(homeDir)

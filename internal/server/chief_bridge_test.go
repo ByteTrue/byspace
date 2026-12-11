@@ -262,7 +262,7 @@ func TestChiefCustomWorkspaceControlsHomeAndMemoryPaths(t *testing.T) {
 	store.New(homeDir).SaveDaemonConfig(map[string]any{
 		"chief": map[string]any{"workspace": customWorkspace},
 	})
-	srv, err := New(Options{HomeDir: homeDir, DisableWebUI: true})
+	srv, err := New(Options{HomeDir: homeDir})
 	if err != nil {
 		t.Fatal(err)
 	}

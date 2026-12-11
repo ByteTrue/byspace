@@ -168,9 +168,9 @@ export async function startIsolatedHostDaemon(
       stdio: ["ignore", "ignore", "pipe"],
       detached: false,
     };
-    // `byspace serve` reads BYSPACE_HOME / BYSPACE_LISTEN / BYSPACE_SERVER_ID from the
-    // environment, matching how the Node supervisor was configured.
-    const child = spawn(options.daemonBinary ?? goDaemonBinary(), ["serve"], spawnOptions);
+    // Running the executable is the daemon: it reads BYSPACE_HOME / BYSPACE_LISTEN /
+    // BYSPACE_SERVER_ID from the environment, matching how the Node supervisor was configured.
+    const child = spawn(options.daemonBinary ?? goDaemonBinary(), [], spawnOptions);
 
     let stderr = "";
     child.stderr?.on("data", (chunk: Buffer) => {

@@ -1,0 +1,311 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ByteTrue/byspace/internal/daemon"
+	"github.com/ByteTrue/byspace/internal/store"
+)
+
+// The start verbs, the second-instance behaviour and the always-served interface, driven through
+// the one seam every door shares: Main(version, args, &out, &errOut).
+
+// freeLoopbackAddr returns a loopback address nothing is listening on.
+func freeLoopbackAddr(t *testing.T) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	_ = ln.Close()
+	return addr
+}
+
+// isolatedDaemonHome prepares a home nothing outside the test can reach: process start writes to
+// the user's agent and skill homes, so those are pointed at the temp home too, and the daemon's
+// own update cadence is turned off so it never reaches the release feed.
+func isolatedDaemonHome(t *testing.T) string {
+	t.Helper()
+	homeDir := t.TempDir()
+	t.Setenv("HOME", homeDir)
+	t.Setenv("USERPROFILE", homeDir)
+	t.Setenv("BYSPACE_HOME", homeDir)
+	t.Setenv("BYSPACE_LISTEN", "")
+	t.Setenv("BYSPACE_HOST", "")
+	t.Setenv("BYSPACE_RELAY_URL", "")
+	// No tray: the daemon must not put an icon on the machine that runs the suite.
+	t.Setenv("BYSPACE_HEADLESS_TRAY", "1")
+	t.Setenv("BYSPACE_E2E", "1")
+	t.Setenv("BYSPACE_NO_INSTALL", "1")
+	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "1")
+	store.New(homeDir).SaveDaemonConfig(map[string]any{
+		"update": map[string]any{"autoCheck": false, "idleAutoRestart": false},
+	})
+	return homeDir
+}
+
+// waitForHealth blocks until the daemon answers /health on addr.
+func waitForHealth(t *testing.T, addr string) {
+	t.Helper()
+	deadline := time.Now().Add(20 * time.Second)
+	for time.Now().Before(deadline) {
+		resp, err := (&http.Client{Timeout: time.Second}).Get("http://" + addr + "/health")
+		if err == nil {
+			_ = resp.Body.Close()
+			if resp.StatusCode == http.StatusOK {
+				return
+			}
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	t.Fatalf("the daemon never answered /health on %s", addr)
+}
+
+// askTheDaemonToStop plays a client: it asks the running daemon to stop, which is the control
+// request the process that owns the daemon answers by shutting down.
+func askTheDaemonToStop(t *testing.T, addr string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	ws, err := dialDaemonWSAt(ctx, addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ws.CloseNow()
+	if err := sendSessionReq(ctx, ws, map[string]any{
+		"type":      "shutdown_server_request",
+		"requestId": "test_stop",
+		"reason":    "the test is done",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := waitSessionResp(ctx, ws, "status", "shutdown_requested"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// startTheDaemon runs the root command the way a launch does and returns the channel its exit
+// code arrives on.
+func startTheDaemon(t *testing.T, homeDir, addr string, out, errOut *bytes.Buffer) <-chan int {
+	t.Helper()
+	exited := make(chan int, 1)
+	go func() {
+		exited <- Main("9.9.9-test", []string{"--home", homeDir, "--addr", addr}, out, errOut)
+	}()
+	waitForHealth(t, addr)
+	return exited
+}
+
+// awaitExit reads the daemon's exit code and reports it.
+func awaitExit(t *testing.T, exited <-chan int, errOut *bytes.Buffer) {
+	t.Helper()
+	select {
+	case code := <-exited:
+		if code != 0 {
+			t.Fatalf("the daemon exited with %d: %s", code, errOut.String())
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("the daemon never stopped after the control request")
+	}
+}
+
+// Running the executable is the daemon: the root command serves this home's daemon in this
+// process, it always serves the web interface it ships with, and it opens nothing.
+func TestTheExecutableIsTheDaemonAndAlwaysServesItsInterface(t *testing.T) {
+	homeDir := isolatedDaemonHome(t)
+	addr := freeLoopbackAddr(t)
+
+	var out, errOut bytes.Buffer
+	exited := startTheDaemon(t, homeDir, addr, &out, &errOut)
+
+	// The interface is part of the daemon: whatever a build embeds is what it serves.
+	resp, err := (&http.Client{Timeout: 5 * time.Second}).Get("http://" + addr + "/")
+	if err != nil {
+		t.Fatalf("GET / : %v", err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET / = %d, want 200: the daemon always serves its own interface", resp.StatusCode)
+	}
+	if !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/html") {
+		t.Fatalf("GET / content type = %q, want the web interface", resp.Header.Get("Content-Type"))
+	}
+	if !strings.Contains(strings.ToLower(string(body)), "<html") {
+		t.Fatalf("GET / body = %q, want the embedded index document", string(body))
+	}
+
+	askTheDaemonToStop(t, addr)
+	awaitExit(t, exited, &errOut)
+
+	if !strings.Contains(out.String(), "listening on "+addr) {
+		t.Fatalf("output = %q, want the listening line", out.String())
+	}
+	// Starting never opens the interface: no door of the start path hands a URL to a browser.
+	if strings.Contains(out.String(), "http://") || strings.Contains(errOut.String(), "http://") {
+		t.Fatalf("starting opened the interface: stdout=%q stderr=%q", out.String(), errOut.String())
+	}
+}
+
+// The headless server command and the app, gui and tray commands are gone.
+func TestTheRemovedStartVerbsAreUnknown(t *testing.T) {
+	isolatedDaemonHome(t)
+	for _, verb := range []string{"serve", "app", "gui", "tray"} {
+		var out, errOut bytes.Buffer
+		if code := Main("9.9.9-test", []string{verb}, &out, &errOut); code == 0 {
+			t.Fatalf("%q still starts something: %q", verb, out.String())
+		}
+		if !strings.Contains(errOut.String(), "unknown command") {
+			t.Fatalf("%q: stderr = %q, want it reported as an unknown command", verb, errOut.String())
+		}
+	}
+}
+
+// The flags that turned the daemon into half a deployment are gone with them.
+func TestTheDaemonNoLongerTakesAWebInterfaceSwitch(t *testing.T) {
+	homeDir := isolatedDaemonHome(t)
+	for _, flag := range []string{"--no-web-ui", "--web-ui", "--web-dir", "--foreground"} {
+		var out, errOut bytes.Buffer
+		code := Main("9.9.9-test", []string{"--home", homeDir, "--addr", freeLoopbackAddr(t), flag}, &out, &errOut)
+		if code == 0 {
+			t.Fatalf("%s was accepted: %q", flag, out.String())
+		}
+	}
+}
+
+// A second launch for the same home reports the daemon that owns it and exits: it neither
+// attaches to it nor takes it over.
+func TestASecondInstanceReportsTheRunningDaemon(t *testing.T) {
+	homeDir := isolatedDaemonHome(t)
+	running := liveOtherProcess(t)
+	recorded := "127.0.0.1:65533"
+	if err := daemon.WritePIDLock(homeDir, daemon.PIDLockInfo{PID: running, Listen: &recorded}); err != nil {
+		t.Fatal(err)
+	}
+
+	addr := freeLoopbackAddr(t)
+	var out, errOut bytes.Buffer
+	if code := Main("9.9.9-test", []string{"--home", homeDir, "--addr", addr}, &out, &errOut); code != 0 {
+		t.Fatalf("the second instance failed (%d): %s", code, errOut.String())
+	}
+	want := fmt.Sprintf("already running  pid=%d  addr=%s", running, recorded)
+	if !strings.Contains(out.String(), want) {
+		t.Fatalf("output = %q, want %q", out.String(), want)
+	}
+	// Nothing was bound: the address it was asked for is still free.
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		t.Fatalf("the second instance bound %s: %v", addr, err)
+	}
+	_ = ln.Close()
+	// The lock the running daemon owns is untouched.
+	lock, ok := daemon.ReadPIDLock(homeDir)
+	if !ok || lock.PID != running {
+		t.Fatalf("pid lock = %+v, want the running daemon's", lock)
+	}
+}
+
+// Another home's daemon is not this home's: separate homes and ports stay independent.
+func TestASeparateHomeStartsItsOwnDaemon(t *testing.T) {
+	other := isolatedDaemonHome(t)
+	running := liveOtherProcess(t)
+	recorded := "127.0.0.1:65532"
+	if err := daemon.WritePIDLock(other, daemon.PIDLockInfo{PID: running, Listen: &recorded}); err != nil {
+		t.Fatal(err)
+	}
+
+	homeDir := t.TempDir()
+	t.Setenv("BYSPACE_HOME", homeDir)
+	store.New(homeDir).SaveDaemonConfig(map[string]any{
+		"update": map[string]any{"autoCheck": false, "idleAutoRestart": false},
+	})
+	addr := freeLoopbackAddr(t)
+
+	var out, errOut bytes.Buffer
+	exited := startTheDaemon(t, homeDir, addr, &out, &errOut)
+	askTheDaemonToStop(t, addr)
+	awaitExit(t, exited, &errOut)
+
+	if !strings.Contains(out.String(), "listening on "+addr) {
+		t.Fatalf("output = %q, want this home's own daemon", out.String())
+	}
+}
+
+// byspace web opens the interface of the daemon that is already running. It is a small action,
+// not a second way to start one.
+func TestWebOpensTheRunningDaemonAndStartsNothing(t *testing.T) {
+	unsetEnv(t, "BYSPACE_LISTEN")
+	t.Setenv("BYSPACE_E2E", "1")
+	d := startLifecycleDaemon(t, "0.21.2")
+	if err := d.record(os.Getpid()); err != nil {
+		t.Fatal(err)
+	}
+
+	var out, errOut bytes.Buffer
+	if code := Main("0.21.2", []string{"web"}, &out, &errOut); code != 0 {
+		t.Fatalf("web failed (%d): %s", code, errOut.String())
+	}
+	if !strings.Contains(out.String(), "http://"+d.addr+"/") {
+		t.Fatalf("output = %q, want the running daemon's interface", out.String())
+	}
+}
+
+// daemon start makes sure the daemon is running and reports the one that already owns the home.
+func TestDaemonStartReportsTheDaemonThatOwnsTheHome(t *testing.T) {
+	unsetEnv(t, "BYSPACE_LISTEN")
+	t.Setenv("BYSPACE_E2E", "1")
+	d := startLifecycleDaemon(t, "0.21.2")
+	running := liveOtherProcess(t)
+	if err := d.record(running); err != nil {
+		t.Fatal(err)
+	}
+
+	var out, errOut bytes.Buffer
+	if code := Main("0.21.2", []string{"daemon", "start", "--home", d.home, "--addr", "127.0.0.1:1"}, &out, &errOut); code != 0 {
+		t.Fatalf("daemon start failed (%d): %s", code, errOut.String())
+	}
+	if !strings.Contains(out.String(), "already running") || !strings.Contains(out.String(), d.addr) {
+		t.Fatalf("output = %q, want the running daemon reported with its address", out.String())
+	}
+	if !strings.Contains(out.String(), fmt.Sprintf("pid=%d", running)) {
+		t.Fatalf("output = %q, want the running daemon's pid", out.String())
+	}
+}
+
+// daemon start no longer takes the flags that made it a different kind of process.
+func TestDaemonStartRejectsTheRemovedFlags(t *testing.T) {
+	unsetEnv(t, "BYSPACE_LISTEN")
+	t.Setenv("BYSPACE_E2E", "1")
+	homeDir := t.TempDir()
+	for _, flag := range []string{"--foreground", "--no-web-ui", "--web-ui"} {
+		var out, errOut bytes.Buffer
+		if code := Main("9.9.9-test", []string{"daemon", "start", "--home", homeDir, flag}, &out, &errOut); code == 0 {
+			t.Fatalf("%s was accepted: %q", flag, out.String())
+		}
+	}
+}
+
+// The service definition registers the same thing the executable is: no headless server command.
+func TestTheServiceDefinitionRunsTheExecutableItself(t *testing.T) {
+	unit := daemon.RenderSystemdUnit("/usr/local/bin/byspace", []string{"--home", "/home/u/.byspace"}, nil)
+	if strings.Contains(unit, "serve") {
+		t.Fatalf("unit = %q, want no headless server command", unit)
+	}
+	if !strings.Contains(unit, "--home") {
+		t.Fatalf("unit = %q, want the home forwarded", unit)
+	}
+	plist := daemon.RenderLaunchdPlist("/usr/local/bin/byspace", []string{"--home", "/home/u/.byspace"}, nil, "")
+	if strings.Contains(plist, "<string>serve</string>") {
+		t.Fatalf("plist = %q, want no headless server command", plist)
+	}
+}

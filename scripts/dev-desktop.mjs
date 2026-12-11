@@ -32,9 +32,9 @@ configureDevBySpaceHome();
 process.env.BYSPACE_CORS_ORIGINS = process.env.BYSPACE_CORS_ORIGINS || "*";
 process.env.BYSPACE_NODE_ENV = process.env.BYSPACE_NODE_ENV || "development";
 
-// The dev window serves web/dist through BYSPACE_WEB_DIR rather than the bundle embedded in the
-// binary, so a web/ change needs the web build below and no Go rebuild.
-process.env.BYSPACE_WEB_DIR = process.env.BYSPACE_WEB_DIR || resolve(rootDir, "web", "dist");
+// The daemon always serves the interface embedded in the binary, so a web/ change needs the
+// bundle re-exported (npm run build:daemon-web-ui) and a Go rebuild. There is no static-directory
+// override for the daemon to take.
 
 const skipBuild = process.env.BYSPACE_SKIP_DEV_DESKTOP_BUILD === "1";
 if (!skipBuild) {
@@ -87,4 +87,5 @@ console.log(`  Binary:  ${launchBinary}`);
 console.log(`  Web UI:  ${process.env.BYSPACE_WEB_DIR}`);
 console.log("══════════════════════════════════════════════════════");
 
-await runDevChild(launchBinary, ["app"], { cwd: rootDir, env: process.env });
+// Running the executable is the daemon, so the desktop dev host starts it with no subcommand.
+await runDevChild(launchBinary, [], { cwd: rootDir, env: process.env });

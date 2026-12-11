@@ -5,15 +5,19 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/coder/websocket"
+
+	"github.com/ByteTrue/byspace/internal/server"
 )
 
-// trayHostConfig asks the daemon the tray host serves for its configuration, the way the web
+// trayHostConfig asks the daemon this process serves for its configuration, the way the web
 // settings do, and returns the configuration block.
 func trayHostConfig(t *testing.T, addr string) map[string]any {
 	t.Helper()
@@ -67,23 +71,18 @@ func trayHostConfig(t *testing.T, addr string) map[string]any {
 	}
 }
 
-// startTrayHost starts the tray host's daemon the way Run does, and returns the address it serves.
+// startTrayHost starts the daemon the tray is drawn on top of, and returns the address it serves.
 func startTrayHost(t *testing.T, homeDir string) string {
 	t.Helper()
 	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "1")
-	sup := &DaemonSupervisor{
-		Addr:          freeLoopbackAddr(t),
-		HomeDir:       homeDir,
-		Version:       "0.0.0-test",
-		WatchInterval: time.Hour,
-	}
-	if err := sup.Start(); err != nil {
+	srv, err := server.New(server.Options{HomeDir: homeDir, Version: "0.0.0-test"})
+	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = sup.Close() })
-	sup.mu.Lock()
-	defer sup.mu.Unlock()
-	return sup.Addr
+	t.Cleanup(func() { _ = srv.Close() })
+	host := httptest.NewServer(srv)
+	t.Cleanup(host.Close)
+	return strings.TrimPrefix(host.URL, "http://")
 }
 
 // The tray host writes no settings file of its own: starting it leaves the home without one.

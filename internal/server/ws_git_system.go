@@ -2181,7 +2181,7 @@ func (s *Server) applyDaemonServicePatch(install bool) error {
 	}
 	_, err = daemon.InstallLoginService(
 		exe,
-		[]string{"serve", "--home", s.homeDir},
+		[]string{"--home", s.homeDir},
 		daemon.CarriedEnviron(),
 		daemon.LogPath(s.homeDir),
 	)

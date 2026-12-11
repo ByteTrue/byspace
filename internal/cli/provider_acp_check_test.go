@@ -14,6 +14,9 @@ import (
 )
 
 func TestMain(m *testing.M) {
+	// The suite drives the entry point in-process; process start must never settle this binary
+	// into the user's home and forward to it.
+	_ = os.Setenv("BYSPACE_NO_INSTALL", "1")
 	if os.Getenv("BYSPACE_PROVIDER_HELPER") == "acp-conformance" {
 		os.Exit(runCLIACPConformanceHelper())
 	}

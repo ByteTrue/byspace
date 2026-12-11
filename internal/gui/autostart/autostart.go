@@ -1,5 +1,8 @@
 // Package autostart manages launching BySpace automatically at user login in
 // system-tray mode (ported from magpie's internal/autostart).
+//
+// Running the executable is the daemon, so the registration names no subcommand: what it
+// registers is the daemon, and a machine with a desktop shows the tray on top of it.
 package autostart
 
 import (
@@ -8,8 +11,6 @@ import (
 	"path/filepath"
 	"strings"
 )
-
-const Arg = "tray"
 
 type State string
 

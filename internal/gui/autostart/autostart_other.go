@@ -37,7 +37,7 @@ func enable(exe string) error {
 	}
 	q := strings.NewReplacer(`\`, `\\`, `"`, `\"`, "`", "\\`", `$`, `\$`).Replace(exe)
 	body := "[Desktop Entry]\nType=Application\nName=BySpace\nComment=Your dev environment, in your pocket\n" +
-		"Exec=\"" + q + "\" " + Arg + "\nTerminal=false\nX-GNOME-Autostart-enabled=true\n"
+		"Exec=\"" + q + "\"\nTerminal=false\nX-GNOME-Autostart-enabled=true\n"
 	return home.WriteAtomic(p, []byte(body), 0o644)
 }
 

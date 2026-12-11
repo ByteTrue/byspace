@@ -12,8 +12,8 @@ import (
 
 func TestAskInstallFolderSkipsOnCI(t *testing.T) {
 	t.Setenv("CI", "true")
-	if prompt := askInstallFolder(); prompt != nil {
-		t.Fatal("askInstallFolder must return nil when CI=true")
+	if prompt := AskInstallFolder(); prompt != nil {
+		t.Fatal("AskInstallFolder must return nil when CI=true")
 	}
 }
 

@@ -93,16 +93,33 @@ func TestBuildLocalWebURL(t *testing.T) {
 }
 
 func TestCanLaunchDesktopBrowser(t *testing.T) {
-	if canLaunchDesktopBrowser("linux", "", "") {
+	if CanLaunchDesktopBrowser("linux", "", "") {
 		t.Fatal("headless Linux without DISPLAY or WAYLAND_DISPLAY must skip browser launch")
 	}
-	if !canLaunchDesktopBrowser("linux", ":0", "") {
+	if !CanLaunchDesktopBrowser("linux", ":0", "") {
 		t.Fatal("Linux with DISPLAY must allow browser launch")
 	}
-	if !canLaunchDesktopBrowser("linux", "", "wayland-0") {
+	if !CanLaunchDesktopBrowser("linux", "", "wayland-0") {
 		t.Fatal("Linux with WAYLAND_DISPLAY must allow browser launch")
 	}
-	if !canLaunchDesktopBrowser("windows", "", "") || !canLaunchDesktopBrowser("darwin", "", "") {
+	if !CanLaunchDesktopBrowser("windows", "", "") || !CanLaunchDesktopBrowser("darwin", "", "") {
 		t.Fatal("Windows and macOS must allow browser launch regardless of X11/Wayland env")
+	}
+}
+
+// The deep link a pairing offer or a tray action carries becomes the path the interface opens at.
+func TestNormalizeDeepLink(t *testing.T) {
+	cases := map[string]string{
+		"":                        "/",
+		"byspace://#offer=abc":    "/#offer=abc",
+		"byspace:///offer=abc":    "/#offer=abc",
+		"byspace://settings":      "/settings",
+		"#offer=xyz":              "/#offer=xyz",
+		"https://other.example/x": "/",
+	}
+	for in, want := range cases {
+		if got := NormalizeDeepLink(in); got != want {
+			t.Fatalf("NormalizeDeepLink(%q) = %q, want %q", in, got, want)
+		}
 	}
 }

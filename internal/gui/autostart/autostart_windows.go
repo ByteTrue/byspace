@@ -59,7 +59,7 @@ func enable(exe string) error {
 		return err
 	}
 	defer k.Close()
-	if err := k.SetStringValue(name, `"`+exe+`" `+Arg); err != nil {
+	if err := k.SetStringValue(name, `"`+exe+`"`); err != nil {
 		return err
 	}
 	return clearApprovedMarker()

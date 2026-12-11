@@ -233,6 +233,12 @@ func byspaceTrayOpenURL(cURL *C.char) {
 	}
 }
 
+func trayAvailable() bool {
+	// BYSPACE_HEADLESS_TRAY is the switch for a machine that has a desktop and must not be given
+	// an icon; BYSPACE_E2E is the suite's. AppKit itself refuses a process with no window server.
+	return os.Getenv("BYSPACE_HEADLESS_TRAY") != "1" && os.Getenv("BYSPACE_E2E") != "1"
+}
+
 func runPlatformTray(initial trayViewState, cb trayCallbacks) error {
 	darwinTrayMu.Lock()
 	darwinTrayCB = cb

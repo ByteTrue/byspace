@@ -17,7 +17,7 @@ import (
 // plist/unit file is only half of it — the platform has to be told to load it, and "installed"
 // with an unloaded unit looks identical to "installed and working" until the next login.
 
-// ServiceManagedEnv marks a `serve` process started by the generated unit/plist.
+// ServiceManagedEnv marks a daemon process started by the generated unit/plist.
 //
 // The daemon reacts differently to a client's restart when a service manager owns it: it exits and
 // lets the manager start the replacement, instead of spawning one (see Supervised).

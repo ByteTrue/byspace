@@ -7,7 +7,8 @@ import (
 
 func TestRenderLaunchdPlistAndSystemdUnit(t *testing.T) {
 	exe := "/usr/local/bin/byspace"
-	args := []string{"serve", "--addr", "127.0.0.1:6777"}
+	// Running the executable is the daemon, so the definition names no subcommand.
+	args := []string{"--addr", "127.0.0.1:6777"}
 	env := []string{"PATH=/usr/local/bin:/usr/bin", "BYSPACE_HOME=/Users/test/.byspace"}
 
 	plist := RenderLaunchdPlist(exe, args, env, "/Users/test/Library/Logs/byspace/serve.log")
@@ -15,7 +16,7 @@ func TestRenderLaunchdPlistAndSystemdUnit(t *testing.T) {
 		t.Fatalf("unexpected plist output:\n%s", plist)
 	}
 	unit := RenderSystemdUnit(exe, args, env)
-	if !strings.Contains(unit, `ExecStart="/usr/local/bin/byspace" serve "--addr" "127.0.0.1:6777"`) {
+	if !strings.Contains(unit, `ExecStart="/usr/local/bin/byspace" "--addr" "127.0.0.1:6777"`) {
 		t.Fatalf("unexpected systemd unit output:\n%s", unit)
 	}
 

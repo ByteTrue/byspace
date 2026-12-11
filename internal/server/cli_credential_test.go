@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
+	"github.com/ByteTrue/byspace/internal/webui"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -215,7 +217,7 @@ func TestWebUIIsServedBeforeAuth(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(webDir, "index.html"), []byte("<!doctype html><title>app</title>"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	srv, err := New(Options{HomeDir: t.TempDir(), Version: "test", WebDir: webDir})
+	srv, err := New(Options{HomeDir: t.TempDir(), Version: "test", WebUI: webui.NewFSHandler(os.DirFS(webDir))})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -252,7 +254,7 @@ func TestWebUILoopbackAutoInjectsCLICredentialOnlyForDirectLoopback(t *testing.T
 	if err := os.WriteFile(filepath.Join(webDir, "index.html"), []byte("<!doctype html><head><title>app</title></head><body>ok</body>"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	srv, err := New(Options{HomeDir: homeDir, Version: "test", WebDir: webDir})
+	srv, err := New(Options{HomeDir: homeDir, Version: "test", WebUI: webui.NewFSHandler(os.DirFS(webDir))})
 	if err != nil {
 		t.Fatal(err)
 	}

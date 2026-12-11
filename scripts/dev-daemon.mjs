@@ -99,4 +99,4 @@ console.log(`  Listen:  ${process.env.BYSPACE_LISTEN}`);
 console.log(`  Binary:  ${binary}`);
 console.log("══════════════════════════════════════════════════════");
 
-await runDevChild(binary, ["serve"], { cwd: rootDir, env: process.env });
+await runDevChild(binary, [], { cwd: rootDir, env: process.env });
