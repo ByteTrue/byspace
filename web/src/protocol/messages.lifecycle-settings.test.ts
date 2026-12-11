@@ -36,6 +36,13 @@ describe("daemon lifecycle settings", () => {
     expect(patch.startAtLogin).toBe(true);
   });
 
+  // Start at login is the one registration. The configuration view and a patch carry no second
+  // door for installing a service, so no client can ask for a registration the daemon does not own.
+  it("carries no second registration door", () => {
+    expect(Object.keys(MutableDaemonConfigSchema.shape)).not.toContain("service");
+    expect(Object.keys(MutableDaemonConfigPatchSchema.shape)).not.toContain("service");
+  });
+
   it("leaves a view without the settings parseable, so a daemon that does not report them is not a broken one", () => {
     expect(MutableDaemonConfigSchema.safeParse(baseConfig).success).toBe(true);
   });

@@ -1449,8 +1449,7 @@ func (s *Server) buildServerInfoPayload() map[string]any {
 		// Runtime-state gates only. App and daemon ship together,
 		// so every always-on capability is unconditional — no version gates.
 		"features": map[string]any{
-			"webPush":              s.vapidKeys.PublicKey != "",
-			"daemonServiceInstall": supportsDaemonServiceInstall(),
+			"webPush": s.vapidKeys.PublicKey != "",
 		},
 	}
 }
@@ -1588,7 +1587,7 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 	case "get_daemon_config_request":
 		_ = sendSessionMsg(ctx, sink, "get_daemon_config_response", map[string]any{
 			"requestId": base.RequestID,
-			"config":    s.loadDaemonConfigWithService(),
+			"config":    s.loadDaemonConfigView(),
 		})
 
 	case "list_available_providers_request":

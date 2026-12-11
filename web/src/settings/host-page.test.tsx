@@ -30,7 +30,6 @@ vi.mock("@/runtime/host-runtime", async (importOriginal) => ({
 
 // Sibling sections of the page; the remove control is what this test is about.
 vi.mock("@/settings/network-section", () => ({ NetworkSection: () => null }));
-vi.mock("@/settings/daemon-service-section", () => ({ DaemonServiceSection: () => null }));
 vi.mock("@/settings/host-appearance-section", () => ({ HostAppearanceSection: () => null }));
 vi.mock("@/settings/default-shell-section", () => ({ DefaultShellSection: () => null }));
 vi.mock("@/settings/pair-device-modal", () => ({ PairDeviceModal: () => null }));

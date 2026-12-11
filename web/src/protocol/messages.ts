@@ -402,22 +402,6 @@ export const MutableDaemonConfigSchema = z
       })
       .passthrough()
       .optional(),
-    // Derived view of the OS service manager state; the daemon re-queries it
-    // lazily, never caches a stale verdict.
-    service: z
-      .object({
-        state: z.enum([
-          "not-installed",
-          "installed-stopped",
-          "installed-running-not-this-process",
-          "managed-by-service",
-          "unknown",
-        ]),
-        label: z.string(),
-        linger: z.boolean().optional(),
-      })
-      .passthrough()
-      .optional(),
     // The daemon's own lifecycle settings: its update preferences, keep-awake and start-at-login.
     // It always reports them resolved; they are optional here so a view from a daemon that does
     // not report them still parses, and the settings section shows only what it is told.
@@ -462,14 +446,6 @@ export const MutableDaemonConfigPatchSchema = z
     tunnel: z
       .object({
         enabled: z.boolean().optional(),
-      })
-      .passthrough()
-      .optional(),
-    // Install/uninstall execute in the daemon process and need its install-origin
-    // context, so they ride the same config-patch pipe instead of a separate RPC.
-    service: z
-      .object({
-        install: z.boolean().optional(),
       })
       .passthrough()
       .optional(),
@@ -3309,10 +3285,6 @@ export const ServerInfoStatusPayloadSchema = z
         // Gates browser push: clients only subscribe when this is true and
         // webPushPublicKey is present. False when the daemon has no VAPID keys.
         webPush: z.boolean().optional(),
-        // False when this platform cannot install the daemon as a service;
-        // the app hides the service-management switch instead of letting an
-        // install appear to succeed.
-        daemonServiceInstall: z.boolean().optional(),
       })
       .optional(),
   })

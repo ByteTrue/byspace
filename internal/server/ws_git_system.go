@@ -19,7 +19,6 @@ import (
 	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
 	"github.com/ByteTrue/byspace/internal/daemon"
-	"github.com/ByteTrue/byspace/internal/gui/autostart"
 
 	"github.com/ByteTrue/byspace/internal/store"
 	"github.com/ByteTrue/byspace/internal/terminal"
@@ -1559,24 +1558,13 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 		// carries the bcrypt hash. Translating here keeps the two apart — persisting the plaintext
 		// would leave the password in a readable file, and echoing the hash would hand every
 		// client a copy of it.
-		installSvc, hasServicePatch := takeDaemonServicePatch(req.Config)
-		if hasServicePatch {
-			if err := s.applyDaemonServicePatch(installSvc); err != nil {
-				_ = sendSessionMsg(ctx, sink, "set_daemon_config_response", map[string]any{
-					"requestId": req.RequestID,
-					"config":    s.loadDaemonConfigWithService(),
-					"error":     err.Error(),
-				})
-				return
-			}
-		}
 		passwordHash, applyAuth, hashErr := takeDaemonAuthPatch(req.Config)
 		// Validated on write so a malformed entry is reported next to the edit that caused it,
 		// rather than failing later where the message says nothing about the settings.
 		if hashErr != nil {
 			_ = sendSessionMsg(ctx, sink, "set_daemon_config_response", map[string]any{
 				"requestId": req.RequestID,
-				"config":    s.loadDaemonConfigWithService(),
+				"config":    s.loadDaemonConfigView(),
 				"error":     hashErr.Error(),
 			})
 			return
@@ -1590,7 +1578,7 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 			if listenErr != nil {
 				_ = sendSessionMsg(ctx, sink, "set_daemon_config_response", map[string]any{
 					"requestId": req.RequestID,
-					"config":    s.loadDaemonConfigWithService(),
+					"config":    s.loadDaemonConfigView(),
 					"error":     listenErr.Error(),
 				})
 				return
@@ -1614,7 +1602,7 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 				}
 				_ = sendSessionMsg(ctx, sink, "set_daemon_config_response", map[string]any{
 					"requestId": req.RequestID,
-					"config":    s.loadDaemonConfigWithService(),
+					"config":    s.loadDaemonConfigView(),
 					"error":     message,
 				})
 				return
@@ -1635,7 +1623,7 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 				}
 				_ = sendSessionMsg(ctx, sink, "set_daemon_config_response", map[string]any{
 					"requestId": req.RequestID,
-					"config":    s.loadDaemonConfigWithService(),
+					"config":    s.loadDaemonConfigView(),
 					"error":     message,
 				})
 				return
@@ -1645,7 +1633,7 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 			fmt.Fprintf(os.Stderr, "daemon config rejected: %v\n", validationErr)
 			_ = sendSessionMsg(ctx, sink, "set_daemon_config_response", map[string]any{
 				"requestId": req.RequestID,
-				"config":    s.loadDaemonConfigWithService(),
+				"config":    s.loadDaemonConfigView(),
 				"error":     validationErr.Error(),
 			})
 			return
@@ -1655,7 +1643,7 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 				fmt.Fprintf(os.Stderr, "daemon config rejected: %v\n", err)
 				_ = sendSessionMsg(ctx, sink, "set_daemon_config_response", map[string]any{
 					"requestId": req.RequestID,
-					"config":    s.loadDaemonConfigWithService(),
+					"config":    s.loadDaemonConfigView(),
 					"error":     err.Error(),
 				})
 				return
@@ -1671,7 +1659,7 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 				if err := s.applyStartAtLogin(enabled); err != nil {
 					_ = sendSessionMsg(ctx, sink, "set_daemon_config_response", map[string]any{
 						"requestId": req.RequestID,
-						"config":    s.loadDaemonConfigWithService(),
+						"config":    s.loadDaemonConfigView(),
 						"error":     fmt.Sprintf("start at login: %v", err),
 					})
 					return
@@ -1684,7 +1672,7 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 		s.store.SaveDaemonConfig(req.Config)
 		// Re-read instead of trusting the merge: the view has to carry the port this daemon
 		// actually bound, and the saved password shows up as `passwordSet` only on a fresh load.
-		updated := s.loadDaemonConfigWithService()
+		updated := s.loadDaemonConfigView()
 		s.applyTerminalAgentHookChange(previousConfig, updated)
 		s.ApplyRelayConfig(ctx)
 		s.ApplyTunnelConfig()
@@ -1738,9 +1726,9 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 		// A reload may follow a hand edit of config.json: reconcile the switches, not only the
 		// ones this process saw change.
 		s.SyncTerminalAgentHooks()
-		// The machine follows a start-at-login preference the file states. A registration that
-		// cannot be written is logged; the report still says what the daemon picked up.
-		if err := s.applyStoredStartAtLogin(); err != nil {
+		// The machine follows the start-at-login preference the daemon resolves from the file. A
+		// registration that cannot be written is logged; the report still says what the daemon picked up.
+		if err := s.ApplyStartAtLogin(); err != nil {
 			log.Printf("byspace daemon: could not apply start at login: %v", err)
 		}
 		if s.chief != nil {
@@ -2115,17 +2103,9 @@ func promptPreview(text string) string {
 	return string(runes[:promptPreviewMaxLen-1]) + "…"
 }
 
-func supportsDaemonServiceInstall() bool {
-	return daemon.BuildServiceView() != nil
-}
-
-func (s *Server) loadDaemonConfigWithService() map[string]any {
+func (s *Server) loadDaemonConfigView() map[string]any {
 	cfg := withLifecycleSettingsView(s.store.LoadDaemonConfig())
-	withDaemonNetworkView(cfg, s.listenIntent(s.store.PersistedListenAddr()))
-	if svc := daemon.BuildServiceView(); svc != nil {
-		cfg["service"] = svc
-	}
-	return cfg
+	return withDaemonNetworkView(cfg, s.listenIntent(s.store.PersistedListenAddr()))
 }
 
 // withDaemonNetworkView puts the network block into the shape the wire schema requires.
@@ -2149,43 +2129,6 @@ func boundTCPPort(listenAddr string) any {
 		return nil
 	}
 	return target.Port
-}
-
-func takeDaemonServicePatch(cfg map[string]any) (install bool, ok bool) {
-	if cfg == nil {
-		return false, false
-	}
-	raw, exists := cfg["service"]
-	delete(cfg, "service")
-	if !exists {
-		return false, false
-	}
-	svcMap, isMap := raw.(map[string]any)
-	if !isMap {
-		return false, false
-	}
-	val, hasInstall := svcMap["install"].(bool)
-	return val, hasInstall
-}
-
-func (s *Server) applyDaemonServicePatch(install bool) error {
-	if !install {
-		return daemon.UninstallLoginService()
-	}
-	if autostart.Enabled() == autostart.On {
-		return fmt.Errorf("BySpace already opens at login; turn Open at login off in this host's daemon settings first")
-	}
-	exe, err := os.Executable()
-	if err != nil {
-		return err
-	}
-	_, err = daemon.InstallLoginService(
-		exe,
-		[]string{"--home", s.homeDir},
-		daemon.CarriedEnviron(),
-		daemon.LogPath(s.homeDir),
-	)
-	return err
 }
 
 // githubRepositorySearchPayload is Node's handleWorkspaceGithubSearchRepositoriesRequest answer: a

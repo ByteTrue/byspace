@@ -2902,33 +2902,6 @@ export const en = {
             noPassword: "Set an access password first to enable LAN connections",
           },
         },
-        service: {
-          sectionTitle: "Service hosting",
-          unavailable: "Connect to this host to manage service settings",
-          errorTitle: "Unable to update service settings",
-          confirmInstallTitle: "Enable service hosting?",
-          confirmInstallMessage:
-            "The daemon on {{host}} will be registered with the OS service manager so it starts at login. You can turn it off later from the same switch.",
-          confirmInstall: "Enable",
-          confirmUninstallTitle: "Disable service hosting?",
-          confirmUninstallMessage:
-            "The OS service registration will be removed. The daemon keeps running, but will no longer start at login.",
-          confirmUninstall: "Disable",
-          toggle: {
-            title: "Start at login",
-            hint: "Hosts the daemon with the OS service manager so it survives terminal exit",
-          },
-          state: {
-            "not-installed": "Not installed. The daemon starts from where you launched it",
-            "installed-stopped": "Installed but not running. It will start at next login",
-            "installed-running-not-this-process": "A service-hosted daemon is already running",
-            "managed-by-service":
-              "Managed by the service. It starts at login and survives terminal exit",
-            unknown: "Service state unknown",
-          },
-          lingerHint:
-            "Enable lingering (loginctl enable-linger) so the service keeps running after logout",
-        },
         restart: {
           title: "Restart daemon",
           hint: "Restarts the daemon process. The app will reconnect automatically",

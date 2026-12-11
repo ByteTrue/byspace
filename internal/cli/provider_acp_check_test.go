@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ByteTrue/byspace/internal/daemon"
 	"github.com/ByteTrue/byspace/internal/store"
 )
 
@@ -17,6 +18,9 @@ func TestMain(m *testing.M) {
 	// The suite drives the entry point in-process; process start must never settle this binary
 	// into the user's home and forward to it.
 	_ = os.Setenv("BYSPACE_NO_INSTALL", "1")
+	// The entry point registers the daemon to start at login; the suite must never write the
+	// machine's login registration.
+	_ = os.Setenv(daemon.NoLoginRegistrationEnv, "1")
 	if os.Getenv("BYSPACE_PROVIDER_HELPER") == "acp-conformance" {
 		os.Exit(runCLIACPConformanceHelper())
 	}

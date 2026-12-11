@@ -253,30 +253,6 @@ func TestStartAtLoginWriteThatTheMachineRefusesIsNotStored(t *testing.T) {
 	}
 }
 
-// Installing the executor leaves the machine alone. The registration follows a preference the
-// configuration states — a write, or a reload of a hand-edited file — so a daemon nobody told
-// anything never registers or unregisters anything on its own.
-func TestInstallingTheStartAtLoginExecutorLeavesTheMachineAlone(t *testing.T) {
-	srv := newIsolatedTestServer(t, t.TempDir())
-	var mu sync.Mutex
-	var applied []bool
-	srv.SetStartAtLoginApplier(func(enabled bool) error {
-		mu.Lock()
-		defer mu.Unlock()
-		applied = append(applied, enabled)
-		return nil
-	})
-	ctx, ws := dialUpdateSession(t, srv)
-
-	readDaemonConfig(t, ctx, ws)
-
-	mu.Lock()
-	defer mu.Unlock()
-	if len(applied) != 0 {
-		t.Fatalf("reading the configuration reached the machine: %v", applied)
-	}
-}
-
 // A daemon nobody configured reports every lifecycle setting enabled, with a six-hour check
 // interval: the defaults live in the daemon, so a door renders them without knowing them.
 func TestDaemonConfigReportsLifecycleSettingsEnabledByDefault(t *testing.T) {
@@ -297,5 +273,66 @@ func TestDaemonConfigReportsLifecycleSettingsEnabledByDefault(t *testing.T) {
 	}
 	if config["startAtLogin"] != true {
 		t.Fatalf("start at login = %v, want it enabled", config["startAtLogin"])
+	}
+}
+
+// Starting a daemon applies the start-at-login preference it resolves. A home that never wrote the
+// setting gets the registration it reports instead of a default on paper, and a home whose
+// configuration turned it off has nothing registered.
+func TestStartingTheDaemonAppliesTheResolvedStartAtLogin(t *testing.T) {
+	cases := []struct {
+		name   string
+		stored string
+		want   bool
+	}{
+		{"a home that never wrote the setting", "", true},
+		{"a home whose configuration turned it off", `{"version":1,"daemon":{"startAtLogin":false}}`, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			if tc.stored != "" {
+				if err := os.WriteFile(filepath.Join(home, "config.json"), []byte(tc.stored), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			srv := newIsolatedTestServer(t, home)
+			var mu sync.Mutex
+			var applied []bool
+			srv.SetStartAtLoginApplier(func(enabled bool) error {
+				mu.Lock()
+				defer mu.Unlock()
+				applied = append(applied, enabled)
+				return nil
+			})
+
+			if err := srv.ApplyStartAtLogin(); err != nil {
+				t.Fatalf("ApplyStartAtLogin: %v", err)
+			}
+
+			mu.Lock()
+			defer mu.Unlock()
+			if len(applied) != 1 || applied[0] != tc.want {
+				t.Fatalf("the machine was asked to start at login %v, want once with %v", applied, tc.want)
+			}
+		})
+	}
+}
+
+// Start at login is the one registration. The configuration carries no second service block, and
+// the daemon advertises no service-install capability, so no door can ask for a registration that
+// is not this one.
+func TestTheConfigurationCarriesNoSecondRegistrationDoor(t *testing.T) {
+	srv := newIsolatedTestServer(t, t.TempDir())
+	ctx, ws := dialUpdateSession(t, srv)
+
+	config := readDaemonConfig(t, ctx, ws)
+
+	if _, present := config["service"]; present {
+		t.Fatalf("the configuration still reports a service registration: %+v", config["service"])
+	}
+	features, _ := srv.buildServerInfoPayload()["features"].(map[string]any)
+	if _, present := features["daemonServiceInstall"]; present {
+		t.Fatal("the daemon still advertises that it can install a service")
 	}
 }

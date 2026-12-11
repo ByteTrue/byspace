@@ -82,14 +82,9 @@ func (s *Server) applyStartAtLogin(enabled bool) error {
 	return apply(enabled)
 }
 
-// applyStoredStartAtLogin makes the machine's login registration match the preference the stored
-// configuration states, which is what a reload of a hand-edited config.json asks for. A
-// configuration that says nothing about it leaves the machine alone: the daemon reports the
-// default without touching a registration nobody asked for.
-func (s *Server) applyStoredStartAtLogin() error {
-	stated, isBool := s.store.LoadDaemonConfig()["startAtLogin"].(bool)
-	if !isBool {
-		return nil
-	}
-	return s.applyStartAtLogin(stated)
+// ApplyStartAtLogin makes the machine's login registration match the preference the daemon
+// resolves. The daemon applies it when it starts, so a home that never wrote the setting gets the
+// registration it reports instead of a default on paper, and a reload applies it again.
+func (s *Server) ApplyStartAtLogin() error {
+	return s.applyStartAtLogin(ResolveStartAtLogin(s.store.LoadDaemonConfig()["startAtLogin"]))
 }

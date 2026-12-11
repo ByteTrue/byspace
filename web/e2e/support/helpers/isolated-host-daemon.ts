@@ -156,6 +156,9 @@ export async function startIsolatedHostDaemon(
       // build registers. Without this the daemon starts fine and every one of them
       // fails with "unknown provider".
       BYSPACE_NODE_ENV: "development",
+      // The daemon applies its start-at-login preference as it starts. A throwaway home must not
+      // leave a login registration behind on the machine that runs the suite.
+      BYSPACE_NO_LOGIN_REGISTRATION: "1",
     };
     const spawnOptions: SpawnOptions = {
       cwd: REPO_ROOT,

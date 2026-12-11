@@ -66,8 +66,8 @@ const usageText = `byspace — single-binary AI coding agent host, desktop & mob
   byspace status                  alias for "byspace daemon status"
   byspace reload                  alias for "byspace daemon reload"
   byspace restart                 alias for "byspace daemon restart"
-  byspace daemon <status|start|stop|restart|reload|set-password|print-plist|print-unit>
-                                  manage daemon lifecycle, config reload and service definitions
+  byspace daemon <status|start|stop|restart|reload|set-password|install-service|uninstall-service|service-status|print-plist|print-unit>
+                                  manage daemon lifecycle, config reload and the start-at-login registration
   byspace update [check]           ask the running daemon to install the newest BySpace release, or only report it
   byspace version                 print version
 `
@@ -1360,103 +1360,13 @@ func runDaemonCmd(cliVersion string, args []string, stdout io.Writer) error {
 		return runDaemonCmd(cliVersion, startArgs, stdout)
 
 	case "install-service":
-		fs := flag.NewFlagSet("daemon install-service", flag.ContinueOnError)
-		homeDir := fs.String("home", "", "byspace home directory")
-		addr := fs.String("addr", "", "daemon listen address (default "+defaultListenAddr()+")")
-		fs.StringVar(addr, "listen", "", "daemon listen address (default "+defaultListenAddr()+")")
-		asJSON := fs.Bool("json", false, "output JSON")
-		if err := fs.Parse(rest); err != nil {
-			return err
-		}
-		resolvedHome, resolveErr := home.Resolve(*homeDir)
-		if resolveErr != nil {
-			return resolveErr
-		}
-		exe, exeErr := os.Executable()
-		if exeErr != nil {
-			return exeErr
-		}
-		// Only an address the operator typed is baked into the unit. Otherwise the service would
-		// pin the value from install time and the settings page's daemon.listen could never take
-		// effect on the next start.
-		serviceArgs := []string{"--home", resolvedHome}
-		if flagWasSet(fs, "addr") || flagWasSet(fs, "listen") {
-			serviceArgs = append(serviceArgs, "--addr", *addr)
-		}
-		result, installErr := daemon.InstallLoginService(
-			exe,
-			serviceArgs,
-			daemon.CarriedEnviron(),
-			daemon.LogPath(resolvedHome),
-		)
-		if installErr != nil {
-			return installErr
-		}
-		if *asJSON {
-			return writeJSON(stdout, map[string]any{
-				"action":         "installed",
-				"definitionPath": result.DefinitionPath,
-				"loaded":         result.Loaded,
-				"note":           result.Note,
-			})
-		}
-		fmt.Fprintf(stdout, "definition: %s\n", result.DefinitionPath)
-		if result.Loaded {
-			fmt.Fprintln(stdout, "registered: yes — the daemon starts at login")
-		} else {
-			// The file exists but the platform did not accept it; saying "installed" would hide
-			// the fact that nothing will start at login.
-			fmt.Fprintln(stdout, "registered: no — the definition was written but not loaded")
-			if result.Note != "" {
-				fmt.Fprintf(stdout, "  %s\n", result.Note)
-			}
-			return fmt.Errorf("could not register the login service")
-		}
-		return nil
+		return runLoginRegistration(true, rest, stdout)
 
 	case "uninstall-service":
-		fs := flag.NewFlagSet("daemon uninstall-service", flag.ContinueOnError)
-		asJSON := fs.Bool("json", false, "output JSON")
-		if err := fs.Parse(rest); err != nil {
-			return err
-		}
-		if err := daemon.UninstallLoginService(); err != nil {
-			return err
-		}
-		if *asJSON {
-			return writeJSON(stdout, map[string]any{"action": "uninstalled"})
-		}
-		fmt.Fprintln(stdout, "login service removed")
-		return nil
+		return runLoginRegistration(false, rest, stdout)
 
 	case "service-status":
-		fs := flag.NewFlagSet("daemon service-status", flag.ContinueOnError)
-		asJSON := fs.Bool("json", false, "output JSON")
-		if err := fs.Parse(rest); err != nil {
-			return err
-		}
-		status := daemon.QueryServiceStatus()
-		if *asJSON {
-			return writeJSON(stdout, map[string]any{
-				"supported":  status.Supported,
-				"registered": status.Registered,
-				"running":    status.Running,
-				"detail":     status.Detail,
-			})
-		}
-		if !status.Supported {
-			fmt.Fprintf(stdout, "login service: unsupported (%s)\n", status.Detail)
-			return nil
-		}
-		switch {
-		case !status.Registered:
-			fmt.Fprintf(stdout, "login service: not installed (%s)\n", status.Detail)
-		case status.Running:
-			fmt.Fprintln(stdout, "login service: registered and running")
-		default:
-			fmt.Fprintf(stdout, "login service: registered but not running (%s)\n", status.Detail)
-		}
-		return nil
+		return runLoginRegistrationStatus(rest, stdout)
 
 	case "print-plist":
 		exe, _ := os.Executable()

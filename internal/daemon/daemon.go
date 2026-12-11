@@ -1,5 +1,6 @@
-// Package daemon renders and manages user-level OS service definitions
-// (macOS launchd plist and Linux systemd user unit) for the BySpace executable.
+// Package daemon owns what the BySpace executable registers on a machine, and how a running
+// daemon is found: the login registration that starts it at login, the service definitions an
+// operator can render for their own service manager, the pid lock, and the listen targets it binds.
 package daemon
 
 import (

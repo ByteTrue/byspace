@@ -2852,31 +2852,6 @@ export const zhCN: TranslationResources = {
             noPassword: "先设置访问密码，才能开放局域网连接",
           },
         },
-        service: {
-          sectionTitle: "服务托管",
-          unavailable: "连接到此主机后才能管理服务设置",
-          errorTitle: "无法更新服务设置",
-          confirmInstallTitle: "启用服务托管？",
-          confirmInstallMessage:
-            "将把 {{host}} 上的 daemon 注册到系统服务管理器，登录时自动启动。之后可通过同一开关关闭。",
-          confirmInstall: "启用",
-          confirmUninstallTitle: "停用服务托管？",
-          confirmUninstallMessage:
-            "将移除系统服务注册。daemon 当前继续运行，但不再在登录时自动启动。",
-          confirmUninstall: "停用",
-          toggle: {
-            title: "登录时启动",
-            hint: "把 daemon 交给系统服务管理器托管，终端退出后仍继续运行",
-          },
-          state: {
-            "not-installed": "未安装。daemon 从你启动它的地方运行",
-            "installed-stopped": "已安装但未运行，将在下次登录时启动",
-            "installed-running-not-this-process": "已有一个服务托管的 daemon 在运行",
-            "managed-by-service": "由服务托管。登录时启动，终端退出后不受影响",
-            unknown: "服务状态未知",
-          },
-          lingerHint: "需要启用 lingering（loginctl enable-linger），注销后服务才能继续运行",
-        },
         restart: {
           title: "重启 Daemon",
           hint: "重启 Daemon 进程。应用会自动重新连接",

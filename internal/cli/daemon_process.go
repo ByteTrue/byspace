@@ -18,7 +18,6 @@ import (
 
 	"github.com/ByteTrue/byspace/internal/daemon"
 	"github.com/ByteTrue/byspace/internal/gui"
-	"github.com/ByteTrue/byspace/internal/gui/autostart"
 	"github.com/ByteTrue/byspace/internal/home"
 	"github.com/ByteTrue/byspace/internal/selfupdate"
 	"github.com/ByteTrue/byspace/internal/server"
@@ -85,9 +84,13 @@ func runDaemonProcess(version string, args []string, stdout io.Writer) error {
 	closeServer := func() { closeOnce.Do(func() { _ = srv.Close() }) }
 	defer closeServer()
 
-	// The daemon owns the start-at-login preference; the registration itself stays in the
-	// autostart executor, which the process serving the daemon installs.
-	srv.SetStartAtLoginApplier(autostart.Set)
+	// The daemon owns the start-at-login preference and applies it as it starts: the machine
+	// follows the resolved preference from the moment the daemon runs, so a home that never wrote
+	// the setting gets the registration it reports. The registration itself is the executor's job.
+	srv.SetStartAtLoginApplier(func(enabled bool) error { return daemon.SetLoginRegistration(resolvedHome, enabled) })
+	if err := srv.ApplyStartAtLogin(); err != nil {
+		fmt.Fprintf(os.Stderr, "byspace daemon: could not apply start at login: %v\n", err)
+	}
 	stopJobs := gui.StartLocalHostJobs(resolvedHome, srv.HasActiveAgentWork)
 	defer stopJobs()
 	// The daemon ships the skills, so an installed copy can be stale after an update. This runs on
@@ -214,7 +217,6 @@ func runDaemonProcess(version string, args []string, stdout io.Writer) error {
 	}()
 
 	if tray.Available() {
-		_ = autostart.Refresh()
 		if logFile := gui.SetupDaemonLogFile(srv.HomeDir()); logFile != nil {
 			defer logFile.Close()
 		}

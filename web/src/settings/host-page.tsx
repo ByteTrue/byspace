@@ -46,7 +46,6 @@ import { ProfileDraft, TerminalProfileEditModal } from "@/settings/terminal-prof
 import { PairDeviceModal } from "@/settings/pair-device-modal";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
 import { NetworkSection } from "@/settings/network-section";
-import { DaemonServiceSection } from "@/settings/daemon-service-section";
 import { DaemonUpdateCard } from "@/settings/daemon-update-card";
 import { DaemonLifecycleSection } from "@/settings/daemon-lifecycle-section";
 import { MetadataGenerationPage } from "@/settings/metadata-generation-page";
@@ -483,7 +482,6 @@ export function HostDaemonPage({ serverId }: { serverId: string }) {
     <div className="flex flex-col">
       <HostStatusBadges serverId={serverId} />
       <HostConnectionError serverId={serverId} />
-      <DaemonServiceSection serverId={serverId} />
       <DaemonUpdateCard serverId={serverId} client={daemonClient} isConnected={isConnected} />
       <DaemonLifecycleSection serverId={serverId} />
       <SettingsSection title={t("settings.host.daemon.dangerZone")}>
@@ -567,8 +565,6 @@ export function HostSettingsPage({
       <NetworkSection serverId={serverId} />
 
       <DevicesSection serverId={serverId} />
-
-      <DaemonServiceSection serverId={serverId} />
 
       <RemoveHostSection host={host} onRemoved={onHostRemoved} />
     </div>
