@@ -138,9 +138,9 @@ func (d *recordingDaemon) answer(ctx context.Context, ws *websocket.Conn, messag
 			"state":     state,
 		})
 	case "restart_server_request":
-		d.send(ctx, ws, "status", map[string]any{"status": "restart_requested", "clientId": "", "requestId": requestID})
+		d.send(ctx, ws, "status", map[string]any{"status": "restart_requested", "connectionId": "", "requestId": requestID})
 	case "shutdown_server_request":
-		d.send(ctx, ws, "status", map[string]any{"status": "shutdown_requested", "clientId": "", "requestId": requestID})
+		d.send(ctx, ws, "status", map[string]any{"status": "shutdown_requested", "connectionId": "", "requestId": requestID})
 	}
 }
 

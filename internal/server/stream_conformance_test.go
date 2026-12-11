@@ -272,7 +272,7 @@ func TestStreamConformanceMultiStepTurn(t *testing.T) {
 	}
 	defer ws.CloseNow()
 
-	if err := ws.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","clientId":"conformance","protocolVersion":1}`)); err != nil {
+	if err := ws.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","connectionId":"conformance","protocolVersion":1}`)); err != nil {
 		t.Fatal(err)
 	}
 	readUntilSessionType(t, ctx, ws, "status", "server_info")
@@ -280,11 +280,11 @@ func TestStreamConformanceMultiStepTurn(t *testing.T) {
 	createReq, _ := json.Marshal(map[string]any{
 		"type": "session",
 		"message": map[string]any{
-			"type":            "create_agent_request",
-			"requestId":       "cc_create",
-			"clientMessageId": "client-msg-1",
-			"initialPrompt":   "what is today's date?",
-			"config":          map[string]any{"provider": "pi", "cwd": workDir},
+			"type":          "create_agent_request",
+			"requestId":     "cc_create",
+			"messageId":     "client-msg-1",
+			"initialPrompt": "what is today's date?",
+			"config":        map[string]any{"provider": "pi", "cwd": workDir},
 		},
 	})
 	if err := ws.Write(ctx, websocket.MessageText, createReq); err != nil {
@@ -330,7 +330,7 @@ func TestStreamConformanceMultiStepTurn(t *testing.T) {
 			switch itemType {
 			case "user_message":
 				userMessages++
-				if cid, ok := f.item["clientMessageId"].(string); ok {
+				if cid, ok := f.item["optimisticMessageId"].(string); ok {
 					userClientID = cid
 				}
 			case "reasoning":
@@ -392,7 +392,7 @@ func TestStreamConformanceMultiStepTurn(t *testing.T) {
 				switch itemType {
 				case "user_message":
 					userMessages++
-					if cid, ok := item["clientMessageId"].(string); ok {
+					if cid, ok := item["optimisticMessageId"].(string); ok {
 						userClientID = cid
 					}
 				case "reasoning":
@@ -435,7 +435,7 @@ func TestStreamConformanceMultiStepTurn(t *testing.T) {
 		switch itemType {
 		case "user_message":
 			userMessages++
-			if cid, ok := item["clientMessageId"].(string); ok {
+			if cid, ok := item["optimisticMessageId"].(string); ok {
 				userClientID = cid
 			}
 		case "reasoning":
@@ -456,7 +456,7 @@ func TestStreamConformanceMultiStepTurn(t *testing.T) {
 		t.Fatalf("expected the prompt rendered once, got %d user_message items", userMessages)
 	}
 	if userClientID != "client-msg-1" {
-		t.Fatalf("expected user_message to echo clientMessageId for optimistic-bubble reconciliation, got %q", userClientID)
+		t.Fatalf("expected user_message to echo optimisticMessageId for optimistic-bubble reconciliation, got %q", userClientID)
 	}
 	if !sawReasoning {
 		t.Fatal("expected a reasoning timeline item (thinking stream), got none")
@@ -549,7 +549,7 @@ esac
 		t.Fatal(err)
 	}
 	defer ws.CloseNow()
-	if err := ws.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","clientId":"exit","protocolVersion":1}`)); err != nil {
+	if err := ws.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","connectionId":"exit","protocolVersion":1}`)); err != nil {
 		t.Fatal(err)
 	}
 	readUntilSessionType(t, ctx, ws, "status", "server_info")
@@ -680,7 +680,7 @@ esac
 		t.Fatal(err)
 	}
 	defer ws.CloseNow()
-	if err := ws.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","clientId":"chief-exit","protocolVersion":1}`)); err != nil {
+	if err := ws.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","connectionId":"chief-exit","protocolVersion":1}`)); err != nil {
 		t.Fatal(err)
 	}
 	readUntilSessionType(t, ctx, ws, "status", "server_info")
@@ -768,7 +768,7 @@ done
 		t.Fatal(err)
 	}
 	defer ws.CloseNow()
-	if err := ws.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","clientId":"second","protocolVersion":1}`)); err != nil {
+	if err := ws.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","connectionId":"second","protocolVersion":1}`)); err != nil {
 		t.Fatal(err)
 	}
 	readUntilSessionType(t, ctx, ws, "status", "server_info")
@@ -776,7 +776,7 @@ done
 	createReq, _ := json.Marshal(map[string]any{
 		"type": "session",
 		"message": map[string]any{
-			"type": "create_agent_request", "requestId": "s1", "clientMessageId": "m1",
+			"type": "create_agent_request", "requestId": "s1", "messageId": "m1",
 			"config": map[string]any{"provider": "pi", "cwd": workDir},
 		},
 	})
@@ -993,7 +993,7 @@ func TestWorkspaceCreateSkipsSetupForDirectories(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer ws.CloseNow()
-	if err := ws.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","clientId":"setup","protocolVersion":1}`)); err != nil {
+	if err := ws.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","connectionId":"setup","protocolVersion":1}`)); err != nil {
 		t.Fatal(err)
 	}
 	readUntilSessionType(t, ctx, ws, "status", "server_info")
@@ -1071,7 +1071,7 @@ func TestWorkspaceCreateReportsSkippedSetup(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer ws.CloseNow()
-	if err := ws.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","clientId":"nosetup","protocolVersion":1}`)); err != nil {
+	if err := ws.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","connectionId":"nosetup","protocolVersion":1}`)); err != nil {
 		t.Fatal(err)
 	}
 	readUntilSessionType(t, ctx, ws, "status", "server_info")
@@ -1140,7 +1140,7 @@ func TestArchiveWorkspaceStopsItsAgents(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer ws.CloseNow()
-	if err := ws.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","clientId":"arch","protocolVersion":1}`)); err != nil {
+	if err := ws.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","connectionId":"arch","protocolVersion":1}`)); err != nil {
 		t.Fatal(err)
 	}
 	readUntilSessionType(t, ctx, ws, "status", "server_info")
@@ -1267,7 +1267,7 @@ func TestFileSubscriptionFiresWithoutManualPoll(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer ws.CloseNow()
-	if err := ws.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","clientId":"filesub","protocolVersion":1}`)); err != nil {
+	if err := ws.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","connectionId":"filesub","protocolVersion":1}`)); err != nil {
 		t.Fatal(err)
 	}
 	readUntilSessionType(t, ctx, ws, "status", "server_info")

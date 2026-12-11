@@ -173,7 +173,7 @@ func (c *daemonClient) dial(ctx context.Context) (*websocket.Conn, error) {
 		return nil, err
 	}
 	ws.SetReadLimit(trayReadLimit)
-	hello := `{"type":"hello","clientId":"byspace_tray","protocolVersion":1}`
+	hello := `{"type":"hello","connectionId":"byspace_tray","protocolVersion":1}`
 	if err := ws.Write(ctx, websocket.MessageText, []byte(hello)); err != nil {
 		ws.CloseNow()
 		return nil, err

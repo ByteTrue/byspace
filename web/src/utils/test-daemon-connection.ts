@@ -182,7 +182,6 @@ export async function buildClientConfig(
   const clientId = await deps.getClientId();
   const base = {
     clientId,
-    clientType: "mobile" as const,
     appVersion: deps.resolveAppVersion() ?? undefined,
     suppressSendErrors: true,
     reconnect: { enabled: false },

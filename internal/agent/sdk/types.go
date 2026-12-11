@@ -12,11 +12,13 @@ import "encoding/json"
 // (user_message, assistant_message, reasoning, tool_call).
 // Mirrors AgentTimelineItem in packages/server/src/server/agent/agent-sdk-types.ts.
 type TimelineItem struct {
-	Type            string `json:"type"`
-	Text            string `json:"text,omitempty"`
-	DurationMs      *int64 `json:"durationMs,omitempty"`
-	MessageID       string `json:"messageId,omitempty"`
-	ClientMessageID string `json:"clientMessageId,omitempty"`
+	Type       string `json:"type"`
+	Text       string `json:"text,omitempty"`
+	DurationMs *int64 `json:"durationMs,omitempty"`
+	MessageID  string `json:"messageId,omitempty"`
+	// The identity the connection gave its optimistic message; on the wire it is
+	// optimisticMessageId, next to the row's own messageId.
+	ClientMessageID string `json:"optimisticMessageId,omitempty"`
 	CallID          string `json:"callId,omitempty"`
 	Name            string `json:"name,omitempty"`
 	Status          string `json:"status,omitempty"`
@@ -129,7 +131,7 @@ func (i TimelineItem) MarshalJSON() ([]byte, error) {
 		item["messageId"] = i.MessageID
 	}
 	if i.ClientMessageID != "" {
-		item["clientMessageId"] = i.ClientMessageID
+		item["optimisticMessageId"] = i.ClientMessageID
 	}
 	return json.Marshal(item)
 }

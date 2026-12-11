@@ -129,8 +129,7 @@ async function checkChannel() {
   await channel.send(
     JSON.stringify({
       type: "hello",
-      clientId: `e2e_ts_channel_${runId}`,
-      clientType: "web",
+      connectionId: `e2e_ts_channel_${runId}`,
       protocolVersion: 1,
       capabilities: {},
     }),

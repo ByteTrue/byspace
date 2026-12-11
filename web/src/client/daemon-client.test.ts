@@ -293,7 +293,7 @@ test("delivers dedicated agent attention notifications", async () => {
   expect(notifications).toEqual([payload]);
 });
 
-test("sends hello with the client identity", async () => {
+test("sends hello with the connection identity", async () => {
   const mock = createMockTransport();
   const client = new DaemonClient({
     url: "ws://test",
@@ -310,10 +310,80 @@ test("sends hello with the client identity", async () => {
   expect(mock.sent).toHaveLength(1);
   expect(JSON.parse(assertStr(mock.sent[0]))).toEqual({
     type: "hello",
-    clientId: "hello_unit_test",
-    clientType: "cli",
+    connectionId: "hello_unit_test",
     protocolVersion: 1,
   });
+});
+
+test("sends the heartbeat named for the connection", async () => {
+  const mock = createMockTransport();
+  const client = new DaemonClient({
+    url: "ws://test",
+    clientId: "heartbeat_unit_test",
+    reconnect: { enabled: false },
+    transportFactory: () => mock.transport,
+  });
+  clients.push(client);
+
+  const connectPromise = client.connect();
+  mock.triggerOpen();
+  await connectPromise;
+
+  client.sendHeartbeat({
+    focusedAgentId: "agent-1",
+    focusedTerminalId: null,
+    lastActivityAt: "2026-12-11T10:00:00.000Z",
+    appVisible: true,
+  });
+
+  expect(parseSentFrame(mock.sent[0])).toEqual({
+    type: "connection_heartbeat",
+    focusedAgentId: "agent-1",
+    focusedTerminalId: null,
+    lastActivityAt: "2026-12-11T10:00:00.000Z",
+    appVisible: true,
+  });
+});
+
+test("sends the optimistic message identity of a create request as messageId", async () => {
+  const mock = createMockTransport();
+  const client = new DaemonClient({
+    url: "ws://test",
+    clientId: "create_unit_test",
+    reconnect: { enabled: false },
+    transportFactory: () => mock.transport,
+  });
+  clients.push(client);
+
+  const connectPromise = client.connect();
+  mock.triggerOpen();
+  await connectPromise;
+
+  const createPromise = client.createAgent({
+    provider: "codex",
+    cwd: "/tmp/project",
+    clientMessageId: "opt-1",
+    initialPrompt: "hello",
+  });
+
+  const request = parseSentFrame(mock.sent[0]);
+  expect(request).toEqual(
+    expect.objectContaining({ type: "create_agent_request", messageId: "opt-1" }),
+  );
+  expect(request).not.toHaveProperty("clientMessageId");
+
+  mock.triggerMessage(
+    wrapSessionMessage({
+      type: "status",
+      payload: {
+        status: "agent_create_failed",
+        requestId: request.requestId,
+        error: "naming test sentinel",
+      },
+    }),
+  );
+
+  await expect(createPromise).rejects.toThrow("naming test sentinel");
 });
 
 const noopLogger: Logger = {
@@ -3064,7 +3134,7 @@ test("sends explicit shutdown_server_request via shutdownServer", async () => {
       type: "status",
       payload: {
         status: "shutdown_requested",
-        clientId: "clsk_unit_test",
+        connectionId: "clsk_unit_test",
         requestId: "req-shutdown-1",
       },
     }),
@@ -3072,7 +3142,7 @@ test("sends explicit shutdown_server_request via shutdownServer", async () => {
 
   await expect(promise).resolves.toEqual({
     status: "shutdown_requested",
-    clientId: "clsk_unit_test",
+    connectionId: "clsk_unit_test",
     requestId: "req-shutdown-1",
   });
 });
@@ -3109,7 +3179,7 @@ test("restartServer remains restart-only and sends restart_server_request", asyn
       type: "status",
       payload: {
         status: "restart_requested",
-        clientId: "clsk_unit_test",
+        connectionId: "clsk_unit_test",
         reason: "settings_update",
         requestId: "req-restart-1",
       },
@@ -3118,7 +3188,7 @@ test("restartServer remains restart-only and sends restart_server_request", asyn
 
   await expect(promise).resolves.toEqual({
     status: "restart_requested",
-    clientId: "clsk_unit_test",
+    connectionId: "clsk_unit_test",
     reason: "settings_update",
     requestId: "req-restart-1",
   });

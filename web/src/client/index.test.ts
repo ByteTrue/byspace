@@ -100,10 +100,9 @@ async function connectClient(): Promise<{ client: BySpaceClient; ws: FakeWebSock
   const hello = parseSentFrame(ws.sent.at(-1));
   expect(hello).toMatchObject({
     type: "hello",
-    clientType: "cli",
     protocolVersion: 1,
   });
-  expect(hello.clientId).toEqual(expect.stringMatching(/^byspace-sdk-/));
+  expect(hello.connectionId).toEqual(expect.stringMatching(/^byspace-sdk-/));
   ws.message(
     sessionMessage({
       type: "status",

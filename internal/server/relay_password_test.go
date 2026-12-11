@@ -180,7 +180,7 @@ func TestRelayConnectionAcceptsPasswordInsideChannel(t *testing.T) {
 		t.Fatalf("password was not accepted: %s", reply)
 	}
 
-	writeEncrypted(t, conn, shared, `{"type":"hello","clientId":"remote","protocolVersion":1}`)
+	writeEncrypted(t, conn, shared, `{"type":"hello","connectionId":"remote","protocolVersion":1}`)
 	info := readEncrypted(t, conn, shared)
 	if !strings.Contains(info, `"status":"server_info"`) || !strings.Contains(info, srv.ServerID()) {
 		t.Fatalf("no server_info after authentication: %s", info)
@@ -194,7 +194,7 @@ func TestRelayConnectionRefusesHelloBeforePassword(t *testing.T) {
 	conn, shared, cleanup := relaySession(t, srv)
 	defer cleanup()
 
-	writeEncrypted(t, conn, shared, `{"type":"hello","clientId":"remote","protocolVersion":1}`)
+	writeEncrypted(t, conn, shared, `{"type":"hello","connectionId":"remote","protocolVersion":1}`)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	_, _, err := conn.Read(ctx)
@@ -261,7 +261,7 @@ func TestRelayConnectionAcceptsHelloBatchedAfterPassword(t *testing.T) {
 
 	hello, _ := json.Marshal(map[string]any{
 		"type":            "hello",
-		"clientId":        "batched",
+		"connectionId":    "batched",
 		"protocolVersion": WSProtocolVersion,
 	})
 	writeEncrypted(t, conn, shared, passwordFrame("correct"))

@@ -83,7 +83,7 @@ func dialUpdateSession(t *testing.T, srv *Server) (context.Context, *websocket.C
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = ws.CloseNow() })
-	_ = ws.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","clientId":"cli_update","protocolVersion":1}`))
+	_ = ws.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","connectionId":"cli_update","protocolVersion":1}`))
 	_ = readUntilSessionType(t, ctx, ws, "status", "server_info")
 	return ctx, ws
 }

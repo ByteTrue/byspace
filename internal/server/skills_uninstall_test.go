@@ -64,7 +64,7 @@ func TestUninstallRecordsEmptySelectionSoStartupDoesNotReinstall(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = ws.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","clientId":"cli_skills","protocolVersion":1}`))
+	_ = ws.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","connectionId":"cli_skills","protocolVersion":1}`))
 	_ = readUntilSessionType(t, ctx, ws, "status", "server_info")
 
 	frame, _ := json.Marshal(map[string]any{"type": "session", "message": map[string]any{

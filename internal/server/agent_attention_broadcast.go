@@ -9,7 +9,7 @@ import (
 	"github.com/ByteTrue/byspace/internal/store"
 )
 
-// recordClientPresence keeps what a client_heartbeat says about its sender.
+// recordClientPresence keeps what a connection_heartbeat says about its sender.
 func (s *Server) recordClientPresence(sink frameSink, appVisible bool, focusedAgentID, focusedTerminalID *string, lastActivityAt string) {
 	presence := attention.ClientPresence{AppVisible: appVisible}
 	if focusedAgentID != nil {

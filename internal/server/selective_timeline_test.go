@@ -42,7 +42,7 @@ func helloFrame(t *testing.T) []byte {
 	t.Helper()
 	envelope := map[string]any{
 		"type":            "hello",
-		"clientId":        "c1",
+		"connectionId":    "c1",
 		"protocolVersion": WSProtocolVersion,
 	}
 	raw, err := json.Marshal(envelope)

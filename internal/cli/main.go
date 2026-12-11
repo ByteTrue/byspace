@@ -1525,7 +1525,7 @@ func dialDaemonWSAt(ctx context.Context, addr string) (*websocket.Conn, error) {
 	}
 	ws.SetReadLimit(64 * 1024 * 1024)
 
-	hello := fmt.Sprintf(`{"type":"hello","clientId":%q,"protocolVersion":1}`, cliClientKey(homeDirForClientID()))
+	hello := fmt.Sprintf(`{"type":"hello","connectionId":%q,"protocolVersion":1}`, cliClientKey(homeDirForClientID()))
 	if err := ws.Write(ctx, websocket.MessageText, []byte(hello)); err != nil {
 		ws.CloseNow()
 		return nil, err
@@ -1708,7 +1708,7 @@ func dialUnixSocket(ctx context.Context, socketPath string) (*websocket.Conn, er
 	}
 	ws.SetReadLimit(64 * 1024 * 1024)
 
-	hello := fmt.Sprintf(`{"type":"hello","clientId":%q,"protocolVersion":1}`, cliClientKey(homeDirForClientID()))
+	hello := fmt.Sprintf(`{"type":"hello","connectionId":%q,"protocolVersion":1}`, cliClientKey(homeDirForClientID()))
 	if err := ws.Write(ctx, websocket.MessageText, []byte(hello)); err != nil {
 		ws.CloseNow()
 		return nil, err

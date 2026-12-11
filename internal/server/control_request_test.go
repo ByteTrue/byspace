@@ -33,7 +33,7 @@ func TestControlRequestIsAckedAndReachesTheProcessOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer ws.CloseNow()
-	_ = ws.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","clientId":"cli_control","protocolVersion":1}`))
+	_ = ws.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","connectionId":"cli_control","protocolVersion":1}`))
 	_ = readUntilSessionType(t, ctx, ws, "status", "server_info")
 
 	for _, tc := range []struct {

@@ -238,7 +238,7 @@ func TestServerDirectWebSocketAndPiAgentLifecycle(t *testing.T) {
 	defer ws.CloseNow()
 
 	// 1. Send hello -> receive server_info
-	hello := `{"type":"hello","clientId":"cli_test","protocolVersion":1}`
+	hello := `{"type":"hello","connectionId":"cli_test","protocolVersion":1}`
 	if err := ws.Write(ctx, websocket.MessageText, []byte(hello)); err != nil {
 		t.Fatal(err)
 	}
@@ -398,7 +398,7 @@ func TestServerOverRelayE2EEHandshake(t *testing.T) {
 	}
 
 	// Send encrypted BySpace hello
-	plainHello := []byte(`{"type":"hello","clientId":"remote_mobile","protocolVersion":1}`)
+	plainHello := []byte(`{"type":"hello","connectionId":"remote_mobile","protocolVersion":1}`)
 	cipherHello, _ := e2ee.Encrypt(sharedKey, plainHello)
 	b64Hello := base64.StdEncoding.EncodeToString(cipherHello)
 	if err := cliWS.Write(ctx, websocket.MessageText, []byte(b64Hello)); err != nil {
@@ -468,7 +468,7 @@ func TestServerFileExplorerPiSessionImportAndTerminalRPC(t *testing.T) {
 	}
 	defer ws.CloseNow()
 
-	_ = ws.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","clientId":"cli_2","protocolVersion":1}`))
+	_ = ws.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","connectionId":"cli_2","protocolVersion":1}`))
 	_ = readUntilSessionType(t, ctx, ws, "status", "server_info")
 
 	// 1. File explorer read file

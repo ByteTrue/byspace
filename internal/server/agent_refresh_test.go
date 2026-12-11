@@ -31,7 +31,7 @@ func TestRefreshAgentRestartsLoadedProviderAndPreservesTimeline(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer ws.CloseNow()
-	if err := ws.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","clientId":"refresh-test","protocolVersion":1}`)); err != nil {
+	if err := ws.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","connectionId":"refresh-test","protocolVersion":1}`)); err != nil {
 		t.Fatal(err)
 	}
 	_ = readUntilSessionType(t, ctx, ws, "status", "server_info")

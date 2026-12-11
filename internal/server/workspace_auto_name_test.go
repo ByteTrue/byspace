@@ -316,10 +316,10 @@ func TestAutoNameBlankAgentFirstMessageNamesTabAndWorktreeBranch(t *testing.T) {
 
 	sendSink := &recordingSink{}
 	sendRaw, _ := json.Marshal(map[string]any{
-		"requestId":       "msg_1",
-		"agentId":         agent.ID,
-		"clientMessageId": "cm_1",
-		"text":            "Build invoice PDF export endpoint",
+		"requestId": "msg_1",
+		"agentId":   agent.ID,
+		"messageId": "cm_1",
+		"text":      "Build invoice PDF export endpoint",
 	})
 	srv.handleSendAgentMessage(context.Background(), sendSink, sendRaw)
 

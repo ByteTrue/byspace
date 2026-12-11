@@ -341,7 +341,6 @@ export interface DaemonClientConfig {
   providerSnapshots?: "wire";
   url: string;
   clientId: string;
-  clientType?: "mobile" | "browser" | "cli" | "mcp" | "hub";
   appVersion?: string;
   runtimeGeneration?: number | null;
   password?: string;
@@ -1946,7 +1945,7 @@ export class DaemonClient {
     appVisible: boolean;
   }): void {
     this.sendSessionMessage({
-      type: "client_heartbeat",
+      type: "connection_heartbeat",
       focusedAgentId: params.focusedAgentId,
       focusedTerminalId: params.focusedTerminalId ?? null,
       lastActivityAt: params.lastActivityAt,
@@ -2578,7 +2577,7 @@ export class DaemonClient {
       ...(options.callerAgentId !== undefined ? { callerAgentId: options.callerAgentId } : {}),
       ...(options.initialPrompt !== undefined ? { initialPrompt: options.initialPrompt } : {}),
       idempotencyKey: options.idempotencyKey,
-      ...(options.clientMessageId ? { clientMessageId: options.clientMessageId } : {}),
+      ...(options.clientMessageId ? { messageId: options.clientMessageId } : {}),
       ...(options.outputSchema ? { outputSchema: options.outputSchema } : {}),
       ...(options.images && options.images.length > 0 ? { images: options.images } : {}),
       ...(options.attachments && options.attachments.length > 0
@@ -5516,8 +5515,7 @@ export class DaemonClient {
     try {
       this.sendJsonMessage("hello", "hello", {
         type: "hello",
-        clientId: this.config.clientId,
-        clientType: this.config.clientType ?? "cli",
+        connectionId: this.config.clientId,
         protocolVersion: 1,
         ...(this.config.appVersion ? { appVersion: this.config.appVersion } : {}),
       });

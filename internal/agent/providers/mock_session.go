@@ -664,7 +664,7 @@ func toTimelineItem(item map[string]any) sdk.TimelineItem {
 // startTurn runs one scripted turn.
 //
 // Order matters and mirrors node: user message, then turn_started, then reasoning and text deltas, then
-// completion. The client merges its optimistic bubble on the user message's clientMessageId, and treats
+// completion. The client merges its optimistic bubble on the user message's optimisticMessageId, and treats
 // turn_started as the moment the run is legitimately in progress.
 func (s *MockSession) startTurn(ctx context.Context, message string) error {
 	profile := ResolveMockModel(s.modelID)

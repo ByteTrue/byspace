@@ -14,7 +14,6 @@ export async function loadDaemonClientConstructor<ClientConfig, ClientInstance>(
 interface E2EDaemonClientConfig {
   url: string;
   clientId: string;
-  clientType: "cli";
   appVersion?: string;
   password?: string;
   webSocketFactory?: NodeWebSocketFactory;
@@ -44,7 +43,6 @@ export async function connectDaemonClient<ClientInstance extends { connect(): Pr
   const client = new ClientCtor({
     url: resolveDaemonWsUrl(options.port),
     clientId: `${options.clientIdPrefix}-${randomUUID()}`,
-    clientType: "cli",
     appVersion: options.appVersion ?? loadAppVersion(),
     ...(options.password ? { password: options.password } : {}),
     webSocketFactory: createNodeWebSocketFactory(),

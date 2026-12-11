@@ -889,7 +889,9 @@ export const AgentTimelineItemPayloadSchema: z.ZodType<AgentTimelineItem, unknow
     type: z.literal("user_message"),
     text: z.string(),
     messageId: z.string().optional(),
-    clientMessageId: z.string().optional(),
+    // The identity the connection gave its optimistic message; the row's own messageId is the
+    // canonical one a rewind targets.
+    optimisticMessageId: z.string().optional(),
   }),
   z.object({
     type: z.literal("assistant_message"),
@@ -1752,7 +1754,8 @@ export const CreateAgentRequestMessageSchema = z.object({
   callerAgentId: z.string().optional(),
   worktreeName: z.string().optional(),
   initialPrompt: z.string().optional(),
-  clientMessageId: z.string().optional(),
+  // The identity the connection gives its optimistic message.
+  messageId: z.string().optional(),
   outputSchema: z.record(z.string(), z.unknown()).optional(),
   images: z.array(ImageAttachmentSchema).optional(),
   attachments: AgentAttachmentsSchema,
@@ -2759,8 +2762,8 @@ export const ClearAgentAttentionMessageSchema = z.object({
   requestId: z.string().optional(),
 });
 
-export const ClientHeartbeatMessageSchema = z.object({
-  type: z.literal("client_heartbeat"),
+export const ConnectionHeartbeatMessageSchema = z.object({
+  type: z.literal("connection_heartbeat"),
   focusedAgentId: z.string().nullable(),
   // Which terminal the client is focused on; null when none.
   focusedTerminalId: z.string().nullable().optional().default(null),
@@ -3208,7 +3211,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   FileDownloadTokenRequestSchema,
   FileUploadRequestSchema,
   ClearAgentAttentionMessageSchema,
-  ClientHeartbeatMessageSchema,
+  ConnectionHeartbeatMessageSchema,
   PingMessageSchema,
   ListCommandsRequestSchema,
   RegisterPushTokenMessageSchema,
@@ -3362,14 +3365,14 @@ export const AgentRefreshedStatusPayloadSchema = z
 
 export const RestartRequestedStatusPayloadSchema = z.object({
   status: z.literal("restart_requested"),
-  clientId: z.string(),
+  connectionId: z.string(),
   reason: z.string().optional(),
   requestId: z.string(),
 });
 
 export const ShutdownRequestedStatusPayloadSchema = z.object({
   status: z.literal("shutdown_requested"),
-  clientId: z.string(),
+  connectionId: z.string(),
   requestId: z.string(),
 });
 
@@ -6459,7 +6462,7 @@ export type ClearAgentAttentionMessage = z.infer<typeof ClearAgentAttentionMessa
 export type ClearAgentAttentionResponseMessage = z.infer<
   typeof ClearAgentAttentionResponseMessageSchema
 >;
-export type ClientHeartbeatMessage = z.infer<typeof ClientHeartbeatMessageSchema>;
+export type ConnectionHeartbeatMessage = z.infer<typeof ConnectionHeartbeatMessageSchema>;
 export type ListCommandsRequest = z.infer<typeof ListCommandsRequestSchema>;
 export type ListCommandsResponse = z.infer<typeof ListCommandsResponseSchema>;
 export type RegisterPushTokenMessage = z.infer<typeof RegisterPushTokenMessageSchema>;
@@ -6525,8 +6528,7 @@ export const WSPongMessageSchema = z.object({
 
 export const WSHelloMessageSchema = z.object({
   type: z.literal("hello"),
-  clientId: z.string().min(1),
-  clientType: z.enum(["mobile", "browser", "cli", "mcp", "hub"]),
+  connectionId: z.string().min(1),
   protocolVersion: z.number().int(),
   appVersion: z.string().optional(),
 });

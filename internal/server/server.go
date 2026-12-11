@@ -259,9 +259,9 @@ type Server struct {
 	// never runs git per row and a branch switch still reaches the client.
 	checkoutGitRuntimes map[string]map[string]any
 	// submittedPromptSeqs remembers which timeline row this daemon wrote for each submitted prompt,
-	// keyed by agent then clientMessageId. The provider echoes the prompt as a second row carrying
-	// the same client id, and some providers reuse it as their own message id, so the seq is the
-	// only thing that tells the two apart.
+	// keyed by agent then the optimistic message identity. The provider echoes the prompt as a second
+	// row carrying the same identity, and some providers reuse it as their own message id, so the seq
+	// is the only thing that tells the two apart.
 	submittedPromptMu   sync.Mutex
 	submittedPromptSeqs map[string]map[string]int
 	// skillsQueue applies skills commands in arrival order. Each one takes a snapshot of the skills
@@ -351,7 +351,7 @@ type Server struct {
 	// relayUseTLS mirrors --relay-use-tls, which the stored config cannot express for a
 	// flag-only endpoint.
 	relayUseTLS bool
-	// clientPresence is what each connected client last reported in client_heartbeat: whether
+	// clientPresence is what each connected connection last reported in connection_heartbeat: whether
 	// the app is visible, what it is focused on, when the user last acted. The attention policy
 	// picks from it the one client that shows an in-app notification, or none and a push.
 	clientPresence map[frameSink]attention.ClientPresence
@@ -1332,7 +1332,7 @@ func (s *Server) ensureTerminalSlot(slot uint8, sink frameSink) *terminal.Sessio
 func (s *Server) handleTextFrame(ctx context.Context, sink frameSink, raw []byte) {
 	var envelope struct {
 		Type            string          `json:"type"`
-		ClientID        string          `json:"clientId"`
+		ConnectionID    string          `json:"connectionId"`
 		ProtocolVersion int             `json:"protocolVersion"`
 		AppVersion      string          `json:"appVersion"`
 		Message         json.RawMessage `json:"message"`
@@ -1356,7 +1356,7 @@ func (s *Server) handleTextFrame(ctx context.Context, sink frameSink, raw []byte
 			_ = sink.Close(wsCloseIncompatibleProto, "Incompatible protocol version")
 			return
 		}
-		if strings.TrimSpace(envelope.ClientID) == "" {
+		if strings.TrimSpace(envelope.ConnectionID) == "" {
 			_ = sink.Close(wsCloseInvalidHello, "Invalid hello")
 			return
 		}
@@ -1522,7 +1522,7 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 			"serverSentAt":     now,
 		})
 
-	case "client_heartbeat":
+	case "connection_heartbeat":
 		// The heartbeat carries which terminal the user is looking at. Node clears that
 		// terminal's attention here, and that is what makes the tab's badge disappear once it is
 		// on screen; ignoring the message left a focused terminal flagged forever.
@@ -2599,13 +2599,13 @@ func (s *Server) handleFetchAgents(ctx context.Context, sink frameSink, reqType 
 
 func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var req struct {
-		RequestID       string  `json:"requestId"`
-		WorkspaceID     string  `json:"workspaceId"`
-		InitialPrompt   *string `json:"initialPrompt"`
-		ClientMessageID string  `json:"clientMessageId"`
-		IdempotencyKey  string  `json:"idempotencyKey"`
-		CallerAgentID   string  `json:"callerAgentId"`
-		WorktreeName    string  `json:"worktreeName"`
+		RequestID      string  `json:"requestId"`
+		WorkspaceID    string  `json:"workspaceId"`
+		InitialPrompt  *string `json:"initialPrompt"`
+		MessageID      string  `json:"messageId"`
+		IdempotencyKey string  `json:"idempotencyKey"`
+		CallerAgentID  string  `json:"callerAgentId"`
+		WorktreeName   string  `json:"worktreeName"`
 		// Worktree is the structured intent: branch off a new branch, check out an existing one,
 		// or check out a change request. `worktreeName` is the simple form; this is the one the UI
 		// uses, and ignoring it meant every worktree agent landed on the default branch.
@@ -2989,7 +2989,7 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 				return
 			}
 		}
-		initialClientMessageID := normalizeClientMessageID(req.ClientMessageID)
+		initialClientMessageID := normalizeClientMessageID(req.MessageID)
 		mp.session.SetNextClientMessageID(initialClientMessageID)
 		createdImages := make([]pi.ImageContent, 0, len(req.Images))
 		for _, img := range req.Images {
@@ -3049,7 +3049,6 @@ func (s *Server) handleSendAgentMessage(ctx context.Context, sink frameSink, raw
 		Text               string `json:"text"`
 		Prompt             string `json:"prompt"`
 		MessageID          string `json:"messageId"`
-		ClientMessageID    string `json:"clientMessageId"`
 		ActiveTurnBehavior string `json:"activeTurnBehavior"`
 		Images             []struct {
 			Data     string `json:"data"`
@@ -3062,12 +3061,9 @@ func (s *Server) handleSendAgentMessage(ctx context.Context, sink frameSink, raw
 	if text == "" {
 		text = req.Prompt
 	}
-	clientMsgID := req.MessageID
-	if clientMsgID == "" {
-		// A whitespace-only id is absent, not an id: two messages carrying " " would collide and one
-		// would be dropped as a duplicate of the other.
-		clientMsgID = resolveClientMessageID(req.ClientMessageID, newMessageID())
-	}
+	// A whitespace-only id is absent, not an id: two messages carrying " " would collide and one
+	// would be dropped as a duplicate of the other.
+	clientMsgID := resolveClientMessageID(req.MessageID, newMessageID())
 
 	images := make([]pi.ImageContent, 0, len(req.Images))
 	for _, img := range req.Images {

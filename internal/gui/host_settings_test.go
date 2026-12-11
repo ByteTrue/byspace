@@ -28,7 +28,7 @@ func trayHostConfig(t *testing.T, addr string) map[string]any {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = ws.CloseNow() })
-	if err := ws.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","clientId":"gui_settings","protocolVersion":1}`)); err != nil {
+	if err := ws.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","connectionId":"gui_settings","protocolVersion":1}`)); err != nil {
 		t.Fatal(err)
 	}
 	for {

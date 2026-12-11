@@ -487,7 +487,6 @@ export function createBySpaceClient(config: BySpaceClientConfig): BySpaceClient 
   const daemonClient = new DaemonClient({
     ...config,
     clientId: config.clientId ?? createGeneratedClientId(),
-    clientType: "cli",
   });
   return {
     ...createBySpaceApi(daemonClient),

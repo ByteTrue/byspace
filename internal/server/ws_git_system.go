@@ -1772,13 +1772,13 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 			status = "restart_requested"
 		}
 		// Acknowledge before the owner takes the socket down: the client's restart flow waits for
-		// this status. `clientId` is required by the schema and empty because the frame is for this
+		// this status. `connectionId` is required by the schema and empty because the frame is for this
 		// connection; the request used to sit in a channel nobody read, so the button did nothing.
 		_ = sendSessionMsg(ctx, sink, "status", map[string]any{
-			"status":    status,
-			"clientId":  "",
-			"requestId": controlReq.RequestID,
-			"reason":    reason,
+			"status":       status,
+			"connectionId": "",
+			"requestId":    controlReq.RequestID,
+			"reason":       reason,
 		})
 		fmt.Fprintf(os.Stderr, "daemon control: %s\n", reason)
 		s.requestControl(ControlRequest{Restart: restart, Reason: reason})

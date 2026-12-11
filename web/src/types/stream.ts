@@ -1511,7 +1511,7 @@ function reduceTimelineEvent(
           timestamp,
           source,
           item.messageId,
-          item.clientMessageId,
+          item.optimisticMessageId,
           timelineCursor,
           event.turnId,
         ),
@@ -1679,7 +1679,7 @@ function applyTimelineTurnId(
   event: Extract<AgentStreamEventPayload, { type: "timeline" }>,
 ): StreamItem[] {
   const clientMessageId =
-    event.item.type === "user_message" ? event.item.clientMessageId : undefined;
+    event.item.type === "user_message" ? event.item.optimisticMessageId : undefined;
   if (clientMessageId) {
     return reconcileCanonicalUserTurnMembership(items, clientMessageId, event.turnId);
   }
@@ -2095,7 +2095,7 @@ function applyCanonicalUserMessageEvent(params: {
       event.item.messageId ??
       createUniqueTimelineId([...tail, ...head], "user", normalized.chunk.trim(), timestamp),
     messageId: event.item.messageId,
-    clientMessageId: event.item.clientMessageId,
+    clientMessageId: event.item.optimisticMessageId,
     turnId: event.turnId,
     timelineCursor,
     text: normalized.chunk,

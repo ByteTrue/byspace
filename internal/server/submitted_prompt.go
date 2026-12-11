@@ -18,13 +18,14 @@ import (
 // that: a timeline fetch taken right after submitting had no `user_message` row at all, and rewind
 // had no way to tell "the provider has not acknowledged this yet" from "no such message".
 //
-// The row carries the client's message id in both messageId and clientMessageId, exactly like Node:
-// the client matches echoes on clientMessageId, and the rewind trigger needs a messageId to target.
+// The row carries the connection's message id in both messageId and optimisticMessageId, exactly like
+// Node: the client matches echoes on optimisticMessageId, and the rewind trigger needs a messageId to
+// target.
 const submittedPromptRowType = "user_message"
 
 // submittedPromptSeqs records, per agent, the seq of the row this daemon wrote for each submitted
 // prompt. It is what separates the daemon's row from the provider's echo: both carry the same
-// clientMessageId, and only the seq tells them apart, because some providers reuse the client id as
+// optimisticMessageId, and only the seq tells them apart, because some providers reuse that id as
 // their own message id (pi does) and the ids alone cannot distinguish the two rows.
 func (s *Server) recordSubmittedPromptSeq(agentID, clientMessageID string, seq int) {
 	s.submittedPromptMu.Lock()
@@ -73,7 +74,7 @@ func storeSubmittedPromptRow(session providers.ManagedSession, clientMessageID, 
 
 // submittedPromptAcknowledged reports whether the provider has echoed a submitted prompt back.
 //
-// The echo is a second user_message row for the same clientMessageId. Its message id cannot be used
+// The echo is a second user_message row for the same optimisticMessageId. Its message id cannot be used
 // to tell it apart — pi reuses the client id as the provider id — so the two rows are separated by
 // the seq this daemon recorded when it wrote its own. Without a recorded seq the prompt was not
 // submitted through this process, and a row that exists is whatever the provider reported.

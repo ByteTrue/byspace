@@ -47,7 +47,7 @@ func TestProjectIconRevisionsAndEffectiveIcon(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer ws.CloseNow()
-	_ = ws.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","clientId":"cli_icons","protocolVersion":1}`))
+	_ = ws.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","connectionId":"cli_icons","protocolVersion":1}`))
 	_ = readUntilSessionType(t, ctx, ws, "status", "server_info")
 	send := func(message map[string]any) {
 		t.Helper()

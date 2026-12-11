@@ -55,7 +55,7 @@ var InboundPermission = map[string][]string{
 	"checkout_status_request":                       {"workspace.read"},
 	"checkout_switch_branch_request":                {"workspace.write"},
 	"clear_agent_attention":                         {"workspace.write"},
-	"client_heartbeat":                              {"workspace.read"},
+	"connection_heartbeat":                          {"workspace.read"},
 	"close_items_request":                           {"workspace.manage"},
 	"create_agent_request":                          {"workspace.write"},
 	"create_byspace_worktree_request":               {"workspace.manage"},
