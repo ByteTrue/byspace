@@ -97,6 +97,49 @@ func NewUpdateCore(version string, executable func() (string, error)) *UpdateCor
 	return &UpdateCore{version: version, executable: executable, phase: UpdatePhaseIdle}
 }
 
+// CheckDue reports whether the daemon's own periodic check is due, and records the check when it
+// is. The interval is the daemon's preference, read on every pass; what a check does to this
+// state belongs here, so the cadence never reaches into it.
+func (c *UpdateCore) CheckDue(now time.Time, interval time.Duration) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.lastCheckAt.IsZero() && now.Sub(c.lastCheckAt) < interval {
+		return false
+	}
+	c.lastCheckAt = now
+	return true
+}
+
+// RestartHandoffDue reports whether a pending restart may be handed to the process owner now, and
+// marks it handed off when it may. busy and quiet are what the idle watcher observed — work in
+// progress, and output inside the settle window — and window is how long nothing may be busy
+// before a restart goes through. The decision is taken here, under the lock that owns
+// pendingRestart, so a restart is handed off exactly once.
+func (c *UpdateCore) RestartHandoffDue(now time.Time, window time.Duration, busy, quiet bool) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if busy {
+		c.lastBusyAt = now
+	}
+	settled := !busy && !quiet && (c.lastBusyAt.IsZero() || now.Sub(c.lastBusyAt) >= window)
+	if !settled || !c.pendingRestart || c.restartHandedOff {
+		return false
+	}
+	c.restartHandedOff = true
+	return true
+}
+
+// HandoffReason says what the successor will be running: an installed update, or the
+// configuration the running process cannot pick up. The owner logs it before it goes away.
+func (c *UpdateCore) HandoffReason() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.installed != "" {
+		return "restarting into the installed update"
+	}
+	return "restarting to apply a configuration change"
+}
+
 func (s *Server) handleDaemonUpdateGetState(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var req struct {
 		RequestID string `json:"requestId"`

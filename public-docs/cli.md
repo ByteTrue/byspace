@@ -283,12 +283,12 @@ The global `--host` option accepts either a local target (`host:port`, a unix so
 Get an offer URL from the daemon you want to control:
 
 ```bash
-byspace daemon pair          # asks before enabling relay, then prints the QR and link
-byspace daemon pair --relay  # enables relay without prompting
-byspace daemon pair --json   # structured output; never prompts
+byspace pair                    # prints the QR code and the pairing link
+byspace pair --no-qr            # prints only the link
+byspace pair --relay host:port  # mints the offer against that relay instead of asking the daemon
 ```
 
-Relay is off for new installations. In non-interactive or JSON mode, a disabled relay returns a `RELAY_DISABLED` error; pass `--relay` to provide explicit consent. Relay pairing is end-to-end encrypted. See [Security](/docs/security).
+Relay is off for new installations: enable it with `byspace onboard --relay`, or from **Settings → your host → Pair a device**. `byspace pair` prints an offer for the daemon as it is configured and does not enable the relay. Relay pairing is end-to-end encrypted. See [Security](/docs/security).
 
 Use it from anywhere:
 

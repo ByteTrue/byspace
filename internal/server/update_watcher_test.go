@@ -667,3 +667,52 @@ func TestAnInstallAfterAHandedOffRestartAsksAgain(t *testing.T) {
 	installUpdate(t, ctx, ws)
 	requireRestartHandoff(t, srv)
 }
+
+// A prompt the daemon has admitted but has not handed to the provider yet is work in progress:
+// the provider has started no turn, so nothing else would hold the restart, and the message would
+// go away with the process.
+func TestIdleWatcherWaitsWhileAPromptIsAdmittedButNotHandedOff(t *testing.T) {
+	startUpdateFeed(t, "0.20.3", []byte("new-binary-0.20.3"))
+	srv, clock := newUpdateWatchDaemon(t, "0.20.2")
+	ctx, ws := dialUpdateSession(t, srv)
+	setUpdatePreferences(t, ctx, ws, map[string]any{"autoCheck": false})
+
+	newWatchSession(t, srv, "agent_watch")
+	mp, err := srv.admitPrompt("agent_watch")
+	if err != nil {
+		t.Fatal(err)
+	}
+	installUpdate(t, ctx, ws)
+	srv.StartUpdateWatcher()
+
+	clock.Advance(3 * time.Hour)
+	requireNoRestartHandoff(t, srv)
+
+	srv.releasePromptAdmission(mp)
+	clock.Advance(11 * time.Second)
+	requireRestartHandoff(t, srv)
+}
+
+// A worktree setup runs the project's own commands. Nothing else reports it as busy, so a restart
+// in the middle of one would leave a half-provisioned worktree behind.
+func TestIdleWatcherWaitsWhileAWorkspaceSetupIsRunning(t *testing.T) {
+	startUpdateFeed(t, "0.20.3", []byte("new-binary-0.20.3"))
+	srv, clock := newUpdateWatchDaemon(t, "0.20.2")
+	ctx, ws := dialUpdateSession(t, srv)
+	setUpdatePreferences(t, ctx, ws, map[string]any{"autoCheck": false})
+
+	srv.setupRunsMu.Lock()
+	srv.setupRuns = map[string]*workspaceSetupRun{"ws_watch": {done: make(chan struct{})}}
+	srv.setupRunsMu.Unlock()
+	installUpdate(t, ctx, ws)
+	srv.StartUpdateWatcher()
+
+	clock.Advance(3 * time.Hour)
+	requireNoRestartHandoff(t, srv)
+
+	srv.setupRunsMu.Lock()
+	delete(srv.setupRuns, "ws_watch")
+	srv.setupRunsMu.Unlock()
+	clock.Advance(11 * time.Second)
+	requireRestartHandoff(t, srv)
+}

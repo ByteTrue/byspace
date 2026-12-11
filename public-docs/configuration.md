@@ -215,7 +215,7 @@ Set the persisted value in `config.json`:
 }
 ```
 
-`BYSPACE_RELAY_ENABLED=true|false` overrides the persisted value for that daemon launch. The matching `byspace daemon start --relay` and `--no-relay` flags have the same authority. Remove the launch override before changing relay from BySpace Desktop or `byspace daemon pair --relay`.
+`BYSPACE_RELAY_ENDPOINT` overrides `daemon.relay.endpoint` for that daemon launch, as does `byspace daemon start --relay <host:port>`. Relay enablement has no environment override: `byspace onboard --relay` and `--no-relay` write `daemon.relay.enabled`, and BySpace Desktop writes the same setting.
 
 ## Common env vars
 
@@ -223,7 +223,7 @@ Set the persisted value in `config.json`:
 - `BYSPACE_HOST`, set the daemon target for CLI commands
 - `BYSPACE_PASSWORD`, on the daemon, the password to require (plaintext, hashed at startup); on the CLI, the password used to connect when the host URI doesn't include one
 - `BYSPACE_LISTEN`, override `daemon.listen`
-- `BYSPACE_RELAY_ENABLED`, enable or disable the outbound relay for this daemon launch
+- `BYSPACE_RELAY_ENDPOINT`, override `daemon.relay.endpoint` for this daemon launch
 - `BYSPACE_HOSTNAMES`, override/extend `daemon.hostnames`
 - `BYSPACE_ALLOWED_HOSTS`, deprecated alias for `BYSPACE_HOSTNAMES`
 - `BYSPACE_TRUSTED_PROXIES`, configure trusted reverse proxy ranges for `X-Forwarded-*` headers

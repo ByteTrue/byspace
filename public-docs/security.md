@@ -25,7 +25,7 @@ Clients connect to the daemon over WebSocket. There are two ways to establish th
 
 The relay is the simplest way to connect from your phone. It requires no VPN setup, no port forwarding, and no firewall configuration. The daemon can stay bound to localhost or a socket file, it connects _outbound_ to the relay, and your phone meets it there. The relay routes ciphertext and cannot read your content; the full threat model is in [SECURITY.md](https://github.com/ByteTrue/byspace/blob/main/SECURITY.md).
 
-Relay is off on new installations. When you pair a device from `byspace`, `byspace daemon pair`, or BySpace Desktop, BySpace asks before enabling it. Choosing not to enable relay leaves the daemon available for direct TCP, Tailscale, or other VPN connections and does not create a pairing QR code. Use `--relay` with the CLI pairing or startup command to opt in without an interactive prompt.
+Relay is off on new installations. Turn it on explicitly: **Enable relay** in **Settings → your host → Pair a device**, or `byspace onboard --relay` on the daemon machine. Leaving it off keeps the daemon available for direct TCP, Tailscale, or other VPN connections. `byspace pair` prints a pairing offer for the daemon as it is configured and does not enable the relay.
 
 > **The relay is designed to be untrusted.** All traffic between your phone and daemon is end-to-end encrypted. The relay server cannot read your messages, see your code, or modify traffic without detection. Even if the relay is compromised, your data remains protected.
 

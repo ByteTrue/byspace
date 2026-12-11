@@ -292,6 +292,11 @@ func (s *Server) HasActiveAgentWork() bool {
 		if record.LastStatus == "running" {
 			return true
 		}
+		// A prompt the daemon admitted and has not handed to the provider yet has no turn and no
+		// status to show, so the admission is the only thing that says work is in flight.
+		if mp.admittedPrompts > 0 {
+			return true
+		}
 		if mp.session != nil && len(mp.session.PendingPermissions()) > 0 {
 			return true
 		}

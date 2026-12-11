@@ -31,7 +31,7 @@ Establish two facts:
    - direct LAN, VPN, or Tailscale connection
    - daemon-served web UI
 
-Use **Settings → About** to compare the app version with each connected host. For the affected host, open **Settings → your host → Overview → Full status**. On the daemon machine, `byspace daemon status --json` reports facts such as server ID, hostname, version, home, listen address, process owner, and log path.
+Use **Settings → About** to compare the app version with each connected host. For the affected host, open **Settings → your host → Overview → Full status**. On the daemon machine, `byspace daemon status` reports whether the daemon is running, its address, server ID and version, plus update, provider and relay status. Hostname, process owner and log path are in **Full status**.
 
 Record which host the user is viewing and which machine or container runs it. A local `byspace daemon status` describes the daemon for that CLI's local `BYSPACE_HOME`; it may not be the remote host visible in the app.
 
@@ -51,11 +51,11 @@ Use the smallest relevant read-only checks:
 
 ```bash
 byspace --version
-byspace daemon status --json
+byspace daemon status
 byspace provider diagnostic <provider> --json
 ```
 
-Use the status-reported home, listen address, and log path for further checks. Probe `http://127.0.0.1:6777/api/health` or read `~/.byspace/daemon.log` only when those values match the affected daemon. Do not restart the daemon, edit config, update software, or expose a network listener without the user's explicit permission. A daemon restart can interrupt the agent doing the diagnosis.
+Use the home and listen address `byspace daemon status` reports for further checks; the log is `$BYSPACE_HOME/daemon.log`. Probe `http://127.0.0.1:6777/api/health` or read `~/.byspace/daemon.log` only when those values match the affected daemon. Do not restart the daemon, edit config, update software, or expose a network listener without the user's explicit permission. A daemon restart can interrupt the agent doing the diagnosis.
 
 For a missing provider or `command not found`, run `byspace provider diagnostic <provider>` against the affected host, or open **Settings → your host → Providers → provider → Diagnostic**. Compare its resolved binary, daemon `PATH`, and provider version with a brand-new login shell. Shell aliases and functions are not executable paths.
 
