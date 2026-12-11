@@ -185,7 +185,8 @@ export async function installFakeScheduleHost(input: {
           ws.send(
             buildSessionMessage("pong", {
               requestId,
-              clientSentAt: typeof request.clientSentAt === "number" ? request.clientSentAt : now,
+              connectionSentAt:
+                typeof request.connectionSentAt === "number" ? request.connectionSentAt : now,
               serverReceivedAt: now,
               serverSentAt: now,
             }),

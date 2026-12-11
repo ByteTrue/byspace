@@ -2774,7 +2774,7 @@ export const ConnectionHeartbeatMessageSchema = z.object({
 export const PingMessageSchema = z.object({
   type: z.literal("ping"),
   requestId: z.string(),
-  clientSentAt: z.number().int().optional(),
+  connectionSentAt: z.number().int().optional(),
 });
 
 const ListCommandsDraftConfigSchema = z.object({
@@ -3311,7 +3311,7 @@ export const PongMessageSchema = z.object({
   type: z.literal("pong"),
   payload: z.object({
     requestId: z.string(),
-    clientSentAt: z.number().int().optional(),
+    connectionSentAt: z.number().int().optional(),
     serverReceivedAt: z.number().int(),
     serverSentAt: z.number().int(),
   }),

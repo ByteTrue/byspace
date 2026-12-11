@@ -1972,18 +1972,18 @@ export class DaemonClient {
 
   async ping(params?: { requestId?: string; timeoutMs?: number }): Promise<{
     requestId: string;
-    clientSentAt: number;
+    connectionSentAt: number;
     serverReceivedAt: number;
     serverSentAt: number;
     rttMs: number;
   }> {
     const requestId =
       params?.requestId ?? `ping-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-    const clientSentAt = Date.now();
+    const connectionSentAt = Date.now();
 
     const payload = await this.sendRequest({
       requestId,
-      message: { type: "ping", requestId, clientSentAt },
+      message: { type: "ping", requestId, connectionSentAt },
       timeout: params?.timeoutMs ?? 5000,
       select: (msg) => {
         if (msg.type !== "pong") return null;
@@ -1996,10 +1996,10 @@ export class DaemonClient {
 
     return {
       requestId,
-      clientSentAt,
+      connectionSentAt,
       serverReceivedAt: payload.serverReceivedAt,
       serverSentAt: payload.serverSentAt,
-      rttMs: Date.now() - clientSentAt,
+      rttMs: Date.now() - connectionSentAt,
     };
   }
 

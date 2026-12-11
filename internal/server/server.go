@@ -1510,14 +1510,14 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 
 	case "ping":
 		var ping struct {
-			RequestID    string `json:"requestId"`
-			ClientSentAt int64  `json:"clientSentAt"`
+			RequestID        string `json:"requestId"`
+			ConnectionSentAt int64  `json:"connectionSentAt"`
 		}
 		_ = json.Unmarshal(raw, &ping)
 		now := time.Now().UnixMilli()
 		_ = sendSessionMsg(ctx, sink, "pong", map[string]any{
 			"requestId":        ping.RequestID,
-			"clientSentAt":     ping.ClientSentAt,
+			"connectionSentAt": ping.ConnectionSentAt,
 			"serverReceivedAt": now,
 			"serverSentAt":     now,
 		})
