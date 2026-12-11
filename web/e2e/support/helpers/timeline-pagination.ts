@@ -84,8 +84,8 @@ export async function seedLongMockAgentTimeline(
   });
 
   for (let index = 0; index < options.turns; index += 1) {
-    await agent.client.sendAgentMessage(agent.agentId, promptForTurn(index));
-    await agent.client.waitForFinish(agent.agentId, 15_000);
+    await agent.connection.sendAgentMessage(agent.agentId, promptForTurn(index));
+    await agent.connection.waitForFinish(agent.agentId, 15_000);
   }
 
   return {
@@ -108,20 +108,20 @@ export async function seedRealisticOlderTimeline(): Promise<RealisticOlderTimeli
 
   const olderTurnCount = 40;
   for (let index = 0; index < olderTurnCount; index += 1) {
-    await agent.client.sendAgentMessage(
+    await agent.connection.sendAgentMessage(
       agent.agentId,
       `timeline-pagination-older-turn-${index}: emit 1 coalesced agent stream updates`,
     );
-    await agent.client.waitForFinish(agent.agentId, 15_000);
+    await agent.connection.waitForFinish(agent.agentId, 15_000);
   }
 
-  await agent.client.sendAgentMessage(agent.agentId, "build a realistic long mock timeline");
-  await agent.client.waitForFinish(agent.agentId, 20_000);
+  await agent.connection.sendAgentMessage(agent.agentId, "build a realistic long mock timeline");
+  await agent.connection.waitForFinish(agent.agentId, 20_000);
 
   const newerTurnCount = 20;
   for (let index = 0; index < newerTurnCount; index += 1) {
-    await agent.client.sendAgentMessage(agent.agentId, promptForTurn(index));
-    await agent.client.waitForFinish(agent.agentId, 15_000);
+    await agent.connection.sendAgentMessage(agent.agentId, promptForTurn(index));
+    await agent.connection.waitForFinish(agent.agentId, 15_000);
   }
 
   return {
@@ -498,8 +498,8 @@ export async function holdBootstrapTimelinePage(
 }
 
 export async function sendLiveTurnBeforeHydration(agent: LongTimelineAgent): Promise<string> {
-  await agent.client.sendAgentMessage(agent.agentId, LIVE_BEFORE_HYDRATION_PROMPT);
-  await agent.client.waitForFinish(agent.agentId, 15_000);
+  await agent.connection.sendAgentMessage(agent.agentId, LIVE_BEFORE_HYDRATION_PROMPT);
+  await agent.connection.waitForFinish(agent.agentId, 15_000);
   return LIVE_BEFORE_HYDRATION_PROMPT;
 }
 

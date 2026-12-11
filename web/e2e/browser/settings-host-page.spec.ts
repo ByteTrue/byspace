@@ -5,7 +5,7 @@ import { TEST_HOST_LABEL } from "../support/helpers/daemon-registry";
 import { getServerId } from "../support/helpers/server-id";
 import {
   expectSettingsHeader,
-  openClientHostSettings,
+  openDeviceHostSettings,
   openSettingsHost,
   openHostSection,
   expectHostLabelDisplayed,
@@ -39,7 +39,7 @@ test.describe("Settings host page", () => {
 
     await gotoAppShell(page);
     await openSettings(page);
-    await openClientHostSettings(page, serverId);
+    await openDeviceHostSettings(page, serverId);
 
     await expectHostLabelDisplayed(page);
     await expectHostConnectionsCard(page, port);
@@ -62,7 +62,7 @@ test.describe("Settings host page", () => {
     ]);
     await page.reload();
     await openSettings(page);
-    await openClientHostSettings(page, serverId);
+    await openDeviceHostSettings(page, serverId);
 
     const card = page.getByTestId("host-page-connections-card");
     const rows = card.locator('[data-testid^="host-connection-"]');
@@ -189,7 +189,7 @@ test.describe("Settings host page", () => {
 
     await gotoAppShell(page);
     await openSettings(page);
-    await openClientHostSettings(page, serverId);
+    await openDeviceHostSettings(page, serverId);
 
     await expectHostLabelDisplayed(page);
     await clickEditHostLabel(page);

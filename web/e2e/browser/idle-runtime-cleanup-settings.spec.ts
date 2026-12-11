@@ -2,7 +2,7 @@ import { expect, test, type Page } from "../support/fixtures";
 import { gotoAppShell, openSettings } from "../support/helpers/app";
 import { daemonWsRoutePattern } from "../support/helpers/daemon-port";
 import { getServerId } from "../support/helpers/server-id";
-import { connectNewWorkspaceDaemonClient } from "../support/helpers/new-workspace";
+import { connectNewWorkspaceDaemonConnection } from "../support/helpers/new-workspace";
 import {
   expectSettingsHeader,
   openHostSection,
@@ -19,7 +19,7 @@ async function openIdleRuntimeCleanupSettings(page: Page): Promise<void> {
   await expect(page.getByTestId("idle-runtime-cleanup-card")).toBeVisible();
 }
 
-function readClientRequest(
+function readConnectionRequest(
   message: string | Buffer,
 ): { type?: string; requestId?: unknown } | null {
   if (typeof message !== "string") {
@@ -37,11 +37,11 @@ function readClientRequest(
 }
 
 test("turns idle runtime cleanup off and keeps it off across a reload", async ({ page }) => {
-  const client = await connectNewWorkspaceDaemonClient({ ownProjects: false });
-  const previous = (await client.getDaemonConfig()).config.idleRuntimeCleanup;
+  const connection = await connectNewWorkspaceDaemonConnection({ ownProjects: false });
+  const previous = (await connection.getDaemonConfig()).config.idleRuntimeCleanup;
 
   try {
-    await client.patchDaemonConfig({ idleRuntimeCleanup: true });
+    await connection.patchDaemonConfig({ idleRuntimeCleanup: true });
     await openIdleRuntimeCleanupSettings(page);
     const toggle = page.getByTestId("idle-runtime-cleanup-switch");
     await expect(toggle).toHaveAttribute("aria-checked", "true");
@@ -50,7 +50,7 @@ test("turns idle runtime cleanup off and keeps it off across a reload", async ({
 
     await expect(toggle).toHaveAttribute("aria-checked", "false");
     await expect
-      .poll(async () => (await client.getDaemonConfig()).config.idleRuntimeCleanup)
+      .poll(async () => (await connection.getDaemonConfig()).config.idleRuntimeCleanup)
       .toBe(false);
 
     await page.reload();
@@ -61,9 +61,9 @@ test("turns idle runtime cleanup off and keeps it off across a reload", async ({
     );
   } finally {
     try {
-      await client.patchDaemonConfig({ idleRuntimeCleanup: previous });
+      await connection.patchDaemonConfig({ idleRuntimeCleanup: previous });
     } finally {
-      await client.close().catch(() => undefined);
+      await connection.close().catch(() => undefined);
     }
   }
 });
@@ -71,20 +71,20 @@ test("turns idle runtime cleanup off and keeps it off across a reload", async ({
 test("keeps the persisted value and shows the reason when the daemon refuses the write", async ({
   page,
 }) => {
-  const client = await connectNewWorkspaceDaemonClient({ ownProjects: false });
-  const previous = (await client.getDaemonConfig()).config.idleRuntimeCleanup;
+  const connection = await connectNewWorkspaceDaemonConnection({ ownProjects: false });
+  const previous = (await connection.getDaemonConfig()).config.idleRuntimeCleanup;
   const refusal = "agents.idleRuntimeCleanup: must be a boolean";
 
   try {
-    await client.patchDaemonConfig({ idleRuntimeCleanup: true });
-    const unchanged = (await client.getDaemonConfig()).config;
+    await connection.patchDaemonConfig({ idleRuntimeCleanup: true });
+    const unchanged = (await connection.getDaemonConfig()).config;
 
     // Everything reaches the real daemon except this one write, which is answered
     // the way the daemon answers a patch it refuses: unchanged config plus a reason.
     await page.routeWebSocket(daemonWsRoutePattern(), (ws) => {
       const server = ws.connectToServer();
       ws.onMessage((message) => {
-        const request = readClientRequest(message);
+        const request = readConnectionRequest(message);
         if (
           request?.type === "set_daemon_config_request" &&
           typeof request.requestId === "string"
@@ -118,13 +118,13 @@ test("keeps the persisted value and shows the reason when the daemon refuses the
     await expect(alert).toContainText(refusal);
     await expect(toggle).toHaveAttribute("aria-checked", "true");
     await expect
-      .poll(async () => (await client.getDaemonConfig()).config.idleRuntimeCleanup)
+      .poll(async () => (await connection.getDaemonConfig()).config.idleRuntimeCleanup)
       .toBe(true);
   } finally {
     try {
-      await client.patchDaemonConfig({ idleRuntimeCleanup: previous });
+      await connection.patchDaemonConfig({ idleRuntimeCleanup: previous });
     } finally {
-      await client.close().catch(() => undefined);
+      await connection.close().catch(() => undefined);
     }
   }
 });

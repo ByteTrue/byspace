@@ -72,8 +72,11 @@ test.describe("desktop chat outline", () => {
 
       await rail.getByRole("tab").first().click();
       await expectTimelinePromptVisible(page, agent.oldestPrompt);
-      await agent.client.sendAgentMessage(agent.agentId, "live prompt while viewing old history");
-      await agent.client.waitForFinish(agent.agentId, 15_000);
+      await agent.connection.sendAgentMessage(
+        agent.agentId,
+        "live prompt while viewing old history",
+      );
+      await agent.connection.waitForFinish(agent.agentId, 15_000);
       await expectTimelinePromptVisible(page, agent.oldestPrompt);
       await expect(scrollToBottom).toBeVisible();
     } finally {
@@ -161,11 +164,11 @@ test.describe("desktop chat outline", () => {
       page,
     }) => {
       const prompt = "chat outline live turn reading position";
-      await agent.client.sendAgentMessage(agent.agentId, prompt);
+      await agent.connection.sendAgentMessage(agent.agentId, prompt);
       try {
         await expectLiveTurnPromptAboveFoldAndActive(page, prompt, LOADED_TURNS + 1);
       } finally {
-        await agent.client.waitForFinish(agent.agentId, 15_000);
+        await agent.connection.waitForFinish(agent.agentId, 15_000);
       }
     });
   });

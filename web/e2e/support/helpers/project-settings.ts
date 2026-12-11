@@ -331,7 +331,7 @@ export async function installReadTransportFailure(
       try {
         ws.send(message);
       } catch {
-        // client socket already closed
+        // connection socket already closed
       }
     });
   });

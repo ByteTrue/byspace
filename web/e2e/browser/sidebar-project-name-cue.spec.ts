@@ -2,7 +2,7 @@ import path from "node:path";
 import { expect } from "@playwright/test";
 import { test } from "../support/fixtures";
 import { gotoAppShell } from "../support/helpers/app";
-import { connectSeedClient, seedWorkspace } from "../support/helpers/seed-client";
+import { connectSeedConnection, seedWorkspace } from "../support/helpers/seed-connection";
 import { getServerId } from "../support/helpers/server-id";
 import {
   closeSidebarDisplayPreferences,
@@ -10,7 +10,7 @@ import {
   pinWorkspaceFromSidebar,
 } from "../support/helpers/sidebar";
 import { waitForSidebarHydration } from "../support/helpers/workspace-ui";
-import type { SeededWorkspace } from "../support/helpers/seed-client";
+import type { SeededWorkspace } from "../support/helpers/seed-connection";
 
 // Two different directories that a person would both call "chat". Neither is a git remote, so
 // there is no repo path to tell them apart — which is the case the cue exists for.
@@ -20,11 +20,11 @@ const COLLIDING_NAME = "chat";
 // projects through the UI rather than asserting on seeded state.
 
 async function renameSeededProject(workspace: SeededWorkspace, name: string): Promise<void> {
-  const client = await connectSeedClient();
+  const connection = await connectSeedConnection();
   try {
-    await client.renameProject(workspace.projectId, name);
+    await connection.renameProject(workspace.projectId, name);
   } finally {
-    await client.close();
+    await connection.close();
   }
 }
 

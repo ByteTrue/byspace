@@ -1,6 +1,6 @@
 import type { ChiefRuntimeStatus, ChiefTriggerAction } from "@/protocol/messages";
 import { useCallback, useEffect } from "react";
-import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
+import { useHostRuntimeConnection, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import {
   type ChiefTriggerResult,
   getChiefServerState,
@@ -23,28 +23,28 @@ export function useChiefStatus(options: {
   enabled?: boolean;
 }): UseChiefStatusResult {
   const { serverId, enabled = true } = options;
-  const client = useHostRuntimeClient(serverId);
+  const connection = useHostRuntimeConnection(serverId);
   const isConnected = useHostRuntimeIsConnected(serverId);
   const serverState = useChiefStore((state) => getChiefServerState(state, serverId));
 
   useEffect(() => {
-    if (!enabled || !serverId || !isConnected || !client) return;
-    return retainChiefSubscription(serverId, client);
-  }, [client, enabled, isConnected, serverId]);
+    if (!enabled || !serverId || !isConnected || !connection) return;
+    return retainChiefSubscription(serverId, connection);
+  }, [connection, enabled, isConnected, serverId]);
 
   const refresh = useCallback(async () => {
-    if (!serverId || !client) return null;
-    return refreshChiefStatus(serverId, client);
-  }, [client, serverId]);
+    if (!serverId || !connection) return null;
+    return refreshChiefStatus(serverId, connection);
+  }, [connection, serverId]);
 
   const trigger = useCallback(
     async (action: ChiefTriggerAction) => {
       if (!serverId) {
         return { accepted: false, error: "Missing server ID" };
       }
-      return triggerChiefAction(serverId, client, action);
+      return triggerChiefAction(serverId, connection, action);
     },
-    [client, serverId],
+    [connection, serverId],
   );
 
   return {

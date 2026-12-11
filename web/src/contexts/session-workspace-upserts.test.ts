@@ -89,7 +89,7 @@ describe("workspace archive pending suppression", () => {
     clearWorkspaceArchivePending({ serverId: "server-1", workspaceId: "/repo/worktree" });
   });
 
-  it("allows upserts when this client did not start the archive", () => {
+  it("allows upserts when this connection did not start the archive", () => {
     expect(
       shouldSuppressWorkspaceForLocalArchive({
         serverId: "server-1",

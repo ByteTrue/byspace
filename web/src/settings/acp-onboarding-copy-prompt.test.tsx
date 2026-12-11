@@ -8,7 +8,7 @@ const writeText = vi.fn();
 const copied = vi.fn();
 const error = vi.fn();
 vi.mock("@/runtime/host-runtime", () => ({
-  useHostRuntimeClient: () => ({ getAcpOnboardingPrompt: getPrompt }),
+  useHostRuntimeConnection: () => ({ getAcpOnboardingPrompt: getPrompt }),
 }));
 vi.mock("@/platform/clipboard", () => ({ writeText: (...args: unknown[]) => writeText(...args) }));
 vi.mock("@/contexts/toast-context", () => ({

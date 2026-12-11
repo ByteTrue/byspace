@@ -1513,7 +1513,7 @@ export function ChangesSurface({
     isMobile,
     pullRequestOpenLocation: appSettings.pullRequestOpenLocation,
   });
-  const client = useSessionStore((state) => state.sessions[serverId]?.client);
+  const connection = useSessionStore((state) => state.sessions[serverId]?.connection);
   const runRefresh = useCheckoutGitActionsStore((s) => s.refresh);
   const isRefreshing =
     useCheckoutGitActionsStore((s) => s.getStatus({ serverId, cwd, actionId: "refresh" })) ===
@@ -1604,11 +1604,11 @@ export function ChangesSurface({
   const fileActions = useWorkspaceFileActions({ serverId, workspaceId, workspaceRoot: cwd });
   const handleDuplicatePath = useCallback(
     async (path: string) => {
-      if (!client) {
+      if (!connection) {
         return;
       }
       try {
-        const payload = await client.duplicateFileEntry({ cwd, path });
+        const payload = await connection.duplicateFileEntry({ cwd, path });
         if (!payload.success) {
           toast.error(payload.error ?? t("workspace.fileExplorer.errors.duplicateFailed"));
         }
@@ -1616,7 +1616,7 @@ export function ChangesSurface({
         toast.error(cause instanceof Error ? cause.message : String(cause));
       }
     },
-    [client, cwd, t, toast],
+    [connection, cwd, t, toast],
   );
   const onRevertPath = useDiscardChangesAction({ serverId, cwd, diffMode });
   const [localFocusRequest, setLocalFocusRequest] = useState<{

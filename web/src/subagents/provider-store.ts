@@ -3,7 +3,7 @@ import type {
   ProviderSubagentDescriptorPayload,
   SessionOutboundMessage,
 } from "@/protocol/messages";
-import type { DaemonClient } from "@/client/daemon-client";
+import type { DaemonConnection } from "@/daemon/daemon-connection";
 import { create } from "zustand";
 import { applyStreamEvent } from "@/types/stream";
 import type { StreamItem } from "@/types/stream";
@@ -71,34 +71,37 @@ export function providerSubagentLifecycleStatus(
   return "idle";
 }
 
-type ProviderSubagentListClient = Pick<DaemonClient, "listProviderSubagents">;
+type ProviderSubagentListConnection = Pick<DaemonConnection, "listProviderSubagents">;
 
-const pendingListRequests = new WeakMap<ProviderSubagentListClient, Map<string, Promise<void>>>();
+const pendingListRequests = new WeakMap<
+  ProviderSubagentListConnection,
+  Map<string, Promise<void>>
+>();
 
 export function refreshProviderSubagents(
-  client: ProviderSubagentListClient,
+  connection: ProviderSubagentListConnection,
   serverId: string,
   parentAgentId: string,
 ): Promise<void> {
   const requestKey = `${serverId}\0${parentAgentId}`;
-  let clientRequests = pendingListRequests.get(client);
-  if (!clientRequests) {
-    clientRequests = new Map();
-    pendingListRequests.set(client, clientRequests);
+  let connectionRequests = pendingListRequests.get(connection);
+  if (!connectionRequests) {
+    connectionRequests = new Map();
+    pendingListRequests.set(connection, connectionRequests);
   }
-  const pending = clientRequests.get(requestKey);
+  const pending = connectionRequests.get(requestKey);
   if (pending) return pending;
 
-  const request = client
+  const request = connection
     .listProviderSubagents(parentAgentId)
     .then((payload) => {
       useProviderSubagentStore.getState().replaceList(serverId, parentAgentId, payload.subagents);
       return undefined;
     })
     .finally(() => {
-      clientRequests?.delete(requestKey);
+      connectionRequests?.delete(requestKey);
     });
-  clientRequests.set(requestKey, request);
+  connectionRequests.set(requestKey, request);
   return request;
 }
 

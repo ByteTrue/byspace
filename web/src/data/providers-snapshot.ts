@@ -1,5 +1,5 @@
 import { CancelledError, type QueryClient } from "@tanstack/react-query";
-import type { DaemonClient } from "@/client/daemon-client";
+import type { DaemonConnection } from "@/daemon/daemon-connection";
 import type { GetProvidersSnapshotResponseMessage } from "@/protocol/messages";
 import {
   providerSnapshotCache,
@@ -47,10 +47,10 @@ export function isProvidersSnapshotHomeScope(cwd?: string | null): boolean {
 }
 
 type Snapshot = GetProvidersSnapshotResponseMessage["payload"];
-type SnapshotClient = Pick<DaemonClient, "getProvidersSnapshot">;
+type SnapshotConnection = Pick<DaemonConnection, "getProvidersSnapshot">;
 
 export async function fetchProvidersSnapshot(input: {
-  client: SnapshotClient;
+  connection: SnapshotConnection;
   serverId: string;
   cwd: string | null;
   queryClient?: QueryClient;
@@ -63,7 +63,7 @@ export async function fetchProvidersSnapshot(input: {
   const cached = input.snapshot ? null : await cache.read(input.serverId, input.cwd);
   let snapshot =
     input.snapshot ??
-    (await input.client.getProvidersSnapshot(
+    (await input.connection.getProvidersSnapshot(
       providersSnapshotRequestOptions({ cwd: input.cwd, ifNoneMatch: cached?.hash }),
     ));
   if (snapshot.snapshotHash && !snapshot.compactSnapshot) {
@@ -82,7 +82,7 @@ export async function fetchProvidersSnapshot(input: {
         staleTime: 0,
         retry: false,
         queryFn: async () => {
-          const response = await input.client.getProvidersSnapshot(
+          const response = await input.connection.getProvidersSnapshot(
             providersSnapshotRequestOptions({ cwd: input.cwd }),
           );
           // Materialize before settling so simultaneous directory announcements share
@@ -95,7 +95,7 @@ export async function fetchProvidersSnapshot(input: {
       } else if (normalizeProvidersSnapshotCwd(body.cwd) === input.cwd) {
         snapshot = body;
       } else {
-        snapshot = await input.client.getProvidersSnapshot(
+        snapshot = await input.connection.getProvidersSnapshot(
           providersSnapshotRequestOptions({ cwd: input.cwd }),
         );
       }
@@ -120,14 +120,14 @@ export async function fetchProvidersSnapshot(input: {
 }
 
 export async function refreshAndApplyProvidersSnapshot(input: {
-  client: SnapshotClient & Pick<DaemonClient, "refreshProvidersSnapshot">;
+  connection: SnapshotConnection & Pick<DaemonConnection, "refreshProvidersSnapshot">;
   queryClient: QueryClient;
   serverId: string;
   cwd: string | null;
   providers?: AgentProvider[];
   cache?: ProviderSnapshotCache;
 }) {
-  const result = await input.client.refreshProvidersSnapshot(
+  const result = await input.connection.refreshProvidersSnapshot(
     providersSnapshotRequestOptions(input),
   );
   const queryKey = providersSnapshotQueryKey(input.serverId, input.cwd);

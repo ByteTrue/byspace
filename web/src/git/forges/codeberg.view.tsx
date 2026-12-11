@@ -1,5 +1,5 @@
 import { CodebergIcon } from "@/components/icons/codeberg-icon";
-import type { ClientForgeViewModule } from "@/git/client-forge-module";
+import type { AppForgeViewModule } from "@/git/app-forge-module";
 
 export const codebergForgeView = {
   id: "codeberg",
@@ -8,4 +8,4 @@ export const codebergForgeView = {
     light: "#2185D0",
     dark: "#2185D0",
   },
-} satisfies ClientForgeViewModule;
+} satisfies AppForgeViewModule;

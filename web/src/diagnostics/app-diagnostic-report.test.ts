@@ -63,7 +63,7 @@ describe("app diagnostics report", () => {
         display: "relay",
       },
       connectionStatus: "online",
-      client: null,
+      daemonConnection: null,
       lastError: null,
       lastOnlineAt: "2026-06-25T00:00:00.000Z",
       agentDirectoryStatus: "ready",
@@ -73,7 +73,7 @@ describe("app diagnostics report", () => {
         ["direct:secret.example.test:6767", { status: "available", latencyMs: 42 }],
         ["relay:relay.secret.test:443", { status: "available", latencyMs: 8 }],
       ]),
-      clientGeneration: 1,
+      connectionGeneration: 1,
       connectionEpoch: 1,
     };
 

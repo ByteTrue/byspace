@@ -1,13 +1,13 @@
 import { test, expect, type Page } from "../support/fixtures";
 import { clickNewTerminal, gotoWorkspace } from "../support/helpers/launcher";
 import { renameModalInput, renameModalSubmit } from "../support/helpers/rename";
-import { seedWorkspace, type SeededWorkspace } from "../support/helpers/seed-client";
+import { seedWorkspace, type SeededWorkspace } from "../support/helpers/seed-connection";
 
 async function fetchTerminalTitle(
   workspace: SeededWorkspace,
   terminalId: string,
 ): Promise<string | null> {
-  const result = await workspace.client.listTerminals(workspace.repoPath, undefined, {
+  const result = await workspace.connection.listTerminals(workspace.repoPath, undefined, {
     workspaceId: workspace.workspaceId,
   });
   const terminal = result.terminals.find((entry) => entry.id === terminalId);
@@ -18,7 +18,7 @@ async function waitForCreatedTerminalId(workspace: SeededWorkspace): Promise<str
   await expect
     .poll(
       async () => {
-        const result = await workspace.client.listTerminals(workspace.repoPath, undefined, {
+        const result = await workspace.connection.listTerminals(workspace.repoPath, undefined, {
           workspaceId: workspace.workspaceId,
         });
         return result.terminals.map((entry) => entry.id);
@@ -26,7 +26,7 @@ async function waitForCreatedTerminalId(workspace: SeededWorkspace): Promise<str
       { timeout: 30_000 },
     )
     .toHaveLength(1);
-  const result = await workspace.client.listTerminals(workspace.repoPath, undefined, {
+  const result = await workspace.connection.listTerminals(workspace.repoPath, undefined, {
     workspaceId: workspace.workspaceId,
   });
   const terminal = result.terminals[0];
@@ -41,7 +41,7 @@ async function cleanupTerminal(
   terminalId: string | null,
 ): Promise<void> {
   if (terminalId) {
-    await workspace.client.killTerminal(terminalId).catch(() => undefined);
+    await workspace.connection.killTerminal(terminalId).catch(() => undefined);
   }
   await workspace.cleanup();
 }

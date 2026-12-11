@@ -22,7 +22,7 @@ describe("terminal pane focus claim", () => {
     isWorkspaceFocused: true,
     isPaneFocused: true,
     isAppActivelyVisible: true,
-    isClientReady: true,
+    isConnectionReady: true,
     isConnected: true,
     isRendererReady: true,
   };
@@ -91,7 +91,7 @@ describe("terminal pane focus claim", () => {
         isWorkspaceFocused: true,
         isPaneFocused: false,
         isAppActivelyVisible: true,
-        isClientReady: true,
+        isConnectionReady: true,
         isConnected: true,
         isRendererReady: true,
       },
@@ -133,7 +133,7 @@ describe("terminal pane focus claim", () => {
         isWorkspaceFocused: true,
         isPaneFocused: false,
         isAppActivelyVisible: true,
-        isClientReady: true,
+        isConnectionReady: true,
         isConnected: true,
         isRendererReady: true,
       },
@@ -151,10 +151,10 @@ describe("terminal pane focus claim", () => {
       isConnected: true,
     };
     expect(
-      canRequestFocusClaim({ ...scopedReadiness, isClientReady: false, isRendererReady: true }),
+      canRequestFocusClaim({ ...scopedReadiness, isConnectionReady: false, isRendererReady: true }),
     ).toBe(false);
     expect(
-      canRequestFocusClaim({ ...scopedReadiness, isClientReady: true, isRendererReady: false }),
+      canRequestFocusClaim({ ...scopedReadiness, isConnectionReady: true, isRendererReady: false }),
     ).toBe(false);
   });
 

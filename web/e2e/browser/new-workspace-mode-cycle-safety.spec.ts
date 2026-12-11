@@ -6,7 +6,7 @@ import {
   openGlobalNewWorkspaceComposer,
   selectNewWorkspaceProject,
 } from "../support/helpers/new-workspace";
-import { seedWorkspace } from "../support/helpers/seed-client";
+import { seedWorkspace } from "../support/helpers/seed-connection";
 
 const CREATE_AGENT_PREFERENCES_KEY = "@byspace:create-agent-preferences";
 
@@ -108,7 +108,7 @@ test.describe("New Workspace mode cycle safety", () => {
     const modeRequests = await recordSetAgentModeRequests(page);
 
     try {
-      const agent = await seeded.client.createAgent({
+      const agent = await seeded.connection.createAgent({
         provider: "codex",
         cwd: seeded.repoPath,
         workspaceId: seeded.workspaceId,
@@ -136,7 +136,7 @@ test.describe("New Workspace mode cycle safety", () => {
       // fetchAgents is a real daemon round-trip; once it resolves, any mode change the
       // presses would have triggered has already landed. Assert the running agent is
       // untouched — both its committed mode and on the wire — with no fixed sleep.
-      const agents = await seeded.client.fetchAgents();
+      const agents = await seeded.connection.fetchAgents();
       const backgroundAgent = agents.entries.find((entry) => entry.agent.id === agent.id)?.agent;
       expect(backgroundAgent?.currentModeId).toBe("auto");
       expect(modeRequests.requestsForAgent(agent.id)).toEqual([]);

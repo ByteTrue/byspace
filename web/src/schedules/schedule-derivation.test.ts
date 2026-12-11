@@ -69,7 +69,7 @@ describe("resolveSchedule state", () => {
     ).toBe("expired");
   });
 
-  it("marks an agent target gone when the client has no such agent", () => {
+  it("marks an agent target gone when the app has no such agent", () => {
     const schedule = makeSchedule({ target: { type: "agent", agentId: AGENT_ID } });
     expect(resolve(schedule).state).toBe("targetGone");
     expect(resolve(schedule).bucket).toBe("ended");
@@ -94,7 +94,7 @@ describe("resolveSchedule state", () => {
 });
 
 describe("resolveSchedule target line", () => {
-  it("names an agent target by its client title and provider", () => {
+  it("names an agent target by its app title and provider", () => {
     const schedule = makeSchedule({ target: { type: "agent", agentId: AGENT_ID } });
     const result = resolve(schedule, {
       agents: [[`host-1:${AGENT_ID}`, { title: "Fix build", provider: "claude" }]],

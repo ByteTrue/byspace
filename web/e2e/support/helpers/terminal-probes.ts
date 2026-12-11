@@ -399,10 +399,10 @@ export async function installTerminalKeystrokeStressProbe(page: Page): Promise<v
     }
 
     const traceAppEventTypes: Record<string, string> = {
-      "byspace.terminal.client.input-frame": "daemon-client-input-frame",
-      "byspace.terminal.client.output-frame": "daemon-client-output-frame",
-      "byspace.terminal.client.frame-decoded": "daemon-client-frame-decoded",
-      "byspace.terminal.client.terminal-emit": "daemon-client-terminal-emit",
+      "byspace.terminal.app.input-frame": "daemon-connection-input-frame",
+      "byspace.terminal.app.output-frame": "daemon-connection-output-frame",
+      "byspace.terminal.app.frame-decoded": "daemon-connection-frame-decoded",
+      "byspace.terminal.app.terminal-emit": "daemon-connection-terminal-emit",
       "byspace.terminal.stream-controller.output": "stream-controller-output",
       "byspace.terminal.stream-controller.on-output": "stream-controller-on-output",
       "byspace.terminal.stream-controller-to-emulator-write": "terminal-emulator-write-output",
@@ -594,19 +594,19 @@ export async function installTerminalKeystrokeStressProbe(page: Page): Promise<v
         startLongTaskObserver();
       },
       report(inputText: string, options) {
-        const inputFrames = appEventsOf("daemon-client-input-frame", this.appEvents).filter(
+        const inputFrames = appEventsOf("daemon-connection-input-frame", this.appEvents).filter(
           (event) => event.opcode === INPUT_OPCODE,
         );
-        const outputFrames = appEventsOf("daemon-client-output-frame", this.appEvents);
+        const outputFrames = appEventsOf("daemon-connection-output-frame", this.appEvents);
         const traceAgentStreams = this.traceEvents.filter(
           (event) => event.name === "byspace.agent.stream.inbound",
         );
         const traceAgentStreamBytes = traceAgentStreams.map(
           (event) => Number(event.args.size) || 0,
         );
-        const frameDecoded = appEventsOf("daemon-client-frame-decoded", this.appEvents);
+        const frameDecoded = appEventsOf("daemon-connection-frame-decoded", this.appEvents);
         const decodedOutputFrames = frameDecoded.filter((event) => event.opcode === OUTPUT_OPCODE);
-        const terminalEmit = appEventsOf("daemon-client-terminal-emit", this.appEvents);
+        const terminalEmit = appEventsOf("daemon-connection-terminal-emit", this.appEvents);
         const streamControllerOutput = appEventsOf("stream-controller-output", this.appEvents);
         const streamControllerOnOutput = appEventsOf("stream-controller-on-output", this.appEvents);
         const emulatorWriteOutput = appEventsOf("terminal-emulator-write-output", this.appEvents);

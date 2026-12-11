@@ -35,7 +35,7 @@ export function useProjectIcons(input: {
       return {
         ...projectIconCache.query(
           request,
-          () => getHostRuntimeStore().getClient(request.serverId),
+          () => getHostRuntimeStore().getDaemonConnection(request.serverId),
           isHostRuntimeConnected(getHostRuntimeStore().getSnapshot(request.serverId)),
         ),
         select: iconDataUri,

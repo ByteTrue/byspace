@@ -5,12 +5,12 @@ import {
   recordComposerToolbarFrames,
 } from "../support/helpers/composer-control-density";
 import { clickNewChat, gotoWorkspace } from "../support/helpers/launcher";
-import { seedWorkspace, type SeededWorkspace } from "../support/helpers/seed-client";
+import { seedWorkspace, type SeededWorkspace } from "../support/helpers/seed-connection";
 
 const SETTLE_MS = 1_000;
 
 async function seedSettledMockAgent(workspace: SeededWorkspace, title: string) {
-  const agent = await workspace.client.createAgent({
+  const agent = await workspace.connection.createAgent({
     provider: "mock",
     model: "ten-second-stream",
     modeId: "load-test",
@@ -18,7 +18,7 @@ async function seedSettledMockAgent(workspace: SeededWorkspace, title: string) {
     workspaceId: workspace.workspaceId,
     title,
   });
-  await workspace.client.waitForAgentUpsert(
+  await workspace.connection.waitForAgentUpsert(
     agent.id,
     (snapshot) => snapshot.status === "idle",
     30_000,

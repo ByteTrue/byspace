@@ -10,7 +10,7 @@ export interface ExistingWorktree {
   createdAt: Date | null;
 }
 
-interface WorktreeListClient {
+interface WorktreeListConnection {
   listCheckoutWorktrees(
     cwd: string,
   ): Promise<CheckoutWorktree[] | { worktrees: CheckoutWorktree[] }>;
@@ -20,21 +20,21 @@ const NO_WORKTREES: readonly CheckoutWorktree[] = [];
 
 /** Every git worktree of the project at `cwd`, whoever created it. Empty until it loads. */
 export function useProjectWorktrees(input: {
-  client: WorktreeListClient | null;
+  connection: WorktreeListConnection | null;
   serverId: string;
   cwd: string | null;
   enabled: boolean;
 }): readonly CheckoutWorktree[] {
-  const { client, serverId, cwd, enabled } = input;
+  const { connection, serverId, cwd, enabled } = input;
   const query = useFetchQuery<CheckoutWorktree[]>({
     dataShape: "list",
     queryKey: ["checkout-worktrees", serverId, cwd],
     queryFn: async () => {
-      if (!client || !cwd) throw new Error("Choose a project");
-      const result = await client.listCheckoutWorktrees(cwd);
+      if (!connection || !cwd) throw new Error("Choose a project");
+      const result = await connection.listCheckoutWorktrees(cwd);
       return Array.isArray(result) ? result : result.worktrees;
     },
-    enabled: enabled && client !== null && cwd !== null,
+    enabled: enabled && connection !== null && cwd !== null,
     staleTimeMs: 15_000,
   });
   return query.data ?? NO_WORKTREES;

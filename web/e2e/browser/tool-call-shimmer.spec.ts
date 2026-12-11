@@ -158,7 +158,7 @@ test("an overview heading shimmers once a call in it starts running", async ({ p
       agentId: agent.agentId,
     });
     await expectComposerVisible(page);
-    await agent.client.sendAgentMessage(agent.agentId, "Prove the overview shimmer lifecycle.");
+    await agent.connection.sendAgentMessage(agent.agentId, "Prove the overview shimmer lifecycle.");
 
     await gate.waitForFirstCompleted();
     const group = page.getByTestId("tool-call-group").first();

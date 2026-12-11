@@ -1,6 +1,6 @@
-import type { DaemonClient } from "@/client/daemon-client";
+import type { DaemonConnection } from "@/daemon/daemon-connection";
 import { test, expect, type Page } from "../support/fixtures";
-import { connectDaemonClient } from "../support/helpers/daemon-client-loader";
+import { connectToDaemon } from "../support/helpers/daemon-connection-loader";
 import { waitForConnectedHost } from "../support/helpers/hosts";
 import { startIsolatedHostDaemon } from "../support/helpers/isolated-host-daemon";
 import { startLocalGoRelay } from "../support/helpers/local-go-relay";
@@ -15,20 +15,20 @@ async function startPairableHost() {
   const daemon = await startIsolatedHostDaemon(SERVER_ID, {
     mutableRelay: { enabled: true, endpoint: relay.endpoint },
   });
-  const client = await connectDaemonClient<DaemonClient>({
-    clientIdPrefix: "setup-guide-pairing",
+  const connection = await connectToDaemon<DaemonConnection>({
+    connectionIdPrefix: "setup-guide-pairing",
     port: daemon.port,
   });
   try {
     // The daemon starts from a config that enables the relay; the relay stays off until a password
     // exists, and setting one here is what brings it up.
-    await client.patchDaemonConfig({ auth: { password: DAEMON_PASSWORD } });
-    const offer = await client.getDaemonPairingOffer();
+    await connection.patchDaemonConfig({ auth: { password: DAEMON_PASSWORD } });
+    const offer = await connection.getDaemonPairingOffer();
     expect(offer.relayEnabled).toBe(true);
     expect(offer.url).toContain("#offer=");
-    return { relay, daemon, client, offer };
+    return { relay, daemon, connection, offer };
   } catch (error) {
-    await client.close().catch(() => undefined);
+    await connection.close().catch(() => undefined);
     await daemon.close();
     await relay.close();
     throw error;
@@ -36,7 +36,7 @@ async function startPairableHost() {
 }
 
 async function stopPairableHost(host: Awaited<ReturnType<typeof startPairableHost>>) {
-  await host.client.close().catch(() => undefined);
+  await host.connection.close().catch(() => undefined);
   await host.daemon.close();
   await host.relay.close();
 }

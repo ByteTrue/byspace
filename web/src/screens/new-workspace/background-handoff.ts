@@ -43,7 +43,7 @@ export function captureWorkspaceDraftCleanup(input: WorkspaceDraftCleanupInput):
  *
  * The caller must not write a pending entry to the draft-submission or create-flow stores on this
  * path: those drive the draft tab's auto-submit, and the daemon does not dedupe create_agent by
- * clientMessageId, so a leftover entry would create a second agent when the workspace is opened.
+ * optimisticMessageId, so a leftover entry would create a second agent when the workspace is opened.
  */
 export async function createWorkspaceAgentInBackground(input: {
   clearConsumedDraft: () => void;

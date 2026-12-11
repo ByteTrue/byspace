@@ -9,7 +9,7 @@ import {
   openChangesPanel,
   switchBranchFromChangesPanel,
 } from "../support/helpers/branch-switcher";
-import { seedWorkspace } from "../support/helpers/seed-client";
+import { seedWorkspace } from "../support/helpers/seed-connection";
 import { getServerId } from "../support/helpers/server-id";
 import { readWorktreeBranchInfo } from "../support/helpers/workspace";
 import {
@@ -157,7 +157,7 @@ test.describe("Branch switcher", () => {
     let worktreeId: string | null = null;
 
     try {
-      const worktree = await workspace.client.createWorkspace({
+      const worktree = await workspace.connection.createWorkspace({
         source: {
           kind: "worktree",
           cwd: workspace.repoPath,
@@ -190,7 +190,7 @@ test.describe("Branch switcher", () => {
       await expect(picker.getByText("feat-occupied", { exact: true })).toHaveCount(0);
     } finally {
       if (worktreeId) {
-        await workspace.client.archiveWorkspace(worktreeId).catch(() => undefined);
+        await workspace.connection.archiveWorkspace(worktreeId).catch(() => undefined);
       }
       await workspace.cleanup();
     }

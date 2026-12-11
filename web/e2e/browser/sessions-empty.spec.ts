@@ -4,7 +4,7 @@ import { expectSessionsEmptyState, openSessions } from "../support/helpers/archi
 import { gotoAppShell } from "../support/helpers/app";
 import { buildCreateAgentPreferences, buildSeededHost } from "../support/helpers/daemon-registry";
 import { startIsolatedHostDaemon } from "../support/helpers/isolated-host-daemon";
-import { seedWorkspace } from "../support/helpers/seed-client";
+import { seedWorkspace } from "../support/helpers/seed-connection";
 
 test("Sessions shows an empty placeholder when the host has no history", async ({ page }) => {
   const serverId = `srv_sessions_empty_${randomUUID().replaceAll("-", "").slice(0, 12)}`;

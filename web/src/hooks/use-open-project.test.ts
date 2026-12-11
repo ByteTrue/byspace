@@ -49,7 +49,7 @@ function createFakeSession() {
   };
 }
 
-function createFakeGithubCloneClient(project: ReturnType<typeof buildProjectPayload> | null) {
+function createFakeGithubCloneConnection(project: ReturnType<typeof buildProjectPayload> | null) {
   const clones: RecordedClone[] = [];
   return {
     clones,
@@ -75,7 +75,7 @@ describe("openProjectDirectly", () => {
       serverId: SERVER_ID,
       projectPath: PROJECT_PATH,
       isConnected: true,
-      client: {
+      connection: {
         addProject: async () => ({
           requestId: "request-1",
           error: null,
@@ -111,7 +111,7 @@ describe("openProjectDirectly", () => {
       serverId: SERVER_ID,
       projectPath: PROJECT_PATH,
       isConnected: true,
-      client: {
+      connection: {
         addProject: async () => ({
           requestId: "request-2",
           error: "Directory not found: /repo/project",
@@ -137,7 +137,7 @@ describe("cloneGithubProjectDirectly", () => {
   it("registers a cloned GitHub project without creating a workspace", async () => {
     const session = createFakeSession();
     const projectPayload = buildProjectPayload();
-    const github = createFakeGithubCloneClient(projectPayload);
+    const github = createFakeGithubCloneConnection(projectPayload);
 
     const result = await cloneGithubProjectDirectly({
       serverId: SERVER_ID,
@@ -145,7 +145,7 @@ describe("cloneGithubProjectDirectly", () => {
       targetDirectory: "~/workspace",
       cloneProtocol: "https",
       isConnected: true,
-      client: github,
+      connection: github,
       upsertProject: session.upsertProject,
       setHasHydratedWorkspaces: session.setHasHydratedWorkspaces,
     });
@@ -174,7 +174,7 @@ describe("cloneGithubProjectDirectly", () => {
 
   it("does not register a project when cloning fails", async () => {
     const session = createFakeSession();
-    const github = createFakeGithubCloneClient(null);
+    const github = createFakeGithubCloneConnection(null);
 
     const result = await cloneGithubProjectDirectly({
       serverId: SERVER_ID,
@@ -182,7 +182,7 @@ describe("cloneGithubProjectDirectly", () => {
       targetDirectory: "~/workspace",
       cloneProtocol: "https",
       isConnected: true,
-      client: github,
+      connection: github,
       upsertProject: session.upsertProject,
       setHasHydratedWorkspaces: session.setHasHydratedWorkspaces,
     });

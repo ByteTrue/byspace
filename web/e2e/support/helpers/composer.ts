@@ -1,9 +1,9 @@
 import { expect, type Page } from "@playwright/test";
 import { buildHostWorkspaceRoute } from "@/utils/host-routes";
 import { createTempGitRepo } from "./workspace";
-import { connectSeedClient, type SeedDaemonClient } from "./seed-client";
+import { connectSeedConnection, type SeedDaemonConnection } from "./seed-connection";
 import { gotoAppShell } from "./app";
-import { connectWorkspaceSetupClient } from "./workspace-setup";
+import { connectWorkspaceSetupConnection } from "./workspace-setup";
 import { selectWorkspaceInSidebar } from "./sidebar";
 import { getServerId } from "./server-id";
 import { waitForTabBar } from "./launcher";
@@ -186,7 +186,7 @@ export async function selectGithubOption(
 }
 
 export interface MockAgentSetup {
-  client: SeedDaemonClient;
+  connection: SeedDaemonConnection;
   repo: Awaited<ReturnType<typeof createTempGitRepo>>;
   workspaceId: string;
   agentId: string;
@@ -206,15 +206,15 @@ export async function startRunningMockAgent(
   const serverId = getServerId();
 
   const repo = await createTempGitRepo(opts.prefix);
-  const client = await connectSeedClient();
-  const createdWorkspace = await client.createWorkspace({
+  const connection = await connectSeedConnection();
+  const createdWorkspace = await connection.createWorkspace({
     source: { kind: "directory", path: repo.path },
   });
   if (!createdWorkspace.workspace) {
     throw new Error(createdWorkspace.error ?? "Failed to create workspace");
   }
   const workspace = createdWorkspace.workspace;
-  const agent = await client.createAgent({
+  const agent = await connection.createAgent({
     provider: "mock",
     cwd: repo.path,
     workspaceId: workspace.id,
@@ -224,18 +224,18 @@ export async function startRunningMockAgent(
   const agentUrl = `${buildHostWorkspaceRoute(serverId, workspace.id)}?open=${encodeURIComponent(`agent:${agent.id}`)}`;
   await page.goto(agentUrl);
   await expectComposerVisible(page);
-  await client.sendAgentMessage(agent.id, opts.prompt);
+  await connection.sendAgentMessage(agent.id, opts.prompt);
   await expect(page.getByRole("button", { name: /stop|cancel/i }).first()).toBeVisible({
     timeout: 30_000,
   });
   return {
-    client,
+    connection,
     repo,
     workspaceId: workspace.id,
     agentId: agent.id,
     cleanup: async () => {
-      await client.removeProject(workspace.projectId).catch(() => undefined);
-      await client.close().catch(() => undefined);
+      await connection.removeProject(workspace.projectId).catch(() => undefined);
+      await connection.close().catch(() => undefined);
       await repo.cleanup().catch(() => undefined);
     },
   };
@@ -250,8 +250,8 @@ export async function openGithubWorkspace(
   page: Page,
   repoPath: string,
 ): Promise<GithubWorkspaceHandle> {
-  const client = await connectWorkspaceSetupClient();
-  const createdWorkspace = await client.createWorkspace({
+  const connection = await connectWorkspaceSetupConnection();
+  const createdWorkspace = await connection.createWorkspace({
     source: { kind: "directory", path: repoPath },
   });
   if (!createdWorkspace.workspace) {
@@ -263,8 +263,8 @@ export async function openGithubWorkspace(
   await waitForTabBar(page);
   return {
     cleanup: async () => {
-      await client.removeProject(workspace.projectId).catch(() => undefined);
-      await client.close().catch(() => undefined);
+      await connection.removeProject(workspace.projectId).catch(() => undefined);
+      await connection.close().catch(() => undefined);
     },
   };
 }

@@ -15,12 +15,12 @@ export function buildTerminalsQueryKey(
 
 export function canCreateWorkspaceTerminal(input: {
   isRouteFocused: boolean;
-  client: unknown;
+  connection: unknown;
   isConnected: boolean;
   workspaceDirectory: string | null;
 }): boolean {
   return Boolean(
-    input.isRouteFocused && input.client && input.isConnected && input.workspaceDirectory,
+    input.isRouteFocused && input.connection && input.isConnected && input.workspaceDirectory,
   );
 }
 

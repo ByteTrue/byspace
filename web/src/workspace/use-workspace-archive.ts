@@ -59,8 +59,8 @@ export function useWorkspaceArchive(input: ArchiveWorkspaceInput): WorkspaceArch
   const toast = useToast();
 
   const archiveWorkspaceRecord = useCallback(async () => {
-    const client = getHostRuntimeStore().getClient(serverId);
-    if (!client) {
+    const connection = getHostRuntimeStore().getDaemonConnection(serverId);
+    if (!connection) {
       toast.error(t("sidebar.workspace.toasts.hostDisconnected"));
       return;
     }
@@ -68,7 +68,7 @@ export function useWorkspaceArchive(input: ArchiveWorkspaceInput): WorkspaceArch
     try {
       onArchiveStarted();
       await archiveWorkspaceOptimistically({
-        client,
+        connection,
         workspace: {
           serverId,
           workspaceId,

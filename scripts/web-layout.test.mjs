@@ -1,15 +1,18 @@
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 
-// web/src has three kinds of directory, and the kind is a dependency rule:
+// web/src has these kinds of directory, and the kind is a rule:
 //
 //   ui/        vendored shadcn originals. `npx shadcn add` overwrites them, so an app dependency
 //              here is silently reverted the next time a component is added.
 //   platform/  web stand-ins for the RN/Expo APIs the app was ported from. A stand-in that knows
 //              about a feature is no longer a stand-in.
+//   daemon/    the app's connection to a daemon: the driver, its transports and the E2EE channel.
+//              Every feature reaches a daemon through this one directory, so it is named rather
+//              than anonymous, and the name says what it connects to.
 //   <feature>/ everything else, free to import each other.
 //
 // Both restricted kinds may use npm packages, themselves, and each other (a media query or a
@@ -22,6 +25,10 @@ import test from "node:test";
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const srcRoot = "web/src";
 const RESTRICTED = ["ui", "platform"];
+const DAEMON_LAYER = "daemon";
+// The directory the daemon-connection layer used to be. It was named for the app being the
+// daemon's client; the app reaches a daemon through a connection, and the directory says so.
+const RETIRED_DAEMON_LAYER = "client";
 
 // Module specifiers only. A bare "@/..." inside a string literal is data — the app suggests home
 // paths like "~/dev" and parses file links, and those must not be read as imports.
@@ -60,6 +67,29 @@ test("ui/ and platform/ do not depend on feature directories", () => {
     violations,
     [],
     `ui/ and platform/ may only import npm packages, ui/ and platform/:\n${violations.join("\n")}`,
+  );
+});
+
+test("the daemon-connection layer is daemon/, and nothing imports the retired client/", () => {
+  // One directory owns the connection to a daemon. A second one, or the old name coming back,
+  // means a feature can talk to a daemon without going through the layer every other feature uses.
+  assert.ok(
+    existsSync(join(repoRoot, srcRoot, DAEMON_LAYER)),
+    `${srcRoot}/${DAEMON_LAYER} is missing; the daemon-connection layer lives there`,
+  );
+  assert.ok(
+    !existsSync(join(repoRoot, srcRoot, RETIRED_DAEMON_LAYER)),
+    `${srcRoot}/${RETIRED_DAEMON_LAYER} is back; the daemon-connection layer is ${srcRoot}/${DAEMON_LAYER}`,
+  );
+
+  const retired = `@/${RETIRED_DAEMON_LAYER}`;
+  const stragglers = trackedSources().filter((file) =>
+    new RegExp(`["']${retired}(?:/|["'])`).test(readFileSync(join(repoRoot, file), "utf8")),
+  );
+  assert.deepEqual(
+    stragglers,
+    [],
+    `these files still import through ${retired}:\n${stragglers.join("\n")}`,
   );
 });
 

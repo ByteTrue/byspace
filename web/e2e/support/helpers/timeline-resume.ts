@@ -24,8 +24,8 @@ export async function commitTimelineTurnsWhileDisconnected(
   count: number,
 ): Promise<BackgroundTimelineTurns> {
   for (let index = 0; index < count; index += 1) {
-    await agent.client.sendAgentMessage(agent.agentId, backgroundPrompt(index));
-    await agent.client.waitForFinish(agent.agentId, 15_000);
+    await agent.connection.sendAgentMessage(agent.agentId, backgroundPrompt(index));
+    await agent.connection.waitForFinish(agent.agentId, 15_000);
   }
   return {
     firstPrompt: backgroundPrompt(0),

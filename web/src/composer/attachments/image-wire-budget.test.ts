@@ -57,7 +57,7 @@ describe("selectInlineImages", () => {
 });
 
 describe("enforceImageWireBudget", () => {
-  function createUploadClient(
+  function createUploadConnection(
     overrides: {
       file?: UploadedFileAttachment | null;
       error?: string | null;
@@ -67,7 +67,7 @@ describe("enforceImageWireBudget", () => {
     const uploads: Array<{ fileName: string; mimeType: string; bytes: Uint8Array }> = [];
     return {
       uploads,
-      client: {
+      connection: {
         uploadFile: async (input: { fileName: string; mimeType: string; bytes: Uint8Array }) => {
           uploads.push(input);
           if (overrides.fail) {
@@ -95,11 +95,11 @@ describe("enforceImageWireBudget", () => {
   }
 
   it("returns the payload untouched when everything fits", async () => {
-    const { client, uploads } = createUploadClient();
+    const { connection, uploads } = createUploadConnection();
     const images = [inlineImage(1)];
     const attachments: AgentAttachment[] = [{ type: "text", mimeType: "text/plain", text: "note" }];
 
-    const result = await enforceImageWireBudget({ client, text: "hi", images, attachments });
+    const result = await enforceImageWireBudget({ connection, text: "hi", images, attachments });
 
     expect(uploads).toEqual([]);
     expect(result.images).toBe(images);
@@ -107,11 +107,11 @@ describe("enforceImageWireBudget", () => {
   });
 
   it("uploads overflowing images and appends them as file attachments", async () => {
-    const { client, uploads } = createUploadClient();
+    const { connection, uploads } = createUploadConnection();
     const images = [inlineImage(12), inlineImage(2), inlineImage(2)];
 
     const result = await enforceImageWireBudget({
-      client,
+      connection,
       text: "hi",
       images,
       attachments: [],
@@ -139,12 +139,12 @@ describe("enforceImageWireBudget", () => {
   });
 
   it("keeps an image inline when its upload fails", async () => {
-    const { client, uploads } = createUploadClient({ fail: true });
+    const { connection, uploads } = createUploadConnection({ fail: true });
     // A single 15 MiB image exceeds the usable budget on its own.
     const images = [inlineImage(15)];
 
     const result = await enforceImageWireBudget({
-      client,
+      connection,
       text: "hi",
       images,
       attachments: [],
@@ -156,11 +156,11 @@ describe("enforceImageWireBudget", () => {
   });
 
   it("keeps an image inline when the daemon reports an upload error", async () => {
-    const { client, uploads } = createUploadClient({ file: null, error: "disk full" });
+    const { connection, uploads } = createUploadConnection({ file: null, error: "disk full" });
     const images = [inlineImage(15)];
 
     const result = await enforceImageWireBudget({
-      client,
+      connection,
       text: "hi",
       images,
       attachments: [],
@@ -172,10 +172,10 @@ describe("enforceImageWireBudget", () => {
   });
 
   it("returns the payload untouched for empty images", async () => {
-    const { client, uploads } = createUploadClient();
+    const { connection, uploads } = createUploadConnection();
 
     const result = await enforceImageWireBudget({
-      client,
+      connection,
       text: "hi",
       images: [],
       attachments: [],

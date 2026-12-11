@@ -23,7 +23,7 @@ import type {
   BySpaceConfigRevision,
   ProjectConfigRpcError,
 } from "@/protocol/messages";
-import type { DaemonClient } from "@/client/daemon-client";
+import type { DaemonConnection } from "@/daemon/daemon-connection";
 import { Button } from "@/ui/button";
 import {
   InfoHoverCard,
@@ -44,7 +44,7 @@ import type { ProjectEditFormSnapshot } from "@/projects/edit-form";
 import { useProjectIcons } from "@/projects/icons";
 import { createProjectIconTarget } from "@/projects/icon-target";
 import {
-  useHostRuntimeClient,
+  useHostRuntimeConnection,
   useHostRuntimeIsConnected,
   useHostRuntimeSnapshot,
 } from "@/runtime/host-runtime";
@@ -114,7 +114,7 @@ const METADATA_PROMPT_FIELDS: Record<MetadataPromptKey, MetadataPromptField> = {
 const WORKTREE_DOCS_URL = "https://github.com/ByteTrue/byspace/blob/main/public-docs/worktrees.md";
 const PROJECT_SETUP_SKILL_NAME = "byspace-project-setup";
 
-type ReadProjectConfigData = Awaited<ReturnType<DaemonClient["readProjectConfig"]>>;
+type ReadProjectConfigData = Awaited<ReturnType<DaemonConnection["readProjectConfig"]>>;
 
 export interface ProjectSettingsScreenProps {
   serverId: string;
@@ -141,13 +141,13 @@ export default function ProjectSettingsScreen({
     (selectedSnapshot?.connectionStatus === "offline" ||
       selectedSnapshot?.connectionStatus === "error");
 
-  const client = useHostRuntimeClient(serverId);
+  const connection = useHostRuntimeConnection(serverId);
   const canEdit =
     selectedHost?.isOnline === true &&
     selectedHost.serverId.trim().length > 0 &&
     selectedHost.repoRoot.trim().length > 0;
 
-  if (!project || !selectedHost || !client || !canEdit) {
+  if (!project || !selectedHost || !connection || !canEdit) {
     return (
       <NoEditableTarget
         onBackToProjects={onBackToProjects}
@@ -160,7 +160,7 @@ export default function ProjectSettingsScreen({
     <ProjectSettingsBody
       project={project}
       selectedHost={selectedHost}
-      client={client}
+      connection={connection}
       isHostGone={isHostGone}
       onBackToProjects={onBackToProjects}
       showBackToProjects={showBackToProjects}
@@ -370,18 +370,18 @@ function DefaultBaseBranchSection({ project }: { project: ProjectSummary }) {
     [defaultHostByProject, project.hosts, project.viewKey],
   );
   const serverId = targetHost?.serverId ?? "";
-  const client = useHostRuntimeClient(serverId);
+  const connection = useHostRuntimeConnection(serverId);
   const isConnected = useHostRuntimeIsConnected(serverId);
 
   const branchesQuery = useQuery({
     queryKey: ["project-default-base-branches", serverId, targetHost?.repoRoot],
     queryFn: async () => {
-      if (!client || !targetHost) {
+      if (!connection || !targetHost) {
         throw new Error("Host is not available");
       }
-      return client.getBranchSuggestions({ cwd: targetHost.repoRoot, limit: 50 });
+      return connection.getBranchSuggestions({ cwd: targetHost.repoRoot, limit: 50 });
     },
-    enabled: Boolean(client) && isConnected && Boolean(targetHost?.repoRoot),
+    enabled: Boolean(connection) && isConnected && Boolean(targetHost?.repoRoot),
     staleTime: 15_000,
   });
 
@@ -502,7 +502,7 @@ function BackToProjectsButton({ onPress }: { onPress: () => void }) {
 interface ProjectSettingsBodyProps {
   project: ProjectSummary;
   selectedHost: ProjectHostEntry;
-  client: DaemonClient;
+  connection: DaemonConnection;
   isHostGone: boolean;
   onBackToProjects: () => void;
   showBackToProjects: boolean;
@@ -511,7 +511,7 @@ interface ProjectSettingsBodyProps {
 function ProjectSettingsBody({
   project,
   selectedHost,
-  client,
+  connection,
   isHostGone,
   onBackToProjects,
   showBackToProjects,
@@ -531,7 +531,7 @@ function ProjectSettingsBody({
 
   const readQuery = useQuery({
     queryKey,
-    queryFn: () => client.readProjectConfig(selectedHost.repoRoot),
+    queryFn: () => connection.readProjectConfig(selectedHost.repoRoot),
     retry: false,
   });
   const refetchProjectConfig = readQuery.refetch;
@@ -611,7 +611,7 @@ function ProjectSettingsBody({
         serverId={selectedHost.serverId}
         projectId={selectedHost.projectId}
         projectViewKey={project.viewKey}
-        client={client}
+        connection={connection}
         snapshot={editSnapshot}
       />
 
@@ -627,7 +627,7 @@ function ProjectSettingsBody({
         readError,
         selectedHost,
         queryKey,
-        client,
+        connection,
         onReload: handleReload,
         isHostGone,
         onBackToProjects,
@@ -645,7 +645,7 @@ interface RenderContentInput {
   readError: ProjectConfigRpcError | null;
   selectedHost: ProjectHostEntry;
   queryKey: readonly [string, string, string];
-  client: DaemonClient;
+  connection: DaemonConnection;
   onReload: () => void;
   isHostGone: boolean;
   onBackToProjects: () => void;
@@ -660,7 +660,7 @@ function renderContent({
   readError,
   selectedHost,
   queryKey,
-  client,
+  connection,
   onReload,
   isHostGone,
   onBackToProjects,
@@ -710,7 +710,7 @@ function renderContent({
       selectedHost={selectedHost}
       repoRoot={selectedHost.repoRoot}
       queryKey={queryKey}
-      client={client}
+      connection={connection}
       onReload={onReload}
     />
   );
@@ -798,7 +798,7 @@ interface ProjectConfigFormProps {
   selectedHost: ProjectHostEntry;
   repoRoot: string;
   queryKey: readonly [string, string, string];
-  client: DaemonClient;
+  connection: DaemonConnection;
   onReload: () => void;
 }
 
@@ -810,7 +810,7 @@ function ProjectConfigForm({
   selectedHost,
   repoRoot,
   queryKey,
-  client,
+  connection,
   onReload,
 }: ProjectConfigFormProps) {
   const { t } = useTranslation();
@@ -826,7 +826,7 @@ function ProjectConfigForm({
       config: BySpaceConfigRaw;
       expectedRevision: BySpaceConfigRevision | null;
     }) => {
-      return client.writeProjectConfig({
+      return connection.writeProjectConfig({
         repoRoot,
         config: input.config,
         expectedRevision: input.expectedRevision,
@@ -1041,7 +1041,7 @@ function ProjectConfigForm({
   return (
     <div className="flex flex-col">
       <ProjectSetupAgentCard
-        client={client}
+        connection={connection}
         hasConfig={revision !== null}
         projectName={projectName}
         selectedHost={selectedHost}
@@ -1213,14 +1213,14 @@ function ProjectConfigForm({
 }
 
 interface ProjectSetupAgentCardProps {
-  client: DaemonClient;
+  connection: DaemonConnection;
   hasConfig: boolean;
   projectName: string;
   selectedHost: ProjectHostEntry;
 }
 
 function ProjectSetupAgentCard({
-  client,
+  connection,
   hasConfig,
   projectName,
   selectedHost,
@@ -1240,7 +1240,7 @@ function ProjectSetupAgentCard({
   );
   const statusQuery = useQuery<AgentSkillsStatus, Error>({
     queryKey: statusQueryKey,
-    queryFn: () => client.getAgentSkillsStatus(),
+    queryFn: () => connection.getAgentSkillsStatus(),
     retry: false,
   });
   const prepareSkillsMutation = useMutation({
@@ -1250,7 +1250,7 @@ function ProjectSetupAgentCard({
         status.selection.mode === "custom" &&
         !status.selection.skills.includes(PROJECT_SETUP_SKILL_NAME)
       ) {
-        const saved = await client.saveAgentSkillsSelection(
+        const saved = await connection.saveAgentSkillsSelection(
           {
             mode: "custom",
             skills: [...status.selection.skills, PROJECT_SETUP_SKILL_NAME],
@@ -1262,7 +1262,7 @@ function ProjectSetupAgentCard({
         }
         result = saved;
       } else if (status.state !== "up-to-date") {
-        result = await client.reconcileAgentSkills();
+        result = await connection.reconcileAgentSkills();
       } else {
         result = status;
       }

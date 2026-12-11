@@ -12,7 +12,7 @@ import { useDaemonConfig } from "@/hooks/use-daemon-config";
 import { restartDaemonFromSettings } from "@/settings/daemon-restart";
 import type { MutableDaemonConfigPatch } from "@/protocol/messages";
 import {
-  useHostRuntimeClient,
+  useHostRuntimeConnection,
   useHostRuntimeIsConnected,
   useHosts,
   useHostMutations,
@@ -39,7 +39,7 @@ export function NetworkSection({ serverId }: { serverId: string }) {
   const { t } = useTranslation();
   const isConnected = useHostRuntimeIsConnected(serverId);
   const { config, patchConfig } = useDaemonConfig(serverId);
-  const daemonClient = useHostRuntimeClient(serverId);
+  const daemonConnection = useHostRuntimeConnection(serverId);
   const hosts = useHosts();
   const { upsertDirectConnection } = useHostMutations();
   const [error, setError] = useState<string | null>(null);
@@ -81,9 +81,9 @@ export function NetworkSection({ serverId }: { serverId: string }) {
       destructive: false,
     })
       .then((confirmed) => {
-        if (!confirmed || !daemonClient) return;
+        if (!confirmed || !daemonConnection) return;
         return restartDaemonFromSettings(`settings_network_change_${serverId}`, {
-          restartServer: (reason) => daemonClient.restartServer(reason),
+          restartServer: (reason) => daemonConnection.restartServer(reason),
         }).catch((err) => {
           console.error("[NetworkSection] Failed to restart daemon", err);
           showAlert(t("settings.host.daemon.network.restartPrompt.failedTitle"));
@@ -92,7 +92,7 @@ export function NetworkSection({ serverId }: { serverId: string }) {
       .catch((err) => {
         console.error("[NetworkSection] Failed to open restart confirmation", err);
       });
-  }, [daemonClient, serverId, t]);
+  }, [daemonConnection, serverId, t]);
 
   // Keep the app's own direct-TCP profiles in sync so reconnecting after the
   // restart uses the new password. Relay and SSH profiles carry different

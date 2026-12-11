@@ -13,7 +13,7 @@ import (
 
 // cliClientKeyFile is where the CLI's stable client id lives.
 //
-// Ported from utils/client-id.ts. The id identifies "the BySpace CLI on this machine" rather than one process, so
+// Ported from utils/connection-id.ts. The id identifies "the BySpace CLI on this machine" rather than one process, so
 // it persists: a daemon that sees the same id across invocations can treat them as the same client. Go sent the
 // constant "byspace_go_cli" instead, which every machine shares — harmless today because the daemon only checks
 // that the id is non-empty, and a trap the day anything keys on client identity.

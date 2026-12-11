@@ -4,7 +4,7 @@ import type { CDPSession, Locator, Page, TestInfo } from "@playwright/test";
 import { buildHostWorkspaceRoute } from "../../src/utils/host-routes";
 import { test, expect } from "../support/fixtures";
 import { getServerId } from "../support/helpers/server-id";
-import { connectSeedClient } from "../support/helpers/seed-client";
+import { connectSeedConnection } from "../support/helpers/seed-connection";
 import { createTempGitRepo } from "../support/helpers/workspace";
 import { openChangesPanel, waitForWorkspaceTabsVisible } from "../support/helpers/workspace-tabs";
 import { DIFF_POC_BASELINE } from "./diff-performance-baseline";
@@ -32,11 +32,11 @@ diffPerfDescribe("Diff canvas performance", () => {
   test("opening a review stays responsive in a large diff", async ({ page }) => {
     test.setTimeout(120_000);
     const repo = await createLargeDiffRepository();
-    const client = await connectSeedClient();
+    const connection = await connectSeedConnection();
     let cdp: CDPSession | null = null;
 
     try {
-      const created = await client.createWorkspace({
+      const created = await connection.createWorkspace({
         source: { kind: "directory", path: repo.path },
       });
       if (!created.workspace) {
@@ -57,7 +57,7 @@ diffPerfDescribe("Diff canvas performance", () => {
     } finally {
       await cdp?.send("Emulation.setCPUThrottlingRate", { rate: 1 }).catch(() => undefined);
       await cdp?.detach().catch(() => undefined);
-      await client.close().catch(() => undefined);
+      await connection.close().catch(() => undefined);
       await repo.cleanup().catch(() => undefined);
     }
   });
@@ -67,11 +67,11 @@ diffPerfDescribe("Diff canvas performance", () => {
   }, testInfo) => {
     test.setTimeout(300_000);
     const repo = await createManyFileDiffRepository(MANY_FILE_COUNT);
-    const client = await connectSeedClient();
+    const connection = await connectSeedConnection();
     let cdp: CDPSession | null = null;
 
     try {
-      const created = await client.createWorkspace({
+      const created = await connection.createWorkspace({
         source: { kind: "directory", path: repo.path },
       });
       if (!created.workspace) {
@@ -183,7 +183,7 @@ diffPerfDescribe("Diff canvas performance", () => {
     } finally {
       await cdp?.send("Emulation.setCPUThrottlingRate", { rate: 1 }).catch(() => undefined);
       await cdp?.detach().catch(() => undefined);
-      await client.close().catch(() => undefined);
+      await connection.close().catch(() => undefined);
       await repo.cleanup().catch(() => undefined);
     }
   });
@@ -193,12 +193,12 @@ diffPerfDescribe("Diff canvas performance", () => {
   }, testInfo) => {
     test.setTimeout(180_000);
     const repo = await createLargeDiffRepository();
-    const client = await connectSeedClient();
+    const connection = await connectSeedConnection();
     let cdp: CDPSession | null = null;
     let traceStarted = false;
 
     try {
-      const created = await client.createWorkspace({
+      const created = await connection.createWorkspace({
         source: { kind: "directory", path: repo.path },
       });
       if (!created.workspace) {
@@ -292,7 +292,7 @@ diffPerfDescribe("Diff canvas performance", () => {
       }
       await cdp?.send("Emulation.setCPUThrottlingRate", { rate: 1 }).catch(() => undefined);
       await cdp?.detach().catch(() => undefined);
-      await client.close().catch(() => undefined);
+      await connection.close().catch(() => undefined);
       await repo.cleanup().catch(() => undefined);
     }
   });

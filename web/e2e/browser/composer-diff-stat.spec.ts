@@ -38,10 +38,10 @@ async function seedChangedAgent(repoPrefix: string) {
       path.join(workspace.cwd, "README.md"),
       "# Temp Repo\nexport const one = 1;\nexport const two = 2;\n",
     );
-    await workspace.client.checkoutRefresh(workspace.cwd);
+    await workspace.connection.checkoutRefresh(workspace.cwd);
     await expect
       .poll(async () => {
-        const workspaces = await workspace.client.fetchWorkspaces();
+        const workspaces = await workspace.connection.fetchWorkspaces();
         return (
           workspaces.entries.find((entry) => entry.id === workspace.workspaceId)?.diffStat ?? null
         );

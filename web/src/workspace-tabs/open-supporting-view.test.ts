@@ -8,7 +8,7 @@ vi.mock("@/platform/local-storage-async", () => ({
   },
 }));
 
-import { DEFAULT_APP_SETTINGS } from "@/hooks/use-settings";
+import { DEFAULT_SETTINGS } from "@/hooks/use-settings";
 import { usePanelStore } from "@/stores/panel-store";
 import {
   collectAllTabs,
@@ -44,7 +44,7 @@ describe("openWorkspaceChanges", () => {
       isCompact: true,
       workspaceKey: WORKSPACE_KEY,
       checkout: CHECKOUT,
-      preferences: DEFAULT_APP_SETTINGS.openInSidePane,
+      preferences: DEFAULT_SETTINGS.openInSidePane,
     });
 
     expect(usePanelStore.getState().mobilePanel.target).toBe("file-explorer");
@@ -58,7 +58,7 @@ describe("openComposerChanges", () => {
     supportsPaneSplits: true,
     workspaceKey: WORKSPACE_KEY,
     checkout: CHECKOUT,
-    preferences: DEFAULT_APP_SETTINGS.openInSidePane,
+    preferences: DEFAULT_SETTINGS.openInSidePane,
   };
 
   it("opens the desktop Explorer on Changes when it is closed", () => {
@@ -134,7 +134,7 @@ describe("openWorkspacePullRequest", () => {
   it("opens PRs in Explorer by default", () => {
     openWorkspacePullRequest({
       ...input,
-      destination: DEFAULT_APP_SETTINGS.pullRequestOpenLocation,
+      destination: DEFAULT_SETTINGS.pullRequestOpenLocation,
     });
 
     const state = useWorkspaceLayoutStore.getState();

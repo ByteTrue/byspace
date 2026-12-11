@@ -67,7 +67,7 @@ describe("combined model selector data", () => {
     ]);
   });
 
-  it("hides compatibility-only model entries from new clients", () => {
+  it("hides compatibility-only model entries from newer app versions", () => {
     const compatibilityModel: AgentModelDefinition = {
       ...codexModel,
       id: "gpt-5.4-legacy",
@@ -366,7 +366,7 @@ describe("combined model selector data", () => {
         },
         autoSubmitConfig: null,
         workspaceDirectory: "/repo",
-        hasClient: true,
+        hasConnection: true,
       }),
     ).toEqual({
       ok: false,
@@ -386,7 +386,7 @@ describe("combined model selector data", () => {
         },
         autoSubmitConfig: null,
         workspaceDirectory: "/repo",
-        hasClient: true,
+        hasConnection: true,
       }),
     ).toEqual({ ok: true });
   });
@@ -425,7 +425,7 @@ describe("combined model selector data", () => {
           },
           autoSubmitConfig: null,
           workspaceDirectory: "/repo",
-          hasClient: true,
+          hasConnection: true,
         }),
       ).toEqual({ ok: false, reason: "初始 prompt 必填" });
     } finally {

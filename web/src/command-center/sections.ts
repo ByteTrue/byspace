@@ -31,7 +31,7 @@ export interface CommandCenterSectionsInput {
   archivedWorkspaces: readonly CommandCenterWorkspaceResult[];
   /**
    * The host matched the archived workspaces for this exact query. Its search forgives typos,
-   * so its matches stay even when the client cannot score them. Results from the previous
+   * so its matches stay even when the app cannot score them. Results from the previous
    * query must match on their own.
    */
   archivedMatchedByHost: boolean;

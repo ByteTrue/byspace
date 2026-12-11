@@ -13,12 +13,12 @@ import type { OpenFileDisposition } from "@/workspace/file-open";
 import type { InlinePathTarget } from "./parse";
 import type { AssistantFileLinkContext, GetDirectorySuggestions } from "./resolver";
 
-export interface AssistantFileLinkDaemonClient {
+export interface AssistantFileLinkDaemonConnection {
   getDirectorySuggestions: GetDirectorySuggestions;
 }
 
 export interface AssistantFileLinkResolverConfig {
-  client?: AssistantFileLinkDaemonClient | null;
+  connection?: AssistantFileLinkDaemonConnection | null;
   serverId?: string;
   workspaceRoot?: string;
   onOpenWorkspaceFile?: (target: InlinePathTarget, disposition: OpenFileDisposition) => void;
@@ -38,7 +38,7 @@ const AssistantFileLinkResolverContext =
   createContext<AssistantFileLinkResolverContextValue | null>(null);
 
 export function AssistantFileLinkResolverProvider({
-  client,
+  connection,
   serverId,
   workspaceRoot,
   onOpenWorkspaceFile,
@@ -46,21 +46,21 @@ export function AssistantFileLinkResolverProvider({
   children,
 }: AssistantFileLinkResolverProviderProps) {
   const configRef = useRef<AssistantFileLinkResolverConfig>({
-    client,
+    connection,
     serverId,
     workspaceRoot,
     onOpenWorkspaceFile,
     toast,
   });
-  configRef.current = { client, serverId, workspaceRoot, onOpenWorkspaceFile, toast };
+  configRef.current = { connection, serverId, workspaceRoot, onOpenWorkspaceFile, toast };
 
   const getDirectorySuggestions = useCallback<GetDirectorySuggestions>(async (input) => {
-    const activeClient = configRef.current.client;
-    if (!activeClient) {
+    const activeConnection = configRef.current.connection;
+    if (!activeConnection) {
       return { entries: [], error: null };
     }
 
-    const result = await activeClient.getDirectorySuggestions(input);
+    const result = await activeConnection.getDirectorySuggestions(input);
     return { entries: result.entries, error: result.error };
   }, []);
 

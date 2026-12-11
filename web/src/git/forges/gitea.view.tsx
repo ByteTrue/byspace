@@ -1,5 +1,5 @@
 import { GiteaIcon } from "@/components/icons/gitea-icon";
-import type { ClientForgeViewModule } from "@/git/client-forge-module";
+import type { AppForgeViewModule } from "@/git/app-forge-module";
 
 export const giteaForgeView = {
   id: "gitea",
@@ -8,4 +8,4 @@ export const giteaForgeView = {
     light: "#609926",
     dark: "#609926",
   },
-} satisfies ClientForgeViewModule;
+} satisfies AppForgeViewModule;

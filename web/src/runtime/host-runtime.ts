@@ -2,11 +2,11 @@ import { useSyncExternalStore, useMemo } from "react";
 import localStorageAsync from "@/platform/local-storage-async";
 import equal from "fast-deep-equal/es6";
 import {
-  DaemonClient,
-  type DaemonClientConfig,
+  DaemonConnection,
+  type DaemonConnectionConfig,
   type ConnectionState,
   type FetchAgentsOptions,
-} from "@/client/daemon-client";
+} from "@/daemon/daemon-connection";
 import {
   connectionFromListen,
   normalizeStoredHostProfile,
@@ -37,7 +37,7 @@ import {
 import { resolveAppVersion } from "@/utils/app-version";
 import { ConnectionOfferSchema, type ConnectionOffer } from "@/protocol/connection-offer";
 import { assertDirectTcpConnectionAllowed, connectToDaemon } from "@/utils/test-daemon-connection";
-import { getOrCreateClientId } from "@/utils/client-id";
+import { getOrCreateConnectionId } from "@/utils/connection-id";
 import { z } from "zod";
 import { readValidatedJson } from "@/storage/validated-storage";
 import {
@@ -99,18 +99,20 @@ export interface HostRuntimeSnapshot {
   activeConnectionId: string | null;
   activeConnection: ActiveConnection | null;
   connectionStatus: HostRuntimeConnectionStatus;
-  client: DaemonClient | null;
+  daemonConnection: DaemonConnection | null;
   lastError: string | null;
   lastOnlineAt: string | null;
   agentDirectoryStatus: HostRuntimeAgentDirectoryStatus;
   agentDirectoryError: string | null;
   hasEverLoadedAgentDirectory: boolean;
   probeByConnectionId: Map<string, ConnectionProbeState>;
-  clientGeneration: number;
+  connectionGeneration: number;
   connectionEpoch: number;
 }
 
-type HostRuntimeSnapshotPatch = Partial<Omit<HostRuntimeSnapshot, "serverId" | "clientGeneration">>;
+type HostRuntimeSnapshotPatch = Partial<
+  Omit<HostRuntimeSnapshot, "serverId" | "connectionGeneration">
+>;
 
 function setSnapshotPatchField<Key extends keyof HostRuntimeSnapshotPatch>(
   patch: HostRuntimeSnapshotPatch,
@@ -153,27 +155,27 @@ function hashForLog(value: string): string {
 }
 
 export interface HostRuntimeControllerDeps {
-  createClient: (input: {
+  createConnection: (input: {
     host: HostProfile;
     connection: HostConnection;
-    clientId: string;
+    connectionId: string;
     runtimeGeneration: number;
-  }) => DaemonClient;
+  }) => DaemonConnection;
   connectToDaemon: (input: {
     host: HostProfile;
     connection: HostConnection;
     timeoutMs?: number;
   }) => Promise<{
-    client: DaemonClient;
+    connection: DaemonConnection;
     serverId: string;
     hostname: string | null;
   }>;
-  getClientId: () => Promise<string>;
+  getConnectionId: () => Promise<string>;
   readInitialConnectionHint?: () => InitialDaemonConnectionHint | null;
-  mountClientHandlers?: (input: {
-    client: DaemonClient;
+  mountConnectionHandlers?: (input: {
+    connection: DaemonConnection;
     host: HostProfile;
-    connection: HostConnection;
+    hostConnection: HostConnection;
   }) => () => void;
   // Where accepted host keys are remembered. Defaults to an in-memory store; the app passes the
   // browser store so the decision survives a reload.
@@ -197,7 +199,7 @@ export interface HostRuntimeStartOptions {
   autoProbe?: boolean;
   initialConnection?: {
     connectionId: string;
-    existingClient: DaemonClient;
+    existingConnection: DaemonConnection;
   };
 }
 
@@ -249,7 +251,7 @@ type HostRuntimeConnectionMachineState =
 
 type HostRuntimeConnectionMachineEvent =
   | { type: "select_connection"; connectionId: string; connection: ActiveConnection }
-  | { type: "client_state"; state: ConnectionState; lastError: string | null }
+  | { type: "connection_state"; state: ConnectionState; lastError: string | null }
   | { type: "connect_failed"; message: string }
   | { type: "no_connections" }
   | { type: "stopped" };
@@ -272,7 +274,7 @@ function extractPreviousConnectionRef(state: HostRuntimeConnectionMachineState):
 function buildConnectionStateFromStatus(
   previousActiveConnectionId: string,
   previousActiveConnection: ActiveConnection,
-  event: Extract<HostRuntimeConnectionMachineEvent, { type: "client_state" }>,
+  event: Extract<HostRuntimeConnectionMachineEvent, { type: "connection_state" }>,
 ): HostRuntimeConnectionMachineState | null {
   const status = event.state.status;
   if (status === "connected") {
@@ -303,7 +305,7 @@ function buildConnectionStateFromStatus(
 function resolveConnectionStateResult(
   previousActiveConnectionId: string,
   previousActiveConnection: ActiveConnection,
-  event: Extract<HostRuntimeConnectionMachineEvent, { type: "client_state" }>,
+  event: Extract<HostRuntimeConnectionMachineEvent, { type: "connection_state" }>,
 ): HostRuntimeConnectionMachineState {
   const statusResult = buildConnectionStateFromStatus(
     previousActiveConnectionId,
@@ -315,7 +317,7 @@ function resolveConnectionStateResult(
   const disconnectedReason =
     event.state.status === "disconnected" ? (event.state.reason ?? null) : null;
   const reason = disconnectedReason ?? event.lastError ?? null;
-  if (!reason || reason === "client_closed") {
+  if (!reason || reason === "connection_closed") {
     return {
       tag: "offline",
       activeConnectionId: previousActiveConnectionId,
@@ -504,19 +506,19 @@ function createDefaultDeps(): HostRuntimeControllerDeps {
   // Browser host automation was desktop-only and is retired (issue 025 A3).
 
   return {
-    createClient: ({ host, connection, clientId, runtimeGeneration }) => {
+    createConnection: ({ host, connection, connectionId, runtimeGeneration }) => {
       const webSocketConfig = { webSocketFactory: createAppWebSocketFactory() };
       const base = {
         suppressSendErrors: true,
-        clientId,
+        connectionId,
         appVersion: resolveAppVersion() ?? undefined,
         runtimeGeneration,
         trace: nativePerformanceTrace,
         providerSnapshots: "wire",
-      } satisfies Omit<DaemonClientConfig, "url">;
+      } satisfies Omit<DaemonConnectionConfig, "url">;
       if (connection.type === "directTcp") {
         assertDirectTcpConnectionAllowed(connection);
-        return new DaemonClient({
+        return new DaemonConnection({
           ...base,
           ...webSocketConfig,
           url: buildDaemonWebSocketUrl(connection.endpoint, {
@@ -525,7 +527,7 @@ function createDefaultDeps(): HostRuntimeControllerDeps {
           ...(connection.password ? { password: connection.password } : {}),
         });
       }
-      return new DaemonClient({
+      return new DaemonConnection({
         ...base,
         ...webSocketConfig,
         url: buildRelayWebSocketUrl({
@@ -546,7 +548,7 @@ function createDefaultDeps(): HostRuntimeControllerDeps {
         ...(timeoutMs !== undefined ? { timeoutMs } : {}),
         trace: nativePerformanceTrace,
       }),
-    getClientId: () => getOrCreateClientId(),
+    getConnectionId: () => getOrCreateConnectionId(),
     confirmKeyChange: (host) =>
       confirmDialog({
         title: "Host key changed",
@@ -554,9 +556,9 @@ function createDefaultDeps(): HostRuntimeControllerDeps {
         confirmLabel: "Connect anyway",
         destructive: true,
       }),
-    mountClientHandlers: ({ client, host }) => {
+    mountConnectionHandlers: ({ connection, host }) => {
       const unmountServerData = mountServerDataPushRouter({
-        client,
+        connection,
         queryClient,
         serverId: host.serverId,
       });
@@ -570,8 +572,8 @@ function createDefaultDeps(): HostRuntimeControllerDeps {
           ...(serverInfo.features ? { features: serverInfo.features } : {}),
         });
       };
-      recordServerInfo(client.getLastServerInfoMessage());
-      const unsubStatus = client.on("status", (message) => {
+      recordServerInfo(connection.getLastServerInfoMessage());
+      const unsubStatus = connection.on("status", (message) => {
         if (message.type !== "status") return;
         recordServerInfo(parseServerInfoStatusPayload(message.payload));
       });
@@ -591,15 +593,15 @@ export class HostRuntimeController {
   private connectionEpoch = 0;
   private snapshot: HostRuntimeSnapshot;
   private listeners = new Set<() => void>();
-  private activeClient: DaemonClient | null = null;
-  private unsubscribeClientStatus: (() => void) | null = null;
-  private unsubscribeClientHandlers: (() => void) | null = null;
+  private activeDaemonConnection: DaemonConnection | null = null;
+  private unsubscribeConnectionStatus: (() => void) | null = null;
+  private unsubscribeConnectionHandlers: (() => void) | null = null;
   private probeIntervalHandle: ReturnType<typeof setInterval> | null = null;
   private started = false;
   private connectionFirstSeenAt = new Map<string, number>();
   private connectionLastProbedAt = new Map<string, number>();
-  private clientIdPromise: Promise<string> | null = null;
-  private clientIdHash: string | null = null;
+  private connectionIdPromise: Promise<string> | null = null;
+  private connectionIdHash: string | null = null;
   private switchRequestVersion = 0;
   private probeRequestVersion = 0;
   private fallbackKeyStore = memoryKeyStore();
@@ -619,12 +621,12 @@ export class HostRuntimeController {
     this.snapshot = {
       serverId: this.host.serverId,
       ...toSnapshotConnectionPatch(this.connectionMachineState, this.connectionEpoch),
-      client: null,
+      daemonConnection: null,
       agentDirectoryStatus: "idle",
       agentDirectoryError: null,
       hasEverLoadedAgentDirectory: false,
       probeByConnectionId: new Map(),
-      clientGeneration: 0,
+      connectionGeneration: 0,
     };
   }
 
@@ -632,8 +634,8 @@ export class HostRuntimeController {
     return this.snapshot;
   }
 
-  getClient(): DaemonClient | null {
-    return this.snapshot.client;
+  getDaemonConnection(): DaemonConnection | null {
+    return this.snapshot.daemonConnection;
   }
 
   private connectionUsable(connection: HostConnection): boolean {
@@ -667,7 +669,7 @@ export class HostRuntimeController {
     if (options?.initialConnection) {
       await this.switchToConnection({
         connectionId: options.initialConnection.connectionId,
-        existingClient: options.initialConnection.existingClient,
+        existingConnection: options.initialConnection.existingConnection,
       });
     }
     await this.runProbeCycleNow();
@@ -686,23 +688,23 @@ export class HostRuntimeController {
       clearInterval(this.probeIntervalHandle);
       this.probeIntervalHandle = null;
     }
-    if (this.unsubscribeClientStatus) {
-      this.unsubscribeClientStatus();
-      this.unsubscribeClientStatus = null;
+    if (this.unsubscribeConnectionStatus) {
+      this.unsubscribeConnectionStatus();
+      this.unsubscribeConnectionStatus = null;
     }
-    if (this.unsubscribeClientHandlers) {
-      this.unsubscribeClientHandlers();
-      this.unsubscribeClientHandlers = null;
+    if (this.unsubscribeConnectionHandlers) {
+      this.unsubscribeConnectionHandlers();
+      this.unsubscribeConnectionHandlers = null;
     }
-    if (this.activeClient) {
-      const prev = this.activeClient;
-      this.activeClient = null;
+    if (this.activeDaemonConnection) {
+      const prev = this.activeDaemonConnection;
+      this.activeDaemonConnection = null;
       await prev.close().catch(() => undefined);
     }
     this.applyConnectionEvent({ type: "stopped" });
     this.updateSnapshot({
       ...toSnapshotConnectionPatch(this.connectionMachineState, this.connectionEpoch),
-      client: null,
+      daemonConnection: null,
     });
   }
 
@@ -741,7 +743,7 @@ export class HostRuntimeController {
   }
 
   ensureConnected(): void {
-    this.activeClient?.ensureConnected();
+    this.activeDaemonConnection?.ensureConnected();
   }
 
   markAgentDirectorySyncLoading(): void {
@@ -787,7 +789,7 @@ export class HostRuntimeController {
 
   async activateConnection(input: {
     connectionId: string;
-    existingClient?: DaemonClient;
+    existingConnection?: DaemonConnection;
   }): Promise<void> {
     await this.switchToConnection(input);
   }
@@ -798,12 +800,12 @@ export class HostRuntimeController {
    */
   async refreshActiveLatency(): Promise<void> {
     const activeConnectionId = this.snapshot.activeConnectionId;
-    const activeClient = this.snapshot.client;
+    const activeDaemonConnection = this.snapshot.daemonConnection;
     if (
       this.snapshot.connectionStatus !== "online" ||
       !activeConnectionId ||
-      !activeClient ||
-      activeClient.getConnectionState().status !== "connected"
+      !activeDaemonConnection ||
+      activeDaemonConnection.getConnectionState().status !== "connected"
     ) {
       return;
     }
@@ -811,16 +813,16 @@ export class HostRuntimeController {
     if (existing?.status === "available") {
       return;
     }
-    const existingRtt = activeClient.getLastLivenessRttMs();
+    const existingRtt = activeDaemonConnection.getLastLivenessRttMs();
     if (existingRtt !== null) {
       this.recordActiveLatencySample(activeConnectionId, existingRtt);
       return;
     }
     try {
-      const rttMs = await activeClient.measureLatency({ timeoutMs: 3_000 });
+      const rttMs = await activeDaemonConnection.measureLatency({ timeoutMs: 3_000 });
       if (
         this.snapshot.activeConnectionId !== activeConnectionId ||
-        this.snapshot.client !== activeClient ||
+        this.snapshot.daemonConnection !== activeDaemonConnection ||
         this.snapshot.connectionStatus !== "online"
       ) {
         return;
@@ -872,14 +874,14 @@ export class HostRuntimeController {
     const now = performance.now();
     const candidates = this.buildCandidates();
     const activeConnectionId = this.snapshot.activeConnectionId;
-    const activeClient = this.snapshot.client;
+    const activeDaemonConnection = this.snapshot.daemonConnection;
     const activeIndex = candidates.findIndex(
       (candidate) => candidate.connectionId === activeConnectionId,
     );
     const activeOnline =
       activeIndex >= 0 &&
       this.snapshot.connectionStatus === "online" &&
-      activeClient?.getConnectionState().status === "connected";
+      activeDaemonConnection?.getConnectionState().status === "connected";
     const probeByConnectionId = new Map(this.snapshot.probeByConnectionId);
 
     function publishProbeState(runtime: HostRuntimeController): void {
@@ -911,18 +913,18 @@ export class HostRuntimeController {
     async function probeConnection(
       runtime: HostRuntimeController,
       candidate: ConnectionCandidate,
-    ): Promise<DaemonClient | null> {
+    ): Promise<DaemonConnection | null> {
       const { connection, connectionId } = candidate;
       runtime.connectionLastProbedAt.set(connectionId, performance.now());
       probeByConnectionId.set(connectionId, { status: "pending", latencyMs: null });
       publishProbeState(runtime);
-      let connectedClient: DaemonClient | null = null;
+      let connectedConnection: DaemonConnection | null = null;
       try {
-        const { client, serverId } = await runtime.deps.connectToDaemon({
+        const { connection: daemonConnection, serverId } = await runtime.deps.connectToDaemon({
           host: runtime.host,
           connection,
         });
-        connectedClient = client;
+        connectedConnection = daemonConnection;
         if (serverId !== runtime.host.serverId) {
           if (isPlaceholderServerId(runtime.host.serverId) && runtime.onReconcileServerId) {
             runtime.onReconcileServerId(runtime.host.serverId, serverId);
@@ -933,20 +935,20 @@ export class HostRuntimeController {
           }
         }
         if (!runtime.isCurrentProbeRequest(requestVersion)) {
-          await client.close().catch(() => undefined);
+          await daemonConnection.close().catch(() => undefined);
           return null;
         }
-        const latencyMs = await client.measureLatency({ timeoutMs: 5000 });
+        const latencyMs = await daemonConnection.measureLatency({ timeoutMs: 5000 });
         if (!runtime.isCurrentProbeRequest(requestVersion)) {
-          await client.close().catch(() => undefined);
+          await daemonConnection.close().catch(() => undefined);
           return null;
         }
         probeByConnectionId.set(connectionId, { status: "available", latencyMs });
         publishProbeState(runtime);
-        return client;
+        return daemonConnection;
       } catch {
-        if (connectedClient) {
-          await connectedClient.close().catch(() => undefined);
+        if (connectedConnection) {
+          await connectedConnection.close().catch(() => undefined);
         }
         if (runtime.isCurrentProbeRequest(requestVersion)) {
           probeByConnectionId.set(connectionId, { status: "unavailable", latencyMs: null });
@@ -956,18 +958,18 @@ export class HostRuntimeController {
       }
     }
 
-    async function activateProbedClient(
+    async function activateProbedConnection(
       runtime: HostRuntimeController,
       candidate: ConnectionCandidate,
-      client: DaemonClient,
+      daemonConnection: DaemonConnection,
     ): Promise<boolean> {
       await runtime.switchToConnection({
         connectionId: candidate.connectionId,
         expectedProbeVersion: requestVersion,
-        existingClient: client,
+        existingConnection: daemonConnection,
       });
-      if (runtime.snapshot.client !== client) {
-        await client.close().catch(() => undefined);
+      if (runtime.snapshot.daemonConnection !== daemonConnection) {
+        await daemonConnection.close().catch(() => undefined);
         return false;
       }
       markLowerPriorityStandby(candidate.connectionId);
@@ -978,7 +980,7 @@ export class HostRuntimeController {
     async function runActiveOnlineCycle(
       runtime: HostRuntimeController,
       onlineConnectionId: string,
-      onlineClient: DaemonClient,
+      onlineDaemonConnection: DaemonConnection,
       onlineIndex: number,
     ): Promise<void> {
       markLowerPriorityStandby(onlineConnectionId);
@@ -986,18 +988,18 @@ export class HostRuntimeController {
 
       for (const candidate of candidates.slice(0, onlineIndex)) {
         if (!shouldProbe(runtime, candidate.connectionId, false)) continue;
-        const client = await probeConnection(runtime, candidate);
-        if (!client) {
+        const daemonConnection = await probeConnection(runtime, candidate);
+        if (!daemonConnection) {
           if (!runtime.isCurrentProbeRequest(requestVersion)) return;
           continue;
         }
-        await activateProbedClient(runtime, candidate, client);
+        await activateProbedConnection(runtime, candidate, daemonConnection);
         return;
       }
 
       if (shouldProbe(runtime, onlineConnectionId, true)) {
         runtime.connectionLastProbedAt.set(onlineConnectionId, performance.now());
-        const rttMs = onlineClient.getLastLivenessRttMs();
+        const rttMs = onlineDaemonConnection.getLastLivenessRttMs();
         if (rttMs !== null) {
           probeByConnectionId.set(onlineConnectionId, {
             status: "available",
@@ -1035,18 +1037,18 @@ export class HostRuntimeController {
       for (const candidate of candidates) {
         if (candidate.connectionId === failedConnectionId && activeFailed) continue;
         if (!shouldProbe(runtime, candidate.connectionId, false)) continue;
-        const client = await probeConnection(runtime, candidate);
-        if (!client) {
+        const daemonConnection = await probeConnection(runtime, candidate);
+        if (!daemonConnection) {
           if (!runtime.isCurrentProbeRequest(requestVersion)) return;
           continue;
         }
-        await activateProbedClient(runtime, candidate, client);
+        await activateProbedConnection(runtime, candidate, daemonConnection);
         return;
       }
     }
 
-    if (activeOnline && activeConnectionId && activeClient) {
-      await runActiveOnlineCycle(this, activeConnectionId, activeClient, activeIndex);
+    if (activeOnline && activeConnectionId && activeDaemonConnection) {
+      await runActiveOnlineCycle(this, activeConnectionId, activeDaemonConnection, activeIndex);
       return;
     }
 
@@ -1133,9 +1135,11 @@ export class HostRuntimeController {
     return this.isCurrentProbeRequest(expectedProbeVersion);
   }
 
-  private async abortSwitchWithClient(client: DaemonClient | undefined): Promise<void> {
-    if (client) {
-      await client.close().catch(() => undefined);
+  private async abortSwitchWithConnection(
+    daemonConnection: DaemonConnection | undefined,
+  ): Promise<void> {
+    if (daemonConnection) {
+      await daemonConnection.close().catch(() => undefined);
     }
   }
 
@@ -1145,21 +1149,21 @@ export class HostRuntimeController {
     );
   }
 
-  private async resolveClientIdForSwitch(args: {
-    existingClient: DaemonClient | undefined;
+  private async resolveConnectionIdForSwitch(args: {
+    existingConnection: DaemonConnection | undefined;
     requestVersion: number;
   }): Promise<string | null> {
     try {
-      return await this.resolveClientId();
+      return await this.resolveConnectionId();
     } catch (error) {
-      await this.abortSwitchWithClient(args.existingClient);
+      await this.abortSwitchWithConnection(args.existingConnection);
       if (!this.isCurrentSwitchRequest(args.requestVersion)) {
         return null;
       }
       const message = toErrorMessage(error);
       this.applyConnectionEvent({
         type: "connect_failed",
-        message: `Failed to resolve client id: ${message}`,
+        message: `Failed to resolve connection id: ${message}`,
       });
       this.updateSnapshot({
         ...toSnapshotConnectionPatch(this.connectionMachineState, this.connectionEpoch),
@@ -1168,19 +1172,19 @@ export class HostRuntimeController {
     }
   }
 
-  private async disposePreviousActiveClient(): Promise<void> {
-    if (this.unsubscribeClientStatus) {
-      this.unsubscribeClientStatus();
-      this.unsubscribeClientStatus = null;
+  private async disposePreviousActiveConnection(): Promise<void> {
+    if (this.unsubscribeConnectionStatus) {
+      this.unsubscribeConnectionStatus();
+      this.unsubscribeConnectionStatus = null;
     }
-    if (this.unsubscribeClientHandlers) {
-      this.unsubscribeClientHandlers();
-      this.unsubscribeClientHandlers = null;
+    if (this.unsubscribeConnectionHandlers) {
+      this.unsubscribeConnectionHandlers();
+      this.unsubscribeConnectionHandlers = null;
     }
-    if (this.activeClient) {
-      const previousClient = this.activeClient;
-      this.activeClient = null;
-      await previousClient.close().catch(() => undefined);
+    if (this.activeDaemonConnection) {
+      const previousConnection = this.activeDaemonConnection;
+      this.activeDaemonConnection = null;
+      await previousConnection.close().catch(() => undefined);
     }
   }
 
@@ -1202,36 +1206,39 @@ export class HostRuntimeController {
   private async switchToConnection(input: {
     connectionId: string;
     expectedProbeVersion?: number;
-    existingClient?: DaemonClient;
+    existingConnection?: DaemonConnection;
   }): Promise<void> {
-    const { connectionId, expectedProbeVersion, existingClient } = input;
+    const { connectionId, expectedProbeVersion, existingConnection } = input;
     if (!this.canProceedForProbe(expectedProbeVersion)) {
-      await this.abortSwitchWithClient(existingClient);
+      await this.abortSwitchWithConnection(existingConnection);
       return;
     }
     const connection = findConnectionById(this.host, connectionId);
     if (!connection) {
-      await this.abortSwitchWithClient(existingClient);
+      await this.abortSwitchWithConnection(existingConnection);
       return;
     }
     const requestVersion = ++this.switchRequestVersion;
 
-    const clientId = await this.resolveClientIdForSwitch({ existingClient, requestVersion });
-    if (clientId === null) return;
+    const nextConnectionId = await this.resolveConnectionIdForSwitch({
+      existingConnection,
+      requestVersion,
+    });
+    if (nextConnectionId === null) return;
 
     if (!this.isSwitchStillValid(requestVersion, expectedProbeVersion)) {
-      await this.abortSwitchWithClient(existingClient);
+      await this.abortSwitchWithConnection(existingConnection);
       return;
     }
 
-    await this.disposePreviousActiveClient();
+    await this.disposePreviousActiveConnection();
 
     if (!this.isSwitchStillValid(requestVersion, expectedProbeVersion)) {
-      await this.abortSwitchWithClient(existingClient);
+      await this.abortSwitchWithConnection(existingConnection);
       return;
     }
 
-    const nextGeneration = this.snapshot.clientGeneration + 1;
+    const nextGeneration = this.snapshot.connectionGeneration + 1;
     if (
       !(await guardHostKey(
         this.deps.keyStore ?? this.fallbackKeyStore,
@@ -1239,27 +1246,31 @@ export class HostRuntimeController {
         this.deps.confirmKeyChange ?? (async () => false),
       ))
     ) {
-      await this.abortSwitchWithClient(existingClient);
+      await this.abortSwitchWithConnection(existingConnection);
       return;
     }
-    const client =
-      existingClient ??
-      this.deps.createClient({
+    const daemonConnection =
+      existingConnection ??
+      this.deps.createConnection({
         host: this.host,
         connection,
-        clientId,
+        connectionId: nextConnectionId,
         runtimeGeneration: nextGeneration,
       });
-    client.setReconnectEnabled(true);
+    daemonConnection.setReconnectEnabled(true);
 
     if (!this.isSwitchStillValid(requestVersion, expectedProbeVersion)) {
-      await client.close().catch(() => undefined);
+      await daemonConnection.close().catch(() => undefined);
       return;
     }
 
-    this.activeClient = client;
-    this.unsubscribeClientHandlers =
-      this.deps.mountClientHandlers?.({ client, host: this.host, connection }) ?? null;
+    this.activeDaemonConnection = daemonConnection;
+    this.unsubscribeConnectionHandlers =
+      this.deps.mountConnectionHandlers?.({
+        connection: daemonConnection,
+        host: this.host,
+        hostConnection: connection,
+      }) ?? null;
     this.applyConnectionEvent({
       type: "select_connection",
       connectionId: connection.id,
@@ -1269,21 +1280,24 @@ export class HostRuntimeController {
       ...this.snapshot,
       serverId: this.host.serverId,
       ...toSnapshotConnectionPatch(this.connectionMachineState, this.connectionEpoch),
-      client,
-      clientGeneration: nextGeneration,
+      daemonConnection,
+      connectionGeneration: nextGeneration,
     };
     for (const listener of this.listeners) {
       listener();
     }
 
-    this.unsubscribeClientStatus = client.subscribeConnectionStatus((state) => {
-      if (!this.isCurrentSwitchRequest(requestVersion) || this.activeClient !== client) {
+    this.unsubscribeConnectionStatus = daemonConnection.subscribeConnectionStatus((state) => {
+      if (
+        !this.isCurrentSwitchRequest(requestVersion) ||
+        this.activeDaemonConnection !== daemonConnection
+      ) {
         return;
       }
       this.applyConnectionEvent({
-        type: "client_state",
+        type: "connection_state",
         state,
-        lastError: client.lastError,
+        lastError: daemonConnection.lastError,
       });
       const patch: HostRuntimeSnapshotPatch = {
         ...toSnapshotConnectionPatch(this.connectionMachineState, this.connectionEpoch),
@@ -1293,11 +1307,14 @@ export class HostRuntimeController {
     });
 
     try {
-      if (!existingClient) {
-        await client.connect();
+      if (!existingConnection) {
+        await daemonConnection.connect();
       }
     } catch (error) {
-      if (!this.isCurrentSwitchRequest(requestVersion) || this.activeClient !== client) {
+      if (
+        !this.isCurrentSwitchRequest(requestVersion) ||
+        this.activeDaemonConnection !== daemonConnection
+      ) {
         return;
       }
       const message = toErrorMessage(error);
@@ -1319,14 +1336,14 @@ export class HostRuntimeController {
     }
   }
 
-  private resolveClientId(): Promise<string> {
-    if (!this.clientIdPromise) {
-      this.clientIdPromise = this.deps.getClientId().then((value) => {
-        this.clientIdHash = hashForLog(value);
+  private resolveConnectionId(): Promise<string> {
+    if (!this.connectionIdPromise) {
+      this.connectionIdPromise = this.deps.getConnectionId().then((value) => {
+        this.connectionIdHash = hashForLog(value);
         return value;
       });
     }
-    return this.clientIdPromise;
+    return this.connectionIdPromise;
   }
 }
 
@@ -1418,7 +1435,7 @@ export class HostRuntimeStore {
   // devices, so a loopback connection in it may describe another machine's daemon.
   private localDaemonServerId: string | null = null;
   // When each host was last seen online, kept on this frontend. The chain has no daemon-to-daemon
-  // channel, so "last seen" is a client-side observation rather than a synced record.
+  // channel, so "last seen" is an app-side observation rather than a synced record.
   private lastSeenByServer = new Map<string, number>();
   private hostAppearanceMutationTail: Promise<void> = Promise.resolve();
   private hostRegistryStatus: HostRegistryStatus = "loading";
@@ -1760,10 +1777,10 @@ export class HostRuntimeStore {
     this.clearHostReplica(oldServerId);
     this.syncSessionReplica(newServerId, snapshot);
     directory.connectionChanged({
-      client: snapshot.client,
+      daemonConnection: snapshot.daemonConnection,
       status: snapshot.connectionStatus === "online" ? "online" : "offline",
       source: {
-        clientGeneration: snapshot.clientGeneration,
+        connectionGeneration: snapshot.connectionGeneration,
         connectionEpoch: snapshot.connectionEpoch,
       },
     });
@@ -1796,7 +1813,7 @@ export class HostRuntimeStore {
     useTls?: boolean;
     password?: string;
     label?: string;
-    existingClient?: DaemonClient;
+    existingConnection?: DaemonConnection;
   }): Promise<HostProfile> {
     const endpoint = normalizeHostPort(input.endpoint);
     const password = input.password?.trim();
@@ -1810,7 +1827,7 @@ export class HostRuntimeStore {
         useTls: input.useTls ?? false,
         ...(password ? { password } : {}),
       },
-      existingClient: input.existingClient,
+      existingConnection: input.existingConnection,
     });
   }
 
@@ -1832,7 +1849,11 @@ export class HostRuntimeStore {
       createdAt: new Date(0).toISOString(),
       updatedAt: new Date(0).toISOString(),
     };
-    const { client, serverId, hostname } = await this.deps.connectToDaemon({
+    const {
+      connection: daemonConnection,
+      serverId,
+      hostname,
+    } = await this.deps.connectToDaemon({
       host: probeHost,
       connection: input.connection,
       ...(input.timeoutMs !== undefined ? { timeoutMs: input.timeoutMs } : {}),
@@ -1841,7 +1862,7 @@ export class HostRuntimeStore {
       serverId,
       label: input.label ?? hostname ?? undefined,
       connection: input.connection,
-      existingClient: client,
+      existingConnection: daemonConnection,
     });
     return { profile, serverId, hostname };
   }
@@ -2040,7 +2061,10 @@ export class HostRuntimeStore {
 
   async removeHost(serverId: string): Promise<void> {
     await this.ensureHostRegistryLoaded();
-    await this.revokePushNotifications({ client: this.getClient(serverId), serverId });
+    await this.revokePushNotifications({
+      connection: this.getDaemonConnection(serverId),
+      serverId,
+    });
     const remaining = this.hosts.filter((daemon) => daemon.serverId !== serverId);
     this.setHostsAndSync(remaining);
     await this.persistHosts();
@@ -2095,7 +2119,7 @@ export class HostRuntimeStore {
     serverId: string;
     label?: string;
     connection: HostConnection;
-    existingClient?: DaemonClient;
+    existingConnection?: DaemonConnection;
   }): Promise<HostProfile> {
     await this.ensureHostRegistryLoaded();
     const now = new Date().toISOString();
@@ -2107,13 +2131,13 @@ export class HostRuntimeStore {
       now,
     });
     this.setHostsAndSync(next, {
-      initialConnectionByServerId: input.existingClient
+      initialConnectionByServerId: input.existingConnection
         ? new Map([
             [
               input.serverId,
               {
                 connectionId: input.connection.id,
-                existingClient: input.existingClient,
+                existingConnection: input.existingConnection,
               },
             ],
           ])
@@ -2134,7 +2158,7 @@ export class HostRuntimeStore {
     options?: {
       initialConnectionByServerId?: Map<
         string,
-        { connectionId: string; existingClient: DaemonClient }
+        { connectionId: string; existingConnection: DaemonConnection }
       >;
     },
   ): void {
@@ -2153,9 +2177,9 @@ export class HostRuntimeStore {
       return;
     }
     for (const host of this.hosts) {
-      const client = this.getClient(host.serverId);
-      if (!client) continue;
-      await pushReplica(client, changes);
+      const connection = this.getDaemonConnection(host.serverId);
+      if (!connection) continue;
+      await pushReplica(connection, changes);
     }
   }
 
@@ -2168,18 +2192,18 @@ export class HostRuntimeStore {
   // reaches every daemon, so carrying the records across is what makes the chain converge.
   // Exchanges are serialized, because two daemons answering out of order would let the staler
   // reply overwrite the merged list.
-  private syncReplicaWithHost(client: DaemonClient | null): void {
-    if (this.e2eMode || !client) {
+  private syncReplicaWithHost(connection: DaemonConnection | null): void {
+    if (this.e2eMode || !connection) {
       return;
     }
     this.replicaSyncTail = this.replicaSyncTail
-      .then(() => this.applySharedReplica(client))
+      .then(() => this.applySharedReplica(connection))
       .catch(() => undefined);
   }
 
-  private async applySharedReplica(client: DaemonClient): Promise<void> {
+  private async applySharedReplica(connection: DaemonConnection): Promise<void> {
     try {
-      const shared = await exchangeReplica(client, this.hosts, this.carriedRecords);
+      const shared = await exchangeReplica(connection, this.hosts, this.carriedRecords);
       if (!shared) {
         return;
       }
@@ -2254,7 +2278,7 @@ export class HostRuntimeStore {
     options?: {
       initialConnectionByServerId?: Map<
         string,
-        { connectionId: string; existingClient: DaemonClient }
+        { connectionId: string; existingConnection: DaemonConnection }
       >;
     },
   ): void {
@@ -2283,7 +2307,7 @@ export class HostRuntimeStore {
         void existing.updateHost(host);
         if (initialConnection) {
           void existing.activateConnection(initialConnection).catch(() => {
-            void initialConnection.existingClient.close().catch(() => undefined);
+            void initialConnection.existingConnection.close().catch(() => undefined);
           });
         }
         continue;
@@ -2344,12 +2368,20 @@ export class HostRuntimeStore {
   }
 
   private syncSessionReplica(serverId: string, snapshot: HostRuntimeSnapshot): void {
-    if (!snapshot.client) {
+    if (!snapshot.daemonConnection) {
       return;
     }
     const sessionStore = useSessionStore.getState();
-    sessionStore.initializeSession(serverId, snapshot.client, snapshot.clientGeneration);
-    sessionStore.updateSessionClient(serverId, snapshot.client, snapshot.clientGeneration);
+    sessionStore.initializeSession(
+      serverId,
+      snapshot.daemonConnection,
+      snapshot.connectionGeneration,
+    );
+    sessionStore.updateSessionConnection(
+      serverId,
+      snapshot.daemonConnection,
+      snapshot.connectionGeneration,
+    );
   }
 
   private clearHostReplica(serverId: string): void {
@@ -2367,10 +2399,10 @@ export class HostRuntimeStore {
     const snapshot = controller.getSnapshot();
     const directory = this.directorySyncByServer.get(serverId);
     directory?.connectionChanged({
-      client: snapshot.client,
+      daemonConnection: snapshot.daemonConnection,
       status: snapshot.connectionStatus === "online" ? "online" : "offline",
       source: {
-        clientGeneration: snapshot.clientGeneration,
+        connectionGeneration: snapshot.connectionGeneration,
         connectionEpoch: snapshot.connectionEpoch,
       },
     });
@@ -2389,7 +2421,7 @@ export class HostRuntimeStore {
     if (didTransitionOnline) {
       this.noteHostSeen(serverId);
       useSessionStore.getState().bumpHistorySyncGeneration(serverId);
-      this.syncReplicaWithHost(snapshot.client);
+      this.syncReplicaWithHost(snapshot.daemonConnection);
       // Checkout git data is push-driven; pushes emitted while disconnected are gone for
       // good (the daemon dedupes by snapshot fingerprint). Mark the caches stale so active
       // queries refetch now and evicted ones on their next mount.
@@ -2405,8 +2437,8 @@ export class HostRuntimeStore {
     const store = useSessionStore.getState();
     const session = store.sessions[serverId];
     const queue = session?.queuedMessages.get(agentId);
-    const client = session?.client;
-    if (!client || !queue?.length || session.initializingAgents.get(agentId) === true) {
+    const connection = session?.connection;
+    if (!connection || !queue?.length || session.initializingAgents.get(agentId) === true) {
       return;
     }
     this.queuedAgentDrainInFlight.add(drainKey);
@@ -2421,7 +2453,7 @@ export class HostRuntimeStore {
       },
       submitMessage: async ({ text, attachments }) => {
         await dispatchComposerAgentMessage({
-          client,
+          connection,
           agentId,
           text,
           attachments,
@@ -2507,8 +2539,8 @@ export class HostRuntimeStore {
     return this.version;
   }
 
-  getClient(serverId: string): DaemonClient | null {
-    return this.controllers.get(serverId)?.getClient() ?? null;
+  getDaemonConnection(serverId: string): DaemonConnection | null {
+    return this.controllers.get(serverId)?.getDaemonConnection() ?? null;
   }
 
   subscribe(serverId: string, listener: () => void): () => void {
@@ -2623,8 +2655,8 @@ export class HostRuntimeStore {
   fetchAgentTimeline(
     serverId: string,
     agentId: string,
-    request: Parameters<DaemonClient["fetchAgentTimeline"]>[1],
-  ): Promise<Awaited<ReturnType<DaemonClient["fetchAgentTimeline"]>>> {
+    request: Parameters<DaemonConnection["fetchAgentTimeline"]>[1],
+  ): Promise<Awaited<ReturnType<DaemonConnection["fetchAgentTimeline"]>>> {
     const directory = this.directorySyncByServer.get(serverId);
     if (!directory) throw new Error(`Unknown host runtime for serverId ${serverId}`);
     return directory.fetchTimeline(agentId, request);
@@ -2697,12 +2729,12 @@ export function useHostRuntimeSnapshot(serverId: string): HostRuntimeSnapshot | 
   );
 }
 
-export function useHostRuntimeClient(serverId: string): DaemonClient | null {
+export function useHostRuntimeConnection(serverId: string): DaemonConnection | null {
   const store = getHostRuntimeStore();
   return useSyncExternalStore(
     (onStoreChange) => store.subscribe(serverId, onStoreChange),
-    () => store.getSnapshot(serverId)?.client ?? null,
-    () => store.getSnapshot(serverId)?.client ?? null,
+    () => store.getSnapshot(serverId)?.daemonConnection ?? null,
+    () => store.getSnapshot(serverId)?.daemonConnection ?? null,
   );
 }
 
@@ -2734,15 +2766,15 @@ export function useHostRuntimeConnectionStatus(serverId: string): HostRuntimeCon
 }
 
 /**
- * Whether each host has a client attached, as a key-friendly string.
+ * Whether each host has a connection attached, as a key-friendly string.
  *
- * The runtime publishes a host's connection status and its client in separate
- * ticks, so "online" can be observable before the client lands in the snapshot.
+ * The runtime publishes a host's connection status and its connection in separate
+ * ticks, so "online" can be observable before the connection lands in the snapshot.
  * Aggregates that build their query key from connection status alone cannot see
  * that second tick, so a fetch that ran during the gap stays cached and never
  * refetches (issue 076). Include this in the key to make the gap a distinct key.
  */
-export function useHostRuntimeClientReadyKey(serverIds: readonly string[]): string {
+export function useHostRuntimeConnectionReadyKey(serverIds: readonly string[]): string {
   const store = getHostRuntimeStore();
   const version = useSyncExternalStore(
     (onStoreChange) => store.subscribeAll(onStoreChange),
@@ -2752,7 +2784,9 @@ export function useHostRuntimeClientReadyKey(serverIds: readonly string[]): stri
 
   // `version` is the reactivity trigger: the store exposes no observable
   // snapshot object, so every read is re-done on each tick.
-  const readyStates = serverIds.map((serverId) => (store.getClient(serverId) ? "1" : "0"));
+  const readyStates = serverIds.map((serverId) =>
+    store.getDaemonConnection(serverId) ? "1" : "0",
+  );
   void version;
   return readyStates.join("|");
 }

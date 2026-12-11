@@ -5,7 +5,7 @@ import { expect, type Page } from "@playwright/test";
 import type { ArchiveTabAgent } from "./archive-tab";
 import { openWorkspaceWithAgents } from "./archive-tab";
 import { submitMessage } from "./composer";
-import type { SeedDaemonClient, SeededWorkspace } from "./seed-client";
+import type { SeedDaemonConnection, SeededWorkspace } from "./seed-connection";
 import { openAgentRoute } from "./mock-agent";
 import { rememberTimelineViewport, userScrollsTimelineToHistoryStart } from "./timeline-pagination";
 
@@ -62,7 +62,7 @@ export async function createSettledMockAgent(
   workspace: SeededWorkspace,
   title: string,
 ): Promise<ArchiveTabAgent> {
-  const agent = await workspace.client.createAgent({
+  const agent = await workspace.connection.createAgent({
     provider: "mock",
     model: "ten-second-stream",
     modeId: "load-test",
@@ -70,7 +70,7 @@ export async function createSettledMockAgent(
     workspaceId: workspace.workspaceId,
     title,
   });
-  await workspace.client.waitForAgentUpsert(
+  await workspace.connection.waitForAgentUpsert(
     agent.id,
     (snapshot) => snapshot.status === "idle",
     30_000,
@@ -84,15 +84,15 @@ export async function createSettledMockAgent(
 }
 
 export async function emitSettledAssistantImage(
-  client: SeedDaemonClient,
+  connection: SeedDaemonConnection,
   agent: ArchiveTabAgent,
   image: AssistantImageFixture,
 ): Promise<void> {
-  await client.sendAgentMessage(
+  await connection.sendAgentMessage(
     agent.id,
     `Emit settled assistant image Markdown: ![${image.alt}](${image.relativePath})`,
   );
-  const result = await client.waitForFinish(agent.id, 30_000);
+  const result = await connection.waitForFinish(agent.id, 30_000);
   if (result.status !== "idle" || result.final?.lastError) {
     throw new Error(
       `Assistant image agent did not settle: ${result.final?.lastError ?? result.status}`,
@@ -101,16 +101,16 @@ export async function emitSettledAssistantImage(
 }
 
 export async function appendSettledTimelineTurns(
-  client: SeedDaemonClient,
+  connection: SeedDaemonConnection,
   agent: ArchiveTabAgent,
   count: number,
 ): Promise<void> {
   for (let index = 0; index < count; index += 1) {
-    await client.sendAgentMessage(
+    await connection.sendAgentMessage(
       agent.id,
       `image-history-turn-${index}: emit 1 coalesced agent stream updates`,
     );
-    const result = await client.waitForFinish(agent.id, 30_000);
+    const result = await connection.waitForFinish(agent.id, 30_000);
     if (result.status !== "idle" || result.final?.lastError) {
       throw new Error(
         `Assistant image history turn did not settle: ${result.final?.lastError ?? result.status}`,

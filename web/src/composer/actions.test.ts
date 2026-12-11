@@ -32,8 +32,8 @@ import {
   toggleForgeAttachmentFromPicker,
   type MessageSubmissionWriter,
   type AttachmentPersister,
-  type ComposerCancelClient,
-  type ComposerSendClient,
+  type ComposerCancelConnection,
+  type ComposerSendConnection,
   type QueueWriter,
   type QueuedComposerMessage,
 } from "./actions";
@@ -185,9 +185,9 @@ interface FakeSendCall {
   };
 }
 
-function createFakeSendClient(
+function createFakeSendConnection(
   options: { rejection?: Error; beforeRejection?: (call: FakeSendCall) => void } = {},
-): ComposerSendClient & { calls: FakeSendCall[] } {
+): ComposerSendConnection & { calls: FakeSendCall[] } {
   const calls: FakeSendCall[] = [];
   return {
     calls,
@@ -222,26 +222,26 @@ function createFakeStream(initialHead: Map<string, StreamItem[]> = new Map()): F
       writeSubmission(fake, agentId, {
         ...stream,
         submissions: beginMessageSubmission(current.submissions, {
-          clientMessageId: message.clientMessageId!,
+          optimisticMessageId: message.optimisticMessageId!,
         }),
       });
     },
-    accept: (agentId, clientMessageId) => {
+    accept: (agentId, optimisticMessageId) => {
       const current = readSubmission(fake, agentId);
       writeSubmission(fake, agentId, {
         ...current,
-        submissions: acceptMessageSubmission(current.submissions, clientMessageId),
+        submissions: acceptMessageSubmission(current.submissions, optimisticMessageId),
       });
     },
-    reject: (agentId, clientMessageId) => {
+    reject: (agentId, optimisticMessageId) => {
       const current = readSubmission(fake, agentId);
-      const result = rejectMessageSubmission(current.submissions, clientMessageId);
+      const result = rejectMessageSubmission(current.submissions, optimisticMessageId);
       const stream =
         result.outcome === "rejected"
           ? removeSubmittedUserMessage({
               tail: current.tail,
               head: current.head,
-              clientMessageId,
+              optimisticMessageId,
             })
           : current;
       writeSubmission(fake, agentId, { ...stream, submissions: result.submissions });
@@ -293,7 +293,7 @@ const passthroughEncodeImages = async (images: AttachmentMetadata[]) =>
 
 describe("cancelComposerAgent", () => {
   function baseInput(): {
-    client: ComposerCancelClient & { canceledIds: string[] };
+    connection: ComposerCancelConnection & { canceledIds: string[] };
     agentId: string;
     isAgentRunning: boolean;
     isCancellingAgent: boolean;
@@ -301,7 +301,7 @@ describe("cancelComposerAgent", () => {
   } {
     const canceledIds: string[] = [];
     return {
-      client: {
+      connection: {
         canceledIds,
         cancelAgent: async (id) => {
           canceledIds.push(id);
@@ -319,13 +319,13 @@ describe("cancelComposerAgent", () => {
     const result = cancelComposerAgent(input);
     expect(result).not.toBeNull();
     await result;
-    expect(input.client.canceledIds).toEqual(["agent"]);
+    expect(input.connection.canceledIds).toEqual(["agent"]);
   });
 
   it("returns a rejected cancel request to the composer", async () => {
     const cancellationError = new Error("Provider rejected the interrupt");
     const input = baseInput();
-    input.client.cancelAgent = async () => {
+    input.connection.cancelAgent = async () => {
       throw cancellationError;
     };
 
@@ -336,21 +336,21 @@ describe("cancelComposerAgent", () => {
     const input = baseInput();
     const result = cancelComposerAgent({ ...input, isAgentRunning: false });
     expect(result).toBeNull();
-    expect(input.client.canceledIds).toEqual([]);
+    expect(input.connection.canceledIds).toEqual([]);
   });
 
   it("does nothing when the agent is already being canceled", () => {
     const input = baseInput();
     const result = cancelComposerAgent({ ...input, isCancellingAgent: true });
     expect(result).toBeNull();
-    expect(input.client.canceledIds).toEqual([]);
+    expect(input.connection.canceledIds).toEqual([]);
   });
 
-  it("does nothing when disconnected or the client is null", () => {
+  it("does nothing when disconnected or the connection is null", () => {
     const input = baseInput();
     expect(cancelComposerAgent({ ...input, isConnected: false })).toBeNull();
-    expect(cancelComposerAgent({ ...input, client: null })).toBeNull();
-    expect(input.client.canceledIds).toEqual([]);
+    expect(cancelComposerAgent({ ...input, connection: null })).toBeNull();
+    expect(input.connection.canceledIds).toEqual([]);
   });
 });
 
@@ -420,8 +420,8 @@ describe("pickAndPersistImages", () => {
 describe("dispatchComposerAgentMessage", () => {
   it("moves oversized images to the chunked upload channel before sending", async () => {
     const uploads: Array<{ fileName: string; mimeType: string; bytes: Uint8Array }> = [];
-    const client: ComposerSendClient & { calls: FakeSendCall[] } = {
-      ...createFakeSendClient(),
+    const connection: ComposerSendConnection & { calls: FakeSendCall[] } = {
+      ...createFakeSendConnection(),
       uploadFile: async (input) => {
         uploads.push(input);
         return {
@@ -442,7 +442,7 @@ describe("dispatchComposerAgentMessage", () => {
     const bigImage = { data: "QUFB".repeat((17 * 1024 * 1024) / 4), mimeType: "image/png" };
 
     await dispatchComposerAgentMessage({
-      client,
+      connection,
       agentId: "agent",
       text: "look at this",
       attachments: [],
@@ -451,18 +451,18 @@ describe("dispatchComposerAgentMessage", () => {
     });
 
     expect(uploads).toHaveLength(1);
-    expect(client.calls[0]?.options.images).toEqual([]);
-    expect(client.calls[0]?.options.attachments).toMatchObject([
+    expect(connection.calls[0]?.options.images).toEqual([]);
+    expect(connection.calls[0]?.options.attachments).toMatchObject([
       { type: "uploaded_file", id: "file_1" },
     ]);
   });
 
   it("forwards the configured active-turn intent without provider capability checks", async () => {
-    const client = createFakeSendClient();
+    const connection = createFakeSendConnection();
     const stream = createFakeStream();
 
     await dispatchComposerAgentMessage({
-      client,
+      connection,
       agentId: "agent",
       text: "steer this turn",
       attachments: [],
@@ -471,14 +471,14 @@ describe("dispatchComposerAgentMessage", () => {
       activeTurnBehavior: "steer",
     });
 
-    expect(client.calls[0]?.options.activeTurnBehavior).toBe("steer");
+    expect(connection.calls[0]?.options.activeTurnBehavior).toBe("steer");
   });
 
   it("stamps only a steer optimistic row with the daemon active turn ID", async () => {
-    const client = createFakeSendClient();
+    const connection = createFakeSendConnection();
     const stream = createFakeStream();
     await dispatchComposerAgentMessage({
-      client,
+      connection,
       agentId: "agent",
       text: "hello",
       attachments: [],
@@ -490,7 +490,7 @@ describe("dispatchComposerAgentMessage", () => {
     expect(stream.tail.get("agent")?.[0]).toMatchObject({ turnId: "turn-1" });
     const legacy = createFakeStream();
     await dispatchComposerAgentMessage({
-      client,
+      connection,
       agentId: "legacy",
       text: "hello",
       attachments: [],
@@ -503,12 +503,12 @@ describe("dispatchComposerAgentMessage", () => {
 
   it("removes the submitted prompt when the host rejects it", async () => {
     const rejection = new Error("Host rejected prompt");
-    const client = createFakeSendClient({ rejection });
+    const connection = createFakeSendConnection({ rejection });
     const stream = createFakeStream();
 
     await expect(
       dispatchComposerAgentMessage({
-        client,
+        connection,
         agentId: "agent",
         text: "rejected prompt",
         attachments: [],
@@ -524,11 +524,11 @@ describe("dispatchComposerAgentMessage", () => {
   it("rolls back an already-running force send when its RPC fails", async () => {
     const stream = createFakeStream();
     const transportError = new Error("Force send failed while the prior turn was running");
-    const client = createFakeSendClient({ rejection: transportError });
+    const connection = createFakeSendConnection({ rejection: transportError });
 
     await expect(
       dispatchComposerAgentMessage({
-        client,
+        connection,
         agentId: "agent",
         text: "force send",
         attachments: [],
@@ -542,7 +542,7 @@ describe("dispatchComposerAgentMessage", () => {
 
   it("does not swallow a transport error when submission state is missing", async () => {
     const transportError = new Error("Connection lost with unknown submission state");
-    const client = createFakeSendClient({ rejection: transportError });
+    const connection = createFakeSendConnection({ rejection: transportError });
     const submission: MessageSubmissionWriter = {
       begin: () => {},
       accept: () => {},
@@ -551,7 +551,7 @@ describe("dispatchComposerAgentMessage", () => {
 
     await expect(
       dispatchComposerAgentMessage({
-        client,
+        connection,
         agentId: "agent",
         text: "unknown state",
         attachments: [],
@@ -563,7 +563,7 @@ describe("dispatchComposerAgentMessage", () => {
 
   it("surfaces an ambiguous failure even when a concurrent canonical echo was observed", async () => {
     const transportError = new Error("Connection lost after delivery may have occurred");
-    const client = createFakeSendClient({ rejection: transportError });
+    const connection = createFakeSendConnection({ rejection: transportError });
     const submission: MessageSubmissionWriter = {
       begin: () => {},
       accept: () => {},
@@ -572,7 +572,7 @@ describe("dispatchComposerAgentMessage", () => {
 
     await expect(
       dispatchComposerAgentMessage({
-        client,
+        connection,
         agentId: "agent",
         text: "ambiguous steer",
         attachments: [],
@@ -584,12 +584,12 @@ describe("dispatchComposerAgentMessage", () => {
   });
 
   it("sends text + image data + structured attachments and appends user_message to the tail when head is empty", async () => {
-    const client = createFakeSendClient();
+    const connection = createFakeSendConnection();
     const stream = createFakeStream();
     const image = imageWithId("img-2");
 
     await dispatchComposerAgentMessage({
-      client,
+      connection,
       agentId: "agent",
       text: "send attachments",
       attachments: [
@@ -600,8 +600,8 @@ describe("dispatchComposerAgentMessage", () => {
       submission: stream,
     });
 
-    expect(client.calls).toHaveLength(1);
-    const [call] = client.calls;
+    expect(connection.calls).toHaveLength(1);
+    const [call] = connection.calls;
     expect(call.agentId).toBe("agent");
     expect(call.text).toBe("send attachments");
     expect(call.options.images).toEqual([{ data: image.id, mimeType: image.mimeType }]);
@@ -628,7 +628,7 @@ describe("dispatchComposerAgentMessage", () => {
     expect(userMessage.images).toEqual([image]);
     expect(userMessage.attachments).toEqual(call.options.attachments);
     expect(userMessage.id).toBe(call.options.messageId);
-    expect(userMessage.clientMessageId).toBe(call.options.messageId);
+    expect(userMessage.optimisticMessageId).toBe(call.options.messageId);
     expect(userMessage.messageId).toBeUndefined();
   });
 
@@ -640,10 +640,10 @@ describe("dispatchComposerAgentMessage", () => {
       timestamp: new Date(0),
     };
     const stream = createFakeStream(new Map([["agent", [existingItem]]]));
-    const client = createFakeSendClient();
+    const connection = createFakeSendConnection();
 
     await dispatchComposerAgentMessage({
-      client,
+      connection,
       agentId: "agent",
       text: "next message",
       attachments: [],
@@ -656,11 +656,11 @@ describe("dispatchComposerAgentMessage", () => {
   });
 
   it("submits empty wire arrays when no attachments are provided", async () => {
-    const client = createFakeSendClient();
+    const connection = createFakeSendConnection();
     const stream = createFakeStream();
 
     await dispatchComposerAgentMessage({
-      client,
+      connection,
       agentId: "agent",
       text: "plain message",
       attachments: [],
@@ -668,19 +668,19 @@ describe("dispatchComposerAgentMessage", () => {
       submission: stream,
     });
 
-    expect(client.calls[0]?.options).toMatchObject({
+    expect(connection.calls[0]?.options).toMatchObject({
       images: [],
       attachments: [],
     });
   });
 
   it("serializes workspace review attachments through the structured attachment path", async () => {
-    const client = createFakeSendClient();
+    const connection = createFakeSendConnection();
     const stream = createFakeStream();
     const review = reviewWorkspaceAttachment("Please simplify this.");
 
     await dispatchComposerAgentMessage({
-      client,
+      connection,
       agentId: "agent",
       text: "review this",
       attachments: [review],
@@ -688,17 +688,17 @@ describe("dispatchComposerAgentMessage", () => {
       submission: stream,
     });
 
-    expect(client.calls[0]?.options.attachments).toEqual([review.attachment]);
-    expect(client.calls[0]?.options.images).toEqual([]);
+    expect(connection.calls[0]?.options.attachments).toEqual([review.attachment]);
+    expect(connection.calls[0]?.options.images).toEqual([]);
   });
 
   it("serializes browser_element workspace attachments as text attachments at the wire boundary", async () => {
-    const client = createFakeSendClient();
+    const connection = createFakeSendConnection();
     const stream = createFakeStream();
     const browserElement = browserElementWorkspaceAttachment();
 
     await dispatchComposerAgentMessage({
-      client,
+      connection,
       agentId: "agent",
       text: "inspect element",
       attachments: [browserElement],
@@ -706,7 +706,7 @@ describe("dispatchComposerAgentMessage", () => {
       submission: stream,
     });
 
-    expect(client.calls[0]?.options.attachments).toEqual([
+    expect(connection.calls[0]?.options.attachments).toEqual([
       {
         type: "text",
         mimeType: "text/plain",

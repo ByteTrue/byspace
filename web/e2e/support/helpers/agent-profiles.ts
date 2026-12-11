@@ -2,7 +2,7 @@ import { expect, type Locator, type Page } from "@playwright/test";
 import type { AgentProfile } from "@/protocol/messages";
 import { buildSettingsHostSectionRoute } from "@/utils/host-routes";
 import { gotoAppShell, openSettings } from "./app";
-import { connectDaemonClient } from "./daemon-client-loader";
+import { connectToDaemon } from "./daemon-connection-loader";
 import { getServerId } from "./server-id";
 import { expectAppRoute } from "./route-assertions";
 import { openSettingsHost } from "./settings";
@@ -10,7 +10,7 @@ import { waitForConfirm } from "./confirm-dialog";
 
 // ─── Daemon-side seeding ───────────────────────────────────────────────────
 
-interface AgentProfilesDaemonClient {
+interface AgentProfilesDaemonConnection {
   connect(): Promise<void>;
   close(): Promise<void>;
   getDaemonConfig(): Promise<{ config: { agentProfiles?: AgentProfile[] } }>;
@@ -22,12 +22,14 @@ interface AgentProfilesDaemonClient {
 }
 
 export interface HostSeed {
-  /** Puts the host's config back the way the test found it and drops the client. */
+  /** Puts the host's config back the way the test found it and drops the connection. */
   restore(): Promise<void>;
 }
 
-async function connectAgentProfilesClient(): Promise<AgentProfilesDaemonClient> {
-  return connectDaemonClient<AgentProfilesDaemonClient>({ clientIdPrefix: "agent-profiles-e2e" });
+async function connectAgentProfilesConnection(): Promise<AgentProfilesDaemonConnection> {
+  return connectToDaemon<AgentProfilesDaemonConnection>({
+    connectionIdPrefix: "agent-profiles-e2e",
+  });
 }
 
 /**
@@ -36,27 +38,27 @@ async function connectAgentProfilesClient(): Promise<AgentProfilesDaemonClient> 
  * that already has them.
  */
 export async function seedAgentProfiles(profiles: AgentProfile[]): Promise<HostSeed> {
-  const client = await connectAgentProfilesClient();
-  const previous = (await client.getDaemonConfig()).config.agentProfiles ?? [];
-  await client.patchDaemonConfig({ agentProfiles: profiles });
+  const connection = await connectAgentProfilesConnection();
+  const previous = (await connection.getDaemonConfig()).config.agentProfiles ?? [];
+  await connection.patchDaemonConfig({ agentProfiles: profiles });
   return {
     async restore() {
-      await client.patchDaemonConfig({ agentProfiles: previous }).catch(() => undefined);
-      await client.close().catch(() => undefined);
+      await connection.patchDaemonConfig({ agentProfiles: previous }).catch(() => undefined);
+      await connection.close().catch(() => undefined);
     },
   };
 }
 
 export async function expectHostAgentProfiles(expected: AgentProfile[]): Promise<void> {
-  const client = await connectAgentProfilesClient();
+  const connection = await connectAgentProfilesConnection();
   try {
     await expect
-      .poll(async () => (await client.getDaemonConfig()).config.agentProfiles ?? [], {
+      .poll(async () => (await connection.getDaemonConfig()).config.agentProfiles ?? [], {
         timeout: 30_000,
       })
       .toEqual(expected);
   } finally {
-    await client.close().catch(() => undefined);
+    await connection.close().catch(() => undefined);
   }
 }
 
@@ -85,8 +87,8 @@ export async function seedModelProvider(input: {
   extends?: "claude" | "pi";
   command?: string[];
 }): Promise<HostSeed> {
-  const client = await connectAgentProfilesClient();
-  await client.patchDaemonConfig({
+  const connection = await connectAgentProfilesConnection();
+  await connection.patchDaemonConfig({
     providers: {
       [input.id]: {
         extends: input.extends ?? "claude",
@@ -100,8 +102,8 @@ export async function seedModelProvider(input: {
   });
   return {
     async restore() {
-      await client.patchDaemonConfig({ removeProviders: [input.id] }).catch(() => undefined);
-      await client.close().catch(() => undefined);
+      await connection.patchDaemonConfig({ removeProviders: [input.id] }).catch(() => undefined);
+      await connection.close().catch(() => undefined);
     },
   };
 }

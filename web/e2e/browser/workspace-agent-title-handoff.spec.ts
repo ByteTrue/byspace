@@ -2,7 +2,7 @@ import { test, expect } from "../support/fixtures";
 import { expectComposerVisible, submitMessage } from "../support/helpers/composer";
 import { delayCreatedAgentInitialTailResponse } from "../support/helpers/agent-timeline-gate";
 import { delayBrowserAgentCreatedStatus } from "../support/helpers/new-workspace";
-import { seedWorkspace, type SeedDaemonClient } from "../support/helpers/seed-client";
+import { seedWorkspace, type SeedDaemonConnection } from "../support/helpers/seed-connection";
 import {
   createAgentTabFromMenu,
   waitForWorkspaceTabsVisible,
@@ -11,13 +11,13 @@ import { getServerId } from "../support/helpers/server-id";
 import { buildHostWorkspaceRoute } from "@/utils/host-routes";
 
 async function waitForCreatedAgentId(
-  client: SeedDaemonClient,
+  connection: SeedDaemonConnection,
   input: { cwd: string; workspaceId: string },
 ): Promise<string> {
   await expect
     .poll(
       async () => {
-        const result = await client.fetchAgents({ scope: "active" });
+        const result = await connection.fetchAgents({ scope: "active" });
         return result.entries
           .filter(
             (entry) =>
@@ -28,7 +28,7 @@ async function waitForCreatedAgentId(
       { timeout: 30_000 },
     )
     .toHaveLength(1);
-  const result = await client.fetchAgents({ scope: "active" });
+  const result = await connection.fetchAgents({ scope: "active" });
   const agent = result.entries.find(
     (entry) => entry.agent.cwd === input.cwd && entry.agent.workspaceId === input.workspaceId,
   );
@@ -39,10 +39,10 @@ async function waitForCreatedAgentId(
 }
 
 async function fetchActiveAgentTitle(
-  client: SeedDaemonClient,
+  connection: SeedDaemonConnection,
   agentId: string,
 ): Promise<string | null> {
-  const result = await client.fetchAgents({ scope: "active" });
+  const result = await connection.fetchAgents({ scope: "active" });
   return result.entries.find((entry) => entry.agent.id === agentId)?.agent.title ?? null;
 }
 
@@ -118,7 +118,7 @@ test.describe("Workspace agent title handoff", () => {
         page.getByText(/Loading agent title|Loading\.\.\./).filter({ visible: true }),
       ).toHaveCount(0);
 
-      const agentId = await waitForCreatedAgentId(workspace.client, {
+      const agentId = await waitForCreatedAgentId(workspace.connection, {
         cwd: workspace.repoPath,
         workspaceId: workspace.workspaceId,
       });
@@ -129,7 +129,7 @@ test.describe("Workspace agent title handoff", () => {
       const agentTab = page.getByTestId(`workspace-tab-agent_${agentId}`).first();
       await expect(agentTab).toBeVisible({ timeout: 15_000 });
       await expect
-        .poll(() => fetchActiveAgentTitle(workspace.client, agentId), { timeout: 10_000 })
+        .poll(() => fetchActiveAgentTitle(workspace.connection, agentId), { timeout: 10_000 })
         .toBe(promptTitle);
       await expect(agentTab).toContainText(promptTitle, { timeout: 15_000 });
       await agentTab.click({ button: "right" });
@@ -141,9 +141,9 @@ test.describe("Workspace agent title handoff", () => {
         page.getByText(/Loading agent title|Loading\.\.\./).filter({ visible: true }),
       ).toHaveCount(0);
 
-      await workspace.client.updateAgent(agentId, { name: generatedTitle });
+      await workspace.connection.updateAgent(agentId, { name: generatedTitle });
       await expect
-        .poll(() => fetchActiveAgentTitle(workspace.client, agentId), { timeout: 10_000 })
+        .poll(() => fetchActiveAgentTitle(workspace.connection, agentId), { timeout: 10_000 })
         .toBe(generatedTitle);
       await expect(page.getByRole("button", { name: generatedTitle }).first()).toBeVisible({
         timeout: 15_000,

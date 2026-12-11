@@ -30,7 +30,7 @@ export interface ResolveScheduleInput {
   schedule: ScheduleSummary;
   serverId: string;
   now: number;
-  /** Client agent directory keyed by `${serverId}:${agentId}`. */
+  /** App agent directory keyed by `${serverId}:${agentId}`. */
   agentsByKey: ReadonlyMap<string, ScheduleTargetAgent>;
   /** Known project roots keyed by `${serverId}:${cwd}`. */
   projectNameByCwd: ReadonlyMap<string, string>;

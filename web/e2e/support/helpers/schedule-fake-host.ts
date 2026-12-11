@@ -1,7 +1,7 @@
 import { type Page } from "@playwright/test";
 import { buildSeededHost } from "./daemon-registry";
 import { wsRoutePatternForPort } from "./daemon-port";
-import { type SeededWorkspace } from "./seed-client";
+import { type SeededWorkspace } from "./seed-connection";
 
 const REGISTRY_KEY = "@byspace:daemon-registry";
 const SEED_NONCE_KEY = "@byspace:e2e-seed-nonce";
@@ -108,7 +108,7 @@ function getRequestId(request: SessionRequest): string {
 export async function buildFakeScheduleHostWorkspace(
   workspace: SeededWorkspace,
 ): Promise<FakeScheduleHostWorkspace> {
-  const workspaceList = await workspace.client.fetchWorkspaces({
+  const workspaceList = await workspace.connection.fetchWorkspaces({
     filter: { projectId: workspace.projectId },
   });
   const baseWorkspace = workspaceList.entries.find((entry) => entry.id === workspace.workspaceId);

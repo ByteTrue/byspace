@@ -68,7 +68,7 @@ async function createTerminalViaMenu(page: Page): Promise<void> {
 }
 
 async function listTerminalIds(harness: TerminalE2EHarness): Promise<string[]> {
-  const listed = await harness.client.listTerminals(harness.tempRepo.path, undefined, {
+  const listed = await harness.connection.listTerminals(harness.tempRepo.path, undefined, {
     workspaceId: harness.workspaceId,
   });
   return listed.terminals.map((terminal) => terminal.id);
@@ -101,7 +101,7 @@ async function captureTerminalText(
   harness: TerminalE2EHarness,
   terminalId: string,
 ): Promise<string> {
-  const capture = await harness.client.captureTerminal(terminalId, { stripAnsi: true });
+  const capture = await harness.connection.captureTerminal(terminalId, { stripAnsi: true });
   return capture.lines.join("\n");
 }
 
@@ -158,10 +158,10 @@ test.describe("terminal PTY size claim under lost window focus", () => {
     // Keep the app blurred through the complete mount-time refit ladder, which runs out to 2s.
     await page.waitForTimeout(2_500);
 
-    await harness.client.subscribeTerminal(newTerminalId);
+    await harness.connection.subscribeTerminal(newTerminalId);
 
     // Confirm the PTY is still at its spawn size before focus returns.
-    harness.client.sendTerminalInput(newTerminalId, {
+    harness.connection.sendTerminalInput(newTerminalId, {
       type: "input",
       data: 'echo "S0=$(stty size)="\n',
     });
@@ -183,7 +183,7 @@ test.describe("terminal PTY size claim under lost window focus", () => {
     await expect
       .poll(
         async () => {
-          harness.client.sendTerminalInput(newTerminalId, {
+          harness.connection.sendTerminalInput(newTerminalId, {
             type: "input",
             data: `echo "S${probe++}=$(stty size)="\n`,
           });
@@ -203,7 +203,7 @@ test.describe("terminal PTY size claim under lost window focus", () => {
       await setWindowFocused(page, true);
       await page.waitForTimeout(50);
 
-      harness.client.sendTerminalInput(terminal.id, {
+      harness.connection.sendTerminalInput(terminal.id, {
         type: "input",
         data: `printf "\\n${marker}\\n"\n`,
       });

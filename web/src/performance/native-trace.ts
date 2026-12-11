@@ -1,4 +1,4 @@
-import type { DaemonClientTrace } from "@/client/daemon-client";
+import type { DaemonConnectionTrace } from "@/daemon/daemon-connection";
 
 interface BrowserPerformanceTraceSink {
   isEnabled(): boolean;
@@ -43,7 +43,7 @@ function safelyIsEnabled(sink: BrowserPerformanceTraceSink): boolean {
   }
 }
 
-export const nativePerformanceTrace: DaemonClientTrace = {
+export const nativePerformanceTrace: DaemonConnectionTrace = {
   isEnabled() {
     const browserTrace = getBrowserTraceSink();
     return browserTrace !== null && safelyIsEnabled(browserTrace);

@@ -12,7 +12,7 @@ import type {
   DaemonUpdateState,
   SessionOutboundMessage,
 } from "@/protocol/messages";
-import { DaemonUpdateCard, type DaemonUpdateClient } from "./daemon-update-card";
+import { DaemonUpdateCard, type DaemonUpdateConnection } from "./daemon-update-card";
 
 void testI18n;
 
@@ -36,7 +36,7 @@ const pendingRestartState: DaemonUpdateState = {
 };
 
 interface FakeDaemonUpdate {
-  client: DaemonUpdateClient;
+  connection: DaemonUpdateConnection;
   checkAndInstallCalls: string[];
   restartCalls: string[];
   emitProgress: (requestId: string, phase: DaemonUpdateProgressPhase) => void;
@@ -57,7 +57,7 @@ function createFakeDaemonUpdate(options: {
   const checkAndInstallCalls: string[] = [];
   const restartCalls: string[] = [];
 
-  const client: DaemonUpdateClient = {
+  const connection: DaemonUpdateConnection = {
     getDaemonUpdateState: () => Promise.resolve(options.state),
     checkAndInstallDaemonUpdate: (requestId) => {
       checkAndInstallCalls.push(requestId);
@@ -81,7 +81,7 @@ function createFakeDaemonUpdate(options: {
   };
 
   return {
-    client,
+    connection,
     checkAndInstallCalls,
     restartCalls,
     emitProgress(requestId, phase) {
@@ -101,7 +101,7 @@ function renderCard(fake: FakeDaemonUpdate): void {
     <QueryClientProvider
       client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
     >
-      <DaemonUpdateCard serverId="srv_1" client={fake.client} isConnected />
+      <DaemonUpdateCard serverId="srv_1" connection={fake.connection} isConnected />
     </QueryClientProvider>,
   );
 }

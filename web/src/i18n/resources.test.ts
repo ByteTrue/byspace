@@ -422,8 +422,8 @@ describe("translation resources", () => {
     expect(en.common.errors.unableToSave).toBe("Unable to save");
     expect(en.common.errors.nameRequired).toBe("Name is required");
     expect(en.common.errors.daemonUnavailable).toBe("Daemon unavailable");
-    expect(en.common.errors.daemonClientUnavailable).toBe("Daemon client unavailable");
-    expect(en.common.errors.daemonClientDisconnected).toBe("Daemon client is disconnected");
+    expect(en.common.errors.daemonConnectionUnavailable).toBe("Daemon client unavailable");
+    expect(en.common.errors.daemonConnectionDisconnected).toBe("Daemon client is disconnected");
     expect(en.common.errors.noFileFound).toBe("No file found for {{token}}");
     expect(en.common.connectionStatus.online).toBe("Online");
     expect(en.common.connectionStatus.connecting).toBe("Connecting");

@@ -8,7 +8,7 @@ import {
   selectAllHostsFilter,
   toggleHostFilter,
 } from "../support/helpers/hosts";
-import { seedWorkspace } from "../support/helpers/seed-client";
+import { seedWorkspace } from "../support/helpers/seed-connection";
 import { getServerId } from "../support/helpers/server-id";
 
 const SECONDARY_HOST_ID = "host-filter-secondary";

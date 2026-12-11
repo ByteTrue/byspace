@@ -1,6 +1,6 @@
 import { expect, test } from "../support/fixtures";
 import { clickNewChat, clickNewTerminal, gotoWorkspace } from "../support/helpers/launcher";
-import { seedWorkspace, type SeededWorkspace } from "../support/helpers/seed-client";
+import { seedWorkspace, type SeededWorkspace } from "../support/helpers/seed-connection";
 import {
   expectTerminalSurfaceVisible,
   focusTerminalSurface,
@@ -17,7 +17,7 @@ interface CreatedAgentCwdAssertion {
 async function fetchSingleAgentForWorkspace(
   workspace: SeededWorkspace,
 ): Promise<CreatedAgentCwdAssertion | null> {
-  const agents = (await workspace.client.fetchAgents({ scope: "active" })).entries
+  const agents = (await workspace.connection.fetchAgents({ scope: "active" })).entries
     .map((entry) => entry.agent)
     .filter((agent) => agent.workspaceId === workspace.workspaceId);
   if (agents.length !== 1) {

@@ -90,7 +90,7 @@ describe("workspaceHasMarkableAgent", () => {
         "ws-1",
       ),
     ).toBe(true);
-    // A parent the client does not hold, or one that is archived, resolves to no root.
+    // A parent the connection does not hold, or one that is archived, resolves to no root.
     expect(workspaceHasMarkableAgent(agents({ id: "child", parentAgentId: "gone" }), "ws-1")).toBe(
       false,
     );

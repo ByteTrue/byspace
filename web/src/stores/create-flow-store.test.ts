@@ -12,7 +12,7 @@ describe("create-flow-store", () => {
       draftId: "draft-1",
       serverId: "server-1",
       agentId: null,
-      clientMessageId: "msg-1",
+      optimisticMessageId: "msg-1",
       text: "hello",
       timestamp: Date.now(),
       images: [],
@@ -29,7 +29,7 @@ describe("create-flow-store", () => {
       draftId: "draft-a",
       serverId: "server-1",
       agentId: null,
-      clientMessageId: "msg-1",
+      optimisticMessageId: "msg-1",
       text: "hello",
       timestamp: Date.now(),
       images: [],
@@ -52,7 +52,7 @@ describe("create-flow-store", () => {
       draftId: "draft-1",
       serverId: "server-1",
       agentId: null,
-      clientMessageId: "msg-1",
+      optimisticMessageId: "msg-1",
       text: "one",
       timestamp: Date.now(),
     });
@@ -60,7 +60,7 @@ describe("create-flow-store", () => {
       draftId: "draft-2",
       serverId: "server-1",
       agentId: null,
-      clientMessageId: "msg-2",
+      optimisticMessageId: "msg-2",
       text: "two",
       timestamp: Date.now(),
     });
@@ -77,7 +77,7 @@ describe("create-flow-store", () => {
       draftId: "draft-1",
       serverId: "server-1",
       agentId: null,
-      clientMessageId: "msg-1",
+      optimisticMessageId: "msg-1",
       text: "hello",
       timestamp: Date.now(),
     });
@@ -94,7 +94,7 @@ describe("create-flow-store", () => {
       draftId: "draft-1",
       serverId: "server-1",
       agentId: null,
-      clientMessageId: "msg-1",
+      optimisticMessageId: "msg-1",
       text: "hello",
       timestamp: Date.now(),
     });

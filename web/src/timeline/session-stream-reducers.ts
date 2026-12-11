@@ -159,7 +159,7 @@ export interface ProcessTimelineResponseInput {
   isInitializing: boolean;
   hasActiveInitDeferred: boolean;
   initRequestDirection: InitRequestDirection;
-  sendingClientMessageIds: readonly string[];
+  sendingOptimisticMessageIds: readonly string[];
 }
 
 export interface ProcessTimelineResponseOutput {
@@ -173,7 +173,7 @@ export interface ProcessTimelineResponseOutput {
   clearInitializing: boolean;
   error: string | null;
   sideEffects: TimelineReducerSideEffect[];
-  acknowledgedClientMessageIds: string[];
+  acknowledgedOptimisticMessageIds: string[];
 }
 
 interface TimelineUnit {
@@ -191,7 +191,7 @@ interface TimelinePathResult {
   cursorChanged: boolean;
   older: "available" | "none" | "unchanged";
   sideEffects: TimelineReducerSideEffect[];
-  acknowledgedClientMessageIds: string[];
+  acknowledgedOptimisticMessageIds: string[];
 }
 
 function matchesProjectedRow(existing: StreamItem, incoming: StreamItem): boolean {
@@ -222,12 +222,12 @@ function reconcilePromptWindowItems(input: {
   page: StreamItem[];
   tail: StreamItem[];
   head: StreamItem[];
-  acknowledgedClientMessageIds: string[];
+  acknowledgedOptimisticMessageIds: string[];
 } {
   let tail = input.tail;
   let head = input.head;
   const page: StreamItem[] = [];
-  const acknowledgedClientMessageIds: string[] = [];
+  const acknowledgedOptimisticMessageIds: string[] = [];
   for (const item of input.hydrated) {
     if (item.kind !== "user_message") {
       const tailIndex = tail.findIndex((candidate) => matchesProjectedRow(candidate, item));
@@ -267,8 +267,8 @@ function reconcilePromptWindowItems(input: {
       continue;
     }
     page.push(location.message);
-    if (item.clientMessageId !== undefined) {
-      acknowledgedClientMessageIds.push(item.clientMessageId);
+    if (item.optimisticMessageId !== undefined) {
+      acknowledgedOptimisticMessageIds.push(item.optimisticMessageId);
     }
     tail = reconciled.tail;
     head = reconciled.head;
@@ -278,7 +278,7 @@ function reconcilePromptWindowItems(input: {
       head = [...head.slice(0, location.index), ...head.slice(location.index + 1)];
     }
   }
-  return { page, tail, head, acknowledgedClientMessageIds };
+  return { page, tail, head, acknowledgedOptimisticMessageIds };
 }
 
 function classifySessionTimelineSeq({
@@ -408,7 +408,7 @@ function mergeTimelineWindow(args: {
       cursorChanged: false,
       older: "unchanged",
       sideEffects: [],
-      acknowledgedClientMessageIds: [],
+      acknowledgedOptimisticMessageIds: [],
     };
   }
 
@@ -474,7 +474,7 @@ function mergeTimelineWindow(args: {
     cursorChanged: !timelineCursorEquals(currentCursor, cursor),
     older,
     sideEffects: [],
-    acknowledgedClientMessageIds: reconciled.acknowledgedClientMessageIds,
+    acknowledgedOptimisticMessageIds: reconciled.acknowledgedOptimisticMessageIds,
   };
 }
 
@@ -511,7 +511,7 @@ function applyTimelineReplacePath(args: {
   bootstrapPolicy: ReturnType<typeof deriveBootstrapTailTimelinePolicy>;
   currentTail: StreamItem[];
   currentHead: StreamItem[];
-  sendingClientMessageIds: readonly string[];
+  sendingOptimisticMessageIds: readonly string[];
   preserveContinuity: boolean;
   toHydratedEvents: (
     units: TimelineUnit[],
@@ -523,18 +523,18 @@ function applyTimelineReplacePath(args: {
     bootstrapPolicy,
     currentTail,
     currentHead,
-    sendingClientMessageIds,
+    sendingOptimisticMessageIds,
     preserveContinuity,
     toHydratedEvents,
   } = args;
   const hydratedTail = hydrateStreamState(toHydratedEvents(timelineUnits), {
     source: "canonical",
   });
-  const { tail, head, acknowledgedClientMessageIds } = replaceWithCanonicalStream({
+  const { tail, head, acknowledgedOptimisticMessageIds } = replaceWithCanonicalStream({
     canonical: hydratedTail,
     previousTail: currentTail,
     previousHead: currentHead,
-    sendingClientMessageIds,
+    sendingOptimisticMessageIds,
     preserveContinuity,
     canonicalCoverage: {
       epoch: payload.epoch,
@@ -560,7 +560,7 @@ function applyTimelineReplacePath(args: {
     cursorChanged: true,
     older: payload.hasOlder ? "available" : "none",
     sideEffects,
-    acknowledgedClientMessageIds,
+    acknowledgedOptimisticMessageIds,
   };
 }
 interface IncrementalAcceptResult {
@@ -956,7 +956,7 @@ function applyCanonicalForwardUnit(params: {
   unit: TimelineUnit;
   epoch: string;
   currentEndSeq?: number;
-}): { tail: StreamItem[]; head: StreamItem[]; acknowledgedClientMessageIds: string[] } {
+}): { tail: StreamItem[]; head: StreamItem[]; acknowledgedOptimisticMessageIds: string[] } {
   const { event, timestamp, seqEnd } = params.unit;
   const timelineCursor = { epoch: params.epoch, seq: seqEnd };
   if (event.type === "timeline" && event.item.type === "user_message") {
@@ -975,7 +975,7 @@ function applyCanonicalForwardUnit(params: {
     return {
       tail: applied.tail,
       head: applied.head,
-      acknowledgedClientMessageIds: applied.acknowledgedClientMessageIds ?? [],
+      acknowledgedOptimisticMessageIds: applied.acknowledgedOptimisticMessageIds ?? [],
     };
   }
   if (params.head.length === 0) {
@@ -985,7 +985,7 @@ function applyCanonicalForwardUnit(params: {
         timelineCursor,
       }),
       head: params.head,
-      acknowledgedClientMessageIds: [],
+      acknowledgedOptimisticMessageIds: [],
     };
   }
   const replacedHead = replaceLiveAssistantWithProjectedText({
@@ -995,7 +995,7 @@ function applyCanonicalForwardUnit(params: {
     timelineCursor,
   });
   if (replacedHead) {
-    return { tail: params.tail, head: replacedHead, acknowledgedClientMessageIds: [] };
+    return { tail: params.tail, head: replacedHead, acknowledgedOptimisticMessageIds: [] };
   }
 
   const activeAssistant = params.head.findLast(
@@ -1014,7 +1014,7 @@ function applyCanonicalForwardUnit(params: {
         source: "canonical",
         timelineCursor,
       }),
-      acknowledgedClientMessageIds: [],
+      acknowledgedOptimisticMessageIds: [],
     };
   }
 
@@ -1029,7 +1029,7 @@ function applyCanonicalForwardUnit(params: {
   return {
     tail: applied.tail,
     head: applied.head,
-    acknowledgedClientMessageIds: applied.acknowledgedClientMessageIds ?? [],
+    acknowledgedOptimisticMessageIds: applied.acknowledgedOptimisticMessageIds ?? [],
   };
 }
 
@@ -1039,7 +1039,7 @@ function applyAcceptedForwardTimelineUnits(params: {
   currentTail: StreamItem[];
   currentHead: StreamItem[];
   currentEndSeq: number | undefined;
-}): { tail: StreamItem[]; head: StreamItem[]; acknowledgedClientMessageIds: string[] } {
+}): { tail: StreamItem[]; head: StreamItem[]; acknowledgedOptimisticMessageIds: string[] } {
   const reconciled = reconcileOverlappingProjectedStreamItems({
     tail: params.currentTail,
     head: params.currentHead,
@@ -1066,7 +1066,7 @@ function applyAcceptedForwardTimelineUnits(params: {
   return {
     tail,
     head,
-    acknowledgedClientMessageIds: deriveCanonicalAcknowledgements({
+    acknowledgedOptimisticMessageIds: deriveCanonicalAcknowledgements({
       units: params.units,
       epoch: params.epoch,
       currentTail: params.currentTail,
@@ -1089,8 +1089,8 @@ function deriveCanonicalAcknowledgements(params: {
     const applied = applyCanonicalForwardUnit({ tail, head, unit, epoch: params.epoch });
     tail = applied.tail;
     head = applied.head;
-    for (const clientMessageId of applied.acknowledgedClientMessageIds) {
-      acknowledged.add(clientMessageId);
+    for (const optimisticMessageId of applied.acknowledgedOptimisticMessageIds) {
+      acknowledged.add(optimisticMessageId);
     }
   }
   return [...acknowledged];
@@ -1125,11 +1125,11 @@ function applyAcceptedTimelinePage(input: {
 }): {
   tail: StreamItem[];
   head: StreamItem[];
-  acknowledgedClientMessageIds: string[];
+  acknowledgedOptimisticMessageIds: string[];
 } {
   const { acceptedUnits, payload, currentTail, currentHead, currentCursor } = input;
   if (acceptedUnits.length === 0) {
-    return { tail: currentTail, head: currentHead, acknowledgedClientMessageIds: [] };
+    return { tail: currentTail, head: currentHead, acknowledgedOptimisticMessageIds: [] };
   }
   if (payload.direction !== "before") {
     return applyAcceptedForwardTimelineUnits({
@@ -1166,7 +1166,7 @@ function applyAcceptedTimelinePage(input: {
       endSeq: payload.endCursor?.seq ?? acceptedUnits.at(-1)?.seqEnd ?? 0,
     }),
     head: currentHead,
-    acknowledgedClientMessageIds: [],
+    acknowledgedOptimisticMessageIds: [],
   };
 }
 
@@ -1190,7 +1190,7 @@ function applyTimelineIncrementalPath(args: {
       cursorChanged,
       older: "unchanged",
       sideEffects,
-      acknowledgedClientMessageIds: [],
+      acknowledgedOptimisticMessageIds: [],
     };
   }
 
@@ -1231,7 +1231,7 @@ function applyTimelineIncrementalPath(args: {
     cursorChanged,
     older: resolveOlderTimelineAvailability({ payload, cursor, currentCursor }),
     sideEffects,
-    acknowledgedClientMessageIds: applied.acknowledgedClientMessageIds,
+    acknowledgedOptimisticMessageIds: applied.acknowledgedOptimisticMessageIds,
   };
 }
 
@@ -1246,7 +1246,7 @@ export function processTimelineResponse(
     isInitializing,
     hasActiveInitDeferred,
     initRequestDirection,
-    sendingClientMessageIds,
+    sendingOptimisticMessageIds,
   } = input;
 
   // ------------------------------------------------------------------
@@ -1264,7 +1264,7 @@ export function processTimelineResponse(
       clearInitializing: isInitializing,
       error: payload.error,
       sideEffects: [],
-      acknowledgedClientMessageIds: [],
+      acknowledgedOptimisticMessageIds: [],
     };
   }
 
@@ -1332,12 +1332,12 @@ export function processTimelineResponse(
       cursorChanged: false,
       older: "unchanged",
       sideEffects: [],
-      acknowledgedClientMessageIds: deriveCanonicalAcknowledgements({
+      acknowledgedOptimisticMessageIds: deriveCanonicalAcknowledgements({
         units: timelineUnits,
         epoch: payload.epoch,
         currentTail,
         currentHead,
-      }).filter((clientMessageId) => sendingClientMessageIds.includes(clientMessageId)),
+      }).filter((optimisticMessageId) => sendingOptimisticMessageIds.includes(optimisticMessageId)),
     };
   } else if (payload.mergeWindow === true) {
     timelineResult = mergeTimelineWindow({
@@ -1358,7 +1358,7 @@ export function processTimelineResponse(
         : bootstrapPolicy,
       currentTail,
       currentHead,
-      sendingClientMessageIds,
+      sendingOptimisticMessageIds,
       preserveContinuity: shouldPreserveReplacementContinuity({
         isResumeReplacement,
         resumePolicy: resumeTailPolicy,
@@ -1424,7 +1424,7 @@ export function processTimelineResponse(
     clearInitializing,
     error: null,
     sideEffects,
-    acknowledgedClientMessageIds: timelineResult.acknowledgedClientMessageIds,
+    acknowledgedOptimisticMessageIds: timelineResult.acknowledgedOptimisticMessageIds,
   };
 }
 
@@ -1450,7 +1450,7 @@ export interface ProcessAgentStreamEventOutput {
   changedHead: boolean;
   cursor: TimelineCursor | null;
   cursorChanged: boolean;
-  acknowledgedClientMessageIds: string[];
+  acknowledgedOptimisticMessageIds: string[];
   taskSnapshot?: TodoEntry[];
   sideEffects: AgentStreamReducerSideEffect[];
 }
@@ -1660,7 +1660,7 @@ export function processAgentStreamEvent(
     changedHead,
     cursor: sequencing.nextTimelineCursor,
     cursorChanged: sequencing.cursorChanged,
-    acknowledgedClientMessageIds: streamResult.acknowledgedClientMessageIds ?? [],
+    acknowledgedOptimisticMessageIds: streamResult.acknowledgedOptimisticMessageIds ?? [],
     ...(taskSnapshot !== undefined ? { taskSnapshot } : {}),
     sideEffects: sequencing.sideEffects,
   };
@@ -1677,7 +1677,7 @@ export function processAgentStreamEvents(
       changedHead: false,
       cursor: input.currentCursor ?? null,
       cursorChanged: false,
-      acknowledgedClientMessageIds: [],
+      acknowledgedOptimisticMessageIds: [],
       sideEffects: [],
     };
   }
@@ -1688,7 +1688,7 @@ export function processAgentStreamEvents(
   let changedHead = false;
   let cursorChanged = false;
   let taskSnapshot: TodoEntry[] | undefined;
-  const acknowledgedClientMessageIds = new Set<string>();
+  const acknowledgedOptimisticMessageIds = new Set<string>();
   const sideEffects: AgentStreamReducerSideEffect[] = [];
 
   for (const reducerEvent of input.events) {
@@ -1708,8 +1708,8 @@ export function processAgentStreamEvents(
     changedTail = changedTail || result.changedTail;
     changedHead = changedHead || result.changedHead;
     sideEffects.push(...result.sideEffects);
-    for (const clientMessageId of result.acknowledgedClientMessageIds) {
-      acknowledgedClientMessageIds.add(clientMessageId);
+    for (const optimisticMessageId of result.acknowledgedOptimisticMessageIds) {
+      acknowledgedOptimisticMessageIds.add(optimisticMessageId);
     }
     if (result.taskSnapshot !== undefined) {
       taskSnapshot = result.taskSnapshot;
@@ -1728,7 +1728,7 @@ export function processAgentStreamEvents(
     changedHead,
     cursor: cursor ?? null,
     cursorChanged,
-    acknowledgedClientMessageIds: [...acknowledgedClientMessageIds],
+    acknowledgedOptimisticMessageIds: [...acknowledgedOptimisticMessageIds],
     ...(taskSnapshot !== undefined ? { taskSnapshot } : {}),
     sideEffects,
   };
@@ -1812,7 +1812,7 @@ export function createAgentStreamReducerQueue(
 interface StreamStatePatch {
   tail?: StreamItem[];
   head?: StreamItem[];
-  acknowledgedClientMessageIds?: readonly string[];
+  acknowledgedOptimisticMessageIds?: readonly string[];
   taskSnapshot?: TodoEntry[];
 }
 
@@ -1918,14 +1918,14 @@ export function createSessionAgentStreamReducerQueue(
       if (
         result.changedTail ||
         result.changedHead ||
-        result.acknowledgedClientMessageIds.length > 0 ||
+        result.acknowledgedOptimisticMessageIds.length > 0 ||
         result.taskSnapshot !== undefined
       ) {
         setAgentStreamState(serverId, agentId, {
           ...(result.changedTail ? { tail: result.tail } : {}),
           ...(result.changedHead ? { head: result.head } : {}),
-          ...(result.acknowledgedClientMessageIds.length > 0
-            ? { acknowledgedClientMessageIds: result.acknowledgedClientMessageIds }
+          ...(result.acknowledgedOptimisticMessageIds.length > 0
+            ? { acknowledgedOptimisticMessageIds: result.acknowledgedOptimisticMessageIds }
             : {}),
           ...(result.taskSnapshot !== undefined ? { taskSnapshot: result.taskSnapshot } : {}),
         });

@@ -11,7 +11,7 @@ import React, {
 } from "react";
 import { keepPreviousData, useMutation, useQueries, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import type { DaemonClient, FetchRecentProviderSessionEntry } from "@/client/daemon-client";
+import type { DaemonConnection, FetchRecentProviderSessionEntry } from "@/daemon/daemon-connection";
 import type { AgentProvider } from "@/protocol/agent-types";
 import { ChevronDown, Inbox, Layers, RotateCw } from "lucide-react";
 import { AdaptiveModalSheet, type SheetHeader } from "@/widgets/adaptive-modal-sheet";
@@ -56,16 +56,16 @@ import { Item, ItemGroup } from "@/ui/item";
 /** Long enough that a typed word is one request, short enough to feel live. */
 const SEARCH_DEBOUNCE_MS = 200;
 
-type RecentProviderSessionsClient = Pick<
-  DaemonClient,
+type RecentProviderSessionsConnection = Pick<
+  DaemonConnection,
   "fetchRecentProviderSessions" | "importAgent"
 >;
 
-type ImportedAgent = Awaited<ReturnType<RecentProviderSessionsClient["importAgent"]>>;
+type ImportedAgent = Awaited<ReturnType<RecentProviderSessionsConnection["importAgent"]>>;
 
 interface ImportSessionSheetProps {
   visible: boolean;
-  client: RecentProviderSessionsClient | null;
+  connection: RecentProviderSessionsConnection | null;
   serverId: string | null;
   cwd?: string | null;
   workspaceId?: string | null;
@@ -77,7 +77,7 @@ interface ImportSessionSheetProps {
 }
 
 type RecentSessionsResponse = Awaited<
-  ReturnType<RecentProviderSessionsClient["fetchRecentProviderSessions"]>
+  ReturnType<RecentProviderSessionsConnection["fetchRecentProviderSessions"]>
 >;
 
 type SessionsQueryKey = ReadonlyArray<string | number | null>;
@@ -122,11 +122,11 @@ interface ManualImportError {
 
 function shouldShowManualImport(args: {
   cwd: string | null | undefined;
-  client: RecentProviderSessionsClient | null;
+  connection: RecentProviderSessionsConnection | null;
   providerCount: number;
 }): boolean {
-  const { cwd, client, providerCount } = args;
-  return Boolean(cwd) && Boolean(client) && providerCount > 0;
+  const { cwd, connection, providerCount } = args;
+  return Boolean(cwd) && Boolean(connection) && providerCount > 0;
 }
 
 /** The manual form must not report progress for an import started from the session list. */
@@ -159,25 +159,26 @@ function recentImportError(mutation: {
 function buildSessionsQueriesConfig(args: {
   providersToFetch: AgentProvider[] | null;
   visible: boolean;
-  client: RecentProviderSessionsClient | null;
+  connection: RecentProviderSessionsConnection | null;
   cwd: string | null;
   query: string;
   limit: number;
   hostDisconnectedMessage?: string;
 }): SessionsQueryConfig[] {
-  const { providersToFetch, visible, client, cwd, query, limit, hostDisconnectedMessage } = args;
+  const { providersToFetch, visible, connection, cwd, query, limit, hostDisconnectedMessage } =
+    args;
   if (providersToFetch === null) return [];
-  const enabled = visible && Boolean(client);
+  const enabled = visible && Boolean(connection);
   return providersToFetch.map((provider) => ({
     queryKey: buildSessionsQueryKey({ cwd, query, limit, provider }),
     enabled,
     retry: false as const,
     placeholderData: keepPreviousData,
     queryFn: async () => {
-      if (!client) {
+      if (!connection) {
         throw new Error(hostDisconnectedMessage ?? i18n.t("workspace.terminal.hostDisconnected"));
       }
-      return await client.fetchRecentProviderSessions({
+      return await connection.fetchRecentProviderSessions({
         ...(cwd ? { cwd } : {}),
         providers: [provider],
         limit,
@@ -188,7 +189,7 @@ function buildSessionsQueriesConfig(args: {
 }
 
 interface SheetStatusMessagesProps {
-  isClientReady: boolean;
+  isConnectionReady: boolean;
   hasNoImportableProviders: boolean;
   isLoadingSessions: boolean;
   hasRows: boolean;
@@ -196,14 +197,14 @@ interface SheetStatusMessagesProps {
 }
 
 function SheetStatusMessages({
-  isClientReady,
+  isConnectionReady,
   hasNoImportableProviders,
   isLoadingSessions,
   hasRows,
   importErrorMessage,
 }: SheetStatusMessagesProps) {
   const { t } = useTranslation();
-  if (!isClientReady) {
+  if (!isConnectionReady) {
     return <span className={STATUS_TEXT}>{t("importSession.status.connectHost")}</span>;
   }
   return (
@@ -527,7 +528,7 @@ function SessionRows({
 
 export function ImportSessionSheet({
   visible,
-  client,
+  connection,
   serverId,
   cwd,
   workspaceId,
@@ -582,13 +583,13 @@ export function ImportSessionSheet({
       buildSessionsQueriesConfig({
         providersToFetch,
         visible,
-        client,
+        connection,
         cwd: scopeCwd,
         query,
         limit: pageLimit,
         hostDisconnectedMessage: t("workspace.terminal.hostDisconnected"),
       }),
-    [providersToFetch, visible, client, scopeCwd, query, pageLimit, t],
+    [providersToFetch, visible, connection, scopeCwd, query, pageLimit, t],
   );
 
   const queries = useQueries({ queries: queriesConfig });
@@ -767,7 +768,7 @@ export function ImportSessionSheet({
 
   const importMutation = useMutation({
     mutationFn: async ({ source: _source, ...request }: ImportSessionRequest) => {
-      if (!client) {
+      if (!connection) {
         throw new Error(t("workspace.terminal.hostDisconnected"));
       }
       if (!request.cwd) {
@@ -779,7 +780,7 @@ export function ImportSessionSheet({
         workspaceId,
         isScopedListing: scopeCwd !== null,
       });
-      const agent = await client.importAgent({
+      const agent = await connection.importAgent({
         providerId: request.providerId,
         providerHandleId: request.providerHandleId,
         cwd: request.cwd,
@@ -938,7 +939,7 @@ export function ImportSessionSheet({
 
   const showManualImport = shouldShowManualImport({
     cwd,
-    client,
+    connection,
     providerCount: manualProviderOptions.length,
   });
 
@@ -1002,7 +1003,7 @@ export function ImportSessionSheet({
         </div>
       ) : null}
       <SheetStatusMessages
-        isClientReady={Boolean(client)}
+        isConnectionReady={Boolean(connection)}
         hasNoImportableProviders={hasNoImportableProviders}
         isLoadingSessions={isLoadingSessions}
         hasRows={visibleEntries.length > 0}

@@ -13,9 +13,9 @@ import {
   type GhRepoFixture,
 } from "../support/helpers/github-fixtures";
 import {
-  connectWorkspaceSetupClient,
+  connectWorkspaceSetupConnection,
   openProjectViaDaemon,
-  type WorkspaceSetupDaemonClient,
+  type WorkspaceSetupDaemonConnection,
 } from "../support/helpers/workspace-setup";
 
 const CAN_CREATE_GITHUB_FIXTURES = canCreateGithubFixtures();
@@ -23,7 +23,7 @@ const CAN_CREATE_GITHUB_FIXTURES = canCreateGithubFixtures();
 test.describe("PR pane", () => {
   test.describe.configure({ retries: 1 });
 
-  let seedClient: WorkspaceSetupDaemonClient;
+  let seedConnection: WorkspaceSetupDaemonConnection;
   let repoFixture: GhRepoFixture;
   const workspaceByTitle = new Map<string, string>();
 
@@ -33,7 +33,7 @@ test.describe("PR pane", () => {
     // 60 s this hook timed out mid-seed.
     test.setTimeout(240_000);
 
-    seedClient = await connectWorkspaceSetupClient();
+    seedConnection = await connectWorkspaceSetupConnection();
 
     repoFixture = await createTempGithubRepo({
       category: "pr-pane",
@@ -57,14 +57,14 @@ test.describe("PR pane", () => {
     });
 
     for (const pr of repoFixture.prs) {
-      const workspace = await openProjectViaDaemon(seedClient, pr.localPath);
+      const workspace = await openProjectViaDaemon(seedConnection, pr.localPath);
       workspaceByTitle.set(pr.title, workspace.id);
     }
   });
 
   test.afterAll(async () => {
     await repoFixture?.cleanup().catch(() => undefined);
-    await seedClient?.close().catch(() => undefined);
+    await seedConnection?.close().catch(() => undefined);
   });
 
   test.beforeEach(async () => {

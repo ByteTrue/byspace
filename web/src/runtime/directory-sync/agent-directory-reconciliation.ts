@@ -1,4 +1,4 @@
-import type { FetchAgentsEntry } from "@/client/daemon-client";
+import type { FetchAgentsEntry } from "@/daemon/daemon-connection";
 import type { AgentDirectoryDelta } from "./agent-directory-sync";
 import { acceptAgentDirectoryUpdate } from "./agent-directory-update-policy";
 

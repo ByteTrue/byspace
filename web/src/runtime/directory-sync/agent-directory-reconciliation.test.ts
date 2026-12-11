@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { FetchAgentsEntry } from "@/client/daemon-client";
+import type { FetchAgentsEntry } from "@/daemon/daemon-connection";
 import type { AgentSnapshotPayload } from "@/protocol/messages";
 import { reconcileAgentDirectory } from "./agent-directory-reconciliation";
 

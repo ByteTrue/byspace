@@ -44,7 +44,7 @@ interface OpenedFile {
   disposition: OpenFileDisposition;
 }
 
-interface TestClient {
+interface TestConnection {
   getDirectorySuggestions: (input: {
     query: string;
     cwd: string;
@@ -73,7 +73,11 @@ function createToast(): ToastApi {
   };
 }
 
-function createWrapper(input: { client: TestClient; openedFiles: OpenedFile[]; toast?: ToastApi }) {
+function createWrapper(input: {
+  connection: TestConnection;
+  openedFiles: OpenedFile[];
+  toast?: ToastApi;
+}) {
   const queryClient = createQueryClient();
   return function Wrapper({ children }: { children: ReactNode }) {
     const openWorkspaceFile = useCallback(
@@ -86,7 +90,7 @@ function createWrapper(input: { client: TestClient; openedFiles: OpenedFile[]; t
     return (
       <QueryClientProvider client={queryClient}>
         <AssistantFileLinkResolverProvider
-          client={input.client}
+          connection={input.connection}
           serverId="server-1"
           workspaceRoot="/Users/test/project"
           onOpenWorkspaceFile={openWorkspaceFile}
@@ -116,7 +120,7 @@ describe("useFileLink", () => {
         React.createElement(
           Provider,
           {
-            client: { getDirectorySuggestions },
+            connection: { getDirectorySuggestions },
             serverId: "server-1",
             workspaceRoot: "/Users/test/project",
             onOpenWorkspaceFile: () => {},
@@ -149,7 +153,7 @@ describe("useFileLink", () => {
     const toast = createToast();
     const { result } = renderHook(() => useFileLink(SOURCE), {
       wrapper: createWrapper({
-        client: { getDirectorySuggestions },
+        connection: { getDirectorySuggestions },
         openedFiles,
         toast,
       }),
@@ -192,7 +196,7 @@ describe("useFileLink", () => {
     const openedFiles: OpenedFile[] = [];
     const { result } = renderHook(() => useFileLink(SOURCE), {
       wrapper: createWrapper({
-        client: { getDirectorySuggestions },
+        connection: { getDirectorySuggestions },
         openedFiles,
       }),
     });
@@ -224,7 +228,7 @@ describe("useFileLink", () => {
       }),
       {
         wrapper: createWrapper({
-          client: { getDirectorySuggestions },
+          connection: { getDirectorySuggestions },
           openedFiles,
         }),
       },
@@ -251,7 +255,7 @@ describe("useFileLink", () => {
     const openedFiles: OpenedFile[] = [];
     const { result } = renderHook(() => useFileLink(SOURCE), {
       wrapper: createWrapper({
-        client: { getDirectorySuggestions },
+        connection: { getDirectorySuggestions },
         openedFiles,
       }),
     });
@@ -280,7 +284,7 @@ describe("useFileLink", () => {
 
     function Wrapper({ children }: { children: ReactNode }) {
       const [workspaceRoot, setWorkspaceRoot] = useState("/Users/test/project");
-      const client = useMemo(() => ({ getDirectorySuggestions }), []);
+      const connection = useMemo(() => ({ getDirectorySuggestions }), []);
       const openWorkspaceFile = useCallback(
         (target: InlinePathTarget, disposition: OpenFileDisposition) => {
           openedFiles.push({ target, disposition });
@@ -290,7 +294,7 @@ describe("useFileLink", () => {
       return (
         <QueryClientProvider client={queryClient}>
           <AssistantFileLinkResolverProvider
-            client={client}
+            connection={connection}
             serverId="server-1"
             workspaceRoot={workspaceRoot}
             onOpenWorkspaceFile={openWorkspaceFile}

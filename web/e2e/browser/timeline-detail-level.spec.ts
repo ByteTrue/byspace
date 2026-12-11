@@ -177,7 +177,7 @@ test.describe("Timeline detail level", () => {
         .poll(async () => (await thinkingRowStates(page)).length, { timeout: 60_000 })
         .toBeGreaterThanOrEqual(1);
       await expectAgentIdle(page);
-      await agent.client.sendAgentMessage(agent.agentId, "Second turn: keep reasoning.");
+      await agent.connection.sendAgentMessage(agent.agentId, "Second turn: keep reasoning.");
 
       // While the second block streams, it alone stays expanded and the first folds back.
       await expect

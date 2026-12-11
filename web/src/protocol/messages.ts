@@ -2945,7 +2945,7 @@ export const UnsubscribeTerminalRequestSchema = z.object({
   terminalId: z.string(),
 });
 
-const TerminalClientMessageSchema = z.discriminatedUnion("type", [
+const TerminalAppMessageSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("input"), data: z.string() }),
   z.object({
     type: z.literal("resize"),
@@ -2965,7 +2965,7 @@ const TerminalClientMessageSchema = z.discriminatedUnion("type", [
 export const TerminalInputSchema = z.object({
   type: z.literal("terminal_input"),
   terminalId: z.string(),
-  message: TerminalClientMessageSchema,
+  message: TerminalAppMessageSchema,
 });
 
 export const KillTerminalRequestSchema = z.object({

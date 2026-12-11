@@ -11,7 +11,10 @@ import {
   selectNewWorkspaceHost,
   selectNewWorkspaceProject,
 } from "../support/helpers/new-workspace";
-import { connectSeedClient, type SeedDaemonClient } from "../support/helpers/seed-client";
+import {
+  connectSeedConnection,
+  type SeedDaemonConnection,
+} from "../support/helpers/seed-connection";
 import { getServerId } from "../support/helpers/server-id";
 import { addConnectedHostsAndReload } from "../support/helpers/hosts";
 import { switchWorkspaceViaSidebar } from "../support/helpers/workspace-ui";
@@ -41,18 +44,18 @@ interface CrossHostProjectScenario {
 }
 
 async function createProject(
-  client: SeedDaemonClient,
+  connection: SeedDaemonConnection,
   input: { projectPath: string; projectName: string },
 ): Promise<CreatedProject> {
-  const created = await client.createWorkspace({
+  const created = await connection.createWorkspace({
     source: { kind: "directory", path: input.projectPath },
   });
   if (!created.workspace) {
     throw new Error(created.error ?? `Failed to create project ${input.projectName}`);
   }
 
-  await client.renameProject(created.workspace.projectId, input.projectName);
-  const listed = await client.listProjects();
+  await connection.renameProject(created.workspace.projectId, input.projectName);
+  const listed = await connection.listProjects();
   const project = listed.projects.find(
     (candidate) => candidate.projectId === created.workspace?.projectId,
   );
@@ -103,34 +106,34 @@ const test = base.extend<{ crossHostProject: CrossHostProjectScenario }>({
     const secondarySharedRepo = await createTempGitRepo("new-workspace-byspace-secondary-", {
       originUrl: SHARED_REMOTE_URL,
     });
-    const primaryClient = await connectSeedClient();
-    const secondaryClient = await connectSeedClient({ port: secondaryDaemon.port });
+    const primaryConnection = await connectSeedConnection();
+    const secondaryConnection = await connectSeedConnection({ port: secondaryDaemon.port });
     const primaryProjects: CreatedProject[] = [];
     const secondaryProjects: CreatedProject[] = [];
 
     try {
-      const contextProject = await createProject(primaryClient, {
+      const contextProject = await createProject(primaryConnection, {
         projectPath: contextRepo.path,
         projectName: "Context project",
       });
       primaryProjects.push(contextProject);
-      const primarySharedProject = await createProject(primaryClient, {
+      const primarySharedProject = await createProject(primaryConnection, {
         projectPath: primarySharedRepo.path,
         projectName: SHARED_PROJECT_NAME,
       });
       primaryProjects.push(primarySharedProject);
-      const primaryDuplicateProject = await createProject(primaryClient, {
+      const primaryDuplicateProject = await createProject(primaryConnection, {
         projectPath: primaryDuplicateRepo.path,
         projectName: "BySpace duplicate",
       });
       primaryProjects.push(primaryDuplicateProject);
       secondaryProjects.push(
-        await createProject(secondaryClient, {
+        await createProject(secondaryConnection, {
           projectPath: secondaryFallbackRepo.path,
           projectName: "Aardvark project",
         }),
       );
-      const secondarySharedProject = await createProject(secondaryClient, {
+      const secondarySharedProject = await createProject(secondaryConnection, {
         projectPath: secondarySharedRepo.path,
         projectName: SHARED_PROJECT_NAME,
       });
@@ -159,13 +162,13 @@ const test = base.extend<{ crossHostProject: CrossHostProjectScenario }>({
       });
     } finally {
       for (const project of primaryProjects) {
-        await primaryClient.removeProject(project.projectId).catch(() => undefined);
+        await primaryConnection.removeProject(project.projectId).catch(() => undefined);
       }
       for (const project of secondaryProjects) {
-        await secondaryClient.removeProject(project.projectId).catch(() => undefined);
+        await secondaryConnection.removeProject(project.projectId).catch(() => undefined);
       }
-      await primaryClient.close().catch(() => undefined);
-      await secondaryClient.close().catch(() => undefined);
+      await primaryConnection.close().catch(() => undefined);
+      await secondaryConnection.close().catch(() => undefined);
       await contextRepo.cleanup().catch(() => undefined);
       await primarySharedRepo.cleanup().catch(() => undefined);
       await primaryDuplicateRepo.cleanup().catch(() => undefined);

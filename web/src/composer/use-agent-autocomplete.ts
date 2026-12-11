@@ -11,12 +11,12 @@ import {
 import { orderAutocompleteOptions } from "@/widgets/autocomplete-utils";
 import { useAutocomplete } from "../lib/use-autocomplete";
 import { useSessionStore } from "@/stores/session-store";
-import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
+import { useHostRuntimeConnection, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import {
-  claimClientSlashCommandNames,
-  CLIENT_SLASH_COMMANDS,
-  type ClientSlashCommand,
-} from "@/client-slash-commands";
+  claimAppSlashCommandNames,
+  APP_SLASH_COMMANDS,
+  type AppSlashCommand,
+} from "@/app-slash-commands";
 import {
   applySlashCommandReplacement,
   filterAndRankCommandAutocompleteEntries,
@@ -38,8 +38,8 @@ interface UseAgentAutocompleteInput {
   agentId: string;
   draftConfig?: DraftCommandConfig;
   onAutocompleteApplied?: () => void;
-  onClientSlashCommand?: (command: ClientSlashCommand) => void;
-  canExecuteClientSlashCommand?: boolean;
+  onAppSlashCommand?: (command: AppSlashCommand) => void;
+  canExecuteAppSlashCommand?: boolean;
 }
 
 interface AgentAutocompleteKeyPressEvent {
@@ -54,7 +54,7 @@ interface AgentAutocompleteInputSnapshot {
 }
 
 type AgentAutocompleteOption =
-  | (AutocompleteOption & { type: "client_command"; command: ClientSlashCommand })
+  | (AutocompleteOption & { type: "app_command"; command: AppSlashCommand })
   | (AutocompleteOption & { type: "provider_command" })
   | (AutocompleteOption & {
       type: "workspace_entry";
@@ -111,7 +111,7 @@ interface DirectorySuggestionEntry {
 }
 
 type AvailableCommand =
-  | { source: "client"; command: ClientSlashCommand }
+  | { source: "app"; command: AppSlashCommand }
   | { source: "provider"; command: AgentSlashCommand };
 
 function normalizeDraftCommandConfig(
@@ -169,13 +169,13 @@ function mapCommandToOption(entry: AvailableCommand, t: TFunction): AgentAutocom
     id: command.name,
     label: `/${command.name}`,
     detail: command.argumentHint || undefined,
-    description: entry.source === "client" ? t(entry.command.descriptionKey) : command.description,
+    description: entry.source === "app" ? t(entry.command.descriptionKey) : command.description,
     kind: "command" as const,
   };
-  if (entry.source === "client") {
+  if (entry.source === "app") {
     return {
       ...base,
-      type: "client_command",
+      type: "app_command",
       command: entry.command,
     };
   }
@@ -205,11 +205,11 @@ function buildCommandAutocompleteOptions(input: BuildAutocompleteOptionsInput) {
   }
 
   if (input.mode === "command") {
-    // Client commands are hidden in a draft, so a provider's own `/clear` is reachable there and must
-    // stay; once the agent exists the client command owns the name and the provider row is dead.
+    // App commands are hidden in a draft, so a provider's own `/clear` is reachable there and must
+    // stay; once the agent exists the app command owns the name and the provider row is dead.
     const providerNames = input.isDraftContext
       ? input.commands
-      : claimClientSlashCommandNames(input.commands);
+      : claimAppSlashCommandNames(input.commands);
     const providerCommands = providerNames.map((command) => ({
       source: "provider" as const,
       command,
@@ -217,9 +217,7 @@ function buildCommandAutocompleteOptions(input: BuildAutocompleteOptionsInput) {
     const rootCommands: AvailableCommand[] = [
       ...(input.isDraftContext
         ? []
-        : CLIENT_SLASH_COMMANDS.map(
-            (command): AvailableCommand => ({ source: "client", command }),
-          )),
+        : APP_SLASH_COMMANDS.map((command): AvailableCommand => ({ source: "app", command }))),
       ...providerCommands,
     ];
     const availableCommands: AvailableCommand[] =
@@ -337,8 +335,8 @@ export function useAgentAutocomplete(input: UseAgentAutocompleteInput): AgentAut
     agentId,
     draftConfig,
     onAutocompleteApplied,
-    onClientSlashCommand,
-    canExecuteClientSlashCommand,
+    onAppSlashCommand,
+    canExecuteAppSlashCommand,
   } = input;
 
   const activeSlashCommand = useMemo(
@@ -388,7 +386,7 @@ export function useAgentAutocomplete(input: UseAgentAutocompleteInput): AgentAut
     return agentCwd.trim();
   }, [agentCwd, isDraftContext, queryDraftConfig]);
 
-  const client = useHostRuntimeClient(serverId);
+  const connection = useHostRuntimeConnection(serverId);
   const isConnected = useHostRuntimeIsConnected(serverId);
 
   const mode = resolveAutocompleteMode({ showFileAutocomplete, showCommandAutocomplete });
@@ -423,10 +421,10 @@ export function useAgentAutocomplete(input: UseAgentAutocompleteInput): AgentAut
       true,
     ],
     queryFn: async (): Promise<DirectorySuggestionEntry[]> => {
-      if (!client) {
-        throw new Error(t("common.errors.daemonClientUnavailable"));
+      if (!connection) {
+        throw new Error(t("common.errors.daemonConnectionUnavailable"));
       }
-      const response = await client.getDirectorySuggestions({
+      const response = await connection.getDirectorySuggestions({
         cwd: autocompleteCwd,
         query: debouncedFileFilterQuery,
         limit: 50,
@@ -442,7 +440,7 @@ export function useAgentAutocomplete(input: UseAgentAutocompleteInput): AgentAut
       mode === "file" &&
       Boolean(serverId) &&
       autocompleteCwd.length > 0 &&
-      Boolean(client) &&
+      Boolean(connection) &&
       isConnected,
     retry: false,
     staleTime: 15_000,
@@ -486,15 +484,15 @@ export function useAgentAutocomplete(input: UseAgentAutocompleteInput): AgentAut
         activeFileMention,
       });
       const selectedIsCommand =
-        selected.type === "client_command" || selected.type === "provider_command";
+        selected.type === "app_command" || selected.type === "provider_command";
       if (snapshot && selectedIsCommand && !current.slashCommand) return;
       if (
-        selected.type === "client_command" &&
+        selected.type === "app_command" &&
         selected.command.execution === "immediate" &&
-        canExecuteClientSlashCommand &&
-        onClientSlashCommand
+        canExecuteAppSlashCommand &&
+        onAppSlashCommand
       ) {
-        onClientSlashCommand(selected.command);
+        onAppSlashCommand(selected.command);
         return;
       }
 
@@ -525,9 +523,9 @@ export function useAgentAutocomplete(input: UseAgentAutocompleteInput): AgentAut
       onAutocompleteApplied?.();
     },
     [
-      canExecuteClientSlashCommand,
+      canExecuteAppSlashCommand,
       onAutocompleteApplied,
-      onClientSlashCommand,
+      onAppSlashCommand,
       setUserInput,
       userInput,
       cursorIndex,

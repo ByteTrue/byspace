@@ -119,7 +119,7 @@ describe("provider fetch with runtime abort signals", () => {
           queryKey,
           queryFn: () =>
             fetchProvidersSnapshot({
-              client: { getProvidersSnapshot: async () => snapshot },
+              connection: { getProvidersSnapshot: async () => snapshot },
               serverId,
               cwd: snapshot.cwd,
               queryClient,
@@ -173,7 +173,7 @@ describe.each([["default", AbortController]])(
               queryKey,
               queryFn: () =>
                 fetchProvidersSnapshot({
-                  client: {
+                  connection: {
                     getProvidersSnapshot: async () => {
                       if (abortOnWrite === 0) controller.abort();
                       return snapshot;
@@ -229,7 +229,7 @@ it("keeps a replacement query when the cancelled fetch finishes late", async () 
       queryFn: ({ signal }) => {
         signal.addEventListener("abort", () => controller.abort(), { once: true });
         oldFetch = fetchProvidersSnapshot({
-          client: {
+          connection: {
             getProvidersSnapshot: async () => {
               markStarted();
               await responseReady;
@@ -255,7 +255,7 @@ it("keeps a replacement query when the cancelled fetch finishes late", async () 
       queryKey,
       queryFn: ({ signal }) =>
         fetchProvidersSnapshot({
-          client: {
+          connection: {
             getProvidersSnapshot: async () => ({
               ...snapshot,
               snapshotHash: "replacement-hash",
@@ -290,7 +290,7 @@ describe("provider snapshot publication identity", () => {
     const cache = createProviderSnapshotCache(createStorage());
     const queryClient = new QueryClient();
     const serverId = "canonical-provider-snapshot";
-    const client = {
+    const connection = {
       async getProvidersSnapshot() {
         throw new Error("Unexpected content fetch");
       },
@@ -306,7 +306,7 @@ describe("provider snapshot publication identity", () => {
           serverId,
           queryClient,
           cache,
-          client,
+          connection,
           message: { type: "providers_snapshot_update", payload: body },
         });
         const canonical = await cache.materialize(serverId, body);

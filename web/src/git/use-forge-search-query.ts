@@ -26,7 +26,7 @@ interface ForgeSearchOptions {
   kinds?: ForgeSearchKind[];
 }
 
-export interface ForgeSearchClient {
+export interface ForgeSearchConnection {
   searchForge: (
     options: ForgeSearchOptions,
     requestId?: string,
@@ -34,7 +34,7 @@ export interface ForgeSearchClient {
 }
 
 interface ForgeSearchQueryInput {
-  client: ForgeSearchClient | null;
+  connection: ForgeSearchConnection | null;
   serverId: string;
   cwd: string;
   query: string;
@@ -62,7 +62,7 @@ export function buildForgeSearchQueryOptions(input: ForgeSearchQueryInput) {
   return {
     queryKey: forgeSearchQueryKey(input.serverId, input.cwd, query, input.kinds),
     queryFn: async (): Promise<ForgeSearchPayload> => {
-      if (!input.client) {
+      if (!input.connection) {
         throw new Error(
           input.hostDisconnectedMessage ?? i18n.t("workspace.terminal.hostDisconnected"),
         );
@@ -70,9 +70,9 @@ export function buildForgeSearchQueryOptions(input: ForgeSearchQueryInput) {
       const request = input.kinds
         ? { cwd: input.cwd, query, limit: 20, kinds: input.kinds }
         : { cwd: input.cwd, query, limit: 20 };
-      return normalizeForgeSearchPayload(await input.client.searchForge(request));
+      return normalizeForgeSearchPayload(await input.connection.searchForge(request));
     },
-    enabled: input.enabled && Boolean(input.client),
+    enabled: input.enabled && Boolean(input.connection),
     dataShape: "list" as const,
     staleTimeMs: FORGE_SEARCH_STALE_TIME,
   };

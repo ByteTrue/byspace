@@ -2,7 +2,7 @@
  * @vitest-environment jsdom
  */
 import { act } from "@testing-library/react";
-import type { DaemonClient } from "@/client/daemon-client";
+import type { DaemonConnection } from "@/daemon/daemon-connection";
 import type { WorkspaceScriptPayload } from "@/protocol/messages";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createRoot, type Root } from "react-dom/client";
@@ -164,7 +164,7 @@ function setHostProfiles(hosts: HostProfile[]): void {
 function initializeSidebarState(workspaces: WorkspaceDescriptor[]): void {
   act(() => {
     setHostProfiles([makeHost()]);
-    useSessionStore.getState().initializeSession(SERVER_ID, null as unknown as DaemonClient);
+    useSessionStore.getState().initializeSession(SERVER_ID, null as unknown as DaemonConnection);
     seedRuntimeWorkspaces(SERVER_ID, new Map(workspaces.map((entry) => [entry.id, entry])));
     useSessionStore.getState().setHasHydratedWorkspaces(SERVER_ID, true);
     useSidebarOrderStore.setState({
@@ -293,12 +293,12 @@ function getHostController(): HostRuntimeController {
 }
 
 function updateControllerSnapshot(
-  patch: Partial<Omit<HostRuntimeSnapshot, "serverId" | "clientGeneration">>,
+  patch: Partial<Omit<HostRuntimeSnapshot, "serverId" | "connectionGeneration">>,
 ): void {
   (
     getHostController() as unknown as {
       updateSnapshot: (
-        patch: Partial<Omit<HostRuntimeSnapshot, "serverId" | "clientGeneration">>,
+        patch: Partial<Omit<HostRuntimeSnapshot, "serverId" | "connectionGeneration">>,
       ) => void;
     }
   ).updateSnapshot(patch);

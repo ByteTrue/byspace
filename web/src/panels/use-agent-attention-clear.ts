@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { DaemonClient } from "@/client/daemon-client";
+import type { DaemonConnection } from "@/daemon/daemon-connection";
 import {
   shouldClearAgentAttention,
   type AgentAttentionClearTrigger,
@@ -11,7 +11,7 @@ type AttentionReason = "finished" | "error" | "permission" | null | undefined;
 
 interface UseAgentAttentionClearParams {
   agentId: string | null | undefined;
-  client: DaemonClient | null;
+  connection: DaemonConnection | null;
   isConnected: boolean;
   requiresAttention: boolean | null | undefined;
   attentionReason: AttentionReason;
@@ -26,7 +26,7 @@ interface AgentAttentionClearController {
 
 export function useAgentAttentionClear({
   agentId,
-  client,
+  connection,
   isConnected,
   requiresAttention,
   attentionReason,
@@ -42,7 +42,7 @@ export function useAgentAttentionClear({
   const clearAttention = useCallback(
     (trigger: AgentAttentionClearTrigger) => {
       const resolvedAgentId = agentId?.trim();
-      if (!client || !resolvedAgentId) {
+      if (!connection || !resolvedAgentId) {
         return;
       }
       if (
@@ -58,9 +58,9 @@ export function useAgentAttentionClear({
         return;
       }
       deferredFocusEntryClearRef.current = false;
-      client.clearAgentAttention(resolvedAgentId).catch(() => {});
+      connection.clearAgentAttention(resolvedAgentId).catch(() => {});
     },
-    [agentId, attentionReason, client, isConnected, requiresAttention],
+    [agentId, attentionReason, connection, isConnected, requiresAttention],
   );
 
   useEffect(() => {

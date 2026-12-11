@@ -1,7 +1,7 @@
 import type { Locator } from "@playwright/test";
 import { expect, test, type Page } from "../support/fixtures";
 import { createIdleAgent } from "../support/helpers/archive-tab";
-import { seedWorkspace } from "../support/helpers/seed-client";
+import { seedWorkspace } from "../support/helpers/seed-connection";
 import { getServerId } from "../support/helpers/server-id";
 import { waitForWorkspaceTabsVisible } from "../support/helpers/workspace-tabs";
 import { buildHostAgentDetailRoute } from "@/utils/host-routes";
@@ -60,7 +60,7 @@ test.describe("Workspace agent tab tooltip", () => {
         "Short first line",
         "followed by a much longer continuation that should be joined before the complete title is truncated to a useful tooltip length",
       ].join("\n");
-      const agent = await createIdleAgent(workspace.client, {
+      const agent = await createIdleAgent(workspace.connection, {
         cwd: workspace.repoPath,
         workspaceId: workspace.workspaceId,
         title,

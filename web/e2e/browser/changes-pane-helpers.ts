@@ -10,7 +10,7 @@ import path from "node:path";
 import { expect, type Locator, type Page } from "@playwright/test";
 import { buildHostWorkspaceRoute, buildSettingsSectionRoute } from "../../src/utils/host-routes";
 import { daemonWsRoutePattern } from "../support/helpers/daemon-port";
-import { connectSeedClient } from "../support/helpers/seed-client";
+import { connectSeedConnection } from "../support/helpers/seed-connection";
 import { getServerId } from "../support/helpers/server-id";
 import { openChangesPanel, waitForWorkspaceTabsVisible } from "../support/helpers/workspace-tabs";
 import { createTempGitRepo } from "../support/helpers/workspace";
@@ -403,10 +403,10 @@ export async function createWorkspaceWithMountedTabDiff(
     );
   }
   const repo = await createTempGitRepo("changes-pane-", { files });
-  const client = await connectSeedClient();
+  const connection = await connectSeedConnection();
   cleanupTasks.push({
     run: async () => {
-      await client.close().catch(() => undefined);
+      await connection.close().catch(() => undefined);
       await repo.cleanup().catch(() => undefined);
     },
   });
@@ -433,7 +433,7 @@ export async function createWorkspaceWithMountedTabDiff(
       "export const nested = 2;\n",
     );
   }
-  const createdWorkspace = await client.createWorkspace({
+  const createdWorkspace = await connection.createWorkspace({
     source: { kind: "directory", path: repo.path },
   });
   if (!createdWorkspace.workspace) {
@@ -446,10 +446,10 @@ export async function createWorkspaceWithCommittedDiff(): Promise<DirtyWorkspace
   const repo = await createTempGitRepo("changes-committed-", {
     files: [{ path: "tracked.ts", content: "export const tracked = 1;\n" }],
   });
-  const client = await connectSeedClient();
+  const connection = await connectSeedConnection();
   cleanupTasks.push({
     run: async () => {
-      await client.close().catch(() => undefined);
+      await connection.close().catch(() => undefined);
       await repo.cleanup().catch(() => undefined);
     },
   });
@@ -459,7 +459,9 @@ export async function createWorkspaceWithCommittedDiff(): Promise<DirtyWorkspace
   execFileSync("git", ["add", "committed-only.ts"], { cwd: repo.path });
   execFileSync("git", ["commit", "-m", "Add committed-only file"], { cwd: repo.path });
 
-  const created = await client.createWorkspace({ source: { kind: "directory", path: repo.path } });
+  const created = await connection.createWorkspace({
+    source: { kind: "directory", path: repo.path },
+  });
   if (!created.workspace) throw new Error(created.error ?? "Failed to create committed workspace");
   return { id: created.workspace.id, repoPath: repo.path };
 }
@@ -468,10 +470,10 @@ export async function createWorkspaceWithScrollableComparisons(): Promise<DirtyW
   const repo = await createTempGitRepo("changes-comparison-focus-", {
     files: [{ path: "tracked.ts", content: "export const tracked = true;\n" }],
   });
-  const client = await connectSeedClient();
+  const connection = await connectSeedConnection();
   cleanupTasks.push({
     run: async () => {
-      await client.close().catch(() => undefined);
+      await connection.close().catch(() => undefined);
       await repo.cleanup().catch(() => undefined);
     },
   });
@@ -486,7 +488,9 @@ export async function createWorkspaceWithScrollableComparisons(): Promise<DirtyW
   execFileSync("git", ["commit", "-m", "Add committed comparison files"], { cwd: repo.path });
   await writeComparisonFiles(repo.path, "uncommitted", longFile);
 
-  const created = await client.createWorkspace({ source: { kind: "directory", path: repo.path } });
+  const created = await connection.createWorkspace({
+    source: { kind: "directory", path: repo.path },
+  });
   if (!created.workspace) throw new Error(created.error ?? "Failed to create comparison workspace");
   return { id: created.workspace.id, repoPath: repo.path };
 }
@@ -511,14 +515,16 @@ export async function createWorkspaceWithExactSelectionDiff(
     files: [{ path: "src/selection.ts", content: "" }],
   });
   await writeFile(path.join(repo.path, "src/selection.ts"), `${content}\n`);
-  const client = await connectSeedClient();
+  const connection = await connectSeedConnection();
   cleanupTasks.push({
     run: async () => {
-      await client.close().catch(() => undefined);
+      await connection.close().catch(() => undefined);
       await repo.cleanup().catch(() => undefined);
     },
   });
-  const created = await client.createWorkspace({ source: { kind: "directory", path: repo.path } });
+  const created = await connection.createWorkspace({
+    source: { kind: "directory", path: repo.path },
+  });
   if (!created.workspace) throw new Error(created.error ?? "Failed to create selection workspace");
   return { id: created.workspace.id, repoPath: repo.path };
 }
@@ -534,14 +540,16 @@ export async function createWorkspaceWithTwoSelectionDiffs(): Promise<DirtyWorks
     writeFile(path.join(repo.path, "src/first.ts"), "FIRST\n"),
     writeFile(path.join(repo.path, "src/second.ts"), "ABCDEFGHIJ\n"),
   ]);
-  const client = await connectSeedClient();
+  const connection = await connectSeedConnection();
   cleanupTasks.push({
     run: async () => {
-      await client.close().catch(() => undefined);
+      await connection.close().catch(() => undefined);
       await repo.cleanup().catch(() => undefined);
     },
   });
-  const created = await client.createWorkspace({ source: { kind: "directory", path: repo.path } });
+  const created = await connection.createWorkspace({
+    source: { kind: "directory", path: repo.path },
+  });
   if (!created.workspace) throw new Error(created.error ?? "Failed to create selection workspace");
   return { id: created.workspace.id, repoPath: repo.path };
 }
@@ -557,14 +565,16 @@ export async function createWorkspaceWithManyTinyDiffs(fileCount: number): Promi
       writeFile(path.join(repo.path, file.path), `export const value = ${index + 1};\n`),
     ),
   );
-  const client = await connectSeedClient();
+  const connection = await connectSeedConnection();
   cleanupTasks.push({
     run: async () => {
-      await client.close().catch(() => undefined);
+      await connection.close().catch(() => undefined);
       await repo.cleanup().catch(() => undefined);
     },
   });
-  const created = await client.createWorkspace({ source: { kind: "directory", path: repo.path } });
+  const created = await connection.createWorkspace({
+    source: { kind: "directory", path: repo.path },
+  });
   if (!created.workspace) throw new Error(created.error ?? "Failed to create many-file workspace");
   return { id: created.workspace.id, repoPath: repo.path };
 }
@@ -586,14 +596,16 @@ export async function createWorkspaceWithStickyTransitionDiff(): Promise<DirtyWo
   await Promise.all(
     files.map((file) => writeFile(path.join(repo.path, file.path), `${changedSource}\n`)),
   );
-  const client = await connectSeedClient();
+  const connection = await connectSeedConnection();
   cleanupTasks.push({
     run: async () => {
-      await client.close().catch(() => undefined);
+      await connection.close().catch(() => undefined);
       await repo.cleanup().catch(() => undefined);
     },
   });
-  const created = await client.createWorkspace({ source: { kind: "directory", path: repo.path } });
+  const created = await connection.createWorkspace({
+    source: { kind: "directory", path: repo.path },
+  });
   if (!created.workspace) throw new Error(created.error ?? "Failed to create sticky workspace");
   return { id: created.workspace.id, repoPath: repo.path };
 }

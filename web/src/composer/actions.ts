@@ -41,7 +41,7 @@ export interface AttachmentPersister {
   deleteAttachments: (metadata: AttachmentMetadata[]) => Promise<void> | void;
 }
 
-export interface ComposerSendClient {
+export interface ComposerSendConnection {
   sendAgentMessage: (
     agentId: string,
     text: string,
@@ -66,14 +66,14 @@ export interface ComposerSendClient {
   }>;
 }
 
-export interface ComposerCancelClient {
+export interface ComposerCancelConnection {
   cancelAgent: (agentId: string) => Promise<void> | void;
 }
 
 export interface MessageSubmissionWriter {
   begin: (agentId: string, message: UserMessageItem) => void;
-  accept: (agentId: string, clientMessageId: string) => void;
-  reject: (agentId: string, clientMessageId: string) => MessageSubmissionRejectionOutcome;
+  accept: (agentId: string, optimisticMessageId: string) => void;
+  reject: (agentId: string, optimisticMessageId: string) => MessageSubmissionRejectionOutcome;
 }
 
 export interface QueueWriter {
@@ -120,13 +120,13 @@ export async function pickAndPersistImages(input: {
 }
 
 export async function uploadFileAttachments(input: {
-  client: ComposerSendClient;
+  connection: ComposerSendConnection;
   files: Array<{ fileName: string; mimeType: string; bytes: Uint8Array }>;
 }): Promise<Extract<ComposerAttachment, { kind: "file" }>[]> {
   const result: Extract<ComposerAttachment, { kind: "file" }>[] = [];
 
   for (const file of input.files) {
-    const response = await input.client.uploadFile(file);
+    const response = await input.connection.uploadFile(file);
     if (response.error || !response.file) {
       throw new Error(response.error ?? "Upload failed.");
     }
@@ -149,7 +149,7 @@ export function removeComposerAttachmentAtIndex<T extends ComposerAttachment>(in
 }
 
 export interface CancelComposerAgentInput {
-  client: ComposerCancelClient | null;
+  connection: ComposerCancelConnection | null;
   agentId: string;
   isAgentRunning: boolean;
   isCancellingAgent: boolean;
@@ -158,16 +158,16 @@ export interface CancelComposerAgentInput {
 
 export function cancelComposerAgent(input: CancelComposerAgentInput): Promise<void> | null {
   if (!input.isAgentRunning || input.isCancellingAgent) return null;
-  if (!input.isConnected || !input.client) return null;
+  if (!input.isConnected || !input.connection) return null;
   try {
-    return Promise.resolve(input.client.cancelAgent(input.agentId));
+    return Promise.resolve(input.connection.cancelAgent(input.agentId));
   } catch (error) {
     return Promise.reject(error);
   }
 }
 
 export interface DispatchComposerAgentMessageInput {
-  client: ComposerSendClient;
+  connection: ComposerSendConnection;
   agentId: string;
   text: string;
   attachments: ComposerAttachment[];
@@ -183,9 +183,9 @@ export async function dispatchComposerAgentMessage(
   input: DispatchComposerAgentMessageInput,
 ): Promise<void> {
   const wirePayload = splitComposerAttachmentsForSubmit(input.attachments);
-  const clientMessageId = generateMessageId();
+  const optimisticMessageId = generateMessageId();
   const userMessage = createUserMessage({
-    clientMessageId,
+    optimisticMessageId,
     text: input.text,
     timestamp: new Date(),
     images: wirePayload.images,
@@ -198,21 +198,21 @@ export async function dispatchComposerAgentMessage(
   try {
     const imagesData = await input.encodeImages(wirePayload.images);
     const budgeted = await enforceImageWireBudget({
-      client: input.client,
+      connection: input.connection,
       text: input.text,
       images: imagesData ?? [],
       attachments: wirePayload.attachments,
       fileNames: wirePayload.images.map((metadata) => metadata.fileName),
     });
-    await input.client.sendAgentMessage(input.agentId, input.text, {
-      messageId: clientMessageId,
+    await input.connection.sendAgentMessage(input.agentId, input.text, {
+      messageId: optimisticMessageId,
       ...(input.activeTurnBehavior ? { activeTurnBehavior: input.activeTurnBehavior } : {}),
       images: budgeted.images,
       attachments: budgeted.attachments,
     });
-    input.submission.accept(input.agentId, clientMessageId);
+    input.submission.accept(input.agentId, optimisticMessageId);
   } catch (error) {
-    input.submission.reject(input.agentId, clientMessageId);
+    input.submission.reject(input.agentId, optimisticMessageId);
     throw error;
   }
 }

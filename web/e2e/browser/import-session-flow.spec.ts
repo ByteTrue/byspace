@@ -7,7 +7,7 @@ import type { TestInfo } from "@playwright/test";
 import { test, type Page } from "../support/fixtures";
 import { ImportSessionFlow } from "../support/helpers/import-session";
 import {
-  connectNewWorkspaceDaemonClient,
+  connectNewWorkspaceDaemonConnection,
   openProjectViaDaemon,
   type OpenedProject,
 } from "../support/helpers/new-workspace";
@@ -54,7 +54,7 @@ interface ImportFlowScenario {
 }
 
 let scenario: ImportFlowScenario;
-let client: Awaited<ReturnType<typeof connectNewWorkspaceDaemonClient>>;
+let connection: Awaited<ReturnType<typeof connectNewWorkspaceDaemonConnection>>;
 
 test.setTimeout(120_000);
 
@@ -71,12 +71,14 @@ test.beforeAll(async () => {
     stdio: "ignore",
   });
 
-  client = await connectNewWorkspaceDaemonClient({ ownProjects: false });
-  const project = await client.createWorkspace({ source: { kind: "directory", path: repo.path } });
+  connection = await connectNewWorkspaceDaemonConnection({ ownProjects: false });
+  const project = await connection.createWorkspace({
+    source: { kind: "directory", path: repo.path },
+  });
   if (!project.workspace) {
     throw new Error(project.error ?? "Failed to create the import-session fixture workspace");
   }
-  const projects = await client.listProjects();
+  const projects = await connection.listProjects();
   const projectDescriptor = projects.projects.find(
     (candidate) => candidate.projectId === project.workspace?.projectId,
   );
@@ -92,7 +94,7 @@ test.beforeAll(async () => {
     workspaceName: project.workspace.name,
     workspaceDirectory: project.workspace.workspaceDirectory,
   };
-  const reuseTarget = await openProjectViaDaemon(client, unrelated.path);
+  const reuseTarget = await openProjectViaDaemon(connection, unrelated.path);
   const importSessionId = "fixture-custom-title";
   await seedClaudeSessions({
     projectRoot: repo.path,
@@ -114,9 +116,9 @@ test.beforeAll(async () => {
 });
 
 test.afterAll(async () => {
-  await client?.removeProject(scenario?.project.projectId).catch(() => undefined);
-  await client?.removeProject(scenario?.reuseTarget.projectId).catch(() => undefined);
-  await client?.close().catch(() => undefined);
+  await connection?.removeProject(scenario?.project.projectId).catch(() => undefined);
+  await connection?.removeProject(scenario?.reuseTarget.projectId).catch(() => undefined);
+  await connection?.close().catch(() => undefined);
   await scenario?.repoCleanup().catch(() => undefined);
   await scenario?.unrelatedCleanup().catch(() => undefined);
   await rm(claudeConfigDirectory, { recursive: true, force: true });

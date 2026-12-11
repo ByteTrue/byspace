@@ -48,7 +48,7 @@ export function checkoutCommitFileDiffQueryKey(
   return ["checkoutCommitFileDiff", serverId, cwd, sha, path] as const;
 }
 
-export async function invalidateCheckoutGitQueriesForClient(
+export async function invalidateCheckoutGitQueriesForConnection(
   queryClient: QueryClient,
   identity: CheckoutQueryIdentity,
 ) {

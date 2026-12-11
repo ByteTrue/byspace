@@ -23,7 +23,7 @@ vi.mock("@/runtime/host-runtime", async (importOriginal) => ({
   useHostMutations: () => ({ removeHost: removeHostMock }),
   useHostRuntimeIsConnected: () => false,
   useHostRuntimeSnapshot: () => null,
-  useHostRuntimeClient: () => null,
+  useHostRuntimeConnection: () => null,
   useHostRuntimeConnectionStatuses: () => new Map(),
   useHostLastSeen: () => undefined,
 }));

@@ -12,7 +12,7 @@ export interface FocusClaimReadiness {
   isWorkspaceFocused: boolean;
   isPaneFocused: boolean;
   isAppActivelyVisible: boolean;
-  isClientReady: boolean;
+  isConnectionReady: boolean;
   isConnected: boolean;
   isRendererReady: boolean;
 }
@@ -54,7 +54,7 @@ function canRequestOwnedSizeUpdate(input: FocusClaimReadiness): boolean {
   return (
     input.isWorkspaceFocused &&
     input.isAppActivelyVisible &&
-    input.isClientReady &&
+    input.isConnectionReady &&
     input.isConnected &&
     input.isRendererReady
   );
@@ -70,7 +70,7 @@ export function canRequestFocusClaim(input: FocusClaimReadiness): boolean {
     input.isWorkspaceFocused &&
     input.isPaneFocused &&
     input.isAppActivelyVisible &&
-    input.isClientReady &&
+    input.isConnectionReady &&
     input.isConnected &&
     input.isRendererReady
   );

@@ -84,7 +84,7 @@ async function waitForCurrentSubmissionExcludedFromCache(
           (item) =>
             item.kind === "user_message" &&
             item.text === prompt &&
-            typeof item.clientMessageId === "string" &&
+            typeof item.optimisticMessageId === "string" &&
             item.messageId === undefined,
         );
     })
@@ -117,9 +117,9 @@ async function expectPendingSubmissionNotRestoredAfterReload(page: Page): Promis
   try {
     await openAgentRoute(page, session);
     await expectComposerVisible(page);
-    gate.holdNextClientRequest("send_agent_message_request");
+    gate.holdNextConnectionRequest("send_agent_message_request");
     await submitMessage(page, prompt);
-    await gate.waitForHeldClientRequest();
+    await gate.waitForHeldConnectionRequest();
     await waitForCurrentSubmissionExcludedFromCache(page, prompt);
     await gate.drop();
     await page.reload();
@@ -209,7 +209,7 @@ test.describe("Rewind sheet", () => {
       await expect(page.getByTestId("rewind-menu-content")).toHaveCount(0);
       await expect(userMessage(page, secondPrompt)).toHaveCount(0);
       await expect(page.getByText("Cycle 1", { exact: true })).toHaveCount(0);
-      // A conversation rewind drops the target prompt itself; the client puts it back in the
+      // A conversation rewind drops the target prompt itself; the app puts it back in the
       // composer, so the timeline keeps nothing from that turn.
       await expectUserMessageCount(page, 0);
       await expectComposerDraft(page, firstPrompt);

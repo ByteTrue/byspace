@@ -4,7 +4,7 @@ import { useToast } from "@/contexts/toast-context";
 import { useFaviconStatus } from "@/app/use-favicon-status";
 import { useStableEvent } from "@/lib/use-stable-event";
 import { SERVICE_WORKER_NOTIFICATION_CLICK_MESSAGE } from "@/push-notifications/internal/types";
-import { useHostRuntimeClient, useHosts } from "@/runtime/host-runtime";
+import { useHostRuntimeConnection, useHosts } from "@/runtime/host-runtime";
 import type { HostProfile } from "@/types/host-connection";
 import { flushDraftPersistStorage } from "@/stores/draft-store";
 import { buildOpenProjectRoute } from "@/utils/host-routes";
@@ -108,9 +108,9 @@ function OfferLinkListener({ onOfferLink }: { onOfferLink: (url: string) => void
 }
 
 function HostSession({ host }: { host: HostProfile }) {
-  const client = useHostRuntimeClient(host.serverId);
-  if (!client) return null;
-  return <SessionProvider key={host.serverId} serverId={host.serverId} client={client} />;
+  const connection = useHostRuntimeConnection(host.serverId);
+  if (!connection) return null;
+  return <SessionProvider key={host.serverId} serverId={host.serverId} connection={connection} />;
 }
 
 /** One session per registered host keeps its agents and workspaces in the session store. */

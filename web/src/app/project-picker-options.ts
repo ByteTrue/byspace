@@ -18,7 +18,7 @@ export interface ProjectPickerSuggestionOption {
 
 export type ProjectPickerOption = ProjectPickerPathOption | ProjectPickerSuggestionOption;
 
-// Matches the daemon's filesystem semantics, not the client's: POSIX absolute,
+// Matches the daemon's filesystem semantics, not the app's: POSIX absolute,
 // tilde, Windows drive letter (C:\ or C:/), or UNC (\\server\share).
 export function isOpenableProjectPath(query: string): boolean {
   const trimmedQuery = query.trim();

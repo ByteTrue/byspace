@@ -36,8 +36,8 @@ export const en = {
       unableToCopy: "Unable to copy",
       nameRequired: "Name is required",
       daemonUnavailable: "Daemon unavailable",
-      daemonClientUnavailable: "Daemon client unavailable",
-      daemonClientDisconnected: "Daemon client is disconnected",
+      daemonConnectionUnavailable: "Daemon client unavailable",
+      daemonConnectionDisconnected: "Daemon client is disconnected",
       noFileFound: "No file found for {{token}}",
       folderOutsideWorkspace: "{{path}} is outside this workspace",
       unexpected: "An unexpected error occurred.",
@@ -154,9 +154,9 @@ export const en = {
       noClipboardImage: "No image in clipboard",
       pasteImageFailed: "Failed to paste image",
       fileTooLarge: "{{fileName}} is too large (max {{size}})",
-      daemonClientDisconnected: "Daemon client is disconnected",
+      daemonConnectionDisconnected: "Daemon client is disconnected",
     },
-    clientCommands: {
+    appCommands: {
       archiveAgent: "Archive the current agent",
       freshDraft: "Archive this agent and start a fresh draft",
     },
@@ -1968,7 +1968,7 @@ export const en = {
       notifications: "Notifications",
       about: "About",
     },
-    clientHosts: {
+    deviceHosts: {
       title: "Hosts",
       sectionTitle: "Saved hosts",
       addHost: "Add host",

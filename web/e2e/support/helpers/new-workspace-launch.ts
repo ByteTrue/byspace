@@ -1,7 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 import type { TerminalProfile } from "@/protocol/messages";
 import { DEFAULT_TERMINAL_PROFILES } from "@/protocol/terminal-profiles";
-import { connectNewWorkspaceDaemonClient } from "./new-workspace";
+import { connectNewWorkspaceDaemonConnection } from "./new-workspace";
 import { waitForTerminalContent } from "./terminal-perf";
 
 export type { TerminalProfile };
@@ -21,26 +21,26 @@ export interface TerminalProfileSeed {
 export async function seedTerminalProfiles(
   profiles: TerminalProfile[],
 ): Promise<TerminalProfileSeed> {
-  const client = await connectNewWorkspaceDaemonClient();
-  const previous = await client.getDaemonConfig();
-  await client.patchDaemonConfig({ terminalProfiles: profiles });
+  const connection = await connectNewWorkspaceDaemonConnection();
+  const previous = await connection.getDaemonConfig();
+  await connection.patchDaemonConfig({ terminalProfiles: profiles });
   return {
     async restore() {
-      await client.patchDaemonConfig({
+      await connection.patchDaemonConfig({
         terminalProfiles: previous.config.terminalProfiles ?? [...DEFAULT_TERMINAL_PROFILES],
       });
-      await client.close();
+      await connection.close();
     },
   };
 }
 
 /** Mid-test profile changes (e.g. simulating a profile being removed). Does not manage restoration — pair with `seedTerminalProfiles` for that. */
 export async function patchTerminalProfiles(profiles: TerminalProfile[]): Promise<void> {
-  const client = await connectNewWorkspaceDaemonClient();
+  const connection = await connectNewWorkspaceDaemonConnection();
   try {
-    await client.patchDaemonConfig({ terminalProfiles: profiles });
+    await connection.patchDaemonConfig({ terminalProfiles: profiles });
   } finally {
-    await client.close();
+    await connection.close();
   }
 }
 

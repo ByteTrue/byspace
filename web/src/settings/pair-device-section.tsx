@@ -21,7 +21,7 @@ import { Spinner } from "@/ui/spinner";
 import { useFetchQuery } from "@/data/query";
 import { daemonPairingOfferQueryKey } from "@/data/daemon-pairing";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
-import { useHostRuntimeClient, useHostRuntimeSnapshot } from "@/runtime/host-runtime";
+import { useHostRuntimeConnection, useHostRuntimeSnapshot } from "@/runtime/host-runtime";
 import type { Theme } from "@/styles/theme";
 import { withTheme } from "@/app/theme-object";
 import { Input } from "@/ui/input";
@@ -42,7 +42,7 @@ export interface PairDeviceSectionProps {
 
 export function PairDeviceSection({ serverId, onClose }: PairDeviceSectionProps) {
   const { t } = useTranslation();
-  const client = useHostRuntimeClient(serverId);
+  const connection = useHostRuntimeConnection(serverId);
   const runtimeSnapshot = useHostRuntimeSnapshot(serverId);
   const isConnected = runtimeSnapshot?.connectionStatus === "online";
   const isDisconnected =
@@ -54,10 +54,10 @@ export function PairDeviceSection({ serverId, onClose }: PairDeviceSectionProps)
   const pairingQuery = useFetchQuery({
     queryKey: daemonPairingOfferQueryKey(serverId),
     queryFn: async () => {
-      if (!client) throw new Error(t("workspace.terminal.hostDisconnected"));
-      return client.getDaemonPairingOffer();
+      if (!connection) throw new Error(t("workspace.terminal.hostDisconnected"));
+      return connection.getDaemonPairingOffer();
     },
-    enabled: Boolean(client && isConnected),
+    enabled: Boolean(connection && isConnected),
     dataShape: "value",
     staleTimeMs: 5 * 60 * 1000,
     retry: 1,

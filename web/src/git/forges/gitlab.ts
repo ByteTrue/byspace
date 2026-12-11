@@ -1,9 +1,9 @@
 import { z } from "zod";
 import {
   defineForgeFacts,
-  type ClientForgeLogicModule,
+  type AppForgeLogicModule,
   type MergeCapability,
-} from "@/git/client-forge-module";
+} from "@/git/app-forge-module";
 import type { CheckoutPipelineJob, CheckoutPrMergeMethod } from "@/protocol/messages";
 import {
   CHECK_TRAIT_ACTION_REQUIRED,
@@ -175,4 +175,4 @@ export const gitlabForgeLogic = {
     schema: GitlabMergeFactsSchema,
     deriveMergeCapability: deriveGitlabMergeCapability,
   }),
-} satisfies ClientForgeLogicModule<GitlabMergeFacts>;
+} satisfies AppForgeLogicModule<GitlabMergeFacts>;

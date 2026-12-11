@@ -24,8 +24,8 @@ const test = base.extend<{ workspaces: FinishedWorkspaces }>({
         initialPrompt: "Finish this turn.",
       });
       seeded.push(workspace);
-      await workspace.client.waitForFinish(workspace.agentId, 20_000);
-      await workspace.client.clearWorkspaceAttention(workspace.workspaceId);
+      await workspace.connection.waitForFinish(workspace.agentId, 20_000);
+      await workspace.connection.clearWorkspaceAttention(workspace.workspaceId);
       return workspace;
     }
     try {
@@ -114,8 +114,8 @@ async function leaveMarkedWorkspaceAndReopen(page: Page, { subject, other }: Fin
 
 async function completeTurnAndLeave(page: Page, { subject, other }: FinishedWorkspaces) {
   await test.step("ordinary completion still clears on departure", async () => {
-    await subject.client.sendAgentMessage(subject.agentId, "Finish another turn.");
-    await subject.client.waitForFinish(subject.agentId, 20_000);
+    await subject.connection.sendAgentMessage(subject.agentId, "Finish another turn.");
+    await subject.connection.waitForFinish(subject.agentId, 20_000);
     await expectStatus(page, subject.workspaceId, "attention");
     await openWorkspace(page, other.workspaceId);
     await expectStatus(page, subject.workspaceId, "done");
@@ -155,8 +155,8 @@ async function leaveMarkedWorkspaceAndReopenOnCompact(
 async function completeTurnAndLeaveOnCompact(page: Page, { subject, other }: FinishedWorkspaces) {
   await test.step("ordinary completion still clears on departure", async () => {
     await closeMobileAgentSidebar(page);
-    await subject.client.sendAgentMessage(subject.agentId, "Finish another turn.");
-    await subject.client.waitForFinish(subject.agentId, 20_000);
+    await subject.connection.sendAgentMessage(subject.agentId, "Finish another turn.");
+    await subject.connection.waitForFinish(subject.agentId, 20_000);
     await openMobileAgentSidebar(page);
     await expectStatus(page, subject.workspaceId, "attention");
     await openWorkspaceOnCompact(page, other.workspaceId);
@@ -179,7 +179,7 @@ async function expectSelectedAgent(page: Page, agentId: string) {
 }
 
 async function addFinishedAgent(workspace: MockAgentWorkspace) {
-  return workspace.client.createAgent({
+  return workspace.connection.createAgent({
     provider: "mock",
     cwd: workspace.cwd,
     workspaceId: workspace.workspaceId,

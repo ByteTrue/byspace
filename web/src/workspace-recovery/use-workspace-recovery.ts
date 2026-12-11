@@ -1,8 +1,8 @@
 import { useCallback, useMemo } from "react";
-import { WorkspaceRecoveryConflictError } from "@/client";
+import { WorkspaceRecoveryConflictError } from "@/daemon";
 import { useMutation } from "@tanstack/react-query";
 import { useFetchQuery } from "@/data/query";
-import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
+import { useHostRuntimeConnection, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { useSessionStore } from "@/stores/session-store";
 import { toErrorMessage } from "@/lib/error-messages";
 import {
@@ -36,7 +36,7 @@ export function useWorkspaceRecovery(input: {
   agentId?: string | null;
   enabled: boolean;
 }): WorkspaceRecoveryController {
-  const client = useHostRuntimeClient(input.serverId);
+  const connection = useHostRuntimeConnection(input.serverId);
   const isConnected = useHostRuntimeIsConnected(input.serverId);
   const serverInfo = useSessionStore((store) => store.sessions[input.serverId]?.serverInfo ?? null);
 
@@ -44,25 +44,25 @@ export function useWorkspaceRecovery(input: {
     queryKey: ["workspaceRecovery", input.serverId, input.workspaceId],
     dataShape: "value",
     staleTimeMs: 5_000,
-    enabled: Boolean(input.enabled && client && isConnected),
+    enabled: Boolean(input.enabled && connection && isConnected),
     queryFn: async () => {
-      if (!client) {
-        throw new Error("The host client is unavailable.");
+      if (!connection) {
+        throw new Error("The host connection is unavailable.");
       }
-      return client.inspectWorkspaceRecovery(input.workspaceId);
+      return connection.inspectWorkspaceRecovery(input.workspaceId);
     },
     retry: false,
   });
 
   const restoreMutation = useMutation({
     mutationFn: async () => {
-      if (!client || !isConnected) {
+      if (!connection || !isConnected) {
         throw new Error("The host disconnected before the workspace could be recovered.");
       }
       await waitForRecoveryLoadingPresentation();
       await waitForMinimumRecoveryLoadingTime();
       await recoverWorkspaceSelection({
-        client,
+        connection,
         workspaceId: input.workspaceId,
         agentId: input.agentId,
       });
@@ -74,7 +74,7 @@ export function useWorkspaceRecovery(input: {
       resolveWorkspaceRecoveryModel({
         enabled: input.enabled,
         connected: isConnected,
-        hasClient: client !== null,
+        hasConnection: connection !== null,
         hasServerInfo: serverInfo !== null,
         inspection: {
           pending: inspection.isPending,
@@ -91,7 +91,7 @@ export function useWorkspaceRecovery(input: {
         },
       }),
     [
-      client,
+      connection,
       input.enabled,
       inspection.data,
       inspection.error,

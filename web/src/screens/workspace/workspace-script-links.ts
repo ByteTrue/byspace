@@ -37,7 +37,7 @@ function buildDirectServiceUrl(
 }
 
 // A running service is reachable at its own port on the daemon's host. Remote access goes
-// through a tunnel, which forwards that port — the client needs no proxy route.
+// through a tunnel, which forwards that port — the app needs no proxy route.
 export function resolveWorkspaceScriptLink(input: {
   script: WorkspaceScriptPayload;
   activeConnection: ActiveConnection | null;

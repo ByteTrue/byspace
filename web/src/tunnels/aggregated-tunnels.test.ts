@@ -2,9 +2,9 @@ import { describe, expect, it } from "vitest";
 import { fetchAggregatedTunnels, type TunnelRuntime } from "./aggregated-tunnels";
 
 type ListTunnelsResult = Awaited<
-  ReturnType<TunnelRuntime["getClient"]> extends null
+  ReturnType<TunnelRuntime["getDaemonConnection"]> extends null
     ? never
-    : NonNullable<ReturnType<TunnelRuntime["getClient"]>>["listTunnels"] extends (
+    : NonNullable<ReturnType<TunnelRuntime["getDaemonConnection"]>>["listTunnels"] extends (
           ...args: never[]
         ) => Promise<infer T>
       ? T
@@ -17,13 +17,13 @@ function listTunnelsOf(entries: unknown[]): () => Promise<ListTunnelsResult> {
 
 function makeRuntime(input: {
   snapshots: Record<string, { connectionStatus: string } | null>;
-  withClient?: string[];
+  withConnection?: string[];
   entries?: Record<string, Array<{ tunnelId: string }>>;
 }): TunnelRuntime {
   return {
     getSnapshot: (serverId) => input.snapshots[serverId] ?? null,
-    getClient: (serverId) =>
-      input.withClient?.includes(serverId)
+    getDaemonConnection: (serverId) =>
+      input.withConnection?.includes(serverId)
         ? { listTunnels: listTunnelsOf(input.entries?.[serverId] ?? []) }
         : null,
   };
@@ -32,8 +32,8 @@ function makeRuntime(input: {
 const HOSTS = [{ serverId: "host-a", serverName: "Host A" }];
 
 describe("fetchAggregatedTunnels load state", () => {
-  it("does not report loaded while a host is online but has no client yet", async () => {
-    // The runtime publishes the connection status and the client in separate
+  it("does not report loaded while a host is online but has no connection yet", async () => {
+    // The runtime publishes the connection status and the live connection in separate
     // ticks, so this window is reachable. Reading it as an answer caches an
     // empty list under the settled query key (issue 076).
     const state = await fetchAggregatedTunnels({
@@ -64,12 +64,12 @@ describe("fetchAggregatedTunnels load state", () => {
     expect(state.status).toBe("connecting");
   });
 
-  it("loads the entries once the host is online with a client", async () => {
+  it("loads the entries once the host is online with a connection", async () => {
     const state = await fetchAggregatedTunnels({
       hosts: HOSTS,
       runtime: makeRuntime({
         snapshots: { "host-a": { connectionStatus: "online" } },
-        withClient: ["host-a"],
+        withConnection: ["host-a"],
         entries: { "host-a": [{ tunnelId: "peer:3000" }] },
       }),
     });
@@ -86,7 +86,7 @@ describe("fetchAggregatedTunnels load state", () => {
       hosts: HOSTS,
       runtime: makeRuntime({
         snapshots: { "host-a": { connectionStatus: "online" } },
-        withClient: ["host-a"],
+        withConnection: ["host-a"],
       }),
     });
 
@@ -95,7 +95,7 @@ describe("fetchAggregatedTunnels load state", () => {
 
   it("does not report loaded when one host answers empty and another is still settling", async () => {
     // The case the e2e reproduced: d2 is online with no tunnels of its own,
-    // d1 (which owns the tunnel) has not got its client yet. Answering with
+    // d1 (which owns the tunnel) has not got its connection yet. Answering with
     // d2's empty result caches "no tunnels" and hides d1's entry for good.
     const state = await fetchAggregatedTunnels({
       hosts: [
@@ -104,7 +104,7 @@ describe("fetchAggregatedTunnels load state", () => {
       ],
       runtime: {
         getSnapshot: () => ({ connectionStatus: "online" }),
-        getClient: (serverId) =>
+        getDaemonConnection: (serverId) =>
           serverId === "host-b" ? { listTunnels: listTunnelsOf([]) } : null,
       },
     });
@@ -120,7 +120,7 @@ describe("fetchAggregatedTunnels load state", () => {
       ],
       runtime: {
         getSnapshot: () => ({ connectionStatus: "online" }),
-        getClient: () => ({ listTunnels: listTunnelsOf([]) }),
+        getDaemonConnection: () => ({ listTunnels: listTunnelsOf([]) }),
       },
     });
 

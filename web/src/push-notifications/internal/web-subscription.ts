@@ -1,4 +1,4 @@
-import type { DaemonClient } from "@/client/daemon-client";
+import type { DaemonConnection } from "@/daemon/daemon-connection";
 import type { RevokePushNotificationsInput, StartPushNotificationsInput } from "./types";
 
 const SERVICE_WORKER_URL = "/sw.js";
@@ -38,8 +38,8 @@ export function isWebPushSupported(): boolean {
   );
 }
 
-function readVapidPublicKey(client: DaemonClient | null): string | null {
-  const info = client?.getLastServerInfoMessage();
+function readVapidPublicKey(connection: DaemonConnection | null): string | null {
+  const info = connection?.getLastServerInfoMessage();
   if (info?.features?.webPush !== true) {
     return null;
   }
@@ -53,13 +53,13 @@ function readVapidPublicKey(client: DaemonClient | null): string | null {
  * reports what is possible right now, and `enableWebPush` is what a button calls.
  */
 export async function getWebPushState(
-  client: DaemonClient | null,
+  connection: DaemonConnection | null,
   serverId: string,
 ): Promise<WebPushState> {
   if (!isWebPushSupported()) {
     return "unsupported";
   }
-  if (!readVapidPublicKey(client)) {
+  if (!readVapidPublicKey(connection)) {
     return "unavailable";
   }
   if (Notification.permission === "denied") {
@@ -75,13 +75,13 @@ export async function getWebPushState(
 }
 
 export async function enableWebPush(input: {
-  client: DaemonClient;
+  connection: DaemonConnection;
   serverId: string;
 }): Promise<WebPushState> {
   if (!isWebPushSupported()) {
     return "unsupported";
   }
-  const publicKey = readVapidPublicKey(input.client);
+  const publicKey = readVapidPublicKey(input.connection);
   if (!publicKey) {
     return "unavailable";
   }
@@ -95,7 +95,7 @@ export async function enableWebPush(input: {
     return "denied";
   }
 
-  const registered = await subscribeAndRegister(input.client, input.serverId, publicKey);
+  const registered = await subscribeAndRegister(input.connection, input.serverId, publicKey);
   // A failed subscribe is retryable, so stay in "prompt" and keep the button.
   // "unavailable" is reserved for a daemon that does not offer Web Push at all.
   return registered ? "enabled" : "prompt";
@@ -116,19 +116,19 @@ export function startWebSubscription(input: StartPushNotificationsInput): () => 
     if (stopped || Notification.permission !== "granted") {
       return;
     }
-    const publicKey = readVapidPublicKey(input.client);
+    const publicKey = readVapidPublicKey(input.connection);
     if (!publicKey) {
       return;
     }
-    void subscribeAndRegister(input.client, input.serverId, publicKey).catch((error) => {
+    void subscribeAndRegister(input.connection, input.serverId, publicKey).catch((error) => {
       console.warn("[WebPush] Failed to register subscription", error);
     });
   };
 
-  if (input.client.isConnected) {
+  if (input.connection.isConnected) {
     syncIfPermitted();
   }
-  const unsubscribe = input.client.subscribeConnectionStatus((state) => {
+  const unsubscribe = input.connection.subscribeConnectionStatus((state) => {
     if (state.status === "connected") {
       syncIfPermitted();
     }
@@ -152,13 +152,16 @@ export async function revokeWebSubscription(input: RevokePushNotificationsInput)
   }
   const subscription = await registration.pushManager.getSubscription();
 
-  await unregisterToken(input.client, subscription ? serializeSubscription(subscription) : null);
+  await unregisterToken(
+    input.connection,
+    subscription ? serializeSubscription(subscription) : null,
+  );
   await subscription?.unsubscribe().catch(() => undefined);
   await registration.unregister().catch(() => undefined);
 }
 
 async function subscribeAndRegister(
-  client: DaemonClient,
+  connection: DaemonConnection,
   serverId: string,
   publicKey: string,
 ): Promise<boolean> {
@@ -185,7 +188,7 @@ async function subscribeAndRegister(
     }
     // Without this the daemon keeps pushing to a dead endpoint until the 48h
     // token lease expires or a send comes back 404/410.
-    await unregisterToken(client, staleToken);
+    await unregisterToken(connection, staleToken);
     existing = null;
   }
 
@@ -200,18 +203,21 @@ async function subscribeAndRegister(
   if (!token) {
     return false;
   }
-  if (client.isConnected) {
-    client.registerPushToken(token);
+  if (connection.isConnected) {
+    connection.registerPushToken(token);
   }
   return true;
 }
 
-async function unregisterToken(client: DaemonClient | null, token: string | null): Promise<void> {
-  if (!token || !client?.isConnected) {
+async function unregisterToken(
+  connection: DaemonConnection | null,
+  token: string | null,
+): Promise<void> {
+  if (!token || !connection?.isConnected) {
     return;
   }
   try {
-    await client.unregisterPushToken(token);
+    await connection.unregisterPushToken(token);
   } catch (error) {
     console.warn("[WebPush] Failed to revoke subscription", error);
   }

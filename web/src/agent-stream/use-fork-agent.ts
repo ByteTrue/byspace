@@ -1,6 +1,6 @@
 import { useRouter } from "@/platform/navigation";
 import { useTranslation } from "react-i18next";
-import type { AgentForkContextOptions, DaemonClient } from "@/client/daemon-client";
+import type { AgentForkContextOptions, DaemonConnection } from "@/daemon/daemon-connection";
 import type { WorkspaceComposerAttachment } from "@/attachments/types";
 import type { AssistantForkTarget } from "@/agent-stream/fork-menu";
 import type { ToastApi } from "@/widgets/toast-host";
@@ -66,7 +66,7 @@ function buildChatHistoryAttachment(input: {
   draftId: string;
   serverId: string;
   agentId: string;
-  payload: Awaited<ReturnType<DaemonClient["buildAgentForkContext"]>>;
+  payload: Awaited<ReturnType<DaemonConnection["buildAgentForkContext"]>>;
   missingAttachmentMessage: string;
 }): WorkspaceComposerAttachment {
   if (!input.payload.attachment) {
@@ -125,7 +125,7 @@ export function useForkAgent(
   const { serverId, toast, readOnly = false } = input;
   const { t } = useTranslation();
   const router = useRouter();
-  const client = useSessionStore((state) => state.sessions[serverId]?.client ?? null);
+  const connection = useSessionStore((state) => state.sessions[serverId]?.connection ?? null);
 
   return useStableEvent(async ({ agentId, agent, workspaceId, target, boundary }) => {
     try {
@@ -133,13 +133,13 @@ export function useForkAgent(
         toast?.error(t("message.actions.forkUnavailable"));
         return;
       }
-      if (!client) {
+      if (!connection) {
         throw new Error(t("workspace.terminal.hostDisconnected"));
       }
       const draftSetup = buildForkDraftSetup(agent);
       const prepareForkDraft = async () => {
         const draftId = generateDraftId();
-        const payload = await client.buildAgentForkContext(agentId, boundary);
+        const payload = await connection.buildAgentForkContext(agentId, boundary);
         const attachment = buildChatHistoryAttachment({
           draftId,
           serverId,

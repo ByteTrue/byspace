@@ -38,8 +38,8 @@ export const zhCN: TranslationResources = {
       unableToCopy: "无法复制",
       nameRequired: "名称必填",
       daemonUnavailable: "Daemon 不可用",
-      daemonClientUnavailable: "Daemon client 不可用",
-      daemonClientDisconnected: "Daemon client 已断开连接",
+      daemonConnectionUnavailable: "Daemon client 不可用",
+      daemonConnectionDisconnected: "Daemon client 已断开连接",
       noFileFound: "未找到 {{token}} 对应的文件",
       folderOutsideWorkspace: "{{path}} 不在此工作区内",
       unexpected: "发生未知错误。",
@@ -156,9 +156,9 @@ export const zhCN: TranslationResources = {
       noClipboardImage: "剪贴板中没有图片",
       pasteImageFailed: "无法粘贴图片",
       fileTooLarge: "{{fileName}} is too large (max {{size}})",
-      daemonClientDisconnected: "Daemon client 已断开连接",
+      daemonConnectionDisconnected: "Daemon client 已断开连接",
     },
-    clientCommands: {
+    appCommands: {
       archiveAgent: "归档当前 Agent",
       freshDraft: "归档此 Agent 并开始新的草稿",
     },
@@ -1937,7 +1937,7 @@ export const zhCN: TranslationResources = {
       notifications: "通知",
       about: "关于",
     },
-    clientHosts: {
+    deviceHosts: {
       title: "主机",
       sectionTitle: "已保存的主机",
       addHost: "添加主机",

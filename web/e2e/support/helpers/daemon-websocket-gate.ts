@@ -12,7 +12,7 @@ export interface DirectoryRequestStartCounts {
   total: DirectoryBootstrapCounts;
 }
 
-interface ClientRequest {
+interface ConnectionRequest {
   type?: unknown;
   direction?: unknown;
   subscribe?: unknown;
@@ -52,15 +52,15 @@ interface HeldServerMessage {
 }
 
 interface PendingServerMessageHold {
-  matches: (message: ClientRequest | null) => boolean;
+  matches: (message: ConnectionRequest | null) => boolean;
   blockAgentStreamFollowers?: boolean;
 }
 
-function readSessionMessage(message: string | Buffer): ClientRequest | null {
+function readSessionMessage(message: string | Buffer): ConnectionRequest | null {
   try {
     const envelope = JSON.parse(typeof message === "string" ? message : message.toString()) as {
       type?: unknown;
-      message?: ClientRequest;
+      message?: ConnectionRequest;
     };
     return envelope.message ?? envelope;
   } catch {
@@ -68,12 +68,12 @@ function readSessionMessage(message: string | Buffer): ClientRequest | null {
   }
 }
 
-function readClientRequest(message: string | Buffer): ClientRequest | null {
+function readConnectionRequest(message: string | Buffer): ConnectionRequest | null {
   if (typeof message !== "string") return null;
   try {
     const envelope = JSON.parse(message) as {
       type?: unknown;
-      message?: ClientRequest;
+      message?: ConnectionRequest;
     };
     return envelope.type === "session" ? (envelope.message ?? null) : envelope;
   } catch {
@@ -81,7 +81,7 @@ function readClientRequest(message: string | Buffer): ClientRequest | null {
   }
 }
 
-function directoryForRequest(request: ClientRequest): keyof DirectoryBootstrapCounts | null {
+function directoryForRequest(request: ConnectionRequest): keyof DirectoryBootstrapCounts | null {
   if (request.page?.cursor) return null;
   if (request.type === "fetch_agents_request") return "agents";
   if (request.type === "fetch_workspaces_request") return "workspaces";
@@ -153,7 +153,7 @@ function rewriteShellToolCommand(
   return JSON.stringify(envelope);
 }
 
-function readAgentStreamEventType(message: ClientRequest | null): string | null {
+function readAgentStreamEventType(message: ConnectionRequest | null): string | null {
   if (message?.type !== "agent_stream" || !message.payload || typeof message.payload !== "object") {
     return null;
   }
@@ -161,7 +161,7 @@ function readAgentStreamEventType(message: ClientRequest | null): string | null 
   return typeof event?.type === "string" ? event.type : null;
 }
 
-function readAgentStreamAgentId(message: ClientRequest | null): string | null {
+function readAgentStreamAgentId(message: ConnectionRequest | null): string | null {
   if (message?.type !== "agent_stream" || !message.payload || typeof message.payload !== "object") {
     return null;
   }
@@ -169,7 +169,7 @@ function readAgentStreamAgentId(message: ClientRequest | null): string | null {
   return typeof agentId === "string" ? agentId : null;
 }
 
-function readAgentStreamItemType(message: ClientRequest | null): string | null {
+function readAgentStreamItemType(message: ConnectionRequest | null): string | null {
   if (message?.type !== "agent_stream" || !message.payload || typeof message.payload !== "object") {
     return null;
   }
@@ -181,7 +181,7 @@ function readAgentStreamItemType(message: ClientRequest | null): string | null {
 }
 
 function matchesToolCall(
-  message: ClientRequest | null,
+  message: ConnectionRequest | null,
   input: { status: string; command?: string },
 ): boolean {
   if (readAgentStreamItemType(message) !== "tool_call") return false;
@@ -198,7 +198,7 @@ function matchesToolCall(
   );
 }
 
-function matchesShellToolCall(message: ClientRequest | null, status: string): boolean {
+function matchesShellToolCall(message: ConnectionRequest | null, status: string): boolean {
   if (readAgentStreamItemType(message) !== "tool_call") return false;
   const event = (
     message?.payload as
@@ -211,7 +211,7 @@ function matchesShellToolCall(message: ClientRequest | null, status: string): bo
 }
 
 function shouldSuppressServerMessage(input: {
-  message: ClientRequest | null;
+  message: ConnectionRequest | null;
   messageTypes: ReadonlySet<string>;
   agentStreamEventTypes: ReadonlySet<string>;
   agentStreamItemTypes: ReadonlySet<string>;
@@ -242,7 +242,10 @@ function agentUpdateKey(agentId: string, status: string): string {
   return `agent-update:${agentId}:${status}`;
 }
 
-function matchesAgentUpdate(message: ClientRequest | null, agentUpdate: HeldAgentUpdate): boolean {
+function matchesAgentUpdate(
+  message: ConnectionRequest | null,
+  agentUpdate: HeldAgentUpdate,
+): boolean {
   if (message?.type !== "agent_update") return false;
   const payload = message.payload;
   if (
@@ -256,14 +259,14 @@ function matchesAgentUpdate(message: ClientRequest | null, agentUpdate: HeldAgen
   return agent?.id === agentUpdate.agentId && agent.status === agentUpdate.status;
 }
 
-function recordClientRequest(
-  request: ClientRequest | null,
-  clientRequestCounts: Map<string, number>,
+function recordConnectionRequest(
+  request: ConnectionRequest | null,
+  connectionRequestCounts: Map<string, number>,
   timelineRequestCounts: Map<string, number>,
   directoryStarts: DirectoryRequestStartCounts,
 ): void {
   if (typeof request?.type !== "string") return;
-  clientRequestCounts.set(request.type, (clientRequestCounts.get(request.type) ?? 0) + 1);
+  connectionRequestCounts.set(request.type, (connectionRequestCounts.get(request.type) ?? 0) + 1);
   if (request.type === "fetch_agent_timeline_request" && typeof request.direction === "string") {
     timelineRequestCounts.set(
       request.direction,
@@ -279,7 +282,7 @@ function recordClientRequest(
 
 export async function installDaemonWebSocketGate(page: Page) {
   let acceptingConnections = true;
-  let reconnectWithFreshClient = false;
+  let reconnectWithFreshConnection = false;
   let suppressAgentStream = false;
   let forceTimelineEpochReset = false;
   let stripAssistantMessageIds = false;
@@ -288,9 +291,9 @@ export async function installDaemonWebSocketGate(page: Page) {
   let holdingTimelineAgentId: string | null = null;
   const heldTimelineResponses: Array<() => void> = [];
   const heldTimelineResponseWaiters = new Set<() => void>();
-  let heldClientRequestType: string | null = null;
-  let heldClientRequest: { server: WebSocketRoute; message: string | Buffer } | null = null;
-  let resolveHeldClientRequest: (() => void) | null = null;
+  let heldConnectionRequestType: string | null = null;
+  let heldConnectionRequest: { server: WebSocketRoute; message: string | Buffer } | null = null;
+  let resolveHeldConnectionRequest: (() => void) | null = null;
   const pendingServerMessageHolds = new Map<string, PendingServerMessageHold>();
   const heldServerMessages: HeldServerMessage[] = [];
   const heldServerMessageWaiters = new Set<() => void>();
@@ -307,8 +310,8 @@ export async function installDaemonWebSocketGate(page: Page) {
     unsubscribed: { agents: 0, workspaces: 0 },
     total: { agents: 0, workspaces: 0 },
   };
-  const clientRequestCounts = new Map<string, number>();
-  const clientRequests = new Map<string, ClientRequest[]>();
+  const connectionRequestCounts = new Map<string, number>();
+  const connectionRequests = new Map<string, ConnectionRequest[]>();
   const timelineRequestCounts = new Map<string, number>();
   const serverMessageCounts = new Map<string, number>();
   const agentStreamEventCounts = new Map<string, number>();
@@ -340,7 +343,7 @@ export async function installDaemonWebSocketGate(page: Page) {
     fileUpdateWaiters.delete(key);
   };
 
-  const recordServerMessage = (message: ClientRequest | null): void => {
+  const recordServerMessage = (message: ConnectionRequest | null): void => {
     const messageType = typeof message?.type === "string" ? message.type : null;
     const itemType = readAgentStreamItemType(message);
     const eventType = readAgentStreamEventType(message);
@@ -371,7 +374,7 @@ export async function installDaemonWebSocketGate(page: Page) {
   const holdServerMessage = (input: {
     browser: WebSocketRoute;
     message: string | Buffer;
-    parsed: ClientRequest | null;
+    parsed: ConnectionRequest | null;
   }): boolean => {
     const agentId = readAgentStreamAgentId(input.parsed);
     const blocked = agentId
@@ -442,27 +445,32 @@ export async function installDaemonWebSocketGate(page: Page) {
 
     ws.onMessage((message) => {
       if (!acceptingConnections) return;
-      if (reconnectWithFreshClient && typeof message === "string") {
-        const hello = readClientRequest(message);
+      if (reconnectWithFreshConnection && typeof message === "string") {
+        const hello = readConnectionRequest(message);
         if (hello?.type === "hello") {
           const parsed = JSON.parse(message) as { connectionId?: string };
           parsed.connectionId = `${parsed.connectionId ?? "playwright"}-fresh-${Date.now()}`;
-          reconnectWithFreshClient = false;
+          reconnectWithFreshConnection = false;
           server.send(JSON.stringify(parsed));
           return;
         }
       }
-      const request = readClientRequest(message);
-      recordClientRequest(request, clientRequestCounts, timelineRequestCounts, directoryStarts);
+      const request = readConnectionRequest(message);
+      recordConnectionRequest(
+        request,
+        connectionRequestCounts,
+        timelineRequestCounts,
+        directoryStarts,
+      );
       if (typeof request?.type === "string") {
-        const requests = clientRequests.get(request.type) ?? [];
+        const requests = connectionRequests.get(request.type) ?? [];
         requests.push(request);
-        clientRequests.set(request.type, requests);
+        connectionRequests.set(request.type, requests);
       }
-      if (request?.type === heldClientRequestType) {
-        heldClientRequest = { server, message };
-        resolveHeldClientRequest?.();
-        resolveHeldClientRequest = null;
+      if (request?.type === heldConnectionRequestType) {
+        heldConnectionRequest = { server, message };
+        resolveHeldConnectionRequest?.();
+        resolveHeldConnectionRequest = null;
         return;
       }
       if (
@@ -603,24 +611,24 @@ export async function installDaemonWebSocketGate(page: Page) {
       for (const forward of heldTimelineResponses.splice(0)) forward();
     },
     restoreFresh(): void {
-      reconnectWithFreshClient = true;
+      reconnectWithFreshConnection = true;
       acceptingConnections = true;
     },
-    holdNextClientRequest(type: string): void {
-      heldClientRequestType = type;
-      heldClientRequest = null;
+    holdNextConnectionRequest(type: string): void {
+      heldConnectionRequestType = type;
+      heldConnectionRequest = null;
     },
-    waitForHeldClientRequest(): Promise<void> {
-      if (heldClientRequest) return Promise.resolve();
+    waitForHeldConnectionRequest(): Promise<void> {
+      if (heldConnectionRequest) return Promise.resolve();
       return new Promise<void>((resolve) => {
-        resolveHeldClientRequest = resolve;
+        resolveHeldConnectionRequest = resolve;
       });
     },
-    releaseHeldClientRequest(): void {
-      if (!heldClientRequest) throw new Error("No held client request to release");
-      heldClientRequest.server.send(heldClientRequest.message);
-      heldClientRequest = null;
-      heldClientRequestType = null;
+    releaseHeldConnectionRequest(): void {
+      if (!heldConnectionRequest) throw new Error("No held connection request to release");
+      heldConnectionRequest.server.send(heldConnectionRequest.message);
+      heldConnectionRequest = null;
+      heldConnectionRequestType = null;
     },
     holdNextServerMessage(type: string): void {
       pendingServerMessageHolds.set(serverMessageKey(type), {
@@ -817,11 +825,11 @@ export async function installDaemonWebSocketGate(page: Page) {
         total: { ...directoryStarts.total },
       };
     },
-    getClientRequestCount(type: string): number {
-      return clientRequestCounts.get(type) ?? 0;
+    getConnectionRequestCount(type: string): number {
+      return connectionRequestCounts.get(type) ?? 0;
     },
-    getClientRequests(type: string): ReadonlyArray<ClientRequest> {
-      return [...(clientRequests.get(type) ?? [])];
+    getConnectionRequests(type: string): ReadonlyArray<ConnectionRequest> {
+      return [...(connectionRequests.get(type) ?? [])];
     },
     getTimelineRequestCount(direction: "tail" | "before" | "after"): number {
       return timelineRequestCounts.get(direction) ?? 0;

@@ -10,7 +10,7 @@ import {
 } from "../support/helpers/command-center-file-search";
 import { expectFileTabOpen } from "../support/helpers/file-explorer";
 import { gotoWorkspace } from "../support/helpers/launcher";
-import { seedWorkspace, type SeededWorkspace } from "../support/helpers/seed-client";
+import { seedWorkspace, type SeededWorkspace } from "../support/helpers/seed-connection";
 
 const FILE_PATH =
   "packages/app/src/command-center/features/workspace-file-search/layout-stability/needle-layout-stability-command-center.tsx";
@@ -38,7 +38,7 @@ async function seedMatchingWorkspaces(count: number): Promise<SeededWorkspace[]>
         cwd: workspace.repoPath,
         stdio: "ignore",
       });
-      const refreshed = await workspace.client.checkoutRefresh(workspace.repoPath);
+      const refreshed = await workspace.connection.checkoutRefresh(workspace.repoPath);
       if (!refreshed.success) {
         throw new Error(`Failed to refresh checkout: ${JSON.stringify(refreshed.error)}`);
       }

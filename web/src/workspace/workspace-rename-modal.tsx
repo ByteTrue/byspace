@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { AdaptiveRenameModal } from "@/components/rename-modal";
 import { useToast } from "@/contexts/toast-context";
-import { invalidateCheckoutGitQueriesForClient } from "@/git/query-keys";
+import { invalidateCheckoutGitQueriesForConnection } from "@/git/query-keys";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { isValidRenameBranchRef } from "@/workspace/branch-rename-guard";
 
@@ -49,21 +49,21 @@ export function WorkspaceRenameModal({
       if (!isValidRenameBranchRef(branch)) {
         throw new Error(t("sidebar.workspace.rename.invalidBranchName"));
       }
-      const client = getHostRuntimeStore().getClient(workspace.serverId);
-      if (!client) {
+      const connection = getHostRuntimeStore().getDaemonConnection(workspace.serverId);
+      if (!connection) {
         throw new Error(t("sidebar.workspace.toasts.hostDisconnected"));
       }
       if (!workspace.workspaceDirectory) {
         throw new Error(t("sidebar.workspace.toasts.workspacePathUnavailable"));
       }
-      const result = await client.renameBranch({
+      const result = await connection.renameBranch({
         cwd: workspace.workspaceDirectory,
         branch,
       });
       if (!result.success) {
         throw new Error(result.error?.message || t("sidebar.workspace.toasts.renameBranchFailed"));
       }
-      await invalidateCheckoutGitQueriesForClient(queryClient, {
+      await invalidateCheckoutGitQueriesForConnection(queryClient, {
         serverId: workspace.serverId,
         cwd: workspace.workspaceDirectory,
       });

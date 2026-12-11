@@ -1,4 +1,4 @@
-import type { FetchAgentsEntry } from "@/client/daemon-client";
+import type { FetchAgentsEntry } from "@/daemon/daemon-connection";
 import type { Agent } from "@/stores/session-store";
 import { derivePendingPermissionKey, normalizeAgentSnapshot } from "@/utils/agent-snapshots";
 import { resolveProjectPlacement } from "@/runtime/directory-sync/project-placement";

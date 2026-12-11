@@ -7,7 +7,7 @@ import {
   clickSettingsBackToWorkspace,
   openSettingsHostSection,
 } from "../support/helpers/settings";
-import { seedWorkspace } from "../support/helpers/seed-client";
+import { seedWorkspace } from "../support/helpers/seed-connection";
 import { switchWorkspaceViaSidebar } from "../support/helpers/workspace-ui";
 
 test.describe("Settings host selection", () => {

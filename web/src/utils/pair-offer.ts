@@ -70,7 +70,7 @@ export async function pairWithOfferUrl(args: {
       // ignore
     }
   }
-  const { client, hostname } = await connectToDaemon(
+  const { connection, hostname } = await connectToDaemon(
     {
       id: "probe",
       type: "relay",
@@ -84,7 +84,7 @@ export async function pairWithOfferUrl(args: {
     },
     { serverId: args.offer.serverId },
   );
-  await client.close().catch(() => undefined);
+  await connection.close().catch(() => undefined);
 
   const isNewHost = !args.knownServerIds.includes(args.offer.serverId);
   const profile = await args.upsert(args.rawUrl, hostname ?? undefined, effectivePassword);

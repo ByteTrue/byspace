@@ -169,7 +169,7 @@ vi.mock("@/hooks/use-daemon-config", () => ({
 
 vi.mock("@/runtime/host-runtime", () => ({
   useHostRuntimeIsConnected: () => true,
-  useHostRuntimeClient: () => null,
+  useHostRuntimeConnection: () => null,
 }));
 
 vi.mock("@/contexts/toast-context", () => ({

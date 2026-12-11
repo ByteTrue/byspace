@@ -235,8 +235,8 @@ async function collectHostDiagnosticSections(
   snapshot: HostRuntimeSnapshot | null,
 ): Promise<DiagnosticCollectionResult> {
   const sections = [formatHostRuntimeSection({ host, snapshot })];
-  const client = snapshot?.client ?? null;
-  if (snapshot?.connectionStatus !== "online" || !client) {
+  const connection = snapshot?.daemonConnection ?? null;
+  if (snapshot?.connectionStatus !== "online" || !connection) {
     sections.push(
       formatDiagnosticSection(`Host diagnostics: ${host.label}`, [
         { label: "Status", value: "host is not connected" },
@@ -246,17 +246,17 @@ async function collectHostDiagnosticSections(
   }
 
   try {
-    const serverInfo = client.getLastServerInfoMessage();
+    const serverInfo = connection.getLastServerInfoMessage();
     sections.push(formatServerInfoSection(serverInfo));
 
-    const rttMs = await client.measureLatency({ timeoutMs: 5000 });
+    const rttMs = await connection.measureLatency({ timeoutMs: 5000 });
     sections.push(
       formatDiagnosticSection(`Host latency: ${host.label}`, [
         { label: "Active RTT", value: `${Math.round(rttMs)}ms` },
       ]),
     );
 
-    const result = await client.collectDiagnostics();
+    const result = await connection.collectDiagnostics();
     sections.push(result.diagnostic);
 
     return { sections, status: "done" };

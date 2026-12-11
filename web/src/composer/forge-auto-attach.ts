@@ -10,7 +10,10 @@ import {
   type SetStateAction,
 } from "react";
 import type { ComposerAttachment, UserComposerAttachment } from "@/attachments/types";
-import { buildForgeSearchQueryOptions, type ForgeSearchClient } from "@/git/use-forge-search-query";
+import {
+  buildForgeSearchQueryOptions,
+  type ForgeSearchConnection,
+} from "@/git/use-forge-search-query";
 import { extractForgeRefs, type ForgeRef } from "@/git/forge-refs";
 import type { ForgeSearchItem } from "@/protocol/messages";
 import { isAttachmentSelectedForForgeItem, toggleForgeAttachment } from "./actions";
@@ -21,7 +24,7 @@ interface ComposerForgeAutoAttachInput {
   text: string;
   remoteUrl: string | null | undefined;
   attachments: UserComposerAttachment[];
-  client: ForgeSearchClient | null;
+  connection: ForgeSearchConnection | null;
   isConnected: boolean;
   serverId: string;
   cwd: string;
@@ -58,7 +61,7 @@ export function useComposerForgeAutoAttach(
   const lookupCandidateKey = getLookupCandidateKey(params, removedRefKeysRef.current);
   const lookupRelevanceKey = getLookupRelevanceKey(params, removedRefKeysRef.current);
   const presentChangeRequestKey = getPresentChangeRequestKey(params);
-  const hasClient = params.client !== null;
+  const hasConnection = params.connection !== null;
 
   useEffect(() => {
     notifyNewChangeRequestRefs({
@@ -75,7 +78,7 @@ export function useComposerForgeAutoAttach(
   }, [
     lookupRelevanceKey,
     params.remoteUrl,
-    hasClient,
+    hasConnection,
     params.isConnected,
     params.serverId,
     params.cwd,
@@ -139,7 +142,7 @@ export function useComposerForgeAutoAttach(
   }, [
     lookupCandidateKey,
     params.remoteUrl,
-    hasClient,
+    hasConnection,
     params.isConnected,
     params.serverId,
     params.cwd,
@@ -221,7 +224,7 @@ function isLookupContextStillRelevant({
   removedRefKeys: ReadonlySet<string>;
 }): boolean {
   return (
-    current.client !== null &&
+    current.connection !== null &&
     current.isConnected &&
     !removedRefKeys.has(forgeRefKey(ref)) &&
     isSameLookupTarget(initial, current) &&
@@ -409,7 +412,7 @@ async function attachRef({
   removedRefKeys: Set<string>;
 }): Promise<ForgeSearchItem | null> {
   const snapshot = latestRef.current;
-  if (!snapshot.client || !snapshot.isConnected || !isRefStillPresent(ref, snapshot)) {
+  if (!snapshot.connection || !snapshot.isConnected || !isRefStillPresent(ref, snapshot)) {
     return null;
   }
 
@@ -443,7 +446,7 @@ function refsReadyForLookup({
   removedRefKeys: Set<string>;
   activeLookups: ReadonlySet<ActiveForgeLookup>;
 }): ForgeRef[] {
-  if (!params.client || !params.isConnected || params.cwd.trim().length === 0) {
+  if (!params.connection || !params.isConnected || params.cwd.trim().length === 0) {
     return [];
   }
 
@@ -466,14 +469,14 @@ async function fetchForgeRefSearch({
   snapshot: ComposerForgeAutoAttachInput;
   queryClient: QueryClient;
 }) {
-  if (!snapshot.client) {
+  if (!snapshot.connection) {
     return null;
   }
 
   try {
     return await queryClient.fetchQuery(
       buildForgeSearchQueryOptions({
-        client: snapshot.client,
+        connection: snapshot.connection,
         serverId: snapshot.serverId,
         cwd: snapshot.cwd,
         query: String(ref.number),

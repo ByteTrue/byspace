@@ -80,8 +80,8 @@ test("pointer jitter cannot turn geometry changes into scroll intent", async ({ 
     await page.mouse.move(410, bounds!.y + bounds!.height / 2 - 3);
     await page.mouse.up();
 
-    await longChat.client.sendAgentMessage(longChat.agentId, backgroundPrompt);
-    await longChat.client.waitForFinish(longChat.agentId, 20_000);
+    await longChat.connection.sendAgentMessage(longChat.agentId, backgroundPrompt);
+    await longChat.connection.waitForFinish(longChat.agentId, 20_000);
     await expectTimelinePromptVisible(page, backgroundPrompt);
     await expectChatAtBottom(page);
   } finally {
@@ -108,8 +108,8 @@ test("a retained chat ignores delayed scroll delivery while hidden", async ({ pa
     const delayedScrollDelivered = armDelayedScrollForHiddenChat(page);
     await openCompactWorkspace(page, otherWorkspace);
     await delayedScrollDelivered;
-    await longChat.client.sendAgentMessage(longChat.agentId, backgroundPrompt);
-    await longChat.client.waitForFinish(longChat.agentId, 20_000);
+    await longChat.connection.sendAgentMessage(longChat.agentId, backgroundPrompt);
+    await longChat.connection.waitForFinish(longChat.agentId, 20_000);
 
     await openCompactWorkspace(page, longChat);
     await expectTimelinePromptVisible(page, backgroundPrompt);
@@ -137,8 +137,8 @@ test("a retained streaming chat returns to the bottom and continues following", 
     await expectTimelinePromptVisible(page, longChat.newestPrompt);
     await expectChatAtBottom(page);
 
-    await longChat.client.sendAgentMessage(longChat.agentId, streamingPrompt);
-    await longChat.client.waitForAgentUpsert(
+    await longChat.connection.sendAgentMessage(longChat.agentId, streamingPrompt);
+    await longChat.connection.waitForAgentUpsert(
       longChat.agentId,
       (snapshot) => snapshot.status === "running",
       15_000,
@@ -148,7 +148,7 @@ test("a retained streaming chat returns to the bottom and continues following", 
 
     await expectTimelinePromptVisible(page, streamingPrompt);
     await expectChatAtBottom(page);
-    await longChat.client.waitForFinish(longChat.agentId, 20_000);
+    await longChat.connection.waitForFinish(longChat.agentId, 20_000);
     await expectChatAtBottom(page);
   } finally {
     await Promise.allSettled([longChat.cleanup(), otherWorkspace.cleanup()]);
@@ -197,7 +197,7 @@ test("editing keys in an embedded question keep output following", async ({ page
     await expectTimelinePromptVisible(page, longChat.newestPrompt);
     await expectChatAtBottom(page);
 
-    await longChat.client.sendAgentMessage(longChat.agentId, questionPrompt);
+    await longChat.connection.sendAgentMessage(longChat.agentId, questionPrompt);
     await waitForQuestionPrompt(page, 30_000);
     await fillQuestionAnswer(page, {
       question: firstQuestion,
@@ -227,7 +227,7 @@ test("editing keys in an embedded question keep output following", async ({ page
       answer: "Initialize private repo",
     });
     await submitQuestionAnswers(page);
-    await longChat.client.waitForFinish(longChat.agentId, 20_000);
+    await longChat.connection.waitForFinish(longChat.agentId, 20_000);
 
     await expectChatAtBottom(page);
   } finally {

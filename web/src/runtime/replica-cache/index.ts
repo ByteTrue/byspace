@@ -102,7 +102,7 @@ const StoredTimelineItemSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     ...TimelineItemBaseShape,
     kind: z.literal("user_message"),
-    clientMessageId: z.string().optional(),
+    optimisticMessageId: z.string().optional(),
     messageId: z.string().optional(),
     text: z.string(),
   }),
@@ -406,7 +406,7 @@ function serializeTimelineItem(item: StreamItem): StoredTimelineItem | null {
       return {
         ...base,
         kind: item.kind,
-        ...(item.clientMessageId ? { clientMessageId: item.clientMessageId } : {}),
+        ...(item.optimisticMessageId ? { optimisticMessageId: item.optimisticMessageId } : {}),
         ...(item.messageId ? { messageId: item.messageId } : {}),
         text: item.text,
       };
@@ -482,7 +482,7 @@ function deserializeTimelineItem(item: StoredTimelineItem): StreamItem {
       return {
         ...base,
         kind: item.kind,
-        ...(item.clientMessageId ? { clientMessageId: item.clientMessageId } : {}),
+        ...(item.optimisticMessageId ? { optimisticMessageId: item.optimisticMessageId } : {}),
         ...(item.messageId ? { messageId: item.messageId } : {}),
         text: item.text,
       };

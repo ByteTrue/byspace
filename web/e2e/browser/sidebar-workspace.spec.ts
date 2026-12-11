@@ -9,7 +9,7 @@ import {
   expectMobileAgentSidebarVisible,
   openMobileAgentSidebar,
 } from "../support/helpers/sidebar";
-import { seedWorkspace } from "../support/helpers/seed-client";
+import { seedWorkspace } from "../support/helpers/seed-connection";
 import { expectWorkspaceHeader } from "../support/helpers/workspace-ui";
 import { getServerId } from "../support/helpers/server-id";
 import { escapeRegex } from "../support/helpers/regex";
@@ -87,7 +87,7 @@ async function withBySpaceOwnedWorktree(
   const worktreeSlug = "hover-card-owned-worktree";
 
   try {
-    const created = await project.client.createWorkspace({
+    const created = await project.connection.createWorkspace({
       source: {
         kind: "worktree",
         cwd: project.repoPath,
@@ -212,8 +212,8 @@ test.describe("Sidebar workspace list", () => {
     });
 
     try {
-      await workspace.client.waitForFinish(workspace.agentId, 20_000);
-      await workspace.client.clearWorkspaceAttention(workspace.workspaceId);
+      await workspace.connection.waitForFinish(workspace.agentId, 20_000);
+      await workspace.connection.clearWorkspaceAttention(workspace.workspaceId);
       await gotoAppShell(page);
 
       const row = await waitForSidebarWorkspace(page, workspace.workspaceId);
@@ -391,7 +391,7 @@ test.describe("Half-screen desktop layout", () => {
     try {
       let lastWorkspaceId = workspace.workspaceId;
       for (let index = 0; index < 28; index += 1) {
-        const created = await workspace.client.createWorkspace({
+        const created = await workspace.connection.createWorkspace({
           source: {
             kind: "worktree",
             cwd: workspace.repoPath,
@@ -428,7 +428,7 @@ test.describe("Half-screen desktop layout", () => {
       await expect(sidebarScroll).toHaveJSProperty("scrollTop", scrollTop);
     } finally {
       for (const workspaceId of createdWorktreeIds) {
-        await workspace.client.archiveWorkspace(workspaceId).catch(() => undefined);
+        await workspace.connection.archiveWorkspace(workspaceId).catch(() => undefined);
       }
       await workspace.cleanup();
     }

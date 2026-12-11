@@ -1,10 +1,10 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import type {
-  DaemonClient,
+  DaemonConnection,
   FetchAgentHistoryEntry,
   FetchAgentHistoryOptions,
-} from "@/client/daemon-client";
-import type { AgentHistoryClient, AgentHistoryHost } from "./use-agent-history";
+} from "@/daemon/daemon-connection";
+import type { AgentHistoryConnection, AgentHistoryHost } from "./use-agent-history";
 import { allAgentHistoryQueryKey } from "../hooks/agent-history-query-key";
 
 (
@@ -26,14 +26,14 @@ beforeAll(async () => {
   collectAgentHistoryHostErrors = module.collectAgentHistoryHostErrors;
 });
 
-type FetchAgentHistory = DaemonClient["fetchAgentHistory"];
+type FetchAgentHistory = DaemonConnection["fetchAgentHistory"];
 type FetchAgentHistoryResult = Awaited<ReturnType<FetchAgentHistory>>;
 
-interface FakeAgentHistoryClient extends AgentHistoryClient {
+interface FakeAgentHistoryConnection extends AgentHistoryConnection {
   calls: FetchAgentHistoryOptions[];
 }
 
-function createClient(pages: FetchAgentHistoryResult[]): FakeAgentHistoryClient {
+function createConnection(pages: FetchAgentHistoryResult[]): FakeAgentHistoryConnection {
   const calls: FetchAgentHistoryOptions[] = [];
   let index = 0;
   return {
@@ -50,7 +50,7 @@ function createClient(pages: FetchAgentHistoryResult[]): FakeAgentHistoryClient 
   };
 }
 
-function createFailingClient(): FakeAgentHistoryClient {
+function createFailingConnection(): FakeAgentHistoryConnection {
   const calls: FetchAgentHistoryOptions[] = [];
   return {
     calls,
@@ -150,7 +150,7 @@ describe("fetchAgentHistoryPage", () => {
   });
 
   it("requests the first page with the default limit and updated_at descending sort", async () => {
-    const client = createClient([
+    const connection = createConnection([
       historyPayload({
         entries: [
           historyEntry({
@@ -165,9 +165,9 @@ describe("fetchAgentHistoryPage", () => {
       }),
     ]);
 
-    const page = await fetchAgentHistoryPage({ client, serverId: "server-1", cursor: null });
+    const page = await fetchAgentHistoryPage({ connection, serverId: "server-1", cursor: null });
 
-    expect(client.calls).toEqual([
+    expect(connection.calls).toEqual([
       {
         sort: [{ key: "updated_at", direction: "desc" }],
         page: { limit: 200 },
@@ -182,7 +182,7 @@ describe("fetchAgentHistoryPage", () => {
   });
 
   it("passes the cursor when fetching subsequent pages", async () => {
-    const client = createClient([
+    const connection = createConnection([
       historyPayload({
         entries: [
           historyEntry({
@@ -195,16 +195,16 @@ describe("fetchAgentHistoryPage", () => {
       }),
     ]);
 
-    await fetchAgentHistoryPage({ client, serverId: "server-1", cursor: "cursor-2" });
+    await fetchAgentHistoryPage({ connection, serverId: "server-1", cursor: "cursor-2" });
 
-    expect(client.calls.at(-1)).toEqual({
+    expect(connection.calls.at(-1)).toEqual({
       sort: [{ key: "updated_at", direction: "desc" }],
       page: { limit: 200, cursor: "cursor-2" },
     } satisfies FetchAgentHistoryOptions);
   });
 
   it("maps daemon history entries into aggregated agents tagged with the requested server", async () => {
-    const client = createClient([
+    const connection = createConnection([
       historyPayload({
         entries: [
           historyEntry({
@@ -217,7 +217,7 @@ describe("fetchAgentHistoryPage", () => {
       }),
     ]);
 
-    const page = await fetchAgentHistoryPage({ client, serverId: "server-1", cursor: null });
+    const page = await fetchAgentHistoryPage({ connection, serverId: "server-1", cursor: null });
 
     expect(page.agents).toEqual([
       expect.objectContaining({
@@ -233,7 +233,7 @@ describe("fetchAgentHistoryPage", () => {
   });
 
   it("carries archived entries through with their archivedAt timestamp", async () => {
-    const client = createClient([
+    const connection = createConnection([
       historyPayload({
         entries: [
           historyEntry({
@@ -246,13 +246,13 @@ describe("fetchAgentHistoryPage", () => {
       }),
     ]);
 
-    const page = await fetchAgentHistoryPage({ client, serverId: "server-1", cursor: null });
+    const page = await fetchAgentHistoryPage({ connection, serverId: "server-1", cursor: null });
 
     expect(page.agents[0]?.archivedAt).toEqual(new Date("2026-04-01T10:05:00.000Z"));
   });
 
   it("fetches and sorts history across hosts with host labels", async () => {
-    const serverAClient = createClient([
+    const serverAConnection = createConnection([
       historyPayload({
         entries: [
           historyEntry({
@@ -264,7 +264,7 @@ describe("fetchAgentHistoryPage", () => {
         ],
       }),
     ]);
-    const serverBClient = createClient([
+    const serverBConnection = createConnection([
       historyPayload({
         entries: [
           historyEntry({
@@ -279,8 +279,8 @@ describe("fetchAgentHistoryPage", () => {
 
     const page = await fetchAgentHistoryBatch({
       hosts: [
-        { serverId: "server-a", serverLabel: "MacBook", client: serverAClient },
-        { serverId: "server-b", serverLabel: "Linux box", client: serverBClient },
+        { serverId: "server-a", serverLabel: "MacBook", connection: serverAConnection },
+        { serverId: "server-b", serverLabel: "Linux box", connection: serverBConnection },
       ] satisfies AgentHistoryHost[],
       cursorByServerId: null,
     });
@@ -292,7 +292,7 @@ describe("fetchAgentHistoryPage", () => {
   });
 
   it("sends the query to the daemon rather than filtering the page locally", async () => {
-    const client = createClient([
+    const connection = createConnection([
       historyPayload({
         entries: [
           historyEntry({
@@ -307,19 +307,19 @@ describe("fetchAgentHistoryPage", () => {
     ]);
 
     const page = await fetchAgentHistoryPage({
-      client,
+      connection,
       serverId: "server-1",
       cursor: null,
       search: "stripe",
     });
 
-    expect(client.calls[0]?.search).toBe("stripe");
+    expect(connection.calls[0]?.search).toBe("stripe");
     expect(page.searchScoreByAgentKey).toEqual({ "server-1:match": 1000 });
   });
 
   it("keeps per-host scores apart when two hosts issue the same agent id", async () => {
     const sharedId = "collision";
-    const serverAClient = createClient([
+    const serverAConnection = createConnection([
       historyPayload({
         entries: [
           historyEntry({
@@ -332,7 +332,7 @@ describe("fetchAgentHistoryPage", () => {
         ],
       }),
     ]);
-    const serverBClient = createClient([
+    const serverBConnection = createConnection([
       historyPayload({
         entries: [
           historyEntry({
@@ -348,8 +348,8 @@ describe("fetchAgentHistoryPage", () => {
 
     const page = await fetchAgentHistoryBatch({
       hosts: [
-        { serverId: "server-a", serverLabel: "MacBook", client: serverAClient },
-        { serverId: "server-b", serverLabel: "Linux box", client: serverBClient },
+        { serverId: "server-a", serverLabel: "MacBook", connection: serverAConnection },
+        { serverId: "server-b", serverLabel: "Linux box", connection: serverBConnection },
       ] satisfies AgentHistoryHost[],
       cursorByServerId: null,
       search: "match",
@@ -366,7 +366,7 @@ describe("fetchAgentHistoryPage", () => {
   });
 
   it("reports truncation when a host had more matches than its page could hold", async () => {
-    const client = createClient([
+    const connection = createConnection([
       historyPayload({
         entries: [
           historyEntry({
@@ -383,7 +383,7 @@ describe("fetchAgentHistoryPage", () => {
 
     const page = await fetchAgentHistoryBatch({
       hosts: [
-        { serverId: "server-a", serverLabel: "MacBook", client },
+        { serverId: "server-a", serverLabel: "MacBook", connection },
       ] satisfies AgentHistoryHost[],
       cursorByServerId: null,
       search: "match",
@@ -402,7 +402,7 @@ describe("fetchAgentHistoryPage", () => {
     // Neither host is locally truncated; together they exceed what the merged
     // list can show, and the footer has to say so.
     const buildHost = (serverId: string, count: number) =>
-      createClient([
+      createConnection([
         historyPayload({
           entries: Array.from({ length: count }, (_, index) =>
             historyEntry({
@@ -418,8 +418,8 @@ describe("fetchAgentHistoryPage", () => {
 
     const page = await fetchAgentHistoryBatch({
       hosts: [
-        { serverId: "server-a", serverLabel: "MacBook", client: buildHost("server-a", 150) },
-        { serverId: "server-b", serverLabel: "Linux box", client: buildHost("server-b", 150) },
+        { serverId: "server-a", serverLabel: "MacBook", connection: buildHost("server-a", 150) },
+        { serverId: "server-b", serverLabel: "Linux box", connection: buildHost("server-b", 150) },
       ] satisfies AgentHistoryHost[],
       cursorByServerId: null,
       search: "match",
@@ -430,7 +430,7 @@ describe("fetchAgentHistoryPage", () => {
   });
 
   it("names the host that failed instead of quietly shortening the list", async () => {
-    const workingClient = createClient([
+    const workingConnection = createConnection([
       historyPayload({
         entries: [
           historyEntry({
@@ -446,8 +446,8 @@ describe("fetchAgentHistoryPage", () => {
 
     const page = await fetchAgentHistoryBatch({
       hosts: [
-        { serverId: "server-a", serverLabel: "MacBook", client: workingClient },
-        { serverId: "server-b", serverLabel: "Linux box", client: createFailingClient() },
+        { serverId: "server-a", serverLabel: "MacBook", connection: workingConnection },
+        { serverId: "server-b", serverLabel: "Linux box", connection: createFailingConnection() },
       ] satisfies AgentHistoryHost[],
       cursorByServerId: null,
       search: "match",
@@ -461,7 +461,7 @@ describe("fetchAgentHistoryPage", () => {
     // A host that rejects the first page contributes no cursor, so it is never
     // asked again. Reading only the newest page would drop its error while its
     // history stays missing, so the projection has to see every page.
-    const workingClient = createClient([
+    const workingConnection = createConnection([
       historyPayload({
         entries: [
           historyEntry({ id: "page-1", cwd: "/repo/a", updatedAt: "2026-04-02T10:00:00.000Z" }),
@@ -476,8 +476,8 @@ describe("fetchAgentHistoryPage", () => {
       }),
     ]);
     const hosts = [
-      { serverId: "server-a", serverLabel: "MacBook", client: workingClient },
-      { serverId: "server-b", serverLabel: "Linux box", client: createFailingClient() },
+      { serverId: "server-a", serverLabel: "MacBook", connection: workingConnection },
+      { serverId: "server-b", serverLabel: "Linux box", connection: createFailingConnection() },
     ] satisfies AgentHistoryHost[];
 
     const firstPage = await fetchAgentHistoryBatch({ hosts, cursorByServerId: null });
@@ -519,7 +519,7 @@ describe("fetchAgentHistoryPage", () => {
     ).toEqual([{ serverId: "server-b", serverName: "Linux box" }]);
   });
   it("orders a searched all-host page by relevance instead of recency", async () => {
-    const serverAClient = createClient([
+    const serverAConnection = createConnection([
       historyPayload({
         entries: [
           historyEntry({
@@ -532,7 +532,7 @@ describe("fetchAgentHistoryPage", () => {
         ],
       }),
     ]);
-    const serverBClient = createClient([
+    const serverBConnection = createConnection([
       historyPayload({
         entries: [
           historyEntry({
@@ -548,8 +548,8 @@ describe("fetchAgentHistoryPage", () => {
 
     const page = await fetchAgentHistoryBatch({
       hosts: [
-        { serverId: "server-a", serverLabel: "MacBook", client: serverAClient },
-        { serverId: "server-b", serverLabel: "Linux box", client: serverBClient },
+        { serverId: "server-a", serverLabel: "MacBook", connection: serverAConnection },
+        { serverId: "server-b", serverLabel: "Linux box", connection: serverBConnection },
       ] satisfies AgentHistoryHost[],
       cursorByServerId: null,
       search: "bill",
@@ -562,7 +562,7 @@ describe("fetchAgentHistoryPage", () => {
   });
 
   it("fetches only hosts with a cursor when loading the next all-host page", async () => {
-    const serverAClient = createClient([
+    const serverAConnection = createConnection([
       historyPayload({
         entries: [
           historyEntry({
@@ -573,7 +573,7 @@ describe("fetchAgentHistoryPage", () => {
         ],
       }),
     ]);
-    const serverBClient = createClient([
+    const serverBConnection = createConnection([
       historyPayload({
         entries: [
           historyEntry({
@@ -587,15 +587,15 @@ describe("fetchAgentHistoryPage", () => {
 
     const page = await fetchAgentHistoryBatch({
       hosts: [
-        { serverId: "server-a", serverLabel: "MacBook", client: serverAClient },
-        { serverId: "server-b", serverLabel: "Linux box", client: serverBClient },
+        { serverId: "server-a", serverLabel: "MacBook", connection: serverAConnection },
+        { serverId: "server-b", serverLabel: "Linux box", connection: serverBConnection },
       ] satisfies AgentHistoryHost[],
       cursorByServerId: { "server-b": "cursor-b" },
     });
 
     expect(page.agents.map((agent) => agent.id)).toEqual(["next-b"]);
-    expect(serverAClient.calls).toEqual([]);
-    expect(serverBClient.calls).toEqual([
+    expect(serverAConnection.calls).toEqual([]);
+    expect(serverBConnection.calls).toEqual([
       {
         sort: [{ key: "updated_at", direction: "desc" }],
         page: { limit: 200, cursor: "cursor-b" },
@@ -604,8 +604,8 @@ describe("fetchAgentHistoryPage", () => {
   });
 
   it("keeps fulfilled host history when another host fails", async () => {
-    const failedClient = createFailingClient();
-    const healthyClient = createClient([
+    const failedConnection = createFailingConnection();
+    const healthyConnection = createConnection([
       historyPayload({
         entries: [
           historyEntry({
@@ -621,8 +621,8 @@ describe("fetchAgentHistoryPage", () => {
 
     const page = await fetchAgentHistoryBatch({
       hosts: [
-        { serverId: "failed-host", serverLabel: "Failed", client: failedClient },
-        { serverId: "healthy-host", serverLabel: "Healthy", client: healthyClient },
+        { serverId: "failed-host", serverLabel: "Failed", connection: failedConnection },
+        { serverId: "healthy-host", serverLabel: "Healthy", connection: healthyConnection },
       ] satisfies AgentHistoryHost[],
       cursorByServerId: null,
     });
@@ -643,8 +643,8 @@ describe("fetchAgentHistoryPage", () => {
     await expect(
       fetchAgentHistoryBatch({
         hosts: [
-          { serverId: "failed-a", serverLabel: "Failed A", client: createFailingClient() },
-          { serverId: "failed-b", serverLabel: "Failed B", client: createFailingClient() },
+          { serverId: "failed-a", serverLabel: "Failed A", connection: createFailingConnection() },
+          { serverId: "failed-b", serverLabel: "Failed B", connection: createFailingConnection() },
         ] satisfies AgentHistoryHost[],
         cursorByServerId: null,
       }),

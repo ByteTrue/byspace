@@ -21,7 +21,7 @@ async function completeSubmittedTurn(
   const userMessage = page.getByTestId("user-message").filter({ hasText: prompt });
   await expect(userMessage).toBeVisible();
 
-  const finish = await agent.client.waitForFinish(agent.agentId, 30_000);
+  const finish = await agent.connection.waitForFinish(agent.agentId, 30_000);
   expect(finish.status).toBe("idle");
   await expect(page.getByText("(end of synthetic stream)", { exact: true }).last()).toBeVisible();
   await expect(userMessage).toHaveAttribute("aria-busy", "false");
@@ -38,7 +38,7 @@ async function expectTurnCompletesNormally(
   page: Page,
   agent: Awaited<ReturnType<typeof seedMockAgentWorkspace>>,
 ): Promise<void> {
-  const finish = await agent.client.waitForFinish(agent.agentId, 30_000);
+  const finish = await agent.connection.waitForFinish(agent.agentId, 30_000);
   expect(finish.status).toBe("idle");
   await expect(page.getByText("(end of synthetic stream)", { exact: true }).last()).toBeVisible();
   await expectAgentIdle(page);

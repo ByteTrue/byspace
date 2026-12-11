@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { HOME_PROJECT_VIEW_KEY, HOME_WORKSPACE_LABEL } from "@/chief/home-workspace";
 import { createProjectViewKey } from "@/projects/workspace-structure";
 
-import type { DaemonClient } from "@/client/daemon-client";
+import type { DaemonConnection } from "@/daemon/daemon-connection";
 import {
   composeWorkspaceStructure,
   createWorkspaceStructureProjectsSelector,
@@ -66,7 +66,7 @@ function projectDescriptorFromTestWorkspace(workspace: WorkspaceDescriptor): Pro
 }
 
 function initializeWorkspaces(workspaces: WorkspaceDescriptor[]): void {
-  useSessionStore.getState().initializeSession(SERVER_ID, null as unknown as DaemonClient);
+  useSessionStore.getState().initializeSession(SERVER_ID, null as unknown as DaemonConnection);
   useSessionStore
     .getState()
     .setWorkspaces(SERVER_ID, new Map(workspaces.map((workspace) => [workspace.id, workspace])));
@@ -234,7 +234,7 @@ describe("workspace replica authority", () => {
 describe("selectWorkspace", () => {
   it("resolves a descriptor when the route id matches workspace identity but not the map key", () => {
     const workspace = createWorkspace({ id: "workspace-a" });
-    useSessionStore.getState().initializeSession(SERVER_ID, null as unknown as DaemonClient);
+    useSessionStore.getState().initializeSession(SERVER_ID, null as unknown as DaemonConnection);
     useSessionStore.getState().setWorkspaces(SERVER_ID, new Map([["map-key-a", workspace]]));
 
     expect(selectWorkspace(useSessionStore.getState(), SERVER_ID, workspace.id)).toBe(workspace);
@@ -433,7 +433,7 @@ describe("workspace structure composition", () => {
   });
 
   it("renders a project parent with zero active workspaces", () => {
-    useSessionStore.getState().initializeSession(SERVER_ID, null as unknown as DaemonClient);
+    useSessionStore.getState().initializeSession(SERVER_ID, null as unknown as DaemonConnection);
     useSessionStore.getState().setWorkspaces(SERVER_ID, new Map());
     const emptyProject: ProjectDescriptor = {
       projectId: "empty-project",

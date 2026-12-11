@@ -134,7 +134,7 @@ function makeSubmittedUserMessage(
   id = `submitted-${text.length}`,
 ): Extract<StreamItem, { kind: "user_message" }> {
   return createUserMessage({
-    clientMessageId: id,
+    optimisticMessageId: id,
     text,
     timestamp: new Date(1000),
   });
@@ -294,7 +294,7 @@ const baseTimelineInput: ProcessTimelineResponseInput = {
   isInitializing: false,
   hasActiveInitDeferred: false,
   initRequestDirection: "tail",
-  sendingClientMessageIds: [],
+  sendingOptimisticMessageIds: [],
 };
 
 const baseStreamInput: ProcessAgentStreamEventInput = {
@@ -315,7 +315,7 @@ describe("processTimelineResponse", () => {
   it("discards an unchanged resume tail without replacing timeline state", () => {
     const canonical = createUserMessage({
       id: "canonical-prompt",
-      clientMessageId: "client-message",
+      optimisticMessageId: "client-message",
       messageId: "provider-message",
       text: "local prompt",
       timestamp: new Date(1000),
@@ -324,7 +324,7 @@ describe("processTimelineResponse", () => {
     });
     const hello = createUserMessage({
       id: "hello",
-      clientMessageId: "hello-client",
+      optimisticMessageId: "hello-client",
       text: "hello",
       timestamp: new Date(1500),
       timelineCursor: { epoch: "epoch-1", seq: 2 },
@@ -364,7 +364,7 @@ describe("processTimelineResponse", () => {
     expect(result.tail).toBe(currentTail);
     expect(result.head).toBe(currentHead);
     expect(result.cursorChanged).toBe(false);
-    expect(result.acknowledgedClientMessageIds).toEqual([]);
+    expect(result.acknowledgedOptimisticMessageIds).toEqual([]);
     expect(result.sideEffects).toEqual([{ type: "flush_pending_updates" }]);
   });
 
@@ -444,7 +444,7 @@ describe("processTimelineResponse", () => {
       ...baseTimelineInput,
       currentTail: [acknowledged, sending],
       currentCursor: { epoch: "epoch-1", startSeq: 1, endSeq: 40 },
-      sendingClientMessageIds: ["client-sending"],
+      sendingOptimisticMessageIds: ["client-sending"],
       payload: {
         ...baseTimelineInput.payload,
         direction: "tail",
@@ -617,7 +617,7 @@ describe("processTimelineResponse", () => {
       currentTail: [],
       currentHead: [liveAssistant, submitted],
       currentCursor: { epoch: "epoch-1", startSeq: 1, endSeq: 1 },
-      sendingClientMessageIds: [],
+      sendingOptimisticMessageIds: [],
       payload: {
         ...baseTimelineInput.payload,
         reset: true,
@@ -1025,11 +1025,11 @@ describe("processTimelineResponse", () => {
   });
 
   it("keeps a live user row that had no cursor yet when the bootstrap page lands", () => {
-    // The row reached the client before the stream attached a cursor (a turn from another client,
+    // The row reached the app before the stream attached a cursor (a turn from another connection,
     // or the first event after a reload). The bootstrap page does not contain it; the replace must
     // still keep it visible until the catch-up reconciles it.
     const live = createUserMessage({
-      clientMessageId: "remote-no-cursor",
+      optimisticMessageId: "remote-no-cursor",
       text: "remote live prompt before hydration",
       timestamp: new Date(2000),
     });
@@ -1079,7 +1079,7 @@ describe("processTimelineResponse", () => {
       ...baseTimelineInput,
       currentTail: live.tail,
       currentHead: live.head,
-      sendingClientMessageIds: [],
+      sendingOptimisticMessageIds: [],
       isInitializing: true,
       hasActiveInitDeferred: true,
       payload: {
@@ -1094,7 +1094,7 @@ describe("processTimelineResponse", () => {
     expect(getUserTexts([...result.tail, ...result.head])).toEqual(["submitted before bootstrap"]);
     expect(result.head[0]).toMatchObject({
       kind: "user_message",
-      clientMessageId: "client-message-1",
+      optimisticMessageId: "client-message-1",
       messageId: "provider-message-1",
       timelineCursor: { epoch: "epoch-1", seq: 51 },
     });
@@ -1173,7 +1173,7 @@ describe("processTimelineResponse", () => {
       title: "context.txt",
     };
     const submitted = createUserMessage({
-      clientMessageId: "submitted-create-user",
+      optimisticMessageId: "submitted-create-user",
       text: "Analyze this",
       timestamp: new Date(1000),
       images: [image],
@@ -1206,7 +1206,7 @@ describe("processTimelineResponse", () => {
     expect(userMessages).toHaveLength(1);
     expect(userMessages[0]).toMatchObject({
       id: "submitted-create-user",
-      clientMessageId: "submitted-create-user",
+      optimisticMessageId: "submitted-create-user",
       messageId: "canonical-create-user",
       text: "Analyze this",
       timestamp: new Date(1000),
@@ -1246,7 +1246,7 @@ describe("processTimelineResponse", () => {
       ...baseTimelineInput,
       currentTail: [submitted],
       currentCursor: { epoch: "epoch-1", startSeq: 1, endSeq: 1 },
-      sendingClientMessageIds: ["submitted-unmatched"],
+      sendingOptimisticMessageIds: ["submitted-unmatched"],
       payload: {
         ...baseTimelineInput.payload,
         reset: true,
@@ -1266,7 +1266,7 @@ describe("processTimelineResponse", () => {
       ...baseTimelineInput,
       currentTail: [first, second],
       currentCursor: { epoch: "epoch-1", startSeq: 1, endSeq: 1 },
-      sendingClientMessageIds: ["client-first", "client-second"],
+      sendingOptimisticMessageIds: ["client-first", "client-second"],
       payload: {
         ...baseTimelineInput.payload,
         reset: true,
@@ -1293,7 +1293,7 @@ describe("processTimelineResponse", () => {
       title: "context.txt",
     };
     const local = createUserMessage({
-      clientMessageId: "client-local-only",
+      optimisticMessageId: "client-local-only",
       text: "provider may not echo this",
       timestamp: new Date(1000),
       images: [image],
@@ -1304,7 +1304,7 @@ describe("processTimelineResponse", () => {
       ...baseTimelineInput,
       currentTail: [local],
       currentCursor: { epoch: "epoch-1", startSeq: 1, endSeq: 1 },
-      sendingClientMessageIds: [],
+      sendingOptimisticMessageIds: [],
       payload: {
         ...baseTimelineInput.payload,
         reset: true,
@@ -1326,7 +1326,7 @@ describe("processTimelineResponse", () => {
 
   it("keeps an unreconciled local row ahead of a resume tail page submitted later", () => {
     const local = createUserMessage({
-      clientMessageId: "client-never-echoed",
+      optimisticMessageId: "client-never-echoed",
       text: "帮我发一个正式版",
       timestamp: new Date(1000),
     });
@@ -1337,7 +1337,7 @@ describe("processTimelineResponse", () => {
       currentTail: [local, earlyReply],
       currentHead: [],
       currentCursor: { epoch: "epoch-1", startSeq: 1, endSeq: 2 },
-      sendingClientMessageIds: [],
+      sendingOptimisticMessageIds: [],
       payload: {
         ...baseTimelineInput.payload,
         direction: "tail",
@@ -1379,7 +1379,7 @@ describe("processTimelineResponse", () => {
 
   it("drops an unreconciled local row omitted by a known epoch change", () => {
     const local = createUserMessage({
-      clientMessageId: "client-prior-epoch",
+      optimisticMessageId: "client-prior-epoch",
       text: "prior prompt",
       timestamp: new Date(1000),
     });
@@ -1388,7 +1388,7 @@ describe("processTimelineResponse", () => {
       ...baseTimelineInput,
       currentTail: [local],
       currentCursor: { epoch: "epoch-1", startSeq: 1, endSeq: 1 },
-      sendingClientMessageIds: [],
+      sendingOptimisticMessageIds: [],
       payload: {
         ...baseTimelineInput.payload,
         reset: true,
@@ -1407,7 +1407,7 @@ describe("processTimelineResponse", () => {
       ...baseTimelineInput,
       currentHead: [local],
       currentCursor: { epoch: "epoch-1", startSeq: 1, endSeq: 1 },
-      sendingClientMessageIds: [],
+      sendingOptimisticMessageIds: [],
       payload: {
         ...baseTimelineInput.payload,
         reset: true,
@@ -1426,7 +1426,7 @@ describe("processTimelineResponse", () => {
       ...baseTimelineInput,
       currentHead: [local],
       currentCursor: { epoch: "epoch-1", startSeq: 1, endSeq: 1 },
-      sendingClientMessageIds: ["client-pending"],
+      sendingOptimisticMessageIds: ["client-pending"],
       payload: {
         ...baseTimelineInput.payload,
         reset: true,
@@ -1444,14 +1444,14 @@ describe("processTimelineResponse", () => {
       {
         kind: "user_message",
         id: "provider-second",
-        clientMessageId: "client-second",
+        optimisticMessageId: "client-second",
         text: "second submission",
         timestamp: new Date(2000),
       },
       {
         kind: "user_message",
         id: "provider-third",
-        clientMessageId: "client-third",
+        optimisticMessageId: "client-third",
         text: "third submission",
         timestamp: new Date(3000),
       },
@@ -1460,7 +1460,7 @@ describe("processTimelineResponse", () => {
     const result = processTimelineResponse({
       ...baseTimelineInput,
       currentTail: [unmatched, ...acknowledged],
-      sendingClientMessageIds: ["client-first"],
+      sendingOptimisticMessageIds: ["client-first"],
       payload: {
         ...baseTimelineInput.payload,
         reset: true,
@@ -1638,7 +1638,7 @@ describe("processTimelineResponse", () => {
     expect(result.error).toBe(null);
   });
 
-  it("reconciles a submitted user message by client message id", () => {
+  it("reconciles a submitted user message by optimistic message id", () => {
     const submitted = makeSubmittedUserMessage("local presentation", "client-message");
 
     const result = processTimelineResponse({
@@ -1666,21 +1666,21 @@ describe("processTimelineResponse", () => {
     expect(userMessages).toEqual([
       expect.objectContaining({
         id: "client-message",
-        clientMessageId: "client-message",
+        optimisticMessageId: "client-message",
         messageId: "provider-message",
         text: "local presentation",
       }),
     ]);
-    expect(result.acknowledgedClientMessageIds).toEqual(["client-message"]);
+    expect(result.acknowledgedOptimisticMessageIds).toEqual(["client-message"]);
   });
 
   it("acknowledges a submitted prompt from an otherwise unchanged tail snapshot", () => {
-    const clientMessageId = "client-message";
+    const optimisticMessageId = "client-message";
     const result = processTimelineResponse({
       ...baseTimelineInput,
-      currentTail: [makeSubmittedUserMessage("local presentation", clientMessageId)],
+      currentTail: [makeSubmittedUserMessage("local presentation", optimisticMessageId)],
       currentCursor: { epoch: "epoch-1", startSeq: 2, endSeq: 4 },
-      sendingClientMessageIds: [clientMessageId],
+      sendingOptimisticMessageIds: [optimisticMessageId],
       payload: {
         ...baseTimelineInput.payload,
         direction: "tail",
@@ -1693,8 +1693,8 @@ describe("processTimelineResponse", () => {
             item: {
               type: "user_message",
               text: "provider presentation",
-              messageId: clientMessageId,
-              optimisticMessageId: clientMessageId,
+              messageId: optimisticMessageId,
+              optimisticMessageId,
             },
           },
           {
@@ -1709,7 +1709,7 @@ describe("processTimelineResponse", () => {
       },
     });
 
-    expect(result.acknowledgedClientMessageIds).toEqual([clientMessageId]);
+    expect(result.acknowledgedOptimisticMessageIds).toEqual([optimisticMessageId]);
   });
 
   it("reconciles multiple submitted user messages in canonical order", () => {
@@ -1801,7 +1801,7 @@ describe("processTimelineResponse", () => {
   it("keeps a re-delivered canonical user row in place when an after page overlaps loaded history", () => {
     const firstPrompt = createUserMessage({
       id: "user-first",
-      clientMessageId: "client-first",
+      optimisticMessageId: "client-first",
       text: "first prompt",
       timestamp: new Date(1000),
       timelineCursor: { epoch: "epoch-1", seq: 1 },
@@ -1849,7 +1849,7 @@ describe("processTimelineResponse", () => {
 
   it("adopts the canonical turnId when a covered re-delivery reconciles an optimistic row", () => {
     const optimistic = createUserMessage({
-      clientMessageId: "client-first",
+      optimisticMessageId: "client-first",
       text: "first prompt",
       timestamp: new Date(1000),
       turnId: "provisional-turn",
@@ -1889,7 +1889,7 @@ describe("processTimelineResponse", () => {
 
   it("keeps a covered re-delivered prompt in the head lane ahead of a live assistant", () => {
     const optimistic = createUserMessage({
-      clientMessageId: "client-first",
+      optimisticMessageId: "client-first",
       text: "first prompt",
       timestamp: new Date(1000),
       turnId: "provisional-turn",
@@ -2261,7 +2261,7 @@ describe("processTimelineResponse", () => {
     expect(
       [...result.tail, ...result.head]
         .filter((item) => item.kind === "user_message")
-        .map((item) => item.clientMessageId),
+        .map((item) => item.optimisticMessageId),
     ).toEqual(["new-prompt"]);
   });
 
@@ -2402,14 +2402,14 @@ describe("processTimelineResponse", () => {
       {
         kind: "user_message",
         id: "provider-second",
-        clientMessageId: "client-second",
+        optimisticMessageId: "client-second",
         text: "second submission",
         timestamp: new Date(2000),
       },
       {
         kind: "user_message",
         id: "provider-third",
-        clientMessageId: "client-third",
+        optimisticMessageId: "client-third",
         text: "third submission",
         timestamp: new Date(3000),
       },
@@ -2524,7 +2524,7 @@ describe("processTimelineResponse", () => {
     ).toEqual(["Local prompt", "Remote prompt"]);
   });
 
-  it("does not match equal prompt text when canonical client message ids differ", () => {
+  it("does not match equal prompt text when canonical optimistic message ids differ", () => {
     const prompt = makeSubmittedUserMessage("continue", "local-prompt");
 
     const result = processTimelineResponse({
@@ -2865,7 +2865,7 @@ describe("processTimelineResponse", () => {
         makeSubmittedUserMessage("pending submission", "pending-submission"),
       ],
       currentCursor: { epoch: "epoch-1", startSeq: 80, endSeq: 100 },
-      sendingClientMessageIds: ["pending-submission"],
+      sendingOptimisticMessageIds: ["pending-submission"],
       payload: {
         ...baseTimelineInput.payload,
         direction: "before",
@@ -2979,8 +2979,8 @@ describe("processTimelineResponse", () => {
   it.each(["tail", "head"] as const)(
     "reconciles a pending submission from the %s included in a prompt-jump window",
     (lane) => {
-      const clientMessageId = "pending-submission";
-      const pending = makeSubmittedUserMessage("local pending prompt", clientMessageId);
+      const optimisticMessageId = "pending-submission";
+      const pending = makeSubmittedUserMessage("local pending prompt", optimisticMessageId);
       const result = processTimelineResponse({
         ...baseTimelineInput,
         currentTail: [
@@ -2995,7 +2995,7 @@ describe("processTimelineResponse", () => {
         ],
         currentHead: lane === "head" ? [pending] : [],
         currentCursor: { epoch: "epoch-1", startSeq: 80, endSeq: 100 },
-        sendingClientMessageIds: [clientMessageId],
+        sendingOptimisticMessageIds: [optimisticMessageId],
         payload: {
           ...baseTimelineInput.payload,
           direction: "before",
@@ -3012,7 +3012,7 @@ describe("processTimelineResponse", () => {
                 type: "user_message",
                 text: "canonical pending prompt",
                 messageId: "canonical-message",
-                optimisticMessageId: clientMessageId,
+                optimisticMessageId,
               },
             },
           ],
@@ -3024,7 +3024,7 @@ describe("processTimelineResponse", () => {
           .filter((item) => item.kind === "user_message")
           .map(({ text, messageId, timelineCursor }) => ({ text, messageId, timelineCursor })),
         head: result.head,
-        acknowledgedClientMessageIds: result.acknowledgedClientMessageIds,
+        acknowledgedOptimisticMessageIds: result.acknowledgedOptimisticMessageIds,
       }).toEqual({
         userMessages: [
           {
@@ -3035,7 +3035,7 @@ describe("processTimelineResponse", () => {
           { text: "newest", messageId: undefined, timelineCursor: { epoch: "epoch-1", seq: 100 } },
         ],
         head: [],
-        acknowledgedClientMessageIds: [clientMessageId],
+        acknowledgedOptimisticMessageIds: [optimisticMessageId],
       });
     },
   );
@@ -3229,7 +3229,7 @@ describe("processTimelineResponse", () => {
     const userMessages = result.tail.filter((item) => item.kind === "user_message");
     expect(userMessages).toHaveLength(2);
     expect(userMessages.map((item) => item.id)).toEqual(["canonical-before", "submitted-active"]);
-    expect(userMessages[1]?.clientMessageId).toBe("submitted-active");
+    expect(userMessages[1]?.optimisticMessageId).toBe("submitted-active");
   });
 
   it("leaves the cursor alone when a before page makes no progress", () => {
@@ -3381,10 +3381,10 @@ describe("processTimelineResponse", () => {
   });
 
   it("removes a reconciled submitted prompt before coalescing a tool call at the pagination seam", () => {
-    const clientMessageId = "client-boundary-prompt";
+    const optimisticMessageId = "client-boundary-prompt";
     const callId = "toolu_submitted_boundary";
     const currentTail = [
-      makeSubmittedUserMessage("Inspect the file", clientMessageId),
+      makeSubmittedUserMessage("Inspect the file", optimisticMessageId),
       ...hydrateStreamState(
         [
           {
@@ -3420,7 +3420,7 @@ describe("processTimelineResponse", () => {
               type: "user_message",
               text: "Inspect the file",
               messageId: "provider-boundary-prompt",
-              optimisticMessageId: clientMessageId,
+              optimisticMessageId,
             },
           },
           makeToolCallTimelineEntry(2, callId, "running", {
@@ -4005,7 +4005,7 @@ describe("processAgentStreamEvent", () => {
     expect(users).toEqual([
       expect.objectContaining({
         id: "client-message-1",
-        clientMessageId: "client-message-1",
+        optimisticMessageId: "client-message-1",
         messageId: "provider-message-1",
         text: "submitted before bootstrap",
         timelineCursor: { epoch: "epoch-1", seq: 51 },

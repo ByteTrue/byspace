@@ -216,7 +216,10 @@ test.describe("compact overview tool calls", () => {
     try {
       const gate = await holdStreamAfterFirstCompletedToolCall(page, agent.agentId);
       await openOverviewAgent(page, agent);
-      await agent.client.sendAgentMessage(agent.agentId, "Exercise the overview tool-call sheet.");
+      await agent.connection.sendAgentMessage(
+        agent.agentId,
+        "Exercise the overview tool-call sheet.",
+      );
       await gate.waitForFirstCompleted();
 
       const group = page.getByTestId("tool-call-group").first();
@@ -267,7 +270,7 @@ test("keeps overview tool calls inline on desktop", async ({ page }) => {
 
   try {
     await openOverviewAgent(page, agent);
-    await agent.client.sendAgentMessage(agent.agentId, "Exercise desktop overview tool calls.");
+    await agent.connection.sendAgentMessage(agent.agentId, "Exercise desktop overview tool calls.");
     const group = page.getByTestId("tool-call-group").first();
     await expect(group).toBeVisible();
 

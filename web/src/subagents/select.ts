@@ -190,17 +190,19 @@ export function useSubagentsForParent(params: SelectSubagentsParams): SubagentRo
     (state) => selectProviderSubagentsForParent(state, params),
     equal,
   );
-  const client = useSessionStore((state) => state.sessions[params.serverId]?.client ?? null);
+  const connection = useSessionStore(
+    (state) => state.sessions[params.serverId]?.connection ?? null,
+  );
   const parentStatus = useSessionStore(
     (state) => state.sessions[params.serverId]?.agents.get(params.parentAgentId)?.status,
   );
 
   useEffect(() => {
-    if (!client) return;
-    void refreshProviderSubagents(client, params.serverId, params.parentAgentId).catch(
+    if (!connection) return;
+    void refreshProviderSubagents(connection, params.serverId, params.parentAgentId).catch(
       () => undefined,
     );
-  }, [client, params.parentAgentId, params.serverId, parentStatus]);
+  }, [connection, params.parentAgentId, params.serverId, parentStatus]);
 
   return useMemo(() => {
     if (params.providerParentSubagentId) return providerRows;

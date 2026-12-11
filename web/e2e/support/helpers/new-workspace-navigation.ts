@@ -7,7 +7,7 @@ import {
   addProjectViaDaemon,
   archiveLocalWorkspaceFromDaemon,
   archiveWorkspaceFromDaemon,
-  connectNewWorkspaceDaemonClient,
+  connectNewWorkspaceDaemonConnection,
   countWorkspaceAgents,
   countWorkspaceTerminals,
   delayBrowserWorkspaceCreatedResponse,
@@ -64,7 +64,7 @@ export async function verifyDelayedWorkspaceCreation(
   destination: "leave" | "stay" | "new-draft",
   isolation: "local" | "worktree" = "local",
 ): Promise<void> {
-  const client = await connectNewWorkspaceDaemonClient();
+  const connection = await connectNewWorkspaceDaemonConnection();
   const repo = await createTempGitRepo("workspace-focus-");
   const localTargetRepo =
     isolation === "local" ? await createTempGitRepo("workspace-focus-local-") : null;
@@ -77,12 +77,12 @@ export async function verifyDelayedWorkspaceCreation(
   let newDraftRoute = "";
 
   try {
-    const project = await openProjectViaDaemon(client, repo.path);
+    const project = await openProjectViaDaemon(connection, repo.path);
     localWorkspaceId = project.workspaceId;
     const localTargetProject = localTargetRepo
-      ? await addProjectViaDaemon(client, localTargetRepo.path)
+      ? await addProjectViaDaemon(connection, localTargetRepo.path)
       : null;
-    const knownIds = new Set((await client.fetchWorkspaces()).entries.map((entry) => entry.id));
+    const knownIds = new Set((await connection.fetchWorkspaces()).entries.map((entry) => entry.id));
     await gotoAppShell(page);
     await waitForSidebarHydration(page);
     await switchWorkspaceViaSidebar({ page, serverId, workspaceId: project.workspaceId });
@@ -127,16 +127,16 @@ export async function verifyDelayedWorkspaceCreation(
       delay.release();
     });
 
-    const created = await waitForCreatedWorkspace(client, knownIds);
+    const created = await waitForCreatedWorkspace(connection, knownIds);
     createdId = created.id;
     createdDirectory = created.workspaceDirectory;
     expect(created.workspaceKind).toBe(isolation === "worktree" ? "worktree" : "local_checkout");
     await test.step("Completion creates exactly the requested resource and preserves focus", async () => {
       await expect
-        .poll(() => countWorkspaceAgents(client, created.id))
+        .poll(() => countWorkspaceAgents(connection, created.id))
         .toBe(launch === "chat" ? 1 : 0);
       await expect
-        .poll(() => countWorkspaceTerminals(client, created.id))
+        .poll(() => countWorkspaceTerminals(connection, created.id))
         .toBe(launch === "terminal" ? 1 : 0);
       // A negative navigation assertion needs an observation window after completion.
       await page.waitForTimeout(5000);
@@ -192,10 +192,10 @@ export async function verifyDelayedWorkspaceCreation(
       await switchWorkspaceViaSidebar({ page, serverId, workspaceId: project.workspaceId });
       await switchWorkspaceViaSidebar({ page, serverId, workspaceId: created.id });
       await expect
-        .poll(() => countWorkspaceAgents(client, created.id))
+        .poll(() => countWorkspaceAgents(connection, created.id))
         .toBe(launch === "chat" ? 1 : 0);
       await expect
-        .poll(() => countWorkspaceTerminals(client, created.id))
+        .poll(() => countWorkspaceTerminals(connection, created.id))
         .toBe(launch === "terminal" ? 1 : 0);
       if (launch === "chat") {
         expect(delay.agentRequests).toHaveLength(1);
@@ -214,15 +214,15 @@ export async function verifyDelayedWorkspaceCreation(
   } finally {
     delay.release();
     if (isolation === "worktree" && createdDirectory) {
-      await archiveWorkspaceFromDaemon(client, createdDirectory).catch(() => undefined);
+      await archiveWorkspaceFromDaemon(connection, createdDirectory).catch(() => undefined);
     } else if (createdId) {
-      await archiveLocalWorkspaceFromDaemon(client, createdId).catch(() => undefined);
+      await archiveLocalWorkspaceFromDaemon(connection, createdId).catch(() => undefined);
     }
     if (localWorkspaceId) {
-      await archiveLocalWorkspaceFromDaemon(client, localWorkspaceId).catch(() => undefined);
+      await archiveLocalWorkspaceFromDaemon(connection, localWorkspaceId).catch(() => undefined);
     }
     await profileSeed.restore();
-    await client.close();
+    await connection.close();
     await repo.cleanup();
     if (localTargetRepo) await localTargetRepo.cleanup();
   }

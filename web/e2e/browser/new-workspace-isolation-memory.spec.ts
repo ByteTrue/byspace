@@ -4,7 +4,7 @@ import {
   addProjectViaDaemon,
   archiveWorkspaceFromDaemon,
   assertNewWorkspaceSidebarAndHeader,
-  connectNewWorkspaceDaemonClient,
+  connectNewWorkspaceDaemonConnection,
   expectWorkspaceIsolationSelected,
   openGlobalNewWorkspaceComposer,
   openStartingRefPicker,
@@ -21,23 +21,23 @@ import { getServerId } from "../support/helpers/server-id";
 // creating a worktree workspace navigates away from /new and unmounts it, and
 // reopening New Workspace has to still show "New worktree".
 test.describe("New workspace isolation memory", () => {
-  let client: Awaited<ReturnType<typeof connectNewWorkspaceDaemonClient>>;
+  let connection: Awaited<ReturnType<typeof connectNewWorkspaceDaemonConnection>>;
   const createdWorktreeDirectories = new Set<string>();
 
   test.describe.configure({ timeout: 240_000 });
 
   test.beforeEach(async () => {
-    client = await connectNewWorkspaceDaemonClient();
+    connection = await connectNewWorkspaceDaemonConnection();
   });
 
   test.afterEach(async () => {
-    if (client) {
+    if (connection) {
       for (const workspaceDirectory of createdWorktreeDirectories) {
-        await archiveWorkspaceFromDaemon(client, workspaceDirectory).catch(() => undefined);
+        await archiveWorkspaceFromDaemon(connection, workspaceDirectory).catch(() => undefined);
       }
     }
     createdWorktreeDirectories.clear();
-    await client?.close().catch(() => undefined);
+    await connection?.close().catch(() => undefined);
   });
 
   test("remembers the worktree isolation choice after creating a workspace", async ({ page }) => {
@@ -47,7 +47,7 @@ test.describe("New workspace isolation memory", () => {
     try {
       // Register as an empty project (0 local workspaces) so Local starts available
       // under ADR-0001 both before and after creating a worktree.
-      const registeredProject = await addProjectViaDaemon(client, tempRepo.path);
+      const registeredProject = await addProjectViaDaemon(connection, tempRepo.path);
 
       await gotoAppShell(page);
       await expect(
@@ -80,7 +80,7 @@ test.describe("New workspace isolation memory", () => {
 
       const createdWorkspace = await assertNewWorkspaceSidebarAndHeader(page, {
         serverId,
-        client,
+        connection,
         projectDisplayName: registeredProject.projectDisplayName,
       });
       createdWorktreeDirectories.add(createdWorkspace.workspaceDirectory);

@@ -1,10 +1,10 @@
-import type { DaemonClient } from "@/client/daemon-client";
+import type { DaemonConnection } from "@/daemon/daemon-connection";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { LiveFileModel, type LiveFileSession } from "./model";
 import { SOURCE_PRESENTATION_BUDGETS } from "../source/presentation";
 
 export function useLiveFile(input: {
-  client: DaemonClient | null;
+  connection: DaemonConnection | null;
   cwd: string | null;
   path: string | null;
   enabled: boolean;
@@ -12,14 +12,14 @@ export function useLiveFile(input: {
 }) {
   const [model] = useState(() => new LiveFileModel());
   const session = useMemo<LiveFileSession | null>(() => {
-    if (!input.client) return null;
-    const client = input.client;
+    if (!input.connection) return null;
+    const connection = input.connection;
     return {
       subscribe(target, onVersion) {
-        return client.subscribeFile(target, onVersion);
+        return connection.subscribeFile(target, onVersion);
       },
       read(target) {
-        return client.readFile(
+        return connection.readFile(
           target.cwd,
           target.path,
           undefined,
@@ -27,7 +27,7 @@ export function useLiveFile(input: {
         );
       },
     };
-  }, [input.client]);
+  }, [input.connection]);
 
   useEffect(() => {
     if (!input.enabled || !session || !input.cwd || !input.path) {

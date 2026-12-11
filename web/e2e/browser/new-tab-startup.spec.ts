@@ -1,11 +1,11 @@
 import { expect } from "@playwright/test";
 import { test } from "../support/fixtures";
 import { gotoWorkspace } from "../support/helpers/launcher";
-import { seedWorkspace } from "../support/helpers/seed-client";
+import { seedWorkspace } from "../support/helpers/seed-connection";
 
 test("a workspace with an existing agent never presents New during startup", async ({ page }) => {
   const workspace = await seedWorkspace({ repoPrefix: "new-tab-startup-agent-" });
-  const agent = await workspace.client.createAgent({
+  const agent = await workspace.connection.createAgent({
     provider: "mock",
     cwd: workspace.repoPath,
     workspaceId: workspace.workspaceId,

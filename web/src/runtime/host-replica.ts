@@ -22,7 +22,7 @@ export interface ReplicaChange {
   data?: Record<string, unknown>;
 }
 
-export interface ReplicaClient {
+export interface ReplicaConnection {
   exchangeHostSync(input: {
     records?: HostSyncRecord[];
     changes?: { kind: "host"; id: string; delete?: boolean; data?: Record<string, unknown> }[];
@@ -158,14 +158,14 @@ export interface ReplicaSnapshot {
 // the user reached only from their phone learns the rest of the chain when the phone carries the
 // list back.
 export async function exchangeReplica(
-  client: ReplicaClient,
+  connection: ReplicaConnection,
   profiles: readonly HostProfile[],
   carried: readonly HostSyncRecord[],
 ): Promise<ReplicaSnapshot | null> {
   const changes = replicaDiff(profiles, carried);
   let result: ReplicaExchange;
   try {
-    result = await client.exchangeHostSync({
+    result = await connection.exchangeHostSync({
       changes,
       ...(carried.length > 0 ? { records: [...carried] } : {}),
     });
@@ -184,14 +184,14 @@ export async function exchangeReplica(
 
 // pushReplica sends one edit list and reports whether the daemon took it.
 export async function pushReplica(
-  client: ReplicaClient,
+  connection: ReplicaConnection,
   changes: readonly ReplicaChange[],
 ): Promise<boolean> {
   if (changes.length === 0) {
     return true;
   }
   try {
-    const result = await client.exchangeHostSync({ changes: [...changes] });
+    const result = await connection.exchangeHostSync({ changes: [...changes] });
     return !result.error;
   } catch {
     return false;

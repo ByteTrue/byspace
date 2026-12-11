@@ -1484,7 +1484,7 @@ export const AgentControls = memo(function AgentControls({
   const agent = useSessionStore(
     useShallow((state) => selectAgentControlsSlice(state, serverId, agentId)),
   );
-  const client = useSessionStore((state) => state.sessions[serverId]?.client ?? null);
+  const connection = useSessionStore((state) => state.sessions[serverId]?.connection ?? null);
   const toast = useToast();
   const modeControl = useLiveAgentModeControl(serverId, agentId);
   const commandCenterModes = toCommandCenterModes(modeControl);
@@ -1551,11 +1551,11 @@ export const AgentControls = memo(function AgentControls({
 
   const handleSelectModel = useCallback(
     async (modelId: string) => {
-      if (!client || !agentProvider) {
+      if (!connection || !agentProvider) {
         return;
       }
       try {
-        await client.setAgentModel(agentId, modelId);
+        await connection.setAgentModel(agentId, modelId);
         await updatePreferences((current) =>
           mergeProviderPreferences({
             preferences: current,
@@ -1568,7 +1568,7 @@ export const AgentControls = memo(function AgentControls({
         toast.error(toErrorMessage(error));
       }
     },
-    [agentId, agentProvider, client, toast, updatePreferences],
+    [agentId, agentProvider, connection, toast, updatePreferences],
   );
   const handleSelectCommandCenterModel = useCallback(
     (_provider: AgentProvider, modelId: string) => handleSelectModel(modelId),
@@ -1597,7 +1597,7 @@ export const AgentControls = memo(function AgentControls({
 
   const handleSelectThinkingOption = useCallback(
     (thinkingOptionId: string) => {
-      if (!client || !agentProvider) {
+      if (!connection || !agentProvider) {
         return;
       }
       if (activeModelId) {
@@ -1616,7 +1616,7 @@ export const AgentControls = memo(function AgentControls({
           console.warn("[AgentControls] persist thinking preference failed", error);
         });
       }
-      void client
+      void connection
         .setAgentThinkingOption(agentId, thinkingOptionId)
         .then((notice) => showProviderNoticeToast(toast, notice))
         .catch((error) => {
@@ -1624,12 +1624,12 @@ export const AgentControls = memo(function AgentControls({
           toast.error(toErrorMessage(error));
         });
     },
-    [activeModelId, agentId, agentProvider, client, toast, updatePreferences],
+    [activeModelId, agentId, agentProvider, connection, toast, updatePreferences],
   );
 
   const handleSetFeature = useCallback(
     (featureId: string, value: unknown) => {
-      if (!client || !agentProvider) {
+      if (!connection || !agentProvider) {
         return;
       }
       void updatePreferences((current) =>
@@ -1645,12 +1645,12 @@ export const AgentControls = memo(function AgentControls({
       ).catch((error) => {
         console.warn("[AgentControls] persist feature preference failed", error);
       });
-      void client.setAgentFeature(agentId, featureId, value).catch((error) => {
+      void connection.setAgentFeature(agentId, featureId, value).catch((error) => {
         console.warn("[AgentControls] setAgentFeature failed", error);
         toast.error(toErrorMessage(error));
       });
     },
-    [agentId, agentProvider, client, toast, updatePreferences],
+    [agentId, agentProvider, connection, toast, updatePreferences],
   );
 
   const commandCenterControls = useMemo<AgentControlCommandCenterSource>(
@@ -1698,7 +1698,7 @@ export const AgentControls = memo(function AgentControls({
   const commandCenterRegistration = (
     <AgentControlCommandCenterRegistration
       sourceId={`agent:${serverId}:${agentId}`}
-      enabled={Boolean(client)}
+      enabled={Boolean(connection)}
       controls={commandCenterControls}
     />
   );
@@ -1743,7 +1743,7 @@ export const AgentControls = memo(function AgentControls({
         onRetryModelProvider={handleRetryModelProvider}
         isRetryingModelProvider={snapshotIsRefreshing}
         onDropdownClose={onDropdownClose}
-        disabled={!client}
+        disabled={!connection}
         modeControl={modeControl}
         modelSelectorServerId={serverId}
         isCompactLayout={isCompactLayout}

@@ -339,7 +339,7 @@ export async function delayCreatedAgentInitialTailResponse(
 
   await page.routeWebSocket(daemonWsRoutePattern(), (ws) => {
     const server = ws.connectToServer();
-    const forwardToClient = (message: WebSocketMessage) => {
+    const forwardToConnection = (message: WebSocketMessage) => {
       ws.send(message);
       resolveForwardedResponse?.();
     };
@@ -371,10 +371,10 @@ export async function delayCreatedAgentInitialTailResponse(
           delayedResponseSeen = true;
           resolveDelayedResponse?.();
           if (releaseRequested) {
-            forwardToClient(message);
+            forwardToConnection(message);
             return;
           }
-          delayedForwards.push(() => forwardToClient(message));
+          delayedForwards.push(() => forwardToConnection(message));
           return;
         }
       }

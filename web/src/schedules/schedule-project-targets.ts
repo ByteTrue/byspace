@@ -62,9 +62,9 @@ export function buildProjectNameByCwd(
 }
 
 /**
- * Name a stored cwd for display: the matching project name when the client
+ * Name a stored cwd for display: the matching project name when the app
  * knows this root on this host, otherwise the shortened path itself. Never
- * blank, never a claim the client cannot back up.
+ * blank, never a claim the app cannot back up.
  */
 export function describeScheduleCwd(input: {
   serverId: string;

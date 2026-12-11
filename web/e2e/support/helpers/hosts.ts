@@ -2,7 +2,7 @@ import { expect, type Page } from "@playwright/test";
 import { identityForeground, type IdentityColorName } from "@/styles/identity-colors";
 import { openSettings } from "./app";
 import { buildSeededHost } from "./daemon-registry";
-import { clickSettingsBackToWorkspace, openClientHostSettings } from "./settings";
+import { clickSettingsBackToWorkspace, openDeviceHostSettings } from "./settings";
 
 const REGISTRY_KEY = "@byspace:daemon-registry";
 const SEED_NONCE_KEY = "@byspace:e2e-seed-nonce";
@@ -154,7 +154,7 @@ export async function selectAllHostsFilter(page: Page): Promise<void> {
 
 export async function openHostAppearanceSettings(page: Page, serverId: string): Promise<void> {
   await openSettings(page);
-  await openClientHostSettings(page, serverId);
+  await openDeviceHostSettings(page, serverId);
   await expect(page.getByTestId("host-appearance-preview")).toBeVisible({ timeout: 15_000 });
 }
 

@@ -38,7 +38,7 @@ export function applyWorktreeCleanupOutcome(input: {
   });
 }
 
-interface WorkspaceArchiveClient {
+interface WorkspaceArchiveConnection {
   archiveWorkspace: (workspaceId: string) => Promise<{
     error: string | null;
     directoryError: string | null;
@@ -56,7 +56,7 @@ interface OptimisticWorkspaceArchiveSnapshot {
  * the workspace goes back into the sidebar.
  *
  * Failures without this shape (RPC timeout, dropped connection) are undecided:
- * the daemon may have archived the workspace after the client stopped waiting,
+ * the daemon may have archived the workspace after the app stopped waiting,
  * and on Windows that is the normal case — teardown, git worktree removal and
  * retried directory deletion push a worktree archive past 60s.
  */
@@ -129,10 +129,10 @@ function restoreOptimisticallyHiddenWorkspace(input: {
 }
 
 async function archiveWorkspaceOrThrow(input: {
-  client: WorkspaceArchiveClient;
+  connection: WorkspaceArchiveConnection;
   workspaceId: string;
 }): Promise<void> {
-  const payload = await input.client.archiveWorkspace(input.workspaceId);
+  const payload = await input.connection.archiveWorkspace(input.workspaceId);
   if (payload.error) {
     throw new WorkspaceArchiveRejectedError(payload.error);
   }
@@ -168,14 +168,14 @@ async function reconcileUndecidedWorkspaceArchive(
 }
 
 export async function archiveWorkspaceOptimistically(input: {
-  client: WorkspaceArchiveClient;
+  connection: WorkspaceArchiveConnection;
   workspace: WorkspaceArchiveTarget;
 }): Promise<void> {
   const snapshot = hideWorkspaceOptimistically(input.workspace);
 
   try {
     await archiveWorkspaceOrThrow({
-      client: input.client,
+      connection: input.connection,
       workspaceId: input.workspace.workspaceId,
     });
   } catch (error) {
@@ -193,13 +193,13 @@ export async function archiveWorkspaceOptimistically(input: {
 }
 
 export async function archiveWorkspacesOptimistically(input: {
-  getClient: (serverId: string) => WorkspaceArchiveClient | null;
+  getDaemonConnection: (serverId: string) => WorkspaceArchiveConnection | null;
   workspaces: WorkspaceArchiveTarget[];
 }): Promise<WorkspaceArchiveFailure[]> {
   const results = await Promise.allSettled(
     input.workspaces.map(async (workspace) => {
-      const client = input.getClient(workspace.serverId);
-      if (!client) {
+      const connection = input.getDaemonConnection(workspace.serverId);
+      if (!connection) {
         throw {
           serverId: workspace.serverId,
           workspaceId: workspace.workspaceId,
@@ -209,7 +209,7 @@ export async function archiveWorkspacesOptimistically(input: {
 
       try {
         await archiveWorkspaceOptimistically({
-          client,
+          connection,
           workspace,
         });
       } catch (error) {

@@ -8,7 +8,7 @@ import {
   submitMessage,
 } from "../support/helpers/composer";
 import { clickNewChat, gotoWorkspace } from "../support/helpers/launcher";
-import { seedWorkspace } from "../support/helpers/seed-client";
+import { seedWorkspace } from "../support/helpers/seed-connection";
 import {
   openAgentRoute,
   seedMockAgentWorkspace,
@@ -98,7 +98,7 @@ const test = baseTest.extend<{ streamingAgent: MockAgentWorkspace }>({
       model: "ten-second-stream",
       initialPrompt: "emit 100 coalesced agent stream updates",
     });
-    await agent.client.waitForFinish(agent.agentId, 15_000);
+    await agent.connection.waitForFinish(agent.agentId, 15_000);
     await provide(agent);
     await agent.cleanup();
   },

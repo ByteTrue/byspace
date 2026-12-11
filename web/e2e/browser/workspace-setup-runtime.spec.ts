@@ -4,7 +4,7 @@ import { createTempGitRepo } from "../support/helpers/workspace";
 import { clickNewTerminal } from "../support/helpers/launcher";
 import { expectTerminalSurfaceVisible } from "../support/helpers/terminal-perf";
 import {
-  connectWorkspaceSetupClient,
+  connectWorkspaceSetupConnection,
   createWorkspaceThroughDaemon,
   findWorktreeWorkspaceForProject,
   navigateToWorkspaceViaSidebar,
@@ -18,18 +18,18 @@ test.describe("Workspace setup runtime authority", () => {
   test("worktree workspace is created in its own directory", async ({ page }) => {
     test.setTimeout(90_000);
 
-    const client = await connectWorkspaceSetupClient();
+    const connection = await connectWorkspaceSetupConnection();
     const repo = await createTempGitRepo("workspace-setup-chat-");
 
     try {
-      await seedProjectForWorkspaceSetup(client, repo.path);
-      const workspace = await createWorkspaceThroughDaemon(client, {
+      await seedProjectForWorkspaceSetup(connection, repo.path);
+      const workspace = await createWorkspaceThroughDaemon(connection, {
         cwd: repo.path,
         worktreeSlug: `setup-chat-${Date.now()}`,
       });
       const workspaceId = workspace.id;
 
-      const wsInfo = await findWorktreeWorkspaceForProject(client, repo.path);
+      const wsInfo = await findWorktreeWorkspaceForProject(connection, repo.path);
       expect(wsInfo.workspaceDirectory).not.toBe(repo.path);
       expect(existsSync(wsInfo.workspaceDirectory)).toBe(true);
 
@@ -37,7 +37,7 @@ test.describe("Workspace setup runtime authority", () => {
       await navigateToWorkspaceViaSidebar(page, workspaceId);
       await expect(page).toHaveURL(/\/workspace\//, { timeout: 30_000 });
     } finally {
-      await client.close();
+      await connection.close();
       await repo.cleanup();
     }
   });
@@ -45,16 +45,16 @@ test.describe("Workspace setup runtime authority", () => {
   test("first terminal opens in the created workspace directory", async ({ page }) => {
     test.setTimeout(90_000);
 
-    const client = await connectWorkspaceSetupClient();
+    const connection = await connectWorkspaceSetupConnection();
     const repo = await createTempGitRepo("workspace-setup-terminal-");
 
     try {
-      await seedProjectForWorkspaceSetup(client, repo.path);
+      await seedProjectForWorkspaceSetup(connection, repo.path);
 
       // Create workspace via daemon API since the new workspace screen
       // no longer has a standalone terminal button
       const worktreeSlug = `setup-terminal-${Date.now()}`;
-      const result = await client.createBySpaceWorktree({
+      const result = await connection.createBySpaceWorktree({
         cwd: repo.path,
         worktreeSlug,
       });
@@ -75,13 +75,13 @@ test.describe("Workspace setup runtime authority", () => {
 
       // Verify terminal is listed under the worktree directory, not the original repo
       await expect
-        .poll(async () => (await client.listTerminals(workspaceDir)).terminals.length > 0, {
+        .poll(async () => (await connection.listTerminals(workspaceDir)).terminals.length > 0, {
           timeout: 30_000,
         })
         .toBe(true);
-      expect((await client.listTerminals(repo.path)).terminals.length).toBe(0);
+      expect((await connection.listTerminals(repo.path)).terminals.length).toBe(0);
     } finally {
-      await client.close();
+      await connection.close();
       await repo.cleanup();
     }
   });

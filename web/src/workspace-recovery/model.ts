@@ -33,19 +33,19 @@ export interface WorkspaceRecoveryController {
   retryInspection: () => void;
 }
 
-export interface WorkspaceSelectionRecoveryClient {
+export interface WorkspaceSelectionRecoveryConnection {
   restoreWorkspace: (workspaceId: string) => Promise<unknown>;
   refreshAgent: (agentId: string) => Promise<unknown>;
 }
 
 export async function recoverWorkspaceSelection(input: {
-  client: WorkspaceSelectionRecoveryClient;
+  connection: WorkspaceSelectionRecoveryConnection;
   workspaceId: string;
   agentId?: string | null;
 }): Promise<void> {
-  await input.client.restoreWorkspace(input.workspaceId);
+  await input.connection.restoreWorkspace(input.workspaceId);
   if (input.agentId) {
-    await input.client.refreshAgent(input.agentId);
+    await input.connection.refreshAgent(input.agentId);
   }
 }
 
@@ -77,7 +77,7 @@ function getSupportedRecovery(
 export function resolveWorkspaceRecoveryModel(input: {
   enabled: boolean;
   connected: boolean;
-  hasClient: boolean;
+  hasConnection: boolean;
   hasServerInfo: boolean;
   inspection: {
     pending: boolean;
@@ -99,7 +99,7 @@ export function resolveWorkspaceRecoveryModel(input: {
       error: null,
     };
   }
-  if (!input.enabled || !input.connected || !input.hasClient) {
+  if (!input.enabled || !input.connected || !input.hasConnection) {
     return { kind: "idle" };
   }
   if (!input.hasServerInfo) {

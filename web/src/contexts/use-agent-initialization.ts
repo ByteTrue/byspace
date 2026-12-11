@@ -1,4 +1,4 @@
-import type { DaemonClient } from "@/client/daemon-client";
+import type { DaemonConnection } from "@/daemon/daemon-connection";
 import { selectAgentTimelineState, useSessionStore } from "@/stores/session-store";
 import {
   createInitDeferred,
@@ -35,14 +35,14 @@ export function refreshAgentInitializationTimeout(input: {
 export interface EnsureAgentIsInitializedInput {
   serverId: string;
   agentId: string;
-  client: Pick<DaemonClient, "fetchAgentTimeline"> | null;
+  connection: Pick<DaemonConnection, "fetchAgentTimeline"> | null;
   runtime: Pick<HostRuntimeStore, "fetchAgentTimeline">;
   setAgentInitializing: SetAgentInitializing;
   hostDisconnectedMessage?: string;
 }
 
 export function ensureAgentIsInitialized(input: EnsureAgentIsInitializedInput): Promise<void> {
-  const { serverId, agentId, client, setAgentInitializing } = input;
+  const { serverId, agentId, connection, setAgentInitializing } = input;
   const key = getInitKey(serverId, agentId);
   const existing = getInitDeferred(key);
   if (existing) {
@@ -59,7 +59,7 @@ export function ensureAgentIsInitialized(input: EnsureAgentIsInitializedInput): 
 
   setAgentInitializing(agentId, true);
 
-  if (!client) {
+  if (!connection) {
     setAgentInitializing(agentId, false);
     rejectInitDeferred(
       key,
@@ -79,21 +79,21 @@ export function ensureAgentIsInitialized(input: EnsureAgentIsInitializedInput): 
 export interface RefreshAgentInput {
   serverId: string;
   agentId: string;
-  client: Pick<DaemonClient, "refreshAgent"> | null;
+  connection: Pick<DaemonConnection, "refreshAgent"> | null;
   runtime: Pick<HostRuntimeStore, "fetchAgentTimeline">;
   setAgentInitializing: SetAgentInitializing;
   hostDisconnectedMessage?: string;
 }
 
 export async function refreshAgent(input: RefreshAgentInput): Promise<void> {
-  const { serverId, agentId, client, runtime, setAgentInitializing } = input;
-  if (!client) {
+  const { serverId, agentId, connection, runtime, setAgentInitializing } = input;
+  if (!connection) {
     throw new Error(input.hostDisconnectedMessage ?? i18n.t("workspace.terminal.hostDisconnected"));
   }
   setAgentInitializing(agentId, true);
 
   try {
-    await client.refreshAgent(agentId);
+    await connection.refreshAgent(agentId);
     await runtime.fetchAgentTimeline(serverId, agentId, planTimelineTailFetch());
   } catch (error) {
     setAgentInitializing(agentId, false);

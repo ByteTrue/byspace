@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "../support/fixtures";
 import { clickNewChat, gotoWorkspace } from "../support/helpers/launcher";
-import { seedWorkspace } from "../support/helpers/seed-client";
+import { seedWorkspace } from "../support/helpers/seed-connection";
 import {
   chooseCommandCenterAgentControl,
   submitDraftAgent,

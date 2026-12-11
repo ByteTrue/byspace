@@ -373,7 +373,7 @@ export const ProjectBlock = memo(function ProjectBlock({
       try {
         const outcome = await removeProjectFromHosts({
           targets: removeTargets,
-          getClient: (serverId) => getHostRuntimeStore().getClient(serverId),
+          getDaemonConnection: (serverId) => getHostRuntimeStore().getDaemonConnection(serverId),
         });
         if (outcome.kind === "host_disconnected")
           toast.error(t("sidebar.project.toasts.hostDisconnected"));

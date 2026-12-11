@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { AgentProvider, AgentSessionConfig } from "@/protocol/agent-types";
-import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
+import { useHostRuntimeConnection, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { mergeProviderPreferences, useFormPreferences } from "../hooks/use-form-preferences";
 import {
   applyFeatureValues,
@@ -30,7 +30,7 @@ export function useDraftAgentFeatures(input: {
   const [localFeatureValues, setLocalFeatureValues] = useState<Record<string, unknown>>(
     () => initialFeatureValues ?? {},
   );
-  const client = useHostRuntimeClient(serverId ?? "");
+  const connection = useHostRuntimeConnection(serverId ?? "");
   const isConnected = useHostRuntimeIsConnected(serverId ?? "");
   const { preferences, updatePreferences } = useFormPreferences();
   const normalizedCwd = cwd?.trim() || "";
@@ -65,13 +65,13 @@ export function useDraftAgentFeatures(input: {
       modelId ?? null,
       thinkingOptionId ?? null,
     ],
-    enabled: Boolean(serverId && client && isConnected && draftConfig),
+    enabled: Boolean(serverId && connection && isConnected && draftConfig),
     staleTime: 5 * 60 * 1000,
     queryFn: async () => {
-      if (!client || !draftConfig) {
+      if (!connection || !draftConfig) {
         throw new Error(t("workspace.terminal.hostDisconnected"));
       }
-      const payload = await client.listProviderFeatures(draftConfig);
+      const payload = await connection.listProviderFeatures(draftConfig);
       if (payload.error) {
         throw new Error(payload.error);
       }

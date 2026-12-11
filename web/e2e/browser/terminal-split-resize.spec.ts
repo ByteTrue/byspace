@@ -9,7 +9,7 @@ interface TerminalSize {
   cols: number | null;
 }
 
-// The xterm/client view resizes immediately on split, so it is not enough to
+// The xterm view resizes immediately on split, so it is not enough to
 // prove the bug. It is the misleading symptom.
 async function readXtermSize(page: Page): Promise<TerminalSize> {
   return page.evaluate(() => {
@@ -29,7 +29,7 @@ async function readLatestPtySize(
   harness: TerminalE2EHarness,
   terminalId: string,
 ): Promise<TerminalSize | null> {
-  const capture = await harness.client.captureTerminal(terminalId, { stripAnsi: true });
+  const capture = await harness.connection.captureTerminal(terminalId, { stripAnsi: true });
   const text = capture.lines.join("\n");
   const matches = [...text.matchAll(/PTYSIZE (\d+) (\d+)/g)];
   const last = matches.at(-1);

@@ -20,11 +20,11 @@ describe("filterAndRankCommandAutocompleteEntries", () => {
     expect(result.map((entry) => entry.command.name)).toEqual(["commit", "byspace-committee"]);
   });
 
-  it("matches client command aliases", () => {
+  it("matches app command aliases", () => {
     const result = filterAndRankCommandAutocompleteEntries(
       [
-        { source: "client" as const, command: { name: "exit", aliases: ["quit", "q"] } },
-        { source: "client" as const, command: { name: "clear", aliases: ["new"] } },
+        { source: "app" as const, command: { name: "exit", aliases: ["quit", "q"] } },
+        { source: "app" as const, command: { name: "clear", aliases: ["new"] } },
       ],
       "q",
     );
@@ -124,7 +124,7 @@ describe("applySlashCommandReplacement", () => {
 describe("filterInlineSkillCommandEntries", () => {
   it("keeps provider skills and drops executable commands", () => {
     const entries = [
-      { source: "client" as const, command: { name: "clear", kind: "command" } },
+      { source: "app" as const, command: { name: "clear", kind: "command" } },
       { source: "provider" as const, command: { name: "compact", kind: "command" } },
       { source: "provider" as const, command: { name: "taste", kind: "skill" } },
     ];

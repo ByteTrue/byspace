@@ -8,7 +8,7 @@ import {
   useState,
 } from "react";
 import { useTranslation } from "react-i18next";
-import type { DaemonClient } from "@/client/daemon-client";
+import type { DaemonConnection } from "@/daemon/daemon-connection";
 import type { AttachmentMetadata } from "@/attachments/types";
 import { useStableEvent } from "@/lib/use-stable-event";
 import { retainAttachmentForGarbageCollection } from "@/attachments/gc-retention";
@@ -85,7 +85,7 @@ export type AssistantImageResult =
 interface UseAssistantImageInput {
   source: string;
   occurrenceKey: string;
-  client?: DaemonClient | null;
+  connection?: DaemonConnection | null;
   workspaceRoot?: string;
   serverId?: string;
 }
@@ -380,7 +380,7 @@ function getAcquisitionFailure(input: {
 export function useAssistantImage({
   source,
   occurrenceKey,
-  client,
+  connection,
   workspaceRoot,
   serverId,
 }: UseAssistantImageInput): AssistantImageResult {
@@ -391,9 +391,9 @@ export function useAssistantImage({
   );
   const dataImage = useMemo(() => parseImageDataUrl(source), [source]);
   const fileAcquisition = useMemo(() => {
-    const port: AssistantImageFileAcquisitionPort | null = client
+    const port: AssistantImageFileAcquisitionPort | null = connection
       ? {
-          readFile: async (cwd, path) => await client.readFile(cwd, path),
+          readFile: async (cwd, path) => await connection.readFile(cwd, path),
           persist: persistAttachmentFromBytes,
         }
       : null;
@@ -404,7 +404,7 @@ export function useAssistantImage({
       occurrenceKey,
       unavailableMessage: t("message.attachments.imagePreviewUnavailable"),
     });
-  }, [client, occurrenceKey, resolution, serverId, t]);
+  }, [connection, occurrenceKey, resolution, serverId, t]);
   const dataImageAcquisition = useMemo(
     () => createDataImageAcquisition({ source, dataImage }),
     [dataImage, source],

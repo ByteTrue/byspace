@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { DaemonClient } from "@/client/daemon-client";
+import type { DaemonConnection } from "@/daemon/daemon-connection";
 import { createProjectIconTarget } from "./icon-target";
 import { ProjectIconCache, type ProjectIconCacheStorage } from "./icon-cache";
 
@@ -25,10 +25,10 @@ const target = createProjectIconTarget({
 if (!target) throw new Error("Expected project icon target");
 const icon = { data: "aWNvbg==", mimeType: "image/png" };
 
-function clientWith(iconResult: typeof icon | null) {
+function connectionWith(iconResult: typeof icon | null) {
   return {
     getProjectIcon: async () => ({ requestId: "icon", icon: iconResult }),
-  } as unknown as DaemonClient;
+  } as unknown as DaemonConnection;
 }
 
 describe("ProjectIconCache", () => {
@@ -47,7 +47,7 @@ describe("ProjectIconCache", () => {
     const storage = new MemoryStorage();
     const writer = new ProjectIconCache(storage);
     writer.setHosts([target.serverId]);
-    await writer.query(target, () => clientWith(icon), true).queryFn();
+    await writer.query(target, () => connectionWith(icon), true).queryFn();
     await writer.flush();
 
     const reader = new ProjectIconCache(storage);
@@ -61,7 +61,7 @@ describe("ProjectIconCache", () => {
     const storage = new MemoryStorage();
     const writer = new ProjectIconCache(storage);
     writer.setHosts([target.serverId]);
-    await writer.query(target, () => clientWith(null), true).queryFn();
+    await writer.query(target, () => connectionWith(null), true).queryFn();
     await writer.flush();
 
     const reader = new ProjectIconCache(storage);
@@ -73,8 +73,8 @@ describe("ProjectIconCache", () => {
   it("misses only the project whose revision changed", async () => {
     const cache = new ProjectIconCache(new MemoryStorage());
     const other = { ...target, projectId: "project-b" };
-    await cache.query(target, () => clientWith(icon), true).queryFn();
-    await cache.query(other, () => clientWith(null), true).queryFn();
+    await cache.query(target, () => connectionWith(icon), true).queryFn();
+    await cache.query(other, () => connectionWith(null), true).queryFn();
 
     expect(
       cache.query({ ...target, iconRevision: "revision-b" }, () => null, false),

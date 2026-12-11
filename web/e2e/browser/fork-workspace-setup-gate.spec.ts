@@ -4,7 +4,7 @@ import path from "node:path";
 import { expect, test } from "../support/fixtures";
 import { createTempGitRepo } from "../support/helpers/workspace";
 import {
-  connectWorkspaceSetupClient,
+  connectWorkspaceSetupConnection,
   openHomeWithProject,
   openWorkspaceScriptsMenu,
   seedProjectForWorkspaceSetup,
@@ -19,7 +19,7 @@ const evidenceDir = "/tmp/fork-setup-gate";
 test("fork workspace setup stays blocked until the user runs it", async ({ page }) => {
   test.setTimeout(90_000);
   mkdirSync(evidenceDir, { recursive: true });
-  const client = await connectWorkspaceSetupClient();
+  const connection = await connectWorkspaceSetupConnection();
   const repo = await createTempGitRepo("fork-setup-gate-", {
     withRemote: true,
     originUrl: "https://github.com/byspace-e2e/local-fixture.git",
@@ -52,8 +52,8 @@ test("fork workspace setup stays blocked until the user runs it", async ({ page 
       ],
       { cwd: repo.path },
     );
-    await seedProjectForWorkspaceSetup(client, repo.path);
-    const result = await client.createWorkspace({
+    await seedProjectForWorkspaceSetup(connection, repo.path);
+    const result = await connection.createWorkspace({
       source: {
         kind: "worktree",
         cwd: repo.path,
@@ -106,7 +106,7 @@ test("fork workspace setup stays blocked until the user runs it", async ({ page 
       });
     });
   } finally {
-    await client.close();
+    await connection.close();
     await repo.cleanup();
   }
 });

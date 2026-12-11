@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { DaemonClient, FetchAgentsEntry } from "@/client/daemon-client";
+import type { DaemonConnection, FetchAgentsEntry } from "@/daemon/daemon-connection";
 import type { AgentSnapshotPayload } from "@/protocol/messages";
 import { selectAgentTurnPresentation, useSessionStore } from "@/stores/session-store";
 import { normalizeAgentSnapshot } from "@/utils/agent-snapshots";
@@ -59,7 +59,7 @@ describe("AgentDirectoryReplica", () => {
   it("does not let a late cache read replace newer live turn state", () => {
     const serverId = "agent-replica-late-cache";
     const store = useSessionStore.getState();
-    store.initializeSession(serverId, null as unknown as DaemonClient);
+    store.initializeSession(serverId, null as unknown as DaemonConnection);
     const replica = new AgentDirectoryReplica(
       serverId,
       () => undefined,
@@ -82,7 +82,7 @@ describe("AgentDirectoryReplica", () => {
   it("accepts the requested agent from the authoritative timeline after a cache miss", () => {
     const serverId = "agent-replica-cache-miss";
     const store = useSessionStore.getState();
-    store.initializeSession(serverId, null as unknown as DaemonClient);
+    store.initializeSession(serverId, null as unknown as DaemonConnection);
     const replica = new AgentDirectoryReplica(
       serverId,
       () => undefined,
@@ -101,7 +101,7 @@ describe("AgentDirectoryReplica", () => {
   it("persists stream-only turn transitions through the agent owner", () => {
     const serverId = "agent-replica-stream-turn";
     const store = useSessionStore.getState();
-    store.initializeSession(serverId, null as unknown as DaemonClient);
+    store.initializeSession(serverId, null as unknown as DaemonConnection);
     const commits: DirectoryReplicaMutation[][] = [];
     const replica = new AgentDirectoryReplica(
       serverId,
@@ -141,7 +141,7 @@ describe("AgentDirectoryReplica", () => {
   it("notifies the queue owner exactly once when a stream turn closes", () => {
     const serverId = "agent-replica-stream-stop";
     const store = useSessionStore.getState();
-    store.initializeSession(serverId, null as unknown as DaemonClient);
+    store.initializeSession(serverId, null as unknown as DaemonConnection);
     const stopped: string[] = [];
     const replica = new AgentDirectoryReplica(
       serverId,
@@ -164,7 +164,7 @@ describe("AgentDirectoryReplica", () => {
   it("preserves cancellation state when the same active turn is snapshotted", () => {
     const serverId = "agent-replica-cancellation-snapshot";
     const store = useSessionStore.getState();
-    store.initializeSession(serverId, null as unknown as DaemonClient);
+    store.initializeSession(serverId, null as unknown as DaemonConnection);
     const replica = new AgentDirectoryReplica(
       serverId,
       () => undefined,
@@ -216,7 +216,7 @@ describe("AgentDirectoryReplica", () => {
   it("uses turn liveness for stopped transitions even when protocol status disagrees", () => {
     const serverId = "agent-replica-mismatched-status";
     const store = useSessionStore.getState();
-    store.initializeSession(serverId, null as unknown as DaemonClient);
+    store.initializeSession(serverId, null as unknown as DaemonConnection);
     const stopped: string[] = [];
     const replica = new AgentDirectoryReplica(
       serverId,
@@ -260,7 +260,7 @@ describe("AgentDirectoryReplica", () => {
   it("preserves an unchanged running agent's turn identity during catch-up", () => {
     const serverId = "agent-replica-catch-up";
     const store = useSessionStore.getState();
-    store.initializeSession(serverId, null as unknown as DaemonClient);
+    store.initializeSession(serverId, null as unknown as DaemonConnection);
     const replica = new AgentDirectoryReplica(
       serverId,
       () => undefined,
@@ -291,7 +291,7 @@ describe("AgentDirectoryReplica", () => {
   it("keeps membership authoritative across remove, stale timeline, and re-add", () => {
     const serverId = "agent-replica";
     const store = useSessionStore.getState();
-    store.initializeSession(serverId, null as unknown as DaemonClient);
+    store.initializeSession(serverId, null as unknown as DaemonConnection);
     const replica = new AgentDirectoryReplica(
       serverId,
       () => undefined,

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { expect, type Page } from "@playwright/test";
 import { test } from "../support/fixtures";
-import { connectSeedClient } from "../support/helpers/seed-client";
+import { connectSeedConnection } from "../support/helpers/seed-connection";
 import { createTempGitRepo } from "../support/helpers/workspace";
 import {
   createMockIdleAgent,
@@ -41,7 +41,7 @@ async function expectVisibleTitles(page: Page, titles: string[]): Promise<void> 
 }
 
 test.describe("History search", () => {
-  let client: Awaited<ReturnType<typeof connectSeedClient>>;
+  let connection: Awaited<ReturnType<typeof connectSeedConnection>>;
   let tempRepo: { path: string; cleanup: () => Promise<void> };
   let projectId: string;
 
@@ -49,8 +49,8 @@ test.describe("History search", () => {
 
   test.beforeAll(async () => {
     tempRepo = await createTempGitRepo("sessions-search-");
-    client = await connectSeedClient();
-    const created = await client.createWorkspace({
+    connection = await connectSeedConnection();
+    const created = await connection.createWorkspace({
       source: { kind: "directory", path: tempRepo.path },
     });
     if (!created.workspace) {
@@ -60,13 +60,13 @@ test.describe("History search", () => {
     const workspaceId = created.workspace.id;
 
     for (const title of [TITLES.terminal, TITLES.unbilled, TITLES.billing]) {
-      await createMockIdleAgent(client, { cwd: tempRepo.path, workspaceId, title });
+      await createMockIdleAgent(connection, { cwd: tempRepo.path, workspaceId, title });
     }
   });
 
   test.afterAll(async () => {
-    await client?.removeProject(projectId).catch(() => undefined);
-    await client?.close().catch(() => undefined);
+    await connection?.removeProject(projectId).catch(() => undefined);
+    await connection?.close().catch(() => undefined);
     await tempRepo?.cleanup();
   });
 

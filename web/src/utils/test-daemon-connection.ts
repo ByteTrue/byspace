@@ -1,27 +1,27 @@
-import { DaemonClient } from "@/client/daemon-client";
-import type { DaemonClientConfig } from "@/client/daemon-client";
+import { DaemonConnection } from "@/daemon/daemon-connection";
+import type { DaemonConnectionConfig } from "@/daemon/daemon-connection";
 import type { HostConnection } from "@/types/host-connection";
-import { getOrCreateClientId } from "./client-id";
+import { getOrCreateConnectionId } from "./connection-id";
 import { resolveAppVersion } from "./app-version";
 import { buildDaemonWebSocketUrl, buildRelayWebSocketUrl, parseHostPort } from "./daemon-endpoints";
 
-export interface DaemonProbeClient {
+export interface DaemonProbeConnection {
   readonly lastError: string | null;
   connect(): Promise<void>;
   close(): Promise<void>;
   getLastServerInfoMessage(): { serverId: string; hostname: string | null } | null;
 }
 
-export interface DaemonConnectionDependencies<TClient extends DaemonProbeClient> {
-  getClientId(): Promise<string>;
+export interface DaemonConnectionDependencies<TConnection extends DaemonProbeConnection> {
+  getConnectionId(): Promise<string>;
   resolveAppVersion(): string | null;
-  createClient(config: DaemonClientConfig): TClient;
+  createConnection(config: DaemonConnectionConfig): TConnection;
 }
 
-const defaultDaemonConnectionDependencies: DaemonConnectionDependencies<DaemonClient> = {
-  getClientId: getOrCreateClientId,
+const defaultDaemonConnectionDependencies: DaemonConnectionDependencies<DaemonConnection> = {
+  getConnectionId: getOrCreateConnectionId,
   resolveAppVersion,
-  createClient: (config) => new DaemonClient(config),
+  createConnection: (config) => new DaemonConnection(config),
 };
 
 function normalizeNonEmptyString(value: unknown): string | null {
@@ -99,7 +99,7 @@ export function assertDirectTcpConnectionAllowed(
 export type DaemonAuthFailureReason = "password_required" | "incorrect_password";
 
 function detectAuthFailureReason(input: {
-  config: DaemonClientConfig;
+  config: DaemonConnectionConfig;
   reason: string | null;
   lastError: string | null;
 }): DaemonAuthFailureReason | null {
@@ -166,22 +166,22 @@ export function getConnectionAuthFailureReason(error: unknown): DaemonAuthFailur
   return null;
 }
 
-export async function buildClientConfig(
+export async function buildConnectionConfig(
   connection: HostConnection,
   serverId?: string,
   options?: {
-    trace?: DaemonClientConfig["trace"];
+    trace?: DaemonConnectionConfig["trace"];
     browserContext?: DaemonConnectionBrowserContext;
   },
   deps: Pick<
-    DaemonConnectionDependencies<DaemonProbeClient>,
-    "getClientId" | "resolveAppVersion"
+    DaemonConnectionDependencies<DaemonProbeConnection>,
+    "getConnectionId" | "resolveAppVersion"
   > = defaultDaemonConnectionDependencies,
-): Promise<DaemonClientConfig> {
+): Promise<DaemonConnectionConfig> {
   assertDirectTcpConnectionAllowed(connection, options?.browserContext);
-  const clientId = await deps.getClientId();
+  const connectionId = await deps.getConnectionId();
   const base = {
-    clientId,
+    connectionId,
     appVersion: deps.resolveAppVersion() ?? undefined,
     suppressSendErrors: true,
     reconnect: { enabled: false },
@@ -213,82 +213,84 @@ export async function buildClientConfig(
 }
 
 export function connectAndProbe(
-  config: DaemonClientConfig,
+  config: DaemonConnectionConfig,
   timeoutMs: number,
-): Promise<{ client: DaemonClient; serverId: string; hostname: string | null }>;
-export function connectAndProbe<TClient extends DaemonProbeClient>(
-  config: DaemonClientConfig,
+): Promise<{ connection: DaemonConnection; serverId: string; hostname: string | null }>;
+export function connectAndProbe<TConnection extends DaemonProbeConnection>(
+  config: DaemonConnectionConfig,
   timeoutMs: number,
-  deps: Pick<DaemonConnectionDependencies<TClient>, "createClient">,
-): Promise<{ client: TClient; serverId: string; hostname: string | null }>;
+  deps: Pick<DaemonConnectionDependencies<TConnection>, "createConnection">,
+): Promise<{ connection: TConnection; serverId: string; hostname: string | null }>;
 export function connectAndProbe(
-  config: DaemonClientConfig,
+  config: DaemonConnectionConfig,
   timeoutMs: number,
   deps: Pick<
-    DaemonConnectionDependencies<DaemonProbeClient>,
-    "createClient"
+    DaemonConnectionDependencies<DaemonProbeConnection>,
+    "createConnection"
   > = defaultDaemonConnectionDependencies,
-): Promise<{ client: DaemonProbeClient; serverId: string; hostname: string | null }> {
-  const client = deps.createClient(config);
+): Promise<{ connection: DaemonProbeConnection; serverId: string; hostname: string | null }> {
+  const connection = deps.createConnection(config);
 
-  return new Promise<{ client: DaemonProbeClient; serverId: string; hostname: string | null }>(
-    (resolve, reject) => {
-      const timer = setTimeout(() => {
-        void client.close().catch(() => undefined);
-        reject(
-          new DaemonConnectionTestError("Connection timed out", {
-            reason: "Connection timed out",
-            lastError: client.lastError ?? null,
-          }),
-        );
-      }, timeoutMs);
+  return new Promise<{
+    connection: DaemonProbeConnection;
+    serverId: string;
+    hostname: string | null;
+  }>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      void connection.close().catch(() => undefined);
+      reject(
+        new DaemonConnectionTestError("Connection timed out", {
+          reason: "Connection timed out",
+          lastError: connection.lastError ?? null,
+        }),
+      );
+    }, timeoutMs);
 
-      void client
-        .connect()
-        .then(() => {
-          clearTimeout(timer);
-          const serverInfo = client.getLastServerInfoMessage();
-          if (!serverInfo) {
-            void client.close().catch(() => undefined);
-            reject(
-              new DaemonConnectionTestError("Missing server info message", {
-                reason: "Missing server info message",
-                lastError: client.lastError ?? null,
-              }),
-            );
-            return;
-          }
-          resolve({
-            client,
-            serverId: serverInfo.serverId,
-            hostname: serverInfo.hostname,
-          });
-          return;
-        })
-        .catch((error) => {
-          clearTimeout(timer);
-          const reason = normalizeNonEmptyString(
-            error instanceof Error ? error.message : String(error),
+    void connection
+      .connect()
+      .then(() => {
+        clearTimeout(timer);
+        const serverInfo = connection.getLastServerInfoMessage();
+        if (!serverInfo) {
+          void connection.close().catch(() => undefined);
+          reject(
+            new DaemonConnectionTestError("Missing server info message", {
+              reason: "Missing server info message",
+              lastError: connection.lastError ?? null,
+            }),
           );
-          const lastError = normalizeNonEmptyString(client.lastError);
-          const authFailureReason = detectAuthFailureReason({ config, reason, lastError });
-          let message = pickBestReason(reason, lastError);
-          if (authFailureReason === "incorrect_password") {
-            message = "Incorrect password";
-          } else if (authFailureReason === "password_required") {
-            message = "Password required";
-          }
-          void client.close().catch(() => undefined);
-          reject(new DaemonConnectionTestError(message, { reason, lastError, authFailureReason }));
+          return;
+        }
+        resolve({
+          connection,
+          serverId: serverInfo.serverId,
+          hostname: serverInfo.hostname,
         });
-    },
-  );
+        return;
+      })
+      .catch((error) => {
+        clearTimeout(timer);
+        const reason = normalizeNonEmptyString(
+          error instanceof Error ? error.message : String(error),
+        );
+        const lastError = normalizeNonEmptyString(connection.lastError);
+        const authFailureReason = detectAuthFailureReason({ config, reason, lastError });
+        let message = pickBestReason(reason, lastError);
+        if (authFailureReason === "incorrect_password") {
+          message = "Incorrect password";
+        } else if (authFailureReason === "password_required") {
+          message = "Password required";
+        }
+        void connection.close().catch(() => undefined);
+        reject(new DaemonConnectionTestError(message, { reason, lastError, authFailureReason }));
+      });
+  });
 }
 
 interface ProbeOptions {
   serverId?: string;
   timeoutMs?: number;
-  trace?: DaemonClientConfig["trace"];
+  trace?: DaemonConnectionConfig["trace"];
   browserContext?: DaemonConnectionBrowserContext;
 }
 
@@ -300,17 +302,17 @@ function resolveTimeout(connection: HostConnection, options?: ProbeOptions): num
 export function connectToDaemon(
   connection: HostConnection,
   options?: ProbeOptions,
-): Promise<{ client: DaemonClient; serverId: string; hostname: string | null }>;
-export function connectToDaemon<TClient extends DaemonProbeClient>(
+): Promise<{ connection: DaemonConnection; serverId: string; hostname: string | null }>;
+export function connectToDaemon<TConnection extends DaemonProbeConnection>(
   connection: HostConnection,
   options: ProbeOptions | undefined,
-  deps: DaemonConnectionDependencies<TClient>,
-): Promise<{ client: TClient; serverId: string; hostname: string | null }>;
+  deps: DaemonConnectionDependencies<TConnection>,
+): Promise<{ connection: TConnection; serverId: string; hostname: string | null }>;
 export async function connectToDaemon(
   connection: HostConnection,
   options?: ProbeOptions,
-  deps: DaemonConnectionDependencies<DaemonProbeClient> = defaultDaemonConnectionDependencies,
-): Promise<{ client: DaemonProbeClient; serverId: string; hostname: string | null }> {
-  const config = await buildClientConfig(connection, options?.serverId, options, deps);
+  deps: DaemonConnectionDependencies<DaemonProbeConnection> = defaultDaemonConnectionDependencies,
+): Promise<{ connection: DaemonProbeConnection; serverId: string; hostname: string | null }> {
+  const config = await buildConnectionConfig(connection, options?.serverId, options, deps);
   return connectAndProbe(config, resolveTimeout(connection, options), deps);
 }

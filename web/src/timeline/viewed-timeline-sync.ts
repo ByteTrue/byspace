@@ -12,7 +12,7 @@ import {
 } from "@/stores/session-store";
 import { useCreateFlowStore } from "@/stores/create-flow-store";
 import type { SessionOutboundMessage } from "@/protocol/messages";
-import { getSendingClientMessageIds } from "@/composer/submission/model";
+import { getSendingOptimisticMessageIds } from "@/composer/submission/model";
 import {
   getInitDeferred,
   getInitKey,
@@ -67,7 +67,7 @@ async function prepareCachedTimeline(input: {
     canonical: stored.items,
     previousTail: [],
     previousHead: liveItems,
-    sendingClientMessageIds: getSendingClientMessageIds(
+    sendingOptimisticMessageIds: getSendingOptimisticMessageIds(
       session?.messageSubmissions.get(input.agentId),
     ),
     preserveContinuity: true,
@@ -84,7 +84,7 @@ async function prepareCachedTimeline(input: {
     older: stored.hasOlder ? "available" : "none",
     newer: false,
     synchronized: false,
-    acknowledgedClientMessageIds: replacement.acknowledgedClientMessageIds,
+    acknowledgedOptimisticMessageIds: replacement.acknowledgedOptimisticMessageIds,
   });
   return stored;
 }
@@ -215,13 +215,13 @@ function commitProcessedTimeline(input: {
           ? timeline.status === "synced" && timeline.newer === "available"
           : payload.hasNewer,
       synchronized,
-      acknowledgedClientMessageIds: result.acknowledgedClientMessageIds,
+      acknowledgedOptimisticMessageIds: result.acknowledgedOptimisticMessageIds,
     });
     return;
   }
-  if (result.acknowledgedClientMessageIds.length > 0) {
+  if (result.acknowledgedOptimisticMessageIds.length > 0) {
     store.setAgentStreamState(serverId, agentId, {
-      acknowledgedClientMessageIds: result.acknowledgedClientMessageIds,
+      acknowledgedOptimisticMessageIds: result.acknowledgedOptimisticMessageIds,
     });
   }
   if (payload.direction !== "before") {
@@ -283,7 +283,9 @@ function applyAuthoritativeTimelineResponse(input: {
     isInitializing: session?.initializingAgents.get(agentId) === true,
     hasActiveInitDeferred: Boolean(activeInitDeferred),
     initRequestDirection: activeInitDeferred?.requestDirection ?? "tail",
-    sendingClientMessageIds: getSendingClientMessageIds(session?.messageSubmissions.get(agentId)),
+    sendingOptimisticMessageIds: getSendingOptimisticMessageIds(
+      session?.messageSubmissions.get(agentId),
+    ),
   });
 
   if (result.error) {

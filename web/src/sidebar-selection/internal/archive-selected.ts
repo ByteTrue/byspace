@@ -1,5 +1,5 @@
 import type { ToastApi } from "@/widgets/toast-host";
-import type { CheckoutStatusClient } from "@/git/checkout-status-cache";
+import type { CheckoutStatusConnection } from "@/git/checkout-status-cache";
 import {
   confirmRiskyBulkWorktreeArchive,
   readWorktreeArchiveRisk,
@@ -19,7 +19,7 @@ import {
   type WorkspaceArchiveTarget,
 } from "@/workspace/workspace-archive";
 
-export interface BulkArchiveClient extends CheckoutStatusClient {
+export interface BulkArchiveConnection extends CheckoutStatusConnection {
   archiveWorkspace: (workspaceId: string) => Promise<{
     error: string | null;
     directoryError: string | null;
@@ -29,7 +29,7 @@ export interface BulkArchiveClient extends CheckoutStatusClient {
 }
 
 export interface BulkArchiveWorkspacesDeps {
-  getClient: (serverId: string) => BulkArchiveClient | null;
+  getDaemonConnection: (serverId: string) => BulkArchiveConnection | null;
   readWorktreeRisk: typeof readWorktreeArchiveRisk;
   confirmRiskyBulkArchive: typeof confirmRiskyBulkWorktreeArchive;
   archiveWithoutUndo: typeof archiveWorkspaceOptimistically;
@@ -48,7 +48,7 @@ export function createDefaultBulkArchiveDeps(
   getActiveWorkspaceSelection: () => ActiveWorkspaceSelection | null,
 ): BulkArchiveWorkspacesDeps {
   return {
-    getClient: (serverId) => getHostRuntimeStore().getClient(serverId),
+    getDaemonConnection: (serverId) => getHostRuntimeStore().getDaemonConnection(serverId),
     readWorktreeRisk: readWorktreeArchiveRisk,
     confirmRiskyBulkArchive: confirmRiskyBulkWorktreeArchive,
     archiveWithoutUndo: archiveWorkspaceOptimistically,
@@ -73,7 +73,7 @@ function formatArchiveFailureMessage(failures: ReadonlyArray<{ error: unknown }>
 
 interface ResolvedWorkspaceTarget {
   entry: SidebarWorkspaceEntry;
-  client: BulkArchiveClient;
+  connection: BulkArchiveConnection;
 }
 
 export async function archiveSelectedWorkspaces(input: {
@@ -87,12 +87,12 @@ export async function archiveSelectedWorkspaces(input: {
 
   const resolved: ResolvedWorkspaceTarget[] = [];
   for (const entry of workspaces) {
-    const client = deps.getClient(entry.serverId);
-    if (!client) {
+    const connection = deps.getDaemonConnection(entry.serverId);
+    if (!connection) {
       toast.error(i18n.t("sidebar.workspace.toasts.hostDisconnected"));
       return false;
     }
-    resolved.push({ entry, client });
+    resolved.push({ entry, connection });
   }
 
   const riskyWorkspaces: WorktreeArchiveConfirmationInput[] = [];
@@ -100,8 +100,8 @@ export async function archiveSelectedWorkspaces(input: {
   if (worktrees.length > 0) {
     try {
       const risks = await Promise.all(
-        worktrees.map(async ({ entry, client }) => {
-          const risk = await deps.readWorktreeRisk(client, entry.workspaceDirectory);
+        worktrees.map(async ({ entry, connection }) => {
+          const risk = await deps.readWorktreeRisk(connection, entry.workspaceDirectory);
           return {
             workspaceName: entry.name,
             diffStat: entry.diffStat,
@@ -139,10 +139,10 @@ export async function archiveSelectedWorkspaces(input: {
   let succeededCount = 0;
 
   await Promise.all(
-    resolved.map(async ({ entry, client }) => {
+    resolved.map(async ({ entry, connection }) => {
       const workspace = { serverId: entry.serverId, workspaceId: entry.workspaceId };
       try {
-        await deps.archiveWithoutUndo({ client, workspace });
+        await deps.archiveWithoutUndo({ connection, workspace });
         deps.purgeWorkspaceState(workspace);
         succeededCount += 1;
       } catch (error) {

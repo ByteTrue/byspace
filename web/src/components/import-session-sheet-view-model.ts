@@ -1,4 +1,4 @@
-import type { FetchRecentProviderSessionEntry } from "@/client/daemon-client";
+import type { FetchRecentProviderSessionEntry } from "@/daemon/daemon-connection";
 import type { AgentProvider } from "@/protocol/agent-types";
 import { i18n } from "@/i18n/i18next";
 
@@ -199,7 +199,7 @@ export function resolveImportTarget(input: {
     return { crossWorkspace: true };
   }
   // A scoped listing only holds rows the daemon already matched to this
-  // workspace's directory with realpaths resolved, which the client cannot do.
+  // workspace's directory with realpaths resolved, which the app cannot do.
   // "Show all" drops that guarantee, so each row is compared by path instead.
   const belongsToWorkspace =
     input.isScopedListing ||

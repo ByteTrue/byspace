@@ -11,7 +11,7 @@ export interface PendingWorkspaceDraftSubmission {
   attachments: ComposerAttachment[];
   cwd: string;
   provider: AgentProvider;
-  clientMessageId: string;
+  optimisticMessageId: string;
   timestamp: number;
   modeId?: string;
   model?: string;

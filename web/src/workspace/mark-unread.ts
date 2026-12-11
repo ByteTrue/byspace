@@ -3,8 +3,8 @@ import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
 
 export async function markWorkspaceUnread(serverId: string, workspaceId: string): Promise<void> {
-  const client = getHostRuntimeStore().getClient(serverId);
-  if (!client) {
+  const connection = getHostRuntimeStore().getDaemonConnection(serverId);
+  if (!connection) {
     throw new Error(i18n.t("workspace.terminal.hostDisconnected"));
   }
 
@@ -16,7 +16,7 @@ export async function markWorkspaceUnread(serverId: string, workspaceId: string)
     ? layout.unfocusPane(workspaceKey)
     : null;
   try {
-    await client.markWorkspaceUnread(workspaceId);
+    await connection.markWorkspaceUnread(workspaceId);
   } catch (error) {
     if (focusToken) {
       layout.restorePaneFocus(workspaceKey, focusToken);

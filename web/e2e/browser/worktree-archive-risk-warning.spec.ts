@@ -7,7 +7,7 @@ import { expect, test } from "../support/fixtures";
 import { gotoAppShell } from "../support/helpers/app";
 import {
   archiveWorkspaceFromDaemon,
-  connectNewWorkspaceDaemonClient,
+  connectNewWorkspaceDaemonConnection,
   createWorktreeViaDaemon,
   openProjectViaDaemon,
 } from "../support/helpers/new-workspace";
@@ -24,7 +24,7 @@ import {
 import { onceConfirm, type ConfirmPrompt } from "../support/helpers/confirm-dialog";
 
 async function seedRiskyWorktree(
-  client: Awaited<ReturnType<typeof connectNewWorkspaceDaemonClient>>,
+  connection: Awaited<ReturnType<typeof connectNewWorkspaceDaemonConnection>>,
   worktreeDirectory: string,
 ): Promise<void> {
   // The daemon only reports unpushed commits when the branch has a configured
@@ -56,7 +56,7 @@ async function seedRiskyWorktree(
   const dirtyFile = path.join(worktreeDirectory, "DIRTY.md");
   await writeFile(dirtyFile, "# dirty\n");
 
-  const refreshed = await client.checkoutRefresh(worktreeDirectory);
+  const refreshed = await connection.checkoutRefresh(worktreeDirectory);
   if (!refreshed.success) {
     throw new Error(`Failed to refresh checkout for ${worktreeDirectory}`);
   }
@@ -85,23 +85,23 @@ async function clickArchiveAndAnswerWarning(
 }
 
 test.describe("Workspace archive risk warning for worktree backing", () => {
-  let client: Awaited<ReturnType<typeof connectNewWorkspaceDaemonClient>>;
+  let connection: Awaited<ReturnType<typeof connectNewWorkspaceDaemonConnection>>;
   let tempRepo: { path: string; cleanup: () => Promise<void> };
   const createdWorktreeDirectories = new Set<string>();
 
   test.describe.configure({ retries: 1, timeout: 120_000 });
 
   test.beforeEach(async () => {
-    client = await connectNewWorkspaceDaemonClient();
+    connection = await connectNewWorkspaceDaemonConnection();
     tempRepo = await createTempGitRepo("wt-archive-risk-", { withRemote: true });
   });
 
   test.afterEach(async () => {
     for (const directory of createdWorktreeDirectories) {
-      await archiveWorkspaceFromDaemon(client, directory).catch(() => undefined);
+      await archiveWorkspaceFromDaemon(connection, directory).catch(() => undefined);
     }
     createdWorktreeDirectories.clear();
-    await client?.close().catch(() => undefined);
+    await connection?.close().catch(() => undefined);
     await tempRepo?.cleanup().catch(() => undefined);
   });
 
@@ -109,15 +109,15 @@ test.describe("Workspace archive risk warning for worktree backing", () => {
     page,
   }) => {
     const serverId = getServerId();
-    await openProjectViaDaemon(client, tempRepo.path);
-    const worktree = await createWorktreeViaDaemon(client, {
+    await openProjectViaDaemon(connection, tempRepo.path);
+    const worktree = await createWorktreeViaDaemon(connection, {
       cwd: tempRepo.path,
       slug: `archive-risk-${Date.now()}`,
     });
     createdWorktreeDirectories.add(worktree.workspaceDirectory);
     expect(existsSync(worktree.workspaceDirectory)).toBe(true);
 
-    await seedRiskyWorktree(client, worktree.workspaceDirectory);
+    await seedRiskyWorktree(connection, worktree.workspaceDirectory);
 
     await gotoAppShell(page);
     await waitForSidebarHydration(page);

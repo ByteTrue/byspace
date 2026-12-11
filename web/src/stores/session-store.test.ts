@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 
-import type { DaemonClient } from "@/client/daemon-client";
+import type { DaemonConnection } from "@/daemon/daemon-connection";
 import type { WorkspaceDescriptorPayload } from "@/protocol/messages";
 
 import {
@@ -89,7 +89,7 @@ afterEach(() => {
 });
 
 function initializeTestSession(): void {
-  useSessionStore.getState().initializeSession("test-server", null as unknown as DaemonClient);
+  useSessionStore.getState().initializeSession("test-server", null as unknown as DaemonConnection);
 }
 
 function getTestSessionReferences() {
@@ -105,19 +105,24 @@ function getTestSessionReferences() {
   };
 }
 
-function submittedMessage(clientMessageId: string): Extract<StreamItem, { kind: "user_message" }> {
+function submittedMessage(
+  optimisticMessageId: string,
+): Extract<StreamItem, { kind: "user_message" }> {
   return {
     kind: "user_message",
-    id: clientMessageId,
-    clientMessageId,
-    text: clientMessageId,
+    id: optimisticMessageId,
+    optimisticMessageId,
+    text: optimisticMessageId,
     timestamp: new Date("2026-07-31T10:00:00.000Z"),
   };
 }
 
-function hasSubmittedMessage(items: readonly StreamItem[] | undefined, clientMessageId: string) {
+function hasSubmittedMessage(
+  items: readonly StreamItem[] | undefined,
+  optimisticMessageId: string,
+) {
   return items?.some(
-    (item) => item.kind === "user_message" && item.clientMessageId === clientMessageId,
+    (item) => item.kind === "user_message" && item.optimisticMessageId === optimisticMessageId,
   );
 }
 
@@ -177,7 +182,7 @@ describe("agent task state", () => {
       older: "none",
       newer: false,
       synchronized: true,
-      acknowledgedClientMessageIds: [],
+      acknowledgedOptimisticMessageIds: [],
     });
 
     expect(useSessionStore.getState().sessions["test-server"]?.agentTasks.get("agent-1")).toEqual(
@@ -205,7 +210,7 @@ describe("agent timeline state", () => {
       older: "available",
       newer: false,
       synchronized: true,
-      acknowledgedClientMessageIds: [],
+      acknowledgedOptimisticMessageIds: [],
     });
 
     expect(
@@ -228,7 +233,7 @@ describe("agent timeline state", () => {
       older: "none",
       newer: false,
       synchronized: true,
-      acknowledgedClientMessageIds: [],
+      acknowledgedOptimisticMessageIds: [],
     });
 
     expect(
@@ -246,7 +251,7 @@ describe("agent timeline state", () => {
       older: "available",
       newer: false,
       synchronized: true,
-      acknowledgedClientMessageIds: [],
+      acknowledgedOptimisticMessageIds: [],
     });
 
     store.applyAgentTimelineResponseState("test-server", "agent-1", {
@@ -256,7 +261,7 @@ describe("agent timeline state", () => {
       older: "unchanged",
       newer: false,
       synchronized: false,
-      acknowledgedClientMessageIds: [],
+      acknowledgedOptimisticMessageIds: [],
     });
 
     expect(
@@ -297,7 +302,7 @@ describe("agent timeline state", () => {
 
 describe("message submission ordering", () => {
   const agentId = "agent-1";
-  const clientMessageId = "client-1";
+  const optimisticMessageId = "client-1";
   const startedAt = new Date("2026-07-31T10:00:01.000Z");
   const steps = [
     "accept",
@@ -311,12 +316,12 @@ describe("message submission ordering", () => {
   function applyStep(step: (typeof steps)[number]): void {
     const store = useSessionStore.getState();
     if (step === "accept") {
-      store.acceptAgentMessageSubmission("test-server", agentId, clientMessageId);
+      store.acceptAgentMessageSubmission("test-server", agentId, optimisticMessageId);
       return;
     }
     if (step === "canonical-row") {
       store.setAgentStreamState("test-server", agentId, {
-        acknowledgedClientMessageIds: [clientMessageId],
+        acknowledgedOptimisticMessageIds: [optimisticMessageId],
       });
       return;
     }
@@ -356,7 +361,7 @@ describe("message submission ordering", () => {
       initializeTestSession();
       useSessionStore
         .getState()
-        .beginAgentMessageSubmission("test-server", agentId, submittedMessage(clientMessageId));
+        .beginAgentMessageSubmission("test-server", agentId, submittedMessage(optimisticMessageId));
       let canonicalObserved = false;
 
       for (const step of ordering) {
@@ -372,9 +377,9 @@ describe("message submission ordering", () => {
       }
 
       const store = useSessionStore.getState();
-      store.acceptAgentMessageSubmission("test-server", agentId, clientMessageId);
+      store.acceptAgentMessageSubmission("test-server", agentId, optimisticMessageId);
       store.setAgentStreamState("test-server", agentId, {
-        acknowledgedClientMessageIds: [clientMessageId],
+        acknowledgedOptimisticMessageIds: [optimisticMessageId],
       });
       applyTestTurn("test-server", agentId, [
         { type: "stream_close", turnId: "turn-1" },
@@ -400,14 +405,14 @@ describe("message submission ordering", () => {
       const session = state.sessions["test-server"];
       notifications.push({
         hasOptimisticRow:
-          hasSubmittedMessage(session?.agentStreamTail.get(agentId), clientMessageId) === true,
+          hasSubmittedMessage(session?.agentStreamTail.get(agentId), optimisticMessageId) === true,
         isActive: selectAgentTurnPresentation(session, agentId).isActive,
       });
     });
 
     useSessionStore
       .getState()
-      .beginAgentMessageSubmission("test-server", agentId, submittedMessage(clientMessageId));
+      .beginAgentMessageSubmission("test-server", agentId, submittedMessage(optimisticMessageId));
     unsubscribe();
 
     expect(notifications).toEqual([{ hasOptimisticRow: true, isActive: true }]);
@@ -416,11 +421,15 @@ describe("message submission ordering", () => {
   it("keeps another unacknowledged submission active after one row is acknowledged", () => {
     initializeTestSession();
     const store = useSessionStore.getState();
-    store.beginAgentMessageSubmission("test-server", agentId, submittedMessage(clientMessageId));
+    store.beginAgentMessageSubmission(
+      "test-server",
+      agentId,
+      submittedMessage(optimisticMessageId),
+    );
     store.beginAgentMessageSubmission("test-server", agentId, submittedMessage("client-2"));
-    store.acceptAgentMessageSubmission("test-server", agentId, clientMessageId);
+    store.acceptAgentMessageSubmission("test-server", agentId, optimisticMessageId);
     store.setAgentStreamState("test-server", agentId, {
-      acknowledgedClientMessageIds: [clientMessageId],
+      acknowledgedOptimisticMessageIds: [optimisticMessageId],
     });
 
     expect(
@@ -431,7 +440,7 @@ describe("message submission ordering", () => {
 
   it("reconciles a created-agent row without creating a submission transaction", () => {
     initializeTestSession();
-    const message = submittedMessage(clientMessageId);
+    const message = submittedMessage(optimisticMessageId);
 
     const handedOff = useSessionStore
       .getState()
@@ -658,7 +667,7 @@ describe("normalizeWorkspaceDescriptor", () => {
 describe("mergeWorkspaces", () => {
   it("preserves scripts on merged workspace entries", () => {
     const store = useSessionStore.getState();
-    store.initializeSession("test-server", null as unknown as DaemonClient);
+    store.initializeSession("test-server", null as unknown as DaemonConnection);
     store.setWorkspaces(
       "test-server",
       new Map([["/repo/main", createWorkspace({ id: "/repo/main", scripts: [] })]]),

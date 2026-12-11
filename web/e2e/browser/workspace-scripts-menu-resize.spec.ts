@@ -1,7 +1,7 @@
 import { test, expect } from "../support/fixtures";
 import { createTempGitRepo } from "../support/helpers/workspace";
 import {
-  connectWorkspaceSetupClient,
+  connectWorkspaceSetupConnection,
   createWorkspaceThroughDaemon,
   openWorkspaceScriptsMenu,
   seedProjectForWorkspaceSetup,
@@ -13,7 +13,7 @@ import { getServerId } from "../support/helpers/server-id";
 import { buildHostWorkspaceRoute } from "../../src/utils/host-routes";
 
 test("scripts menu resizes when a service row grows after launch", async ({ page }) => {
-  const client = await connectWorkspaceSetupClient();
+  const connection = await connectWorkspaceSetupConnection();
   const repo = await createTempGitRepo("script-menu-resize-", {
     byspaceConfig: {
       worktree: {
@@ -30,12 +30,12 @@ test("scripts menu resizes when a service row grows after launch", async ({ page
   });
 
   try {
-    await seedProjectForWorkspaceSetup(client, repo.path);
+    await seedProjectForWorkspaceSetup(connection, repo.path);
     const completed = waitForWorkspaceSetupProgress(
-      client,
+      connection,
       (payload) => payload.status === "completed" && payload.detail.log.includes("setup complete"),
     );
-    const workspace = await createWorkspaceThroughDaemon(client, {
+    const workspace = await createWorkspaceThroughDaemon(connection, {
       cwd: repo.path,
       worktreeSlug: `script-menu-resize-${Date.now()}`,
     });
@@ -74,7 +74,7 @@ test("scripts menu resizes when a service row grows after launch", async ({ page
     expect(after.scrollHeight).toBeLessThanOrEqual(after.clientHeight + 1);
     expect(after.childHeight).toBeGreaterThan(before.height);
   } finally {
-    await client.close();
+    await connection.close();
     await repo.cleanup();
   }
 });

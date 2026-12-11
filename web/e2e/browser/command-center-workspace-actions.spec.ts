@@ -8,7 +8,7 @@ import {
   makeWorkspacePrimaryGitActionCommit,
   openWorkspaceFromCommandCenter,
 } from "../support/helpers/command-center-workspace-actions";
-import { seedWorkspace } from "../support/helpers/seed-client";
+import { seedWorkspace } from "../support/helpers/seed-connection";
 
 test("workspace actions use the Git policy and dispatch through the active workspace", async ({
   page,

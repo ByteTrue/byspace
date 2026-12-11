@@ -17,7 +17,7 @@ import {
 import { useTranslation } from "react-i18next";
 import { Spinner } from "@/ui/spinner";
 import {
-  useHostRuntimeClient,
+  useHostRuntimeConnection,
   useHostRuntimeConnectionEpoch,
   useHostRuntimeIsConnected,
 } from "@/runtime/host-runtime";
@@ -226,7 +226,7 @@ export function TerminalPane({
   const keyboardInset = 0;
   const isKeyboardVisible = false;
 
-  const client = useHostRuntimeClient(serverId);
+  const connection = useHostRuntimeConnection(serverId);
   const isConnected = useHostRuntimeIsConnected(serverId);
   const connectionEpoch = useHostRuntimeConnectionEpoch(serverId);
   const isTerminalPresented = retainedPanelActive && isWorkspaceFocused;
@@ -257,7 +257,7 @@ export function TerminalPane({
       isWorkspaceFocused: isTerminalPresented,
       isPaneFocused,
       isAppActivelyVisible,
-      isClientReady: client !== null,
+      isConnectionReady: connection !== null,
       isConnected,
       isRendererReady: isTerminalRendererReady,
     });
@@ -413,11 +413,11 @@ export function TerminalPane({
   ]);
 
   useEffect(() => {
-    if (!client || !isConnected || !isWorkspaceFocused) {
+    if (!connection || !isConnected || !isWorkspaceFocused) {
       return;
     }
 
-    return client.on("terminal_stream_exit", (message) => {
+    return connection.on("terminal_stream_exit", (message) => {
       if (message.type !== "terminal_stream_exit") {
         return;
       }
@@ -439,7 +439,7 @@ export function TerminalPane({
       });
       setModifiers({ ...EMPTY_MODIFIERS });
     });
-  }, [client, isConnected, isWorkspaceFocused, workspaceTerminalSession.snapshots]);
+  }, [connection, isConnected, isWorkspaceFocused, workspaceTerminalSession.snapshots]);
 
   const clearPassiveResizeTimer = useCallback(() => {
     if (passiveResizeTimerRef.current) {
@@ -537,12 +537,12 @@ export function TerminalPane({
     setIsAttaching(false);
     setStreamError(null);
 
-    if (!client || !isConnected) {
+    if (!connection || !isConnected) {
       return;
     }
 
     const controller = new TerminalStreamController({
-      client,
+      connection,
       getPreferredSize: getPreferredStreamSize,
       onOutput: handleStreamOutput,
       onRestore: handleStreamRestore,
@@ -563,7 +563,7 @@ export function TerminalPane({
       }
     };
   }, [
-    client,
+    connection,
     getPreferredStreamSize,
     getStreamRestoreOptions,
     handleStreamControllerStatus,
@@ -592,7 +592,7 @@ export function TerminalPane({
 
   const dispatchTerminalInputEntry = useCallback(
     (entry: PendingTerminalInput): boolean => {
-      if (!client) {
+      if (!connection) {
         return false;
       }
 
@@ -602,7 +602,7 @@ export function TerminalPane({
       }
 
       if (entry.type === "data") {
-        client.sendTerminalInput(currentTerminalId, {
+        connection.sendTerminalInput(currentTerminalId, {
           type: "input",
           data: entry.data,
         });
@@ -613,14 +613,14 @@ export function TerminalPane({
         keyInput: entry.input,
         inputMode: inputModeRef.current,
         sendData: (data) =>
-          client.sendTerminalInput(currentTerminalId, {
+          connection.sendTerminalInput(currentTerminalId, {
             type: "input",
             data,
           }),
       });
       return true;
     },
-    [client],
+    [connection],
   );
 
   const flushPendingTerminalInput = useCallback(() => {
@@ -664,7 +664,7 @@ export function TerminalPane({
       alt: boolean;
       meta?: boolean;
     }): boolean => {
-      if (!client || !terminalIdRef.current) {
+      if (!connection || !terminalIdRef.current) {
         enqueuePendingTerminalInput({
           type: "key",
           input: {
@@ -699,7 +699,7 @@ export function TerminalPane({
       }
       return true;
     },
-    [client, dispatchTerminalInputEntry, enqueuePendingTerminalInput],
+    [connection, dispatchTerminalInputEntry, enqueuePendingTerminalInput],
   );
 
   const handleTerminalData = useCallback(
@@ -733,7 +733,7 @@ export function TerminalPane({
         }
       }
 
-      if (!client || !terminalIdRef.current) {
+      if (!connection || !terminalIdRef.current) {
         enqueuePendingTerminalInput({
           type: "data",
           data,
@@ -750,7 +750,7 @@ export function TerminalPane({
     },
     [
       clearPendingModifiers,
-      client,
+      connection,
       dispatchTerminalInputEntry,
       modifiers,
       sendTerminalKey,
@@ -769,15 +769,15 @@ export function TerminalPane({
           isWorkspaceFocused: isTerminalPresented,
           isPaneFocused,
           isAppActivelyVisible,
-          isClientReady: client !== null,
+          isConnectionReady: connection !== null,
           isConnected,
           isRendererReady: isTerminalRendererReady,
         },
       });
       let sent = false;
-      if (client && terminalId && claim.shouldSend) {
+      if (connection && terminalId && claim.shouldSend) {
         lastSentTerminalSizeRef.current = input.size;
-        client.sendTerminalInput(terminalId, {
+        connection.sendTerminalInput(terminalId, {
           type: "resize",
           rows: input.size.rows,
           cols: input.size.cols,
@@ -872,13 +872,13 @@ export function TerminalPane({
   }, []);
   const handleTerminalPasteImage = useCallback(
     async (image: TerminalClipboardImage): Promise<string | null> => {
-      if (!client || !isConnected) {
+      if (!connection || !isConnected) {
         toast.error(t("workspace.terminal.hostDisconnected"));
         return null;
       }
 
       try {
-        const result = await client.uploadFile({
+        const result = await connection.uploadFile({
           fileName: `clipboard-image.${image.fileExtension}`,
           mimeType: image.mimeType,
           bytes: image.bytes,
@@ -899,7 +899,7 @@ export function TerminalPane({
         return null;
       }
     },
-    [client, isConnected, t, toast],
+    [connection, isConnected, t, toast],
   );
   const handleTerminalPasteError = useCallback(
     (reason: TerminalPasteErrorReason) => {
@@ -922,7 +922,7 @@ export function TerminalPane({
       if (resolution.kind === "resolved") {
         return resolution.value.kind === "file" ? resolution.value.target : null;
       }
-      if (!client) {
+      if (!connection) {
         return null;
       }
       try {
@@ -931,13 +931,13 @@ export function TerminalPane({
           token: resolution.token,
           target: resolution.target,
           workspaceRoot: cwd,
-          getDirectorySuggestions: (input) => client.getDirectorySuggestions(input),
+          getDirectorySuggestions: (input) => connection.getDirectorySuggestions(input),
         });
       } catch {
         return null;
       }
     },
-    [client, cwd],
+    [connection, cwd],
   );
   const handleOpenLocalFileLink = useCallback(
     (target: TerminalLocalFileLinkTarget, disposition: OpenFileDisposition) => {
@@ -1078,7 +1078,7 @@ export function TerminalPane({
     terminalStreamKey,
   });
 
-  if (!client || !isConnected) {
+  if (!connection || !isConnected) {
     return (
       <div className="flex flex-1 items-center justify-center px-4">
         <span className="text-center text-sm" style={mutedTextStyle}>

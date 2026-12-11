@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { DirectoryTransactionOwner, type DirectorySourceToken } from "./transaction";
 
 const epoch = (connectionEpoch: number): DirectorySourceToken => ({
-  clientGeneration: 1,
+  connectionGeneration: 1,
   connectionEpoch,
 });
 

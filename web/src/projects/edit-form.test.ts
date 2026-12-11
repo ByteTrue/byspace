@@ -65,7 +65,7 @@ describe("project edit form model", () => {
     });
   });
 
-  it("keeps a URL client-side and leaves the preview on the current icon", () => {
+  it("keeps a URL in the app and leaves the preview on the current icon", () => {
     const model = openProjectEditForm(derivedName);
 
     model.setImageUrl("  https://example.com  ");

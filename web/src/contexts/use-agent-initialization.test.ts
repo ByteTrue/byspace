@@ -13,7 +13,7 @@ import {
 const serverId = "server-1";
 const agentId = "agent-1";
 
-class FakeDaemonClient {
+class FakeDaemonConnection {
   readonly refreshedAgentIds: string[] = [];
 
   async refreshAgent(requestedAgentId: string): Promise<void> {
@@ -50,9 +50,9 @@ afterEach(() => {
 
 describe("ensureAgentIsInitialized", () => {
   it("catches up after loaded authoritative history", () => {
-    const client = new FakeDaemonClient();
+    const connection = new FakeDaemonConnection();
     const runtime = new FakeTimelineRuntime();
-    useSessionStore.getState().initializeSession(serverId, client as never);
+    useSessionStore.getState().initializeSession(serverId, connection as never);
     useSessionStore
       .getState()
       .setAgentTimelineCursor(
@@ -64,7 +64,7 @@ describe("ensureAgentIsInitialized", () => {
     void ensureAgentIsInitialized({
       serverId,
       agentId,
-      client: client as never,
+      connection: connection as never,
       runtime,
       setAgentInitializing: bindSetAgentInitializing(),
     });
@@ -85,14 +85,14 @@ describe("ensureAgentIsInitialized", () => {
   });
 
   it("requests a bounded projected tail when no authoritative cursor is available", () => {
-    const client = new FakeDaemonClient();
+    const connection = new FakeDaemonConnection();
     const runtime = new FakeTimelineRuntime();
-    useSessionStore.getState().initializeSession(serverId, client as never);
+    useSessionStore.getState().initializeSession(serverId, connection as never);
 
     void ensureAgentIsInitialized({
       serverId,
       agentId,
-      client: client as never,
+      connection: connection as never,
       runtime,
       setAgentInitializing: bindSetAgentInitializing(),
     });
@@ -112,7 +112,7 @@ describe("ensureAgentIsInitialized", () => {
   });
 
   it("requests a bounded projected tail after restoring painted replica items", () => {
-    const client = new FakeDaemonClient();
+    const connection = new FakeDaemonConnection();
     const runtime = new FakeTimelineRuntime();
     useSessionStore.getState().initializeSession(serverId, null);
     useSessionStore.getState().applyAgentTimelineResponseState(serverId, agentId, {
@@ -129,13 +129,13 @@ describe("ensureAgentIsInitialized", () => {
       older: "none",
       newer: false,
       synchronized: false,
-      acknowledgedClientMessageIds: [],
+      acknowledgedOptimisticMessageIds: [],
     });
 
     void ensureAgentIsInitialized({
       serverId,
       agentId,
-      client: client as never,
+      connection: connection as never,
       runtime,
       setAgentInitializing: bindSetAgentInitializing(),
     });
@@ -154,7 +154,7 @@ describe("ensureAgentIsInitialized", () => {
   });
 
   it("catches up after the restored canonical replica range", () => {
-    const client = new FakeDaemonClient();
+    const connection = new FakeDaemonConnection();
     const runtime = new FakeTimelineRuntime();
     useSessionStore.getState().initializeSession(serverId, null);
     useSessionStore.getState().applyAgentTimelineResponseState(serverId, agentId, {
@@ -172,13 +172,13 @@ describe("ensureAgentIsInitialized", () => {
       older: "available",
       newer: false,
       synchronized: true,
-      acknowledgedClientMessageIds: [],
+      acknowledgedOptimisticMessageIds: [],
     });
 
     void ensureAgentIsInitialized({
       serverId,
       agentId,
-      client: client as never,
+      connection: connection as never,
       runtime,
       setAgentInitializing: bindSetAgentInitializing(),
     });
@@ -200,14 +200,14 @@ describe("ensureAgentIsInitialized", () => {
 
   it("times out initialization after 65 seconds", async () => {
     vi.useFakeTimers();
-    const client = new FakeDaemonClient();
+    const connection = new FakeDaemonConnection();
     const runtime = new FakeTimelineRuntime();
-    useSessionStore.getState().initializeSession(serverId, client as never);
+    useSessionStore.getState().initializeSession(serverId, connection as never);
 
     const promise = ensureAgentIsInitialized({
       serverId,
       agentId,
-      client: client as never,
+      connection: connection as never,
       runtime,
       setAgentInitializing: bindSetAgentInitializing(),
     });
@@ -227,16 +227,16 @@ describe("ensureAgentIsInitialized", () => {
 
   it("refreshes the initialization timeout after paged catch-up progress", async () => {
     vi.useFakeTimers();
-    const client = new FakeDaemonClient();
+    const connection = new FakeDaemonConnection();
     const runtime = new FakeTimelineRuntime();
-    useSessionStore.getState().initializeSession(serverId, client as never);
+    useSessionStore.getState().initializeSession(serverId, connection as never);
     const setAgentInitializing = bindSetAgentInitializing();
     const key = getInitKey(serverId, agentId);
 
     const promise = ensureAgentIsInitialized({
       serverId,
       agentId,
-      client: client as never,
+      connection: connection as never,
       runtime,
       setAgentInitializing,
     });
@@ -262,19 +262,19 @@ describe("ensureAgentIsInitialized", () => {
 
 describe("refreshAgent", () => {
   it("fetches a bounded projected tail after refreshing the agent", async () => {
-    const client = new FakeDaemonClient();
+    const connection = new FakeDaemonConnection();
     const runtime = new FakeTimelineRuntime();
-    useSessionStore.getState().initializeSession(serverId, client as never);
+    useSessionStore.getState().initializeSession(serverId, connection as never);
 
     await refreshAgent({
       serverId,
       agentId,
-      client: client as never,
+      connection: connection as never,
       runtime,
       setAgentInitializing: bindSetAgentInitializing(),
     });
 
-    expect(client.refreshedAgentIds).toEqual([agentId]);
+    expect(connection.refreshedAgentIds).toEqual([agentId]);
     expect(runtime.requests).toEqual([
       {
         serverId,

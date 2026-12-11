@@ -3,7 +3,7 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import { buildHostWorkspaceRoute } from "@/utils/host-routes";
 import { expect, test, type Page } from "../support/fixtures";
-import { connectSeedClient, type SeededWorkspace } from "../support/helpers/seed-client";
+import { connectSeedConnection, type SeededWorkspace } from "../support/helpers/seed-connection";
 import { getServerId } from "../support/helpers/server-id";
 import { waitForWorkspaceTabsVisible } from "../support/helpers/workspace-tabs";
 
@@ -56,15 +56,15 @@ async function seedBySpaceWorkspaceWithOpenCodeSession(): Promise<OpenCodeImport
   const response = `BYSPACE_OPENCODE_IMPORT_E2E_OK_${randomUUID().slice(0, 8)}`;
   const prompt = `Do not use tools. Reply with exactly: ${response}`;
   const providerHandleId = await launchOpenCodeSessionInWorkspace(BYSPACE_REPO_PATH, prompt);
-  const client = await connectSeedClient();
+  const connection = await connectSeedConnection();
   try {
-    const createdWorkspace = await client.createWorkspace({
+    const createdWorkspace = await connection.createWorkspace({
       source: { kind: "directory", path: BYSPACE_REPO_PATH },
     });
     if (!createdWorkspace.workspace) {
       throw new Error(createdWorkspace.error ?? `Failed to create workspace ${BYSPACE_REPO_PATH}`);
     }
-    const descriptor = (await client.listProjects()).projects.find(
+    const descriptor = (await connection.listProjects()).projects.find(
       (project) => project.projectId === createdWorkspace.workspace?.projectId,
     );
     const projectKey = descriptor?.projectKey;
@@ -76,7 +76,7 @@ async function seedBySpaceWorkspaceWithOpenCodeSession(): Promise<OpenCodeImport
       response,
       providerHandleId,
       workspace: {
-        client,
+        connection,
         repoPath: BYSPACE_REPO_PATH,
         workspaceId: createdWorkspace.workspace.id,
         workspaceName: createdWorkspace.workspace.name,
@@ -85,12 +85,12 @@ async function seedBySpaceWorkspaceWithOpenCodeSession(): Promise<OpenCodeImport
         projectKey,
         projectDisplayName: createdWorkspace.workspace.projectDisplayName,
         cleanup: async () => {
-          await client.close().catch(() => undefined);
+          await connection.close().catch(() => undefined);
         },
       },
     };
   } catch (error) {
-    await client.close().catch(() => undefined);
+    await connection.close().catch(() => undefined);
     throw error;
   }
 }
@@ -207,7 +207,7 @@ async function waitForImportableOpenCodeSession(
 async function findImportableOpenCodeSession(
   scenario: OpenCodeImportScenario,
 ): Promise<ImportableOpenCodeSession | null> {
-  const sessions = await scenario.workspace.client.fetchRecentProviderSessions({
+  const sessions = await scenario.workspace.connection.fetchRecentProviderSessions({
     cwd: scenario.workspace.repoPath,
     providers: ["opencode"],
     limit: 5,

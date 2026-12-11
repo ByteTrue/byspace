@@ -1,4 +1,4 @@
-import type { DaemonClient } from "@/client/daemon-client";
+import type { DaemonConnection } from "@/daemon/daemon-connection";
 import { workspaceLabelKey, type WorkspaceLabelDefinition } from "@/protocol/workspace-labels";
 import { useMemo } from "react";
 import { create } from "zustand";
@@ -130,7 +130,7 @@ export function selectWorkspaceLabelDefinitions(input: {
 const EMPTY_LABEL_DEFINITIONS: readonly WorkspaceLabelDefinition[] = [];
 
 interface HostConnection {
-  client: DaemonClient;
+  connection: DaemonConnection;
   replica: HostWorkspaceLabelReplica;
   unsubscribe: () => void;
 }
@@ -139,13 +139,13 @@ class WorkspaceLabelsController {
   private readonly replicas = new Map<string, HostWorkspaceLabelReplica>();
   private readonly connections = new Map<string, HostConnection>();
 
-  async connect(input: { serverId: string; client: DaemonClient }): Promise<void> {
+  async connect(input: { serverId: string; connection: DaemonConnection }): Promise<void> {
     this.disconnect(input.serverId);
     const replica = this.replicas.get(input.serverId) ?? new HostWorkspaceLabelReplica();
     this.replicas.set(input.serverId, replica);
 
     let connection: HostConnection | undefined;
-    const unsubscribe = input.client.on("workspace.label.update", (message) => {
+    const unsubscribe = input.connection.on("workspace.label.update", (message) => {
       if (this.connections.get(input.serverId) !== connection) return;
       if (!replica.applyUpdate(message)) {
         void this.refresh(input.serverId).catch(() => undefined);
@@ -153,7 +153,7 @@ class WorkspaceLabelsController {
       }
       this.publish(input.serverId, replica, "online", null);
     });
-    connection = { client: input.client, replica, unsubscribe };
+    connection = { connection: input.connection, replica, unsubscribe };
     this.connections.set(input.serverId, connection);
     await this.refresh(input.serverId);
   }
@@ -171,7 +171,7 @@ class WorkspaceLabelsController {
     label: WorkspaceLabelDefinition;
     assigned: boolean;
   }) {
-    return this.mutate(input.serverId, (client) => client.setWorkspaceLabel(input));
+    return this.mutate(input.serverId, (connection) => connection.setWorkspaceLabel(input));
   }
 
   async update(input: {
@@ -180,22 +180,24 @@ class WorkspaceLabelsController {
     newName?: string;
     color?: WorkspaceLabelDefinition["color"];
   }) {
-    return this.mutate(input.serverId, (client) => client.updateWorkspaceLabel(input));
+    return this.mutate(input.serverId, (connection) => connection.updateWorkspaceLabel(input));
   }
 
   async delete(input: { serverId: string; name: string }) {
-    return this.mutate(input.serverId, (client) => client.deleteWorkspaceLabel(input));
+    return this.mutate(input.serverId, (connection) => connection.deleteWorkspaceLabel(input));
   }
 
   async inspectDelete(input: { serverId: string; name: string }) {
-    return this.mutate(input.serverId, (client) => client.inspectWorkspaceLabelDelete(input));
+    return this.mutate(input.serverId, (connection) =>
+      connection.inspectWorkspaceLabelDelete(input),
+    );
   }
 
   private async refresh(serverId: string): Promise<void> {
     const connection = this.connections.get(serverId);
     if (!connection) return;
     try {
-      const payload = await connection.client.listWorkspaceLabels({
+      const payload = await connection.connection.listWorkspaceLabels({
         subscriptionId: `workspace-labels:${serverId}`,
         sync: connection.replica.snapshot().cursor,
       });
@@ -214,11 +216,14 @@ class WorkspaceLabelsController {
     }
   }
 
-  private async mutate<T>(serverId: string, operation: (client: DaemonClient) => Promise<T>) {
+  private async mutate<T>(
+    serverId: string,
+    operation: (connection: DaemonConnection) => Promise<T>,
+  ) {
     const connection = this.connections.get(serverId);
     if (!connection) throw new Error(i18n.t("workspaceLabels.manage.offline"));
     try {
-      return await operation(connection.client);
+      return await operation(connection.connection);
     } catch (error) {
       await this.refresh(serverId).catch(() => undefined);
       throw error;

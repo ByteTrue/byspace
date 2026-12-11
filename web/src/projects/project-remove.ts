@@ -1,4 +1,4 @@
-import type { DaemonClient } from "@/client/daemon-client";
+import type { DaemonConnection } from "@/daemon/daemon-connection";
 export interface ProjectRemoveTarget {
   serverId: string;
   projectId: string;
@@ -9,22 +9,26 @@ export type ProjectRemoveOutcome =
   | { kind: "host_disconnected"; serverIds: string[] }
   | { kind: "failed"; serverIds: string[] };
 
-type ProjectRemoveClient = Pick<DaemonClient, "removeProject">;
+type ProjectRemoveConnection = Pick<DaemonConnection, "removeProject">;
 
 export async function removeProjectFromHosts(input: {
   targets: readonly ProjectRemoveTarget[];
-  getClient: (serverId: string) => ProjectRemoveClient | null;
+  getDaemonConnection: (serverId: string) => ProjectRemoveConnection | null;
 }): Promise<ProjectRemoveOutcome> {
-  const clients: Array<{ serverId: string; projectId: string; client: ProjectRemoveClient }> = [];
+  const connections: Array<{
+    serverId: string;
+    projectId: string;
+    connection: ProjectRemoveConnection;
+  }> = [];
   const disconnectedServerIds: string[] = [];
 
   for (const target of input.targets) {
-    const client = input.getClient(target.serverId);
-    if (!client) {
+    const connection = input.getDaemonConnection(target.serverId);
+    if (!connection) {
       disconnectedServerIds.push(target.serverId);
       continue;
     }
-    clients.push({ serverId: target.serverId, projectId: target.projectId, client });
+    connections.push({ serverId: target.serverId, projectId: target.projectId, connection });
   }
 
   if (disconnectedServerIds.length > 0) {
@@ -32,14 +36,14 @@ export async function removeProjectFromHosts(input: {
   }
 
   const results = await Promise.allSettled(
-    clients.map(async ({ client, projectId }) => {
-      await client.removeProject(projectId);
+    connections.map(async ({ connection, projectId }) => {
+      await connection.removeProject(projectId);
     }),
   );
   const failedServerIds: string[] = [];
   for (const [index, result] of results.entries()) {
     if (result.status === "rejected") {
-      const failed = clients[index];
+      const failed = connections[index];
       if (failed) {
         failedServerIds.push(failed.serverId);
       }
@@ -50,5 +54,5 @@ export async function removeProjectFromHosts(input: {
     return { kind: "failed", serverIds: failedServerIds };
   }
 
-  return { kind: "removed", serverIds: clients.map((entry) => entry.serverId) };
+  return { kind: "removed", serverIds: connections.map((entry) => entry.serverId) };
 }

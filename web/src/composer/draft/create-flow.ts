@@ -16,7 +16,7 @@ import type { PendingMessageSubmission } from "@/composer/submission/model";
 const EMPTY_STREAM_ITEMS: StreamItem[] = [];
 
 interface CreateAttempt {
-  clientMessageId: string;
+  optimisticMessageId: string;
   text: string;
   timestamp: Date;
   images?: UserMessageImageAttachment[];
@@ -153,7 +153,7 @@ export function useDraftAgentCreateFlow<TDraftAgent, TCreateResult>({
 
     return [
       createUserMessage({
-        clientMessageId: machine.attempt.clientMessageId,
+        optimisticMessageId: machine.attempt.optimisticMessageId,
         text: machine.attempt.text,
         timestamp: machine.attempt.timestamp,
         images: machine.attempt.images,
@@ -165,7 +165,7 @@ export function useDraftAgentCreateFlow<TDraftAgent, TCreateResult>({
     if (machine.tag !== "creating") return [];
     return [
       {
-        clientMessageId: machine.attempt.clientMessageId,
+        optimisticMessageId: machine.attempt.optimisticMessageId,
       },
     ];
   }, [machine]);
@@ -214,7 +214,7 @@ export function useDraftAgentCreateFlow<TDraftAgent, TCreateResult>({
             pendingServerId,
             createResult.agentId,
             createUserMessage({
-              clientMessageId: attempt.clientMessageId,
+              optimisticMessageId: attempt.optimisticMessageId,
               text: attempt.text,
               timestamp: attempt.timestamp,
               images: attempt.images,
@@ -285,7 +285,7 @@ export function useDraftAgentCreateFlow<TDraftAgent, TCreateResult>({
       }
 
       const attempt: CreateAttempt = {
-        clientMessageId: generateMessageId(),
+        optimisticMessageId: generateMessageId(),
         text: trimmedPrompt,
         timestamp: new Date(),
         ...(images && images.length > 0 ? { images } : {}),
@@ -297,7 +297,7 @@ export function useDraftAgentCreateFlow<TDraftAgent, TCreateResult>({
         draftId,
         serverId: pendingServerId,
         agentId: null,
-        clientMessageId: attempt.clientMessageId,
+        optimisticMessageId: attempt.optimisticMessageId,
         text: attempt.text,
         timestamp: attempt.timestamp.getTime(),
         ...(attempt.images && attempt.images.length > 0 ? { images: attempt.images } : {}),

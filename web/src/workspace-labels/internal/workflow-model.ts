@@ -313,7 +313,7 @@ export class WorkspaceLabelManagerModel extends ObservableModel {
 /**
  * One phrasing for a failed label mutation, wherever the failure surfaces.
  *
- * The client appends the correlation it failed on — `requestType=… code=…` — to every RPC error,
+ * The app appends the correlation it failed on — `requestType=… code=…` — to every RPC error,
  * which is what a log wants and not what a user reads under a name field. The fields are on the
  * error too, so the suffix is removed by identity rather than by guessing at the format.
  */

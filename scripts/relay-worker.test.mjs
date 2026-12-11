@@ -168,14 +168,14 @@ test("the deploy workflow publishes both channels to the Go Worker", () => {
 //
 // Retiring it is what makes the split unrepeatable: with no adapter there is nothing for a future
 // workflow branch or a manual `wrangler deploy` to publish back onto a production hostname.
-test("the TypeScript relay package is retired and E2EE lives in web/src/client", () => {
+test("the TypeScript relay package is retired and E2EE lives in web/src/daemon", () => {
   assert.ok(
     !existsSync(path.join(root, "packages/relay")),
-    "packages/relay is back; the Go Worker is the only relay and E2EE lives in web/src/client",
+    "packages/relay is back; the Go Worker is the only relay and E2EE lives in web/src/daemon",
   );
   assert.ok(
-    existsSync(path.join(root, "web/src/client/e2ee/encrypted-channel.ts")),
-    "e2ee primitives stay in web/src/client",
+    existsSync(path.join(root, "web/src/daemon/e2ee/encrypted-channel.ts")),
+    "e2ee primitives stay in web/src/daemon",
   );
 });
 

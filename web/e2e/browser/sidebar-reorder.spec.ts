@@ -3,7 +3,7 @@ import { expect, test } from "../support/fixtures";
 import { gotoAppShell } from "../support/helpers/app";
 import { projectEquivalenceViewKey } from "../support/helpers/project-view-key";
 import { getServerId } from "../support/helpers/server-id";
-import { seedWorkspace } from "../support/helpers/seed-client";
+import { seedWorkspace } from "../support/helpers/seed-connection";
 import { waitForSidebarHydration } from "../support/helpers/workspace-ui";
 
 async function rowTestIds(rows: Locator) {
@@ -64,8 +64,8 @@ test("projects and pinned workspaces reorder with an immediate mouse drag", asyn
     );
 
     const firstWorkspaceTestId = `sidebar-workspace-row-${getServerId()}:${firstProject.workspaceId}`;
-    await firstProject.client.setWorkspacePinned(firstProject.workspaceId, true);
-    await secondProject.client.setWorkspacePinned(secondProject.workspaceId, true);
+    await firstProject.connection.setWorkspacePinned(firstProject.workspaceId, true);
+    await secondProject.connection.setWorkspacePinned(secondProject.workspaceId, true);
     const secondProjectWorkspaceTestId = `sidebar-workspace-row-${getServerId()}:${secondProject.workspaceId}`;
     await quickDragFirstRowAfterSecond(
       page.locator(

@@ -15,7 +15,7 @@ import {
   userPagesUntilAssistantImageRenders,
 } from "../support/helpers/assistant-images";
 import { expectAgentReadyToInterrupt } from "../support/helpers/agent-stream";
-import { seedWorkspace, type SeededWorkspace } from "../support/helpers/seed-client";
+import { seedWorkspace, type SeededWorkspace } from "../support/helpers/seed-connection";
 
 const test = base.extend<{ imageWorkspace: SeededWorkspace }>({
   imageWorkspace: async ({ page: _page }, provide) => {
@@ -39,7 +39,7 @@ test("switching between settled agent tabs keeps a real assistant PNG rendered",
   });
   const imageAgent = await createSettledMockAgent(workspace, "Image timeline");
   const otherAgent = await createSettledMockAgent(workspace, "Other timeline");
-  await emitSettledAssistantImage(workspace.client, imageAgent, image);
+  await emitSettledAssistantImage(workspace.connection, imageAgent, image);
 
   await openExistingImageAgentTabs(page, { imageAgent, otherAgent });
   await expectAssistantImageRendered(page, image);
@@ -56,7 +56,7 @@ test("opens a timeline image in a zoomable lightbox", async ({
     fileName: "zoomable-timeline-image.png",
   });
   const imageAgent = await createSettledMockAgent(workspace, "Zoomable image timeline");
-  await emitSettledAssistantImage(workspace.client, imageAgent, image);
+  await emitSettledAssistantImage(workspace.connection, imageAgent, image);
   await openAssistantImageTimeline(page, imageAgent);
   await expectAssistantImageRendered(page, image);
 
@@ -85,7 +85,7 @@ test("opens a timeline image in a zoomable lightbox", async ({
     .poll(async () => Math.round((await transformedContent.boundingBox())?.width ?? 0))
     .toBe(Math.round(initialBox!.width));
 
-  await workspace.client.sendAgentMessage(
+  await workspace.connection.sendAgentMessage(
     imageAgent.id,
     "Stay running while the assistant image lightbox is closed.",
   );
@@ -106,8 +106,8 @@ test("reloading a timeline anchors near-tail assistant image growth", async ({
     fileName: "reload-geometry-image.png",
   });
   const imageAgent = await createSettledMockAgent(workspace, "Reload image geometry");
-  await emitSettledAssistantImage(workspace.client, imageAgent, image);
-  await appendSettledTimelineTurns(workspace.client, imageAgent, 3);
+  await emitSettledAssistantImage(workspace.connection, imageAgent, image);
+  await appendSettledTimelineTurns(workspace.connection, imageAgent, 3);
 
   await page.addInitScript(
     ({ accessibleName }) => {
@@ -231,8 +231,8 @@ test("a real assistant PNG remains reachable through pagination and remount", as
     fileName: "paginated-assistant-preview.png",
   });
   const imageAgent = await createSettledMockAgent(workspace, "Paginated image timeline");
-  await emitSettledAssistantImage(workspace.client, imageAgent, image);
-  await appendSettledTimelineTurns(workspace.client, imageAgent, 40);
+  await emitSettledAssistantImage(workspace.connection, imageAgent, image);
+  await appendSettledTimelineTurns(workspace.connection, imageAgent, 40);
 
   await openAssistantImageTimeline(page, imageAgent);
   await expectAssistantImageNotMounted(page, image);
@@ -250,7 +250,7 @@ test("a near-10 MiB real assistant PNG renders and the app remains responsive", 
     fileName: "large-assistant-preview.png",
   });
   const imageAgent = await createSettledMockAgent(workspace, "Large image timeline");
-  await emitSettledAssistantImage(workspace.client, imageAgent, image);
+  await emitSettledAssistantImage(workspace.connection, imageAgent, image);
 
   await openAssistantImageTimeline(page, imageAgent);
   await expectAssistantImageRendered(page, image);

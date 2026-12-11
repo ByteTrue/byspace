@@ -74,7 +74,7 @@ func DeriveSharedKey(secretKey, peerPublicKey [KeySize]byte) (SharedKey, error) 
 }
 
 // Encrypt seals plaintext using XSalsa20-Poly1305 with a random 24-byte nonce.
-// Output format matches web/src/client/e2ee/crypto.ts: [nonce (24 bytes)][ciphertext...].
+// Output format matches web/src/daemon/e2ee/crypto.ts: [nonce (24 bytes)][ciphertext...].
 func Encrypt(sharedKey SharedKey, plaintext []byte) ([]byte, error) {
 	var nonce [NonceSize]byte
 	if _, err := io.ReadFull(rand.Reader, nonce[:]); err != nil {

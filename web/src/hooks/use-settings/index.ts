@@ -6,8 +6,8 @@ import type { AppLanguage } from "@/i18n/locales";
 import {
   APP_SETTINGS_KEY,
   APP_SETTINGS_QUERY_KEY,
+  DEFAULT_SETTINGS,
   DEFAULT_APP_SETTINGS,
-  DEFAULT_CLIENT_SETTINGS,
   DEFAULT_CODE_FONT_SIZE,
   DEFAULT_CONTENT_FONT_SIZE,
   DEFAULT_TERMINAL_SCROLLBACK_LINES,
@@ -46,8 +46,8 @@ import {
 
 export {
   APP_SETTINGS_KEY,
+  DEFAULT_SETTINGS,
   DEFAULT_APP_SETTINGS,
-  DEFAULT_CLIENT_SETTINGS,
   DEFAULT_CODE_FONT_SIZE,
   DEFAULT_CONTENT_FONT_SIZE,
   DEFAULT_TERMINAL_SCROLLBACK_LINES,
@@ -86,12 +86,12 @@ export type {
 /**
  * Split a `Settings` patch into the part the app owns. The two halves persist to different
  * places (localStorageAsync vs the Electron settings bridge), and the app's half is exactly the
- * key set of `DEFAULT_CLIENT_SETTINGS` — reading the keys off it means a new app setting
+ * key set of `DEFAULT_APP_SETTINGS` — reading the keys off it means a new app setting
  * flows through here without anyone remembering to widen a hand-written list.
  */
 function pickDefinedAppSettings(updates: Partial<Settings>): Partial<AppSettings> {
   const appUpdates: Partial<AppSettings> = {};
-  for (const key of Object.keys(DEFAULT_CLIENT_SETTINGS) as (keyof AppSettings)[]) {
+  for (const key of Object.keys(DEFAULT_APP_SETTINGS) as (keyof AppSettings)[]) {
     const value = updates[key];
     if (value !== undefined) {
       Object.assign(appUpdates, { [key]: value });
@@ -145,7 +145,7 @@ export function useAppSettings(): UseAppSettingsReturn {
 
   const resetSettings = useCallback(async () => {
     try {
-      const next = { ...DEFAULT_CLIENT_SETTINGS };
+      const next = { ...DEFAULT_APP_SETTINGS };
       queryClient.setQueryData<AppSettings>(APP_SETTINGS_QUERY_KEY, next);
       await localStorageAsync.setItem(APP_SETTINGS_KEY, JSON.stringify(next));
     } catch (err) {
@@ -189,7 +189,7 @@ export function useSettings<TSelected>(
   }, [appSettings]);
 
   const settings = {
-    ...DEFAULT_APP_SETTINGS,
+    ...DEFAULT_SETTINGS,
     ...appSettings.settings,
     manageBuiltInDaemon: false,
     releaseChannel: "stable" as ReleaseChannel,

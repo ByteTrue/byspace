@@ -3,9 +3,9 @@ import {
   defineForgeFacts,
   defineNativeFallbackCheck,
   GITEA_FAMILY_URL_GRAMMAR,
-  type ClientForgeLogicModule,
+  type AppForgeLogicModule,
   type MergeCapability,
-} from "@/git/client-forge-module";
+} from "@/git/app-forge-module";
 import type { CheckoutPrMergeMethod } from "@/protocol/messages";
 import { CHECK_TRAIT_WARNING } from "@/protocol/check-traits";
 import { mapGiteaCommitState } from "@/protocol/gitea-status";
@@ -59,4 +59,4 @@ export const giteaForgeLogic = {
       }),
     ],
   }),
-} satisfies ClientForgeLogicModule<GiteaMergeFacts>;
+} satisfies AppForgeLogicModule<GiteaMergeFacts>;

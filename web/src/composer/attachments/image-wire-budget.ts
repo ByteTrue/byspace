@@ -17,7 +17,7 @@ export interface InlineImagePayload {
   mimeType: string;
 }
 
-export interface ImageBudgetUploadClient {
+export interface ImageBudgetUploadConnection {
   uploadFile: (input: { fileName: string; mimeType: string; bytes: Uint8Array }) => Promise<{
     requestId: string;
     file: UploadedFileAttachment | null;
@@ -89,7 +89,7 @@ export function selectInlineImages(input: {
  * the relay frame limit) is the floor; this path is the improvement.
  */
 export async function enforceImageWireBudget(input: {
-  client: ImageBudgetUploadClient;
+  connection: ImageBudgetUploadConnection;
   text: string;
   images: InlineImagePayload[];
   attachments: AgentAttachment[];
@@ -128,7 +128,7 @@ export async function enforceImageWireBudget(input: {
       continue;
     }
     try {
-      const response = await input.client.uploadFile({
+      const response = await input.connection.uploadFile({
         fileName: fileNames?.[index] || defaultImageFileName(image.mimeType),
         mimeType: image.mimeType,
         bytes: base64ToBytes(image.data),

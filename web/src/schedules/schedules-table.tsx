@@ -9,7 +9,7 @@ import { confirmDialog } from "@/utils/confirm-dialog";
 import { resolveScheduleTitle, scheduleProductName } from "@/schedules/schedule-format";
 import { ItemGroup } from "@/ui/item";
 
-/** A schedule plus the client-derived fields the row renders. */
+/** A schedule plus the app-derived fields the row renders. */
 export interface ScheduleRowView {
   schedule: AggregatedSchedule;
   targetLabel: string;

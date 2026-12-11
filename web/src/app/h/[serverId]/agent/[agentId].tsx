@@ -29,7 +29,7 @@ function HostAgentReadyRouteContent() {
   const agentId = typeof params.agentId === "string" ? params.agentId : "";
   const hosts = useHosts();
   const runtimeSnapshot = useHostRuntimeSnapshot(serverId);
-  const client = runtimeSnapshot?.client ?? null;
+  const connection = runtimeSnapshot?.daemonConnection ?? null;
   const connectionStatus = runtimeSnapshot?.connectionStatus ?? "connecting";
   const hostName = hosts.find((host) => host.serverId === serverId)?.label ?? serverId;
   const agentWorkspaceId = useSessionStore((state) => {
@@ -45,15 +45,20 @@ function HostAgentReadyRouteContent() {
       .catch(() => undefined);
   }, [agentId, agentWorkspaceId, serverId]);
   const shouldLookupAgent = Boolean(
-    serverId && agentId && client && connectionStatus === "online" && !agentWorkspaceId,
+    serverId && agentId && connection && connectionStatus === "online" && !agentWorkspaceId,
   );
   const lookupQuery = useFetchQuery({
-    queryKey: ["agentRouteResolution", serverId, agentId, runtimeSnapshot?.clientGeneration ?? 0],
+    queryKey: [
+      "agentRouteResolution",
+      serverId,
+      agentId,
+      runtimeSnapshot?.connectionGeneration ?? 0,
+    ],
     queryFn: async () => {
-      if (!client) {
-        throw new Error("Target host client is unavailable");
+      if (!connection) {
+        throw new Error("Target host connection is unavailable");
       }
-      const result = await client.fetchAgent({ agentId });
+      const result = await connection.fetchAgent({ agentId });
       return result?.agent?.workspaceId ?? null;
     },
     enabled: shouldLookupAgent,

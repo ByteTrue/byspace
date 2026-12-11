@@ -1,4 +1,4 @@
-import type { FileReadResult } from "@/client/daemon-client";
+import type { FileReadResult } from "@/daemon/daemon-connection";
 import { describe, expect, it } from "vitest";
 import { explorerFileFromReadResult } from "./read-result";
 

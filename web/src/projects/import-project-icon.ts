@@ -59,7 +59,7 @@ function iconCandidates(html: string, pageUrl: URL): URL[] {
   return candidates.slice(0, MAX_ICON_CANDIDATES);
 }
 
-/** Acquires a URL on the client and collapses it into the normal upload payload. */
+/** Acquires a URL in the app and collapses it into the normal upload payload. */
 export async function importProjectIconFromUrl(
   value: string,
   fetchIcon: FetchIcon = fetch,

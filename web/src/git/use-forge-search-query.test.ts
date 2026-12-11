@@ -26,7 +26,7 @@ describe("buildForgeSearchQueryOptions", () => {
   it("forwards kinds to the forge search request when specified", async () => {
     const requests: unknown[] = [];
     const query = buildForgeSearchQueryOptions({
-      client: {
+      connection: {
         async searchForge(options) {
           requests.push(options);
           return {
@@ -53,7 +53,7 @@ describe("buildForgeSearchQueryOptions", () => {
 
   it("interprets modern search payloads at the query boundary", async () => {
     const query = buildForgeSearchQueryOptions({
-      client: {
+      connection: {
         async searchForge() {
           return {
             items: [
@@ -87,11 +87,11 @@ describe("buildForgeSearchQueryOptions", () => {
     expect(result.authState).toBe("unauthenticated");
   });
 
-  it("invokes forge search bound to the client so this-dependent methods work", async () => {
-    const client = new ThisDependentSearchClient();
+  it("invokes forge search bound to the connection so this-dependent methods work", async () => {
+    const connection = new ThisDependentSearchConnection();
 
     const query = buildForgeSearchQueryOptions({
-      client,
+      connection,
       serverId: "server-1",
       cwd: "/repo",
       query: " 789 ",
@@ -101,11 +101,11 @@ describe("buildForgeSearchQueryOptions", () => {
     const result = await query.queryFn();
 
     expect(result.requestId).toBe("forge.search.request");
-    expect(client.requests).toEqual([{ cwd: "/repo", query: "789", limit: 20 }]);
+    expect(connection.requests).toEqual([{ cwd: "/repo", query: "789", limit: 20 }]);
   });
 });
 
-class ThisDependentSearchClient {
+class ThisDependentSearchConnection {
   readonly requests: unknown[] = [];
 
   private send(requestId: string, options: { cwd: string; query: string; limit?: number }) {

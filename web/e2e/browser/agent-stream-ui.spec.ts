@@ -179,13 +179,13 @@ test.describe("Agent stream UI", () => {
       initialPrompt: "emit 120 agent stream updates for scroll-away setup.",
     });
     try {
-      await agent.client.waitForFinish(agent.agentId, 30_000);
+      await agent.connection.waitForFinish(agent.agentId, 30_000);
       await openAgentRoute(page, {
         workspaceId: agent.workspaceId,
         agentId: agent.agentId,
       });
       await expectComposerVisible(page);
-      await agent.client.sendAgentMessage(agent.agentId, "Stream for scroll-away anchor test.");
+      await agent.connection.sendAgentMessage(agent.agentId, "Stream for scroll-away anchor test.");
       await expect(page.getByRole("button", { name: /stop|cancel/i }).first()).toBeVisible({
         timeout: 30_000,
       });
@@ -273,7 +273,7 @@ test.describe("Agent stream UI", () => {
       initialPrompt: "Stream enough content and tool calls for pane header controls.",
     });
     try {
-      await agent.client.waitForFinish(agent.agentId, 30_000);
+      await agent.connection.waitForFinish(agent.agentId, 30_000);
       await page.setViewportSize({ width: 1440, height: 900 });
       await openAgentRoute(page, {
         workspaceId: agent.workspaceId,
@@ -337,11 +337,14 @@ test.describe("Agent stream UI", () => {
       await expect(reasoningButtons.first()).toHaveAttribute("aria-expanded", "false");
 
       const collapsedReasoningCount = await reasoningButtons.count();
-      await agent.client.sendAgentMessage(agent.agentId, "Stream new reasoning after collapse.");
+      await agent.connection.sendAgentMessage(
+        agent.agentId,
+        "Stream new reasoning after collapse.",
+      );
       await expect.poll(() => reasoningButtons.count()).toBeGreaterThan(collapsedReasoningCount);
       await expect(reasoningButtons.first()).toHaveAttribute("aria-expanded", "false");
       await expect(reasoningButtons.last()).toHaveAttribute("aria-expanded", "true");
-      await agent.client.waitForFinish(agent.agentId, 30_000);
+      await agent.connection.waitForFinish(agent.agentId, 30_000);
 
       await waitForScrollableChat(page, {
         minScrollableDistance: SCROLL_AWAY_MIN_SCROLLABLE_DISTANCE,

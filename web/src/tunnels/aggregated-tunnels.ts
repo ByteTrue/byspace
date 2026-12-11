@@ -1,10 +1,10 @@
-import type { DaemonClient } from "@/client/daemon-client";
+import type { DaemonConnection } from "@/daemon/daemon-connection";
 import type { TunnelEntry } from "@/protocol/messages";
 
 export const tunnelsQueryBaseKey = ["tunnels"] as const;
 
 export interface TunnelRuntime {
-  getClient(serverId: string): Pick<DaemonClient, "listTunnels"> | null;
+  getDaemonConnection(serverId: string): Pick<DaemonConnection, "listTunnels"> | null;
   getSnapshot(serverId: string): { connectionStatus: string } | null | undefined;
 }
 
@@ -35,17 +35,19 @@ export async function fetchAggregatedTunnels(input: {
   runtime: TunnelRuntime;
 }): Promise<TunnelLoadState> {
   // Read each host's view once. The runtime publishes the connection status and
-  // the client separately, so two reads in one pass can disagree.
+  // the connection separately, so two reads in one pass can disagree.
   const views = input.hosts.map((host) => ({
     host,
     snapshot: input.runtime.getSnapshot(host.serverId),
-    client: input.runtime.getClient(host.serverId),
+    connection: input.runtime.getDaemonConnection(host.serverId),
   }));
 
   const hasAskableHost = views.some(
-    (view) => view.snapshot?.connectionStatus === "online" && view.client,
+    (view) => view.snapshot?.connectionStatus === "online" && view.connection,
   );
-  const hasSettlingHost = views.some((view) => isTunnelHostSettling(view.snapshot, view.client));
+  const hasSettlingHost = views.some((view) =>
+    isTunnelHostSettling(view.snapshot, view.connection),
+  );
 
   if (!hasAskableHost && hasSettlingHost) {
     return { status: "connecting" };
@@ -53,12 +55,12 @@ export async function fetchAggregatedTunnels(input: {
 
   const results = await Promise.all(
     views.map(async (view) => {
-      if (!view.client) return null;
+      if (!view.connection) return null;
       if (view.snapshot?.connectionStatus !== "online") {
         return null;
       }
       try {
-        const response = await view.client.listTunnels();
+        const response = await view.connection.listTunnels();
         return response.entries.map((entry) =>
           Object.assign(entry, {
             serverId: view.host.serverId,
@@ -89,8 +91,8 @@ export async function fetchAggregatedTunnels(input: {
  * A host whose answer is still coming, so the aggregate must not treat its
  * silence as "no tunnels".
  *
- * The runtime publishes a host's connection status and its client in separate
- * ticks: the status can already read "online" while the client has not been
+ * The runtime publishes a host's connection status and its connection in separate
+ * ticks: the status can already read "online" while the connection has not been
  * attached to the snapshot yet. Reading that window as an answer caches an
  * empty list, and because the query key is built from the connection statuses,
  * the settled key never changes again — the list stays empty until a reload
@@ -99,7 +101,7 @@ export async function fetchAggregatedTunnels(input: {
  */
 function isTunnelHostSettling(
   snapshot: { connectionStatus: string } | null | undefined,
-  client: unknown,
+  connection: unknown,
 ): boolean {
   if (!snapshot) {
     return true;
@@ -107,5 +109,5 @@ function isTunnelHostSettling(
   if (snapshot.connectionStatus === "connecting" || snapshot.connectionStatus === "idle") {
     return true;
   }
-  return snapshot.connectionStatus === "online" && !client;
+  return snapshot.connectionStatus === "online" && !connection;
 }

@@ -1,10 +1,13 @@
-import type { DaemonClient } from "@/client/daemon-client";
+import type { DaemonConnection } from "@/daemon/daemon-connection";
 import type { ChiefRuntimeStatus, ChiefTriggerAction } from "@/protocol/messages";
 import { create } from "zustand";
 
 export type ChiefStatusPayload = ChiefRuntimeStatus;
 
-export type ChiefDaemonClient = Pick<DaemonClient, "getChiefStatus" | "triggerChief" | "on">;
+export type ChiefDaemonConnection = Pick<
+  DaemonConnection,
+  "getChiefStatus" | "triggerChief" | "on"
+>;
 
 export interface ChiefServerStatusState {
   status: ChiefRuntimeStatus | null;
@@ -77,15 +80,15 @@ export function getChiefServerState(
 
 export async function refreshChiefStatus(
   serverId: string,
-  client: ChiefDaemonClient | null,
+  connection: ChiefDaemonConnection | null,
 ): Promise<ChiefRuntimeStatus | null> {
-  if (!client) {
+  if (!connection) {
     return null;
   }
   const store = useChiefStore.getState();
   store.setServerLoading(serverId, true);
   try {
-    const response = await client.getChiefStatus();
+    const response = await connection.getChiefStatus();
     store.setServerStatus(serverId, response.status, response.error ?? null);
     return response.status;
   } catch (err) {
@@ -104,17 +107,17 @@ export interface ChiefTriggerResult {
 
 export async function triggerChiefAction(
   serverId: string,
-  client: ChiefDaemonClient | null,
+  connection: ChiefDaemonConnection | null,
   action: ChiefTriggerAction,
 ): Promise<ChiefTriggerResult> {
-  if (!client) {
+  if (!connection) {
     return { accepted: false, error: "Not connected" };
   }
-  const res = await client.triggerChief({ action });
+  const res = await connection.triggerChief({ action });
   if (res.status) {
     useChiefStore.getState().setServerStatus(serverId, res.status, res.error ?? null);
   } else {
-    void refreshChiefStatus(serverId, client);
+    void refreshChiefStatus(serverId, connection);
   }
   return {
     accepted: res.accepted,
@@ -126,18 +129,18 @@ export async function triggerChiefAction(
 
 const activeSubscriptions = new Map<
   string,
-  { count: number; client: ChiefDaemonClient; unsubscribe: () => void }
+  { count: number; connection: ChiefDaemonConnection; unsubscribe: () => void }
 >();
 
 export function retainChiefSubscription(
   serverId: string,
-  client: ChiefDaemonClient | null,
+  connection: ChiefDaemonConnection | null,
 ): () => void {
-  if (!client) {
+  if (!connection) {
     return () => {};
   }
   const existing = activeSubscriptions.get(serverId);
-  if (existing && existing.client === client) {
+  if (existing && existing.connection === connection) {
     existing.count += 1;
     return () => releaseChiefSubscription(serverId);
   }
@@ -146,12 +149,12 @@ export function retainChiefSubscription(
     activeSubscriptions.delete(serverId);
   }
 
-  const unsubscribe = client.on("chief.status.update", (event) => {
+  const unsubscribe = connection.on("chief.status.update", (event) => {
     useChiefStore.getState().setServerStatus(serverId, event.payload.status, null);
   });
 
-  activeSubscriptions.set(serverId, { count: 1, client, unsubscribe });
-  void refreshChiefStatus(serverId, client);
+  activeSubscriptions.set(serverId, { count: 1, connection, unsubscribe });
+  void refreshChiefStatus(serverId, connection);
 
   return () => releaseChiefSubscription(serverId);
 }

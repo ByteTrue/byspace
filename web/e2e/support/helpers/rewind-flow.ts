@@ -4,7 +4,7 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { expect, type Page } from "@playwright/test";
 import { buildHostWorkspaceRoute } from "@/utils/host-routes";
 import { expectComposerEditable, submitMessage } from "./composer";
-import { connectSeedClient, type SeedDaemonClient } from "./seed-client";
+import { connectSeedConnection, type SeedDaemonConnection } from "./seed-connection";
 import { getServerId } from "./server-id";
 
 export type RewindFlowProvider = "claude" | "codex" | "kimi" | "opencode" | "pi";
@@ -12,7 +12,7 @@ export type RewindFlowMode = "conversation" | "files" | "both";
 
 export interface AgentHandle {
   page: Page;
-  client: SeedDaemonClient;
+  connection: SeedDaemonConnection;
   agentId: string;
   projectId: string;
   workspaceId: string;
@@ -201,8 +201,8 @@ export async function launchAgent(input: {
   writeFileSync(`${input.cwd}/README.md`, "# BySpace rewind flow\n", "utf8");
   execFileSync("git", ["add", "README.md"], { cwd: input.cwd, stdio: "ignore" });
   execFileSync("git", ["commit", "-m", "Initial commit"], { cwd: input.cwd, stdio: "ignore" });
-  const client = await connectSeedClient();
-  const createdWorkspace = await client.createWorkspace({
+  const connection = await connectSeedConnection();
+  const createdWorkspace = await connection.createWorkspace({
     source: { kind: "directory", path: input.cwd },
   });
   if (!createdWorkspace.workspace) {
@@ -210,7 +210,7 @@ export async function launchAgent(input: {
   }
   const modelOverride = realModelOverride(input.provider);
   const thinkingOverride = realThinkingOverride(input.provider);
-  const agent = await client.createAgent({
+  const agent = await connection.createAgent({
     ...fullAccessConfig(input.provider),
     ...input.providerConfig,
     ...(modelOverride ? { model: modelOverride } : {}),
@@ -221,7 +221,7 @@ export async function launchAgent(input: {
   });
   const handle = {
     page: input.page,
-    client,
+    connection,
     agentId: agent.id,
     projectId: createdWorkspace.workspace.projectId,
     workspaceId: createdWorkspace.workspace.id,
@@ -233,8 +233,8 @@ export async function launchAgent(input: {
 }
 
 export async function closeAgent(handle: AgentHandle): Promise<void> {
-  await handle.client.removeProject(handle.projectId).catch(() => undefined);
-  await handle.client.close().catch(() => undefined);
+  await handle.connection.removeProject(handle.projectId).catch(() => undefined);
+  await handle.connection.close().catch(() => undefined);
 }
 
 export async function sendMessage(
@@ -245,7 +245,7 @@ export async function sendMessage(
   const before = await transcript(handle.page);
   const transcriptTimeoutMs = options?.transcriptTimeoutMs ?? 30_000;
   await submitMessage(handle.page, text);
-  const finish = await handle.client.waitForFinish(handle.agentId, SEND_TIMEOUT_MS);
+  const finish = await handle.connection.waitForFinish(handle.agentId, SEND_TIMEOUT_MS);
   if (finish.status !== "idle") {
     const suffix = finish.final?.lastError ? `: ${finish.final.lastError}` : "";
     throw new Error(

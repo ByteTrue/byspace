@@ -2,9 +2,9 @@ import { useCallback, useMemo } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { AgentProvider, ProviderSnapshotEntry } from "@/protocol/agent-types";
-import type { DaemonClient } from "@/client/daemon-client";
+import type { DaemonConnection } from "@/daemon/daemon-connection";
 import { useRetainedPanelActive } from "@/widgets/retained-panel";
-import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
+import { useHostRuntimeConnection, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { useReplicaQuery } from "@/data/query";
 import { queryClient as singletonQueryClient } from "@/data/query-client";
 import {
@@ -22,8 +22,8 @@ export {
   refreshAndApplyProvidersSnapshot,
 };
 
-export type ProvidersSnapshotClient = Pick<
-  DaemonClient,
+export type ProvidersSnapshotConnection = Pick<
+  DaemonConnection,
   "getProvidersSnapshot" | "refreshProvidersSnapshot"
 >;
 
@@ -65,7 +65,7 @@ export function useProvidersSnapshot(
   const { t } = useTranslation();
   const retainedPanelActive = useRetainedPanelActive();
   const queryClient = useQueryClient();
-  const client = useHostRuntimeClient(serverId ?? "");
+  const connection = useHostRuntimeConnection(serverId ?? "");
   const enabled = (options.enabled ?? true) && retainedPanelActive;
   const isConnected = useHostRuntimeIsConnected(serverId ?? "");
   const cwd = normalizeProvidersSnapshotCwd(options.cwd);
@@ -76,23 +76,23 @@ export function useProvidersSnapshot(
     queryKey,
     // The content-hash cache already owns catalog and model identity.
     structuralSharing: false,
-    enabled: Boolean(enabled && serverId && client && isConnected),
+    enabled: Boolean(enabled && serverId && connection && isConnected),
     pushEvent: "providers_snapshot_update",
     queryFn: async ({ signal }) => {
-      if (!client || !serverId) {
+      if (!connection || !serverId) {
         throw new Error(t("workspace.terminal.hostDisconnected"));
       }
-      return fetchProvidersSnapshot({ client, serverId, cwd, queryClient, signal });
+      return fetchProvidersSnapshot({ connection, serverId, cwd, queryClient, signal });
     },
   });
 
   const refreshMutation = useMutation({
     mutationFn: async (providers?: AgentProvider[]) => {
-      if (!client || !serverId) {
+      if (!connection || !serverId) {
         return;
       }
       await refreshAndApplyProvidersSnapshot({
-        client,
+        connection,
         queryClient,
         serverId,
         cwd,
@@ -137,7 +137,7 @@ export function useProvidersSnapshot(
 
 export function prefetchProvidersSnapshot(
   serverId: string,
-  client: DaemonClient,
+  connection: DaemonConnection,
   options: { cwd?: string | null } = {},
 ): void {
   const cwd = normalizeProvidersSnapshotCwd(options.cwd);
@@ -147,6 +147,12 @@ export function prefetchProvidersSnapshot(
     staleTime: Infinity,
     structuralSharing: false,
     queryFn: ({ signal }) =>
-      fetchProvidersSnapshot({ client, serverId, cwd, queryClient: singletonQueryClient, signal }),
+      fetchProvidersSnapshot({
+        connection,
+        serverId,
+        cwd,
+        queryClient: singletonQueryClient,
+        signal,
+      }),
   });
 }

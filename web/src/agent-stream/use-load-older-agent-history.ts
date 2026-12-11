@@ -10,7 +10,7 @@ import {
 import { planTimelineOlderFetch } from "@/timeline/timeline-sync-plan";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 
-export interface LoadOlderAgentHistoryClient {
+export interface LoadOlderAgentHistoryConnection {
   fetchAgentTimeline: (
     agentId: string,
     request: {
@@ -27,7 +27,7 @@ export interface LoadOlderAgentHistoryLogger {
 }
 
 export interface LoadOlderAgentHistoryDeps {
-  client: LoadOlderAgentHistoryClient | null;
+  connection: LoadOlderAgentHistoryConnection | null;
   cursor: AgentTimelineCursorState | undefined;
   hasOlder: boolean;
   isLoadingOlder: boolean;
@@ -41,18 +41,26 @@ export async function loadOlderAgentHistory(
   agentId: string,
   deps: LoadOlderAgentHistoryDeps,
 ): Promise<boolean> {
-  const { client, cursor, hasOlder, isLoadingOlder, setInFlight, toast, logger, failedMessage } =
-    deps;
+  const {
+    connection,
+    cursor,
+    hasOlder,
+    isLoadingOlder,
+    setInFlight,
+    toast,
+    logger,
+    failedMessage,
+  } = deps;
   if (isLoadingOlder) {
     return true;
   }
-  if (!client || !cursor || !hasOlder) {
+  if (!connection || !cursor || !hasOlder) {
     return false;
   }
 
   setInFlight(true);
   try {
-    await client.fetchAgentTimeline(
+    await connection.fetchAgentTimeline(
       agentId,
       planTimelineOlderFetch({ epoch: cursor.epoch, seq: cursor.startSeq }),
     );
@@ -113,7 +121,7 @@ export function useLoadOlderAgentHistory({
     const session = useSessionStore.getState().sessions[serverId];
     const timeline = selectAgentTimelineState(session, agentId);
     return await loadOlderAgentHistory(agentId, {
-      client: session?.client
+      connection: session?.connection
         ? {
             fetchAgentTimeline: (timelineAgentId, request) =>
               getHostRuntimeStore().fetchAgentTimeline(serverId, timelineAgentId, request),

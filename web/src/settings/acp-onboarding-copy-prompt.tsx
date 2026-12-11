@@ -3,20 +3,20 @@ import { Copy } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useToast } from "@/contexts/toast-context";
 import * as Clipboard from "@/platform/clipboard";
-import { useHostRuntimeClient } from "@/runtime/host-runtime";
+import { useHostRuntimeConnection } from "@/runtime/host-runtime";
 import { Button } from "@/ui/button";
 import { Spinner } from "@/ui/spinner";
 
 export function AcpOnboardingCopyPrompt({ serverId }: { serverId: string }) {
   const { t } = useTranslation();
   const toast = useToast();
-  const client = useHostRuntimeClient(serverId);
+  const connection = useHostRuntimeConnection(serverId);
   const [pending, setPending] = useState(false);
   const copyPrompt = useCallback(async () => {
-    if (!client || pending) return;
+    if (!connection || pending) return;
     setPending(true);
     try {
-      const result = await client.getAcpOnboardingPrompt();
+      const result = await connection.getAcpOnboardingPrompt();
       if (result.error || !result.prompt) {
         throw new Error(result.error ?? t("settings.providers.acpOnboarding.promptUnavailable"));
       }
@@ -29,13 +29,13 @@ export function AcpOnboardingCopyPrompt({ serverId }: { serverId: string }) {
     } finally {
       setPending(false);
     }
-  }, [client, pending, t, toast]);
+  }, [connection, pending, t, toast]);
   return (
     <div className="flex flex-col items-start gap-3">
       <p className="text-sm text-muted-foreground">
         {t("settings.providers.acpOnboarding.description")}
       </p>
-      <Button type="button" disabled={!client || pending} onClick={copyPrompt}>
+      <Button type="button" disabled={!connection || pending} onClick={copyPrompt}>
         {pending ? <Spinner data-icon="inline-start" /> : <Copy data-icon="inline-start" />}
         {t("settings.providers.acpOnboarding.copyPrompt")}
       </Button>

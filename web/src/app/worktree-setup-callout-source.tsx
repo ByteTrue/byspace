@@ -3,7 +3,7 @@ import { useRouter } from "@/platform/navigation";
 import { useEffect, useMemo } from "react";
 import { useSidebarCallouts } from "@/sidebar/sidebar-callout-context";
 import { useStableEvent } from "@/lib/use-stable-event";
-import { useHostRuntimeClient } from "@/runtime/host-runtime";
+import { useHostRuntimeConnection } from "@/runtime/host-runtime";
 import { useActiveWorkspaceSelection } from "@/stores/navigation-active-workspace-store";
 import { useWorkspaceFields } from "@/stores/session-store-hooks";
 import {
@@ -20,7 +20,7 @@ export function WorktreeSetupCalloutSource() {
     (workspace) => selectActiveGitWorkspaceProject(selection?.serverId ?? "", workspace),
   );
   const activeProject = selectedWorkspaceProject;
-  const client = useHostRuntimeClient(activeProject?.serverId ?? "");
+  const connection = useHostRuntimeConnection(activeProject?.serverId ?? "");
   const callouts = useSidebarCallouts();
   const router = useRouter();
   const openProjectSettings = useStableEvent(() => {
@@ -33,12 +33,12 @@ export function WorktreeSetupCalloutSource() {
   const readQuery = useQuery({
     queryKey: ["project-config", activeProject?.serverId ?? "", activeProject?.repoRoot ?? ""],
     queryFn: () => {
-      if (!client || !activeProject) {
+      if (!connection || !activeProject) {
         throw new Error("Project config query requires an active git workspace");
       }
-      return client.readProjectConfig(activeProject.repoRoot);
+      return connection.readProjectConfig(activeProject.repoRoot);
     },
-    enabled: Boolean(client && activeProject),
+    enabled: Boolean(connection && activeProject),
     retry: false,
   });
 

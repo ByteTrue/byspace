@@ -13,7 +13,7 @@ import { expireWorkingDiffComparisons } from "@/git/working-diff-comparison";
 export type CheckoutStatusPayload = CheckoutStatusResponse["payload"];
 export type { CheckoutPrStatusPayload } from "@/git/pr-status";
 
-export interface CheckoutStatusClient {
+export interface CheckoutStatusConnection {
   getCheckoutStatus: (cwd: string) => Promise<CheckoutStatusPayload>;
 }
 
@@ -22,33 +22,33 @@ export interface CheckoutStatusClient {
 // the dirty-state reactions, so they hold regardless of which screens are mounted.
 
 export async function fetchCheckoutStatus({
-  client,
+  connection,
   serverId,
   cwd,
 }: {
-  client: CheckoutStatusClient;
+  connection: CheckoutStatusConnection;
   serverId: string;
   cwd: string;
 }): Promise<CheckoutStatusPayload> {
-  const payload = await client.getCheckoutStatus(cwd);
+  const payload = await connection.getCheckoutStatus(cwd);
   expireWorkingDiffComparisons({ serverId, cwd, isDirty: payload.isGit && payload.isDirty });
   return payload;
 }
 
 export async function ensureCheckoutStatus({
   queryClient,
-  client,
+  connection,
   serverId,
   cwd,
 }: {
   queryClient: QueryClient;
-  client: CheckoutStatusClient;
+  connection: CheckoutStatusConnection;
   serverId: string;
   cwd: string;
 }): Promise<CheckoutStatusPayload> {
   return await queryClient.fetchQuery({
     queryKey: checkoutStatusQueryKey(serverId, cwd),
-    queryFn: () => fetchCheckoutStatus({ client, serverId, cwd }),
+    queryFn: () => fetchCheckoutStatus({ connection, serverId, cwd }),
     staleTime: Infinity,
   });
 }

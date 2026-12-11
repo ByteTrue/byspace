@@ -18,15 +18,15 @@ import { useTranslation } from "react-i18next";
 import { openExternalUrl } from "@/platform/open-external-url";
 import { Button } from "@/ui/button";
 import { Spinner } from "@/ui/spinner";
-import { useHostRuntimeClient } from "@/runtime/host-runtime";
+import { useHostRuntimeConnection } from "@/runtime/host-runtime";
 import { useWorkspaceAttachmentsStore } from "@/attachments/workspace-attachments-store";
 import { useToast } from "@/contexts/toast-context";
 import { useCheckoutGitActionsStore } from "@/git/actions-store";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { PaneContentToolbar, ToolbarButton } from "@/widgets/pane-content-toolbar";
 import { getForgePresentation } from "@/git/forge";
-import { CLIENT_FORGE_VIEW_MODULES } from "@/git/forges/view";
-import type { PaneNativeContribution } from "@/git/client-forge-module";
+import { APP_FORGE_VIEW_MODULES } from "@/git/forges/view";
+import type { PaneNativeContribution } from "@/git/app-forge-module";
 import { PrActivitySkeleton } from "@/git/pull-request-panel/activity-skeleton";
 import {
   collapseActivity,
@@ -58,8 +58,9 @@ import { TimelineEntryCard } from "@/pull-request/activity-cards";
 import { cn } from "cn";
 import { Item } from "@/ui/item";
 
-const CLIENT_PANE_CONTRIBUTIONS: readonly PaneNativeContribution[] =
-  CLIENT_FORGE_VIEW_MODULES.flatMap((module) => module.paneContributions ?? []);
+const APP_PANE_CONTRIBUTIONS: readonly PaneNativeContribution[] = APP_FORGE_VIEW_MODULES.flatMap(
+  (module) => module.paneContributions ?? [],
+);
 
 function resolvePaneContribution(
   facts: ForgeSpecificStatusFacts | undefined,
@@ -67,7 +68,7 @@ function resolvePaneContribution(
   if (!facts) {
     return null;
   }
-  return CLIENT_PANE_CONTRIBUTIONS.find((contribution) => contribution.guard(facts)) ?? null;
+  return APP_PANE_CONTRIBUTIONS.find((contribution) => contribution.guard(facts)) ?? null;
 }
 
 const PR_STATE_PRESENTATION: Record<PrState, { Icon: LucideIcon; className: string }> = {
@@ -115,7 +116,7 @@ export function PullRequestPane({
   const { t } = useTranslation();
   const isCompact = useIsCompactFormFactor();
   const toast = useToast();
-  const daemonClient = useHostRuntimeClient(serverId);
+  const daemonConnection = useHostRuntimeConnection(serverId);
   const addWorkspaceAttachment = useWorkspaceAttachmentsStore(
     (state) => state.addWorkspaceAttachment,
   );
@@ -272,7 +273,7 @@ export function PullRequestPane({
       try {
         const ref = check.detailRef;
         if (
-          daemonClient &&
+          daemonConnection &&
           (ref?.checkRunId !== undefined || ref?.workflowRunId !== undefined) &&
           data.repoOwner &&
           data.repoName
@@ -286,7 +287,7 @@ export function PullRequestPane({
               workflowRunId: ref.workflowRunId,
               changeRequestNumber: data.number,
             };
-            const payload = await daemonClient.checkoutForgeGetCheckDetails(request);
+            const payload = await daemonConnection.checkoutForgeGetCheckDetails(request);
             details = payload.success ? payload.details : null;
           } catch {
             details = null;
@@ -312,7 +313,7 @@ export function PullRequestPane({
     [
       addWorkspaceAttachment,
       cwd,
-      daemonClient,
+      daemonConnection,
       data.forge,
       data.number,
       data.provider,

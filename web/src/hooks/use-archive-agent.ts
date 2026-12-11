@@ -383,11 +383,11 @@ export function useArchiveAgent() {
 
   const archiveMutation = useMutation({
     mutationFn: async (input: ArchiveAgentInput): Promise<{ archivedAt: string }> => {
-      const client = useSessionStore.getState().sessions[input.serverId]?.client ?? null;
-      if (!client) {
-        throw new Error(t("common.errors.daemonClientUnavailable"));
+      const connection = useSessionStore.getState().sessions[input.serverId]?.connection ?? null;
+      if (!connection) {
+        throw new Error(t("common.errors.daemonConnectionUnavailable"));
       }
-      return await client.archiveAgent(input.agentId);
+      return await connection.archiveAgent(input.agentId);
     },
     onMutate: (input) => {
       const context: ArchiveAgentMutationContext = {

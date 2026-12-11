@@ -3,7 +3,7 @@ interface OwnedResourceResult {
   workspace?: { projectId: string } | null;
 }
 
-interface ProjectClient {
+interface ProjectConnection {
   addProject?: (...args: unknown[]) => Promise<OwnedResourceResult>;
   close(): Promise<void>;
   createBySpaceWorktree?: (...args: unknown[]) => Promise<OwnedResourceResult>;
@@ -15,8 +15,10 @@ interface ProjectClient {
  * Makes a test client own every project it creates. Closing the client removes
  * those projects first, which also terminates their workspaces and terminals.
  */
-export function withProjectOwnership<Client extends object>(client: Client): Client {
-  const target = client as Client & ProjectClient;
+export function withProjectOwnership<Connection extends object>(
+  connection: Connection,
+): Connection {
+  const target = connection as Connection & ProjectConnection;
   const projectIds = new Set<string>();
   let closed = false;
 
@@ -26,7 +28,7 @@ export function withProjectOwnership<Client extends object>(client: Client): Cli
     return result;
   }
 
-  return new Proxy(client, {
+  return new Proxy(connection, {
     get(_target, property) {
       if (property === "addProject" && target.addProject) {
         const addProject = target.addProject.bind(target);

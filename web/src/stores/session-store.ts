@@ -1,7 +1,7 @@
 import equal from "fast-deep-equal";
 import { create } from "zustand";
 import { subscribeWithSelector } from "zustand/middleware";
-import type { DaemonClient } from "@/client/daemon-client";
+import type { DaemonConnection } from "@/daemon/daemon-connection";
 import type { ViewedTimelineUiBridge } from "@/timeline/viewed-timeline-sync";
 import type { AgentDirectoryEntry } from "@/types/agent-directory";
 import {
@@ -366,9 +366,9 @@ export type WorkspaceRestoreStatus = "restoring" | "failed" | "needs-host-upgrad
 export interface SessionState {
   serverId: string;
 
-  // Daemon client (immutable reference)
-  client: DaemonClient | null;
-  clientGeneration: number;
+  // Daemon connection (immutable reference)
+  connection: DaemonConnection | null;
+  connectionGeneration: number;
   viewedTimelineSync: ViewedTimelineUiBridge | null;
 
   // Server metadata (from server_info handshake)
@@ -439,12 +439,16 @@ interface SessionStoreActions {
   // Session management
   initializeSession: (
     serverId: string,
-    client: DaemonClient | null,
-    clientGeneration?: number,
+    connection: DaemonConnection | null,
+    connectionGeneration?: number,
   ) => void;
   clearSession: (serverId: string) => void;
   getSession: (serverId: string) => SessionState | undefined;
-  updateSessionClient: (serverId: string, client: DaemonClient, clientGeneration?: number) => void;
+  updateSessionConnection: (
+    serverId: string,
+    connection: DaemonConnection,
+    connectionGeneration?: number,
+  ) => void;
   setViewedTimelineSync: (serverId: string, sync: ViewedTimelineUiBridge | null) => void;
   updateSessionServerInfo: (serverId: string, info: DaemonServerInfo) => void;
 
@@ -474,7 +478,7 @@ interface SessionStoreActions {
     state: {
       tail?: StreamItem[];
       head?: StreamItem[];
-      acknowledgedClientMessageIds?: readonly string[];
+      acknowledgedOptimisticMessageIds?: readonly string[];
       taskSnapshot?: TodoEntry[];
     },
   ) => void;
@@ -486,12 +490,12 @@ interface SessionStoreActions {
   acceptAgentMessageSubmission: (
     serverId: string,
     agentId: string,
-    clientMessageId: string,
+    optimisticMessageId: string,
   ) => void;
   rejectAgentMessageSubmission: (
     serverId: string,
     agentId: string,
-    clientMessageId: string,
+    optimisticMessageId: string,
   ) => MessageSubmissionRejectionOutcome;
   handoffCreatedAgentUserMessage: (
     serverId: string,
@@ -534,7 +538,7 @@ interface SessionStoreActions {
       older: "available" | "none" | "unchanged";
       newer: boolean;
       synchronized: boolean;
-      acknowledgedClientMessageIds: string[];
+      acknowledgedOptimisticMessageIds: string[];
     },
   ) => void;
 
@@ -620,13 +624,13 @@ const agentLastActivityCoalescer = createAgentLastActivityCoalescer();
 // Helper to create initial session state
 function createInitialSessionState(
   serverId: string,
-  client: DaemonClient | null,
-  clientGeneration = 0,
+  connection: DaemonConnection | null,
+  connectionGeneration = 0,
 ): SessionState {
   return {
     serverId,
-    client,
-    clientGeneration,
+    connection,
+    connectionGeneration: connectionGeneration,
     viewedTimelineSync: null,
     serverInfo: null,
     hasHydratedAgents: false,
@@ -718,7 +722,7 @@ export const useSessionStore = create<SessionStore>()(
       agentLastActivity: new Map(),
 
       // Session management
-      initializeSession: (serverId, client, clientGeneration) => {
+      initializeSession: (serverId, connection, connectionGeneration) => {
         set((prev) => {
           if (prev.sessions[serverId]) {
             return prev;
@@ -727,7 +731,7 @@ export const useSessionStore = create<SessionStore>()(
             ...prev,
             sessions: {
               ...prev.sessions,
-              [serverId]: createInitialSessionState(serverId, client, clientGeneration),
+              [serverId]: createInitialSessionState(serverId, connection, connectionGeneration),
             },
           };
         });
@@ -767,7 +771,7 @@ export const useSessionStore = create<SessionStore>()(
         });
       },
 
-      updateSessionClient: (serverId, client, clientGeneration = 0) => {
+      updateSessionConnection: (serverId, connection, connectionGeneration = 0) => {
         set((prev) => {
           const session = prev.sessions[serverId];
 
@@ -775,7 +779,10 @@ export const useSessionStore = create<SessionStore>()(
             return prev;
           }
 
-          if (session.client === client && session.clientGeneration === clientGeneration) {
+          if (
+            session.connection === connection &&
+            session.connectionGeneration === connectionGeneration
+          ) {
             return prev;
           }
 
@@ -785,8 +792,8 @@ export const useSessionStore = create<SessionStore>()(
               ...prev.sessions,
               [serverId]: {
                 ...session,
-                client,
-                clientGeneration,
+                connection,
+                connectionGeneration: connectionGeneration,
               },
             },
           };
@@ -994,7 +1001,7 @@ export const useSessionStore = create<SessionStore>()(
           const currentSubmissions = session.messageSubmissions.get(agentId) ?? [];
           const observedSubmissions = observeMessageSubmissionCanonical(
             currentSubmissions,
-            state.acknowledgedClientMessageIds ?? [],
+            state.acknowledgedOptimisticMessageIds ?? [],
           );
           const changedSubmissions = observedSubmissions !== currentSubmissions;
           const agentTasks = updateAgentTasks(session.agentTasks, agentId, state.taskSnapshot);
@@ -1034,8 +1041,8 @@ export const useSessionStore = create<SessionStore>()(
         set((prev) => {
           const session = prev.sessions[serverId];
           if (!session) return prev;
-          if (!message.clientMessageId) {
-            throw new Error("Beginning a message submission requires client identity");
+          if (!message.optimisticMessageId) {
+            throw new Error("Beginning a message submission requires an optimistic message id");
           }
           const currentTail = session.agentStreamTail.get(agentId) ?? [];
           const currentHead = session.agentStreamHead.get(agentId) ?? [];
@@ -1046,7 +1053,7 @@ export const useSessionStore = create<SessionStore>()(
           });
           const submissions = beginMessageSubmission(
             session.messageSubmissions.get(agentId) ?? [],
-            { clientMessageId: message.clientMessageId },
+            { optimisticMessageId: message.optimisticMessageId },
           );
           const messageSubmissions = new Map(session.messageSubmissions);
           messageSubmissions.set(agentId, submissions);
@@ -1071,12 +1078,12 @@ export const useSessionStore = create<SessionStore>()(
         });
       },
 
-      acceptAgentMessageSubmission: (serverId, agentId, clientMessageId) => {
+      acceptAgentMessageSubmission: (serverId, agentId, optimisticMessageId) => {
         set((prev) => {
           const session = prev.sessions[serverId];
           if (!session) return prev;
           const currentSubmissions = session.messageSubmissions.get(agentId) ?? [];
-          const submissions = acceptMessageSubmission(currentSubmissions, clientMessageId);
+          const submissions = acceptMessageSubmission(currentSubmissions, optimisticMessageId);
           if (submissions === currentSubmissions) return prev;
           const messageSubmissions = new Map(session.messageSubmissions);
           if (submissions.length > 0) {
@@ -1094,7 +1101,7 @@ export const useSessionStore = create<SessionStore>()(
         });
       },
 
-      rejectAgentMessageSubmission: (serverId, agentId, clientMessageId) => {
+      rejectAgentMessageSubmission: (serverId, agentId, optimisticMessageId) => {
         let outcome: MessageSubmissionRejectionOutcome = "unknown";
         set((prev) => {
           const session = prev.sessions[serverId];
@@ -1102,7 +1109,7 @@ export const useSessionStore = create<SessionStore>()(
           const currentTail = session.agentStreamTail.get(agentId) ?? [];
           const currentHead = session.agentStreamHead.get(agentId) ?? [];
           const currentSubmissions = session.messageSubmissions.get(agentId) ?? [];
-          const result = rejectMessageSubmission(currentSubmissions, clientMessageId);
+          const result = rejectMessageSubmission(currentSubmissions, optimisticMessageId);
           outcome = result.outcome;
           if (outcome === "unknown") return prev;
           const stream =
@@ -1110,7 +1117,7 @@ export const useSessionStore = create<SessionStore>()(
               ? removeSubmittedUserMessage({
                   tail: currentTail,
                   head: currentHead,
-                  clientMessageId,
+                  optimisticMessageId,
                 })
               : { tail: currentTail, head: currentHead };
           const messageSubmissions = new Map(session.messageSubmissions);
@@ -1386,7 +1393,7 @@ export const useSessionStore = create<SessionStore>()(
           const currentSubmissions = session.messageSubmissions.get(agentId) ?? [];
           const observedSubmissions = observeMessageSubmissionCanonical(
             currentSubmissions,
-            state.acknowledgedClientMessageIds,
+            state.acknowledgedOptimisticMessageIds,
           );
           let messageSubmissions = session.messageSubmissions;
           if (observedSubmissions !== currentSubmissions) {

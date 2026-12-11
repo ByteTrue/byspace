@@ -30,11 +30,11 @@ export function useSidebarWorkspacePinController(): ToggleSidebarWorkspacePin {
       workspace: PinnableWorkspace;
       pinned: boolean;
     }) => {
-      const client = getHostRuntimeStore().getClient(workspace.serverId);
-      if (!client) {
+      const connection = getHostRuntimeStore().getDaemonConnection(workspace.serverId);
+      if (!connection) {
         throw new Error(t("sidebar.workspace.toasts.hostDisconnected"));
       }
-      await client.setWorkspacePinned(workspace.workspaceId, pinned);
+      await connection.setWorkspacePinned(workspace.workspaceId, pinned);
     },
     onError: (error) => {
       toast.error(

@@ -15,8 +15,8 @@ import { Alert, AlertDescription, AlertTitle } from "@/ui/alert";
 import { Button } from "@/ui/button";
 import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/ui/item";
 
-/** The daemon calls this card makes. `DaemonClient` is the production adapter. */
-export interface DaemonUpdateClient {
+/** The daemon calls this card makes. `DaemonConnection` is the production adapter. */
+export interface DaemonUpdateConnection {
   getDaemonUpdateState(): Promise<DaemonUpdateState>;
   checkAndInstallDaemonUpdate(
     requestId: string,
@@ -30,7 +30,7 @@ export interface DaemonUpdateClient {
 
 interface DaemonUpdateCardProps {
   serverId: string;
-  client: DaemonUpdateClient | null;
+  connection: DaemonUpdateConnection | null;
   isConnected: boolean;
 }
 
@@ -102,7 +102,7 @@ function resolveFailure(
  * state all live in the daemon, and whether a check installs is the daemon's auto-download
  * preference, which this card never reads.
  */
-export function DaemonUpdateCard({ serverId, client, isConnected }: DaemonUpdateCardProps) {
+export function DaemonUpdateCard({ serverId, connection, isConnected }: DaemonUpdateCardProps) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const [action, setAction] = useState<UpdateAction>({ status: "idle" });
@@ -112,22 +112,22 @@ export function DaemonUpdateCard({ serverId, client, isConnected }: DaemonUpdate
     queryKey,
     dataShape: "value",
     staleTimeMs: 0,
-    enabled: Boolean(client && isConnected),
+    enabled: Boolean(connection && isConnected),
     queryFn: async () => {
-      if (!client) {
+      if (!connection) {
         throw new Error(t("settings.host.daemon.update.offline"));
       }
-      return client.getDaemonUpdateState();
+      return connection.getDaemonUpdateState();
     },
   });
   const state = stateQuery.data ?? null;
 
   const checkingRequestId = action.status === "checking" ? action.requestId : null;
   useEffect(() => {
-    if (!client || !checkingRequestId) {
+    if (!connection || !checkingRequestId) {
       return;
     }
-    return client.on("daemon.update.progress", (message) => {
+    return connection.on("daemon.update.progress", (message) => {
       if (message.payload.requestId !== checkingRequestId) {
         return;
       }
@@ -137,16 +137,16 @@ export function DaemonUpdateCard({ serverId, client, isConnected }: DaemonUpdate
           : current,
       );
     });
-  }, [client, checkingRequestId]);
+  }, [connection, checkingRequestId]);
 
   const handleCheck = useCallback(async () => {
-    if (!client) {
+    if (!connection) {
       return;
     }
     const requestId = `settings_daemon_update_${serverId}_${Date.now()}`;
     setAction({ status: "checking", requestId, phase: "checking" });
     try {
-      const result = await client.checkAndInstallDaemonUpdate(requestId);
+      const result = await connection.checkAndInstallDaemonUpdate(requestId);
       queryClient.setQueryData(queryKey, result.state);
       const refusal = result.refusal;
       // Nothing failed when the daemon installed nothing without refusing or erroring: with its
@@ -174,15 +174,15 @@ export function DaemonUpdateCard({ serverId, client, isConnected }: DaemonUpdate
         }),
       });
     }
-  }, [client, queryClient, queryKey, serverId, t]);
+  }, [connection, queryClient, queryKey, serverId, t]);
 
   const handleRestart = useCallback(async () => {
-    if (!client) {
+    if (!connection) {
       return;
     }
     setAction({ status: "restarting" });
     try {
-      await client.restartServer(`settings_daemon_restart_${serverId}`);
+      await connection.restartServer(`settings_daemon_restart_${serverId}`);
       // The daemon goes away and comes back; the state query refetches once it reconnects.
       setAction({ status: "idle" });
     } catch {
@@ -192,7 +192,7 @@ export function DaemonUpdateCard({ serverId, client, isConnected }: DaemonUpdate
         message: t("settings.host.daemon.restart.requestFailedMessage"),
       });
     }
-  }, [client, serverId, t]);
+  }, [connection, serverId, t]);
 
   const isBusy = action.status === "checking" || action.status === "restarting";
   const description = stateQuery.isError
@@ -230,7 +230,7 @@ export function DaemonUpdateCard({ serverId, client, isConnected }: DaemonUpdate
             size="sm"
             onClick={handleCheck}
             data-testid="host-page-update-button"
-            disabled={isBusy || !client || !isConnected}
+            disabled={isBusy || !connection || !isConnected}
           >
             <ArrowUpToLine aria-hidden="true" />
             {action.status === "checking"

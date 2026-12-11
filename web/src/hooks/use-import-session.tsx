@@ -3,7 +3,7 @@ import { type Href, useRouter } from "@/platform/navigation";
 import { useTranslation } from "react-i18next";
 import { ImportSessionSheet } from "@/components/import-session-sheet";
 import { useHostChooser } from "@/hosts/host-chooser";
-import { useHostRuntimeClient } from "@/runtime/host-runtime";
+import { useHostRuntimeConnection } from "@/runtime/host-runtime";
 import { buildHostAgentDetailRoute } from "@/utils/host-routes";
 import { useOpenProject } from "@/hooks/use-open-project";
 
@@ -56,7 +56,7 @@ export function useImportSession({
   const chooseHost = useHostChooser();
   const [importServerId, setImportServerId] = useState<string | null>(null);
   const [isSheetOpen, setIsSheetOpen] = useState(false);
-  const client = useHostRuntimeClient(importServerId ?? "");
+  const connection = useHostRuntimeConnection(importServerId ?? "");
   const navigateToImportedAgent = useNavigateToImportedAgent(importServerId);
 
   const openForHost = useCallback((chosenServerId: string) => {
@@ -82,7 +82,7 @@ export function useImportSession({
     sheet: (
       <ImportSessionSheet
         visible={isSheetOpen}
-        client={client}
+        connection={connection}
         serverId={importServerId}
         cwd={cwd}
         workspaceId={workspaceId}

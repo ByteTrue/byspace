@@ -1,5 +1,5 @@
 // crypto.randomUUID only exists in secure contexts. A daemon reached over plain http on the LAN is
-// not one, and the client needs UUIDs; crypto.getRandomValues exists in every context.
+// not one, and the app needs UUIDs; crypto.getRandomValues exists in every context.
 type RandomUUID = `${string}-${string}-${string}-${string}-${string}`;
 
 function createUuidV4(crypto: Pick<Crypto, "getRandomValues">): RandomUUID {

@@ -18,7 +18,7 @@ import { ICON_SIZE } from "@/styles/theme";
 import { ArrowUp, CornerDownLeft, Plus } from "lucide-react";
 import { cn } from "cn";
 import { Spinner } from "@/ui/spinner";
-import type { DaemonClient } from "@/client/daemon-client";
+import type { DaemonConnection } from "@/daemon/daemon-connection";
 import { useToast } from "@/contexts/toast-context";
 import {
   collectImageFilesFromClipboardData,
@@ -107,7 +107,7 @@ export interface MessageInputProps {
   onAttachButtonRef?: (node: HTMLElement | null) => void;
   onAddImages?: (images: ImageAttachment[]) => void;
   onPasteImages?: (files: readonly NativePastedFile[]) => void;
-  client: DaemonClient | null;
+  connection: DaemonConnection | null;
   placeholder?: string;
   autoFocus?: boolean;
   autoFocusKey?: string;
@@ -122,7 +122,7 @@ export interface MessageInputProps {
   isAgentRunning?: boolean;
   /** Controls what the default send action (Enter, send button) does when the agent is
    *  running. "interrupt" and "steer" send immediately, "queue" queues. Required so the default
-   *  lives only in DEFAULT_CLIENT_SETTINGS. */
+   *  lives only in DEFAULT_APP_SETTINGS. */
   defaultSendBehavior: "interrupt" | "steer" | "queue";
   /** Callback for queue button when agent is running */
   onQueue?: (payload: MessagePayload) => void;
@@ -751,7 +751,7 @@ interface ResolvedMessageInputProps {
   onAttachButtonRef: ((node: HTMLElement | null) => void) | undefined;
   onAddImages: ((images: ImageAttachment[]) => void) | undefined;
   onPasteImages: ((files: readonly NativePastedFile[]) => void) | undefined;
-  client: DaemonClient | null;
+  connection: DaemonConnection | null;
   placeholder: string | undefined;
   autoFocus: boolean;
   autoFocusKey: string | undefined;
@@ -794,7 +794,7 @@ function resolveMessageInputProps(props: MessageInputProps): ResolvedMessageInpu
     onAttachButtonRef: props.onAttachButtonRef,
     onAddImages: props.onAddImages,
     onPasteImages: props.onPasteImages,
-    client: props.client,
+    connection: props.connection,
     placeholder: props.placeholder,
     autoFocus: props.autoFocus ?? false,
     autoFocusKey: props.autoFocusKey,
@@ -839,7 +839,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       onAttachButtonRef,
       onAddImages,
       onPasteImages,
-      client,
+      connection,
       placeholder,
       autoFocus,
       autoFocusKey,
@@ -966,7 +966,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       };
     }, [onFocusChange]);
 
-    const isConnected = client?.isConnected ?? false;
+    const isConnected = connection?.isConnected ?? false;
     const minimizeInputHeight = useCallback(() => {
       resetComposerHeight?.();
     }, [resetComposerHeight]);

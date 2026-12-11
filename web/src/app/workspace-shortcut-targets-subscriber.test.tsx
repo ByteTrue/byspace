@@ -3,7 +3,7 @@
  */
 import React from "react";
 import { act } from "@testing-library/react";
-import type { DaemonClient } from "@/client/daemon-client";
+import type { DaemonConnection } from "@/daemon/daemon-connection";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
@@ -89,7 +89,7 @@ describe("WorkspaceShortcutTargetsSubscriber", () => {
 
     act(() => {
       setHostProfiles([hostProfile()]);
-      useSessionStore.getState().initializeSession("srv", null as unknown as DaemonClient);
+      useSessionStore.getState().initializeSession("srv", null as unknown as DaemonConnection);
       seedRuntimeWorkspaces(
         "srv",
         new Map([
@@ -205,8 +205,8 @@ describe("WorkspaceShortcutTargetsSubscriber", () => {
   it("publishes shortcut targets from the visible host filter", async () => {
     act(() => {
       setHostProfiles([hostProfile("host-a"), hostProfile("host-b")]);
-      useSessionStore.getState().initializeSession("host-a", null as unknown as DaemonClient);
-      useSessionStore.getState().initializeSession("host-b", null as unknown as DaemonClient);
+      useSessionStore.getState().initializeSession("host-a", null as unknown as DaemonConnection);
+      useSessionStore.getState().initializeSession("host-b", null as unknown as DaemonConnection);
       seedRuntimeWorkspaces(
         "host-a",
         new Map([["a-1", workspaceDescriptor({ id: "a-1", name: "Host A" })]]),

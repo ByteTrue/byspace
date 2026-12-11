@@ -1,4 +1,4 @@
-import type { FileReadResult } from "@/client/daemon-client";
+import type { FileReadResult } from "@/daemon/daemon-connection";
 import type { AttachmentMetadata } from "@/attachments/types";
 import { getFileNameFromPath } from "@/attachments/utils";
 import type { AssistantImageSourceResolution } from "@/assistant-image/assistant-image-source";

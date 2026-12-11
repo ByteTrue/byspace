@@ -1,7 +1,7 @@
 import { QueryClient } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it } from "vitest";
 
-import type { DaemonClient } from "@/client/daemon-client";
+import type { DaemonConnection } from "@/daemon/daemon-connection";
 import type { ProviderSnapshotEntry } from "@/protocol/agent-types";
 import {
   compactProviderSnapshot,
@@ -16,25 +16,27 @@ import {
   providersSnapshotQueryKey,
   refreshAndApplyProvidersSnapshot,
   selectorOpenRefetchDecision,
-  type ProvidersSnapshotClient,
+  type ProvidersSnapshotConnection,
 } from "./use-providers-snapshot";
 
-type GetProvidersSnapshotResult = Awaited<ReturnType<DaemonClient["getProvidersSnapshot"]>>;
-type RefreshProvidersSnapshotResult = Awaited<ReturnType<DaemonClient["refreshProvidersSnapshot"]>>;
-type GetProvidersSnapshotOptions = Parameters<DaemonClient["getProvidersSnapshot"]>[0];
-type RefreshProvidersSnapshotOptions = Parameters<DaemonClient["refreshProvidersSnapshot"]>[0];
+type GetProvidersSnapshotResult = Awaited<ReturnType<DaemonConnection["getProvidersSnapshot"]>>;
+type RefreshProvidersSnapshotResult = Awaited<
+  ReturnType<DaemonConnection["refreshProvidersSnapshot"]>
+>;
+type GetProvidersSnapshotOptions = Parameters<DaemonConnection["getProvidersSnapshot"]>[0];
+type RefreshProvidersSnapshotOptions = Parameters<DaemonConnection["refreshProvidersSnapshot"]>[0];
 
-interface FakeProvidersSnapshotClient extends ProvidersSnapshotClient {
+interface FakeProvidersSnapshotConnection extends ProvidersSnapshotConnection {
   getCalls: GetProvidersSnapshotOptions[];
   refreshCalls: RefreshProvidersSnapshotOptions[];
 }
 
-function createClient(
+function createConnection(
   input: {
     snapshots?: GetProvidersSnapshotResult[];
     refreshResult?: RefreshProvidersSnapshotResult;
   } = {},
-): FakeProvidersSnapshotClient {
+): FakeProvidersSnapshotConnection {
   const snapshots = [...(input.snapshots ?? [])];
   const refreshResult: RefreshProvidersSnapshotResult = input.refreshResult ?? {
     acknowledged: true,
@@ -131,7 +133,7 @@ describe("providersSnapshotQueryKey", () => {
 describe("fetchProvidersSnapshot", () => {
   it("registers provider icons from the applied snapshot", async () => {
     const svg = '<svg viewBox="0 0 24 24"><path d="M4 4h16v16H4z" /></svg>';
-    const client = createClient({
+    const connection = createConnection({
       snapshots: [
         providersSnapshot([
           { provider: "snapshot-icon-provider", status: "ready", enabled: true, iconSvg: svg },
@@ -139,7 +141,7 @@ describe("fetchProvidersSnapshot", () => {
       ],
     });
 
-    await fetchProvidersSnapshot({ client, serverId, cwd: null, cache: createCache() });
+    await fetchProvidersSnapshot({ connection, serverId, cwd: null, cache: createCache() });
 
     expect(resolveProviderIconName("snapshot-icon-provider", serverId)).toEqual({
       kind: "svg",
@@ -148,24 +150,24 @@ describe("fetchProvidersSnapshot", () => {
   });
 
   it("sends no cwd for the home scope", async () => {
-    const client = createClient({ snapshots: [providersSnapshot([])] });
+    const connection = createConnection({ snapshots: [providersSnapshot([])] });
 
-    await fetchProvidersSnapshot({ client, serverId, cwd: null, cache: createCache() });
+    await fetchProvidersSnapshot({ connection, serverId, cwd: null, cache: createCache() });
 
-    expect(client.getCalls).toEqual([{}]);
+    expect(connection.getCalls).toEqual([{}]);
   });
 
   it("sends the workspace cwd for the workspace scope", async () => {
-    const client = createClient({ snapshots: [providersSnapshot([])] });
+    const connection = createConnection({ snapshots: [providersSnapshot([])] });
 
     await fetchProvidersSnapshot({
-      client,
+      connection,
       serverId,
       cwd: "/repo-a",
       cache: createCache(),
     });
 
-    expect(client.getCalls).toEqual([{ cwd: "/repo-a" }]);
+    expect(connection.getCalls).toEqual([{ cwd: "/repo-a" }]);
   });
 
   it("reuses a not-modified response even if its body was evicted during the request", async () => {
@@ -181,7 +183,7 @@ describe("fetchProvidersSnapshot", () => {
       },
       false,
     );
-    const client = createClient({
+    const connection = createConnection({
       snapshots: [
         {
           entries: [],
@@ -194,13 +196,13 @@ describe("fetchProvidersSnapshot", () => {
     });
 
     const snapshot = await fetchProvidersSnapshot({
-      client,
+      connection,
       serverId,
       cwd: "/repo-a",
       cache,
     });
 
-    expect(client.getCalls).toEqual([{ cwd: "/repo-a", ifNoneMatch: "snapshot-hash" }]);
+    expect(connection.getCalls).toEqual([{ cwd: "/repo-a", ifNoneMatch: "snapshot-hash" }]);
     expect(snapshot.entries).toBe(entries);
     expect(cache.writes).toHaveLength(1);
   });
@@ -209,7 +211,7 @@ describe("fetchProvidersSnapshot", () => {
     const entries = [codexEntry("ready", [readyCodexModel])];
     const compactSnapshot = compactProviderSnapshot(entries);
     const cache = createCache();
-    const client = createClient({
+    const connection = createConnection({
       snapshots: [
         {
           entries,
@@ -221,7 +223,7 @@ describe("fetchProvidersSnapshot", () => {
       ],
     });
 
-    await fetchProvidersSnapshot({ client, serverId, cwd: "/repo-a", cache });
+    await fetchProvidersSnapshot({ connection, serverId, cwd: "/repo-a", cache });
 
     expect(cache.writes.map(({ signal: _signal, ...write }) => write)).toEqual([
       {
@@ -243,12 +245,12 @@ describe("refreshAndApplyProvidersSnapshot", () => {
   });
 
   it("refreshes then re-fetches the home snapshot and writes it into the home query cache", async () => {
-    const client = createClient({
+    const connection = createConnection({
       snapshots: [providersSnapshot([codexEntry("ready", [readyCodexModel])])],
     });
 
     await refreshAndApplyProvidersSnapshot({
-      client,
+      connection,
       queryClient,
       serverId,
       cwd: null,
@@ -256,20 +258,20 @@ describe("refreshAndApplyProvidersSnapshot", () => {
       cache: createCache(),
     });
 
-    expect(client.refreshCalls).toEqual([{ providers: ["codex"] }]);
-    expect(client.getCalls).toEqual([{}]);
+    expect(connection.refreshCalls).toEqual([{ providers: ["codex"] }]);
+    expect(connection.getCalls).toEqual([{}]);
     expect(queryClient.getQueryData(providersSnapshotQueryKey(serverId))).toEqual(
       providersSnapshot([codexEntry("ready", [readyCodexModel])]),
     );
   });
 
   it("refreshes then re-fetches the workspace snapshot with the cwd preserved", async () => {
-    const client = createClient({
+    const connection = createConnection({
       snapshots: [providersSnapshot([codexEntry("ready", [readyCodexModel])])],
     });
 
     await refreshAndApplyProvidersSnapshot({
-      client,
+      connection,
       queryClient,
       serverId,
       cwd: "/repo-a",
@@ -277,20 +279,20 @@ describe("refreshAndApplyProvidersSnapshot", () => {
       cache: createCache(),
     });
 
-    expect(client.refreshCalls).toEqual([{ cwd: "/repo-a", providers: ["codex"] }]);
-    expect(client.getCalls).toEqual([{ cwd: "/repo-a" }]);
+    expect(connection.refreshCalls).toEqual([{ cwd: "/repo-a", providers: ["codex"] }]);
+    expect(connection.getCalls).toEqual([{ cwd: "/repo-a" }]);
     expect(queryClient.getQueryData(providersSnapshotQueryKey(serverId, "/repo-a"))).toEqual(
       providersSnapshot([codexEntry("ready", [readyCodexModel])]),
     );
   });
 
   it("invalidates every scope under the server when refreshing the home snapshot", async () => {
-    const client = createClient({ snapshots: [providersSnapshot([])] });
+    const connection = createConnection({ snapshots: [providersSnapshot([])] });
     queryClient.setQueryData(providersSnapshotQueryKey(serverId, "/repo-a"), providersSnapshot([]));
     queryClient.setQueryData(providersSnapshotQueryKey(serverId, "/repo-b"), providersSnapshot([]));
 
     await refreshAndApplyProvidersSnapshot({
-      client,
+      connection,
       queryClient,
       serverId,
       cwd: null,
@@ -306,12 +308,12 @@ describe("refreshAndApplyProvidersSnapshot", () => {
   });
 
   it("does not invalidate sibling scopes when refreshing a workspace snapshot", async () => {
-    const client = createClient({ snapshots: [providersSnapshot([])] });
+    const connection = createConnection({ snapshots: [providersSnapshot([])] });
     queryClient.setQueryData(providersSnapshotQueryKey(serverId), providersSnapshot([]));
     queryClient.setQueryData(providersSnapshotQueryKey(serverId, "/repo-b"), providersSnapshot([]));
 
     await refreshAndApplyProvidersSnapshot({
-      client,
+      connection,
       queryClient,
       serverId,
       cwd: "/repo-a",
@@ -327,7 +329,7 @@ describe("refreshAndApplyProvidersSnapshot", () => {
   });
 
   it("invalidates cached agent commands when refreshing providers", async () => {
-    const client = createClient({ snapshots: [providersSnapshot([])] });
+    const connection = createConnection({ snapshots: [providersSnapshot([])] });
     const commandsKey = draftAgentCommandsQueryKey({
       serverId,
       draftConfig: { provider: "codex", cwd: "/repo-a" },
@@ -335,7 +337,7 @@ describe("refreshAndApplyProvidersSnapshot", () => {
     queryClient.setQueryData(commandsKey, [{ name: "compact", description: "", argumentHint: "" }]);
 
     await refreshAndApplyProvidersSnapshot({
-      client,
+      connection,
       queryClient,
       serverId,
       cwd: "/repo-a",
@@ -366,7 +368,7 @@ describe("applyProvidersSnapshotUpdate", () => {
 
   it("routes updates to the home query cache when the message carries no cwd", async () => {
     await applyProvidersSnapshotUpdate({
-      client: createClient(),
+      connection: createConnection(),
       serverId,
       queryClient,
       message: updateMessage([codexEntry("ready", [readyCodexModel])]),
@@ -383,7 +385,7 @@ describe("applyProvidersSnapshotUpdate", () => {
     queryClient.setQueryData(providersSnapshotQueryKey(serverId, "/repo-b"), providersSnapshot([]));
 
     await applyProvidersSnapshotUpdate({
-      client: createClient(),
+      connection: createConnection(),
       serverId,
       queryClient,
       message: updateMessage([codexEntry("ready", [readyCodexModel])], "/repo-a"),
@@ -408,7 +410,7 @@ describe("applyProvidersSnapshotUpdate", () => {
     message.payload.snapshotHash = "push-hash";
 
     await applyProvidersSnapshotUpdate({
-      client: createClient(),
+      connection: createConnection(),
       serverId,
       queryClient,
       message,
@@ -435,7 +437,7 @@ describe("applyProvidersSnapshotUpdate", () => {
     );
 
     await applyProvidersSnapshotUpdate({
-      client: createClient(),
+      connection: createConnection(),
       serverId,
       queryClient,
       message: updateMessage([codexEntry("ready", [readyCodexModel])], daemonCwd),
@@ -458,7 +460,7 @@ describe("applyProvidersSnapshotUpdate", () => {
     queryClient.setQueryData(commandsKey, [{ name: "compact", description: "", argumentHint: "" }]);
 
     await applyProvidersSnapshotUpdate({
-      client: createClient(),
+      connection: createConnection(),
       serverId,
       queryClient,
       message: updateMessage([codexEntry("ready", [readyCodexModel])], "/repo-a"),

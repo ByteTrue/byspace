@@ -1,8 +1,8 @@
-import type { DaemonClient } from "@/client/daemon-client";
+import type { DaemonConnection } from "@/daemon/daemon-connection";
 import { getOpenAgentTabLabel } from "@/protocol/agent-labels";
 import { useEffect, useRef, useState } from "react";
 import { useSessionStore } from "@/stores/session-store";
-import { getOrCreateClientId } from "@/utils/client-id";
+import { getOrCreateConnectionId } from "@/utils/connection-id";
 import type { WorkspaceTab } from "@/workspace-tabs/model";
 import { getAgentTabsNeedingOpenLabel } from "./open-tab-labels";
 
@@ -11,7 +11,7 @@ function increment(value: number): number {
 }
 
 export function useOpenAgentTabLabels(input: {
-  client: DaemonClient | null;
+  connection: DaemonConnection | null;
   serverId: string;
   tabs: WorkspaceTab[];
   enabled: boolean;
@@ -34,8 +34,8 @@ export function useOpenAgentTabLabels(input: {
   );
 
   useEffect(() => {
-    const client = input.client;
-    if (!client || !input.enabled) {
+    const connection = input.connection;
+    if (!connection || !input.enabled) {
       return;
     }
 
@@ -53,8 +53,8 @@ export function useOpenAgentTabLabels(input: {
 
     void (async () => {
       try {
-        const clientId = await getOrCreateClientId();
-        const label = getOpenAgentTabLabel(clientId);
+        const connectionId = await getOrCreateConnectionId();
+        const label = getOpenAgentTabLabel(connectionId);
         const agentIds = getAgentTabsNeedingOpenLabel({
           tabs: input.tabs,
           getAgent: (agentId) => agents?.get(agentId) ?? agentDetails?.get(agentId),
@@ -64,7 +64,7 @@ export function useOpenAgentTabLabels(input: {
         for (const agentId of agentIds) {
           pendingAgentIdsRef.current.add(agentId);
           try {
-            await client.updateAgent(agentId, { labels: { [label]: "true" } });
+            await connection.updateAgent(agentId, { labels: { [label]: "true" } });
           } catch (error) {
             console.warn("[OpenAgentTabLabels] Failed to mark open subagent tab", {
               error,
@@ -79,8 +79,8 @@ export function useOpenAgentTabLabels(input: {
           }
         }
       } catch (error) {
-        console.warn("[OpenAgentTabLabels] Failed to resolve client ID", { error });
+        console.warn("[OpenAgentTabLabels] Failed to resolve the connection id", { error });
       }
     })();
-  }, [agentDetails, agents, input.client, input.enabled, input.tabs, retryVersion]);
+  }, [agentDetails, agents, input.connection, input.enabled, input.tabs, retryVersion]);
 }

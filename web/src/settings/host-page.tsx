@@ -60,7 +60,7 @@ import {
   isHostRuntimeConnected,
   useHostMutations,
   useHostLastSeen,
-  useHostRuntimeClient,
+  useHostRuntimeConnection,
   useHostRuntimeConnectionStatuses,
   useHostRuntimeIsConnected,
   useHostRuntimeSnapshot,
@@ -471,7 +471,7 @@ export function HostTerminalsPage({ serverId }: { serverId: string }) {
 export function HostDaemonPage({ serverId }: { serverId: string }) {
   const { t } = useTranslation();
   const host = useHostProfile(serverId);
-  const daemonClient = useHostRuntimeClient(serverId);
+  const daemonConnection = useHostRuntimeConnection(serverId);
   const isConnected = useHostRuntimeIsConnected(serverId);
 
   if (!host) {
@@ -482,7 +482,11 @@ export function HostDaemonPage({ serverId }: { serverId: string }) {
     <div className="flex flex-col">
       <HostStatusBadges serverId={serverId} />
       <HostConnectionError serverId={serverId} />
-      <DaemonUpdateCard serverId={serverId} client={daemonClient} isConnected={isConnected} />
+      <DaemonUpdateCard
+        serverId={serverId}
+        connection={daemonConnection}
+        isConnected={isConnected}
+      />
       <DaemonLifecycleSection serverId={serverId} />
       <SettingsSection title={t("settings.host.daemon.dangerZone")}>
         <RestartDaemonCard host={host} />
@@ -623,20 +627,20 @@ function memberKey(record: HostSyncRecord): string {
 // proof the user holds both passwords. Removing leaves a permanent tombstone, so the daemon cannot
 // be synced back in by a replica that missed the removal.
 function DevicesSection({ serverId }: { serverId: string }) {
-  const client = useHostRuntimeClient(serverId);
+  const connection = useHostRuntimeConnection(serverId);
   const hosts = useHosts();
   const [members, setMembers] = useState<HostSyncRecord[]>([]);
 
   const refresh = useCallback(() => {
-    if (!client) return;
-    void client
+    if (!connection) return;
+    void connection
       .exchangeHostSync({})
       .then((result) => {
         setMembers((result.records ?? []).filter((record) => record.kind === "member"));
         return undefined;
       })
       .catch(() => undefined);
-  }, [client]);
+  }, [connection]);
 
   useEffect(() => {
     refresh();
@@ -649,10 +653,10 @@ function DevicesSection({ serverId }: { serverId: string }) {
 
   const change = useCallback(
     (id: string, remove: boolean) => {
-      if (!client) return;
+      if (!connection) return;
       const host = hosts.find((candidate) => candidate.serverId === id);
       const key = host ? hostPublicKey(host) : null;
-      void client
+      void connection
         .exchangeHostSync({
           changes: [
             remove
@@ -666,7 +670,7 @@ function DevicesSection({ serverId }: { serverId: string }) {
         })
         .catch(() => undefined);
     },
-    [client, hosts, refresh],
+    [connection, hosts, refresh],
   );
 
   const joinable = hosts.filter(
@@ -918,7 +922,7 @@ const delay = (ms: number) =>
 function RestartDaemonCard({ host }: { host: HostProfile }) {
   const { t } = useTranslation();
   const theme = useThemeObject();
-  const daemonClient = useHostRuntimeClient(host.serverId);
+  const daemonConnection = useHostRuntimeConnection(host.serverId);
   const isConnected = useHostRuntimeIsConnected(host.serverId);
   const runtime = getHostRuntimeStore();
   const [isRestarting, setIsRestarting] = useState(false);
@@ -1000,7 +1004,7 @@ function RestartDaemonCard({ host }: { host: HostProfile }) {
   );
 
   const handleRestart = useCallback(() => {
-    if (!daemonClient) {
+    if (!daemonConnection) {
       showAlert(
         t("settings.host.daemon.restart.unavailableTitle"),
         t("settings.host.daemon.restart.unavailableMessage"),
@@ -1028,7 +1032,7 @@ function RestartDaemonCard({ host }: { host: HostProfile }) {
         const restartRequest = restartDaemonFromSettings(
           `settings_daemon_restart_${host.serverId}`,
           {
-            restartServer: (reason) => daemonClient.restartServer(reason),
+            restartServer: (reason) => daemonConnection.restartServer(reason),
           },
         );
         void waitForDaemonRestart(restartRequest);
@@ -1041,7 +1045,7 @@ function RestartDaemonCard({ host }: { host: HostProfile }) {
           t("settings.host.daemon.restart.dialogFailedMessage"),
         );
       });
-  }, [daemonClient, host.label, host.serverId, isHostConnected, t, waitForDaemonRestart]);
+  }, [daemonConnection, host.label, host.serverId, isHostConnected, t, waitForDaemonRestart]);
 
   const restartIcon = useMemo(
     () => <RotateCw size={theme.iconSize.sm} color={theme.colors.foreground} />,
@@ -1060,7 +1064,7 @@ function RestartDaemonCard({ host }: { host: HostProfile }) {
           size="sm"
           onClick={handleRestart}
           data-testid="host-page-restart-button"
-          disabled={isRestarting || !daemonClient || !isConnected}
+          disabled={isRestarting || !daemonConnection || !isConnected}
         >
           {restartIcon}
           {isRestarting

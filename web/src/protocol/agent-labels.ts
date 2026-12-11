@@ -7,8 +7,8 @@ export const CHIEF_EPHEMERAL_SESSION_LABEL = "byspace.chief-ephemeral";
 
 const OPEN_AGENT_TAB_LABEL_PREFIX = "byspace.open-agent-tab.";
 
-export function getOpenAgentTabLabel(clientId: string): string {
-  return `${OPEN_AGENT_TAB_LABEL_PREFIX}${clientId}`;
+export function getOpenAgentTabLabel(connectionId: string): string {
+  return `${OPEN_AGENT_TAB_LABEL_PREFIX}${connectionId}`;
 }
 
 export function isOpenAgentTabLabel(label: string): boolean {

@@ -7,7 +7,11 @@ import {
   openAddProjectFlow,
 } from "../support/helpers/add-project-flow";
 import { expectOpenedProject } from "../support/helpers/project-picker-ui";
-import { connectSeedClient, resolveProjectId, seedWorkspace } from "../support/helpers/seed-client";
+import {
+  connectSeedConnection,
+  resolveProjectId,
+  seedWorkspace,
+} from "../support/helpers/seed-connection";
 import { getServerId } from "../support/helpers/server-id";
 import { projectEquivalenceViewKey } from "../support/helpers/project-view-key";
 import { createTempGitRepo } from "../support/helpers/workspace";
@@ -112,7 +116,7 @@ test.describe("Project with no workspaces persists", () => {
     page,
   }) => {
     const repo = await createTempGitRepo("empty-project-add-");
-    const client = await connectSeedClient();
+    const connection = await connectSeedConnection();
     let projectId: string | null = null;
 
     try {
@@ -120,9 +124,9 @@ test.describe("Project with no workspaces persists", () => {
       await waitForSidebarProjectListReady(page);
 
       await addEmptyProjectFromPicker(page, repo.path);
-      projectId = await resolveProjectId(client, repo.path);
+      projectId = await resolveProjectId(connection, repo.path);
 
-      const projectList = await client.listProjects();
+      const projectList = await connection.listProjects();
       const addedProject = projectList.projects.find((entry) => entry.projectId === projectId);
       if (!addedProject?.projectKey) {
         throw new Error(`Expected projectKey for added project ${projectId}`);
@@ -136,13 +140,13 @@ test.describe("Project with no workspaces persists", () => {
       });
       await expect(page.getByTestId("sidebar-empty-new-workspace")).toBeVisible();
 
-      const workspaces = await client.fetchWorkspaces({ filter: { projectId } });
+      const workspaces = await connection.fetchWorkspaces({ filter: { projectId } });
       expect(workspaces.entries).toEqual([]);
     } finally {
       if (projectId) {
-        await client.removeProject(projectId).catch(() => undefined);
+        await connection.removeProject(projectId).catch(() => undefined);
       }
-      await client.close().catch(() => undefined);
+      await connection.close().catch(() => undefined);
       await repo.cleanup().catch(() => undefined);
     }
   });
@@ -233,7 +237,7 @@ test.describe("Project remove", () => {
       await waitForSidebarProjectListReady(page);
       await expect(projectRow).toHaveCount(0, { timeout: 30_000 });
 
-      const readded = await workspace.client.addProject(workspace.repoPath);
+      const readded = await workspace.connection.addProject(workspace.repoPath);
       expect(readded.error).toBeNull();
       expect(readded.project).not.toBeNull();
       readdedProjectId = readded.project?.projectId ?? "";
@@ -250,7 +254,7 @@ test.describe("Project remove", () => {
       });
     } finally {
       if (readdedProjectId) {
-        await workspace.client.removeProject(readdedProjectId).catch(() => undefined);
+        await workspace.connection.removeProject(readdedProjectId).catch(() => undefined);
       }
       await workspace.cleanup();
     }

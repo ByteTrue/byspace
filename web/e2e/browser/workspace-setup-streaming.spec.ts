@@ -17,7 +17,7 @@ import {
   waitForTerminalAttached,
 } from "../support/helpers/terminal-perf";
 import {
-  connectWorkspaceSetupClient,
+  connectWorkspaceSetupConnection,
   createWorkspaceThroughDaemon,
   expectSetupPanel,
   openHomeWithProject,
@@ -44,7 +44,7 @@ interface WorkspaceScriptStarter {
 
 test.describe("Workspace setup streaming", () => {
   test("does not seed the setup tab while workspace setup is running", async ({ page }) => {
-    const client = await connectWorkspaceSetupClient();
+    const connection = await connectWorkspaceSetupConnection();
     const repo = await createTempGitRepo("setup-open-", {
       byspaceConfig: {
         worktree: {
@@ -56,8 +56,8 @@ test.describe("Workspace setup streaming", () => {
     });
 
     try {
-      await seedProjectForWorkspaceSetup(client, repo.path);
-      const workspace = await createWorkspaceThroughDaemon(client, {
+      await seedProjectForWorkspaceSetup(connection, repo.path);
+      const workspace = await createWorkspaceThroughDaemon(connection, {
         cwd: repo.path,
         worktreeSlug: `setup-open-${Date.now()}`,
       });
@@ -66,13 +66,13 @@ test.describe("Workspace setup streaming", () => {
 
       await expectSetupTabNotSeeded(page, workspace.id);
     } finally {
-      await client.close();
+      await connection.close();
       await repo.cleanup();
     }
   });
 
   test("runs setup through the sidebar and leaves the workspace usable", async ({ page }) => {
-    const client = await connectWorkspaceSetupClient();
+    const connection = await connectWorkspaceSetupConnection();
     const repo = await createTempGitRepo("setup-ui-flow-", {
       byspaceConfig: {
         worktree: {
@@ -85,16 +85,16 @@ test.describe("Workspace setup streaming", () => {
     });
 
     try {
-      await seedProjectForWorkspaceSetup(client, repo.path);
+      await seedProjectForWorkspaceSetup(connection, repo.path);
 
       // Wait for setup completion via daemon (setup snapshots are per-session,
       // so the browser session won't receive progress events).
       const completed = waitForWorkspaceSetupProgress(
-        client,
+        connection,
         (payload) =>
           payload.status === "completed" && payload.detail.log.includes("setup complete"),
       );
-      const workspace = await createWorkspaceThroughDaemon(client, {
+      const workspace = await createWorkspaceThroughDaemon(connection, {
         cwd: repo.path,
         worktreeSlug: `setup-ui-flow-${Date.now()}`,
       });
@@ -112,13 +112,13 @@ test.describe("Workspace setup streaming", () => {
       await expectExplorerEntryVisible(page, "README.md");
       await expectExplorerEntryVisible(page, "src");
     } finally {
-      await client.close();
+      await connection.close();
       await repo.cleanup();
     }
   });
 
   daemonTest("streams running and completed setup snapshots for a successful setup", async () => {
-    const client = await connectWorkspaceSetupClient();
+    const connection = await connectWorkspaceSetupConnection();
     const repo = await createTempGitRepo("setup-success-", {
       byspaceConfig: {
         worktree: {
@@ -128,22 +128,22 @@ test.describe("Workspace setup streaming", () => {
     });
 
     try {
-      await seedProjectForWorkspaceSetup(client, repo.path);
+      await seedProjectForWorkspaceSetup(connection, repo.path);
       const initialRunning = waitForWorkspaceSetupProgress(
-        client,
+        connection,
         (payload) => payload.status === "running" && payload.detail.log === "",
       );
       const runningWithOutput = waitForWorkspaceSetupProgress(
-        client,
+        connection,
         (payload) => payload.status === "running" && payload.detail.log.includes("starting setup"),
       );
       const completed = waitForWorkspaceSetupProgress(
-        client,
+        connection,
         (payload) =>
           payload.status === "completed" && payload.detail.log.includes("setup complete"),
       );
 
-      await createWorkspaceThroughDaemon(client, {
+      await createWorkspaceThroughDaemon(connection, {
         cwd: repo.path,
         worktreeSlug: "workspace-setup-success",
       });
@@ -157,13 +157,13 @@ test.describe("Workspace setup streaming", () => {
       expect(completedPayload.detail.log).toContain("setup complete");
       expect(completedPayload.error).toBeNull();
     } finally {
-      await client.close();
+      await connection.close();
       await repo.cleanup();
     }
   });
 
   test("seeds a failed setup tab once in the main pane", async ({ page }) => {
-    const client = await connectWorkspaceSetupClient();
+    const connection = await connectWorkspaceSetupConnection();
     const repo = await createTempGitRepo("setup-failure-", {
       byspaceConfig: {
         worktree: {
@@ -173,13 +173,13 @@ test.describe("Workspace setup streaming", () => {
     });
 
     try {
-      await seedProjectForWorkspaceSetup(client, repo.path);
+      await seedProjectForWorkspaceSetup(connection, repo.path);
       const failed = waitForWorkspaceSetupProgress(
-        client,
+        connection,
         (payload) => payload.status === "failed" && payload.detail.log.includes("setup failed"),
       );
 
-      const workspace = await createWorkspaceThroughDaemon(client, {
+      const workspace = await createWorkspaceThroughDaemon(connection, {
         cwd: repo.path,
         worktreeSlug: "workspace-setup-failure",
       });
@@ -199,26 +199,26 @@ test.describe("Workspace setup streaming", () => {
       await navigateToWorkspaceViaSidebar(page, workspace.id);
       await expectSetupTabNotSeeded(page, workspace.id);
     } finally {
-      await client.close();
+      await connection.close();
       await repo.cleanup();
     }
   });
 
   daemonTest("emits a completed empty snapshot when no setup commands exist", async () => {
-    const client = await connectWorkspaceSetupClient();
+    const connection = await connectWorkspaceSetupConnection();
     const repo = await createTempGitRepo("setup-none-");
 
     try {
-      await seedProjectForWorkspaceSetup(client, repo.path);
+      await seedProjectForWorkspaceSetup(connection, repo.path);
       const completed = waitForWorkspaceSetupProgress(
-        client,
+        connection,
         (payload) =>
           payload.status === "completed" &&
           payload.detail.commands.length === 0 &&
           payload.detail.log === "",
       );
 
-      await createWorkspaceThroughDaemon(client, {
+      await createWorkspaceThroughDaemon(connection, {
         cwd: repo.path,
         worktreeSlug: "workspace-setup-none",
       });
@@ -228,14 +228,14 @@ test.describe("Workspace setup streaming", () => {
       expect(completedPayload.detail.commands).toEqual([]);
       expect(completedPayload.detail.log).toBe("");
     } finally {
-      await client.close();
+      await connection.close();
       await repo.cleanup();
     }
   });
 
   test("launches script terminals from the workspace scripts menu", async ({ page }) => {
     test.setTimeout(90_000);
-    const client = await connectWorkspaceSetupClient();
+    const connection = await connectWorkspaceSetupConnection();
     const repo = await createTempGitRepo("setup-svc-ui-", {
       byspaceConfig: {
         worktree: {
@@ -251,15 +251,15 @@ test.describe("Workspace setup streaming", () => {
     });
 
     try {
-      await seedProjectForWorkspaceSetup(client, repo.path);
+      await seedProjectForWorkspaceSetup(connection, repo.path);
 
       // Wait for setup completion via daemon (setup snapshots are per-session)
       const completed = waitForWorkspaceSetupProgress(
-        client,
+        connection,
         (payload) =>
           payload.status === "completed" && payload.detail.log.includes("setup complete"),
       );
-      const workspace = await createWorkspaceThroughDaemon(client, {
+      const workspace = await createWorkspaceThroughDaemon(connection, {
         cwd: repo.path,
         worktreeSlug: `setup-svc-${Date.now()}`,
       });
@@ -278,13 +278,13 @@ test.describe("Workspace setup streaming", () => {
       await waitForTerminalAttached(page);
       await expectFirstTerminalTabContains(page, "web");
     } finally {
-      await client.close();
+      await connection.close();
       await repo.cleanup();
     }
   });
 
   daemonTest("launches workspace scripts through an explicit daemon request", async () => {
-    const client = await connectWorkspaceSetupClient();
+    const connection = await connectWorkspaceSetupConnection();
     const repo = await createTempGitRepo("setup-scripts-", {
       byspaceConfig: {
         worktree: {
@@ -299,14 +299,14 @@ test.describe("Workspace setup streaming", () => {
     });
 
     try {
-      await seedProjectForWorkspaceSetup(client, repo.path);
+      await seedProjectForWorkspaceSetup(connection, repo.path);
       const completed = waitForWorkspaceSetupProgress(
-        client,
+        connection,
         (payload) =>
           payload.status === "completed" && payload.detail.log.includes("setup complete"),
       );
 
-      const result = await client.createBySpaceWorktree({
+      const result = await connection.createBySpaceWorktree({
         cwd: repo.path,
         worktreeSlug: "workspace-setup-scripts",
       });
@@ -318,8 +318,8 @@ test.describe("Workspace setup streaming", () => {
 
       await completed;
 
-      const scriptClient = client as typeof client & WorkspaceScriptStarter;
-      const startResult = await scriptClient.startWorkspaceScript(workspaceId, "editor");
+      const scriptConnection = connection as typeof connection & WorkspaceScriptStarter;
+      const startResult = await scriptConnection.startWorkspaceScript(workspaceId, "editor");
       expect(startResult).toMatchObject({
         workspaceId,
         scriptName: "editor",
@@ -330,7 +330,7 @@ test.describe("Workspace setup streaming", () => {
       const findEditorTerminal = (terminal: { name: string }) => terminal.name === "editor";
       await expect
         .poll(async () => {
-          const terminals = await client.listTerminals(workspaceDir);
+          const terminals = await connection.listTerminals(workspaceDir);
           return terminals.terminals.find(findEditorTerminal) ?? null;
         })
         .toMatchObject({
@@ -338,7 +338,7 @@ test.describe("Workspace setup streaming", () => {
           name: "editor",
         });
     } finally {
-      await client.close();
+      await connection.close();
       await repo.cleanup();
     }
   });

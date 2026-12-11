@@ -22,7 +22,7 @@ export type WorkspaceSetupStatusResult = Extract<
   { type: "workspace_setup_status_response" }
 >["payload"];
 
-export interface WorkspaceSetupStatusClient {
+export interface WorkspaceSetupStatusConnection {
   fetchWorkspaceSetupStatus: (workspaceId: string) => Promise<WorkspaceSetupStatusResult>;
 }
 
@@ -55,7 +55,7 @@ interface WorkspaceSetupStoreState {
   ensureSetupStatus: (input: {
     serverId: string;
     workspaceId: string;
-    client: WorkspaceSetupStatusClient;
+    connection: WorkspaceSetupStatusConnection;
   }) => void;
   removeWorkspace: (input: { serverId: string; workspaceId: string }) => void;
   clearServer: (serverId: string) => void;
@@ -118,7 +118,7 @@ export const useWorkspaceSetupStore = create<WorkspaceSetupStoreState>()((set, g
     });
     return claimed;
   },
-  ensureSetupStatus: async ({ serverId, workspaceId, client }) => {
+  ensureSetupStatus: async ({ serverId, workspaceId, connection }) => {
     const key = buildWorkspaceSetupKey({ serverId, workspaceId });
     if (!key) {
       return;
@@ -135,7 +135,7 @@ export const useWorkspaceSetupStore = create<WorkspaceSetupStoreState>()((set, g
     set((current) => ({ requestedKeys: new Set(current.requestedKeys).add(key) }));
 
     try {
-      const response = await client.fetchWorkspaceSetupStatus(workspaceId);
+      const response = await connection.fetchWorkspaceSetupStatus(workspaceId);
       if (response.workspaceId === workspaceId && response.snapshot) {
         get().upsertProgress({
           serverId,

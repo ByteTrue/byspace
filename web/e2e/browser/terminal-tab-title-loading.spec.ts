@@ -1,7 +1,7 @@
 import { test, expect, type Page } from "../support/fixtures";
 import { clickNewTerminal, gotoWorkspace } from "../support/helpers/launcher";
 import { renameModalInput, renameModalSubmit } from "../support/helpers/rename";
-import { seedWorkspace, type SeededWorkspace } from "../support/helpers/seed-client";
+import { seedWorkspace, type SeededWorkspace } from "../support/helpers/seed-connection";
 import { selectWorkspaceInSidebar } from "../support/helpers/sidebar";
 
 function terminalTab(page: Page, terminalId: string) {
@@ -13,7 +13,7 @@ async function createNamedTerminal(page: Page, workspace: SeededWorkspace, title
   await gotoWorkspace(page, workspace.workspaceId);
   await clickNewTerminal(page);
   const list = () =>
-    workspace.client.listTerminals(workspace.repoPath, undefined, {
+    workspace.connection.listTerminals(workspace.repoPath, undefined, {
       workspaceId: workspace.workspaceId,
     });
   await expect.poll(async () => (await list()).terminals.length).toBe(1);

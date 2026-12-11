@@ -8,7 +8,7 @@ import {
 import { clickNewChat, gotoWorkspace } from "../support/helpers/launcher";
 import {
   assertNewWorkspaceSidebarAndHeader,
-  connectNewWorkspaceDaemonClient,
+  connectNewWorkspaceDaemonConnection,
   expectNewWorkspaceProjectSelected,
   openGlobalNewWorkspaceComposer,
   selectNewWorkspaceProject,
@@ -20,10 +20,10 @@ import { createTempGitRepo } from "../support/helpers/workspace";
 import { getServerId } from "../support/helpers/server-id";
 import { renameModalInput, renameModalSubmit } from "../support/helpers/rename";
 import {
-  connectSeedClient,
+  connectSeedConnection,
   seedWorkspace,
   type SeededWorkspace,
-} from "../support/helpers/seed-client";
+} from "../support/helpers/seed-connection";
 import {
   expectSubagentRowVisible,
   openSubagentsTrack,
@@ -32,7 +32,7 @@ import {
 import { expectWorkspaceHeader, waitForSidebarHydration } from "../support/helpers/workspace-ui";
 import { getVisibleWorkspaceAgentTabIds } from "../support/helpers/workspace-tabs";
 
-type NewWorkspaceDaemonClient = Awaited<ReturnType<typeof connectNewWorkspaceDaemonClient>>;
+type NewWorkspaceDaemonConnection = Awaited<ReturnType<typeof connectNewWorkspaceDaemonConnection>>;
 type WorkspaceIndicator = "attention" | "done" | "failed" | "loading" | "needs_input" | "running";
 
 interface CreatedAgentAssertion {
@@ -48,7 +48,7 @@ async function fetchCreatedAgentForWorkspace(
   workspaceId: string,
   expectedCwd = seeded.repoPath,
 ): Promise<CreatedAgentAssertion | null> {
-  const result = await seeded.client.fetchAgents({ scope: "active" });
+  const result = await seeded.connection.fetchAgents({ scope: "active" });
   const agents = result.entries
     .map((entry) => entry.agent)
     .filter((agent) => agent.cwd === expectedCwd && agent.workspaceId === workspaceId);
@@ -66,18 +66,18 @@ async function fetchCreatedAgentForWorkspace(
 }
 
 async function fetchWorkspaceName(
-  client: NewWorkspaceDaemonClient,
+  connection: NewWorkspaceDaemonConnection,
   workspaceId: string,
 ): Promise<string | null> {
-  const result = await client.fetchWorkspaces();
+  const result = await connection.fetchWorkspaces();
   return result.entries.find((entry) => entry.id === workspaceId)?.name ?? null;
 }
 
 async function fetchWorkspaceStatuses(
-  client: NewWorkspaceDaemonClient,
+  connection: NewWorkspaceDaemonConnection,
   workspaceIds: string[],
 ): Promise<Record<string, string | null>> {
-  const result = await client.fetchWorkspaces();
+  const result = await connection.fetchWorkspaces();
   const entriesById = new Map(result.entries.map((entry) => [entry.id, entry.status]));
   return Object.fromEntries(
     workspaceIds.map((workspaceId) => [workspaceId, entriesById.get(workspaceId) ?? null]),
@@ -85,7 +85,7 @@ async function fetchWorkspaceStatuses(
 }
 
 async function fetchAgentStatus(seeded: SeededWorkspace, agentId: string): Promise<string | null> {
-  const result = await seeded.client.fetchAgents({ scope: "active" });
+  const result = await seeded.connection.fetchAgents({ scope: "active" });
   return result.entries.find((entry) => entry.agent.id === agentId)?.agent.status ?? null;
 }
 
@@ -181,16 +181,16 @@ async function expectWorkspaceRowDoesNotShowIndicator(
 }
 
 test.describe("Workspace model regressions", () => {
-  let client: NewWorkspaceDaemonClient;
+  let connection: NewWorkspaceDaemonConnection;
 
   test.describe.configure({ timeout: 240_000 });
 
   test.beforeEach(async () => {
-    client = await connectNewWorkspaceDaemonClient();
+    connection = await connectNewWorkspaceDaemonConnection();
   });
 
   test.afterEach(async () => {
-    await client?.close().catch(() => undefined);
+    await connection?.close().catch(() => undefined);
   });
 
   test("separate worktree workspace does not show agents owned by local workspace", async ({
@@ -200,7 +200,7 @@ test.describe("Workspace model regressions", () => {
     let secondWorkspaceId: string | null = null;
 
     try {
-      const ownedAgent = await seeded.client.createAgent({
+      const ownedAgent = await seeded.connection.createAgent({
         provider: "mock",
         cwd: seeded.repoPath,
         workspaceId: seeded.workspaceId,
@@ -208,7 +208,7 @@ test.describe("Workspace model regressions", () => {
         modeId: "load-test",
         model: "ten-second-stream",
       });
-      const secondWorkspace = await seeded.client.createWorkspace({
+      const secondWorkspace = await seeded.connection.createWorkspace({
         source: {
           kind: "worktree",
           cwd: seeded.repoPath,
@@ -235,7 +235,7 @@ test.describe("Workspace model regressions", () => {
         .toContain(`workspace-tab-agent_${ownedAgent.id}`);
     } finally {
       if (secondWorkspaceId) {
-        await seeded.client.archiveWorkspace(secondWorkspaceId).catch(() => undefined);
+        await seeded.connection.archiveWorkspace(secondWorkspaceId).catch(() => undefined);
       }
       await seeded.cleanup();
     }
@@ -250,7 +250,7 @@ test.describe("Workspace model regressions", () => {
     let secondWorkspaceId: string | null = null;
 
     try {
-      const secondWorkspace = await seeded.client.createWorkspace({
+      const secondWorkspace = await seeded.connection.createWorkspace({
         source: {
           kind: "worktree",
           cwd: seeded.repoPath,
@@ -303,7 +303,7 @@ test.describe("Workspace model regressions", () => {
         });
     } finally {
       if (secondWorkspaceId) {
-        await seeded.client.archiveWorkspace(secondWorkspaceId).catch(() => undefined);
+        await seeded.connection.archiveWorkspace(secondWorkspaceId).catch(() => undefined);
       }
       await seeded.cleanup();
     }
@@ -315,17 +315,17 @@ test.describe("Workspace model regressions", () => {
       repoPrefix: "workspace-generated-local-nav-",
     });
     const emptyRepo = await createTempGitRepo("workspace-generated-local-title-");
-    const seedClient = await connectSeedClient();
-    const previousConfig = await client.getDaemonConfig();
+    const seedConnection = await connectSeedConnection();
+    const previousConfig = await connection.getDaemonConfig();
     let emptyProjectId: string | null = null;
 
     try {
-      await client.patchDaemonConfig({
+      await connection.patchDaemonConfig({
         metadataGeneration: {
           providers: [{ provider: "mock", model: "ten-second-stream" }],
         },
       });
-      const added = await seedClient.addProject(emptyRepo.path);
+      const added = await seedConnection.addProject(emptyRepo.path);
       if (!added.project?.projectKey) {
         throw new Error(added.error ?? "Failed to add empty project");
       }
@@ -343,7 +343,7 @@ test.describe("Workspace model regressions", () => {
 
       const createdWorkspace = await assertNewWorkspaceSidebarAndHeader(page, {
         serverId,
-        client,
+        connection,
         previousWorkspaceId: seeded.workspaceId,
         projectDisplayName: added.project.projectDisplayName,
       });
@@ -352,7 +352,7 @@ test.describe("Workspace model regressions", () => {
       );
 
       await expect
-        .poll(() => fetchWorkspaceName(client, createdWorkspace.workspaceId), {
+        .poll(() => fetchWorkspaceName(connection, createdWorkspace.workspaceId), {
           timeout: 30_000,
         })
         .toBe("main");
@@ -364,11 +364,11 @@ test.describe("Workspace model regressions", () => {
       expect(createdWorkspace.workspaceDirectory).toBe(emptyRepo.path);
     } finally {
       if (emptyProjectId) {
-        await seedClient.removeProject(emptyProjectId).catch(() => undefined);
+        await seedConnection.removeProject(emptyProjectId).catch(() => undefined);
       }
-      await seedClient.close().catch(() => undefined);
+      await seedConnection.close().catch(() => undefined);
       await emptyRepo.cleanup().catch(() => undefined);
-      await client
+      await connection
         .patchDaemonConfig({
           metadataGeneration: {
             providers: previousConfig.config.metadataGeneration.providers,
@@ -390,7 +390,7 @@ test.describe("Workspace model regressions", () => {
     let createdWorkspaceId: string | null = null;
 
     try {
-      const secondWorkspace = await seeded.client.createWorkspace({
+      const secondWorkspace = await seeded.connection.createWorkspace({
         source: {
           kind: "worktree",
           cwd: seeded.repoPath,
@@ -405,7 +405,7 @@ test.describe("Workspace model regressions", () => {
       }
       secondWorkspaceId = secondWorkspace.workspace.id;
 
-      const runningAgent = await seeded.client.createAgent({
+      const runningAgent = await seeded.connection.createAgent({
         provider: "mock",
         cwd: seeded.repoPath,
         workspaceId: seeded.workspaceId,
@@ -414,7 +414,7 @@ test.describe("Workspace model regressions", () => {
         model: "five-minute-stream",
         initialPrompt: "stay running",
       });
-      await seeded.client.waitForAgentUpsert(
+      await seeded.connection.waitForAgentUpsert(
         runningAgent.id,
         (snapshot) => snapshot.status === "running",
         15_000,
@@ -441,7 +441,7 @@ test.describe("Workspace model regressions", () => {
 
       const createdWorkspace = await assertNewWorkspaceSidebarAndHeader(page, {
         serverId,
-        client,
+        connection,
         previousWorkspaceId: seeded.workspaceId,
         projectDisplayName: seeded.projectDisplayName,
       });
@@ -455,7 +455,7 @@ test.describe("Workspace model regressions", () => {
       await expect
         .poll(
           () =>
-            fetchWorkspaceStatuses(client, [
+            fetchWorkspaceStatuses(connection, [
               seeded.workspaceId,
               secondWorkspaceId!,
               createdWorkspace.workspaceId,
@@ -503,10 +503,10 @@ test.describe("Workspace model regressions", () => {
       });
     } finally {
       if (secondWorkspaceId) {
-        await seeded.client.archiveWorkspace(secondWorkspaceId).catch(() => undefined);
+        await seeded.connection.archiveWorkspace(secondWorkspaceId).catch(() => undefined);
       }
       if (createdWorkspaceId) {
-        await seeded.client.archiveWorkspace(createdWorkspaceId).catch(() => undefined);
+        await seeded.connection.archiveWorkspace(createdWorkspaceId).catch(() => undefined);
       }
       await seeded.cleanup();
     }
@@ -523,7 +523,7 @@ test.describe("Workspace model regressions", () => {
     let createdWorkspaceId: string | null = null;
 
     try {
-      const secondWorkspace = await seeded.client.createWorkspace({
+      const secondWorkspace = await seeded.connection.createWorkspace({
         source: {
           kind: "worktree",
           cwd: seeded.repoPath,
@@ -538,7 +538,7 @@ test.describe("Workspace model regressions", () => {
       }
       secondWorkspaceId = secondWorkspace.workspace.id;
 
-      const agent = await seeded.client.createAgent({
+      const agent = await seeded.connection.createAgent({
         provider: "mock",
         cwd: seeded.repoPath,
         workspaceId: seeded.workspaceId,
@@ -546,8 +546,8 @@ test.describe("Workspace model regressions", () => {
         modeId: "load-test",
         model: "ten-second-stream",
       });
-      await seeded.client.sendAgentMessage(agent.id, "Emit synthetic plan approval.");
-      const parked = await seeded.client.waitForFinish(agent.id, 15_000);
+      await seeded.connection.sendAgentMessage(agent.id, "Emit synthetic plan approval.");
+      const parked = await seeded.connection.waitForFinish(agent.id, 15_000);
       expect(parked.status).toBe("permission");
 
       await gotoWorkspace(page, seeded.workspaceId);
@@ -571,7 +571,7 @@ test.describe("Workspace model regressions", () => {
 
       const createdWorkspace = await assertNewWorkspaceSidebarAndHeader(page, {
         serverId,
-        client,
+        connection,
         previousWorkspaceId: seeded.workspaceId,
         projectDisplayName: seeded.projectDisplayName,
       });
@@ -581,7 +581,7 @@ test.describe("Workspace model regressions", () => {
       await expect
         .poll(
           () =>
-            fetchWorkspaceStatuses(client, [
+            fetchWorkspaceStatuses(connection, [
               seeded.workspaceId,
               secondWorkspaceId!,
               createdWorkspace.workspaceId,
@@ -629,10 +629,10 @@ test.describe("Workspace model regressions", () => {
       });
     } finally {
       if (secondWorkspaceId) {
-        await seeded.client.archiveWorkspace(secondWorkspaceId).catch(() => undefined);
+        await seeded.connection.archiveWorkspace(secondWorkspaceId).catch(() => undefined);
       }
       if (createdWorkspaceId) {
-        await seeded.client.archiveWorkspace(createdWorkspaceId).catch(() => undefined);
+        await seeded.connection.archiveWorkspace(createdWorkspaceId).catch(() => undefined);
       }
       await seeded.cleanup();
     }
@@ -672,7 +672,7 @@ test.describe("Workspace model regressions", () => {
       await expectSubagentRowVisible(page, agents.child.id);
     } finally {
       if (childWorkspaceId) {
-        await seeded.client.archiveWorkspace(childWorkspaceId).catch(() => undefined);
+        await seeded.connection.archiveWorkspace(childWorkspaceId).catch(() => undefined);
       }
       await seeded.cleanup();
     }
@@ -680,19 +680,19 @@ test.describe("Workspace model regressions", () => {
 });
 
 async function fetchWorkspaceCurrentBranch(
-  client: NewWorkspaceDaemonClient,
+  connection: NewWorkspaceDaemonConnection,
   workspaceId: string,
 ): Promise<string | null> {
-  const list = await client.fetchWorkspaces();
+  const list = await connection.fetchWorkspaces();
   return list.entries.find((entry) => entry.id === workspaceId)?.gitRuntime?.currentBranch ?? null;
 }
 
 async function fetchWorkspaceAgentTitle(
-  client: NewWorkspaceDaemonClient,
+  connection: NewWorkspaceDaemonConnection,
   workspaceId: string,
   excludeAgentId?: string,
 ): Promise<string | null> {
-  const agents = await client.fetchAgents({ scope: "active" });
+  const agents = await connection.fetchAgents({ scope: "active" });
   return (
     agents.entries.find(
       (entry) =>
@@ -709,8 +709,8 @@ test.describe("Worktree branch and session tab auto-naming", () => {
     test.setTimeout(120_000);
     const serverId = getServerId();
     const seeded = await seedWorkspace({ repoPrefix: "autoname-wt-" });
-    const daemonClient = await connectNewWorkspaceDaemonClient();
-    const originalConfig = await daemonClient.getDaemonConfig();
+    const daemonConnection = await connectNewWorkspaceDaemonConnection();
+    const originalConfig = await daemonConnection.getDaemonConfig();
     const originalMetadataProviders = originalConfig.config.metadataGeneration?.providers ?? [];
     let createdWorkspaceId: string | null = null;
 
@@ -718,7 +718,7 @@ test.describe("Worktree branch and session tab auto-naming", () => {
     const expectedBranch = "investigate-auth-token-refresh-failure-across-reconnects-and-retries";
 
     try {
-      await daemonClient.patchDaemonConfig({
+      await daemonConnection.patchDaemonConfig({
         metadataGeneration: {
           providers: [{ provider: "mock", model: "e2e-fast-stream" }],
         },
@@ -741,7 +741,7 @@ test.describe("Worktree branch and session tab auto-naming", () => {
 
       const created = await assertNewWorkspaceSidebarAndHeader(page, {
         serverId,
-        client: daemonClient,
+        connection: daemonConnection,
         previousWorkspaceId: seeded.workspaceId,
         projectDisplayName: seeded.projectDisplayName,
         // Auto-naming replaces the workspace name once the generated title lands, so the header
@@ -752,7 +752,7 @@ test.describe("Worktree branch and session tab auto-naming", () => {
       const targetWorkspaceId = createdWorkspaceId;
 
       await expect
-        .poll(() => fetchWorkspaceCurrentBranch(daemonClient, targetWorkspaceId), {
+        .poll(() => fetchWorkspaceCurrentBranch(daemonConnection, targetWorkspaceId), {
           timeout: 30_000,
         })
         .toBe(expectedBranch);
@@ -766,19 +766,19 @@ test.describe("Worktree branch and session tab auto-naming", () => {
       ).toContainText(expectedBranch, { timeout: 15_000 });
 
       await expect
-        .poll(() => fetchWorkspaceAgentTitle(daemonClient, targetWorkspaceId), {
+        .poll(() => fetchWorkspaceAgentTitle(daemonConnection, targetWorkspaceId), {
           timeout: 30_000,
         })
         .toBe(prompt);
     } finally {
-      await daemonClient
+      await daemonConnection
         .patchDaemonConfig({
           metadataGeneration: { providers: originalMetadataProviders },
         })
         .catch(() => undefined);
-      await daemonClient.close().catch(() => undefined);
+      await daemonConnection.close().catch(() => undefined);
       if (createdWorkspaceId) {
-        await seeded.client.archiveWorkspace(createdWorkspaceId).catch(() => undefined);
+        await seeded.connection.archiveWorkspace(createdWorkspaceId).catch(() => undefined);
       }
       await seeded.cleanup();
     }
@@ -790,8 +790,8 @@ test.describe("Worktree branch and session tab auto-naming", () => {
     test.setTimeout(120_000);
     const serverId = getServerId();
     const seeded = await seedWorkspace({ repoPrefix: "autoname-explicit-" });
-    const daemonClient = await connectNewWorkspaceDaemonClient();
-    const originalConfig = await daemonClient.getDaemonConfig();
+    const daemonConnection = await connectNewWorkspaceDaemonConnection();
+    const originalConfig = await daemonConnection.getDaemonConfig();
     const originalMetadataProviders = originalConfig.config.metadataGeneration?.providers ?? [];
     let createdWorkspaceId: string | null = null;
 
@@ -799,7 +799,7 @@ test.describe("Worktree branch and session tab auto-naming", () => {
     const prompt = "Refactor billing retry queue across workers and adapters for stability";
 
     try {
-      await daemonClient.patchDaemonConfig({
+      await daemonConnection.patchDaemonConfig({
         metadataGeneration: {
           providers: [{ provider: "mock", model: "e2e-fast-stream" }],
         },
@@ -826,7 +826,7 @@ test.describe("Worktree branch and session tab auto-naming", () => {
 
       const created = await assertNewWorkspaceSidebarAndHeader(page, {
         serverId,
-        client: daemonClient,
+        connection: daemonConnection,
         previousWorkspaceId: seeded.workspaceId,
         projectDisplayName: seeded.projectDisplayName,
       });
@@ -838,24 +838,24 @@ test.describe("Worktree branch and session tab auto-naming", () => {
         subtitle: seeded.projectDisplayName,
       });
       await expect
-        .poll(() => fetchWorkspaceAgentTitle(daemonClient, targetWorkspaceId), {
+        .poll(() => fetchWorkspaceAgentTitle(daemonConnection, targetWorkspaceId), {
           timeout: 30_000,
         })
         .toBe(prompt);
 
-      const workspaces = await daemonClient.fetchWorkspaces();
+      const workspaces = await daemonConnection.fetchWorkspaces();
       const createdWs = workspaces.entries.find((entry) => entry.id === targetWorkspaceId);
       expect(createdWs?.gitRuntime?.currentBranch).toBe(explicitBranch);
       expect(createdWs?.name).toBe(explicitBranch);
     } finally {
-      await daemonClient
+      await daemonConnection
         .patchDaemonConfig({
           metadataGeneration: { providers: originalMetadataProviders },
         })
         .catch(() => undefined);
-      await daemonClient.close().catch(() => undefined);
+      await daemonConnection.close().catch(() => undefined);
       if (createdWorkspaceId) {
-        await seeded.client.archiveWorkspace(createdWorkspaceId).catch(() => undefined);
+        await seeded.connection.archiveWorkspace(createdWorkspaceId).catch(() => undefined);
       }
       await seeded.cleanup();
     }
@@ -866,21 +866,21 @@ test.describe("Worktree branch and session tab auto-naming", () => {
   }) => {
     test.setTimeout(120_000);
     const seeded = await seedWorkspace({ repoPrefix: "autoname-local-" });
-    const daemonClient = await connectNewWorkspaceDaemonClient();
-    const originalConfig = await daemonClient.getDaemonConfig();
+    const daemonConnection = await connectNewWorkspaceDaemonConnection();
+    const originalConfig = await daemonConnection.getDaemonConfig();
     const originalMetadataProviders = originalConfig.config.metadataGeneration?.providers ?? [];
 
     try {
-      const initialBranch = await fetchWorkspaceCurrentBranch(daemonClient, seeded.workspaceId);
+      const initialBranch = await fetchWorkspaceCurrentBranch(daemonConnection, seeded.workspaceId);
       expect(initialBranch).toBeTruthy();
 
-      await daemonClient.patchDaemonConfig({
+      await daemonConnection.patchDaemonConfig({
         metadataGeneration: {
           providers: [{ provider: "mock", model: "e2e-fast-stream" }],
         },
       });
 
-      const manualAgent = await createMockIdleAgent(seeded.client, {
+      const manualAgent = await createMockIdleAgent(seeded.connection, {
         cwd: seeded.repoPath,
         workspaceId: seeded.workspaceId,
         title: "Initial Tab",
@@ -905,7 +905,7 @@ test.describe("Worktree branch and session tab auto-naming", () => {
       await submitMessage(page, "Audit retry backoff behavior across webhook handlers and queues");
 
       await expect
-        .poll(() => fetchWorkspaceCurrentBranch(daemonClient, seeded.workspaceId), {
+        .poll(() => fetchWorkspaceCurrentBranch(daemonConnection, seeded.workspaceId), {
           timeout: 15_000,
         })
         .toBe(initialBranch);
@@ -919,19 +919,22 @@ test.describe("Worktree branch and session tab auto-naming", () => {
       await submitMessage(page, blankPrompt);
 
       await expect
-        .poll(() => fetchWorkspaceAgentTitle(daemonClient, seeded.workspaceId, manualAgent.id), {
-          timeout: 30_000,
-        })
+        .poll(
+          () => fetchWorkspaceAgentTitle(daemonConnection, seeded.workspaceId, manualAgent.id),
+          {
+            timeout: 30_000,
+          },
+        )
         .toBe(blankPrompt);
-      const afterBranch = await fetchWorkspaceCurrentBranch(daemonClient, seeded.workspaceId);
+      const afterBranch = await fetchWorkspaceCurrentBranch(daemonConnection, seeded.workspaceId);
       expect(afterBranch).toBe(initialBranch);
     } finally {
-      await daemonClient
+      await daemonConnection
         .patchDaemonConfig({
           metadataGeneration: { providers: originalMetadataProviders },
         })
         .catch(() => undefined);
-      await daemonClient.close().catch(() => undefined);
+      await daemonConnection.close().catch(() => undefined);
       await seeded.cleanup();
     }
   });

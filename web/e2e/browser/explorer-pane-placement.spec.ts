@@ -7,7 +7,7 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 import { test } from "../support/fixtures";
 import { gotoWorkspace } from "../support/helpers/launcher";
-import { seedWorkspace } from "../support/helpers/seed-client";
+import { seedWorkspace } from "../support/helpers/seed-connection";
 import {
   openChangesTreePanel,
   waitForWorkspaceTabsVisible,
@@ -118,7 +118,7 @@ test.describe("explorer pane tab placement", () => {
       });
 
       await test.step("an agent appearing now opens in the main pane, not the explorer pane", async () => {
-        const agent = await workspace.client.createAgent({
+        const agent = await workspace.connection.createAgent({
           provider: "mock",
           cwd: workspace.repoPath,
           workspaceId: workspace.workspaceId,
