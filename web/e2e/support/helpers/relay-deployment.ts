@@ -21,13 +21,16 @@ export async function connectDaemonWebAppOnlyThroughRelay(
 ): Promise<void> {
   const offerUrl = await daemon.pairingOfferUrl();
   const offer = parseConnectionOfferFromUrl(offerUrl);
-  if (!offer) throw new Error("Daemon pairing command returned an invalid offer URL");
+  if (!offer || offer.serverId !== daemon.serverId) {
+    throw new Error("Pairing command did not return an offer for the isolated daemon");
+  }
   const relayConnection = {
     id: `relay:${offer.relay.endpoint}`,
     type: "relay" as const,
     relayEndpoint: offer.relay.endpoint,
     useTls: offer.relay.useTls ?? false,
     daemonPublicKeyB64: offer.daemonPublicKeyB64,
+    password: daemon.password,
   };
   const now = new Date().toISOString();
   const host = {
@@ -39,37 +42,29 @@ export async function connectDaemonWebAppOnlyThroughRelay(
     updatedAt: now,
   };
 
-  await page.route(/:(6767)\b/, (route) => route.abort());
-  await page.routeWebSocket(/:(6767)\b/, async (socket) => {
-    await socket.close({ code: 1008, reason: "Blocked developer daemon during relay E2E" });
-  });
-  await page.route("**/*", async (route) => {
-    if (route.request().resourceType() !== "document") {
-      await route.continue();
-      return;
-    }
-    const response = await route.fetch();
-    const html = await response.text();
-    await route.fulfill({
-      response,
-      body: html.replace(/<script>window\.__BYSPACE_INITIAL_DAEMON_CONNECTION__=.*?<\/script>/, ""),
-    });
-  });
+  const isRelaySocket = (url: URL) => url.host === offer.relay.endpoint;
+  await page.routeWebSocket(
+    (url) => !isRelaySocket(url),
+    async (socket) => {
+      await socket.close({ code: 1008, reason: "Only the isolated relay is allowed" });
+    },
+  );
   await page.addInitScript(
     ({ storedHost, preferences }) => {
+      localStorage.setItem("@byspace:e2e", "1");
       localStorage.setItem("@byspace:daemon-registry", JSON.stringify([storedHost]));
       localStorage.setItem("@byspace:create-agent-preferences", JSON.stringify(preferences));
     },
     { storedHost: host, preferences: buildCreateAgentPreferences() },
   );
 
-  const relaySocketOpened = new Promise<void>((resolve) => {
-    page.on("websocket", (socket) => {
-      if (socket.url().includes(offer.relay.endpoint)) resolve();
-    });
-  });
-  await page.goto(daemon.origin);
-  await relaySocketOpened;
+  await Promise.all([
+    page.waitForEvent("websocket", {
+      predicate: (socket) => isRelaySocket(new URL(socket.url())),
+      timeout: 20_000,
+    }),
+    page.goto(daemon.origin),
+  ]);
   await expect(page.getByTestId("sidebar-settings")).toBeVisible({ timeout: 30_000 });
 }
 

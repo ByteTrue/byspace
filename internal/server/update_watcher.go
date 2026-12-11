@@ -142,25 +142,35 @@ func (s *Server) idleRestartPass(now time.Time, prefs UpdatePreferences) {
 	}
 	// Output already carries the settle window, so it holds the restart without arming the timer
 	// again: a terminal that stops printing is quiet ten seconds later, not twenty.
-	busy := s.workInProgress()
-	quiet := s.terminalProducedOutputWithin(now, updateSettleWindow)
-	if s.update.RestartHandoffDue(now, updateSettleWindow, busy, quiet) {
+	if s.commitIdleRestart(now) {
 		s.RequestRestart(s.update.HandoffReason())
 	}
 }
 
-// workInProgress reports whether a restart would interrupt work: an agent turn running, a prompt
+// Decide under the same lock that admits prompts and setup runs. An admission either
+// vetoes this pass or arrives after the handoff and is refused.
+func (s *Server) commitIdleRestart(now time.Time) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	busy := s.workInProgressLocked()
+	output := s.terminalProducedOutputWithinLocked(now, updateSettleWindow)
+	if !s.update.RestartHandoffDue(now, updateSettleWindow, busy, output) {
+		return false
+	}
+	s.idleRestartCommitted = true
+	return true
+}
+
+// workInProgressLocked reports whether a restart would interrupt work: an agent turn running, a prompt
 // admitted but not handed to the provider yet, a permission waiting for an answer, a workspace
 // script or a worktree setup running, or a terminal whose job is running.
-func (s *Server) workInProgress() bool {
-	if s.HasActiveAgentWork() {
+func (s *Server) workInProgressLocked() bool {
+	if s.hasActiveAgentWorkLocked() {
 		return true
 	}
 	if s.workspaceSetupRunning() {
 		return true
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	for _, entry := range s.workspaceScripts {
 		if entry.Status == "running" {
 			return true
@@ -183,10 +193,8 @@ func (s *Server) workspaceSetupRunning() bool {
 	return len(s.setupRuns) > 0
 }
 
-// terminalProducedOutputWithin reports whether any terminal emitted output in the last window.
-func (s *Server) terminalProducedOutputWithin(now time.Time, window time.Duration) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+// terminalProducedOutputWithinLocked reports whether any terminal emitted output in the last window.
+func (s *Server) terminalProducedOutputWithinLocked(now time.Time, window time.Duration) bool {
 	for _, sess := range s.terminals {
 		if sess == nil {
 			continue

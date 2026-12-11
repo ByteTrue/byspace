@@ -32,6 +32,7 @@ test("a streaming chat recovers from a relay deployment without user action", as
         repoPrefix: "relay-deployment-reconnect-",
         title: "Relay deployment stream",
         port: runningDaemon.port,
+        password: runningDaemon.password,
         model: "five-minute-stream",
         initialPrompt: "Stream while the relay is deployed.",
       });

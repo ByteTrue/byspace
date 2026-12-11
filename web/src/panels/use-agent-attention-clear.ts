@@ -11,7 +11,11 @@ type AttentionReason = "finished" | "error" | "permission" | null | undefined;
 
 interface UseAgentAttentionClearParams {
   agentId: string | null | undefined;
-  connection: DaemonConnection | null;
+  connection: Pick<DaemonConnection, "clearAgentAttention"> | null;
+  readLatestAttention: () => {
+    requiresAttention?: boolean | null;
+    attentionReason?: AttentionReason;
+  };
   isConnected: boolean;
   requiresAttention: boolean | null | undefined;
   attentionReason: AttentionReason;
@@ -27,6 +31,7 @@ interface AgentAttentionClearController {
 export function useAgentAttentionClear({
   agentId,
   connection,
+  readLatestAttention,
   isConnected,
   requiresAttention,
   attentionReason,
@@ -45,12 +50,15 @@ export function useAgentAttentionClear({
       if (!connection || !resolvedAgentId) {
         return;
       }
+      // A workspace can navigate away before this pane renders the latest completion.
+      const attention =
+        trigger === "agent-blur" ? readLatestAttention() : { requiresAttention, attentionReason };
       if (
         !shouldClearAgentAttention({
           agentId: resolvedAgentId,
           isConnected,
-          requiresAttention,
-          attentionReason,
+          ...attention,
+          requiresAttention: attention.requiresAttention,
           trigger,
           hasDeferredFocusEntryClear: deferredFocusEntryClearRef.current,
         })
@@ -60,7 +68,7 @@ export function useAgentAttentionClear({
       deferredFocusEntryClearRef.current = false;
       connection.clearAgentAttention(resolvedAgentId).catch(() => {});
     },
-    [agentId, attentionReason, connection, isConnected, requiresAttention],
+    [agentId, attentionReason, connection, isConnected, readLatestAttention, requiresAttention],
   );
 
   useEffect(() => {

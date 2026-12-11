@@ -418,11 +418,13 @@ type Server struct {
 	// whether a goroutine is handing them over. An ask is never turned away because another one is
 	// still waiting.
 	controlMu       sync.Mutex
-	controlQueue    []ControlRequest
+	controlQueue    []queuedControlRequest
 	controlDraining bool
 	// update is the daemon's own update core: what a lookup found, what is installed and waiting
 	// for a restart, and the phase of a run in flight. Every door renders its snapshot.
 	update *UpdateCore
+	// idleRestartCommitted fences new prompt and setup admissions under mu.
+	idleRestartCommitted bool
 	// updateExecutable is the binary an install replaces; empty resolves the running one.
 	updateExecutable string
 	// updateNow and updateWatchInterval are the clock and cadence the update watcher runs on.
@@ -3004,9 +3006,11 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 		}
 		// Admitted before the provider takes it, so a sweep that starts in between leaves the
 		// freshly created runtime alone.
-		s.holdPromptAdmission(mp)
-		promptErr := mp.session.Prompt(ctx, createdText, createdImages)
-		s.releasePromptAdmission(mp)
+		promptErr := errIdleRestartCommitted
+		if s.holdPromptAdmission(mp) {
+			promptErr = mp.session.Prompt(ctx, createdText, createdImages)
+			s.releasePromptAdmission(mp)
+		}
 		if promptErr != nil {
 			s.discardCreatedAgent(mp, rec.ID)
 			_ = sendSessionMsg(ctx, sink, "status", map[string]any{
@@ -5590,28 +5594,29 @@ func (s *Server) ControlRequests() <-chan ControlRequest { return s.controlReque
 // daemon kept running. Queueing rather than sending here keeps the client from waiting on the
 // owner.
 func (s *Server) requestControl(req ControlRequest) {
-	s.enqueueControl(req)
-	s.startControlDelivery()
+	s.requestControlAfterAck(req, nil)
 }
 
-// enqueueControl keeps an ask for the process owner without handing it over yet.
-//
-// A door queues before it acknowledges: an ask is only as old as its place in this queue, so a
-// door that acknowledges first lets the next ask overtake this one.
-func (s *Server) enqueueControl(req ControlRequest) {
-	s.controlMu.Lock()
-	s.controlQueue = append(s.controlQueue, req)
-	s.controlMu.Unlock()
+type queuedControlRequest struct {
+	request ControlRequest
+	ready   <-chan struct{}
 }
 
-// startControlDelivery hands the queued asks over, oldest first, unless a goroutine already is.
-func (s *Server) startControlDelivery() {
+// Reserve the FIFO position before sending the acknowledgement. The drainer waits for that
+// individual write, even when it was already delivering an earlier request.
+func (s *Server) requestControlAfterAck(req ControlRequest, acknowledge func()) {
+	ready := make(chan struct{})
+	defer close(ready)
 	s.controlMu.Lock()
+	s.controlQueue = append(s.controlQueue, queuedControlRequest{request: req, ready: ready})
 	start := !s.controlDraining
 	s.controlDraining = true
 	s.controlMu.Unlock()
 	if start {
 		go s.deliverControlRequests()
+	}
+	if acknowledge != nil {
+		acknowledge()
 	}
 }
 
@@ -5629,7 +5634,12 @@ func (s *Server) deliverControlRequests() {
 		s.controlQueue = s.controlQueue[1:]
 		s.controlMu.Unlock()
 		select {
-		case s.controlRequests <- req:
+		case <-req.ready:
+		case <-s.pollStop:
+			return
+		}
+		select {
+		case s.controlRequests <- req.request:
 		case <-s.pollStop:
 			return
 		}

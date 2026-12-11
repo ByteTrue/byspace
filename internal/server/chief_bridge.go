@@ -863,8 +863,11 @@ func (b *chiefBridge) handleTelegramText(p chiefCommandPlatform, msg *chief.Tele
 	}
 	// Admitted until the turn has started, so a sweep that lands before the stream is registered
 	// cannot collect a session that is about to answer.
+	if !b.srv.holdPromptAdmission(mp) {
+		_ = p.Reply(context.Background(), msg.ReplyCtx, errIdleRestartCommitted.Error())
+		return
+	}
 	defer b.srv.releasePromptAdmission(mp)
-	b.srv.holdPromptAdmission(mp)
 
 	// Prepare attachments & images
 	var images []pi.ImageContent
@@ -1765,7 +1768,9 @@ func (b *chiefBridge) runChiefTurn(ctx context.Context, mp *managedPi, prompt st
 	b.noteActivity(rec.ID)
 	// Admitted for the whole turn: the stream registration below is what the sweep reads as a
 	// running Chief automatic turn, and this covers the gap before it is in place.
-	b.srv.holdPromptAdmission(mp)
+	if !b.srv.holdPromptAdmission(mp) {
+		return "", errIdleRestartCommitted
+	}
 	admitted := true
 	release := func() {
 		if admitted {

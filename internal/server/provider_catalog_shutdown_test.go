@@ -54,8 +54,11 @@ func TestProviderCatalogBuildCannotWriteTheCacheAfterClose(t *testing.T) {
 	if err := srv.Close(); err != nil {
 		t.Fatal(err)
 	}
-	srv.commitProviderCatalog("", srv.beginProviderCatalogBuild(), srv.buildCatalog(cfg, nil))
+	if srv.commitProviderCatalog("", srv.beginProviderCatalogBuild(), srv.buildCatalog(cfg, nil)) {
+		t.Fatal("a completed build published after Close")
+	}
 
+	srv.invalidateProviderCatalogs()
 	after, err := os.ReadFile(cachePath)
 	if err != nil {
 		t.Fatalf("the cache disappeared: %v", err)

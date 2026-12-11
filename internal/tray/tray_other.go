@@ -15,6 +15,8 @@ var (
 
 func trayAvailable() bool { return false }
 
+func platformTrayLocale() string { return "en" }
+
 func runPlatformTray(_ trayViewState, _ trayCallbacks) error {
 	otherTrayMu.Lock()
 	otherTrayStopChan = make(chan struct{})

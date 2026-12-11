@@ -16,6 +16,7 @@ export interface MockAgentOptions {
   title: string;
   repo?: Parameters<typeof seedWorkspace>[0]["repo"];
   port?: number;
+  password?: string;
   initialPrompt?: string;
   model?: string;
   modeId?: string;
@@ -34,6 +35,7 @@ export async function seedMockAgentWorkspace(
     repoPrefix: options.repoPrefix,
     repo: options.repo,
     port: options.port,
+    password: options.password,
   });
   try {
     const agent = await workspace.connection.createAgent({

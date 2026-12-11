@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -715,4 +716,44 @@ func TestIdleWatcherWaitsWhileAWorkspaceSetupIsRunning(t *testing.T) {
 	srv.setupRunsMu.Unlock()
 	clock.Advance(11 * time.Second)
 	requireRestartHandoff(t, srv)
+}
+
+func TestIdleRestartCommitFencesPromptAndSetupAdmission(t *testing.T) {
+	for _, work := range []string{"prompt", "setup"} {
+		t.Run(work, func(t *testing.T) {
+			mp := &managedPi{record: store.AgentRecord{ID: "agent_watch"}}
+			srv := &Server{
+				update: NewUpdateCore("0.20.2", nil),
+				agents: map[string]*managedPi{"agent_watch": mp},
+			}
+			srv.update.markRestartPending()
+			now := time.Now()
+			var release func()
+			switch work {
+			case "prompt":
+				if !srv.holdPromptAdmission(mp) {
+					t.Fatal("prompt was refused before restart")
+				}
+				release = func() { srv.releasePromptAdmission(mp) }
+			case "setup":
+				if run, err := srv.reserveWorkspaceSetup("ws_watch"); err != nil || run == nil {
+					t.Fatalf("setup reservation: %v, %v", run, err)
+				}
+				release = func() { delete(srv.setupRuns, "ws_watch") }
+			}
+			if srv.commitIdleRestart(now) {
+				t.Fatal("committed a restart with admitted work")
+			}
+			release()
+			if !srv.commitIdleRestart(now.Add(updateSettleWindow)) {
+				t.Fatal("restart did not commit once settled")
+			}
+			if srv.holdPromptAdmission(mp) {
+				t.Fatal("prompt admitted after restart committed")
+			}
+			if _, err := srv.reserveWorkspaceSetup("ws_watch"); !errors.Is(err, errIdleRestartCommitted) {
+				t.Fatalf("setup after restart committed: %v", err)
+			}
+		})
+	}
 }

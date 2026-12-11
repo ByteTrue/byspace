@@ -19,6 +19,7 @@ type trayCallbacks struct {
 }
 
 type trayViewState struct {
+	words       trayWords
 	version     string
 	daemonLabel string
 	// updateLabel is the daemon's update state, rendered; it is never an action.

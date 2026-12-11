@@ -2,6 +2,8 @@ package server
 
 import (
 	"context"
+	"errors"
+
 	"fmt"
 	"log/slog"
 	"strings"
@@ -229,15 +231,21 @@ func (s *Server) beginLifecycleMutation(agentID string) func() {
 	}
 }
 
+var errIdleRestartCommitted = errors.New("the daemon is restarting; reconnect and try again")
+
 // holdPromptAdmission records a prompt the daemon has admitted for this runtime but has not handed
 // to the provider yet. While the count is non-zero the runtime is not idle and must not be collected.
-func (s *Server) holdPromptAdmission(mp *managedPi) {
+func (s *Server) holdPromptAdmission(mp *managedPi) bool {
 	if mp == nil {
-		return
+		return false
 	}
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.idleRestartCommitted {
+		return false
+	}
 	mp.admittedPrompts++
-	s.mu.Unlock()
+	return true
 }
 
 // releasePromptAdmission hands the prompt over to the provider: from here on the runtime's own
@@ -303,6 +311,10 @@ func (s *Server) admitPrompt(agentID string) (*managedPi, error) {
 			return nil, err
 		}
 		s.mu.Lock()
+		if s.idleRestartCommitted {
+			s.mu.Unlock()
+			return nil, errIdleRestartCommitted
+		}
 		if gate := s.idleGateLocked(agentID); gate != nil {
 			s.mu.Unlock()
 			<-gate

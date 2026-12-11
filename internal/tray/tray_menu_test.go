@@ -160,7 +160,7 @@ func (d *recordingDaemon) send(ctx context.Context, ws *websocket.Conn, messageT
 // preference and picks nothing: what a check does is the daemon's answer.
 func TestTrayCheckForUpdatesAsksTheDaemonForTheOneOperation(t *testing.T) {
 	daemon := newRecordingDaemon(t)
-	menu := trayMenuActions(daemon.connection(), func(string) error { return nil }, func() {}, func(string) {})
+	menu := trayMenuActions(trayWordsForLocale("en"), daemon.connection(), func(string) error { return nil }, func() {}, func(string) {})
 
 	menu.onCheck()
 
@@ -188,7 +188,7 @@ func TestTrayRestartAndQuitReachTheDaemonControlChannel(t *testing.T) {
 		homeDir: homeDir,
 	}
 	quit := make(chan struct{}, 1)
-	menu := trayMenuActions(connection, func(string) error { return nil }, func() { quit <- struct{}{} }, func(string) {})
+	menu := trayMenuActions(trayWordsForLocale("en"), connection, func(string) error { return nil }, func() { quit <- struct{}{} }, func(string) {})
 
 	menu.onRestart()
 	select {
@@ -221,7 +221,7 @@ func TestTrayRestartAndQuitReachTheDaemonControlChannel(t *testing.T) {
 func TestTrayOpenInterfaceOnlyOpensTheLocalDaemonWebAddress(t *testing.T) {
 	daemon := newRecordingDaemon(t)
 	var opened []string
-	menu := trayMenuActions(daemon.connection(), func(url string) error {
+	menu := trayMenuActions(trayWordsForLocale("en"), daemon.connection(), func(url string) error {
 		opened = append(opened, url)
 		return nil
 	}, func() {}, func(string) {})
@@ -249,7 +249,7 @@ func TestTrayRendersTheDaemonUpdateState(t *testing.T) {
 		"phase":            "idle",
 	})
 	var labels []string
-	menu := trayMenuActions(daemon.connection(), func(string) error { return nil }, func() {}, func(label string) {
+	menu := trayMenuActions(trayWordsForLocale("en"), daemon.connection(), func(string) error { return nil }, func() {}, func(label string) {
 		labels = append(labels, label)
 	})
 
@@ -289,7 +289,7 @@ func TestTrayStateReadAsksTheDaemonForNothingButItsState(t *testing.T) {
 	if !state.PendingRestart || state.InstalledVersion == nil || *state.InstalledVersion != "0.34.0" {
 		t.Fatalf("the tray read %+v, want the installed version waiting for a restart", state)
 	}
-	if label := trayUpdateLabel(state); !strings.Contains(label, "0.34.0") || !strings.Contains(label, "waiting") {
+	if label := trayWordsForLocale("en").updateLabel(state); !strings.Contains(label, "0.34.0") || !strings.Contains(label, "waiting") {
 		t.Fatalf("the tray renders %q, want the installed version waiting for an idle moment", label)
 	}
 }

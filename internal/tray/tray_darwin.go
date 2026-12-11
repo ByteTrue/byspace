@@ -9,6 +9,7 @@ package tray
 #import <objc/runtime.h>
 #import <dispatch/dispatch.h>
 #include <stdlib.h>
+#include <string.h>
 
 extern void byspaceTrayAction(int action);
 extern void byspaceTrayOpenURL(char *url);
@@ -97,7 +98,14 @@ static void byspaceTrayStop(void) {
 	});
 }
 
-static void byspaceTrayRun(const void *iconBytes, int iconLen, const char *versionLabel, const char *daemonLabel) {
+static char *byspaceTrayLocale(void) {
+ @autoreleasepool {
+  NSString *lang = [[NSLocale preferredLanguages] firstObject];
+  return strdup(lang ? [lang UTF8String] : "");
+ }
+}
+
+static void byspaceTrayRun(const void *iconBytes, int iconLen, const char *versionLabel, const char *daemonLabel, const char *openLabel, const char *checkLabel, const char *restartLabel, const char *quitLabel) {
 	@autoreleasepool {
 		[NSApplication sharedApplication];
 		[NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
@@ -122,7 +130,7 @@ static void byspaceTrayRun(const void *iconBytes, int iconLen, const char *versi
 		NSMenu *menu = [[NSMenu alloc] initWithTitle:@"BySpace"];
 		[menu setAutoenablesItems:NO];
 
-		NSMenuItem *openItem = [[NSMenuItem alloc] initWithTitle:@"Open interface" action:@selector(onOpen:) keyEquivalent:@""];
+		NSMenuItem *openItem = [[NSMenuItem alloc] initWithTitle:[NSString stringWithUTF8String:openLabel] action:@selector(onOpen:) keyEquivalent:@""];
 		[openItem setTarget:delegate];
 		[openItem setEnabled:YES];
 		[menu addItem:openItem];
@@ -149,19 +157,19 @@ static void byspaceTrayRun(const void *iconBytes, int iconLen, const char *versi
 		[menu addItem:uItem];
 		gUpdateItem = uItem;
 
-		NSMenuItem *checkItem = [[NSMenuItem alloc] initWithTitle:@"Check for updates" action:@selector(onCheck:) keyEquivalent:@""];
+		NSMenuItem *checkItem = [[NSMenuItem alloc] initWithTitle:[NSString stringWithUTF8String:checkLabel] action:@selector(onCheck:) keyEquivalent:@""];
 		[checkItem setTarget:delegate];
 		[checkItem setEnabled:YES];
 		[menu addItem:checkItem];
 
-		NSMenuItem *restartItem = [[NSMenuItem alloc] initWithTitle:@"Restart now" action:@selector(onRestart:) keyEquivalent:@""];
+		NSMenuItem *restartItem = [[NSMenuItem alloc] initWithTitle:[NSString stringWithUTF8String:restartLabel] action:@selector(onRestart:) keyEquivalent:@""];
 		[restartItem setTarget:delegate];
 		[restartItem setEnabled:YES];
 		[menu addItem:restartItem];
 
 		[menu addItem:[NSMenuItem separatorItem]];
 
-		NSMenuItem *quitItem = [[NSMenuItem alloc] initWithTitle:@"Quit" action:@selector(onQuit:) keyEquivalent:@"q"];
+		NSMenuItem *quitItem = [[NSMenuItem alloc] initWithTitle:[NSString stringWithUTF8String:quitLabel] action:@selector(onQuit:) keyEquivalent:@"q"];
 		[quitItem setTarget:delegate];
 		[quitItem setEnabled:YES];
 		[menu addItem:quitItem];
@@ -239,6 +247,12 @@ func trayAvailable() bool {
 	return os.Getenv("BYSPACE_HEADLESS_TRAY") != "1" && os.Getenv("BYSPACE_E2E") != "1"
 }
 
+func platformTrayLocale() string {
+	locale := C.byspaceTrayLocale()
+	defer C.free(unsafe.Pointer(locale))
+	return C.GoString(locale)
+}
+
 func runPlatformTray(initial trayViewState, cb trayCallbacks) error {
 	darwinTrayMu.Lock()
 	darwinTrayCB = cb
@@ -251,7 +265,7 @@ func runPlatformTray(initial trayViewState, cb trayCallbacks) error {
 		return nil
 	}
 
-	vStr := C.CString("Version " + initial.version)
+	vStr := C.CString(initial.words.version + initial.version)
 	defer C.free(unsafe.Pointer(vStr))
 	dStr := C.CString(initial.daemonLabel)
 	defer C.free(unsafe.Pointer(dStr))
@@ -263,7 +277,12 @@ func runPlatformTray(initial trayViewState, cb trayCallbacks) error {
 		iconLen = C.int(len(trayTemplatePNG))
 	}
 	updatePlatformTray(initial)
-	C.byspaceTrayRun(iconPtr, iconLen, vStr, dStr)
+	labels := [4]*C.char{}
+	for i, label := range []string{initial.words.open, initial.words.check, initial.words.restart, initial.words.quit} {
+		labels[i] = C.CString(label)
+		defer C.free(unsafe.Pointer(labels[i]))
+	}
+	C.byspaceTrayRun(iconPtr, iconLen, vStr, dStr, labels[0], labels[1], labels[2], labels[3])
 	return nil
 }
 
