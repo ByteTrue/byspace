@@ -109,8 +109,8 @@ npx skills add ByteTrue/byspace
 
 Monorepo 包结构速览：
 
-- `main.go` 和 `internal/`：包含 daemon、CLI、桌面托盘宿主和 relay 的 Go 单二进制
-- `web/`：用于浏览器、已安装 PWA 和 Local Web UI 的 React、Vite 客户端，内置 wire schemas（`web/src/protocol/`）、daemon 客户端与 E2EE relay 传输层（`web/src/client/`）及语法高亮（`web/src/highlight/`）
+- `main.go` 和 `internal/`：包含 daemon、CLI、托盘和 relay 的 Go 单二进制
+- `web/`：用于浏览器、已安装 PWA 和 Local Web UI 的 React、Vite 应用，内置 wire schemas（`web/src/protocol/`）、daemon 连接层与 E2EE relay 传输层（`web/src/daemon/`）及语法高亮（`web/src/highlight/`）
 - `workers/relay/`：Go relay 的 Cloudflare Durable Object 宿主
 
 常用命令：

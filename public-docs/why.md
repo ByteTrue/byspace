@@ -12,7 +12,7 @@ BySpace is a self-hostable platform for running and orchestrating coding agents.
 
 ## Architecture
 
-- Daemon-client architecture. The daemon manages agents; the desktop tray host, web app, installed PWA, and CLI connect locally or over a relay. Remote access isn't an add-on.
+- One executable is the daemon, the CLI and the tray. The daemon manages agents; the web app, installed PWA, tray menu and CLI reach it locally or over a relay. Remote access isn't an add-on.
 - macOS, Windows, and Linux are all primary targets. None of them are a port or an afterthought.
 
 ## Providers

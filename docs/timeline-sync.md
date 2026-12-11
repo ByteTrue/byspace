@@ -21,11 +21,11 @@ tool payload.
 
 ## Presence is not delivery
 
-Client heartbeat reports presence:
+`connection_heartbeat` reports presence:
 
-- device type
 - app visibility
 - focused agent
+- focused terminal
 - last activity time
 
 Heartbeat is used for notification routing. It must not be used as a correctness gate for `agent_stream` delivery. A stale mobile focus heartbeat may affect whether the user gets notified; it must not make timeline rows disappear from the live stream.
@@ -120,10 +120,10 @@ generation or unreconciled local submissions.
 
 Every daemon-derived live item carries its timeline epoch and sequence position. Bootstrap
 replacement keeps only positioned rows newer than the page it installs, while unresolved local
-user presentations identify themselves by having client identity without a timeline position. This
-prevents a page from duplicating rows it already covers without coupling display continuity to the
-shorter-lived submission registry. Unreconciled local presentations are not persisted in the durable
-replica cache.
+user presentations identify themselves by carrying an optimistic message id with no timeline
+position. This prevents a page from duplicating rows it already covers without coupling display
+continuity to the shorter-lived submission registry. Unreconciled local presentations are not
+persisted in the durable replica cache.
 
 ## Selective delivery
 
@@ -155,7 +155,7 @@ live prefix.
 Every path that sends a message to an agent — composer send, queued send-now, and the host
 runtime's automatic queue drain — goes through
 `dispatchComposerAgentMessage` with a submission writer. There is no second transport for the same
-product action: calling `client.sendAgentMessage` directly skips the submitted row and the pending
+product action: calling `connection.sendAgentMessage` directly skips the submitted row and the pending
 footer, and permanently drops attachments because the daemon does not echo them back.
 
 A submitted prompt is one `UserMessageItem` row. That row is the authoritative local presentation:
@@ -173,10 +173,10 @@ Timeline render batching does not delay lifecycle application. Directory status 
 submission. Overlapping sends settle independently rather than collapsing to one newest pending
 message.
 
-Every accepted prompt carrying a client message id is recorded and streamed as a canonical
-`user_message` with that same id. This includes daemon-handled commands that do not allocate a
-foreground turn; their submitted row is recorded before handler output. The app tracks submission
-transactions for every host.
+Every accepted prompt carrying a message id is recorded and streamed as a canonical
+`user_message` that echoes it in `optimisticMessageId`. This includes daemon-handled commands that
+do not allocate a foreground turn; their submitted row is recorded before handler output. The app
+tracks submission transactions for every host.
 
 Turn activity has one client-side replica. Lifecycle events can attach `turnId`, and agent snapshots can
 expose `activeTurn: { turnId, startedAt } | null`. An identified terminal cannot close a different
@@ -199,15 +199,17 @@ state. Disconnect preserves the last replicated turn until cache or network hydr
 advances it; replica removal remains the destructive close boundary. Elapsed time comes only from turn
 liveness, never from submission records or whichever timeline rows happen to be mounted.
 
-The daemon records one canonical submitted user row at acceptance. Its wire `messageId` is the
-submission's `clientMessageId`, so the row is born with its final identity and remains immutable on
-the wire. A correlated provider echo records the provider's native identity internally without
-dispatching another timeline event. Rewind resolves the wire identity to that provider identity at
-the provider boundary. Daemon-handled prompts follow the same identity rule.
+The daemon records one canonical submitted user row at acceptance. That row carries the
+submission's id in both `messageId` and `optimisticMessageId`, and it is the row the live stream
+delivers. A correlated provider echo carries the submission's id in `optimisticMessageId` and the
+provider's native id in `messageId`; the daemon does not dispatch it as another timeline event, and
+a timeline fetch keeps the echo, so the row a rewind targets is the provider's. Rewind resolves
+either identity at the provider boundary. Daemon-handled prompts follow the same identity rule.
 
-Canonical user rows reconcile through `clientMessageId` or `messageId`. An unmatched canonical row
-may arrive before its local submission at the draft-create handoff. Generic reducers and consumers do
-not infer message identity from text or timestamps.
+Canonical user rows reconcile with a local submission through `optimisticMessageId`, and through
+`messageId` only when neither side carries one. An unmatched canonical row may arrive before its
+local submission at the draft-create handoff. Generic reducers and consumers do not infer message
+identity from text or timestamps.
 
 Ordinary bootstrap, same-epoch reset, and catch-up replacement preserve unmatched locally submitted
 rows because a provider may never echo them. A known epoch change or rewind replaces history and

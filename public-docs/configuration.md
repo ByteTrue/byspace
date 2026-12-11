@@ -56,19 +56,42 @@ After saving `config.json`, reload it:
 byspace reload
 ```
 
-The daemon validates the complete file before applying anything. It applies runtime-safe changes and lists any settings that still need a restart. If it reports restart-required paths, run:
+The daemon validates the complete file before applying anything. It applies runtime-safe changes and lists any settings that still need a restart. A setting that needs a restart is scheduled for the next idle moment: the daemon restarts itself once nothing is busy, the same way it restarts into an installed update. `byspace restart` applies it right now, and with **Restart automatically when idle** off the reload says so and you restart by hand.
 
-```bash
-byspace daemon restart
-```
-
-Runtime-safe settings include relay enablement, hostnames, CORS origins, trusted proxies, Git process limits, agent and terminal profiles, provider definitions, metadata generation, the app base URL, and provider catalog timeout. Removing one of these settings applies its omitted-field behavior; removing a provider removes it from future launches.
+Runtime-safe settings include relay enablement, hostnames, CORS origins, trusted proxies, Git process limits, agent and terminal profiles, provider definitions, metadata generation, the app base URL, the provider catalog timeout, and the update preferences, keep-awake and start-at-login. Removing one of these settings applies its omitted-field behavior; removing a provider removes it from future launches.
 
 When `daemon.relay.enabled` is omitted, the relay is disabled. Set it explicitly to `true` to enable remote access.
 
-Listen addresses, authentication, relay endpoints and TLS, worktree allocation, the bundled web UI, logging, credentials, and local model settings require a restart. Reload applies other valid edits in the same file before reporting those paths.
+Listen addresses, authentication, relay endpoints and TLS, worktree allocation, logging, credentials, and local model settings require a restart. Reload applies other valid edits in the same file before reporting those paths.
 
-Environment variables and daemon start flags remain authoritative. Reload reports a changed file setting under `overrideControlledPaths` when a launch override prevents it from taking effect. This includes startup settings such as listen addresses, passwords, relay endpoints and TLS, web UI settings, and logging configuration. List settings such as hostnames and CORS origins still append across sources, so values from `config.json` continue to apply. Remove the override and restart the daemon if you want the file value to become authoritative.
+Environment variables and daemon start flags remain authoritative. Reload reports a changed file setting under `overrideControlledPaths` when a launch override prevents it from taking effect. This includes startup settings such as listen addresses, passwords, relay endpoints and TLS, and logging configuration. List settings such as hostnames and CORS origins still append across sources, so values from `config.json` continue to apply. Remove the override and restart the daemon if you want the file value to become authoritative.
+
+## Updates and startup
+
+The daemon's own lifecycle settings live in the same file, and the daemon's configuration is the only channel that reads and writes them, so the app, the tray and the CLI never disagree about them:
+
+```json
+{
+  "daemon": {
+    "update": {
+      "autoCheck": true,
+      "autoDownload": true,
+      "idleAutoRestart": true,
+      "checkIntervalMinutes": 360
+    },
+    "keepAwake": "system",
+    "startAtLogin": true
+  }
+}
+```
+
+- `update.autoCheck` — the daemon looks for a newer BySpace on its own; `update.checkIntervalMinutes` is how often, six hours by default.
+- `update.autoDownload` — a check installs the release it finds, including a check you start from the tray or the app.
+- `update.idleAutoRestart` — once an update is installed, the daemon restarts into it as soon as nothing is busy. Turn it off to keep the current version until you restart by hand.
+- `keepAwake` — `system` holds system sleep off while agents work, `display` keeps the screen on too, `off` holds nothing.
+- `startAtLogin` — one registration per home starts the daemon when you log in. The daemon applies it as it starts, replacing whatever that home's entry held.
+
+The update preferences and start-at-login are on unless you turn them off, and `keepAwake` defaults to `system`. The same settings appear under **Settings → your host → Daemon → Updates and startup**; see [Updates](/docs/updates) for what an update does.
 
 ## Agent providers
 
@@ -92,33 +115,9 @@ Relative paths are resolved against `BYSPACE_HOME`. Existing worktrees remain wh
 
 ## Bundled web UI
 
-The daemon serves the browser web client from the same HTTP server. It is on by default; explicit config, CLI flags, and `BYSPACE_WEB_UI_ENABLED` override it.
+The daemon always serves its embedded web interface from the same HTTP server. There is no flag, environment variable or config key that turns it off, and no static-directory override for the daemon to take.
 
-Turn it off from the CLI:
-
-```bash
-byspace daemon start --no-web-ui
-```
-
-Or set the environment variable:
-
-```bash
-BYSPACE_WEB_UI_ENABLED=false byspace daemon start
-```
-
-Or persist it in `config.json`:
-
-```json
-{
-  "features": {
-    "webUi": {
-      "enabled": false
-    }
-  }
-}
-```
-
-When enabled, open the daemon HTTP origin, for example `http://localhost:6777/`, to load the web app. Static UI files load without daemon auth; API and WebSocket requests still require the configured password.
+Opening that interface is separate from starting. `byspace web` opens the running daemon's interface in a browser, `byspace web <link>` opens it at a deep link, and the tray's **Open interface** does the same; starting never opens it. Opening the daemon HTTP origin, for example `http://localhost:6777/`, serves the same app. Static UI files load without daemon auth; API and WebSocket requests still require the configured password.
 
 ## Logging
 
@@ -227,8 +226,6 @@ Set the persisted value in `config.json`:
 - `BYSPACE_RELAY_ENABLED`, enable or disable the outbound relay for this daemon launch
 - `BYSPACE_HOSTNAMES`, override/extend `daemon.hostnames`
 - `BYSPACE_ALLOWED_HOSTS`, deprecated alias for `BYSPACE_HOSTNAMES`
-- `BYSPACE_WEB_UI_ENABLED`, override the daemon-served web UI (on by default)
-- `BYSPACE_WEB_UI_DIST_DIR`, override the daemon web UI build directory
 - `BYSPACE_TRUSTED_PROXIES`, configure trusted reverse proxy ranges for `X-Forwarded-*` headers
 - `BYSPACE_LOG_CONSOLE_LEVEL`, override `log.console.level`
 - `BYSPACE_LOG_FILE_LEVEL`, override `log.file.level`

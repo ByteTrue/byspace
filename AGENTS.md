@@ -8,13 +8,13 @@ BySpace is a desktop, mobile, and web app for monitoring and controlling your lo
 
 This is an npm workspace monorepo with a unified Go single binary:
 
-- `main.go` — The unified entry point (launches the desktop tray host and Local Web, and dispatches `serve`, `relay`, and all CLI subcommands)
-- `internal/` — The Go daemon, CLI, desktop tray host (`internal/gui`), self-updater (`internal/selfupdate`), agent providers (`internal/agent`), workspace/git (`internal/workspace`), terminal, tunnel, and embedded web UI (`internal/webui`)
+- `main.go` — The unified entry point: running the executable is the daemon (it shows a tray on a desktop session), and it dispatches `relay` and all CLI subcommands
+- `internal/` — The Go daemon, CLI, tray (`internal/tray`), release lookup, install primitives and the Windows install prompt (`internal/selfupdate`), agent providers (`internal/agent`), workspace/git (`internal/workspace`), terminal, tunnel, and embedded web UI (`internal/webui`)
 - `build/` — Native packaging templates (`build/darwin` for `BySpace.app` / `.dmg`, `build/windows` for PE icon/manifest resources)
 - `workers/relay` — The Go relay compiled to WebAssembly and run as a Cloudflare Durable Object with WebSocket hibernation
-- `web` — The web client (React, Vite, shadcn/ui): browser, installed PWA, and the Local Web UI opened by the desktop tray host. One tree under `web/src` with a single `@/` alias: `ui/` is vendored shadcn, `platform/` is the web stand-ins for platform APIs, `protocol/` holds wire schemas and shared protocol types, `client/` holds the daemon client and E2EE relay transport, `highlight/` holds syntax highlighting, and everything else is a feature directory. `scripts/web-layout.test.mjs` enforces the roles.
+- `web` — The web app (React, Vite, shadcn/ui): browser, installed PWA, and the Local Web UI the daemon serves and the tray opens. One tree under `web/src` with a single `@/` alias: `ui/` is vendored shadcn, `platform/` is the web stand-ins for platform APIs, `protocol/` holds wire schemas and shared protocol types, `daemon/` holds the app's connection to a daemon and the E2EE relay transport, `highlight/` holds syntax highlighting, and everything else is a feature directory. `scripts/web-layout.test.mjs` enforces the roles.
 - `third_party/go-pty` — Pinned PTY library with the Windows ConPTY payload loader; read its README before upgrading
-- `scripts/` — Build, release, dev-server and parity-guard scripts (`*.mjs`), with their `*.test.mjs` contract checks beside them
+- `scripts/` — Build, release, dev-server and parity-guard scripts (`*.mjs`), with their `*.test.mjs` contract checks beside them. Two of those checks run in CI and keep the lifecycle converged: `scripts/lifecycle-ownership.test.mjs` fails when update, restart or start logic appears outside the daemon side, and `scripts/lifecycle-entrypoints.test.mjs` fails when a door of a lifecycle verb does anything but trigger the daemon
 - `docker/` — Self-hosted web+relay container image; see [docs/docker.md](docs/docker.md)
 - `assets/` — Logo and README mockups
 - `public-docs/` — User-facing docs, rendered into the app's `/docs` routes by `scripts/build-public-docs.mjs`. Internal knowledge lives in `docs/` instead
@@ -104,7 +104,7 @@ and updating `next`, integrating it after a release, and releasing a hotfix from
 
 - **NEVER restart the BySpace daemon on port 6777 without permission** — it manages running agents. If you're an agent, restarting it can kill your own process.
 - **NEVER change the production home's relay, tunnel, or listen config** (`byspace onboard --relay-endpoint`, `daemon reload` that applies it) while a session is running over it. The `~/.byspace` daemon's relay endpoint is the path a remote session travels over; rewriting it strands the client and stops the work mid-task, including your own. Test relay and pairing changes on `.dev/byspace-home` (`npm run cli -- onboard …`, `npm run dev:daemon`). See [docs/development.md](docs/development.md#never-rewrite-the-production-home-to-test-something).
-- **Never start a BySpace daemon to reproduce or isolate something.** `byspace daemon start --home <tmp> --port <n>` is not isolated — it ends up binding 6777 and crash-loops the real supervisor. Use the in-process harness in [docs/ad-hoc-daemon-testing.md](docs/ad-hoc-daemon-testing.md) or a Vitest run. The dev daemon is the sanctioned end-to-end path: `npm run dev:daemon` binds `127.0.0.1:6778` against `.dev/byspace-home`; see [docs/ad-hoc-daemon-testing.md](docs/ad-hoc-daemon-testing.md).
+- **Never start a BySpace daemon to reproduce or isolate something.** `byspace daemon start --home <tmp>` is not isolated — without `--addr` it resolves the packaged address `127.0.0.1:6777`, so it either refuses against the daemon that already owns that port or takes the production port for a throwaway home. Use the in-process harness in [docs/ad-hoc-daemon-testing.md](docs/ad-hoc-daemon-testing.md) or a Vitest run. The dev daemon is the sanctioned end-to-end path: `npm run dev:daemon` binds `127.0.0.1:6778` against `.dev/byspace-home`; see [docs/ad-hoc-daemon-testing.md](docs/ad-hoc-daemon-testing.md).
 - **Execute large multi-package removal/refactor batches in the main session, not a subagent.** Hand this kind of batch to a child session and it drifts; follow the batch step by step, verifying incrementally. Subagents are fine for exploration, fact-finding, and focused review — dispatch them when useful; this rule is about batch execution drifting, not a general ban on subagents.
 - **NEVER assume a timeout means the service needs restarting** — timeouts can be transient.
 - **NEVER add auth checks to tests** — agent providers handle their own auth.
@@ -116,7 +116,7 @@ and updating `next`, integrating it after a release, and releasing a hotfix from
 
 ## Platform gating
 
-The app is a web app (browser and installed PWA, including Local Web opened by the desktop tray host). There
+The app is a web app (browser and installed PWA, including Local Web opened from the tray). There
 are no platform gates: write plain web code. Use `useIsCompactFormFactor()` from
 `@/constants/layout` for layout decisions — sidebar overlay vs pinned, modal vs full screen,
 single-panel vs split. For development-only code use the `__DEV__` global, which

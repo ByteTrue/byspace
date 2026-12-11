@@ -24,7 +24,7 @@ Schemas live in `web/src/protocol/messages.ts`. New RPC names follow [rpc-namesp
 
 `features` on `server_info` carries what the host offers, not which version it is:
 
-- Runtime-state gates stay: `webPush` (VAPID keys configured), `daemonServiceInstall` (platform supports service install), `daemonTunnels` (operator opt-in). These vary per host at the same version.
+- Runtime-state gates stay: `webPush` (VAPID keys configured). These vary per host at the same version.
 - Version gates don't exist. Don't add a flag to detect an old daemon; there are no old daemons.
 
 ## Client capability ownership
