@@ -28,7 +28,7 @@ const providerPreferencesSchema: z.ZodType<ProviderPreferences> = z.strictObject
 
 const launchTargetSchema: z.ZodType<LaunchTarget> = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("chat") }),
-  z.strictObject({ kind: z.literal("terminal") }),
+  z.object({ kind: z.literal("terminal") }),
 ]);
 
 export const FormPreferencesSchema = z.strictObject({

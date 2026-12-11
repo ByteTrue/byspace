@@ -59,17 +59,15 @@ function WorkspaceNewTabMenuItem({
 }
 
 export function WorkspaceNewTabMenuContent({
-  serverId,
   purpose,
   host,
   paneId,
 }: {
-  serverId: string;
   purpose: WorkspaceTabLaunchPurpose;
   host: PaneHost;
   paneId?: string;
 }) {
-  const groups = useWorkspaceTabLaunchCatalog({ serverId, purpose, host });
+  const groups = useWorkspaceTabLaunchCatalog({ purpose, host });
   return (
     <DropdownMenuContent
       side="bottom"

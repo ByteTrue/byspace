@@ -74,11 +74,10 @@ function useNewTabDescriptor() {
 }
 
 const NewTabPanel = memo(function NewTabPanel(): ReactElement {
-  const { host, serverId, tabId } = usePaneContext();
+  const { host, tabId } = usePaneContext();
   const { isInteractive, focusPane } = usePaneFocus();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const groups = useWorkspaceTabLaunchCatalog({
-    serverId,
     purpose: host === "explorer" ? "supporting" : "primary",
     host,
   });

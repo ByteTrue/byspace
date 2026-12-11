@@ -79,7 +79,6 @@ function getLaunchPresentation(kind: WorkspaceTabTarget["kind"]): PanelPresentat
 }
 
 export function useWorkspaceTabLaunchCatalog(input: {
-  serverId: string;
   purpose: WorkspaceTabLaunchPurpose;
   host: PaneHost;
 }): readonly WorkspaceTabLaunchGroup[] {

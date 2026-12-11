@@ -99,10 +99,10 @@ export async function expectTerminalLaunchSelected(page: Page, label = "Terminal
 }
 
 function terminalContentIncludes(expected: string) {
-  return (text: string) => text.includes(expected);
+  return (text: string) => text.split(/\r?\n/).some((line) => line.trim() === expected);
 }
 
-/** Waits for the spawned terminal's rendered output to contain `expected`. */
+/** Waits for a complete output line, excluding shell prompts and input echo. */
 export async function expectTerminalOutputContains(
   page: Page,
   expected: string,

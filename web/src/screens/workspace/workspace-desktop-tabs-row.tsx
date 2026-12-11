@@ -172,12 +172,10 @@ function AgentTabTooltipBody({
 }
 
 function WorkspaceNewTabButton({
-  serverId,
   paneId,
   shortcutKeys,
   placement,
 }: {
-  serverId: string;
   paneId?: string;
   shortcutKeys: ShortcutKey[][] | null;
   placement: "inline" | "toolbar";
@@ -195,12 +193,7 @@ function WorkspaceNewTabButton({
       >
         <Plus size={14} className="text-muted-foreground" />
       </ToolbarButton>
-      <WorkspaceNewTabMenuContent
-        serverId={serverId}
-        purpose="primary"
-        host="main"
-        paneId={paneId}
-      />
+      <WorkspaceNewTabMenuContent purpose="primary" host="main" paneId={paneId} />
     </DropdownMenu>
   );
   return placement === "inline" ? <div className="flex items-center px-1">{menu}</div> : menu;
@@ -211,7 +204,6 @@ function WorkspacePaneToolbarActions({
   showSplitActions,
   showMaximizeAction,
   paneMaximized,
-  serverId,
   paneId,
   newTabShortcutKeys,
   onSplitRight,
@@ -222,7 +214,6 @@ function WorkspacePaneToolbarActions({
   showSplitActions: boolean;
   showMaximizeAction: boolean;
   paneMaximized: boolean;
-  serverId: string;
   paneId?: string;
   newTabShortcutKeys: ShortcutKey[][] | null;
   onSplitRight?: () => void;
@@ -248,7 +239,6 @@ function WorkspacePaneToolbarActions({
       {showNewTabButton ? (
         <WorkspaceNewTabButton
           placement="toolbar"
-          serverId={serverId}
           paneId={paneId}
           shortcutKeys={newTabShortcutKeys}
         />
@@ -1324,12 +1314,7 @@ function ResolvedWorkspaceDesktopTabsRow({
               renderItem={renderTab}
             />
             {!layout.requiresHorizontalScrollFallback ? (
-              <WorkspaceNewTabButton
-                placement="inline"
-                serverId={normalizedServerId}
-                paneId={paneId}
-                shortcutKeys={newTabKeys}
-              />
+              <WorkspaceNewTabButton placement="inline" paneId={paneId} shortcutKeys={newTabKeys} />
             ) : null}
           </div>
         </div>
@@ -1338,7 +1323,6 @@ function ResolvedWorkspaceDesktopTabsRow({
           showSplitActions={showPaneSplitActions}
           showMaximizeAction={showPaneMaximizeAction}
           paneMaximized={paneMaximized}
-          serverId={normalizedServerId}
           paneId={paneId}
           newTabShortcutKeys={newTabKeys}
           onSplitRight={onSplitRight}

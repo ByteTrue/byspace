@@ -230,6 +230,22 @@ describe("create agent preferences", () => {
     expect(parseFormPreferences({ provider: "codex" }).launchTarget).toBeUndefined();
   });
 
+  it("preserves independent preferences when stored terminal targets contain extra fields", () => {
+    expect(
+      parseFormPreferences({
+        provider: "codex",
+        isolation: "worktree",
+        providerPreferences: { codex: { model: "test-model", mode: "plan" } },
+        launchTarget: { kind: "terminal", profileId: "blank" },
+      }),
+    ).toEqual({
+      provider: "codex",
+      isolation: "worktree",
+      providerPreferences: { codex: { model: "test-model", mode: "plan" } },
+      launchTarget: { kind: "terminal" },
+    });
+  });
+
   it("rejects an unknown launch target kind as invalid stored preferences", () => {
     expect(parseFormPreferences({ launchTarget: { kind: "shell" } })).toEqual({});
   });

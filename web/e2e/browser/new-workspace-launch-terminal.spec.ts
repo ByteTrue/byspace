@@ -9,8 +9,8 @@ import {
   expectWorkspaceOpensWithTerminalTab,
   fillTerminalPrompt,
   launchMenu,
+  launchOption,
   openLaunchMenu,
-  selectLaunchOption,
   submitTerminalLaunch,
 } from "../support/helpers/new-workspace-launch";
 
@@ -38,8 +38,8 @@ test.describe("New workspace: launching a terminal", () => {
     await openLaunchMenu(page);
     await expect(launchMenu(page).getByRole("menuitemcheckbox")).toHaveText(["Chat", "Terminal"]);
     await page.screenshot({ path: testInfo.outputPath("chat-terminal-menu.png") });
-    await page.keyboard.press("Escape");
-    await selectLaunchOption(page, "terminal");
+    await launchOption(page, "terminal").click();
+    await expect(launchMenu(page)).toHaveCount(0);
     await expectTerminalLaunchSelected(page);
     await fillTerminalPrompt(page, "echo shell-command-complete");
     await submitTerminalLaunch(page);

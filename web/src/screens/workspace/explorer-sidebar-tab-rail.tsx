@@ -220,7 +220,6 @@ export function ExplorerSidebarTabRail({
 }: ExplorerSidebarTabRailProps) {
   const { t } = useTranslation();
   const groups = useWorkspaceTabLaunchCatalog({
-    serverId: normalizedServerId,
     purpose: "supporting",
     host: "explorer",
   });
