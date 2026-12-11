@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// Runs the desktop tray host in dev mode against this checkout's .dev/byspace-home
-// on 127.0.0.1:6778 (attaching to an existing dev daemon on 6778 or starting it in-process).
+// Runs the tray-hosted executable in dev mode against this checkout's .dev/byspace-home on
+// 127.0.0.1:6778. Running the executable is the daemon, so a dev daemon that already owns this
+// home makes this process report it and exit.
 import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -84,7 +85,7 @@ console.log("══════════════════════�
 console.log(`  Home:    ${process.env.BYSPACE_HOME}`);
 console.log(`  Daemon:  ${process.env.BYSPACE_LISTEN}`);
 console.log(`  Binary:  ${launchBinary}`);
-console.log(`  Web UI:  ${process.env.BYSPACE_WEB_DIR}`);
+console.log(`  Web UI:  http://${process.env.BYSPACE_LISTEN}/`);
 console.log("══════════════════════════════════════════════════════");
 
 // Running the executable is the daemon, so the desktop dev host starts it with no subcommand.

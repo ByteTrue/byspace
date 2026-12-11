@@ -31,7 +31,7 @@ func (s *Server) tunnelRegistry() *tunnel.Registry {
 		return registry
 	}
 	registry := tunnel.NewRegistry(s.homeDir, func(format string, args ...any) {
-		// slog rather than os.Stderr: the desktop hosts redirect the log package to daemon.log, but a
+		// slog rather than os.Stderr: the daemon process redirects the log package to daemon.log, but a
 		// direct write to stderr lands nowhere in Windows GUI mode — and these lines are the only
 		// trace of stream ids, sequence rejections and close reasons.
 		slog.Info("tunnel " + fmt.Sprintf(format, args...))

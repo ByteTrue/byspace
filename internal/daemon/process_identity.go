@@ -18,8 +18,8 @@ import (
 
 // processRunsDaemonExecutable reports whether pid still runs the daemon process the lock recorded.
 //
-// The executable is the identity, not the words on the command line: the daemon is hosted by
-// `serve`, by the tray or by the app, and which of them started it must not decide whether stop
+// The executable is the identity, not the words on the command line: the running executable is
+// the daemon whether or not it shows a tray, and how it was started must not decide whether stop
 // works. When the executable cannot be read the answer is "no": refusing to kill is recoverable,
 // killing the wrong process is not.
 func processRunsDaemonExecutable(pid int, lock PIDLockInfo) bool {
