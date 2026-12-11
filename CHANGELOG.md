@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.34.1 - 2026-12-12
+
+### Fixed
+
+- Fixed a restart request reaching the process owner before its acknowledgement was sent
+- Fixed idle automatic restart racing with a newly admitted prompt or workspace setup
+- Fixed a completed Agent session keeping its unread indicator when leaving the chat before its latest state rendered
+- Fixed provider catalog builds publishing results after daemon shutdown
+
+### Changed
+
+- Changed Windows and macOS tray menus to follow the system language in English or Simplified Chinese
+- Removed the retired `features.webUi` settings from the published configuration schema
+
 ## 0.34.0 - 2026-12-11
 
 ### Added
