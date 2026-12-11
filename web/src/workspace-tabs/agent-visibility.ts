@@ -138,7 +138,7 @@ function setsEqual(a: Set<string>, b: Set<string>): boolean {
 }
 
 // Prune agent tabs that are no longer active once agents are hydrated.
-// Archived agents get pruned so that archiving on one client closes the tab on all clients.
+// Archived agents get pruned so that archiving on one connection closes the tab on all connections.
 export function shouldPruneWorkspaceAgentTab(input: {
   agentId: string;
   agentsHydrated: boolean;

@@ -5,7 +5,7 @@ import { TEST_HOST_LABEL } from "../support/helpers/daemon-registry";
 import { getServerId } from "../support/helpers/server-id";
 import {
   expectSettingsHeader,
-  openClientHostSettings,
+  openDeviceHostSettings,
   openSettingsHost,
   openHostSection,
   expectHostLabelDisplayed,
@@ -16,12 +16,10 @@ import {
   expectHostProvidersCard,
   openProviderDetail,
   leaveProviderDetail,
-  expectHostNoDaemonLifecycleRow,
   expectRetiredSidebarSectionsAbsent,
   expectHostPageVisible,
   seedSavedSettingsHosts,
 } from "../support/helpers/settings";
-import { onceConfirm } from "../support/helpers/confirm-dialog";
 import { normalizeStoredHostProfile } from "@/types/host-connection";
 
 async function readStoredConnectionPriority(page: Page) {
@@ -41,7 +39,7 @@ test.describe("Settings host page", () => {
 
     await gotoAppShell(page);
     await openSettings(page);
-    await openClientHostSettings(page, serverId);
+    await openDeviceHostSettings(page, serverId);
 
     await expectHostLabelDisplayed(page);
     await expectHostConnectionsCard(page, port);
@@ -64,7 +62,7 @@ test.describe("Settings host page", () => {
     ]);
     await page.reload();
     await openSettings(page);
-    await openClientHostSettings(page, serverId);
+    await openDeviceHostSettings(page, serverId);
 
     const card = page.getByTestId("host-page-connections-card");
     const rows = card.locator('[data-testid^="host-connection-"]');
@@ -172,12 +170,11 @@ test.describe("Settings host page", () => {
     await openSettingsHost(page, outdatedDaemon.serverId);
     await openHostSection(page, outdatedDaemon.serverId, "daemon");
 
-    void onceConfirm(page, (dialog) => dialog.accept());
     const updateButton = page.getByTestId("host-page-update-button");
     await updateButton.click();
 
     await expect(
-      updateButton.filter({ hasText: /Preparing update|Downloading packages|Installing/ }),
+      updateButton.filter({ hasText: /Checking|Downloading|Installing/ }),
     ).toBeDisabled();
 
     const updateFailure = page.getByTestId("host-page-update-error");
@@ -192,14 +189,14 @@ test.describe("Settings host page", () => {
 
     await gotoAppShell(page);
     await openSettings(page);
-    await openClientHostSettings(page, serverId);
+    await openDeviceHostSettings(page, serverId);
 
     await expectHostLabelDisplayed(page);
     await clickEditHostLabel(page);
     await expectHostLabelEditMode(page, TEST_HOST_LABEL);
   });
 
-  test("host section does not render daemon lifecycle controls for a remote daemon", async ({
+  test("the daemon section shows the update card for the daemon it is connected to", async ({
     page,
   }) => {
     const serverId = getServerId();
@@ -209,8 +206,8 @@ test.describe("Settings host page", () => {
     await openSettingsHost(page, serverId);
     await openHostSection(page, serverId, "daemon");
 
-    // TODO: add a local-daemon fixture for positive daemon lifecycle coverage.
-    await expectHostNoDaemonLifecycleRow(page);
+    await expect(page.getByTestId("host-page-update-card")).toBeVisible();
+    await expect(page.getByTestId("host-page-update-button")).toBeVisible();
   });
 
   test("settings sidebar exposes the flat App and Host section rows", async ({ page }) => {

@@ -1,6 +1,6 @@
 import { test } from "../support/fixtures";
 import { openAgentRoute } from "../support/helpers/mock-agent";
-import { seedWorkspace, type SeededWorkspace } from "../support/helpers/seed-client";
+import { seedWorkspace, type SeededWorkspace } from "../support/helpers/seed-connection";
 import {
   archiveFinishedSubagents,
   expectArchiveFinishedInProgress,
@@ -31,7 +31,7 @@ test.describe("Archive finished subagents", () => {
       parentTitle: "Archive parent",
       childTitle: "Finished child",
     });
-    await workspace.client.waitForAgentUpsert(
+    await workspace.connection.waitForAgentUpsert(
       agents.child.id,
       (snapshot) => snapshot.status === "idle",
     );
@@ -56,7 +56,7 @@ test.describe("Archive finished subagents", () => {
       parentTitle: "Retry parent",
       childTitle: "Retry child",
     });
-    await workspace.client.waitForAgentUpsert(
+    await workspace.connection.waitForAgentUpsert(
       agents.child.id,
       (snapshot) => snapshot.status === "idle",
     );

@@ -3,8 +3,8 @@ import { QueryClient } from "@tanstack/react-query";
 import {
   APP_SETTINGS_KEY,
   APP_SETTINGS_QUERY_KEY,
+  DEFAULT_SETTINGS,
   DEFAULT_APP_SETTINGS,
-  DEFAULT_CLIENT_SETTINGS,
   DEFAULT_CODE_FONT_SIZE,
   DEFAULT_CONTENT_FONT_SIZE,
   DEFAULT_THEME_PREFERENCE,
@@ -62,7 +62,7 @@ describe("loadAppSettingsFromStorage", () => {
     const result = await loadAppSettingsFromStorage(deps);
 
     expect(result.theme).toBe("dark");
-    expect(result.sendBehavior).toBe(DEFAULT_CLIENT_SETTINGS.sendBehavior);
+    expect(result.sendBehavior).toBe(DEFAULT_APP_SETTINGS.sendBehavior);
     expect(result.sidebarRowItems.host).toBe(false);
   });
 
@@ -115,13 +115,13 @@ describe("loadAppSettingsFromStorage", () => {
     expect(result.theme).toBe(name);
   });
 
-  it("returns the client defaults when nothing is persisted", async () => {
+  it("returns the app defaults when nothing is persisted", async () => {
     const deps = makeDeps();
 
     const result = await loadAppSettingsFromStorage(deps);
 
-    expect(result).toEqual(DEFAULT_CLIENT_SETTINGS);
-    expect(DEFAULT_CLIENT_SETTINGS.language).toBe("system");
+    expect(result).toEqual(DEFAULT_APP_SETTINGS);
+    expect(DEFAULT_APP_SETTINGS.language).toBe("system");
   });
 
   it("defaults language to system when storage is empty", async () => {
@@ -247,7 +247,7 @@ describe("saveAppSettings", () => {
   it("applies consecutive functional updates to the latest cached settings", async () => {
     const deps = makeDeps();
     const queryClient = new QueryClient();
-    queryClient.setQueryData(APP_SETTINGS_QUERY_KEY, DEFAULT_CLIENT_SETTINGS);
+    queryClient.setQueryData(APP_SETTINGS_QUERY_KEY, DEFAULT_APP_SETTINGS);
 
     await Promise.all([
       saveAppSettings({
@@ -287,7 +287,7 @@ describe("loadSettingsFromStorage", () => {
 
     const result = await loadSettingsFromStorage(deps);
 
-    expect(result).toEqual(DEFAULT_APP_SETTINGS);
+    expect(result).toEqual(DEFAULT_SETTINGS);
   });
 
   it("defaults release channel to stable when storage is empty", async () => {
@@ -311,7 +311,7 @@ describe("loadSettingsFromStorage", () => {
     const result = await loadSettingsFromStorage(deps);
 
     expect(result).toEqual({
-      ...DEFAULT_APP_SETTINGS,
+      ...DEFAULT_SETTINGS,
       theme: "light",
     });
   });
@@ -363,7 +363,7 @@ describe("saveAppSettings", () => {
   it("saves terminal scrollback through app settings persistence", async () => {
     const deps = makeDeps({
       storage: createInMemoryKeyValueStorage({
-        [APP_SETTINGS_KEY]: JSON.stringify(DEFAULT_CLIENT_SETTINGS),
+        [APP_SETTINGS_KEY]: JSON.stringify(DEFAULT_APP_SETTINGS),
       }),
     });
     const queryClient = new QueryClient();
@@ -376,7 +376,7 @@ describe("saveAppSettings", () => {
 
     expect(deps.storage.entries.get(APP_SETTINGS_KEY)).toBe(
       JSON.stringify({
-        ...DEFAULT_CLIENT_SETTINGS,
+        ...DEFAULT_APP_SETTINGS,
         terminalScrollbackLines: 42_000,
       }),
     );
@@ -396,7 +396,7 @@ describe("saveAppSettings", () => {
     });
 
     expect(JSON.parse(deps.storage.entries.get(APP_SETTINGS_KEY) ?? "null")).toEqual({
-      ...DEFAULT_CLIENT_SETTINGS,
+      ...DEFAULT_APP_SETTINGS,
       theme: "light",
     });
   });
@@ -407,7 +407,7 @@ describe("saveAppSettings", () => {
     // Settings persisted before plugin removal could hold theme: "plugin".
     deps.storage.entries.set(
       APP_SETTINGS_KEY,
-      JSON.stringify({ ...DEFAULT_CLIENT_SETTINGS, theme: "plugin", pluginThemeId: "x" }),
+      JSON.stringify({ ...DEFAULT_APP_SETTINGS, theme: "plugin", pluginThemeId: "x" }),
     );
 
     const loaded = await loadAppSettingsFromStorage(deps);

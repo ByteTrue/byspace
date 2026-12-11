@@ -247,15 +247,23 @@ Detaching is an explicit lifecycle action, not a creation flag. The agent keeps 
 ## Daemon management
 
 ```bash
-byspace daemon start             # Start the daemon
-byspace daemon start --web-ui    # Start and serve the bundled web UI
-byspace daemon status            # Check status
-byspace reload                    # Reload config.json (top-level alias)
-byspace daemon reload             # Reload config.json
-byspace daemon stop              # Stop the daemon
+byspace                            # Run the daemon in this terminal; the executable is the daemon
+byspace daemon start               # Make sure the daemon is running, then return
+byspace daemon status              # Check status, including an update installed and waiting for a restart
+byspace reload                     # Reload config.json (top-level alias)
+byspace daemon reload              # Reload config.json
+byspace restart                    # Restart now, without waiting for an idle moment (top-level alias)
+byspace daemon stop                # Stop the daemon
+byspace web [link]                 # Open the running daemon's web UI, optionally at a deep link
+byspace update                     # Install the newest release for the running daemon
+byspace update check               # Report what is available and install nothing
 ```
 
-Reload validates the whole file, applies runtime-safe changes, and reports `appliedPaths`, `restartRequiredPaths`, and `overrideControlledPaths`. Human output prints `byspace daemon restart` only when a changed setting needs it. Use `--json` or `--format yaml` for the structured result. Run `byspace --host <target> reload` to reload a remote daemon's own configuration file. An older host that does not support reload returns an update-host error.
+Running the executable is the daemon, so `byspace` and `byspace daemon start` produce the same process; the only difference between a laptop and a server is whether a tray is shown. Starting never opens the web UI. A second launch for the same home reports the running daemon's pid and address and exits.
+
+Reload validates the whole file, applies runtime-safe changes, and reports `appliedPaths`, `restartRequiredPaths`, and `overrideControlledPaths`. A setting that needs a restart is scheduled for the next idle moment; human output says so, and names `byspace restart` for applying it now. Use `--json` or `--format yaml` for the structured result. Run `byspace --host <target> reload` to reload a remote daemon's own configuration file. An older host that does not support reload returns an update-host error.
+
+An update installs the new executable and never restarts on its own: the daemon restarts into it as soon as nothing is busy. See [Updates](/docs/updates).
 
 Use `BYSPACE_HOME` to run multiple isolated daemon instances.
 

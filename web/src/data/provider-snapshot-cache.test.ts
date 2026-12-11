@@ -610,7 +610,7 @@ it("coalesces missing bodies and keeps a newer pushed association when an older 
     requestId: hash,
   });
   let transfers = 0;
-  const client = {
+  const connection = {
     async getProvidersSnapshot() {
       transfers++;
       return snapshot("shared");
@@ -621,7 +621,7 @@ it("coalesces missing bodies and keeps a newer pushed association when an older 
       serverId,
       queryClient,
       cache,
-      client,
+      connection,
       message: {
         type: "providers_snapshot_update",
         payload: {
@@ -666,7 +666,7 @@ it("coalesces missing bodies and keeps a newer pushed association when an older 
     const started = new Promise<void>((resolve) => {
       began = resolve;
     });
-    const oldClient = {
+    const oldConnection = {
       getProvidersSnapshot() {
         began();
         return new Promise<ReturnType<typeof snapshot>>((resolve) => {
@@ -684,7 +684,7 @@ it("coalesces missing bodies and keeps a newer pushed association when an older 
           cwd: "/a",
           queryClient,
           cache,
-          client: oldClient,
+          connection: oldConnection,
           signal,
         }),
     });
@@ -694,7 +694,7 @@ it("coalesces missing bodies and keeps a newer pushed association when an older 
       serverId,
       queryClient,
       cache,
-      client,
+      connection,
       message: { type: "providers_snapshot_update", payload: { ...snapshot("new"), cwd: "/a" } },
     });
     release(snapshot("old"));
@@ -716,7 +716,7 @@ it("coalesces missing bodies and keeps a newer pushed association when an older 
       serverId,
       queryClient,
       cache: evicted,
-      client,
+      connection,
       message: {
         type: "providers_snapshot_update",
         payload: {

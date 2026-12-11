@@ -5,6 +5,9 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"slices"
+	"sort"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -16,17 +19,30 @@ import (
 
 // The initiator URL must carry the peer's serverId and the client role; the relay rejects a
 // missing role with a 400 and an unknown path with a 404, and both look like "the tunnel is
-// broken" from the outside.
+// broken" from the outside. It must carry nothing else: the relay reads serverId, role, v and
+// connectionId, and a parameter it never reads is a name that promises routing it does not do.
 func TestClientURL(t *testing.T) {
-	r := &TunnelReconnector{RelayURL: "wss://relay.example.com/", PeerServerID: "srv_abc", ClientID: "tun-1"}
+	r := &TunnelReconnector{RelayURL: "wss://relay.example.com/", PeerServerID: "srv_abc"}
 	got, err := r.clientURL()
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"serverId=srv_abc", "role=client", "v=2", "clientId=tun-1", "/ws?"} {
+	for _, want := range []string{"serverId=srv_abc", "role=client", "v=2", "/ws?"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("URL %q missing %q", got, want)
 		}
+	}
+	parsed, err := url.Parse(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := make([]string, 0, len(parsed.Query()))
+	for key := range parsed.Query() {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	if !slices.Equal(keys, []string{"role", "serverId", "v"}) {
+		t.Fatalf("URL %q carries %v, want only the parameters the relay reads", got, keys)
 	}
 	if _, err := (&TunnelReconnector{RelayURL: "ws://x"}).clientURL(); err == nil {
 		t.Fatal("a tunnel without a peer serverId must fail before dialling")

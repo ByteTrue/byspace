@@ -5,7 +5,7 @@ import type { HostProfile } from "@/types/host-connection";
  * A paired host that can be the remote end of a tunnel, with the connection
  * material the daemon needs to dial it.
  *
- * Tunnels dial the peer the same way the app does — an embedded DaemonClient
+ * Tunnels dial the peer the same way the app does — an embedded DaemonConnection
  * over the relay (or a direct ws://) — so the target comes from the host
  * registry entry instead of a pasted pairing link (issue 062).
  */

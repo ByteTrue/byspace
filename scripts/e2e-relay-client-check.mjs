@@ -1,5 +1,5 @@
 // Checks a running daemon through a running relay, the way the browser and mobile app connect:
-// the real `web/src/client` E2EE channel, a real E2EE handshake, a real Go daemon.
+// the real `web/src/daemon` E2EE channel, a real E2EE handshake, a real Go daemon.
 //
 // It covers the two things unit tests structurally cannot:
 //
@@ -11,7 +11,7 @@
 // Usage (from the repo root, with `.dev/bin/byspace`):
 //
 //   BYSPACE_HOME=/tmp/e2e .dev/bin/byspace relay --addr 127.0.0.1:7001 &
-//   BYSPACE_HOME=/tmp/e2e .dev/bin/byspace serve --addr 127.0.0.1:6799 --home /tmp/e2e \
+//   BYSPACE_HOME=/tmp/e2e .dev/bin/byspace --addr 127.0.0.1:6799 --home /tmp/e2e \
 //     --relay ws://127.0.0.1:7001/ws &
 //   printf 'e2e-pass\ne2e-pass\n' | .dev/bin/byspace daemon set-password --addr 127.0.0.1:6799
 //   E2E_HOME=/tmp/e2e node scripts/e2e-relay-client-check.mjs
@@ -26,11 +26,11 @@ const jiti = createJiti(import.meta.url, {
   alias: { "@": path.resolve(import.meta.dirname, "../web/src") },
 });
 const { arrayBufferToBase64, base64ToArrayBuffer } = await jiti.import(
-  "../web/src/client/e2ee/base64.ts",
+  "../web/src/daemon/e2ee/base64.ts",
 );
-const { createClientChannel } = await jiti.import("../web/src/client/e2ee/encrypted-channel.ts");
+const { createAppChannel } = await jiti.import("../web/src/daemon/e2ee/encrypted-channel.ts");
 const { decrypt, deriveSharedKey, encrypt, exportPublicKey, generateKeyPair, importPublicKey } =
-  await jiti.import("../web/src/client/e2ee/crypto.ts");
+  await jiti.import("../web/src/daemon/e2ee/crypto.ts");
 
 const relayUrl = process.env.RELAY_URL ?? "ws://127.0.0.1:7001/ws";
 const home = process.env.E2E_HOME ?? "/tmp/e2e";
@@ -63,7 +63,7 @@ async function dial(connectionId) {
   return ws;
 }
 
-// checkChannel drives the shipped client channel to server_info.
+// checkChannel drives the shipped app channel to server_info.
 async function checkChannel() {
   const ws = await dial(`e2e_ts_channel_${runId}`);
   const inbox = [];
@@ -104,7 +104,7 @@ async function checkChannel() {
   ws.addEventListener("close", (event) => transport.onclose?.(event.code, event.reason ?? ""));
   ws.addEventListener("error", () => transport.onerror?.(new Error("relay socket error")));
 
-  const channel = await createClientChannel(transport, daemonPublicKeyB64, {
+  const channel = await createAppChannel(transport, daemonPublicKeyB64, {
     onmessage: (data) => {
       // Text frames arrive decoded; binary frames arrive as an ArrayBuffer.
       deliver(typeof data === "string" ? data : new TextDecoder().decode(data));
@@ -129,8 +129,7 @@ async function checkChannel() {
   await channel.send(
     JSON.stringify({
       type: "hello",
-      clientId: `e2e_ts_channel_${runId}`,
-      clientType: "web",
+      connectionId: `e2e_ts_channel_${runId}`,
       protocolVersion: 1,
       capabilities: {},
     }),

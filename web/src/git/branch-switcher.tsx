@@ -13,7 +13,7 @@ import {
 } from "@/widgets/info-hover-card";
 import { useToast } from "@/contexts/toast-context";
 import { useBranchSwitcher, type BranchSuggestionScope } from "@/git/use-branch-switcher";
-import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
+import { useHostRuntimeConnection, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 
 interface BranchSwitcherProps {
   currentBranchName: string | null;
@@ -77,13 +77,13 @@ export function BranchSwitcher({
 }: BranchSwitcherProps) {
   const { t } = useTranslation();
   const anchorRef = useRef<HTMLDivElement>(null);
-  const client = useHostRuntimeClient(serverId);
+  const connection = useHostRuntimeConnection(serverId);
   const isConnected = useHostRuntimeIsConnected(serverId);
   const toast = useToast();
   const queryClient = useQueryClient();
 
   const { branchOptions, isOpen, setIsOpen, handleBranchSelect } = useBranchSwitcher({
-    client,
+    connection,
     normalizedServerId: serverId,
     normalizedWorkspaceId: workspaceId,
     workspaceDirectory,

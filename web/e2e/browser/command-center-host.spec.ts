@@ -4,7 +4,7 @@ import { gotoAppShell } from "../support/helpers/app";
 import { createMockIdleAgent } from "../support/helpers/archive-tab";
 import { openCommandCenter } from "../support/helpers/command-center";
 import { expectAgentTabActive } from "../support/helpers/launcher";
-import { seedWorkspace } from "../support/helpers/seed-client";
+import { seedWorkspace } from "../support/helpers/seed-connection";
 
 test.describe("Command center host labels", () => {
   test.describe.configure({ timeout: 180_000 });
@@ -14,7 +14,7 @@ test.describe("Command center host labels", () => {
     const title = `cc-navigation-${randomUUID().slice(0, 8)}`;
 
     try {
-      const agent = await createMockIdleAgent(seeded.client, {
+      const agent = await createMockIdleAgent(seeded.connection, {
         cwd: seeded.repoPath,
         workspaceId: seeded.workspaceId,
         title,

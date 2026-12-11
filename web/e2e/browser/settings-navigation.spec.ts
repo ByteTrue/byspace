@@ -37,7 +37,7 @@ import {
   seedSavedSettingsHosts,
   selectSettingsHost,
   expectSettingsHostPickerLabel,
-  openClientHostSettings,
+  openDeviceHostSettings,
   openSettingsHostSection,
   removeCurrentHostFromSettings,
 } from "../support/helpers/settings";
@@ -270,7 +270,7 @@ test.describe("Settings — compact master-detail", () => {
 
     await openWorkspace(page, workspace);
     await openCompactSettings(page, buildHostWorkspaceRoute(getServerId(), workspace.workspaceId));
-    await openClientHostSettings(page, getServerId());
+    await openDeviceHostSettings(page, getServerId());
     await removeCurrentHostFromSettings(page);
     await goBackInSettings(page);
     await closeCompactSettings(page);

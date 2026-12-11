@@ -69,7 +69,7 @@ function applySynced(agentId: string, seq: number): void {
     older: "available",
     newer: false,
     synchronized: true,
-    acknowledgedClientMessageIds: [],
+    acknowledgedOptimisticMessageIds: [],
   });
 }
 
@@ -339,7 +339,7 @@ describe("viewed timeline persistence", () => {
       older: "none",
       newer: false,
       synchronized: false,
-      acknowledgedClientMessageIds: [],
+      acknowledgedOptimisticMessageIds: [],
     });
     release(cachedTimeline());
     await preparation;

@@ -58,7 +58,7 @@ import {
 } from "@/hooks/use-settings/storage";
 import type { ToastApi } from "@/widgets/toast-host";
 import { returnToTimelineTail } from "@/agent-stream/timeline-tail-navigation";
-import type { DaemonClient } from "@/client/daemon-client";
+import type { DaemonConnection } from "@/daemon/daemon-connection";
 import { ToolCallDetailsContent } from "@/tool-calls/tool-call-details";
 import { QuestionFormCard } from "@/agent-stream/question-form-card";
 import { ToolCallSheetProvider } from "@/tool-calls/tool-call-sheet";
@@ -149,7 +149,7 @@ function BottomOverlayInset({ height }: { height: number }) {
 
 function renderPendingPermissionsNode(input: {
   pendingPermissions: PendingPermission[];
-  client: DaemonClient | null;
+  connection: DaemonConnection | null;
 }): ReactNode {
   if (input.pendingPermissions.length === 0) {
     return null;
@@ -157,7 +157,11 @@ function renderPendingPermissionsNode(input: {
   return (
     <div className="flex flex-col gap-2">
       {input.pendingPermissions.map((permission) => (
-        <PermissionRequestCard key={permission.key} permission={permission} client={input.client} />
+        <PermissionRequestCard
+          key={permission.key}
+          permission={permission}
+          connection={input.connection}
+        />
       ))}
     </div>
   );
@@ -415,8 +419,8 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
     const toolCallDetailLevel = toToolCallDetailLevel(timelineDetailLevel);
     const chatOutlineEnabled = useSettings((settings) => settings.chatOutlineEnabled);
     const viewportRef = useRef<StreamViewportHandle | null>(null);
-    const pendingClientMessageIds = useMemo(
-      () => new Set(pendingMessageSubmissions.map((submission) => submission.clientMessageId)),
+    const pendingOptimisticMessageIds = useMemo(
+      () => new Set(pendingMessageSubmissions.map((submission) => submission.optimisticMessageId)),
       [pendingMessageSubmissions],
     );
     const isMobile = useIsCompactFormFactor();
@@ -447,7 +451,9 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
     // Get serverId (fallback to agent's serverId if not provided)
     const resolvedServerId = serverId ?? context.serverId ?? "";
 
-    const client = useSessionStore((state) => state.sessions[resolvedServerId]?.client ?? null);
+    const connection = useSessionStore(
+      (state) => state.sessions[resolvedServerId]?.connection ?? null,
+    );
     const sessionStreamHead = useSessionStore((state) =>
       state.sessions[resolvedServerId]?.agentStreamHead?.get(agentId),
     );
@@ -823,24 +829,24 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
             attachments={item.attachments}
             timestamp={item.timestamp.getTime()}
             capabilities={context.capabilities}
-            client={client}
+            connection={connection}
             isFirstInGroup={layoutItem.isFirstInUserGroup}
             isLastInGroup={layoutItem.isLastInUserGroup}
             isPending={
-              item.clientMessageId !== undefined &&
-              pendingClientMessageIds.has(item.clientMessageId)
+              item.optimisticMessageId !== undefined &&
+              pendingOptimisticMessageIds.has(item.optimisticMessageId)
             }
           />
         );
       },
-      [context.capabilities, agentId, client, pendingClientMessageIds, resolvedServerId],
+      [context.capabilities, agentId, connection, pendingOptimisticMessageIds, resolvedServerId],
     );
 
     const renderAssistantMessageItem = useCallback(
       (layoutItem: StreamLayoutItem, item: Extract<StreamItem, { kind: "assistant_message" }>) => {
         return (
           <AssistantFileLinkResolverProvider
-            client={client}
+            connection={connection}
             serverId={resolvedServerId}
             workspaceRoot={workspaceRoot}
             onOpenWorkspaceFile={handleInlinePathPress}
@@ -852,14 +858,14 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
               timestamp={item.timestamp.getTime()}
               workspaceRoot={workspaceRoot}
               serverId={resolvedServerId}
-              client={client}
+              connection={connection}
               spacing={layoutItem.assistantSpacing}
               phase={layoutItem.phase}
             />
           </AssistantFileLinkResolverProvider>
         );
       },
-      [agentId, client, handleInlinePathPress, resolvedServerId, toast, workspaceRoot],
+      [agentId, connection, handleInlinePathPress, resolvedServerId, toast, workspaceRoot],
     );
 
     const renderThoughtItem = useCallback(
@@ -1144,9 +1150,9 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       () =>
         renderPendingPermissionsNode({
           pendingPermissions: pendingPermissionItems,
-          client,
+          connection,
         }),
-      [client, pendingPermissionItems],
+      [connection, pendingPermissionItems],
     );
     const turnFooterNode = useMemo(
       () =>
@@ -1568,10 +1574,10 @@ function PermissionActionButton({
 
 function PermissionRequestCard({
   permission,
-  client,
+  connection,
 }: {
   permission: PendingPermission;
-  client: DaemonClient | null;
+  connection: DaemonConnection | null;
 }) {
   const { t } = useTranslation();
   const isMobile = useIsCompactFormFactor();
@@ -1639,10 +1645,10 @@ function PermissionRequestCard({
       requestId: string;
       response: AgentPermissionResponse;
     }) => {
-      if (!client) {
-        throw new Error(t("common.errors.daemonClientUnavailable"));
+      if (!connection) {
+        throw new Error(t("common.errors.daemonConnectionUnavailable"));
       }
-      return client.respondToPermissionAndWait(
+      return connection.respondToPermissionAndWait(
         input.agentId,
         input.requestId,
         input.response,

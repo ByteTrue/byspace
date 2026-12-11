@@ -8,7 +8,7 @@ import {
   buildOpenProjectRoute,
   resolveKnownHostRoute,
   buildSessionsRoute,
-  buildClientHostSettingsRoute,
+  buildDeviceHostSettingsRoute,
   buildProviderSettingsRoute,
   buildSettingsAddHostRoute,
   buildProjectSettingsRoute,
@@ -281,7 +281,7 @@ describe("settings section slugs", () => {
     expect(isSettingsSectionSlug("shortcuts")).toBe(true);
     expect(isSettingsSectionSlug("notifications")).toBe(true);
     expect(isSettingsSectionSlug("about")).toBe(true);
-    expect(buildClientHostSettingsRoute("host a")).toBe("/settings/device-hosts/host%20a");
+    expect(buildDeviceHostSettingsRoute("host a")).toBe("/settings/device-hosts/host%20a");
   });
 
   it("maps legacy app settings sections to their consolidated sections", () => {

@@ -40,7 +40,7 @@ func throwawayVisibilityServer(t *testing.T) (*Server, *recordingSink) {
 	srv := newIsolatedTestServer(t, t.TempDir())
 	sink := &recordingSink{}
 	srv.mu.Lock()
-	srv.clients[sink] = true
+	srv.connections[sink] = true
 	srv.mu.Unlock()
 	return srv, sink
 }

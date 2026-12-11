@@ -1,4 +1,4 @@
-import type { DaemonClient } from "@/client/daemon-client";
+import type { DaemonConnection } from "@/daemon/daemon-connection";
 import type { ChiefConfigPatch, ChiefRuntimeStatus } from "@/protocol/messages";
 import {
   DEFAULT_IDLE_WINDOW_MINUTES,
@@ -7,13 +7,13 @@ import {
 } from "@/settings/chief-memory";
 import { expect, test, type Page } from "../support/fixtures";
 import { gotoAppShell, openSettings } from "../support/helpers/app";
-import { connectDaemonClient } from "../support/helpers/daemon-client-loader";
+import { connectToDaemon } from "../support/helpers/daemon-connection-loader";
 import {
   daemonWsRoutePattern,
   getE2EDaemonPort,
   wsRoutePatternForPort,
 } from "../support/helpers/daemon-port";
-import { connectNewWorkspaceDaemonClient } from "../support/helpers/new-workspace";
+import { connectNewWorkspaceDaemonConnection } from "../support/helpers/new-workspace";
 import { getServerId } from "../support/helpers/server-id";
 import {
   expectSettingsHeader,
@@ -21,8 +21,8 @@ import {
   openSettingsHost,
 } from "../support/helpers/settings";
 
-type ConfigClient = Awaited<ReturnType<typeof connectNewWorkspaceDaemonClient>>;
-type ChiefStatusClient = Pick<DaemonClient, "connect" | "close" | "getChiefStatus">;
+type ConfigConnection = Awaited<ReturnType<typeof connectNewWorkspaceDaemonConnection>>;
+type ChiefStatusConnection = Pick<DaemonConnection, "connect" | "close" | "getChiefStatus">;
 
 interface ChiefMemoryValues {
   sessionTtlMinutes: number;
@@ -68,8 +68,8 @@ async function openChiefMemorySettings(page: Page): Promise<void> {
 }
 
 /** The values the card reads out of the daemon config, with the same defaults it applies. */
-async function readChiefMemoryValues(client: ConfigClient): Promise<ChiefMemoryValues> {
-  const chief = (await client.getDaemonConfig()).config.chief;
+async function readChiefMemoryValues(connection: ConfigConnection): Promise<ChiefMemoryValues> {
+  const chief = (await connection.getDaemonConfig()).config.chief;
   return {
     sessionTtlMinutes: chief?.sessionTtlMinutes ?? DEFAULT_IDLE_WINDOW_MINUTES,
     timezone: chief?.timezone ?? "",
@@ -97,24 +97,24 @@ function toChiefPatch(values: ChiefMemoryValues): ChiefConfigPatch {
 }
 
 async function writeChiefMemoryValues(
-  client: ConfigClient,
+  connection: ConfigConnection,
   values: ChiefMemoryValues,
 ): Promise<void> {
-  await client.patchDaemonConfig({ chief: toChiefPatch(values) });
+  await connection.patchDaemonConfig({ chief: toChiefPatch(values) });
 }
 
 async function readChiefStatus(): Promise<ChiefRuntimeStatus> {
-  const client = await connectDaemonClient<ChiefStatusClient>({
-    clientIdPrefix: "chief-memory-settings-status",
+  const connection = await connectToDaemon<ChiefStatusConnection>({
+    connectionIdPrefix: "chief-memory-settings-status",
   });
   try {
-    const payload = await client.getChiefStatus();
+    const payload = await connection.getChiefStatus();
     if (!payload.status) {
       throw new Error(`Chief status unavailable: ${payload.error ?? "no status"}`);
     }
     return payload.status;
   } finally {
-    await client.close().catch(() => undefined);
+    await connection.close().catch(() => undefined);
   }
 }
 
@@ -172,11 +172,11 @@ function watchDaemonConfigPushes(page: Page): () => Promise<void> {
 }
 
 test("renders the persisted values and the timezone the daemon reports", async ({ page }) => {
-  const client = await connectNewWorkspaceDaemonClient({ ownProjects: false });
-  const previous = await readChiefMemoryValues(client);
+  const connection = await connectNewWorkspaceDaemonConnection({ ownProjects: false });
+  const previous = await readChiefMemoryValues(connection);
 
   try {
-    await writeChiefMemoryValues(client, SEEDED_MANUAL);
+    await writeChiefMemoryValues(connection, SEEDED_MANUAL);
     const status = await readChiefStatus();
 
     await openChiefMemorySettings(page);
@@ -208,9 +208,9 @@ test("renders the persisted values and the timezone the daemon reports", async (
     await expect(page.getByTestId("chief-memory-save-error")).toHaveCount(0);
   } finally {
     try {
-      await writeChiefMemoryValues(client, previous);
+      await writeChiefMemoryValues(connection, previous);
     } finally {
-      await client.close().catch(() => undefined);
+      await connection.close().catch(() => undefined);
     }
   }
 });
@@ -218,11 +218,11 @@ test("renders the persisted values and the timezone the daemon reports", async (
 test("refuses an empty idle window and an empty manual zone without writing to the daemon", async ({
   page,
 }) => {
-  const client = await connectNewWorkspaceDaemonClient({ ownProjects: false });
-  const previous = await readChiefMemoryValues(client);
+  const connection = await connectNewWorkspaceDaemonConnection({ ownProjects: false });
+  const previous = await readChiefMemoryValues(connection);
 
   try {
-    await writeChiefMemoryValues(client, SEEDED_MANUAL);
+    await writeChiefMemoryValues(connection, SEEDED_MANUAL);
     await openChiefMemorySettings(page);
 
     const idleInput = page.getByTestId("chief-memory-idle-window-input");
@@ -238,7 +238,9 @@ test("refuses an empty idle window and an empty manual zone without writing to t
     await expect(idleInput).toHaveAttribute("aria-describedby", idleErrorId ?? "");
     await expect(idleInput).toHaveAttribute("aria-invalid", "true");
     await expect(save).toBeDisabled();
-    await expect.poll(async () => (await readChiefMemoryValues(client)).sessionTtlMinutes).toBe(30);
+    await expect
+      .poll(async () => (await readChiefMemoryValues(connection)).sessionTtlMinutes)
+      .toBe(30);
 
     await idleInput.fill("30");
     await expect(idleError).toHaveCount(0);
@@ -257,13 +259,13 @@ test("refuses an empty idle window and an empty manual zone without writing to t
     await expect(zoneInput).toHaveAttribute("aria-invalid", "true");
     await expect(save).toBeDisabled();
     await expect
-      .poll(async () => (await readChiefMemoryValues(client)).timezone)
+      .poll(async () => (await readChiefMemoryValues(connection)).timezone)
       .toBe("Europe/Berlin");
   } finally {
     try {
-      await writeChiefMemoryValues(client, previous);
+      await writeChiefMemoryValues(connection, previous);
     } finally {
-      await client.close().catch(() => undefined);
+      await connection.close().catch(() => undefined);
     }
   }
 });
@@ -271,11 +273,11 @@ test("refuses an empty idle window and an empty manual zone without writing to t
 test("saves the idle window, the timezone and the Dream settings the daemon then holds", async ({
   page,
 }) => {
-  const client = await connectNewWorkspaceDaemonClient({ ownProjects: false });
-  const previous = await readChiefMemoryValues(client);
+  const connection = await connectNewWorkspaceDaemonConnection({ ownProjects: false });
+  const previous = await readChiefMemoryValues(connection);
 
   try {
-    await writeChiefMemoryValues(client, SEEDED_AUTO);
+    await writeChiefMemoryValues(connection, SEEDED_AUTO);
     await openChiefMemorySettings(page);
 
     await page.getByTestId("chief-memory-idle-window-input").fill("45");
@@ -291,7 +293,7 @@ test("saves the idle window, the timezone and the Dream settings the daemon then
     await save.click();
 
     await expect
-      .poll(async () => await readChiefMemoryValues(client))
+      .poll(async () => await readChiefMemoryValues(connection))
       .toEqual({
         sessionTtlMinutes: 45,
         timezone: "Asia/Shanghai",
@@ -308,19 +310,19 @@ test("saves the idle window, the timezone and the Dream settings the daemon then
     await expect(page.getByTestId("chief-memory-save-error")).toHaveCount(0);
   } finally {
     try {
-      await writeChiefMemoryValues(client, previous);
+      await writeChiefMemoryValues(connection, previous);
     } finally {
-      await client.close().catch(() => undefined);
+      await connection.close().catch(() => undefined);
     }
   }
 });
 
 test("disables the zone field in auto mode and saves each mode switch", async ({ page }) => {
-  const client = await connectNewWorkspaceDaemonClient({ ownProjects: false });
-  const previous = await readChiefMemoryValues(client);
+  const connection = await connectNewWorkspaceDaemonConnection({ ownProjects: false });
+  const previous = await readChiefMemoryValues(connection);
 
   try {
-    await writeChiefMemoryValues(client, SEEDED_MANUAL);
+    await writeChiefMemoryValues(connection, SEEDED_MANUAL);
     await openChiefMemorySettings(page);
 
     const zoneInput = page.getByTestId("chief-memory-timezone-input");
@@ -339,7 +341,7 @@ test("disables the zone field in auto mode and saves each mode switch", async ({
 
     await expect
       .poll(async () => {
-        const values = await readChiefMemoryValues(client);
+        const values = await readChiefMemoryValues(connection);
         return `${values.timezoneMode}|${values.timezone}`;
       })
       .toBe(`${TIMEZONE_MODE_AUTO}|`);
@@ -357,15 +359,15 @@ test("disables the zone field in auto mode and saves each mode switch", async ({
 
     await expect
       .poll(async () => {
-        const values = await readChiefMemoryValues(client);
+        const values = await readChiefMemoryValues(connection);
         return `${values.timezoneMode}|${values.timezone}`;
       })
       .toBe(`${TIMEZONE_MODE_MANUAL}|Europe/Berlin`);
   } finally {
     try {
-      await writeChiefMemoryValues(client, previous);
+      await writeChiefMemoryValues(connection, previous);
     } finally {
-      await client.close().catch(() => undefined);
+      await connection.close().catch(() => undefined);
     }
   }
 });
@@ -373,11 +375,11 @@ test("disables the zone field in auto mode and saves each mode switch", async ({
 test("shows the daemon's reason when it refuses a value, and clears it on the next edit", async ({
   page,
 }) => {
-  const client = await connectNewWorkspaceDaemonClient({ ownProjects: false });
-  const previous = await readChiefMemoryValues(client);
+  const connection = await connectNewWorkspaceDaemonConnection({ ownProjects: false });
+  const previous = await readChiefMemoryValues(connection);
 
   try {
-    await writeChiefMemoryValues(client, SEEDED_MANUAL);
+    await writeChiefMemoryValues(connection, SEEDED_MANUAL);
     await openChiefMemorySettings(page);
 
     const idleInput = page.getByTestId("chief-memory-idle-window-input");
@@ -393,7 +395,9 @@ test("shows the daemon's reason when it refuses a value, and clears it on the ne
     await expect(saveError).toContainText(
       "chief.sessionTtlMinutes: must be a non-negative integer",
     );
-    await expect.poll(async () => (await readChiefMemoryValues(client)).sessionTtlMinutes).toBe(30);
+    await expect
+      .poll(async () => (await readChiefMemoryValues(connection)).sessionTtlMinutes)
+      .toBe(30);
     await expect(idleInput).toHaveValue("-5");
 
     await idleInput.fill("30");
@@ -403,7 +407,7 @@ test("shows the daemon's reason when it refuses a value, and clears it on the ne
       "chief.dream.cron: expected exactly 5 fields, found 3: [not a cron]",
     );
     await expect
-      .poll(async () => (await readChiefMemoryValues(client)).dreamCron)
+      .poll(async () => (await readChiefMemoryValues(connection)).dreamCron)
       .toBe("0 4 * * *");
 
     await cronInput.fill("0 4 * * *");
@@ -411,7 +415,7 @@ test("shows the daemon's reason when it refuses a value, and clears it on the ne
     await save.click();
     await expect(saveError).toContainText('chief.timezone: unknown time zone "Mars/Olympus"');
     await expect
-      .poll(async () => (await readChiefMemoryValues(client)).timezone)
+      .poll(async () => (await readChiefMemoryValues(connection)).timezone)
       .toBe("Europe/Berlin");
 
     // Editing clears the refusal, and Reset puts the seeded draft back.
@@ -425,9 +429,9 @@ test("shows the daemon's reason when it refuses a value, and clears it on the ne
     await expect(save).toBeDisabled();
   } finally {
     try {
-      await writeChiefMemoryValues(client, previous);
+      await writeChiefMemoryValues(connection, previous);
     } finally {
-      await client.close().catch(() => undefined);
+      await connection.close().catch(() => undefined);
     }
   }
 });
@@ -436,12 +440,12 @@ test("keeps an edit in progress across an unrelated config change and adopts its
   page,
 }) => {
   const nextPush = watchDaemonConfigPushes(page);
-  const client = await connectNewWorkspaceDaemonClient({ ownProjects: false });
-  const previous = await readChiefMemoryValues(client);
-  const previousAppendSystemPrompt = (await client.getDaemonConfig()).config.appendSystemPrompt;
+  const connection = await connectNewWorkspaceDaemonConnection({ ownProjects: false });
+  const previous = await readChiefMemoryValues(connection);
+  const previousAppendSystemPrompt = (await connection.getDaemonConfig()).config.appendSystemPrompt;
 
   try {
-    await writeChiefMemoryValues(client, SEEDED_MANUAL);
+    await writeChiefMemoryValues(connection, SEEDED_MANUAL);
     await openChiefMemorySettings(page);
 
     const idleInput = page.getByTestId("chief-memory-idle-window-input");
@@ -449,7 +453,7 @@ test("keeps an edit in progress across an unrelated config change and adopts its
 
     await idleInput.fill("45");
     const unrelatedPush = nextPush();
-    await client.patchDaemonConfig({ appendSystemPrompt: "e2e unrelated config change" });
+    await connection.patchDaemonConfig({ appendSystemPrompt: "e2e unrelated config change" });
     await unrelatedPush;
 
     await expect(idleInput).toHaveValue("45");
@@ -459,17 +463,17 @@ test("keeps an edit in progress across an unrelated config change and adopts its
     await expect(idleInput).toHaveValue("30");
 
     const ownPush = nextPush();
-    await client.patchDaemonConfig({ chief: { sessionTtlMinutes: 90 } });
+    await connection.patchDaemonConfig({ chief: { sessionTtlMinutes: 90 } });
     await ownPush;
 
     await expect(idleInput).toHaveValue("90");
     await expect(save).toBeDisabled();
   } finally {
     try {
-      await client.patchDaemonConfig({ appendSystemPrompt: previousAppendSystemPrompt });
-      await writeChiefMemoryValues(client, previous);
+      await connection.patchDaemonConfig({ appendSystemPrompt: previousAppendSystemPrompt });
+      await writeChiefMemoryValues(connection, previous);
     } finally {
-      await client.close().catch(() => undefined);
+      await connection.close().catch(() => undefined);
     }
   }
 });

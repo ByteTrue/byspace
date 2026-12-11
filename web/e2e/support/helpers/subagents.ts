@@ -1,7 +1,7 @@
 import { PARENT_AGENT_ID_LABEL } from "@/protocol/agent-labels";
 import { expect, type Page } from "@playwright/test";
 import { daemonWsRoutePattern } from "./daemon-port";
-import type { SeededWorkspace } from "./seed-client";
+import type { SeededWorkspace } from "./seed-connection";
 import { onceConfirm } from "./confirm-dialog";
 
 type WebSocketMessage = string | Buffer;
@@ -39,10 +39,10 @@ export interface SeededCrossWorkspaceSubagentPair {
 }
 
 export async function seedParentWithSubagent(
-  workspace: Pick<SeededWorkspace, "client" | "repoPath" | "workspaceId">,
+  workspace: Pick<SeededWorkspace, "connection" | "repoPath" | "workspaceId">,
   input: { parentTitle: string; childTitle: string },
 ): Promise<SeededSubagentPair> {
-  const parent = await workspace.client.createAgent({
+  const parent = await workspace.connection.createAgent({
     provider: "mock",
     cwd: workspace.repoPath,
     workspaceId: workspace.workspaceId,
@@ -50,7 +50,7 @@ export async function seedParentWithSubagent(
     modeId: "load-test",
     model: "ten-second-stream",
   });
-  const child = await workspace.client.createAgent({
+  const child = await workspace.connection.createAgent({
     provider: "mock",
     cwd: workspace.repoPath,
     workspaceId: workspace.workspaceId,
@@ -76,10 +76,10 @@ export async function seedParentWithSubagent(
 }
 
 export async function seedParentWithCrossWorkspaceSubagent(
-  workspace: Pick<SeededWorkspace, "client" | "repoPath" | "workspaceId" | "projectId">,
+  workspace: Pick<SeededWorkspace, "connection" | "repoPath" | "workspaceId" | "projectId">,
   input: { parentTitle: string; childTitle: string },
 ): Promise<SeededCrossWorkspaceSubagentPair> {
-  const parent = await workspace.client.createAgent({
+  const parent = await workspace.connection.createAgent({
     provider: "mock",
     cwd: workspace.repoPath,
     workspaceId: workspace.workspaceId,
@@ -87,7 +87,7 @@ export async function seedParentWithCrossWorkspaceSubagent(
     modeId: "load-test",
     model: "ten-second-stream",
   });
-  const createdWorkspace = await workspace.client.createWorkspace({
+  const createdWorkspace = await workspace.connection.createWorkspace({
     source: {
       kind: "worktree",
       cwd: workspace.repoPath,
@@ -101,7 +101,7 @@ export async function seedParentWithCrossWorkspaceSubagent(
     throw new Error(createdWorkspace.error ?? "Failed to create subagent workspace");
   }
 
-  const child = await workspace.client.createAgent({
+  const child = await workspace.connection.createAgent({
     provider: "mock",
     cwd: createdWorkspace.workspace.workspaceDirectory,
     workspaceId: createdWorkspace.workspace.id,
@@ -113,7 +113,7 @@ export async function seedParentWithCrossWorkspaceSubagent(
       [PARENT_AGENT_ID_LABEL]: parent.id,
     },
   });
-  await workspace.client.waitForAgentUpsert(
+  await workspace.connection.waitForAgentUpsert(
     child.id,
     (snapshot) => snapshot.status === "running",
     15_000,
@@ -157,20 +157,20 @@ export async function expectSubagentRowGone(page: Page, childId: string): Promis
 }
 
 export async function expectManagedSubagentUnarchived(
-  workspace: Pick<SeededWorkspace, "client">,
+  workspace: Pick<SeededWorkspace, "connection">,
   childId: string,
 ): Promise<void> {
-  await expect(workspace.client.fetchAgent({ agentId: childId })).resolves.toMatchObject({
+  await expect(workspace.connection.fetchAgent({ agentId: childId })).resolves.toMatchObject({
     agent: { id: childId, archivedAt: null },
   });
 }
 
 export async function expectManagedSubagentArchived(
-  workspace: Pick<SeededWorkspace, "client">,
+  workspace: Pick<SeededWorkspace, "connection">,
   childId: string,
 ): Promise<void> {
   await expect
-    .poll(() => workspace.client.fetchAgent({ agentId: childId }), { timeout: 30_000 })
+    .poll(() => workspace.connection.fetchAgent({ agentId: childId }), { timeout: 30_000 })
     .toMatchObject({ agent: { id: childId, archivedAt: expect.any(String) } });
 }
 

@@ -4,7 +4,7 @@ import { useRetainedPanelActive } from "@/widgets/retained-panel";
 import { useFetchQueries } from "@/data/query";
 import { commitFileDiffQueryOptions } from "./commit-file-diff-query";
 import { useCheckoutCommitsQuery } from "@/git/use-commits-query";
-import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
+import { useHostRuntimeConnection, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 
 /**
  * Context needed to resolve a commit diff against a host: which daemon
@@ -59,7 +59,7 @@ export function useCommitDiffFiles(ctx: CommitDiffFilesContext): CommitDiffFiles
   const { serverId, cwd, sha, enabled = true } = ctx;
   const retainedPanelActive = useRetainedPanelActive();
   const queryEnabled = enabled && retainedPanelActive;
-  const client = useHostRuntimeClient(serverId);
+  const connection = useHostRuntimeConnection(serverId);
   const isConnected = useHostRuntimeIsConnected(serverId);
   const commitsQuery = useCheckoutCommitsQuery({ serverId, cwd, enabled: queryEnabled });
   const commitsData = commitsQuery.status === "loaded" ? commitsQuery.data : null;
@@ -75,7 +75,7 @@ export function useCommitDiffFiles(ctx: CommitDiffFilesContext): CommitDiffFiles
     commitsQuery.status === "loaded" &&
     Boolean(cwd) &&
     Boolean(sha) &&
-    Boolean(client) &&
+    Boolean(connection) &&
     isConnected;
   const fileDiffResults = useFetchQueries(
     commitFiles.map((file) =>
@@ -84,7 +84,7 @@ export function useCommitDiffFiles(ctx: CommitDiffFilesContext): CommitDiffFiles
         cwd,
         sha,
         path: file.path,
-        client,
+        connection,
         enabled: fileDiffsEnabled,
       }),
     ),

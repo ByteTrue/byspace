@@ -19,7 +19,6 @@ import (
 	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
 	"github.com/ByteTrue/byspace/internal/daemon"
-	"github.com/ByteTrue/byspace/internal/gui/autostart"
 
 	"github.com/ByteTrue/byspace/internal/store"
 	"github.com/ByteTrue/byspace/internal/terminal"
@@ -1559,24 +1558,13 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 		// carries the bcrypt hash. Translating here keeps the two apart — persisting the plaintext
 		// would leave the password in a readable file, and echoing the hash would hand every
 		// client a copy of it.
-		installSvc, hasServicePatch := takeDaemonServicePatch(req.Config)
-		if hasServicePatch {
-			if err := s.applyDaemonServicePatch(installSvc); err != nil {
-				_ = sendSessionMsg(ctx, sink, "set_daemon_config_response", map[string]any{
-					"requestId": req.RequestID,
-					"config":    s.loadDaemonConfigWithService(),
-					"error":     err.Error(),
-				})
-				return
-			}
-		}
 		passwordHash, applyAuth, hashErr := takeDaemonAuthPatch(req.Config)
 		// Validated on write so a malformed entry is reported next to the edit that caused it,
 		// rather than failing later where the message says nothing about the settings.
 		if hashErr != nil {
 			_ = sendSessionMsg(ctx, sink, "set_daemon_config_response", map[string]any{
 				"requestId": req.RequestID,
-				"config":    s.loadDaemonConfigWithService(),
+				"config":    s.loadDaemonConfigView(),
 				"error":     hashErr.Error(),
 			})
 			return
@@ -1590,7 +1578,7 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 			if listenErr != nil {
 				_ = sendSessionMsg(ctx, sink, "set_daemon_config_response", map[string]any{
 					"requestId": req.RequestID,
-					"config":    s.loadDaemonConfigWithService(),
+					"config":    s.loadDaemonConfigView(),
 					"error":     listenErr.Error(),
 				})
 				return
@@ -1614,7 +1602,7 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 				}
 				_ = sendSessionMsg(ctx, sink, "set_daemon_config_response", map[string]any{
 					"requestId": req.RequestID,
-					"config":    s.loadDaemonConfigWithService(),
+					"config":    s.loadDaemonConfigView(),
 					"error":     message,
 				})
 				return
@@ -1635,7 +1623,7 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 				}
 				_ = sendSessionMsg(ctx, sink, "set_daemon_config_response", map[string]any{
 					"requestId": req.RequestID,
-					"config":    s.loadDaemonConfigWithService(),
+					"config":    s.loadDaemonConfigView(),
 					"error":     message,
 				})
 				return
@@ -1645,7 +1633,7 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 			fmt.Fprintf(os.Stderr, "daemon config rejected: %v\n", validationErr)
 			_ = sendSessionMsg(ctx, sink, "set_daemon_config_response", map[string]any{
 				"requestId": req.RequestID,
-				"config":    s.loadDaemonConfigWithService(),
+				"config":    s.loadDaemonConfigView(),
 				"error":     validationErr.Error(),
 			})
 			return
@@ -1655,10 +1643,27 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 				fmt.Fprintf(os.Stderr, "daemon config rejected: %v\n", err)
 				_ = sendSessionMsg(ctx, sink, "set_daemon_config_response", map[string]any{
 					"requestId": req.RequestID,
-					"config":    s.loadDaemonConfigWithService(),
+					"config":    s.loadDaemonConfigView(),
 					"error":     err.Error(),
 				})
 				return
+			}
+		}
+		// The machine follows the configuration: a start-at-login preference this patch carries is
+		// applied before it is stored, so a registration that could not be written leaves the
+		// setting where it was instead of storing a preference the machine does not honour.
+		if raw, carries := req.Config["startAtLogin"]; carries {
+			// Only a stated preference reaches the machine. Validation has already refused a value
+			// that is not a boolean; a null is not a statement, so the resolved view answers it.
+			if enabled, isBool := raw.(bool); isBool {
+				if err := s.applyStartAtLogin(enabled); err != nil {
+					_ = sendSessionMsg(ctx, sink, "set_daemon_config_response", map[string]any{
+						"requestId": req.RequestID,
+						"config":    s.loadDaemonConfigView(),
+						"error":     fmt.Sprintf("start at login: %v", err),
+					})
+					return
+				}
 			}
 		}
 		// Hook switches are files on disk, not a live setting: snapshot the previous switches so
@@ -1667,7 +1672,7 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 		s.store.SaveDaemonConfig(req.Config)
 		// Re-read instead of trusting the merge: the view has to carry the port this daemon
 		// actually bound, and the saved password shows up as `passwordSet` only on a fresh load.
-		updated := s.loadDaemonConfigWithService()
+		updated := s.loadDaemonConfigView()
 		s.applyTerminalAgentHookChange(previousConfig, updated)
 		s.ApplyRelayConfig(ctx)
 		s.ApplyTunnelConfig()
@@ -1700,6 +1705,11 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 		changed := diffConfigPaths(s.lastConfigSnapshot, next)
 		s.lastConfigSnapshot = next
 		report := configReloadReport(s.lastConfigSnapshot, next, changed)
+		// A setting the daemon only reads at startup needs a new process. Schedule that restart for
+		// the next idle moment instead of leaving the user to run a restart command by hand.
+		if restartRequired, _ := report["restartRequiredPaths"].([]string); len(restartRequired) > 0 {
+			s.update.markRestartPending()
+		}
 		// Settings that drive live behaviour are re-read from disk on each use, so a reload
 		// only needs to drop the caches that memoise them.
 		s.corsMu.Lock()
@@ -1716,6 +1726,11 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 		// A reload may follow a hand edit of config.json: reconcile the switches, not only the
 		// ones this process saw change.
 		s.SyncTerminalAgentHooks()
+		// The machine follows the start-at-login preference the daemon resolves from the file. A
+		// registration that cannot be written is logged; the report still says what the daemon picked up.
+		if err := s.ApplyStartAtLogin(); err != nil {
+			log.Printf("byspace daemon: could not apply start at login: %v", err)
+		}
 		if s.chief != nil {
 			s.chief.ApplyConfig()
 		}
@@ -1726,8 +1741,17 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 			"overrideControlledPaths": report["overrideControlledPaths"],
 		})
 
-	case "daemon.update.request":
-		s.handleDaemonUpdate(ctx, sink, raw)
+	case "daemon.update.get_state.request":
+		s.handleDaemonUpdateGetState(ctx, sink, raw)
+
+	case "daemon.update.check.request":
+		s.handleDaemonUpdateCheck(ctx, sink, raw)
+
+	case "daemon.update.check_and_install.request":
+		s.handleDaemonUpdateCheckAndInstall(ctx, sink, raw)
+
+	case "daemon.update.install.request":
+		s.handleDaemonUpdateInstall(ctx, sink, raw)
 
 	case "restart_server_request", "shutdown_server_request":
 		// The reason is what the daemon logs before exiting. It used to be dropped along with the
@@ -1748,13 +1772,13 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 			status = "restart_requested"
 		}
 		// Acknowledge before the owner takes the socket down: the client's restart flow waits for
-		// this status. `clientId` is required by the schema and empty because the frame is for this
+		// this status. `connectionId` is required by the schema and empty because the frame is for this
 		// connection; the request used to sit in a channel nobody read, so the button did nothing.
 		_ = sendSessionMsg(ctx, sink, "status", map[string]any{
-			"status":    status,
-			"clientId":  "",
-			"requestId": controlReq.RequestID,
-			"reason":    reason,
+			"status":       status,
+			"connectionId": "",
+			"requestId":    controlReq.RequestID,
+			"reason":       reason,
 		})
 		fmt.Fprintf(os.Stderr, "daemon control: %s\n", reason)
 		s.requestControl(ControlRequest{Restart: restart, Reason: reason})
@@ -1934,7 +1958,7 @@ func timelineBeforeUserMessage(entries []sdk.TimelineEntry, messageID string) ([
 		if entry.Item.Type != "user_message" {
 			continue
 		}
-		if entry.Item.MessageID == messageID || entry.Item.ClientMessageID == messageID {
+		if entry.Item.MessageID == messageID || entry.Item.OptimisticMessageID == messageID {
 			return append([]sdk.TimelineEntry(nil), entries[:index]...), true
 		}
 	}
@@ -2079,16 +2103,9 @@ func promptPreview(text string) string {
 	return string(runes[:promptPreviewMaxLen-1]) + "…"
 }
 
-func supportsDaemonServiceInstall() bool {
-	return daemon.BuildServiceView() != nil
-}
-
-func (s *Server) loadDaemonConfigWithService() map[string]any {
-	cfg := withDaemonNetworkView(s.store.LoadDaemonConfig(), s.listenIntent(s.store.PersistedListenAddr()))
-	if svc := daemon.BuildServiceView(); svc != nil {
-		cfg["service"] = svc
-	}
-	return cfg
+func (s *Server) loadDaemonConfigView() map[string]any {
+	cfg := withLifecycleSettingsView(s.store.LoadDaemonConfig())
+	return withDaemonNetworkView(cfg, s.listenIntent(s.store.PersistedListenAddr()))
 }
 
 // withDaemonNetworkView puts the network block into the shape the wire schema requires.
@@ -2112,43 +2129,6 @@ func boundTCPPort(listenAddr string) any {
 		return nil
 	}
 	return target.Port
-}
-
-func takeDaemonServicePatch(cfg map[string]any) (install bool, ok bool) {
-	if cfg == nil {
-		return false, false
-	}
-	raw, exists := cfg["service"]
-	delete(cfg, "service")
-	if !exists {
-		return false, false
-	}
-	svcMap, isMap := raw.(map[string]any)
-	if !isMap {
-		return false, false
-	}
-	val, hasInstall := svcMap["install"].(bool)
-	return val, hasInstall
-}
-
-func (s *Server) applyDaemonServicePatch(install bool) error {
-	if !install {
-		return daemon.UninstallLoginService()
-	}
-	if autostart.Enabled() == autostart.On {
-		return fmt.Errorf("BySpace already opens at login from the desktop app (Settings → General → Open at login)")
-	}
-	exe, err := os.Executable()
-	if err != nil {
-		return err
-	}
-	_, err = daemon.InstallLoginService(
-		exe,
-		[]string{"serve", "--home", s.homeDir},
-		daemon.CarriedEnviron(),
-		daemon.LogPath(s.homeDir),
-	)
-	return err
 }
 
 // githubRepositorySearchPayload is Node's handleWorkspaceGithubSearchRepositoriesRequest answer: a

@@ -40,19 +40,19 @@ type ClaudeSession struct {
 	providerMessageIDs map[string]string
 	// lastError is the provider's own text for the most recent failure, for the sidebar and the
 	// [System Error] row.
-	lastError           string
-	turnCounter         int
-	nextClientMessageID string
-	activeTurnID        string
-	timeline            []sdk.TimelineEntry
-	toolIndexByID       map[string]int
-	toolArgsByID        map[string]any
-	pendingPermissions  map[string]map[string]any
-	subagents           map[string]sdk.SubagentDescriptor
-	subagentTimelines   map[string][]sdk.TimelineEntry
-	subagentToolOwners  map[string]string
-	finishWaiters       []chan error
-	eventSubscribers    map[int]func(map[string]any)
+	lastError               string
+	turnCounter             int
+	nextOptimisticMessageID string
+	activeTurnID            string
+	timeline                []sdk.TimelineEntry
+	toolIndexByID           map[string]int
+	toolArgsByID            map[string]any
+	pendingPermissions      map[string]map[string]any
+	subagents               map[string]sdk.SubagentDescriptor
+	subagentTimelines       map[string][]sdk.TimelineEntry
+	subagentToolOwners      map[string]string
+	finishWaiters           []chan error
+	eventSubscribers        map[int]func(map[string]any)
 	// taskState accumulates Claude's task-list tools into the plan panel's todo item. Kept per session
 	// because the Task* family addresses tasks by id across turns.
 	taskState *taskstate.State
@@ -719,9 +719,9 @@ func (s *ClaudeSession) LastAssistantText() string {
 	return s.lastAssistantTextLocked()
 }
 
-func (s *ClaudeSession) SetNextClientMessageID(id string) {
+func (s *ClaudeSession) SetNextOptimisticMessageID(id string) {
 	s.mu.Lock()
-	s.nextClientMessageID = id
+	s.nextOptimisticMessageID = id
 	s.mu.Unlock()
 }
 
@@ -755,14 +755,14 @@ func (s *ClaudeSession) Prompt(_ context.Context, message string, images []sdk.I
 	s.turnCounter++
 	s.messageCounter++
 	providerMessageID := fmt.Sprintf("byspace-message-%d", s.messageCounter)
-	// The client's own id comes back on this row so it can reconcile the bubble it rendered
+	// The optimistic identity comes back on this row so the app can reconcile the bubble it rendered
 	// optimistically instead of leaving a duplicate, and can settle the pending submission.
-	clientMsgID := takeClientMessageID(&s.nextClientMessageID)
-	s.providerMessageIDs[clientMsgID] = providerMessageID
+	optimisticMsgID := takeOptimisticMessageID(&s.nextOptimisticMessageID)
+	s.providerMessageIDs[optimisticMsgID] = providerMessageID
 	s.queuedMessages[providerMessageID] = true
 	s.activeTurnID = fmt.Sprintf("turn_%d", s.turnCounter)
 	s.status = "running"
-	idx := s.appendItemLocked(userMessage(message, clientMsgID))
+	idx := s.appendItemLocked(userMessage(message, optimisticMsgID))
 	s.sealClaudeTimelineEntryLocked(idx)
 	userEvent := s.claudeTimelineEventLocked(idx)
 	subs := make([]func(map[string]any), 0, len(s.eventSubscribers))
@@ -799,10 +799,10 @@ func (s *ClaudeSession) Steer(_ context.Context, message string, images []sdk.Im
 	}
 	s.messageCounter++
 	providerMessageID := fmt.Sprintf("byspace-steer-%d", s.messageCounter)
-	clientMsgID := takeClientMessageID(&s.nextClientMessageID)
-	s.providerMessageIDs[clientMsgID] = providerMessageID
+	optimisticMsgID := takeOptimisticMessageID(&s.nextOptimisticMessageID)
+	s.providerMessageIDs[optimisticMsgID] = providerMessageID
 	s.queuedMessages[providerMessageID] = true
-	idx := s.appendItemLocked(userMessage(message, clientMsgID))
+	idx := s.appendItemLocked(userMessage(message, optimisticMsgID))
 	s.sealClaudeTimelineEntryLocked(idx)
 	userEvent := s.claudeTimelineEventLocked(idx)
 	subs := make([]func(map[string]any), 0, len(s.eventSubscribers))
@@ -1667,10 +1667,10 @@ func (s *ClaudeSession) TreeEntryForMessage(messageID string) (string, bool) {
 	}
 	for _, entry := range s.timeline {
 		if entry.Item.Type != "user_message" ||
-			(entry.Item.MessageID != trimmed && entry.Item.ClientMessageID != trimmed) {
+			(entry.Item.MessageID != trimmed && entry.Item.OptimisticMessageID != trimmed) {
 			continue
 		}
-		if providerMessageID := s.providerMessageIDs[entry.Item.ClientMessageID]; providerMessageID != "" {
+		if providerMessageID := s.providerMessageIDs[entry.Item.OptimisticMessageID]; providerMessageID != "" {
 			return providerMessageID, true
 		}
 		if providerMessageID := s.providerMessageIDs[entry.Item.MessageID]; providerMessageID != "" {

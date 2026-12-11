@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
-import type { DaemonClient } from "@/client/daemon-client";
+import type { DaemonConnection } from "@/daemon/daemon-connection";
 import { createBranchSwitcherOperations } from "./branch-switcher-operations";
 
-function createRecordingClient() {
+function createRecordingConnection() {
   const cwds: string[] = [];
-  const client = {
+  const connection = {
     getBranchSuggestions: async (options: { cwd: string; limit?: number }) => {
       cwds.push(options.cwd);
       return { branches: [], error: null };
@@ -25,17 +25,17 @@ function createRecordingClient() {
       cwds.push(cwd);
       return { error: null };
     },
-  } as unknown as DaemonClient;
-  return { client, cwds };
+  } as unknown as DaemonConnection;
+  return { connection, cwds };
 }
 
 describe("createBranchSwitcherOperations", () => {
   it("sends the workspace directory as cwd to every git operation, never the workspace id", async () => {
     const workspaceDirectory = "/Users/dev/project";
     const workspaceId = "wks_3f9a2b1c";
-    const { client, cwds } = createRecordingClient();
+    const { connection, cwds } = createRecordingConnection();
 
-    const operations = createBranchSwitcherOperations(client, workspaceDirectory);
+    const operations = createBranchSwitcherOperations(connection, workspaceDirectory);
     await operations.getBranchSuggestions(200);
     await operations.listBySpaceStashes();
     await operations.saveStash("main");

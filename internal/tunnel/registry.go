@@ -362,7 +362,6 @@ func (r *Registry) runReconnector(peer PeerConfig, manager *Manager) {
 		PeerServerID:  peer.PeerID,
 		PeerPublicKey: peer.DaemonPublicKey,
 		Token:         peer.Token,
-		ClientID:      "byspace-tunnel",
 		LocalKey:      r.localKey,
 		OnPeer:        manager.SetPeer,
 		OnState:       manager.SetPeerState,

@@ -31,6 +31,16 @@ var reloadablePaths = []string{
 	"daemon.terminalProfiles",
 	"daemon.agentProfiles",
 	"daemon.chief",
+	"daemon.update",
+	// Read from the configuration on every use: keep-awake is read by the executor each time it
+	// wakes, and start-at-login is applied whenever the configuration states it. Scheduling a
+	// restart for either would interrupt work for nothing.
+	"daemon.keepAwake",
+	"daemon.startAtLogin",
+	// Both are read from the store on every use, so a change takes effect without a restart and
+	// scheduling one would interrupt work for nothing.
+	"daemon.terminalDefaultShell",
+	"daemon.auth.password",
 	"app.baseUrl",
 	"agents.providers",
 	"agents.metadataGeneration",

@@ -6,13 +6,13 @@
  * format); an unknown forge has no grammar and yields null, so the action is
  * simply absent rather than wrong.
  *
- * URL grammar lives on each client forge module. The repo identity and host
+ * URL grammar lives on each app forge module. The repo identity and host
  * both ride the manifest's `cloudHosts` only to canonicalize a cloud SSH alias
  * (e.g. ssh.github.com -> github.com); a self-hosted host is used as-is.
  */
 import { getForgeDefinition } from "@/protocol/forge-manifest";
 import { normalizeHost, parseGitRemoteLocation } from "@/protocol/git-remote";
-import { getClientForgeLogicModule } from "@/git/forges";
+import { getAppForgeLogicModule } from "@/git/forges";
 
 export interface ForgeBlobUrlInput {
   remoteUrl: string | null | undefined;
@@ -28,7 +28,7 @@ export interface ForgeBranchTreeUrlInput {
 }
 
 export function buildForgeChecksUrl(forge: string, changeRequestUrl: string): string | null {
-  const suffix = getClientForgeLogicModule(forge)?.urlGrammar?.changeRequestChecksSuffix;
+  const suffix = getAppForgeLogicModule(forge)?.urlGrammar?.changeRequestChecksSuffix;
   if (!suffix) {
     return null;
   }
@@ -125,7 +125,7 @@ export function buildForgeBranchTreeUrl(
   forge: string,
   input: ForgeBranchTreeUrlInput,
 ): string | null {
-  const grammar = getClientForgeLogicModule(forge)?.urlGrammar;
+  const grammar = getAppForgeLogicModule(forge)?.urlGrammar;
   const location = resolveForgeWebLocation(forge, input.remoteUrl);
   const branch = input.branch?.trim();
   if (!grammar || !location || !branch || branch === "HEAD") {
@@ -135,7 +135,7 @@ export function buildForgeBranchTreeUrl(
 }
 
 export function buildForgeBlobUrl(forge: string, input: ForgeBlobUrlInput): string | null {
-  const grammar = getClientForgeLogicModule(forge)?.urlGrammar;
+  const grammar = getAppForgeLogicModule(forge)?.urlGrammar;
   const location = resolveForgeWebLocation(forge, input.remoteUrl);
   const branch = input.branch?.trim();
   const filePath = normalizeBlobPath(input.path);
@@ -152,5 +152,5 @@ export function buildForgeBlobUrl(forge: string, input: ForgeBlobUrlInput): stri
 
 /** Whether the forge has web URL builders (i.e. a known URL grammar). */
 export function hasForgeWebUrls(forge: string): boolean {
-  return getClientForgeLogicModule(forge)?.urlGrammar !== undefined;
+  return getAppForgeLogicModule(forge)?.urlGrammar !== undefined;
 }

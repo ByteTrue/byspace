@@ -4,12 +4,12 @@ import {
   isLoopbackTargetHost,
   listenHostIsOpen,
   tunnelEndStates,
-  type TunnelEndpointClient,
+  type TunnelEndpointConnection,
 } from "./tunnel-rule";
 
-function fakeClient() {
+function fakeConnection() {
   const calls: { method: string; arg: unknown }[] = [];
-  const client: TunnelEndpointClient = {
+  const connection: TunnelEndpointConnection = {
     grantTunnel: async (grant) => {
       calls.push({ method: "grant", arg: grant });
       return { ok: true };
@@ -23,7 +23,7 @@ function fakeClient() {
       return {};
     },
   };
-  return { client, calls };
+  return { connection, calls };
 }
 
 const rule = {
@@ -35,13 +35,13 @@ const rule = {
 
 describe("establishTunnelRule", () => {
   test("writes the grant on the target and the forward on the source, with no password", async () => {
-    const target = fakeClient();
-    const source = fakeClient();
+    const target = fakeConnection();
+    const source = fakeConnection();
 
     const result = await establishTunnelRule({
       ...rule,
-      target: { serverId: "srv_laptop", publicKey: "pk_laptop", client: target.client },
-      source: { serverId: "srv_vps", publicKey: "pk_vps", client: source.client },
+      target: { serverId: "srv_laptop", publicKey: "pk_laptop", connection: target.connection },
+      source: { serverId: "srv_vps", publicKey: "pk_vps", connection: source.connection },
     });
 
     expect(result.ok).toBe(true);
@@ -52,14 +52,14 @@ describe("establishTunnelRule", () => {
   });
 
   test("stops when the target refuses the grant, and writes nothing on the source", async () => {
-    const target = fakeClient();
-    target.client.grantTunnel = async () => ({ ok: false, error: "not allowed" });
-    const source = fakeClient();
+    const target = fakeConnection();
+    target.connection.grantTunnel = async () => ({ ok: false, error: "not allowed" });
+    const source = fakeConnection();
 
     const result = await establishTunnelRule({
       ...rule,
-      target: { serverId: "srv_laptop", publicKey: "pk_laptop", client: target.client },
-      source: { serverId: "srv_vps", publicKey: "pk_vps", client: source.client },
+      target: { serverId: "srv_laptop", publicKey: "pk_laptop", connection: target.connection },
+      source: { serverId: "srv_vps", publicKey: "pk_vps", connection: source.connection },
     });
 
     expect(result).toEqual({ ok: false, error: "not allowed" });
@@ -67,12 +67,16 @@ describe("establishTunnelRule", () => {
   });
 
   test("a loopback listen address is stated explicitly", async () => {
-    const source = fakeClient();
+    const source = fakeConnection();
     await establishTunnelRule({
       ...rule,
       listenHost: "127.0.0.1",
-      target: { serverId: "srv_laptop", publicKey: "pk_laptop", client: fakeClient().client },
-      source: { serverId: "srv_vps", publicKey: "pk_vps", client: source.client },
+      target: {
+        serverId: "srv_laptop",
+        publicKey: "pk_laptop",
+        connection: fakeConnection().connection,
+      },
+      source: { serverId: "srv_vps", publicKey: "pk_vps", connection: source.connection },
     });
     const create = source.calls.find((call) => call.method === "create");
     expect(create?.arg).toMatchObject({ forwards: [{ listenHost: "127.0.0.1" }] });
@@ -81,12 +85,16 @@ describe("establishTunnelRule", () => {
   // Anything else is a deliberate interface choice and has to reach the manager, or the listen
   // address field in the form is describing a bind that never happens.
   test("a non-loopback listen address reaches the forward config", async () => {
-    const source = fakeClient();
+    const source = fakeConnection();
     const result = await establishTunnelRule({
       ...rule,
       listenHost: "172.17.0.1",
-      target: { serverId: "srv_laptop", publicKey: "pk_laptop", client: fakeClient().client },
-      source: { serverId: "srv_vps", publicKey: "pk_vps", client: source.client },
+      target: {
+        serverId: "srv_laptop",
+        publicKey: "pk_laptop",
+        connection: fakeConnection().connection,
+      },
+      source: { serverId: "srv_vps", publicKey: "pk_vps", connection: source.connection },
     });
     expect(result.ok).toBe(true);
     const create = source.calls.find((call) => call.method === "create") as {
@@ -98,7 +106,7 @@ describe("establishTunnelRule", () => {
   // The source daemon dials the peer itself, so the forward has to carry the peer's URL: a daemon
   // that has never seen the peer refuses the rule with "url is required".
   test("the peer's dial URL reaches the forward", async () => {
-    const source = fakeClient();
+    const source = fakeConnection();
     const url = "ws://127.0.0.1:8791/ws?server=srv_laptop&role=client";
     const result = await establishTunnelRule({
       ...rule,
@@ -106,9 +114,9 @@ describe("establishTunnelRule", () => {
         serverId: "srv_laptop",
         publicKey: "pk_laptop",
         url,
-        client: fakeClient().client,
+        connection: fakeConnection().connection,
       },
-      source: { serverId: "srv_vps", publicKey: "pk_vps", client: source.client },
+      source: { serverId: "srv_vps", publicKey: "pk_vps", connection: source.connection },
     });
     expect(result.ok).toBe(true);
     const create = source.calls.find((call) => call.method === "create") as {
@@ -120,13 +128,13 @@ describe("establishTunnelRule", () => {
   // A destination on the peer's network has to reach both halves: the grant names what the target
   // allows, and the forward names what the source dials.
   test("a remote destination reaches the grant and the forward", async () => {
-    const target = fakeClient();
-    const source = fakeClient();
+    const target = fakeConnection();
+    const source = fakeConnection();
     const result = await establishTunnelRule({
       ...rule,
       targetHost: "192.168.1.9",
-      target: { serverId: "srv_laptop", publicKey: "pk_laptop", client: target.client },
-      source: { serverId: "srv_vps", publicKey: "pk_vps", client: source.client },
+      target: { serverId: "srv_laptop", publicKey: "pk_laptop", connection: target.connection },
+      source: { serverId: "srv_vps", publicKey: "pk_vps", connection: source.connection },
     });
 
     expect(result.ok).toBe(true);
@@ -143,13 +151,13 @@ describe("establishTunnelRule", () => {
 
   // Loopback is stated because an absent host is ambiguous when one port has two destinations.
   test("a loopback destination is stated explicitly", async () => {
-    const target = fakeClient();
-    const source = fakeClient();
+    const target = fakeConnection();
+    const source = fakeConnection();
     await establishTunnelRule({
       ...rule,
       targetHost: "localhost",
-      target: { serverId: "srv_laptop", publicKey: "pk_laptop", client: target.client },
-      source: { serverId: "srv_vps", publicKey: "pk_vps", client: source.client },
+      target: { serverId: "srv_laptop", publicKey: "pk_laptop", connection: target.connection },
+      source: { serverId: "srv_vps", publicKey: "pk_vps", connection: source.connection },
     });
     expect(target.calls[0]?.arg).not.toHaveProperty("host");
     const create = source.calls.find((call) => call.method === "create") as {

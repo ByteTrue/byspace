@@ -3,7 +3,7 @@ import {
   refreshChiefStatus,
   retainChiefSubscription,
   useChiefStore,
-  type ChiefDaemonClient,
+  type ChiefDaemonConnection,
   type ChiefStatusPayload,
 } from "./chief-store";
 
@@ -70,7 +70,7 @@ describe("chief-store", () => {
 
   it("refreshes status and stores it by serverId", async () => {
     const status = makeStatus();
-    const client: ChiefDaemonClient = {
+    const connection: ChiefDaemonConnection = {
       getChiefStatus: vi.fn(async () => ({
         requestId: "r1",
         status,
@@ -85,7 +85,7 @@ describe("chief-store", () => {
       on: vi.fn(() => () => {}),
     };
 
-    const result = await refreshChiefStatus("srv-1", client);
+    const result = await refreshChiefStatus("srv-1", connection);
     expect(result).toEqual(status);
     const serverState = useChiefStore.getState().byServerId["srv-1"];
     expect(serverState?.status).toEqual(status);
@@ -98,7 +98,7 @@ describe("chief-store", () => {
       | ((event: { type: "chief.status.update"; payload: { status: ChiefStatusPayload } }) => void)
       | null = null;
     const unsubscribe = vi.fn();
-    const client: ChiefDaemonClient = {
+    const connection: ChiefDaemonConnection = {
       getChiefStatus: vi.fn(async () => ({
         requestId: "r1",
         status: makeStatus(),
@@ -108,12 +108,12 @@ describe("chief-store", () => {
       on: vi.fn((_type: unknown, handler?: unknown) => {
         listener = handler as typeof listener;
         return unsubscribe;
-      }) as ChiefDaemonClient["on"],
+      }) as ChiefDaemonConnection["on"],
     };
 
-    const release1 = retainChiefSubscription("srv-1", client);
-    const release2 = retainChiefSubscription("srv-1", client);
-    expect(client.on).toHaveBeenCalledTimes(1);
+    const release1 = retainChiefSubscription("srv-1", connection);
+    const release2 = retainChiefSubscription("srv-1", connection);
+    expect(connection.on).toHaveBeenCalledTimes(1);
 
     const updated = makeStatus({ pendingJournalEntries: 5 });
     const notify = listener as

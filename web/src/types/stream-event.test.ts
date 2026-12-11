@@ -142,7 +142,7 @@ describe("applyStreamEvent", () => {
       previousTail: [canonical],
       previousHead: [live],
       canonical: [canonical, trailingTool],
-      sendingClientMessageIds: [],
+      sendingOptimisticMessageIds: [],
       canonicalCoverage: { epoch: "epoch-1", endSeq: 11 },
       preserveContinuity: true,
     });
@@ -156,7 +156,7 @@ describe("applyStreamEvent", () => {
       previousTail: [canonical],
       previousHead: [{ ...live, text: "ROOT_DONE with a newer suffix" }],
       canonical: [canonical, trailingTool],
-      sendingClientMessageIds: [],
+      sendingOptimisticMessageIds: [],
       canonicalCoverage: { epoch: "epoch-1", endSeq: 11 },
       preserveContinuity: true,
     });

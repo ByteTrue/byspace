@@ -3,10 +3,10 @@ import { useMemo } from "react";
 import SettingsScreen from "@/settings/settings-screen";
 import { buildSettingsSectionRoute } from "@/utils/host-routes";
 
-export default function SettingsClientHostRoute() {
+export default function SettingsDeviceHostRoute() {
   const params = useLocalSearchParams<{ serverId?: string }>();
   const serverId = typeof params.serverId === "string" ? params.serverId.trim() : "";
-  const view = useMemo(() => ({ kind: "clientHost" as const, serverId }), [serverId]);
+  const view = useMemo(() => ({ kind: "deviceHost" as const, serverId }), [serverId]);
 
   if (!serverId) {
     return <Redirect href={buildSettingsSectionRoute("hosts")} />;

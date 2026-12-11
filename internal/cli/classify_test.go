@@ -63,7 +63,7 @@ func TestClassifyInvocation(t *testing.T) {
 // the working directory would shadow it.
 func TestKnownCommandCoversDispatcher(t *testing.T) {
 	for _, name := range []string{
-		"serve", "web", "relay", "ls", "run", "logs", "attach", "wait",
+		"web", "relay", "ls", "run", "logs", "attach", "wait",
 		"daemon", "agent", "project", "workspace", "terminal", "script",
 		"schedule", "heartbeat", "permit", "provider", "worktree",
 		"clone", "open", "pair", "onboard", "hooks",

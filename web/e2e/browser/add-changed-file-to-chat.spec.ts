@@ -20,7 +20,7 @@ test("adds a changed file to the focused chat without replacing its composer dra
   try {
     await mkdir(path.join(workspace.cwd, "src"), { recursive: true });
     await writeFile(path.join(workspace.cwd, relativePath), "export const changed = true;\n");
-    await workspace.client.checkoutRefresh(workspace.cwd);
+    await workspace.connection.checkoutRefresh(workspace.cwd);
 
     await page.setViewportSize({ width: 1400, height: 900 });
     await openAgentRoute(page, {

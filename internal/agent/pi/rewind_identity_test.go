@@ -36,10 +36,10 @@ func TestPromptRequestErrorFromPreviousTurnDoesNotFailCurrentTurn(t *testing.T) 
 	}
 }
 
-func TestTreeEntryForMessageResolvesCanonicalClientID(t *testing.T) {
+func TestTreeEntryForMessageResolvesTheCanonicalOptimisticIdentity(t *testing.T) {
 	s := &Session{
 		timeline: []sdk.TimelineEntry{{Item: sdk.TimelineItem{
-			Type: "user_message", Text: "hello", MessageID: "client-1", ClientMessageID: "client-1",
+			Type: "user_message", Text: "hello", MessageID: "client-1", OptimisticMessageID: "client-1",
 		}}},
 	}
 	s.handleEntryCaptureNotification(EntryCaptureMarker + ` {"entries":[{"id":"tree-entry-1","text":"hello"}]}`)

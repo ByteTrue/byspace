@@ -1,5 +1,5 @@
 export interface PendingMessageSubmission {
-  clientMessageId: string;
+  optimisticMessageId: string;
 }
 
 export type MessageSubmissionRecord = PendingMessageSubmission & {
@@ -17,12 +17,12 @@ export function getActiveMessageSubmissions(
   );
 }
 
-export function getSendingClientMessageIds(
+export function getSendingOptimisticMessageIds(
   submissions: readonly MessageSubmissionRecord[] | null | undefined,
 ): string[] {
   return (submissions ?? [])
     .filter((submission) => !submission.providerAcknowledged)
-    .map((submission) => submission.clientMessageId);
+    .map((submission) => submission.optimisticMessageId);
 }
 
 export type MessageSubmissionRejectionOutcome = "rejected" | "accepted" | "unknown";
@@ -36,18 +36,20 @@ export function beginMessageSubmission(
   submissions: readonly MessageSubmissionRecord[],
   input: PendingMessageSubmission,
 ): MessageSubmissionRecord[] {
-  if (submissions.some((submission) => submission.clientMessageId === input.clientMessageId)) {
-    throw new Error(`Message submission already exists: ${input.clientMessageId}`);
+  if (
+    submissions.some((submission) => submission.optimisticMessageId === input.optimisticMessageId)
+  ) {
+    throw new Error(`Message submission already exists: ${input.optimisticMessageId}`);
   }
   return [...submissions, { ...input, providerAcknowledged: false, rpcSettled: false }];
 }
 
 export function acceptMessageSubmission(
   submissions: readonly MessageSubmissionRecord[],
-  clientMessageId: string,
+  optimisticMessageId: string,
 ): MessageSubmissionRecord[] {
   const index = submissions.findIndex(
-    (submission) => submission.clientMessageId === clientMessageId,
+    (submission) => submission.optimisticMessageId === optimisticMessageId,
   );
   if (index < 0) return submissions as MessageSubmissionRecord[];
   const submission = submissions[index];
@@ -62,13 +64,13 @@ export function acceptMessageSubmission(
 
 export function observeMessageSubmissionCanonical(
   submissions: readonly MessageSubmissionRecord[],
-  clientMessageIds: readonly string[],
+  optimisticMessageIds: readonly string[],
 ): MessageSubmissionRecord[] {
-  if (clientMessageIds.length === 0) return submissions as MessageSubmissionRecord[];
-  const observed = new Set(clientMessageIds);
+  if (optimisticMessageIds.length === 0) return submissions as MessageSubmissionRecord[];
+  const observed = new Set(optimisticMessageIds);
   let changed = false;
   const next = submissions.flatMap((submission): MessageSubmissionRecord[] => {
-    if (submission.providerAcknowledged || !observed.has(submission.clientMessageId)) {
+    if (submission.providerAcknowledged || !observed.has(submission.optimisticMessageId)) {
       return [submission];
     }
     changed = true;
@@ -79,14 +81,14 @@ export function observeMessageSubmissionCanonical(
 
 export function rejectMessageSubmission(
   submissions: readonly MessageSubmissionRecord[],
-  clientMessageId: string,
+  optimisticMessageId: string,
 ): MessageSubmissionRejectionResult {
-  const submission = submissions.find((item) => item.clientMessageId === clientMessageId);
+  const submission = submissions.find((item) => item.optimisticMessageId === optimisticMessageId);
   if (!submission) {
     return { outcome: "unknown", submissions: submissions as MessageSubmissionRecord[] };
   }
   return {
     outcome: submission.providerAcknowledged ? "accepted" : "rejected",
-    submissions: submissions.filter((item) => item.clientMessageId !== clientMessageId),
+    submissions: submissions.filter((item) => item.optimisticMessageId !== optimisticMessageId),
   };
 }

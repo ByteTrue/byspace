@@ -27,9 +27,9 @@ export type WorkspaceFileActionFailure =
 /** Everything the actions need from the surrounding app. */
 export interface WorkspaceFileCommandsHost {
   workspaceRoot: string;
-  /** Null when this client cannot reach the host's file manager. */
+  /** Null when this app cannot reach the host's file manager. */
   fileManager: { name: string; reveal: (absolutePath: string) => Promise<void> } | null;
-  /** Null when this client cannot open files in the host's applications. */
+  /** Null when this app cannot open files in the host's applications. */
   defaultApp: ((absolutePath: string) => Promise<void>) | null;
   writeClipboard: (text: string) => Promise<void>;
   notifyCopied: (what: "path" | "relativePath") => void;

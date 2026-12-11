@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { GitPullRequest } from "lucide-react";
 import { getForgeBrandColorMapping, getForgeIconComponent } from "./forge-icon";
-import { CLIENT_FORGE_VIEW_MODULES } from "./forges/view";
+import { APP_FORGE_VIEW_MODULES } from "./forges/view";
 
 describe("getForgeIconComponent", () => {
   it("resolves a dedicated brand icon for every registered forge module", () => {
-    for (const module of CLIENT_FORGE_VIEW_MODULES) {
+    for (const module of APP_FORGE_VIEW_MODULES) {
       expect(getForgeIconComponent(module.id)).toBe(module.icon);
     }
   });
@@ -18,7 +18,7 @@ describe("getForgeIconComponent", () => {
 
 describe("getForgeBrandColorMapping", () => {
   it("returns a theme mapping only for forges that declare a brand color", () => {
-    for (const module of CLIENT_FORGE_VIEW_MODULES) {
+    for (const module of APP_FORGE_VIEW_MODULES) {
       const mapping = getForgeBrandColorMapping(module.id);
       if (module.brandColor) {
         expect(mapping).toBeTypeOf("function");
@@ -29,7 +29,7 @@ describe("getForgeBrandColorMapping", () => {
   });
 
   it("resolves the light or dark brand color from the theme color scheme", () => {
-    const branded = CLIENT_FORGE_VIEW_MODULES.find((module) => module.brandColor);
+    const branded = APP_FORGE_VIEW_MODULES.find((module) => module.brandColor);
     expect(branded).toBeDefined();
     if (!branded?.brandColor) {
       return;

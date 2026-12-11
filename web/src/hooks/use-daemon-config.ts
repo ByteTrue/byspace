@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import type { MutableDaemonConfig, MutableDaemonConfigPatch } from "@/protocol/messages";
 import { useReplicaQuery } from "@/data/query";
 import { daemonConfigQueryKey } from "@/data/daemon-config";
-import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
+import { useHostRuntimeConnection, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 
 interface UseDaemonConfigResult {
   config: MutableDaemonConfig | null;
@@ -15,33 +15,33 @@ interface UseDaemonConfigResult {
 export function useDaemonConfig(serverId: string | null): UseDaemonConfigResult {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  const client = useHostRuntimeClient(serverId ?? "");
+  const connection = useHostRuntimeConnection(serverId ?? "");
   const isConnected = useHostRuntimeIsConnected(serverId ?? "");
   const queryKey = useMemo(() => daemonConfigQueryKey(serverId), [serverId]);
 
   const configQuery = useReplicaQuery({
     queryKey,
-    enabled: Boolean(serverId && client && isConnected),
+    enabled: Boolean(serverId && connection && isConnected),
     pushEvent: "status:daemon_config_changed",
     queryFn: async () => {
-      if (!client) {
+      if (!connection) {
         throw new Error(t("workspace.terminal.hostDisconnected"));
       }
-      const result = await client.getDaemonConfig();
+      const result = await connection.getDaemonConfig();
       return result.config;
     },
   });
 
   const patchConfig = useCallback(
     async (patch: MutableDaemonConfigPatch) => {
-      if (!client) {
+      if (!connection) {
         throw new Error(t("workspace.terminal.hostDisconnected"));
       }
-      const result = await client.patchDaemonConfig(patch);
+      const result = await connection.patchDaemonConfig(patch);
       queryClient.setQueryData(queryKey, result.config);
       return result.config;
     },
-    [client, queryClient, queryKey, t],
+    [connection, queryClient, queryKey, t],
   );
 
   return {

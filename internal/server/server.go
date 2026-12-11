@@ -66,22 +66,25 @@ const (
 type Options struct {
 	HomeDir      string
 	Version      string
-	WebDir       string
 	WebUI        *webui.Handler
 	PiCommand    string
 	PiSessionDir string
 	// ListenAddr is the address the daemon bound to; agents learn it as BYSPACE_HOST.
 	ListenAddr string
-	// DisableWebUI turns off the bundled web UI. Set from `serve --no-web-ui`, which matters when
-	// the daemon is one half of a split deployment and the UI is served elsewhere.
-	DisableWebUI bool
-	// RelayUseTLS marks pairing offers as wss://. Set from `serve --relay-use-tls`.
+	// RelayUseTLS marks pairing offers as wss://. Set from the root command's --relay-use-tls.
 	RelayUseTLS bool
-	// DesktopSettingsHandler serves /_byspace/desktop/settings for local loopback browser clients.
-	DesktopSettingsHandler http.Handler
 	// ChiefIdleSweepInterval overrides how often the server looks for Chief sessions that have gone
 	// idle. Zero keeps the one-minute default the chief bridge carries.
 	ChiefIdleSweepInterval time.Duration
+	// UpdateClock is the clock the daemon's own update cadence reads: the periodic check and the
+	// idle watcher that hands a pending restart to the process owner. Nil uses the wall clock.
+	UpdateClock func() time.Time
+	// UpdateWatchInterval overrides how often that cadence wakes. Zero keeps the five-second default.
+	UpdateWatchInterval time.Duration
+	// UpdateExecutable is the binary an install replaces. Empty resolves the one this process runs
+	// from, which is what a daemon always uses; a fixture that must not overwrite the binary it is
+	// running from names a file of its own.
+	UpdateExecutable string
 }
 
 type managedPi struct {
@@ -224,11 +227,15 @@ type Server struct {
 	schedules *schedule.Service
 	chief     *chiefBridge
 	// prStatus keeps the PR status of every live checkout fresh while a client is connected.
-	prStatus               *prStatusState
-	webUI                  *webui.Handler
-	desktopSettingsHandler http.Handler
-	piCommand              string
-	piSessionDir           string
+	prStatus *prStatusState
+	webUI    *webui.Handler
+	// startAtLoginApplier registers BySpace to start at login. The preference lives in the daemon
+	// configuration; the registration is applied through this executor, which the process that
+	// serves the daemon installs (see SetStartAtLoginApplier).
+	startAtLoginMu      sync.Mutex
+	startAtLoginApplier func(enabled bool) error
+	piCommand           string
+	piSessionDir        string
 
 	mu                sync.Mutex
 	agents            map[string]*managedPi
@@ -252,9 +259,9 @@ type Server struct {
 	// never runs git per row and a branch switch still reaches the client.
 	checkoutGitRuntimes map[string]map[string]any
 	// submittedPromptSeqs remembers which timeline row this daemon wrote for each submitted prompt,
-	// keyed by agent then clientMessageId. The provider echoes the prompt as a second row carrying
-	// the same client id, and some providers reuse it as their own message id, so the seq is the
-	// only thing that tells the two apart.
+	// keyed by agent then the optimistic message identity. The provider echoes the prompt as a second
+	// row carrying the same identity, and some providers reuse it as their own message id, so the seq
+	// is the only thing that tells the two apart.
 	submittedPromptMu   sync.Mutex
 	submittedPromptSeqs map[string]map[string]int
 	// skillsQueue applies skills commands in arrival order. Each one takes a snapshot of the skills
@@ -276,7 +283,7 @@ type Server struct {
 	// pendingInitialAgentDeadlines keeps newly created workspaces paired with an initial
 	// agent request in the Running bucket until the agent record lands or the grace window expires.
 	pendingInitialAgentDeadlines map[string]time.Time
-	clients                      map[frameSink]bool
+	connections                  map[frameSink]bool
 	// timelineViews holds each socket's viewed-agent set from
 	// agent.timeline.set_subscription.request. It scopes agent_stream to the chats a
 	// client is actually showing; without it every socket receives every agent's tokens.
@@ -341,13 +348,13 @@ type Server struct {
 	relay *relayRuntime
 	// relayOverride is a --relay flag that outranks the stored config.
 	relayOverride string
-	// relayUseTLS mirrors `serve --relay-use-tls`, which the stored config cannot express for a
+	// relayUseTLS mirrors --relay-use-tls, which the stored config cannot express for a
 	// flag-only endpoint.
 	relayUseTLS bool
-	// clientPresence is what each connected client last reported in client_heartbeat: whether
+	// connectionPresence is what each connected connection last reported in connection_heartbeat: whether
 	// the app is visible, what it is focused on, when the user last acted. The attention policy
-	// picks from it the one client that shows an in-app notification, or none and a push.
-	clientPresence map[frameSink]attention.ClientPresence
+	// picks from it the one connection that shows an in-app notification, or none and a push.
+	connectionPresence map[frameSink]attention.ConnectionPresence
 	// sinkPermissions holds the granted permissions per connection. A connection absent from
 	// this map acts as the owner, which is how a direct local connection behaves.
 	sinkPermissions map[frameSink][]string
@@ -404,13 +411,24 @@ type Server struct {
 	worktreeLifecycleLocks          sync.Map
 	worktreeCleanupMu               sync.Mutex
 	worktreeCleanups                map[string]*worktreeCleanup
-	// controlRequests receives a client's restart/stop ask. The process owner listens: the CLI's
-	// `serve` loop, or the desktop app whose daemon runs in-process. A server cannot restart itself.
-	controlRequests      chan ControlRequest
-	selfUpdateMu         sync.Mutex
-	selfUpdateBusy       bool
-	selfUpdateExecutable string
-	selfUpdateFetch      func(ctx context.Context, version string) ([]byte, error)
+	// controlRequests receives a client's restart/stop ask. The process owner listens: the
+	// executable that started the daemon. A server cannot restart itself.
+	controlRequests chan ControlRequest
+	// controlQueue holds the asks waiting for the owner, oldest first, and controlDraining reports
+	// whether a goroutine is handing them over. An ask is never turned away because another one is
+	// still waiting.
+	controlMu       sync.Mutex
+	controlQueue    []ControlRequest
+	controlDraining bool
+	// update is the daemon's own update core: what a lookup found, what is installed and waiting
+	// for a restart, and the phase of a run in flight. Every door renders its snapshot.
+	update *UpdateCore
+	// updateExecutable is the binary an install replaces; empty resolves the running one.
+	updateExecutable string
+	// updateNow and updateWatchInterval are the clock and cadence the update watcher runs on.
+	updateNow           func() time.Time
+	updateWatchInterval time.Duration
+	updateWatchOnce     sync.Once
 	// notifiedChildren records which (child, reason) pairs already prompted their parent.
 	notifiedChildren   map[string]bool
 	notifiedChildrenMu sync.Mutex
@@ -467,8 +485,10 @@ func New(opts Options) (*Server, error) {
 		ver = "dev"
 	}
 	ui := opts.WebUI
-	if ui == nil && !opts.DisableWebUI {
-		ui = webui.NewHandler(opts.WebDir)
+	if ui == nil {
+		// The daemon always serves the interface it ships with: there is no deployment that runs
+		// without it, so there is no flag to turn it off and no directory to serve instead.
+		ui = webui.NewHandler("")
 	}
 	if ui != nil {
 		localToken := EnsureCLICredential(homeDir)
@@ -500,51 +520,54 @@ func New(opts Options) (*Server, error) {
 	_ = EnsureCLICredential(homeDir)
 
 	srv := &Server{
-		providerCatalogs:       make(map[string]*providerCatalog),
-		controlRequests:        make(chan ControlRequest, 1),
-		homeDir:                homeDir,
-		listenAddr:             opts.ListenAddr,
-		relay:                  newRelayRuntime(RelayConfig{}),
-		relayUseTLS:            opts.RelayUseTLS,
-		serverID:               serverID,
-		version:                ver,
-		epoch:                  fmt.Sprintf("ep_%d", time.Now().UnixMilli()),
-		startedAt:              time.Now(),
-		metrics:                newRuntimeMetrics(),
-		directory:              directorysync.NewService(),
-		keyPair:                kp,
-		pubKeyB64:              pubB64,
-		vapidKeys:              vapidKeys,
-		store:                  st,
-		webUI:                  ui,
-		desktopSettingsHandler: opts.DesktopSettingsHandler,
-		piCommand:              opts.PiCommand,
-		piSessionDir:           opts.PiSessionDir,
-		agents:                 make(map[string]*managedPi),
-		terminals:              make(map[uint8]*terminal.Session),
-		terminalSlotsByID:      make(map[string]uint8),
-		downloadTokens:         make(map[string]downloadTokenEntry),
-		setupSnapshots:         make(map[string]*setupSnapshot),
-		workspaceScripts:       make(map[string]*workspaceScript),
-		scriptPorts:            newServicePortAllocator(),
-		agentLoads:             make(map[string]*agentLoad),
-		lifecycleMutations:     make(map[string]int),
-		terminalUnsubscribers:  make(map[frameSink]map[string][]func()),
-		terminalDelivered:      make(map[frameSink]map[string]int64),
-		idempotentAgents:       make(map[string]string),
-		fileSubs:               make(map[string]fileSubscription),
-		diffSubs:               make(map[string]diffSubscription),
-		clients:                make(map[frameSink]bool),
-		timelineViews:          make(map[frameSink]map[string]bool),
-		clientPresence:         make(map[frameSink]attention.ClientPresence),
-		directorySyncSinks:     make(map[frameSink]bool),
-		pollStop:               make(chan struct{}),
-		gitInvalidations:       newGitInvalidationQueue(),
-		gitRefs:                newGitRefProbe(),
-		diffEngine:             gitdiff.New(),
-		skillsQueue:            newSerialQueue(),
-		startProviderSession:   providers.StartProviderSession,
+		providerCatalogs:      make(map[string]*providerCatalog),
+		controlRequests:       make(chan ControlRequest, 1),
+		updateNow:             opts.UpdateClock,
+		updateWatchInterval:   opts.UpdateWatchInterval,
+		updateExecutable:      opts.UpdateExecutable,
+		homeDir:               homeDir,
+		listenAddr:            opts.ListenAddr,
+		relay:                 newRelayRuntime(RelayConfig{}),
+		relayUseTLS:           opts.RelayUseTLS,
+		serverID:              serverID,
+		version:               ver,
+		epoch:                 fmt.Sprintf("ep_%d", time.Now().UnixMilli()),
+		startedAt:             time.Now(),
+		metrics:               newRuntimeMetrics(),
+		directory:             directorysync.NewService(),
+		keyPair:               kp,
+		pubKeyB64:             pubB64,
+		vapidKeys:             vapidKeys,
+		store:                 st,
+		webUI:                 ui,
+		piCommand:             opts.PiCommand,
+		piSessionDir:          opts.PiSessionDir,
+		agents:                make(map[string]*managedPi),
+		terminals:             make(map[uint8]*terminal.Session),
+		terminalSlotsByID:     make(map[string]uint8),
+		downloadTokens:        make(map[string]downloadTokenEntry),
+		setupSnapshots:        make(map[string]*setupSnapshot),
+		workspaceScripts:      make(map[string]*workspaceScript),
+		scriptPorts:           newServicePortAllocator(),
+		agentLoads:            make(map[string]*agentLoad),
+		lifecycleMutations:    make(map[string]int),
+		terminalUnsubscribers: make(map[frameSink]map[string][]func()),
+		terminalDelivered:     make(map[frameSink]map[string]int64),
+		idempotentAgents:      make(map[string]string),
+		fileSubs:              make(map[string]fileSubscription),
+		diffSubs:              make(map[string]diffSubscription),
+		connections:           make(map[frameSink]bool),
+		timelineViews:         make(map[frameSink]map[string]bool),
+		connectionPresence:    make(map[frameSink]attention.ConnectionPresence),
+		directorySyncSinks:    make(map[frameSink]bool),
+		pollStop:              make(chan struct{}),
+		gitInvalidations:      newGitInvalidationQueue(),
+		gitRefs:               newGitRefProbe(),
+		diffEngine:            gitdiff.New(),
+		skillsQueue:           newSerialQueue(),
+		startProviderSession:  providers.StartProviderSession,
 	}
+	srv.update = NewUpdateCore(ver, srv.updateExecutablePath)
 	// BYSPACE_HOSTNAMES / BYSPACE_ALLOWED_HOSTS accept a comma-separated allow-list, and
 	// config.daemon.hostnames takes precedence when present.
 	srv.allowedHostnames = resolveAllowedHostnames(st)
@@ -666,8 +689,8 @@ func (s *Server) Close() error {
 	for _, t := range s.terminals {
 		terms = append(terms, t)
 	}
-	sinks := make([]frameSink, 0, len(s.clients))
-	for sink := range s.clients {
+	sinks := make([]frameSink, 0, len(s.connections))
+	for sink := range s.connections {
 		sinks = append(sinks, sink)
 	}
 	s.mu.Unlock()
@@ -709,11 +732,6 @@ func (s *Server) Close() error {
 	return errors.Join(closeErrors...)
 }
 
-// SetDesktopSettingsHandler installs the loopback-only /_byspace/desktop/settings HTTP handler.
-func (s *Server) SetDesktopSettingsHandler(h http.Handler) {
-	s.desktopSettingsHandler = h
-}
-
 // ServeHTTP handles /health, /ws, and embedded/external Web UI routes.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// CORS mirrors archive/packages/server/src/server/bootstrap.ts: an allow-list from
@@ -739,17 +757,6 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	//
 	// Safe because TryServe refuses /api, /public, /ws, /health and /_byspace itself.
 	if s.webUI != nil && s.webUI.TryServe(w, r) {
-		return
-	}
-
-	if r.URL.Path == "/_byspace/desktop/settings" && s.desktopSettingsHandler != nil {
-		secFetchSite := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")))
-		sameSiteFetch := secFetchSite == "" || secFetchSite == "same-origin" || secFetchSite == "same-site" || secFetchSite == "none"
-		if !webui.IsDirectLoopbackRequest(r) || !webui.IsLoopbackOrigin(r.Header.Get("Origin")) || !sameSiteFetch {
-			http.Error(w, "Forbidden", http.StatusForbidden)
-			return
-		}
-		s.desktopSettingsHandler.ServeHTTP(w, r)
 		return
 	}
 
@@ -1131,14 +1138,14 @@ func (s *Server) serveSessionOnSinkGreeted(
 	greeted bool,
 ) {
 	s.mu.Lock()
-	s.clients[sink] = greeted
+	s.connections[sink] = greeted
 	s.mu.Unlock()
-	s.notePRStatusClientsChanged()
+	s.notePRStatusConnectionsChanged()
 	defer func() {
 		s.mu.Lock()
-		delete(s.clients, sink)
+		delete(s.connections, sink)
 		delete(s.timelineViews, sink)
-		delete(s.clientPresence, sink)
+		delete(s.connectionPresence, sink)
 		delete(s.terminalDelivered, sink)
 		// Permissions outlive nothing: a socket that proved the password and then dropped must not
 		// leave its grant behind for a future sink pointer to inherit.
@@ -1146,7 +1153,7 @@ func (s *Server) serveSessionOnSinkGreeted(
 		delete(s.sinkAgentIDs, sink)
 		s.mu.Unlock()
 		s.relayAuthForget(sink)
-		s.notePRStatusClientsChanged()
+		s.notePRStatusConnectionsChanged()
 		// A closed socket must stop receiving terminal output; the terminal outlives it.
 		s.releaseTerminalSubscriptions(sink, "")
 	}()
@@ -1162,7 +1169,7 @@ func (s *Server) serveSessionOnSinkGreeted(
 	if !greeted {
 		helloDeadline = time.AfterFunc(wsHelloTimeout, func() {
 			s.mu.Lock()
-			accepted := s.clients[sink]
+			accepted := s.connections[sink]
 			s.mu.Unlock()
 			if accepted {
 				return
@@ -1325,7 +1332,7 @@ func (s *Server) ensureTerminalSlot(slot uint8, sink frameSink) *terminal.Sessio
 func (s *Server) handleTextFrame(ctx context.Context, sink frameSink, raw []byte) {
 	var envelope struct {
 		Type            string          `json:"type"`
-		ClientID        string          `json:"clientId"`
+		ConnectionID    string          `json:"connectionId"`
 		ProtocolVersion int             `json:"protocolVersion"`
 		AppVersion      string          `json:"appVersion"`
 		Message         json.RawMessage `json:"message"`
@@ -1349,12 +1356,12 @@ func (s *Server) handleTextFrame(ctx context.Context, sink frameSink, raw []byte
 			_ = sink.Close(wsCloseIncompatibleProto, "Incompatible protocol version")
 			return
 		}
-		if strings.TrimSpace(envelope.ClientID) == "" {
+		if strings.TrimSpace(envelope.ConnectionID) == "" {
 			_ = sink.Close(wsCloseInvalidHello, "Invalid hello")
 			return
 		}
 		s.mu.Lock()
-		s.clients[sink] = true
+		s.connections[sink] = true
 		s.mu.Unlock()
 		_ = sendSessionMsg(ctx, sink, "status", s.buildServerInfoPayload())
 	case "session":
@@ -1442,8 +1449,7 @@ func (s *Server) buildServerInfoPayload() map[string]any {
 		// Runtime-state gates only. App and daemon ship together,
 		// so every always-on capability is unconditional — no version gates.
 		"features": map[string]any{
-			"webPush":              s.vapidKeys.PublicKey != "",
-			"daemonServiceInstall": supportsDaemonServiceInstall(),
+			"webPush": s.vapidKeys.PublicKey != "",
 		},
 	}
 }
@@ -1504,19 +1510,19 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 
 	case "ping":
 		var ping struct {
-			RequestID    string `json:"requestId"`
-			ClientSentAt int64  `json:"clientSentAt"`
+			RequestID        string `json:"requestId"`
+			ConnectionSentAt int64  `json:"connectionSentAt"`
 		}
 		_ = json.Unmarshal(raw, &ping)
 		now := time.Now().UnixMilli()
 		_ = sendSessionMsg(ctx, sink, "pong", map[string]any{
 			"requestId":        ping.RequestID,
-			"clientSentAt":     ping.ClientSentAt,
+			"connectionSentAt": ping.ConnectionSentAt,
 			"serverReceivedAt": now,
 			"serverSentAt":     now,
 		})
 
-	case "client_heartbeat":
+	case "connection_heartbeat":
 		// The heartbeat carries which terminal the user is looking at. Node clears that
 		// terminal's attention here, and that is what makes the tab's badge disappear once it is
 		// on screen; ignoring the message left a focused terminal flagged forever.
@@ -1529,7 +1535,7 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		if err := json.Unmarshal(raw, &beat); err != nil {
 			return
 		}
-		s.recordClientPresence(sink, beat.AppVisible, beat.FocusedAgentID, beat.FocusedTerminalID, beat.LastActivityAt)
+		s.recordConnectionPresence(sink, beat.AppVisible, beat.FocusedAgentID, beat.FocusedTerminalID, beat.LastActivityAt)
 		if beat.AppVisible && beat.FocusedTerminalID != nil {
 			if id := strings.TrimSpace(*beat.FocusedTerminalID); id != "" {
 				s.clearTerminalAttention(id)
@@ -1561,7 +1567,9 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 
 	case "daemon.get_status.request":
 		hostname, _ := os.Hostname()
-		exe, _ := os.Executable()
+		// The executable the daemon runs and the one an install replaces are the same file, so a
+		// door that has to say whether it is that executable reads it from here.
+		exe, _ := s.updateExecutablePath()
 		_ = sendSessionMsg(ctx, sink, "daemon.get_status.response", map[string]any{
 			"requestId":    base.RequestID,
 			"serverId":     s.serverID,
@@ -1579,7 +1587,7 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 	case "get_daemon_config_request":
 		_ = sendSessionMsg(ctx, sink, "get_daemon_config_response", map[string]any{
 			"requestId": base.RequestID,
-			"config":    s.loadDaemonConfigWithService(),
+			"config":    s.loadDaemonConfigView(),
 		})
 
 	case "list_available_providers_request":
@@ -2114,7 +2122,10 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		"provider_diagnostic_request",
 		"set_daemon_config_request",
 		"daemon.config.reload.request",
-		"daemon.update.request",
+		"daemon.update.get_state.request",
+		"daemon.update.check.request",
+		"daemon.update.check_and_install.request",
+		"daemon.update.install.request",
 		"restart_server_request",
 		"shutdown_server_request",
 		"tunnel.list.request",
@@ -2588,13 +2599,13 @@ func (s *Server) handleFetchAgents(ctx context.Context, sink frameSink, reqType 
 
 func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var req struct {
-		RequestID       string  `json:"requestId"`
-		WorkspaceID     string  `json:"workspaceId"`
-		InitialPrompt   *string `json:"initialPrompt"`
-		ClientMessageID string  `json:"clientMessageId"`
-		IdempotencyKey  string  `json:"idempotencyKey"`
-		CallerAgentID   string  `json:"callerAgentId"`
-		WorktreeName    string  `json:"worktreeName"`
+		RequestID      string  `json:"requestId"`
+		WorkspaceID    string  `json:"workspaceId"`
+		InitialPrompt  *string `json:"initialPrompt"`
+		MessageID      string  `json:"messageId"`
+		IdempotencyKey string  `json:"idempotencyKey"`
+		CallerAgentID  string  `json:"callerAgentId"`
+		WorktreeName   string  `json:"worktreeName"`
 		// Worktree is the structured intent: branch off a new branch, check out an existing one,
 		// or check out a change request. `worktreeName` is the simple form; this is the one the UI
 		// uses, and ignoring it meant every worktree agent landed on the default branch.
@@ -2978,8 +2989,8 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 				return
 			}
 		}
-		initialClientMessageID := normalizeClientMessageID(req.ClientMessageID)
-		mp.session.SetNextClientMessageID(initialClientMessageID)
+		initialOptimisticMessageID := normalizeOptimisticMessageID(req.MessageID)
+		mp.session.SetNextOptimisticMessageID(initialOptimisticMessageID)
 		createdImages := make([]pi.ImageContent, 0, len(req.Images))
 		for _, img := range req.Images {
 			if img.Data == "" {
@@ -3005,7 +3016,7 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 			})
 			return
 		}
-		s.appendSubmittedPromptRow(mp.recordSnapshot(), mp.session, initialClientMessageID, createdText)
+		s.appendSubmittedPromptRow(mp.recordSnapshot(), mp.session, initialOptimisticMessageID, createdText)
 		createdRecord := mp.mutateRecord(func(rec *store.AgentRecord) {
 			rec.LastStatus = resolveAgentStatus(rec.LastStatus, mp.session.Status())
 			rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
@@ -3038,7 +3049,6 @@ func (s *Server) handleSendAgentMessage(ctx context.Context, sink frameSink, raw
 		Text               string `json:"text"`
 		Prompt             string `json:"prompt"`
 		MessageID          string `json:"messageId"`
-		ClientMessageID    string `json:"clientMessageId"`
 		ActiveTurnBehavior string `json:"activeTurnBehavior"`
 		Images             []struct {
 			Data     string `json:"data"`
@@ -3051,12 +3061,9 @@ func (s *Server) handleSendAgentMessage(ctx context.Context, sink frameSink, raw
 	if text == "" {
 		text = req.Prompt
 	}
-	clientMsgID := req.MessageID
-	if clientMsgID == "" {
-		// A whitespace-only id is absent, not an id: two messages carrying " " would collide and one
-		// would be dropped as a duplicate of the other.
-		clientMsgID = resolveClientMessageID(req.ClientMessageID, newMessageID())
-	}
+	// A whitespace-only id is absent, not an id: two messages carrying " " would collide and one
+	// would be dropped as a duplicate of the other.
+	optimisticMessageID := resolveOptimisticMessageID(req.MessageID, newMessageID())
 
 	images := make([]pi.ImageContent, 0, len(req.Images))
 	for _, img := range req.Images {
@@ -3113,7 +3120,7 @@ func (s *Server) handleSendAgentMessage(ctx context.Context, sink frameSink, raw
 	if s.chief != nil {
 		s.chief.OnWebPromptSubmitted(mp.recordSnapshot(), text)
 	}
-	mp.session.SetNextClientMessageID(clientMsgID)
+	mp.session.SetNextOptimisticMessageID(optimisticMessageID)
 	// Node's steerOrReplaceActiveTurn returns {status:"inactive"} when the agent has no
 	// active turn, and the caller then starts a normal turn. Steering unconditionally
 	// would send `steer` to a provider whose turn already finished: pi accepts it as a
@@ -3167,7 +3174,7 @@ func (s *Server) handleSendAgentMessage(ctx context.Context, sink frameSink, raw
 	// that just sent it has to be able to fetch the timeline and find it. A command the provider
 	// answers itself already wrote its own row inside Prompt, and storeSubmittedPromptRow leaves that
 	// one alone — which is what keeps a rewind trigger off a message the provider never owned.
-	s.appendSubmittedPromptRow(mp.recordSnapshot(), mp.session, clientMsgID, text)
+	s.appendSubmittedPromptRow(mp.recordSnapshot(), mp.session, optimisticMessageID, text)
 
 	// A provider can accept the prompt and never start the turn. Without this wait the client shows
 	// "working" with no way to tell it apart from a hung agent, and the message appears to vanish.
@@ -3841,8 +3848,8 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 			// (the stream conformance test counts these) and move the client's copy from the row it
 			// submitted onto a second one. Timeline fetches pick the echo up through dedupe, so the
 			// client still ends up with the provider's message id.
-			if item, ok := ev["item"].(sdk.TimelineItem); ok && item.Type == "user_message" && item.ClientMessageID != "" {
-				if own := s.submittedPromptSeq(rec.ID, item.ClientMessageID); own != 0 && own != seq {
+			if item, ok := ev["item"].(sdk.TimelineItem); ok && item.Type == "user_message" && item.OptimisticMessageID != "" {
+				if own := s.submittedPromptSeq(rec.ID, item.OptimisticMessageID); own != 0 && own != seq {
 					break
 				}
 			}
@@ -4450,8 +4457,8 @@ func (s *Server) broadcastSessionMsg(msgType string, payload any) {
 	}
 
 	s.mu.Lock()
-	sinks := make([]frameSink, 0, len(s.clients))
-	for sink, handshaked := range s.clients {
+	sinks := make([]frameSink, 0, len(s.connections))
+	for sink, handshaked := range s.connections {
 		if !handshaked {
 			continue
 		}
@@ -5360,7 +5367,7 @@ func (s *Server) broadcastProjectRemoval(projectID string) {
 func (s *Server) broadcastDirectoryUpdate(msgType string, build func(includeSequence bool) map[string]any) {
 	var sequenced, plain []frameSink
 	s.mu.Lock()
-	for sink, handshaked := range s.clients {
+	for sink, handshaked := range s.connections {
 		if !handshaked {
 			continue
 		}
@@ -5572,17 +5579,45 @@ type ControlRequest struct {
 	Reason  string
 }
 
-// ControlRequests reports the channel a client's restart/stop ask arrives on.
+// ControlRequests reports the channel a client's restart/stop ask arrives on. Asks arrive oldest
+// first, and none is dropped because the owner has not read the one before it yet.
 func (s *Server) ControlRequests() <-chan ControlRequest { return s.controlRequests }
 
 // requestControl asks the process owner to restart or stop.
 //
-// Buffered with one slot and non-blocking: two clients pressing restart must not deadlock the
-// second one waiting for the owner to drain the first.
+// Every ask is kept, oldest first, and handed over in order: a restart pressed while another ask
+// was still waiting for the owner used to be dropped, so that client was told nothing and the
+// daemon kept running. Queueing rather than sending here keeps the client from waiting on the
+// owner.
 func (s *Server) requestControl(req ControlRequest) {
-	select {
-	case s.controlRequests <- req:
-	default:
+	s.controlMu.Lock()
+	s.controlQueue = append(s.controlQueue, req)
+	start := !s.controlDraining
+	s.controlDraining = true
+	s.controlMu.Unlock()
+	if start {
+		go s.deliverControlRequests()
+	}
+}
+
+// deliverControlRequests hands the queued asks to the process owner, one at a time, until none
+// is left. It waits for the owner, never for the client that asked.
+func (s *Server) deliverControlRequests() {
+	for {
+		s.controlMu.Lock()
+		if len(s.controlQueue) == 0 {
+			s.controlDraining = false
+			s.controlMu.Unlock()
+			return
+		}
+		req := s.controlQueue[0]
+		s.controlQueue = s.controlQueue[1:]
+		s.controlMu.Unlock()
+		select {
+		case s.controlRequests <- req:
+		case <-s.pollStop:
+			return
+		}
 	}
 }
 

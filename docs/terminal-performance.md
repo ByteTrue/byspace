@@ -15,7 +15,7 @@ pty (go-pty, in-process; internal/terminal/pty.go)
   → revision++, Backlog.Append, subscriber fan-out
   → per-sink sender goroutine + overflow gate (internal/server/ws_workspace.go)
   → binary frame [opcode:1][slot:1][payload] (internal/terminal/frames.go)
-  → web/src/client/daemon-client.ts → terminal-stream-router.ts
+  → web/src/daemon/daemon-connection.ts → terminal-stream-router.ts
   → TerminalStreamController → terminal-emulator-runtime.ts (xterm.write)
 ```
 
@@ -129,4 +129,4 @@ dedicated terminal-performance CI job or Windows performance gate today.
   terminal rendering for browser main-thread time. See
   [agent-stream-performance.md](agent-stream-performance.md) for that pipeline's budgets.
 - Relay-attached browser clients still pay client-side E2EE cost in
-  `web/src/client/daemon-client-relay-e2ee-transport.ts`.
+  `web/src/daemon/daemon-connection-relay-e2ee-transport.ts`.

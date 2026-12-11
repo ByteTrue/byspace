@@ -51,13 +51,7 @@ function findInterpolationMismatches(resource: unknown): string[] {
 }
 
 const appSourceRoot = join(__dirname, "..");
-const untranslatedConnectionErrors = [
-  "Daemon unavailable",
-  "Daemon client unavailable",
-  "Daemon client not available",
-  "Daemon client is disconnected",
-  "Host is not connected",
-] as const;
+const untranslatedConnectionErrors = ["Daemon unavailable", "Host is not connected"] as const;
 const untranslatedLocalFallbacks = [
   "No file found for ",
   "Unable to load pull request status",
@@ -422,8 +416,8 @@ describe("translation resources", () => {
     expect(en.common.errors.unableToSave).toBe("Unable to save");
     expect(en.common.errors.nameRequired).toBe("Name is required");
     expect(en.common.errors.daemonUnavailable).toBe("Daemon unavailable");
-    expect(en.common.errors.daemonClientUnavailable).toBe("Daemon client unavailable");
-    expect(en.common.errors.daemonClientDisconnected).toBe("Daemon client is disconnected");
+    expect(en.common.errors.daemonConnectionUnavailable).toBe("Daemon connection unavailable");
+    expect(en.common.errors.daemonConnectionDisconnected).toBe("Daemon connection is disconnected");
     expect(en.common.errors.noFileFound).toBe("No file found for {{token}}");
     expect(en.common.connectionStatus.online).toBe("Online");
     expect(en.common.connectionStatus.connecting).toBe("Connecting");

@@ -39,7 +39,7 @@ type, storage, and git metadata names retain their upstream `BySpace` spelling.
 ## Components at a glance
 
 - **Daemon:** Local server that spawns and manages agent processes and exposes the WebSocket API.
-- **App:** React web client (`web/`): browser, installed PWA, and the Local Web UI opened by the desktop tray host. The Expo app it replaced is retired, along with native mobile/WebView wrappers and the Electron desktop app.
+- **App:** React web app (`web/`): browser, installed PWA, and the Local Web UI the daemon serves and the tray opens. The Expo app it replaced is retired, along with native mobile/WebView wrappers and the Electron desktop app.
 - **CLI:** Terminal interface for agent workflows that can also start and manage the daemon.
 - **Relay:** Optional encrypted bridge for remote access without opening ports directly.
 
@@ -47,25 +47,31 @@ type, storage, and git metadata names retain their upstream `BySpace` spelling.
 
 ### `internal/` — The daemon
 
-The heart of BySpace. A Go process (`byspace serve`) that:
+The heart of BySpace. The running executable (`byspace`) that:
 
-- Listens for WebSocket connections from clients
+- Listens for WebSocket connections from the app, the CLI and the tray
 - Manages agent lifecycle (create, run, stop, resume, archive)
 - Streams agent output in real time via a timeline model
 - Provides agent-to-agent tools through the bundled `byspace` skill and CLI
 - Optionally connects outbound to a relay for remote access
-- Optionally serves the browser web client from the same HTTP server (self-hosting guide: [public-docs/web-ui.md](../public-docs/web-ui.md))
+- Always serves its embedded web interface from the same HTTP server (self-hosting guide: [public-docs/web-ui.md](../public-docs/web-ui.md))
+- Shows a tray on a desktop session; a machine without one runs the same daemon with nothing to click
 
-Layout: `internal/server/` owns the WebSocket API and session loop, `internal/agent/` the provider drivers, `internal/workspace/` git and files, `internal/terminal/`, `internal/schedule/`, `internal/relay/`, `internal/webui/` (embedded client assets).
+Starting never opens that interface: `byspace web [link]` and the tray's "Open interface" do. A second launch for the same home reports the running daemon's pid and address and exits.
+
+Layout: `internal/server/` owns the WebSocket API and session loop, `internal/agent/` the provider drivers, `internal/workspace/` git and files, `internal/terminal/`, `internal/schedule/`, `internal/relay/`, `internal/tray/` the tray and its menu, `internal/webui/` (embedded web interface assets).
 
 **Restart and stop belong to the process owner.** `restart_server_request` and
-`shutdown_server_request` are acknowledged with a status frame, then handed out of the server: a
-server cannot restart itself. `byspace serve` respawns itself with the flags it was given, or exits
-for the service manager to restart when `daemon install-service` owns it; the desktop app relaunches
-the app. `byspace daemon restart` and `daemon stop` ask over this RPC first and fall back to
-signalling the pid only when nothing acks, because the process holding the daemon port is often
-`byspace tray`, which no `serve` process identity matches. A stop for a desktop-hosted daemon quits
-the app: nothing else can keep its supervisor from starting the daemon again.
+`shutdown_server_request` are acknowledged with a status frame, then queued to the process that
+owns the daemon: a server cannot restart itself. The owner stops serving, drops the pid lock and,
+for a restart, spawns its replacement with the flags it was given — or exits for the service manager
+to restart when one owns it. Every ask is kept and handed over in order, so a restart pressed while
+another ask is waiting is never dropped. An explicit restart is immediate. A restart an install or a
+configuration reload left pending is handed to the owner by the idle watcher
+(`internal/server/update_watcher.go`) once nothing has been busy for the settle window.
+`byspace daemon restart` and `daemon stop` ask over this RPC first and fall back to signalling the
+pid only when nothing acks; the pid is matched to the executable the lock recorded, never to a
+command line.
 
 Project identity is daemon-global rather than session-owned. After registry bootstrap, the daemon's
 project Git observer keeps one non-recursive watch on each lexically equivalent active project root
@@ -107,19 +113,19 @@ The source of truth for WebSocket messages, binary frame codecs, endpoint parsin
 agent timeline types, provider config schemas, and other values shared by the daemon
 and web client.
 
-### `web/src/client` — Daemon client library and E2EE transport
+### `web/src/daemon` — Daemon connection layer and E2EE transport
 
-Owns the low-level daemon WebSocket driver (`web/src/client/daemon-client.ts`), the E2EE relay channel primitives (`web/src/client/e2ee/`),
-and the higher-level `BySpaceClient` facade (`web/src/client/index.ts`).
+Owns the low-level daemon WebSocket driver (`web/src/daemon/daemon-connection.ts`), the E2EE relay channel primitives (`web/src/daemon/e2ee/`),
+and the higher-level `BySpaceConnection` facade (`web/src/daemon/index.ts`).
 
 `BySpaceApi` is the capability-only boundary over workspaces, agents, terminals, providers, and config.
-`BySpaceClient` adds connection lifecycle. App plugin surfaces borrow an API over their selected
-host's client; plugin subprocesses use the same facade over a host-owned IPC transport. Protocol capability ownership and subscription lifetimes follow
+`BySpaceConnection` adds connection lifecycle. App plugin surfaces borrow an API over their selected
+host's connection; plugin subprocesses use the same facade over a host-owned IPC transport. Protocol capability ownership and subscription lifetimes follow
 [the client contract](protocol-compatibility.md#client-capability-ownership).
 
-### `web` — Web client
+### `web` — Web app
 
-React, Vite, and shadcn/ui client that connects to one or more daemons. `web/src` is one tree with a
+React, Vite, and shadcn/ui app that connects to one or more daemons. `web/src` is one tree with a
 single `@/` alias and three directory roles: `ui/` is vendored shadcn (`npx shadcn add` writes here,
 never restyled), `platform/` is the web stand-ins for the React Native and Expo APIs the app was
 ported from, and every other directory is a feature. `ui/` and `platform/` may import only npm
@@ -212,38 +218,36 @@ The hosted worker also has a `RelayMeter` Durable Object bound as `RELAY_METER`.
 
 This meter is per Worker namespace: production and beta have independent counters, and other DO consumers are outside it. It observes usage rather than enforcing a quota. Cloudflare's account quota remains the hard platform limit; hibernation, daemon stream coalescing, and data-socket lifecycle keep ordinary usage below it. Self-hosted relays do not enable this Cloudflare-specific meter.
 
-There is one Worker build (`workers/relay`). Client-side E2EE primitives live in `web/src/client/e2ee/`. See [protocol-compatibility.md](protocol-compatibility.md) for the wire contract.
+There is one Worker build (`workers/relay`). Client-side E2EE primitives live in `web/src/daemon/e2ee/`. See [protocol-compatibility.md](protocol-compatibility.md) for the wire contract.
 
 See [SECURITY.md](../SECURITY.md) for the full threat model.
 
 ## WebSocket protocol
 
-All clients speak the same WebSocket protocol over a single connection that mixes JSON text frames and a small binary framing for terminal streams. Schemas live in `web/src/protocol/messages.ts`.
+Every door — the app, the CLI, the tray — speaks the same WebSocket protocol over a single connection that mixes JSON text frames and a small binary framing for terminal streams. Schemas live in `web/src/protocol/messages.ts`.
 
 **Handshake:**
 
 ```
-Client → Server:  WSHelloMessage {
+Connection → Daemon:  WSHelloMessage {
                     type: "hello",
-                    clientId,
-                    clientType: "mobile" | "browser" | "cli",
+                    connectionId,
                     protocolVersion,
                     appVersion?,
-                    capabilities?: { pushNotifications?, browser_host?, ... },
                   }
-Server → Client:  status message with payload { status: "server_info",
-                    serverId, hostname, version, capabilities?, features }
+Daemon → Connection:  status message with payload { status: "server_info",
+                    serverId, hostname, version, features }
 ```
 
-There is no dedicated welcome message; the server emits a `status` session message after accepting the hello, then begins streaming. The session stores client capabilities from the hello and rehydrates them on reconnect, so the wire boundary can ask one question: `session.supports(...)`.
+There is no dedicated welcome message; the daemon emits a `status` session message after accepting the hello, then begins streaming. A hello that names no connection is refused: `connectionId` is the one identity the protocol carries.
 
 **Top-level WS envelopes** are `hello`, `ping`/`pong`, and `session` (which wraps the rich union of session messages).
 
 Session messages are dispatched concurrently, the way Node's `void dispatchSessionMessage(...)` does: the read loop must not await a handler, or one slow RPC delays every frame behind it. A `send_agent_message` used to sit ~950ms behind a `checkout_pr_status` plus two provider snapshots. The exceptions are the messages that register socket-scoped state (`file.upload.request` before its binary chunks, and the terminal/file/diff/timeline subscriptions); those run inline because the next frame depends on the registration.
 
-Client liveness checks use the top-level JSON `ping`/`pong` envelope, not a session RPC or RFC6455 control ping. Current clients ping every 10 seconds, beginning one interval after connecting. The first ping claims an application-ownership lease for that physical socket, all later inbound activity renews it, and the daemon forcibly terminates the socket if the lease expires. A raw socket that never sends an application ping never enters this lease and is not closed for omitting one. Session RPC timeouts are operation failures and must not be treated as proof that the socket is dead.
+Connection liveness checks use the top-level JSON `ping`/`pong` envelope, not a session RPC or RFC6455 control ping. Connections ping every 10 seconds, beginning one interval after connecting. The first ping claims an application-ownership lease for that physical socket, all later inbound activity renews it, and the daemon forcibly terminates the socket if the lease expires. A raw socket that never sends an application ping never enters this lease and is not closed for omitting one. Session RPC timeouts are operation failures and must not be treated as proof that the socket is dead.
 
-Every physical send path enforces an 8 MiB outbound high-water mark, including JSON broadcasts, binary terminal frames, and the encrypted relay adapter's asynchronous queue. This sits above the terminal stream's 4 MiB soft backpressure threshold, leaving room for snapshot catch-up before the hard cutoff. JSON is serialized once per broadcast after sockets already at the limit are removed, then its exact byte length is checked for every remaining socket. A frame that would cross the limit is not sent; that physical socket is forcibly terminated without disturbing other sockets attached to the same logical session. Multiple tabs and simultaneous direct and relay paths may legitimately share a client id.
+Every physical send path enforces an 8 MiB outbound high-water mark, including JSON broadcasts, binary terminal frames, and the encrypted relay adapter's asynchronous queue. This sits above the terminal stream's 4 MiB soft backpressure threshold, leaving room for snapshot catch-up before the hard cutoff. JSON is serialized once per broadcast after sockets already at the limit are removed, then its exact byte length is checked for every remaining socket. A frame that would cross the limit is not sent; that physical socket is forcibly terminated without disturbing other sockets attached to the same logical session. Multiple tabs and simultaneous direct and relay paths may legitimately share a connection id.
 
 Client session RPC waits default to 60s so slow relay or mobile networks do not turn a live but delayed daemon response into a false operation failure. Keep connect timeouts, app-level grace windows, explicit diagnostic latency probes, liveness ping timers, and genuinely long-running RPCs separate from this default.
 
@@ -286,7 +290,7 @@ Terminal PTY size is last-interacting-client-wins. A client claims the PTY size 
 
 There is also a separate file-transfer binary frame format in the same directory, used for download/upload streams.
 
-Diff revisions use the same binary channel: `Begin (0x30)` carries the revision, comparison and entry list as JSON, `Bodies (0x31)` carries only the files whose identity changed, and `End (0x32)` carries the budgets and error. `web/src/client/diff-frame-assembler.ts` folds them into the same payload the JSON `checkout_diff_update` used to carry, retaining the bodies a revision did not resend.
+Diff revisions use the same binary channel: `Begin (0x30)` carries the revision, comparison and entry list as JSON, `Bodies (0x31)` carries only the files whose identity changed, and `End (0x32)` carries the budgets and error. `web/src/daemon/diff-frame-assembler.ts` folds them into the same payload the JSON `checkout_diff_update` used to carry, retaining the bodies a revision did not resend.
 File downloads keep the existing `FileBegin`/`FileChunk`/`FileEnd` framing and stream 256 KiB chunks
 from one stable file handle. Each transfer awaits completion of its own physical WebSocket send before
 reading the next chunk; it is scoped to the requesting physical socket and does not queue unrelated

@@ -91,6 +91,8 @@ jobs:
           scripts/config-schema.test.mjs
           scripts/terminal-hook-providers.test.mjs
           scripts/web-layout.test.mjs
+          scripts/lifecycle-ownership.test.mjs
+          scripts/lifecycle-entrypoints.test.mjs
           scripts/e2e-runnable.test.mjs
           scripts/vitest-related-unit.test.mjs
 
@@ -229,6 +231,14 @@ jobs:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+
+      # The suite above runs against a binary that embeds no interface, so the test proving the
+      # daemon serves what it embeds has nothing to assert there. This exports the bundle into the
+      # binary and runs that one test for real.
+      - name: Check the daemon serves the interface it embeds
+        run: |
+          npm run build:daemon-web-ui
+          go test ./internal/cli -run TestTheDaemonServesTheInterfaceItEmbeds -count=1
 
       # workers/relay is behind a js/wasm build tag, so go test ./... never sees
       # it. Compiling it here is what keeps a broken Worker from reaching main:

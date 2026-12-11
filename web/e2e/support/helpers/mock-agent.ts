@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { seedWorkspace, type SeedDaemonClient } from "./seed-client";
+import { seedWorkspace, type SeedDaemonConnection } from "./seed-connection";
 import { getServerId } from "./server-id";
 import { buildHostAgentDetailRoute } from "../../../src/utils/host-routes";
 
@@ -7,7 +7,7 @@ export interface MockAgentWorkspace {
   agentId: string;
   workspaceId: string;
   cwd: string;
-  client: SeedDaemonClient;
+  connection: SeedDaemonConnection;
   cleanup(): Promise<void>;
 }
 
@@ -36,7 +36,7 @@ export async function seedMockAgentWorkspace(
     port: options.port,
   });
   try {
-    const agent = await workspace.client.createAgent({
+    const agent = await workspace.connection.createAgent({
       provider: "mock",
       cwd: workspace.repoPath,
       workspaceId: workspace.workspaceId,
@@ -50,7 +50,7 @@ export async function seedMockAgentWorkspace(
       agentId: agent.id,
       workspaceId: workspace.workspaceId,
       cwd: workspace.repoPath,
-      client: workspace.client,
+      connection: workspace.connection,
       cleanup: workspace.cleanup,
     };
   } catch (error) {
@@ -64,7 +64,7 @@ export async function seedRunningMockAgentWorkspace(
 ): Promise<MockAgentWorkspace> {
   const agent = await seedMockAgentWorkspace(options);
   try {
-    await agent.client.waitForAgentUpsert(
+    await agent.connection.waitForAgentUpsert(
       agent.agentId,
       (snapshot) => snapshot.status === "running",
       15_000,

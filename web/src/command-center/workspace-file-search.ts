@@ -57,13 +57,14 @@ export function useWorkspaceFileSearch(input: { enabled: boolean; query: string 
   const serverId = selection?.serverId ?? null;
   const workspaceId = selection?.workspaceId ?? null;
   const cwd = useWorkspaceDirectory(serverId, workspaceId);
-  const client = useSessionStore((state) =>
-    serverId ? (state.sessions[serverId]?.client ?? null) : null,
+  const connection = useSessionStore((state) =>
+    serverId ? (state.sessions[serverId]?.connection ?? null) : null,
   );
   const [state, setState] = useState<WorkspaceFileSearchState>(EMPTY_STATE);
   const sourceKey = useMemo(
-    () => (serverId && workspaceId && cwd && client ? `${serverId}\0${workspaceId}\0${cwd}` : null),
-    [client, cwd, serverId, workspaceId],
+    () =>
+      serverId && workspaceId && cwd && connection ? `${serverId}\0${workspaceId}\0${cwd}` : null,
+    [connection, cwd, serverId, workspaceId],
   );
   const requestKey = useMemo(
     () => (input.enabled && sourceKey ? `${sourceKey}\0${input.query}` : null),
@@ -71,11 +72,11 @@ export function useWorkspaceFileSearch(input: { enabled: boolean; query: string 
   );
 
   useEffect(() => {
-    if (!requestKey || !client || !cwd) {
+    if (!requestKey || !connection || !cwd) {
       setState(EMPTY_STATE);
       return;
     }
-    const activeClient = client;
+    const activeConnection = connection;
     const activeCwd = cwd;
 
     let cancelled = false;
@@ -88,7 +89,7 @@ export function useWorkspaceFileSearch(input: { enabled: boolean; query: string 
     }));
     async function search(): Promise<void> {
       try {
-        const payload = await activeClient.getDirectorySuggestions({
+        const payload = await activeConnection.getDirectorySuggestions({
           cwd: activeCwd,
           query: input.query,
           includeFiles: true,
@@ -122,7 +123,7 @@ export function useWorkspaceFileSearch(input: { enabled: boolean; query: string 
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [client, cwd, input.query, requestKey, sourceKey]);
+  }, [connection, cwd, input.query, requestKey, sourceKey]);
 
   const openFile = useCallback(
     (path: string) => {

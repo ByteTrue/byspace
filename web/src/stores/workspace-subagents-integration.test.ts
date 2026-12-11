@@ -1,4 +1,4 @@
-import type { DaemonClient } from "@/client/daemon-client";
+import type { DaemonConnection } from "@/daemon/daemon-connection";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   buildWorkspaceTabSnapshot,
@@ -80,7 +80,7 @@ function makeAgent(input: Partial<Agent> & Pick<Agent, "id">): Agent {
 }
 
 function initializeAgents(agents: Agent[]): void {
-  useSessionStore.getState().initializeSession(SERVER_ID, null as unknown as DaemonClient);
+  useSessionStore.getState().initializeSession(SERVER_ID, null as unknown as DaemonConnection);
   useSessionStore
     .getState()
     .setAgents(SERVER_ID, new Map(agents.map((agent) => [agent.id, agent])));

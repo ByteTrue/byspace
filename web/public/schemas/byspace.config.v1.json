@@ -340,6 +340,36 @@
             }
           },
           "additionalProperties": false
+        },
+        "update": {
+          "type": "object",
+          "properties": {
+            "autoCheck": {
+              "type": "boolean"
+            },
+            "autoDownload": {
+              "type": "boolean"
+            },
+            "idleAutoRestart": {
+              "type": "boolean"
+            },
+            "checkIntervalMinutes": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            }
+          },
+          "additionalProperties": false
+        },
+        "keepAwake": {
+          "type": "string",
+          "enum": [
+            "off",
+            "system",
+            "display"
+          ]
+        },
+        "startAtLogin": {
+          "type": "boolean"
         }
       },
       "additionalProperties": false

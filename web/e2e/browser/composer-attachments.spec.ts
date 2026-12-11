@@ -33,7 +33,7 @@ import {
   waitForSidebarHydration,
   switchWorkspaceViaSidebar,
 } from "../support/helpers/workspace-ui";
-import { seedWorkspace } from "../support/helpers/seed-client";
+import { seedWorkspace } from "../support/helpers/seed-connection";
 import { canCreateGithubFixtures, createTempGithubRepo } from "../support/helpers/github-fixtures";
 import { getServerId } from "../support/helpers/server-id";
 import { openFileExplorer } from "../support/helpers/file-explorer";

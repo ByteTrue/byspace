@@ -12,16 +12,18 @@ import "encoding/json"
 // (user_message, assistant_message, reasoning, tool_call).
 // Mirrors AgentTimelineItem in packages/server/src/server/agent/agent-sdk-types.ts.
 type TimelineItem struct {
-	Type            string `json:"type"`
-	Text            string `json:"text,omitempty"`
-	DurationMs      *int64 `json:"durationMs,omitempty"`
-	MessageID       string `json:"messageId,omitempty"`
-	ClientMessageID string `json:"clientMessageId,omitempty"`
-	CallID          string `json:"callId,omitempty"`
-	Name            string `json:"name,omitempty"`
-	Status          string `json:"status,omitempty"`
-	Detail          any    `json:"detail,omitempty"`
-	Error           any    `json:"error,omitempty"`
+	Type       string `json:"type"`
+	Text       string `json:"text,omitempty"`
+	DurationMs *int64 `json:"durationMs,omitempty"`
+	MessageID  string `json:"messageId,omitempty"`
+	// The identity the connection gave its optimistic message; on the wire it is
+	// optimisticMessageId, next to the row's own messageId.
+	OptimisticMessageID string `json:"optimisticMessageId,omitempty"`
+	CallID              string `json:"callId,omitempty"`
+	Name                string `json:"name,omitempty"`
+	Status              string `json:"status,omitempty"`
+	Detail              any    `json:"detail,omitempty"`
+	Error               any    `json:"error,omitempty"`
 	// Level and Message are the notification item's fields. The protocol's notification schema requires both, and
 	// a notification without them fails validation — which drops the whole timeline response, not just that item.
 	// Message doubles as the `error` item's text.
@@ -128,8 +130,8 @@ func (i TimelineItem) MarshalJSON() ([]byte, error) {
 	if i.MessageID != "" {
 		item["messageId"] = i.MessageID
 	}
-	if i.ClientMessageID != "" {
-		item["clientMessageId"] = i.ClientMessageID
+	if i.OptimisticMessageID != "" {
+		item["optimisticMessageId"] = i.OptimisticMessageID
 	}
 	return json.Marshal(item)
 }

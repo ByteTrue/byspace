@@ -9,7 +9,7 @@ import { describe, expect, it } from "vitest";
  * in the UI (i18next returns the key itself). That failure mode survived in
  * production twice before this test existed: the whole `settings.host.network.*`
  * section rendered raw keys because the resources nest one level deeper
- * (`settings.host.daemon.network.*`), and `composer.errors.daemonClientDisconnected`
+ * (`settings.host.daemon.network.*`), and `composer.errors.daemonConnectionDisconnected`
  * was referenced without an entry in that block.
  *
  * The scanner is intentionally simple: it walks the en.ts resource tree by

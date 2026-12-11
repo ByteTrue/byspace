@@ -85,7 +85,7 @@ func TestStreamFramesAreCoalesced(t *testing.T) {
 	}
 	defer ws.CloseNow()
 
-	if err := ws.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","clientId":"frame-rate","protocolVersion":1}`)); err != nil {
+	if err := ws.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","connectionId":"frame-rate","protocolVersion":1}`)); err != nil {
 		t.Fatal(err)
 	}
 	readUntilSessionType(t, ctx, ws, "status", "server_info")
@@ -93,10 +93,10 @@ func TestStreamFramesAreCoalesced(t *testing.T) {
 	createReq, _ := json.Marshal(map[string]any{
 		"type": "session",
 		"message": map[string]any{
-			"type":            "create_agent_request",
-			"requestId":       "fr_create",
-			"clientMessageId": "client-msg-frame-rate",
-			"config":          map[string]any{"provider": "pi", "cwd": workDir},
+			"type":      "create_agent_request",
+			"requestId": "fr_create",
+			"messageId": "client-msg-frame-rate",
+			"config":    map[string]any{"provider": "pi", "cwd": workDir},
 		},
 	})
 	if err := ws.Write(ctx, websocket.MessageText, createReq); err != nil {

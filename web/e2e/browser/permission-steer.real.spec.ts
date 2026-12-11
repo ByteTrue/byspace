@@ -5,9 +5,9 @@ import { expect, test } from "../support/fixtures";
 import { submitMessage } from "../support/helpers/composer";
 import { waitForPermissionPrompt } from "../support/helpers/permissions";
 import { cleanupRewindFlow, type AgentHandle, launchAgent } from "../support/helpers/rewind-flow";
-import type { SeedDaemonClient } from "../support/helpers/seed-client";
+import type { SeedDaemonConnection } from "../support/helpers/seed-connection";
 
-interface TimelineClient extends SeedDaemonClient {
+interface TimelineConnection extends SeedDaemonConnection {
   fetchAgentTimeline(
     agentId: string,
     options: { direction: "tail"; projection: "projected"; limit: number },
@@ -77,14 +77,14 @@ test.describe("composer steer supersedes plan approval", () => {
 
         await submitMessage(page, scenario.steerPrompt);
         await expect(pendingPlan).toHaveCount(0, { timeout: 30_000 });
-        const timelineClient = handle.client as TimelineClient;
+        const timelineConnection = handle.connection as TimelineConnection;
         const canonicalTimelinePath = testInfo.outputPath(
           `${scenario.provider}-canonical-after-steer.json`,
         );
         writeFileSync(
           canonicalTimelinePath,
           JSON.stringify(
-            await timelineClient.fetchAgentTimeline(handle.agentId, {
+            await timelineConnection.fetchAgentTimeline(handle.agentId, {
               direction: "tail",
               projection: "projected",
               limit: 200,

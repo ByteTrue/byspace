@@ -1,8 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import type { DaemonClient } from "@/client/daemon-client";
+import type { DaemonConnection } from "@/daemon/daemon-connection";
 import { useRetainedPanelActive } from "@/widgets/retained-panel";
-import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
+import { useHostRuntimeConnection, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { agentCommandsQueryKey, type AgentCommandsDraftConfig } from "@/hooks/agent-commands-query";
 
 const DRAFT_COMMANDS_STALE_TIME = Number.POSITIVE_INFINITY;
@@ -22,22 +22,22 @@ interface ListAgentCommandsOptions {
   draftConfig?: DraftCommandConfig;
 }
 
-export interface AgentCommandsClient {
-  listCommands(options: ListAgentCommandsOptions): ReturnType<DaemonClient["listCommands"]>;
+export interface AgentCommandsConnection {
+  listCommands(options: ListAgentCommandsOptions): ReturnType<DaemonConnection["listCommands"]>;
 }
 
 // The daemon answers list_commands with this message when the agent exists but its
 // provider has no command list (mock sessions, CLIs without slash commands). That is
 // a legitimate empty result, not a lookup failure: throwing would flip the composer
-// autocomplete into its error placeholder and hide the always-available client commands.
+// autocomplete into its error placeholder and hide the always-available app commands.
 const UNSUPPORTED_COMMANDS_LISTING_PATTERN = /does not support listing commands/i;
 
 export async function fetchAgentCommands(input: {
-  client: AgentCommandsClient;
+  connection: AgentCommandsConnection;
   agentId: string;
   draftConfig?: DraftCommandConfig;
 }): Promise<AgentSlashCommand[]> {
-  const response = await input.client.listCommands({
+  const response = await input.connection.listCommands({
     agentId: input.agentId,
     draftConfig: input.draftConfig,
   });
@@ -62,14 +62,14 @@ interface UseAgentCommandsQueryOptions {
 
 export function resolveAgentCommandsQueryEnabled(input: {
   enabled: boolean;
-  hasClient: boolean;
+  hasConnection: boolean;
   isConnected: boolean;
   agentId: string;
   draftConfig?: DraftCommandConfig;
 }): boolean {
   if (
     !input.enabled ||
-    !input.hasClient ||
+    !input.hasConnection ||
     !input.isConnected ||
     (!input.agentId && !input.draftConfig)
   ) {
@@ -90,20 +90,20 @@ export function useAgentCommandsQuery({
   const { t } = useTranslation();
   const retainedPanelActive = useRetainedPanelActive();
   const queryEnabled = enabled && retainedPanelActive;
-  const client = useHostRuntimeClient(serverId);
+  const connection = useHostRuntimeConnection(serverId);
   const isConnected = useHostRuntimeIsConnected(serverId);
 
   const query = useQuery({
     queryKey: agentCommandsQueryKey({ serverId, agentId, draftConfig }),
     queryFn: async () => {
-      if (!client) {
-        throw new Error(t("common.errors.daemonClientUnavailable"));
+      if (!connection) {
+        throw new Error(t("common.errors.daemonConnectionUnavailable"));
       }
-      return fetchAgentCommands({ client, agentId, draftConfig });
+      return fetchAgentCommands({ connection, agentId, draftConfig });
     },
     enabled: resolveAgentCommandsQueryEnabled({
       enabled: queryEnabled,
-      hasClient: !!client,
+      hasConnection: !!connection,
       isConnected,
       agentId,
       draftConfig,

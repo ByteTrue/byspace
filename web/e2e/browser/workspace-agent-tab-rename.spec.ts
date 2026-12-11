@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { test, expect, type Page } from "../support/fixtures";
-import { seedWorkspace, type SeedDaemonClient } from "../support/helpers/seed-client";
+import { seedWorkspace, type SeedDaemonConnection } from "../support/helpers/seed-connection";
 import { createMockIdleAgent, expectWorkspaceTabVisible } from "../support/helpers/archive-tab";
 import { waitForWorkspaceTabsVisible } from "../support/helpers/workspace-tabs";
 import { buildHostAgentDetailRoute } from "@/utils/host-routes";
@@ -17,8 +17,11 @@ async function openAgentInWorkspace(page: Page, agent: { id: string; workspaceId
   await expectWorkspaceTabVisible(page, agent.id);
 }
 
-async function fetchAgentTitle(client: SeedDaemonClient, agentId: string): Promise<string | null> {
-  const result = await client.fetchAgents({ scope: "active" });
+async function fetchAgentTitle(
+  connection: SeedDaemonConnection,
+  agentId: string,
+): Promise<string | null> {
+  const result = await connection.fetchAgents({ scope: "active" });
   return result.entries.find((entry) => entry.agent.id === agentId)?.agent.title ?? null;
 }
 
@@ -32,7 +35,7 @@ test.describe("Workspace agent tab rename", () => {
 
     try {
       const initialTitle = `agent-rename-${randomUUID().slice(0, 8)}`;
-      const agent = await createMockIdleAgent(workspace.client, {
+      const agent = await createMockIdleAgent(workspace.connection, {
         cwd: workspace.repoPath,
         workspaceId: workspace.workspaceId,
         title: initialTitle,
@@ -62,7 +65,7 @@ test.describe("Workspace agent tab rename", () => {
 
       await expect(input).toHaveCount(0, { timeout: 15_000 });
       await expect(tab).toContainText(renamed, { timeout: 15_000 });
-      await expect.poll(() => fetchAgentTitle(workspace.client, agent.id)).toBe(renamed);
+      await expect.poll(() => fetchAgentTitle(workspace.connection, agent.id)).toBe(renamed);
     } finally {
       await workspace.cleanup();
     }

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
-import type { AgentTimelinePromptIndexPayload } from "@/client/daemon-client";
+import type { AgentTimelinePromptIndexPayload } from "@/daemon/daemon-connection";
 import { useStableEvent } from "@/lib/use-stable-event";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { planTimelinePromptJump } from "@/timeline/timeline-sync-plan";
@@ -70,12 +70,12 @@ export function useChatOutline({
       return;
     }
     setIndex(null);
-    const client = getHostRuntimeStore().getClient(serverId);
-    if (!client) return;
+    const connection = getHostRuntimeStore().getDaemonConnection(serverId);
+    if (!connection) return;
     let active = true;
     const refresh = () => {
       const requestId = ++nextIndexRequestIdRef.current;
-      void client
+      void connection
         .listAgentTimelinePrompts(agentId)
         .then((payload) => {
           if (
@@ -90,7 +90,7 @@ export function useChatOutline({
         .catch(() => undefined);
     };
     refresh();
-    const unsubscribe = client.on("agent_stream", (message) => {
+    const unsubscribe = connection.on("agent_stream", (message) => {
       if (
         message.type === "agent_stream" &&
         message.payload.agentId === agentId &&

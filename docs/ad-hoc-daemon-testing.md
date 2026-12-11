@@ -2,11 +2,11 @@
 
 Reproduce daemon behaviour in an isolated test server without touching the main daemon on port 6777.
 
-**Do not spawn a real daemon to reproduce something.** `byspace daemon start --home <tmp> --port <n>` is not actually isolated: it ends up binding the default listen address, so the developer's supervisor on 6777 crash-loops on `EADDRINUSE`, the temporary daemon takes over the port, the app shows empty data under a new server id, and the two `byspace.pid` files describe each other. Recovering means killing the interloper first so the real supervisor can reclaim the port; nothing is deleted, but it looks like data loss. Use an in-process Go test server, or a Vitest run, instead.
+**Do not spawn a real daemon to reproduce something.** `byspace daemon start --home <tmp>` is not actually isolated: without `--addr` it resolves the packaged listen address `127.0.0.1:6777`, so it either refuses against the daemon that already owns that port or takes the production port for a throwaway home. A second instance only reports the daemon that owns a home — nothing heals or takes one over — so the app then shows empty data under a new server id until you stop the interloper yourself. Nothing is deleted, but it looks like data loss. Use an in-process Go test server, or a Vitest run, instead.
 
 The ban is on that ad-hoc spawn, not on running a daemon. When the thing under test only exists in a real daemon — a provider binary answering, a model call failing, the browser conformance audit — run the dev daemon: `npm run dev:daemon` binds `127.0.0.1:6778` with `BYSPACE_HOME` at `.dev/byspace-home`, so it cannot collide with 6777. Drive it with `npm run cli -- run/logs/ls/inspect` and stop it when done. See [docs/development.md](development.md#running-the-dev-server).
 
-The in-process server is for test code only. A product daemon starts through the CLI (`byspace serve`, or the supervisor that `daemon start` installs), never by constructing a `Server` directly.
+The in-process server is for test code only. A product daemon is the executable itself — `byspace`, or `byspace daemon start` to make sure one is running — never a `Server` constructed directly.
 
 ## Multiple daemons and the browser (end-to-end)
 
@@ -19,8 +19,8 @@ Run it locally without touching 6777. Build the binary first (`go build -o .dev/
 ./.dev/bin/byspace.exe relay --addr 127.0.0.1:8791 &
 
 # two daemons, each with its own home and port, both pointed at that relay
-./.dev/bin/byspace.exe serve --addr 127.0.0.1:8792 --home "$TEMP/v2a" --relay ws://127.0.0.1:8791/ws &
-./.dev/bin/byspace.exe serve --addr 127.0.0.1:8793 --home "$TEMP/v2b" --relay ws://127.0.0.1:8791/ws &
+./.dev/bin/byspace.exe --addr 127.0.0.1:8792 --home "$TEMP/v2a" --relay ws://127.0.0.1:8791/ws &
+./.dev/bin/byspace.exe --addr 127.0.0.1:8793 --home "$TEMP/v2b" --relay ws://127.0.0.1:8791/ws &
 
 # the web app, pointed at daemon A
 BYSPACE_LISTEN=127.0.0.1:8792 npm run dev:app &
@@ -30,18 +30,18 @@ Drive the browser with the Playwright MCP server. The form fields carry `data-te
 
 Two rules that keep this off the production home:
 
-- **Every daemon gets its own `--home` under a temp dir and a port that is not 6777 or 6778.** `serve --addr` takes the address explicitly; `daemon start` does not, which is the spawn this doc bans.
+- **Every daemon gets its own `--home` under a temp dir and a port that is not 6777 or 6778.** The root command takes `--addr` explicitly and `daemon start` forwards it, but `daemon start` is still the spawn this doc bans: launch the executable directly, so the daemon you started is one you can see and stop.
 - **Do not run `byspace pair`, `onboard`, or any CLI command that resolves a home without pointing it at the temp home.** A command that cannot reach its `--addr` falls back to reading a home, and `--home` unset resolves to `~/.byspace`. That is how `pair` once booted the production home. To get a second daemon's pairing link, read `server-id` and `daemon-keypair.json` from its temp home directly, or pass `--home "$TEMP/v2b"`.
 
 Stop the daemons and the web app when done and remove the temp homes. Confirm 6777 is still the production PID before and after.
 
 ### The relay handshake the browser actually performs
 
-`scripts/e2e-relay-client-check.mjs` drives the shipped TypeScript relay channel (`web/src/client/e2ee`) against a real daemon through a real relay. Run it after changing anything in the e2ee handshake, the relay auth path, or the binary-frame gates:
+`scripts/e2e-relay-client-check.mjs` drives the shipped TypeScript relay channel (`web/src/daemon/e2ee`) against a real daemon through a real relay. Run it after changing anything in the e2ee handshake, the relay auth path, or the binary-frame gates:
 
 ```bash
 BYSPACE_HOME=$TEMP/v2a ./.dev/bin/byspace.exe relay --addr 127.0.0.1:8791 &
-BYSPACE_HOME=$TEMP/v2a ./.dev/bin/byspace.exe serve --addr 127.0.0.1:8792 --home $TEMP/v2a --relay ws://127.0.0.1:8791/ws &
+BYSPACE_HOME=$TEMP/v2a ./.dev/bin/byspace.exe --addr 127.0.0.1:8792 --home $TEMP/v2a --relay ws://127.0.0.1:8791/ws &
 printf 'pw\npw\n' | ./.dev/bin/byspace.exe daemon set-password --addr 127.0.0.1:8792
 E2E_HOME=$TEMP/v2a E2E_PASSWORD=pw node scripts/e2e-relay-client-check.mjs
 ```
@@ -50,7 +50,7 @@ It checks two things a Go test cannot see. First, the daemon's per-session e2ee 
 
 Use a fresh `connectionId` per run (the script does, from a timestamp). A reused one lets a socket left over from an earlier run receive frames meant for this one, which looks like a decryption failure.
 
-`scripts/e2e-host-replica-check.mjs` covers the other half: start one daemon (`./.dev/bin/byspace.exe serve --addr 127.0.0.1:8792 --home $TEMP/h`) and run it with no relay. It drives `hosts.sync.exchange` through `web/src/client/daemon-client.ts` against that daemon and checks the record round trip: write, read back, delete leaving a tombstone, a record carrying a password refused, a carried record merged in from another replica, and the 256 KB cap. Run it after changing anything in `internal/hostsync` or the sync RPC.
+`scripts/e2e-host-replica-check.mjs` covers the other half: start one daemon (`./.dev/bin/byspace.exe --addr 127.0.0.1:8792 --home $TEMP/h`) and run it with no relay. It drives `hosts.sync.exchange` through `web/src/daemon/daemon-connection.ts` against that daemon and checks the record round trip: write, read back, delete leaving a tombstone, a record carrying a password refused, a carried record merged in from another replica, and the 256 KB cap. Run it after changing anything in `internal/hostsync` or the sync RPC.
 
 ## In-process test server (Go)
 

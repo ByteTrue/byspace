@@ -17,7 +17,7 @@ import {
   type GhRepoFixture,
 } from "../support/helpers/github-fixtures";
 import { expectOpenedProject } from "../support/helpers/project-picker-ui";
-import { connectSeedClient } from "../support/helpers/seed-client";
+import { connectSeedConnection } from "../support/helpers/seed-connection";
 import { getServerId } from "../support/helpers/server-id";
 
 test.describe("Add Project GitHub flow", () => {
@@ -72,20 +72,20 @@ test.describe("Add Project GitHub flow", () => {
         projectName: repository.name,
         projectPath: checkoutPath,
       });
-      const client = await connectSeedClient();
+      const connection = await connectSeedConnection();
       try {
-        expect((await client.fetchWorkspaces({ filter: { projectId } })).entries).toEqual([]);
+        expect((await connection.fetchWorkspaces({ filter: { projectId } })).entries).toEqual([]);
       } finally {
-        await client.close();
+        await connection.close();
       }
       await expect.poll(async () => (await stat(checkoutPath)).isDirectory()).toBe(true);
     } finally {
       if (projectId) {
-        const client = await connectSeedClient();
+        const connection = await connectSeedConnection();
         try {
-          await client.removeProject(projectId).catch(() => undefined);
+          await connection.removeProject(projectId).catch(() => undefined);
         } finally {
-          await client.close();
+          await connection.close();
         }
       }
       await repository?.cleanup();

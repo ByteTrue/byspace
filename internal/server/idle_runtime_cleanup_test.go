@@ -94,7 +94,7 @@ func (s *idleStubSession) ActiveTurn() (string, string) {
 
 func (s *idleStubSession) LastAssistantText() string { return "" }
 
-func (s *idleStubSession) SetNextClientMessageID(string) {}
+func (s *idleStubSession) SetNextOptimisticMessageID(string) {}
 
 func (s *idleStubSession) Prompt(_ context.Context, message string, _ []sdk.ImageContent) error {
 	s.mu.Lock()
@@ -324,7 +324,7 @@ func idleTestSink(t *testing.T, srv *Server) *recordingSink {
 	t.Helper()
 	sink := &recordingSink{}
 	srv.mu.Lock()
-	srv.clients[sink] = true
+	srv.connections[sink] = true
 	srv.mu.Unlock()
 	return sink
 }
@@ -784,7 +784,7 @@ func TestIdleRuntimeCleanupChangeShowsUpInTheConfigSnapshot(t *testing.T) {
 func TestIdleRuntimeCleanupRoundTripsThroughTheWireConfigPath(t *testing.T) {
 	srv, _ := newIdleCleanupTestServer(t)
 
-	if got := srv.loadDaemonConfigWithService()["idleRuntimeCleanup"]; got != true {
+	if got := srv.loadDaemonConfigView()["idleRuntimeCleanup"]; got != true {
 		t.Fatalf("wire config idleRuntimeCleanup = %#v, want true by default", got)
 	}
 	if err := store.ValidateEffectiveDaemonConfig(srv.store.LoadDaemonConfig(), map[string]any{"idleRuntimeCleanup": false}, nil); err != nil {
@@ -793,7 +793,7 @@ func TestIdleRuntimeCleanupRoundTripsThroughTheWireConfigPath(t *testing.T) {
 	if _, err := srv.store.SaveDaemonConfigChecked(map[string]any{"idleRuntimeCleanup": false}); err != nil {
 		t.Fatal(err)
 	}
-	if got := srv.loadDaemonConfigWithService()["idleRuntimeCleanup"]; got != false {
+	if got := srv.loadDaemonConfigView()["idleRuntimeCleanup"]; got != false {
 		t.Fatalf("wire config idleRuntimeCleanup = %#v, want false after saving the patch", got)
 	}
 	if err := store.ValidateEffectiveDaemonConfig(srv.store.LoadDaemonConfig(), map[string]any{"idleRuntimeCleanup": "yes"}, nil); err == nil {

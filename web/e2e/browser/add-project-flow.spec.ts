@@ -32,7 +32,7 @@ import {
   startIsolatedHostDaemon,
 } from "../support/helpers/isolated-host-daemon";
 import { expectOpenedProject } from "../support/helpers/project-picker-ui";
-import { connectSeedClient } from "../support/helpers/seed-client";
+import { connectSeedConnection } from "../support/helpers/seed-connection";
 import { getServerId } from "../support/helpers/server-id";
 
 const MOD = process.platform === "darwin" ? "Meta" : "Control";
@@ -48,26 +48,26 @@ async function removeCreatedProject(
   pathname: string,
   knownProjectId: string | null,
 ): Promise<void> {
-  const client = await connectSeedClient();
+  const connection = await connectSeedConnection();
   try {
     let projectId = knownProjectId;
     if (!projectId) {
-      const result = await client.addProject(pathname);
+      const result = await connection.addProject(pathname);
       projectId = result.project?.projectId ?? null;
     }
-    if (projectId) await client.removeProject(projectId).catch(() => undefined);
+    if (projectId) await connection.removeProject(projectId).catch(() => undefined);
   } finally {
-    await client.close();
+    await connection.close();
   }
 }
 
 async function expectProjectHasNoWorkspaces(projectId: string): Promise<void> {
-  const client = await connectSeedClient();
+  const connection = await connectSeedConnection();
   try {
-    const result = await client.fetchWorkspaces({ filter: { projectId } });
+    const result = await connection.fetchWorkspaces({ filter: { projectId } });
     expect(result.entries).toEqual([]);
   } finally {
-    await client.close();
+    await connection.close();
   }
 }
 

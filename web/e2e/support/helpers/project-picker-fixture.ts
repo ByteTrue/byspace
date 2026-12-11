@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
-import type { SeedDaemonClient } from "./seed-client";
+import type { SeedDaemonConnection } from "./seed-connection";
 import { TEMP_CLEANUP_RETRIES, TEMP_CLEANUP_RETRY_DELAY_MS } from "./workspace";
 
 export interface ProjectPickerFixture {
@@ -39,17 +39,17 @@ export async function createProjectPickerFixture(): Promise<ProjectPickerFixture
 }
 
 export async function removeProjectPickerFixture(
-  client: SeedDaemonClient,
+  connection: SeedDaemonConnection,
   fixture: ProjectPickerFixture,
   knownProjectId: string | null = null,
 ): Promise<void> {
   let projectId = knownProjectId;
   if (!projectId) {
-    const lookup = await client.addProject(fixture.projectPath);
+    const lookup = await connection.addProject(fixture.projectPath);
     projectId = lookup.project?.projectId ?? null;
     if (!projectId) {
       throw new Error(lookup.error ?? "Could not resolve project picker fixture for cleanup");
     }
   }
-  await client.removeProject(projectId);
+  await connection.removeProject(projectId);
 }

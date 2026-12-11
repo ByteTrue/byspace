@@ -51,7 +51,7 @@ import { resolveLaunchTarget, type LaunchTarget } from "@/new-workspace-launch/t
 import { useTerminalComposerState } from "@/new-workspace-launch/composer-state";
 import { runCreateTerminalWorkspace } from "@/screens/new-workspace/new-workspace-terminal";
 import {
-  useHostRuntimeClient,
+  useHostRuntimeConnection,
   useHostRuntimeConnectionStatuses,
   useHostRuntimeIsConnected,
   useHosts,
@@ -100,7 +100,7 @@ import { buildWorkspaceDraftAgentConfig } from "@/screens/workspace/workspace-dr
 import type { MessagePayload } from "@/composer/types";
 import type { UserComposerAttachment } from "@/attachments/types";
 import type { AgentAttachment, CheckoutWorktree, ForgeSearchItem } from "@/protocol/messages";
-import type { DaemonClient } from "@/client/daemon-client";
+import type { DaemonConnection } from "@/daemon/daemon-connection";
 import type { AgentProvider } from "@/protocol/agent-types";
 import type { WorkspaceDraftTabSetup, WorkspaceTabTarget } from "@/workspace-tabs/model";
 import {
@@ -1218,8 +1218,8 @@ function buildIsolationOptions(input: {
 }
 
 function useNewWorkspaceRefPickerData(input: {
-  client: ReturnType<typeof useHostRuntimeClient>;
-  clientReady: boolean;
+  connection: ReturnType<typeof useHostRuntimeConnection>;
+  connectionReady: boolean;
   pickerQueryEnabled: boolean;
   selectedServerId: string;
   selectedSourceDirectory: string | null;
@@ -1228,11 +1228,11 @@ function useNewWorkspaceRefPickerData(input: {
   selectedItem: PickerItem | null;
   checkoutStatus: ReturnType<typeof useCheckoutStatusQuery>["status"];
   placementOccupiedBranches?: readonly string[];
-  withConnectedClient: () => DaemonClient;
+  withConnectedConnection: () => DaemonConnection;
 }) {
   const {
-    client,
-    clientReady,
+    connection,
+    connectionReady,
     pickerQueryEnabled,
     selectedServerId,
     selectedSourceDirectory,
@@ -1241,7 +1241,7 @@ function useNewWorkspaceRefPickerData(input: {
     selectedItem,
     checkoutStatus,
     placementOccupiedBranches,
-    withConnectedClient,
+    withConnectedConnection,
   } = input;
   const hasSelectedSourceDirectory = selectedSourceDirectory !== null;
 
@@ -1256,7 +1256,7 @@ function useNewWorkspaceRefPickerData(input: {
       if (!selectedSourceDirectory) {
         throw new Error("Choose a project");
       }
-      return withConnectedClient().getBranchSuggestions({
+      return withConnectedConnection().getBranchSuggestions({
         cwd: selectedSourceDirectory,
         query: debouncedPickerSearchQuery || undefined,
         limit: 20,
@@ -1267,8 +1267,8 @@ function useNewWorkspaceRefPickerData(input: {
   });
 
   const pinnedBaseQueryEnabled = useMemo(
-    () => Boolean(pinnedBaseBranch) && clientReady && hasSelectedSourceDirectory,
-    [pinnedBaseBranch, clientReady, hasSelectedSourceDirectory],
+    () => Boolean(pinnedBaseBranch) && connectionReady && hasSelectedSourceDirectory,
+    [pinnedBaseBranch, connectionReady, hasSelectedSourceDirectory],
   );
   const pinnedBaseBranchQuery = useQuery({
     queryKey: ["pinned-base-branch", selectedServerId, selectedSourceDirectory, pinnedBaseBranch],
@@ -1276,7 +1276,7 @@ function useNewWorkspaceRefPickerData(input: {
       if (!selectedSourceDirectory || !pinnedBaseBranch) {
         throw new Error("No pinned base branch");
       }
-      return withConnectedClient().getBranchSuggestions({
+      return withConnectedConnection().getBranchSuggestions({
         cwd: selectedSourceDirectory,
         query: pinnedBaseBranch,
         limit: 20,
@@ -1287,7 +1287,7 @@ function useNewWorkspaceRefPickerData(input: {
   });
 
   const githubPrSearchQuery = useForgeSearchQuery({
-    client,
+    connection,
     serverId: selectedServerId,
     cwd: selectedSourceDirectory ?? "",
     query: debouncedPickerSearchQuery,
@@ -1374,7 +1374,7 @@ interface SubmitDraftInput {
   attachments: ComposerAttachment[];
   provider: AgentProvider;
   composerState: NewWorkspaceComposerState;
-  resolveClient: () => DaemonClient;
+  resolveConnection: () => DaemonConnection;
   isStillOnCreateScreen: () => boolean;
 }
 
@@ -1394,7 +1394,7 @@ interface WorkspaceDraftSubmissionConfig {
 }
 
 async function createMultiplicityWorkspace(input: {
-  client: NonNullable<ReturnType<typeof useHostRuntimeClient>>;
+  connection: NonNullable<ReturnType<typeof useHostRuntimeConnection>>;
   isolation: "local" | "worktree";
   project: HostProjectListItem;
   sourceDirectory: string;
@@ -1421,7 +1421,7 @@ async function createMultiplicityWorkspace(input: {
     prompt: input.prompt,
     attachments: input.attachments,
   });
-  const payload = await input.client.createWorkspace({
+  const payload = await input.connection.createWorkspace({
     source: isWorktree
       ? {
           kind: "worktree",
@@ -1464,7 +1464,7 @@ interface CreateChatAgentInput {
   clearDraft: (lifecycle: "sent" | "abandoned") => void;
   draftId?: string;
   draftContextScopeKey: string | null;
-  resolveClient: () => DaemonClient;
+  resolveConnection: () => DaemonConnection;
   isStillOnCreateScreen: () => boolean;
   labels: {
     composerStateRequired: string;
@@ -1564,7 +1564,7 @@ async function runCreateChatAgent(input: CreateChatAgentInput): Promise<SubmitOu
     attachments,
     provider,
     composerState,
-    resolveClient: input.resolveClient,
+    resolveConnection: input.resolveConnection,
     isStillOnCreateScreen: input.isStillOnCreateScreen,
   });
 }
@@ -1644,7 +1644,7 @@ async function submitWorkspaceDraft(input: SubmitDraftInput): Promise<SubmitOutc
     initialSetup,
   } = input;
   const draftId = draftIdInput?.trim() || generateDraftId();
-  const clientMessageId = generateMessageId();
+  const optimisticMessageId = generateMessageId();
   const timestamp = Date.now();
   const wirePayload = splitComposerAttachmentsForSubmit(attachments);
   const submission = resolveWorkspaceDraftSubmissionConfig({
@@ -1660,7 +1660,7 @@ async function submitWorkspaceDraft(input: SubmitDraftInput): Promise<SubmitOutc
     await createWorkspaceAgentInBackground({
       clearConsumedDraft: input.clearConsumedDraft,
       createAgent: () =>
-        requestWorkspaceDraftAgent(input.resolveClient(), {
+        requestWorkspaceDraftAgent(input.resolveConnection(), {
           workspaceId,
           config: buildWorkspaceDraftAgentConfig({
             provider: submission.provider,
@@ -1674,7 +1674,7 @@ async function submitWorkspaceDraft(input: SubmitDraftInput): Promise<SubmitOutc
             ...(submission.systemPrompt ? { systemPrompt: submission.systemPrompt } : {}),
           }),
           text: text.trim(),
-          clientMessageId,
+          optimisticMessageId,
           ...(wirePayload.images.length > 0 ? { images: wirePayload.images } : {}),
           ...(wirePayload.attachments.length > 0 ? { attachments: wirePayload.attachments } : {}),
         }),
@@ -1687,7 +1687,7 @@ async function submitWorkspaceDraft(input: SubmitDraftInput): Promise<SubmitOutc
     draftId,
     workspaceId,
     agentId: null,
-    clientMessageId,
+    optimisticMessageId,
     text: text.trim(),
     timestamp,
     ...(wirePayload.images.length > 0 ? { images: wirePayload.images } : {}),
@@ -1701,7 +1701,7 @@ async function submitWorkspaceDraft(input: SubmitDraftInput): Promise<SubmitOutc
     attachments,
     cwd: submission.cwd,
     provider: submission.provider,
-    clientMessageId,
+    optimisticMessageId,
     timestamp,
     ...(submission.modeId ? { modeId: submission.modeId } : {}),
     ...(submission.model ? { model: submission.model } : {}),
@@ -2504,7 +2504,7 @@ export function NewWorkspaceScreen({
   }, [pickerSearchQuery]);
 
   const workspace = createdWorkspace;
-  const client = useHostRuntimeClient(selectedServerId);
+  const connection = useHostRuntimeConnection(selectedServerId);
   const isConnected = useHostRuntimeIsConnected(selectedServerId);
   const {
     selectedProject,
@@ -2572,17 +2572,17 @@ export function NewWorkspaceScreen({
     dispatchPickerSelection({ type: "pr-detected" });
   }, []);
 
-  const withConnectedClient = useCallback(() => {
-    const connectedClient = getHostRuntimeStore().getClient(selectedServerId);
-    if (!connectedClient?.isConnected) {
+  const withConnectedConnection = useCallback(() => {
+    const connectedConnection = getHostRuntimeStore().getDaemonConnection(selectedServerId);
+    if (!connectedConnection?.isConnected) {
       throw new Error(t("newWorkspace.errors.hostDisconnected"));
     }
-    return connectedClient;
+    return connectedConnection;
   }, [selectedServerId, t]);
 
-  const clientReady = isConnected && Boolean(client);
+  const connectionReady = isConnected && Boolean(connection);
   const hasSelectedSourceDirectory = selectedSourceDirectory !== null;
-  const pickerQueryEnabled = pickerOpen && clientReady && hasSelectedSourceDirectory;
+  const pickerQueryEnabled = pickerOpen && connectionReady && hasSelectedSourceDirectory;
 
   const { status: checkoutStatus } = useCheckoutStatusQuery({
     serverId: selectedServerId,
@@ -2596,9 +2596,9 @@ export function NewWorkspaceScreen({
   const worktreeSupport = selectedHostPlacement.worktreeSupport;
   const hasActiveLocalWorkspace = selectedHostPlacement.hasActiveLocalWorkspace;
   const isPending = isNewWorkspacePending({ pendingAction, isDraftHandoffActive });
-  const worktreesQueryEnabled = clientReady && hasSelectedSourceDirectory;
+  const worktreesQueryEnabled = connectionReady && hasSelectedSourceDirectory;
   const projectWorktrees = useProjectWorktrees({
-    client,
+    connection,
     serverId: selectedServerId,
     cwd: selectedSourceDirectory,
     enabled: worktreesQueryEnabled && worktreeSupport !== "unsupported",
@@ -2642,8 +2642,8 @@ export function NewWorkspaceScreen({
     triggerLabel,
     isPickerFetching,
   } = useNewWorkspaceRefPickerData({
-    client,
-    clientReady,
+    connection,
+    connectionReady,
     pickerQueryEnabled,
     selectedServerId,
     selectedSourceDirectory,
@@ -2652,7 +2652,7 @@ export function NewWorkspaceScreen({
     selectedItem,
     checkoutStatus,
     placementOccupiedBranches: selectedHostPlacement.occupiedBranches,
-    withConnectedClient,
+    withConnectedConnection,
   });
 
   const handleForgeChangeRequestAutoAttach = useCallback(
@@ -2890,12 +2890,12 @@ export function NewWorkspaceScreen({
         rawValue: explicitBranchName,
         invalidBranchError: t("newWorkspace.errors.invalidBranchName"),
       });
-      const connectedClient = withConnectedClient();
+      const connectedConnection = withConnectedConnection();
       const createsWorktree = effectiveIsolation === "worktree";
       const checkoutStatusForCreate = createsWorktree
         ? await ensureCheckoutStatus({
             queryClient,
-            client: connectedClient,
+            connection: connectedConnection,
             serverId: selectedServerId,
             cwd: selectedSourceDirectory,
           })
@@ -2919,7 +2919,7 @@ export function NewWorkspaceScreen({
           }, t)
         : undefined;
       const normalizedWorkspace = await createMultiplicityWorkspace({
-        client: connectedClient,
+        connection: connectedConnection,
         isolation: effectiveIsolation,
         project: selectedProject,
         sourceDirectory: workingDirectory,
@@ -2951,7 +2951,7 @@ export function NewWorkspaceScreen({
       selectedSourceDirectory,
       showBranchInput,
       t,
-      withConnectedClient,
+      withConnectedConnection,
       workingDirectory,
     ],
   );
@@ -2996,7 +2996,7 @@ export function NewWorkspaceScreen({
           draftKey,
           draftId,
           draftContextScopeKey,
-          resolveClient: withConnectedClient,
+          resolveConnection: withConnectedConnection,
           isStillOnCreateScreen,
           labels: {
             composerStateRequired: t("newWorkspace.errors.composerStateRequired"),
@@ -3027,7 +3027,7 @@ export function NewWorkspaceScreen({
       t,
       toast,
       updateFormPreferences,
-      withConnectedClient,
+      withConnectedConnection,
     ],
   );
 
@@ -3044,8 +3044,8 @@ export function NewWorkspaceScreen({
         profileName: selectedTerminalProfile?.name,
         ensureWorkspace,
         createTerminal: async (input) => {
-          const connectedClient = withConnectedClient();
-          const createdTerminal = await connectedClient.createTerminal(
+          const connectedConnection = withConnectedConnection();
+          const createdTerminal = await connectedConnection.createTerminal(
             input.workspaceDirectory,
             input.name,
             undefined,
@@ -3067,7 +3067,7 @@ export function NewWorkspaceScreen({
           return { terminalId: terminal.id };
         },
         sendTerminalInput: (terminalId, data) => {
-          withConnectedClient().sendTerminalInput(terminalId, { type: "input", data });
+          withConnectedConnection().sendTerminalInput(terminalId, { type: "input", data });
         },
         serverId: selectedServerId,
         // The terminal is spawned and fed its command before this runs, so skipping the
@@ -3102,7 +3102,7 @@ export function NewWorkspaceScreen({
     terminalPromptText,
     toast,
     updateFormPreferences,
-    withConnectedClient,
+    withConnectedConnection,
   ]);
 
   const renderPickerOption = useCallback(

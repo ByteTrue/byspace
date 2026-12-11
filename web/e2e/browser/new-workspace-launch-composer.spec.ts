@@ -6,7 +6,7 @@ import {
   fillNewWorkspaceDraft,
   openNewWorkspaceComposer,
 } from "../support/helpers/new-workspace";
-import { seedWorkspace, type SeededWorkspace } from "../support/helpers/seed-client";
+import { seedWorkspace, type SeededWorkspace } from "../support/helpers/seed-connection";
 import {
   attachButton,
   expectChatComposerActive,

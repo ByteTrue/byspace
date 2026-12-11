@@ -13,7 +13,7 @@ test("caps a newline-heavy assistant message before rendering markdown", async (
   });
 
   try {
-    await agent.client.waitForFinish(agent.agentId, 30_000);
+    await agent.connection.waitForFinish(agent.agentId, 30_000);
     await openAgentRoute(page, agent);
 
     const assistantMessage = page.getByTestId("assistant-message").last();

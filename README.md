@@ -118,8 +118,8 @@ Then use them in any agent conversation:
 
 Quick monorepo package map:
 
-- `main.go` and `internal/`: Go single binary for the daemon, CLI, desktop tray host, and relay
-- `web/`: React and Vite client for the browser, installed PWA, and Local Web UI, including wire schemas (`web/src/protocol/`), daemon client + E2EE relay transport (`web/src/client/`), and syntax highlighting (`web/src/highlight/`)
+- `main.go` and `internal/`: Go single binary for the daemon, CLI, tray, and relay
+- `web/`: React and Vite app for the browser, installed PWA, and Local Web UI, including wire schemas (`web/src/protocol/`), the daemon connection layer + E2EE relay transport (`web/src/daemon/`), and syntax highlighting (`web/src/highlight/`)
 - `workers/relay/`: Cloudflare Durable Object host for the Go relay
 
 Common commands:

@@ -90,7 +90,7 @@ vi.mock("@/runtime/host-runtime", () => ({
     { serverId: "host-2", label: "Host Two" },
   ],
   getHostRuntimeStore: () => ({
-    getClient: vi.fn(() => ({})),
+    getDaemonConnection: vi.fn(() => ({})),
   }),
 }));
 

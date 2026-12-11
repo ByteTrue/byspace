@@ -264,7 +264,7 @@ describe("workspace label projection", () => {
     let deleteCalls = 0;
     const model = createWorkspaceLabelManagerModel({
       update: async () => {
-        // The daemon client appends the correlation it failed on to every RPC error.
+        // The daemon connection appends the correlation it failed on to every RPC error.
         throw Object.assign(
           new Error(
             "A label with that name already exists requestType=workspace.label.update.request code=label_name_taken",

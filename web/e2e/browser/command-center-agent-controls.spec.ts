@@ -14,7 +14,7 @@ import {
 import { clickNewChat, gotoWorkspace } from "../support/helpers/launcher";
 import { openAgentRoute, seedMockAgentWorkspace } from "../support/helpers/mock-agent";
 import { expectAppRoute } from "../support/helpers/route-assertions";
-import { seedWorkspace } from "../support/helpers/seed-client";
+import { seedWorkspace } from "../support/helpers/seed-connection";
 import { buildSchedulesRoute } from "@/utils/host-routes";
 
 const CREATE_AGENT_PREFERENCES_KEY = "@byspace:create-agent-preferences";
@@ -51,7 +51,7 @@ test.describe("Command Center agent controls", () => {
     try {
       // A stale runtime mode makes selecting the provider's supported mode
       // exercise the live setting RPC instead of the selected-row no-op.
-      await workspace.client.setAgentMode(workspace.agentId, "legacy-mode");
+      await workspace.connection.setAgentMode(workspace.agentId, "legacy-mode");
       await openAgentRoute(page, {
         workspaceId: workspace.workspaceId,
         agentId: workspace.agentId,
@@ -89,7 +89,7 @@ test.describe("Command Center agent controls", () => {
       model: "five-minute-stream",
     });
     try {
-      await workspace.client.setAgentMode(workspace.agentId, "approval-test");
+      await workspace.connection.setAgentMode(workspace.agentId, "approval-test");
       const input = await openCommandCenterForAgent(page, workspace);
       await input.fill("load");
       await page.keyboard.press("Enter");
@@ -114,7 +114,7 @@ test.describe("Command Center agent controls", () => {
       model: "five-minute-stream",
     });
     try {
-      await workspace.client.setAgentMode(workspace.agentId, "legacy-mode");
+      await workspace.connection.setAgentMode(workspace.agentId, "legacy-mode");
       await openAgentRoute(page, {
         workspaceId: workspace.workspaceId,
         agentId: workspace.agentId,
@@ -161,7 +161,7 @@ test.describe("Command Center agent controls", () => {
       model: "five-minute-stream",
     });
     try {
-      await workspace.client.setAgentMode(workspace.agentId, "approval-test");
+      await workspace.connection.setAgentMode(workspace.agentId, "approval-test");
       const input = await openCommandCenterForAgent(page, workspace);
       await input.fill("loa");
       // Moves the highlight onto a model row, which still matches after the next keystroke.

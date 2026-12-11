@@ -7,7 +7,7 @@ interface SendAgentMessageRequest {
   type: "send_agent_message_request";
   requestId: string;
   agentId: string;
-  /** Absent when the client sends into an idle agent. */
+  /** Absent when the app sends into an idle agent. */
   activeTurnBehavior?: string;
 }
 

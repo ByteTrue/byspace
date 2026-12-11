@@ -43,7 +43,7 @@ test.describe("Agent timeline pagination", () => {
       initialPrompt: prompt,
     });
     try {
-      await agent.client.waitForFinish(agent.agentId, 15_000);
+      await agent.connection.waitForFinish(agent.agentId, 15_000);
       await openAgentTimeline(page, agent);
       await expectTimelinePromptVisible(page, prompt);
       const range = await waitForPersistedCanonicalTimelineRange(page, agent.agentId);
@@ -169,11 +169,11 @@ test.describe("Agent timeline pagination", () => {
       await history.expectRequestedPages(1);
       const position = await rememberTimelinePromptPosition(page, agent.initialTailOldestPrompt);
 
-      await agent.client.sendAgentMessage(
+      await agent.connection.sendAgentMessage(
         agent.agentId,
         "timeline live during held older page: emit 20 coalesced agent stream updates",
       );
-      await agent.client.waitForFinish(agent.agentId, 15_000);
+      await agent.connection.waitForFinish(agent.agentId, 15_000);
       history.releasePage(1);
 
       await expectTimelinePromptPositionPreserved(page, position);
@@ -191,15 +191,18 @@ test.describe("Agent timeline pagination", () => {
       await userScrollsTimelineToHistoryStart(page);
       await history.expectRequestedPages(1);
 
-      await agent.client.sendAgentMessage(agent.agentId, "keep streaming while history settles");
-      await agent.client.waitForAgentUpsert(
+      await agent.connection.sendAgentMessage(
+        agent.agentId,
+        "keep streaming while history settles",
+      );
+      await agent.connection.waitForAgentUpsert(
         agent.agentId,
         (snapshot) => snapshot.status === "running",
       );
       history.releasePage(1);
 
       await expect(page.getByTestId("load-older-history-spinner")).toBeHidden({ timeout: 5_000 });
-      const running = await agent.client.fetchAgents({ scope: "active" });
+      const running = await agent.connection.fetchAgents({ scope: "active" });
       expect(running.entries.find((entry) => entry.agent.id === agent.agentId)?.agent.status).toBe(
         "running",
       );

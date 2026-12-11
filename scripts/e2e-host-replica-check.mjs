@@ -1,4 +1,4 @@
-// End-to-end check of the host replica against a real daemon, using the client the app ships.
+// End-to-end check of the host replica against a real daemon, using the connection the app ships.
 //
 // It proves the whole chain the unit tests can only imitate: permission for hosts.sync.exchange,
 // the record round trip, per-record merge, tombstones and the 256 KB rejection.
@@ -8,11 +8,15 @@ import { createJiti } from "jiti";
 const jiti = createJiti(import.meta.url, {
   alias: { "@": path.resolve(import.meta.dirname, "../web/src") },
 });
-const { DaemonClient } = await jiti.import("../web/src/client/daemon-client.ts");
+const { DaemonConnection } = await jiti.import("../web/src/daemon/daemon-connection.ts");
 
 const url = process.env.DAEMON_URL ?? "ws://127.0.0.1:6799/ws";
-const client = new DaemonClient({ url, appVersion: "0.25.0", clientId: "e2e_host_replica" });
-await client.connect();
+const connection = new DaemonConnection({
+  url,
+  appVersion: "0.25.0",
+  connectionId: "e2e_host_replica",
+});
+await connection.connect();
 
 const host = (id, label) => ({
   kind: "host",
@@ -30,18 +34,18 @@ const host = (id, label) => ({
   },
 });
 
-const first = await client.exchangeHostSync({
+const first = await connection.exchangeHostSync({
   changes: [host("srv_a", "Laptop"), host("srv_b", "VPS")],
 });
 console.log(`write two hosts: ${first.error ?? "ok"}, records=${first.records?.length ?? 0}`);
 
-const second = await client.exchangeHostSync({});
+const second = await connection.exchangeHostSync({});
 const labels = (second.records ?? [])
   .filter((record) => record.kind === "host" && !record.deleted)
   .map((record) => record.data?.label);
 console.log(`read back: ${labels.join(", ")}`);
 
-const removed = await client.exchangeHostSync({
+const removed = await connection.exchangeHostSync({
   changes: [{ kind: "host", id: "srv_b", delete: true }],
 });
 const alive = (removed.records ?? [])
@@ -52,7 +56,7 @@ console.log(`after delete: ${alive.join(", ")}`);
 const tombstoned = (removed.records ?? []).find((record) => record.id === "srv_b");
 console.log(`tombstone kept: ${tombstoned?.deleted === true}`);
 
-const withPassword = await client.exchangeHostSync({
+const withPassword = await connection.exchangeHostSync({
   changes: [{ kind: "host", id: "srv_c", data: { label: "Leaky", password: "hunter2" } }],
 });
 console.log(`credential record refused: ${Boolean(withPassword.error)}`);
@@ -66,15 +70,15 @@ const carried = {
   author: "srv_remote",
   data: { label: "Remote", connections: [] },
 };
-const merged = await client.exchangeHostSync({ records: [carried] });
+const merged = await connection.exchangeHostSync({ records: [carried] });
 console.log(
   `carried record merged: ${(merged.records ?? []).some((record) => record.id === "srv_remote")}`,
 );
 
-const oversized = await client.exchangeHostSync({
+const oversized = await connection.exchangeHostSync({
   changes: [{ kind: "host", id: "srv_big", data: { label: "x".repeat(300 * 1024) } }],
 });
 console.log(`oversized record refused: ${Boolean(oversized.error)}`);
 
-await client.close();
+await connection.close();
 process.exit(0);

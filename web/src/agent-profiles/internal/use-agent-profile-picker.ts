@@ -73,7 +73,7 @@ export function useAgentProfilePicker(
   // so every composer on a host shares one query instead of adding its own.
   const { entries } = useProvidersSnapshot(serverId, { cwd: null });
   const { updatePreferences } = useFormPreferences();
-  const client = useSessionStore((state) => state.sessions[serverId ?? ""]?.client ?? null);
+  const connection = useSessionStore((state) => state.sessions[serverId ?? ""]?.connection ?? null);
   const toast = useToast();
 
   const applicableProfiles = useMemo(() => {
@@ -153,10 +153,10 @@ export function useAgentProfilePicker(
         return;
       }
       persistSelection(reconciled);
-      if (!client) {
+      if (!connection) {
         return;
       }
-      void client
+      void connection
         .applyAgentConfig(target.agentId, toAgentConfigApply(reconciled))
         .then((notice) => showProviderNoticeToast(toast, notice))
         .catch((error) => {
@@ -164,7 +164,7 @@ export function useAgentProfilePicker(
           toast.error(toErrorMessage(error));
         });
     },
-    [applicableProfiles, client, persistSelection, target, toast],
+    [applicableProfiles, connection, persistSelection, target, toast],
   );
 
   return useMemo(

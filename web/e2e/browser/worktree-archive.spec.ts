@@ -3,7 +3,7 @@ import { expect, test } from "../support/fixtures";
 import { gotoAppShell } from "../support/helpers/app";
 import {
   archiveWorkspaceFromDaemon,
-  connectNewWorkspaceDaemonClient,
+  connectNewWorkspaceDaemonConnection,
   createWorktreeViaDaemon,
   openProjectViaDaemon,
 } from "../support/helpers/new-workspace";
@@ -19,23 +19,23 @@ import {
 } from "../support/helpers/workspace-ui";
 
 test.describe("Workspace archive with worktree backing", () => {
-  let client: Awaited<ReturnType<typeof connectNewWorkspaceDaemonClient>>;
+  let connection: Awaited<ReturnType<typeof connectNewWorkspaceDaemonConnection>>;
   let tempRepo: { path: string; cleanup: () => Promise<void> };
   const createdWorktreeDirectories = new Set<string>();
 
   test.describe.configure({ retries: 1, timeout: 120_000 });
 
   test.beforeEach(async () => {
-    client = await connectNewWorkspaceDaemonClient();
+    connection = await connectNewWorkspaceDaemonConnection();
     tempRepo = await createTempGitRepo("wt-archive-");
   });
 
   test.afterEach(async () => {
     for (const directory of createdWorktreeDirectories) {
-      await archiveWorkspaceFromDaemon(client, directory).catch(() => undefined);
+      await archiveWorkspaceFromDaemon(connection, directory).catch(() => undefined);
     }
     createdWorktreeDirectories.clear();
-    await client?.close().catch(() => undefined);
+    await connection?.close().catch(() => undefined);
     await tempRepo?.cleanup().catch(() => undefined);
   });
 
@@ -43,14 +43,14 @@ test.describe("Workspace archive with worktree backing", () => {
     page,
   }) => {
     const serverId = getServerId();
-    await openProjectViaDaemon(client, tempRepo.path);
-    const first = await createWorktreeViaDaemon(client, {
+    await openProjectViaDaemon(connection, tempRepo.path);
+    const first = await createWorktreeViaDaemon(connection, {
       cwd: tempRepo.path,
       slug: `shared-archive-${Date.now()}`,
     });
     createdWorktreeDirectories.add(first.workspaceDirectory);
 
-    const duplicatePayload = await client.createWorkspace({
+    const duplicatePayload = await connection.createWorkspace({
       source: {
         kind: "directory",
         path: first.workspaceDirectory,

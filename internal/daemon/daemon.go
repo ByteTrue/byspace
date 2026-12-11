@@ -1,5 +1,6 @@
-// Package daemon renders and manages user-level OS service definitions
-// (macOS launchd plist and Linux systemd user unit) for `byspace serve`.
+// Package daemon owns what the BySpace executable registers on a machine, and how a running
+// daemon is found: the login registration that starts it at login, the service definitions an
+// operator can render for their own service manager, the pid lock, and the listen targets it binds.
 package daemon
 
 import (
@@ -8,6 +9,7 @@ import (
 	"html"
 	"os"
 	"path/filepath"
+	"strconv"
 
 	"github.com/ByteTrue/byspace/internal/proc"
 	"strings"
@@ -57,7 +59,7 @@ func SystemdUnitPath(userHome string) string {
 	return filepath.Join(xdg, "systemd", "user", SystemdUnit)
 }
 
-// RenderLaunchdPlist generates the macOS LaunchAgent XML plist for running `byspace serve`.
+// RenderLaunchdPlist generates the macOS LaunchAgent XML plist for running the executable.
 func RenderLaunchdPlist(exe string, args, env []string, logFile string) string {
 	s := func(v string) string { return "<string>" + html.EscapeString(v) + "</string>" }
 	env = append(append([]string{}, env...), ServiceManagedEnv+"=1")
@@ -96,7 +98,7 @@ func RenderLaunchdPlist(exe string, args, env []string, logFile string) string {
 	return b.String()
 }
 
-// RenderSystemdUnit generates the Linux systemd user unit text for running `byspace serve`.
+// RenderSystemdUnit generates the Linux systemd user unit text for running the executable.
 func RenderSystemdUnit(exe string, args, env []string) string {
 	env = append(append([]string{}, env...), ServiceManagedEnv+"=1")
 	var b strings.Builder
@@ -105,11 +107,7 @@ func RenderSystemdUnit(exe string, args, env []string) string {
 	b.WriteString("[Service]\nType=simple\n")
 	b.WriteString("ExecStart=" + unitQuote(exe))
 	for _, a := range args {
-		if a == "serve" {
-			b.WriteString(" serve")
-		} else {
-			b.WriteString(" " + unitQuote(a))
-		}
+		b.WriteString(" " + unitQuote(a))
 	}
 	b.WriteString("\nRestart=on-failure\nRestartSec=5\n")
 	for _, kv := range env {
@@ -257,16 +255,12 @@ func StopRunningWithTimeout(homeDir string, grace time.Duration) (int, bool, err
 		RemovePID(homeDir, 0)
 		return 0, false, nil
 	}
-	// Prefer the identity the lock recorded. A literal "byspace serve" check fails for a renamed
-	// binary, and a failing check does not report an error: it reclaims the lock and leaves the
-	// process running, so `daemon stop` says "not running" while the daemon still serves.
-	identity := daemonProcessIdentity
-	if lock, ok := ReadPIDLock(homeDir); ok && strings.TrimSpace(lock.ExeName) != "" {
-		identity = lock.ExeName + " serve"
-	}
-	if !ProcessMatches(pid, identity) {
+	lock, _ := ReadPIDLock(homeDir)
+	if !processRunsDaemonExecutable(pid, lock) {
 		// Alive but not ours: the pid was recycled after a crash. Reclaim the lock instead of
-		// signalling whatever now owns that number.
+		// signalling whatever now owns that number. The check failing does not report an error: it
+		// reclaims the lock and leaves the process running, so `daemon stop` says "not running"
+		// while the daemon still serves.
 		RemovePID(homeDir, 0)
 		return pid, false, nil
 	}
@@ -289,17 +283,23 @@ func StopRunningWithTimeout(homeDir string, grace time.Duration) (int, bool, err
 	return pid, true, nil
 }
 
-// StartBackgroundArgs spawns `byspace serve` detached with the exact flags it was given.
+// StartBackgroundArgs spawns the executable detached with the exact flags it was given.
 //
-// A restart has to reproduce the command line: `--web-dir` and any flag added later would be
-// invisible to a typed options struct, and a daemon that comes back slightly different is a
-// restart the user has to notice by hand.
-func StartBackgroundArgs(exePath, homeDir string, serveArgs []string) (int, error) {
-	return spawnBackground(exePath, homeDir, append([]string{"serve"}, serveArgs...))
+// Running the executable is the daemon, so there is no subcommand to prepend: a restart has to
+// reproduce the command line it was started with, and a daemon that comes back slightly different
+// is a restart the user has to notice by hand.
+func StartBackgroundArgs(exePath, homeDir string, args []string) (int, error) {
+	return spawnBackground(exePath, homeDir, args, nil)
 }
 
-// spawnBackground starts the process with the given serve arguments.
-func spawnBackground(exePath, homeDir string, args []string) (int, error) {
+// StartBackgroundReplacement spawns a successor that waits for the process it replaces to exit
+// before it binds, so a restart never races the port it is taking over.
+func StartBackgroundReplacement(exePath, homeDir string, args []string, replacedPID int) (int, error) {
+	return spawnBackground(exePath, homeDir, args, []string{"BYSPACE_REPLACES=" + strconv.Itoa(replacedPID)})
+}
+
+// spawnBackground starts the process with the given arguments.
+func spawnBackground(exePath, homeDir string, args, extraEnv []string) (int, error) {
 	if pid, alive := ReadPID(homeDir); alive {
 		return pid, nil
 	}
@@ -323,6 +323,9 @@ func spawnBackground(exePath, homeDir string, args []string) (int, error) {
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
 	cmd.Stdin = nil
+	if len(extraEnv) > 0 {
+		cmd.Env = append(os.Environ(), extraEnv...)
+	}
 	if err := cmd.Start(); err != nil {
 		return 0, fmt.Errorf("spawn background daemon: %w", err)
 	}

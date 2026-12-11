@@ -1,6 +1,6 @@
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { useCallback } from "react";
-import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
+import { useHostRuntimeConnection, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { useSessionStore } from "@/stores/session-store";
 import {
   cloneGithubProjectDirectly,
@@ -13,7 +13,7 @@ export function useOpenProject(
   serverId: string | null,
 ): (path: string) => Promise<OpenProjectResult> {
   const normalizedServerId = serverId?.trim() ?? "";
-  const client = useHostRuntimeClient(normalizedServerId);
+  const connection = useHostRuntimeConnection(normalizedServerId);
   const isConnected = useHostRuntimeIsConnected(normalizedServerId);
   const upsertProject = useCallback(
     (
@@ -32,13 +32,13 @@ export function useOpenProject(
         serverId: normalizedServerId,
         projectPath: path,
         isConnected,
-        client,
+        connection,
         upsertProject,
         setHasHydratedWorkspaces,
       });
       return result;
     },
-    [upsertProject, client, isConnected, normalizedServerId, setHasHydratedWorkspaces],
+    [upsertProject, connection, isConnected, normalizedServerId, setHasHydratedWorkspaces],
   );
 }
 
@@ -50,7 +50,7 @@ export function useCloneGithubProject(
   cloneProtocol?: ProjectGithubCloneProtocol,
 ) => Promise<OpenProjectResult> {
   const normalizedServerId = serverId?.trim() ?? "";
-  const client = useHostRuntimeClient(normalizedServerId);
+  const connection = useHostRuntimeConnection(normalizedServerId);
   const isConnected = useHostRuntimeIsConnected(normalizedServerId);
   const upsertProject = useCallback(
     (
@@ -71,11 +71,11 @@ export function useCloneGithubProject(
         targetDirectory,
         ...(cloneProtocol ? { cloneProtocol } : {}),
         isConnected,
-        client,
+        connection,
         upsertProject,
         setHasHydratedWorkspaces,
       });
     },
-    [client, isConnected, normalizedServerId, setHasHydratedWorkspaces, upsertProject],
+    [connection, isConnected, normalizedServerId, setHasHydratedWorkspaces, upsertProject],
   );
 }

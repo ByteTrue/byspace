@@ -87,7 +87,7 @@ export type UserMessageImageAttachment = AttachmentMetadata;
 export interface UserMessageItem {
   kind: "user_message";
   id: string;
-  clientMessageId?: string;
+  optimisticMessageId?: string;
   messageId?: string;
   turnId?: string;
   timelineCursor?: TimelinePosition;
@@ -99,7 +99,7 @@ export interface UserMessageItem {
 
 export interface UserMessageInput {
   id?: string;
-  clientMessageId?: string;
+  optimisticMessageId?: string;
   messageId?: string;
   turnId?: string;
   timelineCursor?: TimelinePosition;
@@ -110,14 +110,14 @@ export interface UserMessageInput {
 }
 
 export function createUserMessage(input: UserMessageInput): UserMessageItem {
-  const id = input.id ?? input.clientMessageId ?? input.messageId;
+  const id = input.id ?? input.optimisticMessageId ?? input.messageId;
   if (!id) {
     throw new Error("User message identity is required");
   }
   return {
     kind: "user_message",
     id,
-    ...(input.clientMessageId ? { clientMessageId: input.clientMessageId } : {}),
+    ...(input.optimisticMessageId ? { optimisticMessageId: input.optimisticMessageId } : {}),
     ...(input.messageId ? { messageId: input.messageId } : {}),
     ...(input.turnId ? { turnId: input.turnId } : {}),
     ...(input.timelineCursor ? { timelineCursor: input.timelineCursor } : {}),
@@ -132,7 +132,7 @@ export function createUserMessage(input: UserMessageInput): UserMessageItem {
 
 export function isUnreconciledLocalUserMessage(message: UserMessageItem): boolean {
   return (
-    message.clientMessageId !== undefined &&
+    message.optimisticMessageId !== undefined &&
     message.messageId === undefined &&
     message.timelineCursor === undefined
   );
@@ -143,15 +143,15 @@ export function appendSubmittedUserMessage(input: {
   head: StreamItem[];
   message: UserMessageItem;
 }): { tail: StreamItem[]; head: StreamItem[] } {
-  const clientMessageId = input.message.clientMessageId;
-  if (!clientMessageId) {
-    throw new Error("Submitted user message requires client identity");
+  const optimisticMessageId = input.message.optimisticMessageId;
+  if (!optimisticMessageId) {
+    throw new Error("Submitted user message requires an optimistic message id");
   }
   const alreadyExists = [...input.tail, ...input.head].some(
-    (item) => item.kind === "user_message" && item.clientMessageId === clientMessageId,
+    (item) => item.kind === "user_message" && item.optimisticMessageId === optimisticMessageId,
   );
   if (alreadyExists) {
-    throw new Error(`Submitted user message already exists: ${clientMessageId}`);
+    throw new Error(`Submitted user message already exists: ${optimisticMessageId}`);
   }
   return input.head.length > 0
     ? { tail: input.tail, head: [...input.head, input.message] }
@@ -161,13 +161,13 @@ export function appendSubmittedUserMessage(input: {
 export function removeSubmittedUserMessage(input: {
   tail: StreamItem[];
   head: StreamItem[];
-  clientMessageId: string;
+  optimisticMessageId: string;
 }): { tail: StreamItem[]; head: StreamItem[] } {
   const remove = (items: StreamItem[]) => {
     const next = items.filter(
       (item) =>
         item.kind !== "user_message" ||
-        item.clientMessageId !== input.clientMessageId ||
+        item.optimisticMessageId !== input.optimisticMessageId ||
         !isUnreconciledLocalUserMessage(item),
     );
     return next.length === items.length ? items : next;
@@ -176,8 +176,8 @@ export function removeSubmittedUserMessage(input: {
 }
 
 function matchesUserMessage(existing: UserMessageItem, incoming: UserMessageItem): boolean {
-  if (existing.clientMessageId && incoming.clientMessageId) {
-    return existing.clientMessageId === incoming.clientMessageId;
+  if (existing.optimisticMessageId && incoming.optimisticMessageId) {
+    return existing.optimisticMessageId === incoming.optimisticMessageId;
   }
   if (existing.messageId && incoming.messageId) {
     return existing.messageId === incoming.messageId;
@@ -230,13 +230,13 @@ function produceUserMessage(
   const presentation = presentationPolicy === "incoming" ? incoming : existing;
   const merged = createUserMessage({
     ...presentation,
-    clientMessageId: incoming.clientMessageId ?? existing.clientMessageId,
+    optimisticMessageId: incoming.optimisticMessageId ?? existing.optimisticMessageId,
     messageId: incoming.messageId ?? existing.messageId,
     timelineCursor: incoming.timelineCursor ?? existing.timelineCursor,
   });
   if (
     existing.id === merged.id &&
-    existing.clientMessageId === merged.clientMessageId &&
+    existing.optimisticMessageId === merged.optimisticMessageId &&
     existing.messageId === merged.messageId &&
     existing.timelineCursor === merged.timelineCursor &&
     existing.text === merged.text &&
@@ -373,7 +373,7 @@ export interface CanonicalStreamReplacementInput {
   canonical: StreamItem[];
   previousTail: StreamItem[];
   previousHead: StreamItem[];
-  sendingClientMessageIds: readonly string[];
+  sendingOptimisticMessageIds: readonly string[];
   preserveContinuity: boolean;
   canonicalCoverage: { epoch: string; endSeq: number | null };
 }
@@ -381,7 +381,7 @@ export interface CanonicalStreamReplacementInput {
 export interface CanonicalStreamReplacementResult {
   tail: StreamItem[];
   head: StreamItem[];
-  acknowledgedClientMessageIds: string[];
+  acknowledgedOptimisticMessageIds: string[];
 }
 
 function isAfterCanonicalCoverage(
@@ -506,13 +506,13 @@ function reconcileAssistantBeforeCanonicalTail(
   const canonicalAssistant = tail[matchingIndex]!;
   if (canonicalAssistant.kind !== "assistant_message") return null;
   if (canonicalAssistant.text.startsWith(liveAssistant.text)) {
-    return { tail, head: head.slice(1), acknowledgedClientMessageIds: [] };
+    return { tail, head: head.slice(1), acknowledgedOptimisticMessageIds: [] };
   }
   if (liveAssistant.text.startsWith(canonicalAssistant.text)) {
     return {
       tail: tail.filter((_, index) => index !== matchingIndex),
       head,
-      acknowledgedClientMessageIds: [],
+      acknowledgedOptimisticMessageIds: [],
     };
   }
   return null;
@@ -522,7 +522,7 @@ function preserveReplacementHead(
   tail: StreamItem[],
   currentHead: StreamItem[],
   preserveContinuity: boolean,
-  sendingClientMessageIds: ReadonlySet<string>,
+  sendingOptimisticMessageIds: ReadonlySet<string>,
   canonicalCoverage: CanonicalStreamReplacementInput["canonicalCoverage"],
 ): CanonicalStreamReplacementResult {
   const canonicalTailAssistant = tail.at(-1);
@@ -538,8 +538,8 @@ function preserveReplacementHead(
     : currentHead.filter(
         (item) =>
           item.kind === "user_message" &&
-          item.clientMessageId !== undefined &&
-          sendingClientMessageIds.has(item.clientMessageId),
+          item.optimisticMessageId !== undefined &&
+          sendingOptimisticMessageIds.has(item.optimisticMessageId),
       );
   const { tail: reconciledTail, head: unreconciledHead } = reconcileReplacementHeadAgainstTail(
     tail,
@@ -547,7 +547,7 @@ function preserveReplacementHead(
   );
   const liveAssistantIndex = unreconciledHead[0]?.kind === "assistant_message" ? 0 : -1;
   if (liveAssistantIndex < 0) {
-    return { tail: reconciledTail, head: unreconciledHead, acknowledgedClientMessageIds: [] };
+    return { tail: reconciledTail, head: unreconciledHead, acknowledgedOptimisticMessageIds: [] };
   }
 
   const liveAssistant = unreconciledHead[liveAssistantIndex];
@@ -563,7 +563,7 @@ function preserveReplacementHead(
     !tailAssistant ||
     tailAssistant.kind !== "assistant_message"
   ) {
-    return { tail: reconciledTail, head: unreconciledHead, acknowledgedClientMessageIds: [] };
+    return { tail: reconciledTail, head: unreconciledHead, acknowledgedOptimisticMessageIds: [] };
   }
 
   const hasNewerCursor =
@@ -591,11 +591,11 @@ function preserveReplacementHead(
     return {
       tail: reconciledTail.slice(0, -1),
       head,
-      acknowledgedClientMessageIds: [],
+      acknowledgedOptimisticMessageIds: [],
     };
   }
   if (!liveAssistant.text.startsWith(tailAssistant.text)) {
-    return { tail: reconciledTail, head: unreconciledHead, acknowledgedClientMessageIds: [] };
+    return { tail: reconciledTail, head: unreconciledHead, acknowledgedOptimisticMessageIds: [] };
   }
 
   const head = [
@@ -606,21 +606,21 @@ function preserveReplacementHead(
   return {
     tail: reconciledTail.slice(0, -1),
     head,
-    acknowledgedClientMessageIds: [],
+    acknowledgedOptimisticMessageIds: [],
   };
 }
 
 export function replaceWithCanonicalStream(
   input: CanonicalStreamReplacementInput,
 ): CanonicalStreamReplacementResult {
-  const sendingClientMessageIds = new Set(input.sendingClientMessageIds);
+  const sendingOptimisticMessageIds = new Set(input.sendingOptimisticMessageIds);
   let unmatchedTailMessages = input.previousTail.filter(
     (item): item is UserMessageItem =>
-      item.kind === "user_message" && item.clientMessageId !== undefined,
+      item.kind === "user_message" && item.optimisticMessageId !== undefined,
   );
   let nextHead = input.previousHead;
   const nextTail: StreamItem[] = [];
-  const acknowledgedClientMessageIds = new Set<string>();
+  const acknowledgedOptimisticMessageIds = new Set<string>();
 
   for (const item of input.canonical) {
     if (item.kind !== "user_message") {
@@ -632,8 +632,8 @@ export function replaceWithCanonicalStream(
     if (tailResult.matched) {
       unmatchedTailMessages = removeUserMessageAt(unmatchedTailMessages, tailResult.index);
       nextTail.push(tailResult.message);
-      if (tailResult.message.clientMessageId) {
-        acknowledgedClientMessageIds.add(tailResult.message.clientMessageId);
+      if (tailResult.message.optimisticMessageId) {
+        acknowledgedOptimisticMessageIds.add(tailResult.message.optimisticMessageId);
       }
       continue;
     }
@@ -645,8 +645,8 @@ export function replaceWithCanonicalStream(
         ...headResult.items.slice(headResult.index + 1),
       ];
       nextTail.push(headResult.message);
-      if (headResult.message.clientMessageId) {
-        acknowledgedClientMessageIds.add(headResult.message.clientMessageId);
+      if (headResult.message.optimisticMessageId) {
+        acknowledgedOptimisticMessageIds.add(headResult.message.optimisticMessageId);
       }
       continue;
     }
@@ -659,7 +659,8 @@ export function replaceWithCanonicalStream(
   for (const local of unmatchedTailMessages) {
     const preserveLocal = input.preserveContinuity
       ? isUnreconciledLocalUserMessage(local)
-      : local.clientMessageId !== undefined && sendingClientMessageIds.has(local.clientMessageId);
+      : local.optimisticMessageId !== undefined &&
+        sendingOptimisticMessageIds.has(local.optimisticMessageId);
     if (preserveLocal) {
       // A preserved local echo submitted before the canonical page's first row
       // prompted that content: keep it ahead of the rebuilt page. Appending it
@@ -674,8 +675,8 @@ export function replaceWithCanonicalStream(
       }
     } else if (
       input.preserveContinuity &&
-      // A live row can reach the client before the stream attaches its cursor (a turn from another
-      // client, or the first event after a reload). The head path already treats a cursor-less item
+      // A live row can reach the app before the stream attaches its cursor (a turn from another
+      // connection, or the first event after a reload). The head path already treats a cursor-less item
       // as live; the tail must do the same or the bootstrap replace silently drops the row until the
       // catch-up lands.
       (!local.timelineCursor ||
@@ -691,12 +692,12 @@ export function replaceWithCanonicalStream(
     nextTail,
     nextHead,
     input.preserveContinuity,
-    sendingClientMessageIds,
+    sendingOptimisticMessageIds,
     input.canonicalCoverage,
   );
   return {
     ...replacement,
-    acknowledgedClientMessageIds: [...acknowledgedClientMessageIds],
+    acknowledgedOptimisticMessageIds: [...acknowledgedOptimisticMessageIds],
   };
 }
 
@@ -887,7 +888,7 @@ function appendUserMessage(
   timestamp: Date,
   _source: StreamUpdateSource,
   messageId?: string,
-  clientMessageId?: string,
+  optimisticMessageId?: string,
   timelineCursor?: TimelinePosition,
   turnId?: string,
 ): StreamItem[] {
@@ -899,7 +900,7 @@ function appendUserMessage(
   const chunkSeed = chunk.trim() || chunk;
   const nextItem = createUserMessage({
     id: messageId ?? createUniqueTimelineId(state, "user", chunkSeed, timestamp),
-    clientMessageId,
+    optimisticMessageId,
     messageId,
     timelineCursor,
     turnId,
@@ -1511,7 +1512,7 @@ function reduceTimelineEvent(
           timestamp,
           source,
           item.messageId,
-          item.clientMessageId,
+          item.optimisticMessageId,
           timelineCursor,
           event.turnId,
         ),
@@ -1678,10 +1679,10 @@ function applyTimelineTurnId(
   items: StreamItem[],
   event: Extract<AgentStreamEventPayload, { type: "timeline" }>,
 ): StreamItem[] {
-  const clientMessageId =
-    event.item.type === "user_message" ? event.item.clientMessageId : undefined;
-  if (clientMessageId) {
-    return reconcileCanonicalUserTurnMembership(items, clientMessageId, event.turnId);
+  const optimisticMessageId =
+    event.item.type === "user_message" ? event.item.optimisticMessageId : undefined;
+  if (optimisticMessageId) {
+    return reconcileCanonicalUserTurnMembership(items, optimisticMessageId, event.turnId);
   }
 
   if (!event.turnId || items.length === 0) return items;
@@ -1697,11 +1698,11 @@ function applyTimelineTurnId(
 
 function reconcileCanonicalUserTurnMembership(
   items: StreamItem[],
-  clientMessageId: string,
+  optimisticMessageId: string,
   turnId: string | undefined,
 ): StreamItem[] {
   const index = items.findIndex(
-    (item) => item.kind === "user_message" && item.clientMessageId === clientMessageId,
+    (item) => item.kind === "user_message" && item.optimisticMessageId === optimisticMessageId,
   );
   const matched = items[index];
   if (!matched || matched.kind !== "user_message" || matched.turnId === turnId) {
@@ -1989,7 +1990,7 @@ export interface ApplyStreamEventResult {
   head: StreamItem[];
   changedTail: boolean;
   changedHead: boolean;
-  acknowledgedClientMessageIds?: string[];
+  acknowledgedOptimisticMessageIds?: string[];
 }
 
 function mergeCoveredCanonicalUserMessage(input: {
@@ -2006,17 +2007,17 @@ function mergeCoveredCanonicalUserMessage(input: {
     presentation: "existing",
   });
   if (!covered.location) return null;
-  const reconciledTail = input.message.clientMessageId
+  const reconciledTail = input.message.optimisticMessageId
     ? reconcileCanonicalUserTurnMembership(
         covered.tail,
-        input.message.clientMessageId,
+        input.message.optimisticMessageId,
         input.turnId,
       )
     : covered.tail;
-  const reconciledHead = input.message.clientMessageId
+  const reconciledHead = input.message.optimisticMessageId
     ? reconcileCanonicalUserTurnMembership(
         covered.head,
-        input.message.clientMessageId,
+        input.message.optimisticMessageId,
         input.turnId,
       )
     : covered.head;
@@ -2025,9 +2026,9 @@ function mergeCoveredCanonicalUserMessage(input: {
     head: reconciledHead,
     changedTail: covered.changedTail || reconciledTail !== covered.tail,
     changedHead: covered.changedHead || reconciledHead !== covered.head,
-    acknowledgedClientMessageIds:
-      covered.location.matched && covered.location.message.clientMessageId
-        ? [covered.location.message.clientMessageId]
+    acknowledgedOptimisticMessageIds:
+      covered.location.matched && covered.location.message.optimisticMessageId
+        ? [covered.location.message.optimisticMessageId]
         : [],
   };
 }
@@ -2046,17 +2047,17 @@ function upsertCanonicalUserMessageIntoHead(input: {
     insert: input.hasContent ? "head" : "none",
     presentation: "existing",
   });
-  const reconciledTail = input.canonical.clientMessageId
+  const reconciledTail = input.canonical.optimisticMessageId
     ? reconcileCanonicalUserTurnMembership(
         reconciled.tail,
-        input.canonical.clientMessageId,
+        input.canonical.optimisticMessageId,
         input.turnId,
       )
     : reconciled.tail;
-  const reconciledHead = input.canonical.clientMessageId
+  const reconciledHead = input.canonical.optimisticMessageId
     ? reconcileCanonicalUserTurnMembership(
         reconciled.head,
-        input.canonical.clientMessageId,
+        input.canonical.optimisticMessageId,
         input.turnId,
       )
     : reconciled.head;
@@ -2065,9 +2066,9 @@ function upsertCanonicalUserMessageIntoHead(input: {
     head: reconciledHead,
     changedTail: reconciled.changedTail || reconciledTail !== reconciled.tail,
     changedHead: reconciled.changedHead || reconciledHead !== reconciled.head,
-    acknowledgedClientMessageIds:
-      reconciled.location?.matched && reconciled.location.message.clientMessageId
-        ? [reconciled.location.message.clientMessageId]
+    acknowledgedOptimisticMessageIds:
+      reconciled.location?.matched && reconciled.location.message.optimisticMessageId
+        ? [reconciled.location.message.optimisticMessageId]
         : [],
   };
 }
@@ -2095,7 +2096,7 @@ function applyCanonicalUserMessageEvent(params: {
       event.item.messageId ??
       createUniqueTimelineId([...tail, ...head], "user", normalized.chunk.trim(), timestamp),
     messageId: event.item.messageId,
-    clientMessageId: event.item.clientMessageId,
+    optimisticMessageId: event.item.optimisticMessageId,
     turnId: event.turnId,
     timelineCursor,
     text: normalized.chunk,
@@ -2120,10 +2121,10 @@ function applyCanonicalUserMessageEvent(params: {
     });
   }
   const reconciled = placeCanonicalUserMessageAtTail(flushedTail, canonical, normalized.hasContent);
-  const reconciledTail = canonical.clientMessageId
+  const reconciledTail = canonical.optimisticMessageId
     ? reconcileCanonicalUserTurnMembership(
         reconciled.items,
-        canonical.clientMessageId,
+        canonical.optimisticMessageId,
         event.turnId,
       )
     : reconciled.items;
@@ -2132,9 +2133,9 @@ function applyCanonicalUserMessageEvent(params: {
     head: flushedHead,
     changedTail: flushedTail !== tail || reconciledTail !== flushedTail,
     changedHead: flushedHead !== head,
-    acknowledgedClientMessageIds:
-      reconciled.matched && reconciled.message.clientMessageId
-        ? [reconciled.message.clientMessageId]
+    acknowledgedOptimisticMessageIds:
+      reconciled.matched && reconciled.message.optimisticMessageId
+        ? [reconciled.message.optimisticMessageId]
         : [],
   };
 }

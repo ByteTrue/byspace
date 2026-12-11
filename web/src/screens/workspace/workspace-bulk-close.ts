@@ -1,4 +1,4 @@
-import type { DaemonClient } from "@/client/daemon-client";
+import type { DaemonConnection } from "@/daemon/daemon-connection";
 import type { WorkspaceTabDescriptor } from "@/screens/workspace/workspace-tabs-types";
 import { i18n } from "@/i18n/i18next";
 
@@ -40,7 +40,7 @@ interface CloseWorkspaceTabWithCleanupInput {
 }
 
 interface CloseBulkWorkspaceTabsInput {
-  client: Pick<DaemonClient, "closeItems"> | null;
+  connection: Pick<DaemonConnection, "closeItems"> | null;
   groups: BulkClosableTabGroups;
   closeTab: (tabId: string, action: () => Promise<void>) => Promise<void>;
   closeWorkspaceTabWithCleanup: (input: CloseWorkspaceTabWithCleanupInput) => void;
@@ -127,7 +127,7 @@ export function buildBulkCloseConfirmationMessage(
 
 export async function closeBulkWorkspaceTabs(input: CloseBulkWorkspaceTabsInput): Promise<void> {
   const {
-    client,
+    connection,
     groups,
     closeTab,
     closeWorkspaceTabWithCleanup,
@@ -152,8 +152,8 @@ export async function closeBulkWorkspaceTabs(input: CloseBulkWorkspaceTabsInput)
     });
   }
 
-  if (hasDestructiveTabs && client) {
-    void client
+  if (hasDestructiveTabs && connection) {
+    void connection
       .closeItems({
         agentIds: groups.archiveAgentTabs.map((tab) => tab.agentId),
         terminalIds: groups.terminalTabs.map((tab) => tab.terminalId),
@@ -163,7 +163,7 @@ export async function closeBulkWorkspaceTabs(input: CloseBulkWorkspaceTabsInput)
       });
   } else if (hasDestructiveTabs) {
     warn?.(`[WorkspaceScreen] Failed to bulk close tabs ${logLabel}`, {
-      error: new Error(i18n.t("common.errors.daemonClientUnavailable")),
+      error: new Error(i18n.t("common.errors.daemonConnectionUnavailable")),
     });
   }
 

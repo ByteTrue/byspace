@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "../support/fixtures";
-import type { DaemonClient } from "@/client/daemon-client";
-import { connectDaemonClient } from "../support/helpers/daemon-client-loader";
+import type { DaemonConnection } from "@/daemon/daemon-connection";
+import { connectToDaemon } from "../support/helpers/daemon-connection-loader";
 import type { FormPreferences } from "@/create-agent-preferences/preferences";
 import { gotoAppShell } from "../support/helpers/app";
 import { daemonWsRoutePattern } from "../support/helpers/daemon-port";
@@ -12,7 +12,7 @@ import {
 } from "../support/helpers/new-workspace";
 import { expectNoTruncation } from "../support/helpers/no-truncation";
 import { escapeRegex } from "../support/helpers/regex";
-import { seedWorkspace } from "../support/helpers/seed-client";
+import { seedWorkspace } from "../support/helpers/seed-connection";
 import { waitForSidebarHydration } from "../support/helpers/workspace-ui";
 
 const CREATE_AGENT_PREFERENCES_KEY = "@byspace:create-agent-preferences";
@@ -52,19 +52,19 @@ function getSessionMessage(message: WebSocketMessage): Record<string, unknown> |
 }
 
 async function seedCodexDefaultPermissionPreferences(page: Page, cwd: string): Promise<string> {
-  const client = await connectDaemonClient<DaemonClient>({
-    clientIdPrefix: "codex-mode-preferences",
+  const connection = await connectToDaemon<DaemonConnection>({
+    connectionIdPrefix: "codex-mode-preferences",
   });
   try {
     await expect
       .poll(
         async () =>
-          (await client.getProvidersSnapshot({ cwd })).entries.find(
+          (await connection.getProvidersSnapshot({ cwd })).entries.find(
             (entry) => entry.provider === "codex",
           )?.status,
       )
       .toBe("ready");
-    const snapshot = await client.getProvidersSnapshot({ cwd });
+    const snapshot = await connection.getProvidersSnapshot({ cwd });
     const model = snapshot.entries
       .find((entry) => entry.provider === "codex")
       ?.models?.find((candidate) => candidate.thinkingOptions?.length);
@@ -95,7 +95,7 @@ async function seedCodexDefaultPermissionPreferences(page: Page, cwd: string): P
     );
     return model.id;
   } finally {
-    await client.close();
+    await connection.close();
   }
 }
 
@@ -218,7 +218,7 @@ test.describe("New workspace Codex mode preferences", () => {
     const seeded = await seedWorkspace({ repoPrefix: "codex-live-mode-preferences-" });
     try {
       const model = await seedCodexDefaultPermissionPreferences(page, seeded.repoPath);
-      const agent = await seeded.client.createAgent({
+      const agent = await seeded.connection.createAgent({
         provider: "codex",
         cwd: seeded.repoPath,
         workspaceId: seeded.workspaceId,

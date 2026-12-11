@@ -5,7 +5,7 @@ import {
   checkoutCommitsQueryKey,
   checkoutPrStatusQueryKey,
   checkoutStatusQueryKey,
-  invalidateCheckoutGitQueriesForClient,
+  invalidateCheckoutGitQueriesForConnection,
   invalidateCheckoutGitQueriesForServer,
 } from "@/git/query-keys";
 import {
@@ -53,7 +53,7 @@ describe("checkout query keys", () => {
       { stages: [] },
     );
 
-    await invalidateCheckoutGitQueriesForClient(queryClient, { serverId, cwd });
+    await invalidateCheckoutGitQueriesForConnection(queryClient, { serverId, cwd });
 
     expect(queryClient.getQueryState(checkoutStatusQueryKey(serverId, cwd))?.isInvalidated).toBe(
       true,

@@ -1,17 +1,17 @@
 import { mkdtemp, rename, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import type { DaemonClient } from "@/client/daemon-client";
+import type { DaemonConnection } from "@/daemon/daemon-connection";
 import { test, expect } from "../support/fixtures";
 import { seedModelProvider } from "../support/helpers/agent-profiles";
-import { connectDaemonClient } from "../support/helpers/daemon-client-loader";
+import { connectToDaemon } from "../support/helpers/daemon-connection-loader";
 import { gotoWorkspace } from "../support/helpers/launcher";
 import {
   openGlobalNewWorkspaceComposer,
   submitNewWorkspaceEmpty,
   submitNewWorkspacePrompt,
 } from "../support/helpers/new-workspace";
-import { seedWorkspace } from "../support/helpers/seed-client";
+import { seedWorkspace } from "../support/helpers/seed-connection";
 import { waitForSidebarHydration } from "../support/helpers/workspace-ui";
 
 import {
@@ -27,11 +27,15 @@ const PROVIDER = "model-memory-diagnostic";
 const MODEL = "pi-profile-model";
 const LABEL = "Pi profile model";
 
-async function expectProviderStatus(client: DaemonClient, cwd: string | undefined, status: string) {
+async function expectProviderStatus(
+  connection: DaemonConnection,
+  cwd: string | undefined,
+  status: string,
+) {
   await expect
     .poll(
       async () =>
-        (await client.getProvidersSnapshot(cwd ? { cwd } : undefined)).entries.find(
+        (await connection.getProvidersSnapshot(cwd ? { cwd } : undefined)).entries.find(
           (entry) => entry.provider === PROVIDER,
         )?.status,
       { timeout: 30_000 },
@@ -40,21 +44,21 @@ async function expectProviderStatus(client: DaemonClient, cwd: string | undefine
 }
 
 async function prepareCatalogState(
-  client: DaemonClient,
+  connection: DaemonConnection,
   executable: string,
   cwd: string,
   hostStatus: "ready" | "unavailable",
 ) {
-  await expectProviderStatus(client, undefined, "ready");
-  await expectProviderStatus(client, cwd, "ready");
+  await expectProviderStatus(connection, undefined, "ready");
+  await expectProviderStatus(connection, cwd, "ready");
   await rename(executable, `${executable}.parked`);
-  await client.refreshProvidersSnapshot({ providers: [PROVIDER] });
-  await expectProviderStatus(client, undefined, "unavailable");
+  await connection.refreshProvidersSnapshot({ providers: [PROVIDER] });
+  await expectProviderStatus(connection, undefined, "unavailable");
   await rename(`${executable}.parked`, executable);
-  if (hostStatus === "ready") await client.refreshProvidersSnapshot({ providers: [PROVIDER] });
-  await client.refreshProvidersSnapshot({ cwd, providers: [PROVIDER] });
-  await expectProviderStatus(client, cwd, "ready");
-  await expectProviderStatus(client, undefined, hostStatus);
+  if (hostStatus === "ready") await connection.refreshProvidersSnapshot({ providers: [PROVIDER] });
+  await connection.refreshProvidersSnapshot({ cwd, providers: [PROVIDER] });
+  await expectProviderStatus(connection, cwd, "ready");
+  await expectProviderStatus(connection, undefined, hostStatus);
 }
 
 for (const hostStatus of ["ready", "unavailable"] as const) {
@@ -73,9 +77,11 @@ for (const hostStatus of ["ready", "unavailable"] as const) {
       command: [executable, path.resolve("e2e/fixtures/fake-pi-rpc.mjs")],
       models: [{ id: MODEL, label: LABEL, description: "Remembered selection diagnostic" }],
     });
-    const client = await connectDaemonClient<DaemonClient>({ clientIdPrefix: "model-memory" });
+    const connection = await connectToDaemon<DaemonConnection>({
+      connectionIdPrefix: "model-memory",
+    });
     try {
-      await prepareCatalogState(client, executable, workspace.repoPath, hostStatus);
+      await prepareCatalogState(connection, executable, workspace.repoPath, hostStatus);
 
       await startWithoutRememberedModel(page);
       await gotoWorkspace(page, workspace.workspaceId);
@@ -88,7 +94,7 @@ for (const hostStatus of ["ready", "unavailable"] as const) {
           await expectSavedSelection(page, PROVIDER, MODEL);
           await submitNewWorkspacePrompt(page, "Remember this model on the next workspace");
           await expect(page).toHaveURL(/\/workspace\//);
-          await expectCreatedModelAgents(page, client, PROVIDER, MODEL, count);
+          await expectCreatedModelAgents(page, connection, PROVIDER, MODEL, count);
           await openGlobalNewWorkspaceComposer(page);
           await expectSavedSelection(page, PROVIDER, MODEL);
           await expectRememberedModel(page, LABEL);
@@ -100,7 +106,7 @@ for (const hostStatus of ["ready", "unavailable"] as const) {
       await expectSavedSelection(page, PROVIDER, MODEL);
       await expectRememberedModel(page, LABEL);
     } finally {
-      await client.close();
+      await connection.close();
       await provider.restore();
       await workspace.cleanup();
       await rm(binDir, { recursive: true, force: true });

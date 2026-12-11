@@ -68,11 +68,11 @@ export function useWorkspaceReadState({
     if (!hasClearableAttention) {
       return;
     }
-    const client = getHostRuntimeStore().getClient(serverId);
-    if (!client) {
+    const connection = getHostRuntimeStore().getDaemonConnection(serverId);
+    if (!connection) {
       throw new Error(i18n.t("workspace.terminal.hostDisconnected"));
     }
-    await client.clearWorkspaceAttention(workspaceId);
+    await connection.clearWorkspaceAttention(workspaceId);
   }, [hasClearableAttention, serverId, workspaceId]);
 
   const markUnread = useCallback(async () => {

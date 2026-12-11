@@ -239,19 +239,20 @@ The daemon owns the canonical timeline and the turn lifecycle; adapters own the 
 These contracts hold for every adapter.
 
 The daemon owns the one canonical timeline row for a foreground prompt carrying a BySpace
-`clientMessageId`. It records that row when the turn is accepted, with the wire `messageId` set to the same
-value. Provider adapters still emit their native user-message echo with the same `clientMessageId` when
-available; the daemon records its provider identity on the internal row without changing or redispatching
-the wire item. Provider adapters continue to own externally initiated user rows that have no BySpace client
-identity. Do not perform global transcript text dedupe. Submitted user-message wire items carry the same
-BySpace ID in `messageId` and `clientMessageId`; provider history and externally initiated user rows do not
-have a BySpace client ID.
+`messageId` — the identity the connection gave its submission. It records that row when the turn is
+accepted, with that id in both the row's `messageId` and its `optimisticMessageId`. Provider adapters
+still emit their native user-message echo with the same `optimisticMessageId` when available, and with
+the provider's own id in `messageId`; the daemon does not dispatch that echo as a second timeline
+event, and a timeline fetch keeps the echo so the row carries the provider identity a rewind targets.
+Provider adapters continue to own externally initiated user rows that have no BySpace identity. Do not
+perform global transcript text dedupe. Provider history and externally initiated user rows carry no
+BySpace ID.
 
 Active-turn steering is optional. The daemon owns admission against its exact foreground turn, canonical
 user-message creation, and echo reconciliation, and falls back to the normal interrupt-and-replace path
 only when the adapter reports `unavailable`. An adapter error leaves the steer's fate ambiguous and must
 surface without an interrupt or retry. Codex calls `turn/steer` with the native expected turn and BySpace
-client user-message ID. Claude pushes an admitted steer into the exact active SDK query input; isolated
+user-message ID. Claude pushes an admitted steer into the exact active SDK query input; isolated
 control commands remain unavailable. OpenCode calls `session/prompt_async` with an OpenCode-generated
 message ID; the server queues the prompt while busy and the next LLM call in the same BySpace turn includes
 it. Pi sends its native `steer` RPC, which queues the message for delivery after the in-flight assistant
@@ -428,9 +429,9 @@ rather than an error:
   prompts from `~/.codex/prompts/*.md`; it executes `/compact` and version-gated `/goal` operations
   out of band instead of sending their slash text as a prompt.
 
-The client owns `/exit`, `/quit`, `/q`, `/clear` and `/new`, and resolves them before any provider command,
+The app owns `/exit`, `/quit`, `/q`, `/clear` and `/new`, and resolves them before any provider command,
 so a provider command with one of those names is dropped from the palette rather than shown dead
-(`web/src/client-slash-commands`). Drafts hide client commands, so a provider's own `/clear` stays visible
+(`web/src/app-slash-commands`). Drafts hide app commands, so a provider's own `/clear` stays visible
 there.
 
 ## Adding a provider

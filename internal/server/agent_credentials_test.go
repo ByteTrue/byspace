@@ -184,7 +184,7 @@ func TestAgentCredentialDirectWSAuthBindingAndCleanup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := ws.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","clientId":"agent-auth-test","protocolVersion":1}`)); err != nil {
+	if err := ws.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","connectionId":"agent-auth-test","protocolVersion":1}`)); err != nil {
 		t.Fatal(err)
 	}
 	_, payload, err := ws.Read(ctx)

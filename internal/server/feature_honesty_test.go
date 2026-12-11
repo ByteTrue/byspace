@@ -21,7 +21,7 @@ func TestDeclaredFeaturesAreImplemented(t *testing.T) {
 		t.Fatal("server_info has no features map")
 	}
 
-	for _, name := range []string{"webPush", "daemonServiceInstall"} {
+	for _, name := range []string{"webPush"} {
 		if _, ok := rawFeatures[name].(bool); !ok {
 			t.Fatalf("%s must stay a runtime-state boolean", name)
 		}

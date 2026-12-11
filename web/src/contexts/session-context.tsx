@@ -1,7 +1,7 @@
 import { useRef, ReactNode, useCallback, useEffect } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { useClientActivity } from "@/contexts/use-client-activity";
+import { useAppActivity } from "@/contexts/use-app-activity";
 import { useAppVisible } from "@/hooks/use-app-visible";
 import { startPushNotifications } from "@/push-notifications";
 import {
@@ -26,7 +26,7 @@ import {
   type NotificationPermissionRequest,
 } from "@/protocol/agent-attention-notification";
 
-import type { DaemonClient } from "@/client/daemon-client";
+import type { DaemonConnection } from "@/daemon/daemon-connection";
 import type { AgentPermissionResponse } from "@/protocol/agent-types";
 import { getHostRuntimeStore, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import {
@@ -128,26 +128,34 @@ interface SessionProviderSharedProps {
   serverId: string;
 }
 
-interface SessionProviderClientProps extends SessionProviderSharedProps {
-  client: DaemonClient;
+interface SessionProviderConnectionProps extends SessionProviderSharedProps {
+  connection: DaemonConnection;
 }
 
-export type SessionProviderProps = SessionProviderClientProps;
+export type SessionProviderProps = SessionProviderConnectionProps;
 
-function SessionProviderWithClient({ children, serverId, client }: SessionProviderClientProps) {
+function SessionProviderWithConnection({
+  children,
+  serverId,
+  connection,
+}: SessionProviderConnectionProps) {
   return (
-    <SessionProviderInternal serverId={serverId} client={client}>
+    <SessionProviderInternal serverId={serverId} connection={connection}>
       {children}
     </SessionProviderInternal>
   );
 }
 
-// SessionProvider: Daemon client message handler that updates Zustand store
+// SessionProvider: Daemon connection message handler that updates Zustand store
 export function SessionProvider(props: SessionProviderProps) {
-  return <SessionProviderWithClient {...props} />;
+  return <SessionProviderWithConnection {...props} />;
 }
 
-function SessionProviderInternal({ children, serverId, client }: SessionProviderClientProps) {
+function SessionProviderInternal({
+  children,
+  serverId,
+  connection,
+}: SessionProviderConnectionProps) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const isConnected = useHostRuntimeIsConnected(serverId);
@@ -206,14 +214,14 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
     [bumpHistorySyncGeneration, serverId],
   );
 
-  // Client activity tracking (heartbeat, push token registration)
-  useClientActivity({
-    client,
+  // App activity tracking (heartbeat, push token registration)
+  useAppActivity({
+    connection,
     focusedAgentId,
     focusedTerminalId,
     onAppResumed: handleAppResumed,
   });
-  useEffect(() => startPushNotifications({ client, serverId }), [client, serverId]);
+  useEffect(() => startPushNotifications({ connection, serverId }), [connection, serverId]);
 
   const notifyAgentAttention = useCallback(
     (params: {
@@ -271,7 +279,7 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
   );
 
   useEffect(() => {
-    const serverInfo = client.getLastServerInfoMessage();
+    const serverInfo = connection.getLastServerInfoMessage();
     if (!serverInfo) {
       return;
     }
@@ -283,11 +291,11 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
       ...(serverInfo.machineKind !== undefined ? { machineKind: serverInfo.machineKind } : {}),
       ...(serverInfo.features ? { features: serverInfo.features } : {}),
     });
-  }, [client, serverId, updateSessionServerInfo]);
+  }, [connection, serverId, updateSessionServerInfo]);
 
   // Voice session registration is retired (issue 025 C8).
 
-  // If the client drops mid-initialization, clear pending flags
+  // If the connection drops mid-initialization, clear pending flags
   useEffect(() => {
     if (!isConnected) {
       flushAgentLastActivity();
@@ -316,7 +324,7 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
   useEffect(() => {
     const setAgentInitializing = createSetAgentInitializing(serverId, setInitializingAgents);
     const sync = getHostRuntimeStore().createViewedTimelineOwner(serverId, {
-      setSubscription: (agentIds) => client.setAgentTimelineSubscription(agentIds),
+      setSubscription: (agentIds) => connection.setAgentTimelineSubscription(agentIds),
       readCursor: (agentId) => {
         const timeline = selectAgentTimelineState(
           useSessionStore.getState().sessions[serverId],
@@ -402,7 +410,7 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
       setViewedTimelineSync(serverId, null);
       sync.dispose();
     };
-  }, [client, serverId, setInitializingAgents, setViewedTimelineSync]);
+  }, [connection, serverId, setInitializingAgents, setViewedTimelineSync]);
 
   useEffect(() => {
     viewedTimelineSyncRef.current?.setConnected(isConnected);
@@ -413,7 +421,7 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
     const owner = viewedTimelineSyncRef.current;
     if (!owner) throw new Error("Viewed timeline owner is unavailable");
 
-    const unsubAgentStream = client.on("agent_stream", (message) => {
+    const unsubAgentStream = connection.on("agent_stream", (message) => {
       if (message.type !== "agent_stream") return;
       const { agentId, event, timestamp, seq, epoch } = message.payload;
       const parsedTimestamp = new Date(timestamp);
@@ -443,19 +451,19 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
       // on status changes, which is sufficient for sorting and display purposes.
     });
 
-    const unsubAgentAttention = client.onAgentAttentionRequired((notification) => {
+    const unsubAgentAttention = connection.onAgentAttentionRequired((notification) => {
       if (notification.shouldNotify) {
         notifyAgentAttention(notification);
       }
     });
 
-    const unsubAgentTimeline = client.on("fetch_agent_timeline_response", (message) => {
+    const unsubAgentTimeline = connection.on("fetch_agent_timeline_response", (message) => {
       if (message.type !== "fetch_agent_timeline_response") return;
       owner.flushStreamAgent(message.payload.agentId);
       applyTimelineResponse(message.payload);
     });
 
-    const unsubTimelineReplacement = client.on("agent.timeline.replacement", (message) => {
+    const unsubTimelineReplacement = connection.on("agent.timeline.replacement", (message) => {
       if (message.type !== "agent.timeline.replacement") return;
       const agentId = message.payload.agentId;
       owner.flushStreamAgent(agentId);
@@ -474,22 +482,25 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
       });
     });
 
-    const unsubProviderSubagentUpdate = client.on("agent.provider_subagents.update", (message) => {
-      if (message.type !== "agent.provider_subagents.update") return;
-      useProviderSubagentStore.getState().applyUpdate(serverId, message.payload);
-    });
+    const unsubProviderSubagentUpdate = connection.on(
+      "agent.provider_subagents.update",
+      (message) => {
+        if (message.type !== "agent.provider_subagents.update") return;
+        useProviderSubagentStore.getState().applyUpdate(serverId, message.payload);
+      },
+    );
 
-    const unsubCheckoutStatusUpdate = client.on("checkout_status_update", (message) => {
+    const unsubCheckoutStatusUpdate = connection.on("checkout_status_update", (message) => {
       if (message.type !== "checkout_status_update") return;
       applyCheckoutStatusUpdateFromEvent({ queryClient, serverId, message });
     });
 
-    const unsubWorkspaceSetupProgress = client.on("workspace_setup_progress", (message) => {
+    const unsubWorkspaceSetupProgress = connection.on("workspace_setup_progress", (message) => {
       if (message.type !== "workspace_setup_progress") return;
       applyWorkspaceSetupProgress(message.payload);
     });
 
-    const unsubWorkspaceSetupStatusResponse = client.on(
+    const unsubWorkspaceSetupStatusResponse = connection.on(
       "workspace_setup_status_response",
       (message) => {
         if (message.type !== "workspace_setup_status_response") return;
@@ -500,7 +511,7 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
       },
     );
 
-    const unsubWorktreeCleanup = client.on("workspace.worktree.cleanup", (message) => {
+    const unsubWorktreeCleanup = connection.on("workspace.worktree.cleanup", (message) => {
       if (message.type !== "workspace.worktree.cleanup") return;
       const { path, cleanupKey, status } = message.payload;
       applyWorktreeCleanupOutcome({
@@ -513,7 +524,7 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
       });
     });
 
-    const unsubStatus = client.on("status", (message) => {
+    const unsubStatus = connection.on("status", (message) => {
       if (message.type !== "status") return;
       const serverInfo = parseServerInfoStatusPayload(message.payload);
       if (serverInfo) {
@@ -528,7 +539,7 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
       }
     });
 
-    const unsubPermissionRequest = client.on("agent_permission_request", (message) => {
+    const unsubPermissionRequest = connection.on("agent_permission_request", (message) => {
       if (message.type !== "agent_permission_request") return;
       const { agentId, request } = message.payload;
 
@@ -540,7 +551,7 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
       });
     });
 
-    const unsubPermissionResolved = client.on("agent_permission_resolved", (message) => {
+    const unsubPermissionResolved = connection.on("agent_permission_resolved", (message) => {
       if (message.type !== "agent_permission_resolved") return;
       const { requestId, agentId } = message.payload;
 
@@ -559,7 +570,7 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
       });
     });
 
-    const unsubTerminalAttention = client.on("terminal_attention_required", (message) => {
+    const unsubTerminalAttention = connection.on("terminal_attention_required", (message) => {
       if (message.type !== "terminal_attention_required") {
         return;
       }
@@ -596,7 +607,7 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
       unsubTerminalAttention();
     };
   }, [
-    client,
+    connection,
     queryClient,
     serverId,
     setIsPlayingAudio,
@@ -616,63 +627,63 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
 
   const _cancelAgentRun = useCallback(
     (agentId: string) => {
-      if (!client) {
+      if (!connection) {
         console.warn("[Session] cancelAgent skipped: daemon unavailable");
         return;
       }
-      void client.cancelAgent(agentId).catch((error) => {
+      void connection.cancelAgent(agentId).catch((error) => {
         console.error("[Session] Failed to cancel agent:", error);
       });
     },
-    [client],
+    [connection],
   );
 
   const _deleteAgent = useCallback(
     (agentId: string) => {
-      if (!client) {
+      if (!connection) {
         console.warn("[Session] deleteAgent skipped: daemon unavailable");
         return;
       }
-      void client.deleteAgent(agentId).catch((error) => {
+      void connection.deleteAgent(agentId).catch((error) => {
         console.error("[Session] Failed to delete agent:", error);
       });
     },
-    [client],
+    [connection],
   );
 
   const _archiveAgent = useCallback(
     (agentId: string) => {
-      if (!client) {
+      if (!connection) {
         console.warn("[Session] archiveAgent skipped: daemon unavailable");
         return;
       }
-      void client.archiveAgent(agentId).catch((error) => {
+      void connection.archiveAgent(agentId).catch((error) => {
         console.error("[Session] Failed to archive agent:", error);
       });
     },
-    [client],
+    [connection],
   );
 
   const _restartServer = useCallback(
     (reason?: string) => {
-      if (!client) {
+      if (!connection) {
         console.warn("[Session] restartServer skipped: daemon unavailable");
         return;
       }
-      void client.restartServer(reason).catch((error) => {
+      void connection.restartServer(reason).catch((error) => {
         console.error("[Session] Failed to restart server:", error);
       });
     },
-    [client],
+    [connection],
   );
 
   const _setAgentMode = useCallback(
     (agentId: string, modeId: string) => {
-      if (!client) {
+      if (!connection) {
         console.warn("[Session] setAgentMode skipped: daemon unavailable");
         return;
       }
-      void client
+      void connection
         .setAgentMode(agentId, modeId)
         .then((notice) => showProviderNoticeToast(toast, notice))
         .catch((error) => {
@@ -680,30 +691,30 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
           toast.error(toErrorMessage(error));
         });
     },
-    [client, toast],
+    [connection, toast],
   );
 
   const _setAgentModel = useCallback(
     (agentId: string, modelId: string | null) => {
-      if (!client) {
+      if (!connection) {
         console.warn("[Session] setAgentModel skipped: daemon unavailable");
         return;
       }
-      void client.setAgentModel(agentId, modelId).catch((error) => {
+      void connection.setAgentModel(agentId, modelId).catch((error) => {
         console.error("[Session] Failed to set agent model:", error);
         toast.error(toErrorMessage(error));
       });
     },
-    [client, toast],
+    [connection, toast],
   );
 
   const _setAgentThinkingOption = useCallback(
     (agentId: string, thinkingOptionId: string | null) => {
-      if (!client) {
+      if (!connection) {
         console.warn("[Session] setAgentThinkingOption skipped: daemon unavailable");
         return;
       }
-      void client
+      void connection
         .setAgentThinkingOption(agentId, thinkingOptionId)
         .then((notice) => showProviderNoticeToast(toast, notice))
         .catch((error) => {
@@ -711,20 +722,20 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
           toast.error(toErrorMessage(error));
         });
     },
-    [client, toast],
+    [connection, toast],
   );
 
   const _respondToPermission = useCallback(
     (agentId: string, requestId: string, response: AgentPermissionResponse) => {
-      if (!client) {
+      if (!connection) {
         console.warn("[Session] respondToPermission skipped: daemon unavailable");
         return;
       }
-      void client.respondToPermission(agentId, requestId, response).catch((error) => {
+      void connection.respondToPermission(agentId, requestId, response).catch((error) => {
         console.error("[Session] Failed to respond to permission:", error);
       });
     },
-    [client],
+    [connection],
   );
 
   return children;

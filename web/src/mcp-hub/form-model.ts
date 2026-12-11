@@ -91,7 +91,7 @@ export function mcpHubFormLoad(input: {
 }
 
 export interface McpHubSecretField {
-  // Whether the daemon holds a value. The value itself never reaches the client.
+  // Whether the daemon holds a value. The value itself never reaches the app.
   stored: boolean;
   action: McpHubSecretIntent["action"];
   // What the user typed; only meaningful while action is "replace".

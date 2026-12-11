@@ -59,10 +59,10 @@ func (s *Server) closePRStatus() {
 	s.prStatus.poller.Close()
 }
 
-func (s *Server) hasClients() bool {
+func (s *Server) hasConnections() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return len(s.clients) > 0
+	return len(s.connections) > 0
 }
 
 // prStatusRuntime is a checkout's githubRuntime and forge for its workspace descriptors.
@@ -88,7 +88,7 @@ func (s *Server) syncPRStatusTargets(ctx context.Context) {
 	defer s.prStatus.syncMu.Unlock()
 
 	wanted := map[string]bool{}
-	if s.hasClients() {
+	if s.hasConnections() {
 		for _, cwd := range s.prStatusCheckouts() {
 			wanted[cwd] = true
 		}
@@ -277,7 +277,7 @@ func sameJSON(left, right any) bool {
 // switch, a PR created or merged): re-read its branch and commit, and poll its PR now.
 func (s *Server) notePRStatusCheckoutChanged(cwd string) {
 	cwd = strings.TrimSpace(cwd)
-	if s.prStatus == nil || cwd == "" || !s.hasClients() {
+	if s.prStatus == nil || cwd == "" || !s.hasConnections() {
 		return
 	}
 	go func() {
@@ -294,7 +294,7 @@ func (s *Server) notePRStatusCheckoutChanged(cwd string) {
 // at most once per debounce window: workspace updates arrive on every agent status change.
 func (s *Server) notePRStatusWorkspaceTouched(cwd string, archived bool) {
 	cwd = strings.TrimSpace(cwd)
-	if s.prStatus == nil || cwd == "" || !s.hasClients() {
+	if s.prStatus == nil || cwd == "" || !s.hasConnections() {
 		return
 	}
 	// An archived workspace that was the checkout's last: stop at once rather than after the
@@ -336,13 +336,13 @@ func (s *Server) isLivePRStatusCheckout(cwd string) bool {
 	return false
 }
 
-// notePRStatusClientsChanged starts polling when the first client connects and stops when the last
+// notePRStatusConnectionsChanged starts polling when the first connection connects and stops when the last
 // one leaves.
-func (s *Server) notePRStatusClientsChanged() {
+func (s *Server) notePRStatusConnectionsChanged() {
 	if s.prStatus == nil {
 		return
 	}
-	observing := s.hasClients()
+	observing := s.hasConnections()
 	s.prStatus.mu.Lock()
 	changed := s.prStatus.observing != observing
 	s.prStatus.observing = observing

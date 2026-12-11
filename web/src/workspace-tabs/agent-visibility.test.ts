@@ -250,7 +250,7 @@ describe("workspace agent visibility", () => {
     expect(result.knownAgentIds).toEqual(new Set(["ordinary-agent"]));
   });
 
-  it("prunes archived agent tabs so archiving on one client closes tabs on all clients", () => {
+  it("prunes archived agent tabs so archiving on one connection closes tabs on all connections", () => {
     const activeAgentIds = new Set<string>();
 
     expect(

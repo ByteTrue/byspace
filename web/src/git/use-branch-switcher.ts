@@ -1,10 +1,10 @@
 import { useState, useCallback, useMemo } from "react";
 import { useQuery, type QueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import type { DaemonClient } from "@/client/daemon-client";
+import type { DaemonConnection } from "@/daemon/daemon-connection";
 import type { ComboboxOption } from "@/widgets/combobox";
 import type { ToastApi } from "@/widgets/toast-host";
-import { invalidateCheckoutGitQueriesForClient } from "@/git/query-keys";
+import { invalidateCheckoutGitQueriesForConnection } from "@/git/query-keys";
 import { createBranchSwitcherOperations } from "@/git/branch-switcher-operations";
 import { confirmDialog } from "@/utils/confirm-dialog";
 
@@ -69,7 +69,7 @@ export function buildBranchSwitcherOptions(input: {
 }
 
 interface UseBranchSwitcherInput {
-  client: DaemonClient | null;
+  connection: DaemonConnection | null;
   normalizedServerId: string;
   normalizedWorkspaceId: string;
   workspaceDirectory: string | null;
@@ -89,7 +89,7 @@ interface UseBranchSwitcherResult {
 }
 
 export function useBranchSwitcher({
-  client,
+  connection,
   normalizedServerId,
   normalizedWorkspaceId,
   workspaceDirectory,
@@ -106,17 +106,17 @@ export function useBranchSwitcher({
   // used only for query cache identity below, never as a cwd.
   const operations = useMemo(
     () =>
-      client && workspaceDirectory
-        ? createBranchSwitcherOperations(client, workspaceDirectory)
+      connection && workspaceDirectory
+        ? createBranchSwitcherOperations(connection, workspaceDirectory)
         : null,
-    [client, workspaceDirectory],
+    [connection, workspaceDirectory],
   );
 
   const branchSuggestionsQuery = useQuery({
     queryKey: ["branchSuggestions", normalizedServerId, normalizedWorkspaceId],
     queryFn: async () => {
       if (!operations) {
-        throw new Error(t("common.errors.daemonClientUnavailable"));
+        throw new Error(t("common.errors.daemonConnectionUnavailable"));
       }
       const payload = await operations.getBranchSuggestions(200);
       if (payload.error) {
@@ -152,7 +152,7 @@ export function useBranchSwitcher({
     if (!workspaceDirectory) return;
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: stashListQueryKey }),
-      invalidateCheckoutGitQueriesForClient(queryClient, {
+      invalidateCheckoutGitQueriesForConnection(queryClient, {
         serverId: normalizedServerId,
         cwd: workspaceDirectory,
       }),

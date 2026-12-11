@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import type { DaemonClient } from "@/client/daemon-client";
+import type { DaemonConnection } from "@/daemon/daemon-connection";
 import type { TerminalProfile } from "@/protocol/messages";
 import { resolveTerminalProfileLaunch } from "@/protocol/terminal-profiles";
 import type { WorkspaceDescriptor } from "@/stores/session-store";
@@ -29,7 +29,7 @@ interface PendingTerminalCreateInput {
 }
 
 interface UseWorkspaceTerminalsInput {
-  client: DaemonClient | null;
+  connection: DaemonConnection | null;
   isConnected: boolean;
   isRouteFocused: boolean;
   normalizedServerId: string;
@@ -47,7 +47,7 @@ interface UseWorkspaceTerminalsInput {
 
 export function useWorkspaceTerminals(input: UseWorkspaceTerminalsInput) {
   const {
-    client,
+    connection,
     isConnected,
     isRouteFocused,
     normalizedServerId,
@@ -68,8 +68,9 @@ export function useWorkspaceTerminals(input: UseWorkspaceTerminalsInput) {
     null,
   );
   const canCreateNow = useMemo(
-    () => canCreateWorkspaceTerminal({ isRouteFocused, client, isConnected, workspaceDirectory }),
-    [isRouteFocused, client, isConnected, workspaceDirectory],
+    () =>
+      canCreateWorkspaceTerminal({ isRouteFocused, connection, isConnected, workspaceDirectory }),
+    [isRouteFocused, connection, isConnected, workspaceDirectory],
   );
   const queryKey = useMemo(
     () =>
@@ -89,15 +90,15 @@ export function useWorkspaceTerminals(input: UseWorkspaceTerminalsInput) {
       ...(paneWorkspaceId ? { workspaceId: paneWorkspaceId } : {}),
     }),
     queryFn: async () => {
-      if (!client || !workspaceDirectory) {
+      if (!connection || !workspaceDirectory) {
         throw new Error(t("workspace.terminal.hostDisconnected"));
       }
       if (paneWorkspaceId) {
-        return await client.listTerminals(workspaceDirectory, undefined, {
+        return await connection.listTerminals(workspaceDirectory, undefined, {
           workspaceId: paneWorkspaceId,
         });
       }
-      return await client.listTerminals(workspaceDirectory, undefined, {});
+      return await connection.listTerminals(workspaceDirectory, undefined, {});
     },
   });
   const terminals = useMemo(() => query.data?.terminals ?? [], [query.data]);
@@ -130,17 +131,17 @@ export function useWorkspaceTerminals(input: UseWorkspaceTerminalsInput) {
 
   const createMutation = useMutation({
     mutationFn: async (_input: PendingTerminalCreateInput) => {
-      if (!client || !workspaceDirectory) {
+      if (!connection || !workspaceDirectory) {
         throw new Error(t("workspace.terminal.hostDisconnected"));
       }
       const profile = _input.profile ? resolveTerminalProfileLaunch(_input.profile, "") : undefined;
       const payload = profile
-        ? await client.createTerminal(workspaceDirectory, profile.name, undefined, {
+        ? await connection.createTerminal(workspaceDirectory, profile.name, undefined, {
             command: profile.command,
             args: profile.args,
             workspaceId: normalizedWorkspaceId || undefined,
           })
-        : await client.createTerminal(workspaceDirectory, undefined, undefined, {
+        : await connection.createTerminal(workspaceDirectory, undefined, undefined, {
             workspaceId: normalizedWorkspaceId || undefined,
           });
       // The daemon reports a failed spawn (e.g. a profile command that isn't
@@ -177,10 +178,10 @@ export function useWorkspaceTerminals(input: UseWorkspaceTerminalsInput) {
   });
   const killMutation = useMutation({
     mutationFn: async (terminalId: string) => {
-      if (!client) {
+      if (!connection) {
         throw new Error(t("workspace.terminal.hostDisconnected"));
       }
-      const payload = await client.killTerminal(terminalId);
+      const payload = await connection.killTerminal(terminalId);
       if (!payload.success) {
         throw new Error("Unable to close terminal");
       }

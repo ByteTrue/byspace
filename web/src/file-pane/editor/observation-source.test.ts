@@ -1,4 +1,4 @@
-import type { FileReadResult } from "@/client/daemon-client";
+import type { FileReadResult } from "@/daemon/daemon-connection";
 import { describe, expect, test } from "vitest";
 import type { LiveFileObservation } from "../live-file/model";
 import { createFileObservationSource, type LiveObservationSource } from "./observation-source";

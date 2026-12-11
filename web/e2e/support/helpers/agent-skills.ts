@@ -3,11 +3,11 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promis
 import os from "node:os";
 import path from "node:path";
 import { expect, type Page } from "@playwright/test";
-import type { DaemonClient as InternalDaemonClient } from "@/client/daemon-client";
+import type { DaemonConnection as InternalDaemonConnection } from "@/daemon/daemon-connection";
 import type { AgentSkillSelection, AgentSkillTargets } from "@/protocol/messages";
 import { buildOpenProjectRoute } from "@/utils/host-routes";
 import { gotoAppShell, openSettings } from "./app";
-import { connectDaemonClient } from "./daemon-client-loader";
+import { connectToDaemon } from "./daemon-connection-loader";
 import { startIsolatedHostDaemon, type IsolatedHostDaemon } from "./isolated-host-daemon";
 import {
   addDirectHostFromSettings,
@@ -18,8 +18,8 @@ import {
 } from "./settings";
 import { onceConfirm, type ConfirmPrompt } from "./confirm-dialog";
 
-type AgentSkillsClient = Pick<
-  InternalDaemonClient,
+type AgentSkillsConnection = Pick<
+  InternalDaemonConnection,
   "close" | "connect" | "getAgentSkillsStatus" | "saveAgentSkillsSelection"
 >;
 
@@ -30,14 +30,14 @@ const EVERY_INSTALL_TARGET: AgentSkillTargets = ["agents", "claude"];
 
 export interface AgentSkillsSandbox {
   available: string[];
-  client: AgentSkillsClient;
+  connection: AgentSkillsConnection;
   daemon: IsolatedHostDaemon;
   home: string;
   targets: Record<SkillTargetName, string>;
   blockAgentsDirectory(): Promise<void>;
   unblockAgentsDirectory(): Promise<void>;
   close(): Promise<void>;
-  getStatus(): ReturnType<AgentSkillsClient["getAgentSkillsStatus"]>;
+  getStatus(): ReturnType<AgentSkillsConnection["getAgentSkillsStatus"]>;
   install(selection: AgentSkillSelection): Promise<void>;
   keepSkillOnlyIn(skill: string, target: SkillTargetName): Promise<void>;
   placeSkillOnDisk(
@@ -62,11 +62,11 @@ export async function startAgentSkillsSandbox(): Promise<AgentSkillsSandbox> {
       CODEX_HOME: path.join(root, "ignored-codex-home"),
     },
   });
-  const client = await connectDaemonClient<AgentSkillsClient>({
-    clientIdPrefix: "app-e2e-agent-skills",
+  const connection = await connectToDaemon<AgentSkillsConnection>({
+    connectionIdPrefix: "app-e2e-agent-skills",
     port: daemon.port,
   });
-  const available = (await client.getAgentSkillsStatus()).available;
+  const available = (await connection.getAgentSkillsStatus()).available;
   const targets = {
     agents: path.join(home, ".agents", "skills"),
     claude: path.join(home, ".claude", "skills"),
@@ -74,7 +74,7 @@ export async function startAgentSkillsSandbox(): Promise<AgentSkillsSandbox> {
 
   return {
     available,
-    client,
+    connection,
     daemon,
     home,
     targets,
@@ -90,7 +90,7 @@ export async function startAgentSkillsSandbox(): Promise<AgentSkillsSandbox> {
       await mkdir(targets.agents, { recursive: true });
     },
     install: async (selection) => {
-      const result = await client.saveAgentSkillsSelection(selection, EVERY_INSTALL_TARGET);
+      const result = await connection.saveAgentSkillsSelection(selection, EVERY_INSTALL_TARGET);
       if (result.confirmationRequired) {
         throw new Error(`Unexpected removal confirmation: ${result.confirmationRequired.removals}`);
       }
@@ -110,16 +110,16 @@ export async function startAgentSkillsSandbox(): Promise<AgentSkillsSandbox> {
       }
     },
     close: async () => {
-      await client.close().catch(() => undefined);
+      await connection.close().catch(() => undefined);
       await daemon.close().catch(() => undefined);
       await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     },
     getStatus: async () => {
       try {
-        return await client.getAgentSkillsStatus();
+        return await connection.getAgentSkillsStatus();
       } catch {
-        await client.connect();
-        return client.getAgentSkillsStatus();
+        await connection.connect();
+        return connection.getAgentSkillsStatus();
       }
     },
   };

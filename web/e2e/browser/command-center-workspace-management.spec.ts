@@ -2,7 +2,7 @@ import type { Locator } from "@playwright/test";
 import { test, expect, type Page } from "../support/fixtures";
 import { gotoAppShell } from "../support/helpers/app";
 import { daemonWsRoutePattern } from "../support/helpers/daemon-port";
-import { seedWorkspace, type SeededWorkspace } from "../support/helpers/seed-client";
+import { seedWorkspace, type SeededWorkspace } from "../support/helpers/seed-connection";
 import { getServerId } from "../support/helpers/server-id";
 import { commandCenterRows } from "../support/helpers/command-center";
 import { pinnedSidebar } from "../support/helpers/sidebar-chrome";
@@ -50,7 +50,7 @@ async function runCommand(page: Page, query: string, title: string): Promise<voi
 }
 
 async function readWorkspaceLabels(workspace: SeededWorkspace): Promise<string[] | undefined> {
-  const workspaces = await workspace.client.fetchWorkspaces();
+  const workspaces = await workspace.connection.fetchWorkspaces();
   for (const entry of workspaces.entries) {
     if (entry.id === workspace.workspaceId) return entry.labels?.slice().sort();
   }
@@ -110,7 +110,7 @@ test.describe("Command center workspace management", () => {
     let createdWorkspaceId: string | null = null;
 
     try {
-      const created = await project.client.createWorkspace({
+      const created = await project.connection.createWorkspace({
         source: {
           kind: "worktree",
           cwd: project.repoPath,
@@ -152,7 +152,7 @@ test.describe("Command center workspace management", () => {
       });
     } finally {
       if (createdWorkspaceId) {
-        await project.client.archiveWorkspace(createdWorkspaceId).catch(() => undefined);
+        await project.connection.archiveWorkspace(createdWorkspaceId).catch(() => undefined);
       }
       await project.cleanup();
     }
@@ -233,7 +233,7 @@ test.describe("Command center workspace management", () => {
     const workspace = await seedWorkspace({ repoPrefix: "cc-label-" });
 
     try {
-      await workspace.client.setWorkspaceLabel({
+      await workspace.connection.setWorkspaceLabel({
         workspaceId: workspace.workspaceId,
         label: { name: "Urgent", color: "red" },
         assigned: true,
@@ -262,7 +262,7 @@ test.describe("Command center workspace management", () => {
 
     try {
       await rejectNextLabelAssignment(page);
-      await workspace.client.setWorkspaceLabel({
+      await workspace.connection.setWorkspaceLabel({
         workspaceId: workspace.workspaceId,
         label: { name: "Urgent", color: "red" },
         assigned: true,

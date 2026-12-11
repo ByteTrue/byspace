@@ -51,7 +51,7 @@ describe("stream timeline identity", () => {
 describe("user message identity", () => {
   it("replaces provisional optimistic turn membership with canonical membership", () => {
     const optimistic = createUserMessage({
-      clientMessageId: "hello-client",
+      optimisticMessageId: "hello-client",
       text: "hello",
       timestamp: new Date("2026-08-15T10:00:00Z"),
       turnId: "turn-a",
@@ -67,7 +67,7 @@ describe("user message identity", () => {
         item: {
           type: "user_message",
           text: "hello",
-          clientMessageId: "hello-client",
+          optimisticMessageId: "hello-client",
           messageId: "provider-hello",
         },
       },
@@ -78,7 +78,7 @@ describe("user message identity", () => {
     expect(result.tail[0]).toEqual(
       expect.objectContaining({
         kind: "user_message",
-        clientMessageId: "hello-client",
+        optimisticMessageId: "hello-client",
         messageId: "provider-hello",
         turnId: "turn-b",
       }),
@@ -87,7 +87,7 @@ describe("user message identity", () => {
 
   it("clears provisional optimistic turn membership for a canonical row without a turn ID", () => {
     const optimistic = createUserMessage({
-      clientMessageId: "hello-client",
+      optimisticMessageId: "hello-client",
       text: "hello",
       timestamp: new Date("2026-08-15T10:00:00Z"),
       turnId: "turn-a",
@@ -102,7 +102,7 @@ describe("user message identity", () => {
         item: {
           type: "user_message",
           text: "hello",
-          clientMessageId: "hello-client",
+          optimisticMessageId: "hello-client",
           messageId: "provider-hello",
         },
       },
@@ -113,7 +113,7 @@ describe("user message identity", () => {
     expect(result.tail[0]).toEqual(
       expect.objectContaining({
         kind: "user_message",
-        clientMessageId: "hello-client",
+        optimisticMessageId: "hello-client",
         messageId: "provider-hello",
       }),
     );
@@ -123,7 +123,7 @@ describe("user message identity", () => {
   it("adds provider identity without replacing local presentation", () => {
     const timestamp = new Date("2026-07-26T10:00:00.000Z");
     const local = createUserMessage({
-      clientMessageId: "client-1",
+      optimisticMessageId: "client-1",
       text: "local text",
       timestamp,
       images: [
@@ -140,7 +140,7 @@ describe("user message identity", () => {
     const canonical = createUserMessage({
       id: "provider-1",
       messageId: "provider-1",
-      clientMessageId: "client-1",
+      optimisticMessageId: "client-1",
       text: "provider text",
       timestamp: new Date("2026-07-26T10:00:01.000Z"),
     });
@@ -152,7 +152,7 @@ describe("user message identity", () => {
       {
         ...local,
         messageId: "provider-1",
-        clientMessageId: "client-1",
+        optimisticMessageId: "client-1",
       },
     ]);
     expect(first[0]).toBe(second[0]);
@@ -161,7 +161,7 @@ describe("user message identity", () => {
   it("keeps local presentation when a later canonical row omits provider identity", () => {
     const timestamp = new Date("2026-07-27T10:00:00.000Z");
     const local = createUserMessage({
-      clientMessageId: "client-1",
+      optimisticMessageId: "client-1",
       messageId: "provider-1",
       text: "local text",
       timestamp,
@@ -178,7 +178,7 @@ describe("user message identity", () => {
     });
     const canonicalWithoutProviderIdentity = createUserMessage({
       id: "canonical-page-row",
-      clientMessageId: "client-1",
+      optimisticMessageId: "client-1",
       text: "provider-shaped text",
       timestamp: new Date("2026-07-27T10:00:01.000Z"),
     });
@@ -1374,7 +1374,7 @@ describe("stream reducer canonical tool calls", () => {
       {
         kind: "user_message",
         id: messageId,
-        clientMessageId: messageId,
+        optimisticMessageId: messageId,
         text: "Analyze this image",
         timestamp: submittedTimestamp,
         images: submittedImages,
@@ -1587,7 +1587,7 @@ describe("turn lifecycle events", () => {
       const submitted: StreamItem = {
         kind: "user_message",
         id: "msg_submitted",
-        clientMessageId: "msg_submitted",
+        optimisticMessageId: "msg_submitted",
         text: "same user text",
         timestamp: submittedTimestamp,
         images: [
@@ -1618,7 +1618,7 @@ describe("turn lifecycle events", () => {
             type: "user_message",
             text: "server-owned rendered text",
             messageId: "provider-owned-id",
-            clientMessageId: "msg_submitted",
+            optimisticMessageId: "msg_submitted",
           },
         },
         serverTimestamp,
@@ -1644,7 +1644,7 @@ describe("turn lifecycle events", () => {
     const submitted: StreamItem = {
       kind: "user_message",
       id: "msg_submitted",
-      clientMessageId: "msg_submitted",
+      optimisticMessageId: "msg_submitted",
       text: "typed plain text",
       timestamp: submittedTimestamp,
     };
@@ -1658,7 +1658,7 @@ describe("turn lifecycle events", () => {
           type: "user_message",
           text: "typed plain text",
           messageId: "msg_opencode_provider_owned",
-          clientMessageId: "msg_submitted",
+          optimisticMessageId: "msg_submitted",
         },
       },
       serverTimestamp,
@@ -1691,7 +1691,7 @@ describe("turn lifecycle events", () => {
       title: "context.txt",
     };
     const submitted = createUserMessage({
-      clientMessageId: "msg_submitted_canonical",
+      optimisticMessageId: "msg_submitted_canonical",
       text: "Analyze this",
       timestamp: submittedTimestamp,
       images: [image],
@@ -1707,7 +1707,7 @@ describe("turn lifecycle events", () => {
           type: "user_message",
           text: "server-rendered attachment text",
           messageId: "provider-owned-canonical",
-          clientMessageId: submitted.id,
+          optimisticMessageId: submitted.id,
         },
       },
       new Date("2025-01-01T15:03:11Z"),
@@ -1732,7 +1732,7 @@ describe("turn lifecycle events", () => {
 
   it("places submitted user messages through the identity producer", () => {
     const submitted = createUserMessage({
-      clientMessageId: "msg_append_once",
+      optimisticMessageId: "msg_append_once",
       text: "append once",
       timestamp: new Date("2025-01-01T15:03:20Z"),
     });
@@ -1766,7 +1766,7 @@ describe("turn lifecycle events", () => {
   it("hands rich submitted content to its create message without overwriting an earlier user row", () => {
     const timestamp = new Date("2025-01-01T15:03:20Z");
     const submitted = createUserMessage({
-      clientMessageId: "client-user",
+      optimisticMessageId: "client-user",
       text: "",
       timestamp,
       images: [
@@ -1799,7 +1799,7 @@ describe("turn lifecycle events", () => {
       kind: "user_message",
       id: "provider-user",
       messageId: "provider-user",
-      clientMessageId: "client-user",
+      optimisticMessageId: "client-user",
       text: "server-rendered attachment text",
       timestamp: new Date("2025-01-01T15:03:21Z"),
     };
@@ -1820,7 +1820,7 @@ describe("turn lifecycle events", () => {
       {
         kind: "user_message",
         id: "client-user",
-        clientMessageId: "client-user",
+        optimisticMessageId: "client-user",
         messageId: "provider-user",
         text: submitted.text,
         timestamp: submitted.timestamp,
@@ -1855,7 +1855,7 @@ describe("turn lifecycle events", () => {
     const submitted: StreamItem = {
       kind: "user_message",
       id: "msg_head_submitted",
-      clientMessageId: "msg_head_submitted",
+      optimisticMessageId: "msg_head_submitted",
       text: "plain text in head",
       timestamp: new Date("2025-01-01T15:03:02Z"),
     };
@@ -1870,7 +1870,7 @@ describe("turn lifecycle events", () => {
           type: "user_message",
           text: "plain text in head",
           messageId: "provider-owned-head",
-          clientMessageId: "msg_head_submitted",
+          optimisticMessageId: "msg_head_submitted",
         },
       },
       timestamp: new Date("2025-01-01T15:03:03Z"),
@@ -1892,7 +1892,7 @@ describe("turn lifecycle events", () => {
       timestamp: new Date("2025-01-01T15:03:01Z"),
     };
     const submitted = createUserMessage({
-      clientMessageId: "msg_interrupt",
+      optimisticMessageId: "msg_interrupt",
       text: "replacement prompt",
       timestamp: new Date("2025-01-01T15:03:02Z"),
     });
@@ -1906,7 +1906,7 @@ describe("turn lifecycle events", () => {
           type: "user_message",
           text: submitted.text,
           messageId: "provider-prompt",
-          clientMessageId: submitted.clientMessageId,
+          optimisticMessageId: submitted.optimisticMessageId,
         },
       },
       timestamp: new Date("2025-01-01T15:03:03Z"),
@@ -1937,14 +1937,14 @@ describe("turn lifecycle events", () => {
     const firstSubmitted: StreamItem = {
       kind: "user_message",
       id: "msg_submitted_1",
-      clientMessageId: "msg_submitted_1",
+      optimisticMessageId: "msg_submitted_1",
       text: "first typed text",
       timestamp: submittedTimestamp,
     };
     const secondSubmitted: StreamItem = {
       kind: "user_message",
       id: "msg_submitted_2",
-      clientMessageId: "msg_submitted_2",
+      optimisticMessageId: "msg_submitted_2",
       text: "second typed text",
       timestamp: new Date("2025-01-01T15:04:00.500Z"),
     };
@@ -1958,7 +1958,7 @@ describe("turn lifecycle events", () => {
           type: "user_message",
           text: "first server text",
           messageId: "provider-owned-first",
-          clientMessageId: "msg_submitted_1",
+          optimisticMessageId: "msg_submitted_1",
         },
       },
       serverTimestamp,
@@ -1973,7 +1973,7 @@ describe("turn lifecycle events", () => {
           type: "user_message",
           text: "second server text",
           messageId: "provider-owned-second",
-          clientMessageId: "msg_submitted_2",
+          optimisticMessageId: "msg_submitted_2",
         },
       },
       new Date("2025-01-01T15:04:02Z"),
@@ -1997,14 +1997,14 @@ describe("turn lifecycle events", () => {
     const stalePrompt: StreamItem = {
       kind: "user_message",
       id: "msg_stale",
-      clientMessageId: "msg_stale",
+      optimisticMessageId: "msg_stale",
       text: "first prompt without an echo",
       timestamp: staleTimestamp,
     };
     const submittedPrompt: StreamItem = {
       kind: "user_message",
       id: "msg_submitted",
-      clientMessageId: "msg_submitted",
+      optimisticMessageId: "msg_submitted",
       text: "later submitted prompt",
       timestamp: submittedTimestamp,
     };
@@ -2018,7 +2018,7 @@ describe("turn lifecycle events", () => {
           type: "user_message",
           text: "canonical rendered prompt",
           messageId: "provider-owned-submitted",
-          clientMessageId: submittedPrompt.id,
+          optimisticMessageId: submittedPrompt.id,
         },
       },
       new Date("2025-01-01T15:04:02Z"),
@@ -2030,7 +2030,7 @@ describe("turn lifecycle events", () => {
       {
         kind: "user_message",
         id: "msg_submitted",
-        clientMessageId: submittedPrompt.id,
+        optimisticMessageId: submittedPrompt.id,
         messageId: "provider-owned-submitted",
         text: submittedPrompt.text,
         timestamp: submittedPrompt.timestamp,

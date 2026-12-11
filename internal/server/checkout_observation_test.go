@@ -56,14 +56,14 @@ func fakeObservationServer(t *testing.T) (*Server, *filewatch.Fake) {
 func addTestClient(srv *Server) *recordingSink {
 	sink := &recordingSink{}
 	srv.mu.Lock()
-	srv.clients[sink] = true
+	srv.connections[sink] = true
 	srv.mu.Unlock()
 	return sink
 }
 
 func removeTestClient(srv *Server, sink *recordingSink) {
 	srv.mu.Lock()
-	delete(srv.clients, sink)
+	delete(srv.connections, sink)
 	srv.mu.Unlock()
 }
 

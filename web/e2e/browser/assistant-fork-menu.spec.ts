@@ -103,10 +103,10 @@ test.describe("Assistant fork menu", () => {
     await openAgentRoute(page, session);
     await expectComposerVisible(page);
     await awaitAssistantMessage(page);
-    await session.client.waitForFinish(session.agentId, 45_000);
+    await session.connection.waitForFinish(session.agentId, 45_000);
 
     await submitMessage(page, "emit 1 coalesced agent stream updates while this tab is visible.");
-    await session.client.waitForFinish(session.agentId, 45_000);
+    await session.connection.waitForFinish(session.agentId, 45_000);
     await awaitAssistantMessage(page);
 
     const agentTab = page.getByTestId(`workspace-tab-agent_${session.agentId}`);
@@ -139,7 +139,7 @@ test.describe("Assistant fork menu", () => {
     await openAgentRoute(page, session);
     await expectComposerVisible(page);
     await awaitAssistantMessage(page);
-    await session.client.waitForFinish(session.agentId, 45_000);
+    await session.connection.waitForFinish(session.agentId, 45_000);
 
     await forkMostRecentAssistantTurnToNewTab(page);
     await expectChatHistoryAttachment(page);
@@ -180,7 +180,7 @@ test.describe("Assistant fork menu", () => {
     await openAgentRoute(page, session);
     await expectComposerVisible(page);
     await awaitAssistantMessage(page);
-    await session.client.waitForFinish(session.agentId, 45_000);
+    await session.connection.waitForFinish(session.agentId, 45_000);
 
     await forkMostRecentAssistantTurnToNewWorkspace(page);
 
@@ -214,7 +214,7 @@ test.describe("Assistant fork menu", () => {
     await openAgentRoute(page, session);
     await expectComposerVisible(page);
     await awaitAssistantMessage(page);
-    await session.client.waitForFinish(session.agentId, 45_000);
+    await session.connection.waitForFinish(session.agentId, 45_000);
 
     await forkMostRecentAssistantTurnToNewWorkspace(page);
     await expectChatHistoryAttachment(page);

@@ -324,6 +324,21 @@ export type TerminalAgentHookProviderId = z.infer<typeof TerminalAgentHookProvid
 export const TerminalAgentHookSettingsSchema = z.record(z.string().min(1), z.boolean());
 export type TerminalAgentHookSettings = z.infer<typeof TerminalAgentHookSettingsSchema>;
 
+/** How much sleep the daemon holds off while agents work. */
+export const KeepAwakeLevelSchema = z.enum(["off", "system", "display"]);
+export type KeepAwakeLevel = z.infer<typeof KeepAwakeLevelSchema>;
+
+/**
+ * The daemon's own update preferences, as its configuration reports them: every preference
+ * resolved, so a door renders the daemon's answer instead of resolving defaults of its own.
+ */
+export const DaemonUpdatePreferencesSchema = z.object({
+  autoCheck: z.boolean(),
+  autoDownload: z.boolean(),
+  idleAutoRestart: z.boolean(),
+  checkIntervalMinutes: z.number().positive(),
+});
+
 export const MutableDaemonConfigSchema = z
   .object({
     relay: MutableRelayConfigSchema.optional(),
@@ -387,22 +402,12 @@ export const MutableDaemonConfigSchema = z
       })
       .passthrough()
       .optional(),
-    // Derived view of the OS service manager state; the daemon re-queries it
-    // lazily, never caches a stale verdict.
-    service: z
-      .object({
-        state: z.enum([
-          "not-installed",
-          "installed-stopped",
-          "installed-running-not-this-process",
-          "managed-by-service",
-          "unknown",
-        ]),
-        label: z.string(),
-        linger: z.boolean().optional(),
-      })
-      .passthrough()
-      .optional(),
+    // The daemon's own lifecycle settings: its update preferences, keep-awake and start-at-login.
+    // Every view reports them resolved — the daemon writes all three on each one — so they are
+    // part of the shape rather than something a view may leave out.
+    update: DaemonUpdatePreferencesSchema,
+    keepAwake: KeepAwakeLevelSchema,
+    startAtLogin: z.boolean(),
   })
   .passthrough();
 
@@ -444,17 +449,14 @@ export const MutableDaemonConfigPatchSchema = z
       })
       .passthrough()
       .optional(),
-    // Install/uninstall execute in the daemon process and need its install-origin
-    // context, so they ride the same config-patch pipe instead of a separate RPC.
-    service: z
-      .object({
-        install: z.boolean().optional(),
-      })
-      .passthrough()
-      .optional(),
     // Set by `byspace onboard --web-origin`: pairing links point at a self-hosted
     // web app and its origin is allowlisted for WebSocket upgrades.
     app: z.object({ baseUrl: z.string().optional() }).passthrough().optional(),
+    // The daemon's own lifecycle settings. A patch carries only what the user touched, so the
+    // preferences inside `update` stay partial.
+    update: DaemonUpdatePreferencesSchema.partial().optional(),
+    keepAwake: KeepAwakeLevelSchema.optional(),
+    startAtLogin: z.boolean().optional(),
     cors: z
       .object({
         allowedOrigins: z.array(z.string()).optional(),
@@ -887,7 +889,9 @@ export const AgentTimelineItemPayloadSchema: z.ZodType<AgentTimelineItem, unknow
     type: z.literal("user_message"),
     text: z.string(),
     messageId: z.string().optional(),
-    clientMessageId: z.string().optional(),
+    // The identity the connection gave its optimistic message; the row's own messageId is the
+    // canonical one a rewind targets.
+    optimisticMessageId: z.string().optional(),
   }),
   z.object({
     type: z.literal("assistant_message"),
@@ -1750,7 +1754,8 @@ export const CreateAgentRequestMessageSchema = z.object({
   callerAgentId: z.string().optional(),
   worktreeName: z.string().optional(),
   initialPrompt: z.string().optional(),
-  clientMessageId: z.string().optional(),
+  // The identity the connection gives its optimistic message.
+  messageId: z.string().optional(),
   outputSchema: z.record(z.string(), z.unknown()).optional(),
   images: z.array(ImageAttachmentSchema).optional(),
   attachments: AgentAttachmentsSchema,
@@ -1842,8 +1847,25 @@ export const ShutdownServerRequestMessageSchema = z.object({
   requestId: z.string(),
 });
 
-export const DaemonUpdateRequestMessageSchema = z.object({
-  type: z.literal("daemon.update.request"),
+export const DaemonUpdateGetStateRequestMessageSchema = z.object({
+  type: z.literal("daemon.update.get_state.request"),
+  requestId: z.string(),
+});
+
+export const DaemonUpdateCheckRequestMessageSchema = z.object({
+  type: z.literal("daemon.update.check.request"),
+  requestId: z.string(),
+});
+
+export const DaemonUpdateInstallRequestMessageSchema = z.object({
+  type: z.literal("daemon.update.install.request"),
+  requestId: z.string(),
+});
+
+// The one operation the tray's and the web card's "Check for updates" trigger. What it does is
+// the daemon's own auto-download preference, never the door's.
+export const DaemonUpdateCheckAndInstallRequestMessageSchema = z.object({
+  type: z.literal("daemon.update.check_and_install.request"),
   requestId: z.string(),
 });
 
@@ -2740,8 +2762,8 @@ export const ClearAgentAttentionMessageSchema = z.object({
   requestId: z.string().optional(),
 });
 
-export const ClientHeartbeatMessageSchema = z.object({
-  type: z.literal("client_heartbeat"),
+export const ConnectionHeartbeatMessageSchema = z.object({
+  type: z.literal("connection_heartbeat"),
   focusedAgentId: z.string().nullable(),
   // Which terminal the client is focused on; null when none.
   focusedTerminalId: z.string().nullable().optional().default(null),
@@ -2752,7 +2774,7 @@ export const ClientHeartbeatMessageSchema = z.object({
 export const PingMessageSchema = z.object({
   type: z.literal("ping"),
   requestId: z.string(),
-  clientSentAt: z.number().int().optional(),
+  connectionSentAt: z.number().int().optional(),
 });
 
 const ListCommandsDraftConfigSchema = z.object({
@@ -2923,7 +2945,7 @@ export const UnsubscribeTerminalRequestSchema = z.object({
   terminalId: z.string(),
 });
 
-const TerminalClientMessageSchema = z.discriminatedUnion("type", [
+const TerminalAppMessageSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("input"), data: z.string() }),
   z.object({
     type: z.literal("resize"),
@@ -2943,7 +2965,7 @@ const TerminalClientMessageSchema = z.discriminatedUnion("type", [
 export const TerminalInputSchema = z.object({
   type: z.literal("terminal_input"),
   terminalId: z.string(),
-  message: TerminalClientMessageSchema,
+  message: TerminalAppMessageSchema,
 });
 
 export const KillTerminalRequestSchema = z.object({
@@ -3113,7 +3135,10 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   CancelAgentRequestMessageSchema,
   ShutdownServerRequestMessageSchema,
   RestartServerRequestMessageSchema,
-  DaemonUpdateRequestMessageSchema,
+  DaemonUpdateGetStateRequestMessageSchema,
+  DaemonUpdateCheckRequestMessageSchema,
+  DaemonUpdateInstallRequestMessageSchema,
+  DaemonUpdateCheckAndInstallRequestMessageSchema,
   FetchAgentTimelineRequestMessageSchema,
   AgentTimelineListPromptsRequestMessageSchema,
   AcpOnboardingPromptRequestMessageSchema,
@@ -3186,7 +3211,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   FileDownloadTokenRequestSchema,
   FileUploadRequestSchema,
   ClearAgentAttentionMessageSchema,
-  ClientHeartbeatMessageSchema,
+  ConnectionHeartbeatMessageSchema,
   PingMessageSchema,
   ListCommandsRequestSchema,
   RegisterPushTokenMessageSchema,
@@ -3263,10 +3288,6 @@ export const ServerInfoStatusPayloadSchema = z
         // Gates browser push: clients only subscribe when this is true and
         // webPushPublicKey is present. False when the daemon has no VAPID keys.
         webPush: z.boolean().optional(),
-        // False when this platform cannot install the daemon as a service;
-        // the app hides the service-management switch instead of letting an
-        // install appear to succeed.
-        daemonServiceInstall: z.boolean().optional(),
       })
       .optional(),
   })
@@ -3290,7 +3311,7 @@ export const PongMessageSchema = z.object({
   type: z.literal("pong"),
   payload: z.object({
     requestId: z.string(),
-    clientSentAt: z.number().int().optional(),
+    connectionSentAt: z.number().int().optional(),
     serverReceivedAt: z.number().int(),
     serverSentAt: z.number().int(),
   }),
@@ -3344,14 +3365,14 @@ export const AgentRefreshedStatusPayloadSchema = z
 
 export const RestartRequestedStatusPayloadSchema = z.object({
   status: z.literal("restart_requested"),
-  clientId: z.string(),
+  connectionId: z.string(),
   reason: z.string().optional(),
   requestId: z.string(),
 });
 
 export const ShutdownRequestedStatusPayloadSchema = z.object({
   status: z.literal("shutdown_requested"),
-  clientId: z.string(),
+  connectionId: z.string(),
   requestId: z.string(),
 });
 
@@ -5713,24 +5734,98 @@ export const TerminalAttentionRequiredSchema = z.object({
   }),
 });
 
-export const DaemonUpdateResponseSchema = z.object({
-  type: z.literal("daemon.update.response"),
+export const DaemonUpdatePhaseSchema = z.enum([
+  "idle",
+  "checking",
+  "downloading",
+  "installing",
+  "complete",
+]);
+
+// A run in flight never reports "idle"; only the snapshot does.
+export const DaemonUpdateProgressPhaseSchema = z.enum([
+  "checking",
+  "downloading",
+  "installing",
+  "complete",
+]);
+
+export const DaemonUpdateRefusalSchema = z.enum([
+  "not_a_release_build",
+  "not_newer",
+  "checksum_missing",
+  "already_updating",
+]);
+
+// The snapshot every door renders: what the daemon runs, what it has installed and is waiting to
+// restart into, and what the last lookup found.
+export const DaemonUpdateStateSchema = z.object({
+  currentVersion: z.string(),
+  installedVersion: z.string().nullable(),
+  pendingRestart: z.boolean(),
+  latestVersion: z.string().nullable(),
+  updateAvailable: z.boolean(),
+  phase: DaemonUpdatePhaseSchema,
+  downloadedBytes: z.number().int().nonnegative(),
+  totalBytes: z.number().int().nonnegative(),
+  error: z.string().nullable(),
+});
+
+export type DaemonUpdateState = z.infer<typeof DaemonUpdateStateSchema>;
+export type DaemonUpdateRefusal = z.infer<typeof DaemonUpdateRefusalSchema>;
+export type DaemonUpdateProgressPhase = z.infer<typeof DaemonUpdateProgressPhaseSchema>;
+
+export const DaemonUpdateGetStateResponseSchema = z.object({
+  type: z.literal("daemon.update.get_state.response"),
   payload: z.object({
     requestId: z.string(),
-    success: z.boolean(),
-    error: z.string().nullable(),
-    previousVersion: z.string().nullable(),
-    newVersion: z.string().nullable(),
+    state: DaemonUpdateStateSchema,
   }),
 });
 
-export type DaemonUpdateResponse = z.infer<typeof DaemonUpdateResponseSchema>;
+export const DaemonUpdateCheckResponseSchema = z.object({
+  type: z.literal("daemon.update.check.response"),
+  payload: z.object({
+    requestId: z.string(),
+    state: DaemonUpdateStateSchema,
+  }),
+});
+
+export const DaemonUpdateInstallResponseSchema = z.object({
+  type: z.literal("daemon.update.install.response"),
+  payload: z.object({
+    requestId: z.string(),
+    installed: z.boolean(),
+    refusal: DaemonUpdateRefusalSchema.nullable(),
+    state: DaemonUpdateStateSchema,
+  }),
+});
+
+export type DaemonUpdateInstallResponse = z.infer<typeof DaemonUpdateInstallResponseSchema>;
+
+// The answer to the app doors' check: what was installed (nothing, when the daemon's auto-download
+// preference is off), why an install was refused, and the snapshot every door renders.
+export const DaemonUpdateCheckAndInstallResponseSchema = z.object({
+  type: z.literal("daemon.update.check_and_install.response"),
+  payload: z.object({
+    requestId: z.string(),
+    installed: z.boolean(),
+    refusal: DaemonUpdateRefusalSchema.nullable(),
+    state: DaemonUpdateStateSchema,
+  }),
+});
+
+export type DaemonUpdateCheckAndInstallResponse = z.infer<
+  typeof DaemonUpdateCheckAndInstallResponseSchema
+>;
 
 export const DaemonUpdateProgressMessageSchema = z.object({
   type: z.literal("daemon.update.progress"),
   payload: z.object({
     requestId: z.string(),
-    phase: z.enum(["starting", "downloading", "installing", "complete"]),
+    phase: DaemonUpdateProgressPhaseSchema,
+    downloadedBytes: z.number().int().nonnegative(),
+    totalBytes: z.number().int().nonnegative(),
   }),
 });
 
@@ -6007,7 +6102,10 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   ScheduleRunOnceResponseSchema,
   ScheduleUpdateResponseSchema,
   DaemonUpdateProgressMessageSchema,
-  DaemonUpdateResponseSchema,
+  DaemonUpdateGetStateResponseSchema,
+  DaemonUpdateCheckResponseSchema,
+  DaemonUpdateInstallResponseSchema,
+  DaemonUpdateCheckAndInstallResponseSchema,
   ChiefGetStatusResponseSchema,
   ChiefTriggerResponseSchema,
   ChiefInventoryListResponseSchema,
@@ -6364,7 +6462,7 @@ export type ClearAgentAttentionMessage = z.infer<typeof ClearAgentAttentionMessa
 export type ClearAgentAttentionResponseMessage = z.infer<
   typeof ClearAgentAttentionResponseMessageSchema
 >;
-export type ClientHeartbeatMessage = z.infer<typeof ClientHeartbeatMessageSchema>;
+export type ConnectionHeartbeatMessage = z.infer<typeof ConnectionHeartbeatMessageSchema>;
 export type ListCommandsRequest = z.infer<typeof ListCommandsRequestSchema>;
 export type ListCommandsResponse = z.infer<typeof ListCommandsResponseSchema>;
 export type RegisterPushTokenMessage = z.infer<typeof RegisterPushTokenMessageSchema>;
@@ -6430,8 +6528,7 @@ export const WSPongMessageSchema = z.object({
 
 export const WSHelloMessageSchema = z.object({
   type: z.literal("hello"),
-  clientId: z.string().min(1),
-  clientType: z.enum(["mobile", "browser", "cli", "mcp", "hub"]),
+  connectionId: z.string().min(1),
   protocolVersion: z.number().int(),
   appVersion: z.string().optional(),
 });

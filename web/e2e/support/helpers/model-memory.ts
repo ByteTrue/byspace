@@ -1,4 +1,4 @@
-import type { DaemonClient } from "@/client/daemon-client";
+import type { DaemonConnection } from "@/daemon/daemon-connection";
 import { expect, type Page } from "../fixtures";
 import { drillIntoProvider, openModelPicker } from "./agent-profiles";
 
@@ -42,7 +42,7 @@ export async function expectSavedSelection(page: Page, provider: string, model: 
 
 export async function expectCreatedModelAgents(
   page: Page,
-  client: DaemonClient,
+  connection: DaemonConnection,
   provider: string,
   model: string,
   count: number,
@@ -50,7 +50,7 @@ export async function expectCreatedModelAgents(
   await expect
     .poll(
       async () => {
-        const result = await client.fetchAgents({ scope: "active" });
+        const result = await connection.fetchAgents({ scope: "active" });
         return result.entries
           .filter(({ agent }) => agent.provider === provider)
           .map(({ agent }) => agent.model);

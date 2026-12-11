@@ -1,4 +1,4 @@
-import type { DaemonClient } from "@/client/daemon-client";
+import type { DaemonConnection } from "@/daemon/daemon-connection";
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useMemo, useState, type MouseEvent } from "react";
 import { useTranslation } from "react-i18next";
@@ -8,7 +8,7 @@ import {
   type ComposerTrackPillSegment,
 } from "@/composer/tracks";
 import { useFetchQuery } from "@/data/query";
-import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
+import { useHostRuntimeConnection, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { Button } from "@/ui/button";
 import { Spinner } from "@/ui/spinner";
 
@@ -18,13 +18,13 @@ interface PiBackgroundTerminalScope {
 }
 
 export function PiBackgroundTerminalTrack({ serverId, agentId }: PiBackgroundTerminalScope) {
-  const client = useHostRuntimeClient(serverId);
+  const connection = useHostRuntimeConnection(serverId);
   const isConnected = useHostRuntimeIsConnected(serverId);
-  if (!client || !isConnected) return null;
+  if (!connection || !isConnected) return null;
   return (
     <ConnectedPiBackgroundTerminalTrack
       key={`${serverId}:${agentId}`}
-      client={client}
+      connection={connection}
       serverId={serverId}
       agentId={agentId}
     />
@@ -32,10 +32,10 @@ export function PiBackgroundTerminalTrack({ serverId, agentId }: PiBackgroundTer
 }
 
 function ConnectedPiBackgroundTerminalTrack({
-  client,
+  connection,
   serverId,
   agentId,
-}: PiBackgroundTerminalScope & { client: DaemonClient }) {
+}: PiBackgroundTerminalScope & { connection: DaemonConnection }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const queryKey = useMemo(
@@ -47,7 +47,7 @@ function ConnectedPiBackgroundTerminalTrack({
   const query = useFetchQuery({
     queryKey,
     queryFn: async () => {
-      const result = await client.managePiBackgroundTerminal(agentId);
+      const result = await connection.managePiBackgroundTerminal(agentId);
       if (result.error !== null) throw new Error(result.error);
       return result.tasks;
     },
@@ -70,7 +70,7 @@ function ConnectedPiBackgroundTerminalTrack({
         return next;
       });
       try {
-        const result = await client.managePiBackgroundTerminal(agentId, taskId);
+        const result = await connection.managePiBackgroundTerminal(agentId, taskId);
         if (result.error !== null || result.tasks === null) {
           throw new Error(result.error ?? t("piBackgroundTerminal.unavailable"));
         }
@@ -90,7 +90,7 @@ function ConnectedPiBackgroundTerminalTrack({
         });
       }
     },
-    [agentId, client, queryClient, queryKey, stoppingIds, t],
+    [agentId, connection, queryClient, queryKey, stoppingIds, t],
   );
   const dismissError = useCallback((event: MouseEvent<HTMLButtonElement>) => {
     const taskId = event.currentTarget.value;

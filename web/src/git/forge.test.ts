@@ -18,7 +18,7 @@ describe("normalizeForge", () => {
     expect(normalizeForge(undefined)).toBe("github");
     expect(normalizeForge(null)).toBe("github");
     // An unknown forge id is preserved (rendered neutrally), not collapsed to
-    // GitHub, so a newer daemon's forge degrades gracefully on an older client.
+    // GitHub, so a newer daemon's forge degrades gracefully on an older app.
     expect(normalizeForge("bitbucket")).toBe("bitbucket");
   });
 });

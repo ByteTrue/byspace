@@ -4,20 +4,20 @@ import type { AgentTimelineCursorState } from "@/stores/session-store";
 import { TIMELINE_FETCH_PAGE_SIZE } from "@/timeline/timeline-fetch-policy";
 import {
   loadOlderAgentHistory,
-  type LoadOlderAgentHistoryClient,
+  type LoadOlderAgentHistoryConnection,
 } from "./use-load-older-agent-history";
 
 const agentId = "agent-1";
 
-interface FakeClient extends LoadOlderAgentHistoryClient {
+interface FakeConnection extends LoadOlderAgentHistoryConnection {
   calls: Array<{
     agentId: string;
-    request: Parameters<LoadOlderAgentHistoryClient["fetchAgentTimeline"]>[1];
+    request: Parameters<LoadOlderAgentHistoryConnection["fetchAgentTimeline"]>[1];
   }>;
 }
 
-function createClient(behavior: () => Promise<void> = async () => undefined): FakeClient {
-  const calls: FakeClient["calls"] = [];
+function createConnection(behavior: () => Promise<void> = async () => undefined): FakeConnection {
+  const calls: FakeConnection["calls"] = [];
   return {
     calls,
     fetchAgentTimeline: async (id, request) => {
@@ -82,69 +82,69 @@ const someCursor: AgentTimelineCursorState = { epoch: "epoch-1", startSeq: 10, e
 
 describe("loadOlderAgentHistory", () => {
   it("no-ops without a cursor", async () => {
-    const client = createClient();
+    const connection = createConnection();
     const inFlight = createInFlight();
 
     const started = await loadOlderAgentHistory(agentId, {
-      client,
+      connection,
       cursor: undefined,
       hasOlder: true,
       isLoadingOlder: false,
       setInFlight: inFlight.setInFlight,
     });
 
-    expect(client.calls).toEqual([]);
+    expect(connection.calls).toEqual([]);
     expect(inFlight.values).toEqual([false]);
     expect(started).toBe(false);
   });
 
   it("no-ops when the daemon says no older history exists", async () => {
-    const client = createClient();
+    const connection = createConnection();
     const inFlight = createInFlight();
 
     const started = await loadOlderAgentHistory(agentId, {
-      client,
+      connection,
       cursor: someCursor,
       hasOlder: false,
       isLoadingOlder: false,
       setInFlight: inFlight.setInFlight,
     });
 
-    expect(client.calls).toEqual([]);
+    expect(connection.calls).toEqual([]);
     expect(inFlight.values).toEqual([false]);
     expect(started).toBe(false);
   });
 
   it("no-ops when a request is already in flight", async () => {
-    const client = createClient();
+    const connection = createConnection();
     const inFlight = createInFlight(true);
 
     const started = await loadOlderAgentHistory(agentId, {
-      client,
+      connection,
       cursor: someCursor,
       hasOlder: true,
       isLoadingOlder: true,
       setInFlight: inFlight.setInFlight,
     });
 
-    expect(client.calls).toEqual([]);
+    expect(connection.calls).toEqual([]);
     expect(inFlight.values).toEqual([true]);
     expect(started).toBe(true);
   });
 
   it("requests the page before the current start cursor and clears in-flight on success", async () => {
-    const client = createClient();
+    const connection = createConnection();
     const inFlight = createInFlight();
 
     const started = await loadOlderAgentHistory(agentId, {
-      client,
+      connection,
       cursor: someCursor,
       hasOlder: true,
       isLoadingOlder: false,
       setInFlight: inFlight.setInFlight,
     });
 
-    expect(client.calls).toEqual([
+    expect(connection.calls).toEqual([
       {
         agentId,
         request: {
@@ -161,7 +161,7 @@ describe("loadOlderAgentHistory", () => {
 
   it("shows a panel toast, warns, and clears in-flight on failure", async () => {
     const error = new Error("network");
-    const client = createClient(async () => {
+    const connection = createConnection(async () => {
       throw error;
     });
     const inFlight = createInFlight();
@@ -169,7 +169,7 @@ describe("loadOlderAgentHistory", () => {
     const logger = createLogger();
 
     await loadOlderAgentHistory(agentId, {
-      client,
+      connection,
       cursor: someCursor,
       hasOlder: true,
       isLoadingOlder: false,
@@ -178,7 +178,7 @@ describe("loadOlderAgentHistory", () => {
       logger,
     });
 
-    expect(client.calls).toHaveLength(1);
+    expect(connection.calls).toHaveLength(1);
     expect(toast.shown).toEqual([
       {
         message: "Couldn't load older history",

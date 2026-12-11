@@ -465,12 +465,12 @@ export function AgentList({
   const isMobile = useIsCompactFormFactor();
   const { archiveAgent } = useArchiveAgent();
 
-  const actionClient = useSessionStore((state) =>
-    actionAgent?.serverId ? (state.sessions[actionAgent.serverId]?.client ?? null) : null,
+  const actionConnection = useSessionStore((state) =>
+    actionAgent?.serverId ? (state.sessions[actionAgent.serverId]?.connection ?? null) : null,
   );
 
   const isActionSheetVisible = actionAgent !== null;
-  const isActionDaemonUnavailable = Boolean(actionAgent?.serverId && !actionClient);
+  const isActionDaemonUnavailable = Boolean(actionAgent?.serverId && !actionConnection);
 
   const handleAgentPress = useCallback(
     (agent: AggregatedAgent) => {
@@ -500,8 +500,8 @@ export function AgentList({
         return;
       }
 
-      const client = useSessionStore.getState().sessions[agent.serverId]?.client ?? null;
-      if (!client) {
+      const connection = useSessionStore.getState().sessions[agent.serverId]?.connection ?? null;
+      if (!connection) {
         setActionAgent(agent);
         return;
       }
@@ -515,13 +515,13 @@ export function AgentList({
   }, []);
 
   const handleArchiveAgent = useCallback(() => {
-    if (!actionAgent || !actionClient) {
+    if (!actionAgent || !actionConnection) {
       return;
     }
     // Timeout errors are swallowed — the daemon will still process the archive
     void archiveAgent({ serverId: actionAgent.serverId, agentId: actionAgent.id }).catch(() => {});
     setActionAgent(null);
-  }, [actionAgent, actionClient, archiveAgent]);
+  }, [actionAgent, actionConnection, archiveAgent]);
 
   const flatItems = useMemo((): FlatListItem[] => {
     if (flat) {

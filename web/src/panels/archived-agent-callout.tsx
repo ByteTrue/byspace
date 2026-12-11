@@ -4,26 +4,26 @@ import { Alert, AlertAction, AlertDescription } from "@/ui/alert";
 import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/ui/button";
-import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
+import { useHostRuntimeConnection, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { toErrorMessage } from "@/lib/error-messages";
 
 export function ArchivedAgentCallout({ serverId, agentId }: { serverId: string; agentId: string }) {
   const { t } = useTranslation();
-  const client = useHostRuntimeClient(serverId);
+  const connection = useHostRuntimeConnection(serverId);
   const isConnected = useHostRuntimeIsConnected(serverId);
   const [isUnarchiving, setIsUnarchiving] = useState(false);
   const [unarchiveError, setUnarchiveError] = useState<string | null>(null);
   const handleUnarchive = useCallback(async () => {
-    if (!client || !isConnected || isUnarchiving) return;
+    if (!connection || !isConnected || isUnarchiving) return;
     setIsUnarchiving(true);
     setUnarchiveError(null);
     try {
-      await client.refreshAgent(agentId);
+      await connection.refreshAgent(agentId);
     } catch (error) {
       setUnarchiveError(toErrorMessage(error));
       setIsUnarchiving(false);
     }
-  }, [client, isConnected, isUnarchiving, agentId]);
+  }, [connection, isConnected, isUnarchiving, agentId]);
   return (
     <div className="relative flex flex-col pb-[env(safe-area-inset-bottom)]">
       <div className="relative mx-auto flex min-h-[75px] w-full flex-col items-center p-4">

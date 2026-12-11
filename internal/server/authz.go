@@ -167,8 +167,8 @@ func (s *Server) handleRelayPassword(ctx context.Context, sink frameSink, raw js
 		s.relayAuthResolved(sink)
 		s.bindSinkAgentIdentity(sink, agentID)
 		s.mu.Lock()
-		if _, tracked := s.clients[sink]; tracked {
-			s.clients[sink] = true
+		if _, tracked := s.connections[sink]; tracked {
+			s.connections[sink] = true
 		}
 		s.mu.Unlock()
 		_ = sendSessionMsg(ctx, sink, "auth.password.submit.response", map[string]any{
@@ -206,8 +206,8 @@ func (s *Server) handleRelayPassword(ctx context.Context, sink frameSink, raw js
 		s.relayPasswordAuthed = make(map[frameSink]bool)
 	}
 	s.relayPasswordAuthed[sink] = true
-	if _, tracked := s.clients[sink]; tracked {
-		s.clients[sink] = true
+	if _, tracked := s.connections[sink]; tracked {
+		s.connections[sink] = true
 	}
 	s.mu.Unlock()
 	_ = sendSessionMsg(ctx, sink, "auth.password.submit.response", map[string]any{

@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import type { CheckoutPipeline } from "@/protocol/messages";
 import { useFetchQuery } from "@/data/query";
-import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
+import { useHostRuntimeConnection, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { prPanePipelineQueryKey } from "./query-keys";
 
 /** Poll cadence for an in-progress pipeline; finished pipelines are immutable. */
@@ -44,9 +44,9 @@ export function useGitLabPipeline({
   enabled,
   live,
 }: UseGitLabPipelineOptions): UseGitLabPipelineResult {
-  const daemonClient = useHostRuntimeClient(serverId);
+  const daemonConnection = useHostRuntimeConnection(serverId);
   const isConnected = useHostRuntimeIsConnected(serverId);
-  const shouldFetch = enabled && !!daemonClient && isConnected && !!cwd && pipelineId !== null;
+  const shouldFetch = enabled && !!daemonConnection && isConnected && !!cwd && pipelineId !== null;
 
   const query = useFetchQuery<CheckoutPipeline | null>({
     queryKey: useMemo(
@@ -54,10 +54,10 @@ export function useGitLabPipeline({
       [serverId, cwd, pipelineId, changeRequestNumber],
     ),
     queryFn: async () => {
-      if (!daemonClient || pipelineId === null) {
+      if (!daemonConnection || pipelineId === null) {
         return null;
       }
-      const payload = await daemonClient.checkoutForgeGetCheckDetails({
+      const payload = await daemonConnection.checkoutForgeGetCheckDetails({
         cwd,
         checkRunId: pipelineId,
         changeRequestNumber,

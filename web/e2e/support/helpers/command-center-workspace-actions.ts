@@ -4,7 +4,7 @@ import { expect, type Locator, type Page } from "@playwright/test";
 import { buildHostWorkspaceRoute } from "@/utils/host-routes";
 import { openCommandCenter, commandCenterRows } from "./command-center";
 import { expectAppRoute } from "./route-assertions";
-import type { SeededWorkspace } from "./seed-client";
+import type { SeededWorkspace } from "./seed-connection";
 import { getServerId } from "./server-id";
 import { expectTerminalTabOpen } from "./workspace-tabs";
 
@@ -15,7 +15,7 @@ function action(panel: Locator, title: string): Locator {
 
 export async function makeWorkspacePrimaryGitActionCommit(seeded: SeededWorkspace): Promise<void> {
   writeFileSync(path.join(seeded.repoPath, "command-center-dirty.txt"), "dirty\n");
-  const refreshed = await seeded.client.checkoutRefresh(seeded.repoPath);
+  const refreshed = await seeded.connection.checkoutRefresh(seeded.repoPath);
   if (!refreshed.success) {
     throw new Error(`Failed to refresh checkout: ${JSON.stringify(refreshed.error)}`);
   }

@@ -55,11 +55,11 @@ func attachTestBroadcastClient(t *testing.T, srv *Server) *recordingSink {
 	t.Helper()
 	sink := &recordingSink{}
 	srv.mu.Lock()
-	srv.clients[sink] = true
+	srv.connections[sink] = true
 	srv.mu.Unlock()
 	t.Cleanup(func() {
 		srv.mu.Lock()
-		delete(srv.clients, sink)
+		delete(srv.connections, sink)
 		srv.mu.Unlock()
 	})
 	return sink
@@ -316,10 +316,10 @@ func TestAutoNameBlankAgentFirstMessageNamesTabAndWorktreeBranch(t *testing.T) {
 
 	sendSink := &recordingSink{}
 	sendRaw, _ := json.Marshal(map[string]any{
-		"requestId":       "msg_1",
-		"agentId":         agent.ID,
-		"clientMessageId": "cm_1",
-		"text":            "Build invoice PDF export endpoint",
+		"requestId": "msg_1",
+		"agentId":   agent.ID,
+		"messageId": "cm_1",
+		"text":      "Build invoice PDF export endpoint",
 	})
 	srv.handleSendAgentMessage(context.Background(), sendSink, sendRaw)
 

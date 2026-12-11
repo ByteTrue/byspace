@@ -1,5 +1,5 @@
 export interface DirectorySourceToken {
-  clientGeneration: number;
+  connectionGeneration: number;
   connectionEpoch: number;
 }
 
@@ -15,7 +15,7 @@ export type DirectoryTransactionCompletion<TSnapshot, TDelta> =
 
 function isSameSource(left: DirectorySourceToken, right: DirectorySourceToken): boolean {
   return (
-    left.clientGeneration === right.clientGeneration &&
+    left.connectionGeneration === right.connectionGeneration &&
     left.connectionEpoch === right.connectionEpoch
   );
 }

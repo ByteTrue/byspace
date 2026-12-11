@@ -18,7 +18,7 @@ test("renders nested codemode rows expanded under an indented parent", async ({
   try {
     await openAgentRoute(page, { workspaceId: agent.workspaceId, agentId: agent.agentId });
     await expectComposerVisible(page);
-    await agent.client.sendAgentMessage(agent.agentId, "Exercise nested codemode rows.");
+    await agent.connection.sendAgentMessage(agent.agentId, "Exercise nested codemode rows.");
 
     const badges = page.getByTestId("tool-call-badge");
     const parentBadge = badges.filter({ hasText: "Codemode" }).first();

@@ -73,7 +73,7 @@ FROM node:22
 COPY --from=byspace /usr/local/bin/byspace /usr/local/bin/byspace
 RUN npm install -g @anthropic-ai/claude-code @openai/codex opencode-ai
 EXPOSE 6777
-CMD ["byspace", "serve", "--addr", "0.0.0.0:6777"]
+CMD ["byspace", "--addr", "0.0.0.0:6777"]
 ```
 
 Set `BYSPACE_HOME` to a volume for persistent state, and `BYSPACE_PASSWORD`

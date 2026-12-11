@@ -8,7 +8,7 @@ category: Getting started
 
 # Self-hosting the web UI
 
-BySpace's daemon can serve the browser web app itself, from the same address it already uses for the API. You don't need the hosted app at [app.byspace.cc.cd](https://app.byspace.cc.cd): point a browser at your own daemon and you get the full UI, connected to your own agents, on infrastructure you control.
+BySpace's daemon serves the browser web app itself, from the same address it already uses for the API. You don't need the hosted app at [app.byspace.cc.cd](https://app.byspace.cc.cd): point a browser at your own daemon and you get the full UI, connected to your own agents, on infrastructure you control.
 
 This is useful when you want to:
 
@@ -18,39 +18,17 @@ This is useful when you want to:
 
 The web app ships inside the daemon package, so the UI you serve always matches your daemon version. There's no separate build to keep in sync and no UI-vs-daemon version skew to manage.
 
-## Enable or disable it
+## Open it
 
-The bundled web UI is on by default; no flag needed. To turn it off:
+The daemon always serves the bundled web UI: there is nothing to enable and nothing to turn off. Starting never opens it. `byspace web` opens the running daemon's interface in a browser, `byspace web <link>` opens it at a deep link, and the tray's **Open interface** does the same.
 
-```bash
-byspace daemon start --no-web-ui
-```
-
-Or with an environment variable:
-
-```bash
-BYSPACE_WEB_UI_ENABLED=false byspace daemon start
-```
-
-Or persist it in `config.json` so it survives restarts:
-
-```json
-{
-  "features": {
-    "webUi": {
-      "enabled": true
-    }
-  }
-}
-```
-
-Then open the daemon's address in a browser:
+You can also open the daemon's address in a browser yourself:
 
 ```
 http://localhost:6777/
 ```
 
-If your daemon serves nothing at `/`, update it; the bundled web UI is on by default in current versions.
+If your daemon serves nothing at `/`, update it; every current version serves the bundled web UI.
 
 ## How the connection works
 
@@ -221,7 +199,7 @@ For the full threat model, relay encryption, and DNS-rebinding details, see [Sec
 
 ## Troubleshooting
 
-- **Blank page or 404 at `/`.** The web UI is on by default, so an old daemon is the usual cause. Update it, and confirm with `byspace daemon status` that it's the daemon you're hitting.
+- **Blank page or 404 at `/`.** The web UI is always served, so an old daemon is the usual cause. Update it, and confirm with `byspace daemon status` that it's the daemon you're hitting.
 - **Page loads but never connects.** The proxy isn't forwarding the WebSocket upgrade, or it's stripping the `Host` header. Check the upgrade headers in your proxy config.
 - **Connects, then output freezes.** Response buffering is on, or read timeouts are too short. Disable buffering and raise the timeouts.
 - **"Mixed content" / connection blocked over HTTPS.** The app fell back to `ws://`. Either the proxy isn't sending `X-Forwarded-Proto: https`, or the daemon doesn't trust the proxy address. Forward the header and configure `daemon.trustedProxies` if the proxy is not loopback.

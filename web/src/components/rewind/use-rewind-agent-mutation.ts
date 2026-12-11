@@ -2,7 +2,7 @@ import { useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { useMutation } from "@tanstack/react-query";
 import { useToast } from "@/contexts/toast-context";
-import type { DaemonClient } from "@/client/daemon-client";
+import type { DaemonConnection } from "@/daemon/daemon-connection";
 import type { RewindMode } from "./use-rewind-capabilities";
 import { useRewindComposerRestore } from "./composer-restore";
 import { shouldRestoreComposerForRewindMode } from "./rewind-mode";
@@ -11,7 +11,7 @@ interface UseRewindAgentMutationInput {
   serverId?: string;
   agentId?: string;
   messageId?: string;
-  client?: DaemonClient | null;
+  connection?: DaemonConnection | null;
 }
 
 interface RewindAgentInput {
@@ -28,12 +28,12 @@ export function useRewindAgentMutation(input: UseRewindAgentMutationInput): {
   const composerRestore = useRewindComposerRestore();
   const { isPending, mutateAsync } = useMutation({
     mutationFn: async ({ mode }: RewindAgentInput) => {
-      if (!input.client || !input.agentId || !input.messageId) {
-        throw new Error(t("common.errors.daemonClientUnavailable"));
+      if (!input.connection || !input.agentId || !input.messageId) {
+        throw new Error(t("common.errors.daemonConnectionUnavailable"));
       }
       // agent.timeline.replacement owns the one authoritative refetch. A second fetch
       // here can win the race and merge pre-rewind rows back into the replacement.
-      await input.client.rewindAgent(input.agentId, input.messageId, mode);
+      await input.connection.rewindAgent(input.agentId, input.messageId, mode);
     },
     onSuccess: (_data, variables) => {
       if (!shouldRestoreComposerForRewindMode(variables.mode)) {

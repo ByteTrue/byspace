@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { removeProjectFromHosts } from "./project-remove";
 
-function createProjectRemoveClient() {
+function createProjectRemoveConnection() {
   const removedProjectKeys: string[] = [];
   return {
     removedProjectKeys,
-    client: {
+    connection: {
       async removeProject(projectKey: string): Promise<{ removedWorkspaceIds: string[] }> {
         removedProjectKeys.push(projectKey);
         return { removedWorkspaceIds: [] };
@@ -16,17 +16,17 @@ function createProjectRemoveClient() {
 
 describe("project remove policy", () => {
   it("removes the project from every participating host", async () => {
-    const hostA = createProjectRemoveClient();
-    const hostB = createProjectRemoveClient();
+    const hostA = createProjectRemoveConnection();
+    const hostB = createProjectRemoveConnection();
 
     const outcome = await removeProjectFromHosts({
       targets: [
         { serverId: "host-a", projectId: "prj_host_a" },
         { serverId: "host-b", projectId: "prj_host_b" },
       ],
-      getClient: (serverId) => {
-        if (serverId === "host-a") return hostA.client;
-        if (serverId === "host-b") return hostB.client;
+      getDaemonConnection: (serverId) => {
+        if (serverId === "host-a") return hostA.connection;
+        if (serverId === "host-b") return hostB.connection;
         return null;
       },
     });
@@ -37,14 +37,14 @@ describe("project remove policy", () => {
   });
 
   it("reports disconnected hosts before sending any remove request", async () => {
-    const hostA = createProjectRemoveClient();
+    const hostA = createProjectRemoveConnection();
 
     const outcome = await removeProjectFromHosts({
       targets: [
         { serverId: "host-a", projectId: "prj_host_a" },
         { serverId: "host-b", projectId: "prj_host_b" },
       ],
-      getClient: (serverId) => (serverId === "host-a" ? hostA.client : null),
+      getDaemonConnection: (serverId) => (serverId === "host-a" ? hostA.connection : null),
     });
 
     expect(outcome).toEqual({ kind: "host_disconnected", serverIds: ["host-b"] });
@@ -52,14 +52,14 @@ describe("project remove policy", () => {
   });
 
   it("can check and remove project for a single target host", async () => {
-    const hostA = createProjectRemoveClient();
-    const hostB = createProjectRemoveClient();
+    const hostA = createProjectRemoveConnection();
+    const hostB = createProjectRemoveConnection();
 
     const outcome = await removeProjectFromHosts({
       targets: [{ serverId: "host-a", projectId: "prj_host_a" }],
-      getClient: (serverId) => {
-        if (serverId === "host-a") return hostA.client;
-        if (serverId === "host-b") return hostB.client;
+      getDaemonConnection: (serverId) => {
+        if (serverId === "host-a") return hostA.connection;
+        if (serverId === "host-b") return hostB.connection;
         return null;
       },
     });

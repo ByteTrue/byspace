@@ -448,11 +448,11 @@ test.describe("CodeMirror workspace file editing", () => {
     await page.getByRole("button", { name: "Reload", exact: true }).click();
     await expect(editor(page)).toContainText("const diskWins = 8;");
 
-    const subscriptionCount = gate.getClientRequestCount("fs.file.subscribe.request");
+    const subscriptionCount = gate.getConnectionRequestCount("fs.file.subscribe.request");
     await gate.drop();
     gate.restore();
     await expect
-      .poll(() => gate.getClientRequestCount("fs.file.subscribe.request"), { timeout: 30_000 })
+      .poll(() => gate.getConnectionRequestCount("fs.file.subscribe.request"), { timeout: 30_000 })
       .toBeGreaterThan(subscriptionCount);
     await writeFile(sourcePath, "const afterReconnect = 9;\n", "utf8");
     await expect(editor(page)).toContainText("const afterReconnect = 9;");

@@ -5,7 +5,7 @@ import {
   extractPrRepoIdentity,
   fetchPrPaneTimelinePage,
   isUnsupportedTimelineError,
-  type PrPaneTimelineClient,
+  type PrPaneTimelineConnection,
   selectPrPaneState,
   shouldFetchTimelineFrom,
   unsupportedTimelineKey,
@@ -13,7 +13,7 @@ import {
 
 type CheckoutPrStatus = NonNullable<CheckoutPrStatusResponse["payload"]["status"]>;
 type PullRequestTimelinePayload = PullRequestTimelineResponse["payload"];
-type PullRequestTimelineInput = Parameters<PrPaneTimelineClient["pullRequestTimeline"]>[0];
+type PullRequestTimelineInput = Parameters<PrPaneTimelineConnection["pullRequestTimeline"]>[0];
 
 function prStatus(overrides: Partial<CheckoutPrStatus> = {}): CheckoutPrStatus {
   return {
@@ -49,13 +49,13 @@ function timelinePayload(
   };
 }
 
-interface FakeTimelineClient extends PrPaneTimelineClient {
+interface FakeTimelineConnection extends PrPaneTimelineConnection {
   calls: PullRequestTimelineInput[];
 }
 
-function createTimelineClient(
+function createTimelineConnection(
   respond: (input: PullRequestTimelineInput) => Promise<PullRequestTimelinePayload>,
-): FakeTimelineClient {
+): FakeTimelineConnection {
   const calls: PullRequestTimelineInput[] = [];
   return {
     calls,
@@ -124,7 +124,7 @@ describe("extractPrRepoIdentity", () => {
 
 describe("shouldFetchTimelineFrom", () => {
   const baseGate = {
-    hasClient: true,
+    hasConnection: true,
     isConnected: true,
     timelineEnabled: true,
     githubFeaturesEnabled: true,
@@ -138,7 +138,7 @@ describe("shouldFetchTimelineFrom", () => {
   });
 
   it.each([
-    { name: "no client", overrides: { hasClient: false } },
+    { name: "no connection", overrides: { hasConnection: false } },
     { name: "disconnected", overrides: { isConnected: false } },
     { name: "timeline disabled", overrides: { timelineEnabled: false } },
     { name: "github features off", overrides: { githubFeaturesEnabled: false } },
@@ -179,12 +179,12 @@ describe("createInMemoryUnsupportedTimelineRegistry", () => {
 });
 
 describe("fetchPrPaneTimelinePage", () => {
-  it("forwards the cwd, PR number, owner, and name to the daemon client", async () => {
-    const client = createTimelineClient(async () => timelinePayload());
+  it("forwards the cwd, PR number, owner, and name to the daemon connection", async () => {
+    const connection = createTimelineConnection(async () => timelinePayload());
     const registry = createInMemoryUnsupportedTimelineRegistry();
 
     await fetchPrPaneTimelinePage({
-      client,
+      connection,
       registry,
       serverId: "host",
       cwd: "/repo",
@@ -193,7 +193,7 @@ describe("fetchPrPaneTimelinePage", () => {
       repoName: "byspace",
     });
 
-    expect(client.calls).toEqual([
+    expect(connection.calls).toEqual([
       { cwd: "/repo", prNumber: 42, repoOwner: "bytetrue", repoName: "byspace" },
     ]);
   });
@@ -211,11 +211,11 @@ describe("fetchPrPaneTimelinePage", () => {
         },
       ],
     });
-    const client = createTimelineClient(async () => payload);
+    const connection = createTimelineConnection(async () => payload);
     const registry = createInMemoryUnsupportedTimelineRegistry();
 
     const result = await fetchPrPaneTimelinePage({
-      client,
+      connection,
       registry,
       serverId: "host",
       cwd: "/repo",
@@ -229,14 +229,14 @@ describe("fetchPrPaneTimelinePage", () => {
 
   it("records the tuple in the registry when the daemon rejects the request as unsupported", async () => {
     const error = unsupportedTimelineError();
-    const client = createTimelineClient(async () => {
+    const connection = createTimelineConnection(async () => {
       throw error;
     });
     const registry = createInMemoryUnsupportedTimelineRegistry();
 
     await expect(
       fetchPrPaneTimelinePage({
-        client,
+        connection,
         registry,
         serverId: "host",
         cwd: "/repo",
@@ -253,14 +253,14 @@ describe("fetchPrPaneTimelinePage", () => {
 
   it("leaves the registry alone when the failure is a generic error", async () => {
     const error = new Error("network down");
-    const client = createTimelineClient(async () => {
+    const connection = createTimelineConnection(async () => {
       throw error;
     });
     const registry = createInMemoryUnsupportedTimelineRegistry();
 
     await expect(
       fetchPrPaneTimelinePage({
-        client,
+        connection,
         registry,
         serverId: "host",
         cwd: "/repo",
@@ -276,7 +276,7 @@ describe("fetchPrPaneTimelinePage", () => {
   });
 
   it("scopes recorded tuples per serverId+cwd+prNumber so other PRs can still be tried", async () => {
-    const client = createTimelineClient(async (input) => {
+    const connection = createTimelineConnection(async (input) => {
       if (input.cwd === "/repo-a") {
         throw unsupportedTimelineError();
       }
@@ -286,7 +286,7 @@ describe("fetchPrPaneTimelinePage", () => {
 
     await expect(
       fetchPrPaneTimelinePage({
-        client,
+        connection,
         registry,
         serverId: "host",
         cwd: "/repo-a",
@@ -297,7 +297,7 @@ describe("fetchPrPaneTimelinePage", () => {
     ).rejects.toThrow();
 
     const result = await fetchPrPaneTimelinePage({
-      client,
+      connection,
       registry,
       serverId: "host",
       cwd: "/repo-b",

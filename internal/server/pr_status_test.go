@@ -66,9 +66,9 @@ esac
 
 	sink := &recordingSink{}
 	srv.mu.Lock()
-	srv.clients[sink] = true
+	srv.connections[sink] = true
 	srv.mu.Unlock()
-	srv.notePRStatusClientsChanged()
+	srv.notePRStatusConnectionsChanged()
 
 	waitFor := func(what string, done func() bool) {
 		t.Helper()
@@ -111,9 +111,9 @@ esac
 	})
 
 	srv.mu.Lock()
-	delete(srv.clients, sink)
+	delete(srv.connections, sink)
 	srv.mu.Unlock()
-	srv.notePRStatusClientsChanged()
+	srv.notePRStatusConnectionsChanged()
 	waitFor("polling to stop", func() bool { rt, _ := srv.prStatusRuntime(repo); return rt == nil })
 }
 

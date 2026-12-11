@@ -2,7 +2,7 @@ import type { CheckoutPrMergeMethod } from "@/protocol/messages";
 import { create } from "zustand";
 import { queryClient as appQueryClient } from "@/data/query-client";
 import { useSessionStore } from "@/stores/session-store";
-import { invalidateCheckoutGitQueriesForClient } from "@/git/query-keys";
+import { invalidateCheckoutGitQueriesForConnection } from "@/git/query-keys";
 import { i18n } from "@/i18n/i18next";
 
 const SUCCESS_DISPLAY_MS = 1000;
@@ -34,13 +34,13 @@ function checkoutKey(serverId: string, cwd: string): CheckoutKey {
   return `${serverId}::${cwd}`;
 }
 
-function resolveClient(serverId: string) {
+function resolveConnection(serverId: string) {
   const session = useSessionStore.getState().sessions[serverId];
-  const client = session?.client ?? null;
-  if (!client) {
-    throw new Error(i18n.t("common.errors.daemonClientUnavailable"));
+  const connection = session?.connection ?? null;
+  if (!connection) {
+    throw new Error(i18n.t("common.errors.daemonConnectionUnavailable"));
   }
-  return client;
+  return connection;
 }
 
 function setStatus(
@@ -67,7 +67,7 @@ function setStatus(
 }
 
 function invalidateCheckoutGitQueries(serverId: string, cwd: string) {
-  return invalidateCheckoutGitQueriesForClient(appQueryClient, { serverId, cwd });
+  return invalidateCheckoutGitQueriesForConnection(appQueryClient, { serverId, cwd });
 }
 
 const successTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -172,8 +172,8 @@ export const useCheckoutGitActionsStore = create<CheckoutGitActionsStoreState>()
       cwd,
       actionId: "commit",
       run: async () => {
-        const client = resolveClient(serverId);
-        const payload = await client.checkoutCommit(cwd, { addAll: true });
+        const connection = resolveConnection(serverId);
+        const payload = await connection.checkoutCommit(cwd, { addAll: true });
         if (payload.error) {
           throw new Error(payload.error.message);
         }
@@ -187,8 +187,8 @@ export const useCheckoutGitActionsStore = create<CheckoutGitActionsStoreState>()
       cwd,
       actionId: "pull",
       run: async () => {
-        const client = resolveClient(serverId);
-        const payload = await client.checkoutPull(cwd);
+        const connection = resolveConnection(serverId);
+        const payload = await connection.checkoutPull(cwd);
         if (payload.error) {
           throw new Error(payload.error.message);
         }
@@ -202,8 +202,8 @@ export const useCheckoutGitActionsStore = create<CheckoutGitActionsStoreState>()
       cwd,
       actionId: "push",
       run: async () => {
-        const client = resolveClient(serverId);
-        const payload = await client.checkoutPush(cwd);
+        const connection = resolveConnection(serverId);
+        const payload = await connection.checkoutPush(cwd);
         if (payload.error) {
           throw new Error(payload.error.message);
         }
@@ -217,8 +217,8 @@ export const useCheckoutGitActionsStore = create<CheckoutGitActionsStoreState>()
       cwd,
       actionId: "refresh",
       run: async () => {
-        const client = resolveClient(serverId);
-        const payload = await client.checkoutRefresh(cwd);
+        const connection = resolveConnection(serverId);
+        const payload = await connection.checkoutRefresh(cwd);
         if (payload.error) {
           throw new Error(payload.error.message);
         }
@@ -232,12 +232,12 @@ export const useCheckoutGitActionsStore = create<CheckoutGitActionsStoreState>()
       cwd,
       actionId: "pull-and-push",
       run: async () => {
-        const client = resolveClient(serverId);
-        const pullPayload = await client.checkoutPull(cwd);
+        const connection = resolveConnection(serverId);
+        const pullPayload = await connection.checkoutPull(cwd);
         if (pullPayload.error) {
           throw new Error(pullPayload.error.message);
         }
-        const pushPayload = await client.checkoutPush(cwd);
+        const pushPayload = await connection.checkoutPush(cwd);
         if (pushPayload.error) {
           throw new Error(pushPayload.error.message);
         }
@@ -251,8 +251,8 @@ export const useCheckoutGitActionsStore = create<CheckoutGitActionsStoreState>()
       cwd,
       actionId: "create-pr",
       run: async () => {
-        const client = resolveClient(serverId);
-        const payload = await client.checkoutPrCreate(cwd, {});
+        const connection = resolveConnection(serverId);
+        const payload = await connection.checkoutPrCreate(cwd, {});
         if (payload.error) {
           throw new Error(payload.error.message);
         }
@@ -266,8 +266,8 @@ export const useCheckoutGitActionsStore = create<CheckoutGitActionsStoreState>()
       cwd,
       actionId: `merge-pr-${method}`,
       run: async () => {
-        const client = resolveClient(serverId);
-        const payload = await client.checkoutPrMerge(cwd, { method });
+        const connection = resolveConnection(serverId);
+        const payload = await connection.checkoutPrMerge(cwd, { method });
         if (payload.error) {
           throw new Error(payload.error.message);
         }
@@ -281,8 +281,8 @@ export const useCheckoutGitActionsStore = create<CheckoutGitActionsStoreState>()
       cwd,
       actionId: `enable-pr-auto-merge-${method}`,
       run: async () => {
-        const client = resolveClient(serverId);
-        const payload = await client.checkoutForgeSetAutoMerge(cwd, { enabled: true, method });
+        const connection = resolveConnection(serverId);
+        const payload = await connection.checkoutForgeSetAutoMerge(cwd, { enabled: true, method });
         if (payload.error) {
           throw new Error(payload.error.message);
         }
@@ -296,8 +296,8 @@ export const useCheckoutGitActionsStore = create<CheckoutGitActionsStoreState>()
       cwd,
       actionId: "disable-pr-auto-merge",
       run: async () => {
-        const client = resolveClient(serverId);
-        const payload = await client.checkoutForgeSetAutoMerge(cwd, { enabled: false });
+        const connection = resolveConnection(serverId);
+        const payload = await connection.checkoutForgeSetAutoMerge(cwd, { enabled: false });
         if (payload.error) {
           throw new Error(payload.error.message);
         }
@@ -311,8 +311,8 @@ export const useCheckoutGitActionsStore = create<CheckoutGitActionsStoreState>()
       cwd,
       actionId: "merge-branch",
       run: async () => {
-        const client = resolveClient(serverId);
-        const payload = await client.checkoutMerge(cwd, {
+        const connection = resolveConnection(serverId);
+        const payload = await connection.checkoutMerge(cwd, {
           baseRef,
           strategy: "merge",
           requireCleanTarget: true,
@@ -330,8 +330,8 @@ export const useCheckoutGitActionsStore = create<CheckoutGitActionsStoreState>()
       cwd,
       actionId: "merge-from-base",
       run: async () => {
-        const client = resolveClient(serverId);
-        const payload = await client.checkoutMergeFromBase(cwd, {
+        const connection = resolveConnection(serverId);
+        const payload = await connection.checkoutMergeFromBase(cwd, {
           baseRef,
           requireCleanTarget: true,
         });
@@ -348,8 +348,8 @@ export const useCheckoutGitActionsStore = create<CheckoutGitActionsStoreState>()
       cwd,
       actionId: "discard-changes",
       run: async () => {
-        const client = resolveClient(serverId);
-        const payload = await client.checkoutDiscardChanges(cwd, { paths });
+        const connection = resolveConnection(serverId);
+        const payload = await connection.checkoutDiscardChanges(cwd, { paths });
         if (!payload.success) {
           throw new Error(
             payload.error?.message ?? i18n.t("workspace.fileActions.confirmRevert.failed"),

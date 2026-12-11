@@ -4,7 +4,7 @@ import {
   shouldShowWorkspaceSetup,
   useWorkspaceSetupStore,
   type WorkspaceSetupSnapshot,
-  type WorkspaceSetupStatusClient,
+  type WorkspaceSetupStatusConnection,
   type WorkspaceSetupStatusResult,
 } from "./workspace-setup-store";
 
@@ -46,15 +46,15 @@ function setupResult(
   return { requestId: "req-1", workspaceId, snapshot };
 }
 
-function makeClient(handler: (workspaceId: string) => Promise<WorkspaceSetupStatusResult>) {
+function makeConnection(handler: (workspaceId: string) => Promise<WorkspaceSetupStatusResult>) {
   const calls: string[] = [];
-  const client: WorkspaceSetupStatusClient = {
+  const connection: WorkspaceSetupStatusConnection = {
     fetchWorkspaceSetupStatus: (workspaceId) => {
       calls.push(workspaceId);
       return handler(workspaceId);
     },
   };
-  return { client, calls };
+  return { connection, calls };
 }
 
 function createDeferred<T>() {
@@ -112,11 +112,11 @@ function mismatchThenResolve() {
   };
 }
 
-function ensureSetupStatus(client: WorkspaceSetupStatusClient) {
+function ensureSetupStatus(connection: WorkspaceSetupStatusConnection) {
   useWorkspaceSetupStore.getState().ensureSetupStatus({
     serverId: "server-1",
     workspaceId: "42",
-    client,
+    connection,
   });
 }
 
@@ -257,9 +257,9 @@ describe("workspace-setup-store", () => {
   });
 
   it("ensureSetupStatus fetches setup status once and stores the snapshot", async () => {
-    const { client, calls } = makeClient(resolveDefault);
+    const { connection, calls } = makeConnection(resolveDefault);
 
-    ensureSetupStatus(client);
+    ensureSetupStatus(connection);
     await flush();
 
     expect(calls).toEqual(["42"]);
@@ -270,17 +270,17 @@ describe("workspace-setup-store", () => {
 
   it("ensureSetupStatus does not refetch while a request is in flight", async () => {
     const deferred = createDeferred<WorkspaceSetupStatusResult>();
-    const { client, calls } = makeClient(() => deferred.promise);
+    const { connection, calls } = makeConnection(() => deferred.promise);
 
-    ensureSetupStatus(client);
-    ensureSetupStatus(client);
+    ensureSetupStatus(connection);
+    ensureSetupStatus(connection);
 
     expect(calls).toEqual(["42"]);
 
     deferred.resolve(setupResult("42"));
     await flush();
 
-    ensureSetupStatus(client);
+    ensureSetupStatus(connection);
     expect(calls).toEqual(["42"]);
   });
 
@@ -289,82 +289,84 @@ describe("workspace-setup-store", () => {
       serverId: "server-1",
       payload: { workspaceId: "42", ...DEFAULT_SNAPSHOT },
     });
-    const { client, calls } = makeClient(resolveDefault);
+    const { connection, calls } = makeConnection(resolveDefault);
 
-    ensureSetupStatus(client);
+    ensureSetupStatus(connection);
 
     expect(calls).toEqual([]);
   });
 
   it("ensureSetupStatus ignores a response for a different workspace", async () => {
-    const { client } = makeClient(() => Promise.resolve(setupResult("999")));
+    const { connection } = makeConnection(() => Promise.resolve(setupResult("999")));
 
-    ensureSetupStatus(client);
+    ensureSetupStatus(connection);
     await flush();
 
     expect(storedSnapshots()).toHaveLength(0);
   });
 
   it("ensureSetupStatus does not store a snapshot when the response snapshot is null", async () => {
-    const { client } = makeClient((workspaceId) => Promise.resolve(setupResult(workspaceId, null)));
+    const { connection } = makeConnection((workspaceId) =>
+      Promise.resolve(setupResult(workspaceId, null)),
+    );
 
-    ensureSetupStatus(client);
+    ensureSetupStatus(connection);
     await flush();
 
     expect(storedSnapshots()).toHaveLength(0);
   });
 
   it("ensureSetupStatus retries after a null-snapshot response", async () => {
-    const { client, calls } = makeClient(nullThenResolve());
+    const { connection, calls } = makeConnection(nullThenResolve());
 
-    ensureSetupStatus(client);
+    ensureSetupStatus(connection);
     await flush();
     expect(calls).toEqual(["42"]);
     expect(storedSnapshots()).toHaveLength(0);
 
-    ensureSetupStatus(client);
+    ensureSetupStatus(connection);
     await flush();
     expect(calls).toEqual(["42", "42"]);
     expect(storedSnapshots()).toHaveLength(1);
   });
 
   it("ensureSetupStatus retries after a mismatched-workspace response", async () => {
-    const { client, calls } = makeClient(mismatchThenResolve());
+    const { connection, calls } = makeConnection(mismatchThenResolve());
 
-    ensureSetupStatus(client);
+    ensureSetupStatus(connection);
     await flush();
     expect(calls).toEqual(["42"]);
     expect(storedSnapshots()).toHaveLength(0);
 
-    ensureSetupStatus(client);
+    ensureSetupStatus(connection);
     await flush();
     expect(calls).toEqual(["42", "42"]);
     expect(storedSnapshots()).toHaveLength(1);
   });
 
   it("ensureSetupStatus clears the in-flight marker on error so a later call retries", async () => {
-    const { client, calls } = makeClient(rejectThenResolve());
+    const { connection, calls } = makeConnection(rejectThenResolve());
 
-    ensureSetupStatus(client);
+    ensureSetupStatus(connection);
     await flush();
     expect(calls).toEqual(["42"]);
     expect(storedSnapshots()).toHaveLength(0);
 
-    ensureSetupStatus(client);
+    ensureSetupStatus(connection);
     await flush();
     expect(calls).toEqual(["42", "42"]);
     expect(storedSnapshots()).toHaveLength(1);
   });
 
   it("ensureSetupStatus retries after the workspace is removed", async () => {
-    const { client, calls } = makeClient(resolveDefault);
+    const { connection, calls } = makeConnection(resolveDefault);
 
-    ensureSetupStatus(client);
+    ensureSetupStatus(connection);
     await flush();
     expect(calls).toEqual(["42"]);
 
     useWorkspaceSetupStore.getState().removeWorkspace({ serverId: "server-1", workspaceId: "42" });
-    ensureSetupStatus(client);
+    ensureSetupStatus(connection);
     await flush();
 
     expect(calls).toEqual(["42", "42"]);

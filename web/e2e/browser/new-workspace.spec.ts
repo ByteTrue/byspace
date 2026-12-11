@@ -8,7 +8,7 @@ import {
   archiveLocalWorkspaceFromDaemon,
   assertNewWorkspaceSidebarAndHeader,
   closeBranchPicker,
-  connectNewWorkspaceDaemonClient,
+  connectNewWorkspaceDaemonConnection,
   createWorktreeViaDaemon,
   delayBrowserAgentCreatedStatus,
   expectComposerGithubAttachmentPill,
@@ -219,7 +219,7 @@ async function submitNewWorkspaceWithoutPrompt(page: import("@playwright/test").
 }
 
 test.describe("New workspace flow", () => {
-  let client: Awaited<ReturnType<typeof connectNewWorkspaceDaemonClient>>;
+  let connection: Awaited<ReturnType<typeof connectNewWorkspaceDaemonConnection>>;
   const localWorkspaceIds = new Set<string>();
   const localProjectIds = new Set<string>();
   const createdWorktreeDirectories = new Set<string>();
@@ -228,25 +228,25 @@ test.describe("New workspace flow", () => {
   test.describe.configure({ timeout: 240_000 });
 
   test.beforeEach(async () => {
-    client = await connectNewWorkspaceDaemonClient();
+    connection = await connectNewWorkspaceDaemonConnection();
   });
 
   test.afterEach(async () => {
-    if (client) {
+    if (connection) {
       for (const workspaceDirectory of createdWorktreeDirectories) {
-        await archiveWorkspaceFromDaemon(client, workspaceDirectory).catch(() => undefined);
+        await archiveWorkspaceFromDaemon(connection, workspaceDirectory).catch(() => undefined);
       }
       for (const workspaceId of localWorkspaceIds) {
-        await archiveLocalWorkspaceFromDaemon(client, workspaceId).catch(() => undefined);
+        await archiveLocalWorkspaceFromDaemon(connection, workspaceId).catch(() => undefined);
       }
       for (const projectId of localProjectIds) {
-        await client.removeProject(projectId).catch(() => undefined);
+        await connection.removeProject(projectId).catch(() => undefined);
       }
     }
     createdWorktreeDirectories.clear();
     localWorkspaceIds.clear();
     localProjectIds.clear();
-    await client?.close().catch(() => undefined);
+    await connection?.close().catch(() => undefined);
   });
 
   test.afterAll(async () => {
@@ -262,7 +262,7 @@ test.describe("New workspace flow", () => {
     const emptyServerId = "empty-new-workspace-host";
 
     try {
-      const openedProject = await openProjectViaDaemon(client, repo.path);
+      const openedProject = await openProjectViaDaemon(connection, repo.path);
       localWorkspaceIds.add(openedProject.workspaceId);
       await seedSavedSettingsHosts(page, [
         {
@@ -310,8 +310,8 @@ test.describe("New workspace flow", () => {
     const secondRepo = await createTempGitRepo("workspace-nav-b-");
 
     try {
-      const firstWorkspace = await openProjectViaDaemon(client, firstRepo.path);
-      const secondWorkspace = await openProjectViaDaemon(client, secondRepo.path);
+      const firstWorkspace = await openProjectViaDaemon(connection, firstRepo.path);
+      const secondWorkspace = await openProjectViaDaemon(connection, secondRepo.path);
       localWorkspaceIds.add(firstWorkspace.workspaceId);
       localWorkspaceIds.add(secondWorkspace.workspaceId);
 
@@ -363,8 +363,8 @@ test.describe("New workspace flow", () => {
     const repo = await createTempGitRepo("workspace-nav-same-project-");
 
     try {
-      const rootWorkspace = await openProjectViaDaemon(client, repo.path);
-      const worktreeWorkspace = await createWorktreeViaDaemon(client, {
+      const rootWorkspace = await openProjectViaDaemon(connection, repo.path);
+      const worktreeWorkspace = await createWorktreeViaDaemon(connection, {
         cwd: repo.path,
         slug: `nav-${Date.now()}`,
       });
@@ -443,7 +443,7 @@ test.describe("New workspace flow", () => {
     const tempRepo = await createTempGitRepo("new-workspace-");
 
     try {
-      const openedProject = await openProjectViaDaemon(client, tempRepo.path);
+      const openedProject = await openProjectViaDaemon(connection, tempRepo.path);
       localWorkspaceIds.add(openedProject.workspaceId);
 
       await gotoAppShell(page);
@@ -465,7 +465,7 @@ test.describe("New workspace flow", () => {
 
       const createdWorkspace = await assertNewWorkspaceSidebarAndHeader(page, {
         serverId,
-        client,
+        connection,
         previousWorkspaceId: openedProject.workspaceId,
         projectDisplayName: openedProject.projectDisplayName,
         assertSidebarRow: false,
@@ -518,7 +518,7 @@ test.describe("New workspace flow", () => {
     const agentCreatedDelay = await delayBrowserAgentCreatedStatus(page);
 
     try {
-      const openedProject = await openProjectViaDaemon(client, tempRepo.path);
+      const openedProject = await openProjectViaDaemon(connection, tempRepo.path);
       localWorkspaceIds.add(openedProject.workspaceId);
 
       await gotoAppShell(page);
@@ -554,7 +554,7 @@ test.describe("New workspace flow", () => {
 
       const createdWorkspace = await assertNewWorkspaceSidebarAndHeader(page, {
         serverId,
-        client,
+        connection,
         previousWorkspaceId: openedProject.workspaceId,
         projectDisplayName: openedProject.projectDisplayName,
         assertSidebarRow: false,
@@ -598,7 +598,7 @@ test.describe("New workspace flow", () => {
     const tempRepo = await createTempGitRepo("new-workspace-status-optimistic-");
 
     try {
-      const openedProject = await openProjectViaDaemon(client, tempRepo.path);
+      const openedProject = await openProjectViaDaemon(connection, tempRepo.path);
       localWorkspaceIds.add(openedProject.workspaceId);
 
       await gotoAppShell(page);
@@ -622,7 +622,7 @@ test.describe("New workspace flow", () => {
 
       const createdWorkspace = await assertNewWorkspaceSidebarAndHeader(page, {
         serverId,
-        client,
+        connection,
         previousWorkspaceId: openedProject.workspaceId,
         projectDisplayName: openedProject.projectDisplayName,
         assertSidebarRow: false,
@@ -650,7 +650,7 @@ test.describe("New workspace flow", () => {
     const tempRepo = await createTempGitRepo("new-workspace-status-empty-");
 
     try {
-      const openedProject = await openProjectViaDaemon(client, tempRepo.path);
+      const openedProject = await openProjectViaDaemon(connection, tempRepo.path);
       localWorkspaceIds.add(openedProject.workspaceId);
 
       await gotoAppShell(page);
@@ -674,7 +674,7 @@ test.describe("New workspace flow", () => {
 
       const createdWorkspace = await assertNewWorkspaceSidebarAndHeader(page, {
         serverId,
-        client,
+        connection,
         previousWorkspaceId: openedProject.workspaceId,
         projectDisplayName: openedProject.projectDisplayName,
       });
@@ -708,7 +708,7 @@ test.describe("New workspace flow", () => {
     });
 
     try {
-      const openedProject = await openProjectViaDaemon(client, tempRepo.path);
+      const openedProject = await openProjectViaDaemon(connection, tempRepo.path);
       localWorkspaceIds.add(openedProject.workspaceId);
 
       await gotoAppShell(page);
@@ -740,7 +740,7 @@ test.describe("New workspace flow", () => {
 
       const createdWorkspace = await assertNewWorkspaceSidebarAndHeader(page, {
         serverId,
-        client,
+        connection,
         previousWorkspaceId: openedProject.workspaceId,
         projectDisplayName: openedProject.projectDisplayName,
       });
@@ -767,7 +767,7 @@ test.describe("New workspace flow", () => {
       page: import("@playwright/test").Page,
       repoPath: string,
     ) {
-      const openedProject = await openProjectViaDaemon(client, repoPath);
+      const openedProject = await openProjectViaDaemon(connection, repoPath);
       localWorkspaceIds.add(openedProject.workspaceId);
 
       await gotoAppShell(page);
@@ -787,7 +787,7 @@ test.describe("New workspace flow", () => {
       await submitNewWorkspaceEmpty(page);
       const createdWorkspace = await assertNewWorkspaceSidebarAndHeader(page, {
         serverId: getServerId(),
-        client,
+        connection,
         previousWorkspaceId: openedProject.workspaceId,
         projectDisplayName: openedProject.projectDisplayName,
       });
@@ -901,7 +901,7 @@ test.describe("New workspace flow", () => {
     const tempRepo = await createTempGitRepo("picker-keyboard-", { branches: ["main", "dev"] });
 
     try {
-      const openedProject = await openProjectViaDaemon(client, tempRepo.path);
+      const openedProject = await openProjectViaDaemon(connection, tempRepo.path);
       localWorkspaceIds.add(openedProject.workspaceId);
 
       await gotoAppShell(page);
@@ -926,7 +926,7 @@ test.describe("New workspace flow", () => {
     const tempRepo = await createTempGitRepo("picker-escape-");
 
     try {
-      const openedProject = await openProjectViaDaemon(client, tempRepo.path);
+      const openedProject = await openProjectViaDaemon(connection, tempRepo.path);
       localWorkspaceIds.add(openedProject.workspaceId);
 
       await gotoAppShell(page);
@@ -957,7 +957,7 @@ test.describe("New workspace flow", () => {
     const defaultClone = await cloneGithubRepoDefaultBranchOnly(ghRepo);
 
     try {
-      const openedProject = await openProjectViaDaemon(client, defaultClone.path);
+      const openedProject = await openProjectViaDaemon(connection, defaultClone.path);
       localWorkspaceIds.add(openedProject.workspaceId);
 
       await gotoAppShell(page);
@@ -993,7 +993,7 @@ test.describe("New workspace flow", () => {
     localGithubFixtures.add(fixture);
     const { pr, mainCheckout } = fixture;
 
-    const openedProject = await openProjectViaDaemon(client, mainCheckout.path);
+    const openedProject = await openProjectViaDaemon(connection, mainCheckout.path);
     localWorkspaceIds.add(openedProject.workspaceId);
     localProjectIds.add(openedProject.projectId);
 
@@ -1030,7 +1030,7 @@ test.describe("New workspace flow", () => {
 
     const worktree = await assertNewWorkspaceSidebarAndHeader(page, {
       serverId: getServerId(),
-      client,
+      connection,
       previousWorkspaceId: openedProject.workspaceId,
       projectDisplayName: openedProject.projectDisplayName,
     });
@@ -1051,7 +1051,7 @@ test.describe("New workspace flow", () => {
     localGithubFixtures.add(fixture);
     const { pr, mainCheckout } = fixture;
 
-    const openedProject = await openProjectViaDaemon(client, mainCheckout.path);
+    const openedProject = await openProjectViaDaemon(connection, mainCheckout.path);
     localWorkspaceIds.add(openedProject.workspaceId);
     localProjectIds.add(openedProject.projectId);
 
@@ -1078,7 +1078,7 @@ test.describe("New workspace flow", () => {
 
     const worktree = await assertNewWorkspaceSidebarAndHeader(page, {
       serverId: getServerId(),
-      client,
+      connection,
       previousWorkspaceId: openedProject.workspaceId,
       projectDisplayName: openedProject.projectDisplayName,
     });
@@ -1102,7 +1102,7 @@ test.describe("New workspace flow", () => {
 
     try {
       mainCheckout = await cloneGithubRepoDefaultBranchOnly(ghRepo);
-      const openedProject = await openProjectViaDaemon(client, mainCheckout.path);
+      const openedProject = await openProjectViaDaemon(connection, mainCheckout.path);
       localWorkspaceIds.add(openedProject.workspaceId);
 
       await gotoAppShell(page);
@@ -1118,7 +1118,7 @@ test.describe("New workspace flow", () => {
 
       const worktree = await assertNewWorkspaceSidebarAndHeader(page, {
         serverId: getServerId(),
-        client,
+        connection,
         previousWorkspaceId: openedProject.workspaceId,
         projectDisplayName: openedProject.projectDisplayName,
       });
@@ -1142,12 +1142,12 @@ test.describe("New workspace flow", () => {
     localGithubFixtures.add(fixture);
     const { pr, mainCheckout } = fixture;
 
-    const openedProject = await openProjectViaDaemon(client, mainCheckout.path);
+    const openedProject = await openProjectViaDaemon(connection, mainCheckout.path);
     localWorkspaceIds.add(openedProject.workspaceId);
     localProjectIds.add(openedProject.projectId);
 
     // Check out the PR's head branch name in an active worktree so it is occupied on disk and in daemon store.
-    const occupying = await client.createWorkspace({
+    const occupying = await connection.createWorkspace({
       source: {
         kind: "worktree",
         cwd: mainCheckout.path,

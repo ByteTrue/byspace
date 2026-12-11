@@ -1,4 +1,4 @@
-import type { FetchAgentsEntry } from "@/client/daemon-client";
+import type { FetchAgentsEntry } from "@/daemon/daemon-connection";
 import type { AgentSnapshotPayload } from "@/protocol/messages";
 import { clearArchiveAgentPending } from "@/hooks/use-archive-agent";
 import { queryClient } from "@/data/query-client";

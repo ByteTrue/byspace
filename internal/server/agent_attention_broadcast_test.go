@@ -35,12 +35,12 @@ func TestBroadcastAgentAttentionNotifiesTheMostRecentlyActiveClientOnly(t *testi
 	srv := newTimelineTestServer()
 	srv.serverID = "srv_test"
 	desktop, phone := &recordingSink{}, &recordingSink{}
-	srv.clients[desktop] = true
-	srv.clients[phone] = true
+	srv.connections[desktop] = true
+	srv.connections[phone] = true
 	now := time.Now()
 	other := "agt_other"
-	srv.recordClientPresence(desktop, true, &other, nil, now.Add(-10*time.Second).Format(time.RFC3339Nano))
-	srv.recordClientPresence(phone, false, nil, nil, now.Add(-time.Minute).Format(time.RFC3339Nano))
+	srv.recordConnectionPresence(desktop, true, &other, nil, now.Add(-10*time.Second).Format(time.RFC3339Nano))
+	srv.recordConnectionPresence(phone, false, nil, nil, now.Add(-time.Minute).Format(time.RFC3339Nano))
 
 	srv.broadcastAgentAttention(store.AgentRecord{ID: "agt_a", WorkspaceID: "wks_1", Provider: "mock", Title: strPtr("Fix login")}, AttentionReasonFinished, now.Format(time.RFC3339Nano))
 
@@ -60,9 +60,9 @@ func TestBroadcastAgentAttentionNotifiesTheMostRecentlyActiveClientOnly(t *testi
 func TestBroadcastAgentAttentionStaysQuietWhileAVisibleClientWatchesTheAgent(t *testing.T) {
 	srv := newTimelineTestServer()
 	sink := &recordingSink{}
-	srv.clients[sink] = true
+	srv.connections[sink] = true
 	watching := "agt_a"
-	srv.recordClientPresence(sink, true, &watching, nil, time.Now().Format(time.RFC3339Nano))
+	srv.recordConnectionPresence(sink, true, &watching, nil, time.Now().Format(time.RFC3339Nano))
 
 	srv.broadcastAgentAttention(store.AgentRecord{ID: "agt_a", WorkspaceID: "wks_1"}, AttentionReasonFinished, time.Now().Format(time.RFC3339Nano))
 

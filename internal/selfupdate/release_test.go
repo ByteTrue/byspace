@@ -174,19 +174,6 @@ func TestBundleOfDetectsMacAppBundle(t *testing.T) {
 	}
 }
 
-func TestBuildRelaunchScriptUsesOpenMinusNRetriesAndExecFallback(t *testing.T) {
-	script := BuildRelaunchScript("/Applications/BySpace.app", false, "/tmp/relaunch.log", []string{"0.5", "1"})
-	if !strings.Contains(script, "open -n '/Applications/BySpace.app' --args 'tray'") {
-		t.Fatalf("expected open -n with tray arg, got %s", script)
-	}
-	if !strings.Contains(script, "for w in 0.5 1; do try && exit 0; sleep $w; done; try") {
-		t.Fatalf("expected retry loop in relaunch script, got %s", script)
-	}
-	if !strings.Contains(script, "exec '/Applications/BySpace.app/Contents/MacOS/byspace' 'tray'") {
-		t.Fatalf("expected direct exec fallback for locked-screen updates, got %s", script)
-	}
-}
-
 func TestEnsureBundleCLISymlinkLinksAndRespectsStandaloneCopyUnlessForced(t *testing.T) {
 	tmp := t.TempDir()
 	// The link is created inside EnsureBundleCLISymlink, which swallows the error and returns

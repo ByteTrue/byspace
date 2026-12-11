@@ -81,10 +81,9 @@ import { PairLinkModal } from "@/hosts/pair-link-modal";
 import { Button } from "@/ui/button";
 
 import { CommunityLinks } from "@/screens/community-links";
-import { DesktopAboutCardContent, DesktopGeneralRows } from "@/settings/desktop-app-section";
 import { WebPushSection } from "@/settings/web-push-section";
 import { KeyboardShortcutsSection } from "@/settings/keyboard-shortcuts-section";
-import { ClientHostDetailPage, ClientHostsSection } from "@/settings/client-hosts-page";
+import { HostDetailPage, HostsSection } from "@/settings/device-hosts-page";
 import { ProviderDetailPage } from "@/provider-settings";
 import { resolveAppVersion } from "@/utils/app-version";
 import { openChangelog } from "@/changelog";
@@ -122,7 +121,7 @@ import {
 } from "@/utils/host-routes";
 import { useLastWorkspaceSelection } from "@/stores/navigation-active-workspace-store";
 import {
-  openClientHostSettings,
+  openDeviceHostSettings,
   returnFromSettings,
   type SettingsView,
 } from "@/navigation/settings-navigation";
@@ -269,7 +268,6 @@ function GeneralSection({ settings, handleLanguageChange }: GeneralSectionProps)
             </SelectContent>
           </Select>
         </Item>
-        <DesktopGeneralRows />
       </ItemGroup>
     </SettingsSection>
   );
@@ -446,11 +444,15 @@ function AboutSection({ appVersionText }: AboutSectionProps) {
     <>
       <SettingsSection title={t("settings.about.title")}>
         <ItemGroup>
-          <DesktopAboutCardContent
-            appVersionText={appVersionText}
-            whatsNewRow={whatsNewRow}
-            diagnosticRow={diagnosticRow}
-          />
+          <Item variant="outline">
+            <ItemContent>
+              <ItemTitle>{t("settings.about.appVersion")}</ItemTitle>
+              <ItemDescription>{t("settings.about.thisDevice")}</ItemDescription>
+            </ItemContent>
+            <span className="text-xs text-muted-foreground">{appVersionText}</span>
+          </Item>
+          {whatsNewRow}
+          {diagnosticRow}
         </ItemGroup>
       </SettingsSection>
       <div className="mt-4">
@@ -670,7 +672,7 @@ function SettingsSidebar({
   const isDesktop = layout === "desktop";
   let selectedSectionId: SettingsSectionSlug | null = null;
   if (view.kind === "section") selectedSectionId = view.section;
-  if (view.kind === "clientHost") selectedSectionId = "hosts";
+  if (view.kind === "deviceHost") selectedSectionId = "hosts";
   let selectedHostSection: HostSectionSlug | null = null;
   if (view.kind === "host") selectedHostSection = view.section;
   if (view.kind === "project") selectedHostSection = "projects";
@@ -817,7 +819,7 @@ function resolveSettingsDetailHeader(
     if (!item) return null;
     return { title: t(item.labelKey), Icon: item.icon };
   }
-  if (activeView.kind === "clientHost") {
+  if (activeView.kind === "deviceHost") {
     const item = SIDEBAR_SECTION_ITEMS.find((s) => s.id === "hosts");
     return { title: t("settings.sections.hosts"), Icon: item?.icon ?? Server };
   }
@@ -836,8 +838,8 @@ interface SettingsContentInput {
   appVersionText: string;
   isCompactLayout: boolean;
   onBackFromDetail: () => void;
-  onClientHostRemoved: () => void;
-  onSelectClientHost: (serverId: string) => void;
+  onHostRemoved: () => void;
+  onSelectHost: (serverId: string) => void;
   onAddHost: () => void;
   onLanguageChange: (language: AppLanguage) => void;
   onSendBehaviorChange: (behavior: SendBehavior) => void;
@@ -851,8 +853,8 @@ function renderSettingsContent({
   appVersionText,
   isCompactLayout,
   onBackFromDetail,
-  onClientHostRemoved,
-  onSelectClientHost,
+  onHostRemoved,
+  onSelectHost,
   onAddHost,
   onLanguageChange,
   onSendBehaviorChange,
@@ -887,12 +889,12 @@ function renderSettingsContent({
       />
     );
   }
-  if (activeView.kind === "clientHost") {
+  if (activeView.kind === "deviceHost") {
     return (
-      <ClientHostDetailPage
+      <HostDetailPage
         serverId={activeView.serverId}
         onBack={onBackFromDetail}
-        onHostRemoved={onClientHostRemoved}
+        onHostRemoved={onHostRemoved}
       />
     );
   }
@@ -901,7 +903,7 @@ function renderSettingsContent({
       case "general":
         return <GeneralSection settings={settings} handleLanguageChange={onLanguageChange} />;
       case "hosts":
-        return <ClientHostsSection onSelectHost={onSelectClientHost} onAddHost={onAddHost} />;
+        return <HostsSection onSelectHost={onSelectHost} onAddHost={onAddHost} />;
       case "appearance":
         return <AppearanceSection />;
       case "sidebar":
@@ -1067,11 +1069,11 @@ export default function SettingsScreen({ view, openAddHostIntent = null }: Setti
 
   const handleHostAdded = useCallback(({ serverId }: { serverId: string }) => {
     setSelectedSettingsHostServerId(serverId);
-    openClientHostSettings(serverId);
+    openDeviceHostSettings(serverId);
   }, []);
 
-  const handleSelectClientHost = useCallback((serverId: string) => {
-    openClientHostSettings(serverId);
+  const handleOpenDeviceHostSettings = useCallback((serverId: string) => {
+    openDeviceHostSettings(serverId);
   }, []);
 
   const handleSelectSection = useCallback(
@@ -1142,7 +1144,7 @@ export default function SettingsScreen({ view, openAddHostIntent = null }: Setti
     [activeHostServerId, handleAddHost, isCompactLayout, router, runWhenAllowed],
   );
 
-  const handleClientHostRemoved = useCallback(() => {
+  const handleHostRemoved = useCallback(() => {
     const fallback = buildSettingsSectionRoute("hosts");
     if (isCompactLayout) {
       router.dismissTo(fallback);
@@ -1153,7 +1155,7 @@ export default function SettingsScreen({ view, openAddHostIntent = null }: Setti
 
   const handleBackFromDetail = useCallback(() => {
     runWhenAllowed(() => {
-      if (activeView.kind === "clientHost" && !isCompactLayout) {
+      if (activeView.kind === "deviceHost" && !isCompactLayout) {
         router.replace(buildSettingsSectionRoute("hosts"));
         return;
       }
@@ -1175,8 +1177,8 @@ export default function SettingsScreen({ view, openAddHostIntent = null }: Setti
     appVersionText,
     isCompactLayout,
     onBackFromDetail: handleBackFromDetail,
-    onClientHostRemoved: handleClientHostRemoved,
-    onSelectClientHost: handleSelectClientHost,
+    onHostRemoved: handleHostRemoved,
+    onSelectHost: handleOpenDeviceHostSettings,
     onAddHost: handleAddHost,
     onLanguageChange: handleLanguageChange,
     onSendBehaviorChange: handleSendBehaviorChange,
@@ -1192,7 +1194,7 @@ export default function SettingsScreen({ view, openAddHostIntent = null }: Setti
     );
   }
 
-  const hasInlineDetailHeader = activeView.kind === "provider" || activeView.kind === "clientHost";
+  const hasInlineDetailHeader = activeView.kind === "provider" || activeView.kind === "deviceHost";
   const desktopDetailHeaderLeft =
     detailHeader && !hasInlineDetailHeader ? (
       <>

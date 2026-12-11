@@ -27,7 +27,7 @@ describe("useDraftAgentCreateFlow", () => {
       summary: "Review",
     } as unknown as AgentAttachment;
     const attempt: DraftCreateAttempt = {
-      clientMessageId: "msg-prepared",
+      optimisticMessageId: "msg-prepared",
       text: "build this",
       timestamp: new Date("2026-05-25T00:00:00.000Z"),
       images: [image],
@@ -64,7 +64,7 @@ describe("useDraftAgentCreateFlow", () => {
       {
         kind: "user_message",
         id: "msg-prepared",
-        clientMessageId: "msg-prepared",
+        optimisticMessageId: "msg-prepared",
         text: "build this",
         timestamp: attempt.timestamp,
         images: [image],
@@ -90,7 +90,7 @@ describe("useDraftAgentCreateFlow", () => {
 
   it("keeps the submitted preview when the pending provider selection disappears", () => {
     const attempt: DraftCreateAttempt = {
-      clientMessageId: "msg-provider-handoff",
+      optimisticMessageId: "msg-provider-handoff",
       text: "build this",
       timestamp: new Date("2026-05-25T00:00:00.000Z"),
     };
@@ -122,7 +122,7 @@ describe("useDraftAgentCreateFlow", () => {
         draftId: "draft-invalid",
         getPendingServerId: () => "server-1",
         initialAttempt: {
-          clientMessageId: "msg-invalid",
+          optimisticMessageId: "msg-invalid",
           text: "build this",
           timestamp: new Date(0),
         },

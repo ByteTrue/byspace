@@ -1,16 +1,16 @@
 /**
  * Compatibility exports for tests and non-visual derivations. Rich PR-pane
- * contributions now come from client forge modules and validate the open
+ * contributions now come from app forge modules and validate the open
  * `forgeSpecific` envelope at runtime.
  */
 import type { CheckoutPrStatusResponse } from "@/protocol/messages";
 import type { Forge } from "@/git/forge";
-import { CLIENT_FORGE_LOGIC_MODULES } from "@/git/forges";
+import { APP_FORGE_LOGIC_MODULES } from "@/git/forges";
 import type { PrPaneCheck } from "./data";
 
 type CheckoutPrStatus = NonNullable<CheckoutPrStatusResponse["payload"]["status"]>;
 
-const CLIENT_NATIVE_FALLBACK_CONTRIBUTIONS = CLIENT_FORGE_LOGIC_MODULES.flatMap(
+const APP_NATIVE_FALLBACK_CONTRIBUTIONS = APP_FORGE_LOGIC_MODULES.flatMap(
   (module) => module.facts?.nativeFallbackChecks ?? [],
 );
 
@@ -24,7 +24,7 @@ export function getNativeFallbackChecks(status: CheckoutPrStatus, forge: Forge):
     return [];
   }
   const checks: PrPaneCheck[] = [];
-  for (const contribute of CLIENT_NATIVE_FALLBACK_CONTRIBUTIONS) {
+  for (const contribute of APP_NATIVE_FALLBACK_CONTRIBUTIONS) {
     const check = contribute.contribute(facts, status, forge);
     if (check) {
       checks.push(check);

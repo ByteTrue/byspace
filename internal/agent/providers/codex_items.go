@@ -92,7 +92,7 @@ func (s *CodexSession) startCodexItemLocked(item map[string]any) []map[string]an
 			if itemID != "" && entry.Item.MessageID == itemID {
 				return nil
 			}
-			if clientID != "" && entry.Item.ClientMessageID == clientID {
+			if clientID != "" && entry.Item.OptimisticMessageID == clientID {
 				entry.Item.MessageID = itemID
 				return nil
 			}
@@ -109,7 +109,7 @@ func (s *CodexSession) startCodexItemLocked(item map[string]any) []map[string]an
 				return nil
 			}
 		}
-		index := s.appendItemLocked(sdk.TimelineItem{Type: "user_message", Text: text, MessageID: itemID, ClientMessageID: clientID})
+		index := s.appendItemLocked(sdk.TimelineItem{Type: "user_message", Text: text, MessageID: itemID, OptimisticMessageID: clientID})
 		s.timeline[index].Seq = s.streamSeq
 		s.timeline[index].SeqEnd = s.streamSeq
 		s.streamSeq++

@@ -1,4 +1,4 @@
-import type { FileReadResult } from "@/client/daemon-client";
+import type { FileReadResult } from "@/daemon/daemon-connection";
 import type { ExplorerFile } from "@/stores/session-store";
 
 export function explorerFileFromReadResult(file: FileReadResult): ExplorerFile {

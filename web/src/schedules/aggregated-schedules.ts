@@ -1,4 +1,4 @@
-import type { DaemonClient } from "@/client/daemon-client";
+import type { DaemonConnection } from "@/daemon/daemon-connection";
 import type { ScheduleSummary } from "@/protocol/schedule/types";
 import { toErrorMessage } from "@/lib/error-messages";
 
@@ -16,7 +16,7 @@ export interface ScheduleRuntimeSnapshot {
 }
 
 export interface ScheduleRuntime {
-  getClient(serverId: string): Pick<DaemonClient, "scheduleList"> | null;
+  getDaemonConnection(serverId: string): Pick<DaemonConnection, "scheduleList"> | null;
   getSnapshot(serverId: string): ScheduleRuntimeSnapshot | null | undefined;
 }
 
@@ -74,7 +74,9 @@ export async function fetchAggregatedSchedules(
   );
   const hasAskableHost = input.hosts.some((host) => {
     const snapshot = input.runtime.getSnapshot(host.serverId);
-    return snapshot?.connectionStatus === "online" && input.runtime.getClient(host.serverId);
+    return (
+      snapshot?.connectionStatus === "online" && input.runtime.getDaemonConnection(host.serverId)
+    );
   });
 
   if (!hasAskableHost && hasSettlingHost) {
@@ -89,13 +91,13 @@ export async function fetchAggregatedSchedules(
     input.hosts.map(async (host) => {
       const snapshot = input.runtime.getSnapshot(host.serverId);
       const isOnline = snapshot?.connectionStatus === "online";
-      const client = input.runtime.getClient(host.serverId);
-      if (!client || !isOnline) {
+      const connection = input.runtime.getDaemonConnection(host.serverId);
+      if (!connection || !isOnline) {
         return;
       }
       connectedAttempts += 1;
       try {
-        const payload = await client.scheduleList();
+        const payload = await connection.scheduleList();
         if (payload.error) {
           throw new Error(payload.error);
         }

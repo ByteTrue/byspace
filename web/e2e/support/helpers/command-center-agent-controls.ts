@@ -1,5 +1,5 @@
 import { expect, type Locator, type Page } from "@playwright/test";
-import type { SeededWorkspace } from "./seed-client";
+import type { SeededWorkspace } from "./seed-connection";
 import { openCommandCenter, commandCenterRows } from "./command-center";
 import { openAgentRoute, type MockAgentWorkspace } from "./mock-agent";
 
@@ -81,13 +81,13 @@ export async function waitForDraftComposer(page: Page): Promise<void> {
 }
 
 export async function expectWorkspaceAgentConfiguration(
-  workspace: Pick<SeededWorkspace, "client" | "workspaceId">,
+  workspace: Pick<SeededWorkspace, "connection" | "workspaceId">,
   expected: { id?: string; provider: string; model: string | null; modeId: string | null },
 ): Promise<void> {
   await expect
     .poll(
       async () => {
-        const entries = (await workspace.client.fetchAgents({ scope: "active" })).entries;
+        const entries = (await workspace.connection.fetchAgents({ scope: "active" })).entries;
         const agent = entries
           .map((entry) => entry.agent)
           .find(

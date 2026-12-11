@@ -9,7 +9,7 @@ export interface PendingCreateAttempt {
   serverId: string;
   workspaceId?: string;
   agentId: string | null;
-  clientMessageId: string;
+  optimisticMessageId: string;
   text: string;
   timestamp: number;
   lifecycle: CreateFlowLifecycleState;

@@ -42,7 +42,7 @@ import { useDaemonConfig } from "@/hooks/use-daemon-config";
 import { useLocalDaemonServerId } from "@/hooks/use-is-local-daemon";
 import {
   useHosts,
-  useHostRuntimeClient,
+  useHostRuntimeConnection,
   useHostRuntimeIsConnected,
   getHostRuntimeStore,
 } from "@/runtime/host-runtime";
@@ -160,7 +160,7 @@ async function grantIfDestinationChanged(input: {
   const peerProfile = input.hosts.find((host) => host.serverId === input.peerId);
   const peerTarget = peerProfile ? resolveTunnelPeerTarget(peerProfile) : null;
   const grant = await grantTunnelDestination({
-    targetClient: getHostRuntimeStore().getClient(input.peerId),
+    targetConnection: getHostRuntimeStore().getDaemonConnection(input.peerId),
     sourceServerId: input.entry.serverId,
     targetServerId: input.peerId,
     targetPublicKey: peerTarget?.daemonPublicKeyB64 ?? null,
@@ -361,12 +361,12 @@ function TunnelsEnabledBody({
           });
         }
         for (const [hostServerId, byPeer] of byHost) {
-          const hostClient = getHostRuntimeStore().getClient(hostServerId);
-          if (!hostClient) {
+          const hostConnection = getHostRuntimeStore().getDaemonConnection(hostServerId);
+          if (!hostConnection) {
             continue;
           }
           for (const [peerId, group] of byPeer) {
-            await hostClient.createTunnel({
+            await hostConnection.createTunnel({
               peerId,
               ...(group.peerHostname ? { peerHostname: group.peerHostname } : {}),
               forwards: group.forwards,
@@ -588,7 +588,7 @@ function TunnelRow({
 }): ReactElement {
   const { t, i18n } = useTranslation();
   const isZh = (i18n.resolvedLanguage ?? i18n.language ?? "").toLowerCase().startsWith("zh");
-  const client = useHostRuntimeClient(entry.serverId);
+  const connection = useHostRuntimeConnection(entry.serverId);
   const isConnected = useHostRuntimeIsConnected(entry.serverId);
   const targetOnline = useHostRuntimeIsConnected(outboundPeerId(entry));
   const ends = tunnelEndStates({
@@ -623,8 +623,8 @@ function TunnelRow({
 
   const handleToggleEnabled = useCallback(
     (enabled: boolean) => {
-      if (!client || !isConnected || !isOutbound) return;
-      void client
+      if (!connection || !isConnected || !isOutbound) return;
+      void connection
         .createTunnel({
           peerId: outboundPeerId(entry),
           ...(entry.peerHostname ? { peerHostname: entry.peerHostname } : {}),
@@ -640,7 +640,7 @@ function TunnelRow({
         .then(() => onRemoved())
         .catch(() => undefined);
     },
-    [client, entry, isConnected, isOutbound, onRemoved],
+    [connection, entry, isConnected, isOutbound, onRemoved],
   );
 
   const handleEdit = useCallback(() => {
@@ -648,8 +648,8 @@ function TunnelRow({
   }, [entry, onEdit]);
 
   const remove = useCallback(() => {
-    if (!client || !isConnected || !isOutbound) return;
-    void client
+    if (!connection || !isConnected || !isOutbound) return;
+    void connection
       .removeTunnel(
         outboundPeerId(entry),
         undefined,
@@ -658,7 +658,7 @@ function TunnelRow({
       )
       .then(() => onRemoved())
       .catch(() => undefined);
-  }, [client, isConnected, isOutbound, entry, onRemoved]);
+  }, [connection, isConnected, isOutbound, entry, onRemoved]);
 
   const peerLabel = entry.peerHostname ?? outboundPeerId(entry);
   const remoteHost = entry.remoteHost ?? "";
@@ -752,7 +752,7 @@ function TunnelRow({
 const PASTE_OFFER_OPTION_ID = "paste-offer";
 
 async function createTunnelFromOffer(input: {
-  client: NonNullable<ReturnType<typeof useHostRuntimeClient>>;
+  connection: NonNullable<ReturnType<typeof useHostRuntimeConnection>>;
   offerUrl: string;
   password: string;
   forwards: Array<{
@@ -767,7 +767,7 @@ async function createTunnelFromOffer(input: {
     return { ok: false };
   }
   const offer = parsed.offer;
-  return input.client.createTunnel({
+  return input.connection.createTunnel({
     peerId: offer.serverId,
     peerHostname: offer.hostname,
     url: buildRelayWebSocketUrl({
@@ -910,7 +910,7 @@ function AddTunnelSheet({
       ? localDaemonServerId
       : (peerTargets[0]?.serverId ?? ""),
   );
-  const sourceClient = useHostRuntimeClient(sourceServerId);
+  const sourceConnection = useHostRuntimeConnection(sourceServerId);
   const { config: sourceConfig } = useDaemonConfig(sourceServerId);
   const selectableTargets = useMemo(
     () => peerTargets.filter((target) => target.serverId !== sourceServerId),
@@ -1078,7 +1078,7 @@ function AddTunnelSheet({
   }, [offerUrl, selectedTarget, t]);
 
   const submitAsync = useCallback(async () => {
-    if (!sourceClient) {
+    if (!sourceConnection) {
       setError(t("workspace.terminal.hostDisconnected"));
       return;
     }
@@ -1116,16 +1116,16 @@ function AddTunnelSheet({
         selection,
         sourceServerId,
         hosts,
-        sourceClient,
-        targetClient:
+        sourceConnection: sourceConnection,
+        targetConnection:
           selection.kind === "host"
-            ? getHostRuntimeStore().getClient(selection.target.serverId)
+            ? getHostRuntimeStore().getDaemonConnection(selection.target.serverId)
             : null,
         forwards,
         listenHost,
         createOneSided: () =>
           selection.kind === "host"
-            ? sourceClient.createTunnel({
+            ? sourceConnection.createTunnel({
                 peerId: selection.target.serverId,
                 peerHostname: selection.target.label,
                 url: selection.target.url,
@@ -1136,7 +1136,7 @@ function AddTunnelSheet({
                 forwards,
               })
             : createTunnelFromOffer({
-                client: sourceClient,
+                connection: sourceConnection,
                 offerUrl: selection.url,
                 password,
                 forwards,
@@ -1162,7 +1162,7 @@ function AddTunnelSheet({
     remoteHost,
     remotePort,
     resolveSelection,
-    sourceClient,
+    sourceConnection,
     sourceServerId,
     t,
   ]);
@@ -1301,7 +1301,7 @@ function EditTunnelSheet({
 }): ReactElement {
   const { t, i18n } = useTranslation();
   const isZh = (i18n.resolvedLanguage ?? i18n.language ?? "").toLowerCase().startsWith("zh");
-  const client = useHostRuntimeClient(entry.serverId);
+  const connection = useHostRuntimeConnection(entry.serverId);
   const hosts = useHosts();
   const [remotePort, setRemotePort] = useState(String(entry.remotePort));
   const handleRemotePortInput2 = useCallback(
@@ -1334,7 +1334,7 @@ function EditTunnelSheet({
   const peerLabel = entry.peerHostname ?? peerId;
 
   const saveAsync = useCallback(async () => {
-    if (!client) {
+    if (!connection) {
       setError(t("workspace.terminal.hostDisconnected"));
       return;
     }
@@ -1370,7 +1370,7 @@ function EditTunnelSheet({
       // and the daemon keeps the interface it already has.
       const boundListenHost = entry.listenHost?.trim() || DEFAULT_LISTEN_HOST;
       const nextListenHost = listenHost.trim() || DEFAULT_LISTEN_HOST;
-      const response = await client.createTunnel({
+      const response = await connection.createTunnel({
         peerId,
         ...(entry.peerHostname ? { peerHostname: entry.peerHostname } : {}),
         replaceRemotePort: entry.remotePort,
@@ -1394,7 +1394,7 @@ function EditTunnelSheet({
     } finally {
       setSubmitting(false);
     }
-  }, [client, entry, hosts, listenHost, localPort, onSaved, peerId, remoteHost, remotePort, t]);
+  }, [connection, entry, hosts, listenHost, localPort, onSaved, peerId, remoteHost, remotePort, t]);
 
   const save = useCallback(() => {
     void saveAsync();

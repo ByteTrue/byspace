@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
+	"github.com/ByteTrue/byspace/internal/webui"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -215,7 +217,7 @@ func TestWebUIIsServedBeforeAuth(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(webDir, "index.html"), []byte("<!doctype html><title>app</title>"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	srv, err := New(Options{HomeDir: t.TempDir(), Version: "test", WebDir: webDir})
+	srv, err := New(Options{HomeDir: t.TempDir(), Version: "test", WebUI: webui.NewFSHandler(os.DirFS(webDir))})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -252,7 +254,7 @@ func TestWebUILoopbackAutoInjectsCLICredentialOnlyForDirectLoopback(t *testing.T
 	if err := os.WriteFile(filepath.Join(webDir, "index.html"), []byte("<!doctype html><head><title>app</title></head><body>ok</body>"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	srv, err := New(Options{HomeDir: homeDir, Version: "test", WebDir: webDir})
+	srv, err := New(Options{HomeDir: homeDir, Version: "test", WebUI: webui.NewFSHandler(os.DirFS(webDir))})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -283,46 +285,5 @@ func TestWebUILoopbackAutoInjectsCLICredentialOnlyForDirectLoopback(t *testing.T
 	}
 	if strings.Contains(lanRec.Body.String(), credential) {
 		t.Fatalf("LAN index.html leaked CLI credential: %s", lanRec.Body.String())
-	}
-}
-
-func TestDesktopSettingsEndpointRequiresDirectLoopbackAndLoopbackOrigin(t *testing.T) {
-	homeDir := t.TempDir()
-	srv := newTestServer(t, homeDir)
-	srv.SetDesktopSettingsHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"desktop":true}`))
-	}))
-
-	// Direct loopback request succeeds.
-	okReq := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:6777/_byspace/desktop/settings", nil)
-	okReq.RemoteAddr = "127.0.0.1:54321"
-	okReq.Host = "127.0.0.1:6777"
-	okReq.Header.Set("Origin", "http://127.0.0.1:6777")
-	okRec := httptest.NewRecorder()
-	srv.ServeHTTP(okRec, okReq)
-	if okRec.Code != http.StatusOK {
-		t.Fatalf("loopback GET /_byspace/desktop/settings = %d, want 200", okRec.Code)
-	}
-
-	// Cross-site Origin on loopback is rejected (CSRF protection).
-	csrfReq := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:6777/_byspace/desktop/settings", nil)
-	csrfReq.RemoteAddr = "127.0.0.1:54321"
-	csrfReq.Host = "127.0.0.1:6777"
-	csrfReq.Header.Set("Origin", "https://evil.example")
-	csrfRec := httptest.NewRecorder()
-	srv.ServeHTTP(csrfRec, csrfReq)
-	if csrfRec.Code != http.StatusForbidden {
-		t.Fatalf("cross-origin POST /_byspace/desktop/settings = %d, want 403", csrfRec.Code)
-	}
-
-	// Non-loopback client is rejected.
-	lanReq := httptest.NewRequest(http.MethodGet, "http://192.168.1.50:6777/_byspace/desktop/settings", nil)
-	lanReq.RemoteAddr = "192.168.1.99:54321"
-	lanReq.Host = "192.168.1.50:6777"
-	lanRec := httptest.NewRecorder()
-	srv.ServeHTTP(lanRec, lanReq)
-	if lanRec.Code != http.StatusForbidden {
-		t.Fatalf("LAN GET /_byspace/desktop/settings = %d, want 403", lanRec.Code)
 	}
 }

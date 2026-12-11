@@ -8,7 +8,7 @@ import { isHomeWorkspace } from "@/chief/home-workspace";
 import { Alert, AlertAction, AlertDescription } from "@/ui/alert";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { Button } from "@/ui/button";
-import type { DaemonClient } from "@/client/daemon-client";
+import type { DaemonConnection } from "@/daemon/daemon-connection";
 import type { TFunction } from "i18next";
 import { ArrowDownToLine, ListChevronsDownUp, SquarePen } from "lucide-react";
 import React, {
@@ -68,7 +68,7 @@ import { buildDraftPanelDescriptor } from "@/panels/draft-panel-descriptor";
 import {
   type HostRuntimeConnectionStatus,
   getHostRuntimeConnectionStatusSince,
-  useHostRuntimeClient,
+  useHostRuntimeConnection,
   useHostRuntimeConnectionStatus,
   useHostRuntimeIsConnected,
   useHostRuntimeLastError,
@@ -102,7 +102,7 @@ import { getInitDeferred, getInitKey } from "@/utils/agent-initialization";
 import { derivePendingPermissionKey, normalizeAgentSnapshot } from "@/utils/agent-snapshots";
 import type { WorkspaceFileOpenRequest } from "@/workspace/file-open";
 import { deriveSidebarStateBucket } from "@/sidebar/agent-state";
-import { buildDraftAgentSetup, type ClientSlashCommand } from "@/client-slash-commands";
+import { buildDraftAgentSetup, type AppSlashCommand } from "@/app-slash-commands";
 
 interface ChatAgentStateShape {
   serverId: string | null;
@@ -299,7 +299,7 @@ function shouldStoreFetchedAgentInActiveDirectory(agent: Agent): boolean {
   return !agent.archivedAt && Boolean(agent.projectPlacement);
 }
 
-type FetchAgentResult = Awaited<ReturnType<DaemonClient["fetchAgent"]>>;
+type FetchAgentResult = Awaited<ReturnType<DaemonConnection["fetchAgent"]>>;
 
 function storeFetchedAgentDetail(input: {
   serverId: string;
@@ -536,7 +536,7 @@ function AgentPanelContent({
   const resolvedServerId = serverId.trim() || undefined;
   const daemons = useHosts();
   const runtimeServerId = resolvedServerId ?? "";
-  const runtimeClient = useHostRuntimeClient(runtimeServerId);
+  const runtimeConnection = useHostRuntimeConnection(runtimeServerId);
   const runtimeIsConnected = useHostRuntimeIsConnected(runtimeServerId);
   const runtimeConnectionStatus = useHostRuntimeConnectionStatus(runtimeServerId);
   const runtimeLastError = useHostRuntimeLastError(runtimeServerId);
@@ -561,7 +561,7 @@ function AgentPanelContent({
       : runtimeConnectionStatus;
   const lastConnectionError = runtimeLastError;
 
-  if (!resolvedServerId || (!runtimeClient && !hasCachedAgent)) {
+  if (!resolvedServerId || (!runtimeConnection && !hasCachedAgent)) {
     return (
       <AgentSessionUnavailableState
         serverLabel={serverLabel}
@@ -579,7 +579,7 @@ function AgentPanelContent({
       workspaceId={workspaceId}
       agentId={resolvedAgentId}
       isPaneFocused={isPaneFocused}
-      client={runtimeClient}
+      connection={runtimeConnection}
       isConnected={runtimeIsConnected}
       connectionStatus={connectionStatus}
       onOpenWorkspaceFile={onOpenWorkspaceFile}
@@ -592,7 +592,7 @@ function AgentPanelBody({
   workspaceId,
   agentId,
   isPaneFocused,
-  client,
+  connection,
   isConnected,
   connectionStatus,
   onOpenWorkspaceFile,
@@ -601,7 +601,7 @@ function AgentPanelBody({
   workspaceId: string;
   agentId?: string;
   isPaneFocused: boolean;
-  client: ReturnType<typeof useHostRuntimeClient>;
+  connection: ReturnType<typeof useHostRuntimeConnection>;
   isConnected: boolean;
   connectionStatus: HostRuntimeConnectionStatus;
   onOpenWorkspaceFile?: (request: WorkspaceFileOpenRequest) => void;
@@ -651,7 +651,7 @@ function AgentPanelBody({
       }
       return;
     }
-    if (!client || !isConnected || !hasSession) {
+    if (!connection || !isConnected || !hasSession) {
       return;
     }
     if (lookupState.tag === "loading" || lookupState.tag === "not_found") {
@@ -661,7 +661,7 @@ function AgentPanelBody({
     setLookupState({ tag: "loading" });
     const attemptToken = ++lookupAttemptTokenRef.current;
 
-    client
+    connection
       .fetchAgent({ agentId })
       .then((result) => {
         if (attemptToken !== lookupAttemptTokenRef.current) {
@@ -702,7 +702,7 @@ function AgentPanelBody({
   }, [
     agentId,
     agentState.id,
-    client,
+    connection,
     hasSession,
     isConnected,
     lookupState.tag,
@@ -763,7 +763,7 @@ function AgentPanelBody({
       workspaceId={workspaceId}
       agentId={agentId}
       isPaneFocused={isPaneFocused}
-      client={client}
+      connection={connection}
       isConnected={isConnected}
       connectionStatus={connectionStatus}
       onOpenWorkspaceFile={onOpenWorkspaceFile}
@@ -776,7 +776,7 @@ function ChatAgentContent({
   workspaceId,
   agentId,
   isPaneFocused,
-  client,
+  connection,
   isConnected,
   connectionStatus,
   onOpenWorkspaceFile,
@@ -785,7 +785,7 @@ function ChatAgentContent({
   workspaceId: string;
   agentId?: string;
   isPaneFocused: boolean;
-  client: ReturnType<typeof useHostRuntimeClient>;
+  connection: ReturnType<typeof useHostRuntimeConnection>;
   isConnected: boolean;
   connectionStatus: HostRuntimeConnectionStatus;
   onOpenWorkspaceFile?: (request: WorkspaceFileOpenRequest) => void;
@@ -874,7 +874,7 @@ function ChatAgentContent({
 
   const attentionController = useAgentAttentionClear({
     agentId,
-    client,
+    connection,
     isConnected,
     requiresAttention: agentState.requiresAttention,
     attentionReason: agentState.attentionReason,
@@ -1091,7 +1091,7 @@ function ChatAgentContent({
       return;
     }
     if (
-      !client ||
+      !connection ||
       !viewedTimelineSync ||
       !isPaneVisible ||
       !isConnected ||
@@ -1120,7 +1120,7 @@ function ChatAgentContent({
         const currentAgent =
           currentSession?.agents.get(agentId) ?? currentSession?.agentDetails.get(agentId);
         if (!currentAgent) {
-          const result = await client.fetchAgent({ agentId });
+          const result = await connection.fetchAgent({ agentId });
           if (attemptToken !== initAttemptTokenRef.current) {
             return;
           }
@@ -1155,7 +1155,7 @@ function ChatAgentContent({
     agentState.archivedAt,
     hasAppliedAuthoritativeHistory,
     agentId,
-    client,
+    connection,
     hasSession,
     isConnected,
     isPaneVisible,
@@ -1516,14 +1516,14 @@ const AgentStreamSection = memo(function AgentStreamSection({
   const { t } = useTranslation();
   const isCompactFormFactor = useIsCompactFormFactor();
   const { openPreferredTarget } = usePaneContext();
-  const client = useHostRuntimeClient(serverId);
+  const connection = useHostRuntimeConnection(serverId);
   const isChiefAgent = useWorkspaceFields(serverId, workspaceId, isHomeWorkspace) === true;
   const handleSuggestionSelect = useCallback(
     (prompt: string) => {
-      if (!client || !agentId) return;
-      void client.sendMessage(agentId, prompt);
+      if (!connection || !agentId) return;
+      void connection.sendMessage(agentId, prompt);
     },
-    [client, agentId],
+    [connection, agentId],
   );
   const emptySuggestions = useMemo(
     () =>
@@ -1820,8 +1820,8 @@ function ActiveAgentComposer({
     [cwd, isCompactFormFactor, openInSidePane, serverId, workspaceId],
   );
 
-  const handleClientSlashCommand = useCallback(
-    async (command: ClientSlashCommand) => {
+  const handleAppSlashCommand = useCallback(
+    async (command: AppSlashCommand) => {
       const agent = resolveChatAgentFromSession(useSessionStore.getState(), serverId, agentId);
       if (!agent) {
         throw new Error("Agent not found");
@@ -1882,7 +1882,7 @@ function ActiveAgentComposer({
         onAttentionPromptSend={onAttentionPromptSend}
         onComposerHeightChange={onComposerHeightChange}
         onMessageSent={onMessageSent}
-        onClientSlashCommand={handleClientSlashCommand}
+        onAppSlashCommand={handleAppSlashCommand}
         isCompactLayout={isCompactComposerLayout}
       />
     </div>

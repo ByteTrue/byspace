@@ -122,7 +122,7 @@ function ProviderSubagentPanel() {
       state.sessions[serverId]?.agentDetails.get(target.parentAgentId) ??
       null,
   );
-  const client = useSessionStore((state) => state.sessions[serverId]?.client ?? null);
+  const connection = useSessionStore((state) => state.sessions[serverId]?.connection ?? null);
   const [isLoadingOlder, setIsLoadingOlder] = useState(false);
   const isCompact = useIsCompactFormFactor();
   const childRows = useSubagentsForParent({
@@ -139,14 +139,16 @@ function ProviderSubagentPanel() {
   );
 
   useEffect(() => {
-    if (!client) return;
-    void refreshProviderSubagents(client, serverId, target.parentAgentId).catch(() => undefined);
-  }, [client, serverId, target.parentAgentId]);
+    if (!connection) return;
+    void refreshProviderSubagents(connection, serverId, target.parentAgentId).catch(
+      () => undefined,
+    );
+  }, [connection, serverId, target.parentAgentId]);
 
   const descriptorUpdatedAt = descriptor?.updatedAt;
   useEffect(() => {
-    if (!client) return;
-    void client
+    if (!connection) return;
+    void connection
       .fetchProviderSubagentTimeline(target.parentAgentId, target.subagentId, {
         direction: "tail",
         limit: TIMELINE_FETCH_PAGE_SIZE,
@@ -156,16 +158,16 @@ function ProviderSubagentPanel() {
         return undefined;
       })
       .catch(() => undefined);
-  }, [client, descriptorUpdatedAt, serverId, target.parentAgentId, target.subagentId]);
+  }, [connection, descriptorUpdatedAt, serverId, target.parentAgentId, target.subagentId]);
 
   const loadOlder = useCallback((): boolean => {
-    if (!client || isLoadingOlder || !timeline?.hasOlder || !timeline.epoch) {
+    if (!connection || isLoadingOlder || !timeline?.hasOlder || !timeline.epoch) {
       return false;
     }
     const firstSeq = timeline.rows.size ? Math.min(...timeline.rows.keys()) : null;
     if (firstSeq === null) return false;
     setIsLoadingOlder(true);
-    void client
+    void connection
       .fetchProviderSubagentTimeline(target.parentAgentId, target.subagentId, {
         direction: "before",
         cursor: { epoch: timeline.epoch, seq: firstSeq },
@@ -178,7 +180,7 @@ function ProviderSubagentPanel() {
       .catch(() => undefined)
       .finally(() => setIsLoadingOlder(false));
     return true;
-  }, [client, isLoadingOlder, serverId, target.parentAgentId, target.subagentId, timeline]);
+  }, [connection, isLoadingOlder, serverId, target.parentAgentId, target.subagentId, timeline]);
   const firstTimelineSeq = timeline?.rows.size ? Math.min(...timeline.rows.keys()) : null;
   const progressKey =
     timeline?.epoch && firstTimelineSeq !== null ? `${timeline.epoch}:${firstTimelineSeq}` : null;

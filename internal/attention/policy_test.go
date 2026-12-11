@@ -14,7 +14,7 @@ func ago(d time.Duration) *time.Time {
 
 // Notifying the client that is currently showing the agent is pure noise.
 func TestFocusedVisibleClientSuppressesEverything(t *testing.T) {
-	plan := ComputePlan([]ClientPresence{
+	plan := ComputePlan([]ConnectionPresence{
 		{AppVisible: true, LastActivityAt: ago(5 * time.Second), FocusedAgentID: "a1"},
 	}, &FocusTarget{Kind: "agent", ID: "a1"}, true, now)
 
@@ -25,7 +25,7 @@ func TestFocusedVisibleClientSuppressesEverything(t *testing.T) {
 
 // A visible client looking at a *different* agent does not suppress.
 func TestDifferentFocusDoesNotSuppress(t *testing.T) {
-	plan := ComputePlan([]ClientPresence{
+	plan := ComputePlan([]ConnectionPresence{
 		{AppVisible: true, LastActivityAt: ago(5 * time.Second), FocusedAgentID: "other"},
 	}, &FocusTarget{Kind: "agent", ID: "a1"}, true, now)
 
@@ -40,7 +40,7 @@ func TestDifferentFocusDoesNotSuppress(t *testing.T) {
 // The most recently active present client is the one that gets the notice: it is the device the
 // user just touched.
 func TestMostRecentPresentClientWins(t *testing.T) {
-	plan := ComputePlan([]ClientPresence{
+	plan := ComputePlan([]ConnectionPresence{
 		{LastActivityAt: ago(120 * time.Second)},
 		{LastActivityAt: ago(10 * time.Second)},
 		{LastActivityAt: ago(60 * time.Second)},
@@ -53,7 +53,7 @@ func TestMostRecentPresentClientWins(t *testing.T) {
 
 // Nobody present (or everybody stale) leaves push as the only channel.
 func TestNobodyPresentPushes(t *testing.T) {
-	plan := ComputePlan([]ClientPresence{
+	plan := ComputePlan([]ConnectionPresence{
 		{LastActivityAt: ago(10 * time.Minute)},
 		{LastActivityAt: nil},
 	}, nil, true, now)
@@ -71,14 +71,14 @@ func TestNobodyPresentPushes(t *testing.T) {
 
 // The threshold is inclusive: exactly three minutes still counts as present.
 func TestPresenceThresholdBoundary(t *testing.T) {
-	plan := ComputePlan([]ClientPresence{
+	plan := ComputePlan([]ConnectionPresence{
 		{LastActivityAt: ago(PresenceThreshold)},
 	}, nil, true, now)
 	if plan.InAppRecipient != 0 || plan.ShouldPush {
 		t.Fatalf("at the boundary the client is present: %+v", plan)
 	}
 
-	plan = ComputePlan([]ClientPresence{
+	plan = ComputePlan([]ConnectionPresence{
 		{LastActivityAt: ago(PresenceThreshold + time.Second)},
 	}, nil, true, now)
 	if !plan.ShouldPush {
@@ -89,7 +89,7 @@ func TestPresenceThresholdBoundary(t *testing.T) {
 // A client whose clock runs ahead of the daemon must not become permanently present.
 func TestFutureClockIsClamped(t *testing.T) {
 	future := now.Add(time.Hour)
-	plan := ComputePlan([]ClientPresence{
+	plan := ComputePlan([]ConnectionPresence{
 		{LastActivityAt: &future},
 	}, nil, true, now)
 	if plan.InAppRecipient != 0 || plan.ShouldPush {

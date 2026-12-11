@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import { useFetchQuery } from "@/data/query";
 import {
   getHostRuntimeStore,
-  useHostRuntimeClientReadyKey,
+  useHostRuntimeConnectionReadyKey,
   useHostRuntimeConnectionStatuses,
   useHosts,
 } from "@/runtime/host-runtime";
@@ -31,16 +31,16 @@ export function useTunnels(): {
     [connectionStatuses, serverIds],
   );
   // The status alone is not enough: a host reads "online" a tick before its
-  // client is attached, and the aggregate refuses to answer in that window. If
-  // the key did not change when the client lands, that non-answer would be
+  // connection is attached, and the aggregate refuses to answer in that window. If
+  // the key did not change when the connection lands, that non-answer would be
   // cached for good (issue 076).
-  const clientReadyKey = useHostRuntimeClientReadyKey(serverIds);
+  const connectionReadyKey = useHostRuntimeConnectionReadyKey(serverIds);
   const query = useFetchQuery({
     queryKey: [
       ...tunnelsQueryBaseKey,
       [...serverIds].sort().join("|"),
       connectionStatusKey,
-      clientReadyKey,
+      connectionReadyKey,
     ],
     queryFn: () =>
       fetchAggregatedTunnels({

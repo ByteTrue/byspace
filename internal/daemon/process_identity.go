@@ -1,74 +1,53 @@
 package daemon
 
 import (
-	"runtime"
-	"strconv"
+	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/ByteTrue/byspace/internal/proc"
 )
 
-// Process identity checking, following managed-processes.ts.
+// Process identity: what tells the daemon process a pid lock recorded from a pid that has since
+// been recycled by something else.
 //
-// A pid recorded in a file is not a handle: after a crash the number can be reused by any
-// process on the machine. Signalling it blindly means `byspace daemon stop` can kill something
-// entirely unrelated — an editor, another daemon, whatever happened to inherit the number. The
-// only way to know is to ask the OS what that pid is actually running.
+// A pid in a file is not a handle: after a crash the number can be reused by any process on the
+// machine. Signalling it blindly means `byspace daemon stop` can kill something entirely
+// unrelated — an editor, another daemon, whatever happened to inherit the number. The only way to
+// know is to ask the OS what that pid is actually running.
 
-// ProcessCommandLine returns the command line a pid is running, or "" when it cannot be read.
-func ProcessCommandLine(pid int) string {
-	if pid <= 0 {
-		return ""
-	}
-	switch runtime.GOOS {
-	case "windows":
-		// CIM is the supported replacement for wmic, which is removed from current Windows.
-		out, err := proc.Command("powershell", "-NoProfile", "-Command",
-			"(Get-CimInstance Win32_Process -Filter \"ProcessId="+strconv.Itoa(pid)+"\").CommandLine").Output()
-		if err != nil {
-			return ""
-		}
-		return strings.TrimSpace(string(out))
-	default:
-		out, err := proc.Command("ps", "-o", "command=", "-p", strconv.Itoa(pid)).Output()
-		if err != nil {
-			return ""
-		}
-		return strings.TrimSpace(string(out))
-	}
-}
-
-// ProcessMatches reports whether a pid is still the process we recorded.
+// processRunsDaemonExecutable reports whether pid still runs the daemon process the lock recorded.
 //
-// A pid that is alive but running something else has been recycled, and must not be signalled.
-// When the command line cannot be read the answer is "no": refusing to kill is recoverable,
+// The executable is the identity, not the words on the command line: the running executable is
+// the daemon whether or not it shows a tray, and how it was started must not decide whether stop
+// works. When the executable cannot be read the answer is "no": refusing to kill is recoverable,
 // killing the wrong process is not.
-func ProcessMatches(pid int, expectSubstring string) bool {
-	if pid <= 0 {
+func processRunsDaemonExecutable(pid int, lock PIDLockInfo) bool {
+	image, err := proc.Executable(pid)
+	if err != nil || strings.TrimSpace(image) == "" {
 		return false
 	}
-	needle := strings.TrimSpace(expectSubstring)
-	if needle == "" {
-		return false
+	if recorded := strings.TrimSpace(lock.ExeName); recorded != "" {
+		return strings.EqualFold(executableName(recorded), executableName(image))
 	}
-	commandLine := ProcessCommandLine(pid)
-	if commandLine == "" {
-		return false
-	}
-	// The recorded identity is "byspace" + the serve verb; both must appear, in any order the
-	// install happens to produce (/usr/local/bin/byspace serve, ./bin/byspace serve --addr ...).
-	for _, part := range strings.Fields(needle) {
-		if !strings.Contains(commandLine, part) {
-			return false
-		}
-	}
-	return true
+	// A lock that records no executable — an older home, or a caller that wrote only a pid —
+	// leaves the BySpace binary itself as the identity.
+	return proc.IsBySpace(image)
 }
 
-// daemonProcessIdentity is what a daemon process's command line must contain.
-//
-// Used when the pid lock does not record its own identity (an older home, or a caller that only
-// wrote a pid). A renamed or symlinked binary does not match this, which is why the lock records
-// what it actually launched: `serve` under any name is still our daemon, and refusing to signal it
-// leaves a process running that `daemon stop` reported as stopped.
-const daemonProcessIdentity = "byspace serve"
+// updateSuffix is what an update leaves on an executable's file name: installing on Windows moves
+// the running file aside as `.old` or `.old-N`, and a staged download is `.new`.
+var updateSuffix = regexp.MustCompile(`(?i)\.(exe|new|old(-\d+)?)$`)
+
+// executableName is the file name a binary runs under, without the suffixes an update leaves
+// behind, so a daemon with an update waiting is still the process the lock recorded.
+func executableName(path string) string {
+	name := filepath.Base(filepath.Clean(strings.ReplaceAll(path, `\`, "/")))
+	for {
+		trimmed := updateSuffix.ReplaceAllString(name, "")
+		if trimmed == name {
+			return name
+		}
+		name = trimmed
+	}
+}

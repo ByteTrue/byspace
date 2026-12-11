@@ -7,7 +7,7 @@ describe("resolveWorkspaceRecoveryModel", () => {
       resolveWorkspaceRecoveryModel({
         enabled: true,
         connected: true,
-        hasClient: true,
+        hasConnection: true,
         hasServerInfo: true,
         inspection: {
           pending: false,
@@ -33,7 +33,7 @@ describe("resolveWorkspaceRecoveryModel", () => {
       resolveWorkspaceRecoveryModel({
         enabled: true,
         connected: true,
-        hasClient: true,
+        hasConnection: true,
         hasServerInfo: true,
         inspection: {
           pending: false,
@@ -72,7 +72,7 @@ describe("recoverWorkspaceSelection", () => {
     await recoverWorkspaceSelection({
       workspaceId: "workspace-1",
       agentId: "agent-1",
-      client: {
+      connection: {
         restoreWorkspace: async (workspaceId) => {
           operations.push(`workspace:${workspaceId}`);
         },

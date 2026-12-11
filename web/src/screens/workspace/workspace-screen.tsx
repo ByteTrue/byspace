@@ -42,7 +42,7 @@ import { ImportSessionSheet } from "@/components/import-session-sheet";
 import { useNavigateToImportedAgent } from "@/hooks/use-import-session";
 import { useToast } from "@/contexts/toast-context";
 import { runAgentReloadWithToast } from "@/screens/workspace/agent-reload-toast";
-import { getOrCreateClientId } from "@/utils/client-id";
+import { getOrCreateConnectionId } from "@/utils/connection-id";
 import { selectIsAgentListOpen, usePanelStore } from "@/stores/panel-store";
 import { toggleDesktopSidebarsWithCheckoutIntent } from "@/screens/workspace/desktop-sidebar-toggle";
 import {
@@ -77,7 +77,7 @@ import { normalizeWorkspaceTabTarget, workspaceTabTargetsEqual } from "@/workspa
 import { useVisibleAgentIds } from "@/screens/workspace/visible-agent-ids";
 import {
   getHostRuntimeStore,
-  useHostRuntimeClient,
+  useHostRuntimeConnection,
   useHostRuntimeIsConnected,
   useHostRuntimeSnapshot,
   useHosts,
@@ -1526,12 +1526,12 @@ function WorkspaceScreenContent({
     scopeKey: workspaceTerminalScopeKey,
   });
 
-  const client = useHostRuntimeClient(normalizedServerId);
+  const connection = useHostRuntimeConnection(normalizedServerId);
   const isConnected = useHostRuntimeIsConnected(normalizedServerId);
   const workspaceDirectory = workspaceDescriptor?.workspaceDirectory || null;
   const isMissingWorkspaceDirectory = Boolean(workspaceDescriptor) && !workspaceDirectory;
   const [isImportSheetVisible, setIsImportSheetVisible] = useState(false);
-  const canOpenImportSheet = [client, isConnected, workspaceDirectory].every(Boolean);
+  const canOpenImportSheet = [connection, isConnected, workspaceDirectory].every(Boolean);
   const openImportSheet = useCallback(() => {
     setIsImportSheetVisible(true);
   }, []);
@@ -1540,11 +1540,11 @@ function WorkspaceScreenContent({
   }, []);
 
   useEffect(() => {
-    if (!isRouteFocused || !isConnected || !client || !workspaceDirectory) {
+    if (!isRouteFocused || !isConnected || !connection || !workspaceDirectory) {
       return;
     }
-    prefetchProvidersSnapshot(normalizedServerId, client, { cwd: workspaceDirectory });
-  }, [client, isConnected, isRouteFocused, normalizedServerId, workspaceDirectory]);
+    prefetchProvidersSnapshot(normalizedServerId, connection, { cwd: workspaceDirectory });
+  }, [connection, isConnected, isRouteFocused, normalizedServerId, workspaceDirectory]);
 
   const persistenceKey = useMemo(
     () =>
@@ -1648,7 +1648,7 @@ function WorkspaceScreenContent({
     removeTerminalFromCache,
     standaloneTerminalIds,
   } = useWorkspaceTerminals({
-    client,
+    connection,
     isConnected,
     isRouteFocused,
     normalizedServerId,
@@ -1666,7 +1666,7 @@ function WorkspaceScreenContent({
   const { archiveAgent } = useArchiveAgent();
 
   const { checkoutQuery, isCheckoutStatusLoading } = useWorkspaceCheckoutStatus({
-    client,
+    connection,
     isConnected,
     isRouteFocused,
     normalizedServerId,
@@ -1764,7 +1764,7 @@ function WorkspaceScreenContent({
     [workspaceLayout],
   );
   useOpenAgentTabLabels({
-    client,
+    connection,
     serverId: normalizedServerId,
     tabs: uiTabs,
     enabled: hasHydratedWorkspaceLayoutStore,
@@ -2084,16 +2084,16 @@ function WorkspaceScreenContent({
   ]);
 
   useEffect(() => {
-    if (!isRouteFocused || !client || !normalizedServerId || !normalizedWorkspaceId) {
+    if (!isRouteFocused || !connection || !normalizedServerId || !normalizedWorkspaceId) {
       return;
     }
     ensureWorkspaceSetupStatus({
       serverId: normalizedServerId,
       workspaceId: normalizedWorkspaceId,
-      client,
+      connection,
     });
   }, [
-    client,
+    connection,
     ensureWorkspaceSetupStatus,
     isRouteFocused,
     normalizedServerId,
@@ -2209,7 +2209,7 @@ function WorkspaceScreenContent({
   const [hoveredCloseTabKey, setHoveredCloseTabKey] = useState<string | null>(null);
   const { handleRenameTab, renamingTab, handleRenameModalSubmit, handleRenameModalClose } =
     useWorkspaceTabRename({
-      client,
+      connection,
       normalizedServerId,
       queryClient,
       terminalsData: terminalsQuery.data,
@@ -2449,15 +2449,16 @@ function WorkspaceScreenContent({
         }
 
         if (closePolicy.kind === "layout-only") {
-          const sessionClient = useSessionStore.getState().sessions[normalizedServerId]?.client;
-          if (!sessionClient) {
-            toast.error(t("common.errors.daemonClientUnavailable"));
+          const sessionConnection =
+            useSessionStore.getState().sessions[normalizedServerId]?.connection;
+          if (!sessionConnection) {
+            toast.error(t("common.errors.daemonConnectionUnavailable"));
             return;
           }
           try {
-            const clientId = await getOrCreateClientId();
-            await sessionClient.updateAgent(agentId, {
-              labels: { [getOpenAgentTabLabel(clientId)]: "false" },
+            const connectionId = await getOrCreateConnectionId();
+            await sessionConnection.updateAgent(agentId, {
+              labels: { [getOpenAgentTabLabel(connectionId)]: "false" },
             });
             const latestAgent =
               useSessionStore.getState().sessions[normalizedServerId]?.agents?.get(agentId) ?? null;
@@ -2629,7 +2630,7 @@ function WorkspaceScreenContent({
 
   const handleReloadAgent = useCallback(
     async (agentId: string) => {
-      if (!client || !isConnected) {
+      if (!connection || !isConnected) {
         toast.error(t("workspace.terminal.hostDisconnected"));
         return;
       }
@@ -2643,10 +2644,10 @@ function WorkspaceScreenContent({
           failure: t("workspace.tabs.toasts.failedToReloadAgent"),
         },
         async () => {
-          await client.refreshAgent(agentId);
+          await connection.refreshAgent(agentId);
           // Send the existing cursor so the server detects the new epoch and
           // returns reset:true. Without a cursor, the server returns reset:false
-          // and the client takes the incremental path, where new-epoch rows are
+          // and the app takes the incremental path, where new-epoch rows are
           // dropped against the stale cursor.
           const sessionState = useSessionStore.getState().sessions[normalizedServerId];
           const currentCursor = sessionState?.agentTimelineCursor.get(agentId);
@@ -2660,7 +2661,7 @@ function WorkspaceScreenContent({
         },
       );
     },
-    [client, isConnected, normalizedServerId, toast, t],
+    [connection, isConnected, normalizedServerId, toast, t],
   );
 
   const handleCopyWorkspacePath = useCallback(async () => {
@@ -2754,16 +2755,16 @@ function WorkspaceScreenContent({
       }
 
       await closeBulkWorkspaceTabs({
-        client,
+        connection,
         groups,
         closeTab,
         closeLayoutOnlyAgent: async (agentId) => {
-          if (!client) {
-            throw new Error(t("common.errors.daemonClientUnavailable"));
+          if (!connection) {
+            throw new Error(t("common.errors.daemonConnectionUnavailable"));
           }
-          const clientId = await getOrCreateClientId();
-          await client.updateAgent(agentId, {
-            labels: { [getOpenAgentTabLabel(clientId)]: "false" },
+          const connectionId = await getOrCreateConnectionId();
+          await connection.updateAgent(agentId, {
+            labels: { [getOpenAgentTabLabel(connectionId)]: "false" },
           });
           const latestAgent =
             useSessionStore.getState().sessions[normalizedServerId]?.agents?.get(agentId) ?? null;
@@ -2790,7 +2791,7 @@ function WorkspaceScreenContent({
     [
       archiveAgent,
       bulkCloseConfirmationLabels,
-      client,
+      connection,
       closeTab,
       closeWorkspaceTabWithCleanup,
       normalizedServerId,
@@ -3975,7 +3976,7 @@ function WorkspaceScreenContent({
         <div className="flex min-h-0 min-w-0 flex-1 items-stretch">{workspaceCenterColumn}</div>
         <ImportSessionSheet
           visible={isRouteFocused && isImportSheetVisible}
-          client={client}
+          connection={connection}
           serverId={normalizedServerId}
           cwd={workspaceDirectory}
           workspaceId={normalizedWorkspaceId}

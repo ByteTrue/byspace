@@ -391,7 +391,7 @@ func (s *Server) PollSubscriptionsOnce(ctx context.Context) {
 	s.mu.Lock()
 	fSubs := make([]fileSubscription, 0, len(s.fileSubs))
 	for _, fs := range s.fileSubs {
-		if s.clients[fs.sink] {
+		if s.connections[fs.sink] {
 			fSubs = append(fSubs, fs)
 		} else {
 			delete(s.fileSubs, fs.id)
@@ -399,7 +399,7 @@ func (s *Server) PollSubscriptionsOnce(ctx context.Context) {
 	}
 	var deadDiff []diffSubscription
 	for _, ds := range s.diffSubs {
-		if !s.clients[ds.sink] {
+		if !s.connections[ds.sink] {
 			delete(s.diffSubs, ds.id)
 			deadDiff = append(deadDiff, ds)
 		}

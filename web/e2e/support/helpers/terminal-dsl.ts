@@ -2,7 +2,7 @@ import type { Page } from "@playwright/test";
 import type { TerminalActivity, TerminalActivityState } from "@/protocol/terminal-activity";
 import { createTempGitRepo } from "./workspace";
 import { navigateToTerminal, setupDeterministicPrompt } from "./terminal-perf";
-import { connectSeedClient, type SeedDaemonClient } from "./seed-client";
+import { connectSeedConnection, type SeedDaemonConnection } from "./seed-connection";
 
 interface TempRepo {
   path: string;
@@ -26,18 +26,18 @@ function sleep(ms: number): Promise<void> {
 }
 
 export class TerminalE2EHarness {
-  readonly client: SeedDaemonClient;
+  readonly connection: SeedDaemonConnection;
   readonly tempRepo: TempRepo;
   readonly projectId: string;
   readonly workspaceId: string;
 
   private constructor(input: {
-    client: SeedDaemonClient;
+    connection: SeedDaemonConnection;
     tempRepo: TempRepo;
     projectId: string;
     workspaceId: string;
   }) {
-    this.client = input.client;
+    this.connection = input.connection;
     this.tempRepo = input.tempRepo;
     this.projectId = input.projectId;
     this.workspaceId = input.workspaceId;
@@ -45,17 +45,17 @@ export class TerminalE2EHarness {
 
   static async create(input: { tempPrefix: string }): Promise<TerminalE2EHarness> {
     const tempRepo = await createTempGitRepo(input.tempPrefix);
-    const client = await connectSeedClient();
-    const seedResult = await client.createWorkspace({
+    const connection = await connectSeedConnection();
+    const seedResult = await connection.createWorkspace({
       source: { kind: "directory", path: tempRepo.path },
     });
     if (!seedResult.workspace) {
-      await client.close().catch(() => {});
+      await connection.close().catch(() => {});
       await tempRepo.cleanup().catch(() => {});
       throw new Error(seedResult.error ?? "Failed to seed workspace");
     }
     return new TerminalE2EHarness({
-      client,
+      connection,
       tempRepo,
       projectId: seedResult.workspace.projectId,
       workspaceId: seedResult.workspace.id,
@@ -63,8 +63,8 @@ export class TerminalE2EHarness {
   }
 
   async cleanup(): Promise<void> {
-    await this.client.removeProject(this.projectId).catch(() => {});
-    await this.client.close().catch(() => {});
+    await this.connection.removeProject(this.projectId).catch(() => {});
+    await this.connection.close().catch(() => {});
     await this.tempRepo.cleanup().catch(() => {});
   }
 
@@ -77,7 +77,7 @@ export class TerminalE2EHarness {
             workspaceId: this.workspaceId,
           }
         : { workspaceId: this.workspaceId };
-    const result = await this.client.createTerminal(
+    const result = await this.connection.createTerminal(
       this.tempRepo.path,
       input.name,
       undefined,
@@ -98,7 +98,7 @@ export class TerminalE2EHarness {
     const timeoutMs = input.timeoutMs ?? 10_000;
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
-      const result = await this.client.listTerminals(this.tempRepo.path, undefined, {
+      const result = await this.connection.listTerminals(this.tempRepo.path, undefined, {
         workspaceId: this.workspaceId,
       });
       const terminal = result.terminals.find((entry) => entry.id === input.terminalId);
@@ -121,7 +121,7 @@ export class TerminalE2EHarness {
   }
 
   async killTerminal(terminalId: string): Promise<void> {
-    await this.client.killTerminal(terminalId).catch(() => {});
+    await this.connection.killTerminal(terminalId).catch(() => {});
   }
 
   async openTerminal(page: Page, input: { terminalId: string }): Promise<void> {

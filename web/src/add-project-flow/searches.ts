@@ -1,6 +1,6 @@
 import { useFetchQuery } from "@/data/query";
 import { useDebouncedValue } from "@/lib/use-debounced-value";
-import { useHostRuntimeClient } from "@/runtime/host-runtime";
+import { useHostRuntimeConnection } from "@/runtime/host-runtime";
 import type { GithubRepositoryChoice } from "./model";
 import { resolveSearch, type SearchAnswer, type SearchResult } from "./search-result";
 
@@ -19,17 +19,17 @@ export function useDirectorySearch(
   query: string,
   enabled: boolean,
 ): SearchResult<string> {
-  const client = useHostRuntimeClient(hostId ?? "");
+  const connection = useHostRuntimeConnection(hostId ?? "");
   const debouncedQuery = useDebouncedValue(query, DEBOUNCE_MS);
-  const canQuery = Boolean(enabled && hostId && client);
+  const canQuery = Boolean(enabled && hostId && connection);
 
   const directoryQuery = useFetchQuery<SearchAnswer<string>>({
     queryKey: ["add-project-flow-directories", hostId, debouncedQuery],
     queryFn: async () => {
-      if (!client || !hostId) {
+      if (!connection || !hostId) {
         return { hostId, query: debouncedQuery, items: EMPTY_PATHS, error: null };
       }
-      const payload = await client.getDirectorySuggestions({
+      const payload = await connection.getDirectorySuggestions({
         query: debouncedQuery,
         includeDirectories: true,
         includeFiles: false,
@@ -72,17 +72,20 @@ export function useGithubRepositorySearch(
   query: string,
   enabled: boolean,
 ): SearchResult<GithubRepositoryChoice> {
-  const client = useHostRuntimeClient(hostId ?? "");
+  const connection = useHostRuntimeConnection(hostId ?? "");
   const debouncedQuery = useDebouncedValue(query, DEBOUNCE_MS);
-  const canQuery = Boolean(enabled && hostId && client);
+  const canQuery = Boolean(enabled && hostId && connection);
 
   const githubQuery = useFetchQuery<SearchAnswer<GithubRepositoryChoice>>({
     queryKey: ["add-project-flow-github", hostId, debouncedQuery],
     queryFn: async () => {
-      if (!client || !hostId) {
+      if (!connection || !hostId) {
         return { hostId, query: debouncedQuery, items: EMPTY_REPOSITORIES, error: null };
       }
-      const payload = await client.searchGithubRepositories({ query: debouncedQuery, limit: 30 });
+      const payload = await connection.searchGithubRepositories({
+        query: debouncedQuery,
+        limit: 30,
+      });
       return {
         hostId,
         query: debouncedQuery,

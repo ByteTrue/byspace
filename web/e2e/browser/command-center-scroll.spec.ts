@@ -10,7 +10,7 @@ import {
   observeCommandCenterScroll,
   openCommandCenterWithKeyboard,
 } from "../support/helpers/command-center-scroll";
-import { seedWorkspace } from "../support/helpers/seed-client";
+import { seedWorkspace } from "../support/helpers/seed-connection";
 
 test.use({
   userAgent:
@@ -27,12 +27,12 @@ test("opening the command center keeps its first result fully visible", async ({
       cwd: seeded.repoPath,
       stdio: "ignore",
     });
-    const refreshed = await seeded.client.checkoutRefresh(seeded.repoPath);
+    const refreshed = await seeded.connection.checkoutRefresh(seeded.repoPath);
     if (!refreshed.success) {
       throw new Error(`Failed to refresh checkout: ${JSON.stringify(refreshed.error)}`);
     }
     for (let index = 1; index <= 8; index += 1) {
-      const created = await seeded.client.createWorkspace({
+      const created = await seeded.connection.createWorkspace({
         source: {
           kind: "worktree",
           projectId: seeded.projectId,

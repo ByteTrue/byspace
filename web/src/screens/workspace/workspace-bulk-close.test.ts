@@ -114,7 +114,7 @@ describe("workspace bulk close helpers", () => {
 
     await closeBulkWorkspaceTabs({
       groups,
-      client: { closeItems },
+      connection: { closeItems },
       closeTab: async (tabId, action) => {
         closedTabIds.push(tabId);
         await action();
@@ -157,7 +157,7 @@ describe("workspace bulk close helpers", () => {
 
     await closeBulkWorkspaceTabs({
       groups,
-      client: {
+      connection: {
         closeItems: async () => {
           throw new Error("rpc failed");
         },
@@ -196,7 +196,7 @@ describe("workspace bulk close helpers", () => {
 
     await closeBulkWorkspaceTabs({
       groups,
-      client: { closeItems },
+      connection: { closeItems },
       closeTab: async (_tabId, action) => action(),
       closeLayoutOnlyAgent: async (agentId) => {
         preparedSubagents.push(agentId);

@@ -33,7 +33,7 @@ func (r *recordingSink) reset() {
 
 func newTimelineTestServer() *Server {
 	return &Server{
-		clients:       make(map[frameSink]bool),
+		connections:   make(map[frameSink]bool),
 		timelineViews: make(map[frameSink]map[string]bool),
 	}
 }
@@ -42,7 +42,7 @@ func helloFrame(t *testing.T) []byte {
 	t.Helper()
 	envelope := map[string]any{
 		"type":            "hello",
-		"clientId":        "c1",
+		"connectionId":    "c1",
 		"protocolVersion": WSProtocolVersion,
 	}
 	raw, err := json.Marshal(envelope)

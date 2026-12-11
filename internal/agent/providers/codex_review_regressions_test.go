@@ -20,7 +20,7 @@ func TestCodexRepeatedNativeUserMessagesRemainDistinct(t *testing.T) {
 func TestCodexNativeUserReconcilesOnlyPendingLocalRow(t *testing.T) {
 	var events []map[string]any
 	s := newCodexStreamTestSession(&events)
-	s.timeline = []sdk.TimelineEntry{{Item: sdk.TimelineItem{Type: "user_message", Text: "repeat", MessageID: "older", ClientMessageID: "older"}}}
+	s.timeline = []sdk.TimelineEntry{{Item: sdk.TimelineItem{Type: "user_message", Text: "repeat", MessageID: "older", OptimisticMessageID: "older"}}}
 	s.pendingUserLocal = false
 	s.startCodexItemLocked(map[string]any{"type": "userMessage", "id": "native-older", "text": "repeat"})
 	if len(s.timeline) != 2 {

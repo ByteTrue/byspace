@@ -3,7 +3,7 @@ import { skipToken } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useFetchQuery } from "@/data/query";
 import { useDebouncedValue } from "@/lib/use-debounced-value";
-import { useHostRuntimeClient } from "@/runtime/host-runtime";
+import { useHostRuntimeConnection } from "@/runtime/host-runtime";
 import { Spinner } from "@/ui/spinner";
 import { resolveFileFilterView, type FileFilterMatch, type FileFilterResponse } from "./model";
 
@@ -27,12 +27,12 @@ export function FileFilterResults({
   renderMatch: (match: FileFilterMatch) => ReactNode;
 }): ReactElement {
   const { t } = useTranslation();
-  const client = useHostRuntimeClient(serverId);
+  const connection = useHostRuntimeConnection(serverId);
   const root = cwd.trim();
   const normalizedQuery = query.trim();
   const debouncedQuery = useDebouncedValue(normalizedQuery, FILTER_DEBOUNCE_MS);
   const activeQuery = normalizedQuery.length <= 1 ? normalizedQuery : debouncedQuery;
-  const canQuery = Boolean(client && root.length > 0 && activeQuery.length > 0);
+  const canQuery = Boolean(connection && root.length > 0 && activeQuery.length > 0);
 
   const searchQuery = useFetchQuery<FileFilterResponse>({
     dataShape: "list",
@@ -41,7 +41,7 @@ export function FileFilterResults({
     enabled: canQuery,
     queryFn: canQuery
       ? async () => {
-          const response = await client!.getDirectorySuggestions({
+          const response = await connection!.getDirectorySuggestions({
             query: activeQuery,
             cwd: root,
             includeFiles: true,

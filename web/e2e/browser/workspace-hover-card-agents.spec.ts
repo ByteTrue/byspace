@@ -1,7 +1,7 @@
 import { test, expect, type Page } from "../support/fixtures";
 import { gotoAppShell } from "../support/helpers/app";
 import { getServerId } from "../support/helpers/server-id";
-import { seedWorkspace } from "../support/helpers/seed-client";
+import { seedWorkspace } from "../support/helpers/seed-connection";
 
 function workspaceRowTestId(workspaceId: string): string {
   return `sidebar-workspace-row-${getServerId()}:${workspaceId}`;
@@ -46,33 +46,33 @@ test("workspace hover card shows every live agent with exact state labels", asyn
   test.setTimeout(120_000);
   const workspace = await seedWorkspace({ repoPrefix: "workspace-hover-card-agents-" });
   try {
-    const idleAgent = await workspace.client.createAgent({
+    const idleAgent = await workspace.connection.createAgent({
       provider: "mock",
       cwd: workspace.repoPath,
       workspaceId: workspace.workspaceId,
       title: "Hover idle agent",
       model: "e2e-fast-stream",
     });
-    await workspace.client.waitForAgentUpsert(
+    await workspace.connection.waitForAgentUpsert(
       idleAgent.id,
       (snapshot) => snapshot.status === "idle",
       30_000,
     );
 
-    const errorAgent = await workspace.client.createAgent({
+    const errorAgent = await workspace.connection.createAgent({
       provider: "mock",
       cwd: workspace.repoPath,
       workspaceId: workspace.workspaceId,
       title: "Hover error agent",
       model: "ten-second-stream",
     });
-    await workspace.client.waitForAgentUpsert(
+    await workspace.connection.waitForAgentUpsert(
       errorAgent.id,
       (snapshot) => snapshot.status === "idle",
       30_000,
     );
-    await workspace.client.sendAgentMessage(errorAgent.id, "Emit a synthetic turn failure.");
-    const errorSnapshot = await workspace.client.waitForFinish(errorAgent.id, 30_000);
+    await workspace.connection.sendAgentMessage(errorAgent.id, "Emit a synthetic turn failure.");
+    const errorSnapshot = await workspace.connection.waitForFinish(errorAgent.id, 30_000);
     expect(errorSnapshot.status).toBe("error");
 
     await gotoAppShell(page);
@@ -92,7 +92,7 @@ test("workspace hover card shows every live agent with exact state labels", asyn
       card.getByTestId(`hover-card-agent-status-${getServerId()}:${errorAgent.id}`),
     ).toHaveText("Error");
 
-    const liveAgent = await workspace.client.createAgent({
+    const liveAgent = await workspace.connection.createAgent({
       provider: "mock",
       cwd: workspace.repoPath,
       workspaceId: workspace.workspaceId,
@@ -100,7 +100,7 @@ test("workspace hover card shows every live agent with exact state labels", asyn
       model: "one-minute-stream",
       initialPrompt: "Keep this agent running for the hover card proof.",
     });
-    await workspace.client.waitForAgentUpsert(
+    await workspace.connection.waitForAgentUpsert(
       liveAgent.id,
       (snapshot) => snapshot.status === "running",
       30_000,
@@ -119,7 +119,7 @@ test("workspace hover card shows every live agent with exact state labels", asyn
       contentType: "image/png",
     });
 
-    await workspace.client.waitForFinish(liveAgent.id, 75_000);
+    await workspace.connection.waitForFinish(liveAgent.id, 75_000);
     await expect(card).toBeVisible();
     await expect(
       card.getByTestId(`hover-card-agent-status-${getServerId()}:${liveAgent.id}`),

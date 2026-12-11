@@ -24,7 +24,7 @@ import { useToast } from "@/contexts/toast-context";
 import { showAlert } from "@/platform/alert";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
 import { useProvidersSnapshot } from "@/hooks/use-providers-snapshot";
-import { useHostRuntimeClient } from "@/runtime/host-runtime";
+import { useHostRuntimeConnection } from "@/runtime/host-runtime";
 import { resolveProviderLabel } from "@/utils/provider-definitions";
 import { TERMINAL_AGENT_HOOK_PROVIDERS } from "@/settings/terminal-agent-hooks-config";
 import type { TerminalAgentHookProviderId } from "@/protocol/messages";
@@ -249,15 +249,15 @@ function DiagnosticSubSheet({
   const { t } = useTranslation();
   const theme = useThemeObject();
   const toast = useToast();
-  const client = useHostRuntimeClient(serverId);
+  const connection = useHostRuntimeConnection(serverId);
   const [diagnostic, setDiagnostic] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
   const fetchDiagnostic = useCallback(async () => {
-    if (!client) return;
+    if (!connection) return;
     setLoading(true);
     try {
-      const result = await client.getProviderDiagnostic(provider);
+      const result = await connection.getProviderDiagnostic(provider);
       setDiagnostic(result.diagnostic);
     } catch (err) {
       setDiagnostic(
@@ -266,7 +266,7 @@ function DiagnosticSubSheet({
     } finally {
       setLoading(false);
     }
-  }, [client, provider, t]);
+  }, [connection, provider, t]);
 
   useEffect(() => {
     if (visible) {

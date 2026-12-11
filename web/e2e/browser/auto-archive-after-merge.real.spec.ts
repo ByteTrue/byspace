@@ -13,9 +13,9 @@ import {
 } from "../support/helpers/github-fixtures";
 import {
   archiveWorkspaceFromDaemon,
-  connectNewWorkspaceDaemonClient,
+  connectNewWorkspaceDaemonConnection,
 } from "../support/helpers/new-workspace";
-import { connectSeedClient } from "../support/helpers/seed-client";
+import { connectSeedConnection } from "../support/helpers/seed-connection";
 import { getServerId } from "../support/helpers/server-id";
 import {
   waitForSidebarHydration,
@@ -69,14 +69,14 @@ async function createMergedPullRequestScenario(): Promise<MergedPullRequestScena
     cleanups.push(() => repo.cleanup());
     const checkout = await cloneGithubRepoDefaultBranchOnly(repo);
     cleanups.push(() => checkout.cleanup());
-    const workspaceClient = await connectNewWorkspaceDaemonClient();
-    cleanups.push(() => workspaceClient.close());
-    const agentClient = await connectSeedClient();
-    cleanups.push(() => agentClient.close());
-    const previousConfig = await workspaceClient.getDaemonConfig();
-    await workspaceClient.patchDaemonConfig({ autoArchiveAfterMerge: false });
+    const workspaceConnection = await connectNewWorkspaceDaemonConnection();
+    cleanups.push(() => workspaceConnection.close());
+    const agentConnection = await connectSeedConnection();
+    cleanups.push(() => agentConnection.close());
+    const previousConfig = await workspaceConnection.getDaemonConfig();
+    await workspaceConnection.patchDaemonConfig({ autoArchiveAfterMerge: false });
     cleanups.push(() =>
-      workspaceClient.patchDaemonConfig({
+      workspaceConnection.patchDaemonConfig({
         autoArchiveAfterMerge: previousConfig.config.autoArchiveAfterMerge,
       }),
     );
@@ -85,7 +85,7 @@ async function createMergedPullRequestScenario(): Promise<MergedPullRequestScena
     if (!pullRequest) {
       throw new Error("Expected the merged pull request fixture");
     }
-    const created = await workspaceClient.createBySpaceWorktree({
+    const created = await workspaceConnection.createBySpaceWorktree({
       cwd: checkout.path,
       action: "checkout",
       checkoutSource: {
@@ -100,10 +100,12 @@ async function createMergedPullRequestScenario(): Promise<MergedPullRequestScena
     }
 
     const workspace = created.workspace;
-    cleanups.push(() => workspaceClient.removeProject(workspace.projectId));
-    cleanups.push(() => archiveWorkspaceFromDaemon(workspaceClient, workspace.workspaceDirectory));
+    cleanups.push(() => workspaceConnection.removeProject(workspace.projectId));
+    cleanups.push(() =>
+      archiveWorkspaceFromDaemon(workspaceConnection, workspace.workspaceDirectory),
+    );
     const agentTitle = `Auto-archive latch ${Date.now()}`;
-    const agent = await agentClient.createAgent({
+    const agent = await agentConnection.createAgent({
       provider: "mock",
       model: "ten-second-stream",
       modeId: "load-test",
@@ -111,7 +113,7 @@ async function createMergedPullRequestScenario(): Promise<MergedPullRequestScena
       workspaceId: workspace.id,
       title: agentTitle,
     });
-    await agentClient.waitForAgentUpsert(
+    await agentConnection.waitForAgentUpsert(
       agent.id,
       (snapshot) => snapshot.status === "idle",
       30_000,
@@ -121,17 +123,17 @@ async function createMergedPullRequestScenario(): Promise<MergedPullRequestScena
       agentTitle,
       workspaceId: workspace.id,
       autoArchive: async () => {
-        await workspaceClient.patchDaemonConfig({ autoArchiveAfterMerge: true });
-        await workspaceClient.checkoutRefresh(workspace.workspaceDirectory);
+        await workspaceConnection.patchDaemonConfig({ autoArchiveAfterMerge: true });
+        await workspaceConnection.checkoutRefresh(workspace.workspaceDirectory);
         await expect
-          .poll(() => agentClient.fetchAgent({ agentId: agent.id }), { timeout: 30_000 })
+          .poll(() => agentConnection.fetchAgent({ agentId: agent.id }), { timeout: 30_000 })
           .toMatchObject({ agent: { archivedAt: expect.any(String) } });
         await expect
           .poll(() => existsSync(workspace.workspaceDirectory), { timeout: 30_000 })
           .toBe(false);
       },
       refreshMergedPullRequest: async () => {
-        const refresh = await workspaceClient.checkoutRefresh(workspace.workspaceDirectory);
+        const refresh = await workspaceConnection.checkoutRefresh(workspace.workspaceDirectory);
         if (!refresh.success) {
           throw new Error(`Failed to refresh restored workspace: ${String(refresh.error)}`);
         }
@@ -141,7 +143,7 @@ async function createMergedPullRequestScenario(): Promise<MergedPullRequestScena
         await expect
           .poll(
             async () => {
-              const descriptor = (await workspaceClient.fetchWorkspaces()).entries.find(
+              const descriptor = (await workspaceConnection.fetchWorkspaces()).entries.find(
                 (entry) => entry.id === workspace.id,
               );
               if (!descriptor) {

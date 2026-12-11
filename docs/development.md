@@ -126,35 +126,13 @@ so the port may already be bound. `portScript` takes precedence when both values
 
 ## Bundled daemon web UI
 
-> The user-facing guide for this feature (enabling it, reverse proxy, TLS, tunnels, security) lives at [public-docs/web-ui.md](../public-docs/web-ui.md). This section is the contributor/build reference: how the artifact is produced and bundled.
+> The user-facing guide for this feature (reverse proxy, TLS, tunnels, security) lives at [public-docs/web-ui.md](../public-docs/web-ui.md). This section is the contributor/build reference: how the artifact is produced and bundled.
 
-The daemon serves the browser web client from the same HTTP server. This is on by default; no flag needed.
+The daemon always serves its embedded web interface from the same HTTP server. There is no flag, environment variable or config key that turns it off, and no static-directory override for the daemon to take.
 
-Disable it for a running daemon with:
+Opening that interface is separate from starting. `byspace web [link]` opens the running daemon's interface, optionally at a deep link, and the tray's "Open interface" does the same; starting never opens it.
 
-```bash
-byspace daemon start --no-web-ui
-```
-
-Or set the environment variable:
-
-```bash
-BYSPACE_WEB_UI_ENABLED=false byspace daemon start
-```
-
-Or persist it in `config.json`:
-
-```json
-{
-  "features": {
-    "webUi": {
-      "enabled": true
-    }
-  }
-}
-```
-
-When enabled, opening the daemon HTTP origin (for example `http://localhost:6777/`) serves the web app. The same HTTP server continues to serve `/api/*`, `/public/*`, and the WebSocket upgrade. Static files load without daemon bearer auth; API and WebSocket calls still enforce auth.
+Opening the daemon HTTP origin (for example `http://localhost:6777/`) serves the web app. The same HTTP server continues to serve `/api/*`, `/public/*`, and the WebSocket upgrade. Static files load without daemon bearer auth; API and WebSocket calls still enforce auth.
 
 The served app auto-bootstraps a connection to the same origin, so opening `http://localhost:6777/` directly usually skips the Add Host step.
 
@@ -166,7 +144,7 @@ make build-web
 
 It runs `npm run build:daemon-web-ui`, which builds `web/` and copies `web/dist` into `internal/webui/dist` for the binary's `//go:embed`, precompressing `.html`, `.js`, `.css`, `.json`, `.svg`, and `.map` files as `.br` and `.gz`. It then deletes the raw copy of every JS file over 1 MB: `internal/webui` serves the compressed copy when the raw file is missing, and the raw copies are most of the binary's web weight.
 
-`npm run build --workspace=@bytetrue/web` alone does not change what the daemon origin serves: the running binary answers from the UI embedded when it was compiled. Rebuilding `web/dist` and pressing reload shows the old page, which reads as a frontend change that "did nothing". Run `make build-web` (or `npm run build:daemon-web-ui`), then rebuild and restart the binary. The desktop window is different: with `BYSPACE_WEB_DIR` set it reads `web/dist` from disk.
+`npm run build --workspace=@bytetrue/web` alone does not change what the daemon origin serves: the running binary answers from the UI embedded when it was compiled. Rebuilding `web/dist` and pressing reload shows the old page, which reads as a frontend change that "did nothing". Run `make build-web` (or `npm run build:daemon-web-ui`), then rebuild and restart the binary.
 
 `npm run audit` drives the dev daemon origin with `scripts/browser-conformance.mjs`. A dev daemon started from a binary without the embedded UI answers every page with 404, and the audit's browser step fails there.
 
@@ -180,7 +158,7 @@ What the binary embeds after `make build-web` drops the large raw JS is about 7.
 
 ## Building the Go binary and validators
 
-`web/` imports protocol (`@/protocol/*`), client (`@/client/*`), and syntax highlighting (`@/highlight/*`) directly from `web/src/`, so there is no cross-workspace TypeScript build step.
+`web/` imports protocol (`@/protocol/*`), the daemon connection layer (`@/daemon/*`), and syntax highlighting (`@/highlight/*`) directly from `web/src/`, so there is no cross-workspace TypeScript build step.
 
 ```bash
 npm run generate:validators                 # regenerate zod-aot outbound validators

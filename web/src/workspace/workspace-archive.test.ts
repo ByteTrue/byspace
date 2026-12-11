@@ -1,6 +1,6 @@
 import { seedSessionHosts } from "@/test/seed-session";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
-import type { DaemonClient } from "@/client/daemon-client";
+import type { DaemonConnection } from "@/daemon/daemon-connection";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   clearWorkspaceArchivePending,
@@ -18,7 +18,7 @@ import {
 const SERVER_ID = "workspace-archive-test";
 const SECOND_SERVER_ID = "workspace-archive-test-2";
 
-type ArchiveWorkspacePayload = Awaited<ReturnType<DaemonClient["archiveWorkspace"]>>;
+type ArchiveWorkspacePayload = Awaited<ReturnType<DaemonConnection["archiveWorkspace"]>>;
 
 function archivePayload(input: {
   workspaceId: string;
@@ -66,9 +66,9 @@ function target(input?: Partial<WorkspaceArchiveTarget>): WorkspaceArchiveTarget
   };
 }
 
-function createClient(
-  archiveWorkspace: DaemonClient["archiveWorkspace"],
-): Pick<DaemonClient, "archiveWorkspace"> {
+function createConnection(
+  archiveWorkspace: DaemonConnection["archiveWorkspace"],
+): Pick<DaemonConnection, "archiveWorkspace"> {
   return { archiveWorkspace };
 }
 
@@ -96,7 +96,7 @@ function storedWorkspace(id: string): WorkspaceDescriptor | undefined {
 
 beforeEach(() => {
   seedSessionHosts([SERVER_ID, SECOND_SERVER_ID]);
-  useSessionStore.getState().initializeSession(SERVER_ID, {} as DaemonClient);
+  useSessionStore.getState().initializeSession(SERVER_ID, {} as DaemonConnection);
 });
 
 afterEach(() => {
@@ -113,10 +113,10 @@ describe("archiveWorkspaceOptimistically", () => {
     const archived = workspace();
     getHostRuntimeStore().acceptWorkspaceSnapshots(SERVER_ID, [archived]);
     const releaseArchive = deferred<ArchiveWorkspacePayload>();
-    const client = createClient(vi.fn(async () => releaseArchive.promise));
+    const connection = createConnection(vi.fn(async () => releaseArchive.promise));
 
     const archive = archiveWorkspaceOptimistically({
-      client,
+      connection,
       workspace: target(),
     });
 
@@ -137,13 +137,13 @@ describe("archiveWorkspaceOptimistically", () => {
   it("restores the workspace and clears pending state when the daemon rejects the archive", async () => {
     const archived = workspace();
     getHostRuntimeStore().acceptWorkspaceSnapshots(SERVER_ID, [archived]);
-    const client = createClient(
+    const connection = createConnection(
       vi.fn(async () => archivePayload({ workspaceId: archived.id, error: "nope" })),
     );
 
     await expect(
       archiveWorkspaceOptimistically({
-        client,
+        connection,
         workspace: target(),
       }),
     ).rejects.toThrow("nope");
@@ -160,7 +160,7 @@ describe("archiveWorkspaceOptimistically", () => {
   it("keeps the workspace hidden when the archive outcome is unknown", async () => {
     const archived = workspace();
     getHostRuntimeStore().acceptWorkspaceSnapshots(SERVER_ID, [archived]);
-    const client = createClient(
+    const connection = createConnection(
       vi.fn(async () => {
         throw new Error("Timeout waiting for message (300000ms)");
       }),
@@ -168,13 +168,13 @@ describe("archiveWorkspaceOptimistically", () => {
 
     await expect(
       archiveWorkspaceOptimistically({
-        client,
+        connection,
         workspace: target(),
       }),
     ).rejects.toThrow("Timeout waiting for message (300000ms)");
 
     // A timeout is not a refusal: the daemon may have archived the workspace
-    // after the client stopped waiting, so the sidebar must not put it back.
+    // after the app stopped waiting, so the sidebar must not put it back.
     expect(storedWorkspace(archived.id)).toBeUndefined();
     expect(
       isWorkspaceArchivePending({
@@ -187,7 +187,7 @@ describe("archiveWorkspaceOptimistically", () => {
   it("keeps the workspace hidden when the archive succeeded but the directory removal failed", async () => {
     const archived = workspace();
     getHostRuntimeStore().acceptWorkspaceSnapshots(SERVER_ID, [archived]);
-    const client = createClient(
+    const connection = createConnection(
       vi.fn(async (workspaceId) =>
         archivePayload({
           workspaceId,
@@ -199,7 +199,7 @@ describe("archiveWorkspaceOptimistically", () => {
 
     await expect(
       archiveWorkspaceOptimistically({
-        client,
+        connection,
         workspace: target(),
       }),
     ).rejects.toMatchObject({
@@ -217,7 +217,7 @@ describe("archiveWorkspaceOptimistically", () => {
   it("distinguishes a directory error without deferred cleanup", async () => {
     const archived = workspace();
     getHostRuntimeStore().acceptWorkspaceSnapshots(SERVER_ID, [archived]);
-    const client = createClient(
+    const connection = createConnection(
       vi.fn(async (workspaceId) =>
         archivePayload({
           workspaceId,
@@ -227,7 +227,7 @@ describe("archiveWorkspaceOptimistically", () => {
       ),
     );
 
-    const archive = archiveWorkspaceOptimistically({ client, workspace: target() });
+    const archive = archiveWorkspaceOptimistically({ connection, workspace: target() });
     await expect(archive).rejects.toEqual(
       expect.objectContaining({
         cleanupPending: false,
@@ -247,7 +247,7 @@ describe("archiveWorkspacesOptimistically", () => {
       name: "workspace-2",
     });
     getHostRuntimeStore().acceptWorkspaceSnapshots(SERVER_ID, [first, second]);
-    const client = createClient(
+    const connection = createConnection(
       vi.fn(async (workspaceId) =>
         archivePayload({
           workspaceId,
@@ -257,7 +257,7 @@ describe("archiveWorkspacesOptimistically", () => {
     );
 
     const failures = await archiveWorkspacesOptimistically({
-      getClient: () => client,
+      getDaemonConnection: () => connection,
       workspaces: [target({ workspaceId: first.id }), target({ workspaceId: second.id })],
     });
 
@@ -267,26 +267,26 @@ describe("archiveWorkspacesOptimistically", () => {
     expect(storedWorkspace(second.id)).toEqual(second);
   });
 
-  it("archives each workspace through its own server client", async () => {
+  it("archives each workspace through its own server connection", async () => {
     const first = workspace({ id: "workspace-1" });
     const second = workspace({
       id: "workspace-2",
       workspaceDirectory: "/repo/project/workspace-2",
       name: "workspace-2",
     });
-    useSessionStore.getState().initializeSession(SECOND_SERVER_ID, {} as DaemonClient);
+    useSessionStore.getState().initializeSession(SECOND_SERVER_ID, {} as DaemonConnection);
     getHostRuntimeStore().acceptWorkspaceSnapshots(SERVER_ID, [first]);
     getHostRuntimeStore().acceptWorkspaceSnapshots(SECOND_SERVER_ID, [second]);
 
     const archivedByServer = new Map<string, string[]>();
-    const clientFor = (serverId: string) =>
-      createClient(async (workspaceId) => {
+    const connectionFor = (serverId: string) =>
+      createConnection(async (workspaceId) => {
         archivedByServer.set(serverId, [...(archivedByServer.get(serverId) ?? []), workspaceId]);
         return archivePayload({ workspaceId });
       });
 
     const failures = await archiveWorkspacesOptimistically({
-      getClient: (serverId) => clientFor(serverId),
+      getDaemonConnection: (serverId) => connectionFor(serverId),
       workspaces: [
         target({
           serverId: SERVER_ID,

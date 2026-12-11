@@ -10,11 +10,11 @@ import {
   sendMessage,
   type AgentHandle,
 } from "../support/helpers/rewind-flow";
-import type { SeedDaemonClient } from "../support/helpers/seed-client";
+import type { SeedDaemonConnection } from "../support/helpers/seed-connection";
 import { getServerId } from "../support/helpers/server-id";
 import { waitForSidebarHydration } from "../support/helpers/workspace-ui";
 
-interface TimelineClient extends SeedDaemonClient {
+interface TimelineConnection extends SeedDaemonConnection {
   fetchAgentTimeline(
     agentId: string,
     options: { direction: "tail"; projection: "projected"; limit: number },
@@ -26,8 +26,11 @@ const INITIAL_REPLY = "CODEX_ARCHIVE_TIMELINE_SENTINEL";
 const FOLLOW_UP_PROMPT = "Reply with exactly CODEX_UNARCHIVED_SENTINEL and nothing else.";
 const FOLLOW_UP_REPLY = "CODEX_UNARCHIVED_SENTINEL";
 
-async function historyContainsAgent(client: SeedDaemonClient, agentId: string): Promise<boolean> {
-  const history = await client.fetchAgentHistory({ page: { limit: 200 } });
+async function historyContainsAgent(
+  connection: SeedDaemonConnection,
+  agentId: string,
+): Promise<boolean> {
+  const history = await connection.fetchAgentHistory({ page: { limit: 200 } });
   return history.entries.some((entry) => entry.agent.id === agentId);
 }
 
@@ -53,28 +56,31 @@ test.describe("archived Codex agent recovery", () => {
         { role: "assistant", text: INITIAL_REPLY },
       ]);
 
-      await handle.client.archiveAgent(handle.agentId);
+      await handle.connection.archiveAgent(handle.agentId);
       await expect
         .poll(
           async () =>
-            (await handle?.client.fetchAgent({ agentId: handle.agentId }))?.agent.archivedAt ??
+            (await handle?.connection.fetchAgent({ agentId: handle.agentId }))?.agent.archivedAt ??
             null,
           { timeout: 30_000 },
         )
         .not.toBeNull();
 
-      const timelineClient = handle.client as TimelineClient;
+      const timelineConnection = handle.connection as TimelineConnection;
       await expect(
-        timelineClient.fetchAgentTimeline(handle.agentId, {
+        timelineConnection.fetchAgentTimeline(handle.agentId, {
           direction: "tail",
           projection: "projected",
           limit: 100,
         }),
       ).rejects.toThrow(/archiv/i);
       await expect
-        .poll(async () => (handle ? historyContainsAgent(handle.client, handle.agentId) : false), {
-          timeout: 30_000,
-        })
+        .poll(
+          async () => (handle ? historyContainsAgent(handle.connection, handle.agentId) : false),
+          {
+            timeout: 30_000,
+          },
+        )
         .toBe(true);
 
       await page.reload();

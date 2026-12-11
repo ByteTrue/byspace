@@ -11,7 +11,7 @@ import { Spinner } from "@/ui/spinner";
 import { Card, CardContent } from "@/ui/card";
 import { CodeBlock, CodeBlockContent } from "@/ui/code-block";
 import { useToast } from "@/contexts/toast-context";
-import { useHostRuntimeClient } from "@/runtime/host-runtime";
+import { useHostRuntimeConnection } from "@/runtime/host-runtime";
 
 /** The provider's diagnostic report, run on open, with copy and run again. */
 export function DiagnosticSheet({
@@ -27,15 +27,15 @@ export function DiagnosticSheet({
 }) {
   const { t } = useTranslation();
   const toast = useToast();
-  const client = useHostRuntimeClient(serverId);
+  const connection = useHostRuntimeConnection(serverId);
   const [diagnostic, setDiagnostic] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
   const fetchDiagnostic = useCallback(async () => {
-    if (!client) return;
+    if (!connection) return;
     setLoading(true);
     try {
-      const result = await client.getProviderDiagnostic(provider);
+      const result = await connection.getProviderDiagnostic(provider);
       setDiagnostic(result.diagnostic);
     } catch (err) {
       setDiagnostic(
@@ -44,7 +44,7 @@ export function DiagnosticSheet({
     } finally {
       setLoading(false);
     }
-  }, [client, provider, t]);
+  }, [connection, provider, t]);
 
   useEffect(() => {
     if (visible) {

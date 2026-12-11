@@ -464,7 +464,7 @@ export function useGitActions({ serverId, cwd, icons }: UseGitActionsInput): Use
 
   // Git metadata RPCs (commit message, PR title/body) run agent LLM generation
   // with retries before the actual git/forge call, so the daemon can outlive
-  // the client's RPC timeout. When a timeout surfaces, the operation may still
+  // the connection's RPC timeout. When a timeout surfaces, the operation may still
   // be completing server-side — tell the user to check the workspace rather
   // than immediately retrying and risking a duplicate side effect.
   const isCheckoutTimeout = useCallback((error: unknown): boolean => {

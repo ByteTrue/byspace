@@ -7,7 +7,7 @@ import React, { type ReactNode } from "react";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import type { UserComposerAttachment } from "@/attachments/types";
-import type { ForgeSearchClient } from "@/git/use-forge-search-query";
+import type { ForgeSearchConnection } from "@/git/use-forge-search-query";
 import type { ForgeSearchItem, ForgeSearchResponse } from "@/protocol/messages";
 import { useComposerForgeAutoAttach } from "./forge-auto-attach";
 
@@ -97,7 +97,9 @@ function githubPayload(items: ForgeSearchItem[], requestId: string): ForgeSearch
   };
 }
 
-function createSearchClient(items: ForgeSearchItem[]): ForgeSearchClient & { calls: SearchCall[] } {
+function createSearchConnection(
+  items: ForgeSearchItem[],
+): ForgeSearchConnection & { calls: SearchCall[] } {
   const calls: SearchCall[] = [];
   return {
     calls,
@@ -129,9 +131,9 @@ function createWrapper() {
   };
 }
 
-function useHarness(client: ForgeSearchClient, input: HarnessInput = {}) {
+function useHarness(connection: ForgeSearchConnection, input: HarnessInput = {}) {
   const [text, setText] = useState(input.initialText ?? "");
-  const [searchClient, setSearchClient] = useState(client);
+  const [searchConnection, setSearchConnection] = useState(connection);
   const [workingDirectory, setWorkingDirectory] = useState(input.initialCwd ?? cwd);
   const [attachments, setAttachments] = useState<UserComposerAttachment[]>(
     input.initialAttachments ?? [],
@@ -140,7 +142,7 @@ function useHarness(client: ForgeSearchClient, input: HarnessInput = {}) {
     text,
     remoteUrl: input.remote ?? remoteUrl,
     attachments,
-    client: searchClient,
+    connection: searchConnection,
     isConnected: true,
     serverId: "server-1",
     cwd: workingDirectory,
@@ -152,7 +154,7 @@ function useHarness(client: ForgeSearchClient, input: HarnessInput = {}) {
   return {
     text,
     setText,
-    setSearchClient,
+    setSearchConnection: setSearchConnection,
     setWorkingDirectory,
     attachments,
     setAttachments,
@@ -171,9 +173,9 @@ async function flushDebounce() {
 describe("useComposerForgeAutoAttach", () => {
   it("adds a matching pasted GitHub PR URL as a composer attachment", async () => {
     vi.useFakeTimers();
-    const client = createSearchClient([pr101]);
+    const connection = createSearchConnection([pr101]);
     const onChangeRequestDetected = vi.fn();
-    const { result } = renderHook(() => useHarness(client, { onChangeRequestDetected }), {
+    const { result } = renderHook(() => useHarness(connection, { onChangeRequestDetected }), {
       wrapper: createWrapper(),
     });
 
@@ -186,18 +188,18 @@ describe("useComposerForgeAutoAttach", () => {
 
     expect(result.current.attachments).toEqual([{ kind: "forge_change_request", item: pr101 }]);
     expect(result.current.isResolving).toBe(false);
-    expect(client.calls).toEqual([{ cwd, query: "101", limit: 20 }]);
+    expect(connection.calls).toEqual([{ cwd, query: "101", limit: 20 }]);
     vi.useRealTimers();
   });
 
   it("adds a matching pasted GitLab MR URL as a composer attachment", async () => {
     vi.useFakeTimers();
-    const client = createSearchClient([gitlabMr73]);
+    const connection = createSearchConnection([gitlabMr73]);
     const onChangeRequestDetected = vi.fn();
     const onChangeRequestAdded = vi.fn();
     const { result } = renderHook(
       () =>
-        useHarness(client, {
+        useHarness(connection, {
           onChangeRequestDetected,
           onChangeRequestAdded,
           remote: "git@gitlab.com:acme/byspace.git",
@@ -215,16 +217,16 @@ describe("useComposerForgeAutoAttach", () => {
     ]);
     expect(onChangeRequestDetected).toHaveBeenCalledTimes(1);
     expect(onChangeRequestAdded).toHaveBeenCalledWith(gitlabMr73);
-    expect(client.calls).toEqual([{ cwd, query: "73", limit: 20 }]);
+    expect(connection.calls).toEqual([{ cwd, query: "73", limit: 20 }]);
     vi.useRealTimers();
   });
 
   it("adds a matching pasted self-hosted Gitea issue URL", async () => {
     vi.useFakeTimers();
-    const client = createSearchClient([giteaIssue27]);
+    const connection = createSearchConnection([giteaIssue27]);
     const { result } = renderHook(
       () =>
-        useHarness(client, {
+        useHarness(connection, {
           remote: "git@gitea.example.com:acme/byspace.git",
         }),
       { wrapper: createWrapper() },
@@ -236,14 +238,14 @@ describe("useComposerForgeAutoAttach", () => {
     await flushDebounce();
 
     expect(result.current.attachments).toEqual([{ kind: "forge_issue", item: giteaIssue27 }]);
-    expect(client.calls).toEqual([{ cwd, query: "27", limit: 20 }]);
+    expect(connection.calls).toEqual([{ cwd, query: "27", limit: 20 }]);
     vi.useRealTimers();
   });
 
   it("ignores URLs that do not match the current remote", async () => {
     vi.useFakeTimers();
-    const client = createSearchClient([pr101]);
-    const { result } = renderHook(() => useHarness(client), { wrapper: createWrapper() });
+    const connection = createSearchConnection([pr101]);
+    const { result } = renderHook(() => useHarness(connection), { wrapper: createWrapper() });
 
     act(() => {
       result.current.setText("Other repo https://github.com/other/byspace/pull/101");
@@ -251,17 +253,17 @@ describe("useComposerForgeAutoAttach", () => {
     await flushDebounce();
 
     expect(result.current.attachments).toEqual([]);
-    expect(client.calls).toEqual([]);
+    expect(connection.calls).toEqual([]);
     vi.useRealTimers();
   });
 
   it("does not add a second pill when the ref is already attached", async () => {
     vi.useFakeTimers();
-    const client = createSearchClient([pr101]);
+    const connection = createSearchConnection([pr101]);
     const initialAttachments: UserComposerAttachment[] = [
       { kind: "forge_change_request", item: pr101 },
     ];
-    const { result } = renderHook(() => useHarness(client, { initialAttachments }), {
+    const { result } = renderHook(() => useHarness(connection, { initialAttachments }), {
       wrapper: createWrapper(),
     });
 
@@ -271,17 +273,17 @@ describe("useComposerForgeAutoAttach", () => {
     await flushDebounce();
 
     expect(result.current.attachments).toEqual(initialAttachments);
-    expect(client.calls).toEqual([]);
+    expect(connection.calls).toEqual([]);
     vi.useRealTimers();
   });
 
   it("does not re-add a GitHub ref removed earlier in the same composer session", async () => {
     vi.useFakeTimers();
-    const client = createSearchClient([pr101]);
+    const connection = createSearchConnection([pr101]);
     const initialAttachments: UserComposerAttachment[] = [
       { kind: "forge_change_request", item: pr101 },
     ];
-    const { result } = renderHook(() => useHarness(client, { initialAttachments }), {
+    const { result } = renderHook(() => useHarness(connection, { initialAttachments }), {
       wrapper: createWrapper(),
     });
 
@@ -293,14 +295,14 @@ describe("useComposerForgeAutoAttach", () => {
     await flushDebounce();
 
     expect(result.current.attachments).toEqual([]);
-    expect(client.calls).toEqual([]);
+    expect(connection.calls).toEqual([]);
     vi.useRealTimers();
   });
 
   it("handles multiple matching URLs from one paste", async () => {
     vi.useFakeTimers();
-    const client = createSearchClient([pr101, issue202]);
-    const { result } = renderHook(() => useHarness(client), { wrapper: createWrapper() });
+    const connection = createSearchConnection([pr101, issue202]);
+    const { result } = renderHook(() => useHarness(connection), { wrapper: createWrapper() });
 
     act(() => {
       result.current.setText(
@@ -313,7 +315,7 @@ describe("useComposerForgeAutoAttach", () => {
       { kind: "forge_change_request", item: pr101 },
       { kind: "forge_issue", item: issue202 },
     ]);
-    expect(client.calls).toEqual([
+    expect(connection.calls).toEqual([
       { cwd, query: "101", limit: 20 },
       { cwd, query: "202", limit: 20 },
     ]);
@@ -324,14 +326,14 @@ describe("useComposerForgeAutoAttach", () => {
     vi.useFakeTimers();
     const firstLookup = deferred<ForgeSearchPayload>();
     const secondLookup = deferred<ForgeSearchPayload>();
-    const client: ForgeSearchClient = {
+    const connection: ForgeSearchConnection = {
       searchForge: vi
         .fn()
         .mockReturnValueOnce(firstLookup.promise)
         .mockReturnValueOnce(secondLookup.promise),
     };
     const onChangeRequestAdded = vi.fn();
-    const { result } = renderHook(() => useHarness(client, { onChangeRequestAdded }), {
+    const { result } = renderHook(() => useHarness(connection, { onChangeRequestAdded }), {
       wrapper: createWrapper(),
     });
 
@@ -367,14 +369,14 @@ describe("useComposerForgeAutoAttach", () => {
     vi.useFakeTimers();
     const firstLookup = deferred<ForgeSearchPayload>();
     const secondLookup = deferred<ForgeSearchPayload>();
-    const client: ForgeSearchClient = {
+    const connection: ForgeSearchConnection = {
       searchForge: vi
         .fn()
         .mockReturnValueOnce(firstLookup.promise)
         .mockReturnValueOnce(secondLookup.promise),
     };
     const onChangeRequestAdded = vi.fn();
-    const { result } = renderHook(() => useHarness(client, { onChangeRequestAdded }), {
+    const { result } = renderHook(() => useHarness(connection, { onChangeRequestAdded }), {
       wrapper: createWrapper(),
     });
 
@@ -410,15 +412,15 @@ describe("useComposerForgeAutoAttach", () => {
       ]);
       expect(result.current.isResolving).toBe(false);
     });
-    expect(client.searchForge).toHaveBeenCalledTimes(2);
+    expect(connection.searchForge).toHaveBeenCalledTimes(2);
     vi.useRealTimers();
   });
 
   it("uses the latest pull request order when URLs are reordered during debounce", async () => {
     vi.useFakeTimers();
-    const client = createSearchClient([pr101, pr202]);
+    const connection = createSearchConnection([pr101, pr202]);
     const onChangeRequestAdded = vi.fn();
-    const { result } = renderHook(() => useHarness(client, { onChangeRequestAdded }), {
+    const { result } = renderHook(() => useHarness(connection, { onChangeRequestAdded }), {
       wrapper: createWrapper(),
     });
 
@@ -435,7 +437,7 @@ describe("useComposerForgeAutoAttach", () => {
     await flushDebounce();
 
     expect(onChangeRequestAdded.mock.calls).toEqual([[pr202], [pr101]]);
-    expect(client.calls).toEqual([
+    expect(connection.calls).toEqual([
       { cwd, query: "202", limit: 20 },
       { cwd, query: "101", limit: 20 },
     ]);
@@ -446,14 +448,14 @@ describe("useComposerForgeAutoAttach", () => {
     vi.useFakeTimers();
     const firstLookup = deferred<ForgeSearchPayload>();
     const secondLookup = deferred<ForgeSearchPayload>();
-    const client: ForgeSearchClient = {
+    const connection: ForgeSearchConnection = {
       searchForge: vi
         .fn()
         .mockReturnValueOnce(firstLookup.promise)
         .mockReturnValueOnce(secondLookup.promise),
     };
     const onChangeRequestAdded = vi.fn();
-    const { result } = renderHook(() => useHarness(client, { onChangeRequestAdded }), {
+    const { result } = renderHook(() => useHarness(connection, { onChangeRequestAdded }), {
       wrapper: createWrapper(),
     });
 
@@ -490,7 +492,7 @@ describe("useComposerForgeAutoAttach", () => {
       ]);
       expect(result.current.isResolving).toBe(false);
     });
-    expect(client.searchForge).toHaveBeenCalledTimes(2);
+    expect(connection.searchForge).toHaveBeenCalledTimes(2);
     vi.useRealTimers();
   });
 
@@ -498,14 +500,14 @@ describe("useComposerForgeAutoAttach", () => {
     vi.useFakeTimers();
     const firstLookup = deferred<ForgeSearchPayload>();
     const secondLookup = deferred<ForgeSearchPayload>();
-    const client: ForgeSearchClient = {
+    const connection: ForgeSearchConnection = {
       searchForge: vi
         .fn()
         .mockReturnValueOnce(firstLookup.promise)
         .mockReturnValueOnce(secondLookup.promise),
     };
     const onChangeRequestAdded = vi.fn();
-    const { result } = renderHook(() => useHarness(client, { onChangeRequestAdded }), {
+    const { result } = renderHook(() => useHarness(connection, { onChangeRequestAdded }), {
       wrapper: createWrapper(),
     });
 
@@ -538,11 +540,11 @@ describe("useComposerForgeAutoAttach", () => {
   it("keeps resolving when a pending pull request URL is removed and re-added", async () => {
     vi.useFakeTimers();
     const lookup = deferred<ForgeSearchPayload>();
-    const client: ForgeSearchClient = {
+    const connection: ForgeSearchConnection = {
       searchForge: vi.fn().mockReturnValue(lookup.promise),
     };
     const onChangeRequestAdded = vi.fn();
-    const { result } = renderHook(() => useHarness(client, { onChangeRequestAdded }), {
+    const { result } = renderHook(() => useHarness(connection, { onChangeRequestAdded }), {
       wrapper: createWrapper(),
     });
 
@@ -561,7 +563,7 @@ describe("useComposerForgeAutoAttach", () => {
     });
     expect(result.current.isResolving).toBe(true);
     await flushDebounce();
-    expect(client.searchForge).toHaveBeenCalledTimes(1);
+    expect(connection.searchForge).toHaveBeenCalledTimes(1);
 
     await act(async () => {
       lookup.resolve(githubPayload([pr101], "search-101"));
@@ -579,14 +581,14 @@ describe("useComposerForgeAutoAttach", () => {
     vi.useFakeTimers();
     const firstLookup = deferred<ForgeSearchPayload>();
     const secondLookup = deferred<ForgeSearchPayload>();
-    const client: ForgeSearchClient = {
+    const connection: ForgeSearchConnection = {
       searchForge: vi
         .fn()
         .mockReturnValueOnce(firstLookup.promise)
         .mockReturnValueOnce(secondLookup.promise),
     };
     const onChangeRequestAdded = vi.fn();
-    const { result } = renderHook(() => useHarness(client, { onChangeRequestAdded }), {
+    const { result } = renderHook(() => useHarness(connection, { onChangeRequestAdded }), {
       wrapper: createWrapper(),
     });
 
@@ -624,10 +626,10 @@ describe("useComposerForgeAutoAttach", () => {
   it("stays resolving when an unrelated attachment is added during lookup", async () => {
     vi.useFakeTimers();
     const lookup = deferred<ForgeSearchPayload>();
-    const client: ForgeSearchClient = {
+    const connection: ForgeSearchConnection = {
       searchForge: vi.fn().mockReturnValue(lookup.promise),
     };
-    const { result } = renderHook(() => useHarness(client), { wrapper: createWrapper() });
+    const { result } = renderHook(() => useHarness(connection), { wrapper: createWrapper() });
 
     act(() => {
       result.current.setText("Review https://github.com/acme/byspace/pull/101");
@@ -657,10 +659,10 @@ describe("useComposerForgeAutoAttach", () => {
   it("stops resolving when an in-flight PR URL is removed", async () => {
     vi.useFakeTimers();
     const lookup = deferred<ForgeSearchPayload>();
-    const client: ForgeSearchClient = {
+    const connection: ForgeSearchConnection = {
       searchForge: vi.fn().mockReturnValue(lookup.promise),
     };
-    const { result } = renderHook(() => useHarness(client), { wrapper: createWrapper() });
+    const { result } = renderHook(() => useHarness(connection), { wrapper: createWrapper() });
 
     act(() => {
       result.current.setText("Review https://github.com/acme/byspace/pull/101");
@@ -677,10 +679,10 @@ describe("useComposerForgeAutoAttach", () => {
   it("ignores a lookup that finishes after the target changes", async () => {
     vi.useFakeTimers();
     const lookup = deferred<ForgeSearchPayload>();
-    const client: ForgeSearchClient = {
+    const connection: ForgeSearchConnection = {
       searchForge: vi.fn().mockReturnValue(lookup.promise),
     };
-    const { result } = renderHook(() => useHarness(client), { wrapper: createWrapper() });
+    const { result } = renderHook(() => useHarness(connection), { wrapper: createWrapper() });
 
     act(() => {
       result.current.setText("Review https://github.com/acme/byspace/pull/101");
@@ -697,25 +699,25 @@ describe("useComposerForgeAutoAttach", () => {
     });
 
     expect(result.current.attachments).toEqual([]);
-    expect(client.searchForge).toHaveBeenCalledTimes(1);
+    expect(connection.searchForge).toHaveBeenCalledTimes(1);
     vi.useRealTimers();
   });
 
-  it("accepts a lookup after the transport client is replaced for the same target", async () => {
+  it("accepts a lookup after the transport connection is replaced for the same target", async () => {
     vi.useFakeTimers();
     const lookup = deferred<ForgeSearchPayload>();
-    const firstClient: ForgeSearchClient = {
+    const firstConnection: ForgeSearchConnection = {
       searchForge: vi.fn().mockReturnValue(lookup.promise),
     };
-    const replacementClient = createSearchClient([pr101]);
-    const { result } = renderHook(() => useHarness(firstClient), { wrapper: createWrapper() });
+    const replacementConnection = createSearchConnection([pr101]);
+    const { result } = renderHook(() => useHarness(firstConnection), { wrapper: createWrapper() });
 
     act(() => {
       result.current.setText("Review https://github.com/acme/byspace/pull/101");
     });
     await flushDebounce();
     act(() => {
-      result.current.setSearchClient(replacementClient);
+      result.current.setSearchConnection(replacementConnection);
     });
     await act(async () => {
       lookup.resolve(githubPayload([pr101], "search-101"));
@@ -723,7 +725,7 @@ describe("useComposerForgeAutoAttach", () => {
     });
 
     expect(result.current.attachments).toEqual([{ kind: "forge_change_request", item: pr101 }]);
-    expect(replacementClient.calls).toEqual([]);
+    expect(replacementConnection.calls).toEqual([]);
     vi.useRealTimers();
   });
 });

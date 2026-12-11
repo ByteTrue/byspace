@@ -1,18 +1,18 @@
 import { realpathSync } from "node:fs";
 import { expect, type Page } from "@playwright/test";
-import type { DaemonClient as InternalDaemonClient } from "@/client/daemon-client";
+import type { DaemonConnection as InternalDaemonConnection } from "@/daemon/daemon-connection";
 import { parseHostWorkspaceRouteFromPathname } from "../../../src/utils/host-routes";
 import { gotoAppShell } from "./app";
 import { clickTopLevelNavItem } from "./sidebar-chrome";
-import { connectDaemonClient } from "./daemon-client-loader";
+import { connectToDaemon } from "./daemon-connection-loader";
 import { getServerId } from "./server-id";
 import { withProjectOwnership } from "./project-ownership";
 import { switchWorkspaceViaSidebar } from "./workspace-ui";
 import type { SessionOutboundMessage } from "@/protocol/messages";
 import { pressOutsideMenu } from "./press-outside-menu";
 
-type WorkspaceSetupDaemonClient = Pick<
-  InternalDaemonClient,
+type WorkspaceSetupDaemonConnection = Pick<
+  InternalDaemonConnection,
   | "close"
   | "addProject"
   | "connect"
@@ -31,20 +31,20 @@ export type WorkspaceSetupProgressPayload = Extract<
   { type: "workspace_setup_progress" }
 >["payload"];
 
-export type { WorkspaceSetupDaemonClient };
+export type { WorkspaceSetupDaemonConnection };
 
-export async function connectWorkspaceSetupClient(): Promise<WorkspaceSetupDaemonClient> {
-  const client = await connectDaemonClient<WorkspaceSetupDaemonClient>({
-    clientIdPrefix: "workspace-setup",
+export async function connectWorkspaceSetupConnection(): Promise<WorkspaceSetupDaemonConnection> {
+  const connection = await connectToDaemon<WorkspaceSetupDaemonConnection>({
+    connectionIdPrefix: "workspace-setup",
   });
-  return withProjectOwnership(client);
+  return withProjectOwnership(connection);
 }
 
 export async function openProjectViaDaemon(
-  client: WorkspaceSetupDaemonClient,
+  connection: WorkspaceSetupDaemonConnection,
   repoPath: string,
 ): Promise<{ id: string; name: string; workspaceDirectory: string }> {
-  const result = await client.createWorkspace({
+  const result = await connection.createWorkspace({
     source: { kind: "directory", path: repoPath },
   });
   if (!result.workspace || result.error) {
@@ -58,10 +58,10 @@ export async function openProjectViaDaemon(
 }
 
 export async function seedProjectForWorkspaceSetup(
-  client: WorkspaceSetupDaemonClient,
+  connection: WorkspaceSetupDaemonConnection,
   repoPath: string,
 ): Promise<void> {
-  const result = await client.addProject(repoPath);
+  const result = await connection.addProject(repoPath);
   if (!result.project || result.error) {
     throw new Error(result.error ?? `Failed to add project ${repoPath}`);
   }
@@ -229,10 +229,10 @@ export async function expectNoSetupMessage(page: Page): Promise<void> {
 }
 
 export async function createWorkspaceThroughDaemon(
-  client: WorkspaceSetupDaemonClient,
+  connection: WorkspaceSetupDaemonConnection,
   input: { cwd: string; worktreeSlug: string },
 ): Promise<{ id: string; name: string }> {
-  const result = await client.createBySpaceWorktree(input);
+  const result = await connection.createBySpaceWorktree(input);
   if (!result.workspace || result.error) {
     throw new Error(result.error ?? `Failed to create workspace for ${input.cwd}`);
   }
@@ -243,7 +243,7 @@ export async function createWorkspaceThroughDaemon(
 }
 
 export async function findWorktreeWorkspaceForProject(
-  client: WorkspaceSetupDaemonClient,
+  connection: WorkspaceSetupDaemonConnection,
   repoPath: string,
 ): Promise<{
   id: string;
@@ -251,7 +251,7 @@ export async function findWorktreeWorkspaceForProject(
   projectRootPath: string;
   workspaceDirectory: string;
 }> {
-  const payload = await client.fetchWorkspaces();
+  const payload = await connection.fetchWorkspaces();
   const normalizedRepoPath = realpathSync(repoPath);
   const workspace =
     payload.entries.find(
@@ -271,7 +271,7 @@ export async function findWorktreeWorkspaceForProject(
 }
 
 export async function fetchWorkspaceById(
-  client: WorkspaceSetupDaemonClient,
+  connection: WorkspaceSetupDaemonConnection,
   workspaceId: string,
 ): Promise<{
   id: string;
@@ -279,7 +279,7 @@ export async function fetchWorkspaceById(
   workspaceDirectory: string;
   projectRootPath: string;
 }> {
-  const payload = await client.fetchWorkspaces();
+  const payload = await connection.fetchWorkspaces();
   const workspace = payload.entries.find((entry) => entry.id === workspaceId) ?? null;
   if (!workspace) {
     throw new Error(`Workspace not found: ${workspaceId}`);
@@ -317,7 +317,7 @@ export async function closeWorkspaceScriptsMenu(page: Page): Promise<void> {
 }
 
 export async function waitForWorkspaceSetupProgress(
-  client: WorkspaceSetupDaemonClient,
+  connection: WorkspaceSetupDaemonConnection,
   predicate: (payload: WorkspaceSetupProgressPayload) => boolean,
   timeoutMs = 30_000,
 ): Promise<WorkspaceSetupProgressPayload> {
@@ -327,7 +327,7 @@ export async function waitForWorkspaceSetupProgress(
       reject(new Error(`Timed out waiting for workspace_setup_progress after ${timeoutMs}ms`));
     }, timeoutMs);
 
-    const unsubscribe = client.subscribeRawMessages((message) => {
+    const unsubscribe = connection.subscribeRawMessages((message) => {
       if (message.type !== "workspace_setup_progress") {
         return;
       }

@@ -155,13 +155,13 @@ func TestMockCycleNestsItsCodemodeCalls(t *testing.T) {
 	}
 }
 
-// A withheld prompt lands its user message — carrying the client's own id, which is what retires
+// A withheld prompt lands its user message — carrying the optimistic identity, which is what retires
 // the optimistic bubble's pending state — but never runs a turn body. The turn stays open until
 // something cancels it, and the cancellation still has to reach the client as turn_canceled.
 func TestMockWithholdsTheTurnBodyUntilInterrupted(t *testing.T) {
 	session, events := newTestMockSession(t, "one-minute-stream")
 	ctx := context.Background()
-	session.SetNextClientMessageID("client-withhold-1")
+	session.SetNextOptimisticMessageID("client-withhold-1")
 	if err := session.Prompt(ctx, "Withhold synthetic user message until interrupted.", nil); err != nil {
 		t.Fatal(err)
 	}
@@ -169,10 +169,10 @@ func TestMockWithholdsTheTurnBodyUntilInterrupted(t *testing.T) {
 	if got := session.Status(); got != "running" {
 		t.Fatalf("status = %q, want running while the prompt is withheld", got)
 	}
-	// The echo has to carry the client's id, or the optimistic row never leaves aria-busy.
+	// The echo has to carry the optimistic identity, or the optimistic row never leaves aria-busy.
 	var echoed bool
 	for _, entry := range session.Timeline() {
-		if entry.Item.Type == "user_message" && entry.Item.ClientMessageID == "client-withhold-1" {
+		if entry.Item.Type == "user_message" && entry.Item.OptimisticMessageID == "client-withhold-1" {
 			echoed = true
 		}
 	}
@@ -310,27 +310,27 @@ func TestMockSteerFailureMessage(t *testing.T) {
 	}
 }
 
-// A steered message joins the running turn carrying the client's own id, so the optimistic bubble
+// A steered message joins the running turn carrying the optimistic identity, so the optimistic bubble
 // merges instead of duplicating.
-func TestMockSteerCarriesTheClientMessageID(t *testing.T) {
+func TestMockSteerCarriesTheOptimisticMessageID(t *testing.T) {
 	session := StartMockSession(MockLaunchOptions{Cwd: t.TempDir(), Model: "one-minute-stream"})
 	ctx := context.Background()
 	if err := session.Prompt(ctx, "First turn.", nil); err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = session.Abort(ctx) }()
-	session.SetNextClientMessageID("client-steer-1")
+	session.SetNextOptimisticMessageID("client-steer-1")
 	if err := session.Steer(ctx, "Steer this turn.", nil); err != nil {
 		t.Fatal(err)
 	}
 	var found bool
 	for _, entry := range session.Timeline() {
-		if entry.Item.Type == "user_message" && entry.Item.ClientMessageID == "client-steer-1" {
+		if entry.Item.Type == "user_message" && entry.Item.OptimisticMessageID == "client-steer-1" {
 			found = true
 		}
 	}
 	if !found {
-		t.Fatal("the steered message lost its clientMessageId")
+		t.Fatal("the steered message lost its optimisticMessageId")
 	}
 }
 

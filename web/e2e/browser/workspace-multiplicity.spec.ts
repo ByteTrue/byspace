@@ -3,13 +3,13 @@ import { gotoAppShell } from "../support/helpers/app";
 import { gotoWorkspace } from "../support/helpers/launcher";
 import {
   assertNewWorkspaceSidebarAndHeader,
-  connectNewWorkspaceDaemonClient,
+  connectNewWorkspaceDaemonConnection,
   openGlobalNewWorkspaceComposer,
   selectNewWorkspaceProject,
   selectWorkspaceIsolation,
   submitNewWorkspaceEmpty,
 } from "../support/helpers/new-workspace";
-import { seedWorkspace, type SeededWorkspace } from "../support/helpers/seed-client";
+import { seedWorkspace, type SeededWorkspace } from "../support/helpers/seed-connection";
 import { expectExplorerEntryVisible } from "../support/helpers/file-explorer";
 import { getServerId } from "../support/helpers/server-id";
 import { openFilesPanel } from "../support/helpers/workspace-tabs";
@@ -38,7 +38,7 @@ async function createWorkspaceViaUi(
     // touch, the isolation is implicitly local.
     isolation: "local" | "worktree" | null;
     previousWorkspaceId: string;
-    client: Awaited<ReturnType<typeof connectNewWorkspaceDaemonClient>>;
+    connection: Awaited<ReturnType<typeof connectNewWorkspaceDaemonConnection>>;
   },
 ): Promise<{ workspaceId: string; workspaceName: string; workspaceDirectory: string }> {
   await openGlobalNewWorkspaceComposer(page);
@@ -50,7 +50,7 @@ async function createWorkspaceViaUi(
 
   return assertNewWorkspaceSidebarAndHeader(page, {
     serverId: getServerId(),
-    client: input.client,
+    connection: input.connection,
     previousWorkspaceId: input.previousWorkspaceId,
     projectDisplayName: input.project.projectDisplayName,
     assertSidebarRow: false,
@@ -59,16 +59,16 @@ async function createWorkspaceViaUi(
 }
 
 test.describe("Workspace multiplicity creation flow", () => {
-  let client: Awaited<ReturnType<typeof connectNewWorkspaceDaemonClient>>;
+  let connection: Awaited<ReturnType<typeof connectNewWorkspaceDaemonConnection>>;
 
   test.describe.configure({ timeout: 240_000 });
 
   test.beforeEach(async () => {
-    client = await connectNewWorkspaceDaemonClient();
+    connection = await connectNewWorkspaceDaemonConnection();
   });
 
   test.afterEach(async () => {
-    await client?.close().catch(() => undefined);
+    await connection?.close().catch(() => undefined);
   });
 
   test("disables Local isolation and defaults to New worktree when a Git project has an active Local workspace", async ({
@@ -84,7 +84,7 @@ test.describe("Workspace multiplicity creation flow", () => {
         projectDisplayName: seeded.projectDisplayName,
       };
 
-      const duplicate = await seeded.client.createWorkspace({
+      const duplicate = await seeded.connection.createWorkspace({
         source: {
           kind: "directory",
           path: seeded.repoPath,
@@ -146,7 +146,7 @@ test.describe("Workspace multiplicity creation flow", () => {
         project,
         isolation: "worktree",
         previousWorkspaceId: seeded.workspaceId,
-        client,
+        connection,
       });
 
       // The worktree row appears, pointing at a directory distinct from the
@@ -157,12 +157,12 @@ test.describe("Workspace multiplicity creation flow", () => {
       expect(worktree.workspaceDirectory).not.toBe(seeded.workspaceDirectory);
 
       // The daemon descriptor confirms the worktree kind (○ row).
-      const descriptor = (await client.fetchWorkspaces()).entries.find(
+      const descriptor = (await connection.fetchWorkspaces()).entries.find(
         (entry) => entry.id === worktree.workspaceId,
       );
       expect(descriptor?.workspaceKind).toBe("worktree");
 
-      await client
+      await connection
         .archiveBySpaceWorktree({ worktreePath: worktree.workspaceDirectory })
         .catch(() => undefined);
     } finally {
@@ -179,7 +179,7 @@ test.describe("Workspace multiplicity creation flow", () => {
     try {
       const projectViewKey = projectEquivalenceViewKey(seeded.projectKey);
 
-      const duplicate = await seeded.client.createWorkspace({
+      const duplicate = await seeded.connection.createWorkspace({
         source: {
           kind: "directory",
           path: seeded.repoPath,
@@ -225,7 +225,7 @@ test.describe("Workspace multiplicity creation flow", () => {
       await expect(page).toHaveURL(/\/new(?:\?.*)?$/);
 
       const projectWorkspaces = (
-        await seeded.client.fetchWorkspaces({ filter: { projectId: seeded.projectId } })
+        await seeded.connection.fetchWorkspaces({ filter: { projectId: seeded.projectId } })
       ).entries;
       expect(projectWorkspaces.map((entry) => entry.id)).toEqual([seeded.workspaceId]);
     } finally {

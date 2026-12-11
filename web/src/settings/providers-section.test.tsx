@@ -169,7 +169,7 @@ vi.mock("@/hooks/use-daemon-config", () => ({
 
 vi.mock("@/runtime/host-runtime", () => ({
   useHostRuntimeIsConnected: () => true,
-  useHostRuntimeClient: () => null,
+  useHostRuntimeConnection: () => null,
 }));
 
 vi.mock("@/contexts/toast-context", () => ({
@@ -220,6 +220,14 @@ function makeConfig(providers: MutableDaemonConfig["providers"] = {}): MutableDa
     autoArchiveAfterMerge: false,
     idleRuntimeCleanup: true,
     appendSystemPrompt: "",
+    update: {
+      autoCheck: true,
+      autoDownload: true,
+      idleAutoRestart: true,
+      checkIntervalMinutes: 360,
+    },
+    keepAwake: "system",
+    startAtLogin: true,
   };
 }
 

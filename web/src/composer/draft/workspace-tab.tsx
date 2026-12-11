@@ -16,7 +16,7 @@ import { useAgentInputDraft } from "@/composer/draft/input-draft";
 
 import { useDraftAgentCreateFlow, type DraftCreateAttempt } from "@/composer/draft/create-flow";
 import { resolveTurnPresentation, TURN_LIVENESS_IDLE } from "@/timeline/turn-liveness";
-import { useHostRuntimeClient } from "@/runtime/host-runtime";
+import { useHostRuntimeConnection } from "@/runtime/host-runtime";
 import { buildWorkspaceDraftAgentConfig } from "@/screens/workspace/workspace-draft-agent-config";
 import { buildDraftStoreKey } from "@/stores/draft-keys";
 import { useCreateFlowStore } from "@/stores/create-flow-store";
@@ -34,7 +34,7 @@ import {
 } from "@/composer/draft/workspace-tab-core";
 import type { AgentCapabilityFlags } from "@/protocol/agent-types";
 import type { AgentSnapshotPayload } from "@/protocol/messages";
-import type { DaemonClient } from "@/client/daemon-client";
+import type { DaemonConnection } from "@/daemon/daemon-connection";
 import type { WorkspaceComposerAttachment } from "@/attachments/types";
 import {
   useDraftWorkspaceAttachmentScopeKey,
@@ -145,12 +145,12 @@ function resolveDraftModeId(input: {
 }
 
 async function submitDraftCreateRequest(input: {
-  attempt: { clientMessageId: string };
+  attempt: { optimisticMessageId: string };
   text: string;
   images?: UserMessageImageAttachment[];
   attachments?: unknown;
   cwd: string;
-  client: DaemonClient | null;
+  connection: DaemonConnection | null;
   workspaceDirectory: string | null;
   workspaceId: string | null;
   autoSubmitConfig: AutoSubmitConfig | null;
@@ -172,7 +172,7 @@ async function submitDraftCreateRequest(input: {
     images,
     attachments,
     cwd,
-    client,
+    connection,
     workspaceDirectory,
     workspaceId,
     autoSubmitConfig,
@@ -181,7 +181,7 @@ async function submitDraftCreateRequest(input: {
 
   invariant(workspaceDirectory, "Workspace directory is required");
   invariant(workspaceId, "Workspace id is required");
-  if (!client) {
+  if (!connection) {
     throw new Error(input.hostDisconnectedMessage);
   }
 
@@ -207,11 +207,11 @@ async function submitDraftCreateRequest(input: {
   });
 
   const attachmentsArray = Array.isArray(attachments) ? attachments : undefined;
-  const result = await requestWorkspaceDraftAgent(client, {
+  const result = await requestWorkspaceDraftAgent(connection, {
     config,
     workspaceId,
     text,
-    clientMessageId: attempt.clientMessageId,
+    optimisticMessageId: attempt.optimisticMessageId,
     ...(images ? { images } : {}),
     ...(attachmentsArray ? { attachments: attachmentsArray } : {}),
   });
@@ -365,7 +365,7 @@ export function WorkspaceDraftAgentTab({
   onOpenImportSheet,
 }: WorkspaceDraftAgentTabProps) {
   const { t } = useTranslation();
-  const client = useHostRuntimeClient(serverId);
+  const connection = useHostRuntimeConnection(serverId);
   const workspaceFields = useWorkspaceFields(serverId, workspaceId, (w) => ({
     workspaceDirectory: w.workspaceDirectory,
     id: w.id,
@@ -455,11 +455,11 @@ export function WorkspaceDraftAgentTab({
     if (!pendingAutoSubmit || !pendingCreateAttempt) {
       return null;
     }
-    if (pendingAutoSubmit.clientMessageId !== pendingCreateAttempt.clientMessageId) {
+    if (pendingAutoSubmit.optimisticMessageId !== pendingCreateAttempt.optimisticMessageId) {
       return null;
     }
     return {
-      clientMessageId: pendingCreateAttempt.clientMessageId,
+      optimisticMessageId: pendingCreateAttempt.optimisticMessageId,
       text: pendingCreateAttempt.text,
       timestamp: new Date(pendingCreateAttempt.timestamp),
       ...(pendingCreateAttempt.images && pendingCreateAttempt.images.length > 0
@@ -541,7 +541,7 @@ export function WorkspaceDraftAgentTab({
         composerState,
         autoSubmitConfig,
         workspaceDirectory: draftWorkingDirectory,
-        hasClient: Boolean(client),
+        hasConnection: Boolean(connection),
       });
     },
     onBeforeSubmit: async () => {
@@ -565,7 +565,7 @@ export function WorkspaceDraftAgentTab({
         images,
         attachments,
         cwd,
-        client,
+        connection,
         workspaceDirectory: draftWorkingDirectory,
         workspaceId: workspaceFields?.id ?? null,
         autoSubmitConfig,
@@ -618,7 +618,7 @@ export function WorkspaceDraftAgentTab({
     pendingAutoSubmit &&
     draftInput.isHydrated &&
     draftWorkingDirectory &&
-    client &&
+    connection &&
     !composerState.isModelLoading,
   );
   const autoSubmitKeyRef = useRef<string | null>(null);
@@ -638,7 +638,7 @@ export function WorkspaceDraftAgentTab({
     replaceDraftText("");
     setDraftAttachments([]);
     const preparedAttempt =
-      initialCreateAttempt?.clientMessageId === submission.clientMessageId
+      initialCreateAttempt?.optimisticMessageId === submission.optimisticMessageId
         ? initialCreateAttempt
         : null;
     const createPromise = preparedAttempt

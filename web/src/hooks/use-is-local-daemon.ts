@@ -3,20 +3,6 @@ import { normalizeEndpoint } from "@/protocol/daemon-endpoints";
 import { useHosts, useHostRegistryLoaded } from "@/runtime/host-runtime";
 import type { HostProfile } from "@/types/host-connection";
 
-export function browserOriginHost(): string | null {
-  if (typeof window === "undefined") return null;
-  const host = window.location?.host?.trim();
-  if (!host) return null;
-  // Default ports (https :443, http :80) are omitted from location.host, but
-  // parseHostPort requires an explicit host:port and throws otherwise. Re-attach
-  // the implied port so a default-port origin stays comparable instead of
-  // crashing the render tree.
-  const port = window.location?.port;
-  if (port) return normalizeEndpoint(host);
-  const defaultPort = window.location?.protocol === "https:" ? 443 : 80;
-  return normalizeEndpoint(`${host}:${defaultPort}`);
-}
-
 /**
  * Whether a directTcp endpoint addresses the machine the app device runs on:
  * loopback literals only (localhost, 127.0.0.1, 0.0.0.0, ::1, ::) via the
@@ -63,36 +49,4 @@ export function useLocalDaemonServerIdState(): LocalDaemonServerIdState {
   const serverId = useLocalDaemonServerId();
   if (!loaded) return { status: "loading" };
   return { status: "resolved", serverId };
-}
-
-/**
- * "The daemon serving this page" — the host whose directTcp endpoint equals the
- * browser origin. Only for decisions about the page itself (updating that
- * daemon restarts it and kills the page); never for machine-capability gating
- * (issue 057/058).
- */
-function useServingDaemonServerId(): string | null {
-  const hosts = useHosts();
-  return useMemo(() => {
-    const origin = browserOriginHost();
-    if (!origin) return null;
-    const match = hosts.find((host) =>
-      host.connections.some(
-        (connection) =>
-          connection.type === "directTcp" && normalizeEndpoint(connection.endpoint) === origin,
-      ),
-    );
-    return match?.serverId ?? null;
-  }, [hosts]);
-}
-
-export function useIsServingDaemon(serverId: string): boolean {
-  const normalizedServerId = serverId.trim();
-  const servingServerId = useServingDaemonServerId();
-
-  if (servingServerId === null || normalizedServerId.length === 0) {
-    return false;
-  }
-
-  return servingServerId === normalizedServerId;
 }

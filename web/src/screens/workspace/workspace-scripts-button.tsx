@@ -323,15 +323,15 @@ export function WorkspaceScriptsButton({
   const toast = useToast();
   const [open, setOpen] = useState(false);
   const closePanel = useCallback(() => setOpen(false), []);
-  const client = useSessionStore((state) => state.sessions[serverId]?.client ?? null);
+  const connection = useSessionStore((state) => state.sessions[serverId]?.connection ?? null);
   const activeConnection = useHostRuntimeSnapshot(serverId)?.activeConnection ?? null;
   const liveTerminalIdSet = useMemo(() => new Set(liveTerminalIds), [liveTerminalIds]);
   const pendingRestartRef = useRef<Set<string>>(new Set());
 
   const startScriptMutation = useMutation({
     mutationFn: async (scriptName: string) => {
-      if (!client) throw new Error(t("common.errors.daemonClientUnavailable"));
-      const result = await client.startWorkspaceScript(workspaceId, scriptName);
+      if (!connection) throw new Error(t("common.errors.daemonConnectionUnavailable"));
+      const result = await connection.startWorkspaceScript(workspaceId, scriptName);
       if (result.error) throw new Error(result.error);
       return result;
     },
@@ -351,10 +351,10 @@ export function WorkspaceScriptsButton({
 
   const stopScriptMutation = useMutation({
     mutationFn: async (scriptName: string) => {
-      if (!client) throw new Error(t("common.errors.daemonClientUnavailable"));
+      if (!connection) throw new Error(t("common.errors.daemonConnectionUnavailable"));
       const terminalId = scripts.find((s) => s.scriptName === scriptName)?.terminalId;
       if (!terminalId) throw new Error(t("workspace.scripts.states.stopFailed", { scriptName }));
-      const result = await client.killTerminal(terminalId);
+      const result = await connection.killTerminal(terminalId);
       if (!result.success)
         throw new Error(t("workspace.scripts.states.stopFailed", { scriptName }));
     },

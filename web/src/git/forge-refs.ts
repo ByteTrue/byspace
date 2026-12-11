@@ -1,7 +1,7 @@
 import { FORGE_DEFINITIONS } from "@/protocol/forge-manifest";
 import { normalizeHost, parseGitRemoteLocation } from "@/protocol/git-remote";
-import type { ForgeReferencePath } from "@/git/client-forge-module";
-import { CLIENT_FORGE_LOGIC_MODULES } from "@/git/forges";
+import type { ForgeReferencePath } from "@/git/app-forge-module";
+import { APP_FORGE_LOGIC_MODULES } from "@/git/forges";
 
 export interface ForgeRef {
   kind: ForgeReferencePath["kind"];
@@ -117,7 +117,7 @@ function decodePathname(pathname: string): string | null {
 function registeredReferencePaths(
   forgeIds: ReadonlySet<string> | null,
 ): readonly ForgeReferencePath[] {
-  return CLIENT_FORGE_LOGIC_MODULES.flatMap((module) =>
+  return APP_FORGE_LOGIC_MODULES.flatMap((module) =>
     !forgeIds || forgeIds.has(module.id) ? (module.urlGrammar?.referencePaths ?? []) : [],
   );
 }

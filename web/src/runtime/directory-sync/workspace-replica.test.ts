@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import type { DaemonClient } from "@/client/daemon-client";
+import type { DaemonConnection } from "@/daemon/daemon-connection";
 import type { WorkspaceDescriptorPayload } from "@/protocol/messages";
 import {
   normalizeProjectDescriptor,
@@ -34,7 +34,7 @@ function workspace(id: string, projectId = "project"): WorkspaceDescriptorPayloa
 it("commits workspace and project-parent state with filtered removals", () => {
   const serverId = "workspace-replica";
   const store = useSessionStore.getState();
-  store.initializeSession(serverId, null as unknown as DaemonClient);
+  store.initializeSession(serverId, null as unknown as DaemonConnection);
   const replica = new WorkspaceDirectoryReplica(serverId);
   const empty = normalizeProjectDescriptor({
     projectId: "empty",
@@ -62,7 +62,7 @@ it("commits workspace and project-parent state with filtered removals", () => {
 it("commits the authoritative snapshot before buffered project updates", () => {
   const serverId = "project-update-replica";
   const store = useSessionStore.getState();
-  store.initializeSession(serverId, null as unknown as DaemonClient);
+  store.initializeSession(serverId, null as unknown as DaemonConnection);
   const replica = new WorkspaceDirectoryReplica(serverId);
   const attachedMain = normalizeWorkspaceDescriptor(workspace("attached-main", "attached"));
   const attachedFeature = normalizeWorkspaceDescriptor(workspace("attached-feature", "attached"));
@@ -155,7 +155,7 @@ it("commits the authoritative snapshot before buffered project updates", () => {
 it("preserves unchanged project identity when another project changes", () => {
   const serverId = "project-identity";
   const store = useSessionStore.getState();
-  store.initializeSession(serverId, null as unknown as DaemonClient);
+  store.initializeSession(serverId, null as unknown as DaemonConnection);
   const replica = new WorkspaceDirectoryReplica(serverId);
   const first = normalizeProjectDescriptor({
     projectId: "first",
@@ -201,7 +201,7 @@ it("preserves unchanged project identity when another project changes", () => {
 it("does not invent a null-key project from a workspace update", () => {
   const serverId = "workspace-before-project-update";
   const store = useSessionStore.getState();
-  store.initializeSession(serverId, null as unknown as DaemonClient);
+  store.initializeSession(serverId, null as unknown as DaemonConnection);
   const replica = new WorkspaceDirectoryReplica(serverId);
 
   replica.applyDelta({ kind: "upsert", workspace: workspace("main", "fresh-project") });
@@ -216,7 +216,7 @@ it("does not restore a targeted cached workspace while its archive is pending", 
   const serverId = "cached-workspace-during-archive";
   const workspaceId = "archived-workspace";
   const store = useSessionStore.getState();
-  store.initializeSession(serverId, null as unknown as DaemonClient);
+  store.initializeSession(serverId, null as unknown as DaemonConnection);
   const replica = new WorkspaceDirectoryReplica(serverId);
   markWorkspaceArchivePending({ serverId, workspaceId });
 

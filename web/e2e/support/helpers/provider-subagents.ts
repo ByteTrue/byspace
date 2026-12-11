@@ -94,7 +94,7 @@ export async function expectNestedProviderSubagentOwnership(
 }
 
 export async function reopenNestedProviderSession(handle: AgentHandle): Promise<void> {
-  await handle.client.refreshAgent(handle.agentId);
+  await handle.connection.refreshAgent(handle.agentId);
   await handle.page.reload();
   await handle.page.getByTestId(`workspace-tab-agent_${handle.agentId}`).first().click();
   await expect(handle.page.getByText("ROOT_DONE", { exact: true }).last()).toBeVisible();

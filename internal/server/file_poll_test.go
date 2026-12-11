@@ -28,7 +28,7 @@ func TestFileSubscriptionUsesStampToSkipReads(t *testing.T) {
 
 	sink := &recordingSink{}
 	srv.mu.Lock()
-	srv.clients[sink] = true
+	srv.connections[sink] = true
 	srv.fileSubs["sub1"] = fileSubscription{
 		id: "sub1", sink: sink, cwd: tmp, path: "watched.txt",
 	}

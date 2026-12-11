@@ -3,7 +3,7 @@
 // Converted from the Expo file by archive/expo-app:web/scripts/port/file-pane.py; edit it directly.
 import { Button } from "@/ui/button";
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import type { DaemonClient } from "@/client/daemon-client";
+import type { DaemonConnection } from "@/daemon/daemon-connection";
 import { useTranslation } from "react-i18next";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { useSessionStore, type ExplorerFile } from "@/stores/session-store";
@@ -225,7 +225,7 @@ export function FilePane({
   const isMobile = useIsCompactFormFactor();
   const [previewMode, setPreviewMode] = useState<"preview" | "source">("preview");
 
-  const client = useSessionStore((state) => state.sessions[serverId]?.client ?? null);
+  const connection = useSessionStore((state) => state.sessions[serverId]?.connection ?? null);
   const normalizedWorkspaceRoot = useMemo(() => workspaceRoot.trim(), [workspaceRoot]);
   const normalizedFilePath = useMemo(() => trimNonEmpty(location.path), [location.path]);
   const readTarget = useMemo(
@@ -245,12 +245,12 @@ export function FilePane({
   const isActive = useRetainedPanelActive();
   const isAppVisible = useAppActivelyVisible();
   const enabled = isFileQueryEnabled({
-    hasReadTarget: Boolean(client && readTarget),
+    hasReadTarget: Boolean(connection && readTarget),
     isTabActive: isActive,
     isAppVisible,
   });
   const liveFile = useLiveFile({
-    client,
+    connection,
     cwd: readTarget?.cwd ?? null,
     path: readTarget?.path ?? null,
     enabled,
@@ -281,7 +281,7 @@ export function FilePane({
   return (
     <FilePanePresentation
       serverId={serverId}
-      client={client}
+      connection={connection}
       readTarget={readTarget}
       preview={preview}
       liveFile={liveFile.model}
@@ -314,7 +314,7 @@ function isEditableTextFile(preview: ExplorerFile | null): boolean {
 
 function FilePanePresentation({
   serverId,
-  client,
+  connection,
   readTarget,
   preview,
   liveFile,
@@ -335,7 +335,7 @@ function FilePanePresentation({
   imagePreviewUri,
 }: {
   serverId: string;
-  client: DaemonClient | null;
+  connection: DaemonConnection | null;
   readTarget: { cwd: string; path: string } | null;
   preview: ExplorerFile | null;
   liveFile: LiveFileModel;
@@ -355,7 +355,7 @@ function FilePanePresentation({
   navigationRevision: number;
   imagePreviewUri: string | null;
 }) {
-  if (!client && readTarget) {
+  if (!connection && readTarget) {
     return (
       <div className="flex min-h-0 flex-1 flex-col bg-background" data-testid="workspace-file-pane">
         <div className={CENTER_STATE}>
@@ -365,11 +365,11 @@ function FilePanePresentation({
     );
   }
 
-  if (editable && client && readTarget && preview?.kind === "text") {
+  if (editable && connection && readTarget && preview?.kind === "text") {
     return (
       <EditableFilePane
         key={`${serverId}:${readTarget.cwd}:${readTarget.path}`}
-        client={client}
+        connection={connection}
         cwd={readTarget.cwd}
         path={readTarget.path}
         preview={preview as TextExplorerFile}
@@ -435,7 +435,7 @@ function FilePanePresentation({
 }
 
 function EditableFilePane({
-  client,
+  connection,
   cwd,
   path,
   preview,
@@ -450,7 +450,7 @@ function EditableFilePane({
   location,
   navigationRevision,
 }: {
-  client: DaemonClient;
+  connection: DaemonConnection;
   cwd: string;
   path: string;
   preview: TextExplorerFile;
@@ -472,10 +472,10 @@ function EditableFilePane({
   const session = useMemo(
     () => ({
       write(input: { content: string; expectedModifiedAt: string; expectedRevision?: string }) {
-        return client.writeFile({ cwd, path, ...input });
+        return connection.writeFile({ cwd, path, ...input });
       },
     }),
-    [client, cwd, path],
+    [connection, cwd, path],
   );
   const [model] = useState(() => {
     return new FileEditorModel({

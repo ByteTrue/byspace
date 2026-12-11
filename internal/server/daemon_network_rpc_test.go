@@ -39,7 +39,7 @@ func TestSetDaemonConfigTogglesLANThroughDaemonListen(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer ws.CloseNow()
-	_ = ws.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","clientId":"cli_network","protocolVersion":1}`))
+	_ = ws.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","connectionId":"cli_network","protocolVersion":1}`))
 	_ = readUntilSessionType(t, ctx, ws, "status", "server_info")
 
 	patch := func(config map[string]any) map[string]any {

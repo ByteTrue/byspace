@@ -5,7 +5,7 @@ import {
   expectNewWorkspaceProjectSelected,
   openGlobalNewWorkspaceComposer,
 } from "../support/helpers/new-workspace";
-import { seedWorkspace } from "../support/helpers/seed-client";
+import { seedWorkspace } from "../support/helpers/seed-connection";
 import { getServerId } from "../support/helpers/server-id";
 import { pinnedSidebar } from "../support/helpers/sidebar-chrome";
 
@@ -52,7 +52,7 @@ function readSessionMessage(
 const PIN_REJECTION_MESSAGE = "Pin rejected by test.";
 
 interface PinRpcGate {
-  /** Pin requests the client has sent so far. */
+  /** Pin requests the connection has sent so far. */
   sentCount(): number;
 }
 
@@ -107,7 +107,7 @@ async function installPinRpcGate(
       try {
         ws.send(message);
       } catch {
-        // client socket already closed
+        // connection socket already closed
       }
     });
   });

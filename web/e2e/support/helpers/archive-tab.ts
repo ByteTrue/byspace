@@ -31,10 +31,10 @@ function buildSeededStoragePayload() {
   };
 }
 
-/** The slice of a daemon client `createIdleAgent` needs: spawn an agent and await
- * its idle upsert. The shared seed client satisfies it, so a spec can seed an
- * idle agent from the same client it uses for everything else. */
-export interface IdleAgentSeedClient {
+/** The slice of a daemon connection `createIdleAgent` needs: spawn an agent and await
+ * its idle upsert. The shared seed connection satisfies it, so a spec can seed an
+ * idle agent from the same connection it uses for everything else. */
+export interface IdleAgentSeedConnection {
   createAgent(options: {
     provider: string;
     model: string;
@@ -52,7 +52,7 @@ export interface IdleAgentSeedClient {
 }
 
 async function seedIdleAgent(
-  client: IdleAgentSeedClient,
+  connection: IdleAgentSeedConnection,
   input: { cwd: string; workspaceId: string; title: string },
   provider: {
     provider: string;
@@ -61,13 +61,13 @@ async function seedIdleAgent(
     featureValues?: Record<string, unknown>;
   },
 ): Promise<ArchiveTabAgent> {
-  const created = await client.createAgent({
+  const created = await connection.createAgent({
     ...provider,
     cwd: input.cwd,
     workspaceId: input.workspaceId,
     title: input.title,
   });
-  const snapshot = await client.waitForAgentUpsert(
+  const snapshot = await connection.waitForAgentUpsert(
     created.id,
     (agent) => agent.status === "idle",
     30_000,
@@ -84,10 +84,10 @@ async function seedIdleAgent(
 }
 
 export async function createIdleAgent(
-  client: IdleAgentSeedClient,
+  connection: IdleAgentSeedConnection,
   input: { cwd: string; workspaceId: string; title: string },
 ): Promise<ArchiveTabAgent> {
-  return seedIdleAgent(client, input, {
+  return seedIdleAgent(connection, input, {
     provider: "opencode",
     model: "opencode/gpt-5-nano",
     // OpenCode has no "bypassPermissions" mode (that's Claude's). Use build with
@@ -99,10 +99,10 @@ export async function createIdleAgent(
 }
 
 export async function createMockIdleAgent(
-  client: IdleAgentSeedClient,
+  connection: IdleAgentSeedConnection,
   input: { cwd: string; workspaceId: string; title: string },
 ): Promise<ArchiveTabAgent> {
-  return seedIdleAgent(client, input, {
+  return seedIdleAgent(connection, input, {
     provider: "mock",
     model: "e2e-fast-stream",
     modeId: "load-test",
@@ -110,21 +110,21 @@ export async function createMockIdleAgent(
 }
 
 export async function archiveAgentFromDaemon(
-  client: { archiveAgent(agentId: string): Promise<{ archivedAt: string }> },
+  connection: { archiveAgent(agentId: string): Promise<{ archivedAt: string }> },
   agentId: string,
 ): Promise<void> {
-  await client.archiveAgent(agentId);
+  await connection.archiveAgent(agentId);
 }
 
 export async function fetchAgentArchivedAt(
-  client: {
+  connection: {
     fetchAgent(options: {
       agentId: string;
     }): Promise<{ agent: { archivedAt?: string | null } } | null>;
   },
   agentId: string,
 ): Promise<string | null> {
-  const result = await client.fetchAgent({ agentId });
+  const result = await connection.fetchAgent({ agentId });
   return result?.agent.archivedAt ?? null;
 }
 

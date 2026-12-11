@@ -1,4 +1,4 @@
-import type { DaemonClient } from "@/client/daemon-client";
+import type { DaemonConnection } from "@/daemon/daemon-connection";
 import type {
   ProjectGithubCloneProtocol,
   ProjectAddResponse,
@@ -42,7 +42,7 @@ export interface OpenProjectDirectlyInput {
   serverId: string;
   projectPath: string;
   isConnected: boolean;
-  client: Pick<DaemonClient, "addProject"> | null;
+  connection: Pick<DaemonConnection, "addProject"> | null;
   upsertProject: (serverId: string, project: ProjectDescriptor) => void;
   setHasHydratedWorkspaces: (serverId: string, hydrated: boolean) => void;
 }
@@ -73,7 +73,7 @@ export interface CloneGithubProjectDirectlyInput extends ProjectRegistrationCall
   repo: string;
   targetDirectory: string;
   cloneProtocol?: ProjectGithubCloneProtocol;
-  client: Pick<DaemonClient, "cloneGithubProject"> | null;
+  connection: Pick<DaemonConnection, "cloneGithubProject"> | null;
 }
 
 export async function openProjectDirectly(
@@ -81,11 +81,11 @@ export async function openProjectDirectly(
 ): Promise<OpenProjectResult> {
   const normalizedServerId = input.serverId.trim();
   const trimmedPath = input.projectPath.trim();
-  if (!normalizedServerId || !trimmedPath || !input.client || !input.isConnected) {
+  if (!normalizedServerId || !trimmedPath || !input.connection || !input.isConnected) {
     return { ok: false, errorCode: null, error: null };
   }
 
-  const payload = await input.client.addProject(trimmedPath);
+  const payload = await input.connection.addProject(trimmedPath);
   if (payload.error || !payload.project) {
     return {
       ok: false,
@@ -115,13 +115,13 @@ export async function cloneGithubProjectDirectly(
     !normalizedServerId ||
     !trimmedRepo ||
     !trimmedTargetDirectory ||
-    !input.client ||
+    !input.connection ||
     !input.isConnected
   ) {
     return { ok: false, errorCode: null, error: null };
   }
 
-  const payload = await input.client.cloneGithubProject({
+  const payload = await input.connection.cloneGithubProject({
     repo: trimmedRepo,
     targetDirectory: trimmedTargetDirectory,
     ...(input.cloneProtocol ? { cloneProtocol: input.cloneProtocol } : {}),

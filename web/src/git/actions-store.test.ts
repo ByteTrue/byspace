@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { DaemonClient } from "@/client/daemon-client";
+import type { DaemonConnection } from "@/daemon/daemon-connection";
 import { queryClient as appQueryClient } from "@/data/query-client";
 import { useSessionStore } from "@/stores/session-store";
 import {
@@ -45,7 +45,7 @@ describe("checkout-git-actions-store", () => {
 
   it("shares pending state per checkout and de-dupes in-flight calls", async () => {
     const deferred = createDeferred<unknown>();
-    const client = {
+    const connection = {
       checkoutCommit: vi.fn(() => deferred.promise),
     };
 
@@ -53,7 +53,7 @@ describe("checkout-git-actions-store", () => {
       ...state,
       sessions: {
         ...state.sessions,
-        [serverId]: { client } as unknown as (typeof state.sessions)[string],
+        [serverId]: { connection } as unknown as (typeof state.sessions)[string],
       },
     }));
 
@@ -75,7 +75,7 @@ describe("checkout-git-actions-store", () => {
 
   it("runs pull then push sequentially for pull-and-push", async () => {
     const order: string[] = [];
-    const client = {
+    const connection = {
       checkoutPull: vi.fn(async () => {
         order.push("pull");
         return {};
@@ -89,7 +89,7 @@ describe("checkout-git-actions-store", () => {
       ...state,
       sessions: {
         ...state.sessions,
-        [serverId]: { client } as unknown as (typeof state.sessions)[string],
+        [serverId]: { connection } as unknown as (typeof state.sessions)[string],
       },
     }));
 
@@ -102,7 +102,7 @@ describe("checkout-git-actions-store", () => {
   });
 
   it("does not push when pull fails for pull-and-push", async () => {
-    const client = {
+    const connection = {
       checkoutPull: vi.fn(async () => ({ error: { message: "pull conflict" } })),
       checkoutPush: vi.fn(async () => ({})),
     };
@@ -110,7 +110,7 @@ describe("checkout-git-actions-store", () => {
       ...state,
       sessions: {
         ...state.sessions,
-        [serverId]: { client } as unknown as (typeof state.sessions)[string],
+        [serverId]: { connection } as unknown as (typeof state.sessions)[string],
       },
     }));
 
@@ -123,7 +123,7 @@ describe("checkout-git-actions-store", () => {
   });
 
   it("surfaces push errors from pull-and-push after a successful pull", async () => {
-    const client = {
+    const connection = {
       checkoutPull: vi.fn(async () => ({})),
       checkoutPush: vi.fn(async () => ({ error: { message: "push rejected" } })),
     };
@@ -131,7 +131,7 @@ describe("checkout-git-actions-store", () => {
       ...state,
       sessions: {
         ...state.sessions,
-        [serverId]: { client } as unknown as (typeof state.sessions)[string],
+        [serverId]: { connection } as unknown as (typeof state.sessions)[string],
       },
     }));
 
@@ -144,34 +144,34 @@ describe("checkout-git-actions-store", () => {
   });
 
   it("refreshes git and GitHub state and reports success", async () => {
-    const client = {
+    const connection = {
       checkoutRefresh: vi.fn(async () => ({ success: true, error: null })),
     };
     useSessionStore.setState((state) => ({
       ...state,
       sessions: {
         ...state.sessions,
-        [serverId]: { client } as unknown as (typeof state.sessions)[string],
+        [serverId]: { connection } as unknown as (typeof state.sessions)[string],
       },
     }));
 
     await useCheckoutGitActionsStore.getState().refresh({ serverId, cwd });
 
-    expect(client.checkoutRefresh).toHaveBeenCalledWith(cwd);
+    expect(connection.checkoutRefresh).toHaveBeenCalledWith(cwd);
     expect(
       useCheckoutGitActionsStore.getState().getStatus({ serverId, cwd, actionId: "refresh" }),
     ).toBe("success");
   });
 
   it("surfaces a refresh error and returns to idle", async () => {
-    const client = {
+    const connection = {
       checkoutRefresh: vi.fn(async () => ({ error: { message: "not a git repository" } })),
     };
     useSessionStore.setState((state) => ({
       ...state,
       sessions: {
         ...state.sessions,
-        [serverId]: { client } as unknown as (typeof state.sessions)[string],
+        [serverId]: { connection } as unknown as (typeof state.sessions)[string],
       },
     }));
 
@@ -185,12 +185,12 @@ describe("checkout-git-actions-store", () => {
 
   it("discards selected paths through the shared checkout action workflow", async () => {
     const checkoutDiscardChanges = vi.fn(async () => ({ success: true, error: null }));
-    const client = { checkoutDiscardChanges };
+    const connection = { checkoutDiscardChanges };
     useSessionStore.setState((state) => ({
       ...state,
       sessions: {
         ...state.sessions,
-        [serverId]: { client } as unknown as (typeof state.sessions)[string],
+        [serverId]: { connection } as unknown as (typeof state.sessions)[string],
       },
     }));
 
@@ -217,8 +217,10 @@ describe("checkout-git-actions-store", () => {
         success: true,
         error: null,
       }));
-      const client = { checkoutForgeSetAutoMerge: setAutoMerge };
-      useSessionStore.getState().initializeSession(serverId, client as unknown as DaemonClient);
+      const connection = { checkoutForgeSetAutoMerge: setAutoMerge };
+      useSessionStore
+        .getState()
+        .initializeSession(serverId, connection as unknown as DaemonConnection);
       useSessionStore.getState().updateSessionServerInfo(serverId, {
         serverId,
         hostname: null,
@@ -243,8 +245,10 @@ describe("checkout-git-actions-store", () => {
       success: true,
       error: null,
     }));
-    const client = { checkoutForgeSetAutoMerge: setAutoMerge };
-    useSessionStore.getState().initializeSession(serverId, client as unknown as DaemonClient);
+    const connection = { checkoutForgeSetAutoMerge: setAutoMerge };
+    useSessionStore
+      .getState()
+      .initializeSession(serverId, connection as unknown as DaemonConnection);
     useSessionStore.getState().updateSessionServerInfo(serverId, {
       serverId,
       hostname: null,

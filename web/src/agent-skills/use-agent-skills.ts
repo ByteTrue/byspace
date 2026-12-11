@@ -9,13 +9,13 @@ import type {
 } from "@/protocol/messages";
 import { useToast } from "@/contexts/toast-context";
 import { useFetchQuery } from "@/data/query";
-import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
+import { useHostRuntimeConnection, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 
 export function useAgentSkills(serverId: string) {
   const { t } = useTranslation();
   const toast = useToast();
   const queryClient = useQueryClient();
-  const client = useHostRuntimeClient(serverId);
+  const connection = useHostRuntimeConnection(serverId);
   const connected = useHostRuntimeIsConnected(serverId);
   const queryKey = useMemo(() => ["host", serverId, "agent-skills"] as const, [serverId]);
   const reportedQueryError = useRef<Error | null>(null);
@@ -29,10 +29,10 @@ export function useAgentSkills(serverId: string) {
   const query = useFetchQuery<AgentSkillsStatus, Error>({
     queryKey,
     queryFn: () => {
-      if (!client) throw new Error(t("settings.host.skills.unavailable"));
-      return client.getAgentSkillsStatus();
+      if (!connection) throw new Error(t("settings.host.skills.unavailable"));
+      return connection.getAgentSkillsStatus();
     },
-    enabled: client !== null,
+    enabled: connection !== null,
     retry: false,
     dataShape: "value",
     staleTimeMs: 0,
@@ -48,16 +48,16 @@ export function useAgentSkills(serverId: string) {
   );
   const reconcile = useMutation({
     mutationFn: async () => {
-      if (!client) throw new Error(t("settings.host.skills.unavailable"));
-      return client.reconcileAgentSkills();
+      if (!connection) throw new Error(t("settings.host.skills.unavailable"));
+      return connection.reconcileAgentSkills();
     },
     onSuccess: setStatus,
     onError: (error: Error) => report(t("settings.host.skills.updateFailed"), error),
   });
   const uninstall = useMutation({
     mutationFn: async () => {
-      if (!client) throw new Error(t("settings.host.skills.unavailable"));
-      return client.uninstallAgentSkills();
+      if (!connection) throw new Error(t("settings.host.skills.unavailable"));
+      return connection.uninstallAgentSkills();
     },
     onSuccess: setStatus,
     onError: (error: Error) => report(t("settings.host.skills.uninstallFailed"), error),
@@ -72,8 +72,8 @@ export function useAgentSkills(serverId: string) {
     }
   >({
     mutationFn: async ({ selection, targets, confirmedRemovals }) => {
-      if (!client) throw new Error(t("settings.host.skills.unavailable"));
-      return client.saveAgentSkillsSelection(selection, targets, confirmedRemovals);
+      if (!connection) throw new Error(t("settings.host.skills.unavailable"));
+      return connection.saveAgentSkillsSelection(selection, targets, confirmedRemovals);
     },
     onSuccess: setStatus,
     onError: (error) => report(t("settings.host.skills.saveSelectionFailed"), error),

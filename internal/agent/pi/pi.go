@@ -158,17 +158,17 @@ type piTreeEntryCapture struct {
 type Session struct {
 	proc *jsonl.Process
 
-	mu                  sync.Mutex
-	status              string // "idle" | "running" | "error" | "closed"
-	lastError           string
-	turnCounter         int
-	streamSeq           int
-	activeTurnID        string
-	turnToken           string
-	turnStartedAt       string
-	activeMessageID     string
-	nextClientMessageID string
-	streamedInTurn      bool
+	mu                      sync.Mutex
+	status                  string // "idle" | "running" | "error" | "closed"
+	lastError               string
+	turnCounter             int
+	streamSeq               int
+	activeTurnID            string
+	turnToken               string
+	turnStartedAt           string
+	activeMessageID         string
+	nextOptimisticMessageID string
+	streamedInTurn          bool
 	// turnError is the failure carried by the last assistant message of the running turn, if any.
 	turnError          string
 	abortRequested     bool
@@ -959,10 +959,10 @@ func (s *Session) LastAssistantText() string {
 	return ""
 }
 
-// SetNextClientMessageID records the client-supplied message ID for deduplicating the next user prompt.
-func (s *Session) SetNextClientMessageID(id string) {
+// SetNextOptimisticMessageID records the optimistic identity the connection supplied for the next user prompt.
+func (s *Session) SetNextOptimisticMessageID(id string) {
 	s.mu.Lock()
-	s.nextClientMessageID = strings.TrimSpace(id)
+	s.nextOptimisticMessageID = strings.TrimSpace(id)
 	s.mu.Unlock()
 }
 
@@ -998,17 +998,17 @@ func (s *Session) Prompt(ctx context.Context, message string, images []ImageCont
 	requestID := s.proc.NextRequestID()
 	s.pendingPromptID = requestID
 
-	clientMsgID := s.nextClientMessageID
-	s.nextClientMessageID = ""
-	msgID := clientMsgID
+	optimisticMsgID := s.nextOptimisticMessageID
+	s.nextOptimisticMessageID = ""
+	msgID := optimisticMsgID
 	if msgID == "" {
 		msgID = fmt.Sprintf("user_%d_%d", s.turnCounter, len(s.timeline)+1)
 	}
 	userItem := TimelineItem{
-		Type:            "user_message",
-		Text:            message,
-		MessageID:       msgID,
-		ClientMessageID: clientMsgID,
+		Type:                "user_message",
+		Text:                message,
+		MessageID:           msgID,
+		OptimisticMessageID: optimisticMsgID,
 	}
 	idx := s.appendItemLocked(userItem)
 	seq := s.timeline[idx].SeqEnd

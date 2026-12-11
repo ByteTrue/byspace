@@ -1,6 +1,6 @@
 import type { AgentSessionConfig } from "@/protocol/agent-types";
 import type { AgentSnapshotPayload, CreateAgentRequestMessage } from "@/protocol/messages";
-import type { DaemonClient } from "@/client/daemon-client";
+import type { DaemonConnection } from "@/daemon/daemon-connection";
 import { encodeImages } from "@/attachments/encode-images";
 import { enforceImageWireBudget } from "@/composer/attachments/image-wire-budget";
 import type { UserMessageImageAttachment } from "@/types/stream";
@@ -9,7 +9,7 @@ export interface WorkspaceDraftAgentRequest {
   workspaceId: string;
   config: AgentSessionConfig;
   text: string;
-  clientMessageId: string;
+  optimisticMessageId: string;
   images?: UserMessageImageAttachment[];
   attachments?: CreateAgentRequestMessage["attachments"];
 }
@@ -19,21 +19,21 @@ export interface WorkspaceDraftAgentRequest {
  * after the user has already navigated away and no draft tab will ever mount.
  */
 export async function requestWorkspaceDraftAgent(
-  client: DaemonClient,
+  connection: DaemonConnection,
   request: WorkspaceDraftAgentRequest,
 ): Promise<AgentSnapshotPayload> {
   const encoded = await encodeImages(request.images);
   const budgeted = await enforceImageWireBudget({
-    client,
+    connection,
     text: request.text,
     images: encoded ?? [],
     attachments: request.attachments ?? [],
     fileNames: (request.images ?? []).map((metadata) => metadata.fileName),
   });
-  return await client.createAgent({
+  return await connection.createAgent({
     config: request.config,
     workspaceId: request.workspaceId,
-    clientMessageId: request.clientMessageId,
+    optimisticMessageId: request.optimisticMessageId,
     ...(request.text || budgeted.images.length > 0 || budgeted.attachments.length > 0
       ? { initialPrompt: request.text }
       : {}),

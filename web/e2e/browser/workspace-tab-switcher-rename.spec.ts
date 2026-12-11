@@ -2,12 +2,15 @@ import { randomUUID } from "node:crypto";
 import { test, expect } from "../support/fixtures";
 import { openAgentRoute, seedMockAgentWorkspace } from "../support/helpers/mock-agent";
 import { renameModalInput, renameModalSubmit } from "../support/helpers/rename";
-import type { SeedDaemonClient } from "../support/helpers/seed-client";
+import type { SeedDaemonConnection } from "../support/helpers/seed-connection";
 
 const MOBILE_VIEWPORT = { width: 390, height: 844 };
 
-async function fetchAgentTitle(client: SeedDaemonClient, agentId: string): Promise<string | null> {
-  const result = await client.fetchAgents({ scope: "active" });
+async function fetchAgentTitle(
+  connection: SeedDaemonConnection,
+  agentId: string,
+): Promise<string | null> {
+  const result = await connection.fetchAgents({ scope: "active" });
   return result.entries.find((entry) => entry.agent.id === agentId)?.agent.title ?? null;
 }
 
@@ -64,7 +67,7 @@ test.describe("Workspace session rename (compact tab switcher)", () => {
       await expect(page.getByTestId("workspace-tab-switcher-trigger")).toContainText(renamed, {
         timeout: 15_000,
       });
-      await expect.poll(() => fetchAgentTitle(session.client, session.agentId)).toBe(renamed);
+      await expect.poll(() => fetchAgentTitle(session.connection, session.agentId)).toBe(renamed);
     } finally {
       await session.cleanup();
     }

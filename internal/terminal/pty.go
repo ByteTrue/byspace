@@ -44,6 +44,7 @@ type Session struct {
 	// terminal at all.
 	ptmx          pty.Pty
 	revision      int64
+	lastOutputAt  time.Time
 	activityState string // "idle" | "working"
 	// attentionReason marks why a terminal wants attention. "finished" is set when a working
 	// agent goes idle, which is what the sidebar's rollup shows; without it a long task that
@@ -283,6 +284,7 @@ func (s *Session) publishOutput(chunk []byte) {
 	s.mu.Lock()
 	s.revision++
 	rev := s.revision
+	s.lastOutputAt = time.Now()
 	s.backlog.Append(rev, string(chunk))
 	subs := make([]func(OutputEvent), 0, len(s.subscribers))
 	for _, fn := range s.subscribers {
@@ -355,6 +357,13 @@ func (s *Session) Activity() string {
 		return "idle"
 	}
 	return s.activityState
+}
+
+// LastOutputAt reports when the terminal last produced output, or the zero time when it never did.
+func (s *Session) LastOutputAt() time.Time {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.lastOutputAt
 }
 
 // SetActivity records what the agent inside the terminal is doing.

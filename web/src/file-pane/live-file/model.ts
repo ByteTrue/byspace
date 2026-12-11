@@ -1,4 +1,4 @@
-import type { FileReadResult } from "@/client/daemon-client";
+import type { FileReadResult } from "@/daemon/daemon-connection";
 import type { FileVersion } from "@/protocol/messages";
 
 export interface LiveFileTarget {

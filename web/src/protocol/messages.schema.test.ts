@@ -35,14 +35,12 @@ describe("wire schema compatibility", () => {
     expect(
       WSHelloMessageSchema.parse({
         type: "hello",
-        clientId: "legacy-client",
-        clientType: "mobile",
+        connectionId: "connection-1",
         protocolVersion: 1,
       }),
     ).toEqual({
       type: "hello",
-      clientId: "legacy-client",
-      clientType: "mobile",
+      connectionId: "connection-1",
       protocolVersion: 1,
     });
   });

@@ -49,7 +49,7 @@ export async function openSettingsSection(page: Page, section: SettingsSection):
   await expectAppRoute(page, buildSettingsSectionRoute(section));
 }
 
-export async function openClientHostSettings(page: Page, serverId: string): Promise<void> {
+export async function openDeviceHostSettings(page: Page, serverId: string): Promise<void> {
   await openSettingsSection(page, "hosts");
   await page.getByTestId(`client-host-row-${serverId}`).click();
   await expectAppRoute(page, `/settings/device-hosts/${encodeURIComponent(serverId)}`);
@@ -332,7 +332,7 @@ export async function expectHostActionCards(page: Page, serverId: string): Promi
   await openSettingsHostSection(page, serverId, "daemon");
   await expect(page.getByTestId("host-page-restart-card")).toBeVisible();
   await expect(page.getByTestId("host-page-restart-button")).toBeVisible();
-  await openClientHostSettings(page, serverId);
+  await openDeviceHostSettings(page, serverId);
   await expect(page.getByTestId("host-page-remove-host-card")).toBeVisible();
   await expect(page.getByTestId("host-page-remove-host-button")).toBeVisible();
 }
@@ -400,10 +400,6 @@ export async function openProviderDetail(page: Page, providerName: string): Prom
 export async function leaveProviderDetail(page: Page): Promise<void> {
   await page.getByTestId("provider-detail-back").click();
   await expect(page.getByTestId("provider-list")).toBeVisible();
-}
-
-export async function expectHostNoDaemonLifecycleRow(page: Page): Promise<void> {
-  await expect(page.getByTestId("host-page-daemon-lifecycle-card")).toHaveCount(0);
 }
 
 export async function expectRetiredSidebarSectionsAbsent(page: Page): Promise<void> {

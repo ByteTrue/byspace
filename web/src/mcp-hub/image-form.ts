@@ -358,7 +358,7 @@ function optionalUrlError(value: string): McpHubImageFieldError | null {
   return trimmed ? mcpHubUrlError(trimmed, false) : null;
 }
 
-// The daemon's host decides which paths are absolute, and a remote client can't tell which OS
+// The daemon's host decides which paths are absolute, and a remote app can't tell which OS
 // that is, so this accepts a POSIX path as well as a Windows drive or UNC path. The daemon has the
 // last word.
 function isAbsolutePath(value: string): boolean {

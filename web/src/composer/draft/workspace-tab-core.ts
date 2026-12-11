@@ -62,7 +62,7 @@ export function validateDraftSubmission(input: {
   };
   autoSubmitConfig: WorkspaceDraftAutoSubmitConfig | null;
   workspaceDirectory: string | null;
-  hasClient: boolean;
+  hasConnection: boolean;
 }): string | null {
   const {
     text,
@@ -70,7 +70,7 @@ export function validateDraftSubmission(input: {
     composerState,
     autoSubmitConfig,
     workspaceDirectory,
-    hasClient,
+    hasConnection,
   } = input;
   const readiness = resolveSubmissionReadiness({
     text,
@@ -84,7 +84,7 @@ export function validateDraftSubmission(input: {
     },
     autoSubmitConfig,
     workspaceDirectory,
-    hasClient,
+    hasConnection,
   });
   return readiness.ok ? null : (readiness.reason ?? null);
 }

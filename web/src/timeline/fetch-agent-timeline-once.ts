@@ -1,27 +1,27 @@
-import type { DaemonClient } from "@/client/daemon-client";
+import type { DaemonConnection } from "@/daemon/daemon-connection";
 
-type TimelineClient = Pick<DaemonClient, "fetchAgentTimeline">;
-type TimelineRequest = Parameters<TimelineClient["fetchAgentTimeline"]>[1];
-type TimelinePage = Awaited<ReturnType<TimelineClient["fetchAgentTimeline"]>>;
+type TimelineConnection = Pick<DaemonConnection, "fetchAgentTimeline">;
+type TimelineRequest = Parameters<TimelineConnection["fetchAgentTimeline"]>[1];
+type TimelinePage = Awaited<ReturnType<TimelineConnection["fetchAgentTimeline"]>>;
 
-const inFlightByClient = new WeakMap<object, Map<string, Promise<TimelinePage>>>();
+const inFlightByConnection = new WeakMap<object, Map<string, Promise<TimelinePage>>>();
 
 export function fetchAgentTimelineOnce(
-  client: TimelineClient,
+  connection: TimelineConnection,
   agentId: string,
   request: TimelineRequest,
 ): Promise<TimelinePage> {
-  let inFlight = inFlightByClient.get(client);
+  let inFlight = inFlightByConnection.get(connection);
   if (!inFlight) {
     inFlight = new Map();
-    inFlightByClient.set(client, inFlight);
+    inFlightByConnection.set(connection, inFlight);
   }
 
   const key = `${agentId}:${JSON.stringify(request)}`;
   const existing = inFlight.get(key);
   if (existing) return existing;
 
-  const fetch = client.fetchAgentTimeline(agentId, request);
+  const fetch = connection.fetchAgentTimeline(agentId, request);
   inFlight.set(key, fetch);
   const clear = () => {
     if (inFlight.get(key) === fetch) inFlight.delete(key);

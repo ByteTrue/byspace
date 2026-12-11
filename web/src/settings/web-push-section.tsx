@@ -14,7 +14,11 @@ import {
   revokePushNotifications,
   type WebPushState,
 } from "@/push-notifications";
-import { useHostRuntimeClient, useHostRuntimeIsConnected, useHosts } from "@/runtime/host-runtime";
+import {
+  useHostRuntimeConnection,
+  useHostRuntimeIsConnected,
+  useHosts,
+} from "@/runtime/host-runtime";
 import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/ui/item";
 
 /**
@@ -63,7 +67,7 @@ export function WebPushSection() {
 
 function WebPushHostRow(props: { serverId: string; label: string; withBorder: boolean }) {
   const { t } = useTranslation();
-  const client = useHostRuntimeClient(props.serverId);
+  const connection = useHostRuntimeConnection(props.serverId);
   const isConnected = useHostRuntimeIsConnected(props.serverId);
   const [state, setState] = useState<WebPushState>("unavailable");
   const [isBusy, setIsBusy] = useState(false);
@@ -71,7 +75,7 @@ function WebPushHostRow(props: { serverId: string; label: string; withBorder: bo
   useEffect(() => {
     let cancelled = false;
     const sync = async () => {
-      const next = await getWebPushState(client, props.serverId);
+      const next = await getWebPushState(connection, props.serverId);
       if (!cancelled) {
         setState(next);
       }
@@ -80,16 +84,16 @@ function WebPushHostRow(props: { serverId: string; label: string; withBorder: bo
     return () => {
       cancelled = true;
     };
-  }, [client, props.serverId, isConnected]);
+  }, [connection, props.serverId, isConnected]);
 
   const handleEnable = useCallback(() => {
-    if (!client) {
+    if (!connection) {
       return;
     }
     setIsBusy(true);
     const enable = async () => {
       try {
-        setState(await enableWebPush({ client, serverId: props.serverId }));
+        setState(await enableWebPush({ connection, serverId: props.serverId }));
       } catch {
         // Retryable: stay in "prompt" so the button remains.
         setState("prompt");
@@ -98,20 +102,20 @@ function WebPushHostRow(props: { serverId: string; label: string; withBorder: bo
       }
     };
     void enable();
-  }, [client, props.serverId]);
+  }, [connection, props.serverId]);
 
   const handleDisable = useCallback(() => {
     setIsBusy(true);
     const disable = async () => {
       try {
-        await revokePushNotifications({ client, serverId: props.serverId });
+        await revokePushNotifications({ connection, serverId: props.serverId });
       } finally {
-        setState(await getWebPushState(client, props.serverId));
+        setState(await getWebPushState(connection, props.serverId));
         setIsBusy(false);
       }
     };
     void disable();
-  }, [client, props.serverId]);
+  }, [connection, props.serverId]);
 
   const hint = stateHint(state, t);
 

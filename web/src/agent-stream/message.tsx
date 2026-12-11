@@ -31,7 +31,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import type { DaemonClient } from "@/client/daemon-client";
+import type { DaemonConnection } from "@/daemon/daemon-connection";
 import type { AgentAttachment } from "@/protocol/messages";
 import type { AgentCapabilityFlags, ToolCallDetail } from "@/protocol/agent-types";
 import { getAgentAttachmentPillContent } from "@/attachments/attachment-pill-content";
@@ -280,7 +280,7 @@ interface UserMessageProps {
   attachments?: AgentAttachment[];
   timestamp: number;
   capabilities?: AgentCapabilityFlags;
-  client?: DaemonClient | null;
+  connection?: DaemonConnection | null;
   isFirstInGroup?: boolean;
   isLastInGroup?: boolean;
   isPending?: boolean;
@@ -302,7 +302,7 @@ export const UserMessage = memo(function UserMessage({
   attachments = [],
   timestamp,
   capabilities,
-  client,
+  connection,
   isFirstInGroup = true,
   isLastInGroup = true,
   isPending = false,
@@ -328,7 +328,7 @@ export const UserMessage = memo(function UserMessage({
     () => formatMessageTimestamp(new Date(timestamp)),
     [timestamp],
   );
-  const rewindMutation = useRewindAgentMutation({ serverId, agentId, client, messageId });
+  const rewindMutation = useRewindAgentMutation({ serverId, agentId, connection, messageId });
   const getMessageContent = useCallback(() => message, [message]);
   const handleRewind = useCallback(
     (input: { mode: RewindMode; rewoundText: string }) => rewindMutation.rewindAgent(input),
@@ -494,7 +494,7 @@ function AssistantMarkdownImage({
   occurrenceKey,
   alt,
   hasLeadingContent,
-  client,
+  connection,
   workspaceRoot,
   serverId,
 }: {
@@ -502,7 +502,7 @@ function AssistantMarkdownImage({
   occurrenceKey: string;
   alt?: string;
   hasLeadingContent: boolean;
-  client?: DaemonClient | null;
+  connection?: DaemonConnection | null;
   workspaceRoot?: string;
   serverId?: string;
 }) {
@@ -510,7 +510,7 @@ function AssistantMarkdownImage({
   const [viewerOpen, setViewerOpen] = useState(false);
   const closeViewer = useCallback(() => setViewerOpen(false), []);
   const openViewer = useCallback(() => setViewerOpen(true), []);
-  const image = useAssistantImage({ source, occurrenceKey, client, workspaceRoot, serverId });
+  const image = useAssistantImage({ source, occurrenceKey, connection, workspaceRoot, serverId });
   const binding = image.status === "failed" ? null : image.binding;
   const aspectRatio = image.status === "failed" ? null : image.aspectRatio;
   const imageUri = binding?.uri ?? "";
@@ -651,7 +651,7 @@ export const AssistantMessage = memo(function AssistantMessage({
   timestamp: _timestamp,
   workspaceRoot,
   serverId,
-  client,
+  connection,
   spacing = "default",
   phase,
 }: {
@@ -660,7 +660,7 @@ export const AssistantMessage = memo(function AssistantMessage({
   timestamp: number;
   workspaceRoot?: string;
   serverId?: string;
-  client?: DaemonClient | null;
+  connection?: DaemonConnection | null;
   spacing?: "default" | "compactTop" | "compactBottom" | "compactBoth";
   phase: MarkdownPhase;
 }) {
@@ -738,14 +738,14 @@ export const AssistantMessage = memo(function AssistantMessage({
             occurrenceKey={`${occurrenceKey}:${node.key}`}
             alt={node.attributes.alt}
             hasLeadingContent={imageIndex > 0}
-            client={client}
+            connection={connection}
             workspaceRoot={workspaceRoot}
             serverId={serverId}
           />
         );
       },
     }),
-    [client, fileLinkActions, markdownParser, occurrenceKey, phase, serverId, workspaceRoot],
+    [connection, fileLinkActions, markdownParser, occurrenceKey, phase, serverId, workspaceRoot],
   );
   const blocks = useMemo(() => splitMarkdownBlocks(revealedMessage), [revealedMessage]);
   const keyedBlocks = useMemo(

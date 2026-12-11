@@ -8,7 +8,7 @@ import {
   type CompactExplorerSidebarHostModel,
 } from "@/app/compact-explorer-sidebar-host-state";
 import { DiffDocumentWorkspaceCacheProvider } from "@/git/diff-document/workspace-cache";
-import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
+import { useHostRuntimeConnection, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { useWorkspaceCheckoutStatus } from "@/screens/workspace/use-workspace-checkout-status";
 import { openWorkspaceFileFromExplorer } from "@/screens/workspace/workspace-file-open-command";
 import { useActiveWorkspaceSelection } from "@/stores/navigation-active-workspace-store";
@@ -24,11 +24,11 @@ function useActiveCompactExplorerSidebarModel(
   const workspace = useWorkspace(selection?.serverId ?? null, selection?.workspaceId ?? null);
   const isExplorerActive = usePanelStore((state) => state.mobilePanel.target === "file-explorer");
   const showMobileAgent = usePanelStore((state) => state.showMobileAgent);
-  const client = useHostRuntimeClient(selection?.serverId ?? "");
+  const connection = useHostRuntimeConnection(selection?.serverId ?? "");
   const isConnected = useHostRuntimeIsConnected(selection?.serverId ?? "");
   const retainedModelRef = useRef<CompactExplorerSidebarHostModel | null>(null);
   const { checkoutQuery } = useWorkspaceCheckoutStatus({
-    client,
+    connection,
     isConnected,
     isRouteFocused: enabled && selection !== null,
     normalizedServerId: selection?.serverId ?? "",

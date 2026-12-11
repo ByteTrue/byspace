@@ -5,58 +5,425 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/ByteTrue/byspace/internal/daemon"
 	"github.com/ByteTrue/byspace/internal/selfupdate"
+	"github.com/ByteTrue/byspace/internal/server"
+	"github.com/ByteTrue/byspace/internal/store"
 )
 
-func TestByspaceUpdateCheckAndUpToDate(t *testing.T) {
-	payload := []byte("binary-payload")
+// updateFeed is a release host: it answers the lookup with one release and serves that release's
+// payload, the way the real release host does.
+type updateFeed struct {
+	version string
+	served  []byte
+	lookups atomic.Int64
+}
+
+func startUpdateFeed(t *testing.T, version string, payload []byte) *updateFeed {
+	t.Helper()
 	sum := sha256.Sum256(payload)
-	sumHex := hex.EncodeToString(sum[:])
-	assetName := selfupdate.BinaryAsset()
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_ = json.NewEncoder(w).Encode(selfupdate.Release{
-			Version: "0.25.0",
-			URL:     "https://github.com/ByteTrue/byspace/releases/tag/v0.25.0",
-			Assets: map[string]selfupdate.Asset{
-				assetName: {
-					URL:    "http://" + r.Host + "/" + assetName,
-					Size:   int64(len(payload)),
-					SHA256: sumHex,
+	feed := &updateFeed{version: version, served: payload}
+	host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/feed" {
+			feed.lookups.Add(1)
+			_ = json.NewEncoder(w).Encode(selfupdate.Release{
+				Version: feed.version,
+				URL:     "https://example.invalid/releases/" + feed.version,
+				Assets: map[string]selfupdate.Asset{
+					selfupdate.BinaryAsset(): {
+						URL:    "http://" + r.Host + "/download",
+						Size:   int64(len(feed.served)),
+						SHA256: hex.EncodeToString(sum[:]),
+					},
 				},
-			},
-		})
+			})
+			return
+		}
+		_, _ = w.Write(feed.served)
 	}))
-	defer srv.Close()
-	t.Setenv("BYSPACE_UPDATE_FEED", srv.URL)
+	t.Cleanup(host.Close)
+	t.Setenv("BYSPACE_UPDATE_FEED", host.URL+"/feed")
+	return feed
+}
 
-	// 1. `byspace update check` when a newer version is out.
+// daemonHome makes a home directory whose removal tolerates a daemon that is still finishing
+// a write: a provider probe that completes after Close persists its cache, and a removal that
+// races with it fails on Windows.
+func daemonHome(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "byspace-update-home-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		for attempt := 0; attempt < 40; attempt++ {
+			if err := os.RemoveAll(dir); err == nil {
+				return
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+	})
+	return dir
+}
+
+// updateDaemon is an isolated in-process daemon the CLI finds the way it finds a real one: through
+// the pid lock its home recorded. It installs into a file of its own, never into the test binary.
+type updateDaemon struct {
+	addr       string
+	home       string
+	executable string
+}
+
+// startUpdateDaemon starts a daemon that keeps serving the version it was built with.
+func startUpdateDaemon(t *testing.T, version string) *updateDaemon {
+	t.Helper()
+	return startUpdateDaemonWithSuccessor(t, version, "", nil)
+}
+
+// startRestartingUpdateDaemon starts a daemon whose address answers on newVersion once the install
+// has landed in its executable, the way a daemon that restarted into the update does. A daemon
+// cannot replace its own process from inside a test, so the successor is a second daemon that
+// takes over the address at the moment the install lands.
+func startRestartingUpdateDaemon(t *testing.T, version, newVersion string, payload []byte) *updateDaemon {
+	t.Helper()
+	return startUpdateDaemonWithSuccessor(t, version, newVersion, payload)
+}
+
+func startUpdateDaemonWithSuccessor(t *testing.T, version, successorVersion string, payload []byte) *updateDaemon {
+	t.Helper()
+	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "1")
+	t.Setenv("BYSPACE_HOST", "")
+	homeDir := daemonHome(t)
+	t.Setenv("BYSPACE_HOME", homeDir)
+	executable := filepath.Join(t.TempDir(), "byspace")
+	if err := os.WriteFile(executable, []byte("old-binary"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	srv, err := server.New(server.Options{HomeDir: homeDir, Version: version, UpdateExecutable: executable})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = srv.Close() })
+	var serving atomic.Value
+	serving.Store(http.Handler(srv))
+	host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		serving.Load().(http.Handler).ServeHTTP(w, r)
+	}))
+	t.Cleanup(host.Close)
+	if successorVersion != "" {
+		successor, err := server.New(server.Options{HomeDir: homeDir, Version: successorVersion, UpdateExecutable: executable})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = successor.Close() })
+		go func() {
+			deadline := time.Now().Add(30 * time.Second)
+			for time.Now().Before(deadline) {
+				if body, readErr := os.ReadFile(executable); readErr == nil && string(body) == string(payload) {
+					serving.Store(http.Handler(successor))
+					return
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+		}()
+	}
+	addr := strings.TrimPrefix(host.URL, "http://")
+	if err := daemon.WritePIDLock(homeDir, daemon.PIDLockInfo{PID: os.Getpid(), Listen: &addr}); err != nil {
+		t.Fatal(err)
+	}
+	return &updateDaemon{addr: addr, home: homeDir, executable: executable}
+}
+
+func (d *updateDaemon) executableContents(t *testing.T) string {
+	t.Helper()
+	body, err := os.ReadFile(d.executable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(body)
+}
+
+// waitForRestartWithin shortens how long the command waits for the daemon to come back on the
+// version it installed, so a test that asserts "still waiting" does not sit out the real window.
+func waitForRestartWithin(t *testing.T, d time.Duration) {
+	t.Helper()
+	previous := updateRestartWait
+	updateRestartWait = d
+	t.Cleanup(func() { updateRestartWait = previous })
+}
+
+// installTargetOfThisProcess points the in-process core at a file of its own, so an install in a
+// test never replaces the binary the test is running from.
+func installTargetOfThisProcess(t *testing.T) string {
+	t.Helper()
+	executable := filepath.Join(t.TempDir(), "byspace")
+	if err := os.WriteFile(executable, []byte("old-binary"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	previous := updateExecutable
+	updateExecutable = func() (string, error) { return executable, nil }
+	t.Cleanup(func() { updateExecutable = previous })
+	return executable
+}
+
+// A check asks the running daemon and stays read-only: it reports what the daemon found and
+// installs nothing.
+func TestUpdateCheckAsksTheDaemonAndInstallsNothing(t *testing.T) {
+	feed := startUpdateFeed(t, "0.25.0", []byte("new-binary"))
+	d := startUpdateDaemon(t, "0.21.2")
+
 	var out, errOut bytes.Buffer
 	if code := Main("0.21.2", []string{"update", "check"}, &out, &errOut); code != 0 {
 		t.Fatalf("update check failed (code %d): %s", code, errOut.String())
 	}
-	if !strings.HasPrefix(out.String(), "checking for a newer byspace (you have 0.21.2)") {
+	if !strings.HasPrefix(out.String(), "checking for a newer byspace") {
 		t.Fatalf("the command did not say what it was doing before the lookup: %q", out.String())
 	}
-	if !strings.Contains(out.String(), "byspace 0.25.0 is available (you have 0.21.2)") {
+	if !strings.Contains(out.String(), "byspace 0.25.0 is available (the daemon at "+d.addr+" runs 0.21.2)") {
 		t.Fatalf("unexpected output: %q", out.String())
 	}
 	if !strings.Contains(out.String(), "run `byspace update` to install it") {
 		t.Fatalf("check mode did not say how to install: %q", out.String())
 	}
+	if body := d.executableContents(t); body != "old-binary" {
+		t.Fatalf("a check replaced the executable with %q", body)
+	}
+	if got := feed.lookups.Load(); got != 1 {
+		t.Fatalf("the daemon looked the release up %d times, want 1", got)
+	}
+}
 
-	// 2. `byspace update` when already on the latest version.
-	out.Reset()
-	errOut.Reset()
-	if code := Main("0.25.0", []string{"update"}, &out, &errOut); code != 0 {
+// An install asks the daemon to do the work, says what it is doing while the daemon does it, and
+// reports that the new executable is in place and waiting for an idle moment.
+func TestUpdateInstallsThroughTheDaemonAndSaysItIsWaitingForAnIdleMoment(t *testing.T) {
+	payload := []byte("new-binary-0.25.0")
+	startUpdateFeed(t, "0.25.0", payload)
+	d := startUpdateDaemon(t, "0.21.2")
+	waitForRestartWithin(t, 200*time.Millisecond)
+
+	var out, errOut bytes.Buffer
+	if code := Main("0.21.2", []string{"update"}, &out, &errOut); code != 0 {
 		t.Fatalf("update failed (code %d): %s", code, errOut.String())
 	}
-	if !strings.Contains(out.String(), "✓ already up to date · byspace 0.25.0 is the latest release · nothing was installed") {
+	text := out.String()
+	if !strings.HasPrefix(text, "checking for a newer byspace (the daemon at "+d.addr+" runs 0.21.2)") {
+		t.Fatalf("the command did not say what it was doing before the lookup: %q", text)
+	}
+	if want := fmt.Sprintf("  downloading 0 B / %d B (0%%)", len(payload)); !strings.Contains(text, want) {
+		t.Fatalf("no byte progress was rendered, want %q in %q", want, text)
+	}
+	if !strings.Contains(text, "  installing …") {
+		t.Fatalf("no installing phase was rendered: %q", text)
+	}
+	if !strings.Contains(text, "✓ installed byspace 0.25.0 · waiting for an idle moment to restart") {
+		t.Fatalf("unexpected result: %q", text)
+	}
+	if body := d.executableContents(t); body != string(payload) {
+		t.Fatalf("the executable holds %q, want the verified release payload", body)
+	}
+}
+
+// A daemon that relaunched into the update is reported as restarted, not as waiting.
+func TestUpdateReportsADaemonThatRestartedIntoTheUpdate(t *testing.T) {
+	payload := []byte("new-binary-0.25.0")
+	startUpdateFeed(t, "0.25.0", payload)
+	startRestartingUpdateDaemon(t, "0.21.2", "0.25.0", payload)
+	waitForRestartWithin(t, 10*time.Second)
+
+	var out, errOut bytes.Buffer
+	if code := Main("0.21.2", []string{"update"}, &out, &errOut); code != 0 {
+		t.Fatalf("update failed (code %d): %s", code, errOut.String())
+	}
+	if !strings.Contains(out.String(), "✓ installed byspace 0.25.0 and restarted the daemon into it") {
+		t.Fatalf("unexpected result: %q", out.String())
+	}
+	if strings.Contains(out.String(), "waiting for an idle moment") {
+		t.Fatalf("a restarted daemon was reported as waiting: %q", out.String())
+	}
+}
+
+// Only the daemon's executable is updated. When this CLI runs from another file, the command says
+// so and prints both paths and both versions.
+func TestUpdateSaysWhenTheCLIIsNotTheDaemonsExecutable(t *testing.T) {
+	startUpdateFeed(t, "0.25.0", []byte("new-binary"))
+	d := startUpdateDaemon(t, "0.21.2")
+	cliPath, err := selfupdate.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var out, errOut bytes.Buffer
+	if code := Main("0.21.1", []string{"update", "check"}, &out, &errOut); code != 0 {
+		t.Fatalf("update check failed (code %d): %s", code, errOut.String())
+	}
+	text := out.String()
+	if !strings.Contains(text, "this CLI is not the executable the daemon runs") {
+		t.Fatalf("the command did not say the executables differ: %q", text)
+	}
+	if !strings.Contains(text, "this CLI    "+cliPath+" (0.21.1)") {
+		t.Fatalf("the CLI's own path and version are missing: %q", text)
+	}
+	if !strings.Contains(text, "the daemon  "+d.executable+" (0.21.2)") {
+		t.Fatalf("the daemon's path and version are missing: %q", text)
+	}
+}
+
+// With no daemon running, the CLI process runs the same core itself: it installs the executable
+// this process runs from, and there is nothing to restart.
+func TestUpdateWithNoDaemonRunsTheCoreInThisProcess(t *testing.T) {
+	payload := []byte("new-binary-0.25.0")
+	feed := startUpdateFeed(t, "0.25.0", payload)
+	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "1")
+	t.Setenv("BYSPACE_HOST", "")
+	t.Setenv("BYSPACE_HOME", t.TempDir())
+	executable := installTargetOfThisProcess(t)
+
+	var out, errOut bytes.Buffer
+	if code := Main("0.21.2", []string{"update"}, &out, &errOut); code != 0 {
+		t.Fatalf("update failed (code %d): %s", code, errOut.String())
+	}
+	text := out.String()
+	if !strings.HasPrefix(text, "checking for a newer byspace (you have 0.21.2)") {
+		t.Fatalf("the command did not say what it was doing before the lookup: %q", text)
+	}
+	if !strings.Contains(text, "✓ installed byspace 0.25.0 · nothing is running, so there is nothing to restart") {
+		t.Fatalf("unexpected result: %q", text)
+	}
+	body, err := os.ReadFile(executable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(body) != string(payload) {
+		t.Fatalf("the executable holds %q, want the verified release payload", body)
+	}
+	if got := feed.lookups.Load(); got != 1 {
+		t.Fatalf("the core looked the release up %d times, want 1", got)
+	}
+}
+
+// The read-only subcommand stays read-only when this process runs the core itself.
+func TestUpdateCheckWithNoDaemonInstallsNothing(t *testing.T) {
+	feed := startUpdateFeed(t, "0.25.0", []byte("new-binary"))
+	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "1")
+	t.Setenv("BYSPACE_HOST", "")
+	t.Setenv("BYSPACE_HOME", t.TempDir())
+	executable := installTargetOfThisProcess(t)
+
+	var out, errOut bytes.Buffer
+	if code := Main("0.21.2", []string{"update", "check"}, &out, &errOut); code != 0 {
+		t.Fatalf("update check failed (code %d): %s", code, errOut.String())
+	}
+	if !strings.Contains(out.String(), "byspace 0.25.0 is available (you have 0.21.2) · run `byspace update` to install it") {
 		t.Fatalf("unexpected output: %q", out.String())
+	}
+	body, err := os.ReadFile(executable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(body) != "old-binary" {
+		t.Fatalf("a check replaced the executable with %q", body)
+	}
+	if got := feed.lookups.Load(); got != 1 {
+		t.Fatalf("the core looked the release up %d times, want 1", got)
+	}
+}
+
+// `daemon status` reports the daemon's update state and the preferences it acts on.
+func TestDaemonStatusShowsTheUpdateStateAndPreferences(t *testing.T) {
+	startUpdateFeed(t, "0.25.0", []byte("new-binary"))
+	d := startUpdateDaemon(t, "0.21.2")
+	store.New(d.home).SaveDaemonConfig(map[string]any{
+		"update": map[string]any{"autoDownload": false, "checkIntervalMinutes": 30},
+	})
+
+	var out, errOut bytes.Buffer
+	if code := Main("0.21.2", []string{"daemon", "status"}, &out, &errOut); code != 0 {
+		t.Fatalf("daemon status failed (code %d): %s", code, errOut.String())
+	}
+	text := out.String()
+	for _, want := range []string{
+		"update:",
+		"current version  0.21.2",
+		"installed        none",
+		"pending restart  no",
+		"preferences      auto-check on · auto-download off · idle auto-restart on · check every 30 minutes",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("daemon status is missing %q: %q", want, text)
+		}
+	}
+}
+
+// An installed update that waits for an idle moment is what the status section is for: it says why
+// the daemon still reports the old version.
+func TestDaemonStatusShowsAnInstalledUpdateWaitingForAnIdleMoment(t *testing.T) {
+	payload := []byte("new-binary-0.25.0")
+	startUpdateFeed(t, "0.25.0", payload)
+	startUpdateDaemon(t, "0.21.2")
+	waitForRestartWithin(t, 100*time.Millisecond)
+
+	var updateOut, updateErr bytes.Buffer
+	if code := Main("0.21.2", []string{"update"}, &updateOut, &updateErr); code != 0 {
+		t.Fatalf("update failed (code %d): %s", code, updateErr.String())
+	}
+
+	var out, errOut bytes.Buffer
+	if code := Main("0.21.2", []string{"daemon", "status"}, &out, &errOut); code != 0 {
+		t.Fatalf("daemon status failed (code %d): %s", code, errOut.String())
+	}
+	text := out.String()
+	for _, want := range []string{
+		"current version  0.21.2",
+		"installed        0.25.0 · waiting for an idle moment",
+		"pending restart  yes",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("daemon status is missing %q: %q", want, text)
+		}
+	}
+}
+
+// Nothing to install is said plainly, and nothing is touched.
+func TestUpdateReportsAlreadyUpToDate(t *testing.T) {
+	startUpdateFeed(t, "0.21.2", []byte("same-binary"))
+	d := startUpdateDaemon(t, "0.21.2")
+
+	var out, errOut bytes.Buffer
+	if code := Main("0.21.2", []string{"update"}, &out, &errOut); code != 0 {
+		t.Fatalf("update failed (code %d): %s", code, errOut.String())
+	}
+	if !strings.Contains(out.String(), "✓ already up to date · byspace 0.21.2 is the latest release · nothing was installed") {
+		t.Fatalf("unexpected result: %q", out.String())
+	}
+	if body := d.executableContents(t); body != "old-binary" {
+		t.Fatalf("an up-to-date install replaced the executable with %q", body)
+	}
+}
+
+// A build that is not a release build has no release executable to replace, and the command says
+// why instead of installing anything.
+func TestUpdateRefusesToInstallOverASourceBuild(t *testing.T) {
+	startUpdateFeed(t, "0.25.0", []byte("new-binary"))
+	d := startUpdateDaemon(t, "0.21.2-3-gabc123")
+
+	var out, errOut bytes.Buffer
+	if code := Main("0.21.2-3-gabc123", []string{"update"}, &out, &errOut); code == 0 {
+		t.Fatalf("update reported success over a source build: %q", out.String())
+	}
+	if !strings.Contains(errOut.String(), "was built from source") {
+		t.Fatalf("the refusal did not say why: %q", errOut.String())
+	}
+	if body := d.executableContents(t); body != "old-binary" {
+		t.Fatalf("a refused install replaced the executable with %q", body)
 	}
 }

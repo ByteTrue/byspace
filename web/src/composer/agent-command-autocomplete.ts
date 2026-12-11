@@ -9,7 +9,7 @@ interface CommandAutocompleteEntry {
 }
 
 interface InlineSkillCommandEntry extends CommandAutocompleteEntry {
-  source: "provider" | "client";
+  source: "provider" | "app";
 }
 
 export type SlashCommandPosition = "start" | "inline";

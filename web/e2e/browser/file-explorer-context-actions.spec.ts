@@ -5,7 +5,7 @@ import { test } from "../support/fixtures";
 import { openFileExplorer } from "../support/helpers/file-explorer";
 import { gotoWorkspace } from "../support/helpers/launcher";
 import { daemonWsRoutePattern } from "../support/helpers/daemon-port";
-import { seedWorkspace, type SeededWorkspace } from "../support/helpers/seed-client";
+import { seedWorkspace, type SeededWorkspace } from "../support/helpers/seed-connection";
 import { onceConfirm } from "../support/helpers/confirm-dialog";
 import { pressOutsideMenu } from "../support/helpers/press-outside-menu";
 

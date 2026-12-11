@@ -1,4 +1,4 @@
-import type { CheckoutStatusClient } from "@/git/checkout-status-cache";
+import type { CheckoutStatusConnection } from "@/git/checkout-status-cache";
 import { confirmDialog } from "@/utils/confirm-dialog";
 import { i18n } from "@/i18n/i18next";
 
@@ -51,10 +51,10 @@ export const DEFAULT_WORKTREE_ARCHIVE_WARNING_LABELS: WorktreeArchiveWarningLabe
 };
 
 export async function readWorktreeArchiveRisk(
-  client: CheckoutStatusClient,
+  connection: CheckoutStatusConnection,
   workspaceDirectory: string,
 ): Promise<Pick<WorktreeArchiveRisk, "isDirty" | "aheadOfOrigin">> {
-  const status = await client.getCheckoutStatus(workspaceDirectory);
+  const status = await connection.getCheckoutStatus(workspaceDirectory);
   if (status.error) {
     throw new Error(status.error.message);
   }

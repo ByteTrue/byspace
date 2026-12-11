@@ -82,7 +82,7 @@ import { useShortcutKeys } from "@/hooks/use-shortcut-keys";
 import { AutocompletePopover } from "@/widgets/autocomplete-popover";
 import type { AutocompleteOption } from "@/widgets/autocomplete";
 import { useAgentAutocomplete } from "@/composer/use-agent-autocomplete";
-import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
+import { useHostRuntimeConnection, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import {
   deleteAttachments,
   persistAttachmentFromBlob,
@@ -136,7 +136,7 @@ import { ForgeBrandIcon } from "@/git/forge-icon";
 import { useComposerForgeAutoAttach } from "@/composer/forge-auto-attach";
 import { readClipboardImage } from "@/composer/clipboard-image";
 import { normalizeNativePastedImages, type NativePastedFile } from "@/composer/native-pasted-image";
-import { resolveClientSlashCommand, type ClientSlashCommand } from "@/client-slash-commands";
+import { resolveAppSlashCommand, type AppSlashCommand } from "@/app-slash-commands";
 import {
   appendWorkspaceFileAttachment,
   getWorkspaceFileAttachmentKey,
@@ -812,7 +812,7 @@ interface ComposerProps {
   workspaceId?: string | null;
   isPaneFocused: boolean;
   onSubmitMessage?: (payload: MessagePayload) => Promise<void>;
-  onClientSlashCommand?: (command: ClientSlashCommand) => Promise<void>;
+  onAppSlashCommand?: (command: AppSlashCommand) => Promise<void>;
   /** When true, the submit button is enabled even without text or images (e.g. external attachment selected). */
   hasExternalContent?: boolean;
   /** When true, the composer can submit even with no text or attachments. */
@@ -954,7 +954,7 @@ function ComposerContentImpl({
   serverId,
   workspaceId,
   onSubmitMessage,
-  onClientSlashCommand,
+  onAppSlashCommand,
   hasExternalContent = false,
   allowEmptySubmit = false,
   submitButtonAccessibilityLabel,
@@ -995,7 +995,7 @@ function ComposerContentImpl({
   const mode = resolveComposerInputMode(inputMode);
   const { t } = useTranslation();
   const buttonIconSize = resolveComposerButtonIconSize();
-  const client = useHostRuntimeClient(serverId);
+  const connection = useHostRuntimeConnection(serverId);
   const isConnected = useHostRuntimeIsConnected(serverId);
   const toast = useToast();
   const toastErrorRef = useRef(toast.error);
@@ -1040,7 +1040,7 @@ function ComposerContentImpl({
     text: userInput,
     remoteUrl: resolveCheckoutRemoteUrl(checkoutStatusQuery.status),
     attachments,
-    client,
+    connection,
     isConnected,
     serverId,
     cwd,
@@ -1076,9 +1076,9 @@ function ComposerContentImpl({
     [onChangeText],
   );
 
-  const runClientSlashCommand = useCallback(
-    (command: ClientSlashCommand): boolean => {
-      if (command.execution !== "immediate" || !onClientSlashCommand) {
+  const runAppSlashCommand = useCallback(
+    (command: AppSlashCommand): boolean => {
+      if (command.execution !== "immediate" || !onAppSlashCommand) {
         return false;
       }
 
@@ -1091,9 +1091,9 @@ function ComposerContentImpl({
       resetSuppression();
       setSendError(null);
       setIsProcessing(true);
-      void onClientSlashCommand(command)
+      void onAppSlashCommand(command)
         .catch((error) => {
-          console.error("[Composer] Failed to run client slash command:", error);
+          console.error("[Composer] Failed to run app slash command:", error);
           setSendError(error instanceof Error ? error.message : String(error));
         })
         .finally(() => {
@@ -1104,7 +1104,7 @@ function ComposerContentImpl({
     [
       blurOnSubmit,
       clearDraft,
-      onClientSlashCommand,
+      onAppSlashCommand,
       resetSuppression,
       setSelectedAttachments,
       replaceUserInput,
@@ -1118,8 +1118,8 @@ function ComposerContentImpl({
     serverId,
     agentId,
     draftConfig: commandDraftConfig,
-    canExecuteClientSlashCommand: buildOutgoingAttachments(attachments).length === 0,
-    onClientSlashCommand: runClientSlashCommand,
+    canExecuteAppSlashCommand: buildOutgoingAttachments(attachments).length === 0,
+    onAppSlashCommand: runAppSlashCommand,
     onAutocompleteApplied: () => {
       messageInputRef.current?.focus();
     },
@@ -1234,11 +1234,11 @@ function ComposerContentImpl({
       sendAttachments: ComposerAttachment[],
       activeTurnBehavior: "interrupt" | "steer",
     ) => {
-      if (!client) {
+      if (!connection) {
         throw new Error(t("workspace.terminal.hostDisconnected"));
       }
       await dispatchComposerAgentMessage({
-        client,
+        connection,
         agentId: targetAgentId,
         text,
         attachments: sendAttachments,
@@ -1255,7 +1255,7 @@ function ComposerContentImpl({
       });
       onAttentionPromptSend?.();
     };
-  }, [appSettings.sendBehavior, client, onAttentionPromptSend, serverId, t]);
+  }, [appSettings.sendBehavior, connection, onAttentionPromptSend, serverId, t]);
 
   const hasActiveTurn = useSessionStore(
     (state) => selectAgentTurnPresentation(state.sessions[serverId], agentId).isActive,
@@ -1375,11 +1375,11 @@ function ComposerContentImpl({
   const handleSubmit = useCallback(
     (payload: MessagePayload) => {
       const outgoingAttachments = buildOutgoingAttachments(attachments);
-      const clientSlashCommand = resolveClientSlashCommand({
+      const appSlashCommand = resolveAppSlashCommand({
         text: payload.text,
         hasAttachments: outgoingAttachments.length > 0,
       });
-      if (clientSlashCommand && runClientSlashCommand(clientSlashCommand)) {
+      if (appSlashCommand && runAppSlashCommand(appSlashCommand)) {
         return;
       }
 
@@ -1392,7 +1392,7 @@ function ComposerContentImpl({
       attachments,
       blurOnSubmit,
       buildOutgoingAttachments,
-      runClientSlashCommand,
+      runAppSlashCommand,
       sendMessageWithContent,
     ],
   );
@@ -1453,8 +1453,8 @@ function ComposerContentImpl({
   const uploadPickedFiles = useCallback(
     async (files: PickedFile[]) => {
       if (files.length === 0) return;
-      if (!client) {
-        toastErrorRef.current(t("composer.errors.daemonClientDisconnected"));
+      if (!connection) {
+        toastErrorRef.current(t("composer.errors.daemonConnectionDisconnected"));
         return;
       }
 
@@ -1468,7 +1468,7 @@ function ComposerContentImpl({
 
       setIsUploadingFile(true);
       try {
-        const uploaded = await uploadFileAttachments({ client, files });
+        const uploaded = await uploadFileAttachments({ connection, files });
         addFiles(uploaded);
       } catch (error) {
         console.error("[Composer] Failed to upload file:", error);
@@ -1479,12 +1479,12 @@ function ComposerContentImpl({
         setIsUploadingFile(false);
       }
     },
-    [addFiles, client, t],
+    [addFiles, connection, t],
   );
 
   const handlePickFile = useCallback(async () => {
-    if (!client) {
-      toastErrorRef.current(t("composer.errors.daemonClientDisconnected"));
+    if (!connection) {
+      toastErrorRef.current(t("composer.errors.daemonConnectionDisconnected"));
       return;
     }
     try {
@@ -1497,15 +1497,15 @@ function ComposerContentImpl({
         error instanceof Error ? error.message : t("composer.errors.uploadFailed"),
       );
     }
-  }, [client, pickFiles, t, uploadPickedFiles]);
+  }, [connection, pickFiles, t, uploadPickedFiles]);
 
   const handleGenericFilesDropped = useCallback(
     async (items: DroppedItem[]) => {
       try {
         const files = await droppedItemsToPickedFiles(items);
         if (files.length === 0) return;
-        if (!client || !isConnected) {
-          toastErrorRef.current(t("composer.errors.daemonClientDisconnected"));
+        if (!connection || !isConnected) {
+          toastErrorRef.current(t("composer.errors.daemonConnectionDisconnected"));
           return;
         }
         await uploadPickedFiles(files);
@@ -1516,7 +1516,7 @@ function ComposerContentImpl({
         );
       }
     },
-    [client, isConnected, t, uploadPickedFiles],
+    [connection, isConnected, t, uploadPickedFiles],
   );
 
   const handleRemoveAttachment = useCallback(
@@ -1553,7 +1553,7 @@ function ComposerContentImpl({
   const handleCancelAgent = useCallback(() => {
     const targetAgentId = agentIdRef.current;
     const cancellation = cancelComposerAgent({
-      client,
+      connection,
       agentId: targetAgentId,
       isAgentRunning,
       isCancellingAgent,
@@ -1572,7 +1572,7 @@ function ComposerContentImpl({
         getHostRuntimeStore().settleAgentCancellation(serverId, targetAgentId, requestId);
       });
     messageInputRef.current?.focus();
-  }, [client, isAgentRunning, isCancellingAgent, isConnected, serverId]);
+  }, [connection, isAgentRunning, isCancellingAgent, isConnected, serverId]);
 
   const focusMessageInputForKeyboardAction = useCallback(() => {
     focusMessageInputWithPlatformStrategy(messageInputRef);
@@ -1614,16 +1614,16 @@ function ComposerContentImpl({
   const handleQueue = useCallback(
     (payload: MessagePayload) => {
       const outgoingAttachments = buildOutgoingAttachments(attachments);
-      const clientSlashCommand = resolveClientSlashCommand({
+      const appSlashCommand = resolveAppSlashCommand({
         text: payload.text,
         hasAttachments: outgoingAttachments.length > 0,
       });
-      if (clientSlashCommand && runClientSlashCommand(clientSlashCommand)) {
+      if (appSlashCommand && runAppSlashCommand(appSlashCommand)) {
         return;
       }
       queueMessage(payload.text, outgoingAttachments);
     },
-    [attachments, buildOutgoingAttachments, queueMessage, runClientSlashCommand],
+    [attachments, buildOutgoingAttachments, queueMessage, runAppSlashCommand],
   );
 
   // Handle keyboard navigation for command autocomplete.
@@ -1697,7 +1697,7 @@ function ComposerContentImpl({
 
   const githubSearchQueryTrimmed = githubSearchQuery.trim();
   const githubSearchResultsQuery = useForgeSearchQuery({
-    client,
+    connection,
     serverId,
     cwd,
     query: githubSearchQueryTrimmed,
@@ -1999,7 +1999,7 @@ function ComposerContentImpl({
                   onAttachButtonRef={handleAttachButtonRef}
                   onAddImages={addImages}
                   onPasteImages={handleNativePasteImages}
-                  client={client}
+                  connection={connection}
                   placeholder={messagePlaceholder}
                   autoFocus={messageInputAutoFocus}
                   autoFocusKey={`${serverId}:${agentId}:${autoFocusKey ?? ""}`}

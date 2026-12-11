@@ -11,9 +11,9 @@ import { COUNTED_CHECK_PRESENTATIONS } from "@/git/check-presentation";
 import { CheckPresentationIcon } from "@/git/check-presentation.view";
 import {
   definePaneContribution,
-  type ClientForgeViewModule,
+  type AppForgeViewModule,
   type PaneChecksSlotContext,
-} from "@/git/client-forge-module";
+} from "@/git/app-forge-module";
 import {
   classifyGitlabPipelineJob,
   countGitlabPipelineJobs,
@@ -284,4 +284,4 @@ export const gitlabForgeView = {
       renderChecksSection: renderGitlabChecksSection,
     }),
   ],
-} satisfies ClientForgeViewModule;
+} satisfies AppForgeViewModule;

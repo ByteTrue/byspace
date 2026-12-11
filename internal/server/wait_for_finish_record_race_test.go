@@ -58,7 +58,7 @@ func TestWaitForFinishRecordRaceWithTurnCompleted(t *testing.T) {
 	sink := &recordingSink{}
 	srv.mu.Lock()
 	srv.agents[rec.ID] = mp
-	srv.clients[sink] = true
+	srv.connections[sink] = true
 	srv.timelineViews[sink] = map[string]bool{rec.ID: true}
 	srv.mu.Unlock()
 

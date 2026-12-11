@@ -45,24 +45,24 @@ type ACPSession struct {
 	// lastUsage is the token accounting from the most recent prompt, for the context ring.
 	lastUsage *sdk.AgentUsage
 	// lastError is the provider's own text for the most recent failure.
-	lastError           string
-	cwd                 string
-	model               string
-	modeID              string
-	thinking            string
-	turnCounter         int
-	nextClientMessageID string
-	activeTurnID        string
-	activeTextIdx       int
-	activeThinkIdx      int
-	activeUserTextIdx   int
-	activeUserMessageID string
-	streamSeq           int
-	frames              *sdk.StreamFrames
-	emitMu              sync.Mutex
-	timeline            []sdk.TimelineEntry
-	toolIndexByID       map[string]int
-	commands            []sdk.SlashCommand
+	lastError               string
+	cwd                     string
+	model                   string
+	modeID                  string
+	thinking                string
+	turnCounter             int
+	nextOptimisticMessageID string
+	activeTurnID            string
+	activeTextIdx           int
+	activeThinkIdx          int
+	activeUserTextIdx       int
+	activeUserMessageID     string
+	streamSeq               int
+	frames                  *sdk.StreamFrames
+	emitMu                  sync.Mutex
+	timeline                []sdk.TimelineEntry
+	toolIndexByID           map[string]int
+	commands                []sdk.SlashCommand
 	// commandsUpdatedAt is when the agent last published part of its command inventory, and
 	// commandsSettled records that the first listing already waited for it. ACP agents publish in
 	// batches, so a read right after startup returns one batch and none of the skills.
@@ -1019,9 +1019,9 @@ func (s *ACPSession) SeedTimeline(entries []sdk.TimelineEntry) {
 	}
 }
 
-func (s *ACPSession) SetNextClientMessageID(id string) {
+func (s *ACPSession) SetNextOptimisticMessageID(id string) {
 	s.mu.Lock()
-	s.nextClientMessageID = id
+	s.nextOptimisticMessageID = id
 	s.mu.Unlock()
 }
 
@@ -1094,10 +1094,10 @@ func (s *ACPSession) Prompt(ctx context.Context, message string, images []sdk.Im
 	s.activeThinkIdx = -1
 	s.activeUserTextIdx = -1
 	s.activeUserMessageID = ""
-	// The client's own id comes back on this row so it can reconcile the bubble it rendered
+	// The optimistic identity comes back on this row so the app can reconcile the bubble it rendered
 	// optimistically instead of leaving a duplicate, and can settle the pending submission.
-	clientMsgID := takeClientMessageID(&s.nextClientMessageID)
-	s.appendUserMessageLocked(userMessage(message, clientMsgID))
+	optimisticMsgID := takeOptimisticMessageID(&s.nextOptimisticMessageID)
+	s.appendUserMessageLocked(userMessage(message, optimisticMsgID))
 	sid := s.sessionID
 	subs := s.copySubscribersLocked()
 	s.mu.Unlock()

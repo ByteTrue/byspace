@@ -223,7 +223,7 @@ export function useLiveAgentModeControl(
     (state) => state.sessions[serverId]?.agents?.get(agentId)?.availableModes ?? EMPTY_MODES,
     compareAvailableModes,
   );
-  const client = useSessionStore((state) => state.sessions[serverId]?.client ?? null);
+  const connection = useSessionStore((state) => state.sessions[serverId]?.connection ?? null);
   const { updatePreferences } = useFormPreferences();
   const toast = useToast();
   const { entries: snapshotEntries } = useProvidersSnapshot(serverId, { cwd: slice?.cwd });
@@ -236,7 +236,7 @@ export function useLiveAgentModeControl(
 
   const handleSelectMode = useCallback(
     (modeId: string) => {
-      if (!client || !slice?.provider) return;
+      if (!connection || !slice?.provider) return;
       void updatePreferences((current) =>
         mergeProviderPreferences({
           preferences: current,
@@ -246,7 +246,7 @@ export function useLiveAgentModeControl(
       ).catch((error) => {
         console.warn("[AgentModeControl] persist mode preference failed", error);
       });
-      void client
+      void connection
         .setAgentMode(agentId, modeId)
         .then((notice) => showProviderNoticeToast(toast, notice))
         .catch((error) => {
@@ -254,7 +254,7 @@ export function useLiveAgentModeControl(
           toast.error(toErrorMessage(error));
         });
     },
-    [agentId, client, slice?.provider, toast, updatePreferences],
+    [agentId, connection, slice?.provider, toast, updatePreferences],
   );
 
   return useMemo(() => {
@@ -265,7 +265,7 @@ export function useLiveAgentModeControl(
       modeOptions: availableModes,
       selectedModeId: slice.currentModeId,
       onSelectMode: handleSelectMode,
-      disabled: !client,
+      disabled: !connection,
     };
-  }, [availableModes, client, handleSelectMode, providerDefinitions, slice]);
+  }, [availableModes, connection, handleSelectMode, providerDefinitions, slice]);
 }

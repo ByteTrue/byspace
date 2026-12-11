@@ -23,7 +23,7 @@ type capturedWorktreeCleanup struct {
 func captureWorktreeCleanups(srv *Server) (*recordingSink, func() []capturedWorktreeCleanup) {
 	sink := &recordingSink{}
 	srv.mu.Lock()
-	srv.clients[sink] = true
+	srv.connections[sink] = true
 	srv.mu.Unlock()
 	return sink, func() []capturedWorktreeCleanup {
 		sink.mu.Lock()

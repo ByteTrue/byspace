@@ -17,7 +17,10 @@ import {
   selectWorkspaceHost,
 } from "../support/helpers/project-grouping";
 import { startIsolatedHostDaemon } from "../support/helpers/isolated-host-daemon";
-import { connectSeedClient, type SeedDaemonClient } from "../support/helpers/seed-client";
+import {
+  connectSeedConnection,
+  type SeedDaemonConnection,
+} from "../support/helpers/seed-connection";
 import { getServerId } from "../support/helpers/server-id";
 import { createTempGitRepo } from "../support/helpers/workspace";
 
@@ -44,7 +47,7 @@ interface CreatedProject {
 }
 
 async function createProject(
-  client: SeedDaemonClient,
+  connection: SeedDaemonConnection,
   input: {
     projectPath: string;
     serverId: string;
@@ -58,14 +61,14 @@ async function createProject(
       stdio: "ignore",
     });
   }
-  const created = await client.createWorkspace({
+  const created = await connection.createWorkspace({
     source: { kind: "directory", path: input.projectPath },
   });
   if (!created.workspace) {
     throw new Error(created.error ?? `Failed to create project on ${input.serverId}`);
   }
   if (input.projectName) {
-    await client.renameProject(created.workspace.projectId, input.projectName);
+    await connection.renameProject(created.workspace.projectId, input.projectName);
   }
   return { projectId: created.workspace.projectId };
 }
@@ -84,19 +87,19 @@ const test = base.extend<{
     const secondaryRepo = await createTempGitRepo("grouped-secondary-", {
       originUrl: SHARED_REMOTE_URL,
     });
-    const primaryClient = await connectSeedClient();
-    const secondaryClient = await connectSeedClient({ port: secondaryHost.port });
+    const primaryConnection = await connectSeedConnection();
+    const secondaryConnection = await connectSeedConnection({ port: secondaryHost.port });
     let primary: CreatedProject | null = null;
     let secondary: CreatedProject | null = null;
 
     try {
-      primary = await createProject(primaryClient, {
+      primary = await createProject(primaryConnection, {
         projectPath: primaryRepo.path,
         serverId: getServerId(),
         branchName: "primary-workspace",
         projectName: GROUPED_PROJECT_NAME,
       });
-      secondary = await createProject(secondaryClient, {
+      secondary = await createProject(secondaryConnection, {
         projectPath: secondaryRepo.path,
         serverId: secondaryHost.serverId,
         branchName: "secondary-workspace",
@@ -113,11 +116,11 @@ const test = base.extend<{
         ],
       });
     } finally {
-      if (primary) await primaryClient.removeProject(primary.projectId).catch(() => undefined);
+      if (primary) await primaryConnection.removeProject(primary.projectId).catch(() => undefined);
       if (secondary)
-        await secondaryClient.removeProject(secondary.projectId).catch(() => undefined);
-      await primaryClient.close().catch(() => undefined);
-      await secondaryClient.close().catch(() => undefined);
+        await secondaryConnection.removeProject(secondary.projectId).catch(() => undefined);
+      await primaryConnection.close().catch(() => undefined);
+      await secondaryConnection.close().catch(() => undefined);
       await primaryRepo.cleanup().catch(() => undefined);
       await secondaryRepo.cleanup().catch(() => undefined);
       await secondaryHost.close().catch(() => undefined);
@@ -129,24 +132,24 @@ const test = base.extend<{
       originUrl: SHARED_REMOTE_URL,
       files: REPO_FILES,
     });
-    const client = await connectSeedClient();
+    const connection = await connectSeedConnection();
     const projects: CreatedProject[] = [];
 
     try {
       projects.push(
-        await createProject(client, {
+        await createProject(connection, {
           projectPath: repo.path,
           serverId: getServerId(),
           projectName: "Repository root project",
         }),
       );
-      const subdirAdded = await client.addProject(path.join(repo.path, SUBDIRECTORY));
+      const subdirAdded = await connection.addProject(path.join(repo.path, SUBDIRECTORY));
       if (!subdirAdded.project) {
         throw new Error(subdirAdded.error ?? "Failed to add subdirectory project");
       }
       projects.push({ projectId: subdirAdded.project.projectId });
-      await client.renameProject(subdirAdded.project.projectId, "App package project");
-      const subdirWorkspace = await client.createWorkspace({
+      await connection.renameProject(subdirAdded.project.projectId, "App package project");
+      const subdirWorkspace = await connection.createWorkspace({
         source: {
           kind: "worktree",
           cwd: path.join(repo.path, SUBDIRECTORY),
@@ -162,9 +165,9 @@ const test = base.extend<{
       await provide({ hosts: [] });
     } finally {
       for (const project of projects) {
-        await client.removeProject(project.projectId).catch(() => undefined);
+        await connection.removeProject(project.projectId).catch(() => undefined);
       }
-      await client.close().catch(() => undefined);
+      await connection.close().catch(() => undefined);
       await repo.cleanup().catch(() => undefined);
     }
   },
@@ -179,19 +182,19 @@ const test = base.extend<{
       originUrl: SHARED_REMOTE_URL,
       files: REPO_FILES,
     });
-    const primaryClient = await connectSeedClient();
-    const secondaryClient = await connectSeedClient({ port: secondaryHost.port });
+    const primaryConnection = await connectSeedConnection();
+    const secondaryConnection = await connectSeedConnection({ port: secondaryHost.port });
     let primary: CreatedProject | null = null;
     let secondary: CreatedProject | null = null;
 
     try {
-      primary = await createProject(primaryClient, {
+      primary = await createProject(primaryConnection, {
         projectPath: path.join(primaryRepo.path, SUBDIRECTORY),
         serverId: getServerId(),
         branchName: "primary-app-workspace",
         projectName: GROUPED_PROJECT_NAME,
       });
-      secondary = await createProject(secondaryClient, {
+      secondary = await createProject(secondaryConnection, {
         projectPath: path.join(secondaryRepo.path, SUBDIRECTORY),
         serverId: secondaryHost.serverId,
         branchName: "secondary-app-workspace",
@@ -208,11 +211,11 @@ const test = base.extend<{
         ],
       });
     } finally {
-      if (primary) await primaryClient.removeProject(primary.projectId).catch(() => undefined);
+      if (primary) await primaryConnection.removeProject(primary.projectId).catch(() => undefined);
       if (secondary)
-        await secondaryClient.removeProject(secondary.projectId).catch(() => undefined);
-      await primaryClient.close().catch(() => undefined);
-      await secondaryClient.close().catch(() => undefined);
+        await secondaryConnection.removeProject(secondary.projectId).catch(() => undefined);
+      await primaryConnection.close().catch(() => undefined);
+      await secondaryConnection.close().catch(() => undefined);
       await primaryRepo.cleanup().catch(() => undefined);
       await secondaryRepo.cleanup().catch(() => undefined);
       await secondaryHost.close().catch(() => undefined);
@@ -226,12 +229,12 @@ const test = base.extend<{
     const secondRepo = await createTempGitRepo("grouped-clone-second-", {
       originUrl: SHARED_REMOTE_URL,
     });
-    const client = await connectSeedClient();
+    const connection = await connectSeedConnection();
     const projects: CreatedProject[] = [];
 
     try {
       projects.push(
-        await createProject(client, {
+        await createProject(connection, {
           projectPath: firstRepo.path,
           serverId: getServerId(),
           branchName: "first-clone-workspace",
@@ -239,7 +242,7 @@ const test = base.extend<{
         }),
       );
       projects.push(
-        await createProject(client, {
+        await createProject(connection, {
           projectPath: secondRepo.path,
           serverId: getServerId(),
           branchName: "second-clone-workspace",
@@ -249,9 +252,9 @@ const test = base.extend<{
       await provide({ hosts: [] });
     } finally {
       for (const project of projects) {
-        await client.removeProject(project.projectId).catch(() => undefined);
+        await connection.removeProject(project.projectId).catch(() => undefined);
       }
-      await client.close().catch(() => undefined);
+      await connection.close().catch(() => undefined);
       await firstRepo.cleanup().catch(() => undefined);
       await secondRepo.cleanup().catch(() => undefined);
     }

@@ -3,7 +3,7 @@ import { expect, test } from "../support/fixtures";
 import { gotoAppShell } from "../support/helpers/app";
 import {
   addProjectViaDaemon,
-  connectNewWorkspaceDaemonClient,
+  connectNewWorkspaceDaemonConnection,
   expectNewWorkspaceControlsEnabled,
   expectNewWorkspaceProjectSelected,
   expectNewWorkspaceTriggerLabelsAligned,
@@ -13,7 +13,7 @@ import {
   openNewWorkspaceProjectPickerWithShortcut,
 } from "../support/helpers/new-workspace";
 import { getE2EDaemonPort } from "../support/helpers/daemon-port";
-import { seedWorkspace, type SeededWorkspace } from "../support/helpers/seed-client";
+import { seedWorkspace, type SeededWorkspace } from "../support/helpers/seed-connection";
 import { seedSavedSettingsHosts } from "../support/helpers/settings";
 import { getServerId } from "../support/helpers/server-id";
 import { topLevelNavItem } from "../support/helpers/sidebar-chrome";
@@ -40,16 +40,16 @@ function projectRow(page: import("@playwright/test").Page, projectKey: string) {
 }
 
 test.describe("New workspace entry points", () => {
-  let client: Awaited<ReturnType<typeof connectNewWorkspaceDaemonClient>>;
+  let connection: Awaited<ReturnType<typeof connectNewWorkspaceDaemonConnection>>;
 
   test.describe.configure({ timeout: 240_000 });
 
   test.beforeEach(async () => {
-    client = await connectNewWorkspaceDaemonClient();
+    connection = await connectNewWorkspaceDaemonConnection();
   });
 
   test.afterEach(async () => {
-    await client?.close().catch(() => undefined);
+    await connection?.close().catch(() => undefined);
   });
 
   test("the global new-workspace button opens the New Workspace screen", async ({ page }) => {
@@ -309,10 +309,10 @@ test.describe("New workspace entry points", () => {
   }) => {
     const gitProject: SeededWorkspace = await seedWorkspace({ repoPrefix: "entry-iso-git-" });
     const nonGitDir = await createTempDirectory("entry-iso-nongit-");
-    const nonGitClient = await connectNewWorkspaceDaemonClient();
+    const nonGitConnection = await connectNewWorkspaceDaemonConnection();
 
     try {
-      const nonGitProject = await addProjectViaDaemon(nonGitClient, nonGitDir.path);
+      const nonGitProject = await addProjectViaDaemon(nonGitConnection, nonGitDir.path);
 
       await gotoAppShell(page);
       await waitForSidebarHydration(page);
@@ -350,7 +350,7 @@ test.describe("New workspace entry points", () => {
       });
     } finally {
       await gitProject.cleanup();
-      await nonGitClient.close();
+      await nonGitConnection.close();
       await nonGitDir.cleanup();
     }
   });

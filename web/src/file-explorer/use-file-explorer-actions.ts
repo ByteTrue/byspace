@@ -63,7 +63,7 @@ export function buildWorkspaceExplorerStateKey(scope: FileExplorerWorkspaceScope
 export function useFileExplorerActions(params: { serverId: string } & FileExplorerWorkspaceScope) {
   const { t } = useTranslation();
   const { serverId, workspaceId, workspaceRoot } = params;
-  const client = useSessionStore((state) => state.sessions[serverId]?.client ?? null);
+  const connection = useSessionStore((state) => state.sessions[serverId]?.connection ?? null);
   const setFileExplorer = useSessionStore((state) => state.setFileExplorer);
   const normalizedWorkspaceRoot = useMemo(
     () => normalizeWorkspaceValue(workspaceRoot),
@@ -131,7 +131,7 @@ export function useFileExplorerActions(params: { serverId: string } & FileExplor
         return null;
       }
 
-      if (!client) {
+      if (!connection) {
         updateExplorerState((state) => ({
           ...state,
           isLoading: false,
@@ -142,7 +142,7 @@ export function useFileExplorerActions(params: { serverId: string } & FileExplor
       }
 
       try {
-        const directory = await client.listDirectory(normalizedWorkspaceRoot, normalizedPath);
+        const directory = await connection.listDirectory(normalizedWorkspaceRoot, normalizedPath);
         updateExplorerState((state) => {
           const nextState: AgentFileExplorerState = {
             ...state,
@@ -173,7 +173,7 @@ export function useFileExplorerActions(params: { serverId: string } & FileExplor
         return null;
       }
     },
-    [client, normalizedWorkspaceRoot, t, updateExplorerState, workspaceStateKey],
+    [connection, normalizedWorkspaceRoot, t, updateExplorerState, workspaceStateKey],
   );
 
   const showHiddenFiles = useCallback(() => {
@@ -285,7 +285,7 @@ export function useFileExplorerActions(params: { serverId: string } & FileExplor
         return;
       }
 
-      if (!client) {
+      if (!connection) {
         updateExplorerState((state) => ({
           ...state,
           isLoading: false,
@@ -296,7 +296,7 @@ export function useFileExplorerActions(params: { serverId: string } & FileExplor
       }
 
       try {
-        const file = await client.readFile(normalizedWorkspaceRoot, normalizedPath);
+        const file = await connection.readFile(normalizedWorkspaceRoot, normalizedPath);
         updateExplorerState((state) => {
           const nextState: AgentFileExplorerState = {
             ...state,
@@ -323,7 +323,7 @@ export function useFileExplorerActions(params: { serverId: string } & FileExplor
         }));
       }
     },
-    [client, normalizedWorkspaceRoot, t, updateExplorerState, workspaceStateKey],
+    [connection, normalizedWorkspaceRoot, t, updateExplorerState, workspaceStateKey],
   );
 
   const requestFileDownloadToken = useCallback(
@@ -331,24 +331,24 @@ export function useFileExplorerActions(params: { serverId: string } & FileExplor
       if (!root) {
         throw new Error(t("workspace.fileExplorer.states.unavailable"));
       }
-      if (!client) {
+      if (!connection) {
         throw new Error(t("workspace.terminal.hostDisconnected"));
       }
-      const payload = await client.requestDownloadToken(root, path);
+      const payload = await connection.requestDownloadToken(root, path);
       if (payload.error) {
         throw new Error(payload.error);
       }
       return payload;
     },
-    [client, normalizedWorkspaceRoot, t],
+    [connection, normalizedWorkspaceRoot, t],
   );
 
   const createEntry = useCallback(
     async (input: { parentPath: string; name: string; kind: "file" | "directory" }) => {
-      if (!client || !normalizedWorkspaceRoot) {
+      if (!connection || !normalizedWorkspaceRoot) {
         return null;
       }
-      const payload = await client.createFileEntry({
+      const payload = await connection.createFileEntry({
         cwd: normalizedWorkspaceRoot,
         ...input,
       });
@@ -360,15 +360,15 @@ export function useFileExplorerActions(params: { serverId: string } & FileExplor
       }
       return payload;
     },
-    [client, normalizedWorkspaceRoot, requestDirectoryListing],
+    [connection, normalizedWorkspaceRoot, requestDirectoryListing],
   );
 
   const renameEntry = useCallback(
     async (input: { path: string; name: string }) => {
-      if (!client || !normalizedWorkspaceRoot) {
+      if (!connection || !normalizedWorkspaceRoot) {
         return null;
       }
-      const payload = await client.renameFileEntry({
+      const payload = await connection.renameFileEntry({
         cwd: normalizedWorkspaceRoot,
         ...input,
       });
@@ -380,15 +380,15 @@ export function useFileExplorerActions(params: { serverId: string } & FileExplor
       }
       return payload;
     },
-    [client, normalizedWorkspaceRoot, requestDirectoryListing],
+    [connection, normalizedWorkspaceRoot, requestDirectoryListing],
   );
 
   const duplicateEntry = useCallback(
     async (path: string) => {
-      if (!client || !normalizedWorkspaceRoot) {
+      if (!connection || !normalizedWorkspaceRoot) {
         return null;
       }
-      const payload = await client.duplicateFileEntry({ cwd: normalizedWorkspaceRoot, path });
+      const payload = await connection.duplicateFileEntry({ cwd: normalizedWorkspaceRoot, path });
       if (payload.success) {
         await requestDirectoryListing(parentExplorerPath(path), {
           recordHistory: false,
@@ -397,15 +397,15 @@ export function useFileExplorerActions(params: { serverId: string } & FileExplor
       }
       return payload;
     },
-    [client, normalizedWorkspaceRoot, requestDirectoryListing],
+    [connection, normalizedWorkspaceRoot, requestDirectoryListing],
   );
 
   const deleteEntry = useCallback(
     async (path: string) => {
-      if (!client || !normalizedWorkspaceRoot) {
+      if (!connection || !normalizedWorkspaceRoot) {
         return null;
       }
-      const payload = await client.deleteFileEntry({ cwd: normalizedWorkspaceRoot, path });
+      const payload = await connection.deleteFileEntry({ cwd: normalizedWorkspaceRoot, path });
       if (payload.success) {
         await requestDirectoryListing(parentExplorerPath(path), {
           recordHistory: false,
@@ -414,7 +414,7 @@ export function useFileExplorerActions(params: { serverId: string } & FileExplor
       }
       return payload;
     },
-    [client, normalizedWorkspaceRoot, requestDirectoryListing],
+    [connection, normalizedWorkspaceRoot, requestDirectoryListing],
   );
 
   return {

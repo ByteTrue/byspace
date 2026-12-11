@@ -15,7 +15,7 @@ import {
   selectNewWorkspaceProject,
   submitNewWorkspacePrompt,
 } from "../support/helpers/new-workspace";
-import { seedWorkspace } from "../support/helpers/seed-client";
+import { seedWorkspace } from "../support/helpers/seed-connection";
 import { waitForSidebarHydration } from "../support/helpers/workspace-ui";
 
 const CREATE_AGENT_PREFERENCES_KEY = "@byspace:create-agent-preferences";

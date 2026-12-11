@@ -5,7 +5,7 @@ import { createMockIdleAgent } from "../support/helpers/archive-tab";
 import { expectComposerVisible } from "../support/helpers/composer";
 import { clickNewTerminal, terminalSurfaceLocator } from "../support/helpers/launcher";
 import { renameModalInput } from "../support/helpers/rename";
-import { seedWorkspace } from "../support/helpers/seed-client";
+import { seedWorkspace } from "../support/helpers/seed-connection";
 import { getServerId } from "../support/helpers/server-id";
 import { clickSettingsBackToWorkspace, openCompactSettings } from "../support/helpers/settings";
 import { openSettings } from "../support/helpers/app";
@@ -57,7 +57,7 @@ test.describe("Workspace pane mounting", () => {
     const workspace = await seedWorkspace({ repoPrefix: "pane-remount-" });
 
     try {
-      const agent = await createMockIdleAgent(workspace.client, {
+      const agent = await createMockIdleAgent(workspace.connection, {
         cwd: workspace.repoPath,
         workspaceId: workspace.workspaceId,
         title: `pane-remount-${Date.now()}`,
@@ -120,7 +120,7 @@ test.describe("Workspace pane mounting", () => {
     const workspace = await seedWorkspace({ repoPrefix: "compact-settings-pane-retention-" });
 
     try {
-      const agent = await createMockIdleAgent(workspace.client, {
+      const agent = await createMockIdleAgent(workspace.connection, {
         cwd: workspace.repoPath,
         workspaceId: workspace.workspaceId,
         title: `compact-settings-pane-retention-${Date.now()}`,
@@ -148,7 +148,7 @@ test.describe("Workspace pane mounting", () => {
     const workspace = await seedWorkspace({ repoPrefix: "terminal-pane-retention-" });
 
     try {
-      const agent = await createMockIdleAgent(workspace.client, {
+      const agent = await createMockIdleAgent(workspace.connection, {
         cwd: workspace.repoPath,
         workspaceId: workspace.workspaceId,
         title: `terminal-pane-retention-${Date.now()}`,

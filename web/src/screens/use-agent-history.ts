@@ -1,8 +1,8 @@
 import type {
-  DaemonClient,
+  DaemonConnection,
   FetchAgentHistoryOptions,
   FetchAgentHistoryPageInfo,
-} from "@/client/daemon-client";
+} from "@/daemon/daemon-connection";
 import type { AgentSearchMatch } from "@/protocol/messages";
 import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query";
 import { useCallback, useMemo, useSyncExternalStore } from "react";
@@ -60,7 +60,7 @@ export function agentHistoryRowKey(agent: { serverId: string; id: string }): str
   return `${agent.serverId}:${agent.id}`;
 }
 
-export type AgentHistoryClient = Pick<DaemonClient, "fetchAgentHistory">;
+export type AgentHistoryConnection = Pick<DaemonConnection, "fetchAgentHistory">;
 
 /**
  * A host that could not be reached while at least one other could. Its sessions
@@ -75,7 +75,7 @@ export interface AgentHistoryHostError {
 export interface AgentHistoryHost {
   serverId: string;
   serverLabel: string;
-  client: AgentHistoryClient;
+  connection: AgentHistoryConnection;
 }
 
 interface AgentHistoryBatchPage {
@@ -94,12 +94,12 @@ const UNRANKED = Number.POSITIVE_INFINITY;
 type AgentHistoryCursorByServerId = Record<string, string | null>;
 
 export async function fetchAgentHistoryPage(input: {
-  client: AgentHistoryClient;
+  connection: AgentHistoryConnection;
   serverId: string;
   cursor: string | null;
   search?: string;
 }): Promise<AgentHistoryPage> {
-  const payload = await input.client.fetchAgentHistory({
+  const payload = await input.connection.fetchAgentHistory({
     ...(input.search ? { search: input.search } : {}),
     sort: AGENT_HISTORY_SORT,
     page: input.cursor
@@ -231,7 +231,7 @@ export async function fetchAgentHistoryBatch(input: {
   const settledPages = await Promise.allSettled(
     hostsToFetch.map(async (host) => {
       const page = await fetchAgentHistoryPage({
-        client: host.client,
+        connection: host.connection,
         serverId: host.serverId,
         cursor: cursorByServerId[host.serverId] ?? null,
         ...(input.search ? { search: input.search } : {}),
@@ -323,13 +323,13 @@ export function useAgentHistory(options: {
 
     for (const targetServerId of serverIds) {
       const snapshot = runtime.getSnapshot(targetServerId);
-      const client = runtime.getClient(targetServerId);
+      const connection = runtime.getDaemonConnection(targetServerId);
       const serverName = serverLabelById.get(targetServerId) ?? targetServerId;
-      if (!client || !isHostRuntimeConnected(snapshot)) {
+      if (!connection || !isHostRuntimeConnected(snapshot)) {
         unreachable.push({ serverId: targetServerId, serverName });
         continue;
       }
-      hosts.push({ serverId: targetServerId, serverLabel: serverName, client });
+      hosts.push({ serverId: targetServerId, serverLabel: serverName, connection });
     }
 
     return { targetHosts: hosts, unreachableHosts: unreachable };

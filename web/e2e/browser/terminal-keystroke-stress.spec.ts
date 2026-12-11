@@ -192,7 +192,7 @@ async function measureAppObservingNodeBurstEcho(input: {
     await resetTerminalKeystrokeStressProbe(input.page);
 
     for (const char of INPUT_TEXT) {
-      input.harness.client.sendTerminalInput(appTerminal.id, {
+      input.harness.connection.sendTerminalInput(appTerminal.id, {
         type: "input",
         data: char,
       });
@@ -232,7 +232,7 @@ async function measureNodeWorkload(input: {
     ],
   });
   const largePayloadAgentTitle = "Combined terminal large payload";
-  const largePayloadAgent = await input.harness.client.createAgent({
+  const largePayloadAgent = await input.harness.connection.createAgent({
     provider: "mock",
     cwd: input.harness.tempRepo.path,
     workspaceId: input.harness.workspaceId,
@@ -338,7 +338,7 @@ async function emitCombinedAgentLoad(
 }
 
 async function waitForAgentTurn(harness: TerminalE2EHarness, agentId: string): Promise<void> {
-  const result = await harness.client.waitForFinish(agentId, STRESS_TIMEOUT_MS);
+  const result = await harness.connection.waitForFinish(agentId, STRESS_TIMEOUT_MS);
   if (result.status !== "idle" || result.final?.lastError) {
     throw new Error(`Combined terminal workload agent turn failed: ${JSON.stringify(result)}`);
   }
@@ -371,14 +371,17 @@ async function emitRapidAgentStreamUpdates(
   harness: TerminalE2EHarness,
   input: { agentId: string; count: number },
 ): Promise<void> {
-  await harness.client.sendAgentMessage(input.agentId, `emit ${input.count} agent stream updates`);
+  await harness.connection.sendAgentMessage(
+    input.agentId,
+    `emit ${input.count} agent stream updates`,
+  );
 }
 
 async function emitLargeDiffAgentPayload(
   harness: TerminalE2EHarness,
   input: { agentId: string; bytes: number },
 ): Promise<void> {
-  await harness.client.sendAgentMessage(
+  await harness.connection.sendAgentMessage(
     input.agentId,
     `emit ${input.bytes} byte large diff agent stream update`,
   );
@@ -389,13 +392,13 @@ async function measureDaemonBurstEcho(
   terminal: TerminalInstance,
   inputText: string,
 ): Promise<DaemonEchoReport> {
-  await harness.client.subscribeTerminal(terminal.id);
+  await harness.connection.subscribeTerminal(terminal.id);
 
   const outputTimesByByte: number[] = [];
   let outputEventCount = 0;
   let echoedBytes = 0;
   const decoder = new TextDecoder();
-  const unsubscribe = harness.client.onTerminalStreamEvent((event) => {
+  const unsubscribe = harness.connection.onTerminalStreamEvent((event) => {
     if (event.terminalId !== terminal.id || event.type !== "output" || !event.data) {
       return;
     }
@@ -418,7 +421,7 @@ async function measureDaemonBurstEcho(
     const sendTimes: number[] = [];
     for (const char of inputText) {
       sendTimes.push(performance.now());
-      harness.client.sendTerminalInput(terminal.id, {
+      harness.connection.sendTerminalInput(terminal.id, {
         type: "input",
         data: char,
       });

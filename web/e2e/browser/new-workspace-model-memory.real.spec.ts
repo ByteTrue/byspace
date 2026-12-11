@@ -1,6 +1,6 @@
-import type { DaemonClient } from "@/client/daemon-client";
+import type { DaemonConnection } from "@/daemon/daemon-connection";
 import { test, expect } from "../support/fixtures";
-import { connectDaemonClient } from "../support/helpers/daemon-client-loader";
+import { connectToDaemon } from "../support/helpers/daemon-connection-loader";
 import { gotoWorkspace } from "../support/helpers/launcher";
 import {
   chooseModel,
@@ -14,7 +14,7 @@ import {
   openGlobalNewWorkspaceComposer,
   submitNewWorkspacePrompt,
 } from "../support/helpers/new-workspace";
-import { seedWorkspace } from "../support/helpers/seed-client";
+import { seedWorkspace } from "../support/helpers/seed-connection";
 import { waitForSidebarHydration } from "../support/helpers/workspace-ui";
 
 test("remembers the selected real Codex model after repeated successful workspace creation", async ({
@@ -22,19 +22,21 @@ test("remembers the selected real Codex model after repeated successful workspac
 }) => {
   test.setTimeout(180_000);
   const workspace = await seedWorkspace({ repoPrefix: "codex-astra-memory-" });
-  const client = await connectDaemonClient<DaemonClient>({ clientIdPrefix: "codex-astra-memory" });
+  const connection = await connectToDaemon<DaemonConnection>({
+    connectionIdPrefix: "codex-astra-memory",
+  });
   try {
     await expect
       .poll(
         async () =>
-          (await client.getProvidersSnapshot({ cwd: workspace.repoPath })).entries.find(
+          (await connection.getProvidersSnapshot({ cwd: workspace.repoPath })).entries.find(
             (entry) => entry.provider === "codex",
           )?.status,
         { timeout: 60_000 },
       )
       .toBe("ready");
     let modelId = process.env.E2E_CODEX_MODEL ?? "gpt-6-astra";
-    const catalog = await client.listProviderModels("codex", { cwd: workspace.repoPath });
+    const catalog = await connection.listProviderModels("codex", { cwd: workspace.repoPath });
     expect(catalog.error ?? null).toBeNull();
     const selectedModel = catalog.models?.find(
       (model) => model.id === modelId || modelId.endsWith(`/${model.id}`),
@@ -53,7 +55,7 @@ test("remembers the selected real Codex model after repeated successful workspac
         await expectSavedSelection(page, "codex", modelId);
         await submitNewWorkspacePrompt(page, "Reply with OK. Do not use tools or change files.");
         await expect(page).toHaveURL(/\/workspace\//);
-        await expectCreatedModelAgents(page, client, "codex", modelId, count);
+        await expectCreatedModelAgents(page, connection, "codex", modelId, count);
         await expect(
           page.getByTestId("assistant-message").filter({ hasText: "OK", visible: true }),
         ).toBeVisible({
@@ -66,7 +68,7 @@ test("remembers the selected real Codex model after repeated successful workspac
     }
     await page.screenshot({ path: test.info().outputPath("model-remembered.png") });
   } finally {
-    await client.close();
+    await connection.close();
     await workspace.cleanup();
   }
 });

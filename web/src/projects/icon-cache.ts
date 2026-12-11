@@ -1,5 +1,5 @@
 import type { ProjectIcon } from "@/protocol/messages";
-import type { DaemonClient } from "@/client/daemon-client";
+import type { DaemonConnection } from "@/daemon/daemon-connection";
 import { projectIconCacheStorage } from "./icon-cache-storage";
 import type { ProjectIconTarget } from "./icon-target";
 
@@ -118,7 +118,11 @@ export class ProjectIconCache {
     this.schedulePersist();
   }
 
-  query(target: ProjectIconTarget, getClient: () => DaemonClient | null, connected: boolean) {
+  query(
+    target: ProjectIconTarget,
+    getDaemonConnection: () => DaemonConnection | null,
+    connected: boolean,
+  ) {
     const identity: ProjectIconIdentity = {
       serverId: target.serverId,
       projectId: target.projectId,
@@ -128,14 +132,14 @@ export class ProjectIconCache {
     return {
       queryKey: ["projectIcon", target.serverId, target.projectId, target.iconRevision] as const,
       queryFn: async () => {
-        const client = getClient();
-        if (!client) return null;
-        const result = await client.getProjectIcon(target.projectId);
+        const connection = getDaemonConnection();
+        if (!connection) return null;
+        const result = await connection.getProjectIcon(target.projectId);
         if (result.error) throw new Error(result.error);
         this.write(identity, result.icon);
         return result.icon;
       },
-      enabled: Boolean(getClient() && connected),
+      enabled: Boolean(getDaemonConnection() && connected),
       staleTime: Infinity,
       gcTime: 1000 * 60 * 60,
       refetchOnMount: false as const,

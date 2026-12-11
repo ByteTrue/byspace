@@ -4,7 +4,7 @@ import { Buffer } from "buffer";
 import { useCallback, useMemo, useState, useSyncExternalStore, type ChangeEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import type { DaemonClient } from "@/client/daemon-client";
+import type { DaemonConnection } from "@/daemon/daemon-connection";
 import type { ProjectIconSource } from "@/protocol/messages";
 import { AdaptiveModalSheet, type SheetHeader } from "@/widgets/adaptive-modal-sheet";
 import { ProjectIconView } from "@/projects/project-icon-view";
@@ -30,7 +30,7 @@ export interface ProjectEditSheetProps {
   serverId: string;
   projectId: string;
   projectViewKey: string;
-  client: DaemonClient;
+  connection: DaemonConnection;
   snapshot: ProjectEditFormSnapshot;
 }
 
@@ -40,7 +40,7 @@ export function ProjectEditSheet({
   onClose,
   projectId,
   projectViewKey,
-  client,
+  connection,
   snapshot,
 }: ProjectEditSheetProps) {
   const { t } = useTranslation();
@@ -60,7 +60,7 @@ export function ProjectEditSheet({
 
   const mutation = useMutation({
     mutationFn: (submission: ProjectEditSubmission) =>
-      submitProjectEdit({ client, projectId, submission }),
+      submitProjectEdit({ connection, projectId, submission }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["projects"] });
       toast.show(t("settings.project.edit.savedToast"), { variant: "success" });
@@ -221,19 +221,19 @@ async function step<T>(scope: ProjectEditFormError["scope"], run: () => Promise<
  * the same inputs on a retry, so a failure between them is safe to submit again.
  */
 async function submitProjectEdit(input: {
-  client: DaemonClient;
+  connection: DaemonConnection;
   projectId: string;
   submission: ProjectEditSubmission;
 }): Promise<void> {
-  const { client, projectId, submission } = input;
+  const { connection, projectId, submission } = input;
   const { rename, icon } = submission;
 
   const source = icon ? await step("icon", () => acquireIconSource(icon)) : null;
   if (rename) {
-    await step("name", () => client.renameProject(projectId, rename.customName));
+    await step("name", () => connection.renameProject(projectId, rename.customName));
   }
   if (source) {
-    await step("icon", () => client.setProjectIcon(projectId, source));
+    await step("icon", () => connection.setProjectIcon(projectId, source));
   }
 }
 

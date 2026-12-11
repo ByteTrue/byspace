@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { useFetchQuery } from "@/data/query";
 import { useProvidersSnapshot } from "@/hooks/use-providers-snapshot";
-import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
+import { useHostRuntimeConnection, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import type { AgentProfileFormModel, AgentProfileFormState } from "./profile-form-model";
 
 /**
@@ -33,7 +33,7 @@ export function useAgentProfileFormFeatures(input: {
   state: AgentProfileFormState;
 }): void {
   const { t } = useTranslation();
-  const client = useHostRuntimeClient(input.serverId);
+  const connection = useHostRuntimeConnection(input.serverId);
   const isConnected = useHostRuntimeIsConnected(input.serverId);
   const request = input.state.featureRequest;
   const requestKey = input.state.featureRequestKey;
@@ -45,13 +45,13 @@ export function useAgentProfileFormFeatures(input: {
     queryKey: ["agentProfileFeatures", input.serverId, requestKey],
     dataShape: "value",
     staleTimeMs: 5 * 60 * 1000,
-    enabled: Boolean(client && isConnected && request),
+    enabled: Boolean(connection && isConnected && request),
     retry: false,
     queryFn: async () => {
-      if (!client || !request) {
+      if (!connection || !request) {
         throw new Error(t("workspace.terminal.hostDisconnected"));
       }
-      const payload = await client.listProviderFeatures({ ...request, cwd: HOME_SCOPE_CWD });
+      const payload = await connection.listProviderFeatures({ ...request, cwd: HOME_SCOPE_CWD });
       if (payload.error) {
         throw new Error(payload.error);
       }

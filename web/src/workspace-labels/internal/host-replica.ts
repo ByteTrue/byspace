@@ -1,6 +1,6 @@
 import type { WorkspaceLabelDefinition } from "@/protocol/workspace-labels";
 import { workspaceLabelKey } from "@/protocol/workspace-labels";
-import type { WorkspaceLabelListPayload } from "@/client/daemon-client";
+import type { WorkspaceLabelListPayload } from "@/daemon/daemon-connection";
 import type { SessionOutboundMessage } from "@/protocol/messages";
 
 type WorkspaceLabelUpdate = Extract<SessionOutboundMessage, { type: "workspace.label.update" }>;

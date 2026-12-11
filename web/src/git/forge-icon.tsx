@@ -1,7 +1,7 @@
 /**
  * Brand marks are SVG React components, so they cannot travel over the wire as
  * a string. This file derives icon and brand-color lookup tables from
- * CLIENT_FORGE_VIEW_MODULES; a new forge ships an icon component in the client
+ * APP_FORGE_VIEW_MODULES; a new forge ships an icon component in the app
  * bundle and references it from its view module. Unknown icon kinds fall back to
  * a generic pull-request glyph.
  */
@@ -11,12 +11,12 @@ import {
   type ForgeBrandColor,
   type ForgeIconColorMapping,
   type ForgeIconComponent,
-} from "@/git/client-forge-module";
-import { CLIENT_FORGE_VIEW_MODULES } from "@/git/forges/view";
+} from "@/git/app-forge-module";
+import { APP_FORGE_VIEW_MODULES } from "@/git/forges/view";
 import { withTheme } from "@/app/theme-object";
 
 const FORGE_ICON_BY_KIND = new Map(
-  CLIENT_FORGE_VIEW_MODULES.map((module) => [module.id, module.icon]),
+  APP_FORGE_VIEW_MODULES.map((module) => [module.id, module.icon]),
 );
 
 /**
@@ -28,7 +28,7 @@ export function getForgeIconComponent(iconKind: string): ForgeIconComponent {
 }
 
 const THEMED_ICON_BY_KIND = Object.fromEntries(
-  CLIENT_FORGE_VIEW_MODULES.map((module) => [module.id, withTheme(module.icon)]),
+  APP_FORGE_VIEW_MODULES.map((module) => [module.id, withTheme(module.icon)]),
 );
 const ThemedGitPullRequest = withTheme(GitPullRequest);
 
@@ -40,7 +40,7 @@ function brandColorMapping(colors: ForgeBrandColor): ForgeIconColorMapping {
 }
 
 const BRAND_COLOR_MAPPING_BY_KIND = new Map(
-  CLIENT_FORGE_VIEW_MODULES.flatMap((module) =>
+  APP_FORGE_VIEW_MODULES.flatMap((module) =>
     module.brandColor ? [[module.id, brandColorMapping(module.brandColor)] as const] : [],
   ),
 );

@@ -12,7 +12,7 @@ const { managePiBackgroundTerminal } = vi.hoisted(() => ({
 }));
 
 vi.mock("@/runtime/host-runtime", () => ({
-  useHostRuntimeClient: () => ({ managePiBackgroundTerminal }),
+  useHostRuntimeConnection: () => ({ managePiBackgroundTerminal }),
   useHostRuntimeIsConnected: () => true,
 }));
 
@@ -23,15 +23,15 @@ const second = { ...first, id: "second", command: "npm run watch" };
 
 function renderTrack() {
   notifyManager.setScheduler((callback) => queueMicrotask(callback));
-  const client = new QueryClient();
+  const connection = new QueryClient();
   render(
-    <QueryClientProvider client={client}>
+    <QueryClientProvider client={connection}>
       <I18nextProvider i18n={i18n}>
         <PiBackgroundTerminalTrack serverId="host" agentId="agent" />
       </I18nextProvider>
     </QueryClientProvider>,
   );
-  return client;
+  return connection;
 }
 
 afterEach(() => {
@@ -56,7 +56,7 @@ describe("Pi background terminal track", () => {
       ],
       error: null,
     });
-    const client = renderTrack();
+    const connection = renderTrack();
     try {
       const pill = await screen.findByRole("button", { name: "Background Terminal: 1 running" });
       fireEvent.click(pill);
@@ -72,7 +72,7 @@ describe("Pi background terminal track", () => {
       ).toBeTruthy();
       expect(panel.queryByText("npm run watch")).toBeNull();
     } finally {
-      client.clear();
+      connection.clear();
     }
   });
 
@@ -82,13 +82,13 @@ describe("Pi background terminal track", () => {
       tasks: null,
       error: null,
     });
-    const client = renderTrack();
+    const connection = renderTrack();
     try {
-      await waitFor(() => expect(client.isFetching()).toBe(0));
+      await waitFor(() => expect(connection.isFetching()).toBe(0));
       expect(managePiBackgroundTerminal.mock.calls).toEqual([["agent"]]);
       expect(screen.queryByTestId("pi-background-terminal-track")).toBeNull();
     } finally {
-      client.clear();
+      connection.clear();
     }
   });
 
@@ -96,13 +96,13 @@ describe("Pi background terminal track", () => {
     managePiBackgroundTerminal
       .mockResolvedValueOnce({ requestId: "list", tasks: [first], error: null })
       .mockRejectedValue(new Error("agent gone"));
-    const client = renderTrack();
+    const connection = renderTrack();
     try {
       await screen.findByRole("button", { name: "Background Terminal: 1 running" });
       const key = ["pi-background-terminal", "host", "agent"];
       for (let i = 0; i < 3; i++) {
         await act(async () => {
-          await client.refetchQueries({ queryKey: key });
+          await connection.refetchQueries({ queryKey: key });
         });
       }
       const pill = screen.getByRole("button", { name: "Background Terminal: 1 running" });
@@ -114,7 +114,7 @@ describe("Pi background terminal track", () => {
       expect(panel.getByRole("button", { name: "Retry" })).toBeTruthy();
       expect(panel.getByText("npm run dev")).toBeTruthy();
     } finally {
-      client.clear();
+      connection.clear();
     }
   });
 
@@ -129,7 +129,7 @@ describe("Pi background terminal track", () => {
         tasks: [{ ...first, status: "killed" }, second],
         error: null,
       });
-    const client = renderTrack();
+    const connection = renderTrack();
     try {
       await act(async () => list.resolve(roster));
       const pill = await screen.findByRole("button", { name: "Background Terminal: 2 running" });
@@ -151,7 +151,7 @@ describe("Pi background terminal track", () => {
         ["agent", "first"],
       ]);
     } finally {
-      client.clear();
+      connection.clear();
     }
   });
 });

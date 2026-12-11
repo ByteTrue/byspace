@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import { SelectField } from "@/widgets/select-field";
 import { SettingsSection } from "@/components/settings/headings/settings-section";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
-import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
+import { useHostRuntimeConnection, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import type { DetectedShell } from "@/protocol/messages";
 import { ItemGroup } from "@/ui/item";
 
@@ -23,7 +23,7 @@ interface ShellSelectValue {
 export function DefaultShellSection({ serverId }: DefaultShellSectionProps) {
   const { t } = useTranslation();
   const isConnected = useHostRuntimeIsConnected(serverId);
-  const client = useHostRuntimeClient(serverId);
+  const connection = useHostRuntimeConnection(serverId);
   const { config, patchConfig } = useDaemonConfig(serverId);
   const [detected, setDetected] = useState<DetectedShell[]>([]);
   const [resolvedDefault, setResolvedDefault] = useState<string | null>(null);
@@ -34,14 +34,14 @@ export function DefaultShellSection({ serverId }: DefaultShellSectionProps) {
   const configured = config?.terminalDefaultShell ?? null;
 
   useEffect(() => {
-    if (!isConnected || !client) {
+    if (!isConnected || !connection) {
       return;
     }
     let cancelled = false;
     setIsLoading(true);
     const run = async () => {
       try {
-        const result = await client.detectTerminalShells();
+        const result = await connection.detectTerminalShells();
         if (cancelled) return;
         setDetected(result.shells);
         setResolvedDefault(result.resolvedDefault);
@@ -55,7 +55,7 @@ export function DefaultShellSection({ serverId }: DefaultShellSectionProps) {
     return () => {
       cancelled = true;
     };
-  }, [client, isConnected]);
+  }, [connection, isConnected]);
 
   const options = useMemo(
     () => [

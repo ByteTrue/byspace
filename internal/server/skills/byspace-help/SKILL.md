@@ -17,13 +17,13 @@ For troubleshooting, begin with the repository's current troubleshooting documen
 
 ## Establish the topology first
 
-Identify the daemon involved before diagnosing versions, paths, providers, logs, updates, or connectivity. Do not infer the daemon from the client: BySpace Desktop can manage its bundled local daemon and connect to other remote daemons at the same time.
+Identify the daemon involved before diagnosing versions, paths, providers, logs, updates, or connectivity. Do not infer the daemon from the client: the app can be connected to this machine's daemon and to remote daemons at the same time.
 
 Establish two facts:
 
 1. **Where and how the daemon runs**
-   - **Desktop-managed:** BySpace Desktop bundles, starts, and updates a daemon on that computer. No separate daemon install is required.
-   - **Standalone:** the daemon was installed separately as the standalone `byspace` binary from GitHub Releases and runs independently of the desktop app.
+   - **From the app bundle:** BySpace Desktop bundles the executable that runs the daemon on that computer. No separate daemon install is required.
+   - **From a standalone binary:** the `byspace` binary from GitHub Releases runs the same daemon, with a tray where the machine has a desktop and without one where it does not.
    - **Docker:** the daemon, its home, provider CLIs, credentials, and code mounts live in the container runtime.
 2. **How the affected client reaches it**
    - same-machine local connection
@@ -31,7 +31,7 @@ Establish two facts:
    - direct LAN, VPN, or Tailscale connection
    - daemon-served web UI
 
-Use **Settings → About** to compare the app version with each connected host. For the affected host, open **Settings → your host → Overview → Full status**. On the daemon machine, `byspace daemon status --json` reports facts such as server ID, hostname, version, home, listen address, process owner, log path, and whether the daemon is desktop-managed.
+Use **Settings → About** to compare the app version with each connected host. For the affected host, open **Settings → your host → Overview → Full status**. On the daemon machine, `byspace daemon status --json` reports facts such as server ID, hostname, version, home, listen address, process owner, and log path.
 
 Record which host the user is viewing and which machine or container runs it. A local `byspace daemon status` describes the daemon for that CLI's local `BYSPACE_HOME`; it may not be the remote host visible in the app.
 
@@ -39,13 +39,13 @@ Apply later checks to the daemon runtime, not automatically to the client device
 
 - Provider binaries, credentials, `PATH`, workspaces, config, and daemon logs live on the daemon machine or inside its container.
 - App version and app logs live on the client device.
-- A desktop-managed daemon follows the Desktop app lifecycle and update path.
-- A standalone daemon follows its own `byspace update` / binary lifecycle and may use a different `BYSPACE_HOME` or listen address.
+- Every daemon owns its own update and restart, whichever way it was installed: `byspace update` installs the new version, and the daemon restarts into it once nothing is busy.
+- A daemon started from the app bundle and one started from a standalone binary may use a different `BYSPACE_HOME` or listen address; `byspace daemon status` reports the ones in use.
 - A Docker daemon uses container paths, volumes, user permissions, image versions, and container lifecycle commands.
 
 ## Diagnose before changing state
 
-After identifying the affected host, compare that daemon's version with the client app version. Ask the user to update both through the correct topology-specific update path. Old versions and app/daemon version skew cause many apparent bugs, and fixes ship frequently. Use the Updates page and the installation-specific docs for current instructions.
+After identifying the affected host, compare that daemon's version with the client app version. Ask the user to update the daemon — `byspace update`, the tray's **Check for updates** and **Settings → your host → Daemon** all trigger the same update — and the app as its install method requires. Old versions and app/daemon version skew cause many apparent bugs, and fixes ship frequently. Use the Updates page and the installation-specific docs for current instructions.
 
 Use the smallest relevant read-only checks:
 
@@ -64,11 +64,11 @@ For a missing provider or `command not found`, run `byspace provider diagnostic 
 Use these defaults on the machine where the daemon or Desktop app actually runs. Do not look for a remote daemon's files on the client device.
 
 - Daemon config: `~/.byspace/config.json`
-- Daemon and desktop supervisor log: `~/.byspace/daemon.log`
+- Daemon log: `~/.byspace/daemon.log`
 - Agent state directory: `~/.byspace/agents/`
 - Default managed worktree root: `~/.byspace/worktrees/`
 
-Substitute the status-reported `BYSPACE_HOME` for `~/.byspace`. Both the desktop tray host (`byspace tray`) and the daemon (`byspace serve`) log to `$BYSPACE_HOME/daemon.log`. Read the narrowest useful slice and redact credentials, pairing offers, tokens, passwords, and user code before sharing logs.
+Substitute the status-reported `BYSPACE_HOME` for `~/.byspace`. The daemon — the `byspace` executable, with or without a tray — logs to `$BYSPACE_HOME/daemon.log`. Read the narrowest useful slice and redact credentials, pairing offers, tokens, passwords, and user code before sharing logs.
 
 If diagnosing the bundled daemon on macOS with BySpace Desktop installed, but `byspace` is not on `PATH`, the unified binary inside the app bundle is at `/Applications/BySpace.app/Contents/MacOS/byspace`.
 

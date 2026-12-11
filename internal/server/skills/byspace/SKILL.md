@@ -128,8 +128,10 @@ host, always pass the path.
 
 ## Rules
 
-- Never stop, restart, or reconfigure the daemon you are running inside: `byspace daemon stop`,
-  `byspace restart`, and `byspace update` will kill every agent here, including you. Ask the user.
+- Never stop, restart, or reconfigure the daemon you are running inside. `byspace daemon stop`
+  and `byspace restart` kill every agent here, including you. `byspace update` installs a new
+  version and never restarts on its own: the daemon restarts into it only once nothing is busy, so
+  it cannot interrupt your turn. Ask the user before any of them.
 - Archive before delete. Archiving is reversible in the record; deleting an agent or workspace
   from the active list is not.
 - Say the id. Every command that mutates something takes an id from a listing command; do not

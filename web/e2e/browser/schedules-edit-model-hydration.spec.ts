@@ -7,12 +7,12 @@ import {
   FAKE_HOST_MODEL_LABEL,
   installFakeScheduleHost,
 } from "../support/helpers/schedule-fake-host";
-import { seedWorkspace, type SeededWorkspace } from "../support/helpers/seed-client";
+import { seedWorkspace, type SeededWorkspace } from "../support/helpers/seed-connection";
 import { expectSettled, expectStableHeight } from "../support/helpers/settled";
 import { waitForSidebarHydration } from "../support/helpers/workspace-ui";
 import { buildSchedulesRoute } from "../../src/utils/host-routes";
 
-interface ScheduleSeedClient {
+interface ScheduleSeedConnection {
   scheduleCreate(input: {
     prompt: string;
     name?: string;
@@ -33,8 +33,8 @@ interface ScheduleSeedClient {
 }
 
 async function seedMockSchedule(workspace: SeededWorkspace, name: string): Promise<string> {
-  const client = workspace.client as unknown as ScheduleSeedClient;
-  const result = await client.scheduleCreate({
+  const connection = workspace.connection as unknown as ScheduleSeedConnection;
+  const result = await connection.scheduleCreate({
     prompt: "Say hello from the scheduled agent.",
     name,
     cadence: { type: "cron", expression: "0 9 * * *" },
@@ -61,7 +61,7 @@ async function seedMockSchedule(workspace: SeededWorkspace, name: string): Promi
 function ignoreScheduleDeleteError(): void {}
 
 async function deleteSeededSchedule(workspace: SeededWorkspace, id: string): Promise<void> {
-  await (workspace.client as unknown as ScheduleSeedClient)
+  await (workspace.connection as unknown as ScheduleSeedConnection)
     .scheduleDelete({ id })
     .catch(ignoreScheduleDeleteError);
 }

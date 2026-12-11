@@ -1,16 +1,16 @@
 import { afterEach, expect, test } from "vitest";
-import type { DaemonClient } from "@/client/daemon-client";
+import type { DaemonConnection } from "@/daemon/daemon-connection";
 import { useSessionStore } from "@/stores/session-store";
 import type { UserMessageItem } from "@/types/stream";
 import { createMessageSubmissionWriter } from "./writer";
 
 const CANONICAL_ONLY_SERVER_ID = "canonical-only";
 
-function submittedMessage(clientMessageId: string): UserMessageItem {
+function submittedMessage(optimisticMessageId: string): UserMessageItem {
   return {
     kind: "user_message",
-    id: clientMessageId,
-    clientMessageId,
+    id: optimisticMessageId,
+    optimisticMessageId,
     text: "hello",
     timestamp: new Date("2026-07-31T10:00:00.000Z"),
   };
@@ -18,7 +18,7 @@ function submittedMessage(clientMessageId: string): UserMessageItem {
 
 function initializeSession(serverId: string, features: Record<string, boolean>): void {
   const store = useSessionStore.getState();
-  store.initializeSession(serverId, null as unknown as DaemonClient);
+  store.initializeSession(serverId, null as unknown as DaemonConnection);
   store.updateSessionServerInfo(serverId, {
     serverId,
     hostname: null,
@@ -30,7 +30,7 @@ function initializeSession(serverId: string, features: Record<string, boolean>):
 function submissionIds(serverId: string): string[] {
   return (
     useSessionStore.getState().sessions[serverId]?.messageSubmissions.get("agent-1") ?? []
-  ).map((submission) => submission.clientMessageId);
+  ).map((submission) => submission.optimisticMessageId);
 }
 
 afterEach(() => {

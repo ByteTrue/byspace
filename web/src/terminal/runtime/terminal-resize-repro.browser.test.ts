@@ -7,7 +7,7 @@ import { encodeTerminalOutput, TerminalEmulatorRuntime } from "./terminal-emulat
 // narrow and new logs drew on top of the old ones."
 //
 // A heavy stream overflows MAX_TERMINAL_OUTPUT_FRAME_BYTES, so the server sends a
-// SNAPSHOT mid-stream. The client restores it via renderTerminalSnapshotToAnsi.
+// SNAPSHOT mid-stream. The app restores it via renderTerminalSnapshotToAnsi.
 // When the snapshot carries per-row soft-wrap flags, restored long lines must
 // reflow on resize just like live output — not freeze at the snapshot width.
 

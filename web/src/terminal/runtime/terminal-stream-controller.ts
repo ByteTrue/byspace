@@ -3,7 +3,7 @@ import type { TerminalOutputData } from "./terminal-emulator-runtime";
 import { i18n } from "@/i18n/i18next";
 import { nativePerformanceTrace, traceInstant } from "@/performance/native-trace";
 
-export interface TerminalStreamControllerClient {
+export interface TerminalStreamControllerConnection {
   subscribeTerminal: (
     terminalId: string,
     options?: { restore?: SubscribeTerminalRequest["restore"] },
@@ -38,7 +38,7 @@ export interface TerminalStreamControllerStatus {
 }
 
 export interface TerminalStreamControllerOptions {
-  client: TerminalStreamControllerClient;
+  connection: TerminalStreamControllerConnection;
   getPreferredSize: () => TerminalStreamControllerSize | null;
   onOutput: (input: { terminalId: string; data: TerminalOutputData }) => void;
   onSnapshot: (input: { terminalId: string; state: TerminalState }) => void;
@@ -56,7 +56,7 @@ export class TerminalStreamController {
   private disposed = false;
 
   constructor(private readonly options: TerminalStreamControllerOptions) {
-    this.unsubscribeStreamEvents = this.options.client.onTerminalStreamEvent((event) => {
+    this.unsubscribeStreamEvents = this.options.connection.onTerminalStreamEvent((event) => {
       if (this.disposed) {
         return;
       }
@@ -107,7 +107,7 @@ export class TerminalStreamController {
       this.rendererTerminalId = nextTerminalId;
     }
     if (previousTerminalId) {
-      this.options.client.unsubscribeTerminal(previousTerminalId);
+      this.options.connection.unsubscribeTerminal(previousTerminalId);
     }
     if (!nextTerminalId) {
       this.options.onStatusChange?.({ terminalId: null, isAttaching: false, error: null });
@@ -115,7 +115,7 @@ export class TerminalStreamController {
     }
     const restore = this.options.getRestoreOptions?.();
     this.options.onStatusChange?.({ terminalId: nextTerminalId, isAttaching: true, error: null });
-    void this.options.client
+    void this.options.connection
       .subscribeTerminal(nextTerminalId, restore ? { restore } : undefined)
       .then((payload) => {
         if (this.disposed || this.terminalId !== nextTerminalId) {
@@ -132,7 +132,7 @@ export class TerminalStreamController {
         }
         const preferredSize = restore?.size ? null : this.options.getPreferredSize();
         if (preferredSize) {
-          this.options.client.sendTerminalInput(nextTerminalId, {
+          this.options.connection.sendTerminalInput(nextTerminalId, {
             type: "resize",
             rows: preferredSize.rows,
             cols: preferredSize.cols,
@@ -182,7 +182,7 @@ export class TerminalStreamController {
     this.terminalId = null;
     this.rendererTerminalId = null;
     if (terminalId) {
-      this.options.client.unsubscribeTerminal(terminalId);
+      this.options.connection.unsubscribeTerminal(terminalId);
     }
     this.unsubscribeStreamEvents();
     this.options.onStatusChange?.({ terminalId: null, isAttaching: false, error: null });

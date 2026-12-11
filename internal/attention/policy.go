@@ -10,21 +10,21 @@ import (
 	"time"
 )
 
-// PresenceThreshold is how recently a client must have acted to count as present.
+// PresenceThreshold is how recently a connection must have acted to count as present.
 //
 // Three minutes: long enough that reading a long message does not make the user "absent", short
 // enough that a phone left on a desk overnight does not suppress every notification.
 const PresenceThreshold = 3 * time.Minute
 
-// ClientPresence is what one connected client reports about itself.
-type ClientPresence struct {
+// ConnectionPresence is what one connected connection reports about itself.
+type ConnectionPresence struct {
 	AppVisible        bool
 	LastActivityAt    *time.Time
 	FocusedAgentID    string
 	FocusedTerminalID string
 }
 
-// FocusTarget is what a client is looking at.
+// FocusTarget is what a connection is looking at.
 type FocusTarget struct {
 	Kind string // "agent" | "terminal" | ""
 	ID   string
@@ -32,7 +32,7 @@ type FocusTarget struct {
 
 // Plan is the decision.
 type Plan struct {
-	// InAppRecipient is the index of the client that should show the in-app notice, or -1.
+	// InAppRecipient is the index of the connection that should show the in-app notice, or -1.
 	InAppRecipient int
 	// ShouldPush is whether a Web Push notification should be sent.
 	ShouldPush bool
@@ -40,17 +40,17 @@ type Plan struct {
 
 // ComputePlan decides who to notify.
 //
-// A present, app-visible client focused on the target suppresses everything: the user is looking
-// at the thing that wants attention. Otherwise the most recently active present client gets the
+// A present, app-visible connection focused on the target suppresses everything: the user is looking
+// at the thing that wants attention. Otherwise the most recently active present connection gets the
 // in-app notice; if nobody is present, the push is the only channel left.
-func ComputePlan(states []ClientPresence, focus *FocusTarget, pushEligible bool, now time.Time) Plan {
+func ComputePlan(states []ConnectionPresence, focus *FocusTarget, pushEligible bool, now time.Time) Plan {
 	mostRecentIndex := -1
 	mostRecentAt := time.Time{}
 
 	for i, state := range states {
 		activity := state.LastActivityAt
 		if activity != nil && activity.After(now) {
-			// A client clock ahead of the daemon must not make it permanently present.
+			// A connection clock ahead of the daemon must not make it permanently present.
 			clamped := now
 			activity = &clamped
 		}
@@ -76,7 +76,7 @@ func ComputePlan(states []ClientPresence, focus *FocusTarget, pushEligible bool,
 	return Plan{InAppRecipient: -1, ShouldPush: pushEligible}
 }
 
-func focusedOn(state ClientPresence, target *FocusTarget) bool {
+func focusedOn(state ConnectionPresence, target *FocusTarget) bool {
 	if target == nil || target.ID == "" {
 		return false
 	}

@@ -24,7 +24,7 @@ const runtime = vi.hoisted(() => ({
 
 vi.mock("@/runtime/host-runtime", () => ({
   getHostRuntimeStore: () => ({
-    getClient: () => runtime,
+    getDaemonConnection: () => runtime,
     fetchAgentTimeline: runtime.fetchAgentTimeline,
   }),
 }));

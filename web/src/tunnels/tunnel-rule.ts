@@ -1,10 +1,10 @@
 // A tunnel rule names two daemons: the one whose port is exposed, and the one that listens for it.
 //
-// Creating a rule writes both halves while the client holds a connection to each. The target records
+// Creating a rule writes both halves while the app holds a connection to each. The target records
 // a grant for the source's key; the source records the forward. Neither half carries the other's
 // password, and the grant never enters the synced replica.
 
-export interface TunnelEndpointClient {
+export interface TunnelEndpointConnection {
   grantTunnel(grant: { publicKey: string; host?: string; port: number }): Promise<{
     ok: boolean;
     error?: string;
@@ -33,10 +33,10 @@ export interface TunnelRuleInput {
     publicKey: string;
     url?: string;
     label?: string;
-    client: TunnelEndpointClient;
+    connection: TunnelEndpointConnection;
   };
   // The daemon that opens the local port.
-  source: { serverId: string; publicKey: string; client: TunnelEndpointClient };
+  source: { serverId: string; publicKey: string; connection: TunnelEndpointConnection };
   targetPort: number;
   // The destination on the target's network. Empty means the target's own machine.
   targetHost?: string;
@@ -56,7 +56,7 @@ export interface TunnelRuleResult {
 // one: the edit sheet updates the forward in place and never runs the add flow. Loopback is omitted
 // from the grant, which is what every grant written before hosts means.
 export async function grantTunnelDestination(input: {
-  targetClient: TunnelEndpointClient | null;
+  targetConnection: TunnelEndpointConnection | null;
   sourceServerId: string;
   targetServerId: string;
   targetPublicKey: string | null;
@@ -67,7 +67,7 @@ export async function grantTunnelDestination(input: {
   host: string;
   port: number;
 }): Promise<TunnelRuleResult> {
-  if (!input.targetClient) {
+  if (!input.targetConnection) {
     return { ok: false, error: "The paired host is not connected." };
   }
   const ends = ruleEndpoints({
@@ -86,7 +86,7 @@ export async function grantTunnelDestination(input: {
   }
   const trimmed = input.host.trim();
   const targetHost = isLoopbackTargetHost(trimmed) ? "" : trimmed;
-  const grant = await input.targetClient.grantTunnel({
+  const grant = await input.targetConnection.grantTunnel({
     publicKey: ends.sourcePublicKey,
     ...(targetHost ? { host: targetHost } : {}),
     port: input.port,
@@ -106,7 +106,7 @@ export async function establishTunnelRule(input: TunnelRuleInput): Promise<Tunne
   // mean; the forward below states it explicitly, because an absent host is the ambiguous form.
   const trimmedTargetHost = (input.targetHost ?? "").trim();
   const targetHost = isLoopbackTargetHost(trimmedTargetHost) ? "" : trimmedTargetHost;
-  const grant = await input.target.client.grantTunnel({
+  const grant = await input.target.connection.grantTunnel({
     publicKey: input.source.publicKey,
     ...(targetHost ? { host: targetHost } : {}),
     port: input.targetPort,
@@ -115,7 +115,7 @@ export async function establishTunnelRule(input: TunnelRuleInput): Promise<Tunne
     return { ok: false, error: grant.error ?? "The target refused the grant." };
   }
 
-  const forward = await input.source.client.createTunnel({
+  const forward = await input.source.connection.createTunnel({
     peerId: input.target.serverId,
     // The source daemon dials the peer itself, so the relay URL has to be in the forward. Without it
     // the daemon refuses to configure a peer it has never seen ("url is required").
@@ -138,7 +138,7 @@ export async function establishTunnelRule(input: TunnelRuleInput): Promise<Tunne
     return { ok: false, error: forward.error ?? "The source refused the forward." };
   }
 
-  const rule = await input.source.client.exchangeHostSync({
+  const rule = await input.source.connection.exchangeHostSync({
     changes: [
       {
         kind: "rule",
@@ -175,8 +175,8 @@ export async function createTunnelFromSelection(input: {
     serverId: string;
     connections: readonly { type: string; daemonPublicKeyB64?: string }[];
   }[];
-  sourceClient: TunnelEndpointClient;
-  targetClient: TunnelEndpointClient | null;
+  sourceConnection: TunnelEndpointConnection;
+  targetConnection: TunnelEndpointConnection | null;
   forwards: { remotePort: number; remoteHost?: string; localPort?: number }[];
   listenHost?: string;
   createOneSided: () => Promise<TunnelRuleResult>;
@@ -189,9 +189,9 @@ export async function createTunnelFromSelection(input: {
     targetServerId: input.selection.target.serverId,
     targetPublicKey: input.selection.target.daemonPublicKeyB64 ?? null,
     hosts: input.hosts,
-    targetConnected: input.targetClient !== null,
+    targetConnected: input.targetConnection !== null,
   });
-  if (!ends || !input.targetClient) {
+  if (!ends || !input.targetConnection) {
     return input.createOneSided();
   }
   const first = input.forwards[0];
@@ -201,12 +201,12 @@ export async function createTunnelFromSelection(input: {
       publicKey: ends.targetPublicKey,
       url: input.selection.target.url,
       label: input.selection.target.label,
-      client: input.targetClient,
+      connection: input.targetConnection,
     },
     source: {
       serverId: input.sourceServerId,
       publicKey: ends.sourcePublicKey,
-      client: input.sourceClient,
+      connection: input.sourceConnection,
     },
     targetPort: first?.remotePort ?? 0,
     targetHost: first?.remoteHost,

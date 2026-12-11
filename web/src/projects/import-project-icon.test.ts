@@ -17,7 +17,7 @@ describe("project icon URL import", () => {
     expect(source).toEqual({ type: "upload", data: Buffer.from(IMAGE).toString("base64") });
   });
 
-  it("fetches a website icon on the client and returns an upload payload", async () => {
+  it("fetches a website icon in the app and returns an upload payload", async () => {
     const requested: string[] = [];
     const source = await importProjectIconFromUrl("https://example.com", async (input) => {
       const url = input.toString();

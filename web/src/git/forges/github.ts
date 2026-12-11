@@ -2,9 +2,9 @@ import { z } from "zod";
 import {
   defineForgeFacts,
   GITHUB_LINE_ANCHOR,
-  type ClientForgeLogicModule,
+  type AppForgeLogicModule,
   type MergeCapability,
-} from "@/git/client-forge-module";
+} from "@/git/app-forge-module";
 import type { CheckoutPrMergeMethod } from "@/protocol/messages";
 
 const GithubAutoMergeRequestSchema = z
@@ -97,4 +97,4 @@ export const githubForgeLogic = {
     schema: GithubMergeFactsSchema,
     deriveMergeCapability: deriveGithubMergeCapability,
   }),
-} satisfies ClientForgeLogicModule<GithubMergeFacts>;
+} satisfies AppForgeLogicModule<GithubMergeFacts>;

@@ -15,19 +15,19 @@ import {
 } from "../support/helpers/isolated-host-daemon";
 import {
   archiveWorkspaceFromDaemon,
-  connectNewWorkspaceDaemonClient,
+  connectNewWorkspaceDaemonConnection,
   createWorktreeViaDaemon,
   openProjectViaDaemon,
 } from "../support/helpers/new-workspace";
-import { connectSeedClient } from "../support/helpers/seed-client";
+import { connectSeedConnection } from "../support/helpers/seed-connection";
 import { createTempGitRepo } from "../support/helpers/workspace";
 import { waitForSidebarHydration } from "../support/helpers/workspace-ui";
 
 test.describe("Worktree restore after daemon restart", () => {
   const serverId = `srv_worktree_restart_${randomUUID().replaceAll("-", "").slice(0, 12)}`;
   let daemon: IsolatedHostDaemon;
-  let client: Awaited<ReturnType<typeof connectSeedClient>>;
-  let worktreeClient: Awaited<ReturnType<typeof connectNewWorkspaceDaemonClient>>;
+  let connection: Awaited<ReturnType<typeof connectSeedConnection>>;
+  let worktreeConnection: Awaited<ReturnType<typeof connectNewWorkspaceDaemonConnection>>;
   let tempRepo: { path: string; cleanup: () => Promise<void> };
   const createdWorktreeDirectories = new Set<string>();
   const createdProjectIds = new Set<string>();
@@ -36,8 +36,8 @@ test.describe("Worktree restore after daemon restart", () => {
 
   test.beforeEach(async () => {
     daemon = await startIsolatedHostDaemon(serverId);
-    client = await connectSeedClient({ port: daemon.port });
-    worktreeClient = await connectNewWorkspaceDaemonClient({
+    connection = await connectSeedConnection({ port: daemon.port });
+    worktreeConnection = await connectNewWorkspaceDaemonConnection({
       port: daemon.port,
       ownProjects: false,
     });
@@ -46,15 +46,15 @@ test.describe("Worktree restore after daemon restart", () => {
 
   test.afterEach(async () => {
     for (const directory of createdWorktreeDirectories) {
-      await archiveWorkspaceFromDaemon(worktreeClient, directory).catch(() => undefined);
+      await archiveWorkspaceFromDaemon(worktreeConnection, directory).catch(() => undefined);
     }
     createdWorktreeDirectories.clear();
     for (const projectId of createdProjectIds) {
-      await worktreeClient.removeProject(projectId).catch(() => undefined);
+      await worktreeConnection.removeProject(projectId).catch(() => undefined);
     }
     createdProjectIds.clear();
-    await client?.close().catch(() => undefined);
-    await worktreeClient?.close().catch(() => undefined);
+    await connection?.close().catch(() => undefined);
+    await worktreeConnection?.close().catch(() => undefined);
     await tempRepo?.cleanup().catch(() => undefined);
     await daemon?.close().catch(() => undefined);
   });
@@ -88,16 +88,16 @@ test.describe("Worktree restore after daemon restart", () => {
     // the History table cells must show after restore — never "main".
     const worktreeSlug = `restart-restore-${randomUUID().slice(0, 8)}`;
 
-    const project = await openProjectViaDaemon(worktreeClient, tempRepo.path);
+    const project = await openProjectViaDaemon(worktreeConnection, tempRepo.path);
     createdProjectIds.add(project.projectKey);
-    const worktree = await createWorktreeViaDaemon(worktreeClient, {
+    const worktree = await createWorktreeViaDaemon(worktreeConnection, {
       cwd: tempRepo.path,
       slug: worktreeSlug,
     });
     createdProjectIds.add(worktree.projectKey);
     createdWorktreeDirectories.add(worktree.workspaceDirectory);
 
-    const agent = await createMockIdleAgent(client, {
+    const agent = await createMockIdleAgent(connection, {
       cwd: worktree.workspaceDirectory,
       workspaceId: worktree.workspaceId,
       title: `restart-restore-${randomUUID().slice(0, 8)}`,
@@ -105,7 +105,7 @@ test.describe("Worktree restore after daemon restart", () => {
     expect(existsSync(worktree.workspaceDirectory)).toBe(true);
 
     // Archive through the default production path (no scope): the worktree dir is deleted.
-    await archiveWorkspaceFromDaemon(worktreeClient, worktree.workspaceDirectory);
+    await archiveWorkspaceFromDaemon(worktreeConnection, worktree.workspaceDirectory);
     await expect
       .poll(() => existsSync(worktree.workspaceDirectory), { timeout: 30_000 })
       .toBe(false);
@@ -113,11 +113,11 @@ test.describe("Worktree restore after daemon restart", () => {
     // Restart this spec's daemon on the same home and port so it rebuilds all
     // workspace/agent links from persisted state without replacing the shared
     // Playwright daemon owned by global setup.
-    await client.close().catch(() => undefined);
-    await worktreeClient.close().catch(() => undefined);
+    await connection.close().catch(() => undefined);
+    await worktreeConnection.close().catch(() => undefined);
     await daemon.restart();
-    client = await connectSeedClient({ port: daemon.port });
-    worktreeClient = await connectNewWorkspaceDaemonClient({
+    connection = await connectSeedConnection({ port: daemon.port });
+    worktreeConnection = await connectNewWorkspaceDaemonConnection({
       port: daemon.port,
       ownProjects: false,
     });

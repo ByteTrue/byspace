@@ -2,7 +2,7 @@ import { expect, type Page } from "@playwright/test";
 import { buildHostAgentDetailRoute } from "@/utils/host-routes";
 import { installDaemonWebSocketGate } from "./daemon-websocket-gate";
 import { clickTopLevelNavItem } from "./sidebar-chrome";
-import { seedWorkspace, type SeededWorkspace } from "./seed-client";
+import { seedWorkspace, type SeededWorkspace } from "./seed-connection";
 import { getServerId } from "./server-id";
 import { waitForWorkspaceTabsVisible } from "./workspace-tabs";
 import { expectReconnectingToastGone, expectReconnectingToastVisible } from "./workspace-ui";
@@ -16,7 +16,7 @@ async function createRunningMockAgent(
   workspace: SeededWorkspace,
   title: string,
 ): Promise<SeededDirectoryAgent> {
-  const agent = await workspace.client.createAgent({
+  const agent = await workspace.connection.createAgent({
     provider: "mock",
     cwd: workspace.repoPath,
     workspaceId: workspace.workspaceId,
@@ -25,7 +25,7 @@ async function createRunningMockAgent(
     model: "five-minute-stream",
     initialPrompt: `Keep ${title} running for directory synchronization.`,
   });
-  const running = await workspace.client.waitForAgentUpsert(
+  const running = await workspace.connection.waitForAgentUpsert(
     agent.id,
     (snapshot) => snapshot.status === "running",
     30_000,
@@ -128,9 +128,9 @@ export class DirectoryBootstrapScenario {
       "aria-selected",
       "true",
     );
-    const pings = this.gate.getClientRequestCount("ping");
+    const pings = this.gate.getConnectionRequestCount("ping");
     await expect
-      .poll(() => this.gate.getClientRequestCount("ping"), { timeout: 30_000 })
+      .poll(() => this.gate.getConnectionRequestCount("ping"), { timeout: 30_000 })
       .toBeGreaterThan(pings);
     await this.expectDirectoryStarts(2);
   }

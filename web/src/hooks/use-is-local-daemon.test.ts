@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 // The tests here target the pure resolvers, so the host runtime the hook reads
 // is stubbed out.
@@ -7,11 +7,7 @@ vi.mock("@/runtime/host-runtime", () => ({
   useHostRegistryLoaded: () => true,
 }));
 
-import {
-  browserOriginHost,
-  isLoopbackEndpoint,
-  resolveLocalDaemonServerId,
-} from "./use-is-local-daemon";
+import { isLoopbackEndpoint, resolveLocalDaemonServerId } from "./use-is-local-daemon";
 import type { HostProfile } from "@/types/host-connection";
 
 function hostWith(serverId: string, endpoint: string): HostProfile {
@@ -26,49 +22,6 @@ function hostWith(serverId: string, endpoint: string): HostProfile {
     updatedAt: "",
   };
 }
-
-interface WindowStub {
-  window?: { location?: Partial<Location> } | undefined;
-}
-
-const globalWithWindow = globalThis as unknown as WindowStub;
-const originalWindow = globalWithWindow.window;
-
-function setLocation(location: Partial<Location>): void {
-  globalWithWindow.window = { location };
-}
-
-afterEach(() => {
-  globalWithWindow.window = originalWindow;
-  vi.restoreAllMocks();
-});
-
-describe("browserOriginHost", () => {
-  it("returns null when window is unavailable", () => {
-    delete globalWithWindow.window;
-    expect(browserOriginHost()).toBeNull();
-  });
-
-  it("passes through origins with an explicit port", () => {
-    setLocation({ host: "localhost:8081", port: "8081", protocol: "http:" });
-    expect(browserOriginHost()).toBe("localhost:8081");
-  });
-
-  it("re-attaches the default https port that location.host omits", () => {
-    setLocation({ host: "app.byspace.cc.cd", port: "", protocol: "https:" });
-    expect(browserOriginHost()).toBe("app.byspace.cc.cd:443");
-  });
-
-  it("re-attaches the default http port that location.host omits", () => {
-    setLocation({ host: "app.byspace.cc.cd", port: "", protocol: "http:" });
-    expect(browserOriginHost()).toBe("app.byspace.cc.cd:80");
-  });
-
-  it("normalizes loopback hosts", () => {
-    setLocation({ host: "127.0.0.1:6777", port: "6777", protocol: "http:" });
-    expect(browserOriginHost()).toBe("localhost:6777");
-  });
-});
 
 describe("resolveLocalDaemonServerId", () => {
   it("resolves the host whose directTcp endpoint is loopback", () => {

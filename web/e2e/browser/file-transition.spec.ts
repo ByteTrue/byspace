@@ -7,7 +7,7 @@ import {
   openFileFromExplorer,
 } from "../support/helpers/file-explorer";
 import { gotoWorkspace } from "../support/helpers/launcher";
-import { seedWorkspace, type SeededWorkspace } from "../support/helpers/seed-client";
+import { seedWorkspace, type SeededWorkspace } from "../support/helpers/seed-connection";
 
 let workspace: SeededWorkspace;
 

@@ -25,7 +25,7 @@ import {
   useWorkspaceSetupStore,
   type WorkspaceSetupSnapshot,
 } from "@/stores/workspace-setup-store";
-import { useHostRuntimeClient } from "@/runtime/host-runtime";
+import { useHostRuntimeConnection } from "@/runtime/host-runtime";
 import { processCarriageReturns } from "@/panels/setup-log";
 
 function useSetupPanelDescriptor(
@@ -117,22 +117,22 @@ function BlockedSetupNotice({
   source: NonNullable<WorkspaceSetupSnapshot["blockedSource"]>;
 }) {
   const { t } = useTranslation();
-  const client = useHostRuntimeClient(serverId);
+  const connection = useHostRuntimeConnection(serverId);
   const [runError, setRunError] = useState<string | null>(null);
   const [isRunningSetup, setIsRunningSetup] = useState(false);
   const runSetup = useCallback(async () => {
-    if (!client) return;
+    if (!connection) return;
     setRunError(null);
     setIsRunningSetup(true);
     try {
-      const response = await client.runWorkspaceSetup(workspaceId);
+      const response = await connection.runWorkspaceSetup(workspaceId);
       if (response.error) throw new Error(response.error);
     } catch (error) {
       setRunError(error instanceof Error ? error.message : t("workspace.setup.blocked.runFailed"));
     } finally {
       setIsRunningSetup(false);
     }
-  }, [client, t, workspaceId]);
+  }, [connection, t, workspaceId]);
 
   return (
     <>
@@ -214,16 +214,16 @@ function buildCommandRowState(args: BuildCommandRowPropsArgs) {
 }
 
 function useWorkspaceSetupSnapshot(serverId: string, workspaceId: string) {
-  const client = useHostRuntimeClient(serverId);
+  const connection = useHostRuntimeConnection(serverId);
   const key = buildWorkspaceTabPersistenceKey({ serverId, workspaceId });
   const snapshot = useWorkspaceSetupStore((state) => (key ? (state.snapshots[key] ?? null) : null));
   const upsertProgress = useWorkspaceSetupStore((state) => state.upsertProgress);
   const requestedRef = useRef(false);
 
   useEffect(() => {
-    if (snapshot || requestedRef.current || !client) return;
+    if (snapshot || requestedRef.current || !connection) return;
     requestedRef.current = true;
-    client
+    connection
       .fetchWorkspaceSetupStatus(workspaceId)
       .then((response) => {
         if (response.snapshot) {
@@ -237,7 +237,7 @@ function useWorkspaceSetupSnapshot(serverId: string, workspaceId: string) {
       .catch(() => {
         // Server may not support this yet — ignore.
       });
-  }, [client, snapshot, serverId, upsertProgress, workspaceId]);
+  }, [connection, snapshot, serverId, upsertProgress, workspaceId]);
 
   return snapshot;
 }

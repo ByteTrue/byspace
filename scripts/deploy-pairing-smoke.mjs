@@ -147,7 +147,7 @@ try {
     })}\n`,
   );
 
-  child = spawn(binary, ["serve"], {
+  child = spawn(binary, [], {
     cwd: repoRoot,
     env: {
       ...env,

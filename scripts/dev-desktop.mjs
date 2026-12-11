@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// Runs the desktop tray host in dev mode against this checkout's .dev/byspace-home
-// on 127.0.0.1:6778 (attaching to an existing dev daemon on 6778 or starting it in-process).
+// Runs the tray-hosted executable in dev mode against this checkout's .dev/byspace-home on
+// 127.0.0.1:6778. Running the executable is the daemon, so a dev daemon that already owns this
+// home makes this process report it and exit.
 import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -32,9 +33,9 @@ configureDevBySpaceHome();
 process.env.BYSPACE_CORS_ORIGINS = process.env.BYSPACE_CORS_ORIGINS || "*";
 process.env.BYSPACE_NODE_ENV = process.env.BYSPACE_NODE_ENV || "development";
 
-// The dev window serves web/dist through BYSPACE_WEB_DIR rather than the bundle embedded in the
-// binary, so a web/ change needs the web build below and no Go rebuild.
-process.env.BYSPACE_WEB_DIR = process.env.BYSPACE_WEB_DIR || resolve(rootDir, "web", "dist");
+// The daemon always serves the interface embedded in the binary, so a web/ change needs the
+// bundle re-exported (npm run build:daemon-web-ui) and a Go rebuild. There is no static-directory
+// override for the daemon to take.
 
 const skipBuild = process.env.BYSPACE_SKIP_DEV_DESKTOP_BUILD === "1";
 if (!skipBuild) {
@@ -84,7 +85,8 @@ console.log("══════════════════════�
 console.log(`  Home:    ${process.env.BYSPACE_HOME}`);
 console.log(`  Daemon:  ${process.env.BYSPACE_LISTEN}`);
 console.log(`  Binary:  ${launchBinary}`);
-console.log(`  Web UI:  ${process.env.BYSPACE_WEB_DIR}`);
+console.log(`  Web UI:  http://${process.env.BYSPACE_LISTEN}/`);
 console.log("══════════════════════════════════════════════════════");
 
-await runDevChild(launchBinary, ["app"], { cwd: rootDir, env: process.env });
+// Running the executable is the daemon, so the desktop dev host starts it with no subcommand.
+await runDevChild(launchBinary, [], { cwd: rootDir, env: process.env });

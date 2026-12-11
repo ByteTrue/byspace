@@ -336,12 +336,40 @@ describe("byspace worktree archive request compatibility", () => {
 });
 
 describe("daemon update messages", () => {
-  test("daemon update progress is a scoped outbound message", () => {
+  test("the install response carries the state snapshot and a known refusal", () => {
+    const payload = {
+      requestId: "update-1",
+      installed: false,
+      refusal: "checksum_missing",
+      state: {
+        currentVersion: "0.33.2",
+        installedVersion: null,
+        pendingRestart: false,
+        latestVersion: "0.34.0",
+        updateAvailable: true,
+        phase: "idle",
+        downloadedBytes: 0,
+        totalBytes: 0,
+        error: null,
+      },
+    };
+
+    const parsed = SessionOutboundMessageSchema.parse({
+      type: "daemon.update.install.response",
+      payload,
+    });
+
+    expect(parsed).toEqual({ type: "daemon.update.install.response", payload });
+  });
+
+  test("progress carries the phase and the bytes downloaded", () => {
     const parsed = SessionOutboundMessageSchema.parse({
       type: "daemon.update.progress",
       payload: {
         requestId: "update-1",
-        phase: "installing",
+        phase: "downloading",
+        downloadedBytes: 1024,
+        totalBytes: 4096,
       },
     });
 
@@ -349,7 +377,9 @@ describe("daemon update messages", () => {
       type: "daemon.update.progress",
       payload: {
         requestId: "update-1",
-        phase: "installing",
+        phase: "downloading",
+        downloadedBytes: 1024,
+        totalBytes: 4096,
       },
     });
   });

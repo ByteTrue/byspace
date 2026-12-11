@@ -122,7 +122,7 @@ function extractRow(terminal: ClientTerminal | HeadlessTerminal, row: number): S
 }
 
 describe("terminal-snapshot", () => {
-  it("replays extracted terminal state into a client xterm with matching grid, scrollback, and cursor presentation", async () => {
+  it("replays extracted terminal state into a browser xterm with matching grid, scrollback, and cursor presentation", async () => {
     const source = new HeadlessTerminal({
       rows: 4,
       cols: 12,
@@ -140,15 +140,15 @@ describe("terminal-snapshot", () => {
 
     const snapshot = extractState(source);
 
-    const client = new ClientTerminal({
+    const connection = new ClientTerminal({
       rows: snapshot.rows,
       cols: snapshot.cols,
       allowProposedApi: true,
       scrollback: 100,
     });
 
-    await writeToTerminal(client, renderTerminalSnapshotToAnsi(snapshot));
+    await writeToTerminal(connection, renderTerminalSnapshotToAnsi(snapshot));
 
-    expect(extractState(client)).toEqual(snapshot);
+    expect(extractState(connection)).toEqual(snapshot);
   });
 });

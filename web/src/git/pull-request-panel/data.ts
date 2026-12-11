@@ -1,7 +1,7 @@
 import type { CheckoutPrStatusResponse, PullRequestTimelineResponse } from "@/protocol/messages";
 import { type Forge, getForgePresentation } from "@/git/forge";
 import type { PresentableCheck } from "@/git/check-presentation";
-import { parseClientForgeFacts } from "@/git/forges";
+import { parseAppForgeFacts } from "@/git/forges";
 import type { ForgeSpecificStatusFacts } from "@/git/merge-capability";
 import { deriveIdentityColorName, identityColor } from "@/styles/identity-colors";
 import { type CheckStatus, mapCheckStatus } from "./check-status";
@@ -123,7 +123,7 @@ export function mapPrPaneData(
 
   const timelineMatchesStatus = timeline?.prNumber === number;
   const provider = toProviderMetadata(forge);
-  const forgeSpecific = parseClientForgeFacts(status.forgeSpecific);
+  const forgeSpecific = parseAppForgeFacts(status.forgeSpecific);
 
   return {
     provider,

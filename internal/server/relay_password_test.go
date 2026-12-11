@@ -180,7 +180,7 @@ func TestRelayConnectionAcceptsPasswordInsideChannel(t *testing.T) {
 		t.Fatalf("password was not accepted: %s", reply)
 	}
 
-	writeEncrypted(t, conn, shared, `{"type":"hello","clientId":"remote","protocolVersion":1}`)
+	writeEncrypted(t, conn, shared, `{"type":"hello","connectionId":"remote","protocolVersion":1}`)
 	info := readEncrypted(t, conn, shared)
 	if !strings.Contains(info, `"status":"server_info"`) || !strings.Contains(info, srv.ServerID()) {
 		t.Fatalf("no server_info after authentication: %s", info)
@@ -194,7 +194,7 @@ func TestRelayConnectionRefusesHelloBeforePassword(t *testing.T) {
 	conn, shared, cleanup := relaySession(t, srv)
 	defer cleanup()
 
-	writeEncrypted(t, conn, shared, `{"type":"hello","clientId":"remote","protocolVersion":1}`)
+	writeEncrypted(t, conn, shared, `{"type":"hello","connectionId":"remote","protocolVersion":1}`)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	_, _, err := conn.Read(ctx)
@@ -261,7 +261,7 @@ func TestRelayConnectionAcceptsHelloBatchedAfterPassword(t *testing.T) {
 
 	hello, _ := json.Marshal(map[string]any{
 		"type":            "hello",
-		"clientId":        "batched",
+		"connectionId":    "batched",
 		"protocolVersion": WSProtocolVersion,
 	})
 	writeEncrypted(t, conn, shared, passwordFrame("correct"))
@@ -296,7 +296,7 @@ func waitForTerminalSlot(t *testing.T, srv *Server, slot uint8) {
 
 // Broadcasts are session data: agent output, status, workspaces. A relay socket joins the
 // broadcast set only when it proves the password, not when the socket opens. Every broadcast walks
-// s.clients and skips the entries marked unhandshaked, so the mark is the property under test.
+// s.connections and skips the entries marked unhandshaked, so the mark is the property under test.
 func TestRelayConnectionReceivesNoBroadcastBeforePassword(t *testing.T) {
 	srv := newTestServer(t, t.TempDir())
 	setDaemonPassword(t, srv, "correct")
@@ -319,16 +319,16 @@ func TestRelayConnectionReceivesNoBroadcastBeforePassword(t *testing.T) {
 	}
 }
 
-// soleClientUnhandshaked waits for the relay socket to appear in s.clients and reports whether it
+// soleClientUnhandshaked waits for the relay socket to appear in s.connections and reports whether it
 // is still marked unhandshaked.
 func soleClientUnhandshaked(t *testing.T, srv *Server) bool {
 	t.Helper()
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		srv.mu.Lock()
-		count := len(srv.clients)
+		count := len(srv.connections)
 		unhandshaked := false
-		for _, handshaked := range srv.clients {
+		for _, handshaked := range srv.connections {
 			unhandshaked = !handshaked
 		}
 		srv.mu.Unlock()
@@ -337,7 +337,7 @@ func soleClientUnhandshaked(t *testing.T, srv *Server) bool {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	t.Fatalf("relay socket never registered in s.clients (have %d)", len(srv.clients))
+	t.Fatalf("relay socket never registered in s.connections (have %d)", len(srv.connections))
 	return false
 }
 

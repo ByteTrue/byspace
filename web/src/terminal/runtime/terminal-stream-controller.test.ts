@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   TerminalStreamController,
-  type TerminalStreamControllerClient,
+  type TerminalStreamControllerConnection,
   type TerminalStreamControllerStatus,
 } from "./terminal-stream-controller";
 
@@ -35,7 +35,7 @@ type TerminalStreamEvent =
   | { terminalId: string; type: "snapshot"; state: TerminalSnapshot }
   | { terminalId: string; type: "restore"; data: Uint8Array };
 
-class FakeTerminalStreamClient implements TerminalStreamControllerClient {
+class FakeTerminalStreamConnection implements TerminalStreamControllerConnection {
   private readonly listeners = new Set<(event: TerminalStreamEvent) => void>();
   public subscribeCalls: Array<{ terminalId: string; options?: unknown }> = [];
   public unsubscribeCalls: string[] = [];
@@ -86,14 +86,14 @@ class FakeTerminalStreamClient implements TerminalStreamControllerClient {
   }
 }
 
-function createHarness(input?: { client?: FakeTerminalStreamClient }) {
-  const client = input?.client ?? new FakeTerminalStreamClient();
+function createHarness(input?: { connection?: FakeTerminalStreamConnection }) {
+  const connection = input?.connection ?? new FakeTerminalStreamConnection();
   const outputs: Array<{ terminalId: string; data: Uint8Array }> = [];
   const restores: Array<{ terminalId: string; data: Uint8Array }> = [];
   const snapshots: Array<{ terminalId: string; text: string }> = [];
   const statuses: TerminalStreamControllerStatus[] = [];
   const controller = new TerminalStreamController({
-    client,
+    connection,
     getPreferredSize: () => ({ rows: 24, cols: 80 }),
     onOutput: (output) => {
       outputs.push(output);
@@ -112,7 +112,7 @@ function createHarness(input?: { client?: FakeTerminalStreamClient }) {
     },
   });
 
-  return { client, controller, outputs, restores, snapshots, statuses };
+  return { connection, controller, outputs, restores, snapshots, statuses };
 }
 
 async function flushAsyncWork(): Promise<void> {
@@ -123,12 +123,12 @@ async function flushAsyncWork(): Promise<void> {
 describe("terminal-stream-controller", () => {
   it("subscribes, resizes, and forwards snapshot/output events", async () => {
     const harness = createHarness();
-    harness.client.nextSubscribeResults.push({ terminalId: "term-1", error: null });
+    harness.connection.nextSubscribeResults.push({ terminalId: "term-1", error: null });
 
     harness.controller.setTerminal({ terminalId: "term-1" });
     await flushAsyncWork();
 
-    harness.client.emit({
+    harness.connection.emit({
       terminalId: "term-1",
       type: "snapshot",
       state: {
@@ -140,14 +140,14 @@ describe("terminal-stream-controller", () => {
       },
     });
     const outputData = terminalOutput(" world");
-    harness.client.emit({
+    harness.connection.emit({
       terminalId: "term-1",
       type: "output",
       data: outputData,
     });
 
-    expect(harness.client.subscribeCalls).toEqual([{ terminalId: "term-1" }]);
-    expect(harness.client.resizeCalls).toEqual([
+    expect(harness.connection.subscribeCalls).toEqual([{ terminalId: "term-1" }]);
+    expect(harness.connection.resizeCalls).toEqual([
       { terminalId: "term-1", rows: 24, cols: 80, intent: "claim" },
     ]);
     expect(harness.snapshots).toEqual([{ terminalId: "term-1", text: "hello" }]);
@@ -162,7 +162,7 @@ describe("terminal-stream-controller", () => {
 
   it("surfaces subscribe failures without retrying", async () => {
     const harness = createHarness();
-    harness.client.nextSubscribeResults.push({
+    harness.connection.nextSubscribeResults.push({
       terminalId: "term-1",
       error: "network disconnected",
     });
@@ -170,7 +170,7 @@ describe("terminal-stream-controller", () => {
     harness.controller.setTerminal({ terminalId: "term-1" });
     await flushAsyncWork();
 
-    expect(harness.client.subscribeCalls).toEqual([{ terminalId: "term-1" }]);
+    expect(harness.connection.subscribeCalls).toEqual([{ terminalId: "term-1" }]);
     expect(harness.statuses.at(-1)).toEqual({
       terminalId: "term-1",
       isAttaching: false,
@@ -180,14 +180,14 @@ describe("terminal-stream-controller", () => {
 
   it("treats terminal exit as final and does not reconnect", async () => {
     const harness = createHarness();
-    harness.client.nextSubscribeResults.push({ terminalId: "term-1", error: null });
+    harness.connection.nextSubscribeResults.push({ terminalId: "term-1", error: null });
 
     harness.controller.setTerminal({ terminalId: "term-1" });
     await flushAsyncWork();
     harness.controller.handleTerminalExit({ terminalId: "term-1" });
     await flushAsyncWork();
 
-    expect(harness.client.subscribeCalls).toEqual([{ terminalId: "term-1" }]);
+    expect(harness.connection.subscribeCalls).toEqual([{ terminalId: "term-1" }]);
     expect(harness.statuses.at(-1)).toEqual({
       terminalId: "term-1",
       isAttaching: false,
@@ -196,11 +196,11 @@ describe("terminal-stream-controller", () => {
   });
 
   it("requests configured restore options and forwards restore output", async () => {
-    const client = new FakeTerminalStreamClient();
-    const harness = createHarness({ client });
-    client.nextSubscribeResults.push({ terminalId: "term-1", error: null });
+    const connection = new FakeTerminalStreamConnection();
+    const harness = createHarness({ connection });
+    connection.nextSubscribeResults.push({ terminalId: "term-1", error: null });
     const controller = new TerminalStreamController({
-      client,
+      connection,
       getPreferredSize: () => ({ rows: 24, cols: 80 }),
       getRestoreOptions: () => ({
         mode: "visible-snapshot",
@@ -220,14 +220,14 @@ describe("terminal-stream-controller", () => {
     controller.setTerminal({ terminalId: "term-1" });
     await flushAsyncWork();
     const restoreData = terminalOutput("restored");
-    client.emit({
+    connection.emit({
       terminalId: "term-1",
       type: "restore",
       data: restoreData,
     });
     controller.dispose();
 
-    expect(client.subscribeCalls).toEqual([
+    expect(connection.subscribeCalls).toEqual([
       {
         terminalId: "term-1",
         options: {
@@ -239,7 +239,7 @@ describe("terminal-stream-controller", () => {
         },
       },
     ]);
-    expect(client.resizeCalls).toEqual([]);
+    expect(connection.resizeCalls).toEqual([]);
     expect(harness.restores[0]?.data).toBe(restoreData);
     expect(harness.restores).toEqual([{ terminalId: "term-1", data: terminalOutput("restored") }]);
     expect(harness.outputs).toEqual([]);
@@ -247,28 +247,28 @@ describe("terminal-stream-controller", () => {
 
   it("forwards output the daemon flushed before an unsubscribe reached it", async () => {
     const harness = createHarness();
-    harness.client.nextSubscribeResults.push({ terminalId: "term-1", error: null });
+    harness.connection.nextSubscribeResults.push({ terminalId: "term-1", error: null });
 
     harness.controller.setTerminal({ terminalId: "term-1" });
     await flushAsyncWork();
     harness.controller.setTerminal({ terminalId: null });
 
     const lateOutput = terminalOutput("late but delivered");
-    harness.client.emit({ terminalId: "term-1", type: "output", data: lateOutput });
+    harness.connection.emit({ terminalId: "term-1", type: "output", data: lateOutput });
 
     expect(harness.outputs).toEqual([{ terminalId: "term-1", data: lateOutput }]);
   });
 
   it("drops late output after switching the renderer to another terminal", async () => {
     const harness = createHarness();
-    harness.client.nextSubscribeResults.push({ terminalId: "term-1", error: null });
-    harness.client.nextSubscribeResults.push({ terminalId: "term-2", error: null });
+    harness.connection.nextSubscribeResults.push({ terminalId: "term-1", error: null });
+    harness.connection.nextSubscribeResults.push({ terminalId: "term-2", error: null });
 
     harness.controller.setTerminal({ terminalId: "term-1" });
     await flushAsyncWork();
     harness.controller.setTerminal({ terminalId: "term-2" });
     await flushAsyncWork();
-    harness.client.emit({
+    harness.connection.emit({
       terminalId: "term-1",
       type: "output",
       data: terminalOutput("stale terminal"),
@@ -279,8 +279,8 @@ describe("terminal-stream-controller", () => {
 
   it("unsubscribes when switching terminals and on dispose", async () => {
     const harness = createHarness();
-    harness.client.nextSubscribeResults.push({ terminalId: "term-1", error: null });
-    harness.client.nextSubscribeResults.push({ terminalId: "term-2", error: null });
+    harness.connection.nextSubscribeResults.push({ terminalId: "term-1", error: null });
+    harness.connection.nextSubscribeResults.push({ terminalId: "term-2", error: null });
 
     harness.controller.setTerminal({ terminalId: "term-1" });
     await flushAsyncWork();
@@ -288,7 +288,7 @@ describe("terminal-stream-controller", () => {
     await flushAsyncWork();
     harness.controller.dispose();
 
-    expect(harness.client.unsubscribeCalls).toEqual(["term-1", "term-2"]);
+    expect(harness.connection.unsubscribeCalls).toEqual(["term-1", "term-2"]);
     expect(harness.statuses.at(-1)).toEqual({
       terminalId: null,
       isAttaching: false,

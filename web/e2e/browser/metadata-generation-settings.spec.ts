@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "../support/fixtures";
 import { gotoAppShell, openSettings } from "../support/helpers/app";
 import { getServerId } from "../support/helpers/server-id";
-import { connectNewWorkspaceDaemonClient } from "../support/helpers/new-workspace";
+import { connectNewWorkspaceDaemonConnection } from "../support/helpers/new-workspace";
 import {
   expectSettingsHeader,
   openHostSection,
@@ -81,11 +81,11 @@ test("chooses a metadata model and can return to automatic selection", async ({
 });
 
 test("replaces only the first configured metadata model", async ({ page }) => {
-  const client = await connectNewWorkspaceDaemonClient({ ownProjects: false });
-  const previousConfig = await client.getDaemonConfig();
+  const connection = await connectNewWorkspaceDaemonConnection({ ownProjects: false });
+  const previousConfig = await connection.getDaemonConfig();
 
   try {
-    await client.patchDaemonConfig({
+    await connection.patchDaemonConfig({
       metadataGeneration: {
         providers: [
           { provider: "mock", model: "five-minute-stream" },
@@ -105,20 +105,20 @@ test("replaces only the first configured metadata model", async ({ page }) => {
     await picker.getByTestId("model-row-mock-ten-second-stream").click();
 
     await expect
-      .poll(async () => (await client.getDaemonConfig()).config.metadataGeneration.providers)
+      .poll(async () => (await connection.getDaemonConfig()).config.metadataGeneration.providers)
       .toEqual([
         { provider: "mock", model: "ten-second-stream" },
         { provider: "mock", model: "thirty-minute-stream" },
       ]);
   } finally {
     try {
-      await client.patchDaemonConfig({
+      await connection.patchDaemonConfig({
         metadataGeneration: {
           providers: previousConfig.config.metadataGeneration.providers,
         },
       });
     } finally {
-      await client.close().catch(() => undefined);
+      await connection.close().catch(() => undefined);
     }
   }
 });

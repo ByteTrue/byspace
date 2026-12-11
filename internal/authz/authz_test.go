@@ -45,7 +45,7 @@ func TestUnknownOperationIsDenied(t *testing.T) {
 // ones a client needs to connect, query state and keep itself alive.
 func TestEmptyPermissionsStillAllowsUnrestricted(t *testing.T) {
 	empty := New(nil)
-	for _, messageType := range []string{"ping", "client_heartbeat"} {
+	for _, messageType := range []string{"ping", "connection_heartbeat"} {
 		if !InboundUnrestricted[messageType] {
 			continue
 		}

@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
+import { useHostRuntimeConnection, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { checkoutStatusQueryKey } from "@/git/query-keys";
 import { fetchCheckoutStatus } from "./checkout-status-cache";
 
@@ -15,18 +15,18 @@ interface UseCheckoutStatusQueryOptions {
 
 export function useCheckoutStatusQuery({ serverId, cwd }: UseCheckoutStatusQueryOptions) {
   const { t } = useTranslation();
-  const client = useHostRuntimeClient(serverId);
+  const connection = useHostRuntimeConnection(serverId);
   const isConnected = useHostRuntimeIsConnected(serverId);
 
   const query = useQuery({
     queryKey: checkoutStatusQueryKey(serverId, cwd),
     queryFn: async () => {
-      if (!client) {
-        throw new Error(t("common.errors.daemonClientUnavailable"));
+      if (!connection) {
+        throw new Error(t("common.errors.daemonConnectionUnavailable"));
       }
-      return await fetchCheckoutStatus({ client, serverId, cwd });
+      return await fetchCheckoutStatus({ connection, serverId, cwd });
     },
-    enabled: !!client && isConnected && !!cwd,
+    enabled: !!connection && isConnected && !!cwd,
     staleTime: Infinity,
     // Freshness is push-driven (checkout_status_update applied globally); with
     // staleTime: Infinity, refetchOnMount only fires after an explicit invalidation

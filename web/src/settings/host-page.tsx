@@ -3,9 +3,7 @@
 import {
   ArrowDown,
   ArrowUp,
-  ArrowUpToLine,
   ChevronRight,
-  CircleAlert,
   Globe,
   GripVertical,
   Monitor,
@@ -16,7 +14,6 @@ import {
   Trash2,
 } from "lucide-react";
 import type { TFunction } from "i18next";
-import { Alert, AlertDescription, AlertTitle } from "@/ui/alert";
 import {
   useCallback,
   useEffect,
@@ -48,9 +45,9 @@ import { DefaultShellSection } from "@/settings/default-shell-section";
 import { ProfileDraft, TerminalProfileEditModal } from "@/settings/terminal-profile-edit-modal";
 import { PairDeviceModal } from "@/settings/pair-device-modal";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
-import { useIsServingDaemon } from "@/hooks/use-is-local-daemon";
 import { NetworkSection } from "@/settings/network-section";
-import { DaemonServiceSection } from "@/settings/daemon-service-section";
+import { DaemonUpdateCard } from "@/settings/daemon-update-card";
+import { DaemonLifecycleSection } from "@/settings/daemon-lifecycle-section";
 import { MetadataGenerationPage } from "@/settings/metadata-generation-page";
 import { hostPublicKey } from "@/runtime/host-keys";
 import {
@@ -63,7 +60,7 @@ import {
   isHostRuntimeConnected,
   useHostMutations,
   useHostLastSeen,
-  useHostRuntimeClient,
+  useHostRuntimeConnection,
   useHostRuntimeConnectionStatuses,
   useHostRuntimeIsConnected,
   useHostRuntimeSnapshot,
@@ -76,17 +73,11 @@ import { SettingsSection } from "@/components/settings/headings/settings-section
 import { useSessionStore } from "@/stores/session-store";
 import type { HostConnection, HostProfile } from "@/types/host-connection";
 import { confirmDialog } from "@/utils/confirm-dialog";
-import { isVersionMismatch } from "@/lib/version-display";
-import { resolveAppVersion } from "@/utils/app-version";
 import { formatConnectionStatus, getConnectionStatusTone } from "@/utils/daemons";
 import { formatLatency } from "@/lib/latency";
 import { ICON_SIZE } from "@/styles/theme";
 import type { Theme } from "@/styles/theme";
 import { getProviderIcon } from "@/widgets/provider-icons";
-import {
-  hasDaemonReconnectedAfter,
-  type DaemonConnectionMarker,
-} from "@/settings/daemon-reconnect";
 import { restartDaemonFromSettings } from "@/settings/daemon-restart";
 import { useThemeObject, withTheme } from "@/app/theme-object";
 import { showAlert } from "@/platform/alert";
@@ -480,7 +471,8 @@ export function HostTerminalsPage({ serverId }: { serverId: string }) {
 export function HostDaemonPage({ serverId }: { serverId: string }) {
   const { t } = useTranslation();
   const host = useHostProfile(serverId);
-  const isServingDaemon = useIsServingDaemon(serverId);
+  const daemonConnection = useHostRuntimeConnection(serverId);
+  const isConnected = useHostRuntimeIsConnected(serverId);
 
   if (!host) {
     return <HostNotFound />;
@@ -490,8 +482,12 @@ export function HostDaemonPage({ serverId }: { serverId: string }) {
     <div className="flex flex-col">
       <HostStatusBadges serverId={serverId} />
       <HostConnectionError serverId={serverId} />
-      <DaemonServiceSection serverId={serverId} />
-      {!isServingDaemon ? <UpdateDaemonCard key={host.serverId} host={host} /> : null}
+      <DaemonUpdateCard
+        serverId={serverId}
+        connection={daemonConnection}
+        isConnected={isConnected}
+      />
+      <DaemonLifecycleSection serverId={serverId} />
       <SettingsSection title={t("settings.host.daemon.dangerZone")}>
         <RestartDaemonCard host={host} />
       </SettingsSection>
@@ -541,7 +537,6 @@ export function HostSettingsPage({
 }) {
   const { t } = useTranslation();
   const host = useHostProfile(serverId);
-  const isServingDaemon = useIsServingDaemon(serverId);
   const isConnected = useHostRuntimeIsConnected(serverId);
 
   if (!host) {
@@ -575,11 +570,7 @@ export function HostSettingsPage({
 
       <DevicesSection serverId={serverId} />
 
-      <DaemonServiceSection serverId={serverId} />
-
-      {!isServingDaemon ? <UpdateDaemonCard key={host.serverId} host={host} /> : null}
-
-      <RemoveHostSection host={host} isServingDaemon={isServingDaemon} onRemoved={onHostRemoved} />
+      <RemoveHostSection host={host} onRemoved={onHostRemoved} />
     </div>
   );
 }
@@ -636,20 +627,20 @@ function memberKey(record: HostSyncRecord): string {
 // proof the user holds both passwords. Removing leaves a permanent tombstone, so the daemon cannot
 // be synced back in by a replica that missed the removal.
 function DevicesSection({ serverId }: { serverId: string }) {
-  const client = useHostRuntimeClient(serverId);
+  const connection = useHostRuntimeConnection(serverId);
   const hosts = useHosts();
   const [members, setMembers] = useState<HostSyncRecord[]>([]);
 
   const refresh = useCallback(() => {
-    if (!client) return;
-    void client
+    if (!connection) return;
+    void connection
       .exchangeHostSync({})
       .then((result) => {
         setMembers((result.records ?? []).filter((record) => record.kind === "member"));
         return undefined;
       })
       .catch(() => undefined);
-  }, [client]);
+  }, [connection]);
 
   useEffect(() => {
     refresh();
@@ -662,10 +653,10 @@ function DevicesSection({ serverId }: { serverId: string }) {
 
   const change = useCallback(
     (id: string, remove: boolean) => {
-      if (!client) return;
+      if (!connection) return;
       const host = hosts.find((candidate) => candidate.serverId === id);
       const key = host ? hostPublicKey(host) : null;
-      void client
+      void connection
         .exchangeHostSync({
           changes: [
             remove
@@ -679,7 +670,7 @@ function DevicesSection({ serverId }: { serverId: string }) {
         })
         .catch(() => undefined);
     },
-    [client, hosts, refresh],
+    [connection, hosts, refresh],
   );
 
   const joinable = hosts.filter(
@@ -931,7 +922,7 @@ const delay = (ms: number) =>
 function RestartDaemonCard({ host }: { host: HostProfile }) {
   const { t } = useTranslation();
   const theme = useThemeObject();
-  const daemonClient = useHostRuntimeClient(host.serverId);
+  const daemonConnection = useHostRuntimeConnection(host.serverId);
   const isConnected = useHostRuntimeIsConnected(host.serverId);
   const runtime = getHostRuntimeStore();
   const [isRestarting, setIsRestarting] = useState(false);
@@ -1013,7 +1004,7 @@ function RestartDaemonCard({ host }: { host: HostProfile }) {
   );
 
   const handleRestart = useCallback(() => {
-    if (!daemonClient) {
+    if (!daemonConnection) {
       showAlert(
         t("settings.host.daemon.restart.unavailableTitle"),
         t("settings.host.daemon.restart.unavailableMessage"),
@@ -1041,7 +1032,7 @@ function RestartDaemonCard({ host }: { host: HostProfile }) {
         const restartRequest = restartDaemonFromSettings(
           `settings_daemon_restart_${host.serverId}`,
           {
-            restartServer: (reason) => daemonClient.restartServer(reason),
+            restartServer: (reason) => daemonConnection.restartServer(reason),
           },
         );
         void waitForDaemonRestart(restartRequest);
@@ -1054,7 +1045,7 @@ function RestartDaemonCard({ host }: { host: HostProfile }) {
           t("settings.host.daemon.restart.dialogFailedMessage"),
         );
       });
-  }, [daemonClient, host.label, host.serverId, isHostConnected, t, waitForDaemonRestart]);
+  }, [daemonConnection, host.label, host.serverId, isHostConnected, t, waitForDaemonRestart]);
 
   const restartIcon = useMemo(
     () => <RotateCw size={theme.iconSize.sm} color={theme.colors.foreground} />,
@@ -1073,7 +1064,7 @@ function RestartDaemonCard({ host }: { host: HostProfile }) {
           size="sm"
           onClick={handleRestart}
           data-testid="host-page-restart-button"
-          disabled={isRestarting || !daemonClient || !isConnected}
+          disabled={isRestarting || !daemonConnection || !isConnected}
         >
           {restartIcon}
           {isRestarting
@@ -1081,244 +1072,6 @@ function RestartDaemonCard({ host }: { host: HostProfile }) {
             : t("settings.host.daemon.restart.confirm")}
         </Button>
       </Item>
-    </ItemGroup>
-  );
-}
-
-type DaemonUpdateState =
-  | { status: "idle" }
-  | { status: "updating"; phase: string }
-  | { status: "failed"; title: string; message: string };
-
-function UpdateDaemonCard({ host }: { host: HostProfile }) {
-  const { t } = useTranslation();
-  const theme = useThemeObject();
-  const daemonClient = useHostRuntimeClient(host.serverId);
-  const isConnected = useHostRuntimeIsConnected(host.serverId);
-  const runtime = getHostRuntimeStore();
-  const [updateState, setUpdateState] = useState<DaemonUpdateState>({ status: "idle" });
-  const isMountedRef = useRef(true);
-  const unsubscribeRef = useRef<(() => void) | null>(null);
-
-  const daemonVersion = useSessionStore(
-    (state) => state.sessions[host.serverId]?.serverInfo?.version ?? null,
-  );
-  const appVersion = resolveAppVersion();
-  const hasVersionMismatch = isVersionMismatch(appVersion, daemonVersion);
-
-  useEffect(() => {
-    return () => {
-      isMountedRef.current = false;
-      unsubscribeRef.current?.();
-    };
-  }, []);
-
-  const isHostConnected = useCallback(
-    () => isHostRuntimeConnected(runtime.getSnapshot(host.serverId)),
-    [host.serverId, runtime],
-  );
-  const hasReconnectedAfter = useCallback(
-    (startMarker: DaemonConnectionMarker | null) =>
-      hasDaemonReconnectedAfter(runtime.getSnapshot(host.serverId), startMarker),
-    [host.serverId, runtime],
-  );
-
-  const waitForCondition = useCallback(
-    async (predicate: () => boolean, timeoutMs: number, intervalMs = 250) => {
-      const deadline = Date.now() + timeoutMs;
-      while (Date.now() < deadline) {
-        if (!isMountedRef.current) return false;
-        if (predicate()) return true;
-        await delay(intervalMs);
-      }
-      return predicate();
-    },
-    [],
-  );
-
-  const waitForDaemonRestart = useCallback(
-    async (startMarker: DaemonConnectionMarker | null) => {
-      const disconnectTimeoutMs = 15000;
-      const reconnectTimeoutMs = 120000; // 2 minutes — npm update + restart can take a while
-      if (!hasReconnectedAfter(startMarker) && isHostConnected()) {
-        await waitForCondition(
-          () => !isHostConnected() || hasReconnectedAfter(startMarker),
-          disconnectTimeoutMs,
-        );
-      }
-      const reconnected =
-        hasReconnectedAfter(startMarker) ||
-        (await waitForCondition(() => hasReconnectedAfter(startMarker), reconnectTimeoutMs));
-      if (isMountedRef.current) {
-        if (!reconnected) {
-          setUpdateState({
-            status: "failed",
-            title: t("settings.host.daemon.update.unableToReconnectTitle"),
-            message: t("settings.host.daemon.update.unableToReconnectMessage", {
-              name: host.label,
-            }),
-          });
-          return;
-        }
-        setUpdateState({ status: "idle" });
-      }
-    },
-    [hasReconnectedAfter, host.label, isHostConnected, t, waitForCondition],
-  );
-
-  const handleUpdate = useCallback(() => {
-    if (!daemonClient) {
-      setUpdateState({
-        status: "failed",
-        title: t("settings.host.daemon.update.unavailableTitle"),
-        message: t("settings.host.daemon.update.unavailableMessage"),
-      });
-      return;
-    }
-    if (!isHostConnected()) {
-      setUpdateState({
-        status: "failed",
-        title: t("settings.host.daemon.update.offlineTitle"),
-        message: t("settings.host.daemon.update.offlineMessage"),
-      });
-      return;
-    }
-
-    void confirmDialog({
-      title: t("settings.host.daemon.update.confirmTitle", { name: host.label }),
-      message: t("settings.host.daemon.update.confirmMessage"),
-      confirmLabel: t("settings.host.daemon.update.confirm"),
-      cancelLabel: t("common.actions.cancel"),
-      destructive: false,
-    })
-      .then((confirmed) => {
-        if (!confirmed || !isMountedRef.current) return;
-        const startSnapshot = runtime.getSnapshot(host.serverId);
-        const startMarker = startSnapshot
-          ? {
-              clientGeneration: startSnapshot.clientGeneration,
-              lastOnlineAt: startSnapshot.lastOnlineAt,
-            }
-          : null;
-        setUpdateState({
-          status: "updating",
-          phase: t("settings.host.daemon.update.phaseStarting"),
-        });
-        const requestId = `settings_daemon_update_${host.serverId}`;
-
-        const unsubscribe = daemonClient.on("daemon.update.progress", (message) => {
-          if (message.payload.requestId !== requestId) return;
-          if (!isMountedRef.current) return;
-          const { phase } = message.payload;
-          if (phase === "starting")
-            setUpdateState({
-              status: "updating",
-              phase: t("settings.host.daemon.update.phaseStarting"),
-            });
-          else if (phase === "downloading")
-            setUpdateState({
-              status: "updating",
-              phase: t("settings.host.daemon.update.phaseDownloading"),
-            });
-          else if (phase === "installing")
-            setUpdateState({
-              status: "updating",
-              phase: t("settings.host.daemon.update.phaseInstalling"),
-            });
-          else if (phase === "complete")
-            setUpdateState({
-              status: "updating",
-              phase: t("settings.host.daemon.update.phaseComplete"),
-            });
-        });
-        unsubscribeRef.current = unsubscribe;
-
-        void daemonClient
-          .updateDaemon(requestId)
-          .then((response) => {
-            unsubscribeRef.current = null;
-            unsubscribe();
-            if (!response.success) {
-              if (!isMountedRef.current) return undefined;
-              setUpdateState({
-                status: "failed",
-                title: t("settings.host.daemon.update.requestFailedTitle"),
-                message: t("settings.host.daemon.update.requestFailedMessage", {
-                  error: response.error ?? "Unknown error",
-                }),
-              });
-              return undefined;
-            }
-            // Update succeeded — wait for daemon to restart and reconnect
-            void waitForDaemonRestart(startMarker);
-            return undefined;
-          })
-          .catch((error) => {
-            unsubscribeRef.current = null;
-            unsubscribe();
-            console.error(`[HostPage] Failed to update daemon ${host.label}`, error);
-            if (!isMountedRef.current) return;
-            setUpdateState({
-              status: "failed",
-              title: t("settings.host.daemon.update.requestFailedTitle"),
-              message: t("settings.host.daemon.update.requestFailedMessage", {
-                error: error instanceof Error ? error.message : "Unknown error",
-              }),
-            });
-          });
-        return;
-      })
-      .catch((error) => {
-        console.error(`[HostPage] Failed to open update confirmation for ${host.label}`, error);
-        if (!isMountedRef.current) return;
-        setUpdateState({
-          status: "failed",
-          title: t("settings.host.daemon.update.requestFailedTitle"),
-          message: t("settings.host.daemon.update.dialogFailedMessage"),
-        });
-      });
-  }, [daemonClient, host.label, host.serverId, isHostConnected, runtime, t, waitForDaemonRestart]);
-
-  const updateIcon = useMemo(
-    () => <ArrowUpToLine size={theme.iconSize.sm} color={theme.colors.foreground} />,
-    [theme.iconSize.sm, theme.colors.foreground],
-  );
-
-  const shouldShowUpdate = hasVersionMismatch;
-  if (!shouldShowUpdate) {
-    return null;
-  }
-
-  const isUpdating = updateState.status === "updating";
-  const buttonLabel = isUpdating ? updateState.phase : t("settings.host.daemon.update.confirm");
-
-  return (
-    <ItemGroup data-testid="host-page-update-card">
-      <Item variant="outline">
-        <ItemContent>
-          <ItemTitle>{t("settings.host.daemon.update.title")}</ItemTitle>
-          <ItemDescription>{t("settings.host.daemon.update.hint")}</ItemDescription>
-        </ItemContent>
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={handleUpdate}
-          data-testid="host-page-update-button"
-          disabled={isUpdating || !daemonClient || !isConnected}
-        >
-          {updateIcon}
-          {buttonLabel}
-        </Button>
-      </Item>
-      {updateState.status === "failed" ? (
-        <div className="mx-4 mb-4">
-          <Alert variant="destructive" data-testid="host-page-update-error">
-            <CircleAlert />
-            <AlertTitle>{updateState.title}</AlertTitle>
-            <AlertDescription>{updateState.message}</AlertDescription>
-          </Alert>
-        </div>
-      ) : null}
     </ItemGroup>
   );
 }
@@ -1503,15 +1256,7 @@ function PairDeviceRow({ serverId }: { serverId: string }) {
   );
 }
 
-function RemoveHostSection({
-  host,
-  isServingDaemon,
-  onRemoved,
-}: {
-  host: HostProfile;
-  isServingDaemon: boolean;
-  onRemoved?: () => void;
-}) {
+function RemoveHostSection({ host, onRemoved }: { host: HostProfile; onRemoved?: () => void }) {
   const { t } = useTranslation();
   const theme = useThemeObject();
   const { removeHost } = useHostMutations();
@@ -1519,11 +1264,9 @@ function RemoveHostSection({
   const [isRemoving, setIsRemoving] = useState(false);
   const removeHostHeader = useMemo<SheetHeader>(
     () => ({
-      title: isServingDaemon
-        ? t("settings.host.daemon.remove.localConfirmTitle")
-        : t("settings.host.daemon.remove.title"),
+      title: t("settings.host.daemon.remove.title"),
     }),
-    [isServingDaemon, t],
+    [t],
   );
 
   const handleOpenConfirm = useCallback(() => setIsConfirming(true), []);
@@ -1549,13 +1292,11 @@ function RemoveHostSection({
         console.error("[HostPage] Failed to remove host", error);
         showAlert(
           t("settings.host.daemon.remove.errorTitle"),
-          isServingDaemon
-            ? t("settings.host.daemon.remove.localErrorMessage")
-            : t("settings.host.daemon.remove.errorMessage"),
+          t("settings.host.daemon.remove.errorMessage"),
         );
       })
       .finally(() => setIsRemoving(false));
-  }, [host.serverId, isServingDaemon, onRemoved, removeHost, t]);
+  }, [host.serverId, onRemoved, removeHost, t]);
 
   const removeIcon = useMemo(
     () => <Trash2 size={theme.iconSize.sm} color={theme.colors.destructive} />,
@@ -1572,16 +1313,8 @@ function RemoveHostSection({
       <ItemGroup>
         <Item variant="outline">
           <ItemContent>
-            <ItemTitle>
-              {isServingDaemon
-                ? t("settings.host.daemon.remove.localTitle")
-                : t("settings.host.daemon.remove.title")}
-            </ItemTitle>
-            <ItemDescription>
-              {isServingDaemon
-                ? t("settings.host.daemon.remove.localHint")
-                : t("settings.host.daemon.remove.hint")}
-            </ItemDescription>
+            <ItemTitle>{t("settings.host.daemon.remove.title")}</ItemTitle>
+            <ItemDescription>{t("settings.host.daemon.remove.hint")}</ItemDescription>
           </ItemContent>
           <Button
             variant="outline"
@@ -1604,9 +1337,7 @@ function RemoveHostSection({
           testID="remove-host-confirm-modal"
         >
           <span className="block text-sm leading-[normal] text-muted-foreground">
-            {isServingDaemon
-              ? t("settings.host.daemon.remove.localConfirmMessage")
-              : t("settings.host.daemon.remove.confirmMessage", { name: host.label })}
+            {t("settings.host.daemon.remove.confirmMessage", { name: host.label })}
           </span>
           <div className="mt-4 flex flex-row items-center justify-end gap-2">
             <Button variant="secondary" size="sm" onClick={handleCancel} disabled={isRemoving}>

@@ -1,4 +1,4 @@
-import type { CreateBySpaceWorktreeInput } from "@/client/daemon-client";
+import type { CreateBySpaceWorktreeInput } from "@/daemon/daemon-connection";
 import type { ForgeSearchItem } from "@/protocol/messages";
 import type { ComboboxOptionModel } from "@/widgets/combobox-options";
 import { getForgePresentation } from "@/git/forge";

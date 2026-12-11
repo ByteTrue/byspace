@@ -301,7 +301,7 @@ func (c *relayTestClient) hello(t *testing.T, ctx context.Context, clientID stri
 		t.Fatal(err)
 	}
 	if err := c.send(ctx, map[string]any{
-		"type": "hello", "clientId": clientID, "protocolVersion": WSProtocolVersion,
+		"type": "hello", "connectionId": clientID, "protocolVersion": WSProtocolVersion,
 	}, false); err != nil {
 		t.Fatal(err)
 	}
@@ -403,7 +403,7 @@ func newLocalTestClient(t *testing.T, ctx context.Context, srv *Server) *websock
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { ws.CloseNow() })
-	if err := ws.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","clientId":"local","protocolVersion":1}`)); err != nil {
+	if err := ws.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","connectionId":"local","protocolVersion":1}`)); err != nil {
 		t.Fatal(err)
 	}
 	_ = readUntilSessionType(t, ctx, ws, "status", "server_info")

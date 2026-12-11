@@ -9,7 +9,6 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -252,25 +251,6 @@ func isLoopbackHost(hostPort string) bool {
 	}
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
-}
-
-// IsDirectLoopbackRequest reports whether r arrived directly over loopback with a loopback Host header
-// and no reverse-proxy forwarding headers.
-func IsDirectLoopbackRequest(r *http.Request) bool {
-	return isDirectLoopbackRequest(r)
-}
-
-// IsLoopbackOrigin reports whether an HTTP Origin header is empty (same-origin GET) or names a loopback host.
-func IsLoopbackOrigin(origin string) bool {
-	trimmed := strings.TrimSpace(origin)
-	if trimmed == "" {
-		return true
-	}
-	u, err := url.Parse(trimmed)
-	if err != nil || u.Host == "" {
-		return false
-	}
-	return isLoopbackHost(u.Host)
 }
 
 func isDirectLoopbackRequest(r *http.Request) bool {

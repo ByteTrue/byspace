@@ -1,4 +1,4 @@
-import type { DaemonClient } from "@/client/daemon-client";
+import type { DaemonConnection } from "@/daemon/daemon-connection";
 
 /**
  * Message the service worker posts to an open window when a Web Push notification
@@ -7,11 +7,11 @@ import type { DaemonClient } from "@/client/daemon-client";
 export const SERVICE_WORKER_NOTIFICATION_CLICK_MESSAGE = "byspace:notification-click";
 
 export interface StartPushNotificationsInput {
-  client: DaemonClient;
+  connection: DaemonConnection;
   serverId: string;
 }
 
 export interface RevokePushNotificationsInput {
-  client: DaemonClient | null;
+  connection: DaemonConnection | null;
   serverId: string;
 }

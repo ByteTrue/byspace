@@ -2,23 +2,23 @@ import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 
 import { useQueryClient } from "@tanstack/react-query";
 import type { McpHubConfigPayload } from "@/protocol/mcp-hub/rpc-schemas";
 import { useFetchQuery } from "@/data/query";
-import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
+import { useHostRuntimeConnection, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { mcpHubFormLoad, openMcpHubForm } from "./form-model";
 
 // Binds the MCP Hub form model to one host: the config fetch feeds its load state, and save sends
 // the model's update and hands the answer back to it.
 export function useMcpHubForm(serverId: string) {
   const queryClient = useQueryClient();
-  const client = useHostRuntimeClient(serverId);
+  const connection = useHostRuntimeConnection(serverId);
   const connected = useHostRuntimeIsConnected(serverId);
   const queryKey = useMemo(() => ["host", serverId, "mcp-hub-config"] as const, [serverId]);
   const query = useFetchQuery<McpHubConfigPayload, Error>({
     queryKey,
     queryFn: () => {
-      if (!client) throw new Error("MCP Hub config fetch without a host client");
-      return client.getMcpHubConfig();
+      if (!connection) throw new Error("MCP Hub config fetch without a host connection");
+      return connection.getMcpHubConfig();
     },
-    enabled: client !== null && connected,
+    enabled: connection !== null && connected,
     retry: false,
     dataShape: "value",
     staleTimeMs: 0,
@@ -40,15 +40,15 @@ export function useMcpHubForm(serverId: string) {
   const save = useCallback(async () => {
     const update = model.startSave();
     if (!update) return;
-    if (!client) {
+    if (!connection) {
       model.applySaveFailed("unreachable");
       return;
     }
     let payload: McpHubConfigPayload;
     try {
-      payload = await client.setMcpHubConfig(update);
+      payload = await connection.setMcpHubConfig(update);
     } catch (error) {
-      // The daemon client fails a request it got no answer to (dropped connection, timeout) with
+      // The daemon connection fails a request it got no answer to (dropped connection, timeout) with
       // an Error; anything else is a bug and propagates.
       if (!(error instanceof Error)) throw error;
       console.warn("[mcp-hub] save got no answer", error);
@@ -60,7 +60,7 @@ export function useMcpHubForm(serverId: string) {
       // A later refetch must find what was saved, not reseed the form from the old answer.
       queryClient.setQueryData(queryKey, payload);
     }
-  }, [client, model, queryClient, queryKey]);
+  }, [connection, model, queryClient, queryKey]);
 
   return { model, state, save };
 }

@@ -6,7 +6,7 @@ import { openSessions } from "../support/helpers/archive-tab";
 import { createMockIdleAgent } from "../support/helpers/archive-tab";
 import { addConnectedHostAndReload, addOfflineHostAndReload } from "../support/helpers/hosts";
 import { startIsolatedHostDaemon } from "../support/helpers/isolated-host-daemon";
-import { connectSeedClient, seedWorkspace } from "../support/helpers/seed-client";
+import { connectSeedConnection, seedWorkspace } from "../support/helpers/seed-connection";
 import { getServerId } from "../support/helpers/server-id";
 // The constants module is plain TypeScript, so the Playwright runner can import
 // it — reaching through the `.tsx` picker would drag React Native into Node.
@@ -47,7 +47,7 @@ test.describe("History search across hosts", () => {
   }) => {
     const secondaryServerId = `srv_hist_${randomUUID().replaceAll("-", "").slice(0, 12)}`;
     const secondaryDaemon = await startIsolatedHostDaemon(secondaryServerId);
-    const primaryClient = await connectSeedClient();
+    const primaryConnection = await connectSeedConnection();
     let primaryWorkspace: Awaited<ReturnType<typeof seedWorkspace>> | null = null;
     let secondaryWorkspace: Awaited<ReturnType<typeof seedWorkspace>> | null = null;
 
@@ -63,7 +63,7 @@ test.describe("History search across hosts", () => {
         repoPrefix: "sessions-search-secondary-",
         port: secondaryDaemon.port,
       });
-      await createMockIdleAgent(secondaryWorkspace.client, {
+      await createMockIdleAgent(secondaryWorkspace.connection, {
         cwd: secondaryWorkspace.repoPath,
         workspaceId: secondaryWorkspace.workspaceId,
         title: strongTitle,
@@ -71,7 +71,7 @@ test.describe("History search across hosts", () => {
 
       primaryWorkspace = await seedWorkspace({ repoPrefix: "sessions-search-primary-" });
       for (const title of [unrelatedTitle, weakTitle]) {
-        await createMockIdleAgent(primaryClient, {
+        await createMockIdleAgent(primaryConnection, {
           cwd: primaryWorkspace.repoPath,
           workspaceId: primaryWorkspace.workspaceId,
           title,
@@ -107,7 +107,7 @@ test.describe("History search across hosts", () => {
     } finally {
       await primaryWorkspace?.cleanup().catch(() => undefined);
       await secondaryWorkspace?.cleanup().catch(() => undefined);
-      await primaryClient.close().catch(() => undefined);
+      await primaryConnection.close().catch(() => undefined);
       await secondaryDaemon.close().catch(() => undefined);
     }
   });
@@ -119,7 +119,7 @@ test.describe("History search across hosts", () => {
     const reachableTitle = `${NONCE} Bill the reachable customer`;
 
     try {
-      await createMockIdleAgent(workspace.client, {
+      await createMockIdleAgent(workspace.connection, {
         cwd: workspace.repoPath,
         workspaceId: workspace.workspaceId,
         title: reachableTitle,

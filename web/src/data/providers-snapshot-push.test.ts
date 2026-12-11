@@ -6,7 +6,7 @@ import { applyProvidersSnapshotUpdate } from "@/data/push-router";
 
 it("refetches active workspace snapshots after a home catalog update", async () => {
   const queryClient = new QueryClient();
-  const client: Parameters<typeof applyProvidersSnapshotUpdate>[0]["client"] = {
+  const connection: Parameters<typeof applyProvidersSnapshotUpdate>[0]["connection"] = {
     async getProvidersSnapshot() {
       throw new Error("Unexpected snapshot pull");
     },
@@ -48,7 +48,7 @@ it("refetches active workspace snapshots after a home catalog update", async () 
   };
 
   try {
-    await applyProvidersSnapshotUpdate({ client, queryClient, serverId, message });
+    await applyProvidersSnapshotUpdate({ connection, queryClient, serverId, message });
     await expect.poll(() => queryClient.getQueryData(projectKey)).toEqual(refreshed);
   } finally {
     unsubscribeObserver();
@@ -58,7 +58,7 @@ it("refetches active workspace snapshots after a home catalog update", async () 
 
 it("drops inactive workspace snapshots so returning to the project fetches fresh data", async () => {
   const queryClient = new QueryClient();
-  const client: Parameters<typeof applyProvidersSnapshotUpdate>[0]["client"] = {
+  const connection: Parameters<typeof applyProvidersSnapshotUpdate>[0]["connection"] = {
     async getProvidersSnapshot() {
       throw new Error("Unexpected snapshot pull");
     },
@@ -95,7 +95,7 @@ it("drops inactive workspace snapshots so returning to the project fetches fresh
   };
 
   try {
-    await applyProvidersSnapshotUpdate({ client, queryClient, serverId, message });
+    await applyProvidersSnapshotUpdate({ connection, queryClient, serverId, message });
     expect(queryClient.getQueryData(projectKey)).toBeUndefined();
 
     const returningObserver = new QueryObserver(queryClient, {

@@ -6,7 +6,7 @@ import { createMockIdleAgent } from "../support/helpers/archive-tab";
 import { openCommandCenter } from "../support/helpers/command-center";
 import { addOfflineHostAndReload } from "../support/helpers/hosts";
 import { expectAppRoute } from "../support/helpers/route-assertions";
-import { seedWorkspace } from "../support/helpers/seed-client";
+import { seedWorkspace } from "../support/helpers/seed-connection";
 import { getServerId } from "../support/helpers/server-id";
 import { buildHostWorkspaceRoute } from "@/utils/host-routes";
 
@@ -30,11 +30,11 @@ test.describe("Command center workspaces", () => {
         cwd: seeded.repoPath,
         stdio: "ignore",
       });
-      const refreshed = await seeded.client.checkoutRefresh(seeded.repoPath);
+      const refreshed = await seeded.connection.checkoutRefresh(seeded.repoPath);
       if (!refreshed.success) {
         throw new Error(`Failed to refresh checkout: ${JSON.stringify(refreshed.error)}`);
       }
-      await createMockIdleAgent(seeded.client, {
+      await createMockIdleAgent(seeded.connection, {
         cwd: seeded.repoPath,
         workspaceId: seeded.workspaceId,
         title: AGENT_TITLE,
@@ -109,7 +109,7 @@ test.describe("Command center workspaces", () => {
         cwd: seeded.repoPath,
         stdio: "ignore",
       });
-      const refreshed = await seeded.client.checkoutRefresh(seeded.repoPath);
+      const refreshed = await seeded.connection.checkoutRefresh(seeded.repoPath);
       if (!refreshed.success) {
         throw new Error(`Failed to refresh checkout: ${JSON.stringify(refreshed.error)}`);
       }

@@ -530,10 +530,10 @@ export function buildSettingsAddHostRoute(intentId: string | number = "1") {
   return `/settings/general?addHost=${encodeURIComponent(String(intentId))}` as const;
 }
 
-export function buildClientHostSettingsRoute(serverId: string) {
+export function buildDeviceHostSettingsRoute(serverId: string) {
   const normalized = trimNonEmpty(serverId);
   if (!normalized) {
-    throw new Error("buildClientHostSettingsRoute requires a non-empty serverId");
+    throw new Error("buildDeviceHostSettingsRoute requires a non-empty serverId");
   }
   return `/settings/device-hosts/${encodeSegment(normalized)}` as const;
 }

@@ -22,7 +22,7 @@ async function askAgentToOfferChoices(handle: AgentHandle): Promise<void> {
 }
 
 async function expectAgentToResumeWithSelection(handle: AgentHandle, selection: string) {
-  const finish = await handle.client.waitForFinish(handle.agentId, 240_000);
+  const finish = await handle.connection.waitForFinish(handle.agentId, 240_000);
   expect(finish.status).toBe("idle");
   expect(finish.final?.lastError).toBeFalsy();
   await expect(

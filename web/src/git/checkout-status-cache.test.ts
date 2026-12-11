@@ -108,21 +108,21 @@ beforeEach(() => {
 });
 
 describe("fetchCheckoutStatus", () => {
-  it("fetches from the client and returns the payload", async () => {
+  it("fetches from the connection and returns the payload", async () => {
     const fetched = checkoutStatus({ requestId: "fetch-1" });
-    const client = { getCheckoutStatus: vi.fn(async () => fetched) };
+    const connection = { getCheckoutStatus: vi.fn(async () => fetched) };
 
-    const result = await fetchCheckoutStatus({ client, serverId, cwd });
+    const result = await fetchCheckoutStatus({ connection, serverId, cwd });
 
     expect(result).toEqual(fetched);
-    expect(client.getCheckoutStatus).toHaveBeenCalledExactlyOnceWith(cwd);
+    expect(connection.getCheckoutStatus).toHaveBeenCalledExactlyOnceWith(cwd);
   });
 
   it("expires a manual working-diff comparison when the fetched dirty state flipped", async () => {
     selectBaseComparison(true);
-    const client = { getCheckoutStatus: vi.fn(async () => checkoutStatus({ isDirty: false })) };
+    const connection = { getCheckoutStatus: vi.fn(async () => checkoutStatus({ isDirty: false })) };
 
-    await fetchCheckoutStatus({ client, serverId, cwd });
+    await fetchCheckoutStatus({ connection, serverId, cwd });
 
     expect(resolveWorkingDiffComparison({ serverId, cwd, isDirty: false })).toBe("base");
     expect(resolveWorkingDiffComparison({ serverId, cwd, isDirty: true })).toBe("uncommitted");
@@ -133,14 +133,14 @@ describe("ensureCheckoutStatus", () => {
   it("awaits the canonical checkout-status query and reuses its cached result", async () => {
     const queryClient = createQueryClient();
     const fetched = checkoutStatus({ currentBranch: "feature/current" });
-    const client = { getCheckoutStatus: vi.fn(async () => fetched) };
+    const connection = { getCheckoutStatus: vi.fn(async () => fetched) };
 
-    const first = await ensureCheckoutStatus({ queryClient, client, serverId, cwd });
-    const second = await ensureCheckoutStatus({ queryClient, client, serverId, cwd });
+    const first = await ensureCheckoutStatus({ queryClient, connection, serverId, cwd });
+    const second = await ensureCheckoutStatus({ queryClient, connection, serverId, cwd });
 
     expect(first).toEqual(fetched);
     expect(second).toEqual(fetched);
-    expect(client.getCheckoutStatus).toHaveBeenCalledExactlyOnceWith(cwd);
+    expect(connection.getCheckoutStatus).toHaveBeenCalledExactlyOnceWith(cwd);
   });
 
   it("awaits a refetch when the canonical cached status was invalidated", async () => {
@@ -154,12 +154,12 @@ describe("ensureCheckoutStatus", () => {
       refetchType: "none",
     });
     const fetched = checkoutStatus({ currentBranch: "feature/current" });
-    const client = { getCheckoutStatus: vi.fn(async () => fetched) };
+    const connection = { getCheckoutStatus: vi.fn(async () => fetched) };
 
-    const result = await ensureCheckoutStatus({ queryClient, client, serverId, cwd });
+    const result = await ensureCheckoutStatus({ queryClient, connection, serverId, cwd });
 
     expect(result.currentBranch).toBe("feature/current");
-    expect(client.getCheckoutStatus).toHaveBeenCalledExactlyOnceWith(cwd);
+    expect(connection.getCheckoutStatus).toHaveBeenCalledExactlyOnceWith(cwd);
   });
 });
 

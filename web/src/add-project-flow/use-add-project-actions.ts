@@ -6,7 +6,7 @@ import {
   type ProjectGithubCloneProtocol,
 } from "@/hooks/open-project";
 import { useCloneGithubProject, useOpenProject } from "@/hooks/use-open-project";
-import { getHostRuntimeStore, useHostRuntimeClient } from "@/runtime/host-runtime";
+import { getHostRuntimeStore, useHostRuntimeConnection } from "@/runtime/host-runtime";
 import type { WorkspaceProjectDescriptorPayload } from "@/protocol/messages";
 import { useAddProjectFlowStore } from "@/add-project-flow/add-project-flow-store";
 import { useSessionStore } from "@/stores/session-store";
@@ -38,7 +38,7 @@ export function useAddProjectActions({
   setState: Dispatch<SetStateAction<AddProjectFlowState>>;
   onClose: () => void;
 }): AddProjectActions {
-  const client = useHostRuntimeClient(hostId ?? "");
+  const connection = useHostRuntimeConnection(hostId ?? "");
   const openProject = useOpenProject(hostId);
   const cloneGithubProject = useCloneGithubProject(hostId);
   const rememberLocation = useAddProjectFlowStore((store) => store.rememberLocation);
@@ -183,11 +183,11 @@ export function useAddProjectActions({
     ({ parentDirectory: parent, name }: { parentDirectory: string; name: string }) => {
       const trimmedParent = parent.trim();
       const trimmedName = name.trim();
-      if (!hostId || !client || !trimmedParent || !trimmedName) return;
+      if (!hostId || !connection || !trimmedParent || !trimmedName) return;
       const attemptId = beginAttempt();
       if (attemptId === null) return;
       const targetHostId = hostId;
-      void client
+      void connection
         .createProjectDirectory({ parentPath: trimmedParent, name: trimmedName })
         .then((payload) => {
           if (payload.error || !payload.project) {
@@ -218,7 +218,7 @@ export function useAddProjectActions({
     },
     [
       beginAttempt,
-      client,
+      connection,
       completeProjectOpen,
       failAttempt,
       hostId,

@@ -8,7 +8,7 @@ interface VitestProject {
 
 export default async function setup(project: VitestProject): Promise<() => Promise<void>> {
   const server = createServer();
-  const clients = new Set<Duplex>();
+  const connections = new Set<Duplex>();
 
   server.on("upgrade", (request, socket, head) => {
     if (request.url !== "/relay") {
@@ -36,9 +36,9 @@ export default async function setup(project: VitestProject): Promise<() => Promi
         "",
       ].join("\r\n"),
     );
-    clients.add(socket);
-    socket.on("close", () => clients.delete(socket));
-    socket.on("error", () => clients.delete(socket));
+    connections.add(socket);
+    socket.on("close", () => connections.delete(socket));
+    socket.on("error", () => connections.delete(socket));
     if (head.length > 0) {
       socket.unshift(head);
     }
@@ -65,8 +65,8 @@ export default async function setup(project: VitestProject): Promise<() => Promi
   project.provide("passwordlessRelayUrl", `ws://127.0.0.1:${address.port}/relay`);
 
   return async () => {
-    for (const client of clients) {
-      client.destroy();
+    for (const connection of connections) {
+      connection.destroy();
     }
     await new Promise<void>((resolve) => {
       server.close(() => resolve());

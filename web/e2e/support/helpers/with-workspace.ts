@@ -5,9 +5,9 @@ import { waitForTabBar } from "./launcher";
 import { selectWorkspaceInSidebar } from "./sidebar";
 import { createTempGitRepo, resolveTempRoot } from "./workspace";
 import {
-  connectWorkspaceSetupClient,
+  connectWorkspaceSetupConnection,
   openHomeWithProject,
-  type WorkspaceSetupDaemonClient,
+  type WorkspaceSetupDaemonConnection,
 } from "./workspace-setup";
 
 export interface CreatedWorkspace {
@@ -34,14 +34,14 @@ export interface WithWorkspaceHandle {
 }
 
 export function createWithWorkspace(page: Page): WithWorkspaceHandle {
-  let client: WorkspaceSetupDaemonClient | null = null;
+  let connection: WorkspaceSetupDaemonConnection | null = null;
   const repos: Array<{ cleanup: () => Promise<void> }> = [];
   const worktrees: WorktreeRecord[] = [];
   const projectIds = new Set<string>();
 
   const withWorkspace: WithWorkspace = async (options) => {
-    if (!client) {
-      client = await connectWorkspaceSetupClient();
+    if (!connection) {
+      connection = await connectWorkspaceSetupConnection();
     }
     const prefix = options?.prefix ?? (options?.worktree ? "wt-" : "ws-");
     const repo = await createTempGitRepo(prefix);
@@ -62,7 +62,7 @@ export function createWithWorkspace(page: Page): WithWorkspaceHandle {
       );
       worktrees.push({ repoPath: repo.path, worktreePath: workspacePath });
       // Register the parent project so the sidebar lists it before we navigate.
-      const added = await client.addProject(repo.path);
+      const added = await connection.addProject(repo.path);
       if (!added.project) {
         throw new Error(added.error ?? `Failed to add project ${repo.path}`);
       }
@@ -70,7 +70,7 @@ export function createWithWorkspace(page: Page): WithWorkspaceHandle {
       projectIds.add(projectId);
     }
 
-    const created = await client.createWorkspace({
+    const created = await connection.createWorkspace({
       source: { kind: "directory", path: workspacePath, ...(projectId ? { projectId } : {}) },
     });
     if (!created.workspace) {
@@ -93,9 +93,9 @@ export function createWithWorkspace(page: Page): WithWorkspaceHandle {
   return {
     withWorkspace,
     cleanup: async () => {
-      if (client) {
+      if (connection) {
         for (const projectId of projectIds) {
-          await client.removeProject(projectId).catch(() => undefined);
+          await connection.removeProject(projectId).catch(() => undefined);
         }
       }
       for (const { repoPath, worktreePath } of worktrees) {
@@ -112,9 +112,9 @@ export function createWithWorkspace(page: Page): WithWorkspaceHandle {
       // While this client is open the daemon still has a watcher on each repo, and
       // on Windows an open handle makes rmdir fail EBUSY. repo.cleanup() retries on
       // top of this for the handles the daemon has not dropped yet.
-      if (client) {
-        await client.close().catch(() => undefined);
-        client = null;
+      if (connection) {
+        await connection.close().catch(() => undefined);
+        connection = null;
       }
       for (const repo of repos) {
         await repo.cleanup();

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { DaemonClient, FetchAgentsEntry } from "@/client/daemon-client";
+import type { DaemonConnection, FetchAgentsEntry } from "@/daemon/daemon-connection";
 import type { AgentSnapshotPayload } from "@/protocol/messages";
 import { PARENT_AGENT_ID_LABEL } from "@/protocol/agent-labels";
 import type { AgentPermissionRequest } from "@/protocol/agent-types";
@@ -69,17 +69,17 @@ function permission(id: string): AgentPermissionRequest {
 }
 
 function beginPendingSubmission(serverId: string, agentId: string): string {
-  const clientMessageId = `client-${agentId}`;
+  const optimisticMessageId = `client-${agentId}`;
   useSessionStore.getState().beginAgentMessageSubmission(
     serverId,
     agentId,
     createUserMessage({
-      clientMessageId,
+      optimisticMessageId,
       text: "Run this",
       timestamp: new Date("2026-07-27T10:00:00.000Z"),
     }),
   );
-  return clientMessageId;
+  return optimisticMessageId;
 }
 
 describe("message submission authority", () => {
@@ -87,8 +87,8 @@ describe("message submission authority", () => {
     const serverId = "server-running-is-not-submission-ack";
     const agentId = "agent-1";
     const store = useSessionStore.getState();
-    store.initializeSession(serverId, null as unknown as DaemonClient);
-    const clientMessageId = beginPendingSubmission(serverId, agentId);
+    store.initializeSession(serverId, null as unknown as DaemonConnection);
+    const optimisticMessageId = beginPendingSubmission(serverId, agentId);
     const agent = createAgentPayload({ id: agentId, status: "running" });
     new AgentStoreProjection(serverId).applyDelta({
       kind: "upsert",
@@ -98,7 +98,7 @@ describe("message submission authority", () => {
 
     expect(useSessionStore.getState().sessions[serverId]?.messageSubmissions.get(agentId)).toEqual([
       {
-        clientMessageId,
+        optimisticMessageId,
         providerAcknowledged: false,
         rpcSettled: false,
       },
@@ -110,14 +110,14 @@ describe("message submission authority", () => {
     const serverId = "server-explicit-provider-ack";
     const agentId = "agent-1";
     const store = useSessionStore.getState();
-    store.initializeSession(serverId, null as unknown as DaemonClient);
-    const clientMessageId = beginPendingSubmission(serverId, agentId);
+    store.initializeSession(serverId, null as unknown as DaemonConnection);
+    const optimisticMessageId = beginPendingSubmission(serverId, agentId);
     store.setAgentStreamState(serverId, agentId, {
       tail: [
         createUserMessage({
           id: "provider-message",
           messageId: "provider-message",
-          clientMessageId,
+          optimisticMessageId,
           text: "Run this",
           timestamp: new Date("2026-07-27T10:00:01.000Z"),
         }),
@@ -131,7 +131,7 @@ describe("message submission authority", () => {
     ).toBe(false);
 
     store.setAgentStreamState(serverId, agentId, {
-      acknowledgedClientMessageIds: [clientMessageId],
+      acknowledgedOptimisticMessageIds: [optimisticMessageId],
     });
 
     expect(
@@ -146,7 +146,7 @@ describe("replaceFetchedAgentDirectory", () => {
   it("preserves timeline initialization while replacing directory state", () => {
     const serverId = "server-initializing";
     const store = useSessionStore.getState();
-    store.initializeSession(serverId, null as unknown as DaemonClient);
+    store.initializeSession(serverId, null as unknown as DaemonConnection);
     store.setInitializingAgents(serverId, new Map([["agent", true]]));
 
     new AgentStoreProjection(serverId).replaceFetched([
@@ -162,7 +162,7 @@ describe("replaceFetchedAgentDirectory", () => {
   it("re-derives parentAgentId every time an agent snapshot is ingested", () => {
     const serverId = "server-1";
     const store = useSessionStore.getState();
-    store.initializeSession(serverId, null as unknown as DaemonClient);
+    store.initializeSession(serverId, null as unknown as DaemonConnection);
 
     const projection = new AgentStoreProjection(serverId);
     projection.replaceFetched([
@@ -194,7 +194,7 @@ describe("replaceFetchedAgentDirectory", () => {
     const serverId = "server-removal";
     const agentId = "removed-agent";
     const store = useSessionStore.getState();
-    store.initializeSession(serverId, null as unknown as DaemonClient);
+    store.initializeSession(serverId, null as unknown as DaemonConnection);
     const agent = {
       ...normalizeAgentSnapshot(createAgentPayload({ id: agentId }), serverId),
       projectPlacement: null,
@@ -244,7 +244,7 @@ describe("replaceFetchedAgentDirectory", () => {
     const serverId = "server-usage";
     const agentId = "usage-agent";
     const store = useSessionStore.getState();
-    store.initializeSession(serverId, null as unknown as DaemonClient);
+    store.initializeSession(serverId, null as unknown as DaemonConnection);
     // Ownership comes from the snapshot itself now; the cwd-based lookup was removed with the
     // single-workspace-per-directory compat path. A stale delta that omits it must not clear it.
     const current = {

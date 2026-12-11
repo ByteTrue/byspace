@@ -8,7 +8,7 @@ import {
   removeProjectPickerFixture,
   type ProjectPickerFixture,
 } from "./helpers/project-picker-fixture";
-import { connectSeedClient, type SeedDaemonClient } from "./helpers/seed-client";
+import { connectSeedConnection, type SeedDaemonConnection } from "./helpers/seed-connection";
 import { createWithWorkspace, type WithWorkspace } from "./helpers/with-workspace";
 
 const EXTRA_HOSTS_KEY = "@byspace:e2e-extra-hosts";
@@ -40,7 +40,7 @@ const daemonTest = browserTest.extend<
     e2eForkProviders: string[];
     e2eInjectBySpaceTools: boolean;
     e2eWorker: void;
-    e2eWorkerClient: SeedDaemonClient;
+    e2eWorkerConnection: SeedDaemonConnection;
   }
 >({
   e2eForkProviders: [[], { scope: "worker", option: true }],
@@ -67,27 +67,27 @@ const daemonTest = browserTest.extend<
     },
     { scope: "worker", auto: true },
   ],
-  e2eWorkerClient: [
+  e2eWorkerConnection: [
     async ({ e2eWorker }, provide) => {
       void e2eWorker;
-      const client = await connectSeedClient();
+      const connection = await connectSeedConnection();
       try {
-        await provide(client);
+        await provide(connection);
       } finally {
-        await client.close().catch(() => undefined);
+        await connection.close().catch(() => undefined);
       }
     },
     { scope: "worker" },
   ],
   projectOwnership: [
-    async ({ e2eWorkerClient }, provide, testInfo) => {
+    async ({ e2eWorkerConnection }, provide, testInfo) => {
       // Diff project records, not workspaces. A project whose last workspace was archived still
       // exists on the daemon and still shows a sidebar row, but it has no entry in
       // `fetchWorkspaces` — diffing those entries reported those projects as clean and left them
       // behind for every spec that ran later on the same worker.
       const projectIds = async (): Promise<Set<string>> =>
         new Set(
-          (await e2eWorkerClient.listProjects()).projects.map((project) => project.projectId),
+          (await e2eWorkerConnection.listProjects()).projects.map((project) => project.projectId),
         );
 
       const before = await projectIds();
@@ -96,7 +96,7 @@ const daemonTest = browserTest.extend<
 
       const leaked = [...(await projectIds())].filter((projectId) => !before.has(projectId));
       for (const projectId of leaked) {
-        await e2eWorkerClient.removeProject(projectId).catch(() => undefined);
+        await e2eWorkerConnection.removeProject(projectId).catch(() => undefined);
       }
       if (leaked.length > 0) {
         const message = `Test leaked daemon project records: ${leaked.join(", ")}`;
@@ -227,11 +227,11 @@ const test = daemonTest.extend<{
       });
     } finally {
       try {
-        const client = await connectSeedClient();
+        const connection = await connectSeedConnection();
         try {
-          await removeProjectPickerFixture(client, fixture, projectId);
+          await removeProjectPickerFixture(connection, fixture, projectId);
         } finally {
-          await client.close();
+          await connection.close();
         }
       } finally {
         await resource.removeDirectory();

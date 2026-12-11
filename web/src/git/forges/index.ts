@@ -1,4 +1,4 @@
-import type { ClientForgeLogicModule, ForgeSpecificEnvelope } from "@/git/client-forge-module";
+import type { AppForgeLogicModule, ForgeSpecificEnvelope } from "@/git/app-forge-module";
 import { codebergForgeLogic } from "./codeberg";
 import { forgejoForgeLogic } from "./forgejo";
 import { giteaForgeLogic } from "./gitea";
@@ -9,9 +9,9 @@ import { gitlabForgeLogic } from "./gitlab";
  * Pure logic registry. Import this (never the view registry) from URL builders,
  * merge-capability, and native-check derivations so those paths — and the
  * Node-based e2e harness that transitively imports them — stay free of the
- * client rendering stack (React components and icons).
+ * app rendering stack (React components and icons).
  */
-export const CLIENT_FORGE_LOGIC_MODULES: readonly ClientForgeLogicModule[] = [
+export const APP_FORGE_LOGIC_MODULES: readonly AppForgeLogicModule[] = [
   githubForgeLogic,
   gitlabForgeLogic,
   giteaForgeLogic,
@@ -19,12 +19,12 @@ export const CLIENT_FORGE_LOGIC_MODULES: readonly ClientForgeLogicModule[] = [
   codebergForgeLogic,
 ];
 
-export function getClientForgeLogicModule(id: string): ClientForgeLogicModule | null {
-  return CLIENT_FORGE_LOGIC_MODULES.find((module) => module.id === id) ?? null;
+export function getAppForgeLogicModule(id: string): AppForgeLogicModule | null {
+  return APP_FORGE_LOGIC_MODULES.find((module) => module.id === id) ?? null;
 }
 
-export function parseClientForgeFacts(facts: unknown): ForgeSpecificEnvelope | null {
-  for (const module of CLIENT_FORGE_LOGIC_MODULES) {
+export function parseAppForgeFacts(facts: unknown): ForgeSpecificEnvelope | null {
+  for (const module of APP_FORGE_LOGIC_MODULES) {
     const parsed = module.facts?.parse(facts);
     if (parsed) {
       return parsed;

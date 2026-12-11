@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "../support/fixtures";
 import { gotoAppShell, openSettings } from "../support/helpers/app";
-import { connectDaemonClient } from "../support/helpers/daemon-client-loader";
+import { connectToDaemon } from "../support/helpers/daemon-connection-loader";
 import { getServerId } from "../support/helpers/server-id";
 import { seedModelProvider } from "../support/helpers/agent-profiles";
 import {
@@ -17,7 +17,7 @@ const CUSTOM_PROVIDER = {
   name: "Junie",
 } as const;
 
-interface ProviderRemovalDaemonClient {
+interface ProviderRemovalDaemonConnection {
   connect(): Promise<void>;
   close(): Promise<void>;
   patchDaemonConfig(config: { removeProviders?: string[] }): Promise<unknown>;
@@ -26,17 +26,17 @@ interface ProviderRemovalDaemonClient {
   }>;
 }
 
-async function removeCustomProvider(client: ProviderRemovalDaemonClient): Promise<void> {
-  await client.patchDaemonConfig({ removeProviders: [CUSTOM_PROVIDER.id] });
+async function removeCustomProvider(connection: ProviderRemovalDaemonConnection): Promise<void> {
+  await connection.patchDaemonConfig({ removeProviders: [CUSTOM_PROVIDER.id] });
 }
 
 async function expectProviderSource(
-  client: ProviderRemovalDaemonClient,
+  connection: ProviderRemovalDaemonConnection,
   source: "custom" | undefined,
 ): Promise<void> {
   await expect
     .poll(async () => {
-      const snapshot = await client.getProvidersSnapshot();
+      const snapshot = await connection.getProvidersSnapshot();
       return snapshot.entries.find((entry) => entry.provider === CUSTOM_PROVIDER.id)?.source;
     })
     .toBe(source);
@@ -61,8 +61,8 @@ async function clickRemoveProviderAndAcceptWarning(page: Page): Promise<ConfirmP
 test.describe("provider removal", () => {
   test("removes a custom provider from Settings", async ({ page }) => {
     test.setTimeout(120_000);
-    const client = await connectDaemonClient<ProviderRemovalDaemonClient>({
-      clientIdPrefix: "provider-removal-e2e",
+    const connection = await connectToDaemon<ProviderRemovalDaemonConnection>({
+      connectionIdPrefix: "provider-removal-e2e",
     });
 
     // Adding a provider is a daemon-config write now: Settings only hands out the setup prompt.
@@ -83,7 +83,7 @@ test.describe("provider removal", () => {
       await leaveProviderDetail(page);
 
       await expectProviderInstalledInSettings(page, CUSTOM_PROVIDER.name);
-      await expectProviderSource(client, "custom");
+      await expectProviderSource(connection, "custom");
 
       await openProviderDetail(page, CUSTOM_PROVIDER.name);
       await expect(page.getByTestId("provider-remove")).toBeVisible();
@@ -96,11 +96,11 @@ test.describe("provider removal", () => {
           exact: true,
         }),
       ).toHaveCount(0);
-      await expectProviderSource(client, undefined);
+      await expectProviderSource(connection, undefined);
     } finally {
       await seed.restore().catch(() => undefined);
-      await removeCustomProvider(client).catch(() => undefined);
-      await client.close().catch(() => undefined);
+      await removeCustomProvider(connection).catch(() => undefined);
+      await connection.close().catch(() => undefined);
     }
   });
 });

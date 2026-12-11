@@ -26,6 +26,11 @@ func TestValidateDaemonConfigAcceptsValid(t *testing.T) {
 			"argv": map[string]any{"command": []any{"node", "./agent.mjs"}},
 		}},
 		{"network": map[string]any{"tcpPort": float64(6778), "allowLanAccess": false}},
+		{"keepAwake": "display"},
+		{"startAtLogin": false},
+		{"update": map[string]any{"autoCheck": true, "autoDownload": false, "idleAutoRestart": true, "checkIntervalMinutes": float64(360)}},
+		// A patch carries only the preferences the user touched.
+		{"update": map[string]any{"autoDownload": true}},
 		{"relay": map[string]any{"enabled": true, "endpoint": "relay.example.com:443"}},
 		// Unknown keys are allowed: a newer client may send fields this build does not know, and
 		// rejecting them would refuse a config the UI itself produced.
@@ -54,6 +59,13 @@ func TestValidateDaemonConfigRejectsBadShapes(t *testing.T) {
 		{"network": map[string]any{"allowLanAccess": "yes"}},
 		{"relay": map[string]any{"enabled": "yes"}},
 		{"relay": map[string]any{"endpoint": "no-port"}},
+		{"keepAwake": "sometimes"},
+		{"startAtLogin": "yes"},
+		{"update": "nope"},
+		{"update": map[string]any{"autoCheck": "yes"}},
+		{"update": map[string]any{"idleAutoRestart": 1}},
+		{"update": map[string]any{"checkIntervalMinutes": float64(0)}},
+		{"update": map[string]any{"checkIntervalMinutes": "360"}},
 	}
 	for i, cfg := range invalid {
 		if err := ValidateDaemonConfig(cfg); err == nil {

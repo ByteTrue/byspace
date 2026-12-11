@@ -37,36 +37,6 @@ func detectInstalledShells() []shellSpec {
 	return out
 }
 
-func readShellPathDirs(shellPath string) []string {
-	var dirs []string
-	seen := map[string]bool{}
-	add := func(d string) {
-		d = strings.TrimSpace(d)
-		if d == "" || seen[d] {
-			return
-		}
-		seen[d] = true
-		dirs = append(dirs, d)
-	}
-	if h, err := os.UserHomeDir(); err == nil && h != "" {
-		localBin := filepath.Join(h, ".local", "bin")
-		// Check if the shell profile already exports ~/.local/bin
-		prof := cliProfilePath(filepath.Base(shellPath))
-		if prof != "" {
-			if raw, readErr := os.ReadFile(prof); readErr == nil && strings.Contains(string(raw), ".local/bin") {
-				add(localBin)
-			}
-		}
-	}
-	for _, p := range filepath.SplitList(os.Getenv("PATH")) {
-		add(p)
-	}
-	for _, common := range []string{"/opt/homebrew/bin", "/usr/local/bin"} {
-		add(common)
-	}
-	return dirs
-}
-
 func targetCLIDir(_ string) string {
 	if h, err := os.UserHomeDir(); err == nil && h != "" {
 		return filepath.Join(h, ".local", "bin")

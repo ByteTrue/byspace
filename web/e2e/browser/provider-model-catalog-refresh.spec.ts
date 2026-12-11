@@ -1,13 +1,13 @@
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import type { DaemonClient } from "@/client/daemon-client";
+import type { DaemonConnection } from "@/daemon/daemon-connection";
 import { z } from "zod";
 import { expect, test } from "../support/fixtures";
 import { openModelPicker } from "../support/helpers/agent-profiles";
 import { expectComposerVisible } from "../support/helpers/composer";
-import { connectDaemonClient } from "../support/helpers/daemon-client-loader";
+import { connectToDaemon } from "../support/helpers/daemon-connection-loader";
 import { openAgentRoute } from "../support/helpers/mock-agent";
-import { seedWorkspace } from "../support/helpers/seed-client";
+import { seedWorkspace } from "../support/helpers/seed-connection";
 
 const PROVIDER = "refresh-catalog";
 const LABEL = "Refresh Catalog";
@@ -67,20 +67,20 @@ test("settings Refresh updates the workspace picker and its persisted catalog", 
 }) => {
   test.setTimeout(120_000);
   const session = await seedWorkspace({ repoPrefix: "provider-model-refresh-" });
-  const agent = await session.client.createAgent({
+  const agent = await session.connection.createAgent({
     provider: PROVIDER,
     cwd: session.repoPath,
     workspaceId: session.workspaceId,
     title: "Provider model refresh e2e",
     model: "refresh-0",
   });
-  const client = await connectDaemonClient<DaemonClient>({
-    clientIdPrefix: "provider-model-refresh",
+  const connection = await connectToDaemon<DaemonConnection>({
+    connectionIdPrefix: "provider-model-refresh",
   });
 
   try {
     // Seed the old project-scoped catalog that a previously used session would already have.
-    await client.refreshProvidersSnapshot({ cwd: session.repoPath, providers: [PROVIDER] });
+    await connection.refreshProvidersSnapshot({ cwd: session.repoPath, providers: [PROVIDER] });
     await openAgentRoute(page, { workspaceId: session.workspaceId, agentId: agent.id });
     await expectComposerVisible(page);
     await openModelPicker(page);
@@ -112,7 +112,7 @@ test("settings Refresh updates the workspace picker and its persisted catalog", 
     await reloadedPicker.getByPlaceholder("Search models...").fill("Refresh model 20");
     await expect(reloadedPicker.getByTestId(`model-row-${PROVIDER}-refresh-20`)).toBeVisible();
   } finally {
-    await client.close();
+    await connection.close();
     await session.cleanup();
   }
 });

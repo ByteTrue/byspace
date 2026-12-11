@@ -1,7 +1,7 @@
 import { expect, test } from "../support/fixtures";
 import { gotoAppShell } from "../support/helpers/app";
 import { waitForWorkspaceInReplicaCache } from "../support/helpers/replica-cache-storage";
-import { seedWorkspace, type SeededWorkspace } from "../support/helpers/seed-client";
+import { seedWorkspace, type SeededWorkspace } from "../support/helpers/seed-connection";
 import {
   expectWorkspaceAbsentFromSidebar,
   selectWorkspaceInSidebar,
@@ -9,7 +9,7 @@ import {
 import { waitForSidebarHydration } from "../support/helpers/workspace-ui";
 
 async function archiveWorkspaceOutsideTheApp(workspace: SeededWorkspace): Promise<void> {
-  const result = await workspace.client.archiveWorkspace(workspace.workspaceId);
+  const result = await workspace.connection.archiveWorkspace(workspace.workspaceId);
   expect(result.error).toBeNull();
 }
 

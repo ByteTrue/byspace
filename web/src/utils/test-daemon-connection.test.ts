@@ -1,14 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { DaemonClientConfig } from "@/client/daemon-client";
+import type { DaemonConnectionConfig } from "@/daemon/daemon-connection";
 
-import type { DaemonConnectionDependencies, DaemonProbeClient } from "./test-daemon-connection";
+import type { DaemonConnectionDependencies, DaemonProbeConnection } from "./test-daemon-connection";
 
-class FakeDaemonClient implements DaemonProbeClient {
+class FakeDaemonConnection implements DaemonProbeConnection {
   readonly lastError: string | null;
 
   constructor(
     private readonly probe: FakeDaemonProbe,
-    readonly config: DaemonClientConfig,
+    readonly config: DaemonConnectionConfig,
   ) {
     this.lastError = probe.nextLastError;
   }
@@ -27,27 +27,27 @@ class FakeDaemonClient implements DaemonProbeClient {
   }
 
   async close(): Promise<void> {
-    this.probe.closedClients.push(this);
+    this.probe.closedConnections.push(this);
   }
 }
 
 class FakeDaemonProbe {
-  createdClients: FakeDaemonClient[] = [];
-  closedClients: FakeDaemonClient[] = [];
-  clientIdsRequested = 0;
+  createdConnections: FakeDaemonConnection[] = [];
+  closedConnections: FakeDaemonConnection[] = [];
+  connectionIdsRequested = 0;
   nextConnectError: Error | null = null;
   nextLastError: string | null = null;
 
-  readonly deps: DaemonConnectionDependencies<FakeDaemonClient> = {
-    getClientId: async () => {
-      this.clientIdsRequested += 1;
+  readonly deps: DaemonConnectionDependencies<FakeDaemonConnection> = {
+    getConnectionId: async () => {
+      this.connectionIdsRequested += 1;
       return "cid_shared_probe_test";
     },
     resolveAppVersion: () => null,
-    createClient: (config) => {
-      const client = new FakeDaemonClient(this, config);
-      this.createdClients.push(client);
-      return client;
+    createConnection: (config) => {
+      const connection = new FakeDaemonConnection(this, config);
+      this.createdConnections.push(connection);
+      return connection;
     },
   };
 
@@ -56,8 +56,8 @@ class FakeDaemonProbe {
     this.nextLastError = lastError;
   }
 
-  createdConfigs(): DaemonClientConfig[] {
-    return this.createdClients.map((client) => client.config);
+  createdConfigs(): DaemonConnectionConfig[] {
+    return this.createdConnections.map((connection) => connection.config);
   }
 }
 
@@ -73,7 +73,7 @@ describe("test-daemon-connection connectToDaemon", () => {
     vi.unstubAllGlobals();
   });
 
-  it("rejects insecure direct TCP from hosted HTTPS before creating a client", async () => {
+  it("rejects insecure direct TCP from hosted HTTPS before creating a connection", async () => {
     vi.stubGlobal("window", { location: { protocol: "https:" } });
     const { connectToDaemon } = await import("./test-daemon-connection");
 
@@ -90,8 +90,8 @@ describe("test-daemon-connection connectToDaemon", () => {
     ).rejects.toThrow(
       "Insecure direct connections are unavailable from hosted HTTPS pages. Enable SSL or the relay.",
     );
-    expect(probe.createdClients).toHaveLength(0);
-    expect(probe.clientIdsRequested).toBe(0);
+    expect(probe.createdConnections).toHaveLength(0);
+    expect(probe.connectionIdsRequested).toBe(0);
   });
 
   it("allows loopback direct TCP from hosted HTTPS", async () => {
@@ -113,10 +113,10 @@ describe("test-daemon-connection connectToDaemon", () => {
         },
         probe.deps,
       );
-      await result.client.close();
+      await result.connection.close();
     }
 
-    expect(probe.createdClients).toHaveLength(4);
+    expect(probe.createdConnections).toHaveLength(4);
   });
 
   it("allows TLS direct TCP, relay, HTTP, and non-web connections", async () => {
@@ -131,7 +131,7 @@ describe("test-daemon-connection connectToDaemon", () => {
       { browserContext: { isWeb: true, protocol: "https:" } },
       probe.deps,
     );
-    await tlsResult.client.close();
+    await tlsResult.connection.close();
 
     const relayResult = await connectToDaemon(
       {
@@ -147,7 +147,7 @@ describe("test-daemon-connection connectToDaemon", () => {
       },
       probe.deps,
     );
-    await relayResult.client.close();
+    await relayResult.connection.close();
 
     const httpResult = await connectToDaemon(
       {
@@ -158,7 +158,7 @@ describe("test-daemon-connection connectToDaemon", () => {
       { browserContext: { isWeb: true, protocol: "http:" } },
       probe.deps,
     );
-    await httpResult.client.close();
+    await httpResult.connection.close();
 
     const nativeResult = await connectToDaemon(
       {
@@ -169,13 +169,13 @@ describe("test-daemon-connection connectToDaemon", () => {
       { browserContext: { isWeb: false, protocol: "https:" } },
       probe.deps,
     );
-    await nativeResult.client.close();
+    await nativeResult.connection.close();
 
-    expect(probe.createdClients).toHaveLength(4);
+    expect(probe.createdConnections).toHaveLength(4);
     expect(probe.createdConfigs()[0]?.url).toMatch(/^wss:\/\//);
   });
 
-  it("reuses the app clientId for direct connections", async () => {
+  it("reuses the app connection id for direct connections", async () => {
     const { connectToDaemon } = await import("./test-daemon-connection");
     const first = await connectToDaemon(
       {
@@ -186,7 +186,7 @@ describe("test-daemon-connection connectToDaemon", () => {
       undefined,
       probe.deps,
     );
-    await first.client.close();
+    await first.connection.close();
 
     const second = await connectToDaemon(
       {
@@ -197,12 +197,12 @@ describe("test-daemon-connection connectToDaemon", () => {
       undefined,
       probe.deps,
     );
-    await second.client.close();
+    await second.connection.close();
 
     const [firstConfig, secondConfig] = probe.createdConfigs();
-    expect(firstConfig?.clientId).toBe("cid_shared_probe_test");
-    expect(secondConfig?.clientId).toBe("cid_shared_probe_test");
-    expect(probe.clientIdsRequested).toBe(2);
+    expect(firstConfig?.connectionId).toBe("cid_shared_probe_test");
+    expect(secondConfig?.connectionId).toBe("cid_shared_probe_test");
+    expect(probe.connectionIdsRequested).toBe(2);
   });
 
   it("keeps direct TCP probes on the renderer WebSocket", async () => {
@@ -223,12 +223,12 @@ describe("test-daemon-connection connectToDaemon", () => {
       undefined,
       deps,
     );
-    await result.client.close();
+    await result.connection.close();
 
     expect(probe.createdConfigs()[0]?.transportFactory).toBeUndefined();
   });
 
-  it("passes direct TCP connection passwords into the client config", async () => {
+  it("passes direct TCP connection passwords into the connection config", async () => {
     const { connectToDaemon } = await import("./test-daemon-connection");
     const result = await connectToDaemon(
       {
@@ -240,12 +240,12 @@ describe("test-daemon-connection connectToDaemon", () => {
       undefined,
       probe.deps,
     );
-    await result.client.close();
+    await result.connection.close();
 
     expect(probe.createdConfigs()[0]?.password).toBe("shared-secret");
   });
 
-  it("passes performance tracing into the connected client", async () => {
+  it("passes performance tracing into the daemon connection", async () => {
     const { connectToDaemon } = await import("./test-daemon-connection");
     const trace = {
       isEnabled: () => true,
@@ -261,7 +261,7 @@ describe("test-daemon-connection connectToDaemon", () => {
       { trace },
       probe.deps,
     );
-    await result.client.close();
+    await result.connection.close();
 
     expect(probe.createdConfigs()[0]?.trace).toBe(trace);
   });
@@ -279,7 +279,7 @@ describe("test-daemon-connection connectToDaemon", () => {
       { serverId: "srv_probe_test" },
       probe.deps,
     );
-    await tlsResult.client.close();
+    await tlsResult.connection.close();
 
     const plainResult = await connectToDaemon(
       {
@@ -292,7 +292,7 @@ describe("test-daemon-connection connectToDaemon", () => {
       { serverId: "srv_probe_test" },
       probe.deps,
     );
-    await plainResult.client.close();
+    await plainResult.connection.close();
 
     expect(probe.createdConfigs()[0]?.url).toMatch(/^wss:\/\/\[::1\]\/ws\?/);
     expect(probe.createdConfigs()[1]?.url).toMatch(/^ws:\/\/relay\.byspace\.cc\.cd:443\/ws\?/);

@@ -6,14 +6,14 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   useChiefStore,
-  type ChiefDaemonClient,
+  type ChiefDaemonConnection,
   type ChiefStatusPayload,
 } from "@/chief/chief-store";
 import { ChiefMissionPanel } from "./chief-mission-panel";
 
 const { runtimeState, navigateMock } = vi.hoisted(() => ({
   runtimeState: {
-    client: null as ChiefDaemonClient | null,
+    connection: null as ChiefDaemonConnection | null,
     isConnected: true,
   },
   navigateMock: vi.fn(),
@@ -49,7 +49,7 @@ vi.mock("@tanstack/react-router", () => ({
 }));
 
 vi.mock("@/runtime/host-runtime", () => ({
-  useHostRuntimeClient: () => runtimeState.client,
+  useHostRuntimeConnection: () => runtimeState.connection,
   useHostRuntimeIsConnected: () => runtimeState.isConnected,
 }));
 
@@ -149,7 +149,7 @@ describe("ChiefMissionPanel", () => {
       status,
       error: null,
     }));
-    runtimeState.client = {
+    runtimeState.connection = {
       getChiefStatus: vi.fn(async () => ({
         requestId: "r1",
         status,

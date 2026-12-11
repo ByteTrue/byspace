@@ -2,7 +2,7 @@ import { IDENTITY_COLOR_NAMES, type IdentityColorName } from "@/styles/identity-
 
 /**
  * A profile's icon is a key into a fixed registry, not a glyph. The value is
- * stored in daemon config and drawn by every client, so it has to survive being
+ * stored in daemon config and drawn in every app, so it has to survive being
  * rendered by an app version that ships a different icon set — an unknown key
  * falls back to the default glyph rather than showing the raw string.
  *

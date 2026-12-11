@@ -1,4 +1,4 @@
-import type { FileReadResult } from "@/client/daemon-client";
+import type { FileReadResult } from "@/daemon/daemon-connection";
 import type { FileVersion } from "@/protocol/messages";
 import { describe, expect, it, vi } from "vitest";
 import { LiveFileModel, type LiveFileSession, type LiveFileSubscription } from "./model";

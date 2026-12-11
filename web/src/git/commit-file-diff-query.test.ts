@@ -16,7 +16,7 @@ describe("commit file diff fetching", () => {
         sha: "abc",
         path: "a.ts",
         enabled: true,
-        client: {
+        connection: {
           async getCommitFileDiff() {
             calls++;
             return { file };
@@ -52,7 +52,7 @@ describe("commit file diff fetching", () => {
         sha: "abc",
         path: "a.ts",
         enabled: true,
-        client: {
+        connection: {
           async getCommitFileDiff() {
             return { file };
           },

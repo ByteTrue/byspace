@@ -137,7 +137,7 @@ export interface Settings extends AppSettings {
   releaseChannel: ReleaseChannel;
 }
 
-export const DEFAULT_CLIENT_SETTINGS: AppSettings = {
+export const DEFAULT_APP_SETTINGS: AppSettings = {
   theme: DEFAULT_THEME_PREFERENCE,
   terminalAppearance: "match",
   language: "system",
@@ -164,8 +164,8 @@ export const DEFAULT_CLIENT_SETTINGS: AppSettings = {
   defaultBaseBranchByProject: {},
 };
 
-export const DEFAULT_APP_SETTINGS: Settings = {
-  ...DEFAULT_CLIENT_SETTINGS,
+export const DEFAULT_SETTINGS: Settings = {
+  ...DEFAULT_APP_SETTINGS,
   manageBuiltInDaemon: true,
   releaseChannel: "stable",
 };
@@ -236,7 +236,7 @@ const StoredAppSettingsSchema = z
     newWorkspaceIsolationByProject: z.record(z.string(), z.enum(["local", "worktree"])).catch({}),
     defaultBaseBranchByProject: z.record(z.string(), z.string()).catch({}),
   })
-  .catch(DEFAULT_CLIENT_SETTINGS as AppSettings & Record<string, unknown>);
+  .catch(DEFAULT_APP_SETTINGS as AppSettings & Record<string, unknown>);
 
 type StoredAppSettings = z.output<typeof StoredAppSettingsSchema>;
 
@@ -283,9 +283,9 @@ export async function loadAppSettingsFromStorage(deps: SettingsDeps): Promise<Ap
 export async function loadSettingsFromStorage(deps: SettingsDeps): Promise<Settings> {
   const appSettings = await loadAppSettingsFromStorage(deps);
 
-  // Desktop settings are retired (issue 025 A3): the web client never loads them.
+  // Desktop settings are retired (issue 025 A3): the app never loads them.
   return {
-    ...DEFAULT_APP_SETTINGS,
+    ...DEFAULT_SETTINGS,
     ...appSettings,
   };
 }

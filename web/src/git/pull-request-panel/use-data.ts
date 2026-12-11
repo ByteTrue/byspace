@@ -1,9 +1,9 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
+import { useHostRuntimeConnection, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import type { CheckoutPrStatusResponse, PullRequestTimelineResponse } from "@/protocol/messages";
-import type { DaemonClient } from "@/client/daemon-client";
+import type { DaemonConnection } from "@/daemon/daemon-connection";
 import { useCheckoutPrStatusQuery } from "@/git/use-pr-status-query";
 import type { Forge } from "@/git/forge";
 import { i18n } from "@/i18n/i18next";
@@ -46,7 +46,7 @@ export function extractPrRepoIdentity(status: CheckoutPrStatus | null): PrRepoId
 }
 
 export interface ShouldFetchTimelineArgs {
-  hasClient: boolean;
+  hasConnection: boolean;
   isConnected: boolean;
   timelineEnabled: boolean;
   githubFeaturesEnabled: boolean;
@@ -56,7 +56,7 @@ export interface ShouldFetchTimelineArgs {
 }
 
 export function shouldFetchTimelineFrom({
-  hasClient,
+  hasConnection,
   isConnected,
   timelineEnabled,
   githubFeaturesEnabled,
@@ -65,7 +65,7 @@ export function shouldFetchTimelineFrom({
   timelineUnsupported,
 }: ShouldFetchTimelineArgs): boolean {
   return (
-    hasClient &&
+    hasConnection &&
     isConnected &&
     timelineEnabled &&
     githubFeaturesEnabled &&
@@ -77,7 +77,7 @@ export function shouldFetchTimelineFrom({
   );
 }
 
-export type PrPaneTimelineClient = Pick<DaemonClient, "pullRequestTimeline">;
+export type PrPaneTimelineConnection = Pick<DaemonConnection, "pullRequestTimeline">;
 
 export interface UnsupportedTimelineRegistry {
   has(key: string): boolean;
@@ -109,7 +109,7 @@ export function createInMemoryUnsupportedTimelineRegistry(): UnsupportedTimeline
 const defaultUnsupportedTimelineRegistry = createInMemoryUnsupportedTimelineRegistry();
 
 export interface FetchPrPaneTimelinePageInput {
-  client: PrPaneTimelineClient;
+  connection: PrPaneTimelineConnection;
   registry: UnsupportedTimelineRegistry;
   serverId: string;
   cwd: string;
@@ -122,7 +122,7 @@ export async function fetchPrPaneTimelinePage(
   input: FetchPrPaneTimelinePageInput,
 ): Promise<PullRequestTimeline> {
   try {
-    return await input.client.pullRequestTimeline({
+    return await input.connection.pullRequestTimeline({
       cwd: input.cwd,
       prNumber: input.prNumber,
       repoOwner: input.repoOwner,
@@ -199,7 +199,7 @@ export function usePrPaneData({
   timelineEnabled = enabled,
 }: UsePrPaneDataOptions): UsePrPaneDataResult {
   const { t } = useTranslation();
-  const daemonClient = useHostRuntimeClient(serverId);
+  const daemonConnection = useHostRuntimeConnection(serverId);
   const isConnected = useHostRuntimeIsConnected(serverId);
   const checkoutPrStatus = useCheckoutPrStatusQuery({ serverId, cwd, enabled });
   const status = checkoutPrStatus.status;
@@ -212,7 +212,7 @@ export function usePrPaneData({
       : unsupportedTimelineKey({ serverId, cwd, prNumber: identity.prNumber });
   const timelineUnsupported = unsupportedKey ? registry.has(unsupportedKey) : false;
   const shouldFetchTimeline = shouldFetchTimelineFrom({
-    hasClient: !!daemonClient,
+    hasConnection: !!daemonConnection,
     isConnected,
     timelineEnabled,
     githubFeaturesEnabled,
@@ -228,15 +228,15 @@ export function usePrPaneData({
     ),
     queryFn: async () => {
       if (
-        !daemonClient ||
+        !daemonConnection ||
         identity.prNumber === null ||
         identity.repoOwner === null ||
         identity.repoName === null
       ) {
-        throw new Error(t("common.errors.daemonClientUnavailable"));
+        throw new Error(t("common.errors.daemonConnectionUnavailable"));
       }
       return fetchPrPaneTimelinePage({
-        client: daemonClient,
+        connection: daemonConnection,
         registry,
         serverId,
         cwd,

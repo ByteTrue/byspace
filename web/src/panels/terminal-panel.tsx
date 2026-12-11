@@ -31,7 +31,9 @@ function useTerminalPanelDescriptor(
   context: { serverId: string; workspaceId: string },
 ): PanelDescriptor {
   const { t } = useTranslation();
-  const client = useSessionStore((state) => state.sessions[context.serverId]?.client ?? null);
+  const connection = useSessionStore(
+    (state) => state.sessions[context.serverId]?.connection ?? null,
+  );
   const workspaceDirectory = useWorkspaceDirectory(context.serverId, context.workspaceId);
   const terminalsQuery = useQuery(
     {
@@ -40,12 +42,12 @@ function useTerminalPanelDescriptor(
         workspaceDirectory,
         context.workspaceId || null,
       ),
-      enabled: Boolean(client && workspaceDirectory),
+      enabled: Boolean(connection && workspaceDirectory),
       queryFn: async (): Promise<ListTerminalsPayload> => {
-        if (!client || !workspaceDirectory) {
+        if (!connection || !workspaceDirectory) {
           throw new Error("Workspace directory not found");
         }
-        return client.listTerminals(workspaceDirectory, undefined, {
+        return connection.listTerminals(workspaceDirectory, undefined, {
           workspaceId: context.workspaceId || undefined,
         });
       },

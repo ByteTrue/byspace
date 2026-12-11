@@ -180,7 +180,7 @@ func (s *Session) TreeEntryForMessage(messageID string) (string, bool) {
 	key := strings.TrimSpace(messageID)
 	for targetIndex, entry := range s.timeline {
 		item := entry.Item
-		if item.Type != "user_message" || (item.MessageID != key && item.ClientMessageID != key) {
+		if item.Type != "user_message" || (item.MessageID != key && item.OptimisticMessageID != key) {
 			continue
 		}
 		text := strings.TrimSpace(item.Text)

@@ -15,7 +15,7 @@
  * 用法：
  *   npm run audit                                  全跑
  *   npm run audit -- --no-browser                  跳过浏览器验证
- *   npm run audit -- --packages=./internal/gui     仅跑指定 Go 包测试 + 全量字段对账
+ *   npm run audit -- --packages=./internal/tray    仅跑指定 Go 包测试 + 全量字段对账
  *   npm run audit -- --verbose                     打印每一步的完整输出
  */
 

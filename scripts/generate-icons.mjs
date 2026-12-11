@@ -73,9 +73,9 @@ export const OUTPUTS = [
   "web/src/assets/images/favicon-light-attention.png",
   "web/src/assets/images/favicon-dark-attention.png",
   "assets/logo.svg",
-  "internal/gui/icon.png",
-  "internal/gui/tray.png",
-  "internal/gui/tray-template.png",
+  "internal/tray/icon.png",
+  "internal/tray/tray.png",
+  "internal/tray/tray-template.png",
   "build/windows/icon-256.png",
   "build/windows/icon-128.png",
   "build/windows/icon-64.png",
@@ -141,7 +141,7 @@ export async function generateIcons(root = repoRoot) {
   writeFileSync(resolve(root, "assets/logo.svg"), appIconSvg);
   console.log("Generated: assets/logo.svg");
 
-  // 6. 桌面客户端图标 (internal/gui/icon.png)
+  // 6. 桌面客户端图标 (internal/tray/icon.png)
   // Apple macOS Big Sur+ HIG 规范：1024x1024 画布内主体圆角矩形为 824x824（四周各 100px 透明边距），
   // 否则在 macOS Dock 栏中会比标准系统图标大一圈（1024/824 = 1.24x）。
   const macScale = 824 / 1024;
@@ -152,17 +152,17 @@ export async function generateIcons(root = repoRoot) {
   <path d="${BYSPACE_LOGO_PATH}" fill="#FFFFFF"/>
 </g>
 </svg>`;
-  await renderPng(macDesktopSvg, 1024, resolve(root, "internal/gui/icon.png"));
-  await renderPng(favNoneSvg, 48, resolve(root, "internal/gui/tray.png"));
+  await renderPng(macDesktopSvg, 1024, resolve(root, "internal/tray/icon.png"));
+  await renderPng(favNoneSvg, 48, resolve(root, "internal/tray/tray.png"));
 
-  // 7. macOS 菜单栏 Template 透明单色矢量图标 (internal/gui/tray-template.png)
+  // 7. macOS 菜单栏 Template 透明单色矢量图标 (internal/tray/tray-template.png)
   // 透明背景 + 纯黑 (#000000) BS 徽标，macOS NSImage setTemplate:YES 会随浅色/深色菜单栏自动反转颜色。
   const trayTemplateSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${BYSPACE_LOGO_VIEWBOX}">
 <g transform="translate(81.92, 81.92) scale(0.84)">
   <path d="${BYSPACE_LOGO_PATH}" fill="#000000"/>
 </g>
 </svg>`;
-  await renderPng(trayTemplateSvg, 44, resolve(root, "internal/gui/tray-template.png"));
+  await renderPng(trayTemplateSvg, 44, resolve(root, "internal/tray/tray-template.png"));
 
   // 8. Windows .exe PE 资源图标 (build/windows/icon-{256,128,64,48,32,16}.png)
   const winIconDir = resolve(root, "build/windows");

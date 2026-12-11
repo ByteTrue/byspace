@@ -32,7 +32,7 @@ type RouterMessage =
   | TerminalsChangedMessage;
 type RouterMessageType = RouterMessage["type"];
 type RouterHandler = (message: RouterMessage) => void;
-type RouterClient = Parameters<typeof mountServerDataPushRouter>[0]["client"];
+type RouterConnection = Parameters<typeof mountServerDataPushRouter>[0]["connection"];
 
 const daemonConfig: MutableDaemonConfig = {
   relay: { enabled: false },
@@ -42,10 +42,13 @@ const daemonConfig: MutableDaemonConfig = {
   autoArchiveAfterMerge: false,
   idleRuntimeCleanup: true,
   appendSystemPrompt: "",
+  update: { autoCheck: true, autoDownload: true, idleAutoRestart: true, checkIntervalMinutes: 360 },
+  keepAwake: "system",
+  startAtLogin: true,
 };
 
-function createFakeClient(config: { rejectCheckoutDiffSubscribe?: boolean } = {}): {
-  client: RouterClient;
+function createFakeConnection(config: { rejectCheckoutDiffSubscribe?: boolean } = {}): {
+  connection: RouterConnection;
   emit: <K extends RouterMessageType>(message: Extract<RouterMessage, { type: K }>) => void;
   subscribeCheckoutDiffCalls: Array<{
     cwd: string;
@@ -94,7 +97,7 @@ function createFakeClient(config: { rejectCheckoutDiffSubscribe?: boolean } = {}
   }
 
   return {
-    client: {
+    connection: {
       async getProvidersSnapshot() {
         throw new Error("Unexpected snapshot pull");
       },
@@ -147,7 +150,7 @@ function providerUpdate(generatedAt: string): ProvidersSnapshotUpdateMessage {
 describe("server data push router", () => {
   it("retains equal diff files without reconstructing changed file bodies", () => {
     const queryClient = new QueryClient();
-    const fake = createFakeClient();
+    const fake = createFakeConnection();
     const serverId = "diff-sharing";
     const cwd = "/repo";
     const queryKey = checkoutDiffQueryKey(serverId, cwd, "uncommitted", undefined, false);
@@ -163,7 +166,11 @@ describe("server data push router", () => {
         compare: { mode: "uncommitted" },
       }),
     });
-    const unmount = mountServerDataPushRouter({ queryClient, client: fake.client, serverId });
+    const unmount = mountServerDataPushRouter({
+      queryClient,
+      connection: fake.connection,
+      serverId,
+    });
     type Payload = SubscribeCheckoutDiffResponseMessage["payload"];
     const files: Payload["files"] = ["a.ts", "b.ts"].map((path) => ({
       path,
@@ -218,11 +225,15 @@ describe("server data push router", () => {
 
   it("routes provider snapshot and daemon config payloads until detached", async () => {
     const queryClient = new QueryClient();
-    const fake = createFakeClient();
+    const fake = createFakeConnection();
     const serverId = "server-1";
     const pairingOfferKey = daemonPairingOfferQueryKey(serverId);
     queryClient.setQueryData(pairingOfferKey, { relayEnabled: true, url: "https://pairing" });
-    const unmount = mountServerDataPushRouter({ client: fake.client, queryClient, serverId });
+    const unmount = mountServerDataPushRouter({
+      connection: fake.connection,
+      queryClient,
+      serverId,
+    });
 
     fake.emit(providerUpdate("2026-01-01T00:00:00.000Z"));
     fake.emit({
@@ -254,7 +265,7 @@ describe("server data push router", () => {
 
   it("subscribes active checkout diff queries and writes matching diff events", () => {
     const queryClient = new QueryClient();
-    const fake = createFakeClient();
+    const fake = createFakeConnection();
     const serverId = "server-1";
     const cwd = "/repo";
     const queryKey = checkoutDiffQueryKey(serverId, cwd, "base", "main", true);
@@ -274,7 +285,11 @@ describe("server data push router", () => {
       }),
     });
     const unsubscribeObserver = observer.subscribe(() => undefined);
-    const unmount = mountServerDataPushRouter({ client: fake.client, queryClient, serverId });
+    const unmount = mountServerDataPushRouter({
+      connection: fake.connection,
+      queryClient,
+      serverId,
+    });
 
     expect(fake.subscribeCheckoutDiffCalls).toEqual([
       {
@@ -326,7 +341,7 @@ describe("server data push router", () => {
 
   it("does not retry failed subscriptions on unrelated cache events", async () => {
     const queryClient = new QueryClient();
-    const fake = createFakeClient({ rejectCheckoutDiffSubscribe: true });
+    const fake = createFakeConnection({ rejectCheckoutDiffSubscribe: true });
     const serverId = "server-1";
     const cwd = "/repo";
     const queryKey = checkoutDiffQueryKey(serverId, cwd, "base", "main", true);
@@ -346,7 +361,11 @@ describe("server data push router", () => {
       }),
     });
     const unsubscribeObserver = observer.subscribe(() => undefined);
-    const unmount = mountServerDataPushRouter({ client: fake.client, queryClient, serverId });
+    const unmount = mountServerDataPushRouter({
+      connection: fake.connection,
+      queryClient,
+      serverId,
+    });
 
     expect(fake.subscribeCheckoutDiffCalls).toHaveLength(1);
 
@@ -363,7 +382,7 @@ describe("server data push router", () => {
 
   it("subscribes active terminal queries and filters terminal pushes by workspace", () => {
     const queryClient = new QueryClient();
-    const fake = createFakeClient();
+    const fake = createFakeConnection();
     const serverId = "server-1";
     const cwd = "/repo";
     const workspaceId = "workspace-a";
@@ -382,7 +401,11 @@ describe("server data push router", () => {
       }),
     });
     const unsubscribeObserver = observer.subscribe(() => undefined);
-    const unmount = mountServerDataPushRouter({ client: fake.client, queryClient, serverId });
+    const unmount = mountServerDataPushRouter({
+      connection: fake.connection,
+      queryClient,
+      serverId,
+    });
 
     expect(fake.subscribeTerminalCalls).toEqual([{ cwd, workspaceId }]);
 
@@ -412,7 +435,7 @@ describe("server data push router", () => {
 
   it("re-sends active push subscriptions after reconnect", () => {
     const queryClient = new QueryClient();
-    const fake = createFakeClient();
+    const fake = createFakeConnection();
     const serverId = "server-1";
     const cwd = "/repo";
     const workspaceId = "workspace-a";
@@ -448,7 +471,11 @@ describe("server data push router", () => {
     });
     const unsubscribeCheckoutDiffObserver = checkoutDiffObserver.subscribe(() => undefined);
     const unsubscribeTerminalObserver = terminalObserver.subscribe(() => undefined);
-    const unmount = mountServerDataPushRouter({ client: fake.client, queryClient, serverId });
+    const unmount = mountServerDataPushRouter({
+      connection: fake.connection,
+      queryClient,
+      serverId,
+    });
     const plainCheckoutDiffObserver = new QueryObserver(queryClient, {
       queryKey: checkoutDiffKey,
       queryFn: skipToken,
@@ -513,7 +540,7 @@ describe("server data push router", () => {
 
   it("routes terminal pushes after another observer attaches without push metadata", () => {
     const queryClient = new QueryClient();
-    const fake = createFakeClient();
+    const fake = createFakeConnection();
     const serverId = "server-1";
     const cwd = "/repo";
     const workspaceId = "workspace-a";
@@ -532,7 +559,11 @@ describe("server data push router", () => {
       }),
     });
     const unsubscribePushObserver = pushObserver.subscribe(() => undefined);
-    const unmount = mountServerDataPushRouter({ client: fake.client, queryClient, serverId });
+    const unmount = mountServerDataPushRouter({
+      connection: fake.connection,
+      queryClient,
+      serverId,
+    });
     expect(fake.subscribeTerminalCalls).toEqual([{ cwd, workspaceId }]);
 
     const plainObserver = new QueryObserver(queryClient, {

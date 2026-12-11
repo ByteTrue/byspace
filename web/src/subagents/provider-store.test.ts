@@ -13,7 +13,7 @@ afterEach(() => {
   });
 });
 
-describe("provider subagent client store", () => {
+describe("provider subagent connection store", () => {
   test("builds a shared stream model from ordered provider updates", () => {
     const subagents = useProviderSubagentStore.getState();
     subagents.applyUpdate(SERVER_ID, {

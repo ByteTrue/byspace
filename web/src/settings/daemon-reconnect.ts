@@ -1,5 +1,5 @@
 export interface DaemonConnectionMarker {
-  clientGeneration: number;
+  connectionGeneration: number;
   lastOnlineAt: string | null;
 }
 
@@ -14,7 +14,7 @@ export function hasDaemonReconnectedAfter(
   if (snapshot?.connectionStatus !== "online") return false;
   if (!start) return true;
   return (
-    snapshot.clientGeneration !== start.clientGeneration ||
+    snapshot.connectionGeneration !== start.connectionGeneration ||
     snapshot.lastOnlineAt !== start.lastOnlineAt
   );
 }

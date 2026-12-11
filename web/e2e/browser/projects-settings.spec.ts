@@ -1,7 +1,11 @@
 import { chmod, readFile } from "node:fs/promises";
 import path from "node:path";
 import { expect, test as base, type Page } from "../support/fixtures";
-import { connectSeedClient, resolveProjectId, seedWorkspace } from "../support/helpers/seed-client";
+import {
+  connectSeedConnection,
+  resolveProjectId,
+  seedWorkspace,
+} from "../support/helpers/seed-connection";
 import {
   blockBySpaceConfigWrites,
   bumpBySpaceConfigOnDisk,
@@ -201,13 +205,16 @@ test.describe("Projects settings", () => {
     page,
     editableProject,
   }) => {
-    const client = await connectSeedClient();
+    const connection = await connectSeedConnection();
     const selection = { mode: "custom" as const, skills: ["byspace"] };
 
     try {
-      const initialSave = await client.saveAgentSkillsSelection(selection, ["agents", "claude"]);
+      const initialSave = await connection.saveAgentSkillsSelection(selection, [
+        "agents",
+        "claude",
+      ]);
       if (initialSave.confirmationRequired) {
-        await client.saveAgentSkillsSelection(
+        await connection.saveAgentSkillsSelection(
           selection,
           ["agents", "claude"],
           initialSave.confirmationRequired.removals,
@@ -225,7 +232,7 @@ test.describe("Projects settings", () => {
       // The daemon installs the setup skill before the draft opens; slow under parallel workers.
       await expect(page).toHaveURL(/\/new\?/, { timeout: 30_000 });
       await expect
-        .poll(async () => client.getAgentSkillsStatus())
+        .poll(async () => connection.getAgentSkillsStatus())
         .toMatchObject({
           installed: expect.arrayContaining(["byspace-project-setup"]),
           selection: {
@@ -236,16 +243,16 @@ test.describe("Projects settings", () => {
       await expectNewWorkspaceDraft(page, projectSetupPrompt);
       expect(await readProjectConfigFile(editableProject)).toBe(before);
     } finally {
-      await client
+      await connection
         .saveAgentSkillsSelection({ mode: "all" }, ["agents", "claude"])
         .catch(() => undefined);
-      await client.close().catch(() => undefined);
+      await connection.close().catch(() => undefined);
     }
   });
 
   test("freshly-added project with no workspace is editable without a reload", async ({ page }) => {
     const repo = await createTempGitRepo("projects-settings-empty-");
-    const client = await connectSeedClient();
+    const connection = await connectSeedConnection();
     let projectId: string | null = null;
 
     try {
@@ -253,7 +260,7 @@ test.describe("Projects settings", () => {
 
       await addProjectFromPicker(page, repo.path);
       // Resolve before asserting: a failure below must still leave cleanup a real id to remove.
-      projectId = await resolveProjectId(client, repo.path);
+      projectId = await resolveProjectId(connection, repo.path);
       await page.getByTestId("sidebar-settings").click();
       await page.getByRole("button", { name: "Projects", exact: true }).click();
       await openProjectSettings(page, path.basename(repo.path));
@@ -261,9 +268,9 @@ test.describe("Projects settings", () => {
       await expectProjectSettingsFormVisible(page);
     } finally {
       if (projectId) {
-        await client.removeProject(projectId).catch(() => undefined);
+        await connection.removeProject(projectId).catch(() => undefined);
       }
-      await client.close().catch(() => undefined);
+      await connection.close().catch(() => undefined);
       await repo.cleanup().catch(() => undefined);
     }
   });
@@ -498,7 +505,7 @@ test.describe("Projects settings — error UX", () => {
     await openProjects(page);
     await openProjectSettings(page, editableProject.name);
 
-    // Closing with code 1001 (Going Away) transitions DaemonClient to "error" state.
+    // Closing with code 1001 (Going Away) transitions DaemonConnection to "error" state.
     // The NoEditableTarget UI renders via isHostGone check regardless of state.
     await gate.drop();
 

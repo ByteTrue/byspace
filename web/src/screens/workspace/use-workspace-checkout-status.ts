@@ -4,10 +4,10 @@ import { useTranslation } from "react-i18next";
 import { checkoutStatusQueryKey } from "@/git/query-keys";
 import { fetchCheckoutStatus } from "@/git/checkout-status-cache";
 import { canCreateWorkspaceTerminal } from "@/screens/workspace/terminals/state";
-import { useHostRuntimeClient } from "@/runtime/host-runtime";
+import { useHostRuntimeConnection } from "@/runtime/host-runtime";
 
 interface UseWorkspaceCheckoutStatusInput {
-  client: ReturnType<typeof useHostRuntimeClient>;
+  connection: ReturnType<typeof useHostRuntimeConnection>;
   isConnected: boolean;
   isRouteFocused: boolean;
   normalizedServerId: string;
@@ -21,11 +21,11 @@ export function useWorkspaceCheckoutStatus(input: UseWorkspaceCheckoutStatusInpu
     () =>
       canCreateWorkspaceTerminal({
         isRouteFocused: input.isRouteFocused,
-        client: input.client,
+        connection: input.connection,
         isConnected: input.isConnected,
         workspaceDirectory: input.workspaceDirectory,
       }),
-    [input.client, input.isConnected, input.isRouteFocused, input.workspaceDirectory],
+    [input.connection, input.isConnected, input.isRouteFocused, input.workspaceDirectory],
   );
   const checkoutQuery = useQuery({
     queryKey: checkoutStatusQueryKey(
@@ -34,11 +34,11 @@ export function useWorkspaceCheckoutStatus(input: UseWorkspaceCheckoutStatusInpu
     ),
     enabled: isCheckoutQueryEnabled,
     queryFn: async () => {
-      if (!input.client || !input.workspaceDirectory) {
+      if (!input.connection || !input.workspaceDirectory) {
         throw new Error(t("workspace.terminal.hostDisconnected"));
       }
       return await fetchCheckoutStatus({
-        client: input.client,
+        connection: input.connection,
         serverId: input.normalizedServerId,
         cwd: input.workspaceDirectory,
       });

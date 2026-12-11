@@ -333,7 +333,7 @@ func (s *Server) startRuntimeMetrics() {
 func (s *Server) runtimeCounts() (map[string]any, map[string]any) {
 	s.mu.Lock()
 	active := 0
-	for _, handshaked := range s.clients {
+	for _, handshaked := range s.connections {
 		if handshaked {
 			active++
 		}

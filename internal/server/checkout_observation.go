@@ -151,7 +151,7 @@ func (o *checkoutObserver) reconcile() {
 		return
 	}
 	live := map[string]bool{}
-	if o.srv.hasClients() {
+	if o.srv.hasConnections() {
 		for _, cwd := range o.srv.prStatusCheckouts() {
 			live[cwd] = true
 		}

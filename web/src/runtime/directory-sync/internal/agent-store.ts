@@ -1,5 +1,5 @@
 import equal from "fast-deep-equal";
-import type { FetchAgentsEntry } from "@/client/daemon-client";
+import type { FetchAgentsEntry } from "@/daemon/daemon-connection";
 import { useSessionStore, type Agent } from "@/stores/session-store";
 import { acceptAgentDirectoryUpdate } from "@/runtime/directory-sync/agent-directory-update-policy";
 import {

@@ -49,7 +49,7 @@ func TestClaudePromptStreamsSubmittedUserMessage(t *testing.T) {
 		events = append(events, event)
 		mu.Unlock()
 	})
-	sess.SetNextClientMessageID("client-msg-1")
+	sess.SetNextOptimisticMessageID("client-msg-1")
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := sess.Prompt(ctx, "hello", nil); err != nil {
@@ -71,7 +71,7 @@ func TestClaudePromptStreamsSubmittedUserMessage(t *testing.T) {
 			continue
 		}
 		userEvents++
-		if item.ClientMessageID != "client-msg-1" || item.Text != "hello" {
+		if item.OptimisticMessageID != "client-msg-1" || item.Text != "hello" {
 			t.Fatalf("submitted user event = %#v", item)
 		}
 	}

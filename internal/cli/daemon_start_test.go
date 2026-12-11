@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -161,7 +162,7 @@ func TestDaemonStartReportsADaemonAlreadyOwnsTheHome(t *testing.T) {
 
 	var out, errOut bytes.Buffer
 	code := Main("9.9.9-test",
-		[]string{"daemon", "start", "--home", homeDir, "--addr", "127.0.0.1:1", "--no-web-ui"}, &out, &errOut)
+		[]string{"daemon", "start", "--home", homeDir, "--addr", "127.0.0.1:1"}, &out, &errOut)
 	if code != 0 {
 		t.Fatalf("daemon start failed (%d): %s", code, errOut.String())
 	}
@@ -170,6 +171,9 @@ func TestDaemonStartReportsADaemonAlreadyOwnsTheHome(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "127.0.0.1:1") {
 		t.Fatalf("output = %q, want the mismatched address mentioned", out.String())
+	}
+	if !strings.Contains(out.String(), fmt.Sprintf("pid=%d", os.Getpid())) {
+		t.Fatalf("output = %q, want the running daemon's pid", out.String())
 	}
 }
 
@@ -202,7 +206,7 @@ func TestDaemonStatusIgnoresADaemonFromAnotherBuild(t *testing.T) {
 
 	var startOut, startErr bytes.Buffer
 	if code := Main("9.9.9-test",
-		[]string{"daemon", "start", "--home", homeDir, "--addr", port, "--no-web-ui"},
+		[]string{"daemon", "start", "--home", homeDir, "--addr", port},
 		&startOut, &startErr); code == 0 {
 		t.Fatalf("daemon start reported success against a foreign daemon: %q", startOut.String())
 	}

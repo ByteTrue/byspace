@@ -31,7 +31,7 @@ function makeRuntime(input: {
 }): ScheduleRuntime {
   return {
     getSnapshot: (serverId) => input.snapshots[serverId] ?? null,
-    getClient: (serverId) => {
+    getDaemonConnection: (serverId) => {
       const schedules = input.schedules?.[serverId];
       if (!schedules) {
         return null;
