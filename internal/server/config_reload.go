@@ -28,7 +28,6 @@ var reloadablePaths = []string{
 	"daemon.autoArchiveAfterMerge",
 	"daemon.terminalAgentHooks",
 	"daemon.appendSystemPrompt",
-	"daemon.terminalProfiles",
 	"daemon.agentProfiles",
 	"daemon.chief",
 	"daemon.update",

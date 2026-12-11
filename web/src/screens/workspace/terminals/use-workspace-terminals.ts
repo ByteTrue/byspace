@@ -1,8 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { DaemonConnection } from "@/daemon/daemon-connection";
-import type { TerminalProfile } from "@/protocol/messages";
-import { resolveTerminalProfileLaunch } from "@/protocol/terminal-profiles";
 import type { WorkspaceDescriptor } from "@/stores/session-store";
 import { useTranslation } from "react-i18next";
 import { useReplicaQuery } from "@/data/query";
@@ -25,7 +23,6 @@ export type TerminalTabDestination =
 
 interface PendingTerminalCreateInput {
   destination: TerminalTabDestination;
-  profile?: TerminalProfile;
 }
 
 interface UseWorkspaceTerminalsInput {
@@ -134,19 +131,9 @@ export function useWorkspaceTerminals(input: UseWorkspaceTerminalsInput) {
       if (!connection || !workspaceDirectory) {
         throw new Error(t("workspace.terminal.hostDisconnected"));
       }
-      const profile = _input.profile ? resolveTerminalProfileLaunch(_input.profile, "") : undefined;
-      const payload = profile
-        ? await connection.createTerminal(workspaceDirectory, profile.name, undefined, {
-            command: profile.command,
-            args: profile.args,
-            workspaceId: normalizedWorkspaceId || undefined,
-          })
-        : await connection.createTerminal(workspaceDirectory, undefined, undefined, {
-            workspaceId: normalizedWorkspaceId || undefined,
-          });
-      // The daemon reports a failed spawn (e.g. a profile command that isn't
-      // installed) via payload.error with a null terminal. Surface it instead
-      // of silently treating the create as a no-op success.
+      const payload = await connection.createTerminal(workspaceDirectory, undefined, undefined, {
+        workspaceId: normalizedWorkspaceId || undefined,
+      });
       if (!payload.terminal && payload.error) {
         throw new Error(payload.error);
       }

@@ -6,15 +6,11 @@ import {
   type ComponentType,
   type ReactNode,
 } from "react";
-import { useRouter, type Href } from "@/platform/navigation";
 import { useTranslation } from "react-i18next";
 import { SquarePen, SquareTerminal } from "lucide-react";
 import invariant from "tiny-invariant";
-import { useDaemonConfig } from "@/hooks/use-daemon-config";
-import { buildSettingsHostSectionRoute } from "@/utils/host-routes";
 import type { NewTabSelection } from "@/workspace-tabs/new-tab";
 import type { WorkspaceTabTarget } from "@/workspace-tabs/model";
-import type { TerminalProfile } from "@/protocol/messages";
 import { panelSupportsHost, type PaneHost } from "@/panels/panel-manifest";
 import {
   getPanelRegistration,
@@ -22,7 +18,6 @@ import {
   type PanelPresentation,
 } from "@/panels/panel-registry";
 import { ensurePanelsRegistered } from "@/panels/register-panels";
-import { getTerminalProfileIcon, resolveTerminalProfiles } from "@/protocol/terminal-profiles";
 import { getBuiltInLaunchOrder, type BuiltInLaunchItemId } from "./internal/catalog";
 
 export type WorkspaceTabLaunchPurpose = "primary" | "supporting";
@@ -42,7 +37,6 @@ export interface WorkspaceTabLaunchItem {
   id: string;
   label: string;
   Icon?: ComponentType<PanelIconProps>;
-  terminalIconKey?: string;
   shortcutActionId?: string;
   disabled: boolean;
   panelKind: WorkspaceTabTarget["kind"];
@@ -52,10 +46,9 @@ export interface WorkspaceTabLaunchItem {
 }
 
 export interface WorkspaceTabLaunchGroup {
-  id: "tabs" | "plugin-panels" | "terminal-profiles";
+  id: "tabs" | "plugin-panels";
   label: string | null;
   items: readonly WorkspaceTabLaunchItem[];
-  accessory?: { id: string; label: string; run: () => void };
 }
 
 const NewTabLauncherContext = createContext<NewTabLauncher | null>(null);
@@ -90,12 +83,10 @@ export function useWorkspaceTabLaunchCatalog(input: {
   purpose: WorkspaceTabLaunchPurpose;
   host: PaneHost;
 }): readonly WorkspaceTabLaunchGroup[] {
-  const { serverId, purpose, host } = input;
+  const { purpose, host } = input;
   const { t } = useTranslation();
-  const router = useRouter();
   const launcher = useContext(NewTabLauncherContext);
   invariant(launcher, "NewTabLauncherProvider is required");
-  const { config } = useDaemonConfig(serverId);
   ensurePanelsRegistered();
 
   const launchSelection = useCallback(
@@ -104,9 +95,6 @@ export function useWorkspaceTabLaunchCatalog(input: {
     },
     [launcher],
   );
-  const editTerminalProfiles = useCallback(() => {
-    router.push(buildSettingsHostSectionRoute(serverId, "terminals") as Href);
-  }, [router, serverId]);
 
   return useMemo(() => {
     const changesPresentation = getLaunchPresentation("changes_tree");
@@ -183,33 +171,12 @@ export function useWorkspaceTabLaunchCatalog(input: {
 
     const pluginItems: WorkspaceTabLaunchItem[] = []; // Plugin panels are retired (issue 025 C6)
 
-    const profiles = resolveTerminalProfiles(config?.terminalProfiles);
     const groups: WorkspaceTabLaunchGroup[] = [{ id: "tabs", label: null, items: tabItems }];
     if (pluginItems.length > 0) {
       groups.push({ id: "plugin-panels", label: null, items: pluginItems });
     }
-    if (profiles.length > 0) {
-      groups.push({
-        id: "terminal-profiles",
-        label: t("workspace.tabs.actions.terminalProfilesMenu"),
-        items: profiles.map((profile: TerminalProfile) => ({
-          id: `terminal-profile:${profile.id}`,
-          label: profile.name,
-          terminalIconKey: getTerminalProfileIcon(profile),
-          disabled: launcher.terminalDisabled,
-          panelKind: "terminal",
-          toggleTarget: null,
-          launch: launchSelection({ kind: "terminal", profile }),
-        })),
-        accessory: {
-          id: "edit-terminal-profiles",
-          label: t("workspace.tabs.actions.editTerminalProfiles"),
-          run: editTerminalProfiles,
-        },
-      });
-    }
     return groups;
-  }, [config?.terminalProfiles, editTerminalProfiles, launchSelection, launcher, purpose, host, t]);
+  }, [launchSelection, launcher, purpose, host, t]);
 }
 
 export { getBuiltInLaunchOrder } from "./internal/catalog";

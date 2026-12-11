@@ -213,25 +213,21 @@ describe("create agent preferences", () => {
     const storage = new FakeCreateAgentPreferenceStorage();
     const preferences = new CreateAgentPreferencesService(storage);
 
-    const save = preferences.update({ launchTarget: { kind: "terminal", profileId: "claude" } });
+    const save = preferences.update({ launchTarget: { kind: "terminal" } });
     await storage.nextWrite();
     storage.finishOldestWrite();
     await save;
 
     expect(storage.savedPreferences()).toEqual({
-      launchTarget: { kind: "terminal", profileId: "claude" },
+      launchTarget: { kind: "terminal" },
     });
     expect(await new CreateAgentPreferencesService(storage).load()).toEqual({
-      launchTarget: { kind: "terminal", profileId: "claude" },
+      launchTarget: { kind: "terminal" },
     });
   });
 
   it("treats stored preferences without a launch target as undefined, defaulting to chat", () => {
     expect(parseFormPreferences({ provider: "codex" }).launchTarget).toBeUndefined();
-  });
-
-  it("rejects a terminal launch target missing a profileId as invalid stored preferences", () => {
-    expect(parseFormPreferences({ launchTarget: { kind: "terminal" } })).toEqual({});
   });
 
   it("rejects an unknown launch target kind as invalid stored preferences", () => {

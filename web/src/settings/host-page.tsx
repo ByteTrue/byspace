@@ -1,18 +1,6 @@
 // Port of archive/expo-app:packages/app/src/screens/settings/host-page.tsx: a host's Host, Connections and Agents pages; DOM view.
 // Converted from the Expo file by archive/expo-app:web/scripts/port/host-page.py; edit it directly.
-import {
-  ArrowDown,
-  ArrowUp,
-  ChevronRight,
-  Globe,
-  GripVertical,
-  Monitor,
-  Pencil,
-  Plus,
-  RotateCw,
-  SquareTerminal,
-  Trash2,
-} from "lucide-react";
+import { ChevronRight, Globe, GripVertical, Monitor, RotateCw, Trash2 } from "lucide-react";
 import type { TFunction } from "i18next";
 import {
   useCallback,
@@ -24,8 +12,6 @@ import {
   type KeyboardEvent,
 } from "react";
 import { useTranslation } from "react-i18next";
-import type { TerminalProfile } from "@/protocol/messages";
-import { getTerminalProfileIcon, DEFAULT_TERMINAL_PROFILES } from "@/protocol/terminal-profiles";
 import { AgentProfilesPage, AgentProfilesSection } from "@/agent-profiles";
 import { AgentSkillsSection } from "@/agent-skills";
 import { ChiefMemorySection } from "@/settings/chief-memory-section";
@@ -42,7 +28,6 @@ import { Input } from "@/ui/input";
 import { Badge } from "@/ui/badge";
 import { Switch } from "@/ui/switch";
 import { DefaultShellSection } from "@/settings/default-shell-section";
-import { ProfileDraft, TerminalProfileEditModal } from "@/settings/terminal-profile-edit-modal";
 import { PairDeviceModal } from "@/settings/pair-device-modal";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
 import { NetworkSection } from "@/settings/network-section";
@@ -75,42 +60,11 @@ import type { HostConnection, HostProfile } from "@/types/host-connection";
 import { confirmDialog } from "@/utils/confirm-dialog";
 import { formatConnectionStatus, getConnectionStatusTone } from "@/utils/daemons";
 import { formatLatency } from "@/lib/latency";
-import { ICON_SIZE } from "@/styles/theme";
 import type { Theme } from "@/styles/theme";
-import { getProviderIcon } from "@/widgets/provider-icons";
 import { restartDaemonFromSettings } from "@/settings/daemon-restart";
-import { useThemeObject, withTheme } from "@/app/theme-object";
+import { useThemeObject } from "@/app/theme-object";
 import { showAlert } from "@/platform/alert";
 import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/ui/item";
-
-const ThemedArrowUp = withTheme(ArrowUp);
-const ThemedArrowDown = withTheme(ArrowDown);
-const ThemedProfilePencil = withTheme(Pencil);
-const ThemedTrash2 = withTheme(Trash2);
-const ThemedProfileSquareTerminal = withTheme(SquareTerminal);
-const ThemedPlus = withTheme(Plus);
-
-interface DynamicProviderIconProps {
-  iconKey: string;
-  size: number;
-  color?: string;
-}
-
-function DynamicProviderIcon({ iconKey, size, color = "" }: DynamicProviderIconProps) {
-  const Icon = getProviderIcon(iconKey);
-  return <Icon size={size} color={color} />;
-}
-
-const ThemedDynamicProviderIcon = withTheme(DynamicProviderIcon);
-
-const mutedColorMapping = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
-const destructiveColorMapping = (theme: Theme) => ({ color: theme.colors.destructive });
-
-const moveUpIcon = <ThemedArrowUp size={ICON_SIZE.sm} themeProps={mutedColorMapping} />;
-const moveDownIcon = <ThemedArrowDown size={ICON_SIZE.sm} themeProps={mutedColorMapping} />;
-const editProfileIcon = <ThemedProfilePencil size={ICON_SIZE.sm} themeProps={mutedColorMapping} />;
-const removeProfileIcon = <ThemedTrash2 size={ICON_SIZE.sm} themeProps={destructiveColorMapping} />;
-const addProfileIcon = <ThemedPlus size={ICON_SIZE.sm} themeProps={mutedColorMapping} />;
 
 function formatHostConnectionLabel(connection: HostConnection, t: TFunction): string {
   if (connection.type === "relay") {
@@ -463,7 +417,6 @@ export function HostTerminalsPage({ serverId }: { serverId: string }) {
   return (
     <div className="flex flex-col">
       <DefaultShellSection serverId={serverId} />
-      <TerminalProfilesSection serverId={serverId} />
     </div>
   );
 }
@@ -519,7 +472,6 @@ export function HostAgentsPage({ serverId }: { serverId: string }) {
         </ItemGroup>
       )}
       <AgentSkillsSection serverId={serverId} />
-      <TerminalProfilesSection serverId={serverId} />
       <AgentProfilesSection serverId={serverId} />
       <ChiefRoutingSection serverId={serverId} />
       <MetadataGenerationPage serverId={serverId} />
@@ -1356,353 +1308,5 @@ function RemoveHostSection({ host, onRemoved }: { host: HostProfile; onRemoved?:
         </AdaptiveModalSheet>
       ) : null}
     </SettingsSection>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Terminal Profiles
-// ---------------------------------------------------------------------------
-
-function generateProfileId(): string {
-  return `profile_${Date.now().toString(36)}_${Math.random().toString(36).slice(2)}`;
-}
-
-function parseArgsString(raw: string): string[] | undefined {
-  const trimmed = raw.trim();
-  if (!trimmed) return undefined;
-  return trimmed
-    .split(/\s+/)
-    .map((s) => s.trim())
-    .filter(Boolean);
-}
-
-const EMPTY_PROFILE_DRAFT: ProfileDraft = { name: "", command: "", args: "" };
-
-interface TerminalProfileRowProps {
-  profile: TerminalProfile;
-  isFirst: boolean;
-  isLast: boolean;
-  onEdit: (id: string) => void;
-  onRemove: (id: string) => void;
-  onMoveUp: (id: string) => void;
-  onMoveDown: (id: string) => void;
-}
-
-function TerminalProfileRow({
-  profile,
-  isFirst,
-  isLast,
-  onEdit,
-  onRemove,
-  onMoveUp,
-  onMoveDown,
-}: TerminalProfileRowProps) {
-  const { t } = useTranslation();
-
-  const handleEdit = useCallback(() => onEdit(profile.id), [onEdit, profile.id]);
-  const handleRemove = useCallback(() => onRemove(profile.id), [onRemove, profile.id]);
-  const handleMoveUp = useCallback(() => onMoveUp(profile.id), [onMoveUp, profile.id]);
-  const handleMoveDown = useCallback(() => onMoveDown(profile.id), [onMoveDown, profile.id]);
-
-  const commandText =
-    profile.args && profile.args.length > 0
-      ? `${profile.command} ${profile.args.join(" ")}`
-      : profile.command;
-
-  const icon = getTerminalProfileIcon(profile);
-
-  return (
-    <Item
-      variant="outline"
-      className="min-h-14 gap-2"
-      data-testid={`terminal-profile-row-${profile.id}`}
-    >
-      <div className="flex w-4 items-center justify-center">
-        {icon ? (
-          <ThemedDynamicProviderIcon
-            iconKey={icon}
-            size={ICON_SIZE.md}
-            themeProps={mutedColorMapping}
-          />
-        ) : (
-          <ThemedProfileSquareTerminal size={ICON_SIZE.md} themeProps={mutedColorMapping} />
-        )}
-      </div>
-      <ItemContent>
-        <ItemTitle className="truncate">{profile.name}</ItemTitle>
-        <ItemDescription className="truncate">{commandText}</ItemDescription>
-      </ItemContent>
-      <div className="flex flex-row items-center gap-0">
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={handleMoveUp}
-          aria-label={t("settings.host.terminalProfiles.moveUp")}
-          data-testid={`terminal-profile-move-up-${profile.id}`}
-          disabled={isFirst}
-        >
-          {moveUpIcon}
-        </Button>
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={handleMoveDown}
-          aria-label={t("settings.host.terminalProfiles.moveDown")}
-          data-testid={`terminal-profile-move-down-${profile.id}`}
-          disabled={isLast}
-        >
-          {moveDownIcon}
-        </Button>
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={handleEdit}
-          aria-label={t("settings.host.terminalProfiles.editProfile")}
-          data-testid={`terminal-profile-edit-${profile.id}`}
-        >
-          {editProfileIcon}
-        </Button>
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={handleRemove}
-          aria-label={t("settings.host.terminalProfiles.remove")}
-          data-testid={`terminal-profile-remove-${profile.id}`}
-        >
-          {removeProfileIcon}
-        </Button>
-      </div>
-    </Item>
-  );
-}
-
-function TerminalProfilesSection({ serverId }: { serverId: string }) {
-  const { t } = useTranslation();
-  const isConnected = useHostRuntimeIsConnected(serverId);
-  const { config, patchConfig } = useDaemonConfig(serverId);
-  const [editingProfile, setEditingProfile] = useState<{
-    id: string;
-    draft: ProfileDraft;
-  } | null>(null);
-  const [isAdding, setIsAdding] = useState(false);
-
-  // Settings edits what is persisted, not the adopted view. Any save here
-  // writes the whole list back, so resolving first would bake read-time prompt
-  // adoption into the user's config the first time they reorder a row.
-  const profiles = useMemo(
-    () => (config ? (config.terminalProfiles ?? DEFAULT_TERMINAL_PROFILES) : null),
-    [config],
-  );
-
-  const saveProfiles = useCallback(
-    async (next: TerminalProfile[]) => {
-      await patchConfig({ terminalProfiles: next });
-    },
-    [patchConfig],
-  );
-
-  const handleAddOpen = useCallback(() => setIsAdding(true), []);
-  const handleAddClose = useCallback(() => setIsAdding(false), []);
-
-  const handleAddSave = useCallback(
-    async (draft: ProfileDraft) => {
-      const current = profiles ? [...profiles] : [];
-      const next: TerminalProfile[] = [
-        ...current,
-        {
-          id: generateProfileId(),
-          name: draft.name,
-          command: draft.command,
-          args: parseArgsString(draft.args),
-        },
-      ];
-      await saveProfiles(next);
-      setIsAdding(false);
-    },
-    [profiles, saveProfiles],
-  );
-
-  const handleEditOpen = useCallback(
-    (id: string) => {
-      const profile = profiles?.find((p) => p.id === id);
-      if (!profile) return;
-      setEditingProfile({
-        id,
-        draft: {
-          name: profile.name,
-          command: profile.command,
-          args: profile.args ? profile.args.join(" ") : "",
-        },
-      });
-    },
-    [profiles],
-  );
-
-  const handleEditClose = useCallback(() => setEditingProfile(null), []);
-
-  const handleEditSave = useCallback(
-    async (draft: ProfileDraft) => {
-      if (!editingProfile || !profiles) return;
-      const next: TerminalProfile[] = profiles.map((p) =>
-        p.id === editingProfile.id
-          ? {
-              ...p,
-              name: draft.name,
-              command: draft.command,
-              args: parseArgsString(draft.args),
-            }
-          : p,
-      );
-      await saveProfiles(next);
-      setEditingProfile(null);
-    },
-    [editingProfile, profiles, saveProfiles],
-  );
-
-  const handleRemove = useCallback(
-    (id: string) => {
-      const profile = profiles?.find((p) => p.id === id);
-      if (!profile) return;
-      void confirmDialog({
-        title: t("settings.host.terminalProfiles.removeConfirmTitle"),
-        message: t("settings.host.terminalProfiles.removeConfirmMessage", {
-          name: profile.name,
-        }),
-        confirmLabel: t("settings.host.terminalProfiles.remove"),
-        cancelLabel: t("common.actions.cancel"),
-        destructive: true,
-      }).then(async (confirmed) => {
-        if (!confirmed || !profiles) return;
-        try {
-          await saveProfiles(profiles.filter((p) => p.id !== id));
-        } catch (error) {
-          showAlert(
-            t("common.errors.unableToSave"),
-            error instanceof Error ? error.message : String(error),
-          );
-        }
-        return;
-      });
-    },
-    [profiles, saveProfiles, t],
-  );
-
-  const handleMoveUp = useCallback(
-    async (id: string) => {
-      if (!profiles) return;
-      const index = profiles.findIndex((p) => p.id === id);
-      if (index <= 0) return;
-      const next = [...profiles];
-      const [item] = next.splice(index, 1);
-      next.splice(index - 1, 0, item);
-      try {
-        await saveProfiles(next);
-      } catch (error) {
-        showAlert(
-          t("common.errors.unableToSave"),
-          error instanceof Error ? error.message : String(error),
-        );
-      }
-    },
-    [profiles, saveProfiles, t],
-  );
-
-  const handleMoveDown = useCallback(
-    async (id: string) => {
-      if (!profiles) return;
-      const index = profiles.findIndex((p) => p.id === id);
-      if (index < 0 || index >= profiles.length - 1) return;
-      const next = [...profiles];
-      const [item] = next.splice(index, 1);
-      next.splice(index + 1, 0, item);
-      try {
-        await saveProfiles(next);
-      } catch (error) {
-        showAlert(
-          t("common.errors.unableToSave"),
-          error instanceof Error ? error.message : String(error),
-        );
-      }
-    },
-    [profiles, saveProfiles, t],
-  );
-
-  const addButton = useMemo(
-    () => (
-      <Button
-        variant="ghost"
-        size="sm"
-        onClick={handleAddOpen}
-        data-testid="terminal-profiles-add-button"
-        disabled={!isConnected || !profiles}
-      >
-        {addProfileIcon}
-      </Button>
-    ),
-    [handleAddOpen, isConnected, profiles],
-  );
-
-  if (!isConnected) {
-    return (
-      <ItemGroup data-testid="terminal-profiles-unavailable">
-        <div className="flex flex-col items-center p-4">
-          <span className="text-sm leading-[normal] text-muted-foreground text-center">
-            {t("settings.host.terminalProfiles.unavailable")}
-          </span>
-        </div>
-      </ItemGroup>
-    );
-  }
-
-  return (
-    <>
-      <SettingsSection
-        title={t("settings.host.terminalProfiles.sectionTitle")}
-        trailing={addButton}
-        testID="terminal-profiles-section"
-      >
-        <ItemGroup data-testid="terminal-profiles-card">
-          {profiles && profiles.length > 0 ? (
-            profiles.map((profile, index) => (
-              <TerminalProfileRow
-                key={profile.id}
-                profile={profile}
-                isFirst={index === 0}
-                isLast={index === profiles.length - 1}
-                onEdit={handleEditOpen}
-                onRemove={handleRemove}
-                onMoveUp={handleMoveUp}
-                onMoveDown={handleMoveDown}
-              />
-            ))
-          ) : (
-            <div className="flex flex-col items-center p-4">
-              <span className="text-sm leading-[normal] text-muted-foreground text-center">
-                {t("settings.host.terminalProfiles.emptyState")}
-              </span>
-            </div>
-          )}
-        </ItemGroup>
-      </SettingsSection>
-
-      <TerminalProfileEditModal
-        visible={isAdding}
-        title={t("settings.host.terminalProfiles.addProfileTitle")}
-        initialDraft={EMPTY_PROFILE_DRAFT}
-        onClose={handleAddClose}
-        onSave={handleAddSave}
-        testID="terminal-profile-edit-modal"
-      />
-
-      {editingProfile ? (
-        <TerminalProfileEditModal
-          visible
-          title={t("settings.host.terminalProfiles.editProfileTitle")}
-          initialDraft={editingProfile.draft}
-          onClose={handleEditClose}
-          onSave={handleEditSave}
-        />
-      ) : null}
-    </>
   );
 }

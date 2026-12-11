@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   BUILTIN_PROVIDER_ICON_NAMES,
   KNOWN_PROVIDER_ICON_NAMES,
-  TERMINAL_PROFILE_ICON_NAMES,
 } from "@/protocol/provider-icon-names";
 import { ACP_PROVIDER_ICON_SVGS } from "@/assets/acp-provider-icons";
 import {
@@ -79,13 +78,12 @@ describe("resolveProviderIconName", () => {
 describe("known provider icon names", () => {
   it("keeps every registered ACP icon id backed by a vendored SVG", () => {
     const builtin = new Set(BUILTIN_PROVIDER_ICON_NAMES);
-    const terminalOnly = new Set(TERMINAL_PROFILE_ICON_NAMES);
     const catalogIdsWithIcons = new Set([
       ...Object.keys(ACP_PROVIDER_ICON_SVGS),
       ...Object.keys(ACP_PROVIDER_ICON_ALIASES),
     ]);
     for (const name of KNOWN_PROVIDER_ICON_NAMES) {
-      if (!builtin.has(name) && !terminalOnly.has(name)) {
+      if (!builtin.has(name)) {
         expect(catalogIdsWithIcons).toContain(name);
       }
     }

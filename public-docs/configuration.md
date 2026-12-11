@@ -58,7 +58,7 @@ byspace reload
 
 The daemon validates the complete file before applying anything. It applies runtime-safe changes and lists any settings that still need a restart. A setting that needs a restart is scheduled for the next idle moment: the daemon restarts itself once nothing is busy, the same way it restarts into an installed update. `byspace restart` applies it right now, and with **Restart automatically when idle** off the reload says so and you restart by hand.
 
-Runtime-safe settings include relay enablement, hostnames, CORS origins, trusted proxies, Git process limits, agent and terminal profiles, provider definitions, metadata generation, the app base URL, the provider catalog timeout, and the update preferences, keep-awake and start-at-login. Removing one of these settings applies its omitted-field behavior; removing a provider removes it from future launches.
+Runtime-safe settings include relay enablement, hostnames, CORS origins, trusted proxies, Git process limits, agent profiles, provider definitions, metadata generation, the app base URL, the provider catalog timeout, and the update preferences, keep-awake and start-at-login. Removing one of these settings applies its omitted-field behavior; removing a provider removes it from future launches.
 
 When `daemon.relay.enabled` is omitted, the relay is disabled. Set it explicitly to `true` to enable remote access.
 

@@ -10,9 +10,8 @@ import {
   type ComponentType,
   type ReactElement,
 } from "react";
-import { Pencil, Plus } from "lucide-react";
+import { Plus } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { TerminalProfileIcon } from "@/terminal/profile-icon";
 import { Shortcut } from "@/widgets/shortcut";
 import { useKeyboardActionHandler } from "@/hooks/use-keyboard-action-handler";
 import { useShortcutKeys } from "@/hooks/use-shortcut-keys";
@@ -23,7 +22,6 @@ import {
   useWorkspaceTabLaunchCatalog,
   type WorkspaceTabLaunchItem,
 } from "@/workspace-tabs/launcher";
-import { Button } from "@/ui/button";
 import { Item } from "@/ui/item";
 
 const LAUNCHER_ICON_SIZE = 16;
@@ -54,9 +52,6 @@ function LauncherRow({ item }: { item: WorkspaceTabLaunchItem }) {
           <span className="flex text-muted-foreground">
             <Icon size={LAUNCHER_ICON_SIZE} color="currentColor" />
           </span>
-        ) : null}
-        {item.terminalIconKey ? (
-          <TerminalProfileIcon iconKey={item.terminalIconKey} size={LAUNCHER_ICON_SIZE} />
         ) : null}
         <span className="min-w-0 flex-1 truncate text-sm text-foreground">{item.label}</span>
         {item.shortcutActionId ? <LauncherShortcut actionId={item.shortcutActionId} /> : null}
@@ -175,19 +170,6 @@ const NewTabPanel = memo(function NewTabPanel(): ReactElement {
               {group.label ? (
                 <div className="mb-1 flex items-center justify-between px-0.5">
                   <span className="text-xs leading-6 text-muted-foreground">{group.label}</span>
-                  {group.accessory ? (
-                    <Button
-                      variant="ghost"
-                      size="icon-xs"
-                      type="button"
-                      aria-label={group.accessory.label}
-                      onClick={group.accessory.run}
-                      data-testid="workspace-new-tab-edit-terminal-profiles"
-                      className="-m-1"
-                    >
-                      <Pencil className="size-3 text-muted-foreground opacity-50" />
-                    </Button>
-                  ) : null}
                 </div>
               ) : null}
               {group.items.map((item) => (

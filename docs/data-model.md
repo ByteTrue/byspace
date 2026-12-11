@@ -210,7 +210,6 @@ snapshot so a mixed edit can apply its live subset and still name the paths that
     trustedProxies: true | string[], // defaults to ["loopback"]
     git: { maxProcessesPerSecond: number, maxProcessConcurrency: number },
     appendSystemPrompt: string,    // appended to supported provider system/developer prompts
-    terminalProfiles: TerminalProfile[],  // named shell commands; omitted means DEFAULT_TERMINAL_PROFILES
     agentProfiles: AgentProfile[],        // named agent launch bundles; omitted means none
     cors: { allowedOrigins: string[] },
     relay: { enabled: boolean, endpoint: string, publicEndpoint: string, useTls: boolean, publicUseTls: boolean }, // new homes materialize enabled: false
@@ -274,13 +273,11 @@ is persisted under `agents` and read as the flat `idleRuntimeCleanup` key.
 
 ### Profile lists
 
-`terminalProfiles` and `agentProfiles` are both whole-list fields: a config patch replaces the
+`agentProfiles` is a whole-list field: a config patch replaces the
 array, never merges entries, so a client sends the complete next list on every add, edit, reorder
 and remove. List order is the display order.
 
-Absent and empty mean different things for terminal profiles — omitting the key falls back to
-`DEFAULT_TERMINAL_PROFILES`, while `[]` means the user removed them all. Agent profiles have no
-defaults, so both mean none.
+Agent profiles have no defaults, so absent and empty both mean none.
 
 Validation covers fields the daemon acts on. Unknown keys are preserved on write so one component
 does not erase configuration owned by another.

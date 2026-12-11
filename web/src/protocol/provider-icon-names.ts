@@ -2,6 +2,7 @@ export const BUILTIN_PROVIDER_ICON_NAMES = ["claude", "codex", "kiro", "minimax"
 
 export const ACP_PROVIDER_ICON_NAMES = [
   "agoragentic-acp",
+  "agy",
   "amp-acp",
   "auggie",
   "autohand",
@@ -39,10 +40,7 @@ export const ACP_PROVIDER_ICON_NAMES = [
   "vtcode",
 ];
 
-export const TERMINAL_PROFILE_ICON_NAMES = ["agy"];
-
 export const KNOWN_PROVIDER_ICON_NAMES = [
   ...BUILTIN_PROVIDER_ICON_NAMES,
   ...ACP_PROVIDER_ICON_NAMES,
-  ...TERMINAL_PROFILE_ICON_NAMES,
 ];

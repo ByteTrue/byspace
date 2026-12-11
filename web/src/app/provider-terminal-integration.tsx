@@ -1,24 +1,14 @@
 // Port of archive/expo-app:packages/app/src/components/provider-terminal-integration.tsx: the Terminal tab of a provider's settings sheet; DOM view.
 // Converted from the Expo file by archive/expo-app:web/scripts/port/provider-diagnostic-sheet.py; edit it directly.
-import { useCallback, useMemo, useState } from "react";
+import { useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import type { TerminalAgentHookProviderId } from "@/protocol/messages";
-import {
-  DEFAULT_TERMINAL_PROFILES,
-  findTerminalProfileForProvider,
-} from "@/protocol/terminal-profiles";
-import { Button } from "@/ui/button";
 import { Switch } from "@/ui/switch";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
 import {
   createTerminalAgentHookPatch,
   isTerminalAgentHookProviderEnabled,
 } from "@/settings/terminal-agent-hooks-config";
-import {
-  TerminalProfileEditModal,
-  type ProfileDraft,
-} from "@/settings/terminal-profile-edit-modal";
-import { applyProviderProfileDraft, draftFromProfile } from "@/app/provider-terminal-profile-save";
 import { showAlert } from "@/platform/alert";
 import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/ui/item";
 
@@ -43,7 +33,6 @@ export function ProviderTerminalIntegration({
 }: ProviderTerminalIntegrationProps) {
   const { t } = useTranslation();
   const { config, patchConfig } = useDaemonConfig(serverId);
-  const [isEditing, setIsEditing] = useState(false);
 
   const hookEnabled = isTerminalAgentHookProviderEnabled(config?.terminalAgentHooks, provider);
 
@@ -58,45 +47,6 @@ export function ProviderTerminalIntegration({
     },
     [patchConfig, provider, t],
   );
-
-  // The list this sheet writes is the persisted one, exactly like the profiles
-  // list in Overview: any save replaces the whole array, so resolving first
-  // would bake read-time prompt adoption into the user's config.
-  const persistedProfiles = useMemo(
-    () => config?.terminalProfiles ?? DEFAULT_TERMINAL_PROFILES,
-    [config?.terminalProfiles],
-  );
-  const profile = useMemo(
-    () => findTerminalProfileForProvider(persistedProfiles, provider),
-    [persistedProfiles, provider],
-  );
-  // Same text the Overview list shows, so the two surfaces agree.
-  const commandText = profile ? [profile.command, ...(profile.args ?? [])].join(" ") : null;
-
-  const initialDraft = useMemo<ProfileDraft>(
-    () =>
-      profile
-        ? draftFromProfile(profile)
-        : {
-            name: DEFAULT_TERMINAL_PROFILES.find((p) => p.id === provider)?.name ?? provider,
-            command: provider,
-            args: "",
-          },
-    [profile, provider],
-  );
-
-  const handleSave = useCallback(
-    async (next: ProfileDraft) => {
-      await patchConfig({
-        terminalProfiles: applyProviderProfileDraft(persistedProfiles, provider, next),
-      });
-      setIsEditing(false);
-    },
-    [patchConfig, persistedProfiles, provider],
-  );
-
-  const handleOpenEdit = useCallback(() => setIsEditing(true), []);
-  const handleCloseEdit = useCallback(() => setIsEditing(false), []);
 
   return (
     <div className="flex flex-col gap-4" data-testid="provider-terminal-integration">
@@ -125,55 +75,6 @@ export function ProviderTerminalIntegration({
           </Item>
         </ItemGroup>
       </div>
-
-      <div className="flex flex-col gap-2">
-        <div className="ml-1 flex flex-col gap-1">
-          <span className="text-xs text-muted-foreground">
-            {t("settings.host.terminalProfiles.providerTitle")}
-          </span>
-          <span className="text-xs leading-[normal] text-muted-foreground">
-            {t("settings.host.terminalProfiles.providerHint")}
-          </span>
-        </div>
-        <ItemGroup data-testid="provider-terminal-profile-card">
-          <Item variant="outline">
-            <ItemContent>
-              <ItemTitle>
-                {profile ? profile.name : t("settings.host.terminalProfiles.providerEmpty")}
-              </ItemTitle>
-              <span className="line-clamp-2 text-xs leading-[normal] text-muted-foreground">
-                {commandText ?? t("settings.host.terminalProfiles.providerMissingHint")}
-              </span>
-            </ItemContent>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={handleOpenEdit}
-              data-testid={`provider-terminal-profile-edit-${provider}`}
-              disabled={!config}
-            >
-              {profile
-                ? t("settings.host.terminalProfiles.editProfile")
-                : t("settings.host.terminalProfiles.addProfile")}
-            </Button>
-          </Item>
-        </ItemGroup>
-      </div>
-
-      {isEditing ? (
-        <TerminalProfileEditModal
-          visible
-          title={
-            profile
-              ? t("settings.host.terminalProfiles.editProfileTitle")
-              : t("settings.host.terminalProfiles.addProfileTitle")
-          }
-          initialDraft={initialDraft}
-          onClose={handleCloseEdit}
-          onSave={handleSave}
-          testID="provider-terminal-profile-modal"
-        />
-      ) : null}
     </div>
   );
 }

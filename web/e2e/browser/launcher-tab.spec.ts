@@ -25,11 +25,6 @@ import {
   setupDeterministicPrompt,
 } from "../support/helpers/terminal-perf";
 import { seedWorkspace, type SeededWorkspace } from "../support/helpers/seed-connection";
-import {
-  expectTerminalOutputContains,
-  seedTerminalProfiles,
-  type TerminalProfile,
-} from "../support/helpers/new-workspace-launch";
 import { gotoAppShell } from "../support/helpers/app";
 import { waitForSidebarHydration } from "../support/helpers/workspace-ui";
 import { getServerId } from "../support/helpers/server-id";
@@ -38,23 +33,6 @@ import { getServerId } from "../support/helpers/server-id";
 
 let workspace: SeededWorkspace;
 let secondWorkspaceId: string | null = null;
-
-// Spawns the Node binary rather than `/bin/sh`: the daemon runs on Windows too,
-// where `/bin/sh` does not exist and the terminal reports "File not found"
-// (issue 078). `process.argv.length - 2` mirrors the shell's `$#`: the first
-// argv entry is the binary and the second is the name slot, leaving the count
-// of real arguments — so an empty prompt that gets dropped reads 0.
-const EMPTY_PROMPT_PROFILE: TerminalProfile = {
-  id: "e2e-empty-prompt",
-  name: "Empty Prompt",
-  command: process.execPath,
-  args: [
-    "-e",
-    'console.log("prompt-args:", process.argv.length - 2); setTimeout(() => {}, 10_000);',
-    "profile-name",
-    "{{{prompt}}}",
-  ],
-};
 
 async function tabTestIds(tabs: Locator): Promise<(string | null)[]> {
   return tabs.evaluateAll((elements) =>
@@ -241,42 +219,6 @@ test.describe("Tab creation", () => {
     const tabsAfter = await getTabTestIds(page);
     const terminalTabs = tabsAfter.filter((id) => id.includes("terminal"));
     expect(terminalTabs.length).toBeGreaterThanOrEqual(1);
-  });
-
-  test("launching a profile from the New tab menu drops its empty prompt argument", async ({
-    page,
-  }) => {
-    test.setTimeout(45_000);
-    const profileSeed = await seedTerminalProfiles([EMPTY_PROMPT_PROFILE]);
-
-    try {
-      await gotoWorkspace(page, workspace.workspaceId);
-      await page.getByTestId("workspace-new-tab-button").filter({ visible: true }).click();
-      await page
-        .getByTestId("workspace-new-tab-menu")
-        .filter({ visible: true })
-        .getByRole("menuitem", { name: EMPTY_PROMPT_PROFILE.name })
-        .click();
-
-      await expectTerminalOutputContains(page, "prompt-args: 0");
-    } finally {
-      await profileSeed.restore();
-    }
-  });
-
-  test("terminal profiles are grouped with a settings action", async ({ page }) => {
-    await gotoWorkspace(page, workspace.workspaceId);
-    await page.getByTestId("workspace-new-tab-button").filter({ visible: true }).click();
-
-    const menu = page.getByTestId("workspace-new-tab-menu").filter({ visible: true });
-    await expect(menu.getByText("Terminal profiles", { exact: true })).toBeVisible();
-
-    const editProfiles = menu.getByTestId("workspace-new-tab-menu-edit-terminal-profiles");
-    await expect(editProfiles).toHaveAccessibleName("Edit profiles");
-
-    await editProfiles.click();
-    // Terminal profiles live in their own Host settings section.
-    await expect(page).toHaveURL(/\/settings\/hosts\/[^/]+\/terminals$/);
   });
 
   test("tab bar shows action buttons per pane", async ({ page }) => {

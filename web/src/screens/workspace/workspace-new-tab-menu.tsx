@@ -1,7 +1,6 @@
 // Port of archive/expo-app:packages/app/src/screens/workspace/workspace-new-tab-menu.tsx.
 import { Fragment, useCallback, useMemo, type ComponentType, type ReactElement } from "react";
 import { Shortcut } from "@/widgets/shortcut";
-import { TerminalProfileIcon } from "@/terminal/profile-icon";
 import { useShortcutKeys } from "@/hooks/use-shortcut-keys";
 import type { PaneHost } from "@/panels/panel-manifest";
 import type { PanelIconProps } from "@/panels/panel-registry";
@@ -24,7 +23,6 @@ function LaunchItemIcon({ item }: { item: WorkspaceTabLaunchItem }): ReactElemen
     const Icon = item.Icon as ComponentType<PanelIconProps>;
     return <Icon size={14} color="currentColor" />;
   }
-  if (item.terminalIconKey) return <TerminalProfileIcon iconKey={item.terminalIconKey} size={14} />;
   return null;
 }
 
@@ -88,17 +86,6 @@ export function WorkspaceNewTabMenuContent({
           {group.items.map((item) => (
             <WorkspaceNewTabMenuItem key={item.id} item={item} paneId={paneId} />
           ))}
-          {group.accessory ? (
-            <>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem
-                data-testid={`workspace-new-tab-menu-${group.accessory.id}`}
-                onSelect={group.accessory.run}
-              >
-                {group.accessory.label}
-              </DropdownMenuItem>
-            </>
-          ) : null}
         </Fragment>
       ))}
     </DropdownMenuContent>

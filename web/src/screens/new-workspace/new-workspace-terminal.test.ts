@@ -12,133 +12,6 @@ function createRecordingNavigate() {
 }
 
 describe("runCreateTerminalWorkspace", () => {
-  it("creates the workspace without a chat agent, substitutes the prompt into the profile, and navigates to the terminal tab", async () => {
-    const workspace = { id: "workspace-123", workspaceDirectory: "/repo/workspace-123" };
-    const ensureWorkspace = vi.fn().mockResolvedValue(workspace);
-    const createTerminal = vi.fn().mockResolvedValue({ terminalId: "term-1" });
-    const sendTerminalInput = vi.fn();
-    const { navigate, recorded } = createRecordingNavigate();
-
-    await runCreateTerminalWorkspace({
-      cwd: "/repo",
-      prompt: "fix the bug",
-      profile: { command: "claude", args: ["{{{prompt}}}"] },
-      profileName: "Claude Code",
-      ensureWorkspace,
-      createTerminal,
-      sendTerminalInput,
-      serverId: "server-abc",
-      navigate,
-    });
-
-    // Seeds the generated title and branch name without creating a chat agent.
-    expect(ensureWorkspace).toHaveBeenCalledWith({
-      cwd: "/repo",
-      prompt: "fix the bug",
-      attachments: [],
-      withInitialAgent: false,
-    });
-    expect(createTerminal).toHaveBeenCalledWith({
-      workspaceDirectory: "/repo/workspace-123",
-      workspaceId: "workspace-123",
-      name: "Claude Code",
-      command: "claude",
-      args: ["fix the bug"],
-    });
-    expect(recorded).toEqual([
-      {
-        serverId: "server-abc",
-        workspaceId: "workspace-123",
-        target: { kind: "terminal", terminalId: "term-1" },
-      },
-    ]);
-  });
-
-  it("drops a sentinel-only arg when the prompt is empty, so a bare command still launches", async () => {
-    const workspace = { id: "ws-1", workspaceDirectory: "/repo/ws-1" };
-    const ensureWorkspace = vi.fn().mockResolvedValue(workspace);
-    const createTerminal = vi.fn().mockResolvedValue({ terminalId: "term-2" });
-    const sendTerminalInput = vi.fn();
-    const { navigate } = createRecordingNavigate();
-
-    await runCreateTerminalWorkspace({
-      cwd: "/repo",
-      prompt: "",
-      profile: { command: "claude", args: ["{{{prompt}}}"] },
-      profileName: "Claude Code",
-      ensureWorkspace,
-      createTerminal,
-      sendTerminalInput,
-      serverId: "server-abc",
-      navigate,
-    });
-
-    expect(createTerminal).toHaveBeenCalledWith({
-      workspaceDirectory: "/repo/ws-1",
-      workspaceId: "ws-1",
-      name: "Claude Code",
-      command: "claude",
-      args: [],
-    });
-  });
-
-  it("does not seed workspace naming from a hidden draft for a launch-only profile", async () => {
-    const workspace = { id: "ws-1", workspaceDirectory: "/repo/ws-1" };
-    const ensureWorkspace = vi.fn().mockResolvedValue(workspace);
-    const createTerminal = vi.fn().mockResolvedValue({ terminalId: "term-2" });
-    const sendTerminalInput = vi.fn();
-    const { navigate } = createRecordingNavigate();
-
-    await runCreateTerminalWorkspace({
-      cwd: "/repo",
-      prompt: "hidden draft from the previous profile",
-      profile: { command: "npm", args: ["run", "dev"] },
-      profileName: "Dev server",
-      ensureWorkspace,
-      createTerminal,
-      sendTerminalInput,
-      serverId: "server-abc",
-      navigate,
-    });
-
-    expect(ensureWorkspace).toHaveBeenCalledWith({
-      cwd: "/repo",
-      prompt: "",
-      attachments: [],
-      withInitialAgent: false,
-    });
-    expect(createTerminal).toHaveBeenCalledWith({
-      workspaceDirectory: "/repo/ws-1",
-      workspaceId: "ws-1",
-      name: "Dev server",
-      command: "npm",
-      args: ["run", "dev"],
-    });
-  });
-
-  it("does not type into the terminal when a profile took the prompt as argv", async () => {
-    const ensureWorkspace = vi
-      .fn()
-      .mockResolvedValue({ id: "ws-9", workspaceDirectory: "/repo/ws-9" });
-    const createTerminal = vi.fn().mockResolvedValue({ terminalId: "term-9" });
-    const sendTerminalInput = vi.fn();
-    const { navigate } = createRecordingNavigate();
-
-    await runCreateTerminalWorkspace({
-      cwd: "/repo",
-      prompt: "fix the bug",
-      profile: { command: "claude", args: ["{{{prompt}}}"] },
-      profileName: "Claude Code",
-      ensureWorkspace,
-      createTerminal,
-      sendTerminalInput,
-      serverId: "server-abc",
-      navigate,
-    });
-
-    expect(sendTerminalInput).not.toHaveBeenCalled();
-  });
-
   it("seeds workspace naming from a blank terminal's command too", async () => {
     const ensureWorkspace = vi
       .fn()
@@ -150,8 +23,6 @@ describe("runCreateTerminalWorkspace", () => {
     await runCreateTerminalWorkspace({
       cwd: "/repo",
       prompt: "npm run dev",
-      profile: null,
-      profileName: undefined,
       ensureWorkspace,
       createTerminal,
       sendTerminalInput,
@@ -178,8 +49,6 @@ describe("runCreateTerminalWorkspace", () => {
     await runCreateTerminalWorkspace({
       cwd: "/repo",
       prompt: "  npm run dev  ",
-      profile: null,
-      profileName: undefined,
       ensureWorkspace,
       createTerminal,
       sendTerminalInput,
@@ -191,7 +60,6 @@ describe("runCreateTerminalWorkspace", () => {
     expect(createTerminal).toHaveBeenCalledWith({
       workspaceDirectory: "/repo/ws-5",
       workspaceId: "ws-5",
-      name: undefined,
     });
     expect(sendTerminalInput).toHaveBeenCalledWith("term-5", "npm run dev\r");
   });
@@ -207,8 +75,6 @@ describe("runCreateTerminalWorkspace", () => {
     await runCreateTerminalWorkspace({
       cwd: "/repo",
       prompt: "   ",
-      profile: null,
-      profileName: undefined,
       ensureWorkspace,
       createTerminal,
       sendTerminalInput,
@@ -219,7 +85,7 @@ describe("runCreateTerminalWorkspace", () => {
     expect(sendTerminalInput).not.toHaveBeenCalled();
   });
 
-  it("launches the default shell with no command/args and no name when profile is null", async () => {
+  it("launches the default shell with no command/args and no name for a terminal launch", async () => {
     const workspace = { id: "ws-1", workspaceDirectory: "/repo/ws-1" };
     const ensureWorkspace = vi.fn().mockResolvedValue(workspace);
     const createTerminal = vi.fn().mockResolvedValue({ terminalId: "term-3" });
@@ -229,8 +95,6 @@ describe("runCreateTerminalWorkspace", () => {
     await runCreateTerminalWorkspace({
       cwd: "/repo",
       prompt: "ls -la",
-      profile: null,
-      profileName: undefined,
       ensureWorkspace,
       createTerminal,
       sendTerminalInput,
@@ -241,7 +105,6 @@ describe("runCreateTerminalWorkspace", () => {
     expect(createTerminal).toHaveBeenCalledWith({
       workspaceDirectory: "/repo/ws-1",
       workspaceId: "ws-1",
-      name: undefined,
     });
   });
 });

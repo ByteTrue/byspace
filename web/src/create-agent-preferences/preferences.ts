@@ -10,7 +10,7 @@ export interface ProviderPreferences {
   featureValues?: Record<string, unknown>;
 }
 
-export type LaunchTarget = { kind: "chat" } | { kind: "terminal"; profileId: string };
+export type LaunchTarget = { kind: "chat" } | { kind: "terminal" };
 
 export interface FormPreferences {
   provider?: string;
@@ -28,15 +28,13 @@ const providerPreferencesSchema: z.ZodType<ProviderPreferences> = z.strictObject
 
 const launchTargetSchema: z.ZodType<LaunchTarget> = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("chat") }),
-  z.strictObject({ kind: z.literal("terminal"), profileId: z.string() }),
+  z.strictObject({ kind: z.literal("terminal") }),
 ]);
 
 export const FormPreferencesSchema = z.strictObject({
   provider: z.string().optional(),
   providerPreferences: z.record(z.string(), providerPreferencesSchema).optional(),
   isolation: z.enum(["local", "worktree"]).optional(),
-  // What the New workspace composer submits to: the chat agent (default) or a
-  // terminal profile. See `@/new-workspace-launch` for resolution/fallback.
   launchTarget: launchTargetSchema.optional(),
 }) satisfies z.ZodType<FormPreferences>;
 

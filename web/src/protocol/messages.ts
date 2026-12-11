@@ -109,18 +109,6 @@ const MutableMetadataGenerationConfigSchema = z
   })
   .passthrough();
 
-export const TerminalProfileSchema = z
-  .object({
-    id: z.string(),
-    name: z.string(),
-    command: z.string(),
-    args: z.array(z.string()).optional(),
-    icon: z.string().optional(),
-  })
-  .passthrough();
-
-export type TerminalProfile = z.infer<typeof TerminalProfileSchema>;
-
 export const AGENT_PROFILE_TIERS = ["fast", "standard", "strong"] as const;
 export const AgentProfileTierSchema = z.enum(AGENT_PROFILE_TIERS);
 export type AgentProfileTier = z.infer<typeof AgentProfileTierSchema>;
@@ -366,7 +354,6 @@ export const MutableDaemonConfigSchema = z
     idleRuntimeCleanup: z.boolean(),
     terminalAgentHooks: TerminalAgentHookSettingsSchema.optional(),
     appendSystemPrompt: z.string().default(""),
-    terminalProfiles: z.array(TerminalProfileSchema).optional(),
     // Path of the shell the daemon spawns for new terminals. Absent (or null,
     // after a client patch clears it) means auto: $SHELL / ComSpec, the
     // pre-config behavior.
@@ -423,7 +410,6 @@ export const MutableDaemonConfigPatchSchema = z
     idleRuntimeCleanup: z.boolean().optional(),
     terminalAgentHooks: TerminalAgentHookSettingsSchema.optional(),
     appendSystemPrompt: z.string().optional(),
-    terminalProfiles: z.array(TerminalProfileSchema).optional(),
     terminalDefaultShell: z.string().min(1).nullish(),
     agentProfiles: z.array(AgentProfileSchema).optional(),
     chief: ChiefConfigPatchSchema.optional(),

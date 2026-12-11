@@ -12,36 +12,19 @@ import {
   expectChatComposerActive,
   expectTerminalComposerActive,
   fillTerminalPrompt,
-  seedTerminalProfiles,
   selectChatLaunch,
   selectLaunchOption,
   terminalPromptInput,
-  type TerminalProfile,
-  type TerminalProfileSeed,
 } from "../support/helpers/new-workspace-launch";
-
-// Runs Node instead of `/bin/echo`, which does not exist on Windows (issue 078).
-// Printing `argv[1]` is what `echo {{{prompt}}}` did (with `-e`, argv is
-// [node, ...args]); the sentinel arg is dropped when there is no prompt, so
-// an empty launch prints an empty line.
-const PROFILE: TerminalProfile = {
-  id: "e2e-composer-profile",
-  name: "Composer Profile",
-  command: process.execPath,
-  args: ["-e", 'console.log(process.argv[1] ?? "");', "{{{prompt}}}"],
-};
 
 test.describe("New workspace: the composer is one control in two modes", () => {
   let workspace: SeededWorkspace;
-  let profileSeed: TerminalProfileSeed;
 
   test.beforeEach(async () => {
     workspace = await seedWorkspace({ repoPrefix: "launch-composer-" });
-    profileSeed = await seedTerminalProfiles([PROFILE]);
   });
 
   test.afterEach(async () => {
-    await profileSeed.restore();
     await workspace?.cleanup();
   });
 
@@ -59,7 +42,7 @@ test.describe("New workspace: the composer is one control in two modes", () => {
 
     await test.step("a chat draft does not leak into the terminal prompt", async () => {
       await fillNewWorkspaceDraft(page, "a chat-only draft");
-      await selectLaunchOption(page, PROFILE.id);
+      await selectLaunchOption(page, "terminal");
       await expectTerminalComposerActive(page);
       await expect(terminalPromptInput(page)).toHaveValue("");
     });
@@ -81,7 +64,7 @@ test.describe("New workspace: the composer is one control in two modes", () => {
     });
 
     await test.step("each side keeps its own draft across toggles, without either leaking into the other", async () => {
-      await selectLaunchOption(page, PROFILE.id);
+      await selectLaunchOption(page, "terminal");
       await expectTerminalComposerActive(page);
       await expect(terminalPromptInput(page)).toHaveValue("a terminal-only draft");
     });

@@ -169,7 +169,7 @@ option in the app with its own credentials and models:
 
 A "profile" here is a provider alias — not an **Agent profile** (a named bundle of provider, model,
 mode, thinking option, and features under `daemon.agentProfiles`). See [glossary.md](glossary.md)
-for the four senses of the word. Combine aliases with `models` to pin a model per profile.
+for the three senses of the word. Combine aliases with `models` to pin a model per profile.
 
 ## Custom binary
 

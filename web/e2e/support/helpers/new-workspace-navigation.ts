@@ -29,10 +29,8 @@ import {
   expectTerminalOutputContains,
   expectWorkspaceOpensWithTerminalTab,
   fillTerminalPrompt,
-  seedTerminalProfiles,
   selectLaunchOption,
   submitTerminalLaunch,
-  type TerminalProfile,
 } from "./new-workspace-launch";
 import { switchWorkspaceViaSidebar, waitForSidebarHydration } from "./workspace-ui";
 import { dropFileOnComposer, expectAttachmentPill } from "./composer";
@@ -44,20 +42,6 @@ const CONTEXT = {
   mimeType: "application/json",
   buffer: Buffer.from('{"preserve":"attachment"}'),
 };
-// Runs Node instead of `/bin/sh`, which does not exist on Windows (issue 078).
-// `argv[1]` is the prompt slot: with `-e`, argv is [node, ...args], and the
-// sentinel arg is dropped when empty. The timer replaces `sleep 120`.
-const PROFILE: TerminalProfile = {
-  id: "e2e-nav-guard-echo",
-  name: "Nav Guard Echo",
-  command: process.execPath,
-  args: [
-    "-e",
-    'console.log("captured:", process.argv[1]); setTimeout(() => {}, 120_000);',
-    "{{{prompt}}}",
-  ],
-};
-
 export async function verifyDelayedWorkspaceCreation(
   page: Page,
   launch: "chat" | "terminal" | "empty",
@@ -68,7 +52,6 @@ export async function verifyDelayedWorkspaceCreation(
   const repo = await createTempGitRepo("workspace-focus-");
   const localTargetRepo =
     isolation === "local" ? await createTempGitRepo("workspace-focus-local-") : null;
-  const profileSeed = await seedTerminalProfiles([PROFILE]);
   const delay = await delayBrowserWorkspaceCreatedResponse(page);
   const serverId = getServerId();
   let localWorkspaceId: string | undefined;
@@ -100,8 +83,8 @@ export async function verifyDelayedWorkspaceCreation(
         await expectAttachmentPill(page, "composer-file-attachment-pill");
         await submitNewWorkspacePrompt(page, PROMPT);
       } else if (launch === "terminal") {
-        await selectLaunchOption(page, PROFILE.id);
-        await fillTerminalPrompt(page, PROMPT);
+        await selectLaunchOption(page, "terminal");
+        await fillTerminalPrompt(page, "echo navigation-command-complete");
         await submitTerminalLaunch(page);
       } else {
         await submitNewWorkspaceEmpty(page);
@@ -187,7 +170,7 @@ export async function verifyDelayedWorkspaceCreation(
         await expect(page.getByText(PROMPT, { exact: true }).first()).toBeVisible();
       } else if (launch === "terminal") {
         await expectWorkspaceOpensWithTerminalTab(page);
-        await expectTerminalOutputContains(page, `captured: ${PROMPT}`);
+        await expectTerminalOutputContains(page, "navigation-command-complete");
       }
       await switchWorkspaceViaSidebar({ page, serverId, workspaceId: project.workspaceId });
       await switchWorkspaceViaSidebar({ page, serverId, workspaceId: created.id });
@@ -221,7 +204,6 @@ export async function verifyDelayedWorkspaceCreation(
     if (localWorkspaceId) {
       await archiveLocalWorkspaceFromDaemon(connection, localWorkspaceId).catch(() => undefined);
     }
-    await profileSeed.restore();
     await connection.close();
     await repo.cleanup();
     if (localTargetRepo) await localTargetRepo.cleanup();

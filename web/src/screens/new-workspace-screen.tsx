@@ -41,14 +41,10 @@ import { useAgentInputDraft } from "@/composer/draft/input-draft";
 import { useForgeSearchQuery } from "@/git/use-forge-search-query";
 import { useCheckoutStatusQuery } from "@/git/use-status-query";
 import { ensureCheckoutStatus } from "@/git/checkout-status-cache";
-import { useDaemonConfig } from "@/hooks/use-daemon-config";
 import { useLocalDaemonServerId } from "@/hooks/use-is-local-daemon";
 import { useSettings } from "@/hooks/use-settings";
-import { resolveTerminalProfiles } from "@/protocol/terminal-profiles";
-import type { TerminalProfile } from "@/protocol/messages";
 import { LaunchControl } from "@/new-workspace-launch/launch-control";
-import { resolveLaunchTarget, type LaunchTarget } from "@/new-workspace-launch/target";
-import { useTerminalComposerState } from "@/new-workspace-launch/composer-state";
+import type { LaunchTarget } from "@/create-agent-preferences/preferences";
 import { runCreateTerminalWorkspace } from "@/screens/new-workspace/new-workspace-terminal";
 import {
   useHostRuntimeConnection,
@@ -2002,10 +1998,8 @@ interface NewWorkspaceFormStackInput {
     visible: boolean;
   };
   launch: {
-    serverId: string;
     target: LaunchTarget;
     onChange: (target: LaunchTarget) => void;
-    profiles: readonly TerminalProfile[];
     disabled: boolean;
   };
 }
@@ -2288,10 +2282,8 @@ function useNewWorkspaceFormStack(input: NewWorkspaceFormStackInput): ReactEleme
 
   const launchControl = (
     <LaunchControl
-      serverId={launch.serverId}
       target={launch.target}
       onChange={launch.onChange}
-      profiles={launch.profiles}
       disabled={launch.disabled}
       badgeClassName={badgeClassName}
     />
@@ -2461,40 +2453,20 @@ export function NewWorkspaceScreen({
   const isDraftHandoffActive = useIsNewWorkspaceDraftHandoffActive({ draftId, selectedServerId });
   const isStillOnCreateScreen = useNewWorkspaceScreenPresence();
 
-  // Launch target: what the composer submits to (chat agent, or a terminal
-  // profile). Mirrors useWorkspaceIsolation's pattern below: the derived
-  // value reads live from preferences until the user manually picks
-  // something in this screen, so the async preferences load doesn't race a
-  // frozen useState initializer.
   const { preferences: formPreferences, updatePreferences: updateFormPreferences } =
     useFormPreferences();
-  const { config: daemonConfig } = useDaemonConfig(selectedServerId);
-  const terminalProfiles: readonly TerminalProfile[] = useMemo(
-    () => resolveTerminalProfiles(daemonConfig?.terminalProfiles),
-    [daemonConfig?.terminalProfiles],
-  );
-  // Manual selection wins once the user picks something; until then the target
-  // reads live from preferences so the async load can't race a frozen
-  // initializer. Both go through `resolveLaunchTarget`, so a profile deleted
-  // daemon-side falls back to chat rather than leaving a dead selection.
+  // Manual selection wins over asynchronously loaded preferences.
   const [manualLaunchTarget, setManualLaunchTarget] = useState<LaunchTarget | null>(null);
-  const launchTarget = useMemo(
-    () => resolveLaunchTarget(manualLaunchTarget ?? formPreferences.launchTarget, terminalProfiles),
-    [manualLaunchTarget, formPreferences.launchTarget, terminalProfiles],
+  const launchTarget = useMemo<LaunchTarget>(
+    () => manualLaunchTarget ?? formPreferences.launchTarget ?? { kind: "chat" },
+    [manualLaunchTarget, formPreferences.launchTarget],
   );
   const [terminalPromptText, setTerminalPromptText] = useState("");
-  const {
-    isTerminalLaunch,
-    selectedTerminalProfile,
-    terminalTakesPrompt,
-    terminalComposerValue,
-    terminalPlaceholder,
-    terminalSubmitLabel,
-    launchFocusKey,
-  } = useTerminalComposerState({ launchTarget, terminalProfiles, terminalPromptText });
+  const isTerminalLaunch = launchTarget.kind === "terminal";
+  const launchFocusKey = launchTarget.kind;
   const terminalTextReplacement = useMemo(
-    () => ({ key: launchFocusKey, text: terminalComposerValue }),
-    [launchFocusKey, terminalComposerValue],
+    () => ({ key: launchFocusKey, text: terminalPromptText }),
+    [launchFocusKey, terminalPromptText],
   );
 
   useEffect(() => {
@@ -3040,16 +3012,14 @@ export function NewWorkspaceScreen({
       await runCreateTerminalWorkspace({
         cwd: selectedSourceDirectory ?? "",
         prompt: terminalPromptText,
-        profile: selectedTerminalProfile,
-        profileName: selectedTerminalProfile?.name,
         ensureWorkspace,
         createTerminal: async (input) => {
           const connectedConnection = withConnectedConnection();
           const createdTerminal = await connectedConnection.createTerminal(
             input.workspaceDirectory,
-            input.name,
             undefined,
-            { command: input.command, args: input.args, workspaceId: input.workspaceId },
+            undefined,
+            { workspaceId: input.workspaceId },
           );
           const terminal = createdTerminal.terminal;
           if (!terminal) {
@@ -3097,7 +3067,6 @@ export function NewWorkspaceScreen({
     queryClient,
     selectedServerId,
     selectedSourceDirectory,
-    selectedTerminalProfile,
     t,
     terminalPromptText,
     toast,
@@ -3237,10 +3206,8 @@ export function NewWorkspaceScreen({
       visible: showBranchInput,
     },
     launch: {
-      serverId: selectedServerId,
       target: launchTarget,
       onChange: setManualLaunchTarget,
-      profiles: terminalProfiles,
       disabled: isPending,
     },
   });
@@ -3269,9 +3236,7 @@ export function NewWorkspaceScreen({
                 key="terminal"
                 externalKeyboardShift
                 inputMode="terminal"
-                readOnly={!terminalTakesPrompt}
-                placeholder={terminalPlaceholder}
-                submitLabel={terminalSubmitLabel}
+                placeholder={t("newWorkspace.launch.commandPlaceholder")}
                 agentId={draftKey}
                 serverId={selectedServerId}
                 isPaneFocused={true}
@@ -3282,14 +3247,14 @@ export function NewWorkspaceScreen({
                 isSubmitLoading={isPending}
                 submitBehavior="preserve-and-lock"
                 blurOnSubmit={true}
-                value={terminalComposerValue}
+                value={terminalPromptText}
                 onChangeText={setTerminalPromptText}
                 textReplacement={terminalTextReplacement}
                 attachments={NO_TERMINAL_ATTACHMENTS}
                 onChangeAttachments={noopChangeAttachments}
                 cwd={selectedSourceDirectory ?? ""}
                 clearDraft={noopClearDraft}
-                autoFocus={terminalTakesPrompt}
+                autoFocus
                 autoFocusKey={launchFocusKey}
               />
             ) : (

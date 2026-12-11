@@ -185,7 +185,6 @@ import type { SurfaceBackdrop } from "@/styles/surface-backdrop";
 import { buildHostRootRoute, buildSettingsHostRoute } from "@/utils/host-routes";
 import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
 import { useWorkspaceTerminals } from "@/screens/workspace/terminals/use-workspace-terminals";
-import type { TerminalProfile } from "@/protocol/messages";
 import {
   WorkspaceHeaderMenuDesktop,
   WorkspaceHeaderMenuMobile,
@@ -917,7 +916,6 @@ interface WorkspaceHeaderTitleBarProps {
   copyPathDisabled: boolean;
   onCreateDraftTab: () => void;
   onCreateTerminal: () => void;
-  onCreateTerminalWithProfile: (profile: TerminalProfile) => void;
   onOpenImportSheet: () => void;
   onCopyWorkspacePath: () => void;
   onCopyBranchName: () => void;
@@ -943,7 +941,6 @@ function WorkspaceHeaderTitleBar({
   copyPathDisabled,
   onCreateDraftTab,
   onCreateTerminal,
-  onCreateTerminalWithProfile,
   onOpenImportSheet,
   onCopyWorkspacePath,
   onCopyBranchName,
@@ -970,7 +967,6 @@ function WorkspaceHeaderTitleBar({
       <div className="flex items-center md:gap-2">
         {isMobile ? (
           <WorkspaceHeaderMenuMobile
-            normalizedServerId={normalizedServerId}
             currentBranchName={currentBranchName}
             showWorkspaceSetup={showWorkspaceSetup}
             createTerminalDisabled={createTerminalDisabled}
@@ -978,7 +974,6 @@ function WorkspaceHeaderTitleBar({
             copyPathDisabled={copyPathDisabled}
             onCreateDraftTab={onCreateDraftTab}
             onCreateTerminal={onCreateTerminal}
-            onCreateTerminalWithProfile={onCreateTerminalWithProfile}
             onOpenImportSheet={onOpenImportSheet}
             onCopyWorkspacePath={onCopyWorkspacePath}
             onCopyBranchName={onCopyBranchName}
@@ -2308,13 +2303,6 @@ function WorkspaceScreenContent({
     });
   });
 
-  const handleCreateTerminalWithProfile = useCallback(
-    (profile: TerminalProfile) => {
-      createTerminal({ profile, destination: { kind: "open" } });
-    },
-    [createTerminal],
-  );
-
   const handleCreateNewTab = useCallback(
     (input?: { paneId?: string }) => {
       if (!persistenceKey) {
@@ -2350,7 +2338,6 @@ function WorkspaceScreenContent({
       }
       if (selection.kind === "terminal") {
         createTerminal({
-          profile: selection.profile,
           destination,
         });
         return;
@@ -3778,7 +3765,6 @@ function WorkspaceScreenContent({
                 copyPathDisabled={!workspaceDirectory}
                 onCreateDraftTab={handleCreateDraftTab}
                 onCreateTerminal={handleCreateTerminal}
-                onCreateTerminalWithProfile={handleCreateTerminalWithProfile}
                 onOpenImportSheet={openImportSheet}
                 onCopyWorkspacePath={handleCopyWorkspacePath}
                 onCopyBranchName={handleCopyBranchName}
@@ -3799,7 +3785,6 @@ function WorkspaceScreenContent({
       handleCopyWorkspacePath,
       handleCreateDraftTab,
       handleCreateTerminal,
-      handleCreateTerminalWithProfile,
       handleOpenSetupTab,
       handleScriptTerminalStarted,
       handleViewScriptTerminal,

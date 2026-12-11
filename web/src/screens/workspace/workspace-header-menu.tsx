@@ -1,20 +1,19 @@
 // Port of archive/expo-app:packages/app/src/screens/workspace/workspace-header-menu.tsx: the workspace "..."
 // menu in the header, and its phone version that also creates agents and terminals.
-import { useCallback, useMemo } from "react";
-import { Copy, Ellipsis, Import as ImportIcon, Settings, SquarePen } from "lucide-react";
+import {
+  Copy,
+  Ellipsis,
+  Import as ImportIcon,
+  Settings,
+  SquarePen,
+  SquareTerminal,
+} from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { router } from "@/platform/navigation";
-import type { TerminalProfile } from "@/protocol/messages";
-import { getTerminalProfileIcon, resolveTerminalProfiles } from "@/protocol/terminal-profiles";
-import { TerminalProfileIcon } from "@/terminal/profile-icon";
 import { Button } from "@/ui/button";
-import { useDaemonConfig } from "@/hooks/use-daemon-config";
-import { buildSettingsHostSectionRoute } from "@/utils/host-routes";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/ui/dropdown-menu";
@@ -24,7 +23,7 @@ const COPY_ICON = <Copy />;
 const IMPORT_ICON = <ImportIcon />;
 const SETTINGS_ICON = <Settings />;
 const NEW_AGENT_ICON = <SquarePen />;
-const NEW_TERMINAL_ICON = <TerminalProfileIcon iconKey={undefined} size={16} />;
+const NEW_TERMINAL_ICON = <SquareTerminal size={16} />;
 
 export interface WorkspaceHeaderWorkspaceActions {
   currentBranchName: string | null;
@@ -120,56 +119,19 @@ export function WorkspaceHeaderMenuDesktop(props: WorkspaceHeaderWorkspaceAction
   );
 }
 
-function HeaderMenuProfileItem({
-  profile,
-  disabled,
-  onCreateTerminalWithProfile,
-}: {
-  profile: TerminalProfile;
-  disabled: boolean;
-  onCreateTerminalWithProfile: (profile: TerminalProfile) => void;
-}) {
-  const handleSelect = useCallback(
-    () => onCreateTerminalWithProfile(profile),
-    [onCreateTerminalWithProfile, profile],
-  );
-  const leading = useMemo(
-    () => <TerminalProfileIcon iconKey={getTerminalProfileIcon(profile)} size={16} />,
-    [profile],
-  );
-  return (
-    <DropdownMenuItem disabled={disabled} onSelect={handleSelect}>
-      {leading}
-      {profile.name}
-    </DropdownMenuItem>
-  );
-}
-
 export interface WorkspaceHeaderMenuMobileProps extends WorkspaceHeaderWorkspaceActions {
-  normalizedServerId: string;
   createTerminalDisabled: boolean;
   onCreateDraftTab: () => void;
   onCreateTerminal: () => void;
-  onCreateTerminalWithProfile: (profile: TerminalProfile) => void;
 }
 
 export function WorkspaceHeaderMenuMobile({
-  normalizedServerId,
   createTerminalDisabled,
   onCreateDraftTab,
   onCreateTerminal,
-  onCreateTerminalWithProfile,
   ...workspaceActions
 }: WorkspaceHeaderMenuMobileProps) {
   const { t } = useTranslation();
-  const { config } = useDaemonConfig(normalizedServerId);
-  const profiles = useMemo(
-    () => resolveTerminalProfiles(config?.terminalProfiles),
-    [config?.terminalProfiles],
-  );
-  const handleEditProfiles = useCallback(() => {
-    router.push(buildSettingsHostSectionRoute(normalizedServerId, "terminals"));
-  }, [normalizedServerId]);
   return (
     <DropdownMenu>
       <HeaderMenuTrigger />
@@ -185,7 +147,6 @@ export function WorkspaceHeaderMenuMobile({
         </DropdownMenuItem>
         <WorkspaceHeaderWorkspaceActionItems {...workspaceActions} />
         <DropdownMenuSeparator />
-        <DropdownMenuLabel>{t("workspace.tabs.actions.terminalProfilesMenu")}</DropdownMenuLabel>
         <DropdownMenuItem
           data-testid="workspace-header-new-terminal"
           disabled={createTerminalDisabled}
@@ -193,21 +154,6 @@ export function WorkspaceHeaderMenuMobile({
         >
           {NEW_TERMINAL_ICON}
           {t("workspace.header.actions.newTerminal")}
-        </DropdownMenuItem>
-        {profiles.map((profile) => (
-          <HeaderMenuProfileItem
-            key={profile.id}
-            profile={profile}
-            disabled={createTerminalDisabled}
-            onCreateTerminalWithProfile={onCreateTerminalWithProfile}
-          />
-        ))}
-        <DropdownMenuSeparator />
-        <DropdownMenuItem
-          data-testid="workspace-header-edit-terminal-profiles"
-          onSelect={handleEditProfiles}
-        >
-          {t("workspace.tabs.actions.editTerminalProfiles")}
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>

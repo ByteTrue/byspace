@@ -1,48 +1,5 @@
 import { expect, type Page } from "@playwright/test";
-import type { TerminalProfile } from "@/protocol/messages";
-import { DEFAULT_TERMINAL_PROFILES } from "@/protocol/terminal-profiles";
-import { connectNewWorkspaceDaemonConnection } from "./new-workspace";
 import { waitForTerminalContent } from "./terminal-perf";
-
-export type { TerminalProfile };
-
-export interface TerminalProfileSeed {
-  /** Restores the daemon's terminalProfiles to what they were before seeding, and closes the client. */
-  restore(): Promise<void>;
-}
-
-/**
- * Overrides the connected host's terminal profiles for the duration of a
- * test. The daemon has no "unset" for a patched config field, so restoring
- * writes back either the exact previous array, or the shipped defaults when
- * the host had never customized profiles — functionally identical to the
- * absent state `resolveTerminalProfiles` would otherwise produce.
- */
-export async function seedTerminalProfiles(
-  profiles: TerminalProfile[],
-): Promise<TerminalProfileSeed> {
-  const connection = await connectNewWorkspaceDaemonConnection();
-  const previous = await connection.getDaemonConfig();
-  await connection.patchDaemonConfig({ terminalProfiles: profiles });
-  return {
-    async restore() {
-      await connection.patchDaemonConfig({
-        terminalProfiles: previous.config.terminalProfiles ?? [...DEFAULT_TERMINAL_PROFILES],
-      });
-      await connection.close();
-    },
-  };
-}
-
-/** Mid-test profile changes (e.g. simulating a profile being removed). Does not manage restoration — pair with `seedTerminalProfiles` for that. */
-export async function patchTerminalProfiles(profiles: TerminalProfile[]): Promise<void> {
-  const connection = await connectNewWorkspaceDaemonConnection();
-  try {
-    await connection.patchDaemonConfig({ terminalProfiles: profiles });
-  } finally {
-    await connection.close();
-  }
-}
 
 // ─── Locators ──────────────────────────────────────────────────────────────
 
@@ -57,10 +14,6 @@ export function launchMenu(page: Page) {
 
 export function launchOption(page: Page, optionId: string) {
   return page.getByTestId(`new-workspace-launch-option-${optionId}`);
-}
-
-export function manageProfilesOption(page: Page) {
-  return page.getByTestId("new-workspace-launch-manage-profiles");
 }
 
 // Chat and terminal are the same composer in two modes, so they share
@@ -81,11 +34,6 @@ export function terminalPromptInput(page: Page) {
   return composerRoot(page).getByRole("textbox", { name: "Terminal prompt" });
 }
 
-/** The static command shown when the selected profile takes no prompt. */
-export function terminalCommandPreview(page: Page) {
-  return composerRoot(page).getByTestId("composer-readonly-content");
-}
-
 export function terminalLaunchSubmit(page: Page) {
   return composerRoot(page).getByTestId("new-workspace-launch-submit");
 }
@@ -97,7 +45,7 @@ export async function openLaunchMenu(page: Page): Promise<void> {
   await expect(launchMenu(page)).toBeVisible({ timeout: 30_000 });
 }
 
-/** `optionId` is `chat`, `blank`, or a terminal profile id. */
+/** `optionId` is `chat` or `terminal`. */
 export async function selectLaunchOption(page: Page, optionId: string): Promise<void> {
   await openLaunchMenu(page);
   const option = launchOption(page, optionId);
@@ -145,18 +93,9 @@ export async function expectChatLaunchSelected(page: Page): Promise<void> {
   await expectChatComposerActive(page);
 }
 
-export async function expectTerminalLaunchSelected(
-  page: Page,
-  profileLabel: string,
-): Promise<void> {
-  await expectLaunchTriggerLabel(page, profileLabel);
+export async function expectTerminalLaunchSelected(page: Page, label = "Terminal"): Promise<void> {
+  await expectLaunchTriggerLabel(page, label);
   await expectTerminalComposerActive(page);
-}
-
-export async function expectTerminalPreviewCommand(page: Page, command: string): Promise<void> {
-  const preview = terminalCommandPreview(page);
-  await expect(preview).toBeVisible({ timeout: 30_000 });
-  await expect(preview).toHaveText(command);
 }
 
 function terminalContentIncludes(expected: string) {

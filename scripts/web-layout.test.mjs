@@ -175,7 +175,6 @@ const PALETTE_STATUS_EXEMPT = new Set([
   "web/src/settings/host-page.tsx",
   "web/src/settings/providers-section.tsx",
   "web/src/settings/settings-screen.tsx",
-  "web/src/settings/terminal-profile-edit-modal.tsx",
   "web/src/tunnels/tunnels-screen.tsx",
 ]);
 
