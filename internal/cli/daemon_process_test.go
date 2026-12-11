@@ -14,6 +14,7 @@ import (
 
 	"github.com/ByteTrue/byspace/internal/daemon"
 	"github.com/ByteTrue/byspace/internal/store"
+	"github.com/ByteTrue/byspace/internal/webui"
 )
 
 // The start verbs, the second-instance behaviour and the always-served interface, driven through
@@ -128,21 +129,25 @@ func TestTheExecutableIsTheDaemonAndAlwaysServesItsInterface(t *testing.T) {
 	var out, errOut bytes.Buffer
 	exited := startTheDaemon(t, homeDir, addr, &out, &errOut)
 
-	// The interface is part of the daemon: whatever a build embeds is what it serves.
-	resp, err := (&http.Client{Timeout: 5 * time.Second}).Get("http://" + addr + "/")
-	if err != nil {
-		t.Fatalf("GET / : %v", err)
-	}
-	body, _ := io.ReadAll(resp.Body)
-	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("GET / = %d, want 200: the daemon always serves its own interface", resp.StatusCode)
-	}
-	if !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/html") {
-		t.Fatalf("GET / content type = %q, want the web interface", resp.Header.Get("Content-Type"))
-	}
-	if !strings.Contains(strings.ToLower(string(body)), "<html") {
-		t.Fatalf("GET / body = %q, want the embedded index document", string(body))
+	// The interface is part of the daemon: whatever a build embeds is what it serves. A plain
+	// `go test` binary embeds none — the bundle is exported into it by the daemon-web-ui build —
+	// so there is nothing to serve there, and the flags below are refused either way.
+	if webui.NewHandler("") != nil {
+		resp, err := (&http.Client{Timeout: 5 * time.Second}).Get("http://" + addr + "/")
+		if err != nil {
+			t.Fatalf("GET / : %v", err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET / = %d, want 200: the daemon always serves its own interface", resp.StatusCode)
+		}
+		if !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/html") {
+			t.Fatalf("GET / content type = %q, want the web interface", resp.Header.Get("Content-Type"))
+		}
+		if !strings.Contains(strings.ToLower(string(body)), "<html") {
+			t.Fatalf("GET / body = %q, want the embedded index document", string(body))
+		}
 	}
 
 	askTheDaemonToStop(t, addr)

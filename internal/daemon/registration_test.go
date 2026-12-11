@@ -317,6 +317,10 @@ func TestApplyingRemovesTheServiceDefinitionOlderBuildsInstalled(t *testing.T) {
 				Store:          store,
 				Executable:     func() (string, error) { return filepath.Join("opt", "byspace", "byspace"), nil },
 				LegacyServices: []LegacyService{legacy},
+				// Not under a service manager. A runner that starts its jobs through systemd would
+				// otherwise look supervised, and a supervised process keeps the definition its
+				// manager restarts it with — which the test below is not about.
+				Supervised: func() bool { return false },
 			}
 
 			if err := apply.apply(registrar, home); err != nil {

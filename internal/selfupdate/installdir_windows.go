@@ -31,8 +31,9 @@ type installDialogDriver struct {
 // AskInstallFolder returns the prompt that asks where a downloaded Windows executable should
 // live, or nil when nobody can be asked. It is what process start hands to selfupdate.Settle.
 func AskInstallFolder() func(suggest string, check func(string) error) string {
-	if why := dialogSkipReason(os.Getenv("CI"), proc.VisibleDesktop()); why != "" {
-		log.Println("install: not asking where to install:", why)
+	// Declining stays silent: this runs at process start for every command, and an stdio command
+	// must not write diagnostics on a clean session.
+	if dialogSkipReason(os.Getenv("CI"), proc.VisibleDesktop()) != "" {
 		return nil
 	}
 	driver := installDialogDriver{
