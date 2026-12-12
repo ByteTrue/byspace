@@ -60,6 +60,9 @@ test.describe("New workspace metadata row layout", () => {
     await expect(branchInput).toBeHidden();
     await openStartingRefPicker(page);
     await expect(branchInput).toHaveValue("feat/explicit-layout");
+    await page.getByTestId("new-workspace-ref-picker-tab-pull-requests").click();
+    await expect(branchInput).toBeVisible();
+    await expect(branchInput).toHaveValue("feat/explicit-layout");
   });
 
   test("starting-ref intent and desktop typing focus follow branch selection", async ({ page }) => {
@@ -97,6 +100,61 @@ test.describe("New workspace metadata row layout", () => {
     await page.getByTestId("workspace-create-submit").click();
     await expect(page).toHaveURL(/\/workspace\//);
     await expect(page.getByTestId("workspace-header-title")).toContainText(LONG_BRANCH_NAME);
+  });
+
+  test("compact context selection leaves the composer unfocused", async ({ page }) => {
+    await gotoAppShell(page);
+    await waitForSidebarHydration(page);
+    await openNewWorkspaceComposer(page, {
+      projectKey: workspace.projectKey,
+      projectDisplayName: workspace.projectDisplayName,
+    });
+    await selectWorkspaceIsolation(page, "worktree");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openStartingRefPicker(page);
+    await selectBranchInPicker(page, LONG_BRANCH_NAME);
+    await expect(
+      page.getByRole("textbox", { name: "Message agent...", exact: true }),
+    ).not.toBeFocused();
+  });
+
+  test("New workspace import preserves the draft when dismissed", async ({ page }) => {
+    await gotoAppShell(page);
+    await waitForSidebarHydration(page);
+    await openNewWorkspaceComposer(page, {
+      projectKey: workspace.projectKey,
+      projectDisplayName: workspace.projectDisplayName,
+    });
+    const composer = page.getByRole("textbox", { name: "Message agent...", exact: true });
+    await composer.fill("Keep this workspace draft");
+    await page.getByTestId("new-workspace-import-session-desktop").click();
+    const sheet = page.getByTestId("import-session-sheet");
+    await expect(sheet).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(sheet).toBeHidden();
+    await expect(composer).toHaveValue("Keep this workspace draft");
+  });
+
+  test("compact setup uses labeled full-width fields and header import", async ({ page }) => {
+    await gotoAppShell(page);
+    await waitForSidebarHydration(page);
+    await openNewWorkspaceComposer(page, {
+      projectKey: workspace.projectKey,
+      projectDisplayName: workspace.projectDisplayName,
+    });
+    await selectWorkspaceIsolation(page, "worktree");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(page.getByRole("heading", { name: "New workspace", exact: true })).toBeHidden();
+    const projectField = page.getByTestId("new-workspace-project-picker-trigger");
+    const projectBox = await projectField.boundingBox();
+    expect(projectBox!.width).toBeGreaterThan(340);
+    expect(projectBox!.height).toBeGreaterThanOrEqual(40);
+    await expect(page.getByText("Project", { exact: true }).last()).toBeVisible();
+    const importBox = await page.getByTestId("new-workspace-import-session").boundingBox();
+    expect(importBox!.y).toBeLessThan(80);
+    await page.getByTestId("new-workspace-import-session").click();
+    await expect(page.getByTestId("import-session-sheet")).toBeVisible();
+    await page.keyboard.press("Escape");
   });
 
   test("long host and branch names stay inside the composer's right rail", async ({ page }) => {

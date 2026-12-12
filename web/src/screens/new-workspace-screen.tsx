@@ -31,6 +31,9 @@ import type { ComboboxOption as ComboboxOptionType, ComboboxProps } from "@/widg
 import { ComboboxTrigger } from "@/widgets/combobox-trigger";
 import { Shortcut } from "@/widgets/shortcut";
 import { Input } from "@/ui/input";
+import { Field, FieldLabel } from "@/ui/field";
+import { useImportSession } from "@/hooks/use-import-session";
+import { Button } from "@/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/ui/tooltip";
 import { isValidRenameBranchRef } from "@/workspace/branch-rename-guard";
 import { SidebarMenuToggle } from "@/components/headers/menu-header";
@@ -250,6 +253,15 @@ const BADGE = "max-w-60 shrink overflow-hidden";
 const CENTERED_CONTENT_STYLE: CSSProperties = { paddingBottom: HEADER_INNER_HEIGHT + 24 };
 const CONTENT_WIDTH_STYLE: CSSProperties = { maxWidth: MAX_CONTENT_WIDTH };
 
+function MetaFieldValue({ label, value }: { label: string; value: string }) {
+  return (
+    <span className="min-w-0 flex-1 text-left">
+      <span className="hidden text-xs font-medium text-muted-foreground max-md:block">{label}</span>
+      <span className="block truncate text-sm text-muted-foreground">{value}</span>
+    </span>
+  );
+}
+
 function RefPickerBadgeContent({
   selectedItem,
   triggerLabel,
@@ -261,6 +273,7 @@ function RefPickerBadgeContent({
   iconColor: string;
   iconSize: number;
 }) {
+  const { t } = useTranslation();
   return (
     <>
       <span className="flex size-4 shrink-0 items-center justify-center">
@@ -270,7 +283,7 @@ function RefPickerBadgeContent({
           <GitBranch size={iconSize} color={iconColor} />
         )}
       </span>
-      <span className="min-w-0 shrink truncate text-sm text-muted-foreground">{triggerLabel}</span>
+      <MetaFieldValue label={t("newWorkspace.fields.base")} value={triggerLabel} />
     </>
   );
 }
@@ -348,6 +361,7 @@ function ProjectPickerTrigger({
   iconColor: string;
   iconSize: number;
 }) {
+  const { t } = useTranslation();
   const placeholderLabel = projectIconPlaceholderLabelFromDisplayName(label);
   const placeholderInitial = placeholderLabel.charAt(0).toUpperCase() || "?";
   return (
@@ -375,7 +389,7 @@ function ProjectPickerTrigger({
               <Folder size={iconSize} color={iconColor} />
             )}
           </span>
-          <span className="min-w-0 shrink truncate text-sm text-muted-foreground">{label}</span>
+          <MetaFieldValue label={t("newWorkspace.fields.project")} value={label} />
         </ComboboxTrigger>
       </TooltipTrigger>
       <TooltipContent side="top" align="center">
@@ -514,6 +528,7 @@ function WorktreePickerTrigger({
   iconColor: string;
   iconSize: number;
 }) {
+  const { t } = useTranslation();
   return (
     <Tooltip>
       <TooltipTrigger asChild>
@@ -529,7 +544,7 @@ function WorktreePickerTrigger({
           <span className="flex size-4 shrink-0 items-center justify-center">
             <GitBranch size={iconSize} color={iconColor} />
           </span>
-          <span className="min-w-0 shrink truncate text-sm text-muted-foreground">{label}</span>
+          <MetaFieldValue label={t("newWorkspace.worktreePicker.title")} value={label} />
         </ComboboxTrigger>
       </TooltipTrigger>
       <TooltipContent side="top" align="center">
@@ -887,6 +902,7 @@ function IsolationPickerTrigger({
   iconColor: string;
   iconSize: number;
 }) {
+  const { t } = useTranslation();
   return (
     <Tooltip>
       <TooltipTrigger asChild>
@@ -904,7 +920,7 @@ function IsolationPickerTrigger({
             {isolation === "existing" ? <FolderGit2 size={iconSize} color={iconColor} /> : null}
             {isolation === "local" ? <Folder size={iconSize} color={iconColor} /> : null}
           </span>
-          <span className="min-w-0 shrink truncate text-sm text-muted-foreground">{label}</span>
+          <MetaFieldValue label={t("newWorkspace.isolation.label")} value={label} />
         </ComboboxTrigger>
       </TooltipTrigger>
       <TooltipContent side="top" align="center">
@@ -917,20 +933,7 @@ function IsolationPickerTrigger({
 // Wraps a single argument control in the mobile vertical stack. On desktop the
 // controls are laid out in one horizontal row, so no per-control wrapper is used.
 function FormRow({ children }: { children: React.ReactNode }) {
-  return <div className="flex items-center gap-1 pl-4">{children}</div>;
-}
-
-function newWorkspaceRefPresentation(input: {
-  itemById: ReadonlyMap<string, PickerItem>;
-  selectedOptionId: string;
-  actions: Record<RefList, RefAction>;
-  label: string;
-  fromLabel: string;
-}): { item: PickerItem | null; label: string } {
-  const item = input.itemById.get(input.selectedOptionId) ?? null;
-  const action = input.actions[item?.kind ?? "branch"];
-  const label = action === "branch-off" ? `${input.fromLabel} ${input.label}` : input.label;
-  return { item, label };
+  return <div className="min-w-0 *:w-full">{children}</div>;
 }
 
 function NewWorkspaceBranchField({
@@ -953,9 +956,10 @@ function NewWorkspaceBranchField({
   );
   if (!visible) return null;
   return (
-    <label className="flex flex-col gap-2 p-3 text-sm text-muted-foreground">
-      {t("newWorkspace.fields.branch")}
+    <Field className="p-3">
+      <FieldLabel htmlFor="new-workspace-branch-name">{t("newWorkspace.fields.branch")}</FieldLabel>
       <Input
+        id="new-workspace-branch-name"
         data-testid="new-workspace-branch-input"
         aria-label={t("newWorkspace.fields.branch")}
         placeholder={t("newWorkspace.branchPlaceholder")}
@@ -965,7 +969,7 @@ function NewWorkspaceBranchField({
         autoComplete="off"
         spellCheck={false}
       />
-    </label>
+    </Field>
   );
 }
 
@@ -1204,6 +1208,7 @@ function useNewWorkspaceRefPickerData(input: {
   debouncedPickerSearchQuery: string;
   pinnedBaseBranch: string | null;
   selectedItem: PickerItem | null;
+  refActions: Record<RefList, RefAction>;
   checkoutStatus: ReturnType<typeof useCheckoutStatusQuery>["status"];
   placementOccupiedBranches?: readonly string[];
   withConnectedConnection: () => DaemonConnection;
@@ -1219,8 +1224,10 @@ function useNewWorkspaceRefPickerData(input: {
     selectedItem,
     checkoutStatus,
     placementOccupiedBranches,
+    refActions,
     withConnectedConnection,
   } = input;
+  const { t } = useTranslation();
   const hasSelectedSourceDirectory = selectedSourceDirectory !== null;
 
   const branchSuggestionsQuery = useQuery({
@@ -1316,12 +1323,15 @@ function useNewWorkspaceRefPickerData(input: {
       }),
     [baseItem, branchDetails, occupiedCheckoutBranches, prItems],
   );
-  const triggerLabel = useMemo(() => {
-    const displayItem = itemById.get(selectedOptionId);
-    return displayItem ? pickerItemLabel(displayItem) : "main";
-  }, [itemById, selectedOptionId]);
+  const displayItem = itemById.get(selectedOptionId) ?? null;
+  const refLabel = displayItem ? pickerItemLabel(displayItem) : "main";
+  const action = refActions[displayItem?.kind ?? "branch"];
+  const triggerLabel =
+    action === "branch-off" ? `${t("newWorkspace.refPicker.from")} ${refLabel}` : refLabel;
 
   return {
+    displayItem,
+    createsBranch: action === "branch-off",
     pinnedBaseItem,
     occupiedCheckoutBranches,
     options,
@@ -2003,6 +2013,7 @@ interface HostControlProps {
 }
 
 function NewWorkspaceHostControl(props: HostControlProps): ReactElement | null {
+  const { t } = useTranslation();
   const {
     showHostControl,
     desktopControlClassName,
@@ -2044,9 +2055,7 @@ function NewWorkspaceHostControl(props: HostControlProps): ReactElement | null {
               <span className="flex size-4 shrink-0 items-center justify-center">
                 <HostStatusDot serverId={host.selectedServerId} />
               </span>
-              <span className="min-w-0 shrink truncate text-sm text-muted-foreground">
-                {selectedHostLabel}
-              </span>
+              <MetaFieldValue label={t("newWorkspace.fields.host")} value={selectedHostLabel} />
             </ComboboxTrigger>
           </TooltipTrigger>
           <TooltipContent side="top" align="center">
@@ -2125,7 +2134,11 @@ function useNewWorkspaceFormStack(input: NewWorkspaceFormStackInput): ReactEleme
     [project.onAddProject],
   );
 
-  const badgeClassName = cn(BADGE, isPending && "opacity-60");
+  const badgeClassName = cn(
+    BADGE,
+    "max-md:h-auto max-md:min-h-12 max-md:w-full max-md:max-w-none max-md:justify-start",
+    isPending && "opacity-60",
+  );
 
   const desktopControlClassName = isCompact ? undefined : "min-w-0 shrink";
 
@@ -2314,15 +2327,15 @@ function renderNewWorkspaceFormStackLayout(input: {
   launchControl: ReactElement;
 }): ReactElement {
   return input.isCompact ? (
-    <div data-testid="new-workspace-ref-picker-row" className="mb-8 flex flex-col gap-2">
+    <div data-testid="new-workspace-ref-picker-row" className="mb-4 flex flex-col gap-2 px-4">
       <FormRow>{input.projectControl}</FormRow>
       {input.hostControl ? <FormRow>{input.hostControl}</FormRow> : null}
       {input.isolationControl ? <FormRow>{input.isolationControl}</FormRow> : null}
       {input.baseControl ? <FormRow>{input.baseControl}</FormRow> : null}
       <FormRow>{input.launchControl}</FormRow>
       {/* Keep fixed stack height without separating the visible controls. */}
-      {input.isolationControl ? null : <div className="h-7" />}
-      {input.baseControl ? null : <div className="h-7" />}
+      {input.isolationControl ? null : <div className="h-12" />}
+      {input.baseControl ? null : <div className="h-12" />}
     </div>
   ) : (
     <div
@@ -2358,6 +2371,21 @@ function resolveRefPickerCopy(input: {
     pickerEmptyText = input.t("newWorkspace.refPicker.noMatchingBranches");
   }
   return { pickerSearchPlaceholder, pickerEmptyText };
+}
+
+interface NewWorkspaceImportButtonProps {
+  onOpen: () => void;
+  disabled: boolean;
+  testID?: string;
+}
+
+function NewWorkspaceImportButton({ onOpen, disabled, testID }: NewWorkspaceImportButtonProps) {
+  const { t } = useTranslation();
+  return (
+    <Button variant="ghost" size="sm" data-testid={testID} onClick={onOpen} disabled={disabled}>
+      {t("importSession.title")}
+    </Button>
+  );
 }
 
 export function NewWorkspaceScreen({
@@ -2448,8 +2476,8 @@ export function NewWorkspaceScreen({
   );
   const [terminalPromptText, setTerminalPromptText] = useState("");
   const isTerminalLaunch = launchTarget.kind === "terminal";
-  const [contextSelection, requestComposerFocus] = useReducer((value: number) => value + 1, 0);
-  const launchFocusKey = `${launchTarget.kind}:${contextSelection}`;
+  const [composerFocusRevision, requestComposerFocus] = useReducer((value: number) => value + 1, 0);
+  const launchFocusKey = `${launchTarget.kind}:${composerFocusRevision}`;
   const terminalTextReplacement = useMemo(
     () => ({ key: launchTarget.kind, text: terminalPromptText }),
     [launchTarget.kind, terminalPromptText],
@@ -2581,7 +2609,6 @@ export function NewWorkspaceScreen({
   });
   const isOccupiedNonGitProject =
     selectedHostPlacement.placement !== null && !canCreateWorktree && !canSelectLocal;
-  const showBranchInput = showRefPicker && refAction === "branch-off";
 
   useEffect(() => {
     setExplicitBranchName("");
@@ -2593,7 +2620,9 @@ export function NewWorkspaceScreen({
     options,
     itemById,
     selectedOptionId,
-    triggerLabel: refLabel,
+    triggerLabel,
+    displayItem: displayRefItem,
+    createsBranch,
     isPickerFetching,
   } = useNewWorkspaceRefPickerData({
     connection,
@@ -2604,18 +2633,13 @@ export function NewWorkspaceScreen({
     debouncedPickerSearchQuery,
     pinnedBaseBranch,
     selectedItem,
+    refActions: refActionByKind,
     checkoutStatus,
     placementOccupiedBranches: selectedHostPlacement.occupiedBranches,
     withConnectedConnection,
   });
 
-  const { item: displayRefItem, label: triggerLabel } = newWorkspaceRefPresentation({
-    itemById,
-    selectedOptionId,
-    actions: refActionByKind,
-    label: refLabel,
-    fromLabel: t("newWorkspace.refPicker.from"),
-  });
+  const showBranchInput = showRefPicker && createsBranch;
 
   const handleForgeChangeRequestAutoAttach = useCallback(
     (item: ForgeSearchItem) => {
@@ -3206,6 +3230,19 @@ export function NewWorkspaceScreen({
     },
   });
 
+  const importSession = useImportSession({ serverId: selectedServerId });
+  const compactImportButton = useMemo(
+    () => (
+      <div className="md:hidden">
+        <NewWorkspaceImportButton
+          onOpen={importSession.open}
+          disabled={isPending}
+          testID="new-workspace-import-session"
+        />
+      </div>
+    ),
+    [importSession.open, isPending],
+  );
   const screenHeaderLeft = useMemo(() => <SidebarMenuToggle />, []);
   const displayedError = resolveDisplayedNewWorkspaceError({
     errorMessage,
@@ -3215,11 +3252,12 @@ export function NewWorkspaceScreen({
 
   return (
     <FileDropZone className="flex min-h-0 flex-1 flex-col bg-background select-none">
-      <ScreenHeader left={screenHeaderLeft} borderless />
+      <ScreenHeader left={screenHeaderLeft} right={compactImportButton} borderless />
+      {importSession.sheet}
       <div className={contentLayout.className} style={contentLayout.style}>
         <div className="w-full" style={CONTENT_WIDTH_STYLE}>
           <KeyboardTranslateView>
-            <div className="mb-8 pr-4 pl-6">
+            <div className="mb-8 pr-4 pl-6 max-md:hidden">
               <h1 className="text-xl leading-[normal] font-normal text-foreground">
                 {t("newWorkspace.title")}
               </h1>
@@ -3282,6 +3320,15 @@ export function NewWorkspaceScreen({
                 commandDraftConfig={composerState?.commandDraftConfig}
                 agentControls={agentControlsWithDisabled}
               />
+            )}
+            {isCompact ? null : (
+              <div className="mt-4 px-4">
+                <NewWorkspaceImportButton
+                  onOpen={importSession.open}
+                  disabled={isPending}
+                  testID="new-workspace-import-session-desktop"
+                />
+              </div>
             )}
             {displayedError ? (
               <p className="text-sm leading-5 text-destructive">{displayedError}</p>
