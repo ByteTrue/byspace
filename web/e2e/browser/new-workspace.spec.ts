@@ -985,6 +985,45 @@ test.describe("New workspace flow", () => {
     }
   });
 
+  test("branching off a PR exposes manual naming and creates that named branch", async ({
+    page,
+  }) => {
+    const fixture = await createLocalGithubPrFixture();
+    localGithubFixtures.add(fixture);
+    const { pr, mainCheckout } = fixture;
+    const openedProject = await openProjectViaDaemon(connection, mainCheckout.path);
+    localWorkspaceIds.add(openedProject.workspaceId);
+    localProjectIds.add(openedProject.projectId);
+
+    await gotoAppShell(page);
+    await waitForSidebarHydration(page);
+    await openNewWorkspaceComposer(page, {
+      projectKey: openedProject.projectKey,
+      projectDisplayName: openedProject.projectDisplayName,
+    });
+    await selectWorkspaceIsolation(page, "worktree");
+    await openStartingRefPicker(page);
+    await selectGitHubPrInPicker(page, pr.number);
+    await openStartingRefPicker(page);
+    await page.getByTestId("new-workspace-ref-picker-tab-pull-requests").click();
+    await page.getByTestId("new-workspace-ref-picker-branch-off").click();
+    await page.getByRole("textbox", { name: "Branch", exact: true }).fill("feat/review-pr");
+    await page.keyboard.press("Escape");
+    await submitNewWorkspaceWithoutPrompt(page);
+
+    const worktree = await assertNewWorkspaceSidebarAndHeader(page, {
+      serverId: getServerId(),
+      connection,
+      previousWorkspaceId: openedProject.workspaceId,
+      projectDisplayName: openedProject.projectDisplayName,
+    });
+    createdWorktreeDirectories.add(worktree.workspaceDirectory);
+    await expectWorkspaceHeader(page, {
+      title: "feat/review-pr",
+      subtitle: openedProject.projectDisplayName,
+    });
+  });
+
   test("pasted GitHub PR replaces a selected branch and creates its worktree", async ({
     page,
     context,
@@ -1071,9 +1110,9 @@ test.describe("New workspace flow", () => {
 
     await openStartingRefPicker(page);
     await searchAndSelectBranchInPicker(page, "main");
-    await expectPickerSelected(page, "main");
+    await expectPickerSelected(page, "from main");
     await fillNewWorkspaceDraft(page, `${pr.url}\nKeep this checkout on main`);
-    await expectPickerSelected(page, "main");
+    await expectPickerSelected(page, "from main");
     await submitNewWorkspaceWithoutPrompt(page);
 
     const worktree = await assertNewWorkspaceSidebarAndHeader(page, {

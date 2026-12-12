@@ -11,6 +11,7 @@ import {
   connectNewWorkspaceDaemonConnection,
   expectNewWorkspaceProjectSelected,
   openGlobalNewWorkspaceComposer,
+  openStartingRefPicker,
   selectNewWorkspaceProject,
   selectWorkspaceIsolation,
   submitNewWorkspaceEmpty,
@@ -733,9 +734,11 @@ test.describe("Worktree branch and session tab auto-naming", () => {
       });
       await selectWorkspaceIsolation(page, "worktree");
 
+      await openStartingRefPicker(page);
       const branchInput = page.getByTestId("new-workspace-branch-input");
       await expect(branchInput).toBeVisible({ timeout: 15_000 });
       await expect(branchInput).toHaveValue("");
+      await page.keyboard.press("Escape");
 
       await submitNewWorkspacePrompt(page, prompt);
 
@@ -814,14 +817,18 @@ test.describe("Worktree branch and session tab auto-naming", () => {
       });
       await selectWorkspaceIsolation(page, "worktree");
 
+      await openStartingRefPicker(page);
       const branchInput = page.getByTestId("new-workspace-branch-input");
       await branchInput.fill("invalid..branch");
+      await page.keyboard.press("Escape");
       await submitNewWorkspacePrompt(page, prompt);
       await expect(page.getByRole("main").getByText("Enter a valid git branch name")).toBeVisible({
         timeout: 15_000,
       });
 
+      await openStartingRefPicker(page);
       await branchInput.fill(explicitBranch);
+      await page.keyboard.press("Escape");
       await submitNewWorkspacePrompt(page, prompt);
 
       const created = await assertNewWorkspaceSidebarAndHeader(page, {

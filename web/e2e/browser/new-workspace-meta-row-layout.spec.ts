@@ -40,6 +40,65 @@ test.describe("New workspace metadata row layout", () => {
     await workspace?.cleanup();
   });
 
+  test("branch naming is available inside the starting-ref picker without a permanent form row", async ({
+    page,
+  }) => {
+    await gotoAppShell(page);
+    await waitForSidebarHydration(page);
+    await openNewWorkspaceComposer(page, {
+      projectKey: workspace.projectKey,
+      projectDisplayName: workspace.projectDisplayName,
+    });
+    await selectWorkspaceIsolation(page, "worktree");
+
+    const branchInput = page.getByRole("textbox", { name: "Branch", exact: true });
+    await expect(branchInput).toBeHidden();
+    await openStartingRefPicker(page);
+    await expect(branchInput).toBeVisible();
+    await branchInput.fill("feat/explicit-layout");
+    await page.keyboard.press("Escape");
+    await expect(branchInput).toBeHidden();
+    await openStartingRefPicker(page);
+    await expect(branchInput).toHaveValue("feat/explicit-layout");
+  });
+
+  test("starting-ref intent and desktop typing focus follow branch selection", async ({ page }) => {
+    await gotoAppShell(page);
+    await waitForSidebarHydration(page);
+    await openNewWorkspaceComposer(page, {
+      projectKey: workspace.projectKey,
+      projectDisplayName: workspace.projectDisplayName,
+    });
+    await selectWorkspaceIsolation(page, "worktree");
+    await openStartingRefPicker(page);
+    await selectBranchInPicker(page, LONG_BRANCH_NAME);
+    await expect(page.getByTestId("new-workspace-ref-picker-trigger")).toContainText(
+      `from ${LONG_BRANCH_NAME}`,
+    );
+    await expect(
+      page.getByRole("textbox", { name: "Message agent...", exact: true }),
+    ).toBeFocused();
+  });
+
+  test("checkout ignores an invalid branch name saved while branching off", async ({ page }) => {
+    await gotoAppShell(page);
+    await waitForSidebarHydration(page);
+    await openNewWorkspaceComposer(page, {
+      projectKey: workspace.projectKey,
+      projectDisplayName: workspace.projectDisplayName,
+    });
+    await selectWorkspaceIsolation(page, "worktree");
+    await openStartingRefPicker(page);
+    await page.getByRole("textbox", { name: "Branch", exact: true }).fill("invalid..branch");
+    await page.getByTestId("new-workspace-ref-picker-checkout").click();
+    await expect(page.getByRole("textbox", { name: "Branch", exact: true })).toBeHidden();
+    await selectBranchInPicker(page, LONG_BRANCH_NAME);
+    await expect(page.getByTestId("new-workspace-ref-picker-trigger")).toHaveText(LONG_BRANCH_NAME);
+    await page.getByTestId("workspace-create-submit").click();
+    await expect(page).toHaveURL(/\/workspace\//);
+    await expect(page.getByTestId("workspace-header-title")).toContainText(LONG_BRANCH_NAME);
+  });
+
   test("long host and branch names stay inside the composer's right rail", async ({ page }) => {
     await page.setViewportSize({ width: 2048, height: 878 });
     await seedSavedSettingsHosts(page, [

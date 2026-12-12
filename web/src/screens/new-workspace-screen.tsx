@@ -108,6 +108,7 @@ import {
   remapDraftCwdToWorkspace,
 } from "@/screens/new-workspace/new-workspace-fork-context";
 import {
+  startsNewBranch,
   branchNameFromRef,
   buildPickerOptionData,
   DEFAULT_REF_ACTION,
@@ -919,41 +920,28 @@ function FormRow({ children }: { children: React.ReactNode }) {
   return <div className="flex items-center gap-1 pl-4">{children}</div>;
 }
 
-function shouldShowOptionalBranchInput(
-  canCreateWorktree: boolean,
-  effectiveIsolation: "local" | "worktree",
-  selectedItem: PickerItem | null,
-): boolean {
-  return (
-    canCreateWorktree && effectiveIsolation === "worktree" && selectedItem?.kind !== "github-pr"
-  );
-}
-
-function resolveValidatedExplicitBranchName(input: {
-  showBranchInput: boolean;
-  rawValue: string;
-  invalidBranchError: string;
-}): string | undefined {
-  if (!input.showBranchInput) return undefined;
-  const trimmed = input.rawValue.trim();
-  if (!trimmed) return undefined;
-  if (!isValidRenameBranchRef(trimmed)) {
-    throw new Error(input.invalidBranchError);
-  }
-  return trimmed;
+function newWorkspaceRefPresentation(input: {
+  itemById: ReadonlyMap<string, PickerItem>;
+  selectedOptionId: string;
+  actions: Record<RefList, RefAction>;
+  label: string;
+  fromLabel: string;
+}): { item: PickerItem | null; label: string } {
+  const item = input.itemById.get(input.selectedOptionId) ?? null;
+  const action = input.actions[item?.kind ?? "branch"];
+  const label = action === "branch-off" ? `${input.fromLabel} ${input.label}` : input.label;
+  return { item, label };
 }
 
 function NewWorkspaceBranchField({
   value,
   onChange,
   visible,
-  isCompact,
   disabled,
 }: {
   value: string;
   onChange: (value: string) => void;
   visible: boolean;
-  isCompact: boolean;
   disabled: boolean;
 }): ReactElement | null {
   const { t } = useTranslation();
@@ -964,9 +952,9 @@ function NewWorkspaceBranchField({
     [onChange],
   );
   if (!visible) return null;
-  const field = (
-    <div className={cn("flex items-center gap-1.5", isCompact ? "w-full max-w-xs" : "w-64")}>
-      <GitBranch className="size-3.5 shrink-0 text-muted-foreground" />
+  return (
+    <label className="flex flex-col gap-2 p-3 text-sm text-muted-foreground">
+      {t("newWorkspace.fields.branch")}
       <Input
         data-testid="new-workspace-branch-input"
         aria-label={t("newWorkspace.fields.branch")}
@@ -976,14 +964,8 @@ function NewWorkspaceBranchField({
         disabled={disabled}
         autoComplete="off"
         spellCheck={false}
-        className="h-7 px-2 text-xs md:text-xs"
       />
-    </div>
-  );
-  return isCompact ? (
-    <FormRow>{field}</FormRow>
-  ) : (
-    <div className="mb-5 flex flex-row items-center px-4">{field}</div>
+    </label>
   );
 }
 
@@ -1952,6 +1934,7 @@ interface FormPickerControl {
 interface NewWorkspaceFormStackInput {
   isCompact: boolean;
   isPending: boolean;
+  onContextSelected: () => void;
   project: FormPickerControl & {
     options: ComboboxOptionType[];
     triggerLabel: string;
@@ -2078,7 +2061,17 @@ function NewWorkspaceHostControl(props: HostControlProps): ReactElement | null {
 function useNewWorkspaceFormStack(input: NewWorkspaceFormStackInput): ReactElement {
   const theme = useThemeObject();
   const { t } = useTranslation();
-  const { isCompact, isPending, project, host, isolation, base, branch, launch } = input;
+  const {
+    isCompact,
+    isPending,
+    onContextSelected,
+    project,
+    host,
+    isolation,
+    base,
+    branch,
+    launch,
+  } = input;
 
   const systemHosts = host.systemHosts ?? host.allHosts;
   const selectedHostLabel =
@@ -2109,8 +2102,9 @@ function useNewWorkspaceFormStack(input: NewWorkspaceFormStackInput): ReactEleme
     (path: string) => {
       isolation.onChooseExistingWorktree(path);
       setWorktreePickerOpen(false);
+      onContextSelected();
     },
-    [isolation],
+    [onContextSelected, isolation],
   );
   const renderWorktreeOption = useCallback<RefPickerRenderOption>(
     ({ option, selected, active, onPress }) => (
@@ -2242,6 +2236,17 @@ function useNewWorkspaceFormStack(input: NewWorkspaceFormStackInput): ReactEleme
       </div>
     ) : null;
 
+  const branchControl = useMemo(
+    () => (
+      <NewWorkspaceBranchField
+        value={branch.value}
+        onChange={branch.onChange}
+        visible={branch.visible}
+        disabled={isPending}
+      />
+    ),
+    [branch.value, branch.onChange, branch.visible, isPending],
+  );
   const refControl =
     base.showRefPicker && !worktreeControl ? (
       <div className={desktopControlClassName}>
@@ -2274,6 +2279,7 @@ function useNewWorkspaceFormStack(input: NewWorkspaceFormStackInput): ReactEleme
           emptyText={base.emptyText}
           toolbar={base.toolbar}
           renderOption={base.renderOption}
+          footer={branchControl}
         />
       </div>
     ) : null;
@@ -2289,24 +2295,12 @@ function useNewWorkspaceFormStack(input: NewWorkspaceFormStackInput): ReactEleme
     />
   );
 
-  const branchControl = (
-    <NewWorkspaceBranchField
-      value={branch.value}
-      onChange={branch.onChange}
-      visible={branch.visible}
-      isCompact={isCompact}
-      disabled={isPending}
-    />
-  );
-
   return renderNewWorkspaceFormStackLayout({
     isCompact,
     projectControl,
     hostControl,
     isolationControl,
     baseControl,
-    branchControl,
-    showBranchRow: branch.visible,
     launchControl,
   });
 }
@@ -2317,8 +2311,6 @@ function renderNewWorkspaceFormStackLayout(input: {
   hostControl: ReactElement | null;
   isolationControl: ReactElement | null;
   baseControl: ReactElement | null;
-  branchControl: ReactElement;
-  showBranchRow: boolean;
   launchControl: ReactElement;
 }): ReactElement {
   return input.isCompact ? (
@@ -2327,31 +2319,24 @@ function renderNewWorkspaceFormStackLayout(input: {
       {input.hostControl ? <FormRow>{input.hostControl}</FormRow> : null}
       {input.isolationControl ? <FormRow>{input.isolationControl}</FormRow> : null}
       {input.baseControl ? <FormRow>{input.baseControl}</FormRow> : null}
-      {input.branchControl}
       <FormRow>{input.launchControl}</FormRow>
       {/* Keep fixed stack height without separating the visible controls. */}
       {input.isolationControl ? null : <div className="h-7" />}
       {input.baseControl ? null : <div className="h-7" />}
     </div>
   ) : (
-    <>
-      <div
-        data-testid="new-workspace-ref-picker-row"
-        className={cn(
-          input.showBranchRow ? "mb-3" : "mb-8",
-          "flex flex-row items-center gap-2 px-4",
-        )}
-      >
-        {input.projectControl}
-        {input.hostControl}
-        {input.isolationControl}
-        {input.baseControl}
-        {/* Pushes the launch control to the trailing edge, on the composer's inner content. */}
-        <div className="flex-1" />
-        {input.launchControl}
-      </div>
-      {input.branchControl}
-    </>
+    <div
+      data-testid="new-workspace-ref-picker-row"
+      className="mb-4 flex flex-row items-center gap-2 px-4"
+    >
+      {input.projectControl}
+      {input.hostControl}
+      {input.isolationControl}
+      {input.baseControl}
+      {/* Pushes the launch control to the trailing edge, on the composer's inner content. */}
+      <div className="flex-1" />
+      {input.launchControl}
+    </div>
   );
 }
 
@@ -2463,10 +2448,11 @@ export function NewWorkspaceScreen({
   );
   const [terminalPromptText, setTerminalPromptText] = useState("");
   const isTerminalLaunch = launchTarget.kind === "terminal";
-  const launchFocusKey = launchTarget.kind;
+  const [contextSelection, requestComposerFocus] = useReducer((value: number) => value + 1, 0);
+  const launchFocusKey = `${launchTarget.kind}:${contextSelection}`;
   const terminalTextReplacement = useMemo(
-    () => ({ key: launchFocusKey, text: terminalPromptText }),
-    [launchFocusKey, terminalPromptText],
+    () => ({ key: launchTarget.kind, text: terminalPromptText }),
+    [launchTarget.kind, terminalPromptText],
   );
 
   useEffect(() => {
@@ -2595,11 +2581,7 @@ export function NewWorkspaceScreen({
   });
   const isOccupiedNonGitProject =
     selectedHostPlacement.placement !== null && !canCreateWorktree && !canSelectLocal;
-  const showBranchInput = shouldShowOptionalBranchInput(
-    canCreateWorktree,
-    effectiveIsolation,
-    selectedItem,
-  );
+  const showBranchInput = showRefPicker && refAction === "branch-off";
 
   useEffect(() => {
     setExplicitBranchName("");
@@ -2611,7 +2593,7 @@ export function NewWorkspaceScreen({
     options,
     itemById,
     selectedOptionId,
-    triggerLabel,
+    triggerLabel: refLabel,
     isPickerFetching,
   } = useNewWorkspaceRefPickerData({
     connection,
@@ -2625,6 +2607,14 @@ export function NewWorkspaceScreen({
     checkoutStatus,
     placementOccupiedBranches: selectedHostPlacement.occupiedBranches,
     withConnectedConnection,
+  });
+
+  const { item: displayRefItem, label: triggerLabel } = newWorkspaceRefPresentation({
+    itemById,
+    selectedOptionId,
+    actions: refActionByKind,
+    label: refLabel,
+    fromLabel: t("newWorkspace.refPicker.from"),
   });
 
   const handleForgeChangeRequestAutoAttach = useCallback(
@@ -2662,6 +2652,7 @@ export function NewWorkspaceScreen({
       dispatchPickerSelection({ type: "picker-selected", item });
       chatDraft.setAttachments(nextAttachments);
       setPickerOpen(false);
+      requestComposerFocus();
     },
     [chatDraft],
   );
@@ -2693,6 +2684,7 @@ export function NewWorkspaceScreen({
     (id: string) => {
       handleSelectHost(id);
       clearPickerSelectionForTargetChange(selectedServerId, id);
+      requestComposerFocus();
     },
     [clearPickerSelectionForTargetChange, handleSelectHost, selectedServerId],
   );
@@ -2705,6 +2697,7 @@ export function NewWorkspaceScreen({
       selectProjectOption(id);
       setProjectPickerOpen(false);
       clearPickerSelectionForTargetChange(selectedProjectOptionId, id);
+      requestComposerFocus();
 
       const targetProject = projectByOptionId.get(id);
       if (targetProject && targetProject.hosts.length > 0) {
@@ -2790,6 +2783,7 @@ export function NewWorkspaceScreen({
         setIsolation(id === "worktree" ? "worktree" : "local");
       }
       setIsolationPickerOpen(false);
+      requestComposerFocus();
     },
     [canSelectLocal, chooseExistingWorktree, existingWorktrees, setIsolation],
   );
@@ -2857,11 +2851,6 @@ export function NewWorkspaceScreen({
       if (isOccupiedNonGitProject) {
         throw new Error(t("newWorkspace.errors.nonGitProjectOccupied"));
       }
-      const explicitBranch = resolveValidatedExplicitBranchName({
-        showBranchInput,
-        rawValue: explicitBranchName,
-        invalidBranchError: t("newWorkspace.errors.invalidBranchName"),
-      });
       const connectedConnection = withConnectedConnection();
       const createsWorktree = effectiveIsolation === "worktree";
       const checkoutStatusForCreate = createsWorktree
@@ -2890,6 +2879,11 @@ export function NewWorkspaceScreen({
             return pickerItemToCheckoutRequest(resolvedBaseItem, resolvedAction);
           }, t)
         : undefined;
+      const usesExplicitBranch = createsWorktree && startsNewBranch(checkoutRequest);
+      const explicitBranch = usesExplicitBranch ? explicitBranchName.trim() : "";
+      if (explicitBranch && !isValidRenameBranchRef(explicitBranch)) {
+        throw new Error(t("newWorkspace.errors.invalidBranchName"));
+      }
       const normalizedWorkspace = await createMultiplicityWorkspace({
         connection: connectedConnection,
         isolation: effectiveIsolation,
@@ -2921,7 +2915,6 @@ export function NewWorkspaceScreen({
       selectedProject,
       selectedServerId,
       selectedSourceDirectory,
-      showBranchInput,
       t,
       withConnectedConnection,
       workingDirectory,
@@ -3144,6 +3137,7 @@ export function NewWorkspaceScreen({
   const formStack = useNewWorkspaceFormStack({
     isCompact,
     isPending,
+    onContextSelected: requestComposerFocus,
     project: {
       anchorRef: projectPickerAnchorRef,
       open: openProjectPicker,
@@ -3186,7 +3180,7 @@ export function NewWorkspaceScreen({
       anchorRef: pickerAnchorRef,
       open: openPicker,
       selectedSourceDirectory,
-      selectedItem,
+      selectedItem: displayRefItem,
       triggerLabel,
       options: visibleOptions,
       selectedOptionId,
