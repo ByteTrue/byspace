@@ -246,8 +246,6 @@ const metaChevron = <MetaChevron />;
 
 // Stable reference so the keyboard-action handler doesn't re-register each render.
 const PROJECT_PICK_ACTIONS: readonly KeyboardActionId[] = ["workspace.project.pick"];
-// A picker-trigger badge: 28px tall, the same height the compact form's spacer reserves, so
-// toggling Isolation to Local hides the Base row without shifting the form.
 const BADGE = "max-w-60 shrink overflow-hidden";
 // The badge's own padding is offset so the project icon lands on the title's left edge.
 const CENTERED_CONTENT_STYLE: CSSProperties = { paddingBottom: HEADER_INNER_HEIGHT + 24 };
@@ -2000,7 +1998,6 @@ interface NewWorkspaceFormStackInput {
 }
 
 interface HostControlProps {
-  showHostControl: boolean;
   desktopControlClassName?: string;
   host: FormPickerControl & {
     allHosts: HostProfile[];
@@ -2014,10 +2011,9 @@ interface HostControlProps {
   tooltipText: string;
 }
 
-function NewWorkspaceHostControl(props: HostControlProps): ReactElement | null {
+function NewWorkspaceHostControl(props: HostControlProps): ReactElement {
   const { t } = useTranslation();
   const {
-    showHostControl,
     desktopControlClassName,
     host,
     isPending,
@@ -2025,8 +2021,6 @@ function NewWorkspaceHostControl(props: HostControlProps): ReactElement | null {
     badgeClassName,
     tooltipText,
   } = props;
-
-  if (!showHostControl) return null;
 
   return (
     <div className={desktopControlClassName}>
@@ -2178,9 +2172,8 @@ function useNewWorkspaceFormStack(input: NewWorkspaceFormStackInput): ReactEleme
     </div>
   );
 
-  const hostControl = (
+  const hostControl = showHostControl ? (
     <NewWorkspaceHostControl
-      showHostControl={showHostControl}
       desktopControlClassName={desktopControlClassName}
       host={host}
       isPending={isPending}
@@ -2188,7 +2181,7 @@ function useNewWorkspaceFormStack(input: NewWorkspaceFormStackInput): ReactEleme
       badgeClassName={badgeClassName}
       tooltipText={t("newWorkspace.tooltips.host")}
     />
-  );
+  ) : null;
 
   const isolationControl = isolation.canCreateWorktree ? (
     <div className={desktopControlClassName}>
@@ -2307,7 +2300,16 @@ function useNewWorkspaceFormStack(input: NewWorkspaceFormStackInput): ReactEleme
     />
   );
 
+  const reservedControl = (
+    <Field aria-hidden="true" className="invisible">
+      <FieldLabel>{t("newWorkspace.fields.base")}</FieldLabel>
+      <Button size="lg" disabled tabIndex={-1}>
+        {t("newWorkspace.fields.base")}
+      </Button>
+    </Field>
+  );
   return renderNewWorkspaceFormStackLayout({
+    reservedControl,
     isCompact,
     projectControl,
     hostControl,
@@ -2318,6 +2320,7 @@ function useNewWorkspaceFormStack(input: NewWorkspaceFormStackInput): ReactEleme
 }
 
 function renderNewWorkspaceFormStackLayout(input: {
+  reservedControl: ReactElement;
   isCompact: boolean;
   projectControl: ReactElement;
   hostControl: ReactElement | null;
@@ -2333,8 +2336,8 @@ function renderNewWorkspaceFormStackLayout(input: {
       {input.baseControl ? <FormRow>{input.baseControl}</FormRow> : null}
       <FormRow>{input.launchControl}</FormRow>
       {/* Keep fixed stack height without separating the visible controls. */}
-      {input.isolationControl ? null : <div className="h-12" />}
-      {input.baseControl ? null : <div className="h-12" />}
+      {input.isolationControl ? null : input.reservedControl}
+      {input.baseControl ? null : input.reservedControl}
     </div>
   ) : (
     <div

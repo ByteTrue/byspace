@@ -139,7 +139,9 @@ test.describe("New workspace metadata row layout", () => {
     await expect(composer).toHaveValue("Keep this workspace draft");
   });
 
-  test("compact setup uses labeled full-width fields and header import", async ({ page }) => {
+  test("compact setup uses labeled full-width fields and header import", async ({
+    page,
+  }, testInfo) => {
     await gotoAppShell(page);
     await waitForSidebarHydration(page);
     await openNewWorkspaceComposer(page, {
@@ -150,9 +152,12 @@ test.describe("New workspace metadata row layout", () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(page.getByRole("heading", { name: "New workspace", exact: true })).toBeHidden();
     const projectField = page.getByTestId("new-workspace-project-picker-trigger");
-    const projectBox = await projectField.boundingBox();
-    expect(projectBox!.width).toBeGreaterThan(340);
-    expect(projectBox!.height).toBeGreaterThanOrEqual(32);
+    await expect(async () => {
+      const projectBox = await projectField.boundingBox();
+      expect(projectBox).not.toBeNull();
+      expect(projectBox!.width).toBeGreaterThan(340);
+      expect(projectBox!.height).toBeGreaterThanOrEqual(32);
+    }).toPass({ timeout: 5000 });
     const field = page.locator('[data-slot="field"]').filter({ has: projectField });
     await expect(field.getByText("Project", { exact: true })).toBeVisible();
     const importBox = await page.getByTestId("new-workspace-import-session").boundingBox();
@@ -160,6 +165,8 @@ test.describe("New workspace metadata row layout", () => {
     await page.getByTestId("new-workspace-import-session").click();
     await expect(page.getByTestId("import-session-sheet")).toBeVisible();
     await page.keyboard.press("Escape");
+    await expect(page.getByTestId("import-session-sheet")).toBeHidden();
+    await page.screenshot({ path: testInfo.outputPath("compact-new-workspace.png") });
   });
 
   test("long host and branch names stay inside the composer's right rail", async ({ page }) => {

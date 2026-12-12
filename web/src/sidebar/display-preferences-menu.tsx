@@ -391,7 +391,7 @@ export function SidebarDisplayPreferencesMenu() {
   const { t } = useTranslation();
   const preferences = useSidebarDisplayPreferences();
   const hosts = useHosts();
-  const { allProjects } = useSidebarModel();
+  const { allProjects, resolvedProjectFilters } = useSidebarModel();
   const { labels } = useWorkspaceLabelProjection();
   const [managerOpen, setManagerOpen] = useState(false);
   const openManager = useCallback(() => setManagerOpen(true), []);
@@ -400,6 +400,10 @@ export function SidebarDisplayPreferencesMenu() {
     () => allProjects.filter((project) => !isHomeProjectViewKey(project.viewKey)),
     [allProjects],
   );
+  const hasActiveFilters =
+    preferences.hostFilters.length > 0 ||
+    resolvedProjectFilters.length > 0 ||
+    hasActiveSidebarLabelFilter(preferences.labelFilter);
   const showHostFilter = hosts.length > 1;
   const showProjectFilter = nonHomeProjects.length > 1;
   const showLabelFilter = labels.length > 0 || hasActiveSidebarLabelFilter(preferences.labelFilter);
@@ -412,6 +416,7 @@ export function SidebarDisplayPreferencesMenu() {
             data-testid="sidebar-display-preferences-menu"
           >
             <Settings2 />
+            <FilterIndicator on={hasActiveFilters} />
           </SidebarIconButton>
         </DropdownMenuTrigger>
         <DropdownMenuContent
