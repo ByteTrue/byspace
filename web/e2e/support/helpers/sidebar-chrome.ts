@@ -25,7 +25,9 @@ const HEADER_NAV_TEST_IDS = new Set(["sidebar-global-new-workspace", "sidebar-se
  */
 export async function revealTopLevelNavItem(page: Page, testID: string): Promise<Locator> {
   const item = topLevelNavItem(page, testID);
-  if (HEADER_NAV_TEST_IDS.has(testID)) {
+  const isCompactHistory =
+    testID === "sidebar-sessions" && (page.viewportSize()?.width ?? 1280) < 768;
+  if (HEADER_NAV_TEST_IDS.has(testID) && !isCompactHistory) {
     await expect(item).toBeVisible({ timeout: 30_000 });
     return item;
   }

@@ -1,5 +1,5 @@
 import { CompactExplorerSidebarHost } from "@/app/compact-explorer-sidebar-host";
-import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { Outlet, useLocation } from "react-router";
 import { useStoreReady } from "@/app/_layout";
 import { CommandCenter } from "@/command-center/command-center";
@@ -83,11 +83,11 @@ export function AppChrome() {
   // As the Expo app's AppContainer: on a phone the page does not zoom (pinch, or iOS zooming into
   // a focused field).
   useCompactWebViewportZoomLock(isCompactLayout);
-  // Phone panels slide and follow the finger; on a desktop the runtime only reports the panel.
   return <AppChromeContent />;
 }
 
 function AppChromeContent() {
+  const sidebarScrollTop = useRef(0);
   const { pathname } = useLocation();
   const hosts = useHosts();
   const storeReady = useStoreReady();
@@ -210,7 +210,7 @@ function AppChromeContent() {
             {framed ? (
               <Sidebar data-testid="left-sidebar">
                 {chromeEnabled ? (
-                  <AppSidebar onImportSession={openImportSession} />
+                  <AppSidebar onImportSession={openImportSession} scrollTopRef={sidebarScrollTop} />
                 ) : (
                   <div ref={setSlotElement} className="flex min-h-0 flex-1 flex-col" />
                 )}

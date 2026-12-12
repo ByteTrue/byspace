@@ -7,6 +7,7 @@ import {
 } from "react";
 import type { ShortcutKey } from "@/utils/format-shortcut";
 import { Button } from "@/ui/button";
+import { useIsCompactFormFactor } from "@/constants/layout";
 import { Shortcut } from "@/widgets/shortcut";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/ui/tooltip";
 
@@ -25,6 +26,7 @@ export function SidebarIconButton({
   tooltipSide?: "top" | "bottom";
   children: ReactNode;
 }) {
+  const isCompact = useIsCompactFormFactor();
   const [tooltipOpen, setTooltipOpen] = useState(false);
   const [hovered, setHovered] = useState(false);
   // A menu this button opens covers the same spot; its tooltip stays away while the menu is up.
@@ -49,7 +51,7 @@ export function SidebarIconButton({
         <Button
           type="button"
           variant="ghost"
-          size="icon-sm"
+          size={isCompact ? "icon-lg" : "icon-sm"}
           aria-label={label}
           onPointerEnter={handlePointerEnter}
           onPointerLeave={handlePointerLeave}

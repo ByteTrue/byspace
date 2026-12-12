@@ -1,5 +1,7 @@
 import { useCallback, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
-import { Ellipsis, Server } from "lucide-react";
+import { Ellipsis, Server, X } from "lucide-react";
+import { Button } from "@/ui/button";
+import { SidebarDisplayPreferencesMenu } from "@/sidebar/display-preferences-menu";
 import { useTranslation } from "react-i18next";
 import { HostPicker } from "@/hosts/host-picker";
 import { openHostOverview } from "@/navigation/settings-navigation";
@@ -8,6 +10,7 @@ import { useHosts } from "@/runtime/host-runtime";
 import {
   SIDEBAR_NAV_TEST_IDS,
   useSidebarNavMenuEntries,
+  useSidebarHeaderNavEntries,
   type SidebarNavEntry,
 } from "@/sidebar-nav/use-sidebar-nav-entries";
 import { SidebarHelpMenu, SidebarHelpSubmenu } from "@/sidebar/help-menu";
@@ -74,7 +77,7 @@ function SidebarHostPicker({
   );
 }
 
-function SidebarHostsIconButton({
+export function SidebarHostsIconButton({
   label,
   onBeforeNavigate,
 }: {
@@ -247,6 +250,96 @@ function SidebarNavMoreMenu({
     >
       {dropdown}
     </SidebarHostPicker>
+  );
+}
+
+function CompactCreateButton({
+  entry,
+  onBeforeNavigate,
+}: {
+  entry: SidebarNavEntry;
+  onBeforeNavigate: () => void;
+}) {
+  const select = useCallback(() => {
+    onBeforeNavigate();
+    entry.onSelect?.();
+  }, [entry, onBeforeNavigate]);
+  const Icon = entry.icon;
+  return (
+    <Button
+      size="icon-lg"
+      className="ml-auto"
+      aria-label={entry.label}
+      onClick={select}
+      data-testid={SIDEBAR_NAV_TEST_IDS[entry.id]}
+    >
+      <Icon />
+    </Button>
+  );
+}
+
+export function CompactSidebarHeader({ onClose }: { onClose: () => void }) {
+  const { t } = useTranslation();
+  const entries = useSidebarNavMenuEntries();
+  const hosts = entries.find((entry) => entry.id === "hosts" && entry.compact);
+  return (
+    <div
+      className="flex shrink-0 items-center gap-2 border-b px-3 pt-[calc(env(safe-area-inset-top)+0.5rem)] pb-2"
+      data-testid="compact-sidebar-header"
+    >
+      <span className="min-w-0 flex-1 text-sm font-medium">BySpace</span>
+      <SidebarDisplayPreferencesMenu />
+      {hosts ? <SidebarHostsIconButton label={hosts.label} onBeforeNavigate={onClose} /> : null}
+      <Button
+        variant="ghost"
+        size="icon-lg"
+        onClick={onClose}
+        aria-label={t("sidebar.actions.closeSidebar")}
+        data-testid="sidebar-close"
+      >
+        <X />
+      </Button>
+    </div>
+  );
+}
+
+export function CompactSidebarFooter({
+  onBeforeNavigate,
+  onImportSession,
+}: {
+  onBeforeNavigate: () => void;
+  onImportSession: () => void;
+}) {
+  const entries = useSidebarNavMenuEntries({ onImportSession });
+  const header = useSidebarHeaderNavEntries();
+  const { primary, more } = useMemo(() => {
+    const directEntries = entries
+      .filter((entry) => entry.compact && entry.id !== "hosts")
+      .slice(0, 3);
+    const primaryIds = new Set(directEntries.map((entry) => entry.id));
+    const overflowEntries = entries.filter(
+      (entry) => !primaryIds.has(entry.id) && !(entry.id === "hosts" && entry.compact),
+    );
+    const history = header.find((entry) => entry.id === "history");
+    if (history) overflowEntries.unshift(history);
+    return { primary: directEntries, more: overflowEntries };
+  }, [entries, header]);
+  const create = header.find((entry) => entry.id === "new-workspace");
+  return (
+    <div
+      className="shrink-0 border-t px-3 pt-2 pb-[calc(env(safe-area-inset-bottom)+0.5rem)]"
+      data-testid="compact-sidebar-footer"
+    >
+      <div className="flex items-center gap-2" data-testid="sidebar-nav-rows">
+        {primary.map((entry) => (
+          <NavCompactIcon key={entry.id} entry={entry} onBeforeNavigate={onBeforeNavigate} />
+        ))}
+        {more.length > 0 ? (
+          <SidebarNavMoreMenu entries={more} onBeforeNavigate={onBeforeNavigate} />
+        ) : null}
+        {create ? <CompactCreateButton entry={create} onBeforeNavigate={onBeforeNavigate} /> : null}
+      </div>
+    </div>
   );
 }
 
