@@ -516,20 +516,25 @@ func (s *Server) startWorkspaceScript(ctx context.Context, workspaceID, name str
 	// A real PTY, not a bare exec.Cmd: the client shows the script's output in a terminal tab
 	// and attaches by terminalId, and a script the user cannot watch is a script they cannot
 	// debug. The tab also survives the script exiting, so a failure is still readable afterwards.
-	sess, startErr := terminal.StartSession(terminal.StartOptions{
-		ID:          termID,
-		Name:        name,
-		Cwd:         cwd,
-		WorkspaceID: workspaceID,
-		Command:     invocation.Shell,
-		Args:        invocation.Args,
-		Env:         env,
-		// Activity travels inside terminals_changed, the payload the client already replaces
-		// its terminal list from.
-		OnActivityChange: func(_, _ string) {
-			s.broadcastTerminalsChanged(cwd, workspaceID)
-		},
-	})
+	// ConPTY resolves a bare executable against Cwd instead of PATH.
+	scriptShell, startErr := exec.LookPath(invocation.Shell)
+	var sess *terminal.Session
+	if startErr == nil {
+		sess, startErr = terminal.StartSession(terminal.StartOptions{
+			ID:          termID,
+			Name:        name,
+			Cwd:         cwd,
+			WorkspaceID: workspaceID,
+			Command:     scriptShell,
+			Args:        invocation.Args,
+			Env:         env,
+			// Activity travels inside terminals_changed, the payload the client already replaces
+			// its terminal list from.
+			OnActivityChange: func(_, _ string) {
+				s.broadcastTerminalsChanged(cwd, workspaceID)
+			},
+		})
+	}
 	if startErr != nil {
 		s.mu.Lock()
 		entry.Status = "failed"

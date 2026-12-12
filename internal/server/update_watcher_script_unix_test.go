@@ -15,10 +15,6 @@ import (
 	"github.com/ByteTrue/byspace/internal/store"
 )
 
-// Workspace scripts cannot start on Windows: the pinned go-pty resolves a bare shell name against
-// the script's directory, so the PowerShell invocation is never found. Until that is fixed the
-// running-script clause of the busy definition is exercised on the platforms where a script runs.
-
 // seedScriptWorkspace stores a workspace whose byspace.json defines one long-running, silent
 // script.
 func seedScriptWorkspace(t *testing.T, srv *Server) string {
