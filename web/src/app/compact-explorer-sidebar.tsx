@@ -75,7 +75,7 @@ export function CompactExplorerSidebar({
           showCloseButton={false}
           aria-describedby={undefined}
           className={cn(
-            "gap-0 pt-[calc(env(safe-area-inset-top)+8px)] text-sm",
+            "gap-0 pt-[calc(env(safe-area-inset-top)+8px)] text-sm data-[side=right]:w-full data-[side=right]:sm:max-w-none",
             // As the Expo app: the bottom inset here, except on a repository's Changes tab, whose
             // commits section pads itself (shouldUseCompactExplorerKeyboardPadding).
             shouldUseCompactExplorerKeyboardPadding({ isGit, explorerTab }) &&
