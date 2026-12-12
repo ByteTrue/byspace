@@ -22,7 +22,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useRouter, type Href } from "@/platform/navigation";
 import * as Clipboard from "@/platform/clipboard";
 import { useTranslation } from "react-i18next";
-import { ChevronDown } from "lucide-react";
+import { PanelsTopLeft, Plus, Terminal, X } from "lucide-react";
 import invariant from "tiny-invariant";
 import { SidebarMenuToggle } from "@/components/headers/menu-header";
 import { ScreenHeader } from "@/components/headers/screen-header";
@@ -31,13 +31,21 @@ import { HostBadge } from "@/hosts/host-badge";
 import { resolveHostBadgeWithoutProjectContext } from "@/hosts/appearance";
 import { useHostBadges } from "@/hosts/use-host-badges";
 import { useLocalDaemonServerId, useLocalDaemonServerIdState } from "@/hooks/use-is-local-daemon";
-import { Combobox, type ComboboxOption } from "@/widgets/combobox";
+import { AdaptiveModalSheet } from "@/widgets/adaptive-modal-sheet";
 import type { ShortcutKey } from "@/utils/format-shortcut";
 import { SplitContainer } from "@/screens/workspace/split-container";
 import { RetainedPanel } from "@/widgets/retained-panel";
 import { WorkspaceActions } from "@/git/workspace-actions";
 import { WorkspaceOpenInEditorButton } from "@/workspace/open-in-editor/button";
-import { WorkspaceScriptsButton } from "@/screens/workspace/workspace-scripts-button";
+import {
+  WorkspaceScriptsButton,
+  useWorkspaceScriptsContent,
+  type WorkspaceScriptControls,
+} from "@/screens/workspace/workspace-scripts-button";
+import {
+  useCompactWorkspaceActionQueue,
+  type CompactWorkspaceActionQueue,
+} from "@/screens/workspace/compact-action-queue";
 import { ImportSessionSheet } from "@/components/import-session-sheet";
 import { useNavigateToImportedAgent } from "@/hooks/use-import-session";
 import { useToast } from "@/contexts/toast-context";
@@ -112,7 +120,6 @@ import { resolveWorkspaceRouteId } from "@/utils/workspace-identity";
 import { useOpenAgentTabLabels } from "@/subagents/use-open-agent-tab-labels";
 import {
   WorkspaceTabPresentationResolver,
-  WorkspaceTabIcon,
   WorkspaceTabOptionRow,
   type WorkspaceTabPresentation,
 } from "@/screens/workspace/workspace-tab-presentation";
@@ -181,7 +188,6 @@ import {
 } from "@/panels/panel-instance-attributes";
 import { findAdjacentPane } from "@/screens/workspace/split-navigation";
 import { supportsDesktopPaneSplits, useIsCompactFormFactor } from "@/constants/layout";
-import type { SurfaceBackdrop } from "@/styles/surface-backdrop";
 import { buildHostRootRoute, buildSettingsHostRoute } from "@/utils/host-routes";
 import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
 import { useWorkspaceTerminals } from "@/screens/workspace/terminals/use-workspace-terminals";
@@ -268,114 +274,15 @@ function decodeSegment(value: string): string {
   }
 }
 
-function getFallbackTabOptionLabel(
-  tab: WorkspaceTabDescriptor,
-  labels: {
-    newTab: string;
-    newAgent: string;
-    setup: string;
-    terminal: string;
-    browser: string;
-    agent: string;
-    changes: string;
-    files: string;
-    pullRequest: string;
-  },
-): string {
-  if (tab.target.kind === "new_tab") {
-    return labels.newTab;
-  }
-  if (tab.target.kind === "draft") {
-    return labels.newAgent;
-  }
-  if (tab.target.kind === "setup") {
-    return labels.setup;
-  }
-  if (tab.target.kind === "terminal") {
-    return labels.terminal;
-  }
-  if (tab.target.kind === "browser") {
-    return labels.browser;
-  }
-  if (tab.target.kind === "file") {
-    return tab.target.path.split("/").findLast(Boolean) ?? tab.target.path;
-  }
-  if (tab.target.kind === "working_diff" || tab.target.kind === "changes_tree") {
-    return labels.changes;
-  }
-  if (tab.target.kind === "files") {
-    return labels.files;
-  }
-  if (tab.target.kind === "pull_request") {
-    return labels.pullRequest;
-  }
-  if (tab.target.kind === "commit_diff") {
-    return tab.target.sha.slice(0, 7);
-  }
-  return labels.agent;
-}
-
-function getFallbackTabOptionDescription(
-  tab: WorkspaceTabDescriptor,
-  labels: {
-    newTab: string;
-    newAgent: string;
-    workspaceSetup: string;
-    agent: string;
-    terminal: string;
-    browser: string;
-    changes: string;
-    files: string;
-    pullRequest: string;
-  },
-): string {
-  if (tab.target.kind === "new_tab") {
-    return labels.newTab;
-  }
-  if (tab.target.kind === "draft") {
-    return labels.newAgent;
-  }
-  if (tab.target.kind === "setup") {
-    return labels.workspaceSetup;
-  }
-  if (tab.target.kind === "agent") {
-    return labels.agent;
-  }
-  if (tab.target.kind === "terminal") {
-    return labels.terminal;
-  }
-  if (tab.target.kind === "browser") {
-    return labels.browser;
-  }
-  if (tab.target.kind === "provider_subagent") {
-    return labels.agent;
-  }
-  if (tab.target.kind === "commit_diff") {
-    return tab.target.sha.slice(0, 7);
-  }
-  if (tab.target.kind === "working_diff" || tab.target.kind === "changes_tree") {
-    return labels.changes;
-  }
-  if (tab.target.kind === "files") {
-    return labels.files;
-  }
-  if (tab.target.kind === "pull_request") {
-    return labels.pullRequest;
-  }
-  if (tab.target.kind === "plugin") {
-    return tab.target.panelId;
-  }
-  return tab.target.path;
-}
-
 interface MobileWorkspaceTabSwitcherProps {
+  actionQueue: CompactWorkspaceActionQueue;
   tabs: WorkspaceTabDescriptor[];
   activeTabKey: string;
-  activeTab: WorkspaceTabDescriptor | null;
-  tabSwitcherOptions: ComboboxOption[];
-  tabByKey: Map<string, WorkspaceTabDescriptor>;
   normalizedServerId: string;
   normalizedWorkspaceId: string;
+  createTerminalDisabled: boolean;
+  onCreateDraftTab: () => void;
+  onCreateTerminal: () => void;
   onSelectSwitcherTab: (key: string) => void;
   onCopyResumeCommand: (agentId: string) => Promise<void> | void;
   onCopyAgentId: (agentId: string) => Promise<void> | void;
@@ -387,66 +294,6 @@ interface MobileWorkspaceTabSwitcherProps {
   onCloseTabsAbove: (tabId: string) => Promise<void> | void;
   onCloseTabsBelow: (tabId: string) => Promise<void> | void;
   onCloseOtherTabs: (tabId: string) => Promise<void> | void;
-}
-
-function MobileActiveTabTrigger({
-  activeTab,
-  normalizedServerId,
-  normalizedWorkspaceId,
-  backdrop,
-}: {
-  activeTab: WorkspaceTabDescriptor | null;
-  normalizedServerId: string;
-  normalizedWorkspaceId: string;
-  backdrop: SurfaceBackdrop;
-}) {
-  if (!activeTab) {
-    return null;
-  }
-
-  return (
-    <ResolvedMobileActiveTabTrigger
-      activeTab={activeTab}
-      normalizedServerId={normalizedServerId}
-      normalizedWorkspaceId={normalizedWorkspaceId}
-      backdrop={backdrop}
-    />
-  );
-}
-
-function ResolvedMobileActiveTabTrigger({
-  activeTab,
-  normalizedServerId,
-  normalizedWorkspaceId,
-  backdrop,
-}: {
-  activeTab: WorkspaceTabDescriptor;
-  normalizedServerId: string;
-  normalizedWorkspaceId: string;
-  backdrop: SurfaceBackdrop;
-}) {
-  const { t } = useTranslation();
-  return (
-    <WorkspaceTabPresentationResolver
-      tab={activeTab}
-      serverId={normalizedServerId}
-      workspaceId={normalizedWorkspaceId}
-    >
-      {(presentation) => (
-        <>
-          <span className="shrink-0" data-testid="workspace-active-tab-icon">
-            <WorkspaceTabIcon presentation={presentation} active backdrop={backdrop} />
-          </span>
-
-          <span className="min-w-0 flex-1 truncate text-sm leading-[normal] text-foreground">
-            {presentation.titleState === "loading"
-              ? t("workspace.tabs.loading")
-              : presentation.label}
-          </span>
-        </>
-      )}
-    </WorkspaceTabPresentationResolver>
-  );
 }
 
 function WorkspaceDocumentTitleEffect({
@@ -478,6 +325,7 @@ function MobileWorkspaceTabOption({
   normalizedServerId,
   normalizedWorkspaceId,
   selected,
+  onSelect,
   onCopyResumeCommand,
   onCopyAgentId,
   onCopyTerminalId,
@@ -495,6 +343,7 @@ function MobileWorkspaceTabOption({
   normalizedServerId: string;
   normalizedWorkspaceId: string;
   selected: boolean;
+  onSelect: (key: string) => void;
   onCopyResumeCommand: (agentId: string) => Promise<void> | void;
   onCopyAgentId: (agentId: string) => Promise<void> | void;
   onCopyTerminalId: (terminalId: string) => Promise<void> | void;
@@ -551,41 +400,28 @@ function MobileWorkspaceTabOption({
     labels: tabMenuLabels,
   });
 
-  const fallbackLabels = useMemo(
-    () => ({
-      newTab: t("workspace.tabs.actions.newTab"),
-      newAgent: t("workspace.tabs.fallback.newAgent"),
-      setup: t("workspace.tabs.fallback.setup"),
-      terminal: t("workspace.tabs.fallback.terminal"),
-      browser: t("workspace.tabs.fallback.browser"),
-      agent: t("workspace.tabs.fallback.agent"),
-      changes: t("panels.diff.changesLabel"),
-      files: t("panels.files.label"),
-      pullRequest: t("panels.pullRequest.label"),
-    }),
-    [t],
-  );
-  const fallbackLabel = getFallbackTabOptionLabel(tab, fallbackLabels);
-  const trailingAccessory = useMemo(
-    () => (
-      <MobileTabTrailingAccessory
-        menuTestIDBase={menuTestIDBase}
-        presentationLabel={fallbackLabel}
-        menuEntries={menuEntries}
-      />
-    ),
-    [menuTestIDBase, fallbackLabel, menuEntries],
-  );
-
+  const handleSelect = useCallback(() => onSelect(tab.key), [onSelect, tab.key]);
   const renderPresentation = useCallback(
     (presentation: WorkspaceTabPresentation) => (
-      <WorkspaceTabOptionRow
-        presentation={presentation}
-        selected={selected}
-        trailingAccessory={trailingAccessory}
-      />
+      <li className="flex min-w-0 items-center gap-1">
+        <Button
+          variant="ghost"
+          className="min-w-0 flex-1 justify-start text-left"
+          aria-pressed={selected}
+          aria-label={presentation.label}
+          title={presentation.tooltip}
+          onClick={handleSelect}
+        >
+          <WorkspaceTabOptionRow presentation={presentation} selected={selected} />
+        </Button>
+        <MobileTabTrailingAccessory
+          menuTestIDBase={menuTestIDBase}
+          presentationLabel={presentation.label}
+          menuEntries={menuEntries}
+        />
+      </li>
     ),
-    [selected, trailingAccessory],
+    [handleSelect, selected, menuTestIDBase, menuEntries],
   );
 
   return (
@@ -600,13 +436,14 @@ function MobileWorkspaceTabOption({
 }
 
 const MobileWorkspaceTabSwitcher = memo(function MobileWorkspaceTabSwitcher({
+  actionQueue,
   tabs,
   activeTabKey,
-  activeTab,
-  tabSwitcherOptions,
-  tabByKey,
   normalizedServerId,
   normalizedWorkspaceId,
+  createTerminalDisabled,
+  onCreateDraftTab,
+  onCreateTerminal,
   onSelectSwitcherTab,
   onCopyResumeCommand,
   onCopyAgentId,
@@ -621,105 +458,115 @@ const MobileWorkspaceTabSwitcher = memo(function MobileWorkspaceTabSwitcher({
 }: MobileWorkspaceTabSwitcherProps) {
   const { t } = useTranslation();
   const [isOpen, setIsOpen] = useState(false);
-  const anchorRef = useRef<HTMLButtonElement>(null);
-  const tabIndexByKey = useMemo(() => {
-    const map = new Map<string, number>();
-    tabs.forEach((tab, index) => {
-      map.set(tab.key, index);
-    });
-    return map;
-  }, [tabs]);
-
-  const handleOpenSwitcher = useCallback(() => {
+  const title = t("workspace.tabs.switcher.workspaceTabs");
+  const handleOpen = useCallback(() => {
     blurActiveElement();
     setIsOpen(true);
   }, []);
-
-  const renderTabOption = useCallback(
-    ({ option, selected }: { option: ComboboxOption; selected: boolean }) => {
-      const tab = tabByKey.get(option.id);
-      if (!tab) {
-        return <div />;
-      }
-      const tabIndex = tabIndexByKey.get(tab.key) ?? -1;
-      if (tabIndex < 0) {
-        return <div />;
-      }
-      return (
-        <MobileWorkspaceTabOption
-          tab={tab}
-          tabIndex={tabIndex}
-          tabCount={tabs.length}
-          normalizedServerId={normalizedServerId}
-          normalizedWorkspaceId={normalizedWorkspaceId}
-          selected={selected}
-          onCopyResumeCommand={onCopyResumeCommand}
-          onCopyAgentId={onCopyAgentId}
-          onCopyTerminalId={onCopyTerminalId}
-          onCopyFilePath={onCopyFilePath}
-          onReloadAgent={onReloadAgent}
-          onRenameTab={onRenameTab}
-          onCloseTab={onCloseTab}
-          onCloseTabsAbove={onCloseTabsAbove}
-          onCloseTabsBelow={onCloseTabsBelow}
-          onCloseOtherTabs={onCloseOtherTabs}
-        />
-      );
+  const handleClose = useCallback(() => {
+    actionQueue.cancel();
+    setIsOpen(false);
+  }, [actionQueue]);
+  const handleSelect = useCallback(
+    (key: string) => {
+      actionQueue.enqueue(() => onSelectSwitcherTab(key));
+      setIsOpen(false);
     },
-    [
-      tabByKey,
-      tabIndexByKey,
-      tabs.length,
-      normalizedServerId,
-      normalizedWorkspaceId,
-      onCopyResumeCommand,
-      onCopyAgentId,
-      onCopyTerminalId,
-      onCopyFilePath,
-      onReloadAgent,
-      onRenameTab,
-      onCloseTab,
-      onCloseTabsAbove,
-      onCloseTabsBelow,
-      onCloseOtherTabs,
-    ],
+    [actionQueue, onSelectSwitcherTab],
+  );
+  const handleCreateDraft = useCallback(() => {
+    actionQueue.enqueue(onCreateDraftTab);
+    setIsOpen(false);
+  }, [actionQueue, onCreateDraftTab]);
+  const handleCreateTerminal = useCallback(() => {
+    if (createTerminalDisabled) return;
+    actionQueue.enqueue(onCreateTerminal);
+    setIsOpen(false);
+  }, [actionQueue, createTerminalDisabled, onCreateTerminal]);
+  const header = useMemo(
+    () => ({
+      title,
+      actions: (
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label={t("common.actions.close")}
+          onClick={handleClose}
+        >
+          <X />
+        </Button>
+      ),
+    }),
+    [handleClose, t, title],
   );
 
-  // The phone switcher is the Expo app's Combobox, which is a bottom sheet on compact layouts.
   return (
-    <div className="flex items-center border-b bg-background" data-testid="workspace-tabs-row">
+    <>
       <Button
-        ref={anchorRef}
         type="button"
         variant="ghost"
+        size="lg"
         data-testid="workspace-tab-switcher-trigger"
         aria-label={t("workspace.tabs.switcher.trigger", { count: tabs.length })}
-        className="m-1 min-w-0 shrink justify-start"
-        onClick={handleOpenSwitcher}
+        aria-haspopup="dialog"
+        aria-expanded={isOpen}
+        onClick={handleOpen}
       >
-        <span className="flex min-w-0 flex-1 items-center gap-1">
-          <MobileActiveTabTrigger
-            activeTab={activeTab}
-            normalizedServerId={normalizedServerId}
-            normalizedWorkspaceId={normalizedWorkspaceId}
-            backdrop="surface0"
-          />
-        </span>
-        <ChevronDown data-icon="inline-end" />
+        <PanelsTopLeft data-icon="inline-start" />
+        {tabs.length}
       </Button>
-      <Combobox
-        options={tabSwitcherOptions}
-        value={activeTabKey}
-        onSelect={onSelectSwitcherTab}
-        searchable={false}
-        title={t("workspace.tabs.switcher.title")}
-        searchPlaceholder={t("workspace.tabs.switcher.searchPlaceholder")}
-        open={isOpen}
-        onOpenChange={setIsOpen}
-        anchorRef={anchorRef}
-        renderOption={renderTabOption}
-      />
-    </div>
+      <AdaptiveModalSheet
+        header={header}
+        visible={isOpen}
+        onClose={handleClose}
+        onDismiss={actionQueue.complete}
+        testID="workspace-tabs-sheet"
+        scrollable={false}
+        footerClassName="flex-row *:flex-1"
+        footer={
+          <>
+            <Button variant="secondary" size="lg" onClick={handleCreateDraft}>
+              <Plus data-icon="inline-start" />
+              {t("workspace.tabs.actions.newAgent")}
+            </Button>
+            <Button
+              variant="secondary"
+              size="lg"
+              disabled={createTerminalDisabled}
+              onClick={handleCreateTerminal}
+            >
+              <Terminal data-icon="inline-start" />
+              {t("workspace.tabs.actions.newTerminal")}
+            </Button>
+          </>
+        }
+      >
+        <ul className="min-h-0 flex-1 overflow-y-auto" aria-label={title}>
+          {tabs.map((tab, index) => (
+            <MobileWorkspaceTabOption
+              key={tab.key}
+              tab={tab}
+              tabIndex={index}
+              tabCount={tabs.length}
+              normalizedServerId={normalizedServerId}
+              normalizedWorkspaceId={normalizedWorkspaceId}
+              selected={tab.key === activeTabKey}
+              onSelect={handleSelect}
+              onCopyResumeCommand={onCopyResumeCommand}
+              onCopyAgentId={onCopyAgentId}
+              onCopyTerminalId={onCopyTerminalId}
+              onCopyFilePath={onCopyFilePath}
+              onReloadAgent={onReloadAgent}
+              onRenameTab={onRenameTab}
+              onCloseTab={onCloseTab}
+              onCloseTabsAbove={onCloseTabsAbove}
+              onCloseTabsBelow={onCloseTabsBelow}
+              onCloseOtherTabs={onCloseOtherTabs}
+            />
+          ))}
+        </ul>
+      </AdaptiveModalSheet>
+    </>
   );
 });
 
@@ -900,6 +747,8 @@ function WorkspaceHeaderProjectRow({
 }
 
 interface WorkspaceHeaderTitleBarProps {
+  actionQueue: CompactWorkspaceActionQueue;
+  scriptControls: WorkspaceScriptControls;
   isLoading: boolean;
   title: string;
   subtitle: string;
@@ -907,24 +756,19 @@ interface WorkspaceHeaderTitleBarProps {
   currentBranchName: string | null;
   normalizedServerId: string;
   normalizedWorkspaceId: string;
-  workspaceScripts: WorkspaceDescriptor["scripts"];
-  liveTerminalIds: string[];
   showWorkspaceSetup: boolean;
   isMobile: boolean;
-  createTerminalDisabled: boolean;
   importAgentDisabled: boolean;
   copyPathDisabled: boolean;
-  onCreateDraftTab: () => void;
-  onCreateTerminal: () => void;
   onOpenImportSheet: () => void;
   onCopyWorkspacePath: () => void;
   onCopyBranchName: () => void;
   onOpenSetupTab: () => void;
-  onScriptTerminalStarted: (terminalId: string) => void;
-  onViewScriptTerminal: (terminalId: string) => void;
 }
 
 function WorkspaceHeaderTitleBar({
+  actionQueue,
+  scriptControls,
   isLoading,
   title,
   subtitle,
@@ -932,21 +776,14 @@ function WorkspaceHeaderTitleBar({
   currentBranchName,
   normalizedServerId,
   normalizedWorkspaceId,
-  workspaceScripts,
-  liveTerminalIds,
   showWorkspaceSetup,
   isMobile,
-  createTerminalDisabled,
   importAgentDisabled,
   copyPathDisabled,
-  onCreateDraftTab,
-  onCreateTerminal,
   onOpenImportSheet,
   onCopyWorkspacePath,
   onCopyBranchName,
   onOpenSetupTab,
-  onScriptTerminalStarted,
-  onViewScriptTerminal,
 }: WorkspaceHeaderTitleBarProps) {
   return (
     <div className="flex min-w-0 flex-1 shrink items-center gap-1 overflow-hidden md:gap-2">
@@ -967,13 +804,14 @@ function WorkspaceHeaderTitleBar({
       <div className="flex items-center md:gap-2">
         {isMobile ? (
           <WorkspaceHeaderMenuMobile
+            actionQueue={actionQueue}
+            scriptControls={scriptControls}
+            normalizedServerId={normalizedServerId}
+            normalizedWorkspaceId={normalizedWorkspaceId}
             currentBranchName={currentBranchName}
             showWorkspaceSetup={showWorkspaceSetup}
-            createTerminalDisabled={createTerminalDisabled}
             importAgentDisabled={importAgentDisabled}
             copyPathDisabled={copyPathDisabled}
-            onCreateDraftTab={onCreateDraftTab}
-            onCreateTerminal={onCreateTerminal}
             onOpenImportSheet={onOpenImportSheet}
             onCopyWorkspacePath={onCopyWorkspacePath}
             onCopyBranchName={onCopyBranchName}
@@ -991,18 +829,6 @@ function WorkspaceHeaderTitleBar({
             onOpenSetupTab={onOpenSetupTab}
           />
         )}
-        {isMobile && workspaceScripts.length > 0 ? (
-          <WorkspaceScriptsButton
-            serverId={normalizedServerId}
-            workspaceId={normalizedWorkspaceId}
-            scripts={workspaceScripts}
-            liveTerminalIds={liveTerminalIds}
-            onScriptTerminalStarted={onScriptTerminalStarted}
-            onViewTerminal={onViewScriptTerminal}
-            hideLabels
-            presentation="ghost"
-          />
-        ) : null}
       </div>
     </div>
   );
@@ -1498,6 +1324,11 @@ function WorkspaceScreenContent({
     () => resolveWorkspaceRouteId({ routeWorkspaceId: workspaceId }) ?? "",
     [workspaceId],
   );
+  const compactActionQueue = useCompactWorkspaceActionQueue({
+    isMobile,
+    serverId: normalizedServerId,
+    workspaceId: normalizedWorkspaceId,
+  });
   const workspaceDescriptor = useWorkspace(normalizedServerId, normalizedWorkspaceId);
   useEffect(() => {
     if (!normalizedServerId || !normalizedWorkspaceId || workspaceDescriptor) return;
@@ -1657,6 +1488,14 @@ function WorkspaceScreenContent({
     onWorkspacePathUnavailable: handleWorkspacePathUnavailable,
     onTerminalCreateQueued: handleTerminalCreateQueued,
     onTerminalCreateFailed: handleTerminalCreateFailed,
+  });
+  const scriptControls = useWorkspaceScriptsContent({
+    serverId: normalizedServerId,
+    workspaceId: normalizedWorkspaceId,
+    scripts: workspaceScripts,
+    liveTerminalIds,
+    onScriptTerminalStarted: handleScriptTerminalStarted,
+    onViewTerminal: handleViewScriptTerminal,
   });
   const { archiveAgent } = useArchiveAgent();
 
@@ -2211,14 +2050,6 @@ function WorkspaceScreenContent({
       terminalsQueryKey,
     });
 
-  const tabByKey = useMemo(() => {
-    const map = new Map<string, WorkspaceTabDescriptor>();
-    for (const tab of tabs) {
-      map.set(tab.key, tab);
-    }
-    return map;
-  }, [tabs]);
-
   const allTabDescriptorsById = useMemo(() => {
     const map = new Map<string, WorkspaceTabDescriptor>();
     for (const tab of uiTabs) {
@@ -2264,32 +2095,6 @@ function WorkspaceScreenContent({
     : t("workspace.tabs.explorerSidebar.open");
 
   const activeTabKey = useMemo(() => activeTabId ?? "", [activeTabId]);
-  const tabFallbackLabels = useMemo(
-    () => ({
-      newTab: t("workspace.tabs.actions.newTab"),
-      newAgent: t("workspace.tabs.fallback.newAgent"),
-      setup: t("workspace.tabs.fallback.setup"),
-      workspaceSetup: t("workspace.tabs.fallback.workspaceSetup"),
-      terminal: t("workspace.tabs.fallback.terminal"),
-      browser: t("workspace.tabs.fallback.browser"),
-      agent: t("workspace.tabs.fallback.agent"),
-      changes: t("panels.diff.changesLabel"),
-      files: t("panels.files.label"),
-      pullRequest: t("panels.pullRequest.label"),
-    }),
-    [t],
-  );
-
-  const tabSwitcherOptions = useMemo(
-    () =>
-      tabs.map((tab) => ({
-        id: tab.key,
-        label: getFallbackTabOptionLabel(tab, tabFallbackLabels),
-        description: getFallbackTabOptionDescription(tab, tabFallbackLabels),
-      })),
-    [tabFallbackLabels, tabs],
-  );
-
   const handleCreateDraftTab = useCallback(
     (input?: { paneId?: string }) => {
       openWorkspaceDraftTab({ paneId: input?.paneId });
@@ -3628,17 +3433,7 @@ function WorkspaceScreenContent({
       <div className="flex items-center gap-1">
         {/* Header actions are 28px (shadcn's sm / icon-sm) inside a 36px bar. */}
         {!isMobile && workspaceDescriptor && workspaceDescriptor.scripts.length > 0 ? (
-          <WorkspaceScriptsButton
-            serverId={normalizedServerId}
-            workspaceId={normalizedWorkspaceId}
-            scripts={workspaceDescriptor.scripts}
-            liveTerminalIds={liveTerminalIds}
-            size="sm"
-            ghost
-            onScriptTerminalStarted={handleScriptTerminalStarted}
-            onViewTerminal={handleViewScriptTerminal}
-            hideLabels
-          />
+          <WorkspaceScriptsButton controls={scriptControls} size="sm" ghost hideLabels />
         ) : null}
         {!isMobile && workspaceDirectory ? (
           <WorkspaceOpenInEditorButton
@@ -3683,13 +3478,10 @@ function WorkspaceScreenContent({
     [
       isMobile,
       workspaceDescriptor,
+      scriptControls,
       normalizedServerId,
-      normalizedWorkspaceId,
       workspaceDirectory,
       activeFileLocation,
-      liveTerminalIds,
-      handleScriptTerminalStarted,
-      handleViewScriptTerminal,
       handleToggleExplorerSidebar,
       explorerSidebarToggleLabel,
       explorerSidebarToggleAccessibilityState,
@@ -3749,6 +3541,8 @@ function WorkspaceScreenContent({
             <>
               <SidebarMenuToggle />
               <WorkspaceHeaderTitleBar
+                actionQueue={compactActionQueue}
+                scriptControls={scriptControls}
                 isLoading={isWorkspaceHeaderLoading}
                 title={workspaceHeaderTitle}
                 subtitle={workspaceHeaderSubtitle}
@@ -3756,29 +3550,52 @@ function WorkspaceScreenContent({
                 currentBranchName={currentBranchName}
                 normalizedServerId={normalizedServerId}
                 normalizedWorkspaceId={normalizedWorkspaceId}
-                workspaceScripts={workspaceScripts}
-                liveTerminalIds={liveTerminalIds}
                 showWorkspaceSetup={showWorkspaceSetup}
                 isMobile={isMobile}
-                createTerminalDisabled={createTerminalDisabled}
                 importAgentDisabled={!canOpenImportSheet}
                 copyPathDisabled={!workspaceDirectory}
-                onCreateDraftTab={handleCreateDraftTab}
-                onCreateTerminal={handleCreateTerminal}
                 onOpenImportSheet={openImportSheet}
                 onCopyWorkspacePath={handleCopyWorkspacePath}
                 onCopyBranchName={handleCopyBranchName}
                 onOpenSetupTab={handleOpenSetupTab}
-                onScriptTerminalStarted={handleScriptTerminalStarted}
-                onViewScriptTerminal={handleViewScriptTerminal}
               />
             </>
           }
-          right={headerRight}
+          right={
+            <>
+              {isMobile ? (
+                <MobileWorkspaceTabSwitcher
+                  actionQueue={compactActionQueue}
+                  key={persistenceKey}
+                  tabs={tabs}
+                  createTerminalDisabled={createTerminalDisabled}
+                  onCreateDraftTab={handleCreateDraftTab}
+                  onCreateTerminal={handleCreateTerminal}
+                  activeTabKey={activeTabKey}
+                  normalizedServerId={normalizedServerId}
+                  normalizedWorkspaceId={normalizedWorkspaceId}
+                  onSelectSwitcherTab={handleSelectSwitcherTab}
+                  onCopyResumeCommand={handleCopyResumeCommand}
+                  onCopyAgentId={handleCopyAgentId}
+                  onCopyTerminalId={handleCopyTerminalId}
+                  onCopyFilePath={handleCopyFilePath}
+                  onReloadAgent={handleReloadAgent}
+                  onRenameTab={handleRenameTab}
+                  onCloseTab={handleCloseTabById}
+                  onCloseTabsAbove={handleCloseTabsToLeft}
+                  onCloseTabsBelow={handleCloseTabsToRight}
+                  onCloseOtherTabs={handleCloseOtherTabs}
+                />
+              ) : null}
+              {headerRight}
+            </>
+          }
         />
       ) : null,
     [
       canOpenImportSheet,
+      compactActionQueue,
+      scriptControls,
       createTerminalDisabled,
       currentBranchName,
       handleCopyBranchName,
@@ -3786,12 +3603,23 @@ function WorkspaceScreenContent({
       handleCreateDraftTab,
       handleCreateTerminal,
       handleOpenSetupTab,
-      handleScriptTerminalStarted,
-      handleViewScriptTerminal,
       headerRight,
+      tabs,
+      activeTabKey,
+      persistenceKey,
+      handleSelectSwitcherTab,
+      handleCopyResumeCommand,
+      handleCopyAgentId,
+      handleCopyTerminalId,
+      handleCopyFilePath,
+      handleReloadAgent,
+      handleRenameTab,
+      handleCloseTabById,
+      handleCloseTabsToLeft,
+      handleCloseTabsToRight,
+      handleCloseOtherTabs,
       isMobile,
       isWorkspaceHeaderLoading,
-      liveTerminalIds,
       normalizedServerId,
       normalizedWorkspaceId,
       openImportSheet,
@@ -3801,7 +3629,6 @@ function WorkspaceScreenContent({
       workspaceHeaderSubtitle,
       workspaceHeaderTitle,
       isWorkspaceHeaderSubtitleDistinct,
-      workspaceScripts,
     ],
   );
   const desktopSplitContent = useMemo(() => {
@@ -3893,29 +3720,6 @@ function WorkspaceScreenContent({
   const workspaceCenterColumn = (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       {rendersDesktopSplitContent ? null : renderWorkspaceScreenHeader()}
-
-      {isMobile ? (
-        <MobileWorkspaceTabSwitcher
-          tabs={tabs}
-          activeTabKey={activeTabKey}
-          activeTab={activeTabDescriptor}
-          tabSwitcherOptions={tabSwitcherOptions}
-          tabByKey={tabByKey}
-          normalizedServerId={normalizedServerId}
-          normalizedWorkspaceId={normalizedWorkspaceId}
-          onSelectSwitcherTab={handleSelectSwitcherTab}
-          onCopyResumeCommand={handleCopyResumeCommand}
-          onCopyAgentId={handleCopyAgentId}
-          onCopyTerminalId={handleCopyTerminalId}
-          onCopyFilePath={handleCopyFilePath}
-          onReloadAgent={handleReloadAgent}
-          onRenameTab={handleRenameTab}
-          onCloseTab={handleCloseTabById}
-          onCloseTabsAbove={handleCloseTabsToLeft}
-          onCloseTabsBelow={handleCloseTabsToRight}
-          onCloseOtherTabs={handleCloseOtherTabs}
-        />
-      ) : null}
 
       {shouldRenderDesktopPaneFallback ? (
         <NewTabLauncherProvider value={newTabLauncher}>

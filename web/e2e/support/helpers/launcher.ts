@@ -17,11 +17,9 @@ export async function gotoWorkspace(page: Page, workspaceId: string): Promise<vo
 
 /** Wait for the workspace tab bar to be visible. */
 export async function waitForTabBar(page: Page): Promise<void> {
-  await expect(
-    page.getByTestId("workspace-tabs-row").filter({ visible: true }).first(),
-  ).toBeVisible({
-    timeout: 30_000,
-  });
+  const desktopTabs = page.getByTestId("workspace-tabs-row").filter({ visible: true });
+  const compactTabs = page.getByTestId("workspace-tab-switcher-trigger").filter({ visible: true });
+  await expect(desktopTabs.or(compactTabs).first()).toBeVisible({ timeout: 30_000 });
 }
 
 /** Return all tab test IDs currently in the tab bar. */

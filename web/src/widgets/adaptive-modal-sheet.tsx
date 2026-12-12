@@ -249,12 +249,17 @@ export function AdaptiveModalSheet({
   useLayoutEffect(() => {
     if (visible) openerRef.current = document.activeElement;
   }, [visible]);
-  const handleCloseAutoFocus = useCallback((event: Event) => {
-    const opener = openerRef.current;
-    if (!(opener instanceof HTMLElement) || !opener.isConnected || opener === document.body) return;
-    event.preventDefault();
-    opener.focus();
-  }, []);
+  const handleCloseAutoFocus = useCallback(
+    (event: Event) => {
+      const opener = openerRef.current;
+      if (opener instanceof HTMLElement && opener.isConnected && opener !== document.body) {
+        event.preventDefault();
+        opener.focus();
+      }
+      if (isMobile && !visible) onDismissRef.current?.();
+    },
+    [isMobile, visible],
+  );
 
   const handleOpenChange = useCallback(
     (open: boolean) => {
@@ -262,9 +267,6 @@ export function AdaptiveModalSheet({
     },
     [dismissable, onClose],
   );
-  const handleDrawerAnimationEnd = useCallback((open: boolean) => {
-    if (!open) onDismissRef.current?.();
-  }, []);
   const handleKeyDown = useCallback(
     (event: ReactKeyboardEvent<HTMLElement>) => {
       if (event.defaultPrevented) return;
@@ -317,12 +319,7 @@ export function AdaptiveModalSheet({
 
   if (isMobile) {
     return (
-      <Drawer
-        open={visible}
-        onOpenChange={handleOpenChange}
-        onAnimationEnd={handleDrawerAnimationEnd}
-        dismissible={dismissable}
-      >
+      <Drawer open={visible} onOpenChange={handleOpenChange} dismissible={dismissable}>
         <DrawerContent
           data-testid={testID}
           aria-describedby={undefined}
@@ -333,8 +330,21 @@ export function AdaptiveModalSheet({
             <SheetHeaderRow header={header} Title={DrawerTitle} Description={DrawerDescription} />
             {header.search ? <SheetSearchField search={header.search} /> : null}
           </DrawerHeader>
-          <div className="flex min-h-0 flex-1 flex-col px-4 pb-4">{body}</div>
-          {footer ? <DrawerFooter className={footerClassName}>{footer}</DrawerFooter> : null}
+          <div
+            className={cn(
+              "flex min-h-0 flex-1 flex-col px-4",
+              footer ? "pb-4" : "pb-[max(1rem,env(safe-area-inset-bottom))]",
+            )}
+          >
+            {body}
+          </div>
+          {footer ? (
+            <DrawerFooter
+              className={cn("pb-[max(1rem,env(safe-area-inset-bottom))]", footerClassName)}
+            >
+              {footer}
+            </DrawerFooter>
+          ) : null}
         </DrawerContent>
       </Drawer>
     );

@@ -39,9 +39,11 @@ test.describe("Workspace session rename (compact tab switcher)", () => {
         timeout: 30_000,
       });
 
-      // Open the sessions list (shadcn's Combobox popup).
+      // Open the workspace's compact tabs sheet.
       await page.getByRole("button", { name: /Switch tabs/ }).click();
-      await expect(page.getByTestId("combobox-sheet")).toBeVisible({ timeout: 10_000 });
+      await expect(page.getByRole("dialog", { name: "Workspace tabs", exact: true })).toBeVisible({
+        timeout: 10_000,
+      });
 
       // Open this session's "…" actions. Before the fix this tried to open a popover-Modal
       // that never surfaced over the sheet on native; it now opens as a stacked sheet.
@@ -64,9 +66,11 @@ test.describe("Workspace session rename (compact tab switcher)", () => {
       await renameModalSubmit(page, modalPrefix).click();
 
       await expect(input).toHaveCount(0, { timeout: 15_000 });
-      await expect(page.getByTestId("workspace-tab-switcher-trigger")).toContainText(renamed, {
-        timeout: 15_000,
-      });
+      await expect(
+        page
+          .getByRole("dialog", { name: "Workspace tabs", exact: true })
+          .getByRole("button", { name: renamed, exact: true }),
+      ).toBeVisible({ timeout: 15_000 });
       await expect.poll(() => fetchAgentTitle(session.connection, session.agentId)).toBe(renamed);
     } finally {
       await session.cleanup();

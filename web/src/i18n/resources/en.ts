@@ -596,6 +596,7 @@ export const en = {
       switcher: {
         trigger: "Switch tabs ({{count}} open)",
         title: "Switch tab",
+        workspaceTabs: "Workspace tabs",
         searchPlaceholder: "Search tabs",
       },
       menu: {

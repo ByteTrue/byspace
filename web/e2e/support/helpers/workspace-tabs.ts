@@ -136,9 +136,10 @@ export async function openPullRequestPanel(page: Page): Promise<void> {
 }
 
 export async function waitForWorkspaceTabsVisible(page: Page): Promise<void> {
-  await expect(visibleTestId(page, "workspace-tabs-row").first()).toBeVisible({
-    timeout: 30_000,
-  });
+  const desktopTabs = visibleTestId(page, "workspace-tabs-row");
+  const compactTabs = visibleTestId(page, "workspace-tab-switcher-trigger");
+  await expect(desktopTabs.or(compactTabs).first()).toBeVisible({ timeout: 30_000 });
+  if (await compactTabs.isVisible()) return;
   await expect(visibleTestId(page, "workspace-new-tab-button").first()).toBeVisible({
     timeout: 30_000,
   });

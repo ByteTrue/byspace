@@ -1,8 +1,7 @@
 # Menus
 
 Menus are shadcn's `DropdownMenu` and `ContextMenu` (`web/src/ui/`), used at the call
-site as shadcn documents them. There is no custom menu engine; compact and wide viewports use the
-same popover primitives.
+site as shadcn documents them. Ordinary row menus use the same popover primitives on compact and wide viewports. Compact Workspace tabs and Workspace actions are focused tasks with a backdrop and use `AdaptiveModalSheet`; do not convert unrelated menus or comboboxes globally.
 
 `web/src/ui/context-menu.tsx` is the one wrapper that stays. A context-menu row is
 shadcn's `ContextMenuTrigger` around a div that also presses: click, Enter/Space, press-in and long
@@ -13,10 +12,7 @@ use shadcn's directly when the area has no press of its own.
 
 A menu whose contents depend on what else is on screen gets one component per surface, not one
 component with `isMobile` branches inside it. The workspace header menu is the example
-(`web/src/screens/workspace/workspace-header-menu.tsx`): compact has no tab strip, so it
-carries new-tab actions, while wide leaves those to the strip's `+` menu and lists workspace
-actions only. Items both surfaces share live in one component that each menu renders, from the same
-callbacks, so the two can't drift.
+(`web/src/screens/workspace/workspace-header-menu.tsx`): compact Workspace actions is a titled sheet with a Scripts page, while wide keeps its anchored menu. Tab creation lives in the compact Workspace tabs sheet's fixed footer or the desktop strip's `+` menu. Items both action surfaces share live in one component, from the same callbacks, so the two cannot drift.
 
 ## Item states
 
@@ -46,9 +42,9 @@ row of its own.
 
 ## When a list of destinations is a menu
 
-A set of primary destinations is not a menu by default. The top-level sidebar controls sit directly
+A set of primary destinations is not a menu by default. On desktop, the top-level sidebar controls sit directly
 above the workspace list (`SidebarNavRows` in `web/src/sidebar/nav-menu.tsx`), with user-chosen
-overflow items folded into the right-pinned More (`⋯`) menu. They used to sit behind a "BySpace ⌄" menu: the product name
+overflow items folded into the right-pinned More (`⋯`) menu. Compact navigation places direct destinations and New workspace in a persistent footer; History and overflow remain reachable through More. Its header owns host and display controls. Both presentations use the same visibility preferences. They used to sit behind a "BySpace ⌄" menu: the product name
 with a chevron read as an account switcher, the pages could not be seen until the menu was opened,
 and once on a page nothing showed where you were.
 

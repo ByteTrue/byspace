@@ -177,19 +177,18 @@ function AppChromeContent() {
   const routeOwnsSidebar = !chromeEnabled && slotClaimed;
   const framed = !(isSettingsRoute && isCompactLayout);
   const sidebarOpen = routeOwnsSidebar ? !isCompactLayout : desktopSidebarVisible;
-  // On a phone the explorer is a sheet over the page instead of a docked pane.
-  // Memoized: opening or closing the sidebar re-renders this shell, and must not re-render the page
-  // under it (the toggle's first frame was that render).
+  // Keep one workspace ancestry across breakpoints so drafts and pending actions survive.
+  // Memoized: toggling the sidebar must not re-render the page beneath it.
   const content = useMemo(() => {
     const routed = (
       <WorkspaceLayer>
         <Outlet />
       </WorkspaceLayer>
     );
-    return isCompactLayout ? (
-      <CompactExplorerSidebarHost enabled={chromeEnabled}>{routed}</CompactExplorerSidebarHost>
-    ) : (
-      routed
+    return (
+      <CompactExplorerSidebarHost enabled={chromeEnabled && isCompactLayout}>
+        {routed}
+      </CompactExplorerSidebarHost>
     );
   }, [chromeEnabled, isCompactLayout]);
 

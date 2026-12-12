@@ -42,12 +42,7 @@ type ScriptDescriptor = WorkspaceDescriptor["scripts"][number];
 type ActiveConnection = NonNullable<ReturnType<typeof useHostRuntimeSnapshot>>["activeConnection"];
 
 interface WorkspaceScriptsButtonProps {
-  serverId: string;
-  workspaceId: string;
-  scripts: WorkspaceDescriptor["scripts"];
-  liveTerminalIds?: readonly string[];
-  onScriptTerminalStarted?: (terminalId: string) => void;
-  onViewTerminal?: (terminalId: string) => void;
+  controls: WorkspaceScriptControls;
   hideLabels?: boolean;
   /** Icon-only header actions are unframed, like the icons beside them. */
   ghost?: boolean;
@@ -209,8 +204,10 @@ function ScriptRow({
     void openServiceUrl(selectedLink.url);
   }, [closePanel, selectedLink]);
   const handleView = useCallback(() => {
-    if (liveTerminalId) onViewTerminal?.(liveTerminalId);
-  }, [liveTerminalId, onViewTerminal]);
+    if (!liveTerminalId) return;
+    closePanel();
+    onViewTerminal?.(liveTerminalId);
+  }, [closePanel, liveTerminalId, onViewTerminal]);
   const handleRun = useCallback(() => onStartScript(name), [name, onStartScript]);
   const handleStop = useCallback(() => onStopScript(name), [name, onStopScript]);
   const handleRestart = useCallback(() => onRestartScript(name), [name, onRestartScript]);
@@ -307,22 +304,27 @@ function computeTriggerSize(size: "default" | "sm", compact: boolean) {
   return compact ? "icon" : "default";
 }
 
-export function WorkspaceScriptsButton({
+interface WorkspaceScriptsInput {
+  serverId: string;
+  workspaceId: string;
+  scripts: WorkspaceDescriptor["scripts"];
+  liveTerminalIds?: readonly string[];
+  onScriptTerminalStarted?: (terminalId: string) => void;
+  onViewTerminal?: (terminalId: string) => void;
+}
+
+export type WorkspaceScriptControls = ReturnType<typeof useWorkspaceScriptsContent>;
+
+export function useWorkspaceScriptsContent({
   serverId,
   workspaceId,
   scripts,
   liveTerminalIds = [],
   onScriptTerminalStarted,
   onViewTerminal,
-  hideLabels,
-  size = "default",
-  ghost: ghostProp = false,
-  presentation = "split",
-}: WorkspaceScriptsButtonProps): ReactElement | null {
+}: WorkspaceScriptsInput) {
   const { t } = useTranslation();
   const toast = useToast();
-  const [open, setOpen] = useState(false);
-  const closePanel = useCallback(() => setOpen(false), []);
   const connection = useSessionStore((state) => state.sessions[serverId]?.connection ?? null);
   const activeConnection = useHostRuntimeSnapshot(serverId)?.activeConnection ?? null;
   const liveTerminalIdSet = useMemo(() => new Set(liveTerminalIds), [liveTerminalIds]);
@@ -403,8 +405,61 @@ export function WorkspaceScriptsButton({
     },
     [toast],
   );
-  if (scripts.length === 0) return null;
-  const hasAnyRunning = scripts.some((s) => s.lifecycle === "running");
+
+  const renderContent = useCallback(
+    (closePanel: () => void) => (
+      <ClosePanelContext value={closePanel}>
+        {scripts.map((script) => (
+          <ScriptRow
+            key={script.scriptName}
+            script={script}
+            liveTerminalIdSet={liveTerminalIdSet}
+            activeConnection={activeConnection}
+            isStartPending={startScriptMutation.isPending}
+            isStopPending={stopScriptMutation.isPending}
+            onStartScript={handleStartScript}
+            onStopScript={handleStopScript}
+            onRestartScript={handleRestartScript}
+            onCopyUrl={handleCopyUrl}
+            onViewTerminal={onViewTerminal}
+          />
+        ))}
+      </ClosePanelContext>
+    ),
+    [
+      scripts,
+      liveTerminalIdSet,
+      activeConnection,
+      startScriptMutation.isPending,
+      stopScriptMutation.isPending,
+      handleStartScript,
+      handleStopScript,
+      handleRestartScript,
+      handleCopyUrl,
+      onViewTerminal,
+    ],
+  );
+  const hasScripts = scripts.length > 0;
+  const hasAnyRunning = scripts.some((script) => script.lifecycle === "running");
+  return useMemo(
+    () => ({ renderContent, hasAnyRunning, hasScripts }),
+    [renderContent, hasAnyRunning, hasScripts],
+  );
+}
+
+export function WorkspaceScriptsButton({
+  controls,
+  hideLabels,
+  size = "default",
+  ghost: ghostProp = false,
+  presentation = "split",
+}: WorkspaceScriptsButtonProps): ReactElement | null {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  const closePanel = useCallback(() => setOpen(false), []);
+  const { renderContent, hasAnyRunning, hasScripts } = controls;
+  if (!hasScripts) return null;
+  const content = renderContent(closePanel);
   const ghost = presentation === "ghost" || ghostProp;
   const triggerSize = computeTriggerSize(size, ghost || hideLabels === true);
 
@@ -430,23 +485,7 @@ export function WorkspaceScriptsButton({
           className="w-auto max-w-[280px] min-w-[200px] gap-0 p-1"
           data-testid="workspace-scripts-menu"
         >
-          <ClosePanelContext value={closePanel}>
-            {scripts.map((script) => (
-              <ScriptRow
-                key={script.scriptName}
-                script={script}
-                liveTerminalIdSet={liveTerminalIdSet}
-                activeConnection={activeConnection}
-                isStartPending={startScriptMutation.isPending}
-                isStopPending={stopScriptMutation.isPending}
-                onStartScript={handleStartScript}
-                onStopScript={handleStopScript}
-                onRestartScript={handleRestartScript}
-                onCopyUrl={handleCopyUrl}
-                onViewTerminal={onViewTerminal}
-              />
-            ))}
-          </ClosePanelContext>
+          {content}
         </PopoverContent>
       </Popover>
     </div>

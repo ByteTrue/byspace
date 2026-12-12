@@ -596,6 +596,7 @@ export const zhCN: TranslationResources = {
       },
       switcher: {
         trigger: "切换标签（已打开 {{count}} 个）",
+        workspaceTabs: "工作区标签页",
         title: "切换标签",
         searchPlaceholder: "搜索标签",
       },

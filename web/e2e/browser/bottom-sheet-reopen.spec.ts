@@ -73,21 +73,20 @@ async function closeBottomSheetWithBackdrop(page: Page) {
   await expect(backdrop).not.toBeVisible({ timeout: 1_000 });
 }
 
-// The tab switcher is a Combobox popup, not a drawer: it closes on a press outside it.
 async function openTabSwitcher(page: Page) {
   await page.getByRole("button", { name: /Switch tabs/ }).click();
-  await expect(page.getByTestId("combobox-sheet")).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByTestId("workspace-tabs-sheet")).toBeVisible({ timeout: 10_000 });
 }
 
 async function closeTabSwitcherOutside(page: Page) {
-  // Press the header, not the middle of the page: the press that closes the list also reaches the
-  // page below it, and the middle of a streaming conversation is a tool-call card that opens its
-  // detail sheet over the rest of the test.
-  await page.getByTestId("workspace-header-title").click();
-  await expect(page.getByTestId("combobox-sheet")).toHaveCount(0);
+  // The sheet backdrop consumes a tap over the workspace header.
+  const header = await page.getByTestId("workspace-header-title").boundingBox();
+  expect(header).not.toBeNull();
+  await page.mouse.click(header!.x + header!.width / 2, header!.y + header!.height / 2);
+  await expect(page.getByTestId("workspace-tabs-sheet")).toHaveCount(0);
   // Guard against the regression where the list starts closing, then re-presents.
   await page.waitForTimeout(500);
-  await expect(page.getByTestId("combobox-sheet")).toHaveCount(0);
+  await expect(page.getByTestId("workspace-tabs-sheet")).toHaveCount(0);
 }
 
 async function openModelSelector(page: Page) {
