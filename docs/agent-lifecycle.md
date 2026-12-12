@@ -97,6 +97,8 @@ Some providers run their own child sessions inside one provider runtime. They su
 
 The provider still owns the underlying runtime. BySpace tracks the child as a subagent in the parent's subagents track so it can be opened and watched, but prompts and history hydration route through the provider adapter. There is no side channel: a subagent whose events never reached the stream is absent until replay rebuilds it from the transcript.
 
+A Pi continuation is the same subagent session even when it receives a new execution ID. Show its latest execution state and complete chronological transcript, including subsequent prompts.
+
 ## Archive
 
 Archive is a **soft delete**: the agent record stays on disk with `archivedAt` set, the runtime is closed, and the agent disappears from active lists. Archive is **global** — it lives on the server and propagates to every connected client.

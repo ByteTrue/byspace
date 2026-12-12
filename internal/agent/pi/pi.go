@@ -185,6 +185,8 @@ type Session struct {
 	toolArgsByID       map[string]any
 	pendingPermissions map[string]map[string]any
 	subagents          map[string]SubagentDescriptor
+	subagentRunIDs     map[string]string
+	subagentActiveRuns map[string]string
 	backgroundTasks    []BackgroundTerminalTask
 	backgroundError    string
 	backgroundChecked  bool
@@ -1435,19 +1437,39 @@ func (s *Session) subagentListLocked() []SubagentDescriptor {
 
 // applySubagentExitLocked folds a subagent-exit custom message onto the tracked descriptors.
 //
-// The launch is the only thing that carries an id; the completion names the child by session. A
-// descriptor that never got its completion stayed "running" in the app forever, which is what a
-// finished subagent looked like.
+// Normalize execution ids before joining completions to their native child session. Older
+// extensions identify only the session; later runs must not inherit a prior execution's exit.
 func (s *Session) applySubagentExitLocked(details any, now string) []SubagentDescriptor {
-	updates := SubagentExitUpdates(s.subagentListLocked(), details, now)
-	for _, sub := range updates {
-		s.upsertSubagentLocked(sub)
+	updates := SubagentExitUpdates(s.subagentListLocked(), s.currentSubagentExitsLocked(details), now)
+	for i, sub := range updates {
+		s.mergeSubagentLocked(sub)
+		updates[i] = s.subagents[sub.ID]
 	}
 	return updates
 }
 
 func (s *Session) upsertSubagentLocked(sub SubagentDescriptor) {
+	id, current := s.trackSubagentRunLocked(sub)
+	if !current {
+		return
+	}
+	sub.ID = id
+	s.mergeSubagentLocked(sub)
+}
+
+func (s *Session) mergeSubagentLocked(sub SubagentDescriptor) {
 	if existing, ok := s.subagents[sub.ID]; ok {
+		if active := s.subagentActiveRuns[sub.ID]; active != "" && active != sub.ID {
+			if existing.Title != nil {
+				sub.Title = existing.Title
+			}
+			if existing.Description != nil {
+				sub.Description = existing.Description
+			}
+		}
+		if existing.ToolCallID != nil {
+			sub.ToolCallID = existing.ToolCallID
+		}
 		sub.CreatedAt = existing.CreatedAt
 		if sub.Title == nil {
 			sub.Title = existing.Title
@@ -1455,8 +1477,8 @@ func (s *Session) upsertSubagentLocked(sub SubagentDescriptor) {
 		if sub.Description == nil {
 			sub.Description = existing.Description
 		}
-		if sub.ToolCallID == nil {
-			sub.ToolCallID = existing.ToolCallID
+		if sub.Cwd == nil {
+			sub.Cwd = existing.Cwd
 		}
 		if sub.SessionID == "" {
 			sub.SessionID = existing.SessionID
@@ -1510,6 +1532,9 @@ func (s *Session) ListSubagents(parentAgentID string) []SubagentDescriptor {
 func (s *Session) GetSubagent(parentAgentID, subagentID string) (SubagentDescriptor, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if id, ok := s.subagentRunIDs[subagentID]; ok {
+		subagentID = id
+	}
 	sub, ok := s.subagents[subagentID]
 	if !ok {
 		return SubagentDescriptor{}, false

@@ -96,13 +96,14 @@ func (s *Session) restoreSubagents(path string) {
 			blocks, _ := entry["content"].([]any)
 			for _, raw := range blocks {
 				block, _ := raw.(map[string]any)
-				if block["type"] == "toolCall" && block["name"] == "subagent" {
+				if name, _ := block["name"].(string); block["type"] == "toolCall" && strings.HasPrefix(name, "subagent") {
 					id, _ := block["id"].(string)
 					args[id] = block["arguments"]
 				}
 			}
 		case "toolResult":
-			if entry["toolName"] != "subagent" || entry["isError"] == true {
+			name, _ := entry["toolName"].(string)
+			if !strings.HasPrefix(name, "subagent") || entry["isError"] == true {
 				continue
 			}
 			id, _ := entry["toolCallId"].(string)
@@ -157,6 +158,9 @@ func ParseSubagentDetails(toolCallID string, args any, details any, now string) 
 			agentRole, _ = argsMap["agent"].(string)
 		}
 		desc, _ := rec["description"].(string)
+		if desc == "" {
+			desc, _ = argsMap["description"].(string)
+		}
 		if desc == "" {
 			desc, _ = argsMap["task"].(string)
 		}
@@ -223,6 +227,50 @@ func subagentRecords(details any) []map[string]any {
 	return records
 }
 
+// Pi allocates a new execution id when it continues a settled child, but the native session
+// and transcript stay the same. Keep the original descriptor and launch binding stable.
+func (s *Session) trackSubagentRunLocked(sub SubagentDescriptor) (string, bool) {
+	if id, ok := s.subagentRunIDs[sub.ID]; ok {
+		return id, s.subagentActiveRuns[id] == sub.ID
+	}
+	id := sub.ID
+	if sub.SessionID != "" {
+		for _, existing := range s.subagents {
+			if existing.SessionID == sub.SessionID {
+				id = existing.ID
+				break
+			}
+		}
+	}
+	if s.subagentRunIDs == nil {
+		s.subagentRunIDs = make(map[string]string)
+		s.subagentActiveRuns = make(map[string]string)
+	}
+	s.subagentRunIDs[sub.ID] = id
+	s.subagentActiveRuns[id] = sub.ID
+	return id, true
+}
+
+func (s *Session) currentSubagentExitsLocked(details any) []any {
+	var current []any
+	for _, rec := range subagentRecords(details) {
+		runID, _ := rec["id"].(string)
+		if id, ok := s.subagentRunIDs[runID]; ok {
+			if s.subagentActiveRuns[id] != runID {
+				continue
+			}
+			normalized := make(map[string]any, len(rec))
+			for key, value := range rec {
+				normalized[key] = value
+			}
+			normalized["id"] = id
+			rec = normalized
+		}
+		current = append(current, rec)
+	}
+	return current
+}
+
 // LocateSubagentSessionFile finds the .jsonl transcript for a subagent by sessionFile or sessionId.
 func LocateSubagentSessionFile(desc SubagentDescriptor, sessionDirOverride string) string {
 	if desc.SessionFile != "" {
@@ -251,9 +299,8 @@ func LocateSubagentSessionFile(desc SubagentDescriptor, sessionDirOverride strin
 // SubagentExitUpdates folds a subagent-exit custom message onto the descriptors their launch
 // created.
 //
-// The completion record carries no id: the extension knows the child by the session it started.
-// sessionId is therefore the key that joins a finished task to its descriptor, which is why the
-// launch details hoist it to the top level as well.
+// Match a normalized execution id first; older extensions can identify a child by its native
+// session alone.
 func SubagentExitUpdates(records []SubagentDescriptor, details any, now string) []SubagentDescriptor {
 	raw := subagentRecords(details)
 	bySession := make(map[string]*SubagentDescriptor, len(records))

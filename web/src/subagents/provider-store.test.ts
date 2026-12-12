@@ -379,6 +379,163 @@ describe("provider subagent connection store", () => {
     ]);
   });
 
+  test("keeps Pi two-turn prompt order across tail-first history, older pages, and live rows", () => {
+    const store = useProviderSubagentStore.getState();
+    const key = providerSubagentKey(SERVER_ID, PARENT_ID, SUBAGENT_ID);
+    const rows: Parameters<typeof store.replaceTimeline>[1]["rows"] = [];
+    const originalPrompt = "Inspect the repository and report your findings.";
+    const continuationPrompt = "Continue and verify the remaining finding.";
+    const firstAnswer = "Initial investigation complete.";
+    const finalAnswer = "Follow-up verified.";
+    const liveSuffix = " The final check passed.";
+
+    function append(item: (typeof rows)[number]["item"]) {
+      const seq = rows.length + 1;
+      rows.push({
+        seq,
+        timestamp: new Date(Date.UTC(2026, 6, 12, 10, 0, seq)).toISOString(),
+        item,
+      });
+    }
+
+    append({ type: "user_message", messageId: "pi-user-1", text: originalPrompt });
+    for (let step = 1; step <= 22; step += 1) {
+      append({ type: "reasoning", text: "Inspecting step " + step + "." });
+      append({
+        type: "tool_call",
+        callId: "pi-read-" + step,
+        name: "read",
+        status: "completed",
+        error: null,
+        detail: { type: "unknown", input: { path: "source-" + step + ".ts" }, output: "Read." },
+      });
+      append({
+        type: "assistant_message",
+        messageId: "pi-progress-" + step,
+        text: "Progress " + step + ".",
+      });
+    }
+    append({ type: "reasoning", text: "Summarizing the initial investigation." });
+    append({ type: "assistant_message", messageId: "pi-answer-1", text: firstAnswer });
+    append({ type: "user_message", messageId: "pi-user-2", text: continuationPrompt });
+    append({ type: "assistant_message", messageId: "pi-answer-2", text: finalAnswer });
+
+    function renderedItems() {
+      const timeline = useProviderSubagentStore.getState().timelines.get(key);
+      if (!timeline) throw new Error("Expected the Pi child timeline");
+      return [...timeline.tail, ...timeline.head];
+    }
+
+    function messages() {
+      return renderedItems().flatMap((item) =>
+        item.kind === "user_message" || item.kind === "assistant_message" ? [item.text] : [],
+      );
+    }
+
+    const descriptor = {
+      id: SUBAGENT_ID,
+      parentAgentId: PARENT_ID,
+      provider: "pi",
+      title: "Explore",
+      description: originalPrompt,
+      status: "running",
+      createdAt: "2026-07-12T10:00:00.000Z",
+      updatedAt: "2026-07-12T10:00:00.000Z",
+      toolCallId: "pi-launch",
+    } satisfies Parameters<typeof store.replaceList>[2][number];
+    store.replaceList(SERVER_ID, PARENT_ID, [descriptor]);
+
+    // The final answer arrives while a bounded tail response through seq 70 is in flight.
+    store.applyUpdate(SERVER_ID, {
+      kind: "timeline",
+      parentAgentId: PARENT_ID,
+      subagentId: SUBAGENT_ID,
+      provider: "pi",
+      epoch: "pi-two-turns",
+      ...rows[70],
+    });
+    const tailPage: Parameters<typeof store.replaceTimeline>[1] = {
+      requestId: "pi-tail",
+      parentAgentId: PARENT_ID,
+      subagentId: SUBAGENT_ID,
+      provider: "pi",
+      direction: "tail",
+      epoch: "pi-two-turns",
+      reset: false,
+      staleCursor: false,
+      gap: false,
+      window: { minSeq: 1, maxSeq: 70, nextSeq: 71 },
+      hasOlder: true,
+      hasNewer: false,
+      rows: rows.slice(50, 70),
+      error: null,
+    };
+    store.replaceTimeline(SERVER_ID, tailPage);
+
+    // Seq 1 is not loaded yet: the continuation is the only loaded user prompt.
+    expect(useProviderSubagentStore.getState().timelines.get(key)?.hasOlder).toBe(true);
+    expect(renderedItems()[0]?.kind).toBe("tool_call");
+    expect(messages()).not.toContain(originalPrompt);
+    expect(renderedItems().filter((item) => item.kind === "user_message")).toEqual([
+      expect.objectContaining({ text: continuationPrompt }),
+    ]);
+    expect(messages().slice(-3)).toEqual([firstAnswer, continuationPrompt, finalAnswer]);
+
+    store.replaceTimeline(SERVER_ID, {
+      ...tailPage,
+      requestId: "pi-older-middle",
+      direction: "before",
+      window: { minSeq: 1, maxSeq: 71, nextSeq: 72 },
+      hasNewer: true,
+      rows: rows.slice(25, 50),
+    });
+    append({ type: "assistant_message", messageId: "pi-answer-2", text: liveSuffix });
+    store.applyUpdate(SERVER_ID, {
+      kind: "timeline",
+      parentAgentId: PARENT_ID,
+      subagentId: SUBAGENT_ID,
+      provider: "pi",
+      epoch: "pi-two-turns",
+      ...rows[71],
+    });
+    expect(messages()).not.toContain(originalPrompt);
+    expect(messages().slice(-3)).toEqual([
+      firstAnswer,
+      continuationPrompt,
+      finalAnswer + liveSuffix,
+    ]);
+
+    store.replaceTimeline(SERVER_ID, {
+      ...tailPage,
+      requestId: "pi-older-start",
+      direction: "before",
+      window: { minSeq: 1, maxSeq: 72, nextSeq: 73 },
+      hasOlder: false,
+      hasNewer: true,
+      rows: rows.slice(0, 25),
+    });
+
+    const expectedMessages = [
+      originalPrompt,
+      ...Array.from({ length: 22 }, (_, index) => "Progress " + (index + 1) + "."),
+      firstAnswer,
+      continuationPrompt,
+      finalAnswer + liveSuffix,
+    ];
+    expect(useProviderSubagentStore.getState().timelines.get(key)?.hasOlder).toBe(false);
+    expect(renderedItems()[0]).toMatchObject({ kind: "user_message", text: originalPrompt });
+    expect(renderedItems().filter((item) => item.kind === "thought")).toHaveLength(23);
+    expect(renderedItems().filter((item) => item.kind === "tool_call")).toHaveLength(22);
+    expect(messages()).toEqual(expectedMessages);
+
+    store.applyUpdate(SERVER_ID, {
+      kind: "upsert",
+      subagent: { ...descriptor, status: "completed", updatedAt: "2026-07-12T10:01:13.000Z" },
+    });
+    expect(useProviderSubagentStore.getState().timelines.get(key)?.head).toEqual([]);
+    expect(messages()).toEqual(expectedMessages);
+  });
+
   test("ignores delayed live updates from a stale timeline epoch", () => {
     const store = useProviderSubagentStore.getState();
     store.replaceTimeline(SERVER_ID, {

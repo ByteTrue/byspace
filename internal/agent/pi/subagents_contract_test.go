@@ -204,7 +204,7 @@ export default function (pi) {
 	}
 
 	// A Continuation Message to the settled task starts a new run of the same child session. The
-	// reader sees a second launch keyed on a new id, linked to the first by revivedFrom.
+	// extension allocates a new execution id; the reader keeps one stable child session.
 	prompt("/continue_fixture")
 	waitFor("the continuation launch", func() bool {
 		return launchCount() >= 2 && launch(1)["revivedFrom"] == firstID
@@ -220,10 +220,13 @@ export default function (pi) {
 		t.Fatalf("continuation notice details: %+v", details)
 	}
 	continued, ok := s.GetSubagent("", secondID)
-	if !ok || continued.Status != "failed" || continued.SessionID != sub.SessionID {
+	if !ok || continued.ID != firstID || continued.Status != "failed" || continued.SessionID != sub.SessionID || continued.CreatedAt != sub.CreatedAt {
 		t.Fatalf("continuation row: %+v, found=%t", continued, ok)
 	}
-	if rows := s.ListSubagents(""); len(rows) != 2 {
+	if original, ok := s.GetSubagent("", firstID); !ok || original.ID != continued.ID || original.Status != continued.Status {
+		t.Fatalf("original and continued ids must open the same child: %+v, found=%t", original, ok)
+	}
+	if rows := s.ListSubagents(""); len(rows) != 1 || rows[0].ID != firstID {
 		t.Fatalf("rows: %+v", rows)
 	}
 }
