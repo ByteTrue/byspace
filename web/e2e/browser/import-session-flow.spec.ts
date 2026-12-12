@@ -4,11 +4,12 @@ import { copyFile, mkdir, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { TestInfo } from "@playwright/test";
-import { test, type Page } from "../support/fixtures";
+import { expect, test, type Page } from "../support/fixtures";
 import { ImportSessionFlow } from "../support/helpers/import-session";
 import {
   connectNewWorkspaceDaemonConnection,
   openProjectViaDaemon,
+  openGlobalNewWorkspaceComposer,
   type OpenedProject,
 } from "../support/helpers/new-workspace";
 import { createTempDirectory, createTempGitRepo } from "../support/helpers/workspace";
@@ -214,6 +215,22 @@ test("captures the desktop import sheet and command-center entry", async ({ page
     await flow.expectCommandCenterMatch();
     await capture(page, testInfo, "12-desktop-command-center-import.png");
   });
+});
+
+test("New workspace imports a host session into its existing directory workspace", async ({
+  page,
+}) => {
+  const flow = new ImportSessionFlow(page);
+  await flow.openWorkspace(scenario.project.workspaceId, { width: 1280, height: 800 });
+  await openGlobalNewWorkspaceComposer(page);
+  await page.getByTestId("new-workspace-import-session-desktop").click();
+  await flow.expectScope("Sessions on", false);
+  await expect(page.getByTestId("import-session-session-claude-fixture-unrelated")).toBeVisible();
+  await flow.importSession("fixture-unrelated");
+  await flow.expectImportedIntoWorkspace(
+    scenario.reuseTarget.workspaceId,
+    "Review the unrelated directory",
+  );
 });
 
 async function capture(page: Page, testInfo: TestInfo, name: string): Promise<void> {

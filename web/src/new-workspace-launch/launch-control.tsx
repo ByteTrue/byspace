@@ -1,4 +1,7 @@
 import { Button } from "@/ui/button";
+import { Field, FieldLabel } from "@/ui/field";
+import { useIsCompactFormFactor } from "@/constants/layout";
+import { SELECT_FIELD_BUTTON_CLASS } from "@/widgets/select-field";
 import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronDown, MessageCircle, SquareTerminal } from "lucide-react";
@@ -30,6 +33,7 @@ export function LaunchControl({
   badgeClassName,
 }: LaunchControlProps) {
   const { t } = useTranslation();
+  const isCompact = useIsCompactFormFactor();
   const [open, setOpen] = useState(false);
   const [tooltipOpen, setTooltipOpen] = useState(false);
   const isChat = target.kind === "chat";
@@ -41,22 +45,28 @@ export function LaunchControl({
     <DropdownMenu open={open} onOpenChange={setOpen}>
       <Tooltip delayDuration={300} open={tooltipOpen && !open} onOpenChange={setTooltipOpen}>
         <TooltipTrigger asChild>
-          <span className="flex min-w-0">
+          <Field className={isCompact ? undefined : "w-auto"}>
+            {isCompact ? (
+              <FieldLabel htmlFor="new-workspace-launch">
+                {t("newWorkspace.launch.title")}
+              </FieldLabel>
+            ) : null}
             <DropdownMenuTrigger asChild>
               <Button
-                variant="ghost"
-                size="sm"
+                id="new-workspace-launch"
+                variant={isCompact ? "outline" : "ghost"}
+                size={isCompact ? "lg" : "sm"}
                 data-testid="new-workspace-launch-trigger"
                 disabled={disabled}
                 aria-label={t("newWorkspace.tooltips.launch")}
-                className={badgeClassName}
+                className={isCompact ? SELECT_FIELD_BUTTON_CLASS : badgeClassName}
               >
                 {isChat ? chatIcon : terminalIcon}
-                <span className="min-w-0 shrink truncate">{triggerLabel}</span>
+                <span className="min-w-0 flex-1 truncate text-left">{triggerLabel}</span>
                 <ChevronDown data-icon="inline-end" />
               </Button>
             </DropdownMenuTrigger>
-          </span>
+          </Field>
         </TooltipTrigger>
         <TooltipContent side="top" align="center">
           {t("newWorkspace.tooltips.launch")}

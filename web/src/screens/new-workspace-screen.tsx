@@ -28,7 +28,7 @@ import { HostPicker } from "@/hosts/host-picker";
 import { ProjectIconView } from "@/projects/project-icon-view";
 import { Combobox, ComboboxItem } from "@/widgets/combobox";
 import type { ComboboxOption as ComboboxOptionType, ComboboxProps } from "@/widgets/combobox";
-import { ComboboxTrigger } from "@/widgets/combobox-trigger";
+import { NewWorkspaceFieldTrigger } from "@/screens/new-workspace/field-trigger";
 import { Shortcut } from "@/widgets/shortcut";
 import { Input } from "@/ui/input";
 import { Field, FieldLabel } from "@/ui/field";
@@ -253,12 +253,9 @@ const BADGE = "max-w-60 shrink overflow-hidden";
 const CENTERED_CONTENT_STYLE: CSSProperties = { paddingBottom: HEADER_INNER_HEIGHT + 24 };
 const CONTENT_WIDTH_STYLE: CSSProperties = { maxWidth: MAX_CONTENT_WIDTH };
 
-function MetaFieldValue({ label, value }: { label: string; value: string }) {
+function MetaFieldValue({ value }: { label: string; value: string }) {
   return (
-    <span className="min-w-0 flex-1 text-left">
-      <span className="hidden text-xs font-medium text-muted-foreground max-md:block">{label}</span>
-      <span className="block truncate text-sm text-muted-foreground">{value}</span>
-    </span>
+    <span className="min-w-0 flex-1 truncate text-left text-sm text-muted-foreground">{value}</span>
   );
 }
 
@@ -311,10 +308,12 @@ function RefPickerTrigger({
   iconColor: string;
   iconSize: number;
 }) {
+  const { t } = useTranslation();
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <ComboboxTrigger
+        <NewWorkspaceFieldTrigger
+          fieldLabel={t("newWorkspace.fields.base")}
           chevron={metaChevron}
           ref={pickerAnchorRef}
           testID="new-workspace-ref-picker-trigger"
@@ -329,7 +328,7 @@ function RefPickerTrigger({
             iconColor={iconColor}
             iconSize={iconSize}
           />
-        </ComboboxTrigger>
+        </NewWorkspaceFieldTrigger>
       </TooltipTrigger>
       <TooltipContent side="top" align="center">
         {tooltipLabel}
@@ -367,7 +366,8 @@ function ProjectPickerTrigger({
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <ComboboxTrigger
+        <NewWorkspaceFieldTrigger
+          fieldLabel={t("newWorkspace.fields.project")}
           chevron={metaChevron}
           ref={pickerAnchorRef}
           testID="new-workspace-project-picker-trigger"
@@ -390,7 +390,7 @@ function ProjectPickerTrigger({
             )}
           </span>
           <MetaFieldValue label={t("newWorkspace.fields.project")} value={label} />
-        </ComboboxTrigger>
+        </NewWorkspaceFieldTrigger>
       </TooltipTrigger>
       <TooltipContent side="top" align="center">
         {tooltipLabel}
@@ -532,7 +532,8 @@ function WorktreePickerTrigger({
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <ComboboxTrigger
+        <NewWorkspaceFieldTrigger
+          fieldLabel={t("newWorkspace.worktreePicker.title")}
           chevron={metaChevron}
           ref={pickerAnchorRef}
           testID="new-workspace-worktree-picker-trigger"
@@ -545,7 +546,7 @@ function WorktreePickerTrigger({
             <GitBranch size={iconSize} color={iconColor} />
           </span>
           <MetaFieldValue label={t("newWorkspace.worktreePicker.title")} value={label} />
-        </ComboboxTrigger>
+        </NewWorkspaceFieldTrigger>
       </TooltipTrigger>
       <TooltipContent side="top" align="center">
         {tooltipLabel}
@@ -906,7 +907,8 @@ function IsolationPickerTrigger({
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <ComboboxTrigger
+        <NewWorkspaceFieldTrigger
+          fieldLabel={t("newWorkspace.isolation.label")}
           chevron={metaChevron}
           ref={pickerAnchorRef}
           testID="workspace-create-isolation-trigger"
@@ -921,7 +923,7 @@ function IsolationPickerTrigger({
             {isolation === "local" ? <Folder size={iconSize} color={iconColor} /> : null}
           </span>
           <MetaFieldValue label={t("newWorkspace.isolation.label")} value={label} />
-        </ComboboxTrigger>
+        </NewWorkspaceFieldTrigger>
       </TooltipTrigger>
       <TooltipContent side="top" align="center">
         {tooltipLabel}
@@ -2043,7 +2045,8 @@ function NewWorkspaceHostControl(props: HostControlProps): ReactElement | null {
       >
         <Tooltip>
           <TooltipTrigger asChild>
-            <ComboboxTrigger
+            <NewWorkspaceFieldTrigger
+              fieldLabel={t("newWorkspace.fields.host")}
               ref={host.anchorRef}
               accessibilityLabel="Host"
               onPress={host.open}
@@ -2056,7 +2059,7 @@ function NewWorkspaceHostControl(props: HostControlProps): ReactElement | null {
                 <HostStatusDot serverId={host.selectedServerId} />
               </span>
               <MetaFieldValue label={t("newWorkspace.fields.host")} value={selectedHostLabel} />
-            </ComboboxTrigger>
+            </NewWorkspaceFieldTrigger>
           </TooltipTrigger>
           <TooltipContent side="top" align="center">
             {tooltipText}
@@ -2134,11 +2137,7 @@ function useNewWorkspaceFormStack(input: NewWorkspaceFormStackInput): ReactEleme
     [project.onAddProject],
   );
 
-  const badgeClassName = cn(
-    BADGE,
-    "max-md:h-auto max-md:min-h-12 max-md:w-full max-md:max-w-none max-md:justify-start",
-    isPending && "opacity-60",
-  );
+  const badgeClassName = cn(BADGE, isPending && "opacity-60");
 
   const desktopControlClassName = isCompact ? undefined : "min-w-0 shrink";
 

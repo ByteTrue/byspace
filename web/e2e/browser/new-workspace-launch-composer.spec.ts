@@ -67,6 +67,12 @@ test.describe("New workspace: the composer is one control in two modes", () => {
       await selectLaunchOption(page, "terminal");
       await expectTerminalComposerActive(page);
       await expect(terminalPromptInput(page)).toHaveValue("a terminal-only draft");
+      await page.getByTestId("new-workspace-import-session-desktop").click();
+      await expect(page.getByTestId("import-session-sheet")).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(page.getByTestId("import-session-sheet")).toBeHidden();
+      await expectTerminalComposerActive(page);
+      await expect(terminalPromptInput(page)).toHaveValue("a terminal-only draft");
     });
   });
 });

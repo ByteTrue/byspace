@@ -127,7 +127,11 @@ test.describe("New workspace metadata row layout", () => {
     });
     const composer = page.getByRole("textbox", { name: "Message agent...", exact: true });
     await composer.fill("Keep this workspace draft");
-    await page.getByTestId("new-workspace-import-session-desktop").click();
+    const importButton = page.getByTestId("new-workspace-import-session-desktop");
+    const composerBox = await page.getByTestId("message-input-root").boundingBox();
+    const importBox = await importButton.boundingBox();
+    expect(importBox!.y).toBeGreaterThanOrEqual(composerBox!.y + composerBox!.height);
+    await importButton.click();
     const sheet = page.getByTestId("import-session-sheet");
     await expect(sheet).toBeVisible();
     await page.keyboard.press("Escape");
@@ -148,8 +152,9 @@ test.describe("New workspace metadata row layout", () => {
     const projectField = page.getByTestId("new-workspace-project-picker-trigger");
     const projectBox = await projectField.boundingBox();
     expect(projectBox!.width).toBeGreaterThan(340);
-    expect(projectBox!.height).toBeGreaterThanOrEqual(40);
-    await expect(page.getByText("Project", { exact: true }).last()).toBeVisible();
+    expect(projectBox!.height).toBeGreaterThanOrEqual(32);
+    const field = page.locator('[data-slot="field"]').filter({ has: projectField });
+    await expect(field.getByText("Project", { exact: true })).toBeVisible();
     const importBox = await page.getByTestId("new-workspace-import-session").boundingBox();
     expect(importBox!.y).toBeLessThan(80);
     await page.getByTestId("new-workspace-import-session").click();
