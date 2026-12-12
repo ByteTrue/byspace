@@ -24,6 +24,7 @@ import { useCompactWebViewportZoomLock } from "@/platform/use-compact-web-viewpo
 import { useGlobalNewWorkspaceAction } from "@/app/use-global-new-workspace-action";
 import { useKeyboardShortcuts } from "@/app/use-keyboard-shortcuts";
 import { useImportSession } from "@/hooks/use-import-session";
+import { useOpenAddProject } from "@/hooks/use-open-add-project";
 import { useAppSettings } from "@/hooks/use-settings";
 import { useKeyboardActionDispatcher } from "@/keyboard/keyboard-action-dispatcher-context";
 import { useHosts } from "@/runtime/host-runtime";
@@ -88,6 +89,8 @@ export function AppChrome() {
 
 function AppChromeContent() {
   const sidebarScrollTop = useRef(0);
+  // The closing sidebar still owns Escape; open the next modal after its layer is removed.
+  const pendingSidebarAction = useRef<(() => void) | null>(null);
   const { pathname } = useLocation();
   const hosts = useHosts();
   const storeReady = useStoreReady();
@@ -96,6 +99,40 @@ function AppChromeContent() {
   const keyboardActionDispatcher = useKeyboardActionDispatcher();
   const { open: openImportSession, sheet: importSessionSheet } = useImportSession();
   const { settings, updateSettings } = useAppSettings();
+  const openAddProject = useOpenAddProject();
+  const showMobileAgent = usePanelStore((state) => state.showMobileAgent);
+  const runSidebarAction = useCallback(
+    (action: () => void) => {
+      if (isCompactLayout) {
+        pendingSidebarAction.current = action;
+        showMobileAgent();
+        return;
+      }
+      action();
+    },
+    [isCompactLayout, showMobileAgent],
+  );
+  const addProjectFromSidebar = useCallback(
+    () => runSidebarAction(openAddProject),
+    [openAddProject, runSidebarAction],
+  );
+  const importFromSidebar = useCallback(
+    () => runSidebarAction(openImportSession),
+    [openImportSession, runSidebarAction],
+  );
+  const handleSidebarCloseAutoFocus = useCallback((event: Event) => {
+    const action = pendingSidebarAction.current;
+    if (!action) return;
+    pendingSidebarAction.current = null;
+    event.preventDefault();
+    action();
+  }, []);
+  useEffect(
+    () => () => {
+      pendingSidebarAction.current = null;
+    },
+    [],
+  );
 
   const routeServerId = useMemo(() => parseServerIdFromPathname(pathname), [pathname]);
   const hasInvalidHostParam =
@@ -207,9 +244,13 @@ function AppChromeContent() {
               workspace layer); Settings on a phone run full-bleed as a plain block. */}
             {importSessionSheet}
             {framed ? (
-              <Sidebar data-testid="left-sidebar">
+              <Sidebar data-testid="left-sidebar" onCloseAutoFocus={handleSidebarCloseAutoFocus}>
                 {chromeEnabled ? (
-                  <AppSidebar onImportSession={openImportSession} scrollTopRef={sidebarScrollTop} />
+                  <AppSidebar
+                    onAddProject={addProjectFromSidebar}
+                    onImportSession={importFromSidebar}
+                    scrollTopRef={sidebarScrollTop}
+                  />
                 ) : (
                   <div ref={setSlotElement} className="flex min-h-0 flex-1 flex-col" />
                 )}

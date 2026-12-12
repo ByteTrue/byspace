@@ -78,8 +78,10 @@ export type MenuSidebarNavId = Exclude<BuiltinSidebarNavId, "new-workspace" | "h
  */
 export function useSidebarNavMenuEntries(options?: {
   onImportSession?: () => void;
+  onAddProject?: () => void;
 }): SidebarNavEntry[] {
   const onImportSessionProp = options?.onImportSession;
+  const onAddProjectProp = options?.onAddProject;
   const { items } = useSidebarNavItems();
   const { t } = useTranslation();
   const pathname = usePathname();
@@ -96,8 +98,12 @@ export function useSidebarNavMenuEntries(options?: {
   const settingsShortcut = useShortcutKeys(builtinSidebarNavShortcutAction("settings"));
 
   const onAddProject = useCallback(() => {
+    if (onAddProjectProp) {
+      onAddProjectProp();
+      return;
+    }
     openAddProject();
-  }, [openAddProject]);
+  }, [onAddProjectProp, openAddProject]);
 
   const onSearch = useCallback(() => {
     setCommandCenterOpen(true);

@@ -476,6 +476,15 @@ test.describe("Compact Add project context", () => {
     await expect(addProjectFlow(page)).not.toBeVisible();
     await expect(page.getByRole("button", { name: "Open menu", exact: true })).toBeVisible();
   });
+  test("opening Add project survives widening while the sidebar closes", async ({ page }) => {
+    await gotoAppShell(page);
+    await page.getByRole("button", { name: "Open menu", exact: true }).click();
+    await page.getByTestId("sidebar-add-project").click();
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await expect(addProjectFlow(page)).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(addProjectFlow(page)).not.toBeVisible();
+  });
   test("successful Add project reveals the new workspace page", async ({
     page,
     projectPickerFixture,

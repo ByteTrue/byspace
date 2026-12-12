@@ -155,11 +155,13 @@ function Sidebar({
   className,
   children,
   dir,
+  onCloseAutoFocus,
   ...props
 }: React.ComponentProps<"div"> & {
   side?: "left" | "right"
   variant?: "sidebar" | "floating" | "inset"
   collapsible?: "offcanvas" | "icon" | "none"
+  onCloseAutoFocus?: (event: Event) => void
 }) {
   const { isMobile, state, openMobile, setOpenMobile } = useSidebar()
 
@@ -186,6 +188,7 @@ function Sidebar({
           data-sidebar="sidebar"
           data-slot="sidebar"
           data-mobile="true"
+          onCloseAutoFocus={onCloseAutoFocus}
           className="w-(--sidebar-width) bg-sidebar p-0 text-sidebar-foreground data-[side=left]:w-full data-[side=left]:sm:max-w-none [&>button]:hidden"
           style={
             {

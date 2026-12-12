@@ -305,12 +305,14 @@ export function CompactSidebarHeader({ onClose }: { onClose: () => void }) {
 
 export function CompactSidebarFooter({
   onBeforeNavigate,
+  onAddProject,
   onImportSession,
 }: {
   onBeforeNavigate: () => void;
+  onAddProject: () => void;
   onImportSession: () => void;
 }) {
-  const entries = useSidebarNavMenuEntries({ onImportSession });
+  const entries = useSidebarNavMenuEntries({ onAddProject, onImportSession });
   const header = useSidebarHeaderNavEntries();
   const { primary, more } = useMemo(() => {
     const directEntries = entries

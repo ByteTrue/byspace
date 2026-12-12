@@ -4,7 +4,6 @@ import { useSidebarModel } from "@/sidebar/sidebar-model";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { SidebarCalloutViewport } from "@/sidebar/sidebar-callout-context";
 import { SidebarSelectionHost } from "@/sidebar-selection";
-import { useOpenAddProject } from "@/hooks/use-open-add-project";
 import { usePanelStore } from "@/stores/panel-store";
 import { useSidebarViewStore } from "@/sidebar/view-store";
 import { SidebarContent } from "@/ui/sidebar";
@@ -14,15 +13,14 @@ import { SidebarWorkspaceList } from "@/sidebar/workspace-list";
 
 const DEV_BUILD_LABEL = process.env.BYSPACE_DEV_BUILD_LABEL?.trim() || null;
 
-/**
- * `onImportSession` opens the import sheet, which the chrome renders outside the sidebar: on a phone
- * the sidebar is a Sheet whose content unmounts when it closes, and the import sheet with it.
- */
+/** Modal launch callbacks belong to app chrome so the compact sidebar can finish closing first. */
 export function AppSidebar({
+  onAddProject: openAddProject,
   onImportSession,
   scrollTopRef,
 }: {
   onImportSession: () => void;
+  onAddProject: () => void;
   scrollTopRef: RefObject<number>;
 }) {
   const listRef = useRef<HTMLDivElement>(null);
@@ -51,7 +49,6 @@ export function AppSidebar({
     if (listRef.current) scrollTopRef.current = listRef.current.scrollTop;
   }, [scrollTopRef]);
   const hasActiveHostFilter = useSidebarViewStore((state) => state.hostFilters.length > 0);
-  const openAddProject = useOpenAddProject();
   const addProject = useCallback(() => {
     closeOnNavigate?.();
     openAddProject();
@@ -100,7 +97,11 @@ export function AppSidebar({
         )}
       </SidebarContent>
       {isCompact ? (
-        <CompactSidebarFooter onBeforeNavigate={showMobileAgent} onImportSession={importSession} />
+        <CompactSidebarFooter
+          onBeforeNavigate={showMobileAgent}
+          onAddProject={addProject}
+          onImportSession={importSession}
+        />
       ) : null}
       <SidebarSelectionHost workspaceEntriesByKey={workspaceEntriesByKey} />
       {/* As the Expo app's MobileSidebar, the phone panel has no callouts and no build label. */}
