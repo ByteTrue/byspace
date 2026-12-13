@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.35.0 - 2026-12-13
+
+### Added
+
+- Added Import session to New workspace
+
+### Changed
+
+- Moved optional branch naming into the starting-ref picker
+- Changed phone workspace setup to labeled full-width fields
+- Changed phone workspace navigation to a full-width overview with persistent footer actions
+- Combined phone workspace controls into one header with a Workspace tabs sheet
+- Moved phone workspace actions into a dedicated sheet
+- Expanded phone Explorer to fill the viewport
+
+### Fixed
+
+- Fixed Pi subagents retaining failed entries after a successful continuation
+- Fixed Windows workspace scripts failing to start with a shell executable name
+
+### Removed
+
+- Removed terminal profiles; new terminals use the configured default shell
+
 ## 0.34.1 - 2026-12-12
 
 ### Fixed
