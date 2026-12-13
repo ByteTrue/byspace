@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.35.1 - 2026-12-13
+
+### Fixed
+
+- Fixed chat timelines failing to resume after a daemon restart
+- Fixed workspaces remaining under Needs input after answering a Pi question
+
 ## 0.35.0 - 2026-12-13
 
 ### Added
