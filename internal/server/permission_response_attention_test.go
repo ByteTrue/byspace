@@ -1,0 +1,154 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"testing"
+)
+
+const questionResponseAgentID = "question-agent"
+const questionResponseWorkspaceID = "question-workspace"
+
+// Pi accepts the native response without emitting another permission_resolved event.
+type questionResponseSession struct {
+	*idleStubSession
+	replyErr error
+}
+
+func (s *questionResponseSession) PendingPermissions() []map[string]any {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]map[string]any{}, s.perms...)
+}
+
+func (s *questionResponseSession) RespondToPermission(id string, _ map[string]any) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.replyErr != nil {
+		return s.replyErr
+	}
+	next := make([]map[string]any, 0, len(s.perms))
+	for _, pending := range s.perms {
+		if pending["id"] != id {
+			next = append(next, pending)
+		}
+	}
+	s.perms = next
+	return nil
+}
+
+func newQuestionResponseFixture(t *testing.T, status string, ids ...string) (*Server, *questionResponseSession, *recordingSink) {
+	t.Helper()
+	srv := newTestServer(t, t.TempDir())
+	putAgent(t, srv, questionResponseAgentID, questionResponseWorkspaceID, status, nil)
+	rec, err := srv.store.GetAgent(questionResponseAgentID)
+	if err != nil || rec == nil {
+		t.Fatalf("agent record missing: %v", err)
+	}
+	sess := &questionResponseSession{idleStubSession: &idleStubSession{status: status}}
+	for _, id := range ids {
+		sess.perms = append(sess.perms, map[string]any{"id": id, "kind": "question", "title": "Choose release"})
+	}
+	sink := &recordingSink{}
+	srv.mu.Lock()
+	srv.agents[questionResponseAgentID] = &managedPi{record: *rec, session: sess}
+	srv.connections[sink] = true
+	srv.mu.Unlock()
+	return srv, sess, sink
+}
+
+func respondToAttentionQuestion(t *testing.T, srv *Server, id, behavior string) {
+	t.Helper()
+	srv.handleAgentPermissionResponse(context.Background(), nil, request(t, map[string]any{
+		"agentId": questionResponseAgentID, "requestId": id,
+		"response": map[string]any{"behavior": behavior, "updatedInput": map[string]any{"answers": map[string]any{"Release": "confirmed"}}},
+	}))
+}
+
+func TestAnsweredQuestionClearsWorkspaceNeedsInput(t *testing.T) {
+	for _, status := range []string{"running", "idle"} {
+		for _, behavior := range []string{"allow", "deny"} {
+			t.Run(status+"/"+behavior, func(t *testing.T) {
+				srv, sess, sink := newQuestionResponseFixture(t, status, "question-1")
+				srv.markAgentAttention(questionResponseAgentID, AttentionReasonPermission, "2026-12-13T04:00:00Z")
+				before, _, _ := srv.computeWorkspaceStatusState()
+				if before[questionResponseWorkspaceID] != bucketNeedsInput {
+					t.Fatalf("question must first need input: %q", before[questionResponseWorkspaceID])
+				}
+				respondToAttentionQuestion(t, srv, "question-1", behavior)
+				if pending := sess.PendingPermissions(); len(pending) != 0 {
+					t.Fatalf("answer was not accepted: %+v", pending)
+				}
+				want := bucketDone
+				if status == "running" {
+					want = bucketRunning
+				}
+				after, _, _ := srv.computeWorkspaceStatusState()
+				if after[questionResponseWorkspaceID] != want {
+					t.Fatalf("answered question left workspace in %q, want %q", after[questionResponseWorkspaceID], want)
+				}
+				rec, _ := srv.store.GetAgent(questionResponseAgentID)
+				if rec.RequiresAttention || rec.AttentionReason != nil || rec.LastStatus != status {
+					t.Fatalf("answer must clear permission attention without changing runtime status: %+v", rec)
+				}
+				published := false
+				for _, frame := range decodeRecordedMessages(t, sink) {
+					message, _ := frame["message"].(map[string]any)
+					payload, _ := message["payload"].(map[string]any)
+					agent, _ := payload["agent"].(map[string]any)
+					if message["type"] == "agent_update" && agent["id"] == questionResponseAgentID && agent["requiresAttention"] == false && agent["attentionReason"] == nil {
+						pending, ok := agent["pendingPermissions"].([]any)
+						if !ok || len(pending) != 0 {
+							t.Fatalf("published snapshot retained pending questions: %+v", agent["pendingPermissions"])
+						}
+						published = true
+					}
+				}
+				if !published {
+					t.Fatal("cleared attention was not published to connected clients")
+				}
+			})
+		}
+	}
+}
+
+func TestQuestionResponseKeepsOtherPendingQuestions(t *testing.T) {
+	srv, sess, _ := newQuestionResponseFixture(t, "running", "question-1", "question-2")
+	srv.markAgentAttention(questionResponseAgentID, AttentionReasonPermission, "2026-12-13T04:00:00Z")
+	respondToAttentionQuestion(t, srv, "question-1", "allow")
+	buckets, _, _ := srv.computeWorkspaceStatusState()
+	if len(sess.PendingPermissions()) != 1 || buckets[questionResponseWorkspaceID] != bucketNeedsInput {
+		t.Fatal("answering one question cleared another pending question")
+	}
+	respondToAttentionQuestion(t, srv, "question-2", "allow")
+	buckets, _, _ = srv.computeWorkspaceStatusState()
+	if buckets[questionResponseWorkspaceID] != bucketRunning {
+		t.Fatalf("last answer did not resume running state: %q", buckets[questionResponseWorkspaceID])
+	}
+}
+
+func TestFailedQuestionResponseKeepsNeedsInput(t *testing.T) {
+	srv, sess, _ := newQuestionResponseFixture(t, "running", "question-1")
+	sess.replyErr = errors.New("response write failed")
+	srv.markAgentAttention(questionResponseAgentID, AttentionReasonPermission, "2026-12-13T04:00:00Z")
+	respondToAttentionQuestion(t, srv, "question-1", "allow")
+	rec, _ := srv.store.GetAgent(questionResponseAgentID)
+	buckets, _, _ := srv.computeWorkspaceStatusState()
+	if len(sess.PendingPermissions()) != 1 || !rec.RequiresAttention || buckets[questionResponseWorkspaceID] != bucketNeedsInput {
+		t.Fatal("a failed answer cleared a question that still needs input")
+	}
+}
+
+func TestDuplicateQuestionResponsePreservesOtherAttention(t *testing.T) {
+	for _, reason := range []string{AttentionReasonFinished, AttentionReasonError} {
+		t.Run(reason, func(t *testing.T) {
+			srv, _, _ := newQuestionResponseFixture(t, "idle")
+			srv.markAgentAttention(questionResponseAgentID, reason, "2026-12-13T04:00:00Z")
+			respondToAttentionQuestion(t, srv, "already-answered", "allow")
+			rec, _ := srv.store.GetAgent(questionResponseAgentID)
+			if !rec.RequiresAttention || rec.AttentionReason == nil || *rec.AttentionReason != reason {
+				t.Fatalf("duplicate answer erased %s attention: %+v", reason, rec)
+			}
+		})
+	}
+}

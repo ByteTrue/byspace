@@ -1220,6 +1220,10 @@ func (s *Server) handleAgentPermissionResponse(ctx context.Context, _ frameSink,
 	if err := mp.session.RespondToPermission(req.RequestID, req.Response); err != nil {
 		return
 	}
+	// An accepted response need not produce a separate provider resolution event.
+	if len(mp.session.PendingPermissions()) == 0 {
+		s.clearAgentPermissionAttention(req.AgentID)
+	}
 	nowStr := time.Now().UTC().Format(time.RFC3339Nano)
 	s.broadcastSessionMsg("agent_stream", map[string]any{
 		"agentId":   req.AgentID,
