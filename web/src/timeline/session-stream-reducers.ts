@@ -1546,7 +1546,8 @@ function processTimelineSequencingGate(input: {
       cursorChanged: true,
     };
   }
-  if (decision === "gap") {
+  // A restarted daemon may hydrate history before its first live event reaches this client.
+  if (decision === "gap" || (decision === "drop_epoch" && seq !== 1)) {
     return {
       ...base,
       shouldApplyStreamEvent: false,

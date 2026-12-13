@@ -3273,6 +3273,11 @@ func (s *Server) handleFetchAgentTimeline(ctx context.Context, sink frameSink, r
 	}
 
 	allTL := read.rows
+	staleCursor := req.Cursor != nil && req.Cursor.Epoch != s.epoch
+	if staleCursor {
+		// Sequence numbers from an earlier daemon cannot address this timeline.
+		direction = "tail"
+	}
 
 	// The window describes the whole timeline, not the page: minSeq/maxSeq are its bounds and
 	// nextSeq is where the next live event lands. Pagination reads the same bounds so hasOlder and
@@ -3293,8 +3298,12 @@ func (s *Server) handleFetchAgentTimeline(ctx context.Context, sink frameSink, r
 	if limit < 0 {
 		limit = 0
 	}
+	if staleCursor && limit == 0 {
+		const defaultEpochResetPageSize = 200
+		limit = defaultEpochResetPageSize
+	}
 	cursorSeq := 0
-	if req.Cursor != nil {
+	if req.Cursor != nil && !staleCursor {
 		cursorSeq = req.Cursor.Seq
 	}
 	page := selectTimelinePage(projectTimelineRows(allTL, projection), direction, cursorSeq, limit, winMin, winMax)
@@ -3339,8 +3348,8 @@ func (s *Server) handleFetchAgentTimeline(ctx context.Context, sink frameSink, r
 		"direction":   direction,
 		"projection":  projection,
 		"epoch":       s.epoch,
-		"reset":       false,
-		"staleCursor": false,
+		"reset":       staleCursor,
+		"staleCursor": staleCursor,
 		"gap":         false,
 		"window": map[string]any{
 			"minSeq":  winMin,
@@ -3351,7 +3360,7 @@ func (s *Server) handleFetchAgentTimeline(ctx context.Context, sink frameSink, r
 		"endCursor":   endCursor,
 		"hasOlder":    page.hasOlder,
 		"hasNewer":    page.hasNewer,
-		"mergeWindow": req.MergeWindow,
+		"mergeWindow": req.MergeWindow && !staleCursor,
 		"entries":     entries,
 		"error":       nil,
 	})

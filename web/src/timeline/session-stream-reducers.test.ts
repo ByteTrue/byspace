@@ -3892,7 +3892,26 @@ describe("processAgentStreamEvent", () => {
     expect(result.sideEffects).toEqual([]);
   });
 
-  it("drops timeline event with epoch mismatch", () => {
+  it.each([3, 7000])("requests authoritative history for a foreign epoch at seq %s", (seq) => {
+    const currentTail = [makeAssistantItem("last known answer")];
+    const result = processAgentStreamEvent({
+      ...baseStreamInput,
+      event: makeToolCallTimelineEvent("new-epoch-call"),
+      seq,
+      epoch: "epoch-2",
+      currentTail,
+      currentCursor: { epoch: "epoch-1", startSeq: 1, endSeq: 6000 },
+    });
+
+    expect(result.tail).toBe(currentTail);
+    expect(result.cursorChanged).toBe(false);
+    expect(result.changedHead).toBe(false);
+    expect(result.sideEffects).toEqual([
+      { type: "catch_up", cursor: { epoch: "epoch-1", endSeq: 6000 } },
+    ]);
+  });
+
+  it("holds an epoch-mismatched row until authoritative catch-up", () => {
     const existingCursor: TimelineCursor = {
       epoch: "epoch-1",
       startSeq: 1,
@@ -3901,7 +3920,7 @@ describe("processAgentStreamEvent", () => {
 
     const result = processAgentStreamEvent({
       ...baseStreamInput,
-      event: makeTimelineEvent("wrong epoch"),
+      event: makeTimelineEvent("unverified epoch"),
       seq: 6,
       epoch: "epoch-2",
       currentCursor: existingCursor,
@@ -3910,7 +3929,90 @@ describe("processAgentStreamEvent", () => {
     expect(result.cursorChanged).toBe(false);
     expect(result.changedTail).toBe(false);
     expect(result.changedHead).toBe(false);
-    expect(result.sideEffects).toEqual([]);
+    expect(result.sideEffects).toEqual([
+      { type: "catch_up", cursor: { epoch: "epoch-1", endSeq: 5 } },
+    ]);
+  });
+
+  it("recovers a restarted daemon timeline and resumes live tool calls", () => {
+    const submitted = makeSubmittedUserMessage("Release a patch", "client-release");
+    const currentTail: StreamItem[] = [
+      {
+        kind: "compaction",
+        id: "old-compaction",
+        status: "loading",
+        timestamp: new Date(1000),
+        timelineCursor: { epoch: "epoch-1", seq: 5999 },
+      },
+      makeAssistantItem("last known answer"),
+      submitted,
+    ];
+    const currentCursor = { epoch: "epoch-1", startSeq: 1, endSeq: 6000 };
+    const incoming = processAgentStreamEvent({
+      ...baseStreamInput,
+      event: makeToolCallTimelineEvent("release-check"),
+      seq: 9,
+      epoch: "epoch-2",
+      currentTail,
+      currentCursor,
+    });
+    expect(incoming.sideEffects).toContainEqual({
+      type: "catch_up",
+      cursor: { epoch: "epoch-1", endSeq: 6000 },
+    });
+
+    const recovered = processTimelineResponse({
+      ...baseTimelineInput,
+      currentTail: incoming.tail,
+      currentHead: incoming.head,
+      currentCursor,
+      sendingOptimisticMessageIds: ["client-release"],
+      payload: {
+        ...baseTimelineInput.payload,
+        direction: "tail",
+        epoch: "epoch-2",
+        reset: true,
+        hasOlder: true,
+        window: { minSeq: 1, maxSeq: 10, nextSeq: 11 },
+        startCursor: { seq: 7 },
+        endCursor: { seq: 10 },
+        entries: [
+          {
+            ...makeTimelineEntry(7, "Release a patch", "user_message"),
+            item: {
+              type: "user_message",
+              text: "Release a patch",
+              optimisticMessageId: "client-release",
+            },
+          },
+          makeTimelineEntry(8, "Checking release"),
+          makeToolCallTimelineEntry(9, "release-check", "completed", {
+            type: "read",
+            filePath: "/tmp/release.md",
+          }),
+          makeTimelineEntry(10, "Checks passed"),
+        ],
+      },
+    });
+    const items = [...recovered.tail, ...recovered.head];
+    expect(getAssistantTexts(items)).toEqual(["Checking release", "Checks passed"]);
+    expect(getUserTexts(items)).toEqual(["Release a patch"]);
+    expect(items.find((item) => item.kind === "user_message")?.id).toBe(submitted.id);
+    expect(items.some((item) => item.kind === "compaction")).toBe(false);
+    expect(getAgentToolCalls(items)).toHaveLength(1);
+    expect(recovered.cursor).toEqual({ epoch: "epoch-2", startSeq: 7, endSeq: 10 });
+
+    const resumed = processAgentStreamEvent({
+      ...baseStreamInput,
+      event: makeToolCallTimelineEvent("next-check"),
+      epoch: "epoch-2",
+      seq: 11,
+      currentTail: recovered.tail,
+      currentHead: recovered.head,
+      currentCursor: recovered.cursor ?? undefined,
+    });
+    expect(resumed.sideEffects).toEqual([]);
+    expect(getAgentToolCalls([...resumed.tail, ...resumed.head])).toHaveLength(2);
   });
 
   it("resets visible timeline when a new epoch starts at seq 1", () => {
