@@ -23,7 +23,7 @@ function createWorkspaceDescriptor(): WorkspaceDescriptor {
 
 function resolve(input: {
   workspace?: WorkspaceDescriptor | null;
-  connectionStatus?: Parameters<typeof resolveWorkspaceRouteState>[0]["connectionStatus"];
+  connectionStatus?: "online" | "offline";
   hasHydratedWorkspaces?: boolean;
   recovery?: WorkspaceRecoveryModel;
 }) {
@@ -51,19 +51,6 @@ const recoverable = {
 } as const satisfies WorkspaceRecoveryModel;
 
 describe("resolveWorkspaceRouteState", () => {
-  it.each(["idle", "connecting"] as const)("waits for a host still %s", (connectionStatus) => {
-    expect(resolve({ connectionStatus })).toEqual({ kind: "loading", hostName: "Laptop" });
-    expect(resolve({ connectionStatus, workspace: createWorkspaceDescriptor() }).kind).toBe(
-      "reconnecting",
-    );
-  });
-
-  it("reports a failed connection even before the first directory load", () => {
-    expect(resolve({ connectionStatus: "error", hasHydratedWorkspaces: false }).kind).toBe(
-      "unreachable",
-    );
-  });
-
   it("keeps a missing route unreachable while its host is offline", () => {
     expect(resolve({ connectionStatus: "offline" })).toEqual({
       kind: "unreachable",

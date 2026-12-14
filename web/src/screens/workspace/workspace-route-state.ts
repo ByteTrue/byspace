@@ -55,10 +55,6 @@ export function resolveWorkspaceRouteState(input: {
     };
   }
 
-  if (input.connectionStatus === "idle" || input.connectionStatus === "connecting") {
-    return { kind: "loading", hostName: input.hostName };
-  }
-
   if (input.connectionStatus !== "online") {
     return {
       kind: "unreachable",
