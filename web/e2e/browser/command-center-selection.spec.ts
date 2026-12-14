@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "../support/fixtures";
+import { createMockIdleAgent } from "../support/helpers/archive-tab";
 import { commandCenterRows } from "../support/helpers/command-center";
 import { installDaemonWebSocketGate } from "../support/helpers/daemon-websocket-gate";
 import { expectFileTabOpen } from "../support/helpers/file-explorer";
@@ -135,6 +136,56 @@ test("returning to a Workspace resets the selection even when the action is stil
     await expect(rows.first()).toHaveAttribute("aria-selected", "true");
     await expect(input).toBeFocused();
   } finally {
+    await workspace.cleanup();
+  }
+});
+
+test("a late Agent match keeps Enter on the explicitly selected Workspace", async ({ page }) => {
+  const workspace = await seedWorkspace({
+    repoPrefix: "oauth-",
+    repo: { files: [{ path: "kept.ts", content: "" }] },
+  });
+  const other = await seedWorkspace({ repoPrefix: "unrelated-" });
+  try {
+    await gotoWorkspace(page, workspace.workspaceId);
+    await page.keyboard.press("ControlOrMeta+P");
+    const panel = page.getByTestId("command-center-panel");
+    const input = panel.getByTestId("command-center-input");
+    await input.fill("kept.ts");
+    await commandCenterRows(panel, { name: "kept.ts" }).click();
+    const kept = page.getByTestId("workspace-tab-file_kept.ts");
+    await expect(kept).toHaveAttribute("aria-selected", "true");
+    await gotoWorkspace(page, other.workspaceId);
+    await page.keyboard.press("ControlOrMeta+K");
+    await panel.getByTestId("command-center-tab-workspaces").click();
+    await input.fill("auth");
+    const selected = commandCenterRows(panel, { selected: true });
+    await expect(selected).toContainText(workspace.projectDisplayName);
+    await page.keyboard.press("ArrowDown");
+    const agentLine = selected.getByTestId("command-center-workspace-agent");
+    await expect(agentLine).toHaveCount(0);
+    await createMockIdleAgent(workspace.connection, {
+      cwd: workspace.repoPath,
+      workspaceId: workspace.workspaceId,
+      title: "Auth flow",
+    });
+    // A subsequent update proves the directory has advanced past the first Agent.
+    await createMockIdleAgent(other.connection, {
+      cwd: other.repoPath,
+      workspaceId: other.workspaceId,
+      title: "Auth sentinel",
+    });
+    await expect(commandCenterRows(panel, { name: /Auth sentinel/ })).toBeVisible();
+    await expect(selected).toContainText(workspace.projectDisplayName);
+    await expect(agentLine).toHaveCount(0);
+    await page.keyboard.press("Enter");
+    await expect(kept).toHaveAttribute("aria-selected", "true");
+
+    await page.keyboard.press("ControlOrMeta+K");
+    await input.fill("auth");
+    await expect(commandCenterRows(panel, { name: /Auth flow/ })).toBeVisible();
+  } finally {
+    await other.cleanup();
     await workspace.cleanup();
   }
 });

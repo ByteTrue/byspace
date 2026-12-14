@@ -281,6 +281,12 @@ function useWorkspaceRows(
 interface ResultSelection {
   workspaceId: string | null;
   id: string;
+  directWorkspace: boolean;
+}
+
+function useWorkspaceRanker(selection: ResultSelection | null, activeId: string | null) {
+  const directWorkspaceId = selection?.directWorkspace ? activeId : null;
+  return useMemo(() => createWorkspaceRanker(directWorkspaceId), [directWorkspaceId]);
 }
 
 interface CommandCenterState {
@@ -328,10 +334,11 @@ function useCommandCenterState(): CommandCenterState {
     enabled: open && listsWorkspaces,
   });
   const workspaceRows = useWorkspaceRows(open, archivedSearch.workspaces);
-  const [rankWorkspaces] = useState(createWorkspaceRanker);
   const currentWorkspaceId = activeWorkspace
     ? `workspace:${activeWorkspace.serverId}:${activeWorkspace.workspaceId}`
     : null;
+  const activeId = selection?.workspaceId === currentWorkspaceId ? selection.id : null;
+  const rankWorkspaces = useWorkspaceRanker(selection, activeId);
   const {
     entries: fileSearchEntries,
     loading: fileSearchLoading,
@@ -394,15 +401,23 @@ function useCommandCenterState(): CommandCenterState {
     ],
   );
   const projection = useMemo(() => projectCommandCenterRows(sections), [sections]);
-  const activeId = selection?.workspaceId === currentWorkspaceId ? selection.id : null;
   const resolvedActiveId = preserveActiveResultId(activeId, projection.selectableResults);
   // A removed choice must not come back if the same ID appears in a later result set.
   if (selection && (activeId === null || activeId !== resolvedActiveId)) setSelection(null);
   const setActiveId = useCallback(
     (id: string | null) => {
-      setSelection(id ? { workspaceId: currentWorkspaceId, id } : null);
+      const row = projection.selectableResults.find((result) => result.id === id);
+      setSelection(
+        row
+          ? {
+              workspaceId: currentWorkspaceId,
+              id: row.id,
+              directWorkspace: row.kind === "workspace" && !row.archived && !row.matchedAgent,
+            }
+          : null,
+      );
     },
-    [currentWorkspaceId],
+    [currentWorkspaceId, projection.selectableResults],
   );
   let workspaceSearchError: string | null = null;
   if (archivedSearch.isError) {
