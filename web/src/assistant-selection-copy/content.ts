@@ -70,7 +70,7 @@ export function createAssistantSelectionClipboardContent(
     return null;
   }
 
-  const partialCode = createPartialCodeContent(range, startMessage);
+  const partialCode = createPartialCodeContent(inlineCodeRange(range, startMessage), startMessage);
   if (partialCode) {
     return partialCode;
   }
@@ -86,6 +86,23 @@ export function createAssistantSelectionClipboardContent(
   }
   const content = createMarkdownClipboardContent(markdown);
   return { ...content, html: flattenClipboardListMarkup(content.html) };
+}
+
+// On Windows a double-click can include the space in the text node just after
+// inline code. Clip only that overshoot, leaving the live selection and spaces
+// inside the code intact.
+function inlineCodeRange(range: Range, message: Element): Range {
+  const { endContainer, endOffset } = range;
+  if (!(endContainer instanceof Text) || !/^\s+$/.test(endContainer.data.slice(0, endOffset))) {
+    return range;
+  }
+  const code = closestCodeRegion(range.startContainer, message);
+  if (!code || code.nextSibling !== endContainer || code.closest(CODE_BLOCK_SELECTOR)) {
+    return range;
+  }
+  const clipped = range.cloneRange();
+  clipped.setEnd(code, code.childNodes.length);
+  return clipped;
 }
 
 /**

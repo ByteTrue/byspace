@@ -1,3 +1,4 @@
+import { EOL } from "node:os";
 import type { BrowserContext } from "@playwright/test";
 import { expect, test, type Page } from "../support/fixtures";
 import { openAgentRoute, seedMockAgentWorkspace } from "../support/helpers/mock-agent";
@@ -574,7 +575,8 @@ test("copying an assistant selection preserves Markdown structure and links", as
     await typescriptFence.hover();
     await typescriptFence.locator("[data-byspace-markdown-ignore]").click();
 
-    expect(await readPlainClipboard(page)).toBe('const answer = "yes";\n  return answer;');
+    // The code block button writes plain text with native clipboard line endings.
+    expect(await readPlainClipboard(page)).toBe(`const answer = "yes";${EOL}  return answer;`);
 
     // A blank line before the closing fence leaves the body ending in two newlines,
     // so stripping only the terminal one still hands the terminal an executable line.
