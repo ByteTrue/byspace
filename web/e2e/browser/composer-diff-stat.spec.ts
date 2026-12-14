@@ -4,6 +4,10 @@ import { expect, test, type Page } from "../support/fixtures";
 import { openAgentRoute, seedMockAgentWorkspace } from "../support/helpers/mock-agent";
 import { ensureExplorerSidebar, openFilesPanel } from "../support/helpers/workspace-tabs";
 
+import { startReviewOnFirstChangedLine, saveInlineReview } from "./changes-pane-helpers";
+import { installDaemonWebSocketGate } from "../support/helpers/daemon-websocket-gate";
+import { submitMessage } from "../support/helpers/composer";
+
 const APP_SETTINGS_KEY = "@byspace:app-settings";
 
 function visibleMainPane(page: Page) {
@@ -26,10 +30,11 @@ async function openComposerDiff(page: Page) {
   await composerChangesPill(page).click();
 }
 
-async function seedChangedAgent(repoPrefix: string) {
+async function seedChangedAgent(repoPrefix: string, rejected = false) {
   const workspace = await seedMockAgentWorkspace({
     repoPrefix,
     title: "Composer diff stat",
+    featureValues: rejected ? { mockPromptRejections: 1 } : undefined,
     repo: { withRemote: true },
   });
   try {
@@ -52,6 +57,91 @@ async function seedChangedAgent(repoPrefix: string) {
     await workspace.cleanup();
     throw error;
   }
+}
+
+for (const rejected of [false, true]) {
+  test(`keeps concurrent review changes when the message is ${rejected ? "rejected" : "accepted"}`, async ({
+    page,
+  }, testInfo) => {
+    const gate = await installDaemonWebSocketGate(page);
+    await page.addInitScript((settingsKey) => {
+      localStorage.setItem(settingsKey, JSON.stringify({ openInSidePane: { diffs: true } }));
+    }, APP_SETTINGS_KEY);
+    const workspace = await seedChangedAgent("composer-review-", rejected);
+    try {
+      await page.setViewportSize({ width: 1600, height: 960 });
+      await openAgentRoute(page, workspace);
+      await revealComposerChangesInExplorer(page);
+      await openComposerDiff(page);
+      const panel = page.getByTestId("working-diff-panel");
+      await expect(panel.getByTestId("diff-file-0-body")).toBeVisible();
+      const add = async (body: string) => {
+        await startReviewOnFirstChangedLine(page);
+        await saveInlineReview(page, body);
+      };
+      await add("Keep this branch");
+      await add("Original comment");
+      await add("Edit in progress");
+      await expect(page.getByTestId("composer-review-attachment-pill")).toBeVisible();
+      gate.holdNextConnectionRequest("send_agent_message_request");
+      await submitMessage(page, "Review these");
+      await gate.waitForHeldConnectionRequest();
+      const request = gate.getConnectionRequests("send_agent_message_request")[0];
+      expect(request).toMatchObject({
+        agentId: workspace.agentId,
+        attachments: [
+          {
+            type: "review",
+            comments: [
+              { body: "Keep this branch" },
+              { body: "Original comment" },
+              { body: "Edit in progress" },
+            ],
+          },
+        ],
+      });
+      await panel
+        .getByTestId(/^review-comment-edit-/)
+        .nth(1)
+        .click();
+      await saveInlineReview(page, "Changed during send");
+      await add("New during send");
+      await panel
+        .getByTestId(/^review-comment-edit-/)
+        .nth(2)
+        .click();
+      const editor = panel.getByTestId("inline-review-editor-input");
+      await editor.fill("Unsaved change");
+      await page.screenshot({ path: testInfo.outputPath("pending.png") });
+      gate.releaseHeldConnectionRequest();
+      await gate.waitForServerMessage("send_agent_message_response");
+      if (rejected)
+        await expect(
+          page.getByRole("alert").filter({ hasText: "Requested mock prompt rejection" }),
+        ).toBeVisible();
+      await expect(panel.getByText("Keep this branch", { exact: true })).toHaveCount(
+        rejected ? 1 : 0,
+      );
+      await page.screenshot({ path: testInfo.outputPath("settled.png") });
+      await expect(editor).toHaveValue("Unsaved change");
+      await panel.getByTestId("inline-review-editor-save").click();
+      const expectReview = async () => {
+        for (const text of ["Changed during send", "New during send", "Unsaved change"])
+          await expect(panel.getByText(text, { exact: true })).toBeVisible();
+        await expect(panel.getByText("Keep this branch", { exact: true })).toHaveCount(
+          rejected ? 1 : 0,
+        );
+        await expect(page.getByTestId("composer-review-attachment-pill")).toBeVisible();
+      };
+      await expectReview();
+      await page.reload();
+      await expectReview();
+      await page.screenshot({ path: testInfo.outputPath("reloaded.png") });
+    } finally {
+      gate.restore();
+      await workspace.cleanup();
+    }
+  });
 }
 
 test("composer diff stat reveals Changes, then opens the diff in the configured side pane", async ({

@@ -163,7 +163,7 @@ function useWorkspaceAttachmentBinding({
     (attachments: readonly ComposerAttachment[]) => {
       for (const attachment of attachments) {
         if (attachment.kind === "review") {
-          clearReviewDraft({ key: attachment.reviewDraftKey });
+          clearReviewDraft({ key: attachment.reviewDraftKey, comments: attachment.draftComments });
         }
       }
       removeSentContextAttachments(attachments);

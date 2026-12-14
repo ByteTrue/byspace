@@ -14,6 +14,7 @@ function reviewAttachment(body: string): WorkspaceComposerAttachment {
     kind: "review",
     reviewDraftKey: `review:${body}`,
     commentCount: 1,
+    draftComments: [],
     attachment: {
       type: "review",
       mimeType: "application/byspace-review",

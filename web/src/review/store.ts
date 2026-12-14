@@ -63,7 +63,7 @@ interface ReviewDraftStoreActions {
     updatedAt?: string;
   }) => void;
   deleteComment: (input: { key: string; id: string }) => void;
-  clearReview: (input: { key: string }) => void;
+  clearReview: (input: { key: string; comments: readonly ReviewDraftComment[] }) => void;
 }
 
 type ReviewDraftStore = ReviewDraftStoreState & ReviewDraftStoreActions;
@@ -202,6 +202,7 @@ export function buildReviewAttachmentSnapshot(
   input: BuildReviewAttachmentSnapshotInput,
 ): ReviewComposerAttachment | null {
   const comments: ReviewAttachment["comments"] = [];
+  const draftComments: ReviewDraftComment[] = [];
 
   for (const draftComment of input.comments) {
     const target = findTarget({
@@ -224,6 +225,7 @@ export function buildReviewAttachmentSnapshot(
       .map(toContextLine)
       .filter((line): line is ReviewAttachmentContextLine => line !== null);
 
+    draftComments.push(draftComment);
     comments.push({
       filePath: draftComment.filePath,
       side: draftComment.side,
@@ -254,6 +256,7 @@ export function buildReviewAttachmentSnapshot(
     kind: "review",
     reviewDraftKey: input.reviewDraftKey,
     commentCount: comments.length,
+    draftComments,
     attachment,
   };
 }
