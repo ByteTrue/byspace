@@ -16,6 +16,82 @@ import (
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
 )
 
+// OpenCode v2 sequences execution events per session, not per prompt. A local
+// abort can release a turn before its native execution ends, so its owner and
+// sequence must survive the next Prompt.
+type openCodeExecution struct {
+	lastSeq    float64
+	hasSeq     bool
+	owner      string
+	submitting bool
+	pending    *openCodeTerminal
+}
+
+type openCodeTerminal struct {
+	err      error
+	canceled bool
+}
+
+func (s *OpenCodeSession) observeOpenCodeExecutionLocked(kind string, event, data map[string]any) *openCodeTerminal {
+	x := &s.v2Execution
+	durable, _ := event["durable"].(map[string]any)
+	if id := openCodeString(durable["aggregateID"]); id != "" && id != s.sessionID {
+		return nil
+	}
+	seq, ok := durable["seq"].(float64)
+	if n, isInt := durable["seq"].(int); isInt {
+		seq, ok = float64(n), true
+	}
+	if ok {
+		if x.hasSeq && seq <= x.lastSeq {
+			return nil
+		}
+		x.lastSeq, x.hasSeq = seq, true
+	}
+	if kind == "session.execution.started" {
+		x.owner = s.activeTurnID
+		x.pending = nil
+		return nil
+	}
+	owner := x.owner
+	x.owner = ""
+	if s.activeTurnID == "" || (owner != "" && owner != s.activeTurnID) || (x.submitting && owner == "") {
+		return nil
+	}
+	terminal := &openCodeTerminal{canceled: kind == "session.execution.interrupted"}
+	if kind == "session.execution.failed" {
+		nativeError, _ := data["error"].(map[string]any)
+		message := openCodeString(nativeError["message"])
+		if message == "" {
+			message = "OpenCode execution failed"
+		}
+		terminal.err = fmt.Errorf("%s", message)
+	}
+	// A fast execution can finish before the prompt POST returns. Only publish
+	// its outcome once admission succeeds; a rejected POST wins instead.
+	if x.submitting {
+		x.pending = terminal
+		return nil
+	}
+	return terminal
+}
+
+func (s *OpenCodeSession) acceptOpenCodePrompt(turnID string) {
+	s.mu.Lock()
+	if s.activeTurnID != turnID {
+		s.mu.Unlock()
+		return
+	}
+	x := &s.v2Execution
+	x.submitting = false
+	terminal := x.pending
+	x.pending = nil
+	s.mu.Unlock()
+	if terminal != nil {
+		s.finishOpenCodeTurnForID(turnID, terminal.err, terminal.canceled)
+	}
+}
+
 func (s *OpenCodeSession) startEventStream() {
 	s.mu.Lock()
 	if s.eventCancel != nil || s.closed {
@@ -249,23 +325,13 @@ func (s *OpenCodeSession) handleOpenCodeEvent(envelope map[string]any) {
 			s.finishOpenCodeTurn(fmt.Errorf("%s", message), false)
 		}
 		return
-	case "session.execution.succeeded":
+	case "session.execution.started", "session.execution.succeeded", "session.execution.interrupted", "session.execution.failed":
+		turnID := s.activeTurnID
+		terminal := s.observeOpenCodeExecutionLocked(typeName, event, properties)
 		s.mu.Unlock()
-		s.finishOpenCodeTurn(nil, false)
-		return
-	case "session.execution.interrupted":
-		s.mu.Unlock()
-		s.finishOpenCodeTurn(nil, true)
-		return
-	case "session.execution.failed":
-		data, _ := event["data"].(map[string]any)
-		nativeError, _ := data["error"].(map[string]any)
-		message := openCodeString(nativeError["message"])
-		if message == "" {
-			message = "OpenCode execution failed"
+		if terminal != nil {
+			s.finishOpenCodeTurnForID(turnID, terminal.err, terminal.canceled)
 		}
-		s.mu.Unlock()
-		s.finishOpenCodeTurn(fmt.Errorf("%s", message), false)
 		return
 	}
 	item, seq, turnID, ok := s.lastOpenCodeTimelineEventLocked()
@@ -594,7 +660,7 @@ func (s *OpenCodeSession) settleOpenCodeIdleTurn(turnID string) {
 
 func (s *OpenCodeSession) repairOpenCodeTurn(ctx context.Context) {
 	s.mu.Lock()
-	active := s.status == "running" && s.activeTurnID != ""
+	active := s.status == "running" && s.activeTurnID != "" && !s.v2Execution.submitting
 	sid := s.sessionID
 	expectedTurnID := s.activeTurnID
 	s.mu.Unlock()
