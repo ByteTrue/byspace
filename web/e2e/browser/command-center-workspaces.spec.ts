@@ -1,14 +1,49 @@
 import { execFileSync } from "node:child_process";
-import { expect } from "@playwright/test";
+import { expect, type Locator } from "@playwright/test";
 import { test } from "../support/fixtures";
 import { gotoAppShell } from "../support/helpers/app";
 import { createMockIdleAgent } from "../support/helpers/archive-tab";
-import { openCommandCenter } from "../support/helpers/command-center";
+import { commandCenterRows, openCommandCenter } from "../support/helpers/command-center";
+import {
+  holdSearchReplies,
+  failSearchRequests,
+} from "../support/helpers/command-center-file-search";
 import { addOfflineHostAndReload } from "../support/helpers/hosts";
 import { expectAppRoute } from "../support/helpers/route-assertions";
 import { seedWorkspace } from "../support/helpers/seed-connection";
 import { getServerId } from "../support/helpers/server-id";
 import { buildHostWorkspaceRoute } from "@/utils/host-routes";
+
+async function measureHomeAction(panel: Locator, input: Locator) {
+  // Sample the first frame with the local action, not Playwright's polling interval.
+  const local = await panel.evaluateHandle((element) => {
+    const state = { ms: -1 };
+    element.addEventListener(
+      "input",
+      () => {
+        const start = performance.now();
+        function sample() {
+          const rows = element.querySelectorAll('[role="option"]');
+          if (Array.from(rows).some((row) => row.textContent?.trim() === "Home")) {
+            state.ms = performance.now() - start;
+          } else requestAnimationFrame(sample);
+        }
+        requestAnimationFrame(sample);
+      },
+      { once: true },
+    );
+    return state;
+  });
+  await input.fill("home");
+  await expect(commandCenterRows(panel, { name: "Home", exact: true })).toBeVisible();
+  await expect.poll(() => local.evaluate((state) => state.ms)).toBeGreaterThanOrEqual(0);
+  return await local.evaluate((state) => state.ms);
+}
+
+async function afterReply() {
+  await new Promise(requestAnimationFrame);
+  await new Promise(requestAnimationFrame);
+}
 
 const PRIMARY_HOST_LABEL = "Primary Host";
 const SECONDARY_HOST_ID = "host-command-center-workspaces-secondary";
@@ -17,6 +52,113 @@ const AGENT_TITLE = "Fix checkout retries";
 
 test.describe("Command center workspaces", () => {
   test.describe.configure({ timeout: 180_000 });
+
+  test("local actions appear immediately and an empty search waits for Workspace replies", async ({
+    page,
+  }) => {
+    const seeded = await seedWorkspace({ repoPrefix: "pending-search-" });
+    try {
+      const takeReply = await holdSearchReplies(page, "fetch_agent_history_response");
+      await gotoAppShell(page);
+      const panel = await openCommandCenter(page);
+      const input = panel.getByTestId("command-center-input");
+      const loading = panel.getByTestId("command-center-file-search-loading");
+      await expect(loading).toBeHidden();
+      const localMs = await measureHomeAction(panel, input);
+      (await takeReply())();
+      await input.fill("");
+      await panel.getByTestId("command-center-tab-workspaces").click();
+      await expect(loading).toBeHidden();
+      const observation = await panel.evaluateHandle((element) => {
+        const state = { falseEmpty: 0, active: true };
+        let wasEmpty = false;
+        function sample() {
+          const empty = element instanceof HTMLElement && element.innerText.includes("No matches");
+          if (empty && !wasEmpty) state.falseEmpty++;
+          wasEmpty = empty;
+          if (state.active) requestAnimationFrame(sample);
+        }
+        sample();
+        return state;
+      });
+      await input.fill("unmatchedzxqv");
+      const releaseEmpty = await takeReply();
+      await expect(loading).toBeVisible();
+      const falseEmpty = await observation.evaluate((state) => {
+        state.active = false;
+        return state.falseEmpty;
+      });
+      console.log({ localMs, falseEmpty });
+      releaseEmpty();
+      await expect(panel.getByText("No matches", { exact: true })).toBeVisible();
+      expect(falseEmpty).toBe(0);
+    } finally {
+      await seeded.cleanup();
+    }
+  });
+
+  test("obsolete archived Workspaces disappear during debounce and stay gone after reversed replies", async ({
+    page,
+  }) => {
+    const seeded = await seedWorkspace({ repoPrefix: "archive-search-" });
+    try {
+      await createMockIdleAgent(seeded.connection, {
+        cwd: seeded.repoPath,
+        workspaceId: seeded.workspaceId,
+        title: "Quasar calibration",
+      });
+      expect((await seeded.connection.archiveWorkspace(seeded.workspaceId)).error).toBeNull();
+      const takeReply = await holdSearchReplies(page, "fetch_agent_history_response");
+      await gotoAppShell(page);
+      const panel = await openCommandCenter(page);
+      await panel.getByTestId("command-center-tab-workspaces").click();
+      const input = panel.getByTestId("command-center-input");
+      const archived = panel.getByTestId(
+        `command-center-workspace-${getServerId()}:${seeded.workspaceId}`,
+      );
+      await input.fill("quasar");
+      (await takeReply())();
+      await expect(archived).toBeVisible();
+      await input.fill("zxqvorphan");
+      expect(await archived.isVisible()).toBe(false);
+      const releaseOld = await takeReply();
+      await input.fill("calibration");
+      (await takeReply())();
+      await expect(archived).toBeVisible();
+      releaseOld();
+      await page.evaluate(afterReply);
+      await expect(archived).toBeVisible();
+    } finally {
+      await seeded.cleanup();
+    }
+  });
+
+  test("failed Workspace search reports the failure and recovers on a new query", async ({
+    page,
+  }) => {
+    const seeded = await seedWorkspace({ repoPrefix: "history-failure-" });
+    try {
+      await createMockIdleAgent(seeded.connection, {
+        cwd: seeded.repoPath,
+        workspaceId: seeded.workspaceId,
+        title: "Quasar calibration",
+      });
+      expect((await seeded.connection.archiveWorkspace(seeded.workspaceId)).error).toBeNull();
+      await failSearchRequests(page, "fetch_agent_history_request", "zxqfailed");
+      await gotoAppShell(page);
+      const panel = await openCommandCenter(page);
+      const input = panel.getByTestId("command-center-input");
+      await input.fill("zxqfailed");
+      const failure = panel.getByText("Could not search archived workspaces.");
+      await expect(failure).toBeVisible({ timeout: 15000 });
+      await expect(panel.getByText("No matches")).toHaveCount(0);
+      await input.fill("quasar");
+      await expect(commandCenterRows(panel, { name: /Quasar calibration/ })).toBeVisible();
+      await expect(failure).toHaveCount(0);
+    } finally {
+      await seeded.cleanup();
+    }
+  });
 
   test("workspace results show their branch, host, and project and open the workspace", async ({
     page,
@@ -71,6 +213,9 @@ test.describe("Command center workspaces", () => {
       await input.fill(WORKSPACE_BRANCH);
       await expect(row).toBeVisible();
       await expect(agentLine).not.toBeVisible();
+
+      await expect(panel.getByText("Could not search workspaces on Secondary Host.")).toBeVisible();
+      await expect(row).toBeVisible();
 
       // Agent working directories remain searchable without exposing the path in the row.
       await input.fill(seeded.repoPath);
