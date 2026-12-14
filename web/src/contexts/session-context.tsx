@@ -324,6 +324,8 @@ function SessionProviderInternal({
   useEffect(() => {
     const setAgentInitializing = createSetAgentInitializing(serverId, setInitializingAgents);
     const sync = getHostRuntimeStore().createViewedTimelineOwner(serverId, {
+      subscribeConnected: (listener) =>
+        connection.subscribeConnectionStatus((state) => listener(state.status === "connected")),
       setSubscription: (agentIds) => connection.setAgentTimelineSubscription(agentIds),
       readCursor: (agentId) => {
         const timeline = selectAgentTimelineState(
@@ -411,10 +413,6 @@ function SessionProviderInternal({
       sync.dispose();
     };
   }, [connection, serverId, setInitializingAgents, setViewedTimelineSync]);
-
-  useEffect(() => {
-    viewedTimelineSyncRef.current?.setConnected(isConnected);
-  }, [isConnected]);
 
   // Daemon message handlers - directly update Zustand store
   useEffect(() => {

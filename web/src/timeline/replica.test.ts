@@ -51,6 +51,7 @@ function createOwner(storage: TimelineReplicaStorage): ViewedTimelineOwner {
     replaceDemandedAgentIds: () => undefined,
     drainQueuedAgentMessage: () => undefined,
     ports: {
+      subscribeConnected: () => () => undefined,
       setSubscription: async () => undefined,
       readCursor: () => undefined,
       fetchPage: async () => ({ hasNewer: false, endCursor: null }),
@@ -76,6 +77,57 @@ function applySynced(agentId: string, seq: number): void {
 afterEach(() => useSessionStore.getState().clearSession(SERVER_ID));
 
 describe("viewed timeline persistence", () => {
+  it("resubscribes and resumes from the cached cursor across an immediate reconnect", async () => {
+    useSessionStore.getState().initializeSession(SERVER_ID, null);
+    const replica = createTimelineReplica({
+      serverId: SERVER_ID,
+      storage: { readTimeline: async () => cachedTimeline(), commitTimeline: () => undefined },
+      prepareAgent: async () => undefined,
+    });
+    const connections = new Set<(online: boolean) => void>();
+    const subscriptions: string[][] = [];
+    const resumes: number[] = [];
+    const owner = createViewedTimelineOwner({
+      serverId: SERVER_ID,
+      replica,
+      replaceDemandedAgentIds: () => undefined,
+      drainQueuedAgentMessage: () => undefined,
+      ports: {
+        subscribeConnected(listener) {
+          connections.add(listener);
+          listener(true);
+          return () => connections.delete(listener);
+        },
+        async setSubscription(ids) {
+          subscriptions.push(ids);
+        },
+        readCursor: () => undefined,
+        async fetchPage(_agentId, request) {
+          if (request.direction === "after") resumes.push(request.cursor.seq);
+          return { hasNewer: false, endCursor: null };
+        },
+        fetchLatestTail: async () => ({ hasNewer: false, endCursor: null }),
+        reportError(error) {
+          throw error;
+        },
+        schedule: () => () => undefined,
+      },
+    });
+    try {
+      owner.replaceVisibleAgentIds("workspace", [AGENT_ID]);
+      await expect.poll(() => resumes).toEqual([4]);
+      for (const listener of connections) {
+        listener(false);
+        listener(true);
+      }
+      await expect.poll(() => resumes).toEqual([4, 4]);
+      expect(subscriptions).toEqual([[AGENT_ID], [AGENT_ID]]);
+    } finally {
+      owner.dispose();
+    }
+    expect(connections.size).toBe(0);
+  });
+
   it("shares an in-flight cache preparation with the viewed owner", async () => {
     useSessionStore.getState().initializeSession(SERVER_ID, null);
     let release!: (value: CachedTimeline) => void;

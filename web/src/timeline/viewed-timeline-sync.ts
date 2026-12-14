@@ -343,10 +343,12 @@ export interface ViewedTimelineSync extends ViewedTimelineUiBridge {
   dispose(): void;
 }
 
-export type ViewedTimelineOwnerPorts = Omit<
+export interface ViewedTimelineOwnerPorts extends Omit<
   ViewedTimelineSyncPorts,
   "prepare" | "replaceDemandedAgentIds"
->;
+> {
+  subscribeConnected(listener: (connected: boolean) => void): () => void;
+}
 
 export interface ViewedTimelineOwner extends ViewedTimelineSync {
   applyTimelineResponse(payload: TimelineResponsePayload): void;
@@ -367,6 +369,9 @@ export function createViewedTimelineOwner(input: {
     readCursor: (agentId) => input.replica.readCursor(agentId) ?? input.ports.readCursor(agentId),
     replaceDemandedAgentIds: input.replaceDemandedAgentIds,
   });
+  // Subscriptions belong to one socket. A React render can coalesce a disconnect and
+  // reconnect into a single online snapshot, leaving the new socket unsubscribed.
+  const unsubscribe = input.ports.subscribeConnected(sync.setConnected);
   const streamQueue = createSessionAgentStreamReducerQueue({
     serverId: input.serverId,
     setAgentStreamState: (...args) => useSessionStore.getState().setAgentStreamState(...args),
@@ -393,6 +398,7 @@ export function createViewedTimelineOwner(input: {
       streamQueue.flushAgent(agentId);
     },
     dispose() {
+      unsubscribe();
       streamQueue.dispose({ flush: true });
       sync.dispose();
     },
