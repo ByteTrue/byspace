@@ -13,6 +13,7 @@ import { resolveNextAgentModeId } from "@/composer/agent-controls/mode";
 import { useComposerKeyboardScope } from "@/composer/keyboard-scope";
 import { useComposerControlLayout } from "@/composer/agent-controls/layout-context";
 import { ComposerOptionControl } from "@/composer/agent-controls/option-control";
+import type { DaemonConnection } from "@/daemon/daemon-connection";
 import { useSessionStore } from "@/stores/session-store";
 import { useProvidersSnapshot } from "@/hooks/use-providers-snapshot";
 import { mergeProviderPreferences, useFormPreferences } from "@/hooks/use-form-preferences";
@@ -206,6 +207,7 @@ function compareAvailableModes(a: AgentMode[], b: AgentMode[]): boolean {
 export function useLiveAgentModeControl(
   serverId: string,
   agentId: string,
+  connection: DaemonConnection | null,
 ): AgentModeControlValue | null {
   const slice = useSessionStore(
     useShallow((state) => {
@@ -223,7 +225,6 @@ export function useLiveAgentModeControl(
     (state) => state.sessions[serverId]?.agents?.get(agentId)?.availableModes ?? EMPTY_MODES,
     compareAvailableModes,
   );
-  const connection = useSessionStore((state) => state.sessions[serverId]?.connection ?? null);
   const { updatePreferences } = useFormPreferences();
   const toast = useToast();
   const { entries: snapshotEntries } = useProvidersSnapshot(serverId, { cwd: slice?.cwd });

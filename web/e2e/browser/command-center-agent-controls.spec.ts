@@ -1,6 +1,15 @@
-import { test } from "../support/fixtures";
+import { expect, test } from "../support/fixtures";
 import type { FormPreferences } from "@/create-agent-preferences/preferences";
-import { closeCommandCenter, openCommandCenter } from "../support/helpers/command-center";
+import {
+  closeCommandCenter,
+  commandCenterRows,
+  openCommandCenter,
+} from "../support/helpers/command-center";
+import { installDaemonWebSocketGate } from "../support/helpers/daemon-websocket-gate";
+import {
+  expectReconnectingToastGone,
+  expectReconnectingToastVisible,
+} from "../support/helpers/workspace-ui";
 import {
   applyCommandCenterAgentControls,
   chooseCommandCenterAgentControl,
@@ -75,6 +84,114 @@ test.describe("Command Center agent controls", () => {
         choice: "Mode › Load test",
       });
     } finally {
+      await workspace.cleanup();
+    }
+  });
+
+  test("withdraws live choices during disconnect and restores them for the focused agent", async ({
+    page,
+  }) => {
+    const gate = await installDaemonWebSocketGate(page);
+    const workspace = await seedMockAgentWorkspace({
+      repoPrefix: "command-center-reconnect-",
+      title: "Background agent",
+      model: "five-minute-stream",
+      modeId: "approval-test",
+    });
+    try {
+      const focused = await workspace.connection.createAgent({
+        provider: "mock",
+        cwd: workspace.cwd,
+        workspaceId: workspace.workspaceId,
+        title: "Focused agent",
+        model: "ten-second-stream",
+        modeId: "load-test",
+      });
+      await page.addInitScript(() => {
+        localStorage.setItem(
+          "@byspace:keyboard-shortcut-overrides",
+          JSON.stringify({ "message-input-mode-cycle-shift-tab": "Ctrl+Shift+U" }),
+        );
+      });
+      await openAgentRoute(page, workspace);
+      await page.getByRole("button", { name: "Focused agent", exact: true }).click();
+      const mode = page.getByRole("button", { name: "Select agent mode (Load test)" });
+      const model = page.getByRole("button", { name: "Select model (Ten second stream)" });
+      await expect(mode).toBeEnabled();
+      await expect(model).toBeEnabled();
+      const panel = await openCommandCenter(page);
+      const input = panel.getByTestId("command-center-input");
+      const choices = commandCenterRows(panel, { name: /^(Mode|Model) ›/ });
+      const approval = commandCenterRows(panel, { name: "Mode › Approval test" });
+      const writes = () => [
+        ...gate.getConnectionRequests("set_agent_mode_request"),
+        ...gate.getConnectionRequests("set_agent_model_request"),
+        ...gate.getConnectionRequests("set_agent_feature_request"),
+        ...gate.getConnectionRequests("set_agent_thinking_request"),
+      ];
+      const expectLiveChoices = async () => {
+        await expectCommandCenterAgentControlSelected({
+          page,
+          query: "ten second stream",
+          choice: "Model › Mock Load Test › Ten second stream",
+        });
+        await expectCommandCenterAgentControlSelected({
+          page,
+          query: "load test",
+          choice: "Mode › Load test",
+        });
+        await input.fill("approval test");
+        await expect(approval).toBeEnabled();
+      };
+      await expectLiveChoices();
+
+      await gate.drop();
+      await gate.waitForBlockedConnection();
+      await expectReconnectingToastVisible(page);
+      await expect(choices).toHaveCount(0);
+      await input.fill("ten second stream");
+      await expect(choices).toHaveCount(0);
+      await closeCommandCenter(page);
+      await expect(mode).toBeDisabled();
+      await expect(model).toBeDisabled();
+      await page.getByRole("textbox", { name: "Message agent..." }).press("Control+Shift+u");
+      await openCommandCenter(page);
+      await input.fill("approval test");
+      await expect(choices).toHaveCount(0);
+      await input.press("Enter");
+      await expect(panel).toBeVisible();
+      await input.fill("ten second stream");
+      await expect(choices).toHaveCount(0);
+      await expect(page.getByText(/Transport not connected/i)).toHaveCount(0);
+      expect(writes()).toEqual([]);
+
+      gate.restore();
+      await expectReconnectingToastGone(page);
+      await expectLiveChoices();
+      expect(writes()).toEqual([]);
+      await approval.click();
+      await expect(panel).toBeHidden();
+      await expect(
+        page.getByRole("button", { name: "Select agent mode (Approval test)" }),
+      ).toBeEnabled();
+      await expect(model).toBeEnabled();
+      await expectWorkspaceAgentConfiguration(workspace, {
+        id: focused.id,
+        provider: "mock",
+        model: "ten-second-stream",
+        modeId: "approval-test",
+      });
+      await expectWorkspaceAgentConfiguration(workspace, {
+        id: workspace.agentId,
+        provider: "mock",
+        model: "five-minute-stream",
+        modeId: "approval-test",
+      });
+      expect(writes()).toMatchObject([
+        { type: "set_agent_mode_request", agentId: focused.id, modeId: "approval-test" },
+      ]);
+    } finally {
+      gate.restore();
       await workspace.cleanup();
     }
   });

@@ -27,6 +27,7 @@ import {
 } from "@/provider-selection/provider-selection";
 import { filterSelectableModels } from "@/provider-selection/model-catalog";
 import { useSessionStore } from "@/stores/session-store";
+import { useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { useProvidersSnapshot } from "@/hooks/use-providers-snapshot";
 import { resolveProviderDefinition } from "@/utils/provider-definitions";
 import { mergeProviderPreferences, useFormPreferences } from "@/hooks/use-form-preferences";
@@ -1484,9 +1485,13 @@ export const AgentControls = memo(function AgentControls({
   const agent = useSessionStore(
     useShallow((state) => selectAgentControlsSlice(state, serverId, agentId)),
   );
-  const connection = useSessionStore((state) => state.sessions[serverId]?.connection ?? null);
+  const isConnected = useHostRuntimeIsConnected(serverId);
+  const sessionConnection = useSessionStore(
+    (state) => state.sessions[serverId]?.connection ?? null,
+  );
+  const connection = isConnected ? sessionConnection : null;
   const toast = useToast();
-  const modeControl = useLiveAgentModeControl(serverId, agentId);
+  const modeControl = useLiveAgentModeControl(serverId, agentId, connection);
   const commandCenterModes = toCommandCenterModes(modeControl);
   const modeProviderDefinitions = getModeProviderDefinitions(modeControl);
 
