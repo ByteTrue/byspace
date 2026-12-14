@@ -420,6 +420,23 @@ const getNextRetryDelayMs = (previousDelayMs: number | undefined): number => {
   return Math.min(previousDelayMs * 2, MAX_RETRY_DELAY_MS);
 };
 
+function checkCatchUpProgress(
+  agentId: string,
+  request: ProjectedTimelineForwardFetchPlan,
+  page: TimelinePageResult,
+  applied: { epoch: string; endSeq: number } | undefined,
+): void {
+  if (request.direction !== "after" || page.endCursor?.epoch !== request.cursor.epoch) return;
+  const stalled = page.hasNewer && page.endCursor.seq <= request.cursor.seq;
+  // A rejected sparse page requests recovery during fetchPage. Its wire cursor isn't coverage.
+  const rejected = applied?.epoch === page.endCursor.epoch && applied.endSeq < page.endCursor.seq;
+  if (stalled || rejected) {
+    throw new Error(
+      `Timeline catch-up for ${agentId} failed to advance from ${request.cursor.seq}`,
+    );
+  }
+}
+
 function isSameCatchUpRequest(
   left: ProjectedTimelineForwardFetchPlan | undefined,
   right: ProjectedTimelineForwardFetchPlan | undefined,
@@ -442,7 +459,8 @@ function decideCatchUp(input: {
       input.current.status === "running" &&
       isSameCatchUpRequest(input.current.request, input.request)
     ) {
-      return "keep";
+      // A live gap can postdate the snapshot already in flight at this cursor.
+      return "keep-and-park";
     }
     if (input.current.status === "running" && input.current.request?.direction === "tail") {
       return "keep-and-park";
@@ -561,17 +579,29 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
     try {
       const page = await ports.fetchPage(agentId, request);
       if (!ownsCatchUp(agentId, generation)) return;
+      const pendingCatchUp = pendingCatchUps.get(agentId);
+      const applied = pendingCatchUp ? ports.readCursor(agentId) : undefined;
+      checkCatchUpProgress(agentId, request, page, applied);
       if (page.hasNewer && page.endCursor) {
-        await fetchUntilCurrent(agentId, generation, planTimelineCatchUpAfter(page.endCursor));
+        const next = planTimelineCatchUpAfter(page.endCursor);
+        catchUps.set(agentId, {
+          ...catchUps.get(agentId),
+          generation,
+          status: "running",
+          request: next,
+        });
+        await fetchUntilCurrent(agentId, generation, next);
         return;
       }
       if (page.hasNewer) {
         throw new Error(`Timeline page for ${agentId} hasNewer without an end cursor`);
       }
       catchUps.set(agentId, { generation, status: "complete" });
-      const pendingCatchUp = pendingCatchUps.get(agentId);
       if (pendingCatchUp) {
-        startCatchUp(agentId, { request: pendingCatchUp, supersede: true });
+        startCatchUp(agentId, {
+          request: applied ? planTimelineResumeFetch(applied) : pendingCatchUp,
+          supersede: true,
+        });
         return;
       }
       setVisibilityCatchUpReady(agentId);
@@ -850,10 +880,10 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
     },
     recoverGap(agentId, cursor) {
       if (!isDesired(agentId)) return;
-      startCatchUp(agentId, {
-        request: planTimelineCatchUpAfter({ epoch: cursor.epoch, seq: cursor.endSeq }),
-        supersede: true,
-      });
+      const request = planTimelineCatchUpAfter({ epoch: cursor.epoch, seq: cursor.endSeq });
+      const current = catchUps.get(agentId);
+      if (current?.status === "error" && isSameCatchUpRequest(current.request, request)) return;
+      startCatchUp(agentId, { request, supersede: true });
     },
     dispose() {
       disposed = true;

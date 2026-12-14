@@ -2622,6 +2622,99 @@ describe("processTimelineResponse", () => {
     expect(streamed.cursor).toEqual({ epoch: "epoch-1", startSeq: 10, endSeq: 251 });
   });
 
+  it("keeps Pi tool order across a live gap and a completion projected before the after cursor", () => {
+    const prompt = makeSubmittedUserMessage("inspect", "submission");
+    const live = processAgentStreamEvents({
+      currentTail: [prompt],
+      currentHead: [],
+      currentCursor: { epoch: "epoch-1", startSeq: 1681, endSeq: 1795 },
+      hasAuthoritativeBaseline: true,
+      events: [
+        makeStreamReducerEvent(
+          {
+            type: "timeline",
+            provider: "pi",
+            item: {
+              type: "user_message",
+              text: "inspect",
+              optimisticMessageId: "submission",
+            },
+          },
+          1796,
+        ),
+        makeStreamReducerEvent(makeToolCallTimelineEvent("inner"), 1799),
+        makeStreamReducerEvent(makeAssistantTimelineEvent("answer"), 1810),
+      ],
+    });
+    expect(live.acknowledgedOptimisticMessageIds).toEqual(["submission"]);
+    expect(live.cursor?.endSeq).toBe(1796);
+    expect(live.sideEffects).toContainEqual({
+      type: "catch_up",
+      cursor: { epoch: "epoch-1", endSeq: 1796 },
+    });
+    const detail = { type: "read", filePath: "/example.ts" } as const;
+    const first = processTimelineResponse({
+      ...baseTimelineInput,
+      currentTail: live.tail,
+      currentHead: live.head,
+      currentCursor: live.cursor ?? undefined,
+      payload: {
+        ...baseTimelineInput.payload,
+        startCursor: { seq: 1797 },
+        endCursor: { seq: 1951 },
+        hasNewer: true,
+        entries: [
+          { ...makeToolCallTimelineEntry(1797, "outer", "completed", detail), seqEnd: 1809 },
+          makeToolCallTimelineEntry(1799, "inner", "completed", detail),
+          makeTimelineEntry(1810, "answer", "assistant_message", 1836),
+          { ...makeToolCallTimelineEntry(1936, "late", "running", detail), seqEnd: 1952 },
+          makeToolCallTimelineEntry(1951, "last", "completed", detail),
+        ].map((entry) => Object.assign(entry, { provider: "pi" as const })),
+      },
+    });
+    expect(first.cursor?.endSeq).toBe(1951);
+    const final = processTimelineResponse({
+      ...baseTimelineInput,
+      currentTail: first.tail,
+      currentHead: first.head,
+      currentCursor: first.cursor ?? undefined,
+      payload: {
+        ...baseTimelineInput.payload,
+        startCursor: { seq: 1952 },
+        endCursor: { seq: 1952 },
+        entries: [
+          {
+            ...makeToolCallTimelineEntry(1936, "late", "completed", detail),
+            provider: "pi",
+            seqEnd: 1952,
+            sourceSeqRanges: [
+              { startSeq: 1936, endSeq: 1936 },
+              { startSeq: 1952, endSeq: 1952 },
+            ],
+          },
+        ],
+      },
+    });
+    const items = [...final.tail, ...final.head];
+    expect(final.cursor?.endSeq).toBe(1952);
+    expect(items).toMatchObject([
+      { kind: "user_message", id: prompt.id },
+      { kind: "tool_call" },
+      { kind: "tool_call" },
+      { kind: "assistant_message", text: "answer" },
+      { kind: "tool_call" },
+      { kind: "tool_call" },
+    ]);
+    expect(
+      getAgentToolCalls(items).map((tool) => [tool.payload.data.callId, tool.payload.data.status]),
+    ).toEqual([
+      ["outer", "completed"],
+      ["inner", "completed"],
+      ["late", "completed"],
+      ["last", "completed"],
+    ]);
+  });
+
   it("accepts an after-page projected tool update whose item started before the cursor", () => {
     const existingCursor: TimelineCursor = {
       epoch: "epoch-1",
