@@ -125,6 +125,58 @@ describe("assistant image file acquisition", () => {
     expect(port.reads).toHaveLength(2);
   });
 
+  it("drops abandoned queued images but still reads for surviving consumers and remounts", async () => {
+    const blocked = Promise.withResolvers<void>();
+    const memory = new MemoryFileAcquisitionPort();
+    const port: AssistantImageFileAcquisitionPort = {
+      async readFile(...args) {
+        const file = memory.readFile(...args);
+        await blocked.promise;
+        return file;
+      },
+      persist: memory.persist.bind(memory),
+      hasBytes: memory.hasBytes.bind(memory),
+    };
+    function mount(path: string, occurrenceKey: string) {
+      const controller = new AbortController();
+      const acquisition = createAssistantImageFileAcquisition({
+        port,
+        resolution: { kind: "file_rpc", cwd: "/work", path },
+        serverId: "saturated",
+        occurrenceKey,
+        unavailableMessage: "Image unavailable",
+      })!;
+      return {
+        promise: acquisition.locate({ signal: controller.signal }),
+        unmount: () => controller.abort(),
+      };
+    }
+    const active = ["1", "2", "3"].map((path) => mount(path, path).promise);
+    const abandoned = mount("gone.png", "history");
+    const first = mount("shared.png", "history");
+    const second = mount("shared.png", "viewer");
+    const canceled = Promise.allSettled([abandoned.promise, first.promise]);
+    abandoned.unmount();
+    first.unmount();
+    const visible = mount("visible.png", "chat");
+    expect(memory.reads).toHaveLength(3);
+    blocked.resolve();
+    await Promise.all(active);
+    await expect(second.promise).resolves.toMatchObject({ fileName: "shared.png" });
+    await expect(visible.promise).resolves.toMatchObject({ fileName: "visible.png" });
+    expect(memory.reads.map(({ path }) => path)).toEqual([
+      "1",
+      "2",
+      "3",
+      "shared.png",
+      "visible.png",
+    ]);
+    expect(await canceled).toMatchObject([{ status: "rejected" }, { status: "rejected" }]);
+    await expect(mount("gone.png", "history").promise).resolves.toMatchObject({
+      fileName: "gone.png",
+    });
+  });
+
   it("limits each Host independently and drains queued reads after a shared failure", async () => {
     const blocked = Promise.withResolvers<void>();
     const host = new MemoryFileAcquisitionPort();
