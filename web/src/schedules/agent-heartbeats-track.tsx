@@ -27,6 +27,8 @@ interface AgentHeartbeatsProps {
 }
 
 export function AgentHeartbeatsTrack(props: AgentHeartbeatsProps) {
+  const connected = useHostRuntimeIsConnected(props.serverId);
+  if (!connected) return null;
   return <ConversationHeartbeats key={props.serverId + ":" + props.agentId} {...props} />;
 }
 
@@ -34,10 +36,9 @@ function ConversationHeartbeats({ serverId, agentId }: AgentHeartbeatsProps) {
   const { t } = useTranslation();
   const runtime = getHostRuntimeStore();
   const host = useHosts().find((item) => item.serverId === serverId);
-  const connected = useHostRuntimeIsConnected(serverId);
   const query = useFetchQuery({
     queryKey: [...schedulesQueryBaseKey, "host", serverId],
-    enabled: connected && !!host,
+    enabled: !!host,
     dataShape: "value",
     staleTimeMs: 0,
     // Schedule changes from other clients have no push event, even for the first Heartbeat.
@@ -72,7 +73,7 @@ function ConversationHeartbeats({ serverId, agentId }: AgentHeartbeatsProps) {
   );
   // The global confirmation outlives its popover. Cancel only this conversation's request.
   const activeDialog =
-    connected && host && rows.some((row) => row.id === removing?.id) ? removing?.dialog : null;
+    host && rows.some((row) => row.id === removing?.id) ? removing?.dialog : null;
   useEffect(() => () => activeDialog?.settle(false), [activeDialog]);
   const { deleteSchedule, isDeleting } = useScheduleMutations({ serverId });
   const remove = useCallback(
@@ -96,7 +97,7 @@ function ConversationHeartbeats({ serverId, agentId }: AgentHeartbeatsProps) {
     },
     [deleteSchedule, t],
   );
-  if (!connected || !host || (!unavailable && !count)) return null;
+  if (!host || (!unavailable && !count)) return null;
   const editing = rows.find((row) => row.id === editingId);
   return (
     <>
