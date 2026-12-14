@@ -14,6 +14,7 @@ import {
   type SidebarNavEntry,
 } from "@/sidebar-nav/use-sidebar-nav-entries";
 import { SidebarHelpMenu, SidebarHelpSubmenu } from "@/sidebar/help-menu";
+import { RecentProjectsMenu } from "@/sidebar/recent-projects-menu";
 import { SidebarIconButton } from "@/sidebar/sidebar-icon-button";
 import {
   DropdownMenu,
@@ -266,15 +267,17 @@ function CompactCreateButton({
   }, [entry, onBeforeNavigate]);
   const Icon = entry.icon;
   return (
-    <Button
-      size="icon-lg"
-      className="ml-auto"
-      aria-label={entry.label}
-      onClick={select}
-      data-testid={SIDEBAR_NAV_TEST_IDS[entry.id]}
-    >
-      <Icon />
-    </Button>
+    <div className="ml-auto flex shrink-0 items-center gap-1">
+      <RecentProjectsMenu onBeforeNavigate={onBeforeNavigate} />
+      <Button
+        size="icon-lg"
+        aria-label={entry.label}
+        onClick={select}
+        data-testid={SIDEBAR_NAV_TEST_IDS[entry.id]}
+      >
+        <Icon />
+      </Button>
+    </div>
   );
 }
 
