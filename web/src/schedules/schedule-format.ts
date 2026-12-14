@@ -74,6 +74,17 @@ function formatEvery(everyMs: number): string {
   return `Every ${pluralize(value, UNIT_NOUN[unit])}`;
 }
 
+export function formatHeartbeatInterval(everyMs: number): string {
+  const { value, unit } = everyMsToParts(everyMs);
+  const wholeMinutes = everyMs % MS_PER_MINUTE === 0;
+  const interval = new Intl.NumberFormat(i18n.language, {
+    style: "unit",
+    unit: wholeMinutes ? UNIT_NOUN[unit] : "second",
+    unitDisplay: "long",
+  }).format(wholeMinutes ? value : everyMs / 1000);
+  return i18n.t("agentHeartbeats.interval", { interval });
+}
+
 export function formatCadence(cadence: ScheduleCadence): string {
   if (cadence.type === "every") {
     return formatEvery(cadence.everyMs);
@@ -157,6 +168,18 @@ export function validateCron(expr: string): string | null {
 
   const error = validateCronExpression(trimmed);
   return error?.replace(/^Invalid cron /, "Invalid ") ?? null;
+}
+
+export function formatHeartbeatNextRun(iso: string, timeZone: string | undefined): string {
+  const date = new Date(iso);
+  const options: Intl.DateTimeFormatOptions = { dateStyle: "medium", timeStyle: "short" };
+  try {
+    return date.toLocaleString(i18n.language, { ...options, timeZone });
+  } catch (error) {
+    // The host's timezone database can include zones the browser doesn't recognize.
+    if (!(error instanceof RangeError)) throw error;
+    return date.toLocaleString(i18n.language, { ...options, timeZone: "UTC" }) + " UTC";
+  }
 }
 
 function pad2(value: number): string {

@@ -18,7 +18,11 @@ import { showAlert } from "@/platform/alert";
 import { useScheduleMutations } from "@/schedules/use-schedule-mutations";
 import { ScheduleFormSheet } from "@/schedules/schedule-form-sheet";
 import { Button } from "@/ui/button";
-import { formatCadence } from "@/schedules/schedule-format";
+import { formatHeartbeatInterval, formatHeartbeatNextRun } from "@/schedules/schedule-format";
+
+interface HeartbeatEdit {
+  id: string;
+}
 
 interface PendingRemoval {
   id: string;
@@ -70,8 +74,12 @@ function ConversationHeartbeats({ serverId, agentId }: AgentHeartbeatsProps) {
     return [{ bucket: null, text: t(key, { count }) }];
   }, [count, t, unavailable]);
   const fetching = query.isFetching;
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const close = useCallback(() => setEditingId(null), []);
+  const [editSession, setEditSession] = useState<HeartbeatEdit | null>(null);
+  const edit = useCallback((id: string) => setEditSession({ id }), []);
+  // A save can finish after dismissal and even after reopening the same Heartbeat.
+  const close = useCallback(() => {
+    setEditSession((current) => (current === editSession ? null : current));
+  }, [editSession]);
   const [removing, setRemoving] = useState<PendingRemoval | null>(null);
   // The global confirmation outlives its popover. Cancel only this conversation's request.
   const activeDialog =
@@ -101,7 +109,7 @@ function ConversationHeartbeats({ serverId, agentId }: AgentHeartbeatsProps) {
     [deleteSchedule, t],
   );
   if (!host || (!unavailable && !count)) return null;
-  const editing = rows.find((row) => row.id === editingId);
+  const editing = rows.find((row) => row.id === editSession?.id);
   return (
     <>
       <ComposerTrackPill
@@ -124,7 +132,7 @@ function ConversationHeartbeats({ serverId, agentId }: AgentHeartbeatsProps) {
               <HeartbeatRow
                 key={row.id}
                 heartbeat={row}
-                onEdit={setEditingId}
+                onEdit={edit}
                 onRemove={remove}
                 disabled={isDeleting}
               />
@@ -156,12 +164,12 @@ function HeartbeatRow({
 }) {
   const remove = useCallback(() => void onRemove(heartbeat), [heartbeat, onRemove]);
   const edit = useCallback(() => onEdit(heartbeat.id), [heartbeat.id, onEdit]);
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const { prompt, cadence, nextRunAt, status } = heartbeat;
   const timing =
     cadence.type === "cron"
       ? cadence.expression + " · " + (cadence.timezone ?? "UTC")
-      : formatCadence(cadence);
+      : formatHeartbeatInterval(cadence.everyMs);
   return (
     <ComposerTrackRow>
       <div className="min-w-0 flex-1 text-xs text-muted-foreground [overflow-wrap:anywhere]">
@@ -172,11 +180,10 @@ function HeartbeatRow({
           <div>
             {t("agentHeartbeats.nextRun")}{" "}
             <time dateTime={nextRunAt}>
-              {new Date(nextRunAt).toLocaleString(i18n.language, {
-                dateStyle: "medium",
-                timeStyle: "short",
-                timeZone: cadence.type === "cron" ? (cadence.timezone ?? "UTC") : undefined,
-              })}
+              {formatHeartbeatNextRun(
+                nextRunAt,
+                cadence.type === "cron" ? (cadence.timezone ?? "UTC") : undefined,
+              )}
             </time>
           </div>
         )}

@@ -1,6 +1,6 @@
 import { i18n } from "@/i18n/i18next";
 import type { ScheduleCadence } from "@/protocol/schedule/types";
-import { everyMsToParts } from "@/schedules/schedule-format";
+import { everyMsToParts, formatHeartbeatInterval } from "@/schedules/schedule-format";
 
 type CronCadence = Extract<ScheduleCadence, { type: "cron" }>;
 
@@ -58,7 +58,8 @@ export function resolveCronPresetId(cadence: CronCadence): string {
   );
 }
 
-export function resolveCronPresetDisplay(cadence: CronCadence): { label: string } {
+export function resolveCadenceDisplay(cadence: ScheduleCadence): { label: string } {
+  if (cadence.type === "every") return { label: formatHeartbeatInterval(cadence.everyMs) };
   return {
     label:
       CADENCE_PRESET_OPTIONS.find((option) => option.id === resolveCronPresetId(cadence))?.label ??

@@ -1815,6 +1815,7 @@ export const en = {
     invalid: "Invalid cron expression",
     required: "Enter a cron expression",
     custom: "Custom cron",
+    interval: "Every {{interval}}",
     minute: "Every minute",
     hour: "Every hour",
     daily9: "Daily 9:00",

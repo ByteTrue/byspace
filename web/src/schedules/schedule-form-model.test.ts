@@ -537,7 +537,12 @@ describe("schedule form model", () => {
       },
     });
 
-    expect(form.getState()).toMatchObject({ targetKind: "agent", canSubmit: false });
+    expect(form.getState()).toMatchObject({
+      targetKind: "agent",
+      cadence: { type: "every", everyMs: 5_400_000 },
+      submitCadence: undefined,
+      canSubmit: false,
+    });
 
     form.setCadence({ type: "cron", expression: "0 9 * * *", timezone: "Europe/Madrid" });
 
