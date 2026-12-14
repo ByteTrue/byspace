@@ -1,4 +1,4 @@
-import { mkdir, rmdir } from "node:fs/promises";
+import { mkdir, rmdir, unlink } from "node:fs/promises";
 import path from "node:path";
 import { daemonWsRoutePattern } from "../support/helpers/daemon-port";
 import { composerLocator, expectComposerDraft } from "../support/helpers/composer";
@@ -330,6 +330,86 @@ test("simultaneous previews share a large PNG transfer while the composer accept
     transfers: 1,
     bytes: image.size,
   });
+});
+
+test("a remounted preview transfers only cold, rewritten and evicted bytes", async ({
+  imageWorkspace: workspace,
+  page,
+}, testInfo) => {
+  test.setTimeout(120_000);
+  const input = { alt: "Versioned screenshot", fileName: "versions.png" };
+  const image = await createNearTenMegabyteAssistantPng(workspace, input);
+  const agent = await createSettledMockAgent(workspace, "Revisit screenshots");
+  await emitSettledAssistantImage(workspace.connection, agent, image);
+  const payloads: number[] = [];
+  page.on("websocket", (socket) => {
+    socket.on("framereceived", ({ payload }) => {
+      if (typeof payload !== "string" || !payload.includes("file_explorer_response")) return;
+      const message = JSON.parse(payload).message;
+      if (message?.type !== "file_explorer_response" || message.payload.path !== input.fileName)
+        return;
+      payloads.push(Buffer.byteLength(message.payload.file?.content ?? "", "base64"));
+    });
+  });
+  await openAssistantImageTimeline(page, agent);
+  await expectAssistantImageRendered(page, image);
+  const cold = payloads.splice(0);
+  await page.reload();
+  await expectAssistantImageRendered(page, image);
+  const warm = payloads.splice(0);
+  const replacement = await createSmallAssistantPng(workspace, input);
+  await page.reload();
+  await expectAssistantImageRendered(page, replacement);
+  const rewritten = payloads.splice(0);
+  // Simulate browser storage pressure without dropping the Host or the conversation.
+  await page.evaluate(async () => {
+    await new Promise<void>((resolve, reject) => {
+      const request = indexedDB.deleteDatabase("byspace-attachment-bytes");
+      request.addEventListener("success", () => resolve());
+      request.addEventListener("error", () => reject(request.error));
+    });
+  });
+  await page.reload();
+  await expectAssistantImageRendered(page, replacement);
+  const evicted = payloads.splice(0);
+  const metrics = { cold, warm, rewritten, evicted, viewport: page.viewportSize() };
+  await testInfo.attach("remount-transfers", {
+    body: Buffer.from(JSON.stringify(metrics)),
+    contentType: "application/json",
+  });
+  expect({ cold, warm, rewritten, evicted }, JSON.stringify(metrics)).toEqual({
+    cold: [image.size],
+    warm: [0],
+    rewritten: [replacement.size],
+    evicted: [replacement.size],
+  });
+});
+
+test("reconnecting after deletion hides the old preview and recovers the replacement", async ({
+  imageWorkspace: workspace,
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const input = { alt: "Restored screenshot", fileName: "restore.png" };
+  const image = await createSmallAssistantPng(workspace, input);
+  const agent = await createSettledMockAgent(workspace, "Reconnect image");
+  await emitSettledAssistantImage(workspace.connection, agent, image);
+  let disconnect: () => Promise<void>;
+  await page.routeWebSocket(daemonWsRoutePattern(), (browser) => {
+    browser.connectToServer();
+    disconnect = () => browser.close({ code: 1012, reason: "Reconnect image preview" });
+  });
+  await openAssistantImageTimeline(page, agent);
+  await expectAssistantImageRendered(page, image);
+  await unlink(path.join(workspace.repoPath, input.fileName));
+  await disconnect!();
+  await expectAssistantImageNotMounted(page, image);
+  await expect(page.getByText(/restore\.png.*(not find|no such file|cannot find)/i)).toBeVisible({
+    timeout: 20000,
+  });
+  const replacement = await createNearTenMegabyteAssistantPng(workspace, input);
+  await disconnect!();
+  await expectAssistantImageRendered(page, replacement);
 });
 
 test("a failed preview leaves other images usable and the same file can be retried", async ({

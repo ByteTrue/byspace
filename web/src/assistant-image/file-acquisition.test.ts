@@ -9,6 +9,10 @@ import {
 class MemoryFileAcquisitionPort implements AssistantImageFileAcquisitionPort {
   readonly reads: Array<{ cwd: string; path: string }> = [];
 
+  async hasBytes() {
+    return true;
+  }
+
   async readFile(cwd: string, path: string) {
     this.reads.push({ cwd, path });
     return {
@@ -35,6 +39,75 @@ class MemoryFileAcquisitionPort implements AssistantImageFileAcquisitionPort {
 }
 
 describe("assistant image file acquisition", () => {
+  it("revalidates across occurrences and only offers digests with bytes in the same Host and read scope", async () => {
+    const requests: Array<string | undefined> = [];
+    const memory = new MemoryFileAcquisitionPort();
+    const available = new Set<string>();
+    const digest = "a".repeat(64);
+    const port: AssistantImageFileAcquisitionPort = {
+      async readFile(cwd, path, ifImageDigest) {
+        requests.push(ifImageDigest);
+        if (ifImageDigest === digest) return { kind: "unchanged", imageDigest: digest };
+        return { ...(await memory.readFile(cwd, path)), imageDigest: digest };
+      },
+      async persist(input) {
+        available.add(input.id);
+        return memory.persist(input);
+      },
+      async hasBytes(attachment) {
+        return available.has(attachment.id);
+      },
+    };
+    const locate = (serverId: string, cwd: string, path = "image.png") =>
+      createAssistantImageFileAcquisition({
+        port,
+        serverId,
+        resolution: { kind: "file_rpc", cwd, path },
+        occurrenceKey: String(requests.length),
+        unavailableMessage: "Unavailable",
+      })!.locate();
+    const first = await locate("windows", "C:/repo");
+    expect(await locate("windows", "C:/repo", "C:/repo/image.png")).toEqual(first);
+    await locate("other", "C:/repo");
+    await locate("windows", "C:/second");
+    available.clear();
+    await locate("windows", "C:/repo");
+    expect(requests).toEqual([undefined, digest, undefined, undefined, undefined]);
+  });
+
+  it("reacquires bytes lost during validation instead of returning a broken preview", async () => {
+    const memory = new MemoryFileAcquisitionPort();
+    const digest = "b".repeat(64);
+    let available = false;
+    const port: AssistantImageFileAcquisitionPort = {
+      async readFile(cwd, path, ifImageDigest) {
+        if (ifImageDigest === digest) {
+          available = false;
+          return { kind: "unchanged", imageDigest: digest };
+        }
+        return { ...(await memory.readFile(cwd, path)), imageDigest: digest };
+      },
+      async persist(input) {
+        available = true;
+        return memory.persist(input);
+      },
+      async hasBytes() {
+        return available;
+      },
+    };
+    const acquisition = createAssistantImageFileAcquisition({
+      port,
+      serverId: "lost",
+      resolution: { kind: "file_rpc", cwd: "/work", path: "lost.png" },
+      occurrenceKey: "image",
+      unavailableMessage: "Unavailable",
+    })!;
+    await acquisition.locate();
+    await acquisition.locate();
+    expect(available).toBe(true);
+    expect(memory.reads).toHaveLength(2);
+  });
+
   it("shares a pending transfer across occurrences without reusing it after settlement", async () => {
     const port = new MemoryFileAcquisitionPort();
     const locate = (occurrenceKey: string) =>
@@ -46,7 +119,7 @@ describe("assistant image file acquisition", () => {
         unavailableMessage: "Image unavailable",
       })!.locate();
     const [first, second] = await Promise.all([locate("agent:a"), locate("agent:b")]);
-    expect(first.id).not.toBe(second.id);
+    expect(first.id).toBe(second.id);
     expect(port.reads).toHaveLength(1);
     await locate("agent:c");
     expect(port.reads).toHaveLength(2);
@@ -63,6 +136,7 @@ describe("assistant image file acquisition", () => {
         return file;
       },
       persist: host.persist.bind(host),
+      hasBytes: host.hasBytes.bind(host),
     };
     function read(serverId: string, cwd: string, occurrenceKey: string) {
       return createAssistantImageFileAcquisition({

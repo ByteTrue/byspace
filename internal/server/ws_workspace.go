@@ -23,12 +23,13 @@ import (
 
 func (s *Server) handleFileExplorer(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var req struct {
-		RequestID    string `json:"requestId"`
-		Cwd          string `json:"cwd"`
-		Path         string `json:"path"`
-		Mode         string `json:"mode"` // "list" | "file"
-		AcceptBinary bool   `json:"acceptBinary"`
-		MaxBytes     int    `json:"maxBytes"`
+		RequestID     string `json:"requestId"`
+		Cwd           string `json:"cwd"`
+		Path          string `json:"path"`
+		Mode          string `json:"mode"` // "list" | "file"
+		AcceptBinary  bool   `json:"acceptBinary"`
+		IfImageDigest string `json:"ifImageDigest"`
+		MaxBytes      int    `json:"maxBytes"`
 	}
 	_ = json.Unmarshal(raw, &req)
 
@@ -76,7 +77,7 @@ func (s *Server) handleFileExplorer(ctx context.Context, sink frameSink, raw jso
 		return
 	}
 
-	fc, err := workspace.ReadFileWithLimit(cwd, relPath, req.MaxBytes)
+	fc, err := workspace.ReadFileIfImageChanged(cwd, relPath, req.MaxBytes, req.IfImageDigest)
 	if err == workspace.ErrFileTooLarge {
 		_ = sendSessionMsg(ctx, sink, "file_explorer_response", map[string]any{
 			"cwd":       cwd,

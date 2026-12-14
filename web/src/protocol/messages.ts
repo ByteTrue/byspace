@@ -2627,6 +2627,10 @@ const FileExplorerFileSchema = z.object({
   size: z.number(),
   modifiedAt: z.string(),
   revision: z.string().optional(),
+  imageDigest: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/)
+    .optional(),
 });
 
 const FileExplorerDirectorySchema = z.object({
@@ -2641,6 +2645,10 @@ export const FileExplorerRequestSchema = z.object({
   mode: z.enum(["list", "file"]),
   requestId: z.string(),
   acceptBinary: z.boolean().optional(),
+  ifImageDigest: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/)
+    .optional(),
   maxBytes: z.number().int().positive().optional(),
 });
 

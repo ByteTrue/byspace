@@ -1,3 +1,4 @@
+import { retainedFilePreviews } from "./file-preview-cache";
 import { collectRetainedAttachmentIds } from "@/attachments/gc-retention";
 import { getAttachmentStore } from "@/attachments/store";
 import { compressImageBlob, shouldCompressImage } from "@/attachments/compress-image";
@@ -163,6 +164,16 @@ async function encodeAttachmentForSend(
   }
 }
 
+export async function hasAttachmentBytes(attachment: AttachmentMetadata): Promise<boolean> {
+  const store = await getAttachmentStore();
+  try {
+    const blob = await store.loadBlob?.({ attachment });
+    return blob !== undefined && blob.size === attachment.byteSize;
+  } catch {
+    return false;
+  }
+}
+
 export async function resolveAttachmentPreviewUrl(attachment: AttachmentMetadata): Promise<string> {
   const store = await getAttachmentStore();
   return await store.resolvePreviewUrl({ attachment });
@@ -217,6 +228,7 @@ export async function garbageCollectAttachments(input: {
       await Promise.allSettled(activePersistence);
     }
     const referencedIds = new Set(input.referencedIds);
+    for (const { attachment } of retainedFilePreviews()) referencedIds.add(attachment.id);
     for (const id of collectRetainedAttachmentIds()) {
       referencedIds.add(id);
     }
