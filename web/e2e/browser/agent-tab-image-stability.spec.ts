@@ -1,4 +1,7 @@
+import { mkdir, rmdir } from "node:fs/promises";
 import path from "node:path";
+import { daemonWsRoutePattern } from "../support/helpers/daemon-port";
+import { composerLocator, expectComposerDraft } from "../support/helpers/composer";
 import { expect, test as base } from "../support/fixtures";
 import {
   appendSettledTimelineTurns,
@@ -256,6 +259,104 @@ test("a real assistant PNG remains reachable through pagination and remount", as
   await expectAssistantImageNotMounted(page, image);
   await userPagesUntilAssistantImageRenders(page, image);
   await remountAndRecoverAssistantImageFromHistory(page, image);
+});
+
+test("simultaneous previews share a large PNG transfer while the composer accepts input", async ({
+  imageWorkspace: workspace,
+  page,
+}, testInfo) => {
+  test.setTimeout(120_000);
+  const image = await createNearTenMegabyteAssistantPng(workspace, {
+    alt: "First screenshot",
+    fileName: "shared-preview.png",
+  });
+  const copy = { ...image, alt: "Second screenshot" };
+  const agent = await createSettledMockAgent(workspace, "Repeated screenshots");
+  await emitSettledAssistantImage(workspace.connection, agent, image);
+  await emitSettledAssistantImage(workspace.connection, agent, copy);
+
+  let transfers = 0;
+  let bytes = 0;
+  let encodedBytes = 0;
+  const start = Promise.withResolvers<void>();
+  const ready = Promise.withResolvers<void>();
+  await page.routeWebSocket(daemonWsRoutePattern(), (browser) => {
+    const server = browser.connectToServer();
+    browser.onMessage(async (message) => {
+      if (typeof message === "string") {
+        const request = JSON.parse(message).message;
+        if (
+          request?.type === "file_explorer_request" &&
+          request.mode === "file" &&
+          request.path === image.relativePath
+        ) {
+          ready.resolve();
+          await start.promise;
+        }
+      }
+      server.send(message);
+    });
+    server.onMessage((message) => {
+      if (typeof message === "string" && message.includes("file_explorer_response")) {
+        const response = JSON.parse(message).message;
+        if (
+          response?.type === "file_explorer_response" &&
+          response.payload.file?.path === image.relativePath
+        ) {
+          transfers++;
+          encodedBytes += response.payload.file.content.length;
+          bytes += Buffer.byteLength(response.payload.file.content, "base64");
+        }
+      }
+      browser.send(message);
+    });
+  });
+  await openAssistantImageTimeline(page, agent);
+  await ready.promise;
+  await composerLocator(page).focus();
+  start.resolve();
+  const before = performance.now();
+  await page.keyboard.type("draft");
+  await expectComposerDraft(page, "draft");
+  const draftMs = performance.now() - before;
+  await expectAssistantImageRendered(page, image);
+  await expectAssistantImageRendered(page, copy);
+  const metrics = { transfers, bytes, encodedBytes, draftMs, viewport: page.viewportSize() };
+  await testInfo.attach("image-transfers", {
+    body: Buffer.from(JSON.stringify(metrics)),
+    contentType: "application/json",
+  });
+  expect({ transfers, bytes }, JSON.stringify(metrics)).toEqual({
+    transfers: 1,
+    bytes: image.size,
+  });
+});
+
+test("a failed preview leaves other images usable and the same file can be retried", async ({
+  imageWorkspace: workspace,
+  page,
+}) => {
+  const agent = await createSettledMockAgent(workspace, "Retry a screenshot");
+  const image = await createSmallAssistantPng(workspace, {
+    alt: "Available screenshot",
+    fileName: "available.png",
+  });
+  const fileName = "retry.png";
+  const target = path.join(workspace.repoPath, fileName);
+  await mkdir(target);
+  await emitSettledAssistantImage(workspace.connection, agent, {
+    ...image,
+    alt: "Unavailable screenshot",
+    relativePath: fileName,
+  });
+  await emitSettledAssistantImage(workspace.connection, agent, image);
+  await openAssistantImageTimeline(page, agent);
+  await expect(page.getByText("Requested path is not a file", { exact: true })).toBeVisible();
+  await expectAssistantImageRendered(page, image);
+  await rmdir(target);
+  const retry = await createSmallAssistantPng(workspace, { alt: "Recovered screenshot", fileName });
+  await emitSettledAssistantImage(workspace.connection, agent, retry);
+  await expectAssistantImageRendered(page, retry);
 });
 
 test("a near-10 MiB real assistant PNG renders and the app remains responsive", async ({
