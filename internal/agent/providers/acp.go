@@ -73,6 +73,8 @@ type ACPSession struct {
 	finishWaiters                []chan error
 	finishErr                    error
 	promptCancel                 context.CancelFunc
+	promptSent                   chan struct{}
+	interruptTurnID              string
 	eventSubscribers             map[int]func(map[string]any)
 	nextSubID                    int
 	closed                       bool
@@ -344,12 +346,19 @@ func acpClientCapabilities(providerConfig map[string]any) map[string]any {
 }
 
 func (s *ACPSession) rpcCall(ctx context.Context, method string, params map[string]any) (map[string]any, error) {
+	return s.rpcCallWithSent(ctx, method, params, nil)
+}
+
+func (s *ACPSession) rpcCallWithSent(ctx context.Context, method string, params map[string]any, sent chan struct{}) (map[string]any, error) {
 	id := s.nextID.Add(1)
 	ch := make(chan map[string]any, 1)
 
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
+		if sent != nil {
+			close(sent)
+		}
 		return nil, fmt.Errorf("acp process closed")
 	}
 	s.pending[id] = ch
@@ -361,7 +370,11 @@ func (s *ACPSession) rpcCall(ctx context.Context, method string, params map[stri
 		"method":  method,
 		"params":  params,
 	}
-	if err := s.sendJSON(req); err != nil {
+	err := s.sendJSON(req)
+	if sent != nil {
+		close(sent)
+	}
+	if err != nil {
 		s.mu.Lock()
 		delete(s.pending, id)
 		s.mu.Unlock()
@@ -1088,6 +1101,8 @@ func (s *ACPSession) Prompt(ctx context.Context, message string, images []sdk.Im
 	turnID := s.activeTurnID
 	promptCtx, promptCancel := context.WithCancel(context.Background())
 	s.promptCancel = promptCancel
+	sent := make(chan struct{})
+	s.promptSent = sent
 	s.status = "running"
 	s.finishErr = nil
 	s.activeTextIdx = -1
@@ -1111,10 +1126,10 @@ func (s *ACPSession) Prompt(ctx context.Context, message string, images []sdk.Im
 		defer cancel()
 		promptBlocks := []map[string]any{{"type": "text", "text": message}}
 		promptBlocks = append(promptBlocks, imageBlocksForACP(images)...)
-		res, err := s.rpcCall(pctx, "session/prompt", map[string]any{
+		res, err := s.rpcCallWithSent(pctx, "session/prompt", map[string]any{
 			"sessionId": sid,
 			"prompt":    promptBlocks,
-		})
+		}, sent)
 		if usage := acpUsageFromResult(res); usage != nil {
 			s.mu.Lock()
 			if s.activeTurnID == turnID {
@@ -1151,6 +1166,10 @@ func (s *ACPSession) finishPromptForID(expectedTurnID string, err error) {
 	// must not complete the same turn successfully.
 	if s.activeTurnID == "" || s.activeTurnID != expectedTurnID {
 		s.mu.Unlock()
+		return
+	}
+	if s.interruptTurnID == expectedTurnID && (err == nil || errors.Is(err, context.Canceled)) {
+		s.deliverCancellationLocked("Interrupted")
 		return
 	}
 	if s.promptCancel != nil {
@@ -1202,18 +1221,37 @@ func (s *ACPSession) Steer(ctx context.Context, message string, images []sdk.Ima
 
 func (s *ACPSession) Abort(ctx context.Context) error {
 	s.mu.Lock()
-	sid := s.sessionID
+	turnID, sent := s.activeTurnID, s.promptSent
 	s.mu.Unlock()
-	_, rpcErr := s.rpcCall(ctx, "session/cancel", map[string]any{"sessionId": sid})
-	s.cancelPrompt("Interrupted")
-	return rpcErr
-}
-
-func (s *ACPSession) cancelPrompt(reason string) {
+	if turnID == "" {
+		return nil
+	}
+	// Prompt writes asynchronously. A session-wide cancel must follow that
+	// write and must never cross the start of a replacement turn.
+	select {
+	case <-sent:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	s.emitMu.Lock()
+	defer s.emitMu.Unlock()
 	s.mu.Lock()
-	turnID := s.activeTurnID
-	s.mu.Unlock()
-	s.cancelPromptForID(turnID, reason)
+	defer s.mu.Unlock()
+	if s.activeTurnID != turnID || s.interruptTurnID == turnID {
+		return nil
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := s.sendJSON(map[string]any{"jsonrpc": "2.0", "method": "session/cancel", "params": map[string]any{"sessionId": s.sessionID}}); err != nil {
+		return err
+	}
+	// ACP replies only to session/prompt. Keep its turn for in-flight updates,
+	// but release WaitForFinish before the server's five-second replacement deadline.
+	s.interruptTurnID = turnID
+	s.cancelPendingPermissionsLocked()
+	time.AfterFunc(time.Second, s.promptCancel)
+	return nil
 }
 
 func (s *ACPSession) cancelPromptForID(expectedTurnID string, reason string) {
@@ -1224,6 +1262,11 @@ func (s *ACPSession) cancelPromptForID(expectedTurnID string, reason string) {
 		s.mu.Unlock()
 		return
 	}
+	s.deliverCancellationLocked(reason)
+}
+
+// Called with emitMu and mu held. Releases mu before notifying subscribers.
+func (s *ACPSession) deliverCancellationLocked(reason string) {
 	events := s.finishCancellationLocked(reason)
 	subs := s.copySubscribersLocked()
 	s.mu.Unlock()

@@ -31,7 +31,7 @@ func TestACPCancellationSettlesInteractions(t *testing.T) {
 	var events []map[string]any
 	s.eventSubscribers[1] = func(event map[string]any) { events = append(events, event) }
 
-	s.cancelPrompt("Interrupted")
+	s.cancelPromptForID("turn-1", "Interrupted")
 
 	if len(s.pendingPermissions) != 0 || s.activeTurnID != "" || s.status != "idle" {
 		t.Fatalf("cancellation left active state: %+v", s)
