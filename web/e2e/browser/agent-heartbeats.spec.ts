@@ -428,11 +428,15 @@ test("failed reads are visible and retry restores the conversation's Heartbeats"
   const failed = page.getByRole("button", { name: "Heartbeats unavailable" });
   await expect(failed).toBeVisible();
   await failed.click();
-  await expect(page.getByRole("alert")).toContainText("Could not load Heartbeats");
+  const panel = page.getByRole("dialog").and(page.getByTestId("agent-heartbeats-panel"));
+  const error = panel.getByRole("alert");
+  await expect(error).toHaveText("Could not load Heartbeats");
+  await expect(error).toBeVisible();
   await page.screenshot({ path: info.outputPath("failed.png") });
   failing = false;
-  await page.getByRole("button", { name: "Retry", exact: true }).click();
-  await expect(page.getByRole("dialog")).toContainText("Review after recovery", { timeout: 5000 });
+  await panel.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect(panel).toContainText("Review after recovery", { timeout: 5000 });
+  await expect(error).toBeHidden();
   await expect(failed).toBeHidden();
 });
 

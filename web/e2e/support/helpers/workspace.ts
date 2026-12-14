@@ -1,4 +1,5 @@
 import { execSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { mkdtemp, readFile, writeFile, rm, mkdir, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -143,12 +144,26 @@ export const createTempGitRepo = async (
   };
 };
 
+// Windows TEMP can point into a checkout (e.g. .dev/tmp). Git discovers both
+// .git directories and linked worktrees' .git files all the way up the path.
+async function nonGitTempRoot(): Promise<string> {
+  let root = await realpath(await resolveTempRoot());
+  for (let dir = root; ; dir = path.dirname(dir)) {
+    const parent = path.dirname(dir);
+    if (existsSync(path.join(dir, ".git"))) {
+      if (parent === dir) throw new Error(`No non-Git temp directory above ${dir}`);
+      root = parent;
+    }
+    if (parent === dir) return root;
+  }
+}
+
 /**
  * A plain (non-git) directory opened as a project. The daemon shows its
  * basename as the project name, since there's no remote to group under.
  */
 export async function createTempDirectory(prefix = "byspace-e2e-dir-"): Promise<TempDirectory> {
-  const dirPath = await mkdtemp(path.join(await resolveTempRoot(), prefix));
+  const dirPath = await mkdtemp(path.join(await nonGitTempRoot(), prefix));
   await writeFile(path.join(dirPath, "README.md"), "# Temp Directory\n");
   return {
     path: dirPath,
