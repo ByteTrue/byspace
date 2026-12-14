@@ -311,7 +311,7 @@ export function HostChiefPage({ serverId }: { serverId: string }) {
   return (
     <div className="flex flex-col">
       <HostConnectionError serverId={serverId} />
-      <DaemonConfigGate serverId={serverId}>
+      <DaemonConfigGate serverId={serverId} renderChildrenWhileLoading>
         <ChiefRoutingSection serverId={serverId} />
         <ChiefMemorySection serverId={serverId} />
       </DaemonConfigGate>

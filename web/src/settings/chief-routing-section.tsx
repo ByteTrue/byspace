@@ -1039,7 +1039,7 @@ function useChiefCatalogOptions(
 
 export function ChiefRoutingSection({ serverId }: { serverId: string }): ReactElement {
   const { t } = useTranslation();
-  const { config, isLoading: isConfigLoading, patchConfig } = useDaemonConfig(serverId);
+  const { config, patchConfig } = useDaemonConfig(serverId);
   const providersSnapshot = useProvidersSnapshot(serverId);
   const { status: chiefStatus, refresh: refreshChiefStatus } = useChiefStatus({
     serverId,
@@ -1112,7 +1112,7 @@ export function ChiefRoutingSection({ serverId }: { serverId: string }): ReactEl
     void handleSave();
   }, [handleSave]);
 
-  if (isConfigLoading && !config) {
+  if (!config) {
     return (
       <SettingsSection
         title={t("settings.host.chief.sectionTitle")}

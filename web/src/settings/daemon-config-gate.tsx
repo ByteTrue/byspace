@@ -10,9 +10,11 @@ import { Spinner } from "@/ui/spinner";
 export function DaemonConfigGate({
   serverId,
   children,
+  renderChildrenWhileLoading = false,
 }: {
   serverId: string;
   children: ReactNode;
+  renderChildrenWhileLoading?: boolean;
 }) {
   const { t } = useTranslation();
   const { config, readError, isLoading, isFetching, refetchConfig } = useDaemonConfig(serverId);
@@ -44,7 +46,7 @@ export function DaemonConfigGate({
     </Alert>
   ) : null;
 
-  if (!config && isLoading) {
+  if (!config && isLoading && !renderChildrenWhileLoading) {
     return (
       <div
         role="status"
@@ -59,7 +61,7 @@ export function DaemonConfigGate({
   return (
     <>
       {loadError}
-      {config ? children : null}
+      {config || renderChildrenWhileLoading ? children : null}
     </>
   );
 }
