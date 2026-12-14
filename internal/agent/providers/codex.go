@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -366,19 +367,16 @@ func (s *CodexSession) handleNotificationOrRequest(method string, rpcID any, msg
 	}
 	switch method {
 	case "turn/started":
+		id := codexNativeTurnID(params)
+		// A delayed start must not rebind a newer local turn, even while it awaits its own ID.
+		if id != s.nativeTurnID && (s.nativeTurnID != "" || slices.Contains(s.turnIDs, id)) {
+			s.mu.Unlock()
+			return
+		}
 		s.status = "running"
 		s.activeTextIdx = -1
 		s.activeThinkIdx = -1
-		// Codex's own turn id, needed by turn/steer. `turn/start` returns it too, but the
-		// notification is authoritative and arrives for turns we did not start (a resumed
-		// thread, a retry).
-		if turn, ok := params["turn"].(map[string]any); ok {
-			if id, ok := turn["id"].(string); ok && id != "" {
-				s.nativeTurnID = id
-				s.recordTurnIDLocked(id)
-			}
-		}
-		if id, ok := params["turnId"].(string); ok && id != "" {
+		if id != "" {
 			s.nativeTurnID = id
 			s.recordTurnIDLocked(id)
 		}
@@ -601,9 +599,14 @@ func (s *CodexSession) handleNotificationOrRequest(method string, rpcID any, msg
 		}
 
 	case "turn/completed", "codex/event/task_complete":
-		// Abort owns cancellation. Ignore the late native completion instead of
-		// reporting the interrupted turn as a success.
-		if s.activeTurnID == "" {
+		// A terminal can arrive after interrupt has already released this turn.
+		id := codexNativeTurnID(params)
+		if s.activeTurnID == "" || (id != "" && id != s.nativeTurnID) || (id == "" && codexNativeTurnStatus(params) == "interrupted") {
+			s.mu.Unlock()
+			return
+		}
+		// An unkeyed legacy completion can flush text but cannot settle an identified turn.
+		if id == "" && s.nativeTurnID != "" {
 			break
 		}
 		if s.activeTextIdx >= 0 {
@@ -849,6 +852,8 @@ func (s *CodexSession) prompt(ctx context.Context, message string, images []sdk.
 	s.turnCounter++
 	s.latestPlanText = ""
 	s.activeTurnID = fmt.Sprintf("turn_%d", s.turnCounter)
+	turnID := s.activeTurnID
+	s.nativeTurnID = ""
 	s.status = "running"
 	s.activeTextIdx = -1
 	s.activeThinkIdx = -1
@@ -887,8 +892,32 @@ func (s *CodexSession) prompt(ctx context.Context, message string, images []sdk.
 		Config:             s.innerConfig,
 	}
 	s.mu.Unlock()
-	_, err := s.rpcCall(ctx, "turn/start", codexTurnParams(state))
-	return err
+	result, err := s.rpcCall(ctx, "turn/start", codexTurnParams(state))
+	if err != nil {
+		return err
+	}
+	// The notification can precede the response, even by an entire turn.
+	if id := codexNativeTurnID(result); id != "" {
+		s.mu.Lock()
+		if s.activeTurnID == turnID && s.nativeTurnID == "" {
+			s.nativeTurnID = id
+			s.recordTurnIDLocked(id)
+		}
+		s.mu.Unlock()
+	}
+	return nil
+}
+
+func codexNativeTurnID(params map[string]any) string {
+	turn, _ := params["turn"].(map[string]any)
+	if id, _ := turn["id"].(string); strings.TrimSpace(id) != "" {
+		return id
+	}
+	id, _ := params["turnId"].(string)
+	if strings.TrimSpace(id) == "" {
+		return ""
+	}
+	return id
 }
 
 // Steer delivers a message into the turn that is already running.
@@ -897,21 +926,21 @@ func (s *CodexSession) prompt(ctx context.Context, message string, images []sdk.
 // the current one is still going: the user's correction is not applied to the work in progress,
 // and two turns write to the same thread.
 func (s *CodexSession) Steer(ctx context.Context, message string, images []sdk.ImageContent) error {
+	s.mu.Lock()
+	turnID, threadID, expectedTurnID := s.activeTurnID, s.threadID, s.nativeTurnID
+	running := s.status == "running"
+	s.mu.Unlock()
+	if !running || turnID == "" || expectedTurnID == "" {
+		return errors.New("codex steering requires an active native turn")
+	}
 	s.dismissCodexPlanApprovals("The user answered with a message instead of approving. Their message follows.")
 	s.mu.Lock()
-	running := s.status == "running"
-	threadID := s.threadID
-	expectedTurnID := s.nativeTurnID
+	if s.activeTurnID != turnID || s.nativeTurnID != expectedTurnID || s.threadID != threadID {
+		s.mu.Unlock()
+		return errors.New("codex turn changed before steering")
+	}
 	s.activeTextIdx = -1
 	s.activeThinkIdx = -1
-	// Only consume the id once we know this is a steer: the fallback below goes through Prompt,
-	// which takes the id itself.
-	if !running || expectedTurnID == "" {
-		s.mu.Unlock()
-		// Nothing to steer: the caller's behavior was "steer", but there is no active turn, so
-		// this is an ordinary prompt. Without this the RPC would be rejected and the message lost.
-		return s.Prompt(ctx, message, images)
-	}
 	optimisticMsgID := takeOptimisticMessageID(&s.nextOptimisticMessageID)
 	s.appendUserMessageLocked(userMessage(message, optimisticMsgID))
 	s.mu.Unlock()
@@ -928,12 +957,7 @@ func (s *CodexSession) Steer(ctx context.Context, message string, images []sdk.I
 	if err != nil {
 		return err
 	}
-	acknowledged, _ := result["turnId"].(string)
-	if turn, ok := result["turn"].(map[string]any); ok {
-		if id, _ := turn["id"].(string); id != "" {
-			acknowledged = id
-		}
-	}
+	acknowledged := codexNativeTurnID(result)
 	if acknowledged != expectedTurnID {
 		return fmt.Errorf("Codex returned an invalid steer acknowledgement")
 	}
@@ -944,7 +968,14 @@ func (s *CodexSession) Abort(ctx context.Context) error {
 	s.mu.Lock()
 	tid := s.threadID
 	turnID := s.nativeTurnID
+	localID := s.activeTurnID
 	s.mu.Unlock()
+	if localID == "" {
+		return nil
+	}
+	if turnID == "" {
+		return errors.New("codex interrupt requires an active native turn")
+	}
 	_, rpcErr := s.rpcCall(ctx, "turn/interrupt", map[string]any{"threadId": tid, "turnId": turnID})
 	if rpcErr != nil {
 		return rpcErr
@@ -953,6 +984,10 @@ func (s *CodexSession) Abort(ctx context.Context) error {
 	s.emitMu.Lock()
 	defer s.emitMu.Unlock()
 	s.mu.Lock()
+	if s.activeTurnID != localID || s.nativeTurnID != turnID || s.threadID != tid {
+		s.mu.Unlock()
+		return nil
+	}
 	events := s.finishCancellationLocked("Interrupted")
 	subs := s.copySubscribersLocked()
 	s.mu.Unlock()
@@ -1600,12 +1635,9 @@ func codexInnerConfig(cfg LaunchConfig) map[string]any {
 // Codex announces the same turn from both `turn/started` and the `turn/start` response; recording twice would make
 // rewind's turn count wrong and roll back one turn too many.
 func (s *CodexSession) recordTurnIDLocked(id string) {
-	for _, existing := range s.turnIDs {
-		if existing == id {
-			return
-		}
+	if !slices.Contains(s.turnIDs, id) {
+		s.turnIDs = append(s.turnIDs, id)
 	}
-	s.turnIDs = append(s.turnIDs, id)
 }
 
 // RewindCapabilities reports what this provider can rewind.
