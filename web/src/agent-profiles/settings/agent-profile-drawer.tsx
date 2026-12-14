@@ -58,9 +58,7 @@ function handleDrawerKeyDown(event: KeyboardEvent, current: DrawerShortcutContex
     return;
   }
   if (
-    document.querySelector(
-      '[role="alertdialog"][data-state="open"], [role="listbox"], [role="menu"]',
-    )
+    document.querySelector('[role="dialog"], [role="alertdialog"], [role="listbox"], [role="menu"]')
   ) {
     return;
   }
