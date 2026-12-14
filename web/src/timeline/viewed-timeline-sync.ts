@@ -507,6 +507,7 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
   let desired: string[] = [];
   let acknowledged: string[] = [];
   let membershipGeneration = 0;
+  let socketGeneration = 0;
   let reconciling = false;
   let reconcileRequested = false;
   let membershipNeedsRetry = false;
@@ -701,12 +702,14 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
   const reconcileLatestMembership = async (): Promise<void> => {
     if (disposed || !connected) return;
     const generation = membershipGeneration;
+    const socket = socketGeneration;
     const requested = desired;
     if (!membershipNeedsRetry && sameAgentIds(requested, acknowledged)) return;
     membershipNeedsRetry = false;
     try {
       await ports.setSubscription(requested);
     } catch (error) {
+      if (disposed || socket !== socketGeneration) return;
       membershipNeedsRetry = true;
       setVisibilityCatchUpError(requested, error);
       cancelMembershipRetry?.();
@@ -727,10 +730,10 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
       ports.reportError(error);
       return;
     }
+    if (disposed || socket !== socketGeneration) return;
     cancelMembershipRetry?.();
     cancelMembershipRetry = null;
     membershipRetryDelayMs = undefined;
-    if (disposed || !connected) return;
     acknowledged = requested;
     if (generation !== membershipGeneration) {
       await reconcileLatestMembership();
@@ -746,22 +749,27 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
       return;
     }
     if (disposed || !connected) return;
+    const socket = socketGeneration;
     reconciling = true;
     try {
       await reconcileLatestMembership();
     } finally {
-      reconciling = false;
-      if (reconcileRequested && !disposed && connected) {
-        reconcileRequested = false;
-        void reconcileMembership();
-      } else if (
-        !disposed &&
-        connected &&
-        !membershipNeedsRetry &&
-        !sameAgentIds(desired, acknowledged)
-      ) {
-        void reconcileMembership();
-      }
+      if (socket === socketGeneration) finishReconciliation();
+    }
+  };
+
+  const finishReconciliation = () => {
+    reconciling = false;
+    if (reconcileRequested && !disposed && connected) {
+      reconcileRequested = false;
+      void reconcileMembership();
+    } else if (
+      !disposed &&
+      connected &&
+      !membershipNeedsRetry &&
+      !sameAgentIds(desired, acknowledged)
+    ) {
+      void reconcileMembership();
     }
   };
 
@@ -870,6 +878,11 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
       if (connected === nextConnected) return;
       connected = nextConnected;
       if (!connected) {
+        // A replacement socket must not wait for the old subscription RPC or inherit its result.
+        socketGeneration += 1;
+        reconciling = false;
+        reconcileRequested = false;
+        membershipNeedsRetry = false;
         const visible = active ? visibleAgentIds() : [];
         recentlyViewedAgentIds = visible;
         commitDesiredMembership(visible, { resetCatchUpStatus: true });

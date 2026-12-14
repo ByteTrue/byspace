@@ -401,6 +401,30 @@ test("an eviction during acknowledgement never catches up the stale hot set", as
   world.expectNoPendingFetch();
 });
 
+test.each(["success", "failure"])(
+  "ignores late subscription %s from a previous socket",
+  async (outcome) => {
+    const world = new TimelineWorld();
+    world.sync.setConnected(true);
+    world.sync.replaceVisibleAgentIds("workspace", ["agent-a"]);
+    const old = await world.nextMembership();
+    world.sync.setConnected(false);
+    world.sync.setConnected(true);
+    const current = await world.nextMembership();
+    if (outcome === "success") old.succeed();
+    else old.fail("old socket closed");
+    await Promise.resolve();
+    world.expectNoPendingFetch();
+    expect(world.errors).toEqual([]);
+    expect(current.agentIds).toEqual(["agent-a"]);
+    current.succeed();
+    const page = await world.nextFetch("agent-a");
+    page.respond({ hasNewer: false });
+    await vi.waitFor(() => expect(world.sync.getAgentTimelineStatus("agent-a")).toBe("ready"));
+    world.expectNoPendingMembership();
+  },
+);
+
 test("disconnect cancels paging and reconnect restores membership before fresh catch-up", async () => {
   const world = new TimelineWorld();
   world.sync.setConnected(true);
