@@ -57,8 +57,8 @@ async function readWorkspaceLabels(workspace: SeededWorkspace): Promise<string[]
   return undefined;
 }
 
-async function rejectNextLabelAssignment(page: Page): Promise<void> {
-  let rejectNext = true;
+async function rejectNextLabelAssignment(page: Page) {
+  const attempts: unknown[] = [];
   await page.routeWebSocket(daemonWsRoutePattern(), (browser) => {
     const server = browser.connectToServer();
     browser.onMessage((message) => {
@@ -74,12 +74,12 @@ async function rejectNextLabelAssignment(page: Page): Promise<void> {
         server.send(message);
         return;
       }
-      if (
-        rejectNext &&
-        request?.type === "workspace.label.assignment.set.request" &&
-        request.requestId
-      ) {
-        rejectNext = false;
+      if (request?.type === "workspace.label.assignment.set.request" && request.requestId) {
+        attempts.push(request);
+        if (attempts.length > 1) {
+          server.send(message);
+          return;
+        }
         browser.send(
           JSON.stringify({
             type: "session",
@@ -100,6 +100,7 @@ async function rejectNextLabelAssignment(page: Page): Promise<void> {
     });
     server.onMessage((message) => browser.send(message));
   });
+  return attempts;
 }
 
 test.describe("Command center workspace management", () => {
@@ -257,11 +258,13 @@ test.describe("Command center workspace management", () => {
     }
   });
 
-  test("shows an error toast when assigning a label fails", async ({ page }) => {
+  test("Enter dispatches the chosen label once per attempt, including retry after failure", async ({
+    page,
+  }) => {
     const workspace = await seedWorkspace({ repoPrefix: "cc-label-failure-" });
 
     try {
-      await rejectNextLabelAssignment(page);
+      const attempts = await rejectNextLabelAssignment(page);
       await workspace.connection.setWorkspaceLabel({
         workspaceId: workspace.workspaceId,
         label: { name: "Urgent", color: "red" },
@@ -272,13 +275,33 @@ test.describe("Command center workspace management", () => {
       await openWorkspace(page, workspace.workspaceId);
 
       const panel = await openCommandCenter(page);
-      await panel.getByTestId("command-center-input").fill("urgent");
-      await panel.getByTestId("command-center-workspace-label-Urgent").click();
+      const input = panel.getByTestId("command-center-input");
+      const label = panel.getByTestId("command-center-workspace-label-Urgent");
+      await input.fill("urgent");
+      await expect(label).toHaveAttribute("aria-selected", "true");
+      await input.dispatchEvent("keydown", { key: "Enter", isComposing: true });
+      await expect(input).toBeFocused();
+      await page.keyboard.press("Enter");
 
       await expect(page.getByTestId("app-toast-message")).toContainText(
         "Injected label mutation failure.",
       );
       await expect.poll(() => readWorkspaceLabels(workspace)).toEqual(["Urgent"]);
+      const target = {
+        workspaceId: workspace.workspaceId,
+        label: { name: "Urgent" },
+        assigned: false,
+      };
+      expect(attempts).toMatchObject([target]);
+
+      await openCommandCenter(page);
+      await input.fill("urgent");
+      await expect(label).toHaveAttribute("aria-selected", "true");
+      await expect(input).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(panel).toBeHidden();
+      await expect.poll(() => readWorkspaceLabels(workspace)).toEqual(undefined);
+      expect(attempts).toMatchObject([target, target]);
     } finally {
       await workspace.cleanup();
     }
