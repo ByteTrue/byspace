@@ -403,14 +403,21 @@ func (s *ACPSession) rpcCallWithSent(ctx context.Context, method string, params 
 }
 
 func (s *ACPSession) sendJSON(v any) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	return s.writeJSONLocked(v)
+}
+
+func (s *ACPSession) writeJSONLocked(v any) error {
 	b, err := json.Marshal(v)
 	if err != nil {
 		return err
 	}
 	b = append(b, '\n')
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	_, err = s.stdin.Write(b)
+	n, err := s.stdin.Write(b)
+	if n != len(b) && err == nil {
+		return io.ErrShortWrite
+	}
 	return err
 }
 
@@ -474,6 +481,7 @@ func (s *ACPSession) readLoop(stdout io.Reader) {
 	s.mu.Lock()
 	alreadyClosed := s.closed || s.closeRequested
 	s.closed = true
+	s.clearPermissionsLocked()
 	s.status = "closed"
 	s.activeTurnID = ""
 	if !alreadyClosed {
@@ -600,8 +608,7 @@ func (s *ACPSession) handleNotificationOrRequest(method string, rpcID any, msg m
 			"metadata": map[string]any{"toolCallId": toolCall["toolCallId"], "rawRequest": params, "options": nativeOptions},
 		}
 		s.mu.Lock()
-		if s.activeTurnID != "" && s.interruptTurnID == s.activeTurnID {
-			s.cancelPermissionLocked(rpcID)
+		if s.closed || s.pendingPermissions[reqID] != nil {
 			s.mu.Unlock()
 			return
 		}
@@ -611,6 +618,13 @@ func (s *ACPSession) handleNotificationOrRequest(method string, rpcID any, msg m
 		s.permissionTurns[reqID] = s.activeTurnID
 		s.permissionRPCIDs[reqID] = rpcID
 		s.pendingPermissions[reqID] = request
+		if s.activeTurnID != "" && s.interruptTurnID == s.activeTurnID {
+			s.retirePermissionsLocked(func(id string) bool { return id == reqID })
+			if s.pendingPermissions[reqID] == nil {
+				s.mu.Unlock()
+				return
+			}
+		}
 		subs := s.copySubscribersLocked()
 		s.mu.Unlock()
 		for _, fn := range subs {
@@ -1191,6 +1205,10 @@ func (s *ACPSession) finishPromptForID(expectedTurnID string, err error) {
 	}
 	// A successful prompt does not own requests that arrived outside its turn.
 	resolved := s.retirePermissionsLocked(func(id string) bool { return err != nil || s.permissionTurns[id] == expectedTurnID })
+	if s.closed {
+		s.mu.Unlock()
+		return
+	}
 	tail := append(s.flushFramesLocked(), resolved...)
 	hadText := s.activeTextIdx >= 0
 	finishedTurnID := s.activeTurnID
@@ -1249,22 +1267,45 @@ func (s *ACPSession) Abort(ctx context.Context) error {
 	}
 	s.emitMu.Lock()
 	defer s.emitMu.Unlock()
+	if err := s.sendTurnCancel(ctx, turnID); err != nil {
+		return err
+	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.activeTurnID != turnID || s.interruptTurnID == turnID {
+	if s.closed || s.activeTurnID != turnID {
+		s.mu.Unlock()
+		return nil
+	}
+	s.interruptTurnID = turnID
+	events := s.retirePermissionsLocked(nil)
+	subs := s.copySubscribersLocked()
+	s.mu.Unlock()
+	s.deliverEvents(subs, events)
+	return nil
+}
+
+// Recheck after acquiring the wire: even if a replacement starts during Write,
+// its prompt cannot reach the agent before this session-wide notification.
+func (s *ACPSession) sendTurnCancel(ctx context.Context, turnID string) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	s.mu.Lock()
+	skip := s.closed || s.activeTurnID != turnID || s.interruptTurnID == turnID
+	sid := s.sessionID
+	s.mu.Unlock()
+	if skip {
 		return nil
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := s.sendJSON(map[string]any{"jsonrpc": "2.0", "method": "session/cancel", "params": map[string]any{"sessionId": s.sessionID}}); err != nil {
-		return err
-	}
-	// Updates have no turn ID. Only the prompt reply or session teardown
-	// can end their association with this turn, even if a waiter times out.
-	s.interruptTurnID = turnID
-	s.cancelPendingPermissionsLocked()
-	return nil
+	return s.writeJSONLocked(map[string]any{"jsonrpc": "2.0", "method": "session/cancel", "params": map[string]any{"sessionId": sid}})
+}
+
+// Teardown ends the transport itself; don't wait on a final pipe write.
+func (s *ACPSession) clearPermissionsLocked() {
+	clear(s.pendingPermissions)
+	clear(s.permissionRPCIDs)
+	clear(s.permissionTurns)
 }
 
 func (s *ACPSession) cancelPromptForID(expectedTurnID string, reason string) {
@@ -1290,28 +1331,42 @@ func (s *ACPSession) deliverCancellationLocked(reason string) {
 	}
 }
 
-func (s *ACPSession) cancelPermissionLocked(nativeID any) {
-	_ = s.sendJSON(map[string]any{
-		"jsonrpc": "2.0", "id": nativeID,
-		"result": map[string]any{"outcome": map[string]any{"outcome": "cancelled"}},
-	})
+// A claim removes only the RPC id. The visible request stays pending until
+// the native write succeeds, and a failed write releases the claim for retry.
+func (s *ACPSession) settlePermissionLocked(id string, rpcID any, err error) bool {
+	if s.closed || s.pendingPermissions[id] == nil {
+		return false
+	}
+	if err != nil {
+		s.permissionRPCIDs[id] = rpcID
+		return false
+	}
+	delete(s.permissionTurns, id)
+	delete(s.pendingPermissions, id)
+	return true
 }
 
-func (s *ACPSession) cancelPendingPermissionsLocked() {
-	s.retirePermissionsLocked(nil)
-}
-
+// emitMu serializes terminal events. Drop mu while waiting on the pipe so
+// state readers and Close can still run even if the agent stops reading.
 func (s *ACPSession) retirePermissionsLocked(match func(string) bool) []map[string]any {
-	var events []map[string]any
-	for id, nativeID := range s.permissionRPCIDs {
-		if match != nil && !match(id) {
-			continue
+	claims := make(map[string]any)
+	for id, rpcID := range s.permissionRPCIDs {
+		if match == nil || match(id) {
+			claims[id] = rpcID
+			delete(s.permissionRPCIDs, id)
 		}
-		s.cancelPermissionLocked(nativeID)
-		delete(s.permissionRPCIDs, id)
-		delete(s.permissionTurns, id)
-		delete(s.pendingPermissions, id)
-		events = append(events, map[string]any{"type": "permission_resolved", "requestId": id})
+	}
+	var events []map[string]any
+	for id, rpcID := range claims {
+		if s.closed {
+			break
+		}
+		s.mu.Unlock()
+		err := s.sendJSON(map[string]any{"jsonrpc": "2.0", "id": rpcID, "result": map[string]any{"outcome": map[string]any{"outcome": "cancelled"}}})
+		s.mu.Lock()
+		if s.settlePermissionLocked(id, rpcID, err) {
+			events = append(events, map[string]any{"type": "permission_resolved", "requestId": id, "resolution": map[string]any{"behavior": "deny", "message": "Permission request canceled"}})
+		}
 	}
 	return events
 }
@@ -1324,11 +1379,14 @@ func (s *ACPSession) finishCancellationLocked(reason string) []map[string]any {
 		s.promptCancel()
 		s.promptCancel = nil
 	}
-	s.cancelPendingPermissionsLocked()
+	resolved := s.retirePermissionsLocked(nil)
+	if s.closed && s.activeTurnID != turnID {
+		return nil
+	}
 	for _, index := range failRunningToolCalls(s.timeline, reason) {
 		s.frames.AddToolCall(index, s.timeline[index].Item, turnID, nil)
 	}
-	events := s.flushFramesLocked()
+	events := append(s.flushFramesLocked(), resolved...)
 	s.status = "idle"
 	s.activeTurnID = ""
 	s.activeTextIdx = -1
@@ -1612,18 +1670,19 @@ func (s *ACPSession) RespondToPermission(requestID string, resp map[string]any) 
 		s.mu.Unlock()
 		return err
 	}
-	// A retained out-of-turn request must not interrupt an unrelated prompt.
-	if owner := s.permissionTurns[requestID]; owner != "" && owner == s.activeTurnID && resp["behavior"] == "deny" && resp["interrupt"] == true {
-		if err := s.sendJSON(map[string]any{"jsonrpc": "2.0", "method": "session/cancel", "params": map[string]any{"sessionId": s.sessionID}}); err != nil {
-			s.mu.Unlock()
-			return err
-		}
-	}
-	delete(s.permissionTurns, requestID)
+	owner := s.permissionTurns[requestID]
 	delete(s.permissionRPCIDs, requestID)
-	delete(s.pendingPermissions, requestID)
 	s.mu.Unlock()
-	return s.sendJSON(map[string]any{"jsonrpc": "2.0", "id": rpcID, "result": map[string]any{"outcome": selected}})
+	if owner != "" && resp["behavior"] == "deny" && resp["interrupt"] == true {
+		err = s.sendTurnCancel(context.Background(), owner)
+	}
+	if err == nil {
+		err = s.sendJSON(map[string]any{"jsonrpc": "2.0", "id": rpcID, "result": map[string]any{"outcome": selected}})
+	}
+	s.mu.Lock()
+	s.settlePermissionLocked(requestID, rpcID, err)
+	s.mu.Unlock()
+	return err
 }
 
 func acpPermissionOutcome(request, resp map[string]any) (map[string]any, error) {
@@ -1810,6 +1869,7 @@ func (s *ACPSession) Close() error {
 	}
 	s.closeRequested = false
 	s.closed = true
+	s.clearPermissionsLocked()
 	s.status = "closed"
 	frames := s.finishCancellationLocked("Session closed")
 	s.frames.Stop()
