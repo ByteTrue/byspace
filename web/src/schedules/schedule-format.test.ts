@@ -4,6 +4,7 @@ import {
   describeCron,
   everyMsToParts,
   formatCadence,
+  formatHeartbeatNextRun,
   formatNextRun,
   isNewAgentSchedule,
   scheduleProductName,
@@ -145,6 +146,14 @@ describe("validateCron", () => {
     expect(validateCron("* * 31-1 * *")).toBe("Invalid day-of-month range");
     expect(validateCron("* * * */0 *")).toBe("Invalid month step");
     expect(validateCron("* * * * mon")).toBe("Invalid day-of-week value");
+  });
+});
+
+describe("formatHeartbeatNextRun", () => {
+  it("labels the same instant in UTC only when the device cannot display the host zone", () => {
+    const iso = "2026-01-01T09:15:00.000Z";
+    expect(formatHeartbeatNextRun(iso, "Host/Unknown")).toMatch(/9:15\sAM UTC$/);
+    expect(formatHeartbeatNextRun(iso, "Asia/Shanghai")).toMatch(/5:15\sPM$/);
   });
 });
 

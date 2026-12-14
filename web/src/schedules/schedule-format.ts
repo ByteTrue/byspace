@@ -159,6 +159,18 @@ export function validateCron(expr: string): string | null {
   return error?.replace(/^Invalid cron /, "Invalid ") ?? null;
 }
 
+export function formatHeartbeatNextRun(iso: string, timeZone: string | undefined): string {
+  const date = new Date(iso);
+  const options: Intl.DateTimeFormatOptions = { dateStyle: "medium", timeStyle: "short" };
+  try {
+    return date.toLocaleString(i18n.language, { ...options, timeZone });
+  } catch (error) {
+    // The host's timezone database can include zones the browser doesn't recognize.
+    if (!(error instanceof RangeError)) throw error;
+    return date.toLocaleString(i18n.language, { ...options, timeZone: "UTC" }) + " UTC";
+  }
+}
+
 function pad2(value: number): string {
   return value < 10 ? `0${value}` : String(value);
 }

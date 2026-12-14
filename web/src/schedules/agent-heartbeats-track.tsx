@@ -18,7 +18,7 @@ import { showAlert } from "@/platform/alert";
 import { useScheduleMutations } from "@/schedules/use-schedule-mutations";
 import { ScheduleFormSheet } from "@/schedules/schedule-form-sheet";
 import { Button } from "@/ui/button";
-import { formatCadence } from "@/schedules/schedule-format";
+import { formatCadence, formatHeartbeatNextRun } from "@/schedules/schedule-format";
 
 interface PendingRemoval {
   id: string;
@@ -156,7 +156,7 @@ function HeartbeatRow({
 }) {
   const remove = useCallback(() => void onRemove(heartbeat), [heartbeat, onRemove]);
   const edit = useCallback(() => onEdit(heartbeat.id), [heartbeat.id, onEdit]);
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const { prompt, cadence, nextRunAt, status } = heartbeat;
   const timing =
     cadence.type === "cron"
@@ -172,11 +172,10 @@ function HeartbeatRow({
           <div>
             {t("agentHeartbeats.nextRun")}{" "}
             <time dateTime={nextRunAt}>
-              {new Date(nextRunAt).toLocaleString(i18n.language, {
-                dateStyle: "medium",
-                timeStyle: "short",
-                timeZone: cadence.type === "cron" ? (cadence.timezone ?? "UTC") : undefined,
-              })}
+              {formatHeartbeatNextRun(
+                nextRunAt,
+                cadence.type === "cron" ? (cadence.timezone ?? "UTC") : undefined,
+              )}
             </time>
           </div>
         )}

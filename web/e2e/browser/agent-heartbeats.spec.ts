@@ -222,8 +222,49 @@ test("rejected timing keeps the draft and a double click sends one update", asyn
   ]);
 });
 
+async function simulateHostOnlyZone(page: Page, host: IsolatedHostDaemon) {
+  // Some browsers already know Factory. Simulate a newer host zone in the list response.
+  await page.routeWebSocket(wsRoutePatternForPort(String(host.port)), (browser) => {
+    const server = browser.connectToServer();
+    server.onMessage((frame) => {
+      if (typeof frame === "string" && frame.includes('"schedule/list/response"')) {
+        browser.send(frame.replace('"Factory"', '"Host/Unknown"'));
+        return;
+      }
+      browser.send(frame);
+    });
+  });
+}
+
 test.describe("non-UTC device", () => {
   test.use({ timezoneId: "America/New_York" });
+  test("a host-only timezone shows the next run in UTC without hiding other Heartbeats", async ({
+    page,
+    conversation,
+  }, info) => {
+    const { workspace, agentId, host } = conversation;
+    const result = await workspace.connection.scheduleCreate({
+      prompt: "Host zone",
+      target: { type: "agent", agentId },
+      cadence: { type: "cron", expression: "15 9 * * *", timezone: "Factory" },
+      runOnCreate: false,
+    });
+    if (!result.schedule) throw new Error(result.error ?? "Heartbeat creation failed");
+    const other = await heartbeat(conversation, "Shanghai zone");
+    await simulateHostOnlyZone(page, host);
+    await openConversation(page, conversation);
+    await page.getByRole("button", { name: "2 Heartbeats" }).click();
+    const panel = page.getByRole("dialog");
+    await expect(panel).toContainText("15 9 * * * · Host/Unknown", { timeout: 3000 });
+    const time = panel.getByText("Host zone", { exact: true }).locator("..").locator("time");
+    await expect(time).toHaveAttribute("datetime", result.schedule.nextRunAt!);
+    await expect(time).toContainText("9:15 AM UTC");
+    const shanghai = panel.getByText(other.prompt, { exact: true }).locator("..");
+    await expect(shanghai.locator("time")).toHaveAttribute("datetime", other.nextRunAt!);
+    await expect(shanghai.locator("time")).toContainText("9:15 AM");
+    await page.screenshot({ path: info.outputPath("host-only-zone.png") });
+  });
+
   test("editing a Heartbeat without an explicit zone preserves daemon UTC", async ({
     page,
     conversation,
