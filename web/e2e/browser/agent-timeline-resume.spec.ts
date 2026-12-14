@@ -27,6 +27,7 @@ test.describe("Agent timeline resume", () => {
       await expectTimelinePromptVisible(page, agent.newestPrompt);
       const before = rememberTimelineRequestCounts(gate);
       gate.setAgentStreamItemSuppressed("tool_call", true);
+      gate.setAgentStreamItemSuppressed("assistant_message", true);
       const prompt = "replay overlapping tool calls";
       await agent.connection.sendAgentMessage(agent.agentId, prompt);
       await expectTimelinePromptVisible(page, prompt);

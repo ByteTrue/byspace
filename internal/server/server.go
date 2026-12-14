@@ -4111,6 +4111,8 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 				"agentId":   rec.ID,
 				"provider":  rec.Provider,
 				"timestamp": nowStr,
+				"epoch":     s.epoch,
+				"seq":       sess.StreamSeq(),
 				"event": map[string]any{
 					"type":     "turn_canceled",
 					"provider": rec.Provider,
@@ -4150,6 +4152,8 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 				"agentId":   rec.ID,
 				"provider":  rec.Provider,
 				"timestamp": nowStr,
+				"epoch":     s.epoch,
+				"seq":       sess.StreamSeq(),
 				"event": map[string]any{
 					"type":     "turn_failed",
 					"provider": rec.Provider,
@@ -4373,6 +4377,8 @@ func (s *Server) handleTurnCompleted(mp *managedPi, sess providers.ManagedSessio
 		"agentId":   rec.ID,
 		"provider":  rec.Provider,
 		"timestamp": nowStr,
+		"epoch":     s.epoch,
+		"seq":       sess.StreamSeq(),
 		"event":     event,
 	})
 	s.broadcastAgentUpdate(recCopy)

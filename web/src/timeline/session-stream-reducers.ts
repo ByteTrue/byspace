@@ -1500,6 +1500,14 @@ export interface CreateAgentStreamReducerQueueInput {
   cancelFlush: (id: number) => void;
 }
 
+function endsTurn(event: AgentStreamEventPayload) {
+  return (
+    event.type === "turn_completed" ||
+    event.type === "turn_canceled" ||
+    event.type === "turn_failed"
+  );
+}
+
 function processTimelineSequencingGate(input: {
   event: AgentStreamEventPayload;
   seq: number | undefined;
@@ -1515,10 +1523,18 @@ function processTimelineSequencingGate(input: {
     resetLiveTimeline: false,
     sideEffects: [],
   };
-  if (event.type !== "timeline" || typeof seq !== "number" || typeof epoch !== "string") {
+  if (!hasAuthoritativeBaseline || typeof seq !== "number" || typeof epoch !== "string") {
     return base;
   }
-  if (!hasAuthoritativeBaseline) {
+  // A missing final row has no later timeline event to expose the gap. A terminal
+  // event reports the provider's position but cannot advance our applied cursor.
+  if (endsTurn(event) && currentCursor?.epoch === epoch && seq > currentCursor.endSeq) {
+    return {
+      ...base,
+      sideEffects: [{ type: "catch_up", cursor: { epoch, endSeq: currentCursor.endSeq } }],
+    };
+  }
+  if (event.type !== "timeline") {
     return base;
   }
 
@@ -1827,11 +1843,7 @@ export function deriveAgentStreamTurnLiveness(
         type: "stream_open",
         turn: { turnId: event.turnId ?? null, startedAt: timestamp },
       });
-    } else if (
-      event.type === "turn_completed" ||
-      event.type === "turn_failed" ||
-      event.type === "turn_canceled"
-    ) {
+    } else if (endsTurn(event)) {
       transitions.push({ type: "stream_close", turnId: event.turnId ?? null });
     }
   }

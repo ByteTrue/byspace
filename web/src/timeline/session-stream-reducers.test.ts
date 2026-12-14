@@ -3800,6 +3800,31 @@ describe("processAgentStreamEvent", () => {
     ]);
   });
 
+  it.each(["turn_completed", "turn_canceled", "turn_failed"] as const)(
+    "checks the last delivered position at %s without advancing over lost rows",
+    (type) => {
+      const currentCursor = { epoch: "epoch-1", startSeq: 1, endSeq: 4 };
+      const input = {
+        ...baseStreamInput,
+        event: {
+          type,
+          provider: "claude",
+          error: "failed",
+          reason: "cancelled",
+        } as AgentStreamEventPayload,
+        epoch: currentCursor.epoch,
+        currentCursor,
+      };
+      const missing = processAgentStreamEvent({ ...input, seq: 5 });
+      expect(missing.cursorChanged).toBe(false);
+      expect(missing.sideEffects).toEqual([
+        { type: "catch_up", cursor: { epoch: "epoch-1", endSeq: 4 } },
+      ]);
+      expect(processAgentStreamEvent({ ...input, seq: 4 }).sideEffects).toEqual([]);
+      expect(processAgentStreamEvent({ ...input, seq: 5, epoch: "old" }).sideEffects).toEqual([]);
+    },
+  );
+
   it("passes through non-timeline events without cursor changes", () => {
     const turnEvent: AgentStreamEventPayload = {
       type: "turn_completed",
