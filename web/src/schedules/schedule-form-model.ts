@@ -627,6 +627,8 @@ function buildInitialState(snapshot: ScheduleFormSnapshot): ScheduleFormState {
     workingDir,
   });
   const initialCadence = initialFormCadence(snapshot);
+  const newCron = !snapshot.schedule && initialCadence.type === "cron";
+  const submitCadence = newCron ? initialCadence : undefined;
   const initialModel = config?.model ?? "";
   const initialMode = config?.modeId ?? "";
   const initialThinking = config?.thinkingOptionId ?? "";
@@ -637,8 +639,7 @@ function buildInitialState(snapshot: ScheduleFormSnapshot): ScheduleFormState {
     prompt: snapshot.schedule?.prompt ?? "",
     maxRuns: formatInitialMaxRuns(snapshot.schedule),
     cadence: initialCadence,
-    submitCadence:
-      !snapshot.schedule && initialCadence.type === "cron" ? initialCadence : undefined,
+    submitCadence,
     hosts: [...snapshot.hosts],
     projectOptions: buildProjectOptions(snapshot.defaults.projectTargets, selectedServerId),
     selectedServerId,

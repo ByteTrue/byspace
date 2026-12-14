@@ -166,10 +166,14 @@ function HeartbeatRow({
   const edit = useCallback(() => onEdit(heartbeat.id), [heartbeat.id, onEdit]);
   const { t } = useTranslation();
   const { prompt, cadence, nextRunAt, status } = heartbeat;
-  const timing =
-    cadence.type === "cron"
-      ? cadence.expression + " · " + (cadence.timezone ?? "UTC")
-      : formatHeartbeatInterval(cadence.everyMs);
+  let timeZone: string | undefined;
+  let timing: string;
+  if (cadence.type === "cron") {
+    timeZone = cadence.timezone ?? "UTC";
+    timing = cadence.expression + " · " + timeZone;
+  } else {
+    timing = formatHeartbeatInterval(cadence.everyMs);
+  }
   return (
     <ComposerTrackRow>
       <div className="min-w-0 flex-1 text-xs text-muted-foreground [overflow-wrap:anywhere]">
@@ -179,12 +183,7 @@ function HeartbeatRow({
         {nextRunAt && (
           <div>
             {t("agentHeartbeats.nextRun")}{" "}
-            <time dateTime={nextRunAt}>
-              {formatHeartbeatNextRun(
-                nextRunAt,
-                cadence.type === "cron" ? (cadence.timezone ?? "UTC") : undefined,
-              )}
-            </time>
+            <time dateTime={nextRunAt}>{formatHeartbeatNextRun(nextRunAt, timeZone)}</time>
           </div>
         )}
         <div className="mt-1 flex gap-2">

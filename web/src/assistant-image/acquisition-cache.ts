@@ -45,9 +45,14 @@ export function createAssistantImageFileAcquisitionKey(input: {
   return `file:${input.serverId ?? "unknown-server"}:${input.occurrenceKey}:${input.cwd}:${input.path}`;
 }
 
+interface InactiveBytePolicy<T> {
+  limit: number;
+  sizeOf(value: T): number;
+}
+
 export function createAssistantImageAcquisitionCache<T>(input: {
   capacity: number;
-  inactiveBytes?: { limit: number; sizeOf: (value: T) => number };
+  inactiveBytes?: InactiveBytePolicy<T>;
   onRetain?: (value: T) => () => void;
 }): AssistantImageAcquisitionCache<T> {
   if (!Number.isInteger(input.capacity) || input.capacity < 1) {

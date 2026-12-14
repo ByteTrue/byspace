@@ -54,12 +54,18 @@ export function CadenceEditor({ value, onChange, error }: CadenceEditorProps) {
   const deviceTimeZone = useMemo(getDeviceTimeZone, []);
   const [cronText, setCronText] = useState(() => (value.type === "cron" ? value.expression : ""));
   const [fieldResetKey, bumpFieldResetKey] = useReducer((key: number) => key + 1, 0);
-  const cronTimeZone = value.type === "cron" ? (value.timezone ?? deviceTimeZone) : deviceTimeZone;
+  let cronTimeZone = deviceTimeZone;
+  let selectedPresetId: string | null = null;
+  let placeholder = t("agentHeartbeats.expression");
+  if (value.type === "cron") {
+    cronTimeZone = value.timezone ?? deviceTimeZone;
+    selectedPresetId = resolveCronPresetId(value);
+    placeholder = "0 9 * * *";
+  }
   const trimmedCron = cronText.trim();
-  const localCronError = trimmedCron ? validateCron(trimmedCron) : null;
-  const effectiveError = error ?? localCronError;
-  const preview = getCronPreview(trimmedCron, cronTimeZone, effectiveError ?? null);
-  const selectedPresetId = value.type === "cron" ? resolveCronPresetId(value) : null;
+  let effectiveError = error ?? null;
+  if (effectiveError === null && trimmedCron) effectiveError = validateCron(trimmedCron);
+  const preview = getCronPreview(trimmedCron, cronTimeZone, effectiveError);
   const selectedPresetDisplay = resolveCadenceDisplay(value);
 
   const handlePresetChange = useCallback(
@@ -89,11 +95,14 @@ export function CadenceEditor({ value, onChange, error }: CadenceEditorProps) {
 
   let feedback: ReactNode = null;
   if (effectiveError) {
+    let message = effectiveError;
+    if (i18n.language === "zh-CN") {
+      const key = trimmedCron ? "agentHeartbeats.invalid" : "agentHeartbeats.required";
+      message = t(key);
+    }
     feedback = (
       <span role="alert" className="text-xs text-destructive">
-        {i18n.language === "zh-CN"
-          ? t(trimmedCron ? "agentHeartbeats.invalid" : "agentHeartbeats.required")
-          : effectiveError}
+        {message}
       </span>
     );
   } else if (preview) {
@@ -124,7 +133,7 @@ export function CadenceEditor({ value, onChange, error }: CadenceEditorProps) {
           defaultValue={cronText}
           key={`cadence-cron-${fieldResetKey}`}
           onChange={handleCronInput}
-          placeholder={value.type === "every" ? t("agentHeartbeats.expression") : "0 9 * * *"}
+          placeholder={placeholder}
           autoCapitalize="none"
           autoCorrect="off"
           spellCheck={false}
