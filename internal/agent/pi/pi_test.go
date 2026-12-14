@@ -551,6 +551,95 @@ func TestAbortDuringRetryBackoffCancels(t *testing.T) {
 	}
 }
 
+func TestPiQuestionResponses(t *testing.T) {
+	s := probeSession(t, `{}`)
+	frames := make(chan map[string]any, 8)
+	s.OnEvent(func(ev map[string]any) {
+		if ev["type"] == "extension_ui_response" {
+			frames <- ev
+		}
+	})
+	for _, tc := range []struct {
+		method   string
+		response map[string]any
+		key      string
+		want     any
+	}{
+		{"select", map[string]any{"behavior": "allow", "selectedActionId": "main"}, "value", "main"},
+		{"confirm", map[string]any{"behavior": "allow", "selectedActionId": "No"}, "confirmed", false},
+		{"input", map[string]any{"behavior": "allow", "updatedInput": map[string]any{"answers": map[string]any{"Answer": ""}}}, "value", ""},
+		{"editor", map[string]any{"behavior": "deny"}, "cancelled", true},
+	} {
+		s.handleRawEvent(map[string]any{"type": "extension_ui_request", "method": tc.method, "id": tc.method, "options": []any{"main"}})
+		if err := s.RespondToPermission(tc.method, tc.response); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case frame := <-frames:
+			if frame["id"] != tc.method || frame[tc.key] != tc.want {
+				t.Errorf("%s response = %v, want %s=%v", tc.method, frame, tc.key, tc.want)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("missing response")
+		}
+	}
+}
+
+func TestPiQuestionWriteFailure(t *testing.T) {
+	s := probeSession(t, `{}`)
+	s.handleRawEvent(map[string]any{"type": "extension_ui_request", "method": "input", "id": "q"})
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RespondToPermission("q", map[string]any{"behavior": "deny"}); err == nil || len(s.PendingPermissions()) != 1 {
+		t.Fatalf("failed write: err=%v pending=%v", err, s.PendingPermissions())
+	}
+}
+
+func TestPiQuestionRetry(t *testing.T) {
+	s := probeSession(t, `{}`)
+	s.handleRawEvent(map[string]any{"type": "extension_ui_request", "method": "select", "id": "q", "options": []any{"main"}})
+	for _, answer := range []string{"", "missing"} {
+		if err := s.RespondToPermission("q", map[string]any{"behavior": "allow", "selectedActionId": answer}); err == nil || len(s.PendingPermissions()) != 1 {
+			t.Errorf("invalid answer %q: err=%v pending=%v", answer, err, s.PendingPermissions())
+		}
+	}
+	if err := s.RespondToPermission("q", map[string]any{"behavior": "deny"}); err != nil || len(s.PendingPermissions()) != 0 {
+		t.Fatalf("deny: %v", err)
+	}
+	if err := s.RespondToPermission("q", map[string]any{"behavior": "deny"}); err == nil {
+		t.Fatal("duplicate reply accepted")
+	}
+}
+
+func TestRejectedAbortPreservesOutcome(t *testing.T) {
+	for _, command := range []string{"clear_queue", "abort"} {
+		t.Run(command, func(t *testing.T) {
+			t.Setenv("BYSPACE_PI_REFUSE", command)
+			s := probeSession(t, `{}`)
+			var events []map[string]any
+			s.OnEvent(func(ev map[string]any) { events = append(events, ev) })
+			s.handleRawEvent(map[string]any{"type": "agent_start"})
+			if err := s.Abort(t.Context()); err == nil || err.Error() != "stop refused" {
+				t.Fatalf("Abort = %v", err)
+			}
+			want := "byspace_turn_completed"
+			if command == "abort" {
+				s.handleRawEvent(map[string]any{"type": "message_end", "message": map[string]any{
+					"role": "assistant", "stopReason": "error", "errorMessage": "model failed",
+				}})
+				want = "byspace_turn_failed"
+			}
+			s.handleRawEvent(map[string]any{"type": "agent_end"})
+			s.handleRawEvent(map[string]any{"type": "agent_start"})
+			s.handleRawEvent(map[string]any{"type": "agent_end"})
+			if got := eventTypes(events); !slices.Equal(got, []string{want, "byspace_turn_completed"}) {
+				t.Fatalf("turns = %v, want %s then completed", got, want)
+			}
+		})
+	}
+}
+
 func TestBuildLaunchArgsAddsPiFlags(t *testing.T) {
 	_, argv := BuildLaunchArgs(LaunchOptions{
 		Command:        "pi",

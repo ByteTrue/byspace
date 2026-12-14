@@ -1196,12 +1196,28 @@ func (s *Session) Steer(ctx context.Context, message string, images []ImageConte
 // Abort cancels the active Pi turn.
 func (s *Session) Abort(ctx context.Context) error {
 	s.mu.Lock()
-	s.abortRequested = s.status == "running"
+	turnID := s.activeTurnID
 	s.mu.Unlock()
 	if _, err := s.proc.Request(ctx, map[string]any{"type": "clear_queue"}); err != nil && err.Error() != "Unknown command: clear_queue" {
 		return err
 	}
+	// The turn may settle while Pi drains its queue. Never interrupt its successor.
+	s.mu.Lock()
+	if s.activeTurnID != turnID {
+		s.mu.Unlock()
+		return nil
+	}
+	requested := s.abortRequested
+	s.abortRequested = s.status == "running"
+	s.mu.Unlock()
 	_, err := s.proc.Request(ctx, map[string]any{"type": "abort"})
+	if err != nil {
+		s.mu.Lock()
+		if s.activeTurnID == turnID {
+			s.abortRequested = requested
+		}
+		s.mu.Unlock()
+	}
 	return err
 }
 
@@ -1505,15 +1521,27 @@ func (s *Session) PendingPermissions() []map[string]any {
 func (s *Session) RespondToPermission(requestID string, resp map[string]any) error {
 	s.mu.Lock()
 	req, ok := s.pendingPermissions[requestID]
-	if ok {
-		delete(s.pendingPermissions, requestID)
-	}
-	s.mu.Unlock()
 	if !ok {
-		req = map[string]any{"id": requestID}
+		s.mu.Unlock()
+		return fmt.Errorf("no pending Pi question %q", requestID)
 	}
 	uiResp := BuildExtensionUIResponse(requestID, req, resp)
-	return s.proc.SendRaw(uiResp)
+	if uiResp == nil {
+		s.mu.Unlock()
+		return fmt.Errorf("invalid answer for Pi question %q", requestID)
+	}
+	// Claim the question before writing so concurrent replies cannot both reach Pi.
+	delete(s.pendingPermissions, requestID)
+	s.mu.Unlock()
+	if err := s.proc.SendRaw(uiResp); err != nil {
+		s.mu.Lock()
+		if _, replaced := s.pendingPermissions[requestID]; !replaced {
+			s.pendingPermissions[requestID] = req
+		}
+		s.mu.Unlock()
+		return err
+	}
+	return nil
 }
 
 // ListSubagents returns all tracked subagents for this Pi session, stamped with parentAgentID.
