@@ -21,14 +21,22 @@ const previewSchema = z.object({
 type Preview = z.infer<typeof previewSchema>;
 
 function restore(): Preview[] {
+  let serialized: string | null | undefined;
   try {
-    return z
-      .array(previewSchema)
-      .max(MAX_ENTRIES)
-      .parse(JSON.parse(sessionStorage.getItem(STORAGE_KEY) ?? "[]"));
-  } catch {
-    return [];
+    serialized = globalThis.sessionStorage?.getItem(STORAGE_KEY);
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "SecurityError") return [];
+    throw error;
   }
+  if (!serialized) return [];
+  let entries: unknown;
+  try {
+    entries = JSON.parse(serialized);
+  } catch (error) {
+    if (error instanceof SyntaxError) return [];
+    throw error;
+  }
+  return z.array(previewSchema).max(MAX_ENTRIES).safeParse(entries).data ?? [];
 }
 
 const previews = new Map(restore().map((entry) => [entry.key, entry]));
@@ -41,7 +49,13 @@ export function retainedFilePreviews() {
   return previews.values();
 }
 
-export function rememberFilePreview(key: string, digest: string, attachment: AttachmentMetadata) {
+interface FilePreviewInput {
+  key: string;
+  digest: string;
+  attachment: AttachmentMetadata;
+}
+
+export function rememberFilePreview({ key, digest, attachment }: FilePreviewInput) {
   if (attachment.storageType !== "web-indexeddb" || attachment.byteSize == null) return;
   previews.delete(key);
   previews.set(key, {
@@ -61,8 +75,10 @@ export function rememberFilePreview(key: string, digest: string, attachment: Att
     bytes -= entry.attachment.byteSize;
   }
   try {
-    sessionStorage.setItem(STORAGE_KEY, JSON.stringify([...previews.values()]));
-  } catch {
+    globalThis.sessionStorage?.setItem(STORAGE_KEY, JSON.stringify([...previews.values()]));
+  } catch (error) {
     // Storage may be disabled or full; reuse within the current page still works.
+    if (!(error instanceof DOMException)) throw error;
+    if (error.name !== "SecurityError" && error.name !== "QuotaExceededError") throw error;
   }
 }

@@ -456,6 +456,9 @@ type WorkspaceCreatePayload = Extract<
   { type: "workspace.create.response" }
 >["payload"];
 type FileExplorerPayload = FileExplorerResponse["payload"];
+type FileExplorerRequest = Extract<SessionInboundMessage, { type: "file_explorer_request" }>;
+type FileExplorerInput = Omit<FileExplorerRequest, "type" | "requestId"> & { requestId?: string };
+export type ImageReadInput = Pick<FileExplorerRequest, "cwd" | "ifImageDigest"> & { path: string };
 export type FileExplorerDirectoryPayload = NonNullable<FileExplorerPayload["directory"]>;
 type FileExplorerFilePayload = NonNullable<FileExplorerPayload["file"]>;
 export interface FileReadResult {
@@ -4209,26 +4212,13 @@ export class DaemonConnection {
   // File Explorer
   // ============================================================================
 
-  private async requestFileExplorer(
-    cwd: string,
-    path: string,
-    mode: "list" | "file",
-    requestId?: string,
-    acceptBinary = false,
-    maxBytes?: number,
-    ifImageDigest?: string,
-  ): Promise<FileExplorerPayload> {
+  private async requestFileExplorer({
+    requestId,
+    ...input
+  }: FileExplorerInput): Promise<FileExplorerPayload> {
     return this.sendCorrelatedSessionRequest({
       requestId,
-      message: {
-        type: "file_explorer_request",
-        cwd,
-        path,
-        mode,
-        ...(acceptBinary ? { acceptBinary: true } : {}),
-        ...(ifImageDigest ? { ifImageDigest } : {}),
-        ...(maxBytes ? { maxBytes } : {}),
-      },
+      message: { type: "file_explorer_request", ...input },
       responseType: "file_explorer_response",
     });
   }
@@ -4238,7 +4228,7 @@ export class DaemonConnection {
     path: string,
     requestId?: string,
   ): Promise<FileExplorerDirectoryPayload> {
-    const payload = await this.requestFileExplorer(cwd, path, "list", requestId);
+    const payload = await this.requestFileExplorer({ cwd, path, mode: "list", requestId });
     if (payload.error) {
       throw new Error(payload.error);
     }
@@ -4248,16 +4238,9 @@ export class DaemonConnection {
     return payload.directory;
   }
 
-  async readImage(cwd: string, path: string, ifImageDigest?: string): Promise<ImageReadResult> {
-    const payload = await this.requestFileExplorer(
-      cwd,
-      path,
-      "file",
-      undefined,
-      false,
-      undefined,
-      ifImageDigest,
-    );
+  async readImage(input: ImageReadInput): Promise<ImageReadResult> {
+    const { ifImageDigest } = input;
+    const payload = await this.requestFileExplorer({ ...input, mode: "file" });
     if (payload.error) throw new Error(payload.error);
     const file = payload.file;
     if (!file) throw new Error("File unavailable.");
@@ -4278,14 +4261,14 @@ export class DaemonConnection {
     const resolvedRequestId = this.createRequestId(requestId);
     this.pendingBinaryFileReads.set(resolvedRequestId, { cwd, path, maxBytes });
     try {
-      const payload = await this.requestFileExplorer(
+      const payload = await this.requestFileExplorer({
         cwd,
         path,
-        "file",
-        resolvedRequestId,
-        true,
+        mode: "file",
+        requestId: resolvedRequestId,
+        acceptBinary: true,
         maxBytes,
-      );
+      });
       if (payload.error) {
         throw new Error(payload.error);
       }

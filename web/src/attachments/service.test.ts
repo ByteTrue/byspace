@@ -7,6 +7,7 @@ const MIB = 1024 * 1024;
 import {
   encodeAttachmentsForSend,
   garbageCollectAttachments,
+  hasAttachmentBytes,
   persistAttachmentFromBytes,
 } from "./service";
 
@@ -59,6 +60,17 @@ function createRecordingStore(): AttachmentStore & {
 describe("attachment service", () => {
   afterEach(() => {
     __setAttachmentStoreForTests(null);
+  });
+
+  it("does not report an unexpected store failure as evicted image bytes", async () => {
+    const failure = new Error("Unexpected transaction failure");
+    __setAttachmentStoreForTests({
+      ...createRecordingStore(),
+      async loadBlob() {
+        throw failure;
+      },
+    });
+    await expect(hasAttachmentBytes(createAttachment())).rejects.toBe(failure);
   });
 
   it("persists raw bytes without requiring a base64 wrapper", async () => {

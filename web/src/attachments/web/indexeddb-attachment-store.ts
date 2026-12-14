@@ -24,7 +24,7 @@ const DB_VERSION = 1;
 function ensureIndexedDb(): IDBFactory {
   const idb = globalThis.indexedDB;
   if (!idb) {
-    throw new Error("IndexedDB is unavailable in this runtime.");
+    throw new DOMException("IndexedDB is unavailable in this runtime.", "NotSupportedError");
   }
   return idb;
 }
@@ -120,7 +120,7 @@ async function loadBlob(db: IDBDatabase, id: string): Promise<Blob> {
     store.get(id),
   );
   if (!record?.blob) {
-    throw new Error(`Attachment ${id} was not found in IndexedDB.`);
+    throw new DOMException(`Attachment ${id} was not found in IndexedDB.`, "NotFoundError");
   }
   return record.blob;
 }

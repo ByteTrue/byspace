@@ -378,10 +378,6 @@ function lifecycleReducer(
   return transitionAssistantImageLifecycle(state, event);
 }
 
-function errorMessage(error: unknown, fallback: string): string {
-  return error instanceof Error ? error.message : fallback;
-}
-
 function getAcquisitionFailure(input: {
   hasResolution: boolean;
   isFileSource: boolean;
@@ -395,23 +391,11 @@ function getAcquisitionFailure(input: {
   if (!input.hasResolution) {
     return { status: "failed", message: input.fallbackMessage };
   }
-  if (input.isFileSource && input.fileAttachment.status === "failed") {
-    return {
-      status: "failed",
-      message: errorMessage(input.fileAttachment.error, input.fallbackMessage),
-    };
-  }
-  if (input.isDataImage && input.dataImageAttachment.status === "failed") {
-    return {
-      status: "failed",
-      message: errorMessage(input.dataImageAttachment.error, input.fallbackMessage),
-    };
-  }
-  if (!input.hasDirectUri && input.preview.status === "failed") {
-    return {
-      status: "failed",
-      message: errorMessage(input.preview.error, input.fallbackMessage),
-    };
+  const fileFailed = input.isFileSource && input.fileAttachment.status === "failed";
+  const dataFailed = input.isDataImage && input.dataImageAttachment.status === "failed";
+  const previewFailed = !input.hasDirectUri && input.preview.status === "failed";
+  if (fileFailed || dataFailed || previewFailed) {
+    return { status: "failed", message: input.fallbackMessage };
   }
   return null;
 }
@@ -439,7 +423,7 @@ export function useAssistantImage({
     if (session && session.status !== "connected") return null;
     const port: AssistantImageFileAcquisitionPort | null = fileConnection
       ? {
-          readFile: (cwd, path, digest) => fileConnection.readImage(cwd, path, digest),
+          readFile: (input) => fileConnection.readImage(input),
           hasBytes: hasAttachmentBytes,
           persist: persistAttachmentFromBytes,
         }
