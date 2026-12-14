@@ -103,6 +103,30 @@ it("offers three distinct Host/Project pairs by latest activity, including group
   ]);
 });
 
+it("distinguishes same-name recent Projects in different home directories on one Host", () => {
+  const entry = workspace();
+  const projects = ["alice", "bob"].map((owner) =>
+    project({
+      viewKey: owner,
+      projectName: "repo",
+      hosts: [
+        {
+          serverId: entry.serverId,
+          projectId: owner,
+          iconWorkingDir: "/home/" + owner + "/repo",
+          worktreeSupport: "supported",
+        },
+      ],
+    }),
+  );
+  const targets = recentProjectTargets({
+    projects,
+    workspaceEntriesByKey: new Map([[entry.workspaceKey, entry]]),
+    onlineHosts: new Map([[entry.serverId, "Desk"]]),
+  });
+  expect(targets.map((target) => target.pathLabel)).toEqual(["/home/alice/repo", "/home/bob/repo"]);
+});
+
 it("excludes Chief, busy directories, archiving workspaces and disconnected hosts", () => {
   const entries = ["home", "busy", "archiving", "offline"].map((serverId) =>
     workspace({

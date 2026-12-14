@@ -55,10 +55,14 @@ export function buildProjectWorkspaceRoute(target: SidebarProjectHostTarget, dis
   });
 }
 
-export interface RecentProjectTarget extends SidebarProjectHostTarget {
+interface RecentProjectCandidate extends SidebarProjectHostTarget {
   displayName: string;
   hostLabel: string;
   activity: number;
+}
+
+export interface RecentProjectTarget extends RecentProjectCandidate {
+  pathLabel: string | null;
 }
 
 export function recentProjectTargets(input: {
@@ -66,7 +70,7 @@ export function recentProjectTargets(input: {
   workspaceEntriesByKey: ReadonlyMap<string, SidebarWorkspaceEntry>;
   onlineHosts: ReadonlyMap<string, string>;
 }): RecentProjectTarget[] {
-  const targets: RecentProjectTarget[] = [];
+  const targets: RecentProjectCandidate[] = [];
   for (const project of input.projects) {
     if (isHomeProjectViewKey(project.viewKey)) continue;
     // One placement per Host in a sidebar Project, even when it has several branches.
@@ -86,7 +90,27 @@ export function recentProjectTargets(input: {
       targets.push({ ...target, displayName: project.projectName, hostLabel, activity });
     }
   }
-  return targets.sort((a, b) => b.activity - a.activity).slice(0, 3);
+  const recent = targets.sort((a, b) => b.activity - a.activity).slice(0, 3);
+  const choices: RecentProjectTarget[] = [];
+  for (const target of recent) {
+    const sameHostDuplicate = recent.some(
+      (other) =>
+        other !== target &&
+        other.serverId === target.serverId &&
+        other.displayName === target.displayName,
+    );
+    const sameHostLabel = recent.some(
+      (other) =>
+        other.serverId !== target.serverId &&
+        other.hostLabel === target.hostLabel &&
+        other.displayName === target.displayName,
+    );
+    // Home-relative labels can collapse different users' repositories to the same ~/repo.
+    const pathLabel = sameHostDuplicate ? target.iconWorkingDir : null;
+    const hostLabel = sameHostLabel ? target.hostLabel + " · " + target.serverId : target.hostLabel;
+    choices.push({ ...target, hostLabel, pathLabel });
+  }
+  return choices;
 }
 
 export function resolveSidebarProjectIconTarget(

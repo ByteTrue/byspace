@@ -1,7 +1,6 @@
 import { useCallback, useMemo } from "react";
 import { History } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { shortenPath } from "@/lib/shorten-path";
 import { router } from "@/platform/navigation";
 import {
   buildProjectWorkspaceRoute,
@@ -21,37 +20,22 @@ import {
 
 function RecentProjectItem({
   target,
-  targets,
   onBeforeNavigate,
 }: {
   target: RecentProjectTarget;
-  targets: readonly RecentProjectTarget[];
   onBeforeNavigate: () => void;
 }) {
   const select = useCallback(() => {
     onBeforeNavigate();
     router.navigate(buildProjectWorkspaceRoute(target, target.displayName));
   }, [target, onBeforeNavigate]);
-  const collisions = targets.filter(
-    (other) =>
-      other !== target &&
-      other.displayName === target.displayName &&
-      other.hostLabel === target.hostLabel,
-  );
-  const showPath = collisions.some((other) => other.serverId === target.serverId);
-  const showServerId = collisions.some((other) => other.serverId !== target.serverId);
   return (
     <DropdownMenuItem onSelect={select}>
       <span className="min-w-0 wrap-anywhere">
         <span className="block">{target.displayName}</span>
-        <span className="block text-xs text-muted-foreground">
-          {target.hostLabel}
-          {showServerId ? " · " + target.serverId : ""}
-        </span>
-        {showPath ? (
-          <span className="block text-xs text-muted-foreground">
-            {shortenPath(target.iconWorkingDir)}
-          </span>
+        <span className="block text-xs text-muted-foreground">{target.hostLabel}</span>
+        {target.pathLabel ? (
+          <span className="block text-xs text-muted-foreground">{target.pathLabel}</span>
         ) : null}
       </span>
     </DropdownMenuItem>
@@ -88,7 +72,6 @@ export function RecentProjectsMenu({ onBeforeNavigate }: { onBeforeNavigate: () 
           <RecentProjectItem
             key={target.serverId + ":" + target.projectId}
             target={target}
-            targets={targets}
             onBeforeNavigate={onBeforeNavigate}
           />
         ))}

@@ -67,8 +67,13 @@ for (const locale of ["en", "zh-CN"] as const) {
         await expect(page.getByRole("menuitem")).toHaveCount(3);
         await page.screenshot({ path: testInfo.outputPath("recent.png"), animations: "disabled" });
         const deskChoices = page.getByRole("menuitem", { name: /Atlas.*Desk/ });
-        await expect(deskChoices.filter({ hasText: basename(local.repoPath) })).toBeVisible();
-        await expect(deskChoices.filter({ hasText: basename(other.repoPath) })).toBeVisible();
+        for (const workspace of [local, other]) {
+          const name = basename(workspace.repoPath);
+          const choice = deskChoices.filter({ hasText: name });
+          await expect(choice).toBeInViewport({ ratio: 1 });
+          await expect(choice).toHaveAccessibleName(new RegExp(name + "$"));
+          expect(await choice.evaluate((row) => row.scrollWidth <= row.clientWidth)).toBe(true);
+        }
         await page.getByRole("menuitem", { name: /Atlas.*Lab/ }).tap();
         await expect(project).toContainText("Atlas");
         await expect(host).toContainText("Lab");
