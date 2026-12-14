@@ -1784,6 +1784,7 @@ export const zhCN: TranslationResources = {
     invalid: "Cron 表达式无效",
     required: "请输入 Cron 表达式",
     custom: "自定义 Cron",
+    interval: "每{{interval}}",
     minute: "每分钟",
     hour: "每小时",
     daily9: "每天 9:00",

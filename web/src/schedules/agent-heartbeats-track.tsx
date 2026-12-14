@@ -18,7 +18,7 @@ import { showAlert } from "@/platform/alert";
 import { useScheduleMutations } from "@/schedules/use-schedule-mutations";
 import { ScheduleFormSheet } from "@/schedules/schedule-form-sheet";
 import { Button } from "@/ui/button";
-import { formatCadence, formatHeartbeatNextRun } from "@/schedules/schedule-format";
+import { formatHeartbeatInterval, formatHeartbeatNextRun } from "@/schedules/schedule-format";
 
 interface PendingRemoval {
   id: string;
@@ -161,7 +161,7 @@ function HeartbeatRow({
   const timing =
     cadence.type === "cron"
       ? cadence.expression + " · " + (cadence.timezone ?? "UTC")
-      : formatCadence(cadence);
+      : formatHeartbeatInterval(cadence.everyMs);
   return (
     <ComposerTrackRow>
       <div className="min-w-0 flex-1 text-xs text-muted-foreground [overflow-wrap:anywhere]">

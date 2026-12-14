@@ -518,9 +518,89 @@ test("reconnecting refreshes changes missed while offline", async ({ page, conve
   await expect(input).toHaveValue("40 11 * * *");
 });
 
+// The web create form is cron-only, but the daemon also stores rolling intervals.
+async function seedRollingHeartbeat(page: Page, { host, agentId }: Conversation) {
+  let seeded = false;
+  const created = Promise.withResolvers<void>();
+  await page.routeWebSocket(wsRoutePatternForPort(String(host.port)), (browser) => {
+    const server = browser.connectToServer();
+    server.onMessage((frame) => {
+      if (typeof frame === "string" && frame.includes('"seed-rolling-heartbeat"')) {
+        created.resolve();
+        return;
+      }
+      browser.send(frame);
+    });
+    browser.onMessage(async (frame) => {
+      if (!seeded && typeof frame === "string" && frame.includes('"schedule/list"')) {
+        seeded = true;
+        server.send(
+          JSON.stringify({
+            type: "session",
+            message: {
+              type: "schedule/create",
+              requestId: "seed-rolling-heartbeat",
+              target: { type: "agent", agentId },
+              prompt: "Check progress",
+              cadence: { type: "every", everyMs: 90 * 60_000 },
+              runOnCreate: false,
+            },
+          }),
+        );
+        await created.promise;
+      }
+      server.send(frame);
+    });
+  });
+}
+
 for (const locale of ["en", "zh-CN"]) {
   test.describe(locale, () => {
     test.use({ locale, hasTouch: true });
+    test("rolling interval stays intact until an explicit cron change", async ({
+      page,
+      conversation,
+    }, info) => {
+      const english = locale === "en";
+      const { connection } = conversation.workspace;
+      await seedRollingHeartbeat(page, conversation);
+      await openConversation(page, conversation);
+      const pill = page.getByRole("button", {
+        name: english ? "1 Heartbeat" : "1 个心跳",
+        exact: true,
+      });
+      await pill.tap();
+      const [original] = (await connection.scheduleList()).schedules;
+      expect(original.cadence).toEqual({ type: "every", everyMs: 5_400_000 });
+      const panel = page.getByRole("dialog");
+      const interval = english ? "Every 90 minutes" : "每90分钟";
+      await expect(panel).toContainText(interval, { timeout: 3000 });
+      const edit = panel.getByRole("button", { name: english ? "Edit timing" : "编辑时间" });
+      await edit.tap();
+      const input = page.getByRole("textbox", {
+        name: english ? "Cron expression" : "Cron 表达式",
+      });
+      await expect(input).toHaveValue("", { timeout: 3000 });
+      await expect(panel).toContainText(interval);
+      const save = panel.getByRole("button", { name: english ? "Save changes" : "保存更改" });
+      await expect(save).toBeDisabled();
+      await page.screenshot({
+        path: info.outputPath("rolling-" + locale + ".png"),
+        animations: "disabled",
+      });
+      await panel.getByRole("button", { name: english ? "Cancel" : "取消" }).tap();
+      await expect(panel).toBeHidden();
+      expect((await connection.scheduleList()).schedules).toEqual([original]);
+      await pill.tap();
+      await edit.tap();
+      await input.fill("30 10 * * *");
+      await save.tap();
+      await expect(panel).toBeHidden();
+      expect((await connection.scheduleList()).schedules).toMatchObject([
+        { id: original.id, cadence: { type: "cron", expression: "30 10 * * *" } },
+      ]);
+    });
+
     for (const width of [1280, 320]) {
       test(`localized timing and removal at ${width}px`, async ({ page, conversation }, info) => {
         await heartbeat(conversation, "Check release blockers");

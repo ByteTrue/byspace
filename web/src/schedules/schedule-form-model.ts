@@ -433,13 +433,6 @@ function formatInitialMaxRuns(schedule: ScheduleFormSnapshot["schedule"]): strin
   return String(schedule.maxRuns);
 }
 
-function resolveInitialSubmitCadence(
-  schedule: ScheduleFormSnapshot["schedule"],
-  initialCadence: CronCadence,
-): CronCadence | undefined {
-  return schedule ? undefined : initialCadence;
-}
-
 function resolveInitialIsolation(input: {
   config: ReturnType<typeof newAgentConfig>;
   preferences: FormPreferences | undefined;
@@ -606,13 +599,15 @@ function updateDerivedState(input: {
   return { ...nextState, disclosure, canSubmit: resolveCanSubmit({ ...nextState, disclosure }) };
 }
 
-function initialFormCadence(snapshot: ScheduleFormSnapshot) {
+function initialFormCadence({ schedule, defaults }: ScheduleFormSnapshot): ScheduleCadence {
+  if (schedule?.target.type === "agent") {
+    // A rolling interval is not a wall-clock cron, even when their periods match.
+    if (schedule.cadence.type === "every") return schedule.cadence;
+    return normalizeScheduleFormCadence(schedule.cadence, "UTC");
+  }
   return normalizeScheduleFormCadence(
-    snapshot.schedule?.cadence ?? DEFAULT_CADENCE,
-    // The daemon runs an unzoned Heartbeat in UTC, regardless of the editing device.
-    snapshot.schedule?.target.type === "agent" && snapshot.schedule.cadence.type === "cron"
-      ? "UTC"
-      : (snapshot.defaults.timezone ?? DEFAULT_TIMEZONE),
+    schedule?.cadence ?? DEFAULT_CADENCE,
+    defaults.timezone ?? DEFAULT_TIMEZONE,
   );
 }
 
@@ -642,7 +637,8 @@ function buildInitialState(snapshot: ScheduleFormSnapshot): ScheduleFormState {
     prompt: snapshot.schedule?.prompt ?? "",
     maxRuns: formatInitialMaxRuns(snapshot.schedule),
     cadence: initialCadence,
-    submitCadence: resolveInitialSubmitCadence(snapshot.schedule, initialCadence),
+    submitCadence:
+      !snapshot.schedule && initialCadence.type === "cron" ? initialCadence : undefined,
     hosts: [...snapshot.hosts],
     projectOptions: buildProjectOptions(snapshot.defaults.projectTargets, selectedServerId),
     selectedServerId,

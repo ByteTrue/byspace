@@ -13,8 +13,7 @@ import type { ScheduleCadence } from "@/protocol/schedule/types";
 import { SelectField, type SelectFieldOption } from "@/widgets/select-field";
 import {
   CADENCE_PRESET_OPTIONS,
-  normalizeScheduleFormCadence,
-  resolveCronPresetDisplay,
+  resolveCadenceDisplay,
   resolveCronPresetId,
 } from "@/schedules/schedule-cadence-options";
 import { getDeviceTimeZone } from "@/lib/device-timezone";
@@ -53,20 +52,15 @@ function buildCronCadence(expression: string, timezone: string): CronCadence {
 export function CadenceEditor({ value, onChange, error }: CadenceEditorProps) {
   const { t, i18n } = useTranslation();
   const deviceTimeZone = useMemo(getDeviceTimeZone, []);
-  const normalizedValue = normalizeScheduleFormCadence(value, deviceTimeZone);
-  const [cronText, setCronText] = useState(() => normalizedValue.expression);
+  const [cronText, setCronText] = useState(() => (value.type === "cron" ? value.expression : ""));
   const [fieldResetKey, bumpFieldResetKey] = useReducer((key: number) => key + 1, 0);
-  const cronTimeZone = normalizedValue.timezone ?? deviceTimeZone;
+  const cronTimeZone = value.type === "cron" ? (value.timezone ?? deviceTimeZone) : deviceTimeZone;
   const trimmedCron = cronText.trim();
   const localCronError = trimmedCron ? validateCron(trimmedCron) : null;
   const effectiveError = error ?? localCronError;
   const preview = getCronPreview(trimmedCron, cronTimeZone, effectiveError ?? null);
-  const currentCadence = useMemo<CronCadence>(
-    () => buildCronCadence(trimmedCron, cronTimeZone),
-    [cronTimeZone, trimmedCron],
-  );
-  const selectedPresetId = resolveCronPresetId(currentCadence);
-  const selectedPresetDisplay = resolveCronPresetDisplay(currentCadence);
+  const selectedPresetId = value.type === "cron" ? resolveCronPresetId(value) : null;
+  const selectedPresetDisplay = resolveCadenceDisplay(value);
 
   const handlePresetChange = useCallback(
     (presetId: string) => {
@@ -130,7 +124,7 @@ export function CadenceEditor({ value, onChange, error }: CadenceEditorProps) {
           defaultValue={cronText}
           key={`cadence-cron-${fieldResetKey}`}
           onChange={handleCronInput}
-          placeholder="0 9 * * *"
+          placeholder={value.type === "every" ? t("agentHeartbeats.expression") : "0 9 * * *"}
           autoCapitalize="none"
           autoCorrect="off"
           spellCheck={false}

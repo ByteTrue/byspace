@@ -74,6 +74,17 @@ function formatEvery(everyMs: number): string {
   return `Every ${pluralize(value, UNIT_NOUN[unit])}`;
 }
 
+export function formatHeartbeatInterval(everyMs: number): string {
+  const { value, unit } = everyMsToParts(everyMs);
+  const wholeMinutes = everyMs % MS_PER_MINUTE === 0;
+  const interval = new Intl.NumberFormat(i18n.language, {
+    style: "unit",
+    unit: wholeMinutes ? UNIT_NOUN[unit] : "second",
+    unitDisplay: "long",
+  }).format(wholeMinutes ? value : everyMs / 1000);
+  return i18n.t("agentHeartbeats.interval", { interval });
+}
+
 export function formatCadence(cadence: ScheduleCadence): string {
   if (cadence.type === "every") {
     return formatEvery(cadence.everyMs);
