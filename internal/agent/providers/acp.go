@@ -1344,7 +1344,7 @@ func (s *ACPSession) Capabilities() sdk.AgentCapabilities {
 	defer s.mu.Unlock()
 	modelConfig := len(acpOption(s.configOptions, "model").choices) > 0
 	modeConfig := len(acpOption(s.configOptions, "mode").choices) > 0
-	thinkingConfig := s.configOptions == nil || len(acpOption(s.configOptions, "thought_level").choices) > 0
+	thinkingConfig := len(acpOption(s.configOptions, "thought_level").choices) > 0
 	return sdk.AgentCapabilities{
 		SupportsStreaming: true, SupportsSessionPersistence: true, SupportsDynamicModes: len(s.nativeModes) > 0 || modeConfig,
 		SupportsMcpServers: true, SupportsReasoningStream: true, SupportsToolInvocations: true,
@@ -1407,7 +1407,7 @@ func (s *ACPSession) setSelection(ctx context.Context, category, value string) e
 		params["modeId"] = value
 	default:
 		id := category
-		if options != nil {
+		if options != nil || category == "thought_level" {
 			option := acpOption(options, category)
 			if !option.contains(value) {
 				return unavailable
