@@ -16,19 +16,37 @@ test("clearing Files restores input focus and the best match in All", async ({ p
     },
   });
   try {
+    const gate = await installDaemonWebSocketGate(page);
     await gotoWorkspace(page, workspace.workspaceId);
     await page.keyboard.press("ControlOrMeta+P");
     const panel = page.getByTestId("command-center-panel");
     const input = panel.getByTestId("command-center-input");
-    await input.fill("home");
     const rows = commandCenterRows(panel);
+    const selected = commandCenterRows(panel, { selected: true });
+    await input.fill("hom");
+    await expect(selected).toHaveText("home-a.ts");
+
+    // Both files still match, but the retained rows cannot be acted on yet.
+    gate.holdNextServerMessage("directory_suggestions_response");
+    await input.fill("home");
+    await gate.waitForHeldServerMessage();
+    await expect(rows.first()).toBeDisabled();
+    await expect(rows.nth(1)).toBeDisabled();
+    await expect(input).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(input).toBeFocused();
+    await expect(page.getByTestId("workspace-tab-file_home-a.ts")).toHaveCount(0);
+    gate.releaseHeldServerMessage();
+
     await expect(rows).toHaveCount(2);
+    await expect(selected).toHaveText("home-a.ts");
+    await expect(rows.nth(1)).toBeEnabled();
     await page.keyboard.press("ArrowDown");
     await expect(rows.nth(1)).toHaveAttribute("aria-selected", "true");
 
     await panel.getByTestId("command-center-files-scope").click();
     await expect(input).toBeFocused();
-    await expect(commandCenterRows(panel, { selected: true })).toHaveText("Home");
+    await expect(selected).toHaveText("Home");
   } finally {
     await workspace.cleanup();
   }
