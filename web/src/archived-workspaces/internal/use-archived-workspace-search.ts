@@ -64,7 +64,9 @@ export function useArchivedWorkspaceSearch(
   const requireQuery = options.requireQuery ?? false;
   const trimmedQuery = options.query.trim();
   const search = useDebouncedSearch(options.query);
-  const shouldFetch = enabled && (!requireQuery || search.length > 0);
+  const requested = enabled && (!requireQuery || trimmedQuery.length > 0);
+  // A Host's fuzzy matches only belong to the query it actually searched.
+  const shouldFetch = requested && (!requireQuery || search === trimmedQuery);
 
   const history = useAgentHistory({
     enabled: shouldFetch,
@@ -111,15 +113,15 @@ export function useArchivedWorkspaceSearch(
     workspaces,
     isLoading: history.isLoading,
     isInitialLoad: history.isInitialLoad,
-    isError: history.isError,
+    isError: shouldFetch && history.isError,
     hasMore: history.hasMore,
     isLoadingMore: history.isLoadingMore,
     isSearchSupported: true,
     isSearchTruncated: history.isSearchTruncated,
     isSearching,
     matchedByHost: search.length > 0,
-    pending: shouldFetch && (history.isLoading || isSearching),
-    hostErrors: history.hostErrors,
+    pending: requested && (history.isLoading || isSearching),
+    hostErrors: shouldFetch ? history.hostErrors : [],
     refreshAll: history.refreshAll,
     loadMore: history.loadMore,
   };

@@ -279,7 +279,7 @@ interface CommandCenterState {
   groups: readonly CommandCenterListGroup[];
   results: readonly CommandCenterResult[];
   inputRef: React.RefObject<HTMLInputElement | null>;
-  fileSearchLoading: boolean;
+  workspaceSearchError: string | null;
   fileSearchError: string | null;
   loading: boolean;
   close(): void;
@@ -377,6 +377,14 @@ function useCommandCenterState(): CommandCenterState {
   );
   const projection = useMemo(() => projectCommandCenterRows(sections), [sections]);
   const resolvedActiveId = preserveActiveResultId(activeId, projection.selectableResults);
+  let workspaceSearchError: string | null = null;
+  if (archivedSearch.isError) {
+    workspaceSearchError = t("shell.commandCenter.archiveSearchFailed");
+  } else if (archivedSearch.hostErrors.length > 0) {
+    workspaceSearchError = t("shell.commandCenter.workspaceSearchIncomplete", {
+      hosts: archivedSearch.hostErrors.map((host) => host.serverName).join(", "),
+    });
+  }
   const loading =
     fileSearchLoading || (listsWorkspaces && (archivedSearch.pending || workspaceRows.loading));
 
@@ -478,7 +486,7 @@ function useCommandCenterState(): CommandCenterState {
     groups: projection.groups,
     results: projection.selectableResults,
     inputRef,
-    fileSearchLoading,
+    workspaceSearchError,
     fileSearchError,
     loading,
     close,
@@ -770,7 +778,11 @@ export function CommandCenter() {
             {state.loading ? (
               <Spinner
                 className="size-3.5 text-muted-foreground"
-                aria-label={t("shell.commandCenter.searchingFiles")}
+                aria-label={
+                  state.tab === "files"
+                    ? t("shell.commandCenter.searchingFiles")
+                    : t("shell.commandCenter.searching")
+                }
                 data-testid="command-center-file-search-loading"
               />
             ) : null}
@@ -792,6 +804,11 @@ export function CommandCenter() {
             </TabsList>
           </Tabs>
         </div>
+        {state.workspaceSearchError ? (
+          <p role="status" className="border-b px-4 py-3 text-sm wrap-anywhere text-status-danger">
+            {state.workspaceSearchError}
+          </p>
+        ) : null}
         {state.fileSearchError ? (
           <p
             aria-live="polite"
@@ -802,7 +819,10 @@ export function CommandCenter() {
           </p>
         ) : null}
         <CommandList className="max-h-[min(28rem,60vh)]" data-testid="command-center-results">
-          {state.groups.length === 0 && !state.fileSearchError && !state.loading ? (
+          {state.groups.length === 0 &&
+          !state.workspaceSearchError &&
+          !state.fileSearchError &&
+          !state.loading ? (
             <CommandEmpty>{t("shell.commandCenter.noMatches")}</CommandEmpty>
           ) : null}
           {state.groups.map((group, index) => (
