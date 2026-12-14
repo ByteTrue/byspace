@@ -12,6 +12,7 @@ import { Archive, Check, ChevronRight, Folder, X } from "lucide-react";
 import { useArchivedWorkspaceSearch, type ArchivedWorkspace } from "@/archived-workspaces";
 import { useAggregatedAgents, type AggregatedAgent } from "@/hooks/use-aggregated-agents";
 import { useProjects } from "@/hooks/use-projects";
+import { isImeComposingKeyboardEvent } from "@/keyboard/ime";
 import { useKeyboardActionDispatcher } from "@/keyboard/keyboard-action-dispatcher-context";
 import { useHostRuntimeConnectionStatuses, useHosts } from "@/runtime/host-runtime";
 import { useKeyboardShortcutsStore, type CommandCenterScope } from "@/keyboard/shortcuts-store";
@@ -265,6 +266,11 @@ function useWorkspaceRows(
   };
 }
 
+interface ResultSelection {
+  workspaceId: string | null;
+  id: string;
+}
+
 interface CommandCenterState {
   open: boolean;
   scope: CommandCenterScope;
@@ -279,7 +285,7 @@ interface CommandCenterState {
   groups: readonly CommandCenterListGroup[];
   results: readonly CommandCenterResult[];
   inputRef: React.RefObject<HTMLInputElement | null>;
-  fileSearchLoading: boolean;
+  workspaceSearchError: string | null;
   fileSearchError: string | null;
   loading: boolean;
   close(): void;
@@ -294,13 +300,12 @@ function useCommandCenterState(): CommandCenterState {
   const scope = useKeyboardShortcutsStore((state) => state.commandCenterScope);
   const requestedTab = useKeyboardShortcutsStore((state) => state.commandCenterTab);
   const setOpen = useKeyboardShortcutsStore((state) => state.setCommandCenterOpen);
-  const setScope = useKeyboardShortcutsStore((state) => state.setCommandCenterScope);
   const setTab = useKeyboardShortcutsStore((state) => state.setCommandCenterTab);
   const snapshot = useCommandCenterContributions();
   const inputRef = useRef<HTMLInputElement>(null);
   const previousOpenRef = useRef(open);
   const [query, setQueryState] = useState("");
-  const [activeId, setActiveId] = useState<string | null>(null);
+  const [selection, setSelection] = useState<ResultSelection | null>(null);
   const activeWorkspace = useActiveWorkspaceSelection();
   const hasWorkspace = activeWorkspace !== null;
   const tabs = useMemo(() => availableCommandCenterTabs({ hasWorkspace }), [hasWorkspace]);
@@ -333,11 +338,12 @@ function useCommandCenterState(): CommandCenterState {
         kind: "file",
         id: `file:${entry.path}`,
         filePath: entry.path,
+        disabled: fileSearchLoading,
         title: entry.name,
         subtitle: entry.directory,
         run: () => openFile(entry.path),
       })),
-    [fileSearchEntries, openFile],
+    [fileSearchEntries, fileSearchLoading, openFile],
   );
   const sections = useMemo(
     () =>
@@ -376,13 +382,30 @@ function useCommandCenterState(): CommandCenterState {
     ],
   );
   const projection = useMemo(() => projectCommandCenterRows(sections), [sections]);
+  const activeId = selection?.workspaceId === currentWorkspaceId ? selection.id : null;
   const resolvedActiveId = preserveActiveResultId(activeId, projection.selectableResults);
+  // A removed choice must not come back if the same ID appears in a later result set.
+  if (selection && (activeId === null || activeId !== resolvedActiveId)) setSelection(null);
+  const setActiveId = useCallback(
+    (id: string | null) => {
+      setSelection(id ? { workspaceId: currentWorkspaceId, id } : null);
+    },
+    [currentWorkspaceId],
+  );
+  let workspaceSearchError: string | null = null;
+  if (archivedSearch.isError) {
+    workspaceSearchError = t("shell.commandCenter.archiveSearchFailed");
+  } else if (archivedSearch.hostErrors.length > 0) {
+    workspaceSearchError = t("shell.commandCenter.workspaceSearchIncomplete", {
+      hosts: archivedSearch.hostErrors.map((host) => host.serverName).join(", "),
+    });
+  }
   const loading =
     fileSearchLoading || (listsWorkspaces && (archivedSearch.pending || workspaceRows.loading));
 
   const setQuery = useCallback((next: string) => {
     setQueryState(next);
-    setActiveId(null);
+    setSelection(null);
   }, []);
 
   const close = useCallback(() => setOpen(false), [setOpen]);
@@ -396,7 +419,7 @@ function useCommandCenterState(): CommandCenterState {
   const selectTab = useCallback(
     (next: CommandCenterTab) => {
       setTab(next);
-      setActiveId(null);
+      setSelection(null);
       inputRef.current?.focus();
     },
     [setTab],
@@ -420,8 +443,7 @@ function useCommandCenterState(): CommandCenterState {
       }
       if (pressed === "Enter") {
         const selected = results.find((result) => result.id === resolvedActiveId);
-        if (!selected) return false;
-        select(selected);
+        if (selected) select(selected);
         return true;
       }
       if (pressed !== "ArrowDown" && pressed !== "ArrowUp") return false;
@@ -436,6 +458,7 @@ function useCommandCenterState(): CommandCenterState {
       projection.selectableResults,
       query,
       resolvedActiveId,
+      setActiveId,
       select,
       selectTab,
       tab,
@@ -451,7 +474,7 @@ function useCommandCenterState(): CommandCenterState {
       return () => clearTimeout(timer);
     }
     setQueryState("");
-    setActiveId(null);
+    setSelection(null);
     if (!wasOpen) return;
     const element = takeCommandCenterFocusRestoreElement();
     if (!element) return;
@@ -467,7 +490,7 @@ function useCommandCenterState(): CommandCenterState {
   return {
     open,
     scope,
-    clearScope: () => setScope(null),
+    clearScope: () => selectTab("all"),
     tabs,
     tab,
     selectTab,
@@ -478,7 +501,7 @@ function useCommandCenterState(): CommandCenterState {
     groups: projection.groups,
     results: projection.selectableResults,
     inputRef,
-    fileSearchLoading,
+    workspaceSearchError,
     fileSearchError,
     loading,
     close,
@@ -644,6 +667,7 @@ const ResultRow = memo(function ResultRow({
   return (
     <CommandItem
       value={result.id}
+      disabled={result.kind === "file" && result.disabled}
       onSelect={handleSelect}
       aria-label={label}
       aria-pressed={choice?.selected}
@@ -688,6 +712,7 @@ export function CommandCenter() {
   );
   const handleKeyDown = useCallback(
     (event: ReactKeyboardEvent<HTMLDivElement>) => {
+      if (event.defaultPrevented || isImeComposingKeyboardEvent(event.nativeEvent)) return;
       if (event.key === "Escape") return;
       if (event.key === "Backspace" && state.query) return;
       if (state.key({ key: event.key, shiftKey: event.shiftKey })) event.preventDefault();
@@ -770,7 +795,11 @@ export function CommandCenter() {
             {state.loading ? (
               <Spinner
                 className="size-3.5 text-muted-foreground"
-                aria-label={t("shell.commandCenter.searchingFiles")}
+                aria-label={
+                  state.tab === "files"
+                    ? t("shell.commandCenter.searchingFiles")
+                    : t("shell.commandCenter.searching")
+                }
                 data-testid="command-center-file-search-loading"
               />
             ) : null}
@@ -792,6 +821,11 @@ export function CommandCenter() {
             </TabsList>
           </Tabs>
         </div>
+        {state.workspaceSearchError ? (
+          <p role="status" className="border-b px-4 py-3 text-sm wrap-anywhere text-status-danger">
+            {state.workspaceSearchError}
+          </p>
+        ) : null}
         {state.fileSearchError ? (
           <p
             aria-live="polite"
@@ -802,7 +836,10 @@ export function CommandCenter() {
           </p>
         ) : null}
         <CommandList className="max-h-[min(28rem,60vh)]" data-testid="command-center-results">
-          {state.groups.length === 0 && !state.fileSearchError && !state.loading ? (
+          {state.groups.length === 0 &&
+          !state.workspaceSearchError &&
+          !state.fileSearchError &&
+          !state.loading ? (
             <CommandEmpty>{t("shell.commandCenter.noMatches")}</CommandEmpty>
           ) : null}
           {state.groups.map((group, index) => (

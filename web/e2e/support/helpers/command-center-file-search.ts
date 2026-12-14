@@ -46,6 +46,26 @@ function parseSessionMessage(message: WebSocketMessage): Record<string, unknown>
   }
 }
 
+export async function holdSearchReplies(
+  page: Page,
+  type: "directory_suggestions_response" | "fetch_agent_history_response",
+) {
+  const replies: Array<() => void> = [];
+  await page.routeWebSocket(daemonWsRoutePattern(), (ws) => {
+    const server = ws.connectToServer();
+    server.onMessage((message) => {
+      if (parseSessionMessage(message)?.type === type) replies.push(() => ws.send(message));
+      else ws.send(message);
+    });
+  });
+  return async function takeReply() {
+    await expect.poll(() => replies.length).toBeGreaterThan(0);
+    const send = replies.shift();
+    if (!send) throw new Error("Missing search reply");
+    return send;
+  };
+}
+
 export async function delayDirectorySuggestionResponses(page: Page, delayMs = 400): Promise<void> {
   await page.routeWebSocket(daemonWsRoutePattern(), (ws) => {
     const server = ws.connectToServer();
@@ -61,12 +81,19 @@ export async function delayDirectorySuggestionResponses(page: Page, delayMs = 40
   });
 }
 
-export async function failDirectorySuggestionRequests(page: Page): Promise<void> {
+export async function failSearchRequests(
+  page: Page,
+  type: "directory_suggestions_request" | "fetch_agent_history_request",
+  query?: string,
+): Promise<void> {
   await page.routeWebSocket(daemonWsRoutePattern(), (ws) => {
     const server = ws.connectToServer();
     ws.onMessage((message) => {
       const sessionMessage = parseSessionMessage(message);
-      if (sessionMessage?.type === "directory_suggestions_request") {
+      if (
+        sessionMessage?.type === type &&
+        (query === undefined || (sessionMessage.search ?? sessionMessage.query) === query)
+      ) {
         const requestId = sessionMessage.requestId;
         if (typeof requestId === "string") {
           ws.send(
@@ -76,7 +103,7 @@ export async function failDirectorySuggestionRequests(page: Page): Promise<void>
                 type: "rpc_error",
                 payload: {
                   requestId,
-                  requestType: "directory_suggestions_request",
+                  requestType: type,
                   error: "Test file search transport failure.",
                   code: "transport",
                 },

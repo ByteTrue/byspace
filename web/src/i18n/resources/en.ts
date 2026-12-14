@@ -63,6 +63,9 @@ export const en = {
       filePlaceholder: "Search files...",
       workspacePlaceholder: "Search workspaces...",
       actionPlaceholder: "Search actions...",
+      searching: "Searching...",
+      workspaceSearchIncomplete: "Could not search workspaces on {{hosts}}.",
+      archiveSearchFailed: "Could not search archived workspaces.",
       searchingFiles: "Searching files...",
       noMatches: "No matches",
       actions: "Actions",
@@ -1116,6 +1119,7 @@ export const en = {
       hosts: "Hosts",
       settings: "Settings",
       more: "More",
+      recentProjects: "Recent projects",
       closeSidebar: "Close sidebar",
     },
     help: {
@@ -1795,6 +1799,15 @@ export const en = {
       timed_out: "Timed out",
       killed: "Killed",
     },
+  },
+  agentHeartbeats: {
+    title: "Heartbeats",
+    unavailable: "Heartbeats unavailable",
+    loadFailed: "Could not load Heartbeats",
+    one: "1 Heartbeat",
+    many: "{{count}} Heartbeats",
+    nextRun: "Next run",
+    paused: "Paused",
   },
   subagents: {
     title: "Subagents",

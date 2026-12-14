@@ -27,6 +27,7 @@ import {
 } from "@/stores/navigation-active-workspace-store";
 import { redirectIfArchivingActiveWorkspace } from "@/sidebar/workspace-archive-redirect";
 import { type WorktreeArchiveWarningLabels } from "@/git/worktree-archive-warning";
+import { isHomeWorkspace } from "@/chief/home-workspace";
 import { useWorkspaceArchive } from "@/workspace/use-workspace-archive";
 import { resolveWorkspaceMapKeyByIdentity } from "@/utils/workspace-identity";
 import { readValidatedString } from "@/storage/validated-storage";
@@ -203,6 +204,7 @@ interface UseGitActionsInput {
 
 interface UseGitActionsResult {
   gitActions: GitActions;
+  archiveWorkspace: (() => void) | null;
   branchLabel: string;
   isGit: boolean;
 }
@@ -257,6 +259,7 @@ function canArchiveWorkspace(
 ): boolean {
   return (
     workspace !== null &&
+    !isHomeWorkspace(workspace) &&
     (workspace.workspaceKind !== "worktree" ||
       (risk.isDirty !== undefined && risk.aheadOfOrigin !== undefined))
   );
@@ -656,9 +659,8 @@ export function useGitActions({ serverId, cwd, icons }: UseGitActionsInput): Use
     t,
   });
 
-  const handleArchiveWorkspace = useCallback(() => {
-    archiveController.archive();
-  }, [archiveController]);
+  const handleArchiveWorkspace = archiveController.archive;
+  const archiveDisabled = !archiveController.canArchive || archiveController.isArchiving;
 
   const derived = deriveGitActionsState({
     isGit,
@@ -804,7 +806,7 @@ export function useGitActions({ serverId, cwd, icons }: UseGitActionsInput): Use
           handler: handleMergeFromBase,
         },
         "archive-workspace": {
-          disabled: !archiveController.canArchive || archiveController.isArchiving,
+          disabled: archiveDisabled,
           status: archiveController.isArchiving ? "pending" : "idle",
           icon: icons.archive,
           handler: handleArchiveWorkspace,
@@ -848,7 +850,7 @@ export function useGitActions({ serverId, cwd, icons }: UseGitActionsInput): Use
     disablePrAutoMergeStatus,
     mergeStatus,
     mergeFromBaseStatus,
-    archiveController.canArchive,
+    archiveDisabled,
     archiveController.isArchiving,
     handleCommit,
     handlePull,
@@ -877,7 +879,12 @@ export function useGitActions({ serverId, cwd, icons }: UseGitActionsInput): Use
     [gitActionsInput, baseRefLabel, hasPullRequest, forge, t],
   );
 
-  return { gitActions, branchLabel, isGit };
+  return {
+    gitActions,
+    branchLabel,
+    isGit,
+    archiveWorkspace: archiveDisabled ? null : handleArchiveWorkspace,
+  };
 }
 
 function translateGitActions(

@@ -65,6 +65,9 @@ export const zhCN: TranslationResources = {
       filePlaceholder: "搜索文件...",
       workspacePlaceholder: "搜索工作区...",
       actionPlaceholder: "搜索操作...",
+      searching: "正在搜索...",
+      workspaceSearchIncomplete: "无法在以下主机上搜索工作区：{{hosts}}。",
+      archiveSearchFailed: "无法搜索已归档的工作区。",
       searchingFiles: "正在搜索文件...",
       noMatches: "没有匹配项",
       actions: "操作",
@@ -1097,6 +1100,7 @@ export const zhCN: TranslationResources = {
       hosts: "Hosts",
       settings: "设置",
       more: "更多",
+      recentProjects: "最近的项目",
       closeSidebar: "关闭侧边栏",
     },
     help: {
@@ -1764,6 +1768,15 @@ export const zhCN: TranslationResources = {
       timed_out: "已超时",
       killed: "已终止",
     },
+  },
+  agentHeartbeats: {
+    unavailable: "心跳不可用",
+    loadFailed: "无法加载心跳",
+    title: "心跳",
+    one: "1 个心跳",
+    many: "{{count}} 个心跳",
+    nextRun: "下次运行",
+    paused: "已暂停",
   },
   subagents: {
     title: "Subagent",

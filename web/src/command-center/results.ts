@@ -91,6 +91,7 @@ export interface CommandCenterFileResult {
   kind: "file";
   id: string;
   filePath: string;
+  disabled?: boolean;
   title: string;
   subtitle: string;
   run(): void;
@@ -321,7 +322,10 @@ export function projectCommandCenterRows(
     .filter((section) => section.results.length > 0)
     .sort(compareResultSections)
     .map((section) => ({ key: section.id, title: section.title, results: section.results }));
-  return { groups, selectableResults: groups.flatMap((group) => group.results) };
+  const selectableResults = groups.flatMap((group) =>
+    group.results.filter((result) => result.kind !== "file" || !result.disabled),
+  );
+  return { groups, selectableResults };
 }
 
 export function preserveActiveResultId(
