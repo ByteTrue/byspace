@@ -70,7 +70,9 @@ function CatalogRow({
             {entry.version}
           </span>
         </ItemTitle>
-        <ItemDescription className="truncate">{entry.description || entry.id}</ItemDescription>
+        <ItemDescription className="truncate">
+          {entry.summaryKey ? t(entry.summaryKey) : entry.description || entry.id}
+        </ItemDescription>
         <Button
           variant="link"
           size="xs"

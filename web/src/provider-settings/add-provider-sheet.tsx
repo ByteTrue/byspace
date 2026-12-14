@@ -6,7 +6,6 @@ import {
   useAcpProviderCatalog,
   type AcpProviderCatalogItem,
 } from "@/settings/use-acp-provider-catalog";
-import { useProvidersSnapshot } from "@/hooks/use-providers-snapshot";
 import { useProviderConfigActions } from "./internal/provider-config";
 import { ProviderNotice } from "./internal/provider-notice";
 import { CatalogAddedTag, CatalogAddingIndicator, ProviderRow } from "./internal/provider-row";
@@ -85,8 +84,7 @@ export function AddProviderSheet({
 }) {
   const { t } = useTranslation();
   const { entries: catalog } = useAcpProviderCatalog();
-  const { entries: configured } = useProvidersSnapshot(serverId);
-  const { addingProviderId, add } = useProviderConfigActions(serverId);
+  const { configuredIds, addingProviderId, add } = useProviderConfigActions(serverId);
   const [query, setQuery] = useState("");
   const [searchResetKey, setSearchResetKey] = useState(0);
 
@@ -96,11 +94,6 @@ export function AddProviderSheet({
       setSearchResetKey((key) => key + 1);
     }
   }, [visible]);
-
-  const configuredIds = useMemo(
-    () => new Set((configured ?? []).map((entry) => entry.provider)),
-    [configured],
-  );
 
   const filtered = useMemo(() => {
     const trimmed = query.trim().toLowerCase();
@@ -117,7 +110,7 @@ export function AddProviderSheet({
 
   const handleSelect = useCallback(
     (entry: AcpProviderCatalogItem) => {
-      if (configuredIds.has(entry.id)) {
+      if (configuredIds?.has(entry.id)) {
         onClose();
         onAdded?.(entry.id);
         return;
@@ -171,11 +164,11 @@ export function AddProviderSheet({
               key={entry.id}
               serverId={serverId}
               entry={entry}
-              added={configuredIds.has(entry.id)}
+              added={configuredIds?.has(entry.id) ?? false}
               adding={addingProviderId === entry.id}
               addedLabel={addedLabel}
               hint={entry.summaryKey ? t(entry.summaryKey) : entry.description}
-              disabled={addingProviderId !== null}
+              disabled={!configuredIds || addingProviderId !== null}
               onSelect={handleSelect}
             />
           ))}

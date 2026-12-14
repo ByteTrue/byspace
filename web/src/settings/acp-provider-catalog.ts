@@ -6,7 +6,7 @@ export interface AcpProviderCatalogEntry {
   title: string;
   description: string;
   summaryKey?: string;
-  version: string;
+  version?: string;
   iconSvg: string | null;
   installLink: string;
   install?: string;

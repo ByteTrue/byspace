@@ -237,16 +237,25 @@ The [Agent Client Protocol (ACP)](https://agentclientprotocol.com) is an open st
 talking to AI coding agents — think LSP for agents. Any agent that speaks ACP over JSON-RPC 2.0 on
 stdio can be added with `extends: "acp"`.
 
-Settings → Agents → Add provider lists official presets for common ACP CLIs. Search by name or ID,
-then add only the providers you use; adding saves the preset's declarative configuration and refreshes
-its runtime models and modes. Unchosen presets remain inactive, and the four primary built-ins are
-unchanged.
+Settings → Agents → Add provider lists ACP presets. Search by name or ID. Adding a preset saves
+its configuration and refreshes its runtime models and modes. Browsing leaves your configuration
+unchanged. An existing provider with the same ID appears as **Added**, even when disabled.
+
+Two presets use the CLI on the daemon host's `PATH`. Install and sign in there first.
+
+| Preset                                | Host setup                                                                                | Launch                                              |
+| ------------------------------------- | ----------------------------------------------------------------------------------------- | --------------------------------------------------- |
+| Antigravity (`agy`)                   | [Install Google Antigravity CLI](https://antigravity.google/docs/getting-started?tab=cli) | [agy acp](https://antigravity.google/docs/cli/acp/) |
+| Muse Code (`muse-code`, experimental) | [Install Meta Muse Code](https://dev.meta.ai/docs/muse-code)                              | `muse acp` with `MUSE_EXPERIMENTAL_ACP=on`          |
+
+Muse Code's experimental switch comes from the [ACP registry](https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json).
+Support depends on your installed build. The preset sets the variable only for Muse Code. If you
+configure it manually, include the variable in the provider's `env` as well as the command.
 
 For providers outside the catalog, use **Copy setup prompt** and paste it into an agent on the daemon
 host. The prompt contains the absolute path to BySpace's on-demand ACP configuration guide; the agent
-reads that file and uses the canonical CLI writer below. Antigravity's `agy` is not an official preset,
-so its example stays on this path. BySpace does not install the guide in an agent skill directory.
-Existing ACP provider configs keep working.
+reads that file and uses the canonical CLI writer below. BySpace does not install the guide in an
+agent skill directory.
 
 ### Adding a generic ACP provider
 

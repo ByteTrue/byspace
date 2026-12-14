@@ -1523,6 +1523,8 @@ export const en = {
     undo: "Undo",
   },
   providerCatalog: {
+    antigravity: { summary: "Google CLI · agy acp" },
+    museCode: { summary: "Experimental ACP · Meta · muse acp" },
     clearSearch: "Clear search",
     actions: {
       addProvider: "Add {{provider}}",
