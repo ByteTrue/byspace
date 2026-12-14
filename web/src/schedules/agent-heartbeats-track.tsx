@@ -15,11 +15,15 @@ import {
   type PendingConfirmDialog,
 } from "@/utils/confirm-dialog";
 import { showAlert } from "@/platform/alert";
-import { toErrorMessage } from "@/lib/error-messages";
 import { useScheduleMutations } from "@/schedules/use-schedule-mutations";
 import { ScheduleFormSheet } from "@/schedules/schedule-form-sheet";
 import { Button } from "@/ui/button";
 import { formatCadence } from "@/schedules/schedule-format";
+
+interface PendingRemoval {
+  id: string;
+  dialog: PendingConfirmDialog;
+}
 
 interface AgentHeartbeatsProps {
   serverId: string;
@@ -68,9 +72,7 @@ function ConversationHeartbeats({ serverId, agentId }: AgentHeartbeatsProps) {
   const fetching = query.isFetching;
   const [editingId, setEditingId] = useState<string | null>(null);
   const close = useCallback(() => setEditingId(null), []);
-  const [removing, setRemoving] = useState<{ id: string; dialog: PendingConfirmDialog } | null>(
-    null,
-  );
+  const [removing, setRemoving] = useState<PendingRemoval | null>(null);
   // The global confirmation outlives its popover. Cancel only this conversation's request.
   const activeDialog =
     host && rows.some((row) => row.id === removing?.id) ? removing?.dialog : null;
@@ -92,7 +94,8 @@ function ConversationHeartbeats({ serverId, agentId }: AgentHeartbeatsProps) {
       try {
         await deleteSchedule(id);
       } catch (error) {
-        showAlert(t("agentHeartbeats.removeFailed"), toErrorMessage(error));
+        console.error("[heartbeats] Removal failed", error);
+        showAlert(t("agentHeartbeats.removeFailed"));
       }
     },
     [deleteSchedule, t],

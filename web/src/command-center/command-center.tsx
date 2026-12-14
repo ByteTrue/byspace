@@ -524,7 +524,13 @@ function useCommandCenterState(): CommandCenterState {
 
 const chineseRelativeTime = new Intl.RelativeTimeFormat("zh-CN");
 
-function formatWorkspaceActivity(date: Date, language: string, justNow: string): string {
+interface WorkspaceActivityInput {
+  date: Date;
+  language: string;
+  justNow: string;
+}
+
+function formatWorkspaceActivity({ date, language, justNow }: WorkspaceActivityInput): string {
   if (language !== "zh-CN") return formatTimeAgo(date);
   const seconds = Math.floor((Date.now() - date.getTime()) / 1000);
   if (seconds < 10) return justNow;
@@ -566,7 +572,11 @@ function ResultContent({ result }: { result: CommandCenterResult }) {
       ? getProviderIcon(result.matchedAgent.provider, result.serverId)
       : null;
     const relativeTime = result.activityAt
-      ? formatWorkspaceActivity(result.activityAt, i18n.language, t("shell.commandCenter.justNow"))
+      ? formatWorkspaceActivity({
+          date: result.activityAt,
+          language: i18n.language,
+          justNow: t("shell.commandCenter.justNow"),
+        })
       : null;
     return (
       <span

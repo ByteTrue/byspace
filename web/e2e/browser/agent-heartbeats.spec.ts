@@ -1,3 +1,5 @@
+import { mkdir, rename, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { expect, test as base, type Page } from "../support/fixtures";
 import { wsRoutePatternForPort } from "../support/helpers/daemon-port";
 import { createMockIdleAgent } from "../support/helpers/archive-tab";
@@ -106,38 +108,22 @@ test("edit timing validates and saves only the current Heartbeat", async ({
   ).toEqual(before.entries.map((entry) => entry.agent.id));
 });
 
-// A missing ID rejects updates but deletion is idempotent, so fail that RPC at the wire.
-async function rejectFirstWrite(
-  page: Page,
-  { host }: Conversation,
-  type: "schedule/update" | "schedule/delete",
-  release?: Promise<void>,
-) {
+interface WriteObserver {
+  page: Page;
+  host: IsolatedHostDaemon;
+  type: "schedule/update" | "schedule/delete";
+  releaseUpdate?: Promise<void>;
+}
+
+async function observeWrites({ page, host, type, releaseUpdate }: WriteObserver) {
   let writes = 0;
   await page.routeWebSocket(wsRoutePatternForPort(String(host.port)), (browser) => {
     const server = browser.connectToServer();
     browser.onMessage(async (frame) => {
       if (typeof frame === "string" && frame.includes(type)) {
         const request = JSON.parse(frame);
-        if (request.message?.type === type && ++writes === 1) {
-          await release;
-          if (type === "schedule/delete") {
-            browser.send(
-              JSON.stringify({
-                type: "session",
-                message: {
-                  type: "rpc_error",
-                  payload: {
-                    requestId: request.message.requestId,
-                    requestType: type,
-                    code: "schedule_request_failed",
-                    error: "Delete failed",
-                  },
-                },
-              }),
-            );
-            return;
-          }
+        if (request.message?.type === type && ++writes === 1 && releaseUpdate) {
+          await releaseUpdate;
           request.message.scheduleId = "missing-heartbeat";
           server.send(JSON.stringify(request));
           return;
@@ -155,7 +141,7 @@ test("remove a Heartbeat only after confirmation and retry a rejected deletion",
 }) => {
   const { connection } = conversation.workspace;
   const current = await heartbeat(conversation, "Watch release notes");
-  const attempts = await rejectFirstWrite(page, conversation, "schedule/delete");
+  const attempts = await observeWrites({ page, host: conversation.host, type: "schedule/delete" });
   await openConversation(page, conversation);
   const pill = page.getByRole("button", { name: "1 Heartbeat", exact: true });
   const remove = page.getByRole("button", { name: "Remove", exact: true });
@@ -170,10 +156,24 @@ test("remove a Heartbeat only after confirmation and retry a rejected deletion",
   expect((await connection.scheduleList()).schedules).toMatchObject([{ id: current.id }]);
   await pill.click();
   await remove.click();
-  await confirmation.getByRole("button", { name: "Remove" }).click();
-  await expect(page.getByText("Could not remove Heartbeat", { exact: true })).toBeVisible({
-    timeout: 5000,
-  });
+  // A missing file is a successful delete. Keep the record listable under another
+  // JSON name while a non-empty directory makes the real daemon's remove fail.
+  const record = join(conversation.host.byspaceHome, "schedules", current.id + ".json");
+  const saved = record + ".saved.json";
+  await rename(record, saved);
+  try {
+    await mkdir(record);
+    await writeFile(join(record, "block"), "");
+    await confirmation.getByRole("button", { name: "Remove" }).click();
+    await expect(page.getByText("Could not remove Heartbeat", { exact: true })).toBeVisible({
+      timeout: 5000,
+    });
+    await expect(page.getByText(current.id + ".json", { exact: false })).toHaveCount(0);
+    expect((await connection.scheduleList()).schedules).toMatchObject([{ id: current.id }]);
+  } finally {
+    await rm(record, { recursive: true, force: true });
+    await rename(saved, record);
+  }
   await pill.click();
   await remove.click();
   await confirmation.getByRole("button", { name: "Remove" }).click();
@@ -188,7 +188,12 @@ test("rejected timing keeps the draft and a double click sends one update", asyn
 }) => {
   const current = await heartbeat(conversation, "Check status");
   const release = Promise.withResolvers<void>();
-  const writes = await rejectFirstWrite(page, conversation, "schedule/update", release.promise);
+  const writes = await observeWrites({
+    page,
+    host: conversation.host,
+    type: "schedule/update",
+    releaseUpdate: release.promise,
+  });
   await openConversation(page, conversation);
   await page.getByRole("button", { name: "1 Heartbeat", exact: true }).click();
   await page.getByRole("button", { name: "Edit timing" }).click();

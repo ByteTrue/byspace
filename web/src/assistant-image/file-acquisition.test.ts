@@ -1,23 +1,35 @@
 import { describe, expect, it } from "vitest";
+import type { ImageReadInput, ImageReadResult } from "@/daemon/daemon-connection";
 import type { AttachmentMetadata } from "@/attachments/types";
 import { createAssistantImageAcquisitionCache } from "./acquisition-cache";
 import {
   createAssistantImageFileAcquisition,
   type AssistantImageFileAcquisitionPort,
+  type ImagePreviewInput,
 } from "./file-acquisition";
 
 class MemoryFileAcquisitionPort implements AssistantImageFileAcquisitionPort {
-  readonly reads: Array<{ cwd: string; path: string }> = [];
+  readonly reads: ImageReadInput[] = [];
+  readonly available = new Set<string>();
+  readonly digest = "a".repeat(64);
+  evictOnValidation = false;
+  blocked?: Promise<void>;
 
-  async hasBytes() {
-    return true;
+  async hasBytes(attachment: AttachmentMetadata) {
+    return this.available.has(attachment.id);
   }
 
-  async readFile(cwd: string, path: string) {
-    this.reads.push({ cwd, path });
+  async readFile(input: ImageReadInput): Promise<ImageReadResult> {
+    this.reads.push(input);
+    if (this.blocked) await this.blocked;
+    if (input.ifImageDigest === this.digest) {
+      if (this.evictOnValidation) this.available.clear();
+      return { kind: "unchanged", imageDigest: this.digest };
+    }
     return {
-      kind: "image" as const,
-      path,
+      kind: "image",
+      path: input.path,
+      imageDigest: this.digest,
       mime: "image/png",
       size: 4,
       modifiedAt: "1",
@@ -25,7 +37,8 @@ class MemoryFileAcquisitionPort implements AssistantImageFileAcquisitionPort {
     };
   }
 
-  async persist(input: { id: string; mimeType: string; fileName: string | null }) {
+  async persist(input: ImagePreviewInput) {
+    this.available.add(input.id);
     return {
       id: input.id,
       mimeType: input.mimeType,
@@ -40,61 +53,39 @@ class MemoryFileAcquisitionPort implements AssistantImageFileAcquisitionPort {
 
 describe("assistant image file acquisition", () => {
   it("revalidates across occurrences and only offers digests with bytes in the same Host and read scope", async () => {
-    const requests: Array<string | undefined> = [];
-    const memory = new MemoryFileAcquisitionPort();
-    const available = new Set<string>();
-    const digest = "a".repeat(64);
-    const port: AssistantImageFileAcquisitionPort = {
-      async readFile(cwd, path, ifImageDigest) {
-        requests.push(ifImageDigest);
-        if (ifImageDigest === digest) return { kind: "unchanged", imageDigest: digest };
-        return { ...(await memory.readFile(cwd, path)), imageDigest: digest };
-      },
-      async persist(input) {
-        available.add(input.id);
-        return memory.persist(input);
-      },
-      async hasBytes(attachment) {
-        return available.has(attachment.id);
-      },
-    };
-    const locate = (serverId: string, cwd: string, path = "image.png") =>
+    const port = new MemoryFileAcquisitionPort();
+    interface Location {
+      serverId: string;
+      cwd: string;
+      path?: string;
+    }
+    const locate = ({ serverId, cwd, path = "image.png" }: Location) =>
       createAssistantImageFileAcquisition({
         port,
         serverId,
         resolution: { kind: "file_rpc", cwd, path },
-        occurrenceKey: String(requests.length),
+        occurrenceKey: String(port.reads.length),
         unavailableMessage: "Unavailable",
       })!.locate();
-    const first = await locate("windows", "C:/repo");
-    expect(await locate("windows", "C:/repo", "C:/repo/image.png")).toEqual(first);
-    await locate("other", "C:/repo");
-    await locate("windows", "C:/second");
-    available.clear();
-    await locate("windows", "C:/repo");
-    expect(requests).toEqual([undefined, digest, undefined, undefined, undefined]);
+    const windows = { serverId: "windows", cwd: "C:/repo" };
+    const first = await locate(windows);
+    expect(await locate({ ...windows, path: "C:/repo/image.png" })).toEqual(first);
+    await locate({ ...windows, serverId: "other" });
+    await locate({ ...windows, cwd: "C:/second" });
+    port.available.clear();
+    await locate(windows);
+    expect(port.reads.map((read) => read.ifImageDigest)).toEqual([
+      undefined,
+      port.digest,
+      undefined,
+      undefined,
+      undefined,
+    ]);
   });
 
   it("reacquires bytes lost during validation instead of returning a broken preview", async () => {
-    const memory = new MemoryFileAcquisitionPort();
-    const digest = "b".repeat(64);
-    let available = false;
-    const port: AssistantImageFileAcquisitionPort = {
-      async readFile(cwd, path, ifImageDigest) {
-        if (ifImageDigest === digest) {
-          available = false;
-          return { kind: "unchanged", imageDigest: digest };
-        }
-        return { ...(await memory.readFile(cwd, path)), imageDigest: digest };
-      },
-      async persist(input) {
-        available = true;
-        return memory.persist(input);
-      },
-      async hasBytes() {
-        return available;
-      },
-    };
+    const port = new MemoryFileAcquisitionPort();
+    port.evictOnValidation = true;
     const acquisition = createAssistantImageFileAcquisition({
       port,
       serverId: "lost",
@@ -104,8 +95,12 @@ describe("assistant image file acquisition", () => {
     })!;
     await acquisition.locate();
     await acquisition.locate();
-    expect(available).toBe(true);
-    expect(memory.reads).toHaveLength(2);
+    expect(port.available.size).toBe(1);
+    expect(port.reads.map((read) => read.ifImageDigest)).toEqual([
+      undefined,
+      port.digest,
+      undefined,
+    ]);
   });
 
   it("shares a pending transfer across occurrences without reusing it after settlement", async () => {
@@ -125,37 +120,82 @@ describe("assistant image file acquisition", () => {
     expect(port.reads).toHaveLength(2);
   });
 
+  it("drops abandoned queued images but still reads for surviving consumers and remounts", async () => {
+    const blocked = Promise.withResolvers<void>();
+    const port = new MemoryFileAcquisitionPort();
+    port.blocked = blocked.promise;
+    function mount(path: string, occurrenceKey: string) {
+      const controller = new AbortController();
+      const acquisition = createAssistantImageFileAcquisition({
+        port,
+        resolution: { kind: "file_rpc", cwd: "/work", path },
+        serverId: "saturated",
+        occurrenceKey,
+        unavailableMessage: "Image unavailable",
+      })!;
+      return {
+        promise: acquisition.locate({ signal: controller.signal }),
+        unmount: () => controller.abort(),
+      };
+    }
+    const active = ["1", "2", "3"].map((path) => mount(path, path).promise);
+    const abandoned = mount("gone.png", "history");
+    const first = mount("shared.png", "history");
+    const second = mount("shared.png", "viewer");
+    const canceled = Promise.allSettled([abandoned.promise, first.promise]);
+    abandoned.unmount();
+    first.unmount();
+    const visible = mount("visible.png", "chat");
+    expect(port.reads).toHaveLength(3);
+    blocked.resolve();
+    await Promise.all(active);
+    await expect(second.promise).resolves.toMatchObject({ fileName: "shared.png" });
+    await expect(visible.promise).resolves.toMatchObject({ fileName: "visible.png" });
+    expect(port.reads.map(({ path }) => path)).toEqual([
+      "1",
+      "2",
+      "3",
+      "shared.png",
+      "visible.png",
+    ]);
+    expect(await canceled).toMatchObject([{ status: "rejected" }, { status: "rejected" }]);
+    await expect(mount("gone.png", "history").promise).resolves.toMatchObject({
+      fileName: "gone.png",
+    });
+  });
+
   it("limits each Host independently and drains queued reads after a shared failure", async () => {
     const blocked = Promise.withResolvers<void>();
     const host = new MemoryFileAcquisitionPort();
     const other = new MemoryFileAcquisitionPort();
-    const port: AssistantImageFileAcquisitionPort = {
-      async readFile(cwd, path) {
-        const file = host.readFile(cwd, path);
-        if (host.reads.length <= 3) await blocked.promise;
-        return file;
-      },
-      persist: host.persist.bind(host),
-      hasBytes: host.hasBytes.bind(host),
-    };
-    function read(serverId: string, cwd: string, occurrenceKey: string) {
+    host.blocked = blocked.promise;
+    interface ReadScope {
+      serverId: string;
+      cwd: string;
+      occurrenceKey: string;
+    }
+    function read({ serverId, cwd, occurrenceKey }: ReadScope) {
       return createAssistantImageFileAcquisition({
-        port: serverId === "a" ? port : other,
+        port: serverId === "a" ? host : other,
         serverId,
         resolution: { kind: "file_rpc", cwd, path: "same.png" },
         occurrenceKey,
         unavailableMessage: "Image unavailable",
       })!.locate();
     }
+    const first = { serverId: "a", cwd: "/one", occurrenceKey: "1" };
     const batch = Promise.allSettled([
-      read("a", "/one", "1"),
-      read("a", "/one", "2"),
-      read("a", "/two", "3"),
-      read("a", "/three", "4"),
-      read("a", "/queued", "5"),
-      read("a", "/queued", "6"),
+      read(first),
+      read({ ...first, occurrenceKey: "2" }),
+      read({ serverId: "a", cwd: "/two", occurrenceKey: "3" }),
+      read({ serverId: "a", cwd: "/three", occurrenceKey: "4" }),
+      read({ serverId: "a", cwd: "/queued", occurrenceKey: "5" }),
+      read({ serverId: "a", cwd: "/queued", occurrenceKey: "6" }),
     ]);
-    await expect(read("b", "/one", "1")).resolves.toMatchObject({ mimeType: "image/png" });
+    await expect(read({ ...first, serverId: "b" })).resolves.toMatchObject({
+      mimeType: "image/png",
+    });
+    host.blocked = undefined;
     const initial = host.reads.map(({ cwd }) => cwd);
     blocked.reject(new Error("Disconnected"));
     const results = await batch;
@@ -168,7 +208,7 @@ describe("assistant image file acquisition", () => {
       "fulfilled",
       "fulfilled",
     ]);
-    await expect(read("a", "/one", "1")).resolves.toMatchObject({ mimeType: "image/png" });
+    await expect(read(first)).resolves.toMatchObject({ mimeType: "image/png" });
     expect(host.reads.map(({ cwd }) => cwd)).toEqual(["/one", "/two", "/three", "/queued", "/one"]);
   });
 

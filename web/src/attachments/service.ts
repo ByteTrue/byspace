@@ -169,8 +169,15 @@ export async function hasAttachmentBytes(attachment: AttachmentMetadata): Promis
   try {
     const blob = await store.loadBlob?.({ attachment });
     return blob !== undefined && blob.size === attachment.byteSize;
-  } catch {
-    return false;
+  } catch (error) {
+    if (!(error instanceof DOMException)) throw error;
+    if (
+      error.name === "NotFoundError" ||
+      error.name === "NotSupportedError" ||
+      error.name === "SecurityError"
+    )
+      return false;
+    throw error;
   }
 }
 

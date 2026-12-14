@@ -154,34 +154,37 @@ function rememberLoadedImage(uri: string, aspectRatio: number): void {
   }
 }
 
+interface FileAttachmentEntry {
+  acquisition: AssistantImageAcquisition;
+  state: AttachmentAcquisitionState;
+}
+
 // Unlike an embedded data URL, an occurrence is not proof of a file's current contents.
 // A new mount or connection must validate before exposing even a retained preview URL.
 function useFileAttachment(
   acquisition: AssistantImageAcquisition | null,
 ): AttachmentAcquisitionState {
-  const [entry, setEntry] = useState<{
-    acquisition: AssistantImageAcquisition;
-    state: AttachmentAcquisitionState;
-  } | null>(null);
+  const [entry, setEntry] = useState<FileAttachmentEntry | null>(null);
   useEffect(() => {
     if (!acquisition) return;
-    let disposed = false;
+    const controller = new AbortController();
+    const { signal } = controller;
     let release: (() => void) | undefined;
     void (async () => {
       try {
         const attachment = await runAssistantImageOperationWithRetry({
-          operation: acquisition.locate,
-          shouldStop: () => disposed,
+          operation: () => acquisition.locate({ signal }),
+          shouldStop: () => signal.aborted,
         });
-        if (disposed) return;
+        if (signal.aborted) return;
         release = retainAttachmentForGarbageCollection(attachment.id);
         setEntry({ acquisition, state: { status: "loaded", attachment } });
       } catch (error) {
-        if (!disposed) setEntry({ acquisition, state: { status: "failed", error } });
+        if (!signal.aborted) setEntry({ acquisition, state: { status: "failed", error } });
       }
     })();
     return () => {
-      disposed = true;
+      controller.abort();
       release?.();
     };
   }, [acquisition]);
@@ -375,10 +378,6 @@ function lifecycleReducer(
   return transitionAssistantImageLifecycle(state, event);
 }
 
-function errorMessage(error: unknown, fallback: string): string {
-  return error instanceof Error ? error.message : fallback;
-}
-
 function getAcquisitionFailure(input: {
   hasResolution: boolean;
   isFileSource: boolean;
@@ -392,23 +391,11 @@ function getAcquisitionFailure(input: {
   if (!input.hasResolution) {
     return { status: "failed", message: input.fallbackMessage };
   }
-  if (input.isFileSource && input.fileAttachment.status === "failed") {
-    return {
-      status: "failed",
-      message: errorMessage(input.fileAttachment.error, input.fallbackMessage),
-    };
-  }
-  if (input.isDataImage && input.dataImageAttachment.status === "failed") {
-    return {
-      status: "failed",
-      message: errorMessage(input.dataImageAttachment.error, input.fallbackMessage),
-    };
-  }
-  if (!input.hasDirectUri && input.preview.status === "failed") {
-    return {
-      status: "failed",
-      message: errorMessage(input.preview.error, input.fallbackMessage),
-    };
+  const fileFailed = input.isFileSource && input.fileAttachment.status === "failed";
+  const dataFailed = input.isDataImage && input.dataImageAttachment.status === "failed";
+  const previewFailed = !input.hasDirectUri && input.preview.status === "failed";
+  if (fileFailed || dataFailed || previewFailed) {
+    return { status: "failed", message: input.fallbackMessage };
   }
   return null;
 }
@@ -436,7 +423,7 @@ export function useAssistantImage({
     if (session && session.status !== "connected") return null;
     const port: AssistantImageFileAcquisitionPort | null = fileConnection
       ? {
-          readFile: (cwd, path, digest) => fileConnection.readImage(cwd, path, digest),
+          readFile: (input) => fileConnection.readImage(input),
           hasBytes: hasAttachmentBytes,
           persist: persistAttachmentFromBytes,
         }

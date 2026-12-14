@@ -159,10 +159,15 @@ function useWorkspaceLabelCatalog(
   return { labelCatalog, toggleLabel };
 }
 
-function useActiveWorkspaceArchiveShortcut(
-  hasWorkspace: boolean,
-  archiveWorkspace: (() => void) | null,
-) {
+interface ActiveWorkspaceArchiveShortcut {
+  hasWorkspace: boolean;
+  archiveWorkspace: (() => void) | null;
+}
+
+function useActiveWorkspaceArchiveShortcut({
+  hasWorkspace,
+  archiveWorkspace,
+}: ActiveWorkspaceArchiveShortcut) {
   // Filtering the sidebar can unmount the active row. Bulk selection still wins at priority 10.
   useKeyboardActionHandler({
     handlerId: "workspace-archive-active",
@@ -249,7 +254,7 @@ export function useWorkspaceCommandCenterActions(): void {
     cwd: cwd ?? "",
     icons: GIT_ACTION_ICONS,
   });
-  useActiveWorkspaceArchiveShortcut(Boolean(fields), archiveWorkspace);
+  useActiveWorkspaceArchiveShortcut({ hasWorkspace: Boolean(fields), archiveWorkspace });
   const runGitAction = useGitActionRunner();
   const clipboard = useWorkspaceClipboardActions();
 
