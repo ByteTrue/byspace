@@ -49,6 +49,8 @@ func (s *shutdownBlockingSession) Usage(context.Context) *sdk.AgentUsage {
 	return &sdk.AgentUsage{}
 }
 
+func (s *shutdownBlockingSession) StreamSeq() int { return 0 }
+
 func (s *shutdownBlockingSession) Status() string { return "idle" }
 
 func (s *shutdownBlockingSession) PendingPermissions() []map[string]any { return nil }
