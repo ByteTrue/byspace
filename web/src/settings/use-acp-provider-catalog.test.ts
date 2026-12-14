@@ -1,12 +1,26 @@
 import { describe, expect, it } from "vitest";
 import { ACP_PROVIDER_CATALOG } from "@/settings/acp-provider-catalog";
-import { buildAcpProviderConfigPatch, getAcpProviderCatalog } from "./use-acp-provider-catalog";
+import {
+  buildAcpProviderConfigPatch,
+  getAcpProviderCatalog,
+  configuredCatalogIds,
+} from "./use-acp-provider-catalog";
 
 function findProvider(id: string) {
   const entry = getAcpProviderCatalog().find((provider) => provider.id === id);
   if (!entry) throw new Error(`Missing ACP provider catalog entry: ${id}`);
   return entry;
 }
+
+describe("configuredCatalogIds", () => {
+  it("reserves IDs from config and the runtime snapshot, including disabled providers", () => {
+    const config = { providers: { agy: { command: ["custom"], enabled: false } } };
+    const entries = [{ provider: "muse-code" }];
+    expect(configuredCatalogIds(config, entries)).toEqual(new Set(["agy", "muse-code"]));
+    expect(configuredCatalogIds(null, entries)).toBeNull();
+    expect(configuredCatalogIds(config, undefined)).toBeNull();
+  });
+});
 
 describe("buildAcpProviderConfigPatch", () => {
   it("maps a preset to a generic ACP provider without enabling anything eagerly", () => {
@@ -44,7 +58,24 @@ describe("buildAcpProviderConfigPatch", () => {
     expect("bundledProvider" in entry).toBe(false);
   });
 
-  it("returns the vendored catalog", () => {
-    expect(getAcpProviderCatalog()).toBe(ACP_PROVIDER_CATALOG);
+  it.each([
+    { id: "agy", label: "Antigravity", command: ["agy", "acp"], env: {} },
+    {
+      id: "muse-code",
+      label: "Muse Code",
+      command: ["muse", "acp"],
+      env: { MUSE_EXPERIMENTAL_ACP: "on" },
+    },
+  ])("serializes only the selected local preset $id", ({ id, label, command, env }) => {
+    const patch = buildAcpProviderConfigPatch(findProvider(id));
+    expect(JSON.parse(JSON.stringify(patch))).toEqual({
+      providers: { [id]: { extends: "acp", label, description: expect.any(String), command, env } },
+    });
+  });
+
+  it("keeps the vendored presets and unique IDs in the combined catalog", () => {
+    const catalog = getAcpProviderCatalog();
+    expect(catalog).toEqual(expect.arrayContaining([...ACP_PROVIDER_CATALOG]));
+    expect(new Set(catalog.map(({ id }) => id)).size).toBe(catalog.length);
   });
 });

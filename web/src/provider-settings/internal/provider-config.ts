@@ -1,13 +1,14 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { showAlert } from "@/platform/alert";
 import { useToast } from "@/contexts/toast-context";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
 import {
   buildAcpProviderConfigPatch,
-  getAcpProviderCatalog,
+  configuredCatalogIds,
   type AcpProviderCatalogItem,
 } from "@/settings/use-acp-provider-catalog";
+import { ACP_PROVIDER_CATALOG } from "@/settings/acp-provider-catalog";
 import { useProvidersSnapshot } from "@/hooks/use-providers-snapshot";
 import { confirmDialog } from "@/utils/confirm-dialog";
 
@@ -27,6 +28,7 @@ export interface ProviderConfigActions {
   removing: ProviderEntry | null;
   /** Asks first; resolves true once the provider is gone from config. */
   remove: (entry: ProviderEntry, providerLabel: string) => Promise<boolean>;
+  configuredIds: ReadonlySet<string> | null;
   /** The catalog provider being written to config. */
   addingProviderId: string | null;
   /** Writes a catalog provider to config and probes it; resolves true once it is listed. */
@@ -69,7 +71,7 @@ export function useProviderConfigActions(serverId: string): ProviderConfigAction
       if (entry.source !== "custom" || !providerConfig) return false;
       return Boolean(
         providerConfig.extends ||
-        getAcpProviderCatalog().some((catalogEntry) => catalogEntry.id === entry.provider),
+        ACP_PROVIDER_CATALOG.some((catalogEntry) => catalogEntry.id === entry.provider),
       );
     },
     [config],
@@ -109,9 +111,10 @@ export function useProviderConfigActions(serverId: string): ProviderConfigAction
     setRemoval(null);
   }
 
+  const configuredIds = useMemo(() => configuredCatalogIds(config, entries), [config, entries]);
   const add = useCallback(
     async (entry: AcpProviderCatalogItem) => {
-      if (addingRef.current) return false;
+      if (addingRef.current || !configuredIds || configuredIds.has(entry.id)) return false;
       addingRef.current = entry.id;
       setAddingProviderId(entry.id);
       try {
@@ -126,7 +129,7 @@ export function useProviderConfigActions(serverId: string): ProviderConfigAction
         setAddingProviderId((current) => (current === entry.id ? null : current));
       }
     },
-    [patchConfig, refresh, toast],
+    [configuredIds, patchConfig, refresh, toast],
   );
 
   return {
@@ -135,6 +138,7 @@ export function useProviderConfigActions(serverId: string): ProviderConfigAction
     canRemove,
     removing: removal?.entry ?? null,
     remove,
+    configuredIds,
     addingProviderId,
     add,
   };

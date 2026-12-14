@@ -1497,6 +1497,8 @@ export const zhCN: TranslationResources = {
     undo: "撤销",
   },
   providerCatalog: {
+    antigravity: { summary: "Google 本地命令行工具 · agy acp" },
+    museCode: { summary: "实验性 ACP · Meta · muse acp" },
     clearSearch: "清除搜索",
     actions: {
       addProvider: "添加 {{provider}}",
