@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
@@ -611,11 +612,11 @@ func (s *MockSession) appendItem(item sdk.TimelineItem) {
 	})
 }
 
-// newMockID makes a unique id with a readable prefix.
-//
-// Not a uuid: nothing validates the shape, and a counter keeps test output diffable.
+// A user message and its reply can be created within the same clock tick.
+var mockIDSequence atomic.Uint64
+
 func newMockID(prefix string) string {
-	return fmt.Sprintf("%s_%d", prefix, time.Now().UnixNano())
+	return fmt.Sprintf("%s_%d", prefix, mockIDSequence.Add(1))
 }
 
 // toTimelineItem converts an event-side map into the timeline item the store and the wire use.

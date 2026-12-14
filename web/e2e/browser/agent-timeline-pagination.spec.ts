@@ -52,6 +52,7 @@ test.describe("Agent timeline pagination", () => {
       await openAgentTimeline(page, agent);
       await expectTimelinePromptVisible(page, prompts[18]);
       await scrollTimelineUntilOlderHistoryIsReachable(page, agent.oldestPrompt);
+      await expectTimelinePromptVisible(page, "replay overlapping tool calls");
       await expect(page.getByText("Both commands finished.", { exact: true })).toHaveCount(1);
     } finally {
       await agent.cleanup();
