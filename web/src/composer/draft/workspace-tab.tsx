@@ -12,6 +12,8 @@ import { FileDropZone } from "@/components/file-drop/file-drop-zone";
 import { ComposerImportPill } from "@/composer/draft/import-pill";
 import { AgentStreamView } from "@/agent-stream/view";
 import { composerWorkspaceAttachment } from "@/composer/attachments/workspace";
+import { usePublishPanelInstanceAttributes } from "@/panels/panel-instance-attributes";
+import { hasDraftContent } from "@/composer/draft/input-draft-core";
 import { useAgentInputDraft } from "@/composer/draft/input-draft";
 
 import { useDraftAgentCreateFlow, type DraftCreateAttempt } from "@/composer/draft/create-flow";
@@ -413,6 +415,7 @@ export function WorkspaceDraftAgentTab({
       lockedWorkingDir: draftWorkingDirectory ?? undefined,
     },
   });
+  usePublishPanelInstanceAttributes({ modified: hasDraftContent(draftInput) });
   const composerState = draftInput.composerState;
   if (!composerState) {
     throw new Error("Workspace draft composer state is required");

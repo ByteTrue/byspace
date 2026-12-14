@@ -663,11 +663,18 @@ export const en = {
         close: "Close",
         cancel: "Cancel",
         archive: "Archive",
+        discardDraftTitle: "Discard draft?",
+        discardDraftMessage: "Closing this tab will discard your unsent message and attachments.",
+        discardDraft: "Discard draft",
         unsavedTitle: "Unsaved changes",
         unsavedMessage:
           "This tab has changes that have not been saved. Closing it will discard the draft.",
         closeWithoutSaving: "Close without saving",
         closePaneTitle: "Close pane?",
+        bulkDiscardDrafts_one:
+          "Closing these tabs will discard {{count}} unsent draft and its attachments.",
+        bulkDiscardDrafts_other:
+          "Closing these tabs will discard {{count}} unsent drafts and their attachments.",
         bulkUnsaved: "{{count}} tab(s) have unsaved changes. Closing will discard those drafts.",
         closeTerminalTitle: "Close terminal?",
         closeTerminalMessage: "Any running process in this terminal will be stopped immediately.",

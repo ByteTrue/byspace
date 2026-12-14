@@ -136,6 +136,8 @@ import {
   buildWorkspaceTabMenuEntries,
   type WorkspaceTabMenuLabels,
 } from "@/screens/workspace/workspace-tab-menu";
+import { buildDraftStoreKey } from "@/stores/draft-keys";
+import { useDraftStore } from "@/stores/draft-store";
 import type { WorkspaceTabDescriptor } from "@/screens/workspace/workspace-tabs-types";
 import {
   resolveIsExplorerDockRendered,
@@ -1655,9 +1657,25 @@ function WorkspaceScreenContent({
         unpinWorkspaceAgent(persistenceKey, input.target.agentId);
         hideWorkspaceAgent(persistenceKey, input.target.agentId);
       }
+      if (input.target?.kind === "draft") {
+        const draftKey = buildDraftStoreKey({
+          serverId: normalizedServerId,
+          agentId: normalizedTabId,
+          draftId: input.target.draftId,
+        });
+        const store = useDraftStore.getState();
+        if (store.getDraftInput(draftKey))
+          store.clearDraftInput({ draftKey, lifecycle: "abandoned" });
+      }
       closeWorkspaceTab(persistenceKey, normalizedTabId);
     },
-    [closeWorkspaceTab, hideWorkspaceAgent, persistenceKey, unpinWorkspaceAgent],
+    [
+      closeWorkspaceTab,
+      hideWorkspaceAgent,
+      normalizedServerId,
+      persistenceKey,
+      unpinWorkspaceAgent,
+    ],
   );
 
   const focusedPaneTabState = useMemo(
@@ -2300,18 +2318,25 @@ function WorkspaceScreenContent({
   );
 
   const confirmDiscardModifiedTab = useCallback(
-    async (tabId: string): Promise<boolean> => {
+    async ({ tabId, target }: WorkspaceTabDescriptor): Promise<boolean> => {
       const attributes = getPanelInstanceAttributes({
         serverId: normalizedServerId,
         workspaceId: normalizedWorkspaceId,
         tabId,
       });
       if (!attributes.modified) return true;
+      const isDraft = target.kind === "draft";
       const resumePendingSave = attributes.suspendPendingSave?.();
       const confirmed = await confirmDialog({
-        title: t("workspace.tabs.confirmations.unsavedTitle"),
-        message: t("workspace.tabs.confirmations.unsavedMessage"),
-        confirmLabel: t("workspace.tabs.confirmations.closeWithoutSaving"),
+        title: isDraft
+          ? t("workspace.tabs.confirmations.discardDraftTitle")
+          : t("workspace.tabs.confirmations.unsavedTitle"),
+        message: isDraft
+          ? t("workspace.tabs.confirmations.discardDraftMessage")
+          : t("workspace.tabs.confirmations.unsavedMessage"),
+        confirmLabel: isDraft
+          ? t("workspace.tabs.confirmations.discardDraft")
+          : t("workspace.tabs.confirmations.closeWithoutSaving"),
         cancelLabel: t("workspace.tabs.confirmations.cancel"),
         destructive: true,
       });
@@ -2327,7 +2352,7 @@ function WorkspaceScreenContent({
       if (!tab) {
         return;
       }
-      if (!(await confirmDiscardModifiedTab(tabId))) {
+      if (!(await confirmDiscardModifiedTab(tab))) {
         return;
       }
       if (tab.target.kind === "terminal") {
@@ -2523,21 +2548,26 @@ function WorkspaceScreenContent({
       if (totalClosableCount === 0) {
         return true;
       }
-      const modifiedCount = tabsToClose.filter(
+      const modifiedTabs = tabsToClose.filter(
         (tab) =>
           getPanelInstanceAttributes({
             serverId: normalizedServerId,
             workspaceId: normalizedWorkspaceId,
             tabId: tab.tabId,
           }).modified,
-      ).length;
-      const bulkMessage = buildBulkCloseConfirmationMessage(groups, bulkCloseConfirmationLabels);
+      );
+      const draftCount = modifiedTabs.filter((tab) => tab.target.kind === "draft").length;
+      const otherCount = modifiedTabs.length - draftCount;
+      const messages = [buildBulkCloseConfirmationMessage(groups, bulkCloseConfirmationLabels)];
+      if (draftCount > 0) {
+        messages.push(t("workspace.tabs.confirmations.bulkDiscardDrafts", { count: draftCount }));
+      }
+      if (otherCount > 0) {
+        messages.push(t("workspace.tabs.confirmations.bulkUnsaved", { count: otherCount }));
+      }
       const confirmed = await confirmDialog({
         title,
-        message:
-          modifiedCount > 0
-            ? `${bulkMessage}\n\n${t("workspace.tabs.confirmations.bulkUnsaved", { count: modifiedCount })}`
-            : bulkMessage,
+        message: messages.join("\n\n"),
         confirmLabel: t("workspace.tabs.confirmations.close"),
         cancelLabel: t("workspace.tabs.confirmations.cancel"),
         destructive: true,
