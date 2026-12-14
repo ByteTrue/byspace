@@ -128,6 +128,38 @@ test("Files recovers the same query after disconnecting during and after search"
   }
 });
 
+test("Files refreshes an in-flight query on an immediate reconnect", async ({ page }) => {
+  const gate = await installDaemonWebSocketGate(page);
+  const workspace = await seedWorkspace({
+    repoPrefix: "quick-files-",
+    repo: { files: [{ path: "meteor-old.ts", content: "" }] },
+  });
+  try {
+    await gotoWorkspace(page, workspace.workspaceId);
+    await page.keyboard.press("Meta+P");
+    const panel = page.getByTestId("command-center-panel");
+    const input = panel.getByTestId("command-center-input");
+    const selected = commandCenterRows(panel, { selected: true });
+    await input.fill("meteor-old");
+    await expect(selected).toHaveText("meteor-old.ts");
+    gate.holdNextServerMessage("directory_suggestions_response");
+    await input.fill("meteor");
+    await gate.waitForHeldServerMessage();
+    await rename(
+      join(workspace.repoPath, "meteor-old.ts"),
+      join(workspace.repoPath, "meteor-new.ts"),
+    );
+    await gate.drop();
+    gate.restore();
+    await expect(selected).toHaveText("meteor-new.ts");
+    await input.press("Enter");
+    await expectFileTabOpen(page, "meteor-new.ts");
+  } finally {
+    gate.restore();
+    await workspace.cleanup();
+  }
+});
+
 test("obsolete files are not offered while newer results load or after reversed replies", async ({
   page,
 }) => {

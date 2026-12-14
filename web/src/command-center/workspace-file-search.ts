@@ -1,5 +1,6 @@
 import { skipToken } from "@tanstack/react-query";
 import { useCallback, useMemo } from "react";
+import type { DaemonConnection } from "@/daemon/daemon-connection";
 import { useFetchQuery } from "@/data/query";
 import { useDebouncedValue } from "@/lib/use-debounced-value";
 import {
@@ -23,6 +24,31 @@ import {
 const FILE_SEARCH_DEBOUNCE_MS = 100;
 const FILE_SEARCH_LIMIT = 100;
 
+interface FileSearchRequest {
+  serverId: string;
+  workspaceId: string | null;
+  cwd: string | null;
+  epoch: number;
+  query: string;
+}
+
+function fileSearchQuery(connection: DaemonConnection | null, request: FileSearchRequest) {
+  const { serverId, workspaceId, cwd, epoch, query } = request;
+  if (!connection || !cwd) return skipToken;
+  return async function searchFiles() {
+    const payload = await connection.getDirectorySuggestions({
+      cwd,
+      query,
+      includeFiles: true,
+      includeDirectories: false,
+      limit: FILE_SEARCH_LIMIT,
+    });
+    if (payload.error) return null;
+    const entries = payload.entries.map(({ path }) => describeWorkspaceFilePath(path));
+    return { serverId, workspaceId, cwd, epoch, entries };
+  };
+}
+
 export function useWorkspaceFileSearch(input: { enabled: boolean; query: string }): {
   entries: readonly WorkspaceFileSearchEntry[];
   loading: boolean;
@@ -40,36 +66,21 @@ export function useWorkspaceFileSearch(input: { enabled: boolean; query: string 
   const active = input.enabled && cwd !== null;
   const online = connected && Boolean(connection);
   const debouncing = input.query !== query;
+  const enabled = active && online && !debouncing;
+  const queryFn = fileSearchQuery(connection, { serverId, workspaceId, cwd, epoch, query });
   const search = useFetchQuery({
-    queryKey: ["command-center-files", serverId, workspaceId, cwd, query],
-    enabled: active && online && !debouncing,
+    queryKey: ["command-center-files", serverId, workspaceId, cwd, epoch, query],
+    enabled,
     dataShape: "list",
     staleTimeMs: 0,
     gcTime: 0,
     retry: false,
-    queryFn:
-      connection && cwd
-        ? async () => {
-            const payload = await connection.getDirectorySuggestions({
-              cwd,
-              query,
-              includeFiles: true,
-              includeDirectories: false,
-              limit: FILE_SEARCH_LIMIT,
-            });
-            if (payload.error) throw new Error(payload.error);
-            return {
-              serverId,
-              workspaceId,
-              cwd,
-              epoch,
-              entries: payload.entries.map(({ path }) => describeWorkspaceFilePath(path)),
-            };
-          }
-        : skipToken,
+    queryFn,
   });
-  const loading = active && online && (debouncing || search.isFetching || search.isPending);
-  const failed = active && (!online || (!loading && search.isError));
+  const pending = debouncing || search.isFetching || search.isPending;
+  const loading = active && online && pending;
+  const rejected = search.isError || search.data === null;
+  const failed = active && (!online || (!loading && rejected));
 
   const openFile = useCallback(
     (path: string) => {
@@ -96,17 +107,10 @@ export function useWorkspaceFileSearch(input: { enabled: boolean; query: string 
   // Keep matching rows while typing, but never carry them across a workspace or reconnect.
   const entries = useMemo(() => {
     const data = search.data;
-    if (
-      !active ||
-      failed ||
-      !data ||
-      data.serverId !== serverId ||
-      data.workspaceId !== workspaceId ||
-      data.cwd !== cwd ||
-      data.epoch !== epoch
-    ) {
-      return [];
-    }
+    if (!active || failed || !data) return [];
+    const sameWorkspace = data.serverId === serverId && data.workspaceId === workspaceId;
+    const sameSource = data.cwd === cwd && data.epoch === epoch;
+    if (!sameWorkspace || !sameSource) return [];
     if (!loading) return data.entries;
     return data.entries.filter((entry) => scorePathMatch(input.query.trim(), entry.path));
   }, [active, cwd, epoch, failed, input.query, loading, search.data, serverId, workspaceId]);
