@@ -57,9 +57,7 @@ function handleDrawerKeyDown(event: KeyboardEvent, current: DrawerShortcutContex
   if (event.defaultPrevented) {
     return;
   }
-  if (
-    document.querySelector('[role="dialog"], [role="alertdialog"], [role="listbox"], [role="menu"]')
-  ) {
+  if (document.querySelector('[role="alertdialog"], [role="listbox"], [role="menu"]')) {
     return;
   }
   if (event.key === "Escape") {
