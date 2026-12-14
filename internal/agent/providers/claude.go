@@ -73,6 +73,7 @@ type ClaudeSession struct {
 	pendingControls    map[string]chan claudeControlResult
 	messageCounter     int
 	queuedMessages     map[string]bool
+	mainMessageID      string
 	frames             *sdk.StreamFrames
 	streamSeq          int
 	streamMessageID    string
@@ -580,6 +581,7 @@ func (s *ClaudeSession) handleRawEvent(ev map[string]any) {
 		if sid, ok := ev["session_id"].(string); ok && sid != "" {
 			s.sessionID = sid
 		}
+		clear(s.queuedMessages)
 		s.captureClaudeResultLocked(ev)
 		// A failed model call arrives as a result flagged is_error (or an error subtype) with no
 		// assistant text. Settling it as a completed turn left the conversation looking finished
@@ -759,7 +761,8 @@ func (s *ClaudeSession) Prompt(_ context.Context, message string, images []sdk.I
 	// optimistically instead of leaving a duplicate, and can settle the pending submission.
 	optimisticMsgID := takeOptimisticMessageID(&s.nextOptimisticMessageID)
 	s.providerMessageIDs[optimisticMsgID] = providerMessageID
-	s.queuedMessages[providerMessageID] = true
+	s.mainMessageID = providerMessageID
+	s.queuedMessages = map[string]bool{providerMessageID: true}
 	s.activeTurnID = fmt.Sprintf("turn_%d", s.turnCounter)
 	s.status = "running"
 	idx := s.appendItemLocked(userMessage(message, optimisticMsgID))
@@ -830,6 +833,8 @@ func (s *ClaudeSession) Steer(_ context.Context, message string, images []sdk.Im
 func (s *ClaudeSession) Abort(ctx context.Context) error {
 	s.mu.Lock()
 	turnID := s.activeTurnID
+	// Once the main message leaves the queue, withdrawing every steer still leaves work running.
+	allWithdrawn := s.queuedMessages[s.mainMessageID]
 	queued := make([]string, 0, len(s.queuedMessages))
 	for id := range s.queuedMessages {
 		queued = append(queued, id)
@@ -838,21 +843,21 @@ func (s *ClaudeSession) Abort(ctx context.Context) error {
 	if turnID == "" {
 		return nil
 	}
-	allWithdrawn := len(queued) > 0
 	for _, id := range queued {
 		response, err := s.control(ctx, "cancel_async_message", map[string]any{"message_uuid": id})
-		if err != nil {
-			return err
-		}
 		cancelled, _ := response["cancelled"].(bool)
-		allWithdrawn = allWithdrawn && cancelled
+		allWithdrawn = allWithdrawn && err == nil && cancelled
 	}
 	if !allWithdrawn {
-		if _, err := s.control(ctx, "interrupt", nil); err != nil {
+		if _, err := s.controlForTurn(ctx, turnID, "interrupt", nil); err != nil {
 			return err
 		}
 	}
 	s.mu.Lock()
+	if s.activeTurnID != turnID {
+		s.mu.Unlock()
+		return nil
+	}
 	s.queuedMessages = make(map[string]bool)
 	for requestID := range s.pendingPermissions {
 		_ = s.proc.SendRaw(map[string]any{
