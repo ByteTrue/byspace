@@ -3283,15 +3283,16 @@ func (s *Server) handleFetchAgentTimeline(ctx context.Context, sink frameSink, r
 	// nextSeq is where the next live event lands. Pagination reads the same bounds so hasOlder and
 	// hasNewer agree with what the window claims.
 	//
-	// maxSeq is the last row's real end, never the session's stream counter. The counter is
-	// monotonic and does not roll back when a rewind truncates the timeline, so reading it here
-	// reported a window far wider than the rows actually present — and the client treats a response
-	// whose maxSeq equals its own cursor as one carrying nothing new and discards it whole, which
-	// left the rewound-away messages on screen.
+	// A tool on an earlier row may finish last. Use the greatest surviving end,
+	// not the stream counter: rewind truncates the rows but not the counter.
+	// An inflated maxSeq can make the client discard the rewind as a no-op.
 	winMin, winMax := 0, 0
 	if len(allTL) > 0 {
 		winMin = timelineSeqStartOf(allTL[0])
-		winMax = timelineSeqEndOf(allTL[len(allTL)-1])
+		for _, row := range allTL {
+			winMin = min(winMin, timelineSeqStartOf(row))
+			winMax = max(winMax, timelineSeqEndOf(row))
+		}
 	}
 
 	limit := req.Limit
@@ -3333,13 +3334,12 @@ func (s *Server) handleFetchAgentTimeline(ctx context.Context, sink frameSink, r
 		entries = append(entries, entry)
 	}
 
-	// The cursors describe the page that was returned, not the whole timeline: the client records
-	// them as the range it now holds, so a cursor spanning entries it never received would make it
-	// believe it has history it does not.
+	// Page cursors describe contiguous coverage, not the bounds of individual
+	// items: a projected lifecycle may extend past either cursor.
 	var startCursor, endCursor any
 	if len(page.entries) > 0 {
-		startCursor = map[string]any{"epoch": s.epoch, "seq": page.entries[0].SeqStart}
-		endCursor = map[string]any{"epoch": s.epoch, "seq": page.entries[len(page.entries)-1].SeqEnd}
+		startCursor = map[string]any{"epoch": s.epoch, "seq": page.startSeq}
+		endCursor = map[string]any{"epoch": s.epoch, "seq": page.endSeq}
 	}
 	_ = sendSessionMsg(ctx, sink, "fetch_agent_timeline_response", map[string]any{
 		"requestId":   req.RequestID,
@@ -3388,67 +3388,77 @@ func timelineSeqEndOf(e pi.TimelineEntry) int {
 // timelinePage is one fetch's selection plus the coverage flags the client pages on.
 type timelinePage struct {
 	entries  []projectedEntry
+	startSeq int
+	endSeq   int
 	hasOlder bool
 	hasNewer bool
 }
 
-// selectTimelinePage picks the projected rows for one fetch direction and reports what remains
-// beyond the page. It pages projected rows, not raw deltas: the limit the client sends counts
-// messages and tool cards, and a raw page of 40 would be 40 fragments of a single assistant
-// message. A limit of 0 means "no limit".
-//
-// `tail` and `before` keep the newest `limit` rows; `after` keeps the oldest, so a client that
-// reconnects and pages forward walks history in order instead of jumping to the end.
+// selectTimelinePage pages projected items in display order. Backward pages own
+// items by start, so a tool can finish beyond the page that contains it. Forward
+// catch-up also owes updates to items already started at the requested cursor.
 func selectTimelinePage(all []projectedEntry, direction string, cursorSeq, limit, winMin, winMax int) timelinePage {
 	if len(all) == 0 {
-		// No bounds to page against: nothing older, nothing newer, in every direction.
 		return timelinePage{}
 	}
-	switch direction {
-	case "after":
-		selected := make([]projectedEntry, 0, len(all))
-		for _, e := range all {
-			if e.SeqEnd > cursorSeq {
-				selected = append(selected, e)
-			}
-		}
-		if limit > 0 && len(selected) > limit {
-			selected = selected[:limit]
-		}
-		startSeq := cursorSeq + 1
-		if winMin > startSeq {
-			startSeq = winMin
-		}
-		hasNewer := len(selected) > 0 && selected[len(selected)-1].SeqEnd < winMax
-		return timelinePage{entries: selected, hasOlder: startSeq > winMin, hasNewer: hasNewer}
-	case "before":
-		endSeq := cursorSeq - 1
-		if winMax < endSeq {
-			endSeq = winMax
-		}
-		hasNewer := endSeq < winMax
-		if endSeq < winMin {
-			return timelinePage{entries: nil, hasNewer: hasNewer}
-		}
-		eligible := make([]projectedEntry, 0, len(all))
-		for _, e := range all {
-			if e.SeqStart <= endSeq {
-				eligible = append(eligible, e)
-			}
-		}
-		selected := eligible
-		if limit > 0 && len(eligible) > limit {
-			selected = eligible[len(eligible)-limit:]
-		}
-		return timelinePage{entries: selected, hasOlder: len(selected) < len(eligible), hasNewer: hasNewer}
-	default: // tail
-		selected := all
-		if limit > 0 && len(all) > limit {
-			selected = all[len(all)-limit:]
-		}
-		hasOlder := len(selected) > 0 && selected[0].SeqStart > winMin
-		return timelinePage{entries: selected, hasOlder: hasOlder, hasNewer: false}
+	start, end := winMin, winMax
+	forward := direction == "after"
+	if forward {
+		start = max(winMin, cursorSeq+1)
+	} else if direction == "before" {
+		end = min(winMax, cursorSeq-1)
 	}
+	rows := all
+	if start > winMin || end < winMax {
+		rows = make([]projectedEntry, 0, len(all))
+		for _, e := range all {
+			if e.SeqEnd >= start && e.SeqStart <= end {
+				rows = append(rows, e)
+			}
+		}
+	}
+	if limit > 0 && limit < len(rows) {
+		cut, boundary := timelinePageCut(rows, limit, forward)
+		if forward && cut < len(rows) {
+			rows, end = rows[:cut], boundary-1
+		} else if !forward && cut > 0 {
+			rows, start = rows[cut:], boundary
+		}
+	}
+	return timelinePage{entries: rows, startSeq: start, endSeq: end, hasOlder: start > winMin, hasNewer: end < winMax}
+}
+
+// A scalar cursor can split the display order only where every left-hand
+// start precedes every right-hand start. Forward paging must also cover all
+// left-hand ends or the next request would replay the same long-running tool.
+// Treat limit as a target and extend the page to the nearest safe cut.
+func timelinePageCut(rows []projectedEntry, limit int, forward bool) (cut, boundary int) {
+	suffixMin := make([]int, len(rows))
+	suffixMin[len(rows)-1] = rows[len(rows)-1].SeqStart
+	for i := len(rows) - 2; i >= 0; i-- {
+		suffixMin[i] = min(rows[i].SeqStart, suffixMin[i+1])
+	}
+	if forward {
+		cut = len(rows)
+	}
+	var prefixMax int
+	for i := 1; i < len(rows); i++ {
+		if forward {
+			prefixMax = max(prefixMax, rows[i-1].SeqEnd)
+		} else {
+			prefixMax = max(prefixMax, rows[i-1].SeqStart)
+		}
+		if prefixMax >= suffixMin[i] {
+			continue
+		}
+		if forward && i >= limit {
+			return i, suffixMin[i]
+		}
+		if !forward && len(rows)-i >= limit {
+			cut, boundary = i, suffixMin[i]
+		}
+	}
+	return cut, boundary
 }
 
 func waitForFinishFailureStatus(err error) string {

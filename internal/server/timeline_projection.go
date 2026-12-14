@@ -1,6 +1,8 @@
 package server
 
 import (
+	"cmp"
+	"slices"
 	"time"
 
 	"github.com/ByteTrue/byspace/internal/agent/pi"
@@ -76,32 +78,21 @@ func makeCanonicalEntries(rows []pi.TimelineEntry) []projectedEntry {
 	return out
 }
 
-// appendSeqToRanges extends the last range to cover seq when it is contiguous, else starts a new one.
-func appendSeqToRanges(ranges []timelineSeqRange, seq int) []timelineSeqRange {
-	if len(ranges) == 0 {
-		return []timelineSeqRange{{StartSeq: seq, EndSeq: seq}}
-	}
-	next := make([]timelineSeqRange, len(ranges))
-	copy(next, ranges)
-	last := &next[len(next)-1]
-	if seq <= last.EndSeq+1 {
-		if seq > last.EndSeq {
-			last.EndSeq = seq
-		}
-		return next
-	}
-	return append(next, timelineSeqRange{StartSeq: seq, EndSeq: seq})
-}
-
-// mergeSeqRanges folds incoming ranges into existing ones seq by seq, so a merged row keeps an
-// accurate map of every source seq it now covers.
+// Lifecycle updates can arrive out of sequence. Union the source intervals
+// without filling their gaps or expanding streamed spans into individual seqs.
 func mergeSeqRanges(existing, incoming []timelineSeqRange) []timelineSeqRange {
-	merged := make([]timelineSeqRange, len(existing))
-	copy(merged, existing)
-	for _, r := range incoming {
-		for seq := r.StartSeq; seq <= r.EndSeq; seq++ {
-			merged = appendSeqToRanges(merged, seq)
+	ranges := slices.Concat(existing, incoming)
+	slices.SortFunc(ranges, func(a, b timelineSeqRange) int {
+		return cmp.Compare(a.StartSeq, b.StartSeq)
+	})
+	merged := ranges[:0]
+	for _, r := range ranges {
+		if len(merged) == 0 || r.StartSeq-1 > merged[len(merged)-1].EndSeq {
+			merged = append(merged, r)
+			continue
 		}
+		last := &merged[len(merged)-1]
+		last.EndSeq = max(last.EndSeq, r.EndSeq)
 	}
 	return merged
 }
@@ -197,9 +188,8 @@ func mergeIdentityEntries(existing, entry projectedEntry) (projectedEntry, bool)
 	merged := existing
 	merged.Item = mergeToolCallDetail(existing.Item, entry.Item)
 	merged.Timestamp = entry.Timestamp
-	if entry.SeqEnd > merged.SeqEnd {
-		merged.SeqEnd = entry.SeqEnd
-	}
+	merged.SeqStart = min(existing.SeqStart, entry.SeqStart)
+	merged.SeqEnd = max(existing.SeqEnd, entry.SeqEnd)
 	merged.SourceSeqRanges = mergeSeqRanges(existing.SourceSeqRanges, entry.SourceSeqRanges)
 	merged.Collapsed = appendCollapsed(existing.Collapsed, entry.Collapsed, "tool_lifecycle")
 	return merged, true
