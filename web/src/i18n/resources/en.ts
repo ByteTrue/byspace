@@ -433,6 +433,8 @@ export const en = {
   },
   workspace: {
     panelRenderError: "Unable to display this panel",
+    panelRenderErrorDescription:
+      "This panel encountered an unexpected error. Try again or switch to another panel.",
     route: {
       loading: "Loading workspace",
       connecting: "Connecting",

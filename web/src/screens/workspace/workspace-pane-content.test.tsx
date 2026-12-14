@@ -125,7 +125,7 @@ describe("WorkspacePaneContent", () => {
     draft.scrollTop = 32;
     broken = true;
     renderPanes();
-    expect(view.getByRole("alert").textContent).toContain(failure.message);
+    expect(view.getByRole("alert").textContent).not.toContain(failure.message);
     expect(error).toHaveBeenCalledWith(
       expect.any(String),
       expect.objectContaining({
@@ -134,11 +134,11 @@ describe("WorkspacePaneContent", () => {
       }),
     );
     act(() => view.getByRole("button").click());
-    expect(view.getByRole("alert")).toBeDefined();
+    expect(view.getByRole("alert").textContent).toContain("workspace.panelRenderError");
     broken = false;
     act(() => view.getByRole("button").click());
     expect(view.queryByRole("alert")).toBeNull();
-    expect(view.getByText(agentTab.tabId)).toBeDefined();
+    expect(view.getByText(agentTab.tabId).textContent).toBe(agentTab.tabId);
     expect(view.getByRole("textbox")).toBe(draft);
     expect(draft.value).toBe("unsaved draft");
     expect(draft.scrollTop).toBe(32);
@@ -171,9 +171,11 @@ describe("WorkspacePaneContent", () => {
     renderPanel(agentTab, true);
     broken = false;
     renderPanel(agentTab, false);
-    expect(within(container).getByRole("alert")).toBeDefined();
+    expect(within(container).getByRole("alert").textContent).toContain(
+      "workspace.panelRenderError",
+    );
     renderPanel(next, true);
-    expect(within(container).getByText("Recovered")).toBeDefined();
+    expect(within(container).getByText("Recovered").textContent).toBe("Recovered");
   });
 
   it("updates focus without remounting panel content or replacing pane identity", () => {

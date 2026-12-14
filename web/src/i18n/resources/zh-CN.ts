@@ -434,6 +434,7 @@ export const zhCN: TranslationResources = {
   },
   workspace: {
     panelRenderError: "无法显示此面板",
+    panelRenderErrorDescription: "此面板出现意外错误，请重试或切换到其他面板。",
     route: {
       loading: "正在加载 workspace",
       connecting: "正在连接",
