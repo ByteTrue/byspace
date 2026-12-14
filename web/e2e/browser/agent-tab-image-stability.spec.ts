@@ -411,9 +411,10 @@ test("reconnecting after deletion hides the old preview and recovers the replace
   await unlink(path.join(workspace.repoPath, input.fileName));
   await disconnect!();
   await expectAssistantImageNotMounted(page, image);
-  await expect(page.getByText(/restore\.png.*(not find|no such file|cannot find)/i)).toBeVisible({
+  await expect(page.getByText("Unable to load image preview.", { exact: true })).toBeVisible({
     timeout: 20000,
   });
+  await expect(page.getByText(/restore\.png.*(not find|no such file|cannot find)/i)).toHaveCount(0);
   const replacement = await createNearTenMegabyteAssistantPng(workspace, input);
   await disconnect!();
   await expectAssistantImageRendered(page, replacement);
@@ -438,7 +439,8 @@ test("a failed preview leaves other images usable and the same file can be retri
   });
   await emitSettledAssistantImage(workspace.connection, agent, image);
   await openAssistantImageTimeline(page, agent);
-  await expect(page.getByText("Requested path is not a file", { exact: true })).toBeVisible();
+  await expect(page.getByText("Unable to load image preview.", { exact: true })).toBeVisible();
+  await expect(page.getByText("Requested path is not a file", { exact: true })).toHaveCount(0);
   await expectAssistantImageRendered(page, image);
   await rmdir(target);
   const retry = await createSmallAssistantPng(workspace, { alt: "Recovered screenshot", fileName });
