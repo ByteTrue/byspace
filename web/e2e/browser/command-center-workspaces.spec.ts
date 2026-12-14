@@ -9,6 +9,7 @@ import {
   failSearchRequests,
 } from "../support/helpers/command-center-file-search";
 import { addConnectedHostAndReload, addOfflineHostAndReload } from "../support/helpers/hosts";
+import { installDaemonWebSocketGate } from "../support/helpers/daemon-websocket-gate";
 import { wsRoutePatternForPort } from "../support/helpers/daemon-port";
 import { startIsolatedHostDaemon } from "../support/helpers/isolated-host-daemon";
 import { expectAppRoute } from "../support/helpers/route-assertions";
@@ -95,6 +96,38 @@ test.describe("Command center workspaces", () => {
       await expect(panel.getByText("No matches", { exact: true })).toBeVisible();
       expect(falseEmpty).toBe(0);
     } finally {
+      await seeded.cleanup();
+    }
+  });
+
+  test("reconnecting refreshes a cached empty search after another client archives a match", async ({
+    page,
+  }) => {
+    const gate = await installDaemonWebSocketGate(page);
+    const seeded = await seedWorkspace({ repoPrefix: "offline-search-" });
+    try {
+      await gotoAppShell(page);
+      const panel = await openCommandCenter(page);
+      await panel.getByTestId("command-center-tab-workspaces").click();
+      const input = panel.getByTestId("command-center-input");
+      const empty = panel.getByText("No matches", { exact: true });
+      await input.fill("zephyrglass");
+      await expect(empty).toBeVisible();
+      await gate.drop();
+      await gate.waitForBlockedConnection();
+      await expect(empty).toBeHidden();
+      const agent = await createMockIdleAgent(seeded.connection, {
+        cwd: seeded.repoPath,
+        workspaceId: seeded.workspaceId,
+        title: "Zephyrglass integration",
+      });
+      expect((await seeded.connection.archiveWorkspace(seeded.workspaceId)).error).toBeNull();
+      gate.restore();
+      await expect(input).toHaveValue("zephyrglass");
+      await expect(commandCenterRows(panel).filter({ hasText: agent.title })).toBeVisible();
+      await expect(empty).toBeHidden();
+    } finally {
+      gate.restore();
       await seeded.cleanup();
     }
   });

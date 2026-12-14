@@ -108,6 +108,8 @@ export function useArchivedWorkspaceSearch(
     [activeIds, history.agents, shouldFetch],
   );
   const isSearching = trimmedQuery !== search || history.isPreviousResults;
+  const awaitingHistory = history.isLoading || history.isRevalidating || isSearching;
+  const pending = requested && awaitingHistory;
 
   return {
     workspaces,
@@ -120,7 +122,7 @@ export function useArchivedWorkspaceSearch(
     isSearchTruncated: history.isSearchTruncated,
     isSearching,
     matchedByHost: search.length > 0,
-    pending: requested && (history.isLoading || history.isRevalidating || isSearching),
+    pending,
     hostErrors: shouldFetch ? history.hostErrors : [],
     refreshAll: history.refreshAll,
     loadMore: history.loadMore,

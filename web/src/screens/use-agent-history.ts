@@ -314,25 +314,28 @@ export function useAgentHistory(options: {
   // one whose sessions will be missing from the answer. Both come out of here,
   // because dropping the unreachable ones silently is what lets the list — and
   // worse, "No sessions match" — overstate what was actually searched.
-  const { targetHosts, unreachableHosts } = useMemo(() => {
+  const { targetHosts, unreachableHosts, connectionEpochs } = useMemo(() => {
     void runtimeVersion;
     const serverLabelById = new Map(daemons.map((daemon) => [daemon.serverId, daemon.label]));
     const serverIds = serverId ? [serverId] : daemons.map((daemon) => daemon.serverId);
     const hosts: AgentHistoryHost[] = [];
     const unreachable: AgentHistoryHostError[] = [];
+    const epochs: Record<string, number> = {};
 
     for (const targetServerId of serverIds) {
       const snapshot = runtime.getSnapshot(targetServerId);
       const connection = runtime.getDaemonConnection(targetServerId);
       const serverName = serverLabelById.get(targetServerId) ?? targetServerId;
-      if (!connection || !isHostRuntimeConnected(snapshot)) {
+      epochs[targetServerId] = snapshot?.connectionEpoch ?? 0;
+      const reachable = connection && isHostRuntimeConnected(snapshot);
+      if (!reachable) {
         unreachable.push({ serverId: targetServerId, serverName });
         continue;
       }
       hosts.push({ serverId: targetServerId, serverLabel: serverName, connection });
     }
 
-    return { targetHosts: hosts, unreachableHosts: unreachable };
+    return { targetHosts: hosts, unreachableHosts: unreachable, connectionEpochs: epochs };
   }, [daemons, runtime, runtimeVersion, serverId]);
   const targetServerIds = useMemo(() => targetHosts.map((host) => host.serverId), [targetHosts]);
   const search = useMemo(() => options.search?.trim() ?? "", [options.search]);
@@ -340,8 +343,10 @@ export function useAgentHistory(options: {
     () => [
       ...(serverId ? agentHistoryQueryKey(serverId) : allAgentHistoryQueryKey(targetServerIds)),
       search,
+      // Archive events missed while offline can invalidate even a fresh empty answer.
+      connectionEpochs,
     ],
-    [search, serverId, targetServerIds],
+    [connectionEpochs, search, serverId, targetServerIds],
   );
   const serverLabelById = useMemo(
     () => new Map(daemons.map((daemon) => [daemon.serverId, daemon.label])),
