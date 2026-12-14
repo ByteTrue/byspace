@@ -89,6 +89,10 @@ type ClaudeSession struct {
 	compactionIdx      int
 	backgroundTasks    []sdk.BackgroundTask
 	backgroundStops    map[string]bool
+	// Claude may acknowledge interrupt before emitting the canceled command's result.
+	canceledMessageIDs map[string]bool
+	canceledTurnIDs    map[string]bool
+	interruptedTurn    int
 }
 
 // StartClaudeSession launches a Claude Code stream-json subprocess.
@@ -286,6 +290,37 @@ func StartClaudeSession(cfg LaunchConfig, cmdOverride string) (*ClaudeSession, e
 	return s, nil
 }
 
+// A result's own uuid normally identifies the frame, not the input. Only an exact
+// echo of one of our IDs is evidence of ownership. Never discard the next error
+// just because an interrupt succeeded: Claude may emit no result for that stop.
+func (s *ClaudeSession) staleClaudeResultLocked(ev map[string]any) bool {
+	for _, key := range []string{"turn_id", "turnId"} {
+		if id, _ := ev[key].(string); id != "" {
+			return s.canceledTurnIDs[id]
+		}
+	}
+	for _, key := range []string{"command_uuid", "message_uuid", "user_message_uuid", "uuid"} {
+		id, _ := ev[key].(string)
+		if id == "" {
+			continue
+		}
+		if s.canceledMessageIDs[id] {
+			return true
+		}
+		if key != "uuid" || id == s.mainMessageID || s.queuedMessages[id] {
+			return false
+		}
+	}
+	// The untagged interrupt acknowledgement can trail local admission, but
+	// only until Claude starts the replacement. Match the specific SDK stop
+	// diagnostic, not general failures mentioning an aborted operation.
+	if s.interruptedTurn == 0 || s.turnCounter != s.interruptedTurn+1 || !s.queuedMessages[s.mainMessageID] || ev["subtype"] != "error_during_execution" {
+		return false
+	}
+	diagnostics, _ := ev["errors"].([]any)
+	return len(diagnostics) == 1 && diagnostics[0] == "Request was aborted." && (ev["result"] == nil || ev["result"] == "")
+}
+
 func (s *ClaudeSession) handleProcessEvent(proc *jsonl.Process, ev map[string]any) {
 	s.mu.Lock()
 	current := s.proc == proc
@@ -322,6 +357,9 @@ func (s *ClaudeSession) handleRawEvent(ev map[string]any) {
 				close(s.commandsReady)
 			}
 		}
+		if ev["subtype"] == "init" {
+			s.interruptedTurn = 0
+		}
 		if ev["subtype"] == "init" || ev["subtype"] == "task_notification" {
 			extraEvents = append(extraEvents, s.openClaudeAutonomousTurnLocked()...)
 		}
@@ -331,6 +369,7 @@ func (s *ClaudeSession) handleRawEvent(ev map[string]any) {
 		if parentToolUseID(ev) != "" {
 			break
 		}
+		s.interruptedTurn = 0
 		s.handleClaudeStreamEventLocked(ev)
 
 	case "assistant":
@@ -354,6 +393,7 @@ func (s *ClaudeSession) handleRawEvent(ev map[string]any) {
 		}
 		// Only the main conversation feeds the context ring: a subagent reports its own usage, and
 		// letting it through replaced the parent's numbers with a fraction of them.
+		s.interruptedTurn = 0
 		s.captureClaudeUsageLocked(ev)
 		if s.status != "running" {
 			s.status = "running"
@@ -575,8 +615,11 @@ func (s *ClaudeSession) handleRawEvent(ev map[string]any) {
 		}
 
 	case "result":
-		if s.activeTurnID == "" {
-			break
+		stale := s.staleClaudeResultLocked(ev)
+		s.interruptedTurn = 0
+		if stale || s.activeTurnID == "" {
+			s.mu.Unlock()
+			return
 		}
 		if sid, ok := ev["session_id"].(string); ok && sid != "" {
 			s.sessionID = sid
@@ -614,6 +657,9 @@ func (s *ClaudeSession) handleRawEvent(ev map[string]any) {
 	case "command_lifecycle":
 		uuid, _ := ev["command_uuid"].(string)
 		state, _ := ev["state"].(string)
+		if state == "started" && uuid == s.mainMessageID {
+			s.interruptedTurn = 0
+		}
 		if state != "queued" {
 			delete(s.queuedMessages, uuid)
 		}
@@ -875,6 +921,21 @@ func (s *ClaudeSession) Abort(ctx context.Context) error {
 	if s.activeTurnID != turnID {
 		s.mu.Unlock()
 		return nil
+	}
+	if s.canceledMessageIDs == nil {
+		s.canceledMessageIDs = make(map[string]bool)
+		s.canceledTurnIDs = make(map[string]bool)
+	}
+	s.canceledTurnIDs[turnID] = true
+	s.interruptedTurn = 0
+	if !allWithdrawn {
+		s.interruptedTurn = s.turnCounter
+	}
+	if s.mainMessageID != "" && !strings.HasPrefix(turnID, "auto-") {
+		s.canceledMessageIDs[s.mainMessageID] = true
+	}
+	for _, id := range queued {
+		s.canceledMessageIDs[id] = true
 	}
 	s.queuedMessages = make(map[string]bool)
 	for requestID := range s.pendingPermissions {
@@ -1638,6 +1699,7 @@ func (s *ClaudeSession) commitClaudeConversationRewind(prepared *claudePreparedC
 	oldProc := s.proc
 	sessionID := s.sessionID
 	sessionFile := s.sessionFile
+	s.interruptedTurn = 0
 	s.proc = prepared.proc
 	s.sessionID = prepared.sessionID
 	s.sessionFile = prepared.sessionFile
