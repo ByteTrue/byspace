@@ -52,7 +52,7 @@ export const AssistantForkMenu = memo(function AssistantForkMenu({
   );
   return (
     <DropdownMenu open={isOpen} onOpenChange={handleOpenChange}>
-      <Tooltip delayDuration={250}>
+      <Tooltip>
         <TooltipTrigger asChild>
           <DropdownMenuTrigger asChild>
             <Button

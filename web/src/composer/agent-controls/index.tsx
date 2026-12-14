@@ -1291,7 +1291,7 @@ function DesktopFeatureItem({
   if (feature.type === "toggle") {
     const FeatureIcon = getAgentFeatureIcon(feature.icon);
     return (
-      <Tooltip delayDuration={0}>
+      <Tooltip>
         <TooltipTrigger asChild>
           <AgentControlTrigger
             icon={FeatureIcon}

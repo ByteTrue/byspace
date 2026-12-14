@@ -101,7 +101,7 @@ describe("InfoHoverCard in the browser", () => {
     expect(openCard()).toBeNull();
 
     await userEvent.hover(page.getByTestId("trigger"));
-    expect(openCard()).not.toBeNull();
+    await expect.poll(openCard).not.toBeNull();
 
     hover(trigger(), "pointerout", card());
     hover(card()!, "pointerover", trigger());
@@ -117,6 +117,7 @@ describe("InfoHoverCard in the browser", () => {
     flushSync(() => root.render(<CapturedDrag />));
     const dragTrigger = page.getByTestId("captured-trigger");
     await userEvent.hover(dragTrigger);
+    await expect.poll(openCard).not.toBeNull();
     const target = document.createElement("button");
     target.dataset.testid = "neighboring-row";
     Object.assign(target.style, {
@@ -127,7 +128,6 @@ describe("InfoHoverCard in the browser", () => {
       height: "40px",
     });
     document.body.append(target);
-    expect(card()).not.toBeNull();
     const wrapper = card()!.parentElement!;
     expect(getComputedStyle(wrapper).pointerEvents).toBe("none");
     expect(getComputedStyle(card()!).pointerEvents).toBe("none");
@@ -141,7 +141,7 @@ describe("InfoHoverCard in the browser", () => {
     flushSync(() => root.render(<CapturedDrag />));
     const dragTrigger = page.getByTestId("captured-trigger");
     await userEvent.hover(dragTrigger);
-    expect(card()).not.toBeNull();
+    await expect.poll(openCard).not.toBeNull();
     const bounds = dragTrigger.element().getBoundingClientRect();
     const start = { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
     const session = cdp();
@@ -169,6 +169,18 @@ describe("InfoHoverCard in the browser", () => {
     expect(dragTrigger.element().getBoundingClientRect().y).toBe(start.y + 30);
   });
 
+  it("cancels a pending hover on press until the next entry", async () => {
+    await userEvent.hover(page.getByTestId("trigger"));
+    trigger().dispatchEvent(
+      new PointerEvent("pointerdown", { bubbles: true, pointerType: "mouse" }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    expect(openCard()).toBeNull();
+    hover(trigger(), "pointerout", document.body);
+    hover(trigger(), "pointerover");
+    await expect.poll(openCard).not.toBeNull();
+  });
+
   it("closes on press without cancelling the trigger's press", async () => {
     let presses = 0;
     flushSync(() => {
@@ -185,7 +197,7 @@ describe("InfoHoverCard in the browser", () => {
     });
 
     await userEvent.hover(page.getByTestId("trigger"));
-    expect(card()).not.toBeNull();
+    await expect.poll(openCard).not.toBeNull();
     trigger().dispatchEvent(
       new PointerEvent("pointerdown", { bubbles: true, pointerType: "mouse" }),
     );
@@ -196,7 +208,7 @@ describe("InfoHoverCard in the browser", () => {
 
   it("closes when the trigger leaves the document", async () => {
     await userEvent.hover(page.getByTestId("trigger"));
-    expect(card()).not.toBeNull();
+    await expect.poll(openCard).not.toBeNull();
     flushSync(() => root.render(null));
     expect(openCard()).toBeNull();
   });
@@ -219,13 +231,14 @@ describe("InfoHoverCard in the browser", () => {
       );
     });
     await userEvent.hover(page.getByTestId("trigger"));
-    expect(openCard()).not.toBeNull();
+    await expect.poll(openCard).not.toBeNull();
   });
 
   it("keeps hover information out of compact layouts", async () => {
     await page.viewport(600, 700);
     await nextFrame();
     await userEvent.hover(page.getByTestId("trigger"));
+    await new Promise((resolve) => setTimeout(resolve, 600));
     expect(openCard()).toBeNull();
   });
 });

@@ -13,7 +13,7 @@ export function WithTooltip({
 }): ReactElement {
   if (!tooltip) return children;
   return (
-    <Tooltip delayDuration={250}>
+    <Tooltip>
       <TooltipTrigger asChild>{children}</TooltipTrigger>
       <TooltipContent side={side}>{tooltip}</TooltipContent>
     </Tooltip>

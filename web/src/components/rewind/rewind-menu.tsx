@@ -80,7 +80,7 @@ export const RewindMenu = memo(function RewindMenu({
   if (items.length === 0) return null;
   return (
     <DropdownMenu open={isOpen} onOpenChange={handleOpenChange}>
-      <Tooltip delayDuration={250}>
+      <Tooltip>
         <TooltipTrigger asChild>
           <DropdownMenuTrigger asChild>
             <Button

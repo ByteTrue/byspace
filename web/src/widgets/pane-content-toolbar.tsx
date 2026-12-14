@@ -92,7 +92,7 @@ export function ToolbarButton({
     </Button>
   );
   return (
-    <Tooltip delayDuration={300}>
+    <Tooltip>
       <TooltipTrigger asChild>
         {kind === "menu" ? <DropdownMenuTrigger asChild>{button}</DropdownMenuTrigger> : button}
       </TooltipTrigger>

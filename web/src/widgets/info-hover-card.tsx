@@ -14,9 +14,10 @@ import {
 } from "react";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/ui/hover-card";
+import { HOVER_CARD_CLOSE_DELAY_MS, HOVER_OPEN_DELAY_MS } from "./hover-timing";
 import { cn } from "cn";
 
-const InfoHoverCardCloseContext = createContext<() => void>(() => {});
+const InfoHoverCardTriggerContext = createContext<(active: boolean) => void>(() => {});
 
 function preventFocusOpen(event: FocusEvent) {
   event.preventDefault();
@@ -24,8 +25,7 @@ function preventFocusOpen(event: FocusEvent) {
 
 /**
  * Information worth a popover card, rather than an icon button's short name.
- * Compose with InfoHoverCardTrigger and InfoHoverCardContent. The shared policy is
- * immediate open, 100ms grace across the portal gap, no focus-open, and no hover on compact.
+ * Compose with InfoHoverCardTrigger and InfoHoverCardContent.
  */
 export function InfoHoverCard({
   disabled = false,
@@ -39,29 +39,50 @@ export function InfoHoverCard({
   children: ReactNode;
 }) {
   const isCompact = useIsCompactFormFactor();
+  const triggerActive = useRef(false);
   const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
   const handleOpenChange = useCallback(
     (next: boolean) => {
+      // A press or unmount can precede Radix’s delayed open callback.
+      if (next && !triggerActive.current) return;
       const visible = next && !disabled && !isCompact;
       setUncontrolledOpen(visible);
       onOpenChange?.(visible);
     },
     [disabled, isCompact, onOpenChange],
   );
-  const close = useCallback(() => handleOpenChange(false), [handleOpenChange]);
+  const setTriggerActive = useCallback(
+    (active: boolean) => {
+      triggerActive.current = active;
+      if (!active) handleOpenChange(false);
+    },
+    [handleOpenChange],
+  );
   const open = controlledOpen ?? uncontrolledOpen;
   const isOpen = useMemo(() => open && !disabled && !isCompact, [disabled, isCompact, open]);
   return (
-    <InfoHoverCardCloseContext.Provider value={close}>
-      <HoverCard open={isOpen} onOpenChange={handleOpenChange} openDelay={0} closeDelay={100}>
+    <InfoHoverCardTriggerContext.Provider value={setTriggerActive}>
+      <HoverCard
+        open={isOpen}
+        onOpenChange={handleOpenChange}
+        openDelay={HOVER_OPEN_DELAY_MS}
+        closeDelay={HOVER_CARD_CLOSE_DELAY_MS}
+      >
         {children}
       </HoverCard>
-    </InfoHoverCardCloseContext.Provider>
+    </InfoHoverCardTriggerContext.Provider>
   );
 }
 
 export function InfoHoverCardTrigger({ children }: { children: ReactElement }) {
-  const close = useContext(InfoHoverCardCloseContext);
+  const setTriggerActive = useContext(InfoHoverCardTriggerContext);
+  const close = useCallback(() => setTriggerActive(false), [setTriggerActive]);
+  const onPointerEnter = useCallback(
+    (event: PointerEvent<HTMLElement>) => {
+      if (event.pointerType !== "touch" && !event.buttons) setTriggerActive(true);
+    },
+    [setTriggerActive],
+  );
   const closeRef = useRef(close);
   useEffect(() => {
     closeRef.current = close;
@@ -85,6 +106,7 @@ export function InfoHoverCardTrigger({ children }: { children: ReactElement }) {
       asChild
       ref={triggerRef}
       onFocus={preventFocusOpen}
+      onPointerEnter={onPointerEnter}
       onPointerDown={onPointerDown}
     >
       {children}

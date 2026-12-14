@@ -593,7 +593,7 @@ function ChangesPullRequestLink({ model }: { model: ChangesPullRequestLinkModel 
   const presentation = getForgePresentation(model.forge);
   const label = `${presentation.numberPrefix}${model.number}`;
   return (
-    <Tooltip delayDuration={300}>
+    <Tooltip>
       <TooltipTrigger asChild>
         <Button
           variant="ghost"

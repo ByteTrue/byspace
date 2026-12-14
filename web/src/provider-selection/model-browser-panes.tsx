@@ -700,7 +700,7 @@ function ListPaneHeader({
 export function EditProfilesButton({ onPress }: { onPress: () => void }) {
   const { t } = useTranslation();
   return (
-    <Tooltip delayDuration={250}>
+    <Tooltip>
       <TooltipTrigger asChild>
         <Button
           variant="ghost"

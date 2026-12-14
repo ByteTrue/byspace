@@ -87,7 +87,7 @@ function ScriptRowActionButton({
     [onPress],
   );
   return (
-    <Tooltip delayDuration={250}>
+    <Tooltip>
       <TooltipTrigger asChild>
         <Button
           variant="ghost"

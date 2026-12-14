@@ -43,7 +43,7 @@ export function LaunchControl({
 
   return (
     <DropdownMenu open={open} onOpenChange={setOpen}>
-      <Tooltip delayDuration={300} open={tooltipOpen && !open} onOpenChange={setTooltipOpen}>
+      <Tooltip open={tooltipOpen && !open} onOpenChange={setTooltipOpen}>
         <TooltipTrigger asChild>
           <Field className={isCompact ? undefined : "w-auto"}>
             {isCompact ? (
