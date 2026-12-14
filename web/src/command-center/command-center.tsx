@@ -5,6 +5,7 @@ import React, {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
 import { useTranslation } from "react-i18next";
@@ -14,7 +15,7 @@ import { useAggregatedAgents, type AggregatedAgent } from "@/hooks/use-aggregate
 import { useProjects } from "@/hooks/use-projects";
 import { isImeComposingKeyboardEvent } from "@/keyboard/ime";
 import { useKeyboardActionDispatcher } from "@/keyboard/keyboard-action-dispatcher-context";
-import { useHostRuntimeConnectionStatuses, useHosts } from "@/runtime/host-runtime";
+import { getHostRuntimeStore, useHosts } from "@/runtime/host-runtime";
 import { useKeyboardShortcutsStore, type CommandCenterScope } from "@/keyboard/shortcuts-store";
 import { useShallow } from "zustand/shallow";
 import {
@@ -131,15 +132,26 @@ function createArchivedAgentAction(serverId: string, workspaceId: string) {
 
 function useWorkspacesArriving(open: boolean, hosts: readonly { serverId: string }[]): boolean {
   const serverIds = useMemo(() => (open ? hosts.map((host) => host.serverId) : []), [hosts, open]);
-  const connectionStatuses = useHostRuntimeConnectionStatuses(serverIds);
+  const runtime = getHostRuntimeStore();
   const hydratedServerIds = useSessionStore(
     useShallow((state) =>
       serverIds.filter((serverId) => state.sessions[serverId]?.hasHydratedWorkspaces === true),
     ),
   );
-  return serverIds.some(
-    (serverId) =>
-      connectionStatuses.get(serverId) === "online" && !hydratedServerIds.includes(serverId),
+  // A reconnecting Host can stay in initial_loading indefinitely. Only online
+  // directories can contribute results to the current search.
+  return useSyncExternalStore(
+    (notify) => runtime.subscribeAll(notify),
+    () =>
+      serverIds.some((serverId) => {
+        const snapshot = runtime.getSnapshot(serverId);
+        return (
+          snapshot?.connectionStatus === "online" &&
+          (!hydratedServerIds.includes(serverId) ||
+            snapshot.agentDirectoryStatus === "initial_loading" ||
+            snapshot.agentDirectoryStatus === "revalidating")
+        );
+      }),
   );
 }
 
@@ -153,8 +165,8 @@ function useWorkspaceRows(
   open: boolean,
   archivedWorkspaces: readonly ArchivedWorkspace[],
 ): WorkspaceRows {
-  const { agents, isInitialLoad: agentsLoading } = useAggregatedAgents({ demand: open });
-  const { projects, isLoading: projectsLoading } = useProjects({ enabled: open });
+  const { agents } = useAggregatedAgents({ demand: open });
+  const { projects } = useProjects({ enabled: open });
   const hosts = useHosts();
   const workspacesArriving = useWorkspacesArriving(open, hosts);
   const showHost = hosts.length > 1;
@@ -262,7 +274,7 @@ function useWorkspaceRows(
   return {
     active,
     archived,
-    loading: agentsLoading || projectsLoading || workspacesArriving,
+    loading: workspacesArriving,
   };
 }
 
@@ -286,7 +298,7 @@ interface CommandCenterState {
   results: readonly CommandCenterResult[];
   inputRef: React.RefObject<HTMLInputElement | null>;
   workspaceSearchError: string | null;
-  fileSearchError: string | null;
+  fileSearchFailed: boolean;
   loading: boolean;
   close(): void;
   select(result: CommandCenterResult): void;
@@ -323,7 +335,7 @@ function useCommandCenterState(): CommandCenterState {
   const {
     entries: fileSearchEntries,
     loading: fileSearchLoading,
-    error: fileSearchError,
+    failed: fileSearchFailed,
     openFile,
   } = useWorkspaceFileSearch({
     enabled:
@@ -502,7 +514,7 @@ function useCommandCenterState(): CommandCenterState {
     results: projection.selectableResults,
     inputRef,
     workspaceSearchError,
-    fileSearchError,
+    fileSearchFailed,
     loading,
     close,
     select,
@@ -510,8 +522,21 @@ function useCommandCenterState(): CommandCenterState {
   };
 }
 
+const chineseRelativeTime = new Intl.RelativeTimeFormat("zh-CN");
+
+function formatWorkspaceActivity(date: Date, language: string, justNow: string): string {
+  if (language !== "zh-CN") return formatTimeAgo(date);
+  const seconds = Math.floor((Date.now() - date.getTime()) / 1000);
+  if (seconds < 10) return justNow;
+  if (seconds < 60) return chineseRelativeTime.format(-seconds, "second");
+  if (seconds < 3600) return chineseRelativeTime.format(-Math.floor(seconds / 60), "minute");
+  if (seconds < 86400) return chineseRelativeTime.format(-Math.floor(seconds / 3600), "hour");
+  if (seconds < 7 * 86400) return chineseRelativeTime.format(-Math.floor(seconds / 86400), "day");
+  return date.toLocaleDateString(language, { month: "short", day: "numeric" });
+}
+
 function ResultContent({ result }: { result: CommandCenterResult }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
 
   if (result.kind === "file") {
     return (
@@ -540,7 +565,9 @@ function ResultContent({ result }: { result: CommandCenterResult }) {
     const AgentIcon = result.matchedAgent
       ? getProviderIcon(result.matchedAgent.provider, result.serverId)
       : null;
-    const relativeTime = result.activityAt ? formatTimeAgo(result.activityAt) : null;
+    const relativeTime = result.activityAt
+      ? formatWorkspaceActivity(result.activityAt, i18n.language, t("shell.commandCenter.justNow"))
+      : null;
     return (
       <span
         className="flex min-w-0 flex-1 items-start gap-2.5"
@@ -826,19 +853,19 @@ export function CommandCenter() {
             {state.workspaceSearchError}
           </p>
         ) : null}
-        {state.fileSearchError ? (
+        {state.fileSearchFailed ? (
           <p
             aria-live="polite"
             className="border-b px-4 py-3 text-sm text-status-danger"
             data-testid="command-center-file-search-error"
           >
-            {t("common.errors.error")}: {state.fileSearchError}
+            {t("shell.commandCenter.fileSearchFailed")}
           </p>
         ) : null}
         <CommandList className="max-h-[min(28rem,60vh)]" data-testid="command-center-results">
           {state.groups.length === 0 &&
           !state.workspaceSearchError &&
-          !state.fileSearchError &&
+          !state.fileSearchFailed &&
           !state.loading ? (
             <CommandEmpty>{t("shell.commandCenter.noMatches")}</CommandEmpty>
           ) : null}

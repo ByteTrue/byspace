@@ -8,7 +8,9 @@ import {
   holdSearchReplies,
   failSearchRequests,
 } from "../support/helpers/command-center-file-search";
-import { addOfflineHostAndReload } from "../support/helpers/hosts";
+import { addConnectedHostAndReload, addOfflineHostAndReload } from "../support/helpers/hosts";
+import { wsRoutePatternForPort } from "../support/helpers/daemon-port";
+import { startIsolatedHostDaemon } from "../support/helpers/isolated-host-daemon";
 import { expectAppRoute } from "../support/helpers/route-assertions";
 import { seedWorkspace } from "../support/helpers/seed-connection";
 import { getServerId } from "../support/helpers/server-id";
@@ -214,7 +216,18 @@ test.describe("Command center workspaces", () => {
       await expect(row).toBeVisible();
       await expect(agentLine).not.toBeVisible();
 
-      await expect(panel.getByText("Could not search workspaces on Secondary Host.")).toBeVisible();
+      const warning = panel.getByText("Could not search workspaces on Secondary Host.");
+      const loading = panel.getByTestId("command-center-file-search-loading");
+      await expect(warning).toBeVisible();
+      await expect(loading).toBeHidden();
+      await expect(row).toBeVisible();
+      await input.fill("zxqnomatch");
+      await expect(warning).toBeVisible();
+      await expect(loading).toBeHidden();
+      await expect(panel.getByText("No matches")).toHaveCount(0);
+      await input.clear();
+      await expect(warning).toHaveCount(0);
+      await expect(loading).toBeHidden();
       await expect(row).toBeVisible();
 
       // Agent working directories remain searchable without exposing the path in the row.
@@ -272,6 +285,63 @@ test.describe("Command center workspaces", () => {
       await expect(subtitle).toHaveText(`${seeded.projectDisplayName} · ${WORKSPACE_BRANCH}`);
     } finally {
       await seeded.cleanup();
+    }
+  });
+});
+
+test.describe("Command center workspaces: compact Chinese search", () => {
+  test.use({ locale: "zh-CN", viewport: { width: 320, height: 640 } });
+
+  test("an offline Host does not mask pending replies and rejoins the current search", async ({
+    page,
+  }) => {
+    const secondary = await startIsolatedHostDaemon(SECONDARY_HOST_ID);
+    let remote: Awaited<ReturnType<typeof seedWorkspace>> | undefined;
+    try {
+      remote = await seedWorkspace({ repoPrefix: "comet-", port: secondary.port });
+      await createMockIdleAgent(remote.connection, {
+        cwd: remote.repoPath,
+        workspaceId: remote.workspaceId,
+        title: "Quasar calibration",
+      });
+      expect((await remote.connection.archiveWorkspace(remote.workspaceId)).error).toBeNull();
+      let offline = true;
+      await page.routeWebSocket(wsRoutePatternForPort(String(secondary.port)), async (socket) => {
+        if (offline) await socket.close();
+        else socket.connectToServer();
+      });
+      const takeReply = await holdSearchReplies(page, "fetch_agent_history_response");
+      await gotoAppShell(page);
+      await addConnectedHostAndReload(page, {
+        serverId: secondary.serverId,
+        port: secondary.port,
+        label: "Secondary Host",
+      });
+      await page.getByRole("button", { name: "打开菜单", exact: true }).click();
+      const panel = await openCommandCenter(page);
+      const input = panel.getByTestId("command-center-input");
+      const loading = panel.getByTestId("command-center-file-search-loading");
+      const warning = panel.getByText("无法在以下主机上搜索工作区：Secondary Host。");
+      await input.fill("quasar");
+      const release = await takeReply();
+      await expect(warning).toBeVisible();
+      await expect(loading).toBeVisible();
+      release();
+      await expect(loading).toBeHidden();
+      await expect(warning).toBeVisible();
+      await expect(panel.getByText("没有匹配项")).toHaveCount(0);
+      offline = false;
+      const releaseRetry = await takeReply();
+      await expect(warning).toHaveCount(0);
+      await expect(loading).toBeVisible();
+      releaseRetry();
+      const archived = commandCenterRows(panel, { name: /Quasar calibration/ });
+      await expect(archived).toBeVisible();
+      await expect(loading).toBeHidden();
+      await expect(archived).toContainText(/刚刚|秒前|分钟前/);
+    } finally {
+      await remote?.cleanup();
+      await secondary.close();
     }
   });
 });

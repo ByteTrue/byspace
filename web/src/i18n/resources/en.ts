@@ -65,6 +65,8 @@ export const en = {
       actionPlaceholder: "Search actions...",
       searching: "Searching...",
       workspaceSearchIncomplete: "Could not search workspaces on {{hosts}}.",
+      fileSearchFailed: "Could not search files.",
+      justNow: "just now",
       archiveSearchFailed: "Could not search archived workspaces.",
       searchingFiles: "Searching files...",
       noMatches: "No matches",
