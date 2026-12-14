@@ -1,4 +1,10 @@
-import type { SidebarProjectEntry } from "@/sidebar/use-sidebar-workspaces-list";
+import { buildNewWorkspaceRoute } from "@/utils/host-routes";
+import { isHomeProjectViewKey } from "@/chief/home-workspace";
+import { canHostPlacementAcceptNewWorkspace } from "@/projects/host-project-model";
+import type {
+  SidebarProjectEntry,
+  SidebarWorkspaceEntry,
+} from "@/sidebar/use-sidebar-workspaces-list";
 import { createProjectIconTarget, type ProjectIconTarget } from "@/projects/icon-target";
 
 export interface SidebarProjectHostTarget {
@@ -38,6 +44,49 @@ function hostTarget(input: {
     customIconRevision: input.customIconRevision,
     iconRevision: input.iconRevision,
   };
+}
+
+export function buildProjectWorkspaceRoute(target: SidebarProjectHostTarget, displayName: string) {
+  return buildNewWorkspaceRoute({
+    serverId: target.serverId,
+    projectId: target.projectId,
+    sourceDirectory: target.iconWorkingDir,
+    displayName,
+  });
+}
+
+export interface RecentProjectTarget extends SidebarProjectHostTarget {
+  displayName: string;
+  hostLabel: string;
+  activity: number;
+}
+
+export function recentProjectTargets(input: {
+  projects: readonly SidebarProjectEntry[];
+  workspaceEntriesByKey: ReadonlyMap<string, SidebarWorkspaceEntry>;
+  onlineHosts: ReadonlyMap<string, string>;
+}): RecentProjectTarget[] {
+  const targets: RecentProjectTarget[] = [];
+  for (const project of input.projects) {
+    if (isHomeProjectViewKey(project.viewKey)) continue;
+    // One placement per Host in a sidebar Project, even when it has several branches.
+    const activityByHost = new Map<string, number>();
+    for (const { serverId, workspaceKey } of project.workspaces) {
+      const entry = input.workspaceEntriesByKey.get(workspaceKey);
+      if (!entry || entry.archivingAt) continue;
+      const activity = entry.statusEnteredAt?.getTime() ?? 0;
+      activityByHost.set(serverId, Math.max(activityByHost.get(serverId) ?? 0, activity));
+    }
+    for (const host of project.hosts) {
+      if (!canHostPlacementAcceptNewWorkspace(host) || !host.projectId) continue;
+      const target = hostTarget(host);
+      const hostLabel = input.onlineHosts.get(host.serverId);
+      const activity = activityByHost.get(host.serverId);
+      if (!target || !hostLabel || activity === undefined) continue;
+      targets.push({ ...target, displayName: project.projectName, hostLabel, activity });
+    }
+  }
+  return targets.sort((a, b) => b.activity - a.activity).slice(0, 3);
 }
 
 export function resolveSidebarProjectIconTarget(

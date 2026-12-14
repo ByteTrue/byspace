@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { HOME_PROJECT_VIEW_KEY } from "@/chief/home-workspace";
 import type {
   SidebarProjectEntry,
   SidebarWorkspaceEntry,
@@ -6,6 +7,7 @@ import type {
 import {
   buildPreferredServerIdsByProjectViewKey,
   buildSidebarProjectRowModel,
+  recentProjectTargets,
   isSamePreferredServerIds,
   resolveSidebarProjectIconTarget,
   resolveSidebarProjectIconTargets,
@@ -64,6 +66,77 @@ function project(overrides: ProjectOverrides = {}): SidebarProjectEntry {
     hosts,
   };
 }
+
+it("offers three distinct Host/Project pairs by latest activity, including grouped projects", () => {
+  const entries = ["a", "b", "c", "d", "a"].map((serverId, index) =>
+    workspace({
+      serverId,
+      workspaceKey: serverId + ":" + index,
+      workspaceId: String(index),
+      statusEnteredAt: new Date(index + 1),
+    }),
+  );
+  const targets = recentProjectTargets({
+    projects: [
+      project({
+        hosts: ["a", "b", "c", "d"].map((serverId) => ({
+          serverId,
+          projectId: "shared",
+          iconWorkingDir: "/repo",
+          worktreeSupport: "supported",
+        })),
+        workspaces: entries,
+      }),
+    ],
+    workspaceEntriesByKey: new Map(entries.map((entry) => [entry.workspaceKey, entry])),
+    onlineHosts: new Map([
+      ["a", "Desk"],
+      ["b", "Laptop"],
+      ["c", "Server"],
+      ["d", "Lab"],
+    ]),
+  });
+  expect(targets.map((target) => [target.serverId, target.projectId])).toEqual([
+    ["a", "shared"],
+    ["d", "shared"],
+    ["c", "shared"],
+  ]);
+});
+
+it("excludes Chief, busy directories, archiving workspaces and disconnected hosts", () => {
+  const entries = ["home", "busy", "archiving", "offline"].map((serverId) =>
+    workspace({
+      serverId,
+      workspaceKey: serverId + ":ws",
+      archivingAt: serverId === "archiving" ? "2026-01-01" : null,
+    }),
+  );
+  const projects = entries.map((entry) =>
+    project({
+      viewKey: entry.serverId === "home" ? HOME_PROJECT_VIEW_KEY : entry.serverId,
+      hosts: [
+        {
+          serverId: entry.serverId,
+          iconWorkingDir: "/repo",
+          worktreeSupport: entry.serverId === "busy" ? "unsupported" : "supported",
+          activeWorkspaceCount: 1,
+        },
+      ],
+      workspaces: [entry],
+    }),
+  );
+  expect(
+    recentProjectTargets({
+      projects,
+      workspaceEntriesByKey: new Map(entries.map((entry) => [entry.workspaceKey, entry])),
+      onlineHosts: new Map([
+        ["home", "Desk"],
+        ["busy", "Laptop"],
+        ["archiving", "Lab"],
+      ]),
+    }),
+  ).toEqual([]);
+});
 
 describe("buildSidebarProjectRowModel", () => {
   it("hides the new workspace action when a non-git project already has an active workspace", () => {

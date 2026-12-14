@@ -1116,6 +1116,7 @@ export const en = {
       hosts: "Hosts",
       settings: "Settings",
       more: "More",
+      recentProjects: "Recent projects",
       closeSidebar: "Close sidebar",
     },
     help: {

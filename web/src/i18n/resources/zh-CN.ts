@@ -1097,6 +1097,7 @@ export const zhCN: TranslationResources = {
       hosts: "Hosts",
       settings: "设置",
       more: "更多",
+      recentProjects: "最近的项目",
       closeSidebar: "关闭侧边栏",
     },
     help: {
