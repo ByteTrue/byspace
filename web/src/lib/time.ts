@@ -1,41 +1,38 @@
-/**
- * How long ago something was, before it's worded. The two formatters below share this so
- * their thresholds can't drift apart; they differ only in how much room they have to say it.
- *
- * `elapsed` takes an "ago" in prose, `now` and `date` read as absolutes and never do.
- */
-type Elapsed =
-  | { kind: "now" }
-  | { kind: "elapsed"; value: string }
-  | { kind: "date"; value: string };
-
-function describeElapsed(date: Date, now: Date): Elapsed {
-  const diffMs = now.getTime() - date.getTime();
-  const diffSec = Math.floor(diffMs / 1000);
-  const diffMin = Math.floor(diffSec / 60);
-  const diffHour = Math.floor(diffMin / 60);
-  const diffDay = Math.floor(diffHour / 24);
-
-  if (diffSec < 10) return { kind: "now" };
-  if (diffMin < 1) return { kind: "elapsed", value: `${diffSec}s` };
-  if (diffHour < 1) return { kind: "elapsed", value: `${diffMin}m` };
-  if (diffDay < 1) return { kind: "elapsed", value: `${diffHour}h` };
-  if (diffDay < 7) return { kind: "elapsed", value: `${diffDay}d` };
-
-  // For older dates, show abbreviated month and day
-  const month = date.toLocaleDateString("en-US", { month: "short" });
-  return { kind: "date", value: `${month} ${date.getDate()}` };
+interface LocalizedTimeAgoInput {
+  date: Date;
+  now?: Date;
+  language: string;
+  justNow: string;
 }
 
-/**
- * Format a date as a human-friendly relative time string
- * Examples: "just now", "5m ago", "2h ago", "3d ago", "Jan 15"
- */
+const chineseRelativeTime = new Intl.RelativeTimeFormat("zh-CN");
+
+export function formatLocalizedTimeAgo({
+  date,
+  now = new Date(),
+  language,
+  justNow,
+}: LocalizedTimeAgoInput): string {
+  const elapsedMs = now.getTime() - date.getTime();
+  if (elapsedMs < 10_000) return justNow;
+  if (elapsedMs >= ABSOLUTE_AFTER_MS) {
+    const locale = language === "zh-CN" ? language : "en-US";
+    return date.toLocaleDateString(locale, { month: "short", day: "numeric" });
+  }
+
+  function relative(value: number, unit: "second" | "minute" | "hour" | "day"): string {
+    if (language === "zh-CN") return chineseRelativeTime.format(-value, unit);
+    return `${value}${unit[0]} ago`;
+  }
+
+  if (elapsedMs < MINUTE_MS) return relative(Math.floor(elapsedMs / 1000), "second");
+  if (elapsedMs < HOUR_MS) return relative(Math.floor(elapsedMs / MINUTE_MS), "minute");
+  if (elapsedMs < DAY_MS) return relative(Math.floor(elapsedMs / HOUR_MS), "hour");
+  return relative(Math.floor(elapsedMs / DAY_MS), "day");
+}
+
 export function formatTimeAgo(date: Date, now: Date = new Date()): string {
-  const elapsed = describeElapsed(date, now);
-  if (elapsed.kind === "now") return "just now";
-  if (elapsed.kind === "elapsed") return `${elapsed.value} ago`;
-  return elapsed.value;
+  return formatLocalizedTimeAgo({ date, now, language: "en", justNow: "just now" });
 }
 
 /**

@@ -30,7 +30,7 @@ import {
 import { navigateToAgent } from "@/utils/navigate-to-agent";
 import { getProjectSummaryForHostProject } from "@/utils/projects";
 import { projectIconPlaceholderLabelFromDisplayName } from "@/utils/project-display-name";
-import { formatTimeAgo } from "@/lib/time";
+import { formatLocalizedTimeAgo } from "@/lib/time";
 import { focusWithRetries } from "@/platform/web-focus";
 import { createProjectIconTarget } from "@/projects/icon-target";
 import { useProjectIcons } from "@/projects/icons";
@@ -522,25 +522,6 @@ function useCommandCenterState(): CommandCenterState {
   };
 }
 
-const chineseRelativeTime = new Intl.RelativeTimeFormat("zh-CN");
-
-interface WorkspaceActivityInput {
-  date: Date;
-  language: string;
-  justNow: string;
-}
-
-function formatWorkspaceActivity({ date, language, justNow }: WorkspaceActivityInput): string {
-  if (language !== "zh-CN") return formatTimeAgo(date);
-  const seconds = Math.floor((Date.now() - date.getTime()) / 1000);
-  if (seconds < 10) return justNow;
-  if (seconds < 60) return chineseRelativeTime.format(-seconds, "second");
-  if (seconds < 3600) return chineseRelativeTime.format(-Math.floor(seconds / 60), "minute");
-  if (seconds < 86400) return chineseRelativeTime.format(-Math.floor(seconds / 3600), "hour");
-  if (seconds < 7 * 86400) return chineseRelativeTime.format(-Math.floor(seconds / 86400), "day");
-  return date.toLocaleDateString(language, { month: "short", day: "numeric" });
-}
-
 function ResultContent({ result }: { result: CommandCenterResult }) {
   const { t, i18n } = useTranslation();
 
@@ -572,7 +553,7 @@ function ResultContent({ result }: { result: CommandCenterResult }) {
       ? getProviderIcon(result.matchedAgent.provider, result.serverId)
       : null;
     const relativeTime = result.activityAt
-      ? formatWorkspaceActivity({
+      ? formatLocalizedTimeAgo({
           date: result.activityAt,
           language: i18n.language,
           justNow: t("shell.commandCenter.justNow"),

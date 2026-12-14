@@ -204,11 +204,17 @@ function compareAvailableModes(a: AgentMode[], b: AgentMode[]): boolean {
   return a === b || JSON.stringify(a) === JSON.stringify(b);
 }
 
-export function useLiveAgentModeControl(
-  serverId: string,
-  agentId: string,
-  connection: DaemonConnection | null,
-): AgentModeControlValue | null {
+interface LiveAgentModeControlInput {
+  serverId: string;
+  agentId: string;
+  connection: DaemonConnection | null;
+}
+
+export function useLiveAgentModeControl({
+  serverId,
+  agentId,
+  connection,
+}: LiveAgentModeControlInput): AgentModeControlValue | null {
   const slice = useSessionStore(
     useShallow((state) => {
       const agent = state.sessions[serverId]?.agents?.get(agentId);
