@@ -179,6 +179,27 @@ describe("assistant selection copy ranges", () => {
     expect(content?.html).not.toContain("<code>");
   });
 
+  it("ignores only the space selected outside inline code by a Windows double-click", () => {
+    const message = mountFixture();
+    const code = fixtureElement(message, '[data-byspace-markdown-tag="code"]');
+    code.textContent = "  apply_patch  ";
+    const selection = selectText(code, 0, textNode(code).length);
+    selection.getRangeAt(0).setEnd(code.nextSibling!, 1);
+
+    const content = createAssistantSelectionClipboardContent(selection);
+    expect(content?.plainText).toBe("  apply_patch  ");
+    expect(content?.html).not.toContain("<code>");
+    expect(selection.getRangeAt(0).toString()).toBe("  apply_patch   ");
+  });
+
+  it("keeps inline code markup when the selection extends into prose", () => {
+    const message = mountFixture();
+    const code = fixtureElement(message, '[data-byspace-markdown-tag="code"]');
+    const selection = selectText(code, 0, textNode(code).length);
+    selection.getRangeAt(0).setEnd(code.nextSibling!, 7);
+    expect(copiedMarkdown(selection)).toBe("`inline code` suffix");
+  });
+
   it("keeps a complete inline node but drops formatting from a partial node at the other edge", () => {
     const message = mountFixture();
     const strong = fixtureElement(message, '[data-byspace-markdown-tag="strong"]');
