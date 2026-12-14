@@ -36,7 +36,7 @@ interface SeedProjectDescriptor {
  */
 export interface SeedDaemonConnection extends Pick<
   DaemonConnection,
-  "scheduleCreate" | "scheduleUpdate" | "scheduleDelete"
+  "scheduleCreate" | "scheduleUpdate" | "scheduleDelete" | "scheduleList"
 > {
   connect(): Promise<void>;
   close(): Promise<void>;

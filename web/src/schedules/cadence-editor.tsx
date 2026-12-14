@@ -8,6 +8,7 @@ import {
   type ReactNode,
   type ChangeEvent,
 } from "react";
+import { useTranslation } from "react-i18next";
 import type { ScheduleCadence } from "@/protocol/schedule/types";
 import { SelectField, type SelectFieldOption } from "@/widgets/select-field";
 import {
@@ -29,12 +30,14 @@ export interface CadenceEditorProps {
   error?: string;
 }
 
-const PRESET_OPTIONS: SelectFieldOption<string>[] = CADENCE_PRESET_OPTIONS.map((option) => ({
-  id: option.id,
-  value: option.id,
-  label: option.label,
-  testID: `schedule-cadence-preset-${option.id}`,
-}));
+function presetOptions(): SelectFieldOption<string>[] {
+  return CADENCE_PRESET_OPTIONS.map((option) => ({
+    id: option.id,
+    value: option.id,
+    label: option.label,
+    testID: `schedule-cadence-preset-${option.id}`,
+  }));
+}
 
 function getCronPreview(expression: string, timezone: string, error: string | null): string | null {
   if (error || !expression) {
@@ -48,6 +51,7 @@ function buildCronCadence(expression: string, timezone: string): CronCadence {
 }
 
 export function CadenceEditor({ value, onChange, error }: CadenceEditorProps) {
+  const { t, i18n } = useTranslation();
   const deviceTimeZone = useMemo(getDeviceTimeZone, []);
   const normalizedValue = normalizeScheduleFormCadence(value, deviceTimeZone);
   const [cronText, setCronText] = useState(() => normalizedValue.expression);
@@ -91,32 +95,38 @@ export function CadenceEditor({ value, onChange, error }: CadenceEditorProps) {
 
   let feedback: ReactNode = null;
   if (effectiveError) {
-    feedback = <span className="text-xs leading-[normal] text-red-300">{effectiveError}</span>;
+    feedback = (
+      <span role="alert" className="text-xs text-destructive">
+        {i18n.language === "zh-CN"
+          ? t(trimmedCron ? "agentHeartbeats.invalid" : "agentHeartbeats.required")
+          : effectiveError}
+      </span>
+    );
   } else if (preview) {
     feedback = <span className="text-xs leading-[normal] text-muted-foreground">{preview}</span>;
   }
 
   return (
     <Field>
-      <FieldLabel>Cadence</FieldLabel>
+      <FieldLabel>{t("agentHeartbeats.cadence")}</FieldLabel>
       <div className="flex flex-col gap-3">
         <SelectField
-          label="Cadence"
+          label={t("agentHeartbeats.cadence")}
           value={selectedPresetId === "custom" ? null : selectedPresetId}
           selectedDisplay={selectedPresetDisplay}
-          options={PRESET_OPTIONS}
+          options={presetOptions()}
           onChange={handlePresetChange}
-          placeholder="Select cadence"
-          emptyText="No cadences found"
+          placeholder={t("agentHeartbeats.select")}
+          emptyText={t("agentHeartbeats.empty")}
           searchable={false}
-          title="Cadence"
+          title={t("agentHeartbeats.cadence")}
           triggerTestID="schedule-cadence-preset-trigger"
           field={false}
         />
 
         <Input
           data-testid="cadence-cron-expression"
-          aria-label="Cron expression"
+          aria-label={t("agentHeartbeats.expression")}
           defaultValue={cronText}
           key={`cadence-cron-${fieldResetKey}`}
           onChange={handleCronInput}

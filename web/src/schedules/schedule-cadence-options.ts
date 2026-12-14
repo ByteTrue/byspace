@@ -1,3 +1,4 @@
+import { i18n } from "@/i18n/i18next";
 import type { ScheduleCadence } from "@/protocol/schedule/types";
 import { everyMsToParts } from "@/schedules/schedule-format";
 
@@ -12,11 +13,41 @@ export interface CadencePresetOption {
 export const CUSTOM_CRON_PRESET_ID = "custom";
 
 export const CADENCE_PRESET_OPTIONS: CadencePresetOption[] = [
-  { id: "every-minute", label: "Every minute", expression: "* * * * *" },
-  { id: "every-hour", label: "Every hour", expression: "0 * * * *" },
-  { id: "daily-9", label: "Daily 9:00", expression: "0 9 * * *" },
-  { id: "weekdays-9", label: "Weekdays 9:00", expression: "0 9 * * 1-5" },
-  { id: "mondays-9", label: "Mondays 9:00", expression: "0 9 * * 1" },
+  {
+    id: "every-minute",
+    get label() {
+      return i18n.t("agentHeartbeats.minute");
+    },
+    expression: "* * * * *",
+  },
+  {
+    id: "every-hour",
+    get label() {
+      return i18n.t("agentHeartbeats.hour");
+    },
+    expression: "0 * * * *",
+  },
+  {
+    id: "daily-9",
+    get label() {
+      return i18n.t("agentHeartbeats.daily9");
+    },
+    expression: "0 9 * * *",
+  },
+  {
+    id: "weekdays-9",
+    get label() {
+      return i18n.t("agentHeartbeats.weekdays9");
+    },
+    expression: "0 9 * * 1-5",
+  },
+  {
+    id: "mondays-9",
+    get label() {
+      return i18n.t("agentHeartbeats.mondays9");
+    },
+    expression: "0 9 * * 1",
+  },
 ];
 
 export function resolveCronPresetId(cadence: CronCadence): string {
@@ -31,7 +62,7 @@ export function resolveCronPresetDisplay(cadence: CronCadence): { label: string 
   return {
     label:
       CADENCE_PRESET_OPTIONS.find((option) => option.id === resolveCronPresetId(cadence))?.label ??
-      "Custom cron",
+      i18n.t("agentHeartbeats.custom"),
   };
 }
 

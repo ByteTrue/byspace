@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   ComposerTrackPill,
@@ -9,6 +9,15 @@ import { useFetchQuery } from "@/data/query";
 import type { ScheduleSummary } from "@/protocol/schedule/types";
 import { getHostRuntimeStore, useHosts, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { fetchAggregatedSchedules, schedulesQueryBaseKey } from "@/schedules/aggregated-schedules";
+import {
+  confirmDialog,
+  getPendingConfirmDialog,
+  type PendingConfirmDialog,
+} from "@/utils/confirm-dialog";
+import { showAlert } from "@/platform/alert";
+import { toErrorMessage } from "@/lib/error-messages";
+import { useScheduleMutations } from "@/schedules/use-schedule-mutations";
+import { ScheduleFormSheet } from "@/schedules/schedule-form-sheet";
 import { Button } from "@/ui/button";
 import { formatCadence } from "@/schedules/schedule-format";
 
@@ -17,7 +26,11 @@ interface AgentHeartbeatsProps {
   agentId: string;
 }
 
-export function AgentHeartbeatsTrack({ serverId, agentId }: AgentHeartbeatsProps) {
+export function AgentHeartbeatsTrack(props: AgentHeartbeatsProps) {
+  return <ConversationHeartbeats key={props.serverId + ":" + props.agentId} {...props} />;
+}
+
+function ConversationHeartbeats({ serverId, agentId }: AgentHeartbeatsProps) {
   const { t } = useTranslation();
   const runtime = getHostRuntimeStore();
   const host = useHosts().find((item) => item.serverId === serverId);
@@ -51,40 +64,94 @@ export function AgentHeartbeatsTrack({ serverId, agentId }: AgentHeartbeatsProps
     const key = count === 1 ? "agentHeartbeats.one" : "agentHeartbeats.many";
     return [{ bucket: null, text: t(key, { count }) }];
   }, [count, t, unavailable]);
-  if (!connected || !host) return null;
-  if (!unavailable && !count) return null;
+  const fetching = query.isFetching;
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const close = useCallback(() => setEditingId(null), []);
+  const [removing, setRemoving] = useState<{ id: string; dialog: PendingConfirmDialog } | null>(
+    null,
+  );
+  // The global confirmation outlives its popover. Cancel only this conversation's request.
+  const activeDialog =
+    connected && host && rows.some((row) => row.id === removing?.id) ? removing?.dialog : null;
+  useEffect(() => () => activeDialog?.settle(false), [activeDialog]);
+  const { deleteSchedule, isDeleting } = useScheduleMutations({ serverId });
+  const remove = useCallback(
+    async ({ id, prompt }: ScheduleSummary) => {
+      const confirmation = confirmDialog({
+        title: t("agentHeartbeats.confirmRemove"),
+        message: prompt,
+        confirmLabel: t("agentHeartbeats.remove"),
+        destructive: true,
+      });
+      const dialog = getPendingConfirmDialog();
+      if (dialog) setRemoving({ id, dialog });
+      const confirmed = await confirmation;
+      setRemoving(null);
+      if (!confirmed) return;
+      try {
+        await deleteSchedule(id);
+      } catch (error) {
+        showAlert(t("agentHeartbeats.removeFailed"), toErrorMessage(error));
+      }
+    },
+    [deleteSchedule, t],
+  );
+  if (!connected || !host || (!unavailable && !count)) return null;
+  const editing = rows.find((row) => row.id === editingId);
   return (
-    <ComposerTrackPill
-      key={serverId + ":" + agentId}
-      segments={segments}
-      panelTitle={t("agentHeartbeats.title")}
-      testID="agent-heartbeats"
-    >
-      <div className="w-96 max-w-[calc(100vw-2rem)]">
-        {unavailable ? (
-          <div className="flex items-center gap-2 px-3 py-2 text-sm">
-            <span role="alert" className="min-w-0 flex-1">
-              {t("agentHeartbeats.loadFailed")}
-            </span>
-            <Button
-              type="button"
-              variant="outline"
-              size="xs"
-              disabled={query.isFetching}
-              onClick={retry}
-            >
-              {query.isFetching ? t("common.loading") : t("common.actions.retry")}
-            </Button>
-          </div>
-        ) : (
-          rows.map((row) => <HeartbeatRow key={row.id} heartbeat={row} />)
-        )}
-      </div>
-    </ComposerTrackPill>
+    <>
+      <ComposerTrackPill
+        segments={segments}
+        panelTitle={t("agentHeartbeats.title")}
+        testID="agent-heartbeats"
+      >
+        <div className="w-96 max-w-[calc(100vw-2rem)]">
+          {unavailable ? (
+            <div className="flex items-center gap-2 px-3 py-2 text-sm">
+              <span role="alert" className="min-w-0 flex-1">
+                {t("agentHeartbeats.loadFailed")}
+              </span>
+              <Button type="button" variant="outline" size="xs" disabled={fetching} onClick={retry}>
+                {fetching ? t("common.loading") : t("common.actions.retry")}
+              </Button>
+            </div>
+          ) : (
+            rows.map((row) => (
+              <HeartbeatRow
+                key={row.id}
+                heartbeat={row}
+                onEdit={setEditingId}
+                onRemove={remove}
+                disabled={isDeleting}
+              />
+            ))
+          )}
+        </div>
+      </ComposerTrackPill>
+      <ScheduleFormSheet
+        mode="edit"
+        serverId={serverId}
+        schedule={editing}
+        visible={!!editing}
+        onClose={close}
+      />
+    </>
   );
 }
 
-function HeartbeatRow({ heartbeat }: { heartbeat: ScheduleSummary }) {
+function HeartbeatRow({
+  heartbeat,
+  onEdit,
+  onRemove,
+  disabled,
+}: {
+  heartbeat: ScheduleSummary;
+  onEdit: (id: string) => void;
+  onRemove: (row: ScheduleSummary) => Promise<void>;
+  disabled: boolean;
+}) {
+  const remove = useCallback(() => void onRemove(heartbeat), [heartbeat, onRemove]);
+  const edit = useCallback(() => onEdit(heartbeat.id), [heartbeat.id, onEdit]);
   const { t, i18n } = useTranslation();
   const { prompt, cadence, nextRunAt, status } = heartbeat;
   const timing =
@@ -109,6 +176,14 @@ function HeartbeatRow({ heartbeat }: { heartbeat: ScheduleSummary }) {
             </time>
           </div>
         )}
+        <div className="mt-1 flex gap-2">
+          <Button type="button" variant="outline" size="xs" disabled={disabled} onClick={edit}>
+            {t("agentHeartbeats.edit")}
+          </Button>
+          <Button type="button" variant="outline" size="xs" disabled={disabled} onClick={remove}>
+            {t("agentHeartbeats.remove")}
+          </Button>
+        </div>
       </div>
     </ComposerTrackRow>
   );

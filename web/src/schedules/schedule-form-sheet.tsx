@@ -197,6 +197,7 @@ function OpenScheduleFormSheet({
   mode,
   schedule,
 }: ScheduleFormSheetProps & { onDismiss: () => void }): ReactElement {
+  const { t } = useTranslation();
   const { projects } = useProjects();
   const hostProfiles = useHosts();
   const hosts = useStoreWithEqualityFn(
@@ -242,10 +243,10 @@ function OpenScheduleFormSheet({
       (entry) => entry.serverId === (state.selectedServerId ?? serverId) && entry.id === agentId,
     );
     if (!agent) {
-      return "Agent unavailable";
+      return t("agentHeartbeats.unavailableAgent");
     }
-    return agent.title?.trim() || "Untitled agent";
-  }, [agents, schedule, serverId, state.selectedServerId]);
+    return agent.title?.trim() || t("agentHeartbeats.untitled");
+  }, [agents, schedule, serverId, state.selectedServerId, t]);
 
   const persistPreferences = useCallback(async () => {
     const provider = state.selectedProvider;
@@ -361,14 +362,16 @@ function OpenScheduleFormSheet({
     if (mode !== "edit") {
       return { title: "New schedule" };
     }
-    return { title: schedule?.target.type === "agent" ? "Edit heartbeat" : "Edit schedule" };
-  }, [mode, schedule?.target.type]);
+    return {
+      title: schedule?.target.type === "agent" ? t("agentHeartbeats.editTitle") : "Edit schedule",
+    };
+  }, [mode, schedule?.target.type, t]);
 
   const footer = useMemo(
     () => (
       <div className="flex flex-1 flex-row justify-end gap-2">
         <Button variant="secondary" onClick={onClose} disabled={isSubmitting}>
-          Cancel
+          {t("common.actions.cancel")}
         </Button>
         <Button
           variant="default"
@@ -377,11 +380,11 @@ function OpenScheduleFormSheet({
           disabled={isSubmitting || !canSubmit}
         >
           {isSubmitting ? <Spinner data-icon="inline-start" /> : null}
-          {mode === "edit" ? "Save changes" : "Create schedule"}
+          {mode === "edit" ? t("agentHeartbeats.save") : "Create schedule"}
         </Button>
       </div>
     ),
-    [canSubmit, handleSubmitPress, isSubmitting, mode, onClose],
+    [canSubmit, handleSubmitPress, isSubmitting, mode, onClose, t],
   );
 
   return (
@@ -444,7 +447,9 @@ function ScheduleFormFields({
           error={cadenceError ?? undefined}
         />
         {state.submitError ? (
-          <span className="text-xs leading-[normal] text-red-300">{state.submitError}</span>
+          <span role="alert" className="text-xs text-destructive">
+            {state.submitError}
+          </span>
         ) : null}
       </>
     );
@@ -832,9 +837,10 @@ function ScheduleIsolationField({
 }
 
 function ScheduleAgentTargetField({ label }: { label: string | null }): ReactElement {
+  const { t } = useTranslation();
   return (
     <Field>
-      <FieldLabel>Target</FieldLabel>
+      <FieldLabel>{t("agentHeartbeats.target")}</FieldLabel>
       <Input value={label ?? ""} readOnly data-testid="schedule-agent-target" />
     </Field>
   );

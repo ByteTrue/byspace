@@ -64,6 +64,225 @@ async function heartbeat({ workspace, agentId }: Conversation, prompt: string) {
   return result.schedule;
 }
 
+test("edit timing validates and saves only the current Heartbeat", async ({
+  page,
+  conversation,
+}) => {
+  const { connection } = conversation.workspace;
+  const current = await heartbeat(conversation, "Review blockers");
+  const before = await connection.fetchAgents({ scope: "active" });
+  await openConversation(page, conversation);
+  const pill = page.getByRole("button", { name: "1 Heartbeat", exact: true });
+  const edit = page.getByRole("button", { name: "Edit timing", exact: true });
+  const input = page.getByRole("textbox", { name: "Cron expression" });
+  const save = page.getByRole("button", { name: "Save changes", exact: true });
+  await pill.click();
+  await expect(edit).toBeVisible({ timeout: 3000 });
+  await edit.click();
+  await expect(input).toHaveValue("15 9 * * 1-5");
+  await input.fill("61 9 * * *");
+  await expect(save).toBeDisabled();
+  await input.fill("0 11 * * *");
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await pill.click();
+  await edit.click();
+  await expect(input).toHaveValue("15 9 * * 1-5");
+  await input.fill("30 10 * * *");
+  await save.click();
+  await expect(input).toBeHidden();
+  await pill.click();
+  await expect(page.getByRole("dialog")).toContainText("30 10 * * *", { timeout: 5000 });
+  const { schedules } = await connection.scheduleList();
+  expect(schedules).toMatchObject([
+    {
+      id: current.id,
+      prompt: current.prompt,
+      target: current.target,
+      cadence: { type: "cron", expression: "30 10 * * *", timezone: "Asia/Shanghai" },
+    },
+  ]);
+  expect(
+    (await connection.fetchAgents({ scope: "active" })).entries.map((entry) => entry.agent.id),
+  ).toEqual(before.entries.map((entry) => entry.agent.id));
+});
+
+// A missing ID rejects updates but deletion is idempotent, so fail that RPC at the wire.
+async function rejectFirstWrite(
+  page: Page,
+  { host }: Conversation,
+  type: "schedule/update" | "schedule/delete",
+  release?: Promise<void>,
+) {
+  let writes = 0;
+  await page.routeWebSocket(wsRoutePatternForPort(String(host.port)), (browser) => {
+    const server = browser.connectToServer();
+    browser.onMessage(async (frame) => {
+      if (typeof frame === "string" && frame.includes(type)) {
+        const request = JSON.parse(frame);
+        if (request.message?.type === type && ++writes === 1) {
+          await release;
+          if (type === "schedule/delete") {
+            browser.send(
+              JSON.stringify({
+                type: "session",
+                message: {
+                  type: "rpc_error",
+                  payload: {
+                    requestId: request.message.requestId,
+                    requestType: type,
+                    code: "schedule_request_failed",
+                    error: "Delete failed",
+                  },
+                },
+              }),
+            );
+            return;
+          }
+          request.message.scheduleId = "missing-heartbeat";
+          server.send(JSON.stringify(request));
+          return;
+        }
+      }
+      server.send(frame);
+    });
+  });
+  return () => writes;
+}
+
+test("remove a Heartbeat only after confirmation and retry a rejected deletion", async ({
+  page,
+  conversation,
+}) => {
+  const { connection } = conversation.workspace;
+  const current = await heartbeat(conversation, "Watch release notes");
+  const attempts = await rejectFirstWrite(page, conversation, "schedule/delete");
+  await openConversation(page, conversation);
+  const pill = page.getByRole("button", { name: "1 Heartbeat", exact: true });
+  const remove = page.getByRole("button", { name: "Remove", exact: true });
+  const confirmation = page.getByRole("alertdialog");
+  await pill.click();
+  await expect(remove).toBeVisible({ timeout: 3000 });
+  await remove.click();
+  await expect(confirmation).toContainText(current.prompt);
+  await confirmation.getByRole("button", { name: "Cancel" }).click();
+  await expect(confirmation).toBeHidden();
+  expect(attempts()).toBe(0);
+  expect((await connection.scheduleList()).schedules).toMatchObject([{ id: current.id }]);
+  await pill.click();
+  await remove.click();
+  await confirmation.getByRole("button", { name: "Remove" }).click();
+  await expect(page.getByText("Could not remove Heartbeat", { exact: true })).toBeVisible({
+    timeout: 5000,
+  });
+  await pill.click();
+  await remove.click();
+  await confirmation.getByRole("button", { name: "Remove" }).click();
+  await expect(pill).toBeHidden();
+  await expect.poll(async () => (await connection.scheduleList()).schedules).toEqual([]);
+  expect(attempts()).toBe(2);
+});
+
+test("rejected timing keeps the draft and a double click sends one update", async ({
+  page,
+  conversation,
+}) => {
+  const current = await heartbeat(conversation, "Check status");
+  const release = Promise.withResolvers<void>();
+  const writes = await rejectFirstWrite(page, conversation, "schedule/update", release.promise);
+  await openConversation(page, conversation);
+  await page.getByRole("button", { name: "1 Heartbeat", exact: true }).click();
+  await page.getByRole("button", { name: "Edit timing" }).click();
+  const input = page.getByRole("textbox", { name: "Cron expression" });
+  await input.fill("10 12 * * *");
+  const save = page.getByRole("button", { name: "Save changes" });
+  await save.dblclick();
+  try {
+    await expect(save).toBeDisabled();
+  } finally {
+    release.resolve();
+  }
+  const panel = page.getByRole("dialog");
+  await expect(panel.getByRole("alert")).toContainText("Schedule not found", { timeout: 5000 });
+  expect(writes()).toBe(1);
+  await expect(input).toHaveValue("10 12 * * *");
+  const { connection } = conversation.workspace;
+  expect((await connection.scheduleList()).schedules).toMatchObject([
+    { id: current.id, cadence: current.cadence },
+  ]);
+  await save.click();
+  await expect(panel).toBeHidden();
+  expect(writes()).toBe(2);
+  expect((await connection.scheduleList()).schedules).toMatchObject([
+    { id: current.id, cadence: { expression: "10 12 * * *" } },
+  ]);
+});
+
+test.describe("non-UTC device", () => {
+  test.use({ timezoneId: "America/New_York" });
+  test("editing a Heartbeat without an explicit zone preserves daemon UTC", async ({
+    page,
+    conversation,
+  }) => {
+    const { connection } = conversation.workspace;
+    const created = await connection.scheduleCreate({
+      prompt: "Default zone",
+      target: { type: "agent", agentId: conversation.agentId },
+      cadence: { type: "cron", expression: "15 9 * * 1-5" },
+      runOnCreate: false,
+    });
+    expect(created.error).toBeNull();
+    await openConversation(page, conversation);
+    await page.getByRole("button", { name: "1 Heartbeat", exact: true }).click();
+    await page.getByRole("button", { name: "Edit timing" }).click();
+    await page.getByRole("textbox", { name: "Cron expression" }).fill("30 10 * * *");
+    await expect(page.getByRole("dialog")).toContainText("10:30 UTC", { timeout: 2500 });
+    await page.getByRole("button", { name: "Save changes" }).click();
+    await expect(page.getByRole("dialog")).toBeHidden();
+    expect((await connection.scheduleList()).schedules).toMatchObject([
+      { id: created.schedule?.id, cadence: { expression: "30 10 * * *", timezone: "UTC" } },
+    ]);
+  });
+});
+
+test("a concurrent removal closes the stale editor without changing another Heartbeat", async ({
+  page,
+  conversation,
+}) => {
+  const { connection } = conversation.workspace;
+  const first = await heartbeat(conversation, "Removed elsewhere");
+  const second = await heartbeat(conversation, "Keep this one");
+  await openConversation(page, conversation);
+  await page.getByRole("button", { name: "2 Heartbeats" }).click();
+  const row = page.getByText(first.prompt, { exact: true }).locator("..");
+  await row.getByRole("button", { name: "Edit timing" }).click();
+  const input = page.getByRole("textbox", { name: "Cron expression" });
+  await input.fill("30 10 * * *");
+  expect((await connection.scheduleDelete({ id: first.id })).error).toBeNull();
+  await expect(input).toBeHidden({ timeout: 15000 });
+  await page.getByRole("button", { name: "1 Heartbeat", exact: true }).click();
+  await expect(page.getByRole("dialog")).toContainText(second.prompt);
+  expect((await connection.scheduleList()).schedules).toMatchObject([
+    { id: second.id, cadence: second.cadence },
+  ]);
+});
+
+test("a stale removal confirmation closes if another client removes its Heartbeat", async ({
+  page,
+  conversation,
+}) => {
+  const current = await heartbeat(conversation, "Review deployment");
+  await openConversation(page, conversation);
+  await page.getByRole("button", { name: "1 Heartbeat", exact: true }).click();
+  await page.getByRole("button", { name: "Remove", exact: true }).click();
+  const confirmation = page.getByRole("alertdialog");
+  await expect(confirmation).toContainText(current.prompt);
+  expect(
+    (await conversation.workspace.connection.scheduleDelete({ id: current.id })).error,
+  ).toBeNull();
+  await expect(confirmation).toBeHidden({ timeout: 15000 });
+  await expect(page.getByTestId("agent-heartbeats")).toBeHidden();
+});
+
 test("only this conversation's recurring prompts and next run appear", async ({
   page,
   conversation,
@@ -229,27 +448,35 @@ test("reconnecting refreshes changes missed while offline", async ({ page, conve
   const pill = page.getByRole("button", { name: "1 Heartbeat", exact: true });
   await pill.click();
   await expect(page.getByRole("dialog")).toContainText("Before reconnect");
+  await page.getByRole("button", { name: "Edit timing" }).click();
+  const input = page.getByRole("textbox", { name: "Cron expression" });
+  await input.fill("30 10 * * *");
   offline = true;
   await (await socket.promise).close({ code: 1012 });
   await expect(pill).toBeHidden();
-  const updated = await workspace.connection.scheduleUpdate({ id, prompt: "After reconnect" });
+  await expect(input).toBeHidden();
+  const updated = await workspace.connection.scheduleUpdate({
+    id,
+    prompt: "After reconnect",
+    cadence: { type: "cron", expression: "40 11 * * *" },
+  });
   expect(updated.error).toBeNull();
   offline = false;
   await pill.click({ timeout: 30000 });
   await expect(page.getByRole("dialog")).toContainText("After reconnect", { timeout: 5000 });
+  await page.getByRole("button", { name: "Edit timing" }).click();
+  await expect(input).toHaveValue("40 11 * * *");
 });
 
 for (const locale of ["en", "zh-CN"]) {
   test.describe(locale, () => {
     test.use({ locale, hasTouch: true });
-    test("localized timing fits desktop and narrow screens", async ({
-      page,
-      conversation,
-    }, info) => {
-      await heartbeat(conversation, "Check release blockers");
-      await heartbeat(conversation, "Review deployment status");
-      await openConversation(page, conversation);
-      for (const width of [1280, 320]) {
+    for (const width of [1280, 320]) {
+      test(`localized timing and removal at ${width}px`, async ({ page, conversation }, info) => {
+        await heartbeat(conversation, "Check release blockers");
+        await heartbeat(conversation, "Review deployment status");
+        await openConversation(page, conversation);
+
         await page.setViewportSize({ width, height: 720 });
         const label = locale === "en" ? "2 Heartbeats" : "2 个心跳";
         await page.getByRole("button", { name: label, exact: true }).tap({ timeout: 10000 });
@@ -257,10 +484,52 @@ for (const locale of ["en", "zh-CN"]) {
         await expect(panel).toContainText(locale === "en" ? "Next run" : "下次运行");
         await expect(panel.locator("time")).toHaveCount(2);
         await expect(panel).toBeInViewport({ ratio: 1 });
-        await page.screenshot({ path: info.outputPath(locale + "-" + width + ".png") });
-        await page.keyboard.press("Escape");
+        await page.screenshot({
+          path: info.outputPath(locale + "-" + width + ".png"),
+          animations: "disabled",
+        });
+        const english = locale === "en";
+        await panel
+          .getByRole("button", { name: english ? "Edit timing" : "编辑时间" })
+          .first()
+          .tap();
+        const input = page.getByRole("textbox", {
+          name: english ? "Cron expression" : "Cron 表达式",
+        });
+        await expect(input).toHaveValue("15 9 * * 1-5", { timeout: 3000 });
+        await expect(panel).toContainText(english ? "Edit Heartbeat" : "编辑心跳", {
+          timeout: 3000,
+        });
+        await expect(panel).toContainText(english ? "Custom cron" : "自定义 Cron");
+        const save = panel.getByRole("button", { name: english ? "Save changes" : "保存更改" });
+        await expect(save).toBeInViewport({ ratio: 1 });
+        await page.screenshot({
+          path: info.outputPath(locale + "-" + width + "-edit.png"),
+          animations: "disabled",
+        });
+        await input.fill("45 10 * * *");
+        await save.tap();
         await expect(panel).toBeHidden();
-      }
-    });
+        await page.getByRole("button", { name: label, exact: true }).tap();
+        const remove = english ? "Remove" : "移除";
+        await expect(panel).toContainText("45 10 * * *");
+        await panel.getByRole("button", { name: remove }).first().tap();
+        const confirmation = page.getByRole("alertdialog");
+        await expect(confirmation.getByRole("button", { name: remove })).toBeInViewport({
+          ratio: 1,
+        });
+        await page.screenshot({
+          path: info.outputPath(locale + "-" + width + "-remove.png"),
+          animations: "disabled",
+        });
+        await confirmation.getByRole("button", { name: remove }).tap();
+        await expect(confirmation).toBeHidden();
+        await expect
+          .poll(
+            async () => (await conversation.workspace.connection.scheduleList()).schedules.length,
+          )
+          .toBe(1);
+      });
+    }
   });
 }

@@ -606,6 +606,16 @@ function updateDerivedState(input: {
   return { ...nextState, disclosure, canSubmit: resolveCanSubmit({ ...nextState, disclosure }) };
 }
 
+function initialFormCadence(snapshot: ScheduleFormSnapshot) {
+  return normalizeScheduleFormCadence(
+    snapshot.schedule?.cadence ?? DEFAULT_CADENCE,
+    // The daemon runs an unzoned Heartbeat in UTC, regardless of the editing device.
+    snapshot.schedule?.target.type === "agent" && snapshot.schedule.cadence.type === "cron"
+      ? "UTC"
+      : (snapshot.defaults.timezone ?? DEFAULT_TIMEZONE),
+  );
+}
+
 function buildInitialState(snapshot: ScheduleFormSnapshot): ScheduleFormState {
   const selectedServerId = resolveInitialServerId(snapshot);
   const config = newAgentConfig(snapshot.schedule);
@@ -621,10 +631,7 @@ function buildInitialState(snapshot: ScheduleFormSnapshot): ScheduleFormState {
     selectedServerId,
     workingDir,
   });
-  const initialCadence = normalizeScheduleFormCadence(
-    snapshot.schedule?.cadence ?? DEFAULT_CADENCE,
-    snapshot.defaults.timezone ?? DEFAULT_TIMEZONE,
-  );
+  const initialCadence = initialFormCadence(snapshot);
   const initialModel = config?.model ?? "";
   const initialMode = config?.modeId ?? "";
   const initialThinking = config?.thinkingOptionId ?? "";

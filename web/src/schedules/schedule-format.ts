@@ -1,3 +1,4 @@
+import { i18n } from "@/i18n/i18next";
 import type { ScheduleCadence, ScheduleSummary } from "@/protocol/schedule/types";
 import { validateCronExpression } from "@/protocol/schedule/cron-expression";
 
@@ -13,16 +14,6 @@ const UNIT_MS: Record<IntervalUnit, number> = {
   hours: MS_PER_HOUR,
   days: MS_PER_DAY,
 };
-
-const DAY_NAMES = [
-  "Sunday",
-  "Monday",
-  "Tuesday",
-  "Wednesday",
-  "Thursday",
-  "Friday",
-  "Saturday",
-] as const;
 
 export function isNewAgentSchedule(schedule: ScheduleSummary): boolean {
   return schedule.target.type === "new-agent";
@@ -111,7 +102,7 @@ export function describeCron(cadence: CronCadence): string | null {
   const isWildcardDom = dayOfMonth === "*";
 
   if (minute === "*" && hour === "*" && isWildcardMonth && isWildcardDom && dayOfWeek === "*") {
-    return "Every minute";
+    return i18n.t("agentHeartbeats.minute");
   }
 
   if (!isLiteralMinute || !isWildcardMonth || !isWildcardDom) {
@@ -123,7 +114,9 @@ export function describeCron(cadence: CronCadence): string | null {
     if (dayOfWeek !== "*") {
       return null;
     }
-    return minuteNum === 0 ? "Every hour" : `Every hour at :${pad2(minuteNum)}`;
+    return minuteNum === 0
+      ? i18n.t("agentHeartbeats.hour")
+      : i18n.t("agentHeartbeats.hourAt", { minute: pad2(minuteNum) });
   }
 
   if (!/^\d+$/.test(hour)) {
@@ -132,22 +125,26 @@ export function describeCron(cadence: CronCadence): string | null {
   const time = `${pad2(Number.parseInt(hour, 10))}:${pad2(minuteNum)}`;
   const timezone = cadence.timezone ?? "UTC";
   const dayLabel = describeCronDay(dayOfWeek);
-  return dayLabel ? `${dayLabel} at ${time} ${timezone}` : null;
+  return dayLabel ? i18n.t("agentHeartbeats.dayAt", { day: dayLabel, time, timezone }) : null;
 }
 
 function describeCronDay(dayOfWeek: string): string | null {
   if (dayOfWeek === "*") {
-    return "Daily";
+    return i18n.t("agentHeartbeats.daily");
   }
   if (dayOfWeek === "1-5") {
-    return "Weekdays";
+    return i18n.t("agentHeartbeats.weekdays");
   }
   if (dayOfWeek === "0,6" || dayOfWeek === "6,0") {
-    return "Weekends";
+    return i18n.t("agentHeartbeats.weekends");
   }
-  if (/^\d$/.test(dayOfWeek)) {
-    const day = DAY_NAMES[Number.parseInt(dayOfWeek, 10)];
-    return day ? `${day}s` : null;
+  if (/^[0-6]$/.test(dayOfWeek)) {
+    // 2023-01-01 is Sunday, cron weekday zero.
+    const day = new Date(Date.UTC(2023, 0, 1 + Number(dayOfWeek))).toLocaleDateString(
+      i18n.language,
+      { weekday: "long", timeZone: "UTC" },
+    );
+    return i18n.t("agentHeartbeats.weekly", { day });
   }
   return null;
 }
