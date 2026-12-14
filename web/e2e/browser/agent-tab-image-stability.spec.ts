@@ -1,4 +1,4 @@
-import { mkdir, rmdir, unlink } from "node:fs/promises";
+import { copyFile, mkdir, rmdir, unlink } from "node:fs/promises";
 import path from "node:path";
 import { closeWorkspaceAgentTab } from "../support/helpers/archive-tab";
 import { daemonWsRoutePattern } from "../support/helpers/daemon-port";
@@ -116,6 +116,71 @@ test("opens a timeline image in a zoomable lightbox", async ({
   await page.keyboard.press("Escape");
   await expect(lightboxImage).toHaveCount(0);
   await expectAgentReadyToInterrupt(page);
+});
+
+async function readableBlobBytes(url: string) {
+  try {
+    const response = await fetch(url);
+    const blob = await response.blob();
+    return blob.size;
+  } catch (error) {
+    if (!(error instanceof TypeError)) throw error;
+    return 0;
+  }
+}
+
+test("inactive preview URLs release old blobs without invalidating an open lightbox", async ({
+  imageWorkspace: workspace,
+  page,
+}, testInfo) => {
+  test.setTimeout(180_000);
+  // Keep every image mounted together until closing the tab, independent of virtualization.
+  await page.setViewportSize({ width: 1100, height: 5400 });
+  const image = await createNearTenMegabyteAssistantPng(workspace, {
+    alt: "Screenshot 0",
+    fileName: "screenshot-0.png",
+  });
+  const imageAgent = await createSettledMockAgent(workspace, "Large screenshots");
+  const otherAgent = await createSettledMockAgent(workspace, "Keep workspace open");
+  await emitSettledAssistantImage(workspace.connection, imageAgent, image);
+  await openExistingImageAgentTabs(page, { imageAgent, otherAgent });
+  await expectAssistantImageRendered(page, image);
+  await page.getByRole("button", { name: "Open image attachment" }).click();
+  const lightbox = page.getByTestId("attachment-lightbox-image");
+  await expect(lightbox).toBeVisible();
+  const first = await lightbox.evaluate((img: HTMLImageElement) => img.src);
+  const previews = page.getByTestId("agent-chat-scroll").locator('img[src^="blob:"]');
+  for (let i = 1; i < 7; i++) {
+    const relativePath = `screenshot-${i}.png`;
+    await copyFile(
+      path.join(workspace.repoPath, image.relativePath),
+      path.join(workspace.repoPath, relativePath),
+    );
+    await emitSettledAssistantImage(workspace.connection, imageAgent, {
+      ...image,
+      alt: `Screenshot ${i}`,
+      relativePath,
+    });
+    await expect(previews).toHaveCount(i + 1);
+  }
+  const urls = await previews.evaluateAll((images: HTMLImageElement[]) =>
+    images.map((img) => img.src),
+  );
+  expect(new Set(urls).size).toBe(7);
+  await expect(lightbox).toHaveAttribute("src", first);
+  expect(urls[0]).toBe(first);
+  expect(await page.evaluate(readableBlobBytes, first)).toBe(image.size);
+  await page.keyboard.press("Escape");
+  await closeWorkspaceAgentTab(page, imageAgent.id);
+  await expect(previews).toHaveCount(0);
+  const sizes: number[] = [];
+  for (const url of urls) sizes.push(await page.evaluate(readableBlobBytes, url));
+  const metrics = { sizes, retainedBytes: sizes.reduce((sum, size) => sum + size, 0) };
+  await testInfo.attach("preview-blob-bytes", {
+    body: JSON.stringify(metrics),
+    contentType: "application/json",
+  });
+  expect(sizes, JSON.stringify(metrics)).toEqual([0, ...Array(6).fill(image.size)]);
 });
 
 test("reloading a timeline anchors near-tail assistant image growth", async ({

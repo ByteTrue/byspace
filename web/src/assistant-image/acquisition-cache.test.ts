@@ -10,6 +10,16 @@ import {
   createAssistantImageOccurrenceKey,
 } from "./acquisition-cache";
 
+function previewCache(limit: number) {
+  const released: string[] = [];
+  const cache = createAssistantImageAcquisitionCache<string>({
+    capacity: 4,
+    inactiveBytes: { limit, sizeOf: (value) => value.length },
+    onRetain: (value) => () => released.push(value),
+  });
+  return { cache, released };
+}
+
 describe("assistant image acquisition cache", () => {
   it("evicts a rejected acquisition so the next request can retry", async () => {
     const cache = createAssistantImageAcquisitionCache<string>({ capacity: 2 });
@@ -165,6 +175,73 @@ describe("assistant image acquisition cache", () => {
       size: 1,
     });
     second.release();
+  });
+
+  it("evicts the least recently used inactive URL by bytes and reuses the rest", async () => {
+    const { cache, released } = previewCache(6);
+    const first = cache.acquireRetained("first", async () => "abc");
+    const second = cache.acquireRetained("second", async () => "def");
+    await Promise.all([first.promise, second.promise]);
+    first.release();
+    second.release();
+    const remount = cache.acquireRetained("first", async () => "new");
+    expect(remount.value).toBe("abc");
+    remount.release();
+
+    const third = cache.acquireRetained("third", async () => "g");
+    await third.promise;
+    expect(released).toEqual([]);
+    third.release();
+    expect(released).toEqual(["def"]);
+    expect(cache.peek("first")).toBe("abc");
+    expect(cache.peek("third")).toBe("g");
+  });
+
+  it("drops an oversized URL only on the last release without flushing smaller previews", async () => {
+    const { cache, released } = previewCache(3);
+    await cache.acquire("small", async () => "abc");
+    const first = cache.acquireRetained("large", async () => "large");
+    const shared = cache.acquireRetained("large", async () => "other");
+    expect(shared.promise).toBe(first.promise);
+    await shared.promise;
+    first.release();
+    first.release();
+    expect(released).toEqual([]);
+    expect(cache.peek("large")).toBe("large");
+    shared.release();
+    shared.release();
+    expect(released).toEqual(["large"]);
+    expect(cache.peek("small")).toBe("abc");
+    expect(cache.peek("large")).toBeUndefined();
+  });
+
+  it("budgets shared URLs that resolve after every subscriber leaves", async () => {
+    const { cache, released } = previewCache(3);
+    await cache.acquire("old", async () => "abc");
+    const pending = Promise.withResolvers<string>();
+    const first = cache.acquireRetained("pending", () => pending.promise);
+    const second = cache.acquireRetained("pending", async () => "duplicate");
+    first.release();
+    second.release();
+    expect(released).toEqual([]);
+    pending.resolve("def");
+    await Promise.all([first.promise, second.promise]);
+    expect(released).toEqual(["abc"]);
+    expect(cache.peek("pending")).toBe("def");
+  });
+
+  it("keeps a pending acquisition joinable when other URLs exceed the byte budget", async () => {
+    const { cache } = previewCache(3);
+    const pending = Promise.withResolvers<string>();
+    const first = cache.acquireRetained("pending", () => pending.promise);
+    first.release();
+    await cache.acquire("old", async () => "abc");
+    await cache.acquire("next", async () => "def");
+    const remount = cache.acquireRetained("pending", async () => "duplicate");
+    pending.resolve("ghi");
+    await expect(remount.promise).resolves.toBe("ghi");
+    expect(cache.peek("next")).toBe("def");
+    remount.release();
   });
 
   it("protects every actively consumed attachment from garbage collection past capacity", async () => {

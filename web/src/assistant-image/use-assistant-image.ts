@@ -122,6 +122,10 @@ interface CachedPreviewUrl {
 
 const previewUrlCache = createAssistantImageAcquisitionCache<CachedPreviewUrl>({
   capacity: 500,
+  inactiveBytes: {
+    limit: 64 * 1024 * 1024,
+    sizeOf: ({ attachment }) => attachment.byteSize ?? Infinity,
+  },
   onRetain:
     ({ attachment, uri }) =>
     () => {

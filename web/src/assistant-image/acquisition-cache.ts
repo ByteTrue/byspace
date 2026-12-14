@@ -47,6 +47,7 @@ export function createAssistantImageFileAcquisitionKey(input: {
 
 export function createAssistantImageAcquisitionCache<T>(input: {
   capacity: number;
+  inactiveBytes?: { limit: number; sizeOf: (value: T) => number };
   onRetain?: (value: T) => () => void;
 }): AssistantImageAcquisitionCache<T> {
   if (!Number.isInteger(input.capacity) || input.capacity < 1) {
@@ -58,6 +59,7 @@ export function createAssistantImageAcquisitionCache<T>(input: {
     value?: T;
     release: (() => void) | null;
     activeConsumers: number;
+    byteSize: number;
   }
   const entries = new Map<string, CacheEntry>();
 
@@ -69,22 +71,25 @@ export function createAssistantImageAcquisitionCache<T>(input: {
     entry.release = null;
   };
 
-  const enforceCapacity = () => {
-    while (entries.size > input.capacity) {
-      let evicted = false;
+  function enforceCapacity() {
+    const limit = input.inactiveBytes?.limit ?? Infinity;
+    let bytes = 0;
+    if (input.inactiveBytes) {
       for (const [key, entry] of entries) {
-        if (entry.activeConsumers > 0) {
-          continue;
-        }
-        evict(key, entry);
-        evicted = true;
-        break;
-      }
-      if (!evicted) {
-        return;
+        if (entry.activeConsumers) continue;
+        if (entry.byteSize > limit) evict(key, entry);
+        else bytes += entry.byteSize;
       }
     }
-  };
+    for (const [key, entry] of entries) {
+      const overCount = entries.size > input.capacity;
+      if (!overCount && bytes <= limit) break;
+      if (entry.activeConsumers) continue;
+      if (!overCount && !entry.byteSize) continue;
+      evict(key, entry);
+      bytes -= entry.byteSize;
+    }
+  }
 
   const acquireEntry = (key: string, locate: () => Promise<T>, retain: boolean): CacheEntry => {
     const cached = entries.get(key);
@@ -102,9 +107,10 @@ export function createAssistantImageAcquisitionCache<T>(input: {
       resolved: false,
       release: null,
       activeConsumers: retain ? 1 : 0,
+      byteSize: 0,
     };
     entries.set(key, entry);
-    enforceCapacity();
+    if (entries.size > input.capacity) enforceCapacity();
     void (async () => {
       try {
         const value = await pending;
@@ -113,6 +119,9 @@ export function createAssistantImageAcquisitionCache<T>(input: {
           entry.value = value;
           entry.resolved = true;
           entry.release = release;
+          entry.byteSize = input.inactiveBytes?.sizeOf(value) ?? 0;
+          // The last subscriber may have left while the URL was being created.
+          if (!entry.activeConsumers) enforceCapacity();
         } else {
           release?.();
         }
@@ -138,8 +147,8 @@ export function createAssistantImageAcquisitionCache<T>(input: {
             return;
           }
           released = true;
-          entry.activeConsumers = Math.max(0, entry.activeConsumers - 1);
-          enforceCapacity();
+          entry.activeConsumers--;
+          if (!entry.activeConsumers) enforceCapacity();
         },
       };
     },
