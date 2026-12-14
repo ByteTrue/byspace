@@ -1765,6 +1765,15 @@ export const zhCN: TranslationResources = {
       killed: "已终止",
     },
   },
+  agentHeartbeats: {
+    unavailable: "心跳不可用",
+    loadFailed: "无法加载心跳",
+    title: "心跳",
+    one: "1 个心跳",
+    many: "{{count}} 个心跳",
+    nextRun: "下次运行",
+    paused: "已暂停",
+  },
   subagents: {
     title: "Subagent",
     pillLabelOne: "1 个 subagent",

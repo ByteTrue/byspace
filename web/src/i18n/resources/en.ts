@@ -1796,6 +1796,15 @@ export const en = {
       killed: "Killed",
     },
   },
+  agentHeartbeats: {
+    title: "Heartbeats",
+    unavailable: "Heartbeats unavailable",
+    loadFailed: "Could not load Heartbeats",
+    one: "1 Heartbeat",
+    many: "{{count}} Heartbeats",
+    nextRun: "Next run",
+    paused: "Paused",
+  },
   subagents: {
     title: "Subagents",
     pillLabelOne: "1 subagent",
