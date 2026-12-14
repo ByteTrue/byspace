@@ -604,6 +604,56 @@ test("gap recovery supersedes completed catch-up and pages through the current t
   ]);
 });
 
+test.each([
+  { seq: 1796, hasNewer: true },
+  { seq: 1836, hasNewer: false },
+])("backs off from an unadvanced after page ending at $seq", async ({ seq, hasNewer }) => {
+  const world = new TimelineWorld();
+  const cursor = { epoch: "epoch-agent-a", endSeq: 1796 };
+  world.cursors.set("agent-a", cursor);
+  world.sync.setConnected(true);
+  world.sync.replaceVisibleAgentIds("workspace", ["agent-a"]);
+  (await world.nextMembership()).succeed();
+  const snapshot = await world.nextFetch("agent-a");
+  // A sparse page is rejected by the reducer, which asks for the same gap again.
+  if (seq > cursor.endSeq) world.sync.recoverGap("agent-a", cursor);
+  snapshot.respond({ hasNewer, seq });
+  await vi.waitFor(() => expect(world.sync.getAgentTimelineStatus("agent-a")).toBe("error"));
+  world.sync.recoverGap("agent-a", cursor);
+  world.expectNoPendingFetch();
+  (await world.nextRetry())();
+  const retry = await world.nextFetch("agent-a");
+  expect(retry.request).toEqual(snapshot.request);
+  world.cursors.set("agent-a", { ...cursor, endSeq: 1836 });
+  retry.respond({ hasNewer: false, seq: 1836 });
+  await vi.waitFor(() => expect(world.sync.getAgentTimelineStatus("agent-a")).toBe("ready"));
+  world.expectNoPendingFetch();
+});
+
+test("a live gap during reconnect stays pending until the post-snapshot rows arrive", async () => {
+  const world = new TimelineWorld();
+  const cursor = { epoch: "epoch-agent-a", endSeq: 1796 };
+  world.cursors.set("agent-a", cursor);
+  world.sync.setConnected(true);
+  world.sync.replaceVisibleAgentIds("workspace", ["agent-a"]);
+  (await world.nextMembership()).succeed();
+  const snapshot = await world.nextFetch("agent-a");
+
+  // A live tool and assistant arrive after the snapshot was taken, with a missing row.
+  world.sync.recoverGap("agent-a", cursor);
+  world.sync.recoverGap("agent-a", cursor);
+  world.expectNoPendingFetch();
+  world.cursors.set("agent-a", { ...cursor, endSeq: 1797 });
+  snapshot.respond({ hasNewer: false, seq: 1797 });
+  await vi.waitFor(() => expect(world.pendingFetchCount).toBe(1));
+  expect(world.sync.getAgentTimelineStatus("agent-a")).toBe("pending");
+  const recovery = await world.nextFetch("agent-a");
+  expect(recovery.request).toMatchObject({ direction: "after", cursor: { seq: 1797 } });
+  recovery.respond({ hasNewer: false, seq: 1836 });
+  await vi.waitFor(() => expect(world.sync.getAgentTimelineStatus("agent-a")).toBe("ready"));
+  world.expectNoPendingFetch();
+});
+
 test("repeated recovery for the same running gap reuses the in-flight fetch", async () => {
   const world = new TimelineWorld();
   world.sync.setConnected(true);
