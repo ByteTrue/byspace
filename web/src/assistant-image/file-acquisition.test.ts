@@ -11,7 +11,9 @@ import {
 class MemoryFileAcquisitionPort implements AssistantImageFileAcquisitionPort {
   readonly reads: ImageReadInput[] = [];
   readonly available = new Set<string>();
-  readonly digest = "a".repeat(64);
+  digest = "a".repeat(64);
+  bytes = new Uint8Array([1, 2, 3, 4]);
+  readonly persisted: Uint8Array[] = [];
   evictOnValidation = false;
   blocked?: Promise<void>;
 
@@ -20,24 +22,26 @@ class MemoryFileAcquisitionPort implements AssistantImageFileAcquisitionPort {
   }
 
   async readFile(input: ImageReadInput): Promise<ImageReadResult> {
+    const { digest, bytes } = this;
     this.reads.push(input);
     if (this.blocked) await this.blocked;
-    if (input.ifImageDigest === this.digest) {
+    if (input.ifImageDigest === digest) {
       if (this.evictOnValidation) this.available.clear();
-      return { kind: "unchanged", imageDigest: this.digest };
+      return { kind: "unchanged", imageDigest: digest };
     }
     return {
       kind: "image",
       path: input.path,
-      imageDigest: this.digest,
+      imageDigest: digest,
       mime: "image/png",
       size: 4,
       modifiedAt: "1",
-      bytes: new Uint8Array([1, 2, 3, 4]),
+      bytes,
     };
   }
 
   async persist(input: ImagePreviewInput) {
+    this.persisted.push(input.bytes);
     this.available.add(input.id);
     return {
       id: input.id,
@@ -118,6 +122,91 @@ describe("assistant image file acquisition", () => {
     expect(port.reads).toHaveLength(1);
     await locate("agent:c");
     expect(port.reads).toHaveLength(2);
+  });
+
+  it("remounts the same occurrence with current bytes before an abandoned reply arrives", async () => {
+    const port = new MemoryFileAcquisitionPort();
+    const held = Promise.withResolvers<void>();
+    port.blocked = held.promise;
+    const acquisition = createAssistantImageFileAcquisition({
+      port,
+      serverId: "rewritten",
+      resolution: { kind: "file_rpc", cwd: "/work", path: "preview.png" },
+      occurrenceKey: "same-message",
+      unavailableMessage: "Image unavailable",
+    })!;
+    const controller = new AbortController();
+    const old = Promise.allSettled([acquisition.locate({ signal: controller.signal })]);
+    controller.abort();
+    port.digest = "b".repeat(64);
+    port.bytes = new Uint8Array([4, 3, 2, 1]);
+    port.blocked = undefined;
+    const current = acquisition.locate();
+    expect(port.reads).toHaveLength(2);
+    const replacement = await current;
+    held.resolve();
+    await old;
+    expect(port.persisted).toEqual([port.bytes]);
+    expect(await acquisition.locate()).toEqual(replacement);
+    expect(port.reads.at(-1)?.ifImageDigest).toBe(port.digest);
+  });
+
+  it("keeps a replacement shared when the old read settles and one new consumer leaves", async () => {
+    const port = new MemoryFileAcquisitionPort();
+    const old = Promise.withResolvers<void>();
+    const fresh = Promise.withResolvers<void>();
+    const acquisition = createAssistantImageFileAcquisition({
+      port,
+      serverId: "overlapping",
+      resolution: { kind: "file_rpc", cwd: "/work", path: "preview.png" },
+      occurrenceKey: "same-message",
+      unavailableMessage: "Image unavailable",
+    })!;
+    port.blocked = old.promise;
+    const original = new AbortController();
+    const abandoned = Promise.allSettled([acquisition.locate({ signal: original.signal })]);
+    original.abort();
+    port.blocked = fresh.promise;
+    const transient = new AbortController();
+    const first = acquisition.locate({ signal: transient.signal });
+    const survivor = acquisition.locate();
+    transient.abort();
+    old.resolve();
+    await abandoned;
+    const later = acquisition.locate();
+    fresh.resolve();
+    await Promise.allSettled([first]);
+    expect(await later).toEqual(await survivor);
+    expect(port.reads).toHaveLength(2);
+    expect(port.persisted).toEqual([port.bytes]);
+  });
+
+  it("counts abandoned RPCs toward the Host limit until a slot actually frees up", async () => {
+    const port = new MemoryFileAcquisitionPort();
+    const held = Promise.withResolvers<void>();
+    port.blocked = held.promise;
+    const acquisition = createAssistantImageFileAcquisition({
+      port,
+      serverId: "abandoned",
+      resolution: { kind: "file_rpc", cwd: "/work", path: "preview.png" },
+      occurrenceKey: "same-message",
+      unavailableMessage: "Image unavailable",
+    })!;
+    const abandoned = Promise.allSettled(
+      Array.from({ length: 3 }, () => {
+        const controller = new AbortController();
+        const pending = acquisition.locate({ signal: controller.signal });
+        controller.abort();
+        return pending;
+      }),
+    );
+    const remount = acquisition.locate();
+    expect(port.reads).toHaveLength(3);
+    held.resolve();
+    await abandoned;
+    await expect(remount).resolves.toMatchObject({ fileName: "preview.png" });
+    expect(port.reads).toHaveLength(4);
+    expect(port.persisted).toEqual([port.bytes]);
   });
 
   it("drops abandoned queued images but still reads for surviving consumers and remounts", async () => {

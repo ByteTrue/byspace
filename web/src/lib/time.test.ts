@@ -3,6 +3,7 @@ import {
   describeCompactTimeAgo,
   formatCompactTimeAgo,
   formatDuration,
+  formatLocalizedTimeAgo,
   formatMessageTimestamp,
   formatTimeAgo,
 } from "./time";
@@ -19,6 +20,27 @@ describe("formatTimeAgo", () => {
     ["2026-01-15T12:00:00.000Z", "Jan 15"],
   ])("formats %s as %s", (date, expected) => {
     expect(formatTimeAgo(new Date(date), now)).toBe(expected);
+  });
+});
+
+describe("localized activity", () => {
+  const now = new Date(2026, 6, 16, 12);
+
+  it.each([
+    [9_999, "just now", "刚刚"],
+    [10_000, "10s ago", "10秒钟前"],
+    [59_999, "59s ago", "59秒钟前"],
+    [60_000, "1m ago", "1分钟前"],
+    [3_599_999, "59m ago", "59分钟前"],
+    [3_600_000, "1h ago", "1小时前"],
+    [86_399_999, "23h ago", "23小时前"],
+    [86_400_000, "1d ago", "1天前"],
+    [604_799_999, "6d ago", "6天前"],
+    [604_800_000, "Jul 9", "7月9日"],
+  ] as const)("uses the same prose boundary at %i ms in both languages", (age, en, zh) => {
+    const date = new Date(now.getTime() - age);
+    expect(formatTimeAgo(date, now)).toBe(en);
+    expect(formatLocalizedTimeAgo({ date, now, language: "zh-CN", justNow: "刚刚" })).toBe(zh);
   });
 });
 

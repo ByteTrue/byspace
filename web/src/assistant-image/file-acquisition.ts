@@ -29,8 +29,15 @@ export interface AssistantImageAcquisition {
 
 const MAX_READS_PER_HOST = 3;
 
+interface ActiveRead {
+  key: string;
+  consumers: number;
+  controller: AbortController;
+  promise: Promise<AttachmentMetadata>;
+}
+
 interface HostReads {
-  active: Map<string, Promise<AttachmentMetadata>>;
+  active: Set<ActiveRead>;
   waiting: Map<string, Set<() => void>>;
 }
 
@@ -50,6 +57,17 @@ interface FileRead extends FileAcquisitionInput {
   signal?: AbortSignal;
 }
 
+function subscribe(read: ActiveRead, signal: AbortSignal | undefined): Promise<AttachmentMetadata> {
+  read.consumers++;
+  if (!signal) return read.promise;
+  function leave() {
+    read.consumers--;
+    if (!read.consumers) read.controller.abort();
+  }
+  signal.addEventListener("abort", leave, { once: true });
+  return read.promise.finally(() => signal.removeEventListener("abort", leave));
+}
+
 function readImage(input: FileRead): Promise<AttachmentMetadata> {
   const {
     port,
@@ -61,15 +79,17 @@ function readImage(input: FileRead): Promise<AttachmentMetadata> {
   const host = serverId ?? port;
   let reads = readsByHost.get(host);
   if (!reads) {
-    reads = { active: new Map(), waiting: new Map() };
+    reads = { active: new Set(), waiting: new Map() };
     readsByHost.set(host, reads);
   }
   // A backslash can be part of a POSIX filename, not a path separator.
   const literal = cwd.startsWith("/") && (cwd.includes("\\") || path.includes("\\"));
   const resolved = literal ? null : resolveWorkspaceFilePaths({ workspaceRoot: cwd, path });
   const key = JSON.stringify([serverId, cwd, resolved?.absolutePath ?? path]);
-  const pending = reads.active.get(key);
-  if (pending) return pending;
+  // An abandoned RPC still occupies a Host slot until it settles, but cannot be joined.
+  for (const read of reads.active) {
+    if (read.key === key && read.consumers > 0) return subscribe(read, signal);
+  }
   if (reads.active.size === MAX_READS_PER_HOST) {
     const { waiting } = reads;
     const consumers = waiting.get(key) ?? new Set<() => void>();
@@ -89,8 +109,9 @@ function readImage(input: FileRead): Promise<AttachmentMetadata> {
     });
   }
 
-  const transfer = transferImage(input, key).finally(() => {
-    reads.active.delete(key);
+  const controller = new AbortController();
+  const promise = transferImage({ ...input, key, signal: controller.signal }).finally(() => {
+    reads.active.delete(read);
     // Hand one slot to the oldest file; all remaining consumers join its new transfer.
     const next = reads.waiting.entries().next().value;
     if (next) {
@@ -99,28 +120,41 @@ function readImage(input: FileRead): Promise<AttachmentMetadata> {
     }
     if (!reads.active.size) readsByHost.delete(host);
   });
-  reads.active.set(key, transfer);
-  return transfer;
+  const read = { key, consumers: 0, controller, promise };
+  reads.active.add(read);
+  return subscribe(read, signal);
 }
 
-async function transferImage(input: FileRead, key: string) {
+interface ImageTransfer extends FileRead {
+  key: string;
+  signal: AbortSignal;
+}
+
+async function transferImage(input: ImageTransfer) {
   const {
     port,
     serverId,
+    key,
+    signal,
     occurrenceKey,
     unavailableMessage,
     resolution: { cwd, path },
   } = input;
   const cached = serverId && cachedFilePreview(key);
   const candidate = cached && (await port.hasBytes(cached.attachment)) ? cached : null;
+  signal.throwIfAborted();
   let file = await port.readFile({ cwd, path, ifImageDigest: candidate?.digest });
+  signal.throwIfAborted();
   if (file.kind === "unchanged" && candidate?.digest === file.imageDigest) {
     // Storage can be collected by another tab while the request is in flight.
-    if (await port.hasBytes(candidate.attachment)) {
+    const available = await port.hasBytes(candidate.attachment);
+    signal.throwIfAborted();
+    if (available) {
       rememberFilePreview(candidate);
       return candidate.attachment;
     }
     file = await port.readFile({ cwd, path });
+    signal.throwIfAborted();
   }
   if (file.kind !== "image") throw new Error(unavailableMessage);
   const id = createAssistantImageFilePreviewAttachmentId({
@@ -138,6 +172,7 @@ async function transferImage(input: FileRead, key: string) {
     mimeType: file.mime,
     fileName: getFileNameFromPath(file.path || path),
   });
+  signal.throwIfAborted();
   if (serverId && file.imageDigest)
     rememberFilePreview({ key, digest: file.imageDigest, attachment });
   return attachment;

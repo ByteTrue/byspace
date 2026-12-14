@@ -1491,7 +1491,7 @@ export const AgentControls = memo(function AgentControls({
   );
   const connection = isConnected ? sessionConnection : null;
   const toast = useToast();
-  const modeControl = useLiveAgentModeControl(serverId, agentId, connection);
+  const modeControl = useLiveAgentModeControl({ serverId, agentId, connection });
   const commandCenterModes = toCommandCenterModes(modeControl);
   const modeProviderDefinitions = getModeProviderDefinitions(modeControl);
 
