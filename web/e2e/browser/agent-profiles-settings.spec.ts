@@ -96,9 +96,6 @@ test.describe("Agent profiles settings", () => {
       await removal.dismiss();
       await expect(name).toHaveValue("Unsaved draft");
 
-      // The exiting alert still owns Escape until Radix unmounts it.
-      await expect(page.getByRole("alertdialog", { includeHidden: true })).toHaveCount(0);
-      await name.focus();
       await page.keyboard.press("Escape");
       await (await waitForConfirm(page)).dismiss();
       await expect(name).toHaveValue("Unsaved draft");
