@@ -576,8 +576,10 @@ export function AgentProfilesSection({
         </div>
       ) : null}
       {body}
-      {presentation === "modal" ? (
+      {presentation === "modal" && activeEdit ? (
         <AgentProfileEditModal
+          key={editingProfile?.id ?? "create"}
+          guardRoute
           serverId={serverId}
           visible={activeEdit !== null}
           mode={activeEdit?.mode ?? "create"}
@@ -815,6 +817,7 @@ export function AgentProfilesPage({ serverId }: AgentProfilesPageProps): ReactEl
       </div>
       {drawerVisible && activeEdit ? (
         <AgentProfileDrawer
+          key={editingProfile?.id ?? "create"}
           serverId={serverId}
           mode={activeEdit.mode}
           profile={editingProfile}

@@ -585,13 +585,10 @@ function applyProviderModelSelection(
   };
 }
 
-function buildSubmitValue(state: AgentProfileFormState): AgentProfileValue | null {
+function draftValue(state: AgentProfileFormState): AgentProfileValue {
   const name = state.name.trim();
   const notes = state.notes.trim();
   const systemPrompt = state.systemPrompt.trim();
-  if (!name || !state.provider) {
-    return null;
-  }
   return {
     name,
     ...(state.icon ? { icon: state.icon } : {}),
@@ -700,9 +697,7 @@ function normalizeComparableProfileValue(value: AgentProfileValue): string {
   ]);
 }
 
-function isProfileValueEqual(a: AgentProfileValue | null, b: AgentProfileValue | null): boolean {
-  if (a === b) return true;
-  if (!a || !b) return false;
+function isProfileValueEqual(a: AgentProfileValue, b: AgentProfileValue): boolean {
   return (
     normalizeComparableProfileValue(a) === normalizeComparableProfileValue(b) &&
     shallowEqualFeatureValues(a.featureValues, b.featureValues)
@@ -718,8 +713,7 @@ export function openAgentProfileForm(snapshot: AgentProfileFormSnapshot): AgentP
   let closed = false;
   let nameTouchedByUser =
     snapshot.mode === "edit" || Boolean((snapshot.seed?.name ?? snapshot.profile?.name)?.trim());
-  let baselineSubmitValue: AgentProfileValue | null = null;
-  let baselineIncludesCatalog = false;
+  let baseline = buildInitialState(snapshot);
 
   function derive(incoming: AgentProfileFormState): AgentProfileFormState {
     const models = resolveModels(entries, incoming.provider);
@@ -791,24 +785,22 @@ export function openAgentProfileForm(snapshot: AgentProfileFormSnapshot): AgentP
       withOptions.provider.length > 0 &&
       !withOptions.isSubmitting;
     const resolved: AgentProfileFormState = { ...withOptions, disclosure, canSubmit };
-    const submitValue = canSubmit ? buildSubmitValue(resolved) : null;
-    if (snapshot.mode === "edit" && submitValue !== null) {
-      if (
-        baselineSubmitValue === null ||
-        (!baselineIncludesCatalog && catalogResolution === "complete" && !resolved.isDirty)
-      ) {
-        baselineSubmitValue = submitValue;
-        baselineIncludesCatalog = catalogResolution === "complete";
-      }
-    }
-    const isDirty =
-      snapshot.mode === "create"
-        ? canSubmit
-        : submitValue !== null && !isProfileValueEqual(submitValue, baselineSubmitValue);
+    const draft = draftValue(resolved);
+    const submitValue = canSubmit ? draft : null;
+    const isDirty = !isProfileValueEqual(draft, draftValue(baseline));
     return { ...resolved, isDirty, submitValue };
   }
 
-  let state: AgentProfileFormState = derive(buildInitialState(snapshot));
+  function hydrateBaseline() {
+    baseline = seedSelections(baseline, {
+      entry: findEntry(entries, baseline.provider),
+      models: resolveModels(entries, baseline.provider),
+      modes: resolveModes(entries, baseline.provider),
+    });
+  }
+
+  hydrateBaseline();
+  let state = derive(baseline);
 
   function publish(
     mutate: (current: AgentProfileFormState) => AgentProfileFormState,
@@ -845,6 +837,7 @@ export function openAgentProfileForm(snapshot: AgentProfileFormSnapshot): AgentP
     applyProviderCatalog: (nextEntries) => {
       entries = [...nextEntries];
       catalogResolution = "complete";
+      hydrateBaseline();
       publish((current) => current);
     },
     applyFeatures: (requestKey, features) => {
@@ -853,6 +846,12 @@ export function openAgentProfileForm(snapshot: AgentProfileFormSnapshot): AgentP
       }
       resolvedFeatureKey = requestKey;
       resolvedFeatures = [...features];
+      if (requestKey === buildFeatureRequestKey(buildFeatureRequest(baseline))) {
+        baseline = {
+          ...baseline,
+          featureValues: pruneFeatureValues(baseline.featureValues, resolvedFeatures),
+        };
+      }
       publish((current) => ({
         ...current,
         featureValues: pruneFeatureValues(current.featureValues, resolvedFeatures),
