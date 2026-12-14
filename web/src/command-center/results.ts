@@ -78,10 +78,11 @@ export interface CommandCenterWorkspaceResult {
   agents: readonly CommandCenterWorkspaceAgent[];
   /** The agent the query matched better than the workspace's own text. Drawn as a third line. */
   matchedAgent: CommandCenterWorkspaceAgent | null;
-  archived: boolean;
+  /** A direct archived hit opens this Agent, even if it has no title. */
+  archivedAgentId: string | null;
   /** Started by automation rather than the user. Found by a query, never listed as recent. */
   background: boolean;
-  /** Opens the workspace and lets its default tab selection apply. */
+  /** Opens the current target (or lets the active workspace choose its default tab). */
   run(): void;
   /** Opens the workspace on this agent's tab. */
   openAgent(agentId: string): void;

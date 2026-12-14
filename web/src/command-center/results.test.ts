@@ -117,7 +117,7 @@ function workspace(
     activityAt,
     agents: [],
     matchedAgent: null,
-    archived: false,
+    archivedAgentId: null,
     background: false,
     run: () => undefined,
     openAgent: () => undefined,

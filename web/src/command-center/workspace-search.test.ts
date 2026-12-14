@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CommandCenterWorkspaceAgent, CommandCenterWorkspaceResult } from "./results";
-import { createWorkspaceRanker } from "./workspace-search";
+import { createWorkspaceRanker, workspaceChoice } from "./workspace-search";
 
 function workspace(input: {
   id: string;
@@ -23,7 +23,7 @@ function workspace(input: {
     activityAt: input.activityAt ?? null,
     agents: input.agents ?? [],
     matchedAgent: null,
-    archived: false,
+    archivedAgentId: null,
     background: false,
     run: () => input.opened?.push("workspace"),
     openAgent: (agentId) => input.opened?.push(agentId),
@@ -334,6 +334,39 @@ describe("workspace ranking", () => {
     rank([row], "receipt")[0].run();
     rank([row], "onboarding")[0].run();
     expect(opened).toEqual(["agent-receipts", "workspace"]);
+  });
+
+  it("keeps an archived default target even without a title, using the current action", () => {
+    const opened: string[] = [];
+    const latest = agent("new", "Newer");
+    const unnamed = agent("chosen", "");
+    const row = {
+      ...workspace({ id: "billing", agents: [latest, unnamed], opened }),
+      archivedAgentId: latest.id,
+      run: () => opened.push(latest.id),
+    };
+    const choice = workspaceChoice({ ...row, agents: [unnamed], archivedAgentId: unnamed.id });
+    const rank = createWorkspaceRanker(choice);
+    const [selected] = rank([row], "billing");
+    expect(selected.matchedAgent).toBeNull();
+    expect(workspaceChoice(selected)).toEqual(choice);
+    selected.run();
+    rank([{ ...row, agents: [latest] }], "billing")[0].run();
+    expect(opened).toEqual(["chosen", "new"]);
+  });
+
+  it("drops a chosen Agent that no longer matches or is gone", () => {
+    const opened: string[] = [];
+    const current = agent("current", "Receipts");
+    const renamed = agent("chosen", "Invoices");
+    const rank = createWorkspaceRanker({ id: "billing", kind: "agent", agentId: renamed.id });
+    for (const agents of [[renamed, current], [current]]) {
+      const row = workspace({ id: "billing", agents, opened });
+      const [selected] = rank([row], "receipts");
+      expect(selected.matchedAgent).toEqual(current);
+      selected.run();
+    }
+    expect(opened).toEqual(["current", "current"]);
   });
 
   it("returns the same row object across keystrokes while the matched agent holds", () => {

@@ -11,7 +11,7 @@ function workspace(
   options: {
     daysAgo?: number;
     title?: string;
-    archived?: boolean;
+    archivedAgentId?: string;
     background?: boolean;
     agentTitle?: string;
   } = {},
@@ -30,7 +30,7 @@ function workspace(
       ? [{ id: `${id}-agent`, title: options.agentTitle, provider: "mock", cwd: `/repo/${id}` }]
       : [],
     matchedAgent: null,
-    archived: options.archived ?? false,
+    archivedAgentId: options.archivedAgentId ?? null,
     background: options.background ?? false,
     run: () => undefined,
     openAgent: () => undefined,
@@ -67,7 +67,9 @@ const workspaces = [
   workspace("docs", { daysAgo: 3, title: "Docs site" }),
   workspace("search", { daysAgo: 4, title: "Search ranking" }),
 ];
-const archived = [workspace("billing", { title: "Billing cleanup", archived: true })];
+const archived = [
+  workspace("billing", { title: "Billing cleanup", archivedAgentId: "billing-agent" }),
+];
 const contributions = [
   action("New agent", "workspace"),
   action("Settings", "actions"),

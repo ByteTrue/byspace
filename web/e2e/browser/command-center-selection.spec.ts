@@ -3,7 +3,7 @@ import { createMockIdleAgent } from "../support/helpers/archive-tab";
 import { commandCenterRows } from "../support/helpers/command-center";
 import { installDaemonWebSocketGate } from "../support/helpers/daemon-websocket-gate";
 import { expectFileTabOpen } from "../support/helpers/file-explorer";
-import { gotoWorkspace } from "../support/helpers/launcher";
+import { expectAgentTabActive, gotoWorkspace } from "../support/helpers/launcher";
 import { seedWorkspace, type SeededWorkspace } from "../support/helpers/seed-connection";
 
 test("clearing Files restores input focus and the best match in All", async ({ page }) => {
@@ -145,8 +145,9 @@ test("a late Agent match keeps Enter on the explicitly selected Workspace", asyn
     repoPrefix: "oauth-",
     repo: { files: [{ path: "kept.ts", content: "" }] },
   });
-  const other = await seedWorkspace({ repoPrefix: "unrelated-" });
+  let other: SeededWorkspace | undefined;
   try {
+    other = await seedWorkspace({ repoPrefix: "unrelated-" });
     await gotoWorkspace(page, workspace.workspaceId);
     await page.keyboard.press("ControlOrMeta+P");
     const panel = page.getByTestId("command-center-panel");
@@ -185,7 +186,52 @@ test("a late Agent match keeps Enter on the explicitly selected Workspace", asyn
     await input.fill("auth");
     await expect(commandCenterRows(panel, { name: /Auth flow/ })).toBeVisible();
   } finally {
-    await other.cleanup();
+    await other?.cleanup();
+    await workspace.cleanup();
+  }
+});
+
+test("Enter keeps the chosen Agent when a better match arrives in the same Workspace", async ({
+  page,
+}) => {
+  const workspace = await seedWorkspace({ repoPrefix: "cc-target-" });
+  let other: SeededWorkspace | undefined;
+  try {
+    other = await seedWorkspace({ repoPrefix: "cc-origin-" });
+    const target = { cwd: workspace.repoPath, workspaceId: workspace.workspaceId };
+    const first = await createMockIdleAgent(workspace.connection, {
+      ...target,
+      title: "Configure frostlane",
+    });
+    await gotoWorkspace(page, other.workspaceId);
+    await page.keyboard.press("ControlOrMeta+K");
+    const panel = page.getByTestId("command-center-panel");
+    await panel.getByTestId("command-center-tab-workspaces").click();
+    const input = panel.getByTestId("command-center-input");
+    await input.fill("frostlane");
+    const selected = commandCenterRows(panel, { selected: true });
+    await expect(selected).toContainText(first.title);
+    await page.keyboard.press("ArrowDown");
+    const better = await createMockIdleAgent(workspace.connection, {
+      ...target,
+      title: "Frostlane",
+    });
+    await createMockIdleAgent(other.connection, {
+      cwd: other.repoPath,
+      workspaceId: other.workspaceId,
+      title: "Frostlane sentinel",
+    });
+    await expect(commandCenterRows(panel, { name: /Frostlane sentinel/ })).toBeVisible();
+    await expect(selected).toContainText(workspace.projectDisplayName);
+    await expect(selected).toContainText(first.title);
+    await page.keyboard.press("Enter");
+    await expectAgentTabActive(page, first.id);
+    await page.keyboard.press("ControlOrMeta+K");
+    await input.fill("frostlane");
+    const reopened = commandCenterRows(panel).filter({ hasText: workspace.projectDisplayName });
+    await expect(reopened.getByTestId("command-center-workspace-agent")).toHaveText(better.title);
+  } finally {
+    await other?.cleanup();
     await workspace.cleanup();
   }
 });

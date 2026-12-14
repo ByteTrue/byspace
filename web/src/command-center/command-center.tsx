@@ -17,7 +17,7 @@ import { isImeComposingKeyboardEvent } from "@/keyboard/ime";
 import { useKeyboardActionDispatcher } from "@/keyboard/keyboard-action-dispatcher-context";
 import { getHostRuntimeStore, useHosts } from "@/runtime/host-runtime";
 import { useKeyboardShortcutsStore, type CommandCenterScope } from "@/keyboard/shortcuts-store";
-import { useShallow } from "zustand/shallow";
+import { shallow, useShallow } from "zustand/shallow";
 import {
   navigateToWorkspace,
   useActiveWorkspaceSelection,
@@ -55,7 +55,11 @@ import {
   type CommandCenterTab,
 } from "@/command-center/tabs";
 import { useWorkspaceFileSearch } from "@/command-center/workspace-file-search";
-import { createWorkspaceRanker } from "@/command-center/workspace-search";
+import {
+  createWorkspaceRanker,
+  workspaceChoice,
+  type WorkspaceChoice,
+} from "@/command-center/workspace-search";
 import { MaterialFileIcon } from "@/widgets/material-file-icon";
 import { getProviderIcon } from "@/widgets/provider-icons";
 import { Shortcut } from "@/widgets/shortcut";
@@ -100,12 +104,11 @@ function groupWorkspaceAgents(
   return byWorkspace;
 }
 
-function titledAgents(
-  agents: readonly { id: string; title: string | null; provider: string; cwd: string }[],
-): CommandCenterWorkspaceAgent[] {
-  return agents.flatMap((agent) => {
-    const title = resolveAgentTitle(agent.title);
-    return title ? [{ id: agent.id, title, provider: agent.provider, cwd: agent.cwd }] : [];
+function archivedAgents(agents: ArchivedWorkspace["agents"]): CommandCenterWorkspaceAgent[] {
+  // Untitled Agents are not searchable, but can still be the default archived target.
+  return agents.map(({ id, title, provider, cwd }) => {
+    const name = resolveAgentTitle(title) ?? "";
+    return { id, title: name, provider, cwd };
   });
 }
 
@@ -217,7 +220,7 @@ function useWorkspaceRows(
             activityAt: workspace.statusEnteredAt ?? null,
             agents: agentsByWorkspace.get(key) ?? NO_WORKSPACE_AGENTS,
             matchedAgent: null,
-            archived: false,
+            archivedAgentId: null,
             background: false,
             run: createWorkspaceResultAction(host.serverId, workspace.id),
             openAgent: createAgentResultAction(host.serverId),
@@ -260,9 +263,9 @@ function useWorkspaceRows(
           },
           changeRequestNumber: null,
           activityAt: workspace.archivedAt,
-          agents: titledAgents(workspace.agents),
+          agents: archivedAgents(workspace.agents),
           matchedAgent: null,
-          archived: true,
+          archivedAgentId: latestAgentId,
           background: false,
           run: () => openAgent(latestAgentId),
           openAgent,
@@ -281,12 +284,28 @@ function useWorkspaceRows(
 interface ResultSelection {
   workspaceId: string | null;
   id: string;
-  directWorkspace: boolean;
+  choice: WorkspaceChoice | null;
 }
 
-function useWorkspaceRanker(selection: ResultSelection | null, activeId: string | null) {
-  const directWorkspaceId = selection?.directWorkspace ? activeId : null;
-  return useMemo(() => createWorkspaceRanker(directWorkspaceId), [directWorkspaceId]);
+function resultSelection(
+  row: CommandCenterResult | undefined,
+  workspaceId: string | null,
+): ResultSelection | null {
+  if (!row) return null;
+  let choice: WorkspaceChoice | null = null;
+  if (row.kind === "workspace") choice = workspaceChoice(row);
+  return { workspaceId, id: row.id, choice };
+}
+
+function stillSelected(
+  selection: ResultSelection | null,
+  results: readonly CommandCenterResult[],
+): boolean {
+  if (!selection) return false;
+  const row = results.find((result) => result.id === selection.id);
+  if (!row) return false;
+  if (row.kind !== "workspace") return true;
+  return shallow(selection.choice, workspaceChoice(row));
 }
 
 interface CommandCenterState {
@@ -337,8 +356,10 @@ function useCommandCenterState(): CommandCenterState {
   const currentWorkspaceId = activeWorkspace
     ? `workspace:${activeWorkspace.serverId}:${activeWorkspace.workspaceId}`
     : null;
-  const activeId = selection?.workspaceId === currentWorkspaceId ? selection.id : null;
-  const rankWorkspaces = useWorkspaceRanker(selection, activeId);
+  const currentSelection = selection?.workspaceId === currentWorkspaceId ? selection : null;
+  const activeId = currentSelection ? currentSelection.id : null;
+  const choice = currentSelection ? currentSelection.choice : null;
+  const rankWorkspaces = useMemo(() => createWorkspaceRanker(choice), [choice]);
   const {
     entries: fileSearchEntries,
     loading: fileSearchLoading,
@@ -402,20 +423,13 @@ function useCommandCenterState(): CommandCenterState {
   );
   const projection = useMemo(() => projectCommandCenterRows(sections), [sections]);
   const resolvedActiveId = preserveActiveResultId(activeId, projection.selectableResults);
-  // A removed choice must not come back if the same ID appears in a later result set.
-  if (selection && (activeId === null || activeId !== resolvedActiveId)) setSelection(null);
+  // Don't resurrect a removed choice if the same ID reappears later.
+  const lostSelection = !stillSelected(currentSelection, projection.selectableResults);
+  if (selection && lostSelection) setSelection(null);
   const setActiveId = useCallback(
     (id: string | null) => {
       const row = projection.selectableResults.find((result) => result.id === id);
-      setSelection(
-        row
-          ? {
-              workspaceId: currentWorkspaceId,
-              id: row.id,
-              directWorkspace: row.kind === "workspace" && !row.archived && !row.matchedAgent,
-            }
-          : null,
-      );
+      setSelection(resultSelection(row, currentWorkspaceId));
     },
     [currentWorkspaceId, projection.selectableResults],
   );
@@ -427,8 +441,8 @@ function useCommandCenterState(): CommandCenterState {
       hosts: archivedSearch.hostErrors.map((host) => host.serverName).join(", "),
     });
   }
-  const loading =
-    fileSearchLoading || (listsWorkspaces && (archivedSearch.pending || workspaceRows.loading));
+  const workspacePending = archivedSearch.pending || workspaceRows.loading;
+  const loading = fileSearchLoading || (listsWorkspaces && workspacePending);
 
   const setQuery = useCallback((next: string) => {
     setQueryState(next);
@@ -593,7 +607,7 @@ function ResultContent({ result }: { result: CommandCenterResult }) {
             <span className="min-w-0 flex-1 truncate" data-testid="command-center-workspace-title">
               {result.title}
             </span>
-            {result.archived ? (
+            {result.archivedAgentId ? (
               <Badge variant="outline" className="h-4 shrink-0 gap-1 px-1.5 text-[10px]">
                 <Archive className="size-2.5" />
                 {t("workspace.git.statuses.archived")}

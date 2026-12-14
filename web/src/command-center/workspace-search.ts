@@ -97,18 +97,38 @@ interface AgentMatch extends Candidate {
   agent: CommandCenterWorkspaceAgent;
 }
 
-/**
- * The workspace's best-matching agent. Each agent is scored together with the workspace's
- * text, so a query split across the two finds it. Agents arrive most recent first, so a tie
- * keeps the newer one.
- */
-function agentMatch(workspace: CommandCenterWorkspaceResult, query: string): AgentMatch | null {
+export type WorkspaceChoice =
+  | { id: string; kind: "workspace" }
+  | { id: string; kind: "agent" | "archive"; agentId: string };
+
+export function workspaceChoice(row: CommandCenterWorkspaceResult): WorkspaceChoice {
+  const id = row.id;
+  if (row.matchedAgent) return { id, kind: "agent", agentId: row.matchedAgent.id };
+  if (row.archivedAgentId) return { id, kind: "archive", agentId: row.archivedAgentId };
+  return { id, kind: "workspace" };
+}
+
+interface AgentSearch {
+  workspace: CommandCenterWorkspaceResult;
+  query: string;
+  choice: WorkspaceChoice | null;
+  own: Candidate | null;
+}
+
+// A choice holds only while it still matches. Otherwise rank the current Agents normally.
+function agentMatch({ workspace, query, choice, own }: AgentSearch): AgentMatch | null {
+  if (choice?.kind === "workspace" && own) return null;
   let best: AgentMatch | null = null;
   for (const agent of workspace.agents) {
+    if (!agent.title) continue;
     const candidate = scoreCandidate(query, agentSearchFields(workspace, agent));
-    if (candidate && (!best || compareCandidates(candidate, best) < 0)) {
-      best = { agent, ...candidate };
-    }
+    if (!candidate) continue;
+    const selected = choice?.kind === "agent" && agent.id === choice.agentId;
+    if (selected) return { agent, ...candidate };
+    const ownWins = own && compareMatchClasses(candidate.matchClass, own.matchClass) >= 0;
+    if (ownWins) continue;
+    const improves = !best || compareCandidates(candidate, best) < 0;
+    if (improves) best = { agent, ...candidate };
   }
   return best;
 }
@@ -122,7 +142,7 @@ export type WorkspaceRanker = (
 /**
  * Rank workspaces for a query, best match first. A workspace matches on its own title, project,
  * branch and change request, or on those together with the title of one of its agents. It is
- * matched through an agent only when the agent matches in a closer class than its own text
+ * matched through an agent when explicitly chosen or in a closer class than its own text
  * (see `MatchClass`), never on a change-request hit; such a match comes back naming that agent,
  * and opens it. Each row ranks by the match it shows.
  *
@@ -133,7 +153,7 @@ export type WorkspaceRanker = (
  * The ranker remembers the row it made for each workspace and agent, so a row matched through
  * the same agent is the same object on every keystroke and its list row does not re-render.
  */
-export function createWorkspaceRanker(directWorkspaceId: string | null = null): WorkspaceRanker {
+export function createWorkspaceRanker(choice: WorkspaceChoice | null = null): WorkspaceRanker {
   const viaAgent = new WeakMap<
     CommandCenterWorkspaceResult,
     Map<string, CommandCenterWorkspaceResult>
@@ -161,18 +181,22 @@ export function createWorkspaceRanker(directWorkspaceId: string | null = null): 
 
     const changeRequestNumber = parseChangeRequestQuery(query);
     const matches: ScoredWorkspace[] = [];
-    for (const workspace of workspaces) {
+    for (const row of workspaces) {
       const changeRequestHit =
-        changeRequestNumber !== null && workspace.changeRequestNumber === changeRequestNumber;
-      const own = scoreCandidate(query, ownSearchFields(workspace));
-      // A late Agent must not change the label or action of an explicitly chosen Workspace.
-      const direct = changeRequestHit || (workspace.id === directWorkspaceId && own !== null);
-      const throughAgent = direct ? null : agentMatch(workspace, query);
-      // An agent is named only when it matches in a closer class than the workspace's own text.
-      if (
-        throughAgent &&
-        (!own || compareMatchClasses(throughAgent.matchClass, own.matchClass) < 0)
-      ) {
+        changeRequestNumber !== null && row.changeRequestNumber === changeRequestNumber;
+      const own = scoreCandidate(query, ownSearchFields(row));
+      const chosen = choice?.id === row.id ? choice : null;
+      let workspace = row;
+      let throughAgent: AgentMatch | null = null;
+      const archivedChoice = chosen?.kind === "archive" && row.archivedAgentId !== null;
+      const keepDefault = archivedChoice && row.agents.some((agent) => agent.id === chosen.agentId);
+      if (keepDefault) {
+        const archivedAgentId = chosen.agentId;
+        workspace = { ...row, archivedAgentId, run: () => row.openAgent(archivedAgentId) };
+      } else if (!changeRequestHit) {
+        throughAgent = agentMatch({ workspace, query, choice: chosen, own });
+      }
+      if (throughAgent) {
         matches.push({
           workspace,
           via: AGENT_MATCH,

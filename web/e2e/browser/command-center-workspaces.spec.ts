@@ -167,6 +167,49 @@ test.describe("Command center workspaces", () => {
     }
   });
 
+  test("The chosen archived Agent stays selected through a refresh", async ({ page }) => {
+    const seeded = await seedWorkspace({ repoPrefix: "cc-archive-" });
+    try {
+      const target = { cwd: seeded.repoPath, workspaceId: seeded.workspaceId };
+      const other = await createMockIdleAgent(seeded.connection, { ...target, title: "Older" });
+      const chosen = await createMockIdleAgent(seeded.connection, {
+        ...target,
+        title: "Find glacialpath",
+      });
+      expect((await seeded.connection.archiveWorkspace(seeded.workspaceId)).error).toBeNull();
+      const takeReply = await holdSearchReplies(page, "fetch_agent_history_response");
+      await gotoAppShell(page);
+      const panel = await openCommandCenter(page);
+      await panel.getByTestId("command-center-tab-workspaces").click();
+      const input = panel.getByTestId("command-center-input");
+      const selected = commandCenterRows(panel, { selected: true });
+      await input.fill("glacialpath");
+      (await takeReply())();
+      await expect(selected).toContainText(seeded.projectDisplayName);
+      await input.clear();
+      await expect(
+        commandCenterRows(panel).filter({ hasText: seeded.projectDisplayName }),
+      ).toHaveCount(0);
+      await seeded.connection.updateAgent(other.id, { name: "Glacialpath" });
+      await page.clock.setFixedTime(new Date(Date.now() + 60_000));
+      await input.fill("glacialpath");
+      const refresh = await takeReply();
+      await expect(selected).toContainText(seeded.projectDisplayName);
+      await expect(selected).toContainText(chosen.title);
+      await page.keyboard.press("ArrowDown");
+      refresh();
+      await expect(panel.getByTestId("command-center-file-search-loading")).toBeHidden();
+      await expect(selected).toContainText(chosen.title);
+      await input.clear();
+      await input.fill("glacialpath");
+      await expect(selected.getByTestId("command-center-workspace-agent")).toHaveText(
+        "Glacialpath",
+      );
+    } finally {
+      await seeded.cleanup();
+    }
+  });
+
   test("obsolete archived Workspaces disappear during debounce and stay gone after reversed replies", async ({
     page,
   }) => {
