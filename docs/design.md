@@ -195,11 +195,11 @@ Terminology:
 
 ## 11. States
 
-Loading is inline by default: a `<Spinner />` next to the thing it relates to (`web/src/settings/providers-section.tsx`). Page-level loading is a centered spinner. Card-level loading is a `<Skeleton>` line, not a spinner. A menu item shows its own pending state ([menus.md](menus.md)).
+Loading is inline by default: a `<Spinner />` next to the thing it relates to. Page-level loading is a centered spinner. Card-level loading is a `<Skeleton>` line, not a spinner. A menu item shows its own pending state ([menus.md](menus.md)).
 
 Empty states are shadcn's `<Empty>` with a short noun phrase for a title, centered and muted (`web/src/screens/sessions-screen.tsx`). At most one action, a ghost button back to where the user came from. Illustrations and CTAs disguised as empty states are wrong.
 
-Inline errors are a single sentence in `text-destructive`, under the field (`FieldError`) or inside the card it relates to (`web/src/settings/providers-section.tsx`).
+Inline errors are a single sentence in `text-destructive`, under the field (`FieldError`) or inside the card it relates to.
 
 Page-level alerts — informational notices, success confirmations, warnings, or recoverable errors that need a small visible block on the page — are shadcn's `<Alert>`: `variant="destructive"` for an error, a leading icon (`Info`, `TriangleAlert`, `CircleAlert`, `CircleCheck`), then `AlertTitle` and `AlertDescription`. Actions go in `AlertAction` as `<Button variant="outline" size="sm">` — recovery actions are low-frequency and outline keeps them quiet (`web/src/projects/project-settings-screen.tsx`). One `<Alert>` at a time per region.
 
@@ -221,13 +221,13 @@ Changing state must not move the layout. A row that grows when its badge arrives
 
 The row anatomy is a content column with an optional trailing slot. Inside a card the row is shadcn's `Item`. Inside a sidebar list the row carries its own padding and `borderRadius.md` per item (`web/src/sidebar/workspace-row.tsx`). Sidebar sections — Chief, Pinned, active status buckets, and Done project blocks — never collapse or carry chevrons; empty or all-active projects are omitted (see [ADR-0002](adr/0002-asymmetric-flat-sidebar.md)).
 
-Rows that drill into a detail lead with a chevron in the trailing slot (`ChevronRight`, `iconSize.sm`, `foregroundMuted`). The whole row is the button. Pair-device row (`web/src/settings/host-page.tsx`), provider row (`web/src/settings/providers-section.tsx`), project row in the projects list. Chevron means navigation.
+Rows that drill into a detail lead with a chevron in the trailing slot (`ChevronRight`, `iconSize.sm`, `foregroundMuted`). The whole row is the button. Pair-device row (`web/src/settings/host-page.tsx`), provider row (`web/src/provider-settings/provider-list.tsx`), project row in the projects list. Chevron means navigation.
 
 Kebab menus are for actions on the row, not navigation: a ghost `icon-xs` `<Button>` holding `MoreVertical` as the `DropdownMenuTrigger`, its content `align="end"`, each item's icon its first child. Visibility is hover on desktop and always on compact layouts ([hover.md](hover.md); `web/src/sidebar/project-block.tsx`).
 
 A row may carry both a chevron and a kebab when both navigation and row-level actions apply. Chevron sits at the end; kebab sits before it.
 
-Switches and segmented controls also sit in the trailing slot. A row that both navigates and toggles is a button row with a `<Switch>` in the trailing slot — the switch calls `event.stopPropagation()` so the row press does not fire (`web/src/settings/providers-section.tsx`). Sidebar items that hold a status dot, a count, and a kebab follow the same rule (`web/src/sidebar/workspace-row.tsx`).
+Switches and segmented controls also sit in the trailing slot. A row that both navigates and toggles is a button row with a `<Switch>` in the trailing slot — the switch calls `event.stopPropagation()` so the row press does not fire. Sidebar items that hold a status dot, a count, and a kebab follow the same rule (`web/src/sidebar/workspace-row.tsx`).
 
 A selected list row carries no fill: a 2px `foreground` bar on its leading edge and a `medium` title, in the sidebar and the settings list alike (`web/src/ui/sidebar.tsx` SidebarMenuButton, `web/src/settings/settings-screen.tsx`). Horizontal tabs (workspace tabs, the Explorer rail) are the same signal rotated: a 2px `foreground` underline on the bar's bottom edge. Hover anywhere is a quiet tint of the same token (`sidebar-accent/60`), never the selection signal, and a ghost button's `aria-expanded` does not fill it either (`web/src/ui/button.tsx`): open state reads as the pressed state, not a permanent background.
 
@@ -277,7 +277,7 @@ New status pills are `<Badge>`. Identity, shortcut, and interactive link badges 
 | Pattern                                             | Reference                                                                                                                             |
 | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
 | List+detail (compact stack, desktop sidebar+pane)   | `web/src/settings/settings-screen.tsx`, `web/src/projects/projects-screen.tsx`                                                        |
-| Detail card+row                                     | `web/src/settings/host-page.tsx`, `web/src/settings/providers-section.tsx`                                                            |
+| Detail card+row                                     | `web/src/settings/host-page.tsx`, `web/src/provider-settings/provider-list.tsx`                                                       |
 | Section grouping inside a card list                 | `web/src/components/settings/headings/settings-section.tsx`                                                                           |
 | Form modal (label + input fields, primary + cancel) | `web/src/hosts/add-host-modal.tsx`, `web/src/hosts/pair-link-modal.tsx`                                                               |
 | Destructive confirmation                            | `confirmDialog` invoked from `web/src/settings/host-page.tsx`                                                                         |

@@ -129,6 +129,35 @@ describe("chief protocol schemas & labels", () => {
     ).toBe(false);
   });
 
+  it("accepts cleared Chief settings without rejecting the daemon lifecycle configuration", () => {
+    const message = {
+      type: "get_daemon_config_response",
+      payload: {
+        requestId: "config-after-chief-reset",
+        config: {
+          idleRuntimeCleanup: true,
+          update: {
+            autoCheck: true,
+            autoDownload: true,
+            idleAutoRestart: true,
+            checkIntervalMinutes: 360,
+          },
+          keepAwake: "system",
+          startAtLogin: true,
+          chief: { provider: "pi", workspace: null, providerOptions: null },
+        },
+      },
+    };
+
+    expect(SessionOutboundMessageSchema.safeParse(message).success).toBe(true);
+    const parsed = GeneratedWSOutboundMessageSchema.parse({ type: "session", message });
+    expect(parsed.message.payload.config).toMatchObject({
+      startAtLogin: true,
+      update: { autoCheck: true, autoDownload: true, idleAutoRestart: true },
+      chief: { workspace: null, providerOptions: null },
+    });
+  });
+
   it("validates chief inbound requests and outbound responses through zod-aot", () => {
     const requests = [
       {

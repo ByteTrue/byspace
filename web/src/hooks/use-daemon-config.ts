@@ -8,7 +8,10 @@ import { useHostRuntimeConnection, useHostRuntimeIsConnected } from "@/runtime/h
 
 interface UseDaemonConfigResult {
   config: MutableDaemonConfig | null;
+  readError: Error | null;
   isLoading: boolean;
+  isFetching: boolean;
+  refetchConfig: () => Promise<void>;
   patchConfig: (patch: MutableDaemonConfigPatch) => Promise<MutableDaemonConfig>;
 }
 
@@ -44,9 +47,17 @@ export function useDaemonConfig(serverId: string | null): UseDaemonConfigResult 
     [connection, queryClient, queryKey, t],
   );
 
+  const { refetch } = configQuery;
+  const refetchConfig = useCallback(async () => {
+    await refetch();
+  }, [refetch]);
+
   return {
     config: configQuery.data ?? null,
+    readError: configQuery.error ?? null,
     isLoading: configQuery.isLoading,
+    isFetching: configQuery.isFetching,
+    refetchConfig,
     patchConfig,
   };
 }

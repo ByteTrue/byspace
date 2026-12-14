@@ -2779,6 +2779,13 @@ export const zhCN: TranslationResources = {
           requiredTimezone: "手动模式下必须填写时区。请输入 IANA 时区名称，或切换为自动。",
         },
       },
+      configRead: {
+        loading: "正在加载设置...",
+        loadErrorTitle: "无法加载这些设置",
+        loadErrorHint: "请检查主机连接后重试。先前加载的设置可能已过期。",
+        retry: "重试",
+        retrying: "正在重试...",
+      },
       daemon: {
         runtimeTitle: "运行时",
         rename: {

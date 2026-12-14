@@ -1,6 +1,6 @@
 // Port of archive/expo-app:packages/app/src/screens/settings/host-page.tsx: a host's Host, Connections and Agents pages; DOM view.
 // Converted from the Expo file by archive/expo-app:web/scripts/port/host-page.py; edit it directly.
-import { ChevronRight, Globe, GripVertical, Monitor, RotateCw, Trash2 } from "lucide-react";
+import { ChevronRight, Globe, GripVertical, Monitor, RotateCw } from "lucide-react";
 import type { TFunction } from "i18next";
 import {
   useCallback,
@@ -12,7 +12,7 @@ import {
   type KeyboardEvent,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { AgentProfilesPage, AgentProfilesSection } from "@/agent-profiles";
+import { AgentProfilesPage } from "@/agent-profiles";
 import { AgentSkillsSection } from "@/agent-skills";
 import { ChiefMemorySection } from "@/settings/chief-memory-section";
 import { ChiefRoutingSection } from "@/settings/chief-routing-section";
@@ -32,6 +32,7 @@ import { PairDeviceModal } from "@/settings/pair-device-modal";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
 import { NetworkSection } from "@/settings/network-section";
 import { DaemonUpdateCard } from "@/settings/daemon-update-card";
+import { DaemonConfigGate } from "@/settings/daemon-config-gate";
 import { DaemonLifecycleSection } from "@/settings/daemon-lifecycle-section";
 import { MetadataGenerationPage } from "@/settings/metadata-generation-page";
 import { hostPublicKey } from "@/runtime/host-keys";
@@ -51,8 +52,6 @@ import {
   useHostRuntimeSnapshot,
   useHosts,
 } from "@/runtime/host-runtime";
-import { ProvidersSection, AddProviderSection } from "@/settings/providers-section";
-import { HostAppearanceSection } from "@/settings/host-appearance-section";
 import { formatTimeAgo } from "@/lib/time";
 import { SettingsSection } from "@/components/settings/headings/settings-section";
 import { useSessionStore } from "@/stores/session-store";
@@ -242,23 +241,6 @@ function HostPasswordPrompt({ host }: { host: HostProfile }) {
   );
 }
 
-export function HostConnectionsPage({ serverId }: { serverId: string }) {
-  const host = useHostProfile(serverId);
-
-  if (!host) {
-    return <HostNotFound />;
-  }
-
-  return (
-    <div className="flex flex-col">
-      <HostConnectionError serverId={serverId} />
-      <HostPasswordPrompt host={host} />
-      <ConnectionsSection host={host} />
-      <PairDeviceRow serverId={serverId} />
-    </div>
-  );
-}
-
 export function HostDevicesPage({ serverId }: { serverId: string }) {
   const host = useHostProfile(serverId);
 
@@ -271,7 +253,9 @@ export function HostDevicesPage({ serverId }: { serverId: string }) {
       <HostConnectionError serverId={serverId} />
       <HostPasswordPrompt host={host} />
       <PairDeviceRow serverId={serverId} />
-      <NetworkSection serverId={serverId} />
+      <DaemonConfigGate serverId={serverId}>
+        <NetworkSection serverId={serverId} />
+      </DaemonConfigGate>
       <DevicesSection serverId={serverId} />
     </div>
   );
@@ -289,12 +273,12 @@ export function HostToolsPage({ serverId }: { serverId: string }) {
   return (
     <div className="flex flex-col">
       {isConnected ? (
-        <>
+        <DaemonConfigGate serverId={serverId}>
           <SettingsSection title={t("settings.host.tools.systemPromptSectionTitle")}>
             <AppendSystemPromptCard serverId={serverId} />
           </SettingsSection>
           <IdleRuntimeCleanupSection serverId={serverId} />
-        </>
+        </DaemonConfigGate>
       ) : (
         <ItemGroup className="items-center p-4">
           <span className="text-sm leading-[normal] text-muted-foreground">
@@ -327,8 +311,10 @@ export function HostChiefPage({ serverId }: { serverId: string }) {
   return (
     <div className="flex flex-col">
       <HostConnectionError serverId={serverId} />
-      <ChiefRoutingSection serverId={serverId} />
-      <ChiefMemorySection serverId={serverId} />
+      <DaemonConfigGate serverId={serverId}>
+        <ChiefRoutingSection serverId={serverId} />
+        <ChiefMemorySection serverId={serverId} />
+      </DaemonConfigGate>
     </div>
   );
 }
@@ -340,7 +326,11 @@ export function HostAgentProfilesPage({ serverId }: { serverId: string }) {
     return <HostNotFound />;
   }
 
-  return <AgentProfilesPage serverId={serverId} />;
+  return (
+    <DaemonConfigGate serverId={serverId}>
+      <AgentProfilesPage serverId={serverId} />
+    </DaemonConfigGate>
+  );
 }
 
 export function HostWorkspacesPage({ serverId }: { serverId: string }) {
@@ -356,7 +346,7 @@ export function HostWorkspacesPage({ serverId }: { serverId: string }) {
     <div className="flex flex-col">
       <HostConnectionError serverId={serverId} />
       {isConnected ? (
-        <>
+        <DaemonConfigGate serverId={serverId}>
           <SettingsSection
             title={t("settings.hostSections.workspaces")}
             testID="host-page-workspaces-section"
@@ -364,7 +354,7 @@ export function HostWorkspacesPage({ serverId }: { serverId: string }) {
             <AutoArchiveMergedWorkspacesCard serverId={serverId} />
           </SettingsSection>
           <MetadataGenerationPage serverId={serverId} />
-        </>
+        </DaemonConfigGate>
       ) : (
         <ItemGroup className="items-center p-4">
           <span className="text-sm leading-[normal] text-muted-foreground">
@@ -416,7 +406,9 @@ export function HostTerminalsPage({ serverId }: { serverId: string }) {
 
   return (
     <div className="flex flex-col">
-      <DefaultShellSection serverId={serverId} />
+      <DaemonConfigGate serverId={serverId}>
+        <DefaultShellSection serverId={serverId} />
+      </DaemonConfigGate>
     </div>
   );
 }
@@ -440,89 +432,12 @@ export function HostDaemonPage({ serverId }: { serverId: string }) {
         connection={daemonConnection}
         isConnected={isConnected}
       />
-      <DaemonLifecycleSection serverId={serverId} />
+      <DaemonConfigGate serverId={serverId}>
+        <DaemonLifecycleSection serverId={serverId} />
+      </DaemonConfigGate>
       <SettingsSection title={t("settings.host.daemon.dangerZone")}>
         <RestartDaemonCard host={host} />
       </SettingsSection>
-    </div>
-  );
-}
-
-export function HostAgentsPage({ serverId }: { serverId: string }) {
-  const { t } = useTranslation();
-  const host = useHostProfile(serverId);
-  const isConnected = useHostRuntimeIsConnected(serverId);
-
-  if (!host) {
-    return <HostNotFound />;
-  }
-
-  return (
-    <div className="flex flex-col">
-      <ProvidersSection serverId={serverId} />
-      {isConnected ? (
-        <SettingsSection title={t("settings.hostSections.agents")}>
-          <AppendSystemPromptCard serverId={serverId} />
-        </SettingsSection>
-      ) : (
-        <ItemGroup className="items-center p-4">
-          <span className="text-sm leading-[normal] text-muted-foreground">
-            {t("settings.host.agents.unavailable")}
-          </span>
-        </ItemGroup>
-      )}
-      <AgentSkillsSection serverId={serverId} />
-      <AgentProfilesSection serverId={serverId} />
-      <ChiefRoutingSection serverId={serverId} />
-      <MetadataGenerationPage serverId={serverId} />
-      <AddProviderSection serverId={serverId} />
-    </div>
-  );
-}
-
-export function HostSettingsPage({
-  serverId,
-  onHostRemoved,
-}: {
-  serverId: string;
-  onHostRemoved?: () => void;
-}) {
-  const { t } = useTranslation();
-  const host = useHostProfile(serverId);
-  const isConnected = useHostRuntimeIsConnected(serverId);
-
-  if (!host) {
-    return <HostNotFound />;
-  }
-
-  return (
-    <div className="flex flex-col">
-      <div className="mb-4 flex flex-row items-center gap-1">
-        <span className="shrink truncate text-base leading-[normal] font-medium text-foreground">
-          {host.label}
-        </span>
-      </div>
-
-      <HostStatusBadges serverId={serverId} />
-
-      <HostAppearanceSection host={host} />
-
-      <DefaultShellSection serverId={serverId} />
-
-      {isConnected ? (
-        <SettingsSection
-          title={t("settings.hostSections.workspaces")}
-          testID="host-page-workspaces-section"
-        >
-          <AutoArchiveMergedWorkspacesCard serverId={serverId} />
-        </SettingsSection>
-      ) : null}
-
-      <NetworkSection serverId={serverId} />
-
-      <DevicesSection serverId={serverId} />
-
-      <RemoveHostSection host={host} onRemoved={onHostRemoved} />
     </div>
   );
 }
@@ -1205,108 +1120,5 @@ function PairDeviceRow({ serverId }: { serverId: string }) {
         testID="host-page-pair-device-card"
       />
     </ItemGroup>
-  );
-}
-
-function RemoveHostSection({ host, onRemoved }: { host: HostProfile; onRemoved?: () => void }) {
-  const { t } = useTranslation();
-  const theme = useThemeObject();
-  const { removeHost } = useHostMutations();
-  const [isConfirming, setIsConfirming] = useState(false);
-  const [isRemoving, setIsRemoving] = useState(false);
-  const removeHostHeader = useMemo<SheetHeader>(
-    () => ({
-      title: t("settings.host.daemon.remove.title"),
-    }),
-    [t],
-  );
-
-  const handleOpenConfirm = useCallback(() => setIsConfirming(true), []);
-  const handleCloseConfirm = useCallback(() => {
-    if (isRemoving) return;
-    setIsConfirming(false);
-  }, [isRemoving]);
-  const handleCancel = useCallback(() => setIsConfirming(false), []);
-  const handleConfirmRemove = useCallback(() => {
-    setIsRemoving(true);
-    const remove = async () => {
-      // Desktop-managed daemon stop-on-remove is retired (issue 025 A3);
-      // removing the host entry never touches a daemon process.
-      await removeHost(host.serverId);
-    };
-    void remove()
-      .then(() => {
-        setIsConfirming(false);
-        onRemoved?.();
-        return;
-      })
-      .catch((error) => {
-        console.error("[HostPage] Failed to remove host", error);
-        showAlert(
-          t("settings.host.daemon.remove.errorTitle"),
-          t("settings.host.daemon.remove.errorMessage"),
-        );
-      })
-      .finally(() => setIsRemoving(false));
-  }, [host.serverId, onRemoved, removeHost, t]);
-
-  const removeIcon = useMemo(
-    () => <Trash2 size={theme.iconSize.sm} color={theme.colors.destructive} />,
-    [theme.iconSize.sm, theme.colors.destructive],
-  );
-
-  return (
-    <SettingsSection
-      title={t("settings.host.daemon.dangerZone")}
-      testID="host-page-remove-host-card"
-    >
-      <RestartDaemonCard host={host} />
-
-      <ItemGroup>
-        <Item variant="outline">
-          <ItemContent>
-            <ItemTitle>{t("settings.host.daemon.remove.title")}</ItemTitle>
-            <ItemDescription>{t("settings.host.daemon.remove.hint")}</ItemDescription>
-          </ItemContent>
-          <Button
-            variant="outline"
-            size="sm"
-            className="text-destructive"
-            onClick={handleOpenConfirm}
-            data-testid="host-page-remove-host-button"
-          >
-            {removeIcon}
-            {t("settings.host.connections.removeAction")}
-          </Button>
-        </Item>
-      </ItemGroup>
-
-      {isConfirming ? (
-        <AdaptiveModalSheet
-          header={removeHostHeader}
-          visible
-          onClose={handleCloseConfirm}
-          testID="remove-host-confirm-modal"
-        >
-          <span className="block text-sm leading-[normal] text-muted-foreground">
-            {t("settings.host.daemon.remove.confirmMessage", { name: host.label })}
-          </span>
-          <div className="mt-4 flex flex-row items-center justify-end gap-2">
-            <Button variant="secondary" size="sm" onClick={handleCancel} disabled={isRemoving}>
-              {t("common.actions.cancel")}
-            </Button>
-            <Button
-              variant="destructive"
-              size="sm"
-              onClick={handleConfirmRemove}
-              data-testid="remove-host-confirm"
-              disabled={isRemoving}
-            >
-              {t("settings.host.connections.removeAction")}
-            </Button>
-          </div>
-        </AdaptiveModalSheet>
-      ) : null}
-    </SettingsSection>
   );
 }

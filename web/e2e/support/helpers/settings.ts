@@ -9,6 +9,7 @@ import { getServerId } from "./server-id";
 import { expectAppRoute } from "./route-assertions";
 import { onceConfirm } from "./confirm-dialog";
 import {
+  HOST_SECTION_SLUGS,
   type HostSectionSlug,
   buildSettingsHostSectionRoute,
   buildSettingsRoute,
@@ -413,12 +414,9 @@ export async function expectRetiredSidebarSectionsAbsent(page: Page): Promise<vo
   await expect(sidebar.getByRole("button", { name: "Diagnostics", exact: true })).toHaveCount(0);
 
   // Host group rows are daemon-scoped flat top-level sections.
-  await expect(sidebar.getByTestId("settings-host-section-providers")).toBeVisible();
-  await expect(sidebar.getByTestId("settings-host-section-agent-profiles")).toBeVisible();
-  await expect(sidebar.getByTestId("settings-host-section-tools")).toBeVisible();
-  await expect(sidebar.getByTestId("settings-host-section-projects")).toBeVisible();
-  await expect(sidebar.getByTestId("settings-host-section-workspaces")).toBeVisible();
-  await expect(sidebar.getByTestId("settings-host-section-daemon")).toBeVisible();
+  for (const section of HOST_SECTION_SLUGS) {
+    await expect(sidebar.getByTestId(`settings-host-section-${section}`)).toBeVisible();
+  }
 
   // Retired host rows and old per-host entry rows are absent.
   await expect(sidebar.getByTestId("settings-host-section-connections")).toHaveCount(0);

@@ -203,21 +203,22 @@ export const ChiefProviderOptionsSchema = z.record(z.string(), z.json());
 
 export const ChiefConfigSchema = z
   .object({
-    workspace: z.string().optional(),
+    // Clearing a patch persists null, which the daemon returns on subsequent reads.
+    workspace: z.string().nullish(),
     provider: ChiefProviderSchema.default("pi"),
-    providerOptions: ChiefProviderOptionsSchema.optional(),
-    model: z.string().optional(),
-    thinkingOptionId: z.string().optional(),
-    modeId: z.string().optional(),
+    providerOptions: ChiefProviderOptionsSchema.nullish(),
+    model: z.string().nullish(),
+    thinkingOptionId: z.string().nullish(),
+    modeId: z.string().nullish(),
     /** Minutes an idle session is kept before it is archived; 0 turns idle archiving off. */
     sessionTtlMinutes: z.number().optional(),
     /** IANA zone name; empty means not pinned. */
     timezone: z.string().optional(),
     /** `auto` follows the host zone, `manual` pins `timezone`; absent means the daemon infers it. */
     timezoneMode: z.string().optional(),
-    telegram: ChiefTelegramConfigSchema.optional(),
-    heartbeat: ChiefHeartbeatConfigSchema.optional(),
-    dream: ChiefDreamConfigSchema.optional(),
+    telegram: ChiefTelegramConfigSchema.nullish(),
+    heartbeat: ChiefHeartbeatConfigSchema.nullish(),
+    dream: ChiefDreamConfigSchema.nullish(),
   })
   .passthrough();
 

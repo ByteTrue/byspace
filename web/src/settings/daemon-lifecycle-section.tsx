@@ -86,10 +86,7 @@ export function DaemonLifecycleSection({ serverId }: { serverId: string }): Reac
     [apply],
   );
 
-  // Nothing before the daemon has answered.
-  if (!config) {
-    return null;
-  }
+  if (!config) return null;
   const { update, keepAwake, startAtLogin } = config;
 
   return (

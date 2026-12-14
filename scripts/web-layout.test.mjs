@@ -133,7 +133,6 @@ test("shadcn CLI installs into the vendored root", () => {
 const RAW_BUTTON_EXEMPT = new Set([
   "web/src/agent-stream/chat-outline/rail.tsx",
   "web/src/agent-stream/message.tsx",
-  "web/src/app/add-project-flow.tsx",
   "web/src/components/import-session-sheet.tsx",
   "web/src/composer/context-window-meter.tsx",
   "web/src/git/commits-section/commit-row.tsx",
@@ -173,7 +172,6 @@ const PALETTE_STATUS_EXEMPT = new Set([
   "web/src/schedules/schedule-form-sheet.tsx",
   "web/src/screens/workspace/workspace-scripts-button.tsx",
   "web/src/settings/host-page.tsx",
-  "web/src/settings/providers-section.tsx",
   "web/src/settings/settings-screen.tsx",
   "web/src/tunnels/tunnels-screen.tsx",
 ]);

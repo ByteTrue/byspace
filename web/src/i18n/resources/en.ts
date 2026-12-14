@@ -2827,6 +2827,14 @@ export const en = {
             "Timezone is required in manual mode. Enter an IANA zone name, or switch to auto.",
         },
       },
+      configRead: {
+        loading: "Loading settings...",
+        loadErrorTitle: "Unable to load these settings",
+        loadErrorHint:
+          "Check the host connection and try again. Previously loaded settings may be out of date.",
+        retry: "Retry",
+        retrying: "Retrying...",
+      },
       daemon: {
         runtimeTitle: "Runtime",
         rename: {
