@@ -4,11 +4,69 @@ import (
 	"bytes"
 	"encoding/json"
 	"testing"
+	"time"
 )
 
 type acpPermissionWriter struct{ bytes.Buffer }
 
 func (w *acpPermissionWriter) Close() error { return nil }
+
+func TestACPPermissionLifetime(t *testing.T) {
+	var events []map[string]any
+	s := newACPUpdateTestSession(&events)
+	defer s.frames.Stop()
+	writer := &acpPermissionWriter{}
+	s.stdin = writer
+	s.pendingPermissions = map[string]map[string]any{}
+	s.permissionRPCIDs = map[string]any{}
+	ask := func(id int, tool string) {
+		s.handleNotificationOrRequest("session/request_permission", id, map[string]any{"params": map[string]any{
+			"toolCall": map[string]any{"toolCallId": tool},
+			"options":  []any{map[string]any{"optionId": "yes", "kind": "allow_once"}},
+		}})
+	}
+	s.activeTurnID = ""
+	ask(1, "outside")
+	ask(4, "outside-deny")
+	s.activeTurnID = "turn-2"
+	ask(2, "done")
+	ask(3, "other")
+	acpUpdate(s, map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "done", "status": "completed"})
+	if len(s.PendingPermissions()) != 3 || s.pendingPermissions["acp_perm_2"] != nil {
+		t.Error("completed tool should retire only its own permission")
+	}
+	if err := s.RespondToPermission("acp_perm_4", map[string]any{"behavior": "deny", "interrupt": true}); err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(writer.Bytes(), []byte("session/cancel")) {
+		t.Fatal("unrelated permission interrupted the active turn")
+	}
+	s.finishPrompt(nil)
+	if len(s.PendingPermissions()) != 1 || s.pendingPermissions["acp_perm_1"] == nil {
+		t.Fatal("successful prompt should leave unrelated approval pending")
+	}
+	if err := s.RespondToPermission("acp_perm_1", map[string]any{"behavior": "allow"}); err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Count(writer.Bytes(), []byte("cancelled")) != 3 || bytes.Count(writer.Bytes(), []byte("selected")) != 1 {
+		t.Fatal(writer.String())
+	}
+	resolved := map[any]int{}
+	for _, e := range events {
+		if e["type"] == "permission_resolved" {
+			resolved[e["requestId"]]++
+		}
+	}
+	if resolved["acp_perm_2"] != 1 || resolved["acp_perm_3"] != 1 || len(resolved) != 2 {
+		t.Fatal(resolved)
+	}
+}
+
+func TestACPTraeCatalogCommandWindow(t *testing.T) {
+	if got := (&ACPSession{provider: "traecli"}).commandWaitTimeout(); got != 10*time.Second {
+		t.Fatalf("Trae wait: %v", got)
+	}
+}
 
 func TestACPPermissionReturnsExactNativeOption(t *testing.T) {
 	writer := &acpPermissionWriter{}

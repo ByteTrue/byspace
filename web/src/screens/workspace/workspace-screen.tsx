@@ -1056,7 +1056,7 @@ function useResolvedWorkspaceRouteState(input: {
     () =>
       resolveWorkspaceRouteState({
         hostName,
-        connectionStatus: hostSnapshot?.connectionStatus ?? "connecting",
+        connectionStatus: hostSnapshot?.connectionStatus ?? (host ? "connecting" : "offline"),
         lastError: hostSnapshot?.lastError ?? null,
         workspace: input.workspace,
         hasHydratedWorkspaces: input.hasHydratedWorkspaces,
@@ -1064,6 +1064,7 @@ function useResolvedWorkspaceRouteState(input: {
       }),
     [
       hostName,
+      host,
       hostSnapshot?.connectionStatus,
       hostSnapshot?.lastError,
       input.workspace,

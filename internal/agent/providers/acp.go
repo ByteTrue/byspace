@@ -70,6 +70,7 @@ type ACPSession struct {
 	commandsSettled              bool
 	pendingPermissions           map[string]map[string]any
 	permissionRPCIDs             map[string]any
+	permissionTurns              map[string]string
 	finishWaiters                []chan error
 	finishErr                    error
 	promptCancel                 context.CancelFunc
@@ -604,6 +605,10 @@ func (s *ACPSession) handleNotificationOrRequest(method string, rpcID any, msg m
 			s.mu.Unlock()
 			return
 		}
+		if s.permissionTurns == nil {
+			s.permissionTurns = make(map[string]string)
+		}
+		s.permissionTurns[reqID] = s.activeTurnID
 		s.permissionRPCIDs[reqID] = rpcID
 		s.pendingPermissions[reqID] = request
 		subs := s.copySubscribersLocked()
@@ -715,6 +720,13 @@ func (s *ACPSession) handleNotificationOrRequest(method string, rpcID any, msg m
 		terminal := item.Status == "completed" || item.Status == "failed" || item.Status == "canceled"
 		wasTerminal := previousStatus == "completed" || previousStatus == "failed" || previousStatus == "canceled"
 		if terminal && !wasTerminal {
+			if callID != "" {
+				resolved := s.retirePermissionsLocked(func(id string) bool {
+					metadata, _ := s.pendingPermissions[id]["metadata"].(map[string]any)
+					return metadata["toolCallId"] == callID
+				})
+				extraEvents = append(extraEvents, resolved...)
+			}
 			extraEvents = append(extraEvents, map[string]any{"type": "tool_execution_end", "toolCallId": callID})
 		}
 
@@ -1177,8 +1189,9 @@ func (s *ACPSession) finishPromptForID(expectedTurnID string, err error) {
 		s.promptCancel()
 		s.promptCancel = nil
 	}
-	s.cancelPendingPermissionsLocked()
-	tail := s.flushFramesLocked()
+	// A successful prompt does not own requests that arrived outside its turn.
+	resolved := s.retirePermissionsLocked(func(id string) bool { return err != nil || s.permissionTurns[id] == expectedTurnID })
+	tail := append(s.flushFramesLocked(), resolved...)
 	hadText := s.activeTextIdx >= 0
 	finishedTurnID := s.activeTurnID
 	if err != nil {
@@ -1285,11 +1298,22 @@ func (s *ACPSession) cancelPermissionLocked(nativeID any) {
 }
 
 func (s *ACPSession) cancelPendingPermissionsLocked() {
-	for _, nativeID := range s.permissionRPCIDs {
+	s.retirePermissionsLocked(nil)
+}
+
+func (s *ACPSession) retirePermissionsLocked(match func(string) bool) []map[string]any {
+	var events []map[string]any
+	for id, nativeID := range s.permissionRPCIDs {
+		if match != nil && !match(id) {
+			continue
+		}
 		s.cancelPermissionLocked(nativeID)
+		delete(s.permissionRPCIDs, id)
+		delete(s.permissionTurns, id)
+		delete(s.pendingPermissions, id)
+		events = append(events, map[string]any{"type": "permission_resolved", "requestId": id})
 	}
-	s.permissionRPCIDs = make(map[string]any)
-	s.pendingPermissions = make(map[string]map[string]any)
+	return events
 }
 
 // finishCancellationLocked clears every client-visible interaction before the
@@ -1464,9 +1488,10 @@ const (
 // would answer with an empty palette. Ported from the node daemon's per-provider
 // initialCommandsWaitTimeoutMs (cursor/kiro/trae = 10s).
 var acpSlowCommandProviders = map[string]time.Duration{
-	"cursor": 10 * time.Second,
-	"kiro":   10 * time.Second,
-	"trae":   10 * time.Second,
+	"cursor":  10 * time.Second,
+	"kiro":    10 * time.Second,
+	"trae":    10 * time.Second,
+	"traecli": 10 * time.Second,
 }
 
 func (s *ACPSession) commandWaitTimeout() time.Duration {
@@ -1578,10 +1603,30 @@ func (s *ACPSession) RespondToPermission(requestID string, resp map[string]any) 
 	s.mu.Lock()
 	rpcID, ok := s.permissionRPCIDs[requestID]
 	request := s.pendingPermissions[requestID]
-	s.mu.Unlock()
 	if !ok || request == nil {
+		s.mu.Unlock()
 		return fmt.Errorf("unknown ACP permission request %q", requestID)
 	}
+	selected, err := acpPermissionOutcome(request, resp)
+	if err != nil {
+		s.mu.Unlock()
+		return err
+	}
+	// A retained out-of-turn request must not interrupt an unrelated prompt.
+	if owner := s.permissionTurns[requestID]; owner != "" && owner == s.activeTurnID && resp["behavior"] == "deny" && resp["interrupt"] == true {
+		if err := s.sendJSON(map[string]any{"jsonrpc": "2.0", "method": "session/cancel", "params": map[string]any{"sessionId": s.sessionID}}); err != nil {
+			s.mu.Unlock()
+			return err
+		}
+	}
+	delete(s.permissionTurns, requestID)
+	delete(s.permissionRPCIDs, requestID)
+	delete(s.pendingPermissions, requestID)
+	s.mu.Unlock()
+	return s.sendJSON(map[string]any{"jsonrpc": "2.0", "id": rpcID, "result": map[string]any{"outcome": selected}})
+}
+
+func acpPermissionOutcome(request, resp map[string]any) (map[string]any, error) {
 	metadata, _ := request["metadata"].(map[string]any)
 	rawOptions, _ := metadata["options"].([]any)
 	behavior, _ := resp["behavior"].(string)
@@ -1596,11 +1641,11 @@ func (s *ACPSession) RespondToPermission(requestID string, resp map[string]any) 
 			}
 		}
 		if selected == nil {
-			return fmt.Errorf("unknown ACP permission option %q", selectedID)
+			return nil, fmt.Errorf("unknown ACP permission option %q", selectedID)
 		}
 		kind, _ := selected["kind"].(string)
 		if (behavior == "allow") != strings.HasPrefix(kind, "allow") {
-			return fmt.Errorf("ACP permission option %q does not match behavior %q", selectedID, behavior)
+			return nil, fmt.Errorf("ACP permission option %q does not match behavior %q", selectedID, behavior)
 		}
 	} else {
 		kinds := []string{"allow_once", "allow_always"}
@@ -1624,19 +1669,7 @@ func (s *ACPSession) RespondToPermission(requestID string, resp map[string]any) 
 	if selected != nil {
 		outcome = map[string]any{"outcome": "selected", "optionId": selected["optionId"]}
 	}
-	s.mu.Lock()
-	delete(s.permissionRPCIDs, requestID)
-	delete(s.pendingPermissions, requestID)
-	s.mu.Unlock()
-	if behavior == "deny" {
-		if interrupt, _ := resp["interrupt"].(bool); interrupt {
-			_ = s.sendJSON(map[string]any{"jsonrpc": "2.0", "method": "session/cancel", "params": map[string]any{"sessionId": s.sessionID}})
-		}
-	}
-	return s.sendJSON(map[string]any{
-		"jsonrpc": "2.0", "id": rpcID,
-		"result": map[string]any{"outcome": outcome},
-	})
+	return outcome, nil
 }
 
 func (s *ACPSession) ListSubagents(_ string) []sdk.SubagentDescriptor {
