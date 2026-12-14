@@ -196,6 +196,103 @@ func TestOpenCodeNumericArchiveAndV2Schema(t *testing.T) {
 	}
 }
 
+func TestOpenCodeV2LateExecutionCannotSettleReplacement(t *testing.T) {
+	for _, tc := range []struct{ late, current, want string }{
+		{"succeeded", "failed", "byspace_turn_failed"},
+		{"failed", "interrupted", "byspace_turn_canceled"},
+		{"interrupted", "succeeded", "byspace_turn_completed"},
+	} {
+		t.Run(tc.late, func(t *testing.T) {
+			s := newOpenCodeEventFixture()
+			s.version, s.baseURL = 2, "http://opencode.test"
+			started, accept := make(chan struct{}), make(chan struct{})
+			s.httpClient = &http.Client{Transport: openCodeRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+				close(started)
+				select {
+				case <-accept:
+					return &http.Response{StatusCode: 200, Body: http.NoBody}, nil
+				case <-r.Context().Done():
+					return nil, r.Context().Err()
+				}
+			})}
+			defer s.Close()
+			execution := func(kind string, seq float64) {
+				s.handleOpenCodeEvent(map[string]any{
+					"type":    "session.execution." + kind,
+					"durable": map[string]any{"aggregateID": s.sessionID, "seq": seq},
+					"data":    map[string]any{"sessionID": s.sessionID, "error": map[string]any{"message": "native failure"}},
+				})
+			}
+			execution("started", 1)
+			// A local stop released the first turn before its native terminal arrived.
+			s.finishOpenCodeTurnForID("turn-1", nil, true)
+			terminals := make(chan map[string]any, 4)
+			s.OnEvent(func(event map[string]any) {
+				if strings.HasPrefix(openCodeString(event["type"]), "byspace_turn_") {
+					terminals <- event
+				}
+			})
+			if err := s.Prompt(t.Context(), "replacement", nil); err != nil {
+				t.Fatal(err)
+			}
+			turnID, _ := s.ActiveTurn()
+			select {
+			case <-started:
+			case <-time.After(2 * time.Second):
+				t.Fatal("prompt was not dispatched")
+			}
+			execution(tc.late, 2)
+			if s.Status() != "running" || len(terminals) != 0 {
+				t.Fatal("old execution settled the replacement before admission")
+			}
+			execution("started", 3)
+			execution(tc.late, 2)
+			execution(tc.current, 4)
+			if len(terminals) != 0 {
+				t.Fatal("settled before the prompt was accepted")
+			}
+			close(accept)
+			select {
+			case event := <-terminals:
+				if event["turnId"] != turnID || event["type"] != tc.want || (tc.current == "failed" && event["error"] != "native failure") {
+					t.Fatalf("terminal = %v", event)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("lost current execution terminal")
+			}
+			execution(tc.current, 4)
+			if len(terminals) != 0 {
+				t.Fatal("duplicate terminal")
+			}
+		})
+	}
+}
+
+func TestOpenCodeV2ReplayAfterAdmission(t *testing.T) {
+	s := newOpenCodeEventFixture()
+	s.version = 2
+	execution := func(kind string, seq int) {
+		s.handleOpenCodeEvent(map[string]any{
+			"type":    "session.execution." + kind,
+			"durable": map[string]any{"aggregateID": s.sessionID, "seq": seq},
+			"data":    map[string]any{"sessionID": s.sessionID},
+		})
+	}
+	execution("started", 1)
+	execution("succeeded", 2)
+	s.status, s.activeTurnID = "running", "turn-2"
+	execution("started", 1)
+	execution("succeeded", 2)
+	if s.Status() != "running" {
+		t.Fatal("replayed terminal settled an accepted turn")
+	}
+	execution("started", 3)
+	execution("failed", 4)
+	if s.Status() != "idle" || s.lastError != "OpenCode execution failed" {
+		t.Fatalf("status=%s error=%q", s.Status(), s.lastError)
+	}
+}
+
 func TestOpenCodeLateTurnCompletionCannotSettleNewTurn(t *testing.T) {
 	s := newOpenCodeEventFixture()
 	s.activeTurnID = "turn-2"

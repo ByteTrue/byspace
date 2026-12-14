@@ -44,6 +44,7 @@ type OpenCodeSession struct {
 	// nextOutputSchema constrains the next reply (the prompt's json_schema format), then clears.
 	nextOutputSchema map[string]any
 	activeTurnID     string
+	v2Execution      openCodeExecution
 	timeline         []sdk.TimelineEntry
 	finishWaiters    []chan error
 	// lastUsage is the token accounting from the most recent turn, for the context ring.
@@ -292,6 +293,10 @@ func (s *OpenCodeSession) Prompt(_ context.Context, message string, images []sdk
 	s.resetOpenCodeTurnUsageLocked()
 	s.turnCounter++
 	s.activeTurnID = fmt.Sprintf("turn_%d", s.turnCounter)
+	if s.version == 2 {
+		s.v2Execution.submitting = true
+		s.v2Execution.pending = nil
+	}
 	turnID := s.activeTurnID
 	dispatchCtx, dispatchCancel := context.WithCancel(context.Background())
 	s.dispatchCancel = dispatchCancel
@@ -317,6 +322,8 @@ func (s *OpenCodeSession) Prompt(_ context.Context, message string, images []sdk
 			// A dispatch timeout is a terminal dispatch failure, not permission to leave the turn
 			// running forever. A late error still cannot settle a newer turn.
 			s.finishOpenCodeTurnForID(turnID, err, false)
+		} else if s.version == 2 {
+			s.acceptOpenCodePrompt(turnID)
 		}
 	}()
 	return nil
