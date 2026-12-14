@@ -67,6 +67,8 @@ export const zhCN: TranslationResources = {
       actionPlaceholder: "搜索操作...",
       searching: "正在搜索...",
       workspaceSearchIncomplete: "无法在以下主机上搜索工作区：{{hosts}}。",
+      fileSearchFailed: "无法搜索文件。",
+      justNow: "刚刚",
       archiveSearchFailed: "无法搜索已归档的工作区。",
       searchingFiles: "正在搜索文件...",
       noMatches: "没有匹配项",

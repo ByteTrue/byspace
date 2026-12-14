@@ -170,6 +170,35 @@ test("dropping the files scope leaves the search row the same height", async ({ 
   }
 });
 
+test.describe("localized file search", () => {
+  test.use({ locale: "zh-CN", viewport: { width: 320, height: 640 } });
+  test("file search failure keeps local actions and clears on successful retry", async ({
+    page,
+  }) => {
+    const seeded = await seedWorkspace({
+      repoPrefix: "file-retry-",
+      repo: { files: [{ path: "nebula.ts", content: "// result" }] },
+    });
+    try {
+      await failSearchRequests(page, "directory_suggestions_request", "首页");
+      await gotoWorkspace(page, seeded.workspaceId);
+      await page.getByRole("button", { name: "打开菜单", exact: true }).click();
+      const panel = await openCommandCenter(page);
+      const input = panel.getByTestId("command-center-input");
+      const failure = panel.getByTestId("command-center-file-search-error");
+      await input.fill("首页");
+      await expect(failure).toHaveText("无法搜索文件。");
+      await expect(commandCenterRows(panel, { name: "首页", exact: true })).toBeVisible();
+      await expect(panel.getByTestId("command-center-file-search-loading")).toBeHidden();
+      await input.fill("nebula");
+      await expect(commandCenterRows(panel, { name: "nebula.ts", exact: true })).toBeVisible();
+      await expect(failure).toHaveCount(0);
+    } finally {
+      await seeded.cleanup();
+    }
+  });
+});
+
 test("unscoped command search keeps commands visible and reports file-search failures", async ({
   page,
 }) => {
@@ -185,7 +214,7 @@ test("unscoped command search keeps commands visible and reports file-search fai
     await expect(commandCenterRows(panel, { name: "Home", exact: true })).toBeVisible();
     await expect(commandCenterRows(panel, { name: /home-failure-08/ })).toBeVisible();
     await expect(panel.getByTestId("command-center-file-search-error")).toHaveText(
-      "Error: Test file search transport failure.",
+      "Could not search files.",
     );
     await expect(panel.getByTestId("command-center-file-search-error")).toBeInViewport({
       ratio: 1,
