@@ -295,7 +295,7 @@ export interface ProjectBlockProps {
   autoHostLabelProjectKeys: ReadonlySet<string>;
   hostLabelByServerId: ReadonlyMap<string, string>;
   projectNameCueByViewKey: ReadonlyMap<string, string>;
-  preferredServerIdsByProjectViewKey: ReadonlyMap<string, readonly string[]>;
+  preferredServerIds: readonly string[] | undefined;
   onToggleWorkspacePin: ToggleSidebarWorkspacePin;
   onWorkspacePress?: () => void;
   sortable?: SortableItemProps;
@@ -314,7 +314,7 @@ export const ProjectBlock = memo(function ProjectBlock({
   autoHostLabelProjectKeys,
   hostLabelByServerId,
   projectNameCueByViewKey,
-  preferredServerIdsByProjectViewKey,
+  preferredServerIds,
   onToggleWorkspacePin,
   onWorkspacePress,
   sortable,
@@ -323,12 +323,8 @@ export const ProjectBlock = memo(function ProjectBlock({
   const toast = useToast();
   const displayName = project.projectName;
   const rowModel = useMemo(
-    () =>
-      buildSidebarProjectRowModel({
-        project,
-        preferredServerIds: preferredServerIdsByProjectViewKey.get(project.viewKey),
-      }),
-    [project, preferredServerIdsByProjectViewKey],
+    () => buildSidebarProjectRowModel({ project, preferredServerIds }),
+    [project, preferredServerIds],
   );
   const isFixedActionRow = isHomeProjectViewKey(project.viewKey);
   const isProjectActive =

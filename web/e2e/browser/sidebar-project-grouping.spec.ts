@@ -16,6 +16,7 @@ import {
   renameProject,
   selectWorkspaceHost,
 } from "../support/helpers/project-grouping";
+import { installDaemonWebSocketGate } from "../support/helpers/daemon-websocket-gate";
 import { startIsolatedHostDaemon } from "../support/helpers/isolated-host-daemon";
 import {
   connectSeedConnection,
@@ -284,6 +285,41 @@ test.describe("Sidebar project grouping", () => {
       projectName: GROUPED_PROJECT_NAME,
       workspaceNames: ["primary-workspace", "secondary-workspace"],
     });
+  });
+
+  test("starts a grouped project on the online host when the local host disconnects", async ({
+    page,
+    crossHostProject,
+  }, testInfo) => {
+    const gate = await installDaemonWebSocketGate(page);
+    await openScenario(page, crossHostProject);
+    const group = {
+      projectName: GROUPED_PROJECT_NAME,
+      workspaceNames: ["primary-workspace", "secondary-workspace"],
+    };
+    await expectProjectContainsWorkspaces(page, group);
+    await gate.drop();
+    await gate.waitForBlockedConnection();
+    await expectProjectContainsWorkspaces(page, group);
+    await beginWorkspaceFromProject(page, GROUPED_PROJECT_NAME);
+    const host = page.getByRole("button", { name: "Host", exact: true });
+    await expect(host).toContainText(SECONDARY_HOST_LABEL);
+    expect(new URL(page.url()).searchParams.get("serverId")).toBe(
+      crossHostProject.hosts[0].serverId,
+    );
+    await page.screenshot({ path: testInfo.outputPath("secondary.png"), animations: "disabled" });
+
+    const requests = gate.getDirectoryRequestStartCounts().total.workspaces;
+    gate.restore();
+    await expect
+      .poll(() => gate.getDirectoryRequestStartCounts().total.workspaces, { timeout: 30_000 })
+      .toBeGreaterThan(requests);
+    await expect(host).toContainText(SECONDARY_HOST_LABEL);
+    await page.goBack();
+    await beginWorkspaceFromProject(page, GROUPED_PROJECT_NAME);
+    await expect(host).toContainText(PRIMARY_HOST_LABEL);
+    expect(new URL(page.url()).searchParams.get("serverId")).toBe(getServerId());
+    await page.screenshot({ path: testInfo.outputPath("reconnected.png"), animations: "disabled" });
   });
 
   test("keeps a repository root and its subdirectory as separate projects", async ({

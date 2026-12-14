@@ -453,23 +453,113 @@ describe("buildSidebarProjectRowModel", () => {
 
 describe("buildPreferredServerIdsByProjectViewKey", () => {
   const statuses = (entries: Array<[string, string]>) => new Map(entries);
+  const hosts = ["other", "local", "pin"].map((serverId) => ({
+    serverId,
+    iconWorkingDir: "/repo",
+    worktreeSupport: "supported" as const,
+  }));
+
+  it("targets the first eligible online placement ahead of a cached offline host", () => {
+    const grouped = project({
+      hosts: [
+        { serverId: "local", iconWorkingDir: "/local", worktreeSupport: "supported" },
+        { serverId: "busy", iconWorkingDir: "/busy", worktreeSupport: "unsupported" },
+        { serverId: "desk", iconWorkingDir: "/desk", worktreeSupport: "supported" },
+        { serverId: "lab", iconWorkingDir: "/lab", worktreeSupport: "supported" },
+      ],
+      workspaces: [workspace({ serverId: "busy", workspaceKind: "directory" })],
+    });
+    const preferred = buildPreferredServerIdsByProjectViewKey({
+      projects: [grouped],
+      defaultHostByProject: {},
+      hostConnectionStatusByServerId: statuses([
+        ["local", "offline"],
+        ["lab", "online"],
+        ["busy", "online"],
+        ["desk", "online"],
+      ]),
+      localServerId: "local",
+    });
+    const row = buildSidebarProjectRowModel({
+      project: grouped,
+      preferredServerIds: preferred.get(grouped.viewKey),
+    });
+    expect(row.trailingAction).toMatchObject({
+      kind: "new_workspace",
+      target: { serverId: "desk", projectId: "project-desk", iconWorkingDir: "/desk" },
+    });
+  });
+
+  it("keeps the first cached placement for a draft when all project hosts are offline", () => {
+    const grouped = project({
+      hosts: [
+        { serverId: "desk", iconWorkingDir: "/desk", worktreeSupport: "supported" },
+        { serverId: "local", iconWorkingDir: "/local", worktreeSupport: "supported" },
+      ],
+    });
+    const preferred = buildPreferredServerIdsByProjectViewKey({
+      projects: [grouped],
+      defaultHostByProject: { [grouped.viewKey]: "local" },
+      hostConnectionStatusByServerId: statuses([
+        ["desk", "offline"],
+        ["local", "connecting"],
+      ]),
+      localServerId: "local",
+    });
+    const row = buildSidebarProjectRowModel({
+      project: grouped,
+      preferredServerIds: preferred.get(grouped.viewKey),
+    });
+    expect(row.trailingAction).toMatchObject({
+      kind: "new_workspace",
+      target: { serverId: "desk", projectId: "project-desk", iconWorkingDir: "/desk" },
+    });
+  });
+
+  it("keeps other projects' preferences stable when a grouped host reconnects", () => {
+    const projects = ["desk", "lab"].map((serverId) =>
+      project({
+        viewKey: serverId,
+        hosts: [
+          { serverId, iconWorkingDir: "/repo", worktreeSupport: "supported" },
+          { serverId: "shared", iconWorkingDir: "/shared", worktreeSupport: "supported" },
+        ],
+      }),
+    );
+    const input = { projects, defaultHostByProject: {}, localServerId: null };
+    const previous = buildPreferredServerIdsByProjectViewKey({
+      ...input,
+      hostConnectionStatusByServerId: statuses([["shared", "online"]]),
+    });
+    const next = buildPreferredServerIdsByProjectViewKey({
+      ...input,
+      previous,
+      hostConnectionStatusByServerId: statuses([
+        ["shared", "online"],
+        ["lab", "online"],
+      ]),
+    });
+    expect(next.get("lab")).toEqual(["lab", "shared"]);
+    expect(next.get("desk")).toBe(previous.get("desk"));
+  });
 
   it("lists the pinned host first, then the local host when different and online", () => {
     const map = buildPreferredServerIdsByProjectViewKey({
-      projects: [{ viewKey: "p1" }],
+      projects: [project({ viewKey: "p1", hosts })],
       defaultHostByProject: { p1: "pin" },
       hostConnectionStatusByServerId: statuses([
+        ["other", "online"],
         ["pin", "online"],
         ["local", "online"],
       ]),
       localServerId: "local",
     });
-    expect(map.get("p1")).toEqual(["pin", "local"]);
+    expect(map.get("p1")).toEqual(["pin", "local", "other"]);
   });
 
   it("skips offline pins, keeps the local fallback, and skips the local host when it is the pin", () => {
     const map = buildPreferredServerIdsByProjectViewKey({
-      projects: [{ viewKey: "p1" }, { viewKey: "p2" }],
+      projects: [project({ viewKey: "p1", hosts }), project({ viewKey: "p2", hosts })],
       defaultHostByProject: { p1: "pin", p2: "local" },
       hostConnectionStatusByServerId: statuses([
         ["pin", "offline"],
@@ -484,7 +574,7 @@ describe("buildPreferredServerIdsByProjectViewKey", () => {
 
   it("omits projects with no online preferred host", () => {
     const map = buildPreferredServerIdsByProjectViewKey({
-      projects: [{ viewKey: "p1" }],
+      projects: [project({ viewKey: "p1", hosts })],
       defaultHostByProject: {},
       hostConnectionStatusByServerId: new Map(),
       localServerId: null,
