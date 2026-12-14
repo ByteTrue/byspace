@@ -941,6 +941,56 @@ export function Composer({ isPaneFocused, ...props }: ComposerProps) {
   );
 }
 
+interface FailedMessage {
+  id: number;
+  message: string;
+  attachments: ComposerAttachment[];
+  error: string;
+}
+
+function FailedMessageAlert({
+  item,
+  disabled,
+  onRetry,
+  onDismiss,
+}: {
+  item: FailedMessage;
+  disabled: boolean;
+  onRetry: (item: FailedMessage) => void;
+  onDismiss: (id: number) => void;
+}) {
+  const { t } = useTranslation();
+  const handleRetry = useCallback(() => onRetry(item), [item, onRetry]);
+  const handleDismiss = useCallback(() => onDismiss(item.id), [item.id, onDismiss]);
+  useEffect(() => {
+    const releases = item.attachments.flatMap((attachment) =>
+      attachment.kind === "image"
+        ? [retainAttachmentForGarbageCollection(attachment.metadata.id)]
+        : [],
+    );
+    return () => releases.forEach((release) => release());
+  }, [item.attachments]);
+  return (
+    <div role="alert" className="flex items-center gap-2 text-sm text-destructive">
+      <span className="min-w-0 truncate">
+        {item.error} {item.message}
+      </span>
+      <Button variant="outline" size="sm" type="button" disabled={disabled} onClick={handleRetry}>
+        {t("common.actions.retry")}
+      </Button>
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        type="button"
+        aria-label={t("common.actions.dismiss")}
+        onClick={handleDismiss}
+      >
+        <X />
+      </Button>
+    </div>
+  );
+}
+
 type ComposerContentProps = Omit<ComposerProps, "isPaneFocused">;
 
 const ComposerContent = memo(ComposerContentImpl);
@@ -1052,19 +1102,11 @@ function ComposerContentImpl({
   const [isUploadingFile, setIsUploadingFile] = useState(false);
   const [pendingNativeImagePastes, setPendingNativeImagePastes] = useState(0);
   const [sendError, setSendError] = useState<string | null>(null);
-  const [retryMessage, setRetryMessage] = useState<{
-    message: string;
-    attachments: ComposerAttachment[];
-  } | null>(null);
-  useEffect(() => {
-    if (!retryMessage) return;
-    const releases = retryMessage.attachments.flatMap((attachment) =>
-      attachment.kind === "image"
-        ? [retainAttachmentForGarbageCollection(attachment.metadata.id)]
-        : [],
-    );
-    return () => releases.forEach((release) => release());
-  }, [retryMessage]);
+  const [retries, setRetries] = useState<FailedMessage[]>([]);
+  const nextRetryId = useRef(0);
+  const dismissRetry = useCallback((id: number) => {
+    setRetries((messages) => messages.filter((item) => item.id !== id));
+  }, []);
   const [isMessageInputFocused, setIsMessageInputFocused] = useState(false);
   const [isGithubPickerOpen, setIsGithubPickerOpen] = useState(false);
   const [githubSearchQuery, setGithubSearchQuery] = useState("");
@@ -1101,7 +1143,6 @@ function ComposerContentImpl({
       setSelectedAttachments([]);
       resetSuppression();
       setSendError(null);
-      setRetryMessage(null);
       setIsProcessing(true);
       void onAppSlashCommand(command)
         .catch((error) => {
@@ -1329,7 +1370,7 @@ function ComposerContentImpl({
     async (
       outgoingMessage: string,
       outgoingAttachments: ComposerAttachment[],
-      options: { forceSend?: boolean; retry?: boolean },
+      options: { forceSend?: boolean; retry?: FailedMessage },
     ) => {
       const result = await submitAgentInput({
         message: outgoingMessage,
@@ -1339,7 +1380,19 @@ function ComposerContentImpl({
         forceSend: options.forceSend,
         submitBehavior: options.retry ? "retry" : submitBehavior,
         captureDraft,
-        onRetryAvailable: setRetryMessage,
+        onRetryAvailable: (failure) => {
+          const retry = options.retry;
+          if (retry) {
+            setRetries((messages) =>
+              messages.map((item) =>
+                item.id === retry.id ? { ...item, error: failure.error } : item,
+              ),
+            );
+          } else {
+            const id = nextRetryId.current++;
+            setRetries((messages) => [...messages, { ...failure, id }]);
+          }
+        },
         isAgentRunning,
         // Parent-managed submits are still valid submit paths even when the
         // transport is disconnected, because the parent decides the failure mode.
@@ -1348,7 +1401,6 @@ function ComposerContentImpl({
           queueMessage(queuedText, queuedAttachments);
         },
         submitMessage: async ({ message: submitText, attachments: submitAttachments }) => {
-          if (!options.retry) setRetryMessage(null);
           if (submitBehavior !== "preserve-and-lock") {
             beginSubmit(submitAttachments);
           }
@@ -1366,7 +1418,7 @@ function ComposerContentImpl({
         },
         failedToSendMessage: t("composer.errors.failedToSend"),
       });
-      if (result === "submitted") setRetryMessage(null);
+      if (result === "submitted" && options.retry) dismissRetry(options.retry.id);
       completeSubmit({
         result,
         outgoingAttachments,
@@ -1378,6 +1430,7 @@ function ComposerContentImpl({
       captureDraft,
       clearDraft,
       completeSubmit,
+      dismissRetry,
       hasExternalContent,
       isAgentRunning,
       queueMessage,
@@ -1387,6 +1440,13 @@ function ComposerContentImpl({
       submitMessage,
       t,
     ],
+  );
+
+  const retryMessage = useCallback(
+    (item: FailedMessage) => {
+      void sendMessageWithContent(item.message, item.attachments, { retry: item });
+    },
+    [sendMessageWithContent],
   );
 
   const handleSubmit = useCallback(
@@ -1624,7 +1684,6 @@ function ComposerContentImpl({
         failedToSendMessage: t("composer.errors.failedToSend"),
       });
       if (result.status === "failed") {
-        setRetryMessage(null);
         setSendError(result.errorMessage);
       }
     },
@@ -1944,30 +2003,6 @@ function ComposerContentImpl({
 
   const messageInputAutoFocus = autoFocus && isDesktopWebBreakpoint;
   const submitLoadingPressHandler = isAgentRunning ? handleCancelAgent : undefined;
-  const handleRetry = useCallback(() => {
-    if (retryMessage)
-      void sendMessageWithContent(retryMessage.message, retryMessage.attachments, { retry: true });
-  }, [retryMessage, sendMessageWithContent]);
-  const sendErrorNode = useMemo(
-    () =>
-      sendError ? (
-        <span role="alert" className="text-sm text-red-500">
-          {sendError}
-          {retryMessage && (
-            <Button
-              variant="outline"
-              size="sm"
-              type="button"
-              disabled={isSubmitLoadingVisible || isAgentRunning}
-              onClick={handleRetry}
-            >
-              {t("common.actions.retry")}
-            </Button>
-          )}
-        </span>
-      ) : null,
-    [sendError, retryMessage, isSubmitLoadingVisible, isAgentRunning, handleRetry, t],
-  );
   const githubEmptyText = githubSearchResultsQuery.isFetching
     ? t("composer.github.searching")
     : t("composer.github.noResults");
@@ -1994,7 +2029,20 @@ function ComposerContentImpl({
         <div className={inputAreaContainerClassName} style={INPUT_AREA_STYLE}>
           <div className="flex w-full shrink flex-col gap-3" style={INPUT_AREA_CONTENT_STYLE}>
             {queueList}
-            {sendErrorNode}
+            {sendError && (
+              <span role="alert" className="text-sm text-destructive">
+                {sendError}
+              </span>
+            )}
+            {retries.map((item) => (
+              <FailedMessageAlert
+                key={item.id}
+                item={item}
+                disabled={isSubmitLoadingVisible || isAgentRunning}
+                onRetry={retryMessage}
+                onDismiss={dismissRetry}
+              />
+            ))}
 
             <div
               ref={messageInputContainerRef}
