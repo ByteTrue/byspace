@@ -1,5 +1,7 @@
-import { test } from "../support/fixtures";
+import { expect, test } from "../support/fixtures";
+import { waitForConfirm } from "../support/helpers/confirm-dialog";
 import {
+  agentProfileRow,
   createAgentProfile,
   createAgentProfileFromEmptyState,
   editAgentProfile,
@@ -17,6 +19,101 @@ import {
 const MOCK_PROVIDER_LABEL = "Mock Load Test";
 
 test.describe("Agent profiles settings", () => {
+  test("mobile profile cancel preserves a dirty draft and discard closes it", async ({ page }) => {
+    const seed = await seedAgentProfiles([]);
+    try {
+      await openAgentProfileSettings(page);
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.getByTestId("agent-profiles-add-button").click();
+      const modal = page.getByTestId("agent-profile-edit-modal");
+      const input = modal.getByTestId("agent-profile-name-input");
+      await input.fill("Draft on mobile");
+      await modal.getByTestId("agent-profile-cancel-button").click();
+      await (await waitForConfirm(page)).dismiss();
+      await expect(input).toHaveValue("Draft on mobile");
+      await modal.getByTestId("agent-profile-cancel-button").click();
+      await (await waitForConfirm(page)).accept();
+      await expect(modal).toHaveCount(0);
+    } finally {
+      await seed.restore();
+    }
+  });
+
+  test("leaving a dirty editor confirms once and cancel preserves the draft", async ({ page }) => {
+    const seed = await seedAgentProfiles([
+      {
+        id: "agent_profile_e2e_guard",
+        name: "Guarded profile",
+        icon: "🎨",
+        provider: "mock",
+        model: "one-minute-stream",
+        notes: "Original notes",
+      },
+      {
+        id: "agent_profile_e2e_other",
+        name: "Other profile",
+        icon: "🔎",
+        provider: "mock",
+        model: "one-minute-stream",
+      },
+    ]);
+    try {
+      await page.setViewportSize({ width: 1440, height: 960 });
+      await openAgentProfileSettings(page);
+      await agentProfileRow(page, "Guarded profile").click();
+      const editor = page.getByTestId("agent-profile-drawer");
+      const name = editor.getByTestId("agent-profile-name-input");
+      await name.fill("Unsaved draft");
+
+      await editor.getByTestId("agent-profile-drawer-next").click();
+      const next = await waitForConfirm(page);
+      expect(next.message()).toContain("Unsaved draft");
+      await next.dismiss();
+      await expect(name).toHaveValue("Unsaved draft");
+
+      await page.keyboard.press("Alt+ArrowDown");
+      await (await waitForConfirm(page)).accept();
+      await expect(name).toHaveValue("Other profile");
+      await name.fill("Another draft");
+      await page.keyboard.press("Alt+ArrowUp");
+      await (await waitForConfirm(page)).dismiss();
+      await expect(name).toHaveValue("Another draft");
+
+      await agentProfileRow(page, "Guarded profile").click();
+      await (await waitForConfirm(page)).accept();
+      await expect(name).toHaveValue("Guarded profile");
+      await name.fill("Unsaved draft");
+      await editor.getByTestId("agent-profile-drawer-more").click();
+      await page.getByTestId("agent-profile-drawer-duplicate").click();
+      await (await waitForConfirm(page)).dismiss();
+      await expect(name).toHaveValue("Unsaved draft");
+      await expect(agentProfileRow(page, "Guarded profile copy")).toHaveCount(0);
+
+      await editor.getByTestId("agent-profile-drawer-more").click();
+      await page.getByTestId("agent-profile-drawer-remove").click();
+      const removal = await waitForConfirm(page);
+      expect(removal.message()).toContain('Remove "Guarded profile"?');
+      await removal.dismiss();
+      await expect(name).toHaveValue("Unsaved draft");
+
+      await page.keyboard.press("Escape");
+      await (await waitForConfirm(page)).dismiss();
+      await expect(name).toHaveValue("Unsaved draft");
+      await page.getByTestId("agent-profiles-add-button").click();
+      await (await waitForConfirm(page)).accept();
+      await expect(name).toHaveValue("");
+      await name.fill("Incomplete draft");
+      await page.getByTestId("settings-section-general").click();
+      await (await waitForConfirm(page)).dismiss();
+      await expect(name).toHaveValue("Incomplete draft");
+      await page.goBack();
+      await (await waitForConfirm(page)).accept();
+      await expect(editor).toHaveCount(0);
+    } finally {
+      await seed.restore();
+    }
+  });
+
   test("host owner creates, edits, reorders and removes agent profiles", async ({ page }) => {
     // The journey owns the list, so it starts from an empty one whatever the
     // worker ran before, and hands it back untouched.
