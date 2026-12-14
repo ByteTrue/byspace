@@ -16,7 +16,6 @@ interface HeaderToggleButtonProps {
   tooltipLabel: string;
   tooltipKeys: ShortcutKey[];
   tooltipSide: "left" | "right" | "top" | "bottom";
-  tooltipDelayDuration?: number;
   style?: unknown;
   disabled?: boolean;
   testID?: string;
@@ -32,7 +31,6 @@ export function HeaderToggleButton({
   tooltipLabel,
   tooltipKeys,
   tooltipSide,
-  tooltipDelayDuration = 0,
   style,
   disabled,
   testID,
@@ -42,7 +40,7 @@ export function HeaderToggleButton({
 }: HeaderToggleButtonProps): ReactElement {
   const expanded = accessibilityState?.expanded;
   return (
-    <Tooltip delayDuration={tooltipDelayDuration}>
+    <Tooltip>
       <TooltipTrigger asChild>
         <Button
           variant="ghost"
@@ -62,10 +60,8 @@ export function HeaderToggleButton({
         </Button>
       </TooltipTrigger>
       <TooltipContent data-testid={testID ? `${testID}-tooltip` : undefined} side={tooltipSide}>
-        <span className="flex items-center gap-2">
-          {tooltipLabel}
-          <Shortcut keys={tooltipKeys} />
-        </span>
+        {tooltipLabel}
+        <Shortcut keys={tooltipKeys} />
       </TooltipContent>
     </Tooltip>
   );

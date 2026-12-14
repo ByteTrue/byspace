@@ -291,7 +291,7 @@ function SubagentActionButton({
     [onPress],
   );
   return (
-    <Tooltip delayDuration={0}>
+    <Tooltip>
       <TooltipTrigger asChild disabled={!visible}>
         <Button
           variant="ghost"

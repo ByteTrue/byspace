@@ -908,7 +908,7 @@ function ComposerCancelButton({
   const icon = isCancellingAgent ? <Spinner /> : <Square fill="currentColor" />;
   const shortcutNode = agentInterruptKeys ? <Shortcut chord={agentInterruptKeys} /> : null;
   return (
-    <Tooltip delayDuration={0}>
+    <Tooltip>
       <TooltipTrigger asChild>
         <Button
           variant="destructive"
@@ -922,10 +922,8 @@ function ComposerCancelButton({
         </Button>
       </TooltipTrigger>
       <TooltipContent side="top" align="center">
-        <span className="flex items-center gap-2">
-          <span>{t("composer.cancel.interrupt")}</span>
-          {shortcutNode}
-        </span>
+        {t("composer.cancel.interrupt")}
+        {shortcutNode}
       </TooltipContent>
     </Tooltip>
   );

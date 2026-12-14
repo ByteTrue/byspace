@@ -115,13 +115,11 @@ export function ComposerOptionControl({
   return (
     <>
       {hint ? (
-        <Tooltip delayDuration={0}>
+        <Tooltip>
           <TooltipTrigger asChild>{trigger}</TooltipTrigger>
           <TooltipContent side="top" align="center">
-            <span className="flex items-center gap-2">
-              <span>{hint}</span>
-              {hintShortcut ? <Shortcut chord={hintShortcut} /> : null}
-            </span>
+            {hint}
+            {hintShortcut ? <Shortcut chord={hintShortcut} /> : null}
           </TooltipContent>
         </Tooltip>
       ) : (

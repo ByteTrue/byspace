@@ -89,7 +89,7 @@ function ExplorerSidebarTab({
   const renderPresentation = useCallback(
     (presentation: WorkspaceTabPresentation) => (
       <ContextMenu>
-        <Tooltip delayDuration={300}>
+        <Tooltip>
           <TooltipTrigger asChild>
             <ContextMenuTrigger
               {...(dragHandleProps?.attributes as object | undefined)}

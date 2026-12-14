@@ -1649,7 +1649,7 @@ const AgentStreamControlButton = memo(function AgentStreamControlButton({
   testID: string;
 }) {
   return (
-    <Tooltip delayDuration={300}>
+    <Tooltip>
       <TooltipTrigger asChild>
         <Button
           variant="outline"

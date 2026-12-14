@@ -232,7 +232,7 @@ function AttachmentDropdown({
   if (!visible) return null;
   return (
     <DropdownMenu>
-      <Tooltip delayDuration={0}>
+      <Tooltip>
         <TooltipTrigger asChild>
           <DropdownMenuTrigger asChild>
             <Button
@@ -272,10 +272,10 @@ function SendTooltipBody({
   sendKeys: ShortcutChord | null | undefined;
 }) {
   return (
-    <span className="flex items-center gap-2">
-      <span>{label}</span>
+    <>
+      {label}
       {sendKeys ? <Shortcut chord={sendKeys} /> : null}
-    </span>
+    </>
   );
 }
 
@@ -560,7 +560,7 @@ function SendButtonTooltip({
 }) {
   if (!shouldShow) return null;
   return (
-    <Tooltip delayDuration={0}>
+    <Tooltip>
       <TooltipTrigger asChild>
         <Button
           type="button"

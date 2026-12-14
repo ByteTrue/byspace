@@ -58,6 +58,11 @@ reach a control.
 
 ## Floating content
 
+Give each floating surface its own 500ms pointer dwell, even when moving between nearby icons.
+Use the app provider and the shared timing in `web/src/widgets/hover-timing.ts`. Local delays and
+Radix's default skip window make unrelated controls flash as you cross a toolbar. Keep keyboard
+focus immediate for ordinary tooltips and CSS row actions immediate on hover.
+
 Use the right surface for the content:
 
 - **Information worth a card** — a full path, branch details, usage, an explanation, or several
@@ -72,9 +77,9 @@ Use the right surface for the content:
 
 Content that renders in a portal cannot be inside the CSS hover group. The shared card is Radix:
 it keeps the card open while the pointer is over the trigger or the card, and `closeDelay` covers
-the gap between them. `web/src/sidebar/workspace-hover-card.tsx` is the rich-content example. The
-shared policy is no delay to open, 100ms grace to close, and no opening on focus, so a row that
-keeps focus after a click does not hold its card open. A mouse press closes the card before a drag
+the gap between them. `web/src/sidebar/workspace-hover-card.tsx` is the rich-content example. Allow
+100ms to cross the gap. Cards ignore focus so a row that keeps focus after a click does not hold
+its card open. A mouse press closes the card before a drag
 can capture the pointer; unmounting its trigger also closes it, because a removed trigger cannot
 report the pointer leaving. Set `readOnly` on a read-only card that can cover another row: it
 disables hit testing on both the card and Radix's portal wrapper. Keep cards with copy buttons or

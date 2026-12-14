@@ -25,6 +25,7 @@ import {
 import { AddProjectFlowHost } from "@/app/add-project-flow-host";
 import { RootErrorBoundary } from "@/app/root-error-boundary";
 import { TooltipProvider } from "@/ui/tooltip";
+import { HOVER_OPEN_DELAY_MS } from "@/widgets/hover-timing";
 
 // The provider order follows archive/expo-app:packages/app/src/app/_layout.tsx (RootLayout > RootProviders >
 // RuntimeProviders > ProvidersWrapper).
@@ -67,7 +68,7 @@ export function Root() {
   return (
     <RootProviders>
       <RuntimeProviders>
-        <TooltipProvider delayDuration={300}>
+        <TooltipProvider delayDuration={HOVER_OPEN_DELAY_MS} skipDelayDuration={0}>
           <AppChrome />
           <DownloadToast />
           <ConfirmDialogHost />
