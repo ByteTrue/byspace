@@ -133,7 +133,7 @@ export type WorkspaceRanker = (
  * The ranker remembers the row it made for each workspace and agent, so a row matched through
  * the same agent is the same object on every keystroke and its list row does not re-render.
  */
-export function createWorkspaceRanker(): WorkspaceRanker {
+export function createWorkspaceRanker(directWorkspaceId: string | null = null): WorkspaceRanker {
   const viaAgent = new WeakMap<
     CommandCenterWorkspaceResult,
     Map<string, CommandCenterWorkspaceResult>
@@ -165,8 +165,9 @@ export function createWorkspaceRanker(): WorkspaceRanker {
       const changeRequestHit =
         changeRequestNumber !== null && workspace.changeRequestNumber === changeRequestNumber;
       const own = scoreCandidate(query, ownSearchFields(workspace));
-      // A change-request hit is the workspace's own answer to the query.
-      const throughAgent = changeRequestHit ? null : agentMatch(workspace, query);
+      // A late Agent must not change the label or action of an explicitly chosen Workspace.
+      const direct = changeRequestHit || (workspace.id === directWorkspaceId && own !== null);
+      const throughAgent = direct ? null : agentMatch(workspace, query);
       // An agent is named only when it matches in a closer class than the workspace's own text.
       if (
         throughAgent &&

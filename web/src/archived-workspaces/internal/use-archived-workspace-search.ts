@@ -120,7 +120,7 @@ export function useArchivedWorkspaceSearch(
     isSearchTruncated: history.isSearchTruncated,
     isSearching,
     matchedByHost: search.length > 0,
-    pending: requested && (history.isLoading || isSearching),
+    pending: requested && (history.isLoading || history.isRevalidating || isSearching),
     hostErrors: shouldFetch ? history.hostErrors : [],
     refreshAll: history.refreshAll,
     loadMore: history.loadMore,

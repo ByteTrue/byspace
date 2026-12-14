@@ -99,6 +99,41 @@ test.describe("Command center workspaces", () => {
     }
   });
 
+  test("an empty cached Workspace search waits for its refresh before reporting no matches", async ({
+    page,
+  }) => {
+    const seeded = await seedWorkspace({ repoPrefix: "cached-search-" });
+    try {
+      const takeReply = await holdSearchReplies(page, "fetch_agent_history_response");
+      await gotoAppShell(page);
+      const panel = await openCommandCenter(page);
+      await panel.getByTestId("command-center-tab-workspaces").click();
+      const input = panel.getByTestId("command-center-input");
+      const empty = panel.getByText("No matches", { exact: true });
+      const loading = panel.getByTestId("command-center-file-search-loading");
+      await input.fill("zxqcached");
+      (await takeReply())();
+      await expect(empty).toBeVisible();
+      await input.clear();
+      await expect(empty).toBeHidden();
+
+      // Age the cached answer without advancing debounce or network timers.
+      await page.clock.setFixedTime(new Date(Date.now() + 60_000));
+      await input.fill("zxqcached");
+      const release = await takeReply();
+      await page.evaluate(afterReply);
+      const prematureEmpty = await empty.isVisible();
+      const refreshing = await loading.isVisible();
+      release();
+      expect(prematureEmpty).toBe(false);
+      expect(refreshing).toBe(true);
+      await expect(empty).toBeVisible();
+      await expect(loading).toBeHidden();
+    } finally {
+      await seeded.cleanup();
+    }
+  });
+
   test("obsolete archived Workspaces disappear during debounce and stay gone after reversed replies", async ({
     page,
   }) => {

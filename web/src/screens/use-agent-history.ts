@@ -377,7 +377,7 @@ export function useAgentHistory(options: {
     fetchNextPage,
     hasNextPage,
     isError,
-    isFetching,
+    isRefetching: isRevalidating,
     isFetchingNextPage,
     isLoading,
     isPlaceholderData,
@@ -418,7 +418,6 @@ export function useAgentHistory(options: {
     return mergeByRelevance(labelledAgents, searchScoreByAgentKey, AGENT_HISTORY_PAGE_LIMIT);
   }, [data?.pages, search, serverLabelById]);
   const isInitialLoad = isLoading && agents.length === 0;
-  const isRevalidating = isFetching && !isFetchingNextPage && agents.length > 0;
   const isSearchTruncated = Boolean(search && data?.pages.some((page) => page.isSearchTruncated));
   const searchMatchesByAgentKey = useMemo(
     () =>
