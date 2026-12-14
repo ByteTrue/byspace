@@ -1,4 +1,6 @@
 import { execFileSync } from "node:child_process";
+import { rename } from "node:fs/promises";
+import { join } from "node:path";
 import { expect, test } from "../support/fixtures";
 import { openCommandCenter, commandCenterRows } from "../support/helpers/command-center";
 import {
@@ -9,6 +11,7 @@ import {
   holdSearchReplies,
   startCommandCenterLayoutObservation,
 } from "../support/helpers/command-center-file-search";
+import { installDaemonWebSocketGate } from "../support/helpers/daemon-websocket-gate";
 import { expectFileTabOpen } from "../support/helpers/file-explorer";
 import { gotoWorkspace } from "../support/helpers/launcher";
 import { seedWorkspace, type SeededWorkspace } from "../support/helpers/seed-connection";
@@ -60,6 +63,69 @@ function waitForDialogAnimations(element: Element): Promise<unknown> {
 test.use({
   userAgent:
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/145.0 Safari/537.36",
+});
+
+test("Files recovers the same query after disconnecting during and after search", async ({
+  page,
+}) => {
+  const gate = await installDaemonWebSocketGate(page);
+  const seeded = await seedWorkspace({
+    repoPrefix: "reconnect-files-",
+    repo: {
+      files: [
+        { path: "nebula-b.ts", content: "" },
+        { path: "nebula-a.ts", content: "" },
+      ],
+    },
+  });
+  try {
+    await gotoWorkspace(page, seeded.workspaceId);
+    await page.keyboard.press("Meta+P");
+    const panel = page.getByTestId("command-center-panel");
+    const input = panel.getByTestId("command-center-input");
+    const rows = commandCenterRows(panel);
+    const selected = commandCenterRows(panel, { selected: true });
+    const failure = panel.getByTestId("command-center-file-search-error");
+    async function disconnect() {
+      await gate.drop();
+      await gate.waitForBlockedConnection();
+      await expect(failure).toHaveText("Could not search files.");
+      await expect(rows).toHaveCount(0);
+      await input.press("Enter");
+      await expect(input).toBeFocused();
+      await expect(page.getByTestId("workspace-tab-file_nebula-a.ts")).toHaveCount(0);
+    }
+
+    await input.fill("nebula-a");
+    await expect(selected).toHaveText("nebula-a.ts");
+    gate.holdNextServerMessage("directory_suggestions_response");
+    await input.fill("nebula");
+    await gate.waitForHeldServerMessage();
+    await expect(rows).toBeDisabled();
+    await disconnect();
+    gate.restore();
+    await expect(rows).toHaveText(["nebula-a.ts", "nebula-b.ts"]);
+    await expect(failure).toHaveCount(0);
+    await expect(selected).toHaveText("nebula-a.ts");
+
+    await disconnect();
+    await rename(join(seeded.repoPath, "nebula-a.ts"), join(seeded.repoPath, "nebula-c.ts"));
+    gate.holdNextConnectionRequest("directory_suggestions_request");
+    gate.restore();
+    await gate.waitForHeldConnectionRequest();
+    await expect(input).toHaveValue("nebula");
+    await expect(panel.getByTestId("command-center-file-search-loading")).toBeVisible();
+    await expect(rows).toHaveCount(0);
+    gate.releaseHeldConnectionRequest();
+    await expect(rows).toHaveText(["nebula-b.ts", "nebula-c.ts"]);
+    await expect(failure).toHaveCount(0);
+    await expect(selected).toHaveText("nebula-b.ts");
+    await input.press("Enter");
+    await expectFileTabOpen(page, "nebula-b.ts");
+  } finally {
+    gate.restore();
+    await seeded.cleanup();
+  }
 });
 
 test("obsolete files are not offered while newer results load or after reversed replies", async ({

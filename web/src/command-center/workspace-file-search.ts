@@ -1,9 +1,16 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { skipToken } from "@tanstack/react-query";
+import { useCallback, useMemo } from "react";
+import { useFetchQuery } from "@/data/query";
+import { useDebouncedValue } from "@/lib/use-debounced-value";
+import {
+  useHostRuntimeConnection,
+  useHostRuntimeConnectionEpoch,
+  useHostRuntimeIsConnected,
+} from "@/runtime/host-runtime";
 import { openWorkspaceFileFromExplorer } from "@/screens/workspace/workspace-file-open-command";
 import { scorePathMatch } from "@/protocol/search/text-match";
 import { useActiveWorkspaceSelection } from "@/stores/navigation-active-workspace-store";
 import { usePanelStore } from "@/stores/panel-store";
-import { useSessionStore } from "@/stores/session-store";
 import { useWorkspaceDirectory } from "@/stores/session-store-hooks";
 import { useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
 import { clearCommandCenterFocusRestoreElement } from "@/command-center/command-center-focus-restore";
@@ -13,34 +20,8 @@ import {
   type WorkspaceFileSearchEntry,
 } from "./workspace-file-search-model";
 
-interface DirectorySuggestionEntry {
-  path: string;
-}
-
 const FILE_SEARCH_DEBOUNCE_MS = 100;
 const FILE_SEARCH_LIMIT = 100;
-
-interface WorkspaceFileSearchState {
-  sourceKey: string | null;
-  requestKey: string | null;
-  entries: readonly WorkspaceFileSearchEntry[];
-  loading: boolean;
-  failed: boolean;
-}
-
-const EMPTY_STATE: WorkspaceFileSearchState = {
-  sourceKey: null,
-  requestKey: null,
-  entries: [],
-  loading: false,
-  failed: false,
-};
-
-function describeFileEntries(
-  entries: readonly DirectorySuggestionEntry[],
-): WorkspaceFileSearchEntry[] {
-  return entries.map(({ path }) => describeWorkspaceFilePath(path));
-}
 
 export function useWorkspaceFileSearch(input: { enabled: boolean; query: string }): {
   entries: readonly WorkspaceFileSearchEntry[];
@@ -49,76 +30,46 @@ export function useWorkspaceFileSearch(input: { enabled: boolean; query: string 
   openFile(path: string): void;
 } {
   const selection = useActiveWorkspaceSelection();
-  const serverId = selection?.serverId ?? null;
+  const serverId = selection?.serverId ?? "";
   const workspaceId = selection?.workspaceId ?? null;
   const cwd = useWorkspaceDirectory(serverId, workspaceId);
-  const connection = useSessionStore((state) =>
-    serverId ? (state.sessions[serverId]?.connection ?? null) : null,
-  );
-  const [state, setState] = useState<WorkspaceFileSearchState>(EMPTY_STATE);
-  const sourceKey = useMemo(
-    () =>
-      serverId && workspaceId && cwd && connection ? `${serverId}\0${workspaceId}\0${cwd}` : null,
-    [connection, cwd, serverId, workspaceId],
-  );
-  const requestKey = useMemo(
-    () => (input.enabled && sourceKey ? `${sourceKey}\0${input.query}` : null),
-    [input.enabled, input.query, sourceKey],
-  );
-
-  useEffect(() => {
-    if (!requestKey || !connection || !cwd) {
-      setState(EMPTY_STATE);
-      return;
-    }
-    const activeConnection = connection;
-    const activeCwd = cwd;
-
-    let cancelled = false;
-    setState((previous) => ({
-      sourceKey,
-      requestKey,
-      entries: previous.sourceKey === sourceKey ? previous.entries : [],
-      loading: true,
-      failed: false,
-    }));
-    async function search(): Promise<void> {
-      try {
-        const payload = await activeConnection.getDirectorySuggestions({
-          cwd: activeCwd,
-          query: input.query,
-          includeFiles: true,
-          includeDirectories: false,
-          limit: FILE_SEARCH_LIMIT,
-        });
-        if (cancelled) return;
-        setState({
-          sourceKey,
-          requestKey,
-          entries: payload.error ? [] : describeFileEntries(payload.entries),
-          loading: false,
-          failed: Boolean(payload.error),
-        });
-      } catch {
-        if (!cancelled) {
-          setState({
-            sourceKey,
-            requestKey,
-            entries: [],
-            loading: false,
-            failed: true,
-          });
-        }
-      }
-    }
-
-    const timer = setTimeout(() => void search(), input.query.trim() ? FILE_SEARCH_DEBOUNCE_MS : 0);
-
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, [connection, cwd, input.query, requestKey, sourceKey]);
+  const connection = useHostRuntimeConnection(serverId);
+  const connected = useHostRuntimeIsConnected(serverId);
+  const epoch = useHostRuntimeConnectionEpoch(serverId);
+  const query = useDebouncedValue(input.query, input.query.trim() ? FILE_SEARCH_DEBOUNCE_MS : 0);
+  const active = input.enabled && cwd !== null;
+  const online = connected && Boolean(connection);
+  const debouncing = input.query !== query;
+  const search = useFetchQuery({
+    queryKey: ["command-center-files", serverId, workspaceId, cwd, query],
+    enabled: active && online && !debouncing,
+    dataShape: "list",
+    staleTimeMs: 0,
+    gcTime: 0,
+    retry: false,
+    queryFn:
+      connection && cwd
+        ? async () => {
+            const payload = await connection.getDirectorySuggestions({
+              cwd,
+              query,
+              includeFiles: true,
+              includeDirectories: false,
+              limit: FILE_SEARCH_LIMIT,
+            });
+            if (payload.error) throw new Error(payload.error);
+            return {
+              serverId,
+              workspaceId,
+              cwd,
+              epoch,
+              entries: payload.entries.map(({ path }) => describeWorkspaceFilePath(path)),
+            };
+          }
+        : skipToken,
+  });
+  const loading = active && online && (debouncing || search.isFetching || search.isPending);
+  const failed = active && (!online || (!loading && search.isError));
 
   const openFile = useCallback(
     (path: string) => {
@@ -142,17 +93,23 @@ export function useWorkspaceFileSearch(input: { enabled: boolean; query: string 
     [serverId, workspaceId],
   );
 
-  // During debounce retain only rows that still match. The daemon owns the final ranking.
+  // Keep matching rows while typing, but never carry them across a workspace or reconnect.
   const entries = useMemo(() => {
-    if (!requestKey || state.sourceKey !== sourceKey) return [];
-    if (state.requestKey === requestKey && !state.loading) return state.entries;
-    return state.entries.filter((entry) => scorePathMatch(input.query.trim(), entry.path));
-  }, [input.query, requestKey, sourceKey, state]);
+    const data = search.data;
+    if (
+      !active ||
+      failed ||
+      !data ||
+      data.serverId !== serverId ||
+      data.workspaceId !== workspaceId ||
+      data.cwd !== cwd ||
+      data.epoch !== epoch
+    ) {
+      return [];
+    }
+    if (!loading) return data.entries;
+    return data.entries.filter((entry) => scorePathMatch(input.query.trim(), entry.path));
+  }, [active, cwd, epoch, failed, input.query, loading, search.data, serverId, workspaceId]);
 
-  return {
-    entries,
-    loading: Boolean(requestKey) && (state.requestKey !== requestKey || state.loading),
-    failed: state.requestKey === requestKey && state.failed,
-    openFile,
-  };
+  return { entries, loading, failed, openFile };
 }
