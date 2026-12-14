@@ -32,6 +32,7 @@ import { ArchivedAgentCallout } from "@/panels/archived-agent-callout";
 import { FileDropZone } from "@/components/file-drop/file-drop-zone";
 import { useRetainedPanelActive } from "@/widgets/retained-panel";
 import { Composer } from "@/composer";
+import { AgentHeartbeatsTrack } from "@/schedules/agent-heartbeats-track";
 import { PiBackgroundTerminalTrack } from "@/composer/pi-background-terminal";
 import { useWorkspaceHasDiffStat } from "@/composer/workspace-diff-stat";
 import {
@@ -1293,6 +1294,7 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
     () =>
       showComposerActions ? (
         <>
+          <AgentHeartbeatsTrack serverId={serverId} agentId={agentId} />
           <PiBackgroundTerminalTrack serverId={serverId} agentId={agentId} />
           <AgentStreamHeaderControls
             showScrollToBottom={showScrollToBottom}
