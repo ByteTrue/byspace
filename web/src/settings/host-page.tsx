@@ -328,7 +328,7 @@ export function HostAgentProfilesPage({ serverId }: { serverId: string }) {
 
   return (
     <DaemonConfigGate serverId={serverId}>
-      <AgentProfilesPage serverId={serverId} />
+      <AgentProfilesPage key={serverId} serverId={serverId} />
     </DaemonConfigGate>
   );
 }

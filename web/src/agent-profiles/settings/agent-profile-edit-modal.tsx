@@ -11,11 +11,13 @@ import type {
   AgentProfileValue,
 } from "@/agent-profiles/internal/profile-form-model";
 import { useAgentProfileFormSession } from "@/agent-profiles/internal/use-profile-form-model";
+import { ProfileRouteGuard } from "./profile-route-guard";
 import { AgentProfileFormFields } from "./agent-profile-form-fields";
 
 interface AgentProfileEditModalProps {
   serverId: string;
   visible: boolean;
+  guardRoute?: boolean;
   mode: "create" | "edit";
   profile?: AgentProfile;
   seed?: AgentProfileSeed;
@@ -27,6 +29,7 @@ interface AgentProfileEditModalProps {
 export function AgentProfileEditModal({
   serverId,
   visible,
+  guardRoute,
   mode,
   profile,
   seed,
@@ -141,6 +144,7 @@ export function AgentProfileEditModal({
       testID="agent-profile-edit-modal"
       closeTestID="agent-profile-close"
     >
+      {guardRoute ? <ProfileRouteGuard model={model} /> : null}
       <AgentProfileFormFields
         serverId={serverId}
         model={model}

@@ -18,6 +18,7 @@ import type {
 } from "@/agent-profiles/internal/profile-form-model";
 import { useAgentProfileFormSession } from "@/agent-profiles/internal/use-profile-form-model";
 import { AgentProfileIconButton } from "./agent-profile-appearance-field";
+import { ProfileRouteGuard } from "./profile-route-guard";
 import { AgentProfileFormFields } from "./agent-profile-form-fields";
 
 export const AGENT_PROFILE_DRAWER_WIDTH = 440;
@@ -409,6 +410,7 @@ export function AgentProfileDrawer({
       )}
       data-testid="agent-profile-drawer"
     >
+      <ProfileRouteGuard model={model} />
       <div className="flex flex-row items-center justify-between gap-2 border-b border-border px-4 py-2.5">
         <div className="flex min-w-0 flex-1 flex-row items-center gap-2">
           <span
