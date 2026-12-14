@@ -1,6 +1,10 @@
 import type { Locator } from "@playwright/test";
 import { expect, test, type Page } from "../support/fixtures";
 import { openAgentRoute, seedMockAgentWorkspace } from "../support/helpers/mock-agent";
+import {
+  scrollChatAwayFromBottom,
+  waitForScrollableChat,
+} from "../support/helpers/agent-bottom-anchor";
 import { installDaemonWebSocketGate } from "../support/helpers/daemon-websocket-gate";
 import {
   expectComposerDraft,
@@ -188,8 +192,9 @@ test.describe("Rewind sheet", () => {
       await expect(page.getByText("Cycle 1", { exact: true })).toBeVisible();
       await expectUserMessageCount(page, 2);
 
-      // This compact fixture is shorter than the viewport, so there is no scroll-away state to
-      // establish. The rewind sheet is exercised directly from the user-message action surface.
+      // A wheel event sent before the streamed body overflows has no effect.
+      await waitForScrollableChat(page, { minScrollableDistance: 300 });
+      await scrollChatAwayFromBottom(page, { deltaY: -900, minDistanceFromBottom: 300 });
       await userMessage(page, firstPrompt).hover();
       await page.getByTestId("rewind-menu-trigger").first().click();
       const rewindSheet = page.getByTestId("rewind-menu-content");
