@@ -13,14 +13,24 @@ type claudeControlResult struct {
 }
 
 func (s *ClaudeSession) control(ctx context.Context, subtype string, fields map[string]any) (map[string]any, error) {
-	if s.proc == nil {
-		return nil, errors.New("claude process is not running")
-	}
+	return s.controlForTurn(ctx, "", subtype, fields)
+}
+
+func (s *ClaudeSession) controlForTurn(ctx context.Context, turnID, subtype string, fields map[string]any) (map[string]any, error) {
 	request := map[string]any{"subtype": subtype}
 	for key, value := range fields {
 		request[key] = value
 	}
 	s.mu.Lock()
+	if s.proc == nil {
+		s.mu.Unlock()
+		return nil, errors.New("claude process is not running")
+	}
+	// Claude interrupt has no native target. Serialize its write with admitting the next prompt.
+	if turnID != "" && s.activeTurnID != turnID {
+		s.mu.Unlock()
+		return nil, nil
+	}
 	s.controlCounter++
 	requestID := fmt.Sprintf("byspace-%s-%d", subtype, s.controlCounter)
 	if s.pendingControls == nil {
@@ -28,15 +38,22 @@ func (s *ClaudeSession) control(ctx context.Context, subtype string, fields map[
 	}
 	ch := make(chan claudeControlResult, 1)
 	s.pendingControls[requestID] = ch
-	s.mu.Unlock()
+	proc := s.proc
+	if turnID == "" {
+		s.mu.Unlock()
+	}
 	defer func() {
 		s.mu.Lock()
 		delete(s.pendingControls, requestID)
 		s.mu.Unlock()
 	}()
-	if err := s.proc.SendRaw(map[string]any{
+	err := proc.SendRaw(map[string]any{
 		"type": "control_request", "request_id": requestID, "request": request,
-	}); err != nil {
+	})
+	if turnID != "" {
+		s.mu.Unlock()
+	}
+	if err != nil {
 		return nil, err
 	}
 	if _, ok := ctx.Deadline(); !ok {
