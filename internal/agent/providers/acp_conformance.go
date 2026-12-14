@@ -355,34 +355,11 @@ func acpSelectionValues(session *ACPSession, kind string) []string {
 	if kind == "thinking" {
 		category = "thought_level"
 	}
-	for _, raw := range session.configOptions {
-		option, _ := raw.(map[string]any)
-		optionCategory, _ := option["category"].(string)
-		id, _ := option["id"].(string)
-		if optionCategory != category && id != category {
-			continue
-		}
-		var values []string
-		options, _ := option["options"].([]any)
-		for _, rawValue := range options {
-			switch value := rawValue.(type) {
-			case string:
-				if strings.TrimSpace(value) != "" {
-					values = append(values, value)
-				}
-			case map[string]any:
-				id, _ := value["value"].(string)
-				if id == "" {
-					id, _ = value["id"].(string)
-				}
-				if strings.TrimSpace(id) != "" {
-					values = append(values, id)
-				}
-			}
-		}
-		return values
+	var values []string
+	for _, choice := range acpOption(session.configOptions, category).choices {
+		values = append(values, choice.ID)
 	}
-	return nil
+	return values
 }
 
 func acpConformanceEnvironment(providerConfig map[string]any) []string {

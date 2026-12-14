@@ -214,6 +214,7 @@ func runACPConformanceHelper() int {
 	failure := os.Getenv("BYSPACE_ACP_FAKE_FAILURE")
 	continued := false
 	modelRequests := 0
+	model, mode, effort := "b", "plan", "low"
 	decoder := json.NewDecoder(os.Stdin)
 	encoder := json.NewEncoder(os.Stdout)
 	respondError := func(id any, operation string) error {
@@ -250,6 +251,13 @@ func runACPConformanceHelper() int {
 					map[string]any{"value": "high", "name": "High"},
 				},
 			}}
+		}
+		if features["config"] {
+			options := fakeACPOptions(model, mode, effort)
+			if features["remove-effort"] && model == "a" {
+				options = options[:2]
+			}
+			result["configOptions"] = options
 		}
 		return result
 	}
@@ -380,6 +388,22 @@ func runACPConformanceHelper() int {
 				err = encoder.Encode(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{}})
 			}
 		case "session/set_config_option":
+			if features["config"] {
+				value, _ := params["value"].(string)
+				switch params["configId"] {
+				case "engine":
+					model = value
+				case "behavior":
+					mode = value
+				case "budget":
+					effort = value
+				default:
+					err = respondError(id, "unknown configId")
+					continue
+				}
+				err = encoder.Encode(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"configOptions": catalog()["configOptions"]}})
+				break
+			}
 			if failure == "thinking" {
 				err = respondError(id, "thinking")
 			} else {
