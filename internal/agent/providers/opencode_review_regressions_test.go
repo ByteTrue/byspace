@@ -308,9 +308,13 @@ func TestOpenCodeAbortCannotCancelANewerTurn(t *testing.T) {
 	s.mu.Lock()
 	s.status, s.activeTurnID = "running", "turn-2"
 	s.mu.Unlock()
+	s.handleOpenCodeEvent(openCodeTestEvent("permission.asked", map[string]any{"sessionID": "session-1", "id": "next", "permission": "edit"}))
 	close(release)
 	if err := <-aborted; err != nil {
 		t.Fatal(err)
+	}
+	if pending := s.PendingPermissions(); len(pending) != 1 || pending[0]["id"] != "next" {
+		t.Fatalf("late abort changed next turn's permissions: %v", pending)
 	}
 	if s.Status() != "running" || s.activeTurnID != "turn-2" {
 		t.Fatalf("late abort settled %q (%s)", s.activeTurnID, s.Status())

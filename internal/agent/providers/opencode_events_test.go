@@ -118,6 +118,75 @@ func TestOpenCodeNativeArchive(t *testing.T) {
 	}
 }
 
+func TestOpenCodeExternalRepliesResolveOnlyMatchingRequest(t *testing.T) {
+	for _, event := range []string{"permission.replied", "question.replied", "question.rejected"} {
+		t.Run(event, func(t *testing.T) {
+			s := newOpenCodeEventFixture()
+			s.handleOpenCodeEvent(openCodeTestEvent("permission.asked", map[string]any{"sessionID": "session-1", "id": "keep", "permission": "read"}))
+			kind, _, _ := strings.Cut(event, ".")
+			s.handleOpenCodeEvent(openCodeTestEvent(kind+".asked", map[string]any{
+				"sessionID": "session-1", "id": "target", "permission": "edit",
+				"questions": []any{map[string]any{"header": "Choice", "question": "Pick"}},
+			}))
+			var resolved []any
+			s.OnEvent(func(ev map[string]any) {
+				if ev["type"] == "permission_resolved" {
+					resolved = append(resolved, ev["requestId"])
+				}
+			})
+			reply := func(session string) {
+				s.handleOpenCodeEvent(openCodeTestEvent(event, map[string]any{"sessionID": session, "requestID": "target"}))
+			}
+			reply("other")
+			if len(s.PendingPermissions()) != 2 || len(resolved) != 0 {
+				t.Fatal("foreign reply changed pending requests")
+			}
+			reply("session-1")
+			reply("session-1")
+			if pending := s.PendingPermissions(); len(pending) != 1 || pending[0]["id"] != "keep" || len(resolved) != 1 || resolved[0] != "target" {
+				t.Fatalf("pending=%d resolved=%v, want only keep pending and target resolved once", len(pending), resolved)
+			}
+		})
+	}
+}
+
+func TestOpenCodeTerminalResolvesUnansweredRequests(t *testing.T) {
+	for _, terminal := range []string{"session.idle", "session.error", "session.execution.interrupted", "abort", "close"} {
+		t.Run(terminal, func(t *testing.T) {
+			s := newOpenCodeEventFixture()
+			s.handleOpenCodeEvent(openCodeTestEvent("permission.asked", map[string]any{"sessionID": "session-1", "id": "p", "permission": "read"}))
+			s.handleOpenCodeEvent(openCodeTestEvent("question.asked", map[string]any{
+				"sessionID": "session-1", "id": "q", "questions": []any{map[string]any{"header": "Choice", "question": "Pick"}},
+			}))
+			resolved := map[any]int{}
+			s.OnEvent(func(ev map[string]any) {
+				if ev["type"] == "permission_resolved" {
+					resolved[ev["requestId"]]++
+				}
+			})
+			switch terminal {
+			case "abort":
+				s.baseURL = "http://opencode.test"
+				s.httpClient = &http.Client{Transport: openCodeRoundTripFunc(func(*http.Request) (*http.Response, error) {
+					return &http.Response{StatusCode: 200, Body: http.NoBody}, nil
+				})}
+				if err := s.Abort(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+			case "close":
+				if err := s.Close(); err != nil {
+					t.Fatal(err)
+				}
+			default:
+				s.handleOpenCodeEvent(openCodeTestEvent(terminal, map[string]any{"sessionID": "session-1"}))
+			}
+			if pending := s.PendingPermissions(); len(pending) != 0 || resolved["p"] != 1 || resolved["q"] != 1 {
+				t.Fatalf("status=%s pending=%d resolved=%v", s.Status(), len(pending), resolved)
+			}
+		})
+	}
+}
+
 func TestOpenCodeQuestionRoundTrip(t *testing.T) {
 	var path string
 	var body map[string]any
