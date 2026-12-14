@@ -67,6 +67,17 @@ const IMAGE = {
   ),
 };
 
+async function pasteFollowUpImage(page: Page) {
+  await composerLocator(page).evaluate((element, base64) => {
+    const clipboardData = new DataTransfer();
+    const bytes = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
+    clipboardData.items.add(new File([bytes], "follow-up.png", { type: "image/png" }));
+    element.dispatchEvent(
+      new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }),
+    );
+  }, IMAGE.buffer.toString("base64"));
+}
+
 interface SubmissionScenario {
   existingPrompt: string;
 }
@@ -1073,6 +1084,82 @@ test.describe("Agent message submission", () => {
     const pending = await beginDraftCreateSubmission(page, draftCreateScenario);
     await completeDraftCreateSubmission(page, draftCreateScenario, pending);
   });
+
+  for (const rejected of [false, true]) {
+    for (const change of ["typed", "cleared", "pasted"] as const) {
+      test(`keeps a ${change} follow-up draft when the previous message is ${rejected ? "rejected" : "accepted"}`, async ({
+        page,
+      }, testInfo) => {
+        const gate = await installDaemonWebSocketGate(page);
+        const agent = await seedMockAgentWorkspace({
+          repoPrefix: "follow-up-",
+          title: "Follow up",
+          model: "ten-second-stream",
+          featureValues: rejected ? { mockPromptRejections: 1 } : {},
+        });
+        try {
+          await openAgentRoute(page, agent);
+          await expectAgentIdle(page);
+          gate.holdNextConnectionRequest("send_agent_message_request");
+          if (change === "typed") {
+            await attachImageFromMenu(page, IMAGE);
+            await expectAttachmentPill(page, "composer-image-attachment-pill");
+          }
+          await submitMessage(page, "First prompt");
+          await gate.waitForHeldConnectionRequest();
+          await expectComposerDraft(page, "");
+          if (change === "pasted") {
+            await pasteFollowUpImage(page);
+          } else {
+            await fillComposerDraft(page, "Follow up B");
+            if (change === "cleared") await fillComposerDraft(page, "");
+          }
+          const expectFollowUp = async () => {
+            await expectComposerDraft(page, change === "typed" ? "Follow up B" : "");
+            if (change === "pasted")
+              await expectAttachmentPill(page, "composer-image-attachment-pill");
+          };
+          await expectFollowUp();
+          gate.releaseHeldConnectionRequest();
+          await gate.waitForServerMessage("send_agent_message_response");
+          if (rejected)
+            await expect(
+              page.getByRole("alert").filter({ hasText: "Requested mock prompt rejection" }),
+            ).toBeVisible();
+          await page.screenshot({ path: testInfo.outputPath("settled.png") });
+          await expectFollowUp();
+          if (rejected) {
+            const retry = page.getByRole("button", { name: "Retry", exact: true });
+            await retry.click();
+            await expect(
+              page.getByRole("alert").filter({ hasText: "Requested mock prompt rejection" }),
+            ).toHaveCount(0);
+            await gate.waitForServerMessage("send_agent_message_response", 2);
+            await expect(retry).toHaveCount(0);
+            await expectFollowUp();
+          }
+          const sends = gate.getConnectionRequests("send_agent_message_request");
+          expect(sends).toHaveLength(rejected ? 2 : 1);
+          for (const send of sends) {
+            expect(send).toMatchObject({ agentId: agent.agentId, text: "First prompt" });
+            if (change === "typed")
+              expect(send).toMatchObject({ images: [{ mimeType: "image/png" }] });
+            else
+              expect(send).not.toMatchObject({
+                images: expect.arrayContaining([expect.anything()]),
+              });
+          }
+          await page.reload();
+          await expectComposerVisible(page);
+          await expectFollowUp();
+          await page.screenshot({ path: testInfo.outputPath("reloaded.png") });
+        } finally {
+          gate.restore();
+          await agent.cleanup();
+        }
+      });
+    }
+  }
 
   test("restores a rejected submission and accepts its retry", async ({
     page,

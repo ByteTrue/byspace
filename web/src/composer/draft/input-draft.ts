@@ -54,6 +54,7 @@ type DraftComposerState = UseAgentFormStateResult & {
 export interface AgentInputDraft {
   text: string;
   editText: (text: string) => void;
+  captureDraft: () => () => boolean;
   replaceText: (text: string) => void;
   textReplacement: TextReplacement;
   attachments: UserComposerAttachment[];
@@ -135,8 +136,20 @@ export function useAgentInputDraft(input: UseAgentInputDraftInput): AgentInputDr
     [saveDraft],
   );
 
+  // A submitted reset goes through editText too. Publish it before comparing records,
+  // then count keystrokes synchronously, even if a follow-up is erased before paint.
+  const editRevision = useRef(0);
+  const captureDraft = useCallback(() => {
+    textPublication.flush();
+    const record = useDraftStore.getState().drafts[draftKey];
+    const revision = editRevision.current;
+    return () =>
+      revision === editRevision.current && record === useDraftStore.getState().drafts[draftKey];
+  }, [draftKey, textPublication]);
+
   const editText = useCallback(
     (nextText: string) => {
+      editRevision.current += 1;
       textPublication.stage(nextText);
     },
     [textPublication],
@@ -307,6 +320,7 @@ export function useAgentInputDraft(input: UseAgentInputDraftInput): AgentInputDr
   return {
     text,
     editText,
+    captureDraft,
     replaceText,
     textReplacement,
     attachments,

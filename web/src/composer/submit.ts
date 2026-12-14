@@ -7,7 +7,9 @@ export interface AgentInputSubmitActionInput<TAttachment> {
   attachments: TAttachment[];
   hasExternalContent?: boolean;
   allowEmptySubmit?: boolean;
-  submitBehavior?: "clear" | "preserve-and-lock";
+  submitBehavior?: "clear" | "preserve-and-lock" | "retry";
+  captureDraft?: () => () => boolean;
+  onRetryAvailable?: (input: { message: string; attachments: TAttachment[] }) => void;
   forceSend?: boolean;
   isAgentRunning: boolean;
   canSubmit: boolean;
@@ -22,12 +24,34 @@ export interface AgentInputSubmitActionInput<TAttachment> {
   failedToSendMessage?: string;
 }
 
+function recoverFailedSubmit<TAttachment>(
+  input: AgentInputSubmitActionInput<TAttachment>,
+  error: unknown,
+  trimmedMessage: string,
+  draftUnchanged?: () => boolean,
+): void {
+  const attachments = input.attachments;
+  input.onSubmitError?.(error);
+  if (input.submitBehavior === "retry" || draftUnchanged?.() === false) {
+    input.onRetryAvailable?.({ message: trimmedMessage, attachments });
+  } else if (input.submitBehavior !== "preserve-and-lock") {
+    input.setUserInput(trimmedMessage);
+    input.setAttachments(attachments);
+  }
+  input.setSendError(
+    error instanceof Error
+      ? error.message
+      : (input.failedToSendMessage ?? i18n.t("composer.errors.failedToSend")),
+  );
+}
+
 export async function submitAgentInput<TAttachment>(
   input: AgentInputSubmitActionInput<TAttachment>,
 ): Promise<AgentInputSubmitResult> {
   const trimmedMessage = input.message.trim();
   const attachments = input.attachments;
-  const shouldClearOnSubmit = input.submitBehavior !== "preserve-and-lock";
+  const retry = input.submitBehavior === "retry";
+  const shouldClearOnSubmit = !retry && input.submitBehavior !== "preserve-and-lock";
 
   if (
     !trimmedMessage &&
@@ -42,6 +66,7 @@ export async function submitAgentInput<TAttachment>(
     return "noop";
   }
 
+  if (input.isAgentRunning && retry) return "noop";
   if (input.isAgentRunning && !input.forceSend) {
     input.queueMessage({ message: trimmedMessage, attachments });
     if (shouldClearOnSubmit) {
@@ -56,25 +81,17 @@ export async function submitAgentInput<TAttachment>(
     input.setUserInput("");
     input.setAttachments([]);
   }
+  const draftUnchanged = shouldClearOnSubmit ? input.captureDraft?.() : undefined;
   input.setSendError(null);
   input.setIsProcessing(true);
 
   try {
     await input.submitMessage({ message: trimmedMessage, attachments });
-    input.clearDraft("sent");
+    if (!retry && (draftUnchanged?.() ?? true)) input.clearDraft("sent");
     input.setIsProcessing(false);
     return "submitted";
   } catch (error) {
-    input.onSubmitError?.(error);
-    if (shouldClearOnSubmit) {
-      input.setUserInput(trimmedMessage);
-      input.setAttachments(attachments);
-    }
-    input.setSendError(
-      error instanceof Error
-        ? error.message
-        : (input.failedToSendMessage ?? i18n.t("composer.errors.failedToSend")),
-    );
+    recoverFailedSubmit(input, error, trimmedMessage, draftUnchanged);
     input.setIsProcessing(false);
     return "failed";
   }
