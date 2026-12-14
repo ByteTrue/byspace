@@ -22,9 +22,12 @@ export function getAssistantBlockSpacing(params: {
   if (params.item.kind !== "assistant_message") {
     return "default";
   }
-  const compactTop = isSameAssistantBlockGroup({ item: params.item, other: params.aboveItem });
+  const compactTop =
+    isToolSequenceItem(params.aboveItem) ||
+    isSameAssistantBlockGroup({ item: params.item, other: params.aboveItem });
   const compactBottom =
     params.hasFooterBelow ||
+    isToolSequenceItem(params.belowItem) ||
     isSameAssistantBlockGroup({ item: params.item, other: params.belowItem });
   if (compactTop && compactBottom) return "compactBoth";
   if (compactTop) return "compactTop";

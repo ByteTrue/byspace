@@ -642,7 +642,7 @@ const MemoizedMarkdownBlock = memo(function MemoizedMarkdownBlock({
   parser: MarkdownIt;
 }) {
   const nodes = useMemo(() => parseMarkdownAst(text, parser), [parser, text]);
-  return <MarkdownBody nodes={nodes} rules={rules} />;
+  return <MarkdownBody className="markdown-assistant" nodes={nodes} rules={rules} />;
 });
 
 export const AssistantMessage = memo(function AssistantMessage({

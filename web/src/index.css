@@ -330,6 +330,42 @@
     margin: 8px 0;
     border-radius: var(--radius-md);
   }
+  /* The stream spaces split blocks. Within one block, use the same rhythm even
+     when a heading and its paragraph arrive without an intervening blank line. */
+  .markdown-assistant {
+    row-gap: 12px;
+  }
+  .markdown-assistant > :is(.md-p, blockquote, hr, h1, h2, h3, h4, h5, h6) {
+    margin-block: 0;
+  }
+  /* Lists have inline margins and the table uses a margin utility. */
+  .markdown-assistant > :is(ul, ol),
+  .markdown-assistant > [data-slot="table-container"] > table {
+    margin-block: 0 !important;
+  }
+  .markdown-assistant li:last-child,
+  .markdown-assistant :is(.md-li-content, blockquote) > .md-p:last-child {
+    margin-bottom: 0;
+  }
+  .markdown-assistant :is(h1, h2) {
+    border-bottom: 0;
+    padding-bottom: 0;
+  }
+  .markdown-assistant h1 {
+    --md-heading-scale: 1.4;
+  }
+  .markdown-assistant h2 {
+    --md-heading-scale: 1.25;
+  }
+  .markdown-assistant h3 {
+    --md-heading-scale: 1.125;
+  }
+  .markdown-assistant :is(h4, h5, h6) {
+    --md-heading-scale: 1;
+  }
+  .markdown-assistant strong {
+    font-weight: 700;
+  }
   /* Plan cards and review comments (createCompactMarkdownStyles). */
   .markdown-compact .md-p {
     margin-bottom: 8px;

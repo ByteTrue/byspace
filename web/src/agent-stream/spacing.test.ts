@@ -67,6 +67,15 @@ describe("isSameAssistantBlockGroup", () => {
 });
 
 describe("getAssistantBlockSpacing", () => {
+  it("lets the stream gap own both sides of prose between work rows", () => {
+    const item = assistantBlock({ id: "middle", blockGroupId: "group", blockIndex: 0 });
+    const aboveItem = toolCallBlock("before");
+    const belowItem = toolCallBlock("after");
+    expect(getAssistantBlockSpacing({ item, aboveItem, belowItem })).toBe("compactBoth");
+    expect(getAssistantBlockSpacing({ item, aboveItem: null, belowItem })).toBe("compactBottom");
+    expect(getAssistantBlockSpacing({ item, aboveItem, belowItem: null })).toBe("compactTop");
+  });
+
   it("returns default for non-assistant items", () => {
     const tc = toolCallBlock("tc-1");
     expect(getAssistantBlockSpacing({ item: tc, aboveItem: null, belowItem: null })).toBe(

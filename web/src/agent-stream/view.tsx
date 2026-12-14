@@ -4,6 +4,7 @@
 // Converted from the Expo file by archive/expo-app:web/scripts/port/agent-stream-view.py; edit it directly.
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/ui/card";
 import { Spinner } from "@/ui/spinner";
+import { estimateStreamItemHeight } from "./web-virtualization";
 import React, {
   forwardRef,
   memo,
@@ -1266,12 +1267,15 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
 
     const renderers = useMemo<StreamSegmentRenderers>(
       () => ({
+        estimateHistoryRowHeight: (item) =>
+          estimateStreamItemHeight(item, layoutHistoryItemById.get(item.id)?.assistantSpacing),
         renderHistoryVirtualizedRow,
         renderHistoryMountedRow,
         renderLiveHeadRow,
         renderLiveAuxiliary,
       }),
       [
+        layoutHistoryItemById,
         renderHistoryVirtualizedRow,
         renderHistoryMountedRow,
         renderLiveHeadRow,
