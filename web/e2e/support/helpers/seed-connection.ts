@@ -6,6 +6,7 @@ import type {
   AgentSkillsSaveResult,
   AgentSkillsStatus,
 } from "@/protocol/messages";
+import type { DaemonConnection } from "@/daemon/daemon-connection";
 import type { TerminalActivity } from "@/protocol/terminal-activity";
 import { connectToDaemon } from "./daemon-connection-loader";
 import { withProjectOwnership } from "./project-ownership";
@@ -33,7 +34,10 @@ interface SeedProjectDescriptor {
  * browser. Domain-specific helpers wrap it for their own flows; specs should
  * prefer those wrappers over reaching for this client directly.
  */
-export interface SeedDaemonConnection {
+export interface SeedDaemonConnection extends Pick<
+  DaemonConnection,
+  "scheduleCreate" | "scheduleUpdate" | "scheduleDelete"
+> {
   connect(): Promise<void>;
   close(): Promise<void>;
   addProject(cwd: string): Promise<{
