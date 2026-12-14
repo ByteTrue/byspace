@@ -36,6 +36,8 @@ export interface WorkspaceLayout {
 }
 
 interface SplitPaneInternal extends SplitPane {
+  /** Prior selections, newest first. Never persisted. */
+  recentTabIds?: readonly string[];
   tabs: WorkspaceTab[];
 }
 
@@ -69,6 +71,8 @@ interface InsertChildIntoGroupInput {
 }
 
 interface DetachTabFromTreeInput {
+  relocation?: { parentTabId?: string };
+  closeSuccessorTabId?: string | null;
   tabId: string;
   preserveEmptyPaneId?: string | null;
 }
@@ -86,6 +90,7 @@ interface InsertTabIntoPaneInput {
 }
 
 interface InsertSplitInternalInput {
+  parentTabId?: string;
   root: SplitNodeInternal;
   targetPaneId: string;
   tabId: string;
@@ -291,6 +296,7 @@ function normalizeTabIds(list: unknown): string[] {
 function createPaneNode(input: {
   id: string;
   tabs?: WorkspaceTab[];
+  recentTabIds?: readonly string[];
   focusedTabId?: string | null;
   hidden?: boolean;
 }): SplitNodeInternal {
@@ -305,6 +311,7 @@ function createPaneNode(input: {
     pane: {
       id: input.id,
       tabs: normalizedTabs,
+      ...(input.recentTabIds?.length ? { recentTabIds: input.recentTabIds } : {}),
       tabIds,
       focusedTabId,
       ...(input.hidden === true ? { hidden: true } : {}),
@@ -616,15 +623,23 @@ function findNearestSiblingPaneId(root: SplitNodeInternal, paneId: string): stri
   return null;
 }
 
-function normalizePaneAfterTabChange(pane: SplitPaneInternal): SplitPaneInternal {
+function normalizePaneAfterTabChange(
+  pane: SplitPaneInternal,
+  previousFocus = pane.focusedTabId,
+): SplitPaneInternal {
   const tabs = normalizeWorkspaceTabs(pane.tabs);
   const tabIds = tabs.map((tab) => tab.tabId);
   const focusedTabId = tabIds.includes(pane.focusedTabId ?? "")
     ? pane.focusedTabId
     : (tabIds[tabIds.length - 1] ?? null);
 
+  const open = new Set(tabIds);
+  const recentTabIds = normalizeTabIds([previousFocus, ...(pane.recentTabIds ?? [])]).filter(
+    (id) => id !== focusedTabId && open.has(id),
+  );
   return {
     id: pane.id,
+    ...(recentTabIds.length ? { recentTabIds } : {}),
     tabs,
     tabIds,
     focusedTabId,
@@ -650,6 +665,7 @@ function normalizePaneNode(rawPane: SplitPaneInternal | undefined): SplitNodeInt
   return createPaneNode({
     id: paneId,
     tabs: mergedTabs,
+    recentTabIds: normalizeTabIds(rawPane?.recentTabIds),
     focusedTabId: trimNonEmpty(rawPane?.focusedTabId) ?? null,
     hidden: rawPane?.hidden === true,
   });
@@ -775,6 +791,11 @@ function detachTabFromTree(
 
   const nextPane = normalizePaneAfterTabChange({
     ...paneNode.pane,
+    focusedTabId:
+      input.relocation && paneNode.pane.focusedTabId === input.tabId
+        ? (paneNode.pane.recentTabIds?.[0] ??
+          parentOrNeighbor(paneNode.pane, input.tabId, input.relocation.parentTabId))
+        : (input.closeSuccessorTabId ?? paneNode.pane.focusedTabId),
     tabs: paneNode.pane.tabs.filter((entry) => entry.tabId !== input.tabId),
   });
 
@@ -819,11 +840,14 @@ function insertTabIntoPane(
     }
     return {
       kind: "pane",
-      pane: normalizePaneAfterTabChange({
-        ...node.pane,
-        tabs: nextTabs,
-        focusedTabId: input.focusTabId ?? input.tab.tabId,
-      }),
+      pane: normalizePaneAfterTabChange(
+        {
+          ...node.pane,
+          tabs: nextTabs,
+          focusedTabId: input.focusTabId ?? input.tab.tabId,
+        },
+        node.pane.focusedTabId,
+      ),
     };
   });
 }
@@ -835,11 +859,14 @@ function focusTabInPane(root: SplitNodeInternal, paneId: string, tabId: string):
     invariant(node.kind === "pane", "Expected pane while focusing tab");
     return {
       kind: "pane",
-      pane: normalizePaneAfterTabChange({
-        ...node.pane,
-        focusedTabId: tabId,
-        hidden: undefined,
-      }),
+      pane: normalizePaneAfterTabChange(
+        {
+          ...node.pane,
+          focusedTabId: tabId,
+          hidden: undefined,
+        },
+        node.pane.focusedTabId,
+      ),
     };
   });
 }
@@ -861,6 +888,9 @@ function replaceTabInTree(
       kind: "pane",
       pane: normalizePaneAfterTabChange({
         ...node.pane,
+        recentTabIds: node.pane.recentTabIds?.map((id) =>
+          id === input.tabId ? input.nextTabId : id,
+        ),
         tabs: node.pane.tabs.map((tab) => {
           if (tab.tabId !== input.tabId) return tab;
           return {
@@ -905,6 +935,7 @@ function insertSplitInternal(input: InsertSplitInternalInput): InsertSplitIntern
   const detached = detachTabFromTree(input.root, {
     tabId: input.tabId,
     preserveEmptyPaneId: input.targetPaneId,
+    relocation: { parentTabId: input.parentTabId },
   });
   invariant(detached.tab, `Tab not found: ${input.tabId}`);
 
@@ -1046,7 +1077,7 @@ function isEphemeralTab(tab: WorkspaceTab): boolean {
 function stripEphemeralTabsFromNode(node: SplitNodeInternal): SplitNodeInternal {
   if (node.kind === "pane") {
     const nextTabs = node.pane.tabs.filter((tab) => !isEphemeralTab(tab));
-    if (nextTabs.length === node.pane.tabs.length) {
+    if (nextTabs.length === node.pane.tabs.length && !node.pane.recentTabIds) {
       return node;
     }
     // createPaneNode repoints focusedTabId to a surviving tab (or null) when the
@@ -1410,6 +1441,8 @@ export function closeTabInLayout(input: CloseTabInLayoutInput): WorkspaceLayout 
   const nextRoot = detachTabFromTree(internalLayout.root, {
     tabId: input.tabId,
     preserveEmptyPaneId,
+    // Avoid recording a temporary last-tab selection before focusing the parent.
+    closeSuccessorTabId,
   }).root;
   const parentTabIdByTabId = normalizeParentTabMap({
     raw: input.layout.parentTabIdByTabId,
@@ -1727,6 +1760,7 @@ export function splitPaneInLayout(input: SplitPaneInLayoutInput): SplitPaneInLay
 
   const result = insertSplitInternal({
     root: layout.root,
+    parentTabId: input.layout.parentTabIdByTabId?.[input.tabId],
     targetPaneId: input.targetPaneId,
     tabId: input.tabId,
     position: input.position,
@@ -1852,6 +1886,7 @@ export function moveTabToPaneInLayout(input: MoveTabToPaneInLayoutInput): Worksp
 
   const detached = detachTabFromTree(layout.root, {
     tabId: input.tabId,
+    relocation: { parentTabId: input.layout.parentTabIdByTabId?.[input.tabId] },
     // Crossing into or out of Explorer cannot remove either host shell.
     preserveEmptyPaneId:
       sourcePane.id === input.toPaneId ||
@@ -2013,17 +2048,18 @@ function getCloseSuccessorTabId(input: {
     return null;
   }
 
-  const tabIndex = input.pane.tabIds.indexOf(input.tabId);
   const parentTabId = input.parentTabIdByTabId?.[input.tabId] ?? null;
   if (parentTabId && input.openTabIds.has(parentTabId)) {
     return parentTabId;
   }
 
-  return (
-    input.pane.tabIds[tabIndex + 1] ??
-    (tabIndex > 0 ? input.pane.tabIds[tabIndex - 1] : null) ??
-    null
-  );
+  return parentOrNeighbor(input.pane, input.tabId);
+}
+
+function parentOrNeighbor(pane: SplitPane, tabId: string, parentTabId?: string): string | null {
+  if (parentTabId && pane.tabIds.includes(parentTabId)) return parentTabId;
+  const index = pane.tabIds.indexOf(tabId);
+  return pane.tabIds[index + 1] ?? pane.tabIds[index - 1] ?? null;
 }
 
 function getFocusedPaneIdAfterTabClose(input: {

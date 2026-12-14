@@ -2239,6 +2239,7 @@ describe("workspace-layout-store actions", () => {
     expect(findPaneById(layout.root, "main")).toEqual({
       id: "main",
       tabIds: [thirdTabId!, firstTabId!, secondTabId!],
+      recentTabIds: [secondTabId, firstTabId],
       focusedTabId: thirdTabId,
       tabs: [
         {
@@ -2310,6 +2311,7 @@ describe("workspace-layout-store actions", () => {
     expect(findPaneById(layout.root, splitPaneId)).toEqual({
       id: splitPaneId,
       tabIds: [fourthTabId!, thirdTabId!],
+      recentTabIds: [thirdTabId],
       focusedTabId: fourthTabId,
       tabs: [
         {
@@ -2484,6 +2486,88 @@ describe("workspace-layout-store actions", () => {
     expect(pane3).toBe("pane_44444444-4444-4444-4444-444444444444");
     expect(pane4).toBe("pane_66666666-6666-6666-6666-666666666666");
     expect(getTreeDepth(layout.root)).toBe(5);
+  });
+
+  it("restores the last visited source tab on move, ahead of the parent and neighbor", () => {
+    const workspaceKey = createWorkspaceKey();
+    const store = workspaceLayoutStore.getState();
+    const open = (path: string, parentTabId?: string) =>
+      store.openTab({
+        workspaceKey,
+        target: { kind: "file", path },
+        intent: "reveal",
+        parentTabId,
+      })!;
+    const first = open("a.ts");
+    const parent = open("b.ts");
+    const moving = open("notes.md", parent);
+    const side = store.splitPaneEmpty(workspaceKey, { targetPaneId: "main", position: "right" })!;
+    store.focusTab(workspaceKey, first);
+    store.focusTab(workspaceKey, moving);
+    store.moveTabToPane(workspaceKey, moving, side);
+
+    const layout = workspaceLayoutStore.getState().layoutByWorkspace[workspaceKey];
+    expect(layout.focusedPaneId).toBe(side);
+    expect(findPaneById(layout.root, side)?.focusedTabId).toBe(moving);
+    expect(findPaneById(layout.root, "main")?.focusedTabId).toBe(first);
+  });
+
+  it.each([
+    { selected: "a", moving: "b", parent: "c", expected: "a" },
+    { selected: "b", moving: "b", parent: "a", expected: "a" },
+    { selected: "b", moving: "b", parent: undefined, expected: "c" },
+    { selected: "d", moving: "d", parent: undefined, expected: "c" },
+  ])(
+    "splits after hydration: $selected → $moving with parent $parent leaves $expected",
+    ({ selected, moving, parent, expected }) => {
+      const workspaceKey = createWorkspaceKey();
+      workspaceLayoutStore.setState({
+        layoutByWorkspace: {
+          [workspaceKey]: {
+            root: createPane({ id: "main", tabIds: ["a", "b", "c", "d"], focusedTabId: selected }),
+            focusedPaneId: "main",
+            parentTabIdByTabId: parent ? { [moving]: parent } : undefined,
+          },
+        },
+      });
+      const store = workspaceLayoutStore.getState();
+      store.focusTab(workspaceKey, moving);
+      const side = store.splitPane(workspaceKey, {
+        tabId: moving,
+        targetPaneId: "main",
+        position: "right",
+      });
+      const layout = workspaceLayoutStore.getState().layoutByWorkspace[workspaceKey];
+      expect(layout.focusedPaneId).toBe(side);
+      expect(findPaneById(layout.root, side)?.focusedTabId).toBe(moving);
+      expect(findPaneById(layout.root, "main")?.focusedTabId).toBe(expected);
+    },
+  );
+
+  it("keeps source recency when closing to a parent and then splitting it", () => {
+    const workspaceKey = createWorkspaceKey();
+    const store = workspaceLayoutStore.getState();
+    const open = (path: string, parentTabId?: string) =>
+      store.openTab({
+        workspaceKey,
+        target: { kind: "file", path },
+        intent: "reveal",
+        parentTabId,
+      })!;
+    const parent = open("parent.ts");
+    const recent = open("recent.ts");
+    open("last.ts");
+    store.focusTab(workspaceKey, recent);
+    const child = open("child.ts", parent);
+    store.closeTab(workspaceKey, child);
+    const closed = workspaceLayoutStore.getState().layoutByWorkspace[workspaceKey];
+    expect(findPaneById(closed.root, "main")?.focusedTabId).toBe(parent);
+    store.splitPane(workspaceKey, { tabId: parent, targetPaneId: "main", position: "right" });
+    const layout = workspaceLayoutStore.getState().layoutByWorkspace[workspaceKey];
+    expect(findPaneById(layout.root, "main")?.focusedTabId).toBe(recent);
+    expect(findPaneById(stripEphemeralTabsFromLayout(layout).root, "main")).not.toHaveProperty(
+      "recentTabIds",
+    );
   });
 
   it("moveTabToPane collapses the source pane when its last tab moves out", () => {
