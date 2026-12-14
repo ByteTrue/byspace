@@ -20,6 +20,10 @@ import { ScheduleFormSheet } from "@/schedules/schedule-form-sheet";
 import { Button } from "@/ui/button";
 import { formatHeartbeatInterval, formatHeartbeatNextRun } from "@/schedules/schedule-format";
 
+interface HeartbeatEdit {
+  id: string;
+}
+
 interface PendingRemoval {
   id: string;
   dialog: PendingConfirmDialog;
@@ -70,8 +74,12 @@ function ConversationHeartbeats({ serverId, agentId }: AgentHeartbeatsProps) {
     return [{ bucket: null, text: t(key, { count }) }];
   }, [count, t, unavailable]);
   const fetching = query.isFetching;
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const close = useCallback(() => setEditingId(null), []);
+  const [editSession, setEditSession] = useState<HeartbeatEdit | null>(null);
+  const edit = useCallback((id: string) => setEditSession({ id }), []);
+  // A save can finish after dismissal and even after reopening the same Heartbeat.
+  const close = useCallback(() => {
+    setEditSession((current) => (current === editSession ? null : current));
+  }, [editSession]);
   const [removing, setRemoving] = useState<PendingRemoval | null>(null);
   // The global confirmation outlives its popover. Cancel only this conversation's request.
   const activeDialog =
@@ -101,7 +109,7 @@ function ConversationHeartbeats({ serverId, agentId }: AgentHeartbeatsProps) {
     [deleteSchedule, t],
   );
   if (!host || (!unavailable && !count)) return null;
-  const editing = rows.find((row) => row.id === editingId);
+  const editing = rows.find((row) => row.id === editSession?.id);
   return (
     <>
       <ComposerTrackPill
@@ -124,7 +132,7 @@ function ConversationHeartbeats({ serverId, agentId }: AgentHeartbeatsProps) {
               <HeartbeatRow
                 key={row.id}
                 heartbeat={row}
-                onEdit={setEditingId}
+                onEdit={edit}
                 onRemove={remove}
                 disabled={isDeleting}
               />

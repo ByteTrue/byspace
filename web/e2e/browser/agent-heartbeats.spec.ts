@@ -222,6 +222,84 @@ test("rejected timing keeps the draft and a double click sends one update", asyn
   ]);
 });
 
+async function holdFirstSave(page: Page, host: IsolatedHostDaemon) {
+  let release: (() => void) | undefined;
+  let released = false;
+  let refreshed = false;
+  await page.routeWebSocket(wsRoutePatternForPort(String(host.port)), (browser) => {
+    const server = browser.connectToServer();
+    server.onMessage((frame) => {
+      if (typeof frame === "string" && !release && frame.includes('"schedule/update/response"')) {
+        release = () => {
+          released = true;
+          browser.send(frame);
+        };
+        return;
+      }
+      if (released && typeof frame === "string" && frame.includes('"schedule/list/response"')) {
+        refreshed = true;
+      }
+      browser.send(frame);
+    });
+  });
+  return {
+    async waitForSave() {
+      await expect.poll(() => !!release).toBe(true);
+    },
+    async releaseAndRefresh() {
+      if (!release) throw new Error("Missing save response");
+      release();
+      await expect.poll(() => refreshed).toBe(true);
+    },
+  };
+}
+
+for (const reopen of ["another", "the same"]) {
+  test(
+    "a late save cannot close a new draft for " + reopen + " Heartbeat",
+    async ({ page, conversation }, info) => {
+      const first = await heartbeat(conversation, "First review");
+      const second = await heartbeat(conversation, "Second review");
+      const next = reopen === "another" ? second : first;
+      const gate = await holdFirstSave(page, conversation.host);
+      await openConversation(page, conversation);
+      const pill = page.getByRole("button", { name: "2 Heartbeats" });
+      const input = page.getByRole("textbox", { name: "Cron expression" });
+      const save = page.getByRole("button", { name: "Save changes" });
+      await pill.click();
+      await page
+        .getByText(first.prompt, { exact: true })
+        .locator("..")
+        .getByRole("button", { name: "Edit timing" })
+        .click();
+      await input.fill("25 11 * * *");
+      await save.click();
+      await gate.waitForSave();
+      const { connection } = conversation.workspace;
+      expect(
+        (await connection.scheduleList()).schedules.find((row) => row.id === first.id)?.cadence,
+      ).toMatchObject({ expression: "25 11 * * *" });
+      await page.keyboard.press("Escape");
+      await expect(input).toBeHidden({ timeout: 3000 });
+      await pill.click();
+      await page
+        .getByText(next.prompt, { exact: true })
+        .locator("..")
+        .getByRole("button", { name: "Edit timing" })
+        .click();
+      await input.fill("35 12 * * *");
+      await gate.releaseAndRefresh();
+      await expect(input).toHaveValue("35 12 * * *", { timeout: 3000 });
+      await page.screenshot({ path: info.outputPath("draft.png"), animations: "disabled" });
+      await save.click({ timeout: 3000 });
+      await expect(input).toBeHidden();
+      expect(
+        (await connection.scheduleList()).schedules.find((row) => row.id === next.id)?.cadence,
+      ).toMatchObject({ expression: "35 12 * * *" });
+    },
+  );
+}
+
 async function simulateHostOnlyZone(page: Page, host: IsolatedHostDaemon) {
   // Some browsers already know Factory. Simulate a newer host zone in the list response.
   await page.routeWebSocket(wsRoutePatternForPort(String(host.port)), (browser) => {
