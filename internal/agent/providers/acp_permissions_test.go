@@ -3,13 +3,111 @@ package providers
 import (
 	"bytes"
 	"encoding/json"
+	"io"
+	"runtime"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
 type acpPermissionWriter struct{ bytes.Buffer }
 
 func (w *acpPermissionWriter) Close() error { return nil }
+
+func TestACPPermissionPipeFailure(t *testing.T) {
+	for _, mode := range []string{"deny", "answer", "retire", "abort", "cancel", "fail"} {
+		t.Run(mode, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var events []map[string]any
+				s := newACPUpdateTestSession(&events)
+				defer s.frames.Stop()
+				r, w := io.Pipe()
+				s.stdin = w
+				defer w.Close()
+				s.promptSent = make(chan struct{})
+				close(s.promptSent)
+				s.pendingPermissions = map[string]map[string]any{"r": {"id": "r"}}
+				s.permissionRPCIDs = map[string]any{"r": 7}
+				s.permissionTurns = map[string]string{"r": "turn-1"}
+				done := make(chan struct{})
+				go func() {
+					defer close(done)
+					switch mode {
+					case "deny", "answer":
+						_ = s.RespondToPermission("r", map[string]any{"behavior": "deny", "interrupt": mode == "deny"})
+					case "abort":
+						_ = s.Abort(t.Context())
+					case "cancel":
+						s.cancelPromptForID("turn-1", "stop")
+					case "fail":
+						s.finishPrompt(io.EOF)
+					default:
+						s.finishPrompt(nil)
+					}
+				}()
+				synctest.Wait()
+				if !s.mu.TryLock() {
+					t.Error("blocked write holds state lock")
+				} else {
+					s.mu.Unlock()
+				}
+				r.Close()
+				<-done
+				for _, e := range events {
+					if e["type"] == "permission_resolved" {
+						t.Error("failed write reported resolution")
+					}
+				}
+				if len(s.PendingPermissions()) != 1 {
+					t.Fatal("failed write lost request")
+				}
+				s.stdin = &acpPermissionWriter{}
+				if err := s.RespondToPermission("r", map[string]any{"behavior": "deny"}); err != nil {
+					t.Fatal(err)
+				}
+			})
+		})
+	}
+}
+
+func TestACPPermissionClaimCannotCancelReplacement(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var events []map[string]any
+		s := newACPUpdateTestSession(&events)
+		defer s.frames.Stop()
+		writer := &acpPermissionWriter{}
+		s.stdin = writer
+		s.pendingPermissions = map[string]map[string]any{"r": {"id": "r"}}
+		s.permissionRPCIDs = map[string]any{"r": 7}
+		s.permissionTurns = map[string]string{"r": "turn-1"}
+		s.writeMu.Lock()
+		done := make(chan error, 1)
+		go func() { done <- s.RespondToPermission("r", map[string]any{"behavior": "deny", "interrupt": true}) }()
+		for {
+			s.mu.Lock()
+			_, available := s.permissionRPCIDs["r"]
+			s.mu.Unlock()
+			if !available {
+				break
+			}
+			runtime.Gosched()
+		}
+		if err := s.RespondToPermission("r", map[string]any{"behavior": "allow"}); err == nil {
+			t.Error("duplicate response accepted")
+		}
+		s.finishPrompt(nil)
+		s.mu.Lock()
+		s.activeTurnID = "turn-2"
+		s.mu.Unlock()
+		s.writeMu.Unlock()
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Contains(writer.Bytes(), []byte("session/cancel")) || bytes.Count(writer.Bytes(), []byte("jsonrpc")) != 1 {
+			t.Fatal(writer.String())
+		}
+	})
+}
 
 func TestACPPermissionLifetime(t *testing.T) {
 	var events []map[string]any
