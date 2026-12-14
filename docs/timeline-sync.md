@@ -39,7 +39,12 @@ Page limits are projected-item targets. A tool call lifecycle is one projected i
 Page cursors describe continuous source coverage. Concurrent tools can finish in reverse order,
 so the last displayed item can end inside the next page. For example, a tool that spans 8–11 can
 precede one spanning 9–10. A page fetched before 9 ends at 8 even though it includes the complete
-first tool. A forward page can exceed its item target to keep overlapping updates together.
+first tool. Forward pages keep overlapping calls together up to twice the target (at least eight
+rows). Beyond that budget, new calls appear in display order on the page covering their start.
+A call that crosses the cursor appears again only on the page covering its last update. Merge it
+by call ID. This keeps even reverse-order completions from filling every intervening page. Tied
+positions or out-of-order starts can exceed the budget when no sequence cursor can split the first
+group without losing rows or changing display order.
 Using the last item's end as the cursor can strand a backward page or skip a forward update.
 
 When live delivery detects a sequence gap, the app fetches `direction: "after"`. If the daemon

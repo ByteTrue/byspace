@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -15,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -3493,13 +3495,65 @@ func selectTimelinePage(all []projectedEntry, direction string, cursorSeq, limit
 	}
 	if limit > 0 && limit < len(rows) {
 		cut, boundary := timelinePageCut(rows, limit, forward)
-		if forward && cut < len(rows) {
+		// Keep small overlap groups together even for single-row requests.
+		budget := max(8, 2*limit)
+		if forward && cut > budget {
+			rows, end = splitTimelineUpdates(rows, start, limit, budget)
+		} else if forward && cut < len(rows) {
 			rows, end = rows[:cut], boundary-1
 		} else if !forward && cut > 0 {
 			rows, start = rows[cut:], boundary
 		}
 	}
 	return timelinePage{entries: rows, startSeq: start, endSeq: end, hasOlder: start > winMin, hasNewer: end < winMax}
+}
+
+// When whole lifecycles exceed the page budget, count new rows at their
+// starts and already displayed rows only at their last update. Sort the
+// positions, then filter in display order so completions don't reorder tools.
+func splitTimelineUpdates(rows []projectedEntry, start, limit, budget int) ([]projectedEntry, int) {
+	position := func(e projectedEntry) int {
+		if e.SeqStart < start {
+			return e.SeqEnd
+		}
+		return e.SeqStart
+	}
+	// A new row also needs every earlier display start on this page. Old
+	// rows already have display positions, so their ends can page independently.
+	type event struct{ seq, requiredStart int }
+	events := make([]event, len(rows))
+	var latestStart int
+	for i, e := range rows {
+		events[i].seq = position(e)
+		if e.SeqStart >= start {
+			latestStart = max(latestStart, e.SeqStart)
+			events[i].requiredStart = latestStart
+		}
+	}
+	slices.SortFunc(events, func(a, b event) int { return cmp.Compare(a.seq, b.seq) })
+	// Back off to an earlier cut if the next group exceeds the budget.
+	// A scalar cursor cannot divide a first group of tied or inverted starts.
+	var end, required int
+	for i, e := range events {
+		if i >= budget && end != 0 {
+			break
+		}
+		required = max(required, e.requiredStart)
+		if i+1 < len(events) && events[i+1].seq <= max(required, e.seq) {
+			continue
+		}
+		end = e.seq
+		if i+1 >= limit {
+			break
+		}
+	}
+	page := make([]projectedEntry, 0, limit)
+	for _, e := range rows {
+		if position(e) <= end {
+			page = append(page, e)
+		}
+	}
+	return page, end
 }
 
 // A scalar cursor can split the display order only where every left-hand
