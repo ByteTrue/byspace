@@ -157,6 +157,24 @@ func ListDirectory(root, relPath string) (*DirectoryListing, error) {
 
 // ReadFile reads a workspace file for the file explorer.
 func ReadFile(root, relPath string) (*FileContent, error) {
+	return ReadFileWithLimit(root, relPath, 0)
+}
+
+var ErrFileTooLarge = errors.New("File is too large to display")
+
+// ReadFileWithLimit accepts absolute preview paths as well as workspace-relative paths.
+// A non-positive limit means no size limit.
+func ReadFileWithLimit(root, relPath string, maxBytes int) (*FileContent, error) {
+	if filepath.IsAbs(relPath) {
+		absRoot, err := filepath.Abs(root)
+		if err != nil {
+			return nil, err
+		}
+		relPath, err = filepath.Rel(absRoot, relPath)
+		if err != nil {
+			return nil, errors.New(AccessOutsideWorkspaceErr)
+		}
+	}
 	absTarget, normalizedRel, err := resolveScopedPath(root, relPath)
 	if err != nil {
 		return nil, err
@@ -171,6 +189,9 @@ func ReadFile(root, relPath string) (*FileContent, error) {
 		return nil, errors.New("Requested path is not a file")
 	}
 
+	if maxBytes > 0 && info.Size() > int64(maxBytes) {
+		return nil, ErrFileTooLarge
+	}
 	raw, err := os.ReadFile(absTarget)
 	if err != nil {
 		return nil, err

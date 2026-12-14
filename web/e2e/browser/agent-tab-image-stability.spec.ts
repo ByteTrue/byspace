@@ -1,3 +1,4 @@
+import path from "node:path";
 import { expect, test as base } from "../support/fixtures";
 import {
   appendSettledTimelineTurns,
@@ -44,6 +45,23 @@ test("switching between settled agent tabs keeps a real assistant PNG rendered",
   await openExistingImageAgentTabs(page, { imageAgent, otherAgent });
   await expectAssistantImageRendered(page, image);
   await switchAwayAndBackWithoutImageInstability(page, { image, imageAgent, otherAgent });
+});
+
+test("renders an assistant PNG referenced by its absolute path", async ({
+  imageWorkspace: workspace,
+  page,
+}) => {
+  const image = await createSmallAssistantPng(workspace, {
+    alt: "Absolute preview",
+    fileName: "absolute-preview.png",
+  });
+  const agent = await createSettledMockAgent(workspace, "Absolute image timeline");
+  await emitSettledAssistantImage(workspace.connection, agent, {
+    ...image,
+    relativePath: encodeURI(path.join(workspace.repoPath, image.relativePath)),
+  });
+  await openAssistantImageTimeline(page, agent);
+  await expectAssistantImageRendered(page, image);
 });
 
 test("opens a timeline image in a zoomable lightbox", async ({

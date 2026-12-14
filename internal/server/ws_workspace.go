@@ -76,24 +76,20 @@ func (s *Server) handleFileExplorer(ctx context.Context, sink frameSink, raw jso
 		return
 	}
 
-	if req.MaxBytes > 0 {
-		if info, statErr := os.Stat(filepath.Join(cwd, relPath)); statErr == nil && info.Size() > int64(req.MaxBytes) {
-			// The app branches on this sentence to show its "too large to display" pane instead of a
-			// generic error, so the wording is part of the contract.
-			_ = sendSessionMsg(ctx, sink, "file_explorer_response", map[string]any{
-				"cwd":       cwd,
-				"path":      relPath,
-				"mode":      req.Mode,
-				"directory": nil,
-				"file":      nil,
-				"error":     "File is too large to display",
-				"errorCode": "file_too_large",
-				"requestId": req.RequestID,
-			})
-			return
-		}
+	fc, err := workspace.ReadFileWithLimit(cwd, relPath, req.MaxBytes)
+	if err == workspace.ErrFileTooLarge {
+		_ = sendSessionMsg(ctx, sink, "file_explorer_response", map[string]any{
+			"cwd":       cwd,
+			"path":      relPath,
+			"mode":      req.Mode,
+			"directory": nil,
+			"file":      nil,
+			"error":     err.Error(),
+			"errorCode": "file_too_large",
+			"requestId": req.RequestID,
+		})
+		return
 	}
-	fc, err := workspace.ReadFile(cwd, relPath)
 	if err != nil {
 		_ = sendSessionMsg(ctx, sink, "file_explorer_response", map[string]any{
 			"cwd":       cwd,
