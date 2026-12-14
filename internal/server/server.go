@@ -90,9 +90,10 @@ type Options struct {
 type managedPi struct {
 	// recordMu guards record. Read it through recordSnapshot and write it through mutateRecord or
 	// replaceRecord; nothing else touches the field.
-	recordMu sync.Mutex
-	record   store.AgentRecord
-	session  providers.ManagedSession
+	recordMu   sync.Mutex
+	record     store.AgentRecord
+	session    providers.ManagedSession
+	transition atomic.Pointer[turnTransition]
 	// usageMu guards usageStop. A turn can end from several goroutines at once — the provider's
 	// event stream reports process_exit while the prompt call returns its own error — and each of
 	// them stops the sampler, so an unguarded hand-off panics with "close of closed channel".
@@ -1888,8 +1889,14 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		s.mu.Lock()
 		mp := s.agents[req.AgentID]
 		s.mu.Unlock()
+		var cancelError any
 		if mp != nil && mp.session != nil {
-			_ = mp.session.Abort(ctx)
+			change, err := s.beginTurnTransition(ctx, mp, false)
+			if err != nil {
+				cancelError = err.Error()
+			} else {
+				defer mp.transition.CompareAndSwap(change, nil)
+			}
 		}
 		// buildAgentSnapshotPayload takes s.mu itself, so it must be called with the lock
 		// released — calling it inside this block deadlocks the request handler.
@@ -1908,8 +1915,11 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 			"requestId": req.RequestID,
 			"agentId":   req.AgentID,
 			"agent":     agentSnapshot,
-			"error":     nil,
+			"error":     cancelError,
 		})
+		if cancelError != nil {
+			return
+		}
 		_ = sendSessionMsg(ctx, sink, "status", map[string]any{
 			"status":    "agent_cancelled",
 			"agentId":   req.AgentID,
@@ -3046,6 +3056,70 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 	}
 }
 
+// Reject overlapping requests instead of queuing an interrupt that could target the next turn.
+// Prompt can block for the whole run. Once it exposes a turn, Stop can take ownership immediately.
+type turnTransition struct{ prompting atomic.Bool }
+
+func (s *Server) beginTurnTransition(ctx context.Context, mp *managedPi, steer bool) (*turnTransition, error) {
+	previous := mp.transition.Load()
+	if previous != nil {
+		if !previous.prompting.Load() {
+			return nil, errors.New("turn change in progress")
+		}
+		if id, _ := mp.session.ActiveTurn(); id == "" {
+			return nil, errors.New("prompt start in progress")
+		}
+	}
+	change := new(turnTransition)
+	if !mp.transition.CompareAndSwap(previous, change) {
+		return nil, errors.New("turn change in progress")
+	}
+	if !steer {
+		if err := mp.interruptTurn(ctx); err != nil {
+			mp.transition.CompareAndSwap(change, nil)
+			return nil, err
+		}
+	}
+	// The runtime may have been reloaded while the provider was acknowledging the interrupt.
+	agentID := mp.recordSnapshot().ID
+	s.mu.Lock()
+	current := s.agents[agentID]
+	s.mu.Unlock()
+	if current != mp || mp.closing.Load() {
+		mp.transition.CompareAndSwap(change, nil)
+		return nil, errors.New("agent runtime changed during interruption")
+	}
+	return change, nil
+}
+
+// A provider may acknowledge Abort before the terminal event, or reject it after a natural
+// finish. Only wait while the captured turn still owns the session.
+func (mp *managedPi) interruptTurn(ctx context.Context) error {
+	sess := mp.session
+	turn, _ := sess.ActiveTurn()
+	if turn == "" && sess.Status() != "running" {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	err := sess.Abort(ctx)
+	current, _ := sess.ActiveTurn()
+	if err == nil && current == turn && (current != "" || sess.Status() == "running") {
+		err = sess.WaitForFinish(ctx)
+		current, _ = sess.ActiveTurn()
+	}
+	if current == "" && sess.Status() != "running" {
+		return nil
+	}
+	if current != turn {
+		return errors.New("active turn changed during interruption")
+	}
+	if err != nil {
+		return err
+	}
+	return errors.New("turn is still active after interruption")
+}
+
 func (s *Server) handleSendAgentMessage(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var req struct {
 		RequestID          string `json:"requestId"`
@@ -3107,6 +3181,18 @@ func (s *Server) handleSendAgentMessage(ctx context.Context, sink frameSink, raw
 	// to run, and a prompt that arrived during a collection has already waited for the release.
 	defer s.releasePromptAdmission(mp)
 
+	wantSteer := strings.EqualFold(strings.TrimSpace(req.ActiveTurnBehavior), "steer")
+	change, err := s.beginTurnTransition(ctx, mp, wantSteer)
+	if err != nil {
+		_ = sendSessionMsg(ctx, sink, "send_agent_message_response", map[string]any{
+			"requestId": req.RequestID,
+			"agentId":   req.AgentID,
+			"accepted":  false,
+			"error":     err.Error(),
+		})
+		return
+	}
+
 	// Stamped before the prompt: the provider's turn_started event can fire while Prompt is still
 	// blocked, and the agent_update it triggers must already carry the new message time.
 	stampedAt := time.Now().UTC().Format(time.RFC3339Nano)
@@ -3137,32 +3223,20 @@ func (s *Server) handleSendAgentMessage(ctx context.Context, sink frameSink, raw
 	// duplicate arrives after the client has opened the turn optimistically and re-describes it with
 	// a startedAt, which is the stamp the activity-continuity check reads as "the timer was running
 	// before the turn was authoritative".
-	joinRunningTurn := false
-	wantSteer := strings.EqualFold(strings.TrimSpace(req.ActiveTurnBehavior), "steer")
-	if wantSteer {
-		if turnID, _ := mp.session.ActiveTurn(); turnID != "" {
-			joinRunningTurn = true
-			promptErr = mp.session.Steer(ctx, text, images)
-		} else {
-			promptErr = mp.session.Prompt(ctx, text, images)
-		}
-	} else {
-		// Interrupt semantics: the client sends "interrupt" for an ordinary send and relies on the
-		// daemon to cancel any running turn before starting the new one — node does this through
-		// replaceAgentRun, and the composer's own comment says the server interrupts atomically. A
-		// provider is free to reject a prompt that arrives mid-turn (the scripted one does), so
-		// cancelling here is what turns "send while running" into a replacement instead of a failure.
-		if turnID, _ := mp.session.ActiveTurn(); turnID != "" {
-			_ = mp.session.Abort(ctx)
-			// Let the cancelled turn settle before opening the next one, so the provider is not asked
-			// to start a turn while it is still tearing the previous one down. Bounded: a provider that
-			// never reports its finish must not wedge the send.
-			waitCtx, waitCancel := context.WithTimeout(ctx, 5*time.Second)
-			_ = mp.session.WaitForFinish(waitCtx)
-			waitCancel()
-		}
+	turnID, _ := mp.session.ActiveTurn()
+	joinRunningTurn := wantSteer && turnID != ""
+	switch {
+	case joinRunningTurn:
+		promptErr = mp.session.Steer(ctx, text, images)
+	case turnID != "" || mp.session.Status() == "running":
+		// Other callers (including Chief) can start a turn outside the web request path.
+		mp.session.SetNextOptimisticMessageID("")
+		promptErr = errors.New("another turn is active")
+	default:
+		change.prompting.Store(true)
 		promptErr = mp.session.Prompt(ctx, text, images)
 	}
+	mp.transition.CompareAndSwap(change, nil)
 	if promptErr != nil {
 		_ = sendSessionMsg(ctx, sink, "send_agent_message_response", map[string]any{
 			"requestId": req.RequestID,
