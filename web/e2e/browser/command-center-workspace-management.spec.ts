@@ -1,6 +1,7 @@
 import type { Locator } from "@playwright/test";
 import { test, expect, type Page } from "../support/fixtures";
 import { gotoAppShell } from "../support/helpers/app";
+import { installDaemonWebSocketGate } from "../support/helpers/daemon-websocket-gate";
 import { daemonWsRoutePattern } from "../support/helpers/daemon-port";
 import { seedWorkspace, type SeededWorkspace } from "../support/helpers/seed-connection";
 import { getServerId } from "../support/helpers/server-id";
@@ -47,6 +48,11 @@ async function runCommand(page: Page, query: string, title: string): Promise<voi
   const entry = action(panel, title);
   await expect(entry).toBeVisible({ timeout: 15_000 });
   await entry.click();
+}
+
+async function activeWorkspaceIds(workspace: SeededWorkspace): Promise<string[]> {
+  const { entries } = await workspace.connection.fetchWorkspaces();
+  return entries.map((entry) => entry.id);
 }
 
 async function readWorkspaceLabels(workspace: SeededWorkspace): Promise<string[] | undefined> {
@@ -156,6 +162,57 @@ test.describe("Command center workspace management", () => {
         await project.connection.archiveWorkspace(createdWorkspaceId).catch(() => undefined);
       }
       await project.cleanup();
+    }
+  });
+
+  test("the rebound archive shortcut targets only the current workspace when filtered out of the sidebar", async ({
+    page,
+  }) => {
+    const first = await seedWorkspace({ repoPrefix: "cc-first-" });
+    const current = await seedWorkspace({ repoPrefix: "cc-current-" });
+    try {
+      const gate = await installDaemonWebSocketGate(page);
+      await first.connection.setWorkspaceLabel({
+        workspaceId: first.workspaceId,
+        label: { name: "Visible", color: "red" },
+        assigned: true,
+      });
+      await page.addInitScript(() => {
+        localStorage.setItem(
+          "@byspace:keyboard-shortcut-overrides",
+          JSON.stringify({
+            "worktree-archive-ctrl-shift-backspace-non-mac": "Ctrl+Shift+Y",
+            "worktree-archive-cmd-shift-backspace-mac": "Cmd+Shift+Y",
+          }),
+        );
+      });
+      await gotoAppShell(page);
+      await openWorkspace(page, first.workspaceId);
+      await openWorkspace(page, current.workspaceId);
+      await workspaceRow(page, current.workspaceId).click({ button: "right" });
+      await expect(
+        page.getByTestId(`sidebar-workspace-menu-archive-${getServerId()}:${current.workspaceId}`),
+      ).toContainText("Y");
+      await page.keyboard.press("Escape");
+      await page.getByTestId("sidebar-display-preferences-menu").click();
+      await page.getByTestId("sidebar-display-label-filter").click();
+      await page.getByTestId("sidebar-label-filter-option-Visible").click();
+      await expect(workspaceRow(page, current.workspaceId)).toHaveCount(0);
+      await expect(workspaceRow(page, first.workspaceId)).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(page.getByRole("menu")).toHaveCount(0);
+      const panel = await openCommandCenter(page);
+      await panel.getByTestId("command-center-input").fill("archive workspace");
+      await expect(action(panel, "Archive workspace")).toContainText("Y");
+      await page.keyboard.press("Escape");
+      await expect(panel).toHaveCount(0);
+      await page.keyboard.press("ControlOrMeta+Shift+Y");
+      await expect.poll(() => activeWorkspaceIds(first)).not.toContain(current.workspaceId);
+      expect(await activeWorkspaceIds(first)).toContain(first.workspaceId);
+      expect(gate.getConnectionRequestCount("archive_workspace_request")).toBe(1);
+    } finally {
+      await current.cleanup();
+      await first.cleanup();
     }
   });
 

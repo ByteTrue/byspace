@@ -26,6 +26,7 @@ import { supportsDesktopPaneSplits, useIsCompactFormFactor } from "@/constants/l
 import { GIT_ACTION_ICONS } from "@/git/action-icons";
 import { useGitActionRunner, useGitActions } from "@/git/use-actions";
 import { getBranchRenameGuard } from "@/workspace/branch-rename-guard";
+import { useKeyboardActionHandler } from "@/hooks/use-keyboard-action-handler";
 import { useKeyboardShortcutOverrides } from "@/hooks/use-keyboard-shortcut-overrides";
 import { useWorkspaceClipboardActions } from "@/hooks/use-workspace-clipboard-actions";
 import { useToast } from "@/contexts/toast-context";
@@ -158,6 +159,24 @@ function useWorkspaceLabelCatalog(
   return { labelCatalog, toggleLabel };
 }
 
+function useActiveWorkspaceArchiveShortcut(
+  hasWorkspace: boolean,
+  archiveWorkspace: (() => void) | null,
+) {
+  // Filtering the sidebar can unmount the active row. Bulk selection still wins at priority 10.
+  useKeyboardActionHandler({
+    handlerId: "workspace-archive-active",
+    actions: ["workspace.archive"],
+    enabled: hasWorkspace && archiveWorkspace !== null,
+    priority: 0,
+    handle: () => {
+      if (!archiveWorkspace) return false;
+      archiveWorkspace();
+      return true;
+    },
+  });
+}
+
 export function useWorkspaceCommandCenterActions(): void {
   const keyboardActionDispatcher = useKeyboardActionDispatcher();
   const { t } = useTranslation();
@@ -225,11 +244,12 @@ export function useWorkspaceCommandCenterActions(): void {
     shouldShowWorkspaceSetup(persistenceKey ? (state.snapshots[persistenceKey] ?? null) : null),
   );
   const { overrides } = useKeyboardShortcutOverrides();
-  const { gitActions, isGit } = useGitActions({
+  const { gitActions, isGit, archiveWorkspace } = useGitActions({
     serverId: serverId ?? "",
     cwd: cwd ?? "",
     icons: GIT_ACTION_ICONS,
   });
+  useActiveWorkspaceArchiveShortcut(Boolean(fields), archiveWorkspace);
   const runGitAction = useGitActionRunner();
   const clipboard = useWorkspaceClipboardActions();
 

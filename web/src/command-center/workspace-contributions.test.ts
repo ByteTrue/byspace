@@ -131,6 +131,22 @@ describe("workspace command center contributions", () => {
     expect(fixture.runGitActions).toEqual([primary]);
   });
 
+  it("only offers runnable Git actions and restores the archive command when ready", () => {
+    const archive = gitAction("archive-workspace", "Archive workspace");
+    const fixture = source({
+      primary: { ...gitAction("commit", "Commit"), disabled: true },
+      secondary: [{ ...archive, disabled: true }],
+      menu: [],
+    });
+    const commands = () =>
+      buildWorkspaceCommandCenterContributions(fixture.value).filter((item) =>
+        item.id.startsWith("git:"),
+      );
+    expect(commands()).toEqual([]);
+    fixture.value.gitActions = { primary: archive, secondary: [], menu: [] };
+    expect(commands().map((item) => item.id)).toEqual(["git:archive-workspace"]);
+  });
+
   it("does not duplicate a primary action retained in the secondary policy list", () => {
     const primary = gitAction("pull", "Pull");
     const fixture = source({
