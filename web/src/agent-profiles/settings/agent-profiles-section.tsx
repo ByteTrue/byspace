@@ -21,7 +21,11 @@ import {
 import { SearchField } from "@/widgets/search-field";
 import { moveArrayItem, SortableList, type SortableItemProps } from "@/widgets/sortable-list";
 import { generateAgentProfileId } from "@/agent-profiles/internal/profile-id";
-import type { AgentProfileValue } from "@/agent-profiles/internal/profile-form-model";
+import { useProfileTransition, type ProfileModelRef } from "./profile-route-guard";
+import type {
+  AgentProfileFormModel,
+  AgentProfileValue,
+} from "@/agent-profiles/internal/profile-form-model";
 import { buildAgentProfileSummary } from "@/agent-profiles/internal/profile-summary";
 import {
   removeAgentProfileById,
@@ -40,6 +44,7 @@ interface AgentProfilesSectionProps {
   serverId: string;
   hideHeader?: boolean;
   activeEdit?: ActiveEdit;
+  modelRef?: ProfileModelRef;
   onActiveEditChange?: (next: ActiveEdit) => void;
   presentation?: "modal" | "drawer";
 }
@@ -226,6 +231,7 @@ export function AgentProfilesSection({
   serverId,
   hideHeader = false,
   activeEdit: controlledEdit,
+  modelRef: controlledModelRef,
   onActiveEditChange,
   presentation = "modal",
 }: AgentProfilesSectionProps): ReactElement {
@@ -236,6 +242,9 @@ export function AgentProfilesSection({
   const { entries: providerEntries } = useProvidersSnapshot(serverId, { cwd: null });
   const profiles = useMemo<AgentProfile[]>(() => profileEntries ?? [], [profileEntries]);
 
+  const localModelRef = useRef<AgentProfileFormModel | null>(null);
+  const modelRef = controlledModelRef ?? localModelRef;
+  const transition = useProfileTransition(modelRef);
   const [uncontrolledEdit, setUncontrolledEdit] = useState<ActiveEdit>(null);
   const activeEdit = controlledEdit !== undefined ? controlledEdit : uncontrolledEdit;
   const setActiveEdit = useCallback(
@@ -272,7 +281,7 @@ export function AgentProfilesSection({
     async (updater: AgentProfileListUpdater) => {
       setIsMutating(true);
       try {
-        await mutateProfiles(updater);
+        return await mutateProfiles(updater);
       } catch (err) {
         const detail = toErrorMessage(err);
         toast.error(
@@ -289,23 +298,24 @@ export function AgentProfilesSection({
   );
 
   const handleOpenAdd = useCallback(() => {
-    setActiveEdit({ mode: "create" });
-  }, [setActiveEdit]);
+    if (activeEdit?.mode !== "create") void transition(() => setActiveEdit({ mode: "create" }));
+  }, [activeEdit, setActiveEdit, transition]);
 
   const handleOpenEdit = useCallback(
     (profile: AgentProfile) => {
-      setActiveEdit({ mode: "edit", profileId: profile.id });
+      if (activeEdit?.mode === "edit" && activeEdit.profileId === profile.id) return;
+      void transition(() => setActiveEdit({ mode: "edit", profileId: profile.id }));
     },
-    [setActiveEdit],
+    [activeEdit, setActiveEdit, transition],
   );
 
   const handleCloseModal = useCallback(() => {
-    setActiveEdit(null);
-  }, [setActiveEdit]);
+    void transition(() => setActiveEdit(null));
+  }, [setActiveEdit, transition]);
 
   const handleSaveModal = useCallback(
     async (value: AgentProfileValue) => {
-      await persistProfiles((current) => {
+      const written = await persistProfiles((current) => {
         if (activeEdit?.mode === "edit") {
           return current.map((entry) =>
             entry.id === activeEdit.profileId ? { id: entry.id, ...value } : entry,
@@ -314,7 +324,7 @@ export function AgentProfilesSection({
         const id = generateAgentProfileId();
         return [...current, { id, ...value }];
       });
-      setActiveEdit(null);
+      if (written) setActiveEdit(null);
     },
     [activeEdit, persistProfiles, setActiveEdit],
   );
@@ -322,9 +332,9 @@ export function AgentProfilesSection({
   const handleDuplicate = useCallback(
     (profile: AgentProfile) => {
       const nextId = generateAgentProfileId();
-      const duplicate = async () => {
+      const duplicate = async (unchanged: () => boolean) => {
         try {
-          await persistProfiles((current) => {
+          const written = await persistProfiles((current) => {
             const index = current.findIndex((entry) => entry.id === profile.id);
             const copyName = buildDuplicateName(
               profile.name,
@@ -345,14 +355,14 @@ export function AgentProfilesSection({
             next.splice(index + 1, 0, clone);
             return next;
           });
-          setActiveEdit({ mode: "edit", profileId: nextId });
+          if (written && unchanged()) setActiveEdit({ mode: "edit", profileId: nextId });
         } catch {
           // persistProfiles reports the toast.
         }
       };
-      void duplicate();
+      void transition(duplicate);
     },
-    [persistProfiles, setActiveEdit, t],
+    [persistProfiles, setActiveEdit, t, transition],
   );
 
   const handleMoveToTop = useCallback(
@@ -424,6 +434,8 @@ export function AgentProfilesSection({
 
   const handleRemove = useCallback(
     (profile: AgentProfile) => {
+      // The named removal prompt already authorizes discarding this profile.
+      if (modelRef.current?.getState().isSubmitting) return;
       const confirmAndRemove = async () => {
         const confirmed = await confirmDialog({
           title: t("settings.host.agentProfiles.removeConfirmTitle"),
@@ -432,7 +444,7 @@ export function AgentProfilesSection({
           cancelLabel: t("common.actions.cancel"),
           destructive: true,
         });
-        if (!confirmed) {
+        if (!confirmed || modelRef.current?.getState().isSubmitting) {
           return;
         }
         try {
@@ -446,7 +458,7 @@ export function AgentProfilesSection({
       };
       void confirmAndRemove();
     },
-    [activeEdit, persistProfiles, setActiveEdit, t],
+    [activeEdit, modelRef, persistProfiles, setActiveEdit, t],
   );
 
   const handleRemoveById = useCallback(
@@ -579,7 +591,7 @@ export function AgentProfilesSection({
       {presentation === "modal" && activeEdit ? (
         <AgentProfileEditModal
           key={editingProfile?.id ?? "create"}
-          guardRoute
+          modelRef={modelRef}
           serverId={serverId}
           visible={activeEdit !== null}
           mode={activeEdit?.mode ?? "create"}
@@ -608,6 +620,8 @@ export function AgentProfilesPage({ serverId }: AgentProfilesPageProps): ReactEl
   const { profiles: profileEntries, mutateProfiles } = useAgentProfiles(serverId);
   const profiles = useMemo<AgentProfile[]>(() => profileEntries ?? [], [profileEntries]);
 
+  const modelRef = useRef<AgentProfileFormModel | null>(null);
+  const transition = useProfileTransition(modelRef);
   const [activeEdit, setActiveEdit] = useState<ActiveEdit>(null);
   const pageContainerRef = useRef<HTMLDivElement | null>(null);
   const [pageWidth, setPageWidth] = useState(0);
@@ -649,12 +663,12 @@ export function AgentProfilesPage({ serverId }: AgentProfilesPageProps): ReactEl
   const dockDrawer = pageWidth === 0 || pageWidth >= DOCKED_DRAWER_MIN_PAGE_WIDTH;
 
   const handleOpenAdd = useCallback(() => {
-    setActiveEdit({ mode: "create" });
-  }, []);
+    if (activeEdit?.mode !== "create") void transition(() => setActiveEdit({ mode: "create" }));
+  }, [activeEdit, transition]);
 
   const handleCloseDrawer = useCallback(() => {
-    setActiveEdit(null);
-  }, []);
+    void transition(() => setActiveEdit(null));
+  }, [transition]);
 
   const handleSaveDrawer = useCallback(
     async (value: AgentProfileValue) => {
@@ -681,7 +695,7 @@ export function AgentProfilesPage({ serverId }: AgentProfilesPageProps): ReactEl
         return;
       }
       const nextId = generateAgentProfileId();
-      const duplicate = async () => {
+      const duplicate = async (unchanged: () => boolean) => {
         try {
           const written = await mutateProfiles((current) => {
             const index = current.findIndex((entry) => entry.id === profileId);
@@ -704,7 +718,7 @@ export function AgentProfilesPage({ serverId }: AgentProfilesPageProps): ReactEl
             next.splice(index + 1, 0, clone);
             return next;
           });
-          if (written) {
+          if (written && unchanged()) {
             setActiveEdit({ mode: "edit", profileId: nextId });
           }
         } catch (err) {
@@ -716,9 +730,9 @@ export function AgentProfilesPage({ serverId }: AgentProfilesPageProps): ReactEl
           );
         }
       };
-      void duplicate();
+      void transition(duplicate);
     },
-    [mutateProfiles, profiles, t, toast],
+    [mutateProfiles, profiles, t, toast, transition],
   );
 
   const handleRemoveFromDrawer = useCallback(
@@ -727,6 +741,8 @@ export function AgentProfilesPage({ serverId }: AgentProfilesPageProps): ReactEl
       if (!target) {
         return;
       }
+      // The named removal prompt already authorizes discarding this profile.
+      if (modelRef.current?.getState().isSubmitting) return;
       const confirmAndRemove = async () => {
         const confirmed = await confirmDialog({
           title: t("settings.host.agentProfiles.removeConfirmTitle"),
@@ -735,7 +751,7 @@ export function AgentProfilesPage({ serverId }: AgentProfilesPageProps): ReactEl
           cancelLabel: t("common.actions.cancel"),
           destructive: true,
         });
-        if (!confirmed) {
+        if (!confirmed || modelRef.current?.getState().isSubmitting) {
           return;
         }
         try {
@@ -743,7 +759,7 @@ export function AgentProfilesPage({ serverId }: AgentProfilesPageProps): ReactEl
             removeAgentProfileById(current, profileId),
           );
           if (written) {
-            setActiveEdit(null);
+            setActiveEdit((current) => (current === activeEdit ? null : current));
           }
         } catch (err) {
           const detail = toErrorMessage(err);
@@ -756,7 +772,7 @@ export function AgentProfilesPage({ serverId }: AgentProfilesPageProps): ReactEl
       };
       void confirmAndRemove();
     },
-    [mutateProfiles, profiles, t, toast],
+    [activeEdit, mutateProfiles, profiles, t, toast],
   );
 
   const handleSelectPrev = useCallback(() => {
@@ -765,9 +781,9 @@ export function AgentProfilesPage({ serverId }: AgentProfilesPageProps): ReactEl
     }
     const prev = profiles[editingIndex - 1];
     if (prev) {
-      setActiveEdit({ mode: "edit", profileId: prev.id });
+      void transition(() => setActiveEdit({ mode: "edit", profileId: prev.id }));
     }
-  }, [editingIndex, profiles]);
+  }, [editingIndex, profiles, transition]);
 
   const handleSelectNext = useCallback(() => {
     if (editingIndex < 0 || editingIndex >= profiles.length - 1) {
@@ -775,9 +791,9 @@ export function AgentProfilesPage({ serverId }: AgentProfilesPageProps): ReactEl
     }
     const next = profiles[editingIndex + 1];
     if (next) {
-      setActiveEdit({ mode: "edit", profileId: next.id });
+      void transition(() => setActiveEdit({ mode: "edit", profileId: next.id }));
     }
-  }, [editingIndex, profiles]);
+  }, [editingIndex, profiles, transition]);
 
   const contentPaddingStyle = useMemo(
     () =>
@@ -810,6 +826,7 @@ export function AgentProfilesPage({ serverId }: AgentProfilesPageProps): ReactEl
             serverId={serverId}
             hideHeader
             activeEdit={activeEdit}
+            modelRef={modelRef}
             onActiveEditChange={setActiveEdit}
             presentation={useDrawer ? "drawer" : "modal"}
           />
@@ -822,6 +839,7 @@ export function AgentProfilesPage({ serverId }: AgentProfilesPageProps): ReactEl
           mode={activeEdit.mode}
           profile={editingProfile}
           overlay={!dockDrawer}
+          modelRef={modelRef}
           onClose={handleCloseDrawer}
           onSave={handleSaveDrawer}
           onDuplicate={handleDuplicateFromDrawer}

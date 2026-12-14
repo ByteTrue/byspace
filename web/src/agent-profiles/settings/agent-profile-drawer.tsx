@@ -18,7 +18,7 @@ import type {
 } from "@/agent-profiles/internal/profile-form-model";
 import { useAgentProfileFormSession } from "@/agent-profiles/internal/use-profile-form-model";
 import { AgentProfileIconButton } from "./agent-profile-appearance-field";
-import { ProfileRouteGuard } from "./profile-route-guard";
+import { ProfileRouteGuard, type ProfileModelRef } from "./profile-route-guard";
 import { AgentProfileFormFields } from "./agent-profile-form-fields";
 
 export const AGENT_PROFILE_DRAWER_WIDTH = 440;
@@ -31,6 +31,7 @@ export interface AgentProfileDrawerProps {
   seed?: AgentProfileSeed;
   /** Render inside a floating overlay on medium viewports instead of a docked right pane. */
   overlay?: boolean;
+  modelRef: ProfileModelRef;
   onClose: () => void;
   onSave: (value: AgentProfileValue) => Promise<void>;
   onDuplicate?: (profileId: string) => void;
@@ -56,7 +57,9 @@ function handleDrawerKeyDown(event: KeyboardEvent, current: DrawerShortcutContex
   if (event.defaultPrevented) {
     return;
   }
-  if (document.querySelector('[role="dialog"], [role="listbox"], [role="menu"]')) {
+  if (
+    document.querySelector('[role="dialog"], [role="alertdialog"], [role="listbox"], [role="menu"]')
+  ) {
     return;
   }
   if (event.key === "Escape") {
@@ -305,6 +308,7 @@ export function AgentProfileDrawer({
   profile,
   seed,
   overlay = false,
+  modelRef,
   onClose,
   onSave,
   onDuplicate,
@@ -410,7 +414,7 @@ export function AgentProfileDrawer({
       )}
       data-testid="agent-profile-drawer"
     >
-      <ProfileRouteGuard model={model} />
+      <ProfileRouteGuard model={model} modelRef={modelRef} />
       <div className="flex flex-row items-center justify-between gap-2 border-b border-border px-4 py-2.5">
         <div className="flex min-w-0 flex-1 flex-row items-center gap-2">
           <span

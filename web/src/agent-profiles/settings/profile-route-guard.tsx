@@ -1,10 +1,54 @@
-import { useCallback, useEffect } from "react";
+import { useCallback, useEffect, useImperativeHandle, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { useBlocker, type BlockerFunction } from "react-router";
 import { confirmDialog } from "@/utils/confirm-dialog";
 import type { AgentProfileFormModel } from "../internal/profile-form-model";
 
-export function ProfileRouteGuard({ model }: { model: AgentProfileFormModel }) {
+export type ProfileModelRef = RefObject<AgentProfileFormModel | null>;
+
+// A delayed copy must not replace a different editor or a newer draft.
+export function useProfileTransition(modelRef: ProfileModelRef) {
+  const { t } = useTranslation();
+  return useCallback(
+    async (action: (unchanged: () => boolean) => void) => {
+      const model = modelRef.current;
+      const revision = model?.getState().draftRevision;
+      const unchanged = () =>
+        modelRef.current === model &&
+        model?.getState().draftRevision === revision &&
+        !model?.getState().isSubmitting;
+      if (model && !(await confirmProfileDiscard(model, t))) return;
+      if (unchanged()) action(unchanged);
+    },
+    [modelRef, t],
+  );
+}
+
+async function confirmProfileDiscard(
+  model: AgentProfileFormModel,
+  t: ReturnType<typeof useTranslation>["t"],
+) {
+  const { name, isDirty, isSubmitting } = model.getState();
+  if (isSubmitting || !isDirty) return !isSubmitting;
+  return confirmDialog({
+    title: t("workspace.fileActions.confirmRevert.title"),
+    message: t("workspace.fileActions.confirmRevert.message", {
+      name: name.trim() || t("settings.host.agentProfiles.untitledTitle"),
+    }),
+    confirmLabel: t("workspace.fileActions.confirmRevert.confirm"),
+    cancelLabel: t("common.actions.cancel"),
+    destructive: true,
+  });
+}
+
+export function ProfileRouteGuard({
+  model,
+  modelRef,
+}: {
+  model: AgentProfileFormModel;
+  modelRef?: ProfileModelRef;
+}) {
+  useImperativeHandle(modelRef, () => model, [model]);
   const { t } = useTranslation();
   const shouldBlock = useCallback<BlockerFunction>(
     ({ currentLocation, nextLocation }) => {
@@ -16,21 +60,13 @@ export function ProfileRouteGuard({ model }: { model: AgentProfileFormModel }) {
   const blocker = useBlocker(shouldBlock);
   useEffect(() => {
     if (blocker.state !== "blocked") return;
-    const { name, isSubmitting, draftRevision } = model.getState();
+    const { isSubmitting, draftRevision } = model.getState();
     if (isSubmitting) {
       blocker.reset();
       return;
     }
     let active = true;
-    void confirmDialog({
-      title: t("workspace.fileActions.confirmRevert.title"),
-      message: t("workspace.fileActions.confirmRevert.message", {
-        name: name.trim() || t("settings.host.agentProfiles.untitledTitle"),
-      }),
-      confirmLabel: t("workspace.fileActions.confirmRevert.confirm"),
-      cancelLabel: t("common.actions.cancel"),
-      destructive: true,
-    }).then((confirmed) => {
+    void confirmProfileDiscard(model, t).then((confirmed) => {
       if (!active) return;
       const current = model.getState();
       if (confirmed && !current.isSubmitting && current.draftRevision === draftRevision) {
