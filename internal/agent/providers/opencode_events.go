@@ -757,7 +757,8 @@ func (s *OpenCodeSession) addOpenCodeQuestionLocked(properties map[string]any) m
 				options = append(options, mapped)
 			}
 		}
-		mapped := map[string]any{"question": text, "header": header, "options": options, "allowOther": true}
+		// OpenCode replies are positional. Give the form a unique key even for identical prompts.
+		mapped := map[string]any{"id": fmt.Sprint(len(questions)), "question": text, "header": header, "options": options, "allowOther": true}
 		if multiple, _ := question["multiple"].(bool); multiple {
 			mapped["multiSelect"] = true
 		}
@@ -839,14 +840,14 @@ func (s *OpenCodeSession) respondToOpenCodePermission(requestID string, response
 		} else {
 			operation += url.PathEscape(requestID) + "/reply"
 			answers, _ := response["updatedInput"].(map[string]any)
-			byHeader, _ := answers["answers"].(map[string]any)
+			byID, _ := answers["answers"].(map[string]any)
 			input, _ := request["input"].(map[string]any)
 			questions, _ := input["questions"].([]any)
 			values := make([][]string, 0, len(questions))
 			for _, raw := range questions {
 				question, _ := raw.(map[string]any)
-				header := openCodeString(question["header"])
-				answer := openCodeString(byHeader[header])
+				id := openCodeString(question["id"])
+				answer := openCodeString(byID[id])
 				parts := []string{}
 				for _, part := range strings.Split(answer, ",") {
 					if trimmed := strings.TrimSpace(part); trimmed != "" {

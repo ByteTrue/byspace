@@ -130,15 +130,30 @@ func TestOpenCodeQuestionRoundTrip(t *testing.T) {
 	defer server.Close()
 	s := newOpenCodeEventFixture()
 	s.baseURL, s.httpClient = server.URL, server.Client()
-	s.handleOpenCodeEvent(openCodeTestEvent("question.asked", map[string]any{"id": "q-1", "sessionID": "session-1", "questions": []any{map[string]any{"header": "Choice", "question": "Pick", "multiple": true, "options": []any{map[string]any{"label": "A"}}}}}))
-	if s.pendingPermissions["q-1"]["kind"] != "question" {
-		t.Fatalf("request = %#v", s.pendingPermissions["q-1"])
+	s.handleOpenCodeEvent(openCodeTestEvent("question.asked", map[string]any{
+		"id": "q-1", "sessionID": "session-1", "questions": []any{
+			map[string]any{"header": "Choice", "question": "Pick", "multiple": true, "options": []any{map[string]any{"label": "A"}}},
+			map[string]any{"header": "Choice", "question": "Pick again"},
+		},
+	}))
+	request := s.pendingPermissions["q-1"]
+	if request["kind"] != "question" {
+		t.Fatalf("request = %#v", request)
 	}
-	if err := s.respondToOpenCodePermission("q-1", map[string]any{"behavior": "allow", "updatedInput": map[string]any{"answers": map[string]any{"Choice": "A, Other"}}}); err != nil {
+	input := request["input"].(map[string]any)
+	questions := input["questions"].([]any)
+	first, _ := questions[0].(map[string]any)["id"].(string)
+	second, _ := questions[1].(map[string]any)["id"].(string)
+	if first == "" || second == "" || first == second {
+		t.Fatalf("expected distinct question ids: %#v", questions)
+	}
+	if err := s.respondToOpenCodePermission("q-1", map[string]any{
+		"behavior": "allow", "updatedInput": map[string]any{"answers": map[string]any{first: "A, Other", second: "B"}},
+	}); err != nil {
 		t.Fatal(err)
 	}
-	answers, _ := body["answers"].([]any)
-	if path != "/session/session-1/question/q-1/reply" || len(answers) != 1 {
+	answers, err := json.Marshal(body["answers"])
+	if err != nil || path != "/session/session-1/question/q-1/reply" || string(answers) != `[["A","Other"],["B"]]` {
 		t.Fatalf("path=%q body=%#v", path, body)
 	}
 }

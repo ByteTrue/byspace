@@ -9,6 +9,34 @@ import {
 } from "./question-form-card-core";
 
 describe("question form card core", () => {
+  test("preserves native ids when two questions share a header", () => {
+    const questions = parseQuestionFormQuestions({
+      questions: [
+        { id: "color", header: "Choice", question: "Color?", options: [{ label: "Blue" }] },
+        { id: "size", header: "Choice", question: "Size?", options: [] },
+      ],
+    });
+    if (!questions) throw new Error("questions did not parse");
+    expect(buildQuestionFormAnswers(questions, { 0: new Set([0]) }, { 1: "Large" })).toEqual({
+      color: "Blue",
+      size: "Large",
+    });
+  });
+
+  test("uses the prompt for repeated headers without native ids", () => {
+    const questions = parseQuestionFormQuestions({
+      questions: [
+        { header: "Choice", question: "Color?", options: [], allowEmpty: true },
+        { header: "Choice", question: "Size?", options: [] },
+      ],
+    });
+    if (!questions) throw new Error("questions did not parse");
+    expect(buildQuestionFormAnswers(questions, {}, { 1: "Large" })).toEqual({
+      "Color?": "",
+      "Size?": "Large",
+    });
+  });
+
   test("treats optional input prompts as skippable empty answers", () => {
     const questions = parseQuestionFormQuestions({
       questions: [

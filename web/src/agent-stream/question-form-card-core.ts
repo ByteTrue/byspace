@@ -4,6 +4,7 @@ export interface QuestionOption {
 }
 
 export interface QuestionFormQuestion {
+  id?: string;
   question: string;
   header: string;
   options: QuestionOption[];
@@ -49,6 +50,7 @@ export function parseQuestionFormQuestions(input: unknown): QuestionFormQuestion
       });
     }
     questions.push({
+      id: readOptionalString(q, "id"),
       question: q.question,
       header: q.header,
       options,
@@ -106,26 +108,35 @@ export function buildQuestionFormAnswers(
   selections: QuestionSelections,
   otherTexts: QuestionOtherTexts,
 ): Record<string, string> {
-  const answers: Record<string, string> = {};
+  // Codex correlates answers by native id. For header-only forms keep the original
+  // key unless the header is shared, in which case use the full question.
+  const answers: Record<string, string> = Object.create(null);
+  const headers = new Set<string>();
+  const repeated = new Set<string>();
+  for (const { header } of questions) {
+    if (headers.has(header)) repeated.add(header);
+    headers.add(header);
+  }
   for (let i = 0; i < questions.length; i++) {
     const q = questions[i];
+    const key = q.id || (repeated.has(q.header) ? q.question : q.header);
     const selected = selections[i];
     const otherText = otherTexts[i]?.trim();
 
     if (questionShowsTextInput(q)) {
       if (otherText && otherText.length > 0) {
-        answers[q.header] = otherText;
+        answers[key] = otherText;
         continue;
       }
       if (q.allowEmpty && q.options.length === 0) {
-        answers[q.header] = "";
+        answers[key] = "";
         continue;
       }
     }
 
     if (selected && selected.size > 0) {
       const labels = Array.from(selected).map((idx) => q.options[idx].label);
-      answers[q.header] = labels.join(", ");
+      answers[key] = labels.join(", ");
     }
   }
   return answers;
