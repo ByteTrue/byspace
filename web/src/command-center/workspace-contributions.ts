@@ -546,7 +546,8 @@ function buildCreationContributions(
     }),
   ];
   const primary = source.gitActions.primary;
-  if (primary) contributions.push(buildGitContribution(source, primary, 1, "always"));
+  if (primary && !primary.disabled)
+    contributions.push(buildGitContribution(source, primary, 1, "always"));
   contributions.push(
     buildQueryAction(source, {
       id: "tab:new-terminal",
@@ -573,7 +574,7 @@ export function buildWorkspaceCommandCenterContributions(
 
   const primary = source.gitActions.primary;
   for (const [index, action] of source.gitActions.secondary.entries()) {
-    if (action.id === primary?.id) continue;
+    if (action.disabled || action.id === primary?.id) continue;
     contributions.push(buildGitContribution(source, action, 100 + index, "query"));
   }
 
