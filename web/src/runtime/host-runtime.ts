@@ -1,4 +1,5 @@
-import { useSyncExternalStore, useMemo } from "react";
+import { useCallback, useSyncExternalStore, useMemo } from "react";
+import { useShallow } from "zustand/react/shallow";
 import localStorageAsync from "@/platform/local-storage-async";
 import equal from "fast-deep-equal/es6";
 import {
@@ -2795,21 +2796,30 @@ export function useHostRuntimeConnectionStatuses(
   serverIds: readonly string[],
 ): ReadonlyMap<string, HostRuntimeConnectionStatus> {
   const store = getHostRuntimeStore();
-  const version = useSyncExternalStore(
-    (onStoreChange) => store.subscribeAll(onStoreChange),
-    () => store.getVersion(),
-    () => store.getVersion(),
+  const readStatuses = useShallow((ids: readonly string[]) => {
+    const statuses = new Map<string, HostRuntimeConnectionStatus>();
+    for (const id of ids) statuses.set(id, store.getSnapshot(id)?.connectionStatus ?? "connecting");
+    return statuses;
+  });
+  const subscribe = useCallback(
+    (notify: () => void) => {
+      const releases = serverIds.map((id) => {
+        let previous = store.getSnapshot(id)?.connectionStatus;
+        return store.subscribe(id, () => {
+          const status = store.getSnapshot(id)?.connectionStatus;
+          if (previous === status) return;
+          previous = status;
+          notify();
+        });
+      });
+      return () => releases.forEach((release) => release());
+    },
+    [store, serverIds],
   );
-
-  return useMemo(() => {
-    // The aggregate version is the reactivity trigger; re-read snapshots on every host tick.
-    void version;
-    const entries: Array<[string, HostRuntimeConnectionStatus]> = serverIds.map((serverId) => [
-      serverId,
-      store.getSnapshot(serverId)?.connectionStatus ?? "connecting",
-    ]);
-    return new Map(entries);
-  }, [serverIds, store, version]);
+  function getStatuses() {
+    return readStatuses(serverIds);
+  }
+  return useSyncExternalStore(subscribe, getStatuses, getStatuses);
 }
 
 // useHostLastSeen returns when this frontend last reached a host, in epoch ms.

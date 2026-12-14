@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { HostRuntimeConnectionStatus } from "@/runtime/host-runtime";
 import { HOME_PROJECT_VIEW_KEY } from "@/chief/home-workspace";
 import type {
   SidebarProjectEntry,
@@ -452,7 +453,9 @@ describe("buildSidebarProjectRowModel", () => {
 });
 
 describe("buildPreferredServerIdsByProjectViewKey", () => {
-  const statuses = (entries: Array<[string, string]>) => new Map(entries);
+  function statuses(entries: Array<[string, HostRuntimeConnectionStatus]>) {
+    return new Map(entries);
+  }
   const hosts = ["other", "local", "pin"].map((serverId) => ({
     serverId,
     iconWorkingDir: "/repo",

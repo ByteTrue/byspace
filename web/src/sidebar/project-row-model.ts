@@ -1,4 +1,5 @@
 import { shallow } from "zustand/shallow";
+import type { HostRuntimeConnectionStatus } from "@/runtime/host-runtime";
 import { buildNewWorkspaceRoute } from "@/utils/host-routes";
 import { isHomeProjectViewKey } from "@/chief/home-workspace";
 import { canHostPlacementAcceptNewWorkspace } from "@/projects/host-project-model";
@@ -186,7 +187,7 @@ function projectTrailingAction(
 export function buildPreferredServerIdsByProjectViewKey(input: {
   projects: ReadonlyArray<Pick<SidebarProjectEntry, "viewKey" | "hosts">>;
   defaultHostByProject: Record<string, string | undefined>;
-  hostConnectionStatusByServerId: ReadonlyMap<string, string>;
+  hostConnectionStatusByServerId: ReadonlyMap<string, HostRuntimeConnectionStatus>;
   localServerId: string | null;
   previous?: ReadonlyMap<string, string[]>;
 }): Map<string, string[]> {

@@ -1,5 +1,4 @@
 import { useCallback, useMemo, useRef, type ReactNode } from "react";
-import { useShallow } from "zustand/react/shallow";
 import { CircleAlert, CircleCheck, CircleDot, CircleX } from "lucide-react";
 import { useLocation } from "react-router";
 import { isHomeProjectViewKey } from "@/chief/home-workspace";
@@ -321,11 +320,7 @@ function useHostLookups(projects: SidebarProjectEntry[]) {
     [hosts],
   );
   const serverIds = useMemo(() => hosts.map((host) => host.serverId), [hosts]);
-  // Host runtime also emits on agent output. Only status changes affect placement order.
-  const stableStatuses = useShallow((statuses: ReadonlyMap<string, string>) => statuses);
-  const hostConnectionStatusByServerId = stableStatuses(
-    useHostRuntimeConnectionStatuses(serverIds),
-  );
+  const hostConnectionStatusByServerId = useHostRuntimeConnectionStatuses(serverIds);
   const localServerId = useLocalDaemonServerId();
   const defaultHostByProject = useSettings((settings) => settings.defaultHostByProject);
   const preferredRef = useRef(new Map<string, string[]>());
