@@ -348,7 +348,13 @@ test("a remounted preview transfers only cold, rewritten and evicted bytes", asy
       const message = JSON.parse(payload).message;
       if (message?.type !== "file_explorer_response" || message.payload.path !== input.fileName)
         return;
-      payloads.push(Buffer.byteLength(message.payload.file?.content ?? "", "base64"));
+      const file = message.payload.file;
+      if (file?.kind !== "image") return;
+      payloads.push(
+        file.encoding === "none" && file.imageDigest
+          ? 0
+          : Buffer.byteLength(file.content, "base64"),
+      );
     });
   });
   await openAssistantImageTimeline(page, agent);
@@ -377,12 +383,13 @@ test("a remounted preview transfers only cold, rewritten and evicted bytes", asy
     body: Buffer.from(JSON.stringify(metrics)),
     contentType: "application/json",
   });
-  expect({ cold, warm, rewritten, evicted }, JSON.stringify(metrics)).toEqual({
-    cold: [image.size],
-    warm: [0],
-    rewritten: [replacement.size],
-    evicted: [replacement.size],
-  });
+  // Restoring the timeline can remount the same occurrence more than once.
+  // Each mount must validate, but only responses carrying bytes are transfers.
+  expect(warm.length, JSON.stringify(metrics)).toBeGreaterThan(0);
+  expect(warm.filter(Boolean), JSON.stringify(metrics)).toEqual([]);
+  expect(cold.filter(Boolean), JSON.stringify(metrics)).toEqual([image.size]);
+  expect(rewritten.filter(Boolean), JSON.stringify(metrics)).toEqual([replacement.size]);
+  expect(evicted.filter(Boolean), JSON.stringify(metrics)).toEqual([replacement.size]);
 });
 
 test("reconnecting after deletion hides the old preview and recovers the replacement", async ({
