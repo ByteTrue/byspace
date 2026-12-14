@@ -156,6 +156,13 @@ export async function startIsolatedHostDaemon(
       // build registers. Without this the daemon starts fine and every one of them
       // fails with "unknown provider".
       BYSPACE_NODE_ENV: "development",
+      // Never let an E2E daemon settle/forward into the user's installed executable. On Windows,
+      // the self-update layer recognizes temp/build folders as download folders; without this
+      // guard the spawned .dev binary exits after forwarding the real daemon to ~/.local/bin.
+      // Node then tracks the exited forwarder, so teardown cannot kill the forwarded process.
+      BYSPACE_NO_INSTALL: "1",
+      BYSPACE_E2E: "1",
+      BYSPACE_HEADLESS_TRAY: "1",
       // The daemon applies its start-at-login preference as it starts. A throwaway home must not
       // leave a login registration behind on the machine that runs the suite.
       BYSPACE_NO_LOGIN_REGISTRATION: "1",

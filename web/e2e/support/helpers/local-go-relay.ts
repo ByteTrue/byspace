@@ -78,7 +78,15 @@ export async function startLocalGoRelay(): Promise<LocalGoRelay> {
     logs = [];
     const nextChild = spawn(goDaemonBinary(), ["relay", "--addr", `127.0.0.1:${port}`], {
       cwd: REPO_ROOT,
-      env: process.env,
+      // The relay must remain the exact child owned by this fixture, never a forwarded
+      // instance of the installed executable (notably from a Windows temp worktree).
+      env: {
+        ...process.env,
+        BYSPACE_NO_INSTALL: "1",
+        BYSPACE_E2E: "1",
+        BYSPACE_HEADLESS_TRAY: "1",
+        BYSPACE_NO_LOGIN_REGISTRATION: "1",
+      },
       stdio: ["ignore", "pipe", "pipe"],
     });
     child = nextChild;
