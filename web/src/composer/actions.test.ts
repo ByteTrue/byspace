@@ -115,6 +115,7 @@ function reviewWorkspaceAttachment(
     kind: "review",
     reviewDraftKey: `review:${body}`,
     commentCount: 1,
+    draftComments: [],
     attachment,
   };
 }

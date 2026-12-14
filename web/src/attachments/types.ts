@@ -1,4 +1,5 @@
 import type { AgentAttachment, ForgeSearchItem, UploadedFileAttachment } from "@/protocol/messages";
+import type { ReviewDraftComment } from "@/review/state";
 
 export type AttachmentStorageType = "web-indexeddb" | "desktop-file" | "native-file";
 
@@ -112,6 +113,8 @@ export type WorkspaceComposerAttachment =
       kind: "review";
       attachment: Extract<AgentAttachment, { type: "review" }>;
       reviewDraftKey: string;
+      /** Local snapshot of the versions included in the wire attachment. */
+      draftComments: readonly ReviewDraftComment[];
       commentCount: number;
     };
 

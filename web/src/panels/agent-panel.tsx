@@ -1330,6 +1330,7 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
   const {
     text,
     editText,
+    captureDraft,
     replaceText,
     textReplacement,
     attachments,
@@ -1343,6 +1344,7 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
     (): AgentInputDraft => ({
       text,
       editText,
+      captureDraft,
       replaceText,
       textReplacement,
       attachments,
@@ -1355,6 +1357,7 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
     [
       text,
       editText,
+      captureDraft,
       replaceText,
       textReplacement,
       attachments,
@@ -1882,6 +1885,7 @@ function ActiveAgentComposer({
         onChangeAttachments={agentInputDraft.setAttachments}
         cwd={cwd}
         clearDraft={agentInputDraft.clear}
+        captureDraft={agentInputDraft.captureDraft}
         autoFocus
         autoFocusKey={String(agentInputDraft.attachmentFocusRequestId)}
         isSubmitLoading={isSubmitLoading}

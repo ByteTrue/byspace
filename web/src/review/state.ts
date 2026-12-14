@@ -93,11 +93,17 @@ export function deleteCommentFromState(
 
 export function clearReviewInState(
   state: ReviewDraftStoreState,
-  input: { key: string },
+  input: { key: string; comments: readonly ReviewDraftComment[] },
 ): ReviewDraftStoreState {
-  if (!state.drafts[input.key]) {
-    return state;
-  }
+  const current = state.drafts[input.key];
+  if (!current) return state;
+  // Edits replace immutable comment objects. Identity distinguishes even identical
+  // text at the same location and two saves within the same millisecond.
+  const sent = new Set(input.comments);
+  const remaining = current.filter((comment) => !sent.has(comment));
+  if (remaining.length === current.length) return state;
+  if (remaining.length > 0)
+    return { ...state, drafts: { ...state.drafts, [input.key]: remaining } };
   const nextDrafts = { ...state.drafts };
   delete nextDrafts[input.key];
   return { ...state, drafts: nextDrafts };

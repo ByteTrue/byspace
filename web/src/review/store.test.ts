@@ -127,6 +127,32 @@ describe("review draft reducers", () => {
     expect(state.drafts["review:key"]).toEqual([]);
   });
 
+  it("only removes the submitted versions, including when two comments look identical", () => {
+    const key = "review:key";
+    const sent = makeComment();
+    const edited = makeComment({ id: "edited" });
+    const skipped = makeComment({ id: "skipped", filePath: "missing.ts" });
+    const added = makeComment({ id: "added" });
+    const comments = [sent, edited, skipped];
+    const snapshot = buildReviewAttachmentSnapshot({
+      reviewDraftKey: key,
+      cwd: "/repo",
+      mode: "uncommitted",
+      comments,
+      diffFiles: [makeFile()],
+    });
+    if (!snapshot) throw new Error("Expected a review attachment");
+    const current = updateCommentInState(
+      { drafts: { [key]: [...comments, added] } },
+      { key, id: edited.id, updates: { body: "Revised" }, updatedAt: edited.updatedAt },
+    );
+    const acknowledged = clearReviewInState(current, { key, comments: snapshot.draftComments });
+    expect(acknowledged.drafts[key]).toEqual([{ ...edited, body: "Revised" }, skipped, added]);
+    expect(clearReviewInState(acknowledged, { key, comments: snapshot.draftComments })).toBe(
+      acknowledged,
+    );
+  });
+
   it("keeps state identity on no-op updates, deletes, and clears", () => {
     const state = addCommentToState(emptyState(), {
       key: "review:key",
@@ -142,7 +168,7 @@ describe("review draft reducers", () => {
       }),
     ).toBe(state);
     expect(deleteCommentFromState(state, { key: "review:key", id: "missing" })).toBe(state);
-    expect(clearReviewInState(state, { key: "other-key" })).toBe(state);
+    expect(clearReviewInState(state, { key: "other-key", comments: [] })).toBe(state);
   });
 });
 
@@ -180,6 +206,7 @@ describe("buildReviewAttachmentSnapshot", () => {
       kind: "review",
       reviewDraftKey: "review:key",
       commentCount: 1,
+      draftComments: [makeComment()],
       attachment: {
         type: "review",
         mimeType: "application/byspace-review",

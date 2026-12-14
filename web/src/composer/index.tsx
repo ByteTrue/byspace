@@ -95,6 +95,7 @@ import { resolveActiveSendBehavior } from "@/composer/input/state";
 import { useKeyboardActionHandler } from "@/hooks/use-keyboard-action-handler";
 import type { KeyboardActionDefinition } from "@/keyboard/keyboard-action-dispatcher";
 import type { MessageInputKeyboardActionKind } from "@/keyboard/actions";
+import { retainAttachmentForGarbageCollection } from "@/attachments/gc-retention";
 import { submitAgentInput } from "@/composer/submit";
 import { createMessageSubmissionWriter } from "@/composer/submission/writer";
 import { ComposerKeyboardScopeProvider, useComposerKeyboardScope } from "@/composer/keyboard-scope";
@@ -836,6 +837,7 @@ interface ComposerProps {
   onForgeChangeRequestDetected?: () => void;
   onForgeChangeRequestAutoAttach?: (item: ForgeSearchItem) => void;
   cwd: string;
+  captureDraft?: () => () => boolean;
   clearDraft: (lifecycle: "sent" | "abandoned") => void;
   /** When true, auto-focuses the text input on web. */
   autoFocus?: boolean;
@@ -969,6 +971,7 @@ function ComposerContentImpl({
   onForgeChangeRequestDetected,
   onForgeChangeRequestAutoAttach,
   cwd,
+  captureDraft,
   clearDraft,
   autoFocus = false,
   autoFocusKey,
@@ -1049,6 +1052,19 @@ function ComposerContentImpl({
   const [isUploadingFile, setIsUploadingFile] = useState(false);
   const [pendingNativeImagePastes, setPendingNativeImagePastes] = useState(0);
   const [sendError, setSendError] = useState<string | null>(null);
+  const [retryMessage, setRetryMessage] = useState<{
+    message: string;
+    attachments: ComposerAttachment[];
+  } | null>(null);
+  useEffect(() => {
+    if (!retryMessage) return;
+    const releases = retryMessage.attachments.flatMap((attachment) =>
+      attachment.kind === "image"
+        ? [retainAttachmentForGarbageCollection(attachment.metadata.id)]
+        : [],
+    );
+    return () => releases.forEach((release) => release());
+  }, [retryMessage]);
   const [isMessageInputFocused, setIsMessageInputFocused] = useState(false);
   const [isGithubPickerOpen, setIsGithubPickerOpen] = useState(false);
   const [githubSearchQuery, setGithubSearchQuery] = useState("");
@@ -1085,6 +1101,7 @@ function ComposerContentImpl({
       setSelectedAttachments([]);
       resetSuppression();
       setSendError(null);
+      setRetryMessage(null);
       setIsProcessing(true);
       void onAppSlashCommand(command)
         .catch((error) => {
@@ -1312,15 +1329,17 @@ function ComposerContentImpl({
     async (
       outgoingMessage: string,
       outgoingAttachments: ComposerAttachment[],
-      forceSend?: boolean,
+      options: { forceSend?: boolean; retry?: boolean },
     ) => {
       const result = await submitAgentInput({
         message: outgoingMessage,
         attachments: outgoingAttachments,
         hasExternalContent,
         allowEmptySubmit,
-        forceSend,
-        submitBehavior,
+        forceSend: options.forceSend,
+        submitBehavior: options.retry ? "retry" : submitBehavior,
+        captureDraft,
+        onRetryAvailable: setRetryMessage,
         isAgentRunning,
         // Parent-managed submits are still valid submit paths even when the
         // transport is disconnected, because the parent decides the failure mode.
@@ -1329,6 +1348,7 @@ function ComposerContentImpl({
           queueMessage(queuedText, queuedAttachments);
         },
         submitMessage: async ({ message: submitText, attachments: submitAttachments }) => {
+          if (!options.retry) setRetryMessage(null);
           if (submitBehavior !== "preserve-and-lock") {
             beginSubmit(submitAttachments);
           }
@@ -1346,6 +1366,7 @@ function ComposerContentImpl({
         },
         failedToSendMessage: t("composer.errors.failedToSend"),
       });
+      if (result === "submitted") setRetryMessage(null);
       completeSubmit({
         result,
         outgoingAttachments,
@@ -1354,6 +1375,7 @@ function ComposerContentImpl({
     [
       allowEmptySubmit,
       beginSubmit,
+      captureDraft,
       clearDraft,
       completeSubmit,
       hasExternalContent,
@@ -1381,7 +1403,9 @@ function ComposerContentImpl({
       if (blurOnSubmit) {
         messageInputRef.current?.blur();
       }
-      void sendMessageWithContent(payload.text, outgoingAttachments, payload.forceSend);
+      void sendMessageWithContent(payload.text, outgoingAttachments, {
+        forceSend: payload.forceSend,
+      });
     },
     [
       attachments,
@@ -1600,6 +1624,7 @@ function ComposerContentImpl({
         failedToSendMessage: t("composer.errors.failedToSend"),
       });
       if (result.status === "failed") {
+        setRetryMessage(null);
         setSendError(result.errorMessage);
       }
     },
@@ -1919,14 +1944,29 @@ function ComposerContentImpl({
 
   const messageInputAutoFocus = autoFocus && isDesktopWebBreakpoint;
   const submitLoadingPressHandler = isAgentRunning ? handleCancelAgent : undefined;
+  const handleRetry = useCallback(() => {
+    if (retryMessage)
+      void sendMessageWithContent(retryMessage.message, retryMessage.attachments, { retry: true });
+  }, [retryMessage, sendMessageWithContent]);
   const sendErrorNode = useMemo(
     () =>
       sendError ? (
         <span role="alert" className="text-sm text-red-500">
           {sendError}
+          {retryMessage && (
+            <Button
+              variant="outline"
+              size="sm"
+              type="button"
+              disabled={isSubmitLoadingVisible || isAgentRunning}
+              onClick={handleRetry}
+            >
+              {t("common.actions.retry")}
+            </Button>
+          )}
         </span>
       ) : null,
-    [sendError],
+    [sendError, retryMessage, isSubmitLoadingVisible, isAgentRunning, handleRetry, t],
   );
   const githubEmptyText = githubSearchResultsQuery.isFetching
     ? t("composer.github.searching")

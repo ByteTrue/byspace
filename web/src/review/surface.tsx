@@ -6,7 +6,7 @@
 import { Item, ItemActions, ItemContent, ItemDescription } from "@/ui/item";
 import { Textarea } from "@/ui/textarea";
 import { Card } from "@/ui/card";
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, KeyboardEvent } from "react";
 import { Pencil, Plus, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -98,7 +98,8 @@ export function useInlineReviewController(input: { reviewDraftKey: string }): In
         return;
       }
 
-      if (editor.commentId) {
+      // The original can be acknowledged while its editor is still open.
+      if (editor.commentId && reviewComments.some((comment) => comment.id === editor.commentId)) {
         updateComment({
           key: input.reviewDraftKey,
           id: editor.commentId,
@@ -117,7 +118,7 @@ export function useInlineReviewController(input: { reviewDraftKey: string }): In
       }
       setEditor(null);
     },
-    [addComment, editor, input.reviewDraftKey, updateComment],
+    [addComment, editor, input.reviewDraftKey, reviewComments, updateComment],
   );
 
   const handleDeleteComment = useCallback(
@@ -194,23 +195,25 @@ export function InlineReviewThread({
     [viewportWidth, pinToViewport, height],
   );
 
+  // Keep the editor in one keyed list when the submitted row disappears.
+  const rows = comments.map((comment) => {
+    if (comment.id === editingCommentId) {
+      return editorElement;
+    }
+    return (
+      <CommentRow
+        key={comment.id}
+        comment={comment}
+        reviewTarget={reviewTarget}
+        onEditComment={reviewActions.onEditComment}
+        onDeleteComment={reviewActions.onDeleteComment}
+      />
+    );
+  });
+  if (editorElement && !editingExisting) rows.push(editorElement);
   return (
     <div className="flex min-w-0 flex-1 flex-col px-3" style={containerStyle} data-testid={testID}>
-      {comments.map((comment) => {
-        if (comment.id === editingCommentId) {
-          return <Fragment key={comment.id}>{editorElement}</Fragment>;
-        }
-        return (
-          <CommentRow
-            key={comment.id}
-            comment={comment}
-            reviewTarget={reviewTarget}
-            onEditComment={reviewActions.onEditComment}
-            onDeleteComment={reviewActions.onDeleteComment}
-          />
-        );
-      })}
-      {editor && !editingExisting ? editorElement : null}
+      {rows}
     </div>
   );
 }
