@@ -36,9 +36,16 @@ Large unbounded timeline responses can exceed relay frame limits, so catch-up us
 
 Page limits are projected-item targets. A tool call lifecycle is one projected item even if it spans many source sequence numbers, and assistant/reasoning chunks are merged before counting. The response carries `seqStart`, `seqEnd`, `sourceSeqRanges`, and `collapsed` so clients can advance sequence cursors without rendering delta rows.
 
+Page cursors describe continuous source coverage. Concurrent tools can finish in reverse order,
+so the last displayed item can end inside the next page. For example, a tool that spans 8–11 can
+precede one spanning 9–10. A page fetched before 9 ends at 8 even though it includes the complete
+first tool. A forward page can exceed its item target to keep overlapping updates together.
+Using the last item's end as the cursor can strand a backward page or skip a forward update.
+
 When live delivery detects a sequence gap, the app fetches `direction: "after"`. If the daemon
 responds with `hasNewer: true`, the app immediately fetches the next page from `endCursor`. Gap
-recovery is complete only when `hasNewer: false`.
+recovery requires `hasNewer: false`. A gap observed during that request can postdate its snapshot,
+so the client checks again from the applied cursor before declaring the timeline current.
 
 Initialization timeouts guard lack of catch-up progress, not the full multi-page sync. A successful page that queues the next `after` page refreshes the watchdog.
 
@@ -132,7 +139,8 @@ agents, up to five subscribed agents. Visible agents always win: if more than fi
 they all remain subscribed and no hidden agent does. Switching and app backgrounding preserve
 this connection-scoped hot set, so returning to an agent still covered by it needs no catch-up.
 Losing window keyboard focus does not make a selected pane invisible. Disconnecting clears hidden
-hot agents; reconnect restores the currently visible set before authoritative catch-up. Revisiting
+hot agents. Reconnect restores the currently visible set before authoritative catch-up. Socket
+changes must reach the subscription owner even when the UI stays online across two renders. Revisiting
 an evicted retained timeline displays its cached state immediately while authoritative catch-up
 advances it to the current tail.
 
