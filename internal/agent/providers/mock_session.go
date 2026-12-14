@@ -882,6 +882,23 @@ func (s *MockSession) runScriptedTurn(
 		s.completeTurn(turnID, "Synthetic notification emitted", nil)
 		return
 	}
+	if directives.ParallelTools {
+		// The first call finishes last, so its projected range spans the second call.
+		for _, status := range []string{"running", "completed"} {
+			commands := []string{"pwd", "git status"}
+			if status == "completed" {
+				commands[0], commands[1] = commands[1], commands[0]
+			}
+			for _, command := range commands {
+				s.appendItem(sdk.TimelineItem{
+					Type: "tool_call", CallID: turnID + ":" + command, Name: "bash", Status: status,
+					Detail: map[string]any{"type": "shell", "command": command, "cwd": "/tmp/byspace-mock-load"},
+				})
+			}
+		}
+		s.emitSettledAssistantTurn(turnID, assistantMsgID, "Both commands finished.")
+		return
+	}
 	if directives.ToolCallTodo {
 		// One running row and one completed row under the same call id: the panel reads the todo list
 		// out of the completion's detail, and an empty list renders as a card with no rows.

@@ -35,6 +35,29 @@ test.describe("Agent timeline pagination", () => {
   // Tests build independent timelines; parallel mode keeps the second worker busy on this file.
   test.describe.configure({ mode: "parallel" });
 
+  test("scrolls past overlapping tool calls on a page boundary", async ({ page }) => {
+    const agent = await seedLongMockAgentTimeline({ turns: 3 });
+    try {
+      await agent.connection.sendAgentMessage(agent.agentId, "replay overlapping tool calls");
+      await agent.connection.waitForFinish(agent.agentId, 15_000);
+      // 38 newer items put the second tool and the reply at the start of the 40-item tail.
+      const prompts = Array.from(
+        { length: 19 },
+        (_, i) => `after tools ${i}: emit 1 coalesced agent stream updates`,
+      );
+      for (const prompt of prompts) {
+        await agent.connection.sendAgentMessage(agent.agentId, prompt);
+        await agent.connection.waitForFinish(agent.agentId, 15_000);
+      }
+      await openAgentTimeline(page, agent);
+      await expectTimelinePromptVisible(page, prompts[18]);
+      await scrollTimelineUntilOlderHistoryIsReachable(page, agent.oldestPrompt);
+      await expect(page.getByText("Both commands finished.", { exact: true })).toHaveCount(1);
+    } finally {
+      await agent.cleanup();
+    }
+  });
+
   test("resumes a persisted canonical timeline after its exact end", async ({ page }) => {
     const prompt = "timeline persisted range resumes without tail replay";
     const agent = await seedMockAgentWorkspace({

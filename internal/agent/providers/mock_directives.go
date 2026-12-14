@@ -44,6 +44,7 @@ type MockDirectives struct {
 	CustomMessage     bool
 	Notification      bool
 	ToolCallTodo      bool
+	ParallelTools     bool
 	Questions         bool
 	QuestionFreeWrite bool
 	UserMessageFirst  bool
@@ -73,6 +74,7 @@ type MockDirectives struct {
 func ParseMockDirectives(prompt string) MockDirectives {
 	text := strings.TrimSpace(prompt)
 	directives := MockDirectives{
+		ParallelTools:       strings.EqualFold(text, "replay overlapping tool calls"),
 		PlanApproval:        mockPlanApprovalPattern.MatchString(text),
 		TurnFailure:         mockTurnFailurePattern.MatchString(text),
 		CustomMessage:       mockCustomMsgPattern.MatchString(text),
@@ -147,7 +149,7 @@ func isStructuredBranchPrompt(text string) bool {
 
 // hasAny reports whether a prompt asked for anything scripted.
 func (d MockDirectives) hasAny() bool {
-	return d.PlanApproval || d.TurnFailure || d.CustomMessage || d.Notification || d.ToolCallTodo ||
+	return d.PlanApproval || d.TurnFailure || d.CustomMessage || d.Notification || d.ToolCallTodo || d.ParallelTools ||
 		d.Questions || d.UserMessageFirst || d.WithholdUserMessage || d.AssistantBeforeUser > 0 ||
 		d.StreamUpdates > 0 || d.ImageMarkdown != "" || d.UserMessageDelayMs > 0 ||
 		d.SteeringReplay != "" || d.LargePayloadKind != "" || d.StructuredBranch
