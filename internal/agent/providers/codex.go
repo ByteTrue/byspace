@@ -221,6 +221,8 @@ func startCodexSessionWithArgs(cfg LaunchConfig, cmdOverride string, commandArgs
 	return s, nil
 }
 
+var errCodexRPCRejected = errors.New("codex rpc error")
+
 func (s *CodexSession) rpcCall(ctx context.Context, method string, params map[string]any) (map[string]any, error) {
 	id := s.nextID.Add(1)
 	ch := make(chan map[string]any, 1)
@@ -250,7 +252,7 @@ func (s *CodexSession) rpcCall(ctx context.Context, method string, params map[st
 	case resp := <-ch:
 		if errObj, ok := resp["error"].(map[string]any); ok {
 			msg, _ := errObj["message"].(string)
-			return nil, fmt.Errorf("codex rpc error: %s", msg)
+			return nil, fmt.Errorf("%w: %s", errCodexRPCRejected, msg)
 		}
 		res, _ := resp["result"].(map[string]any)
 		return res, nil
@@ -894,6 +896,21 @@ func (s *CodexSession) prompt(ctx context.Context, message string, images []sdk.
 	s.mu.Unlock()
 	result, err := s.rpcCall(ctx, "turn/start", codexTurnParams(state))
 	if err != nil {
+		// A timeout is not proof of rejection. Nor can a late RPC error undo
+		// an observed native start or release a different local turn.
+		if !errors.Is(err, errCodexRPCRejected) {
+			return err
+		}
+		s.mu.Lock()
+		if s.activeTurnID == turnID && s.nativeTurnID == "" && !s.closed {
+			s.status = "idle"
+			s.activeTurnID = ""
+			s.pendingUserLocal = false
+			s.pendingUserIndex = -1
+			s.pendingUserText = ""
+			s.notifyFinishLocked(err)
+		}
+		s.mu.Unlock()
 		return err
 	}
 	// The notification can precede the response, even by an entire turn.

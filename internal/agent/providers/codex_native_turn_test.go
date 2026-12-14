@@ -89,6 +89,41 @@ func (c *codexTurnScript) steer(id string) {
 	reply(map[string]any{"turnId": id})
 }
 
+func TestCodexNativeStartRejected(t *testing.T) {
+	for _, started := range []bool{false, true} {
+		c := newCodexTurnScript(t)
+		done := make(chan error, 1)
+		go func() { done <- c.Prompt(c.ctx, "A", nil) }()
+		var req map[string]any
+		select {
+		case req = <-c.wire:
+		case <-c.ctx.Done():
+			t.Fatal(c.ctx.Err())
+		}
+		if started {
+			c.notifyTurn("turn/started", "native-A", "inProgress")
+		}
+		if err := c.replies.Encode(map[string]any{"id": req["id"], "error": map[string]any{"message": "rejected"}}); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-done; err == nil || err.Error() != "codex rpc error: rejected" {
+			t.Fatalf("lost rejection: %v", err)
+		}
+		if started {
+			c.steer("native-A")
+			continue
+		}
+		if id, _ := c.ActiveTurn(); id != "" || c.pendingUserLocal {
+			t.Fatalf("rejected prompt still active: %q, pending=%v", id, c.pendingUserLocal)
+		}
+		if err := c.Abort(c.ctx); err != nil {
+			t.Fatalf("idle stop: %v", err)
+		}
+		c.start("B")(map[string]any{"turnId": "native-B"})
+		c.steer("native-B")
+	}
+}
+
 func TestCodexNativeStart(t *testing.T) {
 	t.Run("response before notification", func(t *testing.T) {
 		c := newCodexTurnScript(t)
