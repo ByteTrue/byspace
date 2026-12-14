@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -30,14 +31,15 @@ type DirectoryListing struct {
 }
 
 type FileContent struct {
-	Path       string `json:"path"`
-	Kind       string `json:"kind"`     // "text" | "image" | "binary"
-	Encoding   string `json:"encoding"` // "utf-8" | "base64" | "none"
-	Content    string `json:"content,omitempty"`
-	MimeType   string `json:"mimeType,omitempty"`
-	Size       int64  `json:"size"`
-	ModifiedAt string `json:"modifiedAt"`
-	Revision   string `json:"revision"`
+	Path        string `json:"path"`
+	Kind        string `json:"kind"`     // "text" | "image" | "binary"
+	Encoding    string `json:"encoding"` // "utf-8" | "base64" | "none"
+	Content     string `json:"content,omitempty"`
+	MimeType    string `json:"mimeType,omitempty"`
+	Size        int64  `json:"size"`
+	ModifiedAt  string `json:"modifiedAt"`
+	Revision    string `json:"revision"`
+	ImageDigest string `json:"imageDigest,omitempty"`
 }
 
 type FileVersion struct {
@@ -165,6 +167,12 @@ var ErrFileTooLarge = errors.New("File is too large to display")
 // ReadFileWithLimit accepts absolute preview paths as well as workspace-relative paths.
 // A non-positive limit means no size limit.
 func ReadFileWithLimit(root, relPath string, maxBytes int) (*FileContent, error) {
+	return ReadFileIfImageChanged(root, relPath, maxBytes, "")
+}
+
+// ReadFileIfImageChanged omits image bytes only after checking scope, size and actual
+// contents. The editor revision (size and mtime) can survive a same-size rewrite.
+func ReadFileIfImageChanged(root, relPath string, maxBytes int, ifImageDigest string) (*FileContent, error) {
 	if filepath.IsAbs(relPath) {
 		absRoot, err := filepath.Abs(root)
 		if err != nil {
@@ -202,16 +210,25 @@ func ReadFileWithLimit(root, relPath string, maxBytes int) (*FileContent, error)
 	ext := strings.ToLower(filepath.Ext(absTarget))
 
 	if mime, ok := imageMimeByExt[ext]; ok {
-		return &FileContent{
-			Path:       normalizedRel,
-			Kind:       "image",
-			Encoding:   "base64",
-			Content:    base64.StdEncoding.EncodeToString(raw),
-			MimeType:   mime,
-			Size:       info.Size(),
-			ModifiedAt: modAt,
-			Revision:   rev,
-		}, nil
+		if maxBytes > 0 && len(raw) > maxBytes {
+			return nil, ErrFileTooLarge
+		}
+		digest := fmt.Sprintf("%x", sha256.Sum256(raw))
+		image := &FileContent{
+			ImageDigest: digest,
+			Path:        normalizedRel,
+			Kind:        "image",
+			Encoding:    "none",
+			MimeType:    mime,
+			Size:        int64(len(raw)),
+			ModifiedAt:  modAt,
+			Revision:    rev,
+		}
+		if ifImageDigest != digest {
+			image.Encoding = "base64"
+			image.Content = base64.StdEncoding.EncodeToString(raw)
+		}
+		return image, nil
 	}
 
 	sample := raw

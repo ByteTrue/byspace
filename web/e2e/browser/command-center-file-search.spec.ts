@@ -5,7 +5,8 @@ import {
   delayDirectorySuggestionResponses,
   expectOneLineTruncatedFileResult,
   expectStableCommandCenterLayout,
-  failDirectorySuggestionRequests,
+  failSearchRequests,
+  holdSearchReplies,
   startCommandCenterLayoutObservation,
 } from "../support/helpers/command-center-file-search";
 import { expectFileTabOpen } from "../support/helpers/file-explorer";
@@ -59,6 +60,43 @@ function waitForDialogAnimations(element: Element): Promise<unknown> {
 test.use({
   userAgent:
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/145.0 Safari/537.36",
+});
+
+test("obsolete files are not offered while newer results load or after reversed replies", async ({
+  page,
+}) => {
+  const seeded = await seedWorkspace({
+    repoPrefix: "reverse-files-",
+    repo: {
+      files: [
+        { path: "quasar.ts", content: "// first" },
+        { path: "nebula.ts", content: "// second" },
+      ],
+    },
+  });
+  try {
+    const takeReply = await holdSearchReplies(page, "directory_suggestions_response");
+    await gotoWorkspace(page, seeded.workspaceId);
+    const panel = await openCommandCenter(page);
+    const input = panel.getByTestId("command-center-input");
+    const first = commandCenterRows(panel, { name: "quasar.ts", exact: true });
+    const second = commandCenterRows(panel, { name: "nebula.ts", exact: true });
+    await input.fill("quasar");
+    (await takeReply())();
+    await expect(first).toBeVisible();
+    await input.fill("home");
+    const releaseOld = await takeReply();
+    await expect(commandCenterRows(panel, { name: "Home", exact: true })).toBeVisible();
+    expect(await first.isVisible()).toBe(false);
+    await input.fill("nebula");
+    (await takeReply())();
+    await expect(second).toBeVisible();
+    releaseOld();
+    await expect(panel.getByTestId("command-center-file-search-loading")).toBeHidden();
+    await expect(second).toBeVisible();
+  } finally {
+    await seeded.cleanup();
+  }
 });
 
 test("workspace file search stays geometrically stable through delayed loading and results", async ({
@@ -139,7 +177,7 @@ test("unscoped command search keeps commands visible and reports file-search fai
   const seeded = await seedMatchingWorkspaces(9);
 
   try {
-    await failDirectorySuggestionRequests(page);
+    await failSearchRequests(page, "directory_suggestions_request");
     await gotoWorkspace(page, seeded[0].workspaceId);
     const panel = await openCommandCenter(page);
     await panel.getByTestId("command-center-input").fill("home");

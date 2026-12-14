@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { openWorkspaceFileFromExplorer } from "@/screens/workspace/workspace-file-open-command";
+import { scorePathMatch } from "@/protocol/search/text-match";
 import { useActiveWorkspaceSelection } from "@/stores/navigation-active-workspace-store";
 import { usePanelStore } from "@/stores/panel-store";
 import { useSessionStore } from "@/stores/session-store";
@@ -147,8 +148,15 @@ export function useWorkspaceFileSearch(input: { enabled: boolean; query: string 
     [serverId, workspaceId],
   );
 
+  // During debounce retain only rows that still match. The daemon owns the final ranking.
+  const entries = useMemo(() => {
+    if (!requestKey || state.sourceKey !== sourceKey) return [];
+    if (state.requestKey === requestKey && !state.loading) return state.entries;
+    return state.entries.filter((entry) => scorePathMatch(input.query.trim(), entry.path));
+  }, [input.query, requestKey, sourceKey, state]);
+
   return {
-    entries: requestKey && state.sourceKey === sourceKey ? state.entries : [],
+    entries,
     loading: Boolean(requestKey) && (state.requestKey !== requestKey || state.loading),
     error: state.requestKey === requestKey ? state.error : null,
     openFile,

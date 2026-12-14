@@ -17,9 +17,10 @@ import { ProjectRemoveModal } from "@/projects/project-remove-modal";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import type { ActiveWorkspaceSelection } from "@/stores/navigation-active-workspace-store";
 import { confirmDialog } from "@/utils/confirm-dialog";
-import { buildNewWorkspaceRoute, buildProjectSettingsRoute } from "@/utils/host-routes";
+import { buildProjectSettingsRoute } from "@/utils/host-routes";
 import { buildProjectRowPathLines } from "@/sidebar/project-row-cue";
 import {
+  buildProjectWorkspaceRoute,
   buildSidebarProjectRowModel,
   type SidebarProjectHostTarget,
 } from "@/sidebar/project-row-model";
@@ -173,14 +174,7 @@ function ProjectHeaderRow({
   const beginWorkspaceSetup = useCallback(() => {
     if (!worktreeTarget) return;
     onWorkspacePress?.();
-    router.navigate(
-      buildNewWorkspaceRoute({
-        serverId: worktreeTarget.serverId,
-        sourceDirectory: worktreeTarget.iconWorkingDir,
-        displayName,
-        projectId: worktreeTarget.projectId,
-      }),
-    );
+    router.navigate(buildProjectWorkspaceRoute(worktreeTarget, displayName));
   }, [displayName, onWorkspacePress, worktreeTarget]);
 
   const actionCount = (worktreeTarget ? 1 : 0) + (onRemoveProject ? 1 : 0);

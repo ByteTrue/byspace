@@ -1,4 +1,5 @@
-import type { FileReadResult } from "@/daemon/daemon-connection";
+import { cachedFilePreview, rememberFilePreview } from "@/attachments/file-preview-cache";
+import type { ImageReadResult } from "@/daemon/daemon-connection";
 import type { AttachmentMetadata } from "@/attachments/types";
 import { getFileNameFromPath } from "@/attachments/utils";
 import { resolveWorkspaceFilePaths } from "@/workspace/file-open";
@@ -9,7 +10,8 @@ import {
 } from "./acquisition-cache";
 
 export interface AssistantImageFileAcquisitionPort {
-  readFile(cwd: string, path: string): Promise<FileReadResult>;
+  readFile(cwd: string, path: string, ifImageDigest?: string): Promise<ImageReadResult>;
+  hasBytes(attachment: AttachmentMetadata): Promise<boolean>;
   persist(input: {
     id: string;
     bytes: Uint8Array;
@@ -26,7 +28,7 @@ export interface AssistantImageAcquisition {
 const MAX_READS_PER_HOST = 3;
 
 interface HostReads {
-  pending: Map<string, Promise<FileReadResult>>;
+  pending: Map<string, Promise<AttachmentMetadata>>;
   active: number;
   waiting: Array<() => void>;
 }
@@ -36,6 +38,8 @@ const readsByHost = new Map<string | AssistantImageFileAcquisitionPort, HostRead
 function readImage(
   port: AssistantImageFileAcquisitionPort,
   serverId: string | undefined,
+  occurrenceKey: string,
+  unavailableMessage: string,
   cwd: string,
   path: string,
 ) {
@@ -48,11 +52,41 @@ function readImage(
   // A backslash can be part of a POSIX filename, not a path separator.
   const literal = cwd.startsWith("/") && (cwd.includes("\\") || path.includes("\\"));
   const resolved = literal ? null : resolveWorkspaceFilePaths({ workspaceRoot: cwd, path });
-  const key = JSON.stringify([cwd, resolved?.absolutePath ?? path]);
+  const key = JSON.stringify([serverId, cwd, resolved?.absolutePath ?? path]);
   const pending = reads.pending.get(key);
   if (pending) return pending;
 
-  const transfer = transferImage(reads, port, cwd, path).finally(() => {
+  const transfer = transferImage(reads, async () => {
+    const cached = serverId && cachedFilePreview(key);
+    const candidate = cached && (await port.hasBytes(cached.attachment)) ? cached : null;
+    let file = await port.readFile(cwd, path, candidate?.digest);
+    if (file.kind === "unchanged" && candidate?.digest === file.imageDigest) {
+      // Storage can be collected by another tab while the request is in flight.
+      if (await port.hasBytes(candidate.attachment)) {
+        rememberFilePreview(key, file.imageDigest, candidate.attachment);
+        return candidate.attachment;
+      }
+      file = await port.readFile(cwd, path);
+    }
+    if (file.kind !== "image") throw new Error(unavailableMessage);
+    const id = createAssistantImageFilePreviewAttachmentId({
+      serverId,
+      occurrenceKey,
+      mimeType: file.mime,
+      path: file.path || path,
+      size: file.size,
+      modifiedAt: file.modifiedAt,
+      contentLength: file.bytes.byteLength,
+    });
+    const attachment = await port.persist({
+      id: file.imageDigest ? `${id}_${file.imageDigest}` : id,
+      bytes: file.bytes,
+      mimeType: file.mime,
+      fileName: getFileNameFromPath(file.path || path),
+    });
+    if (serverId && file.imageDigest) rememberFilePreview(key, file.imageDigest, attachment);
+    return attachment;
+  }).finally(() => {
     reads.pending.delete(key);
     if (!reads.pending.size) readsByHost.delete(host);
   });
@@ -60,19 +94,14 @@ function readImage(
   return transfer;
 }
 
-async function transferImage(
-  reads: HostReads,
-  port: AssistantImageFileAcquisitionPort,
-  cwd: string,
-  path: string,
-) {
+async function transferImage(reads: HostReads, acquire: () => Promise<AttachmentMetadata>) {
   if (reads.active < MAX_READS_PER_HOST) {
     reads.active++;
   } else {
     await new Promise<void>((resolve) => reads.waiting.push(resolve));
   }
   try {
-    return await port.readFile(cwd, path);
+    return await acquire();
   } finally {
     // Hand off the slot directly so a new request cannot jump the queue.
     const next = reads.waiting.shift();
@@ -103,24 +132,14 @@ export function createAssistantImageFileAcquisition(input: {
       if (!port) {
         throw new Error(input.unavailableMessage);
       }
-      const file = await readImage(port, input.serverId, resolution.cwd, resolution.path);
-      if (file.kind !== "image") {
-        throw new Error(input.unavailableMessage);
-      }
-      return await port.persist({
-        id: createAssistantImageFilePreviewAttachmentId({
-          serverId: input.serverId,
-          occurrenceKey: input.occurrenceKey,
-          mimeType: file.mime,
-          path: file.path || resolution.path,
-          size: file.size,
-          modifiedAt: file.modifiedAt,
-          contentLength: file.bytes.byteLength,
-        }),
-        bytes: file.bytes,
-        mimeType: file.mime,
-        fileName: getFileNameFromPath(file.path || resolution.path),
-      });
+      return readImage(
+        port,
+        input.serverId,
+        input.occurrenceKey,
+        input.unavailableMessage,
+        resolution.cwd,
+        resolution.path,
+      );
     },
   };
 }

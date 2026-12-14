@@ -6,6 +6,7 @@ import {
   useReducer,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import { useTranslation } from "react-i18next";
 import type { DaemonConnection } from "@/daemon/daemon-connection";
@@ -13,6 +14,7 @@ import type { AttachmentMetadata } from "@/attachments/types";
 import { useStableEvent } from "@/lib/use-stable-event";
 import { retainAttachmentForGarbageCollection } from "@/attachments/gc-retention";
 import {
+  hasAttachmentBytes,
   persistAttachmentFromBytes,
   persistAttachmentFromDataUrl,
   releaseAttachmentPreviewUrl,
@@ -150,6 +152,40 @@ function rememberLoadedImage(uri: string, aspectRatio: number): void {
   if (leastRecentlyUsedUri !== undefined) {
     loadedImageCache.delete(leastRecentlyUsedUri);
   }
+}
+
+// Unlike an embedded data URL, an occurrence is not proof of a file's current contents.
+// A new mount or connection must validate before exposing even a retained preview URL.
+function useFileAttachment(
+  acquisition: AssistantImageAcquisition | null,
+): AttachmentAcquisitionState {
+  const [entry, setEntry] = useState<{
+    acquisition: AssistantImageAcquisition;
+    state: AttachmentAcquisitionState;
+  } | null>(null);
+  useEffect(() => {
+    if (!acquisition) return;
+    let disposed = false;
+    let release: (() => void) | undefined;
+    void (async () => {
+      try {
+        const attachment = await runAssistantImageOperationWithRetry({
+          operation: acquisition.locate,
+          shouldStop: () => disposed,
+        });
+        if (disposed) return;
+        release = retainAttachmentForGarbageCollection(attachment.id);
+        setEntry({ acquisition, state: { status: "loaded", attachment } });
+      } catch (error) {
+        if (!disposed) setEntry({ acquisition, state: { status: "failed", error } });
+      }
+    })();
+    return () => {
+      disposed = true;
+      release?.();
+    };
+  }, [acquisition]);
+  return entry?.acquisition === acquisition ? entry.state : { status: "waiting" };
 }
 
 function useAttachmentAcquisition(
@@ -390,10 +426,18 @@ export function useAssistantImage({
     [source, workspaceRoot],
   );
   const dataImage = useMemo(() => parseImageDataUrl(source), [source]);
+  const fileConnection = resolution?.kind === "file_rpc" ? connection : null;
+  const subscribe = useCallback(
+    (notify: () => void) => fileConnection?.subscribeConnectionStatus(notify) ?? (() => {}),
+    [fileConnection],
+  );
+  const session = useSyncExternalStore(subscribe, () => fileConnection?.getConnectionState());
   const fileAcquisition = useMemo(() => {
-    const port: AssistantImageFileAcquisitionPort | null = connection
+    if (session && session.status !== "connected") return null;
+    const port: AssistantImageFileAcquisitionPort | null = fileConnection
       ? {
-          readFile: async (cwd, path) => await connection.readFile(cwd, path),
+          readFile: (cwd, path, digest) => fileConnection.readImage(cwd, path, digest),
+          hasBytes: hasAttachmentBytes,
           persist: persistAttachmentFromBytes,
         }
       : null;
@@ -404,12 +448,12 @@ export function useAssistantImage({
       occurrenceKey,
       unavailableMessage: t("message.attachments.imagePreviewUnavailable"),
     });
-  }, [connection, occurrenceKey, resolution, serverId, t]);
+  }, [fileConnection, session, occurrenceKey, resolution, serverId, t]);
   const dataImageAcquisition = useMemo(
     () => createDataImageAcquisition({ source, dataImage }),
     [dataImage, source],
   );
-  const fileAttachment = useAttachmentAcquisition(fileAcquisition);
+  const fileAttachment = useFileAttachment(fileAcquisition);
   const dataImageAttachment = useAttachmentAcquisition(dataImageAcquisition);
   const filePreview = usePreviewUrl(
     fileAttachment.status === "loaded" ? fileAttachment.attachment : null,

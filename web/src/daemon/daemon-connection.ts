@@ -466,7 +466,9 @@ export interface FileReadResult {
   kind: FileExplorerFilePayload["kind"];
   modifiedAt: string;
   revision?: string;
+  imageDigest?: string;
 }
+export type ImageReadResult = FileReadResult | { kind: "unchanged"; imageDigest: string };
 export interface FileUploadInput {
   fileName: string;
   mimeType: string;
@@ -975,6 +977,7 @@ function explorerFileToBytes(file: FileExplorerFilePayload): FileReadResult {
     kind: file.kind,
     modifiedAt: file.modifiedAt,
     revision: file.revision,
+    imageDigest: file.imageDigest,
   };
 }
 
@@ -4213,6 +4216,7 @@ export class DaemonConnection {
     requestId?: string,
     acceptBinary = false,
     maxBytes?: number,
+    ifImageDigest?: string,
   ): Promise<FileExplorerPayload> {
     return this.sendCorrelatedSessionRequest({
       requestId,
@@ -4222,6 +4226,7 @@ export class DaemonConnection {
         path,
         mode,
         ...(acceptBinary ? { acceptBinary: true } : {}),
+        ...(ifImageDigest ? { ifImageDigest } : {}),
         ...(maxBytes ? { maxBytes } : {}),
       },
       responseType: "file_explorer_response",
@@ -4241,6 +4246,27 @@ export class DaemonConnection {
       throw new Error("Directory listing unavailable.");
     }
     return payload.directory;
+  }
+
+  async readImage(cwd: string, path: string, ifImageDigest?: string): Promise<ImageReadResult> {
+    const payload = await this.requestFileExplorer(
+      cwd,
+      path,
+      "file",
+      undefined,
+      false,
+      undefined,
+      ifImageDigest,
+    );
+    if (payload.error) throw new Error(payload.error);
+    const file = payload.file;
+    if (!file) throw new Error("File unavailable.");
+    if (file.kind === "image" && file.encoding === "none") {
+      if (!ifImageDigest || file.imageDigest !== ifImageDigest)
+        throw new Error("Invalid image revision.");
+      return { kind: "unchanged", imageDigest: ifImageDigest };
+    }
+    return explorerFileToBytes(file);
   }
 
   async readFile(

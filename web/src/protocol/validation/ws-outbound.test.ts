@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { createJiti } from "jiti";
+import { FileExplorerRequestSchema, WSOutboundMessageSchema } from "../messages";
 import { describe, expect, it } from "vitest";
 import { WSOutboundMessageSchema as GeneratedWSOutboundMessageSchema } from "../generated/validation/ws-outbound.aot.js";
 
@@ -59,6 +60,43 @@ async function compileInlineSchema(sourceSchema: string): Promise<GeneratedSchem
 }
 
 describe("WS outbound zod-aot validation", () => {
+  it("preserves conditional image reads and validates byte-free hits in both validators", () => {
+    const imageDigest = "a".repeat(64);
+    const read = { cwd: "C:/work", path: "shot.png", mode: "file", requestId: "image" };
+    const request = { type: "file_explorer_request", ...read, ifImageDigest: imageDigest };
+    expect(FileExplorerRequestSchema.parse(request)).toEqual(request);
+    expect(FileExplorerRequestSchema.safeParse({ ...request, ifImageDigest: 12 }).success).toBe(
+      false,
+    );
+    const response = (digest: unknown) => ({
+      type: "session",
+      message: {
+        type: "file_explorer_response",
+        payload: {
+          ...read,
+          directory: null,
+          error: null,
+          file: {
+            path: read.path,
+            kind: "image",
+            encoding: "none",
+            mimeType: "image/png",
+            size: 70,
+            modifiedAt: "2026-07-27T12:00:00Z",
+            imageDigest: digest,
+          },
+        },
+      },
+    });
+    for (const schema of [WSOutboundMessageSchema, GeneratedWSOutboundMessageSchema]) {
+      expect(schema.safeParse(response(imageDigest))).toEqual({
+        success: true,
+        data: response(imageDigest),
+      });
+      expect(schema.safeParse(response(false)).success).toBe(false);
+    }
+  });
+
   it("applies defaults inside discriminated-union branches", async () => {
     const schema = await compileInlineSchema(`
 const SourceSchema = z.discriminatedUnion("type", [
