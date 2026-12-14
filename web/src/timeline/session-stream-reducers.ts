@@ -1523,18 +1523,22 @@ function processTimelineSequencingGate(input: {
     resetLiveTimeline: false,
     sideEffects: [],
   };
-  if (!hasAuthoritativeBaseline || typeof seq !== "number" || typeof epoch !== "string") {
+  if (!hasAuthoritativeBaseline || typeof epoch !== "string") {
     return base;
   }
   // A missing final row has no later timeline event to expose the gap. A terminal
   // event reports the provider's position but cannot advance our applied cursor.
-  if (endsTurn(event) && currentCursor?.epoch === epoch && seq > currentCursor.endSeq) {
+  if (
+    endsTurn(event) &&
+    currentCursor?.epoch === epoch &&
+    (event.timelineEndSeq ?? 0) > currentCursor.endSeq
+  ) {
     return {
       ...base,
       sideEffects: [{ type: "catch_up", cursor: { epoch, endSeq: currentCursor.endSeq } }],
     };
   }
-  if (event.type !== "timeline") {
+  if (event.type !== "timeline" || typeof seq !== "number") {
     return base;
   }
 

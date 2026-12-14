@@ -3808,6 +3808,7 @@ describe("processAgentStreamEvent", () => {
         ...baseStreamInput,
         event: {
           type,
+          timelineEndSeq: 5,
           provider: "claude",
           error: "failed",
           reason: "cancelled",
@@ -3815,13 +3816,16 @@ describe("processAgentStreamEvent", () => {
         epoch: currentCursor.epoch,
         currentCursor,
       };
-      const missing = processAgentStreamEvent({ ...input, seq: 5 });
+      const missing = processAgentStreamEvent(input);
       expect(missing.cursorChanged).toBe(false);
       expect(missing.sideEffects).toEqual([
         { type: "catch_up", cursor: { epoch: "epoch-1", endSeq: 4 } },
       ]);
-      expect(processAgentStreamEvent({ ...input, seq: 4 }).sideEffects).toEqual([]);
-      expect(processAgentStreamEvent({ ...input, seq: 5, epoch: "old" }).sideEffects).toEqual([]);
+      expect(
+        processAgentStreamEvent({ ...input, currentCursor: { ...currentCursor, endSeq: 5 } })
+          .sideEffects,
+      ).toEqual([]);
+      expect(processAgentStreamEvent({ ...input, epoch: "old" }).sideEffects).toEqual([]);
     },
   );
 

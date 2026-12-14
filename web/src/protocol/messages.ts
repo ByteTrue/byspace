@@ -940,12 +940,14 @@ export const AgentStreamEventPayloadSchema = z.discriminatedUnion("type", [
   }),
   z.object({
     type: z.literal("turn_completed"),
+    timelineEndSeq: z.number().int().nonnegative().optional(),
     provider: AgentProviderSchema,
     turnId: z.string().optional(),
     usage: AgentUsageSchema.optional(),
   }),
   z.object({
     type: z.literal("turn_failed"),
+    timelineEndSeq: z.number().int().nonnegative().optional(),
     provider: AgentProviderSchema,
     turnId: z.string().optional(),
     error: z.string(),
@@ -954,6 +956,7 @@ export const AgentStreamEventPayloadSchema = z.discriminatedUnion("type", [
   }),
   z.object({
     type: z.literal("turn_canceled"),
+    timelineEndSeq: z.number().int().nonnegative().optional(),
     provider: AgentProviderSchema,
     turnId: z.string().optional(),
     reason: z.string(),

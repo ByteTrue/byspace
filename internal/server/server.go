@@ -4112,12 +4112,12 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 				"provider":  rec.Provider,
 				"timestamp": nowStr,
 				"epoch":     s.epoch,
-				"seq":       sess.StreamSeq(),
 				"event": map[string]any{
-					"type":     "turn_canceled",
-					"provider": rec.Provider,
-					"turnId":   ev["turnId"],
-					"reason":   ev["reason"],
+					"type":           "turn_canceled",
+					"timelineEndSeq": sess.StreamSeq(),
+					"provider":       rec.Provider,
+					"turnId":         ev["turnId"],
+					"reason":         ev["reason"],
 				},
 			})
 			s.broadcastAgentUpdate(recCanceledCopy)
@@ -4153,12 +4153,12 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 				"provider":  rec.Provider,
 				"timestamp": nowStr,
 				"epoch":     s.epoch,
-				"seq":       sess.StreamSeq(),
 				"event": map[string]any{
-					"type":     "turn_failed",
-					"provider": rec.Provider,
-					"error":    recFailedCopy.LastError,
-					"turnId":   ev["turnId"],
+					"type":           "turn_failed",
+					"timelineEndSeq": sess.StreamSeq(),
+					"provider":       rec.Provider,
+					"error":          recFailedCopy.LastError,
+					"turnId":         ev["turnId"],
 				},
 			})
 			s.appendSystemErrorRow(rec, mp.session, ev)
@@ -4367,8 +4367,9 @@ func (s *Server) handleTurnCompleted(mp *managedPi, sess providers.ManagedSessio
 	s.startAgentPersistenceSync(mp)
 
 	event := map[string]any{
-		"type":     "turn_completed",
-		"provider": rec.Provider,
+		"type":           "turn_completed",
+		"timelineEndSeq": sess.StreamSeq(),
+		"provider":       rec.Provider,
 	}
 	if turnID != "" || rec.Provider == "pi" || rec.Provider == "" {
 		event["turnId"] = turnID
@@ -4378,7 +4379,6 @@ func (s *Server) handleTurnCompleted(mp *managedPi, sess providers.ManagedSessio
 		"provider":  rec.Provider,
 		"timestamp": nowStr,
 		"epoch":     s.epoch,
-		"seq":       sess.StreamSeq(),
 		"event":     event,
 	})
 	s.broadcastAgentUpdate(recCopy)
