@@ -428,18 +428,16 @@ func LoadTimelineFromJSONL(filePath string) ([]TimelineEntry, error) {
 				status = "canceled"
 			}
 			timestamp, _ := msg["timestamp"].(float64)
-			entries = append(entries, sdk.TimelineEntry{
-				Item: sdk.TimelineItem{
-					Type:   "tool_call",
-					CallID: fmt.Sprintf("pi-bash-%.0f", timestamp),
-					Name:   "bash",
-					Status: status,
-					Detail: sdk.BuildToolCallDetail("bash", map[string]any{
-						"command":  command,
-						"output":   output,
-						"exitCode": exitCode,
-					}, nil),
-				},
+			appendEntry(ts, TimelineItem{
+				Type:   "tool_call",
+				CallID: fmt.Sprintf("pi-bash-%.0f", timestamp),
+				Name:   "bash",
+				Status: status,
+				Detail: sdk.BuildToolCallDetail("bash", map[string]any{
+					"command":  command,
+					"output":   output,
+					"exitCode": exitCode,
+				}, nil),
 			})
 
 		case "custom":

@@ -28,6 +28,13 @@ func TestHistoryImportKeepsBashExecution(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	s, _ := newEventSession(t)
+	s.SeedTimeline(entries)
+	for i, row := range s.Timeline() {
+		if row.Seq != i+1 || row.SeqEnd != i+1 {
+			t.Fatalf("restored %s at %d..%d, want %d", row.Item.Type, row.Seq, row.SeqEnd, i+1)
+		}
+	}
 	var sawBash bool
 	for _, entry := range entries {
 		if entry.Item.Type == "tool_call" && entry.Item.Name == "bash" {
