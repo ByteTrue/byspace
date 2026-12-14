@@ -433,6 +433,7 @@ export const zhCN: TranslationResources = {
     },
   },
   workspace: {
+    panelRenderError: "无法显示此面板",
     route: {
       loading: "正在加载 workspace",
       connecting: "正在连接",

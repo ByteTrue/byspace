@@ -432,6 +432,7 @@ export const en = {
     },
   },
   workspace: {
+    panelRenderError: "Unable to display this panel",
     route: {
       loading: "Loading workspace",
       connecting: "Connecting",

@@ -1,5 +1,11 @@
 import React, { useMemo, type ComponentType } from "react";
 import invariant from "tiny-invariant";
+import { CircleAlert } from "lucide-react";
+import { useTranslation } from "react-i18next";
+import { formatCaughtValue } from "@/app/root-error-details";
+import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/ui/alert";
+import { Button } from "@/ui/button";
+import { workspaceTabTargetsEqual } from "@/workspace-tabs/identity";
 import {
   createPaneFocusContextValue,
   PaneFocusProvider,
@@ -156,9 +162,84 @@ export function WorkspacePaneContent({
     >
       <PaneProvider value={stablePaneContextValue}>
         <PaneFocusProvider value={paneFocusValue}>
-          <Component key={key} />
+          <PanelErrorBoundary
+            key={key}
+            target={paneContextValue.target}
+            panelState={paneContextValue.state}
+          >
+            <Component />
+          </PanelErrorBoundary>
         </PaneFocusProvider>
       </PaneProvider>
     </RenderProfile>
+  );
+}
+
+interface PanelErrorBoundaryProps {
+  target: PaneContextValue["target"];
+  panelState: PaneContextValue["state"];
+  children: React.ReactNode;
+}
+
+interface PanelErrorState {
+  error: string | null;
+}
+
+class PanelErrorBoundary extends React.Component<PanelErrorBoundaryProps, PanelErrorState> {
+  state: PanelErrorState = { error: null };
+
+  static getDerivedStateFromError(error: unknown): PanelErrorState {
+    return { error: formatCaughtValue(error) };
+  }
+
+  componentDidCatch(error: unknown, { componentStack }: React.ErrorInfo) {
+    console.error("[PanelErrorBoundary] Panel render failed", { error, componentStack });
+  }
+
+  componentDidUpdate(previous: PanelErrorBoundaryProps, previousState: PanelErrorState) {
+    // Retargeting a healthy draft must preserve its mounted panel.
+    if (
+      previousState.error !== null &&
+      this.state.error !== null &&
+      (previous.panelState !== this.props.panelState ||
+        !workspaceTabTargetsEqual(previous.target, this.props.target))
+    ) {
+      this.retry();
+    }
+  }
+
+  retry = () => this.setState({ error: null });
+
+  render() {
+    return this.state.error === null ? (
+      this.props.children
+    ) : (
+      <PanelError error={this.state.error} onRetry={this.retry} />
+    );
+  }
+}
+
+function PanelError({ error, onRetry }: { error: string; onRetry: () => void }) {
+  const { t } = useTranslation();
+  return (
+    <div data-testid="workspace-pane-error" className="min-h-0 flex-1 overflow-auto p-4">
+      <Alert variant="destructive">
+        <CircleAlert />
+        <AlertTitle>{t("workspace.panelRenderError")}</AlertTitle>
+        <AlertDescription className="whitespace-pre-wrap [overflow-wrap:anywhere]">
+          {error}
+        </AlertDescription>
+        <AlertAction>
+          <Button
+            data-testid="workspace-pane-error-retry"
+            variant="outline"
+            size="sm"
+            onClick={onRetry}
+          >
+            {t("common.actions.retry")}
+          </Button>
+        </AlertAction>
+      </Alert>
+    </div>
   );
 }

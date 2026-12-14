@@ -1,7 +1,7 @@
 /**
  * @vitest-environment jsdom
  */
-import { act } from "@testing-library/react";
+import { act, within } from "@testing-library/react";
 import React, { useEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -88,6 +88,92 @@ describe("WorkspacePaneContent", () => {
     snapshots.length = 0;
     mountCount.mockClear();
     unmountCount.mockClear();
+    vi.restoreAllMocks();
+  });
+
+  it("isolates repeated failures and retries without losing a sibling draft or scroll position", () => {
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const failure = new Error("probe panel failed");
+    let broken = false;
+    function FailingPanel() {
+      const { tabId } = usePaneContext();
+      if (broken) throw failure;
+      return <span>{tabId}</span>;
+    }
+    function Draft() {
+      return <textarea />;
+    }
+    const sibling = { ...buildContent(), Component: Draft };
+    const content = { ...buildContent(agentTab, "explorer"), Component: FailingPanel };
+    const renderPanes = () =>
+      act(() => {
+        root?.render(
+          <>
+            <WorkspacePaneContent content={sibling} isPaneFocused={false} isWorkspaceFocused />
+            <WorkspacePaneContent content={content} isPaneFocused isWorkspaceFocused />
+          </>,
+        );
+      });
+    renderPanes();
+    const view = within(container);
+    const draft = view.getByRole("textbox");
+    if (!(draft instanceof HTMLTextAreaElement)) throw new Error("Expected a draft");
+    draft.value = "unsaved draft";
+    draft.scrollTop = 32;
+    broken = true;
+    renderPanes();
+    expect(view.getByRole("alert").textContent).toContain(failure.message);
+    expect(error).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({
+        error: failure,
+        componentStack: expect.stringContaining("FailingPanel"),
+      }),
+    );
+    act(() => view.getByRole("button").click());
+    expect(view.getByRole("alert")).toBeDefined();
+    broken = false;
+    act(() => view.getByRole("button").click());
+    expect(view.queryByRole("alert")).toBeNull();
+    expect(view.getByText(agentTab.tabId)).toBeDefined();
+    expect(view.getByRole("textbox")).toBe(draft);
+    expect(draft.value).toBe("unsaved draft");
+    expect(draft.scrollTop).toBe(32);
+  });
+
+  it.each<[string, WorkspaceTabDescriptor]>([
+    ["tab", { ...agentTab, tabId: "second" }],
+    ["target", { ...agentTab, target: { kind: "agent", agentId: "other" } }],
+    ["state", { ...agentTab, state: { revision: 2 } }],
+  ])("recovers on %s change but not a focus update", (_, next) => {
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    let broken = true;
+    function Panel() {
+      if (broken) throw new Error("failed");
+      return <span>Recovered</span>;
+    }
+    const renderPanel = (tab: WorkspaceTabDescriptor, focused: boolean) =>
+      act(() => {
+        root?.render(
+          <WorkspacePaneContent
+            content={{ ...buildContent(tab), Component: Panel }}
+            isPaneFocused={focused}
+            isWorkspaceFocused
+          />,
+        );
+      });
+    renderPanel(agentTab, true);
+    broken = false;
+    renderPanel(agentTab, false);
+    expect(within(container).getByRole("alert")).toBeDefined();
+    renderPanel(next, true);
+    expect(within(container).getByText("Recovered")).toBeDefined();
   });
 
   it("updates focus without remounting panel content or replacing pane identity", () => {
