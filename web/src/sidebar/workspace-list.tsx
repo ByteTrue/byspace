@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useRef, type ReactNode } from "react";
+import { useShallow } from "zustand/react/shallow";
 import { CircleAlert, CircleCheck, CircleDot, CircleX } from "lucide-react";
 import { useLocation } from "react-router";
 import { isHomeProjectViewKey } from "@/chief/home-workspace";
@@ -229,7 +230,7 @@ function ProjectBlockItem({
       autoHostLabelProjectKeys={context.autoHostLabelProjectKeys}
       hostLabelByServerId={context.hostLabelByServerId}
       projectNameCueByViewKey={context.projectNameCueByViewKey}
-      preferredServerIdsByProjectViewKey={context.preferredServerIdsByProjectViewKey}
+      preferredServerIds={context.preferredServerIdsByProjectViewKey.get(project.viewKey)}
       onToggleWorkspacePin={context.onToggleWorkspacePin}
       onWorkspacePress={context.onWorkspacePress}
       sortable={sortable}
@@ -320,7 +321,11 @@ function useHostLookups(projects: SidebarProjectEntry[]) {
     [hosts],
   );
   const serverIds = useMemo(() => hosts.map((host) => host.serverId), [hosts]);
-  const hostConnectionStatusByServerId = useHostRuntimeConnectionStatuses(serverIds);
+  // Host runtime also emits on agent output. Only status changes affect placement order.
+  const stableStatuses = useShallow((statuses: ReadonlyMap<string, string>) => statuses);
+  const hostConnectionStatusByServerId = stableStatuses(
+    useHostRuntimeConnectionStatuses(serverIds),
+  );
   const localServerId = useLocalDaemonServerId();
   const defaultHostByProject = useSettings((settings) => settings.defaultHostByProject);
   const preferredRef = useRef(new Map<string, string[]>());
@@ -330,6 +335,7 @@ function useHostLookups(projects: SidebarProjectEntry[]) {
       defaultHostByProject,
       hostConnectionStatusByServerId,
       localServerId,
+      previous: preferredRef.current,
     });
     if (isSamePreferredServerIds(preferredRef.current, next)) return preferredRef.current;
     preferredRef.current = next;

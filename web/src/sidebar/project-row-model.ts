@@ -1,3 +1,4 @@
+import { shallow } from "zustand/shallow";
 import { buildNewWorkspaceRoute } from "@/utils/host-routes";
 import { isHomeProjectViewKey } from "@/chief/home-workspace";
 import { canHostPlacementAcceptNewWorkspace } from "@/projects/host-project-model";
@@ -158,15 +159,13 @@ function resolveNewWorkspaceTarget(
       host.worktreeSupport !== "unsupported" ||
       !project.workspaces.some((workspace) => workspace.serverId === host.serverId),
   );
-  // The trailing action's host becomes the new-workspace route's serverId, and the
-  // screen's resolver honors a known route serverId unconditionally — so the 062
-  // default-host preference (project pin, then the local daemon host) has to be
-  // applied here. A preferred host that does not carry the project is skipped.
+  // The new-workspace screen honors an explicit route host, even when it is offline.
   for (const preferredServerId of preferredServerIds) {
     const host = eligibleHosts.find((candidate) => candidate.serverId === preferredServerId);
     const target = host ? hostTarget(host) : null;
     if (target) return target;
   }
+  // With no eligible online placement, keep the cached target for an offline draft.
   for (const host of eligibleHosts) {
     const target = hostTarget(host);
     if (target) return target;
@@ -182,58 +181,54 @@ function projectTrailingAction(
   return target ? { kind: "new_workspace", target } : { kind: "none" };
 }
 
-// Preferred hosts for the sidebar's "+" entry (issue 067): the project's pinned host when
-// online, then the local daemon host when online and different. Offline hosts don't count,
-// matching the new-workspace screen's stale-pin rule.
+// The directory retains disconnected Hosts. Try online placements in pin, local,
+// then Project order before falling back to that cached directory.
 export function buildPreferredServerIdsByProjectViewKey(input: {
-  projects: ReadonlyArray<{ viewKey: string }>;
+  projects: ReadonlyArray<Pick<SidebarProjectEntry, "viewKey" | "hosts">>;
   defaultHostByProject: Record<string, string | undefined>;
   hostConnectionStatusByServerId: ReadonlyMap<string, string>;
   localServerId: string | null;
+  previous?: ReadonlyMap<string, string[]>;
 }): Map<string, string[]> {
   const map = new Map<string, string[]>();
   for (const project of input.projects) {
+    if (project.hosts.length < 2) continue;
     const pinnedServerId = input.defaultHostByProject[project.viewKey];
     const preferred: string[] = [];
-    if (pinnedServerId && input.hostConnectionStatusByServerId.get(pinnedServerId) === "online") {
-      preferred.push(pinnedServerId);
+    let local: string | undefined;
+    let pinned: string | undefined;
+    for (const { serverId } of project.hosts) {
+      if (input.hostConnectionStatusByServerId.get(serverId) !== "online") continue;
+      if (serverId === pinnedServerId) pinned = serverId;
+      else if (serverId === input.localServerId) local = serverId;
+      else preferred.push(serverId);
     }
-    if (
-      input.localServerId &&
-      input.localServerId !== pinnedServerId &&
-      input.hostConnectionStatusByServerId.get(input.localServerId) === "online"
-    ) {
-      preferred.push(input.localServerId);
-    }
-    if (preferred.length > 0) {
-      map.set(project.viewKey, preferred);
-    }
+    if (local) preferred.unshift(local);
+    if (pinned) preferred.unshift(pinned);
+    if (!preferred.length) continue;
+    // One Host reconnecting must not invalidate other Projects' memoized row models.
+    const previous = input.previous?.get(project.viewKey);
+    const unchanged = previous && shallow(previous, preferred);
+    map.set(project.viewKey, unchanged ? previous : preferred);
   }
   return map;
 }
 
-// Content equality for the map above. The connection-status hook returns a fresh Map on
-// every host-runtime emit (agent output bumps the aggregate version), so the sidebar's
-// memo must reuse the previous instance unless a preferred id actually changed —
-// otherwise every unrelated emit re-renders the whole project list.
+// Keep the list context stable when a status change does not affect any Project.
 export function isSamePreferredServerIds(
   prev: ReadonlyMap<string, readonly string[]>,
   next: ReadonlyMap<string, readonly string[]>,
 ): boolean {
   if (prev.size !== next.size) return false;
   for (const [viewKey, ids] of next) {
-    const prevIds = prev.get(viewKey);
-    if (!prevIds || prevIds.length !== ids.length) return false;
-    for (let index = 0; index < ids.length; index++) {
-      if (prevIds[index] !== ids[index]) return false;
-    }
+    if (!shallow(prev.get(viewKey), ids)) return false;
   }
   return true;
 }
 
 export function buildSidebarProjectRowModel(input: {
   project: SidebarProjectEntry;
-  /** Hosts tried before project.hosts order: the project's pinned host, then the local daemon host. Callers drop offline ones (issue 062 stale-pin rule). */
+  /** Online candidates from buildPreferredServerIdsByProjectViewKey. */
   preferredServerIds?: readonly string[];
 }): SidebarProjectRowModel {
   return {
