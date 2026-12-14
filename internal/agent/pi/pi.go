@@ -626,7 +626,8 @@ func (s *Session) handleRawEvent(ev map[string]any) {
 		// branch with the previous attempt's error still in turnError, and reporting that as a
 		// failed turn would blame the model for a cancellation.
 		aborted, _ := ev["aborted"].(bool)
-		aborted = aborted || s.abortRequested
+		// An abort request can still be rejected after the model has failed.
+		aborted = aborted || (s.abortRequested && s.turnError == "")
 		if !willRetry && s.status == "running" {
 			finishedTurnID := s.activeTurnID
 			failure := s.turnError
