@@ -1,5 +1,6 @@
 import { mkdir, rmdir, unlink } from "node:fs/promises";
 import path from "node:path";
+import { closeWorkspaceAgentTab } from "../support/helpers/archive-tab";
 import { daemonWsRoutePattern } from "../support/helpers/daemon-port";
 import { composerLocator, expectComposerDraft } from "../support/helpers/composer";
 import { expect, test as base } from "../support/fixtures";
@@ -330,6 +331,45 @@ test("simultaneous previews share a large PNG transfer while the composer accept
     transfers: 1,
     bytes: image.size,
   });
+});
+
+test("a new preview shows rewritten bytes before the closed Agent’s response arrives", async ({
+  imageWorkspace: workspace,
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const input = { alt: "Reopened screenshot", fileName: "reopened.png" };
+  const image = await createSmallAssistantPng(workspace, input);
+  const agent = await createSettledMockAgent(workspace, "Reopen held screenshot");
+  const otherAgent = await createSettledMockAgent(workspace, "Keep workspace open");
+  await emitSettledAssistantImage(workspace.connection, agent, image);
+  const held = Promise.withResolvers<void>();
+  const replies: Array<() => void> = [];
+  let hold = true;
+  await page.routeWebSocket(daemonWsRoutePattern(), (browser) => {
+    const server = browser.connectToServer();
+    server.onMessage((message) => {
+      if (hold && typeof message === "string" && message.includes("file_explorer_response")) {
+        const response = JSON.parse(message).message;
+        if (response?.payload?.file?.path === image.relativePath) {
+          replies.push(browser.send.bind(browser, message));
+          held.resolve();
+          return;
+        }
+      }
+      browser.send(message);
+    });
+  });
+  await openExistingImageAgentTabs(page, { imageAgent: agent, otherAgent });
+  await held.promise;
+  await closeWorkspaceAgentTab(page, agent.id);
+  const replacement = await createNearTenMegabyteAssistantPng(workspace, input);
+  hold = false;
+  await emitSettledAssistantImage(workspace.connection, otherAgent, replacement);
+  await expectAssistantImageRendered(page, replacement);
+  for (const deliver of replies) deliver();
+  await expectAssistantImageRendered(page, replacement);
+  await expect(page.getByText("Unable to load image preview.", { exact: true })).toHaveCount(0);
 });
 
 test("a remounted preview transfers only cold, rewritten and evicted bytes", async ({
