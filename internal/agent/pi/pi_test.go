@@ -612,6 +612,30 @@ func TestPiQuestionRetry(t *testing.T) {
 	}
 }
 
+func TestModelFailureBeforeAbortRejection(t *testing.T) {
+	t.Setenv("BYSPACE_PI_REFUSE", "abort")
+	t.Setenv("BYSPACE_PI_FAIL_BEFORE_REPLY", "1")
+	s := probeSession(t, `{}`)
+	terminal := make(chan map[string]any, 1)
+	s.OnEvent(func(ev map[string]any) {
+		if typ, _ := ev["type"].(string); strings.HasPrefix(typ, "byspace_turn_") {
+			terminal <- ev
+		}
+	})
+	s.handleRawEvent(map[string]any{"type": "agent_start"})
+	if err := s.Abort(t.Context()); err == nil || err.Error() != "stop refused" {
+		t.Fatalf("Abort = %v", err)
+	}
+	select {
+	case ev := <-terminal:
+		if ev["type"] != "byspace_turn_failed" || ev["error"] != "model failed" {
+			t.Fatalf("terminal = %v", ev)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("missing terminal")
+	}
+}
+
 func TestRejectedAbortPreservesOutcome(t *testing.T) {
 	for _, command := range []string{"clear_queue", "abort"} {
 		t.Run(command, func(t *testing.T) {

@@ -78,15 +78,21 @@ func TestACPConfigLegacyWithoutOptions(t *testing.T) {
 	spec, _ := ProviderSpecForLaunch("fake", config)
 	s, err := startACPSession(t.Context(), LaunchConfig{
 		Provider: "fake", ProviderConfig: config, Cwd: t.TempDir(), Env: acpConformanceEnvironment(config),
-		Model: "a", ModeID: "run", ThinkingOptionID: "high",
+		Model: "a", ModeID: "run",
 	}, spec, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.Close()
 	state, _ := s.GetState(t.Context())
-	if state.Model == nil || state.Model.ID != "a" || state.ThinkingLevel != "high" || s.modeID != "run" {
+	if state.Model == nil || state.Model.ID != "a" || state.ThinkingLevel != "" || s.modeID != "run" {
 		t.Fatalf("legacy state: %+v, mode %q", state, s.modeID)
+	}
+	if s.Capabilities().CanSelectThinking {
+		t.Error("advertised thinking without config options")
+	}
+	if err := s.SetThinkingLevel(t.Context(), "high"); err == nil {
+		t.Error("sent an unadvertised thought_level")
 	}
 }
 

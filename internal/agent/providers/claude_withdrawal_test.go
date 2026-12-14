@@ -98,6 +98,15 @@ func TestClaudeWithdrawal(t *testing.T) {
 					}
 					s.handleRawEvent(map[string]any{"type": "control_response", "response": response})
 				case err := <-done:
+					if tc.reject {
+						if err == nil || !s.queuedMessages[target.(string)] || s.Status() != "running" {
+							t.Errorf("failed withdrawal after interrupt: err=%v queue=%v status=%s", err, s.queuedMessages, s.Status())
+						}
+						if withdrawals != 1 || interrupts != 1 {
+							t.Fatalf("withdrawals=%d interrupts=%d", withdrawals, interrupts)
+						}
+						return
+					}
 					if err != nil || withdrawals != 1 || interrupts != tc.interrupts {
 						t.Errorf("abort=%v withdrawals=%d interrupts=%d, want 1 withdrawal and %d interrupts", err, withdrawals, interrupts, tc.interrupts)
 					}

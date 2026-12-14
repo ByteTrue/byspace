@@ -43,7 +43,7 @@ func acpAbortPipe(t *testing.T) (*ACPSession, <-chan map[string]any, *json.Encod
 	return s, wire, json.NewEncoder(out)
 }
 
-func TestACPAbortImmediateReplacement(t *testing.T) {
+func TestACPAbortRequiresPromptSettlement(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s, wire, peer := acpAbortPipe(t)
 		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
@@ -58,20 +58,25 @@ func TestACPAbortImmediateReplacement(t *testing.T) {
 		if msg := <-wire; msg["method"] != "session/cancel" {
 			t.Fatal(msg)
 		}
+		wait, stop := context.WithTimeout(t.Context(), 2*time.Second)
+		defer stop()
+		if err := s.WaitForFinish(wait); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("local stop settled an unanswered prompt: %v", err)
+		}
+		synctest.Wait()
+		if err := s.Prompt(ctx, "premature", nil); err == nil {
+			t.Fatal("accepted replacement while cancelled prompt was still outstanding")
+		}
+		if err := peer.Encode(map[string]any{"jsonrpc": "2.0", "id": first["id"], "result": map[string]any{"stopReason": "cancelled"}}); err != nil {
+			t.Fatal(err)
+		}
 		if err := s.WaitForFinish(ctx); !errors.Is(err, ErrACPTurnCanceled) {
-			t.Fatalf("silent provider: %v", err)
+			t.Fatal(err)
 		}
 		if err := s.Prompt(ctx, "replacement", nil); err != nil {
 			t.Fatal(err)
 		}
 		second := <-wire
-		if err := peer.Encode(map[string]any{"jsonrpc": "2.0", "id": first["id"], "result": map[string]any{"stopReason": "cancelled"}}); err != nil {
-			t.Fatal(err)
-		}
-		synctest.Wait()
-		if s.Status() != "running" {
-			t.Fatal("late cancellation settled replacement")
-		}
 		if err := peer.Encode(map[string]any{"jsonrpc": "2.0", "id": second["id"], "result": map[string]any{"stopReason": "end_turn"}}); err != nil {
 			t.Fatal(err)
 		}
@@ -132,6 +137,16 @@ func TestACPAbortNotification(t *testing.T) {
 		reply := <-wire
 		if reply["id"] != float64(7) || reply["result"].(map[string]any)["outcome"].(map[string]any)["outcome"] != "cancelled" || len(s.PendingPermissions()) != 0 {
 			t.Fatal(reply)
+		}
+		if err := peer.Encode(map[string]any{"jsonrpc": "2.0", "id": 8, "method": "session/request_permission", "params": map[string]any{"sessionId": "sess"}}); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if len(s.PendingPermissions()) != 0 {
+			t.Fatal("late approval surfaced after stop")
+		}
+		if late := <-wire; late["id"] != float64(8) || late["result"].(map[string]any)["outcome"].(map[string]any)["outcome"] != "cancelled" {
+			t.Fatal(late)
 		}
 		if err := peer.Encode(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{"sessionId": "sess", "update": map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "tail"}}}}); err != nil {
 			t.Fatal(err)

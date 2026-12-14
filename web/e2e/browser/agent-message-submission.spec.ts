@@ -1161,6 +1161,49 @@ test.describe("Agent message submission", () => {
     }
   }
 
+  test("can retry a rejected image message after sending the next draft", async ({
+    page,
+  }, testInfo) => {
+    const gate = await installDaemonWebSocketGate(page);
+    const agent = await seedMockAgentWorkspace({
+      repoPrefix: "retry-image-",
+      title: "Retry image",
+      featureValues: { mockPromptRejections: 1 },
+    });
+    try {
+      await openAgentRoute(page, agent);
+      await expectAgentIdle(page);
+      gate.holdNextConnectionRequest("send_agent_message_request");
+      await attachImageFromMenu(page, IMAGE);
+      await expectAttachmentPill(page, "composer-image-attachment-pill");
+      await submitMessage(page, "First prompt");
+      await gate.waitForHeldConnectionRequest();
+      await fillComposerDraft(page, "Follow up B");
+      gate.releaseHeldConnectionRequest();
+      const retry = page.getByRole("button", { name: "Retry", exact: true });
+      await expect(retry).toBeVisible();
+      await submitMessage(page, "Follow up B");
+      await gate.waitForServerMessage("send_agent_message_response", 2);
+      await expectAgentIdle(page);
+      await page.screenshot({ path: testInfo.outputPath("after-b.png") });
+      await expect(retry).toBeEnabled();
+      await retry.click();
+      await gate.waitForServerMessage("send_agent_message_response", 3);
+      await expect(retry).toHaveCount(0);
+      const sends = gate.getConnectionRequests("send_agent_message_request");
+      expect(sends).toHaveLength(3);
+      expect(sends[0]).toMatchObject({ text: "First prompt", images: [{ mimeType: "image/png" }] });
+      expect(sends[1]).toMatchObject({ text: "Follow up B" });
+      expect(sends[1]).not.toMatchObject({ images: expect.arrayContaining([expect.anything()]) });
+      expect(sends[2]).toMatchObject({ text: "First prompt", images: [{ mimeType: "image/png" }] });
+      expect(Reflect.get(sends[2], "images")).toEqual(Reflect.get(sends[0], "images"));
+      await page.screenshot({ path: testInfo.outputPath("retried-a.png") });
+    } finally {
+      gate.restore();
+      await agent.cleanup();
+    }
+  });
+
   test("restores a rejected submission and accepts its retry", async ({
     page,
     rejectionScenario,

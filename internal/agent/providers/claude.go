@@ -843,14 +843,32 @@ func (s *ClaudeSession) Abort(ctx context.Context) error {
 	if turnID == "" {
 		return nil
 	}
+	var withdrawalErr error
 	for _, id := range queued {
-		response, err := s.control(ctx, "cancel_async_message", map[string]any{"message_uuid": id})
+		response, err := s.controlForTurn(ctx, turnID, "cancel_async_message", map[string]any{"message_uuid": id})
 		cancelled, _ := response["cancelled"].(bool)
-		allWithdrawn = allWithdrawn && err == nil && cancelled
+		s.mu.Lock()
+		if s.activeTurnID != turnID {
+			s.mu.Unlock()
+			return withdrawalErr
+		}
+		if err == nil && cancelled {
+			delete(s.queuedMessages, id)
+		} else {
+			allWithdrawn = false
+			if s.queuedMessages[id] {
+				if err == nil {
+					err = errors.New("Claude did not cancel the queued message")
+				}
+				withdrawalErr = errors.Join(withdrawalErr, err)
+			}
+		}
+		s.mu.Unlock()
 	}
 	if !allWithdrawn {
-		if _, err := s.controlForTurn(ctx, turnID, "interrupt", nil); err != nil {
-			return err
+		// Interrupt stops active work but cannot remove messages still in Claude's queue.
+		if _, err := s.controlForTurn(ctx, turnID, "interrupt", nil); err != nil || withdrawalErr != nil {
+			return errors.Join(withdrawalErr, err)
 		}
 	}
 	s.mu.Lock()

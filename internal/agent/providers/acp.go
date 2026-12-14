@@ -599,6 +599,11 @@ func (s *ACPSession) handleNotificationOrRequest(method string, rpcID any, msg m
 			"metadata": map[string]any{"toolCallId": toolCall["toolCallId"], "rawRequest": params, "options": nativeOptions},
 		}
 		s.mu.Lock()
+		if s.activeTurnID != "" && s.interruptTurnID == s.activeTurnID {
+			s.cancelPermissionLocked(rpcID)
+			s.mu.Unlock()
+			return
+		}
 		s.permissionRPCIDs[reqID] = rpcID
 		s.pendingPermissions[reqID] = request
 		subs := s.copySubscribersLocked()
@@ -1084,6 +1089,14 @@ func (s *ACPSession) Prompt(ctx context.Context, message string, images []sdk.Im
 	s.emitMu.Lock()
 	defer s.emitMu.Unlock()
 	s.mu.Lock()
+	if s.closed || s.closeRequested {
+		s.mu.Unlock()
+		return fmt.Errorf("ACP session closed")
+	}
+	if s.activeTurnID != "" {
+		s.mu.Unlock()
+		return fmt.Errorf("ACP turn is already running")
+	}
 	if len(images) > 0 && !acpSupportsImages(s.agentCapabilities) {
 		s.mu.Unlock()
 		return fmt.Errorf("ACP agent does not support image input")
@@ -1114,11 +1127,9 @@ func (s *ACPSession) Prompt(ctx context.Context, message string, images []sdk.Im
 	}
 
 	go func() {
-		pctx, cancel := context.WithTimeout(promptCtx, 10*time.Minute)
-		defer cancel()
 		promptBlocks := []map[string]any{{"type": "text", "text": message}}
 		promptBlocks = append(promptBlocks, imageBlocksForACP(images)...)
-		res, err := s.rpcCallWithSent(pctx, "session/prompt", map[string]any{
+		res, err := s.rpcCallWithSent(promptCtx, "session/prompt", map[string]any{
 			"sessionId": sid,
 			"prompt":    promptBlocks,
 		}, sent)
@@ -1154,13 +1165,11 @@ func (s *ACPSession) finishPromptForID(expectedTurnID string, err error) {
 	s.emitMu.Lock()
 	defer s.emitMu.Unlock()
 	s.mu.Lock()
-	// Abort already emitted the terminal cancellation. A late native response
-	// must not complete the same turn successfully.
 	if s.activeTurnID == "" || s.activeTurnID != expectedTurnID {
 		s.mu.Unlock()
 		return
 	}
-	if s.interruptTurnID == expectedTurnID && (err == nil || errors.Is(err, context.Canceled)) {
+	if s.interruptTurnID == expectedTurnID && err == nil {
 		s.deliverCancellationLocked("Interrupted")
 		return
 	}
@@ -1238,11 +1247,10 @@ func (s *ACPSession) Abort(ctx context.Context) error {
 	if err := s.sendJSON(map[string]any{"jsonrpc": "2.0", "method": "session/cancel", "params": map[string]any{"sessionId": s.sessionID}}); err != nil {
 		return err
 	}
-	// ACP replies only to session/prompt. Keep its turn for in-flight updates,
-	// but release WaitForFinish before the server's five-second replacement deadline.
+	// Updates have no turn ID. Only the prompt reply or session teardown
+	// can end their association with this turn, even if a waiter times out.
 	s.interruptTurnID = turnID
 	s.cancelPendingPermissionsLocked()
-	time.AfterFunc(time.Second, s.promptCancel)
 	return nil
 }
 
@@ -1269,13 +1277,16 @@ func (s *ACPSession) deliverCancellationLocked(reason string) {
 	}
 }
 
+func (s *ACPSession) cancelPermissionLocked(nativeID any) {
+	_ = s.sendJSON(map[string]any{
+		"jsonrpc": "2.0", "id": nativeID,
+		"result": map[string]any{"outcome": map[string]any{"outcome": "cancelled"}},
+	})
+}
+
 func (s *ACPSession) cancelPendingPermissionsLocked() {
-	for requestID, nativeID := range s.permissionRPCIDs {
-		delete(s.pendingPermissions, requestID)
-		_ = s.sendJSON(map[string]any{
-			"jsonrpc": "2.0", "id": nativeID,
-			"result": map[string]any{"outcome": map[string]any{"outcome": "cancelled"}},
-		})
+	for _, nativeID := range s.permissionRPCIDs {
+		s.cancelPermissionLocked(nativeID)
 	}
 	s.permissionRPCIDs = make(map[string]any)
 	s.pendingPermissions = make(map[string]map[string]any)
@@ -1333,7 +1344,7 @@ func (s *ACPSession) Capabilities() sdk.AgentCapabilities {
 	defer s.mu.Unlock()
 	modelConfig := len(acpOption(s.configOptions, "model").choices) > 0
 	modeConfig := len(acpOption(s.configOptions, "mode").choices) > 0
-	thinkingConfig := s.configOptions == nil || len(acpOption(s.configOptions, "thought_level").choices) > 0
+	thinkingConfig := len(acpOption(s.configOptions, "thought_level").choices) > 0
 	return sdk.AgentCapabilities{
 		SupportsStreaming: true, SupportsSessionPersistence: true, SupportsDynamicModes: len(s.nativeModes) > 0 || modeConfig,
 		SupportsMcpServers: true, SupportsReasoningStream: true, SupportsToolInvocations: true,
@@ -1396,7 +1407,7 @@ func (s *ACPSession) setSelection(ctx context.Context, category, value string) e
 		params["modeId"] = value
 	default:
 		id := category
-		if options != nil {
+		if options != nil || category == "thought_level" {
 			option := acpOption(options, category)
 			if !option.contains(value) {
 				return unavailable

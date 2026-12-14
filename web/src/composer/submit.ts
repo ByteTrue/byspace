@@ -9,7 +9,11 @@ export interface AgentInputSubmitActionInput<TAttachment> {
   allowEmptySubmit?: boolean;
   submitBehavior?: "clear" | "preserve-and-lock" | "retry";
   captureDraft?: () => () => boolean;
-  onRetryAvailable?: (input: { message: string; attachments: TAttachment[] }) => void;
+  onRetryAvailable?: (input: {
+    message: string;
+    attachments: TAttachment[];
+    error: string;
+  }) => void;
   forceSend?: boolean;
   isAgentRunning: boolean;
   canSubmit: boolean;
@@ -32,17 +36,20 @@ function recoverFailedSubmit<TAttachment>(
 ): void {
   const attachments = input.attachments;
   input.onSubmitError?.(error);
+  const errorMessage =
+    error instanceof Error
+      ? error.message
+      : (input.failedToSendMessage ?? i18n.t("composer.errors.failedToSend"));
   if (input.submitBehavior === "retry" || draftUnchanged?.() === false) {
-    input.onRetryAvailable?.({ message: trimmedMessage, attachments });
+    if (input.onRetryAvailable) {
+      input.onRetryAvailable({ message: trimmedMessage, attachments, error: errorMessage });
+      return;
+    }
   } else if (input.submitBehavior !== "preserve-and-lock") {
     input.setUserInput(trimmedMessage);
     input.setAttachments(attachments);
   }
-  input.setSendError(
-    error instanceof Error
-      ? error.message
-      : (input.failedToSendMessage ?? i18n.t("composer.errors.failedToSend")),
-  );
+  input.setSendError(errorMessage);
 }
 
 export async function submitAgentInput<TAttachment>(

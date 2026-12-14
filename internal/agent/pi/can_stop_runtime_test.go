@@ -36,6 +36,10 @@ func TestCanStopRuntimeHelperProcess(t *testing.T) {
 		case "extension_ui_response":
 			fmt.Println(scanner.Text()) // Echo the exact frame for the test subscriber.
 		case "clear_queue", "abort":
+			if req.Type == "abort" && os.Getenv("BYSPACE_PI_FAIL_BEFORE_REPLY") == "1" {
+				fmt.Println(`{"type":"message_end","message":{"role":"assistant","stopReason":"error","errorMessage":"model failed"}}`)
+				fmt.Println(`{"type":"agent_end","willRetry":false}`)
+			}
 			fmt.Printf(`{"type":"response","id":%q,"command":%q,"success":%t,"error":"stop refused"}`+"\n", req.ID, req.Type, req.Type != os.Getenv("BYSPACE_PI_REFUSE"))
 		case "get_commands":
 			fmt.Printf(`{"type":"response","id":%q,"command":"get_commands","success":true,"data":{"commands":[]}}`+"\n", req.ID)
