@@ -187,6 +187,20 @@ func (s *OpenCodeSession) handleOpenCodeEvent(envelope map[string]any) {
 		case "step-finish":
 			s.applyOpenCodeStepUsageLocked(part)
 		}
+	case "permission.replied", "question.replied", "question.rejected":
+		id := openCodeString(properties["requestID"])
+		request := s.pendingPermissions[id]
+		if id == "" || request == nil || (request["kind"] == "question") != strings.HasPrefix(typeName, "question.") {
+			s.mu.Unlock()
+			return
+		}
+		delete(s.pendingPermissions, id)
+		subs := s.copyOpenCodeSubscribersLocked()
+		s.mu.Unlock()
+		for _, fn := range subs {
+			fn(map[string]any{"type": "permission_resolved", "requestId": id})
+		}
+		return
 	case "permission.asked":
 		request := s.addOpenCodePermissionLocked(properties)
 		subs := s.copyOpenCodeSubscribersLocked()

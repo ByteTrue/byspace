@@ -110,7 +110,7 @@ func buildQuestionPermission(id, method, question string, options []map[string]a
 	}
 }
 
-// BuildExtensionUIResponse converts a BySpace AgentPermissionResponse into a Pi extension_ui_response frame.
+// BuildExtensionUIResponse returns nil when Pi cannot represent the answer.
 func BuildExtensionUIResponse(id string, req map[string]any, resp map[string]any) map[string]any {
 	frame := map[string]any{
 		"type": "extension_ui_response",
@@ -127,43 +127,49 @@ func BuildExtensionUIResponse(id string, req map[string]any, resp map[string]any
 		method, _ = meta["extensionUiMethod"].(string)
 	}
 
-	answer := extractFirstAnswer(resp["updatedInput"])
-	if answer == "" {
-		if method == "confirm" {
+	input, _ := resp["updatedInput"].(map[string]any)
+	answers, _ := input["answers"].(map[string]any)
+	answer, provided := answers[QuestionResponseHeader].(string)
+	if !provided {
+		answer, provided = input[QuestionResponseHeader].(string)
+	}
+	if !provided && (method == "select" || method == "confirm") {
+		answer, provided = resp["selectedActionId"].(string)
+	}
+	switch method {
+	case "confirm":
+		switch strings.ToLower(strings.TrimSpace(answer)) {
+		case "yes", "true":
 			frame["confirmed"] = true
-			return frame
+		case "no", "false":
+			frame["confirmed"] = false
+		default:
+			if provided || behavior != "allow" {
+				return nil
+			}
+			frame["confirmed"] = true
 		}
-		frame["cancelled"] = true
-		return frame
-	}
-
-	if method == "confirm" {
-		frame["confirmed"] = strings.EqualFold(strings.TrimSpace(answer), "yes") || strings.EqualFold(strings.TrimSpace(answer), "true")
-		return frame
-	}
-	frame["value"] = answer
-	return frame
-}
-
-func extractFirstAnswer(updatedInput any) string {
-	m, ok := updatedInput.(map[string]any)
-	if !ok {
-		return ""
-	}
-	if ans, ok := m["answers"].(map[string]any); ok {
-		for _, v := range ans {
-			if s, ok := v.(string); ok {
-				return s
+	case "select":
+		input, _ := req["input"].(map[string]any)
+		questions, _ := input["questions"].([]map[string]any)
+		if len(questions) != 1 {
+			return nil
+		}
+		options, _ := questions[0]["options"].([]map[string]any)
+		for _, option := range options {
+			if option["label"] == answer {
+				frame["value"] = answer
+				return frame
 			}
 		}
-	}
-	if v, ok := m[QuestionResponseHeader].(string); ok {
-		return v
-	}
-	for _, v := range m {
-		if s, ok := v.(string); ok {
-			return s
+		return nil
+	case "input", "editor":
+		if !provided {
+			return nil
 		}
+		frame["value"] = answer
+	default:
+		return nil
 	}
-	return ""
+	return frame
 }

@@ -366,6 +366,12 @@ func (s *OpenCodeSession) finishOpenCodeTurnForID(expectedTurnID string, turnErr
 		s.status = "closed"
 	}
 	s.activeTurnID = ""
+	// Native termination can omit individual permission and question replies.
+	pendingIDs := make([]string, 0, len(s.pendingPermissions))
+	for id := range s.pendingPermissions {
+		pendingIDs = append(pendingIDs, id)
+	}
+	clear(s.pendingPermissions)
 	waiters := s.finishWaiters
 	s.finishWaiters = nil
 	subs := s.copyOpenCodeSubscribersLocked()
@@ -375,6 +381,9 @@ func (s *OpenCodeSession) finishOpenCodeTurnForID(expectedTurnID string, turnErr
 		close(ch)
 	}
 	for _, fn := range subs {
+		for _, id := range pendingIDs {
+			fn(map[string]any{"type": "permission_resolved", "requestId": id})
+		}
 		switch {
 		case canceled:
 			fn(map[string]any{"type": "byspace_turn_canceled", "turnId": turnID, "reason": "Interrupted"})
