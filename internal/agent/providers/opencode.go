@@ -293,13 +293,19 @@ func (s *OpenCodeSession) Prompt(_ context.Context, message string, images []sdk
 	s.resetOpenCodeTurnUsageLocked()
 	s.turnCounter++
 	s.activeTurnID = fmt.Sprintf("turn_%d", s.turnCounter)
+	stop := s.v2Execution.stopping
+	verify := s.v2Execution.verify
 	if s.version == 2 {
+		s.v2Execution.submitted = make(chan struct{})
 		s.v2Execution.submitting = true
 		s.v2Execution.pending = nil
 	}
 	turnID := s.activeTurnID
 	dispatchCtx, dispatchCancel := context.WithCancel(context.Background())
 	s.dispatchCancel = dispatchCancel
+	if verify {
+		s.v2Execution.turnCtx = dispatchCtx
+	}
 	s.status = "running"
 	optimisticMsgID := takeOptimisticMessageID(&s.nextOptimisticMessageID)
 	userEntry := sdk.TimelineEntry{
@@ -318,6 +324,20 @@ func (s *OpenCodeSession) Prompt(_ context.Context, message string, images []sdk
 	go func() {
 		requestCtx, cancel := context.WithTimeout(dispatchCtx, 30*time.Second)
 		defer cancel()
+		if stop != nil {
+			select {
+			case <-stop:
+			case <-requestCtx.Done():
+				s.finishOpenCodeTurnForID(turnID, requestCtx.Err(), false)
+				return
+			}
+		}
+		if verify {
+			if err := s.prepareReplacement(requestCtx, turnID); err != nil {
+				s.finishOpenCodeTurnForID(turnID, err, false)
+				return
+			}
+		}
 		if err := s.dispatchOpenCodePrompt(requestCtx, message, images, outputSchema, "queue"); err != nil {
 			// A dispatch timeout is a terminal dispatch failure, not permission to leave the turn
 			// running forever. A late error still cannot settle a newer turn.
@@ -373,6 +393,13 @@ func (s *OpenCodeSession) finishOpenCodeTurnForID(expectedTurnID string, turnErr
 		s.status = "closed"
 	}
 	s.activeTurnID = ""
+	// Once a replacement has a confirmed terminal projection, later prompts
+	// can use normal SSE again. An overlapping stop still needs its own fence.
+	if s.v2Execution.turnCtx != nil && !s.v2Execution.submitting && s.v2Execution.stopping == nil && !canceled {
+		s.v2Execution.verify = false
+	}
+	s.v2Execution.endAdmission()
+	s.v2Execution.turnCtx = nil
 	// Native termination can omit individual permission and question replies.
 	pendingIDs := make([]string, 0, len(s.pendingPermissions))
 	for id := range s.pendingPermissions {
@@ -431,6 +458,33 @@ func (s *OpenCodeSession) Abort(ctx context.Context) error {
 	expectedTurnID := s.activeTurnID
 	endpoint := s.baseURL + "/session/" + url.PathEscape(sid) + "/abort"
 	if s.version == 2 {
+		if expectedTurnID == "" {
+			s.mu.Unlock()
+			return nil
+		}
+		if s.v2Execution.stopping != nil {
+			s.mu.Unlock()
+			return fmt.Errorf("OpenCode interrupt already in progress")
+		}
+		stop := make(chan struct{})
+		s.v2Execution.stopping = stop
+		defer func() { s.mu.Lock(); s.v2Execution.stopping = nil; close(stop); s.mu.Unlock() }()
+		if submitted := s.v2Execution.submitted; submitted != nil {
+			s.mu.Unlock()
+			select {
+			case <-submitted:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+			s.mu.Lock()
+			if expectedTurnID != s.activeTurnID {
+				s.mu.Unlock()
+				return nil
+			}
+		}
+		// Native interrupt is session-wide. A replacement must await its response
+		// and native inactivity even if SSE releases this turn first.
+		s.v2Execution.verify = true
 		endpoint = s.baseURL + "/api/session/" + url.PathEscape(sid) + "/interrupt"
 	}
 	s.mu.Unlock()
@@ -444,7 +498,7 @@ func (s *OpenCodeSession) Abort(ctx context.Context) error {
 		return err
 	}
 	_ = resp.Body.Close()
-	if resp.StatusCode >= 400 {
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return fmt.Errorf("opencode interrupt: %s", resp.Status)
 	}
 

@@ -25,6 +25,11 @@ type openCodeExecution struct {
 	owner      string
 	submitting bool
 	pending    *openCodeTerminal
+	submitted  chan struct{}
+	stopping   chan struct{}
+	verify     bool
+	baseline   int64
+	turnCtx    context.Context
 }
 
 type openCodeTerminal struct {
@@ -83,10 +88,22 @@ func (s *OpenCodeSession) acceptOpenCodePrompt(turnID string) {
 		return
 	}
 	x := &s.v2Execution
-	x.submitting = false
 	terminal := x.pending
-	x.pending = nil
+	x.endAdmission()
+	verify := x.verify
+	ctx := x.turnCtx
 	s.mu.Unlock()
+	if verify {
+		s.reconcileReplacement(ctx, turnID, terminal)
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(5 * time.Second):
+				s.reconcileReplacement(ctx, turnID, nil)
+			}
+		}
+	}
 	if terminal != nil {
 		s.finishOpenCodeTurnForID(turnID, terminal.err, terminal.canceled)
 	}
@@ -328,7 +345,13 @@ func (s *OpenCodeSession) handleOpenCodeEvent(envelope map[string]any) {
 	case "session.execution.started", "session.execution.succeeded", "session.execution.interrupted", "session.execution.failed":
 		turnID := s.activeTurnID
 		terminal := s.observeOpenCodeExecutionLocked(typeName, event, properties)
+		verify := s.v2Execution.verify && s.v2Execution.turnCtx != nil
+		ctx := s.v2Execution.turnCtx
 		s.mu.Unlock()
+		if verify && terminal != nil {
+			s.reconcileReplacement(ctx, turnID, terminal)
+			return
+		}
 		if terminal != nil {
 			s.finishOpenCodeTurnForID(turnID, terminal.err, terminal.canceled)
 		}
@@ -660,7 +683,7 @@ func (s *OpenCodeSession) settleOpenCodeIdleTurn(turnID string) {
 
 func (s *OpenCodeSession) repairOpenCodeTurn(ctx context.Context) {
 	s.mu.Lock()
-	active := s.status == "running" && s.activeTurnID != "" && !s.v2Execution.submitting
+	active := s.status == "running" && s.activeTurnID != "" && !s.v2Execution.submitting && !s.v2Execution.verify
 	sid := s.sessionID
 	expectedTurnID := s.activeTurnID
 	s.mu.Unlock()
