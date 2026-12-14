@@ -29,7 +29,6 @@ import { useToast } from "@/contexts/toast-context";
 import { getForgePresentation, normalizeForge } from "@/git/forge";
 import { toWorktreeArchiveRisk } from "@/git/worktree-archive-warning";
 import type { HostBadgeModel } from "@/hosts/appearance";
-import { useKeyboardActionHandler } from "@/hooks/use-keyboard-action-handler";
 import { useAppSettings } from "@/hooks/use-settings";
 import { useShortcutKeys } from "@/hooks/use-shortcut-keys";
 import type { ToggleSidebarWorkspacePin } from "@/sidebar/use-sidebar-workspace-pin";
@@ -270,12 +269,7 @@ function errorMessage(error: unknown, fallback: string): string {
   return error instanceof Error ? error.message : fallback;
 }
 
-/** Archive, with the selected row's keyboard shortcut, as the Expo app's row wires it. */
-function useRowArchive(
-  workspace: SidebarWorkspaceEntry,
-  selected: boolean,
-  isFixedActionRow: boolean,
-) {
+function useRowArchive(workspace: SidebarWorkspaceEntry, selected: boolean) {
   const [isHiding, setIsHiding] = useState(false);
   const isArchiving = workspace.archivingAt !== null || isHiding;
   const archiveController = useWorkspaceArchive({
@@ -298,16 +292,6 @@ function useRowArchive(
   const archive = useCallback(() => {
     if (!isArchiving) archiveController.archive();
   }, [archiveController, isArchiving]);
-  useKeyboardActionHandler({
-    handlerId: `workspace-archive-${workspace.workspaceKey}`,
-    actions: ["workspace.archive"],
-    enabled: selected && !isArchiving && !isFixedActionRow,
-    priority: 0,
-    handle: () => {
-      archive();
-      return true;
-    },
-  });
   return { archive, isArchiving };
 }
 
@@ -330,7 +314,7 @@ function useWorkspaceMenuActions({
   const { t } = useTranslation();
   const toast = useToast();
   const isFixedActionRow = isHomeWorkspace(workspace);
-  const { archive, isArchiving } = useRowArchive(workspace, selected, isFixedActionRow);
+  const { archive, isArchiving } = useRowArchive(workspace, selected);
   const archiveShortcutKeys = useShortcutKeys("archive-workspace");
   const clipboard = useWorkspaceClipboardActions();
   const { hasClearableAttention, canMarkUnread, clearAttention, markUnread } =
