@@ -30,6 +30,13 @@ describe("assistant message height estimate", () => {
     expect(estimateAssistantMessageHeightFromCache("First paragraph\n\nSecond paragraph")).toBe(97);
   });
 
+  it("counts only the exposed message padding around measured prose", () => {
+    setAssistantMarkdownBlockHeight({ block: "完成", width: 804, height: 25 });
+    expect(estimateAssistantMessageHeightFromCache("完成", "compactBoth")).toBe(25);
+    expect(estimateAssistantMessageHeightFromCache("完成", "compactTop")).toBe(37);
+    expect(estimateAssistantMessageHeightFromCache("完成", "compactBottom")).toBe(37);
+  });
+
   it("falls back to image metadata when markdown blocks are not measured", () => {
     setAssistantImageMetadata(
       {

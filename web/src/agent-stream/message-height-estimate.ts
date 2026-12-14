@@ -1,11 +1,18 @@
+import type { StreamLayoutItem } from "./layout";
+import { SPACING } from "@/styles/theme";
 import { MAX_CONTENT_WIDTH } from "@/constants/layout";
 import { estimateAssistantMessageHeightFromCache as estimateAssistantImageMessageHeightFromCache } from "@/assistant-image/assistant-image-metadata";
 import { splitMarkdownBlocks } from "@/panels/split-markdown-blocks";
 
 const ASSISTANT_MARKDOWN_BLOCK_HEIGHT_CACHE_LIMIT = 1000;
 const ASSISTANT_MARKDOWN_BLOCK_ESTIMATE_WIDTH = MAX_CONTENT_WIDTH - 16;
-const ASSISTANT_MESSAGE_VERTICAL_PADDING = 24;
-const ASSISTANT_MARKDOWN_BLOCK_GAP = 12;
+const ASSISTANT_MARKDOWN_BLOCK_GAP = SPACING[3];
+const MESSAGE_PADDING = {
+  default: 2 * SPACING[3],
+  compactTop: SPACING[3],
+  compactBottom: SPACING[3],
+  compactBoth: 0,
+};
 
 interface MarkdownBlockHeightInput {
   block: string;
@@ -78,7 +85,10 @@ export function setAssistantMarkdownBlockHeight(input: {
   return height;
 }
 
-function estimateAssistantMarkdownBlockHeightFromCache(markdown: string): number | null {
+function estimateAssistantMarkdownBlockHeightFromCache(
+  markdown: string,
+  spacing: StreamLayoutItem["assistantSpacing"],
+): number | null {
   const blocks = splitMarkdownBlocks(markdown);
   if (blocks.length === 0) {
     return null;
@@ -98,15 +108,18 @@ function estimateAssistantMarkdownBlockHeightFromCache(markdown: string): number
   }
 
   return (
-    ASSISTANT_MESSAGE_VERTICAL_PADDING +
+    MESSAGE_PADDING[spacing] +
     blockHeight +
     ASSISTANT_MARKDOWN_BLOCK_GAP * Math.max(0, blocks.length - 1)
   );
 }
 
-export function estimateAssistantMessageHeightFromCache(markdown: string): number | null {
+export function estimateAssistantMessageHeightFromCache(
+  markdown: string,
+  spacing: StreamLayoutItem["assistantSpacing"] = "default",
+): number | null {
   return (
-    estimateAssistantMarkdownBlockHeightFromCache(markdown) ??
+    estimateAssistantMarkdownBlockHeightFromCache(markdown, spacing) ??
     estimateAssistantImageMessageHeightFromCache(markdown)
   );
 }

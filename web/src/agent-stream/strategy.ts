@@ -44,6 +44,7 @@ export interface StreamViewportHandle {
 }
 
 export interface StreamSegmentRenderers {
+  estimateHistoryRowHeight: (item: StreamItem) => number;
   renderHistoryVirtualizedRow: (item: StreamItem, index: number, items: StreamItem[]) => ReactNode;
   renderHistoryMountedRow: (item: StreamItem, index: number, items: StreamItem[]) => ReactNode;
   renderLiveHeadRow: (item: StreamItem, index: number, items: StreamItem[]) => ReactNode;

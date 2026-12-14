@@ -11,10 +11,7 @@ import { measureElement as measureVirtualElement, useVirtualizer } from "@tansta
 import { useRetainedPanelActive } from "@/widgets/retained-panel";
 import { Spinner } from "@/ui/spinner";
 import { useStableEvent } from "@/lib/use-stable-event";
-import {
-  estimateStreamItemHeight,
-  shouldAdjustScrollForVirtualRowResize,
-} from "./web-virtualization";
+import { shouldAdjustScrollForVirtualRowResize } from "./web-virtualization";
 import type { StreamItem } from "@/types/stream";
 import type { StreamRenderInput, StreamStrategy, StreamViewportHandle } from "./strategy";
 import { useRevisedHistoryRows } from "./history-row-revision";
@@ -366,7 +363,7 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
     getItemKey: (index: number) => segments.historyVirtualized[index]?.id ?? index,
     estimateSize: (index: number) => {
       const row = segments.historyVirtualized[index];
-      return row ? estimateStreamItemHeight(row) : 120;
+      return row ? renderers.estimateHistoryRowHeight(row) : 120;
     },
     measureElement: measureVirtualElement,
     scrollMargin: VIRTUALIZER_SCROLL_MARGIN_PX,

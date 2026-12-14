@@ -44,6 +44,7 @@ const VIRTUAL_ROW_STYLE = { height: 24 };
 
 function createRenderers(onRowRender: () => void): StreamSegmentRenderers {
   return {
+    estimateHistoryRowHeight: () => 120,
     renderHistoryVirtualizedRow: (item) => {
       onRowRender();
       return <div style={VIRTUAL_ROW_STYLE}>{item.id}</div>;
