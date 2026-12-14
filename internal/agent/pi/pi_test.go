@@ -386,6 +386,29 @@ func eventTypes(got []map[string]any) []string {
 	return out
 }
 
+func TestAgentEndWaitsForFollowUpAndSettlement(t *testing.T) {
+	s, got := newEventSession(t)
+	s.handleRawEvent(map[string]any{"type": "agent_start"})
+	turnID, _ := s.ActiveTurn()
+	s.handleRawEvent(map[string]any{"type": "agent_end", "willRetry": false})
+	if s.Status() != "running" || len(eventTypes(*got)) != 0 {
+		t.Fatalf("before follow-up: status=%s events=%v", s.Status(), eventTypes(*got))
+	}
+	// An extension can queue another low-level run after agent_end.
+	s.handleRawEvent(map[string]any{"type": "agent_start"})
+	s.handleRawEvent(map[string]any{"type": "message_end", "message": map[string]any{
+		"role": "assistant", "stopReason": "error", "errorMessage": "follow-up failed",
+	}})
+	s.handleRawEvent(map[string]any{"type": "agent_end", "willRetry": false})
+	if id, _ := s.ActiveTurn(); id != turnID || len(eventTypes(*got)) != 0 {
+		t.Fatalf("before settlement: turn=%q want %q events=%v", id, turnID, eventTypes(*got))
+	}
+	s.handleRawEvent(map[string]any{"type": "agent_settled", "aborted": false})
+	if s.Status() != "idle" || !slices.Equal(eventTypes(*got), []string{"byspace_turn_failed"}) {
+		t.Fatalf("after settlement: status=%s events=%v", s.Status(), eventTypes(*got))
+	}
+}
+
 // A failed model call arrives as stopReason "error" plus errorMessage, never as an error of its
 // own; the turn must not read as completed.
 func TestModelFailureEndsTurnAsFailed(t *testing.T) {
@@ -400,6 +423,7 @@ func TestModelFailureEndsTurnAsFailed(t *testing.T) {
 			"errorMessage": "OpenCode Zen Free: Free usage limit reached (429: you can retry your request)",
 		}},
 		{"type": "agent_end", "willRetry": false},
+		{"type": "agent_settled", "aborted": false},
 	} {
 		s.handleRawEvent(ev)
 	}
@@ -434,6 +458,7 @@ func TestRetryThatSettlesCompletesTurn(t *testing.T) {
 			"content": []any{map[string]any{"type": "text", "text": "here you go"}},
 		}},
 		{"type": "agent_end", "willRetry": false},
+		{"type": "agent_settled", "aborted": false},
 	} {
 		s.handleRawEvent(ev)
 	}
@@ -453,6 +478,7 @@ func TestAbortedTurnStillCompletes(t *testing.T) {
 			"role": "assistant", "content": []any{}, "stopReason": "aborted", "errorMessage": "Operation aborted",
 		}},
 		{"type": "agent_end", "willRetry": false},
+		{"type": "agent_settled", "aborted": false},
 	} {
 		s.handleRawEvent(ev)
 	}

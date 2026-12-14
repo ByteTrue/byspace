@@ -620,7 +620,12 @@ func (s *Session) handleRawEvent(ev map[string]any) {
 		extraEvents = append(extraEvents, map[string]any{"type": "byspace_stream_timeline", "seq": s.timeline[idx].SeqEnd, "turnId": s.activeTurnID, "item": s.timeline[idx].Item})
 
 	case "agent_end", "agent_settled":
-		willRetry, _ := ev["willRetry"].(bool)
+		// Pi RPC ends each low-level run with agent_end. Even willRetry=false
+		// allows compaction or queued follow-ups before agent_settled. Preserve
+		// immediate completion for bare agent_end from end-only peers.
+		if _, hasRetryFlag := ev["willRetry"].(bool); evType == "agent_end" && hasRetryFlag {
+			break
+		}
 		// A settle interrupted by the user carries `aborted` and no new assistant message, and only
 		// `agent_end` carries `willRetry`. Stopping during a retry backoff therefore reaches this
 		// branch with the previous attempt's error still in turnError, and reporting that as a
@@ -628,7 +633,7 @@ func (s *Session) handleRawEvent(ev map[string]any) {
 		aborted, _ := ev["aborted"].(bool)
 		// An abort request can still be rejected after the model has failed.
 		aborted = aborted || (s.abortRequested && s.turnError == "")
-		if !willRetry && s.status == "running" {
+		if s.status == "running" {
 			finishedTurnID := s.activeTurnID
 			failure := s.turnError
 			s.abortRequested = false
