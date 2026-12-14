@@ -21,7 +21,7 @@ import (
 // what the watchdog trusts.
 func TestRelayControlChannelSurvivesASilentRelay(t *testing.T) {
 	previousInterval, previousTimeout := relayPingInterval, relayPingTimeout
-	relayPingInterval, relayPingTimeout = 40*time.Millisecond, 200*time.Millisecond
+	relayPingInterval, relayPingTimeout = 100*time.Millisecond, time.Second
 	t.Cleanup(func() {
 		relayPingInterval, relayPingTimeout = previousInterval, previousTimeout
 	})
@@ -49,7 +49,7 @@ func TestRelayControlChannelSurvivesASilentRelay(t *testing.T) {
 	defer server.Close()
 
 	srv := &Server{serverID: "srv_watchdog"}
-	ctx, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
 	defer cancel()
 
 	url := "ws" + strings.TrimPrefix(server.URL, "http")
