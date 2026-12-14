@@ -15,7 +15,7 @@ type ProviderCatalog struct {
 	Modes  []ModeDefinition
 }
 
-// FetchACPProviderCatalog starts a disposable ACP session and snapshots its native catalogs.
+// FetchACPProviderCatalog starts a disposable ACP session and snapshots its negotiated catalogs.
 func FetchACPProviderCatalog(ctx context.Context, providerID string, providerConfig map[string]any, cwd string) (ProviderCatalog, error) {
 	if cwd == "" {
 		home, err := os.UserHomeDir()
@@ -47,6 +47,33 @@ func FetchACPProviderCatalog(ctx context.Context, providerID string, providerCon
 			IsDefault:    model.ID == defaultModelID || defaultModelID == "" && len(catalog.Models) == 0,
 			IsSelectable: true,
 		})
+	}
+	if len(catalog.Models) == 0 {
+		for _, choice := range acpOption(session.configOptions, "model").choices {
+			catalog.Models = append(catalog.Models, sdk.CatalogModel{
+				ID: choice.ID, Label: choice.Label, Description: choice.Description, Provider: providerID,
+				IsDefault: choice.ID == defaultModelID, IsSelectable: true,
+			})
+		}
+	}
+	if len(catalog.Modes) == 0 {
+		catalog.Modes = acpOption(session.configOptions, "mode").choices
+	}
+	// ACP advertises effort only for the currently selected model.
+	for i := range catalog.Models {
+		model := &catalog.Models[i]
+		if model.ID != defaultModelID {
+			continue
+		}
+		for _, choice := range acpOption(session.configOptions, "thought_level").choices {
+			selected := choice.ID == session.thinking
+			if selected {
+				model.DefaultThinkingOptionID = choice.ID
+			}
+			model.ThinkingOptions = append(model.ThinkingOptions, sdk.ThinkingOption{
+				ID: choice.ID, Label: choice.Label, Description: choice.Description, IsDefault: selected,
+			})
+		}
 	}
 	return catalog, nil
 }

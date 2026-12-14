@@ -224,6 +224,10 @@ func startACPSessionWithNegotiationTimeout(ctx context.Context, negotiationTimeo
 			return failStart(ACPStartupSession, fmt.Errorf("acp %s: %w", method, err))
 		}
 		s.applyACPSessionCatalog(res)
+		// A restored config snapshot supersedes choices cached before the session was loaded.
+		if _, ok := res["configOptions"].([]any); ok {
+			return s, nil
+		}
 	} else {
 		res, err := s.rpcCall(ctx, "session/new", map[string]any{
 			"cwd":        cfg.Cwd,
@@ -291,7 +295,7 @@ func (s *ACPSession) applyACPSessionCatalog(result map[string]any) {
 		}
 	}
 	if options, ok := result["configOptions"].([]any); ok {
-		s.configOptions = options
+		s.applyNegotiatedConfigOptionsLocked(options)
 	}
 }
 
@@ -723,20 +727,8 @@ func (s *ACPSession) handleNotificationOrRequest(method string, rpcID any, msg m
 		extraEvents = append(extraEvents, map[string]any{"type": "mode_changed", "provider": s.provider, "currentModeId": s.modeID})
 
 	case "config_option_update":
-		options, _ := upd["configOptions"].([]any)
-		s.applyNegotiatedConfigOptionsLocked(options)
-		for _, raw := range options {
-			option, _ := raw.(map[string]any)
-			category, _ := option["category"].(string)
-			value, _ := option["currentValue"].(string)
-			switch category {
-			case "mode":
-				extraEvents = append(extraEvents, map[string]any{"type": "mode_changed", "provider": s.provider, "currentModeId": value})
-			case "model":
-				extraEvents = append(extraEvents, map[string]any{"type": "model_changed", "provider": s.provider, "modelId": value})
-			case "thought_level":
-				extraEvents = append(extraEvents, map[string]any{"type": "thinking_option_changed", "provider": s.provider, "thinkingOptionId": value})
-			}
+		if options, ok := upd["configOptions"].([]any); ok {
+			extraEvents = append(extraEvents, s.applyNegotiatedConfigOptionsLocked(options)...)
 		}
 
 	case "session_info_update":
@@ -948,7 +940,7 @@ func (s *ACPSession) flushTailOnExit() {
 	}
 }
 
-// applyNegotiatedConfigOptionsLocked records state returned by the agent, separately from the
+// recordNegotiatedSelectionLocked records state returned by the agent, separately from the
 // optimistic fields assigned by setters. Conformance uses this distinction to verify selection.
 func (s *ACPSession) recordNegotiatedSelectionLocked(kind, value string) {
 	if s.negotiatedSelections == nil {
@@ -962,27 +954,27 @@ func (s *ACPSession) recordNegotiatedSelectionLocked(kind, value string) {
 	s.negotiatedSelectionRevisions[kind] = s.nextNegotiatedRevision
 }
 
-func (s *ACPSession) applyNegotiatedConfigOptionsLocked(options []any) {
+func (s *ACPSession) applyNegotiatedConfigOptionsLocked(options []any) []map[string]any {
 	s.configOptions = options
-	for _, raw := range options {
-		option, _ := raw.(map[string]any)
-		category, _ := option["category"].(string)
-		if category == "" {
-			category, _ = option["id"].(string)
-		}
-		value, _ := option["currentValue"].(string)
-		switch category {
-		case "mode":
-			s.modeID = value
-			s.recordNegotiatedSelectionLocked("mode", value)
-		case "model":
-			s.model = value
-			s.recordNegotiatedSelectionLocked("model", value)
-		case "thought_level":
-			s.thinking = value
-			s.recordNegotiatedSelectionLocked("thinking", value)
-		}
+	var events []map[string]any
+	model := acpOption(options, "model").current
+	// Some native agents acknowledge set_model via config_option_update.
+	if model != "" && (len(s.nativeModels) == 0 || slices.ContainsFunc(s.nativeModels, func(m sdk.Model) bool { return m.ID == model })) {
+		s.model = model
+		s.recordNegotiatedSelectionLocked("model", model)
+		events = append(events, map[string]any{"type": "model_changed", "provider": s.provider, "modelId": model})
 	}
+	if mode := acpOption(options, "mode").current; mode != "" && len(s.nativeModes) == 0 {
+		s.modeID = mode
+		s.recordNegotiatedSelectionLocked("mode", mode)
+		events = append(events, map[string]any{"type": "mode_changed", "provider": s.provider, "currentModeId": mode})
+	}
+	if effort := acpOption(options, "thought_level").current; effort != "" || s.thinking != "" {
+		s.thinking = effort
+		s.recordNegotiatedSelectionLocked("thinking", effort)
+		events = append(events, map[string]any{"type": "thinking_option_changed", "provider": s.provider, "thinkingOptionId": effort})
+	}
+	return events
 }
 
 func (s *ACPSession) notifyFinishLocked(err error) {
@@ -1296,17 +1288,13 @@ func (s *ACPSession) WaitForFinish(ctx context.Context) error {
 func (s *ACPSession) Capabilities() sdk.AgentCapabilities {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	modelConfig := false
-	for _, raw := range s.configOptions {
-		option, _ := raw.(map[string]any)
-		if option["id"] == "model" {
-			modelConfig = true
-		}
-	}
+	modelConfig := len(acpOption(s.configOptions, "model").choices) > 0
+	modeConfig := len(acpOption(s.configOptions, "mode").choices) > 0
+	thinkingConfig := s.configOptions == nil || len(acpOption(s.configOptions, "thought_level").choices) > 0
 	return sdk.AgentCapabilities{
-		SupportsStreaming: true, SupportsSessionPersistence: true, SupportsDynamicModes: len(s.nativeModes) > 0,
+		SupportsStreaming: true, SupportsSessionPersistence: true, SupportsDynamicModes: len(s.nativeModes) > 0 || modeConfig,
 		SupportsMcpServers: true, SupportsReasoningStream: true, SupportsToolInvocations: true,
-		CanCancel: true, CanSelectModel: len(s.nativeModels) > 0 || modelConfig, CanSelectThinking: true,
+		CanCancel: true, CanSelectModel: len(s.nativeModels) > 0 || modelConfig, CanSelectThinking: thinkingConfig,
 		SupportsImages: acpSupportsImages(s.agentCapabilities), SupportsAttachments: true,
 	}
 }
@@ -1326,82 +1314,73 @@ func (s *ACPSession) GetState(_ context.Context) (*sdk.SessionState, error) {
 }
 
 func (s *ACPSession) SetModel(ctx context.Context, provider, modelID string) (*sdk.Model, error) {
-	s.mu.Lock()
-	sid := s.sessionID
-	native := len(s.nativeModels) > 0
-	if native && !slices.ContainsFunc(s.nativeModels, func(model sdk.Model) bool { return model.ID == modelID }) {
-		s.mu.Unlock()
-		return nil, fmt.Errorf("ACP model %q is not available", modelID)
-	}
-	s.mu.Unlock()
-	method := "session/set_config_option"
-	params := map[string]any{"sessionId": sid, "configId": "model", "value": modelID}
-	if native {
-		method = "session/set_model"
-		params = map[string]any{"sessionId": sid, "modelId": modelID}
-	}
-	result, err := s.rpcCall(ctx, method, params)
-	if err != nil {
+	if err := s.setSelection(ctx, "model", modelID); err != nil {
 		return nil, err
 	}
 	s.mu.Lock()
-	if options, ok := result["configOptions"].([]any); ok {
-		s.applyNegotiatedConfigOptionsLocked(options)
-	} else {
-		s.model = modelID
-	}
-	s.mu.Unlock()
-	return &sdk.Model{Provider: provider, ID: modelID, Name: modelID}, nil
+	defer s.mu.Unlock()
+	return &sdk.Model{Provider: provider, ID: s.model, Name: s.model}, nil
 }
 
 func (s *ACPSession) SetMode(ctx context.Context, modeID string) error {
+	return s.setSelection(ctx, "mode", modeID)
+}
+
+func (s *ACPSession) SetThinkingLevel(ctx context.Context, level string) error {
+	return s.setSelection(ctx, "thought_level", level)
+}
+
+func (s *ACPSession) setSelection(ctx context.Context, category, value string) error {
 	s.mu.Lock()
 	sid := s.sessionID
-	native := len(s.nativeModes) > 0
-	if native && !slices.ContainsFunc(s.nativeModes, func(mode ModeDefinition) bool { return mode.ID == modeID }) {
-		s.mu.Unlock()
-		return fmt.Errorf("ACP mode %q is not available", modeID)
-	}
+	models, modes, options := s.nativeModels, s.nativeModes, s.configOptions
 	s.mu.Unlock()
 	method := "session/set_config_option"
-	params := map[string]any{"sessionId": sid, "configId": "mode", "value": modeID}
-	if native {
+	params := map[string]any{"sessionId": sid}
+	unavailable := fmt.Errorf("ACP %s %q is not available", category, value)
+	switch {
+	case category == "model" && len(models) > 0:
+		if !slices.ContainsFunc(models, func(model sdk.Model) bool { return model.ID == value }) {
+			return unavailable
+		}
+		method = "session/set_model"
+		params["modelId"] = value
+	case category == "mode" && len(modes) > 0:
+		if !slices.ContainsFunc(modes, func(mode ModeDefinition) bool { return mode.ID == value }) {
+			return unavailable
+		}
 		method = "session/set_mode"
-		params = map[string]any{"sessionId": sid, "modeId": modeID}
+		params["modeId"] = value
+	default:
+		id := category
+		if options != nil {
+			option := acpOption(options, category)
+			if !option.contains(value) {
+				return unavailable
+			}
+			id = option.id
+		}
+		params["configId"] = id
+		params["value"] = value
 	}
 	result, err := s.rpcCall(ctx, method, params)
 	if err != nil {
 		return err
 	}
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	if options, ok := result["configOptions"].([]any); ok {
 		s.applyNegotiatedConfigOptionsLocked(options)
 	} else {
-		s.modeID = modeID
+		switch category {
+		case "model":
+			s.model = value
+		case "mode":
+			s.modeID = value
+		case "thought_level":
+			s.thinking = value
+		}
 	}
-	s.mu.Unlock()
-	return nil
-}
-
-func (s *ACPSession) SetThinkingLevel(ctx context.Context, level string) error {
-	s.mu.Lock()
-	sid := s.sessionID
-	s.mu.Unlock()
-	result, err := s.rpcCall(ctx, "session/set_config_option", map[string]any{
-		"sessionId": sid,
-		"configId":  "thought_level",
-		"value":     level,
-	})
-	if err != nil {
-		return err
-	}
-	s.mu.Lock()
-	if options, ok := result["configOptions"].([]any); ok {
-		s.applyNegotiatedConfigOptionsLocked(options)
-	} else {
-		s.thinking = level
-	}
-	s.mu.Unlock()
 	return nil
 }
 
