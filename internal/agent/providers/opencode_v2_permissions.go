@@ -97,7 +97,7 @@ func (s *OpenCodeSession) recoverOpenCodeApprovals(ctx context.Context) {
 				}
 			}
 			s.mu.Unlock()
-			if s.readV2State(ctx, url.PathEscape(owner)+"/"+kind, &page) != nil || page.Data == nil {
+			if s.readV2Session(ctx, "/"+url.PathEscape(owner)+"/"+kind, &page) != nil || page.Data == nil {
 				continue
 			}
 			s.mu.Lock()

@@ -459,6 +459,9 @@ func (s *OpenCodeSession) upsertOpenCodeToolLocked(part map[string]any) {
 	state, _ := part["state"].(map[string]any)
 	input := state["input"]
 	output := state["output"]
+	if content, ok := state["content"].([]any); ok && output == nil {
+		output = map[string]any{"content": content}
+	}
 	if output == nil {
 		output = state["error"]
 	}
@@ -467,7 +470,8 @@ func (s *OpenCodeSession) upsertOpenCodeToolLocked(part map[string]any) {
 	if text := sdk.ExtractResultText(state["error"]); text != "" {
 		toolErr = &text
 	}
-	item := sdk.TimelineItem{Type: "tool_call", CallID: callID, Name: openCodeString(part["tool"]), Status: status, Detail: sdk.BuildToolCallDetail(openCodeString(part["tool"]), input, output), Error: toolErr}
+	name := cmp.Or(openCodeString(part["tool"]), openCodeString(part["name"]))
+	item := sdk.TimelineItem{Type: "tool_call", CallID: callID, Name: name, Status: status, Detail: sdk.BuildToolCallDetail(name, input, output), Error: toolErr}
 	if index, ok := s.toolIndexByID[callID]; ok {
 		s.timeline[index].Item = item
 		s.eventTimelineIndex = index

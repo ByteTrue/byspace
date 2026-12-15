@@ -46,6 +46,29 @@ func TestOpenCodeV2NativeHistoryAndSessionListing(t *testing.T) {
 	}
 }
 
+func TestOpenCodeV2HistoryTool(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"data":[{"type":"assistant","id":"msg_1","content":[
+			{"type":"tool","id":"call_1","name":"read","state":{"status":"completed","input":{"path":"local.txt"},"content":[{"type":"text","text":"sapphire"}]}}
+		]}]}`))
+	}))
+	defer server.Close()
+	s := newOpenCodeEventFixture()
+	s.baseURL, s.httpClient, s.version = server.URL, server.Client(), 2
+	if err := s.LoadNativeHistory(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	entries := s.Timeline()
+	if len(entries) != 1 {
+		t.Fatalf("entries = %#v", entries)
+	}
+	item := entries[0].Item
+	detail, _ := item.Detail.(map[string]any)
+	if item.Name != "read" || item.CallID != "call_1" || item.Status != "completed" || detail["filePath"] != "local.txt" || detail["content"] != "sapphire" {
+		t.Fatalf("tool = %#v", item)
+	}
+}
+
 func TestOpenCodeV1HistoryImportsUserAndAssistant(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode([]any{

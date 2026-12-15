@@ -201,7 +201,7 @@ func TestOpenCodeV2LiveApprovalOwnership(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/session/child":
-			io.WriteString(w, `{"id":"child","parentID":"session-1"}`)
+			io.WriteString(w, `{"data":{"id":"child","parentID":"session-1"}}`)
 		case "/api/session/other":
 			io.WriteString(w, `{"id":"other","parentID":"foreign"}`)
 		default:
@@ -250,7 +250,7 @@ func TestOpenCodeV2ApprovalsSurviveOldHistoryAndClearOnShutdown(t *testing.T) {
 		case "/api/session/session-1/message":
 			io.WriteString(w, `{"data":[{"type":"assistant","id":"old","time":{"completed":2}}]}`)
 		case "/api/session/active":
-			io.WriteString(w, `{"session-1":{"type":"busy"}}`)
+			io.WriteString(w, `{"data":{"session-1":{"type":"busy"}}}`)
 		default:
 			http.NotFound(w, r)
 		}

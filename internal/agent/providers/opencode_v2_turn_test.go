@@ -10,7 +10,7 @@ import (
 )
 
 func TestOpenCodeV2StopAndReplace(t *testing.T) {
-	for _, kind := range []string{"failed", "interrupted", "succeeded", "missing", "inflight", "timeout", "rejected"} {
+	for _, kind := range []string{"failed", "interrupted", "succeeded", "missing", "wrapped", "inflight", "timeout", "rejected"} {
 		t.Run(kind, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				s := newOpenCodeEventFixture()
@@ -47,6 +47,9 @@ func TestOpenCodeV2StopAndReplace(t *testing.T) {
 						body := `{"time":{"idle":10},"outcome":"interrupted"}`
 						if prompts == 2 && !active {
 							body = `{"time":{"idle":20},"outcome":"succeeded"}`
+						}
+						if kind == "wrapped" {
+							body = `{"data":` + body + "}"
 						}
 						resp.Body = io.NopCloser(strings.NewReader(body))
 					default:
