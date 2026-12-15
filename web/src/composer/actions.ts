@@ -197,6 +197,9 @@ export async function dispatchComposerAgentMessage(
   input.submission.begin(input.agentId, userMessage);
   try {
     const imagesData = await input.encodeImages(wirePayload.images);
+    if ((imagesData?.length ?? 0) < wirePayload.images.length) {
+      throw new Error(i18n.t("composer.errors.missingImages"));
+    }
     const budgeted = await enforceImageWireBudget({
       connection: input.connection,
       text: input.text,
@@ -292,7 +295,9 @@ export type SendQueuedComposerMessageNowResult =
 export async function sendQueuedComposerMessageNow(
   input: SendQueuedComposerMessageNowInput,
 ): Promise<SendQueuedComposerMessageNowResult> {
-  const item = input.queue.read(input.agentId).find((q) => q.id === input.messageId);
+  const original = input.queue.read(input.agentId);
+  const index = original.findIndex((q) => q.id === input.messageId);
+  const item = original[index];
   if (!item) return { status: "missing" };
   input.queue.write((prev) => {
     const next = new Map(prev);
@@ -308,7 +313,17 @@ export async function sendQueuedComposerMessageNow(
   } catch (error) {
     input.queue.write((prev) => {
       const next = new Map(prev);
-      next.set(input.agentId, [item, ...(prev.get(input.agentId) ?? [])]);
+      // Earlier items may have been removed during the request. Keep the failed
+      // row after those still present and before messages added in the meantime.
+      const earlier = new Set(original.slice(0, index).map((row) => row.id));
+      const remaining = prev.get(input.agentId) ?? [];
+      if (remaining.some((row) => row.id === item.id)) return prev;
+      const position = remaining.findLastIndex((row) => earlier.has(row.id)) + 1;
+      next.set(input.agentId, [
+        ...remaining.slice(0, position),
+        item,
+        ...remaining.slice(position),
+      ]);
       return next;
     });
     return {

@@ -165,6 +165,13 @@ its completion advances `seqEnd`, followed by a merged assistant message. The ap
 remaining page through the existing stream reducer. It must not append full projected text to a
 live prefix.
 
+The composer keeps queued messages and retryable failures in the current browser tab's
+session storage, scoped by Host and Agent. Reloading that tab restores the outbox, including
+references to locally stored images. This is separate from timeline history: if a send was
+still awaiting acknowledgement at reload, the user can check the conversation and retry or
+dismiss the message. The automatic queue never replays an unconfirmed send. Closing the tab
+can discard this local state; another device cannot drain it.
+
 Every path that sends a message to an agent — composer send, queued send-now, and the host
 runtime's automatic queue drain — goes through
 `dispatchComposerAgentMessage` with a submission writer. There is no second transport for the same

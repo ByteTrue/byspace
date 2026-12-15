@@ -95,7 +95,9 @@ import { resolveActiveSendBehavior } from "@/composer/input/state";
 import { useKeyboardActionHandler } from "@/hooks/use-keyboard-action-handler";
 import type { KeyboardActionDefinition } from "@/keyboard/keyboard-action-dispatcher";
 import type { MessageInputKeyboardActionKind } from "@/keyboard/actions";
-import { retainAttachmentForGarbageCollection } from "@/attachments/gc-retention";
+import type { FailedMessage } from "@/composer/outbox";
+import { generateMessageId } from "@/types/stream";
+import { trackOutboxSend } from "@/composer/track-outbox-send";
 import { submitAgentInput } from "@/composer/submit";
 import { createMessageSubmissionWriter } from "@/composer/submission/writer";
 import { ComposerKeyboardScopeProvider, useComposerKeyboardScope } from "@/composer/keyboard-scope";
@@ -335,6 +337,7 @@ function renderAttachmentTray(args: RenderAttachmentTrayArgs): ReactElement | nu
 interface RenderQueueTrackArgs {
   queuedMessages: readonly QueuedMessage[];
   handleEditQueuedMessage: (id: string) => void;
+  handleRemoveQueuedMessage: (id: string) => void;
   handleSendQueuedNow: (id: string) => Promise<void>;
   editLabel: string;
   sendNowLabel: string;
@@ -345,12 +348,13 @@ function renderQueueTrack(args: RenderQueueTrackArgs): ReactElement | null {
     args;
   if (queuedMessages.length === 0) return null;
   return (
-    <div className="flex flex-col gap-2">
+    <div className="flex max-h-[25dvh] flex-col gap-2 overflow-y-auto overscroll-contain">
       {queuedMessages.map((item) => (
         <QueuedMessageRow
           key={item.id}
           item={item}
           onEdit={handleEditQueuedMessage}
+          onRemove={args.handleRemoveQueuedMessage}
           onSendNow={handleSendQueuedNow}
           editLabel={editLabel}
           sendNowLabel={sendNowLabel}
@@ -562,6 +566,7 @@ function resolveMessageInputPassthroughAction(
 interface QueuedMessageRowProps {
   item: QueuedMessage;
   onEdit: (id: string) => void;
+  onRemove: (id: string) => void;
   onSendNow: (id: string) => void;
   editLabel: string;
   sendNowLabel: string;
@@ -570,10 +575,13 @@ interface QueuedMessageRowProps {
 function QueuedMessageRow({
   item,
   onEdit,
+  onRemove,
   onSendNow,
   editLabel,
   sendNowLabel,
 }: QueuedMessageRowProps) {
+  const { t } = useTranslation();
+  const handleRemove = useCallback(() => onRemove(item.id), [onRemove, item.id]);
   const handleEdit = useCallback(() => {
     onEdit(item.id);
   }, [onEdit, item.id]);
@@ -594,6 +602,15 @@ function QueuedMessageRow({
           aria-label={editLabel}
         >
           <Pencil size={ICON_SIZE.sm} />
+        </Button>
+        <Button
+          variant="ghost"
+          size="icon"
+          type="button"
+          onClick={handleRemove}
+          aria-label={t("composer.attachments.removeQueuedMessage")}
+        >
+          <X size={ICON_SIZE.sm} />
         </Button>
         <Button size="icon" type="button" onClick={handleSendNow} aria-label={sendNowLabel}>
           <ArrowUp size={ICON_SIZE.sm} />
@@ -941,13 +958,6 @@ export function Composer({ isPaneFocused, ...props }: ComposerProps) {
   );
 }
 
-interface FailedMessage {
-  id: number;
-  message: string;
-  attachments: ComposerAttachment[];
-  error: string;
-}
-
 function FailedMessageAlert({
   item,
   disabled,
@@ -957,23 +967,16 @@ function FailedMessageAlert({
   item: FailedMessage;
   disabled: boolean;
   onRetry: (item: FailedMessage) => void;
-  onDismiss: (id: number) => void;
+  onDismiss: (id: string) => void;
 }) {
   const { t } = useTranslation();
   const handleRetry = useCallback(() => onRetry(item), [item, onRetry]);
   const handleDismiss = useCallback(() => onDismiss(item.id), [item.id, onDismiss]);
-  useEffect(() => {
-    const releases = item.attachments.flatMap((attachment) =>
-      attachment.kind === "image"
-        ? [retainAttachmentForGarbageCollection(attachment.metadata.id)]
-        : [],
-    );
-    return () => releases.forEach((release) => release());
-  }, [item.attachments]);
+
   return (
     <div role="alert" className="flex items-center gap-2 text-sm text-destructive">
       <span className="min-w-0 truncate">
-        {item.error} {item.message}
+        {item.error ?? t("composer.attachments.deliveryUnknown")} {item.message}
       </span>
       <Button variant="outline" size="sm" type="button" disabled={disabled} onClick={handleRetry}>
         {t("common.actions.retry")}
@@ -1102,11 +1105,21 @@ function ComposerContentImpl({
   const [isUploadingFile, setIsUploadingFile] = useState(false);
   const [pendingNativeImagePastes, setPendingNativeImagePastes] = useState(0);
   const [sendError, setSendError] = useState<string | null>(null);
-  const [retries, setRetries] = useState<FailedMessage[]>([]);
-  const nextRetryId = useRef(0);
-  const dismissRetry = useCallback((id: number) => {
-    setRetries((messages) => messages.filter((item) => item.id !== id));
-  }, []);
+  const retries = useSessionStore((state) =>
+    state.sessions[serverId]?.failedMessages?.get(agentId),
+  );
+  const setRetries = useCallback(
+    (update: (prev: FailedMessage[]) => FailedMessage[]) => {
+      useSessionStore.getState().updateFailedMessages(serverId, agentId, update);
+    },
+    [serverId, agentId],
+  );
+  const dismissRetry = useCallback(
+    (id: string) => {
+      setRetries((messages) => messages.filter((item) => item.id !== id));
+    },
+    [setRetries],
+  );
   const [isMessageInputFocused, setIsMessageInputFocused] = useState(false);
   const [isGithubPickerOpen, setIsGithubPickerOpen] = useState(false);
   const [githubSearchQuery, setGithubSearchQuery] = useState("");
@@ -1389,7 +1402,7 @@ function ComposerContentImpl({
               ),
             );
           } else {
-            const id = nextRetryId.current++;
+            const id = generateMessageId();
             setRetries((messages) => [...messages, { ...failure, id }]);
           }
         },
@@ -1404,7 +1417,16 @@ function ComposerContentImpl({
           if (submitBehavior !== "preserve-and-lock") {
             beginSubmit(submitAttachments);
           }
-          await submitMessage(submitText, submitAttachments);
+          const send = () => submitMessage(submitText, submitAttachments);
+          const retry = options.retry;
+          if (retry) {
+            // A reload while retrying is as ambiguous as during the first send.
+            setRetries((messages) =>
+              messages.map((item) => (item.id === retry.id ? { ...item, error: null } : item)),
+            );
+            await send();
+          } else if (onSubmitMessageRef.current) await send();
+          else await trackOutboxSend(serverId, agentId, submitText, submitAttachments, send);
         },
         clearDraft,
         setUserInput: replaceUserInput,
@@ -1431,6 +1453,9 @@ function ComposerContentImpl({
       clearDraft,
       completeSubmit,
       dismissRetry,
+      agentId,
+      serverId,
+      setRetries,
       hasExternalContent,
       isAgentRunning,
       queueMessage,
@@ -1671,6 +1696,13 @@ function ComposerContentImpl({
     [agentId, queueWriter, replaceUserInput, setSelectedAttachments],
   );
 
+  const handleRemoveQueuedMessage = useCallback(
+    (id: string) => {
+      editQueuedComposerMessage({ agentId, messageId: id, queue: queueWriter });
+    },
+    [agentId, queueWriter],
+  );
+
   const handleSendQueuedNow = useCallback(
     async (id: string) => {
       if (!sendAgentMessageRef.current && !onSubmitMessageRef.current) return;
@@ -1680,14 +1712,16 @@ function ComposerContentImpl({
         messageId: id,
         queue: queueWriter,
         submitMessage: ({ text, attachments: queuedAttachments }) =>
-          submitMessage(text, queuedAttachments),
+          trackOutboxSend(serverId, agentId, text, queuedAttachments, () =>
+            submitMessage(text, queuedAttachments),
+          ),
         failedToSendMessage: t("composer.errors.failedToSend"),
       });
       if (result.status === "failed") {
         setSendError(result.errorMessage);
       }
     },
-    [agentId, queueWriter, submitMessage, t],
+    [serverId, agentId, queueWriter, submitMessage, t],
   );
 
   const handleQueue = useCallback(
@@ -1975,11 +2009,12 @@ function ComposerContentImpl({
       renderQueueTrack({
         queuedMessages,
         handleEditQueuedMessage,
+        handleRemoveQueuedMessage,
         handleSendQueuedNow,
         editLabel: t("composer.attachments.editQueuedMessage"),
         sendNowLabel: t("composer.attachments.sendQueuedMessageNow"),
       }),
-    [handleEditQueuedMessage, handleSendQueuedNow, queuedMessages, t],
+    [handleEditQueuedMessage, handleRemoveQueuedMessage, handleSendQueuedNow, queuedMessages, t],
   );
 
   const messageInputContainerRef = useRef<HTMLDivElement | null>(null);
@@ -2034,15 +2069,17 @@ function ComposerContentImpl({
                 {sendError}
               </span>
             )}
-            {retries.map((item) => (
-              <FailedMessageAlert
-                key={item.id}
-                item={item}
-                disabled={isSubmitLoadingVisible || isAgentRunning}
-                onRetry={retryMessage}
-                onDismiss={dismissRetry}
-              />
-            ))}
+            {retries
+              ?.filter((item) => !item.sending)
+              .map((item) => (
+                <FailedMessageAlert
+                  key={item.id}
+                  item={item}
+                  disabled={isSubmitLoadingVisible || isAgentRunning}
+                  onRetry={retryMessage}
+                  onDismiss={dismissRetry}
+                />
+              ))}
 
             <div
               ref={messageInputContainerRef}

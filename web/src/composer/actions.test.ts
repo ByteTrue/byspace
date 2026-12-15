@@ -419,6 +419,23 @@ describe("pickAndPersistImages", () => {
 });
 
 describe("dispatchComposerAgentMessage", () => {
+  it("never sends a partial prompt when an image is unavailable after reload", async () => {
+    const connection = createFakeSendConnection();
+    await expect(
+      dispatchComposerAgentMessage({
+        connection,
+        agentId: "agent",
+        text: "compare both images",
+        attachments: [
+          { kind: "image", metadata: imageMetadata },
+          { kind: "image", metadata: imageWithId("another") },
+        ],
+        encodeImages: async () => [{ data: "QUFB", mimeType: "image/png" }],
+        submission: createFakeStream(),
+      }),
+    ).rejects.toThrow();
+    expect(connection.calls).toHaveLength(0);
+  });
   it("moves oversized images to the chunked upload channel before sending", async () => {
     const uploads: Array<{ fileName: string; mimeType: string; bytes: Uint8Array }> = [];
     const connection: ComposerSendConnection & { calls: FakeSendCall[] } = {
@@ -834,6 +851,23 @@ describe("sendQueuedComposerMessageNow", () => {
     expect(result).toEqual({ status: "submitted" });
     expect(queue.state.get("agent")).toEqual([]);
     expect(submitted).toEqual([{ text: "send me", attachments: [review] }]);
+  });
+
+  it("returns a failed manual send to its original position ahead of later additions", async () => {
+    const queue = createFakeQueue(
+      new Map([["agent", ["a", "b", "c"].map((id) => ({ id, text: id, attachments: [] }))]]),
+    );
+    const result = await sendQueuedComposerMessageNow({
+      agentId: "agent",
+      messageId: "b",
+      queue,
+      submitMessage: async () => {
+        queueComposerMessage({ agentId: "agent", queue, text: "d", attachments: [] });
+        throw new Error("offline");
+      },
+    });
+    expect(result).toEqual({ status: "failed", errorMessage: "offline" });
+    expect(queue.state.get("agent")?.map((item) => item.text)).toEqual(["a", "b", "c", "d"]);
   });
 
   it("restores the queued entry to the front and surfaces the error message on failure", async () => {

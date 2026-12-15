@@ -139,6 +139,8 @@ export const zhCN: TranslationResources = {
       dropImagesHere: "将图片拖放到这里",
       dropFilesHere: "Drop files here",
       editQueuedMessage: "编辑排队消息",
+      removeQueuedMessage: "移除排队消息",
+      deliveryUnknown: "发送状态未知，请核对会话记录后再重试。",
       sendQueuedMessageNow: "立即发送排队消息",
       openImage: "打开图片附件",
       removeImage: "移除图片附件",
@@ -153,6 +155,7 @@ export const zhCN: TranslationResources = {
     },
     errors: {
       failedToSend: "发送消息失败",
+      missingImages: "部分图片无法读取，请重新添加后再发送。",
       failedToCreateAgent: "创建 Agent 失败",
       noHostSelected: "未选择 Host",
       initialPromptRequired: "初始 prompt 必填",
@@ -361,6 +364,9 @@ export const zhCN: TranslationResources = {
       details: "详情",
     },
     question: {
+      skip: "跳过",
+      decline: "拒绝",
+      optional: "可选",
       submit: "提交",
       next: "下一步",
       answerPlaceholder: "输入你的回答...",

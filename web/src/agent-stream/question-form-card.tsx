@@ -29,6 +29,7 @@ import {
   QuestionnaireNext,
   QuestionnairePrevious,
   QuestionnaireProgress,
+  QuestionnaireSkip,
   QuestionnaireSubmit,
   QuestionnaireTitle,
 } from "@/ui/questionnaire";
@@ -87,13 +88,16 @@ export function QuestionFormCard({ permission, onRespond, isResponding }: Questi
     () => parseQuestionFormQuestions(permission.request.input),
     [permission.request.input],
   );
-  const [respondingAction, setRespondingAction] = useState<"submit" | "dismiss" | null>(null);
+  const isElicitation = permission.request.name === "elicitation";
+  const [respondingAction, setRespondingAction] = useState<"submit" | "dismiss" | "decline" | null>(
+    null,
+  );
   const formRef = useRef<HTMLFormElement>(null);
   const items = useMemo(
     () =>
       (questions ?? []).map((question, index) => ({
         name: questionName(index),
-        required: !(question.allowEmpty && question.options.length === 0),
+        required: !question.allowEmpty,
         choices: question.options.map((option) => ({ value: option.label })),
       })),
     [questions],
@@ -114,10 +118,19 @@ export function QuestionFormCard({ permission, onRespond, isResponding }: Questi
     },
     [isResponding, onRespond, permission.request.input, questions],
   );
+  const handleDecline = useCallback(() => {
+    setRespondingAction("decline");
+    onRespond({ behavior: "deny", message: "Declined by user" });
+  }, [onRespond]);
   const handleDismiss = useCallback(() => {
     if (!questions) return;
     setRespondingAction("dismiss");
-    if (shouldSubmitEmptyOnDismiss(questions) && formRef.current) {
+    if (
+      !isElicitation &&
+      permission.request.provider !== "opencode" &&
+      shouldSubmitEmptyOnDismiss(questions) &&
+      formRef.current
+    ) {
       onRespond({
         behavior: "allow",
         updatedInput: {
@@ -128,7 +141,7 @@ export function QuestionFormCard({ permission, onRespond, isResponding }: Questi
       return;
     }
     onRespond({ behavior: "deny", message: "Dismissed by user" });
-  }, [onRespond, permission.request.input, questions]);
+  }, [isElicitation, onRespond, permission.request.input, permission.request.provider, questions]);
 
   if (!questions) return null;
   const dismissLabel = resolveDismissLabel(questions, t("common.actions.dismiss"));
@@ -147,6 +160,11 @@ export function QuestionFormCard({ permission, onRespond, isResponding }: Questi
             >
               <QuestionnaireTitle data-testid="question-form-current-question">
                 {question.question}
+                {question.allowEmpty ? (
+                  <span className="ml-1 text-muted-foreground">
+                    ({t("message.question.optional")})
+                  </span>
+                ) : null}
               </QuestionnaireTitle>
               <QuestionnaireChoices>
                 {question.options.map((option) => (
@@ -171,12 +189,10 @@ export function QuestionFormCard({ permission, onRespond, isResponding }: Questi
               <QuestionnaireError />
             </QuestionnaireItem>
           ))}
-          <QuestionnaireActions>
-            {/* Dismiss takes the actions row's middle slot, where a Skip button would go. */}
+          <div className="flex flex-wrap justify-end gap-2">
             <Button
               type="button"
               variant="outline"
-              className="col-start-2 row-start-1 justify-self-end"
               onClick={handleDismiss}
               disabled={isResponding}
               data-testid="question-form-dismiss"
@@ -188,6 +204,24 @@ export function QuestionFormCard({ permission, onRespond, isResponding }: Questi
               )}
               {dismissLabel}
             </Button>
+            {isElicitation ? (
+              <Button
+                type="button"
+                variant="ghost"
+                className="justify-self-start"
+                disabled={isResponding}
+                data-testid="question-form-decline"
+                onClick={handleDecline}
+              >
+                {respondingAction === "decline" ? <Spinner data-icon="inline-start" /> : null}
+                {t("message.question.decline")}
+              </Button>
+            ) : null}
+          </div>
+          <QuestionnaireActions>
+            <QuestionnaireSkip disabled={isResponding} data-testid="question-form-skip">
+              {t("message.question.skip")}
+            </QuestionnaireSkip>
             <QuestionnairePrevious />
             <QuestionnaireNext data-testid="question-form-primary-action">
               {t("message.question.next")}
