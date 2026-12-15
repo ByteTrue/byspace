@@ -83,7 +83,7 @@ func (s *ClaudeSession) handleClaudeStreamEventLocked(ev map[string]any) {
 			s.toolArgsByID[callID] = input
 			idx := s.appendItemLocked(sdk.TimelineItem{
 				Type: "tool_call", CallID: callID, Name: name, Status: "running",
-				Detail: sdk.BuildToolCallDetail(name, input, nil),
+				Detail: claudeToolDetail(name, input, nil),
 			})
 			s.toolIndexByID[callID] = idx
 			s.addToolFrameLocked(idx)
@@ -167,7 +167,7 @@ func (s *ClaudeSession) updateClaudeToolInputLocked(callID string, input any) {
 	}
 	s.toolArgsByID[callID] = input
 	item := &s.timeline[idx].Item
-	item.Detail = sdk.BuildToolCallDetail(item.Name, input, nil)
+	item.Detail = claudeToolDetail(item.Name, input, nil)
 	s.addToolFrameLocked(idx)
 }
 

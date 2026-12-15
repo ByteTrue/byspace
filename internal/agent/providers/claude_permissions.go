@@ -2,6 +2,7 @@ package providers
 
 import (
 	"fmt"
+	"maps"
 )
 
 const claudeSteerSupersededPermissionMessage = "The user answered with a message instead of approving. Their message follows."
@@ -71,6 +72,10 @@ func claudePermissionControlPayload(pending, resp map[string]any) map[string]any
 		if updated == nil {
 			updated = map[string]any{}
 		}
+		if pending["kind"] == "question" {
+			input, _ := pending["input"].(map[string]any)
+			updated = claudeQuestionReply(input, updated)
+		}
 		result["updatedInput"] = updated
 	} else {
 		message, _ := resp["message"].(string)
@@ -83,6 +88,28 @@ func claudePermissionControlPayload(pending, resp map[string]any) map[string]any
 		}
 	}
 	return result
+}
+
+// The form keys answers by header (by question for repeated headers). Claude
+// expects the original questions and an answers map keyed by the full question.
+func claudeQuestionReply(input, updated map[string]any) map[string]any {
+	answers, _ := updated["answers"].(map[string]any)
+	questions, _ := input["questions"].([]any)
+	native := make(map[string]any, len(questions))
+	for _, raw := range questions {
+		q, _ := raw.(map[string]any)
+		question, _ := q["question"].(string)
+		header, _ := q["header"].(string)
+		if answer, ok := answers[question]; ok {
+			native[question] = answer
+		} else if answer, ok := answers[header]; ok {
+			native[question] = answer
+		}
+	}
+	reply := make(map[string]any, len(input)+1)
+	maps.Copy(reply, input)
+	reply["answers"] = native
+	return reply
 }
 
 func (s *ClaudeSession) denyClaudePermissionsForSteer() error {
