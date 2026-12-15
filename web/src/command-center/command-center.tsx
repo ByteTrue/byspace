@@ -13,6 +13,7 @@ import { Archive, Check, ChevronRight, Folder, X } from "lucide-react";
 import { useArchivedWorkspaceSearch, type ArchivedWorkspace } from "@/archived-workspaces";
 import { useAggregatedAgents, type AggregatedAgent } from "@/hooks/use-aggregated-agents";
 import { useProjects } from "@/hooks/use-projects";
+import { useIsCompactFormFactor } from "@/constants/layout";
 import { isImeComposingKeyboardEvent } from "@/keyboard/ime";
 import { useKeyboardActionDispatcher } from "@/keyboard/keyboard-action-dispatcher-context";
 import { getHostRuntimeStore, useHosts } from "@/runtime/host-runtime";
@@ -748,6 +749,8 @@ function ResultGroup({
   );
 }
 
+declare const CloseWatcher: new () => EventTarget & { destroy(): void };
+
 export function CommandCenter() {
   const { t } = useTranslation();
   const state = useCommandCenterState();
@@ -767,6 +770,15 @@ export function CommandCenter() {
     [state],
   );
   const { close } = state;
+  const compact = useIsCompactFormFactor();
+  useEffect(() => {
+    // Android Back is a system close request, not a keydown. Let the browser
+    // dismiss the keyboard first, then Search, without adding a history entry.
+    if (!compact || !state.open || typeof CloseWatcher === "undefined") return;
+    const watcher = new CloseWatcher();
+    watcher.addEventListener("close", close);
+    return () => watcher.destroy();
+  }, [close, compact, state.open]);
   const handleOpenChange = useCallback(
     (open: boolean) => {
       if (!open) close();
@@ -799,7 +811,11 @@ export function CommandCenter() {
       onOpenChange={handleOpenChange}
       title={placeholder}
       description={placeholder}
-      className="sm:max-w-2xl"
+      className={
+        compact
+          ? "top-[calc(env(safe-area-inset-top)+1rem)] max-h-[calc(100%-env(safe-area-inset-top)-env(safe-area-inset-bottom)-2rem)] grid-rows-[minmax(0,1fr)]"
+          : "sm:max-w-2xl"
+      }
     >
       <Command
         shouldFilter={false}
