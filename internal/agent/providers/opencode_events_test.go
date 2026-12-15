@@ -19,7 +19,7 @@ func newOpenCodeEventFixture() *OpenCodeSession {
 		sessionID: "session-1", activeTurnID: "turn-1", status: "running",
 		partTypes: map[string]string{}, messageRoles: map[string]string{},
 		materializedText: map[string]string{}, closedParts: map[string]bool{},
-		toolIndexByID: map[string]int{}, pendingPermissions: map[string]map[string]any{},
+		toolIndexByID: map[string]int{}, pendingPermissions: map[string]*openCodePending{},
 		eventSubscribers: map[int]func(map[string]any){}, eventTimelineIndex: -1,
 	}
 }
@@ -205,7 +205,7 @@ func TestOpenCodeQuestionRoundTrip(t *testing.T) {
 			map[string]any{"header": "Choice", "question": "Pick again"},
 		},
 	}))
-	request := s.pendingPermissions["q-1"]
+	request := s.PendingPermissions()[0]
 	if request["kind"] != "question" {
 		t.Fatalf("request = %#v", request)
 	}

@@ -24,7 +24,11 @@ type openCodeProjection struct {
 }
 
 func (s *OpenCodeSession) readV2State(ctx context.Context, path string, out any) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.baseURL+"/api/session/"+path, nil)
+	return s.readV2Session(ctx, "/"+path, out)
+}
+
+func (s *OpenCodeSession) readV2Session(ctx context.Context, suffix string, out any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.baseURL+"/api/session"+suffix, nil)
 	if err != nil {
 		return err
 	}
