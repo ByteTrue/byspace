@@ -2123,6 +2123,49 @@ describe("processTimelineResponse", () => {
     ]);
   });
 
+  it("advances a live thought's cursor when reconnect fills in the rest of its reasoning", () => {
+    const live = processAgentStreamEvents({
+      events: [
+        makeStreamReducerEvent(makeTimelineEvent("Th", "reasoning"), 385),
+        makeStreamReducerEvent(makeTimelineEvent("i", "reasoning"), 386),
+      ],
+      currentTail: [],
+      currentHead: [],
+      currentCursor: { epoch: "epoch-1", startSeq: 1, endSeq: 384 },
+    });
+
+    const result = processTimelineResponse({
+      ...baseTimelineInput,
+      currentTail: live.tail,
+      currentHead: live.head,
+      currentCursor: live.cursor ?? undefined,
+      payload: {
+        ...baseTimelineInput.payload,
+        direction: "after",
+        window: { minSeq: 1, maxSeq: 404, nextSeq: 405 },
+        startCursor: { seq: 387 },
+        endCursor: { seq: 404 },
+        entries: [
+          {
+            ...makeTimelineEntry(385, "Thinking", "reasoning", 403),
+            item: { type: "reasoning", text: "Thinking", durationMs: 333 },
+          },
+          makeTimelineEntry(404, "Answer"),
+        ],
+      },
+    });
+
+    expect([...result.tail, ...result.head]).toMatchObject([
+      {
+        kind: "thought",
+        text: "Thinking",
+        durationMs: 333,
+        timelineCursor: { epoch: "epoch-1", seq: 403 },
+      },
+      { kind: "assistant_message", text: "Answer" },
+    ]);
+  });
+
   it("does not replay a reasoning prefix when catch-up completes an earlier tool call", () => {
     const live = processAgentStreamEvents({
       events: [
