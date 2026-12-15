@@ -277,10 +277,16 @@ func (r *TunnelReconnector) clientURL() (string, error) {
 	return u.String(), nil
 }
 
+type relaySocket interface {
+	Read(context.Context) (websocket.MessageType, []byte, error)
+	Write(context.Context, websocket.MessageType, []byte) error
+	Close(websocket.StatusCode, string) error
+}
+
 // relayTransport adapts a websocket to e2ee.Transport.
 type relayTransport struct {
 	ctx context.Context
-	ws  *websocket.Conn
+	ws  relaySocket
 }
 
 func (t *relayTransport) SendText(text string) error {
@@ -303,11 +309,12 @@ type relayPeer struct {
 	ping    func(context.Context) error
 	session *e2ee.ClientSession
 
-	frames chan Frame
-	done   chan struct{}
-	once   sync.Once
-	err    error
-	logf   func(string, ...any)
+	frameMu sync.Mutex
+	frames  chan Frame
+	done    chan struct{}
+	once    sync.Once
+	err     error
+	logf    func(string, ...any)
 }
 
 // readLoop decrypts inbound frames and delivers them.
@@ -347,12 +354,29 @@ func (p *relayPeer) readLoop() {
 				p.logf("tunnel: peer sent a frame that is not a tunnel frame")
 				continue
 			}
-			select {
-			case p.frames <- frame:
-			case <-p.done:
+			if !p.deliver(frame) {
 				return
 			}
 		}
+	}
+}
+
+// A socket read can complete after finish has closed frames. Check done under the
+// same lock as close so a late frame never enters the select with a closed send.
+func (p *relayPeer) deliver(frame Frame) bool {
+	p.frameMu.Lock()
+	defer p.frameMu.Unlock()
+	select {
+	case <-p.done:
+		return false
+	default:
+	}
+
+	select {
+	case p.frames <- frame:
+		return true
+	case <-p.done:
+		return false
 	}
 }
 
@@ -409,8 +433,11 @@ func (p *relayPeer) finish(err error) {
 		if err != nil && !errors.Is(err, context.Canceled) {
 			p.err = err
 		}
-		close(p.frames)
+		// Wake a delivery blocked on a full buffer before waiting for its lock.
 		close(p.done)
+		p.frameMu.Lock()
+		close(p.frames)
+		p.frameMu.Unlock()
 	})
 }
 
