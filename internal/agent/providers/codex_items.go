@@ -175,6 +175,24 @@ func codexToolProjection(item map[string]any) (string, map[string]any) {
 	return "", nil
 }
 
+// item/completed ends the call even when Codex declined it without an error or output.
+func codexToolOutcome(item map[string]any) (string, any) {
+	if message, _ := item["error"].(string); message != "" {
+		return "failed", message
+	}
+	switch item["status"] {
+	case "declined":
+		return "failed", "Permission denied"
+	case "failed":
+		if message := codexItemText(item); message != "" {
+			return "failed", message
+		}
+		return "failed", item["error"]
+	default:
+		return "completed", nil
+	}
+}
+
 func (s *CodexSession) completeCodexItemLocked(item map[string]any) []map[string]any {
 	itemType, _ := item["type"].(string)
 	itemType = normalizeCodexItemType(itemType)
@@ -233,10 +251,6 @@ func (s *CodexSession) completeCodexItemLocked(item map[string]any) []map[string
 	case "webSearch":
 		output = item["action"]
 	}
-	status := "completed"
-	if errText, _ := item["error"].(string); errText != "" {
-		status = "failed"
-	}
 	index, exists := s.toolIndexByID[itemID]
 	if !exists {
 		index = s.appendItemLocked(sdk.TimelineItem{Type: "tool_call", CallID: itemID, Name: name, Detail: sdk.BuildToolCallDetail(name, input, nil)})
@@ -244,12 +258,8 @@ func (s *CodexSession) completeCodexItemLocked(item map[string]any) []map[string
 	}
 	visible := s.sentItemLocked(index)
 	s.timeline[index].Item.Name = name
-	s.timeline[index].Item.Status = status
+	s.timeline[index].Item.Status, s.timeline[index].Item.Error = codexToolOutcome(item)
 	s.timeline[index].Item.Detail = sdk.BuildToolCallDetail(name, input, output)
-	if status == "failed" {
-		message := codexItemText(item)
-		s.timeline[index].Item.Error = &message
-	}
 	events := []map[string]any{}
 	s.frames.AddToolCall(index, s.timeline[index].Item, s.activeTurnID, visible)
 	events = append(events, s.flushFramesLocked()...)
@@ -515,10 +525,6 @@ func (s *CodexSession) routeCodexSubagentLocked(method string, params map[string
 		item, _ := params["item"].(map[string]any)
 		name, input := codexToolProjection(item)
 		if name != "" {
-			status := "running"
-			if method == "item/completed" {
-				status = "completed"
-			}
 			callID, _ := item["id"].(string)
 			found := -1
 			for index := range entries {
@@ -528,10 +534,13 @@ func (s *CodexSession) routeCodexSubagentLocked(method string, params map[string
 				}
 			}
 			if found < 0 {
-				appendItem(sdk.TimelineItem{Type: "tool_call", CallID: callID, Name: name, Status: status, Detail: sdk.BuildToolCallDetail(name, input, codexItemText(item))})
-			} else {
-				entries[found].Item.Status = status
-				entries[found].Item.Detail = sdk.BuildToolCallDetail(name, input, codexItemText(item))
+				found = len(entries)
+				appendItem(sdk.TimelineItem{Type: "tool_call", CallID: callID, Name: name, Status: "running"})
+			}
+			tool := &entries[found].Item
+			tool.Detail = sdk.BuildToolCallDetail(name, input, codexItemText(item))
+			if method == "item/completed" {
+				tool.Status, tool.Error = codexToolOutcome(item)
 			}
 		} else if itemType, _ := item["type"].(string); itemType == "userMessage" {
 			text := codexItemText(item)
