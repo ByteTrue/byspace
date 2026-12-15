@@ -1759,7 +1759,8 @@ export class HostRuntimeStore {
     const directory = new DirectorySync(
       newServerId,
       {
-        onAgentStoppedRunning: (agentId) => this.drainQueuedAgentMessage(newServerId, agentId),
+        onAgentStoppedRunning: (agentId) =>
+          this.drainQueuedAgentMessage(newServerId, agentId, "turn-closed"),
         markAgentLoading: () => controller.markAgentDirectorySyncLoading(),
         markAgentReady: () => controller.markAgentDirectorySyncReady(),
         markAgentError: (error) => controller.markAgentDirectorySyncError(error),
@@ -2330,7 +2331,8 @@ export class HostRuntimeStore {
       const directory = new DirectorySync(
         host.serverId,
         {
-          onAgentStoppedRunning: (agentId) => this.drainQueuedAgentMessage(host.serverId, agentId),
+          onAgentStoppedRunning: (agentId) =>
+            this.drainQueuedAgentMessage(host.serverId, agentId, "turn-closed"),
           markAgentLoading: () => controller.markAgentDirectorySyncLoading(),
           markAgentReady: () => controller.markAgentDirectorySyncReady(),
           markAgentError: (error) => controller.markAgentDirectorySyncError(error),
@@ -2435,7 +2437,11 @@ export class HostRuntimeStore {
     }
   }
 
-  drainQueuedAgentMessage(serverId: string, agentId: string): void {
+  drainQueuedAgentMessage(
+    serverId: string,
+    agentId: string,
+    source: "snapshot" | "turn-closed" = "snapshot",
+  ): void {
     const drainKey = `${serverId}:${agentId}`;
     if (this.queuedAgentDrainInFlight.has(drainKey)) return;
     const store = useSessionStore.getState();
@@ -2450,7 +2456,7 @@ export class HostRuntimeStore {
     if (
       agent &&
       (agent.turn.phase === "open" ||
-        agent.status === "running" ||
+        (source === "snapshot" && agent.status === "running") ||
         agent.archivedAt ||
         agent.pendingPermissions.length)
     )

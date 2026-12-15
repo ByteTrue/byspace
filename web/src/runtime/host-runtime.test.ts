@@ -2947,7 +2947,7 @@ describe("HostRuntimeStore", () => {
     useSessionStore.getState().clearSession(host.serverId);
   });
 
-  it("does not drain a restored queue from a running agent without an active turn", () => {
+  it("waits for a live turn to close before draining under stale running status", async () => {
     const host = makeHost({ serverId: "srv_guarded_queue_drain" });
     const fakeConnection = new FakeDaemonConnection();
     const store = new HostRuntimeStore({
@@ -2983,6 +2983,13 @@ describe("HostRuntimeStore", () => {
       useSessionStore.getState().sessions[host.serverId]?.queuedMessages.get("agent"),
     ).toHaveLength(1);
     expect(fakeConnection.sentAgentMessages).toHaveLength(0);
+    // The turn close precedes the directory status update and cancel acknowledgement.
+    store.drainQueuedAgentMessage(host.serverId, "agent", "turn-closed");
+    expect(
+      useSessionStore.getState().sessions[host.serverId]?.queuedMessages.get("agent"),
+    ).toHaveLength(0);
+    await fakeConnection.waitForSentMessages(1);
+    expect(fakeConnection.sentAgentMessages).toHaveLength(1);
     useSessionStore.getState().clearSession(host.serverId);
   });
 

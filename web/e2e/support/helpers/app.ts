@@ -358,17 +358,23 @@ export const selectModel = async (page: Page, model: string) => {
   const searchInput = page.getByRole("textbox", { name: /search model/i });
   await expect(searchInput).toBeVisible({ timeout: 10000 });
 
-  // Type to search/filter models
-  await searchInput.fill(normalizedModel);
+  // Stream IDs differ from their visible labels. Enter can confirm a stale
+  // result before the filtered options have rendered.
+  const streamLabel = normalizedModel === "one-minute-stream" ? "One minute stream" : null;
+  await searchInput.fill(streamLabel ?? normalizedModel);
 
   const desktopPicker = page.getByTestId("combobox-desktop-container");
   const dialog = page.getByRole("dialog");
   const picker = (await desktopPicker.isVisible().catch(() => false)) ? desktopPicker : dialog;
   const exactOption = picker
-    .getByText(new RegExp(`^${escapeRegex(normalizedModel)}$`, "i"))
+    .getByText(new RegExp(`^${escapeRegex(streamLabel ?? normalizedModel)}$`, "i"))
     .first();
-  const exactVisible = await exactOption.isVisible().catch(() => false);
-  if (exactVisible) {
+  if (streamLabel) {
+    await exactOption.click();
+    await expect(
+      page.getByRole("button", { name: `Select model (${streamLabel})`, exact: true }).first(),
+    ).toBeVisible();
+  } else if (await exactOption.isVisible().catch(() => false)) {
     await exactOption.click({ force: true });
   } else {
     // Modern labels include version suffixes (for example "Haiku 4.5"), so
