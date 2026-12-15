@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -71,7 +72,6 @@ type ClaudeSession struct {
 	commandsReady      chan struct{}
 	controlCounter     int
 	pendingControls    map[string]chan claudeControlResult
-	messageCounter     int
 	queuedMessages     map[string]bool
 	mainMessageID      string
 	frames             *sdk.StreamFrames
@@ -95,7 +95,20 @@ type ClaudeSession struct {
 	interruptedTurn    int
 }
 
-// StartClaudeSession launches a Claude Code stream-json subprocess.
+// A persisted transcript supplies the local history, but only --resume tells the
+// CLI to continue it. Arbitrary JSONL exports are not native session identifiers.
+var claudeTranscriptName = regexp.MustCompile(`(?i)^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$`)
+
+func claudeResumeID(handle string) string {
+	if !strings.HasSuffix(handle, ".jsonl") {
+		return handle
+	}
+	if match := claudeTranscriptName.FindStringSubmatch(filepath.Base(handle)); match != nil {
+		return match[1]
+	}
+	return ""
+}
+
 // claudeLaunchArgs builds the flags a Claude CLI session starts with.
 //
 // Split out so the mapping is testable without spawning a process: every one of these flags is the
@@ -115,8 +128,8 @@ func claudeLaunchArgs(cfg LaunchConfig) []string {
 	if cfg.ModeID != "" {
 		args = append(args, "--permission-mode", cfg.ModeID)
 	}
-	if cfg.SessionHandle != "" && !strings.HasSuffix(cfg.SessionHandle, ".jsonl") {
-		args = append(args, "--resume", cfg.SessionHandle)
+	if id := claudeResumeID(cfg.SessionHandle); id != "" {
+		args = append(args, "--resume", id)
 	}
 	// The daemon's system prompt and the agent's thinking level only exist as launch flags on the
 	// CLI. Without them the host-wide prompt and the thinking picker did nothing for Claude while
@@ -218,6 +231,7 @@ func providerDisallowedTools(providerConfig map[string]any) []string {
 	return rules
 }
 
+// StartClaudeSession launches a Claude Code stream-json subprocess.
 func StartClaudeSession(cfg LaunchConfig, cmdOverride string) (*ClaudeSession, error) {
 	bin := strings.TrimSpace(cmdOverride)
 	if bin == "" {
@@ -246,6 +260,7 @@ func StartClaudeSession(cfg LaunchConfig, cmdOverride string) (*ClaudeSession, e
 	}
 	s := &ClaudeSession{
 		proc:               proc,
+		sessionID:          claudeResumeID(cfg.SessionHandle),
 		status:             "idle",
 		model:              cfg.Model,
 		modeID:             cfg.ModeID,
@@ -811,8 +826,8 @@ func (s *ClaudeSession) ActiveTurn() (string, string) {
 func (s *ClaudeSession) Prompt(_ context.Context, message string, images []sdk.ImageContent) error {
 	s.mu.Lock()
 	s.turnCounter++
-	s.messageCounter++
-	providerMessageID := fmt.Sprintf("byspace-message-%d", s.messageCounter)
+	// The CLI deduplicates against the entire resumed transcript, not this process.
+	providerMessageID := newClaudeSessionID()
 	// The optimistic identity comes back on this row so the app can reconcile the bubble it rendered
 	// optimistically instead of leaving a duplicate, and can settle the pending submission.
 	optimisticMsgID := takeOptimisticMessageID(&s.nextOptimisticMessageID)
@@ -856,8 +871,7 @@ func (s *ClaudeSession) Steer(_ context.Context, message string, images []sdk.Im
 		s.mu.Unlock()
 		return errors.New("claude steering requires an active turn")
 	}
-	s.messageCounter++
-	providerMessageID := fmt.Sprintf("byspace-steer-%d", s.messageCounter)
+	providerMessageID := newClaudeSessionID()
 	optimisticMsgID := takeOptimisticMessageID(&s.nextOptimisticMessageID)
 	s.providerMessageIDs[optimisticMsgID] = providerMessageID
 	s.queuedMessages[providerMessageID] = true

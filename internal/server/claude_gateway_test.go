@@ -2,12 +2,67 @@ package server
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
 	"github.com/ByteTrue/byspace/internal/store"
 )
+
+// Claude only announces a session after the first prompt. The startup state is empty,
+// so even a rejected first turn needs a persistence sync before the server shuts down.
+type gatewayFailureSession struct {
+	*idleStubSession
+	state sdk.SessionState
+}
+
+func (s *gatewayFailureSession) GetState(context.Context) (*sdk.SessionState, error) {
+	state := s.state
+	return &state, nil
+}
+
+func TestClaudeFirstFailureSurvivesColdLoad(t *testing.T) {
+	home := t.TempDir()
+	const id = "agt_gateway_failure"
+	const nativeID = "232d675c-73da-447b-812e-456e1f2a8235"
+	cwd := t.TempDir()
+	transcript := filepath.Join(cwd, nativeID+".jsonl")
+	if err := os.WriteFile(transcript, []byte(`{"type":"user","message":{"content":"hello"}}
+{"type":"assistant","error":"model_not_found","message":{"model":"<synthetic>","content":[{"type":"text","text":"Model not found"}]}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Run("first turn", func(t *testing.T) {
+		srv := newIsolatedTestServer(t, home)
+		rec := coldAgent(t, srv, id, "claude")
+		rec.Cwd = cwd
+		session := &gatewayFailureSession{idleStubSession: &idleStubSession{}}
+		srv.startProviderSession = func(providers.LaunchConfig) (providers.ManagedSession, error) { return session, nil }
+		if _, err := srv.startOrGetPiAgent(rec); err != nil {
+			t.Fatal(err)
+		}
+		srv.agentPersistence.Wait()
+		session.state = sdk.SessionState{SessionID: nativeID, SessionFile: transcript}
+		session.emit(map[string]any{"type": "byspace_turn_failed", "error": "Model not found"})
+		if items := session.appendedItems(); len(items) != 1 || items[0].Text != "[System Error] Model not found" {
+			t.Fatalf("live failure: %+v", items)
+		}
+	})
+	srv := newIsolatedTestServer(t, home)
+	srv.startProviderSession = func(cfg providers.LaunchConfig) (providers.ManagedSession, error) {
+		path := providers.FindClaudeTranscript(cfg.SessionHandle, cfg.Cwd, cwd)
+		if path != transcript {
+			t.Fatalf("cold handle %q did not reopen the failed conversation", cfg.SessionHandle)
+		}
+		rows, err := providers.LoadClaudeTimelineFromJSONL(path)
+		return &idleStubSession{timeline: rows}, err
+	}
+	history, err := srv.historyForRead(id)
+	if err != nil || history.record.LastStatus != "error" || len(history.rows) != 2 || history.rows[1].Item.Text != "[System Error] Model not found" {
+		t.Fatalf("cold failure: %+v, %v", history, err)
+	}
+}
 
 type gatewayModelSession struct {
 	*idleStubSession

@@ -3,6 +3,7 @@ package providers
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
@@ -66,6 +67,19 @@ func TestClaudeTranscriptRestoresSyntheticFailureOnce(t *testing.T) {
 	entries, err := LoadClaudeTimelineFromJSONL(path)
 	if err != nil || len(entries) != 3 || entries[1].Item.Text != "[System Error] Model not found" || entries[2].Item.Text != "OK" {
 		t.Fatalf("replay = %+v, %v", entries, err)
+	}
+}
+
+func TestClaudeResumeNativeTranscriptByID(t *testing.T) {
+	id := newClaudeSessionID()
+	for _, handle := range []string{id, filepath.Join(t.TempDir(), id+".jsonl")} {
+		args := claudeLaunchArgs(LaunchConfig{SessionHandle: handle})
+		if !strings.Contains(strings.Join(args, "\x00"), "--resume\x00"+id) {
+			t.Errorf("handle %q: CLI must resume the same session, got %v", handle, args)
+		}
+	}
+	if args := claudeLaunchArgs(LaunchConfig{SessionHandle: "export.jsonl"}); strings.Contains(strings.Join(args, " "), "--resume") {
+		t.Errorf("arbitrary export passed to --resume: %v", args)
 	}
 }
 

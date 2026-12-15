@@ -63,9 +63,9 @@ agent cannot rename itself through `env`.
 asked for a JSON object and got prose would parse garbage.
 
 A mode is a launch flag on the Claude CLI, so Claude cannot change mode mid-session; Codex, OpenCode
-and ACP apply it on the next turn. Claude and Pi read model and thinking once at launch: Pi has RPC
-setters and applies them, Claude refuses the change and says to restart the agent rather than recording
-a value the process does not use. Codex carries `plan_mode` and the system prompt the same way, in
+and ACP apply it on the next turn. Claude and Pi can switch models and supported thinking levels
+through their control channels. Wait for the provider to accept the change before saving it: a Claude
+gateway can reject a model during validation. Codex carries `plan_mode` and the system prompt the same way, in
 `collaborationMode.settings.developer_instructions`.
 
 ## Provider-native session options
@@ -101,9 +101,11 @@ First-party model metadata lives in `internal/agent/providers/claudemodels.go`. 
 a Claude model, update that manifest only; the model picker thinking options and Claude-specific feature
 gates are derived from it. Do not add model-specific Claude capability lists in feature code.
 
-Claude's catalog also includes every model named in the user's Claude Code `settings.json`:
-`modelPicker.options`, `model`, and `env.ANTHROPIC_*_MODEL`. That is how third-party gateways (Z.AI, a
-local router) are selected, and why the daemon must not ship only the Anthropic manifest.
+For gateway pickers and profile-specific settings, see [Claude model discovery](custom-providers.md#claude-settingsjson-model-discovery).
+
+Verify native resume by sending the next prompt, not just by checking that history is visible. Claude
+can replay JSONL locally while the CLI starts a fresh session. It also deduplicates input UUIDs across
+processes: reusing one can produce a completed command with no model request or turn result.
 
 ### Pi
 

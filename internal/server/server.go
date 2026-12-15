@@ -4208,6 +4208,11 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 			_ = s.store.UpsertAgent(recFailedCopy)
 			s.markAgentAttention(recFailedCopy.ID, AttentionReasonError, nowStr)
 			recFailedCopy = mp.recordSnapshot()
+			// The first prompt can both establish a native session and fail. Startup
+			// persistence may have seen no handle, and no completion follows a failure.
+			if nativeSessionHandle(recFailedCopy) == "" {
+				s.startAgentPersistenceSync(mp)
+			}
 			s.broadcastSessionMsg("agent_stream", map[string]any{
 				"agentId":   rec.ID,
 				"provider":  rec.Provider,

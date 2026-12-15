@@ -397,8 +397,9 @@ entries without redeclaring the whole list:
 
 ### Claude settings.json model discovery
 
-The built-in `claude` provider appends concrete model IDs from `~/.claude/settings.json` (or
-`$CLAUDE_CONFIG_DIR/settings.json`) to its first-party list, in picker order: `modelPicker.options`
+The built-in `claude` provider and profiles extending it use the profile's `CLAUDE_CONFIG_DIR` and
+`ANTHROPIC_BASE_URL` when set. By default, discovery reads `~/.claude/settings.json` (or
+`$CLAUDE_CONFIG_DIR/settings.json`) and appends concrete IDs in picker order: `modelPicker.options`
 first, then the top-level `model`, then these `env` keys — `ANTHROPIC_MODEL`,
 `ANTHROPIC_SMALL_FAST_MODEL`, `ANTHROPIC_DEFAULT_FABLE_MODEL`, `ANTHROPIC_DEFAULT_OPUS_MODEL`,
 `ANTHROPIC_DEFAULT_SONNET_MODEL`, `ANTHROPIC_DEFAULT_HAIKU_MODEL`.
