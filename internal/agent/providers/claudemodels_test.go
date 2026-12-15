@@ -169,6 +169,7 @@ func TestProviderFeaturesForFiltersFastMode(t *testing.T) {
 // Claude Code is an Anthropic-compatible client: a gateway's models live in the user's own
 // settings.json. The picker has to offer the same ids the CLI would accept.
 func TestClaudeModelsIncludeSettingsModels(t *testing.T) {
+	t.Setenv("ANTHROPIC_BASE_URL", "")
 	dir := t.TempDir()
 	settings := `{
 		"model": "opus",

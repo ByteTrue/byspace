@@ -88,7 +88,7 @@ func (s *Server) handleSetAgentModel(ctx context.Context, sink frameSink, raw js
 	var applyErr error
 	if req.ModelID != nil && strings.TrimSpace(*req.ModelID) != "" {
 		current := mp.recordSnapshot()
-		prov, mod, resolveErr := providers.ResolveModelIdentity(current.Provider, *req.ModelID, providerOptionsOf(current))
+		prov, mod, resolveErr := s.resolveAgentModel(current, *req.ModelID)
 		if resolveErr != nil {
 			applyErr = resolveErr
 		} else if _, err := mp.session.SetModel(ctx, prov, mod); err != nil {
@@ -290,8 +290,10 @@ func (s *Server) handleAgentConfigApply(ctx context.Context, sink frameSink, raw
 	// of reporting success for a change the process never received.
 	var applyErr error
 	if req.Config.ModelID != nil && strings.TrimSpace(*req.Config.ModelID) != "" {
-		prov, mod := pi.SplitModelID(*req.Config.ModelID)
-		if _, err := mp.session.SetModel(ctx, prov, mod); err != nil {
+		prov, mod, resolveErr := s.resolveAgentModel(mp.recordSnapshot(), *req.Config.ModelID)
+		if resolveErr != nil {
+			applyErr = resolveErr
+		} else if _, err := mp.session.SetModel(ctx, prov, mod); err != nil {
 			applyErr = err
 		}
 	}
@@ -612,13 +614,15 @@ func (s *Server) listDraftCommands(ctx context.Context, draft map[string]any) ([
 	}
 
 	providerOptions := draftMap(draft, "providerOptions")
-	modelProvider, modelID, err := providers.ResolveModelIdentity(provider, model, providerOptions)
+	providerConfig := s.providerConfigFor(provider)
+	spec := providers.ResolveProviderSpecWithConfig(provider, providerConfig)
+	modelProvider, modelID, err := spec.ResolveModelIdentity(model, providerOptions)
 	if err != nil {
 		return []sdk.SlashCommand{}, err.Error()
 	}
 	launch := providers.LaunchConfig{
 		Provider:         provider,
-		ProviderConfig:   s.providerConfigFor(provider),
+		ProviderConfig:   providerConfig,
 		Cwd:              cwd,
 		Model:            modelID,
 		ModelProvider:    modelProvider,

@@ -130,6 +130,11 @@ func (s *Server) providerConfigFor(providerID string) map[string]any {
 	return entry
 }
 
+func (s *Server) resolveAgentModel(rec store.AgentRecord, model string) (string, string, error) {
+	spec := providers.ResolveProviderSpecWithConfig(rec.Provider, s.providerConfigFor(rec.Provider))
+	return spec.ResolveModelIdentity(model, providerOptionsOf(rec))
+}
+
 func (s *Server) cachedProviderCatalog(cwd string) *providerCatalog {
 	s.loadProviderCatalogCache()
 	s.providerCatalogMu.Lock()

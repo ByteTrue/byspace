@@ -391,6 +391,13 @@ func (s *ClaudeSession) handleRawEvent(ev map[string]any) {
 			}
 			break
 		}
+		// Claude echoes an API failure as synthetic prose before the terminal result.
+		// The result already creates a durable system error row.
+		if msg, ok := ev["message"].(map[string]any); ok && msg["model"] == "<synthetic>" {
+			if code, _ := ev["error"].(string); code != "" {
+				break
+			}
+		}
 		// Only the main conversation feeds the context ring: a subagent reports its own usage, and
 		// letting it through replaced the parent's numbers with a fraction of them.
 		s.interruptedTurn = 0

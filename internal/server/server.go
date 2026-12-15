@@ -3843,7 +3843,9 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 	}
 	sessionPath = nativeSessionHandle(rec)
 
-	modelProvider, modelID, modelErr := providers.ResolveModelIdentity(rec.Provider, model, providerOptionsOf(rec))
+	providerConfig := s.providerConfigFor(rec.Provider)
+	spec := providers.ResolveProviderSpecWithConfig(rec.Provider, providerConfig)
+	modelProvider, modelID, modelErr := spec.ResolveModelIdentity(model, providerOptionsOf(rec))
 	if modelErr != nil {
 		return nil, modelErr
 	}
@@ -3866,7 +3868,7 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 	}
 	sess, err := s.startProviderSession(providers.LaunchConfig{
 		Provider:         rec.Provider,
-		ProviderConfig:   s.providerConfigFor(rec.Provider),
+		ProviderConfig:   providerConfig,
 		CommandOverride:  cmdOverride,
 		Cwd:              rec.Cwd,
 		Model:            modelID,

@@ -157,13 +157,3 @@ func DefaultFallbackModels() []CatalogModel {
 		},
 	}
 }
-
-// SplitModelID splits a combined "provider/modelId" string into its two parts.
-// If no slash is present, provider defaults to "anthropic".
-func SplitModelID(combined string) (provider, modelID string) {
-	trimmed := strings.TrimSpace(combined)
-	if p, m, ok := strings.Cut(trimmed, "/"); ok && p != "" && m != "" {
-		return p, m
-	}
-	return "anthropic", trimmed
-}

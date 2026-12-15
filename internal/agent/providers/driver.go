@@ -298,7 +298,12 @@ func BuildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 		models := spec.Models
 		if enabled && avail {
 			status = "ready"
-			if discoverCatalog != nil {
+			if spec.ID == "claude" {
+				// Settings are local: even the initial snapshot must not select an unavailable default.
+				models = ClaudeModelsWithSettings()
+				override, _ := customProviders[spec.ID].(map[string]any)
+				models = MergeProviderModels(spec.ID, override, models)
+			} else if discoverCatalog != nil {
 				if discovered := discoverCatalog(spec.ID); len(discovered.Models) > 0 {
 					models = discovered.Models
 				}
