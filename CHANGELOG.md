@@ -1,5 +1,40 @@
 # Changelog
 
+## 0.36.0 - 2026-12-15
+
+### Added
+
+- Added Heartbeat management to Agent conversations
+- Added experimental ACP presets for Antigravity and Muse
+- Added Git actions to Command Center
+- Added recent projects to New workspace on phones
+- Added retry and discard actions for individual failed messages
+- Added a retry action for individual workspace panes that fail to render
+
+### Improved
+
+- Reduced spacing between Markdown blocks and tool calls in chat
+- Reused unchanged image previews instead of transferring the same image again
+- Kept partial Command Center results available while other hosts reconnect
+- Restored the most recently visited tab after moving a tab to another pane
+- Preserved newer message drafts when an earlier send completes
+- Added confirmation before discarding unsaved Agent Profile edits
+- Updated model and reasoning choices when an ACP agent changes its options
+
+### Fixed
+
+- Fixed older chat history failing to load across overlapping tool calls
+- Fixed missing tool calls and replies after reconnecting to an active conversation
+- Fixed local image previews failing on Windows
+- Fixed host settings disappearing when Chief configuration fields were cleared
+- Fixed answers overwriting each other when questions shared a title
+- Fixed Command Center running an action when confirming Chinese input
+- Fixed failed interrupts being reported as successful cancellations
+- Fixed Pi reporting a turn as complete before queued work finished
+- Fixed late Claude or OpenCode results ending a newer turn
+- Fixed Codex remaining busy after rejecting a new turn
+- Fixed ACP permission requests remaining open after a tool finished
+
 ## 0.35.1 - 2026-12-13
 
 ### Fixed
