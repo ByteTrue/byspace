@@ -314,6 +314,46 @@ func TestDaemonUpdateInstallRefusesAnOlderRelease(t *testing.T) {
 	}
 }
 
+func TestDaemonUpdateOnlyOffersAndInstallsReleasesNewerThanThePendingInstall(t *testing.T) {
+	startUpdateFeed(t, "0.38.0", []byte("binary-0.38.0"))
+	srv, executable := newUpdateTestDaemon(t, "0.36.0")
+	ctx, ws := dialUpdateSession(t, srv)
+
+	first, _ := requestUpdate(t, ctx, ws, "daemon.update.install.request", "daemon.update.install.response", "req_first")
+	if first["installed"] != true {
+		t.Fatalf("initial install failed: %+v", first)
+	}
+
+	startUpdateFeed(t, "0.37.0", []byte("binary-0.37.0"))
+	check, _ := requestUpdate(t, ctx, ws, "daemon.update.check.request", "daemon.update.check.response", "req_check")
+	if state := updateStateOf(t, check); state["latestVersion"] != "0.37.0" || state["updateAvailable"] != false {
+		t.Errorf("a stale release was offered as an update: %+v", state)
+	}
+	older, _ := requestUpdate(t, ctx, ws, "daemon.update.install.request", "daemon.update.install.response", "req_older")
+	if older["installed"] != false || older["refusal"] != "not_newer" {
+		t.Errorf("a downgrade was not refused: %+v", older)
+	}
+	if state := updateStateOf(t, older); state["installedVersion"] != "0.38.0" || state["pendingRestart"] != true {
+		t.Errorf("the pending install changed: %+v", state)
+	}
+	if body := executableContents(t, executable); body != "binary-0.38.0" {
+		t.Errorf("a downgrade replaced the executable with %q", body)
+	}
+
+	startUpdateFeed(t, "0.39.0", []byte("binary-0.39.0"))
+	check, _ = requestUpdate(t, ctx, ws, "daemon.update.check.request", "daemon.update.check.response", "req_check_newer")
+	if state := updateStateOf(t, check); state["latestVersion"] != "0.39.0" || state["updateAvailable"] != true {
+		t.Fatalf("a newer release was not offered: %+v", state)
+	}
+	newer, _ := requestUpdate(t, ctx, ws, "daemon.update.install.request", "daemon.update.install.response", "req_newer")
+	if state := updateStateOf(t, newer); newer["installed"] != true || state["installedVersion"] != "0.39.0" || state["pendingRestart"] != true {
+		t.Fatalf("the newer release did not supersede the pending install: %+v", newer)
+	}
+	if body := executableContents(t, executable); body != "binary-0.39.0" {
+		t.Fatalf("the newer install left the executable at %q", body)
+	}
+}
+
 func TestDaemonUpdateInstallRefusesASourceBuild(t *testing.T) {
 	startUpdateFeed(t, "0.20.3", []byte("new-binary"))
 	srv, executable := newUpdateTestDaemon(t, "0.20.2-3-gabc123")
