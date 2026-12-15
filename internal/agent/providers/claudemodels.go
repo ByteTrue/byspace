@@ -1,6 +1,8 @@
 package providers
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net/url"
 	"os"
@@ -140,6 +142,18 @@ func ClaudeManifestModels() []sdk.CatalogModel {
 		}
 	}
 	return out
+}
+
+// ClaudeSettingsFingerprint identifies the settings file that controls Claude's model picker.
+// The digest lets provider catalog caches notice a local settings change without persisting the
+// settings contents or any credentials in the cache.
+func ClaudeSettingsFingerprint() string {
+	raw, err := os.ReadFile(filepath.Join(claudeConfigDir(), "settings.json"))
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
 }
 
 // ClaudeModelsWithSettings uses an explicit gateway picker instead of guessing that

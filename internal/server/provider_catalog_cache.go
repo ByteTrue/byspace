@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"github.com/ByteTrue/byspace/internal/home"
 )
 
@@ -32,7 +33,16 @@ func providerCatalogCachePath(homeDir string) string {
 }
 
 func providerCatalogConfigHash(cfg map[string]any) string {
-	encoded, _ := json.Marshal(providersFromConfig(cfg))
+	// Claude's model picker lives outside daemon.json. Include only its digest so a local
+	// settings.json edit invalidates a discovered catalog without copying credentials into cache.
+	payload := struct {
+		Providers      map[string]any `json:"providers"`
+		ClaudeSettings string         `json:"claudeSettings"`
+	}{
+		Providers:      providersFromConfig(cfg),
+		ClaudeSettings: providers.ClaudeSettingsFingerprint(),
+	}
+	encoded, _ := json.Marshal(payload)
 	sum := sha256.Sum256(encoded)
 	return hex.EncodeToString(sum[:])
 }

@@ -51,7 +51,7 @@
 - Dream 通过带 `byspace.chief-dream` label 的临时 Chief AgentRecord 运行（`runDreamPrompt`，`internal/server/chief_bridge.go:1514`），结束后丢弃该记录和运行态。
 - pi-rpc 协议下由生成的 Pi 扩展强制 Dream 写入范围：`memory/MEMORY.md`、`SOUL.md`、`USER.md`、`.agents/skills`、`memory/wiki`（`chiefDreamToolPolicy`，`internal/server/server.go:3605`）；其他协议没有前置策略，由 `DreamScheduler.Run` 事后校验并回滚范围外改动。
 - failed、canceled 和 provider process exit 都返回错误；只有成功才同步 workspace、提交并推进 Dream cursor。
-- CLI 的同步 Dream 请求与 Web 的异步触发分开，避免改变现有 Web 交互。CLI 只有 `byspace chief dream status` 与 `dream run`，没有 `dream log`、`dream restore` 或 `dream prompt`。
+- CLI 的同步 Dream 请求与 Web 的异步触发分开，避免改变现有 Web 交互。CLI 支持 `byspace chief dream status|run|log|restore|prompt`；Telegram 继续提供对应的 `/dream`、`/dream-log`、`/dream-restore` 与 `/dream-prompt` 入口。
 
 ### Journal、checkpoint 与上下文区域
 

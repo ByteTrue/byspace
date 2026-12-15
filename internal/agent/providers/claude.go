@@ -1373,6 +1373,14 @@ func parseClaudeSessionMeta(filePath string, fallbackTime time.Time) claudeSessi
 				})
 			}
 		case "assistant":
+			// Claude persists API failures as a synthetic assistant message before the terminal
+			// result. The terminal result is the durable error row; replaying this prose would
+			// show the same failure twice after reopening the session.
+			if msg["model"] == "<synthetic>" {
+				if _, hasError := row["error"]; hasError || row["isApiErrorMessage"] == true {
+					continue
+				}
+			}
 			if blocks, ok := msg["content"].([]any); ok {
 				for _, bRaw := range blocks {
 					b, ok := bRaw.(map[string]any)
