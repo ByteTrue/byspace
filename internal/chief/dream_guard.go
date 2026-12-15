@@ -360,9 +360,9 @@ func restoreGitIndex(state workspaceGitState) error {
 func (s *workspaceSnapshot) restore(workspaceDir string, rollback bool) ([]string, []string, error) {
 	keep := map[string]bool{}
 	for _, rel := range runtimeOwnedPaths(workspaceDir) {
-		if rel == workspaceRelPath(workspaceDir, ScratchpadPath(workspaceDir)) || !rollback {
-			keep[rel] = s.runtimeOwnedIntact(workspaceDir, rel)
-		}
+		// Runtime-owned files belong to the daemon and live sessions, not to Dream. Preserve
+		// valid concurrent appends/advances even when Dream itself fails.
+		keep[rel] = s.runtimeOwnedIntact(workspaceDir, rel)
 	}
 
 	var reverted []string
