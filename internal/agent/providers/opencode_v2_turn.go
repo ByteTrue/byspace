@@ -24,7 +24,20 @@ type openCodeProjection struct {
 }
 
 func (s *OpenCodeSession) readV2State(ctx context.Context, path string, out any) error {
-	return s.readV2Session(ctx, "/"+path, out)
+	// OpenCode 2.5 wraps both the active map and individual sessions in
+	// data. Earlier servers return the object directly.
+	var raw json.RawMessage
+	if err := s.readV2Session(ctx, "/"+path, &raw); err != nil {
+		return err
+	}
+	var envelope struct{ Data json.RawMessage }
+	if err := json.Unmarshal(raw, &envelope); err != nil {
+		return err
+	}
+	if envelope.Data != nil {
+		raw = envelope.Data
+	}
+	return json.Unmarshal(raw, out)
 }
 
 func (s *OpenCodeSession) readV2Session(ctx context.Context, suffix string, out any) error {
