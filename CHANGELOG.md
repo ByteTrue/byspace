@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.36.1 - 2026-12-16
+
+### Improved
+
+- Restored queued and failed messages after reloading the same tab
+- Added an option to remove individual queued messages
+- Flagged unconfirmed sends for review after a reload
+- Added support for multi-question forms from ACP agents
+- Restored pending OpenCode questions and approvals after reconnecting
+
+### Fixed
+
+- Fixed the keyboard covering Send after returning to the installed Android app
+- Fixed Search results appearing behind the Android keyboard
+- Fixed Android Back leaving the current screen instead of closing Search
+- Fixed image retries losing attachments after a reload
+- Fixed Claude Code losing custom gateway model prefixes
+- Fixed Claude Code dropping the first follow-up after reopening a failed conversation
+- Fixed missing Claude Code permission prompts and questions
+- Fixed Claude Code tool calls disappearing from reopened conversations
+- Fixed Codex showing declined tool calls as completed
+- Fixed OpenCode getting stuck after stopping a turn and sending another message
+- Fixed Import session showing full Windows paths for known project worktrees
+- Fixed incomplete workspace rollback after a failed Chief Dream run
+- Fixed an older update replacing a newer version awaiting restart
+- Fixed a daemon crash when a tunnel closed during a transfer
+
 ## 0.36.0 - 2026-12-15
 
 ### Added
