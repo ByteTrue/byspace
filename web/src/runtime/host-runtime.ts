@@ -2445,6 +2445,16 @@ export class HostRuntimeStore {
     if (!connection || !queue?.length || session.initializingAgents.get(agentId) === true) {
       return;
     }
+    // A timeline can finish loading before the directory publishes the live turn.
+    const agent = session.agents.get(agentId) ?? session.agentDetails.get(agentId);
+    if (
+      agent &&
+      (agent.turn.phase === "open" ||
+        agent.status === "running" ||
+        agent.archivedAt ||
+        agent.pendingPermissions.length)
+    )
+      return;
     this.queuedAgentDrainInFlight.add(drainKey);
     const next = queue[0];
     void sendQueuedComposerMessageNow({

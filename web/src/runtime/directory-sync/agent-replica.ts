@@ -159,7 +159,7 @@ export class AgentDirectoryReplica {
         continue;
       if (
         previous.get(agentId)?.turn.phase === "open" ||
-        (firstSnapshot && this.storeProjection.hasQueuedMessage(agentId))
+        (firstSnapshot && agent.status === "idle" && this.storeProjection.hasQueuedMessage(agentId))
       ) {
         this.onStoppedRunning(agentId);
       }

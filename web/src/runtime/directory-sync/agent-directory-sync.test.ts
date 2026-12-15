@@ -149,10 +149,10 @@ describe("replaceFetchedAgentDirectory", () => {
     const serverId = "reload-queue";
     const store = useSessionStore.getState();
     store.initializeSession(serverId, null as unknown as DaemonConnection);
-    const ids = ["ready", "busy", "unconfirmed"];
+    const ids = ["ready", "busy", "starting", "unconfirmed"];
     store.setQueuedMessages(
       serverId,
-      new Map(ids.slice(0, 2).map((id) => [id, [{ id: "q", text: "next", attachments: [] }]])),
+      new Map(ids.slice(0, 3).map((id) => [id, [{ id: "q", text: "next", attachments: [] }]])),
     );
     store.updateFailedMessages(serverId, "unconfirmed", () => [
       { id: "f", message: "unsure", attachments: [], error: null },
@@ -167,6 +167,7 @@ describe("replaceFetchedAgentDirectory", () => {
       createEntry(
         createAgentPayload({
           id,
+          ...(id === "starting" ? { status: "running", activeTurn: null } : {}),
           ...(id === "busy"
             ? {
                 status: "running",
