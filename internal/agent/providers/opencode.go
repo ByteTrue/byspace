@@ -63,7 +63,7 @@ type OpenCodeSession struct {
 	materializedText   map[string]string
 	closedParts        map[string]bool
 	toolIndexByID      map[string]int
-	pendingPermissions map[string]map[string]any
+	pendingPermissions map[string]*openCodePending
 	eventTimelineIndex int
 }
 
@@ -140,7 +140,7 @@ func newHTTPOpenCodeSessionForVersion(cfg LaunchConfig, baseURL string, version 
 		eventSubscribers: make(map[int]func(map[string]any)),
 		partTypes:        make(map[string]string), messageRoles: make(map[string]string),
 		materializedText: make(map[string]string), closedParts: make(map[string]bool),
-		toolIndexByID: make(map[string]int), pendingPermissions: make(map[string]map[string]any),
+		toolIndexByID: make(map[string]int), pendingPermissions: make(map[string]*openCodePending),
 		systemPrompt: cfg.SystemPrompt, mcpServers: cfg.MCPServers, eventTimelineIndex: -1,
 	}
 
@@ -632,7 +632,7 @@ func (s *OpenCodeSession) PendingPermissions() []map[string]any {
 	defer s.mu.Unlock()
 	out := make([]map[string]any, 0, len(s.pendingPermissions))
 	for _, request := range s.pendingPermissions {
-		out = append(out, request)
+		out = append(out, request.card)
 	}
 	return out
 }
@@ -828,6 +828,7 @@ func (s *OpenCodeSession) handleServerExit(exitErr error) {
 	s.lastError = errMsg
 	s.terminalErr = errors.New(errMsg)
 	s.activeTurnID = ""
+	clear(s.pendingPermissions)
 	eventCancel := s.eventCancel
 	s.eventCancel = nil
 	dispatchCancel := s.dispatchCancel
@@ -866,6 +867,9 @@ func (s *OpenCodeSession) Close() error {
 	s.closed = true
 	s.status = "closed"
 	turnID := s.activeTurnID
+	if turnID == "" {
+		clear(s.pendingPermissions)
+	}
 	cmd := s.cmd
 	eventCancel := s.eventCancel
 	s.eventCancel = nil

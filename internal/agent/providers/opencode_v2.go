@@ -31,7 +31,7 @@ func newOpenCodeV2Session(cfg LaunchConfig, baseURL, password string) (*OpenCode
 		eventSubscribers: make(map[int]func(map[string]any)),
 		partTypes:        make(map[string]string), messageRoles: make(map[string]string),
 		materializedText: make(map[string]string), closedParts: make(map[string]bool),
-		toolIndexByID: make(map[string]int), pendingPermissions: make(map[string]map[string]any),
+		toolIndexByID: make(map[string]int), pendingPermissions: make(map[string]*openCodePending),
 		systemPrompt: cfg.SystemPrompt, mcpServers: cfg.MCPServers, eventTimelineIndex: -1,
 	}
 	if s.sessionID != "" {

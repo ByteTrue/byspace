@@ -3,6 +3,7 @@ package providers
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -137,6 +138,9 @@ func (s *OpenCodeSession) consumeOpenCodeEvents(ctx context.Context) {
 			var resp *http.Response
 			resp, err = client.Do(req)
 			if err == nil && resp.StatusCode >= 200 && resp.StatusCode < 300 {
+				if s.version == 2 {
+					s.recoverOpenCodeApprovals(ctx)
+				}
 				records, streamErr := readOpenCodeStream(ctx, resp.Body, 5*time.Second, 30*time.Second, s.handleOpenCodeEvent)
 				_ = resp.Body.Close()
 				if streamErr == nil && records > 0 {
@@ -195,6 +199,13 @@ func (s *OpenCodeSession) handleOpenCodeEvent(envelope map[string]any) {
 		properties = map[string]any{}
 	}
 	typeName := openCodeString(event["type"])
+	if s.version == 2 {
+		switch typeName {
+		case "permission.asked", "permission.replied", "form.created", "form.replied", "form.cancelled":
+			s.handleV2Approval(typeName, properties)
+			return
+		}
+	}
 	s.mu.Lock()
 	s.eventTimelineIndex = -1
 	sid := s.sessionID
@@ -283,7 +294,7 @@ func (s *OpenCodeSession) handleOpenCodeEvent(envelope map[string]any) {
 	case "permission.replied", "question.replied", "question.rejected":
 		id := openCodeString(properties["requestID"])
 		request := s.pendingPermissions[id]
-		if id == "" || request == nil || (request["kind"] == "question") != strings.HasPrefix(typeName, "question.") {
+		if id == "" || request == nil || (request.card["kind"] == "question") != strings.HasPrefix(typeName, "question.") {
 			s.mu.Unlock()
 			return
 		}
@@ -600,7 +611,7 @@ func (s *OpenCodeSession) dispatchOpenCodePrompt(ctx context.Context, message st
 }
 
 func (s *OpenCodeSession) SubagentTimeline(_ string, subagentID string) ([]sdk.TimelineEntry, error) {
-	child := &OpenCodeSession{baseURL: s.baseURL, version: s.version, httpClient: s.httpClient, sessionID: subagentID, cwd: s.cwd, activeTurnID: "native", partTypes: map[string]string{}, messageRoles: map[string]string{}, materializedText: map[string]string{}, closedParts: map[string]bool{}, toolIndexByID: map[string]int{}, pendingPermissions: map[string]map[string]any{}, eventSubscribers: map[int]func(map[string]any){}, eventTimelineIndex: -1}
+	child := &OpenCodeSession{baseURL: s.baseURL, version: s.version, httpClient: s.httpClient, sessionID: subagentID, cwd: s.cwd, activeTurnID: "native", partTypes: map[string]string{}, messageRoles: map[string]string{}, materializedText: map[string]string{}, closedParts: map[string]bool{}, toolIndexByID: map[string]int{}, pendingPermissions: map[string]*openCodePending{}, eventSubscribers: map[int]func(map[string]any){}, eventTimelineIndex: -1}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	_, err := child.replayOpenCodeHistory(ctx, subagentID)
@@ -692,6 +703,13 @@ func (s *OpenCodeSession) repairOpenCodeTurn(ctx context.Context) {
 	}
 	completed, err := s.replayOpenCodeHistory(ctx, sid)
 	if err == nil && completed {
+		// A completed assistant row can belong to an earlier turn while this
+		// session is still waiting for a form or tool decision.
+		if s.version == 2 {
+			if idle, err := s.nativeIdle(ctx); err != nil || !idle {
+				return
+			}
+		}
 		s.finishOpenCodeTurnForID(expectedTurnID, nil, false)
 	}
 }
@@ -880,18 +898,25 @@ func (s *OpenCodeSession) addOpenCodeQuestionLocked(properties map[string]any) m
 			request["metadata"].(map[string]any)[key] = value
 		}
 	}
-	s.pendingPermissions[id] = request
+	s.pendingPermissions[id] = &openCodePending{card: request, owner: s.sessionID}
 	return request
 }
 
 func (s *OpenCodeSession) addOpenCodePermissionLocked(properties map[string]any) map[string]any {
 	id := openCodeString(properties["id"])
 	permission := openCodeString(properties["permission"])
+	if s.version == 2 {
+		permission = openCodeString(properties["action"])
+	}
 	metadata, _ := properties["metadata"].(map[string]any)
 	command := openCodeString(metadata["command"])
 	reason := openCodeString(metadata["reason"])
 	patterns, _ := properties["patterns"].([]any)
 	description := reason
+	if s.version == 2 {
+		description = cmp.Or(openCodeString(properties["message"]), description)
+		patterns, _ = properties["resources"].([]any)
+	}
 	if len(patterns) > 0 {
 		rendered := make([]string, 0, len(patterns))
 		for _, pattern := range patterns {
@@ -916,25 +941,45 @@ func (s *OpenCodeSession) addOpenCodePermissionLocked(properties map[string]any)
 			{"id": "allow_once", "label": "Allow once", "behavior": "allow", "variant": "primary"},
 		},
 	}
-	s.pendingPermissions[id] = request
+	s.pendingPermissions[id] = &openCodePending{card: request, owner: cmp.Or(openCodeString(properties["sessionID"]), s.sessionID)}
 	return request
 }
 
 func (s *OpenCodeSession) respondToOpenCodePermission(requestID string, response map[string]any) error {
 	s.mu.Lock()
-	request := s.pendingPermissions[requestID]
-	sid, cwd := s.sessionID, s.cwd
-	s.mu.Unlock()
-	if request == nil {
-		return fmt.Errorf("no pending OpenCode permission %q", requestID)
+	pending := s.pendingPermissions[requestID]
+	if pending == nil || s.closed || pending.replying {
+		s.mu.Unlock()
+		return fmt.Errorf("no available OpenCode permission %q", requestID)
 	}
+	pending.replying = true
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		pending.replying = false
+		s.mu.Unlock()
+	}()
+	sid, request, cwd := pending.owner, pending.card, s.cwd
+	method := http.MethodPost
 	prefix := "/session/"
 	if s.version == 2 {
 		prefix = "/api/session/"
 	}
 	var body map[string]any
 	operation := "permission/"
-	if request["kind"] == "question" {
+	if pending.fields != nil {
+		operation = "form/" + url.PathEscape(requestID)
+		if response["behavior"] == "deny" {
+			method = http.MethodDelete
+		} else {
+			answer, err := pending.formAnswer(response)
+			if err != nil {
+				return err
+			}
+			body = map[string]any{"answer": answer}
+			operation += "/reply"
+		}
+	} else if request["kind"] == "question" {
 		operation = "question/"
 		behavior, _ := response["behavior"].(string)
 		if behavior == "deny" {
@@ -968,15 +1013,22 @@ func (s *OpenCodeSession) respondToOpenCodePermission(requestID string, response
 		} else if selected, _ := response["selectedActionId"].(string); selected == "allow_always" {
 			reply = "always"
 		}
-		body = map[string]any{"reply": reply}
-		if reply == "reject" {
-			body["message"] = response["message"]
-		}
 		operation += url.PathEscape(requestID)
+		body = map[string]any{"reply": reply}
+		if s.version == 2 {
+			operation += "/reply"
+			body = map[string]any{"decision": reply}
+		}
+		if message, ok := response["message"].(string); reply == "reject" && ok {
+			body["message"] = message
+		}
 	}
-	payload, _ := json.Marshal(body)
+	var payload []byte
+	if body != nil {
+		payload, _ = json.Marshal(body)
+	}
 	endpoint := s.baseURL + prefix + url.PathEscape(sid) + "/" + operation + "?directory=" + url.QueryEscape(cwd)
-	req, err := http.NewRequest(http.MethodPost, endpoint, bytes.NewReader(payload))
+	req, err := http.NewRequest(method, endpoint, bytes.NewReader(payload))
 	if err != nil {
 		return err
 	}
@@ -986,12 +1038,26 @@ func (s *OpenCodeSession) respondToOpenCodePermission(requestID string, response
 		return err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+	success := resp.StatusCode >= 200 && resp.StatusCode < 300
+	stale := s.version == 2 && (resp.StatusCode == http.StatusNotFound || (pending.fields != nil && resp.StatusCode == http.StatusConflict))
+	if success || stale {
+		s.mu.Lock()
+		if s.pendingPermissions[requestID] == pending {
+			delete(s.pendingPermissions, requestID)
+			subs := s.copyOpenCodeSubscribersLocked()
+			s.mu.Unlock()
+			if stale {
+				for _, fn := range subs {
+					fn(map[string]any{"type": "permission_resolved", "requestId": requestID})
+				}
+			}
+		} else {
+			s.mu.Unlock()
+		}
+	}
+	if !success {
 		return fmt.Errorf("opencode permission: %s", resp.Status)
 	}
-	s.mu.Lock()
-	delete(s.pendingPermissions, requestID)
-	s.mu.Unlock()
 	return nil
 }
 
