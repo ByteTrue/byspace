@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -58,7 +59,7 @@ func workspaceRelPath(workspaceDir, path string) string {
 	return filepath.ToSlash(rel)
 }
 
-// workspaceSnapshot is a copy of everything in the workspace a Dream run must not change.
+// workspaceSnapshot includes uncommitted edits that cannot be restored from Git.
 type workspaceSnapshot struct {
 	files  map[string]workspaceFile
 	dirs   map[string]struct{}
@@ -79,14 +80,8 @@ type workspaceOther struct {
 }
 
 type workspaceGitState struct {
-	present    bool
-	head       string
-	headRef    string
-	refs       map[string]string
-	indexPath  string
-	index      []byte
-	indexMode  fs.FileMode
-	indexExist bool
+	head, branch string
+	index        *workspaceFile
 }
 
 // takeWorkspaceSnapshot copies the complete workspace outside .git. The writable paths are
@@ -104,6 +99,8 @@ func takeWorkspaceSnapshot(workspaceDir string) (*workspaceSnapshot, error) {
 		return nil, err
 	}
 	snapshot.git = git
+	journalMu.Lock()
+	defer journalMu.Unlock()
 	err = filepath.WalkDir(workspaceDir, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -165,208 +162,106 @@ func dreamWriteMayTraverse(rel string) bool {
 	return false
 }
 
-func takeWorkspaceGitState(workspaceDir string) (workspaceGitState, error) {
+// Only the checked-out memory branch and index belong to Dream, not tags or other branches.
+func takeWorkspaceGitState(dir string) (workspaceGitState, error) {
 	var state workspaceGitState
-	gitPath := filepath.Join(workspaceDir, ".git")
-	if _, err := os.Lstat(gitPath); os.IsNotExist(err) {
+	gitDir := filepath.Join(dir, ".git")
+	info, err := os.Lstat(gitDir)
+	if err != nil {
+		return state, err
+	}
+	if !info.IsDir() {
+		return state, errors.New("chief: expected a workspace-local memory repository")
+	}
+	branch, _, err := memoryGitRun(dir, nil, "symbolic-ref", "--quiet", "HEAD")
+	if err == nil {
+		state.branch = strings.TrimSpace(string(branch))
+	} else if !gitExitCode(err, 1) {
+		return state, err
+	}
+	head, _, err := memoryGitRun(dir, nil, "rev-parse", "--verify", "--quiet", "HEAD")
+	if err == nil {
+		state.head = strings.TrimSpace(string(head))
+	} else if state.branch == "" || !gitExitCode(err, 1) {
+		return state, err
+	}
+	path := filepath.Join(gitDir, "index")
+	info, err = os.Lstat(path)
+	if os.IsNotExist(err) {
 		return state, nil
-	} else if err != nil {
-		return state, err
-	} else if info, err := os.Lstat(gitPath); err == nil && info.Mode()&os.ModeSymlink != 0 {
-		return state, fmt.Errorf("chief: .git is a symlink")
 	}
-	state.present = true
-	gitDirRaw, err := memoryGit(workspaceDir, "rev-parse", "--git-dir")
 	if err != nil {
 		return state, err
 	}
-	gitDir := strings.TrimSpace(string(gitDirRaw))
-	if !filepath.IsAbs(gitDir) {
-		gitDir = filepath.Join(workspaceDir, gitDir)
+	if !info.Mode().IsRegular() {
+		return state, errors.New("chief: git index is not a regular file")
 	}
-	gitDir, err = filepath.Abs(gitDir)
-	if err != nil || !pathInside(workspaceDir, gitDir) {
-		return state, fmt.Errorf("chief: git directory escapes the Dream workspace")
-	}
-	indexRaw, err := memoryGit(workspaceDir, "rev-parse", "--git-path", "index")
+	data, err := os.ReadFile(path)
 	if err != nil {
 		return state, err
 	}
-	indexPath := strings.TrimSpace(string(indexRaw))
-	if !filepath.IsAbs(indexPath) {
-		indexPath = filepath.Join(workspaceDir, indexPath)
-	}
-	indexPath, err = filepath.Abs(indexPath)
-	if err != nil || !pathInside(workspaceDir, indexPath) {
-		return state, fmt.Errorf("chief: git index escapes the Dream workspace")
-	}
-	state.indexPath = indexPath
-	if info, statErr := os.Lstat(indexPath); statErr == nil {
-		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-			return state, fmt.Errorf("chief: git index is not a regular file")
-		}
-		state.index, err = os.ReadFile(indexPath)
-		if err != nil {
-			return state, err
-		}
-		state.indexMode = info.Mode().Perm()
-		state.indexExist = true
-	} else if !os.IsNotExist(statErr) {
-		return state, statErr
-	}
-	if out, refErr := memoryGit(workspaceDir, "symbolic-ref", "--quiet", "HEAD"); refErr == nil {
-		state.headRef = strings.TrimSpace(string(out))
-	}
-	state.head = repositoryHead(workspaceDir)
-	state.refs = map[string]string{}
-	if out, refErr := memoryGit(workspaceDir, "for-each-ref", "--format=%(refname)%00%(objectname)"); refErr == nil {
-		parts := strings.Split(strings.TrimRight(string(out), "\x00\n"), "\x00")
-		for i := 0; i+1 < len(parts); i += 2 {
-			if parts[i] == "" {
-				continue
-			}
-			state.refs[parts[i]] = parts[i+1]
-		}
-	}
+	state.index = &workspaceFile{data: data, mode: info.Mode().Perm()}
 	return state, nil
 }
 
-func pathInside(root, path string) bool {
-	rel, err := filepath.Rel(root, path)
-	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+func gitExitCode(err error, code int) bool {
+	var exit *exec.ExitError
+	return errors.As(err, &exit) && exit.ExitCode() == code
 }
 
-// repositoryHead is the commit the memory repository points at, or "" when it has none.
-func repositoryHead(workspaceDir string) string {
-	out, err := memoryGit(workspaceDir, "rev-parse", "--verify", "HEAD")
+// Restore HEAD without resetting the working tree or discarding pre-existing staged edits.
+func (s *workspaceSnapshot) restoreHistory(dir string) (bool, error) {
+	current, err := takeWorkspaceGitState(dir)
 	if err != nil {
-		return ""
+		return false, err
 	}
-	return strings.TrimSpace(string(out))
+	before := s.git
+	moved := current.head != before.head || current.branch != before.branch
+	if current.branch != before.branch && before.branch != "" {
+		if _, err := memoryGit(dir, "symbolic-ref", "HEAD", before.branch); err != nil {
+			return false, err
+		}
+	}
+	if moved {
+		args := []string{"update-ref", "HEAD", before.head}
+		if before.head == "" {
+			args = []string{"update-ref", "-d", "HEAD"}
+		} else if before.branch == "" {
+			args = []string{"update-ref", "--no-deref", "HEAD", before.head}
+		}
+		if _, err := memoryGit(dir, args...); err != nil {
+			return false, err
+		}
+	}
+	path := filepath.Join(dir, ".git", "index")
+	if before.index == nil {
+		if current.index == nil {
+			return moved, nil
+		}
+		return moved, os.Remove(path)
+	}
+	if current.index != nil && bytes.Equal(current.index.data, before.index.data) && current.index.mode == before.index.mode {
+		return moved, nil
+	}
+	return moved, AtomicWriteFile(path, before.index.data, before.index.mode)
 }
 
-// restoreHistory puts the repository's refs and index back without touching the worktree. This
-// matters when the user had staged edits before Dream started: a mixed reset must not discard them.
-func (s *workspaceSnapshot) restoreHistory(workspaceDir string) (bool, error) {
-	if !s.git.present {
-		return false, nil
-	}
-	currentHead := repositoryHead(workspaceDir)
-	changed := currentHead != s.git.head
-	if !changed {
-		currentRefs := gitRefs(workspaceDir)
-		changed = !sameGitRefs(currentRefs, s.git.refs)
-	}
-	if !changed {
-		changed = !sameGitIndex(s.git.indexPath, s.git.index, s.git.indexExist)
-	}
-	if !changed {
-		return false, nil
-	}
-	if s.git.head == "" {
-		if _, err := memoryGit(workspaceDir, "update-ref", "-d", "HEAD"); err != nil {
-			return true, err
-		}
-		if _, err := memoryGit(workspaceDir, "read-tree", "--empty"); err != nil {
-			return true, err
-		}
-	} else if _, err := memoryGit(workspaceDir, "reset", "--mixed", s.git.head); err != nil {
-		return true, err
-	}
-	if s.git.headRef == "" {
-		_, _ = memoryGit(workspaceDir, "symbolic-ref", "--delete", "HEAD")
-	} else if _, err := memoryGit(workspaceDir, "symbolic-ref", "HEAD", s.git.headRef); err != nil {
-		return true, err
-	}
-	currentRefs := gitRefs(workspaceDir)
-	for ref := range currentRefs {
-		if _, existed := s.git.refs[ref]; !existed {
-			if _, err := memoryGit(workspaceDir, "update-ref", "-d", ref); err != nil {
-				return true, err
-			}
-		}
-	}
-	for ref, sha := range s.git.refs {
-		if currentRefs[ref] != sha {
-			if _, err := memoryGit(workspaceDir, "update-ref", ref, sha); err != nil {
-				return true, err
-			}
-		}
-	}
-	if err := restoreGitIndex(s.git); err != nil {
-		return true, err
-	}
-	return true, nil
-}
-
-func gitRefs(workspaceDir string) map[string]string {
-	refs := map[string]string{}
-	out, err := memoryGit(workspaceDir, "for-each-ref", "--format=%(refname)%00%(objectname)")
-	if err != nil {
-		return refs
-	}
-	parts := strings.Split(strings.TrimRight(string(out), "\x00\n"), "\x00")
-	for i := 0; i+1 < len(parts); i += 2 {
-		if parts[i] != "" {
-			refs[parts[i]] = parts[i+1]
-		}
-	}
-	return refs
-}
-
-func sameGitRefs(a, b map[string]string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for ref, sha := range a {
-		if b[ref] != sha {
-			return false
-		}
-	}
-	return true
-}
-
-func sameGitIndex(path string, before []byte, existed bool) bool {
-	data, err := os.ReadFile(path)
-	if !existed {
-		return os.IsNotExist(err)
-	}
-	return err == nil && bytes.Equal(data, before)
-}
-
-func restoreGitIndex(state workspaceGitState) error {
-	if state.indexPath == "" {
-		return nil
-	}
-	if !state.indexExist {
-		if err := os.Remove(state.indexPath); err != nil && !os.IsNotExist(err) {
-			return err
-		}
-		return nil
-	}
-	if info, err := os.Lstat(state.indexPath); err == nil && info.Mode()&os.ModeSymlink != 0 {
-		if err := os.Remove(state.indexPath); err != nil {
-			return err
-		}
-	} else if err != nil && !os.IsNotExist(err) {
-		return err
-	}
-	return os.WriteFile(state.indexPath, state.index, state.indexMode)
-}
-
-// restore puts the workspace back the way the snapshot found it. On a successful run only the
-// writable memory paths are kept; on a failed run every path is restored (apart from the session
-// scratchpad, which is deliberately owned by the live session).
+// restore puts the workspace back the way the snapshot found it and returns the paths it had to
+// put back, sorted, and the session notes it left alone, sorted. Files another session owns at
+// runtime keep that session's work.
 func (s *workspaceSnapshot) restore(workspaceDir string, rollback bool) ([]string, []string, error) {
+	journalMu.Lock()
+	defer journalMu.Unlock()
 	keep := map[string]bool{}
 	for _, rel := range runtimeOwnedPaths(workspaceDir) {
-		// Runtime-owned files belong to the daemon and live sessions, not to Dream. Preserve
-		// valid concurrent appends/advances even when Dream itself fails.
 		keep[rel] = s.runtimeOwnedIntact(workspaceDir, rel)
 	}
 
 	var reverted []string
 	var failures []error
+
+	// Session notes that changed while the run was in flight are the sessions' work: they stay,
+	// and the caller is told which ones so it can say so.
 	var leftAlone []string
 	for _, rel := range sessionNotePaths(workspaceDir) {
 		if keep[rel] && s.changedDuringRun(workspaceDir, rel) {
@@ -374,6 +269,7 @@ func (s *workspaceSnapshot) restore(workspaceDir string, rollback bool) ([]strin
 		}
 	}
 
+	// History the run made on its own goes back to the commit the snapshot found.
 	moved, err := s.restoreHistory(workspaceDir)
 	if err != nil {
 		failures = append(failures, err)
@@ -382,6 +278,7 @@ func (s *workspaceSnapshot) restore(workspaceDir string, rollback bool) ([]strin
 		reverted = append(reverted, ".git/HEAD")
 	}
 
+	// What the run created goes away.
 	var dirs []string
 	walkErr := filepath.WalkDir(workspaceDir, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
@@ -397,103 +294,87 @@ func (s *workspaceSnapshot) restore(workspaceDir string, rollback bool) ([]strin
 			}
 			return nil
 		}
-		isAllowed := dreamWriteAllowed(rel) && !rollback
-		if isAllowed && !snapshotKindMatches(s, rel, entry) {
-			isAllowed = false
-		}
-		if entry.Type()&os.ModeSymlink != 0 && dreamWriteMayTraverse(rel) {
-			isAllowed = false
-		}
-		if isAllowed {
-			if entry.IsDir() {
-				return filepath.SkipDir
+		if !rollback && dreamWriteAllowed(rel) {
+			_, file := s.files[rel]
+			_, dir := s.dirs[rel]
+			if (!entry.IsDir() && !entry.Type().IsRegular()) || (file && entry.IsDir()) || (dir && !entry.IsDir()) {
+				return fmt.Errorf("chief: invalid Dream output at %s", rel)
 			}
 			return nil
 		}
-		_, wasFile := s.files[rel]
-		_, wasOther := s.others[rel]
-		_, wasDir := s.dirs[rel]
 		if entry.IsDir() {
-			if wasDir {
-				return nil
-			}
-			if wasFile || wasOther {
-				if removeErr := removeWorkspacePath(path); removeErr != nil {
-					failures = append(failures, removeErr)
-					return nil
-				}
-				reverted = append(reverted, rel)
-				return nil
-			}
 			dirs = append(dirs, rel)
 			return nil
 		}
-		if keep[rel] || wasFile || wasOther || wasDir {
-			// A type replacement (for example a writable directory replaced by a symlink)
-			// is not the original state and must be removed before it can be rebuilt.
-			if entry.Type()&os.ModeSymlink == 0 && ((wasFile && entry.Type().IsRegular()) || (wasOther && !entry.Type().IsRegular()) || (wasDir && entry.IsDir())) {
-				if wasOther && s.others[rel].target != "" {
-					target, readErr := os.Readlink(path)
-					if readErr == nil && target == s.others[rel].target {
-						return nil
-					}
-				} else {
-					return nil
-				}
+		if other, tracked := s.others[rel]; tracked && other.mode == entry.Type() {
+			if other.target == "" {
+				return nil
 			}
-			if wasFile || wasOther || wasDir {
-				if removeErr := removeWorkspacePath(path); removeErr != nil {
-					failures = append(failures, removeErr)
-					return nil
-				}
-				reverted = append(reverted, rel)
+			if target, err := os.Readlink(path); err == nil && target == other.target {
+				return nil
 			}
+		}
+		if _, tracked := s.files[rel]; entry.Type().IsRegular() && (tracked || keep[rel]) {
 			return nil
 		}
-		if err := removeWorkspacePath(path); err != nil {
-			failures = append(failures, err)
-			return nil
+		if err := os.Remove(path); err != nil {
+			return err
 		}
 		reverted = append(reverted, rel)
 		return nil
 	})
 	if walkErr != nil {
-		failures = append(failures, walkErr)
+		return reverted, leftAlone, errors.Join(append(failures, walkErr)...)
+	}
+	for _, rel := range slices.Backward(dirs) {
+		if _, existed := s.dirs[rel]; !existed {
+			if err := os.Remove(filepath.Join(workspaceDir, filepath.FromSlash(rel))); err != nil {
+				failures = append(failures, err)
+			}
+		}
+	}
+	for rel := range s.dirs {
+		if !rollback && dreamWriteAllowed(rel) {
+			continue
+		}
+		if err := os.MkdirAll(filepath.Join(workspaceDir, filepath.FromSlash(rel)), 0755); err != nil {
+			failures = append(failures, err)
+		}
 	}
 
+	// What the run changed or deleted comes back.
 	for rel, file := range s.files {
 		if keep[rel] || (!rollback && dreamWriteAllowed(rel)) {
 			continue
 		}
 		path := filepath.Join(workspaceDir, filepath.FromSlash(rel))
-		current, readErr := readRegularWorkspaceFile(path)
-		if readErr != nil && !os.IsNotExist(readErr) {
-			failures = append(failures, readErr)
+		current, err := os.ReadFile(path)
+		if err != nil && !os.IsNotExist(err) {
+			failures = append(failures, err)
 			continue
 		}
-		if readErr == nil && bytes.Equal(current, file.data) {
+		missing := errors.Is(err, os.ErrNotExist)
+		if !missing && bytes.Equal(current, file.data) {
 			info, statErr := os.Stat(path)
-			if statErr == nil && info.Mode().Perm() == file.mode {
+			if statErr != nil {
+				failures = append(failures, statErr)
 				continue
 			}
-			if statErr == nil {
-				if chmodErr := os.Chmod(path, file.mode); chmodErr != nil {
-					failures = append(failures, chmodErr)
-					continue
-				}
-				reverted = append(reverted, rel)
+			if info.Mode().Perm() == file.mode {
 				continue
 			}
+			if err := os.Chmod(path, file.mode); err != nil {
+				failures = append(failures, err)
+				continue
+			}
+			reverted = append(reverted, rel)
+			continue
 		}
-		if err := removeWorkspacePath(path); err != nil && !os.IsNotExist(err) {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			failures = append(failures, err)
 			continue
 		}
-		if err := makeWorkspaceParent(workspaceDir, rel); err != nil {
-			failures = append(failures, err)
-			continue
-		}
-		if err := os.WriteFile(path, file.data, file.mode); err != nil {
+		if err := AtomicWriteFile(path, file.data, file.mode); err != nil {
 			failures = append(failures, err)
 			continue
 		}
@@ -501,12 +382,6 @@ func (s *workspaceSnapshot) restore(workspaceDir string, rollback bool) ([]strin
 	}
 
 	for rel, other := range s.others {
-		if !rollback && dreamWriteAllowed(rel) {
-			continue
-		}
-		if other.target == "" {
-			continue
-		}
 		path := filepath.Join(workspaceDir, filepath.FromSlash(rel))
 		if _, err := os.Lstat(path); err == nil {
 			continue
@@ -514,8 +389,8 @@ func (s *workspaceSnapshot) restore(workspaceDir string, rollback bool) ([]strin
 			failures = append(failures, err)
 			continue
 		}
-		if err := makeWorkspaceParent(workspaceDir, rel); err != nil {
-			failures = append(failures, err)
+		if other.target == "" {
+			failures = append(failures, fmt.Errorf("chief: cannot restore special file %s", rel))
 			continue
 		}
 		if err := os.Symlink(other.target, path); err != nil {
@@ -524,110 +399,9 @@ func (s *workspaceSnapshot) restore(workspaceDir string, rollback bool) ([]strin
 		}
 		reverted = append(reverted, rel)
 	}
-
-	// Restore deleted directories from parents to children, and remove newly-created ones in the
-	// opposite order. Remove only the link itself if a provider replaced a directory by a link.
-	sort.Slice(dirs, func(i, j int) bool { return len(dirs[i]) > len(dirs[j]) })
-	for _, rel := range dirs {
-		if _, existed := s.dirs[rel]; existed {
-			continue
-		}
-		if err := removeWorkspacePath(filepath.Join(workspaceDir, filepath.FromSlash(rel))); err != nil && !os.IsNotExist(err) {
-			failures = append(failures, err)
-		}
-	}
-	var missingDirs []string
-	for rel := range s.dirs {
-		if _, err := os.Lstat(filepath.Join(workspaceDir, filepath.FromSlash(rel))); os.IsNotExist(err) {
-			missingDirs = append(missingDirs, rel)
-		}
-	}
-	sort.Slice(missingDirs, func(i, j int) bool { return len(missingDirs[i]) < len(missingDirs[j]) })
-	for _, rel := range missingDirs {
-		if err := makeWorkspaceParent(workspaceDir, rel); err != nil {
-			failures = append(failures, err)
-			continue
-		}
-		if err := os.Mkdir(filepath.Join(workspaceDir, filepath.FromSlash(rel)), 0o755); err != nil && !os.IsExist(err) {
-			failures = append(failures, err)
-		}
-	}
-
 	sort.Strings(reverted)
 	sort.Strings(leftAlone)
 	return reverted, leftAlone, errors.Join(failures...)
-}
-
-func snapshotKindMatches(snapshot *workspaceSnapshot, rel string, entry fs.DirEntry) bool {
-	if _, ok := snapshot.files[rel]; ok {
-		return entry.Type().IsRegular()
-	}
-	if other, ok := snapshot.others[rel]; ok {
-		if other.target != "" {
-			return entry.Type()&os.ModeSymlink != 0
-		}
-		return !entry.Type().IsRegular() && entry.Type()&os.ModeSymlink == 0
-	}
-	if _, ok := snapshot.dirs[rel]; ok {
-		return entry.IsDir()
-	}
-	return true
-}
-
-func removeWorkspacePath(path string) error {
-	info, err := os.Lstat(path)
-	if err != nil {
-		return err
-	}
-	if info.IsDir() && info.Mode()&os.ModeSymlink == 0 {
-		return os.RemoveAll(path)
-	}
-	return os.Remove(path)
-}
-
-func readRegularWorkspaceFile(path string) ([]byte, error) {
-	info, err := os.Lstat(path)
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("chief: cannot read non-regular restore path %s", path)
-	}
-	return os.ReadFile(path)
-}
-
-func makeWorkspaceParent(workspaceDir, rel string) error {
-	parts := strings.Split(filepath.ToSlash(filepath.Dir(rel)), "/")
-	current := workspaceDir
-	for _, part := range parts {
-		if part == "" || part == "." {
-			continue
-		}
-		current = filepath.Join(current, filepath.FromSlash(part))
-		info, err := os.Lstat(current)
-		if os.IsNotExist(err) {
-			if err := os.Mkdir(current, 0o755); err != nil && !os.IsExist(err) {
-				return err
-			}
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		if info.Mode()&os.ModeSymlink != 0 {
-			if err := os.Remove(current); err != nil {
-				return err
-			}
-			if err := os.Mkdir(current, 0o755); err != nil {
-				return err
-			}
-			continue
-		}
-		if !info.IsDir() {
-			return fmt.Errorf("chief: restore parent is not a directory: %s", current)
-		}
-	}
-	return nil
 }
 
 // runtimeOwnedPaths are the workspace files another session writes while a Dream run is in
