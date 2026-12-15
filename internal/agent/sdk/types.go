@@ -8,6 +8,9 @@ package sdk
 
 import "encoding/json"
 
+// SystemErrorPrefix marks failed turns in both live and replayed timelines.
+const SystemErrorPrefix = "[System Error]"
+
 // TimelineItem is a normalized BySpace timeline item
 // (user_message, assistant_message, reasoning, tool_call).
 // Mirrors AgentTimelineItem in packages/server/src/server/agent/agent-sdk-types.ts.

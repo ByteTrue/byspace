@@ -1,8 +1,6 @@
 package providers
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"net/url"
 	"os"
@@ -144,16 +142,13 @@ func ClaudeManifestModels() []sdk.CatalogModel {
 	return out
 }
 
-// ClaudeSettingsFingerprint identifies the settings file that controls Claude's model picker.
-// The digest lets provider catalog caches notice a local settings change without persisting the
-// settings contents or any credentials in the cache.
-func ClaudeSettingsFingerprint() string {
-	raw, err := os.ReadFile(filepath.Join(claudeConfigDir(), "settings.json"))
-	if err != nil {
-		return ""
-	}
-	sum := sha256.Sum256(raw)
-	return hex.EncodeToString(sum[:])
+// ClaudeCatalogSettings returns only model metadata for the cache key. Credentials and
+// unrelated settings must not affect the picker or appear in the provider snapshot.
+func ClaudeCatalogSettings(cfg map[string]any) ClaudePicker {
+	env, _ := cfg["env"].(map[string]any)
+	dir := resolveClaudeConfigDir(configStringField(env, "CLAUDE_CONFIG_DIR"))
+	models, selected := readClaudeSettingsModels(dir, configStringField(env, "ANTHROPIC_BASE_URL"))
+	return ClaudePicker{Models: models, GatewayDefault: selected}
 }
 
 // ClaudeModelsWithSettings uses an explicit gateway picker instead of guessing that
@@ -163,9 +158,10 @@ func ClaudeSettingsFingerprint() string {
 // OpenRouter shim) are selected by writing the model id into settings.json — its own picker reads
 // `modelPicker.options`, `model` and the `ANTHROPIC_*_MODEL` env keys. The daemon shipped only the
 // Anthropic manifest, so those users saw no model they could actually run.
-func ClaudeModelsWithSettings() []sdk.CatalogModel {
+func ClaudeModelsWithSettings(cfg map[string]any) []sdk.CatalogModel {
 	models := ClaudeManifestModels()
-	configured, gatewayDefault := readClaudeSettingsModels()
+	picker := ClaudeCatalogSettings(cfg)
+	configured, gatewayDefault := picker.Models, picker.GatewayDefault
 	if gatewayDefault != "" {
 		byID := make(map[string]sdk.CatalogModel, len(models))
 		for _, model := range models {
@@ -200,6 +196,12 @@ func ClaudeModelsWithSettings() []sdk.CatalogModel {
 	return models
 }
 
+// ClaudePicker is the subset of Claude settings that affects model discovery.
+type ClaudePicker struct {
+	Models         []claudeSettingsModel
+	GatewayDefault string
+}
+
 // claudeSettingsModel is one model named in Claude Code's settings.json.
 type claudeSettingsModel struct {
 	ID          string
@@ -218,22 +220,13 @@ var claudeSettingsModelEnvKeys = []string{
 	"ANTHROPIC_DEFAULT_HAIKU_MODEL",
 }
 
-// claudeConfigDir mirrors Claude Code's own settings location.
-func claudeConfigDir() string {
-	if dir := strings.TrimSpace(os.Getenv("CLAUDE_CONFIG_DIR")); dir != "" {
-		return dir
-	}
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".claude")
-}
-
 // readClaudeSettingsModels reads the model ids a user configured, in the order their picker shows
 // them: modelPicker options first, then the single `model`, then the per-family env defaults.
 //
 // A missing or malformed settings file is not an error: the manifest alone is a working catalog,
 // and a user editing the file should not lose every model in the picker.
-func readClaudeSettingsModels() ([]claudeSettingsModel, string) {
-	path := filepath.Join(claudeConfigDir(), "settings.json")
+func readClaudeSettingsModels(dir, baseOverride string) ([]claudeSettingsModel, string) {
+	path := filepath.Join(dir, "settings.json")
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return nil, ""
@@ -276,9 +269,7 @@ func readClaudeSettingsModels() ([]claudeSettingsModel, string) {
 		add(value, value, "From Claude settings.json env."+key)
 	}
 	base, _ := settings.Env["ANTHROPIC_BASE_URL"].(string)
-	if base == "" {
-		base = os.Getenv("ANTHROPIC_BASE_URL")
-	}
+	base = firstNonEmpty(baseOverride, base, os.Getenv("ANTHROPIC_BASE_URL"))
 	endpoint, err := url.Parse(strings.TrimSpace(base))
 	if hasPicker && err == nil && endpoint.Hostname() != "" && !strings.EqualFold(endpoint.Hostname(), "api.anthropic.com") {
 		selected, _ := settings.Env["ANTHROPIC_MODEL"].(string)

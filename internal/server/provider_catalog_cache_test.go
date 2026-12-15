@@ -93,6 +93,12 @@ func TestProviderCatalogCacheTracksClaudeSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	first := providerCatalogConfigHash(nil)
+	if err := os.WriteFile(settings, []byte(`{"env":{"OTHER_SETTING":"ignored"},"modelPicker":{"options":[{"model":"one"}]}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if providerCatalogConfigHash(nil) != first {
+		t.Fatal("unrelated Claude settings changed the picker hash")
+	}
 	if err := os.WriteFile(settings, []byte(`{"modelPicker":{"options":[{"model":"two"}]}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}

@@ -33,16 +33,18 @@ func providerCatalogCachePath(homeDir string) string {
 }
 
 func providerCatalogConfigHash(cfg map[string]any) string {
-	// Claude's model picker lives outside daemon.json. Include only its digest so a local
-	// settings.json edit invalidates a discovered catalog without copying credentials into cache.
-	payload := struct {
-		Providers      map[string]any `json:"providers"`
-		ClaudeSettings string         `json:"claudeSettings"`
-	}{
-		Providers:      providersFromConfig(cfg),
-		ClaudeSettings: providers.ClaudeSettingsFingerprint(),
+	// Include the effective local pickers, not the entire Claude settings files. A
+	// gateway may change its available models without any edit to daemon.json.
+	entries := providersFromConfig(cfg)
+	claude, _ := entries["claude"].(map[string]any)
+	pickers := map[string]providers.ClaudePicker{"claude": providers.ClaudeCatalogSettings(claude)}
+	for id, raw := range entries {
+		entry, _ := raw.(map[string]any)
+		if id != "claude" && entry["extends"] == "claude" {
+			pickers[id] = providers.ClaudeCatalogSettings(entry)
+		}
 	}
-	encoded, _ := json.Marshal(payload)
+	encoded, _ := json.Marshal([]any{entries, pickers})
 	sum := sha256.Sum256(encoded)
 	return hex.EncodeToString(sum[:])
 }

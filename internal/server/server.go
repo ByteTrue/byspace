@@ -1682,6 +1682,10 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		providerCfg := mergeProviderConfig(s.providerConfigFor(prov), req.DraftConfig)
 		spec := providers.ResolveProviderSpecWithConfig(prov, providerCfg)
 		models := s.discoveredModels(ctx, prov, req.Cwd)
+		if spec.Protocol == "claude-stream" {
+			// Only saved provider settings may select a directory on the host.
+			models = providers.ClaudeModelsWithSettings(s.providerConfigFor(prov))
+		}
 		if len(models) == 0 && spec.Protocol == "pi-rpc" {
 			// A pi-derived profile inherits pi's RPC transport, so it gets pi's probed catalog
 			// rather than the placeholder list in its spec.

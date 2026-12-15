@@ -73,7 +73,7 @@ func (s *Server) buildProviderCatalog(ctx context.Context, cfg map[string]any, c
 
 func (s *Server) discoveredProviderCatalog(ctx context.Context, providerID, cwd string) providers.ProviderCatalog {
 	switch providerID {
-	case "pi", "claude", "codex", "opencode":
+	case "pi", "codex", "opencode":
 		return providers.ProviderCatalog{Models: s.discoveredModels(ctx, providerID, cwd)}
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -93,8 +93,6 @@ func (s *Server) discoveredModels(ctx context.Context, providerID, cwd string) [
 	switch providerID {
 	case "pi":
 		return s.probePiModelsInCwd(ctx, cwd)
-	case "claude":
-		return providers.ClaudeModelsWithSettings()
 	case "codex":
 		spec, argv := providers.ProviderSpecForLaunch(providerID, s.providerConfigFor(providerID))
 		command := spec.Binary

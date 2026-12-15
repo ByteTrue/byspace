@@ -1,10 +1,11 @@
 package providers
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/ByteTrue/byspace/internal/agent/sdk"
 )
 
 func TestClaudeGatewayPickerUsesConfiguredModels(t *testing.T) {
@@ -14,39 +15,57 @@ func TestClaudeGatewayPickerUsesConfiguredModels(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(settings), 0600); err != nil {
 		t.Fatal(err)
 	}
-	models := ClaudeModelsWithSettings()
+	models := ClaudeModelsWithSettings(nil)
 	if len(models) != 2 || models[0].ID != "deepseek/deepseek-flash[1m]" || !models[0].IsDefault || models[0].Label != "DeepSeek" || models[1].ID != "Qwen/Qwen3.8-Flash-Next" {
-		t.Fatalf("got %d models, first = %+v", len(models), models[0])
+		t.Fatalf("unexpected gateway catalog: %+v", models)
 	}
 }
 
-func TestClaudeTranscriptSkipsSyntheticFailure(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "session.jsonl")
-	rows := []map[string]any{
-		{"type": "system", "session_id": "session_1", "cwd": t.TempDir()},
-		{"type": "assistant", "error": "model_not_found", "isApiErrorMessage": true, "message": map[string]any{
-			"model": "<synthetic>", "content": []any{map[string]any{"type": "text", "text": "There's an issue with the selected model (deepseek-flash[1m])."}},
-		}},
-	}
-	file, err := os.Create(path)
-	if err != nil {
+func TestClaudeGatewayProfileUsesItsOwnPicker(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	dir := t.TempDir()
+	settings := `{"model":"vendor/second","modelPicker":{"options":[{"model":"vendor/first"},{"model":"vendor/second","label":"Second"}]}}`
+	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(settings), 0600); err != nil {
 		t.Fatal(err)
 	}
-	for _, row := range rows {
-		if err := json.NewEncoder(file).Encode(row); err != nil {
-			file.Close()
-			t.Fatal(err)
+	cfg := map[string]any{"extends": "claude", "command": []any{"git"}, "env": map[string]any{"CLAUDE_CONFIG_DIR": dir, "ANTHROPIC_BASE_URL": "https://gateway.invalid"}}
+	for _, entry := range BuildSnapshotEntries(nil, "", map[string]any{"gateway": cfg}) {
+		if entry["provider"] != "gateway" {
+			continue
 		}
+		models, _ := entry["models"].([]sdk.CatalogModel)
+		if len(models) != 2 || models[0].ID != "vendor/first" || models[0].IsDefault || !models[1].IsDefault || models[1].Label != "Second" || models[1].Provider != "gateway" {
+			t.Fatalf("unexpected profile catalog: %+v", models)
+		}
+		return
 	}
-	if err := file.Close(); err != nil {
+	t.Fatal("missing gateway")
+}
+
+func TestClaudeGatewayOfficialEndpointKeepsManifest(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", dir)
+	t.Setenv("ANTHROPIC_BASE_URL", "https://api.anthropic.com/")
+	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"modelPicker":{"options":[{"model":"vendor/one"}]}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(ClaudeModelsWithSettings(nil)); n != len(ClaudeManifestModels())+1 {
+		t.Fatalf("official catalog size = %d", n)
+	}
+}
+
+// The native JSONL has no daemon result row. Keep one visible failure on resume.
+func TestClaudeTranscriptRestoresSyntheticFailureOnce(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "session.jsonl")
+	data := `{"type":"user","message":{"content":"hello"}}
+{"type":"assistant","error":"model_not_found","isApiErrorMessage":true,"message":{"model":"<synthetic>","content":[{"type":"text","text":"Model not found"}]}}
+{"type":"assistant","message":{"model":"vendor/model","content":[{"type":"text","text":"OK"}]}}`
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
 		t.Fatal(err)
 	}
 	entries, err := LoadClaudeTimelineFromJSONL(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(entries) != 0 {
-		t.Fatalf("synthetic failure was replayed: %+v", entries)
+	if err != nil || len(entries) != 3 || entries[1].Item.Text != "[System Error] Model not found" || entries[2].Item.Text != "OK" {
+		t.Fatalf("replay = %+v, %v", entries, err)
 	}
 }
 

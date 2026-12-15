@@ -94,9 +94,9 @@ func providerConfigRows(providerID string) [][2]string {
 		path := filepath.Join(home, ".pi", "agent", "auth.json")
 		rows = append(rows, [2]string{"Auth config (" + path + ")", filePresence(path)})
 	case "claude":
-		path := filepath.Join(claudeConfigDir(), "settings.json")
+		path := filepath.Join(resolveClaudeConfigDir(""), "settings.json")
 		rows = append(rows, [2]string{"Settings (" + path + ")", filePresence(path)})
-		if models, _ := readClaudeSettingsModels(); len(models) > 0 {
+		if models := ClaudeCatalogSettings(nil).Models; len(models) > 0 {
 			rows = append(rows, [2]string{"Models from settings", strconv.Itoa(len(models))})
 		}
 	}

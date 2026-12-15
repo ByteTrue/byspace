@@ -330,6 +330,11 @@ func (s *ClaudeSession) handleProcessEvent(proc *jsonl.Process, ev map[string]an
 	}
 }
 
+func claudeSyntheticFailure(row, msg map[string]any) bool {
+	code, _ := row["error"].(string)
+	return msg["model"] == "<synthetic>" && (code != "" || row["isApiErrorMessage"] == true)
+}
+
 func (s *ClaudeSession) handleRawEvent(ev map[string]any) {
 	evType, _ := ev["type"].(string)
 	if evType == "control_response" && s.resolveControl(ev) {
@@ -392,11 +397,9 @@ func (s *ClaudeSession) handleRawEvent(ev map[string]any) {
 			break
 		}
 		// Claude echoes an API failure as synthetic prose before the terminal result.
-		// The result already creates a durable system error row.
-		if msg, ok := ev["message"].(map[string]any); ok && msg["model"] == "<synthetic>" {
-			if code, _ := ev["error"].(string); code != "" {
-				break
-			}
+		// The daemon turns that result into a single system error row.
+		if msg, _ := ev["message"].(map[string]any); claudeSyntheticFailure(ev, msg) {
+			break
 		}
 		// Only the main conversation feeds the context ring: a subagent reports its own usage, and
 		// letting it through replaced the parent's numbers with a fraction of them.
@@ -1373,14 +1376,8 @@ func parseClaudeSessionMeta(filePath string, fallbackTime time.Time) claudeSessi
 				})
 			}
 		case "assistant":
-			// Claude persists API failures as a synthetic assistant message before the terminal
-			// result. The terminal result is the durable error row; replaying this prose would
-			// show the same failure twice after reopening the session.
-			if msg["model"] == "<synthetic>" {
-				if _, hasError := row["error"]; hasError || row["isApiErrorMessage"] == true {
-					continue
-				}
-			}
+			// The native transcript has the synthetic message but not the daemon's result row.
+			failure := claudeSyntheticFailure(row, msg)
 			if blocks, ok := msg["content"].([]any); ok {
 				for _, bRaw := range blocks {
 					b, ok := bRaw.(map[string]any)
@@ -1389,6 +1386,9 @@ func parseClaudeSessionMeta(filePath string, fallbackTime time.Time) claudeSessi
 					}
 					if b["type"] == "text" {
 						if t, _ := b["text"].(string); t != "" {
+							if failure {
+								t = sdk.SystemErrorPrefix + " " + strings.TrimSpace(t)
+							}
 							meta.entries = append(meta.entries, sdk.TimelineEntry{
 								Seq:       len(meta.entries) + 1,
 								Timestamp: ts,
