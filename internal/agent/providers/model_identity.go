@@ -5,9 +5,9 @@ import (
 	"strings"
 )
 
-// ResolveModelIdentity splits the wire's provider/model form once at the daemon boundary.
-// ProviderOptions can supply the provider for a bare model ID; an explicit prefix wins.
-func ResolveModelIdentity(agentProvider, combined string, options map[string]any) (string, string, error) {
+// ResolveModelIdentity only splits provider/model for protocols with a separate provider field.
+// Claude and ACP accept native IDs such as deepseek/deepseek-flash[1m] verbatim.
+func (spec ProviderSpec) ResolveModelIdentity(combined string, options map[string]any) (string, string, error) {
 	combined = strings.TrimSpace(combined)
 	provider := firstOptionString(options, "modelProvider", "model_provider", "providerID")
 	model := combined
@@ -17,20 +17,21 @@ func ResolveModelIdentity(agentProvider, combined string, options map[string]any
 		}
 		// Native Codex model IDs may contain several slashes. Only split the wire prefixes
 		// BySpace itself emits; other prefixes belong to the native model ID.
-		if agentProvider != "codex" || before == "openai" || before == "magpie" {
+		if spec.Protocol == "pi-rpc" || spec.Protocol == "opencode-http" ||
+			(spec.Protocol == "codex-rpc" && (before == "openai" || before == "magpie")) {
 			provider, model = strings.TrimSpace(before), strings.TrimSpace(after)
 		}
 	}
 	if provider == "" {
-		switch agentProvider {
-		case "pi", "claude":
+		switch spec.Protocol {
+		case "pi-rpc", "claude-stream":
 			provider = "anthropic"
-		case "codex":
+		case "codex-rpc":
 			// Codex owns its default provider in config.toml. A bare native model id must not
 			// override a custom model_provider with openai.
 			provider = ""
 		default:
-			provider = agentProvider
+			provider = spec.ID
 		}
 	}
 	if strings.ContainsRune(model, 0) || strings.ContainsRune(provider, 0) {

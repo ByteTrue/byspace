@@ -278,6 +278,61 @@ func TestDreamFailedRunRevertsChangesOutsideTheMemory(t *testing.T) {
 	}
 }
 
+func TestDreamFailedRunRestoresDirtyMemory(t *testing.T) {
+	workspace := newMemoryRepo(t)
+	if _, err := AppendCheckpoint(workspace, "main", "checkpoint", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	writeWorkspaceFile(t, workspace, "USER.md", "staged profile\n")
+	runWorkspaceGit(t, workspace, "add", "USER.md")
+	before := map[string]string{
+		"USER.md":                  "unstaged profile\n",
+		"SOUL.md":                  "local edits\n",
+		"memory/MEMORY.md":         "long-term memory\n",
+		"memory/wiki/draft.md":     "untracked draft\n",
+		".agents/skills/custom.md": "untracked skill\n",
+	}
+	for rel, data := range before {
+		writeWorkspaceFile(t, workspace, rel, data)
+	}
+	head := runWorkspaceGit(t, workspace, "rev-parse", "HEAD")
+	failure := errors.New("provider failed")
+	ds := NewDreamScheduler(workspace, DefaultConfig().Dream, time.UTC, func(string) (string, error) {
+		writeWorkspaceFile(t, workspace, "USER.md", "partial profile\n")
+		writeWorkspaceFile(t, workspace, "memory/MEMORY.md", "partial memory\n")
+		for _, rel := range []string{"SOUL.md", "memory/wiki/draft.md", ".agents/skills/custom.md"} {
+			if err := os.Remove(filepath.Join(workspace, rel)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.MkdirAll(filepath.Join(workspace, ".agents/skills/new"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeWorkspaceFile(t, workspace, ".agents/skills/new/SKILL.md", "new skill\n")
+		writeWorkspaceFile(t, workspace, "memory/wiki/new.md", "new page\n")
+		return "", failure
+	})
+	if _, err := ds.Run(true); !errors.Is(err, failure) {
+		t.Fatalf("Run error = %v, want %v", err, failure)
+	}
+	for rel, want := range before {
+		if data, err := os.ReadFile(filepath.Join(workspace, rel)); err != nil || string(data) != want {
+			t.Errorf("%s = %q, %v; want %q", rel, data, err, want)
+		}
+	}
+	for _, rel := range []string{"memory/wiki/new.md", ".agents/skills/new", "memory/.dream_cursor"} {
+		if _, err := os.Lstat(filepath.Join(workspace, rel)); !os.IsNotExist(err) {
+			t.Errorf("%s survived the failed run: %v", rel, err)
+		}
+	}
+	if got := runWorkspaceGit(t, workspace, "show", ":USER.md"); got != "staged profile" {
+		t.Errorf("staged profile = %q", got)
+	}
+	if got := runWorkspaceGit(t, workspace, "rev-parse", "HEAD"); got != head {
+		t.Errorf("HEAD moved to %s", got)
+	}
+}
+
 // The archiver rewrites its position file while a Dream run is in flight, and a timeline that
 // restarts makes a position go down. That is the archiver's work, not the run's, so it stays.
 func TestDreamRunKeepsTheArchiversPositionWrittenDuringTheRun(t *testing.T) {

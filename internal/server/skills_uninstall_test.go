@@ -46,7 +46,10 @@ func TestUninstallRecordsEmptySelectionSoStartupDoesNotReinstall(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	srv, err := New(Options{HomeDir: homeDir, Version: "0.0.0-test"})
+	// A real Pi probe may still be writing its model store into the temporary
+	// user home when the second server shuts down. This test only needs skills.
+	opts := Options{HomeDir: homeDir, Version: "0.0.0-test", PiCommand: filepath.Join(homeDir, "no-pi")}
+	srv, err := New(opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,10 +88,12 @@ func TestUninstallRecordsEmptySelectionSoStartupDoesNotReinstall(t *testing.T) {
 	srv.Close()
 
 	// The real check: the next startup on the same home must not bring them back.
-	restarted, err := New(Options{HomeDir: homeDir, Version: "0.0.0-test"})
+	waitForProviderCatalogIdle(srv)
+	restarted, err := New(opts)
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer waitForProviderCatalogIdle(restarted)
 	defer restarted.Close()
 	restarted.AutoUpdateInstalledSkills()
 	for _, name := range repaired.Installed {

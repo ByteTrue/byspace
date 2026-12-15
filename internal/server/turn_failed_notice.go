@@ -16,7 +16,7 @@ import (
 // `[System Error]`, so the failure reads as a row in the conversation and survives a reload. This is
 // daemon behaviour, not a provider's: every provider's failures get the same row, and a provider
 // that only reports the failure as an event leaves nothing behind without it.
-const systemErrorPrefix = "[System Error]"
+const systemErrorPrefix = sdk.SystemErrorPrefix
 
 // formatTurnFailedMessage renders a turn_failed event the way the row and the client's error surface
 // both expect: the error text, then `code: <code>`, then the diagnostic when it adds anything.

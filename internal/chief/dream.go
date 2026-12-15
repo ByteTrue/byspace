@@ -1,6 +1,7 @@
 package chief
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -169,34 +170,31 @@ func (ds *DreamScheduler) Run(manual bool) (string, error) {
 
 	slog.Info("dream: starting consolidation", "entries", len(entries), "since_cursor", cursor, "new_cursor", newCursor)
 
-	// A run may change the memory and nothing else, so this is the state to compare it against.
 	snapshot, err := takeWorkspaceSnapshot(ds.workspaceDir)
 	if err != nil {
-		slog.Warn("dream: could not record the workspace before the run; changes outside the memory will not be checked", "err", err)
+		return "", fmt.Errorf("chief: could not snapshot Dream workspace: %w", err)
 	}
 
+	// The cursor and generated context are part of the same update as the memory files.
+	// Until the commit succeeds, any error must leave the journal range retryable.
+	rollback := func(cause error) (string, error) {
+		_, _, restoreErr := snapshot.restore(ds.workspaceDir, true)
+		return "", errors.Join(cause, restoreErr)
+	}
 	summary, runErr := ds.runner(ds.buildPrompt(cursor, entries, newCursor))
-
-	// Whatever the run touched outside the memory goes back, whether it finished or not.
-	reverted, leftAlone := ds.revertChangesOutsideMemory(snapshot)
-	if len(reverted) > 0 {
-		slog.Warn("dream: reverted changes outside the memory", "workspace", ds.workspaceDir, "paths", reverted)
-	}
-	if len(leftAlone) > 0 {
-		slog.Info("dream: left the session notes written during the run alone", "workspace", ds.workspaceDir, "paths", leftAlone)
-	}
 	if runErr != nil {
-		return "", runErr
+		return rollback(runErr)
 	}
-
-	if contextChanged, syncErr := SyncWorkspaceContext(ds.workspaceDir); syncErr != nil {
-		slog.Warn("dream: workspace context sync failed", "err", syncErr)
-	} else {
-		slog.Info("dream: workspace context synced", "changed", contextChanged)
+	reverted, leftAlone, err := snapshot.restore(ds.workspaceDir, false)
+	if err != nil {
+		return rollback(err)
+	}
+	if _, err := SyncWorkspaceContext(ds.workspaceDir); err != nil {
+		return rollback(fmt.Errorf("chief: sync Dream workspace context: %w", err))
 	}
 	if newCursor > 0 {
 		if err := SaveDreamCursor(ds.workspaceDir, newCursor); err != nil {
-			slog.Warn("dream: could not save the cursor", "workspace", ds.workspaceDir, "err", err)
+			return rollback(fmt.Errorf("chief: save Dream cursor: %w", err))
 		}
 	}
 	subject := dreamCommitPeriodic
@@ -204,7 +202,7 @@ func (ds *DreamScheduler) Run(manual bool) (string, error) {
 		subject = dreamCommitManual
 	}
 	if _, changed, err := CommitMemory(ds.workspaceDir, subject); err != nil {
-		slog.Warn("dream: could not record the memory", "workspace", ds.workspaceDir, "err", err)
+		return rollback(fmt.Errorf("chief: commit Dream memory: %w", err))
 	} else if changed {
 		slog.Info("dream: memory recorded", "subject", subject)
 	}
@@ -223,19 +221,6 @@ func (ds *DreamScheduler) Run(manual bool) (string, error) {
 	ds.mu.Unlock()
 
 	return summary, nil
-}
-
-// revertChangesOutsideMemory puts back whatever the run touched outside the Dream write scope and
-// returns the paths it had to put back and the session notes it left alone.
-func (ds *DreamScheduler) revertChangesOutsideMemory(snapshot *workspaceSnapshot) ([]string, []string) {
-	if snapshot == nil {
-		return nil, nil
-	}
-	reverted, leftAlone, err := snapshot.restore(ds.workspaceDir)
-	if err != nil {
-		slog.Warn("dream: could not fully put back changes outside the memory", "workspace", ds.workspaceDir, "err", err)
-	}
-	return reverted, leftAlone
 }
 
 // lastPendingCursor is the newest pending record: the cursor Dream advances to once the run

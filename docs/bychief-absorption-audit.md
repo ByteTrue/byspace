@@ -47,17 +47,17 @@
 
 ### Heartbeat 与 Dream
 
-- Heartbeat 等待真实 turn 终态，保留 `HEARTBEAT_OK` 抑制和 mute 行为；prompt 由 `HeartbeatPreamble` 加 `HEARTBEAT.md` 组成（`internal/chief/heartbeat.go:13`）。
-- Dream 通过带 `byspace.chief-dream` label 的临时 Chief AgentRecord 运行（`runDreamPrompt`，`internal/server/chief_bridge.go:1514`），结束后丢弃该记录和运行态。
-- pi-rpc 协议下由生成的 Pi 扩展强制 Dream 写入范围：`memory/MEMORY.md`、`SOUL.md`、`USER.md`、`.agents/skills`、`memory/wiki`（`chiefDreamToolPolicy`，`internal/server/server.go:3605`）；其他协议没有前置策略，由 `DreamScheduler.Run` 事后校验并回滚范围外改动。
-- failed、canceled 和 provider process exit 都返回错误；只有成功才同步 workspace、提交并推进 Dream cursor。
-- CLI 的同步 Dream 请求与 Web 的异步触发分开，避免改变现有 Web 交互。CLI 只有 `byspace chief dream status` 与 `dream run`，没有 `dream log`、`dream restore` 或 `dream prompt`。
+- Heartbeat 等待真实 turn 终态，保留 `HEARTBEAT_OK` 抑制和 mute 行为；prompt 由 `HeartbeatPreamble` 加 `HEARTBEAT.md` 组成（`internal/chief/heartbeat.go`）。
+- Dream 通过带 `byspace.chief-dream` label 的临时 Chief AgentRecord 运行（`runDreamPrompt`，`internal/server/chief_bridge.go`），结束后丢弃该记录和运行态。
+- pi-rpc 协议下由生成的 Pi 扩展强制 Dream 写入范围：`memory/MEMORY.md`、`SOUL.md`、`USER.md`、`.agents/skills`、`memory/wiki`（`chiefDreamToolPolicy`，`internal/server/server.go`）；其他协议没有前置策略，由 `DreamScheduler.Run` 事后校验并回滚范围外改动。
+- 快照失败时不启动 Dream。执行、上下文同步、游标保存或提交失败时，恢复运行前的记忆、工作区技能和暂存内容，保留其他会话追加的 checkpoint 和会话笔记。恢复失败也会返回错误。
+- CLI 的同步 Dream 请求与 Web 的异步触发分开，避免改变现有 Web 交互。CLI 支持 `byspace chief dream status|run|log|restore|prompt`；Telegram 继续提供对应的 `/dream`、`/dream-log`、`/dream-restore` 与 `/dream-prompt` 入口。
 
 ### Journal、checkpoint 与上下文区域
 
 - `memory/history.jsonl` 只存 archiver 写下的 checkpoint，不存原始 user/assistant 消息；每条带 cursor、timestamp、content 和可选 session_key。
-- checkpoint 由临时无工具 Pi agent 在临时目录里生成（`newArchiverAgent`，`internal/server/chief_bridge.go:1567`）；归档位置按 provider timeline 记录在 `memory/.archive_position.json`，位置与 checkpoint 只在成功后一起前进。
-- 只有运行时写 journal、`.cursor`、`.dream_cursor` 和归档位置；Chief 会话可读不可写（`chiefProtectedPaths`，`internal/server/server.go:3592`）。该保护由 Pi 扩展实现，非 Pi 协议没有这道写入保护。
+- checkpoint 由临时无工具 Pi agent 在临时目录里生成（`newArchiverAgent`，`internal/server/chief_bridge.go`）；归档位置按 provider timeline 记录在 `memory/.archive_position.json`，位置与 checkpoint 只在成功后一起前进。
+- 只有运行时写 journal、`.cursor`、`.dream_cursor` 和归档位置；Chief 会话可读不可写（`chiefProtectedPaths`，`internal/server/server.go`）。该保护由 Pi 扩展实现，非 Pi 协议没有这道写入保护。
 - journal 保留最近 1000 条，单条上限 64000 字符；Dream 读取期间不裁剪，且不裁剪越过 Dream cursor 的条目。
 - Chief 会话的常驻指令只来自 workspace `AGENTS.md` 里 `<!-- BYCHIEF:CONTEXT:START -->` 与 `<!-- BYCHIEF:CONTEXT:END -->` 之间的生成区域；BySpace 不给 Chief 会话传 SystemPrompt。与模板逐字节一致（trim 后）的文件不进区域，`SOUL.md` 例外。
 

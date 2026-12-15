@@ -397,15 +397,16 @@ entries without redeclaring the whole list:
 
 ### Claude settings.json model discovery
 
-The built-in `claude` provider appends concrete model IDs from `~/.claude/settings.json` (or
-`$CLAUDE_CONFIG_DIR/settings.json`) to its first-party list, in picker order: `modelPicker.options`
+The built-in `claude` provider and profiles extending it use the profile's `CLAUDE_CONFIG_DIR` and
+`ANTHROPIC_BASE_URL` when set. By default, discovery reads `~/.claude/settings.json` (or
+`$CLAUDE_CONFIG_DIR/settings.json`) and appends concrete IDs in picker order: `modelPicker.options`
 first, then the top-level `model`, then these `env` keys — `ANTHROPIC_MODEL`,
 `ANTHROPIC_SMALL_FAST_MODEL`, `ANTHROPIC_DEFAULT_FABLE_MODEL`, `ANTHROPIC_DEFAULT_OPUS_MODEL`,
 `ANTHROPIC_DEFAULT_SONNET_MODEL`, `ANTHROPIC_DEFAULT_HAIKU_MODEL`.
 
-This lets a user who already configured Claude Code for Bedrock, OpenRouter, ollama, Z.AI, or another
-gateway select the exact model ID in BySpace. Explicit IDs pass through unchanged, even when the
-string is a compatibility alias for a built-in model. Setting `agents.providers.claude.models`
+When a custom `ANTHROPIC_BASE_URL` and a nonempty `modelPicker.options` are set, BySpace offers the
+configured IDs without adding first-party models the gateway may not serve. Slashes belong to the
+Claude model ID: a gateway route such as `vendor/model[1m]` reaches Claude Code unchanged. Setting `agents.providers.claude.models`
 **replaces** both the first-party list and any settings-discovered entries; use `additionalModels`
 to keep them and append curated entries.
 

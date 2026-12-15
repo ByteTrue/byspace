@@ -2,6 +2,7 @@ package providers
 
 import (
 	"encoding/json"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -141,28 +142,64 @@ func ClaudeManifestModels() []sdk.CatalogModel {
 	return out
 }
 
-// ClaudeModelsWithSettings returns the manifest models plus every model the user's Claude Code
-// settings name.
+// ClaudeCatalogSettings returns only model metadata for the cache key. Credentials and
+// unrelated settings must not affect the picker or appear in the provider snapshot.
+func ClaudeCatalogSettings(cfg map[string]any) ClaudePicker {
+	env, _ := cfg["env"].(map[string]any)
+	dir := resolveClaudeConfigDir(configStringField(env, "CLAUDE_CONFIG_DIR"))
+	models, selected := readClaudeSettingsModels(dir, configStringField(env, "ANTHROPIC_BASE_URL"))
+	return ClaudePicker{Models: models, GatewayDefault: selected}
+}
+
+// ClaudeModelsWithSettings uses an explicit gateway picker instead of guessing that
+// the gateway also serves every first-party model.
 //
 // Claude Code is an Anthropic-compatible client: third-party gateways (Z.AI, a local router, an
 // OpenRouter shim) are selected by writing the model id into settings.json — its own picker reads
 // `modelPicker.options`, `model` and the `ANTHROPIC_*_MODEL` env keys. The daemon shipped only the
 // Anthropic manifest, so those users saw no model they could actually run.
-func ClaudeModelsWithSettings() []sdk.CatalogModel {
+func ClaudeModelsWithSettings(cfg map[string]any) []sdk.CatalogModel {
 	models := ClaudeManifestModels()
+	picker := ClaudeCatalogSettings(cfg)
+	configured, gatewayDefault := picker.Models, picker.GatewayDefault
+	if gatewayDefault != "" {
+		byID := make(map[string]sdk.CatalogModel, len(models))
+		for _, model := range models {
+			byID[model.ID] = model
+		}
+		models = nil
+		for _, entry := range configured {
+			model, known := byID[entry.ID]
+			if !known {
+				model = claudeCustomCatalogModel(entry)
+			} else if entry.Label != entry.ID {
+				model.Label = entry.Label
+			}
+			model.IsDefault = model.ID == gatewayDefault
+			model.Legacy = false
+			models = append(models, model)
+		}
+		return models
+	}
 	seen := make(map[string]bool, len(models))
 	for _, model := range models {
 		seen[model.ID] = true
 	}
 
-	for _, configured := range readClaudeSettingsModels() {
-		if seen[configured.ID] {
+	for _, entry := range configured {
+		if seen[entry.ID] {
 			continue
 		}
-		seen[configured.ID] = true
-		models = append(models, claudeCustomCatalogModel(configured))
+		seen[entry.ID] = true
+		models = append(models, claudeCustomCatalogModel(entry))
 	}
 	return models
+}
+
+// ClaudePicker is the subset of Claude settings that affects model discovery.
+type ClaudePicker struct {
+	Models         []claudeSettingsModel
+	GatewayDefault string
 }
 
 // claudeSettingsModel is one model named in Claude Code's settings.json.
@@ -183,25 +220,16 @@ var claudeSettingsModelEnvKeys = []string{
 	"ANTHROPIC_DEFAULT_HAIKU_MODEL",
 }
 
-// claudeConfigDir mirrors Claude Code's own settings location.
-func claudeConfigDir() string {
-	if dir := strings.TrimSpace(os.Getenv("CLAUDE_CONFIG_DIR")); dir != "" {
-		return dir
-	}
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".claude")
-}
-
 // readClaudeSettingsModels reads the model ids a user configured, in the order their picker shows
 // them: modelPicker options first, then the single `model`, then the per-family env defaults.
 //
 // A missing or malformed settings file is not an error: the manifest alone is a working catalog,
 // and a user editing the file should not lose every model in the picker.
-func readClaudeSettingsModels() []claudeSettingsModel {
-	path := filepath.Join(claudeConfigDir(), "settings.json")
+func readClaudeSettingsModels(dir, baseOverride string) ([]claudeSettingsModel, string) {
+	path := filepath.Join(dir, "settings.json")
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		return nil
+		return nil, ""
 	}
 	var settings struct {
 		Model       string         `json:"model"`
@@ -215,7 +243,7 @@ func readClaudeSettingsModels() []claudeSettingsModel {
 		} `json:"modelPicker"`
 	}
 	if err := json.Unmarshal(raw, &settings); err != nil {
-		return nil
+		return nil, ""
 	}
 
 	out := make([]claudeSettingsModel, 0, len(settings.ModelPicker.Options)+len(claudeSettingsModelEnvKeys)+1)
@@ -234,12 +262,20 @@ func readClaudeSettingsModels() []claudeSettingsModel {
 	for _, option := range settings.ModelPicker.Options {
 		add(option.Model, option.Label, firstNonEmpty(option.Description, "From Claude settings.json modelPicker"))
 	}
+	hasPicker := len(out) > 0
 	add(settings.Model, settings.Model, "From Claude settings.json model")
 	for _, key := range claudeSettingsModelEnvKeys {
 		value, _ := settings.Env[key].(string)
 		add(value, value, "From Claude settings.json env."+key)
 	}
-	return out
+	base, _ := settings.Env["ANTHROPIC_BASE_URL"].(string)
+	base = firstNonEmpty(baseOverride, base, os.Getenv("ANTHROPIC_BASE_URL"))
+	endpoint, err := url.Parse(strings.TrimSpace(base))
+	if hasPicker && err == nil && endpoint.Hostname() != "" && !strings.EqualFold(endpoint.Hostname(), "api.anthropic.com") {
+		selected, _ := settings.Env["ANTHROPIC_MODEL"].(string)
+		return out, firstNonEmpty(strings.TrimSpace(settings.Model), strings.TrimSpace(selected), out[0].ID)
+	}
+	return out, ""
 }
 
 func firstNonEmpty(values ...string) string {

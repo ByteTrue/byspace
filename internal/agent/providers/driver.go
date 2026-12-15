@@ -298,7 +298,11 @@ func BuildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 		models := spec.Models
 		if enabled && avail {
 			status = "ready"
-			if discoverCatalog != nil {
+			if spec.ID == "claude" {
+				// Settings are local: even the initial snapshot must not select an unavailable default.
+				override, _ := customProviders[spec.ID].(map[string]any)
+				models = MergeProviderModels(spec.ID, override, ClaudeModelsWithSettings(override))
+			} else if discoverCatalog != nil {
 				if discovered := discoverCatalog(spec.ID); len(discovered.Models) > 0 {
 					models = discovered.Models
 				}
@@ -387,6 +391,9 @@ func BuildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 			status = "unavailable"
 		} else if binary := customProviderBinary(cfgMap, spec); binary != "" && !execres.IsCommandAvailable(context.Background(), binary) {
 			status = "unavailable"
+		}
+		if status == "ready" && spec.Protocol == "claude-stream" {
+			runtimeModels = ClaudeModelsWithSettings(cfgMap)
 		}
 		if status == "ready" && spec.Protocol == "acp" && discoverCatalog != nil {
 			discovered := discoverCatalog(id)

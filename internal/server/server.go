@@ -1682,6 +1682,10 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		providerCfg := mergeProviderConfig(s.providerConfigFor(prov), req.DraftConfig)
 		spec := providers.ResolveProviderSpecWithConfig(prov, providerCfg)
 		models := s.discoveredModels(ctx, prov, req.Cwd)
+		if spec.Protocol == "claude-stream" {
+			// Only saved provider settings may select a directory on the host.
+			models = providers.ClaudeModelsWithSettings(s.providerConfigFor(prov))
+		}
 		if len(models) == 0 && spec.Protocol == "pi-rpc" {
 			// A pi-derived profile inherits pi's RPC transport, so it gets pi's probed catalog
 			// rather than the placeholder list in its spec.
@@ -3843,7 +3847,9 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 	}
 	sessionPath = nativeSessionHandle(rec)
 
-	modelProvider, modelID, modelErr := providers.ResolveModelIdentity(rec.Provider, model, providerOptionsOf(rec))
+	providerConfig := s.providerConfigFor(rec.Provider)
+	spec := providers.ResolveProviderSpecWithConfig(rec.Provider, providerConfig)
+	modelProvider, modelID, modelErr := spec.ResolveModelIdentity(model, providerOptionsOf(rec))
 	if modelErr != nil {
 		return nil, modelErr
 	}
@@ -3866,7 +3872,7 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 	}
 	sess, err := s.startProviderSession(providers.LaunchConfig{
 		Provider:         rec.Provider,
-		ProviderConfig:   s.providerConfigFor(rec.Provider),
+		ProviderConfig:   providerConfig,
 		CommandOverride:  cmdOverride,
 		Cwd:              rec.Cwd,
 		Model:            modelID,
@@ -4202,6 +4208,11 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 			_ = s.store.UpsertAgent(recFailedCopy)
 			s.markAgentAttention(recFailedCopy.ID, AttentionReasonError, nowStr)
 			recFailedCopy = mp.recordSnapshot()
+			// The first prompt can both establish a native session and fail. Startup
+			// persistence may have seen no handle, and no completion follows a failure.
+			if nativeSessionHandle(recFailedCopy) == "" {
+				s.startAgentPersistenceSync(mp)
+			}
 			s.broadcastSessionMsg("agent_stream", map[string]any{
 				"agentId":   rec.ID,
 				"provider":  rec.Provider,

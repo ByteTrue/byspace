@@ -278,12 +278,12 @@ func (c *UpdateCore) Run(ctx context.Context, run UpdateRun) UpdateOutcome {
 		c.recordFailure(err)
 		return UpdateOutcome{}
 	}
-	c.recordRelease(rel.Version)
+	available := c.recordRelease(rel.Version)
 
 	if !install {
 		return UpdateOutcome{}
 	}
-	if !selfupdate.Newer(rel.Version, c.version) || rel.Version == c.installedVersion() {
+	if !available {
 		return UpdateOutcome{Refusal: UpdateRefusalNotNewer}
 	}
 
@@ -390,18 +390,12 @@ func runningExecutable() (string, error) {
 	return exe, nil
 }
 
-func (c *UpdateCore) installedVersion() string {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.installed
-}
-
-// recordRelease remembers what the newest published release is, so a door that only renders state
-// can say whether an install is possible without looking the feed up again.
-func (c *UpdateCore) recordRelease(version string) {
+// recordRelease remembers the feed result and returns the same availability every door renders.
+func (c *UpdateCore) recordRelease(version string) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.latest = version
+	return c.updateAvailableLocked()
 }
 
 func (c *UpdateCore) recordInstalled(version string) {
@@ -455,11 +449,10 @@ func (c *UpdateCore) report(progress func(UpdateProgress), phase string) {
 	progress(UpdateProgress{Phase: phase, DownloadedBytes: downloaded, TotalBytes: total})
 }
 
-// updateAvailableLocked reports whether the newest release the daemon knows about is newer than
-// what runs and is not already installed. Whether an install would be accepted — a release build,
-// a published checksum — is decided when one is asked for: a check reports what the feed says.
+// updateAvailableLocked requires a release newer than both the running image and any install
+// awaiting restart. Release-build and checksum checks apply only when an install is requested.
 func (c *UpdateCore) updateAvailableLocked() bool {
-	return selfupdate.Newer(c.latest, c.version) && c.latest != c.installed
+	return selfupdate.Newer(c.latest, c.version) && (c.installed == "" || selfupdate.Newer(c.latest, c.installed))
 }
 
 func nullableUpdateString(value string) *string {

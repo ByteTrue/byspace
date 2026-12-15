@@ -9,6 +9,28 @@ import (
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
 )
 
+// Claude deduplicates input UUIDs against its transcript. Restarting a process
+// must not make the first prompt or steer look like an already completed input.
+func TestClaudeInputIDsSurviveProcessReplacement(t *testing.T) {
+	seen := make(map[string]bool)
+	for range 2 {
+		ctx, s, _, next := claudeWithdrawalSession(t)
+		if err := s.Prompt(ctx, "hello", nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Steer(ctx, "more", nil); err != nil {
+			t.Fatal(err)
+		}
+		for range 2 {
+			id, _ := next()["uuid"].(string)
+			if id == "" || seen[id] {
+				t.Errorf("missing or repeated native input id %q", id)
+			}
+			seen[id] = true
+		}
+	}
+}
+
 func TestClaudeTreeEntryForMessageResolvesCanonicalMessageID(t *testing.T) {
 	s := &ClaudeSession{
 		providerMessageIDs: map[string]string{"client-1": "native-1"},

@@ -85,6 +85,28 @@ func TestProviderCatalogCacheIsScopedByWorkspaceAndProviderConfig(t *testing.T) 
 	}
 }
 
+func TestProviderCatalogCacheTracksClaudeSettings(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", dir)
+	settings := filepath.Join(dir, "settings.json")
+	if err := os.WriteFile(settings, []byte(`{"modelPicker":{"options":[{"model":"one"}]}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	first := providerCatalogConfigHash(nil)
+	if err := os.WriteFile(settings, []byte(`{"env":{"OTHER_SETTING":"ignored"},"modelPicker":{"options":[{"model":"one"}]}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if providerCatalogConfigHash(nil) != first {
+		t.Fatal("unrelated Claude settings changed the picker hash")
+	}
+	if err := os.WriteFile(settings, []byte(`{"modelPicker":{"options":[{"model":"two"}]}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if second := providerCatalogConfigHash(nil); second == first {
+		t.Fatal("Claude settings change did not invalidate the provider catalog hash")
+	}
+}
+
 func TestProviderCatalogCacheDoesNotWriteAfterServerClose(t *testing.T) {
 	homeDir := t.TempDir()
 	srv := &Server{

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"github.com/ByteTrue/byspace/internal/home"
 )
 
@@ -32,7 +33,18 @@ func providerCatalogCachePath(homeDir string) string {
 }
 
 func providerCatalogConfigHash(cfg map[string]any) string {
-	encoded, _ := json.Marshal(providersFromConfig(cfg))
+	// Include the effective local pickers, not the entire Claude settings files. A
+	// gateway may change its available models without any edit to daemon.json.
+	entries := providersFromConfig(cfg)
+	claude, _ := entries["claude"].(map[string]any)
+	pickers := map[string]providers.ClaudePicker{"claude": providers.ClaudeCatalogSettings(claude)}
+	for id, raw := range entries {
+		entry, _ := raw.(map[string]any)
+		if id != "claude" && entry["extends"] == "claude" {
+			pickers[id] = providers.ClaudeCatalogSettings(entry)
+		}
+	}
+	encoded, _ := json.Marshal([]any{entries, pickers})
 	sum := sha256.Sum256(encoded)
 	return hex.EncodeToString(sum[:])
 }

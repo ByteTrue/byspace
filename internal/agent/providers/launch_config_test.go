@@ -44,15 +44,15 @@ func TestCodexAppServerArgsPreserveConfiguredCommandTail(t *testing.T) {
 }
 
 func TestResolveModelIdentitySplitsOnce(t *testing.T) {
-	provider, model, err := ResolveModelIdentity("opencode", "openrouter/anthropic/claude", nil)
+	provider, model, err := GetProviderSpec("opencode").ResolveModelIdentity("openrouter/anthropic/claude", nil)
 	if err != nil || provider != "openrouter" || model != "anthropic/claude" {
 		t.Fatalf("identity = %q %q %v", provider, model, err)
 	}
-	provider, model, err = ResolveModelIdentity("opencode", "model-a", map[string]any{"model_provider": "custom"})
+	provider, model, err = GetProviderSpec("opencode").ResolveModelIdentity("model-a", map[string]any{"model_provider": "custom"})
 	if err != nil || provider != "custom" || model != "model-a" {
 		t.Fatalf("option identity = %q %q %v", provider, model, err)
 	}
-	if _, _, err := ResolveModelIdentity("opencode", "/missing-provider", nil); err == nil {
+	if _, _, err := GetProviderSpec("opencode").ResolveModelIdentity("/missing-provider", nil); err == nil {
 		t.Fatal("expected malformed provider/model to fail")
 	}
 }

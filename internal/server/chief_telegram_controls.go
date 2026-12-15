@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
 	"github.com/ByteTrue/byspace/internal/chief"
 	"github.com/ByteTrue/byspace/internal/store"
@@ -123,7 +122,7 @@ func (b *chiefBridge) handleTelegramModel(p chiefCommandPlatform, msg *chief.Tel
 func (b *chiefBridge) setChiefTelegramModel(rec *store.AgentRecord, modelID string) error {
 	for _, mp := range b.loadedChiefSessions() {
 		current := mp.recordSnapshot()
-		providerID, id, err := providers.ResolveModelIdentity(current.Provider, modelID, providerOptionsOf(current))
+		providerID, id, err := b.srv.resolveAgentModel(current, modelID)
 		if err != nil {
 			return err
 		}
