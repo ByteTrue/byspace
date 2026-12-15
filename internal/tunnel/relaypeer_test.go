@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/ByteTrue/byspace/internal/e2ee"
@@ -192,6 +193,80 @@ func TestKeepalivePingsAndDiesOnFailure(t *testing.T) {
 	if peer.err == nil {
 		t.Fatal("the peer finished without recording why")
 	}
+}
+
+func TestRelayPeerCloseWhileReadLoopDeliversFrame(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		peer, socket := newTestRelayPeer(t)
+		go peer.readLoop()
+		socket <- "buffered"
+		socket <- "blocked"
+		// The second read completed. With no consumer, delivery must now block.
+		synctest.Wait()
+		if err := peer.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if frame, ok := <-peer.Frames(); !ok || frame.TunnelID != "buffered" {
+			t.Fatalf("first frame = (%+v, %v), want the buffered frame", frame, ok)
+		}
+		if _, ok := <-peer.Frames(); ok {
+			t.Fatal("got another frame after Close")
+		}
+		if err := peer.Err(); err != nil {
+			t.Fatalf("clean close: %v", err)
+		}
+	})
+}
+
+func TestRelayPeerKeepaliveFailureWhileReading(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		peer, socket := newTestRelayPeer(t)
+		pingErr := errors.New("ping failed")
+		peer.ping = func(context.Context) error { return pingErr }
+		go peer.readLoop()
+		peer.startKeepalive()
+
+		// A failed ping must end the stream even though the socket read is still pending.
+		if _, ok := <-peer.Frames(); ok {
+			t.Fatal("unexpected frame before the socket read completed")
+		}
+		if !errors.Is(peer.Err(), pingErr) {
+			t.Fatalf("Err = %v, want the ping failure", peer.Err())
+		}
+		socket <- "late"
+	})
+}
+
+func newTestRelayPeer(t *testing.T) (*relayPeer, relayTestSocket) {
+	socket := make(relayTestSocket)
+	return &relayPeer{
+		transport: &relayTransport{ctx: t.Context(), ws: socket},
+		frames:    make(chan Frame, 1),
+		done:      make(chan struct{}),
+		logf:      t.Logf,
+	}, socket
+}
+
+type relayTestSocket chan string
+
+func (s relayTestSocket) Read(ctx context.Context) (websocket.MessageType, []byte, error) {
+	select {
+	case id, ok := <-s:
+		if !ok {
+			return 0, nil, ErrPeerClosed
+		}
+		data, err := EncodeFrame(OpcodeDataDownstream, id, []byte("payload"))
+		return websocket.MessageBinary, data, err
+	case <-ctx.Done():
+		return 0, nil, ctx.Err()
+	}
+}
+
+func (relayTestSocket) Write(context.Context, websocket.MessageType, []byte) error { return nil }
+
+func (s relayTestSocket) Close(websocket.StatusCode, string) error {
+	close(s)
+	return nil
 }
 
 // A closed peer stops its keepalive, and closing twice is safe.
