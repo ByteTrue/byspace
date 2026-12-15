@@ -119,6 +119,8 @@ func claudeLaunchArgs(cfg LaunchConfig) []string {
 		"-p",
 		"--output-format", "stream-json",
 		"--input-format", "stream-json",
+		// In print mode Claude otherwise denies prompts and disables AskUserQuestion.
+		"--permission-prompt-tool", "stdio",
 		"--verbose",
 		"--include-partial-messages",
 	}
@@ -462,16 +464,15 @@ func (s *ClaudeSession) handleRawEvent(ev map[string]any) {
 						callID, _ := block["id"].(string)
 						name, _ := block["name"].(string)
 						input := block["input"]
-						normName := strings.ToLower(name)
 						s.toolArgsByID[callID] = input
 						idx, known := s.toolIndexByID[callID]
 						if known {
-							s.timeline[idx].Item.Detail = sdk.BuildToolCallDetail(normName, input, nil)
+							s.timeline[idx].Item.Detail = claudeToolDetail(name, input, nil)
 							s.addToolFrameLocked(idx)
 						} else {
 							idx = s.appendItemLocked(sdk.TimelineItem{
 								Type: "tool_call", CallID: callID, Name: name, Status: "running",
-								Detail: sdk.BuildToolCallDetail(normName, input, nil),
+								Detail: claudeToolDetail(name, input, nil),
 							})
 							s.addToolFrameLocked(idx)
 						}
@@ -576,12 +577,7 @@ func (s *ClaudeSession) handleRawEvent(ev map[string]any) {
 						status = "failed"
 					}
 					if idx, ok := s.toolIndexByID[callID]; ok && idx >= 0 && idx < len(s.timeline) {
-						tName := strings.ToLower(s.timeline[idx].Item.Name)
-						s.timeline[idx].Item.Status = status
-						s.timeline[idx].Item.Detail = sdk.BuildToolCallDetail(tName, s.toolArgsByID[callID], block["content"])
-						if isErr {
-							s.timeline[idx].Item.Error = fmt.Sprint(block["content"])
-						}
+						applyClaudeToolResult(&s.timeline[idx].Item, s.toolArgsByID[callID], block)
 					}
 					// The Task* family reports the resulting state in a structured field, not in the
 					// text content. Applied after the call's own bookkeeping so a failed call leaves
@@ -621,7 +617,11 @@ func (s *ClaudeSession) handleRawEvent(ev map[string]any) {
 			}
 			if reqID != "" {
 				s.pendingPermissions[reqID] = perm
-				if toolName == "ExitPlanMode" {
+				switch toolName {
+				case "AskUserQuestion":
+					perm["kind"] = "question"
+					perm["title"] = "Question"
+				case "ExitPlanMode":
 					perm["kind"] = "plan"
 					perm["title"] = "Plan"
 					perm["description"] = "Review the proposed plan before implementation starts."
@@ -629,13 +629,8 @@ func (s *ClaudeSession) handleRawEvent(ev map[string]any) {
 						{"id": "dismiss", "label": "Dismiss", "behavior": "deny", "variant": "danger", "intent": "dismiss"},
 						{"id": "implement", "label": "Implement", "behavior": "allow", "variant": "primary", "intent": "implement"},
 					}
-					extraEvents = append(extraEvents, map[string]any{"type": "permission_requested", "request": perm})
-				} else {
-					extraEvents = append(extraEvents, map[string]any{
-						"type": "extension_ui_request", "id": reqID, "method": "confirm",
-						"title": "Allow " + toolName + "?", "message": "Claude requested permission to run " + toolName,
-					})
 				}
+				extraEvents = append(extraEvents, map[string]any{"type": "permission_requested", "request": perm})
 			}
 		}
 
@@ -1255,6 +1250,30 @@ func ListClaudeSessions(claudeDirOverride, cwdFilter string, limit int) ([]sdk.I
 	return out, nil
 }
 
+// Claude uses snake_case file arguments. Preserve the native input for permission
+// responses and translate only the fields read by the shared card builder.
+func claudeToolDetail(name string, input, result any) map[string]any {
+	if args, ok := input.(map[string]any); ok && args["file_path"] != nil {
+		switch name {
+		case "Write", "Read", "Edit":
+			input = map[string]any{
+				"path": args["file_path"], "content": args["content"],
+				"oldText": args["old_string"], "newText": args["new_string"],
+			}
+		}
+	}
+	return sdk.BuildToolCallDetail(name, input, result)
+}
+
+func applyClaudeToolResult(item *sdk.TimelineItem, input any, block map[string]any) {
+	item.Status = "completed"
+	item.Detail = claudeToolDetail(item.Name, input, block["content"])
+	if block["is_error"] == true {
+		item.Status = "failed"
+		item.Error = fmt.Sprint(block["content"])
+	}
+}
+
 // LoadClaudeTimelineFromJSONL parses a Claude Code transcript file into TimelineEntry items.
 func LoadClaudeTimelineFromJSONL(filePath string) ([]sdk.TimelineEntry, error) {
 	entries, _, _ := parseClaudeJSONLMeta(filePath, time.Now())
@@ -1315,6 +1334,11 @@ func (m claudeSessionMeta) displayTitle() string {
 // the import sheet needs.
 func parseClaudeSessionMeta(filePath string, fallbackTime time.Time) claudeSessionMeta {
 	var meta claudeSessionMeta
+	type pendingCall struct {
+		index int
+		input any
+	}
+	pending := make(map[string]pendingCall)
 	f, err := os.Open(filePath)
 	if err != nil {
 		return meta
@@ -1370,7 +1394,14 @@ func parseClaudeSessionMeta(filePath string, fallbackTime time.Time) claudeSessi
 				parts := make([]string, 0, len(content))
 				for _, rawBlock := range content {
 					block, _ := rawBlock.(map[string]any)
-					if block["type"] == "text" {
+					switch block["type"] {
+					case "tool_result":
+						id, _ := block["tool_use_id"].(string)
+						if call, ok := pending[id]; ok {
+							applyClaudeToolResult(&meta.entries[call.index].Item, call.input, block)
+							delete(pending, id)
+						}
+					case "text":
 						if text, _ := block["text"].(string); text != "" {
 							parts = append(parts, text)
 						}
@@ -1398,7 +1429,20 @@ func parseClaudeSessionMeta(filePath string, fallbackTime time.Time) claudeSessi
 					if !ok {
 						continue
 					}
-					if b["type"] == "text" {
+					switch b["type"] {
+					case "tool_use":
+						id, _ := b["id"].(string)
+						name, _ := b["name"].(string)
+						if id == "" || name == "" {
+							continue
+						}
+						pending[id] = pendingCall{index: len(meta.entries), input: b["input"]}
+						meta.entries = append(meta.entries, sdk.TimelineEntry{
+							Seq: len(meta.entries) + 1, Timestamp: ts,
+							Item: sdk.TimelineItem{Type: "tool_call", CallID: id, Name: name, Status: "running",
+								Detail: claudeToolDetail(name, b["input"], nil)},
+						})
+					case "text":
 						if t, _ := b["text"].(string); t != "" {
 							if failure {
 								t = sdk.SystemErrorPrefix + " " + strings.TrimSpace(t)
