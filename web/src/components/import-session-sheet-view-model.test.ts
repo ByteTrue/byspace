@@ -215,6 +215,20 @@ describe("resolveDirectoryLabel", () => {
     { rootPath: "/home/me/byspace/packages/app", name: "byspace app" },
   ];
 
+  it("labels Windows worktrees relative to their project, including mixed separators", () => {
+    const root = String.raw`C:\dev\byspace`;
+    const cwd = String.raw`C:\dev\byspace\worktrees\review-fix`;
+    for (const rootPath of [root, "C:/dev/byspace/"]) {
+      expect(resolveDirectoryLabel(cwd, [{ rootPath, name: "BySpace" }])).toEqual({
+        name: "BySpace",
+        detail: "worktrees/review-fix",
+      });
+    }
+    expect(resolveDirectoryLabel(cwd, [{ rootPath: "C:/dev/by", name: "Other" }])).toEqual({
+      name: cwd,
+    });
+  });
+
   it("names the project root after the project alone", () => {
     expect(resolveDirectoryLabel("/home/me/byspace", projects)).toEqual({ name: "byspace" });
   });

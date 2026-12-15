@@ -7,6 +7,12 @@ import {
   selectBranchInPicker,
   selectWorkspaceIsolation,
 } from "../support/helpers/new-workspace";
+import {
+  expectTerminalLaunchSelected,
+  fillTerminalPrompt,
+  selectLaunchOption,
+  terminalPromptInput,
+} from "../support/helpers/new-workspace-launch";
 import { seedWorkspace, type SeededWorkspace } from "../support/helpers/seed-connection";
 import { getServerId } from "../support/helpers/server-id";
 import { seedSavedSettingsHosts } from "../support/helpers/settings";
@@ -137,6 +143,15 @@ test.describe("New workspace metadata row layout", () => {
     await page.keyboard.press("Escape");
     await expect(sheet).toBeHidden();
     await expect(composer).toHaveValue("Keep this workspace draft");
+
+    await selectLaunchOption(page, "terminal");
+    await fillTerminalPrompt(page, "echo keep-terminal-draft");
+    await importButton.click();
+    await expect(sheet).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(sheet).toBeHidden();
+    await expectTerminalLaunchSelected(page);
+    await expect(terminalPromptInput(page)).toHaveValue("echo keep-terminal-draft");
   });
 
   test("compact setup uses labeled full-width fields and header import", async ({

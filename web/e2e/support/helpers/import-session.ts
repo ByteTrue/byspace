@@ -47,6 +47,9 @@ export class ImportSessionFlow {
     before?: [string, string];
     folders?: Array<[string, string]>;
   }) {
+    // A provider can finish before Claude, removing the loading indicator while its rows are still pending.
+    const expectedRows = input.first ?? input.before ?? [];
+    for (const id of expectedRows) await expect(this.page.getByTestId(rowTestId(id))).toBeVisible();
     const ids = await this.rowIds();
     if (input.first) expect(ids.slice(0, input.first.length)).toEqual(input.first.map(rowTestId));
     if (input.before) {

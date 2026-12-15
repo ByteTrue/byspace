@@ -1,6 +1,8 @@
+import { buildHostWorkspaceRoute } from "@/utils/host-routes";
 import { expect, test } from "../support/fixtures";
 import { gotoAppShell } from "../support/helpers/app";
 import { seedWorkspace } from "../support/helpers/seed-connection";
+import { getServerId } from "../support/helpers/server-id";
 import { seedSidebarNavPreferences } from "../support/helpers/sidebar-nav-settings";
 import { waitForSidebarHydration } from "../support/helpers/workspace-ui";
 
@@ -29,6 +31,44 @@ test("compact overview fills the viewport and keeps creation outside the scrolli
     await page.getByTestId("sidebar-close").click();
     await expect(sidebar).toBeHidden();
   } finally {
+    await workspace.cleanup();
+  }
+});
+
+test("a long workspace name leaves the row and footer usable at 320px", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  const workspace = await seedWorkspace({ repoPrefix: "compact-long-name-" });
+  const branchName = "feature-" + "workspace".repeat(7);
+  let worktreeId: string | undefined;
+  try {
+    const result = await workspace.connection.createWorkspace({
+      source: {
+        kind: "worktree",
+        cwd: workspace.repoPath,
+        projectId: workspace.projectId,
+        action: "branch-off",
+        baseBranch: "main",
+        branchName,
+        worktreeSlug: "long-name",
+      },
+    });
+    if (!result.workspace) throw new Error(result.error ?? "Cannot seed long workspace name");
+    worktreeId = result.workspace.id;
+    await gotoAppShell(page);
+    await page.getByRole("button", { name: "Open menu", exact: true }).click();
+    await waitForSidebarHydration(page);
+    const list = page.getByTestId("sidebar-workspace-list-scroll");
+    const row = list.getByTestId(`sidebar-workspace-row-${getServerId()}:${worktreeId}`);
+    await expect(row).toContainText(branchName);
+    await expect(row).toBeInViewport({ ratio: 1 });
+    expect(await list.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+    await expect(page.getByTestId("sidebar-global-new-workspace")).toBeInViewport({ ratio: 1 });
+    await row.tap();
+    await expect(page.getByTestId("sidebar-close")).toBeHidden();
+    const destination = buildHostWorkspaceRoute(getServerId(), worktreeId);
+    await expect(page).toHaveURL((url) => url.pathname === destination);
+  } finally {
+    if (worktreeId) await workspace.connection.archiveWorkspace(worktreeId);
     await workspace.cleanup();
   }
 });

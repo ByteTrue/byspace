@@ -700,7 +700,9 @@ test.describe("New workspace flow", () => {
     }
   });
 
-  test("selected branch becomes the base of a new workspace worktree", async ({ page }) => {
+  test("selected branch becomes the base of a new workspace worktree with whitespace-only naming", async ({
+    page,
+  }) => {
     const serverId = getServerId();
 
     const tempRepo = await createTempGitRepo("new-workspace-ref-", {
@@ -730,6 +732,7 @@ test.describe("New workspace flow", () => {
       });
       await selectWorkspaceIsolation(page, "worktree");
       await openStartingRefPicker(page);
+      await page.getByRole("textbox", { name: "Branch", exact: true }).fill("   ");
       await selectBranchInPicker(page, "dev");
 
       const createButton = page
@@ -755,6 +758,8 @@ test.describe("New workspace flow", () => {
       expect(branchInfo.hasAncestor(tempRepo.branchHeads.main)).toBe(true);
       expect(branchInfo.hasAncestor(tempRepo.branchHeads.dev)).toBe(true);
     } finally {
+      // Release both checkouts before removing the watched repository on Windows.
+      await connection.close();
       await tempRepo.cleanup();
     }
   });

@@ -1,6 +1,7 @@
 import type { FetchRecentProviderSessionEntry } from "@/daemon/daemon-connection";
 import type { AgentProvider } from "@/protocol/agent-types";
 import { i18n } from "@/i18n/i18next";
+import { normalizeWorkspacePath } from "@/utils/workspace-identity";
 
 export const PER_PROVIDER_LIMIT = 15;
 export const ALL_FILTER_VALUE = "__all__";
@@ -151,11 +152,11 @@ export function resolveDirectoryLabel(
   directory: string,
   projects: ReadonlyArray<DirectoryProject>,
 ): DirectoryLabel {
-  const normalized = withoutTrailingSlash(directory);
+  const normalized = normalizeWorkspacePath(directory) ?? directory;
   let bestRoot: string | null = null;
   let bestName: string | null = null;
   for (const project of projects) {
-    const root = withoutTrailingSlash(project.rootPath);
+    const root = normalizeWorkspacePath(project.rootPath);
     if (!root) continue;
     if (bestRoot !== null && root.length <= bestRoot.length) continue;
     if (normalized !== root && !normalized.startsWith(`${root}/`)) continue;
@@ -163,7 +164,7 @@ export function resolveDirectoryLabel(
     bestName = project.name;
   }
   if (bestRoot === null || bestName === null) {
-    return { name: normalized };
+    return { name: withoutTrailingSlash(directory) };
   }
   const relative = normalized.slice(bestRoot.length + 1);
   return relative ? { name: bestName, detail: relative } : { name: bestName };

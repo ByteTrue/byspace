@@ -34,8 +34,14 @@ test("workspace actions use a titled modal sheet separate from creation", async 
       path: testInfo.outputPath("workspace-actions.png"),
       animations: "disabled",
     });
-    await page.mouse.click(10, 80);
-    await expect(sheet).toBeHidden();
+    // Dismiss directly above a real control: a leaked touch would open Explorer.
+    const explorer = page.getByTestId("workspace-explorer-toggle").filter({ visible: true });
+    const box = await explorer.boundingBox();
+    expect(box).not.toBeNull();
+    await page.touchscreen.tap(box!.x + box!.width / 2, box!.y + box!.height / 2);
+    await expect(sheet).toHaveCount(0);
+    await expect(explorer).toHaveAttribute("aria-expanded", "false");
+    await expect(page.getByTestId("compact-explorer-sidebar")).toBeHidden();
     await page.getByTestId("workspace-header-menu-trigger").click();
     await expect(sheet).toBeVisible();
     await expect(sheet.getByRole("button", { name: "Close", exact: true })).toBeVisible();
