@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -96,7 +97,14 @@ func TestMCPHubConfigPrintsTheConnectEntry(t *testing.T) {
 		t.Fatal(err)
 	}
 	linkedBinDir := t.TempDir()
-	if err := os.Symlink(binary, filepath.Join(linkedBinDir, byspaceFileName)); err != nil {
+	if runtime.GOOS == "windows" {
+		// A directory junction exercises the same linked executable contract without
+		// requiring Developer Mode or permission to create a file symlink.
+		linkedBinDir = filepath.Join(linkedBinDir, "bin")
+		if out, err := exec.Command("cmd.exe", "/d", "/c", "mklink", "/J", linkedBinDir, filepath.Dir(binary)).CombinedOutput(); err != nil {
+			t.Fatalf("create CLI junction: %v: %s", err, out)
+		}
+	} else if err := os.Symlink(binary, filepath.Join(linkedBinDir, byspaceFileName)); err != nil {
 		t.Fatal(err)
 	}
 	for _, test := range []struct {

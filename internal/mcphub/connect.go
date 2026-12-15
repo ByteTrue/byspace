@@ -47,8 +47,12 @@ func Connect(home string, cfg *config.Config) (ConnectEntry, error) {
 	}
 	command := executable
 	cliPath := filepath.Join(binDir, cliFileName())
-	if target, err := filepath.EvalSymlinks(cliPath); err == nil && target == executable {
-		command = cliPath
+	// Compare file identities: Windows may open a CLI through a directory junction
+	// even when EvalSymlinks cannot resolve that path to a canonical string.
+	if cli, err := os.Stat(cliPath); err == nil {
+		if running, err := os.Stat(executable); err == nil && os.SameFile(cli, running) {
+			command = cliPath
+		}
 	}
 	entry := ServerEntry{
 		Command:     command,
