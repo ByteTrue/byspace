@@ -8,6 +8,7 @@ import { normalizeAgentSnapshot } from "@/utils/agent-snapshots";
 import { isAgentArchiving, setAgentArchiving } from "@/hooks/use-archive-agent";
 import { queryClient } from "@/data/query-client";
 import { createUserMessage } from "@/types/stream";
+import { AgentDirectoryReplica } from "./agent-replica";
 import { AgentStoreProjection } from "@/runtime/directory-sync/internal/agent-store";
 
 function createAgentPayload(
@@ -25,6 +26,7 @@ function createAgentPayload(
     updatedAt: input.updatedAt ?? "2026-04-20T00:01:00.000Z",
     lastUserMessageAt: input.lastUserMessageAt ?? null,
     status: input.status ?? "idle",
+    activeTurn: input.activeTurn,
     capabilities: input.capabilities ?? {
       supportsStreaming: true,
       supportsSessionPersistence: true,
@@ -143,6 +145,43 @@ describe("message submission authority", () => {
 });
 
 describe("replaceFetchedAgentDirectory", () => {
+  it("drains a restored queue once on the first authoritative idle snapshot", () => {
+    const serverId = "reload-queue";
+    const store = useSessionStore.getState();
+    store.initializeSession(serverId, null as unknown as DaemonConnection);
+    const ids = ["ready", "busy", "starting", "unconfirmed"];
+    store.setQueuedMessages(
+      serverId,
+      new Map(ids.slice(0, 3).map((id) => [id, [{ id: "q", text: "next", attachments: [] }]])),
+    );
+    store.updateFailedMessages(serverId, "unconfirmed", () => [
+      { id: "f", message: "unsure", attachments: [], error: null },
+    ]);
+    const drained: string[] = [];
+    const replica = new AgentDirectoryReplica(
+      serverId,
+      (id) => drained.push(id),
+      () => {},
+    );
+    const snapshot = ids.map((id) =>
+      createEntry(
+        createAgentPayload({
+          id,
+          ...(id === "starting" ? { status: "running", activeTurn: null } : {}),
+          ...(id === "busy"
+            ? {
+                status: "running",
+                activeTurn: { turnId: "t", startedAt: "2025-01-01T00:00:00.000Z" },
+              }
+            : {}),
+        }),
+      ),
+    );
+    replica.commitSnapshot(snapshot, []);
+    replica.commitSnapshot(snapshot, []);
+    expect(drained).toEqual(["ready"]);
+    store.clearSession(serverId);
+  });
   it("preserves timeline initialization while replacing directory state", () => {
     const serverId = "server-initializing";
     const store = useSessionStore.getState();
@@ -205,6 +244,9 @@ describe("replaceFetchedAgentDirectory", () => {
       serverId,
       new Map([[agentId, [{ id: "queued", text: "next", attachments: [] }]]]),
     );
+    store.updateFailedMessages(serverId, agentId, () => [
+      { id: "f", message: "unsure", attachments: [], error: null },
+    ]);
     store.setAgentTimelineCursor(
       serverId,
       new Map([[agentId, { epoch: "epoch", startSeq: 1, endSeq: 2 }]]),
@@ -223,6 +265,7 @@ describe("replaceFetchedAgentDirectory", () => {
       agents: session?.agents.has(agentId),
       details: session?.agentDetails.has(agentId),
       queued: session?.queuedMessages.has(agentId),
+      failed: session?.failedMessages.has(agentId),
       cursor: session?.agentTimelineCursor.has(agentId),
       permissions: session?.pendingPermissions.size,
       initializing: session?.initializingAgents.has(agentId),
@@ -231,6 +274,7 @@ describe("replaceFetchedAgentDirectory", () => {
       agents: false,
       details: false,
       queued: false,
+      failed: false,
       cursor: false,
       permissions: 0,
       initializing: false,

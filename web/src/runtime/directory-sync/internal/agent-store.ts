@@ -28,6 +28,12 @@ function mergeSnapshotTurn(previous: Agent | undefined, incoming: Agent): Agent 
 export class AgentStoreProjection {
   constructor(private readonly serverId: string) {}
 
+  hasQueuedMessage(agentId: string): boolean {
+    return Boolean(
+      useSessionStore.getState().sessions[this.serverId]?.queuedMessages.get(agentId)?.length,
+    );
+  }
+
   snapshot(): Map<string, Agent> {
     return useSessionStore.getState().sessions[this.serverId]?.agents ?? new Map();
   }
@@ -149,6 +155,7 @@ export class AgentStoreProjection {
     store.setAgents(this.serverId, removeKey);
     store.setAgentDetails(this.serverId, removeKey);
     store.setQueuedMessages(this.serverId, removeKey);
+    store.updateFailedMessages(this.serverId, agentId, () => []);
     store.setAgentTimelineCursor(this.serverId, removeKey);
     store.setInitializingAgents(this.serverId, removeKey);
     store.setPendingPermissions(this.serverId, (current) => {

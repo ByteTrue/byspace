@@ -9,6 +9,25 @@ import {
 } from "./question-form-card-core";
 
 describe("question form card core", () => {
+  test("lets an ACP form omit an optional choice without inventing an answer", () => {
+    const questions = parseQuestionFormQuestions({
+      questions: [
+        {
+          id: "color",
+          header: "Color",
+          question: "Choose a color",
+          allowEmpty: true,
+          options: [{ label: "Blue" }],
+        },
+        { id: "name", header: "Name", question: "Enter your name", options: [] },
+      ],
+    });
+    if (!questions) throw new Error("questions did not parse");
+    expect(areQuestionsAnswered(questions, {}, {})).toBe(false);
+    expect(areQuestionsAnswered(questions, {}, { 1: "Alex" })).toBe(true);
+    expect(buildQuestionFormAnswers(questions, {}, { 1: "Alex" })).toEqual({ name: "Alex" });
+  });
+
   test("preserves native ids when two questions share a header", () => {
     const questions = parseQuestionFormQuestions({
       questions: [

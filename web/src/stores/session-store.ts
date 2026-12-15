@@ -22,7 +22,7 @@ import {
   type MessageSubmissionRejectionOutcome,
 } from "@/composer/submission/model";
 import type { PendingPermission } from "@/types/shared";
-import type { ComposerAttachment } from "@/attachments/types";
+import { readOutbox, saveOutbox, type FailedMessage, type Outbox } from "@/composer/outbox";
 import type { AgentLifecycleStatus } from "@/protocol/agent-lifecycle";
 import type {
   AgentPermissionRequest,
@@ -420,10 +420,8 @@ export interface SessionState {
   fileExplorer: Map<string, AgentFileExplorerState>;
 
   // Queued messages
-  queuedMessages: Map<
-    string,
-    Array<{ id: string; text: string; attachments: ComposerAttachment[] }>
-  >;
+  queuedMessages: Outbox["queuedMessages"];
+  failedMessages: Outbox["failedMessages"];
 }
 
 // Global store state
@@ -602,10 +600,13 @@ interface SessionStoreActions {
   setQueuedMessages: (
     serverId: string,
     value:
-      | Map<string, Array<{ id: string; text: string; attachments: ComposerAttachment[] }>>
-      | ((
-          prev: Map<string, Array<{ id: string; text: string; attachments: ComposerAttachment[] }>>,
-        ) => Map<string, Array<{ id: string; text: string; attachments: ComposerAttachment[] }>>),
+      | Outbox["queuedMessages"]
+      | ((prev: Outbox["queuedMessages"]) => Outbox["queuedMessages"]),
+  ) => void;
+  updateFailedMessages: (
+    serverId: string,
+    agentId: string,
+    update: (prev: FailedMessage[]) => FailedMessage[],
   ) => void;
 
   // Hydration
@@ -659,7 +660,7 @@ function createInitialSessionState(
     restoringWorkspaces: new Map(),
     pendingPermissions: new Map(),
     fileExplorer: new Map(),
-    queuedMessages: new Map(),
+    ...readOutbox(serverId),
   };
 }
 
@@ -1767,6 +1768,21 @@ export const useSessionStore = create<SessionStore>()(
         });
       },
 
+      updateFailedMessages: (serverId, agentId, update) => {
+        set((prev) => {
+          const session = prev.sessions[serverId];
+          if (!session) return prev;
+          const current = session.failedMessages.get(agentId) ?? [];
+          const messages = update(current);
+          if (messages === current || (!messages.length && !current.length)) return prev;
+          const failedMessages = new Map(session.failedMessages);
+          if (messages.length) failedMessages.set(agentId, messages);
+          else failedMessages.delete(agentId);
+          saveOutbox(serverId, { queuedMessages: session.queuedMessages, failedMessages });
+          return { sessions: { ...prev.sessions, [serverId]: { ...session, failedMessages } } };
+        });
+      },
+
       // Queued messages
       setQueuedMessages: (serverId, value) => {
         set((prev) => {
@@ -1778,6 +1794,10 @@ export const useSessionStore = create<SessionStore>()(
           if (session.queuedMessages === nextValue) {
             return prev;
           }
+          saveOutbox(serverId, {
+            queuedMessages: nextValue,
+            failedMessages: session.failedMessages,
+          });
           return {
             ...prev,
             sessions: {

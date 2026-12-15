@@ -61,6 +61,8 @@ import {
   mountServerDataPushRouter,
 } from "@/data/push-router";
 import { schedulesQueryBaseKey } from "@/schedules/aggregated-schedules";
+import { trackOutboxSend } from "@/composer/track-outbox-send";
+import { saveOutbox } from "@/composer/outbox";
 import { dispatchComposerAgentMessage, sendQueuedComposerMessageNow } from "@/composer/actions";
 import { createMessageSubmissionWriter } from "@/composer/submission/writer";
 import { encodeImages } from "@/attachments/encode-images";
@@ -1757,7 +1759,8 @@ export class HostRuntimeStore {
     const directory = new DirectorySync(
       newServerId,
       {
-        onAgentStoppedRunning: (agentId) => this.drainQueuedAgentMessage(newServerId, agentId),
+        onAgentStoppedRunning: (agentId) =>
+          this.drainQueuedAgentMessage(newServerId, agentId, "turn-closed"),
         markAgentLoading: () => controller.markAgentDirectorySyncLoading(),
         markAgentReady: () => controller.markAgentDirectorySyncReady(),
         markAgentError: (error) => controller.markAgentDirectorySyncError(error),
@@ -2066,6 +2069,7 @@ export class HostRuntimeStore {
       connection: this.getDaemonConnection(serverId),
       serverId,
     });
+    saveOutbox(serverId, { queuedMessages: new Map(), failedMessages: new Map() });
     const remaining = this.hosts.filter((daemon) => daemon.serverId !== serverId);
     this.setHostsAndSync(remaining);
     await this.persistHosts();
@@ -2327,7 +2331,8 @@ export class HostRuntimeStore {
       const directory = new DirectorySync(
         host.serverId,
         {
-          onAgentStoppedRunning: (agentId) => this.drainQueuedAgentMessage(host.serverId, agentId),
+          onAgentStoppedRunning: (agentId) =>
+            this.drainQueuedAgentMessage(host.serverId, agentId, "turn-closed"),
           markAgentLoading: () => controller.markAgentDirectorySyncLoading(),
           markAgentReady: () => controller.markAgentDirectorySyncReady(),
           markAgentError: (error) => controller.markAgentDirectorySyncError(error),
@@ -2432,7 +2437,11 @@ export class HostRuntimeStore {
     }
   }
 
-  drainQueuedAgentMessage(serverId: string, agentId: string): void {
+  drainQueuedAgentMessage(
+    serverId: string,
+    agentId: string,
+    source: "snapshot" | "turn-closed" = "snapshot",
+  ): void {
     const drainKey = `${serverId}:${agentId}`;
     if (this.queuedAgentDrainInFlight.has(drainKey)) return;
     const store = useSessionStore.getState();
@@ -2442,6 +2451,16 @@ export class HostRuntimeStore {
     if (!connection || !queue?.length || session.initializingAgents.get(agentId) === true) {
       return;
     }
+    // A timeline can finish loading before the directory publishes the live turn.
+    const agent = session.agents.get(agentId) ?? session.agentDetails.get(agentId);
+    if (
+      agent &&
+      (agent.turn.phase === "open" ||
+        (source === "snapshot" && agent.status === "running") ||
+        agent.archivedAt ||
+        agent.pendingPermissions.length)
+    )
+      return;
     this.queuedAgentDrainInFlight.add(drainKey);
     const next = queue[0];
     void sendQueuedComposerMessageNow({
@@ -2453,14 +2472,16 @@ export class HostRuntimeStore {
         write: (update) => useSessionStore.getState().setQueuedMessages(serverId, update),
       },
       submitMessage: async ({ text, attachments }) => {
-        await dispatchComposerAgentMessage({
-          connection,
-          agentId,
-          text,
-          attachments,
-          encodeImages,
-          submission: createMessageSubmissionWriter(serverId),
-        });
+        await trackOutboxSend(serverId, agentId, text, attachments, () =>
+          dispatchComposerAgentMessage({
+            connection,
+            agentId,
+            text,
+            attachments,
+            encodeImages,
+            submission: createMessageSubmissionWriter(serverId),
+          }),
+        );
       },
     })
       .then((result) => {

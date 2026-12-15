@@ -192,6 +192,11 @@ follow it with `mcp.connect`, which only toggles config-backed servers.
 OpenCode owns user message IDs. Do not pass BySpace-generated IDs to OpenCode prompt APIs; let OpenCode
 create `msg*` IDs and record the user timeline item from the `message.updated` event.
 
+OpenCode v2 uses native forms for questions. Answers are keyed by field, and the adapter
+sends replies to the session that owns the request, including direct children. On reconnect,
+it compares each owner's pending forms and permissions with the server's lists. A failed
+lookup is not evidence of resolution. External fields and conditional visibility are not supported.
+
 ### ACP
 
 ACP agents communicate over JSON-RPC 2.0 on stdio. BySpace spawns the agent process and talks to it
@@ -199,6 +204,12 @@ through stdin/stdout (`acp.go`). ACP permission options are rendered as ordered 
 returns the selected option's exact `optionId`. Agents can therefore encode a single-choice question as
 multiple options of the same allow kind. Auto-accept does not resolve those chooser requests; they always
 wait for the user.
+
+Interactive ACP sessions advertise form elicitation. BySpace presents each field as a question,
+uses its property key to correlate answers, and returns native booleans, numbers, strings or
+lists. Submit omits unanswered optional fields. Decline returns `decline`; dismissing the form
+or stopping the turn returns `cancel`. Requests outside an interactive session are canceled.
+History discovery does not advertise elicitation. URL mode is not supported.
 
 Some ACP agents expose custom agents through session config rather than the slash-command list: a select
 config option with `id: "agent"` and `category: "_agent"`. BySpace maps that to the `agent` provider

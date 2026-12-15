@@ -2947,6 +2947,52 @@ describe("HostRuntimeStore", () => {
     useSessionStore.getState().clearSession(host.serverId);
   });
 
+  it("waits for a live turn to close before draining under stale running status", async () => {
+    const host = makeHost({ serverId: "srv_guarded_queue_drain" });
+    const fakeConnection = new FakeDaemonConnection();
+    const store = new HostRuntimeStore({
+      deps: {
+        createConnection: () => fakeConnection as unknown as DaemonConnection,
+        connectToDaemon: async () => ({
+          connection: fakeConnection as unknown as DaemonConnection,
+          serverId: host.serverId,
+          hostname: null,
+        }),
+        getConnectionId: async () => "cid_serialized_queue_drain",
+      },
+    });
+    const sessionStore = useSessionStore.getState();
+    sessionStore.initializeSession(host.serverId, fakeConnection as unknown as DaemonConnection, 1);
+    sessionStore.setQueuedMessages(
+      host.serverId,
+      new Map([["agent", [{ id: "first", text: "send once", attachments: [] }]]]),
+    );
+
+    const entry = makeFetchAgentsEntry({
+      id: "agent",
+      cwd: "/repo",
+      updatedAt: "2026-07-12T10:00:00.000Z",
+    });
+    const agent = replicaAgent(
+      { ...entry.agent, status: "running", activeTurn: null },
+      host.serverId,
+    );
+    sessionStore.setAgents(host.serverId, new Map([["agent", agent]]));
+    store.drainQueuedAgentMessage(host.serverId, "agent");
+    expect(
+      useSessionStore.getState().sessions[host.serverId]?.queuedMessages.get("agent"),
+    ).toHaveLength(1);
+    expect(fakeConnection.sentAgentMessages).toHaveLength(0);
+    // The turn close precedes the directory status update and cancel acknowledgement.
+    store.drainQueuedAgentMessage(host.serverId, "agent", "turn-closed");
+    expect(
+      useSessionStore.getState().sessions[host.serverId]?.queuedMessages.get("agent"),
+    ).toHaveLength(0);
+    await fakeConnection.waitForSentMessages(1);
+    expect(fakeConnection.sentAgentMessages).toHaveLength(1);
+    useSessionStore.getState().clearSession(host.serverId);
+  });
+
   it("drains queued messages once for snapshot and buffered running transitions", async () => {
     const host = makeHost({
       serverId: "srv_queued_transitions",

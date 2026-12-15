@@ -137,6 +137,8 @@ export const en = {
       dropImagesHere: "Drop images here",
       dropFilesHere: "Drop files here",
       editQueuedMessage: "Edit queued message",
+      removeQueuedMessage: "Remove queued message",
+      deliveryUnknown: "Delivery unconfirmed. Check the conversation before retrying.",
       sendQueuedMessageNow: "Send queued message now",
       openImage: "Open image attachment",
       removeImage: "Remove image attachment",
@@ -151,6 +153,7 @@ export const en = {
     },
     errors: {
       failedToSend: "Failed to send message",
+      missingImages: "Could not load all attached images. Reattach them before sending.",
       failedToCreateAgent: "Failed to create agent",
       noHostSelected: "No host selected",
       initialPromptRequired: "Initial prompt is required",
@@ -360,6 +363,9 @@ export const en = {
       details: "Details",
     },
     question: {
+      skip: "Skip",
+      decline: "Decline",
+      optional: "Optional",
       submit: "Submit",
       next: "Next",
       answerPlaceholder: "Type your answer...",

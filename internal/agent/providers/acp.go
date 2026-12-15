@@ -71,6 +71,7 @@ type ACPSession struct {
 	pendingPermissions           map[string]map[string]any
 	permissionRPCIDs             map[string]any
 	permissionTurns              map[string]string
+	elicitationForms             map[string]acpForm
 	finishWaiters                []chan error
 	finishErr                    error
 	promptCancel                 context.CancelFunc
@@ -217,7 +218,9 @@ func startACPSessionWithNegotiationTimeout(ctx context.Context, negotiationTimeo
 			return failStart(ACPStartupSession, err)
 		}
 		// Replay belongs to the existing native session, so its id must be set before updates arrive.
+		s.mu.Lock()
 		s.sessionID = cfg.SessionHandle
+		s.mu.Unlock()
 		res, err := s.rpcCall(ctx, method, map[string]any{
 			"sessionId":  cfg.SessionHandle,
 			"cwd":        cfg.Cwd,
@@ -243,7 +246,9 @@ func startACPSessionWithNegotiationTimeout(ctx context.Context, negotiationTimeo
 		if sid == "" {
 			return failStart(ACPStartupSession, fmt.Errorf("acp session/new: response has no sessionId"))
 		}
+		s.mu.Lock()
 		s.sessionID = sid
+		s.mu.Unlock()
 		s.applyACPSessionCatalog(res)
 	}
 
@@ -328,7 +333,8 @@ func acpClientCapabilities(providerConfig map[string]any) map[string]any {
 			"readTextFile":  false,
 			"writeTextFile": false,
 		},
-		"terminal": true,
+		"terminal":    true,
+		"elicitation": map[string]any{"form": map[string]any{}},
 	}
 	params, _ := providerConfig["params"].(map[string]any)
 	override, _ := params["clientCapabilities"].(map[string]any)
@@ -569,6 +575,11 @@ func (s *ACPSession) handleNotificationOrRequest(method string, rpcID any, msg m
 		}
 		return
 
+	case "elicitation/create":
+		if rpcID != nil {
+			s.handleElicitation(rpcID, params)
+		}
+		return
 	case "session/request_permission":
 		reqID := fmt.Sprintf("acp_perm_%v", rpcID)
 		title := "Approve ACP tool?"
@@ -607,29 +618,7 @@ func (s *ACPSession) handleNotificationOrRequest(method string, rpcID any, msg m
 			"actions":  actions,
 			"metadata": map[string]any{"toolCallId": toolCall["toolCallId"], "rawRequest": params, "options": nativeOptions},
 		}
-		s.mu.Lock()
-		if s.closed || s.pendingPermissions[reqID] != nil {
-			s.mu.Unlock()
-			return
-		}
-		if s.permissionTurns == nil {
-			s.permissionTurns = make(map[string]string)
-		}
-		s.permissionTurns[reqID] = s.activeTurnID
-		s.permissionRPCIDs[reqID] = rpcID
-		s.pendingPermissions[reqID] = request
-		if s.activeTurnID != "" && s.interruptTurnID == s.activeTurnID {
-			s.retirePermissionsLocked(func(id string) bool { return id == reqID })
-			if s.pendingPermissions[reqID] == nil {
-				s.mu.Unlock()
-				return
-			}
-		}
-		subs := s.copySubscribersLocked()
-		s.mu.Unlock()
-		for _, fn := range subs {
-			fn(map[string]any{"type": "permission_requested", "request": request})
-		}
+		s.publishACPPermission(rpcID, request, nil)
 		return
 
 	case "_kiro.dev/commands/available":
@@ -835,6 +824,39 @@ func (s *ACPSession) handleNotificationOrRequest(method string, rpcID any, msg m
 	s.mu.Unlock()
 
 	s.deliverEvents(subs, extraEvents)
+}
+
+func (s *ACPSession) publishACPPermission(rpcID any, request map[string]any, form acpForm) {
+	reqID := request["id"].(string)
+	s.mu.Lock()
+	if s.closed || s.pendingPermissions[reqID] != nil {
+		s.mu.Unlock()
+		return
+	}
+	if s.permissionTurns == nil {
+		s.permissionTurns = make(map[string]string)
+	}
+	if form != nil {
+		if s.elicitationForms == nil {
+			s.elicitationForms = make(map[string]acpForm)
+		}
+		s.elicitationForms[reqID] = form
+	}
+	s.permissionTurns[reqID] = s.activeTurnID
+	s.permissionRPCIDs[reqID] = rpcID
+	s.pendingPermissions[reqID] = request
+	if s.activeTurnID != "" && s.interruptTurnID == s.activeTurnID {
+		s.retirePermissionsLocked(func(id string) bool { return id == reqID })
+		if s.pendingPermissions[reqID] == nil {
+			s.mu.Unlock()
+			return
+		}
+	}
+	subs := s.copySubscribersLocked()
+	s.mu.Unlock()
+	for _, fn := range subs {
+		fn(map[string]any{"type": "permission_requested", "request": request})
+	}
 }
 
 func acpPlanItems(raw any) []sdk.TaskItem {
@@ -1306,6 +1328,7 @@ func (s *ACPSession) clearPermissionsLocked() {
 	clear(s.pendingPermissions)
 	clear(s.permissionRPCIDs)
 	clear(s.permissionTurns)
+	clear(s.elicitationForms)
 }
 
 func (s *ACPSession) cancelPromptForID(expectedTurnID string, reason string) {
@@ -1342,6 +1365,7 @@ func (s *ACPSession) settlePermissionLocked(id string, rpcID any, err error) boo
 		return false
 	}
 	delete(s.permissionTurns, id)
+	delete(s.elicitationForms, id)
 	delete(s.pendingPermissions, id)
 	return true
 }
@@ -1361,8 +1385,12 @@ func (s *ACPSession) retirePermissionsLocked(match func(string) bool) []map[stri
 		if s.closed {
 			break
 		}
+		result := map[string]any{"outcome": map[string]any{"outcome": "cancelled"}}
+		if s.elicitationForms[id] != nil {
+			result = map[string]any{"action": "cancel"}
+		}
 		s.mu.Unlock()
-		err := s.sendJSON(map[string]any{"jsonrpc": "2.0", "id": rpcID, "result": map[string]any{"outcome": map[string]any{"outcome": "cancelled"}}})
+		err := s.sendJSON(map[string]any{"jsonrpc": "2.0", "id": rpcID, "result": result})
 		s.mu.Lock()
 		if s.settlePermissionLocked(id, rpcID, err) {
 			events = append(events, map[string]any{"type": "permission_resolved", "requestId": id, "resolution": map[string]any{"behavior": "deny", "message": "Permission request canceled"}})
@@ -1665,7 +1693,15 @@ func (s *ACPSession) RespondToPermission(requestID string, resp map[string]any) 
 		s.mu.Unlock()
 		return fmt.Errorf("unknown ACP permission request %q", requestID)
 	}
-	selected, err := acpPermissionOutcome(request, resp)
+	var result map[string]any
+	var err error
+	if form := s.elicitationForms[requestID]; form != nil {
+		result, err = form.result(resp)
+	} else {
+		var selected map[string]any
+		selected, err = acpPermissionOutcome(request, resp)
+		result = map[string]any{"outcome": selected}
+	}
 	if err != nil {
 		s.mu.Unlock()
 		return err
@@ -1677,7 +1713,7 @@ func (s *ACPSession) RespondToPermission(requestID string, resp map[string]any) 
 		err = s.sendTurnCancel(context.Background(), owner)
 	}
 	if err == nil {
-		err = s.sendJSON(map[string]any{"jsonrpc": "2.0", "id": rpcID, "result": map[string]any{"outcome": selected}})
+		err = s.sendJSON(map[string]any{"jsonrpc": "2.0", "id": rpcID, "result": result})
 	}
 	s.mu.Lock()
 	s.settlePermissionLocked(requestID, rpcID, err)

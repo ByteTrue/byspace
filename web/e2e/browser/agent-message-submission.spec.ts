@@ -955,6 +955,67 @@ test.describe("Agent message submission", () => {
     }
   });
 
+  test("an unconfirmed send survives reload without automatically repeating the prompt", async ({
+    page,
+  }) => {
+    const agent = await seedMockAgentWorkspace({
+      repoPrefix: "unconfirmed-reload-",
+      title: "Unconfirmed send",
+    });
+    const gate = await installDaemonWebSocketGate(page);
+    try {
+      await openAgentRoute(page, agent);
+      await expectAgentIdle(page);
+      gate.holdNextConnectionRequest("send_agent_message_request");
+      await submitMessage(page, "Check this only once");
+      await gate.waitForHeldConnectionRequest();
+      await page.reload();
+      await expectComposerVisible(page);
+      const alert = page.getByRole("alert").filter({ hasText: "Check this only once" });
+      await expect(alert).toContainText("Delivery unconfirmed");
+      await alert.getByRole("button", { name: "Dismiss", exact: true }).click();
+      await page.reload();
+      await expectComposerVisible(page);
+      await expect(alert).toHaveCount(0);
+      expect(gate.getConnectionRequests("send_agent_message_request")).toHaveLength(1);
+    } finally {
+      gate.restore();
+      await agent.cleanup();
+    }
+  });
+
+  test("restores the queue after reload and lets the user withdraw without overwriting a draft", async ({
+    page,
+  }) => {
+    const agent = await seedMockAgentWorkspace({
+      repoPrefix: "queue-reload-",
+      title: "Queue reload",
+      model: "one-minute-stream",
+    });
+    const gate = await installDaemonWebSocketGate(page);
+    try {
+      await openAgentRoute(page, agent);
+      await expectComposerVisible(page);
+      await submitMessage(page, "Keep this turn running");
+      await expectRunningAgentChrome(page, "Queue reload");
+      await queueMessage(page, "Withdraw this message");
+      await fillComposerDraft(page, "Keep my draft");
+      await page.reload();
+      await expectComposerDraft(page, "Keep my draft");
+      await expect(page.getByText("Withdraw this message", { exact: true })).toBeVisible();
+      await page.getByRole("button", { name: "Remove queued message", exact: true }).click();
+      await expect(page.getByText("Withdraw this message", { exact: true })).toHaveCount(0);
+      await expectComposerDraft(page, "Keep my draft");
+      await page.reload();
+      await expectComposerDraft(page, "Keep my draft");
+      await expect(page.getByRole("button", { name: "Send queued message now" })).toHaveCount(0);
+      expect(gate.getConnectionRequests("send_agent_message_request")).toHaveLength(1);
+    } finally {
+      gate.restore();
+      await agent.cleanup();
+    }
+  });
+
   test("makes the next queued turn interruptible after cancellation settles", async ({ page }) => {
     const title = "Queued turn after interrupt";
     const secondPrompt = "Run the queued turn after interruption.";
@@ -1186,6 +1247,10 @@ test.describe("Agent message submission", () => {
       await gate.waitForServerMessage("send_agent_message_response", 2);
       await expectAgentIdle(page);
       await page.screenshot({ path: testInfo.outputPath("after-b.png") });
+
+      await expect(retry).toBeEnabled();
+      await page.reload();
+      await expectComposerVisible(page);
       await expect(retry).toBeEnabled();
       await retry.click();
       await gate.waitForServerMessage("send_agent_message_response", 3);

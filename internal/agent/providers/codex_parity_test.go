@@ -80,6 +80,41 @@ func TestCodexNativeItemsReconcilePromptAndFinishAssistantOnce(t *testing.T) {
 	}
 }
 
+func TestCodexToolOutcomeLiveAndHistory(t *testing.T) {
+	for _, tc := range []struct{ kind, status, want string }{
+		{"commandExecution", "declined", "failed"},
+		{"fileChange", "declined", "failed"},
+		{"commandExecution", "failed", "failed"},
+		{"commandExecution", "completed", "completed"},
+	} {
+		t.Run(tc.kind+"/"+tc.status, func(t *testing.T) {
+			item := map[string]any{"id": "call-1", "type": tc.kind, "status": tc.status}
+			var events []map[string]any
+			live := newCodexStreamTestSession(&events)
+			defer live.frames.Stop()
+			live.handleNotificationOrRequest("item/started", nil, codexItem("item/started", map[string]any{"id": "call-1", "type": tc.kind, "status": "inProgress"}))
+			live.handleNotificationOrRequest("item/completed", nil, codexItem("item/completed", item))
+
+			frames := timelineEvents(events)
+			if len(frames) == 0 || frames[len(frames)-1]["item"].(sdk.TimelineItem).Status != tc.want {
+				t.Fatalf("want final %s tool frame, got %#v", tc.want, frames)
+			}
+			history := newCodexStreamTestSession(&events)
+			defer history.frames.Stop()
+			history.completeCodexHistoryItem(item)
+			for source, s := range map[string]*CodexSession{"live": live, "history": history} {
+				if len(s.timeline) != 1 || s.timeline[0].Item.Status != tc.want {
+					t.Errorf("%s: want one %s tool, got %#v", source, tc.want, s.timeline)
+					continue
+				}
+				if tc.status == "declined" && s.timeline[0].Item.Error != "Permission denied" {
+					t.Errorf("%s: missing denial reason", source)
+				}
+			}
+		})
+	}
+}
+
 func TestCodexHistoryCompletionIsIdempotent(t *testing.T) {
 	var events []map[string]any
 	s := newCodexStreamTestSession(&events)

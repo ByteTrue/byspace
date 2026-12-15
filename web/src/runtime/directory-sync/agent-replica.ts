@@ -26,6 +26,7 @@ export class AgentDirectoryReplica {
   private readonly members = new Set<string>();
   private readonly pendingCacheReads = new Set<string>();
   private readonly storeProjection: AgentStoreProjection;
+  private receivedSnapshot = false;
 
   constructor(
     private readonly serverId: string,
@@ -136,11 +137,7 @@ export class AgentDirectoryReplica {
     this.pendingCacheReads.clear();
     for (const agentId of nextIds) this.members.add(agentId);
     const agents = this.storeProjection.replaceFetched(reconciled);
-    for (const [agentId, previousAgent] of previous) {
-      if (previousAgent.turn.phase === "open" && agents.get(agentId)?.turn.phase === "idle") {
-        this.onStoppedRunning(agentId);
-      }
-    }
+    this.resumeQueues(previous, agents);
     if (persist) {
       this.persist([
         ...Array.from(previous.keys())
@@ -150,6 +147,23 @@ export class AgentDirectoryReplica {
       ]);
     }
     return agents;
+  }
+
+  private resumeQueues(previous: Map<string, Agent>, agents: Map<string, Agent>): void {
+    // Reload may have missed the end of a turn. Only the first authoritative
+    // snapshot can resume the local queue without an observed open → idle change.
+    const firstSnapshot = !this.receivedSnapshot;
+    this.receivedSnapshot = true;
+    for (const [agentId, agent] of agents) {
+      if (agent.turn.phase !== "idle" || agent.archivedAt || agent.pendingPermissions.length)
+        continue;
+      if (
+        previous.get(agentId)?.turn.phase === "open" ||
+        (firstSnapshot && agent.status === "idle" && this.storeProjection.hasQueuedMessage(agentId))
+      ) {
+        this.onStoppedRunning(agentId);
+      }
+    }
   }
 
   commitChanges(

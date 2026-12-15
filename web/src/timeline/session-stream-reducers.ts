@@ -877,6 +877,7 @@ function reconcileOverlappingProjectedReasoning(params: {
   tail: StreamItem[];
   head: StreamItem[];
   unit: TimelineUnit;
+  epoch: string;
   currentEndSeq: number;
 }): { tail: StreamItem[]; head: StreamItem[]; reconciled: boolean } {
   const { unit } = params;
@@ -890,7 +891,7 @@ function reconcileOverlappingProjectedReasoning(params: {
     return { tail: params.tail, head: params.head, reconciled: false };
   }
 
-  const projectedText = unit.event.item.text;
+  const { text: projectedText, durationMs } = unit.event.item;
   const replaceIn = (items: StreamItem[]): StreamItem[] | null => {
     const index = items.findLastIndex(
       (item) => item.kind === "thought" && projectedText.startsWith(item.text),
@@ -902,6 +903,8 @@ function reconcileOverlappingProjectedReasoning(params: {
       ...current,
       text: projectedText,
       timestamp: unit.timestamp,
+      timelineCursor: { epoch: params.epoch, seq: unit.seqEnd },
+      durationMs: durationMs ?? current.durationMs,
       status: "loading",
     };
     return next;
@@ -940,6 +943,7 @@ function reconcileOverlappingProjectedStreamItems(params: {
         tail,
         head,
         unit,
+        epoch: params.epoch,
         currentEndSeq: params.currentEndSeq,
       });
     }

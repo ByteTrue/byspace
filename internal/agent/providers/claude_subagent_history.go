@@ -13,7 +13,7 @@ import (
 )
 
 // LoadClaudeSubagentTimelineFromJSONL keeps the sidechain rows the main transcript
-// parser intentionally omits: tool output, reasoning, and background notifications.
+// parser intentionally omits: reasoning and background notifications.
 func LoadClaudeSubagentTimelineFromJSONL(filePath, subagentID string) ([]sdk.TimelineEntry, error) {
 	f, err := os.Open(filePath)
 	if err != nil {
