@@ -7,6 +7,8 @@ import { useTranslation } from "react-i18next";
 import type { AgentPermissionResponse } from "@/protocol/agent-types";
 import {
   buildQuestionFormAnswers,
+  visibleQuestions,
+  type BranchAnswers,
   parseQuestionFormQuestions,
   questionShowsTextInput,
   resolveDismissLabel,
@@ -84,9 +86,27 @@ function readQuestionFormAnswers(
 /** An agent's questions: shadcn's Questionnaire in a Card, with a host-owned Dismiss. */
 export function QuestionFormCard({ permission, onRespond, isResponding }: QuestionFormCardProps) {
   const { t } = useTranslation();
-  const questions = useMemo(
+  const allQuestions = useMemo(
     () => parseQuestionFormQuestions(permission.request.input),
     [permission.request.input],
+  );
+  const [branchAnswers, setBranchAnswers] = useState<BranchAnswers>(() => new Map());
+  const questions = useMemo(
+    () => allQuestions && visibleQuestions(allQuestions, branchAnswers),
+    [allQuestions, branchAnswers],
+  );
+  const updateBranch = useCallback(
+    (id: string | undefined, values: string[]) => {
+      if (!id || !allQuestions?.some((q) => q.when?.some((condition) => condition.key === id)))
+        return;
+      setBranchAnswers((previous) => {
+        const next = new Map(previous).set(id, values);
+        const active = new Set(visibleQuestions(allQuestions, next).map((q) => q.id));
+        for (const key of next.keys()) if (!active.has(key)) next.delete(key);
+        return next;
+      });
+    },
+    [allQuestions],
   );
   const isElicitation = permission.request.name === "elicitation";
   const [respondingAction, setRespondingAction] = useState<"submit" | "dismiss" | "decline" | null>(
@@ -97,10 +117,25 @@ export function QuestionFormCard({ permission, onRespond, isResponding }: Questi
     () =>
       (questions ?? []).map((question, index) => ({
         name: questionName(index),
+        onStatusChange: (status: string) => {
+          if (status === "skipped") updateBranch(question.id, []);
+        },
+        onChange: (event: FormEvent<HTMLFieldSetElement>) => {
+          const input = event.target;
+          if (!(input instanceof HTMLInputElement)) return;
+          const values =
+            question.multiSelect && input.type === "checkbox"
+              ? Array.from(
+                  event.currentTarget.querySelectorAll<HTMLInputElement>("input:checked"),
+                  (control) => control.value,
+                )
+              : [input.value.trim()].filter(Boolean);
+          updateBranch(question.id, values);
+        },
         required: !question.allowEmpty,
         choices: question.options.map((option) => ({ value: option.label })),
       })),
-    [questions],
+    [questions, updateBranch],
   );
 
   const handleSubmit = useCallback(
@@ -152,7 +187,9 @@ export function QuestionFormCard({ permission, onRespond, isResponding }: Questi
           {questions.length > 1 ? <QuestionnaireProgress /> : null}
           {questions.map((question, index) => (
             <QuestionnaireItem
-              key={questionName(index)}
+              key={question.id || questionName(index)}
+              onStatusChange={items[index]?.onStatusChange}
+              onChange={items[index]?.onChange}
               name={questionName(index)}
               required={items[index]?.required}
               multiple={question.multiSelect}
@@ -166,10 +203,30 @@ export function QuestionFormCard({ permission, onRespond, isResponding }: Questi
                   </span>
                 ) : null}
               </QuestionnaireTitle>
+              {question.externalUrl ? (
+                <a
+                  href={question.externalUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-sm break-all underline underline-offset-4"
+                  dir="ltr"
+                >
+                  {question.externalUrl}
+                </a>
+              ) : null}
+              {question.externalUrl === "" ? (
+                <p role="alert" className="text-sm text-destructive">
+                  {t("message.question.externalBlocked")}
+                </p>
+              ) : null}
               <QuestionnaireChoices>
                 {question.options.map((option) => (
                   <QuestionnaireChoice key={option.label} value={option.label}>
-                    <span className="font-medium">{option.label}</span>
+                    <span className="font-medium">
+                      {question.externalUrl
+                        ? t("message.question.externalConfirmed")
+                        : option.label}
+                    </span>
                     {option.description ? (
                       <span className="text-muted-foreground">{option.description}</span>
                     ) : null}

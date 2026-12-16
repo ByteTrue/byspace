@@ -365,6 +365,8 @@ export const en = {
     question: {
       skip: "Skip",
       decline: "Decline",
+      externalConfirmed: "I completed this step",
+      externalBlocked: "This link is not safe to open.",
       optional: "Optional",
       submit: "Submit",
       next: "Next",

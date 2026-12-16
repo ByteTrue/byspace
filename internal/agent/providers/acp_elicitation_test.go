@@ -65,6 +65,70 @@ func TestACPElicitationRetirement(t *testing.T) {
 	}
 }
 
+func TestACPElicitationURL(t *testing.T) {
+	for _, action := range []string{"accept", "decline", "cancel", "abort", "request scope", "unsafe"} {
+		t.Run(action, func(t *testing.T) {
+			var events []map[string]any
+			s, w := newACPFormSession(t, &events)
+			params := map[string]any{"sessionId": "sess", "mode": "url", "message": "Continue in browser", "elicitationId": "flow1", "url": "https://example.test/continue?x=1"}
+			if action == "unsafe" {
+				params["url"] = "javascript:alert(1)"
+			}
+			if action == "request scope" {
+				delete(params, "sessionId")
+				params["requestId"] = 42
+			}
+			s.handleNotificationOrRequest("elicitation/create", 7, map[string]any{"params": params})
+			pending := s.PendingPermissions()
+			if action == "unsafe" || action == "request scope" {
+				want := `"code":-32602`
+				if action == "request scope" {
+					want = `"action":"cancel"`
+				}
+				if len(pending) != 0 || len(events) != 0 || !strings.Contains(w.String(), want) {
+					t.Fatalf("wire=%s pending=%v", w, pending)
+				}
+				return
+			}
+			if len(pending) != 1 || w.Len() != 0 {
+				t.Fatalf("wire=%s pending=%v", w, pending)
+			}
+			b, _ := json.Marshal(pending[0]["input"])
+			if !strings.Contains(string(b), `"externalUrl":"https://example.test/continue?x=1"`) {
+				t.Fatal(string(b))
+			}
+			id := pending[0]["id"].(string)
+			resp := map[string]any{"behavior": "deny"}
+			want := action
+			switch action {
+			case "cancel":
+				resp["message"] = "Dismissed by user"
+			case "accept":
+				resp["behavior"] = "allow"
+				if s.RespondToPermission(id, resp) == nil || w.Len() != 0 {
+					t.Fatal("accepted without acknowledgment")
+				}
+				resp["updatedInput"] = map[string]any{"answers": map[string]any{"flow1": "true"}}
+			case "abort":
+				want = "cancel"
+				s.promptSent = make(chan struct{})
+				close(s.promptSent)
+				if err := s.Abort(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if action != "abort" {
+				if err := s.RespondToPermission(id, resp); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if len(s.PendingPermissions()) != 0 || !strings.Contains(w.String(), `"result":{"action":"`+want+`"}`) {
+				t.Fatal(w.String())
+			}
+		})
+	}
+}
+
 func TestACPElicitationScope(t *testing.T) {
 	for _, mode := range []string{"url", "missing mode", "wrong session", "request scope", "unsupported property"} {
 		t.Run(mode, func(t *testing.T) {
@@ -170,7 +234,7 @@ func TestACPElicitationForm(t *testing.T) {
 		t.Fatalf("missing form: pending=%v events=%v wire=%s", pending, events, w)
 	}
 	caps, _ := acpClientCapabilities(nil)["elicitation"].(map[string]any)
-	if caps["form"] == nil || caps["url"] != nil {
+	if caps["form"] == nil || caps["url"] == nil {
 		t.Fatal(caps)
 	}
 	req := pending[0]

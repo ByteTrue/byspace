@@ -35,7 +35,7 @@ function mount(questions: unknown[], name = "elicitation") {
     if (!target) throw new Error("Missing control: " + selector);
     flushSync(() => target.click());
   };
-  return { onRespond, click };
+  return { onRespond, click, el };
 }
 const optional = {
   id: "comment",
@@ -52,6 +52,97 @@ it.each([
   click('[data-testid="question-form-' + action + '"]');
   expect(onRespond.mock.calls).toEqual([[{ behavior: "deny", message }]]);
 });
+const external = {
+  id: "visit",
+  header: "Visit",
+  question: "Continue in your browser",
+  externalUrl: "https://example.test/start",
+  options: [{ label: "true" }],
+};
+const primaryAction = '[data-testid="question-form-primary-action"]';
+
+it("leaves navigation to a safe link and requires a separate acknowledgment", () => {
+  const { el, onRespond, click } = mount([external]);
+  const link = el.querySelector("a");
+  expect(link?.href).toBe(external.externalUrl);
+  expect(link?.textContent).toContain("example.test");
+  expect(link?.target).toBe("_blank");
+  expect(link?.relList.contains("noopener")).toBe(true);
+  expect(link?.relList.contains("noreferrer")).toBe(true);
+  expect(el.querySelector('input[type="text"]')).toBeNull();
+  link?.addEventListener("click", (e) => e.preventDefault());
+  click("a");
+  click(primaryAction);
+  expect(onRespond).not.toHaveBeenCalled();
+  click('input[value="true"]');
+  click(primaryAction);
+  expect(onRespond).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      behavior: "allow",
+      updatedInput: expect.objectContaining({ answers: { visit: "true" } }),
+    }),
+  );
+});
+it.each([
+  "javascript:alert(1)",
+  "//example.test",
+  "https://user@example.test",
+  "data:text/plain,hi",
+])("blocks %s but allows dismissal", (externalUrl) => {
+  const { el, onRespond, click } = mount([{ ...external, externalUrl }]);
+  expect(el.querySelector("a,input")).toBeNull();
+  click('[data-testid="question-form-dismiss"]');
+  expect(onRespond).toHaveBeenCalledExactlyOnceWith({
+    behavior: "deny",
+    message: "Dismissed by user",
+  });
+});
+it("drops a required branch after going back and changing its controlling answer", () => {
+  const { el, onRespond, click } = mount(
+    [
+      {
+        id: "plan",
+        header: "Plan",
+        question: "Pick",
+        options: [{ label: "Group" }, { label: "Solo" }],
+      },
+      {
+        id: "team",
+        header: "Team",
+        question: "Team?",
+        options: [{ label: "Red" }],
+        when: [{ key: "plan", op: "eq", value: "Group" }],
+      },
+      {
+        id: "reason",
+        header: "Reason",
+        question: "Reason?",
+        options: [],
+        when: [{ key: "team", op: "neq", value: "Blue" }],
+      },
+      external,
+    ],
+    "question",
+  );
+  expect(el.querySelectorAll("fieldset")).toHaveLength(2);
+  click('input[value="Group"]');
+  click(primaryAction);
+  click('input[value="Red"]');
+  expect(el.querySelectorAll("fieldset")).toHaveLength(4);
+  click('[data-slot="questionnaire-previous"]');
+  click('input[value="Solo"]');
+  expect(el.querySelectorAll("fieldset")).toHaveLength(2);
+  click(primaryAction);
+  click('input[value="true"]');
+  click(primaryAction);
+  expect(onRespond).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      behavior: "allow",
+      updatedInput: expect.objectContaining({ answers: { plan: "Solo", visit: "true" } }),
+    }),
+  );
+});
+
 it("skips an optional choice and sends the next answer by native key", () => {
   const { click, onRespond } = mount([
     { ...optional, options: [{ label: "Blue" }] },

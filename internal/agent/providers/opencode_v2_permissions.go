@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -157,6 +158,46 @@ type openCodeField struct {
 	key, kind        string
 	required, custom bool
 	values           map[string]string
+	when             []openCodeCondition
+	blocked          bool
+}
+
+type openCodeCondition struct {
+	Key   string `json:"key"`
+	Op    string `json:"op"`
+	Value any    `json:"value"`
+}
+
+// OpenCode 2.5.1 Form.When only references earlier fields. A missing answer
+// fails both operators, including neq. Multiselect compares by membership.
+func (f openCodeField) active(answers map[string]any) bool {
+	for _, c := range f.when {
+		a, ok := answers[c.Key]
+		if !ok {
+			return false
+		}
+		match := a == c.Value
+		if list, ok := a.([]string); ok {
+			value, isString := c.Value.(string)
+			match = isString && slices.Contains(list, value)
+		}
+		if (c.Op == "eq") != match {
+			return false
+		}
+	}
+	return true
+}
+
+// Cards answer with labels. Translate the predicate into the same space without
+// exposing native option values or trusting client-supplied visibility on reply.
+func (c openCodeCondition) forCard(source openCodeField) openCodeCondition {
+	for label, value := range source.values {
+		if value == c.Value {
+			c.Value = label
+			break
+		}
+	}
+	return c
 }
 
 func (s *OpenCodeSession) addOpenCodeFormLocked(form map[string]any) map[string]any {
@@ -167,13 +208,27 @@ func (s *OpenCodeSession) addOpenCodeFormLocked(form map[string]any) map[string]
 	fields, _ := form["fields"].([]any)
 	pending := &openCodePending{owner: openCodeString(form["sessionID"])}
 	questions := make([]any, 0, len(fields))
+	previous := map[string]openCodeField{}
 	for _, raw := range fields {
 		field, _ := raw.(map[string]any)
 		f := openCodeField{key: openCodeString(field["key"]), kind: openCodeString(field["type"]), required: field["required"] == true, custom: field["custom"] == true, values: map[string]string{}}
-		if f.key == "" || field["hidden"] == true || f.kind == "external" {
+		if f.key == "" || field["hidden"] == true {
 			continue
 		}
 		title := cmp.Or(openCodeString(field["title"]), f.key)
+		message := cmp.Or(openCodeString(field["description"]), title)
+		if f.kind == "external" {
+			link := openCodeString(field["url"])
+			f.required = true
+			f.blocked = !safeQuestionURL(link)
+			// Keep cancellation available without offering a bad link.
+			if f.blocked {
+				link = ""
+			}
+			questions = append(questions, externalQuestion(f.key, title, message, link))
+			pending.fields = append(pending.fields, f)
+			continue
+		}
 		opts, _ := field["options"].([]any)
 		options := make([]any, 0, len(opts))
 		for _, opt := range opts {
@@ -188,7 +243,23 @@ func (s *OpenCodeSession) addOpenCodeFormLocked(form map[string]any) map[string]
 		if f.kind == "boolean" {
 			options = []any{map[string]any{"label": "true"}, map[string]any{"label": "false"}}
 		}
-		questions = append(questions, map[string]any{"id": f.key, "question": cmp.Or(openCodeString(field["description"]), title), "header": title, "options": options, "multiSelect": f.kind == "multiselect", "allowOther": f.custom, "allowEmpty": !f.required, "placeholder": openCodeString(field["placeholder"])})
+		question := map[string]any{"id": f.key, "question": message, "header": title, "options": options, "multiSelect": f.kind == "multiselect", "allowOther": f.custom, "allowEmpty": !f.required, "placeholder": openCodeString(field["placeholder"])}
+		conditions, _ := field["when"].([]any)
+		var when []openCodeCondition
+		for _, raw := range conditions {
+			rule, _ := raw.(map[string]any)
+			c := openCodeCondition{Key: openCodeString(rule["key"]), Op: openCodeString(rule["op"]), Value: rule["value"]}
+			if c.Op != "eq" && c.Op != "neq" {
+				return nil
+			}
+			f.when = append(f.when, c)
+			when = append(when, c.forCard(previous[c.Key]))
+		}
+		if len(when) > 0 {
+			question["when"] = when
+		}
+		previous[f.key] = f
+		questions = append(questions, question)
 		pending.fields = append(pending.fields, f)
 	}
 	if len(questions) == 0 {
@@ -207,6 +278,9 @@ func (p *openCodePending) formAnswer(response map[string]any) (map[string]any, e
 	}
 	result := map[string]any{}
 	for _, f := range p.fields {
+		if !f.active(result) {
+			continue
+		}
 		raw, ok := answers[f.key]
 		if !f.required && (!ok || raw == "") {
 			continue
@@ -223,6 +297,10 @@ func (p *openCodePending) formAnswer(response map[string]any) (map[string]any, e
 func (f openCodeField) answer(raw any) any {
 	text, isString := raw.(string)
 	switch f.kind {
+	case "external":
+		if !f.blocked && (raw == true || raw == "true") {
+			return true
+		}
 	case "string":
 		if !isString || text == "" {
 			return nil
