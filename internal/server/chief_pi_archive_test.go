@@ -146,6 +146,67 @@ func TestChiefPiArchiveInterrupted(t *testing.T) {
 	}
 }
 
+// The first tool turn has two text messages but could end at sequence 4 (or
+// higher with more stream frames). Neither value is a count of archived text.
+func TestChiefPiArchiveLegacyPosition(t *testing.T) {
+	for _, seq := range []int{4, 6} {
+		t.Run(fmt.Sprintf("seq-%d", seq), func(t *testing.T) {
+			b, m := newArchiveEndpoint(t)
+			if err := os.WriteFile(filepath.Join(b.workspaceDir(), "report.txt"), []byte(strings.Repeat("NOISE", 8000)), 0600); err != nil {
+				t.Fatal(err)
+			}
+			m.replies <- archiveReply{"", "tool_calls"}
+			m.replies <- archiveReply{"Noted.", "stop"}
+			m.replies <- archiveReply{"[ephemeral] Region A.", "stop"}
+			sendArchiveMessage(t, b, "Region A. Read report.txt.")
+			b.sweepIdleSessions(time.Now().Add(2 * time.Minute))
+			if len(m.requests) != 3 {
+				t.Fatalf("expected tool turn and first archive, got %d requests", len(m.requests))
+			}
+			for range 3 {
+				<-m.requests
+			}
+			rec, err := b.activeAgentForSessionKey("telegram:1")
+			if err != nil || rec == nil {
+				t.Fatalf("missing session: %v", err)
+			}
+			legacy := fmt.Sprintf(`{"committed":{%q:%d}}`, rec.ID, seq)
+			if seq == 6 {
+				// The journal append succeeded but the final position write did not.
+				legacy = fmt.Sprintf(`{"pending":{%q:{"position":6,"cursor":1}}}`, rec.ID)
+			}
+			if err := os.WriteFile(chief.ArchivePositionPath(b.workspaceDir()), []byte(legacy), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := b.srv.Close(); err != nil {
+				t.Fatal(err)
+			}
+			srv, err := New(Options{HomeDir: os.Getenv("BYSPACE_HOME"), Version: "test"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = srv.Close() })
+			b = srv.chief
+			previous := "Region A."
+			for _, q := range []string{"Correction: Region B.", "Keep R-164."} {
+				m.replies <- archiveReply{"OK", "stop"}
+				m.replies <- archiveReply{q, "stop"}
+				sendArchiveMessage(t, b, q)
+				b.sweepIdleSessions(time.Now().Add(2 * time.Minute))
+				if len(m.requests) != 2 {
+					t.Fatalf("expected a turn and an archive for %q, got %d requests", q, len(m.requests))
+				}
+				<-m.requests
+				got := <-m.requests
+				if strings.Count(got, q) != 1 || strings.Contains(got, previous) || strings.Contains(got, "NOISE") {
+					t.Fatalf("wrong archive delta: ...%s", got[max(0, len(got)-180):])
+				}
+				previous = q
+			}
+		})
+	}
+}
+
 func TestChiefPiArchiveContinuity(t *testing.T) {
 	b, m := newArchiveEndpoint(t)
 	const first = "Ship Atlas R-164. Blocker: legal signoff. Region A. Read report.txt."

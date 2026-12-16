@@ -1648,6 +1648,7 @@ func (b *chiefBridge) archiveTranscript(rec *store.AgentRecord, transcript func(
 		sessionKey = "main"
 	}
 	archiver := chief.NewArchiver(b.workspaceDir(), runner)
+	archiver.LegacyBefore = b.srv.startedAt
 	// The transcript is read inside the archiver's per-session lock: an archive that starts while
 	// another one is running has to see what that one archived, not a copy taken before it.
 	_, err := archiver.ArchiveLive(rec.ID, sessionKey, transcript)
@@ -1712,7 +1713,10 @@ func chiefTranscript(timeline []sdk.TimelineEntry) []chief.TranscriptMessage {
 		}
 		// Live Pi sequences count stream events; a resumed timeline numbers rows instead.
 		// Only the non-empty conversation text has the same positions on both sides.
-		out = append(out, chief.TranscriptMessage{Seq: len(out) + 1, Role: role, Text: entry.Item.Text})
+		out = append(out, chief.TranscriptMessage{
+			Seq: len(out) + 1, Role: role, Text: entry.Item.Text,
+			TimelineSeq: max(entry.Seq, entry.SeqEnd), Timestamp: entry.Timestamp,
+		})
 	}
 	return out
 }

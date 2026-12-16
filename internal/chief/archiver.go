@@ -24,6 +24,9 @@ type TranscriptMessage struct {
 	Seq  int
 	Role string
 	Text string
+	// The original provider coordinates are needed only to read pre-text positions.
+	TimelineSeq int
+	Timestamp   string
 }
 
 // ArchiverRunnerFunc runs one tool-less archiver turn and returns its raw answer.
@@ -31,6 +34,9 @@ type ArchiverRunnerFunc func(prompt string) (string, error)
 
 // Archiver turns what was said since the last checkpoint into one journal record.
 type Archiver struct {
+	// LegacyBefore limits old stream positions to messages from before the
+	// upgrade. Pending recovery and other sessions can rewrite the shared file.
+	LegacyBefore time.Time
 	workspaceDir string
 	runner       ArchiverRunnerFunc
 	now          func() time.Time
@@ -60,7 +66,7 @@ func (a *Archiver) Archive(positionKey, sessionKey string, timeline []Transcript
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
-	pending := a.pendingLocked(positionKey, timeline)
+	positionKey, pending := a.pendingLocked(positionKey, timeline)
 	if len(pending) == 0 {
 		return "", nil
 	}
@@ -182,11 +188,23 @@ func (a *Archiver) savePositionLocked(positionKey string, position, cursor int, 
 func (a *Archiver) Pending(positionKey string, timeline []TranscriptMessage) []TranscriptMessage {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return a.pendingLocked(positionKey, timeline)
+	_, pending := a.pendingLocked(positionKey, timeline)
+	return pending
 }
 
-func (a *Archiver) pendingLocked(positionKey string, timeline []TranscriptMessage) []TranscriptMessage {
-	position := readArchivePositions(a.workspaceDir)[positionKey]
+func (a *Archiver) pendingLocked(positionKey string, timeline []TranscriptMessage) (string, []TranscriptMessage) {
+	positions := readArchivePositions(a.workspaceDir)
+	position := positions[positionKey]
+	if len(timeline) > 0 && timeline[0].TimelineSeq > 0 {
+		// Old keys count stream events. Keep them intact, and commit text positions
+		// separately so a failed first archive still retries from the old boundary.
+		positionKey = "text:" + positionKey
+		if count, ok := positions[positionKey]; ok {
+			position = count
+		} else if position > 0 {
+			position = a.legacyTextPosition(position, timeline)
+		}
+	}
 	maxSeq := 0
 	for _, message := range timeline {
 		if message.Seq > maxSeq {
@@ -212,7 +230,30 @@ func (a *Archiver) pendingLocked(positionKey string, timeline []TranscriptMessag
 		}
 		pending = append(pending, TranscriptMessage{Seq: message.Seq, Role: role, Text: text})
 	}
-	return pending
+	return positionKey, pending
+}
+
+// Pi renumbers the restored rows, so even a new turn can fall below an old
+// stream sequence. The position file's last write is an upper bound on when
+// any covered message could have been sent, even for a (nothing) checkpoint.
+func (a *Archiver) legacyTextPosition(seq int, timeline []TranscriptMessage) int {
+	info, err := os.Stat(ArchivePositionPath(a.workspaceDir))
+	if err != nil {
+		return 0
+	}
+	cutoff := info.ModTime()
+	if !a.LegacyBefore.IsZero() && a.LegacyBefore.Before(cutoff) {
+		cutoff = a.LegacyBefore
+	}
+	position := 0
+	for _, message := range timeline {
+		at, _ := time.Parse(time.RFC3339Nano, message.Timestamp)
+		if message.TimelineSeq > seq || at.After(cutoff) {
+			break
+		}
+		position = message.Seq
+	}
+	return position
 }
 
 func buildArchivePrompt(messages []TranscriptMessage) string {
