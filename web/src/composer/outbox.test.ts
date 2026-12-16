@@ -63,6 +63,34 @@ describe("composer outbox", () => {
     expect(readOutbox("host").failedMessages.size).toBe(0);
     expect(readOutbox("another").failedMessages.get("agent")).toHaveLength(2);
   });
+  it("does not bring back a dismissed recovery item when another tab edits its queue", () => {
+    const shared = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      get length() {
+        return shared.size;
+      },
+      key: (index: number) => [...shared.keys()][index] ?? null,
+      getItem: (key: string) => shared.get(key) ?? null,
+      setItem: (key: string, value: string) => shared.set(key, value),
+      removeItem: (key: string) => shared.delete(key),
+    });
+    const original = readOutbox("host");
+    original.failedMessages.set("agent", [
+      { id: "old", message: "stale", error: null, attachments: [] },
+    ]);
+    saveOutbox("host", original);
+    values.clear();
+    const tab = readOutbox("host");
+    shared.clear();
+    tab.queuedMessages.set("agent", [{ id: "next", text: "next", attachments: [] }]);
+    saveOutbox("host", tab);
+    expect(readOutbox("host").failedMessages.get("agent")).toBeUndefined();
+    expect(
+      readOutbox("host")
+        .queuedMessages.get("agent")
+        ?.map((row) => row.id),
+    ).toEqual(["next"]);
+  });
   it("does not restore an already-dispatched queue entry after a quota failure", () => {
     const state = readOutbox("host");
     state.queuedMessages.set("agent", [{ id: "one", text: "already dispatched", attachments: [] }]);

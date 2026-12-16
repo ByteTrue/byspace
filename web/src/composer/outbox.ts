@@ -133,9 +133,10 @@ function* recoveryRows() {
   }
 }
 function saveRecovery(serverId: string, state: Outbox) {
+  const resolved = new Set<string>();
   try {
     const storage = globalThis.localStorage;
-    if (!storage) return;
+    if (!storage) return resolved;
     const previous = owned.get(serverId) ?? new Set<string>();
     const next = new Map<string, string>();
     function remember(agentId: string, item: FailedMessage) {
@@ -157,13 +158,17 @@ function saveRecovery(serverId: string, state: Outbox) {
       // Another tab can already have resolved a restored row. An unrelated
       // local edit should not resurrect that row in persistent storage.
       const old = storage.getItem(key);
-      if (old === null && previous.has(key)) continue;
+      if (old === null && previous.has(key)) {
+        resolved.add(key);
+        continue;
+      }
       if (old !== value) storage.setItem(key, value);
     }
     owned.set(serverId, new Set(next.keys()));
   } catch {
     /* The session copy remains usable when persistent storage is full. */
   }
+  return resolved;
 }
 
 export function clearOutbox(serverId: string) {
@@ -212,10 +217,14 @@ export function readOutbox(serverId: string): Outbox {
 }
 
 export function saveOutbox(serverId: string, state: Outbox): void {
-  saveRecovery(serverId, state);
+  const resolved = saveRecovery(serverId, state);
   try {
     const queued = [...state.queuedMessages].filter(([, items]) => items.length);
     const failed = [...state.failedMessages]
+      .map(([agentId, items]): [string, FailedMessage[]] => [
+        agentId,
+        items.filter((item) => !resolved.has(recoveryKey(serverId, agentId, item.id))),
+      ])
       .filter(([, items]) => items.length)
       .map(([id, items]) => [id, items.map(({ sending: _sending, ...item }) => item)]);
     if (queued.length || failed.length)
