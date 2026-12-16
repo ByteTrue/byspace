@@ -12,10 +12,13 @@ export async function trackOutboxSend(
   send: () => Promise<void>,
 ): Promise<void> {
   const update = useSessionStore.getState().updateFailedMessages;
-  update(serverId, agentId, (items) => [
-    ...items,
-    { id, message, attachments, error: null, sending: true },
-  ]);
+  // Retrying replaces the review item in place. A reload while retrying must
+  // recover one unconfirmed send with the same ID, never a second copy.
+  const sending = { id, message, attachments, error: null, sending: true };
+  update(serverId, agentId, (items) => {
+    const index = items.findIndex((item) => item.id === id);
+    return index === -1 ? [...items, sending] : items.with(index, sending);
+  });
   try {
     await send();
   } catch (error) {

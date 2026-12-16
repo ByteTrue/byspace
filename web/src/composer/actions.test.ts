@@ -1,3 +1,4 @@
+import { DeliveryUnconfirmedError } from "@/daemon/delivery-error";
 import { describe, expect, it, vi } from "vitest";
 import type { AgentAttachment, ForgeSearchItem } from "@/protocol/messages";
 import type {
@@ -819,6 +820,27 @@ describe("editQueuedComposerMessage", () => {
 });
 
 describe("sendQueuedComposerMessageNow", () => {
+  it("keeps overlapping unconfirmed sends out of the automatic queue", async () => {
+    const queue = createFakeQueue(
+      new Map([["agent", ["a", "b", "c"].map((id) => ({ id, text: id, attachments: [] }))]]),
+    );
+    const sends = ["a", "b"].map((messageId) =>
+      sendQueuedComposerMessageNow({
+        agentId: "agent",
+        messageId,
+        queue,
+        submitMessage: async () => {
+          throw new DeliveryUnconfirmedError(new Error("disconnected"));
+        },
+      }),
+    );
+    expect(await Promise.all(sends)).toEqual([
+      { status: "unconfirmed" },
+      { status: "unconfirmed" },
+    ]);
+    expect(queue.read("agent").map((item) => item.id)).toEqual(["c"]);
+  });
+
   it("returns missing without submitting when the message id is gone", async () => {
     const queue = createFakeQueue();
     const submitted: Array<{ text: string; attachments: ComposerAttachment[] }> = [];

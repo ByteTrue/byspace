@@ -292,6 +292,7 @@ export interface SendQueuedComposerMessageNowInput {
 export type SendQueuedComposerMessageNowResult =
   | { status: "missing" }
   | { status: "submitted" }
+  | { status: "unconfirmed" }
   | { status: "failed"; errorMessage: string };
 
 export async function sendQueuedComposerMessageNow(
@@ -314,7 +315,7 @@ export async function sendQueuedComposerMessageNow(
     return { status: "submitted" };
   } catch (error) {
     if (error instanceof DeliveryUnconfirmedError) {
-      return { status: "failed", errorMessage: i18n.t("composer.attachments.deliveryUnknown") };
+      return { status: "unconfirmed" };
     }
     input.queue.write((prev) => {
       const next = new Map(prev);

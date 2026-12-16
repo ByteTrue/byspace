@@ -1,3 +1,4 @@
+import { DeliveryUnconfirmedError } from "@/daemon/delivery-error";
 import { describe, expect, it, vi } from "vitest";
 import { submitAgentInput } from "./submit";
 
@@ -16,6 +17,40 @@ function createDeferredPromise<T>() {
 }
 
 describe("submitAgentInput", () => {
+  it.each([true, false])(
+    "restores an unconfirmed draft only when still untouched at receipt time (%s)",
+    async (unchanged) => {
+      let pristine = true;
+      const recover = vi.fn<(restore: () => boolean) => void>();
+      const setUserInput = vi.fn();
+      const setAttachments = vi.fn();
+      const attachments = [{ id: "img-1" }];
+      await submitAgentInput({
+        message: "lost prompt",
+        attachments,
+        isAgentRunning: false,
+        canSubmit: true,
+        queueMessage: vi.fn(),
+        submitMessage: async () => {
+          throw new DeliveryUnconfirmedError(new Error("disconnected"));
+        },
+        clearDraft: vi.fn(),
+        captureDraft: () => () => pristine,
+        onUnconfirmed: recover,
+        setUserInput,
+        setAttachments,
+        setSendError: vi.fn(),
+        setIsProcessing: vi.fn(),
+      });
+      expect(setUserInput).toHaveBeenLastCalledWith("");
+      pristine = unchanged;
+      const [[restore]] = recover.mock.calls;
+      expect(restore()).toBe(unchanged);
+      expect(setUserInput).toHaveBeenLastCalledWith(unchanged ? "lost prompt" : "");
+      expect(setAttachments).toHaveBeenLastCalledWith(unchanged ? attachments : []);
+    },
+  );
+
   it("clears the composer before an in-flight submit resolves", async () => {
     const deferred = createDeferredPromise<void>();
     const queueMessage = vi.fn();
