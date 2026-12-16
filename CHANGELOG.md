@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.36.2 - 2026-12-16
+
+### Improved
+
+- Added a full-screen mobile editor that keeps the draft, text selection and attachments
+- Added swipe gestures to open navigation and Explorer on mobile
+- Added temporary previews for files and same-workspace subagents on mobile
+- Added support for link requests from ACP agents
+- Added support for conditional questions and external confirmations in OpenCode
+
+### Fixed
+
+- Fixed Pi confirmation prompts staying open after stopping a turn
+- Fixed new agent drafts reporting no providers while the host was still loading them
+
 ## 0.36.1 - 2026-12-16
 
 ### Improved
