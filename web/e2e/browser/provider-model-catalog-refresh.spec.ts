@@ -97,7 +97,23 @@ test("settings Refresh updates the workspace picker and its persisted catalog", 
     await expect(catalogStatus).toContainText("17");
 
     await writeCatalogModels(21);
+    // Discovery can outlast the UI assertion while the sheet still shows the previous count.
+    // Observe the targeted host push, not a workspace update or the initial full catalog.
+    const refreshed = new Promise<void>((resolve) => {
+      const unsubscribe = connection.on("providers_snapshot_update", ({ payload }) => {
+        if (
+          payload.cwd ||
+          payload.entries.length !== 1 ||
+          payload.entries[0]?.provider !== PROVIDER
+        ) {
+          return;
+        }
+        unsubscribe();
+        resolve();
+      });
+    });
     await settings.getByRole("button", { name: "Refresh", exact: true }).click();
+    await refreshed;
     await expect(catalogStatus).toContainText("21");
 
     await settings.getByRole("button", { name: "Close", exact: true }).click();
