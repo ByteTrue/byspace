@@ -337,7 +337,7 @@ func LoadTimelineFromJSONL(filePath string) ([]TimelineEntry, error) {
 		rowID, _ := rec["id"].(string)
 		ts, _ := rec["timestamp"].(string)
 		if rec["type"] == "custom_message" && rec["customType"] == "byspace-notification" {
-			appendEntry(ts, TimelineItem{Type: "assistant_message", Text: customMessageText(rec["content"]), MessageID: rowID})
+			appendEntry(ts, notificationItem(rec, rowID))
 		}
 		if rec["type"] != "message" {
 			continue

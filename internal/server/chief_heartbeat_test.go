@@ -219,16 +219,29 @@ func checkHeartbeatHistory(t *testing.T, srv *Server, want ...string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var liveIDs []string
 	check := func(stage string, s *Server) {
 		sink := &recordingSink{}
 		s.handleFetchAgentTimeline(context.Background(), sink, request(t, map[string]any{"requestId": stage, "agentId": main.ID}))
 		entries, _ := responsePayload(t, sink)["entries"].([]any)
-		var got []string
+		var got, ids []string
 		for _, entry := range entries {
 			item := entryItem(t, entry)
 			if item["type"] == "assistant_message" {
 				got = append(got, item["text"].(string))
+				if strings.HasPrefix(item["text"].(string), "update-") {
+					id, _ := item["messageId"].(string)
+					if id == "" || slices.Contains(ids, id) {
+						t.Errorf("%s notification identity = %q, previous %q", stage, id, ids)
+					}
+					ids = append(ids, id)
+				}
 			}
+		}
+		if stage == "live" {
+			liveIDs = ids
+		} else if !slices.Equal(ids, liveIDs) {
+			t.Errorf("reopened identities %q, live %q", ids, liveIDs)
 		}
 		if !slices.Equal(got, want) {
 			t.Errorf("%s assistants = %q, want %q", stage, got, want)
@@ -279,6 +292,47 @@ func TestChiefHeartbeatPiBeforeFirstTurn(t *testing.T) {
 	if n := calls.Load(); n != 2 {
 		t.Errorf("model requests = %d, want check and evaluation only", n)
 	}
+}
+
+func TestChiefHeartbeatPiSeparateUpdates(t *testing.T) {
+	var checks atomic.Int32
+	srv := newHeartbeatPi(t, func(_, last string) string {
+		switch {
+		case strings.Contains(last, "ordinary prompt"):
+			return "main-ack"
+		case strings.Contains(last, "update-"):
+			return "NOTIFY"
+		case checks.Add(1) == 1:
+			return "update-1"
+		default:
+			return "update-2"
+		}
+	})
+	mp, err := srv.chief.loadMainSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.chief.promptMainSession(mp, "ordinary prompt", true); err != nil {
+		t.Fatal(err)
+	}
+	replies := observeChiefDelivery(t, srv)
+	for _, want := range []string{"update-1", "update-2", "update-2"} {
+		if err := srv.chief.heartbeat.Trigger(); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case reply := <-replies:
+			if reply != "10/0: "+want {
+				t.Errorf("delivery = %q, want %q", reply, want)
+			}
+		default:
+			t.Fatalf("no delivery for %s", want)
+		}
+	}
+	if len(replies) != 0 {
+		t.Error("duplicate delivery")
+	}
+	checkHeartbeatHistory(t, srv, "main-ack", "update-1", "update-2", "update-2")
 }
 
 func TestChiefHeartbeatPiDeliversOnlyApprovedResult(t *testing.T) {

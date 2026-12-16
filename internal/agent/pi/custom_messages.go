@@ -57,10 +57,21 @@ func (s *Session) appendCustomMessageLocked(message map[string]any) map[string]a
 		Error: nil,
 	}
 	if customType == "byspace-notification" {
-		item = TimelineItem{Type: "assistant_message", Text: text}
+		item = notificationItem(message, "")
 	}
 	idx := s.appendItemLocked(item)
 	return map[string]any{"type": "byspace_stream_timeline", "seq": s.timeline[idx].SeqEnd, "turnId": s.activeTurnID, "item": s.timeline[idx].Item}
+}
+
+// The custom message event doesn't carry Pi's JSONL row ID. Use the identity
+// persisted with the message both live and on replay, even for identical text.
+func notificationItem(message map[string]any, rowID string) TimelineItem {
+	details, _ := message["details"].(map[string]any)
+	id, _ := details["messageId"].(string)
+	if id == "" {
+		id = rowID
+	}
+	return TimelineItem{Type: "assistant_message", Text: customMessageText(message["content"]), MessageID: id}
 }
 
 func customMessageText(content any) string {

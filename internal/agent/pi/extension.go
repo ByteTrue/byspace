@@ -141,7 +141,7 @@ export default function byspaceIntegration(pi) {
     description: "Deliver a background result without starting another turn",
     handler: async (args, ctx) => {
       const { text, requestId } = decodePayload(args.trim());
-      const message = { customType: "byspace-notification", content: text, display: true };
+      const message = { customType: "byspace-notification", content: text, display: true, details: { messageId: requestId } };
       let active = ctx;
       try {
         await ctx.waitForIdle();
