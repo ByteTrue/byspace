@@ -662,7 +662,13 @@ func ReconstructTelegramReplyCtx(sessionKey string) (TelegramReplyContext, error
 	}
 	threadID := 0
 	if len(parts) == 4 && parts[2] == "topic" {
-		threadID, _ = strconv.Atoi(parts[3])
+		threadID, err = strconv.Atoi(parts[3])
+		if err != nil {
+			return TelegramReplyContext{}, err
+		}
+	}
+	if chatID == 0 || MakeTelegramSessionKey(chatID, threadID) != sessionKey {
+		return TelegramReplyContext{}, fmt.Errorf("invalid telegram session key: %s", sessionKey)
 	}
 	return TelegramReplyContext{ChatID: chatID, ThreadID: threadID}, nil
 }

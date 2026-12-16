@@ -174,6 +174,10 @@ func TestChiefHeartbeatPiTruncation(t *testing.T) {
 			} else {
 				want = append(want, "❌ Error: "+err.Error())
 			}
+		case run.evaluation == "length":
+			if err == nil || !strings.Contains(err.Error(), "length") {
+				t.Errorf("run %d: missing evaluation error: %v", i, err)
+			}
 		case err != nil:
 			t.Errorf("run %d: %v", i, err)
 		case run.evaluation == "stop":
@@ -248,8 +252,8 @@ func TestChiefHeartbeatPiIsolated(t *testing.T) {
 	if err := srv.chief.heartbeat.Trigger(); err != nil {
 		t.Fatal(err)
 	}
-	if err := srv.chief.heartbeat.Trigger(); err != nil {
-		t.Fatal(err)
+	if err := srv.chief.heartbeat.Trigger(); err == nil || !strings.Contains(err.Error(), "deployment unavailable") {
+		t.Errorf("evaluation failure = %v", err)
 	}
 	if evaluate.Load() != 2 {
 		t.Error("missing evaluation")
@@ -346,6 +350,29 @@ func TestChiefHeartbeatPiBeforeFirstTurn(t *testing.T) {
 	if n := calls.Load(); n != 2 {
 		t.Errorf("model requests = %d, want check and evaluation only", n)
 	}
+}
+
+func TestChiefHeartbeatPiTelegramDestination(t *testing.T) {
+	srv := newHeartbeatPi(t, func(_, last string) string {
+		if strings.Contains(last, "Response:") {
+			return "NOTIFY"
+		}
+		return "Deployment ready."
+	})
+	replies := observeChiefDelivery(t, srv)
+	for _, key := range []string{"", "telegram:invalid", "telegram:10:topic:bad"} {
+		srv.chief.mu.Lock()
+		srv.chief.cfg.Telegram.DefaultSessionKey = key
+		srv.chief.mu.Unlock()
+		err := srv.chief.heartbeat.Trigger()
+		if (err != nil) != (key != "") {
+			t.Errorf("destination %q: %v", key, err)
+		}
+	}
+	if len(replies) != 0 {
+		t.Errorf("unexpected delivery: %s", <-replies)
+	}
+	checkHeartbeatHistory(t, srv, "Deployment ready.", "Deployment ready.", "Deployment ready.")
 }
 
 func TestChiefHeartbeatPiSeparateUpdates(t *testing.T) {
