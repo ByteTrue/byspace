@@ -1092,7 +1092,8 @@ test.describe("Agent message submission", () => {
     try {
       await openAgentRoute(page, agent);
       await expectComposerVisible(page);
-      await submitMessage(page, "Keep this turn running");
+      // Keep the queue blocked through the whole reload even on a busy runner.
+      await submitMessage(page, "Withhold synthetic user message until interrupted.");
       await expectRunningAgentChrome(page, "Queue reload");
       await queueMessage(page, "Withdraw this message");
       await fillComposerDraft(page, "Keep my draft");
