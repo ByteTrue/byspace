@@ -56,6 +56,58 @@ beforeEach(async () => {
 afterEach(() => {
   root.unmount();
   container.remove();
+  vi.restoreAllMocks();
+});
+
+it("recognizes Back when Chrome resizes the whole page and the editor opened with Gboard up", async () => {
+  vi.spyOn(navigator, "maxTouchPoints", "get").mockReturnValue(1);
+  const input = field();
+  await page.viewport(390, 812);
+  await expect.element(button("Show keyboard")).toBeVisible();
+  expect(document.activeElement).toBe(input);
+  await button("Show keyboard").click();
+  await page.viewport(390, 500);
+  await expect.element(button("Hide keyboard")).toBeVisible();
+  expect(document.activeElement).toBe(input);
+});
+
+it("offers to reopen the keyboard in one click when Back restores the viewport without blurring", async () => {
+  vi.spyOn(navigator, "maxTouchPoints", "get").mockReturnValue(1);
+  const viewport = window.visualViewport!;
+  const height = vi.spyOn(viewport, "height", "get");
+  const resize = (inset: number) => {
+    height.mockReturnValue(window.innerHeight - inset);
+    viewport.dispatchEvent(new Event("resize"));
+  };
+  const input = field();
+  resize(312);
+  await expect.element(sheet).toHaveStyle({ height: "188px" });
+  await expect.element(button("Hide keyboard")).toBeVisible();
+  resize(0);
+  await expect.element(sheet).toHaveStyle({ height: "500px" });
+  await expect.element(button("Show keyboard")).toBeVisible();
+  expect(document.activeElement).toBe(input);
+  const focus = vi.fn();
+  input.addEventListener("focus", focus);
+  await button("Show keyboard").click();
+  expect(focus).toHaveBeenCalledOnce();
+  expect(document.activeElement).toBe(input);
+  expect([input.selectionStart, input.selectionEnd, input.selectionDirection]).toEqual([
+    4,
+    7,
+    "backward",
+  ]);
+  resize(312);
+  await expect.element(button("Hide keyboard")).toBeVisible();
+});
+
+it("keeps the focus toggle on a desktop window resize", async () => {
+  await page.viewport(390, 812);
+  await expect.element(sheet).toHaveStyle({ height: "812px" });
+  await button("Hide keyboard").click();
+  expect(document.activeElement).not.toBe(field());
+  await button("Show keyboard").click();
+  expect(document.activeElement).toBe(field());
 });
 
 it("restores a selection-only change on collapse and moves attachments and their controls with the editor", async () => {

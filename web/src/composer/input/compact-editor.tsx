@@ -9,6 +9,9 @@ import type { ComposerInputSnapshot } from "./input";
 
 import { useStableEvent } from "@/lib/use-stable-event";
 
+// Ignore small differences from browser chrome and viewport rounding.
+const MIN_KEYBOARD_RESIZE = 120;
+
 interface Props {
   initial: ComposerInputSnapshot;
   editorRef: RefObject<EditingTextInputHandle | null>;
@@ -39,6 +42,8 @@ export function CompactEditor({
   const { t } = useTranslation();
   const sheet = useRef<HTMLDivElement>(null);
   const [focused, setFocused] = useState(false);
+  const [keyboardDismissed, setKeyboardDismissed] = useState(false);
+  const keyboardVisible = focused && !keyboardDismissed;
   const [canUndo, setCanUndo] = useState(false);
   const [canRedo, setCanRedo] = useState(false);
 
@@ -46,10 +51,24 @@ export function CompactEditor({
   useLayoutEffect(() => {
     const viewport = window.visualViewport;
     if (!viewport) return;
+    let width = viewport.width;
+    let height = viewport.height;
     function fit() {
       if (!sheet.current || !viewport || viewport.height <= 0) return;
       sheet.current.style.height = viewport.height + "px";
       sheet.current.style.top = viewport.offsetTop + "px";
+
+      // Android Back leaves the textarea focused. With resizes-content even
+      // innerHeight follows the IME, so measure the change across animation frames.
+      if (!navigator.maxTouchPoints) return;
+      if (viewport.width !== width || height <= 0) {
+        width = viewport.width;
+        height = viewport.height;
+        setKeyboardDismissed(false);
+      } else if (Math.abs(viewport.height - height) >= MIN_KEYBOARD_RESIZE) {
+        setKeyboardDismissed(viewport.height > height);
+        height = viewport.height;
+      }
     }
     fit();
     viewport.addEventListener("resize", fit);
@@ -93,9 +112,13 @@ export function CompactEditor({
   const keepFocus = useStableEvent((event: React.MouseEvent) => event.preventDefault());
   const undo = useStableEvent(() => history("undo"));
   const redo = useStableEvent(() => history("redo"));
-  const toggleKeyboard = useStableEvent(() =>
-    focused ? editorRef.current?.blur() : editorRef.current?.focus(),
-  );
+  const toggleKeyboard = useStableEvent(() => {
+    const editor = editorRef.current;
+    // Refocusing an already focused textarea is a no-op in Chrome. Renew focus
+    // within the tap, never during a viewport change or an IME animation.
+    if (editor?.isFocused()) editor.blur();
+    if (!keyboardVisible) editor?.focus();
+  });
   const handleChangeText = useStableEvent((text: string) => {
     onChange(text);
     queueMicrotask(refreshHistory);
@@ -163,9 +186,11 @@ export function CompactEditor({
             disabled={disabled}
             onMouseDown={keepFocus}
             onClick={toggleKeyboard}
-            aria-label={t(focused ? "composer.input.hideKeyboard" : "composer.input.showKeyboard")}
+            aria-label={t(
+              keyboardVisible ? "composer.input.hideKeyboard" : "composer.input.showKeyboard",
+            )}
           >
-            {focused ? <KeyboardOff /> : <Keyboard />}
+            {keyboardVisible ? <KeyboardOff /> : <Keyboard />}
           </Button>
           {primaryAction}
         </div>
