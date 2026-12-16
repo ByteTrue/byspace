@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
@@ -356,31 +357,45 @@ func TestOpenCodeCloseCancelsDispatchAndReleasesWaiter(t *testing.T) {
 }
 
 func TestOpenCodeCanceledDispatchSettlesItsOwnTurn(t *testing.T) {
-	started := make(chan struct{})
-	client := &http.Client{Transport: openCodeRoundTripFunc(func(request *http.Request) (*http.Response, error) {
-		close(started)
-		<-request.Context().Done()
-		return nil, request.Context().Err()
-	})}
-	s := newOpenCodeEventFixture()
-	s.status, s.activeTurnID = "idle", ""
-	s.baseURL, s.httpClient = "http://opencode.test", client
-	if err := s.Prompt(context.Background(), "hello", nil); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case <-started:
-	case <-time.After(2 * time.Second):
-		t.Fatal("prompt was not dispatched")
-	}
-	s.mu.Lock()
-	s.dispatchCancel()
-	s.mu.Unlock()
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	if err := s.WaitForFinish(ctx); err == nil {
-		t.Fatal("canceled dispatch left the turn running")
-	}
+	synctest.Test(t, func(t *testing.T) {
+		s := newOpenCodeEventFixture()
+		s.status, s.activeTurnID = "idle", ""
+		s.baseURL = "http://opencode.test"
+		s.httpClient = &http.Client{Transport: openCodeRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+			<-request.Context().Done()
+			return nil, request.Context().Err()
+		})}
+		ctx := context.Background()
+		if err := s.Prompt(ctx, "hello", nil); err != nil {
+			t.Fatal(err)
+		}
+		waiting := make(chan error, 1)
+		go func() { waiting <- s.WaitForFinish(ctx) }()
+		synctest.Wait() // Both dispatch and the first waiter are blocked.
+		s.mu.Lock()
+		s.dispatchCancel()
+		s.mu.Unlock()
+		synctest.Wait() // The second waiter arrives after the turn settled.
+		if s.Status() != "idle" {
+			t.Fatalf("canceled dispatch left the turn %s", s.Status())
+		}
+		if err := <-waiting; !errors.Is(err, context.Canceled) {
+			t.Fatalf("registered waiter got %v, want context.Canceled", err)
+		}
+		if err := s.WaitForFinish(ctx); !errors.Is(err, context.Canceled) {
+			t.Fatalf("late waiter got %v, want context.Canceled", err)
+		}
+
+		if err := s.Prompt(ctx, "retry", nil); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		s.finishOpenCodeTurn(nil, false)
+		synctest.Wait()
+		if err := s.WaitForFinish(ctx); err != nil {
+			t.Fatalf("successful retry inherited dispatch error: %v", err)
+		}
+	})
 }
 
 func TestOpenCodeAbortCannotCancelANewerTurn(t *testing.T) {

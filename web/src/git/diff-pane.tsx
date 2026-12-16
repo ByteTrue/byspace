@@ -1557,7 +1557,7 @@ export function ChangesSurface({
     workspaceId: workspaceId ?? undefined,
     cwd,
     attachment: reviewAttachment,
-    enabled: true,
+    enabled: !isMobile,
   });
   const {
     status: pullRequestStatus,
@@ -1649,6 +1649,7 @@ export function ChangesSurface({
     () => ({
       kind: "working" as const,
       reviewActions,
+      reviewAttachment,
       focusPath: documentFocusRequest?.path,
       focusRequestId: documentFocusRequest?.revision,
       workspaceFileDragScope: workspaceId ? { serverId, workspaceId } : undefined,
@@ -1666,6 +1667,7 @@ export function ChangesSurface({
     }),
     [
       reviewActions,
+      reviewAttachment,
       documentFocusRequest?.path,
       documentFocusRequest?.revision,
       serverId,

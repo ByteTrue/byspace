@@ -10,6 +10,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -382,6 +383,7 @@ function MobileWorkspaceTabOption({
     const agent = state.sessions[normalizedServerId]?.agents?.get(tab.target.agentId);
     return resolveCloseAgentTabPolicy(agent).kind !== "non-closable";
   });
+  const statusId = useId();
   const menuTestIDBase = `workspace-tab-menu-${tab.tabId}`;
   const menuEntries = buildWorkspaceTabMenuEntries({
     surface: "mobile",
@@ -411,11 +413,18 @@ function MobileWorkspaceTabOption({
           variant="ghost"
           className="min-w-0 flex-1 justify-start text-left"
           aria-pressed={selected}
+          aria-describedby={
+            presentation.kind === "agent" && presentation.statusBucket ? statusId : undefined
+          }
           aria-label={presentation.label}
           title={presentation.tooltip}
           onClick={handleSelect}
         >
-          <WorkspaceTabOptionRow presentation={presentation} selected={selected} />
+          <WorkspaceTabOptionRow
+            presentation={presentation}
+            selected={selected}
+            statusId={statusId}
+          />
         </Button>
         <MobileTabTrailingAccessory
           menuTestIDBase={menuTestIDBase}
@@ -424,7 +433,7 @@ function MobileWorkspaceTabOption({
         />
       </li>
     ),
-    [handleSelect, selected, menuTestIDBase, menuEntries],
+    [handleSelect, selected, statusId, menuTestIDBase, menuEntries],
   );
 
   return (

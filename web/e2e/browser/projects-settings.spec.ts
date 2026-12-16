@@ -281,6 +281,12 @@ test.describe("Projects settings", () => {
     await expectNoUncommittedSetupWarning(page);
     await editWorktreeSetup(page, updatedSetup);
     await clickSaveProjectSettings(page);
+    // Sonner pauses its timer on hover. Wait for dismissal before moving the
+    // pointer across the top-center toast to the Back button.
+    const saved = page.getByTestId("app-toast-message");
+    await expect(saved).toHaveText("Project saved");
+    await page.mouse.move(0, 0);
+    await expect(saved).toHaveCount(0);
     await expectProjectConfigSaved(editableProject);
     await expectUncommittedSetupWarning(page);
 

@@ -12,6 +12,7 @@ package authz
 var InboundPermission = map[string][]string{
 	"agent.config.apply.request":                    {"workspace.write"},
 	"agent.detach.request":                          {"workspace.write"},
+	"agent.message.get_delivery.request":            {"workspace.write"},
 	"agent.fork_context.request":                    {"workspace.read"},
 	"agent.pi.manage_background_terminal.request":   {"workspace.read"},
 	"agent.provider_subagents.list.request":         {"workspace.read"},
@@ -191,6 +192,7 @@ var InboundUnrestricted = map[string]bool{}
 var OutboundPermission = map[string][]string{
 	"agent.config.apply.response":                    {"workspace.write"},
 	"agent.detach.response":                          {"workspace.write"},
+	"agent.message.get_delivery.response":            {"workspace.write"},
 	"agent.fork_context.response":                    {"workspace.read"},
 	"agent.provider_subagents.list.response":         {"workspace.read"},
 	"agent.provider_subagents.timeline.get.response": {"workspace.read"},

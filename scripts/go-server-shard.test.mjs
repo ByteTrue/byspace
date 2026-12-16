@@ -30,6 +30,8 @@ test("a partition covers every Go test name once, including examples and fuzz se
 test("a failed listing, empty partition or invalid index cannot pass as an empty suite", () => {
   for (const args of [
     ["FAIL", 1, 3],
+    ["TestFoo\nTestFoo", 1, 2],
+    ["TestFoo|TestBar", 1, 1],
     ["TestOne", 3, 4],
     ["TestOne", 0, 1],
     ["TestOne", 2, 1],

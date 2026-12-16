@@ -10,8 +10,6 @@ ARG GO_IMAGE=golang:1.27-bookworm
 
 FROM --platform=$BUILDPLATFORM ${NODE_IMAGE} AS web
 
-ARG BYSPACE_VERSION
-
 WORKDIR /tmp/byspace-src
 
 # Manifests first so the `npm ci` layer survives source-only changes (issue 027).
@@ -20,16 +18,16 @@ COPY scripts/project-npm.mjs scripts/project-npm.mjs
 COPY web/package.json web/
 COPY workers/relay/package.json workers/relay/
 
-RUN set -eux; \
+RUN --mount=type=cache,target=/root/.npm set -eux; \
     node -e 'const fs=require("node:fs"); const pkg=JSON.parse(fs.readFileSync("package.json","utf8")); delete pkg.scripts.prepare; fs.writeFileSync("package.json", `${JSON.stringify(pkg)}\n`);'; \
     node scripts/project-npm.mjs ci
 
-COPY . .
+COPY scripts/build-daemon-web-ui.mjs scripts/build-public-docs.mjs scripts/generate-validation-aot.mjs scripts/
+COPY web/ web/
+COPY public-docs/ public-docs/
+COPY CHANGELOG.md ./
 
-# COPY restored the original package.json (with its prepare hook). Strip it
-# again: the build must not run lefthook.
-RUN node -e 'const fs=require("node:fs"); const pkg=JSON.parse(fs.readFileSync("package.json","utf8")); delete pkg.scripts.prepare; fs.writeFileSync("package.json", `${JSON.stringify(pkg)}\n`);'
-
+ARG BYSPACE_VERSION
 RUN set -eux; \
     if [ -n "${BYSPACE_VERSION:-}" ]; then \
       test "$(node -p "require('./package.json').version")" = "${BYSPACE_VERSION}"; \
@@ -42,23 +40,22 @@ RUN set -eux; \
 
 FROM --platform=$BUILDPLATFORM ${GO_IMAGE} AS binary
 
-# Re-declared per stage: ARG does not cross FROM boundaries.
-ARG BYSPACE_VERSION
-ARG TARGETOS
-ARG TARGETARCH
-
 WORKDIR /src
 
-# `go.mod` replaces go-pty with the pinned fork under third_party, and `go mod download` reads the
-# replacement's go.mod. Copy it before the download layer or the image build fails with
-# "reading third_party/go-pty/go.mod: no such file or directory".
-COPY third_party/go-pty ./third_party/go-pty
+# The local replacement must resolve before download. Keep this layer common
+# to both targets and independent of the release version and fork sources.
+COPY third_party/go-pty/go.mod third_party/go-pty/go.sum ./third_party/go-pty/
 COPY go.mod go.sum ./
 RUN go mod download
 
-COPY . .
+COPY third_party/go-pty/ ./third_party/go-pty/
+COPY internal/ ./internal/
+COPY main.go ./
 # The web assets are generated, not committed: take them from the npm stage.
 COPY --from=web /tmp/byspace-src/internal/webui/dist ./internal/webui/dist
+ARG BYSPACE_VERSION
+ARG TARGETOS
+ARG TARGETARCH
 RUN --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
       go build -trimpath -ldflags "-s -w -X main.version=${BYSPACE_VERSION}" \

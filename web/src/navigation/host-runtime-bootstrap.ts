@@ -197,5 +197,26 @@ export function bindHostRuntimeAppState(
     store.setAppVisible(state === "active");
   });
   store.setAppVisible(appState.currentState === "active");
-  return () => subscription.remove();
+  if (typeof window === "undefined") return () => subscription.remove();
+
+  const recover = () => {
+    if (appState.currentState === "active") store.setAppVisible(true);
+  };
+  const onPageShow = (event: PageTransitionEvent) => {
+    if (event.persisted) recover();
+  };
+  // Wi-Fi to cellular handoffs need not toggle navigator.onLine.
+  const network =
+    "connection" in navigator && navigator.connection instanceof EventTarget
+      ? navigator.connection
+      : null;
+  network?.addEventListener("change", recover);
+  window.addEventListener("online", recover);
+  window.addEventListener("pageshow", onPageShow);
+  return () => {
+    subscription.remove();
+    network?.removeEventListener("change", recover);
+    window.removeEventListener("online", recover);
+    window.removeEventListener("pageshow", onPageShow);
+  };
 }

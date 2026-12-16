@@ -45,6 +45,7 @@ import { getProviderIcon } from "@/widgets/provider-icons";
 import { type ToastApi, useToastApi } from "@/widgets/toast-host";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/ui/tooltip";
 import type { WorkspaceComposerAttachment } from "@/attachments/types";
+import { agentReviewScope } from "@/review/compact-delivery";
 import { useWorkspaceAttachmentScopeKey } from "@/attachments/workspace-attachments-store";
 import { COMPACT_FORM_FACTOR_WIDTH, useIsCompactFormFactor } from "@/constants/layout";
 import { useAgentAttentionClear } from "@/panels/use-agent-attention-clear";
@@ -1812,8 +1813,11 @@ function ActiveAgentComposer({
     workspaceId,
   });
   const attachmentScopeKeys = useMemo(
-    () => [workspaceAttachmentScopeKey],
-    [workspaceAttachmentScopeKey],
+    () =>
+      isCompactFormFactor
+        ? [workspaceAttachmentScopeKey, agentReviewScope(workspaceAttachmentScopeKey, agentId)]
+        : [workspaceAttachmentScopeKey],
+    [workspaceAttachmentScopeKey, agentId, isCompactFormFactor],
   );
   const handleOpenWorkspaceAttachment = useCallback(
     (attachment: WorkspaceComposerAttachment) => {

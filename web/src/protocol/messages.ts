@@ -1459,6 +1459,13 @@ export const FetchAgentRequestMessageSchema = z.object({
   agentId: z.string(),
 });
 
+export const GetMessageDeliveryRequestSchema = z.object({
+  type: z.literal("agent.message.get_delivery.request"),
+  requestId: z.string(),
+  agentId: z.string(),
+  messageId: z.string().min(1),
+});
+
 export const SendAgentMessageRequestSchema = z.object({
   type: z.literal("send_agent_message_request"),
   requestId: z.string(),
@@ -3096,6 +3103,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   WorkspaceLabelDeleteInspectRequestSchema,
   WorkspaceRecoveryInspectRequestSchema,
   WorkspaceRecoveryRestoreRequestSchema,
+  GetMessageDeliveryRequestSchema,
   SendAgentMessageRequestSchema,
   WaitForFinishRequestSchema,
   DaemonGetStatusRequestSchema,
@@ -4351,6 +4359,17 @@ export const WorkspaceMarkUnreadResponseSchema = z.object({
     workspaceId: z.string(),
     markedAgentId: z.string().nullable(),
     success: z.boolean(),
+    error: z.string().nullable(),
+  }),
+});
+
+export const GetMessageDeliveryResponseSchema = z.object({
+  type: z.literal("agent.message.get_delivery.response"),
+  payload: z.object({
+    requestId: z.string(),
+    agentId: z.string(),
+    messageId: z.string(),
+    status: z.enum(["unknown", "pending", "accepted"]),
     error: z.string().nullable(),
   }),
 });
@@ -5989,6 +6008,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   WorkspaceCreateResponseSchema,
   WorkspaceClearAttentionResponseSchema,
   WorkspaceMarkUnreadResponseSchema,
+  GetMessageDeliveryResponseSchema,
   SendAgentMessageResponseMessageSchema,
   DaemonGetStatusResponseSchema,
   DaemonGetPairingOfferResponseSchema,

@@ -199,6 +199,19 @@ Test suites in this repo are heavy. Running them in bulk freezes the machine, es
 - Live GitHub specs create `byspacetmp-*` repositories in whatever account `gh` is logged into and delete them afterwards, so they need a token with the `delete_repo` scope, not just `gh auth login`. `canCreateGithubFixtures()` gates on the scope; without it the specs skip, because every run would leak a repository and enough leaks make `repo create` fail with "too many repositories, too quickly". CI has no `gh` auth and skips them. To skip them locally, point `GH_CONFIG_DIR` at an empty directory.
 - A temporary repository must not outlive its run. Create it first and put every later step, the clone included, inside the `try` whose `finally` deletes it; `createTempGithubRepo` deletes the repository itself when its own setup fails after `repo create`. Give a hook or test that seeds one a timeout longer than the seeding: on a timeout the cleanup runs while the fixture is still being created, gets nothing to delete, and the fixture finishes afterwards. Global setup and teardown sweep up what slips through. Every repository name carries the run's id, and teardown deletes the run's own leftovers and their local clones. Setup deletes every `byspacetmp-*` repository and clone older than 30 minutes, which covers runs killed before their teardown; younger ones may belong to a run in progress.
 
+### Isolated performance baseline
+
+Run `bash scripts/perf-baseline.sh` from the repository root (Git Bash on Windows), or dispatch **Isolated performance baseline** for a Linux smoke run. Both use one in-process test server and a loopback relay. Keep the machine awake for a soak; use a local or dedicated runner because hosted jobs have a time limit.
+
+```bash
+bash scripts/perf-baseline.sh -perf.duration=24h -perf.interval=30s -perf.files=10000
+bash scripts/perf-baseline.sh -perf.duration=72h -perf.interval=30s -perf.files=10000
+```
+
+Each round runs 50 mock provider turns, reads the agent and 100-workspace directories and the latest 200 of 10,000 projected rows, checks Git status and a 100-file diff, then reconnects an encrypted client and fetches one row. The interval is a pause between rounds. Relay times include a fresh handshake through hello and a separate timeline RPC. These measure local server paths, not browser rendering or WAN latency.
+
+Keep the JSONL under `.dev/perf/` with the commit and machine details. Round zero is warm-up. Compare p50 and p95 in microseconds on the same machine and fixture size; the default three measured rounds only check that the workload works. Resource samples cover the whole test process after GC and socket closure. Handles are open descriptors on Unix. The summary reports the difference between ending and starting window medians. Growth over 64 MiB RSS, 32 handles or 12 goroutines, or a nonzero final median of direct children, fails the run. Inspect the series to distinguish a plateau from a leak.
+
 ## Pull-request test routing
 
 PR checks are routed by the behavior each suite proves, using `.github/ci-paths.yml`. Static compatibility belongs to `typecheck`; full integration coverage runs after merge on `main` and in manual `workflow_dispatch` runs.

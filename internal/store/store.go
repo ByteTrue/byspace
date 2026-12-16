@@ -1076,6 +1076,9 @@ func (s *Store) ClearWorkspaceBranchAutoNameEligibilityAtCwd(cwd string) error {
 func (s *Store) DeleteAgent(agentID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := os.Remove(s.deliveryPath(agentID)); err != nil && !os.IsNotExist(err) {
+		return err
+	}
 
 	base := s.agentsBaseDir()
 	entries, err := os.ReadDir(base)

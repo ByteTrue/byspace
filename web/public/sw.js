@@ -73,30 +73,30 @@ function notificationTag(data) {
   return "byspace";
 }
 
-/*
- * Route building lives in the app bundle (`app/notification-routing.ts`), which a
- * static worker cannot import. So an open window is handed the raw data and does
- * its own navigation; a cold start only opens the app root. Deep-linking from a
- * cold start would mean duplicating the workspace-id encoding here.
- */
-async function openFromNotification(data) {
-  const clientList = await self.clients.matchAll({
-    type: "window",
-    includeUncontrolled: true,
-  });
+// On cold launch pass only target IDs in the fragment. The app builds the route
+// before startup restore, and no workspace path or notification body goes over HTTP.
+function launchUrl(data) {
+  if (typeof data?.serverId !== "string" || !data.serverId.trim()) return "/";
+  const params = new URLSearchParams();
+  for (const key of ["serverId", "workspaceId", "agentId", "terminalId"]) {
+    if (typeof data[key] === "string" && data[key].trim()) params.set(key, data[key]);
+  }
+  return "/#notification=" + params.toString();
+}
 
+async function openFromNotification(data) {
+  const clientList = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
   for (const client of clientList) {
-    if ("focus" in client) {
+    if (client.frameType === "nested" || !("focus" in client)) continue;
+    try {
       await client.focus();
-      // Client.postMessage() is not Window.postMessage(): its second argument is a
-      // transfer list, not a target origin. Passing an origin string would throw.
+      // Client.postMessage takes a transfer list, not a target origin.
       // oxlint-disable-next-line unicorn/require-post-message-target-origin
       client.postMessage({ type: CLICK_MESSAGE_TYPE, data: data ?? {} });
       return;
+    } catch {
+      // A window may close between matchAll and focus. Try the next one.
     }
   }
-
-  if (self.clients.openWindow) {
-    await self.clients.openWindow("/");
-  }
+  if (self.clients.openWindow) await self.clients.openWindow(launchUrl(data));
 }

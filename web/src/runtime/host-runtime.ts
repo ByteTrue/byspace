@@ -62,7 +62,7 @@ import {
 } from "@/data/push-router";
 import { schedulesQueryBaseKey } from "@/schedules/aggregated-schedules";
 import { trackOutboxSend } from "@/composer/track-outbox-send";
-import { saveOutbox } from "@/composer/outbox";
+import { clearOutbox } from "@/composer/outbox";
 import { dispatchComposerAgentMessage, sendQueuedComposerMessageNow } from "@/composer/actions";
 import { createMessageSubmissionWriter } from "@/composer/submission/writer";
 import { encodeImages } from "@/attachments/encode-images";
@@ -746,7 +746,14 @@ export class HostRuntimeController {
   }
 
   ensureConnected(): void {
-    this.activeDaemonConnection?.ensureConnected();
+    if (this.activeDaemonConnection) {
+      this.activeDaemonConnection.ensureConnected({ verifyLiveness: true });
+      return;
+    }
+    // A host first opened offline has no socket to reconnect. Retry its saved routes now.
+    if (!this.started || this.probeCycleInFlight) return;
+    this.connectionLastProbedAt.clear();
+    void this.runProbeCycleNow();
   }
 
   markAgentDirectorySyncLoading(): void {
@@ -2069,7 +2076,7 @@ export class HostRuntimeStore {
       connection: this.getDaemonConnection(serverId),
       serverId,
     });
-    saveOutbox(serverId, { queuedMessages: new Map(), failedMessages: new Map() });
+    clearOutbox(serverId);
     const remaining = this.hosts.filter((daemon) => daemon.serverId !== serverId);
     this.setHostsAndSync(remaining);
     await this.persistHosts();
@@ -2472,8 +2479,9 @@ export class HostRuntimeStore {
         write: (update) => useSessionStore.getState().setQueuedMessages(serverId, update),
       },
       submitMessage: async ({ text, attachments }) => {
-        await trackOutboxSend(serverId, agentId, text, attachments, () =>
+        await trackOutboxSend(serverId, agentId, text, attachments, next.id, () =>
           dispatchComposerAgentMessage({
+            messageId: next.id,
             connection,
             agentId,
             text,

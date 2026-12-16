@@ -1059,7 +1059,6 @@ function ComposerContentImpl({
   const queuedMessagesRaw = useSessionStore((state) =>
     state.sessions[serverId]?.queuedMessages?.get(agentId),
   );
-  const queuedMessages = queuedMessagesRaw ?? EMPTY_ARRAY;
 
   const setQueuedMessages = useSessionStore((state) => state.setQueuedMessages);
 
@@ -1102,6 +1101,7 @@ function ComposerContentImpl({
   const [cursorIndex, setCursorIndex] = useState(0);
   const cursorPublication = useMemo(() => new AfterPaintPublication<number>(setCursorIndex), []);
   const [isProcessing, setIsProcessing] = useState(false);
+  const [isRunningCommand, setIsRunningCommand] = useState(false);
   const [isUploadingFile, setIsUploadingFile] = useState(false);
   const [pendingNativeImagePastes, setPendingNativeImagePastes] = useState(0);
   const [sendError, setSendError] = useState<string | null>(null);
@@ -1114,12 +1114,74 @@ function ComposerContentImpl({
     },
     [serverId, agentId],
   );
+  // Only the live composer can restore the draft or its send-now controls.
+  // Reloaded outbox entries remain explicit review items.
+  const pendingRecovery = useRef(new Map<string, "queue" | (() => boolean)>());
+  const restoredDraft = useRef<{ id: string; unchanged: () => boolean } | null>(null);
+  const [manualQueueIds, setManualQueueIds] = useState<ReadonlySet<string>>(() => new Set());
+  // Present recovered rows alongside the queue without making them eligible for automatic drain.
+  const manualQueue = useMemo(() => {
+    const rows = new Map<string, FailedMessage>();
+    for (const item of retries ?? []) {
+      if (!item.sending && manualQueueIds.has(item.id)) rows.set(item.id, item);
+    }
+    return rows;
+  }, [manualQueueIds, retries]);
+  const queuedMessages = useMemo(() => {
+    const queued = queuedMessagesRaw ?? EMPTY_ARRAY;
+    if (!manualQueue.size) return queued;
+    const manual = Array.from(manualQueue.values(), (item) => ({
+      id: item.id,
+      text: item.message,
+      attachments: item.attachments,
+    }));
+    return [...manual, ...queued];
+  }, [manualQueue, queuedMessagesRaw]);
   const dismissRetry = useCallback(
     (id: string) => {
+      pendingRecovery.current.delete(id);
+      setManualQueueIds((ids) => {
+        if (!ids.has(id)) return ids;
+        const next = new Set(ids);
+        next.delete(id);
+        return next;
+      });
       setRetries((messages) => messages.filter((item) => item.id !== id));
     },
     [setRetries],
   );
+  useEffect(() => {
+    if (!connection || !isConnected || !retries?.length || onSubmitMessage) return;
+    let cancelled = false;
+    const timers = new Set<ReturnType<typeof setTimeout>>();
+    const check = async (id: string, attempt = 0) => {
+      try {
+        const status = await connection.getMessageDelivery(agentId, id);
+        if (cancelled) return;
+        if (status === "accepted") return dismissRetry(id);
+        if (status === "unknown") {
+          const recovery = pendingRecovery.current.get(id);
+          pendingRecovery.current.delete(id);
+          if (recovery === "queue") {
+            setManualQueueIds((ids) => new Set(ids).add(id));
+          } else if (recovery && captureDraft && recovery()) {
+            restoredDraft.current = { id, unchanged: captureDraft() };
+            setSendError(t("composer.attachments.deliveryUnknown"));
+            dismissRetry(id);
+          }
+        } else if (attempt < 4) {
+          timers.add(setTimeout(() => void check(id, attempt + 1), 500 * 2 ** attempt));
+        }
+      } catch {
+        // Keep the manual review item until this host reconnects.
+      }
+    };
+    for (const item of retries) if (!item.sending && item.error === null) void check(item.id);
+    return () => {
+      cancelled = true;
+      for (const timer of timers) clearTimeout(timer);
+    };
+  }, [agentId, captureDraft, connection, dismissRetry, isConnected, onSubmitMessage, retries, t]);
   const [isMessageInputFocused, setIsMessageInputFocused] = useState(false);
   const [isGithubPickerOpen, setIsGithubPickerOpen] = useState(false);
   const [githubSearchQuery, setGithubSearchQuery] = useState("");
@@ -1156,14 +1218,14 @@ function ComposerContentImpl({
       setSelectedAttachments([]);
       resetSuppression();
       setSendError(null);
-      setIsProcessing(true);
+      setIsRunningCommand(true);
       void onAppSlashCommand(command)
         .catch((error) => {
           console.error("[Composer] Failed to run app slash command:", error);
           setSendError(error instanceof Error ? error.message : String(error));
         })
         .finally(() => {
-          setIsProcessing(false);
+          setIsRunningCommand(false);
         });
       return true;
     },
@@ -1215,6 +1277,7 @@ function ComposerContentImpl({
         text: string,
         attachments: ComposerAttachment[],
         activeTurnBehavior: "interrupt" | "steer",
+        messageId: string,
       ) => Promise<void>)
     | null
   >(null);
@@ -1270,7 +1333,7 @@ function ComposerContentImpl({
   }, [focusInput, onFocusInput]);
 
   const submitMessage = useCallback(
-    async (text: string, submitAttachments: ComposerAttachment[]) => {
+    async (text: string, submitAttachments: ComposerAttachment[], messageId: string) => {
       onMessageSent?.();
       if (onSubmitMessageRef.current) {
         await onSubmitMessageRef.current({ text, attachments: submitAttachments, cwd });
@@ -1284,6 +1347,7 @@ function ComposerContentImpl({
         text,
         submitAttachments,
         appSettings.sendBehavior === "steer" ? "steer" : "interrupt",
+        messageId,
       );
     },
     [appSettings.sendBehavior, cwd, onMessageSent, t],
@@ -1299,6 +1363,7 @@ function ComposerContentImpl({
       text: string,
       sendAttachments: ComposerAttachment[],
       activeTurnBehavior: "interrupt" | "steer",
+      messageId: string,
     ) => {
       if (!connection) {
         throw new Error(t("workspace.terminal.hostDisconnected"));
@@ -1306,6 +1371,7 @@ function ComposerContentImpl({
       await dispatchComposerAgentMessage({
         connection,
         agentId: targetAgentId,
+        messageId,
         text,
         attachments: sendAttachments,
         encodeImages,
@@ -1385,6 +1451,9 @@ function ComposerContentImpl({
       outgoingAttachments: ComposerAttachment[],
       options: { forceSend?: boolean; retry?: FailedMessage },
     ) => {
+      const restored = restoredDraft.current;
+      const draftId = restored?.unchanged() ? restored.id : undefined;
+      const id = options.retry?.id ?? draftId ?? generateMessageId();
       const result = await submitAgentInput({
         message: outgoingMessage,
         attachments: outgoingAttachments,
@@ -1393,18 +1462,9 @@ function ComposerContentImpl({
         forceSend: options.forceSend,
         submitBehavior: options.retry ? "retry" : submitBehavior,
         captureDraft,
+        onUnconfirmed: (restore) => pendingRecovery.current.set(id, restore),
         onRetryAvailable: (failure) => {
-          const retry = options.retry;
-          if (retry) {
-            setRetries((messages) =>
-              messages.map((item) =>
-                item.id === retry.id ? { ...item, error: failure.error } : item,
-              ),
-            );
-          } else {
-            const id = generateMessageId();
-            setRetries((messages) => [...messages, { ...failure, id }]);
-          }
+          setRetries((messages) => [...messages, { ...failure, id }]);
         },
         isAgentRunning,
         // Parent-managed submits are still valid submit paths even when the
@@ -1417,16 +1477,10 @@ function ComposerContentImpl({
           if (submitBehavior !== "preserve-and-lock") {
             beginSubmit(submitAttachments);
           }
-          const send = () => submitMessage(submitText, submitAttachments);
-          const retry = options.retry;
-          if (retry) {
-            // A reload while retrying is as ambiguous as during the first send.
-            setRetries((messages) =>
-              messages.map((item) => (item.id === retry.id ? { ...item, error: null } : item)),
-            );
-            await send();
-          } else if (onSubmitMessageRef.current) await send();
-          else await trackOutboxSend(serverId, agentId, submitText, submitAttachments, send);
+          const send = () => submitMessage(submitText, submitAttachments, id);
+          if (options.retry) pendingRecovery.current.delete(id);
+          if (onSubmitMessageRef.current) await send();
+          else await trackOutboxSend(serverId, agentId, submitText, submitAttachments, id, send);
         },
         clearDraft,
         setUserInput: replaceUserInput,
@@ -1469,9 +1523,12 @@ function ComposerContentImpl({
 
   const retryMessage = useCallback(
     (item: FailedMessage) => {
-      void sendMessageWithContent(item.message, item.attachments, { retry: item });
+      void sendMessageWithContent(item.message, item.attachments, {
+        retry: item,
+        forceSend: manualQueueIds.has(item.id),
+      });
     },
-    [sendMessageWithContent],
+    [manualQueueIds, sendMessageWithContent],
   );
 
   const handleSubmit = useCallback(
@@ -1684,6 +1741,14 @@ function ComposerContentImpl({
 
   const handleEditQueuedMessage = useCallback(
     (id: string) => {
+      const manual = manualQueue.get(id);
+      if (manual) {
+        dismissRetry(id);
+        replaceUserInput(manual.message);
+        setSelectedAttachments(composerWorkspaceAttachment.userAttachmentsOnly(manual.attachments));
+        if (captureDraft) restoredDraft.current = { id, unchanged: captureDraft() };
+        return;
+      }
       const result = editQueuedComposerMessage({
         agentId,
         messageId: id,
@@ -1693,35 +1758,48 @@ function ComposerContentImpl({
       replaceUserInput(result.text);
       setSelectedAttachments(result.attachments);
     },
-    [agentId, queueWriter, replaceUserInput, setSelectedAttachments],
+    [
+      agentId,
+      captureDraft,
+      dismissRetry,
+      manualQueue,
+      queueWriter,
+      replaceUserInput,
+      setSelectedAttachments,
+    ],
   );
 
   const handleRemoveQueuedMessage = useCallback(
     (id: string) => {
+      if (manualQueue.has(id)) return dismissRetry(id);
       editQueuedComposerMessage({ agentId, messageId: id, queue: queueWriter });
     },
-    [agentId, queueWriter],
+    [agentId, dismissRetry, manualQueue, queueWriter],
   );
 
   const handleSendQueuedNow = useCallback(
     async (id: string) => {
       if (!sendAgentMessageRef.current && !onSubmitMessageRef.current) return;
+      const manual = manualQueue.get(id);
+      if (manual) return retryMessage(manual);
       // Reuse the regular send path; server-side send atomically interrupts any active run.
       const result = await sendQueuedComposerMessageNow({
         agentId,
         messageId: id,
         queue: queueWriter,
         submitMessage: ({ text, attachments: queuedAttachments }) =>
-          trackOutboxSend(serverId, agentId, text, queuedAttachments, () =>
-            submitMessage(text, queuedAttachments),
+          trackOutboxSend(serverId, agentId, text, queuedAttachments, id, () =>
+            submitMessage(text, queuedAttachments, id),
           ),
         failedToSendMessage: t("composer.errors.failedToSend"),
       });
-      if (result.status === "failed") {
+      if (result.status === "unconfirmed") {
+        pendingRecovery.current.set(id, "queue");
+      } else if (result.status === "failed") {
         setSendError(result.errorMessage);
       }
     },
-    [serverId, agentId, queueWriter, submitMessage, t],
+    [serverId, agentId, manualQueue, queueWriter, retryMessage, submitMessage, t],
   );
 
   const handleQueue = useCallback(
@@ -2019,10 +2097,12 @@ function ComposerContentImpl({
 
   const messageInputContainerRef = useRef<HTMLDivElement | null>(null);
 
-  const isSubmitLoadingVisible =
-    isProcessing || isSubmitLoading || isUploadingFile || pendingNativeImagePastes > 0;
-  const isSubmitDisabled =
-    isSubmitLoadingVisible || (waitForForgeAutoAttachOnSubmit && forgeAutoAttach.isResolving);
+  const isDraftBusy =
+    isRunningCommand || isSubmitLoading || isUploadingFile || pendingNativeImagePastes > 0;
+  const isSubmitLoadingVisible = isProcessing || isDraftBusy;
+  const isDraftBlocked =
+    isDraftBusy || (waitForForgeAutoAttachOnSubmit && forgeAutoAttach.isResolving);
+  const isSubmitDisabled = isProcessing || isDraftBlocked;
 
   // Disable drops while submitting/uploading: the submit path clears and restores attachments,
   // so a drop in that window would be lost or land on a locked draft. `disabled` hides the
@@ -2070,7 +2150,7 @@ function ComposerContentImpl({
               </span>
             )}
             {retries
-              ?.filter((item) => !item.sending)
+              ?.filter((item) => !item.sending && !manualQueueIds.has(item.id))
               .map((item) => (
                 <FailedMessageAlert
                   key={item.id}
@@ -2112,6 +2192,12 @@ function ComposerContentImpl({
                   submitIcon={submitIcon}
                   isSubmitDisabled={isSubmitDisabled}
                   isSubmitLoading={isSubmitLoadingVisible}
+                  canQueueWhileSending={
+                    isProcessing &&
+                    !isDraftBlocked &&
+                    !hasPendingPermission &&
+                    submitBehavior !== "preserve-and-lock"
+                  }
                   preserveHeightOnSubmit={submitBehavior === "preserve-and-lock"}
                   attachments={selectedAttachments}
                   cwd={cwd}

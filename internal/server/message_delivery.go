@@ -1,0 +1,25 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+)
+
+func (s *Server) handleMessageDelivery(ctx context.Context, sink frameSink, raw json.RawMessage) {
+	var req struct {
+		AgentID   string `json:"agentId"`
+		RequestID string `json:"requestId"`
+		MessageID string `json:"messageId"`
+	}
+	if err := json.Unmarshal(raw, &req); err != nil {
+		return
+	}
+	status, err := s.store.MessageDelivery(req.AgentID, normalizeOptimisticMessageID(req.MessageID))
+	var problem any
+	if err != nil {
+		problem = "Unable to read message receipt"
+	}
+	_ = sendSessionMsg(ctx, sink, "agent.message.get_delivery.response", map[string]any{
+		"agentId": req.AgentID, "requestId": req.RequestID, "messageId": req.MessageID, "status": status, "error": problem,
+	})
+}

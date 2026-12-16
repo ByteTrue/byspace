@@ -85,6 +85,7 @@ import { WebPushSection } from "@/settings/web-push-section";
 import { KeyboardShortcutsSection } from "@/settings/keyboard-shortcuts-section";
 import { HostDetailPage, HostsSection } from "@/settings/device-hosts-page";
 import { ProviderDetailPage } from "@/provider-settings";
+import { WebAppActions } from "@/app/web-app";
 import { resolveAppVersion } from "@/utils/app-version";
 import { openChangelog } from "@/changelog";
 import { useAppDiagnosticStore } from "@/diagnostics/store";
@@ -451,6 +452,7 @@ function AboutSection({ appVersionText }: AboutSectionProps) {
             </ItemContent>
             <span className="text-xs text-muted-foreground">{appVersionText}</span>
           </Item>
+          <WebAppActions />
           {whatsNewRow}
           {diagnosticRow}
         </ItemGroup>

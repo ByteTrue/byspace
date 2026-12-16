@@ -1,3 +1,4 @@
+import { DeliveryUnconfirmedError } from "@/daemon/delivery-error";
 import { i18n } from "@/i18n/i18next";
 
 export type AgentInputSubmitResult = "noop" | "queued" | "submitted" | "failed";
@@ -9,6 +10,7 @@ export interface AgentInputSubmitActionInput<TAttachment> {
   allowEmptySubmit?: boolean;
   submitBehavior?: "clear" | "preserve-and-lock" | "retry";
   captureDraft?: () => () => boolean;
+  onUnconfirmed?: (restore: () => boolean) => void;
   onRetryAvailable?: (input: {
     message: string;
     attachments: TAttachment[];
@@ -36,6 +38,17 @@ function recoverFailedSubmit<TAttachment>(
 ): void {
   const attachments = input.attachments;
   input.onSubmitError?.(error);
+  if (error instanceof DeliveryUnconfirmedError && input.submitBehavior !== "preserve-and-lock") {
+    if (draftUnchanged) {
+      input.onUnconfirmed?.(() => {
+        if (!draftUnchanged()) return false;
+        input.setUserInput(trimmedMessage);
+        input.setAttachments(attachments);
+        return true;
+      });
+    }
+    return;
+  }
   const errorMessage =
     error instanceof Error
       ? error.message
@@ -73,8 +86,8 @@ export async function submitAgentInput<TAttachment>(
     return "noop";
   }
 
-  if (input.isAgentRunning && retry) return "noop";
   if (input.isAgentRunning && !input.forceSend) {
+    if (retry) return "noop";
     input.queueMessage({ message: trimmedMessage, attachments });
     if (shouldClearOnSubmit) {
       input.setUserInput("");

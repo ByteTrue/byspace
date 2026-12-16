@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "../support/fixtures";
 import { gotoAppShell, openSettings } from "../support/helpers/app";
-import { getE2EDaemonPort } from "../support/helpers/daemon-port";
+import { installDaemonWebSocketGate } from "../support/helpers/daemon-websocket-gate";
+import { getE2EDaemonPort, wsRoutePatternForPort } from "../support/helpers/daemon-port";
 import { TEST_HOST_LABEL } from "../support/helpers/daemon-registry";
 import { getServerId } from "../support/helpers/server-id";
 import {
@@ -164,6 +165,12 @@ test.describe("Settings host page", () => {
     page,
     outdatedDaemon,
   }) => {
+    const gate = await installDaemonWebSocketGate(
+      page,
+      wsRoutePatternForPort(new URL(`ws://${outdatedDaemon.endpoint}`).port),
+    );
+    // Keep the real failure in flight while checking the progress state.
+    gate.holdNextServerMessage("daemon.update.check_and_install.response");
     await seedSavedSettingsHosts(page, [outdatedDaemon]);
     await page.reload();
     await openSettings(page);
@@ -177,6 +184,8 @@ test.describe("Settings host page", () => {
       updateButton.filter({ hasText: /Checking|Downloading|Installing/ }),
     ).toBeDisabled();
 
+    await gate.waitForHeldServerMessage("daemon.update.check_and_install.response");
+    gate.releaseHeldServerMessage("daemon.update.check_and_install.response");
     const updateFailure = page.getByTestId("host-page-update-error");
     await expect(updateFailure).toBeVisible();
     await expect(updateFailure).toContainText("Update failed");

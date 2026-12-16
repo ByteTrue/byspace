@@ -7,6 +7,7 @@ import { ToastProvider } from "@/contexts/toast-context";
 import { queryClient } from "@/data/query-client";
 import { I18nProvider } from "@/i18n/provider";
 import { KeyboardActionDispatcherProvider } from "@/keyboard/keyboard-action-dispatcher-context";
+import { WebAppProvider } from "@/app/web-app";
 import { AppChrome } from "@/app/app-chrome";
 import { DownloadToast } from "@/app/download-toast";
 import { AppDiagnosticHost } from "@/app/diagnostic-host";
@@ -38,7 +39,7 @@ function RootProviders({ children }: { children: ReactNode }) {
           <KeyboardActionDispatcherProvider>
             <ToastProvider>
               <AlertToastBridge />
-              {children}
+              <WebAppProvider>{children}</WebAppProvider>
             </ToastProvider>
           </KeyboardActionDispatcherProvider>
         </RootErrorBoundary>

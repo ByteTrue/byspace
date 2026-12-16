@@ -1,4 +1,5 @@
 import type { ParsedDiffFile } from "@/protocol/messages";
+import type { ReviewBatch } from "@/review/compact-delivery";
 import type { InlineReviewActions } from "@/review";
 import type { ReviewableDiffTarget } from "@/git/diff-layout";
 
@@ -14,6 +15,7 @@ interface DiffDocumentBaseProps {
 
 export interface WorkingDiffMode {
   kind: "working";
+  reviewAttachment?: ReviewBatch | null;
   reviewActions?: InlineReviewActions;
   onFilePress?: (path: string) => void;
   focusPath?: string;

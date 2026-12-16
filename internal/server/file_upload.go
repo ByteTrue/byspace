@@ -74,28 +74,30 @@ func (s *Server) beginUpload(requestID, fileName, mimeType string, size int64) (
 	if s.pendingUploads == nil {
 		s.pendingUploads = make(map[string]*pendingUpload)
 	}
-	// A repeated request id replaces the previous attempt: the client retried, and keeping both
-	// would leave an orphan directory.
-	if previous, exists := s.pendingUploads[requestID]; exists {
-		s.abandonLocked(previous)
-	}
+	// Detach first: completion holds upload.mu before consulting s.mu. Never
+	// wait for an upload while holding the registry lock in the reverse order.
+	previous := s.pendingUploads[requestID]
 	s.pendingUploads[requestID] = upload
 	s.mu.Unlock()
+	if previous != nil {
+		discardUpload(previous)
+	}
 	return upload, nil
 }
 
-// abandonUpload drops a transfer whose timer fired.
 func (s *Server) abandonUpload(requestID string, upload *pendingUpload) {
 	s.mu.Lock()
-	if current, exists := s.pendingUploads[requestID]; exists && current == upload {
-		s.abandonLocked(upload)
+	current := s.pendingUploads[requestID] == upload
+	if current {
 		delete(s.pendingUploads, requestID)
 	}
 	s.mu.Unlock()
+	if current {
+		discardUpload(upload)
+	}
 }
 
-// abandonLocked closes and removes an upload's staging directory. Callers hold s.mu.
-func (s *Server) abandonLocked(upload *pendingUpload) {
+func discardUpload(upload *pendingUpload) {
 	if upload.timer != nil {
 		upload.timer.Stop()
 	}
@@ -153,9 +155,11 @@ func (s *Server) finishUpload(requestID string, upload *pendingUpload) map[strin
 		upload.file = nil
 	}
 	s.mu.Lock()
-	if current, exists := s.pendingUploads[requestID]; exists && current == upload {
-		delete(s.pendingUploads, requestID)
+	if s.pendingUploads[requestID] != upload {
+		s.mu.Unlock()
+		return nil
 	}
+	delete(s.pendingUploads, requestID)
 	s.mu.Unlock()
 	if upload.timer != nil {
 		upload.timer.Stop()
@@ -193,9 +197,11 @@ func (s *Server) failUpload(requestID string, upload *pendingUpload, message str
 		upload.file = nil
 	}
 	s.mu.Lock()
-	if current, exists := s.pendingUploads[requestID]; exists && current == upload {
-		delete(s.pendingUploads, requestID)
+	if s.pendingUploads[requestID] != upload {
+		s.mu.Unlock()
+		return nil
 	}
+	delete(s.pendingUploads, requestID)
 	s.mu.Unlock()
 	if upload.timer != nil {
 		upload.timer.Stop()

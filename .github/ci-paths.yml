@@ -11,6 +11,10 @@ workspace:
   - ".github/workflows/ci.yml"
   - ".github/ci-paths.yml"
   - "scripts/go-server-shard.mjs"
+  - "scripts/ci-shards.mjs"
+  - "scripts/playwright-shard.mjs"
+  - "scripts/shard-timings.json"
+  - "scripts/is-main-module.mjs"
 
 format:
   - ".agents/**/*.{cjs,css,html,js,json,jsonc,jsx,md,mjs,ts,tsx,yaml,yml}"

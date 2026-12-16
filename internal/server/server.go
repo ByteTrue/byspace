@@ -1877,6 +1877,8 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 	case "create_agent_request":
 		s.handleCreateAgent(ctx, sink, raw)
 
+	case "agent.message.get_delivery.request":
+		s.handleMessageDelivery(ctx, sink, raw)
 	case "send_agent_message_request":
 		s.handleSendAgentMessage(ctx, sink, raw)
 
@@ -3140,7 +3142,9 @@ func (s *Server) handleSendAgentMessage(ctx context.Context, sink frameSink, raw
 		} `json:"images"`
 		Attachments []promptAttachment `json:"attachments"`
 	}
-	_ = json.Unmarshal(raw, &req)
+	if err := json.Unmarshal(raw, &req); err != nil {
+		return
+	}
 	text := req.Text
 	if text == "" {
 		text = req.Prompt
@@ -3157,6 +3161,34 @@ func (s *Server) handleSendAgentMessage(ctx context.Context, sink frameSink, raw
 		images = append(images, pi.ImageContent{Type: "image", Data: img.Data, MimeType: img.MimeType})
 	}
 	text = appendAttachmentHints(text, req.Attachments)
+
+	// Reserve before unarchiving or interrupting: a replay must not disturb a later turn.
+	track := normalizeOptimisticMessageID(req.MessageID) != ""
+	if track {
+		rawContent, err := json.Marshal([]any{text, images, req.Attachments})
+		if err != nil {
+			return
+		}
+		digest := fmt.Sprintf("%x", sha256.Sum256(rawContent))
+		accepted, err := s.store.ReserveDelivery(req.AgentID, optimisticMessageID, digest)
+		if err != nil || accepted {
+			var problem any
+			if err != nil {
+				problem = err.Error()
+			}
+			_ = sendSessionMsg(ctx, sink, "send_agent_message_response", map[string]any{
+				"requestId": req.RequestID, "agentId": req.AgentID, "accepted": accepted, "error": problem,
+			})
+			return
+		}
+		defer func() {
+			if track {
+				if err := s.store.FinishDelivery(req.AgentID, optimisticMessageID, false); err != nil {
+					slog.Warn("could not release pending message receipt", "error", err)
+				}
+			}
+		}()
+	}
 
 	// Sending a message to an archived agent unarchives the native thread before loading it.
 	// Codex rejects thread/resume while archived, so loading first cannot work.
@@ -3258,6 +3290,12 @@ func (s *Server) handleSendAgentMessage(ctx context.Context, sink frameSink, raw
 	// that just sent it has to be able to fetch the timeline and find it. A command the provider
 	// answers itself already wrote its own row inside Prompt, and storeSubmittedPromptRow leaves that
 	// one alone — which is what keeps a rewind trigger off a message the provider never owned.
+	if track {
+		track = false
+		if err := s.store.FinishDelivery(req.AgentID, optimisticMessageID, true); err != nil {
+			slog.Warn("could not confirm message receipt", "error", err)
+		}
+	}
 	s.appendSubmittedPromptRow(mp.recordSnapshot(), mp.session, optimisticMessageID, text)
 
 	// A provider can accept the prompt and never start the turn. Without this wait the client shows
