@@ -619,19 +619,26 @@ func (b *chiefBridge) assignChiefSessionKey(rec *store.AgentRecord, key string) 
 	return b.srv.store.UpsertAgent(*rec)
 }
 
+func (b *chiefBridge) detachSessionKey(agents []store.AgentRecord, sessionKey, exceptID string) error {
+	for _, a := range agents {
+		if a.ID == exceptID || a.Labels[agentlabels.ChiefSessionKeyLabel] != sessionKey {
+			continue
+		}
+		if err := b.assignChiefSessionKey(&a, ""); err != nil {
+			return err
+		}
+		b.srv.broadcastAgentUpdate(a)
+	}
+	return nil
+}
+
 func (b *chiefBridge) createSideAgent(sessionKey, title string) (*store.AgentRecord, error) {
 	ws, err := b.homeWorkspace()
 	if err != nil || ws == nil {
 		return nil, fmt.Errorf("home workspace unavailable")
 	}
-	// Detach sessionKey from previous agent in home workspace
-	for _, a := range b.listChiefAgents() {
-		if a.Labels != nil && a.Labels[agentlabels.ChiefSessionKeyLabel] == sessionKey {
-			if err := b.assignChiefSessionKey(&a, ""); err != nil {
-				return nil, err
-			}
-			b.srv.broadcastAgentUpdate(a)
-		}
+	if err := b.detachSessionKey(b.listChiefAgents(), sessionKey, ""); err != nil {
+		return nil, err
 	}
 
 	if strings.TrimSpace(title) == "" {
@@ -659,13 +666,8 @@ func (b *chiefBridge) switchSessionKeyToAgent(sessionKey, targetAgentID string) 
 	if target == nil {
 		return nil, fmt.Errorf("session not found: %s", targetAgentID)
 	}
-	for _, a := range agents {
-		if a.Labels != nil && a.Labels[agentlabels.ChiefSessionKeyLabel] == sessionKey && a.ID != target.ID {
-			if err := b.assignChiefSessionKey(&a, ""); err != nil {
-				return nil, err
-			}
-			b.srv.broadcastAgentUpdate(a)
-		}
+	if err := b.detachSessionKey(agents, sessionKey, target.ID); err != nil {
+		return nil, err
 	}
 	if err := b.assignChiefSessionKey(target, sessionKey); err != nil {
 		return nil, err
@@ -1604,9 +1606,14 @@ func (b *chiefBridge) deliverHeartbeat(ctx context.Context, result string) error
 		b.mu.Unlock()
 		if tg != nil && cfg.Enabled {
 			key := chiefTelegramKey(mp.recordSnapshot(), cfg)
-			if rc, err := chief.ReconstructTelegramReplyCtx(key); err == nil {
-				return tg.Reply(ctx, rc, result)
+			if key == "" {
+				return nil
 			}
+			rc, err := chief.ReconstructTelegramReplyCtx(key)
+			if err != nil {
+				return fmt.Errorf("heartbeat Telegram destination: %w", err)
+			}
+			return tg.Reply(ctx, rc, result)
 		}
 		return nil
 	}

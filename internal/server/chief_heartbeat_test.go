@@ -352,6 +352,29 @@ func TestChiefHeartbeatPiBeforeFirstTurn(t *testing.T) {
 	}
 }
 
+func TestChiefHeartbeatPiTelegramDestination(t *testing.T) {
+	srv := newHeartbeatPi(t, func(_, last string) string {
+		if strings.Contains(last, "Response:") {
+			return "NOTIFY"
+		}
+		return "Deployment ready."
+	})
+	replies := observeChiefDelivery(t, srv)
+	for _, key := range []string{"", "telegram:invalid", "telegram:10:topic:bad"} {
+		srv.chief.mu.Lock()
+		srv.chief.cfg.Telegram.DefaultSessionKey = key
+		srv.chief.mu.Unlock()
+		err := srv.chief.heartbeat.Trigger()
+		if (err != nil) != (key != "") {
+			t.Errorf("destination %q: %v", key, err)
+		}
+	}
+	if len(replies) != 0 {
+		t.Errorf("unexpected delivery: %s", <-replies)
+	}
+	checkHeartbeatHistory(t, srv, "Deployment ready.", "Deployment ready.", "Deployment ready.")
+}
+
 func TestChiefHeartbeatPiSeparateUpdates(t *testing.T) {
 	var checks atomic.Int32
 	srv := newHeartbeatPi(t, func(_, last string) string {
