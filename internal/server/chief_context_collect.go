@@ -17,8 +17,7 @@ func (b *chiefBridge) isChiefSession(rec store.AgentRecord) bool {
 
 // observeContextRegion records the context region AGENTS.md carries right now and reports whether it
 // differs from the region the bridge last saw. The file is the only thing every writer agrees on: a
-// memory sync run outside the daemon, a Dream run, an explicit sync trigger and the idle archive all
-// end up rewriting it, and the daemon hears about none of them.
+// memory sync outside the daemon, Dream, an explicit sync trigger and idle archive all rewrite it.
 func (b *chiefBridge) observeContextRegion() bool {
 	region, err := chief.ContextRegion(b.workspaceDir())
 	if err != nil {
@@ -30,6 +29,17 @@ func (b *chiefBridge) observeContextRegion() bool {
 	changed := region != b.contextRegion
 	b.contextRegion = region
 	return changed
+}
+
+// Dream publishes after its ephemeral turn has ended. Collect the idle main session before
+// returning to the caller; a veto leaves it dirty for the ordinary turn-end retry.
+func (b *chiefBridge) onDreamContextChanged() {
+	if b.observeContextRegion() {
+		b.markLoadedSessionsContextDirty()
+	}
+	if main := b.findExistingMainAgent(); main != nil {
+		b.collectChangedContextRuntime(*main)
+	}
 }
 
 // contextChangedAtTurnEnd looks at the context region at the end of a Chief turn and reports whether
