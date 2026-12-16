@@ -176,10 +176,7 @@ func SyncWorkspaceContext(workspaceDir string) (bool, error) {
 
 	before, after := splitAroundContextRegion(string(rawAgents))
 	var sb strings.Builder
-	if prefix := strings.TrimRight(before, "\n"); prefix != "" {
-		sb.WriteString(prefix)
-		sb.WriteString("\n\n")
-	}
+	sb.WriteString(before)
 	sb.WriteString(contextStartMarker)
 	sb.WriteString("\n")
 	sb.WriteString(contextRegionNotice)
@@ -187,7 +184,6 @@ func SyncWorkspaceContext(workspaceDir string) (bool, error) {
 	sb.WriteString(region)
 	sb.WriteString("\n\n")
 	sb.WriteString(contextEndMarker)
-	sb.WriteString("\n")
 	sb.WriteString(after)
 
 	updated := sb.String()
@@ -226,14 +222,19 @@ func ContextRegion(workspaceDir string) (string, error) {
 func splitAroundContextRegion(agents string) (before, after string) {
 	startIdx := strings.Index(agents, contextStartMarker)
 	if startIdx < 0 {
-		return agents, ""
+		// Only add separators on first insertion. Existing line endings on both sides
+		// of the markers belong to the user, including blank lines and CRLF.
+		if agents != "" && !strings.HasSuffix(agents, "\n\n") {
+			agents = strings.TrimSuffix(agents, "\n") + "\n\n"
+		}
+		return agents, "\n"
 	}
 	rest := agents[startIdx+len(contextStartMarker):]
 	endIdx := strings.Index(rest, contextEndMarker)
 	if endIdx < 0 {
-		return agents[:startIdx], ""
+		return agents[:startIdx], "\n"
 	}
-	return agents[:startIdx], strings.TrimLeft(rest[endIdx+len(contextEndMarker):], "\n")
+	return agents[:startIdx], rest[endIdx+len(contextEndMarker):]
 }
 
 // buildContextRegion assembles the region body the way nanobot v0.5.0 assembles its system prompt:
