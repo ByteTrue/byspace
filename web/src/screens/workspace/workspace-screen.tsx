@@ -24,6 +24,7 @@ import * as Clipboard from "@/platform/clipboard";
 import { useTranslation } from "react-i18next";
 import { PanelsTopLeft, Plus, Terminal, X } from "lucide-react";
 import invariant from "tiny-invariant";
+import { CompactWorkspacePreview, useCompactPreview } from "@/screens/workspace/compact-preview";
 import { SidebarMenuToggle } from "@/components/headers/menu-header";
 import { ScreenHeader } from "@/components/headers/screen-header";
 import { ScreenTitle } from "@/components/headers/screen-title";
@@ -1694,12 +1695,20 @@ function WorkspaceScreenContent({
     () => isMobile || isFocusModeEnabled || !supportsDesktopPaneSplits(),
     [isFocusModeEnabled, isMobile],
   );
-  const visibleAgentIds = useVisibleAgentIds({
+  const { preview, setPreview } = useCompactPreview(persistenceKey, isRouteFocused);
+  const visibleTabAgentIds = useVisibleAgentIds({
     layout: workspaceLayout,
     tabs: uiTabs,
     routeFocused: isRouteFocused,
     focusedPaneOnly: syncFocusedPaneOnly,
   });
+  const visibleAgentIds = useMemo(
+    () =>
+      preview?.kind === "agent" && !visibleTabAgentIds.includes(preview.agentId)
+        ? [...visibleTabAgentIds, preview.agentId]
+        : visibleTabAgentIds,
+    [preview, visibleTabAgentIds],
+  );
   useEffect(() => {
     for (const agentId of visibleAgentIds) {
       void getHostRuntimeStore()
@@ -1722,12 +1731,13 @@ function WorkspaceScreenContent({
   const setFocusedAgentId = useSessionStore((state) => state.setFocusedAgentId);
   const setFocusedTerminalId = useSessionStore((state) => state.setFocusedTerminalId);
   const focusedPaneAgentId = useMemo(() => {
+    if (preview?.kind === "agent") return preview.agentId;
     const target = focusedPaneTabState.activeTab?.descriptor.target;
     if (target?.kind !== "agent") {
       return null;
     }
     return target.agentId;
-  }, [focusedPaneTabState.activeTab]);
+  }, [focusedPaneTabState.activeTab, preview]);
   const focusedPaneTerminalId = useMemo(() => {
     const target = focusedPaneTabState.activeTab?.descriptor.target;
     if (target?.kind !== "terminal") {
@@ -1952,6 +1962,7 @@ function WorkspaceScreenContent({
     normalizedWorkspaceId,
   ]);
 
+  const closePreview = useStableEvent(() => setPreview?.(null));
   const handleOpenFileFromChat = useCallback(
     (location: WorkspaceFileLocation, parentTabId?: string | null) => {
       const normalizedLocation = normalizeWorkspaceFileLocation(location);
@@ -1983,6 +1994,17 @@ function WorkspaceScreenContent({
       showMobileAgent,
     ],
   );
+
+  const promotePreview = useStableEvent(() => {
+    if (!preview || !persistenceKey) return;
+    closePreview();
+    if (preview.kind === "file") {
+      handleOpenFileFromChat(preview, activeTabId);
+      return;
+    }
+    const tabId = openWorkspaceTabFocused(persistenceKey, preview, FOCUSED_PANE_PLACEMENT);
+    if (tabId) navigateToTabId(tabId);
+  });
 
   const handleOpenPreferredAssistantFile = useCallback(
     (input: { location: WorkspaceFileLocation; parentTabId?: string | null }) => {
@@ -2031,6 +2053,11 @@ function WorkspaceScreenContent({
     parentTabId: string;
     focusPaneBeforeOpen?: boolean;
   }) {
+    if (setPreview && request.disposition !== "side") {
+      const location = normalizeWorkspaceFileLocation(request.location);
+      if (location) setPreview(createWorkspaceFileTabTarget(location));
+      return;
+    }
     if (focusPaneBeforeOpen && paneId && persistenceKey) {
       focusWorkspacePane(persistenceKey, paneId);
     }
@@ -3224,6 +3251,10 @@ function WorkspaceScreenContent({
             : "main",
         fileNavigationRevision: fileNavigationRevisionByTabId[input.tab.tabId] ?? 0,
         onOpenTab: (target) => {
+          if (setPreview && (target.kind === "provider_subagent" || target.kind === "file")) {
+            setPreview(target);
+            return;
+          }
           if (!persistenceKey) {
             return;
           }
@@ -3238,6 +3269,15 @@ function WorkspaceScreenContent({
           }
         },
         onOpenPreferredTarget: (target, source) => {
+          if (
+            setPreview &&
+            (target.kind === "file" ||
+              target.kind === "provider_subagent" ||
+              (target.kind === "agent" && source === "subagents"))
+          ) {
+            setPreview(target);
+            return;
+          }
           if (!persistenceKey) return;
           const tabId = openPreferredWorkspacePreview({
             isCompact: isMobile,
@@ -3293,6 +3333,7 @@ function WorkspaceScreenContent({
         onOpenImportSheet: openImportSheet,
       }),
     [
+      setPreview,
       handleCloseTabById,
       fileNavigationRevisionByTabId,
       handleOpenWorkspaceFileFromPane,
@@ -3361,7 +3402,7 @@ function WorkspaceScreenContent({
     focusedPaneTabDescriptorMap,
     isRouteFocused,
     focusedPaneId,
-    paneFocusSuspended: Boolean(unfocusedPaneId),
+    paneFocusSuspended: Boolean(unfocusedPaneId || preview),
     onFocusPane: handleFocusPane,
     buildMobilePaneContentModel,
   });
@@ -3786,6 +3827,13 @@ function WorkspaceScreenContent({
   const renderedWorkspaceScreen = (
     <RenderProfile id="WorkspaceScreenContent">
       <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background">
+        <CompactWorkspacePreview
+          target={preview}
+          workspaceRoot={workspaceDirectory}
+          buildContent={buildPaneContentModel}
+          onClose={closePreview}
+          onOpenTab={promotePreview}
+        />
         <WorkspaceDocumentTitleEffectSlot
           tab={activeTabDescriptor}
           serverId={normalizedServerId}

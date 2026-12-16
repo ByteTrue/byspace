@@ -15,7 +15,10 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { ICON_SIZE } from "@/styles/theme";
-import { ArrowUp, CornerDownLeft, Plus } from "lucide-react";
+import { useCompactCloseRequest } from "@/app/use-compact-close-request";
+import { Sheet, SheetContent, SheetTitle } from "@/ui/sheet";
+import { useRetainedPanelActive } from "@/widgets/retained-panel";
+import { ArrowUp, CornerDownLeft, Maximize2, Minimize2, Plus } from "lucide-react";
 import { cn } from "cn";
 import { Spinner } from "@/ui/spinner";
 import type { DaemonConnection } from "@/daemon/daemon-connection";
@@ -693,6 +696,18 @@ function getWebTextAreaImpl(current: ComposerTextInputHandle | null): TextAreaHa
   return null;
 }
 
+function useCompactEditor(isCompact: boolean, chat: boolean, readOnly: boolean) {
+  const active = useRetainedPanelActive();
+  const canExpand = isCompact && active && chat && !readOnly;
+  const [editor, setEditor] = useState<ComposerInputSnapshot | null>(null);
+  const closeEditor = useCallback(() => setEditor(null), []);
+  useCompactCloseRequest(canExpand && !!editor, closeEditor);
+  useEffect(() => {
+    if (!canExpand) closeEditor();
+  }, [canExpand, closeEditor]);
+  return { editor, setEditor, canExpand, closeEditor };
+}
+
 function getComposerInputSnapshot(
   current: ComposerTextInputHandle | null,
   fallbackText: string,
@@ -865,6 +880,12 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
     const mode = resolveComposerInputMode(inputMode);
     const { t } = useTranslation();
     const isCompact = useIsCompactFormFactor();
+    const editorRef = useRef<ComposerTextInputHandle | null>(null);
+    const { editor, setEditor, canExpand, closeEditor } = useCompactEditor(
+      isCompact,
+      mode.showAttachments,
+      readOnly,
+    );
     const { height: windowHeight } = useWindowDimensions();
     const maxInputHeight = resolveMaxInputHeight(windowHeight);
     const buttonIconSize = ICON_SIZE.md;
@@ -950,6 +971,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
     useEffect(() => {
       if (appliedTextReplacementKeyRef.current === textReplacement.key) return;
       appliedTextReplacementKeyRef.current = textReplacement.key;
+      editorRef.current?.replaceText(textReplacement.text);
       updateComposerHeightForText?.(valueRef.current, textReplacement.text);
       valueRef.current = textReplacement.text;
       updateLiveTextPresence(textReplacement.text);
@@ -1041,8 +1063,12 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       webTextareaRef.current = getWebTextArea() as HTMLElement | null;
     }, [getWebTextArea]);
 
+    const getPasteTarget = useCallback(
+      () => getWebTextAreaImpl(editor ? editorRef.current : textInputRef.current),
+      [editor],
+    );
     usePasteImagesEffect({
-      getWebTextArea,
+      getWebTextArea: getPasteTarget,
       isConnected,
       disabled,
       onAddImages,
@@ -1196,6 +1222,53 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       [onAttachButtonRef, buttonIconSize],
     );
 
+    const expandEditor = useCallback(() => {
+      setEditor(
+        getComposerInputSnapshot(textInputRef.current, valueRef.current, selectionRef.current),
+      );
+    }, [setEditor]);
+    const focusEditor = useCallback(
+      (event: Event) => {
+        event.preventDefault();
+        if (!editor) return;
+        editorRef.current?.focus();
+        editorRef.current?.replaceText(editor.text, editor.selection);
+      },
+      [editor],
+    );
+    const syncEditor = useCallback(
+      (text: string) => {
+        // Keep the inline DOM and its deferred draft publisher authoritative, even on resize.
+        replaceText(
+          text,
+          getComposerInputSnapshot(editorRef.current, text, selectionRef.current).selection,
+        );
+      },
+      [replaceText],
+    );
+    const sendFromEditor = useCallback(() => {
+      closeEditor();
+      handleDefaultSendAction();
+    }, [closeEditor, handleDefaultSendAction]);
+    const primaryAction = (
+      <PrimaryAction
+        kind={primaryActionKind}
+        activeActionContent={activeActionContent}
+        shouldShow
+        canPressLoadingButton={canPressLoadingButton}
+        onSubmitLoadingPress={onSubmitLoadingPress}
+        onDefaultSendAction={editor ? sendFromEditor : handleDefaultSendAction}
+        isSendButtonDisabled={isSendButtonDisabled}
+        submitAccessibilityLabel={submitAccessibilityLabel}
+        isSubmitLoading={isSubmitLoading}
+        submitIcon={submitIcon}
+        submitLabel={submitLabel}
+        submitButtonTestID={submitButtonTestID}
+        buttonIconSize={buttonIconSize}
+        sendKeys={DEFAULT_SEND_KEYS}
+        sendTooltipLabel={sendTooltipLabel}
+      />
+    );
     return (
       <div ref={rootRef} className="relative shrink" data-testid="message-input-root">
         <MessageInputAutoFocus
@@ -1204,7 +1277,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
           textInputRef={textInputRef}
         />
         <InputGroup className={inputWrapperClassName} style={inputWrapperCombinedStyle}>
-          {attachmentSlot}
+          {!editor && attachmentSlot}
           <RenderProfile id="ComposerTextSurface">
             <ComposerTextSurface
               readOnly={readOnly}
@@ -1245,26 +1318,60 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
             </div>
             <div className="flex shrink-0 items-center gap-1">
               {rightContent}
-              <PrimaryAction
-                kind={primaryActionKind}
-                activeActionContent={activeActionContent}
-                shouldShow
-                canPressLoadingButton={canPressLoadingButton}
-                onSubmitLoadingPress={onSubmitLoadingPress}
-                onDefaultSendAction={handleDefaultSendAction}
-                isSendButtonDisabled={isSendButtonDisabled}
-                submitAccessibilityLabel={submitAccessibilityLabel}
-                isSubmitLoading={isSubmitLoading}
-                submitIcon={submitIcon}
-                submitLabel={submitLabel}
-                submitButtonTestID={submitButtonTestID}
-                buttonIconSize={buttonIconSize}
-                sendKeys={DEFAULT_SEND_KEYS}
-                sendTooltipLabel={sendTooltipLabel}
-              />
+              {canExpand && (
+                <Button
+                  type="button"
+                  size="icon-sm"
+                  variant="ghost"
+                  disabled={disabled}
+                  onClick={expandEditor}
+                  aria-label={t("composer.input.expand")}
+                >
+                  <Maximize2 />
+                </Button>
+              )}
+              {!editor && primaryAction}
             </div>
           </div>
         </InputGroup>
+        {canExpand && editor ? (
+          <Sheet open onOpenChange={closeEditor}>
+            <SheetContent
+              side="bottom"
+              showCloseButton={false}
+              aria-describedby={undefined}
+              onOpenAutoFocus={focusEditor}
+              className="gap-2 px-3 pt-[max(0.5rem,env(safe-area-inset-top))] pb-[max(0.5rem,env(safe-area-inset-bottom))] data-[side=bottom]:h-dvh"
+              data-testid="compact-message-editor"
+            >
+              <div className="flex shrink-0 items-center justify-between">
+                <SheetTitle className="sr-only">{t("composer.input.expand")}</SheetTitle>
+                <Button
+                  type="button"
+                  size="icon-sm"
+                  variant="ghost"
+                  onClick={closeEditor}
+                  aria-label={t("composer.input.collapse")}
+                >
+                  <Minimize2 />
+                </Button>
+                {primaryAction}
+              </div>
+              {attachmentSlot}
+              <EditingTextInput
+                ref={editorRef}
+                initialValue={editor.text}
+                multiline
+                editable={!disabled}
+                accessibilityLabel={t(mode.accessibilityLabelKey)}
+                onChangeText={syncEditor}
+                onPasteImages={onPasteImages}
+                onPasteError={handlePasteError}
+                className="min-h-0 w-full flex-1 resize-none overflow-y-auto bg-transparent text-(length:--content-font-size) leading-[1.4] outline-none"
+              />
+            </SheetContent>
+          </Sheet>
+        ) : null}
       </div>
     );
   },
