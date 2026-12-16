@@ -42,6 +42,10 @@ GitHub Release assets include one container descriptor with its `.sha256` siblin
 
 ## Dry-runs
 
+Run `gh workflow run release.yml --ref <workflow-branch> -f ref=<full-source-sha> -f publish=false` to exercise the six downloads and checksum checks without changing a Release. The workflow branch selects the packaging logic; the input ref selects the code being built. Keep those two refs explicit when rehearsing a workflow change.
+
+macOS jobs use the Intel pool by default after repeated ARM64 capacity cancellations. Both pools package Apple Silicon builds. The workflow verifies the architecture and version inside both the ZIP and the mounted DMG. A cross-build does not launch the app on Apple Silicon. For native ARM64 checks or an Intel queue outage, choose `macos-latest` in the manual CI or Release Binaries runner input. For a packaging retry, keep `ref=vX.Y.Z` and set `publish=true` only for that existing tag.
+
 Before tagging, the Docker workflow can be dry-run with `workflow_dispatch` on the current `main` SHA (`byspace_version=<version>`); it builds without publishing.
 
 `ref` requires the full 40-character SHA — `actions/checkout` fetch mode fails on abbreviated SHAs.
@@ -212,7 +216,7 @@ PR-title list.
 
 **NEVER bump the version to fix a build problem.** New versions are reserved for meaningful product changes (features, fixes, improvements). Build/CI failures are fixed on the current version.
 
-**Do not rely on `workflow_dispatch` for tagged code fixes.** The `workflow_dispatch` trigger runs the workflow file from the default branch but checks out the code at the tag ref. That means fixes committed to `main` won't change the tagged source tree being built. `workflow_dispatch` only helps when the fix lives in the workflow file itself.
+**A workflow retry cannot change the tagged application.** Use [a manual run](#dry-runs) for packaging-only fixes. A source fix must pass CI on the corrected release commit before it can ship.
 
 For Docker-only retries, **do not push or force-push a `v*` release tag**.
 
@@ -220,14 +224,8 @@ For Docker-only retries, **do not push or force-push a `v*` release tag**.
 npm run release:push
 ```
 
-`release:push` waits for the CI run on the exact `main` SHA and creates the version tag only after
-it passes. It inspects that run's jobs instead of trusting its conclusion: a run where every
-required job executed and passed is evidence enough, and the tag follows it. A path-filtered run is
-not evidence — path filters can report success with go, app, browser and relay all skipped, and that
-success tagged v0.25.0 on code no end-to-end suite had executed — so the script dispatches a full CI
-run (`workflow_dispatch` ignores the filters) and waits for that. Waiting for the push run first
-avoids queueing a second full run behind it in the same concurrency group when the push run already
-did the work.
+`release:push` checks the actual jobs on the exact release SHA, including the browser shards. A lockfile version bump runs the full suite directly. If a filtered push skipped any required suite, the gate reuses an active or fully verified manual CI run on the same branch and commit, or dispatches one. A failed check blocks tagging.
+
 If CI fails on unchanged test files, check whether the failure is a known flake (seed-timeout
 E2E specs, windows vitest timing assertions) and rerun only the failed jobs with
 `gh run rerun <run-id> --failed`. A run must be completed before `--failed` reruns are accepted.
