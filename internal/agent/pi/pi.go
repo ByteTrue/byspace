@@ -79,6 +79,7 @@ type LaunchOptions struct {
 	ThinkingOptionID string
 	Session          string
 	NoSession        bool
+	RequireStop      bool
 	ExtensionPaths   []string
 	HomeDir          string
 }
@@ -174,6 +175,7 @@ type Session struct {
 	streamedInTurn          bool
 	// turnError is the failure carried by the last assistant message of the running turn, if any.
 	turnError          string
+	requireStop        bool
 	abortRequested     bool
 	pendingPromptID    string
 	promptSawAgent     bool
@@ -235,6 +237,7 @@ func StartSession(opts LaunchOptions) (*Session, error) {
 		eventSubscribers:   make(map[int]func(map[string]any)),
 		activeCompactionID: -1,
 		homeDir:            opts.HomeDir,
+		requireStop:        opts.RequireStop,
 	}
 	s.frames = sdk.NewStreamFrames(s.flushFramesOnTimer)
 	if !opts.NoSession && filepath.IsAbs(opts.Session) && strings.HasSuffix(opts.Session, ".jsonl") {
@@ -376,6 +379,11 @@ func (s *Session) handleRawEvent(ev map[string]any) {
 				s.finalizeThinkLocked(msgDur)
 				s.activeThinkIdx = -1
 				s.turnError = assistantErrorMessage(msg)
+				// An incomplete answer can still be displayed in chat, but cannot serve as
+				// a checkpoint covering the entire input.
+				if s.requireStop && s.turnError == "" && msg["stopReason"] != "stop" {
+					s.turnError = fmt.Sprintf("pi: incomplete response (stop reason: %v)", msg["stopReason"])
+				}
 				if !s.streamedInTurn {
 					rawText := extractAssistantText(msg)
 					cleaned, _ := stripLeadingSectionTag(rawText)

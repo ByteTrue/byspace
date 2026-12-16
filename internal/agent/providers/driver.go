@@ -622,6 +622,7 @@ func StartProviderSession(cfg LaunchConfig) (ManagedSession, error) {
 			ExtensionPaths:   []string{extPath},
 			HomeDir:          cfg.HomeDir,
 			NoSession:        cfg.NoSession,
+			RequireStop:      cfg.NoSession && cfg.DisableTools,
 		})
 		if err != nil {
 			extCleanup()
