@@ -19,6 +19,11 @@ import SettingsHostProviderDetailRoute from "@/app/settings/hosts/[serverId]/pro
 import { Root } from "@/app/root";
 import { HostLayout, SettingsIndexRoute } from "@/app/routes";
 import { WORKSPACE_ROUTE } from "@/app/workspace-layer";
+import { notificationLaunchRoute } from "./notification-routing";
+
+// Consume a cold push click before the index route can restore a different workspace.
+const launchRoute = notificationLaunchRoute(window.location.hash);
+if (launchRoute) window.history.replaceState(window.history.state, "", launchRoute);
 
 export const router = createBrowserRouter([
   {

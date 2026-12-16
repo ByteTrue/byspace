@@ -16,9 +16,9 @@ import {
 import { useTranslation } from "react-i18next";
 import { ICON_SIZE } from "@/styles/theme";
 import { useCompactCloseRequest } from "@/app/use-compact-close-request";
-import { Sheet, SheetContent, SheetTitle } from "@/ui/sheet";
+import { CompactEditor } from "./compact-editor";
 import { useRetainedPanelActive } from "@/widgets/retained-panel";
-import { ArrowUp, CornerDownLeft, Maximize2, Minimize2, Plus } from "lucide-react";
+import { ArrowUp, CornerDownLeft, Maximize2, Plus } from "lucide-react";
 import { cn } from "cn";
 import { Spinner } from "@/ui/spinner";
 import type { DaemonConnection } from "@/daemon/daemon-connection";
@@ -78,7 +78,7 @@ export interface AttachmentMenuItem {
 
 export interface ComposerInputSnapshot {
   text: string;
-  selection: { start: number; end: number };
+  selection: { start: number; end: number; direction?: "forward" | "backward" | "none" };
 }
 
 export interface ComposerKeyPressEvent {
@@ -700,12 +700,16 @@ function useCompactEditor(isCompact: boolean, chat: boolean, readOnly: boolean) 
   const active = useRetainedPanelActive();
   const canExpand = isCompact && active && chat && !readOnly;
   const [editor, setEditor] = useState<ComposerInputSnapshot | null>(null);
-  const closeEditor = useCallback(() => setEditor(null), []);
+  const [composing, setComposing] = useState(false);
+  const closeEditor = useCallback(() => {
+    setEditor(null);
+    setComposing(false);
+  }, []);
   useCompactCloseRequest(canExpand && !!editor, closeEditor);
   useEffect(() => {
     if (!canExpand) closeEditor();
   }, [canExpand, closeEditor]);
-  return { editor, setEditor, canExpand, closeEditor };
+  return { editor, setEditor, canExpand, closeEditor, composing, setComposing };
 }
 
 function getComposerInputSnapshot(
@@ -717,7 +721,10 @@ function getComposerInputSnapshot(
   const textArea = getWebTextAreaImpl(current);
   const start = textArea?.selectionStart ?? fallbackSelection.start;
   const end = textArea?.selectionEnd ?? fallbackSelection.end;
-  return { text, selection: { start, end } };
+  return {
+    text,
+    selection: { start, end, direction: current?.getNativeRef()?.selectionDirection ?? undefined },
+  };
 }
 
 interface SendButtonStateInput {
@@ -881,7 +888,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
     const { t } = useTranslation();
     const isCompact = useIsCompactFormFactor();
     const editorRef = useRef<ComposerTextInputHandle | null>(null);
-    const { editor, setEditor, canExpand, closeEditor } = useCompactEditor(
+    const { editor, setEditor, canExpand, closeEditor, composing, setComposing } = useCompactEditor(
       isCompact,
       mode.showAttachments,
       readOnly,
@@ -1227,14 +1234,27 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
         getComposerInputSnapshot(textInputRef.current, valueRef.current, selectionRef.current),
       );
     }, [setEditor]);
-    const focusEditor = useCallback(
-      (event: Event) => {
-        event.preventDefault();
-        if (!editor) return;
-        editorRef.current?.focus();
-        editorRef.current?.replaceText(editor.text, editor.selection);
-      },
-      [editor],
+    const syncSelection = useCallback(() => {
+      const input = editorRef.current?.getNativeRef();
+      const inline = textInputRef.current?.getNativeRef();
+      if (!input || !inline || input.value !== inline.value) return;
+      const start = input.selectionStart ?? 0;
+      const end = input.selectionEnd ?? start;
+      inline.setSelectionRange(start, end, input.selectionDirection ?? undefined);
+      handleSelectionChange({ start, end });
+    }, [handleSelectionChange]);
+    const attachButton = useMemo(
+      () => (
+        <AttachmentDropdown
+          visible={mode.showAttachments}
+          isConnected={isConnected}
+          disabled={disabled}
+          renderAttachButtonIcon={renderAttachButtonIcon}
+          attachmentMenuItems={attachmentMenuItems}
+          addAttachmentLabel={t("composer.input.addAttachment")}
+        />
+      ),
+      [mode.showAttachments, isConnected, disabled, renderAttachButtonIcon, attachmentMenuItems, t],
     );
     const syncEditor = useCallback(
       (text: string) => {
@@ -1247,27 +1267,48 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       [replaceText],
     );
     const sendFromEditor = useCallback(() => {
+      if (composing) return;
       closeEditor();
       handleDefaultSendAction();
-    }, [closeEditor, handleDefaultSendAction]);
-    const primaryAction = (
-      <PrimaryAction
-        kind={primaryActionKind}
-        activeActionContent={activeActionContent}
-        shouldShow
-        canPressLoadingButton={canPressLoadingButton}
-        onSubmitLoadingPress={onSubmitLoadingPress}
-        onDefaultSendAction={editor ? sendFromEditor : handleDefaultSendAction}
-        isSendButtonDisabled={isSendButtonDisabled}
-        submitAccessibilityLabel={submitAccessibilityLabel}
-        isSubmitLoading={isSubmitLoading}
-        submitIcon={submitIcon}
-        submitLabel={submitLabel}
-        submitButtonTestID={submitButtonTestID}
-        buttonIconSize={buttonIconSize}
-        sendKeys={DEFAULT_SEND_KEYS}
-        sendTooltipLabel={sendTooltipLabel}
-      />
+    }, [closeEditor, composing, handleDefaultSendAction]);
+    const primaryAction = useMemo(
+      () => (
+        <PrimaryAction
+          kind={primaryActionKind}
+          activeActionContent={activeActionContent}
+          shouldShow
+          canPressLoadingButton={canPressLoadingButton}
+          onSubmitLoadingPress={onSubmitLoadingPress}
+          onDefaultSendAction={editor ? sendFromEditor : handleDefaultSendAction}
+          isSendButtonDisabled={isSendButtonDisabled || composing}
+          submitAccessibilityLabel={submitAccessibilityLabel}
+          isSubmitLoading={isSubmitLoading}
+          submitIcon={submitIcon}
+          submitLabel={submitLabel}
+          submitButtonTestID={submitButtonTestID}
+          buttonIconSize={buttonIconSize}
+          sendKeys={DEFAULT_SEND_KEYS}
+          sendTooltipLabel={sendTooltipLabel}
+        />
+      ),
+      [
+        primaryActionKind,
+        activeActionContent,
+        canPressLoadingButton,
+        onSubmitLoadingPress,
+        editor,
+        sendFromEditor,
+        handleDefaultSendAction,
+        isSendButtonDisabled,
+        composing,
+        submitAccessibilityLabel,
+        isSubmitLoading,
+        submitIcon,
+        submitLabel,
+        submitButtonTestID,
+        buttonIconSize,
+        sendTooltipLabel,
+      ],
     );
     return (
       <div ref={rootRef} className="relative shrink" data-testid="message-input-root">
@@ -1306,14 +1347,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
 
           <div className="-mx-1.5 flex shrink-0 items-end justify-between">
             <div className="flex min-w-0 shrink grow items-end">
-              <AttachmentDropdown
-                visible={mode.showAttachments}
-                isConnected={isConnected}
-                disabled={disabled}
-                renderAttachButtonIcon={renderAttachButtonIcon}
-                attachmentMenuItems={attachmentMenuItems}
-                addAttachmentLabel={t("composer.input.addAttachment")}
-              />
+              {!editor && attachButton}
               {leftContent}
             </div>
             <div className="flex shrink-0 items-center gap-1">
@@ -1335,42 +1369,19 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
           </div>
         </InputGroup>
         {canExpand && editor ? (
-          <Sheet open onOpenChange={closeEditor}>
-            <SheetContent
-              side="bottom"
-              showCloseButton={false}
-              aria-describedby={undefined}
-              onOpenAutoFocus={focusEditor}
-              className="gap-2 px-3 pt-[max(0.5rem,env(safe-area-inset-top))] pb-[max(0.5rem,env(safe-area-inset-bottom))] data-[side=bottom]:h-dvh"
-              data-testid="compact-message-editor"
-            >
-              <div className="flex shrink-0 items-center justify-between">
-                <SheetTitle className="sr-only">{t("composer.input.expand")}</SheetTitle>
-                <Button
-                  type="button"
-                  size="icon-sm"
-                  variant="ghost"
-                  onClick={closeEditor}
-                  aria-label={t("composer.input.collapse")}
-                >
-                  <Minimize2 />
-                </Button>
-                {primaryAction}
-              </div>
-              {attachmentSlot}
-              <EditingTextInput
-                ref={editorRef}
-                initialValue={editor.text}
-                multiline
-                editable={!disabled}
-                accessibilityLabel={t(mode.accessibilityLabelKey)}
-                onChangeText={syncEditor}
-                onPasteImages={onPasteImages}
-                onPasteError={handlePasteError}
-                className="min-h-0 w-full flex-1 resize-none overflow-y-auto bg-transparent text-(length:--content-font-size) leading-[1.4] outline-none"
-              />
-            </SheetContent>
-          </Sheet>
+          <CompactEditor
+            initial={editor}
+            editorRef={editorRef}
+            disabled={disabled}
+            onClose={closeEditor}
+            onChange={syncEditor}
+            onSelectionChange={syncSelection}
+            composing={composing}
+            onComposing={setComposing}
+            primaryAction={primaryAction}
+            attachButton={attachButton}
+            attachments={attachmentSlot}
+          />
         ) : null}
       </div>
     );

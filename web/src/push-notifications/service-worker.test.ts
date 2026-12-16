@@ -1,3 +1,5 @@
+import { buildHostWorkspaceOpenRoute } from "@/utils/host-routes";
+import { notificationLaunchRoute } from "@/app/notification-routing";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -125,10 +127,39 @@ describe("service worker push handling", () => {
     expect(openWindow).not.toHaveBeenCalled();
   });
 
-  it("opens the app root when no window is open", async () => {
+  it.each(["agent", "terminal"])(
+    "retains the %s target on cold start, including encoded IDs",
+    async (kind) => {
+      const dead = {
+        focus: async () => {
+          throw new Error("window closed");
+        },
+        postMessage: vi.fn(),
+      };
+      const { dispatch, openWindow } = loadWorker({ clients: [dead] });
+      await dispatch("notificationclick", {
+        notification: {
+          close: vi.fn(),
+          data: { serverId: "s1", workspaceId: "w & 2", [kind + "Id"]: "a+1", body: "private" },
+        },
+      });
+      const url = new URL(openWindow.mock.calls[0]![0], "https://app.example");
+      expect(url.search).toBe("");
+      expect(url.hash).not.toContain("private");
+      expect(notificationLaunchRoute(url.hash)).toBe(
+        buildHostWorkspaceOpenRoute("s1", "w & 2", kind + ":a+1"),
+      );
+    },
+  );
+
+  it("leaves unrelated fragments alone", () => {
+    expect(notificationLaunchRoute("#offer=abc")).toBeNull();
+  });
+
+  it("opens the app root when no target or window is available", async () => {
     const { dispatch, openWindow } = loadWorker({ clients: [] });
     await dispatch("notificationclick", {
-      notification: { close: vi.fn(), data: { serverId: "s1" } },
+      notification: { close: vi.fn(), data: {} },
     });
     expect(openWindow).toHaveBeenCalledWith("/");
   });

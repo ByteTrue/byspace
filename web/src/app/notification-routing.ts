@@ -27,6 +27,12 @@ export function resolveNotificationTarget(data: NotificationData): {
   };
 }
 
+export function notificationLaunchRoute(hash: string): NotificationRoute | null {
+  const prefix = "#notification=";
+  if (!hash.startsWith(prefix)) return null;
+  return buildNotificationRoute(Object.fromEntries(new URLSearchParams(hash.slice(prefix.length))));
+}
+
 export function buildNotificationRoute(data: NotificationData): NotificationRoute {
   const { serverId, agentId, workspaceId, terminalId } = resolveNotificationTarget(data);
   if (serverId && workspaceId && agentId) {
