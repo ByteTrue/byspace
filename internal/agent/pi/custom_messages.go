@@ -6,16 +6,31 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 )
 
 // Notify records the already approved message in Pi's session without prompting the model.
 func (s *Session) Notify(ctx context.Context, text string) error {
-	payload, err := json.Marshal(map[string]string{"text": text})
+	id := fmt.Sprintf("notify_%d", time.Now().UnixNano())
+	payload, err := json.Marshal(map[string]string{"text": text, "requestId": id})
 	if err != nil {
 		return err
 	}
+	result := s.awaitCommandResult(id)
+	defer s.dropCommandWaiter(id)
 	_, err = s.proc.Request(ctx, map[string]any{"type": "prompt", "message": "/byspace_notify " + base64.RawURLEncoding.EncodeToString(payload)})
-	return err
+	if err != nil {
+		return err
+	}
+	select {
+	case res := <-result:
+		if !res.ok {
+			return fmt.Errorf("pi notification: %s", res.err)
+		}
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 func (s *Session) appendCustomMessageLocked(message map[string]any) map[string]any {

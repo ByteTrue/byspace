@@ -8,11 +8,13 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/ByteTrue/byspace/internal/agent/pi"
 	"github.com/ByteTrue/byspace/internal/chief"
 	"github.com/ByteTrue/byspace/internal/store"
 )
@@ -26,6 +28,8 @@ func newHeartbeatPi(t *testing.T, respond func(history, last string) string) *Se
 		t.Skip("set BYSPACE_TEST_PI_CLI to Pi's dist/cli.js")
 	}
 	dir := t.TempDir()
+	t.Setenv("USERPROFILE", dir)
+	t.Setenv("HOME", dir)
 	t.Setenv("PI_CODING_AGENT_DIR", dir)
 	t.Setenv("PI_OFFLINE", "1")
 	t.Setenv("BYSPACE_PI_EXTENSION_PATH", "")
@@ -206,6 +210,74 @@ func TestChiefHeartbeatPiIsolated(t *testing.T) {
 		case <-time.After(2 * time.Second):
 			t.Fatal("missing scheduled reply")
 		}
+	}
+}
+
+func checkHeartbeatHistory(t *testing.T, srv *Server, want ...string) {
+	t.Helper()
+	main, err := srv.chief.EnsureMainAgent()
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(stage string, s *Server) {
+		sink := &recordingSink{}
+		s.handleFetchAgentTimeline(context.Background(), sink, request(t, map[string]any{"requestId": stage, "agentId": main.ID}))
+		entries, _ := responsePayload(t, sink)["entries"].([]any)
+		var got []string
+		for _, entry := range entries {
+			item := entryItem(t, entry)
+			if item["type"] == "assistant_message" {
+				got = append(got, item["text"].(string))
+			}
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s assistants = %q, want %q", stage, got, want)
+		}
+	}
+	check("live", srv)
+	if main.Persistence == nil {
+		t.Error("missing Pi persistence handle")
+	} else {
+		entries, err := pi.LoadTimelineFromJSONL(stringifyHandle(main.Persistence.NativeHandle))
+		if err != nil {
+			t.Errorf("immediate Pi history: %v", err)
+		}
+		var got []string
+		for _, entry := range entries {
+			if entry.Item.Type == "assistant_message" {
+				got = append(got, entry.Item.Text)
+			}
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("persisted assistants = %q, want %q", got, want)
+		}
+	}
+	if err := srv.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := New(Options{HomeDir: srv.homeDir, Version: "test", PiCommand: "node"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	check("reopened", reopened)
+}
+
+func TestChiefHeartbeatPiBeforeFirstTurn(t *testing.T) {
+	var calls atomic.Int32
+	srv := newHeartbeatPi(t, func(_, last string) string {
+		calls.Add(1)
+		if strings.Contains(last, "update-1") {
+			return "NOTIFY"
+		}
+		return "update-1"
+	})
+	if err := srv.chief.heartbeat.Trigger(); err != nil {
+		t.Fatal(err)
+	}
+	checkHeartbeatHistory(t, srv, "update-1")
+	if n := calls.Load(); n != 2 {
+		t.Errorf("model requests = %d, want check and evaluation only", n)
 	}
 }
 

@@ -1598,6 +1598,9 @@ func (b *chiefBridge) deliverHeartbeat(ctx context.Context, result string) error
 		if err := session.Notify(ctx, result); err != nil {
 			return err
 		}
+		if err := b.srv.syncPiPersistenceChecked(mp); err != nil {
+			return err
+		}
 		b.mu.Lock()
 		tg, cfg := b.telegram, b.cfg.Telegram
 		b.mu.Unlock()
