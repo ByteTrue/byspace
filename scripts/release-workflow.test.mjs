@@ -48,6 +48,27 @@ test("the Mac package check uses the version being built for stable and beta", (
   assert.doesNotMatch(release, /0\.36\.1/);
 });
 
+test("race partitions only server, and runs the other packages exactly once", () => {
+  const race = ci.split("  go-tests-race:\n")[1].split("\n  go-tests-macos:")[0];
+  assert.match(race, /shard: \[race, race-server-1, race-server-2, race-server-3\]/);
+  assert.match(
+    race,
+    /if \[\[ "\$\{\{ matrix.shard \}\}" == race \]\]; then\s+go test -race \.\/internal\/cli \.\/internal\/store \.\/internal\/tunnel -count=1\s+else\s+node scripts\/go-server-shard.mjs \$\{\{ strategy.job-index \}\} \$\(\( \$\{\{ strategy.job-total \}\} - 1 \)\) --race/,
+  );
+});
+
+test("all browser jobs verify the shared inventory and only one runs relay deployment", () => {
+  assert.match(ci, /--project=browser --list --reporter=\.\.\/scripts\/playwright-shard.mjs/);
+  assert.match(ci, /path: \|[^:]+\.dev\/browser-tests.json/);
+  assert.match(
+    ci,
+    /npm run test:e2e .* "\$files" --reporter=list,\.\.\/scripts\/playwright-shard.mjs/,
+  );
+  assert.doesNotMatch(ci, /--shard=/);
+  assert.match(ci, /if: matrix.shard == 1\s+run: .* --project=relay-deployment/);
+  assert.equal(ci.match(/--project=relay-deployment/g).length, 1);
+});
+
 test("the release gate requires every job and shard declared by CI", () => {
   // The changes job runs before npm ci. Only expand the inline shard lists we use;
   // require an explicit update here if CI starts using additional matrix axes.

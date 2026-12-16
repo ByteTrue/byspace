@@ -213,6 +213,7 @@ const requiredJobs = [
   "typecheck",
   "go-tests",
   "go-tests (race)",
+  ...[1, 2, 3].map((shard) => `go-tests (race-server-${shard})`),
   "go-tests (macOS)",
   ...[1, 2, 3, 4, "rest"].map((shard) => `go-tests (windows-latest, ${shard})`),
   "build-e2e",

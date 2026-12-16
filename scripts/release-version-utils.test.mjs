@@ -87,6 +87,7 @@ function fullRun() {
     "typecheck",
     "go-tests",
     "go-tests (race)",
+    ...[1, 2, 3].map((i) => "go-tests (race-server-" + i + ")"),
     "go-tests (macOS)",
     "build-e2e",
     "app-tests",
