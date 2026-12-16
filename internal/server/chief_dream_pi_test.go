@@ -17,6 +17,66 @@ import (
 	"github.com/ByteTrue/byspace/internal/chief"
 )
 
+func TestChiefDreamPiResumesIdleMain(t *testing.T) {
+	b, m := newArchiveEndpoint(t)
+	const goal = "Prepare Orion proofs. Wait for approval."
+	const memory = "Orion proofs: use jade. [dream-162]"
+	const next = "Resume the unfinished work now."
+	m.replies <- archiveReply{"OK", "stop"}
+	sendArchiveMessage(t, b, goal)
+	// Pi persists the native handle asynchronously at turn end.
+	var agentID, handle string
+	waitForCondition(t, 10*time.Second, func() bool {
+		before := b.findExistingMainAgent()
+		if before == nil {
+			return false
+		}
+		agentID, handle = before.ID, nativeSessionHandle(*before)
+		return handle != ""
+	}, "missing native main session")
+	if _, err := chief.AppendCheckpoint(b.workspaceDir(), "telegram:1", "Use jade for Orion.", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	m.replies <- archiveReply{memory, "write_memory"}
+	m.replies <- archiveReply{"Published.", "stop"}
+	m.replies <- archiveReply{"(nothing)", "stop"} // checkpoint before safe collection
+	var reply string
+	b.srv.handleChiefTrigger(context.Background(), &recordingSink{onText: func(text string) { reply = text }}, json.RawMessage(`{"type":"chief.trigger.request","requestId":"dream","action":"dream","wait":true}`))
+	if !strings.Contains(reply, `"accepted":true`) || !strings.Contains(readChiefContextRegion(t, b.workspaceDir()), memory) {
+		t.Fatalf("Dream did not publish the memory: %s", reply)
+	}
+
+	m.replies <- archiveReply{"OK", "stop"}
+	sendArchiveMessage(t, b, next)
+	after, err := b.activeAgentForSessionKey("telegram:1")
+	if err != nil || after == nil || after.ID != agentID || nativeSessionHandle(*after) != handle {
+		t.Fatalf("Dream replaced the native main session: %v", err)
+	}
+	for len(m.requests) > 0 {
+		raw := <-m.requests
+		if !strings.Contains(raw, next) {
+			continue
+		}
+		var messages []struct {
+			Role    string
+			Content json.RawMessage
+		}
+		if err := json.Unmarshal([]byte(raw), &messages); err != nil {
+			t.Fatal(err)
+		}
+		last := messages[len(messages)-1]
+		var parts []struct{ Text string }
+		if last.Role != "user" || json.Unmarshal(last.Content, &parts) != nil || len(parts) != 1 || parts[0].Text != next || !strings.Contains(raw, goal) {
+			t.Fatal("lost the goal or altered the user's continuation")
+		}
+		if messages[0].Role != "system" || !strings.Contains(string(messages[0].Content), memory) || strings.Count(raw, memory) != 1 {
+			t.Fatal("first turn after Dream must receive the published memory once in system instructions")
+		}
+		return
+	}
+	t.Fatal("missing continuation request")
+}
+
 func TestChiefDreamPiRetriesTruncatedRange(t *testing.T) {
 	cli := os.Getenv("BYSPACE_TEST_PI_CLI")
 	if cli == "" {

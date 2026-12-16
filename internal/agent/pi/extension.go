@@ -35,6 +35,9 @@ const (
 // work at all — the Go daemon previously faked it by truncating its in-memory timeline, which
 // changes nothing in the provider and is lost on the next hydration.
 const piIntegrationExtension = `
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
+
 function decodePayload(encoded) {
   return JSON.parse(Buffer.from(encoded, "base64url").toString("utf8"));
 }
@@ -131,6 +134,40 @@ export default function byspaceIntegration(pi) {
     handler: async (args, ctx) => {
       const payload = decodePayload(args.trim());
       emitEntryCapture(ctx, "command", payload.requestId);
+    },
+  });
+
+  pi.registerCommand("byspace_notify", {
+    description: "Deliver a background result without starting another turn",
+    handler: async (args, ctx) => {
+      const { text, requestId } = decodePayload(args.trim());
+      const message = { customType: "byspace-notification", content: text, display: true, details: { messageId: requestId } };
+      let active = ctx;
+      try {
+        await ctx.waitForIdle();
+        const manager = ctx.sessionManager;
+        const file = manager.getSessionFile();
+        if (!file) throw new Error("Pi notification requires a persistent session");
+        if (!existsSync(file)) {
+          // Pi buffers setup and custom entries until the first user or assistant
+          // message. Resume its exact initial tree so Pi owns subsequent appends.
+          const rows = [manager.getHeader(), ...manager.getEntries()];
+          mkdirSync(dirname(file), { recursive: true });
+          writeFileSync(file, rows.map(row => JSON.stringify(row) + "\n").join(""), { flag: "wx", mode: 0o600 });
+          const { cancelled } = await ctx.switchSession(file, { withSession: async next => {
+            active = next;
+            await next.sendMessage(message, { triggerTurn: false });
+          }});
+          if (cancelled) throw new Error("Pi notification session switch cancelled");
+        } else {
+          const previous = manager.getLeafId();
+          pi.sendMessage(message, { triggerTurn: false });
+          if (manager.getLeafId() === previous) throw new Error("Pi did not append notification");
+        }
+        emitCommandResult(active, requestId, { ok: true });
+      } catch (error) {
+        emitCommandResult(active, requestId, { ok: false, error: String(error) });
+      }
     },
   });
 

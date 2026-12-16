@@ -39,7 +39,12 @@ func (m *archiveEndpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/event-stream")
 	delta := map[string]any{"role": "assistant", "content": reply.text}
-	if reply.finish == "tool_calls" {
+	if reply.finish == "write_memory" {
+		args, _ := json.Marshal(map[string]string{"path": "memory/MEMORY.md", "content": reply.text})
+		reply.finish = "tool_calls"
+		delete(delta, "content")
+		delta["tool_calls"] = []any{map[string]any{"index": 0, "id": "publish", "type": "function", "function": map[string]string{"name": "write", "arguments": string(args)}}}
+	} else if reply.finish == "tool_calls" {
 		delta["tool_calls"] = []any{map[string]any{"index": 0, "id": "call_164", "type": "function", "function": map[string]string{"name": "read", "arguments": `{"path":"report.txt"}`}}}
 	}
 	raw, _ := json.Marshal(delta)
