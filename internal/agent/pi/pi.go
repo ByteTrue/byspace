@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -124,6 +126,7 @@ func BuildLaunchArgs(opts LaunchOptions) (string, []string) {
 			argv = append(argv, "--extension", ext)
 		}
 	}
+	// Pi's --approve trusts project resources (including tool approval extensions) for this run.
 	if !hasApproveFlag(argv) {
 		argv = append(argv, "--approve")
 	}
@@ -245,6 +248,7 @@ func StartSession(opts LaunchOptions) (*Session, error) {
 func (s *Session) handleRawEvent(ev map[string]any) {
 	evType, _ := ev["type"].(string)
 	var extraEvents []map[string]any
+	var cancelDialog string
 	completeNoTurn := false
 	noTurnID, noTurnToken := "", ""
 
@@ -564,6 +568,10 @@ func (s *Session) handleRawEvent(ev map[string]any) {
 		if perm := MapExtensionUIRequestToPermission(ev); perm != nil {
 			if id, _ := perm["id"].(string); id != "" {
 				s.pendingPermissions[id] = perm
+				// A follow-up dialog can arrive while Pi is waiting for idle in abort.
+				if s.abortRequested {
+					cancelDialog = id
+				}
 			}
 		}
 
@@ -634,6 +642,12 @@ func (s *Session) handleRawEvent(ev map[string]any) {
 		// An abort request can still be rejected after the model has failed.
 		aborted = aborted || (s.abortRequested && s.turnError == "")
 		if s.status == "running" {
+			// Pi silently resolves dialogs on timeout or abort signal. Only settlement,
+			// not an intermediate agent_end, ends the turn that owned them.
+			for id := range s.pendingPermissions {
+				extraEvents = append(extraEvents, piQuestionCanceled(id))
+				delete(s.pendingPermissions, id)
+			}
 			finishedTurnID := s.activeTurnID
 			failure := s.turnError
 			s.abortRequested = false
@@ -680,12 +694,15 @@ func (s *Session) handleRawEvent(ev map[string]any) {
 	if completeNoTurn {
 		s.completePromptWithoutAgent(noTurnID, noTurnToken)
 	}
+	canceled := cancelDialog != "" && s.RespondToPermission(cancelDialog, map[string]any{"behavior": "deny"}) == nil
 
 	for _, fn := range subs {
 		for _, pre := range preEvents {
 			fn(pre)
 		}
-		fn(ev)
+		if !canceled {
+			fn(ev)
+		}
 		for _, ex := range extraEvents {
 			fn(ex)
 		}
@@ -1215,7 +1232,21 @@ func (s *Session) Abort(ctx context.Context) error {
 	}
 	requested := s.abortRequested
 	s.abortRequested = s.status == "running"
+	dialogs := slices.Collect(maps.Keys(s.pendingPermissions))
 	s.mu.Unlock()
+	// Pi waits for idle before acknowledging abort. An extension awaiting a dialog
+	// without an AbortSignal cannot reach idle until it receives a response.
+	for _, id := range dialogs {
+		if err := s.RespondToPermission(id, map[string]any{"behavior": "deny"}); err == nil {
+			s.handleRawEvent(piQuestionCanceled(id))
+		}
+	}
+	s.mu.Lock()
+	settled := s.activeTurnID != turnID
+	s.mu.Unlock()
+	if settled {
+		return nil
+	}
 	_, err := s.proc.Request(ctx, map[string]any{"type": "abort"})
 	if err != nil {
 		s.mu.Lock()
@@ -1510,6 +1541,10 @@ func (s *Session) mergeSubagentLocked(sub SubagentDescriptor) {
 		}
 	}
 	s.subagents[sub.ID] = sub
+}
+
+func piQuestionCanceled(id string) map[string]any {
+	return map[string]any{"type": "permission_resolved", "requestId": id, "resolution": map[string]any{"behavior": "deny"}}
 }
 
 // PendingPermissions returns a snapshot of currently pending extension_ui_request permissions.

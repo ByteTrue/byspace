@@ -215,9 +215,11 @@ export function FilePane({
   workspaceRoot,
   location,
   navigationRevision,
+  readOnly = false,
 }: {
   serverId: string;
   workspaceRoot: string;
+  readOnly?: boolean;
   location: WorkspaceFileLocation;
   navigationRevision: number;
 }) {
@@ -268,7 +270,7 @@ export function FilePane({
   const { file: preview, imageAttachment } = resolveFilePreviewLifecycle(previewLifecycle);
   const imagePreviewUri = useAttachmentPreviewUrl(imageAttachment);
   const isRenderable = isRenderablePreview(preview, location.path);
-  const editable = isEditableTextFile(preview);
+  const editable = !readOnly && isEditableTextFile(preview);
   const canTogglePreviewMode = isRenderable && !location.lineStart;
   const lineCount =
     preview?.kind === "text" ? (preview.content ?? "").split("\n").length : undefined;

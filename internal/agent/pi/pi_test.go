@@ -611,6 +611,67 @@ func TestPiQuestionResponses(t *testing.T) {
 	}
 }
 
+func TestAbortReleasesPiConfirmation(t *testing.T) {
+	s := probeSession(t, `{}`)
+	frames := make(chan map[string]any, 4)
+	s.OnEvent(func(ev map[string]any) {
+		if ev["type"] == "extension_ui_response" || ev["type"] == "permission_resolved" {
+			frames <- ev
+		}
+	})
+	s.handleRawEvent(map[string]any{"type": "agent_start"})
+	s.handleRawEvent(map[string]any{"type": "extension_ui_request", "method": "confirm", "id": "read"})
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	if err := s.Abort(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// An extension may follow the first dialog with another before the turn settles.
+	s.handleRawEvent(map[string]any{"type": "extension_ui_request", "method": "confirm", "id": "follow-up"})
+	if len(s.PendingPermissions()) != 0 {
+		t.Fatal("confirmation still blocking stop")
+	}
+	var canceled []string
+	var resolved bool
+	for len(canceled) < 2 || !resolved {
+		select {
+		case ev := <-frames:
+			if ev["type"] == "permission_resolved" {
+				resolved = ev["requestId"] == "read"
+			} else if ev["cancelled"] == true {
+				canceled = append(canceled, ev["id"].(string))
+			}
+		case <-ctx.Done():
+			t.Fatalf("canceled = %v, resolved = %t", canceled, resolved)
+		}
+	}
+	if !slices.Equal(canceled, []string{"read", "follow-up"}) {
+		t.Fatalf("canceled = %v", canceled)
+	}
+	s.handleRawEvent(map[string]any{"type": "agent_settled", "aborted": true})
+	s.handleRawEvent(map[string]any{"type": "agent_start"})
+	s.handleRawEvent(map[string]any{"type": "extension_ui_request", "method": "confirm", "id": "retry"})
+	if got := s.PendingPermissions(); len(got) != 1 || got[0]["id"] != "retry" {
+		t.Fatalf("retry confirmation = %v", got)
+	}
+}
+
+func TestPiExpiredConfirmationRetiresAtSettlement(t *testing.T) {
+	s, events := newEventSession(t)
+	s.handleRawEvent(map[string]any{"type": "agent_start"})
+	s.handleRawEvent(map[string]any{"type": "extension_ui_request", "method": "confirm", "id": "expired", "timeout": 250.0})
+	s.handleRawEvent(map[string]any{"type": "agent_end", "willRetry": false})
+	s.handleRawEvent(map[string]any{"type": "agent_settled", "aborted": false})
+	if len(s.PendingPermissions()) != 0 {
+		t.Fatal("timed-out confirmation survived settlement")
+	}
+	if !slices.ContainsFunc(*events, func(ev map[string]any) bool {
+		return ev["type"] == "permission_resolved" && ev["requestId"] == "expired"
+	}) {
+		t.Fatal("missing permission resolution")
+	}
+}
+
 func TestPiQuestionWriteFailure(t *testing.T) {
 	s := probeSession(t, `{}`)
 	s.handleRawEvent(map[string]any{"type": "extension_ui_request", "method": "input", "id": "q"})

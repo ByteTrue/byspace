@@ -46,7 +46,7 @@ export const AgentTracks = memo(function AgentTracks({
   onArchiveFinished: () => void;
   actions?: ReactNode;
 }): ReactElement | null {
-  const { tabId, openTab } = usePaneContext();
+  const { tabId, openTab, openPreferredTarget } = usePaneContext();
   const hasWorkspaceDiffStat = useWorkspaceHasDiffStat(serverId, workspaceId);
   const isCompact = useIsCompactFormFactor();
   const canSplit = supportsDesktopPaneSplits() && !isCompact;
@@ -62,6 +62,10 @@ export const AgentTracks = memo(function AgentTracks({
         navigateToAgent({ serverId, agentId: subagentId });
         return;
       }
+      if (isCompact) {
+        openPreferredTarget({ kind: "agent", agentId: subagentId }, "subagents");
+        return;
+      }
       if (canSplit && workspaceKey) {
         openPreferredWorkspaceTarget({
           isCompact,
@@ -75,7 +79,16 @@ export const AgentTracks = memo(function AgentTracks({
       }
       navigateToAgent({ serverId, agentId: subagentId });
     },
-    [canSplit, isCompact, openInSidePane, serverId, tabId, workspaceId, workspaceKey],
+    [
+      canSplit,
+      isCompact,
+      openInSidePane,
+      openPreferredTarget,
+      serverId,
+      tabId,
+      workspaceId,
+      workspaceKey,
+    ],
   );
   const handleOpenProviderSubagent = useCallback(
     (parentAgentId: string, subagentId: string) => {

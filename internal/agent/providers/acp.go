@@ -334,7 +334,7 @@ func acpClientCapabilities(providerConfig map[string]any) map[string]any {
 			"writeTextFile": false,
 		},
 		"terminal":    true,
-		"elicitation": map[string]any{"form": map[string]any{}},
+		"elicitation": map[string]any{"form": map[string]any{}, "url": map[string]any{}},
 	}
 	params, _ := providerConfig["params"].(map[string]any)
 	override, _ := params["clientCapabilities"].(map[string]any)
