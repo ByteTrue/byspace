@@ -195,7 +195,13 @@ create `msg*` IDs and record the user timeline item from the `message.updated` e
 OpenCode v2 uses native forms for questions. Answers are keyed by field, and the adapter
 sends replies to the session that owns the request, including direct children. On reconnect,
 it compares each owner's pending forms and permissions with the server's lists. A failed
-lookup is not evidence of resolution. External fields and conditional visibility are not supported.
+lookup is not evidence of resolution.
+
+OpenCode 2.5.1 evaluates every `when` condition against earlier active answers. Missing answers
+fail both `eq` and `neq`. A multiselect tests membership. The UI follows the branch as you edit;
+the adapter checks it again using native values because OpenCode rejects inactive answers.
+An `external` step requires explicit confirmation (boolean `true`). Opening its link does not
+confirm it. Dismiss cancels the whole form.
 
 ### ACP
 
@@ -205,11 +211,15 @@ returns the selected option's exact `optionId`. Agents can therefore encode a si
 multiple options of the same allow kind. Auto-accept does not resolve those chooser requests; they always
 wait for the user.
 
-Interactive ACP sessions advertise form elicitation. BySpace presents each field as a question,
+Interactive ACP sessions advertise form and URL elicitation. BySpace presents each field as a question,
 uses its property key to correlate answers, and returns native booleans, numbers, strings or
 lists. Submit omits unanswered optional fields. Decline returns `decline`; dismissing the form
 or stopping the turn returns `cancel`. Requests outside an interactive session are canceled.
-History discovery does not advertise elicitation. URL mode is not supported.
+History discovery does not advertise elicitation.
+
+In URL mode (ACP SDK 1.9.0), confirmation returns `accept` without form content. As with
+OpenCode external steps, you open the link yourself. BySpace never navigates on receipt or
+reconnect. Only HTTPS links and local loopback HTTP links without embedded credentials are offered.
 
 Some ACP agents expose custom agents through session config rather than the slash-command list: a select
 config option with `id: "agent"` and `category: "_agent"`. BySpace maps that to the `agent` provider

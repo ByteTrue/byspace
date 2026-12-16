@@ -1,7 +1,15 @@
-// Port of archive/expo-app:packages/app/src/components/compact-explorer-sidebar-host.tsx: on a phone the explorer
-// is a sheet over the workspace. Which workspace it shows
-// and how a file opens from it are the Expo file's.
-import { type ReactNode, useCallback, useEffect, useMemo, useRef } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useLocation } from "react-router";
+import { parseHostWorkspaceRouteFromPathname } from "@/utils/host-routes";
+import { useCompactPanelSwipe } from "@/app/use-compact-panel-swipe";
+import {
+  CompactPreviewContext,
+  type CompactPreviewTarget,
+} from "@/screens/workspace/compact-preview";
+import {
+  createWorkspaceFileTabTarget,
+  normalizeWorkspaceFileLocation,
+} from "@/workspace/file-open";
 import { CompactExplorerSidebar } from "@/app/compact-explorer-sidebar";
 import {
   resolveCompactExplorerSidebarHostModel,
@@ -10,12 +18,9 @@ import {
 import { DiffDocumentWorkspaceCacheProvider } from "@/git/diff-document/workspace-cache";
 import { useHostRuntimeConnection, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { useWorkspaceCheckoutStatus } from "@/screens/workspace/use-workspace-checkout-status";
-import { openWorkspaceFileFromExplorer } from "@/screens/workspace/workspace-file-open-command";
 import { useActiveWorkspaceSelection } from "@/stores/navigation-active-workspace-store";
 import { usePanelStore } from "@/stores/panel-store";
 import { useWorkspace } from "@/stores/session-store-hooks";
-import { useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
-import type { WorkspaceTabTarget } from "@/workspace-tabs/model";
 
 function useActiveCompactExplorerSidebarModel(
   enabled: boolean,
@@ -76,33 +81,37 @@ export function CompactExplorerSidebarHost({
 }) {
   const model = useActiveCompactExplorerSidebarModel(enabled);
   const showMobileAgent = usePanelStore((state) => state.showMobileAgent);
-  const openTab = useWorkspaceLayoutStore((state) => state.openTab);
-  const openWorkspaceTabInFocusedPane = useCallback(
-    (workspaceKey: string, target: WorkspaceTabTarget) =>
-      openTab({ workspaceKey, target, intent: "reveal" }),
-    [openTab],
+  const { pathname } = useLocation();
+  const active = enabled && parseHostWorkspaceRouteFromPathname(pathname) ? model : null;
+  useCompactPanelSwipe(active);
+  const key = active?.persistenceKey;
+  const [current, setCurrent] = useState<{ key: string; target: CompactPreviewTarget } | null>(
+    null,
   );
-  const focusWorkspaceTab = useWorkspaceLayoutStore((state) => state.focusTab);
-
+  // Discard the old target before children can mount it under a different workspace.
+  if (current && current.key !== key) setCurrent(null);
+  const setPreview = useCallback(
+    (target: CompactPreviewTarget | null) => {
+      setCurrent(key && target ? { key, target } : null);
+    },
+    [key],
+  );
+  const context = useMemo(
+    () => (key ? { key, preview: current?.target ?? null, setPreview } : null),
+    [key, current, setPreview],
+  );
   const handleOpenFile = useCallback(
     (filePath: string) => {
-      if (!model) {
-        return;
-      }
-      openWorkspaceFileFromExplorer({
-        filePath,
-        persistenceKey: model.persistenceKey,
-        closeExplorerAfterOpen: true,
-        showMobileAgent,
-        openWorkspaceTabInFocusedPane,
-        focusWorkspaceTab,
-      });
+      const location = normalizeWorkspaceFileLocation({ path: filePath });
+      if (!location) return;
+      showMobileAgent();
+      setPreview(createWorkspaceFileTabTarget(location));
     },
-    [focusWorkspaceTab, model, openWorkspaceTabInFocusedPane, showMobileAgent],
+    [showMobileAgent, setPreview],
   );
 
   return (
-    <>
+    <CompactPreviewContext.Provider value={context}>
       {children}
       {enabled && model ? (
         <DiffDocumentWorkspaceCacheProvider key={model.persistenceKey}>
@@ -115,6 +124,6 @@ export function CompactExplorerSidebarHost({
           />
         </DiffDocumentWorkspaceCacheProvider>
       ) : null}
-    </>
+    </CompactPreviewContext.Provider>
   );
 }

@@ -117,6 +117,8 @@ export const zhCN: TranslationResources = {
       terminalAccessibilityLabel: "Terminal prompt",
       focusHint: "{{shortcut}} 聚焦",
       addAttachment: "添加附件",
+      expand: "展开消息编辑器",
+      collapse: "收起消息编辑器",
       interruptAgent: "中断 Agent",
       queueMessage: "消息排队",
       sendAndInterrupt: "发送并中断",
@@ -366,6 +368,8 @@ export const zhCN: TranslationResources = {
     question: {
       skip: "跳过",
       decline: "拒绝",
+      externalConfirmed: "我已完成此步骤",
+      externalBlocked: "此链接不安全，无法打开。",
       optional: "可选",
       submit: "提交",
       next: "下一步",
@@ -439,6 +443,7 @@ export const zhCN: TranslationResources = {
     },
   },
   workspace: {
+    openInTab: "在标签页中打开",
     panelRenderError: "无法显示此面板",
     panelRenderErrorDescription: "此面板出现意外错误，请重试或切换到其他面板。",
     route: {

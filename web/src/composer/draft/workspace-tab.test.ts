@@ -31,6 +31,19 @@ describe("workspace draft agent model validation", () => {
     expect(validate({})).toBeNull();
   });
 
+  test("distinguishes a loading workspace catalog from a confirmed empty one", () => {
+    const composerState = {
+      ...baseComposerState,
+      providerDefinitions: [],
+      selectedProvider: "mock",
+      effectiveModelId: "one-minute-stream",
+    };
+    expect(validate({ composerState })).toBe("No available providers on the selected host");
+    expect(validate({ composerState: { ...composerState, isModelLoading: true } })).toBe(
+      "Model defaults are still loading",
+    );
+  });
+
   test("keeps waiting while model defaults are loading", () => {
     expect(
       validate({

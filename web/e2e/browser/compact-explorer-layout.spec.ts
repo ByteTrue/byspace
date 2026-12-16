@@ -36,6 +36,21 @@ for (const width of [390, 700]) {
         .getByText("README.md", { exact: true })
         .click();
       await expect(explorer).toBeHidden();
+      const preview = page.getByTestId("compact-workspace-preview");
+      await expect(preview.getByText("Temp Repo", { exact: true })).toBeVisible();
+      await preview.getByRole("button", { name: "Close", exact: true }).click();
+      await page.getByTestId("workspace-tab-switcher-trigger").click();
+      const before = page.getByRole("dialog", { name: "Workspace tabs", exact: true });
+      await expect(before).toBeVisible();
+      await expect(before.getByText("README.md")).toHaveCount(0);
+      await before.getByRole("button", { name: "Close", exact: true }).click();
+      await page.getByTestId("workspace-explorer-toggle").click();
+      await explorer
+        .getByTestId("file-explorer-tree-scroll")
+        .getByText("README.md", { exact: true })
+        .click();
+      await preview.getByRole("button", { name: "Open in tab" }).click();
+      await expect(preview).toBeHidden();
       await page.getByTestId("workspace-tab-switcher-trigger").click();
       const tabs = page.getByRole("dialog", { name: "Workspace tabs", exact: true });
       await expect(tabs.getByRole("button", { name: "README.md", exact: true })).toHaveAttribute(

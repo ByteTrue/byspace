@@ -360,14 +360,14 @@ export function resolveSubmissionReadiness(input: {
   if (!input.allowsEmptyAutoSubmit && !input.text.trim()) {
     return { ok: false, reason: i18n.t("providerSelection.readiness.initialPromptRequired") };
   }
+  if (input.selection.isModelLoading) {
+    return { ok: false, reason: i18n.t("providerSelection.readiness.modelDefaultsLoading") };
+  }
   if (input.providerCount === 0) {
     return { ok: false, reason: i18n.t("providerSelection.readiness.noProviders") };
   }
   if (!(input.autoSubmitConfig?.provider ?? input.selection.provider)) {
     return { ok: false, reason: i18n.t("providerSelection.selectModel") };
-  }
-  if (input.selection.isModelLoading) {
-    return { ok: false, reason: i18n.t("providerSelection.readiness.modelDefaultsLoading") };
   }
   const hasSelectedModel = Boolean(input.autoSubmitConfig?.model ?? input.selection.modelId);
   if (!hasSelectedModel && input.selection.availableModels.length > 0) {
