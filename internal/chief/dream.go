@@ -31,6 +31,10 @@ type DreamStatus struct {
 }
 
 type DreamScheduler struct {
+	// OnContextChanged runs after a successful publication releases the workspace and journal locks.
+	// Set it before starting the scheduler.
+	OnContextChanged func()
+
 	workspaceDir  string
 	intervalHours int
 	cronExpr      string
@@ -132,7 +136,11 @@ func (ds *DreamScheduler) Run(manual bool) (string, error) {
 	ds.running = true
 	ds.mu.Unlock()
 
+	var published bool
 	defer func() {
+		if published && ds.OnContextChanged != nil {
+			ds.OnContextChanged()
+		}
 		ds.mu.Lock()
 		ds.running = false
 		ds.mu.Unlock()
@@ -189,7 +197,8 @@ func (ds *DreamScheduler) Run(manual bool) (string, error) {
 	if err != nil {
 		return rollback(err)
 	}
-	if _, err := SyncWorkspaceContext(ds.workspaceDir); err != nil {
+	contextChanged, err := SyncWorkspaceContext(ds.workspaceDir)
+	if err != nil {
 		return rollback(fmt.Errorf("chief: sync Dream workspace context: %w", err))
 	}
 	if newCursor > 0 {
@@ -220,6 +229,7 @@ func (ds *DreamScheduler) Run(manual bool) (string, error) {
 	ds.lastSummary = summary
 	ds.mu.Unlock()
 
+	published = contextChanged
 	return summary, nil
 }
 

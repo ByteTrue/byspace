@@ -215,6 +215,7 @@ func (b *chiefBridge) ApplyConfig() {
 	hbSched.Start()
 
 	dreamSched := chief.NewDreamScheduler(wsDir, cfg.Dream, cfg.Location(), b.runDreamPrompt)
+	dreamSched.OnContextChanged = b.onDreamContextChanged
 	dreamSched.Start()
 
 	tgPlatform := chief.NewTelegramPlatform(cfg.Telegram, wsDir, b.handleTelegramMessage, b.handleTelegramPaired)
