@@ -379,9 +379,9 @@ func (s *Session) handleRawEvent(ev map[string]any) {
 				s.finalizeThinkLocked(msgDur)
 				s.activeThinkIdx = -1
 				s.turnError = assistantErrorMessage(msg)
-				// An incomplete answer can still be displayed in chat, but cannot serve as
-				// a checkpoint covering the entire input.
-				if s.requireStop && s.turnError == "" && msg["stopReason"] != "stop" {
+				// A partial answer is displayable in chat, but cannot complete a background
+				// task. Each continuation replaces this result until Pi settles the turn.
+				if s.requireStop && s.turnError == "" && msg["stopReason"] != "stop" && msg["stopReason"] != "aborted" {
 					s.turnError = fmt.Sprintf("pi: incomplete response (stop reason: %v)", msg["stopReason"])
 				}
 				if !s.streamedInTurn {

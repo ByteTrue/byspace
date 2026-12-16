@@ -2,7 +2,6 @@ package chief
 
 import (
 	"fmt"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,33 +19,19 @@ func HeartbeatHasActiveTasks(content string) (bool, string) {
 
 	for _, raw := range lines {
 		line := strings.TrimSpace(raw)
-		if strings.HasPrefix(line, "## ") {
-			lower := strings.ToLower(line)
-			if strings.Contains(lower, "active") {
-				inActive = true
-				continue
-			}
-			if strings.Contains(lower, "completed") {
-				inActive = false
-				continue
-			}
-		}
-		if !inActive {
-			continue
-		}
-		if strings.Contains(line, "<!--") {
-			if !strings.Contains(line, "-->") {
-				inComment = true
-			}
-			continue
-		}
 		if inComment {
-			if strings.Contains(line, "-->") {
-				inComment = false
-			}
+			inComment = !strings.Contains(line, "-->")
 			continue
 		}
-		if line == "" {
+		if strings.HasPrefix(line, "<!--") {
+			inComment = !strings.Contains(line, "-->")
+			continue
+		}
+		if strings.HasPrefix(line, "##") && !strings.HasPrefix(line, "###") {
+			heading := strings.TrimSpace(line[2:])
+			inActive = strings.HasPrefix(strings.ToLower(heading), "active tasks")
+		}
+		if !inActive || line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
 		activeLines = append(activeLines, raw)
@@ -74,6 +59,7 @@ type HeartbeatScheduler struct {
 	runner       HeartbeatRunnerFunc
 	mu           sync.Mutex
 	paused       bool
+	running      bool
 	runCount     int
 	skipCount    int
 	lastRun      time.Time
@@ -127,31 +113,31 @@ func (hs *HeartbeatScheduler) loop() {
 			paused := hs.paused
 			hs.mu.Unlock()
 			if !paused {
-				_ = hs.Trigger(false)
+				_ = hs.Trigger()
 			}
 		}
 	}
 }
 
-func (hs *HeartbeatScheduler) Trigger(force bool) error {
+func (hs *HeartbeatScheduler) Trigger() error {
 	hbPath := filepath.Join(hs.workspaceDir, "HEARTBEAT.md")
 	data, err := os.ReadFile(hbPath)
 	if err != nil {
 		return err
 	}
 	hasTasks, _ := HeartbeatHasActiveTasks(string(data))
-	if !hasTasks && !force {
-		hs.mu.Lock()
+	hs.mu.Lock()
+	if !hasTasks || hs.running {
 		hs.skipCount++
 		hs.mu.Unlock()
-		slog.Debug("heartbeat: no active tasks in HEARTBEAT.md, skipping")
 		return nil
 	}
-	hs.mu.Lock()
+	hs.running = true
 	hs.runCount++
 	hs.lastRun = time.Now()
 	hs.mu.Unlock()
 
+	defer func() { hs.mu.Lock(); hs.running = false; hs.mu.Unlock() }()
 	prompt := HeartbeatPreamble + string(data)
 	return hs.runner(prompt)
 }
