@@ -2,12 +2,12 @@
 
 Run from the repo root with cached Go modules, Node, Pi 1.10.0 and a Python environment with nanobot's dependencies and pytest. Set NANOBOT to the read-only checkout at bb7ea5f40c3749ee7588c6ded6ac6a7ee70b8ed4 and BYSPACE_TEST_PI_CLI to the installed Pi dist/bundle/cli.js. Use a disposable home. The Python probe uses the reference project's scripted provider. The Go server runs in process with a temporary persistent Pi session, a loopback model and simulated Telegram delivery. Check for zero skips.
 
-~~~sh
+```sh
 python -B internal/server/testdata/chief_continuity_reference.py "$NANOBOT"
 export GOFLAGS=-p=2 GOPROXY=off
 go test ./internal/chief -count=1 -v -run '^Test(Archiv|Heartbeat|Cron|Dream)'
 go test ./internal/server -count=1 -v -timeout=5m -run '^TestChief(PiArchive.*|DreamPiRetriesTruncatedRange|HeartbeatPi.*|CronPiDelivery)$'
-~~~
+```
 
 Observed on Windows. The script and the named Go tests contain the exact scripted turns. These outcomes measure inputs, persistence and delivery, not model judgment.
 
