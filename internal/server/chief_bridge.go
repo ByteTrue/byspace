@@ -1374,7 +1374,7 @@ func (b *chiefBridge) handleTelegramCommand(p chiefCommandPlatform, msg *chief.T
 		switch args[0] {
 		case "run":
 			_ = p.Reply(ctx, msg.ReplyCtx, "💓 Triggering heartbeat check now...")
-			go func() { _ = hb.Trigger(true) }()
+			go func() { _ = hb.Trigger() }()
 		case "pause":
 			hb.Pause()
 			_ = p.Reply(ctx, msg.ReplyCtx, "⏸️ Heartbeat paused.")
@@ -2054,7 +2054,7 @@ func (s *Server) handleChiefTrigger(ctx context.Context, sink frameSink, raw jso
 		hb := s.chief.heartbeat
 		s.chief.mu.Unlock()
 		if hb != nil {
-			go func() { _ = hb.Trigger(true) }()
+			go func() { _ = hb.Trigger() }()
 			msg = "Heartbeat check triggered."
 		}
 	case "heartbeat_pause":

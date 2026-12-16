@@ -20,33 +20,19 @@ func HeartbeatHasActiveTasks(content string) (bool, string) {
 
 	for _, raw := range lines {
 		line := strings.TrimSpace(raw)
-		if strings.HasPrefix(line, "## ") {
-			lower := strings.ToLower(line)
-			if strings.Contains(lower, "active") {
-				inActive = true
-				continue
-			}
-			if strings.Contains(lower, "completed") {
-				inActive = false
-				continue
-			}
-		}
-		if !inActive {
-			continue
-		}
-		if strings.Contains(line, "<!--") {
-			if !strings.Contains(line, "-->") {
-				inComment = true
-			}
-			continue
-		}
 		if inComment {
-			if strings.Contains(line, "-->") {
-				inComment = false
-			}
+			inComment = !strings.Contains(line, "-->")
 			continue
 		}
-		if line == "" {
+		if strings.HasPrefix(line, "<!--") {
+			inComment = !strings.Contains(line, "-->")
+			continue
+		}
+		if strings.HasPrefix(line, "##") && !strings.HasPrefix(line, "###") {
+			heading := strings.TrimSpace(line[2:])
+			inActive = strings.HasPrefix(strings.ToLower(heading), "active tasks")
+		}
+		if !inActive || line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
 		activeLines = append(activeLines, raw)
@@ -127,20 +113,20 @@ func (hs *HeartbeatScheduler) loop() {
 			paused := hs.paused
 			hs.mu.Unlock()
 			if !paused {
-				_ = hs.Trigger(false)
+				_ = hs.Trigger()
 			}
 		}
 	}
 }
 
-func (hs *HeartbeatScheduler) Trigger(force bool) error {
+func (hs *HeartbeatScheduler) Trigger() error {
 	hbPath := filepath.Join(hs.workspaceDir, "HEARTBEAT.md")
 	data, err := os.ReadFile(hbPath)
 	if err != nil {
 		return err
 	}
 	hasTasks, _ := HeartbeatHasActiveTasks(string(data))
-	if !hasTasks && !force {
+	if !hasTasks {
 		hs.mu.Lock()
 		hs.skipCount++
 		hs.mu.Unlock()
