@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { readGh, jobConclusions, remoteTagCommit, retryRead } from "./release-reads.mjs";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { releaseGateAction, reuseFullRun, verifyReleaseJobs } from "./release-version-utils.mjs";
@@ -16,15 +17,7 @@ function run(cmd, args) {
 }
 
 function runQuiet(cmd, args) {
-  return execFileSync(cmd, args, { cwd: rootDir, encoding: "utf8" }).trim();
-}
-
-function tryRunQuiet(cmd, args) {
-  try {
-    return runQuiet(cmd, args);
-  } catch {
-    return "";
-  }
+  return execFileSync(cmd, args, { cwd: rootDir, encoding: "utf8", timeout: 45000 }).trim();
 }
 
 function parseArgs(argv) {
@@ -51,9 +44,9 @@ if (!version) throw new Error('Root package.json must contain a valid "version"'
 
 const currentBranch = runQuiet("git", ["branch", "--show-current"]);
 const branchRef = branch || currentBranch;
-if (branchRef !== "main") {
+if (branchRef !== "main" || currentBranch !== "main") {
   throw new Error(
-    `Release tags can only be pushed from main, not ${branchRef || "detached HEAD"}.`,
+    `Release tags can only be pushed from main, not ${currentBranch === "main" ? branchRef : currentBranch || "detached HEAD"}.`,
   );
 }
 if (runQuiet("git", ["status", "--porcelain"])) {
@@ -62,38 +55,42 @@ if (runQuiet("git", ["status", "--porcelain"])) {
 
 const tag = `v${version}`;
 const headCommit = runQuiet("git", ["rev-parse", "HEAD"]);
-const localTagCommit = tryRunQuiet("git", ["rev-list", "-n", "1", tag]);
+const localTagCommit = runQuiet("git", ["tag", "--list", tag])
+  ? runQuiet("git", ["rev-parse", `refs/tags/${tag}^{commit}`])
+  : "";
 if (localTagCommit && localTagCommit !== headCommit) {
   throw new Error(`Local tag ${tag} points to ${localTagCommit}, but HEAD is ${headCommit}.`);
 }
 
-const remoteTagCommit =
-  tryRunQuiet("git", ["ls-remote", "--exit-code", "origin", `refs/tags/${tag}^{}`]).split(
-    /\s+/,
-  )[0] ||
-  tryRunQuiet("git", ["ls-remote", "--exit-code", "--refs", "origin", `refs/tags/${tag}`]).split(
-    /\s+/,
-  )[0];
-if (remoteTagCommit && remoteTagCommit !== headCommit) {
-  throw new Error(`Remote tag ${tag} points to ${remoteTagCommit}, but HEAD is ${headCommit}.`);
+const tagRef = `refs/tags/${tag}`;
+// Without --exit-code an absent tag is a successful empty listing. Never turn a
+// failed transport or permission check into permission to create a tag.
+const remoteCommit = remoteTagCommit(
+  await retryRead("origin tag", () =>
+    runQuiet("git", ["ls-remote", "origin", tagRef, tagRef + "^{}"]),
+  ),
+  tag,
+);
+if (remoteCommit && remoteCommit !== headCommit) {
+  throw new Error(`Remote tag ${tag} points to ${remoteCommit}, but HEAD is ${headCommit}.`);
 }
 
 run("git", ["push", "origin", "HEAD:main"]);
-function verifyMain() {
-  const remoteMainCommit = runQuiet("git", [
-    "ls-remote",
-    "--exit-code",
-    "--refs",
-    "origin",
-    "refs/heads/main",
-  ]).split(/\s+/)[0];
+async function verifyMain() {
+  const remoteMainCommit = await retryRead(
+    "origin/main",
+    () =>
+      runQuiet("git", ["ls-remote", "--exit-code", "--refs", "origin", "refs/heads/main"]).split(
+        /\s+/,
+      )[0],
+  );
   if (remoteMainCommit !== headCommit || runQuiet("git", ["rev-parse", "HEAD"]) !== headCommit) {
     throw new Error(
       `Release commit changed: origin/main is ${remoteMainCommit}, expected ${headCommit}.`,
     );
   }
 }
-verifyMain();
+await verifyMain();
 
 const repository = process.env.GITHUB_REPOSITORY || "ByteTrue/byspace";
 const waitMs = Number(process.env.RELEASE_CI_WAIT_MS ?? 45 * 60_000);
@@ -103,25 +100,21 @@ const noWait = !Number.isFinite(waitMs) || waitMs <= 0;
 // A run routed by path filters is not evidence about the commit it reports on. A docs-only or
 // version-only change goes green with go/app/browser/relay skipped, and that "success" was enough
 // to tag v0.25.0 — which then shipped a pairing flow no suite had ever run.
-function jobConclusions(runId) {
-  const out = runQuiet("gh", [
+async function ciJobs(runId) {
+  const out = await readGh([
     "api",
     `repos/${repository}/actions/runs/${runId}/jobs`,
     "--paginate",
-    "--jq",
-    '.jobs[] | {n: .name, c: (.conclusion // "")}',
+    "--slurp",
   ]);
-  const byJob = new Map();
-  for (const line of out.split(String.fromCharCode(10))) {
-    if (!line.trim()) continue;
-    const { n: name, c: conclusion } = JSON.parse(line);
-    byJob.set(name, [...(byJob.get(name) ?? []), conclusion || "unfinished"]);
-  }
-  return byJob;
+  const jobs = JSON.parse(out).flatMap((page) => page.jobs);
+  if (!jobs.length)
+    throw new Error(`No jobs returned for CI ${runId}; refusing to infer skipped jobs.`);
+  return jobConclusions(jobs);
 }
 
-function ciRunState(commit, event) {
-  const out = runQuiet("gh", [
+async function ciRunState(commit, event) {
+  const out = await readGh([
     "run",
     "list",
     "--repo",
@@ -139,7 +132,7 @@ function ciRunState(commit, event) {
     "--json",
     "databaseId,status,conclusion",
   ]);
-  const [first] = out ? JSON.parse(out) : [];
+  const [first] = JSON.parse(out);
   return {
     id: String(first?.databaseId ?? ""),
     status: String(first?.status ?? ""),
@@ -153,7 +146,7 @@ async function waitForCi(commit, event, label, previousId = "") {
   let lastReported = "";
   let runState = { id: "", status: "", conclusion: "" };
   while (Date.now() < deadline) {
-    runState = ciRunState(commit, event);
+    runState = await ciRunState(commit, event);
     if (runState.id && runState.status && runState.status !== lastReported) {
       lastReported = runState.status;
       console.log(`  CI ${runState.status}`);
@@ -171,20 +164,20 @@ async function waitForCi(commit, event, label, previousId = "") {
 
 const shortSha = headCommit.slice(0, 9);
 
-function ensureFullRun() {
-  const current = ciRunState(headCommit, "workflow_dispatch");
-  const jobs = current.conclusion === "success" ? jobConclusions(current.id) : null;
+async function ensureFullRun() {
+  const current = await ciRunState(headCommit, "workflow_dispatch");
+  const jobs = current.conclusion === "success" ? await ciJobs(current.id) : null;
   if (reuseFullRun(current, jobs)) {
     console.log(`  reusing CI dispatch ${current.id} on ${shortSha}`);
     return "";
   }
-  verifyMain();
+  await verifyMain();
   run("gh", ["workflow", "run", "CI", "--repo", repository, "--ref", branchRef]);
   return current.id;
 }
 
 if (noWait) {
-  ensureFullRun();
+  await ensureFullRun();
   throw new Error(
     `Full CI requested for ${headCommit}; rerun npm run release:push once that run is green.`,
   );
@@ -197,13 +190,13 @@ if (pushRun.conclusion !== "success") {
   );
 }
 
-const gate = releaseGateAction(pushRun, jobConclusions(pushRun.id));
-if (gate.action === "fail") {
+const gate = releaseGateAction(pushRun, await ciJobs(pushRun.id));
+if (gate.action === "fail" || gate.action === "wait") {
   throw new Error(`Push CI on ${headCommit} failed; refusing to tag.`);
 }
 if (gate.action === "dispatch") {
   console.log(`  push CI did not run the full set (${gate.detail}); checking for full CI`);
-  const previousId = ensureFullRun();
+  const previousId = await ensureFullRun();
   const dispatched = await waitForCi(
     headCommit,
     "workflow_dispatch",
@@ -215,7 +208,7 @@ if (gate.action === "dispatch") {
       `Full CI on ${headCommit} concluded ${dispatched.conclusion}; refusing to tag. Inspect the failed jobs before retrying release:push.`,
     );
   }
-  const { missing, failed } = verifyReleaseJobs(jobConclusions(dispatched.id));
+  const { missing, failed } = verifyReleaseJobs(await ciJobs(dispatched.id));
   if (missing.length > 0 || failed.length > 0) {
     const detail = [
       missing.length > 0 ? `did not run: ${missing.join(", ")}` : "",
@@ -232,9 +225,9 @@ if (gate.action === "dispatch") {
 }
 console.log(`  full CI green on ${shortSha}`);
 
-verifyMain();
+await verifyMain();
 if (!localTagCommit) run("git", ["tag", "-a", tag, headCommit, "-m", tag]);
-if (remoteTagCommit) {
+if (remoteCommit) {
   console.log(`Tag ${tag} already exists on origin`);
 } else {
   run("git", ["push", "origin", tag]);

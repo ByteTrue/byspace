@@ -106,6 +106,11 @@ function exposeGitHubContributorMentions(notes) {
   );
 }
 
+export function releaseNotesForTag(changelogText, tag) {
+  const entry = parseChangelog(changelogText).find((candidate) => candidate.tag === tag);
+  return entry ? exposeGitHubContributorMentions(entry.notes) : null;
+}
+
 export function syncReleaseNotes(argv = process.argv.slice(2), deps = {}) {
   const execFileSync = deps.execFileSync ?? nodeExecFileSync;
   const sleepSync =
@@ -116,20 +121,14 @@ export function syncReleaseNotes(argv = process.argv.slice(2), deps = {}) {
   const args = parseArgs(argv);
   const changelogPath = path.resolve("CHANGELOG.md");
   const changelogText = readFileSync(changelogPath, "utf8");
-  const entries = parseChangelog(changelogText);
-
-  const targetTag = args.tag ? normalizeReleaseTag(args.tag) : entries[0].tag;
+  const targetTag = args.tag ? normalizeReleaseTag(args.tag) : parseChangelog(changelogText)[0].tag;
   const releaseInfo = getReleaseInfoFromSourceTag(targetTag);
-  const targetEntry = entries.find((entry) => entry.tag === targetTag);
-
-  let notes = targetEntry?.notes ?? null;
+  const notes = releaseNotesForTag(changelogText, targetTag);
 
   if (!notes) {
     console.log(`No matching changelog section found for ${targetTag}. Skipping.`);
     return;
   }
-
-  notes = exposeGitHubContributorMentions(notes);
 
   const tempDir = mkdtempSync(path.join(tmpdir(), "byspace-release-notes-"));
   const notesPath = path.join(tempDir, `${targetTag}-notes.md`);

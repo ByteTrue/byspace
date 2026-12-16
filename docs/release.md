@@ -96,7 +96,7 @@ locally rather than pushed ahead of it. Pushing the work first to watch CI is
 fine, but it adds a second full run (about 13 minutes) because the version
 commit lands on top and needs its own.
 
-Tag pushes start three workflows: **Release Binaries**, **Deploy App**, and **Docker**.
+Tag pushes start **Release Binaries**, **Deploy App**, **Docker**, and **Release Notes Sync**.
 Stable `vX.Y.Z` tag pushes publish `ghcr.io/bytetrue/byspace:X.Y.Z` and
 `latest`; prerelease `vX.Y.Z-beta.N` tag pushes publish only the exact
 prerelease tag and never move `latest`.
@@ -165,27 +165,32 @@ A release is **in progress** after the tag push. Report it as **shipped** only
 after every applicable build, publication, asset, and deployment passes the
 completion checklist.
 
-Watch the tag to completion in the session that cut it. The tag push starts
-**Release Binaries**, **Docker**, **Deploy App**, and **Release Notes Sync**; poll
-their runs, then read the Release body and assets:
+From the repo root with the local tag available, watch the release in the session that cut it:
 
 ```sh
-gh run list --branch vX.Y.Z --limit 10   # the tag's runs and their conclusions
-gh run watch <run-id> --exit-status      # waits, non-zero exit when the run failed
-gh release view vX.Y.Z --json body,assets
+node scripts/verify-release.mjs vX.Y.Z --watch --gh
 ```
 
-Use a background task when the agent harness has one; otherwise run the loop in the
-foreground. Either way the release is shipped when that watch reports the checklist
-below, not when the tag lands.
+The command only reads public release data. Omit `--gh` to use anonymous GitHub requests
+(subject to a shared rate limit). Omit `--watch` for one check instead of waiting up to
+45 minutes for Actions. Run the watch in the background when possible. Progress goes to
+stderr. Save stdout as JSON for the release record; require exit zero and `verified: true`.
 
-The watch checks the release tag commit, all GitHub Actions runs for the release tag,
-the GitHub Release body and assets (including the container descriptor and its `.sha256`
-sibling), and the deployed web app.
+The report ties main CI and the four tag workflows to the tag commit. It compares the
+published notes with the tagged changelog, streams all six downloads through SHA-256,
+checks the container descriptor and its checksum against GHCR, and checks the channel's
+web bundle version and relay health. The frame-order and pairing evidence comes from
+Deploy App. A beta digest must differ from `latest`; proving that `latest` didn't move
+also requires comparing its digest with the pre-release value.
 
-`gh` calls fail intermittently on a bad connection (`EOF`, dropped TLS handshake) and
-the tag push itself can fail the same way. Retry the command; an API failure is not
-evidence about the release.
+For historical timing comparisons, use `--timings-only`. The live site and `latest` move
+on after the next release. This mode checks Actions and skips publication checks. Workflow
+spans use GitHub creation and update times, including waits and reruns. Job start offsets
+include dependencies, not just runner queue time. Parallel jobs overlap; don't sum them.
+
+If a read still fails after bounded network retries, rerun the verifier. If a push or
+workflow dispatch loses its response, inspect the remote ref or Actions first. The write
+may have succeeded. Never repeat a version bump to recover from a network error.
 
 ## Release notes on GitHub
 
@@ -383,7 +388,7 @@ Each beta entry records what its testers receive. Promotion produces the single 
 - [ ] Release preparation stayed local until the approved release command pushed the complete branch and tag
 - [ ] `release:beta:patch`, `release:beta:minor`, or `release:beta:next` completes successfully
 - [ ] Every GitHub Actions run for the complete release commit and tag is green
-- [ ] The GitHub prerelease has the changelog body and both assets with their `.sha256` siblings
+- [ ] The GitHub prerelease has the changelog body and all [published assets](#published-targets)
 - [ ] The GitHub prerelease is marked as a prerelease
 - [ ] Docker published the versioned beta image without moving `latest`
 - [ ] **Release Notes Sync** overwrote the prerelease body with the changelog entry
@@ -402,7 +407,7 @@ Each beta entry records what its testers receive. Promotion produces the single 
 - [ ] Release preparation stayed local until the approved release command pushed the complete branch and tag
 - [ ] `release:patch`, `release:minor`, or `release:promote` completes successfully
 - [ ] Every GitHub Actions run for the complete release commit and tag is green
-- [ ] The GitHub Release is published with the changelog body and both assets with their `.sha256` siblings
+- [ ] The GitHub Release is published with the changelog body and all [published assets](#published-targets)
 - [ ] Docker published both the versioned and `latest` images
 - [ ] **Deploy App** deployed the stable web build to `app.byspace.cc.cd`
 - [ ] **Release Notes Sync** overwrote the Release body with the changelog entry
