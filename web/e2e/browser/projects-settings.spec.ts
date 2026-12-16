@@ -281,6 +281,10 @@ test.describe("Projects settings", () => {
     await expectNoUncommittedSetupWarning(page);
     await editWorktreeSetup(page, updatedSetup);
     await clickSaveProjectSettings(page);
+    // Sonner pauses dismissal while the pointer is over the notification. The
+    // save button and the success toast can occupy the same spot in Chromium.
+    await page.mouse.move(0, 0);
+    await expect(page.getByTestId("app-toast-message")).toHaveText("Project saved");
     await expectProjectConfigSaved(editableProject);
     await expectUncommittedSetupWarning(page);
 
