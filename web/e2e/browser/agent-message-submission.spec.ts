@@ -809,7 +809,7 @@ test.describe("Agent message submission", () => {
     page,
   }, testInfo) => {
     const gate = await installDaemonWebSocketGate(page);
-    gate.holdNextServerMessage("get_providers_snapshot_response");
+    const catalogs = gate.deferServerReplies("get_providers_snapshot_response");
     gate.setServerMessageSuppressed("providers_snapshot_update", true);
     const workspace = await seedWorkspace({
       repoPrefix: `draft-provider-loading-${testInfo.workerIndex}-`,
@@ -817,7 +817,7 @@ test.describe("Agent message submission", () => {
     const prompt = "Send after the catalog is ready.";
     try {
       await openWorkspaceDraft(page, workspace.workspaceId);
-      await gate.waitForHeldServerMessage("get_providers_snapshot_response");
+      await expect.poll(catalogs.count).toBeGreaterThan(0);
       await fillComposerDraft(page, prompt);
       await composerLocator(page).press("Enter");
       await expect(
@@ -826,7 +826,7 @@ test.describe("Agent message submission", () => {
       await expect(page.getByText("No available providers on the selected host")).toHaveCount(0);
       await expectComposerDraft(page, prompt);
       gate.setServerMessageSuppressed("providers_snapshot_update", false);
-      gate.releaseHeldServerMessage("get_providers_snapshot_response");
+      catalogs.release();
       await selectModel(page, "one-minute-stream");
       await composerLocator(page).press("Enter");
       await expect(page.getByTestId("user-message").filter({ hasText: prompt })).toHaveCount(1);

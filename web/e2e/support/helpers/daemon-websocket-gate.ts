@@ -297,6 +297,7 @@ export async function installDaemonWebSocketGate(page: Page, pattern = daemonWsR
   let resolveHeldConnectionRequest: (() => void) | null = null;
   const pendingServerMessageHolds = new Map<string, PendingServerMessageHold>();
   const heldServerMessages: HeldServerMessage[] = [];
+  const deferredReplies = new Map<string, Array<() => void>>();
   const heldServerMessageWaiters = new Set<() => void>();
   const suppressedServerMessageTypes = new Set<string>();
   const suppressedAgentStreamEventTypes = new Set<string>();
@@ -390,6 +391,12 @@ export async function installDaemonWebSocketGate(page: Page, pattern = daemonWsR
     });
     if (blocked) {
       if (!suppressed) blocked.agentStreamFollowers.push(input.message);
+      return true;
+    }
+    const replies =
+      typeof input.parsed?.type === "string" ? deferredReplies.get(input.parsed.type) : undefined;
+    if (replies) {
+      replies.push(() => input.browser.send(input.message));
       return true;
     }
     const matchedHold = Array.from(pendingServerMessageHolds).find(([, hold]) =>
@@ -630,6 +637,18 @@ export async function installDaemonWebSocketGate(page: Page, pattern = daemonWsR
       heldConnectionRequest.server.send(heldConnectionRequest.message);
       heldConnectionRequest = null;
       heldConnectionRequestType = null;
+    },
+    // A workspace may request both home and project catalogs before the composer mounts.
+    deferServerReplies(type: string) {
+      const replies: Array<() => void> = [];
+      deferredReplies.set(type, replies);
+      return {
+        count: () => replies.length,
+        release() {
+          deferredReplies.delete(type);
+          for (const send of replies.splice(0)) send();
+        },
+      };
     },
     holdNextServerMessage(type: string): void {
       pendingServerMessageHolds.set(serverMessageKey(type), {
