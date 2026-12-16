@@ -3,7 +3,15 @@ export interface QuestionOption {
   description?: string;
 }
 
+interface QuestionCondition {
+  key: string;
+  op: "eq" | "neq";
+  value: string | boolean | number;
+}
+
 export interface QuestionFormQuestion {
+  when?: QuestionCondition[];
+  externalUrl?: string;
   id?: string;
   question: string;
   header: string;
@@ -23,6 +31,59 @@ function readOptionalString(record: Record<string, unknown>, key: string): strin
   return typeof value === "string" ? value : undefined;
 }
 
+function isCondition(value: unknown): value is QuestionCondition {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "key" in value &&
+    typeof value.key === "string" &&
+    "op" in value &&
+    (value.op === "eq" || value.op === "neq") &&
+    "value" in value &&
+    (typeof value.value === "string" ||
+      typeof value.value === "number" ||
+      typeof value.value === "boolean")
+  );
+}
+
+// An empty URL keeps unsafe steps dismissible without rendering a link or an answer.
+function safeExternalUrl(value: unknown): string {
+  if (
+    typeof value !== "string" ||
+    !/^https?:\/\//i.test(value) ||
+    /[\s\\]/.test(value) ||
+    !URL.canParse(value)
+  )
+    return "";
+  const url = new URL(value);
+  if (
+    url.username ||
+    url.password ||
+    (url.protocol !== "https:" && !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname))
+  )
+    return "";
+  return url.href;
+}
+
+function isWhen(value: unknown): value is QuestionCondition[] | undefined {
+  return value === undefined || (Array.isArray(value) && value.every(isCondition));
+}
+
+function parseOptions(raw: unknown): QuestionOption[] | null {
+  if (!Array.isArray(raw)) return null;
+  const options: QuestionOption[] = [];
+  for (const opt of raw as unknown[]) {
+    if (typeof opt !== "object" || opt === null) return null;
+    const o = opt as Record<string, unknown>;
+    if (typeof o.label !== "string") return null;
+    options.push({
+      label: o.label,
+      description: typeof o.description === "string" ? o.description : undefined,
+    });
+  }
+  return options;
+}
+
 export function parseQuestionFormQuestions(input: unknown): QuestionFormQuestion[] | null {
   if (
     typeof input !== "object" ||
@@ -38,25 +99,22 @@ export function parseQuestionFormQuestions(input: unknown): QuestionFormQuestion
     if (typeof item !== "object" || item === null) return null;
     const q = item as Record<string, unknown>;
     if (typeof q.question !== "string" || typeof q.header !== "string") return null;
-    if (!Array.isArray(q.options)) return null;
-    const options: QuestionOption[] = [];
-    for (const opt of q.options as unknown[]) {
-      if (typeof opt !== "object" || opt === null) return null;
-      const o = opt as Record<string, unknown>;
-      if (typeof o.label !== "string") return null;
-      options.push({
-        label: o.label,
-        description: typeof o.description === "string" ? o.description : undefined,
-      });
-    }
+    const options = parseOptions(q.options);
+    if (!options) return null;
+    const when: unknown = q.when;
+    if (!isWhen(when)) return null;
+    const externalUrl = "externalUrl" in q ? safeExternalUrl(q.externalUrl) : undefined;
+    const externalOptions = externalUrl ? [{ label: "true" }] : [];
     questions.push({
+      when,
+      externalUrl,
       id: readOptionalString(q, "id"),
       question: q.question,
       header: q.header,
-      options,
-      multiSelect: q.multiSelect === true,
-      allowOther: q.allowOther === true || q.isOther === true,
-      allowEmpty: q.allowEmpty === true,
+      options: externalUrl === undefined ? options : externalOptions,
+      multiSelect: externalUrl === undefined && q.multiSelect === true,
+      allowOther: externalUrl === undefined && (q.allowOther === true || q.isOther === true),
+      allowEmpty: externalUrl === undefined && q.allowEmpty === true,
       placeholder: readOptionalString(q, "placeholder"),
       dismissLabel: readOptionalString(q, "dismissLabel"),
     });
@@ -65,7 +123,35 @@ export function parseQuestionFormQuestions(input: unknown): QuestionFormQuestion
 }
 
 export function questionShowsTextInput(question: QuestionFormQuestion): boolean {
-  return question.options.length === 0 || question.allowOther;
+  return (
+    question.externalUrl === undefined && (question.options.length === 0 || question.allowOther)
+  );
+}
+
+export type BranchAnswers = ReadonlyMap<string, readonly string[]>;
+
+// Evaluate in form order. Hidden controls never supply an answer to a later
+// condition, even when a user goes back and changes an earlier selection.
+export function visibleQuestions(
+  questions: QuestionFormQuestion[],
+  answers: BranchAnswers,
+): QuestionFormQuestion[] {
+  const active = new Map<string, readonly string[]>();
+  return questions.filter((question) => {
+    const visible =
+      question.when?.every(({ key, op, value }) => {
+        const values = active.get(key);
+        if (!values?.length) return false;
+        const matches =
+          typeof value === "number" ? Number(values[0]) === value : values.includes(String(value));
+        return op === "eq" ? matches : !matches;
+      }) ?? true;
+    if (visible && question.id) {
+      const selected = answers.get(question.id);
+      if (selected) active.set(question.id, selected);
+    }
+    return visible;
+  });
 }
 
 export function isQuestionAnswered(

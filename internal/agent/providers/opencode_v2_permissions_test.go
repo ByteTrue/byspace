@@ -64,6 +64,53 @@ func TestOpenCodeV2NativeForm(t *testing.T) {
 	}
 }
 
+func TestOpenCodeV2ConditionalExternalForm(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		if r.Method != "POST" || r.URL.Path != "/api/session/session-1/form/frm_link/reply" || string(b) != `{"answer":{"check":true,"count":2,"plan":"team","publish":false,"tools":["git"]}}` {
+			t.Errorf("unexpected reply: %s %s %s", r.Method, r.URL.Path, b)
+		}
+		w.WriteHeader(204)
+	}))
+	defer server.Close()
+	s := newOpenCodeEventFixture()
+	s.version, s.baseURL, s.httpClient = 2, server.URL, server.Client()
+	var form map[string]any
+	if err := json.Unmarshal([]byte(`{"id":"frm_link","sessionID":"session-1","title":"Setup","fields":[
+ {"key":"plan","type":"string","options":[{"label":"Group","value":"team"}]},
+ {"key":"publish","type":"boolean","when":[{"key":"plan","op":"eq","value":"team"}]},
+ {"key":"count","type":"integer"},
+ {"key":"tools","type":"multiselect","options":[{"label":"Git","value":"git"}]},
+ {"key":"note","type":"string","required":true,"when":[{"key":"tools","op":"eq","value":"git"},{"key":"publish","op":"eq","value":false},{"key":"count","op":"neq","value":2}]},
+ {"key":"reason","type":"string","required":true,"when":[{"key":"note","op":"neq","value":"none"}]},
+ {"key":"check","type":"external","title":"Check","url":"https://example.test/step"}] }`), &form); err != nil {
+		t.Fatal(err)
+	}
+	s.handleOpenCodeEvent(map[string]any{"type": "form.created", "data": map[string]any{"form": form}})
+	card := s.PendingPermissions()[0]
+	questions := card["input"].(map[string]any)["questions"].([]any)
+	if len(questions) != 7 || questions[6].(map[string]any)["externalUrl"] != "https://example.test/step" || questions[1].(map[string]any)["when"] == nil {
+		t.Fatal(questions)
+	}
+	answers := map[string]any{"plan": "Group", "publish": "false", "count": "3", "tools": "Git", "check": "true"}
+	reply := func() error {
+		return s.RespondToPermission("frm_link", map[string]any{"behavior": "allow", "updatedInput": map[string]any{"answers": answers}})
+	}
+	if reply() == nil {
+		t.Fatal("accepted missing active field")
+	}
+	answers["count"] = "2"
+	answers["note"] = "stale"
+	answers["check"] = "false"
+	if reply() == nil {
+		t.Fatal("accepted negative acknowledgment")
+	}
+	answers["check"] = "true"
+	if err := reply(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestOpenCodeV2ReconnectApprovals(t *testing.T) {
 	var streams atomic.Int32
 	first := make(chan struct{})

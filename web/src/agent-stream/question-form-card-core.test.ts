@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import {
+  visibleQuestions,
   areQuestionsAnswered,
   buildQuestionFormAnswers,
   parseQuestionFormQuestions,
@@ -9,6 +10,37 @@ import {
 } from "./question-form-card-core";
 
 describe("question form card core", () => {
+  test("requires every condition, including a present answer for neq", () => {
+    const base = { header: "Field", question: "Field?", options: [] };
+    const questions = parseQuestionFormQuestions({
+      questions: [
+        { ...base, id: "n" },
+        { ...base, id: "ok" },
+        { ...base, id: "tools", multiSelect: true },
+        {
+          ...base,
+          id: "more",
+          when: [
+            { key: "n", op: "eq", value: 2 },
+            { key: "ok", op: "eq", value: false },
+            { key: "tools", op: "neq", value: "Other" },
+            { key: "tools", op: "eq", value: "A, B" },
+          ],
+        },
+      ],
+    });
+    if (!questions) throw new Error("invalid questions");
+    const answers = new Map([
+      ["n", ["2.0"]],
+      ["ok", ["false"]],
+      ["tools", ["A, B", "Git"]],
+    ]);
+    expect(visibleQuestions(questions, answers)).toHaveLength(4);
+    answers.set("tools", ["A, B", "Other"]);
+    expect(visibleQuestions(questions, answers)).toHaveLength(3);
+    answers.delete("tools");
+    expect(visibleQuestions(questions, answers)).toHaveLength(3);
+  });
   test("lets an ACP form omit an optional choice without inventing an answer", () => {
     const questions = parseQuestionFormQuestions({
       questions: [

@@ -366,6 +366,8 @@ export const zhCN: TranslationResources = {
     question: {
       skip: "跳过",
       decline: "拒绝",
+      externalConfirmed: "我已完成此步骤",
+      externalBlocked: "此链接不安全，无法打开。",
       optional: "可选",
       submit: "提交",
       next: "下一步",

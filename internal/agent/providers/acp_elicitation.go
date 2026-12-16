@@ -16,20 +16,33 @@ type acpForm map[string]acpField
 type acpField struct {
 	schema   map[string]any
 	required bool
+	external bool
 	values   map[string]string
 }
 
 func (s *ACPSession) handleElicitation(rpcID any, params map[string]any) {
 	message, _ := params["message"].(string)
-	schema, _ := params["requestedSchema"].(map[string]any)
-	form, questions := acpFormQuestions(schema, message)
+	var form acpForm
+	var questions []map[string]any
+	switch params["mode"] {
+	case "form":
+		schema, _ := params["requestedSchema"].(map[string]any)
+		form, questions = acpFormQuestions(schema, message)
+	case "url":
+		id, _ := params["elicitationId"].(string)
+		link, _ := params["url"].(string)
+		if id != "" && safeQuestionURL(link) {
+			form = acpForm{id: {external: true, required: true}}
+			questions = []map[string]any{externalQuestion(id, message, message, link)}
+		}
+	}
 	s.mu.Lock()
 	sid, interactive := s.sessionID, len(s.eventSubscribers) > 0
 	s.mu.Unlock()
 	requestScope := params["requestId"] != nil && params["sessionId"] == nil && params["toolCallId"] == nil
 	sessionScope := sid != "" && params["sessionId"] == sid && params["requestId"] == nil
-	if params["mode"] != "form" || message == "" || form == nil || (!requestScope && !sessionScope) {
-		_ = s.sendJSON(map[string]any{"jsonrpc": "2.0", "id": rpcID, "error": map[string]any{"code": -32602, "message": "Unsupported ACP elicitation form"}})
+	if message == "" || form == nil || (!requestScope && !sessionScope) {
+		_ = s.sendJSON(map[string]any{"jsonrpc": "2.0", "id": rpcID, "error": map[string]any{"code": -32602, "message": "Unsupported ACP elicitation"}})
 		return
 	}
 	// Request-scoped interactions run outside a session. There is no
@@ -167,6 +180,13 @@ func (form acpForm) result(resp map[string]any) (map[string]any, error) {
 	answers, _ := updated["answers"].(map[string]any)
 	content := map[string]any{}
 	for key, field := range form {
+		if field.external {
+			if answers[key] != "true" && answers[key] != true {
+				return nil, fmt.Errorf("ACP URL requires acknowledgment")
+			}
+			// URL mode has no requested schema or response content.
+			return map[string]any{"action": "accept"}, nil
+		}
 		answer, ok := answers[key].(string)
 		if !field.required && (answers[key] == nil || (ok && answer == "")) {
 			continue
