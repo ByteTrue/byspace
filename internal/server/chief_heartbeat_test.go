@@ -23,6 +23,11 @@ import (
 // provider account and durable session tree both live under the test directory.
 func newHeartbeatPi(t *testing.T, respond func(history, last string) string) *Server {
 	t.Helper()
+	return newHeartbeatPiWithFinish(t, func(history, last string) (string, string) { return respond(history, last), "stop" })
+}
+
+func newHeartbeatPiWithFinish(t *testing.T, respond func(history, last string) (string, string)) *Server {
+	t.Helper()
 	cli := os.Getenv("BYSPACE_TEST_PI_CLI")
 	if cli == "" {
 		t.Skip("set BYSPACE_TEST_PI_CLI to Pi's dist/cli.js")
@@ -53,7 +58,7 @@ func newHeartbeatPi(t *testing.T, respond func(history, last string) string) *Se
 				history = append(history, string(m.Content))
 			}
 		}
-		reply := respond(strings.Join(history, "\n"), string(req.Messages[len(req.Messages)-1].Content))
+		reply, finish := respond(strings.Join(history, "\n"), string(req.Messages[len(req.Messages)-1].Content))
 		if reply == "" {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusBadRequest)
@@ -62,11 +67,11 @@ func newHeartbeatPi(t *testing.T, respond func(history, last string) string) *Se
 		}
 		body, _ := json.Marshal(reply)
 		w.Header().Set("Content-Type", "text/event-stream")
-		fmt.Fprintf(w, `data: {"id":"test","object":"chat.completion.chunk","model":"local","choices":[{"index":0,"delta":{"role":"assistant","content":%s},"finish_reason":"stop"}]}
+		fmt.Fprintf(w, `data: {"id":"test","object":"chat.completion.chunk","model":"local","choices":[{"index":0,"delta":{"role":"assistant","content":%s},"finish_reason":%q}]}
 
 data: [DONE]
 
-`, body)
+`, body, finish)
 	}))
 	t.Cleanup(model.Close)
 	models := fmt.Sprintf(`{"providers":{"loopback":{"baseUrl":"%s/v1","api":"openai-completions","apiKey":"local-only","models":[{"id":"local","name":"local"}]}}}`, model.URL)
@@ -141,6 +146,55 @@ func TestChiefCronPiDelivery(t *testing.T) {
 			t.Fatalf("missing %q", want)
 		}
 	}
+}
+
+func TestChiefHeartbeatPiTruncation(t *testing.T) {
+	type run struct{ check, evaluation string }
+	var stage atomic.Int32
+	runs := []run{{"stop", "length"}, {"length", "stop"}, {"length", "length"}, {"stop", "stop"}}
+	var checks, evaluations atomic.Int32
+	srv := newHeartbeatPiWithFinish(t, func(_, last string) (string, string) {
+		i := stage.Load()
+		if strings.Contains(last, "Response:") {
+			evaluations.Add(1)
+			return "NOTIFY", runs[i].evaluation
+		}
+		checks.Add(1)
+		return fmt.Sprintf("result-%d", i), runs[i].check
+	})
+	replies := observeChiefDelivery(t, srv)
+	var want []string
+	for i, run := range runs {
+		stage.Store(int32(i))
+		err := srv.chief.heartbeat.Trigger()
+		switch {
+		case run.check == "length":
+			if err == nil || !strings.Contains(err.Error(), "length") || strings.Contains(err.Error(), "result-") {
+				t.Errorf("run %d: expected truncation error without partial output, got %v", i, err)
+			} else {
+				want = append(want, "❌ Error: "+err.Error())
+			}
+		case err != nil:
+			t.Errorf("run %d: %v", i, err)
+		case run.evaluation == "stop":
+			want = append(want, "result-3")
+		}
+		var got []string
+		for len(replies) > 0 {
+			got = append(got, <-replies)
+		}
+		if run.check == "stop" && run.evaluation == "length" {
+			if len(got) != 0 {
+				t.Errorf("truncated decision delivered %q", got)
+			}
+		} else if len(got) != 1 || len(want) == 0 || got[0] != "10/0: "+want[len(want)-1] {
+			t.Errorf("run %d: deliveries = %q", i, got)
+		}
+	}
+	if checks.Load() != 4 || evaluations.Load() != 2 {
+		t.Errorf("checks = %d evaluations = %d, want 4 and 2", checks.Load(), evaluations.Load())
+	}
+	checkHeartbeatHistory(t, srv, want...)
 }
 
 func TestChiefHeartbeatPiExecutionFailure(t *testing.T) {

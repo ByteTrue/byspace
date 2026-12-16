@@ -3981,7 +3981,8 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 		evType, _ := ev["type"].(string)
 		nowStr := time.Now().UTC().Format(time.RFC3339Nano)
 
-		isPi := rec.Provider == "pi" || rec.Provider == ""
+		// Custom Pi providers also emit raw agent_end before the settled BySpace event.
+		_, isPi := sess.(*pi.Session)
 
 		switch evType {
 		case "byspace_turn_started":
