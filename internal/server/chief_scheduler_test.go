@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	agentlabels "github.com/ByteTrue/byspace/internal/agent/labels"
@@ -23,6 +24,40 @@ type chiefPromptSignalSession struct {
 func (s *chiefPromptSignalSession) Prompt(context.Context, string, []sdk.ImageContent) error {
 	close(s.prompted)
 	return nil
+}
+
+func TestChiefCronExpiredTargetStaysFailedAfterRestart(t *testing.T) {
+	srv := newTestServer(t, t.TempDir())
+	dir := t.TempDir()
+	jobs, err := chief.NewCronStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		if err := jobs.Add(&chief.CronJob{ID: "expired", SessionKey: "telegram:missing", RunAt: time.Now().Add(-time.Minute).Format(time.RFC3339), Enabled: true, Prompt: "Check deployment"}); err != nil {
+			t.Fatal(err)
+		}
+		var failedAt time.Time
+		for i := 0; i < 2; i++ {
+			recovered, err := chief.NewCronStore(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			scheduler := chief.NewCronScheduler(recovered, srv.chief.runCronJob, time.UTC)
+			scheduler.Start()
+			time.Sleep(time.Second)
+			synctest.Wait()
+			scheduler.Stop()
+			stored := recovered.List()
+			if len(stored) != 1 || stored[0].Enabled || stored[0].LastRun.IsZero() || !strings.Contains(stored[0].LastError, "telegram:missing") {
+				t.Fatalf("invalid target should leave one disabled failure: %+v", stored)
+			}
+			if i == 1 && !failedAt.Equal(stored[0].LastRun) {
+				t.Fatal("already failed reminder ran again")
+			}
+			failedAt = stored[0].LastRun
+		}
+	})
 }
 
 func TestChiefCronUsesExactSessionKeyWithoutMutatingMain(t *testing.T) {

@@ -251,4 +251,22 @@ func TestChiefHeartbeatPiDeliversOnlyApprovedResult(t *testing.T) {
 	if item := entryItem(t, entries[0]); item["type"] != "assistant_message" || item["text"] != update {
 		t.Errorf("first visible item: %v", item)
 	}
+	home := srv.homeDir
+	if err := srv.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := New(Options{HomeDir: home, Version: "test", PiCommand: "node"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	sink = &recordingSink{}
+	reopened.handleFetchAgentTimeline(context.Background(), sink, request(t, map[string]any{"requestId": "reopen", "agentId": main.ID}))
+	entries, _ = responsePayload(t, sink)["entries"].([]any)
+	if len(entries) == 0 {
+		t.Fatal("no persisted timeline")
+	}
+	if item := entryItem(t, entries[0]); item["type"] != "assistant_message" || item["text"] != update {
+		t.Errorf("first persisted item: %v", item)
+	}
 }
