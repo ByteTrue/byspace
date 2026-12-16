@@ -86,6 +86,7 @@ function fullRun() {
     "lint",
     "typecheck",
     "go-tests",
+    ...[1, 2].map((i) => "go-tests (linux-server-" + i + ")"),
     "go-tests (race)",
     ...[1, 2, 3].map((i) => "go-tests (race-server-" + i + ")"),
     "go-tests (macOS)",

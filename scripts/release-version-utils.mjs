@@ -212,6 +212,7 @@ const requiredJobs = [
   "lint",
   "typecheck",
   "go-tests",
+  ...[1, 2].map((shard) => `go-tests (linux-server-${shard})`),
   "go-tests (race)",
   ...[1, 2, 3].map((shard) => `go-tests (race-server-${shard})`),
   "go-tests (macOS)",

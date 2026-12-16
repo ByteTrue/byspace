@@ -213,8 +213,12 @@ jobs:
         # we tested against rather than on whatever upstream published this morning.
         run: node scripts/npm-retry.mjs install -g @anthropic-ai/claude-code opencode-ai@1.19.4
 
-      - name: Run Go tests
-        run: go test ./...
+      - name: Run Go tests outside the server package
+        run: |
+          # Only the exact server package is partitioned. Keep subpackages and the root.
+          packages=$(go list ./...)
+          other=$(grep -vxF 'github.com/ByteTrue/byspace/internal/server' <<< "$packages")
+          go test $other
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
@@ -233,6 +237,49 @@ jobs:
       # the failure would otherwise only show up on the next wrangler deploy.
       - name: Compile the relay Worker
         run: GOOS=js GOARCH=wasm go build -o /dev/null ./workers/relay/
+
+  go-tests-linux-server:
+    name: go-tests (linux-server-${{ matrix.shard }})
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.outputs.full != 'false' || needs.changes.outputs.go != 'false') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22.23.4"
+          cache: "npm"
+      - name: Select project npm
+        run: node scripts/project-npm.mjs --setup-ci
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+
+      - name: Install dependencies
+        run: node scripts/npm-retry.mjs ci
+
+      - name: Install agent CLIs for provider tests
+        # Pinned, like codex below. `opencode-ai` ships per-platform binaries as separate
+        # packages, and the registry has served a release whose platform package was still 404 —
+        # which failed this step for every job at once. A pinned version makes CI depend on what
+        # we tested against rather than on whatever upstream published this morning.
+        run: node scripts/npm-retry.mjs install -g @anthropic-ai/claude-code opencode-ai@1.19.4
+
+      - name: Run Linux server tests
+        run: node scripts/go-server-shard.mjs ${{ matrix.shard }} ${{ strategy.job-total }}
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
 
   # A plain run fails only when a test happens to interleave the two goroutines that share a
   # managedPi record.

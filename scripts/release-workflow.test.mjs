@@ -70,6 +70,19 @@ test("all browser jobs verify the shared inventory and only one runs relay deplo
   assert.equal(ci.match(/--project=relay-deployment/g).length, 1);
 });
 
+test("Linux keeps non-server tests and runs each server partition without race instrumentation", () => {
+  const normal = ci.slice(ci.indexOf("  go-tests:\n"), ci.indexOf("  go-tests-race:\n"));
+  assert.ok(normal.includes("packages=$(go list ./...)"));
+  assert.ok(normal.includes("grep -vxF 'github.com/ByteTrue/byspace/internal/server'"));
+  assert.ok(normal.includes("go test $other"));
+  assert.ok(
+    normal.includes(
+      "node scripts/go-server-shard.mjs ${{ matrix.shard }} ${{ strategy.job-total }}\n",
+    ),
+  );
+  assert.equal(normal.match(/Install agent CLIs for provider tests/g)?.length, 2);
+});
+
 test("the release gate requires every job and shard declared by CI", () => {
   const names = releaseJobNames(ci);
   const results = new Map(names.map((name) => [name, ["success"]]));
