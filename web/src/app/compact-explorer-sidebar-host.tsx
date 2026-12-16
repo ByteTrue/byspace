@@ -85,9 +85,21 @@ export function CompactExplorerSidebarHost({
   const active = enabled && parseHostWorkspaceRouteFromPathname(pathname) ? model : null;
   useCompactPanelSwipe(active);
   const key = active?.persistenceKey;
-  const [preview, setPreview] = useState<CompactPreviewTarget | null>(null);
-  useEffect(() => setPreview(null), [key]);
-  const context = useMemo(() => (key ? { key, preview, setPreview } : null), [key, preview]);
+  const [current, setCurrent] = useState<{ key: string; target: CompactPreviewTarget } | null>(
+    null,
+  );
+  // Discard the old target before children can mount it under a different workspace.
+  if (current && current.key !== key) setCurrent(null);
+  const setPreview = useCallback(
+    (target: CompactPreviewTarget | null) => {
+      setCurrent(key && target ? { key, target } : null);
+    },
+    [key],
+  );
+  const context = useMemo(
+    () => (key ? { key, preview: current?.target ?? null, setPreview } : null),
+    [key, current, setPreview],
+  );
   const handleOpenFile = useCallback(
     (filePath: string) => {
       const location = normalizeWorkspaceFileLocation({ path: filePath });
@@ -95,7 +107,7 @@ export function CompactExplorerSidebarHost({
       showMobileAgent();
       setPreview(createWorkspaceFileTabTarget(location));
     },
-    [showMobileAgent],
+    [showMobileAgent, setPreview],
   );
 
   return (
