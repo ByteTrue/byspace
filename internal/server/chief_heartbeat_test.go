@@ -1,0 +1,254 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/ByteTrue/byspace/internal/chief"
+	"github.com/ByteTrue/byspace/internal/store"
+)
+
+// Run the actual Pi RPC client against a loopback chat-completions model. The
+// provider account and durable session tree both live under the test directory.
+func newHeartbeatPi(t *testing.T, respond func(history, last string) string) *Server {
+	t.Helper()
+	cli := os.Getenv("BYSPACE_TEST_PI_CLI")
+	if cli == "" {
+		t.Skip("set BYSPACE_TEST_PI_CLI to Pi's dist/cli.js")
+	}
+	dir := t.TempDir()
+	t.Setenv("PI_CODING_AGENT_DIR", dir)
+	t.Setenv("PI_OFFLINE", "1")
+	t.Setenv("BYSPACE_PI_EXTENSION_PATH", "")
+	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "")
+	t.Setenv("BYSPACE_HOME", filepath.Join(dir, "home"))
+	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Messages []struct {
+				Role    string
+				Content json.RawMessage
+			}
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.Messages) == 0 {
+			t.Errorf("model input: %v", err)
+			http.Error(w, "bad request", 400)
+			return
+		}
+		var history []string
+		for _, m := range req.Messages {
+			if m.Role != "system" && m.Role != "developer" {
+				history = append(history, string(m.Content))
+			}
+		}
+		reply := respond(strings.Join(history, "\n"), string(req.Messages[len(req.Messages)-1].Content))
+		if reply == "" {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			fmt.Fprint(w, `{"error":{"message":"deployment unavailable","type":"invalid_request_error"}}`)
+			return
+		}
+		body, _ := json.Marshal(reply)
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprintf(w, `data: {"id":"test","object":"chat.completion.chunk","model":"local","choices":[{"index":0,"delta":{"role":"assistant","content":%s},"finish_reason":"stop"}]}
+
+data: [DONE]
+
+`, body)
+	}))
+	t.Cleanup(model.Close)
+	models := fmt.Sprintf(`{"providers":{"loopback":{"baseUrl":"%s/v1","api":"openai-completions","apiKey":"local-only","models":[{"id":"local","name":"local"}]}}}`, model.URL)
+	if err := os.WriteFile(filepath.Join(dir, "models.json"), []byte(models), 0600); err != nil {
+		t.Fatal(err)
+	}
+	home := filepath.Join(dir, "home")
+	_, err := store.New(home).SaveDaemonConfigChecked(map[string]any{
+		"providers": map[string]any{"pi": map[string]any{"command": []string{"node", cli, "--no-extensions"}}},
+		"chief":     map[string]any{"provider": "pi", "model": "loopback/local"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, err := New(Options{HomeDir: home, Version: "test", PiCommand: "node"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = srv.Close() })
+	if err := os.WriteFile(filepath.Join(srv.chief.workspaceDir(), "HEARTBEAT.md"), []byte("## Active Tasks\n- Check deployment"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return srv
+}
+
+type chiefDelivery struct {
+	*chief.TelegramPlatform
+	replies chan string
+}
+
+func (d *chiefDelivery) Reply(_ context.Context, rc chief.TelegramReplyContext, text string) error {
+	d.replies <- fmt.Sprintf("%d/%d: %s", rc.ChatID, rc.ThreadID, text)
+	return nil
+}
+
+func observeChiefDelivery(t *testing.T, srv *Server) <-chan string {
+	t.Helper()
+	b := srv.chief
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.cfg.Telegram.Enabled = true
+	b.cfg.Telegram.DefaultSessionKey = "telegram:10"
+	d := &chiefDelivery{TelegramPlatform: b.telegram.(*chief.TelegramPlatform), replies: make(chan string, 8)}
+	b.telegram = d
+	return d.replies
+}
+
+func TestChiefCronPiDelivery(t *testing.T) {
+	srv := newHeartbeatPi(t, func(_, last string) string {
+		if strings.Contains(last, "literal") {
+			return "HEARTBEAT_OK"
+		}
+		return "Deployment unchanged."
+	})
+	delivers := observeChiefDelivery(t, srv)
+	const key = "telegram:42:topic:7"
+	if _, err := srv.chief.createSideAgent(key, "Deployment"); err != nil {
+		t.Fatal(err)
+	}
+	for _, job := range []chief.CronJob{{SessionKey: key, Prompt: "Check deployment"}, {SessionKey: key, Prompt: "Check deployment", Mute: true}, {SessionKey: key, Prompt: "Check deployment"}, {SessionKey: key, Prompt: "literal"}} {
+		if err := srv.chief.runCronJob(&job); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, want := range []string{"42/7: Deployment unchanged.", "42/7: Deployment unchanged.", "42/7: HEARTBEAT_OK"} {
+		select {
+		case got := <-delivers:
+			if got != want {
+				t.Errorf("got %q want %q", got, want)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("missing %q", want)
+		}
+	}
+}
+
+func TestChiefHeartbeatPiExecutionFailure(t *testing.T) {
+	srv := newHeartbeatPi(t, func(_, _ string) string { return "" })
+	replies := observeChiefDelivery(t, srv)
+	err := srv.chief.heartbeat.Trigger()
+	if err == nil || !strings.Contains(err.Error(), "deployment unavailable") {
+		t.Fatalf("execution failure = %v", err)
+	}
+	select {
+	case reply := <-replies:
+		if !strings.Contains(reply, "deployment unavailable") {
+			t.Errorf("failure notice = %q", reply)
+		}
+	default:
+		t.Fatal("missing execution failure notice")
+	}
+}
+
+func TestChiefHeartbeatPiIsolated(t *testing.T) {
+	const unchanged = "Deployment unchanged."
+	var evaluate atomic.Int32
+	srv := newHeartbeatPi(t, func(history, last string) string {
+		switch {
+		case strings.Contains(last, "Check deployment"):
+			if strings.Contains(history, "main-only note") {
+				t.Error("internal check received main conversation")
+			}
+			if strings.Contains(last, unchanged) {
+				if evaluate.Add(1) == 1 {
+					return "SUPPRESS"
+				}
+				return ""
+			}
+			return unchanged
+		case strings.Contains(last, "check replay"):
+			if !strings.Contains(history, "main-only note") || strings.Contains(history, "Check deployment") || strings.Contains(history, unchanged) {
+				t.Errorf("main replay: %s", history)
+			}
+		}
+		return "ack"
+	})
+	remind := func(prompt string) {
+		t.Helper()
+		if err := srv.chief.runCronJob(&chief.CronJob{SessionKey: "main", Prompt: prompt}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	replies := observeChiefDelivery(t, srv)
+	remind("main-only note")
+	if err := srv.chief.heartbeat.Trigger(); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.chief.heartbeat.Trigger(); err != nil {
+		t.Fatal(err)
+	}
+	if evaluate.Load() != 2 {
+		t.Error("missing evaluation")
+	}
+	remind("check replay")
+	for i := 0; i < 2; i++ {
+		select {
+		case reply := <-replies:
+			if reply != "10/0: ack" {
+				t.Errorf("unexpected reply: %q", reply)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("missing scheduled reply")
+		}
+	}
+}
+
+func TestChiefHeartbeatPiDeliversOnlyApprovedResult(t *testing.T) {
+	const update = "Deployment ready."
+	var replayed atomic.Bool
+	srv := newHeartbeatPi(t, func(history, last string) string {
+		switch {
+		case strings.Contains(last, "Check deployment"):
+			if strings.Contains(last, update) {
+				return "NOTIFY"
+			}
+			return update
+		case strings.Contains(last, "check replay"):
+			if !strings.Contains(history, update) || strings.Contains(history, "Check deployment") || strings.Contains(history, "NOTIFY") {
+				t.Errorf("main replay: %s", history)
+			}
+			replayed.Store(true)
+		default:
+			t.Errorf("unexpected extra model turn: %s", last)
+		}
+		return "ack"
+	})
+	if err := srv.chief.heartbeat.Trigger(); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.chief.runCronJob(&chief.CronJob{SessionKey: "main", Prompt: "check replay"}); err != nil {
+		t.Fatal(err)
+	}
+	if !replayed.Load() {
+		t.Fatal("no main session replay")
+	}
+	main, err := srv.chief.EnsureMainAgent()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sink := &recordingSink{}
+	srv.handleFetchAgentTimeline(context.Background(), sink, request(t, map[string]any{"requestId": "heartbeat", "agentId": main.ID}))
+	entries, _ := responsePayload(t, sink)["entries"].([]any)
+	if len(entries) == 0 {
+		t.Fatal("no timeline")
+	}
+	if item := entryItem(t, entries[0]); item["type"] != "assistant_message" || item["text"] != update {
+		t.Errorf("first visible item: %v", item)
+	}
+}

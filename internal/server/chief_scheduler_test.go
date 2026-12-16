@@ -109,9 +109,6 @@ func TestChiefAutomaticPromptsWaitForTurnCompletion(t *testing.T) {
 		"cron": func(bridge *chiefBridge) error {
 			return bridge.runCronJob(&chief.CronJob{Description: "check", SessionKey: "main", Prompt: "run cron", Mute: true})
 		},
-		"heartbeat": func(bridge *chiefBridge) error {
-			return bridge.runHeartbeatPrompt("run heartbeat")
-		},
 	}
 	for name, run := range tests {
 		t.Run(name, func(t *testing.T) {

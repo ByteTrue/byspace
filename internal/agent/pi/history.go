@@ -334,11 +334,14 @@ func LoadTimelineFromJSONL(filePath string) ([]TimelineEntry, error) {
 		if err := json.Unmarshal([]byte(line), &rec); err != nil {
 			continue
 		}
+		rowID, _ := rec["id"].(string)
+		ts, _ := rec["timestamp"].(string)
+		if rec["type"] == "custom_message" && rec["customType"] == "byspace-notification" {
+			appendEntry(ts, TimelineItem{Type: "assistant_message", Text: customMessageText(rec["content"]), MessageID: rowID})
+		}
 		if rec["type"] != "message" {
 			continue
 		}
-		rowID, _ := rec["id"].(string)
-		ts, _ := rec["timestamp"].(string)
 		msg, ok := rec["message"].(map[string]any)
 		if !ok {
 			continue

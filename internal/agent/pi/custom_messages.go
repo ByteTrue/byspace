@@ -1,9 +1,22 @@
 package pi
 
 import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"strings"
 )
+
+// Notify records the already approved message in Pi's session without prompting the model.
+func (s *Session) Notify(ctx context.Context, text string) error {
+	payload, err := json.Marshal(map[string]string{"text": text})
+	if err != nil {
+		return err
+	}
+	_, err = s.proc.Request(ctx, map[string]any{"type": "prompt", "message": "/byspace_notify " + base64.RawURLEncoding.EncodeToString(payload)})
+	return err
+}
 
 func (s *Session) appendCustomMessageLocked(message map[string]any) map[string]any {
 	if display, ok := message["display"].(bool); ok && !display {
@@ -15,7 +28,7 @@ func (s *Session) appendCustomMessageLocked(message map[string]any) map[string]a
 		return nil
 	}
 	text := customMessageText(message["content"])
-	idx := s.appendItemLocked(TimelineItem{
+	item := TimelineItem{
 		Type:   "tool_call",
 		CallID: fmt.Sprintf("pi-custom-%d-%d", s.turnCounter, len(s.timeline)+1),
 		Name:   customType,
@@ -27,7 +40,11 @@ func (s *Session) appendCustomMessageLocked(message map[string]any) map[string]a
 			"details":    message["details"],
 		},
 		Error: nil,
-	})
+	}
+	if customType == "byspace-notification" {
+		item = TimelineItem{Type: "assistant_message", Text: text}
+	}
+	idx := s.appendItemLocked(item)
 	return map[string]any{"type": "byspace_stream_timeline", "seq": s.timeline[idx].SeqEnd, "turnId": s.activeTurnID, "item": s.timeline[idx].Item}
 }
 

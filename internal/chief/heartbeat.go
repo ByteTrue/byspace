@@ -2,7 +2,6 @@ package chief
 
 import (
 	"fmt"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -60,6 +59,7 @@ type HeartbeatScheduler struct {
 	runner       HeartbeatRunnerFunc
 	mu           sync.Mutex
 	paused       bool
+	running      bool
 	runCount     int
 	skipCount    int
 	lastRun      time.Time
@@ -126,18 +126,18 @@ func (hs *HeartbeatScheduler) Trigger() error {
 		return err
 	}
 	hasTasks, _ := HeartbeatHasActiveTasks(string(data))
-	if !hasTasks {
-		hs.mu.Lock()
+	hs.mu.Lock()
+	if !hasTasks || hs.running {
 		hs.skipCount++
 		hs.mu.Unlock()
-		slog.Debug("heartbeat: no active tasks in HEARTBEAT.md, skipping")
 		return nil
 	}
-	hs.mu.Lock()
+	hs.running = true
 	hs.runCount++
 	hs.lastRun = time.Now()
 	hs.mu.Unlock()
 
+	defer func() { hs.mu.Lock(); hs.running = false; hs.mu.Unlock() }()
 	prompt := HeartbeatPreamble + string(data)
 	return hs.runner(prompt)
 }

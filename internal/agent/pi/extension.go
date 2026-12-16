@@ -134,6 +134,14 @@ export default function byspaceIntegration(pi) {
     },
   });
 
+  pi.registerCommand("byspace_notify", {
+    description: "Deliver a background result without starting another turn",
+    handler: async (args, ctx) => {
+      const { text } = decodePayload(args.trim());
+      pi.sendMessage({ customType: "byspace-notification", content: text, display: true }, { triggerTurn: false });
+    },
+  });
+
   pi.registerCommand("byspace_tree", {
     description: "Internal BySpace tree navigation bridge",
     handler: async (args, ctx) => {
