@@ -1,0 +1,168 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/ByteTrue/byspace/internal/agent/pi"
+	"github.com/ByteTrue/byspace/internal/chief"
+)
+
+func TestChiefDreamPiRetriesTruncatedRange(t *testing.T) {
+	cli := os.Getenv("BYSPACE_TEST_PI_CLI")
+	if cli == "" {
+		t.Skip("set BYSPACE_TEST_PI_CLI to Pi's cli.js")
+	}
+	dir := t.TempDir()
+	t.Setenv("PI_CODING_AGENT_DIR", dir)
+	t.Setenv("PI_OFFLINE", "1")
+	t.Setenv("BYSPACE_PI_EXTENSION_PATH", "")
+	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "")
+	srv := newTestServer(t, t.TempDir())
+	ws := srv.chief.workspaceDir()
+	const initial = "Launch day: Monday"
+	const corrected = "Launch day: Friday"
+	const late = "Venue: Seattle"
+	var attempts atomic.Int32
+	var reopened atomic.Bool
+	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Messages []struct {
+				Content    json.RawMessage
+				ToolCallID string `json:"tool_call_id"`
+			}
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.Messages) == 0 {
+			t.Errorf("model request: %v", err)
+			http.Error(w, "invalid", 400)
+			return
+		}
+		msg := req.Messages[len(req.Messages)-1]
+		last := string(msg.Content)
+		w.Header().Set("Content-Type", "text/event-stream")
+		finish := "stop"
+		delta := map[string]any{"role": "assistant", "content": "Done"}
+		tool := func(id, name string, args map[string]any) {
+			data, _ := json.Marshal(args)
+			finish = "tool_calls"
+			call := map[string]any{
+				"index": 0, "type": "function", "id": id,
+				"function": map[string]any{"name": name, "arguments": string(data)},
+			}
+			delta = map[string]any{"role": "assistant", "tool_calls": []any{call}}
+		}
+		write := func(id, path, content string) { tool(id, "write", map[string]any{"path": path, "content": content}) }
+		switch {
+		case strings.Contains(last, "Read lines 1-2"):
+			if attempts.Add(1) == 2 {
+				if _, err := chief.AppendCheckpoint(ws, "main", late, time.Now()); err != nil {
+					t.Error(err)
+				}
+			}
+			tool("first", "read", map[string]any{"path": "memory/history.jsonl", "offset": 1, "limit": 2})
+		case strings.Contains(last, "Read lines 3-3"):
+			tool("next", "read", map[string]any{"path": "memory/history.jsonl", "offset": 3, "limit": 1})
+		case msg.ToolCallID == "first":
+			if !strings.Contains(last, initial) || !strings.Contains(last, "Correction: "+corrected) || strings.Contains(last, late) {
+				t.Errorf("wrong first range: %s", last)
+			}
+			if attempts.Load() == 1 {
+				finish = "length"
+				delta["content"] = ""
+			} else {
+				write("memory", "memory/MEMORY.md", corrected)
+			}
+		case msg.ToolCallID == "memory":
+			write("index", "memory/wiki/index.md", "[Launch](launch.md)")
+		case msg.ToolCallID == "index":
+			write("page", "memory/wiki/launch.md", corrected)
+		case msg.ToolCallID == "next":
+			if !strings.Contains(last, late) || strings.Contains(last, initial) {
+				t.Errorf("wrong next range: %s", last)
+			}
+			write("venue", "memory/MEMORY.md", corrected+"\n"+late)
+		case strings.Contains(last, "Check launch"):
+			reopened.Store(true)
+			system := string(req.Messages[0].Content)
+			if !strings.Contains(system, corrected) || !strings.Contains(system, late) || strings.Contains(system, initial) {
+				t.Error("reopened Pi session did not receive corrected memory")
+			}
+		case msg.ToolCallID == "venue", msg.ToolCallID == "page":
+		default:
+			t.Errorf("unexpected model input: %.160s", last)
+		}
+		data, _ := json.Marshal(delta)
+		fmt.Fprintf(w, "data: {\"id\":\"fixture\",\"choices\":[{\"index\":0,\"delta\":%s,\"finish_reason\":%q}]}\n\ndata: [DONE]\n\n", data, finish)
+	}))
+	defer model.Close()
+	models := fmt.Sprintf(`{"providers":{"fixture":{"api":"openai-completions","baseUrl":%q,"apiKey":"local-only","models":[{"id":"dream","name":"Dream"}]}}}`, model.URL+"/v1")
+	if err := os.WriteFile(filepath.Join(dir, "models.json"), []byte(models), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := srv.store.SaveDaemonConfigChecked(map[string]any{
+		"providers": map[string]any{"dream-pi": map[string]any{"extends": "pi", "command": []any{"node", cli}}},
+		"chief":     map[string]any{"provider": "dream-pi", "model": "fixture/dream"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, fact := range []string{initial, "Correction: " + corrected} {
+		if _, err := chief.AppendCheckpoint(ws, "main", fact, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := func(want int, accepted bool) {
+		t.Helper()
+		var reply string
+		srv.handleChiefTrigger(context.Background(), &recordingSink{onText: func(text string) { reply = text }}, json.RawMessage(`{"type":"chief.trigger.request","requestId":"dream","action":"dream","wait":true}`))
+		cursor, err := chief.ReadDreamCursor(ws)
+		if err != nil || cursor != want || !strings.Contains(reply, fmt.Sprintf(`"accepted":%t`, accepted)) {
+			t.Fatalf("want cursor %d, got %d err=%v reply=%s", want, cursor, err, reply)
+		}
+	}
+	run(0, false)
+	run(2, true)
+	check := func(path, want string) {
+		t.Helper()
+		content, err := os.ReadFile(filepath.Join(ws, path))
+		if err != nil || strings.TrimSpace(string(content)) != want {
+			t.Fatalf("%s = %q, %v", path, content, err)
+		}
+	}
+	check("memory/MEMORY.md", corrected)
+	check("memory/wiki/index.md", "[Launch](launch.md)")
+	check("memory/wiki/launch.md", corrected)
+	run(3, true)
+	check("memory/MEMORY.md", corrected+"\n"+late)
+	commits, err := chief.ListDreamCommits(ws, 5)
+	if err != nil || len(commits) != 2 {
+		t.Fatalf("Dream commits: %+v, %v", commits, err)
+	}
+	// Dream is ephemeral. A new persistent Pi session must see the published memory.
+	session, err := pi.StartSession(pi.LaunchOptions{Command: "node", Args: []string{cli}, Cwd: ws, Model: "fixture/dream", Session: filepath.Join(dir, "session.jsonl")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if err := session.Prompt(ctx, "Check launch", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := session.WaitForFinish(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if !reopened.Load() {
+		t.Fatal("missing request from persistent Pi session")
+	}
+}
