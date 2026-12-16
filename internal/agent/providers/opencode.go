@@ -47,6 +47,7 @@ type OpenCodeSession struct {
 	v2Execution      openCodeExecution
 	timeline         []sdk.TimelineEntry
 	finishWaiters    []chan error
+	turnErr          error // Retain the result for waiters that arrive after dispatch has settled.
 	// lastUsage is the token accounting from the most recent turn, for the context ring.
 	lastUsage *sdk.AgentUsage
 	// lastError is the provider's own text for the most recent failure.
@@ -291,6 +292,7 @@ func (s *OpenCodeSession) Prompt(_ context.Context, message string, images []sdk
 		return fmt.Errorf("OpenCode turn is already running")
 	}
 	s.resetOpenCodeTurnUsageLocked()
+	s.turnErr = nil
 	s.turnCounter++
 	s.activeTurnID = fmt.Sprintf("turn_%d", s.turnCounter)
 	stop := s.v2Execution.stopping
@@ -384,6 +386,7 @@ func (s *OpenCodeSession) finishOpenCodeTurnForID(expectedTurnID string, turnErr
 		s.dispatchCancel()
 		s.dispatchCancel = nil
 	}
+	s.turnErr = turnErr
 	if turnErr != nil {
 		s.lastError = turnErr.Error()
 	}
@@ -526,8 +529,9 @@ func (s *OpenCodeSession) WaitForFinish(ctx context.Context) error {
 		return err
 	}
 	if s.status != "running" {
+		err := s.turnErr
 		s.mu.Unlock()
-		return nil
+		return err
 	}
 	ch := make(chan error, 1)
 	s.finishWaiters = append(s.finishWaiters, ch)
