@@ -1707,11 +1707,12 @@ func chiefTranscript(timeline []sdk.TimelineEntry) []chief.TranscriptMessage {
 		default:
 			continue
 		}
-		seq := entry.Seq
-		if entry.SeqEnd > seq {
-			seq = entry.SeqEnd
+		if strings.TrimSpace(entry.Item.Text) == "" {
+			continue
 		}
-		out = append(out, chief.TranscriptMessage{Seq: seq, Role: role, Text: entry.Item.Text})
+		// Live Pi sequences count stream events; a resumed timeline numbers rows instead.
+		// Only the non-empty conversation text has the same positions on both sides.
+		out = append(out, chief.TranscriptMessage{Seq: len(out) + 1, Role: role, Text: entry.Item.Text})
 	}
 	return out
 }

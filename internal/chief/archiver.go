@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 )
 
 // NothingCheckpoint is what the archiver answers when nothing in the conversation qualifies for
@@ -70,6 +71,10 @@ func (a *Archiver) Archive(positionKey, sessionKey string, timeline []Transcript
 	checkpoint := strings.TrimSpace(raw)
 	if checkpoint == "" {
 		return "", errors.New("chief: archiver returned an empty checkpoint")
+	}
+	// Journal clipping would discard part of the checkpoint while consuming all its input.
+	if utf8.RuneCountInString(checkpoint) > journalEntryMaxChars {
+		return "", fmt.Errorf("chief: checkpoint exceeds the journal limit of %d characters", journalEntryMaxChars)
 	}
 	position := pending[len(pending)-1].Seq
 	cursor := 0
