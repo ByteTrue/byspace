@@ -11,6 +11,8 @@ import {
   useState,
 } from "react";
 import { useTranslation } from "react-i18next";
+import { useIsCompactFormFactor } from "@/constants/layout";
+import { CompactNavigation } from "./compact-navigation";
 import { useToast } from "@/contexts/toast-context";
 import { InlineReviewAddButton, InlineReviewThread } from "@/review";
 import * as Clipboard from "@/platform/clipboard";
@@ -32,6 +34,7 @@ import { retainHorizontalOffsetMapForPaths } from "@/git/diff-document/horizonta
 import { HorizontalScroll } from "@/git/diff-document/horizontal-scroll";
 import {
   buildDiffDocumentModel,
+  fileAtDocumentOffset,
   FILE_HEADER_HEIGHT,
   resolveRelayoutScrollTop,
 } from "@/git/diff-document/model";
@@ -87,6 +90,8 @@ function emptyStickyHeaderCanvasSlot(): StickyHeaderCanvasSlot {
 export function DiffSurface(props: DiffSurfaceProps) {
   const { t } = useTranslation();
   const toast = useToast();
+  const compact = useIsCompactFormFactor() && props.mode.kind === "working";
+  const [currentFile, setCurrentFile] = useState(0);
   const workspaceCache = useDiffDocumentWorkspaceCache();
   const rootRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -469,6 +474,10 @@ export function DiffSurface(props: DiffSurfaceProps) {
   }, [props.files]);
   const updateInteractionFiles = useCallback(
     (scrollTop: number) => {
+      if (compact) {
+        const file = fileAtDocumentOffset(model.files, Math.max(0, Math.round(scrollTop)));
+        setCurrentFile(file?.fileIndex ?? Math.max(0, model.files.length - 1));
+      }
       const windowTop = diffInteractionWindowTop(scrollTop, viewport.height);
       setFileWindowTop((current) => (current === windowTop ? current : windowTop));
       const next = resolveVisibleFileSections({
@@ -483,7 +492,7 @@ export function DiffSurface(props: DiffSurfaceProps) {
           : next,
       );
     },
-    [model.files, viewport.height],
+    [compact, model.files, viewport.height],
   );
   useLayoutEffect(() => {
     schedulePaint();
@@ -640,7 +649,10 @@ export function DiffSurface(props: DiffSurfaceProps) {
         dismissSelectionOnClick,
       };
       setSelection({ anchor: hit.position, focus: hit.position });
-      event.currentTarget.focus();
+      // A touch tap opens an editor on pointerup. Its synthetic mousedown would
+      // focus the scroll surface again, immediately dismissing the keyboard.
+      if (event.pointerType === "touch") event.preventDefault();
+      else event.currentTarget.focus();
       event.currentTarget.setPointerCapture(event.pointerId);
     },
     [pointHit, setSelection],
@@ -720,6 +732,7 @@ export function DiffSurface(props: DiffSurfaceProps) {
             alreadyDragging: drag.moved,
           })
         : false;
+      if (event.pointerType === "touch" && drag) setSelection(null);
       if (drag && !moved && drag.dismissSelectionOnClick) {
         setSelection(null);
         return;
@@ -730,17 +743,21 @@ export function DiffSurface(props: DiffSurfaceProps) {
         !moved &&
         hit?.kind === "cell" &&
         hit.target &&
-        reviewActions
+        reviewActions &&
+        !reviewActions.editor
       ) {
-        setSelection(null);
         reviewActions.onStartComment(hit.target);
       }
     },
     [pointHit, reviewActions, setSelection],
   );
-  const cancelPointer = useCallback(() => {
-    dragRef.current = null;
-  }, []);
+  const cancelPointer = useCallback(
+    (event: React.PointerEvent<HTMLDivElement>) => {
+      if (event.pointerType === "touch" && dragRef.current) setSelection(null);
+      dragRef.current = null;
+    },
+    [setSelection],
+  );
   const pointerLeave = useCallback(() => updateActiveHeader(null), [updateActiveHeader]);
   const copy = useCallback(
     (event: React.ClipboardEvent<HTMLDivElement>) => {
@@ -811,9 +828,18 @@ export function DiffSurface(props: DiffSurfaceProps) {
     () => ({ ...ROOT_STYLE, background: props.palette.surface }),
     [props.palette.surface],
   );
+  // Even a short final file needs enough scroll range to reach the sticky header.
+  const lastTop = compact ? (model.files.at(-1)?.top ?? 0) : 0;
+  const jumpToFile = useCallback(
+    (file: DiffFileSection) => {
+      if (file.isCollapsed) onToggleFile(file.path);
+      if (scrollRef.current) scrollRef.current.scrollTop = file.top;
+    },
+    [onToggleFile],
+  );
   const contentStyle = useMemo<React.CSSProperties>(
-    () => ({ ...CONTENT_STYLE, height: Math.max(model.height, viewport.height) }),
-    [model.height, viewport.height],
+    () => ({ ...CONTENT_STYLE, height: Math.max(model.height, lastTop + viewport.height) }),
+    [model.height, lastTop, viewport.height],
   );
   const affordanceStyle = useMemo<CSSProperties>(
     () => ({
@@ -918,6 +944,14 @@ export function DiffSurface(props: DiffSurfaceProps) {
 
   return (
     <ContextMenu>
+      {compact && mode.kind === "working" ? (
+        <CompactNavigation
+          files={model.files}
+          index={currentFile}
+          onJump={jumpToFile}
+          mode={mode}
+        />
+      ) : null}
       <ContextMenuTrigger contextOnly className="flex min-h-0 flex-1 flex-col">
         {surface}
       </ContextMenuTrigger>

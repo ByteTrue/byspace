@@ -619,6 +619,13 @@ export const zhCN: TranslationResources = {
       switcher: {
         trigger: "切换标签（已打开 {{count}} 个）",
         workspaceTabs: "工作区标签页",
+        status: {
+          needs_input: "等待输入",
+          failed: "失败",
+          attention: "待查看",
+          running: "工作中",
+          done: "已完成",
+        },
         title: "切换标签",
         searchPlaceholder: "搜索标签",
       },
@@ -911,6 +918,9 @@ export const zhCN: TranslationResources = {
         showWhitespace: "显示空白差异",
         scrollLongLines: "滚动长行",
         wrapLongLines: "自动换行长行",
+        previousFile: "上一个更改的文件",
+        nextFile: "下一个更改的文件",
+        openPath: "打开 {{path}}",
         collapseAllFolders: "折叠所有文件夹",
         expandAllFolders: "展开所有文件夹",
         collapseAllFiles: "折叠所有文件",
@@ -1958,6 +1968,10 @@ export const zhCN: TranslationResources = {
     accessibility: "上下文窗口已使用 {{percentage}}%",
   },
   review: {
+    attach_one: "附加 {{count}} 条评论",
+    attach_other: "附加 {{count}} 条评论",
+    chooseAgent: "选择要附加评论的智能体",
+    noAgent: "请先打开智能体标签页",
     comment: {
       add: "添加 review 评论",
       edit: "编辑 review 评论",

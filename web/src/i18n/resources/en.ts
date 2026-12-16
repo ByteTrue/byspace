@@ -620,6 +620,13 @@ export const en = {
         trigger: "Switch tabs ({{count}} open)",
         title: "Switch tab",
         workspaceTabs: "Workspace tabs",
+        status: {
+          needs_input: "Needs input",
+          failed: "Failed",
+          attention: "Ready to review",
+          running: "Working",
+          done: "Done",
+        },
         searchPlaceholder: "Search tabs",
       },
       menu: {
@@ -933,6 +940,9 @@ export const en = {
         showWhitespace: "Show whitespace",
         scrollLongLines: "Scroll long lines",
         wrapLongLines: "Wrap long lines",
+        previousFile: "Previous changed file",
+        nextFile: "Next changed file",
+        openPath: "Open {{path}}",
         collapseAllFolders: "Collapse all folders",
         expandAllFolders: "Expand all folders",
         collapseAllFiles: "Collapse all files",
@@ -1992,6 +2002,10 @@ export const en = {
     accessibility: "Context window {{percentage}}% used",
   },
   review: {
+    attach_one: "Attach {{count}} comment",
+    attach_other: "Attach {{count}} comments",
+    chooseAgent: "Attach comments to agent",
+    noAgent: "Open an agent tab first",
     comment: {
       add: "Add review comment",
       edit: "Edit review comment",

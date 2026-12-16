@@ -1,4 +1,5 @@
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { CompactReviewProvider } from "@/review/compact-delivery";
 import { useLocation } from "react-router";
 import { parseHostWorkspaceRouteFromPathname } from "@/utils/host-routes";
 import { useCompactPanelSwipe } from "@/app/use-compact-panel-swipe";
@@ -111,19 +112,21 @@ export function CompactExplorerSidebarHost({
   );
 
   return (
-    <CompactPreviewContext.Provider value={context}>
-      {children}
-      {enabled && model ? (
-        <DiffDocumentWorkspaceCacheProvider key={model.persistenceKey}>
-          <CompactExplorerSidebar
-            serverId={model.serverId}
-            workspaceId={model.workspaceId}
-            workspaceRoot={model.workspaceRoot}
-            isGit={model.isGit}
-            onOpenFile={handleOpenFile}
-          />
-        </DiffDocumentWorkspaceCacheProvider>
-      ) : null}
-    </CompactPreviewContext.Provider>
+    <CompactReviewProvider workspaceKey={key}>
+      <CompactPreviewContext.Provider value={context}>
+        {children}
+        {enabled && model ? (
+          <DiffDocumentWorkspaceCacheProvider key={model.persistenceKey}>
+            <CompactExplorerSidebar
+              serverId={model.serverId}
+              workspaceId={model.workspaceId}
+              workspaceRoot={model.workspaceRoot}
+              isGit={model.isGit}
+              onOpenFile={handleOpenFile}
+            />
+          </DiffDocumentWorkspaceCacheProvider>
+        ) : null}
+      </CompactPreviewContext.Provider>
+    </CompactReviewProvider>
   );
 }

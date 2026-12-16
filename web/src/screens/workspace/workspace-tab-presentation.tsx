@@ -171,13 +171,13 @@ export function WorkspaceTabIcon({
   );
 }
 
-/** A row's content in the phone tab switcher; the combobox item around it owns the press,
- * the highlight and the check. */
 export function WorkspaceTabOptionRow({
   presentation,
   selected,
   trailingAccessory,
+  statusId,
 }: {
+  statusId?: string;
   presentation: WorkspaceTabPresentation;
   selected: boolean;
   trailingAccessory?: ReactNode;
@@ -191,6 +191,11 @@ export function WorkspaceTabOptionRow({
       <span className="min-w-0 flex-1 truncate">
         {presentation.titleState === "loading" ? t("workspace.tabs.loading") : presentation.label}
       </span>
+      {presentation.kind === "agent" && presentation.statusBucket ? (
+        <span className="shrink-0 text-xs text-muted-foreground" id={statusId}>
+          {t(`workspace.tabs.switcher.status.${presentation.statusBucket}`)}
+        </span>
+      ) : null}
       {presentation.modified ? (
         <span
           className="size-2 shrink-0 rounded-full bg-muted-foreground"
