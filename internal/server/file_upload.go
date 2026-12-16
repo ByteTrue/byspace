@@ -155,9 +155,11 @@ func (s *Server) finishUpload(requestID string, upload *pendingUpload) map[strin
 		upload.file = nil
 	}
 	s.mu.Lock()
-	if current, exists := s.pendingUploads[requestID]; exists && current == upload {
-		delete(s.pendingUploads, requestID)
+	if s.pendingUploads[requestID] != upload {
+		s.mu.Unlock()
+		return nil
 	}
+	delete(s.pendingUploads, requestID)
 	s.mu.Unlock()
 	if upload.timer != nil {
 		upload.timer.Stop()
@@ -195,9 +197,11 @@ func (s *Server) failUpload(requestID string, upload *pendingUpload, message str
 		upload.file = nil
 	}
 	s.mu.Lock()
-	if current, exists := s.pendingUploads[requestID]; exists && current == upload {
-		delete(s.pendingUploads, requestID)
+	if s.pendingUploads[requestID] != upload {
+		s.mu.Unlock()
+		return nil
 	}
+	delete(s.pendingUploads, requestID)
 	s.mu.Unlock()
 	if upload.timer != nil {
 		upload.timer.Stop()

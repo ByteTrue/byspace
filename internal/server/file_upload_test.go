@@ -10,12 +10,13 @@ import (
 
 func uploadServer(t *testing.T) *Server {
 	t.Helper()
-	srv, err := New(Options{HomeDir: t.TempDir(), Version: "test", PiCommand: writeFaithfulFakePi(t)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = srv.Close() })
-	return srv
+	s := &Server{homeDir: t.TempDir()}
+	t.Cleanup(func() {
+		for id, upload := range s.pendingUploads {
+			s.abandonUpload(id, upload)
+		}
+	})
+	return s
 }
 
 // The bytes arrive as binary frames, not as a JSON data field. Reading a `data` field (which the
@@ -111,6 +112,30 @@ func TestSanitizeUploadFileName(t *testing.T) {
 		if got := sanitizeUploadFileName(input); got != want {
 			t.Fatalf("sanitizeUploadFileName(%q) = %q, want %q", input, got, want)
 		}
+	}
+}
+
+func TestUploadCompletionDoesNotPublishReplacedFile(t *testing.T) {
+	s := uploadServer(t)
+	old, err := s.beginUpload("again", "old.txt", "text/plain", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	current, err := s.beginUpload("again", "new.txt", "text/plain", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A frame handler can have captured old before beginUpload replaced it.
+	old.mu.Lock()
+	stale := s.finishUpload("again", old)
+	old.mu.Unlock()
+	if stale != nil {
+		t.Fatalf("replaced upload replied on the new request: %v", stale)
+	}
+	s.abandonUpload("again", old)
+	result := s.receiveUploadFrame(&terminal.FileFrame{Opcode: terminal.OpcodeFileEnd, RequestID: "again"})
+	if result == nil || result["error"] != nil || result["file"].(map[string]any)["path"] != current.path {
+		t.Fatalf("current upload lost: %v", result)
 	}
 }
 
