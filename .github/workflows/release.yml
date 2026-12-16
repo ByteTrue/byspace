@@ -6,6 +6,11 @@ on:
       - "v*"
   workflow_dispatch:
     inputs:
+      macos_runner:
+        description: macOS runner pool (both build for Apple Silicon)
+        type: choice
+        default: macos-15-intel
+        options: [macos-15-intel, macos-latest]
       ref:
         description: "Git ref to build"
         required: true
@@ -46,15 +51,19 @@ jobs:
         run: |
           set -euo pipefail
           sha="$(git rev-parse HEAD)"
-          if [ "${{ github.event_name }}" != "workflow_dispatch" ]; then
-            git fetch origin main --no-tags
-            test "$sha" = "$(git rev-parse origin/main)"
-            test -n "$(gh run list --repo "$GITHUB_REPOSITORY" --workflow CI --commit "$sha" --event push --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')"
+          version="$(node -p 'require("./package.json").version')"
+          if [ "$SHOULD_PUBLISH" = true ]; then
+            test "$SOURCE_REF" = "v$version"
+            test "$(git rev-parse "refs/tags/$SOURCE_REF^{commit}")" = "$sha"
+            if [ "$GITHUB_EVENT_NAME" = push ]; then
+              test "$sha" = "$(git rev-parse origin/main)"
+            fi
+            test -n "$(gh run list --repo "$GITHUB_REPOSITORY" --workflow CI --branch main --commit "$sha" --event push --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')"
           fi
           {
             echo "sha=$sha"
             echo "tag=$SOURCE_REF"
-            echo "version=$(node -p 'require("./package.json").version')"
+            echo "version=$version"
             echo "publish=$SHOULD_PUBLISH"
           } >> "$GITHUB_OUTPUT"
 
@@ -72,7 +81,7 @@ jobs:
           cache: npm
       - name: Select project npm
         run: node scripts/project-npm.mjs --setup-ci
-      - run: npm ci
+      - run: node scripts/npm-retry.mjs ci
       - run: make build-web
       - uses: actions/upload-artifact@v4
         with:
@@ -140,7 +149,7 @@ jobs:
       fail-fast: false
       matrix:
         goarch: [arm64]
-    runs-on: macos-latest
+    runs-on: ${{ inputs.macos_runner == 'macos-latest' && 'macos-latest' || 'macos-15-intel' }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -155,6 +164,29 @@ jobs:
           go-version-file: go.mod
           cache: true
       - run: make dmg GOARCH="${{ matrix.goarch }}" VERSION="${{ needs.context.outputs.version }}"
+      - name: Verify Apple Silicon packages before upload
+        shell: bash
+        env:
+          VERSION: ${{ needs.context.outputs.version }}
+        run: |
+          set -euo pipefail
+          check_bundle() {
+            local contents="$1/BySpace.app/Contents"
+            local exe
+            exe="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$contents/Info.plist")"
+            test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$contents/Info.plist")" = "$VERSION"
+            test -x "$contents/MacOS/$exe"
+            lipo "$contents/MacOS/$exe" -verify_arch arm64
+            test "$(lipo "$contents/MacOS/$exe" -archs)" = arm64
+          }
+          unzip_dir="$(mktemp -d)"
+          mount_dir="$(mktemp -d)"
+          ditto -x -k dist/byspace-darwin-arm64.zip "$unzip_dir"
+          check_bundle "$unzip_dir"
+          hdiutil verify dist/byspace-darwin-arm64.dmg
+          hdiutil attach -readonly -nobrowse -mountpoint "$mount_dir" dist/byspace-darwin-arm64.dmg
+          trap 'hdiutil detach "$mount_dir"' EXIT
+          check_bundle "$mount_dir"
       - uses: actions/upload-artifact@v4
         with:
           name: dist-macos-${{ matrix.goarch }}
@@ -165,7 +197,6 @@ jobs:
 
   publish:
     needs: [context, build-windows, build-linux, build-macos]
-    if: needs.context.outputs.publish == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -179,8 +210,19 @@ jobs:
           path: dist
           merge-multiple: true
           pattern: dist-*
+      - name: Verify the full download set
+        working-directory: dist
+        run: |
+          set -euo pipefail
+          expected=(byspace-darwin-arm64.{dmg,zip} byspace-linux-{amd64,arm64} byspace-windows-{amd64,arm64}.exe)
+          actual=(byspace-*)
+          test "${#actual[@]}" -eq "${#expected[@]}"
+          for file in "${expected[@]}"; do test -s "$file" || { echo "Missing $file"; exit 1; }; done
       - run: make checksums
+      - run: sha256sum --check SHA256SUMS
+        working-directory: dist
       - name: Publish to GitHub Release
+        if: needs.context.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ needs.context.outputs.tag }}

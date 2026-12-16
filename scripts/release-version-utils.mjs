@@ -252,3 +252,10 @@ export function releaseGateAction(pushState, conclusions) {
   if (missing.length === 0 && failed.length === 0) return { action: "tag", detail: "" };
   return { action: "dispatch", detail: [...missing, ...failed].join(", ") };
 }
+
+// The caller restricts the lookup to CI dispatches on the same branch and SHA.
+export function reuseFullRun(run, conclusions) {
+  if (!run?.id) return false;
+  const { action } = releaseGateAction(run, conclusions);
+  return action === "wait" || action === "tag";
+}

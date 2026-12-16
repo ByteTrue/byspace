@@ -4,6 +4,7 @@ import path from "node:path";
 import {
   normalizeJobName,
   releaseGateAction,
+  reuseFullRun,
   verifyReleaseJobs,
 } from "./release-version-utils.mjs";
 import { fileURLToPath } from "node:url";
@@ -83,28 +84,22 @@ if (remoteTagCommit && remoteTagCommit !== headCommit) {
 }
 
 run("git", ["push", "origin", "HEAD:main"]);
-const remoteMainCommit = runQuiet("git", [
-  "ls-remote",
-  "--exit-code",
-  "--refs",
-  "origin",
-  "refs/heads/main",
-])
-  .split(/\s+/)[0]
-  .trim();
-if (remoteMainCommit !== headCommit) {
-  throw new Error(`origin/main is ${remoteMainCommit}, expected ${headCommit}.`);
+function verifyMain() {
+  const remoteMainCommit = runQuiet("git", [
+    "ls-remote",
+    "--exit-code",
+    "--refs",
+    "origin",
+    "refs/heads/main",
+  ]).split(/\s+/)[0];
+  if (remoteMainCommit !== headCommit || runQuiet("git", ["rev-parse", "HEAD"]) !== headCommit) {
+    throw new Error(
+      `Release commit changed: origin/main is ${remoteMainCommit}, expected ${headCommit}.`,
+    );
+  }
 }
+verifyMain();
 
-// Wait for CI on the pushed commit before tagging.
-//
-// The push starts a CI run, and a release has to prove that run green on exactly this commit. In
-// the common case the push run executes the full set; dispatching another full run here would then
-// be queued behind it by the workflow's concurrency group, so the release would pay for two full
-// runs back to back. Wait for the push run first and reuse it when every required job executed.
-// Only a path-filtered run (jobs skipped) forces a dispatch.
-//
-// Set RELEASE_CI_WAIT_MS=0 to keep the old fail-fast behaviour for a script that tags externally.
 const repository = process.env.GITHUB_REPOSITORY || "ByteTrue/byspace";
 const waitMs = Number(process.env.RELEASE_CI_WAIT_MS ?? 45 * 60_000);
 const pollMs = 20_000;
@@ -139,6 +134,8 @@ function ciRunState(commit, event) {
     repository,
     "--workflow",
     "CI",
+    "--branch",
+    branchRef,
     "--commit",
     commit,
     "--event",
@@ -156,7 +153,7 @@ function ciRunState(commit, event) {
   };
 }
 
-async function waitForCi(commit, event, label) {
+async function waitForCi(commit, event, label, previousId = "") {
   const deadline = Date.now() + waitMs;
   console.log(`Waiting for ${label} on ${commit.slice(0, 9)}`);
   let lastReported = "";
@@ -167,7 +164,7 @@ async function waitForCi(commit, event, label) {
       lastReported = runState.status;
       console.log(`  CI ${runState.status}`);
     }
-    if (runState.conclusion) return runState;
+    if (runState.id !== previousId && runState.conclusion) return runState;
     await new Promise((resolve) => setTimeout(resolve, pollMs));
   }
   if (!runState.id) {
@@ -180,18 +177,29 @@ async function waitForCi(commit, event, label) {
 
 const shortSha = headCommit.slice(0, 9);
 
+function ensureFullRun() {
+  const current = ciRunState(headCommit, "workflow_dispatch");
+  const jobs = current.conclusion === "success" ? jobConclusions(current.id) : null;
+  if (reuseFullRun(current, jobs)) {
+    console.log(`  reusing CI dispatch ${current.id} on ${shortSha}`);
+    return "";
+  }
+  verifyMain();
+  run("gh", ["workflow", "run", "CI", "--repo", repository, "--ref", branchRef]);
+  return current.id;
+}
+
 if (noWait) {
-  console.log(`Dispatching full CI on ${shortSha} (RELEASE_CI_WAIT_MS=0)`);
-  run("gh", ["workflow", "run", "CI", "--repo", repository, "--ref", branch]);
+  ensureFullRun();
   throw new Error(
-    `Dispatched full CI on ${headCommit}; rerun npm run release:push once that run is green.`,
+    `Full CI requested for ${headCommit}; rerun npm run release:push once that run is green.`,
   );
 }
 
 const pushRun = await waitForCi(headCommit, "push", "the push CI");
 if (pushRun.conclusion !== "success") {
   throw new Error(
-    `Push CI on ${headCommit} concluded ${pushRun.conclusion}; refusing to tag. Fix main and cut a new version.`,
+    `Push CI on ${headCommit} concluded ${pushRun.conclusion}; refusing to tag. Inspect the failed jobs before retrying release:push.`,
   );
 }
 
@@ -201,11 +209,16 @@ if (gate.action === "fail") {
 }
 if (gate.action === "dispatch") {
   console.log(`  push CI did not run the full set (${gate.detail}); dispatching full CI`);
-  run("gh", ["workflow", "run", "CI", "--repo", repository, "--ref", branch]);
-  const dispatched = await waitForCi(headCommit, "workflow_dispatch", "the dispatched full CI");
+  const previousId = ensureFullRun();
+  const dispatched = await waitForCi(
+    headCommit,
+    "workflow_dispatch",
+    "the dispatched full CI",
+    previousId,
+  );
   if (dispatched.conclusion !== "success") {
     throw new Error(
-      `Full CI on ${headCommit} concluded ${dispatched.conclusion}; refusing to tag. Fix main and cut a new version.`,
+      `Full CI on ${headCommit} concluded ${dispatched.conclusion}; refusing to tag. Inspect the failed jobs before retrying release:push.`,
     );
   }
   const { missing, failed } = verifyReleaseJobs(jobConclusions(dispatched.id));
@@ -225,7 +238,8 @@ if (gate.action === "dispatch") {
 }
 console.log(`  full CI green on ${shortSha}`);
 
-if (!localTagCommit) run("git", ["tag", "-a", tag, "-m", tag]);
+verifyMain();
+if (!localTagCommit) run("git", ["tag", "-a", tag, headCommit, "-m", tag]);
 if (remoteTagCommit) {
   console.log(`Tag ${tag} already exists on origin`);
 } else {

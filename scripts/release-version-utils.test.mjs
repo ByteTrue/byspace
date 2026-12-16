@@ -8,6 +8,7 @@ import {
   parseReleaseVersion,
   verifyReleaseJobs,
   releaseGateAction,
+  reuseFullRun,
 } from "./release-version-utils.mjs";
 
 test("computes the next beta patch from a stable version", () => {
@@ -173,4 +174,23 @@ test("releaseGateAction dispatches when the job list is unavailable", () => {
     releaseGateAction({ status: "completed", conclusion: "success" }, null).action,
     "dispatch",
   );
+});
+
+test("reuse an active or fully verified dispatch, never a stale failed or partial one", () => {
+  const active = { id: "27", status: "in_progress", conclusion: "" };
+  assert.equal(reuseFullRun(active, null), true);
+  assert.equal(reuseFullRun({ id: "", status: "", conclusion: "" }, null), false);
+  assert.equal(
+    reuseFullRun({ ...active, status: "completed", conclusion: "failure" }, null),
+    false,
+  );
+  const green = { ...active, status: "completed", conclusion: "success" };
+  const jobs = new Map(
+    ["format", "lint", "typecheck", "go-tests", "app-tests", "build-e2e", "playwright"].map(
+      (name) => [name, ["success"]],
+    ),
+  );
+  assert.equal(reuseFullRun(green, jobs), true);
+  jobs.get("playwright").push("skipped");
+  assert.equal(reuseFullRun(green, jobs), false);
 });
