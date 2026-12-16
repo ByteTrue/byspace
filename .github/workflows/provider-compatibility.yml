@@ -1,0 +1,78 @@
+name: Provider compatibility
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "23 5 * * 1"
+
+permissions:
+  contents: read
+
+env:
+  GOFLAGS: -p=2
+
+jobs:
+  fixtures:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: bash scripts/provider-compatibility/fixtures.sh
+
+  latest:
+    name: ${{ matrix.provider }} (latest CLI)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - provider: claude
+            package: "@anthropic-ai/claude-code"
+            bin: claude
+          - provider: codex
+            package: "@openai/codex"
+            bin: codex
+          - provider: pi
+            package: "@earendil-works/pi-coding-agent"
+            bin: pi
+          - provider: opencode
+            package: "@opencode/cli"
+            bin: opencode
+          - provider: acp
+            package: "@opencode/cli"
+            bin: opencode
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Build standalone adapter tests
+        run: go test -tags=providercompat -c -o "$RUNNER_TEMP/check" ./scripts/provider-compatibility
+      - name: Install latest CLI in a disposable prefix
+        env:
+          PACKAGE: ${{ matrix.package }}
+        run: npm install --prefix "$RUNNER_TEMP/cli" --no-audit --no-fund --no-save "$PACKAGE@latest"
+      - name: Exercise CLI with loopback networking only
+        env:
+          PROVIDER: ${{ matrix.provider }}
+          BIN: ${{ matrix.bin }}
+        run: |
+          sudo unshare --net -- bash -ec '
+            ip link set lo up
+            exec setpriv --reuid="$1" --regid="$2" --init-groups --no-new-privs \
+              env -i PATH="$3:/usr/bin:/bin" "$4/check" -test.v -test.timeout=165s \
+                -provider "$5" -cli "$4/cli/node_modules/.bin/$6"
+          ' -- "$(id -u)" "$(id -g)" "$(dirname "$(command -v node)")" "$RUNNER_TEMP" "$PROVIDER" "$BIN"
