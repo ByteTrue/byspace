@@ -389,28 +389,16 @@ func TestArchiveLiveSerializesConcurrentArchivesOfOneSession(t *testing.T) {
 
 // The entry cap is a property of the journal, not of one caller: an archiver answer that runs past
 // the cap is truncated the same way AppendCheckpoint truncates one.
-func TestArchiverTruncatesOversizedCheckpoint(t *testing.T) {
+func TestArchiverRejectsOversizedCheckpoint(t *testing.T) {
 	ws := t.TempDir()
-	oversized := strings.Repeat("记", journalEntryMaxChars+5_000)
+	oversized := strings.Repeat("记", journalEntryMaxChars+1)
 	a := NewArchiver(ws, func(string) (string, error) { return oversized, nil })
-	a.now = fixedClock
-
-	if _, err := a.Archive("agent-1", "main", []TranscriptMessage{{Seq: 1, Role: "user", Text: "hi"}}); err != nil {
-		t.Fatal(err)
+	timeline := []TranscriptMessage{{Seq: 1, Role: "user", Text: "remember this"}}
+	if _, err := a.Archive("agent-1", "main", timeline); err == nil {
+		t.Fatal("accepted a checkpoint that would be cut short")
 	}
-	entries, err := ReadJournal(ws)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(entries) != 1 {
-		t.Fatalf("an oversized checkpoint became %d entries: %#v", len(entries), entries)
-	}
-	kept := entries[0].Content
-	if got := len([]rune(kept)); got > journalEntryMaxChars {
-		t.Fatalf("entry holds %d characters, cap is %d", got, journalEntryMaxChars)
-	}
-	if !strings.HasSuffix(kept, journalTruncatedMarker) {
-		t.Fatalf("truncation is not visible in the entry: %q", kept[len(kept)-40:])
+	if len(a.Pending("agent-1", timeline)) != 1 {
+		t.Fatal("lost pending input after oversized checkpoint")
 	}
 }
 
