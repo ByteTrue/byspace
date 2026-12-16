@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"crypto/rand"
@@ -1796,7 +1797,24 @@ func (b *chiefBridge) runChiefTurnWithRecord(ctx context.Context, prompt string,
 		return "", err
 	}
 	defer b.srv.discardCreatedAgent(mp, rec.ID)
-	return b.runChiefTurn(ctx, mp, prompt, muteTelegram)
+	// Pi settles even when the model hits its output limit. Only the last assistant
+	// message matters: an automatic continuation can still finish the same turn.
+	var truncated atomic.Bool
+	if rec.Labels[agentlabels.ChiefDreamSessionLabel] == "true" {
+		unsubscribe := mp.session.OnEvent(func(ev map[string]any) {
+			if ev["type"] == "message_end" {
+				if msg, ok := ev["message"].(map[string]any); ok && msg["role"] == "assistant" {
+					truncated.Store(msg["stopReason"] == "length")
+				}
+			}
+		})
+		defer unsubscribe()
+	}
+	text, err := b.runChiefTurn(ctx, mp, prompt, muteTelegram)
+	if err == nil && truncated.Load() {
+		return "", errors.New("Dream output was truncated at the model's output limit")
+	}
+	return text, err
 }
 
 func (b *chiefBridge) promptMainSession(mp *managedPi, prompt string, muteTelegram bool) error {
