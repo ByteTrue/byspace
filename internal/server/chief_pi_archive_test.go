@@ -149,8 +149,18 @@ func TestChiefPiArchiveInterrupted(t *testing.T) {
 // The first tool turn has two text messages but could end at sequence 4 (or
 // higher with more stream frames). Neither value is a count of archived text.
 func TestChiefPiArchiveLegacyPosition(t *testing.T) {
-	for _, seq := range []int{4, 6} {
-		t.Run(fmt.Sprintf("seq-%d", seq), func(t *testing.T) {
+	for _, tc := range []struct {
+		name                              string
+		seq                               int
+		pending, beforeRestart, rewritten bool
+	}{
+		{"seq-4", 4, false, false, false},
+		{"seq-6", 6, true, false, false},
+		{"untouched", 6, false, true, false},
+		{"rewritten", 6, false, true, true},
+		{"pending", 6, true, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			b, m := newArchiveEndpoint(t)
 			if err := os.WriteFile(filepath.Join(b.workspaceDir(), "report.txt"), []byte(strings.Repeat("NOISE", 8000)), 0600); err != nil {
 				t.Fatal(err)
@@ -170,16 +180,37 @@ func TestChiefPiArchiveLegacyPosition(t *testing.T) {
 			if err != nil || rec == nil {
 				t.Fatalf("missing session: %v", err)
 			}
-			legacy := fmt.Sprintf(`{"committed":{%q:%d}}`, rec.ID, seq)
-			if seq == 6 {
+			ws := b.workspaceDir()
+			entries, err := chief.ReadJournal(ws)
+			if err != nil || len(entries) != 1 || entries[0].SessionKey != "telegram:1" {
+				t.Fatalf("first checkpoint: %+v (%v)", entries, err)
+			}
+			legacy := fmt.Sprintf(`{"committed":{%q:%d}}`, rec.ID, tc.seq)
+			if tc.pending {
 				// The journal append succeeded but the final position write did not.
 				legacy = fmt.Sprintf(`{"pending":{%q:{"position":6,"cursor":1}}}`, rec.ID)
 			}
-			if err := os.WriteFile(chief.ArchivePositionPath(b.workspaceDir()), []byte(legacy), 0600); err != nil {
+			pos := chief.ArchivePositionPath(ws)
+			if err := os.WriteFile(pos, []byte(legacy), 0600); err != nil {
 				t.Fatal(err)
+			}
+			const correction = "Correction: Region B."
+			const latest = "Keep R-164."
+			if tc.beforeRestart {
+				m.replies <- archiveReply{"B received.", "stop"}
+				sendArchiveMessage(t, b, correction)
+				if len(m.requests) != 1 || !strings.Contains(<-m.requests, correction) {
+					t.Fatal("missing correction before restart")
+				}
 			}
 			if err := b.srv.Close(); err != nil {
 				t.Fatal(err)
+			}
+			if tc.rewritten {
+				other := fmt.Sprintf(`{"committed":{%q:6,"other":2}}`, rec.ID)
+				if err := os.WriteFile(pos, []byte(other), 0600); err != nil {
+					t.Fatal(err)
+				}
 			}
 			srv, err := New(Options{HomeDir: os.Getenv("BYSPACE_HOME"), Version: "test"})
 			if err != nil {
@@ -188,7 +219,11 @@ func TestChiefPiArchiveLegacyPosition(t *testing.T) {
 			t.Cleanup(func() { _ = srv.Close() })
 			b = srv.chief
 			previous := "Region A."
-			for _, q := range []string{"Correction: Region B.", "Keep R-164."} {
+			turns := []string{correction, latest}
+			if tc.beforeRestart {
+				turns = []string{latest, "Continue."}
+			}
+			for i, q := range turns {
 				m.replies <- archiveReply{"OK", "stop"}
 				m.replies <- archiveReply{q, "stop"}
 				sendArchiveMessage(t, b, q)
@@ -196,9 +231,15 @@ func TestChiefPiArchiveLegacyPosition(t *testing.T) {
 				if len(m.requests) != 2 {
 					t.Fatalf("expected a turn and an archive for %q, got %d requests", q, len(m.requests))
 				}
-				<-m.requests
-				got := <-m.requests
-				if strings.Count(got, q) != 1 || strings.Contains(got, previous) || strings.Contains(got, "NOISE") {
+				replay, got := <-m.requests, <-m.requests
+				if tc.beforeRestart {
+					for _, s := range []string{correction, "B received."} {
+						if !strings.Contains(replay, s) || strings.Count(got, s) != 1-i {
+							t.Errorf("%q replay=%v archive count=%d on turn %d", s, strings.Contains(replay, s), strings.Count(got, s), i+1)
+						}
+					}
+				}
+				if strings.Count(got, q) != 1 || strings.Contains(got, previous) || strings.Contains(got, "NOISE") || strings.Contains(got, "Noted.") {
 					t.Fatalf("wrong archive delta: ...%s", got[max(0, len(got)-180):])
 				}
 				previous = q

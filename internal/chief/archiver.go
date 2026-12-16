@@ -34,9 +34,6 @@ type ArchiverRunnerFunc func(prompt string) (string, error)
 
 // Archiver turns what was said since the last checkpoint into one journal record.
 type Archiver struct {
-	// LegacyBefore limits old stream positions to messages from before the
-	// upgrade. Pending recovery and other sessions can rewrite the shared file.
-	LegacyBefore time.Time
 	workspaceDir string
 	runner       ArchiverRunnerFunc
 	now          func() time.Time
@@ -66,7 +63,10 @@ func (a *Archiver) Archive(positionKey, sessionKey string, timeline []Transcript
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
-	positionKey, pending := a.pendingLocked(positionKey, timeline)
+	positionKey, pending, err := a.pendingLocked(positionKey, sessionKey, timeline)
+	if err != nil {
+		return "", err
+	}
 	if len(pending) == 0 {
 		return "", nil
 	}
@@ -188,22 +188,22 @@ func (a *Archiver) savePositionLocked(positionKey string, position, cursor int, 
 func (a *Archiver) Pending(positionKey string, timeline []TranscriptMessage) []TranscriptMessage {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	_, pending := a.pendingLocked(positionKey, timeline)
+	_, pending, err := a.pendingLocked(positionKey, "", timeline)
+	if err != nil {
+		slog.Warn("chief: could not read archive position", "err", err)
+	}
 	return pending
 }
 
-func (a *Archiver) pendingLocked(positionKey string, timeline []TranscriptMessage) (string, []TranscriptMessage) {
-	positions := readArchivePositions(a.workspaceDir)
-	position := positions[positionKey]
+func (a *Archiver) pendingLocked(positionKey, sessionKey string, timeline []TranscriptMessage) (string, []TranscriptMessage, error) {
+	legacyKey := ""
 	if len(timeline) > 0 && timeline[0].TimelineSeq > 0 {
-		// Old keys count stream events. Keep them intact, and commit text positions
-		// separately so a failed first archive still retries from the old boundary.
+		legacyKey = positionKey
 		positionKey = "text:" + positionKey
-		if count, ok := positions[positionKey]; ok {
-			position = count
-		} else if position > 0 {
-			position = a.legacyTextPosition(position, timeline)
-		}
+	}
+	position, err := readArchivePosition(a.workspaceDir, positionKey, legacyKey, sessionKey, timeline)
+	if err != nil {
+		return "", nil, err
 	}
 	maxSeq := 0
 	for _, message := range timeline {
@@ -230,28 +230,31 @@ func (a *Archiver) pendingLocked(positionKey string, timeline []TranscriptMessag
 		}
 		pending = append(pending, TranscriptMessage{Seq: message.Seq, Role: role, Text: text})
 	}
-	return positionKey, pending
+	return positionKey, pending, nil
 }
 
-// Pi renumbers the restored rows, so even a new turn can fall below an old
-// stream sequence. The position file's last write is an upper bound on when
-// any covered message could have been sent, even for a (nothing) checkpoint.
-func (a *Archiver) legacyTextPosition(seq int, timeline []TranscriptMessage) int {
-	info, err := os.Stat(ArchivePositionPath(a.workspaceDir))
+// Restored Pi rows can be much denser than the stream that produced seq.
+// A checkpoint's minute rules out later messages, but cannot prove that a
+// second turn was in the snapshot (even if it preceded the journal append).
+// Keep the shortest plausible opening exchange and replay the uncertain tail.
+func legacyTextPosition(seq int, entry JournalEntry, timeline []TranscriptMessage) int {
+	minute, err := time.ParseInLocation(journalTimestampLayout, entry.Timestamp, time.Local)
 	if err != nil {
 		return 0
 	}
-	cutoff := info.ModTime()
-	if !a.LegacyBefore.IsZero() && a.LegacyBefore.Before(cutoff) {
-		cutoff = a.LegacyBefore
-	}
 	position := 0
 	for _, message := range timeline {
-		at, _ := time.Parse(time.RFC3339Nano, message.Timestamp)
-		if message.TimelineSeq > seq || at.After(cutoff) {
+		if message.TimelineSeq > seq || (position > 0 && message.Role == "user") {
+			break
+		}
+		at, err := time.Parse(time.RFC3339Nano, message.Timestamp)
+		if err != nil || !at.Before(minute.Add(time.Minute)) {
 			break
 		}
 		position = message.Seq
+		if message.Role == "assistant" {
+			break
+		}
 	}
 	return position
 }
@@ -337,40 +340,71 @@ func saveArchivePositionLocked(workspaceDir, positionKey string, position, curso
 	if committed {
 		positions[positionKey] = position
 		delete(pending, positionKey)
+		delete(pending, strings.TrimPrefix(positionKey, "text:"))
 	} else {
+		// nextCursorLocked just proved this cursor is unused. A failed
+		// append must not claim it when another timeline reuses it.
+		for key, record := range pending {
+			if record.Cursor == cursor {
+				delete(pending, key)
+			}
+		}
 		pending[positionKey] = pendingArchivePosition{Position: position, Cursor: cursor}
 	}
 	return writeArchivePositionFile(workspaceDir, positions, pending)
 }
 
-// readArchivePositions returns the position every timeline is archived up to. A pending position
-// whose checkpoint is in the journal is promoted: the checkpoint was appended and only its
-// commit write failed, so the next archive must not append it again. A pending position whose
-// checkpoint is missing never happened, and the committed position stands.
-func readArchivePositions(workspaceDir string) map[string]int {
+// Recover only the requested timeline. Resolving another timeline here would
+// discard its pending cursor before we know which session it belongs to.
+func readArchivePosition(workspaceDir, key, legacyKey, sessionKey string, timeline []TranscriptMessage) (int, error) {
 	journalMu.Lock()
 	defer journalMu.Unlock()
 
 	positions, pending := readArchivePositionFile(workspaceDir)
-	if len(pending) == 0 {
-		return positions
+	position, committed := positions[key]
+	record, recovering := pending[key]
+	legacy := pending[legacyKey]
+	needsLegacy := !committed && legacyKey != "" && (positions[legacyKey] > 0 || legacy.Cursor > 0)
+	if !recovering && !needsLegacy {
+		return position, nil
 	}
 	entries, err := readJournalLocked(workspaceDir)
 	if err != nil {
-		return positions
+		return 0, err
 	}
-	journalled := make(map[int]bool, len(entries))
-	for _, entry := range entries {
-		journalled[entry.Cursor] = true
-	}
-	for key, record := range pending {
-		if journalled[record.Cursor] {
-			positions[key] = record.Position
+	if recovering {
+		for _, entry := range entries {
+			if entry.Cursor == record.Cursor {
+				position, committed = record.Position, true
+				positions[key] = position
+				break
+			}
 		}
 		delete(pending, key)
+		if err := writeArchivePositionFile(workspaceDir, positions, pending); err != nil {
+			return 0, err
+		}
 	}
-	if err := writeArchivePositionFile(workspaceDir, positions, pending); err != nil {
-		slog.Warn("chief: archive position recovery not persisted", "err", err)
+	if committed || !needsLegacy || sessionKey == "" {
+		return position, nil
 	}
-	return positions
+	// A pending cursor names one checkpoint. Committed stream positions
+	// have no cursor; a reused session key must not advance the boundary
+	// to a later checkpoint. A (nothing) result has no journal evidence.
+	var first JournalEntry
+	for _, entry := range entries {
+		if entry.SessionKey != sessionKey {
+			continue
+		}
+		if legacy.Cursor > 0 && entry.Cursor == legacy.Cursor {
+			return legacyTextPosition(legacy.Position, entry, timeline), nil
+		}
+		if first.Cursor == 0 {
+			first = entry
+		}
+	}
+	if first.Cursor == 0 || positions[legacyKey] == 0 {
+		return 0, nil
+	}
+	return legacyTextPosition(positions[legacyKey], first, timeline), nil
 }

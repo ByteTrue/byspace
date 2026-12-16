@@ -306,8 +306,36 @@ func TestArchiverRerunsWhenPendingCheckpointNeverReachedTheJournal(t *testing.T)
 	if len(entries) != 1 {
 		t.Fatalf("journal has %d records, want 1: %#v", len(entries), entries)
 	}
-	if got := readArchivePositions(ws)["agent-1"]; got != 1 {
-		t.Fatalf("archived position = %d, want 1", got)
+	if got := a.Pending("agent-1", timeline); len(got) != 0 {
+		t.Fatalf("still pending after retry: %v", got)
+	}
+}
+
+func TestArchiverDoesNotClaimAnotherTimelinesCheckpoint(t *testing.T) {
+	ws := t.TempDir()
+	// The old agent reserved cursor 1, but its journal append never landed.
+	if err := os.MkdirAll(filepath.Dir(ArchivePositionPath(ws)), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(ArchivePositionPath(ws), []byte(`{"pending":{"old":{"position":6,"cursor":1}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var prompt string
+	a := NewArchiver(ws, func(input string) (string, error) {
+		prompt = input
+		return "checkpoint", nil
+	})
+	a.now = func() time.Time { return fixedClock().Local() }
+	// A different agent now owns the same Telegram key and takes cursor 1.
+	if _, err := a.Archive("new", "telegram:1", []TranscriptMessage{{Seq: 1, TimelineSeq: 1, Role: "user", Text: "other conversation"}}); err != nil {
+		t.Fatal(err)
+	}
+	old := []TranscriptMessage{{Seq: 1, TimelineSeq: 1, Role: "user", Text: "still unarchived", Timestamp: fixedClock().Format(time.RFC3339)}}
+	if _, err := a.Archive("old", "telegram:1", old); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(prompt, "still unarchived") {
+		t.Fatal("another agent's checkpoint consumed the failed archive")
 	}
 }
 

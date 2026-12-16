@@ -1664,7 +1664,6 @@ func (b *chiefBridge) archiveTranscript(rec *store.AgentRecord, transcript func(
 		sessionKey = "main"
 	}
 	archiver := chief.NewArchiver(b.workspaceDir(), runner)
-	archiver.LegacyBefore = b.srv.startedAt
 	// The transcript is read inside the archiver's per-session lock: an archive that starts while
 	// another one is running has to see what that one archived, not a copy taken before it.
 	_, err := archiver.ArchiveLive(rec.ID, sessionKey, transcript)
