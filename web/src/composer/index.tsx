@@ -1120,6 +1120,28 @@ function ComposerContentImpl({
     },
     [setRetries],
   );
+  useEffect(() => {
+    if (!connection || !isConnected || !retries?.length || onSubmitMessage) return;
+    let cancelled = false;
+    const timers = new Set<ReturnType<typeof setTimeout>>();
+    const check = async (id: string, attempt = 0) => {
+      try {
+        const status = await connection.getMessageDelivery(agentId, id);
+        if (cancelled) return;
+        if (status === "accepted") dismissRetry(id);
+        else if (status === "pending" && attempt < 4) {
+          timers.add(setTimeout(() => void check(id, attempt + 1), 500 * 2 ** attempt));
+        }
+      } catch {
+        // Keep the manual review item until this host reconnects.
+      }
+    };
+    for (const item of retries) if (!item.sending && item.error === null) void check(item.id);
+    return () => {
+      cancelled = true;
+      for (const timer of timers) clearTimeout(timer);
+    };
+  }, [agentId, connection, dismissRetry, isConnected, onSubmitMessage, retries]);
   const [isMessageInputFocused, setIsMessageInputFocused] = useState(false);
   const [isGithubPickerOpen, setIsGithubPickerOpen] = useState(false);
   const [githubSearchQuery, setGithubSearchQuery] = useState("");
@@ -1215,6 +1237,7 @@ function ComposerContentImpl({
         text: string,
         attachments: ComposerAttachment[],
         activeTurnBehavior: "interrupt" | "steer",
+        messageId: string,
       ) => Promise<void>)
     | null
   >(null);
@@ -1270,7 +1293,7 @@ function ComposerContentImpl({
   }, [focusInput, onFocusInput]);
 
   const submitMessage = useCallback(
-    async (text: string, submitAttachments: ComposerAttachment[]) => {
+    async (text: string, submitAttachments: ComposerAttachment[], messageId: string) => {
       onMessageSent?.();
       if (onSubmitMessageRef.current) {
         await onSubmitMessageRef.current({ text, attachments: submitAttachments, cwd });
@@ -1284,6 +1307,7 @@ function ComposerContentImpl({
         text,
         submitAttachments,
         appSettings.sendBehavior === "steer" ? "steer" : "interrupt",
+        messageId,
       );
     },
     [appSettings.sendBehavior, cwd, onMessageSent, t],
@@ -1299,6 +1323,7 @@ function ComposerContentImpl({
       text: string,
       sendAttachments: ComposerAttachment[],
       activeTurnBehavior: "interrupt" | "steer",
+      messageId: string,
     ) => {
       if (!connection) {
         throw new Error(t("workspace.terminal.hostDisconnected"));
@@ -1306,6 +1331,7 @@ function ComposerContentImpl({
       await dispatchComposerAgentMessage({
         connection,
         agentId: targetAgentId,
+        messageId,
         text,
         attachments: sendAttachments,
         encodeImages,
@@ -1385,6 +1411,7 @@ function ComposerContentImpl({
       outgoingAttachments: ComposerAttachment[],
       options: { forceSend?: boolean; retry?: FailedMessage },
     ) => {
+      const id = options.retry?.id ?? generateMessageId();
       const result = await submitAgentInput({
         message: outgoingMessage,
         attachments: outgoingAttachments,
@@ -1402,7 +1429,6 @@ function ComposerContentImpl({
               ),
             );
           } else {
-            const id = generateMessageId();
             setRetries((messages) => [...messages, { ...failure, id }]);
           }
         },
@@ -1417,7 +1443,7 @@ function ComposerContentImpl({
           if (submitBehavior !== "preserve-and-lock") {
             beginSubmit(submitAttachments);
           }
-          const send = () => submitMessage(submitText, submitAttachments);
+          const send = () => submitMessage(submitText, submitAttachments, id);
           const retry = options.retry;
           if (retry) {
             // A reload while retrying is as ambiguous as during the first send.
@@ -1426,7 +1452,7 @@ function ComposerContentImpl({
             );
             await send();
           } else if (onSubmitMessageRef.current) await send();
-          else await trackOutboxSend(serverId, agentId, submitText, submitAttachments, send);
+          else await trackOutboxSend(serverId, agentId, submitText, submitAttachments, id, send);
         },
         clearDraft,
         setUserInput: replaceUserInput,
@@ -1712,8 +1738,8 @@ function ComposerContentImpl({
         messageId: id,
         queue: queueWriter,
         submitMessage: ({ text, attachments: queuedAttachments }) =>
-          trackOutboxSend(serverId, agentId, text, queuedAttachments, () =>
-            submitMessage(text, queuedAttachments),
+          trackOutboxSend(serverId, agentId, text, queuedAttachments, id, () =>
+            submitMessage(text, queuedAttachments, id),
           ),
         failedToSendMessage: t("composer.errors.failedToSend"),
       });

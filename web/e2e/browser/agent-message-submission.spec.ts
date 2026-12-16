@@ -986,6 +986,71 @@ test.describe("Agent message submission", () => {
     }
   });
 
+  test("a lost acknowledgement is reconciled after reload without resending", async ({ page }) => {
+    const agent = await seedMockAgentWorkspace({
+      repoPrefix: "ack-reload-",
+      title: "Lost acknowledgement",
+    });
+    const gate = await installDaemonWebSocketGate(page);
+    const prompt = "Only one dispatch despite the missing reply";
+    try {
+      await openAgentRoute(page, agent);
+      await expectAgentIdle(page);
+      gate.holdNextServerMessage("send_agent_message_response");
+      await submitMessage(page, prompt);
+      await gate.waitForHeldServerMessage("send_agent_message_response");
+      await page.reload();
+      await expectComposerVisible(page);
+      await gate.waitForServerMessage("agent.message.get_delivery.response");
+      await expect(page.getByRole("alert").filter({ hasText: prompt })).toHaveCount(0);
+      await expect(page.getByText(prompt, { exact: true })).toHaveCount(1);
+      expect(gate.getConnectionRequests("send_agent_message_request")).toHaveLength(1);
+    } finally {
+      gate.restore();
+      await agent.cleanup();
+    }
+  });
+
+  test("opens an interrupted send in a fresh tab for manual recovery and keeps its original identity", async ({
+    page,
+  }) => {
+    const agent = await seedMockAgentWorkspace({
+      repoPrefix: "manual-recovery-",
+      title: "Manual recovery",
+    });
+    const first = await installDaemonWebSocketGate(page);
+    const replacement = await page.context().newPage();
+    const next = await installDaemonWebSocketGate(replacement);
+    const prompt = "Restore an interrupted prompt only on request";
+    try {
+      await openAgentRoute(page, agent);
+      await expectAgentIdle(page);
+      first.holdNextConnectionRequest("send_agent_message_request");
+      await submitMessage(page, prompt);
+      await first.waitForHeldConnectionRequest();
+      const [sent] = first.getConnectionRequests("send_agent_message_request");
+      await page.close();
+      await openAgentRoute(replacement, agent);
+      await expectAgentIdle(replacement);
+      const alert = replacement.getByRole("alert").filter({ hasText: prompt });
+      await expect(alert).toContainText("Delivery unconfirmed");
+      await next.waitForServerMessage("agent.message.get_delivery.response");
+      expect(next.getConnectionRequests("send_agent_message_request")).toHaveLength(0);
+      await alert.getByRole("button", { name: "Retry", exact: true }).click();
+      await next.waitForServerMessage("send_agent_message_response");
+      await expect(alert).toHaveCount(0);
+      expect(sent.messageId).toBeTruthy();
+      expect(
+        next.getConnectionRequests("send_agent_message_request").map((item) => item.messageId),
+      ).toEqual([sent.messageId]);
+    } finally {
+      first.restore();
+      next.restore();
+      await replacement.close();
+      await agent.cleanup();
+    }
+  });
+
   test("an unconfirmed send survives reload without automatically repeating the prompt", async ({
     page,
   }) => {

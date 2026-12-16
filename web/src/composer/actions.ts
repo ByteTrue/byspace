@@ -1,3 +1,4 @@
+import { DeliveryUnconfirmedError } from "@/daemon/delivery-error";
 import type { ForgeSearchItem } from "@/protocol/messages";
 import type { ActiveTurnBehavior } from "@/protocol/messages";
 import type {
@@ -167,6 +168,7 @@ export function cancelComposerAgent(input: CancelComposerAgentInput): Promise<vo
 }
 
 export interface DispatchComposerAgentMessageInput {
+  messageId?: string;
   connection: ComposerSendConnection;
   agentId: string;
   text: string;
@@ -183,7 +185,7 @@ export async function dispatchComposerAgentMessage(
   input: DispatchComposerAgentMessageInput,
 ): Promise<void> {
   const wirePayload = splitComposerAttachmentsForSubmit(input.attachments);
-  const optimisticMessageId = generateMessageId();
+  const optimisticMessageId = input.messageId ?? generateMessageId();
   const userMessage = createUserMessage({
     optimisticMessageId,
     text: input.text,
@@ -311,6 +313,9 @@ export async function sendQueuedComposerMessageNow(
     await input.submitMessage({ text: item.text, attachments: item.attachments });
     return { status: "submitted" };
   } catch (error) {
+    if (error instanceof DeliveryUnconfirmedError) {
+      return { status: "failed", errorMessage: i18n.t("composer.attachments.deliveryUnknown") };
+    }
     input.queue.write((prev) => {
       const next = new Map(prev);
       // Earlier items may have been removed during the request. Keep the failed

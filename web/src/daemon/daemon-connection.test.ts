@@ -2148,6 +2148,63 @@ test("readFile resolves from binary file frames when the daemon supports them", 
   expect(new TextDecoder().decode(result.bytes)).toBe("hello");
 });
 
+test("an interrupted upload restarts once with the same bytes on the new socket", async () => {
+  const first = createMockTransport();
+  const second = createMockTransport();
+  let current = first;
+  const connection = new DaemonConnection({
+    url: "ws://test",
+    connectionId: "clsk_unit_test",
+    logger: createMockLogger(),
+    reconnect: { enabled: false },
+    transportFactory: () => current.transport,
+  });
+  connections.push(connection);
+  const connect = connection.connect();
+  first.triggerOpen();
+  await connect;
+  const bytes = Uint8Array.of(0, 1, 2, 255, 5, 4, 3, 2, 1);
+  const result = connection.uploadFile({
+    fileName: "binary.bin",
+    mimeType: "application/octet-stream",
+    bytes,
+    chunkSize: 3,
+  });
+  const original = JSON.parse(assertStr(first.sent[0])).message.requestId;
+  first.triggerClose();
+  await vi.waitFor(() => expect(connection.isConnected).toBe(false));
+  current = second;
+  const reconnect = connection.connect();
+  second.triggerOpen();
+  await reconnect;
+  await vi.waitFor(() => expect(second.sent).toHaveLength(6));
+  const requestId = JSON.parse(assertStr(second.sent[0])).message.requestId;
+  expect(requestId).not.toBe(original);
+  const frames = second.sent.slice(1).map(assertUint8Array).map(decodeFileTransferFrame);
+  expect(frames.map((frame) => frame?.requestId)).toEqual(Array(5).fill(requestId));
+  expect(frames.slice(1, -1).flatMap((frame) => Array.from(frame?.payload ?? []))).toEqual([
+    ...bytes,
+  ]);
+  second.triggerMessage(
+    wrapSessionMessage({
+      type: "file.upload.response",
+      payload: {
+        requestId,
+        file: {
+          type: "uploaded_file",
+          id: "new",
+          fileName: "binary.bin",
+          mimeType: "application/octet-stream",
+          size: bytes.length,
+          path: "/uploads/binary.bin",
+        },
+        error: null,
+      },
+    }),
+  );
+  expect((await result).file?.id).toBe("new");
+});
+
 test("uploadFile sends metadata request and file bytes as binary chunks", async () => {
   const logger = createMockLogger();
   const mock = createMockTransport();

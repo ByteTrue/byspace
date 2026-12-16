@@ -1,3 +1,4 @@
+import { DeliveryUnconfirmedError } from "@/daemon/delivery-error";
 import { ProviderSnapshotUpdates } from "./provider-snapshots/index.js";
 import { ConnectionSubscriptions, type TimelineSubscription } from "./connection/index.js";
 import type { z } from "zod";
@@ -3215,6 +3216,21 @@ export class DaemonConnection {
   // Agent Interaction
   // ============================================================================
 
+  async getMessageDelivery(agentId: string, messageId: string) {
+    const payload = await this.sendCorrelatedSessionRequest({
+      message: {
+        type: "agent.message.get_delivery.request",
+        agentId,
+        messageId,
+      },
+      responseType: "agent.message.get_delivery.response",
+    });
+    if (payload.error || payload.agentId !== agentId || payload.messageId !== messageId) {
+      throw new Error(payload.error ?? "Unexpected delivery receipt");
+    }
+    return payload.status;
+  }
+
   async sendAgentMessage(
     agentId: string,
     text: string,
@@ -3245,6 +3261,9 @@ export class DaemonConnection {
         }
         return msg.payload;
       },
+    }).catch((error: unknown) => {
+      if (error instanceof DaemonRpcError || error instanceof DaemonProtocolError) throw error;
+      throw new DeliveryUnconfirmedError(error);
     });
     if (!payload.accepted) {
       throw new Error(payload.error ?? "sendAgentMessage rejected");
@@ -4382,6 +4401,35 @@ export class DaemonConnection {
   }
 
   async uploadFile(input: FileUploadInput): Promise<FileUploadResult> {
+    const originalTransport = this.transport;
+    if (!this.isConnected || !originalTransport) throw new Error("Transport not connected");
+    try {
+      return await this.uploadFileOnce(input);
+    } catch (error) {
+      // Transfer frames are socket-local. Replay the original bytes from the
+      // beginning with a fresh transfer ID, never a partial or stale file.
+      if (input.requestId || error instanceof DaemonRpcError || !this.shouldReconnect) throw error;
+      if (this.isConnected) {
+        if (this.transport === originalTransport) throw error;
+        return this.uploadFileOnce(input);
+      }
+      await new Promise<void>((resolve, reject) => {
+        const timeout = setTimeout(() => {
+          unsubscribe();
+          reject(error);
+        }, 30_000);
+        const unsubscribe = this.subscribeConnectionStatus(({ status }) => {
+          if (status !== "connected") return;
+          clearTimeout(timeout);
+          unsubscribe();
+          resolve();
+        });
+      });
+      return this.uploadFileOnce(input);
+    }
+  }
+
+  private async uploadFileOnce(input: FileUploadInput): Promise<FileUploadResult> {
     const bytes = asUint8Array(input.bytes);
     if (!bytes) {
       throw new Error("File bytes are required.");
@@ -4402,37 +4450,43 @@ export class DaemonConnection {
       options: { skipQueue: true },
     });
 
-    this.sendBinaryFrame(
-      encodeFileTransferFrame({
-        opcode: FileTransferOpcode.FileBegin,
-        requestId: resolvedRequestId,
-        metadata: {
-          mime: input.mimeType,
-          size: bytes.byteLength,
-          encoding: "binary",
-          modifiedAt,
-          fileName: input.fileName,
-        },
-      }),
-    );
-
-    const chunkSize = input.chunkSize ?? 1024 * 1024;
-    for (let offset = 0; offset < bytes.byteLength; offset += chunkSize) {
+    try {
       this.sendBinaryFrame(
         encodeFileTransferFrame({
-          opcode: FileTransferOpcode.FileChunk,
+          opcode: FileTransferOpcode.FileBegin,
           requestId: resolvedRequestId,
-          payload: bytes.subarray(offset, Math.min(offset + chunkSize, bytes.byteLength)),
+          metadata: {
+            mime: input.mimeType,
+            size: bytes.byteLength,
+            encoding: "binary",
+            modifiedAt,
+            fileName: input.fileName,
+          },
         }),
       );
-    }
 
-    this.sendBinaryFrame(
-      encodeFileTransferFrame({
-        opcode: FileTransferOpcode.FileEnd,
-        requestId: resolvedRequestId,
-      }),
-    );
+      const chunkSize = input.chunkSize ?? 1024 * 1024;
+      for (let offset = 0; offset < bytes.byteLength; offset += chunkSize) {
+        this.sendBinaryFrame(
+          encodeFileTransferFrame({
+            opcode: FileTransferOpcode.FileChunk,
+            requestId: resolvedRequestId,
+            payload: bytes.subarray(offset, Math.min(offset + chunkSize, bytes.byteLength)),
+          }),
+        );
+      }
+
+      this.sendBinaryFrame(
+        encodeFileTransferFrame({
+          opcode: FileTransferOpcode.FileEnd,
+          requestId: resolvedRequestId,
+        }),
+      );
+    } catch (error) {
+      // A synchronous binary write can fail before we await the metadata reply.
+      void responsePromise.catch(() => undefined);
+      throw error;
+    }
 
     return responsePromise;
   }

@@ -165,12 +165,25 @@ its completion advances `seqEnd`, followed by a merged assistant message. The ap
 remaining page through the existing stream reducer. It must not append full projected text to a
 live prefix.
 
-The composer keeps queued messages and retryable failures in the current browser tab's
-session storage, scoped by Host and Agent. Reloading that tab restores the outbox, including
-references to locally stored images. This is separate from timeline history: if a send was
-still awaiting acknowledgement at reload, the user can check the conversation and retry or
-dismiss the message. The automatic queue never replays an unconfirmed send. Closing the tab
-can discard this local state; another device cannot drain it.
+The composer keeps the automatic queue in the browser tab's session storage, scoped by Host and
+Agent. A separate local recovery record per message stores the text and attachment references
+until the message is sent, dismissed or the Host is removed. A new tab only restores these as
+manual review items. Image bytes stay in IndexedDB. Browser storage restrictions can prevent
+recovery; another device cannot drain this browser's queue.
+
+An existing Agent's send, manual retry and automatic queue drain carry the same message ID through
+local storage, the optimistic row, and the daemon. Before interrupting or prompting, the daemon
+reserves the ID in an atomic per-Agent receipt file. An accepted duplicate with matching content
+returns success without calling the provider. Conflicting content and pending submissions cannot
+start a turn. A provider rejection releases the reservation. Acceptance records dispatch, not
+successful completion of the turn. The daemon retains the most recent 1,024 receipts per Agent
+and never prunes pending work. Deleting the Agent removes its receipts.
+
+After a lost acknowledgement, the composer calls `agent.message.get_delivery.request` on recovery.
+An accepted receipt clears the retry item. Unknown or pending results never trigger an automatic
+send. If the daemon exits during provider dispatch, a pending receipt can outlive the process;
+check the conversation before composing a new message. A new Agent's initial prompt is handled
+by Agent creation, outside this receipt protocol.
 
 Every path that sends a message to an agent — composer send, queued send-now, and the host
 runtime's automatic queue drain — goes through

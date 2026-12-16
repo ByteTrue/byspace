@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { collectOutboxImages, collectUnloadedOutboxImages, readOutbox, saveOutbox } from "./outbox";
+import {
+  clearOutbox,
+  collectOutboxImages,
+  collectUnloadedOutboxImages,
+  readOutbox,
+  saveOutbox,
+} from "./outbox";
 
 describe("composer outbox", () => {
   const values = new Map<string, string>();
@@ -17,6 +23,45 @@ describe("composer outbox", () => {
   });
   afterEach(() => {
     vi.unstubAllGlobals();
+  });
+  it("recovers a killed tab for manual review and leaves automatic draining in its own tab", () => {
+    const shared = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      get length() {
+        return shared.size;
+      },
+      key: (index: number) => [...shared.keys()][index] ?? null,
+      getItem: (key: string) => shared.get(key) ?? null,
+      setItem: (key: string, value: string) => shared.set(key, value),
+      removeItem: (key: string) => shared.delete(key),
+    });
+    const state = readOutbox("host");
+    state.queuedMessages.set("agent", [{ id: "queued", text: "later", attachments: [] }]);
+    state.failedMessages.set("agent", [
+      { id: "sending", message: "now", attachments: [], error: null, sending: true },
+    ]);
+    saveOutbox("host", state);
+    expect(readOutbox("host").queuedMessages.get("agent")).toHaveLength(1);
+    values.clear();
+    const restored = readOutbox("host");
+    expect(restored.queuedMessages.size).toBe(0);
+    expect(
+      restored.failedMessages
+        .get("agent")
+        ?.map((item) => item.id)
+        .sort(),
+    ).toEqual(["queued", "sending"]);
+    expect(readOutbox("different").failedMessages.size).toBe(0);
+    restored.failedMessages.clear();
+    saveOutbox("host", restored);
+    values.clear();
+    expect(readOutbox("host").failedMessages.size).toBe(0);
+    saveOutbox("another", state);
+    saveOutbox("host", state);
+    values.clear();
+    clearOutbox("host");
+    expect(readOutbox("host").failedMessages.size).toBe(0);
+    expect(readOutbox("another").failedMessages.get("agent")).toHaveLength(2);
   });
   it("does not restore an already-dispatched queue entry after a quota failure", () => {
     const state = readOutbox("host");

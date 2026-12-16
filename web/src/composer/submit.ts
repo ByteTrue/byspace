@@ -1,3 +1,4 @@
+import { DeliveryUnconfirmedError } from "@/daemon/delivery-error";
 import { i18n } from "@/i18n/i18next";
 
 export type AgentInputSubmitResult = "noop" | "queued" | "submitted" | "failed";
@@ -36,6 +37,8 @@ function recoverFailedSubmit<TAttachment>(
 ): void {
   const attachments = input.attachments;
   input.onSubmitError?.(error);
+  if (error instanceof DeliveryUnconfirmedError && input.submitBehavior !== "preserve-and-lock")
+    return;
   const errorMessage =
     error instanceof Error
       ? error.message

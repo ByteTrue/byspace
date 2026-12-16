@@ -13,6 +13,7 @@ export interface DirectoryRequestStartCounts {
 }
 
 interface ConnectionRequest {
+  messageId?: unknown;
   type?: unknown;
   direction?: unknown;
   subscribe?: unknown;
