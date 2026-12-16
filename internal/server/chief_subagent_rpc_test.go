@@ -1,0 +1,315 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ByteTrue/byspace/internal/chief"
+)
+
+const subagentTask = "Collect facts"
+
+type subagentRequest struct {
+	Tools    []struct{ Function struct{ Name string } }
+	Messages []struct {
+		Role    string
+		Content any
+	}
+	answer chan map[string]any
+}
+
+func (r subagentRequest) hasTool(name string) bool {
+	for _, tool := range r.Tools {
+		if tool.Function.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+func chiefSubagentFixture(t *testing.T, extension, crash bool) (*Server, func() subagentRequest) {
+	t.Helper()
+	cli := os.Getenv("BYSPACE_TEST_PI_CLI")
+	if cli == "" {
+		t.Skip("set BYSPACE_TEST_PI_CLI to Pi's dist/cli.js")
+	}
+	args := []any{"node", cli, "--no-extensions"}
+	if extension {
+		ext := os.Getenv("BYSPACE_TEST_SUBAGENT")
+		if ext == "" {
+			t.Skip("set BYSPACE_TEST_SUBAGENT to pi-extensions-collection/subagent/subagent.ts")
+		}
+		args = append(args, "--extension", ext)
+	}
+	dir := t.TempDir()
+	if crash {
+		script := filepath.Join(dir, "crash.mjs")
+		if err := os.WriteFile(script, []byte(`export default pi => pi.registerCommand("fixture_crash", {description: "Exit test Pi without shutdown", handler: async () => process.exit(17)})`), 0600); err != nil {
+			t.Fatal(err)
+		}
+		args = append(args, "--extension", script)
+	}
+	// The extension reaps orphaned children under the OS temp directory, independently of Pi's home.
+	for _, k := range []string{"HOME", "USERPROFILE", "TMP", "TEMP", "TMPDIR", "PI_CODING_AGENT_DIR"} {
+		t.Setenv(k, dir)
+	}
+	t.Setenv("PI_CLI_JS", cli)
+	t.Setenv("PI_SUBAGENT_CHILD", "")
+	t.Setenv("PI_OFFLINE", "1")
+	t.Setenv("BYSPACE_PI_EXTENSION_PATH", "")
+	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "")
+	calls := make(chan subagentRequest)
+	done := make(chan struct{})
+	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var call subagentRequest
+		if err := json.NewDecoder(r.Body).Decode(&call); err != nil {
+			t.Error(err)
+			return
+		}
+		call.answer = make(chan map[string]any, 1)
+		select {
+		case calls <- call:
+		case <-done:
+			return
+		case <-r.Context().Done():
+			return
+		}
+		select {
+		case delta := <-call.answer:
+			reason := "stop"
+			if delta["length"] != nil {
+				reason = "length"
+				delete(delta, "length")
+			}
+			if delta["tool_calls"] != nil {
+				reason = "tool_calls"
+			}
+			delta["role"] = "assistant"
+			data, err := json.Marshal(delta)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprintf(w, "data: {\"id\":\"fixture\",\"choices\":[{\"index\":0,\"delta\":%s,\"finish_reason\":\"%s\"}]}\n\ndata: [DONE]\n\n", data, reason)
+		case <-done:
+		case <-r.Context().Done():
+		}
+	}))
+	t.Cleanup(func() { close(done); endpoint.Close() })
+	models := fmt.Sprintf(`{"providers":{"localtest":{"baseUrl":%q,"api":"openai-completions","apiKey":"fixture","models":[{"id":"facts"}]}}}`, endpoint.URL+"/v1")
+	if err := os.WriteFile(filepath.Join(dir, "models.json"), []byte(models), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"defaultProvider":"localtest","defaultModel":"facts"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	srv := newTestServer(t, filepath.Join(dir, "byspace"))
+	if _, err := srv.store.SaveDaemonConfigChecked(map[string]any{"providers": map[string]any{"pi": map[string]any{"command": args}}, "chief": map[string]any{"provider": "pi", "model": "localtest/facts"}}); err != nil {
+		t.Fatal(err)
+	}
+	srv.chief.Start()
+	if err := os.WriteFile(filepath.Join(dir, "byspace", "chief", "fact.txt"), []byte("42"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	sendSubagentPrompt(t, srv, subagentTask)
+	return srv, func() subagentRequest {
+		t.Helper()
+		select {
+		case req := <-calls:
+			return req
+		case <-time.After(45 * time.Second):
+			t.Fatal("no loopback request")
+			return subagentRequest{}
+		}
+	}
+}
+
+// Reproduce #168 with BYSPACE_TEST_PI_CLI (Pi 1.10.0 dist/cli.js) and optionally
+// BYSPACE_TEST_SUBAGENT (pi-extensions-collection ebaa2c37 subagent/subagent.ts).
+// Only the model is scripted. No BySpace-managed subagent or finish prompt participates.
+func TestChiefPiSubagentCore(t *testing.T) {
+	_, next := chiefSubagentFixture(t, false, false)
+	req := next()
+	req.answer <- map[string]any{"content": "Parent ready."}
+	if !req.hasTool("read") || req.hasTool("subagent") || !strings.Contains(req.last(), subagentTask) {
+		t.Fatal("check Pi core delegation capabilities")
+	}
+}
+
+func (r subagentRequest) last() string { return fmt.Sprint(r.Messages[len(r.Messages)-1].Content) }
+func (r subagentRequest) tool(name, args string) {
+	r.answer <- map[string]any{"tool_calls": []any{map[string]any{"index": 0, "id": "call_" + name, "type": "function", "function": map[string]string{"name": name, "arguments": args}}}}
+}
+
+func TestChiefPiSubagentExtension(t *testing.T) {
+	for _, tc := range []struct{ name, state, status, detail string }{
+		{"done", "completed", "completed", "Facts collected: 42."},
+		{"cancelled", "cancelled", "canceled", "cancelled"},
+		{"maxTurns", "failed", "failed", "partial output available"},
+		// Reproduction, not a success criterion: pi-extensions-collection ebaa2c37
+		// reports truncated text as completed before BySpace sees the notification.
+		{"length", "completed", "completed", "Partial"},
+		{"restart", "cancelled", "canceled", "cancelled"},
+		{"crash", "failed", "failed", "interrupted"},
+		{"late", "completed", "completed", "Facts collected: 42."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, next := chiefSubagentFixture(t, true, tc.name == "crash")
+			parent := next()
+			if !parent.hasTool("subagent") || !strings.Contains(parent.last(), subagentTask) {
+				t.Fatal("missing delegation tool or parent prompt")
+			}
+			parent.tool("subagent", `{"agent":"explore","description":"Collect test facts","task":"Collect facts","maxTurns":1}`)
+			launch, child := next(), next()
+			if !launch.hasTool("subagent") {
+				child, launch = launch, child
+			}
+			ids := regexp.MustCompile(`sub_[a-z0-9]+`).FindAllString(launch.last(), 2)
+			if len(ids) != 2 || !strings.Contains(child.last(), subagentTask) {
+				t.Fatal(launch.last())
+			}
+			if tc.name == "cancelled" {
+				launch.tool("subagent_stop", fmt.Sprintf(`{"id":%q}`, ids[0]))
+				launch = next()
+				if !strings.Contains(launch.last(), ids[0]) {
+					t.Fatal(launch.last())
+				}
+			}
+			launch.answer <- map[string]any{"content": "Parent ready."}
+			mp, err := srv.chief.loadMainSession()
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+			defer cancel()
+			if err = mp.session.WaitForFinish(ctx); err != nil {
+				t.Fatal(err)
+			}
+			switch tc.name {
+			case "restart", "crash":
+				if tc.name == "crash" {
+					p := &fakeChiefCommandPlatform{}
+					srv.chief.handleTelegramPrompt(p, &chief.TelegramMessage{SessionKey: "telegram:1", Content: "/fixture_crash"})
+					if err = mp.session.WaitForFinish(ctx); err == nil || ctx.Err() != nil {
+						t.Fatalf("expected Pi exit, got %v", err)
+					}
+				}
+				if err = srv.Close(); err != nil {
+					t.Fatal(err)
+				}
+				srv = newTestServer(t, srv.homeDir)
+				srv.chief.Start()
+				sendSubagentPrompt(t, srv, "Check progress")
+			case "maxTurns":
+				child.tool("read", `{"path":"fact.txt"}`)
+			case "done":
+				child.answer <- map[string]any{"content": "Facts collected: 42."}
+			case "length":
+				child.answer <- map[string]any{"content": "Partial", "length": true}
+			case "late":
+				p := &fakeChiefCommandPlatform{}
+				srv.chief.handleTelegramCommand(p, &chief.TelegramMessage{SessionKey: "telegram:1"}, "/new side")
+				sendSubagentPrompt(t, srv, "Independent question")
+				side := next()
+				if !side.hasTool("subagent") {
+					side.answer <- map[string]any{"content": "(nothing)"}
+					side = next()
+				}
+				if !strings.Contains(side.last(), "Independent question") {
+					t.Fatal(side.last())
+				}
+				if strings.Contains(fmt.Sprint(side.Messages), ids[0]) {
+					t.Error("side inherited parent launch")
+				}
+
+				side.answer <- map[string]any{"content": "Side ready."}
+				child.answer <- map[string]any{"content": "Facts collected: 42."}
+			}
+			notice := next()
+			// A child may begin a request before the extension processes the turn-limit event.
+			if !notice.hasTool("subagent") && tc.name == "maxTurns" {
+				notice = next()
+			}
+			if !notice.hasTool("subagent") && tc.name == "late" {
+				notice.answer <- map[string]any{"content": "(nothing)"}
+				notice = next()
+			}
+
+			notice.answer <- map[string]any{"content": "Parent saw wakeup."}
+			var report string
+			for _, m := range notice.Messages {
+				if m.Role != "user" {
+					continue
+				}
+				msg := fmt.Sprint(m.Content)
+				if strings.Contains(msg, "Background task ") {
+					report = msg
+				}
+				if strings.Contains(msg, "Independent question") {
+					t.Error("late report shared side history")
+				}
+			}
+			// On reopen the extension can deliver after the first resumed model request.
+			if report == "" && (tc.name == "crash" || tc.name == "restart") {
+				notice = next()
+				report = notice.last()
+				notice.answer <- map[string]any{"content": "Parent saw wakeup."}
+			}
+
+			if tc.name == "restart" && strings.Contains(report, "interrupted") {
+				tc.state = "failed"
+				tc.status = "failed"
+				tc.detail = "interrupted"
+			}
+			if tc.name == "restart" {
+				t.Log(tc.state)
+			}
+			for _, want := range []string{ids[0], `sessionID="` + ids[1] + `" state="` + tc.state + `"`, tc.detail} {
+				if !strings.Contains(report, want) {
+					t.Fatalf("missing %s in %s", want, report)
+				}
+			}
+			rec, err := srv.chief.EnsureMainAgent()
+			if err != nil {
+				t.Fatal(err)
+			}
+			sink := &recordingSink{}
+			srv.handleProviderSubagentsList(ctx, sink, request(t, map[string]any{"requestId": "list", "parentAgentId": rec.ID}))
+			payload := responsePayload(t, sink)
+			rows, _ := payload["subagents"].([]any)
+			if len(rows) != 1 {
+				t.Fatal(payload)
+			}
+			row := rows[0].(map[string]any)
+			if row["status"] != tc.status || row["id"] != ids[0] {
+				t.Fatal(row)
+			}
+			if tc.name == "done" {
+				sink = &recordingSink{}
+				srv.handleProviderSubagentTimeline(ctx, sink, request(t, map[string]any{"requestId": "read", "parentAgentId": rec.ID, "subagentId": ids[0]}))
+				if !strings.Contains(fmt.Sprint(responsePayload(t, sink)["rows"]), tc.detail) {
+					t.Fatal("result missing from provider timeline")
+				}
+			}
+		})
+	}
+}
+
+func sendSubagentPrompt(t *testing.T, srv *Server, msg string) {
+	t.Helper()
+	p := &fakeChiefCommandPlatform{}
+	srv.chief.handleTelegramPrompt(p, &chief.TelegramMessage{SessionKey: "telegram:1", Content: msg})
+	if msg := p.lastReply(); msg != "" {
+		t.Fatal(msg)
+	}
+}

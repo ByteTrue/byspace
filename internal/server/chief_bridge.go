@@ -576,13 +576,37 @@ func (b *chiefBridge) activeAgentForSessionKey(sessionKey string) (*store.AgentR
 		return nil, err
 	}
 	if sessionKey != "" {
-		if mainRec.Labels == nil {
-			mainRec.Labels = map[string]string{}
+		if err := b.assignChiefSessionKey(mainRec, sessionKey); err != nil {
+			return nil, err
 		}
-		mainRec.Labels[agentlabels.ChiefSessionKeyLabel] = sessionKey
-		_ = b.srv.store.UpsertAgent(*mainRec)
 	}
 	return mainRec, nil
+}
+
+// A late provider event persists the loaded record again. Move the binding there too,
+// otherwise the old parent can reclaim the next Telegram prompt after /new or /switch.
+func (b *chiefBridge) assignChiefSessionKey(rec *store.AgentRecord, key string) error {
+	b.srv.mu.Lock()
+	defer b.srv.mu.Unlock()
+	if key == "" && agentlabels.IsChiefMainSession(rec.Labels) {
+		key = "main"
+	}
+	set := func(r *store.AgentRecord) {
+		if key == "" {
+			delete(r.Labels, agentlabels.ChiefSessionKeyLabel)
+			return
+		}
+		if r.Labels == nil {
+			r.Labels = map[string]string{}
+		}
+		r.Labels[agentlabels.ChiefSessionKeyLabel] = key
+	}
+	if mp := b.srv.agents[rec.ID]; mp != nil {
+		*rec = mp.mutateRecord(set)
+	} else {
+		set(rec)
+	}
+	return b.srv.store.UpsertAgent(*rec)
 }
 
 func (b *chiefBridge) createSideAgent(sessionKey, title string) (*store.AgentRecord, error) {
@@ -593,12 +617,9 @@ func (b *chiefBridge) createSideAgent(sessionKey, title string) (*store.AgentRec
 	// Detach sessionKey from previous agent in home workspace
 	for _, a := range b.listChiefAgents() {
 		if a.Labels != nil && a.Labels[agentlabels.ChiefSessionKeyLabel] == sessionKey {
-			if agentlabels.IsChiefMainSession(a.Labels) {
-				a.Labels[agentlabels.ChiefSessionKeyLabel] = "main"
-			} else {
-				delete(a.Labels, agentlabels.ChiefSessionKeyLabel)
+			if err := b.assignChiefSessionKey(&a, ""); err != nil {
+				return nil, err
 			}
-			_ = b.srv.store.UpsertAgent(a)
 			b.srv.broadcastAgentUpdate(a)
 		}
 	}
@@ -630,20 +651,15 @@ func (b *chiefBridge) switchSessionKeyToAgent(sessionKey, targetAgentID string) 
 	}
 	for _, a := range agents {
 		if a.Labels != nil && a.Labels[agentlabels.ChiefSessionKeyLabel] == sessionKey && a.ID != target.ID {
-			if agentlabels.IsChiefMainSession(a.Labels) {
-				a.Labels[agentlabels.ChiefSessionKeyLabel] = "main"
-			} else {
-				delete(a.Labels, agentlabels.ChiefSessionKeyLabel)
+			if err := b.assignChiefSessionKey(&a, ""); err != nil {
+				return nil, err
 			}
-			_ = b.srv.store.UpsertAgent(a)
 			b.srv.broadcastAgentUpdate(a)
 		}
 	}
-	if target.Labels == nil {
-		target.Labels = map[string]string{}
+	if err := b.assignChiefSessionKey(target, sessionKey); err != nil {
+		return nil, err
 	}
-	target.Labels[agentlabels.ChiefSessionKeyLabel] = sessionKey
-	_ = b.srv.store.UpsertAgent(*target)
 	b.srv.broadcastAgentUpdate(*target)
 	return target, nil
 }
