@@ -1,12 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import {
-  normalizeJobName,
-  releaseGateAction,
-  reuseFullRun,
-  verifyReleaseJobs,
-} from "./release-version-utils.mjs";
+import { releaseGateAction, reuseFullRun, verifyReleaseJobs } from "./release-version-utils.mjs";
 import { fileURLToPath } from "node:url";
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -120,14 +115,13 @@ function jobConclusions(runId) {
   for (const line of out.split(String.fromCharCode(10))) {
     if (!line.trim()) continue;
     const { n: name, c: conclusion } = JSON.parse(line);
-    const key = normalizeJobName(name);
-    byJob.set(key, [...(byJob.get(key) ?? []), conclusion || "unfinished"]);
+    byJob.set(name, [...(byJob.get(name) ?? []), conclusion || "unfinished"]);
   }
   return byJob;
 }
 
 function ciRunState(commit, event) {
-  const out = tryRunQuiet("gh", [
+  const out = runQuiet("gh", [
     "run",
     "list",
     "--repo",
@@ -208,7 +202,7 @@ if (gate.action === "fail") {
   throw new Error(`Push CI on ${headCommit} failed; refusing to tag.`);
 }
 if (gate.action === "dispatch") {
-  console.log(`  push CI did not run the full set (${gate.detail}); dispatching full CI`);
+  console.log(`  push CI did not run the full set (${gate.detail}); checking for full CI`);
   const previousId = ensureFullRun();
   const dispatched = await waitForCi(
     headCommit,

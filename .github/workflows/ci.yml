@@ -313,7 +313,10 @@ jobs:
           cache: true
       - name: Run Go tests (server shard)
         if: matrix.shard != 'rest'
-        run: node scripts/go-server-shard.mjs ${{ matrix.shard }} 4
+        shell: pwsh
+        run: |
+          $count = ${{ strategy.job-total }} - 1
+          node scripts/go-server-shard.mjs ${{ matrix.shard }} $count
 
       - name: Run Go tests (rest shard)
         if: ${{ matrix.shard == 'rest' }}

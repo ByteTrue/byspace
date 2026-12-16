@@ -4,7 +4,6 @@ import {
   classifyCiState,
   computeNextReleaseVersion,
   getReleaseInfoFromSourceTag,
-  normalizeJobName,
   parseReleaseVersion,
   verifyReleaseJobs,
   releaseGateAction,
@@ -80,41 +79,45 @@ test("classifies a concluded non-success as failed", () => {
   assert.equal(classifyCiState({ status: "completed", conclusion: "" }), "failed");
 });
 
-test("normalizeJobName collapses matrix variants", () => {
-  assert.equal(normalizeJobName("playwright (shard 3/16)"), "playwright");
-  assert.equal(normalizeJobName("go-tests (windows-latest)"), "go-tests");
-  for (const shard of ["server-a", "server-b", "rest"]) {
-    assert.equal(normalizeJobName(`go-tests (windows-latest, ${shard})`), "go-tests");
-  }
-  assert.equal(normalizeJobName("app-tests"), "app-tests");
-});
+function fullRun() {
+  const names = [
+    "changes",
+    "format",
+    "lint",
+    "typecheck",
+    "go-tests",
+    "go-tests (race)",
+    "go-tests (macOS)",
+    "build-e2e",
+    "app-tests",
+    ...[1, 2, 3, 4, "rest"].map((i) => "go-tests (windows-latest, " + i + ")"),
+    ...Array.from({ length: 16 }, (_, i) => "playwright (shard " + (i + 1) + "/16)"),
+  ];
+  return new Map(names.map((n) => [n, ["success"]]));
+}
 
-test("verifyReleaseJobs rejects a run that skipped the suites", () => {
-  // What a version-only commit reports: format, lint, typecheck, and nothing else.
-  const skipped = new Map([
-    ["format", ["success"]],
-    ["lint", ["success"]],
-    ["typecheck", ["success"]],
-    ["go-tests", ["skipped"]],
-    ["app-tests", ["skipped"]],
-    ["playwright", ["skipped"]],
-  ]);
-  const { missing, failed } = verifyReleaseJobs(skipped);
+test("verifyReleaseJobs rejects a missing job, skipped matrix entry or duplicated result", () => {
+  const jobs = fullRun();
+  jobs.delete("build-e2e");
+  jobs.get("go-tests").push("success");
+  jobs.set("app-tests", ["skipped"]);
+  jobs.set("playwright (shard 4/16)", ["skipped"]);
+  const { missing, failed } = verifyReleaseJobs(jobs);
   assert.deepEqual(missing, ["build-e2e"]);
-  assert.deepEqual(failed, ["go-tests", "app-tests", "playwright"]);
+  assert.deepEqual(failed.sort(), ["app-tests", "go-tests", "playwright (shard 4/16)"]);
 });
 
-test("verifyReleaseJobs accepts a full green run", () => {
-  const green = new Map([
-    ["format", ["success"]],
-    ["lint", ["success"]],
-    ["typecheck", ["success"]],
-    ["go-tests", ["success", "success"]],
-    ["build-e2e", ["success"]],
-    ["app-tests", ["success"]],
-    ["playwright", Array.from({ length: 16 }, () => "success")],
-  ]);
-  assert.deepEqual(verifyReleaseJobs(green), { missing: [], failed: [] });
+test("every job and each numbered shard must be present before tagging or reusing a run", () => {
+  const state = { id: "42", status: "completed", conclusion: "success" };
+  const all = fullRun();
+  assert.deepEqual(verifyReleaseJobs(all), { missing: [], failed: [] });
+  for (const name of all.keys()) {
+    const partial = fullRun();
+    partial.delete(name);
+    assert.deepEqual(verifyReleaseJobs(partial).missing, [name]);
+    assert.equal(releaseGateAction(state, partial).action, "dispatch");
+    assert.equal(reuseFullRun(state, partial), false);
+  }
 });
 
 test("releaseGateAction waits for a run that has not appeared yet", () => {
@@ -134,15 +137,7 @@ test("releaseGateAction fails a concluded push run that did not pass", () => {
 });
 
 test("releaseGateAction tags on a full green push run", () => {
-  const green = new Map([
-    ["format", ["success"]],
-    ["lint", ["success"]],
-    ["typecheck", ["success"]],
-    ["go-tests", ["success", "success"]],
-    ["build-e2e", ["success"]],
-    ["app-tests", ["success"]],
-    ["playwright", Array.from({ length: 16 }, () => "success")],
-  ]);
+  const green = fullRun();
   assert.deepEqual(releaseGateAction({ status: "completed", conclusion: "success" }, green), {
     action: "tag",
     detail: "",
@@ -185,12 +180,8 @@ test("reuse an active or fully verified dispatch, never a stale failed or partia
     false,
   );
   const green = { ...active, status: "completed", conclusion: "success" };
-  const jobs = new Map(
-    ["format", "lint", "typecheck", "go-tests", "app-tests", "build-e2e", "playwright"].map(
-      (name) => [name, ["success"]],
-    ),
-  );
+  const jobs = fullRun();
   assert.equal(reuseFullRun(green, jobs), true);
-  jobs.get("playwright").push("skipped");
+  jobs.set("playwright (shard 9/16)", ["skipped"]);
   assert.equal(reuseFullRun(green, jobs), false);
 });
