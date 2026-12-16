@@ -174,6 +174,10 @@ func TestChiefHeartbeatPiTruncation(t *testing.T) {
 			} else {
 				want = append(want, "❌ Error: "+err.Error())
 			}
+		case run.evaluation == "length":
+			if err == nil || !strings.Contains(err.Error(), "length") {
+				t.Errorf("run %d: missing evaluation error: %v", i, err)
+			}
 		case err != nil:
 			t.Errorf("run %d: %v", i, err)
 		case run.evaluation == "stop":
@@ -248,8 +252,8 @@ func TestChiefHeartbeatPiIsolated(t *testing.T) {
 	if err := srv.chief.heartbeat.Trigger(); err != nil {
 		t.Fatal(err)
 	}
-	if err := srv.chief.heartbeat.Trigger(); err != nil {
-		t.Fatal(err)
+	if err := srv.chief.heartbeat.Trigger(); err == nil || !strings.Contains(err.Error(), "deployment unavailable") {
+		t.Errorf("evaluation failure = %v", err)
 	}
 	if evaluate.Load() != 2 {
 		t.Error("missing evaluation")

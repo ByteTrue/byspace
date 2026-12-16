@@ -2,6 +2,7 @@ package chief
 
 import (
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -113,9 +114,15 @@ func (hs *HeartbeatScheduler) loop() {
 			paused := hs.paused
 			hs.mu.Unlock()
 			if !paused {
-				_ = hs.Trigger()
+				hs.TriggerAndLog()
 			}
 		}
+	}
+}
+
+func (hs *HeartbeatScheduler) TriggerAndLog() {
+	if err := hs.Trigger(); err != nil {
+		slog.Warn("chief: heartbeat failed", "err", err)
 	}
 }
 
