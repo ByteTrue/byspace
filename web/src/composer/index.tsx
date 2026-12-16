@@ -1101,6 +1101,7 @@ function ComposerContentImpl({
   const [cursorIndex, setCursorIndex] = useState(0);
   const cursorPublication = useMemo(() => new AfterPaintPublication<number>(setCursorIndex), []);
   const [isProcessing, setIsProcessing] = useState(false);
+  const [isRunningCommand, setIsRunningCommand] = useState(false);
   const [isUploadingFile, setIsUploadingFile] = useState(false);
   const [pendingNativeImagePastes, setPendingNativeImagePastes] = useState(0);
   const [sendError, setSendError] = useState<string | null>(null);
@@ -1217,14 +1218,14 @@ function ComposerContentImpl({
       setSelectedAttachments([]);
       resetSuppression();
       setSendError(null);
-      setIsProcessing(true);
+      setIsRunningCommand(true);
       void onAppSlashCommand(command)
         .catch((error) => {
           console.error("[Composer] Failed to run app slash command:", error);
           setSendError(error instanceof Error ? error.message : String(error));
         })
         .finally(() => {
-          setIsProcessing(false);
+          setIsRunningCommand(false);
         });
       return true;
     },
@@ -2096,10 +2097,12 @@ function ComposerContentImpl({
 
   const messageInputContainerRef = useRef<HTMLDivElement | null>(null);
 
-  const isSubmitLoadingVisible =
-    isProcessing || isSubmitLoading || isUploadingFile || pendingNativeImagePastes > 0;
-  const isSubmitDisabled =
-    isSubmitLoadingVisible || (waitForForgeAutoAttachOnSubmit && forgeAutoAttach.isResolving);
+  const isDraftBusy =
+    isRunningCommand || isSubmitLoading || isUploadingFile || pendingNativeImagePastes > 0;
+  const isSubmitLoadingVisible = isProcessing || isDraftBusy;
+  const isDraftBlocked =
+    isDraftBusy || (waitForForgeAutoAttachOnSubmit && forgeAutoAttach.isResolving);
+  const isSubmitDisabled = isProcessing || isDraftBlocked;
 
   // Disable drops while submitting/uploading: the submit path clears and restores attachments,
   // so a drop in that window would be lost or land on a locked draft. `disabled` hides the
@@ -2189,6 +2192,12 @@ function ComposerContentImpl({
                   submitIcon={submitIcon}
                   isSubmitDisabled={isSubmitDisabled}
                   isSubmitLoading={isSubmitLoadingVisible}
+                  canQueueWhileSending={
+                    isProcessing &&
+                    !isDraftBlocked &&
+                    !hasPendingPermission &&
+                    submitBehavior !== "preserve-and-lock"
+                  }
                   preserveHeightOnSubmit={submitBehavior === "preserve-and-lock"}
                   attachments={selectedAttachments}
                   cwd={cwd}

@@ -1129,11 +1129,17 @@ test.describe("Agent message submission", () => {
       const gate = await installDaemonWebSocketGate(page);
       await openAgentRoute(page, agent);
       await expectComposerVisible(page);
+      // Agent activity can reach the browser before the send acknowledgement.
+      gate.holdNextServerMessage("send_agent_message_response");
       await submitMessage(page, "Keep running until the queued turn is ready.");
+      await gate.waitForHeldServerMessage("send_agent_message_response");
       await expectRunningAgentChrome(page, title);
       await queueMessage(page, secondPrompt);
       await expect(page.getByRole("button", { name: "Send queued message now" })).toBeVisible();
 
+      await expectComposerDraft(page, "");
+      expect(gate.getConnectionRequests("send_agent_message_request")).toHaveLength(1);
+      gate.releaseHeldServerMessage("send_agent_message_response");
       gate.holdNextServerMessage("cancel_agent_response");
       await page.getByRole("button", { name: "Stop agent", exact: true }).click();
       await gate.waitForHeldServerMessage();
@@ -1157,6 +1163,8 @@ test.describe("Agent message submission", () => {
       ).toBeVisible();
       gate.releaseHeldConnectionRequest();
       await expectVisibleAgentSurfacesIdle(page);
+      expect(gate.getConnectionRequests("send_agent_message_request")).toHaveLength(2);
+      expect(gate.getConnectionRequests("cancel_agent_request")).toHaveLength(2);
     } finally {
       await agent.cleanup();
     }

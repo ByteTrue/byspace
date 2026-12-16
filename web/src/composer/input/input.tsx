@@ -101,6 +101,7 @@ export interface MessageInputProps {
   submitButtonTestID?: string;
   submitIcon?: "arrow" | "return";
   isSubmitDisabled?: boolean;
+  canQueueWhileSending?: boolean;
   isSubmitLoading?: boolean;
   /** When true, keep the grown input height after submit (text is preserved, not cleared). */
   preserveHeightOnSubmit?: boolean;
@@ -308,6 +309,8 @@ interface DesktopKeyPressContext {
   isSubmitDisabled: boolean;
   isSubmitLoading: boolean;
   disabled: boolean;
+  canQueueWhileSending: boolean;
+  defaultSendBehavior: MessageInputProps["defaultSendBehavior"];
   handleAlternateSendAction: () => void;
   handleDefaultSendAction: () => void;
 }
@@ -333,16 +336,22 @@ function handleDesktopKeyPressImpl(
   if (!ctx.submitOnEnter) return;
   if (shiftKey) return;
 
-  if ((metaKey || ctrlKey) && ctx.isAgentRunning && ctx.onQueue) {
-    if (ctx.isSubmitDisabled || ctx.isSubmitLoading || ctx.disabled) return;
-    event.preventDefault();
-    ctx.handleAlternateSendAction();
-    return;
+  if (ctx.disabled) return;
+  const canQueue = ctx.isAgentRunning && Boolean(ctx.onQueue);
+  const alternate = (metaKey || ctrlKey) && canQueue;
+  // A running turn can appear before the previous send is acknowledged. Only
+  // the local queue action is safe during that window, never a second dispatch.
+  if (ctx.isSubmitDisabled || ctx.isSubmitLoading) {
+    const queues = alternate
+      ? ctx.defaultSendBehavior !== "queue"
+      : ctx.defaultSendBehavior === "queue";
+    if (!canQueue || !queues || !ctx.canQueueWhileSending) return;
+    // Slash commands may execute immediately, even through the queue action.
+    if (ctx.input.text.trimStart().startsWith("/")) return;
   }
-
-  if (ctx.isSubmitDisabled || ctx.isSubmitLoading || ctx.disabled) return;
   event.preventDefault();
-  ctx.handleDefaultSendAction();
+  if (alternate) ctx.handleAlternateSendAction();
+  else ctx.handleDefaultSendAction();
 }
 
 function getTextInputNativeElement(current: ComposerTextInputHandle | null): HTMLElement | null {
@@ -766,6 +775,7 @@ interface ResolvedMessageInputProps {
   submitIcon: "arrow" | "return";
   isSubmitDisabled: boolean;
   isSubmitLoading: boolean;
+  canQueueWhileSending: boolean;
   preserveHeightOnSubmit: boolean;
   attachments: ComposerAttachment[];
   cwd: string;
@@ -808,6 +818,7 @@ function resolveMessageInputProps(props: MessageInputProps): ResolvedMessageInpu
     submitButtonTestID: props.submitButtonTestID,
     submitIcon: props.submitIcon ?? "arrow",
     isSubmitDisabled: props.isSubmitDisabled ?? false,
+    canQueueWhileSending: props.canQueueWhileSending ?? false,
     isSubmitLoading: props.isSubmitLoading ?? false,
     preserveHeightOnSubmit: props.preserveHeightOnSubmit ?? false,
     attachments: props.attachments,
@@ -853,6 +864,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       submitButtonTestID,
       submitIcon,
       isSubmitDisabled,
+      canQueueWhileSending,
       isSubmitLoading,
       preserveHeightOnSubmit,
       attachments,
@@ -1103,6 +1115,8 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
           submitOnEnter: shouldSubmitOnEnter,
           isAgentRunning,
           onQueue,
+          canQueueWhileSending,
+          defaultSendBehavior,
           isSubmitDisabled,
           isSubmitLoading,
           disabled,
@@ -1115,6 +1129,8 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
         shouldSubmitOnEnter,
         isAgentRunning,
         onQueue,
+        canQueueWhileSending,
+        defaultSendBehavior,
         isSubmitDisabled,
         isSubmitLoading,
         disabled,
