@@ -805,6 +805,37 @@ test.describe("Agent message submission", () => {
   // second worker (and be spread across shards) instead of serializing behind one file.
   test.describe.configure({ mode: "parallel" });
 
+  test("keeps the draft when submitting before the workspace provider catalog arrives", async ({
+    page,
+  }, testInfo) => {
+    const gate = await installDaemonWebSocketGate(page);
+    gate.holdNextServerMessage("get_providers_snapshot_response");
+    gate.setServerMessageSuppressed("providers_snapshot_update", true);
+    const workspace = await seedWorkspace({
+      repoPrefix: `draft-provider-loading-${testInfo.workerIndex}-`,
+    });
+    const prompt = "Send after the catalog is ready.";
+    try {
+      await openWorkspaceDraft(page, workspace.workspaceId);
+      await gate.waitForHeldServerMessage("get_providers_snapshot_response");
+      await fillComposerDraft(page, prompt);
+      await composerLocator(page).press("Enter");
+      await expect(
+        page.getByText("Model defaults are still loading", { exact: true }).first(),
+      ).toBeVisible();
+      await expect(page.getByText("No available providers on the selected host")).toHaveCount(0);
+      await expectComposerDraft(page, prompt);
+      gate.setServerMessageSuppressed("providers_snapshot_update", false);
+      gate.releaseHeldServerMessage("get_providers_snapshot_response");
+      await selectModel(page, "one-minute-stream");
+      await composerLocator(page).press("Enter");
+      await expect(page.getByTestId("user-message").filter({ hasText: prompt })).toHaveCount(1);
+      await expect(page.getByTestId(/^workspace-tab-agent_/).first()).toBeVisible();
+    } finally {
+      await workspace.cleanup();
+    }
+  });
+
   test("settles an immediately interrupted first prompt", async ({ page }, testInfo) => {
     const workspace = await seedWorkspace({
       repoPrefix: `submission-immediate-interrupt-${testInfo.workerIndex}-`,
