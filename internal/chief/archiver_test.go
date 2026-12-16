@@ -13,6 +13,77 @@ import (
 
 func fixedClock() time.Time { return time.Date(2026, 12, 8, 15, 24, 0, 0, time.UTC) }
 
+// Both histories save seq 4: two exchanges with one frame per reply, or
+// one exchange with a three-frame reply followed by B before restart. Pi
+// restores the same four rows. The journal minute and summary can also match.
+func TestArchiveLiveLegacyMultiTurn(t *testing.T) {
+	const old = "[ephemeral] Ship Atlas."
+	const correction = "[correction] Region B."
+	for _, answer := range []string{old, correction} {
+		t.Run(answer, func(t *testing.T) {
+			ws := t.TempDir()
+			var rows []TranscriptMessage
+			for i, text := range []string{"Ship Atlas. Region A.", "Noted.", "Correction: Region B.", "OK"} {
+				rows = append(rows, TranscriptMessage{Seq: i + 1, TimelineSeq: i + 1, Role: []string{"user", "assistant"}[i%2], Text: text, Timestamp: fixedClock().Format(time.RFC3339Nano)})
+			}
+			// Produce the legacy files through the stream-sequence archive path.
+			before := append([]TranscriptMessage(nil), rows...)
+			for i := range before {
+				before[i].TimelineSeq = 0
+			}
+			if answer == correction {
+				before = before[:2]
+				before[1].Seq = 4
+			}
+			legacy := NewArchiver(ws, func(prompt string) (string, error) {
+				if strings.Contains(prompt, "Correction: Region B.") != (answer == old) {
+					t.Fatal("wrong pre-restart snapshot")
+				}
+				return old, nil
+			})
+			legacy.now = func() time.Time { return fixedClock().Local() }
+			if _, err := legacy.Archive("agent", "main", before); err != nil {
+				t.Fatal(err)
+			}
+			prompts := make(chan string, 3)
+			run := func() error {
+				a := NewArchiver(ws, func(prompt string) (string, error) {
+					prompts <- prompt
+					return answer, nil
+				})
+				_, err := a.ArchiveLive("agent", "main", func() []TranscriptMessage { return rows })
+				return err
+			}
+			done := make(chan error, 2)
+			for range 2 {
+				go func() { done <- run() }()
+			}
+			for range 2 {
+				if err := <-done; err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := run(); err != nil {
+				t.Fatal(err)
+			}
+			if len(prompts) != 1 {
+				t.Fatalf("archive calls: %d", len(prompts))
+			}
+			if prompt := <-prompts; strings.Contains(prompt, "Region A.") || !strings.Contains(prompt, "Correction: Region B.") {
+				t.Fatal("wrong ambiguous suffix")
+			}
+			entries, err := ReadJournal(ws)
+			want := 1
+			if answer == correction {
+				want = 2
+			}
+			if err != nil || len(entries) != want || entries[want-1].Content != answer {
+				t.Fatalf("journal: %+v (%v)", entries, err)
+			}
+		})
+	}
+}
+
 func TestArchiverWritesCheckpointAndAdvancesPosition(t *testing.T) {
 	ws := t.TempDir()
 	var prompts []string
