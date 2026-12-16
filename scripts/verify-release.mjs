@@ -118,7 +118,46 @@ export function timings(run, jobs) {
   };
 }
 
-export async function actions(api, tag, sha, watch, report = {}) {
+// Read the tagged workflow as data, never execute code from an older release.
+// Support the inline shard axis used by this repository and fail closed on drift.
+export function releaseJobNames(ci) {
+  const jobs = ci
+    .replaceAll("\r", "")
+    .replace(/^ +#.*\n/gm, "")
+    .split("\njobs:\n")[1]
+    .split(/^  [\w-]+:\n/m)
+    .slice(1);
+  const results = new Set();
+  for (const job of jobs) {
+    const name = job.match(/^    name: (.+)$/m)?.[1];
+    check(name, "Every CI job needs an explicit name");
+    const matrix = job.match(/^      matrix:\n((?:        .*\n)+)/m)?.[1];
+    const shards = job.match(/^        shard: \[(.+)\]$/m)?.[1].split(/,\s*/);
+    if (job.includes("      matrix:")) {
+      check(/^        shard: \[.+\]\n$/.test(matrix ?? ""), "Unsupported matrix for " + name);
+      check(shards, "Expected an inline shard list for " + name);
+    }
+    for (const shard of shards ?? [null]) {
+      const label = name
+        .replace("${{ matrix.shard }}", String(shard))
+        .replace("${{ strategy.job-total }}", String(shards?.length));
+      check(!results.has(label), "Duplicate CI job: " + label);
+      results.add(label);
+    }
+  }
+
+  check(results.size > 0, "Empty release job inventory");
+  return [...results];
+}
+
+export async function actions(
+  api,
+  tag,
+  sha,
+  watch,
+  report = {},
+  expectedJobs = verifyReleaseJobs(new Map()).missing,
+) {
   const deadline = Date.now() + 45 * 60000;
   let selected;
   while (true) {
@@ -150,8 +189,15 @@ export async function actions(api, tag, sha, watch, report = {}) {
     const jobs = await list(api, `actions/runs/${run.id}/jobs`, "jobs");
     check(jobs.length > 0, `Missing jobs: ${run.html_url}`);
     if (run.head_branch === "main") {
-      const { missing, failed } = verifyReleaseJobs(jobConclusions(jobs));
-      if (!missing.length && !failed.length) fullCI = true;
+      const results = jobConclusions(jobs);
+      if (
+        expectedJobs.length &&
+        expectedJobs.every((name) => {
+          const values = results.get(name);
+          return values?.length === 1 && values[0] === "success";
+        })
+      )
+        fullCI = true;
     }
     if (run.path === ".github/workflows/deploy-app.yml") {
       const deploy = jobs.find((job) => job.name === "deploy" && job.conclusion === "success");
@@ -302,7 +348,8 @@ async function main() {
   await verifyTag(api, tag, sha);
   const report = { tag, sha, actions: {} };
   try {
-    await actions(api, tag, sha, values.watch, report.actions);
+    const expectedJobs = releaseJobNames(git("show", sha + ":.github/workflows/ci.yml"));
+    await actions(api, tag, sha, values.watch, report.actions, expectedJobs);
     if (!values["timings-only"]) {
       const release = await api("releases/tags/" + tag);
       verifyNotes(release, info, git("show", sha + ":CHANGELOG.md"));

@@ -12,6 +12,7 @@ import {
   verifyWeb,
 } from "./verify-release.mjs";
 import { verifyReleaseJobs } from "./release-version-utils.mjs";
+import { releaseJobNames } from "./verify-release.mjs";
 const release = readFileSync(
   new URL("../.github/workflows/release.yml", import.meta.url),
   "utf8",
@@ -70,31 +71,9 @@ test("all browser jobs verify the shared inventory and only one runs relay deplo
 });
 
 test("the release gate requires every job and shard declared by CI", () => {
-  // The changes job runs before npm ci. Only expand the inline shard lists we use;
-  // require an explicit update here if CI starts using additional matrix axes.
-  const jobs = ci
-    .replace(/^ +#.*\n/gm, "")
-    .split("\njobs:\n")[1]
-    .split(/^  [\w-]+:\n/m)
-    .slice(1);
-  const results = new Map();
-  for (const job of jobs) {
-    const name = job.match(/^    name: (.+)$/m)?.[1];
-    assert.ok(name, "Every CI job needs an explicit name");
-    const matrix = job.match(/^      matrix:\n((?:        .*\n)+)/m)?.[1];
-    const shards = job.match(/^        shard: \[(.+)\]$/m)?.[1].split(/,\s*/);
-    if (job.includes("      matrix:")) {
-      assert.match(matrix ?? "", /^        shard: \[.+\]\n$/, "Expand new matrix axes for " + name);
-      assert.ok(shards, "Expected an inline shard list for " + name);
-    }
-    for (const shard of shards ?? [null]) {
-      const label = name
-        .replace("${{ matrix.shard }}", String(shard))
-        .replace("${{ strategy.job-total }}", String(shards?.length));
-      assert.ok(!results.has(label), "Duplicate CI job: " + label);
-      results.set(label, ["success"]);
-    }
-  }
+  const names = releaseJobNames(ci);
+  const results = new Map(names.map((name) => [name, ["success"]]));
+  assert.deepEqual(new Set(names), new Set(verifyReleaseJobs(new Map()).missing));
   assert.deepEqual(verifyReleaseJobs(results), { missing: [], failed: [] });
   for (const name of results.keys()) {
     const partial = new Map(results);
@@ -222,6 +201,20 @@ test("time overlapping runs once and require exact CI shards and relay checks", 
     if (path.startsWith("actions/runs/ci/")) return { jobs, total_count: jobs.length };
     return { jobs: [{ name: "deploy", conclusion: "success", steps }], total_count: 1 };
   };
+  const archived = jobs.filter((job) => !job.name.startsWith("go-tests (race-server-"));
+  const historical = (path) =>
+    path.startsWith("actions/runs/ci/")
+      ? { jobs: archived, total_count: archived.length }
+      : api(path);
+  await assert.rejects(actions(historical, tag, sha, false), /all required jobs/);
+  await actions(
+    historical,
+    tag,
+    sha,
+    false,
+    {},
+    archived.map((job) => job.name),
+  );
   const report = await actions(api, tag, sha, false);
   assert.equal(report.tagWorkflowsSeconds, 120);
   assert.equal(report.ciThroughPublishSeconds, 180);
