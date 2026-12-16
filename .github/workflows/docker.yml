@@ -14,6 +14,19 @@ on:
       - "go.sum"
       - "third_party/**"
   push:
+    # PR and tag caches are ref-local. Warm the default branch cache when
+    # dependencies change so future checks and releases can both restore it.
+    branches: [main]
+    paths:
+      - "docker/Dockerfile"
+      - ".dockerignore"
+      - ".github/workflows/docker.yml"
+      - "package-lock.json"
+      - "scripts/project-npm.mjs"
+      - "go.mod"
+      - "go.sum"
+      - "third_party/go-pty/go.mod"
+      - "third_party/go-pty/go.sum"
     tags:
       - "v*"
   workflow_dispatch:
@@ -44,7 +57,7 @@ jobs:
       publish_latest: ${{ steps.values.outputs.publish_latest }}
       release_sha: ${{ steps.values.outputs.release_sha }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -95,7 +108,9 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: docker/setup-buildx-action@v4
 
@@ -110,7 +125,7 @@ jobs:
           push: false
           provenance: false
           cache-from: type=gha,scope=byspace
-          cache-to: type=gha,scope=byspace,mode=max
+          cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,scope=byspace,mode=max,ignore-error=true' || '' }}
 
   publish:
     needs: setup
@@ -120,12 +135,11 @@ jobs:
       contents: write
       packages: write
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.setup.outputs.release_sha }}
           persist-credentials: false
 
-      - uses: docker/setup-qemu-action@v4
       - uses: docker/setup-buildx-action@v4
 
       - name: Log in to GHCR
@@ -173,7 +187,6 @@ jobs:
           push: true
           provenance: false
           cache-from: type=gha,scope=byspace
-          cache-to: type=gha,scope=byspace,mode=max
 
       - name: Verify multi-arch manifest and container smoke
         env:

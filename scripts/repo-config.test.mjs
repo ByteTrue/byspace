@@ -4,6 +4,7 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { collect, report } from "./ci-health.mjs";
 
 // Repo configuration names paths: CI routing globs, formatter/linter ignores, hook excludes,
 // tsconfig extends. A path that no longer exists is silent — the glob simply never matches, so a
@@ -350,6 +351,56 @@ test("gitignore does not name retired workspaces", () => {
     trackedPackages !== "" || !exists("packages"),
     "retired packages/ directory has leftover ignored artifacts on disk; remove it (rm -rf packages)",
   );
+});
+
+const at = (seconds) => new Date(seconds * 1000).toISOString();
+const ciRun = {
+  id: 11,
+  created_at: at(0),
+  run_attempt: 1,
+  conclusion: "success",
+  html_url: "https://github.com/ByteTrue/byspace/actions/runs/11",
+};
+const ciJob = {
+  name: "macOS",
+  created_at: at(45),
+  started_at: at(48),
+  completed_at: at(58),
+  conclusion: "success",
+  run_attempt: 1,
+};
+
+test("a successful rerun cannot make the first attempt green or change its timings", async () => {
+  const failed = {
+    ...ciJob,
+    conclusion: "failure",
+    steps: [{ name: "Compile", conclusion: "failure" }],
+  };
+  const retry = { ...ciJob, run_attempt: 2, completed_at: at(2000) };
+  const data = await collect(async (path) => {
+    if (path.startsWith("workflows/ci.yml/runs?"))
+      return { workflow_runs: [{ ...ciRun, run_attempt: 2 }] };
+    if (path === "runs/11/attempts/1") return { ...ciRun, conclusion: "failure" };
+    assert.match(path, /runs\/11\/jobs\?filter=all/);
+    return { jobs: [failed, retry], total_count: 2 };
+  });
+  const output = report(data);
+  assert.match(output, /First-attempt success: 0\/1/);
+  assert.match(output, /Workflow \| 1 \| 48 \| 48 \| 10 \| 10/);
+  assert.match(output, /macOS \| 1 \| 3 \| 3 \| 10 \| 10/);
+  assert.match(output, /runs\/11.*macOS.*Compile.*possible flake/);
+});
+
+test("exclude cancelled, skipped and invalid timings; count cancellations separately", () => {
+  const jobs = Array.from({ length: 20 }, (_, i) => ({ ...ciJob, completed_at: at(49 + i) }));
+  jobs.push({ ...ciJob, conclusion: "skipped" }, { ...ciJob, started_at: null });
+  const output = report([
+    { first: ciRun, jobs },
+    { first: { ...ciRun, id: 12, conclusion: "cancelled" }, jobs: [ciJob] },
+  ]);
+  assert.match(output, /First-attempt success: 1\/2/);
+  assert.match(output, /cancelled: 1/);
+  assert.match(output, /macOS \| 20 \| 3 \| 3 \| 10 \| 19/);
 });
 
 // A guard nobody runs is worse than no guard: it reads as coverage in the file listing while

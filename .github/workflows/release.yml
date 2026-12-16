@@ -38,7 +38,7 @@ jobs:
       version: ${{ steps.release.outputs.version }}
       publish: ${{ steps.release.outputs.publish }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -66,16 +66,26 @@ jobs:
             echo "version=$version"
             echo "publish=$SHOULD_PUBLISH"
           } >> "$GITHUB_OUTPUT"
+      - name: Record macOS retry inputs before waiting for a runner
+        env:
+          SHA: ${{ steps.release.outputs.sha }}
+          ALTERNATE: ${{ inputs.macos_runner == 'macos-latest' && 'macos-15-intel' || 'macos-latest' }}
+        run: |
+          {
+            echo "If macOS capacity is unavailable, cancel this run and wait for it to finish."
+            echo "Retry Release Binaries with macos_runner=$ALTERNATE, ref=$SHA, publish=false."
+            echo "For publication, use the original v* tag at that SHA and publish=true."
+          } >> "$GITHUB_STEP_SUMMARY"
 
   web-assets:
     needs: context
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           ref: ${{ needs.context.outputs.sha }}
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22.23.4"
           cache: npm
@@ -83,7 +93,7 @@ jobs:
         run: node scripts/project-npm.mjs --setup-ci
       - run: node scripts/npm-retry.mjs ci
       - run: make build-web
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: webui-dist
           path: internal/webui/dist
@@ -93,20 +103,20 @@ jobs:
     needs: [context, web-assets]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           ref: ${{ needs.context.outputs.sha }}
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: webui-dist
           path: internal/webui/dist
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: true
       - run: make release-windows VERSION="${{ needs.context.outputs.version }}"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist-windows
           path: dist/byspace-windows-*.exe
@@ -124,20 +134,20 @@ jobs:
             goarch: arm64
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           ref: ${{ needs.context.outputs.sha }}
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: webui-dist
           path: internal/webui/dist
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: true
       - run: make release-linux GOARCH="${{ matrix.goarch }}" VERSION="${{ needs.context.outputs.version }}"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist-linux-${{ matrix.goarch }}
           path: dist/byspace-linux-*
@@ -149,17 +159,19 @@ jobs:
       fail-fast: false
       matrix:
         goarch: [arm64]
+    # Bounds execution only. A queued runner needs the manual retry above.
+    timeout-minutes: 30
     runs-on: ${{ inputs.macos_runner == 'macos-latest' && 'macos-latest' || 'macos-15-intel' }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           ref: ${{ needs.context.outputs.sha }}
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: webui-dist
           path: internal/webui/dist
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: true
@@ -187,7 +199,7 @@ jobs:
           hdiutil attach -readonly -nobrowse -mountpoint "$mount_dir" dist/byspace-darwin-arm64.dmg
           trap 'hdiutil detach "$mount_dir"' EXIT
           check_bundle "$mount_dir"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist-macos-${{ matrix.goarch }}
           path: |
@@ -201,11 +213,11 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           ref: ${{ needs.context.outputs.sha }}
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: dist
           merge-multiple: true
@@ -228,6 +240,9 @@ jobs:
           TAG: ${{ needs.context.outputs.tag }}
         run: |
           set -euo pipefail
+          # A queue delay or manual retry must not attach these assets to a moved tag.
+          git fetch origin "refs/tags/$TAG:refs/tags/$TAG" --force
+          test "$(git rev-parse "refs/tags/$TAG^{commit}")" = "$(git rev-parse HEAD)"
           notes_file=".github/release/$TAG.md"
           if [[ ! -f "$notes_file" ]]; then
             printf 'BySpace %s\n' "$TAG" > /tmp/RELEASE_NOTES.md
