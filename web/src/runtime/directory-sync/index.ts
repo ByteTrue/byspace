@@ -2,6 +2,8 @@ import type {
   DaemonConnection,
   FetchAgentsEntry,
   FetchAgentsOptions,
+  FetchAgentTimelineOptions,
+  FetchAgentTimelinePayload,
 } from "@/daemon/daemon-connection";
 import { fetchAgentTimelineOnce } from "@/timeline/fetch-agent-timeline-once";
 import {
@@ -123,6 +125,7 @@ export class DirectorySync {
     source: { connectionGeneration: 0, connectionEpoch: 0 },
   };
   private unsubscribe: (() => void) | null = null;
+  private timelineReader: Pick<DaemonConnection, "fetchAgentTimeline"> | null = null;
   private readonly abortSessionWaits = new Set<() => void>();
   private cacheLoad: Promise<void> | null = null;
   private cacheAccepted = false;
@@ -165,6 +168,7 @@ export class DirectorySync {
     this.unsubscribe = null;
     workspaceLabels.disconnect(this.serverId);
     this.connection = connection;
+    this.timelineReader = null;
     this.abortPendingSessionWaits();
     if (!connection.daemonConnection || connection.status !== "online") return true;
     const daemonConnection = connection.daemonConnection;
@@ -270,6 +274,7 @@ export class DirectorySync {
     this.abortPendingSessionWaits();
     this.unsubscribe?.();
     this.unsubscribe = null;
+    this.timelineReader = null;
     this.fullDemandSources.clear();
     this.routeDemandIds.clear();
     workspaceLabels.disconnect(this.serverId);
@@ -389,16 +394,42 @@ export class DirectorySync {
 
   async fetchTimeline(
     agentId: string,
-    request: Parameters<DaemonConnection["fetchAgentTimeline"]>[1],
-  ): Promise<Awaited<ReturnType<DaemonConnection["fetchAgentTimeline"]>>> {
+    request: FetchAgentTimelineOptions | undefined,
+  ): Promise<FetchAgentTimelinePayload> {
     const { daemonConnection } = this.requireOnline();
+    // Allocate request IDs inside the shared read so identical reads still coalesce.
+    this.timelineReader ??= {
+      fetchAgentTimeline: (id, options) => this.readTimeline(daemonConnection, id, options),
+    };
+    return fetchAgentTimelineOnce(this.timelineReader, agentId, request);
+  }
+
+  private async readTimeline(
+    connection: DaemonConnection,
+    agentId: string,
+    request?: FetchAgentTimelineOptions,
+  ): Promise<FetchAgentTimelinePayload> {
     const token = this.agents.captureTimeline(agentId);
-    const page = await fetchAgentTimelineOnce(daemonConnection, agentId, request);
-    if (page.agent && this.agents.submitTimelineAgent(token, page.agent)) {
-      this.revision += 1;
-      this.persistCheckpoint();
+    const requestId = request?.requestId ?? crypto.randomUUID();
+    const reader = this.timelineReader;
+    // Timeline listeners can drain a restored queue before the RPC promise resolves.
+    // Publish this page's agent first so they never act on a cached idle turn.
+    const unsubscribe = connection.subscribeRawMessages((message) => {
+      if (message.type !== "fetch_agent_timeline_response" || reader !== this.timelineReader)
+        return;
+      const page = message.payload;
+      if (page.requestId !== requestId || page.agentId !== agentId || page.error || !page.agent)
+        return;
+      if (this.agents.submitTimelineAgent(token, page.agent)) {
+        this.revision += 1;
+        this.persistCheckpoint();
+      }
+    });
+    try {
+      return await connection.fetchAgentTimeline(agentId, { ...request, requestId });
+    } finally {
+      unsubscribe();
     }
-    return page;
   }
 
   async refreshAgents(

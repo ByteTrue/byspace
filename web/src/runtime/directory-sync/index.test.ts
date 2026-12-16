@@ -6,14 +6,14 @@ import {
   type SqliteValue,
 } from "@/runtime/replica-cache/row-store-sqlite";
 import { afterEach, describe, expect, it } from "vitest";
-import type { DaemonConnection } from "@/daemon/daemon-connection";
+import type { DaemonConnection, FetchAgentTimelinePayload } from "@/daemon/daemon-connection";
 import type { SessionOutboundMessage } from "@/protocol/messages";
 import {
   normalizeProjectDescriptor,
   normalizeWorkspaceDescriptor,
   useSessionStore,
 } from "@/stores/session-store";
-import { normalizeAgentSnapshot } from "@/utils/agent-snapshots";
+import { normalizeAgentSnapshot, projectAgentSnapshot } from "@/utils/agent-snapshots";
 import { selectWorkspaceDirectoryServerIds } from "@/stores/session-store-hooks/selectors";
 import type { DirectoryReplicaMutation } from "@/runtime/replica-cache";
 import {
@@ -27,6 +27,14 @@ type ProjectListResult = Awaited<ReturnType<DaemonConnection["listProjects"]>>;
 type AgentFetchResult = Awaited<ReturnType<DaemonConnection["fetchAgents"]>>;
 
 class FakeDirectoryConnection {
+  fetchAgentTimeline!: DaemonConnection["fetchAgentTimeline"];
+  private readonly rawListeners = new Set<(message: SessionOutboundMessage) => void>();
+
+  subscribeRawMessages(handler: (message: SessionOutboundMessage) => void): () => void {
+    this.rawListeners.add(handler);
+    return () => this.rawListeners.delete(handler);
+  }
+
   fetchAgentsCalls = 0;
   lastAgentOptions: unknown;
   fetchWorkspacesCalls = 0;
@@ -55,6 +63,7 @@ class FakeDirectoryConnection {
   emit<TType extends SessionOutboundMessage["type"]>(
     message: Extract<SessionOutboundMessage, { type: TType }>,
   ): void {
+    for (const handler of this.rawListeners) handler(message);
     for (const handler of this.handlers.get(message.type) ?? []) handler(message);
   }
 
@@ -204,6 +213,51 @@ afterEach(() => {
 });
 
 describe("DirectorySync session readiness", () => {
+  it("publishes an open turn before timeline consumers check the cached idle agent on reload", async () => {
+    const serverId = "timeline-before-directory";
+    const { connection, directory } = createDirectory(serverId);
+    const store = useSessionStore.getState();
+    store.initializeSession(serverId, connection as unknown as DaemonConnection, 1);
+    const cached = createAgent(serverId, "agent");
+    store.setAgents(serverId, new Map([[cached.id, cached]]));
+    const observed: string[] = [];
+    connection.on("fetch_agent_timeline_response", () => {
+      const current = store.getSession(serverId)?.agents.get(cached.id);
+      if (current) observed.push(current.turn.phase);
+    });
+    connection.fetchAgentTimeline = async (agentId, options) => {
+      const payload: FetchAgentTimelinePayload = {
+        requestId: options?.requestId ?? "generated",
+        agentId,
+        agent: {
+          ...projectAgentSnapshot(cached),
+          status: "running",
+          activeTurn: { turnId: "turn-2", startedAt: null },
+        },
+        direction: "tail",
+        projection: "projected",
+        epoch: "epoch",
+        reset: false,
+        staleCursor: false,
+        gap: false,
+        window: { minSeq: 0, maxSeq: 0, nextSeq: 1 },
+        startCursor: null,
+        endCursor: null,
+        hasOlder: false,
+        hasNewer: false,
+        entries: [],
+        error: null,
+      };
+      connection.emit({ type: "fetch_agent_timeline_response", payload });
+      return payload;
+    };
+
+    await directory.fetchTimeline(cached.id, { direction: "tail", requestId: "reload" });
+
+    expect(observed).toEqual(["open"]);
+    directory.dispose();
+  });
+
   it("restores the cached directory before network demand", async () => {
     const serverId = "offline-cached-directory";
     serverIds.add(serverId);
