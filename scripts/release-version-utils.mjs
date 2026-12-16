@@ -205,28 +205,29 @@ export function classifyCiState(state) {
 
 // The jobs a release tag must actually have run. A path-filtered run reports success with these
 // skipped, and that success tagged v0.25.0 on code no end-to-end suite had ever executed.
-export const RELEASE_REQUIRED_JOBS = [
+// Keep each matrix entry distinct: a green shard cannot vouch for a missing sibling.
+const requiredJobs = [
+  "changes",
   "format",
   "lint",
   "typecheck",
   "go-tests",
+  "go-tests (race)",
+  "go-tests (macOS)",
+  ...[1, 2, 3, 4, "rest"].map((shard) => `go-tests (windows-latest, ${shard})`),
   "build-e2e",
   "app-tests",
-  "playwright",
+  ...Array.from({ length: 16 }, (_, i) => `playwright (shard ${i + 1}/16)`),
 ];
 
-export function normalizeJobName(name) {
-  // "playwright (shard 3/16)" and "go-tests (windows-latest)" are variants of one job.
-  return name.replace(/\s*\(.*\)$/, "").trim();
-}
-
-// Returns the required jobs that never ran and those that did not pass, given a map of
-// normalized job name -> list of conclusions (one per variant).
 export function verifyReleaseJobs(conclusions) {
-  const missing = RELEASE_REQUIRED_JOBS.filter((job) => !conclusions.has(job));
-  const failed = RELEASE_REQUIRED_JOBS.filter((job) =>
-    (conclusions.get(job) ?? []).some((conclusion) => conclusion !== "success"),
-  );
+  const missing = [];
+  const failed = [];
+  for (const job of requiredJobs) {
+    const results = conclusions.get(job);
+    if (!results) missing.push(job);
+    else if (results.length !== 1 || results[0] !== "success") failed.push(job);
+  }
   return { missing, failed };
 }
 
@@ -239,7 +240,7 @@ export function verifyReleaseJobs(conclusions) {
  * A pending run means wait; a failed one is terminal.
  *
  * @param {{status?: string, conclusion?: string} | null | undefined} pushState
- * @param {Map<string, string[]> | null | undefined} conclusions normalized job name -> conclusions
+ * @param {Map<string, string[]> | null | undefined} conclusions exact job name -> conclusions
  * @returns {{action: "wait" | "fail" | "tag" | "dispatch", detail: string}}
  */
 export function releaseGateAction(pushState, conclusions) {
@@ -251,4 +252,11 @@ export function releaseGateAction(pushState, conclusions) {
   const { missing, failed } = verifyReleaseJobs(conclusions ?? new Map());
   if (missing.length === 0 && failed.length === 0) return { action: "tag", detail: "" };
   return { action: "dispatch", detail: [...missing, ...failed].join(", ") };
+}
+
+// The caller restricts the lookup to CI dispatches on the same branch and SHA.
+export function reuseFullRun(run, conclusions) {
+  if (!run?.id) return false;
+  const { action } = releaseGateAction(run, conclusions);
+  return action === "wait" || action === "tag";
 }

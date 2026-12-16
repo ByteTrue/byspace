@@ -3,14 +3,14 @@
 # entries execute every contract regardless of these paths, while main pushes
 # route exactly like pull requests.
 #
-# Note: dependency changes always touch package-lock.json, which the **/* globs
-# below already match. Bare package.json is deliberately not routed to app/sdk/go:
-# version-bump release commits ("chore(release): cut vX.Y.Z") then stay on the fast
-# format/lint/typecheck track instead of re-running all 16 Playwright shards.
-# A dependency or shared-config change can break any consumer, so it runs every contract. The
-# **/* globs below do not match package-lock.json, which is why it needs its own entry.
+# Release pushes include the lockfile. Run the full suite immediately so the tag
+# gate can reuse that one run, even when the only changes are version numbers.
+# CI workflow changes also need to prove every matrix job before merging.
 workspace:
   - "package-lock.json"
+  - ".github/workflows/ci.yml"
+  - ".github/ci-paths.yml"
+  - "scripts/go-server-shard.mjs"
 
 format:
   - ".agents/**/*.{cjs,css,html,js,json,jsonc,jsx,md,mjs,ts,tsx,yaml,yml}"

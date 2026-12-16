@@ -35,7 +35,7 @@ One kqueue per subscription: an `EVFILT_VNODE` watch per directory, an `EVFILT_T
 
 A directory watch reports entries created, removed, or renamed inside it, and the directory itself being deleted or renamed. It does not report a write to a file inside it, and FSEvents is unavailable to a `CGO_ENABLED=0` build, so content is found by comparing file identities on the timer (2 s). Structural events still arrive from kqueue immediately; only content edits wait for the poll. Renames are paired by inode, so a moved file is one `Renamed` event, and a moved directory is not re-announced file by file.
 
-`.github/workflows/ci.yml` runs `go test ./internal/filewatch` on `macos-latest`, because this is the only backend whose content path is not a kernel event.
+`.github/workflows/ci.yml` runs `go test ./internal/filewatch` on a macOS runner, because this is the only backend whose content path is not a kernel event.
 
 ## Degraded polling
 
