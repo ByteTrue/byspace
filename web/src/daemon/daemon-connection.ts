@@ -943,6 +943,7 @@ const LIVENESS_HEARTBEAT_TIMEOUT_MS = 15_000;
 // quickly, while a frozen-then-resumed tab (silent for less than the deadline)
 // survives and refreshes via the next pong.
 const LIVENESS_DEADLINE_MS = 45_000;
+const RESUME_PROBE_TIMEOUT_MS = 10_000;
 
 /** Default timeout for waiting for connection before sending queued messages */
 const DEFAULT_SEND_QUEUE_TIMEOUT_MS = DEFAULT_SESSION_RPC_TIMEOUT_MS;
@@ -1172,6 +1173,7 @@ export class DaemonConnection {
   private livenessHeartbeatTimer: ReturnType<typeof setTimeout> | null = null;
   private lastLivenessRttMs: number | null = null;
   private lastInboundAtMs: number | null = null;
+  private resumeProbeTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(private config: DaemonConnectionConfig) {
     this.logger = config.logger ?? consoleLogger;
@@ -1480,19 +1482,18 @@ export class DaemonConnection {
     );
   }
 
-  ensureConnected(): void {
+  ensureConnected(options?: { verifyLiveness?: boolean }): void {
     if (this.connectionState.status === "disposed") {
       return;
     }
     if (!this.shouldReconnect) {
       this.shouldReconnect = true;
     }
-    if (
-      this.connectionState.status === "connected" ||
-      this.connectionState.status === "connecting"
-    ) {
+    if (this.connectionState.status === "connected") {
+      if (options?.verifyLiveness) this.verifyAfterResume();
       return;
     }
+    if (this.connectionState.status === "connecting") return;
     if (this.reconnectTimeout) {
       clearTimeout(this.reconnectTimeout);
       this.reconnectTimeout = null;
@@ -2084,6 +2085,40 @@ export class DaemonConnection {
     return promise;
   }
 
+  // A WebSocket can still look OPEN after a network handoff. Send a fresh ping even if a
+  // pre-sleep heartbeat is outstanding. Any valid inbound frame proves this path still works.
+  private verifyAfterResume(): void {
+    if (this.resumeProbeTimer !== null) return;
+    const startedAt = Date.now();
+    this.resumeProbeTimer = setTimeout(() => {
+      this.resumeProbeTimer = null;
+      // The page may have been frozen again with this timer still pending.
+      if (Date.now() - startedAt >= LIVENESS_DEADLINE_MS) {
+        this.verifyAfterResume();
+        return;
+      }
+      this.disconnectForLiveness(
+        new Error(`Liveness check timed out (${RESUME_PROBE_TIMEOUT_MS}ms)`),
+      );
+    }, RESUME_PROBE_TIMEOUT_MS);
+    try {
+      this.sendJsonMessage("ping", "ping", { type: "ping" });
+    } catch (error) {
+      this.disconnectForLiveness(error instanceof Error ? error : new Error(String(error)));
+    }
+  }
+
+  private clearResumeProbe(): void {
+    if (this.resumeProbeTimer === null) return;
+    clearTimeout(this.resumeProbeTimer);
+    this.resumeProbeTimer = null;
+  }
+
+  private recordInbound(): void {
+    this.lastInboundAtMs = perfNow();
+    this.clearResumeProbe();
+  }
+
   private startLivenessHeartbeat(): void {
     this.stopLivenessHeartbeat();
     this.lastLivenessRttMs = null;
@@ -2091,6 +2126,7 @@ export class DaemonConnection {
   }
 
   private stopLivenessHeartbeat(): void {
+    this.clearResumeProbe();
     if (!this.livenessHeartbeatTimer) {
       return;
     }
@@ -5687,7 +5723,7 @@ export class DaemonConnection {
       return;
     }
 
-    this.lastInboundAtMs = perfNow();
+    this.recordInbound();
 
     if (parsed.data.type === "pong") {
       this.traceInstant("byspace.ws.message.inbound", {
@@ -5722,7 +5758,7 @@ export class DaemonConnection {
     const receivedAtMs = traceEnabled ? perfNow() : 0;
     const tunnelFrame = decodeTunnelFrame(rawBytes);
     if (tunnelFrame) {
-      this.lastInboundAtMs = perfNow();
+      this.recordInbound();
       this.handleTunnelFrame(tunnelFrame);
       this.runtimeMetrics?.recordBinaryFrame("other", rawBytes.byteLength, 0);
       return true;
@@ -5734,7 +5770,7 @@ export class DaemonConnection {
         messageType: "file",
         opcode: String(fileFrame.opcode),
       });
-      this.lastInboundAtMs = perfNow();
+      this.recordInbound();
       this.handleFileTransferFrame(fileFrame);
       this.runtimeMetrics?.recordBinaryFrame("other", rawBytes.byteLength, 0);
       return true;
@@ -5742,7 +5778,7 @@ export class DaemonConnection {
 
     const diffFrame = decodeDiffFrame(rawBytes);
     if (diffFrame) {
-      this.lastInboundAtMs = perfNow();
+      this.recordInbound();
       this.handleDiffFrame(diffFrame);
       this.runtimeMetrics?.recordBinaryFrame("other", rawBytes.byteLength, 0);
       return true;
@@ -5766,7 +5802,7 @@ export class DaemonConnection {
       messageType: "terminal",
       opcode: String(frame.opcode),
     });
-    this.lastInboundAtMs = perfNow();
+    this.recordInbound();
     const binaryStartMs = perfNow();
     const terminalEmitOpen = traceEnabled
       ? this.beginTraceSection("byspace.terminal.app.terminal-emit", {
@@ -6021,11 +6057,14 @@ export class DaemonConnection {
     // burst of backlogged ping timeouts after a mobile tab unfreezes does not
     // reset a connection whose daemon is still alive.
     const silentForMs = this.lastInboundAtMs === null ? 0 : perfNow() - this.lastInboundAtMs;
-    if (silentForMs < LIVENESS_DEADLINE_MS) {
-      return;
-    }
+    if (this.resumeProbeTimer !== null || silentForMs < LIVENESS_DEADLINE_MS) return;
+    this.disconnectForLiveness(error);
+  }
+
+  private disconnectForLiveness(error: Error): void {
     this.lastErrorValue = error.message;
-    this.disposeTransport(1001, "Liveness check timed out");
+    // Browser WebSocket.close rejects reserved status 1001 from application code.
+    this.disposeTransport(4002, "Liveness check timed out");
     this.scheduleReconnect({
       reason: error.message,
       event: "LIVENESS_TIMEOUT",

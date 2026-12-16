@@ -527,6 +527,10 @@ class DaemonConnectionSession {
     await connection;
   }
 
+  resume(): void {
+    this.connection.ensureConnected({ verifyLiveness: true });
+  }
+
   async advance(ms: number): Promise<void> {
     await vi.advanceTimersByTimeAsync(ms);
   }
@@ -896,6 +900,8 @@ test("ensureConnected reconnects immediately without leaving the scheduled retry
     const initialConnect = connection.connect();
     first.triggerOpen();
     await initialConnect;
+    first.transport.send = () => {}; // Lose the recovery ping before the close arrives.
+    connection.ensureConnected({ verifyLiveness: true });
     first.triggerClose({ code: 1001, reason: "app resumed" });
     expect(connection.getConnectionState().status).toBe("disconnected");
 
@@ -905,7 +911,8 @@ test("ensureConnected reconnects immediately without leaving the scheduled retry
 
     second.triggerOpen();
     expect(connection.getConnectionState().status).toBe("connected");
-    await vi.advanceTimersByTimeAsync(1_500);
+    // Neither the old resume deadline nor the scheduled retry may tear down the replacement.
+    await vi.advanceTimersByTimeAsync(10_001);
 
     expect(connection.getConnectionState().status).toBe("connected");
     expect(transportIndex).toBe(2);
@@ -1543,6 +1550,50 @@ test("keeps default connect timeout shorter than session RPC waiters", async () 
   } finally {
     vi.useRealTimers();
   }
+});
+
+test("checks a half-open socket on resume without waiting for the next heartbeat", async () => {
+  useHeartbeatClock();
+  const session = new DaemonConnectionSession();
+  session.daemonGoesSilent();
+  await session.connect();
+  await session.advance(1_000);
+  vi.setSystemTime(Date.now() + 12 * 60 * 60 * 1000);
+
+  session.resume();
+  session.resume();
+  expect(session.pingTimestamps()).toEqual(["1s"]);
+  await session.advance(10_000);
+  expect(session.teardownCount()).toBe(1);
+  expect(session.state().status).toBe("disconnected");
+});
+
+test("gives a fresh ping time to answer when the pre-sleep heartbeat is about to expire", async () => {
+  useHeartbeatClock();
+  const session = new DaemonConnectionSession();
+  session.daemonGoesSilent();
+  await session.connect();
+  await session.advance(49_999);
+  session.daemonAnswersPingsAfter("5.5s");
+  session.resume();
+  await session.advance(10_000);
+
+  expect(session.state()).toEqual({ status: "connected" });
+  expect(session.teardownCount()).toBe(0);
+});
+
+test("checks again instead of disconnecting when the resume probe itself slept", async () => {
+  useHeartbeatClock();
+  const session = new DaemonConnectionSession();
+  session.daemonGoesSilent();
+  await session.connect();
+  await session.advance(1_000);
+  session.resume();
+  vi.setSystemTime(Date.now() + 60 * 60 * 1000);
+  session.daemonAnswersPingsAfter("2s");
+  await session.advance(12_000);
+  expect(session.state()).toEqual({ status: "connected" });
+  expect(session.teardownCount()).toBe(0);
 });
 
 test("stays online through ten minutes of pongs that arrive five seconds late", async () => {

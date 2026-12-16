@@ -746,7 +746,14 @@ export class HostRuntimeController {
   }
 
   ensureConnected(): void {
-    this.activeDaemonConnection?.ensureConnected();
+    if (this.activeDaemonConnection) {
+      this.activeDaemonConnection.ensureConnected({ verifyLiveness: true });
+      return;
+    }
+    // A host first opened offline has no socket to reconnect. Retry its saved routes now.
+    if (!this.started || this.probeCycleInFlight) return;
+    this.connectionLastProbedAt.clear();
+    void this.runProbeCycleNow();
   }
 
   markAgentDirectorySyncLoading(): void {

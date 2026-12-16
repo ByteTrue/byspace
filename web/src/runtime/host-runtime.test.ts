@@ -1405,6 +1405,25 @@ describe("HostRuntimeController", () => {
     });
   });
 
+  it("retries discovery on network recovery when startup found no active path", async () => {
+    useHostRuntimeClock();
+    const host = makeHost();
+    const latencies: Record<string, number | Error> = {};
+    const connections: FakeDaemonConnection[] = [];
+    const controller = new HostRuntimeController({ host, deps: makeDeps(latencies, connections) });
+    await controller.start({ autoProbe: false });
+    expect(controller.getSnapshot().activeConnectionId).toBeNull();
+
+    if (!host.preferredConnectionId) throw new Error("missing preferred connection");
+    latencies[host.preferredConnectionId] = 25;
+    controller.ensureConnected();
+    controller.ensureConnected();
+    await controller.runProbeCycleNow();
+    expect(controller.getSnapshot().connectionStatus).toBe("online");
+    expect(connections).toHaveLength(1);
+    await controller.stop();
+  });
+
   it("backs off inactive connection probes while a host is online", async () => {
     useHostRuntimeClock();
     const host = makeHost({ preferredConnectionId: "direct:lan:6767" });
