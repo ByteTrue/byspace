@@ -1098,6 +1098,10 @@ test.describe("Agent message submission", () => {
       await fillComposerDraft(page, "Keep my draft");
       await page.reload();
       await expectComposerDraft(page, "Keep my draft");
+      expect(gate.getConnectionRequests("send_agent_message_request")).toHaveLength(1);
+      await expect(
+        page.getByRole("button", { name: "Send queued message now", exact: true }),
+      ).toBeVisible();
       await expect(page.getByText("Withdraw this message", { exact: true })).toBeVisible();
       await page.getByRole("button", { name: "Remove queued message", exact: true }).click();
       await expect(page.getByText("Withdraw this message", { exact: true })).toHaveCount(0);
