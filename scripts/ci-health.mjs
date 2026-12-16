@@ -1,7 +1,10 @@
 // node scripts/ci-health.mjs — read-only, public Actions metadata only.
+import { readGh } from "./release-reads.mjs";
 import { isMainModule } from "./is-main-module.mjs";
 
 async function github(path) {
+  if (process.argv.includes("--gh"))
+    return JSON.parse(await readGh(["api", "repos/ByteTrue/byspace/actions/" + path]));
   const response = await fetch(`https://api.github.com/repos/ByteTrue/byspace/actions/${path}`, {
     signal: AbortSignal.timeout(30000),
   });
