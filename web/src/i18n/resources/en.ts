@@ -115,6 +115,8 @@ export const en = {
       terminalAccessibilityLabel: "Terminal prompt",
       focusHint: "{{shortcut}} to focus",
       addAttachment: "Add attachment",
+      expand: "Expand message",
+      collapse: "Collapse message",
       interruptAgent: "Interrupt agent",
       queueMessage: "Queue message",
       sendAndInterrupt: "Send and interrupt",
@@ -438,6 +440,7 @@ export const en = {
     },
   },
   workspace: {
+    openInTab: "Open in tab",
     panelRenderError: "Unable to display this panel",
     panelRenderErrorDescription:
       "This panel encountered an unexpected error. Try again or switch to another panel.",
