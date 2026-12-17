@@ -83,6 +83,7 @@ jobs:
           scripts/lifecycle-entrypoints.test.mjs
           scripts/e2e-runnable.test.mjs
           scripts/vitest-related-unit.test.mjs
+          scripts/upstream-name-guard.test.mjs
 
   format:
     name: format

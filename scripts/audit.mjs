@@ -19,7 +19,7 @@
  *   npm run audit -- --verbose                     打印每一步的完整输出
  */
 
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -61,7 +61,50 @@ function runCommand(cmd, cmdArgs, options = {}) {
   }
 }
 
-function runGoTests() {
+function runCommandAsync(cmd, cmdArgs, options = {}) {
+  const { cwd = ROOT } = options;
+  return new Promise((resolve) => {
+    const child = spawn(cmd, cmdArgs, {
+      cwd,
+      stdio: ["ignore", "pipe", "pipe"],
+      env: { ...process.env, FORCE_COLOR: "0" },
+    });
+    let out = "";
+    child.stdout.on("data", (chunk) => {
+      out += chunk.toString();
+    });
+    child.stderr.on("data", (chunk) => {
+      out += chunk.toString();
+    });
+    child.on("error", (error) => {
+      resolve({ ok: false, out: out + String(error), status: 1 });
+    });
+    child.on("close", (code) => {
+      resolve({ ok: code === 0, out, status: code ?? 1 });
+    });
+  });
+}
+
+async function runPool(items, concurrency, worker) {
+  let nextIndex = 0;
+  let failure = null;
+  const results = Array.from({ length: items.length });
+  const runners = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+    while (!failure) {
+      const index = nextIndex++;
+      if (index >= items.length) break;
+      const result = await worker(items[index], index);
+      results[index] = result;
+      if (!result.ok && !failure) failure = result;
+    }
+  });
+  await Promise.all(runners);
+  return { failure, results };
+}
+
+const SERVER_IMPORT_PATH = "github.com/ByteTrue/byspace/internal/server";
+
+async function runGoTests() {
   if (process.platform !== "win32") {
     const cmdArgs = verbose ? ["test", "-v", ...goTargets] : ["test", ...goTargets];
     return runCommand("go", cmdArgs);
@@ -69,7 +112,8 @@ function runGoTests() {
   // On Windows, `go test` hangs inside `go.exe` after `internal/server` completes (observed
   // spinning post-`ok` cleanup/cache handling). Compiling per package with `go test -c` and
   // running each `.test.exe` directly in its package directory avoids both handle contention and
-  // the post-test `go.exe` stall while keeping identical `cwd` and runtime coverage.
+  // the post-test `go.exe` stall while keeping identical `cwd` and runtime coverage. Sharding
+  // `internal/server` and running binaries in a worker pool keeps full-repo audits fast locally.
   const listResult = runCommand(
     "go",
     [
@@ -95,34 +139,81 @@ function runGoTests() {
     })
     .filter((pkg) => pkg.hasTests);
 
+  const concurrency = Math.min(4, Math.max(2, os.availableParallelism?.() ?? os.cpus().length));
   const gitRootMarker = path.join(ROOT, ".git");
   const hadGitRoot = fs.existsSync(gitRootMarker);
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "byspace-go-audit-"));
   let combinedOut = "";
   try {
-    for (const [index, pkg] of packages.entries()) {
-      const testBin = path.join(tmpDir, `${index}.test.exe`);
-      if (verbose) process.stdout.write(`\n▸ ${pkg.importPath}\n`);
-      const compile = runCommand("go", ["test", "-c", "-o", testBin, pkg.importPath], {
-        quiet: true,
-      });
-      combinedOut += compile.out;
-      if (!compile.ok) {
-        if (verbose && compile.out) process.stderr.write(compile.out);
-        return { ok: false, out: combinedOut, status: compile.status };
-      }
-      const runArgs = verbose ? ["-test.v"] : [];
-      const res = runCommand(testBin, runArgs, { cwd: pkg.dir });
+    const compilePlan = packages.map((pkg, index) => ({
+      pkg,
+      testBin: path.join(tmpDir, `${index}.test.exe`),
+    }));
+    const { failure: compileFailure, results: compileResults } = await runPool(
+      compilePlan,
+      concurrency,
+      async (item) => {
+        const res = await runCommandAsync("go", [
+          "test",
+          "-c",
+          "-o",
+          item.testBin,
+          item.pkg.importPath,
+        ]);
+        return { ...res, item };
+      },
+    );
+    for (const res of compileResults) {
+      if (!res) continue;
       combinedOut += res.out;
-      if (hadGitRoot && !fs.existsSync(gitRootMarker)) {
-        const msg = `\nFATAL: ${pkg.importPath} deleted ${gitRootMarker} during execution.\n`;
-        combinedOut += msg;
-        process.stderr.write(msg);
-        return { ok: false, out: combinedOut, status: 1 };
+    }
+    if (compileFailure) {
+      if (verbose && compileFailure.out) process.stderr.write(compileFailure.out);
+      return { ok: false, out: combinedOut, status: compileFailure.status };
+    }
+
+    const serverTasks = [];
+    const otherTasks = [];
+    for (const item of compilePlan) {
+      const task = {
+        label: item.pkg.importPath,
+        testBin: item.testBin,
+        cwd: item.pkg.dir,
+        args: verbose ? ["-test.v"] : [],
+      };
+      if (item.pkg.importPath === SERVER_IMPORT_PATH) {
+        serverTasks.push(task);
+      } else {
+        otherTasks.push(task);
       }
-      if (!res.ok) {
-        return { ok: false, out: combinedOut, status: res.status };
-      }
+    }
+
+    // Start `internal/server` first so its suite runs in parallel with the lighter packages
+    // without running multiple `internal/server` binaries against each other on one host.
+    const runTasks = [...serverTasks, ...otherTasks];
+    const { failure: runFailure, results: runResults } = await runPool(
+      runTasks,
+      concurrency,
+      async (task) => {
+        const res = await runCommandAsync(task.testBin, task.args, { cwd: task.cwd });
+        if (verbose) {
+          process.stdout.write(`\n▸ ${task.label}\n`);
+          if (res.out) process.stdout.write(res.out);
+        }
+        if (hadGitRoot && !fs.existsSync(gitRootMarker)) {
+          const msg = `\nFATAL: ${task.label} deleted ${gitRootMarker} during execution.\n`;
+          process.stderr.write(msg);
+          return { ok: false, out: res.out + msg, status: 1 };
+        }
+        return res;
+      },
+    );
+    for (const res of runResults) {
+      if (!res) continue;
+      combinedOut += res.out;
+    }
+    if (runFailure) {
+      return { ok: false, out: combinedOut, status: runFailure.status };
     }
     return { ok: true, out: combinedOut };
   } finally {
@@ -157,8 +248,8 @@ const STEPS = [
   },
 ];
 
-function runStep(step) {
-  if (step.exec) return step.exec();
+async function runStep(step) {
+  if (step.exec) return await step.exec();
   const [cmd, cmdArgs] = step.run;
   return runCommand(cmd, cmdArgs);
 }
@@ -262,7 +353,7 @@ for (const step of STEPS) {
   }
   process.stdout.write(`▸ ${step.name} … `);
   const started = Date.now();
-  const result = runStep(step);
+  const result = await runStep(step);
   const elapsed = ((Date.now() - started) / 1000).toFixed(1);
   const summary = summarize(step, result.out, result.ok);
   const guard = result.ok ? { ok: true } : checkBaseline(step, result.out, baseline);
