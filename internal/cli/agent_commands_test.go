@@ -100,11 +100,13 @@ func TestAgentCLIWaitACP(t *testing.T) {
 	c := agentCLIDaemon(t, map[string]any{"fake": cliACPConformanceConfig(t, "")})
 	c.id = strings.TrimSpace(c.run(t, 0, "run", "--provider", "fake", "--cwd", t.TempDir(), "-d", "first"))
 	first := c.json(t, 0, "wait", "--timeout", "1500")
-	if first["state"] != "completed" || first["turnId"] != "turn_1" || first["lastMessage"] != "fake response" {
+	id, _ := first["turnId"].(string)
+	if first["state"] != "completed" || id == "" || id == "turn_1" || id != c.json(t, 0, "inspect")["turnId"] || first["lastMessage"] != "fake response" {
 		t.Fatalf("initial ACP turn: %v", first)
 	}
 	next := c.json(t, 0, "send", "--wait", "--timeout", "1500", "second")
-	if next["state"] != "completed" || next["turnId"] != "turn_2" || next["lastMessage"] != "fake response" {
+	nextID, _ := next["turnId"].(string)
+	if next["state"] != "completed" || nextID == "" || nextID == id || nextID == "turn_2" || next["lastMessage"] != "fake response" {
 		t.Fatalf("second ACP turn: %v", next)
 	}
 }
@@ -133,8 +135,16 @@ func TestAgentCLIWait(t *testing.T) {
 		t.Fatalf("send --wait: %v", next)
 	}
 	id, ok := next["turnId"].(string)
-	if !ok || id == "" {
-		t.Fatal("missing turnId")
+	if !ok || id == "" || c.json(t, 0, "inspect")["turnId"] != id {
+		t.Fatalf("inspect and wait must agree on the turn: %v", next)
+	}
+	entries := c.json(t, 0, "logs")["entries"].([]any)
+	nativeID, _ := entries[len(entries)-1].(map[string]any)["turnId"].(string)
+	if nativeID == "" || !strings.HasSuffix(id, ":"+nativeID) {
+		t.Fatalf("expected qualified wait ID %q and native log ID, got %q", id, nativeID)
+	}
+	if got := c.json(t, 1, "wait", "--turn-id", nativeID); got["state"] != "unknown" || got["lastMessage"] != nil {
+		t.Fatalf("unqualified turn: %v", got)
 	}
 	c.json(t, 0, "send", "--wait", "emit settled assistant image markdown: ![later](./later.png)")
 	for flag, target := range map[string]string{"--message-id": "second", "--turn-id": id} {

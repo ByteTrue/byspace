@@ -2,8 +2,11 @@ package server
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"time"
+
+	"github.com/ByteTrue/byspace/internal/agent/sdk"
 )
 
 // Empty selects the current (or most recently started) foreground turn once.
@@ -36,9 +39,34 @@ type turnOutcome struct {
 // events. Keep only recent outcomes for this runtime. Once the runtime or an
 // outcome is gone, a caller must get unknown, even if the agent is idle.
 type recentTurns struct {
-	mu      sync.Mutex
-	turns   []turnOutcome
-	changed chan struct{}
+	mu          sync.Mutex
+	turns       []turnOutcome
+	changed     chan struct{}
+	historyRows int
+}
+
+// Restored rows keep their native turn IDs for history and can share those
+// IDs with a new turn. Only rows appended in this runtime can identify it.
+func (mp *managedPi) runtimeTimeline() []sdk.TimelineEntry {
+	mp.turns.mu.Lock()
+	defer mp.turns.mu.Unlock()
+	rows := mp.session.Timeline()
+	return rows[min(mp.turns.historyRows, len(rows)):]
+}
+
+func (mp *managedPi) seedHistory(rows []sdk.TimelineEntry) {
+	mp.turns.mu.Lock()
+	defer mp.turns.mu.Unlock()
+	mp.session.SeedTimeline(rows)
+	mp.turns.historyRows = len(rows)
+}
+
+// A rewind may cut into restored history or keep part of the live timeline.
+func (mp *managedPi) retainTimeline(rows []sdk.TimelineEntry) {
+	mp.turns.mu.Lock()
+	defer mp.turns.mu.Unlock()
+	mp.session.SeedTimeline(rows)
+	mp.turns.historyRows = min(mp.turns.historyRows, len(rows))
 }
 
 // A provider may start a turn before it echoes the user row. Bind the
@@ -86,6 +114,15 @@ func (r *recentTurns) notifyLocked() {
 	}
 }
 
+// Provider turn IDs can repeat after a restart. Only qualify the IDs used by
+// inspect and scoped waits; events and history use the provider's native ID.
+func (mp *managedPi) scopedTurnID(id string) string {
+	if id == "" {
+		return ""
+	}
+	return mp.runtimeID + ":" + id
+}
+
 func (s *Server) currentTurn(agentID string) turnOutcome {
 	s.mu.Lock()
 	mp := s.agents[agentID]
@@ -94,6 +131,7 @@ func (s *Server) currentTurn(agentID string) turnOutcome {
 		return turnOutcome{state: turnUnknown}
 	}
 	t, _ := mp.turns.lookup("")
+	t.id = mp.scopedTurnID(t.id)
 	return mp.withRequests(t)
 }
 
@@ -171,9 +209,16 @@ func (r *recentTurns) lookup(id string) (turnOutcome, <-chan struct{}) {
 }
 
 func (mp *managedPi) waitTurn(ctx context.Context, target turnSelector) turnOutcome {
-	id := target.TurnID
+	var id string
+	if target.TurnID != "" {
+		var ok bool
+		id, ok = strings.CutPrefix(target.TurnID, mp.runtimeID+":")
+		if !ok || id == "" || target.MessageID != "" {
+			return turnOutcome{state: turnUnknown}
+		}
+	}
 	if target.MessageID != "" {
-		for _, entry := range mp.session.Timeline() {
+		for _, entry := range mp.runtimeTimeline() {
 			if entry.Item.Type == "user_message" && entry.Item.OptimisticMessageID == target.MessageID && entry.TurnID != "" {
 				if id != "" && id != entry.TurnID {
 					return turnOutcome{state: turnUnknown}
@@ -207,18 +252,22 @@ func (s *Server) handleScopedWait(ctx context.Context, sink frameSink, requestID
 	s.mu.Lock()
 	mp := s.agents[agentID]
 	s.mu.Unlock()
-	outcome := turnOutcome{id: target.TurnID, state: turnUnknown}
+	outcome := turnOutcome{state: turnUnknown}
+	turnID := target.TurnID
 	if mp != nil {
 		waitCtx, cancel := context.WithTimeout(ctx, time.Duration(timeoutMs)*time.Millisecond)
 		defer cancel()
 		outcome = mp.waitTurn(waitCtx, target)
+		if outcome.id != "" {
+			turnID = mp.scopedTurnID(outcome.id)
+		}
 	}
 	var lastMessage, problem any
 	status := "error"
 	switch outcome.state {
 	case turnCompleted:
 		status = "idle"
-		for _, entry := range mp.session.Timeline() {
+		for _, entry := range mp.runtimeTimeline() {
 			if entry.TurnID == outcome.id && entry.Item.Type == "assistant_message" && entry.Item.Text != "" {
 				lastMessage = entry.Item.Text
 			}
@@ -237,7 +286,7 @@ func (s *Server) handleScopedWait(ctx context.Context, sink frameSink, requestID
 		"final":       s.getAgentPayload(agentID),
 		"lastMessage": lastMessage,
 		"error":       problem,
-		"turnId":      outcome.id,
+		"turnId":      turnID,
 		"state":       outcome.state,
 	})
 }

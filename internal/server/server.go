@@ -3853,6 +3853,7 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 		record:    rec,
 		session:   sess,
 		runtimeID: newChiefUUID(),
+		turns:     recentTurns{historyRows: len(sess.Timeline())},
 	}
 
 	s.mu.Lock()
@@ -6226,7 +6227,7 @@ func (s *Server) restartAgentSession(ctx context.Context, mp *managedPi) (*manag
 	}
 	// Seed after start: the new session owns the timeline from here on, and the rows the user
 	// already sees must survive the relaunch.
-	restarted.session.SeedTimeline(previous)
+	restarted.seedHistory(previous)
 	s.mu.Lock()
 	recCopy := restarted.mutateRecord(func(rec *store.AgentRecord) {
 		rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)

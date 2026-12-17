@@ -160,17 +160,20 @@ func TestScopedWaitEndsWhenProviderExits(t *testing.T) {
 	if err := session.Prompt(t.Context(), "withhold synthetic user message until interrupted", nil); err != nil {
 		t.Fatal(err)
 	}
-	turnID, _ := session.ActiveTurn()
+	var turnID string
 	const request = `{"type":"wait_for_finish_request","requestId":"wait","agentId":"waiting","turn":{},"timeoutMs":1500}`
 	const reason = "unexpected process exit"
 	sink := &recordingSink{}
 	synctest.Test(t, func(t *testing.T) {
+		inspect := &recordingSink{}
+		srv.handleSessionMessage(t.Context(), inspect, []byte(`{"type":"fetch_agent_request","requestId":"inspect","agentId":"waiting"}`))
+		turnID, _ = decodeLastSessionPayload(t, inspect, "fetch_agent_response")["turnId"].(string)
 		go srv.handleSessionMessage(t.Context(), sink, []byte(request))
 		synctest.Wait()
 		session.SimulateProcessExit(reason)
 	})
 	got := decodeLastSessionPayload(t, sink, "wait_for_finish_response")
-	if got["state"] != "failed" || got["turnId"] != turnID || got["error"] != reason || got["lastMessage"] != nil {
+	if turnID == "" || got["state"] != "failed" || got["turnId"] != turnID || got["error"] != reason || got["lastMessage"] != nil {
 		t.Fatalf("wait on provider exit: %v", got)
 	}
 	later := &recordingSink{}

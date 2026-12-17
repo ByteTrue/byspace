@@ -1917,7 +1917,7 @@ func (s *Server) rewindConversation(ctx context.Context, mp *managedPi, target, 
 			if err := combined.RewindConversationAndFiles(ctx, entryID); err != nil {
 				return err
 			}
-			mp.session.SeedTimeline(retained)
+			mp.retainTimeline(retained)
 			if s.store != nil {
 				if err := s.syncPiPersistenceChecked(mp); err != nil {
 					return fmt.Errorf("rewind succeeded but saving the replacement session failed: %w", err)
@@ -1944,7 +1944,7 @@ func (s *Server) rewindConversation(ctx context.Context, mp *managedPi, target, 
 	} else if err := rw.RewindConversation(ctx, entryID); err != nil {
 		return err
 	}
-	mp.session.SeedTimeline(retained)
+	mp.retainTimeline(retained)
 	// A fork changes the native handle. Do not report success until the replacement handle is durable.
 	if s.store != nil {
 		if err := s.syncPiPersistenceChecked(mp); err != nil {

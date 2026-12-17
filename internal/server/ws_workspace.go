@@ -612,7 +612,7 @@ func (s *Server) handleImportAgent(ctx context.Context, sink frameSink, raw json
 		}
 	}
 	if len(history) > 0 {
-		mp.session.SeedTimeline(history)
+		mp.seedHistory(history)
 	}
 	agentRecord := mp.recordSnapshot()
 	_ = s.store.UpsertAgent(agentRecord)
