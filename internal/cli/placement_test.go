@@ -100,6 +100,13 @@ func placementGit(t *testing.T, dir string, args ...string) string {
 
 func placementRepo(t *testing.T) string {
 	t.Helper()
+	// Server startup probes providers on PATH. On Windows an OpenCode probe can
+	// keep writing to the temporary home after Close. Pi uses an absolute path.
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", filepath.Dir(git))
 	tmp := t.TempDir()
 	for _, key := range []string{"HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "PI_CODING_AGENT_DIR"} {
 		t.Setenv(key, tmp)
