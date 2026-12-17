@@ -58,22 +58,25 @@ func (s *Server) startCheckoutObservation() {
 
 // releaseArchivedWorkspaceObservation waits until the observer has dropped this checkout's native
 // watches. Archiving the records first prevents the next reconciliation from adding them back.
-func (s *Server) releaseArchivedWorkspaceObservation(ctx context.Context, workspaceID string) {
+func (s *Server) releaseArchivedWorkspaceObservation(ctx context.Context, workspaceID string) error {
 	if s.checkoutObserver == nil {
-		return
+		return nil
 	}
 	request := checkoutReleaseRequest{workspaceID: workspaceID, done: make(chan struct{})}
 	select {
 	case s.checkoutObserver.releases <- request:
 	case <-ctx.Done():
-		return
+		return ctx.Err()
 	case <-s.pollStop:
-		return
+		return context.Canceled
 	}
 	select {
 	case <-request.done:
+		return nil
 	case <-ctx.Done():
+		return ctx.Err()
 	case <-s.pollStop:
+		return context.Canceled
 	}
 }
 

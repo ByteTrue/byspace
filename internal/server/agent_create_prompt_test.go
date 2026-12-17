@@ -138,6 +138,34 @@ func TestRejectedLaunchReleasesObservationBeforeRemoval(t *testing.T) {
 	}
 }
 
+func TestRejectedLaunchKeepsCheckoutDuringObserverShutdown(t *testing.T) {
+	srv := newAgentCreateTestServer(t)
+	repo := t.TempDir()
+	gitInit(t, repo)
+	launch, err := srv.createAgentWorktree(t.Context(), repo, nil, "shutdown-during-rollback")
+	if err != nil {
+		t.Fatal(err)
+	}
+	observer := newCheckoutObserver(srv)
+	previous := srv.checkoutObserver
+	srv.checkoutObserver = observer
+	defer func() { srv.checkoutObserver = previous }()
+	done := make(chan error, 1)
+	go func() { done <- srv.rollbackAgentWorktree(t.Context(), launch) }()
+	select {
+	case <-observer.releases:
+		close(srv.pollStop)
+	case err := <-done:
+		t.Fatalf("rollback ended before release: %v", err)
+	}
+	if err := <-done; err == nil {
+		t.Error("rollback succeeded without a release acknowledgement")
+	}
+	if _, err := os.Stat(filepath.Join(launch.path, ".git")); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestCreateAgentRejectedWorktreeRetry(t *testing.T) {
 	for _, tc := range []struct {
 		mode, worktree, remaining string

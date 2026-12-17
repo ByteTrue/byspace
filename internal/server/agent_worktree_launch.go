@@ -173,7 +173,9 @@ func (s *Server) rollbackAgentWorktree(ctx context.Context, launch *agentWorktre
 			return errors.New("workspace disappeared during rollback")
 		}
 		s.broadcastWorkspaceUpsert(*archived, store.ProjectRecord{ProjectID: archived.ProjectID})
-		s.releaseArchivedWorkspaceObservation(ctx, id)
+		if err := s.releaseArchivedWorkspaceObservation(ctx, id); err != nil {
+			return err
+		}
 	}
 	if _, err := workspace.Git(ctx, launch.repo, "worktree", "remove", "--", launch.path); err != nil {
 		return err

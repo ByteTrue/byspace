@@ -58,7 +58,9 @@ func (s *Server) archiveWorkspaces(ctx context.Context, ids []string, now string
 			if prj, ok := s.projectForWorkspace(rec.ProjectID); ok {
 				s.broadcastWorkspaceUpsert(rec, prj)
 			}
-			s.releaseArchivedWorkspaceObservation(ctx, id)
+		}
+		if err := s.releaseArchivedWorkspaceObservation(ctx, id); err != nil {
+			return nil, false, "", err
 		}
 		archived = append(archived, rec)
 	}
