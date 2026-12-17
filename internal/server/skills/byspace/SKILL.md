@@ -41,14 +41,15 @@ A workspace is where work happens: a local directory or a BySpace-owned worktree
 
 ```bash
 byspace workspace ls
-byspace workspace create --isolation worktree --mode branch-off --new-branch fix-x --base main
-byspace workspace create --isolation worktree --mode checkout-branch --branch existing-work
-byspace workspace create --isolation worktree --mode checkout-pr --pr-number 42
+byspace worktree create --mode branch-off --new-branch fix-x --base main fix-x
+byspace worktree create --mode checkout-branch --branch existing-work
+byspace worktree create --mode checkout-pr --pr-number 42
 byspace workspace archive <workspace-id>
 ```
 
-`byspace run --new-workspace worktree --worktree-mode branch-off --new-branch fix-x …` does create
-and launch in one step. Two agents on two branches in one checkout fight over the working tree;
+`byspace worktree create` prints the workspace ID and directory. Pass the ID to `byspace run --workspace <id>`.
+`byspace run --new-workspace worktree --worktree-mode branch-off --new-branch fix-x …` creates
+and launches in one step. Two agents on two branches in one checkout fight over the working tree;
 that is the reason worktrees exist.
 
 Archiving a workspace archives the agents and terminals it owns. The local directory stays; a

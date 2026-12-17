@@ -2804,6 +2804,10 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 			})
 			return
 		}
+		// `run --workspace` omits cwd so the selected checkout supplies it.
+		if !createdAgentWorktree && strings.TrimSpace(req.Config.Cwd) == "" {
+			cwd = ws.Cwd
+		}
 	}
 	if ws == nil {
 		_, inferred, ensureErr := s.ensureWorkspaceForCwd(cwd)

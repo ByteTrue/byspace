@@ -34,6 +34,44 @@ func TestResolveChildCwd(t *testing.T) {
 	}
 }
 
+// `run --workspace` sends the workspace ID without a cwd. The child must work
+// in the selected checkout even when its parent is running in a different one.
+func TestCreateChildUsesSelectedWorkspaceDirectory(t *testing.T) {
+	parentDir, targetDir := t.TempDir(), t.TempDir()
+	srv := newAgentCreateTestServer(t)
+	if err := srv.store.UpsertAgent(store.AgentRecord{
+		ID: "parent", Provider: "mock", Cwd: parentDir, LastStatus: "idle",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.store.UpsertWorkspace(store.WorkspaceRecord{
+		WorkspaceID: "target", Cwd: targetDir, Kind: "directory", DisplayName: "target",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	sink := &recordingSink{}
+	srv.handleCreateAgent(t.Context(), sink, []byte(`{
+		"requestId":"child", "callerAgentId":"parent", "workspaceId":"target",
+		"config":{"provider":"mock"}
+	}`))
+	result := lastSessionPayload[struct {
+		Status string
+		Error  string
+		Agent  struct {
+			Cwd         string
+			WorkspaceID string
+			Labels      map[string]string
+		}
+	}](t, sink, "status")
+	if result.Status != "agent_created" || result.Agent.WorkspaceID != "target" || result.Agent.Labels[ParentAgentIDLabel] != "parent" {
+		t.Fatalf("unexpected child placement: %+v", result)
+	}
+	if result.Agent.Cwd != targetDir {
+		t.Fatalf("child directory = %q, want selected workspace %q", result.Agent.Cwd, targetDir)
+	}
+}
+
 // An explicit workspace wins over the one inferred from cwd; naming a workspace that does not exist
 // is refused rather than silently placed somewhere else.
 func TestCreateAgentHonoursExplicitWorkspace(t *testing.T) {
