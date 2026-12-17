@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -318,12 +319,15 @@ func applySkillsStatus(sourceDir, userHome string, status skillsStatus) error {
 
 	// Only confirmed removals stage whole directories. Installs and repairs
 	// share their rollback transaction but touch individual files.
-	var undo []func()
+	var undo []func() error
 	var backups []string
-	rollback := func() {
+	rollback := func(cause error) error {
 		for i := len(undo) - 1; i >= 0; i-- {
-			undo[i]()
+			if err := undo[i](); err != nil {
+				cause = errors.Join(cause, fmt.Errorf("restore skill installation: %w", err))
+			}
 		}
+		return cause
 	}
 	write := func(path string, data, previous []byte, mode os.FileMode) error {
 		// WriteAtomic creates all missing parents. Undo only those directories,
@@ -336,21 +340,26 @@ func applySkillsStatus(sourceDir, userHome string, status skillsStatus) error {
 			created = append(created, dir)
 		}
 		if len(created) > 0 {
-			undo = append(undo, func() {
+			undo = append(undo, func() error {
 				for _, dir := range created {
-					_ = os.Remove(dir)
+					if err := os.Remove(dir); err != nil && !os.IsNotExist(err) {
+						return err
+					}
 				}
+				return nil
 			})
 		}
 		if err := home.WriteAtomic(path, data, mode); err != nil {
 			return err
 		}
-		undo = append(undo, func() {
+		undo = append(undo, func() error {
 			if previous != nil {
-				_ = home.WriteAtomic(path, previous, mode)
-			} else {
-				_ = os.Remove(path)
+				return home.WriteAtomic(path, previous, mode)
 			}
+			if err := os.Remove(path); !os.IsNotExist(err) {
+				return err
+			}
+			return nil
 		})
 		return nil
 	}
@@ -370,10 +379,11 @@ func applySkillsStatus(sourceDir, userHome string, status skillsStatus) error {
 			return err
 		}
 		backups = append(backups, backup)
-		undo = append(undo, func() {
-			_ = os.RemoveAll(path)
-			_ = os.Rename(original, path)
-			_ = os.Remove(backup)
+		undo = append(undo, func() error {
+			if err := os.Rename(original, path); err != nil {
+				return fmt.Errorf("backup retained at %s: %w", original, err)
+			}
+			return os.Remove(backup)
 		})
 		return nil
 	}
@@ -388,8 +398,7 @@ func applySkillsStatus(sourceDir, userHome string, status skillsStatus) error {
 				continue
 			}
 			if err := repairBySpaceSkill(sourceDir, dir, op.Name, write); err != nil {
-				rollback()
-				return fmt.Errorf("install skill %q for %s: %w", op.Name, target, err)
+				return rollback(fmt.Errorf("install skill %q for %s: %w", op.Name, target, err))
 			}
 		}
 	}
@@ -400,8 +409,7 @@ func applySkillsStatus(sourceDir, userHome string, status skillsStatus) error {
 		for _, target := range op.Targets {
 			if dir, ok := dirs[target]; ok {
 				if err := stageRemoval(filepath.Join(dir, op.Name)); err != nil {
-					rollback()
-					return err
+					return rollback(err)
 				}
 			}
 		}
@@ -447,7 +455,10 @@ func repairSkillFiles(source, dir string, write skillWriter) error {
 		info, err := os.Lstat(target)
 		if err == nil {
 			if d.IsDir() && !info.IsDir() {
-				return filepath.SkipDir
+				return fmt.Errorf("expected a directory at %s; move the conflicting path and retry", target)
+			}
+			if !d.IsDir() && !info.Mode().IsRegular() {
+				return fmt.Errorf("expected a regular file at %s; move the conflicting path and retry", target)
 			}
 			return nil
 		}

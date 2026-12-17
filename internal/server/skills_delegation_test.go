@@ -260,6 +260,32 @@ func TestSkillSelectionRollsBackUpgradeIfAnotherSkillFails(t *testing.T) {
 	}
 }
 
+func TestSkillSelectionRejectsBlockedReferenceDirectory(t *testing.T) {
+	userHome := sandboxUserHome(t)
+	source := resolveSkillsSourceDir()
+	dir := filepath.Join(userHome, ".agents", "skills", "byspace-project-setup")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	blocker := filepath.Join(dir, "references")
+	if err := os.WriteFile(blocker, []byte("keep my notes"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	status := skillsStatus{Ops: []skillOp{{Kind: "install", Name: "byspace", Targets: []string{"agents"}}, {Kind: "install", Name: "byspace-project-setup", Targets: []string{"agents"}}}}
+	err := applySkillsStatus(source, userHome, status)
+	if err == nil || !strings.Contains(err.Error(), "references") {
+		t.Fatalf("expected reference conflict, got %v", err)
+	}
+	if data, err := os.ReadFile(blocker); err != nil || string(data) != "keep my notes" {
+		t.Fatalf("lost existing file: %q %v", data, err)
+	}
+	for _, p := range []string{filepath.Join(dir, "SKILL.md"), filepath.Join(filepath.Dir(dir), "byspace")} {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Fatalf("unexpected partial installation: %s (%v)", p, err)
+		}
+	}
+}
+
 func TestSkillReconcileReportsBlockedInstallPaths(t *testing.T) {
 	userHome, srv := selectedBySpaceSkills(t)
 	ctx, ws := dialNamedConnection(t, srv, "skills")

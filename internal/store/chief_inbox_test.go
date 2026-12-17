@@ -49,6 +49,9 @@ func TestChiefInboxNextReviewKnowsDraftWasWithheld(t *testing.T) {
 	}
 	receive("other", "independent")
 	receive("worker", "repair")
+	if added, err := s.ReceiveChiefInbox(ChiefInboxEvent{ChiefID: "main", AgentID: "worker", Kind: "permission", RequestID: "answered"}, ""); err != nil || !added {
+		t.Fatalf("permission: %v %v", added, err)
+	}
 	if publish, err := s.RecordChiefInboxResult("first", "private draft", true, nil); err != nil || publish {
 		t.Fatalf("superseded result: %v %v", publish, err)
 	}
@@ -57,6 +60,18 @@ func TestChiefInboxNextReviewKnowsDraftWasWithheld(t *testing.T) {
 	}
 	s = New(home)
 	if err := s.RecoverChiefInbox(); err != nil {
+		t.Fatal(err)
+	}
+	// A direct user answer can retire a newer permission before the repair is reviewed.
+	if _, err := s.ListChiefInbox(func(items []ChiefInboxEvent) (map[string]bool, error) {
+		stale := map[string]bool{}
+		for _, item := range items {
+			if item.RequestID == "answered" {
+				stale[item.EventID] = true
+			}
+		}
+		return stale, nil
+	}); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {

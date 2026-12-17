@@ -255,11 +255,14 @@ func (s *Store) RecordChiefInboxResult(batch, text string, notify bool, inactive
 		publish = notify
 		// The native session still contains the draft when a later result
 		// supersedes it. Carry the delivery fact, never the draft, to that review.
-		for i := len(f.Items) - 1; notify && i >= 0; i-- {
-			if f.Items[i].AgentID == source && f.Items[i].State == "pending" {
-				f.Items[i].PriorDraftWithheld = true
-				publish = false
-				break
+		if notify {
+			// Mark every pending event: an answered permission can be pruned
+			// before the remaining completion is claimed.
+			for i, item := range f.Items {
+				if item.AgentID == source && item.State == "pending" {
+					f.Items[i].PriorDraftWithheld = true
+					publish = false
+				}
 			}
 		}
 		digest := fmt.Sprintf("%x", sha256.Sum256([]byte(text)))
