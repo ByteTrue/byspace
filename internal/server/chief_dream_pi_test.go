@@ -17,6 +17,58 @@ import (
 	"github.com/ByteTrue/byspace/internal/chief"
 )
 
+func TestChiefPiDailyDecisionsSurviveDreamAndRestore(t *testing.T) {
+	b, m := newArchiveEndpoint(t)
+	ws := b.workspaceDir()
+	const edited = "Egret exhibition: review every Friday."
+	const updated = edited + "\nVenue: east hall."
+	const original = "[decision] Egret exhibition on Fridays. Initial choice 09:00."
+	const change = "[exception] This week only: use 11:00."
+	writeRepoFile(t, ws, "memory/MEMORY.md", edited)
+	for _, turn := range []struct{ user, reply, checkpoint string }{
+		{"白鹭展例行周五，在东厅。我先选第一个。", "09:00 或 11:00，先按 09:00。", original},
+		{"这次照第二个办，下次照旧。", "本次 11:00。", change},
+	} {
+		m.replies <- archiveReply{turn.reply, "stop"}
+		m.replies <- archiveReply{turn.checkpoint, "stop"}
+		sendArchiveMessage(t, b, turn.user)
+		b.sweepIdleSessions(time.Now().Add(2 * time.Minute))
+	}
+	m.replies <- archiveReply{updated, "write_memory"}
+	m.replies <- archiveReply{"Done.", "stop"}
+	for range 2 {
+		if _, err := b.dream.Run(true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := readChiefContextRegion(t, ws); strings.Count(got, edited) != 1 || !strings.Contains(got, "Venue: east hall.") || strings.Contains(got, change) {
+		t.Fatal("Dream lost the standing rule or promoted the one-off change")
+	}
+	commits, err := chief.ListDreamCommits(ws, 2)
+	if err != nil || len(commits) != 1 {
+		t.Fatalf("Dream history: %v, %v", commits, err)
+	}
+	if _, err := chief.RevertDreamCommit(ws, commits[0].SHA); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := chief.EnsureWorkspace(ws); err != nil {
+		t.Fatal(err)
+	}
+	if got := readChiefFile(t, ws, "memory/MEMORY.md"); got != edited {
+		t.Fatalf("restore lost the user's pre-Dream edit: %q", got)
+	}
+	entries, err := chief.ReadJournal(ws)
+	if err != nil || len(entries) != 2 || entries[0].Content != original || entries[1].Content != change {
+		t.Fatalf("checkpoints: %v, %v", entries, err)
+	}
+	for _, entry := range entries {
+		day, _, _ := strings.Cut(entry.Timestamp, " ")
+		if notes := readChiefFile(t, ws, "memory/daily/"+day+".md"); strings.Count(notes, entry.Content) != 1 {
+			t.Fatalf("daily decisions after restore: %q", notes)
+		}
+	}
+}
+
 func TestChiefDreamPiResumesIdleMain(t *testing.T) {
 	b, m := newArchiveEndpoint(t)
 	const goal = "Prepare Orion proofs. Wait for approval."

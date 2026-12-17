@@ -70,6 +70,9 @@ func EnsureWorkspace(workspaceDir string) (bool, error) {
 	}
 
 	rootFiles := map[string]string{
+		filepath.Join(workspaceDir, "IDENTITY.md"):                MustReadEmbeddedTemplate("IDENTITY.md"),
+		filepath.Join(workspaceDir, "TOOLS.md"):                   MustReadEmbeddedTemplate("TOOLS.md"),
+		filepath.Join(workspaceDir, "PROACTIVITY.md"):             MustReadEmbeddedTemplate("PROACTIVITY.md"),
 		filepath.Join(workspaceDir, "SOUL.md"):                    MustReadEmbeddedTemplate("SOUL.md"),
 		filepath.Join(workspaceDir, "USER.md"):                    MustReadEmbeddedTemplate("USER.md"),
 		filepath.Join(workspaceDir, "HEARTBEAT.md"):               MustReadEmbeddedTemplate("HEARTBEAT.md"),
@@ -262,11 +265,12 @@ func buildContextRegion(workspaceDir string) (string, error) {
 	}
 
 	parts := []string{identity}
-	if soul := readTrimmed(filepath.Join(workspaceDir, "SOUL.md")); soul != "" {
-		parts = append(parts, "## SOUL.md\n\n"+soul)
-	}
-	if user := readTrimmed(filepath.Join(workspaceDir, "USER.md")); user != "" && !isTemplateContent(user, "USER.md") {
-		parts = append(parts, "## USER.md\n\n"+user)
+	for _, name := range []string{"IDENTITY.md", "SOUL.md", "USER.md", "PROACTIVITY.md", "TOOLS.md"} {
+		content := readTrimmed(filepath.Join(workspaceDir, name))
+		if content == "" || (name != "SOUL.md" && isTemplateContent(content, name)) {
+			continue
+		}
+		parts = append(parts, "## "+name+"\n\n"+content)
 	}
 	parts = append(parts, bundledSection("agent/tool_contract.md"))
 	if memory := readTrimmed(filepath.Join(workspaceDir, "memory", "MEMORY.md")); memory != "" && !isTemplateContent(memory, "memory/MEMORY.md") {

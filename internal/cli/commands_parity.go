@@ -528,6 +528,9 @@ func runProjectGroupCmd(args []string, stdout io.Writer) error {
 		if err != nil {
 			return err
 		}
+		if message, _ := resp["error"].(string); message != "" {
+			return errors.New(message)
+		}
 		b, _ := json.MarshalIndent(resp["project"], "", "  ")
 		fmt.Fprintln(stdout, string(b))
 		return nil

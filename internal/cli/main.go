@@ -46,10 +46,14 @@ const usageText = `byspace — single-binary AI coding agent host, desktop & mob
   byspace attach <agent-id>          stream a running agent's output
   byspace ls [--home <dir>] [--json|--yaml|-q]
                                   list agents from $BYSPACE_HOME
+  byspace project ls [--json]      list project IDs and root paths
+  byspace workspace ls [--json]    list active workspace IDs and directories
   ` + agentProfileUsage + `
                                   choose an Agent profile by unique ID or exact name, or set launch flags directly
-  byspace run [--addr host:port] [--cwd <dir>] [--thinking <l>] [--wait|-d] <prompt>
-                                  launch an agent turn on the daemon
+  byspace run [--addr host:port] [--cwd <dir>] [--workspace <id>] [--model <m>] [--thinking <l>] [--wait] <prompt>
+                                  use -d for the agent ID or -d --json for agentId, workspaceId and cwd
+  byspace run --cwd <repo> --new-workspace worktree --new-branch <name> [--base <ref>] [options] <prompt>
+                                  launch in a new worktree (see run --help for checkout modes)
   byspace logs [--addr host:port] <agent-id>
                                   print an agent's timeline transcript
   byspace wait [--addr host:port] [--timeout <ms>] <agent-id>
@@ -510,12 +514,13 @@ func runAgentPrompt(args []string, stdout io.Writer) error {
 	// The node CLI spells "do not wait" as --detach / --background; --wait=false also works.
 	detach := fs.Bool("detach", false, "start the agent and return immediately (implies --wait=false)")
 	background := fs.Bool("background", false, "alias for --detach")
+	asJSON := fs.Bool("json", false, "with -d, print agentId, workspaceId and cwd as JSON")
 	fs.BoolVar(detach, "d", false, "alias for --detach / --background")
 	// The rest of the flags the node CLI accepts. Without them `byspace run` could only start an
 	// agent in the current directory with the default provider, so anything else needed the app.
 	profile := launchFlag(fs, "profile", "Agent profile ID or exact name (see: byspace agent profile ls)")
 	provider := launchFlag(fs, "provider", "agent provider (default: the daemon's)")
-	workspaceID := fs.String("workspace", "", "run inside an existing workspace")
+	workspaceID := fs.String("workspace", "", "existing workspace ID from workspace ls (supplies cwd unless --cwd is explicit)")
 	mode := launchFlag(fs, "mode", "provider mode (see: byspace agent mode <id>)")
 	title := fs.String("title", "", "agent title")
 	waitTimeout := fs.Duration("wait-timeout", 0, "how long to wait when --wait is set")
@@ -561,9 +566,21 @@ func runAgentPrompt(args []string, stdout io.Writer) error {
 	if *detach || *background {
 		*wait = false
 	}
+	if *asJSON && *wait {
+		return errors.New("--json requires -d, --background or --wait=false")
+	}
+	for _, name := range []string{"workspace", "cwd", "new-workspace", "worktree-mode", "new-branch", "base", "branch", "worktree-slug"} {
+		if flagWasSet(fs, name) && strings.TrimSpace(fs.Lookup(name).Value.String()) == "" {
+			return fmt.Errorf("--%s cannot be empty", name)
+		}
+	}
 	workDir := *cwd
 	if workDir == "" && strings.TrimSpace(*workspaceID) == "" {
-		workDir, _ = os.Getwd()
+		var err error
+		workDir, err = os.Getwd()
+		if err != nil {
+			return err
+		}
 	}
 
 	// The context must outlive the wait, or a caller asking for a 30-minute timeout gets cancelled
@@ -590,7 +607,7 @@ func runAgentPrompt(args []string, stdout io.Writer) error {
 		cfg["provider"] = p
 		*model = m
 	}
-	if strings.TrimSpace(*workspaceID) == "" {
+	if workDir != "" {
 		cfg["cwd"] = workDir
 	}
 	if *model != "" {
@@ -652,11 +669,12 @@ func runAgentPrompt(args []string, stdout io.Writer) error {
 	}
 
 	effectiveWorktreeMode := strings.TrimSpace(*worktreeMode)
-	// --new-workspace worktree with no explicit mode means "branch off a new branch", which is what
-	// the node CLI does; --new-workspace local cancels any worktree request.
+	// A worktree defaults to branch-off. Conflicting placement flags must fail before creation.
 	switch strings.TrimSpace(*newWorkspace) {
 	case "local":
-		effectiveWorktreeMode = ""
+		if effectiveWorktreeMode != "" {
+			return errors.New("--new-workspace local cannot be combined with --worktree-mode")
+		}
 	case "worktree":
 		if effectiveWorktreeMode == "" {
 			effectiveWorktreeMode = "branch-off"
@@ -667,6 +685,23 @@ func runAgentPrompt(args []string, stdout io.Writer) error {
 		return fmt.Errorf("--new-workspace %q is not local or worktree", *newWorkspace)
 	}
 
+	if strings.TrimSpace(*workspaceID) != "" && (effectiveWorktreeMode != "" || *newWorkspace != "") {
+		return errors.New("choose either --workspace or a new workspace (--new-workspace, --worktree-mode)")
+	}
+	for _, option := range []struct{ name, mode string }{
+		{"new-branch", "branch-off"}, {"base", "branch-off"}, {"branch", "checkout-branch"},
+		{"pr-number", "checkout-pr"}, {"forge", "checkout-pr"}, {"worktree-slug", ""},
+	} {
+		if !flagWasSet(fs, option.name) {
+			continue
+		}
+		if effectiveWorktreeMode == "" {
+			return fmt.Errorf("--%s requires --worktree-mode or --new-workspace worktree", option.name)
+		}
+		if option.mode != "" && option.mode != effectiveWorktreeMode {
+			return fmt.Errorf("--%s requires --worktree-mode %s", option.name, option.mode)
+		}
+	}
 	if worktreeModeValue := effectiveWorktreeMode; worktreeModeValue != "" {
 		worktree := map[string]any{"mode": worktreeModeValue}
 		switch worktreeModeValue {
@@ -752,6 +787,10 @@ func runAgentPrompt(args []string, stdout io.Writer) error {
 	}
 	agentID, _ := created["agentId"].(string)
 	if !*wait {
+		if *asJSON {
+			agent, _ := created["agent"].(map[string]any)
+			return writeJSON(stdout, map[string]any{"agentId": agentID, "workspaceId": agent["workspaceId"], "cwd": agent["cwd"]})
+		}
 		fmt.Fprintln(stdout, agentID)
 		return nil
 	}
