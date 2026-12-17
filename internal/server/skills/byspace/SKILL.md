@@ -18,9 +18,12 @@ of work to pick, and what not to do.
 ```bash
 byspace run --provider codex/gpt-5.4 --mode full-access "<prompt>"   # blocks until the turn ends
 byspace run -d --provider claude/opus "<prompt>"                    # returns its agent id at once
-byspace send <agent-id> "<follow-up>"
-byspace wait <agent-id>
-byspace logs <agent-id>
+byspace inspect --json "$agent_id"
+byspace logs --json --tail 20 "$agent_id"
+byspace send --json --message-id "$message_id" "$agent_id" "Only change macOS."
+byspace inspect --json --message-id "$message_id" "$agent_id"
+byspace wait --json --message-id "$message_id" --timeout 30000 "$agent_id"
+byspace stop --json "$agent_id"  # when asked to interrupt
 ```
 
 `--provider` is `provider` or `provider/model`. Pick a model the provider actually lists
@@ -34,6 +37,16 @@ byspace logs <agent-id>
 - `--output-schema` (JSON Schema object, or `@file`) makes the child answer with an object
   instead of prose. Only Codex and OpenCode honour it — another provider fails the create rather
   than answering in prose.
+
+Before sending a correction, read the latest messages and pending requests. A send can interrupt
+an active turn. Choose a fresh message ID for each follow-up and keep it. After a disconnect,
+check its delivery with `inspect`. An accepted message is already dispatched. For pending or unknown
+delivery, check the conversation before retrying. Reuse the exact ID and content for any retry.
+
+Wait by message ID or by the turn ID from inspect. Waiting exits 0 only for a completed foreground
+turn. Check `state` on other exits. Leave approvals to the user and check for an existing answer
+before relaying a question. A timeout leaves work running. After a stop request, check the original
+turn for cancellation. Verify background tasks and the actual changes before reporting delivery.
 
 ## Workspaces
 

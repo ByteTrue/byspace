@@ -48,10 +48,16 @@ const usageText = `byspace — single-binary AI coding agent host, desktop & mob
                                   list agents from $BYSPACE_HOME
   byspace run [--addr host:port] [--cwd <dir>] [--model <m>] [--thinking <l>] [--wait] <prompt>
                                   launch a Pi agent turn on the daemon
-  byspace logs [--addr host:port] <agent-id>
-                                  print an agent's timeline transcript
-  byspace wait [--addr host:port] [--timeout <ms>] <agent-id>
-                                  wait for an agent's active turn to finish
+  byspace inspect [--json] [--message-id <id>] <agent-id>
+                                  show current state, background tasks and optional delivery receipt
+  byspace logs [--json] [--tail <n>] <agent-id>
+                                  read the timeline (JSON defaults to 50 entries)
+  byspace send [--json] [--message-id <id>] [--wait] <agent-id> <prompt>
+                                  continue the same session, reuse the ID for an identical retry
+  byspace wait [--json] [--message-id <id>|--turn-id <id>] [--timeout <ms>] <agent-id>
+                                  wait for one foreground turn (default current or latest)
+  byspace stop [--json] <agent-id>
+                                  request foreground cancellation, then check with wait
   byspace schedule <create|list|update|delete|...> [options]
                                   start a new agent on a cadence (create needs --provider)
   byspace heartbeat <create|list|delete> [options]
@@ -795,85 +801,65 @@ func lastAssistantTextFromTimeline(ctx context.Context, ws *websocket.Conn, agen
 }
 
 func runLogs(args []string, stdout io.Writer) error {
-	fs := flag.NewFlagSet("logs", flag.ContinueOnError)
-	addr := fs.String("addr", "", "daemon address (default "+defaultListenAddr()+")")
-	// The four flags the node CLI has. Without them `logs` could only dump everything once, which
-	// is the least useful form: the common case is watching a running agent or looking at the tail
-	// of a long one.
-	follow := fs.Bool("f", false, "stream new entries as they arrive")
-	fs.BoolVar(follow, "follow", false, "stream new entries as they arrive")
-	tail := fs.Int("tail", 0, "show only the last N entries")
-	since := fs.Duration("since", 0, "show entries from the last duration (e.g. 10m)")
-	filter := fs.String("filter", "", "show only entries whose text contains this")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	if fs.NArg() < 1 {
-		return errors.New("agent-id is required")
-	}
-	agentID := fs.Arg(0)
-
-	budget := 10 * time.Second
-	if *follow {
-		// A follow has no natural end. The deadline still exists so Ctrl-C is not the only exit:
-		// an agent that never speaks again would otherwise leave the command waiting forever with
-		// no way to tell whether it is still connected.
-		budget = 24 * time.Hour
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), budget)
-	defer cancel()
-
-	ws, err := dialDaemonWS(ctx, *addr)
-	if err != nil {
-		return err
-	}
-	defer ws.CloseNow()
-
-	if err := sendSessionReq(ctx, ws, map[string]any{
-		"type":      "fetch_agent_timeline_request",
-		"requestId": "cli_logs",
-		"agentId":   agentID,
-	}); err != nil {
-		return err
-	}
-
-	resp, err := waitSessionResp(ctx, ws, "fetch_agent_timeline_response", "")
-	if err != nil {
-		return err
-	}
-	entries, _ := resp["entries"].([]any)
-
-	if *since > 0 {
-		entries = entriesSince(entries, time.Now().Add(-*since))
-	}
-	if *tail > 0 && len(entries) > *tail {
-		entries = entries[len(entries)-*tail:]
-	}
-	needle := strings.ToLower(strings.TrimSpace(*filter))
-	// The count is what a follower starts from: replaying everything again would duplicate the
-	// history the caller just read.
-	printed := 0
-	var lastSeq int64
-	for _, rawEntry := range entries {
-		entry, ok := rawEntry.(map[string]any)
-		if !ok {
-			continue
+	c := newAgentCommand("logs", stdout)
+	follow := c.Bool("f", false, "stream new entries as they arrive")
+	c.BoolVar(follow, "follow", false, "stream new entries as they arrive")
+	tail := c.Int("tail", 0, "last N entries (JSON defaults to 50)")
+	since := c.Duration("since", 0, "show entries from the last duration (e.g. 10m)")
+	filter := c.String("filter", "", "show only entries whose text contains this")
+	return c.run(args, 24*time.Hour, func(ctx context.Context, ws *websocket.Conn) error {
+		if *tail < 0 || *tail == 0 && flagWasSet(c.FlagSet, "tail") {
+			return errors.New("--tail must be positive")
 		}
-		if seq := entrySeq(entry); seq > lastSeq {
-			lastSeq = seq
+		if c.json && *follow {
+			return errors.New("--json requires a finite history, omit --follow")
 		}
-		if needle != "" && !entryMatches(entry, needle) {
-			continue
+		if c.json && *tail == 0 {
+			*tail = 50
 		}
-		fmt.Fprintln(stdout, formatTimelineEntry(entry))
-		printed++
-	}
-
-	if !*follow {
-		return nil
-	}
-	// 0 means "from now"; the daemon decides what that is, so the cursor is the last seq we saw.
-	return followTimeline(ctx, ws, agentID, lastSeq, needle, stdout)
+		req := map[string]any{"type": "fetch_agent_timeline_request", "limit": *tail}
+		needle := strings.ToLower(strings.TrimSpace(*filter))
+		for {
+			readCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			resp, err := c.request(readCtx, ws, req, "fetch_agent_timeline_response")
+			cancel()
+			if err != nil {
+				return err
+			}
+			entries, _ := resp["entries"].([]any)
+			if *since > 0 {
+				entries = entriesSince(entries, time.Now().Add(-*since))
+			}
+			selected := make([]any, 0, len(entries))
+			for _, raw := range entries {
+				entry, ok := raw.(map[string]any)
+				if !ok || needle != "" && !entryMatches(entry, needle) {
+					continue
+				}
+				if c.json {
+					selected = append(selected, raw)
+				} else {
+					fmt.Fprintln(stdout, formatTimelineEntry(entry))
+				}
+			}
+			if c.json {
+				c.result["entries"] = selected
+				c.result["hasOlder"] = resp["hasOlder"]
+			}
+			if !*follow {
+				return nil
+			}
+			if cursor := resp["endCursor"]; cursor != nil {
+				req["cursor"] = cursor
+				req["direction"] = "after"
+			}
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-time.After(time.Second):
+			}
+		}
+	})
 }
 
 // entriesSince keeps entries stamped at or after a cutoff.
@@ -899,19 +885,6 @@ func entriesSince(entries []any, cutoff time.Time) []any {
 	return kept
 }
 
-// entrySeq reads an entry's sequence number.
-func entrySeq(entry map[string]any) int64 {
-	switch value := entry["seq"].(type) {
-	case float64:
-		return int64(value)
-	case int64:
-		return value
-	case int:
-		return int64(value)
-	}
-	return 0
-}
-
 // entryMatches tests an entry against a lowercased needle.
 func entryMatches(entry map[string]any, needle string) bool {
 	return strings.Contains(strings.ToLower(formatTimelineEntry(entry)), needle)
@@ -927,92 +900,6 @@ func formatTimelineEntry(entry map[string]any) string {
 		return fmt.Sprintf("[%s:%s] %s", itemType, name, text)
 	}
 	return fmt.Sprintf("[%s] %s", itemType, text)
-}
-
-// followTimeline streams entries after cursor until the connection ends.
-//
-// Polls `fetch_agent_timeline_request` with `direction: "after"` rather than waiting on a push
-// subscription: the request carries a cursor and the daemon answers with a delta, which needs no
-// additional protocol surface on a CLI that only reads.
-func followTimeline(ctx context.Context, ws *websocket.Conn, agentID string, cursor int64, needle string, stdout io.Writer) error {
-	ticker := time.NewTicker(time.Second)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-ticker.C:
-		}
-
-		if err := sendSessionReq(ctx, ws, map[string]any{
-			"type":        "fetch_agent_timeline_request",
-			"requestId":   "cli_follow",
-			"agentId":     agentID,
-			"direction":   "after",
-			"afterSeq":    cursor,
-			"windowAfter": cursor,
-		}); err != nil {
-			return nil
-		}
-		resp, err := waitSessionResp(ctx, ws, "fetch_agent_timeline_response", "")
-		if err != nil {
-			return nil
-		}
-		entries, _ := resp["entries"].([]any)
-		for _, rawEntry := range entries {
-			entry, ok := rawEntry.(map[string]any)
-			if !ok {
-				continue
-			}
-			seq := entrySeq(entry)
-			if seq <= cursor {
-				continue
-			}
-			cursor = seq
-			if needle != "" && !entryMatches(entry, needle) {
-				continue
-			}
-			fmt.Fprintln(stdout, formatTimelineEntry(entry))
-		}
-	}
-}
-
-func runWait(args []string, stdout io.Writer) error {
-	fs := flag.NewFlagSet("wait", flag.ContinueOnError)
-	addr := fs.String("addr", "", "daemon address (default "+defaultListenAddr()+")")
-	timeoutMs := fs.Int("timeout", 30000, "timeout in milliseconds")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	if fs.NArg() < 1 {
-		return errors.New("agent-id is required")
-	}
-	agentID := fs.Arg(0)
-
-	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(*timeoutMs+5000)*time.Millisecond)
-	defer cancel()
-
-	ws, err := dialDaemonWS(ctx, *addr)
-	if err != nil {
-		return err
-	}
-	defer ws.CloseNow()
-
-	if err := sendSessionReq(ctx, ws, map[string]any{
-		"type":      "wait_for_finish_request",
-		"requestId": "cli_wait",
-		"agentId":   agentID,
-		"timeoutMs": *timeoutMs,
-	}); err != nil {
-		return err
-	}
-	resp, err := waitSessionResp(ctx, ws, "wait_for_finish_response", "")
-	if err != nil {
-		return err
-	}
-	b, _ := json.MarshalIndent(resp, "", "  ")
-	fmt.Fprintln(stdout, string(b))
-	return nil
 }
 
 type healthStatus struct {

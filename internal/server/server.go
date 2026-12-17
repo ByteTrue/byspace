@@ -105,6 +105,7 @@ type managedPi struct {
 	// usageStop closes the in-flight usage sampler for this turn.
 	usageStop chan struct{}
 	turnSeq   int64
+	turns     recentTurns
 	// admittedPrompts counts prompts the daemon has admitted and not yet handed off to the
 	// provider. While it is non-zero the runtime is not idle and must not be collected.
 	admittedPrompts int
@@ -1863,6 +1864,7 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		}
 		_ = json.Unmarshal(raw, &req)
 		agentPayload := s.getAgentPayload(req.AgentID)
+		turn := s.currentTurn(req.AgentID)
 		var projectPlacement any
 		if rec, _ := s.store.GetAgent(req.AgentID); rec != nil {
 			projectPlacement = s.buildProjectPlacementForRecord(*rec)
@@ -1870,6 +1872,8 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		_ = sendSessionMsg(ctx, sink, "fetch_agent_response", map[string]any{
 			"requestId": req.RequestID,
 			"agent":     agentPayload,
+			"turnId":    turn.id,
+			"state":     turn.state,
 			"project":   projectPlacement,
 			"error":     nil,
 		})
@@ -3276,7 +3280,11 @@ func (s *Server) handleSendAgentMessage(ctx context.Context, sink frameSink, raw
 		promptErr = errors.New("another turn is active")
 	default:
 		change.prompting.Store(true)
+		previous, _ := mp.turns.lookup("")
 		promptErr = mp.session.Prompt(ctx, text, images)
+		if promptErr == nil {
+			mp.turns.bind(previous.id, optimisticMessageID)
+		}
 	}
 	mp.transition.CompareAndSwap(change, nil)
 	if promptErr != nil {
@@ -3644,11 +3652,16 @@ func waitForFinishFailureStatus(err error) string {
 
 func (s *Server) handleWaitForFinish(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var req struct {
-		RequestID string `json:"requestId"`
-		AgentID   string `json:"agentId"`
-		TimeoutMs int    `json:"timeoutMs"`
+		RequestID string        `json:"requestId"`
+		AgentID   string        `json:"agentId"`
+		TimeoutMs int           `json:"timeoutMs"`
+		Turn      *turnSelector `json:"turn"`
 	}
 	_ = json.Unmarshal(raw, &req)
+	if req.Turn != nil {
+		s.handleScopedWait(ctx, sink, req.RequestID, req.AgentID, *req.Turn, req.TimeoutMs)
+		return
+	}
 
 	if rec, recErr := s.store.GetAgent(req.AgentID); recErr == nil && rec != nil && rec.LastStatus == "error" && rec.LastError != nil && strings.TrimSpace(*rec.LastError) != "" {
 		s.mu.Lock()
@@ -3991,6 +4004,7 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 		switch evType {
 		case "byspace_turn_started":
 			turnID, _ := ev["turnId"].(string)
+			mp.turns.record(turnID, "running", "")
 			// Poll while the turn runs so the context ring fills as tokens accumulate,
 			// the same cadence as PiUsagePoller (every 3s).
 			mp.startUsagePolling(s, sess)
@@ -4158,6 +4172,7 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 			}
 
 		case "extension_ui_request":
+			mp.turns.notify()
 			if perm := pi.MapExtensionUIRequestToPermission(ev); perm != nil {
 				// Two consumers: the timeline renders an inline card from the agent_stream
 				// event, and the permission modal listens for the dedicated
@@ -4200,6 +4215,8 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 			s.broadcastSessionMsg("agent_stream", map[string]any{"agentId": rec.ID, "provider": rec.Provider, "timestamp": nowStr, "event": event})
 
 		case "byspace_turn_canceled":
+			turnID, _ := ev["turnId"].(string)
+			mp.turns.record(turnID, "canceled", "")
 			// The client ends its "running" affordance on this, so a cancelled turn that never reports it leaves the
 			// row spinning. The daemon also broadcasts turn_canceled on archive and close; this is the provider's own
 			// interruption.
@@ -4249,6 +4266,8 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 			})
 			s.mu.Unlock()
 			_ = s.store.UpsertAgent(recFailedCopy)
+			turnID, _ := ev["turnId"].(string)
+			mp.turns.record(turnID, "failed", derefOr(recFailedCopy.LastError, "Agent failed"))
 			s.markAgentAttention(recFailedCopy.ID, AttentionReasonError, nowStr)
 			recFailedCopy = mp.recordSnapshot()
 			// The first prompt can both establish a native session and fail. Startup
@@ -4283,6 +4302,7 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 			}
 
 		case "permission_requested":
+			mp.turns.notify()
 			// A provider reporting a permission request in its own vocabulary (the scripted provider does this;
 			// pi reports through extension_ui_request). Both messages are needed for the same reason: the
 			// timeline renders an inline card from agent_stream, and the modal listens for the dedicated
@@ -4452,6 +4472,7 @@ func (s *Server) clearAgentPermissionAttention(agentID string) {
 }
 
 func (s *Server) handleTurnCompleted(mp *managedPi, sess providers.ManagedSession, rec store.AgentRecord, turnID, nowStr string) {
+	mp.turns.record(turnID, "completed", "")
 	mp.stopUsagePolling()
 	go s.captureFinalUsage(mp, sess)
 

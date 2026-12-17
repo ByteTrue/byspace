@@ -1479,6 +1479,7 @@ export const SendAgentMessageRequestSchema = z.object({
 });
 
 export const WaitForFinishRequestSchema = z.object({
+  turn: z.object({ messageId: z.string().optional(), turnId: z.string().optional() }).optional(),
   type: z.literal("wait_for_finish_request"),
   requestId: z.string(),
   /** Accepts full ID, unique prefix, or exact full title (server resolves). */
@@ -4054,9 +4055,22 @@ export const ArchiveWorkspaceResponseMessageSchema = z.object({
   }),
 });
 
+const ForegroundTurnStateSchema = z.enum([
+  "running",
+  "completed",
+  "waiting_input",
+  "waiting_approval",
+  "failed",
+  "canceled",
+  "timeout",
+  "unknown",
+]);
+
 export const FetchAgentResponseMessageSchema = z.object({
   type: z.literal("fetch_agent_response"),
   payload: z.object({
+    turnId: z.string().optional(),
+    state: ForegroundTurnStateSchema.optional(),
     requestId: z.string(),
     agent: AgentSnapshotPayloadSchema.nullable(),
     project: ProjectPlacementPayloadSchema.nullable().optional(),
@@ -4389,6 +4403,8 @@ export const WaitForFinishResponseMessageSchema = z.object({
   payload: z.object({
     requestId: z.string(),
     status: z.enum(["idle", "error", "permission", "timeout"]),
+    state: ForegroundTurnStateSchema.optional(),
+    turnId: z.string().optional(),
     final: AgentSnapshotPayloadSchema.nullable(),
     error: z.string().nullable(),
     lastMessage: z.string().nullable(),
