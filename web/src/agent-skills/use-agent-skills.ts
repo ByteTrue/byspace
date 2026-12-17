@@ -46,12 +46,26 @@ export function useAgentSkills(serverId: string) {
     (status: AgentSkillsStatus) => queryClient.setQueryData(queryKey, status),
     [queryClient, queryKey],
   );
+  const repairToastId = `agent-skills-repair:${serverId}`;
   const reconcile = useMutation({
+    onMutate: () => toast.dismiss(repairToastId),
     mutationFn: async () => {
       if (!connection) throw new Error(t("settings.host.skills.unavailable"));
       return connection.reconcileAgentSkills();
     },
-    onSuccess: setStatus,
+    onSuccess: (status) => {
+      setStatus(status);
+      // Reconcile returns the refreshed status even when a path blocks the repair.
+      const detail =
+        "error" in status && typeof status.error === "string" ? status.error.trim() : "";
+      if (detail) {
+        toast.show(`${t("settings.host.skills.updateFailed")} ${detail}`, {
+          id: repairToastId,
+          variant: "error",
+          durationMs: null,
+        });
+      }
+    },
     onError: (error: Error) => report(t("settings.host.skills.updateFailed"), error),
   });
   const uninstall = useMutation({
