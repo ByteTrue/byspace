@@ -2675,151 +2675,68 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 			return
 		}
 	}
-	worktreeRequested := (req.Worktree != nil && strings.TrimSpace(req.Worktree.Mode) != "") || strings.TrimSpace(req.WorktreeName) != ""
-	if worktreeRequested && cwd != "" {
-		if _, ensureErr := s.ensureProjectForWorktreeSource(cwd, ""); ensureErr != nil {
+	if strings.TrimSpace(req.IdempotencyKey) != "" {
+		if existing, ok := s.lookupIdempotentAgent(req.IdempotencyKey); ok {
 			_ = sendSessionMsg(ctx, sink, "status", map[string]any{
-				"status": "agent_create_failed", "requestId": req.RequestID, "error": ensureErr.Error(),
+				"status":    "agent_created",
+				"agentId":   existing.ID,
+				"requestId": req.RequestID,
+				"agent":     s.buildAgentSnapshotPayload(existing),
 			})
 			return
 		}
 	}
 
-	var worktreeUnlock func()
-	worktreeLocked := false
-	defer func() {
-		if worktreeLocked {
-			worktreeUnlock()
-		}
-	}()
-
-	worktreeRepoRoot := cwd
-	createdAgentWorktree := false
-	// A structured worktree intent wins over the simple name: it says which branch to be on, and
-	// the whole point of a worktree is that the branch is not the default one.
-	if req.Worktree != nil && strings.TrimSpace(req.Worktree.Mode) != "" {
-		if req.Worktree.Mode == "checkout-branch" {
-			targetBranch := strings.TrimSpace(req.Worktree.Branch)
-			for _, occupied := range s.occupiedBranchesForCwd(ctx, cwd) {
-				if occupied == targetBranch && targetBranch != "" {
-					_ = sendSessionMsg(ctx, sink, "status", map[string]any{
-						"status": "agent_create_failed", "requestId": req.RequestID,
-						"error": fmt.Sprintf("Branch %q is already occupied by another workspace or worktree.", targetBranch),
-					})
-					return
-				}
+	var launch *agentWorktreeLaunch
+	fail := func(err error) {
+		if launch != nil {
+			if cleanupErr := s.rollbackAgentWorktree(context.WithoutCancel(ctx), launch); cleanupErr != nil {
+				err = fmt.Errorf("%w (check worktree %s: %v)", err, launch.path, cleanupErr)
 			}
 		}
-		slug := strings.TrimSpace(req.Worktree.Slug)
-		if slug == "" {
-			slug = workspace.NormalizeWorktreeSlug(req.Worktree.NewBranch)
-		}
-		if slug == "" {
-			slug = workspace.NormalizeWorktreeSlug(req.Worktree.Branch)
-		}
-		if slug == "" {
-			slug = fmt.Sprintf("pr-%d", req.Worktree.PrNumber)
-		}
-		if target, _, pathErr := workspace.WorktreePath(ctx, cwd, s.worktreesBaseDir(), slug); pathErr == nil {
-			worktreeUnlock = s.lockWorktreeLifecycle(target)
-			worktreeLocked = true
-		}
-		created, createErr := s.createWorktreeForIntent(ctx, cwd, slug, req.Worktree)
-		if createErr != nil {
-			_ = sendSessionMsg(ctx, sink, "status", map[string]any{
-				"status": "agent_create_failed", "requestId": req.RequestID, "error": createErr.Error(),
-			})
-			return
-		}
-		if created != "" {
-			cwd = created
-			createdAgentWorktree = true
-		}
+		_ = sendSessionMsg(ctx, sink, "status", map[string]any{
+			"status": "agent_create_failed", "requestId": req.RequestID, "error": err.Error(),
+		})
 	}
 
-	// `worktreeName` asks for a BySpace-owned worktree for this agent. Without it a request to
-	// work on a branch shares the main checkout with every other agent, so two agents on two
-	// branches fight over one working tree — which is the reason worktrees exist.
-	if name := strings.TrimSpace(req.WorktreeName); name != "" && (req.Worktree == nil || strings.TrimSpace(req.Worktree.Mode) == "") {
-		if !worktreeLocked {
-			if target, _, pathErr := workspace.WorktreePath(ctx, cwd, s.worktreesBaseDir(), workspace.NormalizeWorktreeSlug(name)); pathErr == nil {
-				worktreeUnlock = s.lockWorktreeLifecycle(target)
-				worktreeLocked = true
-			}
-		}
-		created, createErr := s.createWorktreeForAgent(ctx, cwd, name)
-		if createErr != nil {
-			_ = sendSessionMsg(ctx, sink, "status", map[string]any{
-				"status": "agent_create_failed", "requestId": req.RequestID, "error": createErr.Error(),
-			})
+	var ws *store.WorkspaceRecord
+	if (req.Worktree != nil && strings.TrimSpace(req.Worktree.Mode) != "") || strings.TrimSpace(req.WorktreeName) != "" {
+		var err error
+		launch, err = s.createAgentWorktree(ctx, cwd, req.Worktree, req.WorktreeName)
+		if err != nil {
+			fail(err)
 			return
 		}
-		if created != "" {
-			cwd = created
-			createdAgentWorktree = true
-		}
+		cwd = launch.path
+		ws = &launch.workspace
 	}
-
 	if cwd == "" {
 		cwd, _ = os.Getwd()
 	}
-	absCwd, err := filepath.Abs(cwd)
-	if err == nil {
+	if absCwd, err := filepath.Abs(cwd); err == nil {
 		cwd = absCwd
 	}
 
-	// An explicit workspace wins over the one inferred from cwd. Ignoring it put the agent in
-	// whichever workspace happened to own the directory — for a child created with the parent's
-	// cwd that is the same workspace, but for a caller that names a different one it silently
-	// placed the agent somewhere the sidebar will not show it under.
-	var ws *store.WorkspaceRecord
-	if createdAgentWorktree {
-		createdPrj, createdWS, wtErr := s.registerAgentWorktreeWorkspace(ctx, worktreeRepoRoot, cwd)
-		if wtErr != nil {
-			_ = workspace.RemoveWorktreeFromDisk(ctx, cwd)
-			_ = sendSessionMsg(ctx, sink, "status", map[string]any{
-				"status": "agent_create_failed", "requestId": req.RequestID, "error": wtErr.Error(),
-			})
-			return
-		}
-		if strings.TrimSpace(req.WorkspaceID) == "" {
-			ws = &createdWS
-			_ = createdPrj
-		}
-	}
 	if explicit := strings.TrimSpace(req.WorkspaceID); explicit != "" {
 		ws = s.findWorkspaceRecord(explicit)
 		if ws == nil || ws.ArchivedAt != nil {
-			_ = sendSessionMsg(ctx, sink, "status", map[string]any{
-				"status":    "agent_create_failed",
-				"requestId": req.RequestID,
-				"error":     "unknown workspace: " + explicit,
-			})
+			fail(fmt.Errorf("unknown workspace: %s", explicit))
 			return
 		}
 		// `run --workspace` omits cwd so the selected checkout supplies it.
-		if !createdAgentWorktree && strings.TrimSpace(req.Config.Cwd) == "" {
+		if launch == nil && strings.TrimSpace(req.Config.Cwd) == "" {
 			cwd = ws.Cwd
 		}
 	}
 	if ws == nil {
 		_, inferred, ensureErr := s.ensureWorkspaceForCwd(cwd)
 		if ensureErr != nil {
-			_ = sendSessionMsg(ctx, sink, "status", map[string]any{
-				"status":    "agent_create_failed",
-				"requestId": req.RequestID,
-				"error":     ensureErr.Error(),
-			})
+			fail(ensureErr)
 			return
 		}
 		inferredCopy := inferred
 		ws = &inferredCopy
 	}
-	if worktreeLocked {
-		worktreeUnlock()
-		worktreeLocked = false
-	}
-
 	isHomeWs := false
 	if ws != nil {
 		for _, lbl := range ws.Labels {
@@ -2852,11 +2769,7 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 		provider = "pi"
 	}
 	if isHomeWs && provider != "pi" && provider != "opencode" {
-		_ = sendSessionMsg(ctx, sink, "status", map[string]any{
-			"status":    "agent_create_failed",
-			"requestId": req.RequestID,
-			"error":     fmt.Sprintf("chief workspace only supports pi or opencode providers (got %q)", provider),
-		})
+		fail(fmt.Errorf("chief workspace only supports pi or opencode providers (got %q)", provider))
 		return
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
@@ -2873,18 +2786,6 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 	} else if derived.Provisional != "" {
 		provisional := derived.Provisional
 		title = &provisional
-	}
-
-	if strings.TrimSpace(req.IdempotencyKey) != "" {
-		if existing, ok := s.lookupIdempotentAgent(req.IdempotencyKey); ok {
-			_ = sendSessionMsg(ctx, sink, "status", map[string]any{
-				"status":    "agent_created",
-				"agentId":   existing.ID,
-				"requestId": req.RequestID,
-				"agent":     s.buildAgentSnapshotPayload(existing),
-			})
-			return
-		}
 	}
 
 	// Clients cannot forge daemon-owned session labels. Chief membership comes from the Home
@@ -2926,11 +2827,7 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 	// the intent can be bridged (both sides unattended) or the caller passed an explicit mode.
 	resolvedMode, modeErr := agentmode.Resolve(s.agentModeInput(provider, req.Config.ModeID, callerPtr))
 	if modeErr != nil {
-		_ = sendSessionMsg(ctx, sink, "status", map[string]any{
-			"status":    "agent_create_failed",
-			"error":     modeErr.Error(),
-			"requestId": req.RequestID,
-		})
+		fail(modeErr)
 		return
 	}
 
@@ -2961,11 +2858,7 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 
 	mp, err := s.startOrGetPiAgent(rec)
 	if err != nil {
-		_ = sendSessionMsg(ctx, sink, "status", map[string]any{
-			"status":    "agent_create_failed",
-			"requestId": req.RequestID,
-			"error":     err.Error(),
-		})
+		fail(err)
 		return
 	}
 
@@ -2973,11 +2866,7 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 		// The provider process is already running; a create that cannot be recorded has to take it
 		// back, or nothing will ever close it.
 		s.discardCreatedAgent(mp, rec.ID)
-		_ = sendSessionMsg(ctx, sink, "status", map[string]any{
-			"status":    "agent_create_failed",
-			"requestId": req.RequestID,
-			"error":     err.Error(),
-		})
+		fail(err)
 		return
 	}
 
@@ -2989,20 +2878,12 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 			setter, ok := mp.session.(providers.OutputSchemaSetter)
 			if !ok {
 				s.discardCreatedAgent(mp, rec.ID)
-				_ = sendSessionMsg(ctx, sink, "status", map[string]any{
-					"status":    "agent_create_failed",
-					"requestId": req.RequestID,
-					"error":     fmt.Sprintf("provider %q cannot honour an output schema", rec.Provider),
-				})
+				fail(fmt.Errorf("provider %q cannot honour an output schema", rec.Provider))
 				return
 			}
 			if err := setter.SetNextOutputSchema(req.OutputSchema); err != nil {
 				s.discardCreatedAgent(mp, rec.ID)
-				_ = sendSessionMsg(ctx, sink, "status", map[string]any{
-					"status":    "agent_create_failed",
-					"requestId": req.RequestID,
-					"error":     err.Error(),
-				})
+				fail(err)
 				return
 			}
 		}
@@ -3028,11 +2909,7 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 		}
 		if promptErr != nil {
 			s.discardCreatedAgent(mp, rec.ID)
-			_ = sendSessionMsg(ctx, sink, "status", map[string]any{
-				"status":    "agent_create_failed",
-				"requestId": req.RequestID,
-				"error":     promptErr.Error(),
-			})
+			fail(promptErr)
 			return
 		}
 		s.appendSubmittedPromptRow(mp.recordSnapshot(), mp.session, initialOptimisticMessageID, createdText)

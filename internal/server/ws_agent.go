@@ -1830,30 +1830,10 @@ func (s *Server) namingModel() string {
 	return ""
 }
 
-// createWorktreeForAgent creates a BySpace-owned worktree for an agent's requested name.
-func (s *Server) createWorktreeForAgent(ctx context.Context, repoRoot, name string) (string, error) {
-	if strings.TrimSpace(repoRoot) == "" {
-		return "", fmt.Errorf("no directory to branch from")
-	}
-	slug := workspace.NormalizeWorktreeSlug(name)
-	if slug == "" {
-		return "", fmt.Errorf("worktree name has no usable characters")
-	}
-	path, _, err := workspace.CreateWorktree(ctx, repoRoot, s.worktreesBaseDir(), slug, "")
-	if err != nil {
-		return "", err
-	}
-	return path, nil
-}
-
-func (s *Server) registerAgentWorktreeWorkspace(ctx context.Context, projectRoot, wtPath string) (store.ProjectRecord, store.WorkspaceRecord, error) {
+func (s *Server) registerAgentWorktreeWorkspace(ctx context.Context, prj store.ProjectRecord, wtPath string) (store.WorkspaceRecord, error) {
 	absWt, err := filepath.Abs(wtPath)
 	if err == nil {
 		wtPath = absWt
-	}
-	prj, err := s.ensureProjectForWorktreeSource(projectRoot, "")
-	if err != nil {
-		return store.ProjectRecord{}, store.WorkspaceRecord{}, err
 	}
 	branch := ""
 	var branchPtr *string
@@ -1864,14 +1844,9 @@ func (s *Server) registerAgentWorktreeWorkspace(ctx context.Context, projectRoot
 		}
 	}
 	if conflict, cErr := s.store.FindActiveWorkspaceConflict(wtPath, prj.ProjectID, prj.Kind, branch, prj.RootPath, ""); cErr != nil {
-		return store.ProjectRecord{}, store.WorkspaceRecord{}, cErr
+		return store.WorkspaceRecord{}, cErr
 	} else if conflict != nil {
-		if pathutil.AreEquivalent(conflict.Cwd, wtPath) {
-			if existing := s.findWorkspaceRecord(conflict.ExistingWorkspaceID); existing != nil {
-				return prj, *existing, nil
-			}
-		}
-		return store.ProjectRecord{}, store.WorkspaceRecord{}, conflict
+		return store.WorkspaceRecord{}, conflict
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	wtCopy := wtPath
@@ -1890,11 +1865,11 @@ func (s *Server) registerAgentWorktreeWorkspace(ctx context.Context, projectRoot
 		UpdatedAt:              now,
 	}
 	if err := s.store.UpsertWorkspace(wsRec); err != nil {
-		return store.ProjectRecord{}, store.WorkspaceRecord{}, err
+		return store.WorkspaceRecord{}, err
 	}
 	s.broadcastCheckoutStatusUpdate(ctx, wsRec.Cwd)
 	s.broadcastWorkspaceUpsert(wsRec, prj)
-	return prj, wsRec, nil
+	return wsRec, nil
 }
 
 // worktreesBaseDir is where BySpace-owned worktrees live.
@@ -1909,41 +1884,6 @@ type agentWorktreeRequest struct {
 	Branch    string `json:"branch"`
 	PrNumber  int    `json:"prNumber"`
 	Slug      string `json:"slug"`
-}
-
-func (s *Server) createWorktreeForIntent(ctx context.Context, repoRoot, slug string, intent *agentWorktreeRequest) (string, error) {
-	if strings.TrimSpace(repoRoot) == "" {
-		return "", fmt.Errorf("no directory to branch from")
-	}
-
-	plan := workspace.WorktreeIntent{Kind: workspace.IntentBranchOff}
-	switch intent.Mode {
-	case "branch-off":
-		if strings.TrimSpace(intent.NewBranch) == "" {
-			return "", fmt.Errorf("branch-off needs a new branch name")
-		}
-		plan.BranchName = strings.TrimSpace(intent.NewBranch)
-		plan.BaseBranch = strings.TrimSpace(intent.Base)
-	case "checkout-branch":
-		if strings.TrimSpace(intent.Branch) == "" {
-			return "", fmt.Errorf("checkout-branch needs a branch")
-		}
-		plan.Kind = workspace.IntentCheckoutBranch
-		plan.BranchName = strings.TrimSpace(intent.Branch)
-	case "checkout-pr":
-		if intent.PrNumber <= 0 {
-			return "", fmt.Errorf("checkout-pr needs a pull request number")
-		}
-		plan.BaseBranch = fmt.Sprintf("refs/pull/%d/head", intent.PrNumber)
-	default:
-		return "", fmt.Errorf("unknown worktree mode %q", intent.Mode)
-	}
-
-	path, _, err := workspace.CreateWorktreeFromIntent(ctx, repoRoot, s.worktreesBaseDir(), plan, slug)
-	if err != nil {
-		return "", err
-	}
-	return path, nil
 }
 
 // scheduledRunOutput picks what a schedule run reports.
