@@ -2,6 +2,7 @@ package chief
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -108,6 +109,49 @@ func TestEnsureWorkspaceRepairsObsoleteCommandsWithoutOverwritingCustomization(t
 	if strings.Contains(string(clawhubRaw), "~/.bychief") || !strings.Contains(string(clawhubRaw), "--workdir .agents") {
 		t.Fatalf("EnsureWorkspace did not repair the skill path: %s", clawhubRaw)
 	}
+}
+
+func TestEnsureWorkspaceUpgradesOnlyBundledSessionHistory(t *testing.T) {
+	ws := t.TempDir()
+	if _, err := EnsureWorkspace(ws); err != nil {
+		t.Fatal(err)
+	}
+	const history = ".agents/skills/session-history/SKILL.md"
+	const helper = ".agents/skills/session-history/history.mjs"
+	const other = ".agents/skills/memory/SKILL.md"
+	current := readWorkspaceFile(t, ws, history)
+	check := func(t *testing.T, before, want string) {
+		t.Helper()
+		writeWorkspaceFile(t, ws, history, before)
+		writeWorkspaceFile(t, ws, other, before)
+		if err := os.Remove(filepath.Join(ws, helper)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := EnsureWorkspace(ws); err != nil {
+			t.Fatal(err)
+		}
+		if readWorkspaceFile(t, ws, history) != want {
+			t.Error("unexpected session-history instructions after reopening workspace")
+		}
+		if readWorkspaceFile(t, ws, other) != before {
+			t.Error("changed an unrelated skill")
+		}
+		if readWorkspaceFile(t, ws, helper) == "" {
+			t.Error("missing history helper")
+		}
+	}
+	check(t, "My custom instructions", "My custom instructions")
+	t.Run("previous bundle", func(t *testing.T) {
+		// Read the 2f10bd79 blob without keeping another copy of the skill.
+		raw, err := exec.CommandContext(t.Context(), "git", "cat-file", "blob", "938f936a5b8d3191d8994f00cb5f0e4eea58cd99").Output()
+		if err != nil {
+			t.Skipf("previous bundle unavailable in this checkout: %v", err)
+		}
+		old := string(raw)
+		check(t, old, current)
+		check(t, strings.ReplaceAll(old, "\n", "\r\n"), current)
+		check(t, old+" ", old+" ")
+	})
 }
 
 func TestCronStoreLifecycle(t *testing.T) {
