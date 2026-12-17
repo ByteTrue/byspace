@@ -16,7 +16,15 @@ import (
 
 // Run npm run build:daemon and set BYSPACE_TEST_PI_CLI to Pi's dist/cli.js.
 // Script the model at its HTTP boundary. Both sessions use real Pi and its shell.
-func TestChiefPiDelegatesDevelopment(t *testing.T) {
+type chiefDelegationFixture struct {
+	srv       *Server
+	next      func() subagentRequest
+	repo, cli string
+	run       func(dir, name string, args ...string) string
+}
+
+func newChiefDelegationFixture(t *testing.T) chiefDelegationFixture {
+	t.Helper()
 	srv, next := chiefPiToolFixture(t, false, false)
 	host := httptest.NewServer(srv)
 	t.Cleanup(host.Close)
@@ -59,10 +67,18 @@ func TestChiefPiDelegatesDevelopment(t *testing.T) {
 	commit := func(msg string) {
 		runServerGit(t, repo, "-c", "user.name=Fixture", "-c", "user.email=test@example.invalid", "commit", "-q", "--allow-empty", "-m", msg)
 	}
+	writeRepoFile(t, repo, "target.txt", "unset\n")
+	runServerGit(t, repo, "add", "target.txt")
 	commit("seed")
 	runServerGit(t, repo, "switch", "-qc", "other")
 	commit("other tip")
 	run(repo, cli, "project", "add", repo)
+	return chiefDelegationFixture{srv, next, repo, cli, run}
+}
+
+func TestChiefPiDelegatesDevelopment(t *testing.T) {
+	f := newChiefDelegationFixture(t)
+	srv, next, repo, cli, run := f.srv, f.next, f.repo, f.cli, f.run
 	original := run(repo, cli, "run", "-d", "--cwd", repo, "--provider", "mock", "Independent work")
 	main, err := srv.chief.EnsureMainAgent()
 	if err != nil {
