@@ -19,7 +19,7 @@ If the match is a recap, use the original active message ID to read around it. F
 node .agents/skills/session-history/history.mjs read ID
 ```
 
-For recurring plans, separate the user's words about frequency from any choice among options. Cite the smallest clause that establishes each result, with speaker, active branch and message ID:
+For recurring plans, read the separate `statements` of each user message when present. Treat the sentence setting a frequency as the standing rule. A different sentence choosing among temporary options does not replace it. Cite the smallest clause that establishes each result, with speaker, active branch and message ID:
 
 - What applies after this occurrence? Use only an explicit recurring instruction or a later permanent change. Quote that clause by itself. If you cannot find one, leave the routine unknown.
 - What applies this time? Resolve the latest choice against the assistant's ordered options. Quote the user's correction exactly and cite the options. A superseded tentative choice no longer applies to either answer.

@@ -130,8 +130,18 @@ function readPage(messages, value) {
   for (let i = start; i < messages.length; i++) {
     const message = messages[i];
     if (page.length === 6 || remaining < 2) return { messages: page, next: message.id + ":0" };
-    const end = boundary(message.text, offset + remaining);
-    page.push({ ...message, text: message.text.slice(offset, end) });
+    const end = boundary(message.text, Math.min(message.text.length, offset + remaining));
+    const text = message.text.slice(offset, end);
+    const row = { ...message, text };
+    // A user can state a rule and choose a temporary option in a single turn.
+    // Keep the original intact and expose exact, individually quotable sentences.
+    if (message.role === "user" && offset === 0 && end === message.text.length) {
+      const statements = text.split(/(?<=[。！？!?])|(?<=\.)(?=\s)/u).filter(Boolean);
+      if (statements.length > 1 && statements.length <= 8 && text.length <= 800) {
+        row.statements = statements;
+      }
+    }
+    page.push(row);
     if (end < message.text.length) return { messages: page, next: message.id + ":" + end };
     remaining -= message.text.length - offset;
     offset = 0;

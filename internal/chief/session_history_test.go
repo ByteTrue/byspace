@@ -79,6 +79,25 @@ func TestSessionHistoryTranscriptErrors(t *testing.T) {
 		}
 	})
 
+	t.Run("separate statements preserve exact source", func(t *testing.T) {
+		const original = "topic 每月寄纸质账单。仅本次先选邮件，另一个候选是短信。"
+		rows := header + `{"type":"message","id":"a","message":{"role":"user","content":"` + original + `"}}` + "\n" + lookup
+		out, err := search(t, rows)
+		var result struct {
+			Messages []struct {
+				ID, Text   string
+				Statements []string
+			}
+		}
+		if err != nil || json.Unmarshal([]byte(out), &result) != nil || len(result.Messages) != 1 {
+			t.Fatalf("read original: %v, %s", err, out)
+		}
+		got := result.Messages[0]
+		if got.ID != "a" || got.Text != original || len(got.Statements) != 2 || got.Statements[0] != "topic 每月寄纸质账单。" || strings.Join(got.Statements, "") != original {
+			t.Fatalf("independent clauses missing or original changed: %+v", got)
+		}
+	})
+
 	t.Run("unexpected parser failure", func(t *testing.T) {
 		const preload = `data:text/javascript,JSON.parse = () => { throw new TypeError("parser failure") }`
 		out, err := search(t, header, "--import", preload)
