@@ -1599,7 +1599,11 @@ func (b *chiefBridge) updateChiefConfigField(key string, value any) {
 
 func (b *chiefBridge) runCronJob(job *chief.CronJob) error {
 	preamble := chief.MustReadEmbeddedTemplate("agent/cron_reminder.md")
-	prompt := strings.TrimSpace(preamble) + "\n\nScheduled Task (" + job.Description + "):\n" + job.Prompt
+	prompt := strings.TrimSpace(preamble) + "\n"
+	if job.Description != "" {
+		prompt += job.Description + "\n"
+	}
+	prompt += job.Prompt
 	sessionKey := strings.TrimSpace(job.SessionKey)
 	if sessionKey == "" {
 		sessionKey = strings.TrimSpace(b.loadConfig().Telegram.DefaultSessionKey)

@@ -276,6 +276,46 @@ func TestChiefDreamUsesEphemeralSession(t *testing.T) {
 	}
 }
 
+func TestChiefCronPiScheduledPromptWithoutDefault(t *testing.T) {
+	const title = "Review {content} changes"
+	const body = "Compare {description} with last week's 50% sample"
+	prompts := make(chan string, 2)
+	srv := newHeartbeatPi(t, func(_, last string) string {
+		prompts <- last
+		return "Review complete."
+	})
+	jobs := srv.chief.cron.Store()
+	if err := jobs.Add(&chief.CronJob{
+		Description: title, Prompt: body, Enabled: true,
+		RunAt: time.Now().Add(-time.Minute).Format(time.RFC3339),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	waitForCondition(t, 45*time.Second, func() bool {
+		pending := jobs.List()
+		if len(pending) != 0 && pending[0].LastError != "" {
+			t.Fatal(pending[0].LastError)
+		}
+		return len(pending) == 0
+	}, "scheduled reminder to finish")
+	if len(prompts) != 1 {
+		t.Fatalf("got %d scheduled prompts, want one", len(prompts))
+	}
+	prompt := <-prompts
+	for _, literal := range []string{title, body, "{content}", "{description}"} {
+		if strings.Count(prompt, literal) != 1 {
+			t.Errorf("want %q exactly once in %s", literal, prompt)
+		}
+	}
+	agents, err := srv.Store().ListAgents()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(agents) != 0 {
+		t.Fatalf("cron without a default persisted %d agents", len(agents))
+	}
+}
+
 func TestChiefCronWithoutDefaultSessionUsesEphemeralSession(t *testing.T) {
 	tmp := t.TempDir()
 	faithful := writeFaithfulFakePi(t)
