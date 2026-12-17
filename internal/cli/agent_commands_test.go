@@ -12,6 +12,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/ByteTrue/byspace/internal/server"
+	"github.com/ByteTrue/byspace/internal/store"
 )
 
 type agentCLI struct {
@@ -19,7 +20,7 @@ type agentCLI struct {
 	id   string
 }
 
-func newAgentCLI(t *testing.T) agentCLI {
+func agentCLIDaemon(t *testing.T, providers map[string]any) agentCLI {
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("BYSPACE_HOME", home)
@@ -27,6 +28,11 @@ func newAgentCLI(t *testing.T) agentCLI {
 	t.Setenv("BYSPACE_NODE_ENV", "development")
 	t.Setenv("BYSPACE_AGENT_ID", "")
 	t.Setenv("BYSPACE_AGENT_CREDENTIAL", "")
+	if providers != nil {
+		if _, err := store.New(home).SaveDaemonConfigChecked(map[string]any{"providers": providers}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	srv, err := server.New(server.Options{HomeDir: home, Version: "test"})
 	if err != nil {
 		t.Fatal(err)
@@ -41,7 +47,12 @@ func newAgentCLI(t *testing.T) agentCLI {
 	}
 	ts := httptest.NewServer(srv)
 	t.Cleanup(ts.Close)
-	c := agentCLI{addr: strings.TrimPrefix(ts.URL, "http://")}
+	return agentCLI{addr: strings.TrimPrefix(ts.URL, "http://")}
+}
+
+func newAgentCLI(t *testing.T) agentCLI {
+	t.Helper()
+	c := agentCLIDaemon(t, nil)
 	c.id = strings.TrimSpace(c.run(t, 0, "run", "--provider", "mock", "--model", "ten-second-stream", "--cwd", t.TempDir(), "-d", "emit settled assistant image markdown: ![old](./old.png)"))
 	c.run(t, 0, "wait", c.id)
 	return c
@@ -82,6 +93,36 @@ func TestAgentCLIRetry(t *testing.T) {
 	}
 	if s := c.run(t, 0, "logs", c.id, "--tail", "1"); strings.Count(s, "\n") != 1 || !strings.Contains(s, "new.png") {
 		t.Fatalf("human logs: %s", s)
+	}
+}
+
+func TestAgentCLIWaitACP(t *testing.T) {
+	c := agentCLIDaemon(t, map[string]any{"fake": cliACPConformanceConfig(t, "")})
+	c.id = strings.TrimSpace(c.run(t, 0, "run", "--provider", "fake", "--cwd", t.TempDir(), "-d", "first"))
+	first := c.json(t, 0, "wait", "--timeout", "1500")
+	if first["state"] != "completed" || first["turnId"] != "turn_1" || first["lastMessage"] != "fake response" {
+		t.Fatalf("initial ACP turn: %v", first)
+	}
+	next := c.json(t, 0, "send", "--wait", "--timeout", "1500", "second")
+	if next["state"] != "completed" || next["turnId"] != "turn_2" || next["lastMessage"] != "fake response" {
+		t.Fatalf("second ACP turn: %v", next)
+	}
+}
+
+func TestAgentCLIWaitBeforeTurnStarted(t *testing.T) {
+	c := agentCLIDaemon(t, nil)
+	c.id = strings.TrimSpace(c.run(t, 0, "run", "--provider", "mock", "--model", "ten-second-stream", "--cwd", t.TempDir(), "-d", "emit synthetic user message before accepting turn and withhold synthetic user message until interrupted"))
+	pending := c.json(t, 1, "wait", "--timeout", "20")
+	id, _ := pending["turnId"].(string)
+	if pending["state"] != "timeout" || id == "" || pending["lastMessage"] != nil {
+		t.Fatalf("wait before start event: %v", pending)
+	}
+	if unknown := c.json(t, 1, "wait", "--turn-id", "missing", "--timeout", "20"); unknown["state"] != "unknown" || unknown["lastMessage"] != nil {
+		t.Fatalf("unrelated turn during launch: %v", unknown)
+	}
+	c.json(t, 0, "stop")
+	if stopped := c.json(t, 1, "wait", "--turn-id", id); stopped["state"] != "canceled" {
+		t.Fatalf("interrupted initial turn: %v", stopped)
 	}
 }
 

@@ -124,6 +124,7 @@ func (mp *managedPi) closeSession() error {
 		return nil
 	}
 	mp.closing.Store(true)
+	mp.turns.endRuntime(turnUnknown, "")
 	return mp.session.Close()
 }
 
@@ -2912,6 +2913,7 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 			fail(promptErr)
 			return
 		}
+		mp.bindPrompt("", initialOptimisticMessageID)
 		s.appendSubmittedPromptRow(mp.recordSnapshot(), mp.session, initialOptimisticMessageID, createdText)
 		createdRecord := mp.mutateRecord(func(rec *store.AgentRecord) {
 			rec.LastStatus = resolveAgentStatus(rec.LastStatus, mp.session.Status())
@@ -3149,7 +3151,7 @@ func (s *Server) handleSendAgentMessage(ctx context.Context, sink frameSink, raw
 		previous, _ := mp.turns.lookup("")
 		promptErr = mp.session.Prompt(ctx, text, images)
 		if promptErr == nil {
-			mp.turns.bind(previous.id, optimisticMessageID)
+			mp.bindPrompt(previous.id, optimisticMessageID)
 		}
 	}
 	mp.transition.CompareAndSwap(change, nil)
@@ -3877,7 +3879,7 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 		switch evType {
 		case "byspace_turn_started":
 			turnID, _ := ev["turnId"].(string)
-			mp.turns.record(turnID, "running", "")
+			mp.turns.record(turnID, turnRunning, "")
 			// Poll while the turn runs so the context ring fills as tokens accumulate,
 			// the same cadence as PiUsagePoller (every 3s).
 			mp.startUsagePolling(s, sess)
@@ -3907,6 +3909,11 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 
 		case "turn_start":
 			if !isPi {
+				turnID, _ := ev["turnId"].(string)
+				if turnID == "" {
+					turnID, _ = sess.ActiveTurn()
+				}
+				mp.turns.record(turnID, turnRunning, "")
 				s.mu.Lock()
 				mp.turnSeq++
 				recStartCopy := mp.mutateRecord(func(rec *store.AgentRecord) {
@@ -3924,7 +3931,7 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 						"provider": rec.Provider,
 					},
 				})
-				s.chief.receiveInbox(recStartCopy, inboxEvent{Kind: "started", TurnID: s.inboxTurnID(mp, ""), At: nowStr})
+				s.chief.receiveInbox(recStartCopy, inboxEvent{Kind: "started", TurnID: s.inboxTurnID(mp, turnID), At: nowStr})
 				s.broadcastAgentUpdate(recStartCopy)
 			}
 
@@ -4095,7 +4102,7 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 
 		case "byspace_turn_canceled":
 			turnID, _ := ev["turnId"].(string)
-			mp.turns.record(turnID, "canceled", "")
+			mp.turns.record(turnID, turnCanceled, "")
 			s.chief.receiveInbox(mp.recordSnapshot(), inboxEvent{Kind: "canceled", TurnID: s.inboxTurnID(mp, turnID), At: nowStr})
 			// The client ends its "running" affordance on this, so a cancelled turn that never reports it leaves the
 			// row spinning. The daemon also broadcasts turn_canceled on archive and close; this is the provider's own
@@ -4147,7 +4154,7 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 			s.mu.Unlock()
 			_ = s.store.UpsertAgent(recFailedCopy)
 			turnID, _ := ev["turnId"].(string)
-			mp.turns.record(turnID, "failed", derefOr(recFailedCopy.LastError, "Agent failed"))
+			mp.turns.record(turnID, turnFailed, derefOr(recFailedCopy.LastError, "Agent failed"))
 			s.chief.receiveInbox(recFailedCopy, inboxEvent{Kind: "failed", TurnID: s.inboxTurnID(mp, turnID), At: nowStr})
 			s.markAgentAttention(recFailedCopy.ID, AttentionReasonError, nowStr)
 			recFailedCopy = mp.recordSnapshot()
@@ -4238,6 +4245,15 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 		case "agent_end":
 			if !isPi {
 				turnID, _ := ev["turnId"].(string)
+				// Claude, Codex and ACP clear ActiveTurn before emitting an unkeyed end.
+				// A new active turn makes that event stale.
+				if turnID == "" {
+					latest, _ := mp.turns.lookup("")
+					if active, _ := sess.ActiveTurn(); active != "" || latest.state != turnRunning {
+						break
+					}
+					turnID = latest.id
+				}
 				if token, _ := ev["turnToken"].(string); token != "" && token != sess.TurnToken() {
 					break
 				}
@@ -4291,6 +4307,7 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 			delete(s.agents, rec.ID)
 			s.mu.Unlock()
 			_ = s.store.UpsertAgent(recCopy)
+			mp.turns.endRuntime(turnFailed, reason)
 			turnKey := fmt.Sprintf("%s:seq:%d", mp.runtimeID, turnSeq)
 			s.chief.receiveInbox(recCopy, inboxEvent{Kind: "interrupted", TurnID: turnKey, At: nowStr})
 			go s.notifyParentChildFinished(context.Background(), rec.ID, turnKey, finishReasonErrored)
@@ -4355,7 +4372,7 @@ func (s *Server) clearAgentPermissionAttention(agentID string) {
 }
 
 func (s *Server) handleTurnCompleted(mp *managedPi, sess providers.ManagedSession, rec store.AgentRecord, turnID, nowStr string) {
-	mp.turns.record(turnID, "completed", "")
+	mp.turns.record(turnID, turnCompleted, "")
 	mp.stopUsagePolling()
 	go s.captureFinalUsage(mp, sess)
 

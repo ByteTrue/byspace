@@ -107,6 +107,12 @@ func (s *Server) notifyParentChildFinished(ctx context.Context, childID, turnKey
 	if derefOr(current.ParentAgentID, parentAgentIDFromLabels(current.Labels)) != *parentID {
 		return
 	}
+	// A fast child can finish while its parent is still delegating. Prompt would
+	// replace the parent's active turn and strand anyone waiting for that turn.
+	if turnID, _ := mp.session.ActiveTurn(); turnID != "" {
+		_ = mp.session.Steer(notifyCtx, prompt, nil)
+		return
+	}
 	_ = mp.session.Prompt(notifyCtx, prompt, nil)
 	_ = ctx
 }
