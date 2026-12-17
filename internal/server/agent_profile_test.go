@@ -34,6 +34,55 @@ func TestPiCatalogFollowsConfiguredLaunchCommand(t *testing.T) {
 	}
 }
 
+func TestCreateAgentValidatesLaunchSelectionBeforeWorktree(t *testing.T) {
+	srv := newAgentCreateTestServer(t)
+	raw, err := json.Marshal(map[string]any{
+		"requestId": "direct", "config": map[string]any{"cwd": t.TempDir()},
+		"launchSelection": map[string]any{"provider": "mock", "model": "missing"},
+		"worktree":        map[string]any{"mode": "branch-off", "newBranch": "worker"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sink := &recordingSink{}
+	srv.handleCreateAgent(t.Context(), sink, raw)
+	status := lastSessionPayload[struct{ Status, RequestID, Error string }](t, sink, "status")
+	if status.Status != "agent_create_failed" || status.RequestID != "direct" || status.Error != `unsupported model "missing" for provider "mock"` {
+		t.Fatalf("create: %+v", status)
+	}
+}
+
+func TestCreateAgentRejectsMixedLaunchSources(t *testing.T) {
+	srv := newAgentCreateTestServer(t)
+	for _, tc := range []struct{ request, want string }{
+		{`{"agentProfile":"Design","launchSelection":{"provider":"mock"}}`, "Agent profile conflicts with explicit launch settings"},
+		{`{"config":{"providerOptions":{"reasoningEffort":"high"}},"launchSelection":{"provider":"mock"}}`, "Launch selection conflicts with explicit launch settings"},
+		{`{"config":{"model":"other"},"launchSelection":{"provider":"mock"}}`, "Launch selection conflicts with explicit launch settings"},
+	} {
+		sink := &recordingSink{}
+		srv.handleCreateAgent(t.Context(), sink, []byte(tc.request))
+		status := lastSessionPayload[struct{ Status, Error string }](t, sink, "status")
+		if status.Status != "agent_create_failed" || status.Error != tc.want {
+			t.Fatalf("%s: %+v", tc.request, status)
+		}
+	}
+}
+
+func TestCreateAgentAcceptsNativeComposerSettings(t *testing.T) {
+	srv := newAgentCreateTestServer(t)
+	rec := createTestAgent(t, srv, map[string]any{
+		"requestId": "composer",
+		"config": map[string]any{
+			"cwd": t.TempDir(), "provider": "mock",
+			"providerOptions": map[string]any{"reasoningEffort": "high"},
+			"featureValues":   map[string]any{"mockPromptRejections": 2},
+		},
+	})
+	if rec.Config == nil || rec.Config.ProviderOptions["reasoningEffort"] != "high" || rec.Config.FeatureValues["mockPromptRejections"] != float64(2) {
+		t.Fatalf("native settings lost: %+v", rec.Config)
+	}
+}
+
 // The daemon accepts both keyed and array profile storage. Compare the launch seen
 // by the provider with the ordinary create request sent by the composer.
 func TestAgentProfileMatchesComposerLaunch(t *testing.T) {

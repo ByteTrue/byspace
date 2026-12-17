@@ -1766,7 +1766,15 @@ export const CreateAgentRequestMessageSchema = z.object({
   // A creation key requires initialPrompt to be sent separately with a stable messageId.
   idempotencyKey: z.string().min(1).max(512).optional(),
   agentProfile: z.string().min(1).optional(),
-  validateSelection: z.boolean().optional(),
+  launchSelection: AgentSessionConfigSchema.pick({
+    provider: true,
+    model: true,
+    modeId: true,
+    thinkingOptionId: true,
+    featureValues: true,
+  })
+    .partial({ provider: true })
+    .optional(),
   config: AgentSessionConfigSchema.partial({ provider: true, cwd: true }),
   env: z.record(z.string(), z.string()).optional(),
   workspaceId: z.string().optional(),

@@ -618,26 +618,23 @@ func runAgentPrompt(args []string, stdout io.Writer) (err error) {
 	if *profile != "" && directSelection {
 		return errors.New("--profile cannot be combined with --provider, --model, --mode, --thinking or --features")
 	}
-	cfg := map[string]any{}
+	selection := map[string]any{}
 	if *provider != "" {
 		p, m, err := resolveProviderAndModel(*provider, *model)
 		if err != nil {
 			return err
 		}
-		cfg["provider"] = p
+		selection["provider"] = p
 		*model = m
 	}
-	if workDir != "" {
-		cfg["cwd"] = workDir
-	}
 	if *model != "" {
-		cfg["model"] = *model
+		selection["model"] = *model
 	}
 	if *thinking != "" {
-		cfg["thinkingOptionId"] = *thinking
+		selection["thinkingOptionId"] = *thinking
 	}
 	if *mode != "" {
-		cfg["modeId"] = *mode
+		selection["modeId"] = *mode
 	}
 	env, envErr := parseKeyValueFlags(envVars, "env")
 	if envErr != nil {
@@ -651,9 +648,13 @@ func runAgentPrompt(args []string, stdout io.Writer) (err error) {
 		if parsed == nil {
 			return errors.New("--features must be a JSON object")
 		}
-		cfg["featureValues"] = parsed
+		selection["featureValues"] = parsed
 	}
 
+	cfg := map[string]any{}
+	if workDir != "" {
+		cfg["cwd"] = workDir
+	}
 	request := map[string]any{
 		"type":          "create_agent_request",
 		"requestId":     "cli_create",
@@ -663,7 +664,7 @@ func runAgentPrompt(args []string, stdout io.Writer) (err error) {
 	if *profile != "" {
 		request["agentProfile"] = *profile
 	} else if directSelection {
-		request["validateSelection"] = true
+		request["launchSelection"] = selection
 	}
 	// An agent running this command names itself as the caller, so the agent it starts is recorded
 	// as its subagent. The daemon has no other way to know who asked: the CLI is one process

@@ -11,31 +11,35 @@ import (
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
 )
 
+type launchSelection struct {
+	Provider         string         `json:"provider"`
+	Model            *string        `json:"model"`
+	ThinkingOptionID *string        `json:"thinkingOptionId"`
+	ModeID           *string        `json:"modeId"`
+	FeatureValues    map[string]any `json:"featureValues"`
+}
+
 type createAgentConfig struct {
-	Provider         string  `json:"provider"`
-	Cwd              string  `json:"cwd"`
-	Title            *string `json:"title"`
-	Model            *string `json:"model"`
-	ThinkingOptionID *string `json:"thinkingOptionId"`
-	ModeID           *string `json:"modeId"`
-	SystemPrompt     *string `json:"systemPrompt"`
+	launchSelection
+	Cwd          string  `json:"cwd"`
+	Title        *string `json:"title"`
+	SystemPrompt *string `json:"systemPrompt"`
 	// ProviderOptions carries provider-specific settings the client configured (reasoning
 	// effort, a model provider, sandbox flags). It was absent from this struct, so every
 	// value the user set in the provider sheet was silently dropped at create time.
-	ProviderOptions map[string]any `json:"providerOptions"`
-	// FeatureValues are the provider's own toggles and knobs (mock's scripted-failure counters,
-	// a forced assistant response). They live beside providerOptions in the protocol, not inside
-	// it, and were absent here: every featureValues the specs set at create time was dropped, so
-	// mockPromptRejections, mockSteerAmbiguousFailures and the rest silently did nothing.
-	FeatureValues map[string]any                 `json:"featureValues"`
-	MCPServers    map[string]sdk.MCPServerConfig `json:"mcpServers"`
+	ProviderOptions map[string]any                 `json:"providerOptions"`
+	MCPServers      map[string]sdk.MCPServerConfig `json:"mcpServers"`
 }
 
-// Resolve a named bundle once, before any workspace or worktree mutation. The agent
-// receives ordinary launch settings, with no link back to the editable profile.
-func (s *Server) prepareAgentLaunch(ctx context.Context, cfg *createAgentConfig, target, cwd, workspaceID, caller string) error {
+// Resolve and validate catalog selections before any workspace or worktree mutation.
+// The composer supplies a complete config that can include provider-native settings.
+func (s *Server) prepareAgentLaunch(ctx context.Context, cfg *createAgentConfig, target string, selection *launchSelection, cwd, workspaceID, caller string) error {
+	if target == "" && selection == nil {
+		return nil
+	}
+	explicit := cfg.Provider != "" || cfg.Model != nil || cfg.ModeID != nil || cfg.ThinkingOptionID != nil || cfg.SystemPrompt != nil || cfg.FeatureValues != nil || cfg.ProviderOptions != nil
 	if target != "" {
-		if cfg.Provider != "" || cfg.Model != nil || cfg.ModeID != nil || cfg.ThinkingOptionID != nil || cfg.SystemPrompt != nil || cfg.FeatureValues != nil || cfg.ProviderOptions != nil {
+		if selection != nil || explicit {
 			return fmt.Errorf("Agent profile conflicts with explicit launch settings")
 		}
 		profiles, err := s.agentProfiles(target)
@@ -52,6 +56,11 @@ func (s *Server) prepareAgentLaunch(ctx context.Context, cfg *createAgentConfig,
 		cfg.ThinkingOptionID = profileValue(p.ThinkingOptionID)
 		cfg.SystemPrompt = profileValue(p.SystemPrompt)
 		cfg.FeatureValues = p.FeatureValues
+	} else {
+		if explicit {
+			return fmt.Errorf("Launch selection conflicts with explicit launch settings")
+		}
+		cfg.launchSelection = *selection
 	}
 	if cfg.Cwd == "" && workspaceID != "" {
 		ws := s.findWorkspaceRecord(workspaceID)

@@ -2627,15 +2627,15 @@ func (s *Server) handleFetchAgents(ctx context.Context, sink frameSink, reqType 
 
 func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var req struct {
-		ValidateSelection bool    `json:"validateSelection"`
-		AgentProfile      string  `json:"agentProfile"`
-		RequestID         string  `json:"requestId"`
-		WorkspaceID       string  `json:"workspaceId"`
-		InitialPrompt     *string `json:"initialPrompt"`
-		MessageID         string  `json:"messageId"`
-		IdempotencyKey    string  `json:"idempotencyKey"`
-		CallerAgentID     string  `json:"callerAgentId"`
-		WorktreeName      string  `json:"worktreeName"`
+		LaunchSelection *launchSelection `json:"launchSelection"`
+		AgentProfile    string           `json:"agentProfile"`
+		RequestID       string           `json:"requestId"`
+		WorkspaceID     string           `json:"workspaceId"`
+		InitialPrompt   *string          `json:"initialPrompt"`
+		MessageID       string           `json:"messageId"`
+		IdempotencyKey  string           `json:"idempotencyKey"`
+		CallerAgentID   string           `json:"callerAgentId"`
+		WorktreeName    string           `json:"worktreeName"`
 		// Worktree is the structured intent: branch off a new branch, check out an existing one,
 		// or check out a change request. `worktreeName` is the simple form; this is the one the UI
 		// uses, and ignoring it meant every worktree agent landed on the default branch.
@@ -2671,11 +2671,9 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 		cwd = resolveChildCwd(parentCwd, cwd)
 	}
 
-	if req.AgentProfile != "" || req.ValidateSelection {
-		if err := s.prepareAgentLaunch(ctx, &req.Config, req.AgentProfile, cwd, req.WorkspaceID, req.CallerAgentID); err != nil {
-			_ = sendSessionMsg(ctx, sink, "status", map[string]any{"status": "agent_create_failed", "requestId": req.RequestID, "error": err.Error()})
-			return
-		}
+	if err := s.prepareAgentLaunch(ctx, &req.Config, req.AgentProfile, req.LaunchSelection, cwd, req.WorkspaceID, req.CallerAgentID); err != nil {
+		_ = sendSessionMsg(ctx, sink, "status", map[string]any{"status": "agent_create_failed", "requestId": req.RequestID, "error": err.Error()})
+		return
 	}
 	if strings.TrimSpace(req.IdempotencyKey) != "" {
 		if existing, ok := s.lookupIdempotentAgent(req.IdempotencyKey); ok {

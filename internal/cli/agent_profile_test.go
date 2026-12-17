@@ -84,6 +84,7 @@ func checkCLIJSONError(t *testing.T, want string, args ...string) {
 func TestRunJSONError(t *testing.T) {
 	addr := agentProfileDaemon(t, []any{})
 	checkCLIJSONError(t, "not found", "run", "--addr", addr, "-d", "--json", "--profile", "missing", "review")
+	checkCLIJSONError(t, `unsupported model "missing" for provider "mock"`, "agent", "create", "--addr", addr, "-d", "--json", "--provider", "mock/missing", "review")
 	checkCLIJSONError(t, "--provider", "agent", "create", "-d", "--json", "--provider=", "review")
 	profileCLIError(t, "--profile", "run", "-d", "--profile", "p1", "--provider", "mock", "--", "--json")
 	checkCLIJSONError(t, "--profile", "run", "-d", "--json", "--profile", "p1", "--provider", "mock", "review")
@@ -144,6 +145,22 @@ func TestAgentProfileDirect(t *testing.T) {
 		}
 	}
 	profileCLIError(t, "--model", "run", "--addr", addr, "--provider", "mock/ten-second-stream", "--model", "one-minute-stream", "review")
+}
+
+func TestAgentProfileDirectCustomModel(t *testing.T) {
+	addr := agentProfileDaemon(t, nil)
+	model := map[string]any{"id": "vendor/model", "thinkingOptions": []any{map[string]any{"id": "deep"}}}
+	providers := map[string]any{"mock": map[string]any{"models": []any{model}}}
+	if _, err := store.New(os.Getenv("BYSPACE_HOME")).SaveDaemonConfigChecked(map[string]any{"providers": providers}); err != nil {
+		t.Fatal(err)
+	}
+	id := profileCLI(t, "run", "--addr", addr, "-d", "--provider", "mock/vendor/model", "--thinking", "deep", "review")
+	out := profileCLI(t, "agent", "inspect", "--addr", addr, id)
+	var agent struct{ Provider, Model, ThinkingOptionID string }
+	if err := json.Unmarshal([]byte(out), &agent); err != nil || agent.Provider != "mock" || agent.Model != "vendor/model" || agent.ThinkingOptionID != "deep" {
+		t.Fatalf("inspect = %s (%v)", out, err)
+	}
+	checkCLIJSONError(t, `unsupported model "ten-second-stream" for provider "mock"`, "run", "--addr", addr, "-d", "--json", "--provider", "mock/ten-second-stream", "review")
 }
 
 func TestAgentProfileRejectsConflicts(t *testing.T) {
