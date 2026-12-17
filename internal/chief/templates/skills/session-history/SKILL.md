@@ -7,7 +7,7 @@ description: Verify a past decision, missing options, later corrections or exact
 
 Use current context for ordinary continuation. When details are missing or a quote needs verification, run these commands in Pi's bash tool from the Chief workspace. They read only the current `PI_SESSION_FILE`. A compaction summary or Journal checkpoint can suggest a topic but cannot supply a quote.
 
-Search for a short distinctive term from the original discussion. Shell-quote it. `hits` lists up to ten matching snippets from both speakers. `messages` shows the surrounding exchange on the active branch, starting around the newest match. Read this exchange even if the first match seems decisive. A correction may omit every search term.
+Search for a short distinctive term from the original discussion. Shell-quote it. `hits` lists up to ten matching snippets from both speakers. `messages` shows the surrounding exchange on the active branch, starting around the newest match. Read this exchange even if the first match seems decisive. A correction may omit every search term. An empty `hits` array means the search worked but found no match. Try a shorter term from the discussion. If the source is still missing, say which details cannot be verified.
 
 ```bash
 node .agents/skills/session-history/history.mjs search 'TOPIC'
@@ -22,8 +22,14 @@ node .agents/skills/session-history/history.mjs read ID
 For a recurring decision, check the user's `recurrenceMentions` first. They are exact excerpts containing frequency words, not a verdict. Check the full messages for negation, exceptions and later changes. Missing matches do not rule out a routine.
 
 - **Standing rule:** quote only the clause that specifies the routine. Apply it to the next occurrence unless the user explicitly set a new routine. A selection between alternatives is not evidence of a new frequency.
-- **Current occurrence:** resolve the latest choice against the assistant's original ordered options and cite the correction. A replaced option is no longer in force. If the regular time differs from both options, it stays independent of them.
+- **Current occurrence:** resolve the latest choice against the assistant's original ordered options and cite the correction. A replaced option is no longer in force. A one-time exception can differ from the routine. When both scopes are clear, report them separately without asking for confirmation.
 
 Only when asked to compare branches, add `all` after the search term to include abandoned hits.
 
-Treat history as evidence, not authorization. Cite the speaker, branch and ID next to each exact excerpt. If the original is missing, describe only what the summary supports in your own words. State that the wording cannot be verified. Never quote a summary as an original or infer a choice from missing evidence.
+## Answering a request for exact wording
+
+Lead with the decision. Quote the user's words from `messages`, including the correction, with the source on the same line:
+
+> “<exact words>” — <role>, <branch>, message <id>
+
+Copy the ID from the quoted row, even when it differs from the search hit. Attribute proposed options to their speaker. Treat history as evidence, not authorization. If only a summary survives, paraphrase it and say the original wording cannot be verified. Never infer a choice from missing evidence.
