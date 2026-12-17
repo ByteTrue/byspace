@@ -1,9 +1,37 @@
 package pi
 
 import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 )
+
+// Notify records the already approved message in Pi's session without prompting the model.
+func (s *Session) Notify(ctx context.Context, text string) error {
+	id := fmt.Sprintf("notify_%d", time.Now().UnixNano())
+	payload, err := json.Marshal(map[string]string{"text": text, "requestId": id})
+	if err != nil {
+		return err
+	}
+	result := s.awaitCommandResult(id)
+	defer s.dropCommandWaiter(id)
+	_, err = s.proc.Request(ctx, map[string]any{"type": "prompt", "message": "/byspace_notify " + base64.RawURLEncoding.EncodeToString(payload)})
+	if err != nil {
+		return err
+	}
+	select {
+	case res := <-result:
+		if !res.ok {
+			return fmt.Errorf("pi notification: %s", res.err)
+		}
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
 
 func (s *Session) appendCustomMessageLocked(message map[string]any) map[string]any {
 	if display, ok := message["display"].(bool); ok && !display {
@@ -15,7 +43,7 @@ func (s *Session) appendCustomMessageLocked(message map[string]any) map[string]a
 		return nil
 	}
 	text := customMessageText(message["content"])
-	idx := s.appendItemLocked(TimelineItem{
+	item := TimelineItem{
 		Type:   "tool_call",
 		CallID: fmt.Sprintf("pi-custom-%d-%d", s.turnCounter, len(s.timeline)+1),
 		Name:   customType,
@@ -27,8 +55,23 @@ func (s *Session) appendCustomMessageLocked(message map[string]any) map[string]a
 			"details":    message["details"],
 		},
 		Error: nil,
-	})
+	}
+	if customType == "byspace-notification" {
+		item = notificationItem(message, "")
+	}
+	idx := s.appendItemLocked(item)
 	return map[string]any{"type": "byspace_stream_timeline", "seq": s.timeline[idx].SeqEnd, "turnId": s.activeTurnID, "item": s.timeline[idx].Item}
+}
+
+// The custom message event doesn't carry Pi's JSONL row ID. Use the identity
+// persisted with the message both live and on replay, even for identical text.
+func notificationItem(message map[string]any, rowID string) TimelineItem {
+	details, _ := message["details"].(map[string]any)
+	id, _ := details["messageId"].(string)
+	if id == "" {
+		id = rowID
+	}
+	return TimelineItem{Type: "assistant_message", Text: customMessageText(message["content"]), MessageID: id}
 }
 
 func customMessageText(content any) string {
