@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/ByteTrue/byspace/internal/agent/providers"
@@ -140,6 +141,42 @@ func TestDeliberateCloseOfARegisteredSessionDoesNotFailTheAgent(t *testing.T) {
 		if strings.HasPrefix(entry.Item.Text, systemErrorPrefix) {
 			t.Errorf("a deliberate close appended a failure row to the timeline: %q", entry.Item.Text)
 		}
+	}
+}
+
+func TestScopedWaitEndsWhenProviderExits(t *testing.T) {
+	t.Setenv("BYSPACE_NODE_ENV", "development")
+	srv := newIsolatedTestServer(t, t.TempDir())
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	rec := store.AgentRecord{ID: "waiting", Provider: "mock", Cwd: t.TempDir(), CreatedAt: now, UpdatedAt: now, LastStatus: "idle"}
+	if err := srv.store.UpsertAgent(rec); err != nil {
+		t.Fatal(err)
+	}
+	mp, err := srv.startOrGetPiAgent(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := mp.session.(*providers.MockSession)
+	if err := session.Prompt(t.Context(), "withhold synthetic user message until interrupted", nil); err != nil {
+		t.Fatal(err)
+	}
+	turnID, _ := session.ActiveTurn()
+	const request = `{"type":"wait_for_finish_request","requestId":"wait","agentId":"waiting","turn":{},"timeoutMs":1500}`
+	const reason = "unexpected process exit"
+	sink := &recordingSink{}
+	synctest.Test(t, func(t *testing.T) {
+		go srv.handleSessionMessage(t.Context(), sink, []byte(request))
+		synctest.Wait()
+		session.SimulateProcessExit(reason)
+	})
+	got := decodeLastSessionPayload(t, sink, "wait_for_finish_response")
+	if got["state"] != "failed" || got["turnId"] != turnID || got["error"] != reason || got["lastMessage"] != nil {
+		t.Fatalf("wait on provider exit: %v", got)
+	}
+	later := &recordingSink{}
+	srv.handleSessionMessage(t.Context(), later, []byte(request))
+	if result := decodeLastSessionPayload(t, later, "wait_for_finish_response"); result["state"] != "unknown" || result["lastMessage"] != nil {
+		t.Fatalf("wait after the runtime was released: %v", result)
 	}
 }
 
