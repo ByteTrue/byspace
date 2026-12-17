@@ -1474,6 +1474,7 @@ export const FetchRecentProviderSessionsRequestMessageSchema = z.object({
 
 export const FetchAgentRequestMessageSchema = z.object({
   type: z.literal("fetch_agent_request"),
+  includeInputs: z.boolean().optional(),
   requestId: z.string(),
   /** Accepts full ID, unique prefix, or exact full title (server resolves). */
   agentId: z.string(),
@@ -4098,6 +4099,28 @@ const ForegroundTurnStateSchema = z.enum([
 export const FetchAgentResponseMessageSchema = z.object({
   type: z.literal("fetch_agent_response"),
   payload: z.object({
+    recentInputs: z
+      .array(
+        z.discriminatedUnion("kind", [
+          z.object({
+            kind: z.literal("message"),
+            timestamp: z.string(),
+            messageId: z.string(),
+            text: z.string().optional(),
+          }),
+          z.object({
+            kind: z.literal("response"),
+            requestKind: z.enum(["tool", "plan", "question", "mode", "other"]),
+            timestamp: z.string(),
+            actorAgentId: z.string().optional(),
+            requestId: z.string(),
+            behavior: z.enum(["allow", "deny"]),
+            answers: z.record(z.string(), z.unknown()).optional(),
+            selectedActionId: z.string().optional(),
+          }),
+        ]),
+      )
+      .optional(),
     turnId: z.string().optional(),
     state: ForegroundTurnStateSchema.optional(),
     requestId: z.string(),

@@ -31,6 +31,17 @@ func runPlacementProvider() int {
 				return 1
 			}
 		}
+		if args, ok := strings.CutPrefix(req.Message, "cli "); req.Type == "prompt" && ok {
+			var output bytes.Buffer
+			code := Main("test", strings.Fields(args), &output, &output)
+			result, _ := json.Marshal(struct {
+				Code   int
+				Output string
+			}{code, output.String()})
+			if err := os.WriteFile(filepath.Join(os.Getenv("BYSPACE_HOME"), "cli-result.json"), result, 0600); err != nil {
+				return 1
+			}
+		}
 		if req.Type == "prompt" && req.Message == "write artifact" {
 			if err := os.WriteFile("worker.txt", []byte(os.Getenv("BYSPACE_AGENT_ID")), 0600); err != nil {
 				return 1
@@ -39,8 +50,14 @@ func runPlacementProvider() int {
 		fmt.Printf(`{"type":"response","id":%q,"command":%q,"success":true,"data":{}}`+"\n", req.ID, req.Type)
 		if req.Type == "prompt" {
 			fmt.Println(`{"type":"agent_start"}
-{"type":"turn_start"}
-{"type":"turn_end"}
+{"type":"turn_start"}`)
+			if req.Message == "confirm release" {
+				fmt.Println(`{"type":"extension_ui_request","method":"confirm","title":"Release?","id":"release"}`)
+				continue
+			}
+		}
+		if req.Type == "prompt" || req.Type == "extension_ui_response" {
+			fmt.Println(`{"type":"turn_end"}
 {"type":"agent_end","willRetry":false}
 {"type":"agent_settled"}`)
 		}

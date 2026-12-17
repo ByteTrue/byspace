@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
@@ -1231,7 +1232,7 @@ func decodeOptional[T any](value json.RawMessage) (schedule.Optional[T], error) 
 	return schedule.Present(&decoded), nil
 }
 
-func (s *Server) handleAgentPermissionResponse(ctx context.Context, _ frameSink, raw json.RawMessage) {
+func (s *Server) handleAgentPermissionResponse(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var req struct {
 		AgentID   string         `json:"agentId"`
 		RequestID string         `json:"requestId"`
@@ -1241,12 +1242,53 @@ func (s *Server) handleAgentPermissionResponse(ctx context.Context, _ frameSink,
 	if req.AgentID == "" || req.RequestID == "" {
 		return
 	}
-	mp, err := s.ensureAgentLoaded(req.AgentID)
-	if err != nil {
+	reject := func(problem string) {
+		_ = sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
+			"requestId": req.RequestID, "requestType": "agent_permission_response", "error": problem,
+		})
+	}
+	if req.Response["behavior"] != "allow" && req.Response["behavior"] != "deny" {
+		reject("Invalid permission response")
+		return
+	}
+	actor, _ := s.verifiedChiefActor(sink, "", false)
+	mp := s.runtimeForRead(req.AgentID)
+	if mp == nil {
+		reject("Request is no longer pending")
+		return
+	}
+	mp.permissionMu.Lock()
+	defer mp.permissionMu.Unlock()
+	var pending map[string]any
+	for _, p := range mp.session.PendingPermissions() {
+		if p["id"] == req.RequestID {
+			pending = p
+			break
+		}
+	}
+	if pending == nil {
+		reject("Request is no longer pending")
+		return
+	}
+	if actor != "" && !canAnswerQuestion(actor, mp.recordSnapshot(), pending, req.Response) {
+		reject("Only the user can decide this permission request")
 		return
 	}
 	if err := mp.session.RespondToPermission(req.RequestID, req.Response); err != nil {
+		reject(err.Error())
 		return
+	}
+	input := store.AgentInput{ActorAgentID: actor, Timestamp: time.Now().UTC().Format(time.RFC3339Nano), RequestID: req.RequestID}
+	input.Kind = "response"
+	input.RequestKind, _ = pending["kind"].(string)
+	input.Behavior, _ = req.Response["behavior"].(string)
+	input.SelectedActionID, _ = req.Response["selectedActionId"].(string)
+	if input.RequestKind == "question" && input.Behavior == "allow" {
+		updated, _ := req.Response["updatedInput"].(map[string]any)
+		input.Answers, _ = updated["answers"].(map[string]any)
+	}
+	if err := s.store.RecordAgentInput(req.AgentID, input); err != nil {
+		slog.Warn("could not record permission decision", "agentId", req.AgentID, "error", err)
 	}
 	// An accepted response need not produce a separate provider resolution event.
 	if len(mp.session.PendingPermissions()) == 0 {

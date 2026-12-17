@@ -158,36 +158,6 @@ func runAgentDelete(args []string, stdout io.Writer) error {
 	return nil
 }
 
-func runAgentDetach(args []string, stdout io.Writer) error {
-	fs := flag.NewFlagSet("detach", flag.ContinueOnError)
-	addr := fs.String("addr", "", "daemon address (default "+defaultListenAddr()+")")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	if fs.NArg() < 1 {
-		return errors.New("usage: byspace agent detach <agent-id>")
-	}
-	agentID := fs.Arg(0)
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	ws, err := dialDaemonWS(ctx, *addr)
-	if err != nil {
-		return err
-	}
-	defer ws.CloseNow()
-	_ = sendSessionReq(ctx, ws, map[string]any{
-		"type":      "agent.detach.request",
-		"requestId": "cli_det_1",
-		"agentId":   agentID,
-	})
-	_, err = waitSessionResp(ctx, ws, "agent.detach.response", "")
-	if err != nil {
-		return err
-	}
-	fmt.Fprintf(stdout, "detached %s\n", agentID)
-	return nil
-}
-
 func runAgentUpdate(args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("update", flag.ContinueOnError)
 	addr := fs.String("addr", "", "daemon address (default "+defaultListenAddr()+")")
@@ -925,12 +895,23 @@ func runPermitGroupCmd(args []string, stdout io.Writer) error {
 			response["interrupt"] = true
 		}
 
-		_ = sendSessionReq(ctx, ws, map[string]any{
+		if err := sendSessionReq(ctx, ws, map[string]any{
 			"type":      "agent_permission_response",
 			"agentId":   aid,
 			"requestId": reqID,
 			"response":  response,
-		})
+		}); err != nil {
+			return err
+		}
+		for {
+			resolved, err := waitSessionResp(ctx, ws, "agent_permission_resolved", "")
+			if err != nil {
+				return err
+			}
+			if resolved["agentId"] == aid && resolved["requestId"] == reqID {
+				break
+			}
+		}
 		fmt.Fprintf(stdout, "%s %s\n", behavior, reqID)
 		return nil
 

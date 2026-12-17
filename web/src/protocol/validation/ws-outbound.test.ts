@@ -173,6 +173,39 @@ const SourceSchema = z.object({
     );
   });
 
+  it("keeps direct input distinct from provider decisions on inspection", () => {
+    const timestamp = "2026-12-17T04:00:00Z";
+    const envelope = (decision: object) => ({
+      type: "session",
+      message: {
+        type: "fetch_agent_response",
+        payload: {
+          requestId: "inspect",
+          agent: null,
+          error: null,
+          recentInputs: [
+            { kind: "message", timestamp, messageId: "scope", text: "only macOS" },
+            decision,
+          ],
+        },
+      },
+    });
+    const decision = {
+      kind: "response",
+      requestKind: "question",
+      timestamp,
+      requestId: "target",
+      behavior: "allow",
+      answers: { Answer: "arm64" },
+    };
+    for (const schema of [WSOutboundMessageSchema, GeneratedWSOutboundMessageSchema]) {
+      const valid = envelope(decision);
+      expect(schema.safeParse(valid)).toEqual({ success: true, data: valid });
+      expect(schema.safeParse(envelope({ ...decision, behavior: "granted" })).success).toBe(false);
+      expect(schema.safeParse(envelope({ kind: "response", timestamp })).success).toBe(false);
+    }
+  });
+
   it("accepts project config responses with and without setup commit status", () => {
     const payload = {
       requestId: "project-config-read",

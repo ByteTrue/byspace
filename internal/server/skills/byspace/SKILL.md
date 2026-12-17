@@ -139,12 +139,15 @@ Recurring work that the user will want to see start from a clean context belongs
 
 ## Permissions
 
-Agents stop and ask their user for approval on sensitive actions. `byspace permit ls` shows the
-pending requests and `byspace permit allow|deny <agent-id> <request-id>` answers one.
+Before asking the user or following up, run `byspace inspect --json <agent-id>` again. Check
+`pendingPermissions` for live requests and `recentInputs` for up to 24 direct messages and accepted
+responses in order. An `actorAgentId` identifies an Agent answer. If message text is missing,
+verify the original in logs. A resolved request may have been denied. Never ask it again.
 
-Never answer a permission request for yourself or for an agent acting on your behalf. That
-decision is the user's; an agent that approves its own prompts has removed the control the user
-configured.
+Leave approvals and confirmations to the user. For a pending technical question from a
+subagent or an Agent you explicitly adopted, you may answer from verifiable evidence with
+`byspace permit allow <agent-id> <request-id> "<answer and source>"`. Check the request ID
+and use the question's answer keys with `--input` before the IDs for structured answers.
 
 ## Projects
 

@@ -98,6 +98,15 @@ func (s *Server) notifyParentChildFinished(ctx context.Context, childID, turnKey
 	// block the caller while a parent is busy.
 	notifyCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
+	// Admission can wait for collection or a cold parent load. A detach
+	// during that wait takes precedence over the queued notification.
+	current, err := s.store.GetAgent(childID)
+	if err != nil || current == nil || current.ArchivedAt != nil {
+		return
+	}
+	if derefOr(current.ParentAgentID, parentAgentIDFromLabels(current.Labels)) != *parentID {
+		return
+	}
 	_ = mp.session.Prompt(notifyCtx, prompt, nil)
 	_ = ctx
 }

@@ -11,7 +11,7 @@ import (
 //
 // Ported from @bytetrue/protocol/agent-labels. The label matters when a parent is archived: a
 // child the user is looking at must not vanish, so it is detached instead of archived.
-const OpenAgentTabLabelPrefix = "byspace.open-agent-tab."
+const OpenAgentTabLabelPrefix = store.OpenAgentTabLabelPrefix
 
 // isOpenAgentTabLabel reports whether a label records an open tab.
 func isOpenAgentTabLabel(label string) bool {
