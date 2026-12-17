@@ -12,7 +12,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/ByteTrue/byspace/internal/home"
 	"github.com/ByteTrue/byspace/internal/server/skills"
 )
 
@@ -344,7 +343,7 @@ func applySkillOps(sourceDir, userHome string, ops []skillOp, report func(error)
 		return cause
 	}
 	write := func(path string, data, previous []byte, mode os.FileMode) error {
-		// WriteAtomic creates all missing parents. Undo only those directories,
+		// Publish creates all missing parents. Undo only those directories,
 		// deepest first, and only while empty, even when the first write fails.
 		var created []string
 		for dir := filepath.Dir(path); ; dir = filepath.Dir(dir) {
@@ -363,18 +362,10 @@ func applySkillOps(sourceDir, userHome string, ops []skillOp, report func(error)
 				return nil
 			})
 		}
-		if err := home.WriteAtomic(path, data, mode); err != nil {
+		if err := skills.Publish(path, data, previous, mode); err != nil {
 			return err
 		}
-		undo = append(undo, func() error {
-			if previous != nil {
-				return home.WriteAtomic(path, previous, mode)
-			}
-			if err := os.Remove(path); !os.IsNotExist(err) {
-				return err
-			}
-			return nil
-		})
+		undo = append(undo, func() error { return skills.Publish(path, previous, data, mode) })
 		return nil
 	}
 	stageRemoval := func(path string) error {

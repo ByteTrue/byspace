@@ -676,6 +676,9 @@ func TestInstalledDelegationReviewsCommittedChanges(t *testing.T) {
 	gitIn(t, repo, "checkout", "-qb", "worker")
 	writeRepoFile(t, repo, "target.txt", "implemented\n")
 	gitIn(t, repo, "commit", "-qam", "implementation")
+	writeRepoFile(t, repo, "second.txt", "follow-up\n")
+	gitIn(t, repo, "add", "second.txt")
+	gitIn(t, repo, "commit", "-qm", "second change")
 	gitIn(t, repo, "branch", "-f", "source-base", "HEAD")
 	if gitOut(t, repo, "status", "--porcelain") != "" || gitOut(t, repo, "diff", "source-base", "--") != "" {
 		t.Fatal("expected a clean checkout and advanced base")
@@ -696,7 +699,7 @@ func TestInstalledDelegationReviewsCommittedChanges(t *testing.T) {
 		}
 		diff = gitOut(t, repo, args[3:]...)
 	}
-	if !strings.Contains(diff, "+implemented") || !strings.Contains(diff, "-initial") {
+	if !strings.Contains(diff, "+implemented") || !strings.Contains(diff, "-initial") || !strings.Contains(diff, "+follow-up") {
 		t.Fatalf("installed procedure missed the committed change: %s", diff)
 	}
 }

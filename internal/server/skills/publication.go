@@ -1,0 +1,98 @@
+package skills
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+)
+
+// Publish changes a skill file only if it still matches the installer's snapshot.
+// A nil snapshot means create only; nil data removes an installed file on rollback.
+func Publish(path string, data, previous []byte, mode os.FileMode) error {
+	dir := filepath.Dir(path)
+	if previous == nil {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+	}
+	stage, err := os.MkdirTemp(dir, ".byspace-publish-")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(stage) // Never remove a retained original.
+	next := filepath.Join(stage, "next")
+	if data != nil {
+		defer os.Remove(next)
+		if err := os.WriteFile(next, data, mode); err != nil {
+			return err
+		}
+		if err := os.Chmod(next, mode); err != nil {
+			return err
+		}
+	}
+	if previous == nil {
+		return os.Link(next, path)
+	}
+	if err := checkSnapshot(path, path, previous, mode); err != nil {
+		return err
+	}
+	// A filesystem without hard links cannot safely restore the original.
+	// Verify support before moving it, including on rollback-only removal.
+	probe := filepath.Join(stage, "probe")
+	if err := os.Link(path, probe); err != nil {
+		return err
+	}
+	if err := os.Remove(probe); err != nil {
+		return err
+	}
+	// Move the actual occupant aside before checking ownership. A check followed
+	// by a replacing rename could destroy an intervening editor save.
+	saved := filepath.Join(stage, "original")
+	if err := os.Rename(path, saved); err != nil {
+		return err
+	}
+	if err := replaceSnapshot(path, saved, next, data, previous, mode); err != nil {
+		if restore := os.Link(saved, path); restore != nil {
+			return errors.Join(err, fmt.Errorf("original retained at %s: %w", saved, restore))
+		}
+		return errors.Join(err, os.Remove(saved))
+	}
+	return os.Remove(saved)
+}
+
+func replaceSnapshot(path, saved, next string, data, previous []byte, mode os.FileMode) error {
+	if err := checkSnapshot(path, saved, previous, mode); err != nil {
+		return err
+	}
+	if data == nil {
+		return nil
+	}
+	// Publish a complete file without ever replacing a newly created destination.
+	return os.Link(next, path)
+}
+
+func checkSnapshot(path, saved string, previous []byte, mode os.FileMode) error {
+	info, err := os.Lstat(saved)
+	if err != nil {
+		return err
+	}
+	// Windows exposes only the read-only attribute, not POSIX permission bits.
+	mask := os.FileMode(0o777)
+	if runtime.GOOS == "windows" {
+		mask = 0o200
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm()&mask != mode.Perm()&mask {
+		return fmt.Errorf("skill file changed at %s; retry the update", path)
+	}
+	current, err := os.ReadFile(saved)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(current, previous) {
+		return fmt.Errorf("skill file changed at %s; retry the update", path)
+	}
+	return nil
+}

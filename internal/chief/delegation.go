@@ -28,7 +28,7 @@ func ensureDelegationReference(ws string) {
 	// A successful install can also mean a competing file already existed.
 	// Only retire a shipped skill after verifying the actual replacement.
 	if wasBundled(legacyDelegation, body) && delegationRoute(ws) == delegationReference {
-		if err := AtomicWriteFile(path, []byte(delegationRedirect), mode); err != nil {
+		if err := skills.Publish(path, []byte(delegationRedirect), []byte(body), mode); err != nil {
 			slog.Warn("chief: could not upgrade delegation skill", "error", err)
 		}
 	}
@@ -49,7 +49,7 @@ func installDelegationReference(ws string) error {
 		}
 		body, mode := readDelegationFile(path)
 		if skills.PreviousDelegation(body) {
-			return AtomicWriteFile(path, []byte(skills.Delegation()), mode)
+			return skills.Publish(path, []byte(skills.Delegation()), []byte(body), mode)
 		}
 		return nil
 	}
