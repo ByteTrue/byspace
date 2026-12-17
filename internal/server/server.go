@@ -4313,7 +4313,7 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 			mp.turns.endRuntime(turnFailed, reason)
 			turnKey := fmt.Sprintf("%s:seq:%d", mp.runtimeID, turnSeq)
 			s.chief.receiveInbox(recCopy, inboxEvent{Kind: "interrupted", TurnID: turnKey, At: nowStr})
-			go s.notifyParentChildFinished(context.Background(), rec.ID, turnKey, finishReasonErrored)
+			s.startFinishNotification(recCopy, turnKey, finishReasonErrored)
 			s.broadcastSessionMsg("agent_stream", map[string]any{
 				"agentId":   rec.ID,
 				"provider":  rec.Provider,
@@ -4394,7 +4394,7 @@ func (s *Server) handleTurnCompleted(mp *managedPi, sess providers.ManagedSessio
 	}
 	_ = s.store.UpsertAgent(recCopy)
 	s.chief.receiveInbox(recCopy, inboxEvent{Kind: "completed", TurnID: turnKey, At: nowStr})
-	go s.notifyParentChildFinished(context.Background(), rec.ID, turnKey, finishReasonFinished)
+	s.startFinishNotification(recCopy, turnKey, finishReasonFinished)
 	s.markAgentAttention(rec.ID, AttentionReasonFinished, nowStr)
 	recCopy = mp.recordSnapshot()
 	s.startAgentPersistenceSync(mp)

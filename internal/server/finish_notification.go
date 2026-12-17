@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -37,11 +38,48 @@ const (
 	finishReasonWasClosed = "was closed"
 )
 
-// notifyParentChildFinished prompts a child's parent that the child reached a terminal state.
-//
-// Called from the places a turn ends. Failures are logged and dropped: a notification that could
-// not be delivered must not fail the child's turn, which has already completed.
+func finishParentID(rec store.AgentRecord) string {
+	if rec.ParentAgentID != nil && strings.TrimSpace(*rec.ParentAgentID) != "" {
+		return strings.TrimSpace(*rec.ParentAgentID)
+	}
+	return strings.TrimSpace(parentAgentIDFromLabels(rec.Labels))
+}
+
+// Close cancels pending notifications and drains them before closing the sessions.
+func (s *Server) startFinishNotification(child store.AgentRecord, turnKey, reason string) {
+	if finishParentID(child) == "" || !s.registerBackgroundGoroutine() {
+		return
+	}
+	go func() {
+		defer s.bgWg.Done()
+		s.notifyParentChildFinished(s.backgroundContext(), child.ID, turnKey, reason)
+	}()
+}
+
 func (s *Server) notifyParentChildFinished(ctx context.Context, childID, turnKey, reason string) {
+	if ctx.Err() != nil {
+		return
+	}
+	child, err := s.store.GetAgent(childID)
+	if err != nil {
+		slog.Warn("could not read finished subagent", "child", childID, "err", err)
+		return
+	}
+	if child == nil || child.ArchivedAt != nil {
+		return
+	}
+	parentID := finishParentID(*child)
+	if parentID == "" || parentID == childID {
+		return
+	}
+	// Only notify the live ordinary parent. Never resume a collected runtime.
+	s.mu.Lock()
+	mp := s.agents[parentID]
+	s.mu.Unlock()
+	if mp == nil || mp.session == nil || agentlabels.IsChiefSession(mp.recordSnapshot().Labels) {
+		return
+	}
+
 	s.notifiedChildrenMu.Lock()
 	if s.notifiedChildren == nil {
 		s.notifiedChildren = make(map[string]bool)
@@ -54,67 +92,84 @@ func (s *Server) notifyParentChildFinished(ctx context.Context, childID, turnKey
 	s.notifiedChildren[key] = true
 	s.notifiedChildrenMu.Unlock()
 
-	record, err := s.store.GetAgent(childID)
-	if err != nil || record == nil {
+	prompt := sdk.FormatSystemNotificationPrompt(s.formatFinishNotificationBody(*child, reason))
+	change := s.waitForNotificationTurn(ctx, parentID, mp)
+	if change == nil {
 		return
 	}
-	parentID := record.ParentAgentID
-	if parentID == nil || strings.TrimSpace(*parentID) == "" {
-		// Also read the label: the node daemon records the relationship there, and an agent
-		// created by a parent's MCP call carries both.
-		if labelValue, ok := record.Labels[ParentAgentIDLabel]; ok && strings.TrimSpace(labelValue) != "" {
-			stripped := strings.TrimSpace(labelValue)
-			parentID = &stripped
+	defer mp.transition.CompareAndSwap(change, nil)
+	defer s.releasePromptAdmission(mp)
+	if !s.notificationStillAttached(childID, parentID, mp) || ctx.Err() != nil {
+		return
+	}
+	// Only the provider call is timed. The parent's existing turn can take longer.
+	notifyCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	change.prompting.Store(true)
+	if err := mp.session.Prompt(notifyCtx, prompt, nil); err != nil && ctx.Err() == nil {
+		slog.Warn("could not notify parent of subagent result", "parent", parentID, "child", childID, "turn", turnKey, "err", err)
+		message := fmt.Sprintf("Could not deliver the result from subagent %s: %v", childID, err)
+		s.appendSystemErrorRow(mp.recordSnapshot(), mp.session, map[string]any{"error": message})
+	}
+}
+
+// Claim the same transition as a user send, without interrupting or steering.
+// Admission protects the runtime from collection only during the hand-off.
+func (s *Server) waitForNotificationTurn(ctx context.Context, parentID string, mp *managedPi) *turnTransition {
+	change := new(turnTransition)
+	for ctx.Err() == nil {
+		latest, changed := mp.turns.lookup("")
+		s.mu.Lock()
+		if s.closing || s.idleRestartCommitted || s.agents[parentID] != mp || mp.closing.Load() ||
+			s.lifecycleMutations[parentID] != 0 || mp.session.Status() == "closed" {
+			s.mu.Unlock()
+			return nil
+		}
+		// A provider can clear ActiveTurn before the daemon records its outcome.
+		// Let the terminal event settle before starting a new turn.
+		if latest.state != turnRunning && mp.admittedPrompts == 0 && notificationParentIdle(mp) && mp.transition.CompareAndSwap(nil, change) {
+			mp.admittedPrompts++
+			s.mu.Unlock()
+			return change
+		}
+		s.mu.Unlock()
+		// Some providers clear permissions without emitting a turn event.
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-changed:
+		case <-time.After(time.Second):
 		}
 	}
-	if parentID == nil || strings.TrimSpace(*parentID) == "" || *parentID == childID {
-		return
-	}
+	return nil
+}
 
-	// A parent that no longer exists (deleted or archived) has nobody to tell.
-	parentRecord, parentErr := s.store.GetAgent(*parentID)
-	if parentErr != nil || parentRecord == nil || parentRecord.ArchivedAt != nil || agentlabels.IsChiefSession(parentRecord.Labels) {
-		return
+// Steering can deny a permission or dismiss a plan, even for a system message.
+func notificationParentIdle(mp *managedPi) bool {
+	turn, _ := mp.session.ActiveTurn()
+	return turn == "" && mp.session.Status() == "idle" && len(mp.session.PendingPermissions()) == 0
+}
+
+// Check both ends in one store snapshot after waiting for the parent.
+func (s *Server) notificationStillAttached(childID, parentID string, mp *managedPi) bool {
+	agents, err := s.store.ListAgents()
+	if err != nil {
+		slog.Warn("could not verify subagent relationship", "child", childID, "parent", parentID, "err", err)
+		return false
 	}
-	// A parent that is not currently running will pick this up as history: prompting a
-	// non-existent runtime would load an agent just to deliver a notification nobody asked for.
+	var attached, available bool
+	for _, rec := range agents {
+		switch rec.ID {
+		case childID:
+			attached = rec.ArchivedAt == nil && finishParentID(rec) == parentID
+		case parentID:
+			available = rec.ArchivedAt == nil && !agentlabels.IsChiefSession(rec.Labels)
+		}
+	}
 	s.mu.Lock()
-	parentMP := s.agents[*parentID]
-	s.mu.Unlock()
-	if parentMP == nil {
-		return
-	}
-
-	body := s.formatFinishNotificationBody(*record, reason)
-	prompt := sdk.FormatSystemNotificationPrompt(body)
-
-	mp, loadErr := s.admitPrompt(*parentID)
-	if loadErr != nil || mp == nil || mp.session == nil {
-		return
-	}
-	defer s.releasePromptAdmission(mp)
-
-	// Best effort with its own deadline: the child's turn is already over, so this must not
-	// block the caller while a parent is busy.
-	notifyCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	// Admission can wait for collection or a cold parent load. A detach
-	// during that wait takes precedence over the queued notification.
-	current, err := s.store.GetAgent(childID)
-	if err != nil || current == nil || current.ArchivedAt != nil {
-		return
-	}
-	if derefOr(current.ParentAgentID, parentAgentIDFromLabels(current.Labels)) != *parentID {
-		return
-	}
-	// A fast child can finish while its parent is still delegating. Prompt would
-	// replace the parent's active turn and strand anyone waiting for that turn.
-	if turnID, _ := mp.session.ActiveTurn(); turnID != "" {
-		_ = mp.session.Steer(notifyCtx, prompt, nil)
-		return
-	}
-	_ = mp.session.Prompt(notifyCtx, prompt, nil)
-	_ = ctx
+	defer s.mu.Unlock()
+	return attached && available && s.agents[parentID] == mp && !mp.closing.Load() &&
+		s.lifecycleMutations[parentID] == 0 && notificationParentIdle(mp)
 }
 
 // formatFinishNotificationBody builds the text the parent reads.
