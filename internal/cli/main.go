@@ -48,6 +48,8 @@ const usageText = `byspace — single-binary AI coding agent host, desktop & mob
                                   list agents from $BYSPACE_HOME
   byspace project ls [--json]      list project IDs and root paths
   byspace workspace ls [--json]    list active workspace IDs and directories
+  ` + agentProfileUsage + `
+                                  choose an Agent profile by unique ID or exact name, or set launch flags directly
   byspace run [--addr host:port] [--cwd <dir>] [--workspace <id>] [--model <m>] [--thinking <l>] [--wait] <prompt>
                                   use -d for the agent ID or -d --json for agentId, workspaceId and cwd
   byspace run --cwd <repo> --new-workspace worktree --new-branch <name> [--base <ref>] [options] <prompt>
@@ -512,8 +514,8 @@ func runAgentPrompt(args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	addr := fs.String("addr", "", "daemon address (default "+defaultListenAddr()+")")
 	cwd := fs.String("cwd", "", "working directory")
-	model := fs.String("model", "", "model identifier")
-	thinking := fs.String("thinking", "", "thinking level")
+	model := launchFlag(fs, "model", "model identifier")
+	thinking := launchFlag(fs, "thinking", "thinking level")
 	wait := fs.Bool("wait", true, "wait for turn completion")
 	// The node CLI spells "do not wait" as --detach / --background; --wait=false also works.
 	detach := fs.Bool("detach", false, "start the agent and return immediately (implies --wait=false)")
@@ -522,16 +524,17 @@ func runAgentPrompt(args []string, stdout io.Writer) error {
 	fs.BoolVar(detach, "d", false, "alias for --detach / --background")
 	// The rest of the flags the node CLI accepts. Without them `byspace run` could only start an
 	// agent in the current directory with the default provider, so anything else needed the app.
-	provider := fs.String("provider", "", "agent provider (default: the daemon's)")
+	profile := launchFlag(fs, "profile", "Agent profile ID or exact name (see: byspace agent profile ls)")
+	provider := launchFlag(fs, "provider", "agent provider (default: the daemon's)")
 	workspaceID := fs.String("workspace", "", "existing workspace ID from workspace ls (supplies cwd unless --cwd is explicit)")
-	mode := fs.String("mode", "", "provider mode (see: byspace agent mode <id>)")
+	mode := launchFlag(fs, "mode", "provider mode (see: byspace agent mode <id>)")
 	title := fs.String("title", "", "agent title")
 	waitTimeout := fs.Duration("wait-timeout", 0, "how long to wait when --wait is set")
 	// --output-schema asks the daemon for a JSON object with these properties. It also changes what
 	// run prints: the model's reply is the object, not prose, and printing prose (or the agent id)
 	// makes the flag useless to a script.
 	outputSchema := fs.String("output-schema", "", "JSON Schema the reply must satisfy (object or @file)")
-	features := fs.String("features", "", "provider feature values as a JSON object, e.g. '{\"fast_mode\":true}'")
+	features := launchFlag(fs, "features", "provider feature values as a JSON object, e.g. '{\"fast_mode\":true}'")
 	// Worktree group. The three modes are what `create_agent_request.worktree` accepts; exposing
 	// them here is what lets a CLI user get the same isolation the app's "new worktree" button
 	// gives, instead of every agent sharing the main checkout.
@@ -552,7 +555,14 @@ func runAgentPrompt(args []string, stdout io.Writer) error {
 	fs.Var(&labels, "label", "key=value label (repeatable)")
 	var envVars multiFlag
 	fs.Var(&envVars, "env", "NAME=value for the agent process (repeatable)")
-	if err := fs.Parse(args); err != nil {
+	fs.SetOutput(io.Discard)
+	if err := fs.Parse(args); errors.Is(err, flag.ErrHelp) {
+		fmt.Fprintln(stdout, agentProfileUsage)
+		fmt.Fprintln(stdout, "A profile supplies all launch settings at creation. Use send for an existing agent.")
+		fs.SetOutput(stdout)
+		fs.PrintDefaults()
+		return nil
+	} else if err != nil {
 		return err
 	}
 	prompt := strings.TrimSpace(strings.Join(fs.Args(), " "))
@@ -591,9 +601,17 @@ func runAgentPrompt(args []string, stdout io.Writer) error {
 	// Everything below validates flags before dialling. A typo in --worktree-mode or a non-image
 	// passed as --image has to fail with its own message, not "connection refused" because the
 	// daemon happened not to be running.
+	if *profile != "" && (*provider != "" || *model != "" || *mode != "" || *thinking != "" || *features != "") {
+		return errors.New("--profile cannot be combined with --provider, --model, --mode, --thinking or --features")
+	}
 	cfg := map[string]any{}
-	if p := strings.TrimSpace(*provider); p != "" {
+	if *provider != "" {
+		p, m, err := resolveProviderAndModel(*provider, *model)
+		if err != nil {
+			return err
+		}
 		cfg["provider"] = p
+		*model = m
 	}
 	if workDir != "" {
 		cfg["cwd"] = workDir
@@ -616,6 +634,9 @@ func runAgentPrompt(args []string, stdout io.Writer) error {
 		if err := json.Unmarshal([]byte(text), &parsed); err != nil {
 			return fmt.Errorf("--features is not a JSON object: %w", err)
 		}
+		if parsed == nil {
+			return errors.New("--features must be a JSON object")
+		}
 		cfg["featureValues"] = parsed
 	}
 
@@ -624,6 +645,11 @@ func runAgentPrompt(args []string, stdout io.Writer) error {
 		"requestId":     "cli_create",
 		"initialPrompt": prompt,
 		"config":        cfg,
+	}
+	if *profile != "" {
+		request["agentProfile"] = *profile
+	} else if *provider != "" || *model != "" || *mode != "" || *thinking != "" || *features != "" {
+		request["validateSelection"] = true
 	}
 	// An agent running this command names itself as the caller, so the agent it starts is recorded
 	// as its subagent. The daemon has no other way to know who asked: the CLI is one process

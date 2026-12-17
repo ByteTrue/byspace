@@ -278,6 +278,26 @@ export const AgentProfileSchema = z
 
 export type AgentProfile = z.infer<typeof AgentProfileSchema>;
 
+// Workspace callers can choose a launch bundle without reading host configuration.
+const AgentProfileListRequestMessageSchema = z.object({
+  type: z.literal("agent.profile.list.request"),
+  target: z.string().optional(),
+  requestId: z.string(),
+});
+
+const AgentProfileListResponseMessageSchema = z.object({
+  type: z.literal("agent.profile.list.response"),
+  payload: z.object({
+    requestId: z.string(),
+    profiles: z.array(
+      AgentProfileSchema.omit({ systemPrompt: true })
+        .extend({ hasSystemPrompt: z.boolean() })
+        .strict(),
+    ),
+    error: z.string().optional(),
+  }),
+});
+
 // Endpoint/useTls are optional; set by `byspace onboard --relay-endpoint` to point
 // the daemon at a self-hosted relay. Absent means the default hosted relay.
 const MutableRelayConfigSchema = z
@@ -1744,7 +1764,9 @@ export const CreateAgentRequestMessageSchema = z.object({
   type: z.literal("create_agent_request"),
   // A creation key requires initialPrompt to be sent separately with a stable messageId.
   idempotencyKey: z.string().min(1).max(512).optional(),
-  config: AgentSessionConfigSchema,
+  agentProfile: z.string().min(1).optional(),
+  validateSelection: z.boolean().optional(),
+  config: AgentSessionConfigSchema.partial({ provider: true, cwd: true }),
   env: z.record(z.string(), z.string()).optional(),
   workspaceId: z.string().optional(),
   // Optional caller context lets managed CLI invocations use the same daemon-owned
@@ -3160,6 +3182,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   SetAgentModelRequestMessageSchema,
   SetAgentThinkingRequestMessageSchema,
   SetAgentFeatureRequestMessageSchema,
+  AgentProfileListRequestMessageSchema,
   AgentConfigApplyRequestMessageSchema,
   AgentDetachRequestMessageSchema,
   AgentRewindRequestMessageSchema,
@@ -6047,6 +6070,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   SetAgentModelResponseMessageSchema,
   SetAgentThinkingResponseMessageSchema,
   SetAgentFeatureResponseMessageSchema,
+  AgentProfileListResponseMessageSchema,
   AgentConfigApplyResponseMessageSchema,
   AgentDetachResponseMessageSchema,
   AgentRewindResponseMessageSchema,

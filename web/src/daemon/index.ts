@@ -205,7 +205,7 @@ export interface BySpaceWorkspaceActions {
 }
 
 type BySpaceAgentSessionConfig = CreateAgentRequestMessage["config"];
-export type BySpaceAgentProvider = BySpaceAgentSessionConfig["provider"];
+export type BySpaceAgentProvider = NonNullable<BySpaceAgentSessionConfig["provider"]>;
 
 export type BySpaceProviderFeatureValues = Record<string, unknown>;
 

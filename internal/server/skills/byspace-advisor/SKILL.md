@@ -13,15 +13,15 @@ Single agent. Reads the situation you're in. Gives a judgment. You decide what t
 
 ## Prerequisites
 
-Read the **byspace** skill. The host's agent profiles and their notes live in `$BYSPACE_HOME/config.json` under `agentProfiles`; read them before choosing the advisor. Do not launch anything until you have read them.
+Read the **byspace** skill and run `byspace agent profile ls --json` before choosing.
 
 ## Picking the advisor
 
-1. **User named a profile** (`--profile UI Work`) → select it by name.
+1. **User named a profile** (`--profile "UI Work"`) → select it by name.
 2. **Otherwise** choose the profile whose `notes` best fit the question. Match the actual work: design and approach, audit and review, or research and root-cause analysis.
 3. **Contrast helps.** When several profiles fit, prefer a different provider family from your own so the second opinion is genuinely fresh.
 
-Materialize the selected profile into a `byspace run` call: `--provider <provider>/<model>`, `--mode`, `--thinking`, and `--features` for its feature values. If no profile fits, pick a provider and model from `byspace provider ls` and `byspace provider models <provider>`, and say that you fell back.
+Use `byspace run --profile "<id>" "<prompt>"`. Ask for clarification if the requested profile is missing or ambiguous.
 
 ## The briefing
 
