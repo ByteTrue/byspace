@@ -56,8 +56,7 @@ export function useAgentSkills(serverId: string) {
     onSuccess: (status) => {
       setStatus(status);
       // Reconcile returns the refreshed status even when a path blocks the repair.
-      const detail =
-        "error" in status && typeof status.error === "string" ? status.error.trim() : "";
+      const detail = status.error?.trim();
       if (detail) {
         toast.show(`${t("settings.host.skills.updateFailed")} ${detail}`, {
           id: repairToastId,
@@ -90,7 +89,6 @@ export function useAgentSkills(serverId: string) {
       return connection.saveAgentSkillsSelection(selection, targets, confirmedRemovals);
     },
     onSuccess: setStatus,
-    onError: (error) => report(t("settings.host.skills.saveSelectionFailed"), error),
   });
   const isWorking = reconcile.isPending || uninstall.isPending || save.isPending;
   const refetch = query.refetch;
