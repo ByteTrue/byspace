@@ -158,11 +158,11 @@ func delegationPointersAvailable(ws, body, line string) bool {
 }
 
 func localDelegationFile(name, prefix, rest string, inList bool) bool {
-	if strings.ContainsAny(name, `/\`) {
-		return true
-	}
 	if strings.EqualFold(name, "AGENTS.md") || delegationProjectScope.MatchString(rest) {
 		return false
+	}
+	if strings.ContainsAny(name, `/\`) {
+		return true
 	}
 	return prefix == "" || delegationFileDirective.MatchString(prefix) || (inList && delegationListJoin.MatchString(prefix))
 }
@@ -184,6 +184,9 @@ func delegationHeading(body, fragment string) bool {
 
 // Resolve local Markdown links from SKILL.md without probing outside the workspace.
 func delegationLinkExists(ws, body, target string) bool {
+	// A quoted link title is not part of the local filename.
+	target, _, _ = strings.Cut(strings.TrimSpace(target), ` "`)
+	target = strings.Trim(target, "<>")
 	if fragment, ok := strings.CutPrefix(target, "#"); ok {
 		return delegationHeading(body, fragment)
 	}

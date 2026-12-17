@@ -89,6 +89,8 @@ func TestChiefDelegationPrefersValidCustomInstructions(t *testing.T) {
 		"Ask the Worker to read `AGENTS.md` in the project before editing.\r\n",
 		"The Worker should update `README.md` when changing the CLI.\r\n",
 		"Ask the Worker to read `README.md` in the project.\r\n",
+		"Ask the Worker to read `docs/testing.md` in the project.\r\n",
+		"Follow [our checklist](./team.md \"Review first\").\r\n",
 		"Follow [`checklist.md`](team.md).\r\n",
 	} {
 		writeWorkspaceFile(t, ws, legacySkillPath, body)
