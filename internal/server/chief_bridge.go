@@ -777,7 +777,6 @@ func (b *chiefBridge) flushTelegramPreview(tg chiefTelegram, st *chiefTelegramSt
 }
 
 func (b *chiefBridge) OnAgentTurnCompleted(rec store.AgentRecord, finalText string) {
-	defer b.checkAfterTurn(rec)
 	b.noteActivity(rec.ID)
 	b.mu.Lock()
 	st := b.streams[rec.ID]
@@ -827,7 +826,6 @@ func (b *chiefBridge) OnAgentTurnCompleted(rec store.AgentRecord, finalText stri
 }
 
 func (b *chiefBridge) OnAgentTurnFailed(rec store.AgentRecord, errMsg string) {
-	defer b.checkAfterTurn(rec)
 	b.noteActivity(rec.ID)
 	b.mu.Lock()
 	st := b.streams[rec.ID]
@@ -855,7 +853,6 @@ func (b *chiefBridge) OnAgentTurnFailed(rec store.AgentRecord, errMsg string) {
 }
 
 func (b *chiefBridge) OnAgentTurnCanceled(rec store.AgentRecord) {
-	defer b.checkAfterTurn(rec)
 	b.noteActivity(rec.ID)
 	b.mu.Lock()
 	st := b.streams[rec.ID]
@@ -1902,7 +1899,7 @@ func (b *chiefBridge) runAutomaticTurn(ctx context.Context, mp *managedPi, promp
 		}
 		defer mp.transition.CompareAndSwap(change, nil)
 		b.srv.mu.Lock()
-		available := b.srv.agents[rec.ID] == mp && mp.admittedPrompts == 1 && !mp.closing.Load() && (mp.turnSeq == 0 || mp.recordSnapshot().LastStatus != "running")
+		available := b.srv.agents[rec.ID] == mp && mp.admittedPrompts == 1 && mp.settlingTurns == 0 && !mp.closing.Load() && (mp.turnSeq == 0 || mp.recordSnapshot().LastStatus != "running")
 		b.srv.mu.Unlock()
 		if active, _ := mp.session.ActiveTurn(); !available || active != "" || mp.session.Status() == "running" || len(mp.session.PendingPermissions()) > 0 {
 			return "", nil

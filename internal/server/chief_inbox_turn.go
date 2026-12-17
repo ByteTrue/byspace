@@ -89,9 +89,21 @@ func (b *chiefBridge) wakeInboxLocked(id string) {
 		}
 	}()
 }
-func (b *chiefBridge) checkAfterTurn(rec store.AgentRecord) {
-	if agentlabels.IsChiefSession(rec.Labels) && !agentlabels.IsEphemeralSession(rec.Labels) {
-		b.wakeInbox(rec.ID)
+
+// A provider becomes idle before the previous reply has left the bridge. An
+// inbox turn admitted in that interval would claim the previous reply as its own.
+func (s *Server) beginChiefSettlement(mp *managedPi, rec store.AgentRecord) func() {
+	if s.chief == nil || !agentlabels.IsChiefSession(rec.Labels) || agentlabels.IsEphemeralSession(rec.Labels) {
+		return func() {}
+	}
+	s.mu.Lock()
+	mp.settlingTurns++
+	s.mu.Unlock()
+	return func() {
+		s.mu.Lock()
+		mp.settlingTurns--
+		s.mu.Unlock()
+		s.chief.wakeInbox(rec.ID)
 	}
 }
 

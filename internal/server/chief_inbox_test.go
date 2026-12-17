@@ -20,9 +20,10 @@ import (
 // Drive the provider boundary synchronously, including redelivery of a terminal event.
 type inboxSession struct {
 	providers.ManagedSession
-	emit       func(map[string]any)
-	prompts    chan string
-	permission atomic.Pointer[string]
+	emit        func(map[string]any)
+	prompts     chan string
+	permission  atomic.Pointer[string]
+	onFinalText func()
 }
 
 func (s *inboxSession) GetState(context.Context) (*sdk.SessionState, error) {
@@ -259,7 +260,43 @@ func TestChiefInboxRuntimeTurnCounterCanRestart(t *testing.T) {
 	}
 }
 
-func (s *inboxSession) LastAssistantText() string { return "Report" }
+func (s *inboxSession) LastAssistantText() string {
+	if s.onFinalText != nil {
+		s.onFinalText()
+	}
+	return "Report"
+}
+
+// A worker can finish after the daemon has published idle but before Chief has
+// consumed the previous turn's final text. That text cannot acknowledge new mail.
+func TestChiefInboxWaitsForPreviousReply(t *testing.T) {
+	srv, chief, worker, parent := inboxFixture(t)
+	chief.event("started", "chat")
+	var during []map[string]any
+	chief.onFinalText = func() {
+		worker.event("completed", "build")
+		// Wait for the wake triggered by the worker to finish its admission check.
+		waitForCondition(t, 2*time.Second, func() bool {
+			during = inboxList(t, srv)
+			srv.chief.inbox.mu.Lock()
+			_, draining := srv.chief.inbox.draining[parent]
+			srv.chief.inbox.mu.Unlock()
+			return !draining || (len(during) == 1 && during[0]["state"] == "processing")
+		}, "inbox admission")
+	}
+	chief.event("completed", "chat")
+	chief.onFinalText = nil
+	if len(during) != 1 || during[0]["state"] != "pending" {
+		t.Fatalf("old reply took ownership of new mail: %v", during)
+	}
+	if p := nextInboxPrompt(t, chief); !strings.Contains(p, "build") {
+		t.Fatal(p)
+	}
+	chief.event("completed", "review")
+	if items := inboxList(t, srv); len(items) != 0 {
+		t.Fatalf("mail still pending: %v", items)
+	}
+}
 func TestChiefInboxLateAnswerSuppressesStaleDelivery(t *testing.T) {
 	srv, chief, worker, parent := inboxFixture(t)
 	deliveries := observeChiefDelivery(t, srv)
