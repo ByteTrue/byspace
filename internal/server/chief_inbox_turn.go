@@ -27,7 +27,7 @@ func (b *chiefBridge) checkInbox(startup bool) {
 		for _, start := range f.Running {
 			start.Kind = "interrupted"
 			start.At = time.Now().UTC().Format(time.RFC3339Nano)
-			f.appendEvent(start)
+			f.Items = append(f.Items, start)
 		}
 		f.Running = nil
 		f.Items = slices.DeleteFunc(f.Items, func(item inboxEvent) bool {

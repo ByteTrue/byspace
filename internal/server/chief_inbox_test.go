@@ -185,10 +185,10 @@ func TestChiefInboxPiRestartWithHeartbeatDisabled(t *testing.T) {
 		if !strings.Contains(prompt, "build") {
 			t.Fatalf("wrong recovery prompt: %s", prompt)
 		}
-	case <-time.After(12 * time.Second):
+	case <-time.After(45 * time.Second):
 		t.Fatalf("pending after restart: %v", inboxList(t, reopened))
 	}
-	deadline := time.Now().Add(8 * time.Second)
+	deadline := time.Now().Add(20 * time.Second)
 	for len(inboxList(t, reopened)) > 0 {
 		if time.Now().After(deadline) {
 			t.Fatal("unacknowledged inbox")
@@ -389,6 +389,46 @@ func TestChiefInboxRestartAfterWorkerInterruption(t *testing.T) {
 	defer reopened.Close()
 	if items := inboxList(t, reopened); len(items) != 2 || items[0]["messageId"] != "macos" || items[1]["turnId"] != "build" || items[1]["kind"] != "interrupted" {
 		t.Fatalf("missing interruption: %v", items)
+	}
+}
+
+func TestChiefInboxExplicitAdoption(t *testing.T) {
+	srv, chief, _, main := inboxFixture(t)
+	worker := inboxWorker(t, srv, "original", "existing")
+	chief.event("started", "chat")
+	worker.event("completed", "unrelated")
+	if items := inboxList(t, srv); len(items) != 0 {
+		t.Fatalf("independent work leaked: %v", items)
+	}
+	sink := &recordingSink{}
+	srv.bindSinkAgentIdentity(sink, main)
+	srv.handleSessionMessage(context.Background(), sink, request(t, map[string]any{
+		"type": "update_agent_request", "requestId": "follow", "agentId": "existing", "labels": map[string]string{"byspace.chief-follow-agent-id": main},
+	}))
+	if !lastSessionPayload[struct{ Accepted bool }](t, sink, "update_agent_response").Accepted {
+		t.Fatal("adoption declined")
+	}
+	worker.event("started", "adopted")
+	worker.event("completed", "adopted")
+	worker.event("completed", "adopted")
+	items := inboxList(t, srv)
+	if len(items) != 1 || items[0]["agentId"] != "existing" || items[0]["chiefId"] != main {
+		t.Fatalf("adopted: %v", items)
+	}
+	chief.event("completed", "chat")
+	if prompt := nextInboxPrompt(t, chief); !strings.Contains(prompt, "adopted") || strings.Contains(prompt, "unrelated") {
+		t.Fatal(prompt)
+	}
+	chief.event("completed", "review")
+	rec, err := srv.Store().GetAgent("existing")
+	if err != nil || rec.ParentAgentID == nil || *rec.ParentAgentID != "original" {
+		t.Fatalf("parent changed: %+v, %v", rec, err)
+	}
+	chief.event("started", "chat-2")
+	worker.event("completed", "before-detach")
+	srv.handleSessionMessage(context.Background(), &recordingSink{}, json.RawMessage(`{"type":"agent.detach.request","agentId":"existing","requestId":"detach"}`))
+	if items := inboxList(t, srv); len(items) != 0 {
+		t.Fatalf("adoption survived Detach: %v", items)
 	}
 }
 

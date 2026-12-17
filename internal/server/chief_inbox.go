@@ -45,12 +45,21 @@ type inboxFile struct {
 	Seen    []string     `json:"seen"`
 }
 
+// Explicit adoption takes precedence without reparenting the Worker. Resolve
+// one recipient even when the main Chief is also the direct parent.
+func chiefAssociationID(worker store.AgentRecord) string {
+	if followed := worker.Labels[agentlabels.ChiefFollowAgentIDLabel]; followed != "" {
+		return followed
+	}
+	return idleRuntimeParentID(worker)
+}
+
 // chiefInboxOwner is the association check both at receipt and before delivery.
 func (b *chiefBridge) chiefInboxOwner(worker store.AgentRecord, agents []store.AgentRecord) string {
 	if worker.ArchivedAt != nil || worker.Internal {
 		return ""
 	}
-	id := idleRuntimeParentID(worker)
+	id := chiefAssociationID(worker)
 	if id == "" || id == worker.ID {
 		return ""
 	}
@@ -76,6 +85,7 @@ func (b *chiefBridge) readInbox() (inboxFile, error) {
 	return f, err
 }
 func (b *chiefBridge) writeInbox(f inboxFile) error {
+	f.boundBacklog()
 	data, err := json.Marshal(f)
 	if err != nil {
 		return err
@@ -148,35 +158,29 @@ func (b *chiefBridge) activeInbox() (inboxFile, error) {
 	return f, err
 }
 
-// Bound each source independently. Overflow is explicit so the reader knows
-// to go back to the worker timeline. Never modify an in-flight batch.
-func (f *inboxFile) appendEvent(item inboxEvent) {
-	const limit = 64
-	f.Items = append(f.Items, item)
-	count, first := 0, -1
-	for i, e := range f.Items {
-		if e.AgentID != item.AgentID || e.State != item.State {
+// Retain the latest 64 references per source and state, carrying forward an
+// explicit count of earlier changes. A pending burst cannot evict a batch
+// that is already being processed or waiting for manual reconciliation.
+func (f *inboxFile) boundBacklog() {
+	type key struct{ source, state string }
+	counts := map[key]int{}
+	first := map[key]int{}
+	for i := len(f.Items) - 1; i >= 0; i-- {
+		item := &f.Items[i]
+		k := key{item.AgentID, item.State}
+		counts[k]++
+		if counts[k] <= 64 {
+			first[k] = i
 			continue
 		}
-		count++
-		if first < 0 {
-			first = i
-		}
+		f.Items[first[k]].Earlier += item.Earlier + 1
+		item.EventID = ""
 	}
-	if count <= limit {
-		return
-	}
-	for i := first + 1; i < len(f.Items); i++ {
-		if f.Items[i].AgentID == item.AgentID && f.Items[i].State == item.State {
-			f.Items[i].Earlier += 1 + f.Items[first].Earlier
-			f.Items = slices.Delete(f.Items, first, first+1)
-			return
-		}
-	}
+	f.Items = slices.DeleteFunc(f.Items, func(item inboxEvent) bool { return item.EventID == "" })
 }
 
 func (b *chiefBridge) receiveInbox(rec store.AgentRecord, item inboxEvent) {
-	if b == nil || idleRuntimeParentID(rec) == "" {
+	if b == nil || chiefAssociationID(rec) == "" {
 		return
 	}
 	b.inbox.mu.Lock()
@@ -227,7 +231,7 @@ func (b *chiefBridge) receiveInbox(rec store.AgentRecord, item inboxEvent) {
 		}
 		return
 	}
-	f.appendEvent(item)
+	f.Items = append(f.Items, item)
 	if key != item.EventID {
 		f.Seen = append(f.Seen, key)
 	}
