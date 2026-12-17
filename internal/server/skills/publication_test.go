@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -63,20 +64,51 @@ func TestPublishRollbackUsesInstalledMode(t *testing.T) {
 func TestPublishPreservesConcurrentDestination(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "guide.md")
-	saved := filepath.Join(dir, "original")
-	next := filepath.Join(dir, "next")
-	for file, content := range map[string]string{path: "editor save", saved: "old", next: "update"} {
-		if err := os.WriteFile(file, []byte(content), 0o600); err != nil {
-			t.Fatal(err)
-		}
+	if err := os.WriteFile(path, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
 	}
-	if err := replaceSnapshot(path, saved, next, []byte("update"), []byte("old"), 0o600); !errors.Is(err, os.ErrExist) {
+	// An editor saves to the original name while the installer holds the snapshot.
+	publish := Publisher{link: func(from, to string) error {
+		if filepath.Base(from) == "next" && to == path {
+			if err := os.WriteFile(path, []byte("editor save"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return os.Link(from, to)
+	}}
+	err := publish.Publish(path, []byte("update"), []byte("old"), 0o600)
+	if !errors.Is(err, os.ErrExist) {
 		t.Fatalf("expected occupied destination: %v", err)
 	}
-	for file, want := range map[string]string{path: "editor save", saved: "old"} {
-		if got, err := os.ReadFile(file); err != nil || string(got) != want {
-			t.Fatalf("%s: got %q: %v", file, got, err)
+	saved, findErr := filepath.Glob(filepath.Join(dir, ".byspace-publish-*", "original"))
+	if findErr != nil || len(saved) != 1 || !strings.Contains(err.Error(), saved[0]) {
+		t.Fatalf("missing recovery path: %v, %v", saved, err)
+	}
+	for file, want := range map[string]string{path: "editor save", saved[0]: "old"} {
+		if got, readErr := os.ReadFile(file); readErr != nil || string(got) != want {
+			t.Fatalf("%s: got %q: %v", file, got, readErr)
 		}
+	}
+}
+
+func TestPublishCleanupFailureDoesNotCancelPublication(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "guide.md")
+	if err := os.WriteFile(path, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var retained string
+	publish := Publisher{removeSaved: func(name string) error { retained = name; return os.ErrPermission }}
+	if err := publish.Publish(path, []byte("new"), []byte("old"), 0o600); err != nil {
+		t.Fatalf("installed file would be omitted from rollback: %v", err)
+	}
+	if got, err := os.ReadFile(retained); err != nil || string(got) != "old" {
+		t.Fatalf("missing backup: %q %v", got, err)
+	}
+	if err := Publish(path, []byte("old"), []byte("new"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(path); err != nil || string(got) != "old" {
+		t.Fatalf("rollback: %q %v", got, err)
 	}
 }
 

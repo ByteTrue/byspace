@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -12,6 +13,24 @@ import (
 // Publish changes a skill file only if it still matches the installer's snapshot.
 // A nil snapshot means create only; nil data removes an installed file on rollback.
 func Publish(path string, data, previous []byte, mode os.FileMode) error {
+	return Publisher{}.Publish(path, data, previous, mode)
+}
+
+// Publisher uses the host filesystem by default. Tests can interleave editor saves
+// and filesystem failures at the two publication boundaries.
+type Publisher struct {
+	link        func(string, string) error
+	removeSaved func(string) error
+}
+
+// Publish installs the snapshot or reports a conflict and its recovery path.
+func (pub Publisher) Publish(path string, data, previous []byte, mode os.FileMode) error {
+	if pub.link == nil {
+		pub.link = os.Link
+	}
+	if pub.removeSaved == nil {
+		pub.removeSaved = os.Remove
+	}
 	dir := filepath.Dir(path)
 	if previous == nil {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -54,16 +73,21 @@ func Publish(path string, data, previous []byte, mode os.FileMode) error {
 	if err := os.Rename(path, saved); err != nil {
 		return err
 	}
-	if err := replaceSnapshot(path, saved, next, data, previous, mode); err != nil {
+	if err := pub.replaceSnapshot(path, saved, next, data, previous, mode); err != nil {
 		if restore := os.Link(saved, path); restore != nil {
 			return errors.Join(err, fmt.Errorf("original retained at %s: %w", saved, restore))
 		}
 		return errors.Join(err, os.Remove(saved))
 	}
-	return os.Remove(saved)
+	// The change has committed. The caller must register its undo even if
+	// cleanup leaves a recoverable backup.
+	if err := pub.removeSaved(saved); err != nil {
+		slog.Warn("skill published; original retained", "path", saved, "error", err)
+	}
+	return nil
 }
 
-func replaceSnapshot(path, saved, next string, data, previous []byte, mode os.FileMode) error {
+func (pub Publisher) replaceSnapshot(path, saved, next string, data, previous []byte, mode os.FileMode) error {
 	if err := checkSnapshot(path, saved, previous, mode); err != nil {
 		return err
 	}
@@ -71,7 +95,7 @@ func replaceSnapshot(path, saved, next string, data, previous []byte, mode os.Fi
 		return nil
 	}
 	// Publish a complete file without ever replacing a newly created destination.
-	return os.Link(next, path)
+	return pub.link(next, path)
 }
 
 func checkSnapshot(path, saved string, previous []byte, mode os.FileMode) error {

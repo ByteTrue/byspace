@@ -17,13 +17,6 @@ import (
 // scripted git operation the daemon's cached branch, dirty state, ahead/behind and diff stat must
 // equal a read taken straight from the checkout.
 func TestCheckoutFactsFollowGitWithoutPolling(t *testing.T) {
-	// Keep Git's housekeeping synchronous in the disposable checkouts. A detached
-	// maintenance process can hold a Windows checkout open after the observer closes.
-	t.Setenv("GIT_CONFIG_COUNT", "2")
-	t.Setenv("GIT_CONFIG_KEY_0", "maintenance.auto")
-	t.Setenv("GIT_CONFIG_VALUE_0", "false")
-	t.Setenv("GIT_CONFIG_KEY_1", "gc.autoDetach")
-	t.Setenv("GIT_CONFIG_VALUE_1", "false")
 	repo, origin, branch := seedDifferentialRepo(t)
 	srv := newTestServer(t, filepath.Join(t.TempDir(), "home"))
 	if srv.observation == nil {
