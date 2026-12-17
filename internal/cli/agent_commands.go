@@ -102,7 +102,7 @@ func (c *agentCommand) request(ctx context.Context, ws *websocket.Conn, request 
 }
 
 func (c *agentCommand) snapshot(ctx context.Context, ws *websocket.Conn) (map[string]any, error) {
-	resp, err := c.request(ctx, ws, map[string]any{"type": "fetch_agent_request"}, "fetch_agent_response")
+	resp, err := c.request(ctx, ws, map[string]any{"type": "fetch_agent_request", "includeInputs": c.Name() == "inspect"}, "fetch_agent_response")
 	if err != nil {
 		return nil, err
 	}
@@ -112,8 +112,29 @@ func (c *agentCommand) snapshot(ctx context.Context, ws *websocket.Conn) (map[st
 	}
 	agent["turnId"] = resp["turnId"]
 	agent["state"] = resp["state"]
+	if c.Name() == "inspect" {
+		agent["recentInputs"] = resp["recentInputs"]
+	}
 
 	return agent, nil
+}
+
+func runAgentDetach(args []string, stdout io.Writer) error {
+	c := newAgentCommand("detach", stdout)
+	return c.run(args, 10*time.Second, func(ctx context.Context, ws *websocket.Conn) error {
+		result, err := c.request(ctx, ws, map[string]any{"type": "agent.detach.request"}, "agent.detach.response")
+		if err != nil {
+			return err
+		}
+		if result["accepted"] != true || result["agentId"] != c.id {
+			return fmt.Errorf("detach %s was not confirmed", c.id)
+		}
+		c.result["detached"] = true
+		if !c.json {
+			fmt.Fprintf(stdout, "detached %s\n", c.id)
+		}
+		return nil
+	})
 }
 
 func runAgentStop(args []string, stdout io.Writer) error {

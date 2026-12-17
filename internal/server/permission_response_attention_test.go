@@ -59,7 +59,7 @@ func newQuestionResponseFixture(t *testing.T, status string, ids ...string) (*Se
 
 func respondToAttentionQuestion(t *testing.T, srv *Server, id, behavior string) {
 	t.Helper()
-	srv.handleAgentPermissionResponse(context.Background(), nil, request(t, map[string]any{
+	srv.handleAgentPermissionResponse(context.Background(), &recordingSink{}, request(t, map[string]any{
 		"agentId": questionResponseAgentID, "requestId": id,
 		"response": map[string]any{"behavior": behavior, "updatedInput": map[string]any{"answers": map[string]any{"Release": "confirmed"}}},
 	}))
@@ -136,6 +136,21 @@ func TestFailedQuestionResponseKeepsNeedsInput(t *testing.T) {
 	buckets, _, _ := srv.computeWorkspaceStatusState()
 	if len(sess.PendingPermissions()) != 1 || !rec.RequiresAttention || buckets[questionResponseWorkspaceID] != bucketNeedsInput {
 		t.Fatal("a failed answer cleared a question that still needs input")
+	}
+}
+
+func TestStaleAnswerRejectedWithoutOverwritingUserInput(t *testing.T) {
+	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "1")
+	srv, _, _ := newQuestionResponseFixture(t, "running", "answered")
+	respondToAttentionQuestion(t, srv, "answered", "allow")
+	sink := &recordingSink{}
+	srv.handleSessionMessage(t.Context(), sink, request(t, map[string]any{
+		"type": "agent_permission_response", "agentId": questionResponseAgentID,
+		"requestId": "answered", "response": map[string]any{"behavior": "deny"},
+	}))
+	got := decodeLastSessionPayload(t, sink, "rpc_error")
+	if got["requestId"] != "answered" || got["error"] == nil {
+		t.Fatalf("stale response: %v", got)
 	}
 }
 

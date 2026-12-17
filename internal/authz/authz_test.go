@@ -5,6 +5,14 @@ import "testing"
 // Permissions are semantic, not namespaced: a new RPC inherits the right requirement by what it
 // does rather than by where its name starts.
 func TestSemanticPermissions(t *testing.T) {
+	reader := New([]string{"workspace.read"})
+	if !reader.AllowsInbound("chief.inbox.list.request") || !reader.AllowsOutbound("chief.inbox.list.response") {
+		t.Fatal("workspace.read should allow reading the Chief inbox")
+	}
+	empty := New(nil)
+	if empty.AllowsInbound("chief.inbox.list.request") || empty.AllowsOutbound("chief.inbox.list.response") {
+		t.Fatal("Chief inbox requires workspace.read")
+	}
 	workspaceWriter := New([]string{"workspace.write"})
 	if !workspaceWriter.AllowsInbound("create_agent_request") {
 		t.Fatal("workspace.write should allow creating an agent")

@@ -1474,6 +1474,7 @@ export const FetchRecentProviderSessionsRequestMessageSchema = z.object({
 
 export const FetchAgentRequestMessageSchema = z.object({
   type: z.literal("fetch_agent_request"),
+  includeInputs: z.boolean().optional(),
   requestId: z.string(),
   /** Accepts full ID, unique prefix, or exact full title (server resolves). */
   agentId: z.string(),
@@ -3088,6 +3089,11 @@ export const ChiefInventoryListRequestSchema = z.object({
   sessionKey: z.string().optional(),
 });
 
+export const ChiefInboxListRequestSchema = z.object({
+  type: z.literal("chief.inbox.list.request"),
+  requestId: z.string(),
+});
+
 export const ChiefSessionListRequestSchema = z.object({
   type: z.literal("chief.session.list.request"),
   requestId: z.string(),
@@ -3273,6 +3279,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   ChiefGetStatusRequestSchema,
   ChiefTriggerRequestSchema,
   ChiefInventoryListRequestSchema,
+  ChiefInboxListRequestSchema,
   ChiefSessionListRequestSchema,
   ChiefSessionManageRequestSchema,
 ]);
@@ -4092,6 +4099,28 @@ const ForegroundTurnStateSchema = z.enum([
 export const FetchAgentResponseMessageSchema = z.object({
   type: z.literal("fetch_agent_response"),
   payload: z.object({
+    recentInputs: z
+      .array(
+        z.discriminatedUnion("kind", [
+          z.object({
+            kind: z.literal("message"),
+            timestamp: z.string(),
+            messageId: z.string(),
+            text: z.string().optional(),
+          }),
+          z.object({
+            kind: z.literal("response"),
+            requestKind: z.enum(["tool", "plan", "question", "mode", "other"]),
+            timestamp: z.string(),
+            actorAgentId: z.string().optional(),
+            requestId: z.string(),
+            behavior: z.enum(["allow", "deny"]),
+            answers: z.record(z.string(), z.unknown()).optional(),
+            selectedActionId: z.string().optional(),
+          }),
+        ]),
+      )
+      .optional(),
     turnId: z.string().optional(),
     state: ForegroundTurnStateSchema.optional(),
     requestId: z.string(),
@@ -5959,6 +5988,31 @@ export const ChiefNativeSessionSchema = z.object({
   archived: z.boolean(),
 });
 
+export const ChiefInboxListResponseSchema = z.object({
+  type: z.literal("chief.inbox.list.response"),
+  payload: z.object({
+    requestId: z.string(),
+    error: z.string().nullable(),
+    items: z.array(
+      z.object({
+        chiefId: z.string(),
+        agentId: z.string(),
+        eventId: z.string(),
+        at: z.string(),
+        kind: z.enum(["completed", "failed", "permission", "canceled", "message", "interrupted"]),
+        state: z.enum(["pending", "processing", "review"]),
+        batchId: z.string().optional(),
+        delivery: z.literal("unknown").optional(),
+        resultDigest: z.string().optional(),
+        earlier: z.number().optional(),
+        turnId: z.string().optional(),
+        requestId: z.string().optional(),
+        messageId: z.string().optional(),
+      }),
+    ),
+  }),
+});
+
 export const ChiefSessionListResponseSchema = z.object({
   type: z.literal("chief.session.list.response"),
   payload: z.object({
@@ -6167,6 +6221,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   ChiefGetStatusResponseSchema,
   ChiefTriggerResponseSchema,
   ChiefInventoryListResponseSchema,
+  ChiefInboxListResponseSchema,
   ChiefSessionListResponseSchema,
   ChiefSessionManageResponseSchema,
   ChiefStatusUpdateMessageSchema,
@@ -6533,7 +6588,9 @@ export type ChiefTriggerRequest = z.infer<typeof ChiefTriggerRequestSchema>;
 export type ChiefTriggerResponse = z.infer<typeof ChiefTriggerResponseSchema>;
 export type ChiefInventoryListRequest = z.infer<typeof ChiefInventoryListRequestSchema>;
 export type ChiefInventoryListResponse = z.infer<typeof ChiefInventoryListResponseSchema>;
+export type ChiefInboxListRequest = z.infer<typeof ChiefInboxListRequestSchema>;
 export type ChiefSessionListRequest = z.infer<typeof ChiefSessionListRequestSchema>;
+export type ChiefInboxListResponse = z.infer<typeof ChiefInboxListResponseSchema>;
 export type ChiefSessionListResponse = z.infer<typeof ChiefSessionListResponseSchema>;
 export type ChiefSessionManageRequest = z.infer<typeof ChiefSessionManageRequestSchema>;
 export type ChiefSessionManageResponse = z.infer<typeof ChiefSessionManageResponseSchema>;

@@ -92,10 +92,11 @@ type Options struct {
 type managedPi struct {
 	// recordMu guards record. Read it through recordSnapshot and write it through mutateRecord or
 	// replaceRecord; nothing else touches the field.
-	recordMu   sync.Mutex
-	record     store.AgentRecord
-	session    providers.ManagedSession
-	transition atomic.Pointer[turnTransition]
+	recordMu     sync.Mutex
+	permissionMu sync.Mutex // Serialize the pending check and response across clients.
+	record       store.AgentRecord
+	session      providers.ManagedSession
+	transition   atomic.Pointer[turnTransition]
 	// usageMu guards usageStop. A turn can end from several goroutines at once — the provider's
 	// event stream reports process_exit while the prompt call returns its own error — and each of
 	// them stops the sampler, so an unguarded hand-off panics with "close of closed channel".
@@ -105,6 +106,7 @@ type managedPi struct {
 	// usageStop closes the in-flight usage sampler for this turn.
 	usageStop chan struct{}
 	turnSeq   int64
+	runtimeID string
 	turns     recentTurns
 	// admittedPrompts counts prompts the daemon has admitted and not yet handed off to the
 	// provider. While it is non-zero the runtime is not idle and must not be collected.
@@ -1844,8 +1846,9 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 
 	case "fetch_agent_request":
 		var req struct {
-			RequestID string `json:"requestId"`
-			AgentID   string `json:"agentId"`
+			IncludeInputs bool   `json:"includeInputs"`
+			RequestID     string `json:"requestId"`
+			AgentID       string `json:"agentId"`
 		}
 		_ = json.Unmarshal(raw, &req)
 		agentPayload := s.getAgentPayload(req.AgentID)
@@ -1854,14 +1857,23 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		if rec, _ := s.store.GetAgent(req.AgentID); rec != nil {
 			projectPlacement = s.buildProjectPlacementForRecord(*rec)
 		}
-		_ = sendSessionMsg(ctx, sink, "fetch_agent_response", map[string]any{
+		result := map[string]any{
 			"requestId": req.RequestID,
 			"agent":     agentPayload,
 			"turnId":    turn.id,
 			"state":     turn.state,
 			"project":   projectPlacement,
 			"error":     nil,
-		})
+		}
+		if req.IncludeInputs && agentPayload != nil {
+			inputs, err := s.recentAgentInputs(req.AgentID)
+			if err != nil {
+				result["error"] = err.Error()
+			} else {
+				result["recentInputs"] = inputs
+			}
+		}
+		_ = sendSessionMsg(ctx, sink, "fetch_agent_response", result)
 
 	case "create_agent_request":
 		s.handleCreateAgent(ctx, sink, raw)
@@ -2152,6 +2164,8 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		s.handleChiefGetStatus(ctx, sink, raw)
 	case "chief.trigger.request":
 		s.handleChiefTrigger(ctx, sink, raw)
+	case "chief.inbox.list.request":
+		s.handleChiefInboxList(ctx, sink, raw)
 	case "chief.inventory.list.request":
 		s.handleChiefInventoryList(ctx, sink, raw)
 	case "chief.session.list.request":
@@ -3284,6 +3298,12 @@ func (s *Server) handleSendAgentMessage(ctx context.Context, sink frameSink, raw
 		}
 	}
 	s.appendSubmittedPromptRow(mp.recordSnapshot(), mp.session, optimisticMessageID, text)
+	if actor, _ := s.verifiedChiefActor(sink, "", false); actor == "" {
+		input := store.AgentInput{Timestamp: stampedAt, Kind: "message", MessageID: optimisticMessageID, MessageDigest: fmt.Sprintf("%x", sha256.Sum256([]byte(text)))}
+		if err := s.store.RecordAgentInput(req.AgentID, input); err != nil {
+			slog.Warn("could not record direct message reference", "agentId", req.AgentID, "error", err)
+		}
+	}
 
 	// A provider can accept the prompt and never start the turn. Without this wait the client shows
 	// "working" with no way to tell it apart from a hung agent, and the message appears to vanish.
@@ -3946,8 +3966,9 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 	}
 
 	mp := &managedPi{
-		record:  rec,
-		session: sess,
+		record:    rec,
+		session:   sess,
+		runtimeID: newChiefUUID(),
 	}
 
 	s.mu.Lock()
@@ -4004,6 +4025,7 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 					"turnId":   turnID,
 				},
 			})
+			s.chief.receiveInbox(recStartCopy, inboxEvent{Kind: "started", TurnID: s.inboxTurnID(mp, turnID), At: nowStr})
 			s.broadcastAgentUpdate(recStartCopy)
 
 		case "turn_start":
@@ -4025,6 +4047,7 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 						"provider": rec.Provider,
 					},
 				})
+				s.chief.receiveInbox(recStartCopy, inboxEvent{Kind: "started", TurnID: s.inboxTurnID(mp, ""), At: nowStr})
 				s.broadcastAgentUpdate(recStartCopy)
 			}
 
@@ -4071,6 +4094,9 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 			}
 			if s.chief != nil {
 				if item, ok := ev["item"].(sdk.TimelineItem); ok {
+					if item.Type == "user_message" {
+						s.chief.receiveMessage(mp.recordSnapshot(), firstNonEmptyTrimmed(item.OptimisticMessageID, item.MessageID), nowStr)
+					}
 					s.chief.OnAgentStreamItem(rec, item)
 				}
 			}
@@ -4149,6 +4175,7 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 		case "extension_ui_request":
 			mp.turns.notify()
 			if perm := pi.MapExtensionUIRequestToPermission(ev); perm != nil {
+				s.chief.receivePermission(mp, perm, nowStr)
 				// Two consumers: the timeline renders an inline card from the agent_stream
 				// event, and the permission modal listens for the dedicated
 				// agent_permission_request message. Sending only the former left the modal
@@ -4192,6 +4219,7 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 		case "byspace_turn_canceled":
 			turnID, _ := ev["turnId"].(string)
 			mp.turns.record(turnID, "canceled", "")
+			s.chief.receiveInbox(mp.recordSnapshot(), inboxEvent{Kind: "canceled", TurnID: s.inboxTurnID(mp, turnID), At: nowStr})
 			// The client ends its "running" affordance on this, so a cancelled turn that never reports it leaves the
 			// row spinning. The daemon also broadcasts turn_canceled on archive and close; this is the provider's own
 			// interruption.
@@ -4243,6 +4271,7 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 			_ = s.store.UpsertAgent(recFailedCopy)
 			turnID, _ := ev["turnId"].(string)
 			mp.turns.record(turnID, "failed", derefOr(recFailedCopy.LastError, "Agent failed"))
+			s.chief.receiveInbox(recFailedCopy, inboxEvent{Kind: "failed", TurnID: s.inboxTurnID(mp, turnID), At: nowStr})
 			s.markAgentAttention(recFailedCopy.ID, AttentionReasonError, nowStr)
 			recFailedCopy = mp.recordSnapshot()
 			// The first prompt can both establish a native session and fail. Startup
@@ -4284,6 +4313,7 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 			// agent_permission_request. Handling only pi's shape left every other provider's modal empty.
 			request, _ := ev["request"].(map[string]any)
 			if request != nil {
+				s.chief.receivePermission(mp, request, nowStr)
 				s.broadcastSessionMsg("agent_stream", map[string]any{
 					"agentId":   rec.ID,
 					"provider":  rec.Provider,
@@ -4384,7 +4414,8 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 			delete(s.agents, rec.ID)
 			s.mu.Unlock()
 			_ = s.store.UpsertAgent(recCopy)
-			turnKey := fmt.Sprintf("seq:%d", turnSeq)
+			turnKey := fmt.Sprintf("%s:seq:%d", mp.runtimeID, turnSeq)
+			s.chief.receiveInbox(recCopy, inboxEvent{Kind: "interrupted", TurnID: turnKey, At: nowStr})
 			go s.notifyParentChildFinished(context.Background(), rec.ID, turnKey, finishReasonErrored)
 			s.broadcastSessionMsg("agent_stream", map[string]any{
 				"agentId":   rec.ID,
@@ -4461,11 +4492,11 @@ func (s *Server) handleTurnCompleted(mp *managedPi, sess providers.ManagedSessio
 
 	turnKey := strings.TrimSpace(turnID)
 	if turnKey == "" {
-		turnKey = fmt.Sprintf("seq:%d", turnSeq)
+		turnKey = fmt.Sprintf("%s:seq:%d", mp.runtimeID, turnSeq)
 	}
-	go s.notifyParentChildFinished(context.Background(), rec.ID, turnKey, finishReasonFinished)
-
 	_ = s.store.UpsertAgent(recCopy)
+	s.chief.receiveInbox(recCopy, inboxEvent{Kind: "completed", TurnID: turnKey, At: nowStr})
+	go s.notifyParentChildFinished(context.Background(), rec.ID, turnKey, finishReasonFinished)
 	s.markAgentAttention(rec.ID, AttentionReasonFinished, nowStr)
 	recCopy = mp.recordSnapshot()
 	s.startAgentPersistenceSync(mp)

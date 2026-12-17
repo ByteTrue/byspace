@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	agentlabels "github.com/ByteTrue/byspace/internal/agent/labels"
 	"github.com/ByteTrue/byspace/internal/agent/pi"
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
 	"github.com/ByteTrue/byspace/internal/store"
@@ -72,7 +73,7 @@ func (s *Server) notifyParentChildFinished(ctx context.Context, childID, turnKey
 
 	// A parent that no longer exists (deleted or archived) has nobody to tell.
 	parentRecord, parentErr := s.store.GetAgent(*parentID)
-	if parentErr != nil || parentRecord == nil || parentRecord.ArchivedAt != nil {
+	if parentErr != nil || parentRecord == nil || parentRecord.ArchivedAt != nil || agentlabels.IsChiefSession(parentRecord.Labels) {
 		return
 	}
 	// A parent that is not currently running will pick this up as history: prompting a
@@ -97,6 +98,15 @@ func (s *Server) notifyParentChildFinished(ctx context.Context, childID, turnKey
 	// block the caller while a parent is busy.
 	notifyCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
+	// Admission can wait for collection or a cold parent load. A detach
+	// during that wait takes precedence over the queued notification.
+	current, err := s.store.GetAgent(childID)
+	if err != nil || current == nil || current.ArchivedAt != nil {
+		return
+	}
+	if derefOr(current.ParentAgentID, parentAgentIDFromLabels(current.Labels)) != *parentID {
+		return
+	}
 	_ = mp.session.Prompt(notifyCtx, prompt, nil)
 	_ = ctx
 }
