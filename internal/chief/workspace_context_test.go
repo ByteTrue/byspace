@@ -35,6 +35,164 @@ func readContextRegion(t *testing.T, workspaceDir string) string {
 	return agents[start:end]
 }
 
+func TestNewChiefWorkspaceUsesOnlyResidentProfiles(t *testing.T) {
+	ws := t.TempDir()
+	if _, err := EnsureWorkspace(ws); err != nil {
+		t.Fatal(err)
+	}
+	if changed, err := EnsureWorkspace(ws); err != nil || changed {
+		t.Fatalf("reopening changed context: %v, %v", changed, err)
+	}
+	region := readContextRegion(t, ws)
+	for _, name := range []string{"IDENTITY.md", "PROACTIVITY.md", "TOOLS.md"} {
+		if _, err := os.Lstat(filepath.Join(ws, name)); !os.IsNotExist(err) {
+			t.Errorf("unexpected legacy profile %s: %v", name, err)
+		}
+		if strings.Contains(region, name) {
+			t.Errorf("fresh context directs Chief to %s", name)
+		}
+	}
+}
+
+func TestChiefSkipsPristineLegacyProfilesAcrossLineEndings(t *testing.T) {
+	ws := t.TempDir()
+	profiles := []string{"IDENTITY.md", "PROACTIVITY.md", "TOOLS.md"}
+	for _, name := range profiles {
+		body := strings.ReplaceAll(MustReadEmbeddedTemplate(name), "\n", "\r\n")
+		writeWorkspaceFile(t, ws, name, body)
+	}
+	if _, err := EnsureWorkspace(ws); err != nil {
+		t.Fatal(err)
+	}
+	region := readContextRegion(t, ws)
+	for _, name := range profiles {
+		if strings.Contains(region, name) {
+			t.Errorf("unused %s appears in context", name)
+		}
+	}
+}
+
+func TestChiefWorkspaceRoutesNewMemoriesConsistently(t *testing.T) {
+	ws := t.TempDir()
+	dream := promptForOnePendingRecord(t, ws)
+	for source, instructions := range map[string]string{
+		"Chief":  readContextRegion(t, ws),
+		"Dream":  dream,
+		"memory": readWorkspaceFile(t, ws, ".agents/skills/memory/SKILL.md"),
+	} {
+		for path, topic := range map[string]string{"SOUL.md": "name", "USER.md": "quiet hours", "memory/wiki/": "tool", "memory/MEMORY.md": "agreements"} {
+			found := false
+			for _, line := range strings.Split(instructions, "\n") {
+				if strings.Contains(line, path) && strings.Contains(line, topic) {
+					found = true
+					break
+				}
+			}
+			if !found {
+				t.Errorf("%s does not associate %s with %s", source, topic, path)
+			}
+		}
+		if strings.Contains(instructions, "memory/daily/") {
+			t.Errorf("%s still directs readers to daily notes", source)
+		}
+	}
+}
+
+func TestChiefUpgradesOnlyPristineMemorySkill(t *testing.T) {
+	ws := t.TempDir()
+	if _, err := EnsureWorkspace(ws); err != nil {
+		t.Fatal(err)
+	}
+	const path = ".agents/skills/memory/SKILL.md"
+	current := readWorkspaceFile(t, ws, path)
+	old := readWorkspaceFile(t, "testdata", "memory-861bf53d.md")
+	custom := old + "\nUse my project index. Run `bychief memory sync` after edits.\n"
+	for _, tc := range []struct{ before, want string }{
+		{old, current},
+		{strings.ReplaceAll(old, "\n", "\r\n"), current},
+		{old + " ", old + " "},
+		{custom, custom},
+	} {
+		writeWorkspaceFile(t, ws, path, tc.before)
+		if _, err := EnsureWorkspace(ws); err != nil {
+			t.Fatal(err)
+		}
+		if readWorkspaceFile(t, ws, path) != tc.want {
+			t.Errorf("unexpected memory skill after reopening (pristine: %v)", tc.want == current)
+		}
+	}
+}
+
+func TestChiefKeepsLegacyProfileCorrectionsInPlace(t *testing.T) {
+	ws := t.TempDir()
+	const handwritten = "I used `bychief memory sync` on the previous host.\r\n\r\n"
+	writeWorkspaceFile(t, ws, "AGENTS.md", handwritten)
+	writeWorkspaceFile(t, ws, "IDENTITY.md", "My name is Kite.")
+	writeWorkspaceFile(t, ws, "PROACTIVITY.md", "Quiet before noon.")
+	writeWorkspaceFile(t, ws, "TOOLS.md", "Use port 8102.")
+	if _, err := EnsureWorkspace(ws); err != nil {
+		t.Fatal(err)
+	}
+	writeWorkspaceFile(t, ws, "PROACTIVITY.md", "Quiet before ten.")
+	if _, err := SyncWorkspaceContext(ws); err != nil {
+		t.Fatal(err)
+	}
+	if changed, err := EnsureWorkspace(ws); err != nil || changed {
+		t.Fatalf("reopening after correction: changed=%v err=%v", changed, err)
+	}
+	if !strings.HasPrefix(readAgentsFile(t, ws), handwritten) {
+		t.Error("bootstrap rewrote the user's instructions")
+	}
+	region := readContextRegion(t, ws)
+	if strings.Contains(region, "Quiet before noon.") || strings.Count(region, "Quiet before ten.") != 1 {
+		t.Error("contact correction did not replace the earlier preference")
+	}
+	if !strings.Contains(region, "precedence") || !strings.Contains(region, "in place") {
+		t.Error("legacy profiles need explicit precedence and correction guidance")
+	}
+}
+
+func TestChiefRestoreKeepsLearnedSkillAndLegacyProfiles(t *testing.T) {
+	ws := newMemoryRepo(t)
+	writeWorkspaceFile(t, ws, "IDENTITY.md", "Call yourself Kite.")
+	before := readWorkspaceFile(t, ws, "USER.md")
+	if _, err := AppendCheckpoint(ws, "main", "Confirmed the weekly export procedure again.", fixedClock()); err != nil {
+		t.Fatal(err)
+	}
+	scheduler := NewDreamScheduler(ws, DefaultConfig().Dream, time.UTC, func(prompt string) (string, error) {
+		writeWorkspaceFile(t, ws, "USER.md", "Prefer brief updates.")
+		if err := os.MkdirAll(filepath.Join(ws, ".agents/skills/export/scripts"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeWorkspaceFile(t, ws, ".agents/skills/export/SKILL.md", "---\nname: export\ndescription: Weekly export\n---\nRun scripts/export.py")
+		writeWorkspaceFile(t, ws, ".agents/skills/export/scripts/export.py", "print('export')")
+		return "Saved preference and export procedure.", nil
+	})
+	if _, err := scheduler.Run(true); err != nil {
+		t.Fatal(err)
+	}
+	commits, err := ListDreamCommits(ws, 1)
+	if err != nil || len(commits) != 1 || readWorkspaceFile(t, ws, "USER.md") != "Prefer brief updates." {
+		t.Fatalf("expected a successful Dream edit: %v, %v", commits, err)
+	}
+	if _, err := RestoreDreamCommit(ws, commits[0].SHA); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := EnsureWorkspace(ws); err != nil {
+		t.Fatal(err)
+	}
+	if readWorkspaceFile(t, ws, "USER.md") != before {
+		t.Error("restore did not undo the profile edit")
+	}
+	region := readContextRegion(t, ws)
+	if strings.Count(region, "Call yourself Kite.") != 1 || !strings.Contains(region, "Weekly export") {
+		t.Error("restore lost the custom identity or learned skill")
+	}
+	if readWorkspaceFile(t, ws, ".agents/skills/export/scripts/export.py") != "print('export')" {
+		t.Error("restore changed the learned script")
+	}
+}
+
 func TestChiefPersonalWorkspaceSurvivesReopening(t *testing.T) {
 	ws := t.TempDir()
 	if _, err := EnsureWorkspace(ws); err != nil {
@@ -57,14 +215,7 @@ func TestChiefPersonalWorkspaceSurvivesReopening(t *testing.T) {
 		"memory/MEMORY.md": "Send the weekly draft on Friday.",
 	}
 	for name, note := range profile {
-		path := filepath.Join(ws, name)
-		initial, err := os.ReadFile(path)
-		if err != nil || len(initial) == 0 {
-			t.Fatalf("missing editable template %s: %v", name, err)
-		}
-		if err := os.WriteFile(path, []byte(note), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		writeWorkspaceFile(t, ws, name, note)
 	}
 	if _, err := EnsureWorkspace(ws); err != nil {
 		t.Fatal(err)
@@ -329,12 +480,10 @@ func TestSyncWorkspaceContextListsEveryWorkspaceSkill(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	listed := 0
 	for _, entry := range entries {
 		if !entry.IsDir() {
 			continue
 		}
-		listed++
 		name := entry.Name()
 		if !strings.Contains(region, "- **"+name+"** — ") {
 			t.Errorf("skills summary does not list %q:\n%s", name, region)
@@ -343,8 +492,10 @@ func TestSyncWorkspaceContextListsEveryWorkspaceSkill(t *testing.T) {
 			t.Errorf("skills summary does not give the relative path of %q:\n%s", name, region)
 		}
 	}
-	if listed == 0 {
-		t.Fatal("expected the workspace to ship skills")
+	for _, name := range []string{"clawhub", "github", "memory", "skill-creator", "summarize", "tmux", "weather", "cron", "my", "session-history"} {
+		if !strings.Contains(region, "- **"+name+"** — ") {
+			t.Errorf("missing bundled skill %q", name)
+		}
 	}
 	// The memory skill's line carries the description from its SKILL.md frontmatter.
 	want := "- **memory** — Recall stored knowledge, search past conversations, and update memory on request or when you learn a confirmed, lasting preference, correction, or fact.  `memory/SKILL.md`"
