@@ -45,7 +45,8 @@ func echoPeer(conn PeerConn, stop <-chan struct{}) {
 // back. Everything below the relay is real — listener, accepted socket, frame encoding, pumps.
 func TestLocalPortReachesPeerAndBack(t *testing.T) {
 	requireTCP(t)
-	m := NewManager("peer-1", "target-host", t.Logf)
+	// Stream pumps can log after the test returns, so use the no-op logger for real connections.
+	m := NewManager("peer-1", "target-host", nil)
 	defer func() { _ = m.Close() }()
 
 	if _, err := m.AddForward(ForwardConfig{RemotePort: 3000, Label: "dev server"}); err != nil {
@@ -87,7 +88,7 @@ func TestLocalPortReachesPeerAndBack(t *testing.T) {
 // looks to the user like the remote service is slow.
 func TestConnectionWithoutPeerFails(t *testing.T) {
 	requireTCP(t)
-	m := NewManager("peer-2", "", t.Logf)
+	m := NewManager("peer-2", "", nil)
 	defer func() { _ = m.Close() }()
 
 	if _, err := m.AddForward(ForwardConfig{RemotePort: 3001, Label: ""}); err != nil {
@@ -116,7 +117,7 @@ func TestConnectionWithoutPeerFails(t *testing.T) {
 // Replacing the peer tears down live streams: their ids belonged to the old connection.
 func TestPeerReplacementTearsDownStreams(t *testing.T) {
 	requireTCP(t)
-	m := NewManager("peer-3", "", t.Logf)
+	m := NewManager("peer-3", "", nil)
 	defer func() { _ = m.Close() }()
 
 	if _, err := m.AddForward(ForwardConfig{RemotePort: 3002, Label: ""}); err != nil {
@@ -327,7 +328,7 @@ func (stubPeer) Close() error         { return nil }
 // silently serving a different machine's service.
 func TestNonLoopbackForwardRequiresHostCapableTarget(t *testing.T) {
 	requireTCP(t)
-	m := NewManager("peer-host", "target-host", t.Logf)
+	m := NewManager("peer-host", "target-host", nil)
 	defer func() { _ = m.Close() }()
 
 	if _, err := m.AddForward(ForwardConfig{RemotePort: 3600, RemoteHost: "192.168.1.9"}); err != nil {
@@ -454,7 +455,7 @@ func TestRegistryRejectsDuplicateDestinationOnEdit(t *testing.T) {
 // the first listener running untracked.
 func TestAddForwardRejectsDuplicateDestination(t *testing.T) {
 	requireTCP(t)
-	m := NewManager("peer-dup", "", t.Logf)
+	m := NewManager("peer-dup", "", nil)
 	defer m.Close()
 	if _, err := m.AddForward(ForwardConfig{RemotePort: 3800}); err != nil {
 		t.Fatal(err)
