@@ -115,3 +115,24 @@ func TestOpenCodeV2SubagentsUseFlatSessionParentID(t *testing.T) {
 		t.Fatalf("subtitle = %#v", subagents[0].Subtitle)
 	}
 }
+
+func TestOpenCodeListSessionsExcludesAllParentIDSpellings(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": []any{
+			map[string]any{"id": "child-1", "parentID": "root", "location": map[string]any{"directory": "/workspace/a"}},
+			map[string]any{"id": "child-2", "parentId": "root", "location": map[string]any{"directory": "/workspace/a"}},
+			map[string]any{"id": "child-3", "parent_id": "root", "location": map[string]any{"directory": "/workspace/a"}},
+			map[string]any{"id": "root", "title": "Root", "location": map[string]any{"directory": "/workspace/a"}, "time": map[string]any{"updated": 1700000000000}},
+		}, "cursor": map[string]any{"next": nil}})
+	}))
+	defer server.Close()
+	t.Setenv("OPENCODE_SERVER_URL", server.URL)
+	listed, err := ListOpenCodeSessions(context.Background(), LaunchConfig{Provider: "opencode"}, "", "/workspace/a", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(listed) != 1 || listed[0].ProviderHandleID != "root" {
+		t.Fatalf("listed = %#v, want only root", listed)
+	}
+}

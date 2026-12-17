@@ -22,6 +22,7 @@ import (
 	"github.com/ByteTrue/byspace/internal/agent/subagentlog"
 	"github.com/ByteTrue/byspace/internal/agent/tasknotify"
 	"github.com/ByteTrue/byspace/internal/agent/taskstate"
+	"github.com/ByteTrue/byspace/internal/pathutil"
 )
 
 // ClaudeSession hosts a local `claude` CLI process in `--output-format stream-json --input-format stream-json` mode.
@@ -1166,7 +1167,7 @@ func (s *ClaudeSession) Close() error {
 	return s.proc.Close()
 }
 
-// ListClaudeSessions discovers importable ~/.claude/projects/**/*.jsonl transcripts.
+// ListClaudeSessions discovers importable ~/.claude/projects/<project>/*.jsonl transcripts.
 func ListClaudeSessions(claudeDirOverride, cwdFilter string, limit int) ([]sdk.ImportableSession, error) {
 	root := strings.TrimSpace(claudeDirOverride)
 	if root == "" {
@@ -1185,13 +1186,15 @@ func ListClaudeSessions(claudeDirOverride, cwdFilter string, limit int) ([]sdk.I
 	}
 
 	// A cwd filter can be answered by reading exactly one project directory: the SDK names it after the
-	// path, and ClaudeProjectDir reproduces that encoding. Falling back to the walk when the directory
-	// is absent keeps a filter from hiding sessions whose project dir was named by an older SDK.
-	searchRoots := []string{projectsDir}
+	// path, and ClaudeProjectDir reproduces that encoding. Falling back to the full project scan when
+	// the directory is absent keeps a filter from hiding sessions whose dir was named by an older SDK.
+	rootIsProjectDir := false
+	searchRoot := projectsDir
 	if strings.TrimSpace(cwdFilter) != "" {
 		if encoded := ClaudeProjectDir(cwdFilter, root); encoded != projectsDir {
 			if _, statErr := os.Stat(encoded); statErr == nil {
-				searchRoots = []string{encoded}
+				searchRoot = encoded
+				rootIsProjectDir = true
 			}
 		}
 	}
@@ -1204,20 +1207,42 @@ func ListClaudeSessions(claudeDirOverride, cwdFilter string, limit int) ([]sdk.I
 		mtime time.Time
 	}
 	var files []cand
-	for _, searchRoot := range searchRoots {
-		_ = filepath.WalkDir(searchRoot, func(p string, d os.DirEntry, err error) error {
-			if err != nil || d.IsDir() || !strings.HasSuffix(d.Name(), ".jsonl") {
-				return nil
+	collectProjectDir := func(projectDir string) {
+		entries, err := os.ReadDir(projectDir)
+		if err != nil {
+			return
+		}
+		// Claude places subagent sidecars under <sessionId>/subagents/agent-*.jsonl; scanning only
+		// direct *.jsonl files inside each project directory avoids loading subagent transcripts into
+		// the import picker.
+		for _, entry := range entries {
+			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".jsonl") {
+				continue
 			}
-			if info, statErr := d.Info(); statErr == nil && info.Size() > 0 {
-				files = append(files, cand{path: p, mtime: info.ModTime()})
+			fullPath := filepath.Join(projectDir, entry.Name())
+			if info, statErr := os.Stat(fullPath); statErr == nil && info.Mode().IsRegular() && info.Size() > 0 {
+				files = append(files, cand{path: fullPath, mtime: info.ModTime()})
 			}
-			return nil
-		})
+		}
+	}
+	if rootIsProjectDir {
+		collectProjectDir(searchRoot)
+	} else if projectDirs, err := os.ReadDir(searchRoot); err == nil {
+		for _, dirEntry := range projectDirs {
+			projectPath := filepath.Join(searchRoot, dirEntry.Name())
+			if info, statErr := os.Stat(projectPath); statErr == nil && info.IsDir() {
+				collectProjectDir(projectPath)
+			}
+		}
 	}
 	sort.Slice(files, func(i, j int) bool {
 		return files[i].mtime.After(files[j].mtime)
 	})
+
+	var matchesCwd func(string) bool
+	if strings.TrimSpace(cwdFilter) != "" {
+		matchesCwd = pathutil.EquivalenceMatcher(cwdFilter)
+	}
 
 	out := make([]sdk.ImportableSession, 0, limit)
 	for _, f := range files {
@@ -1228,7 +1253,7 @@ func ListClaudeSessions(claudeDirOverride, cwdFilter string, limit int) ([]sdk.I
 		if len(meta.entries) == 0 {
 			continue
 		}
-		if cwdFilter != "" && meta.cwd != "" && meta.cwd != cwdFilter {
+		if matchesCwd != nil && meta.cwd != "" && !matchesCwd(meta.cwd) {
 			continue
 		}
 		// The handle is the session id the transcript records, which is what importing and
@@ -1350,6 +1375,9 @@ func parseClaudeSessionMeta(filePath string, fallbackTime time.Time) claudeSessi
 	for sc.Scan() {
 		var row map[string]any
 		if json.Unmarshal(sc.Bytes(), &row) != nil {
+			continue
+		}
+		if sidechain, _ := row["isSidechain"].(bool); sidechain {
 			continue
 		}
 		if c, ok := row["cwd"].(string); ok && c != "" && meta.cwd == "" {

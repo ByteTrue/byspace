@@ -76,6 +76,9 @@ func ListCodexSessions(ctx context.Context, command, cwd string, env []string, l
 				continue
 			}
 			seen[id] = true
+			if isCodexSubagentThread(row) {
+				continue
+			}
 			rowCwd, _ := row["cwd"].(string)
 			if cwd != "" && rowCwd != "" && !sameProviderPath(cwd, rowCwd) {
 				continue
@@ -102,6 +105,21 @@ func ListCodexSessions(ctx context.Context, command, cwd string, env []string, l
 		cursor = next
 	}
 	return entries, nil
+}
+
+func isCodexSubagentThread(row map[string]any) bool {
+	if src, ok := row["source"].(string); ok && strings.EqualFold(strings.TrimSpace(src), "subagent") {
+		return true
+	}
+	if srcMap, ok := row["source"].(map[string]any); ok && srcMap["subagent"] != nil {
+		return true
+	}
+	for _, key := range []string{"parentThreadId", "parent_thread_id"} {
+		if parent, ok := row[key].(string); ok && strings.TrimSpace(parent) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 func sameProviderPath(a, b string) bool {
