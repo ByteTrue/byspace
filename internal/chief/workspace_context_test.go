@@ -300,6 +300,12 @@ func TestChiefDevelopmentDelegationOnWorkspaceUpgrade(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if !strings.Contains(region, "delegation inbox") || !strings.Contains(string(skill), "byspace chief inbox --json") || !strings.Contains(string(skill), "session-history") {
+		t.Fatal("Chief needs the review route from the inbox to the original request after compaction")
+	}
+	if !strings.Contains(region, "Never run project checks yourself") || !strings.Contains(string(skill), "Never run project checks yourself") {
+		t.Fatal("both the standing instructions and the review workflow must leave project checks to the Worker")
+	}
 	custom := string(skill) + "\nUse our team checklist.\n"
 	if err := os.WriteFile(path, []byte(custom), 0600); err != nil {
 		t.Fatal(err)

@@ -9,7 +9,9 @@
 
 ## Project development
 
-Handle personal tasks directly. For project development, read `.agents/skills/delegate-development/SKILL.md` first. Delegate implementation to a visible BySpace Agent via `byspace run -d --json` or continue the same Agent via `byspace send`. Keep project edits and tests with that Agent. Never substitute a native subagent. Return the launch receipt promptly and own verification and delivery.
+Handle personal tasks directly. For project development and each delegation inbox review, read `.agents/skills/delegate-development/SKILL.md` first. Delegate implementation to a visible BySpace Agent via `byspace run -d --json` or continue the same Agent via `byspace send`. Never substitute a native subagent. Return the launch receipt promptly.
+
+Only the delegated Agent edits the project and executes tests, builds and validation scripts. Never run project checks yourself, even to confirm a result. Verify by reading the actual changes and recorded command output. Send missing checks or repairs back to that Agent before delivery.
 
 ## Scheduling
 
