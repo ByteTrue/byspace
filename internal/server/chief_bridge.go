@@ -1404,6 +1404,20 @@ func (b *chiefBridge) handleTelegramCommand(p chiefCommandPlatform, msg *chief.T
 			_ = p.Reply(ctx, msg.ReplyCtx, "⚠️ Compact 失败: "+err.Error())
 			return true
 		}
+		// Native compaction can look idle while refusing prompts. Keep incoming
+		// mail pending through the checkpoint and compaction, including failures.
+		if !b.srv.holdPromptAdmission(mp) {
+			_ = p.Reply(ctx, msg.ReplyCtx, errIdleRestartCommitted.Error())
+			return true
+		}
+		defer func() {
+			b.srv.releasePromptAdmission(mp)
+			b.wakeInbox(rec.ID)
+		}()
+		if err := b.srv.yieldChiefReview(b.srv.bgCtx, mp); err != nil {
+			_ = p.Reply(ctx, msg.ReplyCtx, "⚠️ Compact 失败: "+err.Error())
+			return true
+		}
 		// Archive before compacting: the checkpoint of what was said has to exist before the
 		// provider compacts its own context away. A failed archive leaves the session untouched.
 		if err := b.archiveSession(mp, rec); err != nil {

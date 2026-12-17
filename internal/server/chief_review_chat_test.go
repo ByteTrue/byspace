@@ -153,6 +153,67 @@ func deliverDuringChatStartup(t *testing.T, srv *Server, id string) {
 	srv.chief.processInbox(id)
 }
 
+// Pi reports idle during a manual compaction but rejects new prompts until it returns.
+type compactingInboxSession struct {
+	*inboxSession
+	compact func() error
+	busy    atomic.Bool
+}
+
+func (s *compactingInboxSession) Compact(context.Context, string) error {
+	s.busy.Store(true)
+	defer s.busy.Store(false)
+	return s.compact()
+}
+
+func (s *compactingInboxSession) Prompt(ctx context.Context, prompt string, images []sdk.ImageContent) error {
+	if s.busy.Load() {
+		return fmt.Errorf("cannot prompt during compaction")
+	}
+	return s.inboxSession.Prompt(ctx, prompt, images)
+}
+
+func TestChiefReviewWaitsForTelegramCompaction(t *testing.T) {
+	for _, reject := range []bool{false, true} {
+		t.Run(fmt.Sprintf("rejected=%t", reject), func(t *testing.T) {
+			srv := newTestServer(t, t.TempDir())
+			main, err := srv.chief.EnsureMainAgent()
+			if err != nil {
+				t.Fatal(err)
+			}
+			target := &compactingInboxSession{}
+			srv.startProviderSession = func(cfg providers.LaunchConfig) (providers.ManagedSession, error) {
+				session := &inboxSession{ManagedSession: providers.StartMockSession(providers.MockLaunchOptions{Cwd: cfg.Cwd}), prompts: make(chan string, 2)}
+				if cfg.Cwd == main.Cwd {
+					target.inboxSession = session
+					return target, nil
+				}
+				return session, nil
+			}
+			inboxWorker(t, srv, main.ID, "second")
+			target.compact = func() error {
+				deliverDuringChatStartup(t, srv, main.ID)
+				if items := inboxList(t, srv); len(items) != 1 || items[0]["state"] != "pending" || items[0]["turnId"] != "other-result" {
+					t.Fatalf("mail claimed during compaction: %v", items)
+				}
+				if reject {
+					return fmt.Errorf("compact rejected")
+				}
+				return nil
+			}
+			platform := &fakeChiefCommandPlatform{}
+			srv.chief.handleTelegramCommand(platform, &chief.TelegramMessage{SessionKey: chief.MakeTelegramSessionKey(42, 7)}, "/compact")
+			if strings.Contains(platform.lastReply(), "compact rejected") != reject {
+				t.Fatalf("unexpected compact reply: %q", platform.lastReply())
+			}
+			if prompt := nextInboxPrompt(t, target.inboxSession); !strings.Contains(prompt, "other-result") {
+				t.Fatalf("missing resumed mail: %s", prompt)
+			}
+			target.event("completed", "resumed-review")
+		})
+	}
+}
+
 func TestChiefReviewTelegramRejectedBeforeStart(t *testing.T) {
 	srv, target, id, _ := startChatReview(t, "completed")
 	inboxWorker(t, srv, id, "second")
