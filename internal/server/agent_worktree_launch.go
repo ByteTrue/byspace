@@ -164,18 +164,19 @@ func (s *Server) rollbackAgentWorktree(ctx context.Context, launch *agentWorktre
 	if err != nil || status != "" {
 		return errors.New("worktree may contain local changes")
 	}
-	if _, err := workspace.Git(ctx, launch.repo, "worktree", "remove", "--", launch.path); err != nil {
-		return err
-	}
 	if id != "" {
 		archived, err := s.store.ArchiveWorkspace(id, time.Now().UTC().Format(time.RFC3339Nano))
 		if err != nil {
 			return err
 		}
-		if archived != nil {
-			s.broadcastWorkspaceUpsert(*archived, store.ProjectRecord{ProjectID: archived.ProjectID})
-			s.releaseArchivedWorkspaceObservation(ctx, id)
+		if archived == nil {
+			return errors.New("workspace disappeared during rollback")
 		}
+		s.broadcastWorkspaceUpsert(*archived, store.ProjectRecord{ProjectID: archived.ProjectID})
+		s.releaseArchivedWorkspaceObservation(ctx, id)
+	}
+	if _, err := workspace.Git(ctx, launch.repo, "worktree", "remove", "--", launch.path); err != nil {
+		return err
 	}
 	if launch.newBranch == "" {
 		return nil

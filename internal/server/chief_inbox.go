@@ -25,7 +25,7 @@ func chiefAssociationID(worker store.AgentRecord) string {
 	if followed := worker.Labels[agentlabels.ChiefFollowAgentIDLabel]; followed != "" {
 		return followed
 	}
-	return idleRuntimeParentID(worker)
+	return managedParentID(worker)
 }
 
 // chiefInboxOwner is the association check both at receipt and before delivery.
@@ -79,6 +79,10 @@ func (b *chiefBridge) inactiveInboxEvents(items []inboxEvent) (map[string]bool, 
 	owners := map[string]string{}
 	stale := map[string]bool{}
 	for _, item := range items {
+		// Detach ends future work. An uncertain past delivery still needs an explicit receipt.
+		if item.State == "review" || item.Delivery != "" {
+			continue
+		}
 		owner, ok := owners[item.AgentID]
 		if !ok {
 			for _, worker := range agents {
@@ -94,8 +98,7 @@ func (b *chiefBridge) inactiveInboxEvents(items []inboxEvent) (map[string]bool, 
 			stale[item.EventID] = true
 			continue
 		}
-		// A review is evidence of an uncertain action, not a live approval.
-		if item.Kind != "permission" || item.State == "review" || item.Delivery != "" {
+		if item.Kind != "permission" {
 			continue
 		}
 		mp := b.loadedAgent(item.AgentID)

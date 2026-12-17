@@ -450,8 +450,22 @@ func TestChiefInboxRestartAfterUnconfirmedDelivery(t *testing.T) {
 		t.Fatal(err)
 	}
 	reopened := newTestServer(t, srv.HomeDir())
-	if items := inboxList(t, reopened); len(items) != 1 || items[0]["state"] != "review" || items[0]["delivery"] != "unknown" || items[0]["batchId"] == nil {
+	items := inboxList(t, reopened)
+	if len(items) != 1 || items[0]["state"] != "review" || items[0]["delivery"] != "unknown" || items[0]["batchId"] == nil {
 		t.Fatalf("missing delivery evidence: %v", items)
+	}
+	batch := items[0]["batchId"].(string)
+	sink := &recordingSink{}
+	reopened.handleSessionMessage(t.Context(), sink, request(t, map[string]any{"type": "agent.detach.request", "agentId": "worker", "requestId": "detach"}))
+	if out := decodeLastSessionPayload(t, sink, "agent.detach.response"); out["accepted"] != true {
+		t.Fatalf("detach: %v", out)
+	}
+	if got := inboxList(t, reopened); len(got) != 1 || got[0]["batchId"] != batch || got[0]["state"] != "review" {
+		t.Fatalf("detach erased delivery evidence: %v", got)
+	}
+	inboxAck(t, reopened, batch, true)
+	if got := inboxList(t, reopened); len(got) != 0 {
+		t.Fatalf("ack left reconciled review: %v", got)
 	}
 }
 

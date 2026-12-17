@@ -23,7 +23,9 @@ func agentProfileDaemon(t *testing.T, profiles any) string {
 	if _, err := store.New(home).SaveDaemonConfigChecked(map[string]any{"agentProfiles": profiles, "appendSystemPrompt": "unrelated host setting"}); err != nil {
 		t.Fatal(err)
 	}
-	srv, err := server.New(server.Options{HomeDir: home, Version: "test"})
+	// This fixture exercises mock profiles. Keep background discovery from starting a
+	// machine-installed Pi process that can outlive the disposable home.
+	srv, err := server.New(server.Options{HomeDir: home, Version: "test", PiCommand: filepath.Join(home, "no-pi")})
 	if err != nil {
 		t.Fatal(err)
 	}

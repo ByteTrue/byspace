@@ -105,6 +105,39 @@ func TestCreateAgentFailsWhenInitialPromptIsRejected(t *testing.T) {
 	}
 }
 
+func TestRejectedLaunchReleasesObservationBeforeRemoval(t *testing.T) {
+	srv := newAgentCreateTestServer(t)
+	repo := t.TempDir()
+	gitInit(t, repo)
+	launch, err := srv.createAgentWorktree(t.Context(), repo, nil, "release-before-remove")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Exercise the observer's release barrier without relying on when the OS notices deletion.
+	observer := newCheckoutObserver(srv)
+	previous := srv.checkoutObserver
+	srv.checkoutObserver = observer
+	defer func() { srv.checkoutObserver = previous }()
+	done := make(chan error, 1)
+	go func() { done <- srv.rollbackAgentWorktree(t.Context(), launch) }()
+	select {
+	case req := <-observer.releases:
+		_, statErr := os.Stat(filepath.Join(launch.path, ".git"))
+		close(req.done)
+		if req.workspaceID != launch.workspace.WorkspaceID || statErr != nil {
+			t.Errorf("release for %s with checkout missing or mismatched: %v", req.workspaceID, statErr)
+		}
+	case err := <-done:
+		t.Fatalf("rollback ended before release: %v", err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(launch.path); !os.IsNotExist(err) {
+		t.Fatalf("checkout still present after rollback: %v", err)
+	}
+}
+
 func TestCreateAgentRejectedWorktreeRetry(t *testing.T) {
 	for _, tc := range []struct {
 		mode, worktree, remaining string

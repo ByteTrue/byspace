@@ -38,16 +38,9 @@ const (
 	finishReasonWasClosed = "was closed"
 )
 
-func finishParentID(rec store.AgentRecord) string {
-	if rec.ParentAgentID != nil && strings.TrimSpace(*rec.ParentAgentID) != "" {
-		return strings.TrimSpace(*rec.ParentAgentID)
-	}
-	return strings.TrimSpace(parentAgentIDFromLabels(rec.Labels))
-}
-
 // Close cancels pending notifications and drains them before closing the sessions.
 func (s *Server) startFinishNotification(child store.AgentRecord, turnKey, reason string) {
-	if finishParentID(child) == "" || !s.registerBackgroundGoroutine() {
+	if managedParentID(child) == "" || !s.registerBackgroundGoroutine() {
 		return
 	}
 	go func() {
@@ -68,7 +61,7 @@ func (s *Server) notifyParentChildFinished(ctx context.Context, childID, turnKey
 	if child == nil || child.ArchivedAt != nil {
 		return
 	}
-	parentID := finishParentID(*child)
+	parentID := managedParentID(*child)
 	if parentID == "" || parentID == childID {
 		return
 	}
@@ -161,7 +154,7 @@ func (s *Server) notificationStillAttached(childID, parentID string, mp *managed
 	for _, rec := range agents {
 		switch rec.ID {
 		case childID:
-			attached = rec.ArchivedAt == nil && finishParentID(rec) == parentID
+			attached = rec.ArchivedAt == nil && managedParentID(rec) == parentID
 		case parentID:
 			available = rec.ArchivedAt == nil && !agentlabels.IsChiefSession(rec.Labels)
 		}

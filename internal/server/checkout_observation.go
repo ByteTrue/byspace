@@ -47,11 +47,12 @@ func newCheckoutObserver(srv *Server) *checkoutObserver {
 // startCheckoutObservation follows every live checkout until the server closes.
 func (s *Server) startCheckoutObservation() {
 	s.checkoutSetWake = make(chan struct{}, 1)
-	s.checkoutObserver = newCheckoutObserver(s)
+	observer := newCheckoutObserver(s)
+	s.checkoutObserver = observer
 	s.bgWg.Add(1)
 	go func() {
 		defer s.bgWg.Done()
-		s.checkoutObserver.run()
+		observer.run()
 	}()
 }
 

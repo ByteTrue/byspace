@@ -94,7 +94,7 @@ func (s *Server) idleRuntimeCandidates() []idlecleanup.Candidate {
 		candidate := idlecleanup.Candidate{
 			Identity:        mp,
 			AgentID:         rec.ID,
-			ParentAgentID:   idleRuntimeParentID(rec),
+			ParentAgentID:   managedParentID(rec),
 			SessionID:       nativeSessionHandle(rec),
 			LastActivityAt:  idleRuntimeActivityTime(rec),
 			Eligible:        func() bool { return s.idleRuntimeEligible(mp) },
@@ -113,9 +113,8 @@ func (s *Server) idleRuntimeCandidates() []idlecleanup.Candidate {
 	return candidates
 }
 
-// idleRuntimeParentID mirrors how the daemon resolves a child's parent everywhere else: the record
-// field first, then the label an agent created by a parent's MCP call also carries.
-func idleRuntimeParentID(rec store.AgentRecord) string {
+// managedParentID prefers the parent field, then the label on Agent-created sessions.
+func managedParentID(rec store.AgentRecord) string {
 	if rec.ParentAgentID != nil && strings.TrimSpace(*rec.ParentAgentID) != "" {
 		return strings.TrimSpace(*rec.ParentAgentID)
 	}
