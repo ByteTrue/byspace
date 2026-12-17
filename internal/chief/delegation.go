@@ -142,6 +142,7 @@ func delegationPointersAvailable(ws, body, line string) bool {
 }
 
 func localDelegationFile(name, prefix, rest string, inList bool) bool {
+	name, _, _ = strings.Cut(name, "#")
 	if strings.EqualFold(name, "AGENTS.md") || delegationProjectScope.MatchString(rest) {
 		return false
 	}

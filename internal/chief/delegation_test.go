@@ -99,6 +99,7 @@ func TestChiefDelegationPrefersValidCustomInstructions(t *testing.T) {
 		"Follow [Review](#review).\r\n\r\n## Review\r\nAsk a second Worker to check the diff.\r\n",
 		"Ask the Worker to respect the project's `AGENTS.md` before editing.\r\n",
 		"Ask the Worker to read `AGENTS.md` in the project before editing.\r\n",
+		"Read `AGENTS.md#Build` before editing.\r\n",
 		"The Worker should update `README.md` when changing the CLI.\r\n",
 		"Ask the Worker to read `README.md` in the project.\r\n",
 		"Ask the Worker to read `docs/testing.md` in the project.\r\n",

@@ -5,6 +5,13 @@ permissions. If the CLI or target is unavailable, report the specific failure.
 
 ## Choose the Agent and workspace
 
+Before launching a Git task, resolve the requested starting ref in the source
+checkout with `git -C "SOURCE" rev-parse BASE`. Record the full commit ID with the
+brief, even if the ref is HEAD. For a shared checkout, also record the initial
+status and diff so existing edits are not attributed to the Worker. If you take
+over a running task, recover its starting commit from the launch record or ask
+for evidence. A moving ref is not a substitute for a missing baseline.
+
 ```bash
 byspace project ls --json
 byspace workspace ls --json
@@ -97,16 +104,18 @@ completed. Check `state` on other exits. A timeout leaves work running. On reque
 check background tasks separately. Only an explicit request to end follow-up calls
 for `byspace detach --json ID`; this leaves the Agent in place.
 
-Before delivery, use the Worker's actual checkout and the requested base. Run
-these read-only commands separately, substituting the checkout path and base ref:
+Before delivery, use the Worker's actual checkout and the recorded starting
+commit. Run these reads separately. Substitute the full commit ID for START_SHA,
+not the current HEAD or branch name, so committed changes are included:
 
 ```bash
 git -C "CHECKOUT" branch --show-current
 git -C "CHECKOUT" status --porcelain=v1 --untracked-files=all
-git -C "CHECKOUT" diff BASE --
+git -C "CHECKOUT" diff START_SHA --
 ```
 
 Read untracked additions separately. If a combined command fails, retry each
-read on its own. Check the latest test command and output in the Worker logs. Return gaps to the implementer and verify again. Recheck newer messages,
+read on its own. Check the latest test command and output in the Worker logs.
+Return gaps to the implementer and verify again. Recheck newer messages,
 blockers and earlier deliveries. Report the Agent, branch, changes, evidence,
 limitations and remaining decisions once. Obtain separate authorization to merge or release.
