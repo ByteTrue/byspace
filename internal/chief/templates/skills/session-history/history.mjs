@@ -125,14 +125,18 @@ function readPage(messages, value) {
     unavailable();
   }
   const page = [];
+  const recurrenceMentions = [];
+  function result(next) {
+    return { messages: page, next, ...(recurrenceMentions.length ? { recurrenceMentions } : {}) };
+  }
   let remaining = 6000;
   const start = cursor === undefined ? Math.max(0, index - 2) : index;
   for (let i = start; i < messages.length; i++) {
     const message = messages[i];
-    if (page.length === 6 || remaining < 2) return { messages: page, next: message.id + ":0" };
+    if (page.length === 6 || remaining < 2) return result(message.id + ":0");
     const end = boundary(message.text, Math.min(message.text.length, offset + remaining));
     const text = message.text.slice(offset, end);
-    const row = { ...message, text };
+    page.push({ ...message, text });
     // Highlight the user's own frequency cues without interpreting them as
     // commitments. A later statement may qualify, cancel or replace one.
     if (
@@ -147,14 +151,15 @@ function readPage(messages, value) {
           s,
         ),
       );
-      if (mentions.length && mentions.length <= 8) row.recurrenceMentions = mentions;
+      if (mentions.length <= 8) {
+        for (const excerpt of mentions) recurrenceMentions.push({ id: message.id, text: excerpt });
+      }
     }
-    page.push(row);
-    if (end < message.text.length) return { messages: page, next: message.id + ":" + end };
+    if (end < message.text.length) return result(message.id + ":" + end);
     remaining -= message.text.length - offset;
     offset = 0;
   }
-  return { messages: page, next: null };
+  return result(null);
 }
 
 const [command, value, scope] = process.argv.slice(2);

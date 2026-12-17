@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -549,7 +550,7 @@ func repairBySpaceSkill(sourceDir, targetDir, name string, write skillWriter) er
 		}
 		current = sameSkillMarkdown(installed, stock)
 		if !current && !sameSkillMarkdown(installed, unavailable) && !previousSkillEntry(name, installed) {
-			if name == "byspace" && bytes.Contains(installed, []byte("(references/delegation.md)")) {
+			if name == "byspace" && linkedDelegationGuide.Match(installed) {
 				// We cannot withdraw a broken link from a user's entry.
 				ready, err := ensureSkillReference(source, dir, true, write)
 				if err != nil || ready {
@@ -585,6 +586,10 @@ func repairBySpaceSkill(sourceDir, targetDir, name string, write skillWriter) er
 	}
 	return write(entry, stock, installed, mode)
 }
+
+// Match the bundled relative Markdown target, including a current-directory
+// prefix, section fragment or optional link title. Never follow arbitrary URLs.
+var linkedDelegationGuide = regexp.MustCompile(`\(\s*<?(?:\./)*references/delegation\.md(?:#[^>\s)]*)?>?(?:\s+"[^"\n]*")?\s*\)`)
 
 // Derive the recoverable stock variant from the bundle, so the rest of the
 // skill stays available and local edits to this variant are protected too.

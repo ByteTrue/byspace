@@ -26,6 +26,9 @@ func TestChiefDelegationSkipsUnusableLegacy(t *testing.T) {
 		"<!-- TODO: write instructions -->\r\n# Dispatch\r\n",
 		"Follow [the checklist](missing.md\r\n",
 		"Team procedure: read `missing.md` first.\r\n",
+		"请阅读 `missing.md`。\n",
+		"Check `missing.md` before dispatch.\n",
+		"Follow [Review](#missing).\n",
 		"Check the project instructions in `./AGENTS.md`.\r\n",
 	} {
 		writeWorkspaceFile(t, ws, legacySkillPath, body)
@@ -48,6 +51,7 @@ func TestChiefDelegationRechecksLocalLink(t *testing.T) {
 		"Team delegation procedure:\r\nFollow [the checklist](team.md)\r\n",
 		"Follow [the brief](brief.md) and [the checklist](team.md).\r\n",
 		"Read `brief.md` and `team.md`.\r\n",
+		"Read `brief.md`, or `team.md`.\r\n",
 		"Follow [the brief](brief.md) and `team.md`.\r\n",
 	} {
 		ws := newDelegationWorkspace(t)
@@ -84,6 +88,7 @@ func TestChiefDelegationPrefersValidCustomInstructions(t *testing.T) {
 		"Ask the Worker to respect the project's `AGENTS.md` before editing.\r\n",
 		"Ask the Worker to read `AGENTS.md` in the project before editing.\r\n",
 		"The Worker should update `README.md` when changing the CLI.\r\n",
+		"Ask the Worker to read `README.md` in the project.\r\n",
 		"Follow [`checklist.md`](team.md).\r\n",
 	} {
 		writeWorkspaceFile(t, ws, legacySkillPath, body)

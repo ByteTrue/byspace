@@ -109,7 +109,9 @@ func delegationRoute(ws string) string {
 }
 
 var (
-	delegationFileDirective = regexp.MustCompile(`(?i)\b(?:read|follow|see|consult|open|use)\s*$`)
+	delegationProjectScope  = regexp.MustCompile(`(?i)^\s+(?:in|from|at)\s+(?:(?:the|this|that|your)\s+)?(?:project|repo|repository|checkout|worktree)\b`)
+	delegationFileDirective = regexp.MustCompile(`(?i)(?:\b(?:read|follow|see|consult|open|use|check)|阅读|参阅|参考|查看|检查|打开|遵循)\s*$`)
+	delegationListJoin      = regexp.MustCompile(`(?i)^\s*(?:[,，、]\s*(?:and|or)?|and|or|和|或)\s*$`)
 	delegationComment       = regexp.MustCompile(`(?s)<!--.*?(?:-->|$)`)
 	// Match a whole inline link so a backticked label isn't a second file pointer.
 	delegationPointer = regexp.MustCompile("(?i)\\[[^]]*\\]\\(([^)]*)(?:\\)|$)|`([^`]+\\.md)`")
@@ -131,40 +133,61 @@ func hasDelegationInstructions(ws, body string) bool {
 		if line == "" || line == "---" || strings.HasPrefix(line, "#") || line == strings.TrimSpace(delegationRedirect) {
 			continue
 		}
-		// A bare filename in prose can belong to the project, not the skill.
-		// Check explicit paths, direct file instructions and their lists.
-		inList := false
-		for _, match := range delegationPointer.FindAllStringSubmatch(line, -1) {
-			prefix, rest, _ := strings.Cut(line, match[0])
-			line = rest
-			name := match[2]
-			// Bare AGENTS.md names the project instructions. A skill-local
-			// copy can still be linked or written as ./AGENTS.md.
-			if strings.EqualFold(name, "AGENTS.md") {
-				inList = false
-				continue
-			}
-			if name != "" && !strings.ContainsAny(name, `/\`) {
-				join := strings.TrimSpace(prefix)
-				continued := inList && (join == "," || join == "and" || join == "or" || join == ", and")
-				if prefix != "" && !continued && !delegationFileDirective.MatchString(prefix) {
-					inList = false
-					continue
-				}
-			}
-			inList = true
-			if !delegationLinkExists(ws, cmp.Or(match[1], match[2])) {
-				return false
-			}
+		if !delegationPointersAvailable(ws, body, line) {
+			return false
 		}
 		hasInstructions = true
 	}
 	return hasInstructions
 }
 
+// Treat explicit relative paths and links as skill dependencies. A bare
+// filename in prose may belong to the project; require a file directive.
+func delegationPointersAvailable(ws, body, line string) bool {
+	inList := false
+	for _, match := range delegationPointer.FindAllStringSubmatch(line, -1) {
+		prefix, rest, _ := strings.Cut(line, match[0])
+		line = rest
+		name := match[2]
+		inList = name == "" || localDelegationFile(name, prefix, rest, inList)
+		if inList && !delegationLinkExists(ws, body, cmp.Or(match[1], name)) {
+			return false
+		}
+	}
+	return true
+}
+
+func localDelegationFile(name, prefix, rest string, inList bool) bool {
+	if strings.ContainsAny(name, `/\`) {
+		return true
+	}
+	if strings.EqualFold(name, "AGENTS.md") || delegationProjectScope.MatchString(rest) {
+		return false
+	}
+	return prefix == "" || delegationFileDirective.MatchString(prefix) || (inList && delegationListJoin.MatchString(prefix))
+}
+
+// Match simple Markdown headings in the same skill, including non-Latin titles.
+func delegationHeading(body, fragment string) bool {
+	for line := range strings.SplitSeq(body, "\n") {
+		title, ok := strings.CutPrefix(strings.TrimSpace(line), "#")
+		if !ok {
+			continue
+		}
+		slug := strings.Join(strings.Fields(strings.Trim(title, "# \t")), "-")
+		if slug != "" && strings.EqualFold(slug, fragment) {
+			return true
+		}
+	}
+	return false
+}
+
 // Resolve local Markdown links from SKILL.md without probing outside the workspace.
-func delegationLinkExists(ws, target string) bool {
-	if strings.HasPrefix(target, "#") || strings.Contains(target, "://") {
+func delegationLinkExists(ws, body, target string) bool {
+	if fragment, ok := strings.CutPrefix(target, "#"); ok {
+		return delegationHeading(body, fragment)
+	}
+	if strings.Contains(target, "://") {
 		return true
 	}
 	target, _, _ = strings.Cut(target, "#")

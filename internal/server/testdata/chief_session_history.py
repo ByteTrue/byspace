@@ -210,8 +210,9 @@ def scenario(runtime, model, session):
         assert [row["text"] for row in rows[start:start+7]] == [
             plan, options, "先按第一个办。", "OK", "And 3 + 5?", "OK", correction,
         ], rows
-        assert rows[start]["recurrenceMentions"] == [plan.split("。")[0] + "。"], rows[start]
-        assert [{k: v for k, v in row.items() if k != "recurrenceMentions"} for row in (rows[start], rows[start+1], rows[start+6])] == [
+        assert {"id": ids[plan], "text": plan.split("。")[0] + "。"} in page["recurrenceMentions"], page
+        assert by_id["recurrenceMentions"] == page["recurrenceMentions"], by_id
+        assert [rows[start], rows[start+1], rows[start+6]] == [
             {"id": ids[plan], "role": "user", "branch": "active", "text": plan},
             {"id": fork, "role": "assistant", "branch": "active", "text": options},
             {"id": ids[correction], "role": "user", "branch": "active", "text": correction},

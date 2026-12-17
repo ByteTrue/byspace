@@ -149,6 +149,45 @@ func TestChiefInboxWithheldAfterApprovalPruned(t *testing.T) {
 	}
 }
 
+func TestChiefInboxWithheldSurvivesAnswerDuringReview(t *testing.T) {
+	home := t.TempDir()
+	s := New(home)
+	receive := func(kind, turn, request string) {
+		t.Helper()
+		added, err := s.ReceiveChiefInbox(ChiefInboxEvent{ChiefID: "main", AgentID: "worker", Kind: kind, TurnID: turn, RequestID: request}, "")
+		if err != nil || !added {
+			t.Fatalf("receive %s: %v %v", turn, added, err)
+		}
+	}
+	receive("completed", "build", "")
+	if items, err := s.ClaimChiefInbox("main", "draft", nil); err != nil || len(items) != 1 {
+		t.Fatalf("claim draft: %+v %v", items, err)
+	}
+	receive("permission", "fix", "allow")
+	if publish, err := s.RecordChiefInboxResult("draft", "superseded", true, nil); err != nil || publish {
+		t.Fatalf("published draft: %v %v", publish, err)
+	}
+	if err := s.FinishChiefInbox("draft", true); err != nil {
+		t.Fatal(err)
+	}
+	pending, err := s.ClaimChiefInbox("main", "approval", nil)
+	if err != nil || len(pending) != 1 || !pending[0].PriorDraftWithheld {
+		t.Fatalf("approval review: %+v %v", pending, err)
+	}
+	answered := func([]ChiefInboxEvent) (map[string]bool, error) {
+		return map[string]bool{pending[0].EventID: true}, nil
+	}
+	if publish, err := s.RecordChiefInboxResult("approval", "obsolete question", true, answered); err != nil || publish {
+		t.Fatalf("published stale question: %v %v", publish, err)
+	}
+	s = New(home)
+	receive("completed", "fix", "")
+	items, err := s.ClaimChiefInbox("main", "result", nil)
+	if err != nil || len(items) != 1 || !items[0].PriorDraftWithheld {
+		t.Fatalf("missing evidence after answer during review: %+v %v", items, err)
+	}
+}
+
 func TestChiefInboxWithheldDoesNotFollowReadoption(t *testing.T) {
 	s := New(t.TempDir())
 	event := ChiefInboxEvent{ChiefID: "main", AgentID: "worker", AdoptionID: "old", Kind: "completed", TurnID: "build"}

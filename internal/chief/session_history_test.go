@@ -87,16 +87,17 @@ func TestSessionHistoryTranscriptErrors(t *testing.T) {
 			`{"type":"message","id":"a","parentId":"u2","message":{"role":"user","content":"This time use a call. From now on, send it every quarter."}}`, lookup}, "\n")
 		out, err := search(t, rows)
 		var result struct {
-			Messages []struct {
-				ID, Text           string
-				RecurrenceMentions []string
-			}
+			Messages           []struct{ ID, Text string }
+			RecurrenceMentions []struct{ ID, Text string }
 		}
 		if err != nil || json.Unmarshal([]byte(out), &result) != nil || len(result.Messages) != 3 {
 			t.Fatalf("unexpected page: %s %v", out, err)
 		}
-		first, reply, last := result.Messages[0], result.Messages[1], result.Messages[2]
-		if first.ID != "u1" || first.Text != original || len(first.RecurrenceMentions) != 1 || first.RecurrenceMentions[0] != "topic 每月寄纸质账单。" || len(reply.RecurrenceMentions) != 0 || last.ID != "a" || len(last.RecurrenceMentions) != 1 || strings.TrimSpace(last.RecurrenceMentions[0]) != "From now on, send it every quarter." {
+		if result.Messages[0].Text != original || result.Messages[1].Text != "Consider a weekly email." || result.Messages[2].ID != "a" {
+			t.Fatalf("changed the original exchange: %s", out)
+		}
+		mentions := result.RecurrenceMentions
+		if len(mentions) != 2 || mentions[0].ID != "u1" || mentions[0].Text != "topic 每月寄纸质账单。" || mentions[1].ID != "a" || strings.TrimSpace(mentions[1].Text) != "From now on, send it every quarter." {
 			t.Fatalf("incorrect frequency evidence: %s", out)
 		}
 	})

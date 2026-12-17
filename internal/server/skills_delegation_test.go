@@ -364,10 +364,19 @@ func TestSkillUpgradeFrom861bf53d(t *testing.T) {
 func TestSkillReconcileReportsUnusableCustomDelegationLink(t *testing.T) {
 	userHome, srv := selectedBySpaceSkills(t)
 	srv.AutoUpdateInstalledSkills()
-	ctx, ws := dialNamedConnection(t, srv, "skills")
 	dir := filepath.Join(userHome, ".agents/skills/byspace")
 	entry := filepath.Join(dir, "SKILL.md")
-	const custom = "Follow [our policy](references/delegation.md) before dispatch."
+	for _, target := range []string{"references/delegation.md", "./references/delegation.md", "references/delegation.md#review", "./references/delegation.md#review"} {
+		t.Run(target, func(t *testing.T) {
+			checkCustomDelegationLink(t, entry, dir, target, srv)
+		})
+	}
+}
+
+func checkCustomDelegationLink(t *testing.T, entry, dir, target string, srv *Server) {
+	t.Helper()
+	ctx, ws := dialNamedConnection(t, srv, "skills")
+	custom := "Follow [our policy](" + target + ") before dispatch."
 	if err := os.WriteFile(entry, []byte(custom), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -376,6 +385,14 @@ func TestSkillReconcileReportsUnusableCustomDelegationLink(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		if err := os.Remove(ref); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(ref, guide, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	})
 	heading, _, _ := strings.Cut(string(guide), "\n")
 	for _, kind := range []string{"empty", "truncated", "directory"} {
 		var want string

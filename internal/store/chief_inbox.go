@@ -234,9 +234,11 @@ func (s *Store) ClaimChiefInbox(id, batch string, inactive InactiveInboxEvents) 
 			}
 			if owner, ok := f.Withheld[source]; ok {
 				if owner.ChiefID == id && owner.AdoptionID == item.AdoptionID {
+					// A claimed permission can still be answered and pruned before settlement.
 					item.PriorDraftWithheld = true
+				} else {
+					delete(f.Withheld, source)
 				}
-				delete(f.Withheld, source)
 			}
 			item.State = "processing"
 			item.BatchID = batch
@@ -275,6 +277,10 @@ func (s *Store) RecordChiefInboxResult(batch, text string, notify bool, inactive
 			}
 			f.Withheld[source.AgentID] = inboxOwner{source.ChiefID, source.AdoptionID}
 			publish = false
+		} else if source.PriorDraftWithheld && !source.Invalidated {
+			// Consume the notice atomically with the result, including a deliberate
+			// silent result. Uncertain external delivery has its own receipt.
+			delete(f.Withheld, source.AgentID)
 		}
 		digest := fmt.Sprintf("%x", sha256.Sum256([]byte(text)))
 		for i, item := range f.Items {
