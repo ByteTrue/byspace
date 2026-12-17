@@ -85,12 +85,6 @@ func EnsureWorkspace(workspaceDir string) (bool, error) {
 				return false, err
 			}
 		}
-		if path == filepath.Join(workspaceDir, "memory", "MEMORY.md") {
-			if err := upgradeBundledTemplate(path, "templates/memory/MEMORY.md"); err != nil {
-				return false, err
-			}
-			continue
-		}
 		if err := repairObsoleteWorkspaceReferences(path); err != nil {
 			return false, err
 		}
@@ -160,8 +154,6 @@ func upgradeBundledTemplate(target, templatePath string) error {
 	switch templatePath {
 	case "templates/skills/session-history/SKILL.md": // 2f10bd79
 		original = "2b23a689edcf63e4f167d8b105321f54def20aa6d113206dc6f41b0b786f7455"
-	case "templates/memory/MEMORY.md": // 861bf53d
-		original = "6ac9162cdbfebdf3e5595e129de2f558d96dcbed1b24666d875dcf72b679d7ae"
 	case "templates/skills/memory/SKILL.md": // 861bf53d
 		original = "74b5a28337477e9ca711118ad53e13be3a0288f66757a5a2c04ed83cbb859f4e"
 	default:
@@ -321,7 +313,7 @@ func buildContextRegion(workspaceDir string) (string, error) {
 		parts = append(parts, "Customized profiles ("+strings.Join(legacy, ", ")+") take precedence over defaults for the facts they cover. Correct those facts in place in the same file, without copying them to another profile or memory.")
 	}
 	parts = append(parts, bundledSection("agent/tool_contract.md"))
-	if memory := readTrimmed(filepath.Join(workspaceDir, "memory", "MEMORY.md")); memory != "" && !isTemplateContent(memory, "memory/MEMORY.md") {
+	if memory := residentMemory(workspaceDir); memory != "" {
 		parts = append(parts, memory)
 	}
 	if summary := workspaceSkillsSummary(workspaceDir); summary != "" {
@@ -332,6 +324,22 @@ func buildContextRegion(workspaceDir string) (string, error) {
 		parts = append(parts, skillsSection)
 	}
 	return strings.Join(parts, contextSectionSeparator), nil
+}
+
+// Only replace the former built-in preamble in the generated context. Writing
+// the tracked index during bootstrap would make a clean Dream restore fail.
+func residentMemory(workspaceDir string) string {
+	const name = "memory/MEMORY.md"
+	const oldHeader = "# Long-term Memory\n\nThis index is automatically updated by BySpace Chief. Keep one entry per lasting conclusion. Leave one-time exceptions in the daily notes."
+	content := strings.ReplaceAll(readTrimmed(filepath.Join(workspaceDir, "memory", "MEMORY.md")), "\r\n", "\n")
+	if body, ok := strings.CutPrefix(content, oldHeader); ok && (body == "" || strings.HasPrefix(body, "\n")) {
+		current, _, _ := strings.Cut(MustReadEmbeddedTemplate(name), "\n\n## Facts")
+		content = current + body
+	}
+	if isTemplateContent(content, name) {
+		return ""
+	}
+	return content
 }
 
 // renderAgentTemplate renders an embedded agent template. A broken bundled template is a defect, so

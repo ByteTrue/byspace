@@ -110,18 +110,16 @@ func TestEnsureWorkspaceRepairsObsoleteCommandsWithoutOverwritingCustomization(t
 	}
 }
 
+const previousLongTermIndex = "# Long-term Memory\n\nThis index is automatically updated by BySpace Chief. Keep one entry per lasting conclusion. Leave one-time exceptions in the daily notes.\n\n## Facts\n\n## Preferences\n\n## Standing agreements\n\n## Details\n\nLink to [the wiki](wiki/index.md) when a topic needs its own page.\n"
+
 func TestChiefReopensPreviousLongTermIndex(t *testing.T) {
-	const before = "# Long-term Memory\n\nThis index is automatically updated by BySpace Chief. Keep one entry per lasting conclusion. Leave one-time exceptions in the daily notes.\n\n## Facts\n\n## Preferences\n\n## Standing agreements\n\n## Details\n\nLink to [the wiki](wiki/index.md) when a topic needs its own page.\n"
 	const index = "memory/MEMORY.md"
-	for _, tc := range []struct {
-		name    string
-		content string
-		custom  bool
-	}{
-		{"unchanged", before, false},
-		{"Windows", strings.ReplaceAll(before, "\n", "\r\n"), false},
-		{"personal", before + "\nReview releases on Fridays.\n", true},
-		{"whitespace edit", before + " ", true},
+	for _, tc := range []struct{ name, content, expected string }{
+		{"unchanged", previousLongTermIndex, ""},
+		{"Windows", strings.ReplaceAll(previousLongTermIndex, "\n", "\r\n"), ""},
+		{"personal", previousLongTermIndex + "\nReview releases on Fridays.\n", "Review releases on Fridays."},
+		{"custom text", "My policy: Leave one-time exceptions in the daily notes.", "My policy: Leave one-time exceptions in the daily notes."},
+		{"whitespace edit", previousLongTermIndex + " ", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ws := t.TempDir()
@@ -135,16 +133,46 @@ func TestChiefReopensPreviousLongTermIndex(t *testing.T) {
 			if changed, err := EnsureWorkspace(ws); err != nil || changed {
 				t.Fatalf("second initialization: %v %v", changed, err)
 			}
-			stored := readWorkspaceFile(t, ws, index)
 			region := readContextRegion(t, ws)
-			if tc.custom {
-				if stored != tc.content || !strings.Contains(region, strings.TrimSpace(tc.content)) {
-					t.Fatal("lost customized memory")
-				}
-			} else if strings.Contains(stored, "daily notes") || strings.Contains(region, "# Long-term Memory") {
-				t.Fatal("obsolete template instructions survived upgrade")
+			if readWorkspaceFile(t, ws, index) != tc.content {
+				t.Error("changed stored memory during upgrade")
+			}
+			if tc.expected == "" && strings.Contains(region, "# Long-term Memory") {
+				t.Error("empty legacy template became resident")
+			}
+			if tc.expected != "" && strings.Count(region, tc.expected) != 1 {
+				t.Error("missing or duplicated user instructions")
+			}
+			if tc.name != "custom text" && strings.Contains(region, "Leave one-time exceptions in the daily notes.") {
+				t.Error("generated context revives retired Daily guidance")
 			}
 		})
+	}
+}
+
+func TestChiefCanUndoDreamImmediatelyAfterUpgrade(t *testing.T) {
+	ws := t.TempDir()
+	if _, err := EnsureWorkspace(ws); err != nil {
+		t.Fatal(err)
+	}
+	writeWorkspaceFile(t, ws, "memory/MEMORY.md", previousLongTermIndex)
+	writeWorkspaceFile(t, ws, "USER.md", "My original preference.\n")
+	if _, _, err := CommitMemory(ws, "save prior workspace"); err != nil {
+		t.Fatal(err)
+	}
+	writeWorkspaceFile(t, ws, "USER.md", "My revised preference.\n")
+	sha, changed, err := CommitMemory(ws, "dream: update preference")
+	if err != nil || !changed {
+		t.Fatalf("save dream: %v %v", changed, err)
+	}
+	if _, err := EnsureWorkspace(ws); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := RevertDreamCommit(ws, sha); err != nil {
+		t.Fatalf("upgrade blocked restore: %v", err)
+	}
+	if readWorkspaceFile(t, ws, "USER.md") != "My original preference.\n" || readWorkspaceFile(t, ws, "memory/MEMORY.md") != previousLongTermIndex {
+		t.Fatal("restoring Dream changed the wrong memory")
 	}
 }
 
