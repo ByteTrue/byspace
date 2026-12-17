@@ -434,38 +434,107 @@ func TestSyncWorkspaceContextKeepsContentOutsideTheRegion(t *testing.T) {
 	}
 }
 
-func TestChiefDevelopmentDelegationOnWorkspaceUpgrade(t *testing.T) {
+func TestChiefWorkspaceDelegation(t *testing.T) {
 	ws := t.TempDir()
-	if err := os.WriteFile(filepath.Join(ws, "AGENTS.md"), []byte("Keep my instructions.\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
 	if _, err := EnsureWorkspace(ws); err != nil {
 		t.Fatal(err)
 	}
 	region := readContextRegion(t, ws)
-	if !strings.Contains(region, "`byspace run") || !strings.Contains(region, "**delegate-development**") {
-		t.Fatal("existing Chief workspace lacks a managed development route")
+	const reference = "references/delegation.md"
+	if strings.Count(region, reference) != 1 || strings.Contains(region, "delegate-development") {
+		t.Fatal("expected one direct Chief workspace delegation route")
 	}
-	path := filepath.Join(ws, ".agents", "skills", "delegate-development", "SKILL.md")
-	skill, err := os.ReadFile(path)
+	source, err := os.ReadFile(filepath.Join("..", "server", "skills", "byspace", reference))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(region, "delegation inbox") || !strings.Contains(string(skill), "byspace chief inbox --json") || !strings.Contains(string(skill), "session-history") {
-		t.Fatal("Chief needs the review route from the inbox to the original request after compaction")
+	if got, err := os.ReadFile(filepath.Join(ws, reference)); err != nil || string(got) != string(source) {
+		t.Fatalf("workspace lacks the shipped BySpace delegation reference: %v", err)
 	}
-	if !strings.Contains(region, "Never run project checks yourself") || !strings.Contains(string(skill), "Never run project checks yourself") {
-		t.Fatal("both the standing instructions and the review workflow must leave project checks to the Worker")
+	for _, rule := range []string{"Never run project checks yourself", "byspace chief inbox --json", "session-history", "byspace chief adopt", "launch receipt"} {
+		if !strings.Contains(region, rule) {
+			t.Errorf("missing Chief-specific guidance: %s", rule)
+		}
 	}
-	custom := string(skill) + "\nUse our team checklist.\n"
-	if err := os.WriteFile(path, []byte(custom), 0600); err != nil {
+}
+
+func TestChiefWorkspaceDelegationUpgrade(t *testing.T) {
+	stock := readWorkspaceFile(t, "testdata", "delegate-development-861bf53d.md")
+	const legacy = ".agents/skills/delegate-development/SKILL.md"
+	for _, tc := range []struct {
+		name, content, route string
+	}{
+		{"stock", strings.ReplaceAll(stock, "\n", "\r\n"), "references/delegation.md"},
+		{"custom", stock + "\nUse our team checklist.\n", legacy},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ws := t.TempDir()
+			path := filepath.Join(ws, legacy)
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte(tc.content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			writeWorkspaceFile(t, ws, "AGENTS.md", "Keep my instructions.\n")
+			if _, err := EnsureWorkspace(ws); err != nil {
+				t.Fatal(err)
+			}
+			if changed, err := EnsureWorkspace(ws); err != nil || changed {
+				t.Fatalf("reopening changed the context: %v, %v", changed, err)
+			}
+			region := readContextRegion(t, ws)
+			if strings.Count(region, tc.route) != 1 || !strings.Contains(readAgentsFile(t, ws), "Keep my instructions.") {
+				t.Fatalf("expected route %s and original user instructions", tc.route)
+			}
+			got := readWorkspaceFile(t, ws, legacy)
+			if tc.route == legacy {
+				if got != tc.content || strings.Contains(region, "references/delegation.md") {
+					t.Fatal("custom delegation must take precedence and stay untouched")
+				}
+			} else if strings.Contains(got, "byspace run") || strings.Contains(region, "delegate-development") {
+				t.Fatal("old stock still advertises a competing workflow")
+			}
+			if info, err := os.Stat(path); err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0o600) {
+				t.Fatalf("lost skill or changed permissions: %v, %v", info, err)
+			}
+		})
+	}
+}
+
+func TestChiefWorkspaceDelegationConflict(t *testing.T) {
+	ws := t.TempDir()
+	const ref = "references/delegation.md"
+	const legacy = ".agents/skills/delegate-development/SKILL.md"
+	for _, file := range []string{ref, legacy} {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(ws, file)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeWorkspaceFile(t, ws, ref, "Unrelated user notes")
+	writeWorkspaceFile(t, ws, legacy, readWorkspaceFile(t, "testdata", "delegate-development-861bf53d.md"))
+	writeWorkspaceFile(t, ws, "USER.md", "Call me June.")
+	if _, err := EnsureWorkspace(ws); err != nil {
 		t.Fatal(err)
 	}
-	if changed, err := EnsureWorkspace(ws); err != nil || changed {
-		t.Fatalf("reopening changed the context: changed=%v err=%v", changed, err)
+	region := readContextRegion(t, ws)
+	if !strings.Contains(region, "delegation is unavailable") || strings.Contains(region, ref) || strings.Contains(region, legacy) || !strings.Contains(region, "Call me June.") {
+		t.Fatal("expected explicit unavailability and working personal context")
 	}
-	if got, err := os.ReadFile(path); err != nil || string(got) != custom || !strings.Contains(readAgentsFile(t, ws), "Keep my instructions.") {
-		t.Fatalf("lost custom delegation guidance on reopen: %v", err)
+	writeWorkspaceFile(t, ws, legacy, "---\nname: delegate-development\n---\n")
+	if _, err := SyncWorkspaceContext(ws); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(readContextRegion(t, ws), "delegation is unavailable") {
+		t.Fatal("empty skill metadata cannot replace missing instructions")
+	}
+	writeWorkspaceFile(t, ws, legacy, "Use my team checklist.")
+	if _, err := EnsureWorkspace(ws); err != nil {
+		t.Fatal(err)
+	}
+	region = readContextRegion(t, ws)
+	if !strings.Contains(region, legacy) || strings.Contains(region, ref) || readWorkspaceFile(t, ws, ref) != "Unrelated user notes" {
+		t.Fatal("custom skill should work despite a conflicting reference")
 	}
 }
 

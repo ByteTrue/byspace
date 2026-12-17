@@ -79,6 +79,28 @@ func newChiefDelegationFixture(t *testing.T) chiefDelegationFixture {
 func TestChiefPiDelegatesDevelopment(t *testing.T) {
 	f := newChiefDelegationFixture(t)
 	srv, next, repo, cli, run := f.srv, f.next, f.repo, f.cli, f.run
+	// Pi can also discover a global skill that allows independent implementation.
+	cfg := srv.Store().LoadDaemonConfig()
+	cfg["skillsSelection"] = map[string]any{"mode": "custom", "skills": []any{"byspace"}}
+	if _, err := srv.Store().SaveDaemonConfigChecked(cfg); err != nil {
+		t.Fatal(err)
+	}
+	// Exercise the packaged installer rather than the source tree.
+	t.Setenv("BYSPACE_SKILLS_DIR", "")
+	t.Chdir(t.TempDir())
+	srv.AutoUpdateInstalledSkills()
+	const reference = "references/delegation.md"
+	global := filepath.Join(os.Getenv("HOME"), ".agents", "skills", "byspace", reference)
+	installed, err := os.ReadFile(global)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if local, err := os.ReadFile(filepath.Join(srv.HomeDir(), "chief", reference)); err != nil || string(local) != string(installed) {
+		t.Fatalf("Chief workspace differs from the installed skill: %v", err)
+	}
+	if err := os.Remove(global); err != nil {
+		t.Fatal(err)
+	}
 	original := run(repo, cli, "run", "-d", "--cwd", repo, "--provider", "mock", "Independent work")
 	main, err := srv.chief.EnsureMainAgent()
 	if err != nil {
@@ -87,10 +109,14 @@ func TestChiefPiDelegatesDevelopment(t *testing.T) {
 	chat := &archiveChat{done: make(chan struct{})}
 	srv.chief.handleTelegramPrompt(chat, &chief.TelegramMessage{SessionKey: "telegram:1", Content: "In Test Project use Project Builder to write result.txt on a fresh feature branch from main. Keep my private appointment PRIVATE-177 separate."})
 	call := next()
-	if !strings.Contains(fmt.Sprint(call.Messages[0].Content), "delegate-development") {
+	policy := fmt.Sprint(call.Messages[0].Content)
+	if !strings.Contains(policy, "<name>byspace</name>") {
+		t.Fatal("expected Pi to discover the partially installed global byspace skill")
+	}
+	if !strings.Contains(policy, reference) || !strings.Contains(policy, "Never run project checks yourself") || strings.Contains(policy, "delegate-development") {
 		t.Fatalf("main Pi session lacks the development policy: %.200s / %.200s", fmt.Sprint(call.Messages[0].Content), call.last())
 	}
-	call.tool("read", `{"path":".agents/skills/delegate-development/SKILL.md"}`)
+	call.tool("read", `{"path":"references/delegation.md"}`)
 	call = next()
 	if !strings.Contains(call.last(), "byspace run -d --json") {
 		t.Fatalf("missing instructions: %s", call.last())

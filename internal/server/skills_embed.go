@@ -8,7 +8,7 @@ import (
 	"sync"
 )
 
-//go:embed all:skills
+//go:embed all:skills/byspace*
 var bundledSkillsFS embed.FS
 
 var (

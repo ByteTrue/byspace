@@ -183,6 +183,29 @@ func TestChiefStatusCLI(t *testing.T) {
 	}
 }
 
+func TestChiefOfflineDelegation(t *testing.T) {
+	const ref = "references/delegation.md"
+	want, err := os.ReadFile(filepath.Join("..", "server", "skills", "byspace", ref))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, cmd := range []string{"cron list", "heartbeat status", "dream status", "memory sync"} {
+		t.Run(cmd, func(t *testing.T) {
+			home := t.TempDir()
+			code, _, stderr := runChiefCLI(t, append(strings.Fields(cmd), "--home", home)...)
+			if code != 0 {
+				t.Fatalf("offline %s: %s", cmd, stderr)
+			}
+			if data, err := os.ReadFile(filepath.Join(home, "chief", ref)); err != nil || string(data) != string(want) {
+				t.Fatalf("missing or stale local reference: %v", err)
+			}
+			if data, err := os.ReadFile(filepath.Join(home, "chief", "AGENTS.md")); err != nil || !strings.Contains(string(data), ref) {
+				t.Fatalf("missing workspace route: %v", err)
+			}
+		})
+	}
+}
+
 func TestChiefCronAndMemoryCLI(t *testing.T) {
 	tmpHome := t.TempDir()
 	code, stdout, stderr := runChiefCLI(t, "cron", "add", "--home", tmpHome, "--after", "15m", "--prompt", "Drink water", "--desc", "Hydrate")
