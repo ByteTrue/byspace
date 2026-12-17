@@ -77,12 +77,19 @@ func TestFinishNotificationUsesSystemEnvelope(t *testing.T) {
 
 func installNotificationParent(t *testing.T, srv *Server, features map[string]any) *providers.MockSession {
 	t.Helper()
-	parent := store.AgentRecord{ID: "parent", Provider: "mock", Cwd: t.TempDir(), LastStatus: "idle"}
+	cwd := t.TempDir()
+	session := providers.StartMockSession(providers.MockLaunchOptions{Cwd: cwd, Model: "e2e-fast-stream", FeatureValues: features})
+	registerNotificationParent(t, srv, cwd, session)
+	return session
+}
+
+func registerNotificationParent(t *testing.T, srv *Server, cwd string, session providers.ManagedSession) {
+	t.Helper()
+	parent := store.AgentRecord{ID: "parent", Provider: "mock", Cwd: cwd, LastStatus: "idle"}
 	child := store.AgentRecord{ID: "worker", Cwd: parent.Cwd, ParentAgentID: &parent.ID}
 	if err := srv.store.UpsertAgent(child); err != nil {
 		t.Fatal(err)
 	}
-	session := providers.StartMockSession(providers.MockLaunchOptions{Cwd: parent.Cwd, Model: "e2e-fast-stream", FeatureValues: features})
 	idleTestRegister(t, srv, parent, session)
 	t.Cleanup(func() {
 		srv.mu.Lock()
@@ -90,7 +97,6 @@ func installNotificationParent(t *testing.T, srv *Server, features map[string]an
 		srv.mu.Unlock()
 		_ = session.Close()
 	})
-	return session
 }
 
 func deferWorkerResult(t *testing.T, srv *Server) <-chan struct{} {
@@ -127,10 +133,29 @@ func TestFinishNotificationWaitsForParentTurn(t *testing.T) {
 	})
 }
 
+// Some providers surface a pending approval while reporting no active turn.
+type idleApprovalSession struct{ *providers.MockSession }
+
+func (s *idleApprovalSession) ActiveTurn() (string, string) {
+	if len(s.PendingPermissions()) != 0 {
+		return "", ""
+	}
+	return s.MockSession.ActiveTurn()
+}
+
+func (s *idleApprovalSession) Status() string {
+	if len(s.PendingPermissions()) != 0 {
+		return "idle"
+	}
+	return s.MockSession.Status()
+}
+
 func TestFinishNotificationWaitsForApprovalEvenWithoutActiveTurn(t *testing.T) {
 	srv := newIsolatedTestServer(t, t.TempDir())
 	synctest.Test(t, func(t *testing.T) {
-		parent := installNotificationParent(t, srv, nil)
+		cwd := t.TempDir()
+		parent := &idleApprovalSession{providers.StartMockSession(providers.MockLaunchOptions{Cwd: cwd, Model: "e2e-fast-stream"})}
+		registerNotificationParent(t, srv, cwd, parent)
 		if err := parent.Prompt(t.Context(), "emit synthetic plan approval", nil); err != nil {
 			t.Fatal(err)
 		}

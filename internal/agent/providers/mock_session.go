@@ -493,9 +493,8 @@ func (s *MockSession) RespondToPermission(requestID string, resp map[string]any)
 	}
 	s.pendingPermissions = remaining
 	turnID := s.activeTurnID
-	s.mu.Unlock()
-
 	if answered == nil || turnID == "" {
+		s.mu.Unlock()
 		return nil
 	}
 	// The request owned the turn: a plan approval or a question set parks it until answered, so
@@ -506,7 +505,7 @@ func (s *MockSession) RespondToPermission(requestID string, resp map[string]any)
 	if kind == "question" {
 		reply = "Synthetic questions resolved"
 	}
-	s.completeTurn(turnID, reply, nil)
+	s.completeTurnLocked(turnID, reply, nil)
 	return nil
 }
 
@@ -1206,10 +1205,19 @@ func buildSyntheticCustomMessageContent() string {
 // completeTurn ends the turn and reports it, carrying the usage the turn accumulated.
 func (s *MockSession) completeTurn(turnID, fullText string, usage *sdk.AgentUsage) {
 	s.mu.Lock()
+	s.completeTurnLocked(turnID, fullText, usage)
+}
+
+// completeTurnLocked consumes the lock. Only the owner can publish a result;
+// release the lock before calling listeners, which may start another turn.
+func (s *MockSession) completeTurnLocked(turnID, fullText string, usage *sdk.AgentUsage) {
+	if !s.endTurnLocked(turnID) {
+		s.mu.Unlock()
+		return
+	}
 	token := s.turnToken
 	s.lastAssistantText = fullText
 	s.mu.Unlock()
-	s.endTurn(turnID)
 	event := map[string]any{
 		"type":   "byspace_turn_completed",
 		"turnId": turnID,

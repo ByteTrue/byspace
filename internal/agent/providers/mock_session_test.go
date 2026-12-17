@@ -68,6 +68,38 @@ func TestMockDirectivesProduceTheirShapes(t *testing.T) {
 	}
 }
 
+// Cancel from the last timeline callback, just before the script reports completion.
+func TestMockCancellationWinsOverLateCompletion(t *testing.T) {
+	session, events := newTestMockSession(t, "e2e-fast-stream")
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	session.OnEvent(func(event map[string]any) {
+		if event["type"] == "byspace_stream_timeline" && contains(timelineTypes(session), "notification") {
+			if err := session.Abort(ctx); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+	if err := session.Prompt(ctx, "emit synthetic notification", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := session.WaitForFinish(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var canceled, completed int
+	for _, event := range *events {
+		switch event["type"] {
+		case "byspace_turn_canceled":
+			canceled++
+		case "byspace_turn_completed":
+			completed++
+		}
+	}
+	if canceled != 1 || completed != 0 || session.LastAssistantText() != "" {
+		t.Fatalf("canceled=%d completed=%d last=%q", canceled, completed, session.LastAssistantText())
+	}
+}
+
 // A scripted failure is a turn outcome, not a rejected prompt: the run is accepted, the failure
 // arrives as turn_failed, and the session has to be idle afterwards. A provider that fails and
 // stays "running" spins the UI forever, and a client told accepted=false never learns the turn ran.
