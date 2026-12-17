@@ -7,6 +7,7 @@ import { Button } from "@/ui/button";
 import { Spinner } from "@/ui/spinner";
 import { Switch } from "@/ui/switch";
 import { SettingsSection } from "@/components/settings/headings/settings-section";
+import { DaemonRpcError } from "@/daemon/daemon-connection";
 import { confirmDialog } from "@/utils/confirm-dialog";
 import type {
   AgentSkillSelection as SkillSelection,
@@ -137,8 +138,13 @@ export function SkillSelectionSheet({
           }
         }
         onClose();
-      } catch {
-        setSaveError(t("settings.host.skills.saveFailed"));
+      } catch (error) {
+        const detail =
+          error instanceof DaemonRpcError && error.code === "skills_save_failed"
+            ? error.detail.trim()
+            : "";
+        const message = t("settings.host.skills.saveFailed");
+        setSaveError(detail ? `${message} ${detail}` : message);
       }
     })();
   }, [draft, draftTargets, onClose, onSave, t]);
@@ -158,7 +164,7 @@ export function SkillSelectionSheet({
     () => (
       <div className="flex flex-1 flex-row items-center justify-end gap-2">
         {saveError ? (
-          <p className="mr-auto text-sm text-destructive" role="alert">
+          <p className="mr-auto min-w-0 wrap-anywhere text-sm text-destructive" role="alert">
             {saveError}
           </p>
         ) : null}
