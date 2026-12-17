@@ -14,19 +14,10 @@ const (
 	endMarker   = "<!-- BYCHIEF:CONTEXT:END -->"
 )
 
-func readAgentsFile(t *testing.T, workspaceDir string) string {
-	t.Helper()
-	raw, err := os.ReadFile(filepath.Join(workspaceDir, "AGENTS.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(raw)
-}
-
 // readContextRegion returns the text between the region markers in the workspace's AGENTS.md.
 func readContextRegion(t *testing.T, workspaceDir string) string {
 	t.Helper()
-	agents := readAgentsFile(t, workspaceDir)
+	agents := readWorkspaceFile(t, workspaceDir, "AGENTS.md")
 	start := strings.Index(agents, startMarker)
 	end := strings.Index(agents, endMarker)
 	if start < 0 || end < start {
@@ -105,7 +96,7 @@ func TestChiefUpgradesOnlyPristineMemorySkill(t *testing.T) {
 	}
 	const path = ".agents/skills/memory/SKILL.md"
 	current := readWorkspaceFile(t, ws, path)
-	old := readWorkspaceFile(t, "testdata", "memory-861bf53d.md")
+	old := strings.ReplaceAll(readWorkspaceFile(t, "testdata", "memory-861bf53d.md"), "\r\n", "\n")
 	custom := old + "\nUse my project index. Run `bychief memory sync` after edits.\n"
 	for _, tc := range []struct{ before, want string }{
 		{old, current},
@@ -140,7 +131,7 @@ func TestChiefKeepsLegacyProfileCorrectionsInPlace(t *testing.T) {
 	if changed, err := EnsureWorkspace(ws); err != nil || changed {
 		t.Fatalf("reopening after correction: changed=%v err=%v", changed, err)
 	}
-	if !strings.HasPrefix(readAgentsFile(t, ws), handwritten) {
+	if !strings.HasPrefix(readWorkspaceFile(t, ws, "AGENTS.md"), handwritten) {
 		t.Error("bootstrap rewrote the user's instructions")
 	}
 	region := readContextRegion(t, ws)
@@ -400,12 +391,29 @@ func TestSyncWorkspaceContextFollowsTheUserProfile(t *testing.T) {
 	}
 }
 
+func TestSyncWorkspaceContextKeepsPrivateInstructionsPrivate(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires POSIX file permissions")
+	}
+	ws := t.TempDir()
+	path := filepath.Join(ws, "AGENTS.md")
+	if err := os.WriteFile(path, []byte("Private instructions.\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if changed, err := SyncWorkspaceContext(ws); err != nil || !changed {
+		t.Fatalf("sync: changed=%v err=%v", changed, err)
+	}
+	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("private AGENTS.md permissions changed: %v, %v", info, err)
+	}
+}
+
 func TestSyncWorkspaceContextKeepsContentOutsideTheRegion(t *testing.T) {
 	workspaceDir := t.TempDir()
 	if _, err := EnsureWorkspace(workspaceDir); err != nil {
 		t.Fatalf("EnsureWorkspace failed: %v", err)
 	}
-	agents := readAgentsFile(t, workspaceDir)
+	agents := readWorkspaceFile(t, workspaceDir, "AGENTS.md")
 	start := strings.Index(agents, startMarker)
 	end := strings.Index(agents, endMarker) + len(endMarker)
 	note := "# Workspace Instructions\n\nRun the linter before committing.\n\n"
@@ -422,7 +430,7 @@ func TestSyncWorkspaceContextKeepsContentOutsideTheRegion(t *testing.T) {
 		t.Fatalf("SyncWorkspaceContext failed: %v", err)
 	}
 
-	updated := readAgentsFile(t, workspaceDir)
+	updated := readWorkspaceFile(t, workspaceDir, "AGENTS.md")
 	if !strings.Contains(updated[:strings.Index(updated, startMarker)], "Run the linter before committing.") {
 		t.Errorf("content above the region markers was lost:\n%s", updated)
 	}
@@ -459,7 +467,7 @@ func TestChiefWorkspaceDelegation(t *testing.T) {
 }
 
 func TestChiefWorkspaceDelegationUpgrade(t *testing.T) {
-	stock := readWorkspaceFile(t, "testdata", "delegate-development-861bf53d.md")
+	stock := strings.ReplaceAll(readWorkspaceFile(t, "testdata", "delegate-development-861bf53d.md"), "\r\n", "\n")
 	const legacy = ".agents/skills/delegate-development/SKILL.md"
 	for _, tc := range []struct {
 		name, content, route string
@@ -484,7 +492,7 @@ func TestChiefWorkspaceDelegationUpgrade(t *testing.T) {
 				t.Fatalf("reopening changed the context: %v, %v", changed, err)
 			}
 			region := readContextRegion(t, ws)
-			if strings.Count(region, tc.route) != 1 || !strings.Contains(readAgentsFile(t, ws), "Keep my instructions.") {
+			if strings.Count(region, tc.route) != 1 || !strings.Contains(readWorkspaceFile(t, ws, "AGENTS.md"), "Keep my instructions.") {
 				t.Fatalf("expected route %s and original user instructions", tc.route)
 			}
 			got := readWorkspaceFile(t, ws, legacy)
@@ -521,12 +529,18 @@ func TestChiefWorkspaceDelegationConflict(t *testing.T) {
 	if !strings.Contains(region, "delegation is unavailable") || strings.Contains(region, ref) || strings.Contains(region, legacy) || !strings.Contains(region, "Call me June.") {
 		t.Fatal("expected explicit unavailability and working personal context")
 	}
-	writeWorkspaceFile(t, ws, legacy, "---\nname: delegate-development\n---\n")
-	if _, err := SyncWorkspaceContext(ws); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(readContextRegion(t, ws), "delegation is unavailable") {
-		t.Fatal("empty skill metadata cannot replace missing instructions")
+	for _, invalid := range []string{
+		"---\nname: delegate-development\n---\n",
+		"\ufeff---\r\nname: delegate-development\r\ndescription: unfinished\r\n",
+		"---\nname: delegate-development\n---\n\x00",
+	} {
+		writeWorkspaceFile(t, ws, legacy, invalid)
+		if _, err := SyncWorkspaceContext(ws); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(readContextRegion(t, ws), "delegation is unavailable") {
+			t.Errorf("unusable skill advertised as a route: %q", invalid)
+		}
 	}
 	writeWorkspaceFile(t, ws, legacy, "Use my team checklist.")
 	if _, err := EnsureWorkspace(ws); err != nil {
@@ -669,7 +683,7 @@ func TestScratchpadNeverReachesTheContextRegion(t *testing.T) {
 		t.Fatalf("SyncWorkspaceContext failed: %v", err)
 	}
 
-	agents := readAgentsFile(t, workspaceDir)
+	agents := readWorkspaceFile(t, workspaceDir, "AGENTS.md")
 	if strings.Contains(agents, marker) {
 		t.Errorf("the scratchpad's notes reached AGENTS.md:\n%s", agents)
 	}

@@ -1,12 +1,12 @@
 package chief
 
 import (
-	"crypto/sha256"
 	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/ByteTrue/byspace/internal/server/skills"
 )
@@ -25,11 +25,7 @@ func ensureDelegationReference(ws string) {
 	path := filepath.Join(ws, legacyDelegation)
 	body, mode := readDelegationFile(path)
 	// Only retire exact shipped versions. A local edit is the user's preferred route.
-	switch fmt.Sprintf("%x", sha256.Sum256([]byte(body))) {
-	case "01568ce0fadde41e5f84ff25322c9ec4210eece04148ffcbc0f6bd59082b3896", // 551c3124
-		"6c9b65e5a4f6e7d3224da3d9cb9f974242814400e2f2b5d4c1c1ac9f912adfc6", // 6e06b769
-		"68649da1e449f3224a6bfcfefc3bb4200e62d2d08a609168d655fd9c7dc862e6", // 2c08eb32
-		"21070dad2e5852af81d538509479b53ace1d1302c3f99fbf8cff6acd9ce27550": // 32eae238
+	if wasBundled(legacyDelegation, body) {
 		if err := AtomicWriteFile(path, []byte(delegationRedirect), mode); err != nil {
 			slog.Warn("chief: could not upgrade delegation skill", "error", err)
 		}
@@ -45,18 +41,31 @@ func installDelegationReference(ws string) error {
 	if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
 		return fmt.Errorf("expected a directory at %s", dir)
 	}
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
-	if os.IsExist(err) {
-		return nil
+	if _, err := os.Lstat(path); !os.IsNotExist(err) {
+		return err
 	}
+	// Link only a completed file. Unlike Rename, Link leaves a competing
+	// install or a user's file created during the write untouched.
+	f, err := os.CreateTemp(dir, ".delegation-*")
 	if err != nil {
 		return err
 	}
+	defer os.Remove(f.Name())
 	if _, err := f.WriteString(skills.Delegation()); err != nil {
-		f.Close()
+		_ = f.Close()
 		return err
 	}
-	return f.Close()
+	if err := f.Chmod(0o644); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	if err := os.Link(f.Name(), path); err != nil && !os.IsExist(err) {
+		return err
+	}
+	return nil
 }
 
 func readDelegationFile(path string) (string, os.FileMode) {
@@ -71,21 +80,28 @@ func readDelegationFile(path string) (string, os.FileMode) {
 	if err != nil {
 		return "", 0
 	}
-	return strings.ReplaceAll(string(data), "\r\n", "\n"), info.Mode().Perm()
+	return normalizeLF(string(data)), info.Mode().Perm()
 }
 
 // Recheck on every context sync, including after a user edits or removes a file.
 func delegationRoute(ws string) string {
 	legacy, _ := readDelegationFile(filepath.Join(ws, legacyDelegation))
-	if strings.HasPrefix(legacy, "---\n") {
-		_, legacy, _ = strings.Cut(legacy, "\n---\n")
-	}
-	if strings.TrimSpace(legacy) != "" && legacy != delegationRedirect {
+	if hasDelegationInstructions(legacy) {
 		return legacyDelegation
 	}
 	ref, _ := readDelegationFile(filepath.Join(ws, delegationReference))
-	if ref != "" && ref == strings.ReplaceAll(skills.Delegation(), "\r\n", "\n") {
+	if ref != "" && ref == normalizeLF(skills.Delegation()) {
 		return delegationReference
 	}
 	return ""
+}
+
+func hasDelegationInstructions(body string) bool {
+	body = strings.TrimSpace(strings.TrimPrefix(body, "\ufeff"))
+	if strings.HasPrefix(body, "---\n") {
+		_, body, _ = strings.Cut(body, "\n---\n")
+		body = strings.TrimSpace(body)
+	}
+	return body != "" && body != "---" && body != strings.TrimSpace(delegationRedirect) &&
+		utf8.ValidString(body) && !strings.ContainsRune(body, 0)
 }

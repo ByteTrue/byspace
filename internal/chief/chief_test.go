@@ -72,41 +72,55 @@ func TestEnsureWorkspaceUsesBySpaceCommandsAndPaths(t *testing.T) {
 	}
 }
 
-func TestEnsureWorkspaceRepairsObsoleteCommandsWithoutOverwritingCustomization(t *testing.T) {
-	workspaceDir := t.TempDir()
-	if _, err := EnsureWorkspace(workspaceDir); err != nil {
+func TestEnsureWorkspaceKeepsHistoricalExamplesInUserFiles(t *testing.T) {
+	ws := t.TempDir()
+	if _, err := EnsureWorkspace(ws); err != nil {
 		t.Fatal(err)
 	}
+	const example = "\r\nOn the old host I ran `bychief gateway` and `bychief memory sync` in ~/.bychief/workspace/.agents.\r\n"
+	files := map[string]string{}
+	for _, path := range []string{
+		"USER.md", "SOUL.md", "HEARTBEAT.md", "memory/MEMORY.md", "memory/wiki/index.md",
+		".agents/skills/clawhub/SKILL.md", ".agents/skills/github/SKILL.md", ".agents/skills/skill-creator/SKILL.md",
+	} {
+		files[path] = readWorkspaceFile(t, ws, path) + example
+		writeWorkspaceFile(t, ws, path, files[path])
+	}
+	if _, err := EnsureWorkspace(ws); err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range files {
+		if readWorkspaceFile(t, ws, path) != want {
+			t.Errorf("reopening rewrote a historical example in %s", path)
+		}
+	}
+}
 
-	userPath := filepath.Join(workspaceDir, "USER.md")
-	customized := "# Custom profile\n\nKeep this paragraph. Run `bychief memory sync` after edits.\n"
-	if err := os.WriteFile(userPath, []byte(customized), 0o644); err != nil {
+func TestEnsureWorkspaceUpgradesPristineByChiefTemplates(t *testing.T) {
+	ws := t.TempDir()
+	if _, err := EnsureWorkspace(ws); err != nil {
 		t.Fatal(err)
 	}
-	clawhubPath := filepath.Join(workspaceDir, ".agents", "skills", "clawhub", "SKILL.md")
-	if err := os.WriteFile(clawhubPath, []byte("install --workdir ~/.bychief/workspace/.agents\n"), 0o644); err != nil {
+	// Reconstruct the installed 9df16408 skills with ByChief's absolute paths.
+	const clawhub = ".agents/skills/clawhub/SKILL.md"
+	const creator = ".agents/skills/skill-creator/SKILL.md"
+	original := strings.NewReplacer(
+		"BySpace Chief", "ByChief",
+		"--workdir .agents", "--workdir ~/.bychief/workspace/.agents",
+		"into `.agents/skills/`", "into `~/.bychief/workspace/.agents/skills/`",
+		"--path .agents/skills", "--path ~/.bychief/workspace/.agents/skills",
+	)
+	for _, path := range []string{clawhub, creator} {
+		writeWorkspaceFile(t, ws, path, original.Replace(readWorkspaceFile(t, ws, path)))
+	}
+	writeWorkspaceFile(t, ws, "HEARTBEAT.md", "# Heartbeat Tasks\n\nThis file is checked periodically by your ByChief agent. When `bychief gateway` runs with heartbeat enabled, it periodically checks this file and executes any active tasks below.\n\nAdd tasks below that you want the agent to work on periodically. If this section has no active tasks, the agent will skip the heartbeat check.\n\n## Active Tasks\n\n<!-- Add your periodic tasks below this line -->\n\n## Completed\n\n<!-- Move completed tasks here or delete them -->\n")
+	if _, err := EnsureWorkspace(ws); err != nil {
 		t.Fatal(err)
 	}
-
-	if _, err := EnsureWorkspace(workspaceDir); err != nil {
-		t.Fatal(err)
-	}
-	userRaw, err := os.ReadFile(userPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(userRaw), "Keep this paragraph") {
-		t.Fatal("EnsureWorkspace overwrote user customization")
-	}
-	if strings.Contains(string(userRaw), "bychief memory sync") || !strings.Contains(string(userRaw), "byspace chief memory sync") {
-		t.Fatalf("EnsureWorkspace did not repair the memory command: %s", userRaw)
-	}
-	clawhubRaw, err := os.ReadFile(clawhubPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(clawhubRaw), "~/.bychief") || !strings.Contains(string(clawhubRaw), "--workdir .agents") {
-		t.Fatalf("EnsureWorkspace did not repair the skill path: %s", clawhubRaw)
+	for _, path := range []string{clawhub, creator, "HEARTBEAT.md"} {
+		if strings.Contains(readWorkspaceFile(t, ws, path), "bychief") {
+			t.Errorf("obsolete ByChief instructions remain in %s", path)
+		}
 	}
 }
 
@@ -207,20 +221,13 @@ func TestEnsureWorkspaceUpgradesOnlyBundledSessionHistory(t *testing.T) {
 	}
 	check(t, "My custom instructions", "My custom instructions")
 	t.Run("standing rule guidance", func(t *testing.T) {
-		previous, err := os.ReadFile("testdata/session-history-861bf53d.md")
-		if err != nil {
-			t.Fatal(err)
-		}
-		check(t, string(previous), current)
-		custom := string(previous) + "\nMy own example.\n"
+		previous := readWorkspaceFile(t, "testdata", "session-history-861bf53d.md")
+		check(t, previous, current)
+		custom := previous + "\nMy own example.\n"
 		check(t, custom, custom)
 	})
 	t.Run("previous bundle", func(t *testing.T) {
-		raw, err := os.ReadFile("testdata/session-history-2f10bd79.md")
-		if err != nil {
-			t.Fatal(err)
-		}
-		old := strings.ReplaceAll(string(raw), "\r\n", "\n")
+		old := strings.ReplaceAll(readWorkspaceFile(t, "testdata", "session-history-2f10bd79.md"), "\r\n", "\n")
 		check(t, old, current)
 		check(t, strings.ReplaceAll(old, "\n", "\r\n"), current)
 		check(t, old+" ", old+" ")
