@@ -12,11 +12,11 @@ Transfer the current task — context, decisions, failed attempts, constraints �
 
 ## Prerequisites
 
-Read the **byspace** skill. The host's agent profiles and their notes live in `$BYSPACE_HOME/config.json` under `agentProfiles`; read them before choosing the receiving agent. Do not launch anything until you have read them.
+Read the **byspace** skill and run `byspace agent profile ls --json` before choosing.
 
 ## Parsing arguments
 
-1. **Agent profile** — explicit profile name first; otherwise choose the profile whose `notes` best match the work. Materialize it into `byspace run` (`--provider`, `--mode`, `--thinking`, `--features`). If no profile fits, pick from `byspace provider models` and say that you fell back.
+1. **Agent profile** — use the explicit name first, otherwise choose the profile whose `notes` best match the work. Launch with `byspace run --profile "<id>" "<prompt>"`. Ask if the target is unclear.
 2. **Isolation** — "in a worktree" / "worktree" → create a workspace with `isolation: "worktree"`, using a short branch name derived from the task.
 3. **Task description** — anything else the user said.
 

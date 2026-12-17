@@ -1,0 +1,113 @@
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"strings"
+	"time"
+
+	"github.com/ByteTrue/byspace/internal/server"
+	"github.com/coder/websocket"
+)
+
+// A repeated selection must not silently replace an earlier one, including --profile.
+func launchFlag(fs *flag.FlagSet, name, usage string) *string {
+	var value string
+	fs.Func(name, usage, func(text string) error {
+		if value != "" {
+			return fmt.Errorf("--%s may only be set once", name)
+		}
+		value = strings.TrimSpace(text)
+		if value == "" {
+			return fmt.Errorf("--%s cannot be empty", name)
+		}
+		return nil
+	})
+	return &value
+}
+
+func loadAgentProfiles(ctx context.Context, ws *websocket.Conn, target string) ([]server.AgentProfileSummary, error) {
+	if err := sendSessionReq(ctx, ws, map[string]any{"type": "agent.profile.list.request", "requestId": "cli_agent_profiles", "target": target}); err != nil {
+		return nil, err
+	}
+	resp, err := waitSessionResp(ctx, ws, "agent.profile.list.response", "")
+	if err != nil {
+		return nil, err
+	}
+	if msg, _ := resp["error"].(string); msg != "" {
+		return nil, errors.New(msg)
+	}
+	data, err := json.Marshal(resp["profiles"])
+	if err != nil {
+		return nil, err
+	}
+	var profiles []server.AgentProfileSummary
+	if err := json.Unmarshal(data, &profiles); err != nil {
+		return nil, err
+	}
+	return profiles, nil
+}
+
+const agentProfileUsage = `byspace agent profile ls [--addr host:port] [--json]
+  byspace agent profile show [--addr host:port] [--json] <id-or-name>
+  byspace run --profile <id-or-name> <prompt>
+  byspace run --provider <provider>/<model> <prompt>
+  byspace run --provider <provider> --model <model> <prompt>`
+
+func runAgentProfile(args []string, stdout io.Writer) error {
+	if len(args) > 0 && (args[0] == "--help" || args[0] == "-h" || args[0] == "help") {
+		fmt.Fprintln(stdout, agentProfileUsage)
+		return nil
+	}
+	if len(args) == 0 || (args[0] != "ls" && args[0] != "list" && args[0] != "show") {
+		return errors.New("usage: byspace agent profile ls [--json] | show [--json] <id-or-name>")
+	}
+	fs := flag.NewFlagSet("agent profile", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	addr := fs.String("addr", "", "daemon address")
+	asJSON := fs.Bool("json", false, "print JSON")
+	if err := fs.Parse(args[1:]); errors.Is(err, flag.ErrHelp) {
+		fmt.Fprintln(stdout, agentProfileUsage)
+		return nil
+	} else if err != nil {
+		return err
+	}
+	target := strings.TrimSpace(fs.Arg(0))
+	show := args[0] == "show"
+	if show && (target == "" || fs.NArg() != 1) || !show && fs.NArg() != 0 {
+		return errors.New("usage: byspace agent profile ls [--json] | show [--json] <id-or-name>")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	ws, err := dialDaemonWS(ctx, *addr)
+	if err != nil {
+		return err
+	}
+	defer ws.CloseNow()
+	profiles, err := loadAgentProfiles(ctx, ws, target)
+	if err != nil {
+		return err
+	}
+	if show {
+		if len(profiles) != 1 {
+			return errors.New("expected one Agent profile")
+		}
+		enc := json.NewEncoder(stdout)
+		if !*asJSON {
+			enc.SetIndent("", "  ")
+		}
+		return enc.Encode(profiles[0])
+	}
+	if *asJSON {
+		return json.NewEncoder(stdout).Encode(profiles)
+	}
+	var rows [][]string
+	for _, p := range profiles {
+		rows = append(rows, []string{p.ID, p.Name, p.Provider, p.Model, p.Tier, p.Notes})
+	}
+	return renderTable(stdout, []string{"ID", "NAME", "PROVIDER", "MODEL", "TIER", "NOTES"}, rows)
+}

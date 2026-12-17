@@ -1680,23 +1680,7 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		// The draft wins over the saved entry: the "add provider" form loads models for a provider that is
 		// not in config yet, and while editing one the models list must match what is on screen.
 		providerCfg := mergeProviderConfig(s.providerConfigFor(prov), req.DraftConfig)
-		spec := providers.ResolveProviderSpecWithConfig(prov, providerCfg)
-		models := s.discoveredModels(ctx, prov, req.Cwd)
-		if spec.Protocol == "claude-stream" {
-			// Only saved provider settings may select a directory on the host.
-			models = providers.ClaudeModelsWithSettings(s.providerConfigFor(prov))
-		}
-		if len(models) == 0 && spec.Protocol == "pi-rpc" {
-			// A pi-derived profile inherits pi's RPC transport, so it gets pi's probed catalog
-			// rather than the placeholder list in its spec.
-			models = s.probePiModelsInCwd(ctx, req.Cwd)
-		}
-		if len(models) == 0 {
-			models = spec.Models
-		}
-		// `models` in a provider override replaces the catalog; ignoring it listed only the generic
-		// "<id> Default" row, so a profile with a fixed model list could not be selected at all.
-		models = providers.MergeProviderModels(prov, providerCfg, models)
+		models := s.providerModels(ctx, prov, req.Cwd, providerCfg)
 		_ = sendSessionMsg(ctx, sink, "list_provider_models_response", map[string]any{
 			"requestId": base.RequestID,
 			"provider":  prov,
@@ -1942,6 +1926,9 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 
 	case "set_agent_mode_request":
 		s.handleSetAgentMode(ctx, sink, raw)
+
+	case "agent.profile.list.request":
+		s.handleAgentProfileList(ctx, sink, raw)
 
 	case "agent.config.apply.request":
 		s.handleAgentConfigApply(ctx, sink, raw)
@@ -2619,13 +2606,15 @@ func (s *Server) handleFetchAgents(ctx context.Context, sink frameSink, reqType 
 
 func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var req struct {
-		RequestID      string  `json:"requestId"`
-		WorkspaceID    string  `json:"workspaceId"`
-		InitialPrompt  *string `json:"initialPrompt"`
-		MessageID      string  `json:"messageId"`
-		IdempotencyKey string  `json:"idempotencyKey"`
-		CallerAgentID  string  `json:"callerAgentId"`
-		WorktreeName   string  `json:"worktreeName"`
+		ValidateSelection bool    `json:"validateSelection"`
+		AgentProfile      string  `json:"agentProfile"`
+		RequestID         string  `json:"requestId"`
+		WorkspaceID       string  `json:"workspaceId"`
+		InitialPrompt     *string `json:"initialPrompt"`
+		MessageID         string  `json:"messageId"`
+		IdempotencyKey    string  `json:"idempotencyKey"`
+		CallerAgentID     string  `json:"callerAgentId"`
+		WorktreeName      string  `json:"worktreeName"`
 		// Worktree is the structured intent: branch off a new branch, check out an existing one,
 		// or check out a change request. `worktreeName` is the simple form; this is the one the UI
 		// uses, and ignoring it meant every worktree agent landed on the default branch.
@@ -2650,25 +2639,7 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 		// config.labels dropped every label the client sent, including the parent link that groups a
 		// delegated agent under its caller.
 		Labels map[string]string `json:"labels"`
-		Config struct {
-			Provider         string  `json:"provider"`
-			Cwd              string  `json:"cwd"`
-			Title            *string `json:"title"`
-			Model            *string `json:"model"`
-			ThinkingOptionID *string `json:"thinkingOptionId"`
-			ModeID           *string `json:"modeId"`
-			SystemPrompt     *string `json:"systemPrompt"`
-			// ProviderOptions carries provider-specific settings the client configured (reasoning
-			// effort, a model provider, sandbox flags). It was absent from this struct, so every
-			// value the user set in the provider sheet was silently dropped at create time.
-			ProviderOptions map[string]any `json:"providerOptions"`
-			// FeatureValues are the provider's own toggles and knobs (mock's scripted-failure counters,
-			// a forced assistant response). They live beside providerOptions in the protocol, not inside
-			// it, and were absent here: every featureValues the specs set at create time was dropped, so
-			// mockPromptRejections, mockSteerAmbiguousFailures and the rest silently did nothing.
-			FeatureValues map[string]any                 `json:"featureValues"`
-			MCPServers    map[string]sdk.MCPServerConfig `json:"mcpServers"`
-		} `json:"config"`
+		Config createAgentConfig `json:"config"`
 	}
 	if err := json.Unmarshal(raw, &req); err != nil {
 		return
@@ -2685,6 +2656,12 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 		cwd = resolveChildCwd(parentCwd, cwd)
 	}
 
+	if req.AgentProfile != "" || req.ValidateSelection {
+		if err := s.prepareAgentLaunch(ctx, &req.Config, req.AgentProfile, cwd, req.WorkspaceID, req.CallerAgentID); err != nil {
+			_ = sendSessionMsg(ctx, sink, "status", map[string]any{"status": "agent_create_failed", "requestId": req.RequestID, "error": err.Error()})
+			return
+		}
+	}
 	worktreeRequested := (req.Worktree != nil && strings.TrimSpace(req.Worktree.Mode) != "") || strings.TrimSpace(req.WorktreeName) != ""
 	if worktreeRequested && cwd != "" {
 		if _, ensureErr := s.ensureProjectForWorktreeSource(cwd, ""); ensureErr != nil {

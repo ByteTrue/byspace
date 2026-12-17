@@ -16,15 +16,20 @@ of work to pick, and what not to do.
 ## Delegating
 
 ```bash
-byspace run --provider codex/gpt-5.4 --mode full-access "<prompt>"   # blocks until the turn ends
-byspace run -d --provider claude/opus "<prompt>"                    # returns its agent id at once
+byspace agent profile ls --json
+byspace agent profile show --json "<id>"
+byspace run -d --profile "<id>" "<prompt>"   # returns the new agent ID
+byspace run --provider "<provider>/<model>" "<prompt>"
+byspace run --provider "<provider>" --model "<model>" "<prompt>"
 byspace send <agent-id> "<follow-up>"
 byspace wait <agent-id>
 byspace logs <agent-id>
 ```
 
-`--provider` is `provider` or `provider/model`. Pick a model the provider actually lists
-(`byspace provider ls`, `byspace provider models <provider>`); a made-up id fails at launch.
+Use the requested Agent profile or choose one by its notes. Confirm a unique ID or exact name.
+Ask when the target is ambiguous. A profile supplies all launch settings, including creation-only
+instructions. Use direct flags only for a separate choice of provider and model. Keep the entire
+model ID, including any slashes. Continue existing work with `send`.
 
 - Placement and parentage are separate. `--workspace <id>` puts the child in that workspace; it
   stays your subagent either way. Only the user detaches, in the app.
