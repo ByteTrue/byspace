@@ -35,6 +35,57 @@ func readContextRegion(t *testing.T, workspaceDir string) string {
 	return agents[start:end]
 }
 
+func TestChiefPersonalWorkspaceSurvivesReopening(t *testing.T) {
+	ws := t.TempDir()
+	if _, err := EnsureWorkspace(ws); err != nil {
+		t.Fatal(err)
+	}
+	jobs, err := NewCronStore(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	friday := CronJob{ID: "weekly", CronExpr: "0 9 * * 5", Prompt: "Weekly draft", Enabled: true, CreatedAt: fixedClock()}
+	if err := jobs.Add(&friday); err != nil {
+		t.Fatal(err)
+	}
+	profile := map[string]string{
+		"IDENTITY.md":      "Call yourself Kite.",
+		"SOUL.md":          "Speak plainly.",
+		"TOOLS.md":         "Local preview runs on port 8201.",
+		"USER.md":          "My name is June.",
+		"PROACTIVITY.md":   "Only interrupt for failed builds.",
+		"memory/MEMORY.md": "Send the weekly draft on Friday.",
+	}
+	for name, note := range profile {
+		path := filepath.Join(ws, name)
+		initial, err := os.ReadFile(path)
+		if err != nil || len(initial) == 0 {
+			t.Fatalf("missing editable template %s: %v", name, err)
+		}
+		if err := os.WriteFile(path, []byte(note), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := EnsureWorkspace(ws); err != nil {
+		t.Fatal(err)
+	}
+	if changed, err := EnsureWorkspace(ws); err != nil || changed {
+		t.Fatalf("reinitialization changed the workspace context: %v, %v", changed, err)
+	}
+	region := readContextRegion(t, ws)
+	for name, note := range profile {
+		if strings.Count(region, note) != 1 {
+			t.Errorf("expected one copy of %s in standing instructions", name)
+		}
+	}
+	if got := jobs.List(); len(got) != 1 || *got[0] != friday {
+		t.Fatalf("weekly schedule changed on reopen: %+v", got)
+	}
+	if _, err := os.Stat(filepath.Join(ws, "MEMORY.md")); !os.IsNotExist(err) {
+		t.Fatal("unexpected second long-term memory file")
+	}
+}
+
 func TestSyncWorkspaceContextOrdersSectionsLikeNanobot(t *testing.T) {
 	workspaceDir := t.TempDir()
 	if _, err := EnsureWorkspace(workspaceDir); err != nil {

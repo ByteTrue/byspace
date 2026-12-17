@@ -50,20 +50,34 @@ turn for cancellation. Verify background tasks and the actual changes before rep
 
 ## Workspaces
 
-A workspace is where work happens: a local directory or a BySpace-owned worktree.
+Find the target before launching. Match the project root and projectId, then the workspace
+id and workspaceDirectory. Check existing agents by workspaceId, cwd and title. Ask which
+target the user means if multiple matches remain.
 
 ```bash
-byspace workspace ls
-byspace worktree create --mode branch-off --new-branch fix-x --base main fix-x
+byspace project ls --json
+byspace workspace ls --json
+byspace ls --json
+```
+
+For an existing workspace, pass its exact ID. Omit `--cwd` to use that checkout. An explicit
+`--cwd` overrides the directory. For a new worktree, give the source repository and base.
+Choose one launch command and save the returned `agentId`, `workspaceId` and `cwd`.
+
+```bash
+byspace run -d --json --workspace <id> "<prompt>"
+byspace run -d --json --cwd <repo> --new-workspace worktree --new-branch fix-x --base main "<prompt>"
+```
+
+With workspace management permission, you can also create the worktree first.
+`byspace worktree create` prints the workspace ID and directory, separated by a tab.
+
+```bash
+byspace worktree create --cwd <repo> --mode branch-off --new-branch fix-x --base main fix-x
 byspace worktree create --mode checkout-branch --branch existing-work
 byspace worktree create --mode checkout-pr --pr-number 42
 byspace workspace archive <workspace-id>
 ```
-
-`byspace worktree create` prints the workspace ID and directory. Pass the ID to `byspace run --workspace <id>`.
-`byspace run --new-workspace worktree --worktree-mode branch-off --new-branch fix-x …` creates
-and launches in one step. Two agents on two branches in one checkout fight over the working tree;
-that is the reason worktrees exist.
 
 Archiving a workspace archives the agents and terminals it owns. The local directory stays; a
 BySpace worktree is removed once its last active workspace reference is gone.

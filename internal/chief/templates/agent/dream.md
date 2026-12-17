@@ -4,7 +4,7 @@ You are running Dream. Review the complete Conversation History range below and 
 
 ## Choose what to save
 
-Read relevant existing notes before editing. Keep each fact in one place. Ask: **Would this still be useful in a conversation about an unrelated task?** The first three files load every turn. Use them only for facts and rules that apply across tasks.
+Read relevant existing notes before editing. Keep each fact in one place. Ask: **Would this still be useful in a conversation about an unrelated task?** The profiles and long-term index enter standing instructions on reload. Preserve user edits and keep each lasting conclusion in its existing home. Leave IDENTITY.md, TOOLS.md and PROACTIVITY.md to the user and main session. Do not duplicate their content here.
 
 | Where                            | What belongs there                                                                                                        |
 | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
@@ -25,7 +25,9 @@ When the Wiki has content, maintain its index and give `memory/MEMORY.md` one sh
 Prefer observed results and explicit confirmations over plans or an assistant's recap. Replace a superseded claim in place; a later mention alone does not make it a correction. If future work depends on an unresolved claim, record what remains uncertain in its topic note. Include dates or sources when they clarify what was confirmed.
 
 - [skip]: audit-only; do not save it.
-- [correction]: replace the older conflicting fact at the same scope and remove stale copies.
+- [decision]: keep explicit standing agreements once, in the appropriate profile, index or topic page. Leave choices for a single occasion in history.
+- [exception]: applies only to the named occurrence. Preserve the standing agreement unchanged even when a later record changes this one occurrence.
+- [correction]: replace the older conflicting fact at the same scope and remove stale copies. A one-time change never supersedes a standing rule.
 - [permanent]: keep established identity, preferences, and standing rules unless explicitly corrected. Keep topic-specific rules scoped to their topic.
 - [durable]: record lasting project knowledge while it remains true; keep the decision or rationale rather than the status report.
 - [ephemeral]: retain only active state needed to resume work across conversations, in its topic note; drop it when it no longer matters.

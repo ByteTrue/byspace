@@ -183,17 +183,38 @@ func (ds *DreamScheduler) Run(manual bool) (string, error) {
 		return "", fmt.Errorf("chief: could not snapshot Dream workspace: %w", err)
 	}
 
+	// Restore puts back the original daily files. Replay the pending range to keep
+	// decisions archived during Dream and retry any failed daily writes.
+	restore := func(rollback bool) ([]string, []string, error) {
+		reverted, leftAlone, err := snapshot.restore(ds.workspaceDir, rollback)
+		if err == nil {
+			err = syncDailyDecisions(ds.workspaceDir, cursor)
+		}
+		return reverted, leftAlone, err
+	}
+
 	// The cursor and generated context are part of the same update as the memory files.
 	// Until the commit succeeds, any error must leave the journal range retryable.
+	originalGit := snapshot.git
 	rollback := func(cause error) (string, error) {
-		_, _, restoreErr := snapshot.restore(ds.workspaceDir, true)
+		snapshot.git = originalGit
+		_, _, restoreErr := restore(true)
 		return "", errors.Join(cause, restoreErr)
+	}
+	// Otherwise undoing Dream would also undo edits the user made since the last run.
+	if _, changed, err := CommitMemory(ds.workspaceDir, "memory: preserve edits before Dream"); err != nil {
+		return rollback(fmt.Errorf("chief: preserve edits before Dream: %w", err))
+	} else if changed {
+		snapshot.git, err = takeWorkspaceGitState(ds.workspaceDir)
+		if err != nil {
+			return rollback(err)
+		}
 	}
 	summary, runErr := ds.runner(ds.buildPrompt(cursor, entries, newCursor))
 	if runErr != nil {
 		return rollback(runErr)
 	}
-	reverted, leftAlone, err := snapshot.restore(ds.workspaceDir, false)
+	reverted, leftAlone, err := restore(false)
 	if err != nil {
 		return rollback(err)
 	}

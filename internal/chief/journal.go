@@ -103,12 +103,13 @@ func AppendCheckpoint(workspaceDir, sessionKey, content string, now time.Time) (
 // appendCheckpointLocked writes one entry with the cursor it was given, advances the cursor
 // file and applies retention. The caller holds journalMu and chose the cursor.
 func appendCheckpointLocked(workspaceDir, sessionKey, content string, now time.Time, cursor int) error {
-	line, err := json.Marshal(JournalEntry{
+	entry := JournalEntry{
 		Cursor:     cursor,
 		Timestamp:  now.Format(journalTimestampLayout),
 		Content:    truncateEntryContent(content),
 		SessionKey: sessionKey,
-	})
+	}
+	line, err := json.Marshal(entry)
 	if err != nil {
 		return err
 	}
@@ -125,6 +126,9 @@ func appendCheckpointLocked(workspaceDir, sessionKey, content string, now time.T
 	}
 	if err := writeCursorFile(workspaceDir, cursor+1); err != nil {
 		return err
+	}
+	if err := recordDailyDecisions(workspaceDir, entry); err != nil {
+		slog.Warn("chief: could not record daily decisions", "cursor", cursor, "err", err)
 	}
 	pruneJournalLocked(workspaceDir)
 	return nil

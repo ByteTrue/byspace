@@ -2633,15 +2633,9 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 		// Worktree is the structured intent: branch off a new branch, check out an existing one,
 		// or check out a change request. `worktreeName` is the simple form; this is the one the UI
 		// uses, and ignoring it meant every worktree agent landed on the default branch.
-		Worktree *struct {
-			Mode      string `json:"mode"`
-			NewBranch string `json:"newBranch"`
-			Base      string `json:"base"`
-			Branch    string `json:"branch"`
-			PrNumber  int    `json:"prNumber"`
-		} `json:"worktree"`
-		OutputSchema any `json:"outputSchema"`
-		AutoArchive  any `json:"autoArchive"`
+		Worktree     *agentWorktreeRequest `json:"worktree"`
+		OutputSchema any                   `json:"outputSchema"`
+		AutoArchive  any                   `json:"autoArchive"`
 		// Env is the per-agent environment. It rides on top of the daemon's own, with the BySpace
 		// identity variables applied last so an agent cannot rename itself.
 		Env    map[string]string `json:"env"`
@@ -2724,7 +2718,10 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 				}
 			}
 		}
-		slug := workspace.NormalizeWorktreeSlug(req.Worktree.NewBranch)
+		slug := strings.TrimSpace(req.Worktree.Slug)
+		if slug == "" {
+			slug = workspace.NormalizeWorktreeSlug(req.Worktree.NewBranch)
+		}
 		if slug == "" {
 			slug = workspace.NormalizeWorktreeSlug(req.Worktree.Branch)
 		}
@@ -2735,7 +2732,7 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 			worktreeUnlock = s.lockWorktreeLifecycle(target)
 			worktreeLocked = true
 		}
-		created, createErr := s.createWorktreeForIntent(ctx, cwd, req.Worktree)
+		created, createErr := s.createWorktreeForIntent(ctx, cwd, slug, req.Worktree)
 		if createErr != nil {
 			_ = sendSessionMsg(ctx, sink, "status", map[string]any{
 				"status": "agent_create_failed", "requestId": req.RequestID, "error": createErr.Error(),
@@ -2800,7 +2797,7 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 	}
 	if explicit := strings.TrimSpace(req.WorkspaceID); explicit != "" {
 		ws = s.findWorkspaceRecord(explicit)
-		if ws == nil {
+		if ws == nil || ws.ArchivedAt != nil {
 			_ = sendSessionMsg(ctx, sink, "status", map[string]any{
 				"status":    "agent_create_failed",
 				"requestId": req.RequestID,
