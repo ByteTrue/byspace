@@ -946,7 +946,14 @@ func (b *chiefBridge) handleTelegramText(p chiefCommandPlatform, msg *chief.Tele
 		_ = p.Reply(context.Background(), msg.ReplyCtx, errIdleRestartCommitted.Error())
 		return
 	}
-	defer b.srv.releasePromptAdmission(mp)
+	// A rejected chat never produces a terminal event. Resume any deferred
+	// mail only after releasing the chat admission. A running stream keeps it pending.
+	defer func() {
+		b.srv.releasePromptAdmission(mp)
+		if !b.automaticTurnRunning(rec.ID) {
+			b.wakeInbox(rec.ID)
+		}
+	}()
 	if err := b.srv.yieldChiefReview(b.srv.bgCtx, mp); err != nil {
 		_ = p.Reply(context.Background(), msg.ReplyCtx, "❌ Prompt failed: "+err.Error())
 		return
@@ -1998,7 +2005,9 @@ func (b *chiefBridge) runAutomaticTurn(ctx context.Context, mp *managedPi, promp
 	optimisticMessageID := newMessageID()
 	var reviewKey *string
 	if batch != "" {
-		if stream.reviewInterrupted() {
+		// Telegram registers a stream before the provider announces the turn.
+		// Leave the batch pending until that stream's terminal event wakes us.
+		if stream.reviewInterrupted() || b.automaticTurnRunning(rec.ID) {
 			return "", nil
 		}
 		var err error

@@ -15,10 +15,11 @@ import (
 
 type reviewChatSession struct {
 	*inboxSession
-	active   atomic.Bool
-	steered  atomic.Bool
-	terminal string
-	images   []sdk.ImageContent
+	active     atomic.Bool
+	steered    atomic.Bool
+	terminal   string
+	images     []sdk.ImageContent
+	rejectChat func()
 }
 
 func (s *reviewChatSession) ActiveTurn() (string, string) {
@@ -41,6 +42,10 @@ func (s *reviewChatSession) Abort(context.Context) error {
 }
 
 func (s *reviewChatSession) Prompt(ctx context.Context, text string, images []sdk.ImageContent) error {
+	if text == "reject this chat" && s.rejectChat != nil {
+		s.rejectChat()
+		return fmt.Errorf("chat rejected")
+	}
 	s.images = images
 	return s.inboxSession.Prompt(ctx, text, images)
 }
@@ -106,6 +111,62 @@ func TestChiefReviewTelegramChat(t *testing.T) {
 	if items := inboxList(t, srv); len(items) != 1 || items[0]["turnId"] != "build" || items[0]["state"] != "review" {
 		t.Fatalf("stale review acknowledged: %v", items)
 	}
+}
+
+// A Telegram prompt has been accepted but the provider has not emitted its
+// started event yet. Mail arriving in that gap must remain pending for the
+// chat's terminal event, not become an interrupted review without a prompt.
+func TestChiefReviewTelegramBeforeProviderStart(t *testing.T) {
+	srv, target, id, deliveries := startChatReview(t, "completed")
+	srv.chief.handleTelegramPrompt(&fakeChiefCommandPlatform{}, &chief.TelegramMessage{
+		SessionKey: chief.MakeTelegramSessionKey(42, 7), ReplyCtx: chief.TelegramReplyContext{ChatID: 42, ThreadID: 7}, Content: "only macOS",
+	})
+	if got := nextInboxPrompt(t, target.inboxSession); got != "only macOS" {
+		t.Fatalf("chat: %s", got)
+	}
+	inboxWorker(t, srv, id, "second").event("completed", "other-result")
+	waitForChatInboxDrain(t, srv, id)
+	items := inboxList(t, srv)
+	if len(items) != 2 || items[1]["turnId"] != "other-result" || items[1]["state"] != "pending" {
+		t.Fatalf("expected second delegation pending during chat startup: %v", items)
+	}
+	target.event("started", "chat")
+	target.event("completed", "chat")
+	if len(deliveries) != 1 || <-deliveries != "42/7: Report" {
+		t.Fatal("missing chat reply")
+	}
+	if p := nextInboxPrompt(t, target.inboxSession); !strings.Contains(p, "other-result") {
+		t.Fatalf("missing later mail: %s", p)
+	}
+	target.event("completed", "second-review")
+}
+
+func waitForChatInboxDrain(t *testing.T, srv *Server, id string) {
+	t.Helper()
+	waitForCondition(t, 3*time.Second, func() bool {
+		srv.chief.inbox.mu.Lock()
+		defer srv.chief.inbox.mu.Unlock()
+		_, busy := srv.chief.inbox.draining[id]
+		return !busy
+	}, "inbox settled before provider start")
+}
+
+func TestChiefReviewTelegramRejectedBeforeStart(t *testing.T) {
+	srv, target, id, _ := startChatReview(t, "completed")
+	worker := inboxWorker(t, srv, id, "second")
+	target.rejectChat = func() {
+		worker.event("completed", "other-result")
+		waitForChatInboxDrain(t, srv, id)
+	}
+	platform := &fakeChiefCommandPlatform{}
+	srv.chief.handleTelegramPrompt(platform, &chief.TelegramMessage{SessionKey: chief.MakeTelegramSessionKey(42, 7), Content: "reject this chat"})
+	if !strings.Contains(platform.lastReply(), "chat rejected") {
+		t.Fatalf("missing failure: %s", platform.lastReply())
+	}
+	if prompt := nextInboxPrompt(t, target.inboxSession); !strings.Contains(prompt, "other-result") {
+		t.Fatalf("lost pending mail: %s", prompt)
+	}
+	target.event("completed", "second-review")
 }
 
 type pausedReviewDelivery struct {
