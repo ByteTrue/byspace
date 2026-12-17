@@ -152,8 +152,8 @@ func upgradeBundledTemplate(target, templatePath string) error {
 	}
 	var original string
 	switch templatePath {
-	case "templates/skills/session-history/SKILL.md": // 2f10bd79
-		original = "2b23a689edcf63e4f167d8b105321f54def20aa6d113206dc6f41b0b786f7455"
+	case "templates/skills/session-history/SKILL.md": // 861bf53d
+		original = "bb8192c81c28f20e1aac13d3eea0e4cdcd13251d3effee0d484d58c3f71d9456"
 	case "templates/skills/memory/SKILL.md": // 861bf53d
 		original = "74b5a28337477e9ca711118ad53e13be3a0288f66757a5a2c04ed83cbb859f4e"
 	default:
@@ -164,7 +164,9 @@ func upgradeBundledTemplate(target, templatePath string) error {
 		return err
 	}
 	lf := bytes.ReplaceAll(raw, []byte("\r\n"), []byte("\n"))
-	if fmt.Sprintf("%x", sha256.Sum256(lf)) != original {
+	digest := fmt.Sprintf("%x", sha256.Sum256(lf))
+	const initialHistory = "2b23a689edcf63e4f167d8b105321f54def20aa6d113206dc6f41b0b786f7455" // 2f10bd79
+	if digest != original && !(templatePath == "templates/skills/session-history/SKILL.md" && digest == initialHistory) {
 		return nil
 	}
 	data, err := embeddedTemplates.ReadFile(templatePath)

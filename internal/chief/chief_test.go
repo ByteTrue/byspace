@@ -206,6 +206,15 @@ func TestEnsureWorkspaceUpgradesOnlyBundledSessionHistory(t *testing.T) {
 		}
 	}
 	check(t, "My custom instructions", "My custom instructions")
+	t.Run("standing rule guidance", func(t *testing.T) {
+		previous, err := os.ReadFile("testdata/session-history-861bf53d.md")
+		if err != nil {
+			t.Fatal(err)
+		}
+		check(t, string(previous), current)
+		custom := string(previous) + "\nMy own example.\n"
+		check(t, custom, custom)
+	})
 	t.Run("previous bundle", func(t *testing.T) {
 		raw, err := os.ReadFile("testdata/session-history-2f10bd79.md")
 		if err != nil {
