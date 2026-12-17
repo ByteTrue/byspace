@@ -42,7 +42,7 @@ func newAgentCLI(t *testing.T) agentCLI {
 	ts := httptest.NewServer(srv)
 	t.Cleanup(ts.Close)
 	c := agentCLI{addr: strings.TrimPrefix(ts.URL, "http://")}
-	c.id = strings.TrimSpace(c.run(t, 0, "run", "--provider", "mock", "--model", "e2e-fast-stream", "--cwd", t.TempDir(), "-d", "emit settled assistant image markdown: ![old](./old.png)"))
+	c.id = strings.TrimSpace(c.run(t, 0, "run", "--provider", "mock", "--model", "ten-second-stream", "--cwd", t.TempDir(), "-d", "emit settled assistant image markdown: ![old](./old.png)"))
 	c.run(t, 0, "wait", c.id)
 	return c
 }

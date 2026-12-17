@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
+	"github.com/ByteTrue/byspace/internal/pathutil"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -25,6 +26,7 @@ type ImportableSession struct {
 	LastActivityAt     string  `json:"lastActivityAt"`
 	Model              *string `json:"model,omitempty"`
 	ThinkingOptionID   *string `json:"thinkingOptionId,omitempty"`
+	IsSubagent         bool    `json:"-"`
 }
 
 // HistoryOptions configures session directory discovery and filtering.
@@ -108,7 +110,16 @@ func ListImportableSessions(opts HistoryOptions) ([]ImportableSession, error) {
 	}
 	var candidates []fileWithMtime
 	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !strings.HasSuffix(d.Name(), ".jsonl") {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() {
+			if d.Name() == "subagents" || d.Name() == "subagent-artifacts" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(d.Name(), ".jsonl") {
 			return nil
 		}
 		if info, err := d.Info(); err == nil {
@@ -125,14 +136,11 @@ func ListImportableSessions(opts HistoryOptions) ([]ImportableSession, error) {
 	if limit <= 0 {
 		limit = 20
 	}
-	filterCwd := ""
+	var matchesCwd func(string) bool
 	if strings.TrimSpace(opts.Cwd) != "" {
-		if abs, err := filepath.Abs(opts.Cwd); err == nil {
-			filterCwd = abs
-		} else {
-			filterCwd = opts.Cwd
-		}
+		matchesCwd = pathutil.EquivalenceMatcher(opts.Cwd)
 	}
+	ownedSubagentIDs := loadOwnedSubagentIDs(root, opts.SessionDir)
 
 	var sinceTime time.Time
 	if strings.TrimSpace(opts.Since) != "" {
@@ -150,7 +158,10 @@ func ListImportableSessions(opts HistoryOptions) ([]ImportableSession, error) {
 		if err != nil || desc == nil {
 			continue
 		}
-		if filterCwd != "" && desc.Cwd != filterCwd {
+		if desc.IsSubagent || ownedSubagentIDs[desc.SessionID] {
+			continue
+		}
+		if matchesCwd != nil && !matchesCwd(desc.Cwd) {
 			continue
 		}
 		out = append(out, *desc)
@@ -159,6 +170,60 @@ func ListImportableSessions(opts HistoryOptions) ([]ImportableSession, error) {
 		}
 	}
 	return out, nil
+}
+
+func resolveAgentDir() string {
+	if agentDir := strings.TrimSpace(os.Getenv("PI_CODING_AGENT_DIR")); agentDir != "" {
+		return agentDir
+	}
+	if homeDir, err := os.UserHomeDir(); err == nil {
+		return filepath.Join(homeDir, ".pi", "agent")
+	}
+	return ""
+}
+
+// loadOwnedSubagentIDs reads <agentDir>/subagent-sessions/*.json sidecars written by Pi's
+// subagent extension so child transcripts stay out of the import picker even when their session
+// IDs do not start with `sub_`.
+func loadOwnedSubagentIDs(sessionsRoot, explicitSessionDir string) map[string]bool {
+	out := map[string]bool{}
+	dirs := []string{}
+	if sessionsRoot != "" {
+		dirs = append(dirs, filepath.Join(filepath.Dir(sessionsRoot), "subagent-sessions"))
+	}
+	if strings.TrimSpace(explicitSessionDir) == "" {
+		if agentDir := resolveAgentDir(); agentDir != "" {
+			dirs = append(dirs, filepath.Join(agentDir, "subagent-sessions"))
+		}
+	} else if envAgentDir := strings.TrimSpace(os.Getenv("PI_CODING_AGENT_DIR")); envAgentDir != "" {
+		dirs = append(dirs, filepath.Join(envAgentDir, "subagent-sessions"))
+	}
+	for _, dir := range dirs {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		for _, entry := range entries {
+			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
+				continue
+			}
+			id := strings.TrimSuffix(entry.Name(), ".json")
+			if id != "" {
+				out[id] = true
+			}
+		}
+	}
+	return out
+}
+
+func hasSubagentPathSegment(filePath string) bool {
+	cleaned := filepath.ToSlash(filepath.Clean(filePath))
+	for _, seg := range strings.Split(cleaned, "/") {
+		if seg == "subagents" || seg == "subagent-artifacts" {
+			return true
+		}
+	}
+	return false
 }
 
 // ParseSessionFile inspects a single Pi .jsonl file and extracts its ImportableSession metadata.
@@ -183,6 +248,7 @@ func ParseSessionFile(filePath string, fallbackMtime time.Time) (*ImportableSess
 		thinking     *string
 		lastTS       string
 		messageCount int
+		isSubagent   = hasSubagentPathSegment(filePath)
 	)
 
 	lineIdx := 0
@@ -211,6 +277,9 @@ func ParseSessionFile(filePath string, fallbackMtime time.Time) (*ImportableSess
 			hasHeader = true
 			sessionID = id
 			cwd = c
+			if strings.HasPrefix(sessionID, "sub_") {
+				isSubagent = true
+			}
 			if ts, _ := rec["timestamp"].(string); ts != "" {
 				lastTS = ts
 			}
@@ -223,6 +292,10 @@ func ParseSessionFile(filePath string, fallbackMtime time.Time) (*ImportableSess
 			lastTS = ts
 		}
 		switch recType {
+		case "custom":
+			if ct, _ := rec["customType"].(string); ct == "pi-subagents_launch_metadata" {
+				isSubagent = true
+			}
 		case "session_info":
 			if name, _ := rec["name"].(string); strings.TrimSpace(name) != "" {
 				trimmed := strings.TrimSpace(name)
@@ -292,6 +365,7 @@ func ParseSessionFile(filePath string, fallbackMtime time.Time) (*ImportableSess
 		LastActivityAt:     lastTS,
 		Model:              model,
 		ThinkingOptionID:   thinking,
+		IsSubagent:         isSubagent,
 	}, nil
 }
 

@@ -142,6 +142,7 @@ func TestAgentProfileRejectsUnsupported(t *testing.T) {
 		flags []string
 	}{
 		{"model", []string{"--provider", "mock/missing"}},
+		{"model", []string{"--provider", "mock/e2e-fast-stream"}},
 		{"model", []string{"--profile", "Broken"}},
 		{"ambiguous", []string{"--profile", "bad"}},
 		{"not found", []string{"--profile", "missing"}},
