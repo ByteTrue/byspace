@@ -313,6 +313,11 @@ func uninstallSkills(sourceDir, userHome string, selection map[string]any, selec
 // applySkillsStatus executes a previously computed plan, mirroring node's applySkills: the
 // homes written are exactly the homes each op names.
 func applySkillsStatus(sourceDir, userHome string, status skillsStatus) error {
+	return applySkillOps(sourceDir, userHome, status.Ops, nil)
+}
+
+// Report degraded stock entries separately from failures that require rollback.
+func applySkillOps(sourceDir, userHome string, ops []skillOp, report func(error)) error {
 	dirs := make(map[string]string, len(SkillTargetIDs))
 	for _, home := range skillHomes(userHome) {
 		dirs[home.ID] = home.Dir
@@ -389,7 +394,7 @@ func applySkillsStatus(sourceDir, userHome string, status skillsStatus) error {
 		return nil
 	}
 
-	for _, op := range status.Ops {
+	for _, op := range ops {
 		if op.Kind == "delete" {
 			continue
 		}
@@ -398,12 +403,12 @@ func applySkillsStatus(sourceDir, userHome string, status skillsStatus) error {
 			if !ok {
 				continue
 			}
-			if err := repairBySpaceSkill(sourceDir, dir, op.Name, write); err != nil {
+			if err := repairBySpaceSkill(sourceDir, dir, op.Name, write, report); err != nil {
 				return rollback(fmt.Errorf("install skill %q for %s: %w", op.Name, target, err))
 			}
 		}
 	}
-	for _, op := range status.Ops {
+	for _, op := range ops {
 		if op.Kind != "delete" {
 			continue
 		}
@@ -507,20 +512,28 @@ func (s *Server) AutoUpdateInstalledSkills() {
 
 // Neither startup nor reconcile carries consent to remove a directory.
 func repairSkills(sourceDir, userHome string, status skillsStatus) error {
-	var repairs []skillOp
+	var failures []error
+	report := func(err error) { failures = append(failures, err) }
 	for _, op := range status.Ops {
-		if op.Kind != "delete" {
-			repairs = append(repairs, op)
+		if op.Kind == "delete" {
+			continue
+		}
+		// A conflict in one copy must not undo or prevent repairs to another.
+		for _, target := range op.Targets {
+			repair := skillOp{Kind: op.Kind, Name: op.Name, Targets: []string{target}}
+			if err := applySkillOps(sourceDir, userHome, []skillOp{repair}, report); err != nil {
+				report(err)
+			}
 		}
 	}
-	return applySkillsStatus(sourceDir, userHome, skillsStatus{Ops: repairs})
+	return errors.Join(failures...)
 }
 
 type skillWriter func(path string, data, previous []byte, mode os.FileMode) error
 
 // Selecting a skill does not authorize replacing a user's directory. Only migrate
 // known stock entry points, and publish the delegation link after its target.
-func repairBySpaceSkill(sourceDir, targetDir, name string, write skillWriter) error {
+func repairBySpaceSkill(sourceDir, targetDir, name string, write skillWriter, report func(error)) error {
 	dir := filepath.Join(targetDir, name)
 	if info, err := os.Lstat(dir); err == nil && !info.IsDir() {
 		return fmt.Errorf("expected a directory at %s; move the conflicting path and retry", dir)
@@ -552,12 +565,7 @@ func repairBySpaceSkill(sourceDir, targetDir, name string, write skillWriter) er
 		if !current && !sameSkillMarkdown(installed, unavailable) && !previousSkillEntry(name, installed) {
 			if name == "byspace" && linkedDelegationGuide.Match(installed) {
 				// We cannot withdraw a broken link from a user's entry.
-				ready, err := ensureSkillReference(source, dir, true, write)
-				if err != nil || ready {
-					return err
-				}
-				ref := filepath.Join(dir, "references", "delegation.md")
-				return fmt.Errorf("delegation is unavailable: repair or move the conflicting path at %s and retry", ref)
+				return ensureSkillReference(source, dir, true, write)
 			}
 			return nil
 		}
@@ -566,11 +574,13 @@ func repairBySpaceSkill(sourceDir, targetDir, name string, write skillWriter) er
 		return err
 	}
 	if name == "byspace" {
-		ready, err := ensureSkillReference(source, dir, current, write)
-		if err != nil {
-			return err
-		}
-		if !ready {
+		if err := ensureSkillReference(source, dir, current, write); err != nil {
+			if _, blocked := err.(delegationConflict); !blocked {
+				return err
+			}
+			if report != nil {
+				report(err)
+			}
 			// A standalone older skill still works. Withdraw only a stock
 			// link, and leave the conflicting file exactly as we found it.
 			if installed != nil && !current {
@@ -603,40 +613,49 @@ func withoutDelegationLink(stock []byte) []byte {
 	return []byte(strings.Join(paragraphs, "\n\n"))
 }
 
+type delegationConflict string
+
+func (path delegationConflict) Error() string {
+	return "delegation is unavailable: repair or move the conflicting path at " + string(path) + " and retry"
+}
+
 // Keep a working custom reference on an already linked skill. Only introduce
 // a new link when we can verify its target against the bundle.
-func ensureSkillReference(source, dir string, linked bool, write skillWriter) (bool, error) {
+func ensureSkillReference(source, dir string, linked bool, write skillWriter) error {
 	refs := filepath.Join(dir, "references")
 	if info, err := os.Lstat(refs); !os.IsNotExist(err) && (err != nil || !info.IsDir()) {
-		return false, nil
+		return delegationConflict(refs)
 	}
 	ref := filepath.Join(refs, "delegation.md")
 	stock, err := os.ReadFile(filepath.Join(source, "references", "delegation.md"))
 	if err != nil {
-		return false, err
+		return err
 	}
 	if len(bytes.TrimSpace(stock)) == 0 {
-		return false, fmt.Errorf("empty bundled delegation reference in %s", source)
+		return fmt.Errorf("empty bundled delegation reference in %s", source)
 	}
 	info, err := os.Lstat(ref)
 	if os.IsNotExist(err) {
-		return true, write(ref, stock, nil, 0o644)
+		return write(ref, stock, nil, 0o644)
 	}
 	if err != nil || !info.Mode().IsRegular() {
-		return false, nil
+		return delegationConflict(ref)
 	}
 	installed, err := os.ReadFile(ref)
 	if err != nil || !utf8.Valid(installed) || bytes.IndexByte(installed, 0) >= 0 {
-		return false, nil
+		return delegationConflict(ref)
 	}
 	// A partial copy of the bundled guide (even just its heading) is not
 	// a working custom policy. Ignore line endings and trailing whitespace.
 	guide := bytes.TrimSpace(skillMarkdownLF(installed))
 	bundle := bytes.TrimSpace(skillMarkdownLF(stock))
 	if len(guide) < len(bundle) && bytes.HasPrefix(bundle, guide) {
-		return false, nil
+		return delegationConflict(ref)
 	}
-	return linked || sameSkillMarkdown(installed, stock), nil
+	if !linked && !sameSkillMarkdown(installed, stock) {
+		return delegationConflict(ref)
+	}
+	return nil
 }
 
 func sameSkillMarkdown(installed, stock []byte) bool {

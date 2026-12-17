@@ -428,6 +428,70 @@ func checkCustomDelegationLink(t *testing.T, entry, dir, target string, srv *Ser
 	}
 }
 
+func TestSkillRepairIsolatesBlockedCustomLinkExceptOnSave(t *testing.T) {
+	for _, action := range []string{"startup", "reconcile", "save_selection"} {
+		t.Run(action, func(t *testing.T) {
+			userHome, srv := selectedBySpaceSkills(t)
+			srv.AutoUpdateInstalledSkills()
+			stock := filepath.Join(userHome, ".agents/skills/byspace")
+			custom := filepath.Join(userHome, ".claude/skills/byspace")
+			if action == "reconcile" {
+				// Exercise both a failure after a repair and a failure before it.
+				stock, custom = custom, stock
+			}
+			const ref = "references/delegation.md"
+			const instructions = "Follow [my policy](references/delegation.md)"
+			entry := filepath.Join(custom, "SKILL.md")
+			blocked := filepath.Join(custom, ref)
+			missing := filepath.Join(stock, ref)
+			if err := os.WriteFile(entry, []byte(instructions), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(blocked, nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Remove(missing); err != nil {
+				t.Fatal(err)
+			}
+			if action == "startup" {
+				srv.AutoUpdateInstalledSkills()
+			} else {
+				ctx, ws := dialNamedConnection(t, srv, "skills")
+				sendSessionFrame(t, ctx, ws, map[string]any{
+					"type": "agent.skills." + action + ".request", "requestId": action,
+					"selection": map[string]any{"mode": "custom", "skills": []string{"byspace", "byspace-chief"}},
+					"targets":   []string{"agents", "claude"},
+				})
+				if action == "save_selection" {
+					resp := readUntilSessionType(t, ctx, ws, "rpc_error", "")
+					if resp["code"] != "skills_save_failed" {
+						t.Fatalf("save error: %v", resp)
+					}
+				} else {
+					resp := readUntilSessionType(t, ctx, ws, "agent.skills.reconcile.response", "")
+					msg, _ := resp["error"].(string)
+					if !strings.Contains(msg, blocked) || !strings.Contains(msg, "retry") {
+						t.Errorf("expected repair action for %s, got %q", blocked, msg)
+					}
+				}
+			}
+			if got, err := os.ReadFile(entry); err != nil || string(got) != instructions {
+				t.Errorf("custom entry changed: %v", err)
+			}
+			if got, err := os.ReadFile(blocked); err != nil || len(got) != 0 {
+				t.Errorf("blocked guide changed: %v", err)
+			}
+			if got, err := os.ReadFile(missing); action == "save_selection" {
+				if !os.IsNotExist(err) {
+					t.Errorf("failed save did not roll back the other home: %v", err)
+				}
+			} else if err != nil || len(got) == 0 {
+				t.Errorf("stock link left dangling: %v", err)
+			}
+		})
+	}
+}
+
 func TestSkillStartupWithdrawsLinkToTruncatedGuide(t *testing.T) {
 	userHome, srv := selectedBySpaceSkills(t)
 	srv.AutoUpdateInstalledSkills()
@@ -467,18 +531,27 @@ func TestSkillReconcileWithdrawsBrokenStockLinkUntilReferenceIsRepaired(t *testi
 	if err := os.Mkdir(filepath.Join(claude, ref), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	sendSessionFrame(t, ctx, ws, map[string]any{"type": "agent.skills.reconcile.request", "requestId": "repair"})
-	readUntilSessionType(t, ctx, ws, "agent.skills.reconcile.response", "")
-	srv.AutoUpdateInstalledSkills()
+	for _, id := range []string{"withdraw", "still-blocked"} {
+		sendSessionFrame(t, ctx, ws, map[string]any{"type": "agent.skills.reconcile.request", "requestId": id})
+		resp := readUntilSessionType(t, ctx, ws, "agent.skills.reconcile.response", "")
+		msg, _ := resp["error"].(string)
+		for _, dir := range []string{agents, claude} {
+			path := filepath.Join(dir, ref)
+			if !strings.Contains(msg, path) || !strings.Contains(msg, "retry") {
+				t.Errorf("%s: expected repair action for %s, got %q", id, path, msg)
+			}
+			entry, err := os.ReadFile(filepath.Join(dir, "SKILL.md"))
+			if err != nil || strings.Contains(string(entry), ref) || !strings.Contains(string(entry), "unavailable") {
+				t.Errorf("%s: skill should explain that delegation is unavailable: %v", dir, err)
+			}
+			info, err := os.Stat(path)
+			if err != nil || info.IsDir() != (dir == claude) || (dir == agents && info.Size() != 0) {
+				t.Fatalf("%s: conflicting reference replaced: %v", dir, err)
+			}
+		}
+		srv.AutoUpdateInstalledSkills()
+	}
 	for _, dir := range []string{agents, claude} {
-		entry, err := os.ReadFile(filepath.Join(dir, "SKILL.md"))
-		if err != nil || strings.Contains(string(entry), ref) || !strings.Contains(string(entry), "unavailable") {
-			t.Errorf("%s: skill should explain that delegation is unavailable: %v", dir, err)
-		}
-		info, err := os.Stat(filepath.Join(dir, ref))
-		if err != nil || info.IsDir() != (dir == claude) || (dir == agents && info.Size() != 0) {
-			t.Fatalf("%s: conflicting reference replaced: %v", dir, err)
-		}
 		if err := os.Remove(filepath.Join(dir, ref)); err != nil {
 			t.Fatal(err)
 		}
