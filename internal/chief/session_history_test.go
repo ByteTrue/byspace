@@ -1,6 +1,7 @@
 package chief
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -55,6 +56,26 @@ func TestSessionHistoryTranscriptErrors(t *testing.T) {
 		out, err := search(t, rows)
 		if err != nil || !strings.Contains(out, "topic INBOX_OK") || strings.Contains(out, "draft") || strings.Contains(out, "follow-up") {
 			t.Fatalf("wrong recall: %v, %s", err, out)
+		}
+	})
+
+	t.Run("published review is searchable as an assistant reply", func(t *testing.T) {
+		rows := header + strings.Join([]string{
+			`{"type":"message","id":"r","message":{"role":"user","content":"<byspace-system>\n[Internal review]\ntopic follow-up\n</byspace-system>"}}`,
+			`{"type":"message","id":"d","parentId":"r","message":{"role":"assistant","content":"topic draft"}}`,
+			`{"type":"custom_message","id":"x","parentId":"d","customType":"other","content":"topic metadata"}`,
+			`{"type":"custom_message","id":"a","parentId":"x","customType":"byspace-notification","display":true,"content":"topic verified"}`,
+			lookup,
+		}, "\n")
+		out, err := search(t, rows)
+		var reply struct {
+			Hits []struct{ ID, Role, Branch, Text string }
+		}
+		if err != nil || json.Unmarshal([]byte(out), &reply) != nil || len(reply.Hits) != 1 {
+			t.Fatalf("search results: %v, %s", err, out)
+		}
+		if got := reply.Hits[0]; got.ID != "a" || got.Role != "assistant" || got.Branch != "active" || got.Text != "topic verified" {
+			t.Fatalf("wrong delivery: %+v", got)
 		}
 	})
 

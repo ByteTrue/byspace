@@ -60,27 +60,48 @@ function transcript() {
     (e) => active.has(e.id) && e.type === "message" && e.message.role === "user",
   );
   if (end < 0) unavailable();
+  return conversationMessages(entries.slice(0, end), active);
+}
+
+function visibleMessage(entry, reviews) {
+  const { type, id, parentId, message } = entry;
+  if (
+    type === "custom_message" &&
+    entry.customType === "byspace-notification" &&
+    entry.display === true
+  ) {
+    return { role: "assistant", text: messageText(entry.content) };
+  }
+  if (type !== "message" || message.role !== "user") {
+    if (reviews.has(parentId)) {
+      reviews.add(id);
+      return;
+    }
+    if (type !== "message" || message.role !== "assistant") return;
+  }
+  const text = messageText(message.content);
+  if (
+    message.role === "user" &&
+    text.startsWith("<byspace-system>\n") &&
+    text.endsWith("\n</byspace-system>")
+  ) {
+    if (text.startsWith("<byspace-system>\n[Internal review]\n")) reviews.add(id);
+    return;
+  }
+  return { role: message.role, text };
+}
+
+function conversationMessages(entries, active) {
   const messages = [];
   const reviews = new Set();
-  for (const { type, id, parentId, message } of entries.slice(0, end)) {
-    if (type !== "message" || message.role !== "user") {
-      if (reviews.has(parentId)) {
-        reviews.add(id);
-        continue;
-      }
-      if (type !== "message" || message.role !== "assistant") continue;
-    }
-    const { role, content } = message;
-    const text = messageText(content);
-    if (
-      role === "user" &&
-      text.startsWith("<byspace-system>\n") &&
-      text.endsWith("\n</byspace-system>")
-    ) {
-      if (text.startsWith("<byspace-system>\n[Internal review]\n")) reviews.add(id);
-      continue;
-    }
-    if (text) messages.push({ id, role, branch: active.has(id) ? "active" : "abandoned", text });
+  for (const entry of entries) {
+    const row = visibleMessage(entry, reviews);
+    if (row?.text)
+      messages.push({
+        id: entry.id,
+        ...row,
+        branch: active.has(entry.id) ? "active" : "abandoned",
+      });
   }
   return messages;
 }

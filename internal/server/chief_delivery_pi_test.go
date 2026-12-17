@@ -205,6 +205,18 @@ func TestChiefPiReviewsConcurrentDelegationsAfterCompaction(t *testing.T) {
 		t.Fatal("Chief still loaded after delivery")
 	}
 	checkTimeline("reopened")
+	lookup := &archiveChat{done: make(chan struct{})}
+	b.handleTelegramPrompt(lookup, &chief.TelegramMessage{SessionKey: delegationTopic, Content: "What was the exact verified result?"})
+	recalled := check(f.next(), "node .agents/skills/session-history/history.mjs search 'Exact-line check passed'", result, `"role":"assistant"`)
+	if strings.Contains(recalled.last(), "Delegation inbox.") || strings.Contains(recalled.last(), "INBOX_OK") {
+		t.Fatal("recovered private review traffic alongside the verified report")
+	}
+	say(recalled, "Found the verified report.")
+	select {
+	case <-lookup.done:
+	case <-time.After(15 * time.Second):
+		t.Fatal("follow-up did not settle")
+	}
 	git := func(dir string, args ...string) string { t.Helper(); return f.run(dir, "git", args...) }
 	if git(a.Cwd, "status", "--porcelain") != "M target.txt" || git(blocked.Cwd, "status", "--porcelain") != "" || git(f.repo, "status", "--porcelain") != "" {
 		t.Fatal("out-of-scope change")
