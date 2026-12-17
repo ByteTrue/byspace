@@ -1116,6 +1116,9 @@ func (s *Store) DeleteAgent(agentID string) error {
 	if err := os.Remove(s.inputsPath(agentID)); err != nil && !os.IsNotExist(err) {
 		return err
 	}
+	if err := os.RemoveAll(s.deliveryDir(agentID)); err != nil {
+		return err
+	}
 	if err := os.Remove(s.deliveryPath(agentID)); err != nil && !os.IsNotExist(err) {
 		return err
 	}

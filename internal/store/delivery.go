@@ -2,10 +2,14 @@ package store
 
 import (
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+
+	"github.com/ByteTrue/byspace/internal/home"
 )
 
 // Receipts retain no prompts or attachments. A pending receipt survives a crash
@@ -16,53 +20,87 @@ type deliveryReceipt struct {
 	Accepted bool   `json:"accepted"`
 }
 
+func (s *Store) deliveryDir(agentID string) string {
+	return filepath.Join(s.homeDir, "deliveries", fmt.Sprintf("%x", sha256.Sum256([]byte(agentID))))
+}
+
 func (s *Store) deliveryPath(agentID string) string {
-	return filepath.Join(s.homeDir, "deliveries", fmt.Sprintf("%x.json", sha256.Sum256([]byte(agentID))))
+	return s.deliveryDir(agentID) + ".json"
+}
+
+// Keep each receipt until agent deletion without rewriting unrelated receipts.
+func (s *Store) receiptPath(agentID, messageID string) string {
+	return filepath.Join(s.deliveryDir(agentID), fmt.Sprintf("%x.json", sha256.Sum256([]byte(messageID))))
+}
+
+// On a miss, check the old per-agent array. A match points into the returned
+// slice so FinishDelivery can update it in place. New IDs never grow the array.
+func (s *Store) deliveryLocked(agentID, messageID string) (*deliveryReceipt, []deliveryReceipt, error) {
+	data, err := os.ReadFile(s.receiptPath(agentID, messageID))
+	if os.IsNotExist(err) {
+		rows, err := readJSONArray[deliveryReceipt](s.deliveryPath(agentID))
+		if err != nil {
+			return nil, nil, err
+		}
+		for i := range rows {
+			if rows[i].ID == messageID {
+				return &rows[i], rows, nil
+			}
+		}
+		return nil, nil, nil
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	var r deliveryReceipt
+	if err := json.Unmarshal(data, &r); err != nil {
+		return nil, nil, err
+	}
+	if r.ID != messageID {
+		return nil, nil, errors.New("delivery receipt ID mismatch")
+	}
+	return &r, nil, nil
+}
+
+func (s *Store) writeReceipt(agentID string, r deliveryReceipt) error {
+	data, err := json.Marshal(r)
+	if err != nil {
+		return err
+	}
+	return home.WriteAtomic(s.receiptPath(agentID, r.ID), append(data, '\n'), 0600)
 }
 
 func (s *Store) MessageDelivery(agentID, messageID string) (string, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	rows, err := readJSONArray[deliveryReceipt](s.deliveryPath(agentID))
-	if err != nil {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	r, _, err := s.deliveryLocked(agentID, messageID)
+	if err != nil || r == nil {
 		return "unknown", err
 	}
-	for _, row := range rows {
-		if row.ID == messageID {
-			if row.Accepted {
-				return "accepted", nil
-			}
-			return "pending", nil
-		}
+	if r.Accepted {
+		return "accepted", nil
 	}
-	return "unknown", nil
+	return "pending", nil
 }
 
 // ReserveDelivery returns true only for an already accepted identical submission.
 func (s *Store) ReserveDelivery(agentID, messageID, digest string) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	path := s.deliveryPath(agentID)
-	rows, err := readJSONArray[deliveryReceipt](path)
+	r, _, err := s.deliveryLocked(agentID, messageID)
 	if err != nil {
 		return false, err
 	}
-	for _, r := range rows {
-		if r.ID != messageID {
-			continue
-		}
-		if r.Digest != digest {
-			return false, errors.New("message ID already used for different content")
-		}
-		if !r.Accepted {
-			return false, errors.New("message delivery still pending")
-		}
-		return true, nil
+	if r == nil {
+		return false, s.writeReceipt(agentID, deliveryReceipt{ID: messageID, Digest: digest})
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-		return false, err
+	if r.Digest != digest {
+		return false, errors.New("message ID already used for different content")
 	}
-	return false, writeJSONArray(path, append(rows, deliveryReceipt{ID: messageID, Digest: digest}))
+	if !r.Accepted {
+		return false, errors.New("message delivery still pending")
+	}
+	return true, nil
 }
 
 // FinishDelivery forgets a rejected attempt, allowing an explicit retry. Never
@@ -70,30 +108,22 @@ func (s *Store) ReserveDelivery(agentID, messageID, digest string) (bool, error)
 func (s *Store) FinishDelivery(agentID, messageID string, accepted bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	path := s.deliveryPath(agentID)
-	rows, err := readJSONArray[deliveryReceipt](path)
+	r, legacy, err := s.deliveryLocked(agentID, messageID)
 	if err != nil {
 		return err
 	}
-	for i, r := range rows {
-		if r.ID != messageID || r.Accepted {
-			continue
-		}
-		if !accepted {
-			rows = append(rows[:i], rows[i+1:]...)
-		} else {
-			rows[i].Accepted = true
-			const limit = 1024
-			if len(rows) > limit {
-				for j, old := range rows {
-					if old.Accepted && j != i {
-						rows = append(rows[:j], rows[j+1:]...)
-						break
-					}
-				}
-			}
-		}
-		return writeJSONArray(path, rows)
+	if r == nil || r.Accepted {
+		return errors.New("pending delivery not found")
 	}
-	return errors.New("pending delivery not found")
+	r.Accepted = accepted
+	if legacy != nil {
+		if !accepted {
+			legacy = slices.DeleteFunc(legacy, func(row deliveryReceipt) bool { return row.ID == messageID })
+		}
+		return writeJSONArray(s.deliveryPath(agentID), legacy)
+	}
+	if !accepted {
+		return os.Remove(s.receiptPath(agentID, messageID))
+	}
+	return s.writeReceipt(agentID, *r)
 }
