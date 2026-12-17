@@ -97,6 +97,12 @@ func (s *Server) notifyParentChildFinished(ctx context.Context, childID, turnKey
 	// block the caller while a parent is busy.
 	notifyCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
+	// A fast child can finish while its parent is still delegating. Prompt would
+	// replace the parent's active turn and strand anyone waiting for that turn.
+	if turnID, _ := mp.session.ActiveTurn(); turnID != "" {
+		_ = mp.session.Steer(notifyCtx, prompt, nil)
+		return
+	}
 	_ = mp.session.Prompt(notifyCtx, prompt, nil)
 	_ = ctx
 }
