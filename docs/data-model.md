@@ -18,10 +18,8 @@ are observed too.
 The workspace registry model defines placement once: initial directory/worktree construction,
 mutable reconciliation fields, and the persisted-to-wire checkout projection. Its update policy
 preserves `baseBranch` while deriving `displayName` from runtime Git/directory state (`branch` ->
-detached-HEAD short SHA -> basename; Chief keeps its Home identity). `WorkspaceProvisioningService`
-owns the corresponding registry writes, so directory opens, agent imports, and worktree creation all
-enter through that service while enforcing the one-active-workspace-per-branch-and-directory
-invariant (ADR-0001). The workspace record is the durable placement authority: `cwd` is the exact
+detached-HEAD short SHA -> basename; Chief keeps its Home identity). Directory opens, Agent imports, and worktree creation must enforce the same
+[one active Workspace per branch and directory](adr/0001-one-workspace-per-branch.md) rule when registering a checkout. The workspace record is the durable placement authority: `cwd` is the exact
 execution directory, while `worktreeRoot` is the backing checkout root. They intentionally differ for
 an exact subproject inside a worktree. Archive, restore, branch auto-name, and descriptor flows
 consume those persisted facts rather than rediscovering ownership from a directory that may already
@@ -491,6 +489,8 @@ These small files are persisted under `$BYSPACE_HOME` for daemon identity and ru
 ---
 
 ## Chief workspace
+
+The daemon keeps [delegation receipts](agent-lifecycle.md#relationships) in `chief-inbox.json` under the daemon home, outside the editable Chief workspace. Entries refer to the original Agent and turn or request. Dream and memory restore leave them alone.
 
 **Path:** `$BYSPACE_HOME/chief` (`store.HomeWorkspaceDirName`), or `chief.workspace` when set.
 

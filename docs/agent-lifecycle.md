@@ -82,14 +82,13 @@ the marker. Closing a tab sets that client's label to `false`. Any `true` client
 open. Detach clears the parent and every open-tab label. The surviving child therefore becomes a
 normal root agent immediately, and closing its still-open tab archives it.
 
-Runtime ownership is resolved from explicit workspace ID and caller context, never from `cwd`. Workspace creation is a separate operation with `local | worktree` isolation; agent creation only selects an existing workspace.
+An explicit Workspace selects the checkout. Without an explicit working directory, the Agent starts in that Workspace's directory. A launch can also request a new worktree. If startup fails, the daemon only rolls back a new, unchanged checkout that has no other users.
 
-Users can also detach an existing subagent from the subagents track. Detach is deliberately a manual lifecycle gesture, not an agent-facing command. It removes the parent and open-tab lifecycle labels: it does not stop, archive, move, or restart the agent. The agent keeps its current `cwd` and `workspaceId`, leaves the former parent's track, and behaves like a root agent for tab close, workspace activity, and future parent archive.
+Opening a subagent or answering its question keeps the relationship intact. The main Chief can follow an existing Agent with `byspace chief adopt` while preserving its parent. Detach in the Subagents track or with `byspace detach` clears both relationships. The Agent continues in its original Workspace.
 
-`notifyOnFinish` defaults to `true` for agent-scoped creation and background prompt follow-ups because most delegated work needs to report back to the creating agent. Set it to `false` only for truly fire-and-forget agents or prompts.
-Permission requests are notification checkpoints, not the end of that subscription. The caller is notified again after a permission response when the child finishes, errors, or requests another permission.
-The permission notification includes the normalized request plus the child and request IDs, so the caller can inspect it and respond without fetching agent status.
-A watched child that closes before its finish event also notifies the caller so delegated work cannot disappear silently during archive or workspace teardown.
+An ordinary parent's finish notification waits for an idle turn without pending approval. Chief keeps a durable inbox so a Worker can report while the parent is busy or unloaded. The daemon rechecks pending requests and the current relationship before delivery. A completed turn still needs review against the user's latest instructions.
+
+Use `byspace chief inbox --json` to inspect interrupted work. A batch in `review` needs reconciliation against the source timeline and delivery receipts. If the outcome is uncertain, leave the batch open. After resolving it, `byspace chief inbox ack <batch-id>` clears only that batch and preserves later corrections.
 
 ## Provider-managed child agents
 

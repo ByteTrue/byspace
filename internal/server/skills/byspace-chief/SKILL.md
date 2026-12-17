@@ -22,6 +22,10 @@ Chief runs as your personal AI assistant in `$BYSPACE_HOME/chief`, connected sim
 - `memory/history.jsonl` — Conversation checkpoints written by the archiver, read by Dream consolidation
 - `.agents/skills/` — Built-in and custom skills inside the Chief workspace
 
+## Delegated work
+
+Use `byspace chief inbox --json` for pending changes. For a batch in `review`, check the original Agent and Chief timelines and delivery receipts. Leave uncertain actions open. After reconciliation, `byspace chief inbox ack <batch-id>` closes just that batch without replaying it.
+
 ## `byspace chief` CLI reference
 
 ```bash

@@ -38,7 +38,7 @@ instructions. Use direct flags only for a separate choice of provider and model.
 model ID, including any slashes. Continue existing work with `send`.
 
 - Placement and parentage are separate. `--workspace <id>` puts the child in that workspace; it
-  stays your subagent either way. Only the user detaches, in the app.
+  stays your subagent either way. Detach with `byspace detach --json ID` only on the user’s explicit request.
 - Leave `-d` off when you need the answer in this turn, and the same for `byspace send --wait`.
   With `-d`, the daemon prompts you when the child finishes, errors, or needs permission — do not
   poll `byspace ls` to check on it. Agents take 10–30 minutes routinely; go do other work.
