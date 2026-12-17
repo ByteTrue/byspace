@@ -567,8 +567,14 @@ func TestChiefInboxExplicitAdoption(t *testing.T) {
 		t.Fatalf("adopted: %v", items)
 	}
 	chief.event("completed", "chat")
-	if prompt := nextInboxPrompt(t, chief); !strings.Contains(prompt, "adopted") || strings.Contains(prompt, "unrelated") {
-		t.Fatal(prompt)
+	prompt := nextInboxPrompt(t, chief)
+	var events []store.ChiefInboxEvent
+	data := prompt[strings.LastIndexByte(prompt, '\n')+1:]
+	if err := json.Unmarshal([]byte(data), &events); err != nil {
+		t.Fatalf("invalid inbox references: %v: %s", err, data)
+	}
+	if len(events) != 1 || events[0].AgentID != "existing" || events[0].TurnID != "adopted" || events[0].ChiefID != main {
+		t.Fatalf("expected only the post-adoption completion: %+v", events)
 	}
 	chief.event("completed", "review")
 	rec, err := srv.Store().GetAgent("existing")
