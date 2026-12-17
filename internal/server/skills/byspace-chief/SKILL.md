@@ -3,24 +3,19 @@ name: byspace-chief
 description: Use for the Chief workspace, personal memory, scheduled reminders, periodic checks, Dream consolidation and `byspace chief` commands.
 ---
 
-# BySpace Chief (ByChief)
+# BySpace Chief
 
-Chief runs as your personal AI assistant in `$BYSPACE_HOME/chief`, connected simultaneously to the BySpace Web UI and Telegram.
+Chief is the personal assistant in the BySpace app. Telegram is optional. Use `byspace chief status` to locate its workspace and check the active settings.
 
 ## Workspace layout
 
-- `AGENTS.md` — Workspace instructions. Change the source documents to update the generated context.
-- `IDENTITY.md` — Assistant name and role
-- `TOOLS.md` — Verified local tool experience
-- `PROACTIVITY.md` — When to reach out, quiet hours and exceptions
-- `SOUL.md` — Chief's persona, values, and behavioral principles
-- `USER.md` — User profile, communication preferences, and habits
-- `HEARTBEAT.md` — Periodic tasks checked at the configured interval
-- `memory/daily/YYYY-MM-DD.md` — Decisions and corrections by archive date. Use the session-history skill for exact quotes.
-- `memory/MEMORY.md` — Compact long-term memory index (< 100 lines)
-- `memory/wiki/` — Detailed structured knowledge pages (`memory/wiki/index.md`, `memory/wiki/<topic>.md`)
-- `memory/history.jsonl` — Conversation checkpoints written by the archiver, read by Dream consolidation
-- `.agents/skills/` — Built-in and custom skills inside the Chief workspace
+- `AGENTS.md` contains user instructions and a generated region. Edit the source documents and run `byspace chief memory sync`.
+- `SOUL.md` holds the assistant's identity and behavior. `USER.md` holds user facts, preferences and when to reach out.
+- `memory/MEMORY.md` indexes lasting facts and agreements. Use `memory/wiki/index.md` for detailed topics and local tool notes.
+- Preserve existing custom identity, outreach and tool files. Update a preference in its original location.
+- Look up decisions by archive date in `memory/history.jsonl`. Check later corrections. Use the current Pi session's session-history skill for exact wording. Older daily notes remain useful as leads.
+- `HEARTBEAT.md` holds flexible checks. Use Cron for explicit times and intervals. Verify the actual schedule before confirming it.
+- Dream can consolidate memory and maintain workspace skills. Restoring a memory commit does not undo skill changes.
 
 ## Delegated work
 
@@ -51,6 +46,6 @@ byspace chief dream status
 byspace chief dream run
 
 # Memory sync
-byspace chief memory status
+byspace chief memory show
 byspace chief memory sync
 ```

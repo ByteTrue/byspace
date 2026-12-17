@@ -498,24 +498,19 @@ Chief runs in this directory. `chief.EnsureWorkspace` creates missing files from
 repairs obsolete ByChief commands and paths, and refreshes the [context region](adr/0004-chief-context-region-in-agents-md.md)
 in `AGENTS.md`.
 
-Bootstrap installs `history.mjs` when missing. To point existing workspaces at this helper, it
-upgrades only `.agents/skills/session-history/SKILL.md`, and only if the regular file matches the
-`2f10bd79` bundle byte for byte after converting CRLF to LF. It preserves all custom instructions,
-including edits as small as a trailing space.
+New workspaces keep the assistant's identity in `SOUL.md`, outreach preferences in `USER.md` and local tool notes in the Wiki. Existing custom `IDENTITY.md`, `PROACTIVITY.md` and `TOOLS.md` still apply. Update a fact where it already lives. Reopening the workspace preserves user instructions and only upgrades recognized bundled skills.
+
+Use the Journal to find decisions by archive date. The event itself may have happened earlier. Existing daily notes remain readable. For an exact quote, check the original conversation.
 
 | Path                             | Written by           | Notes                                                                                            |
 | -------------------------------- | -------------------- | ------------------------------------------------------------------------------------------------ |
 | `AGENTS.md`                      | BySpace              | The region between the `BYCHIEF:CONTEXT` markers is generated; the rest is the user's.           |
-| `IDENTITY.md`                    | User, Chief session  | Chosen name and role override the default introduction in `SOUL.md`.                             |
-| `SOUL.md`                        | Chief session, Dream | Always in the context region when it has content.                                                |
-| `USER.md`                        | Chief session, Dream | In the context region unless it still equals the bundled template.                               |
-| `PROACTIVITY.md`                 | User, Chief session  | Outreach preferences and quiet hours. Editing this file does not schedule work.                  |
-| `TOOLS.md`                       | User, Chief session  | Verified local tool notes. Keep credentials out.                                                 |
+| `SOUL.md`                        | Chief session, Dream | Identity, voice and standing rules. An existing custom identity takes precedence.                |
+| `USER.md`                        | Chief session, Dream | User facts and preferences, including when to reach out. A preference does not schedule work.    |
 | `HEARTBEAT.md`                   | User, Chief session  | Heartbeat prompt file; never in the context region.                                              |
 | `memory/MEMORY.md`               | Chief session, Dream | Long-term memory; in the context region unless it still equals the template.                     |
 | `memory/wiki/`                   | Chief session, Dream | Reference pages; never in the context region.                                                    |
 | `memory/scratchpad.md`           | Chief session        | Session notes; never journalled, committed, or in the context region.                            |
-| `memory/daily/YYYY-MM-DD.md`     | Runtime, user        | Decisions by archive date. Read on demand. Dream preserves these notes.                          |
 | `memory/history.jsonl`           | Runtime only         | Journal of checkpoints; a session write is blocked.                                              |
 | `memory/.cursor`                 | Runtime only         | Cursor the next checkpoint takes.                                                                |
 | `memory/.dream_cursor`           | Runtime only         | Last cursor Dream processed; also tracked by the memory repository.                              |
