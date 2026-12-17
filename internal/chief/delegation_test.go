@@ -18,6 +18,32 @@ func newDelegationWorkspace(t *testing.T) string {
 	return ws
 }
 
+func TestChiefRefreshesKnownDelegationGuide(t *testing.T) {
+	ws := newDelegationWorkspace(t)
+	const ref = "references/delegation.md"
+	if _, err := EnsureWorkspace(ws); err != nil {
+		t.Fatal(err)
+	}
+	original := readWorkspaceFile(t, ws, ref)
+	old := readWorkspaceFile(t, "../server/testdata", "delegation-19fbb387.md")
+	old = strings.ReplaceAll(strings.ReplaceAll(old, "\r\n", "\n"), "\n", "\r\n")
+	writeWorkspaceFile(t, ws, ref, old)
+	if _, err := EnsureWorkspace(ws); err != nil {
+		t.Fatal(err)
+	}
+	if readWorkspaceFile(t, ws, ref) != original || !strings.Contains(readContextRegion(t, ws), ref) {
+		t.Error("prior stock guide lost the delegation route")
+	}
+	custom := old + "\nAsk my team first.\n"
+	writeWorkspaceFile(t, ws, ref, custom)
+	if _, err := EnsureWorkspace(ws); err != nil {
+		t.Fatal(err)
+	}
+	if readWorkspaceFile(t, ws, ref) != custom {
+		t.Fatal("overwrote customized delegation guide")
+	}
+}
+
 func TestChiefDelegationSkipsUnusableLegacy(t *testing.T) {
 	ws := newDelegationWorkspace(t)
 	for _, body := range []string{

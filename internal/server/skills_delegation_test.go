@@ -658,6 +658,79 @@ func TestSkillRepairOnlyFollowsActualBundledTargets(t *testing.T) {
 	}
 }
 
+// Exercise the installed checkout comparison after a Worker commit and a base ref move.
+func TestInstalledDelegationReviewsCommittedChanges(t *testing.T) {
+	userHome, srv := selectedBySpaceSkills(t)
+	srv.AutoUpdateInstalledSkills()
+	guide, err := os.ReadFile(filepath.Join(userHome, ".agents/skills/byspace/references/delegation.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := t.TempDir()
+	gitInit(t, repo)
+	writeRepoFile(t, repo, "target.txt", "initial\n")
+	gitIn(t, repo, "add", "target.txt")
+	gitIn(t, repo, "commit", "-qm", "initial")
+	gitIn(t, repo, "branch", "source-base")
+	start := gitOut(t, repo, "rev-parse", "source-base")
+	gitIn(t, repo, "checkout", "-qb", "worker")
+	writeRepoFile(t, repo, "target.txt", "implemented\n")
+	gitIn(t, repo, "commit", "-qam", "implementation")
+	gitIn(t, repo, "branch", "-f", "source-base", "HEAD")
+	if gitOut(t, repo, "status", "--porcelain") != "" || gitOut(t, repo, "diff", "source-base", "--") != "" {
+		t.Fatal("expected a clean checkout and advanced base")
+	}
+	var diff string
+	for line := range strings.SplitSeq(string(guide), "\n") {
+		args := strings.Fields(line)
+		if len(args) < 5 || args[0] != "git" || args[1] != "-C" || args[3] != "diff" {
+			continue
+		}
+		for i, arg := range args {
+			switch arg {
+			case "START_SHA":
+				args[i] = start
+			case "BASE":
+				args[i] = "source-base"
+			}
+		}
+		diff = gitOut(t, repo, args[3:]...)
+	}
+	if !strings.Contains(diff, "+implemented") || !strings.Contains(diff, "-initial") {
+		t.Fatalf("installed procedure missed the committed change: %s", diff)
+	}
+}
+
+func TestSkillRefreshesOnlyKnownDelegationGuide(t *testing.T) {
+	userHome, srv := selectedBySpaceSkills(t)
+	srv.AutoUpdateInstalledSkills()
+	ref := filepath.Join(userHome, ".agents/skills/byspace/references/delegation.md")
+	current, err := os.ReadFile(ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous, err := os.ReadFile("testdata/delegation-19fbb387.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := strings.ReplaceAll(strings.ReplaceAll(string(previous), "\r\n", "\n"), "\n", "\r\n")
+	if err := os.WriteFile(ref, []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	srv.AutoUpdateInstalledSkills()
+	if got, err := os.ReadFile(ref); err != nil || string(got) != string(current) {
+		t.Errorf("did not refresh known guide: %v", err)
+	}
+	custom := old + "\nAsk our team first.\n"
+	if err := os.WriteFile(ref, []byte(custom), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	srv.AutoUpdateInstalledSkills()
+	if got, err := os.ReadFile(ref); err != nil || string(got) != custom {
+		t.Errorf("overwrote customization: %v", err)
+	}
+}
+
 func TestSkillPartialEntryAndUnwritableGuide(t *testing.T) {
 	userHome, srv := selectedBySpaceSkills(t)
 	srv.AutoUpdateInstalledSkills()

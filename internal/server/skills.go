@@ -695,6 +695,9 @@ func ensureSkillReference(source, dir string, linked bool, write skillWriter) er
 	if err != nil || skills.InstructionBody(string(installed)) == "" {
 		return delegationConflict(ref)
 	}
+	if skills.PreviousDelegation(string(installed)) && !sameSkillMarkdown(installed, stock) {
+		return write(ref, stock, installed, info.Mode().Perm())
+	}
 	// A partial copy of the bundled guide (even just its heading) is not
 	// a working custom policy. Ignore line endings and trailing whitespace.
 	guide := bytes.TrimSpace(skillMarkdownLF(installed))

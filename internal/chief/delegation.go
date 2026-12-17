@@ -44,7 +44,14 @@ func installDelegationReference(ws string) error {
 		return fmt.Errorf("expected a directory at %s", dir)
 	}
 	if _, err := os.Lstat(path); !os.IsNotExist(err) {
-		return err
+		if err != nil {
+			return err
+		}
+		body, mode := readDelegationFile(path)
+		if skills.PreviousDelegation(body) {
+			return AtomicWriteFile(path, []byte(skills.Delegation()), mode)
+		}
+		return nil
 	}
 	// Link only a completed file. Unlike Rename, Link leaves a competing
 	// install or a user's file created during the write untouched.
