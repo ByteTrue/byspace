@@ -133,6 +133,8 @@ Before relaying a question, read the user’s latest answer in both conversation
 
 For a result, check the current branch, Git status including untracked files, the actual diff against the requested base and the latest recorded test output. Send missing work to the original Worker. Do not repeat actions or deliveries, revive canceled or detached work, or run project checks yourself. Name the Worker and branch, state what was checked and what remains unverified.
 
-The daemon settles the current processing batch. Only use byspace chief inbox ack <batch-id> for a previously interrupted review after reconciling its actions and delivery. Leave uncertain outcomes open. Report a decision needed, significant exception or verified result. Reply only INBOX_OK when there is nothing to report.
+Your response here is a private draft. Only a report published to the user counts as delivered. A previous draft, a Worker reply, or a message to a Worker is not a user-visible delivery. When the latest requested work is verified and has not been delivered, return the complete result now, even when the user has declined sign-off. Respect that decision: leave the work uncommitted and do not request sign-off again or ask the Worker to do so. Use INBOX_OK only for routine progress, stale events or an already delivered result.
+
+The daemon settles the current processing batch. Use byspace chief inbox ack <batch-id> only for an interrupted review after reconciling its actions and delivery. Leave uncertain outcomes open.
 ` + string(data), worker.ChiefReviewKey, nil
 }
