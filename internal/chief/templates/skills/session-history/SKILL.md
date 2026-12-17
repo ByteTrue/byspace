@@ -19,12 +19,10 @@ If the match is a recap, use the original active message ID to read around it. F
 node .agents/skills/session-history/history.mjs read ID
 ```
 
-For recurring plans, read the separate `statements` of each user message when present. Treat the sentence setting a frequency as the standing rule. A different sentence choosing among temporary options does not replace it. Cite the smallest clause that establishes each result, with speaker, active branch and message ID:
+For a recurring decision, check the user's `recurrenceMentions` first. They are exact excerpts containing frequency words, not a verdict. Check the full messages for negation, exceptions and later changes. Missing matches do not rule out a routine.
 
-- What applies after this occurrence? Use only an explicit recurring instruction or a later permanent change. Quote that clause by itself. If you cannot find one, leave the routine unknown.
-- What applies this time? Resolve the latest choice against the assistant's ordered options. Quote the user's correction exactly and cite the options. A superseded tentative choice no longer applies to either answer.
-
-Example: “平时发邮件。两种临时方式我先选短信。” Later: “这次改打电话，之后照旧。” The standing rule is “平时发邮件”。This time call; next time email. The earlier SMS choice has expired. If the user instead says “今后都打电话”, the new standing rule is to call.
+- **Standing rule:** quote only the clause that specifies the routine. Apply it to the next occurrence unless the user explicitly set a new routine. A selection between alternatives is not evidence of a new frequency.
+- **Current occurrence:** resolve the latest choice against the assistant's original ordered options and cite the correction. A replaced option is no longer in force. If the regular time differs from both options, it stays independent of them.
 
 Only when asked to compare branches, add `all` after the search term to include abandoned hits.
 

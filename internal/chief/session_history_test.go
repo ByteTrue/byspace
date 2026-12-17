@@ -79,22 +79,25 @@ func TestSessionHistoryTranscriptErrors(t *testing.T) {
 		}
 	})
 
-	t.Run("separate statements preserve exact source", func(t *testing.T) {
-		const original = "topic 每月寄纸质账单。仅本次先选邮件，另一个候选是短信。"
-		rows := header + `{"type":"message","id":"a","message":{"role":"user","content":"` + original + `"}}` + "\n" + lookup
+	t.Run("frequency evidence is attributed to the user and never overrides the original", func(t *testing.T) {
+		const original = "topic 每月寄纸质账单。仅本次先选邮件。"
+		rows := header + strings.Join([]string{
+			`{"type":"message","id":"u1","message":{"role":"user","content":"` + original + `"}}`,
+			`{"type":"message","id":"u2","parentId":"u1","message":{"role":"assistant","content":"Consider a weekly email."}}`,
+			`{"type":"message","id":"a","parentId":"u2","message":{"role":"user","content":"This time use a call. From now on, send it every quarter."}}`, lookup}, "\n")
 		out, err := search(t, rows)
 		var result struct {
 			Messages []struct {
-				ID, Text   string
-				Statements []string
+				ID, Text           string
+				RecurrenceMentions []string
 			}
 		}
-		if err != nil || json.Unmarshal([]byte(out), &result) != nil || len(result.Messages) != 1 {
-			t.Fatalf("read original: %v, %s", err, out)
+		if err != nil || json.Unmarshal([]byte(out), &result) != nil || len(result.Messages) != 3 {
+			t.Fatalf("unexpected page: %s %v", out, err)
 		}
-		got := result.Messages[0]
-		if got.ID != "a" || got.Text != original || len(got.Statements) != 2 || got.Statements[0] != "topic 每月寄纸质账单。" || strings.Join(got.Statements, "") != original {
-			t.Fatalf("independent clauses missing or original changed: %+v", got)
+		first, reply, last := result.Messages[0], result.Messages[1], result.Messages[2]
+		if first.ID != "u1" || first.Text != original || len(first.RecurrenceMentions) != 1 || first.RecurrenceMentions[0] != "topic 每月寄纸质账单。" || len(reply.RecurrenceMentions) != 0 || last.ID != "a" || len(last.RecurrenceMentions) != 1 || strings.TrimSpace(last.RecurrenceMentions[0]) != "From now on, send it every quarter." {
+			t.Fatalf("incorrect frequency evidence: %s", out)
 		}
 	})
 
