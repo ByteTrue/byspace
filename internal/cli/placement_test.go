@@ -19,7 +19,7 @@ import (
 func runPlacementProvider() int {
 	in := json.NewDecoder(os.Stdin)
 	for {
-		var req struct{ ID, Type, Message string }
+		var req struct{ ID, Type, Message, Value string }
 		if err := in.Decode(&req); err != nil {
 			return 0
 		}
@@ -51,9 +51,23 @@ func runPlacementProvider() int {
 		if req.Type == "prompt" {
 			fmt.Println(`{"type":"agent_start"}
 {"type":"turn_start"}`)
-			if req.Message == "confirm release" {
+			switch req.Message {
+			case "implement limit":
+				if err := os.WriteFile("limit.go", []byte("package limits\n\nfunc allowed(n int) bool { return n < 10 }\n"), 0600); err != nil {
+					return 1
+				}
+			case "review limit":
+				fmt.Println(`{"type":"extension_ui_request","method":"input","title":"Is the limit inclusive?","id":"limit"}`)
+				continue
+			case "confirm release":
 				fmt.Println(`{"type":"extension_ui_request","method":"confirm","title":"Release?","id":"release"}`)
 				continue
+			}
+		}
+		if req.Type == "extension_ui_response" && req.ID == "limit" && req.Value == "inclusive-per-spec" {
+			code, err := os.ReadFile("limit.go")
+			if err == nil && bytes.Contains(code, []byte("n < 10")) {
+				fmt.Println(`{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"limit.go: n < 10 excludes 10"}]}}`)
 			}
 		}
 		if req.Type == "prompt" || req.Type == "extension_ui_response" {
