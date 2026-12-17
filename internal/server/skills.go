@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -9,6 +10,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/ByteTrue/byspace/internal/home"
 )
 
 // Ported from packages/server/src/server/orchestration-skills/internal/operations.ts
@@ -486,13 +489,23 @@ func (s *Server) AutoUpdateInstalledSkills() {
 	repair := status
 	repair.Ops = make([]skillOp, 0, len(status.Ops))
 	for _, op := range status.Ops {
-		if op.Kind != "delete" {
-			repair.Ops = append(repair.Ops, op)
+		if op.Kind == "delete" {
+			continue
 		}
+		if op.Name == "byspace" || op.Name == "byspace-chief" {
+			for _, target := range skillHomes(userHome) {
+				if !containsString(op.Targets, target.ID) {
+					continue
+				}
+				if err := repairBySpaceSkill(sourceDir, target.Dir, op.Name); err != nil {
+					fmt.Fprintf(os.Stderr, "skill %s auto-update for %s failed: %v\n", op.Name, target.ID, err)
+				}
+			}
+			continue
+		}
+		repair.Ops = append(repair.Ops, op)
 	}
 	if len(repair.Ops) == 0 {
-		// Drift that is only about removals: leave it for the interactive path rather than
-		// reporting success for work that was not done.
 		return
 	}
 
@@ -501,6 +514,80 @@ func (s *Server) AutoUpdateInstalledSkills() {
 		return
 	}
 	fmt.Fprintf(os.Stderr, "skills auto-updated (%d operation(s))\n", len(repair.Ops))
+}
+
+// Startup has no consent to replace a user's skill directory. Only migrate
+// known stock entry points, and publish the delegation link after its target.
+func repairBySpaceSkill(sourceDir, targetDir, name string) error {
+	dir := filepath.Join(targetDir, name)
+	if info, err := os.Lstat(dir); err == nil && !info.IsDir() {
+		return nil
+	}
+	entry := filepath.Join(dir, "SKILL.md")
+	stock, err := os.ReadFile(filepath.Join(sourceDir, name, "SKILL.md"))
+	if err != nil {
+		return err
+	}
+	mode := os.FileMode(0o644)
+	current := false
+	if info, err := os.Lstat(entry); err == nil {
+		if !info.Mode().IsRegular() {
+			return nil
+		}
+		installed, err := os.ReadFile(entry)
+		if err != nil {
+			return err
+		}
+		current = bytes.Equal(skillMarkdownLF(installed), skillMarkdownLF(stock))
+		if !current && !previousSkillEntry(name, installed) {
+			return nil
+		}
+		mode = info.Mode().Perm()
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	if name == "byspace" {
+		refs := filepath.Join(dir, "references")
+		if info, err := os.Lstat(refs); err == nil && !info.IsDir() {
+			return nil
+		}
+		ref := filepath.Join(refs, "delegation.md")
+		data, err := os.ReadFile(filepath.Join(sourceDir, name, "references", "delegation.md"))
+		if err != nil {
+			return err
+		}
+		if info, err := os.Lstat(ref); os.IsNotExist(err) {
+			if err := home.WriteAtomic(ref, data, 0o644); err != nil {
+				return err
+			}
+		} else if err != nil || !info.Mode().IsRegular() {
+			return err
+		} else if installed, err := os.ReadFile(ref); err != nil || !bytes.Equal(skillMarkdownLF(installed), skillMarkdownLF(data)) {
+			return err
+		}
+	}
+	if current {
+		return nil
+	}
+	return home.WriteAtomic(entry, stock, mode)
+}
+
+func skillMarkdownLF(data []byte) []byte {
+	return bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n"))
+}
+
+// SHA-256 of SKILL.md in 861bf53d and v0.36.2, allowing Windows checkouts.
+func previousSkillEntry(name string, data []byte) bool {
+	digest := fmt.Sprintf("%x", sha256.Sum256(skillMarkdownLF(data)))
+	switch name {
+	case "byspace":
+		return digest == "7d3ec365580dcce18abe5cc306d0e193066792a047ae352b5b8b87089c7d296a" ||
+			digest == "31646b96f39c0990a26ec612998afd41f63747805f2298396b86cb50d0dc3c66"
+	case "byspace-chief":
+		return digest == "fb77fbde579c3b30870df3f422009205bc86956f0daa1a535ec8469d979b82d7" ||
+			digest == "4f6d87c34c7de898d69c95fef053e926d4b7b919a8f7f56810394c05f53e0930"
+	}
+	return false
 }
 
 // unconfirmedRemovals lists the managed skills a save would delete without the user having agreed to it.
