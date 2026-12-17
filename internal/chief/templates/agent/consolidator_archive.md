@@ -1,6 +1,4 @@
-Create a compact replacement checkpoint for this session.
-
-When `[Archived Context Summary]` appears in the system prompt, update that previous checkpoint to reflect the current conversation state.
+Create a compact checkpoint for the new conversation since the last archive. Use only the supplied messages.
 
 ## Merge rules
 

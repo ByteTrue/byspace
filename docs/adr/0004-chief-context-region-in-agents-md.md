@@ -18,4 +18,4 @@ The Journal, Wiki, old daily notes, scratchpad, progress cursors and transcript 
 - The daemon is not told who rewrote the region. It compares `chief.ContextRegion` with the region it last saw and treats any difference as a change (`internal/server/chief_context_collect.go`).
 - `byspace chief memory sync` runs without a daemon (`internal/cli/chief.go`); the end of the next Chief turn notices the new bytes.
 - Chief uses the workspace instructions rather than the host-wide `appendSystemPrompt` setting. See `systemPromptFor` in `internal/server/agentlaunch.go`.
-- The `[Archived Context Summary]` instruction in `agent/consolidator_archive.md` does not supply a checkpoint to the archiver. The archiver receives the conversation since the last saved position ([ADR-0005](0005-journal-of-checkpoints-not-messages.md)).
+- The Archiver receives new conversation text since the last saved position. See [ADR-0005](0005-journal-of-checkpoints-not-messages.md).
