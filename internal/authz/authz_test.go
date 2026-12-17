@@ -5,12 +5,39 @@ import "testing"
 // Permissions are semantic, not namespaced: a new RPC inherits the right requirement by what it
 // does rather than by where its name starts.
 func TestSemanticPermissions(t *testing.T) {
+	reader := New([]string{"workspace.read"})
+	if !reader.AllowsInbound("chief.inbox.list.request") || !reader.AllowsOutbound("chief.inbox.list.response") {
+		t.Fatal("workspace.read should allow reading the Chief inbox")
+	}
+	empty := New(nil)
+	if empty.AllowsInbound("chief.inbox.list.request") || empty.AllowsOutbound("chief.inbox.list.response") {
+		t.Fatal("Chief inbox requires workspace.read")
+	}
 	workspaceWriter := New([]string{"workspace.write"})
+	if reader.AllowsInbound("chief.inbox.ack.request") || reader.AllowsOutbound("chief.inbox.ack.response") || !workspaceWriter.AllowsInbound("chief.inbox.ack.request") || !workspaceWriter.AllowsOutbound("chief.inbox.ack.response") {
+		t.Fatal("only workspace.write can acknowledge Chief inbox reviews")
+	}
 	if !workspaceWriter.AllowsInbound("create_agent_request") {
 		t.Fatal("workspace.write should allow creating an agent")
 	}
 	if workspaceWriter.AllowsInbound("get_daemon_config_request") {
 		t.Fatal("workspace.write must not allow reading daemon configuration")
+	}
+}
+
+func TestAgentProfileDiscoveryRequiresLaunchOrConfigAccess(t *testing.T) {
+	for _, tc := range []struct {
+		permission string
+		allow      bool
+	}{
+		{"workspace.read", false},
+		{"workspace.write", true},
+		{"daemon.read", true},
+	} {
+		a := New([]string{tc.permission})
+		if a.AllowsInbound("agent.profile.list.request") != tc.allow || a.AllowsOutbound("agent.profile.list.response") != tc.allow {
+			t.Errorf("profile discovery with %s: want access %t", tc.permission, tc.allow)
+		}
 	}
 }
 

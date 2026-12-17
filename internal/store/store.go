@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	agentlabels "github.com/ByteTrue/byspace/internal/agent/labels"
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
 	"os"
 	"path/filepath"
@@ -101,6 +102,21 @@ type AgentConfig struct {
 	Env map[string]string `json:"env,omitempty"`
 }
 
+const ParentAgentIDLabel = "byspace.parent-agent-id"
+const OpenAgentTabLabelPrefix = "byspace.open-agent-tab."
+
+func (r *AgentRecord) Detach() {
+	r.ParentAgentID = nil
+	r.ChiefReviewKey = nil
+	r.ChiefAdoptionID = ""
+	delete(r.Labels, agentlabels.ChiefFollowAgentIDLabel)
+	for label := range r.Labels {
+		if label == ParentAgentIDLabel || strings.HasPrefix(label, OpenAgentTabLabelPrefix) {
+			delete(r.Labels, label)
+		}
+	}
+}
+
 // AgentRecord mirrors StoredAgentRecord in packages/server/src/server/agent/agent-storage.ts.
 type AgentRecord struct {
 	ID                 string                  `json:"id"`
@@ -108,6 +124,8 @@ type AgentRecord struct {
 	Cwd                string                  `json:"cwd"`
 	WorkspaceID        string                  `json:"workspaceId,omitempty"`
 	ParentAgentID      *string                 `json:"parentAgentId,omitempty"`
+	ChiefReviewKey     *string                 `json:"chiefReviewKey,omitempty"` // empty means Web only
+	ChiefAdoptionID    string                  `json:"chiefAdoptionId,omitempty"`
 	CreatedAt          string                  `json:"createdAt"`
 	UpdatedAt          string                  `json:"updatedAt"`
 	LastActivityAt     string                  `json:"lastActivityAt,omitempty"`
@@ -133,9 +151,19 @@ type AgentRecord struct {
 // Store manages the file-backed JSON stores under $BYSPACE_HOME.
 type Store struct {
 	// serverID prefixes path-derived project keys so two hosts' local projects never collide.
-	serverID string
-	mu       sync.RWMutex
-	homeDir  string
+	serverID      string
+	mu            sync.RWMutex
+	homeDir       string
+	inboxRevision uint64
+	// A delayed provider write can carry the parent it read before Detach.
+	// Only snapshots held by this daemon can predate that durable update.
+	detached map[string]chiefAdoption
+}
+
+type chiefAdoption struct {
+	id         string
+	adoptionID string
+	reviewKey  *string
 }
 
 const (
@@ -975,6 +1003,18 @@ func (s *Store) GetAgent(agentID string) (*AgentRecord, error) {
 func (s *Store) UpsertAgent(record AgentRecord) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if adoption, detached := s.detached[record.ID]; detached {
+		record = record.Clone()
+		record.Detach()
+		if adoption.id != "" {
+			record.ChiefReviewKey = adoption.reviewKey
+			record.ChiefAdoptionID = adoption.adoptionID
+			if record.Labels == nil {
+				record.Labels = make(map[string]string)
+			}
+			record.Labels[agentlabels.ChiefFollowAgentIDLabel] = adoption.id
+		}
+	}
 	return s.upsertAgentLocked(record)
 }
 
@@ -1007,11 +1047,26 @@ func (s *Store) UpdateAgent(agentID string, mutate func(rec *AgentRecord) bool) 
 	for i := range list {
 		if list[i].ID == agentID {
 			rec := list[i]
+			previousAdoption := rec.ChiefAdoptionID
+			wasFollowed := rec.ParentAgentID != nil || rec.Labels[ParentAgentIDLabel] != "" || rec.Labels[agentlabels.ChiefFollowAgentIDLabel] != ""
 			if !mutate(&rec) {
 				return &rec, false, nil
 			}
 			if err := s.upsertAgentLocked(rec); err != nil {
 				return nil, false, err
+			}
+			chiefID := rec.Labels[agentlabels.ChiefFollowAgentIDLabel]
+			_, detached := s.detached[rec.ID]
+			justDetached := wasFollowed && rec.ParentAgentID == nil && rec.Labels[ParentAgentIDLabel] == "" && chiefID == ""
+			if detached || justDetached {
+				if s.detached == nil {
+					s.detached = make(map[string]chiefAdoption)
+				}
+				s.detached[rec.ID] = chiefAdoption{id: chiefID, reviewKey: cloneStringPtr(rec.ChiefReviewKey), adoptionID: rec.ChiefAdoptionID}
+			}
+			// A claim or result validated against the previous association must recheck before commit.
+			if previousAdoption != rec.ChiefAdoptionID || justDetached {
+				s.inboxRevision++
 			}
 			return &rec, true, nil
 		}
@@ -1076,6 +1131,12 @@ func (s *Store) ClearWorkspaceBranchAutoNameEligibilityAtCwd(cwd string) error {
 func (s *Store) DeleteAgent(agentID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := os.Remove(s.inputsPath(agentID)); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if err := os.RemoveAll(s.deliveryDir(agentID)); err != nil {
+		return err
+	}
 	if err := os.Remove(s.deliveryPath(agentID)); err != nil && !os.IsNotExist(err) {
 		return err
 	}

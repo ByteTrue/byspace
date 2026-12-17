@@ -92,10 +92,11 @@ type Options struct {
 type managedPi struct {
 	// recordMu guards record. Read it through recordSnapshot and write it through mutateRecord or
 	// replaceRecord; nothing else touches the field.
-	recordMu   sync.Mutex
-	record     store.AgentRecord
-	session    providers.ManagedSession
-	transition atomic.Pointer[turnTransition]
+	recordMu     sync.Mutex
+	permissionMu sync.Mutex // Serialize the pending check and response across clients.
+	record       store.AgentRecord
+	session      providers.ManagedSession
+	transition   atomic.Pointer[turnTransition]
 	// usageMu guards usageStop. A turn can end from several goroutines at once — the provider's
 	// event stream reports process_exit while the prompt call returns its own error — and each of
 	// them stops the sampler, so an unguarded hand-off panics with "close of closed channel".
@@ -105,9 +106,13 @@ type managedPi struct {
 	// usageStop closes the in-flight usage sampler for this turn.
 	usageStop chan struct{}
 	turnSeq   int64
+	runtimeID string
+	turns     recentTurns
 	// admittedPrompts counts prompts the daemon has admitted and not yet handed off to the
 	// provider. While it is non-zero the runtime is not idle and must not be collected.
 	admittedPrompts int
+	settlingTurns   int          // guarded by Server.mu until Chief has consumed the terminal event
+	review          *chiefReview // guarded by Server.mu from inbox admission through delivery
 	// closing marks a session the daemon is closing on purpose. A provider reports process_exit from
 	// cmd.Wait even when the daemon is the one that killed it, so without this flag every deliberate
 	// close (restart, unload, archive, harness switch, shutdown) is indistinguishable from a crash.
@@ -121,6 +126,7 @@ func (mp *managedPi) closeSession() error {
 		return nil
 	}
 	mp.closing.Store(true)
+	mp.turns.endRuntime(turnUnknown, "")
 	return mp.session.Close()
 }
 
@@ -443,6 +449,7 @@ type Server struct {
 	// cachedPiModelsCwd records which directory the cached model list was probed in: a different
 	// project can expose different models, so the cache must not outlive its context.
 	cachedPiModelsCwd string
+	cachedPiLaunch    []string
 	cachedPiCommands  []pi.SlashCommand
 	// providerCatalogMu guards providerCatalogValue, which is the provider snapshot served to
 	// clients. It has its own lock: building one shells out to every provider CLI, and holding s.mu
@@ -1680,23 +1687,7 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		// The draft wins over the saved entry: the "add provider" form loads models for a provider that is
 		// not in config yet, and while editing one the models list must match what is on screen.
 		providerCfg := mergeProviderConfig(s.providerConfigFor(prov), req.DraftConfig)
-		spec := providers.ResolveProviderSpecWithConfig(prov, providerCfg)
-		models := s.discoveredModels(ctx, prov, req.Cwd)
-		if spec.Protocol == "claude-stream" {
-			// Only saved provider settings may select a directory on the host.
-			models = providers.ClaudeModelsWithSettings(s.providerConfigFor(prov))
-		}
-		if len(models) == 0 && spec.Protocol == "pi-rpc" {
-			// A pi-derived profile inherits pi's RPC transport, so it gets pi's probed catalog
-			// rather than the placeholder list in its spec.
-			models = s.probePiModelsInCwd(ctx, req.Cwd)
-		}
-		if len(models) == 0 {
-			models = spec.Models
-		}
-		// `models` in a provider override replaces the catalog; ignoring it listed only the generic
-		// "<id> Default" row, so a profile with a fixed model list could not be selected at all.
-		models = providers.MergeProviderModels(prov, providerCfg, models)
+		models := s.providerModels(ctx, prov, req.Cwd, providerCfg)
 		_ = sendSessionMsg(ctx, sink, "list_provider_models_response", map[string]any{
 			"requestId": base.RequestID,
 			"provider":  prov,
@@ -1858,21 +1849,34 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 
 	case "fetch_agent_request":
 		var req struct {
-			RequestID string `json:"requestId"`
-			AgentID   string `json:"agentId"`
+			IncludeInputs bool   `json:"includeInputs"`
+			RequestID     string `json:"requestId"`
+			AgentID       string `json:"agentId"`
 		}
 		_ = json.Unmarshal(raw, &req)
 		agentPayload := s.getAgentPayload(req.AgentID)
+		turn := s.currentTurn(req.AgentID)
 		var projectPlacement any
 		if rec, _ := s.store.GetAgent(req.AgentID); rec != nil {
 			projectPlacement = s.buildProjectPlacementForRecord(*rec)
 		}
-		_ = sendSessionMsg(ctx, sink, "fetch_agent_response", map[string]any{
+		result := map[string]any{
 			"requestId": req.RequestID,
 			"agent":     agentPayload,
+			"turnId":    turn.id,
+			"state":     turn.state,
 			"project":   projectPlacement,
 			"error":     nil,
-		})
+		}
+		if req.IncludeInputs && agentPayload != nil {
+			inputs, err := s.recentAgentInputs(req.AgentID)
+			if err != nil {
+				result["error"] = err.Error()
+			} else {
+				result["recentInputs"] = inputs
+			}
+		}
+		_ = sendSessionMsg(ctx, sink, "fetch_agent_response", result)
 
 	case "create_agent_request":
 		s.handleCreateAgent(ctx, sink, raw)
@@ -1942,6 +1946,9 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 
 	case "set_agent_mode_request":
 		s.handleSetAgentMode(ctx, sink, raw)
+
+	case "agent.profile.list.request":
+		s.handleAgentProfileList(ctx, sink, raw)
 
 	case "agent.config.apply.request":
 		s.handleAgentConfigApply(ctx, sink, raw)
@@ -2160,6 +2167,10 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		s.handleChiefGetStatus(ctx, sink, raw)
 	case "chief.trigger.request":
 		s.handleChiefTrigger(ctx, sink, raw)
+	case "chief.inbox.ack.request":
+		s.handleChiefInboxAck(ctx, sink, raw)
+	case "chief.inbox.list.request":
+		s.handleChiefInboxList(ctx, sink, raw)
 	case "chief.inventory.list.request":
 		s.handleChiefInventoryList(ctx, sink, raw)
 	case "chief.session.list.request":
@@ -2619,25 +2630,21 @@ func (s *Server) handleFetchAgents(ctx context.Context, sink frameSink, reqType 
 
 func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var req struct {
-		RequestID      string  `json:"requestId"`
-		WorkspaceID    string  `json:"workspaceId"`
-		InitialPrompt  *string `json:"initialPrompt"`
-		MessageID      string  `json:"messageId"`
-		IdempotencyKey string  `json:"idempotencyKey"`
-		CallerAgentID  string  `json:"callerAgentId"`
-		WorktreeName   string  `json:"worktreeName"`
+		LaunchSelection *launchSelection `json:"launchSelection"`
+		AgentProfile    string           `json:"agentProfile"`
+		RequestID       string           `json:"requestId"`
+		WorkspaceID     string           `json:"workspaceId"`
+		InitialPrompt   *string          `json:"initialPrompt"`
+		MessageID       string           `json:"messageId"`
+		IdempotencyKey  string           `json:"idempotencyKey"`
+		CallerAgentID   string           `json:"callerAgentId"`
+		WorktreeName    string           `json:"worktreeName"`
 		// Worktree is the structured intent: branch off a new branch, check out an existing one,
 		// or check out a change request. `worktreeName` is the simple form; this is the one the UI
 		// uses, and ignoring it meant every worktree agent landed on the default branch.
-		Worktree *struct {
-			Mode      string `json:"mode"`
-			NewBranch string `json:"newBranch"`
-			Base      string `json:"base"`
-			Branch    string `json:"branch"`
-			PrNumber  int    `json:"prNumber"`
-		} `json:"worktree"`
-		OutputSchema any `json:"outputSchema"`
-		AutoArchive  any `json:"autoArchive"`
+		Worktree     *agentWorktreeRequest `json:"worktree"`
+		OutputSchema any                   `json:"outputSchema"`
+		AutoArchive  any                   `json:"autoArchive"`
 		// Env is the per-agent environment. It rides on top of the daemon's own, with the BySpace
 		// identity variables applied last so an agent cannot rename itself.
 		Env    map[string]string `json:"env"`
@@ -2650,25 +2657,7 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 		// config.labels dropped every label the client sent, including the parent link that groups a
 		// delegated agent under its caller.
 		Labels map[string]string `json:"labels"`
-		Config struct {
-			Provider         string  `json:"provider"`
-			Cwd              string  `json:"cwd"`
-			Title            *string `json:"title"`
-			Model            *string `json:"model"`
-			ThinkingOptionID *string `json:"thinkingOptionId"`
-			ModeID           *string `json:"modeId"`
-			SystemPrompt     *string `json:"systemPrompt"`
-			// ProviderOptions carries provider-specific settings the client configured (reasoning
-			// effort, a model provider, sandbox flags). It was absent from this struct, so every
-			// value the user set in the provider sheet was silently dropped at create time.
-			ProviderOptions map[string]any `json:"providerOptions"`
-			// FeatureValues are the provider's own toggles and knobs (mock's scripted-failure counters,
-			// a forced assistant response). They live beside providerOptions in the protocol, not inside
-			// it, and were absent here: every featureValues the specs set at create time was dropped, so
-			// mockPromptRejections, mockSteerAmbiguousFailures and the rest silently did nothing.
-			FeatureValues map[string]any                 `json:"featureValues"`
-			MCPServers    map[string]sdk.MCPServerConfig `json:"mcpServers"`
-		} `json:"config"`
+		Config createAgentConfig `json:"config"`
 	}
 	if err := json.Unmarshal(raw, &req); err != nil {
 		return
@@ -2680,149 +2669,85 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 	// directory: an agent working in a worktree that spawns a helper with cwd "packages/app" means
 	// that path inside the worktree. Falling back to os.Getwd() put the child in the daemon's own
 	// directory, which is almost never where the parent is.
-	parentCwd := s.parentAgentCwd(req.CallerAgentID)
-	if parentCwd != "" {
-		cwd = resolveChildCwd(parentCwd, cwd)
-	}
-
-	worktreeRequested := (req.Worktree != nil && strings.TrimSpace(req.Worktree.Mode) != "") || strings.TrimSpace(req.WorktreeName) != ""
-	if worktreeRequested && cwd != "" {
-		if _, ensureErr := s.ensureProjectForWorktreeSource(cwd, ""); ensureErr != nil {
-			_ = sendSessionMsg(ctx, sink, "status", map[string]any{
-				"status": "agent_create_failed", "requestId": req.RequestID, "error": ensureErr.Error(),
-			})
-			return
-		}
-	}
-
-	var worktreeUnlock func()
-	worktreeLocked := false
-	defer func() {
-		if worktreeLocked {
-			worktreeUnlock()
-		}
-	}()
-
-	worktreeRepoRoot := cwd
-	createdAgentWorktree := false
-	// A structured worktree intent wins over the simple name: it says which branch to be on, and
-	// the whole point of a worktree is that the branch is not the default one.
-	if req.Worktree != nil && strings.TrimSpace(req.Worktree.Mode) != "" {
-		if req.Worktree.Mode == "checkout-branch" {
-			targetBranch := strings.TrimSpace(req.Worktree.Branch)
-			for _, occupied := range s.occupiedBranchesForCwd(ctx, cwd) {
-				if occupied == targetBranch && targetBranch != "" {
-					_ = sendSessionMsg(ctx, sink, "status", map[string]any{
-						"status": "agent_create_failed", "requestId": req.RequestID,
-						"error": fmt.Sprintf("Branch %q is already occupied by another workspace or worktree.", targetBranch),
-					})
-					return
-				}
+	var reviewKey *string
+	caller := strings.TrimSpace(req.CallerAgentID)
+	if parentID := cmp.Or(caller, strings.TrimSpace(req.Labels[ParentAgentIDLabel])); parentID != "" {
+		if parent := s.findAgentRecord(parentID); parent != nil {
+			if dir := strings.TrimSpace(parent.Cwd); caller != "" && dir != "" {
+				cwd = resolveChildCwd(dir, cwd)
+			}
+			if agentlabels.IsChiefSession(parent.Labels) {
+				reviewKey = s.chief.reviewDestination(*parent)
 			}
 		}
-		slug := workspace.NormalizeWorktreeSlug(req.Worktree.NewBranch)
-		if slug == "" {
-			slug = workspace.NormalizeWorktreeSlug(req.Worktree.Branch)
-		}
-		if slug == "" {
-			slug = fmt.Sprintf("pr-%d", req.Worktree.PrNumber)
-		}
-		if target, _, pathErr := workspace.WorktreePath(ctx, cwd, s.worktreesBaseDir(), slug); pathErr == nil {
-			worktreeUnlock = s.lockWorktreeLifecycle(target)
-			worktreeLocked = true
-		}
-		created, createErr := s.createWorktreeForIntent(ctx, cwd, req.Worktree)
-		if createErr != nil {
+	}
+
+	if err := s.prepareAgentLaunch(ctx, &req.Config, req.AgentProfile, req.LaunchSelection, cwd, req.WorkspaceID, req.CallerAgentID); err != nil {
+		_ = sendSessionMsg(ctx, sink, "status", map[string]any{"status": "agent_create_failed", "requestId": req.RequestID, "error": err.Error()})
+		return
+	}
+	if strings.TrimSpace(req.IdempotencyKey) != "" {
+		if existing, ok := s.lookupIdempotentAgent(req.IdempotencyKey); ok {
 			_ = sendSessionMsg(ctx, sink, "status", map[string]any{
-				"status": "agent_create_failed", "requestId": req.RequestID, "error": createErr.Error(),
+				"status":    "agent_created",
+				"agentId":   existing.ID,
+				"requestId": req.RequestID,
+				"agent":     s.buildAgentSnapshotPayload(existing),
 			})
 			return
 		}
-		if created != "" {
-			cwd = created
-			createdAgentWorktree = true
-		}
 	}
 
-	// `worktreeName` asks for a BySpace-owned worktree for this agent. Without it a request to
-	// work on a branch shares the main checkout with every other agent, so two agents on two
-	// branches fight over one working tree — which is the reason worktrees exist.
-	if name := strings.TrimSpace(req.WorktreeName); name != "" && (req.Worktree == nil || strings.TrimSpace(req.Worktree.Mode) == "") {
-		if !worktreeLocked {
-			if target, _, pathErr := workspace.WorktreePath(ctx, cwd, s.worktreesBaseDir(), workspace.NormalizeWorktreeSlug(name)); pathErr == nil {
-				worktreeUnlock = s.lockWorktreeLifecycle(target)
-				worktreeLocked = true
+	var launch *agentWorktreeLaunch
+	fail := func(err error) {
+		if launch != nil {
+			if cleanupErr := s.rollbackAgentWorktree(context.WithoutCancel(ctx), launch); cleanupErr != nil {
+				err = fmt.Errorf("%w (check worktree %s: %v)", err, launch.path, cleanupErr)
 			}
 		}
-		created, createErr := s.createWorktreeForAgent(ctx, cwd, name)
-		if createErr != nil {
-			_ = sendSessionMsg(ctx, sink, "status", map[string]any{
-				"status": "agent_create_failed", "requestId": req.RequestID, "error": createErr.Error(),
-			})
-			return
-		}
-		if created != "" {
-			cwd = created
-			createdAgentWorktree = true
-		}
+		_ = sendSessionMsg(ctx, sink, "status", map[string]any{
+			"status": "agent_create_failed", "requestId": req.RequestID, "error": err.Error(),
+		})
 	}
 
+	var ws *store.WorkspaceRecord
+	if (req.Worktree != nil && strings.TrimSpace(req.Worktree.Mode) != "") || strings.TrimSpace(req.WorktreeName) != "" {
+		var err error
+		launch, err = s.createAgentWorktree(ctx, cwd, req.Worktree, req.WorktreeName)
+		if err != nil {
+			fail(err)
+			return
+		}
+		cwd = launch.path
+		ws = &launch.workspace
+	}
 	if cwd == "" {
 		cwd, _ = os.Getwd()
 	}
-	absCwd, err := filepath.Abs(cwd)
-	if err == nil {
+	if absCwd, err := filepath.Abs(cwd); err == nil {
 		cwd = absCwd
 	}
 
-	// An explicit workspace wins over the one inferred from cwd. Ignoring it put the agent in
-	// whichever workspace happened to own the directory — for a child created with the parent's
-	// cwd that is the same workspace, but for a caller that names a different one it silently
-	// placed the agent somewhere the sidebar will not show it under.
-	var ws *store.WorkspaceRecord
-	if createdAgentWorktree {
-		createdPrj, createdWS, wtErr := s.registerAgentWorktreeWorkspace(ctx, worktreeRepoRoot, cwd)
-		if wtErr != nil {
-			_ = workspace.RemoveWorktreeFromDisk(ctx, cwd)
-			_ = sendSessionMsg(ctx, sink, "status", map[string]any{
-				"status": "agent_create_failed", "requestId": req.RequestID, "error": wtErr.Error(),
-			})
-			return
-		}
-		if strings.TrimSpace(req.WorkspaceID) == "" {
-			ws = &createdWS
-			_ = createdPrj
-		}
-	}
 	if explicit := strings.TrimSpace(req.WorkspaceID); explicit != "" {
 		ws = s.findWorkspaceRecord(explicit)
-		if ws == nil {
-			_ = sendSessionMsg(ctx, sink, "status", map[string]any{
-				"status":    "agent_create_failed",
-				"requestId": req.RequestID,
-				"error":     "unknown workspace: " + explicit,
-			})
+		if ws == nil || ws.ArchivedAt != nil {
+			fail(fmt.Errorf("unknown workspace: %s", explicit))
 			return
+		}
+		// `run --workspace` omits cwd so the selected checkout supplies it.
+		if launch == nil && strings.TrimSpace(req.Config.Cwd) == "" {
+			cwd = ws.Cwd
 		}
 	}
 	if ws == nil {
 		_, inferred, ensureErr := s.ensureWorkspaceForCwd(cwd)
 		if ensureErr != nil {
-			_ = sendSessionMsg(ctx, sink, "status", map[string]any{
-				"status":    "agent_create_failed",
-				"requestId": req.RequestID,
-				"error":     ensureErr.Error(),
-			})
+			fail(ensureErr)
 			return
 		}
 		inferredCopy := inferred
 		ws = &inferredCopy
 	}
-	if worktreeLocked {
-		worktreeUnlock()
-		worktreeLocked = false
-	}
-
 	isHomeWs := false
 	if ws != nil {
 		for _, lbl := range ws.Labels {
@@ -2855,11 +2780,7 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 		provider = "pi"
 	}
 	if isHomeWs && provider != "pi" && provider != "opencode" {
-		_ = sendSessionMsg(ctx, sink, "status", map[string]any{
-			"status":    "agent_create_failed",
-			"requestId": req.RequestID,
-			"error":     fmt.Sprintf("chief workspace only supports pi or opencode providers (got %q)", provider),
-		})
+		fail(fmt.Errorf("chief workspace only supports pi or opencode providers (got %q)", provider))
 		return
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
@@ -2876,18 +2797,6 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 	} else if derived.Provisional != "" {
 		provisional := derived.Provisional
 		title = &provisional
-	}
-
-	if strings.TrimSpace(req.IdempotencyKey) != "" {
-		if existing, ok := s.lookupIdempotentAgent(req.IdempotencyKey); ok {
-			_ = sendSessionMsg(ctx, sink, "status", map[string]any{
-				"status":    "agent_created",
-				"agentId":   existing.ID,
-				"requestId": req.RequestID,
-				"agent":     s.buildAgentSnapshotPayload(existing),
-			})
-			return
-		}
 	}
 
 	// Clients cannot forge daemon-owned session labels. Chief membership comes from the Home
@@ -2914,8 +2823,7 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 		delete(agentLabels, ParentAgentIDLabel)
 	}
 	var callerPtr *string
-	if strings.TrimSpace(req.CallerAgentID) != "" {
-		caller := strings.TrimSpace(req.CallerAgentID)
+	if caller != "" {
 		callerPtr = &caller
 		// The parent relationship is carried in a label, not only in the field: the client groups a
 		// child under its parent by reading `byspace.parent-agent-id`, so a child created without it
@@ -2929,11 +2837,7 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 	// the intent can be bridged (both sides unattended) or the caller passed an explicit mode.
 	resolvedMode, modeErr := agentmode.Resolve(s.agentModeInput(provider, req.Config.ModeID, callerPtr))
 	if modeErr != nil {
-		_ = sendSessionMsg(ctx, sink, "status", map[string]any{
-			"status":    "agent_create_failed",
-			"error":     modeErr.Error(),
-			"requestId": req.RequestID,
-		})
+		fail(modeErr)
 		return
 	}
 
@@ -2950,6 +2854,7 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 		LastStatus:     "idle",
 		LastModeID:     resolvedMode,
 		ParentAgentID:  callerPtr,
+		ChiefReviewKey: reviewKey,
 		Config: &store.AgentConfig{
 			Model:            req.Config.Model,
 			ThinkingOptionID: req.Config.ThinkingOptionID,
@@ -2964,11 +2869,7 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 
 	mp, err := s.startOrGetPiAgent(rec)
 	if err != nil {
-		_ = sendSessionMsg(ctx, sink, "status", map[string]any{
-			"status":    "agent_create_failed",
-			"requestId": req.RequestID,
-			"error":     err.Error(),
-		})
+		fail(err)
 		return
 	}
 
@@ -2976,11 +2877,7 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 		// The provider process is already running; a create that cannot be recorded has to take it
 		// back, or nothing will ever close it.
 		s.discardCreatedAgent(mp, rec.ID)
-		_ = sendSessionMsg(ctx, sink, "status", map[string]any{
-			"status":    "agent_create_failed",
-			"requestId": req.RequestID,
-			"error":     err.Error(),
-		})
+		fail(err)
 		return
 	}
 
@@ -2992,20 +2889,12 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 			setter, ok := mp.session.(providers.OutputSchemaSetter)
 			if !ok {
 				s.discardCreatedAgent(mp, rec.ID)
-				_ = sendSessionMsg(ctx, sink, "status", map[string]any{
-					"status":    "agent_create_failed",
-					"requestId": req.RequestID,
-					"error":     fmt.Sprintf("provider %q cannot honour an output schema", rec.Provider),
-				})
+				fail(fmt.Errorf("provider %q cannot honour an output schema", rec.Provider))
 				return
 			}
 			if err := setter.SetNextOutputSchema(req.OutputSchema); err != nil {
 				s.discardCreatedAgent(mp, rec.ID)
-				_ = sendSessionMsg(ctx, sink, "status", map[string]any{
-					"status":    "agent_create_failed",
-					"requestId": req.RequestID,
-					"error":     err.Error(),
-				})
+				fail(err)
 				return
 			}
 		}
@@ -3031,13 +2920,10 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 		}
 		if promptErr != nil {
 			s.discardCreatedAgent(mp, rec.ID)
-			_ = sendSessionMsg(ctx, sink, "status", map[string]any{
-				"status":    "agent_create_failed",
-				"requestId": req.RequestID,
-				"error":     promptErr.Error(),
-			})
+			fail(promptErr)
 			return
 		}
+		mp.bindPrompt("", initialOptimisticMessageID)
 		s.appendSubmittedPromptRow(mp.recordSnapshot(), mp.session, initialOptimisticMessageID, createdText)
 		createdRecord := mp.mutateRecord(func(rec *store.AgentRecord) {
 			rec.LastStatus = resolveAgentStatus(rec.LastStatus, mp.session.Status())
@@ -3220,7 +3106,10 @@ func (s *Server) handleSendAgentMessage(ctx context.Context, sink frameSink, raw
 	defer s.releasePromptAdmission(mp)
 
 	wantSteer := strings.EqualFold(strings.TrimSpace(req.ActiveTurnBehavior), "steer")
-	change, err := s.beginTurnTransition(ctx, mp, wantSteer)
+	var change *turnTransition
+	if err = s.yieldChiefReview(ctx, mp); err == nil {
+		change, err = s.beginTurnTransition(ctx, mp, wantSteer)
+	}
 	if err != nil {
 		_ = sendSessionMsg(ctx, sink, "send_agent_message_response", map[string]any{
 			"requestId": req.RequestID,
@@ -3272,7 +3161,11 @@ func (s *Server) handleSendAgentMessage(ctx context.Context, sink frameSink, raw
 		promptErr = errors.New("another turn is active")
 	default:
 		change.prompting.Store(true)
+		previous, _ := mp.turns.lookup("")
 		promptErr = mp.session.Prompt(ctx, text, images)
+		if promptErr == nil {
+			mp.bindPrompt(previous.id, optimisticMessageID)
+		}
 	}
 	mp.transition.CompareAndSwap(change, nil)
 	if promptErr != nil {
@@ -3297,6 +3190,12 @@ func (s *Server) handleSendAgentMessage(ctx context.Context, sink frameSink, raw
 		}
 	}
 	s.appendSubmittedPromptRow(mp.recordSnapshot(), mp.session, optimisticMessageID, text)
+	if actor, _ := s.verifiedChiefActor(sink, "", false); actor == "" {
+		input := store.AgentInput{Timestamp: stampedAt, Kind: "message", MessageID: optimisticMessageID, MessageDigest: fmt.Sprintf("%x", sha256.Sum256([]byte(text)))}
+		if err := s.store.RecordAgentInput(req.AgentID, input); err != nil {
+			slog.Warn("could not record direct message reference", "agentId", req.AgentID, "error", err)
+		}
+	}
 
 	// A provider can accept the prompt and never start the turn. Without this wait the client shows
 	// "working" with no way to tell it apart from a hung agent, and the message appears to vanish.
@@ -3640,11 +3539,16 @@ func waitForFinishFailureStatus(err error) string {
 
 func (s *Server) handleWaitForFinish(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var req struct {
-		RequestID string `json:"requestId"`
-		AgentID   string `json:"agentId"`
-		TimeoutMs int    `json:"timeoutMs"`
+		RequestID string        `json:"requestId"`
+		AgentID   string        `json:"agentId"`
+		TimeoutMs int           `json:"timeoutMs"`
+		Turn      *turnSelector `json:"turn"`
 	}
 	_ = json.Unmarshal(raw, &req)
+	if req.Turn != nil {
+		s.handleScopedWait(ctx, sink, req.RequestID, req.AgentID, *req.Turn, req.TimeoutMs)
+		return
+	}
 
 	if rec, recErr := s.store.GetAgent(req.AgentID); recErr == nil && rec != nil && rec.LastStatus == "error" && rec.LastError != nil && strings.TrimSpace(*rec.LastError) != "" {
 		s.mu.Lock()
@@ -3954,8 +3858,10 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 	}
 
 	mp := &managedPi{
-		record:  rec,
-		session: sess,
+		record:    rec,
+		session:   sess,
+		runtimeID: newChiefUUID(),
+		turns:     recentTurns{historyRows: len(sess.Timeline())},
 	}
 
 	s.mu.Lock()
@@ -3987,6 +3893,7 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 		switch evType {
 		case "byspace_turn_started":
 			turnID, _ := ev["turnId"].(string)
+			mp.turns.record(turnID, turnRunning, "")
 			// Poll while the turn runs so the context ring fills as tokens accumulate,
 			// the same cadence as PiUsagePoller (every 3s).
 			mp.startUsagePolling(s, sess)
@@ -4011,10 +3918,16 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 					"turnId":   turnID,
 				},
 			})
+			s.chief.receiveInbox(recStartCopy, inboxEvent{Kind: "started", TurnID: s.inboxTurnID(mp, turnID), At: nowStr})
 			s.broadcastAgentUpdate(recStartCopy)
 
 		case "turn_start":
 			if !isPi {
+				turnID, _ := ev["turnId"].(string)
+				if turnID == "" {
+					turnID, _ = sess.ActiveTurn()
+				}
+				mp.turns.record(turnID, turnRunning, "")
 				s.mu.Lock()
 				mp.turnSeq++
 				recStartCopy := mp.mutateRecord(func(rec *store.AgentRecord) {
@@ -4032,6 +3945,7 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 						"provider": rec.Provider,
 					},
 				})
+				s.chief.receiveInbox(recStartCopy, inboxEvent{Kind: "started", TurnID: s.inboxTurnID(mp, turnID), At: nowStr})
 				s.broadcastAgentUpdate(recStartCopy)
 			}
 
@@ -4078,6 +3992,9 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 			}
 			if s.chief != nil {
 				if item, ok := ev["item"].(sdk.TimelineItem); ok {
+					if item.Type == "user_message" {
+						s.chief.receiveMessage(mp.recordSnapshot(), firstNonEmptyTrimmed(item.OptimisticMessageID, item.MessageID), nowStr)
+					}
 					s.chief.OnAgentStreamItem(rec, item)
 				}
 			}
@@ -4154,7 +4071,9 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 			}
 
 		case "extension_ui_request":
+			mp.turns.notify()
 			if perm := pi.MapExtensionUIRequestToPermission(ev); perm != nil {
+				s.chief.receivePermission(mp, perm, nowStr)
 				// Two consumers: the timeline renders an inline card from the agent_stream
 				// event, and the permission modal listens for the dedicated
 				// agent_permission_request message. Sending only the former left the modal
@@ -4196,6 +4115,10 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 			s.broadcastSessionMsg("agent_stream", map[string]any{"agentId": rec.ID, "provider": rec.Provider, "timestamp": nowStr, "event": event})
 
 		case "byspace_turn_canceled":
+			defer s.beginChiefSettlement(mp, rec)()
+			turnID, _ := ev["turnId"].(string)
+			mp.turns.record(turnID, turnCanceled, "")
+			s.chief.receiveInbox(mp.recordSnapshot(), inboxEvent{Kind: "canceled", TurnID: s.inboxTurnID(mp, turnID), At: nowStr})
 			// The client ends its "running" affordance on this, so a cancelled turn that never reports it leaves the
 			// row spinning. The daemon also broadcasts turn_canceled on archive and close; this is the provider's own
 			// interruption.
@@ -4234,6 +4157,7 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 			// the client needs the status to leave running or the row spins forever. But it leaves running
 			// into "error", not "idle" — a failed turn is not a finished one, and the sidebar, the hover
 			// card and wait_for_finish all read that difference.
+			defer s.beginChiefSettlement(mp, rec)()
 			mp.stopUsagePolling()
 			s.mu.Lock()
 			recFailedCopy := mp.mutateRecord(func(rec *store.AgentRecord) {
@@ -4245,6 +4169,9 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 			})
 			s.mu.Unlock()
 			_ = s.store.UpsertAgent(recFailedCopy)
+			turnID, _ := ev["turnId"].(string)
+			mp.turns.record(turnID, turnFailed, derefOr(recFailedCopy.LastError, "Agent failed"))
+			s.chief.receiveInbox(recFailedCopy, inboxEvent{Kind: "failed", TurnID: s.inboxTurnID(mp, turnID), At: nowStr})
 			s.markAgentAttention(recFailedCopy.ID, AttentionReasonError, nowStr)
 			recFailedCopy = mp.recordSnapshot()
 			// The first prompt can both establish a native session and fail. Startup
@@ -4279,12 +4206,14 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 			}
 
 		case "permission_requested":
+			mp.turns.notify()
 			// A provider reporting a permission request in its own vocabulary (the scripted provider does this;
 			// pi reports through extension_ui_request). Both messages are needed for the same reason: the
 			// timeline renders an inline card from agent_stream, and the modal listens for the dedicated
 			// agent_permission_request. Handling only pi's shape left every other provider's modal empty.
 			request, _ := ev["request"].(map[string]any)
 			if request != nil {
+				s.chief.receivePermission(mp, request, nowStr)
 				s.broadcastSessionMsg("agent_stream", map[string]any{
 					"agentId":   rec.ID,
 					"provider":  rec.Provider,
@@ -4332,6 +4261,15 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 		case "agent_end":
 			if !isPi {
 				turnID, _ := ev["turnId"].(string)
+				// Claude, Codex and ACP clear ActiveTurn before emitting an unkeyed end.
+				// A new active turn makes that event stale.
+				if turnID == "" {
+					latest, _ := mp.turns.lookup("")
+					if active, _ := sess.ActiveTurn(); active != "" || latest.state != turnRunning {
+						break
+					}
+					turnID = latest.id
+				}
 				if token, _ := ev["turnToken"].(string); token != "" && token != sess.TurnToken() {
 					break
 				}
@@ -4385,8 +4323,10 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 			delete(s.agents, rec.ID)
 			s.mu.Unlock()
 			_ = s.store.UpsertAgent(recCopy)
-			turnKey := fmt.Sprintf("seq:%d", turnSeq)
-			go s.notifyParentChildFinished(context.Background(), rec.ID, turnKey, finishReasonErrored)
+			mp.turns.endRuntime(turnFailed, reason)
+			turnKey := fmt.Sprintf("%s:seq:%d", mp.runtimeID, turnSeq)
+			s.chief.receiveInbox(recCopy, inboxEvent{Kind: "interrupted", TurnID: turnKey, At: nowStr})
+			s.startFinishNotification(recCopy, turnKey, finishReasonErrored)
 			s.broadcastSessionMsg("agent_stream", map[string]any{
 				"agentId":   rec.ID,
 				"provider":  rec.Provider,
@@ -4448,6 +4388,8 @@ func (s *Server) clearAgentPermissionAttention(agentID string) {
 }
 
 func (s *Server) handleTurnCompleted(mp *managedPi, sess providers.ManagedSession, rec store.AgentRecord, turnID, nowStr string) {
+	defer s.beginChiefSettlement(mp, rec)()
+	mp.turns.record(turnID, turnCompleted, "")
 	mp.stopUsagePolling()
 	go s.captureFinalUsage(mp, sess)
 
@@ -4461,11 +4403,11 @@ func (s *Server) handleTurnCompleted(mp *managedPi, sess providers.ManagedSessio
 
 	turnKey := strings.TrimSpace(turnID)
 	if turnKey == "" {
-		turnKey = fmt.Sprintf("seq:%d", turnSeq)
+		turnKey = fmt.Sprintf("%s:seq:%d", mp.runtimeID, turnSeq)
 	}
-	go s.notifyParentChildFinished(context.Background(), rec.ID, turnKey, finishReasonFinished)
-
 	_ = s.store.UpsertAgent(recCopy)
+	s.chief.receiveInbox(recCopy, inboxEvent{Kind: "completed", TurnID: turnKey, At: nowStr})
+	s.startFinishNotification(recCopy, turnKey, finishReasonFinished)
 	s.markAgentAttention(rec.ID, AttentionReasonFinished, nowStr)
 	recCopy = mp.recordSnapshot()
 	s.startAgentPersistenceSync(mp)
@@ -6153,19 +6095,6 @@ func renderAttachment(att promptAttachment, fallbackName string) string {
 	return ""
 }
 
-// parentAgentCwd returns the directory of the caller agent, or "" when there is none.
-func (s *Server) parentAgentCwd(callerAgentID string) string {
-	id := strings.TrimSpace(callerAgentID)
-	if id == "" {
-		return ""
-	}
-	record, err := s.store.GetAgent(id)
-	if err != nil || record == nil {
-		return ""
-	}
-	return strings.TrimSpace(record.Cwd)
-}
-
 // resolveChildCwd resolves a requested directory against the parent's.
 //
 // Ported from resolveChildAgentCwd: an empty request means "wherever the parent is", and a relative
@@ -6293,7 +6222,7 @@ func (s *Server) restartAgentSession(ctx context.Context, mp *managedPi) (*manag
 	}
 	// Seed after start: the new session owns the timeline from here on, and the rows the user
 	// already sees must survive the relaunch.
-	restarted.session.SeedTimeline(previous)
+	restarted.seedHistory(previous)
 	s.mu.Lock()
 	recCopy := restarted.mutateRecord(func(rec *store.AgentRecord) {
 		rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)

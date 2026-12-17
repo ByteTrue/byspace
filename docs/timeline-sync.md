@@ -173,11 +173,11 @@ recovery; another device cannot drain this browser's queue.
 
 An existing Agent's send, manual retry and automatic queue drain carry the same message ID through
 local storage, the optimistic row, and the daemon. Before interrupting or prompting, the daemon
-reserves the ID in an atomic per-Agent receipt file. An accepted duplicate with matching content
+reserves the ID in an atomic receipt file keyed by Agent and message ID. An accepted duplicate with matching content
 returns success without calling the provider. Conflicting content and pending submissions cannot
 start a turn. A provider rejection releases the reservation. Acceptance records dispatch, not
-successful completion of the turn. The daemon retains the most recent 1,024 receipts per Agent
-and never prunes pending work. Deleting the Agent removes its receipts.
+successful completion of the turn. Receipts persist until the Agent is deleted. Existing per-Agent
+receipt arrays remain readable. IDs that expired under the previous retention limit cannot be recovered.
 
 After a lost acknowledgement, the composer calls `agent.message.get_delivery.request` on recovery.
 An accepted receipt clears the retry item. Unknown or pending results never trigger an automatic

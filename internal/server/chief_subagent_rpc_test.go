@@ -38,6 +38,13 @@ func (r subagentRequest) hasTool(name string) bool {
 
 func chiefSubagentFixture(t *testing.T, extension, crash bool) (*Server, func() subagentRequest) {
 	t.Helper()
+	srv, next := chiefPiToolFixture(t, extension, crash)
+	sendSubagentPrompt(t, srv, subagentTask)
+	return srv, next
+}
+
+func chiefPiToolFixture(t *testing.T, extension, crash bool) (*Server, func() subagentRequest) {
+	t.Helper()
 	cli := os.Getenv("BYSPACE_TEST_PI_CLI")
 	if cli == "" {
 		t.Skip("set BYSPACE_TEST_PI_CLI to Pi's dist/cli.js")
@@ -121,7 +128,6 @@ func chiefSubagentFixture(t *testing.T, extension, crash bool) (*Server, func() 
 	if err := os.WriteFile(filepath.Join(dir, "byspace", "chief", "fact.txt"), []byte("42"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	sendSubagentPrompt(t, srv, subagentTask)
 	return srv, func() subagentRequest {
 		t.Helper()
 		select {

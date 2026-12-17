@@ -8,6 +8,8 @@ import (
 	"io"
 	"strings"
 	"time"
+
+	"github.com/ByteTrue/byspace/internal/store"
 )
 
 type chiefCLICommand struct {
@@ -45,6 +47,71 @@ func runChiefReloadCmd(args []string, stdout io.Writer) error {
 		return err
 	}
 	return doChiefTriggerCLI(*addr, "reload", false, *asJSON, stdout)
+}
+
+func runChiefInboxCmd(args []string, stdout io.Writer) error {
+	fs := flag.NewFlagSet("chief inbox", flag.ContinueOnError)
+	addr := fs.String("addr", "", "daemon address")
+	asJSON := fs.Bool("json", false, "output JSON")
+	if err := parseInterspersedChiefFlags(fs, args); err != nil {
+		return err
+	}
+	if fs.NArg() == 2 && fs.Arg(0) == "ack" && strings.TrimSpace(fs.Arg(1)) != "" {
+		batch := fs.Arg(1)
+		resp, err := doChiefRPC(*addr, chiefWriteTimeout, map[string]any{"type": "chief.inbox.ack.request", "requestId": "cli_chief_inbox_ack", "batchId": batch}, "chief.inbox.ack.response")
+		if err != nil {
+			return err
+		}
+		if message := stringField(resp, "error"); message != "" {
+			return errors.New(message)
+		}
+		if resp["batchId"] != batch {
+			return errors.New("Chief inbox acknowledgment did not match the requested batch")
+		}
+		if *asJSON {
+			return writeJSON(stdout, resp)
+		}
+		fmt.Fprintf(stdout, "Acknowledged review %s without replay.\n", batch)
+		return nil
+	}
+	if fs.NArg() != 0 {
+		return errors.New("usage: byspace chief inbox [ack <batch-id>] [--json]")
+	}
+	resp, err := doChiefRPC(*addr, chiefReadTimeout, map[string]any{"type": "chief.inbox.list.request", "requestId": "cli_chief_inbox"}, "chief.inbox.list.response")
+	if err != nil {
+		return err
+	}
+	if message := stringField(resp, "error"); message != "" {
+		return errors.New(message)
+	}
+	if *asJSON {
+		return writeJSON(stdout, resp)
+	}
+	var items []store.ChiefInboxEvent
+	if err := decodeChiefCLIField(resp, "items", &items); err != nil {
+		return err
+	}
+	if len(items) == 0 {
+		fmt.Fprintln(stdout, "Chief inbox is empty.")
+	}
+	hasReview := false
+	for _, item := range items {
+		fmt.Fprintf(stdout, "%s %s %s %s → %s  event=%s turn=%s request=%s message=%s batch=%s delivery=%s", item.At, item.State, item.Kind, item.AgentID, item.ChiefID, item.EventID, item.TurnID, item.RequestID, item.MessageID, item.BatchID, item.Delivery)
+		if item.Invalidated {
+			fmt.Fprint(stdout, " draft=invalidated")
+		}
+		if item.ResultDigest != "" {
+			fmt.Fprintf(stdout, " resultDigest=%s", item.ResultDigest)
+		}
+		fmt.Fprintln(stdout)
+		if item.State == "review" {
+			hasReview = true
+		}
+	}
+	if hasReview {
+		fmt.Fprintln(stdout, "Review the Chief and Worker timelines and delivery receipts. Never repeat uncertain actions or deliveries. Handle any confirmed omissions manually, then run byspace chief inbox ack <batch-id> to close that review.")
+	}
+	return nil
 }
 
 func runChiefInventoryCmd(args []string, stdout io.Writer, skills bool) error {

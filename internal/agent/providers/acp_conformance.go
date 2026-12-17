@@ -143,7 +143,9 @@ func RunACPConformance(ctx context.Context, providerID string, providerConfig ma
 		}
 		return *report
 	}
-	defer session.Close()
+	// WaitForFinish can return during terminal event delivery. Drain it and reap the
+	// process before removing its working directory, which Windows keeps locked.
+	defer session.CloseAndWait()
 	report.set("launch", ACPCheckPass, "")
 	report.set("initialize", ACPCheckPass, "")
 	report.set("session", ACPCheckPass, "")
@@ -229,7 +231,7 @@ func runACPOptionalChecks(
 		state, stateErr := session.GetState(ctx)
 		// A single ACP process owns the native session. Close it before opening the continuation
 		// process so implementations with single-client session stores cannot deadlock.
-		_ = session.Close()
+		_ = session.CloseAndWait()
 		continuationCtx, cancel := context.WithTimeout(ctx, acpConformanceStartupTimeout)
 		var continued *ACPSession
 		var err error
@@ -245,7 +247,7 @@ func runACPOptionalChecks(
 			report.set("continuation", ACPCheckFail, err.Error())
 		} else {
 			output, promptErr, completionErr := runACPConformanceTurn(ctx, continued, "Reply after continuing this ACP session.", nil)
-			_ = continued.Close()
+			_ = continued.CloseAndWait()
 			switch {
 			case promptErr != nil:
 				report.set("continuation", ACPCheckFail, promptErr.Error())

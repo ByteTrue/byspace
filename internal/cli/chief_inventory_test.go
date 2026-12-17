@@ -5,6 +5,56 @@ import (
 	"testing"
 )
 
+func TestChiefInboxCLI(t *testing.T) {
+	mock := startMockChiefDaemon(t, func(req map[string]any) mockChiefResponse {
+		if req["type"] != "chief.inbox.list.request" {
+			t.Errorf("unexpected request %v", req)
+		}
+		return mockChiefResponse{MessageType: "chief.inbox.list.response", Payload: map[string]any{"requestId": req["requestId"], "items": []map[string]any{{"chiefId": "main", "agentId": "worker", "eventId": "event-1", "kind": "permission", "state": "pending", "turnId": "build", "requestId": "ask-1", "at": "2026-12-03T00:00:00Z"}}, "error": nil}}
+	})
+	for _, args := range [][]string{{"inbox"}, {"inbox", "--json"}} {
+		code, out, stderr := runChiefCLI(t, append(args, "--addr", mock.addr)...)
+		if code != 0 {
+			t.Fatal(stderr)
+		}
+		for _, field := range []string{"main", "worker", "build", "ask-1", "pending", "event-1"} {
+			if !strings.Contains(out, field) {
+				t.Fatalf("%v missing %s in %s", args, field, out)
+			}
+		}
+	}
+}
+
+func TestChiefInboxReviewCLI(t *testing.T) {
+	mock := startMockChiefDaemon(t, func(req map[string]any) mockChiefResponse {
+		switch req["type"] {
+		case "chief.inbox.list.request":
+			return mockChiefResponse{MessageType: "chief.inbox.list.response", Payload: map[string]any{"requestId": req["requestId"], "items": []map[string]any{{"chiefId": "main", "agentId": "worker", "eventId": "event-1", "kind": "completed", "at": "2026-12-03T00:00:00Z", "state": "review", "batchId": "msg_build", "delivery": "unknown", "resultDigest": "sha256-digest"}}, "error": nil}}
+		case "chief.inbox.ack.request":
+			payload := map[string]any{"requestId": req["requestId"], "batchId": req["batchId"], "error": nil}
+			if req["batchId"] != "msg_build" {
+				payload["error"] = "no review with that batchId"
+			}
+			return mockChiefResponse{MessageType: "chief.inbox.ack.response", Payload: payload}
+		default:
+			t.Errorf("unexpected request %v", req)
+			return mockChiefResponse{}
+		}
+	})
+	code, out, stderr := runChiefCLI(t, "inbox", "--addr", mock.addr)
+	if code != 0 || !strings.Contains(out, "byspace chief inbox ack") || !strings.Contains(out, "msg_build") || !strings.Contains(out, "sha256-digest") || !strings.Contains(out, "unknown") {
+		t.Fatalf("review instructions: %s %s", out, stderr)
+	}
+	code, out, stderr = runChiefCLI(t, "inbox", "ack", "--json", "msg_build", "--addr", mock.addr)
+	if code != 0 || !strings.Contains(out, `"msg_build"`) {
+		t.Fatalf("ack: %s %s", out, stderr)
+	}
+	code, _, stderr = runChiefCLI(t, "inbox", "ack", "msg_b", "--addr", mock.addr)
+	if code == 0 || !strings.Contains(stderr, "no review") {
+		t.Fatalf("bad batch: %s", stderr)
+	}
+}
+
 func TestChiefInventoryCLI(t *testing.T) {
 	for _, tc := range []struct {
 		name        string

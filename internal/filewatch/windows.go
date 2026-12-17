@@ -5,6 +5,7 @@ package filewatch
 import (
 	"errors"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"unsafe"
@@ -132,16 +133,13 @@ func (o *windowsObservation) Subscribe(root string, opts Options, handler func(E
 	}
 	o.subs = append(o.subs, sub)
 	o.mu.Unlock()
-	// Issue the first read before returning: ReadDirectoryChangesW reports nothing that happened
-	// before the call, so a create that lands between Subscribe and the first read would be lost.
-	if !sub.issue() {
-		// run was never started, so tear down here instead of blocking in Release.
-		sub.closeHandles()
-		o.remove(sub)
-		close(sub.done)
+	// Wait for the first read: ReadDirectoryChangesW reports nothing that happened before it.
+	started := make(chan bool)
+	go sub.run(started)
+	if !<-started {
+		sub.Release()
 		return nil, errors.New("filewatch: cannot start ReadDirectoryChangesW")
 	}
-	go sub.run()
 	return sub, nil
 }
 
@@ -229,8 +227,17 @@ func (s *windowsSubscription) closeHandles() {
 	s.tracked.Store(0)
 }
 
-func (s *windowsSubscription) run() {
+func (s *windowsSubscription) run(started chan<- bool) {
 	defer close(s.done)
+	// CancelIoEx can block if the thread that issued the read is now in an unrelated
+	// synchronous pipe read. Keep the first read, reissues and cancellation on this thread.
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	ok := s.issue()
+	started <- ok
+	if !ok {
+		return
+	}
 	handles := []windows.Handle{s.event, s.wake}
 	for {
 		if s.stopping.Load() {

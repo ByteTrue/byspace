@@ -10,34 +10,7 @@ import (
 	"os"
 	"strings"
 	"time"
-
-	"github.com/coder/websocket"
 )
-
-func waitAndPrintAgent(ctx context.Context, ws *websocket.Conn, agentID string, timeoutMs int, stdout io.Writer) error {
-	_ = sendSessionReq(ctx, ws, map[string]any{
-		"type":      "wait_for_finish_request",
-		"requestId": "cli_wait_send",
-		"agentId":   agentID,
-		"timeoutMs": timeoutMs,
-	})
-	resp, err := waitSessionResp(ctx, ws, "wait_for_finish_response", "")
-	if err != nil {
-		return err
-	}
-	if finalMap, ok := resp["final"].(map[string]any); ok {
-		if txt, ok := finalMap["assistantText"].(string); ok && txt != "" {
-			fmt.Fprintln(stdout, txt)
-			return nil
-		}
-	}
-	if lastMsg, ok := resp["lastMessage"].(string); ok && lastMsg != "" {
-		fmt.Fprintln(stdout, lastMsg)
-		return nil
-	}
-	fmt.Fprintln(stdout, agentID)
-	return nil
-}
 
 func runAgentGroupCmd(args []string, stdout io.Writer) error {
 	if len(args) == 0 {
@@ -48,6 +21,8 @@ func runAgentGroupCmd(args []string, stdout io.Writer) error {
 	switch sub {
 	case "ls", "list":
 		return runList(rest, stdout)
+	case "profile":
+		return runAgentProfile(rest, stdout)
 	case "run", "create":
 		return runAgentPrompt(rest, stdout)
 	case "logs":
@@ -84,104 +59,6 @@ func runAgentGroupCmd(args []string, stdout io.Writer) error {
 	default:
 		return fmt.Errorf("unknown agent subcommand %q", sub)
 	}
-}
-
-func runAgentSend(args []string, stdout io.Writer) error {
-	fs := flag.NewFlagSet("send", flag.ContinueOnError)
-	addr := fs.String("addr", "", "daemon address (default "+defaultListenAddr()+")")
-	wait := fs.Bool("wait", false, "wait for turn completion")
-	// The flags the node CLI has. Without --image a message could only be text, so a user whose
-	// workflow is "send the screenshot to the agent" had to use the app.
-	promptFlag := fs.String("prompt", "", "message text (instead of the positional argument)")
-	promptFile := fs.String("prompt-file", "", "read the message from a file (or - for stdin)")
-	noWait := fs.Bool("no-wait", false, "do not wait even if a wait was requested")
-	var images multiFlag
-	fs.Var(&images, "image", "image file to attach (repeatable)")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	if *noWait {
-		*wait = false
-	}
-
-	// Three ways to supply the text, in order of precedence: --prompt-file beats --prompt beats the
-	// positional argument. readPromptText resolves that and returns what came from where, so the
-	// usage error can mention the right form.
-	prompt, agentID, promptErr := readPromptText(fs.Args(), *promptFlag, *promptFile)
-	if promptErr != nil {
-		return promptErr
-	}
-
-	imageBlocks := make([]any, 0, len(images))
-	for _, path := range images {
-		data, mediaType, readErr := readImageForPrompt(path)
-		if readErr != nil {
-			return readErr
-		}
-		imageBlocks = append(imageBlocks, map[string]any{"data": data, "mimeType": mediaType})
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-	defer cancel()
-	ws, err := dialDaemonWS(ctx, *addr)
-	if err != nil {
-		return err
-	}
-	defer ws.CloseNow()
-
-	request := map[string]any{
-		"type":      "send_agent_message_request",
-		"requestId": "cli_send_1",
-		"agentId":   agentID,
-		"prompt":    prompt,
-	}
-	if len(imageBlocks) > 0 {
-		request["images"] = imageBlocks
-	}
-	_ = sendSessionReq(ctx, ws, request)
-	resp, err := waitSessionResp(ctx, ws, "send_agent_message_response", "")
-	if err != nil {
-		return err
-	}
-	if errMsg, _ := resp["error"].(string); errMsg != "" {
-		return errors.New(errMsg)
-	}
-	if !*wait {
-		fmt.Fprintln(stdout, agentID)
-		return nil
-	}
-	return waitAndPrintAgent(ctx, ws, agentID, 300000, stdout)
-}
-
-func runAgentStop(args []string, stdout io.Writer) error {
-	fs := flag.NewFlagSet("stop", flag.ContinueOnError)
-	addr := fs.String("addr", "", "daemon address (default "+defaultListenAddr()+")")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	if fs.NArg() < 1 {
-		return errors.New("usage: byspace stop [--addr host:port] <agent-id>")
-	}
-	agentID := fs.Arg(0)
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	ws, err := dialDaemonWS(ctx, *addr)
-	if err != nil {
-		return err
-	}
-	defer ws.CloseNow()
-
-	_ = sendSessionReq(ctx, ws, map[string]any{
-		"type":      "cancel_agent_request",
-		"requestId": "cli_stop_1",
-		"agentId":   agentID,
-	})
-	_, err = waitSessionResp(ctx, ws, "status", "agent_cancelled")
-	if err != nil {
-		return err
-	}
-	fmt.Fprintf(stdout, "cancelled %s\n", agentID)
-	return nil
 }
 
 func runAgentArchive(args []string, stdout io.Writer) error {
@@ -278,68 +155,6 @@ func runAgentDelete(args []string, stdout io.Writer) error {
 		return err
 	}
 	fmt.Fprintf(stdout, "deleted %s\n", agentID)
-	return nil
-}
-
-func runAgentInspect(args []string, stdout io.Writer) error {
-	fs := flag.NewFlagSet("inspect", flag.ContinueOnError)
-	addr := fs.String("addr", "", "daemon address (default "+defaultListenAddr()+")")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	if fs.NArg() < 1 {
-		return errors.New("usage: byspace inspect [--addr host:port] <agent-id>")
-	}
-	agentID := fs.Arg(0)
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	ws, err := dialDaemonWS(ctx, *addr)
-	if err != nil {
-		return err
-	}
-	defer ws.CloseNow()
-
-	_ = sendSessionReq(ctx, ws, map[string]any{
-		"type":      "fetch_agent_request",
-		"requestId": "cli_insp_1",
-		"agentId":   agentID,
-	})
-	resp, err := waitSessionResp(ctx, ws, "fetch_agent_response", "")
-	if err != nil {
-		return err
-	}
-	b, _ := json.MarshalIndent(resp["agent"], "", "  ")
-	fmt.Fprintln(stdout, string(b))
-	return nil
-}
-
-func runAgentDetach(args []string, stdout io.Writer) error {
-	fs := flag.NewFlagSet("detach", flag.ContinueOnError)
-	addr := fs.String("addr", "", "daemon address (default "+defaultListenAddr()+")")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	if fs.NArg() < 1 {
-		return errors.New("usage: byspace agent detach <agent-id>")
-	}
-	agentID := fs.Arg(0)
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	ws, err := dialDaemonWS(ctx, *addr)
-	if err != nil {
-		return err
-	}
-	defer ws.CloseNow()
-	_ = sendSessionReq(ctx, ws, map[string]any{
-		"type":      "agent.detach.request",
-		"requestId": "cli_det_1",
-		"agentId":   agentID,
-	})
-	_, err = waitSessionResp(ctx, ws, "agent.detach.response", "")
-	if err != nil {
-		return err
-	}
-	fmt.Fprintf(stdout, "detached %s\n", agentID)
 	return nil
 }
 
@@ -525,6 +340,9 @@ func runProjectGroupCmd(args []string, stdout io.Writer) error {
 		resp, err := waitSessionResp(ctx, ws, "project.add.response", "")
 		if err != nil {
 			return err
+		}
+		if message, _ := resp["error"].(string); message != "" {
+			return errors.New(message)
 		}
 		b, _ := json.MarshalIndent(resp["project"], "", "  ")
 		fmt.Fprintln(stdout, string(b))
@@ -1077,12 +895,23 @@ func runPermitGroupCmd(args []string, stdout io.Writer) error {
 			response["interrupt"] = true
 		}
 
-		_ = sendSessionReq(ctx, ws, map[string]any{
+		if err := sendSessionReq(ctx, ws, map[string]any{
 			"type":      "agent_permission_response",
 			"agentId":   aid,
 			"requestId": reqID,
 			"response":  response,
-		})
+		}); err != nil {
+			return err
+		}
+		for {
+			resolved, err := waitSessionResp(ctx, ws, "agent_permission_resolved", "")
+			if err != nil {
+				return err
+			}
+			if resolved["agentId"] == aid && resolved["requestId"] == reqID {
+				break
+			}
+		}
 		fmt.Fprintf(stdout, "%s %s\n", behavior, reqID)
 		return nil
 

@@ -11,6 +11,8 @@ const (
 	ScheduleLabelPrefix = "byspace.schedule-"
 	// ChiefMainSessionLabel marks the permanent, non-closable Chief main session.
 	ChiefMainSessionLabel = "byspace.chief-main"
+	// ChiefFollowAgentIDLabel records explicit follow-up without changing the Worker's parent.
+	ChiefFollowAgentIDLabel = "byspace.chief-follow-agent-id"
 	// ChiefSessionKeyLabel binds a Chief agent to its IM/gateway session key.
 	ChiefSessionKeyLabel = "byspace.chief-session-key"
 	// ChiefEphemeralSessionLabel marks a temporary scheduler session that is deleted after its turn.
@@ -29,6 +31,7 @@ func IsReservedLabel(key string) bool {
 	normalized := strings.ToLower(strings.TrimSpace(key))
 	return normalized == AutoArchiveLabel ||
 		normalized == ChiefMainSessionLabel ||
+		normalized == ChiefFollowAgentIDLabel ||
 		normalized == ChiefSessionKeyLabel ||
 		normalized == ChiefEphemeralSessionLabel ||
 		normalized == ChiefNoToolsLabel ||

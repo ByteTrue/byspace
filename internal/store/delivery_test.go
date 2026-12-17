@@ -64,31 +64,84 @@ func TestDeliveryOnlyOneClientOwnsDispatch(t *testing.T) {
 	}
 }
 
-func TestDeliveryPruningAndReadFailure(t *testing.T) {
-	s := New(t.TempDir())
-	if _, err := s.ReserveDelivery("a", "pending", "digest"); err != nil {
-		t.Fatal(err)
+func TestDeliveryReplayAfter1024LaterSends(t *testing.T) {
+	dir := t.TempDir()
+	s := New(dir)
+	for i := range 1025 {
+		id := fmt.Sprint(i)
+		if replay, err := s.ReserveDelivery("a", id, "digest"); err != nil || replay {
+			t.Fatalf("reserve %s: replay=%v err=%v", id, replay, err)
+		}
+		if err := s.FinishDelivery("a", id, true); err != nil {
+			t.Fatalf("accept %s: %v", id, err)
+		}
 	}
-	rows := []deliveryReceipt{{ID: "pending", Digest: "digest"}}
+	check := func(s *Store) {
+		t.Helper()
+		if replay, err := s.ReserveDelivery("a", "0", "digest"); err != nil || !replay {
+			t.Fatalf("first send: replay=%v err=%v", replay, err)
+		}
+		if got, err := s.MessageDelivery("a", "0"); err != nil || got != "accepted" {
+			t.Fatalf("first send: status=%s err=%v", got, err)
+		}
+		if _, err := s.ReserveDelivery("a", "0", "changed"); err == nil {
+			t.Fatal("first ID reused for different content")
+		}
+	}
+	check(s)
+	check(New(dir))
+}
+
+func TestDeliveryExistingReceipts(t *testing.T) {
+	dir := t.TempDir()
+	s := New(dir)
+	rows := []deliveryReceipt{{ID: "pending", Digest: "digest"}, {ID: "rejected", Digest: "digest"}}
 	for i := range 1024 {
-		rows = append(rows, deliveryReceipt{ID: fmt.Sprint(i), Accepted: i < 1023})
+		rows = append(rows, deliveryReceipt{ID: fmt.Sprint(i), Digest: "digest", Accepted: i < 1023})
 	}
-	path := s.deliveryPath("a")
-	if err := writeJSONArray(path, rows); err != nil {
+	if err := writeJSONArray(s.deliveryPath("a"), rows); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := s.ReserveDelivery("a", "pending", "digest"); err == nil {
+		t.Fatal("replayed uncertain send")
 	}
 	if err := s.FinishDelivery("a", "1023", true); err != nil {
 		t.Fatal(err)
 	}
-	for id, want := range map[string]string{"pending": "pending", "0": "unknown", "1023": "accepted"} {
+	if err := s.FinishDelivery("a", "rejected", false); err != nil {
+		t.Fatal(err)
+	}
+	s = New(dir)
+	for id, want := range map[string]string{"pending": "pending", "0": "accepted", "1023": "accepted", "rejected": "unknown"} {
 		if got, err := s.MessageDelivery("a", id); err != nil || got != want {
 			t.Fatalf("%s: %s %v", id, got, err)
 		}
 	}
-	if err := os.WriteFile(path, []byte("broken"), 0600); err != nil {
+	if replay, err := s.ReserveDelivery("a", "rejected", "digest"); err != nil || replay {
+		t.Fatal(replay, err)
+	}
+	if replay, err := s.ReserveDelivery("a", "0", "digest"); err != nil || !replay {
+		t.Fatal(replay, err)
+	}
+	if err := s.DeleteAgent("a"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.ReserveDelivery("a", "1023", "digest"); err == nil {
-		t.Fatal("receipt corruption admitted a duplicate")
+	if got, err := s.MessageDelivery("a", "0"); err != nil || got != "unknown" {
+		t.Fatal(got, err)
+	}
+}
+
+func TestDeliveryReadFailure(t *testing.T) {
+	s := New(t.TempDir())
+	if _, err := s.ReserveDelivery("a", "new", "digest"); err != nil {
+		t.Fatal(err)
+	}
+	for id, path := range map[string]string{"new": s.receiptPath("a", "new"), "existing": s.deliveryPath("a")} {
+		if err := os.WriteFile(path, []byte("broken"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.ReserveDelivery("a", id, "digest"); err == nil {
+			t.Fatalf("%s: receipt corruption admitted a duplicate", id)
+		}
 	}
 }

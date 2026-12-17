@@ -110,6 +110,48 @@ func TestEnsureWorkspaceRepairsObsoleteCommandsWithoutOverwritingCustomization(t
 	}
 }
 
+func TestEnsureWorkspaceUpgradesOnlyBundledSessionHistory(t *testing.T) {
+	ws := t.TempDir()
+	if _, err := EnsureWorkspace(ws); err != nil {
+		t.Fatal(err)
+	}
+	const history = ".agents/skills/session-history/SKILL.md"
+	const helper = ".agents/skills/session-history/history.mjs"
+	const other = ".agents/skills/memory/SKILL.md"
+	current := readWorkspaceFile(t, ws, history)
+	check := func(t *testing.T, before, want string) {
+		t.Helper()
+		writeWorkspaceFile(t, ws, history, before)
+		writeWorkspaceFile(t, ws, other, before)
+		if err := os.Remove(filepath.Join(ws, helper)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := EnsureWorkspace(ws); err != nil {
+			t.Fatal(err)
+		}
+		if readWorkspaceFile(t, ws, history) != want {
+			t.Error("unexpected session-history instructions after reopening workspace")
+		}
+		if readWorkspaceFile(t, ws, other) != before {
+			t.Error("changed an unrelated skill")
+		}
+		if readWorkspaceFile(t, ws, helper) == "" {
+			t.Error("missing history helper")
+		}
+	}
+	check(t, "My custom instructions", "My custom instructions")
+	t.Run("previous bundle", func(t *testing.T) {
+		raw, err := os.ReadFile("testdata/session-history-2f10bd79.md")
+		if err != nil {
+			t.Fatal(err)
+		}
+		old := strings.ReplaceAll(string(raw), "\r\n", "\n")
+		check(t, old, current)
+		check(t, strings.ReplaceAll(old, "\n", "\r\n"), current)
+		check(t, old+" ", old+" ")
+	})
+}
+
 func TestCronStoreLifecycle(t *testing.T) {
 	tmpDir := t.TempDir()
 	cs, err := NewCronStore(tmpDir)

@@ -385,6 +385,7 @@ func LoadTimelineFromJSONL(filePath string) ([]TimelineEntry, error) {
 	toolArgsByID := make(map[string]any)
 	turnCounter := 0
 	var currentTurnID string
+	var reviewTurn bool
 	appendEntry := func(ts string, item TimelineItem) int {
 		if ts == "" {
 			ts = time.Now().UTC().Format(time.RFC3339Nano)
@@ -428,6 +429,7 @@ func LoadTimelineFromJSONL(filePath string) ([]TimelineEntry, error) {
 				// finish notifications) wrapped in a system envelope. They are user messages
 				// to the provider but not something the human said; showing them as user
 				// bubbles makes the transcript lie about who asked.
+				reviewTurn = sdk.IsReviewPrompt(txt)
 				if sdk.IsSystemInjectedEnvelope(txt) {
 					break
 				}
@@ -440,6 +442,9 @@ func LoadTimelineFromJSONL(filePath string) ([]TimelineEntry, error) {
 				})
 			}
 		case "assistant":
+			if reviewTurn {
+				continue
+			}
 			blocks, _ := msg["content"].([]any)
 			for _, rawBlock := range blocks {
 				block, ok := rawBlock.(map[string]any)

@@ -1177,18 +1177,31 @@ func (s *Server) handleAgentParityOps(ctx context.Context, sink frameSink, msgTy
 		// `byspace.parent-agent-id`, so clearing the record field alone left the row in the track.
 		// The open-tab markers go too — they exist to keep a child out of its parent's archive
 		// cascade, and a detached agent has no parent to be cascaded from.
-		if rec, _ := s.store.GetAgent(base.AgentID); rec != nil {
-			rec.ParentAgentID = nil
-			rec.Labels = mergeLabelPatch(rec.Labels, detachedLabelPatch(rec.Labels))
+		detach := func(rec *store.AgentRecord) {
+			rec.Detach()
 			rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
-			_ = s.store.UpsertAgent(*rec)
+		}
+		rec, _, err := s.store.UpdateAgent(base.AgentID, func(rec *store.AgentRecord) bool {
+			detach(rec)
+			return true
+		})
+		var problem any
+		switch {
+		case err != nil:
+			problem = err.Error()
+		case rec == nil:
+			problem = "Agent not found"
+		default:
+			if mp := s.runtimeForRead(base.AgentID); mp != nil {
+				*rec = mp.mutateRecord(detach)
+			}
 			s.broadcastAgentUpdate(*rec)
 		}
 		_ = sendSessionMsg(ctx, sink, "agent.detach.response", map[string]any{
 			"requestId": base.RequestID,
 			"agentId":   base.AgentID,
-			"accepted":  true,
-			"error":     nil,
+			"accepted":  problem == nil,
+			"error":     problem,
 		})
 
 	case "agent.rewind.request":
@@ -1904,7 +1917,7 @@ func (s *Server) rewindConversation(ctx context.Context, mp *managedPi, target, 
 			if err := combined.RewindConversationAndFiles(ctx, entryID); err != nil {
 				return err
 			}
-			mp.session.SeedTimeline(retained)
+			mp.retainTimeline(retained)
 			if s.store != nil {
 				if err := s.syncPiPersistenceChecked(mp); err != nil {
 					return fmt.Errorf("rewind succeeded but saving the replacement session failed: %w", err)
@@ -1931,7 +1944,7 @@ func (s *Server) rewindConversation(ctx context.Context, mp *managedPi, target, 
 	} else if err := rw.RewindConversation(ctx, entryID); err != nil {
 		return err
 	}
-	mp.session.SeedTimeline(retained)
+	mp.retainTimeline(retained)
 	// A fork changes the native handle. Do not report success until the replacement handle is durable.
 	if s.store != nil {
 		if err := s.syncPiPersistenceChecked(mp); err != nil {

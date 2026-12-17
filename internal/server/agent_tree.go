@@ -4,7 +4,7 @@ import "github.com/ByteTrue/byspace/internal/store"
 
 // ParentAgentIDLabel is the shared agent-label key for a delegated agent's parent.
 // Mirrors PARENT_AGENT_ID_LABEL in web/src/protocol/agent-labels.ts.
-const ParentAgentIDLabel = "byspace.parent-agent-id"
+const ParentAgentIDLabel = store.ParentAgentIDLabel
 
 // parentAgentIDFromLabels reads the parent link out of an agent's labels.
 func parentAgentIDFromLabels(labels map[string]string) string {

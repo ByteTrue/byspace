@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -27,13 +29,22 @@ import (
 
 // probePiModelsInCwd probes with an explicit working directory.
 //
-// The cache is keyed on the directory: a checkout can carry repo-local provider config, so a
-// model list probed in one project is not valid in another.
+// A checkout can carry local provider config, and changing the configured launcher
+// can change the available models even in the same checkout.
 func (s *Server) probePiModelsInCwd(ctx context.Context, cwd string) []pi.CatalogModel {
+	return s.probePiLaunch(ctx, providers.LaunchConfig{
+		Provider: "pi", ProviderConfig: s.providerConfigFor("pi"), CommandOverride: s.piCommand, Cwd: cwd,
+	})
+}
+
+func (s *Server) probePiLaunch(ctx context.Context, cfg providers.LaunchConfig) []pi.CatalogModel {
+	opts := providers.PiCatalogLaunch(cfg)
+	launch := append([]string{opts.Command}, opts.Args...)
+	cwd := opts.Cwd
 	s.mu.Lock()
 	hasCachedPiModels := s.cachedPiModels != nil
 	isSameCwd := s.cachedPiModelsCwd == cwd
-	if hasCachedPiModels && isSameCwd {
+	if hasCachedPiModels && isSameCwd && slices.Equal(s.cachedPiLaunch, launch) {
 		out := s.cachedPiModels
 		s.mu.Unlock()
 		return out
@@ -50,7 +61,7 @@ func (s *Server) probePiModelsInCwd(ctx context.Context, cwd string) []pi.Catalo
 	// never appeared for the rest of the daemon's life.
 	pctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	models, cmds, err := pi.ProbeCatalog(pctx, pi.LaunchOptions{Command: s.piCommand, Cwd: cwd})
+	models, cmds, err := pi.ProbeCatalog(pctx, opts)
 	if err != nil || len(models) == 0 {
 		return pi.DefaultFallbackModels()
 	}
@@ -59,6 +70,7 @@ func (s *Server) probePiModelsInCwd(ctx context.Context, cwd string) []pi.Catalo
 	s.cachedPiModels = models
 	s.cachedPiCommands = cmds
 	s.cachedPiModelsCwd = cwd
+	s.cachedPiLaunch = launch
 	s.mu.Unlock()
 	return models
 }
@@ -496,32 +508,53 @@ func (s *Server) handleUpdateAgent(ctx context.Context, sink frameSink, raw json
 	}
 	_ = json.Unmarshal(raw, &req)
 
-	updatedRec, _, err := s.store.UpdateAgent(req.AgentID, func(rec *store.AgentRecord) bool {
+	patch := agentlabels.StripReserved(req.Labels)
+	var reviewKey *string
+	followID, adopting := req.Labels[agentlabels.ChiefFollowAgentIDLabel]
+	if adopting {
+		actor, err := s.verifiedChiefActor(sink, followID, true)
+		chief, readErr := s.store.GetAgent(actor)
+		if err != nil || actor != followID || readErr != nil || chief == nil || chief.ArchivedAt != nil || !agentlabels.IsChiefMainSession(chief.Labels) {
+			_ = sendSessionMsg(ctx, sink, "update_agent_response", map[string]any{
+				"requestId": req.RequestID, "agentId": req.AgentID, "accepted": false,
+				"error": "Only the authenticated main Chief can adopt an Agent",
+			})
+			return
+		}
+		patch[agentlabels.ChiefFollowAgentIDLabel] = actor
+		reviewKey = s.chief.reviewDestination(*chief)
+	}
+	updatedRec, changed, err := s.store.UpdateAgent(req.AgentID, func(rec *store.AgentRecord) bool {
+		if adopting {
+			if rec.ArchivedAt != nil || agentlabels.IsChiefSession(rec.Labels) {
+				return false
+			}
+			if chiefAssociationID(*rec) != followID || rec.ChiefReviewKey == nil {
+				rec.ChiefReviewKey = reviewKey
+				rec.ChiefAdoptionID = newMessageID()
+			}
+		}
 		if req.Name != nil {
 			rec.Title = req.Name
 			rec.ManualTitleSet = true
 		}
 		if req.Labels != nil {
-			rec.Labels = mergeLabelPatch(rec.Labels, agentlabels.StripReserved(req.Labels))
+			rec.Labels = mergeLabelPatch(rec.Labels, patch)
 		}
 		rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
 		return true
 	})
+	if err == nil && updatedRec == nil {
+		err = errors.New("Agent not found")
+	} else if err == nil && !changed {
+		err = errors.New("Cannot adopt a Chief session or an archived Agent")
+	}
 	if err != nil {
 		_ = sendSessionMsg(ctx, sink, "update_agent_response", map[string]any{
 			"requestId": req.RequestID,
 			"agentId":   req.AgentID,
 			"accepted":  false,
 			"error":     err.Error(),
-		})
-		return
-	}
-	if updatedRec == nil {
-		_ = sendSessionMsg(ctx, sink, "update_agent_response", map[string]any{
-			"requestId": req.RequestID,
-			"agentId":   req.AgentID,
-			"accepted":  false,
-			"error":     "Agent not found",
 		})
 		return
 	}
@@ -1207,7 +1240,7 @@ func decodeOptional[T any](value json.RawMessage) (schedule.Optional[T], error) 
 	return schedule.Present(&decoded), nil
 }
 
-func (s *Server) handleAgentPermissionResponse(ctx context.Context, _ frameSink, raw json.RawMessage) {
+func (s *Server) handleAgentPermissionResponse(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var req struct {
 		AgentID   string         `json:"agentId"`
 		RequestID string         `json:"requestId"`
@@ -1217,12 +1250,53 @@ func (s *Server) handleAgentPermissionResponse(ctx context.Context, _ frameSink,
 	if req.AgentID == "" || req.RequestID == "" {
 		return
 	}
-	mp, err := s.ensureAgentLoaded(req.AgentID)
-	if err != nil {
+	reject := func(problem string) {
+		_ = sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
+			"requestId": req.RequestID, "requestType": "agent_permission_response", "error": problem,
+		})
+	}
+	if req.Response["behavior"] != "allow" && req.Response["behavior"] != "deny" {
+		reject("Invalid permission response")
+		return
+	}
+	actor, _ := s.verifiedChiefActor(sink, "", false)
+	mp := s.runtimeForRead(req.AgentID)
+	if mp == nil {
+		reject("Request is no longer pending")
+		return
+	}
+	mp.permissionMu.Lock()
+	defer mp.permissionMu.Unlock()
+	var pending map[string]any
+	for _, p := range mp.session.PendingPermissions() {
+		if p["id"] == req.RequestID {
+			pending = p
+			break
+		}
+	}
+	if pending == nil {
+		reject("Request is no longer pending")
+		return
+	}
+	if actor != "" && !canAnswerQuestion(actor, mp.recordSnapshot(), pending, req.Response) {
+		reject("Only the user can decide this permission request")
 		return
 	}
 	if err := mp.session.RespondToPermission(req.RequestID, req.Response); err != nil {
+		reject(err.Error())
 		return
+	}
+	input := store.AgentInput{ActorAgentID: actor, Timestamp: time.Now().UTC().Format(time.RFC3339Nano), RequestID: req.RequestID}
+	input.Kind = "response"
+	input.RequestKind, _ = pending["kind"].(string)
+	input.Behavior, _ = req.Response["behavior"].(string)
+	input.SelectedActionID, _ = req.Response["selectedActionId"].(string)
+	if input.RequestKind == "question" && input.Behavior == "allow" {
+		updated, _ := req.Response["updatedInput"].(map[string]any)
+		input.Answers, _ = updated["answers"].(map[string]any)
+	}
+	if err := s.store.RecordAgentInput(req.AgentID, input); err != nil {
+		slog.Warn("could not record permission decision", "agentId", req.AgentID, "error", err)
 	}
 	// An accepted response need not produce a separate provider resolution event.
 	if len(mp.session.PendingPermissions()) == 0 {
@@ -1764,30 +1838,10 @@ func (s *Server) namingModel() string {
 	return ""
 }
 
-// createWorktreeForAgent creates a BySpace-owned worktree for an agent's requested name.
-func (s *Server) createWorktreeForAgent(ctx context.Context, repoRoot, name string) (string, error) {
-	if strings.TrimSpace(repoRoot) == "" {
-		return "", fmt.Errorf("no directory to branch from")
-	}
-	slug := workspace.NormalizeWorktreeSlug(name)
-	if slug == "" {
-		return "", fmt.Errorf("worktree name has no usable characters")
-	}
-	path, _, err := workspace.CreateWorktree(ctx, repoRoot, s.worktreesBaseDir(), slug, "")
-	if err != nil {
-		return "", err
-	}
-	return path, nil
-}
-
-func (s *Server) registerAgentWorktreeWorkspace(ctx context.Context, projectRoot, wtPath string) (store.ProjectRecord, store.WorkspaceRecord, error) {
+func (s *Server) registerAgentWorktreeWorkspace(ctx context.Context, prj store.ProjectRecord, wtPath string) (store.WorkspaceRecord, error) {
 	absWt, err := filepath.Abs(wtPath)
 	if err == nil {
 		wtPath = absWt
-	}
-	prj, err := s.ensureProjectForWorktreeSource(projectRoot, "")
-	if err != nil {
-		return store.ProjectRecord{}, store.WorkspaceRecord{}, err
 	}
 	branch := ""
 	var branchPtr *string
@@ -1798,14 +1852,9 @@ func (s *Server) registerAgentWorktreeWorkspace(ctx context.Context, projectRoot
 		}
 	}
 	if conflict, cErr := s.store.FindActiveWorkspaceConflict(wtPath, prj.ProjectID, prj.Kind, branch, prj.RootPath, ""); cErr != nil {
-		return store.ProjectRecord{}, store.WorkspaceRecord{}, cErr
+		return store.WorkspaceRecord{}, cErr
 	} else if conflict != nil {
-		if pathutil.AreEquivalent(conflict.Cwd, wtPath) {
-			if existing := s.findWorkspaceRecord(conflict.ExistingWorkspaceID); existing != nil {
-				return prj, *existing, nil
-			}
-		}
-		return store.ProjectRecord{}, store.WorkspaceRecord{}, conflict
+		return store.WorkspaceRecord{}, conflict
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	wtCopy := wtPath
@@ -1824,11 +1873,11 @@ func (s *Server) registerAgentWorktreeWorkspace(ctx context.Context, projectRoot
 		UpdatedAt:              now,
 	}
 	if err := s.store.UpsertWorkspace(wsRec); err != nil {
-		return store.ProjectRecord{}, store.WorkspaceRecord{}, err
+		return store.WorkspaceRecord{}, err
 	}
 	s.broadcastCheckoutStatusUpdate(ctx, wsRec.Cwd)
 	s.broadcastWorkspaceUpsert(wsRec, prj)
-	return prj, wsRec, nil
+	return wsRec, nil
 }
 
 // worktreesBaseDir is where BySpace-owned worktrees live.
@@ -1836,55 +1885,13 @@ func (s *Server) worktreesBaseDir() string {
 	return filepath.Join(s.homeDir, "worktrees")
 }
 
-// createWorktreeForIntent branches a worktree according to the client's intent.
-//
-// The three modes map onto workspace.ResolveWorktreeIntent, which is the same resolver the
-// worktree RPCs use: one implementation, so a worktree created by creating an agent and one created
-// from the sidebar cannot diverge.
-func (s *Server) createWorktreeForIntent(ctx context.Context, repoRoot string, intent *struct {
+type agentWorktreeRequest struct {
 	Mode      string `json:"mode"`
 	NewBranch string `json:"newBranch"`
 	Base      string `json:"base"`
 	Branch    string `json:"branch"`
 	PrNumber  int    `json:"prNumber"`
-}) (string, error) {
-	if strings.TrimSpace(repoRoot) == "" {
-		return "", fmt.Errorf("no directory to branch from")
-	}
-	slug := workspace.NormalizeWorktreeSlug(intent.NewBranch)
-	if slug == "" {
-		slug = workspace.NormalizeWorktreeSlug(intent.Branch)
-	}
-	if slug == "" {
-		slug = fmt.Sprintf("pr-%d", intent.PrNumber)
-	}
-
-	baseRef := strings.TrimSpace(intent.Base)
-	switch intent.Mode {
-	case "branch-off":
-		if strings.TrimSpace(intent.NewBranch) == "" {
-			return "", fmt.Errorf("branch-off needs a new branch name")
-		}
-	case "checkout-branch":
-		if strings.TrimSpace(intent.Branch) == "" {
-			return "", fmt.Errorf("checkout-branch needs a branch")
-		}
-		// An existing branch is the base; the worktree is created on it rather than from it.
-		baseRef = intent.Branch
-	case "checkout-pr":
-		if intent.PrNumber <= 0 {
-			return "", fmt.Errorf("checkout-pr needs a pull request number")
-		}
-		baseRef = fmt.Sprintf("refs/pull/%d/head", intent.PrNumber)
-	default:
-		return "", fmt.Errorf("unknown worktree mode %q", intent.Mode)
-	}
-
-	path, _, err := workspace.CreateWorktree(ctx, repoRoot, s.worktreesBaseDir(), slug, baseRef)
-	if err != nil {
-		return "", err
-	}
-	return path, nil
+	Slug      string `json:"slug"`
 }
 
 // scheduledRunOutput picks what a schedule run reports.

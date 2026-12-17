@@ -4,6 +4,7 @@ package cli
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -46,12 +47,26 @@ const usageText = `byspace — single-binary AI coding agent host, desktop & mob
   byspace attach <agent-id>          stream a running agent's output
   byspace ls [--home <dir>] [--json|--yaml|-q]
                                   list agents from $BYSPACE_HOME
-  byspace run [--addr host:port] [--cwd <dir>] [--model <m>] [--thinking <l>] [--wait] <prompt>
-                                  launch a Pi agent turn on the daemon
-  byspace logs [--addr host:port] <agent-id>
-                                  print an agent's timeline transcript
-  byspace wait [--addr host:port] [--timeout <ms>] <agent-id>
-                                  wait for an agent's active turn to finish
+  byspace project ls [--json]      list project IDs and root paths
+  byspace workspace ls [--json]    list active workspace IDs and directories
+  ` + agentProfileUsage + `
+                                  choose an Agent profile by unique ID or exact name, or set launch flags directly
+  byspace run [--addr host:port] [--cwd <dir>] [--workspace <id>] [--model <m>] [--thinking <l>] [--wait] <prompt>
+                                  use -d for the agent ID or -d --json for agentId, workspaceId and cwd
+  byspace run --cwd <repo> --new-workspace worktree [--new-branch <name>] [--base <ref>] [options] <prompt>
+                                  launch in a new worktree (see run --help for checkout modes)
+  byspace inspect [--json] [--message-id <id>] <agent-id>
+                                  show current state, recent inputs, pending requests, background tasks and optional delivery receipt
+  byspace logs [--json] [--tail <n>] <agent-id>
+                                  read the timeline (JSON defaults to 50 entries)
+  byspace send [--json] [--message-id <id>] [--wait] <agent-id> <prompt>
+                                  continue the same session, reuse the ID for an identical retry
+  byspace wait [--json] [--message-id <id>|--turn-id <id>] [--timeout <ms>] <agent-id>
+                                  wait for one foreground turn (default current or latest)
+  byspace detach [--json] <agent-id>
+                                  remove parent and Chief follow-up without stopping the agent
+  byspace stop [--json] <agent-id>
+                                  request foreground cancellation, then check with wait
   byspace schedule <create|list|update|delete|...> [options]
                                   start a new agent on a cadence (create needs --provider)
   byspace heartbeat <create|list|delete> [options]
@@ -161,9 +176,14 @@ func Main(version string, args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 		return 0
-	case "run":
-		if err := runAgentPrompt(rest, stdout); err != nil {
-			fmt.Fprintln(stderr, "byspace run:", err)
+	case "run", "agent":
+		if cmd == "run" {
+			rest = args // shorthand for agent run
+		}
+		if err := runAgentGroupCmd(rest, stdout); err != nil {
+			if !errors.Is(err, errJSONReported) {
+				fmt.Fprintf(stderr, "byspace %s: %v\n", cmd, err)
+			}
 			return 1
 		}
 		return 0
@@ -212,12 +232,6 @@ func Main(version string, args []string, stdout, stderr io.Writer) int {
 	case "pair":
 		if err := runPairCmd(version, rest, stdout); err != nil {
 			fmt.Fprintln(stderr, "byspace pair:", err)
-			return 1
-		}
-		return 0
-	case "agent":
-		if err := runAgentGroupCmd(rest, stdout); err != nil {
-			fmt.Fprintln(stderr, "byspace agent:", err)
 			return 1
 		}
 		return 0
@@ -498,29 +512,45 @@ func runList(args []string, stdout io.Writer) error {
 	return renderTable(stdout, []string{"ID", "PROVIDER", "STATUS", "TITLE", "CWD"}, rows)
 }
 
-func runAgentPrompt(args []string, stdout io.Writer) error {
+var errJSONReported = errors.New("command error already reported as JSON")
+
+func reportJSONError(stdout io.Writer, asJSON *bool, err *error) {
+	if !*asJSON || *err == nil {
+		return
+	}
+	if writeErr := json.NewEncoder(stdout).Encode(map[string]string{"error": (*err).Error()}); writeErr != nil {
+		*err = writeErr
+		return
+	}
+	*err = errJSONReported
+}
+
+func runAgentPrompt(args []string, stdout io.Writer) (err error) {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	addr := fs.String("addr", "", "daemon address (default "+defaultListenAddr()+")")
 	cwd := fs.String("cwd", "", "working directory")
-	model := fs.String("model", "", "model identifier")
-	thinking := fs.String("thinking", "", "thinking level")
+	model := launchFlag(fs, "model", "model identifier")
+	thinking := launchFlag(fs, "thinking", "thinking level")
 	wait := fs.Bool("wait", true, "wait for turn completion")
 	// The node CLI spells "do not wait" as --detach / --background; --wait=false also works.
 	detach := fs.Bool("detach", false, "start the agent and return immediately (implies --wait=false)")
 	background := fs.Bool("background", false, "alias for --detach")
+	asJSON := fs.Bool("json", false, "with -d, print agentId, workspaceId and cwd as JSON. Failures print an error object and exit nonzero")
+	defer reportJSONError(stdout, asJSON, &err)
 	fs.BoolVar(detach, "d", false, "alias for --detach / --background")
 	// The rest of the flags the node CLI accepts. Without them `byspace run` could only start an
 	// agent in the current directory with the default provider, so anything else needed the app.
-	provider := fs.String("provider", "", "agent provider (default: the daemon's)")
-	workspaceID := fs.String("workspace", "", "run inside an existing workspace")
-	mode := fs.String("mode", "", "provider mode (see: byspace agent mode <id>)")
+	profile := launchFlag(fs, "profile", "Agent profile ID or exact name (see: byspace agent profile ls)")
+	provider := launchFlag(fs, "provider", "agent provider (default: the daemon's)")
+	workspaceID := fs.String("workspace", "", "existing workspace ID from workspace ls (supplies cwd unless --cwd is explicit)")
+	mode := launchFlag(fs, "mode", "provider mode (see: byspace agent mode <id>)")
 	title := fs.String("title", "", "agent title")
 	waitTimeout := fs.Duration("wait-timeout", 0, "how long to wait when --wait is set")
 	// --output-schema asks the daemon for a JSON object with these properties. It also changes what
 	// run prints: the model's reply is the object, not prose, and printing prose (or the agent id)
 	// makes the flag useless to a script.
 	outputSchema := fs.String("output-schema", "", "JSON Schema the reply must satisfy (object or @file)")
-	features := fs.String("features", "", "provider feature values as a JSON object, e.g. '{\"fast_mode\":true}'")
+	features := launchFlag(fs, "features", "provider feature values as a JSON object, e.g. '{\"fast_mode\":true}'")
 	// Worktree group. The three modes are what `create_agent_request.worktree` accepts; exposing
 	// them here is what lets a CLI user get the same isolation the app's "new worktree" button
 	// gives, instead of every agent sharing the main checkout.
@@ -530,10 +560,7 @@ func runAgentPrompt(args []string, stdout io.Writer) error {
 	baseBranch := fs.String("base", "", "base ref for branch-off (default: the current HEAD)")
 	branch := fs.String("branch", "", "existing branch (with --worktree-mode checkout-branch)")
 	prNumber := fs.Int("pr-number", 0, "change request number (with --worktree-mode checkout-pr)")
-	// --new-workspace is the node CLI's shorthand for "isolate this agent": local keeps the current
-	// directory, worktree branches one. Exposed here because it is how the node CLI documents the
-	// intent, while --worktree-mode spells out which branch.
-	newWorkspace := fs.String("new-workspace", "", "local | worktree (shorthand for the isolation mode)")
+	newWorkspace := fs.String("new-workspace", "", "local | worktree (worktree generates a branch name unless --new-branch is set)")
 	forge := fs.String("forge", "", "forge for a change-request checkout (default: detected)")
 	imagePaths := multiFlag{}
 	fs.Var(&imagePaths, "image", "image file to attach to the first message (repeatable)")
@@ -541,7 +568,14 @@ func runAgentPrompt(args []string, stdout io.Writer) error {
 	fs.Var(&labels, "label", "key=value label (repeatable)")
 	var envVars multiFlag
 	fs.Var(&envVars, "env", "NAME=value for the agent process (repeatable)")
-	if err := fs.Parse(args); err != nil {
+	fs.SetOutput(io.Discard)
+	if err := fs.Parse(args); errors.Is(err, flag.ErrHelp) {
+		fmt.Fprintln(stdout, agentProfileUsage)
+		fmt.Fprintln(stdout, "A profile supplies all launch settings at creation. Use send for an existing agent.")
+		fs.SetOutput(stdout)
+		fs.PrintDefaults()
+		return nil
+	} else if err != nil {
 		return err
 	}
 	prompt := strings.TrimSpace(strings.Join(fs.Args(), " "))
@@ -551,9 +585,21 @@ func runAgentPrompt(args []string, stdout io.Writer) error {
 	if *detach || *background {
 		*wait = false
 	}
+	if *asJSON && *wait {
+		return errors.New("--json requires -d, --background or --wait=false")
+	}
+	for _, name := range []string{"workspace", "cwd", "new-workspace", "worktree-mode", "new-branch", "base", "branch", "worktree-slug"} {
+		if flagWasSet(fs, name) && strings.TrimSpace(fs.Lookup(name).Value.String()) == "" {
+			return fmt.Errorf("--%s cannot be empty", name)
+		}
+	}
 	workDir := *cwd
 	if workDir == "" && strings.TrimSpace(*workspaceID) == "" {
-		workDir, _ = os.Getwd()
+		var err error
+		workDir, err = os.Getwd()
+		if err != nil {
+			return err
+		}
 	}
 
 	// The context must outlive the wait, or a caller asking for a 30-minute timeout gets cancelled
@@ -568,21 +614,27 @@ func runAgentPrompt(args []string, stdout io.Writer) error {
 	// Everything below validates flags before dialling. A typo in --worktree-mode or a non-image
 	// passed as --image has to fail with its own message, not "connection refused" because the
 	// daemon happened not to be running.
-	cfg := map[string]any{}
-	if p := strings.TrimSpace(*provider); p != "" {
-		cfg["provider"] = p
+	directSelection := *provider != "" || *model != "" || *mode != "" || *thinking != "" || *features != ""
+	if *profile != "" && directSelection {
+		return errors.New("--profile cannot be combined with --provider, --model, --mode, --thinking or --features")
 	}
-	if strings.TrimSpace(*workspaceID) == "" {
-		cfg["cwd"] = workDir
+	selection := map[string]any{}
+	if *provider != "" {
+		p, m, err := resolveProviderAndModel(*provider, *model)
+		if err != nil {
+			return err
+		}
+		selection["provider"] = p
+		*model = m
 	}
 	if *model != "" {
-		cfg["model"] = *model
+		selection["model"] = *model
 	}
 	if *thinking != "" {
-		cfg["thinkingOptionId"] = *thinking
+		selection["thinkingOptionId"] = *thinking
 	}
 	if *mode != "" {
-		cfg["modeId"] = *mode
+		selection["modeId"] = *mode
 	}
 	env, envErr := parseKeyValueFlags(envVars, "env")
 	if envErr != nil {
@@ -593,14 +645,26 @@ func runAgentPrompt(args []string, stdout io.Writer) error {
 		if err := json.Unmarshal([]byte(text), &parsed); err != nil {
 			return fmt.Errorf("--features is not a JSON object: %w", err)
 		}
-		cfg["featureValues"] = parsed
+		if parsed == nil {
+			return errors.New("--features must be a JSON object")
+		}
+		selection["featureValues"] = parsed
 	}
 
+	cfg := map[string]any{}
+	if workDir != "" {
+		cfg["cwd"] = workDir
+	}
 	request := map[string]any{
 		"type":          "create_agent_request",
 		"requestId":     "cli_create",
 		"initialPrompt": prompt,
 		"config":        cfg,
+	}
+	if *profile != "" {
+		request["agentProfile"] = *profile
+	} else if directSelection {
+		request["launchSelection"] = selection
 	}
 	// An agent running this command names itself as the caller, so the agent it starts is recorded
 	// as its subagent. The daemon has no other way to know who asked: the CLI is one process
@@ -626,11 +690,12 @@ func runAgentPrompt(args []string, stdout io.Writer) error {
 	}
 
 	effectiveWorktreeMode := strings.TrimSpace(*worktreeMode)
-	// --new-workspace worktree with no explicit mode means "branch off a new branch", which is what
-	// the node CLI does; --new-workspace local cancels any worktree request.
+	// A worktree defaults to branch-off. Conflicting placement flags must fail before creation.
 	switch strings.TrimSpace(*newWorkspace) {
 	case "local":
-		effectiveWorktreeMode = ""
+		if effectiveWorktreeMode != "" {
+			return errors.New("--new-workspace local cannot be combined with --worktree-mode")
+		}
 	case "worktree":
 		if effectiveWorktreeMode == "" {
 			effectiveWorktreeMode = "branch-off"
@@ -641,21 +706,35 @@ func runAgentPrompt(args []string, stdout io.Writer) error {
 		return fmt.Errorf("--new-workspace %q is not local or worktree", *newWorkspace)
 	}
 
+	if strings.TrimSpace(*workspaceID) != "" && (effectiveWorktreeMode != "" || *newWorkspace != "") {
+		return errors.New("choose either --workspace or a new workspace (--new-workspace, --worktree-mode)")
+	}
+	for _, option := range []struct{ name, mode string }{
+		{"new-branch", "branch-off"}, {"base", "branch-off"}, {"branch", "checkout-branch"},
+		{"pr-number", "checkout-pr"}, {"forge", "checkout-pr"}, {"worktree-slug", ""},
+	} {
+		if !flagWasSet(fs, option.name) {
+			continue
+		}
+		if effectiveWorktreeMode == "" {
+			return fmt.Errorf("--%s requires --worktree-mode or --new-workspace worktree", option.name)
+		}
+		if option.mode != "" && option.mode != effectiveWorktreeMode {
+			return fmt.Errorf("--%s requires --worktree-mode %s", option.name, option.mode)
+		}
+	}
 	if worktreeModeValue := effectiveWorktreeMode; worktreeModeValue != "" {
 		worktree := map[string]any{"mode": worktreeModeValue}
 		switch worktreeModeValue {
 		case "branch-off":
 			branchName := strings.TrimSpace(*newBranch)
-			if branchName == "" && strings.TrimSpace(*newWorkspace) == "worktree" {
-				// `--new-workspace worktree` alone means "isolate me"; the daemon names the branch
-				// from the prompt, which is what the app does. Omitting newBranch is how that is
-				// requested, so only an explicit --worktree-mode branch-off requires the name.
-				worktree["mode"] = "branch-off"
-			} else if branchName == "" {
-				return errors.New("--worktree-mode branch-off needs --new-branch")
-			} else {
-				worktree["newBranch"] = branchName
+			if branchName == "" {
+				if strings.TrimSpace(*newWorkspace) != "worktree" {
+					return errors.New("--worktree-mode branch-off needs --new-branch")
+				}
+				branchName = "wt-" + strings.ToLower(rand.Text()[:10])
 			}
+			worktree["newBranch"] = branchName
 			if strings.TrimSpace(*baseBranch) != "" {
 				worktree["base"] = strings.TrimSpace(*baseBranch)
 			}
@@ -726,6 +805,10 @@ func runAgentPrompt(args []string, stdout io.Writer) error {
 	}
 	agentID, _ := created["agentId"].(string)
 	if !*wait {
+		if *asJSON {
+			agent, _ := created["agent"].(map[string]any)
+			return writeJSON(stdout, map[string]any{"agentId": agentID, "workspaceId": agent["workspaceId"], "cwd": agent["cwd"]})
+		}
 		fmt.Fprintln(stdout, agentID)
 		return nil
 	}
@@ -795,85 +878,65 @@ func lastAssistantTextFromTimeline(ctx context.Context, ws *websocket.Conn, agen
 }
 
 func runLogs(args []string, stdout io.Writer) error {
-	fs := flag.NewFlagSet("logs", flag.ContinueOnError)
-	addr := fs.String("addr", "", "daemon address (default "+defaultListenAddr()+")")
-	// The four flags the node CLI has. Without them `logs` could only dump everything once, which
-	// is the least useful form: the common case is watching a running agent or looking at the tail
-	// of a long one.
-	follow := fs.Bool("f", false, "stream new entries as they arrive")
-	fs.BoolVar(follow, "follow", false, "stream new entries as they arrive")
-	tail := fs.Int("tail", 0, "show only the last N entries")
-	since := fs.Duration("since", 0, "show entries from the last duration (e.g. 10m)")
-	filter := fs.String("filter", "", "show only entries whose text contains this")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	if fs.NArg() < 1 {
-		return errors.New("agent-id is required")
-	}
-	agentID := fs.Arg(0)
-
-	budget := 10 * time.Second
-	if *follow {
-		// A follow has no natural end. The deadline still exists so Ctrl-C is not the only exit:
-		// an agent that never speaks again would otherwise leave the command waiting forever with
-		// no way to tell whether it is still connected.
-		budget = 24 * time.Hour
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), budget)
-	defer cancel()
-
-	ws, err := dialDaemonWS(ctx, *addr)
-	if err != nil {
-		return err
-	}
-	defer ws.CloseNow()
-
-	if err := sendSessionReq(ctx, ws, map[string]any{
-		"type":      "fetch_agent_timeline_request",
-		"requestId": "cli_logs",
-		"agentId":   agentID,
-	}); err != nil {
-		return err
-	}
-
-	resp, err := waitSessionResp(ctx, ws, "fetch_agent_timeline_response", "")
-	if err != nil {
-		return err
-	}
-	entries, _ := resp["entries"].([]any)
-
-	if *since > 0 {
-		entries = entriesSince(entries, time.Now().Add(-*since))
-	}
-	if *tail > 0 && len(entries) > *tail {
-		entries = entries[len(entries)-*tail:]
-	}
-	needle := strings.ToLower(strings.TrimSpace(*filter))
-	// The count is what a follower starts from: replaying everything again would duplicate the
-	// history the caller just read.
-	printed := 0
-	var lastSeq int64
-	for _, rawEntry := range entries {
-		entry, ok := rawEntry.(map[string]any)
-		if !ok {
-			continue
+	c := newAgentCommand("logs", stdout)
+	follow := c.Bool("f", false, "stream new entries as they arrive")
+	c.BoolVar(follow, "follow", false, "stream new entries as they arrive")
+	tail := c.Int("tail", 0, "last N entries (JSON defaults to 50)")
+	since := c.Duration("since", 0, "show entries from the last duration (e.g. 10m)")
+	filter := c.String("filter", "", "show only entries whose text contains this")
+	return c.run(args, 24*time.Hour, func(ctx context.Context, ws *websocket.Conn) error {
+		if *tail < 0 || *tail == 0 && flagWasSet(c.FlagSet, "tail") {
+			return errors.New("--tail must be positive")
 		}
-		if seq := entrySeq(entry); seq > lastSeq {
-			lastSeq = seq
+		if c.json && *follow {
+			return errors.New("--json requires a finite history, omit --follow")
 		}
-		if needle != "" && !entryMatches(entry, needle) {
-			continue
+		if c.json && *tail == 0 {
+			*tail = 50
 		}
-		fmt.Fprintln(stdout, formatTimelineEntry(entry))
-		printed++
-	}
-
-	if !*follow {
-		return nil
-	}
-	// 0 means "from now"; the daemon decides what that is, so the cursor is the last seq we saw.
-	return followTimeline(ctx, ws, agentID, lastSeq, needle, stdout)
+		req := map[string]any{"type": "fetch_agent_timeline_request", "limit": *tail}
+		needle := strings.ToLower(strings.TrimSpace(*filter))
+		for {
+			readCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			resp, err := c.request(readCtx, ws, req, "fetch_agent_timeline_response")
+			cancel()
+			if err != nil {
+				return err
+			}
+			entries, _ := resp["entries"].([]any)
+			if *since > 0 {
+				entries = entriesSince(entries, time.Now().Add(-*since))
+			}
+			selected := make([]any, 0, len(entries))
+			for _, raw := range entries {
+				entry, ok := raw.(map[string]any)
+				if !ok || needle != "" && !entryMatches(entry, needle) {
+					continue
+				}
+				if c.json {
+					selected = append(selected, raw)
+				} else {
+					fmt.Fprintln(stdout, formatTimelineEntry(entry))
+				}
+			}
+			if c.json {
+				c.result["entries"] = selected
+				c.result["hasOlder"] = resp["hasOlder"]
+			}
+			if !*follow {
+				return nil
+			}
+			if cursor := resp["endCursor"]; cursor != nil {
+				req["cursor"] = cursor
+				req["direction"] = "after"
+			}
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-time.After(time.Second):
+			}
+		}
+	})
 }
 
 // entriesSince keeps entries stamped at or after a cutoff.
@@ -899,19 +962,6 @@ func entriesSince(entries []any, cutoff time.Time) []any {
 	return kept
 }
 
-// entrySeq reads an entry's sequence number.
-func entrySeq(entry map[string]any) int64 {
-	switch value := entry["seq"].(type) {
-	case float64:
-		return int64(value)
-	case int64:
-		return value
-	case int:
-		return int64(value)
-	}
-	return 0
-}
-
 // entryMatches tests an entry against a lowercased needle.
 func entryMatches(entry map[string]any, needle string) bool {
 	return strings.Contains(strings.ToLower(formatTimelineEntry(entry)), needle)
@@ -927,92 +977,6 @@ func formatTimelineEntry(entry map[string]any) string {
 		return fmt.Sprintf("[%s:%s] %s", itemType, name, text)
 	}
 	return fmt.Sprintf("[%s] %s", itemType, text)
-}
-
-// followTimeline streams entries after cursor until the connection ends.
-//
-// Polls `fetch_agent_timeline_request` with `direction: "after"` rather than waiting on a push
-// subscription: the request carries a cursor and the daemon answers with a delta, which needs no
-// additional protocol surface on a CLI that only reads.
-func followTimeline(ctx context.Context, ws *websocket.Conn, agentID string, cursor int64, needle string, stdout io.Writer) error {
-	ticker := time.NewTicker(time.Second)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-ticker.C:
-		}
-
-		if err := sendSessionReq(ctx, ws, map[string]any{
-			"type":        "fetch_agent_timeline_request",
-			"requestId":   "cli_follow",
-			"agentId":     agentID,
-			"direction":   "after",
-			"afterSeq":    cursor,
-			"windowAfter": cursor,
-		}); err != nil {
-			return nil
-		}
-		resp, err := waitSessionResp(ctx, ws, "fetch_agent_timeline_response", "")
-		if err != nil {
-			return nil
-		}
-		entries, _ := resp["entries"].([]any)
-		for _, rawEntry := range entries {
-			entry, ok := rawEntry.(map[string]any)
-			if !ok {
-				continue
-			}
-			seq := entrySeq(entry)
-			if seq <= cursor {
-				continue
-			}
-			cursor = seq
-			if needle != "" && !entryMatches(entry, needle) {
-				continue
-			}
-			fmt.Fprintln(stdout, formatTimelineEntry(entry))
-		}
-	}
-}
-
-func runWait(args []string, stdout io.Writer) error {
-	fs := flag.NewFlagSet("wait", flag.ContinueOnError)
-	addr := fs.String("addr", "", "daemon address (default "+defaultListenAddr()+")")
-	timeoutMs := fs.Int("timeout", 30000, "timeout in milliseconds")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	if fs.NArg() < 1 {
-		return errors.New("agent-id is required")
-	}
-	agentID := fs.Arg(0)
-
-	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(*timeoutMs+5000)*time.Millisecond)
-	defer cancel()
-
-	ws, err := dialDaemonWS(ctx, *addr)
-	if err != nil {
-		return err
-	}
-	defer ws.CloseNow()
-
-	if err := sendSessionReq(ctx, ws, map[string]any{
-		"type":      "wait_for_finish_request",
-		"requestId": "cli_wait",
-		"agentId":   agentID,
-		"timeoutMs": *timeoutMs,
-	}); err != nil {
-		return err
-	}
-	resp, err := waitSessionResp(ctx, ws, "wait_for_finish_response", "")
-	if err != nil {
-		return err
-	}
-	b, _ := json.MarshalIndent(resp, "", "  ")
-	fmt.Fprintln(stdout, string(b))
-	return nil
 }
 
 type healthStatus struct {

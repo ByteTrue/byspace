@@ -16,6 +16,7 @@ import (
 func (r AgentRecord) Clone() AgentRecord {
 	out := r
 	out.ParentAgentID = cloneStringPtr(r.ParentAgentID)
+	out.ChiefReviewKey = cloneStringPtr(r.ChiefReviewKey)
 	out.LastUserMessageAt = cloneStringPtr(r.LastUserMessageAt)
 	out.Title = cloneStringPtr(r.Title)
 	out.Labels = maps.Clone(r.Labels)

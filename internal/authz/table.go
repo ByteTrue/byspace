@@ -10,6 +10,7 @@ package authz
 // InboundPermission maps a request type to the permission it needs.
 // A nil requirement means "allowed for anyone".
 var InboundPermission = map[string][]string{
+	"agent.profile.list.request":                    {"workspace.write", "daemon.read"},
 	"agent.config.apply.request":                    {"workspace.write"},
 	"agent.detach.request":                          {"workspace.write"},
 	"agent.message.get_delivery.request":            {"workspace.write"},
@@ -35,6 +36,8 @@ var InboundPermission = map[string][]string{
 	"chief.get_status.request":                      {"workspace.read"},
 	"chief.trigger.request":                         {"daemon.manage"},
 	"chief.inventory.list.request":                  {"workspace.read"},
+	"chief.inbox.ack.request":                       {"workspace.write"},
+	"chief.inbox.list.request":                      {"workspace.read"},
 	"chief.session.list.request":                    {"workspace.read"},
 	"chief.session.manage.request":                  {"daemon.manage"},
 	"checkout.commits.file_diff.request":            {"workspace.read"},
@@ -190,6 +193,7 @@ var InboundUnrestricted = map[string]bool{}
 
 // OutboundPermission maps a message type to the permission it needs to be delivered.
 var OutboundPermission = map[string][]string{
+	"agent.profile.list.response":                    {"workspace.write", "daemon.read"},
 	"agent.config.apply.response":                    {"workspace.write"},
 	"agent.detach.response":                          {"workspace.write"},
 	"agent.message.get_delivery.response":            {"workspace.write"},
@@ -222,6 +226,8 @@ var OutboundPermission = map[string][]string{
 	"chief.status.update":                            {"workspace.read"},
 	"chief.trigger.response":                         {"daemon.manage"},
 	"chief.inventory.list.response":                  {"workspace.read"},
+	"chief.inbox.ack.response":                       {"workspace.write"},
+	"chief.inbox.list.response":                      {"workspace.read"},
 	"chief.session.list.response":                    {"workspace.read"},
 	"chief.session.manage.response":                  {"daemon.manage"},
 	"checkout.commits.file_diff.response":            {"workspace.read"},

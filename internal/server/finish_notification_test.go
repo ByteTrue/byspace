@@ -1,9 +1,12 @@
 package server
 
 import (
+	"context"
 	"strings"
 	"testing"
+	"testing/synctest"
 
+	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"github.com/ByteTrue/byspace/internal/store"
 )
 
@@ -69,6 +72,155 @@ func TestFinishNotificationUsesSystemEnvelope(t *testing.T) {
 	wrapped := "<byspace-system>\n" + body + "\n</byspace-system>"
 	if !strings.HasPrefix(wrapped, "<byspace-system>\n") || !strings.HasSuffix(wrapped, "\n</byspace-system>") {
 		t.Fatalf("envelope layout: %q", wrapped)
+	}
+}
+
+func installNotificationParent(t *testing.T, srv *Server, features map[string]any) *providers.MockSession {
+	t.Helper()
+	parent := store.AgentRecord{ID: "parent", Provider: "mock", Cwd: t.TempDir(), LastStatus: "idle"}
+	child := store.AgentRecord{ID: "worker", Cwd: parent.Cwd, ParentAgentID: &parent.ID}
+	if err := srv.store.UpsertAgent(child); err != nil {
+		t.Fatal(err)
+	}
+	session := providers.StartMockSession(providers.MockLaunchOptions{Cwd: parent.Cwd, Model: "e2e-fast-stream", FeatureValues: features})
+	idleTestRegister(t, srv, parent, session)
+	t.Cleanup(func() {
+		srv.mu.Lock()
+		delete(srv.agents, parent.ID)
+		srv.mu.Unlock()
+		_ = session.Close()
+	})
+	return session
+}
+
+func deferWorkerResult(t *testing.T, srv *Server) <-chan struct{} {
+	t.Helper()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		srv.notifyParentChildFinished(t.Context(), "worker", "build", finishReasonFinished)
+	}()
+	synctest.Wait()
+	return done
+}
+
+func TestFinishNotificationWaitsForParentTurn(t *testing.T) {
+	srv := newIsolatedTestServer(t, t.TempDir())
+	synctest.Test(t, func(t *testing.T) {
+		parent := installNotificationParent(t, srv, nil)
+		if err := parent.Prompt(t.Context(), "withhold synthetic user message until interrupted", nil); err != nil {
+			t.Fatal(err)
+		}
+		turn, _ := parent.ActiveTurn()
+		done := deferWorkerResult(t, srv)
+		if active, _ := parent.ActiveTurn(); turn == "" || active != turn || len(parent.Timeline()) != 1 {
+			t.Fatalf("notification disturbed active turn %q: active=%q timeline=%v", turn, active, parent.Timeline())
+		}
+		if err := parent.Abort(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		<-done
+		rows := parent.Timeline()
+		if len(rows) < 2 || !strings.HasPrefix(rows[1].Item.Text, "<byspace-system>\nAgent worker ") || rows[1].TurnID == turn {
+			t.Fatalf("expected the result in a new turn: %v", rows)
+		}
+	})
+}
+
+func TestFinishNotificationWaitsForApprovalEvenWithoutActiveTurn(t *testing.T) {
+	srv := newIsolatedTestServer(t, t.TempDir())
+	synctest.Test(t, func(t *testing.T) {
+		parent := installNotificationParent(t, srv, nil)
+		if err := parent.Prompt(t.Context(), "emit synthetic plan approval", nil); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		pending := parent.PendingPermissions()
+		if active, _ := parent.ActiveTurn(); active != "" || len(pending) != 1 {
+			t.Fatalf("expected an unresolved approval after the turn: %q %v", active, pending)
+		}
+		id := pending[0]["id"].(string)
+		before := len(parent.Timeline())
+		done := deferWorkerResult(t, srv)
+		if requests := parent.PendingPermissions(); len(requests) != 1 || requests[0]["id"] != id || len(parent.Timeline()) != before {
+			t.Fatalf("notification interrupted approval: requests=%v timeline=%v", requests, parent.Timeline())
+		}
+		if err := parent.RespondToPermission(id, map[string]any{"behavior": "allow"}); err != nil {
+			t.Fatal(err)
+		}
+		<-done
+		if rows := parent.Timeline(); len(rows) <= before || !strings.HasPrefix(rows[before].Item.Text, "<byspace-system>\nAgent worker ") {
+			t.Fatalf("missing result after approval: %v", rows)
+		}
+	})
+}
+
+func TestFinishNotificationReportsRejectedPrompt(t *testing.T) {
+	srv := newIsolatedTestServer(t, t.TempDir())
+	parent := installNotificationParent(t, srv, map[string]any{"mockPromptRejections": float64(1)})
+	srv.notifyParentChildFinished(t.Context(), "worker", "build", finishReasonFinished)
+	if got, ok := lastItemText(parent); !ok || !strings.HasPrefix(got, systemErrorPrefix) || !strings.Contains(got, "worker") || !strings.Contains(got, "Requested mock prompt rejection") {
+		t.Fatalf("missing notification failure in parent timeline: %q", got)
+	}
+}
+
+func TestFinishNotificationStopsOnShutdown(t *testing.T) {
+	srv := newIsolatedTestServer(t, t.TempDir())
+	synctest.Test(t, func(t *testing.T) {
+		// Keep the background tasks and their WaitGroup on the same virtual clock.
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		server := &Server{store: srv.store, agents: make(map[string]*managedPi), bgCtx: ctx}
+		parent := installNotificationParent(t, server, nil)
+		if err := parent.Prompt(t.Context(), "withhold synthetic user message until interrupted", nil); err != nil {
+			t.Fatal(err)
+		}
+		child, err := server.store.GetAgent("worker")
+		if err != nil || child == nil {
+			t.Fatalf("worker: %v", err)
+		}
+		server.startFinishNotification(*child, "build", finishReasonFinished)
+		synctest.Wait()
+		cancel()
+		server.bgWg.Wait()
+		if rows := parent.Timeline(); len(rows) != 1 {
+			t.Fatalf("unexpected delivery during shutdown: %v", rows)
+		}
+	})
+}
+
+func TestFinishNotificationRechecksRelationshipAtIdle(t *testing.T) {
+	for _, action := range []string{"detach", "archive parent", "replace runtime"} {
+		t.Run(action, func(t *testing.T) {
+			srv := newIsolatedTestServer(t, t.TempDir())
+			synctest.Test(t, func(t *testing.T) {
+				parent := installNotificationParent(t, srv, nil)
+				if err := parent.Prompt(t.Context(), "withhold synthetic user message until interrupted", nil); err != nil {
+					t.Fatal(err)
+				}
+				done := deferWorkerResult(t, srv)
+				if action == "replace runtime" {
+					installNotificationParent(t, srv, nil)
+				} else if action == "detach" {
+					resp := deliveryRequest(t, srv, `{"type":"agent.detach.request","agentId":"worker","requestId":"detach"}`, "agent.detach.response")
+					if resp["accepted"] != true {
+						t.Fatal(resp)
+					}
+				} else if _, _, err := srv.store.UpdateAgent("parent", func(rec *store.AgentRecord) bool {
+					*rec = store.BuildArchivedAgentRecord(*rec, "2026-06-15T00:00:00Z")
+					return true
+				}); err != nil {
+					t.Fatal(err)
+				}
+				if err := parent.Abort(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				<-done
+				if rows := parent.Timeline(); len(rows) != 1 {
+					t.Fatalf("unexpected notification after %s: %v", action, rows)
+				}
+			})
+		})
 	}
 }
 
