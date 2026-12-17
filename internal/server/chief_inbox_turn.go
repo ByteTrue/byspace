@@ -141,7 +141,7 @@ func (b *chiefBridge) claimInbox(id, batch string) (string, *string, error) {
 	notice := ""
 	for _, item := range items {
 		if item.PriorDraftWithheld {
-			notice = "The previous draft for this Worker was NOT delivered because a newer event arrived. Recheck the latest evidence. If the result is verified, return a complete report now. Do not repeat a completed action.\n"
+			notice = "Delivery receipt: the user did NOT receive the previous draft for this Worker. Check the newer event. If it confirms the result, return the full verified report in this reply, not INBOX_OK. If it changes the result, apply the correction. Do not repeat completed actions.\n"
 			break
 		}
 	}
@@ -149,9 +149,9 @@ func (b *chiefBridge) claimInbox(id, batch string) (string, *string, error) {
 
 Check the user's latest answer in both conversations before sending a repair or relaying a question. In the repair brief, carry that answer forward and request evidence only. A rejected sign-off stays rejected after the repair. State the resulting status without asking for that decision again. If the Worker asks for a decision in plain text, relay the unanswered question to the user even when the Worker is idle and pendingPermissions is empty. A prior instruction to wait for approval is not the approval or the question. Never approve on the user’s behalf.
 
-For a result, check the current branch, Git status including untracked files, the actual diff against the requested base and the latest recorded test output. A file change without the required check is incomplete. If a combined command failed or hid its output, ask the original Worker to run the check alone in the same checkout and return its actual output. Do not repeat a successful check. If that isolated check is blocked, report the blocker. Do not repeat deliveries, revive canceled or detached work, or run project checks yourself. Name the Worker and branch, state what was checked and what remains unverified.
+If work or verification is missing, send a single repair request to the original Worker. After the send is accepted, end this review with INBOX_OK. Do not wait for the repair in this turn or draft its result now. The Worker's next completion triggers a fresh review. If a combined command hid the check output, request the check alone in the same checkout. Do not rerun a successful check for the current revision or run project checks yourself. If the isolated check is blocked, report the blocker.
 
-A Worker reply or a private draft is not delivery. Report verified results to the user once. Honor a declined sign-off without asking again, including in repair instructions. For a silent turn reply with only INBOX_OK and no explanation. Silence is appropriate for routine progress, stale events or an already delivered result.
+On completion, check the current branch, Git status including untracked files, the actual diff against the starting commit and the latest test output. Return the verified report for delivery now, naming the Worker, branch, changes, checks and limitations. A private draft or Worker reply is not a delivery receipt. Do not revive canceled or detached work. Use INBOX_OK alone for routine progress, stale events or a result already delivered to the user.
 
 The daemon settles the current processing batch. Use byspace chief inbox ack <batch-id> only for an interrupted review after reconciling its actions and delivery. Leave uncertain outcomes open.
 ` + notice + string(data), worker.ChiefReviewKey, nil
