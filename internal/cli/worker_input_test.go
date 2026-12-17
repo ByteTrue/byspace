@@ -20,7 +20,7 @@ func newWorkerCLI(t *testing.T) workerCLI {
 	parent := placementCLI(t, "run", "--cwd", repo, "--provider", "pi", "-d", "coordinate")
 	placementCLI(t, "wait", parent)
 	c := workerCLI{agentCLI: agentCLI{addr: os.Getenv("BYSPACE_HOST")}, parent: parent}
-	c.id = strings.TrimSpace(c.asParent(t, 0, "run -d --provider mock --mode load-test --model e2e-fast-stream start"))
+	c.id = strings.TrimSpace(c.asParent(t, 0, "run -d --provider mock --mode load-test --model ten-second-stream emit synthetic notification"))
 	c.run(t, 0, "wait", c.id)
 	return c
 }
@@ -77,7 +77,9 @@ func TestWorkerMissingDetachFails(t *testing.T) {
 
 func TestWorkerDetachSurvivesNextTurn(t *testing.T) {
 	c := newWorkerCLI(t)
-	c.run(t, 0, "detach", c.id)
+	if got := c.json(t, 0, "detach"); got["detached"] != true || got["agentId"] != c.id {
+		t.Fatal(got)
+	}
 	c.json(t, 0, "send", "--wait", "emit synthetic notification")
 	got := c.json(t, 0, "inspect")
 	if got["labels"].(map[string]any)["byspace.parent-agent-id"] != nil || got["state"] != "completed" {

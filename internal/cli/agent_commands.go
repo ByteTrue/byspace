@@ -119,6 +119,24 @@ func (c *agentCommand) snapshot(ctx context.Context, ws *websocket.Conn) (map[st
 	return agent, nil
 }
 
+func runAgentDetach(args []string, stdout io.Writer) error {
+	c := newAgentCommand("detach", stdout)
+	return c.run(args, 10*time.Second, func(ctx context.Context, ws *websocket.Conn) error {
+		result, err := c.request(ctx, ws, map[string]any{"type": "agent.detach.request"}, "agent.detach.response")
+		if err != nil {
+			return err
+		}
+		if result["accepted"] != true || result["agentId"] != c.id {
+			return fmt.Errorf("detach %s was not confirmed", c.id)
+		}
+		c.result["detached"] = true
+		if !c.json {
+			fmt.Fprintf(stdout, "detached %s\n", c.id)
+		}
+		return nil
+	})
+}
+
 func runAgentStop(args []string, stdout io.Writer) error {
 	c := newAgentCommand("stop", stdout)
 	return c.run(args, 30*time.Second, func(ctx context.Context, ws *websocket.Conn) error {

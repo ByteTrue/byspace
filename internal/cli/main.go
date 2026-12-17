@@ -55,13 +55,15 @@ const usageText = `byspace — single-binary AI coding agent host, desktop & mob
   byspace run --cwd <repo> --new-workspace worktree --new-branch <name> [--base <ref>] [options] <prompt>
                                   launch in a new worktree (see run --help for checkout modes)
   byspace inspect [--json] [--message-id <id>] <agent-id>
-                                  show current state, background tasks and optional delivery receipt
+                                  show current state, recent inputs, pending requests, background tasks and optional delivery receipt
   byspace logs [--json] [--tail <n>] <agent-id>
                                   read the timeline (JSON defaults to 50 entries)
   byspace send [--json] [--message-id <id>] [--wait] <agent-id> <prompt>
                                   continue the same session, reuse the ID for an identical retry
   byspace wait [--json] [--message-id <id>|--turn-id <id>] [--timeout <ms>] <agent-id>
                                   wait for one foreground turn (default current or latest)
+  byspace detach [--json] <agent-id>
+                                  remove parent and Chief follow-up without stopping the agent
   byspace stop [--json] <agent-id>
                                   request foreground cancellation, then check with wait
   byspace schedule <create|list|update|delete|...> [options]

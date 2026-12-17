@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	agentlabels "github.com/ByteTrue/byspace/internal/agent/labels"
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
 	"os"
 	"path/filepath"
@@ -106,6 +107,7 @@ const OpenAgentTabLabelPrefix = "byspace.open-agent-tab."
 
 func (r *AgentRecord) Detach() {
 	r.ParentAgentID = nil
+	delete(r.Labels, agentlabels.ChiefFollowAgentIDLabel)
 	for label := range r.Labels {
 		if label == ParentAgentIDLabel || strings.HasPrefix(label, OpenAgentTabLabelPrefix) {
 			delete(r.Labels, label)
@@ -150,7 +152,7 @@ type Store struct {
 	homeDir  string
 	// A delayed provider write can carry the parent it read before Detach.
 	// Only snapshots held by this daemon can predate that durable update.
-	detached map[string]bool
+	detached map[string]string // worker ID to explicitly re-adopted Chief ID, if any
 }
 
 const (
@@ -990,14 +992,20 @@ func (s *Store) GetAgent(agentID string) (*AgentRecord, error) {
 func (s *Store) UpsertAgent(record AgentRecord) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if chiefID, detached := s.detached[record.ID]; detached {
+		record = record.Clone()
+		record.Detach()
+		if chiefID != "" {
+			if record.Labels == nil {
+				record.Labels = make(map[string]string)
+			}
+			record.Labels[agentlabels.ChiefFollowAgentIDLabel] = chiefID
+		}
+	}
 	return s.upsertAgentLocked(record)
 }
 
 func (s *Store) upsertAgentLocked(record AgentRecord) error {
-	if s.detached[record.ID] && (record.ParentAgentID != nil || record.Labels[ParentAgentIDLabel] != "") {
-		record = record.Clone()
-		record.Detach()
-	}
 	if record.Labels == nil {
 		record.Labels = map[string]string{}
 	}
@@ -1026,18 +1034,20 @@ func (s *Store) UpdateAgent(agentID string, mutate func(rec *AgentRecord) bool) 
 	for i := range list {
 		if list[i].ID == agentID {
 			rec := list[i]
-			wasChild := rec.ParentAgentID != nil || rec.Labels[ParentAgentIDLabel] != ""
+			wasFollowed := rec.ParentAgentID != nil || rec.Labels[ParentAgentIDLabel] != "" || rec.Labels[agentlabels.ChiefFollowAgentIDLabel] != ""
 			if !mutate(&rec) {
 				return &rec, false, nil
 			}
 			if err := s.upsertAgentLocked(rec); err != nil {
 				return nil, false, err
 			}
-			if wasChild && rec.ParentAgentID == nil && rec.Labels[ParentAgentIDLabel] == "" {
+			chiefID := rec.Labels[agentlabels.ChiefFollowAgentIDLabel]
+			_, detached := s.detached[rec.ID]
+			if detached || (wasFollowed && rec.ParentAgentID == nil && rec.Labels[ParentAgentIDLabel] == "" && chiefID == "") {
 				if s.detached == nil {
-					s.detached = make(map[string]bool)
+					s.detached = make(map[string]string)
 				}
-				s.detached[rec.ID] = true
+				s.detached[rec.ID] = chiefID
 			}
 			return &rec, true, nil
 		}

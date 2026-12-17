@@ -158,41 +158,6 @@ func runAgentDelete(args []string, stdout io.Writer) error {
 	return nil
 }
 
-func runAgentDetach(args []string, stdout io.Writer) error {
-	fs := flag.NewFlagSet("detach", flag.ContinueOnError)
-	addr := fs.String("addr", "", "daemon address (default "+defaultListenAddr()+")")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	if fs.NArg() != 1 {
-		return errors.New("usage: byspace agent detach <agent-id>")
-	}
-	agentID := fs.Arg(0)
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	ws, err := dialDaemonWS(ctx, *addr)
-	if err != nil {
-		return err
-	}
-	defer ws.CloseNow()
-	if err := sendSessionReq(ctx, ws, map[string]any{
-		"type":      "agent.detach.request",
-		"requestId": "cli_det_1",
-		"agentId":   agentID,
-	}); err != nil {
-		return err
-	}
-	result, err := waitSessionResp(ctx, ws, "agent.detach.response", "")
-	if err != nil {
-		return err
-	}
-	if result["accepted"] != true {
-		return fmt.Errorf("detach %s: %v", agentID, result["error"])
-	}
-	fmt.Fprintf(stdout, "detached %s\n", agentID)
-	return nil
-}
-
 func runAgentUpdate(args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("update", flag.ContinueOnError)
 	addr := fs.String("addr", "", "daemon address (default "+defaultListenAddr()+")")

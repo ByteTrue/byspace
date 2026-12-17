@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 
+	agentlabels "github.com/ByteTrue/byspace/internal/agent/labels"
 	"github.com/ByteTrue/byspace/internal/store"
 )
 
@@ -12,10 +13,11 @@ func isClarification(request map[string]any) bool {
 	return request["kind"] == "question" && metadata["extensionUiMethod"] != "confirm"
 }
 
-// Only a parent can supply a technical answer. Pi also uses questions
+// A parent or explicitly assigned Chief can supply a technical answer. Pi also uses questions
 // for confirmations, and a tool response can carry new permission rules.
 func canAnswerQuestion(actor string, target store.AgentRecord, pending, response map[string]any) bool {
-	if actor == target.ID || actor != parentAgentIDFromLabels(target.Labels) || !isClarification(pending) {
+	following := actor == parentAgentIDFromLabels(target.Labels) || actor == target.Labels[agentlabels.ChiefFollowAgentIDLabel]
+	if actor == target.ID || !following || !isClarification(pending) {
 		return false
 	}
 	if response["behavior"] != "allow" || len(response) != 2 {

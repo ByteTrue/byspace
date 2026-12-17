@@ -144,8 +144,8 @@ Before asking the user or following up, run `byspace inspect --json <agent-id>` 
 responses in order. An `actorAgentId` identifies an Agent answer. If message text is missing,
 verify the original in logs. A resolved request may have been denied. Never ask it again.
 
-Leave approvals and confirmations to the user. For a pending technical question from your
-own subagent, you may answer from verifiable evidence with
+Leave approvals and confirmations to the user. For a pending technical question from a
+subagent or an Agent you explicitly adopted, you may answer from verifiable evidence with
 `byspace permit allow <agent-id> <request-id> "<answer and source>"`. Check the request ID
 and use the question's answer keys with `--input` before the IDs for structured answers.
 
