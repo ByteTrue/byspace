@@ -1,6 +1,7 @@
 package chief
 
 import (
+	"cmp"
 	"fmt"
 	"log/slog"
 	"os"
@@ -108,8 +109,9 @@ func delegationRoute(ws string) string {
 }
 
 var (
-	delegationComment     = regexp.MustCompile(`(?s)<!--.*?(?:-->|$)`)
-	delegationFilePointer = regexp.MustCompile("(?i)`([^`]+\\.md)`")
+	delegationComment = regexp.MustCompile(`(?s)<!--.*?(?:-->|$)`)
+	// Match a whole inline link so a backticked label isn't a second file pointer.
+	delegationPointer = regexp.MustCompile("(?i)\\[[^]]*\\]\\(([^)]*)(?:\\)|$)|`([^`]+\\.md)`")
 )
 
 func hasDelegationInstructions(ws, body string) bool {
@@ -122,22 +124,20 @@ func hasDelegationInstructions(ws, body string) bool {
 		return false
 	}
 	body = delegationComment.ReplaceAllString(body, "")
+	hasInstructions := false
 	for line := range strings.SplitSeq(body, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || line == "---" || strings.HasPrefix(line, "#") || line == strings.TrimSpace(delegationRedirect) {
 			continue
 		}
-		if _, link, ok := strings.Cut(line, "]("); ok {
-			target, _, _ := strings.Cut(link, ")")
-			if !delegationLinkExists(ws, target) {
-				continue
+		for _, match := range delegationPointer.FindAllStringSubmatch(line, -1) {
+			if !delegationLinkExists(ws, cmp.Or(match[1], match[2])) {
+				return false
 			}
-		} else if match := delegationFilePointer.FindStringSubmatch(line); match != nil && !delegationLinkExists(ws, match[1]) {
-			continue
 		}
-		return true
+		hasInstructions = true
 	}
-	return false
+	return hasInstructions
 }
 
 // Resolve local Markdown links from SKILL.md without probing outside the workspace.

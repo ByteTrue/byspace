@@ -24,6 +24,7 @@ func TestChiefDelegationSkipsUnusableLegacy(t *testing.T) {
 		"\ufeff---\r\nname: delegate-development\r\n---\r\n# Delegation\r\n\r\n## Dispatch\r\n",
 		"# Delegation\r\nRead `.\\missing.md` first.\r\n",
 		"<!-- TODO: write instructions -->\r\n# Dispatch\r\n",
+		"Follow [the checklist](missing.md\r\n",
 	} {
 		writeWorkspaceFile(t, ws, legacySkillPath, body)
 		if _, err := EnsureWorkspace(ws); err != nil {
@@ -40,25 +41,55 @@ func TestChiefDelegationSkipsUnusableLegacy(t *testing.T) {
 }
 
 func TestChiefDelegationRechecksLocalLink(t *testing.T) {
+	for _, body := range []string{
+		"# Delegation\r\nFollow [our checklist](./team.md).\r\n",
+		"Team delegation procedure:\r\nFollow [the checklist](team.md)\r\n",
+		"Follow [the brief](brief.md) and [the checklist](team.md).\r\n",
+		"Read `brief.md` and `team.md`.\r\n",
+		"Follow [the brief](brief.md) and `team.md`.\r\n",
+	} {
+		ws := newDelegationWorkspace(t)
+		writeWorkspaceFile(t, ws, ".agents/skills/delegate-development/brief.md", "Verify the project branch.\n")
+		writeWorkspaceFile(t, ws, legacySkillPath, body)
+		if _, err := EnsureWorkspace(ws); err != nil {
+			t.Fatal(err)
+		}
+		if region := readContextRegion(t, ws); !strings.Contains(region, "references/delegation.md") || strings.Contains(region, legacySkillPath) {
+			t.Errorf("dangling link displaced the shared guidance: %q", body)
+		}
+		writeWorkspaceFile(t, ws, ".agents/skills/delegate-development/team.md", "Ask the review team first.\r\n")
+		if _, err := SyncWorkspaceContext(ws); err != nil {
+			t.Fatal(err)
+		}
+		if region := readContextRegion(t, ws); !strings.Contains(region, legacySkillPath) || strings.Contains(region, "references/delegation.md") {
+			t.Fatal("repaired team checklist did not regain priority")
+		}
+		if readWorkspaceFile(t, ws, legacySkillPath) != body {
+			t.Fatal("changed the user's link")
+		}
+	}
+}
+
+func TestChiefDelegationPrefersValidCustomInstructions(t *testing.T) {
 	ws := newDelegationWorkspace(t)
-	const legacy = legacySkillPath
-	const body = "# Delegation\r\nFollow [our checklist](./team.md).\r\n"
-	writeWorkspaceFile(t, ws, legacy, body)
 	if _, err := EnsureWorkspace(ws); err != nil {
 		t.Fatal(err)
 	}
-	if region := readContextRegion(t, ws); !strings.Contains(region, "references/delegation.md") || strings.Contains(region, legacy) {
-		t.Fatal("dangling link displaced the shared guidance")
-	}
-	writeWorkspaceFile(t, ws, ".agents/skills/delegate-development/team.md", "Ask the review team first.\r\n")
-	if _, err := SyncWorkspaceContext(ws); err != nil {
-		t.Fatal(err)
-	}
-	if region := readContextRegion(t, ws); !strings.Contains(region, legacy) || strings.Contains(region, "references/delegation.md") {
-		t.Fatal("repaired team checklist did not regain priority")
-	}
-	if readWorkspaceFile(t, ws, legacy) != body {
-		t.Fatal("changed the user's link")
+	writeWorkspaceFile(t, ws, ".agents/skills/delegate-development/team.md", "Ask the team first.\n")
+	for _, body := range []string{
+		"Ask the team before assigning a reviewer.\r\n",
+		"Follow [`checklist.md`](team.md).\r\n",
+	} {
+		writeWorkspaceFile(t, ws, legacySkillPath, body)
+		if _, err := SyncWorkspaceContext(ws); err != nil {
+			t.Fatal(err)
+		}
+		if region := readContextRegion(t, ws); !strings.Contains(region, legacySkillPath) || strings.Contains(region, "references/delegation.md") {
+			t.Errorf("valid custom instructions lost priority: %q", body)
+		}
+		if readWorkspaceFile(t, ws, legacySkillPath) != body {
+			t.Fatal("changed the user's instructions")
+		}
 	}
 }
 
