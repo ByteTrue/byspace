@@ -3,9 +3,27 @@ package server
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/ByteTrue/byspace/internal/store"
 )
+
+func TestChiefPiImportDoesNotAdopt(t *testing.T) {
+	srv, _ := chiefPiToolFixture(t, false, false)
+	cwd := t.TempDir()
+	file := writeChiefNativeSession(t, t.TempDir(), cwd, "imported", "Existing work", time.Now())
+	sink := &recordingSink{}
+	srv.handleSessionMessage(context.Background(), sink, request(t, map[string]any{
+		"type": "import_agent_request", "requestId": "import", "providerId": "pi", "providerHandleId": file, "cwd": cwd,
+		"labels": map[string]string{"byspace.chief-follow-agent-id": "chief", "role": "builder"},
+	}))
+	resp := lastSessionPayload[struct {
+		Agent struct{ Labels map[string]string }
+	}](t, sink, "status")
+	if resp.Agent.Labels["role"] != "builder" || resp.Agent.Labels["byspace.chief-follow-agent-id"] != "" {
+		t.Fatalf("imported labels = %v", resp.Agent.Labels)
+	}
+}
 
 func TestChiefExplicitAdoption(t *testing.T) {
 	srv := newTestServer(t, t.TempDir())

@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	agentlabels "github.com/ByteTrue/byspace/internal/agent/labels"
 	"github.com/ByteTrue/byspace/internal/agent/pi"
 	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
@@ -1153,7 +1154,7 @@ func planTerminalRestore(restore *struct {
 func importLabels(raw map[string]any) map[string]string {
 	labels := make(map[string]string, len(raw))
 	for key, value := range raw {
-		if text, ok := value.(string); ok && strings.TrimSpace(key) != "" {
+		if text, ok := value.(string); ok && strings.TrimSpace(key) != "" && !agentlabels.IsReservedLabel(key) {
 			labels[key] = text
 		}
 	}
