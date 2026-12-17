@@ -1,23 +1,13 @@
 # Long-term Memory
 
-This file stores important information that should persist across sessions.
+This index is automatically updated by BySpace Chief. Keep one entry per lasting conclusion. Leave one-time exceptions in the daily notes.
 
-## User Information
-
-(Important facts about the user)
+## Facts
 
 ## Preferences
 
-(User preferences learned over time)
+## Standing agreements
 
-## Project Context
+## Details
 
-(Information about ongoing projects)
-
-## Important Notes
-
-(Things to remember)
-
----
-
-_This file is automatically updated by BySpace Chief when important information should be remembered._
+Link to [the wiki](wiki/index.md) when a topic needs its own page.

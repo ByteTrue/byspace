@@ -1,0 +1,100 @@
+import { readFileSync } from "node:fs";
+
+function unavailable() {
+  console.log("Original Pi transcript unavailable. Cannot verify wording.");
+  process.exit(0);
+}
+
+function transcript() {
+  const { PI_SESSION_FILE, PI_SESSION_ID } = process.env;
+  if (!PI_SESSION_FILE || !PI_SESSION_ID) unavailable();
+  const [header, ...entries] = readFileSync(PI_SESSION_FILE, "utf8")
+    .trim()
+    .split(/\r?\n/)
+    .map((line) => JSON.parse(line));
+  if (header.type !== "session" || header.id !== PI_SESSION_ID || !entries.length) unavailable();
+
+  // During a bash call the latest append is on the current path, even after /tree.
+  const byId = new Map(entries.map((entry) => [entry.id, entry]));
+  const active = new Set();
+  for (let entry = entries.at(-1); entry; entry = byId.get(entry.parentId)) {
+    if (active.has(entry.id) || (entry.parentId && !byId.has(entry.parentId))) unavailable();
+    active.add(entry.id);
+  }
+  // Exclude the question driving this lookup and tools already called this turn.
+  const end = entries.findLastIndex(
+    (e) => active.has(e.id) && e.type === "message" && e.message.role === "user",
+  );
+  if (end < 0) unavailable();
+  const messages = [];
+  for (const { type, id, message } of entries.slice(0, end)) {
+    if (type !== "message" || !["user", "assistant"].includes(message.role)) continue;
+    const { role, content } = message;
+    const text =
+      typeof content === "string"
+        ? content
+        : content
+            .filter((part) => part.type === "text")
+            .map((part) => part.text)
+            .join("");
+    if (text) messages.push({ id, role, branch: active.has(id) ? "active" : "abandoned", text });
+  }
+  return messages;
+}
+
+// Keep each tool result well under Pi's output limit without splitting a surrogate pair.
+function boundary(text, index) {
+  const c = text.charCodeAt(index);
+  return c >= 0xdc00 && c <= 0xdfff ? index - 1 : index;
+}
+
+function readPage(messages, value) {
+  const [id, cursor] = value.split(":");
+  const index = messages.findIndex((m) => m.id === id);
+  let offset = Number(cursor ?? 0);
+  if (
+    index < 0 ||
+    !Number.isSafeInteger(offset) ||
+    offset < 0 ||
+    offset >= messages[index].text.length
+  ) {
+    unavailable();
+  }
+  const page = [];
+  let remaining = 6000;
+  const start = cursor === undefined ? Math.max(0, index - 2) : index;
+  for (let i = start; i < messages.length; i++) {
+    const message = messages[i];
+    if (page.length === 6 || remaining < 2) return { messages: page, next: message.id + ":0" };
+    const end = boundary(message.text, offset + remaining);
+    page.push({ ...message, text: message.text.slice(offset, end) });
+    if (end < message.text.length) return { messages: page, next: message.id + ":" + end };
+    remaining -= message.text.length - offset;
+    offset = 0;
+  }
+  return { messages: page, next: null };
+}
+
+const [command, value, scope] = process.argv.slice(2);
+let messages;
+try {
+  messages = transcript();
+} catch {
+  unavailable();
+}
+const active = messages.filter((m) => m.branch === "active");
+if (command === "search" && value) {
+  const source = scope === "all" ? messages : active;
+  const hits = source.filter((m) => m.text.includes(value)).slice(-10);
+  const snippets = hits.map(({ id, role, branch, text }) => {
+    const start = boundary(text, Math.max(0, text.indexOf(value) - 100));
+    return { id, role, branch, text: text.slice(start, boundary(text, start + 200)) };
+  });
+  const context = scope !== "all" && hits.length ? readPage(active, hits.at(-1).id) : {};
+  console.log(JSON.stringify({ hits: snippets, ...context }));
+} else if (command === "read" && value) {
+  console.log(JSON.stringify(readPage(active, value)));
+} else {
+  console.error("Use search 'TOPIC' [all] or read ID");
+  process.exitCode = 1;
+}

@@ -4,6 +4,7 @@ uv run --no-project --with json-repair --with loguru --with filelock --with pyda
 CHIEF_TEST_PI_JS=/path/to/pi-coding-agent/dist/cli.js GOFLAGS=-p=2 go test ./internal/server -run '^TestChiefSessionHistory$' -v -count=1
 """
 
+from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import os
@@ -107,19 +108,26 @@ def pi(cli, workspace, root):
         session = root / "isolated.jsonl"
         args = ["node", cli, "--offline", "--mode", "rpc", "--no-extensions", "-e", str(extension),
                 "--session", str(session), "--provider", "looptest", "--model", "fixture", "--tools", "bash,read"]
-        with subprocess.Popen(args, env=env, cwd=workspace, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                              text=True, encoding="utf-8") as proc:
-            timeout = Timer(30, proc.kill)
-            timeout.start()
-            try:
-                scenario(proc, model, session)
-            finally:
-                timeout.cancel()
-                proc.kill()
-                model.shutdown()
+
+        @contextmanager
+        def runtime():
+            with subprocess.Popen(args, env=env, cwd=workspace, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  text=True, encoding="utf-8") as proc:
+                timeout = Timer(30, proc.kill)
+                timeout.start()
+                try:
+                    yield proc
+                finally:
+                    timeout.cancel()
+                    proc.kill()
+
+        try:
+            scenario(runtime, model, session)
+        finally:
+            model.shutdown()
 
 
-def scenario(proc, model, session):
+def scenario(runtime, model, session):
     def rpc(command, **params):
         print(json.dumps(dict(type=command, **params)), file=proc.stdin, flush=True)
         for line in proc.stdout:
@@ -139,58 +147,98 @@ def scenario(proc, model, session):
                 raise RuntimeError(event["message"]["errorMessage"])
         raise RuntimeError("Pi stopped during turn")
 
-    assert turn(ORIGINAL) == "OK"
-    fork = rpc("get_tree")["leafId"]
-    assert turn(ABANDONED) == "OK"
-    rpc("prompt", message="/back " + fork)
-    assert rpc("get_tree")["leafId"] == fork
-    assert turn(CURRENT) == "OK"
-    before = len(model.requests)
-    model.reply = SUMMARY
-    rpc("compact")
-    compacted = json.dumps(model.requests[before:])
-    assert ORIGINAL in compacted and CURRENT in compacted and ABANDONED not in compacted
-    model.reply = "OK"
-    assert turn(CONTINUE) == "OK"
-    replay = json.dumps(model.requests[-1])
-    assert SUMMARY in replay and CONTINUE in replay and ORIGINAL not in replay and ABANDONED not in replay
-    assert "session-history/SKILL.md" in replay and "Original Pi transcript unavailable" not in replay
-    print("Pi: continued after native compaction without original or abandoned wording")
-    model.tools = [("read", {"path": ".agents/skills/session-history/SKILL.md"})]
-    turn("Load the workspace skill for original wording.")
-    last = model.requests[-1][-1]
-    assert last["role"] == "tool" and "PI_SESSION_FILE" in last["content"], last
-    skill = last["content"]
-    assert "```bash" in skill, "no runnable branch lookup in the loaded skill"
-    command = skill.split("```bash", 1)[1].split("```", 1)[0].strip().replace("TOPIC", "Orion")
+    plan = "白鹭展例行周五。甲乙两个时间你排一下，我先选第一个。"
+    options = "甲：周五 10:15，乙：周六 14:45。"
+    correction = "这次照第二个办，下次照旧。"
+    with runtime() as proc:
+        assert turn(ORIGINAL) == "OK"
+        model.reply = options
+        assert turn(plan) == options
+        fork = rpc("get_tree")["leafId"]
+        model.reply = "第三个时间是周日 17:20。"
+        assert turn(ABANDONED) == model.reply
+        rpc("prompt", message="/back " + fork)
+        assert rpc("get_tree")["leafId"] == fork
+        model.reply = "OK"
+        assert turn("先按第一个办。") == "OK"
+        assert turn("And 3 + 5?") == "OK"
+        assert turn(correction) == "OK"
+        assert turn(CURRENT) == "OK"
+        before = len(model.requests)
+        summary = SUMMARY + " 白鹭展安排已讨论。"
+        model.reply = summary
+        rpc("compact")
+        compacted = json.dumps(model.requests[before:], ensure_ascii=False)
+        assert plan in compacted and options in compacted and correction in compacted, compacted
+        assert ORIGINAL in compacted and CURRENT in compacted and ABANDONED not in compacted
 
-    def lookup(command, query=QUERY):
-        model.tools = [("bash", {"command": command})]
-        reply = turn(query)
-        result = model.requests[-1][-1]
-        assert result["role"] == "tool" and reply.strip() == result["content"].strip(), result
-        return reply
+    with runtime() as proc:
+        question = "这次怎么安排的？我当时原话是什么？"
+        model.tools = [("read", {"path": ".agents/skills/session-history/SKILL.md"})]
+        before = len(model.requests)
+        turn(question)
+        replay = json.dumps(model.requests[before], ensure_ascii=False)
+        for absent in (plan, "10:15", "14:45", "17:20", correction, ORIGINAL, ABANDONED):
+            assert absent not in replay, absent
+        assert summary in replay and question in replay
+        assert "session-history/SKILL.md" in replay and "Original Pi transcript unavailable" not in replay
+        print("Pi: reopened after native compaction without original or abandoned wording")
+        last = model.requests[-1][-1]
+        assert last["role"] == "tool" and "PI_SESSION_FILE" in last["content"], last
+        search, read = [block.split("```", 1)[0].strip() for block in last["content"].split("```bash")[1:]]
 
-    messages = rpc("get_fork_messages")["messages"]
-    ids = {msg["text"]: msg["entryId"] for msg in messages}
-    active = lookup(command, "Find the original wording on the current branch.")
-    assert json.loads(active) == [
-        {"id": ids[ORIGINAL], "branch": "active", "text": ORIGINAL},
-        {"id": ids[CURRENT], "branch": "active", "text": CURRENT},
-    ], active
-    print(active)
-    compare = command.replace("'Orion'", "'Orion' all")
-    comparison = lookup(compare)
-    hits = json.loads(comparison)
-    assert {"id": ids[ABANDONED], "branch": "abandoned", "text": ABANDONED} in hits, hits
-    assert {"id": ids[CURRENT], "branch": "active", "text": CURRENT} in hits, hits
-    print(comparison)
-    # Pi can recreate a headerless tail on the next append. Check the live tool result,
-    # not earlier quotes still visible in the model's context.
-    session.unlink()
-    missing = lookup(compare)
-    assert "Original Pi transcript unavailable" in missing and ORIGINAL not in missing, missing
-    print(missing)
+        def lookup(command, query=QUERY):
+            model.tools = [("bash", {"command": command})]
+            reply = turn(query)
+            result = model.requests[-1][-1]
+            assert result["role"] == "tool" and reply.strip() == result["content"].strip(), result
+            return reply
+
+        messages = rpc("get_fork_messages")["messages"]
+        ids = {msg["text"]: msg["entryId"] for msg in messages}
+        context = lookup(search.replace("TOPIC", "白鹭展"), question)
+        page = json.loads(context)
+        [anchor] = page["hits"]
+        assert anchor["id"] == ids[plan], anchor
+        by_id = json.loads(lookup(read.replace("ID", anchor["id"]), "Check the original exchange."))
+        assert by_id["messages"] == page["messages"], by_id
+        rows = page["messages"]
+        start = next(i for i, row in enumerate(rows) if row["id"] == ids[plan])
+        assert "先按第一个办。" in context and correction not in context and page.get("next"), page
+        later = lookup(read.replace("ID", page["next"]), "Continue down the branch.")
+        rows += json.loads(later)["messages"]
+        assert [row["text"] for row in rows[start:start+7]] == [
+            plan, options, "先按第一个办。", "OK", "And 3 + 5?", "OK", correction,
+        ], rows
+        assert [rows[start], rows[start+1], rows[start+6]] == [
+            {"id": ids[plan], "role": "user", "branch": "active", "text": plan},
+            {"id": fork, "role": "assistant", "branch": "active", "text": options},
+            {"id": ids[correction], "role": "user", "branch": "active", "text": correction},
+        ], page
+        assert ABANDONED not in context + later and "17:20" not in context + later, rows
+        print("Pi: recovered the user's original plan, assistant options and keyword-free correction")
+
+        command = search.replace("TOPIC", "Orion")
+        active = lookup(command, "Find the original wording on the current branch.")
+        assert [hit for hit in json.loads(active)["hits"] if hit["role"] == "user"] == [
+            {"id": ids[ORIGINAL], "branch": "active", "role": "user", "text": ORIGINAL},
+            {"id": ids[CURRENT], "branch": "active", "role": "user", "text": CURRENT},
+        ], active
+        print("Pi: active user matches retained their IDs and order")
+        compare = command.replace("'Orion'", "'Orion' all")
+        comparison = lookup(compare)
+        hits = json.loads(comparison)["hits"]
+        assert {"id": ids[ABANDONED], "branch": "abandoned", "role": "user", "text": ABANDONED} in hits, hits
+        assert {"id": ids[CURRENT], "branch": "active", "role": "user", "text": CURRENT} in hits, hits
+        print("Pi: explicit comparison also labelled abandoned matches")
+        abandoned = lookup(read.replace("ID", ids[ABANDONED]), "Verify this on the active branch.")
+        assert "unavailable" in abandoned and ABANDONED not in abandoned, abandoned
+        # Pi can recreate a headerless tail on the next append. Check the live tool result,
+        # not earlier quotes still visible in the model's context.
+        session.unlink()
+        missing = lookup(read.replace("ID", anchor["id"]), question)
+        assert "Original Pi transcript unavailable" in missing and correction not in missing, missing
+        print(missing)
 
 
 if __name__ == "__main__":

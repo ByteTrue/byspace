@@ -4,7 +4,8 @@ When `[Archived Context Summary]` appears in the system prompt, update that prev
 
 ## Merge rules
 
-- Use the latest correction or decision as the current version of a fact, and merge duplicates.
+- Keep important user decisions and changes in order, even when temporary. Include the subject, concrete choice and scope when known. Preserve what changed and what still applies. Merge only duplicates. Never guess at a missing option.
+- Keep proposals separate from decisions. Omit secrets and anything the user asked you to forget.
 - Preserve exact names, identifiers, paths, commands, decisions, results, and unresolved blockers when they are needed to continue the session.
 - Retain a fact already present in long-term memory when it is needed for session continuity.
 
@@ -21,7 +22,7 @@ Always retain a compact working-state handoff:
 
 Mark working-state facts `[ephemeral]`.
 
-For other facts, retain a candidate only when it meets all four SNIP criteria:
+Keep user decisions, exceptions and corrections even if they fail the persistence test below. For other facts, retain a candidate only when it meets all four SNIP criteria:
 
 - Signal: remembering it saves the user from repeating it
 - Novel: it adds a distinct fact to this checkpoint
@@ -32,8 +33,10 @@ Assign each retained fact its best current mark:
 
 - `[permanent]` for core preferences, personal traits, and habits that remain relevant indefinitely
 - `[durable]` for technical discoveries, project knowledge, and configuration that remains valid for months
-- `[ephemeral]` for active task state and temporary decisions that may change within weeks
-- `[correction]` for the current fact that supersedes conflicting earlier long-term memory
+- `[ephemeral]` for routine working state
+- `[decision]` for an important choice or agreement. State whether it is a standing rule or a choice for a specific task.
+- `[exception]` for a one-time change. Name the affected occurrence and what stays unchanged.
+- `[correction]` for a correction that replaces an earlier fact at the same scope
 
 When space is limited, prioritize user corrections and preferences, then solutions, decisions, events, and environment facts.
 
