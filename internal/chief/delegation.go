@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 
@@ -21,11 +22,13 @@ const (
 func ensureDelegationReference(ws string) {
 	if err := installDelegationReference(ws); err != nil {
 		slog.Warn("chief: could not install delegation reference", "error", err)
+		return
 	}
 	path := filepath.Join(ws, legacyDelegation)
 	body, mode := readDelegationFile(path)
-	// Only retire exact shipped versions. A local edit is the user's preferred route.
-	if wasBundled(legacyDelegation, body) {
+	// A successful install can also mean a competing file already existed.
+	// Only retire a shipped skill after verifying the actual replacement.
+	if wasBundled(legacyDelegation, body) && delegationRoute(ws) == delegationReference {
 		if err := AtomicWriteFile(path, []byte(delegationRedirect), mode); err != nil {
 			slog.Warn("chief: could not upgrade delegation skill", "error", err)
 		}
@@ -80,28 +83,78 @@ func readDelegationFile(path string) (string, os.FileMode) {
 	if err != nil {
 		return "", 0
 	}
-	return normalizeLF(string(data)), info.Mode().Perm()
+	return string(data), info.Mode().Perm()
 }
 
 // Recheck on every context sync, including after a user edits or removes a file.
 func delegationRoute(ws string) string {
 	legacy, _ := readDelegationFile(filepath.Join(ws, legacyDelegation))
-	if hasDelegationInstructions(legacy) {
+	stock := wasBundled(legacyDelegation, legacy)
+	if !stock && hasDelegationInstructions(ws, normalizeLF(legacy)) {
 		return legacyDelegation
 	}
 	ref, _ := readDelegationFile(filepath.Join(ws, delegationReference))
-	if ref != "" && ref == normalizeLF(skills.Delegation()) {
+	ref = normalizeLF(ref)
+	shared := normalizeLF(skills.Delegation())
+	if ref != "" && ref == shared {
 		return delegationReference
+	}
+	// Missing or truncated installs can fall back to stock. Unrelated text
+	// is an ownership conflict: keep both files but advertise neither.
+	if stock && strings.HasPrefix(shared, ref) {
+		return legacyDelegation
 	}
 	return ""
 }
 
-func hasDelegationInstructions(body string) bool {
+var (
+	delegationComment     = regexp.MustCompile(`(?s)<!--.*?(?:-->|$)`)
+	delegationFilePointer = regexp.MustCompile("(?i)`([^`]+\\.md)`")
+)
+
+func hasDelegationInstructions(ws, body string) bool {
 	body = strings.TrimSpace(strings.TrimPrefix(body, "\ufeff"))
 	if strings.HasPrefix(body, "---\n") {
 		_, body, _ = strings.Cut(body, "\n---\n")
 		body = strings.TrimSpace(body)
 	}
-	return body != "" && body != "---" && body != strings.TrimSpace(delegationRedirect) &&
-		utf8.ValidString(body) && !strings.ContainsRune(body, 0)
+	if !utf8.ValidString(body) || strings.ContainsRune(body, 0) {
+		return false
+	}
+	body = delegationComment.ReplaceAllString(body, "")
+	for line := range strings.SplitSeq(body, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || line == "---" || strings.HasPrefix(line, "#") || line == strings.TrimSpace(delegationRedirect) {
+			continue
+		}
+		if _, link, ok := strings.Cut(line, "]("); ok {
+			target, _, _ := strings.Cut(link, ")")
+			if !delegationLinkExists(ws, target) {
+				continue
+			}
+		} else if match := delegationFilePointer.FindStringSubmatch(line); match != nil && !delegationLinkExists(ws, match[1]) {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
+// Resolve local Markdown links from SKILL.md without probing outside the workspace.
+func delegationLinkExists(ws, target string) bool {
+	if strings.Contains(target, "://") {
+		return true
+	}
+	target, _, _ = strings.Cut(target, "#")
+	target = strings.ReplaceAll(target, "\\", "/")
+	if target == "" || strings.HasPrefix(target, "/") || filepath.VolumeName(target) != "" {
+		return false
+	}
+	root, err := os.OpenRoot(ws)
+	if err != nil {
+		return false
+	}
+	defer root.Close()
+	info, err := root.Stat(filepath.Join(filepath.Dir(legacyDelegation), target))
+	return err == nil && info.Mode().IsRegular() && info.Size() > 0
 }
