@@ -19,14 +19,13 @@ If the match is a recap, use the original active message ID to read around it. F
 node .agents/skills/session-history/history.mjs read ID
 ```
 
-When the user made an exception to a standing rule, answer in this order, in the user's language:
+For decisions with a one-time exception, give the usual rule and the current exception separately. Name what resumes next, rather than just saying “as usual”. Cite the user's exact words and ID for each.
 
-1. **Normally:** quote the user's standing instruction and cite its message ID. Read the user's `recurrenceMentions` alongside the full messages for negation or later changes. If the user says to resume the usual practice, this is what resumes. Only an explicit lasting change replaces it.
-2. **This time:** quote and cite the latest correction. Resolve any numbered choice against the original list. Discard earlier tentative choices.
+- Look for an explicit standing instruction in `recurrenceMentions`. Check the full messages for negation and later permanent changes.
+- Treat `tentativeMentions` as provisional choices. A discarded choice cannot supply the default, even if it came first.
+- Use `exceptionMentions` to find the latest one-time correction. Resolve its choice against the assistant's original ordered options.
 
-For example, the user normally receives paper receipts. You offer email or text. They initially pick email, then say “Text just this one, then back to normal.” The next receipt is paper. Neither alternative establishes a new default.
-
-If a rule is missing, say so instead of turning an earlier choice into a rule. If the exception and rule are clear, no confirmation is needed.
+These optional lists are search hints from short user messages, not decisions. If the user says to resume the usual practice, apply the standing instruction even if it differs from every option. If it is missing, say so.
 
 Only when asked to compare branches, add `all` after the search term to include abandoned hits.
 

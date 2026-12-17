@@ -561,8 +561,13 @@ func repairBySpaceSkill(sourceDir, targetDir, name string, write skillWriter, re
 		if err != nil {
 			return err
 		}
-		current = sameSkillMarkdown(installed, stock)
-		if !current && !sameSkillMarkdown(installed, unavailable) && !previousSkillEntry(name, installed) {
+		if len(bytes.TrimSpace(installed)) == 0 || !utf8.Valid(installed) || bytes.IndexByte(installed, 0) >= 0 {
+			return fmt.Errorf("unusable skill entry at %s; repair or move the file and retry", entry)
+		}
+		// The unavailable variant is written only to withdraw an existing stock link.
+		// Preserve that relationship so a restored custom guide can reconnect.
+		current = sameSkillMarkdown(installed, stock) || sameSkillMarkdown(installed, unavailable)
+		if !current && !previousSkillEntry(name, installed) {
 			if name == "byspace" && linkedDelegationGuide.Match(installed) {
 				// We cannot withdraw a broken link from a user's entry.
 				return ensureSkillReference(source, dir, true, write)
@@ -575,15 +580,15 @@ func repairBySpaceSkill(sourceDir, targetDir, name string, write skillWriter, re
 	}
 	if name == "byspace" {
 		if err := ensureSkillReference(source, dir, current, write); err != nil {
-			if _, blocked := err.(delegationConflict); !blocked {
+			// Interactive saves must roll back. Only automatic repairs may
+			// withdraw a stock link and report the conflict separately.
+			if _, blocked := err.(delegationConflict); !blocked || report == nil || installed == nil {
 				return err
 			}
-			if report != nil {
-				report(err)
-			}
+			report(err)
 			// A standalone older skill still works. Withdraw only a stock
 			// link, and leave the conflicting file exactly as we found it.
-			if installed != nil && !current {
+			if !current {
 				return nil
 			}
 			stock = unavailable

@@ -117,6 +117,25 @@ describe("host agent skills", () => {
     await waitFor(() => expect(screen.queryByText(message)).toBeNull());
   });
 
+  it("keeps an uninstall failure visible until retry", async () => {
+    const detail = "Could not remove the selected skill directory";
+    const connection = {
+      getAgentSkillsStatus: vi.fn().mockResolvedValue(drift),
+      uninstallAgentSkills: vi
+        .fn()
+        .mockResolvedValueOnce({ ...drift, error: detail })
+        .mockResolvedValueOnce({ ...drift, state: "not-installed", installed: [], error: null }),
+    };
+    runtime.connections.set("remote", connection);
+    const { result } = renderHook(() => useAgentSkills("remote"), { wrapper });
+    await act(() => result.current.uninstall());
+    const message = `${i18n.t("settings.host.skills.uninstallFailed")} ${detail}`;
+    expect(await screen.findByText(message)).toBeTruthy();
+    await act(() => result.current.uninstall());
+    await waitFor(() => expect(screen.queryByText(message)).toBeNull());
+    expect(result.current.status?.installed).toEqual([]);
+  });
+
   it("keeps unexpected transport errors out of the update notification", async () => {
     const connection = {
       getAgentSkillsStatus: vi.fn().mockResolvedValue(drift),

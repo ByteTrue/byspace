@@ -46,34 +46,35 @@ export function useAgentSkills(serverId: string) {
     (status: AgentSkillsStatus) => queryClient.setQueryData(queryKey, status),
     [queryClient, queryKey],
   );
-  const repairToastId = `agent-skills-repair:${serverId}`;
+  // Both operations return a refreshed status even when part of the operation failed.
+  const statusFeedback = (action: "updateFailed" | "uninstallFailed") => {
+    const id = `agent-skills:${serverId}:${action}`;
+    const message = t(`settings.host.skills.${action}`);
+    return {
+      onMutate: () => toast.dismiss(id),
+      onSuccess: (status: AgentSkillsStatus) => {
+        setStatus(status);
+        const detail = status.error?.trim();
+        if (detail) {
+          toast.show(`${message} ${detail}`, { id, variant: "error", durationMs: null });
+        }
+      },
+      onError: (error: Error) => report(message, error),
+    };
+  };
   const reconcile = useMutation({
-    onMutate: () => toast.dismiss(repairToastId),
+    ...statusFeedback("updateFailed"),
     mutationFn: async () => {
       if (!connection) throw new Error(t("settings.host.skills.unavailable"));
       return connection.reconcileAgentSkills();
     },
-    onSuccess: (status) => {
-      setStatus(status);
-      // Reconcile returns the refreshed status even when a path blocks the repair.
-      const detail = status.error?.trim();
-      if (detail) {
-        toast.show(`${t("settings.host.skills.updateFailed")} ${detail}`, {
-          id: repairToastId,
-          variant: "error",
-          durationMs: null,
-        });
-      }
-    },
-    onError: (error: Error) => report(t("settings.host.skills.updateFailed"), error),
   });
   const uninstall = useMutation({
+    ...statusFeedback("uninstallFailed"),
     mutationFn: async () => {
       if (!connection) throw new Error(t("settings.host.skills.unavailable"));
       return connection.uninstallAgentSkills();
     },
-    onSuccess: setStatus,
-    onError: (error: Error) => report(t("settings.host.skills.uninstallFailed"), error),
   });
   const save = useMutation<
     AgentSkillsSaveResult,

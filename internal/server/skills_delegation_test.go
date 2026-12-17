@@ -492,6 +492,64 @@ func TestSkillRepairIsolatesBlockedCustomLinkExceptOnSave(t *testing.T) {
 	}
 }
 
+func TestSkillSaveRejectsUnusableEntryOrGuide(t *testing.T) {
+	for _, file := range []string{"SKILL.md", "references/delegation.md"} {
+		t.Run(file, func(t *testing.T) {
+			userHome, srv := selectedBySpaceSkills(t)
+			srv.AutoUpdateInstalledSkills()
+			blocked := filepath.Join(userHome, ".claude/skills/byspace", file)
+			missing := filepath.Join(userHome, ".agents/skills/byspace/references/delegation.md")
+			if err := os.WriteFile(blocked, nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Remove(missing); err != nil {
+				t.Fatal(err)
+			}
+			selection, targets := savedSkillsState(srv.Store().LoadDaemonConfig())
+			source := resolveSkillsSourceDir()
+			status := getSkillsStatus(source, userHome, selection, targets)
+			err := applySkillsStatus(source, userHome, status)
+			if err == nil || !strings.Contains(err.Error(), blocked) || !strings.Contains(err.Error(), "retry") {
+				t.Errorf("expected actionable save failure at %s, got %v", blocked, err)
+			}
+			if _, err := os.Stat(missing); !os.IsNotExist(err) {
+				t.Errorf("save did not roll back: %v", err)
+			}
+			if err := repairSkills(source, userHome, status); err == nil || !strings.Contains(err.Error(), blocked) {
+				t.Errorf("automatic repair did not report %s: %v", blocked, err)
+			}
+			if got, err := os.ReadFile(blocked); err != nil || len(got) != 0 {
+				t.Errorf("overwrote empty user file: %v", err)
+			}
+			if got, err := os.ReadFile(missing); err != nil || len(got) == 0 {
+				t.Errorf("automatic repair failed in unaffected home: %v", err)
+			}
+		})
+	}
+}
+
+func TestSkillRepairReconnectsRestoredCustomGuide(t *testing.T) {
+	userHome, srv := selectedBySpaceSkills(t)
+	srv.AutoUpdateInstalledSkills()
+	dir := filepath.Join(userHome, ".agents/skills/byspace")
+	const ref = "references/delegation.md"
+	path := filepath.Join(dir, ref)
+	const custom = "Ask our review team before dispatch."
+	for _, body := range []string{custom, "", custom} {
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		srv.AutoUpdateInstalledSkills()
+		entry, err := os.ReadFile(filepath.Join(dir, "SKILL.md"))
+		if err != nil || strings.Contains(string(entry), ref) != (body != "") {
+			t.Fatalf("wrong link state for guide %q: %v", body, err)
+		}
+		if got, err := os.ReadFile(path); err != nil || string(got) != body {
+			t.Fatalf("changed guide: %v", err)
+		}
+	}
+}
+
 func TestSkillStartupWithdrawsLinkToTruncatedGuide(t *testing.T) {
 	userHome, srv := selectedBySpaceSkills(t)
 	srv.AutoUpdateInstalledSkills()

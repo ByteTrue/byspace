@@ -112,6 +112,27 @@ function boundary(text, index) {
   return c >= 0xdc00 && c <= 0xdfff ? index - 1 : index;
 }
 
+// Copy the user's exact sentences, not interpretations. A sentence may
+// contain more than one cue, including a negation or a change of plan.
+const scopeCues = {
+  tentativeMentions:
+    /暂定|暂选|暂时|先选|先用|先按|暂且|\b(?:tentatively|provisionally|for now|initially)\b/iu,
+  exceptionMentions:
+    /本次|这次|这回|仅限|临时|照旧|恢复|\b(?:this time|just once|one[- ]off|as usual|back to normal)\b/iu,
+  recurrenceMentions:
+    /例行|每[个週周日天月年季]|常规|固定|通常|今后|以后|\b(?:every|usually|normally|regularly|recurring|daily|weekly|monthly|yearly|from now on)\b/iu,
+};
+
+function collectScopeCues(evidence, id, text) {
+  const sentences = text.split(/(?<=[。！？!?])|(?<=\.)(?=\s)/u).filter(Boolean);
+  for (const [key, pattern] of Object.entries(scopeCues)) {
+    const excerpts = sentences.filter((s) => pattern.test(s));
+    if (excerpts.length === 0 || excerpts.length > 8) continue;
+    const rows = (evidence[key] ??= []);
+    for (const excerpt of excerpts) rows.push({ id, text: excerpt });
+  }
+}
+
 function readPage(messages, value) {
   const [id, cursor] = value.split(":");
   const index = messages.findIndex((m) => m.id === id);
@@ -125,9 +146,9 @@ function readPage(messages, value) {
     unavailable();
   }
   const page = [];
-  const recurrenceMentions = [];
+  const evidence = {};
   function result(next) {
-    return { messages: page, next, ...(recurrenceMentions.length ? { recurrenceMentions } : {}) };
+    return { messages: page, next, ...evidence };
   }
   let remaining = 6000;
   const start = cursor === undefined ? Math.max(0, index - 2) : index;
@@ -137,23 +158,13 @@ function readPage(messages, value) {
     const end = boundary(message.text, Math.min(message.text.length, offset + remaining));
     const text = message.text.slice(offset, end);
     page.push({ ...message, text });
-    // Highlight the user's own frequency cues without interpreting them as
-    // commitments. A later statement may qualify, cancel or replace one.
     if (
       message.role === "user" &&
       offset === 0 &&
       end === message.text.length &&
       text.length <= 800
     ) {
-      const statements = text.split(/(?<=[。！？!?])|(?<=\.)(?=\s)/u).filter(Boolean);
-      const mentions = statements.filter((s) =>
-        /例行|每[个週周日天月年季]|常规|固定|通常|今后|以后|\b(?:every|usually|normally|regularly|recurring|daily|weekly|monthly|yearly|from now on)\b/iu.test(
-          s,
-        ),
-      );
-      if (mentions.length <= 8) {
-        for (const excerpt of mentions) recurrenceMentions.push({ id: message.id, text: excerpt });
-      }
+      collectScopeCues(evidence, message.id, text);
     }
     if (end < message.text.length) return result(message.id + ":" + end);
     remaining -= message.text.length - offset;
