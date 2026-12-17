@@ -315,41 +315,56 @@ func applySkillsStatus(sourceDir, userHome string, status skillsStatus) error {
 		dirs[home.ID] = home.Dir
 	}
 
-	// Every mutation is journalled so a failure halfway through leaves the skill directories as
-	// they were. Without this a copy that dies on the third target leaves two homes with a new
-	// skill and the rest without, and the reported status no longer describes the disk.
-	type undo struct {
-		path    string
-		existed bool
-		backup  string
-	}
-	var journal []undo
+	// Keep individual stock file updates in the same transaction as directory
+	// installs and confirmed removals. Never move a customized tree aside to
+	// update just its entry point.
+	var undo []func()
+	var backups []string
 	rollback := func() {
-		for i := len(journal) - 1; i >= 0; i-- {
-			entry := journal[i]
-			if entry.existed {
-				_ = os.RemoveAll(entry.path)
-				if entry.backup != "" {
-					_ = os.Rename(entry.backup, entry.path)
-				}
-				continue
-			}
-			_ = os.RemoveAll(entry.path)
+		for i := len(undo) - 1; i >= 0; i-- {
+			undo[i]()
 		}
 	}
-	stage := func(path string) {
-		entry := undo{path: path}
-		if _, err := os.Stat(path); err == nil {
-			entry.existed = true
-			// Move the old copy aside rather than copying it: a skill directory is small but a
-			// rename is atomic and cannot half-succeed.
-			backup := path + ".byspace-rollback"
-			_ = os.RemoveAll(backup)
-			if err := os.Rename(path, backup); err == nil {
-				entry.backup = backup
-			}
+	write := func(path string, data, previous []byte, mode os.FileMode) error {
+		_, parentErr := os.Lstat(filepath.Dir(path))
+		if err := home.WriteAtomic(path, data, mode); err != nil {
+			return err
 		}
-		journal = append(journal, entry)
+		undo = append(undo, func() {
+			if previous != nil {
+				_ = home.WriteAtomic(path, previous, mode)
+			} else {
+				_ = os.Remove(path)
+				if os.IsNotExist(parentErr) {
+					_ = os.Remove(filepath.Dir(path))
+				}
+			}
+		})
+		return nil
+	}
+	stage := func(path string) error {
+		if _, err := os.Lstat(path); os.IsNotExist(err) {
+			undo = append(undo, func() { _ = os.RemoveAll(path) })
+			return nil
+		} else if err != nil {
+			return err
+		}
+		backup, err := os.MkdirTemp(filepath.Dir(path), ".byspace-rollback-*")
+		if err != nil {
+			return err
+		}
+		original := filepath.Join(backup, "original")
+		if err := os.Rename(path, original); err != nil {
+			_ = os.Remove(backup)
+			return err
+		}
+		backups = append(backups, backup)
+		undo = append(undo, func() {
+			_ = os.RemoveAll(path)
+			_ = os.Rename(original, path)
+			_ = os.Remove(backup)
+		})
+		return nil
 	}
 
 	for _, op := range status.Ops {
@@ -362,8 +377,13 @@ func applySkillsStatus(sourceDir, userHome string, status skillsStatus) error {
 				continue
 			}
 			dest := filepath.Join(dir, op.Name)
-			stage(dest)
-			if err := copySkillDir(filepath.Join(sourceDir, op.Name), dest); err != nil {
+			var err error
+			if op.Name == "byspace" || op.Name == "byspace-chief" {
+				err = repairBySpaceSkill(sourceDir, dir, op.Name, write)
+			} else if err = stage(dest); err == nil {
+				err = copySkillDir(filepath.Join(sourceDir, op.Name), dest)
+			}
+			if err != nil {
 				rollback()
 				return fmt.Errorf("install skill %q for %s: %w", op.Name, target, err)
 			}
@@ -374,20 +394,16 @@ func applySkillsStatus(sourceDir, userHome string, status skillsStatus) error {
 			continue
 		}
 		for _, target := range op.Targets {
-			dir, ok := dirs[target]
-			if !ok {
-				continue
+			if dir, ok := dirs[target]; ok {
+				if err := stage(filepath.Join(dir, op.Name)); err != nil {
+					rollback()
+					return err
+				}
 			}
-			dest := filepath.Join(dir, op.Name)
-			stage(dest)
 		}
 	}
-
-	// Commit: drop the staged backups only after every mutation succeeded.
-	for _, entry := range journal {
-		if entry.backup != "" {
-			_ = os.RemoveAll(entry.backup)
-		}
+	for _, backup := range backups {
+		_ = os.RemoveAll(backup)
 	}
 	return nil
 }
@@ -460,65 +476,29 @@ func (s *Server) AutoUpdateInstalledSkills() {
 		return
 	}
 
-	cfg := s.store.LoadDaemonConfig()
-	selection := defaultSkillSelection()
-	targets := []string{"agents", "claude"}
-	if cfg != nil {
-		if stored, ok := cfg["skillsSelection"].(map[string]any); ok {
-			selection = stored
-		}
-		if stored, ok := cfg["skillTargets"].([]any); ok && len(stored) > 0 {
-			targets = make([]string, 0, len(stored))
-			for _, item := range stored {
-				if name, isString := item.(string); isString {
-					targets = append(targets, name)
-				}
-			}
-		}
-	}
-
+	selection, targets := savedSkillsState(s.store.LoadDaemonConfig())
 	status := getSkillsStatus(sourceDir, userHome, selection, targets)
-	// A home that never chose has an empty selection, so a fresh home installs nothing here.
-	// Repairs apply only to an explicit selection; an uninstall stores the empty selection and
-	// therefore stays empty.
-	if len(status.Ops) == 0 {
-		return
-	}
-
-	// Keep only the non-destructive operations.
-	repair := status
-	repair.Ops = make([]skillOp, 0, len(status.Ops))
-	for _, op := range status.Ops {
-		if op.Kind == "delete" {
-			continue
-		}
-		if op.Name == "byspace" || op.Name == "byspace-chief" {
-			for _, target := range skillHomes(userHome) {
-				if !containsString(op.Targets, target.ID) {
-					continue
-				}
-				if err := repairBySpaceSkill(sourceDir, target.Dir, op.Name); err != nil {
-					fmt.Fprintf(os.Stderr, "skill %s auto-update for %s failed: %v\n", op.Name, target.ID, err)
-				}
-			}
-			continue
-		}
-		repair.Ops = append(repair.Ops, op)
-	}
-	if len(repair.Ops) == 0 {
-		return
-	}
-
-	if err := applySkillsStatus(sourceDir, userHome, repair); err != nil {
+	if err := repairSkills(sourceDir, userHome, status); err != nil {
 		fmt.Fprintf(os.Stderr, "skills auto-update failed: %v\n", err)
-		return
 	}
-	fmt.Fprintf(os.Stderr, "skills auto-updated (%d operation(s))\n", len(repair.Ops))
 }
 
-// Startup has no consent to replace a user's skill directory. Only migrate
+// Neither startup nor reconcile carries consent to remove a directory.
+func repairSkills(sourceDir, userHome string, status skillsStatus) error {
+	var repairs []skillOp
+	for _, op := range status.Ops {
+		if op.Kind != "delete" {
+			repairs = append(repairs, op)
+		}
+	}
+	return applySkillsStatus(sourceDir, userHome, skillsStatus{Ops: repairs})
+}
+
+type skillWriter func(path string, data, previous []byte, mode os.FileMode) error
+
+// Selecting a skill does not authorize replacing a user's directory. Only migrate
 // known stock entry points, and publish the delegation link after its target.
-func repairBySpaceSkill(sourceDir, targetDir, name string) error {
+func repairBySpaceSkill(sourceDir, targetDir, name string, write skillWriter) error {
 	dir := filepath.Join(targetDir, name)
 	if info, err := os.Lstat(dir); err == nil && !info.IsDir() {
 		return nil
@@ -528,18 +508,23 @@ func repairBySpaceSkill(sourceDir, targetDir, name string) error {
 	if err != nil {
 		return err
 	}
+	var unavailable []byte
+	if name == "byspace" {
+		unavailable = withoutDelegationLink(stock)
+	}
 	mode := os.FileMode(0o644)
+	var installed []byte
 	current := false
 	if info, err := os.Lstat(entry); err == nil {
 		if !info.Mode().IsRegular() {
 			return nil
 		}
-		installed, err := os.ReadFile(entry)
+		installed, err = os.ReadFile(entry)
 		if err != nil {
 			return err
 		}
-		current = bytes.Equal(skillMarkdownLF(installed), skillMarkdownLF(stock))
-		if !current && !previousSkillEntry(name, installed) {
+		current = sameSkillMarkdown(installed, stock)
+		if !current && !sameSkillMarkdown(installed, unavailable) && !previousSkillEntry(name, installed) {
 			return nil
 		}
 		mode = info.Mode().Perm()
@@ -547,29 +532,68 @@ func repairBySpaceSkill(sourceDir, targetDir, name string) error {
 		return err
 	}
 	if name == "byspace" {
-		refs := filepath.Join(dir, "references")
-		if info, err := os.Lstat(refs); err == nil && !info.IsDir() {
-			return nil
-		}
-		ref := filepath.Join(refs, "delegation.md")
-		data, err := os.ReadFile(filepath.Join(sourceDir, name, "references", "delegation.md"))
+		ready, err := ensureSkillReference(filepath.Join(sourceDir, name), dir, current, write)
 		if err != nil {
 			return err
 		}
-		if info, err := os.Lstat(ref); os.IsNotExist(err) {
-			if err := home.WriteAtomic(ref, data, 0o644); err != nil {
-				return err
+		if !ready {
+			// A standalone older skill still works. Withdraw only a stock
+			// link, and leave the conflicting file exactly as we found it.
+			if installed != nil && !current {
+				return nil
 			}
-		} else if err != nil || !info.Mode().IsRegular() {
-			return err
-		} else if installed, err := os.ReadFile(ref); err != nil || !bytes.Equal(skillMarkdownLF(installed), skillMarkdownLF(data)) {
-			return err
+			stock = unavailable
 		}
 	}
-	if current {
+	if sameSkillMarkdown(installed, stock) {
 		return nil
 	}
-	return home.WriteAtomic(entry, stock, mode)
+	return write(entry, stock, installed, mode)
+}
+
+// Derive the recoverable stock variant from the bundle, so the rest of the
+// skill stays available and local edits to this variant are protected too.
+func withoutDelegationLink(stock []byte) []byte {
+	paragraphs := strings.Split(string(skillMarkdownLF(stock)), "\n\n")
+	for i, paragraph := range paragraphs {
+		if strings.Contains(paragraph, "references/delegation.md") {
+			paragraphs[i] = "Delegation is unavailable. Resolve the conflict in the skill's references directory and update skills."
+		}
+	}
+	return []byte(strings.Join(paragraphs, "\n\n"))
+}
+
+// Keep a working custom reference on an already linked skill. Only introduce
+// a new link when we can verify its target against the bundle.
+func ensureSkillReference(source, dir string, linked bool, write skillWriter) (bool, error) {
+	refs := filepath.Join(dir, "references")
+	if info, err := os.Lstat(refs); !os.IsNotExist(err) && (err != nil || !info.IsDir()) {
+		return false, nil
+	}
+	ref := filepath.Join(refs, "delegation.md")
+	stock, err := os.ReadFile(filepath.Join(source, "references", "delegation.md"))
+	if err != nil {
+		return false, err
+	}
+	if len(bytes.TrimSpace(stock)) == 0 {
+		return false, fmt.Errorf("empty bundled delegation reference in %s", source)
+	}
+	info, err := os.Lstat(ref)
+	if os.IsNotExist(err) {
+		return true, write(ref, stock, nil, 0o644)
+	}
+	if err != nil || !info.Mode().IsRegular() {
+		return false, nil
+	}
+	installed, err := os.ReadFile(ref)
+	if err != nil || len(bytes.TrimSpace(installed)) == 0 {
+		return false, nil
+	}
+	return linked || sameSkillMarkdown(installed, stock), nil
+}
+
+func sameSkillMarkdown(installed, stock []byte) bool {
+	return len(stock) != 0 && bytes.Equal(skillMarkdownLF(installed), skillMarkdownLF(stock))
 }
 
 func skillMarkdownLF(data []byte) []byte {

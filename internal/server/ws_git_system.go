@@ -1454,7 +1454,7 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 			}
 		case "agent.skills.reconcile.request":
 			status = getSkillsStatus(sourceDir, userHome, sel, targets)
-			if err := applySkillsStatus(sourceDir, userHome, status); err != nil {
+			if err := repairSkills(sourceDir, userHome, status); err != nil {
 				applyErr = err.Error()
 			}
 			status = getSkillsStatus(sourceDir, userHome, sel, targets)
