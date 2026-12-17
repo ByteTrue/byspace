@@ -120,7 +120,7 @@ func (b *chiefBridge) claimInbox(id, batch string) (string, *string, error) {
 	}
 	// A claim contains one Worker, which owns the destination across Chief rebinds.
 	worker, err := b.srv.store.GetAgent(items[0].AgentID)
-	if err != nil || worker == nil || chiefAssociationID(*worker) != id {
+	if err != nil || worker == nil || chiefAssociationID(*worker) != id || worker.ChiefAdoptionID != items[0].AdoptionID {
 		return "", nil, err
 	}
 	data, err := json.Marshal(items)

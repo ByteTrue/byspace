@@ -76,7 +76,8 @@ func (b *chiefBridge) inactiveInboxEvents(items []inboxEvent) (map[string]bool, 
 	if err != nil {
 		return nil, err
 	}
-	owners := map[string]string{}
+	type association struct{ chiefID, adoptionID string }
+	owners := map[string]association{}
 	stale := map[string]bool{}
 	for _, item := range items {
 		// Detach ends future work. An uncertain past delivery still needs an explicit receipt.
@@ -87,14 +88,14 @@ func (b *chiefBridge) inactiveInboxEvents(items []inboxEvent) (map[string]bool, 
 		if !ok {
 			for _, worker := range agents {
 				if worker.ID == item.AgentID {
-					owner = b.chiefInboxOwner(worker, agents)
+					owner = association{b.chiefInboxOwner(worker, agents), worker.ChiefAdoptionID}
 					break
 				}
 			}
 			owners[item.AgentID] = owner
 		}
 
-		if owner != item.ChiefID {
+		if owner.chiefID != item.ChiefID || owner.adoptionID != item.AdoptionID {
 			stale[item.EventID] = true
 			continue
 		}
@@ -119,7 +120,8 @@ func (b *chiefBridge) receiveInbox(rec store.AgentRecord, item inboxEvent) {
 		return
 	}
 	for _, worker := range agents {
-		if worker.ID == rec.ID {
+		if worker.ID == rec.ID && worker.ChiefAdoptionID == rec.ChiefAdoptionID && chiefAssociationID(worker) == chiefAssociationID(rec) {
+			item.AdoptionID = rec.ChiefAdoptionID
 			item.ChiefID = b.chiefInboxOwner(worker, agents)
 			break
 		}

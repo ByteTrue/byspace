@@ -6021,6 +6021,7 @@ export const ChiefInboxListResponseSchema = z.object({
       z.object({
         chiefId: z.string(),
         agentId: z.string(),
+        adoptionId: z.string().optional(),
         eventId: z.string(),
         at: z.string(),
         kind: z.enum(["completed", "failed", "permission", "canceled", "message", "interrupted"]),

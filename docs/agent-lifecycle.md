@@ -88,6 +88,8 @@ Opening a subagent or answering its question keeps the relationship intact. The 
 
 An ordinary parent's finish notification waits for an idle turn without pending approval. Chief keeps a durable inbox so a Worker can report while the parent is busy or unloaded. The daemon rechecks pending requests and the current relationship before delivery. A completed turn still needs review against the user's latest instructions.
 
+A delegation keeps the Telegram destination saved when Chief launched or adopted the Worker. With no saved destination, its report stays in the local Chief session. Adopting a Worker again after Detach starts a new association. Pending mail from the old association expires, while uncertain delivery receipts remain available for review.
+
 Use `byspace chief inbox --json` to inspect interrupted work. A batch in `review` needs reconciliation against the source timeline and delivery receipts. If the outcome is uncertain, leave the batch open. After resolving it, `byspace chief inbox ack <batch-id>` clears only that batch and preserves later corrections.
 
 ## Provider-managed child agents

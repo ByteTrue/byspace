@@ -2015,15 +2015,13 @@ func (b *chiefBridge) runAutomaticTurn(ctx context.Context, mp *managedPi, promp
 	cfg := b.cfg
 	tg := b.telegram
 	if !muteTelegram && tg != nil && cfg.Telegram.Enabled {
+		// A legacy delegation without a saved destination stays local.
 		var sk string
 		switch {
 		case batch == "":
 			sk = chiefTelegramKey(rec, cfg.Telegram)
 		case reviewKey != nil:
 			sk = *reviewKey
-		default:
-			// An older association has no evidence of a particular Telegram topic.
-			sk = defaultChiefTelegramKey(cfg.Telegram)
 		}
 		if rc, err := chief.ReconstructTelegramReplyCtx(sk); err == nil {
 			stream.sessionKey = sk

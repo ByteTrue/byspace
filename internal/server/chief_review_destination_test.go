@@ -87,6 +87,48 @@ func TestChiefReviewKeepsAdoptionTopic(t *testing.T) {
 	finishReview(t, target, worker, deliveries, "42/7: Report")
 }
 
+func TestChiefReviewReadoptionDropsPreviousMail(t *testing.T) {
+	srv, target, _, main := inboxFixture(t)
+	observeChiefDelivery(t, srv)
+	worker := inboxWorker(t, srv, "original", "existing")
+	target.event("started", "busy")
+	adopt := func(topic int) {
+		t.Helper()
+		bindReviewTopic(t, srv, main, topic)
+		sink := &recordingSink{}
+		srv.bindSinkAgentIdentity(sink, main)
+		srv.handleSessionMessage(t.Context(), sink, request(t, map[string]any{
+			"type": "update_agent_request", "requestId": "follow", "agentId": "existing",
+			"labels": map[string]string{"byspace.chief-follow-agent-id": main},
+		}))
+		if !lastSessionPayload[struct{ Accepted bool }](t, sink, "update_agent_response").Accepted {
+			t.Fatal("adoption declined")
+		}
+	}
+	adopt(7)
+	worker.event("completed", "old")
+	if len(inboxList(t, srv)) != 1 {
+		t.Fatal("expected pending mail before Detach")
+	}
+	sink := &recordingSink{}
+	srv.handleSessionMessage(t.Context(), sink, request(t, map[string]any{"type": "agent.detach.request", "agentId": "existing", "requestId": "detach"}))
+	if !lastSessionPayload[struct{ Accepted bool }](t, sink, "agent.detach.response").Accepted {
+		t.Fatal("detach declined")
+	}
+	adopt(8)
+	worker.event("completed", "new")
+	if items := inboxList(t, srv); len(items) != 1 || items[0]["turnId"] != "new" {
+		t.Fatalf("mail after re-adoption: %v", items)
+	}
+}
+
+func TestChiefReviewLegacyWorkerStaysLocal(t *testing.T) {
+	srv, target, _, main := inboxFixture(t)
+	deliveries := observeChiefDelivery(t, srv)
+	worker := inboxWorkerWithDestination(t, srv, main, "legacy", nil)
+	finishReview(t, target, worker, deliveries, "")
+}
+
 func TestChiefReviewKeepsWebDeliveryPolicy(t *testing.T) {
 	for _, tc := range []struct {
 		name, key string

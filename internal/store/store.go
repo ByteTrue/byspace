@@ -108,6 +108,7 @@ const OpenAgentTabLabelPrefix = "byspace.open-agent-tab."
 func (r *AgentRecord) Detach() {
 	r.ParentAgentID = nil
 	r.ChiefReviewKey = nil
+	r.ChiefAdoptionID = ""
 	delete(r.Labels, agentlabels.ChiefFollowAgentIDLabel)
 	for label := range r.Labels {
 		if label == ParentAgentIDLabel || strings.HasPrefix(label, OpenAgentTabLabelPrefix) {
@@ -124,6 +125,7 @@ type AgentRecord struct {
 	WorkspaceID        string                  `json:"workspaceId,omitempty"`
 	ParentAgentID      *string                 `json:"parentAgentId,omitempty"`
 	ChiefReviewKey     *string                 `json:"chiefReviewKey,omitempty"` // empty means Web only
+	ChiefAdoptionID    string                  `json:"chiefAdoptionId,omitempty"`
 	CreatedAt          string                  `json:"createdAt"`
 	UpdatedAt          string                  `json:"updatedAt"`
 	LastActivityAt     string                  `json:"lastActivityAt,omitempty"`
@@ -159,8 +161,9 @@ type Store struct {
 }
 
 type chiefAdoption struct {
-	id        string
-	reviewKey *string
+	id         string
+	adoptionID string
+	reviewKey  *string
 }
 
 const (
@@ -1005,6 +1008,7 @@ func (s *Store) UpsertAgent(record AgentRecord) error {
 		record.Detach()
 		if adoption.id != "" {
 			record.ChiefReviewKey = adoption.reviewKey
+			record.ChiefAdoptionID = adoption.adoptionID
 			if record.Labels == nil {
 				record.Labels = make(map[string]string)
 			}
@@ -1043,6 +1047,7 @@ func (s *Store) UpdateAgent(agentID string, mutate func(rec *AgentRecord) bool) 
 	for i := range list {
 		if list[i].ID == agentID {
 			rec := list[i]
+			previousAdoption := rec.ChiefAdoptionID
 			wasFollowed := rec.ParentAgentID != nil || rec.Labels[ParentAgentIDLabel] != "" || rec.Labels[agentlabels.ChiefFollowAgentIDLabel] != ""
 			if !mutate(&rec) {
 				return &rec, false, nil
@@ -1052,11 +1057,16 @@ func (s *Store) UpdateAgent(agentID string, mutate func(rec *AgentRecord) bool) 
 			}
 			chiefID := rec.Labels[agentlabels.ChiefFollowAgentIDLabel]
 			_, detached := s.detached[rec.ID]
-			if detached || (wasFollowed && rec.ParentAgentID == nil && rec.Labels[ParentAgentIDLabel] == "" && chiefID == "") {
+			justDetached := wasFollowed && rec.ParentAgentID == nil && rec.Labels[ParentAgentIDLabel] == "" && chiefID == ""
+			if detached || justDetached {
 				if s.detached == nil {
 					s.detached = make(map[string]chiefAdoption)
 				}
-				s.detached[rec.ID] = chiefAdoption{chiefID, cloneStringPtr(rec.ChiefReviewKey)}
+				s.detached[rec.ID] = chiefAdoption{id: chiefID, reviewKey: cloneStringPtr(rec.ChiefReviewKey), adoptionID: rec.ChiefAdoptionID}
+			}
+			// A claim or result validated against the previous association must recheck before commit.
+			if previousAdoption != rec.ChiefAdoptionID || justDetached {
+				s.inboxRevision++
 			}
 			return &rec, true, nil
 		}

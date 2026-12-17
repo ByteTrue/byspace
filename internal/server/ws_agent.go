@@ -531,6 +531,7 @@ func (s *Server) handleUpdateAgent(ctx context.Context, sink frameSink, raw json
 			}
 			if chiefAssociationID(*rec) != followID || rec.ChiefReviewKey == nil {
 				rec.ChiefReviewKey = reviewKey
+				rec.ChiefAdoptionID = newMessageID()
 			}
 		}
 		if req.Name != nil {

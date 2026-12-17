@@ -19,6 +19,7 @@ type ChiefInboxEvent struct {
 	Invalidated  bool   `json:"invalidated,omitempty"`
 	Earlier      int    `json:"earlier,omitempty"`
 	ChiefID      string `json:"chiefId"`
+	AdoptionID   string `json:"adoptionId,omitempty"`
 	AgentID      string `json:"agentId"`
 	TurnID       string `json:"turnId,omitempty"`
 	RequestID    string `json:"requestId,omitempty"`
@@ -131,6 +132,9 @@ func (f *inboxFile) boundBacklog(source string) {
 func (s *Store) ReceiveChiefInbox(item ChiefInboxEvent, runtimeID string) (bool, error) {
 	item.State = "pending"
 	key := fmt.Sprintf("%x", sha256.Sum256([]byte(item.ChiefID+"\x00"+item.AgentID+"\x00"+item.TurnID+"\x00"+item.Kind+"\x00"+item.RequestID+"\x00"+item.MessageID)))
+	if item.AdoptionID != "" {
+		key = fmt.Sprintf("%x", sha256.Sum256([]byte(item.AdoptionID+key)))
+	}
 	// Pi's turn_1 is local to a runtime. Also remember the unqualified key
 	// so a replay without a fresh start cannot impersonate a new turn.
 	item.EventID = key

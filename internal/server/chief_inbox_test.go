@@ -60,7 +60,11 @@ func inboxSessions(t *testing.T, srv *Server) (*Server, *inboxSession, *inboxSes
 }
 func inboxWorker(t *testing.T, srv *Server, parent, id string) *inboxSession {
 	t.Helper()
-	rec := store.AgentRecord{ID: id, Cwd: t.TempDir(), Provider: "pi", ParentAgentID: &parent, LastStatus: "idle"}
+	return inboxWorkerWithDestination(t, srv, parent, id, new("telegram:10"))
+}
+func inboxWorkerWithDestination(t *testing.T, srv *Server, parent, id string, destination *string) *inboxSession {
+	t.Helper()
+	rec := store.AgentRecord{ID: id, Cwd: t.TempDir(), Provider: "pi", ParentAgentID: &parent, LastStatus: "idle", ChiefReviewKey: destination}
 	if err := srv.Store().UpsertAgent(rec); err != nil {
 		t.Fatal(err)
 	}
