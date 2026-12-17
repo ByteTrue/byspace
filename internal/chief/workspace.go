@@ -132,6 +132,7 @@ func EnsureWorkspace(workspaceDir string) (bool, error) {
 		return false, err
 	}
 
+	ensureDelegationReference(workspaceDir)
 	contextChanged, err := SyncWorkspaceContext(workspaceDir)
 	if err != nil {
 		return false, err
@@ -320,7 +321,11 @@ func buildContextRegion(workspaceDir string) (string, error) {
 	if len(legacy) > 0 {
 		parts = append(parts, "Customized profiles ("+strings.Join(legacy, ", ")+") take precedence over defaults for the facts they cover. Correct those facts in place in the same file, without copying them to another profile or memory.")
 	}
-	parts = append(parts, bundledSection("agent/tool_contract.md"))
+	contract, err := renderAgentTemplate("agent/tool_contract.md", map[string]string{"delegation": delegationRoute(workspaceDir)})
+	if err != nil {
+		return "", err
+	}
+	parts = append(parts, contract)
 	if memory := readTrimmed(filepath.Join(workspaceDir, "memory", "MEMORY.md")); memory != "" && !isTemplateContent(memory, "memory/MEMORY.md") {
 		parts = append(parts, memory)
 	}
@@ -384,6 +389,10 @@ func workspaceSkillsSummary(workspaceDir string) string {
 	var sb strings.Builder
 	sb.WriteString("### Workspace (`.agents/skills`)")
 	for _, skill := range skills {
+		// A custom delegation skill already has its direct pointer in the tool contract.
+		if skill.Name == "delegate-development" {
+			continue
+		}
 		fmt.Fprintf(&sb, "\n- **%s** — %s  `%s/SKILL.md`", skill.Name, skill.Description, skill.Name)
 	}
 	return sb.String()
