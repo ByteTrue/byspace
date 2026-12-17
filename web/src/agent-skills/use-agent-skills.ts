@@ -59,7 +59,10 @@ export function useAgentSkills(serverId: string) {
           toast.show(`${message} ${detail}`, { id, variant: "error", durationMs: null });
         }
       },
-      onError: (error: Error) => report(message, error),
+      onError: (error: Error) => {
+        console.error(`[Agent skills: ${serverId}]`, error);
+        toast.show(message, { id, variant: "error", durationMs: null });
+      },
     };
   };
   const reconcile = useMutation({

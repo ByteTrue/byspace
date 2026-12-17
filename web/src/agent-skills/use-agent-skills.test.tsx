@@ -209,6 +209,10 @@ describe("host agent skills", () => {
     });
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain(detail);
+    expect(
+      screen.getByText(i18n.t("settings.host.skills.saveFailed"), { exact: true }),
+    ).toBeTruthy();
+    expect(screen.getByText(detail, { exact: true })).toBeTruthy();
     expect(alert.textContent).not.toMatch(/requestType=|code=/);
     expect(screen.queryByText(i18n.t("settings.host.skills.saveSelectionFailed"))).toBeNull();
     const retry = await submit();

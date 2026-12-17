@@ -155,9 +155,18 @@ func resolveDesiredSkills(selection map[string]any, available []string) map[stri
 	return desired
 }
 
+// A different hash may represent a valid customization. Preview the same
+// repair policy used by the installer without allowing any filesystem writes.
+func skillNeedsRepair(sourceDir, targetDir, name string) bool {
+	pending := errors.New("skill repair required")
+	preview := func(string, []byte, []byte, os.FileMode) error { return pending }
+	return repairBySpaceSkill(sourceDir, targetDir, name, preview, nil) != nil
+}
+
 // diffSkills is the port of diff(): per skill, work out which selected homes are missing it,
 // which have different bytes, and which hold a copy the selection no longer wants.
 func diffSkills(
+	sourceDir string,
 	bundle map[string]skillFiles,
 	homes []skillHome,
 	disks []map[string]skillFiles,
@@ -177,7 +186,7 @@ func diffSkills(
 			if b != nil && selected[home.ID] {
 				if !ok {
 					missing = append(missing, home.ID)
-				} else if !bundleFilesMatch(b, files) {
+				} else if !bundleFilesMatch(b, files) && skillNeedsRepair(sourceDir, home.Dir, name) {
 					changed = append(changed, home.ID)
 				}
 				continue
@@ -233,7 +242,7 @@ func getSkillsStatus(sourceDir, userHome string, selection map[string]any, selec
 		}
 	}
 
-	ops := diffSkills(bundle, homes, disks, names, resolveDesiredSkills(selection, available), selected)
+	ops := diffSkills(sourceDir, bundle, homes, disks, names, resolveDesiredSkills(selection, available), selected)
 
 	installedSet := make(map[string]bool, len(installed))
 	for _, n := range installed {
@@ -561,7 +570,9 @@ func repairBySpaceSkill(sourceDir, targetDir, name string, write skillWriter, re
 		if err != nil {
 			return err
 		}
-		if len(bytes.TrimSpace(installed)) == 0 || !utf8.Valid(installed) || bytes.IndexByte(installed, 0) >= 0 {
+		body := bytes.TrimSpace(skillMarkdownLF(installed))
+		bundle := bytes.TrimSpace(skillMarkdownLF(stock))
+		if !utf8.Valid(installed) || bytes.IndexByte(installed, 0) >= 0 || (len(body) < len(bundle) && bytes.HasPrefix(bundle, body)) {
 			return fmt.Errorf("unusable skill entry at %s; repair or move the file and retry", entry)
 		}
 		// The unavailable variant is written only to withdraw an existing stock link.
@@ -582,7 +593,7 @@ func repairBySpaceSkill(sourceDir, targetDir, name string, write skillWriter, re
 		if err := ensureSkillReference(source, dir, current, write); err != nil {
 			// Interactive saves must roll back. Only automatic repairs may
 			// withdraw a stock link and report the conflict separately.
-			if _, blocked := err.(delegationConflict); !blocked || report == nil || installed == nil {
+			if report == nil || installed == nil {
 				return err
 			}
 			report(err)
@@ -641,7 +652,10 @@ func ensureSkillReference(source, dir string, linked bool, write skillWriter) er
 	}
 	info, err := os.Lstat(ref)
 	if os.IsNotExist(err) {
-		return write(ref, stock, nil, 0o644)
+		if err := write(ref, stock, nil, 0o644); err != nil {
+			return fmt.Errorf("cannot install %s; check write access and retry: %w", ref, err)
+		}
+		return nil
 	}
 	if err != nil || !info.Mode().IsRegular() {
 		return delegationConflict(ref)

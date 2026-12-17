@@ -74,7 +74,7 @@ export function SkillSelectionSheet({
   const { t } = useTranslation();
   const [draft, setDraft] = useState<SkillSelection>(selection);
   const [draftTargets, setDraftTargets] = useState<AgentSkillTargetId[]>([...targets.selected]);
-  const [saveError, setSaveError] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<{ detail: string } | null>(null);
   const wasVisible = useRef(visible);
 
   // Seeded when the sheet opens, not whenever a background status refresh hands
@@ -133,7 +133,7 @@ export function SkillSelectionSheet({
           // Something else changed the directories again while the dialog was
           // up. Ask about the new list rather than deleting it unannounced.
           if (retry.confirmationRequired) {
-            setSaveError(t("settings.host.skills.saveFailed"));
+            setSaveError({ detail: "" });
             return;
           }
         }
@@ -143,8 +143,7 @@ export function SkillSelectionSheet({
           error instanceof DaemonRpcError && error.code === "skills_save_failed"
             ? error.detail.trim()
             : "";
-        const message = t("settings.host.skills.saveFailed");
-        setSaveError(detail ? `${message} ${detail}` : message);
+        setSaveError({ detail });
       }
     })();
   }, [draft, draftTargets, onClose, onSave, t]);
@@ -165,7 +164,8 @@ export function SkillSelectionSheet({
       <div className="flex flex-1 flex-row items-center justify-end gap-2">
         {saveError ? (
           <p className="mr-auto min-w-0 wrap-anywhere text-sm text-destructive" role="alert">
-            {saveError}
+            <span>{t("settings.host.skills.saveFailed")}</span>
+            {saveError.detail ? <span className="block">{saveError.detail}</span> : null}
           </p>
         ) : null}
         <Button variant="secondary" onClick={handleDismiss} disabled={isSaving}>

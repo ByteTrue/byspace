@@ -528,6 +528,78 @@ func TestSkillSaveRejectsUnusableEntryOrGuide(t *testing.T) {
 	}
 }
 
+func TestSkillProtectedCustomizationDoesNotPromptForUpdate(t *testing.T) {
+	userHome, srv := selectedBySpaceSkills(t)
+	srv.AutoUpdateInstalledSkills()
+	for _, file := range []string{".agents/skills/byspace/SKILL.md", ".claude/skills/byspace/references/delegation.md"} {
+		if err := os.WriteFile(filepath.Join(userHome, file), []byte("Ask the team to review every change.\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx, ws := dialNamedConnection(t, srv, "skills")
+	for _, action := range []string{"get_status", "reconcile", "get_status"} {
+		sendSessionFrame(t, ctx, ws, map[string]any{"type": "agent.skills." + action + ".request", "requestId": action})
+		resp := readUntilSessionType(t, ctx, ws, "agent.skills."+action+".response", "")
+		if resp["state"] != "up-to-date" {
+			t.Fatalf("protected customization still prompts for updates: %v", resp["ops"])
+		}
+	}
+}
+
+func TestSkillPartialEntryAndUnwritableGuide(t *testing.T) {
+	userHome, srv := selectedBySpaceSkills(t)
+	srv.AutoUpdateInstalledSkills()
+	dir := filepath.Join(userHome, ".agents/skills/byspace")
+	entry := filepath.Join(dir, "SKILL.md")
+	guide := filepath.Join(dir, "references/delegation.md")
+	raw, err := os.ReadFile(entry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prefix, _, ok := strings.Cut(string(skillMarkdownLF(raw)), "\n---\n")
+	if !ok {
+		t.Fatal("expected skill frontmatter")
+	}
+	prefix += "\n---\n"
+	if err := os.WriteFile(entry, []byte(prefix), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(guide); err != nil {
+		t.Fatal(err)
+	}
+	selection, targets := savedSkillsState(srv.Store().LoadDaemonConfig())
+	source := resolveSkillsSourceDir()
+	status := getSkillsStatus(source, userHome, selection, targets)
+	if err := repairSkills(source, userHome, status); err == nil || !strings.Contains(err.Error(), entry) {
+		t.Errorf("truncated entry was accepted: %v", err)
+	}
+	if got, err := os.ReadFile(entry); err != nil || string(got) != prefix {
+		t.Fatalf("changed partial entry: %v", err)
+	}
+	if err := os.WriteFile(entry, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Only the reference directory denies writes. Simulate that failure even on privileged test hosts.
+	write := func(path string, data, previous []byte, mode os.FileMode) error {
+		if path == guide {
+			return &os.PathError{Op: "write", Path: path, Err: os.ErrPermission}
+		}
+		return os.WriteFile(path, data, mode)
+	}
+	var diagnostic error
+	err = repairBySpaceSkill(source, filepath.Dir(dir), "byspace", write, func(e error) { diagnostic = e })
+	if err != nil || diagnostic == nil || !strings.Contains(diagnostic.Error(), guide) {
+		t.Errorf("missing creation diagnostic: %v %v", err, diagnostic)
+	}
+	if got, err := os.ReadFile(entry); err != nil || strings.Contains(string(got), "references/delegation.md") {
+		t.Errorf("unwritable guide still advertised: %v", err)
+	}
+	srv.AutoUpdateInstalledSkills()
+	if got, err := os.ReadFile(entry); err != nil || string(got) != string(raw) {
+		t.Errorf("failed to restore stock link: %v", err)
+	}
+}
+
 func TestSkillRepairReconnectsRestoredCustomGuide(t *testing.T) {
 	userHome, srv := selectedBySpaceSkills(t)
 	srv.AutoUpdateInstalledSkills()

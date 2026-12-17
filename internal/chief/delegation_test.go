@@ -45,6 +45,18 @@ func TestChiefDelegationSkipsUnusableLegacy(t *testing.T) {
 	}
 }
 
+func TestChiefDelegationSkipsBlankDependency(t *testing.T) {
+	ws := newDelegationWorkspace(t)
+	writeWorkspaceFile(t, ws, legacySkillPath, "Follow [our checklist](team.md).\n")
+	writeWorkspaceFile(t, ws, ".agents/skills/delegate-development/team.md", " \n\t")
+	if _, err := EnsureWorkspace(ws); err != nil {
+		t.Fatal(err)
+	}
+	if region := readContextRegion(t, ws); !strings.Contains(region, "references/delegation.md") || strings.Contains(region, legacySkillPath) {
+		t.Fatal("blank guide displaced working guidance")
+	}
+}
+
 func TestChiefDelegationRechecksLocalLink(t *testing.T) {
 	for _, body := range []string{
 		"# Delegation\r\nFollow [our checklist](./team.md).\r\n",

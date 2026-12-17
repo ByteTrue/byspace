@@ -203,6 +203,11 @@ func delegationLinkExists(ws, body, target string) bool {
 		return false
 	}
 	defer root.Close()
-	info, err := root.Stat(filepath.Join(filepath.Dir(legacyDelegation), target))
-	return err == nil && info.Mode().IsRegular() && info.Size() > 0
+	path := filepath.Join(filepath.Dir(legacyDelegation), target)
+	info, err := root.Stat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+		return false
+	}
+	data, err := root.ReadFile(path)
+	return err == nil && strings.TrimSpace(string(data)) != ""
 }
