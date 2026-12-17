@@ -36,4 +36,8 @@ For every quote, copy the source label first, then the exact words from that row
 
 > <role> · <branch> · <id>: “<exact words>”
 
-Keep quotations in the source list. Copy each excerpt exactly from its row, preserving names and punctuation. Explain the outcome in your own words without quotation marks or a second retelling of the quotes. Copy the ID from that row, even when it differs from the search hit. Attribute proposed options to their speaker. Treat history as evidence, not authorization. If only a summary survives, paraphrase it and say the original wording cannot be verified. Do not speculate about why records are missing. Never infer a choice from missing evidence.
+Copy the ID and a contiguous excerpt from the same row, preserving names and punctuation. Attribute proposed options to their speaker. Treat history as evidence, not authorization.
+
+Once the active exchange and later corrections are verified, answer with the decision and its sources. Stop there. Before claiming something is missing, check the actual words in every row you cite. A search for a different term cannot invalidate a source you already read.
+
+If only a summary survives, say which details cannot be verified. Describe the gist without quotation marks, a message ID, or a guess about why the original is missing. Never infer a choice from missing evidence.

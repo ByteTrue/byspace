@@ -226,7 +226,7 @@ func TestEnsureWorkspaceUpgradesOnlyBundledSessionHistory(t *testing.T) {
 		custom := previous + "\nMy own example.\n"
 		check(t, custom, custom)
 	})
-	for _, version := range []string{"2f10bd79", "679c75ff"} {
+	for _, version := range []string{"2f10bd79", "679c75ff", "bc346e70"} {
 		t.Run(version, func(t *testing.T) {
 			old := strings.ReplaceAll(readWorkspaceFile(t, "testdata", "session-history-"+version+".md"), "\r\n", "\n")
 			check(t, old, current)
