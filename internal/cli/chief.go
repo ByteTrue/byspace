@@ -12,6 +12,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/coder/websocket"
+
+	agentlabels "github.com/ByteTrue/byspace/internal/agent/labels"
 	"github.com/ByteTrue/byspace/internal/chief"
 	"github.com/ByteTrue/byspace/internal/home"
 	"github.com/ByteTrue/byspace/internal/store"
@@ -22,6 +25,7 @@ const chiefUsageText = `byspace chief — manage Chief personal assistant, cron 
 Usage:
   byspace chief status [--addr <host:port>] [--json]
   byspace chief inbox [--addr <host:port>] [--json]
+  byspace chief adopt [--json] <agent-id>   follow an existing Agent from the main Chief without changing its parent
   byspace chief cron <list|add|delete|enable|disable|mute|unmute> [options]
   byspace chief config <get|set> [options]
   byspace chief heartbeat <status|run|pause|resume> [options]
@@ -114,6 +118,8 @@ func runChiefCmd(args []string, stdout io.Writer) error {
 	case "-h", "--help", "help":
 		fmt.Fprint(stdout, chiefUsageText)
 		return nil
+	case "adopt":
+		return runChiefAdopt(rest, stdout)
 	case "status":
 		return runChiefStatusCmd(rest, stdout)
 	case "cron":
@@ -139,6 +145,31 @@ func runChiefCmd(args []string, stdout io.Writer) error {
 	default:
 		return fmt.Errorf("unknown chief subcommand %q\n\n%s", group, chiefUsageText)
 	}
+}
+
+func runChiefAdopt(args []string, stdout io.Writer) error {
+	c := newAgentCommand("chief adopt", stdout)
+	return c.run(args, chiefReadTimeout, func(ctx context.Context, ws *websocket.Conn) error {
+		chiefID := strings.TrimSpace(os.Getenv("BYSPACE_AGENT_ID"))
+		if chiefID == "" {
+			return errors.New("run adopt from the main Chief session")
+		}
+		resp, err := c.request(ctx, ws, map[string]any{
+			"type":   "update_agent_request",
+			"labels": map[string]string{agentlabels.ChiefFollowAgentIDLabel: chiefID},
+		}, "update_agent_response")
+		if err != nil {
+			return err
+		}
+		if resp["accepted"] != true {
+			return errors.New("adoption was not accepted")
+		}
+		c.result["chiefAgentId"] = chiefID
+		if !c.json {
+			fmt.Fprintf(stdout, "Chief is following %s\n", c.id)
+		}
+		return nil
+	})
 }
 
 func runChiefStatusCmd(args []string, stdout io.Writer) error {

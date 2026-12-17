@@ -10,6 +10,7 @@ package authz
 // InboundPermission maps a request type to the permission it needs.
 // A nil requirement means "allowed for anyone".
 var InboundPermission = map[string][]string{
+	"agent.profile.list.request":                    {"workspace.read"},
 	"agent.config.apply.request":                    {"workspace.write"},
 	"agent.detach.request":                          {"workspace.write"},
 	"agent.message.get_delivery.request":            {"workspace.write"},
@@ -191,6 +192,7 @@ var InboundUnrestricted = map[string]bool{}
 
 // OutboundPermission maps a message type to the permission it needs to be delivered.
 var OutboundPermission = map[string][]string{
+	"agent.profile.list.response":                    {"workspace.read"},
 	"agent.config.apply.response":                    {"workspace.write"},
 	"agent.detach.response":                          {"workspace.write"},
 	"agent.message.get_delivery.response":            {"workspace.write"},

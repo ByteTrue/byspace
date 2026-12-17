@@ -283,6 +283,35 @@ func TestSyncWorkspaceContextKeepsContentOutsideTheRegion(t *testing.T) {
 	}
 }
 
+func TestChiefDevelopmentDelegationOnWorkspaceUpgrade(t *testing.T) {
+	ws := t.TempDir()
+	if err := os.WriteFile(filepath.Join(ws, "AGENTS.md"), []byte("Keep my instructions.\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := EnsureWorkspace(ws); err != nil {
+		t.Fatal(err)
+	}
+	region := readContextRegion(t, ws)
+	if !strings.Contains(region, "`byspace run") || !strings.Contains(region, "**delegate-development**") {
+		t.Fatal("existing Chief workspace lacks a managed development route")
+	}
+	path := filepath.Join(ws, ".agents", "skills", "delegate-development", "SKILL.md")
+	skill, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	custom := string(skill) + "\nUse our team checklist.\n"
+	if err := os.WriteFile(path, []byte(custom), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if changed, err := EnsureWorkspace(ws); err != nil || changed {
+		t.Fatalf("reopening changed the context: changed=%v err=%v", changed, err)
+	}
+	if got, err := os.ReadFile(path); err != nil || string(got) != custom || !strings.Contains(readAgentsFile(t, ws), "Keep my instructions.") {
+		t.Fatalf("lost custom delegation guidance on reopen: %v", err)
+	}
+}
+
 func TestSyncWorkspaceContextListsEveryWorkspaceSkill(t *testing.T) {
 	workspaceDir := t.TempDir()
 	if _, err := EnsureWorkspace(workspaceDir); err != nil {

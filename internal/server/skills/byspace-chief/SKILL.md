@@ -1,6 +1,6 @@
 ---
 name: byspace-chief
-description: Reference for ByChief personal AI assistant workspace ($BYSPACE_HOME/chief), two-layer memory system, scheduled reminders (cron), periodic heartbeat tasks, Dream memory consolidation, and `byspace chief` CLI workflows.
+description: Use for the Chief workspace, personal memory, scheduled reminders, periodic checks, Dream consolidation and `byspace chief` commands.
 ---
 
 # BySpace Chief (ByChief)
@@ -9,10 +9,14 @@ Chief runs as your personal AI assistant in `$BYSPACE_HOME/chief`, connected sim
 
 ## Workspace layout
 
-- `AGENTS.md` — Workspace instructions with auto-synced `SOUL.md`, `USER.md`, and `memory/MEMORY.md` context block
+- `AGENTS.md` — Workspace instructions. Change the source documents to update the generated context.
+- `IDENTITY.md` — Assistant name and role
+- `TOOLS.md` — Verified local tool experience
+- `PROACTIVITY.md` — When to reach out, quiet hours and exceptions
 - `SOUL.md` — Chief's persona, values, and behavioral principles
 - `USER.md` — User profile, communication preferences, and habits
-- `HEARTBEAT.md` — Periodic tasks checked automatically every 30 minutes
+- `HEARTBEAT.md` — Periodic tasks checked at the configured interval
+- `memory/daily/YYYY-MM-DD.md` — Decisions and corrections by archive date. Use the session-history skill for exact quotes.
 - `memory/MEMORY.md` — Compact long-term memory index (< 100 lines)
 - `memory/wiki/` — Detailed structured knowledge pages (`memory/wiki/index.md`, `memory/wiki/<topic>.md`)
 - `memory/history.jsonl` — Conversation checkpoints written by the archiver, read by Dream consolidation

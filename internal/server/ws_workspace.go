@@ -9,10 +9,12 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
 
+	agentlabels "github.com/ByteTrue/byspace/internal/agent/labels"
 	"github.com/ByteTrue/byspace/internal/agent/pi"
 	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
@@ -347,11 +349,23 @@ func (s *Server) handleFetchRecentProviderSessions(ctx context.Context, sink fra
 		}
 	}
 
-	// A search scans deeper than the page it returns: filtering happens after listing, so scanning
-	// only `limit` sessions means a match on the 21st is never found and the search looks broken.
-	// 500 is the node daemon's bound — large enough to cover a real history, small enough not to
-	// read a directory of thousands of files on every keystroke.
-	listLimit := req.Limit
+	// A session that is already imported must not appear again: the picker would offer a row that
+	// fails (or silently duplicates) when clicked. The count of what was hidden is reported so the
+	// user knows the list is filtered rather than short.
+	importedHandles, importedErr := s.importedProviderHandles()
+	if importedErr != nil {
+		importedHandles = map[string]bool{}
+	}
+	filteredCount := 0
+
+	// A search or filtered listing scans deeper than the page it returns: filtering happens after
+	// listing, so scanning only `limit` sessions means an already-imported or helper session at the
+	// top hides real sessions behind it. 500 is the node daemon's search scan bound.
+	effectiveLimit := req.Limit
+	if effectiveLimit <= 0 {
+		effectiveLimit = 20
+	}
+	listLimit := max(effectiveLimit+len(importedHandles), effectiveLimit*3)
 	if strings.TrimSpace(req.Query) != "" && listLimit < importSessionSearchScanLimit {
 		listLimit = importSessionSearchScanLimit
 	}
@@ -375,55 +389,43 @@ func (s *Server) handleFetchRecentProviderSessions(ctx context.Context, sink fra
 		sessions = filtered
 	}
 
-	// A session that is already imported must not appear again: the picker would offer a row that
-	// fails (or silently duplicates) when clicked. The count of what was hidden is reported so the
-	// user knows the list is filtered rather than short.
-	importedHandles, importedErr := s.importedProviderHandles()
-	if importedErr != nil {
-		importedHandles = map[string]bool{}
-	}
-	filteredCount := 0
-
 	entries := make([]map[string]any, 0, len(sessions))
-	for _, sess := range sessions {
-		if importedHandles["pi:"+sess.ProviderHandleID] {
+	appendEntry := func(provider, providerLabel, handleID, cwd, title string, firstPrompt, lastPrompt *string, lastActivityAt string) {
+		if isMetadataGenerationSession(title, firstPrompt) {
+			return
+		}
+		if query != "" && !matchesSessionPreview(title, firstPrompt, lastPrompt, query) {
+			return
+		}
+		if isImportedProviderHandle(importedHandles, provider, handleID) {
 			filteredCount++
-			continue
+			return
 		}
 		entries = append(entries, map[string]any{
-			"providerId":         "pi",
-			"provider":           "pi",
-			"providerLabel":      "Pi",
-			"providerHandleId":   sess.ProviderHandleID,
-			"cwd":                sess.Cwd,
-			"title":              sess.Title,
-			"firstPromptPreview": sess.FirstPromptPreview,
-			"lastPromptPreview":  sess.LastPromptPreview,
-			"lastActivityAt":     sess.LastActivityAt,
+			"providerId":         provider,
+			"provider":           provider,
+			"providerLabel":      providerLabel,
+			"providerHandleId":   handleID,
+			"cwd":                cwd,
+			"title":              title,
+			"firstPromptPreview": firstPrompt,
+			"lastPromptPreview":  lastPrompt,
+			"lastActivityAt":     lastActivityAt,
 		})
 	}
 
+	for _, sess := range sessions {
+		piTitle := ""
+		if sess.Title != nil {
+			piTitle = *sess.Title
+		}
+		appendEntry("pi", "Pi", sess.ProviderHandleID, sess.Cwd, piTitle, sess.FirstPromptPreview, sess.LastPromptPreview, sess.LastActivityAt)
+	}
+
 	if includeClaude {
-		if claudeSessions, err := providers.ListClaudeSessions("", req.Cwd, req.Limit); err == nil {
+		if claudeSessions, err := providers.ListClaudeSessions("", req.Cwd, listLimit); err == nil {
 			for _, cs := range claudeSessions {
-				if query != "" && !matchesSessionPreview(cs.Title, cs.FirstPromptPreview, cs.LastPromptPreview, query) {
-					continue
-				}
-				if importedHandles["claude:"+cs.ProviderHandleID] {
-					filteredCount++
-					continue
-				}
-				entries = append(entries, map[string]any{
-					"providerId":         "claude",
-					"provider":           "claude",
-					"providerLabel":      "Claude Code",
-					"providerHandleId":   cs.ProviderHandleID,
-					"cwd":                cs.Cwd,
-					"title":              cs.Title,
-					"firstPromptPreview": cs.FirstPromptPreview,
-					"lastPromptPreview":  cs.LastPromptPreview,
-					"lastActivityAt":     cs.LastActivityAt,
-				})
+				appendEntry("claude", "Claude Code", cs.ProviderHandleID, cs.Cwd, cs.Title, cs.FirstPromptPreview, cs.LastPromptPreview, cs.LastActivityAt)
 			}
 		}
 	}
@@ -446,14 +448,7 @@ func (s *Server) handleFetchRecentProviderSessions(ctx context.Context, sink fra
 			continue
 		}
 		for _, session := range listed {
-			if query != "" && !matchesSessionPreview(session.Title, session.FirstPromptPreview, session.LastPromptPreview, query) {
-				continue
-			}
-			if importedHandles[provider+":"+session.ProviderHandleID] {
-				filteredCount++
-				continue
-			}
-			entries = append(entries, map[string]any{"providerId": provider, "provider": provider, "providerLabel": session.ProviderLabel, "providerHandleId": session.ProviderHandleID, "cwd": session.Cwd, "title": session.Title, "firstPromptPreview": session.FirstPromptPreview, "lastPromptPreview": session.LastPromptPreview, "lastActivityAt": session.LastActivityAt})
+			appendEntry(provider, session.ProviderLabel, session.ProviderHandleID, session.Cwd, session.Title, session.FirstPromptPreview, session.LastPromptPreview, session.LastActivityAt)
 		}
 	}
 	sort.SliceStable(entries, func(i, j int) bool {
@@ -1159,7 +1154,7 @@ func planTerminalRestore(restore *struct {
 func importLabels(raw map[string]any) map[string]string {
 	labels := make(map[string]string, len(raw))
 	for key, value := range raw {
-		if text, ok := value.(string); ok && strings.TrimSpace(key) != "" {
+		if text, ok := value.(string); ok && strings.TrimSpace(key) != "" && !agentlabels.IsReservedLabel(key) {
 			labels[key] = text
 		}
 	}
@@ -1243,11 +1238,54 @@ func (s *Server) importedProviderHandles() (map[string]bool, error) {
 			provider = secret
 		}
 		out[provider+":"+handle] = true
+		if normalized := normalizedProviderHandle(handle); normalized != "" {
+			out[provider+":"+normalized] = true
+		}
 		// The native handle records the provider's own id, which is what the picker lists. Both are
 		// recorded because a resumed session and an imported one identify the session differently.
-		out[provider+":"+fmt.Sprint(agent.Persistence.NativeHandle)] = true
+		if nh, ok := agent.Persistence.NativeHandle.(string); ok && strings.TrimSpace(nh) != "" {
+			nh = strings.TrimSpace(nh)
+			out[provider+":"+nh] = true
+			if normalized := normalizedProviderHandle(nh); normalized != "" {
+				out[provider+":"+normalized] = true
+			}
+		}
 	}
 	return out, nil
+}
+
+const metadataGenerationPromptPrefix = "Generate metadata for a coding agent based on the user prompt."
+
+func isMetadataGenerationSession(title string, firstPromptPreview *string) bool {
+	if firstPromptPreview != nil && strings.HasPrefix(strings.TrimSpace(*firstPromptPreview), metadataGenerationPromptPrefix) {
+		return true
+	}
+	return strings.HasPrefix(strings.TrimSpace(title), metadataGenerationPromptPrefix)
+}
+
+func isImportedProviderHandle(imported map[string]bool, provider, handle string) bool {
+	if imported[provider+":"+handle] {
+		return true
+	}
+	if normalized := normalizedProviderHandle(handle); normalized != "" {
+		return imported[provider+":"+normalized]
+	}
+	return false
+}
+
+func normalizedProviderHandle(handle string) string {
+	trimmed := strings.TrimSpace(handle)
+	if trimmed == "" {
+		return ""
+	}
+	if !strings.ContainsAny(trimmed, `/\`) {
+		return trimmed
+	}
+	cleaned := filepath.Clean(trimmed)
+	if runtime.GOOS == "windows" {
+		cleaned = strings.ToLower(cleaned)
+	}
+	return cleaned
 }
 
 // importSessionSearchScanLimit is how far a session search scans before filtering.

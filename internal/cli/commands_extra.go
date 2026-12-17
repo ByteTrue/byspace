@@ -125,7 +125,7 @@ func runHeartbeatCmd(cmd string, args []string, stdout io.Writer) error {
 			}
 			// The provider is required, as in the Node CLI: a schedule's runs start that provider,
 			// and the daemon refuses a new-agent target without one.
-			provider, model, providerErr := resolveScheduleProvider(*targetProvider, *targetModel)
+			provider, model, providerErr := resolveProviderAndModel(*targetProvider, *targetModel)
 			if providerErr != nil {
 				return providerErr
 			}
@@ -754,9 +754,8 @@ func buildOfflinePairingOffer(version, homeDir, relayEndpoint string, useTLS boo
 	return server.BuildPairingOfferURLForHome(serverID, pubKeyB64, version, relayEndpoint, useTLS, appURL)
 }
 
-// resolveScheduleProvider reads --provider (provider or provider/model) and --model, as the Node
-// CLI's resolveProviderAndModel does.
-func resolveScheduleProvider(providerFlag, modelFlag string) (string, string, error) {
+// resolveProviderAndModel splits only the outer provider, preserving native model IDs with slashes.
+func resolveProviderAndModel(providerFlag, modelFlag string) (string, string, error) {
 	provider := strings.TrimSpace(providerFlag)
 	model := strings.TrimSpace(modelFlag)
 	if provider == "" {

@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -27,13 +28,22 @@ import (
 
 // probePiModelsInCwd probes with an explicit working directory.
 //
-// The cache is keyed on the directory: a checkout can carry repo-local provider config, so a
-// model list probed in one project is not valid in another.
+// A checkout can carry local provider config, and changing the configured launcher
+// can change the available models even in the same checkout.
 func (s *Server) probePiModelsInCwd(ctx context.Context, cwd string) []pi.CatalogModel {
+	return s.probePiLaunch(ctx, providers.LaunchConfig{
+		Provider: "pi", ProviderConfig: s.providerConfigFor("pi"), CommandOverride: s.piCommand, Cwd: cwd,
+	})
+}
+
+func (s *Server) probePiLaunch(ctx context.Context, cfg providers.LaunchConfig) []pi.CatalogModel {
+	opts := providers.PiCatalogLaunch(cfg)
+	launch := append([]string{opts.Command}, opts.Args...)
+	cwd := opts.Cwd
 	s.mu.Lock()
 	hasCachedPiModels := s.cachedPiModels != nil
 	isSameCwd := s.cachedPiModelsCwd == cwd
-	if hasCachedPiModels && isSameCwd {
+	if hasCachedPiModels && isSameCwd && slices.Equal(s.cachedPiLaunch, launch) {
 		out := s.cachedPiModels
 		s.mu.Unlock()
 		return out
@@ -50,7 +60,7 @@ func (s *Server) probePiModelsInCwd(ctx context.Context, cwd string) []pi.Catalo
 	// never appeared for the rest of the daemon's life.
 	pctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	models, cmds, err := pi.ProbeCatalog(pctx, pi.LaunchOptions{Command: s.piCommand, Cwd: cwd})
+	models, cmds, err := pi.ProbeCatalog(pctx, opts)
 	if err != nil || len(models) == 0 {
 		return pi.DefaultFallbackModels()
 	}
@@ -59,6 +69,7 @@ func (s *Server) probePiModelsInCwd(ctx context.Context, cwd string) []pi.Catalo
 	s.cachedPiModels = models
 	s.cachedPiCommands = cmds
 	s.cachedPiModelsCwd = cwd
+	s.cachedPiLaunch = launch
 	s.mu.Unlock()
 	return models
 }
@@ -496,32 +507,45 @@ func (s *Server) handleUpdateAgent(ctx context.Context, sink frameSink, raw json
 	}
 	_ = json.Unmarshal(raw, &req)
 
-	updatedRec, _, err := s.store.UpdateAgent(req.AgentID, func(rec *store.AgentRecord) bool {
+	patch := agentlabels.StripReserved(req.Labels)
+	followID, adopting := req.Labels[agentlabels.ChiefFollowAgentIDLabel]
+	if adopting {
+		actor, err := s.verifiedChiefActor(sink, followID, true)
+		chief, readErr := s.store.GetAgent(actor)
+		if err != nil || actor != followID || readErr != nil || chief == nil || chief.ArchivedAt != nil || !agentlabels.IsChiefMainSession(chief.Labels) {
+			_ = sendSessionMsg(ctx, sink, "update_agent_response", map[string]any{
+				"requestId": req.RequestID, "agentId": req.AgentID, "accepted": false,
+				"error": "Only the authenticated main Chief can adopt an Agent",
+			})
+			return
+		}
+		patch[agentlabels.ChiefFollowAgentIDLabel] = actor
+	}
+	updatedRec, changed, err := s.store.UpdateAgent(req.AgentID, func(rec *store.AgentRecord) bool {
+		if adopting && (rec.ArchivedAt != nil || agentlabels.IsChiefSession(rec.Labels)) {
+			return false
+		}
 		if req.Name != nil {
 			rec.Title = req.Name
 			rec.ManualTitleSet = true
 		}
 		if req.Labels != nil {
-			rec.Labels = mergeLabelPatch(rec.Labels, agentlabels.StripReserved(req.Labels))
+			rec.Labels = mergeLabelPatch(rec.Labels, patch)
 		}
 		rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
 		return true
 	})
+	if err == nil && updatedRec == nil {
+		err = errors.New("Agent not found")
+	} else if err == nil && !changed {
+		err = errors.New("Cannot adopt a Chief session or an archived Agent")
+	}
 	if err != nil {
 		_ = sendSessionMsg(ctx, sink, "update_agent_response", map[string]any{
 			"requestId": req.RequestID,
 			"agentId":   req.AgentID,
 			"accepted":  false,
 			"error":     err.Error(),
-		})
-		return
-	}
-	if updatedRec == nil {
-		_ = sendSessionMsg(ctx, sink, "update_agent_response", map[string]any{
-			"requestId": req.RequestID,
-			"agentId":   req.AgentID,
-			"accepted":  false,
-			"error":     "Agent not found",
 		})
 		return
 	}
