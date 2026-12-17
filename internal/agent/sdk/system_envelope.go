@@ -1,6 +1,9 @@
 package sdk
 
-import "regexp"
+import (
+	"regexp"
+	"strings"
+)
 
 // System envelope markers, ported from agent-prompt.ts.
 //
@@ -29,6 +32,18 @@ func FormatSystemNotificationPrompt(reason string) string {
 // transcript.
 func IsSystemInjectedEnvelope(text string) bool {
 	return systemEnvelopePattern.MatchString(text)
+}
+
+// Review prompts and their draft answers stay in native history. The daemon
+// publishes the accepted answer separately after checking for newer input.
+const ReviewEnvelopePrefix = SystemEnvelopeOpen + "\n[Internal review]\n"
+
+func FormatReviewPrompt(body string) string {
+	return FormatSystemNotificationPrompt("[Internal review]\n" + body)
+}
+
+func IsReviewPrompt(text string) bool {
+	return strings.HasPrefix(text, ReviewEnvelopePrefix) && IsSystemInjectedEnvelope(text)
 }
 
 // ToolCallContentMaxLength bounds one tool result, in characters.

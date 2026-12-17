@@ -170,7 +170,7 @@ func TestChiefInboxPiRestartWithHeartbeatDisabled(t *testing.T) {
 	if _, err := srv.Store().SaveDaemonConfigChecked(cfg); err != nil {
 		t.Fatal(err)
 	}
-	_, chief, worker, _ := inboxSessions(t, srv)
+	_, chief, worker, mainID := inboxSessions(t, srv)
 	chief.event("started", "chat")
 	worker.event("completed", "build")
 	if err := srv.Close(); err != nil {
@@ -201,6 +201,15 @@ func TestChiefInboxPiRestartWithHeartbeatDisabled(t *testing.T) {
 	}
 	if len(received) != 0 {
 		t.Fatal("duplicate dispatch")
+	}
+	sink := &recordingSink{}
+	reopened.handleFetchAgentTimeline(t.Context(), sink, request(t, map[string]any{"requestId": "quiet", "agentId": mainID}))
+	entries, _ := responsePayload(t, sink)["entries"].([]any)
+	for _, entry := range entries {
+		item := entryItem(t, entry)
+		if item["type"] == "user_message" || item["type"] == "assistant_message" {
+			t.Errorf("internal inbox traffic shown as %s: %.60s", item["type"], item["text"])
+		}
 	}
 }
 

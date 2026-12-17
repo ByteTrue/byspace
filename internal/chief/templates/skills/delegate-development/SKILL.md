@@ -3,7 +3,7 @@ name: delegate-development
 description: Start project work, continue or take over an Agent, check progress, change scope, stop or verify delivery.
 ---
 
-Use the inherited BySpace CLI identity and Host. If blocked, report the obstacle.
+Use the inherited BySpace CLI identity and Host. Check each Agent with `byspace inspect --json ID` and `byspace logs --json --tail 20 ID` even if the inbox is empty or unavailable. Report only failures you observed.
 
 ## Choose the target
 

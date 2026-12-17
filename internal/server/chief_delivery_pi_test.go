@@ -176,6 +176,35 @@ func TestChiefPiReviewsConcurrentDelegationsAfterCompaction(t *testing.T) {
 	if len(deliveries) != 1 || <-deliveries != "42/7: "+result {
 		t.Fatal("expected only the verified result in the original chat")
 	}
+	checkTimeline := func(stage string) {
+		t.Helper()
+		sink := &recordingSink{}
+		f.srv.handleFetchAgentTimeline(t.Context(), sink, request(t, map[string]any{"requestId": stage, "agentId": main.ID, "limit": 200}))
+		entries, _ := responsePayload(t, sink)["entries"].([]any)
+		var reports int
+		for _, entry := range entries {
+			item := entryItem(t, entry)
+			text, _ := item["text"].(string)
+			if item["type"] == "user_message" && strings.Contains(text, "Delegation inbox.") {
+				t.Errorf("%s: review presented as user input", stage)
+			}
+			if item["type"] == "assistant_message" {
+				if text == question || text == "INBOX_OK" {
+					t.Errorf("%s: unpublished draft %q", stage, text)
+				}
+				reports += strings.Count(text, result)
+			}
+		}
+		if reports != 1 {
+			t.Fatalf("%s: got %d verified reports", stage, reports)
+		}
+	}
+	checkTimeline("live")
+	b.sweepIdleSessions(time.Now().Add(24 * time.Hour))
+	if b.loadedAgent(main.ID) != nil {
+		t.Fatal("Chief still loaded after delivery")
+	}
+	checkTimeline("reopened")
 	git := func(dir string, args ...string) string { t.Helper(); return f.run(dir, "git", args...) }
 	if git(a.Cwd, "status", "--porcelain") != "M target.txt" || git(blocked.Cwd, "status", "--porcelain") != "" || git(f.repo, "status", "--porcelain") != "" {
 		t.Fatal("out-of-scope change")

@@ -173,6 +173,8 @@ type Session struct {
 	activeMessageID         string
 	nextOptimisticMessageID string
 	streamedInTurn          bool
+	reviewTurn              bool
+	reviewText              string
 	// turnError is the failure carried by the last assistant message of the running turn, if any.
 	turnError          string
 	requireStop        bool
@@ -288,6 +290,9 @@ func (s *Session) handleRawEvent(ev map[string]any) {
 		}
 
 	case "message_update":
+		if s.reviewTurn {
+			break
+		}
 		if ame, ok := ev["assistantMessageEvent"].(map[string]any); ok {
 			ameType, _ := ame["type"].(string)
 			delta, _ := ame["delta"].(string)
@@ -381,8 +386,12 @@ func (s *Session) handleRawEvent(ev map[string]any) {
 				s.turnError = assistantErrorMessage(msg)
 				// A partial answer is displayable in chat, but cannot complete a background
 				// task. Each continuation replaces this result until Pi settles the turn.
-				if s.requireStop && s.turnError == "" && msg["stopReason"] != "stop" && msg["stopReason"] != "aborted" {
+				if (s.requireStop || s.reviewTurn) && s.turnError == "" && msg["stopReason"] != "stop" && msg["stopReason"] != "aborted" {
 					s.turnError = fmt.Sprintf("pi: incomplete response (stop reason: %v)", msg["stopReason"])
+				}
+				if s.reviewTurn {
+					s.reviewText = extractAssistantText(msg)
+					break
 				}
 				if !s.streamedInTurn {
 					rawText := extractAssistantText(msg)
@@ -860,6 +869,7 @@ func (s *Session) appendItemWithSeqLocked(seq int, item TimelineItem) int {
 // Caller holds s.mu.
 func (s *Session) resetTurnLocked() {
 	s.activeTurnID = ""
+	s.reviewTurn = false
 	s.turnStartedAt = ""
 	s.activeTextIdx = -1
 	s.activeThinkIdx = -1
@@ -980,6 +990,13 @@ func (s *Session) TurnToken() string {
 	return s.turnToken
 }
 
+// ReviewText is the draft produced by the current internal review, before publication.
+func (s *Session) ReviewText() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.reviewText
+}
+
 // LastAssistantText returns the text of the most recent assistant_message in the timeline.
 func (s *Session) LastAssistantText() string {
 	s.mu.Lock()
@@ -1043,8 +1060,13 @@ func (s *Session) Prompt(ctx context.Context, message string, images []ImageCont
 		MessageID:           msgID,
 		OptimisticMessageID: optimisticMsgID,
 	}
-	idx := s.appendItemLocked(userItem)
-	seq := s.timeline[idx].SeqEnd
+	s.reviewTurn = sdk.IsReviewPrompt(message)
+	s.reviewText = ""
+	var seq int
+	if !s.reviewTurn {
+		idx := s.appendItemLocked(userItem)
+		seq = s.timeline[idx].SeqEnd
+	}
 	turnID := s.activeTurnID
 
 	subs := s.subscribersLocked()
@@ -1058,12 +1080,11 @@ func (s *Session) Prompt(ctx context.Context, message string, images []ImageCont
 			"type":   "byspace_turn_started",
 			"turnId": turnID,
 		})
-		fn(map[string]any{
-			"type":   "byspace_stream_timeline",
-			"seq":    seq,
-			"turnId": turnID,
-			"item":   userItem,
-		})
+		if seq != 0 {
+			fn(map[string]any{
+				"type": "byspace_stream_timeline", "seq": seq, "turnId": turnID, "item": userItem,
+			})
+		}
 	}
 	s.emitMu.Unlock()
 

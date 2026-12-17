@@ -801,6 +801,13 @@ func (b *chiefBridge) OnAgentTurnCompleted(rec store.AgentRecord, finalText stri
 		finalText = st.finalText
 	}
 	if st.inboxBatch != "" {
+		// Pi's event reader must return before Notify can receive its RPC reply.
+		if mp := b.loadedAgent(rec.ID); mp != nil {
+			if session, ok := mp.session.(*pi.Session); ok {
+				st.doneCh <- chiefTurnResult{text: session.ReviewText()}
+				return
+			}
+		}
 		notify, err := b.recordInboxResult(st.inboxBatch, finalText, tg != nil && st.sessionKey != "" && strings.TrimSpace(finalText) != "" && strings.TrimSpace(finalText) != "INBOX_OK")
 		if err == nil && notify {
 			err = tg.Reply(b.srv.bgCtx, st.replyCtx, finalText)
@@ -1949,6 +1956,9 @@ func (b *chiefBridge) runAutomaticTurn(ctx context.Context, mp *managedPi, promp
 			return "", err
 		}
 		optimisticMessageID = batch
+		if _, ok := mp.session.(*pi.Session); ok {
+			prompt = sdk.FormatReviewPrompt(prompt)
+		}
 	}
 	mp.session.SetNextOptimisticMessageID(optimisticMessageID)
 	if err := mp.session.Prompt(ctx, prompt, nil); err != nil {
@@ -1958,9 +1968,23 @@ func (b *chiefBridge) runAutomaticTurn(ctx context.Context, mp *managedPi, promp
 	if change != nil {
 		mp.transition.CompareAndSwap(change, nil)
 	}
-	b.srv.appendSubmittedPromptRow(rec, mp.session, optimisticMessageID, prompt)
+	if !sdk.IsReviewPrompt(prompt) {
+		b.srv.appendSubmittedPromptRow(rec, mp.session, optimisticMessageID, prompt)
+	}
 	select {
 	case result := <-doneCh:
+		if session, ok := mp.session.(*pi.Session); ok && batch != "" && result.err == nil {
+			text := strings.TrimSpace(result.text)
+			publish, err := b.recordInboxResult(batch, text, text != "" && text != "INBOX_OK")
+			if err == nil && publish {
+				err = session.Notify(ctx, text)
+				if err == nil && tg != nil && stream.sessionKey != "" {
+					err = tg.Reply(ctx, stream.replyCtx, text)
+				}
+			}
+			b.finishInbox(batch, err == nil)
+			result.err = err
+		}
 		// The collector vetoes an admitted prompt, so this turn's own admission goes first. Only a
 		// completed turn collects: a failed or canceled one leaves the change for the next one.
 		release()

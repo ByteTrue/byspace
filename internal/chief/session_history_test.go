@@ -45,6 +45,19 @@ func TestSessionHistoryTranscriptErrors(t *testing.T) {
 		})
 	}
 
+	t.Run("review drafts are separate from the user's words", func(t *testing.T) {
+		rows := header + strings.Join([]string{
+			`{"type":"message","id":"r","message":{"role":"user","content":"<byspace-system>\n[Internal review]\ntopic follow-up\n</byspace-system>"}}`,
+			`{"type":"message","id":"d","parentId":"r","message":{"role":"assistant","content":"topic draft"}}`,
+			`{"type":"message","id":"a","parentId":"d","message":{"role":"user","content":"topic INBOX_OK"}}`,
+			lookup,
+		}, "\n")
+		out, err := search(t, rows)
+		if err != nil || !strings.Contains(out, "topic INBOX_OK") || strings.Contains(out, "draft") || strings.Contains(out, "follow-up") {
+			t.Fatalf("wrong recall: %v, %s", err, out)
+		}
+	})
+
 	t.Run("unexpected parser failure", func(t *testing.T) {
 		const preload = `data:text/javascript,JSON.parse = () => { throw new TypeError("parser failure") }`
 		out, err := search(t, header, "--import", preload)

@@ -61,10 +61,25 @@ function transcript() {
   );
   if (end < 0) unavailable();
   const messages = [];
-  for (const { type, id, message } of entries.slice(0, end)) {
-    if (type !== "message" || !["user", "assistant"].includes(message.role)) continue;
+  const reviews = new Set();
+  for (const { type, id, parentId, message } of entries.slice(0, end)) {
+    if (type !== "message" || message.role !== "user") {
+      if (reviews.has(parentId)) {
+        reviews.add(id);
+        continue;
+      }
+      if (type !== "message" || message.role !== "assistant") continue;
+    }
     const { role, content } = message;
     const text = messageText(content);
+    if (
+      role === "user" &&
+      text.startsWith("<byspace-system>\n") &&
+      text.endsWith("\n</byspace-system>")
+    ) {
+      if (text.startsWith("<byspace-system>\n[Internal review]\n")) reviews.add(id);
+      continue;
+    }
     if (text) messages.push({ id, role, branch: active.has(id) ? "active" : "abandoned", text });
   }
   return messages;
