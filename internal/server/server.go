@@ -2669,9 +2669,17 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 	// directory: an agent working in a worktree that spawns a helper with cwd "packages/app" means
 	// that path inside the worktree. Falling back to os.Getwd() put the child in the daemon's own
 	// directory, which is almost never where the parent is.
-	parentCwd := s.parentAgentCwd(req.CallerAgentID)
-	if parentCwd != "" {
-		cwd = resolveChildCwd(parentCwd, cwd)
+	var reviewKey *string
+	caller := strings.TrimSpace(req.CallerAgentID)
+	if parentID := cmp.Or(caller, strings.TrimSpace(req.Labels[ParentAgentIDLabel])); parentID != "" {
+		if parent := s.findAgentRecord(parentID); parent != nil {
+			if dir := strings.TrimSpace(parent.Cwd); caller != "" && dir != "" {
+				cwd = resolveChildCwd(dir, cwd)
+			}
+			if agentlabels.IsChiefSession(parent.Labels) {
+				reviewKey = s.chief.reviewDestination(*parent)
+			}
+		}
 	}
 
 	if err := s.prepareAgentLaunch(ctx, &req.Config, req.AgentProfile, req.LaunchSelection, cwd, req.WorkspaceID, req.CallerAgentID); err != nil {
@@ -2815,8 +2823,7 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 		delete(agentLabels, ParentAgentIDLabel)
 	}
 	var callerPtr *string
-	if strings.TrimSpace(req.CallerAgentID) != "" {
-		caller := strings.TrimSpace(req.CallerAgentID)
+	if caller != "" {
 		callerPtr = &caller
 		// The parent relationship is carried in a label, not only in the field: the client groups a
 		// child under its parent by reading `byspace.parent-agent-id`, so a child created without it
@@ -2847,6 +2854,7 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 		LastStatus:     "idle",
 		LastModeID:     resolvedMode,
 		ParentAgentID:  callerPtr,
+		ChiefReviewKey: reviewKey,
 		Config: &store.AgentConfig{
 			Model:            req.Config.Model,
 			ThinkingOptionID: req.Config.ThinkingOptionID,
@@ -6085,19 +6093,6 @@ func renderAttachment(att promptAttachment, fallbackName string) string {
 		return fmt.Sprintf("[Attached file: %s (%s) at %s]", fallbackName, att.MimeType, att.Path)
 	}
 	return ""
-}
-
-// parentAgentCwd returns the directory of the caller agent, or "" when there is none.
-func (s *Server) parentAgentCwd(callerAgentID string) string {
-	id := strings.TrimSpace(callerAgentID)
-	if id == "" {
-		return ""
-	}
-	record, err := s.store.GetAgent(id)
-	if err != nil || record == nil {
-		return ""
-	}
-	return strings.TrimSpace(record.Cwd)
 }
 
 // resolveChildCwd resolves a requested directory against the parent's.

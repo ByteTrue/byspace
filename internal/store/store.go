@@ -107,6 +107,7 @@ const OpenAgentTabLabelPrefix = "byspace.open-agent-tab."
 
 func (r *AgentRecord) Detach() {
 	r.ParentAgentID = nil
+	r.ChiefReviewKey = nil
 	delete(r.Labels, agentlabels.ChiefFollowAgentIDLabel)
 	for label := range r.Labels {
 		if label == ParentAgentIDLabel || strings.HasPrefix(label, OpenAgentTabLabelPrefix) {
@@ -122,6 +123,7 @@ type AgentRecord struct {
 	Cwd                string                  `json:"cwd"`
 	WorkspaceID        string                  `json:"workspaceId,omitempty"`
 	ParentAgentID      *string                 `json:"parentAgentId,omitempty"`
+	ChiefReviewKey     *string                 `json:"chiefReviewKey,omitempty"` // empty means Web only
 	CreatedAt          string                  `json:"createdAt"`
 	UpdatedAt          string                  `json:"updatedAt"`
 	LastActivityAt     string                  `json:"lastActivityAt,omitempty"`
@@ -153,7 +155,12 @@ type Store struct {
 	inboxRevision uint64
 	// A delayed provider write can carry the parent it read before Detach.
 	// Only snapshots held by this daemon can predate that durable update.
-	detached map[string]string // worker ID to explicitly re-adopted Chief ID, if any
+	detached map[string]chiefAdoption
+}
+
+type chiefAdoption struct {
+	id        string
+	reviewKey *string
 }
 
 const (
@@ -993,14 +1000,15 @@ func (s *Store) GetAgent(agentID string) (*AgentRecord, error) {
 func (s *Store) UpsertAgent(record AgentRecord) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if chiefID, detached := s.detached[record.ID]; detached {
+	if adoption, detached := s.detached[record.ID]; detached {
 		record = record.Clone()
 		record.Detach()
-		if chiefID != "" {
+		if adoption.id != "" {
+			record.ChiefReviewKey = adoption.reviewKey
 			if record.Labels == nil {
 				record.Labels = make(map[string]string)
 			}
-			record.Labels[agentlabels.ChiefFollowAgentIDLabel] = chiefID
+			record.Labels[agentlabels.ChiefFollowAgentIDLabel] = adoption.id
 		}
 	}
 	return s.upsertAgentLocked(record)
@@ -1046,9 +1054,9 @@ func (s *Store) UpdateAgent(agentID string, mutate func(rec *AgentRecord) bool) 
 			_, detached := s.detached[rec.ID]
 			if detached || (wasFollowed && rec.ParentAgentID == nil && rec.Labels[ParentAgentIDLabel] == "" && chiefID == "") {
 				if s.detached == nil {
-					s.detached = make(map[string]string)
+					s.detached = make(map[string]chiefAdoption)
 				}
-				s.detached[rec.ID] = chiefID
+				s.detached[rec.ID] = chiefAdoption{chiefID, cloneStringPtr(rec.ChiefReviewKey)}
 			}
 			return &rec, true, nil
 		}

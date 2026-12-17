@@ -508,10 +508,28 @@ func chiefTelegramKey(rec store.AgentRecord, cfg chief.TelegramConfig) string {
 	if key != "" && key != "main" {
 		return key
 	}
+	return defaultChiefTelegramKey(cfg)
+}
+
+func defaultChiefTelegramKey(cfg chief.TelegramConfig) string {
 	if cfg.DefaultSessionKey == "" && cfg.DefaultChatID != 0 {
 		return chief.MakeTelegramSessionKey(cfg.DefaultChatID, 0)
 	}
 	return cfg.DefaultSessionKey
+}
+
+// A turn can outlive its topic's binding to main. Work delegated during
+// that turn (including a review) inherits its original reply destination.
+func (b *chiefBridge) reviewDestination(rec store.AgentRecord) *string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var key string
+	if st := b.streams[rec.ID]; st != nil {
+		key = st.sessionKey
+	} else if b.cfg.Telegram.Enabled {
+		key = chiefTelegramKey(rec, b.cfg.Telegram)
+	}
+	return &key
 }
 
 func (b *chiefBridge) OnWebPromptSubmitted(rec store.AgentRecord, text string) {
@@ -868,7 +886,7 @@ func (b *chiefBridge) OnAgentTurnFailed(rec store.AgentRecord, errMsg string) {
 		default:
 		}
 	}
-	if tg != nil && !st.muteTelegram && errMsg != "" && !st.reviewInterrupted() {
+	if tg != nil && st.sessionKey != "" && !st.muteTelegram && errMsg != "" && !st.reviewInterrupted() {
 		_ = tg.Reply(context.Background(), st.replyCtx, "❌ Error: "+errMsg)
 	}
 }
@@ -1972,6 +1990,23 @@ func (b *chiefBridge) runAutomaticTurn(ctx context.Context, mp *managedPi, promp
 		sentTools:      make(map[string]bool),
 	}
 
+	optimisticMessageID := newMessageID()
+	var reviewKey *string
+	if batch != "" {
+		if stream.reviewInterrupted() {
+			return "", nil
+		}
+		var err error
+		prompt, reviewKey, err = b.claimInbox(rec.ID, batch)
+		if err != nil || prompt == "" {
+			return "", err
+		}
+		optimisticMessageID = batch
+		if _, ok := mp.session.(*pi.Session); ok {
+			prompt = sdk.FormatReviewPrompt(prompt)
+		}
+	}
+
 	b.mu.Lock()
 	if existing := b.streams[rec.ID]; existing != nil {
 		b.mu.Unlock()
@@ -1980,7 +2015,16 @@ func (b *chiefBridge) runAutomaticTurn(ctx context.Context, mp *managedPi, promp
 	cfg := b.cfg
 	tg := b.telegram
 	if !muteTelegram && tg != nil && cfg.Telegram.Enabled {
-		sk := chiefTelegramKey(rec, cfg.Telegram)
+		var sk string
+		switch {
+		case batch == "":
+			sk = chiefTelegramKey(rec, cfg.Telegram)
+		case reviewKey != nil:
+			sk = *reviewKey
+		default:
+			// An older association has no evidence of a particular Telegram topic.
+			sk = defaultChiefTelegramKey(cfg.Telegram)
+		}
 		if rc, err := chief.ReconstructTelegramReplyCtx(sk); err == nil {
 			stream.sessionKey = sk
 			stream.replyCtx = rc
@@ -1995,23 +2039,6 @@ func (b *chiefBridge) runAutomaticTurn(ctx context.Context, mp *managedPi, promp
 			delete(b.streams, rec.ID)
 		}
 		b.mu.Unlock()
-	}
-	optimisticMessageID := newMessageID()
-	if batch != "" {
-		if stream.reviewInterrupted() {
-			cleanup()
-			return "", nil
-		}
-		var err error
-		prompt, err = b.claimInbox(rec.ID, batch)
-		if err != nil || prompt == "" {
-			cleanup()
-			return "", err
-		}
-		optimisticMessageID = batch
-		if _, ok := mp.session.(*pi.Session); ok {
-			prompt = sdk.FormatReviewPrompt(prompt)
-		}
 	}
 	mp.session.SetNextOptimisticMessageID(optimisticMessageID)
 	if err := mp.session.Prompt(ctx, prompt, nil); err != nil {

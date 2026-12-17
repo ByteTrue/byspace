@@ -509,6 +509,7 @@ func (s *Server) handleUpdateAgent(ctx context.Context, sink frameSink, raw json
 	_ = json.Unmarshal(raw, &req)
 
 	patch := agentlabels.StripReserved(req.Labels)
+	var reviewKey *string
 	followID, adopting := req.Labels[agentlabels.ChiefFollowAgentIDLabel]
 	if adopting {
 		actor, err := s.verifiedChiefActor(sink, followID, true)
@@ -521,10 +522,16 @@ func (s *Server) handleUpdateAgent(ctx context.Context, sink frameSink, raw json
 			return
 		}
 		patch[agentlabels.ChiefFollowAgentIDLabel] = actor
+		reviewKey = s.chief.reviewDestination(*chief)
 	}
 	updatedRec, changed, err := s.store.UpdateAgent(req.AgentID, func(rec *store.AgentRecord) bool {
-		if adopting && (rec.ArchivedAt != nil || agentlabels.IsChiefSession(rec.Labels)) {
-			return false
+		if adopting {
+			if rec.ArchivedAt != nil || agentlabels.IsChiefSession(rec.Labels) {
+				return false
+			}
+			if chiefAssociationID(*rec) != followID || rec.ChiefReviewKey == nil {
+				rec.ChiefReviewKey = reviewKey
+			}
 		}
 		if req.Name != nil {
 			rec.Title = req.Name
