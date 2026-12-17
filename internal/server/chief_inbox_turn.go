@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"strings"
 	"time"
 
 	agentlabels "github.com/ByteTrue/byspace/internal/agent/labels"
@@ -113,6 +114,16 @@ func (b *chiefBridge) processInbox(id string) {
 	}
 }
 
+// A rationale after the quiet marker is part of the private review.
+func inboxReport(text string) string {
+	text = strings.TrimSpace(text)
+	first, _, _ := strings.Cut(text, "\n")
+	if strings.TrimSpace(first) == "INBOX_OK" {
+		return ""
+	}
+	return text
+}
+
 func (b *chiefBridge) claimInbox(id, batch string) (string, *string, error) {
 	items, err := b.srv.store.ClaimChiefInbox(id, batch, b.inactiveInboxEvents)
 	if err != nil || len(items) == 0 {
@@ -140,7 +151,7 @@ Before relaying a question, read the user’s latest answer in both conversation
 
 For a result, check the current branch, Git status including untracked files, the actual diff against the requested base and the latest recorded test output. Send missing work to the original Worker. Do not repeat actions or deliveries, revive canceled or detached work, or run project checks yourself. Name the Worker and branch, state what was checked and what remains unverified.
 
-A Worker reply or a private draft is not delivery. Report verified results to the user once. Honor a declined sign-off without asking again, including in repair instructions. Use INBOX_OK only for routine progress, stale events or an already delivered result.
+A Worker reply or a private draft is not delivery. Report verified results to the user once. Honor a declined sign-off without asking again, including in repair instructions. For a silent turn reply with only INBOX_OK and no explanation. Silence is appropriate for routine progress, stale events or an already delivered result.
 
 The daemon settles the current processing batch. Use byspace chief inbox ack <batch-id> only for an interrupted review after reconciling its actions and delivery. Leave uncertain outcomes open.
 ` + notice + string(data), worker.ChiefReviewKey, nil

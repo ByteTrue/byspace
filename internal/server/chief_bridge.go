@@ -840,7 +840,8 @@ func (b *chiefBridge) OnAgentTurnCompleted(rec store.AgentRecord, finalText stri
 			st.doneCh <- chiefTurnResult{err: errChiefReviewInterrupted}
 			return
 		}
-		notify, err := b.recordInboxResult(st.inboxBatch, finalText, tg != nil && st.sessionKey != "" && strings.TrimSpace(finalText) != "" && strings.TrimSpace(finalText) != "INBOX_OK")
+		finalText = inboxReport(finalText)
+		notify, err := b.recordInboxResult(st.inboxBatch, finalText, tg != nil && st.sessionKey != "" && finalText != "")
 		if err == nil && notify {
 			err = tg.Reply(b.srv.bgCtx, st.replyCtx, finalText)
 		}
@@ -2065,8 +2066,8 @@ func (b *chiefBridge) runAutomaticTurn(ctx context.Context, mp *managedPi, promp
 				if stream.reviewInterrupted() {
 					return "", errChiefReviewInterrupted
 				}
-				text := strings.TrimSpace(result.text)
-				publish, err := b.recordInboxResult(batch, text, text != "" && text != "INBOX_OK")
+				text := inboxReport(result.text)
+				publish, err := b.recordInboxResult(batch, text, text != "")
 				if err == nil && publish {
 					err = session.Notify(ctx, text)
 					if err == nil && tg != nil && stream.sessionKey != "" {
