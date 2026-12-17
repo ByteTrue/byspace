@@ -17,7 +17,7 @@ import (
 	"github.com/ByteTrue/byspace/internal/chief"
 )
 
-func TestChiefPiDailyDecisionsSurviveDreamAndRestore(t *testing.T) {
+func TestChiefPiJournalDecisionsSurviveDreamAndRestore(t *testing.T) {
 	b, m := newArchiveEndpoint(t)
 	ws := b.workspaceDir()
 	const edited = "Egret exhibition: review every Friday."
@@ -48,11 +48,49 @@ func TestChiefPiDailyDecisionsSurviveDreamAndRestore(t *testing.T) {
 	if err != nil || len(commits) != 1 {
 		t.Fatalf("Dream history: %v, %v", commits, err)
 	}
+	if _, err := os.Stat(filepath.Join(ws, "memory", "daily")); !os.IsNotExist(err) {
+		t.Fatalf("unexpected Daily after archive and Dream: %v", err)
+	}
+	if jobs := b.cronStore.List(); len(jobs) != 0 {
+		t.Fatalf("a decision became a scheduled reminder: %+v", jobs)
+	}
+	if err := b.srv.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// Undo must preserve work recorded since Dream, including pending mail.
+	const skill = ".agents/skills/egret/SKILL.md"
+	const instructions = "---\nname: egret\ndescription: Review the exhibition\n---\nInspect the lighting.\n"
+	writeRepoFile(t, ws, skill, instructions)
+	job := &chief.CronJob{Prompt: "Check the venue.", CronExpr: "0 9 * * 5", SessionKey: "telegram:1"}
+	if err := b.cronStore.Add(job); err != nil {
+		t.Fatal(err)
+	}
+	mail := inboxEvent{ChiefID: "main", AgentID: "worker", Kind: "message", MessageID: "venue"}
+	if added, err := b.srv.store.ReceiveChiefInbox(mail, ""); err != nil || !added {
+		t.Fatalf("save inbox item: %v, %v", added, err)
+	}
 	if _, err := chief.RevertDreamCommit(ws, commits[0].SHA); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := chief.EnsureWorkspace(ws); err != nil {
+	if items, err := b.srv.store.ListChiefInbox(nil); err != nil || len(items) != 1 || items[0].MessageID != mail.MessageID || items[0].State != "pending" {
+		t.Fatalf("inbox after restore: %+v, %v", items, err)
+	}
+	openChiefWorkspace(t, b.srv.homeDir)
+	if got := readChiefFile(t, ws, skill); got != instructions {
+		t.Fatalf("workspace skill after restore: %q", got)
+	}
+	crons, err := chief.NewCronStore(ws)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if jobs := crons.List(); len(jobs) != 1 || jobs[0].ID != job.ID || jobs[0].Prompt != job.Prompt || jobs[0].SessionKey != job.SessionKey {
+		t.Fatalf("reminders after restore: %+v", jobs)
+	}
+	if cursor, err := chief.ReadDreamCursor(ws); err != nil || cursor != 2 {
+		t.Fatalf("Dream progress after restore: %d, %v", cursor, err)
+	}
+	if got := readChiefContextRegion(t, ws); strings.Count(got, edited) != 1 || strings.Contains(got, "Venue: east hall.") || strings.Contains(got, change) {
+		t.Fatal("reopening did not load the restored standing rule")
 	}
 	if got := readChiefFile(t, ws, "memory/MEMORY.md"); got != edited {
 		t.Fatalf("restore lost the user's pre-Dream edit: %q", got)
@@ -61,11 +99,8 @@ func TestChiefPiDailyDecisionsSurviveDreamAndRestore(t *testing.T) {
 	if err != nil || len(entries) != 2 || entries[0].Content != original || entries[1].Content != change {
 		t.Fatalf("checkpoints: %v, %v", entries, err)
 	}
-	for _, entry := range entries {
-		day, _, _ := strings.Cut(entry.Timestamp, " ")
-		if notes := readChiefFile(t, ws, "memory/daily/"+day+".md"); strings.Count(notes, entry.Content) != 1 {
-			t.Fatalf("daily decisions after restore: %q", notes)
-		}
+	if _, err := os.Stat(filepath.Join(ws, "memory", "daily")); !os.IsNotExist(err) {
+		t.Fatalf("unexpected Daily after restore and restart: %v", err)
 	}
 }
 

@@ -1,6 +1,6 @@
 # Long-term Memory
 
-This index is automatically updated by BySpace Chief. Keep one entry per lasting conclusion. Leave one-time exceptions in the daily notes.
+This index is automatically updated by BySpace Chief. Keep one entry per lasting conclusion. One-time exceptions belong in the Journal (`memory/history.jsonl`), maintained by the Archiver.
 
 ## Facts
 
