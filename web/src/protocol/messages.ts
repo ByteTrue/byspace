@@ -6029,6 +6029,7 @@ export const ChiefInboxListResponseSchema = z.object({
         batchId: z.string().optional(),
         delivery: z.literal("unknown").optional(),
         invalidated: z.boolean().optional(),
+        priorDraftWithheld: z.boolean().optional(),
         resultDigest: z.string().optional(),
         earlier: z.number().optional(),
         turnId: z.string().optional(),

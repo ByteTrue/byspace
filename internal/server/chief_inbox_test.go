@@ -98,6 +98,24 @@ func nextInboxPrompt(t *testing.T, s *inboxSession) string {
 	}
 	return ""
 }
+func TestChiefInboxResumesWithUndeliveredDraft(t *testing.T) {
+	srv, target, worker, _ := inboxFixture(t)
+	deliveries := observeChiefDelivery(t, srv)
+	worker.event("completed", "original")
+	nextInboxPrompt(t, target)
+	target.event("started", "review")
+	worker.event("completed", "repair")
+	target.event("completed", "review")
+	prompt := nextInboxPrompt(t, target)
+	if len(deliveries) != 0 || !strings.Contains(prompt, `"priorDraftWithheld":true`) || !strings.Contains(prompt, "repair") {
+		t.Fatalf("expected no stale delivery and a fresh review with receipt evidence: %s", prompt)
+	}
+	target.event("completed", "final")
+	if len(deliveries) != 1 || len(inboxList(t, srv)) != 0 {
+		t.Fatal("expected one publication and no pending mail")
+	}
+}
+
 func TestChiefInboxHandlesNextBatchSeparately(t *testing.T) {
 	srv, chief, worker, _ := inboxFixture(t)
 	chief.event("started", "chat")

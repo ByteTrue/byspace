@@ -2,6 +2,7 @@ package server
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -39,6 +40,12 @@ func sandboxUserHome(t *testing.T) string {
 // skill the developer had uninstalled kept coming back after test runs. The real entry points call
 // AutoUpdateInstalledSkills explicitly; this pins both halves and the empty default.
 func TestSkillInstallRequiresAnExplicitSelection(t *testing.T) {
+	// Host provider probes can outlive the test and recreate the disposable home.
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", filepath.Dir(git))
 	userHome := sandboxUserHome(t)
 	srv, err := New(Options{HomeDir: filepath.Join(t.TempDir(), "home"), Version: "test"})
 	if err != nil {

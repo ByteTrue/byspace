@@ -16,21 +16,22 @@ import (
 // Keep source references outside the editable workspace. The source timeline remains
 // authoritative for message contents and the outcome of any tool use.
 type ChiefInboxEvent struct {
-	Invalidated  bool   `json:"invalidated,omitempty"`
-	Earlier      int    `json:"earlier,omitempty"`
-	ChiefID      string `json:"chiefId"`
-	AdoptionID   string `json:"adoptionId,omitempty"`
-	AgentID      string `json:"agentId"`
-	TurnID       string `json:"turnId,omitempty"`
-	RequestID    string `json:"requestId,omitempty"`
-	MessageID    string `json:"messageId,omitempty"`
-	Delivery     string `json:"delivery,omitempty"`
-	ResultDigest string `json:"resultDigest,omitempty"`
-	BatchID      string `json:"batchId,omitempty"`
-	EventID      string `json:"eventId"`
-	Kind         string `json:"kind"`
-	State        string `json:"state"`
-	At           string `json:"at"`
+	Invalidated        bool   `json:"invalidated,omitempty"`
+	PriorDraftWithheld bool   `json:"priorDraftWithheld,omitempty"`
+	Earlier            int    `json:"earlier,omitempty"`
+	ChiefID            string `json:"chiefId"`
+	AdoptionID         string `json:"adoptionId,omitempty"`
+	AgentID            string `json:"agentId"`
+	TurnID             string `json:"turnId,omitempty"`
+	RequestID          string `json:"requestId,omitempty"`
+	MessageID          string `json:"messageId,omitempty"`
+	Delivery           string `json:"delivery,omitempty"`
+	ResultDigest       string `json:"resultDigest,omitempty"`
+	BatchID            string `json:"batchId,omitempty"`
+	EventID            string `json:"eventId"`
+	Kind               string `json:"kind"`
+	State              string `json:"state"`
+	At                 string `json:"at"`
 }
 
 type inboxFile struct {
@@ -124,6 +125,7 @@ func (f *inboxFile) boundBacklog(source string) {
 			continue
 		}
 		f.Items[first].Earlier += item.Earlier + 1
+		f.Items[first].PriorDraftWithheld = f.Items[first].PriorDraftWithheld || item.PriorDraftWithheld
 		item.EventID = ""
 	}
 	f.Items = slices.DeleteFunc(f.Items, func(item ChiefInboxEvent) bool { return item.EventID == "" })
@@ -250,9 +252,16 @@ func (s *Store) RecordChiefInboxResult(batch, text string, notify bool, inactive
 		if source == "" {
 			return false
 		}
-		publish = notify && !slices.ContainsFunc(f.Items, func(item ChiefInboxEvent) bool {
-			return item.AgentID == source && item.State == "pending"
-		})
+		publish = notify
+		// The native session still contains the draft when a later result
+		// supersedes it. Carry the delivery fact, never the draft, to that review.
+		for i := len(f.Items) - 1; notify && i >= 0; i-- {
+			if f.Items[i].AgentID == source && f.Items[i].State == "pending" {
+				f.Items[i].PriorDraftWithheld = true
+				publish = false
+				break
+			}
+		}
 		digest := fmt.Sprintf("%x", sha256.Sum256([]byte(text)))
 		for i, item := range f.Items {
 			if item.BatchID != batch || item.State != "processing" {

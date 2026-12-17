@@ -34,6 +34,54 @@ func TestChiefInboxCorrectionDuringResultValidation(t *testing.T) {
 	}
 }
 
+func TestChiefInboxNextReviewKnowsDraftWasWithheld(t *testing.T) {
+	home := t.TempDir()
+	s := New(home)
+	receive := func(worker, turn string) {
+		t.Helper()
+		if added, err := s.ReceiveChiefInbox(ChiefInboxEvent{ChiefID: "main", AgentID: worker, Kind: "completed", TurnID: turn}, ""); err != nil || !added {
+			t.Fatalf("receive: %v %v", added, err)
+		}
+	}
+	receive("worker", "original")
+	if items, err := s.ClaimChiefInbox("main", "first", nil); err != nil || len(items) != 1 {
+		t.Fatalf("first claim: %+v %v", items, err)
+	}
+	receive("other", "independent")
+	receive("worker", "repair")
+	if publish, err := s.RecordChiefInboxResult("first", "private draft", true, nil); err != nil || publish {
+		t.Fatalf("superseded result: %v %v", publish, err)
+	}
+	if err := s.FinishChiefInbox("first", true); err != nil {
+		t.Fatal(err)
+	}
+	s = New(home)
+	if err := s.RecoverChiefInbox(); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		worker   string
+		withheld bool
+	}{{"other", false}, {"worker", true}} {
+		items, err := s.ClaimChiefInbox("main", tc.worker, nil)
+		if err != nil || len(items) != 1 || items[0].AgentID != tc.worker {
+			t.Fatalf("claim: %+v %v", items, err)
+		}
+		if items[0].PriorDraftWithheld != tc.withheld {
+			t.Fatalf("wrong delivery evidence: %+v", items[0])
+		}
+		if publish, err := s.RecordChiefInboxResult(tc.worker, "verified", true, nil); err != nil || !publish {
+			t.Fatalf("delivery: %v %v", publish, err)
+		}
+		if err := s.FinishChiefInbox(tc.worker, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if pending, err := s.ListChiefInbox(nil); err != nil || len(pending) != 0 {
+		t.Fatalf("pending: %v %v", pending, err)
+	}
+}
+
 func TestChiefInboxDeliveryReservationSurvivesReopen(t *testing.T) {
 	home := t.TempDir()
 	s := New(home)
