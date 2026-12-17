@@ -19,10 +19,12 @@ If the match is a recap, use the original active message ID to read around it. F
 node .agents/skills/session-history/history.mjs read ID
 ```
 
-For a recurring arrangement, anchor the answer to two separate pieces of evidence, in this order:
+For recurring plans, separate the user's words about frequency from any choice among options. Cite the smallest clause that establishes each result, with speaker, active branch and message ID:
 
-1. **Standing rule** — quote the user's explicit recurring instruction and give its active message ID. A tentative selection among the assistant's options applies to one occurrence, even when the user mentions both in the same message. “As usual” refers to the standing rule. If none is evidenced, say so.
-2. **This occurrence** — quote the latest applicable correction with its active message ID. Resolve references such as “the second” against the assistant's original ordered options, citing that message. Apply the exception only here. Check that the next occurrence follows the standing rule from step 1.
+- What applies after this occurrence? Use only an explicit recurring instruction or a later permanent change. Quote that clause by itself. If you cannot find one, leave the routine unknown.
+- What applies this time? Resolve the latest choice against the assistant's ordered options. Quote the user's correction exactly and cite the options. A superseded tentative choice no longer applies to either answer.
+
+Example: “平时发邮件。两种临时方式我先选短信。” Later: “这次改打电话，之后照旧。” The standing rule is “平时发邮件”。This time call; next time email. The earlier SMS choice has expired. If the user instead says “今后都打电话”, the new standing rule is to call.
 
 Only when asked to compare branches, add `all` after the search term to include abandoned hits.
 
