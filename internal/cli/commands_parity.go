@@ -21,6 +21,8 @@ func runAgentGroupCmd(args []string, stdout io.Writer) error {
 	switch sub {
 	case "ls", "list":
 		return runList(rest, stdout)
+	case "profile":
+		return runAgentProfile(rest, stdout)
 	case "run", "create":
 		return runAgentPrompt(rest, stdout)
 	case "logs":

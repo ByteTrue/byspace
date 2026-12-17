@@ -4,7 +4,11 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
+	"os"
+	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -83,5 +87,74 @@ func TestCodexSubagentTimelineReadsNativeChildWhenUserNotificationIsMissing(t *t
 	}
 	if len(entries) != 2 || entries[0].Item.Type != "user_message" || entries[0].Item.Text != "Child prompt" || entries[1].Item.Text != "Child answer" {
 		t.Fatalf("entries = %#v", entries)
+	}
+}
+
+func TestCodexListSessionsHelperProcess(t *testing.T) {
+	if os.Getenv("BYSPACE_CODEX_LIST_HELPER") != "1" {
+		t.Skip("helper process")
+	}
+	cwd := os.Getenv("BYSPACE_CODEX_LIST_CWD")
+	scanner := bufio.NewScanner(os.Stdin)
+	for scanner.Scan() {
+		var req map[string]any
+		if json.Unmarshal(scanner.Bytes(), &req) != nil {
+			continue
+		}
+		id, _ := req["id"].(float64)
+		method, _ := req["method"].(string)
+		switch method {
+		case "initialize":
+			fmt.Printf(`{"jsonrpc":"2.0","id":%d,"result":{"userAgent":"codex-test"}}`+"\n", int64(id))
+		case "thread/list":
+			resp := map[string]any{
+				"jsonrpc": "2.0",
+				"id":      int64(id),
+				"result": map[string]any{
+					"data": []any{
+						map[string]any{"id": "th_root", "cwd": cwd, "preview": "Root codex prompt", "source": "cli", "updatedAt": 1700000003},
+						map[string]any{"id": "th_sub_str", "cwd": cwd, "preview": "String subagent source", "source": "subagent", "updatedAt": 1700000002},
+						map[string]any{"id": "th_sub_obj", "cwd": cwd, "preview": "Nested subagent source", "source": map[string]any{"subagent": map[string]any{"thread_spawn": map[string]any{"parent_thread_id": "th_root"}}}, "updatedAt": 1700000001},
+						map[string]any{"id": "th_sub_parent", "cwd": cwd, "preview": "Parent thread id child", "parentThreadId": "th_root", "updatedAt": 1700000000},
+					},
+				},
+			}
+			b, _ := json.Marshal(resp)
+			fmt.Println(string(b))
+		}
+	}
+}
+
+func TestListCodexSessionsExcludesSubagentThreads(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmp := t.TempDir()
+	workDir := filepath.Join(tmp, "repo")
+	if err := os.MkdirAll(workDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	wrapper := filepath.Join(tmp, "fake-codex")
+	body := fmt.Sprintf("#!/bin/sh\nexec %q -test.run=^TestCodexListSessionsHelperProcess$\n", exe)
+	if runtime.GOOS == "windows" {
+		wrapper = filepath.Join(tmp, "fake-codex.cmd")
+		body = fmt.Sprintf("@\"%s\" -test.run=^TestCodexListSessionsHelperProcess$\r\n", exe)
+	}
+	if err := os.WriteFile(wrapper, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	env := append(os.Environ(),
+		"BYSPACE_CODEX_LIST_HELPER=1",
+		"BYSPACE_CODEX_LIST_CWD="+workDir,
+	)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	sessions, err := ListCodexSessions(ctx, wrapper, workDir, env, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sessions) != 1 || sessions[0].ProviderHandleID != "th_root" {
+		t.Fatalf("got %d sessions, want only th_root: %+v", len(sessions), sessions)
 	}
 }

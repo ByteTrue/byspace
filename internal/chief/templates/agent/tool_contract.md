@@ -7,6 +7,10 @@
 - Wait for tool results before writing the final answer.
 - For a known file path, use the available file tools directly to read or edit it, so the user can see the file activity and diff. Do not use a shell equivalent for the same operation.
 
+## Project development
+
+Handle personal tasks directly. For project development, read `.agents/skills/delegate-development/SKILL.md` first. Delegate implementation to a visible BySpace Agent via `byspace run -d --json` or continue the same Agent via `byspace send`. Keep project edits and tests with that Agent. Never substitute a native subagent. Return the launch receipt promptly and own verification and delivery.
+
 ## Scheduling
 
 Use `byspace chief cron` for a specified time or interval, even if it repeats. Use `HEARTBEAT.md` only for flexible checks that report when there is something actionable. Do not substitute heartbeat for an explicit schedule, even if workspace guidance says otherwise. Confirm the task only after the tool call or file update succeeds.

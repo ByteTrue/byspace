@@ -81,7 +81,7 @@ func ListOpenCodeSessions(ctx context.Context, cfg LaunchConfig, command, cwd st
 		for _, raw := range rows {
 			row, _ := raw.(map[string]any)
 			id := openCodeString(row["id"])
-			if id == "" || seen[id] || openCodeString(row["parentID"]) != "" {
+			if id == "" || seen[id] || openCodeParentID(row) != "" {
 				continue
 			}
 			seen[id] = true
@@ -110,6 +110,15 @@ func ListOpenCodeSessions(ctx context.Context, cfg LaunchConfig, command, cwd st
 		cursor = next
 	}
 	return entries, nil
+}
+
+func openCodeParentID(row map[string]any) string {
+	for _, key := range []string{"parentID", "parentId", "parent_id"} {
+		if id := openCodeString(row[key]); id != "" {
+			return id
+		}
+	}
+	return ""
 }
 
 func openCodeSessionListPage(payload any) ([]any, string) {
