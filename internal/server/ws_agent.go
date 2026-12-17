@@ -496,32 +496,45 @@ func (s *Server) handleUpdateAgent(ctx context.Context, sink frameSink, raw json
 	}
 	_ = json.Unmarshal(raw, &req)
 
-	updatedRec, _, err := s.store.UpdateAgent(req.AgentID, func(rec *store.AgentRecord) bool {
+	patch := agentlabels.StripReserved(req.Labels)
+	followID, adopting := req.Labels[agentlabels.ChiefFollowAgentIDLabel]
+	if adopting {
+		actor, err := s.verifiedChiefActor(sink, followID, true)
+		chief, readErr := s.store.GetAgent(actor)
+		if err != nil || actor != followID || readErr != nil || chief == nil || chief.ArchivedAt != nil || !agentlabels.IsChiefMainSession(chief.Labels) {
+			_ = sendSessionMsg(ctx, sink, "update_agent_response", map[string]any{
+				"requestId": req.RequestID, "agentId": req.AgentID, "accepted": false,
+				"error": "Only the authenticated main Chief can adopt an Agent",
+			})
+			return
+		}
+		patch[agentlabels.ChiefFollowAgentIDLabel] = actor
+	}
+	updatedRec, changed, err := s.store.UpdateAgent(req.AgentID, func(rec *store.AgentRecord) bool {
+		if adopting && (rec.ArchivedAt != nil || agentlabels.IsChiefSession(rec.Labels)) {
+			return false
+		}
 		if req.Name != nil {
 			rec.Title = req.Name
 			rec.ManualTitleSet = true
 		}
 		if req.Labels != nil {
-			rec.Labels = mergeLabelPatch(rec.Labels, agentlabels.StripReserved(req.Labels))
+			rec.Labels = mergeLabelPatch(rec.Labels, patch)
 		}
 		rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
 		return true
 	})
+	if err == nil && updatedRec == nil {
+		err = errors.New("Agent not found")
+	} else if err == nil && !changed {
+		err = errors.New("Cannot adopt a Chief session or an archived Agent")
+	}
 	if err != nil {
 		_ = sendSessionMsg(ctx, sink, "update_agent_response", map[string]any{
 			"requestId": req.RequestID,
 			"agentId":   req.AgentID,
 			"accepted":  false,
 			"error":     err.Error(),
-		})
-		return
-	}
-	if updatedRec == nil {
-		_ = sendSessionMsg(ctx, sink, "update_agent_response", map[string]any{
-			"requestId": req.RequestID,
-			"agentId":   req.AgentID,
-			"accepted":  false,
-			"error":     "Agent not found",
 		})
 		return
 	}

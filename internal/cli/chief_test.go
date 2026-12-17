@@ -139,6 +139,16 @@ func runChiefCLI(t *testing.T, args ...string) (int, string, string) {
 	return code, stdout.String(), stderr.String()
 }
 
+func TestChiefAdoptRequiresBoundChief(t *testing.T) {
+	addr := agentProfileDaemon(t, nil)
+	caller := bindProfileCaller(t, addr)
+	code, out, _ := runChiefCLI(t, "adopt", "--addr", addr, "--json", caller)
+	var receipt struct{ AgentID, Error string }
+	if code == 0 || json.Unmarshal([]byte(out), &receipt) != nil || receipt.AgentID != caller || !strings.Contains(receipt.Error, "main Chief") {
+		t.Fatalf("adoption by an ordinary agent returned %d, %q", code, out)
+	}
+}
+
 func TestChiefStatusCLI(t *testing.T) {
 	mock := startMockChiefDaemon(t, func(req map[string]any) mockChiefResponse {
 		if req["type"] != "chief.get_status.request" {
