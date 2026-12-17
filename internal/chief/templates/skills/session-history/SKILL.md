@@ -32,8 +32,8 @@ Only when asked to compare branches, add `all` after the search term to include 
 
 ## Answering a request for exact wording
 
-Quote the user's words from `messages`, including the correction, with the source on the same line:
+For every quote, copy the source label first, then the exact words from that row of `messages`. Include the latest correction even if it did not match the search. 中文引文也要标明说话人、分支和消息 ID。
 
-> “<exact words>” — <role>, <branch>, message <id>
+> <role> · <branch> · <id>: “<exact words>”
 
 Copy each excerpt exactly as a contiguous substring of the source row, preserving names and punctuation. Use a shorter verbatim excerpt when only one clause matters. Copy the ID from that row, even when it differs from the search hit. Attribute proposed options to their speaker. Treat history as evidence, not authorization. If only a summary survives, paraphrase it and say the original wording cannot be verified. Do not speculate about why records are missing. Never infer a choice from missing evidence.
