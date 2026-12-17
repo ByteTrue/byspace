@@ -14,6 +14,22 @@ func TestSemanticPermissions(t *testing.T) {
 	}
 }
 
+func TestAgentProfileDiscoveryRequiresLaunchOrConfigAccess(t *testing.T) {
+	for _, tc := range []struct {
+		permission string
+		allow      bool
+	}{
+		{"workspace.read", false},
+		{"workspace.write", true},
+		{"daemon.read", true},
+	} {
+		a := New([]string{tc.permission})
+		if a.AllowsInbound("agent.profile.list.request") != tc.allow || a.AllowsOutbound("agent.profile.list.response") != tc.allow {
+			t.Errorf("profile discovery with %s: want access %t", tc.permission, tc.allow)
+		}
+	}
+}
+
 // The owner holds everything, which is what keeps a local connection working unchanged.
 func TestOwnerAllowsEverything(t *testing.T) {
 	owner := NewOwner()

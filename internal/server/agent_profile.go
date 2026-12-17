@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-// AgentProfileSummary is the allowlist visible to workspace readers. Only the daemon
+// AgentProfileSummary is the launch summary visible to Agent creators and configuration readers. Only the daemon
 // needs the creation-only system prompt to start a worker.
 type AgentProfileSummary struct {
 	ID               string         `json:"id"`
