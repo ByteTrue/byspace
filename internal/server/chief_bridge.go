@@ -91,10 +91,11 @@ type chiefTelegramStream struct {
 	sentTools      map[string]bool
 	suppressOutput bool
 	muteTelegram   bool
+	inboxBatch     string
+	preempt        <-chan struct{}
 	// automatic marks a turn runChiefTurn owns, as opposed to a web prompt mirrored to Telegram.
-	inboxBatch string
-	automatic  bool
-	doneCh     chan chiefTurnResult
+	automatic bool
+	doneCh    chan chiefTurnResult
 }
 
 func newChiefBridge(srv *Server) *chiefBridge {
@@ -776,6 +777,15 @@ func (b *chiefBridge) flushTelegramPreview(tg chiefTelegram, st *chiefTelegramSt
 	}
 }
 
+func (st *chiefTelegramStream) reviewInterrupted() bool {
+	select {
+	case <-st.preempt:
+		return true
+	default:
+		return false
+	}
+}
+
 func (b *chiefBridge) OnAgentTurnCompleted(rec store.AgentRecord, finalText string) {
 	b.noteActivity(rec.ID)
 	b.mu.Lock()
@@ -807,6 +817,10 @@ func (b *chiefBridge) OnAgentTurnCompleted(rec store.AgentRecord, finalText stri
 				st.doneCh <- chiefTurnResult{text: session.ReviewText()}
 				return
 			}
+		}
+		if st.reviewInterrupted() {
+			st.doneCh <- chiefTurnResult{err: errChiefReviewInterrupted}
+			return
 		}
 		notify, err := b.recordInboxResult(st.inboxBatch, finalText, tg != nil && st.sessionKey != "" && strings.TrimSpace(finalText) != "" && strings.TrimSpace(finalText) != "INBOX_OK")
 		if err == nil && notify {
@@ -854,7 +868,7 @@ func (b *chiefBridge) OnAgentTurnFailed(rec store.AgentRecord, errMsg string) {
 		default:
 		}
 	}
-	if tg != nil && !st.muteTelegram && errMsg != "" {
+	if tg != nil && !st.muteTelegram && errMsg != "" && !st.reviewInterrupted() {
 		_ = tg.Reply(context.Background(), st.replyCtx, "❌ Error: "+errMsg)
 	}
 }
@@ -914,6 +928,10 @@ func (b *chiefBridge) handleTelegramText(p chiefCommandPlatform, msg *chief.Tele
 		return
 	}
 	defer b.srv.releasePromptAdmission(mp)
+	if err := b.srv.yieldChiefReview(b.srv.bgCtx, mp); err != nil {
+		_ = p.Reply(context.Background(), msg.ReplyCtx, "❌ Prompt failed: "+err.Error())
+		return
+	}
 
 	// Prepare attachments & images
 	var images []pi.ImageContent
@@ -953,18 +971,6 @@ func (b *chiefBridge) handleTelegramText(p chiefCommandPlatform, msg *chief.Tele
 	ctx := context.Background()
 	stopTyping := p.StartTyping(ctx, msg.ReplyCtx)
 	b.mu.Lock()
-	if st := b.streams[rec.ID]; st != nil && st.inboxBatch != "" {
-		b.mu.Unlock()
-		defer stopTyping()
-		if turn, _ := mp.session.ActiveTurn(); turn == "" {
-			_ = p.Reply(ctx, msg.ReplyCtx, "Chief is starting a review. Please retry.")
-			return
-		}
-		if err := mp.session.Steer(ctx, promptText, images); err != nil {
-			_ = p.Reply(ctx, msg.ReplyCtx, "❌ Prompt failed: "+err.Error())
-		}
-		return
-	}
 	cfg := b.cfg
 	b.streams[rec.ID] = &chiefTelegramStream{
 		agentID:      rec.ID,
@@ -1882,6 +1888,36 @@ func (b *chiefBridge) runChiefTurn(ctx context.Context, mp *managedPi, prompt st
 	return b.runAutomaticTurn(ctx, mp, prompt, muteTelegram, "")
 }
 
+var errChiefReviewInterrupted = errors.New("Chief review interrupted by user message")
+
+type chiefReview struct {
+	preempt chan struct{}
+	settled chan struct{}
+}
+
+// Hold the user's prompt admission until the review owner has consumed its
+// terminal event. Provider idle alone can still leave a reply in flight.
+func (s *Server) yieldChiefReview(ctx context.Context, mp *managedPi) error {
+	s.mu.Lock()
+	review := mp.review
+	if review == nil {
+		s.mu.Unlock()
+		return nil
+	}
+	select {
+	case <-review.preempt:
+	default:
+		close(review.preempt)
+	}
+	s.mu.Unlock()
+	select {
+	case <-review.settled:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
 func (b *chiefBridge) runAutomaticTurn(ctx context.Context, mp *managedPi, prompt string, muteTelegram bool, batch string) (string, error) {
 	rec := mp.recordSnapshot()
 	b.noteActivity(rec.ID)
@@ -1899,19 +1935,31 @@ func (b *chiefBridge) runAutomaticTurn(ctx context.Context, mp *managedPi, promp
 	}
 	defer release()
 	var change *turnTransition
+	var preempt chan struct{}
 	if batch != "" {
 		change = new(turnTransition)
-		if !mp.transition.CompareAndSwap(nil, change) {
-			return "", nil
-		}
-		defer mp.transition.CompareAndSwap(change, nil)
+		preempt = make(chan struct{})
+		settled := make(chan struct{})
 		b.srv.mu.Lock()
 		available := b.srv.agents[rec.ID] == mp && mp.admittedPrompts == 1 && mp.settlingTurns == 0 && !mp.closing.Load() && (mp.turnSeq == 0 || mp.recordSnapshot().LastStatus != "running")
+		if !available || !mp.transition.CompareAndSwap(nil, change) {
+			b.srv.mu.Unlock()
+			return "", nil
+		}
+		mp.review = &chiefReview{preempt: preempt, settled: settled}
 		b.srv.mu.Unlock()
-		if active, _ := mp.session.ActiveTurn(); !available || active != "" || mp.session.Status() == "running" || len(mp.session.PendingPermissions()) > 0 {
+		defer func() {
+			mp.transition.CompareAndSwap(change, nil)
+			b.srv.mu.Lock()
+			mp.review = nil
+			close(settled)
+			b.srv.mu.Unlock()
+		}()
+		if active, _ := mp.session.ActiveTurn(); active != "" || mp.session.Status() == "running" || len(mp.session.PendingPermissions()) > 0 {
 			return "", nil
 		}
 	}
+
 	doneCh := make(chan chiefTurnResult, 1)
 	stream := &chiefTelegramStream{
 		agentID:        rec.ID,
@@ -1919,6 +1967,7 @@ func (b *chiefBridge) runAutomaticTurn(ctx context.Context, mp *managedPi, promp
 		muteTelegram:   muteTelegram,
 		automatic:      true,
 		inboxBatch:     batch,
+		preempt:        preempt,
 		doneCh:         doneCh,
 		sentTools:      make(map[string]bool),
 	}
@@ -1949,6 +1998,10 @@ func (b *chiefBridge) runAutomaticTurn(ctx context.Context, mp *managedPi, promp
 	}
 	optimisticMessageID := newMessageID()
 	if batch != "" {
+		if stream.reviewInterrupted() {
+			cleanup()
+			return "", nil
+		}
 		var err error
 		prompt, err = b.claimInbox(rec.ID, batch)
 		if err != nil || prompt == "" {
@@ -1971,31 +2024,41 @@ func (b *chiefBridge) runAutomaticTurn(ctx context.Context, mp *managedPi, promp
 	if !sdk.IsReviewPrompt(prompt) {
 		b.srv.appendSubmittedPromptRow(rec, mp.session, optimisticMessageID, prompt)
 	}
-	select {
-	case result := <-doneCh:
-		if session, ok := mp.session.(*pi.Session); ok && batch != "" && result.err == nil {
-			text := strings.TrimSpace(result.text)
-			publish, err := b.recordInboxResult(batch, text, text != "" && text != "INBOX_OK")
-			if err == nil && publish {
-				err = session.Notify(ctx, text)
-				if err == nil && tg != nil && stream.sessionKey != "" {
-					err = tg.Reply(ctx, stream.replyCtx, text)
-				}
+	for {
+		select {
+		case <-preempt:
+			preempt = nil
+			if err := mp.interruptTurn(ctx); err != nil {
+				slog.Warn("chief inbox: interrupt review", "err", err)
 			}
-			b.finishInbox(batch, err == nil)
-			result.err = err
+		case result := <-doneCh:
+			if session, ok := mp.session.(*pi.Session); ok && batch != "" && result.err == nil {
+				if stream.reviewInterrupted() {
+					return "", errChiefReviewInterrupted
+				}
+				text := strings.TrimSpace(result.text)
+				publish, err := b.recordInboxResult(batch, text, text != "" && text != "INBOX_OK")
+				if err == nil && publish {
+					err = session.Notify(ctx, text)
+					if err == nil && tg != nil && stream.sessionKey != "" {
+						err = tg.Reply(ctx, stream.replyCtx, text)
+					}
+				}
+				b.finishInbox(batch, err == nil)
+				result.err = err
+			}
+			// The collector vetoes an admitted prompt, so this turn's own admission goes first. Only a
+			// completed turn collects: a failed or canceled one leaves the change for the next one.
+			release()
+			if result.err == nil {
+				b.collectChangedContextRuntime(rec)
+			}
+			return result.text, result.err
+		case <-ctx.Done():
+			cleanup()
+			_ = mp.session.Abort(context.Background())
+			return "", ctx.Err()
 		}
-		// The collector vetoes an admitted prompt, so this turn's own admission goes first. Only a
-		// completed turn collects: a failed or canceled one leaves the change for the next one.
-		release()
-		if result.err == nil {
-			b.collectChangedContextRuntime(rec)
-		}
-		return result.text, result.err
-	case <-ctx.Done():
-		cleanup()
-		_ = mp.session.Abort(context.Background())
-		return "", ctx.Err()
 	}
 }
 

@@ -111,7 +111,8 @@ type managedPi struct {
 	// admittedPrompts counts prompts the daemon has admitted and not yet handed off to the
 	// provider. While it is non-zero the runtime is not idle and must not be collected.
 	admittedPrompts int
-	settlingTurns   int // guarded by Server.mu until Chief has consumed the terminal event
+	settlingTurns   int          // guarded by Server.mu until Chief has consumed the terminal event
+	review          *chiefReview // guarded by Server.mu from inbox admission through delivery
 	// closing marks a session the daemon is closing on purpose. A provider reports process_exit from
 	// cmd.Wait even when the daemon is the one that killed it, so without this flag every deliberate
 	// close (restart, unload, archive, harness switch, shutdown) is indistinguishable from a crash.
@@ -3097,7 +3098,10 @@ func (s *Server) handleSendAgentMessage(ctx context.Context, sink frameSink, raw
 	defer s.releasePromptAdmission(mp)
 
 	wantSteer := strings.EqualFold(strings.TrimSpace(req.ActiveTurnBehavior), "steer")
-	change, err := s.beginTurnTransition(ctx, mp, wantSteer)
+	var change *turnTransition
+	if err = s.yieldChiefReview(ctx, mp); err == nil {
+		change, err = s.beginTurnTransition(ctx, mp, wantSteer)
+	}
 	if err != nil {
 		_ = sendSessionMsg(ctx, sink, "send_agent_message_response", map[string]any{
 			"requestId": req.RequestID,
