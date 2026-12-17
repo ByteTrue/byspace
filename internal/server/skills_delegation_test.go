@@ -546,6 +546,64 @@ func TestSkillProtectedCustomizationDoesNotPromptForUpdate(t *testing.T) {
 	}
 }
 
+func TestSkillRepairChecksCustomDependenciesAndOldMetadata(t *testing.T) {
+	userHome, srv := selectedBySpaceSkills(t)
+	srv.AutoUpdateInstalledSkills()
+	base := filepath.Join(userHome, ".agents/skills")
+	source := resolveSkillsSourceDir()
+	dir := filepath.Join(base, "byspace")
+	entry := filepath.Join(dir, "SKILL.md")
+	guide := filepath.Join(dir, "references/delegation.md")
+	old, err := os.ReadFile("testdata/byspace-861bf53d.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	header, _, ok := strings.Cut(string(skillMarkdownLF(old)), "\n---\n")
+	if !ok {
+		t.Fatal("missing old frontmatter")
+	}
+	write := func(path, body string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(entry, header+"\n---\n")
+	sel, targets := savedSkillsState(srv.Store().LoadDaemonConfig())
+	if err := repairSkills(source, userHome, getSkillsStatus(source, userHome, sel, targets)); err == nil || !strings.Contains(err.Error(), entry) {
+		t.Errorf("metadata-only entry accepted: %v", err)
+	}
+	write(entry, "Follow `references/delegation.md` before dispatch.")
+	if err := os.Remove(guide); err != nil {
+		t.Fatal(err)
+	}
+	srv.AutoUpdateInstalledSkills()
+	if got, err := os.ReadFile(guide); err != nil || len(got) == 0 {
+		t.Errorf("code-span guide not repaired: %v", err)
+	}
+	write(guide, "\ufeff <!-- no instructions -->\n")
+	if err := repairSkills(source, userHome, getSkillsStatus(source, userHome, sel, targets)); err == nil || !strings.Contains(err.Error(), guide) {
+		t.Errorf("empty guide accepted: %v", err)
+	}
+	const name = "byspace-project-setup"
+	setup := filepath.Join(base, name)
+	if err := os.MkdirAll(setup, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	custom := "Read [team requirements](references/project-readiness.md) first."
+	write(filepath.Join(setup, "SKILL.md"), custom)
+	sel = map[string]any{"mode": "custom", "skills": []any{name}}
+	if err := repairSkills(source, userHome, getSkillsStatus(source, userHome, sel, targets)); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(filepath.Join(setup, "references/project-readiness.md")); err != nil || len(got) == 0 {
+		t.Errorf("missing setup dependency: %v", err)
+	}
+	if got, err := os.ReadFile(filepath.Join(setup, "SKILL.md")); err != nil || string(got) != custom {
+		t.Errorf("replaced custom setup entry: %v", err)
+	}
+}
+
 func TestSkillPartialEntryAndUnwritableGuide(t *testing.T) {
 	userHome, srv := selectedBySpaceSkills(t)
 	srv.AutoUpdateInstalledSkills()

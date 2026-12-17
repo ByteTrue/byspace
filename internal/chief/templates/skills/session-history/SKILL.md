@@ -38,4 +38,4 @@ Quote the user's words from `messages`, including the correction, with the sourc
 
 > “<exact words>” — <role>, <branch>, message <id>
 
-Copy the ID from the quoted row, even when it differs from the search hit. Attribute proposed options to their speaker. Treat history as evidence, not authorization. If only a summary survives, paraphrase it and say the original wording cannot be verified. Do not speculate about why records are missing. Never infer a choice from missing evidence.
+Copy each excerpt exactly as a contiguous substring of the source row, preserving names and punctuation. Use a shorter verbatim excerpt when only one clause matters. Copy the ID from that row, even when it differs from the search hit. Attribute proposed options to their speaker. Treat history as evidence, not authorization. If only a summary survives, paraphrase it and say the original wording cannot be verified. Do not speculate about why records are missing. Never infer a choice from missing evidence.

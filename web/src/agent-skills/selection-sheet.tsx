@@ -143,7 +143,7 @@ export function SkillSelectionSheet({
           error instanceof DaemonRpcError && error.code === "skills_save_failed"
             ? error.detail.trim()
             : "";
-        setSaveError({ detail });
+        setSaveError({ detail: detail || t("settings.host.skills.retryConnection") });
       }
     })();
   }, [draft, draftTargets, onClose, onSave, t]);

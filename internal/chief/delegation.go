@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/ByteTrue/byspace/internal/server/skills"
 )
@@ -112,21 +111,12 @@ var (
 	delegationProjectScope  = regexp.MustCompile(`(?i)^\s+(?:in|from|at)\s+(?:(?:the|this|that|your)\s+)?(?:project|repo|repository|checkout|worktree)\b`)
 	delegationFileDirective = regexp.MustCompile(`(?i)(?:\b(?:read|follow|see|consult|open|use|check)|阅读|参阅|参考|查看|检查|打开|遵循)\s*$`)
 	delegationListJoin      = regexp.MustCompile(`(?i)^\s*(?:[,，、]\s*(?:and|or)?|and|or|和|或)\s*$`)
-	delegationComment       = regexp.MustCompile(`(?s)<!--.*?(?:-->|$)`)
 	// Match a whole inline link so a backticked label isn't a second file pointer.
 	delegationPointer = regexp.MustCompile("(?i)\\[[^]]*\\]\\(([^)]*)(?:\\)|$)|`([^`]+\\.md)`")
 )
 
 func hasDelegationInstructions(ws, body string) bool {
-	body = strings.TrimSpace(strings.TrimPrefix(body, "\ufeff"))
-	if strings.HasPrefix(body, "---\n") {
-		_, body, _ = strings.Cut(body, "\n---\n")
-		body = strings.TrimSpace(body)
-	}
-	if !utf8.ValidString(body) || strings.ContainsRune(body, 0) {
-		return false
-	}
-	body = delegationComment.ReplaceAllString(body, "")
+	body = skills.InstructionBody(body)
 	hasInstructions := false
 	for line := range strings.SplitSeq(body, "\n") {
 		line = strings.TrimSpace(line)
@@ -209,5 +199,5 @@ func delegationLinkExists(ws, body, target string) bool {
 		return false
 	}
 	data, err := root.ReadFile(path)
-	return err == nil && strings.TrimSpace(string(data)) != ""
+	return err == nil && skills.InstructionBody(string(data)) != ""
 }

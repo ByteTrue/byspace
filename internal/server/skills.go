@@ -12,9 +12,9 @@ import (
 	"regexp"
 	"sort"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/ByteTrue/byspace/internal/home"
+	"github.com/ByteTrue/byspace/internal/server/skills"
 )
 
 // Ported from packages/server/src/server/orchestration-skills/internal/operations.ts
@@ -572,14 +572,17 @@ func repairBySpaceSkill(sourceDir, targetDir, name string, write skillWriter, re
 		}
 		body := bytes.TrimSpace(skillMarkdownLF(installed))
 		bundle := bytes.TrimSpace(skillMarkdownLF(stock))
-		if !utf8.Valid(installed) || bytes.IndexByte(installed, 0) >= 0 || (len(body) < len(bundle) && bytes.HasPrefix(bundle, body)) {
+		if skills.InstructionBody(string(installed)) == "" || (len(body) < len(bundle) && bytes.HasPrefix(bundle, body)) {
 			return fmt.Errorf("unusable skill entry at %s; repair or move the file and retry", entry)
 		}
 		// The unavailable variant is written only to withdraw an existing stock link.
 		// Preserve that relationship so a restored custom guide can reconnect.
 		current = sameSkillMarkdown(installed, stock) || sameSkillMarkdown(installed, unavailable)
 		if !current && !previousSkillEntry(name, installed) {
-			if name == "byspace" && linkedDelegationGuide.Match(installed) {
+			if name != "byspace" {
+				return repairSkillFiles(source, dir, write)
+			}
+			if linkedDelegationGuide.Match(installed) || bytes.Contains(installed, []byte("`references/delegation.md`")) || bytes.Contains(installed, []byte("`./references/delegation.md`")) {
 				// We cannot withdraw a broken link from a user's entry.
 				return ensureSkillReference(source, dir, true, write)
 			}
@@ -661,7 +664,7 @@ func ensureSkillReference(source, dir string, linked bool, write skillWriter) er
 		return delegationConflict(ref)
 	}
 	installed, err := os.ReadFile(ref)
-	if err != nil || !utf8.Valid(installed) || bytes.IndexByte(installed, 0) >= 0 {
+	if err != nil || skills.InstructionBody(string(installed)) == "" {
 		return delegationConflict(ref)
 	}
 	// A partial copy of the bundled guide (even just its heading) is not

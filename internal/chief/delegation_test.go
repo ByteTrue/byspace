@@ -48,7 +48,7 @@ func TestChiefDelegationSkipsUnusableLegacy(t *testing.T) {
 func TestChiefDelegationSkipsBlankDependency(t *testing.T) {
 	ws := newDelegationWorkspace(t)
 	writeWorkspaceFile(t, ws, legacySkillPath, "Follow [our checklist](team.md).\n")
-	writeWorkspaceFile(t, ws, ".agents/skills/delegate-development/team.md", " \n\t")
+	writeWorkspaceFile(t, ws, ".agents/skills/delegate-development/team.md", "\ufeff \n<!-- placeholder -->\t")
 	if _, err := EnsureWorkspace(ws); err != nil {
 		t.Fatal(err)
 	}

@@ -61,7 +61,11 @@ export function useAgentSkills(serverId: string) {
       },
       onError: (error: Error) => {
         console.error(`[Agent skills: ${serverId}]`, error);
-        toast.show(message, { id, variant: "error", durationMs: null });
+        toast.show(`${message} ${t("settings.host.skills.retryConnection")}`, {
+          id,
+          variant: "error",
+          durationMs: null,
+        });
       },
     };
   };

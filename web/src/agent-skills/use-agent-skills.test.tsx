@@ -146,7 +146,11 @@ describe("host agent skills", () => {
     runtime.connections.set("remote", connection);
     const { result } = renderHook(() => useAgentSkills("remote"), { wrapper });
     await act(() => result.current.reconcile());
-    expect(await screen.findByText(i18n.t("settings.host.skills.updateFailed"))).toBeTruthy();
+    expect(
+      await screen.findByText(
+        `${i18n.t("settings.host.skills.updateFailed")} ${i18n.t("settings.host.skills.retryConnection")}`,
+      ),
+    ).toBeTruthy();
     expect(screen.queryByText(/sendRequest/)).toBeNull();
   });
 
@@ -244,9 +248,9 @@ describe("host agent skills", () => {
     await waitFor(() => expect(choose.hasAttribute("disabled")).toBe(false));
     fireEvent.click(choose);
     fireEvent.click(screen.getByTestId("skill-selection-save"));
-    expect((await screen.findByRole("alert")).textContent).toBe(
-      i18n.t("settings.host.skills.saveFailed"),
-    );
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain(i18n.t("settings.host.skills.saveFailed"));
+    expect(alert.textContent).toContain(i18n.t("settings.host.skills.retryConnection"));
     expect(screen.queryByText(/sendRequest/)).toBeNull();
     expect(screen.queryByText(i18n.t("settings.host.skills.saveSelectionFailed"))).toBeNull();
   });
