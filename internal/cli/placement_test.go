@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ByteTrue/byspace/internal/agent/sdk"
 	"github.com/ByteTrue/byspace/internal/server"
 )
 
@@ -51,6 +52,11 @@ func runPlacementProvider() int {
 		if req.Type == "prompt" {
 			fmt.Println(`{"type":"agent_start"}
 {"type":"turn_start"}`)
+			if sdk.IsSystemInjectedEnvelope(req.Message) {
+				// The test drives the next parent turn only after this notification has settled.
+				body, _ := json.Marshal("Received: " + strings.TrimPrefix(req.Message, sdk.SystemEnvelopeOpen+"\n"))
+				fmt.Printf(`{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":%s}]}}`+"\n", body)
+			}
 			switch req.Message {
 			case "implement limit":
 				if err := os.WriteFile("limit.go", []byte("package limits\n\nfunc allowed(n int) bool { return n < 10 }\n"), 0600); err != nil {

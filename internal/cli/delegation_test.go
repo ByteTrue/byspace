@@ -61,6 +61,7 @@ func TestOrdinaryAgentImplementsAndDelegatesReview(t *testing.T) {
 		t.Fatalf("review question: %s (%v)", out, err)
 	}
 	c.asParent(t, 0, "permit allow "+c.id+" "+info.PendingPermissions[0].ID+" inclusive-per-spec")
+	c.waitForParentNotification(t, 1)
 	c.asParent(t, 0, "wait --json --timeout 5000 "+c.id)
 	logs := c.asParent(t, 0, "logs --json --tail 20 "+c.id)
 	if !json.Valid([]byte(logs)) || !strings.Contains(logs, "excludes 10") {

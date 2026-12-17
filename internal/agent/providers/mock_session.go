@@ -786,9 +786,13 @@ func (s *MockSession) startTurn(ctx context.Context, message string) error {
 
 	go func() {
 		defer func() {
-			// A backstop for the paths that leave the turn standing (a cancelled sleep, an early return).
-			// completeTurn and Abort already cleared it; endTurn reports false and this only closes finished.
-			s.endTurn(turnID)
+			// A parked question or approval still owns the turn. Its answer or
+			// cancellation emits the terminal event after the script returns.
+			s.mu.Lock()
+			if len(s.pendingPermissions) == 0 {
+				s.endTurnLocked(turnID)
+			}
+			s.mu.Unlock()
 			close(finished)
 		}()
 		if directives.UserMessageDelayMs > 0 {

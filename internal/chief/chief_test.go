@@ -226,12 +226,14 @@ func TestEnsureWorkspaceUpgradesOnlyBundledSessionHistory(t *testing.T) {
 		custom := previous + "\nMy own example.\n"
 		check(t, custom, custom)
 	})
-	t.Run("previous bundle", func(t *testing.T) {
-		old := strings.ReplaceAll(readWorkspaceFile(t, "testdata", "session-history-2f10bd79.md"), "\r\n", "\n")
-		check(t, old, current)
-		check(t, strings.ReplaceAll(old, "\n", "\r\n"), current)
-		check(t, old+" ", old+" ")
-	})
+	for _, version := range []string{"2f10bd79", "679c75ff"} {
+		t.Run(version, func(t *testing.T) {
+			old := strings.ReplaceAll(readWorkspaceFile(t, "testdata", "session-history-"+version+".md"), "\r\n", "\n")
+			check(t, old, current)
+			check(t, strings.ReplaceAll(old, "\n", "\r\n"), current)
+			check(t, old+" ", old+" ")
+		})
+	}
 }
 
 func TestCronStoreLifecycle(t *testing.T) {
