@@ -1836,51 +1836,44 @@ func (s *Server) worktreesBaseDir() string {
 	return filepath.Join(s.homeDir, "worktrees")
 }
 
-// createWorktreeForIntent branches a worktree according to the client's intent.
-//
-// The three modes map onto workspace.ResolveWorktreeIntent, which is the same resolver the
-// worktree RPCs use: one implementation, so a worktree created by creating an agent and one created
-// from the sidebar cannot diverge.
-func (s *Server) createWorktreeForIntent(ctx context.Context, repoRoot string, intent *struct {
+type agentWorktreeRequest struct {
 	Mode      string `json:"mode"`
 	NewBranch string `json:"newBranch"`
 	Base      string `json:"base"`
 	Branch    string `json:"branch"`
 	PrNumber  int    `json:"prNumber"`
-}) (string, error) {
+	Slug      string `json:"slug"`
+}
+
+func (s *Server) createWorktreeForIntent(ctx context.Context, repoRoot, slug string, intent *agentWorktreeRequest) (string, error) {
 	if strings.TrimSpace(repoRoot) == "" {
 		return "", fmt.Errorf("no directory to branch from")
 	}
-	slug := workspace.NormalizeWorktreeSlug(intent.NewBranch)
-	if slug == "" {
-		slug = workspace.NormalizeWorktreeSlug(intent.Branch)
-	}
-	if slug == "" {
-		slug = fmt.Sprintf("pr-%d", intent.PrNumber)
-	}
 
-	baseRef := strings.TrimSpace(intent.Base)
+	plan := workspace.WorktreeIntent{Kind: workspace.IntentBranchOff}
 	switch intent.Mode {
 	case "branch-off":
 		if strings.TrimSpace(intent.NewBranch) == "" {
 			return "", fmt.Errorf("branch-off needs a new branch name")
 		}
+		plan.BranchName = strings.TrimSpace(intent.NewBranch)
+		plan.BaseBranch = strings.TrimSpace(intent.Base)
 	case "checkout-branch":
 		if strings.TrimSpace(intent.Branch) == "" {
 			return "", fmt.Errorf("checkout-branch needs a branch")
 		}
-		// An existing branch is the base; the worktree is created on it rather than from it.
-		baseRef = intent.Branch
+		plan.Kind = workspace.IntentCheckoutBranch
+		plan.BranchName = strings.TrimSpace(intent.Branch)
 	case "checkout-pr":
 		if intent.PrNumber <= 0 {
 			return "", fmt.Errorf("checkout-pr needs a pull request number")
 		}
-		baseRef = fmt.Sprintf("refs/pull/%d/head", intent.PrNumber)
+		plan.BaseBranch = fmt.Sprintf("refs/pull/%d/head", intent.PrNumber)
 	default:
 		return "", fmt.Errorf("unknown worktree mode %q", intent.Mode)
 	}
 
-	path, _, err := workspace.CreateWorktree(ctx, repoRoot, s.worktreesBaseDir(), slug, baseRef)
+	path, _, err := workspace.CreateWorktreeFromIntent(ctx, repoRoot, s.worktreesBaseDir(), plan, slug)
 	if err != nil {
 		return "", err
 	}

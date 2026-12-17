@@ -21,6 +21,9 @@ func TestMain(m *testing.M) {
 	// The entry point registers the daemon to start at login; the suite must never write the
 	// machine's login registration.
 	_ = os.Setenv(daemon.NoLoginRegistrationEnv, "1")
+	if os.Getenv("BYSPACE_PROVIDER_HELPER") == "placement" {
+		os.Exit(runPlacementProvider())
+	}
 	if os.Getenv("BYSPACE_PROVIDER_HELPER") == "acp-conformance" {
 		os.Exit(runCLIACPConformanceHelper())
 	}
