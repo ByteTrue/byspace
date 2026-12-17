@@ -97,8 +97,16 @@ completed. Check `state` on other exits. A timeout leaves work running. On reque
 check background tasks separately. Only an explicit request to end follow-up calls
 for `byspace detach --json ID`; this leaves the Agent in place.
 
-Before delivery compare the actual branch and changes, including untracked files,
-against the latest scope. Check commands, output and limitations for the latest
-revision. Return gaps to the implementer and verify again. Recheck newer messages,
+Before delivery, use the Worker's actual checkout and the requested base. Run
+these read-only commands separately, substituting the checkout path and base ref:
+
+```bash
+git -C "CHECKOUT" branch --show-current
+git -C "CHECKOUT" status --porcelain=v1 --untracked-files=all
+git -C "CHECKOUT" diff BASE --
+```
+
+Read untracked additions separately. If a combined command fails, retry each
+read on its own. Check the latest test command and output in the Worker logs. Return gaps to the implementer and verify again. Recheck newer messages,
 blockers and earlier deliveries. Report the Agent, branch, changes, evidence,
 limitations and remaining decisions once. Obtain separate authorization to merge or release.

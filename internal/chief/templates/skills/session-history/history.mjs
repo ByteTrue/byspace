@@ -119,8 +119,8 @@ const scopeCues = {
     /暂定|暂选|暂时|先选|先用|先按|暂且|\b(?:tentatively|provisionally|for now|initially)\b/iu,
   exceptionMentions:
     /本次|这次|这回|仅限|临时|照旧|恢复|\b(?:this time|just once|one[- ]off|as usual|back to normal)\b/iu,
-  recurrenceMentions:
-    /例行|每[个週周日天月年季]|常规|固定|通常|今后|以后|\b(?:every|usually|normally|regularly|recurring|daily|weekly|monthly|yearly|from now on)\b/iu,
+  routineEvidence:
+    /例行|每[週周日天月年季]|每个(?:星期|周|月|季度|工作日)|常规|固定|通常|\b(?:every|usually|normally|regularly|recurring|daily|weekly|monthly|yearly|from now on)\b/iu,
 };
 
 function collectScopeCues(evidence, id, text) {
@@ -148,7 +148,11 @@ function readPage(messages, value) {
   const page = [];
   const evidence = {};
   function result(next) {
-    return { messages: page, next, ...evidence };
+    // Keep the user's recurring terms apart from provisional choices. A phrase
+    // such as “as usual” points back to a rule; it does not establish one.
+    const { routineEvidence, ...other } = evidence;
+    if (!routineEvidence) return { messages: page, next, ...other };
+    return { messages: page, next, ...other, routineEvidence };
   }
   let remaining = 6000;
   const start = cursor === undefined ? Math.max(0, index - 2) : index;

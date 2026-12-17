@@ -19,16 +19,14 @@ If the match is a recap, use the original active message ID to read around it. F
 node .agents/skills/session-history/history.mjs read ID
 ```
 
-When a user changes a single occurrence, establish the normal rule before reading the alternatives. For a recurring decision answer in this order:
+For a temporary exception, report two distinct facts, with the user's evidence for each:
 
-1. **Normal rule and next occurrence.** Quote the specific user clause that establishes the routine, including its ID. Check later corrections for a lasting change. “Back to normal” restores that rule, even when none of the options matches it.
-2. **Current exception.** Cite the latest correction and resolve its choice against the assistant's ordered list. Discard superseded selections.
+1. **通常／下次 (normal practice):** Start by quoting the specific clause in `routineEvidence`. Check the surrounding messages for negation or a later permanent change. If the user says to resume normal practice, state that rule explicitly. Do not choose from a list of alternatives for this part.
+2. **本次 (this occurrence):** Quote the correction. Use the original ordered list only to resolve this choice. A superseded tentative choice is no longer in force.
 
-Example: a customer normally collects orders in person. Offered bike or van delivery, they tentatively choose bike, then say “Van for this order, then back to normal.” The next order is collected in person. Neither delivery option is the default.
+“照旧”恢复的是用户明确说过的惯例。先把惯例那一句单独摘出来，再看这次的候选项。两者可以完全不同。只有用户明确更改长期规则，才用新规则替换原来的惯例。
 
-中文回答先写「通常／下次：…」，引用用户明确规定惯例的短句，再写「本次：…」和更正原话。先前的暂选不等于惯例。若用户明确更改了长期规则，以下次生效的新规则为准。
-
-The optional `recurrenceMentions`, `tentativeMentions` and `exceptionMentions` are excerpts, not conclusions. Check full messages for negations and scope. If no rule is established, say so.
+The optional evidence lists are exact excerpts from short user messages, not decisions. Check the full exchange, including later corrections. If the routine is unknown, say so.
 
 Only when asked to compare branches, add `all` after the search term to include abandoned hits.
 

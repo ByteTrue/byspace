@@ -1,7 +1,6 @@
 package chief
 
 import (
-	"cmp"
 	"fmt"
 	"log/slog"
 	"os"
@@ -111,8 +110,6 @@ var (
 	delegationProjectScope  = regexp.MustCompile(`(?i)^\s+(?:in|from|at)\s+(?:(?:the|this|that|your)\s+)?(?:project|repo|repository|checkout|worktree)\b`)
 	delegationFileDirective = regexp.MustCompile(`(?i)(?:\b(?:read|follow|see|consult|open|use|check)|阅读|参阅|参考|查看|检查|打开|遵循)\s*$`)
 	delegationListJoin      = regexp.MustCompile(`(?i)^\s*(?:[,，、]\s*(?:and|or)?|and|or|和|或)\s*$`)
-	// Match a whole inline link so a backticked label isn't a second file pointer.
-	delegationPointer = regexp.MustCompile("(?i)\\[[^]]*\\]\\(([^)]*)(?:\\)|$)|`([^`]+\\.md)`")
 )
 
 func hasDelegationInstructions(ws, body string) bool {
@@ -135,12 +132,9 @@ func hasDelegationInstructions(ws, body string) bool {
 // filename in prose may belong to the project; require a file directive.
 func delegationPointersAvailable(ws, body, line string) bool {
 	inList := false
-	for _, match := range delegationPointer.FindAllStringSubmatch(line, -1) {
-		prefix, rest, _ := strings.Cut(line, match[0])
-		line = rest
-		name := match[2]
-		inList = name == "" || localDelegationFile(name, prefix, rest, inList)
-		if inList && !delegationLinkExists(ws, body, cmp.Or(match[1], name)) {
+	for _, ref := range skills.References(line) {
+		inList = !ref.Code || localDelegationFile(ref.Target, ref.Before, ref.After, inList)
+		if inList && !delegationLinkExists(ws, body, ref.Target) {
 			return false
 		}
 	}
@@ -174,9 +168,6 @@ func delegationHeading(body, fragment string) bool {
 
 // Resolve local Markdown links from SKILL.md without probing outside the workspace.
 func delegationLinkExists(ws, body, target string) bool {
-	// A quoted link title is not part of the local filename.
-	target, _, _ = strings.Cut(strings.TrimSpace(target), ` "`)
-	target = strings.Trim(target, "<>")
 	if fragment, ok := strings.CutPrefix(target, "#"); ok {
 		return delegationHeading(body, fragment)
 	}

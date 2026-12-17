@@ -604,6 +604,60 @@ func TestSkillRepairChecksCustomDependenciesAndOldMetadata(t *testing.T) {
 	}
 }
 
+func TestSkillRepairOnlyFollowsActualBundledTargets(t *testing.T) {
+	userHome, srv := selectedBySpaceSkills(t)
+	srv.AutoUpdateInstalledSkills()
+	base := filepath.Join(userHome, ".agents/skills")
+	dir := filepath.Join(base, "byspace")
+	ref := filepath.Join(dir, "references/delegation.md")
+	write := func(file, body string) {
+		t.Helper()
+		if err := os.WriteFile(file, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(dir, "SKILL.md"), "Follow [`references/delegation.md`](team.md).\n<!-- Read `references/delegation.md` -->")
+	write(filepath.Join(dir, "team.md"), "Ask the team first.")
+	if err := os.Remove(ref); err != nil {
+		t.Fatal(err)
+	}
+	srv.AutoUpdateInstalledSkills()
+	if _, err := os.Stat(ref); !os.IsNotExist(err) {
+		t.Errorf("installed an unrelated reference: %v", err)
+	}
+	setup := filepath.Join(base, "byspace-project-setup")
+	if err := os.MkdirAll(setup, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	entry := filepath.Join(setup, "SKILL.md")
+	refs := filepath.Join(setup, "references")
+	write(entry, "Ask our team for project setup.")
+	write(refs, "personal notes")
+	selection := map[string]any{"mode": "custom", "skills": []any{"byspace", "byspace-project-setup", "byspace-chief"}}
+	source := resolveSkillsSourceDir()
+	status := func() skillsStatus { return getSkillsStatus(source, userHome, selection, SkillTargetIDs) }
+	if err := applySkillsStatus(source, userHome, status()); err != nil {
+		t.Errorf("unrelated custom path blocked save: %v", err)
+	}
+	if err := os.Remove(refs); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(refs, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(entry, "Follow [the checklist](references/project-readiness.md).")
+	target := filepath.Join(refs, "project-readiness.md")
+	for _, body := range []string{"# Review\n", "<!-- placeholder -->", "\ufeff \n"} {
+		write(target, body)
+		if err := repairSkills(source, userHome, status()); err == nil || !strings.Contains(err.Error(), target) {
+			t.Errorf("unusable reference accepted: %q: %v", body, err)
+		}
+		if got, err := os.ReadFile(target); err != nil || string(got) != body {
+			t.Fatal("overwrote custom content")
+		}
+	}
+}
+
 func TestSkillPartialEntryAndUnwritableGuide(t *testing.T) {
 	userHome, srv := selectedBySpaceSkills(t)
 	srv.AutoUpdateInstalledSkills()

@@ -9,7 +9,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 
@@ -455,9 +454,27 @@ func resolveSkillsSourceDir() string {
 	return extractBundledSkills()
 }
 
+// Check from the skill root down, before inspecting a referenced file.
+func checkSkillParents(dir, rel string) error {
+	for part := range strings.SplitSeq(filepath.Dir(rel), string(filepath.Separator)) {
+		dir = filepath.Join(dir, part)
+		info, err := os.Lstat(dir)
+		if os.IsNotExist(err) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if !info.IsDir() {
+			return fmt.Errorf("expected a directory at %s; move the conflicting path and retry", dir)
+		}
+	}
+	return nil
+}
+
 // Restore missing bundled files without taking ownership of existing content.
 // Check each directory on the way down so a local link cannot redirect writes.
-func repairSkillFiles(source, dir string, write skillWriter) error {
+func repairSkillFiles(source, dir string, write skillWriter, targets map[string]bool) error {
 	return filepath.WalkDir(source, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -465,6 +482,14 @@ func repairSkillFiles(source, dir string, write skillWriter) error {
 		rel, err := filepath.Rel(source, path)
 		if err != nil || rel == "." || rel == "SKILL.md" {
 			return err
+		}
+		if targets != nil {
+			if d.IsDir() || !targets[filepath.ToSlash(rel)] {
+				return nil
+			}
+			if err := checkSkillParents(dir, rel); err != nil {
+				return err
+			}
 		}
 		target := filepath.Join(dir, rel)
 		info, err := os.Lstat(target)
@@ -474,6 +499,12 @@ func repairSkillFiles(source, dir string, write skillWriter) error {
 			}
 			if !d.IsDir() && !info.Mode().IsRegular() {
 				return fmt.Errorf("expected a regular file at %s; move the conflicting path and retry", target)
+			}
+			if !d.IsDir() && strings.HasSuffix(rel, ".md") {
+				content, err := os.ReadFile(target)
+				if err != nil || skills.InstructionBody(string(content)) == "" {
+					return fmt.Errorf("unusable skill reference at %s; repair or move the file and retry", target)
+				}
 			}
 			return nil
 		}
@@ -579,10 +610,11 @@ func repairBySpaceSkill(sourceDir, targetDir, name string, write skillWriter, re
 		// Preserve that relationship so a restored custom guide can reconnect.
 		current = sameSkillMarkdown(installed, stock) || sameSkillMarkdown(installed, unavailable)
 		if !current && !previousSkillEntry(name, installed) {
+			targets := skills.LocalTargets(skills.InstructionBody(string(installed)))
 			if name != "byspace" {
-				return repairSkillFiles(source, dir, write)
+				return repairSkillFiles(source, dir, write, targets)
 			}
-			if linkedDelegationGuide.Match(installed) || bytes.Contains(installed, []byte("`references/delegation.md`")) || bytes.Contains(installed, []byte("`./references/delegation.md`")) {
+			if targets["references/delegation.md"] {
 				// We cannot withdraw a broken link from a user's entry.
 				return ensureSkillReference(source, dir, true, write)
 			}
@@ -607,7 +639,7 @@ func repairBySpaceSkill(sourceDir, targetDir, name string, write skillWriter, re
 			}
 			stock = unavailable
 		}
-	} else if err := repairSkillFiles(source, dir, write); err != nil {
+	} else if err := repairSkillFiles(source, dir, write, nil); err != nil {
 		return err
 	}
 	if sameSkillMarkdown(installed, stock) {
@@ -615,10 +647,6 @@ func repairBySpaceSkill(sourceDir, targetDir, name string, write skillWriter, re
 	}
 	return write(entry, stock, installed, mode)
 }
-
-// Match the bundled relative Markdown target, including a current-directory
-// prefix, section fragment or optional link title. Never follow arbitrary URLs.
-var linkedDelegationGuide = regexp.MustCompile(`\(\s*<?(?:\./)*references/delegation\.md(?:#[^>\s)]*)?>?(?:\s+"[^"\n]*")?\s*\)`)
 
 // Derive the recoverable stock variant from the bundle, so the rest of the
 // skill stays available and local edits to this variant are protected too.

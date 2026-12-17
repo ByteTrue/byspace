@@ -110,7 +110,7 @@ describe("host agent skills", () => {
     const { result } = renderHook(() => useAgentSkills("remote"), { wrapper });
     await act(() => result.current.reconcile());
     const message = `${i18n.t("settings.host.skills.updateFailed")} ${detail}`;
-    expect(await screen.findByText(message)).toBeTruthy();
+    expect((await screen.findByText(message)).textContent).toBe(message);
 
     await act(() => result.current.reconcile());
     await waitFor(() => expect(result.current.status?.state).toBe("up-to-date"));
@@ -130,7 +130,7 @@ describe("host agent skills", () => {
     const { result } = renderHook(() => useAgentSkills("remote"), { wrapper });
     await act(() => result.current.uninstall());
     const message = `${i18n.t("settings.host.skills.uninstallFailed")} ${detail}`;
-    expect(await screen.findByText(message)).toBeTruthy();
+    expect((await screen.findByText(message)).textContent).toBe(message);
     await act(() => result.current.uninstall());
     await waitFor(() => expect(screen.queryByText(message)).toBeNull());
     expect(result.current.status?.installed).toEqual([]);
@@ -146,11 +146,8 @@ describe("host agent skills", () => {
     runtime.connections.set("remote", connection);
     const { result } = renderHook(() => useAgentSkills("remote"), { wrapper });
     await act(() => result.current.reconcile());
-    expect(
-      await screen.findByText(
-        `${i18n.t("settings.host.skills.updateFailed")} ${i18n.t("settings.host.skills.retryConnection")}`,
-      ),
-    ).toBeTruthy();
+    const feedback = `${i18n.t("settings.host.skills.updateFailed")} ${i18n.t("settings.host.skills.retryConnection")}`;
+    expect((await screen.findByText(feedback)).textContent).toBe(feedback);
     expect(screen.queryByText(/sendRequest/)).toBeNull();
   });
 
@@ -213,10 +210,9 @@ describe("host agent skills", () => {
     });
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain(detail);
-    expect(
-      screen.getByText(i18n.t("settings.host.skills.saveFailed"), { exact: true }),
-    ).toBeTruthy();
-    expect(screen.getByText(detail, { exact: true })).toBeTruthy();
+    const heading = i18n.t("settings.host.skills.saveFailed");
+    expect(screen.getByText(heading, { exact: true }).textContent).toBe(heading);
+    expect(screen.getByText(detail, { exact: true }).textContent).toBe(detail);
     expect(alert.textContent).not.toMatch(/requestType=|code=/);
     expect(screen.queryByText(i18n.t("settings.host.skills.saveSelectionFailed"))).toBeNull();
     const retry = await submit();
@@ -231,7 +227,9 @@ describe("host agent skills", () => {
       selection: retry.selection,
       confirmationRequired: null,
     });
-    expect(await screen.findByText(i18n.t("settings.host.skills.actions.installed"))).toBeTruthy();
+    expect(
+      (await screen.findByText(i18n.t("settings.host.skills.actions.installed"))).textContent,
+    ).toBe(i18n.t("settings.host.skills.actions.installed"));
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 

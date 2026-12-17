@@ -17,5 +17,12 @@ func InstructionBody(markdown string) string {
 	if strings.HasPrefix(body, "---\n") {
 		_, body, _ = strings.Cut(body, "\n---\n")
 	}
-	return strings.TrimSpace(comment.ReplaceAllString(body, ""))
+	body = strings.TrimSpace(comment.ReplaceAllString(body, ""))
+	for line := range strings.SplitSeq(body, "\n") {
+		line = strings.TrimSpace(line)
+		if line != "" && line != "---" && !strings.HasPrefix(line, "#") {
+			return body
+		}
+	}
+	return ""
 }
