@@ -2,7 +2,6 @@ package chief
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -142,12 +141,11 @@ func TestEnsureWorkspaceUpgradesOnlyBundledSessionHistory(t *testing.T) {
 	}
 	check(t, "My custom instructions", "My custom instructions")
 	t.Run("previous bundle", func(t *testing.T) {
-		// Read the 2f10bd79 blob without keeping another copy of the skill.
-		raw, err := exec.CommandContext(t.Context(), "git", "cat-file", "blob", "938f936a5b8d3191d8994f00cb5f0e4eea58cd99").Output()
+		raw, err := os.ReadFile("testdata/session-history-2f10bd79.md")
 		if err != nil {
-			t.Skipf("previous bundle unavailable in this checkout: %v", err)
+			t.Fatal(err)
 		}
-		old := string(raw)
+		old := strings.ReplaceAll(string(raw), "\r\n", "\n")
 		check(t, old, current)
 		check(t, strings.ReplaceAll(old, "\n", "\r\n"), current)
 		check(t, old+" ", old+" ")

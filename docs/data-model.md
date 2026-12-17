@@ -494,19 +494,28 @@ These small files are persisted under `$BYSPACE_HOME` for daemon identity and ru
 
 **Path:** `$BYSPACE_HOME/chief` (`store.HomeWorkspaceDirName`), or `chief.workspace` when set.
 
-The Chief agent's working directory and its memory. `chief.EnsureWorkspace` creates the missing
-files from bundled templates and never overwrites an existing one; the context region in `AGENTS.md`
-is regenerated from the files below.
+Chief runs in this directory. `chief.EnsureWorkspace` creates missing files from bundled templates,
+repairs obsolete ByChief commands and paths, and refreshes the [context region](adr/0004-chief-context-region-in-agents-md.md)
+in `AGENTS.md`.
+
+Bootstrap installs `history.mjs` when missing. To point existing workspaces at this helper, it
+upgrades only `.agents/skills/session-history/SKILL.md`, and only if the regular file matches the
+`2f10bd79` bundle byte for byte after converting CRLF to LF. It preserves all custom instructions,
+including edits as small as a trailing space.
 
 | Path                             | Written by           | Notes                                                                                            |
 | -------------------------------- | -------------------- | ------------------------------------------------------------------------------------------------ |
 | `AGENTS.md`                      | BySpace              | The region between the `BYCHIEF:CONTEXT` markers is generated; the rest is the user's.           |
+| `IDENTITY.md`                    | User, Chief session  | Chosen name and role override the default introduction in `SOUL.md`.                             |
 | `SOUL.md`                        | Chief session, Dream | Always in the context region when it has content.                                                |
 | `USER.md`                        | Chief session, Dream | In the context region unless it still equals the bundled template.                               |
+| `PROACTIVITY.md`                 | User, Chief session  | Outreach preferences and quiet hours. Editing this file does not schedule work.                  |
+| `TOOLS.md`                       | User, Chief session  | Verified local tool notes. Keep credentials out.                                                 |
 | `HEARTBEAT.md`                   | User, Chief session  | Heartbeat prompt file; never in the context region.                                              |
 | `memory/MEMORY.md`               | Chief session, Dream | Long-term memory; in the context region unless it still equals the template.                     |
 | `memory/wiki/`                   | Chief session, Dream | Reference pages; never in the context region.                                                    |
 | `memory/scratchpad.md`           | Chief session        | Session notes; never journalled, committed, or in the context region.                            |
+| `memory/daily/YYYY-MM-DD.md`     | Runtime, user        | Decisions by archive date. Read on demand. Dream preserves these notes.                          |
 | `memory/history.jsonl`           | Runtime only         | Journal of checkpoints; a session write is blocked.                                              |
 | `memory/.cursor`                 | Runtime only         | Cursor the next checkpoint takes.                                                                |
 | `memory/.dream_cursor`           | Runtime only         | Last cursor Dream processed; also tracked by the memory repository.                              |

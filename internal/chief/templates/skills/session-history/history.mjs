@@ -5,22 +5,56 @@ function unavailable() {
   process.exit(0);
 }
 
-function transcript() {
-  const { PI_SESSION_FILE, PI_SESSION_ID } = process.env;
-  if (!PI_SESSION_FILE || !PI_SESSION_ID) unavailable();
-  const [header, ...entries] = readFileSync(PI_SESSION_FILE, "utf8")
-    .trim()
-    .split(/\r?\n/)
-    .map((line) => JSON.parse(line));
-  if (header.type !== "session" || header.id !== PI_SESSION_ID || !entries.length) unavailable();
+function readRows(path) {
+  try {
+    return readFileSync(path, "utf8")
+      .trim()
+      .split(/\r?\n/)
+      .map((line) => JSON.parse(line));
+  } catch (error) {
+    if (error instanceof SyntaxError) unavailable();
+    const unreadable = ["ENOENT", "ENOTDIR", "EISDIR", "EACCES", "EPERM"];
+    if (error instanceof Error && unreadable.includes(error.code)) unavailable();
+    throw error;
+  }
+}
 
+function messageText(content) {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) unavailable();
+  let text = "";
+  for (const part of content) {
+    if (typeof part?.type !== "string") unavailable();
+    if (part.type !== "text") continue;
+    if (typeof part.text !== "string") unavailable();
+    text += part.text;
+  }
+  return text;
+}
+
+function activeBranch(entries) {
+  const byId = new Map();
+  for (const entry of entries) {
+    if (typeof entry?.id !== "string" || typeof entry.type !== "string") unavailable();
+    if (entry.type === "message" && typeof entry.message?.role !== "string") unavailable();
+    byId.set(entry.id, entry);
+  }
   // During a bash call the latest append is on the current path, even after /tree.
-  const byId = new Map(entries.map((entry) => [entry.id, entry]));
   const active = new Set();
   for (let entry = entries.at(-1); entry; entry = byId.get(entry.parentId)) {
     if (active.has(entry.id) || (entry.parentId && !byId.has(entry.parentId))) unavailable();
     active.add(entry.id);
   }
+  return active;
+}
+
+function transcript() {
+  const { PI_SESSION_FILE, PI_SESSION_ID } = process.env;
+  if (!PI_SESSION_FILE || !PI_SESSION_ID) unavailable();
+  const [header, ...entries] = readRows(PI_SESSION_FILE);
+  if (header?.type !== "session" || header.id !== PI_SESSION_ID || !entries.length) unavailable();
+
+  const active = activeBranch(entries);
   // Exclude the question driving this lookup and tools already called this turn.
   const end = entries.findLastIndex(
     (e) => active.has(e.id) && e.type === "message" && e.message.role === "user",
@@ -30,13 +64,7 @@ function transcript() {
   for (const { type, id, message } of entries.slice(0, end)) {
     if (type !== "message" || !["user", "assistant"].includes(message.role)) continue;
     const { role, content } = message;
-    const text =
-      typeof content === "string"
-        ? content
-        : content
-            .filter((part) => part.type === "text")
-            .map((part) => part.text)
-            .join("");
+    const text = messageText(content);
     if (text) messages.push({ id, role, branch: active.has(id) ? "active" : "abandoned", text });
   }
   return messages;
@@ -76,12 +104,7 @@ function readPage(messages, value) {
 }
 
 const [command, value, scope] = process.argv.slice(2);
-let messages;
-try {
-  messages = transcript();
-} catch {
-  unavailable();
-}
+const messages = transcript();
 const active = messages.filter((m) => m.branch === "active");
 if (command === "search" && value) {
   const source = scope === "all" ? messages : active;
