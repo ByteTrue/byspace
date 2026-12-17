@@ -37,7 +37,7 @@ func profileCLI(t *testing.T, args ...string) string {
 	t.Helper()
 	var out, stderr bytes.Buffer
 	if code := Main("test", args, &out, &stderr); code != 0 {
-		t.Fatalf("%v exited %d: %s", args, code, stderr.String())
+		t.Fatalf("byspace %v exited %d, stdout=%q stderr=%q", args, code, out.String(), stderr.String())
 	}
 	return strings.TrimSpace(out.String())
 }
@@ -71,6 +71,31 @@ func profileCLIError(t *testing.T, want string, args ...string) {
 	}
 }
 
+func checkCLIJSONError(t *testing.T, want string, args ...string) {
+	t.Helper()
+	var out, stderr bytes.Buffer
+	code := Main("test", args, &out, &stderr)
+	var result struct{ Error string }
+	if err := json.Unmarshal(out.Bytes(), &result); err != nil || code == 0 || stderr.Len() != 0 || !strings.Contains(result.Error, want) {
+		t.Fatalf("%v exited %d, stdout=%q stderr=%q, want one JSON error containing %q", args, code, out.String(), stderr.String(), want)
+	}
+}
+
+func TestRunJSONError(t *testing.T) {
+	addr := agentProfileDaemon(t, []any{})
+	checkCLIJSONError(t, "not found", "run", "--addr", addr, "-d", "--json", "--profile", "missing", "review")
+	checkCLIJSONError(t, "--provider", "agent", "create", "-d", "--json", "--provider=", "review")
+	profileCLIError(t, "--profile", "run", "-d", "--profile", "p1", "--provider", "mock", "--", "--json")
+	checkCLIJSONError(t, "--profile", "run", "-d", "--json", "--profile", "p1", "--provider", "mock", "review")
+}
+
+func TestAgentProfileJSONError(t *testing.T) {
+	checkCLIJSONError(t, "usage", "agent", "profile", "missing", "--json")
+	checkCLIJSONError(t, "usage", "agent", "profile", "--json")
+	checkCLIJSONError(t, "usage", "agent", "profile", "ls", "--json", "extra")
+	checkCLIJSONError(t, "usage", "agent", "profile", "show", "--json")
+}
+
 func TestAgentProfileShow(t *testing.T) {
 	addr := agentProfileDaemon(t, []any{map[string]any{"id": "p1", "name": "UI Work", "provider": "mock", "modeId": "approval-test", "thinkingOptionId": "high", "systemPrompt": "creation only"}, map[string]any{"id": "other", "name": "p1", "provider": "pi"}})
 	out := profileCLI(t, "agent", "profile", "show", "--addr", addr, "--json", "UI Work")
@@ -83,6 +108,7 @@ func TestAgentProfileShow(t *testing.T) {
 	}
 	for target, want := range map[string]string{"p1": "ambiguous", "UI": "not found"} {
 		profileCLIError(t, want, "agent", "profile", "show", "--addr", addr, target)
+		checkCLIJSONError(t, want, "agent", "profile", "show", "--addr", addr, "--json", target)
 	}
 
 }

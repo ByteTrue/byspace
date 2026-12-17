@@ -4,6 +4,7 @@ package cli
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -52,7 +53,7 @@ const usageText = `byspace — single-binary AI coding agent host, desktop & mob
                                   choose an Agent profile by unique ID or exact name, or set launch flags directly
   byspace run [--addr host:port] [--cwd <dir>] [--workspace <id>] [--model <m>] [--thinking <l>] [--wait] <prompt>
                                   use -d for the agent ID or -d --json for agentId, workspaceId and cwd
-  byspace run --cwd <repo> --new-workspace worktree --new-branch <name> [--base <ref>] [options] <prompt>
+  byspace run --cwd <repo> --new-workspace worktree [--new-branch <name>] [--base <ref>] [options] <prompt>
                                   launch in a new worktree (see run --help for checkout modes)
   byspace inspect [--json] [--message-id <id>] <agent-id>
                                   show current state, recent inputs, pending requests, background tasks and optional delivery receipt
@@ -175,9 +176,14 @@ func Main(version string, args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 		return 0
-	case "run":
-		if err := runAgentPrompt(rest, stdout); err != nil {
-			fmt.Fprintln(stderr, "byspace run:", err)
+	case "run", "agent":
+		if cmd == "run" {
+			rest = args // shorthand for agent run
+		}
+		if err := runAgentGroupCmd(rest, stdout); err != nil {
+			if !errors.Is(err, errJSONReported) {
+				fmt.Fprintf(stderr, "byspace %s: %v\n", cmd, err)
+			}
 			return 1
 		}
 		return 0
@@ -226,12 +232,6 @@ func Main(version string, args []string, stdout, stderr io.Writer) int {
 	case "pair":
 		if err := runPairCmd(version, rest, stdout); err != nil {
 			fmt.Fprintln(stderr, "byspace pair:", err)
-			return 1
-		}
-		return 0
-	case "agent":
-		if err := runAgentGroupCmd(rest, stdout); err != nil {
-			fmt.Fprintln(stderr, "byspace agent:", err)
 			return 1
 		}
 		return 0
@@ -512,7 +512,20 @@ func runList(args []string, stdout io.Writer) error {
 	return renderTable(stdout, []string{"ID", "PROVIDER", "STATUS", "TITLE", "CWD"}, rows)
 }
 
-func runAgentPrompt(args []string, stdout io.Writer) error {
+var errJSONReported = errors.New("command error already reported as JSON")
+
+func reportJSONError(stdout io.Writer, asJSON *bool, err *error) {
+	if !*asJSON || *err == nil {
+		return
+	}
+	if writeErr := json.NewEncoder(stdout).Encode(map[string]string{"error": (*err).Error()}); writeErr != nil {
+		*err = writeErr
+		return
+	}
+	*err = errJSONReported
+}
+
+func runAgentPrompt(args []string, stdout io.Writer) (err error) {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	addr := fs.String("addr", "", "daemon address (default "+defaultListenAddr()+")")
 	cwd := fs.String("cwd", "", "working directory")
@@ -522,7 +535,8 @@ func runAgentPrompt(args []string, stdout io.Writer) error {
 	// The node CLI spells "do not wait" as --detach / --background; --wait=false also works.
 	detach := fs.Bool("detach", false, "start the agent and return immediately (implies --wait=false)")
 	background := fs.Bool("background", false, "alias for --detach")
-	asJSON := fs.Bool("json", false, "with -d, print agentId, workspaceId and cwd as JSON")
+	asJSON := fs.Bool("json", false, "with -d, print agentId, workspaceId and cwd as JSON. Failures print an error object and exit nonzero")
+	defer reportJSONError(stdout, asJSON, &err)
 	fs.BoolVar(detach, "d", false, "alias for --detach / --background")
 	// The rest of the flags the node CLI accepts. Without them `byspace run` could only start an
 	// agent in the current directory with the default provider, so anything else needed the app.
@@ -546,10 +560,7 @@ func runAgentPrompt(args []string, stdout io.Writer) error {
 	baseBranch := fs.String("base", "", "base ref for branch-off (default: the current HEAD)")
 	branch := fs.String("branch", "", "existing branch (with --worktree-mode checkout-branch)")
 	prNumber := fs.Int("pr-number", 0, "change request number (with --worktree-mode checkout-pr)")
-	// --new-workspace is the node CLI's shorthand for "isolate this agent": local keeps the current
-	// directory, worktree branches one. Exposed here because it is how the node CLI documents the
-	// intent, while --worktree-mode spells out which branch.
-	newWorkspace := fs.String("new-workspace", "", "local | worktree (shorthand for the isolation mode)")
+	newWorkspace := fs.String("new-workspace", "", "local | worktree (worktree generates a branch name unless --new-branch is set)")
 	forge := fs.String("forge", "", "forge for a change-request checkout (default: detected)")
 	imagePaths := multiFlag{}
 	fs.Var(&imagePaths, "image", "image file to attach to the first message (repeatable)")
@@ -603,7 +614,8 @@ func runAgentPrompt(args []string, stdout io.Writer) error {
 	// Everything below validates flags before dialling. A typo in --worktree-mode or a non-image
 	// passed as --image has to fail with its own message, not "connection refused" because the
 	// daemon happened not to be running.
-	if *profile != "" && (*provider != "" || *model != "" || *mode != "" || *thinking != "" || *features != "") {
+	directSelection := *provider != "" || *model != "" || *mode != "" || *thinking != "" || *features != ""
+	if *profile != "" && directSelection {
 		return errors.New("--profile cannot be combined with --provider, --model, --mode, --thinking or --features")
 	}
 	cfg := map[string]any{}
@@ -650,7 +662,7 @@ func runAgentPrompt(args []string, stdout io.Writer) error {
 	}
 	if *profile != "" {
 		request["agentProfile"] = *profile
-	} else if *provider != "" || *model != "" || *mode != "" || *thinking != "" || *features != "" {
+	} else if directSelection {
 		request["validateSelection"] = true
 	}
 	// An agent running this command names itself as the caller, so the agent it starts is recorded
@@ -715,16 +727,13 @@ func runAgentPrompt(args []string, stdout io.Writer) error {
 		switch worktreeModeValue {
 		case "branch-off":
 			branchName := strings.TrimSpace(*newBranch)
-			if branchName == "" && strings.TrimSpace(*newWorkspace) == "worktree" {
-				// `--new-workspace worktree` alone means "isolate me"; the daemon names the branch
-				// from the prompt, which is what the app does. Omitting newBranch is how that is
-				// requested, so only an explicit --worktree-mode branch-off requires the name.
-				worktree["mode"] = "branch-off"
-			} else if branchName == "" {
-				return errors.New("--worktree-mode branch-off needs --new-branch")
-			} else {
-				worktree["newBranch"] = branchName
+			if branchName == "" {
+				if strings.TrimSpace(*newWorkspace) != "worktree" {
+					return errors.New("--worktree-mode branch-off needs --new-branch")
+				}
+				branchName = "wt-" + strings.ToLower(rand.Text()[:10])
 			}
+			worktree["newBranch"] = branchName
 			if strings.TrimSpace(*baseBranch) != "" {
 				worktree["base"] = strings.TrimSpace(*baseBranch)
 			}

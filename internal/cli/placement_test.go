@@ -68,7 +68,7 @@ func placementCLI(t *testing.T, args ...string) string {
 	t.Helper()
 	var out, stderr bytes.Buffer
 	if code := Main("test", args, &out, &stderr); code != 0 {
-		t.Fatalf("byspace %v exited %d: %s", args, code, stderr.String())
+		t.Fatalf("byspace %v exited %d, stdout=%q stderr=%q", args, code, out.String(), stderr.String())
 	}
 	return strings.TrimSpace(out.String())
 }
@@ -141,6 +141,20 @@ func TestCLIPlacementDirectWorktree(t *testing.T) {
 	if filepath.Base(receipt.Cwd) != "direct-dir" {
 		t.Fatalf("worktree slug ignored: %s", receipt.Cwd)
 	}
+}
+
+func TestCLIPlacementWorktreeShorthand(t *testing.T) {
+	repo := placementRepo(t)
+	out := placementCLI(t, "run", "-d", "--json", "--provider", "pi", "--cwd", repo, "--new-workspace", "worktree", "write artifact")
+	var receipt placementReceipt
+	if err := json.Unmarshal([]byte(out), &receipt); err != nil || receipt.AgentID == "" || receipt.WorkspaceID == "" || receipt.Cwd == "" || receipt.Cwd == repo {
+		t.Fatalf("expected a new worktree: %s (%v)", out, err)
+	}
+	branch := placementGit(t, receipt.Cwd, "branch", "--show-current")
+	if branch == "" || branch == "other" || placementGit(t, receipt.Cwd, "rev-parse", "HEAD") != placementGit(t, repo, "rev-parse", "other") {
+		t.Fatalf("expected a new branch from the source HEAD, got %q", branch)
+	}
+	placementCLI(t, "wait", "--timeout", "5000", receipt.AgentID)
 }
 
 func TestCLIPlacementSelectedWorktree(t *testing.T) {

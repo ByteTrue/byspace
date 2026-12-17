@@ -58,27 +58,27 @@ const agentProfileUsage = `byspace agent profile ls [--addr host:port] [--json]
   byspace run --provider <provider>/<model> <prompt>
   byspace run --provider <provider> --model <model> <prompt>`
 
-func runAgentProfile(args []string, stdout io.Writer) error {
-	if len(args) > 0 && (args[0] == "--help" || args[0] == "-h" || args[0] == "help") {
-		fmt.Fprintln(stdout, agentProfileUsage)
-		return nil
-	}
-	if len(args) == 0 || (args[0] != "ls" && args[0] != "list" && args[0] != "show") {
-		return errors.New("usage: byspace agent profile ls [--json] | show [--json] <id-or-name>")
+func runAgentProfile(args []string, stdout io.Writer) (err error) {
+	var sub string
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		sub, args = args[0], args[1:]
 	}
 	fs := flag.NewFlagSet("agent profile", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	addr := fs.String("addr", "", "daemon address")
-	asJSON := fs.Bool("json", false, "print JSON")
-	if err := fs.Parse(args[1:]); errors.Is(err, flag.ErrHelp) {
+	asJSON := fs.Bool("json", false, "print a single JSON result, including on failure")
+	defer reportJSONError(stdout, asJSON, &err)
+	if err := fs.Parse(args); sub == "help" || errors.Is(err, flag.ErrHelp) {
 		fmt.Fprintln(stdout, agentProfileUsage)
+		fmt.Fprintln(stdout, "With --json, failures write an error object to stdout and exit nonzero.")
 		return nil
 	} else if err != nil {
 		return err
 	}
 	target := strings.TrimSpace(fs.Arg(0))
-	show := args[0] == "show"
-	if show && (target == "" || fs.NArg() != 1) || !show && fs.NArg() != 0 {
+	show := sub == "show" && target != "" && fs.NArg() == 1
+	list := (sub == "ls" || sub == "list") && fs.NArg() == 0
+	if !show && !list {
 		return errors.New("usage: byspace agent profile ls [--json] | show [--json] <id-or-name>")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

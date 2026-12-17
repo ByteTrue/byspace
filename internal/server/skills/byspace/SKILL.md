@@ -29,6 +29,9 @@ byspace wait --json --message-id "$message_id" --timeout 30000 "$agent_id"
 byspace stop --json "$agent_id"  # when asked to interrupt
 ```
 
+Check the exit status of `agent profile ls --json`, `agent profile show --json` and `run -d --json`.
+On failure they exit nonzero and write one JSON object with an `error` string to stdout.
+
 Use the requested Agent profile or choose one by its notes. Confirm a unique ID or exact name.
 Ask when the target is ambiguous. A profile supplies all launch settings, including creation-only
 instructions. Use direct flags only for a separate choice of provider and model. Keep the entire
@@ -66,7 +69,8 @@ byspace ls --json
 ```
 
 For an existing workspace, pass its exact ID. Omit `--cwd` to use that checkout. An explicit
-`--cwd` overrides the directory. For a new worktree, give the source repository and base.
+`--cwd` overrides the directory. `--new-workspace worktree` starts a new branch at the source
+checkout’s HEAD. Use `--new-branch` to choose the name and `--base` to start from another ref.
 Choose one launch command and save the returned `agentId`, `workspaceId` and `cwd`.
 
 ```bash
