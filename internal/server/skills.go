@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/ByteTrue/byspace/internal/home"
 )
@@ -315,9 +316,8 @@ func applySkillsStatus(sourceDir, userHome string, status skillsStatus) error {
 		dirs[home.ID] = home.Dir
 	}
 
-	// Keep individual stock file updates in the same transaction as directory
-	// installs and confirmed removals. Never move a customized tree aside to
-	// update just its entry point.
+	// Only confirmed removals stage whole directories. Installs and repairs
+	// share their rollback transaction but touch individual files.
 	var undo []func()
 	var backups []string
 	rollback := func() {
@@ -326,7 +326,22 @@ func applySkillsStatus(sourceDir, userHome string, status skillsStatus) error {
 		}
 	}
 	write := func(path string, data, previous []byte, mode os.FileMode) error {
-		_, parentErr := os.Lstat(filepath.Dir(path))
+		// WriteAtomic creates all missing parents. Undo only those directories,
+		// deepest first, and only while empty, even when the first write fails.
+		var created []string
+		for dir := filepath.Dir(path); ; dir = filepath.Dir(dir) {
+			if _, err := os.Lstat(dir); !os.IsNotExist(err) || dir == filepath.Dir(dir) {
+				break
+			}
+			created = append(created, dir)
+		}
+		if len(created) > 0 {
+			undo = append(undo, func() {
+				for _, dir := range created {
+					_ = os.Remove(dir)
+				}
+			})
+		}
 		if err := home.WriteAtomic(path, data, mode); err != nil {
 			return err
 		}
@@ -335,16 +350,12 @@ func applySkillsStatus(sourceDir, userHome string, status skillsStatus) error {
 				_ = home.WriteAtomic(path, previous, mode)
 			} else {
 				_ = os.Remove(path)
-				if os.IsNotExist(parentErr) {
-					_ = os.Remove(filepath.Dir(path))
-				}
 			}
 		})
 		return nil
 	}
-	stage := func(path string) error {
+	stageRemoval := func(path string) error {
 		if _, err := os.Lstat(path); os.IsNotExist(err) {
-			undo = append(undo, func() { _ = os.RemoveAll(path) })
 			return nil
 		} else if err != nil {
 			return err
@@ -376,14 +387,7 @@ func applySkillsStatus(sourceDir, userHome string, status skillsStatus) error {
 			if !ok {
 				continue
 			}
-			dest := filepath.Join(dir, op.Name)
-			var err error
-			if op.Name == "byspace" || op.Name == "byspace-chief" {
-				err = repairBySpaceSkill(sourceDir, dir, op.Name, write)
-			} else if err = stage(dest); err == nil {
-				err = copySkillDir(filepath.Join(sourceDir, op.Name), dest)
-			}
-			if err != nil {
+			if err := repairBySpaceSkill(sourceDir, dir, op.Name, write); err != nil {
 				rollback()
 				return fmt.Errorf("install skill %q for %s: %w", op.Name, target, err)
 			}
@@ -395,7 +399,7 @@ func applySkillsStatus(sourceDir, userHome string, status skillsStatus) error {
 		}
 		for _, target := range op.Targets {
 			if dir, ok := dirs[target]; ok {
-				if err := stage(filepath.Join(dir, op.Name)); err != nil {
+				if err := stageRemoval(filepath.Join(dir, op.Name)); err != nil {
 					rollback()
 					return err
 				}
@@ -428,30 +432,36 @@ func resolveSkillsSourceDir() string {
 	return extractBundledSkills()
 }
 
-// copySkillDir copies a bundled skill directory into an agent home, mirroring sync.ts.
-func copySkillDir(srcDir, dstDir string) error {
-	return filepath.WalkDir(srcDir, func(path string, d os.DirEntry, err error) error {
+// Restore missing bundled files without taking ownership of existing content.
+// Check each directory on the way down so a local link cannot redirect writes.
+func repairSkillFiles(source, dir string, write skillWriter) error {
+	return filepath.WalkDir(source, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(source, path)
+		if err != nil || rel == "." || rel == "SKILL.md" {
+			return err
+		}
+		target := filepath.Join(dir, rel)
+		info, err := os.Lstat(target)
+		if err == nil {
+			if d.IsDir() && !info.IsDir() {
+				return filepath.SkipDir
+			}
 			return nil
 		}
-		rel, relErr := filepath.Rel(srcDir, path)
-		if relErr != nil {
-			return nil
+		if !os.IsNotExist(err) {
+			return err
 		}
-		target := filepath.Join(dstDir, rel)
 		if d.IsDir() {
-			return os.MkdirAll(target, 0o755)
-		}
-		f, openErr := os.Open(path)
-		if openErr != nil {
 			return nil
 		}
-		defer f.Close()
-		data, readErr := io.ReadAll(f)
-		if readErr != nil {
-			return nil
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
 		}
-		return os.WriteFile(target, data, 0o644)
+		return write(target, data, nil, 0o644)
 	})
 }
 
@@ -501,10 +511,13 @@ type skillWriter func(path string, data, previous []byte, mode os.FileMode) erro
 func repairBySpaceSkill(sourceDir, targetDir, name string, write skillWriter) error {
 	dir := filepath.Join(targetDir, name)
 	if info, err := os.Lstat(dir); err == nil && !info.IsDir() {
-		return nil
+		return fmt.Errorf("expected a directory at %s; move the conflicting path and retry", dir)
+	} else if err != nil && !os.IsNotExist(err) {
+		return err
 	}
 	entry := filepath.Join(dir, "SKILL.md")
-	stock, err := os.ReadFile(filepath.Join(sourceDir, name, "SKILL.md"))
+	source := filepath.Join(sourceDir, name)
+	stock, err := os.ReadFile(filepath.Join(source, "SKILL.md"))
 	if err != nil {
 		return err
 	}
@@ -517,7 +530,7 @@ func repairBySpaceSkill(sourceDir, targetDir, name string, write skillWriter) er
 	current := false
 	if info, err := os.Lstat(entry); err == nil {
 		if !info.Mode().IsRegular() {
-			return nil
+			return fmt.Errorf("expected a regular file at %s; move the conflicting path and retry", entry)
 		}
 		installed, err = os.ReadFile(entry)
 		if err != nil {
@@ -525,6 +538,11 @@ func repairBySpaceSkill(sourceDir, targetDir, name string, write skillWriter) er
 		}
 		current = sameSkillMarkdown(installed, stock)
 		if !current && !sameSkillMarkdown(installed, unavailable) && !previousSkillEntry(name, installed) {
+			if name == "byspace" && bytes.Contains(installed, []byte("(references/delegation.md)")) {
+				// A customized entry may still rely on the bundled target.
+				_, err := ensureSkillReference(source, dir, true, write)
+				return err
+			}
 			return nil
 		}
 		mode = info.Mode().Perm()
@@ -532,7 +550,7 @@ func repairBySpaceSkill(sourceDir, targetDir, name string, write skillWriter) er
 		return err
 	}
 	if name == "byspace" {
-		ready, err := ensureSkillReference(filepath.Join(sourceDir, name), dir, current, write)
+		ready, err := ensureSkillReference(source, dir, current, write)
 		if err != nil {
 			return err
 		}
@@ -544,6 +562,8 @@ func repairBySpaceSkill(sourceDir, targetDir, name string, write skillWriter) er
 			}
 			stock = unavailable
 		}
+	} else if err := repairSkillFiles(source, dir, write); err != nil {
+		return err
 	}
 	if sameSkillMarkdown(installed, stock) {
 		return nil
@@ -586,7 +606,14 @@ func ensureSkillReference(source, dir string, linked bool, write skillWriter) (b
 		return false, nil
 	}
 	installed, err := os.ReadFile(ref)
-	if err != nil || len(bytes.TrimSpace(installed)) == 0 {
+	if err != nil || !utf8.Valid(installed) || bytes.IndexByte(installed, 0) >= 0 {
+		return false, nil
+	}
+	// A partial copy of the bundled guide (even just its heading) is not
+	// a working custom policy. Ignore line endings and trailing whitespace.
+	guide := bytes.TrimSpace(skillMarkdownLF(installed))
+	bundle := bytes.TrimSpace(skillMarkdownLF(stock))
+	if len(guide) < len(bundle) && bytes.HasPrefix(bundle, guide) {
 		return false, nil
 	}
 	return linked || sameSkillMarkdown(installed, stock), nil
@@ -607,6 +634,12 @@ func previousSkillEntry(name string, data []byte) bool {
 	case "byspace":
 		return digest == "7d3ec365580dcce18abe5cc306d0e193066792a047ae352b5b8b87089c7d296a" ||
 			digest == "31646b96f39c0990a26ec612998afd41f63747805f2298396b86cb50d0dc3c66"
+	case "byspace-advisor":
+		return digest == "60600b50c99ff373ea5f564fa9997885caf0f466cb0ace80b81b873e0e809d11"
+	case "byspace-committee":
+		return digest == "f63302104efdebcf1bd4c70c5c837f288f66c6cbbc8b2495468c842074b3d13f"
+	case "byspace-handoff":
+		return digest == "0e23fd08d80ecd0ffc10ec880ff8818cee9edd6c748d6c3371747020ba8e5592"
 	case "byspace-chief":
 		return digest == "fb77fbde579c3b30870df3f422009205bc86956f0daa1a535ec8469d979b82d7" ||
 			digest == "4f6d87c34c7de898d69c95fef053e926d4b7b919a8f7f56810394c05f53e0930"

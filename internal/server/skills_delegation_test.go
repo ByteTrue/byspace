@@ -55,7 +55,7 @@ func TestSkillUpgradePreservesCustomFiles(t *testing.T) {
 	srv.AutoUpdateInstalledSkills()
 
 	edits := map[string]string{
-		".agents/skills/byspace/SKILL.md":                  "my project instructions",
+		".agents/skills/byspace/SKILL.md":                  "my project instructions: [delegate](references/delegation.md)",
 		".agents/skills/byspace/references/local/notes.md": "private notes",
 		".claude/skills/byspace/references/delegation.md":  "my delegation policy",
 		".claude/skills/byspace-chief/SKILL.md":            "my assistant instructions",
@@ -70,8 +70,19 @@ func TestSkillUpgradePreservesCustomFiles(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	ref := filepath.Join(userHome, ".agents/skills/byspace/references/delegation.md")
+	original, err := os.ReadFile(ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(ref); err != nil {
+		t.Fatal(err)
+	}
 	srv.AutoUpdateInstalledSkills()
 	srv.AutoUpdateInstalledSkills()
+	if got, err := os.ReadFile(ref); err != nil || string(got) != string(original) {
+		t.Errorf("missing target of custom entry: %v", err)
+	}
 	for rel, want := range edits {
 		if got, err := os.ReadFile(filepath.Join(userHome, rel)); err != nil || string(got) != want {
 			t.Errorf("startup lost %s: %v", rel, err)
@@ -120,6 +131,54 @@ func TestSkillSelectionAddsProjectSetupWithoutReplacingCustomSkills(t *testing.T
 	for rel, want := range edits {
 		if got, err := os.ReadFile(filepath.Join(userHome, rel)); err != nil || string(got) != want {
 			t.Errorf("save lost %s: %v", rel, err)
+		}
+	}
+}
+
+func TestSkillSiblingRepairsPreserveCustomFiles(t *testing.T) {
+	userHome := sandboxUserHome(t)
+	srv := newIsolatedTestServer(t, t.TempDir())
+	selection := map[string]any{"mode": "custom", "skills": []any{"byspace-project-setup", "byspace-advisor"}}
+	if _, err := srv.Store().SaveDaemonConfigChecked(map[string]any{"skillsSelection": selection}); err != nil {
+		t.Fatal(err)
+	}
+	srv.AutoUpdateInstalledSkills()
+	ctx, ws := dialNamedConnection(t, srv, "skills")
+	root := filepath.Join(userHome, ".agents/skills")
+	edits := map[string]string{
+		"byspace-advisor/SKILL.md":                         "my advisor",
+		"byspace-advisor/notes.md":                         "advisor notes",
+		"byspace-project-setup/references/byspace-json.md": "my config",
+		"byspace-project-setup/references/local.md":        "setup notes",
+	}
+	missing := filepath.Join(root, "byspace-project-setup/references/project-readiness.md")
+	for _, action := range []string{"startup", "save_selection", "reconcile"} {
+		for rel, body := range edits {
+			if err := os.WriteFile(filepath.Join(root, rel), []byte(body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.Remove(missing); err != nil {
+			t.Fatal(err)
+		}
+		if action == "startup" {
+			srv.AutoUpdateInstalledSkills()
+		} else {
+			sendSessionFrame(t, ctx, ws, map[string]any{
+				"type": "agent.skills." + action + ".request", "requestId": action, "selection": selection,
+			})
+			resp := readUntilSessionType(t, ctx, ws, "agent.skills."+action+".response", "")
+			if resp["error"] != nil || resp["confirmationRequired"] != nil {
+				t.Fatalf("%s: %v", action, resp)
+			}
+		}
+		if got, err := os.ReadFile(missing); err != nil || len(got) == 0 {
+			t.Fatalf("%s did not repair missing guide: %v", action, err)
+		}
+		for rel, body := range edits {
+			if got, err := os.ReadFile(filepath.Join(root, rel)); err != nil || string(got) != body {
+				t.Errorf("%s lost %s: %v", action, rel, err)
+			}
 		}
 	}
 }
@@ -184,14 +243,56 @@ func TestSkillSelectionRollsBackUpgradeIfAnotherSkillFails(t *testing.T) {
 	sendSessionFrame(t, ctx, ws, map[string]any{
 		"type": "agent.skills.save_selection.request", "requestId": "install",
 		"selection": map[string]any{"mode": "custom", "skills": []string{"byspace", "byspace-chief"}},
-		"targets":   []string{"agents"},
+		"targets":   []string{"agents", "claude"},
 	})
-	readUntilSessionType(t, ctx, ws, "rpc_error", "")
+	resp := readUntilSessionType(t, ctx, ws, "rpc_error", "")
+	if resp["code"] != "skills_save_failed" || resp["requestId"] != "install" {
+		t.Fatalf("save error: %v", resp)
+	}
+	if _, err := os.Stat(filepath.Join(userHome, ".claude/skills/byspace")); !os.IsNotExist(err) {
+		t.Errorf("failed install left a phantom skill: %v", err)
+	}
 	if got, err := os.ReadFile(filepath.Join(dir, "SKILL.md")); err != nil || string(got) != string(old) {
 		t.Errorf("failed install changed the existing skill: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "references/delegation.md")); !os.IsNotExist(err) {
 		t.Errorf("failed install left a new reference: %v", err)
+	}
+}
+
+func TestSkillReconcileReportsBlockedInstallPaths(t *testing.T) {
+	userHome, srv := selectedBySpaceSkills(t)
+	ctx, ws := dialNamedConnection(t, srv, "skills")
+	dir := filepath.Join(userHome, ".agents/skills/byspace")
+	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dir, []byte("keep"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	check := func(id, path, want string) {
+		t.Helper()
+		sendSessionFrame(t, ctx, ws, map[string]any{"type": "agent.skills.reconcile.request", "requestId": id})
+		resp := readUntilSessionType(t, ctx, ws, "agent.skills.reconcile.response", "")
+		msg, _ := resp["error"].(string)
+		if !strings.Contains(msg, path) || !strings.Contains(msg, want) {
+			t.Errorf("reconcile should identify %s and require a %s, got %q", path, want, msg)
+		}
+	}
+	check("blocked-dir", dir, "directory")
+	if got, err := os.ReadFile(dir); err != nil || string(got) != "keep" {
+		t.Fatalf("lost conflicting file: %v", err)
+	}
+	if err := os.Remove(dir); err != nil {
+		t.Fatal(err)
+	}
+	entry := filepath.Join(dir, "SKILL.md")
+	if err := os.MkdirAll(entry, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	check("blocked-entry", entry, "regular file")
+	if info, err := os.Stat(entry); err != nil || !info.IsDir() {
+		t.Fatalf("lost conflicting directory: %v", err)
 	}
 }
 
@@ -231,6 +332,29 @@ func TestSkillUpgradeFrom861bf53d(t *testing.T) {
 		if got, err := os.ReadFile(filepath.Join(root, name, "references", "personal", "note")); err != nil || string(got) != "mine" {
 			t.Errorf("upgrade lost %s personal note: %v", name, err)
 		}
+	}
+}
+
+func TestSkillStartupWithdrawsLinkToTruncatedGuide(t *testing.T) {
+	userHome, srv := selectedBySpaceSkills(t)
+	srv.AutoUpdateInstalledSkills()
+	const ref = "references/delegation.md"
+	dir := filepath.Join(userHome, ".agents/skills/byspace")
+	guide, err := os.ReadFile(filepath.Join(dir, ref))
+	if err != nil {
+		t.Fatal(err)
+	}
+	heading, _, _ := strings.Cut(string(guide), "\n")
+	if err := os.WriteFile(filepath.Join(dir, ref), []byte(heading), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	srv.AutoUpdateInstalledSkills()
+	entry, err := os.ReadFile(filepath.Join(dir, "SKILL.md"))
+	if err != nil || strings.Contains(string(entry), ref) || !strings.Contains(string(entry), "unavailable") {
+		t.Errorf("stock entry still advertises truncated guide: %v", err)
+	}
+	if got, err := os.ReadFile(filepath.Join(dir, ref)); err != nil || string(got) != heading {
+		t.Errorf("truncated guide was overwritten: %v", err)
 	}
 }
 
