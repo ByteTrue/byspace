@@ -1,6 +1,8 @@
 package chief
 
 import (
+	"bytes"
+	"crypto/sha256"
 	"embed"
 	"fmt"
 	"github.com/ByteTrue/byspace/internal/proc"
@@ -105,6 +107,9 @@ func EnsureWorkspace(workspaceDir string) (bool, error) {
 			return os.MkdirAll(target, 0o755)
 		}
 		if _, statErr := os.Stat(target); statErr == nil {
+			if path == "templates/skills/session-history/SKILL.md" {
+				return upgradeBundledSessionHistory(target, path)
+			}
 			return repairObsoleteWorkspaceReferences(target)
 		}
 		data, err := embeddedTemplates.ReadFile(path)
@@ -139,6 +144,28 @@ func EnsureWorkspace(workspaceDir string) (bool, error) {
 	}
 
 	return contextChanged, nil
+}
+
+// Only the unedited 2f10bd79 skill needs new instructions for history.mjs.
+func upgradeBundledSessionHistory(target, templatePath string) error {
+	info, err := os.Lstat(target)
+	if err != nil || !info.Mode().IsRegular() {
+		return err
+	}
+	raw, err := os.ReadFile(target)
+	if err != nil {
+		return err
+	}
+	const original = "2b23a689edcf63e4f167d8b105321f54def20aa6d113206dc6f41b0b786f7455"
+	lf := bytes.ReplaceAll(raw, []byte("\r\n"), []byte("\n"))
+	if fmt.Sprintf("%x", sha256.Sum256(lf)) != original {
+		return nil
+	}
+	data, err := embeddedTemplates.ReadFile(templatePath)
+	if err != nil {
+		return err
+	}
+	return AtomicWriteFile(target, data, info.Mode().Perm())
 }
 
 func repairObsoleteWorkspaceReferences(path string) error {
