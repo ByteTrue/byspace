@@ -109,7 +109,8 @@ func delegationRoute(ws string) string {
 }
 
 var (
-	delegationComment = regexp.MustCompile(`(?s)<!--.*?(?:-->|$)`)
+	delegationFileDirective = regexp.MustCompile(`(?i)\b(?:read|follow|see|consult|open|use)\s*$`)
+	delegationComment       = regexp.MustCompile(`(?s)<!--.*?(?:-->|$)`)
 	// Match a whole inline link so a backticked label isn't a second file pointer.
 	delegationPointer = regexp.MustCompile("(?i)\\[[^]]*\\]\\(([^)]*)(?:\\)|$)|`([^`]+\\.md)`")
 )
@@ -130,7 +131,28 @@ func hasDelegationInstructions(ws, body string) bool {
 		if line == "" || line == "---" || strings.HasPrefix(line, "#") || line == strings.TrimSpace(delegationRedirect) {
 			continue
 		}
+		// A bare filename in prose can belong to the project, not the skill.
+		// Check explicit paths, direct file instructions and their lists.
+		inList := false
 		for _, match := range delegationPointer.FindAllStringSubmatch(line, -1) {
+			prefix, rest, _ := strings.Cut(line, match[0])
+			line = rest
+			name := match[2]
+			// Bare AGENTS.md names the project instructions. A skill-local
+			// copy can still be linked or written as ./AGENTS.md.
+			if strings.EqualFold(name, "AGENTS.md") {
+				inList = false
+				continue
+			}
+			if name != "" && !strings.ContainsAny(name, `/\`) {
+				join := strings.TrimSpace(prefix)
+				continued := inList && (join == "," || join == "and" || join == "or" || join == ", and")
+				if prefix != "" && !continued && !delegationFileDirective.MatchString(prefix) {
+					inList = false
+					continue
+				}
+			}
+			inList = true
 			if !delegationLinkExists(ws, cmp.Or(match[1], match[2])) {
 				return false
 			}
@@ -142,7 +164,7 @@ func hasDelegationInstructions(ws, body string) bool {
 
 // Resolve local Markdown links from SKILL.md without probing outside the workspace.
 func delegationLinkExists(ws, target string) bool {
-	if strings.Contains(target, "://") {
+	if strings.HasPrefix(target, "#") || strings.Contains(target, "://") {
 		return true
 	}
 	target, _, _ = strings.Cut(target, "#")

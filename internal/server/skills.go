@@ -550,9 +550,13 @@ func repairBySpaceSkill(sourceDir, targetDir, name string, write skillWriter) er
 		current = sameSkillMarkdown(installed, stock)
 		if !current && !sameSkillMarkdown(installed, unavailable) && !previousSkillEntry(name, installed) {
 			if name == "byspace" && bytes.Contains(installed, []byte("(references/delegation.md)")) {
-				// A customized entry may still rely on the bundled target.
-				_, err := ensureSkillReference(source, dir, true, write)
-				return err
+				// We cannot withdraw a broken link from a user's entry.
+				ready, err := ensureSkillReference(source, dir, true, write)
+				if err != nil || ready {
+					return err
+				}
+				ref := filepath.Join(dir, "references", "delegation.md")
+				return fmt.Errorf("delegation is unavailable: repair or move the conflicting path at %s and retry", ref)
 			}
 			return nil
 		}

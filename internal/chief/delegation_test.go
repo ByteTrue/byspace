@@ -25,6 +25,8 @@ func TestChiefDelegationSkipsUnusableLegacy(t *testing.T) {
 		"# Delegation\r\nRead `.\\missing.md` first.\r\n",
 		"<!-- TODO: write instructions -->\r\n# Dispatch\r\n",
 		"Follow [the checklist](missing.md\r\n",
+		"Team procedure: read `missing.md` first.\r\n",
+		"Check the project instructions in `./AGENTS.md`.\r\n",
 	} {
 		writeWorkspaceFile(t, ws, legacySkillPath, body)
 		if _, err := EnsureWorkspace(ws); err != nil {
@@ -78,6 +80,10 @@ func TestChiefDelegationPrefersValidCustomInstructions(t *testing.T) {
 	writeWorkspaceFile(t, ws, ".agents/skills/delegate-development/team.md", "Ask the team first.\n")
 	for _, body := range []string{
 		"Ask the team before assigning a reviewer.\r\n",
+		"Follow [Review](#review).\r\n\r\n## Review\r\nAsk a second Worker to check the diff.\r\n",
+		"Ask the Worker to respect the project's `AGENTS.md` before editing.\r\n",
+		"Ask the Worker to read `AGENTS.md` in the project before editing.\r\n",
+		"The Worker should update `README.md` when changing the CLI.\r\n",
 		"Follow [`checklist.md`](team.md).\r\n",
 	} {
 		writeWorkspaceFile(t, ws, legacySkillPath, body)

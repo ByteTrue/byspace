@@ -361,6 +361,56 @@ func TestSkillUpgradeFrom861bf53d(t *testing.T) {
 	}
 }
 
+func TestSkillReconcileReportsUnusableCustomDelegationLink(t *testing.T) {
+	userHome, srv := selectedBySpaceSkills(t)
+	srv.AutoUpdateInstalledSkills()
+	ctx, ws := dialNamedConnection(t, srv, "skills")
+	dir := filepath.Join(userHome, ".agents/skills/byspace")
+	entry := filepath.Join(dir, "SKILL.md")
+	const custom = "Follow [our policy](references/delegation.md) before dispatch."
+	if err := os.WriteFile(entry, []byte(custom), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ref := filepath.Join(dir, "references/delegation.md")
+	guide, err := os.ReadFile(ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	heading, _, _ := strings.Cut(string(guide), "\n")
+	for _, kind := range []string{"empty", "truncated", "directory"} {
+		var want string
+		if kind == "truncated" {
+			want = heading
+		}
+		if kind == "directory" {
+			if err := os.Remove(ref); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(ref, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		} else if err := os.WriteFile(ref, []byte(want), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		sendSessionFrame(t, ctx, ws, map[string]any{"type": "agent.skills.reconcile.request", "requestId": kind})
+		resp := readUntilSessionType(t, ctx, ws, "agent.skills.reconcile.response", "")
+		msg, _ := resp["error"].(string)
+		if !strings.Contains(msg, ref) || !strings.Contains(msg, "retry") {
+			t.Errorf("%s: expected a repair action for %s, got %q", kind, ref, msg)
+		}
+		if got, err := os.ReadFile(entry); err != nil || string(got) != custom {
+			t.Fatalf("%s: changed the custom entry: %v", kind, err)
+		}
+		if kind == "directory" {
+			if info, err := os.Stat(ref); err != nil || !info.IsDir() {
+				t.Fatalf("lost conflicting directory: %v", err)
+			}
+		} else if got, err := os.ReadFile(ref); err != nil || string(got) != want {
+			t.Fatalf("%s: changed conflicting guide: %v", kind, err)
+		}
+	}
+}
+
 func TestSkillStartupWithdrawsLinkToTruncatedGuide(t *testing.T) {
 	userHome, srv := selectedBySpaceSkills(t)
 	srv.AutoUpdateInstalledSkills()
