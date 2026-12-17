@@ -162,7 +162,7 @@ func runAgentDetach(args []string, stdout io.Writer) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if fs.NArg() < 1 {
+	if fs.NArg() != 1 {
 		return errors.New("usage: byspace agent detach <agent-id>")
 	}
 	agentID := fs.Arg(0)
@@ -173,14 +173,19 @@ func runAgentDetach(args []string, stdout io.Writer) error {
 		return err
 	}
 	defer ws.CloseNow()
-	_ = sendSessionReq(ctx, ws, map[string]any{
+	if err := sendSessionReq(ctx, ws, map[string]any{
 		"type":      "agent.detach.request",
 		"requestId": "cli_det_1",
 		"agentId":   agentID,
-	})
-	_, err = waitSessionResp(ctx, ws, "agent.detach.response", "")
+	}); err != nil {
+		return err
+	}
+	result, err := waitSessionResp(ctx, ws, "agent.detach.response", "")
 	if err != nil {
 		return err
+	}
+	if result["accepted"] != true {
+		return fmt.Errorf("detach %s: %v", agentID, result["error"])
 	}
 	fmt.Fprintf(stdout, "detached %s\n", agentID)
 	return nil
@@ -923,12 +928,23 @@ func runPermitGroupCmd(args []string, stdout io.Writer) error {
 			response["interrupt"] = true
 		}
 
-		_ = sendSessionReq(ctx, ws, map[string]any{
+		if err := sendSessionReq(ctx, ws, map[string]any{
 			"type":      "agent_permission_response",
 			"agentId":   aid,
 			"requestId": reqID,
 			"response":  response,
-		})
+		}); err != nil {
+			return err
+		}
+		for {
+			resolved, err := waitSessionResp(ctx, ws, "agent_permission_resolved", "")
+			if err != nil {
+				return err
+			}
+			if resolved["agentId"] == aid && resolved["requestId"] == reqID {
+				break
+			}
+		}
 		fmt.Fprintf(stdout, "%s %s\n", behavior, reqID)
 		return nil
 

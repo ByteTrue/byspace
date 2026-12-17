@@ -85,7 +85,7 @@ func (mp *managedPi) withRequests(t turnOutcome) turnOutcome {
 		return turnOutcome{id: t.id, state: "unknown"}
 	}
 	for _, p := range mp.session.PendingPermissions() {
-		if p["kind"] != "question" {
+		if !isClarification(p) {
 			t.state = "waiting_approval"
 			break
 		}

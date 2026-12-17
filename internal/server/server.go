@@ -92,10 +92,11 @@ type Options struct {
 type managedPi struct {
 	// recordMu guards record. Read it through recordSnapshot and write it through mutateRecord or
 	// replaceRecord; nothing else touches the field.
-	recordMu   sync.Mutex
-	record     store.AgentRecord
-	session    providers.ManagedSession
-	transition atomic.Pointer[turnTransition]
+	recordMu     sync.Mutex
+	permissionMu sync.Mutex // Serialize the pending check and response across clients.
+	record       store.AgentRecord
+	session      providers.ManagedSession
+	transition   atomic.Pointer[turnTransition]
 	// usageMu guards usageStop. A turn can end from several goroutines at once — the provider's
 	// event stream reports process_exit while the prompt call returns its own error — and each of
 	// them stops the sampler, so an unguarded hand-off panics with "close of closed channel".
@@ -1859,8 +1860,9 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 
 	case "fetch_agent_request":
 		var req struct {
-			RequestID string `json:"requestId"`
-			AgentID   string `json:"agentId"`
+			IncludeInputs bool   `json:"includeInputs"`
+			RequestID     string `json:"requestId"`
+			AgentID       string `json:"agentId"`
 		}
 		_ = json.Unmarshal(raw, &req)
 		agentPayload := s.getAgentPayload(req.AgentID)
@@ -1869,14 +1871,23 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		if rec, _ := s.store.GetAgent(req.AgentID); rec != nil {
 			projectPlacement = s.buildProjectPlacementForRecord(*rec)
 		}
-		_ = sendSessionMsg(ctx, sink, "fetch_agent_response", map[string]any{
+		result := map[string]any{
 			"requestId": req.RequestID,
 			"agent":     agentPayload,
 			"turnId":    turn.id,
 			"state":     turn.state,
 			"project":   projectPlacement,
 			"error":     nil,
-		})
+		}
+		if req.IncludeInputs && agentPayload != nil {
+			inputs, err := s.recentAgentInputs(req.AgentID)
+			if err != nil {
+				result["error"] = err.Error()
+			} else {
+				result["recentInputs"] = inputs
+			}
+		}
+		_ = sendSessionMsg(ctx, sink, "fetch_agent_response", result)
 
 	case "create_agent_request":
 		s.handleCreateAgent(ctx, sink, raw)
@@ -3306,6 +3317,12 @@ func (s *Server) handleSendAgentMessage(ctx context.Context, sink frameSink, raw
 		}
 	}
 	s.appendSubmittedPromptRow(mp.recordSnapshot(), mp.session, optimisticMessageID, text)
+	if actor, _ := s.verifiedChiefActor(sink, "", false); actor == "" {
+		input := store.AgentInput{Timestamp: stampedAt, Kind: "message", MessageID: optimisticMessageID, MessageDigest: fmt.Sprintf("%x", sha256.Sum256([]byte(text)))}
+		if err := s.store.RecordAgentInput(req.AgentID, input); err != nil {
+			slog.Warn("could not record direct message reference", "agentId", req.AgentID, "error", err)
+		}
+	}
 
 	// A provider can accept the prompt and never start the turn. Without this wait the client shows
 	// "working" with no way to tell it apart from a hung agent, and the message appears to vanish.

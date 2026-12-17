@@ -102,7 +102,7 @@ func (c *agentCommand) request(ctx context.Context, ws *websocket.Conn, request 
 }
 
 func (c *agentCommand) snapshot(ctx context.Context, ws *websocket.Conn) (map[string]any, error) {
-	resp, err := c.request(ctx, ws, map[string]any{"type": "fetch_agent_request"}, "fetch_agent_response")
+	resp, err := c.request(ctx, ws, map[string]any{"type": "fetch_agent_request", "includeInputs": c.Name() == "inspect"}, "fetch_agent_response")
 	if err != nil {
 		return nil, err
 	}
@@ -112,6 +112,9 @@ func (c *agentCommand) snapshot(ctx context.Context, ws *websocket.Conn) (map[st
 	}
 	agent["turnId"] = resp["turnId"]
 	agent["state"] = resp["state"]
+	if c.Name() == "inspect" {
+		agent["recentInputs"] = resp["recentInputs"]
+	}
 
 	return agent, nil
 }

@@ -101,6 +101,18 @@ type AgentConfig struct {
 	Env map[string]string `json:"env,omitempty"`
 }
 
+const ParentAgentIDLabel = "byspace.parent-agent-id"
+const OpenAgentTabLabelPrefix = "byspace.open-agent-tab."
+
+func (r *AgentRecord) Detach() {
+	r.ParentAgentID = nil
+	for label := range r.Labels {
+		if label == ParentAgentIDLabel || strings.HasPrefix(label, OpenAgentTabLabelPrefix) {
+			delete(r.Labels, label)
+		}
+	}
+}
+
 // AgentRecord mirrors StoredAgentRecord in packages/server/src/server/agent/agent-storage.ts.
 type AgentRecord struct {
 	ID                 string                  `json:"id"`
@@ -136,6 +148,9 @@ type Store struct {
 	serverID string
 	mu       sync.RWMutex
 	homeDir  string
+	// A delayed provider write can carry the parent it read before Detach.
+	// Only snapshots held by this daemon can predate that durable update.
+	detached map[string]bool
 }
 
 const (
@@ -979,6 +994,10 @@ func (s *Store) UpsertAgent(record AgentRecord) error {
 }
 
 func (s *Store) upsertAgentLocked(record AgentRecord) error {
+	if s.detached[record.ID] && (record.ParentAgentID != nil || record.Labels[ParentAgentIDLabel] != "") {
+		record = record.Clone()
+		record.Detach()
+	}
 	if record.Labels == nil {
 		record.Labels = map[string]string{}
 	}
@@ -1007,11 +1026,18 @@ func (s *Store) UpdateAgent(agentID string, mutate func(rec *AgentRecord) bool) 
 	for i := range list {
 		if list[i].ID == agentID {
 			rec := list[i]
+			wasChild := rec.ParentAgentID != nil || rec.Labels[ParentAgentIDLabel] != ""
 			if !mutate(&rec) {
 				return &rec, false, nil
 			}
 			if err := s.upsertAgentLocked(rec); err != nil {
 				return nil, false, err
+			}
+			if wasChild && rec.ParentAgentID == nil && rec.Labels[ParentAgentIDLabel] == "" {
+				if s.detached == nil {
+					s.detached = make(map[string]bool)
+				}
+				s.detached[rec.ID] = true
 			}
 			return &rec, true, nil
 		}
@@ -1076,6 +1102,9 @@ func (s *Store) ClearWorkspaceBranchAutoNameEligibilityAtCwd(cwd string) error {
 func (s *Store) DeleteAgent(agentID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := os.Remove(s.inputsPath(agentID)); err != nil && !os.IsNotExist(err) {
+		return err
+	}
 	if err := os.Remove(s.deliveryPath(agentID)); err != nil && !os.IsNotExist(err) {
 		return err
 	}
