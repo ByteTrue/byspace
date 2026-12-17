@@ -950,7 +950,7 @@ func (b *chiefBridge) handleTelegramText(p chiefCommandPlatform, msg *chief.Tele
 	// mail only after releasing the chat admission. A running stream keeps it pending.
 	defer func() {
 		b.srv.releasePromptAdmission(mp)
-		if !b.automaticTurnRunning(rec.ID) {
+		if !b.hasActiveStream(rec.ID) {
 			b.wakeInbox(rec.ID)
 		}
 	}()
@@ -1901,10 +1901,10 @@ func (b *chiefBridge) promptMainSession(mp *managedPi, prompt string, muteTelegr
 	return err
 }
 
-// automaticTurnRunning reports whether a Chief automatic turn currently owns the session.
+// hasActiveStream reports whether a user chat or automatic turn owns the session.
 // It takes only the bridge mutex: the daemon reads this while deciding whether a runtime may be
 // collected, and the bridge itself takes the server mutex afterwards.
-func (b *chiefBridge) automaticTurnRunning(agentID string) bool {
+func (b *chiefBridge) hasActiveStream(agentID string) bool {
 	if b == nil {
 		return false
 	}
@@ -2007,7 +2007,7 @@ func (b *chiefBridge) runAutomaticTurn(ctx context.Context, mp *managedPi, promp
 	if batch != "" {
 		// Telegram registers a stream before the provider announces the turn.
 		// Leave the batch pending until that stream's terminal event wakes us.
-		if stream.reviewInterrupted() || b.automaticTurnRunning(rec.ID) {
+		if stream.reviewInterrupted() || b.hasActiveStream(rec.ID) {
 			return "", nil
 		}
 		var err error

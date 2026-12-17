@@ -11,6 +11,7 @@ import (
 	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
 	"github.com/ByteTrue/byspace/internal/chief"
+	"github.com/ByteTrue/byspace/internal/store"
 )
 
 type reviewChatSession struct {
@@ -124,8 +125,8 @@ func TestChiefReviewTelegramBeforeProviderStart(t *testing.T) {
 	if got := nextInboxPrompt(t, target.inboxSession); got != "only macOS" {
 		t.Fatalf("chat: %s", got)
 	}
-	inboxWorker(t, srv, id, "second").event("completed", "other-result")
-	waitForChatInboxDrain(t, srv, id)
+	inboxWorker(t, srv, id, "second")
+	deliverDuringChatStartup(t, srv, id)
 	items := inboxList(t, srv)
 	if len(items) != 2 || items[1]["turnId"] != "other-result" || items[1]["state"] != "pending" {
 		t.Fatalf("expected second delegation pending during chat startup: %v", items)
@@ -141,23 +142,21 @@ func TestChiefReviewTelegramBeforeProviderStart(t *testing.T) {
 	target.event("completed", "second-review")
 }
 
-func waitForChatInboxDrain(t *testing.T, srv *Server, id string) {
+// Queue the completion without scheduling a competing drain. Run the inbox
+// consumer synchronously while the provider is still withholding its start event.
+func deliverDuringChatStartup(t *testing.T, srv *Server, id string) {
 	t.Helper()
-	waitForCondition(t, 3*time.Second, func() bool {
-		srv.chief.inbox.mu.Lock()
-		defer srv.chief.inbox.mu.Unlock()
-		_, busy := srv.chief.inbox.draining[id]
-		return !busy
-	}, "inbox settled before provider start")
+	added, err := srv.Store().ReceiveChiefInbox(store.ChiefInboxEvent{ChiefID: id, AgentID: "second", Kind: "completed", TurnID: "other-result"}, "")
+	if err != nil || !added {
+		t.Fatalf("queue second result: %v %v", added, err)
+	}
+	srv.chief.processInbox(id)
 }
 
 func TestChiefReviewTelegramRejectedBeforeStart(t *testing.T) {
 	srv, target, id, _ := startChatReview(t, "completed")
-	worker := inboxWorker(t, srv, id, "second")
-	target.rejectChat = func() {
-		worker.event("completed", "other-result")
-		waitForChatInboxDrain(t, srv, id)
-	}
+	inboxWorker(t, srv, id, "second")
+	target.rejectChat = func() { deliverDuringChatStartup(t, srv, id) }
 	platform := &fakeChiefCommandPlatform{}
 	srv.chief.handleTelegramPrompt(platform, &chief.TelegramMessage{SessionKey: chief.MakeTelegramSessionKey(42, 7), Content: "reject this chat"})
 	if !strings.Contains(platform.lastReply(), "chat rejected") {
