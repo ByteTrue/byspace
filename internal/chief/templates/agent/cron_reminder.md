@@ -6,4 +6,3 @@ Rules:
 - Do not create another cron job for this same task unless the user explicitly asks to reschedule.
 
 Scheduled task:
-{content}
