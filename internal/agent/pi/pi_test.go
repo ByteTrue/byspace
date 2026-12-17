@@ -822,3 +822,118 @@ func TestPiCompactionEndCarriesWhyTheProviderCompacted(t *testing.T) {
 		})
 	}
 }
+
+func TestListImportableSessionsExcludesSubagentsWhileKeepingForks(t *testing.T) {
+	tmp := t.TempDir()
+	agentDir := filepath.Join(tmp, "agent")
+	sessionsDir := filepath.Join(agentDir, "sessions")
+	projDir := filepath.Join(sessionsDir, "proj-a")
+	subagentOwnershipDir := filepath.Join(agentDir, "subagent-sessions")
+	nestedArtifactsDir := filepath.Join(projDir, "subagent-artifacts", "run-1")
+	nestedSubagentsDir := filepath.Join(projDir, "subagents")
+	for _, dir := range []string{projDir, subagentOwnershipDir, nestedArtifactsDir, nestedSubagentsDir} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PI_CODING_AGENT_DIR", agentDir)
+
+	workCwd := filepath.Join(tmp, "repo")
+	if err := os.MkdirAll(workCwd, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	encodedCwd, err := json.Marshal(workCwd)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	writeJSONL := func(path string, lines ...string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// 1. Root session: must appear.
+	rootFile := filepath.Join(projDir, "2026-12-17T01-00-00-000Z_01a20000-0000-7000-8000-000000000001.jsonl")
+	writeJSONL(rootFile,
+		`{"type":"session","version":3,"id":"01a20000-0000-7000-8000-000000000001","cwd":`+string(encodedCwd)+`,"timestamp":"2026-12-17T01:00:00Z"}`,
+		`{"type":"message","id":"m1","timestamp":"2026-12-17T01:00:01Z","message":{"role":"user","content":[{"type":"text","text":"Root prompt"}]}}`,
+	)
+
+	// 2. Normal user /fork session with parentSession header: must appear.
+	forkFile := filepath.Join(projDir, "2026-12-17T01-10-00-000Z_01a20000-0000-7000-8000-000000000002.jsonl")
+	writeJSONL(forkFile,
+		`{"type":"session","version":3,"id":"01a20000-0000-7000-8000-000000000002","cwd":`+string(encodedCwd)+`,"parentSession":`+string(mustJSONBytes(t, rootFile))+`,"timestamp":"2026-12-17T01:10:00Z"}`,
+		`{"type":"message","id":"m2","timestamp":"2026-12-17T01:10:01Z","message":{"role":"user","content":[{"type":"text","text":"Forked prompt"}]}}`,
+	)
+
+	// 3. pi-extensions-collection subagent with sub_ id: must be excluded.
+	subIDFile := filepath.Join(projDir, "2026-12-17T02-00-00-000Z_sub_b550ad3c51d8.jsonl")
+	writeJSONL(subIDFile,
+		`{"type":"session","version":3,"id":"sub_b550ad3c51d8","cwd":`+string(encodedCwd)+`,"timestamp":"2026-12-17T02:00:00Z"}`,
+		`{"type":"message","id":"m3","timestamp":"2026-12-17T02:00:01Z","message":{"role":"user","content":[{"type":"text","text":"Subagent sub_ prompt"}]}}`,
+	)
+
+	// 4. UUID-id child session backed by subagent-sessions/<id>.json sidecar: must be excluded.
+	sidecarSubFile := filepath.Join(projDir, "2026-12-17T02-10-00-000Z_01a20000-0000-7000-8000-000000000003.jsonl")
+	writeJSONL(sidecarSubFile,
+		`{"type":"session","version":3,"id":"01a20000-0000-7000-8000-000000000003","cwd":`+string(encodedCwd)+`,"timestamp":"2026-12-17T02:10:00Z"}`,
+		`{"type":"message","id":"m4","timestamp":"2026-12-17T02:10:01Z","message":{"role":"user","content":[{"type":"text","text":"Owned sidecar child"}]}}`,
+	)
+	if err := os.WriteFile(filepath.Join(subagentOwnershipDir, "01a20000-0000-7000-8000-000000000003.json"), []byte(`{"parentSessionId":"01a20000-0000-7000-8000-000000000001"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// 5. edxeth/pi-subagents child with pi-subagents_launch_metadata custom entry: must be excluded.
+	edxethFile := filepath.Join(projDir, "2026-12-17T02-20-00-000Z_01a20000-0000-7000-8000-000000000004.jsonl")
+	writeJSONL(edxethFile,
+		`{"type":"session","version":3,"id":"01a20000-0000-7000-8000-000000000004","cwd":`+string(encodedCwd)+`,"parentSession":`+string(mustJSONBytes(t, rootFile))+`,"timestamp":"2026-12-17T02:20:00Z"}`,
+		`{"type":"custom","customType":"pi-subagents_launch_metadata","data":{"name":"marker"},"id":"c1","parentId":null,"timestamp":"2026-12-17T02:20:01Z"}`,
+		`{"type":"message","id":"m5","timestamp":"2026-12-17T02:20:02Z","message":{"role":"user","content":[{"type":"text","text":"Edxeth child"}]}}`,
+	)
+
+	// 6. Nested subagent artifact & subagents dirs: must be excluded.
+	writeJSONL(filepath.Join(nestedArtifactsDir, "session.jsonl"),
+		`{"type":"session","version":3,"id":"01a20000-0000-7000-8000-000000000005","cwd":`+string(encodedCwd)+`,"timestamp":"2026-12-17T02:30:00Z"}`,
+		`{"type":"message","id":"m6","timestamp":"2026-12-17T02:30:01Z","message":{"role":"user","content":[{"type":"text","text":"Nested artifact"}]}}`,
+	)
+	writeJSONL(filepath.Join(nestedSubagentsDir, "child.jsonl"),
+		`{"type":"session","version":3,"id":"01a20000-0000-7000-8000-000000000006","cwd":`+string(encodedCwd)+`,"timestamp":"2026-12-17T02:40:00Z"}`,
+		`{"type":"message","id":"m7","timestamp":"2026-12-17T02:40:01Z","message":{"role":"user","content":[{"type":"text","text":"Nested subagent"}]}}`,
+	)
+
+	sessions, err := ListImportableSessions(HistoryOptions{
+		SessionDir: sessionsDir,
+		Cwd:        workCwd,
+		Limit:      50,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sessions) != 2 {
+		t.Fatalf("got %d sessions, want 2 (root + user fork): %+v", len(sessions), sessions)
+	}
+	gotIDs := map[string]bool{}
+	for _, s := range sessions {
+		gotIDs[s.SessionID] = true
+	}
+	if !gotIDs["01a20000-0000-7000-8000-000000000001"] || !gotIDs["01a20000-0000-7000-8000-000000000002"] {
+		t.Fatalf("unexpected remaining session IDs: %+v", gotIDs)
+	}
+
+	// Explicit ParseSessionFile still resolves a subagent file when targeted directly.
+	parsed, err := ParseSessionFile(subIDFile, time.Now())
+	if err != nil || parsed == nil {
+		t.Fatalf("ParseSessionFile(subagent) = %+v, err=%v; want non-nil", parsed, err)
+	}
+}
+
+func mustJSONBytes(t *testing.T, v any) []byte {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
