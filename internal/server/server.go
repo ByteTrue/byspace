@@ -111,6 +111,7 @@ type managedPi struct {
 	// admittedPrompts counts prompts the daemon has admitted and not yet handed off to the
 	// provider. While it is non-zero the runtime is not idle and must not be collected.
 	admittedPrompts int
+	settlingTurns   int // guarded by Server.mu until Chief has consumed the terminal event
 	// closing marks a session the daemon is closing on purpose. A provider reports process_exit from
 	// cmd.Wait even when the daemon is the one that killed it, so without this flag every deliberate
 	// close (restart, unload, archive, harness switch, shutdown) is indistinguishable from a crash.
@@ -4101,6 +4102,7 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 			s.broadcastSessionMsg("agent_stream", map[string]any{"agentId": rec.ID, "provider": rec.Provider, "timestamp": nowStr, "event": event})
 
 		case "byspace_turn_canceled":
+			defer s.beginChiefSettlement(mp, rec)()
 			turnID, _ := ev["turnId"].(string)
 			mp.turns.record(turnID, turnCanceled, "")
 			s.chief.receiveInbox(mp.recordSnapshot(), inboxEvent{Kind: "canceled", TurnID: s.inboxTurnID(mp, turnID), At: nowStr})
@@ -4142,6 +4144,7 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 			// the client needs the status to leave running or the row spins forever. But it leaves running
 			// into "error", not "idle" — a failed turn is not a finished one, and the sidebar, the hover
 			// card and wait_for_finish all read that difference.
+			defer s.beginChiefSettlement(mp, rec)()
 			mp.stopUsagePolling()
 			s.mu.Lock()
 			recFailedCopy := mp.mutateRecord(func(rec *store.AgentRecord) {
@@ -4372,6 +4375,7 @@ func (s *Server) clearAgentPermissionAttention(agentID string) {
 }
 
 func (s *Server) handleTurnCompleted(mp *managedPi, sess providers.ManagedSession, rec store.AgentRecord, turnID, nowStr string) {
+	defer s.beginChiefSettlement(mp, rec)()
 	mp.turns.record(turnID, turnCompleted, "")
 	mp.stopUsagePolling()
 	go s.captureFinalUsage(mp, sess)
