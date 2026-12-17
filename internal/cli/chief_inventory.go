@@ -47,6 +47,39 @@ func runChiefReloadCmd(args []string, stdout io.Writer) error {
 	return doChiefTriggerCLI(*addr, "reload", false, *asJSON, stdout)
 }
 
+func runChiefInboxCmd(args []string, stdout io.Writer) error {
+	fs := flag.NewFlagSet("chief inbox", flag.ContinueOnError)
+	addr := fs.String("addr", "", "daemon address")
+	asJSON := fs.Bool("json", false, "output JSON")
+	if err := parseInterspersedChiefFlags(fs, args); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 {
+		return errors.New("usage: byspace chief inbox [--json]")
+	}
+	resp, err := doChiefRPC(*addr, chiefReadTimeout, map[string]any{"type": "chief.inbox.list.request", "requestId": "cli_chief_inbox"}, "chief.inbox.list.response")
+	if err != nil {
+		return err
+	}
+	if message := stringField(resp, "error"); message != "" {
+		return errors.New(message)
+	}
+	if *asJSON {
+		return writeJSON(stdout, resp)
+	}
+	var items []struct{ ChiefID, AgentID, Kind, State, EventID, TurnID, RequestID, MessageID, BatchID, Delivery, At string }
+	if err := decodeChiefCLIField(resp, "items", &items); err != nil {
+		return err
+	}
+	if len(items) == 0 {
+		fmt.Fprintln(stdout, "Chief inbox is empty.")
+	}
+	for _, item := range items {
+		fmt.Fprintf(stdout, "%s %s %s %s → %s  event=%s turn=%s request=%s message=%s batch=%s delivery=%s\n", item.At, item.State, item.Kind, item.AgentID, item.ChiefID, item.EventID, item.TurnID, item.RequestID, item.MessageID, item.BatchID, item.Delivery)
+	}
+	return nil
+}
+
 func runChiefInventoryCmd(args []string, stdout io.Writer, skills bool) error {
 	fs := flag.NewFlagSet("chief inventory", flag.ContinueOnError)
 	addr := fs.String("addr", "", "daemon address")

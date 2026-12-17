@@ -21,6 +21,7 @@ const chiefUsageText = `byspace chief — manage Chief personal assistant, cron 
 
 Usage:
   byspace chief status [--addr <host:port>] [--json]
+  byspace chief inbox [--addr <host:port>] [--json]
   byspace chief cron <list|add|delete|enable|disable|mute|unmute> [options]
   byspace chief config <get|set> [options]
   byspace chief heartbeat <status|run|pause|resume> [options]
@@ -125,6 +126,8 @@ func runChiefCmd(args []string, stdout io.Writer) error {
 		return runChiefDreamCmd(rest, stdout)
 	case "memory":
 		return runChiefMemoryCmd(rest, stdout)
+	case "inbox":
+		return runChiefInboxCmd(rest, stdout)
 	case "skills":
 		return runChiefInventoryCmd(rest, stdout, true)
 	case "commands":

@@ -5,6 +5,26 @@ import (
 	"testing"
 )
 
+func TestChiefInboxCLI(t *testing.T) {
+	mock := startMockChiefDaemon(t, func(req map[string]any) mockChiefResponse {
+		if req["type"] != "chief.inbox.list.request" {
+			t.Errorf("unexpected request %v", req)
+		}
+		return mockChiefResponse{MessageType: "chief.inbox.list.response", Payload: map[string]any{"requestId": req["requestId"], "items": []map[string]any{{"chiefId": "main", "agentId": "worker", "eventId": "event-1", "kind": "permission", "state": "pending", "turnId": "build", "requestId": "ask-1", "at": "2026-12-03T00:00:00Z"}}, "error": nil}}
+	})
+	for _, args := range [][]string{{"inbox"}, {"inbox", "--json"}} {
+		code, out, stderr := runChiefCLI(t, append(args, "--addr", mock.addr)...)
+		if code != 0 {
+			t.Fatal(stderr)
+		}
+		for _, field := range []string{"main", "worker", "build", "ask-1", "pending", "event-1"} {
+			if !strings.Contains(out, field) {
+				t.Fatalf("%v missing %s in %s", args, field, out)
+			}
+		}
+	}
+}
+
 func TestChiefInventoryCLI(t *testing.T) {
 	for _, tc := range []struct {
 		name        string

@@ -54,6 +54,8 @@ type HeartbeatStatus struct {
 }
 
 type HeartbeatScheduler struct {
+	// CheckInbox runs independently of routine tasks. Set before Start.
+	CheckInbox   func()
 	workspaceDir string
 	intervalMins int
 	enabled      bool
@@ -127,6 +129,9 @@ func (hs *HeartbeatScheduler) TriggerAndLog() {
 }
 
 func (hs *HeartbeatScheduler) Trigger() error {
+	if hs.CheckInbox != nil {
+		hs.CheckInbox()
+	}
 	hbPath := filepath.Join(hs.workspaceDir, "HEARTBEAT.md")
 	data, err := os.ReadFile(hbPath)
 	if err != nil {

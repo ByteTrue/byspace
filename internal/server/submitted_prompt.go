@@ -5,6 +5,7 @@ import (
 	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
 	"github.com/ByteTrue/byspace/internal/store"
+	"time"
 )
 
 // The row a submitted prompt leaves in the timeline before the provider echoes it.
@@ -115,6 +116,7 @@ func (s *Server) isUnacknowledgedSubmittedPrompt(session providers.ManagedSessio
 // refetches, and the sequence number the row got is what orders it against the provider's echo.
 // Must not hold s.mu — it broadcasts.
 func (s *Server) appendSubmittedPromptRow(rec store.AgentRecord, session providers.ManagedSession, optimisticMessageID, text string) {
+	s.chief.receiveMessage(rec, optimisticMessageID, time.Now().UTC().Format(time.RFC3339Nano))
 	entry, stored := storeSubmittedPromptRow(session, optimisticMessageID, text)
 	if !stored {
 		return

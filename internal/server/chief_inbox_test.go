@@ -1,0 +1,408 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/ByteTrue/byspace/internal/agent/providers"
+	"github.com/ByteTrue/byspace/internal/agent/sdk"
+	"github.com/ByteTrue/byspace/internal/chief"
+	"github.com/ByteTrue/byspace/internal/store"
+)
+
+// Drive the provider boundary synchronously, including redelivery of a terminal event.
+type inboxSession struct {
+	providers.ManagedSession
+	emit       func(map[string]any)
+	prompts    chan string
+	permission atomic.Pointer[string]
+}
+
+func (s *inboxSession) GetState(context.Context) (*sdk.SessionState, error) {
+	return &sdk.SessionState{}, nil
+}
+func (s *inboxSession) OnEvent(fn func(map[string]any)) func() { s.emit = fn; return func() {} }
+func (s *inboxSession) Prompt(_ context.Context, text string, _ []sdk.ImageContent) error {
+	s.prompts <- text
+	return nil
+}
+func (s *inboxSession) event(kind, turn string) {
+	s.emit(map[string]any{"type": "byspace_turn_" + kind, "turnId": turn})
+}
+
+func inboxFixture(t *testing.T) (*Server, *inboxSession, *inboxSession, string) {
+	t.Helper()
+	return inboxSessions(t, newTestServer(t, t.TempDir()))
+}
+func inboxSessions(t *testing.T, srv *Server) (*Server, *inboxSession, *inboxSession, string) {
+	t.Helper()
+	main, err := srv.chief.EnsureMainAgent()
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.startProviderSession = func(cfg providers.LaunchConfig) (providers.ManagedSession, error) {
+		return &inboxSession{ManagedSession: providers.StartMockSession(providers.MockLaunchOptions{Cwd: cfg.Cwd}), prompts: make(chan string, 10)}, nil
+	}
+	chief, err := srv.ensureAgentLoaded(main.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	child := inboxWorker(t, srv, main.ID, "worker")
+	return srv, chief.session.(*inboxSession), child, main.ID
+}
+func inboxWorker(t *testing.T, srv *Server, parent, id string) *inboxSession {
+	t.Helper()
+	rec := store.AgentRecord{ID: id, Cwd: t.TempDir(), Provider: "pi", ParentAgentID: &parent, LastStatus: "idle"}
+	if err := srv.Store().UpsertAgent(rec); err != nil {
+		t.Fatal(err)
+	}
+	mp, err := srv.ensureAgentLoaded(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return mp.session.(*inboxSession)
+}
+func inboxList(t *testing.T, srv *Server) []map[string]any {
+	t.Helper()
+	sink := &recordingSink{}
+	srv.handleSessionMessage(context.Background(), sink, json.RawMessage(`{"type":"chief.inbox.list.request","requestId":"mail"}`))
+	resp := lastSessionPayload[struct {
+		Items     []map[string]any
+		RequestID string
+		Error     *string
+	}](t, sink, "chief.inbox.list.response")
+	if resp.Error != nil || resp.RequestID != "mail" || resp.Items == nil {
+		t.Fatalf("inbox response: %+v", resp)
+	}
+	return resp.Items
+}
+func nextInboxPrompt(t *testing.T, s *inboxSession) string {
+	t.Helper()
+	select {
+	case p := <-s.prompts:
+		return p
+	case <-time.After(3 * time.Second):
+		t.Fatal("no inbox turn")
+	}
+	return ""
+}
+func TestChiefInboxHandlesNextBatchSeparately(t *testing.T) {
+	srv, chief, worker, _ := inboxFixture(t)
+	chief.event("started", "chat")
+	worker.event("completed", "build")
+	chief.event("completed", "chat")
+	if p := nextInboxPrompt(t, chief); !strings.Contains(p, "worker") || !strings.Contains(p, "build") {
+		t.Fatalf("wrong source: %s", p)
+	}
+	chief.event("started", "review")
+	worker.event("completed", "correction")
+	if items := inboxList(t, srv); len(items) != 2 || items[0]["state"] != "processing" || items[1]["state"] != "pending" {
+		t.Fatalf("during review: %v", items)
+	}
+	chief.event("completed", "review")
+	if p := nextInboxPrompt(t, chief); !strings.Contains(p, "correction") || strings.Contains(p, "build") {
+		t.Fatalf("wrong source: %s", p)
+	}
+	chief.event("completed", "review2")
+	worker.event("completed", "build")
+	if items := inboxList(t, srv); len(items) != 0 {
+		t.Fatalf("duplicate mail: %v", items)
+	}
+	if len(chief.prompts) > 0 {
+		t.Fatal("unexpected extra prompt")
+	}
+}
+
+func (s *inboxSession) PendingPermissions() []map[string]any {
+	if id := s.permission.Load(); id != nil {
+		return []map[string]any{{"id": *id}}
+	}
+	return nil
+}
+func (s *inboxSession) request(id string) {
+	s.permission.Store(&id)
+	s.emit(map[string]any{"type": "permission_requested", "request": map[string]any{"id": id, "kind": "approval"}})
+}
+func (s *inboxSession) RespondToPermission(id string, _ map[string]any) error {
+	s.permission.Store(nil)
+	return nil
+}
+func TestChiefInboxRechecksRequestsAndAssociations(t *testing.T) {
+	srv, chief, worker, parent := inboxFixture(t)
+	second := inboxWorker(t, srv, parent, "second")
+	detached := inboxWorker(t, srv, parent, "detached")
+	chief.event("started", "chat")
+	worker.event("started", "build")
+	worker.request("ask-1")
+	detached.event("completed", "old")
+	if items := inboxList(t, srv); len(items) != 2 || items[0]["requestId"] != "ask-1" || items[0]["turnId"] != "build" {
+		t.Fatalf("pending: %v", items)
+	}
+	srv.handleSessionMessage(context.Background(), &recordingSink{}, json.RawMessage(`{"type":"agent_permission_response","agentId":"worker","requestId":"ask-1","response":{"behavior":"deny"}}`))
+	srv.handleSessionMessage(context.Background(), &recordingSink{}, json.RawMessage(`{"type":"agent.detach.request","agentId":"detached","requestId":"unlink"}`))
+	second.event("failed", "macos")
+	if items := inboxList(t, srv); len(items) != 1 || items[0]["agentId"] != "second" {
+		t.Fatalf("stale: %v", items)
+	}
+	chief.event("completed", "chat")
+	if p := nextInboxPrompt(t, chief); strings.Contains(p, "ask-1") || strings.Contains(p, `"agentId":"detached"`) || !strings.Contains(p, "macos") {
+		t.Fatalf("wrong source: %s", p)
+	}
+	chief.event("completed", "review")
+}
+
+func TestChiefInboxPiRestartWithHeartbeatDisabled(t *testing.T) {
+	received := make(chan string, 4)
+	srv := newHeartbeatPi(t, func(_, last string) string { received <- last; return "INBOX_OK" })
+	if err := os.WriteFile(filepath.Join(srv.chief.workspaceDir(), "HEARTBEAT.md"), []byte("## Active Tasks\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := srv.Store().LoadDaemonConfig()
+	cfg["chief"].(map[string]any)["heartbeat"] = map[string]any{"enabled": false}
+	if _, err := srv.Store().SaveDaemonConfigChecked(cfg); err != nil {
+		t.Fatal(err)
+	}
+	_, chief, worker, _ := inboxSessions(t, srv)
+	chief.event("started", "chat")
+	worker.event("completed", "build")
+	if err := srv.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := New(Options{HomeDir: srv.HomeDir(), Version: "test", PiCommand: "node"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	select {
+	case prompt := <-received:
+		if !strings.Contains(prompt, "build") {
+			t.Fatalf("wrong recovery prompt: %s", prompt)
+		}
+	case <-time.After(12 * time.Second):
+		t.Fatalf("pending after restart: %v", inboxList(t, reopened))
+	}
+	deadline := time.Now().Add(8 * time.Second)
+	for len(inboxList(t, reopened)) > 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("unacknowledged inbox")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := reopened.chief.heartbeat.Trigger(); err != nil {
+		t.Fatal(err)
+	}
+	if len(received) != 0 {
+		t.Fatal("duplicate dispatch")
+	}
+}
+
+func (s *inboxSession) message(id string) {
+	s.emit(map[string]any{"type": "byspace_stream_timeline", "turnId": "build", "item": sdk.TimelineItem{Type: "user_message", MessageID: id, Text: "only macOS"}})
+}
+func TestChiefInboxChangesRetainOrderAcrossTurns(t *testing.T) {
+	srv, chief, worker, _ := inboxFixture(t)
+	chief.event("started", "chat")
+	worker.event("started", "build")
+	worker.message("macos")
+	worker.message("macos")
+	worker.event("canceled", "build")
+	worker.message("linux")
+	worker.event("started", "")
+	worker.event("completed", "")
+	worker.event("completed", "")
+	items := inboxList(t, srv)
+	if len(items) != 4 || items[0]["messageId"] != "macos" || items[1]["kind"] != "canceled" || items[2]["messageId"] != "linux" || items[3]["turnId"] == "seq:2" {
+		t.Fatalf("ordered changes: %v", items)
+	}
+}
+
+func TestChiefInboxRuntimeTurnCounterCanRestart(t *testing.T) {
+	srv, chief, worker, _ := inboxFixture(t)
+	worker.event("started", "turn_1")
+	worker.event("completed", "turn_1")
+	nextInboxPrompt(t, chief)
+	chief.event("completed", "review")
+	if err := srv.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened := newTestServer(t, srv.HomeDir())
+	reopened.startProviderSession = srv.startProviderSession
+	main, err := reopened.chief.EnsureMainAgent()
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, err := reopened.ensureAgentLoaded(main.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target.session.(*inboxSession).event("started", "chat")
+	source, err := reopened.ensureAgentLoaded("worker")
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := source.session.(*inboxSession)
+	next.event("completed", "turn_1") // redelivery before a new start
+	if items := inboxList(t, reopened); len(items) != 0 {
+		t.Fatalf("old turn replayed: %v", items)
+	}
+	next.event("started", "turn_1")
+	next.event("completed", "turn_1")
+	if items := inboxList(t, reopened); len(items) != 1 {
+		t.Fatalf("fresh turn lost: %v", items)
+	}
+}
+
+func (s *inboxSession) LastAssistantText() string { return "Report" }
+func TestChiefInboxLateAnswerSuppressesStaleDelivery(t *testing.T) {
+	srv, chief, worker, parent := inboxFixture(t)
+	deliveries := observeChiefDelivery(t, srv)
+	second := inboxWorker(t, srv, parent, "second")
+	worker.event("started", "build")
+	worker.request("question")
+	if p := nextInboxPrompt(t, chief); !strings.Contains(p, "question") {
+		t.Fatal(p)
+	}
+	worker.message("correction")
+	srv.handleSessionMessage(context.Background(), &recordingSink{}, json.RawMessage(`{"type":"agent_permission_response","agentId":"worker","requestId":"question","response":{"behavior":"deny"}}`))
+	second.event("completed", "independent")
+	chief.event("completed", "approval")
+	if p := nextInboxPrompt(t, chief); !strings.Contains(p, "independent") || strings.Contains(p, `"messageId":"correction"`) {
+		t.Fatalf("crossed delegations: %s", p)
+	}
+	chief.event("completed", "second-result")
+	if len(deliveries) != 1 {
+		t.Fatalf("got %d deliveries", len(deliveries))
+	}
+	if got := <-deliveries; got != "10/0: Report" {
+		t.Fatalf("wrong destination %s", got)
+	}
+	if items := inboxList(t, srv); len(items) != 1 || items[0]["messageId"] != "correction" {
+		t.Fatalf("late correction lost: %v", items)
+	}
+}
+
+func TestChiefInboxInterruptedDeliveryNeedsReview(t *testing.T) {
+	srv, chief, worker, _ := inboxFixture(t)
+	deliveries := observeChiefDelivery(t, srv)
+	worker.event("completed", "build")
+	nextInboxPrompt(t, chief)
+	chief.event("started", "verify")
+	worker.message("new-scope")
+	chief.event("completed", "verify")
+	if len(deliveries) > 0 {
+		t.Fatal("reported result before rechecking correction")
+	}
+	worker.event("completed", "fix")
+	nextInboxPrompt(t, chief)
+	chief.event("started", "second")
+	if err := srv.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened := newTestServer(t, srv.HomeDir())
+	items := inboxList(t, reopened)
+	if len(items) != 2 || items[0]["messageId"] != "new-scope" || items[1]["turnId"] != "fix" || items[0]["state"] != "review" || items[0]["batchId"] == nil || items[1]["batchId"] != items[0]["batchId"] {
+		t.Fatalf("missing uncertain outcome: %v", items)
+	}
+}
+
+type uncertainDelivery struct{ *chiefDelivery }
+
+func (d *uncertainDelivery) Reply(ctx context.Context, rc chief.TelegramReplyContext, text string) error {
+	_ = d.chiefDelivery.Reply(ctx, rc, text)
+	return context.DeadlineExceeded
+}
+func TestChiefInboxRestartAfterUnconfirmedDelivery(t *testing.T) {
+	srv, chiefSession, worker, _ := inboxFixture(t)
+	deliveries := observeChiefDelivery(t, srv)
+	srv.chief.mu.Lock()
+	srv.chief.telegram = &uncertainDelivery{srv.chief.telegram.(*chiefDelivery)}
+	srv.chief.mu.Unlock()
+	worker.event("completed", "test")
+	nextInboxPrompt(t, chiefSession)
+	chiefSession.event("started", "review")
+	chiefSession.event("completed", "review")
+	if len(deliveries) != 1 {
+		t.Fatal("expected a single delivery")
+	}
+	if err := srv.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened := newTestServer(t, srv.HomeDir())
+	if items := inboxList(t, reopened); len(items) != 1 || items[0]["state"] != "review" || items[0]["delivery"] != "unknown" || items[0]["batchId"] == nil {
+		t.Fatalf("missing delivery evidence: %v", items)
+	}
+}
+
+func TestChiefInboxLongBacklogKeepsSourceAndOrder(t *testing.T) {
+	srv, chief, worker, _ := inboxFixture(t)
+	chief.event("started", "chat")
+	for i := 0; i < 70; i++ {
+		worker.message(fmt.Sprintf("edit-%d", i))
+	}
+	worker.event("canceled", "build")
+	items := inboxList(t, srv)
+	if len(items) > 64 || len(items) < 2 || items[0]["earlier"] == nil || items[len(items)-2]["messageId"] != "edit-69" || items[len(items)-1]["kind"] != "canceled" {
+		t.Fatalf("unbounded or lost latest change: %d items", len(items))
+	}
+}
+
+func TestChiefInboxDirectMessageCannotStealInboxCompletion(t *testing.T) {
+	srv, target, worker, id := inboxFixture(t)
+	deliveries := observeChiefDelivery(t, srv)
+	worker.event("completed", "build")
+	nextInboxPrompt(t, target)
+	target.event("started", "review")
+	rec, err := srv.Store().GetAgent(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.chief.OnWebPromptSubmitted(*rec, "more context")
+	target.event("completed", "review")
+	if items := inboxList(t, srv); len(items) != 0 {
+		t.Fatalf("lost the review receipt: %v", items)
+	}
+	if len(deliveries) != 1 {
+		t.Fatalf("got %d deliveries", len(deliveries))
+	}
+}
+
+func TestChiefInboxRestartAfterWorkerInterruption(t *testing.T) {
+	srv, chief, worker, _ := inboxFixture(t)
+	chief.event("started", "chat")
+	worker.event("started", "build")
+	worker.message("macos")
+	if err := srv.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// Prevent an actual provider launch while inspecting the recovered work.
+	reopened, err := New(Options{HomeDir: srv.HomeDir(), Version: "test", PiCommand: filepath.Join(t.TempDir(), "missing")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	if items := inboxList(t, reopened); len(items) != 2 || items[0]["messageId"] != "macos" || items[1]["turnId"] != "build" || items[1]["kind"] != "interrupted" {
+		t.Fatalf("missing interruption: %v", items)
+	}
+}
+
+func TestChiefInboxBusyRetainsOneResult(t *testing.T) {
+	srv, chief, worker, parent := inboxFixture(t)
+	chief.event("started", "chat")
+	worker.event("started", "build")
+	worker.event("completed", "build")
+	worker.event("completed", "build")
+	items := inboxList(t, srv)
+	if len(items) != 1 || items[0]["chiefId"] != parent || items[0]["agentId"] != "worker" || items[0]["turnId"] != "build" || items[0]["kind"] != "completed" || items[0]["state"] != "pending" || items[0]["eventId"] == "" {
+		t.Fatalf("busy Chief mail: %v", items)
+	}
+	if len(chief.prompts) != 0 {
+		t.Fatal("busy Chief was prompted")
+	}
+}

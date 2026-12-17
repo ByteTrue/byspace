@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	agentlabels "github.com/ByteTrue/byspace/internal/agent/labels"
 	"github.com/ByteTrue/byspace/internal/agent/pi"
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
 	"github.com/ByteTrue/byspace/internal/store"
@@ -72,7 +73,7 @@ func (s *Server) notifyParentChildFinished(ctx context.Context, childID, turnKey
 
 	// A parent that no longer exists (deleted or archived) has nobody to tell.
 	parentRecord, parentErr := s.store.GetAgent(*parentID)
-	if parentErr != nil || parentRecord == nil || parentRecord.ArchivedAt != nil {
+	if parentErr != nil || parentRecord == nil || parentRecord.ArchivedAt != nil || agentlabels.IsChiefSession(parentRecord.Labels) {
 		return
 	}
 	// A parent that is not currently running will pick this up as history: prompting a

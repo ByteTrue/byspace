@@ -251,6 +251,7 @@ describe("chief protocol schemas & labels", () => {
   it("validates Chief native inventory and session RPCs", () => {
     const requests = [
       { type: "chief.inventory.list.request", requestId: "inv-1", sessionKey: "telegram:42" },
+      { type: "chief.inbox.list.request", requestId: "mail" },
       { type: "chief.session.list.request", requestId: "list-1", all: true },
       {
         type: "chief.session.manage.request",
@@ -277,6 +278,25 @@ describe("chief protocol schemas & labels", () => {
               source: "skill",
               scope: "project",
               path: "/repo/.agents/skills/review",
+            },
+          ],
+          error: null,
+        },
+      },
+      {
+        type: "chief.inbox.list.response",
+        payload: {
+          requestId: "mail",
+          items: [
+            {
+              eventId: "event",
+              chiefId: "main",
+              agentId: "worker",
+              kind: "permission",
+              turnId: "turn",
+              requestId: "approval",
+              state: "pending",
+              at: "2026-12-03T00:00:00Z",
             },
           ],
           error: null,
