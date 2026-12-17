@@ -97,6 +97,81 @@ func TestChiefInboxNextReviewKnowsDraftWasWithheld(t *testing.T) {
 	}
 }
 
+func TestChiefInboxWithheldAfterApprovalPruned(t *testing.T) {
+	home := t.TempDir()
+	s := New(home)
+	receive := func(event ChiefInboxEvent) {
+		t.Helper()
+		event.ChiefID, event.AgentID, event.AdoptionID = "main", "worker", "first"
+		if added, err := s.ReceiveChiefInbox(event, ""); err != nil || !added {
+			t.Fatalf("receive: %v %v", added, err)
+		}
+	}
+	receive(ChiefInboxEvent{Kind: "completed", TurnID: "original"})
+	if items, err := s.ClaimChiefInbox("main", "initial", nil); err != nil || len(items) != 1 {
+		t.Fatalf("first claim: %+v %v", items, err)
+	}
+	receive(ChiefInboxEvent{Kind: "permission", RequestID: "approval"})
+	if publish, err := s.RecordChiefInboxResult("initial", "private draft", true, nil); err != nil || publish {
+		t.Fatalf("superseded result: %v %v", publish, err)
+	}
+	if err := s.FinishChiefInbox("initial", true); err != nil {
+		t.Fatal(err)
+	}
+	pending, err := s.ListChiefInbox(func(items []ChiefInboxEvent) (map[string]bool, error) {
+		if len(items) != 1 || items[0].RequestID != "approval" {
+			t.Fatalf("expected only the approval: %+v", items)
+		}
+		return map[string]bool{items[0].EventID: true}, nil
+	})
+	if err != nil || len(pending) != 0 {
+		t.Fatalf("after answering approval: %+v %v", pending, err)
+	}
+	s = New(home)
+	if err := s.RecoverChiefInbox(); err != nil {
+		t.Fatal(err)
+	}
+	receive(ChiefInboxEvent{Kind: "completed", TurnID: "later"})
+	items, err := s.ClaimChiefInbox("main", "next", nil)
+	if err != nil || len(items) != 1 || !items[0].PriorDraftWithheld {
+		t.Fatalf("missing withheld draft evidence: %+v %v", items, err)
+	}
+	if publish, err := s.RecordChiefInboxResult("next", "verified", true, nil); err != nil || !publish {
+		t.Fatalf("delivery: %v %v", publish, err)
+	}
+	if err := s.FinishChiefInbox("next", true); err != nil {
+		t.Fatal(err)
+	}
+	receive(ChiefInboxEvent{Kind: "completed", TurnID: "follow-up"})
+	items, err = s.ClaimChiefInbox("main", "follow-up", nil)
+	if err != nil || len(items) != 1 || items[0].PriorDraftWithheld {
+		t.Fatalf("repeated withheld draft evidence: %+v %v", items, err)
+	}
+}
+
+func TestChiefInboxWithheldDoesNotFollowReadoption(t *testing.T) {
+	s := New(t.TempDir())
+	event := ChiefInboxEvent{ChiefID: "main", AgentID: "worker", AdoptionID: "old", Kind: "completed", TurnID: "build"}
+	if added, err := s.ReceiveChiefInbox(event, ""); err != nil || !added {
+		t.Fatalf("old completion: %v %v", added, err)
+	}
+	if items, err := s.ClaimChiefInbox("main", "old", nil); err != nil || len(items) != 1 {
+		t.Fatalf("first claim: %+v %v", items, err)
+	}
+	// Detach and re-adopt the same Worker while the original draft is in flight.
+	event.AdoptionID = "new"
+	if added, err := s.ReceiveChiefInbox(event, ""); err != nil || !added {
+		t.Fatalf("new completion: %v %v", added, err)
+	}
+	if publish, err := s.RecordChiefInboxResult("old", "old draft", true, nil); err != nil || publish {
+		t.Fatalf("superseded result: %v %v", publish, err)
+	}
+	items, err := s.ClaimChiefInbox("main", "new", nil)
+	if err != nil || len(items) != 1 || items[0].AdoptionID != "new" || items[0].PriorDraftWithheld {
+		t.Fatalf("unexpected evidence after re-adoption: %+v %v", items, err)
+	}
+}
+
 func TestChiefInboxDeliveryReservationSurvivesReopen(t *testing.T) {
 	home := t.TempDir()
 	s := New(home)

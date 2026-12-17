@@ -34,10 +34,16 @@ type ChiefInboxEvent struct {
 	At                 string `json:"at"`
 }
 
+type inboxOwner struct {
+	ChiefID    string `json:"chiefId"`
+	AdoptionID string `json:"adoptionId,omitempty"`
+}
+
 type inboxFile struct {
-	Running []ChiefInboxEvent `json:"running,omitempty"`
-	Items   []ChiefInboxEvent `json:"items"`
-	Seen    []string          `json:"seen"`
+	Withheld map[string]inboxOwner `json:"withheld,omitempty"`
+	Running  []ChiefInboxEvent     `json:"running,omitempty"`
+	Items    []ChiefInboxEvent     `json:"items"`
+	Seen     []string              `json:"seen"`
 }
 
 // Association and live permission checks need the agent registry and provider.
@@ -226,6 +232,12 @@ func (s *Store) ClaimChiefInbox(id, batch string, inactive InactiveInboxEvents) 
 			if item.AgentID != source || item.ChiefID != id || item.State != "pending" {
 				continue
 			}
+			if owner, ok := f.Withheld[source]; ok {
+				if owner.ChiefID == id && owner.AdoptionID == item.AdoptionID {
+					item.PriorDraftWithheld = true
+				}
+				delete(f.Withheld, source)
+			}
 			item.State = "processing"
 			item.BatchID = batch
 			items = append(items, *item)
@@ -242,28 +254,27 @@ func (s *Store) ClaimChiefInbox(id, batch string, inactive InactiveInboxEvents) 
 func (s *Store) RecordChiefInboxResult(batch, text string, notify bool, inactive InactiveInboxEvents) (bool, error) {
 	publish := false
 	err := s.updateInbox(inactive, func(f *inboxFile) bool {
-		source := ""
+		var source ChiefInboxEvent
 		for _, item := range f.Items {
 			if item.BatchID == batch && item.State == "processing" && item.ResultDigest == "" {
-				source = item.AgentID
+				source = item
 				break
 			}
 		}
-		if source == "" {
+		if source.AgentID == "" {
 			return false
 		}
 		publish = notify
-		// The native session still contains the draft when a later result
-		// supersedes it. Carry the delivery fact, never the draft, to that review.
-		if notify {
-			// Mark every pending event: an answered permission can be pruned
-			// before the remaining completion is claimed.
-			for i, item := range f.Items {
-				if item.AgentID == source && item.State == "pending" {
-					f.Items[i].PriorDraftWithheld = true
-					publish = false
-				}
+		// An answered permission may leave the inbox empty before the next
+		// completion. Keep the delivery fact on the association, not the event.
+		if notify && slices.ContainsFunc(f.Items, func(item ChiefInboxEvent) bool {
+			return item.AgentID == source.AgentID && item.State == "pending"
+		}) {
+			if f.Withheld == nil {
+				f.Withheld = make(map[string]inboxOwner)
 			}
+			f.Withheld[source.AgentID] = inboxOwner{source.ChiefID, source.AdoptionID}
+			publish = false
 		}
 		digest := fmt.Sprintf("%x", sha256.Sum256([]byte(text)))
 		for i, item := range f.Items {
