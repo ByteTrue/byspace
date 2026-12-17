@@ -72,15 +72,11 @@ func EnsureWorkspace(workspaceDir string) (bool, error) {
 	}
 
 	rootFiles := map[string]string{
-		filepath.Join(workspaceDir, "IDENTITY.md"):                MustReadEmbeddedTemplate("IDENTITY.md"),
-		filepath.Join(workspaceDir, "TOOLS.md"):                   MustReadEmbeddedTemplate("TOOLS.md"),
-		filepath.Join(workspaceDir, "PROACTIVITY.md"):             MustReadEmbeddedTemplate("PROACTIVITY.md"),
 		filepath.Join(workspaceDir, "SOUL.md"):                    MustReadEmbeddedTemplate("SOUL.md"),
 		filepath.Join(workspaceDir, "USER.md"):                    MustReadEmbeddedTemplate("USER.md"),
 		filepath.Join(workspaceDir, "HEARTBEAT.md"):               MustReadEmbeddedTemplate("HEARTBEAT.md"),
 		filepath.Join(workspaceDir, "memory", "MEMORY.md"):        MustReadEmbeddedTemplate("memory/MEMORY.md"),
 		filepath.Join(workspaceDir, "memory", "wiki", "index.md"): defaultWikiIndexMD,
-		filepath.Join(workspaceDir, "AGENTS.md"):                  MustReadEmbeddedTemplate("AGENTS.md"),
 	}
 
 	for path, content := range rootFiles {
@@ -106,11 +102,15 @@ func EnsureWorkspace(workspaceDir string) (bool, error) {
 		if d.IsDir() {
 			return os.MkdirAll(target, 0o755)
 		}
-		if _, statErr := os.Stat(target); statErr == nil {
-			if path == "templates/skills/session-history/SKILL.md" {
-				return upgradeBundledSessionHistory(target, path)
+		info, statErr := os.Lstat(target)
+		if statErr == nil {
+			if !info.Mode().IsRegular() {
+				return nil
 			}
-			return repairObsoleteWorkspaceReferences(target)
+			return upgradeBundledSkill(target, path, info.Mode().Perm())
+		}
+		if !os.IsNotExist(statErr) {
+			return statErr
 		}
 		data, err := embeddedTemplates.ReadFile(path)
 		if err != nil {
@@ -146,17 +146,22 @@ func EnsureWorkspace(workspaceDir string) (bool, error) {
 	return contextChanged, nil
 }
 
-// Only the unedited 2f10bd79 skill needs new instructions for history.mjs.
-func upgradeBundledSessionHistory(target, templatePath string) error {
-	info, err := os.Lstat(target)
-	if err != nil || !info.Mode().IsRegular() {
-		return err
+// Compare the installed bytes (apart from Windows line endings) with the known
+// bundle for this path. Even a whitespace edit belongs to the user.
+func upgradeBundledSkill(target, templatePath string, perm os.FileMode) error {
+	var original string
+	switch templatePath {
+	case "templates/skills/session-history/SKILL.md": // 2f10bd79
+		original = "2b23a689edcf63e4f167d8b105321f54def20aa6d113206dc6f41b0b786f7455"
+	case "templates/skills/memory/SKILL.md": // 861bf53d
+		original = "74b5a28337477e9ca711118ad53e13be3a0288f66757a5a2c04ed83cbb859f4e"
+	default:
+		return repairObsoleteWorkspaceReferences(target)
 	}
 	raw, err := os.ReadFile(target)
 	if err != nil {
 		return err
 	}
-	const original = "2b23a689edcf63e4f167d8b105321f54def20aa6d113206dc6f41b0b786f7455"
 	lf := bytes.ReplaceAll(raw, []byte("\r\n"), []byte("\n"))
 	if fmt.Sprintf("%x", sha256.Sum256(lf)) != original {
 		return nil
@@ -165,7 +170,7 @@ func upgradeBundledSessionHistory(target, templatePath string) error {
 	if err != nil {
 		return err
 	}
-	return AtomicWriteFile(target, data, info.Mode().Perm())
+	return AtomicWriteFile(target, data, perm)
 }
 
 func repairObsoleteWorkspaceReferences(path string) error {
@@ -292,12 +297,19 @@ func buildContextRegion(workspaceDir string) (string, error) {
 	}
 
 	parts := []string{identity}
+	var legacy []string
 	for _, name := range []string{"IDENTITY.md", "SOUL.md", "USER.md", "PROACTIVITY.md", "TOOLS.md"} {
 		content := readTrimmed(filepath.Join(workspaceDir, name))
 		if content == "" || (name != "SOUL.md" && isTemplateContent(content, name)) {
 			continue
 		}
+		if name != "SOUL.md" && name != "USER.md" {
+			legacy = append(legacy, name)
+		}
 		parts = append(parts, "## "+name+"\n\n"+content)
+	}
+	if len(legacy) > 0 {
+		parts = append(parts, "Customized profiles ("+strings.Join(legacy, ", ")+") take precedence over defaults for the facts they cover. Correct those facts in place in the same file, without copying them to another profile or memory.")
 	}
 	parts = append(parts, bundledSection("agent/tool_contract.md"))
 	if memory := readTrimmed(filepath.Join(workspaceDir, "memory", "MEMORY.md")); memory != "" && !isTemplateContent(memory, "memory/MEMORY.md") {
@@ -336,7 +348,7 @@ func bundledSection(relPath string) string {
 // isTemplateContent reports whether a workspace file still equals the bundled template, the way
 // nanobot's context builder compares them: trimmed equality.
 func isTemplateContent(content, templatePath string) bool {
-	return content == strings.TrimSpace(MustReadEmbeddedTemplate(templatePath))
+	return strings.ReplaceAll(content, "\r\n", "\n") == strings.TrimSpace(MustReadEmbeddedTemplate(templatePath))
 }
 
 // hostSystem names the operating system the way nanobot's platform policy template branches on it.
