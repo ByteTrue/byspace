@@ -444,6 +444,7 @@ type Server struct {
 	// cachedPiModelsCwd records which directory the cached model list was probed in: a different
 	// project can expose different models, so the cache must not outlive its context.
 	cachedPiModelsCwd string
+	cachedPiLaunch    []string
 	cachedPiCommands  []pi.SlashCommand
 	// providerCatalogMu guards providerCatalogValue, which is the provider snapshot served to
 	// clients. It has its own lock: building one shells out to every provider CLI, and holding s.mu

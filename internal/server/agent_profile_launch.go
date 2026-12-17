@@ -124,9 +124,7 @@ func (s *Server) providerModels(ctx context.Context, prov, cwd string, providerC
 		models = providers.ClaudeModelsWithSettings(s.providerConfigFor(prov))
 	}
 	if len(models) == 0 && spec.Protocol == "pi-rpc" {
-		// A pi-derived profile inherits pi's RPC transport, so it gets pi's probed catalog
-		// rather than the placeholder list in its spec.
-		models = s.probePiModelsInCwd(ctx, cwd)
+		models = s.probePiLaunch(ctx, providers.LaunchConfig{Provider: prov, ProviderConfig: providerCfg, Cwd: cwd})
 	}
 	if len(models) == 0 {
 		models = spec.Models

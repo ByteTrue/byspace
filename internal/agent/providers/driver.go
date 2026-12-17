@@ -569,6 +569,12 @@ func resolveProviderLaunch(cfg LaunchConfig) (ProviderSpec, string, []string) {
 	return spec, cmd, argv
 }
 
+// PiCatalogLaunch uses the same interpreter, script and flags as a normal Pi session.
+func PiCatalogLaunch(cfg LaunchConfig) pi.LaunchOptions {
+	_, command, argv := resolveProviderLaunch(cfg)
+	return pi.LaunchOptions{Command: command, Args: argv[min(1, len(argv)):], Cwd: cfg.Cwd}
+}
+
 // StartProviderSession launches the appropriate host session for any built-in or custom provider.
 func StartProviderSession(cfg LaunchConfig) (ManagedSession, error) {
 	// Fail closed before anything is resolved or spawned: a session that must not touch the

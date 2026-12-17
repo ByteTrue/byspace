@@ -2,10 +2,37 @@ package server
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/ByteTrue/byspace/internal/agent/providers"
 )
+
+func TestPiCatalogFollowsConfiguredLaunchCommand(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PI_CODING_AGENT_DIR", dir)
+	t.Setenv("PI_COMMAND", "")
+	t.Setenv("PI_ACP_PI_COMMAND", filepath.Join(dir, "unused"))
+	srv := newAgentCreateTestServer(t)
+	script := filepath.Join(dir, "test catalog.cjs")
+	const probe = `require('node:readline').createInterface({ input: process.stdin }).on('line', line => {
+  const {id, type} = JSON.parse(line);
+  const model = {provider: 'fixture', id: process.argv[2], name: 'Worker'};
+  const data = type === 'get_available_models' ? {models: [model]} : {commands: [], model};
+  console.log(JSON.stringify({type: 'response', command: type, id, success: true, data}));
+});`
+	if err := os.WriteFile(script, []byte(probe), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, model := range []string{"worker", "reviewer"} {
+		cfg := map[string]any{"command": []any{"node", script, model}}
+		if _, err := srv.store.SaveDaemonConfigChecked(map[string]any{"providers": map[string]any{"pi": cfg}}); err != nil {
+			t.Fatal(err)
+		}
+		requirePiModel(t, srv, dir, "fixture/"+model)
+	}
+}
 
 // The daemon accepts both keyed and array profile storage. Compare the launch seen
 // by the provider with the ordinary create request sent by the composer.
