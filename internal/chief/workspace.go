@@ -85,6 +85,12 @@ func EnsureWorkspace(workspaceDir string) (bool, error) {
 				return false, err
 			}
 		}
+		if path == filepath.Join(workspaceDir, "memory", "MEMORY.md") {
+			if err := upgradeBundledTemplate(path, "templates/memory/MEMORY.md"); err != nil {
+				return false, err
+			}
+			continue
+		}
 		if err := repairObsoleteWorkspaceReferences(path); err != nil {
 			return false, err
 		}
@@ -102,12 +108,9 @@ func EnsureWorkspace(workspaceDir string) (bool, error) {
 		if d.IsDir() {
 			return os.MkdirAll(target, 0o755)
 		}
-		info, statErr := os.Lstat(target)
+		_, statErr := os.Lstat(target)
 		if statErr == nil {
-			if !info.Mode().IsRegular() {
-				return nil
-			}
-			return upgradeBundledSkill(target, path, info.Mode().Perm())
+			return upgradeBundledTemplate(target, path)
 		}
 		if !os.IsNotExist(statErr) {
 			return statErr
@@ -148,11 +151,17 @@ func EnsureWorkspace(workspaceDir string) (bool, error) {
 
 // Compare the installed bytes (apart from Windows line endings) with the known
 // bundle for this path. Even a whitespace edit belongs to the user.
-func upgradeBundledSkill(target, templatePath string, perm os.FileMode) error {
+func upgradeBundledTemplate(target, templatePath string) error {
+	info, err := os.Lstat(target)
+	if err != nil || !info.Mode().IsRegular() {
+		return err
+	}
 	var original string
 	switch templatePath {
 	case "templates/skills/session-history/SKILL.md": // 2f10bd79
 		original = "2b23a689edcf63e4f167d8b105321f54def20aa6d113206dc6f41b0b786f7455"
+	case "templates/memory/MEMORY.md": // 861bf53d
+		original = "6ac9162cdbfebdf3e5595e129de2f558d96dcbed1b24666d875dcf72b679d7ae"
 	case "templates/skills/memory/SKILL.md": // 861bf53d
 		original = "74b5a28337477e9ca711118ad53e13be3a0288f66757a5a2c04ed83cbb859f4e"
 	default:
@@ -170,7 +179,7 @@ func upgradeBundledSkill(target, templatePath string, perm os.FileMode) error {
 	if err != nil {
 		return err
 	}
-	return AtomicWriteFile(target, data, perm)
+	return AtomicWriteFile(target, data, info.Mode().Perm())
 }
 
 func repairObsoleteWorkspaceReferences(path string) error {

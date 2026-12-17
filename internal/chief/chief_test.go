@@ -110,6 +110,44 @@ func TestEnsureWorkspaceRepairsObsoleteCommandsWithoutOverwritingCustomization(t
 	}
 }
 
+func TestChiefReopensPreviousLongTermIndex(t *testing.T) {
+	const before = "# Long-term Memory\n\nThis index is automatically updated by BySpace Chief. Keep one entry per lasting conclusion. Leave one-time exceptions in the daily notes.\n\n## Facts\n\n## Preferences\n\n## Standing agreements\n\n## Details\n\nLink to [the wiki](wiki/index.md) when a topic needs its own page.\n"
+	const index = "memory/MEMORY.md"
+	for _, tc := range []struct {
+		name    string
+		content string
+		custom  bool
+	}{
+		{"unchanged", before, false},
+		{"Windows", strings.ReplaceAll(before, "\n", "\r\n"), false},
+		{"personal", before + "\nReview releases on Fridays.\n", true},
+		{"whitespace edit", before + " ", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ws := t.TempDir()
+			if err := os.MkdirAll(filepath.Join(ws, "memory"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			writeWorkspaceFile(t, ws, index, tc.content)
+			if _, err := EnsureWorkspace(ws); err != nil {
+				t.Fatal(err)
+			}
+			if changed, err := EnsureWorkspace(ws); err != nil || changed {
+				t.Fatalf("second initialization: %v %v", changed, err)
+			}
+			stored := readWorkspaceFile(t, ws, index)
+			region := readContextRegion(t, ws)
+			if tc.custom {
+				if stored != tc.content || !strings.Contains(region, strings.TrimSpace(tc.content)) {
+					t.Fatal("lost customized memory")
+				}
+			} else if strings.Contains(stored, "daily notes") || strings.Contains(region, "# Long-term Memory") {
+				t.Fatal("obsolete template instructions survived upgrade")
+			}
+		})
+	}
+}
+
 func TestEnsureWorkspaceUpgradesOnlyBundledSessionHistory(t *testing.T) {
 	ws := t.TempDir()
 	if _, err := EnsureWorkspace(ws); err != nil {
