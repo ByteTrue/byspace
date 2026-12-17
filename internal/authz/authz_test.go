@@ -14,6 +14,9 @@ func TestSemanticPermissions(t *testing.T) {
 		t.Fatal("Chief inbox requires workspace.read")
 	}
 	workspaceWriter := New([]string{"workspace.write"})
+	if reader.AllowsInbound("chief.inbox.ack.request") || reader.AllowsOutbound("chief.inbox.ack.response") || !workspaceWriter.AllowsInbound("chief.inbox.ack.request") || !workspaceWriter.AllowsOutbound("chief.inbox.ack.response") {
+		t.Fatal("only workspace.write can acknowledge Chief inbox reviews")
+	}
 	if !workspaceWriter.AllowsInbound("create_agent_request") {
 		t.Fatal("workspace.write should allow creating an agent")
 	}

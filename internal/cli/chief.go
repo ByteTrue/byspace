@@ -25,6 +25,7 @@ const chiefUsageText = `byspace chief — manage Chief personal assistant, cron 
 Usage:
   byspace chief status [--addr <host:port>] [--json]
   byspace chief inbox [--addr <host:port>] [--json]
+  byspace chief inbox ack <batch-id> [--addr <host:port>] [--json]   close one manually reconciled review without replay
   byspace chief adopt [--json] <agent-id>   follow an existing Agent from the main Chief without changing its parent
   byspace chief cron <list|add|delete|enable|disable|mute|unmute> [options]
   byspace chief config <get|set> [options]

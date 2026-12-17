@@ -147,9 +147,10 @@ type AgentRecord struct {
 // Store manages the file-backed JSON stores under $BYSPACE_HOME.
 type Store struct {
 	// serverID prefixes path-derived project keys so two hosts' local projects never collide.
-	serverID string
-	mu       sync.RWMutex
-	homeDir  string
+	serverID      string
+	mu            sync.RWMutex
+	homeDir       string
+	inboxRevision uint64
 	// A delayed provider write can carry the parent it read before Detach.
 	// Only snapshots held by this daemon can predate that durable update.
 	detached map[string]string // worker ID to explicitly re-adopted Chief ID, if any

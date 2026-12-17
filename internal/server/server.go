@@ -2166,6 +2166,8 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		s.handleChiefGetStatus(ctx, sink, raw)
 	case "chief.trigger.request":
 		s.handleChiefTrigger(ctx, sink, raw)
+	case "chief.inbox.ack.request":
+		s.handleChiefInboxAck(ctx, sink, raw)
 	case "chief.inbox.list.request":
 		s.handleChiefInboxList(ctx, sink, raw)
 	case "chief.inventory.list.request":

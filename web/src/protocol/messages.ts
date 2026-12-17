@@ -3097,6 +3097,12 @@ export const ChiefInventoryListRequestSchema = z.object({
   sessionKey: z.string().optional(),
 });
 
+export const ChiefInboxAckRequestSchema = z.object({
+  type: z.literal("chief.inbox.ack.request"),
+  requestId: z.string(),
+  batchId: z.string().min(1),
+});
+
 export const ChiefInboxListRequestSchema = z.object({
   type: z.literal("chief.inbox.list.request"),
   requestId: z.string(),
@@ -3287,6 +3293,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   ChiefGetStatusRequestSchema,
   ChiefTriggerRequestSchema,
   ChiefInventoryListRequestSchema,
+  ChiefInboxAckRequestSchema,
   ChiefInboxListRequestSchema,
   ChiefSessionListRequestSchema,
   ChiefSessionManageRequestSchema,
@@ -5996,6 +6003,15 @@ export const ChiefNativeSessionSchema = z.object({
   archived: z.boolean(),
 });
 
+export const ChiefInboxAckResponseSchema = z.object({
+  type: z.literal("chief.inbox.ack.response"),
+  payload: z.object({
+    requestId: z.string(),
+    batchId: z.string(),
+    error: z.string().nullable(),
+  }),
+});
+
 export const ChiefInboxListResponseSchema = z.object({
   type: z.literal("chief.inbox.list.response"),
   payload: z.object({
@@ -6011,6 +6027,7 @@ export const ChiefInboxListResponseSchema = z.object({
         state: z.enum(["pending", "processing", "review"]),
         batchId: z.string().optional(),
         delivery: z.literal("unknown").optional(),
+        invalidated: z.boolean().optional(),
         resultDigest: z.string().optional(),
         earlier: z.number().optional(),
         turnId: z.string().optional(),
@@ -6229,6 +6246,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   ChiefGetStatusResponseSchema,
   ChiefTriggerResponseSchema,
   ChiefInventoryListResponseSchema,
+  ChiefInboxAckResponseSchema,
   ChiefInboxListResponseSchema,
   ChiefSessionListResponseSchema,
   ChiefSessionManageResponseSchema,
@@ -6596,6 +6614,8 @@ export type ChiefTriggerRequest = z.infer<typeof ChiefTriggerRequestSchema>;
 export type ChiefTriggerResponse = z.infer<typeof ChiefTriggerResponseSchema>;
 export type ChiefInventoryListRequest = z.infer<typeof ChiefInventoryListRequestSchema>;
 export type ChiefInventoryListResponse = z.infer<typeof ChiefInventoryListResponseSchema>;
+export type ChiefInboxAckRequest = z.infer<typeof ChiefInboxAckRequestSchema>;
+export type ChiefInboxAckResponse = z.infer<typeof ChiefInboxAckResponseSchema>;
 export type ChiefInboxListRequest = z.infer<typeof ChiefInboxListRequestSchema>;
 export type ChiefSessionListRequest = z.infer<typeof ChiefSessionListRequestSchema>;
 export type ChiefInboxListResponse = z.infer<typeof ChiefInboxListResponseSchema>;

@@ -334,6 +334,75 @@ func TestChiefInboxLateAnswerSuppressesStaleDelivery(t *testing.T) {
 	}
 }
 
+func TestChiefInboxResolvedPermissionInvalidatesMixedDraft(t *testing.T) {
+	srv, chief, worker, _ := inboxFixture(t)
+	deliveries := observeChiefDelivery(t, srv)
+	chief.event("started", "chat")
+	worker.event("completed", "build")
+	worker.request("approval")
+	chief.event("completed", "chat")
+	if p := nextInboxPrompt(t, chief); !strings.Contains(p, "build") || !strings.Contains(p, "approval") {
+		t.Fatalf("expected a mixed batch: %s", p)
+	}
+	chief.event("started", "review")
+	srv.handleSessionMessage(t.Context(), &recordingSink{}, json.RawMessage(`{"type":"agent_permission_response","agentId":"worker","requestId":"approval","response":{"behavior":"deny"}}`))
+	if items := inboxList(t, srv); len(items) != 1 || items[0]["turnId"] != "build" {
+		t.Fatalf("answered request still active: %v", items)
+	}
+	chief.event("completed", "review")
+	if len(deliveries) != 0 {
+		t.Fatal("published a draft for an already resolved permission")
+	}
+	if items := inboxList(t, srv); len(items) != 1 || items[0]["state"] != "review" || items[0]["turnId"] != "build" {
+		t.Fatalf("completion needs reconciliation: %v", items)
+	}
+}
+
+func inboxAck(t *testing.T, srv *Server, batch string, wantSuccess bool) {
+	t.Helper()
+	sink := &recordingSink{}
+	srv.handleSessionMessage(t.Context(), sink, request(t, map[string]any{"type": "chief.inbox.ack.request", "requestId": "ack", "batchId": batch}))
+	resp := lastSessionPayload[struct {
+		RequestID, BatchID string
+		Error              *string
+	}](t, sink, "chief.inbox.ack.response")
+	if resp.RequestID != "ack" || resp.BatchID != batch || (resp.Error == nil) != wantSuccess {
+		t.Fatalf("ack %q: %+v", batch, resp)
+	}
+}
+
+func TestChiefInboxCrashBeforePromptCanBeReconciled(t *testing.T) {
+	srv, chief, worker, main := inboxFixture(t)
+	chief.event("started", "busy")
+	worker.message("correction")
+	worker.event("completed", "build")
+	// Leave the claim durable without submitting it to a provider.
+	batch := "msg_0123456789abcdef"
+	if items, err := srv.Store().ClaimChiefInbox(main, batch, srv.chief.inactiveInboxEvents); err != nil || len(items) != 2 {
+		t.Fatalf("claim: %v, %v", items, err)
+	}
+	inboxAck(t, srv, batch, false)
+	worker.message("later")
+	if err := srv.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened := newTestServer(t, srv.HomeDir())
+	if items := inboxList(t, reopened); len(items) != 3 || items[0]["state"] != "review" || items[1]["batchId"] != batch || items[2]["state"] != "pending" {
+		t.Fatalf("missing review or correction: %v", items)
+	}
+	inboxAck(t, reopened, "", false)
+	inboxAck(t, reopened, "msg_0123", false)
+	inboxAck(t, reopened, batch, true)
+	inboxAck(t, reopened, batch, false)
+	if err := reopened.Close(); err != nil {
+		t.Fatal(err)
+	}
+	again := newTestServer(t, srv.HomeDir())
+	if items := inboxList(t, again); len(items) != 1 || items[0]["messageId"] != "later" {
+		t.Fatalf("ack touched other mail: %v", items)
+	}
+}
+
 func TestChiefInboxInterruptedDeliveryNeedsReview(t *testing.T) {
 	srv, chief, worker, _ := inboxFixture(t)
 	deliveries := observeChiefDelivery(t, srv)

@@ -251,6 +251,7 @@ describe("chief protocol schemas & labels", () => {
   it("validates Chief native inventory and session RPCs", () => {
     const requests = [
       { type: "chief.inventory.list.request", requestId: "inv-1", sessionKey: "telegram:42" },
+      { type: "chief.inbox.ack.request", requestId: "ack", batchId: "msg_1" },
       { type: "chief.inbox.list.request", requestId: "mail" },
       { type: "chief.session.list.request", requestId: "list-1", all: true },
       {
@@ -282,6 +283,10 @@ describe("chief protocol schemas & labels", () => {
           ],
           error: null,
         },
+      },
+      {
+        type: "chief.inbox.ack.response",
+        payload: { requestId: "ack", batchId: "msg_1", error: null },
       },
       {
         type: "chief.inbox.list.response",
