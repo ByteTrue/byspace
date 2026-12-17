@@ -173,6 +173,30 @@ func (s *compactingInboxSession) Prompt(ctx context.Context, prompt string, imag
 	return s.inboxSession.Prompt(ctx, prompt, images)
 }
 
+func (s *reviewChatSession) Compact(context.Context, string) error {
+	return fmt.Errorf("unexpected native compaction during review")
+}
+
+func TestChiefReviewSurvivesTelegramCompactRequest(t *testing.T) {
+	srv, target, _, deliveries := startChatReview(t, "canceled")
+	platform := &fakeChiefCommandPlatform{}
+	srv.chief.handleTelegramCommand(platform, &chief.TelegramMessage{SessionKey: chief.MakeTelegramSessionKey(42, 7)}, "/compact")
+	if items := inboxList(t, srv); len(items) != 1 || items[0]["state"] != "processing" || items[0]["turnId"] != "build" {
+		t.Fatalf("compaction displaced the active review: %v", items)
+	}
+	if !strings.Contains(platform.lastReply(), "稍后再试") {
+		t.Fatalf("expected a busy reply, got %q", platform.lastReply())
+	}
+	target.active.Store(false)
+	target.event("completed", "review")
+	if len(deliveries) != 1 || <-deliveries != "10/0: Report" {
+		t.Fatal("expected one delivery of the original review")
+	}
+	if items := inboxList(t, srv); len(items) != 0 {
+		t.Fatalf("unsettled mail: %v", items)
+	}
+}
+
 func TestChiefReviewWaitsForTelegramCompaction(t *testing.T) {
 	for _, reject := range []bool{false, true} {
 		t.Run(fmt.Sprintf("rejected=%t", reject), func(t *testing.T) {

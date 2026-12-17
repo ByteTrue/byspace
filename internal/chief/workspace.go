@@ -118,6 +118,7 @@ var previousBundles = map[string][]string{
 	".agents/skills/memory/SKILL.md":             {"74b5a28337477e9ca711118ad53e13be3a0288f66757a5a2c04ed83cbb859f4e"}, // 861bf53d
 	".agents/skills/session-history/history.mjs": {"f2f00022fd9032a8df770b07f80fded8d566183372e1a5b330aed62bf3d65e01"}, // 861bf53d
 	".agents/skills/session-history/SKILL.md": {
+		"4764afde39297ca4b1141bb45ac7c5b4bd8d218134c3e2470468235a9182c592", // 3ae4b486
 		"24d6dedbce7bb6de32fa7a27b186cccfc2672c5e20249fff318dce0ab132f2ae", // bc346e70
 		"e28c4c515f0638c683e48bfc0b608ac8db1ce153f71ec402e0ea414cc1f706d1", // 679c75ff
 		"bb8192c81c28f20e1aac13d3eea0e4cdcd13251d3effee0d484d58c3f71d9456", // 861bf53d

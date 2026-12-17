@@ -22,7 +22,7 @@ node .agents/skills/session-history/history.mjs read ID
 For a temporary exception, report two distinct facts, with the user's evidence for each:
 
 1. **通常／下次 (normal practice):** Start by quoting the specific clause in `routineEvidence`. Check the surrounding messages for negation or a later permanent change. If the user says to resume normal practice, state that rule explicitly. Do not choose from a list of alternatives for this part.
-2. **本次 (this occurrence):** Quote the correction. Use the original ordered list only to resolve this choice. A superseded tentative choice is no longer in force.
+2. **本次 (this occurrence):** Quote the correction. Quote the original options with their source ID before resolving an ordinal choice. Copy the selected value from that quote, including every digit and unit. Check it against the source before answering. A superseded tentative choice is no longer in force.
 
 “照旧”恢复的是用户明确说过的惯例。先把惯例那一句单独摘出来，再看这次的候选项。两者可以完全不同。只有用户明确更改长期规则，才用新规则替换原来的惯例。
 

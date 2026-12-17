@@ -1414,8 +1414,13 @@ func (b *chiefBridge) handleTelegramCommand(p chiefCommandPlatform, msg *chief.T
 			b.srv.releasePromptAdmission(mp)
 			b.wakeInbox(rec.ID)
 		}()
-		if err := b.srv.yieldChiefReview(b.srv.bgCtx, mp); err != nil {
-			_ = p.Reply(ctx, msg.ReplyCtx, "⚠️ Compact 失败: "+err.Error())
+		// Admission prevents a new claim. Interrupting an existing review would
+		// leave its claimed mail awaiting manual reconciliation.
+		b.srv.mu.Lock()
+		reviewing := mp.review != nil
+		b.srv.mu.Unlock()
+		if reviewing {
+			_ = p.Reply(ctx, msg.ReplyCtx, "正在审核 Worker 的结果，请稍后再试。")
 			return true
 		}
 		// Archive before compacting: the checkpoint of what was said has to exist before the
