@@ -215,7 +215,8 @@ func wireManagerToTarget(t *testing.T) (*Manager, *Target, chan struct{}) {
 	toManager := make(chan Frame, 64)
 	stop := make(chan struct{})
 
-	manager := NewManager("peer-test", "target-host", t.Logf)
+	// Close does not wait for stream pumps, so a late log must not call t.Logf.
+	manager := NewManager("peer-test", "target-host", nil)
 	target := NewTarget(func() bool { return true }, func() bool { return true })
 	t.Cleanup(func() {
 		close(stop)
