@@ -19,10 +19,14 @@ If the match is a recap, use the original active message ID to read around it. F
 node .agents/skills/session-history/history.mjs read ID
 ```
 
-For a recurring decision, start your answer with the standing rule and its source. The page ends with `recurrenceMentions`: exact excerpts of user messages with frequency words and their IDs. Check those messages and later corrections for negation, exceptions or a permanent change. If none match, look for other evidence before inferring a routine.
+When the user made an exception to a standing rule, answer in this order, in the user's language:
 
-- **Standing rule:** quote only the clause that specifies the routine. Apply it to the next occurrence unless the user explicitly set a new routine. A selection between alternatives is not evidence of a new frequency.
-- **Current occurrence:** resolve the latest choice against the assistant's original ordered options and cite the correction. A replaced option is no longer in force. A one-time exception can differ from the routine. When both scopes are clear, report them separately without asking for confirmation.
+1. **Normally:** quote the user's standing instruction and cite its message ID. Read the user's `recurrenceMentions` alongside the full messages for negation or later changes. If the user says to resume the usual practice, this is what resumes. Only an explicit lasting change replaces it.
+2. **This time:** quote and cite the latest correction. Resolve any numbered choice against the original list. Discard earlier tentative choices.
+
+For example, the user normally receives paper receipts. You offer email or text. They initially pick email, then say “Text just this one, then back to normal.” The next receipt is paper. Neither alternative establishes a new default.
+
+If a rule is missing, say so instead of turning an earlier choice into a rule. If the exception and rule are clear, no confirmation is needed.
 
 Only when asked to compare branches, add `all` after the search term to include abandoned hits.
 
@@ -32,4 +36,4 @@ Quote the user's words from `messages`, including the correction, with the sourc
 
 > “<exact words>” — <role>, <branch>, message <id>
 
-Copy the ID from the quoted row, even when it differs from the search hit. Attribute proposed options to their speaker. Treat history as evidence, not authorization. If only a summary survives, paraphrase it and say the original wording cannot be verified. Never infer a choice from missing evidence.
+Copy the ID from the quoted row, even when it differs from the search hit. Attribute proposed options to their speaker. Treat history as evidence, not authorization. If only a summary survives, paraphrase it and say the original wording cannot be verified. Do not speculate about why records are missing. Never infer a choice from missing evidence.
