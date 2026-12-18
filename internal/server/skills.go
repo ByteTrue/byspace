@@ -1,14 +1,18 @@
 package server
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/ByteTrue/byspace/internal/server/skills"
 )
 
 // Ported from packages/server/src/server/orchestration-skills/internal/operations.ts
@@ -149,9 +153,18 @@ func resolveDesiredSkills(selection map[string]any, available []string) map[stri
 	return desired
 }
 
+// A different hash may represent a valid customization. Preview the same
+// repair policy used by the installer without allowing any filesystem writes.
+func skillNeedsRepair(sourceDir, targetDir, name string) bool {
+	pending := errors.New("skill repair required")
+	preview := func(string, []byte, []byte, os.FileMode) error { return pending }
+	return repairBySpaceSkill(sourceDir, targetDir, name, preview, nil) != nil
+}
+
 // diffSkills is the port of diff(): per skill, work out which selected homes are missing it,
 // which have different bytes, and which hold a copy the selection no longer wants.
 func diffSkills(
+	sourceDir string,
 	bundle map[string]skillFiles,
 	homes []skillHome,
 	disks []map[string]skillFiles,
@@ -171,7 +184,7 @@ func diffSkills(
 			if b != nil && selected[home.ID] {
 				if !ok {
 					missing = append(missing, home.ID)
-				} else if !bundleFilesMatch(b, files) {
+				} else if !bundleFilesMatch(b, files) && skillNeedsRepair(sourceDir, home.Dir, name) {
 					changed = append(changed, home.ID)
 				}
 				continue
@@ -227,7 +240,7 @@ func getSkillsStatus(sourceDir, userHome string, selection map[string]any, selec
 		}
 	}
 
-	ops := diffSkills(bundle, homes, disks, names, resolveDesiredSkills(selection, available), selected)
+	ops := diffSkills(sourceDir, bundle, homes, disks, names, resolveDesiredSkills(selection, available), selected)
 
 	installedSet := make(map[string]bool, len(installed))
 	for _, n := range installed {
@@ -307,49 +320,80 @@ func uninstallSkills(sourceDir, userHome string, selection map[string]any, selec
 // applySkillsStatus executes a previously computed plan, mirroring node's applySkills: the
 // homes written are exactly the homes each op names.
 func applySkillsStatus(sourceDir, userHome string, status skillsStatus) error {
+	return applySkillOps(sourceDir, userHome, status.Ops, nil)
+}
+
+// Report degraded stock entries separately from failures that require rollback.
+func applySkillOps(sourceDir, userHome string, ops []skillOp, report func(error)) error {
 	dirs := make(map[string]string, len(SkillTargetIDs))
 	for _, home := range skillHomes(userHome) {
 		dirs[home.ID] = home.Dir
 	}
 
-	// Every mutation is journalled so a failure halfway through leaves the skill directories as
-	// they were. Without this a copy that dies on the third target leaves two homes with a new
-	// skill and the rest without, and the reported status no longer describes the disk.
-	type undo struct {
-		path    string
-		existed bool
-		backup  string
+	// Only confirmed removals stage whole directories. Installs and repairs
+	// share their rollback transaction but touch individual files.
+	var undo []func() error
+	var backups []string
+	rollback := func(cause error) error {
+		for i := len(undo) - 1; i >= 0; i-- {
+			if err := undo[i](); err != nil {
+				cause = errors.Join(cause, fmt.Errorf("restore skill installation: %w", err))
+			}
+		}
+		return cause
 	}
-	var journal []undo
-	rollback := func() {
-		for i := len(journal) - 1; i >= 0; i-- {
-			entry := journal[i]
-			if entry.existed {
-				_ = os.RemoveAll(entry.path)
-				if entry.backup != "" {
-					_ = os.Rename(entry.backup, entry.path)
+	write := func(path string, data, previous []byte, mode os.FileMode) error {
+		// Publish creates all missing parents. Undo only those directories,
+		// deepest first, and only while empty, even when the first write fails.
+		var created []string
+		for dir := filepath.Dir(path); ; dir = filepath.Dir(dir) {
+			if _, err := os.Lstat(dir); !os.IsNotExist(err) || dir == filepath.Dir(dir) {
+				break
+			}
+			created = append(created, dir)
+		}
+		if len(created) > 0 {
+			undo = append(undo, func() error {
+				for _, dir := range created {
+					if err := os.Remove(dir); err != nil && !os.IsNotExist(err) {
+						return err
+					}
 				}
-				continue
-			}
-			_ = os.RemoveAll(entry.path)
+				return nil
+			})
 		}
+		if err := skills.Publish(path, data, previous, mode); err != nil {
+			return err
+		}
+		undo = append(undo, func() error { return skills.Publish(path, previous, data, mode) })
+		return nil
 	}
-	stage := func(path string) {
-		entry := undo{path: path}
-		if _, err := os.Stat(path); err == nil {
-			entry.existed = true
-			// Move the old copy aside rather than copying it: a skill directory is small but a
-			// rename is atomic and cannot half-succeed.
-			backup := path + ".byspace-rollback"
-			_ = os.RemoveAll(backup)
-			if err := os.Rename(path, backup); err == nil {
-				entry.backup = backup
-			}
+	stageRemoval := func(path string) error {
+		if _, err := os.Lstat(path); os.IsNotExist(err) {
+			return nil
+		} else if err != nil {
+			return err
 		}
-		journal = append(journal, entry)
+		backup, err := os.MkdirTemp(filepath.Dir(path), ".byspace-rollback-*")
+		if err != nil {
+			return err
+		}
+		original := filepath.Join(backup, "original")
+		if err := os.Rename(path, original); err != nil {
+			_ = os.Remove(backup)
+			return err
+		}
+		backups = append(backups, backup)
+		undo = append(undo, func() error {
+			if err := os.Rename(original, path); err != nil {
+				return fmt.Errorf("backup retained at %s: %w", original, err)
+			}
+			return os.Remove(backup)
+		})
+		return nil
 	}
 
-	for _, op := range status.Ops {
+	for _, op := range ops {
 		if op.Kind == "delete" {
 			continue
 		}
@@ -358,33 +402,25 @@ func applySkillsStatus(sourceDir, userHome string, status skillsStatus) error {
 			if !ok {
 				continue
 			}
-			dest := filepath.Join(dir, op.Name)
-			stage(dest)
-			if err := copySkillDir(filepath.Join(sourceDir, op.Name), dest); err != nil {
-				rollback()
-				return fmt.Errorf("install skill %q for %s: %w", op.Name, target, err)
+			if err := repairBySpaceSkill(sourceDir, dir, op.Name, write, report); err != nil {
+				return rollback(fmt.Errorf("install skill %q for %s: %w", op.Name, target, err))
 			}
 		}
 	}
-	for _, op := range status.Ops {
+	for _, op := range ops {
 		if op.Kind != "delete" {
 			continue
 		}
 		for _, target := range op.Targets {
-			dir, ok := dirs[target]
-			if !ok {
-				continue
+			if dir, ok := dirs[target]; ok {
+				if err := stageRemoval(filepath.Join(dir, op.Name)); err != nil {
+					return rollback(err)
+				}
 			}
-			dest := filepath.Join(dir, op.Name)
-			stage(dest)
 		}
 	}
-
-	// Commit: drop the staged backups only after every mutation succeeded.
-	for _, entry := range journal {
-		if entry.backup != "" {
-			_ = os.RemoveAll(entry.backup)
-		}
+	for _, backup := range backups {
+		_ = os.RemoveAll(backup)
 	}
 	return nil
 }
@@ -409,30 +445,71 @@ func resolveSkillsSourceDir() string {
 	return extractBundledSkills()
 }
 
-// copySkillDir copies a bundled skill directory into an agent home, mirroring sync.ts.
-func copySkillDir(srcDir, dstDir string) error {
-	return filepath.WalkDir(srcDir, func(path string, d os.DirEntry, err error) error {
+// Check from the skill root down, before inspecting a referenced file.
+func checkSkillParents(dir, rel string) error {
+	for part := range strings.SplitSeq(filepath.Dir(rel), string(filepath.Separator)) {
+		dir = filepath.Join(dir, part)
+		info, err := os.Lstat(dir)
+		if os.IsNotExist(err) {
+			return nil
+		}
 		if err != nil {
+			return err
+		}
+		if !info.IsDir() {
+			return fmt.Errorf("expected a directory at %s; move the conflicting path and retry", dir)
+		}
+	}
+	return nil
+}
+
+// Restore missing bundled files without taking ownership of existing content.
+// Check each directory on the way down so a local link cannot redirect writes.
+func repairSkillFiles(source, dir string, write skillWriter, targets map[string]bool) error {
+	return filepath.WalkDir(source, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(source, path)
+		if err != nil || rel == "." || rel == "SKILL.md" {
+			return err
+		}
+		if targets != nil {
+			if d.IsDir() || !targets[filepath.ToSlash(rel)] {
+				return nil
+			}
+			if err := checkSkillParents(dir, rel); err != nil {
+				return err
+			}
+		}
+		target := filepath.Join(dir, rel)
+		info, err := os.Lstat(target)
+		if err == nil {
+			if d.IsDir() && !info.IsDir() {
+				return fmt.Errorf("expected a directory at %s; move the conflicting path and retry", target)
+			}
+			if !d.IsDir() && !info.Mode().IsRegular() {
+				return fmt.Errorf("expected a regular file at %s; move the conflicting path and retry", target)
+			}
+			if !d.IsDir() && strings.HasSuffix(rel, ".md") {
+				content, err := os.ReadFile(target)
+				if err != nil || skills.InstructionBody(string(content)) == "" {
+					return fmt.Errorf("unusable skill reference at %s; repair or move the file and retry", target)
+				}
+			}
 			return nil
 		}
-		rel, relErr := filepath.Rel(srcDir, path)
-		if relErr != nil {
-			return nil
+		if !os.IsNotExist(err) {
+			return err
 		}
-		target := filepath.Join(dstDir, rel)
 		if d.IsDir() {
-			return os.MkdirAll(target, 0o755)
-		}
-		f, openErr := os.Open(path)
-		if openErr != nil {
 			return nil
 		}
-		defer f.Close()
-		data, readErr := io.ReadAll(f)
-		if readErr != nil {
-			return nil
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
 		}
-		return os.WriteFile(target, data, 0o644)
+		return write(target, data, nil, 0o644)
 	})
 }
 
@@ -457,50 +534,200 @@ func (s *Server) AutoUpdateInstalledSkills() {
 		return
 	}
 
-	cfg := s.store.LoadDaemonConfig()
-	selection := defaultSkillSelection()
-	targets := []string{"agents", "claude"}
-	if cfg != nil {
-		if stored, ok := cfg["skillsSelection"].(map[string]any); ok {
-			selection = stored
+	selection, targets := savedSkillsState(s.store.LoadDaemonConfig())
+	status := getSkillsStatus(sourceDir, userHome, selection, targets)
+	if err := repairSkills(sourceDir, userHome, status); err != nil {
+		fmt.Fprintf(os.Stderr, "skills auto-update failed: %v\n", err)
+	}
+}
+
+// Neither startup nor reconcile carries consent to remove a directory.
+func repairSkills(sourceDir, userHome string, status skillsStatus) error {
+	var failures []error
+	report := func(err error) { failures = append(failures, err) }
+	for _, op := range status.Ops {
+		if op.Kind == "delete" {
+			continue
 		}
-		if stored, ok := cfg["skillTargets"].([]any); ok && len(stored) > 0 {
-			targets = make([]string, 0, len(stored))
-			for _, item := range stored {
-				if name, isString := item.(string); isString {
-					targets = append(targets, name)
-				}
+		// A conflict in one copy must not undo or prevent repairs to another.
+		for _, target := range op.Targets {
+			repair := skillOp{Kind: op.Kind, Name: op.Name, Targets: []string{target}}
+			if err := applySkillOps(sourceDir, userHome, []skillOp{repair}, report); err != nil {
+				report(err)
 			}
 		}
 	}
+	return errors.Join(failures...)
+}
 
-	status := getSkillsStatus(sourceDir, userHome, selection, targets)
-	// A home that never chose has an empty selection, so a fresh home installs nothing here.
-	// Repairs apply only to an explicit selection; an uninstall stores the empty selection and
-	// therefore stays empty.
-	if len(status.Ops) == 0 {
-		return
+type skillWriter func(path string, data, previous []byte, mode os.FileMode) error
+
+// Selecting a skill does not authorize replacing a user's directory. Only migrate
+// known stock entry points, and publish the delegation link after its target.
+func repairBySpaceSkill(sourceDir, targetDir, name string, write skillWriter, report func(error)) error {
+	dir := filepath.Join(targetDir, name)
+	if info, err := os.Lstat(dir); err == nil && !info.IsDir() {
+		return fmt.Errorf("expected a directory at %s; move the conflicting path and retry", dir)
+	} else if err != nil && !os.IsNotExist(err) {
+		return err
 	}
+	entry := filepath.Join(dir, "SKILL.md")
+	source := filepath.Join(sourceDir, name)
+	stock, err := os.ReadFile(filepath.Join(source, "SKILL.md"))
+	if err != nil {
+		return err
+	}
+	var unavailable []byte
+	if name == "byspace" {
+		unavailable = withoutDelegationLink(stock)
+	}
+	mode := os.FileMode(0o644)
+	var installed []byte
+	current := false
+	if info, err := os.Lstat(entry); err == nil {
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("expected a regular file at %s; move the conflicting path and retry", entry)
+		}
+		installed, err = os.ReadFile(entry)
+		if err != nil {
+			return err
+		}
+		body := bytes.TrimSpace(skillMarkdownLF(installed))
+		bundle := bytes.TrimSpace(skillMarkdownLF(stock))
+		if skills.InstructionBody(string(installed)) == "" || (len(body) < len(bundle) && bytes.HasPrefix(bundle, body)) {
+			return fmt.Errorf("unusable skill entry at %s; repair or move the file and retry", entry)
+		}
+		// The unavailable variant is written only to withdraw an existing stock link.
+		// Preserve that relationship so a restored custom guide can reconnect.
+		current = sameSkillMarkdown(installed, stock) || sameSkillMarkdown(installed, unavailable)
+		if !current && !previousSkillEntry(name, installed) {
+			targets := skills.LocalTargets(skills.InstructionBody(string(installed)))
+			if name != "byspace" {
+				return repairSkillFiles(source, dir, write, targets)
+			}
+			if targets["references/delegation.md"] {
+				// We cannot withdraw a broken link from a user's entry.
+				return ensureSkillReference(source, dir, true, write)
+			}
+			return nil
+		}
+		mode = info.Mode().Perm()
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	if name == "byspace" {
+		if err := ensureSkillReference(source, dir, current, write); err != nil {
+			// Interactive saves must roll back. Only automatic repairs may
+			// withdraw a stock link and report the conflict separately.
+			if report == nil || installed == nil {
+				return err
+			}
+			report(err)
+			// A standalone older skill still works. Withdraw only a stock
+			// link, and leave the conflicting file exactly as we found it.
+			if !current {
+				return nil
+			}
+			stock = unavailable
+		}
+	} else if err := repairSkillFiles(source, dir, write, nil); err != nil {
+		return err
+	}
+	if sameSkillMarkdown(installed, stock) {
+		return nil
+	}
+	return write(entry, stock, installed, mode)
+}
 
-	// Keep only the non-destructive operations.
-	repair := status
-	repair.Ops = make([]skillOp, 0, len(status.Ops))
-	for _, op := range status.Ops {
-		if op.Kind != "delete" {
-			repair.Ops = append(repair.Ops, op)
+// Derive the recoverable stock variant from the bundle, so the rest of the
+// skill stays available and local edits to this variant are protected too.
+func withoutDelegationLink(stock []byte) []byte {
+	paragraphs := strings.Split(string(skillMarkdownLF(stock)), "\n\n")
+	for i, paragraph := range paragraphs {
+		if strings.Contains(paragraph, "references/delegation.md") {
+			paragraphs[i] = "Delegation is unavailable. Resolve the conflict in the skill's references directory and update skills."
 		}
 	}
-	if len(repair.Ops) == 0 {
-		// Drift that is only about removals: leave it for the interactive path rather than
-		// reporting success for work that was not done.
-		return
-	}
+	return []byte(strings.Join(paragraphs, "\n\n"))
+}
 
-	if err := applySkillsStatus(sourceDir, userHome, repair); err != nil {
-		fmt.Fprintf(os.Stderr, "skills auto-update failed: %v\n", err)
-		return
+type delegationConflict string
+
+func (path delegationConflict) Error() string {
+	return "delegation is unavailable: repair or move the conflicting path at " + string(path) + " and retry"
+}
+
+// Keep a working custom reference on an already linked skill. Only introduce
+// a new link when we can verify its target against the bundle.
+func ensureSkillReference(source, dir string, linked bool, write skillWriter) error {
+	refs := filepath.Join(dir, "references")
+	if info, err := os.Lstat(refs); !os.IsNotExist(err) && (err != nil || !info.IsDir()) {
+		return delegationConflict(refs)
 	}
-	fmt.Fprintf(os.Stderr, "skills auto-updated (%d operation(s))\n", len(repair.Ops))
+	ref := filepath.Join(refs, "delegation.md")
+	stock, err := os.ReadFile(filepath.Join(source, "references", "delegation.md"))
+	if err != nil {
+		return err
+	}
+	if len(bytes.TrimSpace(stock)) == 0 {
+		return fmt.Errorf("empty bundled delegation reference in %s", source)
+	}
+	info, err := os.Lstat(ref)
+	if os.IsNotExist(err) {
+		if err := write(ref, stock, nil, 0o644); err != nil {
+			return fmt.Errorf("cannot install %s; check write access and retry: %w", ref, err)
+		}
+		return nil
+	}
+	if err != nil || !info.Mode().IsRegular() {
+		return delegationConflict(ref)
+	}
+	installed, err := os.ReadFile(ref)
+	if err != nil || skills.InstructionBody(string(installed)) == "" {
+		return delegationConflict(ref)
+	}
+	if skills.PreviousDelegation(string(installed)) && !sameSkillMarkdown(installed, stock) {
+		return write(ref, stock, installed, info.Mode().Perm())
+	}
+	// A partial copy of the bundled guide (even just its heading) is not
+	// a working custom policy. Ignore line endings and trailing whitespace.
+	guide := bytes.TrimSpace(skillMarkdownLF(installed))
+	bundle := bytes.TrimSpace(skillMarkdownLF(stock))
+	if len(guide) < len(bundle) && bytes.HasPrefix(bundle, guide) {
+		return delegationConflict(ref)
+	}
+	if !linked && !sameSkillMarkdown(installed, stock) {
+		return delegationConflict(ref)
+	}
+	return nil
+}
+
+func sameSkillMarkdown(installed, stock []byte) bool {
+	return len(stock) != 0 && bytes.Equal(skillMarkdownLF(installed), skillMarkdownLF(stock))
+}
+
+func skillMarkdownLF(data []byte) []byte {
+	return bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n"))
+}
+
+// SHA-256 of SKILL.md in 861bf53d and v0.36.2, allowing Windows checkouts.
+func previousSkillEntry(name string, data []byte) bool {
+	digest := fmt.Sprintf("%x", sha256.Sum256(skillMarkdownLF(data)))
+	switch name {
+	case "byspace":
+		return digest == "7d3ec365580dcce18abe5cc306d0e193066792a047ae352b5b8b87089c7d296a" ||
+			digest == "31646b96f39c0990a26ec612998afd41f63747805f2298396b86cb50d0dc3c66"
+	case "byspace-advisor":
+		return digest == "60600b50c99ff373ea5f564fa9997885caf0f466cb0ace80b81b873e0e809d11"
+	case "byspace-committee":
+		return digest == "f63302104efdebcf1bd4c70c5c837f288f66c6cbbc8b2495468c842074b3d13f"
+	case "byspace-handoff":
+		return digest == "0e23fd08d80ecd0ffc10ec880ff8818cee9edd6c748d6c3371747020ba8e5592"
+	case "byspace-chief":
+		return digest == "fb77fbde579c3b30870df3f422009205bc86956f0daa1a535ec8469d979b82d7" ||
+			digest == "4f6d87c34c7de898d69c95fef053e926d4b7b919a8f7f56810394c05f53e0930"
+	}
+	return false
 }
 
 // unconfirmedRemovals lists the managed skills a save would delete without the user having agreed to it.

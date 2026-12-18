@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ByteTrue/byspace/internal/agent/sdk"
 	"github.com/ByteTrue/byspace/internal/server"
 )
 
@@ -19,7 +20,7 @@ import (
 func runPlacementProvider() int {
 	in := json.NewDecoder(os.Stdin)
 	for {
-		var req struct{ ID, Type, Message string }
+		var req struct{ ID, Type, Message, Value string }
 		if err := in.Decode(&req); err != nil {
 			return 0
 		}
@@ -51,9 +52,28 @@ func runPlacementProvider() int {
 		if req.Type == "prompt" {
 			fmt.Println(`{"type":"agent_start"}
 {"type":"turn_start"}`)
-			if req.Message == "confirm release" {
+			if sdk.IsSystemInjectedEnvelope(req.Message) {
+				// The test drives the next parent turn only after this notification has settled.
+				body, _ := json.Marshal("Received: " + strings.TrimPrefix(req.Message, sdk.SystemEnvelopeOpen+"\n"))
+				fmt.Printf(`{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":%s}]}}`+"\n", body)
+			}
+			switch req.Message {
+			case "implement limit":
+				if err := os.WriteFile("limit.go", []byte("package limits\n\nfunc allowed(n int) bool { return n < 10 }\n"), 0600); err != nil {
+					return 1
+				}
+			case "review limit":
+				fmt.Println(`{"type":"extension_ui_request","method":"input","title":"Is the limit inclusive?","id":"limit"}`)
+				continue
+			case "confirm release":
 				fmt.Println(`{"type":"extension_ui_request","method":"confirm","title":"Release?","id":"release"}`)
 				continue
+			}
+		}
+		if req.Type == "extension_ui_response" && req.ID == "limit" && req.Value == "inclusive-per-spec" {
+			code, err := os.ReadFile("limit.go")
+			if err == nil && bytes.Contains(code, []byte("n < 10")) {
+				fmt.Println(`{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"limit.go: n < 10 excludes 10"}]}}`)
 			}
 		}
 		if req.Type == "prompt" || req.Type == "extension_ui_response" {
@@ -86,6 +106,13 @@ func placementGit(t *testing.T, dir string, args ...string) string {
 
 func placementRepo(t *testing.T) string {
 	t.Helper()
+	// Server startup probes providers on PATH. On Windows an OpenCode probe can
+	// keep writing to the temporary home after Close. Pi uses an absolute path.
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", filepath.Dir(git))
 	tmp := t.TempDir()
 	for _, key := range []string{"HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "PI_CODING_AGENT_DIR"} {
 		t.Setenv(key, tmp)

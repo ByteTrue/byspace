@@ -16,27 +16,34 @@ import (
 // Keep source references outside the editable workspace. The source timeline remains
 // authoritative for message contents and the outcome of any tool use.
 type ChiefInboxEvent struct {
-	Invalidated  bool   `json:"invalidated,omitempty"`
-	Earlier      int    `json:"earlier,omitempty"`
-	ChiefID      string `json:"chiefId"`
-	AdoptionID   string `json:"adoptionId,omitempty"`
-	AgentID      string `json:"agentId"`
-	TurnID       string `json:"turnId,omitempty"`
-	RequestID    string `json:"requestId,omitempty"`
-	MessageID    string `json:"messageId,omitempty"`
-	Delivery     string `json:"delivery,omitempty"`
-	ResultDigest string `json:"resultDigest,omitempty"`
-	BatchID      string `json:"batchId,omitempty"`
-	EventID      string `json:"eventId"`
-	Kind         string `json:"kind"`
-	State        string `json:"state"`
-	At           string `json:"at"`
+	Invalidated        bool   `json:"invalidated,omitempty"`
+	PriorDraftWithheld bool   `json:"priorDraftWithheld,omitempty"`
+	Earlier            int    `json:"earlier,omitempty"`
+	ChiefID            string `json:"chiefId"`
+	AdoptionID         string `json:"adoptionId,omitempty"`
+	AgentID            string `json:"agentId"`
+	TurnID             string `json:"turnId,omitempty"`
+	RequestID          string `json:"requestId,omitempty"`
+	MessageID          string `json:"messageId,omitempty"`
+	Delivery           string `json:"delivery,omitempty"`
+	ResultDigest       string `json:"resultDigest,omitempty"`
+	BatchID            string `json:"batchId,omitempty"`
+	EventID            string `json:"eventId"`
+	Kind               string `json:"kind"`
+	State              string `json:"state"`
+	At                 string `json:"at"`
+}
+
+type inboxOwner struct {
+	ChiefID    string `json:"chiefId"`
+	AdoptionID string `json:"adoptionId,omitempty"`
 }
 
 type inboxFile struct {
-	Running []ChiefInboxEvent `json:"running,omitempty"`
-	Items   []ChiefInboxEvent `json:"items"`
-	Seen    []string          `json:"seen"`
+	Withheld map[string]inboxOwner `json:"withheld,omitempty"`
+	Running  []ChiefInboxEvent     `json:"running,omitempty"`
+	Items    []ChiefInboxEvent     `json:"items"`
+	Seen     []string              `json:"seen"`
 }
 
 // Association and live permission checks need the agent registry and provider.
@@ -124,6 +131,7 @@ func (f *inboxFile) boundBacklog(source string) {
 			continue
 		}
 		f.Items[first].Earlier += item.Earlier + 1
+		f.Items[first].PriorDraftWithheld = f.Items[first].PriorDraftWithheld || item.PriorDraftWithheld
 		item.EventID = ""
 	}
 	f.Items = slices.DeleteFunc(f.Items, func(item ChiefInboxEvent) bool { return item.EventID == "" })
@@ -224,6 +232,14 @@ func (s *Store) ClaimChiefInbox(id, batch string, inactive InactiveInboxEvents) 
 			if item.AgentID != source || item.ChiefID != id || item.State != "pending" {
 				continue
 			}
+			if owner, ok := f.Withheld[source]; ok {
+				if owner.ChiefID == id && owner.AdoptionID == item.AdoptionID {
+					// A claimed permission can still be answered and pruned before settlement.
+					item.PriorDraftWithheld = true
+				} else {
+					delete(f.Withheld, source)
+				}
+			}
 			item.State = "processing"
 			item.BatchID = batch
 			items = append(items, *item)
@@ -240,19 +256,32 @@ func (s *Store) ClaimChiefInbox(id, batch string, inactive InactiveInboxEvents) 
 func (s *Store) RecordChiefInboxResult(batch, text string, notify bool, inactive InactiveInboxEvents) (bool, error) {
 	publish := false
 	err := s.updateInbox(inactive, func(f *inboxFile) bool {
-		source := ""
+		var source ChiefInboxEvent
 		for _, item := range f.Items {
 			if item.BatchID == batch && item.State == "processing" && item.ResultDigest == "" {
-				source = item.AgentID
+				source = item
 				break
 			}
 		}
-		if source == "" {
+		if source.AgentID == "" {
 			return false
 		}
-		publish = notify && !slices.ContainsFunc(f.Items, func(item ChiefInboxEvent) bool {
-			return item.AgentID == source && item.State == "pending"
-		})
+		publish = notify
+		// An answered permission may leave the inbox empty before the next
+		// completion. Keep the delivery fact on the association, not the event.
+		if notify && slices.ContainsFunc(f.Items, func(item ChiefInboxEvent) bool {
+			return item.AgentID == source.AgentID && item.State == "pending"
+		}) {
+			if f.Withheld == nil {
+				f.Withheld = make(map[string]inboxOwner)
+			}
+			f.Withheld[source.AgentID] = inboxOwner{source.ChiefID, source.AdoptionID}
+			publish = false
+		} else if source.PriorDraftWithheld && !source.Invalidated {
+			// Consume the notice atomically with the result, including a deliberate
+			// silent result. Uncertain external delivery has its own receipt.
+			delete(f.Withheld, source.AgentID)
+		}
 		digest := fmt.Sprintf("%x", sha256.Sum256([]byte(text)))
 		for i, item := range f.Items {
 			if item.BatchID != batch || item.State != "processing" {

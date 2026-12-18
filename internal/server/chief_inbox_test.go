@@ -98,6 +98,24 @@ func nextInboxPrompt(t *testing.T, s *inboxSession) string {
 	}
 	return ""
 }
+func TestChiefInboxResumesWithUndeliveredDraft(t *testing.T) {
+	srv, target, worker, _ := inboxFixture(t)
+	deliveries := observeChiefDelivery(t, srv)
+	worker.event("completed", "original")
+	nextInboxPrompt(t, target)
+	target.event("started", "review")
+	worker.event("completed", "repair")
+	target.event("completed", "review")
+	prompt := nextInboxPrompt(t, target)
+	if len(deliveries) != 0 || !strings.Contains(prompt, `"priorDraftWithheld":true`) || !strings.Contains(prompt, "repair") {
+		t.Fatalf("expected no stale delivery and a fresh review with receipt evidence: %s", prompt)
+	}
+	target.event("completed", "final")
+	if len(deliveries) != 1 || len(inboxList(t, srv)) != 0 {
+		t.Fatal("expected one publication and no pending mail")
+	}
+}
+
 func TestChiefInboxHandlesNextBatchSeparately(t *testing.T) {
 	srv, chief, worker, _ := inboxFixture(t)
 	chief.event("started", "chat")
@@ -549,8 +567,14 @@ func TestChiefInboxExplicitAdoption(t *testing.T) {
 		t.Fatalf("adopted: %v", items)
 	}
 	chief.event("completed", "chat")
-	if prompt := nextInboxPrompt(t, chief); !strings.Contains(prompt, "adopted") || strings.Contains(prompt, "unrelated") {
-		t.Fatal(prompt)
+	prompt := nextInboxPrompt(t, chief)
+	var events []store.ChiefInboxEvent
+	data := prompt[strings.LastIndexByte(prompt, '\n')+1:]
+	if err := json.Unmarshal([]byte(data), &events); err != nil {
+		t.Fatalf("invalid inbox references: %v: %s", err, data)
+	}
+	if len(events) != 1 || events[0].AgentID != "existing" || events[0].TurnID != "adopted" || events[0].ChiefID != main {
+		t.Fatalf("expected only the post-adoption completion: %+v", events)
 	}
 	chief.event("completed", "review")
 	rec, err := srv.Store().GetAgent("existing")

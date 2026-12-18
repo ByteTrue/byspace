@@ -1,10 +1,9 @@
-Create a compact replacement checkpoint for this session.
-
-When `[Archived Context Summary]` appears in the system prompt, update that previous checkpoint to reflect the current conversation state.
+Create a compact checkpoint for the new conversation since the last archive. Use only the supplied messages.
 
 ## Merge rules
 
 - Keep important user decisions and changes in order, even when temporary. Include the subject, concrete choice and scope when known. Preserve what changed and what still applies. Merge only duplicates. Never guess at a missing option.
+- Preserve event dates as stated, including which occurrence a correction or exception affects. The Journal timestamp records when this checkpoint was archived. Never infer an event date from it.
 - Keep proposals separate from decisions. Omit secrets and anything the user asked you to forget.
 - Preserve exact names, identifiers, paths, commands, decisions, results, and unresolved blockers when they are needed to continue the session.
 - Retain a fact already present in long-term memory when it is needed for session continuity.
@@ -46,4 +45,4 @@ Return one concise retained fact per line in this form:
 
 - [mark] fact
 
-Use `(nothing)` when neither the previous checkpoint nor the current conversation contains a qualifying fact or active working state.
+Use `(nothing)` when the supplied conversation contains no qualifying fact or active working state.

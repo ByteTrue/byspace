@@ -2,6 +2,7 @@ package server
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -26,6 +27,12 @@ func waitForProviderCatalogIdle(srv *Server) {
 // machine it runs on. Both variables matter: Go reads HOME on unix and USERPROFILE on Windows.
 func sandboxUserHome(t *testing.T) string {
 	t.Helper()
+	// Host provider probes can outlive the test and recreate the disposable home.
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", filepath.Dir(git))
 	userHome := t.TempDir()
 	t.Setenv("HOME", userHome)
 	t.Setenv("USERPROFILE", userHome)

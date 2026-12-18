@@ -297,6 +297,7 @@ describe("chief protocol schemas & labels", () => {
               eventId: "event",
               chiefId: "main",
               agentId: "worker",
+              priorDraftWithheld: true,
               kind: "permission",
               turnId: "turn",
               requestId: "approval",

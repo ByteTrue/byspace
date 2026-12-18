@@ -880,7 +880,8 @@ type CorrelatedResponsePayload<TType extends CorrelatedResponseType> = Extract<
   CorrelatedResponseMessage,
   { type: TType }
 >["payload"];
-class DaemonRpcError extends Error {
+export class DaemonRpcError extends Error {
+  readonly detail: string;
   readonly requestId: string;
   readonly requestType?: string;
   readonly code?: string;
@@ -891,6 +892,7 @@ class DaemonRpcError extends Error {
     if (params.code) parts.push(`code=${params.code}`);
     super(parts.join(" "));
     this.name = "DaemonRpcError";
+    this.detail = params.error;
     this.requestId = params.requestId;
     this.requestType = params.requestType;
     this.code = params.code;

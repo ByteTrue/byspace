@@ -79,6 +79,49 @@ func TestSessionHistoryTranscriptErrors(t *testing.T) {
 		}
 	})
 
+	t.Run("frequency evidence is attributed to the user and never overrides the original", func(t *testing.T) {
+		const original = "topic 每月寄纸质账单。仅本次先选邮件。"
+		rows := header + strings.Join([]string{
+			`{"type":"message","id":"u1","message":{"role":"user","content":"` + original + `"}}`,
+			`{"type":"message","id":"u2","parentId":"u1","message":{"role":"assistant","content":"Consider a weekly email."}}`,
+			`{"type":"message","id":"a","parentId":"u2","message":{"role":"user","content":"This time use a call. From now on, send it every quarter."}}`, lookup}, "\n")
+		out, err := search(t, rows)
+		var result struct {
+			Messages          []struct{ ID, Text string }
+			RoutineEvidence   []struct{ ID, Text string }
+			TentativeMentions []struct{ ID, Text string }
+			ExceptionMentions []struct{ ID, Text string }
+		}
+		if err != nil || json.Unmarshal([]byte(out), &result) != nil || len(result.Messages) != 3 {
+			t.Fatalf("unexpected page: %s %v", out, err)
+		}
+		if result.Messages[0].Text != original || result.Messages[1].Text != "Consider a weekly email." || result.Messages[2].ID != "a" {
+			t.Fatalf("changed the original exchange: %s", out)
+		}
+		if got := result.TentativeMentions; len(got) != 1 || got[0].ID != "u1" || got[0].Text != "仅本次先选邮件。" {
+			t.Fatalf("lost tentative choice: %s", out)
+		}
+		if got := result.ExceptionMentions; len(got) != 2 || got[0].ID != "u1" || got[1].ID != "a" || got[1].Text != "This time use a call." {
+			t.Fatalf("lost one-time qualifiers: %s", out)
+		}
+		mentions := result.RoutineEvidence
+		if len(mentions) != 2 || mentions[0].ID != "u1" || mentions[0].Text != "topic 每月寄纸质账单。" || mentions[1].ID != "a" || strings.TrimSpace(mentions[1].Text) != "From now on, send it every quarter." {
+			t.Fatalf("incorrect frequency evidence: %s", out)
+		}
+	})
+
+	t.Run("return to a routine cites its own evidence separately from options", func(t *testing.T) {
+		rows := header + strings.Join([]string{
+			`{"type":"message","id":"u1","message":{"role":"user","content":"topic 通常在前台领取。暂选配送。"}}`,
+			`{"type":"message","id":"u2","parentId":"u1","message":{"role":"assistant","content":"Courier or mail?"}}`,
+			`{"type":"message","id":"a","parentId":"u2","message":{"role":"user","content":"这次邮寄，以后照旧。"}}`, lookup}, "\n")
+		out, err := search(t, rows)
+		var page struct{ RoutineEvidence []struct{ ID, Text string } }
+		if err != nil || json.Unmarshal([]byte(out), &page) != nil || len(page.RoutineEvidence) != 1 || page.RoutineEvidence[0].ID != "u1" || page.RoutineEvidence[0].Text != "topic 通常在前台领取。" {
+			t.Fatalf("expected separate usual-practice evidence, got %s: %v", out, err)
+		}
+	})
+
 	t.Run("unexpected parser failure", func(t *testing.T) {
 		const preload = `data:text/javascript,JSON.parse = () => { throw new TypeError("parser failure") }`
 		out, err := search(t, header, "--import", preload)

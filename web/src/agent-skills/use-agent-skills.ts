@@ -46,21 +46,42 @@ export function useAgentSkills(serverId: string) {
     (status: AgentSkillsStatus) => queryClient.setQueryData(queryKey, status),
     [queryClient, queryKey],
   );
+  // Both operations return a refreshed status even when part of the operation failed.
+  const statusFeedback = (action: "updateFailed" | "uninstallFailed") => {
+    const id = `agent-skills:${serverId}:${action}`;
+    const message = t(`settings.host.skills.${action}`);
+    return {
+      onMutate: () => toast.dismiss(id),
+      onSuccess: (status: AgentSkillsStatus) => {
+        setStatus(status);
+        const detail = status.error?.trim();
+        if (detail) {
+          toast.show(`${message} ${detail}`, { id, variant: "error", durationMs: null });
+        }
+      },
+      onError: (error: Error) => {
+        console.error(`[Agent skills: ${serverId}]`, error);
+        toast.show(`${message} ${t("settings.host.skills.retryConnection")}`, {
+          id,
+          variant: "error",
+          durationMs: null,
+        });
+      },
+    };
+  };
   const reconcile = useMutation({
+    ...statusFeedback("updateFailed"),
     mutationFn: async () => {
       if (!connection) throw new Error(t("settings.host.skills.unavailable"));
       return connection.reconcileAgentSkills();
     },
-    onSuccess: setStatus,
-    onError: (error: Error) => report(t("settings.host.skills.updateFailed"), error),
   });
   const uninstall = useMutation({
+    ...statusFeedback("uninstallFailed"),
     mutationFn: async () => {
       if (!connection) throw new Error(t("settings.host.skills.unavailable"));
       return connection.uninstallAgentSkills();
     },
-    onSuccess: setStatus,
-    onError: (error: Error) => report(t("settings.host.skills.uninstallFailed"), error),
   });
   const save = useMutation<
     AgentSkillsSaveResult,
@@ -76,7 +97,6 @@ export function useAgentSkills(serverId: string) {
       return connection.saveAgentSkillsSelection(selection, targets, confirmedRemovals);
     },
     onSuccess: setStatus,
-    onError: (error) => report(t("settings.host.skills.saveSelectionFailed"), error),
   });
   const isWorking = reconcile.isPending || uninstall.isPending || save.isPending;
   const refetch = query.refetch;

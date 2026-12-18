@@ -2605,6 +2605,7 @@ export const en = {
         removeMessage:
           "{{skills}} will be deleted from ~/.agents and ~/.claude on this host. Anything you added inside those skill folders is deleted too.",
         saveFailed: "Could not save your skill selection.",
+        retryConnection: "Check the host connection and try again.",
         actions: {
           install: "Install",
           installing: "Installing...",

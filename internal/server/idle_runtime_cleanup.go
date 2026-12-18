@@ -162,7 +162,7 @@ func (s *Server) idleRuntimeEligible(mp *managedPi) bool {
 	}
 	// The Chief bridge takes its own mutex before the server one, so its running-turn map is read
 	// with s.mu released.
-	if s.chief != nil && s.chief.automaticTurnRunning(agentID) {
+	if s.chief != nil && s.chief.hasActiveStream(agentID) {
 		return false
 	}
 	s.mu.Lock()
@@ -345,7 +345,7 @@ func (s *Server) collectIdleRuntime(mp *managedPi, revalidate func() bool) bool 
 	rec := mp.recordSnapshot()
 	agentID := rec.ID
 	s.mu.Unlock()
-	if s.chief != nil && s.chief.automaticTurnRunning(agentID) {
+	if s.chief != nil && s.chief.hasActiveStream(agentID) {
 		return false
 	}
 	if s.chief != nil && s.chief.isChiefSession(rec) {

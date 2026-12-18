@@ -1672,6 +1672,7 @@ export const AgentSkillOperationSchema = z.discriminatedUnion("kind", [
 export type AgentSkillOperation = z.infer<typeof AgentSkillOperationSchema>;
 
 export const AgentSkillsStatusSchema = z.object({
+  error: z.string().nullable().optional(),
   state: z.enum(["not-installed", "up-to-date", "drift"]),
   ops: z.array(AgentSkillOperationSchema),
   available: z.array(z.string()),
@@ -6029,6 +6030,7 @@ export const ChiefInboxListResponseSchema = z.object({
         batchId: z.string().optional(),
         delivery: z.literal("unknown").optional(),
         invalidated: z.boolean().optional(),
+        priorDraftWithheld: z.boolean().optional(),
         resultDigest: z.string().optional(),
         earlier: z.number().optional(),
         turnId: z.string().optional(),

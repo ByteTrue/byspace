@@ -7,6 +7,7 @@ import { Button } from "@/ui/button";
 import { Spinner } from "@/ui/spinner";
 import { Switch } from "@/ui/switch";
 import { SettingsSection } from "@/components/settings/headings/settings-section";
+import { DaemonRpcError } from "@/daemon/daemon-connection";
 import { confirmDialog } from "@/utils/confirm-dialog";
 import type {
   AgentSkillSelection as SkillSelection,
@@ -73,7 +74,7 @@ export function SkillSelectionSheet({
   const { t } = useTranslation();
   const [draft, setDraft] = useState<SkillSelection>(selection);
   const [draftTargets, setDraftTargets] = useState<AgentSkillTargetId[]>([...targets.selected]);
-  const [saveError, setSaveError] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<{ detail: string } | null>(null);
   const wasVisible = useRef(visible);
 
   // Seeded when the sheet opens, not whenever a background status refresh hands
@@ -132,13 +133,17 @@ export function SkillSelectionSheet({
           // Something else changed the directories again while the dialog was
           // up. Ask about the new list rather than deleting it unannounced.
           if (retry.confirmationRequired) {
-            setSaveError(t("settings.host.skills.saveFailed"));
+            setSaveError({ detail: "" });
             return;
           }
         }
         onClose();
-      } catch {
-        setSaveError(t("settings.host.skills.saveFailed"));
+      } catch (error) {
+        const detail =
+          error instanceof DaemonRpcError && error.code === "skills_save_failed"
+            ? error.detail.trim()
+            : "";
+        setSaveError({ detail: detail || t("settings.host.skills.retryConnection") });
       }
     })();
   }, [draft, draftTargets, onClose, onSave, t]);
@@ -158,8 +163,9 @@ export function SkillSelectionSheet({
     () => (
       <div className="flex flex-1 flex-row items-center justify-end gap-2">
         {saveError ? (
-          <p className="mr-auto text-sm text-destructive" role="alert">
-            {saveError}
+          <p className="mr-auto min-w-0 wrap-anywhere text-sm text-destructive" role="alert">
+            <span>{t("settings.host.skills.saveFailed")}</span>
+            {saveError.detail ? <span className="block">{saveError.detail}</span> : null}
           </p>
         ) : null}
         <Button variant="secondary" onClick={handleDismiss} disabled={isSaving}>

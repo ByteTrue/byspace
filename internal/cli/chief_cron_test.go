@@ -26,11 +26,11 @@ func TestChiefCronCancellationSurvivesRestart(t *testing.T) {
 			return out
 		}
 		var first chief.CronJob
-		out := cron("add", "--session", session, "--after", "1m", "--prompt", "Call the venue", "--json")
+		out := cron("add", "--session", "telegram:42:topic:9", "--after", "1m", "--prompt", "Call the venue", "--json")
 		if err := json.Unmarshal([]byte(out), &first); err != nil {
 			t.Fatal(err)
 		}
-		cron("add", "--session", session, "--after", "2m", "--prompt", "Send the invitations")
+		cron("add", "--session", session, "--after", "2m", "--desc", "Reception", "--prompt", "Send the invitations")
 		if _, err := chief.AppendCheckpoint(workspace, session, "Scheduled reminders: call the venue and send the invitations.", time.Now()); err != nil {
 			t.Fatal(err)
 		}
@@ -66,7 +66,7 @@ func TestChiefCronCancellationSurvivesRestart(t *testing.T) {
 		if len(deliveries) != 1 {
 			t.Fatalf("got %d deliveries, want exactly one", len(deliveries))
 		}
-		if got := <-deliveries; got.SessionKey != session || got.Prompt != "Send the invitations" || got.Mute {
+		if got := <-deliveries; got.SessionKey != session || got.Description != "Reception" || got.Prompt != "Send the invitations" || got.Mute {
 			t.Fatalf("unexpected reminder: %+v", got)
 		}
 

@@ -2557,6 +2557,7 @@ export const zhCN: TranslationResources = {
         removeMessage:
           "将从 ~/.agents、~/.claude 中删除 {{skills}}。你在这些 skill 文件夹里添加的内容也会一并删除。",
         saveFailed: "无法保存你的 skills 选择。",
+        retryConnection: "请检查主机连接后重试。",
         statusFailed: "无法检查编排 skills 状态。",
         updateFailed: "无法更新编排 skills。",
         uninstallFailed: "无法卸载编排 skills。",

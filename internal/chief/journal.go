@@ -127,9 +127,6 @@ func appendCheckpointLocked(workspaceDir, sessionKey, content string, now time.T
 	if err := writeCursorFile(workspaceDir, cursor+1); err != nil {
 		return err
 	}
-	if err := recordDailyDecisions(workspaceDir, entry); err != nil {
-		slog.Warn("chief: could not record daily decisions", "cursor", cursor, "err", err)
-	}
 	pruneJournalLocked(workspaceDir)
 	return nil
 }

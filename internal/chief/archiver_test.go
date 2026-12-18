@@ -122,8 +122,11 @@ func TestArchiverWritesCheckpointAndAdvancesPosition(t *testing.T) {
 		t.Fatalf("archiver ran %d times", len(prompts))
 	}
 	prompt := prompts[0]
+	if strings.Contains(prompt, "[Archived Context Summary]") {
+		t.Fatal("incremental archive prompt asks for a checkpoint the archiver did not receive")
+	}
 	for _, want := range []string{
-		"Create a compact replacement checkpoint for this session.",
+		"new conversation since the last archive",
 		"[permanent]",
 		"[durable]",
 		"[ephemeral]",

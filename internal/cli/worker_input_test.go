@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 type workerCLI struct {
@@ -22,7 +23,25 @@ func newWorkerCLI(t *testing.T) workerCLI {
 	c := workerCLI{agentCLI: agentCLI{addr: os.Getenv("BYSPACE_HOST")}, parent: parent}
 	c.id = strings.TrimSpace(c.asParent(t, 0, "run -d --provider mock --mode load-test --model ten-second-stream emit synthetic notification"))
 	c.run(t, 0, "wait", c.id)
+	c.waitForParentNotification(t, 1)
 	return c
+}
+
+// Waiting for a child does not wait for the online parent's separate notification turn.
+func (c workerCLI) waitForParentNotification(t *testing.T, count int) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		logs := c.run(t, 0, "logs", "--json", "--tail", "20", c.parent)
+		if strings.Count(logs, "Received: Agent "+c.id+" (") == count {
+			c.run(t, 0, "wait", "--timeout", "5000", c.parent)
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("parent did not receive completion for %s: %s", c.id, logs)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }
 
 // Execute inside the Pi fixture so the CLI uses the daemon-issued Agent identity.
@@ -49,6 +68,7 @@ func TestWorkerQuestionAnsweredByUser(t *testing.T) {
 	info := c.json(t, 0, "inspect")
 	id := info["pendingPermissions"].([]any)[0].(map[string]any)["id"].(string)
 	placementCLI(t, "permit", "allow", c.id, id, "arm64")
+	c.waitForParentNotification(t, 2)
 	var got struct {
 		Labels             map[string]string
 		PendingPermissions []any

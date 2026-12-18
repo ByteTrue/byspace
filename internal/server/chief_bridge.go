@@ -840,7 +840,8 @@ func (b *chiefBridge) OnAgentTurnCompleted(rec store.AgentRecord, finalText stri
 			st.doneCh <- chiefTurnResult{err: errChiefReviewInterrupted}
 			return
 		}
-		notify, err := b.recordInboxResult(st.inboxBatch, finalText, tg != nil && st.sessionKey != "" && strings.TrimSpace(finalText) != "" && strings.TrimSpace(finalText) != "INBOX_OK")
+		finalText = inboxReport(finalText)
+		notify, err := b.recordInboxResult(st.inboxBatch, finalText, tg != nil && st.sessionKey != "" && finalText != "")
 		if err == nil && notify {
 			err = tg.Reply(b.srv.bgCtx, st.replyCtx, finalText)
 		}
@@ -945,7 +946,14 @@ func (b *chiefBridge) handleTelegramText(p chiefCommandPlatform, msg *chief.Tele
 		_ = p.Reply(context.Background(), msg.ReplyCtx, errIdleRestartCommitted.Error())
 		return
 	}
-	defer b.srv.releasePromptAdmission(mp)
+	// A rejected chat never produces a terminal event. Resume any deferred
+	// mail only after releasing the chat admission. A running stream keeps it pending.
+	defer func() {
+		b.srv.releasePromptAdmission(mp)
+		if !b.hasActiveStream(rec.ID) {
+			b.wakeInbox(rec.ID)
+		}
+	}()
 	if err := b.srv.yieldChiefReview(b.srv.bgCtx, mp); err != nil {
 		_ = p.Reply(context.Background(), msg.ReplyCtx, "❌ Prompt failed: "+err.Error())
 		return
@@ -1396,6 +1404,25 @@ func (b *chiefBridge) handleTelegramCommand(p chiefCommandPlatform, msg *chief.T
 			_ = p.Reply(ctx, msg.ReplyCtx, "⚠️ Compact 失败: "+err.Error())
 			return true
 		}
+		// Native compaction can look idle while refusing prompts. Keep incoming
+		// mail pending through the checkpoint and compaction, including failures.
+		if !b.srv.holdPromptAdmission(mp) {
+			_ = p.Reply(ctx, msg.ReplyCtx, errIdleRestartCommitted.Error())
+			return true
+		}
+		defer func() {
+			b.srv.releasePromptAdmission(mp)
+			b.wakeInbox(rec.ID)
+		}()
+		// Admission prevents a new claim. Interrupting an existing review would
+		// leave its claimed mail awaiting manual reconciliation.
+		b.srv.mu.Lock()
+		reviewing := mp.review != nil
+		b.srv.mu.Unlock()
+		if reviewing {
+			_ = p.Reply(ctx, msg.ReplyCtx, "正在审核 Worker 的结果，请稍后再试。")
+			return true
+		}
 		// Archive before compacting: the checkpoint of what was said has to exist before the
 		// provider compacts its own context away. A failed archive leaves the session untouched.
 		if err := b.archiveSession(mp, rec); err != nil {
@@ -1599,7 +1626,11 @@ func (b *chiefBridge) updateChiefConfigField(key string, value any) {
 
 func (b *chiefBridge) runCronJob(job *chief.CronJob) error {
 	preamble := chief.MustReadEmbeddedTemplate("agent/cron_reminder.md")
-	prompt := strings.TrimSpace(preamble) + "\n\nScheduled Task (" + job.Description + "):\n" + job.Prompt
+	prompt := strings.TrimSpace(preamble) + "\n"
+	if job.Description != "" {
+		prompt += job.Description + "\n"
+	}
+	prompt += job.Prompt
 	sessionKey := strings.TrimSpace(job.SessionKey)
 	if sessionKey == "" {
 		sessionKey = strings.TrimSpace(b.loadConfig().Telegram.DefaultSessionKey)
@@ -1889,10 +1920,10 @@ func (b *chiefBridge) promptMainSession(mp *managedPi, prompt string, muteTelegr
 	return err
 }
 
-// automaticTurnRunning reports whether a Chief automatic turn currently owns the session.
+// hasActiveStream reports whether a user chat or automatic turn owns the session.
 // It takes only the bridge mutex: the daemon reads this while deciding whether a runtime may be
 // collected, and the bridge itself takes the server mutex afterwards.
-func (b *chiefBridge) automaticTurnRunning(agentID string) bool {
+func (b *chiefBridge) hasActiveStream(agentID string) bool {
 	if b == nil {
 		return false
 	}
@@ -1993,7 +2024,9 @@ func (b *chiefBridge) runAutomaticTurn(ctx context.Context, mp *managedPi, promp
 	optimisticMessageID := newMessageID()
 	var reviewKey *string
 	if batch != "" {
-		if stream.reviewInterrupted() {
+		// Telegram registers a stream before the provider announces the turn.
+		// Leave the batch pending until that stream's terminal event wakes us.
+		if stream.reviewInterrupted() || b.hasActiveStream(rec.ID) {
 			return "", nil
 		}
 		var err error
@@ -2061,8 +2094,8 @@ func (b *chiefBridge) runAutomaticTurn(ctx context.Context, mp *managedPi, promp
 				if stream.reviewInterrupted() {
 					return "", errChiefReviewInterrupted
 				}
-				text := strings.TrimSpace(result.text)
-				publish, err := b.recordInboxResult(batch, text, text != "" && text != "INBOX_OK")
+				text := inboxReport(result.text)
+				publish, err := b.recordInboxResult(batch, text, text != "")
 				if err == nil && publish {
 					err = session.Notify(ctx, text)
 					if err == nil && tg != nil && stream.sessionKey != "" {

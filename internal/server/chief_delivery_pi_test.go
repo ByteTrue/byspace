@@ -114,7 +114,7 @@ func TestChiefPiReviewsConcurrentDelegationsAfterCompaction(t *testing.T) {
 	// The old review is still in flight. Its answer should no longer reach the user.
 	say(call, question)
 	say(answer, "Holding for review.")
-	say(review(a, blocked), "INBOX_OK")
+	say(review(a, blocked), "INBOX_OK\n\nThis review has no new user-facing update.")
 	drained()
 	if len(deliveries) != 1 || <-deliveries != "42/7: "+decision {
 		t.Fatal("repeated a resolved question or misrouted the authorization request")

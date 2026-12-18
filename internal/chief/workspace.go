@@ -1,19 +1,20 @@
 package chief
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"embed"
 	"fmt"
-	"github.com/ByteTrue/byspace/internal/proc"
 	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"text/template"
+
+	"github.com/ByteTrue/byspace/internal/proc"
 )
 
 //go:embed all:templates
@@ -41,18 +42,16 @@ const defaultWikiIndexMD = "# Knowledge Wiki Index\n\nIndex of detailed knowledg
 // nanobot v0.5.0.
 var adaptationNote = regexp.MustCompile(`(?m)^<!-- Adapted from nanobot[^\n]*-->\n?`)
 
-var obsoleteWorkspaceReferences = strings.NewReplacer(
-	"`bychief gateway`", "the BySpace daemon",
-	"`bychief memory sync`", "`byspace chief memory sync`",
-	"~/.bychief/workspace/.agents", ".agents",
-)
-
 func MustReadEmbeddedTemplate(relPath string) string {
 	data, err := embeddedTemplates.ReadFile("templates/" + relPath)
 	if err != nil {
 		return ""
 	}
-	return string(data)
+	return normalizeLF(string(data))
+}
+
+func normalizeLF(s string) string {
+	return strings.ReplaceAll(s, "\r\n", "\n")
 }
 
 // EnsureWorkspace creates the Chief workspace, writes the default files that are missing, and syncs
@@ -71,25 +70,8 @@ func EnsureWorkspace(workspaceDir string) (bool, error) {
 		}
 	}
 
-	rootFiles := map[string]string{
-		filepath.Join(workspaceDir, "IDENTITY.md"):                MustReadEmbeddedTemplate("IDENTITY.md"),
-		filepath.Join(workspaceDir, "TOOLS.md"):                   MustReadEmbeddedTemplate("TOOLS.md"),
-		filepath.Join(workspaceDir, "PROACTIVITY.md"):             MustReadEmbeddedTemplate("PROACTIVITY.md"),
-		filepath.Join(workspaceDir, "SOUL.md"):                    MustReadEmbeddedTemplate("SOUL.md"),
-		filepath.Join(workspaceDir, "USER.md"):                    MustReadEmbeddedTemplate("USER.md"),
-		filepath.Join(workspaceDir, "HEARTBEAT.md"):               MustReadEmbeddedTemplate("HEARTBEAT.md"),
-		filepath.Join(workspaceDir, "memory", "MEMORY.md"):        MustReadEmbeddedTemplate("memory/MEMORY.md"),
-		filepath.Join(workspaceDir, "memory", "wiki", "index.md"): defaultWikiIndexMD,
-		filepath.Join(workspaceDir, "AGENTS.md"):                  MustReadEmbeddedTemplate("AGENTS.md"),
-	}
-
-	for path, content := range rootFiles {
-		if _, err := os.Stat(path); os.IsNotExist(err) {
-			if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
-				return false, err
-			}
-		}
-		if err := repairObsoleteWorkspaceReferences(path); err != nil {
+	for _, name := range []string{"SOUL.md", "USER.md", "HEARTBEAT.md", "memory/MEMORY.md", "memory/wiki/index.md"} {
+		if err := ensureBundledFile(workspaceDir, name); err != nil {
 			return false, err
 		}
 	}
@@ -98,37 +80,18 @@ func EnsureWorkspace(workspaceDir string) (bool, error) {
 		if err != nil {
 			return err
 		}
-		rel, err := filepath.Rel("templates/skills", path)
-		if err != nil || rel == "." {
-			return nil
-		}
-		target := filepath.Join(workspaceDir, ".agents", "skills", rel)
+		rel := strings.TrimPrefix(path, "templates/")
+		name := ".agents/" + rel
 		if d.IsDir() {
-			return os.MkdirAll(target, 0o755)
+			return os.MkdirAll(filepath.Join(workspaceDir, name), 0o755)
 		}
-		if _, statErr := os.Stat(target); statErr == nil {
-			if path == "templates/skills/session-history/SKILL.md" {
-				return upgradeBundledSessionHistory(target, path)
-			}
-			return repairObsoleteWorkspaceReferences(target)
-		}
-		data, err := embeddedTemplates.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		// An adaptation note documents the bundled skill for whoever edits it; it is not an
-		// instruction, so the copy the agent reads carries none.
-		data = []byte(adaptationNote.ReplaceAllString(string(data), ""))
-		perm := os.FileMode(0o644)
-		if strings.HasSuffix(target, ".sh") || strings.HasSuffix(target, ".py") {
-			perm = 0o755
-		}
-		return os.WriteFile(target, data, perm)
+		return ensureBundledFile(workspaceDir, name)
 	})
 	if err != nil {
 		return false, err
 	}
 
+	ensureDelegationReference(workspaceDir)
 	contextChanged, err := SyncWorkspaceContext(workspaceDir)
 	if err != nil {
 		return false, err
@@ -146,42 +109,61 @@ func EnsureWorkspace(workspaceDir string) (bool, error) {
 	return contextChanged, nil
 }
 
-// Only the unedited 2f10bd79 skill needs new instructions for history.mjs.
-func upgradeBundledSessionHistory(target, templatePath string) error {
-	info, err := os.Lstat(target)
-	if err != nil || !info.Mode().IsRegular() {
-		return err
-	}
-	raw, err := os.ReadFile(target)
-	if err != nil {
-		return err
-	}
-	const original = "2b23a689edcf63e4f167d8b105321f54def20aa6d113206dc6f41b0b786f7455"
-	lf := bytes.ReplaceAll(raw, []byte("\r\n"), []byte("\n"))
-	if fmt.Sprintf("%x", sha256.Sum256(lf)) != original {
-		return nil
-	}
-	data, err := embeddedTemplates.ReadFile(templatePath)
-	if err != nil {
-		return err
-	}
-	return AtomicWriteFile(target, data, info.Mode().Perm())
+// Match only the installed version at its original path. Apart from CRLF,
+// even a whitespace edit belongs to the user.
+var previousBundles = map[string][]string{
+	"HEARTBEAT.md":                               {"696bd4ef069f14375591362f55b7e55824cb8d5be3d48999c78a62137482066a"}, // 9df16408
+	".agents/skills/clawhub/SKILL.md":            {"3f81ab2890c4d75ab74e984f89399ee457a8ba04c9e50076c4e278f206155da5"}, // 9df16408
+	".agents/skills/skill-creator/SKILL.md":      {"fd05b5be89337bc823a5a96959c2bcedcc3adec162a197c53d9aed56f5e8995a"}, // 9df16408
+	".agents/skills/memory/SKILL.md":             {"74b5a28337477e9ca711118ad53e13be3a0288f66757a5a2c04ed83cbb859f4e"}, // 861bf53d
+	".agents/skills/session-history/history.mjs": {"f2f00022fd9032a8df770b07f80fded8d566183372e1a5b330aed62bf3d65e01"}, // 861bf53d
+	".agents/skills/session-history/SKILL.md": {
+		"4764afde39297ca4b1141bb45ac7c5b4bd8d218134c3e2470468235a9182c592", // 3ae4b486
+		"24d6dedbce7bb6de32fa7a27b186cccfc2672c5e20249fff318dce0ab132f2ae", // bc346e70
+		"e28c4c515f0638c683e48bfc0b608ac8db1ce153f71ec402e0ea414cc1f706d1", // 679c75ff
+		"bb8192c81c28f20e1aac13d3eea0e4cdcd13251d3effee0d484d58c3f71d9456", // 861bf53d
+		"2b23a689edcf63e4f167d8b105321f54def20aa6d113206dc6f41b0b786f7455", // 2f10bd79
+	},
+	legacyDelegation: {
+		"01568ce0fadde41e5f84ff25322c9ec4210eece04148ffcbc0f6bd59082b3896", // 551c3124
+		"6c9b65e5a4f6e7d3224da3d9cb9f974242814400e2f2b5d4c1c1ac9f912adfc6", // 6e06b769
+		"68649da1e449f3224a6bfcfefc3bb4200e62d2d08a609168d655fd9c7dc862e6", // 2c08eb32
+		"21070dad2e5852af81d538509479b53ace1d1302c3f99fbf8cff6acd9ce27550", // 32eae238
+	},
 }
 
-func repairObsoleteWorkspaceReferences(path string) error {
-	raw, err := os.ReadFile(path)
-	if err != nil {
+func wasBundled(name, content string) bool {
+	return slices.Contains(previousBundles[name], fmt.Sprintf("%x", sha256.Sum256([]byte(normalizeLF(content)))))
+}
+
+func ensureBundledFile(ws, name string) error {
+	path := filepath.Join(ws, name)
+	info, err := os.Lstat(path)
+	if err == nil {
+		if !info.Mode().IsRegular() || previousBundles[name] == nil {
+			return nil
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil || !wasBundled(name, string(raw)) {
+			return err
+		}
+	} else if !os.IsNotExist(err) {
 		return err
 	}
-	updated := obsoleteWorkspaceReferences.Replace(string(raw))
-	if updated == string(raw) {
-		return nil
+
+	content := defaultWikiIndexMD
+	if name != "memory/wiki/index.md" {
+		rel := strings.TrimPrefix(name, ".agents/")
+		content = adaptationNote.ReplaceAllString(MustReadEmbeddedTemplate(rel), "")
 	}
-	info, err := os.Stat(path)
-	if err != nil {
-		return err
+	if info != nil {
+		return AtomicWriteFile(path, []byte(content), info.Mode().Perm())
 	}
-	return AtomicWriteFile(path, []byte(updated), info.Mode().Perm())
+	perm := os.FileMode(0o644)
+	if strings.HasSuffix(name, ".sh") || strings.HasSuffix(name, ".py") {
+		perm = 0o755
+	}
+	return os.WriteFile(path, []byte(content), perm)
 }
 
 // SyncWorkspaceContext rewrites the region between <!-- BYCHIEF:CONTEXT:START --> and
@@ -220,7 +202,13 @@ func SyncWorkspaceContext(workspaceDir string) (bool, error) {
 	if updated == string(rawAgents) {
 		return false, nil
 	}
-	if err := AtomicWriteFile(agentsPath, []byte(updated), 0o644); err != nil {
+	perm := os.FileMode(0o644)
+	if info, err := os.Stat(agentsPath); err == nil {
+		perm = info.Mode().Perm()
+	} else if !os.IsNotExist(err) {
+		return false, err
+	}
+	if err := AtomicWriteFile(agentsPath, []byte(updated), perm); err != nil {
 		return false, err
 	}
 	return true, nil
@@ -292,15 +280,26 @@ func buildContextRegion(workspaceDir string) (string, error) {
 	}
 
 	parts := []string{identity}
+	var legacy []string
 	for _, name := range []string{"IDENTITY.md", "SOUL.md", "USER.md", "PROACTIVITY.md", "TOOLS.md"} {
 		content := readTrimmed(filepath.Join(workspaceDir, name))
 		if content == "" || (name != "SOUL.md" && isTemplateContent(content, name)) {
 			continue
 		}
+		if name != "SOUL.md" && name != "USER.md" {
+			legacy = append(legacy, name)
+		}
 		parts = append(parts, "## "+name+"\n\n"+content)
 	}
-	parts = append(parts, bundledSection("agent/tool_contract.md"))
-	if memory := readTrimmed(filepath.Join(workspaceDir, "memory", "MEMORY.md")); memory != "" && !isTemplateContent(memory, "memory/MEMORY.md") {
+	if len(legacy) > 0 {
+		parts = append(parts, "Customized profiles ("+strings.Join(legacy, ", ")+") take precedence over defaults for the facts they cover. Correct those facts in place in the same file, without copying them to another profile or memory.")
+	}
+	contract, err := renderAgentTemplate("agent/tool_contract.md", map[string]string{"delegation": delegationRoute(workspaceDir)})
+	if err != nil {
+		return "", err
+	}
+	parts = append(parts, contract)
+	if memory := residentMemory(workspaceDir); memory != "" {
 		parts = append(parts, memory)
 	}
 	if summary := workspaceSkillsSummary(workspaceDir); summary != "" {
@@ -311,6 +310,22 @@ func buildContextRegion(workspaceDir string) (string, error) {
 		parts = append(parts, skillsSection)
 	}
 	return strings.Join(parts, contextSectionSeparator), nil
+}
+
+// Only replace the former built-in preamble in the generated context. Writing
+// the tracked index during bootstrap would make a clean Dream restore fail.
+func residentMemory(workspaceDir string) string {
+	const name = "memory/MEMORY.md"
+	const oldHeader = "# Long-term Memory\n\nThis index is automatically updated by BySpace Chief. Keep one entry per lasting conclusion. Leave one-time exceptions in the daily notes."
+	content := normalizeLF(readTrimmed(filepath.Join(workspaceDir, "memory", "MEMORY.md")))
+	if body, ok := strings.CutPrefix(content, oldHeader); ok && (body == "" || strings.HasPrefix(body, "\n")) {
+		current, _, _ := strings.Cut(MustReadEmbeddedTemplate(name), "\n\n## Facts")
+		content = current + body
+	}
+	if isTemplateContent(content, name) {
+		return ""
+	}
+	return content
 }
 
 // renderAgentTemplate renders an embedded agent template. A broken bundled template is a defect, so
@@ -336,7 +351,7 @@ func bundledSection(relPath string) string {
 // isTemplateContent reports whether a workspace file still equals the bundled template, the way
 // nanobot's context builder compares them: trimmed equality.
 func isTemplateContent(content, templatePath string) bool {
-	return content == strings.TrimSpace(MustReadEmbeddedTemplate(templatePath))
+	return normalizeLF(content) == strings.TrimSpace(MustReadEmbeddedTemplate(templatePath))
 }
 
 // hostSystem names the operating system the way nanobot's platform policy template branches on it.
@@ -363,6 +378,10 @@ func workspaceSkillsSummary(workspaceDir string) string {
 	var sb strings.Builder
 	sb.WriteString("### Workspace (`.agents/skills`)")
 	for _, skill := range skills {
+		// A custom delegation skill already has its direct pointer in the tool contract.
+		if skill.Name == "delegate-development" {
+			continue
+		}
 		fmt.Fprintf(&sb, "\n- **%s** — %s  `%s/SKILL.md`", skill.Name, skill.Description, skill.Name)
 	}
 	return sb.String()
