@@ -340,10 +340,10 @@ describe("viewed timeline persistence", () => {
       .toMatchObject({ status: "painted", items: cachedTimeline().items });
 
     owner.applyTimelineResponse({
-      requestId: "after-cached-cursor",
+      requestId: "tail-cached-cursor",
       agentId: AGENT_ID,
       agent: null,
-      direction: "after",
+      direction: "tail",
       projection: "projected",
       reset: false,
       epoch: "epoch-1",

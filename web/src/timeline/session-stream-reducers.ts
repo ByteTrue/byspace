@@ -9,6 +9,7 @@ import {
   flushHeadToTail,
   hydrateStreamState,
   isAgentToolCallItem,
+  isUnreconciledLocalUserMessage,
   mergeAgentToolCallItem,
   replaceWithCanonicalStream,
   reduceStreamUpdate,
@@ -160,8 +161,8 @@ export interface ProcessTimelineResponseInput {
   hasActiveInitDeferred: boolean;
   initRequestDirection: InitRequestDirection;
   sendingOptimisticMessageIds: readonly string[];
-  /** The current tail is display-only cache with no authoritative coverage. */
-  currentTimelinePainted?: boolean;
+  /** The current tail is display-only painted cache with no authoritative coverage. */
+  displayOnlyPaintedTimeline: boolean;
 }
 
 export interface ProcessTimelineResponseOutput {
@@ -305,14 +306,6 @@ function classifySessionTimelineSeq({
     return "accept";
   }
   return "gap";
-}
-
-function hasPaintedTimelineTail(
-  currentCursor: TimelineCursor | undefined,
-  currentTail: StreamItem[],
-  currentTimelinePainted: boolean,
-): boolean {
-  return currentTimelinePainted || (currentCursor === undefined && currentTail.length > 0);
 }
 
 function deriveBootstrapTailTimelinePolicy({
@@ -1266,7 +1259,7 @@ export function processTimelineResponse(
     hasActiveInitDeferred,
     initRequestDirection,
     sendingOptimisticMessageIds,
-    currentTimelinePainted,
+    displayOnlyPaintedTimeline,
   } = input;
 
   // ------------------------------------------------------------------
@@ -1330,11 +1323,7 @@ export function processTimelineResponse(
     endCursor: payload.endCursor,
     isInitializing,
     hasActiveInitDeferred,
-    hasPaintedTail: hasPaintedTimelineTail(
-      currentCursor,
-      currentTail,
-      currentTimelinePainted === true,
-    ),
+    hasPaintedTail: displayOnlyPaintedTimeline,
   });
   const replace = bootstrapPolicy.replace;
   const sideEffects: TimelineReducerSideEffect[] = [];
@@ -1375,13 +1364,21 @@ export function processTimelineResponse(
     });
   } else if (replace || resumeTailPolicy.kind === "replace") {
     const isResumeReplacement = resumeTailPolicy.kind === "replace";
+    // Display-only painted history has no authoritative coverage. Drop its cached rows before the
+    // authoritative replacement so stale or duplicated rows cannot survive continuity reconciliation;
+    // keep genuine local submissions. A painted cache with a cursor resumes through another path.
+    const replacementTail = displayOnlyPaintedTimeline
+      ? currentTail.filter(
+          (item) => item.kind === "user_message" && isUnreconciledLocalUserMessage(item),
+        )
+      : currentTail;
     timelineResult = applyTimelineReplacePath({
       timelineUnits,
       payload,
       bootstrapPolicy: isResumeReplacement
         ? { replace: true, catchUpCursor: null }
         : bootstrapPolicy,
-      currentTail,
+      currentTail: replacementTail,
       currentHead,
       sendingOptimisticMessageIds,
       preserveContinuity: shouldPreserveReplacementContinuity({

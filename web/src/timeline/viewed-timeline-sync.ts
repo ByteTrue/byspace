@@ -26,11 +26,7 @@ import {
   processTimelineResponse,
 } from "./session-stream-reducers";
 import { isTimelineResumeSnapshotAuthoritative } from "./timeline-sync-plan";
-import {
-  isUnreconciledLocalUserMessage,
-  replaceWithCanonicalStream,
-  type StreamItem,
-} from "@/types/stream";
+import { replaceWithCanonicalStream } from "@/types/stream";
 
 export interface TimelineReplicaStorage {
   readTimeline(serverId: string, agentId: string): Promise<CachedTimeline | undefined>;
@@ -279,22 +275,10 @@ function applyAuthoritativeTimelineResponse(input: {
   const activeInitDeferred = getInitDeferred(initKey);
   const currentCursor =
     timeline.status === "synced" ? (timeline.range ?? undefined) : input.cachedCursor;
-  const currentTimelinePainted = timeline.status === "painted";
-  // Display-only painted history has no cursor and no coverage. Drop its cached rows before an
-  // authoritative replacement so stale or duplicated rows cannot survive continuity reconciliation;
-  // keep genuine local submissions. A painted cache that still has a cursor resumes normally.
-  const displayOnlyPainted = currentTimelinePainted && currentCursor === undefined;
-  let currentTail: StreamItem[] = [];
-  if (displayOnlyPainted) {
-    currentTail = timeline.items.filter(
-      (item) => item.kind === "user_message" && isUnreconciledLocalUserMessage(item),
-    );
-  } else if (timeline.status !== "cold") {
-    currentTail = timeline.items;
-  }
+  const displayOnlyPaintedTimeline = timeline.status === "painted" && currentCursor === undefined;
   const result = processTimelineResponse({
     payload,
-    currentTail,
+    currentTail: timeline.status === "cold" ? [] : timeline.items,
     currentHead: session?.agentStreamHead.get(agentId) ?? [],
     currentCursor,
     isInitializing: session?.initializingAgents.get(agentId) === true,
@@ -303,7 +287,7 @@ function applyAuthoritativeTimelineResponse(input: {
     sendingOptimisticMessageIds: getSendingOptimisticMessageIds(
       session?.messageSubmissions.get(agentId),
     ),
-    currentTimelinePainted: displayOnlyPainted,
+    displayOnlyPaintedTimeline,
   });
 
   if (result.error) {

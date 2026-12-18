@@ -225,52 +225,59 @@ func TestAgentCredentialDirectWSAuthBindingAndCleanup(t *testing.T) {
 	if !strings.Contains(string(missions), "chief.get_status.response") || strings.Contains(string(missions), "Permission denied") {
 		t.Fatalf("agent credential lost necessary Chief read permission: %s", missions)
 	}
-	if err := ws.Write(ctx, websocket.MessageText, []byte(agentCredentialRPCFrame("agent_provider_list", "list_available_providers_request"))); err != nil {
-		t.Fatal(err)
-	}
-	_, providersResp, err := ws.Read(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(providersResp), "list_available_providers_response") || strings.Contains(string(providersResp), "Permission denied") {
-		t.Fatalf("agent credential could not list providers: %s", providersResp)
-	}
-	if err := ws.Write(ctx, websocket.MessageText, []byte(agentCredentialRPCFrameWithParams("agent_provider_models", "list_provider_models_request", map[string]any{"provider": "claude"}))); err != nil {
-		t.Fatal(err)
-	}
-	_, modelsResp, err := ws.Read(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(modelsResp), "list_provider_models_response") || strings.Contains(string(modelsResp), "Permission denied") {
-		t.Fatalf("agent credential could not list provider models: %s", modelsResp)
-	}
-	if err := ws.Write(ctx, websocket.MessageText, []byte(agentCredentialRPCFrame("agent_config", "get_daemon_config_request"))); err != nil {
-		t.Fatal(err)
-	}
-	_, configResp, err := ws.Read(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(configResp), "Permission denied for get_daemon_config_request") {
-		t.Fatalf("agent credential read daemon configuration: %s", configResp)
-	}
-	if err := ws.Write(ctx, websocket.MessageText, []byte(agentCredentialRPCFrame("agent_update", "daemon.update.get_state.request"))); err != nil {
-		t.Fatal(err)
-	}
-	_, updateResp, err := ws.Read(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(updateResp), "Permission denied for daemon.update.get_state.request") {
-		t.Fatalf("agent credential read daemon update state: %s", updateResp)
-	}
+	assertAgentCredentialProviderAccess(t, agentCredentialRPCTransport{
+		send: func(t *testing.T, requestID, method string, params map[string]any) {
+			t.Helper()
+			if err := ws.Write(ctx, websocket.MessageText, []byte(agentCredentialRPCFrameWithParams(requestID, method, params))); err != nil {
+				t.Fatal(err)
+			}
+		},
+		read: func(t *testing.T, wantType, wantStatus string) map[string]any {
+			t.Helper()
+			return readUntilSessionType(t, ctx, ws, wantType, wantStatus)
+		},
+	})
 	_ = ws.Close(websocket.StatusNormalClosure, "done")
 	waitForCondition(t, 3*time.Second, func() bool {
 		srv.mu.Lock()
 		defer srv.mu.Unlock()
 		return len(srv.sinkAgentIDs) == 0
 	}, "direct agent binding cleanup")
+}
+
+type agentCredentialRPCTransport struct {
+	send func(t *testing.T, requestID, method string, params map[string]any)
+	read func(t *testing.T, wantType, wantStatus string) map[string]any
+}
+
+// assertAgentCredentialProviderAccess pins the agent credential's read surface: provider/model
+// catalog reads succeed, while daemon configuration and update state stay behind daemon.read.
+func assertAgentCredentialProviderAccess(t *testing.T, transport agentCredentialRPCTransport) {
+	t.Helper()
+	transport.send(t, "agent_provider_list", "list_available_providers_request", nil)
+	providers := transport.read(t, "list_available_providers_response", "")
+	if providers["error"] != nil {
+		t.Fatalf("agent credential list providers error = %v", providers["error"])
+	}
+	if list, _ := providers["providers"].([]any); len(list) == 0 {
+		t.Fatalf("agent credential list providers returned no providers: %+v", providers)
+	}
+	transport.send(t, "agent_provider_models", "list_provider_models_request", map[string]any{"provider": "claude"})
+	models := transport.read(t, "list_provider_models_response", "")
+	if models["error"] != nil {
+		t.Fatalf("agent credential list provider models error = %v", models["error"])
+	}
+	if list, _ := models["models"].([]any); len(list) == 0 {
+		t.Fatalf("agent credential list provider models returned no models: %+v", models)
+	}
+	for _, method := range []string{"get_daemon_config_request", "daemon.update.get_state.request"} {
+		transport.send(t, "agent_denied_"+method, method, nil)
+		denied := transport.read(t, "status", "error")
+		errText, _ := denied["error"].(string)
+		if !strings.Contains(errText, "Permission denied for "+method) {
+			t.Fatalf("agent credential %s response = %+v, want permission denied", method, denied)
+		}
+	}
 }
 
 func agentCredentialRPCFrame(requestID, method string) string {
@@ -335,21 +342,16 @@ func TestAgentRelayCredentialBindsAndCleansUp(t *testing.T) {
 	if !strings.Contains(missions, "chief.get_status.response") || strings.Contains(missions, "Permission denied") {
 		t.Fatalf("relay agent credential lost necessary Chief read permission: %s", missions)
 	}
-	writeEncrypted(t, conn, shared, agentCredentialRPCFrame("agent_relay_provider_list", "list_available_providers_request"))
-	relayProviders := readEncrypted(t, conn, shared)
-	if !strings.Contains(relayProviders, "list_available_providers_response") || strings.Contains(relayProviders, "Permission denied") {
-		t.Fatalf("relay agent credential could not list providers: %s", relayProviders)
-	}
-	writeEncrypted(t, conn, shared, agentCredentialRPCFrameWithParams("agent_relay_provider_models", "list_provider_models_request", map[string]any{"provider": "claude"}))
-	relayModels := readEncrypted(t, conn, shared)
-	if !strings.Contains(relayModels, "list_provider_models_response") || strings.Contains(relayModels, "Permission denied") {
-		t.Fatalf("relay agent credential could not list provider models: %s", relayModels)
-	}
-	writeEncrypted(t, conn, shared, agentCredentialRPCFrame("agent_relay_config", "get_daemon_config_request"))
-	relayConfig := readEncrypted(t, conn, shared)
-	if !strings.Contains(relayConfig, "Permission denied for get_daemon_config_request") {
-		t.Fatalf("relay agent credential read daemon configuration: %s", relayConfig)
-	}
+	assertAgentCredentialProviderAccess(t, agentCredentialRPCTransport{
+		send: func(t *testing.T, requestID, method string, params map[string]any) {
+			t.Helper()
+			writeEncrypted(t, conn, shared, agentCredentialRPCFrameWithParams(requestID, method, params))
+		},
+		read: func(t *testing.T, wantType, wantStatus string) map[string]any {
+			t.Helper()
+			return readEncryptedUntilSessionType(t, t.Context(), conn, shared, wantType, wantStatus)
+		},
+	})
 	cleanup()
 	waitForCondition(t, 3*time.Second, func() bool {
 		srv.mu.Lock()

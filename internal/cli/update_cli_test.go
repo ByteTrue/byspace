@@ -364,6 +364,19 @@ func TestDaemonStatusShowsTheUpdateStateAndPreferences(t *testing.T) {
 	}
 }
 
+// A principal that cannot read update state still gets its daemon status sections; the update
+// section says why it is unavailable instead of waiting out a timeout.
+func TestReportUpdateStatusDegradesWhenDenied(t *testing.T) {
+	mock := startDeniedPermissionMockChiefDaemon(t)
+	t.Setenv("BYSPACE_HOME", t.TempDir())
+	var out bytes.Buffer
+	reportUpdateStatus(&out, mock.addr)
+	text := out.String()
+	if !strings.Contains(text, "update: unavailable") || !strings.Contains(text, "Permission denied for daemon.update.get_state.request") {
+		t.Fatalf("reportUpdateStatus output = %q, want unavailable with the permission denial", text)
+	}
+}
+
 // An installed update that waits for an idle moment is what the status section is for: it says why
 // the daemon still reports the old version.
 func TestDaemonStatusShowsAnInstalledUpdateWaitingForAnIdleMoment(t *testing.T) {
