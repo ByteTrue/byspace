@@ -136,6 +136,9 @@ func (s *Server) prStatusCheckouts() []string {
 		if info, err := os.Stat(cwd); err != nil || !info.IsDir() {
 			continue
 		}
+		if ws.IsBySpaceOwnedWorktree && !workspace.HasWorktreeGitEntry(cwd) {
+			continue
+		}
 		seen[cwd] = true
 		out = append(out, cwd)
 	}

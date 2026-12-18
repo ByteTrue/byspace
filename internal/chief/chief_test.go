@@ -243,10 +243,6 @@ func TestEnsureWorkspaceUpgradesOnlyBundledCronSkill(t *testing.T) {
 	}
 	const path = ".agents/skills/cron/SKILL.md"
 	current := readWorkspaceFile(t, ws, path)
-	previous := strings.ReplaceAll(readWorkspaceFile(t, "testdata", "cron-90ed5513.md"), "\r\n", "\n")
-	if previous == current {
-		t.Fatal("cron fixture matches current bundled skill")
-	}
 	check := func(t *testing.T, before, want string) {
 		t.Helper()
 		writeWorkspaceFile(t, ws, path, before)
@@ -257,11 +253,19 @@ func TestEnsureWorkspaceUpgradesOnlyBundledCronSkill(t *testing.T) {
 			t.Errorf("cron skill after reopen = %q, want %q", got, want)
 		}
 	}
-	check(t, previous, current)
-	check(t, strings.ReplaceAll(previous, "\n", "\r\n"), current)
-	custom := previous + "\nMy own cron rule.\n"
-	check(t, custom, custom)
-	check(t, previous+" ", previous+" ")
+	for _, fixture := range []string{"cron-90ed5513.md", "cron-66743a62.md"} {
+		t.Run(fixture, func(t *testing.T) {
+			previous := strings.ReplaceAll(readWorkspaceFile(t, "testdata", fixture), "\r\n", "\n")
+			if previous == current {
+				t.Fatal("cron fixture matches current bundled skill")
+			}
+			check(t, previous, current)
+			check(t, strings.ReplaceAll(previous, "\n", "\r\n"), current)
+			custom := previous + "\nMy own cron rule.\n"
+			check(t, custom, custom)
+			check(t, previous+" ", previous+" ")
+		})
+	}
 }
 
 func TestCronStoreLifecycle(t *testing.T) {

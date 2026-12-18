@@ -21,6 +21,16 @@ Chief is the personal assistant in the BySpace app. Telegram is optional. Use `b
 
 Use `byspace chief inbox --json` for pending changes. For a batch in `review`, check the original Agent and Chief timelines and delivery receipts. Leave uncertain actions open. After reconciliation, `byspace chief inbox ack <batch-id>` closes just that batch without replaying it.
 
+When cleaning up merged parallel worktrees, archive their BySpace workspaces first with `byspace worktree archive <branch-or-name> --cwd <repo>` (or `byspace workspace archive <id>` for a stale record), then delete the branch if the user asked. Do not run raw `git worktree remove` on BySpace-owned worktrees first; Workers keep the directory locked on Windows. If a BySpace CLI command fails, report its error rather than reading BySpace source or OS process tables unless the user asks for that diagnosis.
+
+## Scheduled reminders
+
+A message beginning with `⏰ Scheduled reminder` is an automatic cron trigger: handle its task and reply directly in this session; BySpace delivers the reply. Do not create another cron job for the same task unless the user asks to reschedule.
+
+## Providers and models
+
+When asked which providers or models are available, or when choosing one, run `byspace provider ls` and `byspace provider models <provider>` instead of reading BySpace source code or local catalog/config files. Use the provider name and model ID exactly as listed.
+
 ## `byspace chief` CLI reference
 
 ```bash

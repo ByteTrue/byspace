@@ -12,8 +12,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/coder/websocket"
+
 	duration "github.com/ByteTrue/byspace/internal/cadence"
 	"github.com/ByteTrue/byspace/internal/home"
+	"github.com/ByteTrue/byspace/internal/pathutil"
 	"github.com/ByteTrue/byspace/internal/server"
 	"github.com/ByteTrue/byspace/internal/store"
 	"golang.org/x/term"
@@ -506,7 +509,7 @@ func runWorktreeArchive(args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("worktree archive", flag.ContinueOnError)
 	addr := fs.String("addr", "", "daemon address (default "+defaultListenAddr()+")")
 	cwd := fs.String("cwd", "", "repository directory")
-	if err := fs.Parse(args); err != nil {
+	if err := parseInterspersedChiefFlags(fs, args); err != nil {
 		return err
 	}
 	name := ""
@@ -547,38 +550,170 @@ func runWorktreeArchive(args []string, stdout io.Writer) error {
 		entry, _ := raw.(map[string]any)
 		path, _ := entry["worktreePath"].(string)
 		branch, _ := entry["branch"].(string)
-		// The name a person types is either the last path component or the branch; both identify
-		// exactly one worktree in this repository.
-		if path == name || filepath.Base(path) == name || branch == name {
+		// The name a person types is either the path, the last path component or the branch;
+		// The stale-workspace lookup below uses the same normalized matcher.
+		if worktreeNameMatches(name, []string{path, filepath.Base(path), branch}) {
 			matchPath = path
 			matchBranch = branch
 			break
 		}
 	}
-	if matchPath == "" {
-		return fmt.Errorf("no worktree named %q in %s", name, workCwd)
+	if matchPath != "" {
+		if err := sendSessionReq(ctx, ws, map[string]any{
+			"type":         "byspace_worktree_archive_request",
+			"requestId":    "req_wt_archive",
+			"worktreePath": matchPath,
+			"scope":        "worktree",
+			"repoRoot":     workCwd,
+			"branchName":   matchBranch,
+		}); err != nil {
+			return err
+		}
+		payload, err := waitSessionResp(ctx, ws, "byspace_worktree_archive_response", "")
+		if err != nil {
+			return err
+		}
+		if errStr, _ := payload["error"].(string); errStr != "" {
+			return errors.New(errStr)
+		}
+		fmt.Fprintf(stdout, "%s\tarchived\n", filepath.Base(matchPath))
+		return nil
 	}
 
+	// The git worktree may already be gone (removed externally or partially cleaned up).
+	// Resolve the same branch/slug against BySpace workspace records so the stale record
+	// can still be archived instead of failing with "no worktree named".
 	if err := sendSessionReq(ctx, ws, map[string]any{
-		"type":         "byspace_worktree_archive_request",
-		"requestId":    "req_wt_archive",
-		"worktreePath": matchPath,
-		"scope":        "worktree",
-		"repoRoot":     workCwd,
-		"branchName":   matchBranch,
+		"type":      "fetch_workspaces_request",
+		"requestId": "req_wt_archive_ws",
 	}); err != nil {
 		return err
 	}
-	payload, err := waitSessionResp(ctx, ws, "byspace_worktree_archive_response", "")
+	workspaceList, err := waitSessionResp(ctx, ws, "fetch_workspaces_response", "")
 	if err != nil {
 		return err
 	}
-	if errStr, _ := payload["error"].(string); errStr != "" {
-		return errors.New(errStr)
+	matches := staleWorkspaceArchiveMatches(workspaceList, name, workCwd)
+	if len(matches) == 0 {
+		return fmt.Errorf("no worktree named %q in %s", name, workCwd)
 	}
-	name2 := filepath.Base(matchPath)
-	fmt.Fprintf(stdout, "%s\tarchived\n", name2)
+	if len(matches) > 1 {
+		return fmt.Errorf("worktree name %q matches %d stale workspaces in %s; use a unique worktree slug", name, len(matches), workCwd)
+	}
+	connResp, err := sendWorkspaceArchive(ctx, ws, matches[0].id, "req_wt_archive_ws")
+	if err != nil {
+		return err
+	}
+	printWorkspaceArchiveResult(stdout, matches[0].label, connResp)
 	return nil
+}
+
+type staleWorkspaceMatch struct {
+	id    string
+	label string
+}
+
+func staleWorkspaceArchiveMatches(list map[string]any, name, workCwd string) []staleWorkspaceMatch {
+	entries, _ := list["entries"].([]any)
+	var matches []staleWorkspaceMatch
+	for _, raw := range entries {
+		entry, _ := raw.(map[string]any)
+		if entry == nil {
+			continue
+		}
+		if !isStaleOwnedWorktreeEntry(entry) {
+			continue
+		}
+		root, _ := entry["projectRootPath"].(string)
+		if !pathutil.AreEquivalent(root, workCwd) {
+			continue
+		}
+		id, _ := entry["id"].(string)
+		slug, _ := entry["worktreeSlug"].(string)
+		dir, _ := entry["workspaceDirectory"].(string)
+		base := ""
+		if dir != "" {
+			base = filepath.Base(filepath.Clean(dir))
+		}
+		branch := ""
+		if project, ok := entry["project"].(map[string]any); ok {
+			if checkout, ok := project["checkout"].(map[string]any); ok {
+				branch, _ = checkout["currentBranch"].(string)
+			}
+		}
+		if id == "" || !worktreeNameMatches(name, []string{slug, base, branch}) {
+			continue
+		}
+		label := base
+		if display, _ := entry["name"].(string); display != "" {
+			label = display
+		}
+		matches = append(matches, staleWorkspaceMatch{id: id, label: label})
+	}
+	return matches
+}
+
+func isStaleOwnedWorktreeEntry(entry map[string]any) bool {
+	if kind, _ := entry["workspaceKind"].(string); kind != "worktree" {
+		return false
+	}
+	if entry["gitRuntime"] != nil {
+		return false
+	}
+	project, _ := entry["project"].(map[string]any)
+	checkout, _ := project["checkout"].(map[string]any)
+	owned, _ := checkout["isBySpaceOwnedWorktree"].(bool)
+	return owned
+}
+
+func worktreeNameMatches(want string, candidates []string) bool {
+	norm := func(s string) string {
+		return strings.ToLower(strings.ReplaceAll(strings.TrimSpace(s), "\\", "/"))
+	}
+	wantNorm := norm(want)
+	if wantNorm == "" {
+		return false
+	}
+	wantSlug := strings.ReplaceAll(wantNorm, "/", "-")
+	for _, candidate := range candidates {
+		candidateNorm := norm(candidate)
+		if candidateNorm == "" {
+			continue
+		}
+		candidateSlug := strings.ReplaceAll(candidateNorm, "/", "-")
+		if candidateNorm == wantNorm || candidateNorm == wantSlug || candidateSlug == wantNorm || candidateSlug == wantSlug {
+			return true
+		}
+	}
+	return false
+}
+
+func sendWorkspaceArchive(ctx context.Context, ws *websocket.Conn, workspaceID, requestID string) (map[string]any, error) {
+	if err := sendSessionReq(ctx, ws, map[string]any{
+		"type":        "archive_workspace_request",
+		"requestId":   requestID,
+		"workspaceId": workspaceID,
+	}); err != nil {
+		return nil, err
+	}
+	payload, err := waitSessionResp(ctx, ws, "archive_workspace_response", "")
+	if err != nil {
+		return nil, err
+	}
+	if errStr, _ := payload["error"].(string); errStr != "" {
+		return payload, errors.New(errStr)
+	}
+	return payload, nil
+}
+
+func printWorkspaceArchiveResult(stdout io.Writer, label string, payload map[string]any) {
+	fmt.Fprintf(stdout, "%s\tarchived\n", label)
+	if dirErr, _ := payload["directoryError"].(string); dirErr != "" {
+		fmt.Fprintf(stdout, "directory not removed: %s\n", dirErr)
+	}
+	if pending, _ := payload["directoryCleanupPending"].(bool); pending {
+		fmt.Fprintln(stdout, "directory cleanup pending")
+	}
 }
 
 func runPairCmd(version string, args []string, stdout io.Writer) error {

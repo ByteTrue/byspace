@@ -77,36 +77,39 @@ func startMockChiefDaemonOnListener(t *testing.T, listener net.Listener, handler
 			return
 		}
 
-		_, reqBytes, err := conn.Read(ctx)
-		if err != nil {
-			return
-		}
-		var env struct {
-			Type    string         `json:"type"`
-			Message map[string]any `json:"message"`
-		}
-		if err := json.Unmarshal(reqBytes, &env); err != nil {
-			return
-		}
+		for {
+			_, reqBytes, err := conn.Read(ctx)
+			if err != nil {
+				return
+			}
+			var env struct {
+				Type    string         `json:"type"`
+				Message map[string]any `json:"message"`
+			}
+			if err := json.Unmarshal(reqBytes, &env); err != nil {
+				return
+			}
 
-		mock.mu.Lock()
-		mock.recorded = append(mock.recorded, recordedChiefRPC{
-			Headers: r.Header.Clone(),
-			Hello:   hello,
-			Request: env.Message,
-		})
-		mock.mu.Unlock()
+			mock.mu.Lock()
+			mock.recorded = append(mock.recorded, recordedChiefRPC{
+				Headers: r.Header.Clone(),
+				Hello:   hello,
+				Request: env.Message,
+			})
+			mock.mu.Unlock()
 
-		resp := handler(env.Message)
-		outFrame, _ := json.Marshal(map[string]any{
-			"type": "session",
-			"message": map[string]any{
-				"type":    resp.MessageType,
-				"payload": resp.Payload,
-			},
-		})
-		_ = conn.Write(ctx, websocket.MessageText, outFrame)
-		_ = conn.Close(websocket.StatusNormalClosure, "done")
+			resp := handler(env.Message)
+			outFrame, _ := json.Marshal(map[string]any{
+				"type": "session",
+				"message": map[string]any{
+					"type":    resp.MessageType,
+					"payload": resp.Payload,
+				},
+			})
+			if err := conn.Write(ctx, websocket.MessageText, outFrame); err != nil {
+				return
+			}
+		}
 	}))
 	if listener != nil {
 		_ = ts.Listener.Close()
@@ -120,6 +123,18 @@ func startMockChiefDaemonOnListener(t *testing.T, listener net.Listener, handler
 		mock.addr = listener.Addr().String()
 	}
 	return mock
+}
+
+func (m *mockChiefDaemon) requestsOfType(kind string) []map[string]any {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []map[string]any
+	for _, entry := range m.recorded {
+		if entry.Request["type"] == kind {
+			out = append(out, entry.Request)
+		}
+	}
+	return out
 }
 
 func (m *mockChiefDaemon) lastRequest(t *testing.T) recordedChiefRPC {

@@ -36,6 +36,10 @@ When a user asks to be reminded at a specific time ("remind me in 10 minutes", "
    byspace chief cron unmute <id>
    ```
 
+## When a scheduled reminder fires
+
+A message beginning with `⏰ Scheduled reminder` is an automatic cron trigger. Handle its task and reply directly in this session; BySpace delivers the reply. Do not create another cron job for the same task unless the user asks to reschedule.
+
 ## Target session
 
 By default a reminder is bound to the `main` session, so when it fires the prompt runs in the main Chief chat and the reply appears there. If the user is talking to you in another session (for example a Telegram chat), pass `--session <that session key>` so the result returns to that conversation instead. `byspace chief cron list` shows each job's target session and any last error.

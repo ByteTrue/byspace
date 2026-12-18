@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 )
@@ -38,6 +39,32 @@ func ResolveWorktreeOwnership(worktreesBaseRoot, cwd string) WorktreeOwnership {
 	}
 	root := filepath.Join(base, parts[0])
 	return WorktreeOwnership{Owned: true, Root: root, Path: filepath.Join(root, parts[1])}
+}
+
+// IsWorktreeCheckoutPresent reports whether a worktree path still looks like its own checkout:
+// the directory exists and contains a .git entry (a directory for a main checkout, a file for a
+// linked worktree). A missing directory, an empty directory, or one whose .git link was removed
+// must not fall through to an enclosing git repository.
+func IsWorktreeCheckoutPresent(path string) bool {
+	if strings.TrimSpace(path) == "" {
+		return false
+	}
+	info, err := os.Stat(path)
+	if err != nil || !info.IsDir() {
+		return false
+	}
+	return HasWorktreeGitEntry(path)
+}
+
+// HasWorktreeGitEntry reports whether path directly contains a .git entry. It does not search
+// parent directories, which is what separates a real checkout from an empty worktree directory
+// nested inside another repository.
+func HasWorktreeGitEntry(path string) bool {
+	if strings.TrimSpace(path) == "" {
+		return false
+	}
+	_, err := os.Lstat(filepath.Join(path, ".git"))
+	return err == nil
 }
 
 // relativeWithin returns target relative to base.

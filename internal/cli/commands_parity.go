@@ -486,13 +486,18 @@ func runWorkspaceGroupCmd(args []string, stdout io.Writer) error {
 		if fs.NArg() < 1 {
 			return errors.New("usage: byspace workspace archive <workspace-id>")
 		}
-		_ = sendSessionReq(ctx, ws, map[string]any{
-			"type":        "archive_workspace_request",
-			"requestId":   "cli_wa",
-			"workspaceId": fs.Arg(0),
-		})
-		_, err := waitSessionResp(ctx, ws, "archive_workspace_response", "")
-		return err
+		workspaceID := fs.Arg(0)
+		payload, err := sendWorkspaceArchive(ctx, ws, workspaceID, "cli_wa")
+		if err != nil {
+			return err
+		}
+		if *asJSON {
+			b, _ := json.MarshalIndent(payload, "", "  ")
+			fmt.Fprintln(stdout, string(b))
+			return nil
+		}
+		printWorkspaceArchiveResult(stdout, workspaceID, payload)
+		return nil
 
 	default:
 		return fmt.Errorf("unknown workspace subcommand %q", sub)

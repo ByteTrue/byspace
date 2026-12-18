@@ -33,11 +33,20 @@ With workspace management permission, you can also create the worktree first.
 byspace worktree create --cwd <repo> --mode branch-off --new-branch fix-x --base main fix-x
 byspace worktree create --mode checkout-branch --branch existing-work
 byspace worktree create --mode checkout-pr --pr-number 42
+byspace worktree archive <branch-or-name> --cwd <repo>
 byspace workspace archive <workspace-id>
 ```
 
 Archiving a workspace archives the agents and terminals it owns. The local directory stays; a
-BySpace worktree is removed once its last active workspace reference is gone.
+BySpace worktree is removed once its last active workspace reference is gone. To clean up a merged
+worktree, archive it through BySpace first (`byspace worktree archive` or `workspace archive`) so its
+Workers stop and the managed directory can be removed; delete the git branch only after that. Do not
+run raw `git worktree remove` on BySpace-owned worktrees first. When a CLI command fails, read and
+report its error instead of reading BySpace source, daemon logs, or process tables unless the user asks for that diagnosis.
+
+## Providers and models
+
+Use `byspace provider ls` and `byspace provider models <provider>` to discover the current provider and model choices. Keep the provider name and model ID as listed; do not inspect BySpace source code or local catalog/config files for model names.
 
 ## Workspace scripts
 

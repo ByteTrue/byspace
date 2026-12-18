@@ -425,6 +425,41 @@ func TestSyncWorkspaceContextKeepsContentOutsideTheRegion(t *testing.T) {
 	}
 }
 
+func TestChiefWorkspaceContextDocumentsRuntimeRules(t *testing.T) {
+	ws := t.TempDir()
+	if _, err := EnsureWorkspace(ws); err != nil {
+		t.Fatal(err)
+	}
+	region := readContextRegion(t, ws)
+	for _, tc := range []struct {
+		name  string
+		wants []string
+	}{
+		{"scheduled trigger", []string{
+			"⏰ Scheduled reminder",
+			"Do not create another cron job for the same task unless the user asks to reschedule",
+		}},
+		{"provider lookup", []string{
+			"byspace provider ls",
+			"byspace provider models <provider>",
+			"Do not inspect BySpace source code or local catalog/config files for model names",
+		}},
+		{"worktree cleanup", []string{
+			"byspace worktree archive <branch-or-name> --cwd <repo>",
+			"Do not run raw `git worktree remove` on BySpace-owned worktrees first",
+			"do not inspect BySpace source, daemon logs, or OS process tables",
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, want := range tc.wants {
+				if !strings.Contains(region, want) {
+					t.Errorf("Chief context missing rule %q", want)
+				}
+			}
+		})
+	}
+}
+
 func TestChiefWorkspaceDelegation(t *testing.T) {
 	ws := t.TempDir()
 	if _, err := EnsureWorkspace(ws); err != nil {

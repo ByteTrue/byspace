@@ -20,7 +20,29 @@ import (
 // script turning a plain directory into a repository, otherwise leaves the record describing a
 // state that no longer exists — the sidebar keeps showing the old branch and the diff panel
 // keeps querying the wrong base.
+func isWorktreeCheckoutMissing(rec store.WorkspaceRecord) bool {
+	if !rec.IsBySpaceOwnedWorktree {
+		return false
+	}
+	return !workspace.IsWorktreeCheckoutPresent(rec.Cwd)
+}
+
 func reconcileWorkspacePlacement(ctx context.Context, rec store.WorkspaceRecord) (store.WorkspaceRecord, bool) {
+	if isWorktreeCheckoutMissing(rec) {
+		// The worktree directory or its .git link is gone. Never let git walk up into an
+		// enclosing repository (the dev home lives inside the BySpace checkout): keep the
+		// worktree identity and its last known branch facts until the user archives it.
+		next := rec
+		changed := false
+		if rec.IsBySpaceOwnedWorktree && next.Kind != "worktree" {
+			next.Kind = "worktree"
+			changed = true
+		}
+		if changed {
+			next.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+		}
+		return next, changed
+	}
 	status := workspace.GetCheckoutStatus(ctx, rec.Cwd, "")
 
 	next := rec
