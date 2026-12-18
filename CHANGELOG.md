@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.37.0 - 2026-12-18
+
+### Added
+
+- Chief can delegate project work to Agents and follow up after a daemon restart
+- Chief can look up original messages and later corrections in the active Pi conversation after compaction
+- Agents can delegate reviews through the BySpace skill without Chief
+- Added CLI support for launching Agents with a saved profile in a new Git worktree
+- Added line comments for a selected Agent in mobile diff review
+
+### Improved
+
+- Chief keeps following a task when you give the Worker new instructions directly
+- Chief uses the Journal for decision history and leaves existing daily notes untouched
+- Restored pending messages after reopening the app without automatically resending unconfirmed prompts
+- Added undo and redo to the full-screen mobile editor
+
+### Fixed
+
+- Fixed duplicate prompts when a delivery acknowledgment was lost
+- Fixed Chief using outdated memory after Dream
+- Fixed scheduled reminders repeating their content
+- Removed subagent transcripts from the session import picker
+
 ## 0.36.2 - 2026-12-16
 
 ### Improved
