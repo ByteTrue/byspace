@@ -18,10 +18,14 @@ import (
 
 type chiefPromptSignalSession struct {
 	providers.ManagedSession
-	prompted chan struct{}
+	prompted   chan struct{}
+	promptText chan string
 }
 
-func (s *chiefPromptSignalSession) Prompt(context.Context, string, []sdk.ImageContent) error {
+func (s *chiefPromptSignalSession) Prompt(_ context.Context, text string, _ []sdk.ImageContent) error {
+	if s.promptText != nil {
+		s.promptText <- text
+	}
 	close(s.prompted)
 	return nil
 }
@@ -136,6 +140,65 @@ func TestChiefCronUsesExactSessionKeyWithoutMutatingMain(t *testing.T) {
 	}
 	if got := mainRec.Labels[agentlabels.ChiefSessionKeyLabel]; got != "main" {
 		t.Fatalf("main record was mutated to %q", got)
+	}
+}
+
+func TestChiefCronLegacyJobUsesTelegramDefaultChatID(t *testing.T) {
+	srv := newTestServer(t, t.TempDir())
+	bridge := newChiefBridge(srv)
+	if err := os.MkdirAll(bridge.workspaceDir(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bridge.EnsureMainAgent(); err != nil {
+		t.Fatal(err)
+	}
+	rec, err := bridge.createSideAgent("telegram:42", "Telegram default chat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := &chiefPromptSignalSession{
+		ManagedSession: providers.StartMockSession(providers.MockLaunchOptions{Cwd: rec.Cwd}),
+		prompted:       make(chan struct{}),
+		promptText:     make(chan string, 1),
+	}
+	srv.mu.Lock()
+	srv.agents[rec.ID] = &managedPi{record: *rec, session: session}
+	srv.mu.Unlock()
+	srv.store.SaveDaemonConfig(map[string]any{
+		"chief": map[string]any{"telegram": map[string]any{"defaultChatId": 42}},
+	})
+
+	done := make(chan error, 1)
+	go func() {
+		done <- bridge.runCronJob(&chief.CronJob{ID: "job-default-chat", Prompt: "legacy reminder"})
+	}()
+	var prompt string
+	select {
+	case prompt = <-session.promptText:
+	case err := <-done:
+		t.Fatalf("cron finished without prompting the default chat session: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("cron did not resolve the empty SessionKey from DefaultChatID")
+	}
+	if !strings.Contains(prompt, "legacy reminder") {
+		t.Fatalf("default chat prompt = %q, want reminder", prompt)
+	}
+	bridge.OnAgentTurnCompleted(*rec, "Delivered in Telegram chat.")
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("runCronJob with DefaultChatID: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("cron did not finish after the default chat turn completed")
+	}
+
+	agents, err := srv.store.ListAgents()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(agents) != 2 {
+		t.Fatalf("cron persisted %d agents, want main and the default chat only: %+v", len(agents), agents)
 	}
 }
 
@@ -311,43 +374,71 @@ func TestChiefCronPiScheduledPromptWithoutDefault(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(agents) != 0 {
-		t.Fatalf("cron without a default persisted %d agents", len(agents))
+	if len(agents) != 1 || !agentlabels.IsChiefMainSession(agents[0].Labels) {
+		t.Fatalf("cron without a default persisted agents = %+v, want only main", agents)
+	}
+	mp, err := srv.chief.loadMainSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := mp.session.LastAssistantText(); !strings.Contains(got, "Review complete.") {
+		t.Fatalf("main reply = %q, want scheduled answer", got)
 	}
 }
 
-func TestChiefCronWithoutDefaultSessionUsesEphemeralSession(t *testing.T) {
+func TestChiefCronWithoutSessionPromptsMainSession(t *testing.T) {
 	tmp := t.TempDir()
-	faithful := writeFaithfulFakePi(t)
-	argvLog := filepath.Join(tmp, "argv.log")
-	wrapper := filepath.Join(tmp, "fake-pi-with-log")
-	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"" + argvLog + "\"\nexec \"" + faithful + "\" \"$@\"\n"
-	if err := os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	srv, err := New(Options{HomeDir: filepath.Join(tmp, "home"), Version: "test", PiCommand: wrapper})
+	srv, err := New(Options{HomeDir: filepath.Join(tmp, "home"), Version: "test", PiCommand: filepath.Join(tmp, "missing-pi")})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = srv.Close() })
 	bridge := newChiefBridge(srv)
-	srv.chief = bridge
-	if err := bridge.runCronJob(&chief.CronJob{Prompt: "run without a default session"}); err != nil {
-		t.Fatalf("run cron: %v", err)
-	}
-	argv, err := os.ReadFile(argvLog)
+	main, err := bridge.EnsureMainAgent()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(argv), "--no-session") {
-		t.Fatalf("cron did not use an ephemeral provider session: %s", argv)
+	rec := *main
+	session := &chiefPromptSignalSession{
+		ManagedSession: providers.StartMockSession(providers.MockLaunchOptions{Cwd: rec.Cwd}),
+		prompted:       make(chan struct{}),
+		promptText:     make(chan string, 1),
+	}
+	mp := &managedPi{record: rec, session: session}
+	srv.mu.Lock()
+	srv.agents[rec.ID] = mp
+	srv.mu.Unlock()
+
+	done := make(chan error, 1)
+	go func() {
+		done <- bridge.runCronJob(&chief.CronJob{ID: "job-main-cron", Description: "Drink water", Prompt: "Remind me to drink water"})
+	}()
+	var prompt string
+	select {
+	case prompt = <-session.promptText:
+	case err := <-done:
+		t.Fatalf("cron finished without prompting main: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("cron did not prompt the main session")
+	}
+	if !strings.Contains(prompt, "Remind me to drink water") {
+		t.Fatalf("main prompt = %q, want reminder prompt", prompt)
+	}
+	bridge.OnAgentTurnCompleted(rec, "Time to drink water.")
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("runCronJob: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("cron did not return after the main turn completed")
 	}
 	agents, err := srv.store.ListAgents()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(agents) != 0 {
-		t.Fatalf("ephemeral cron leaked %d persisted agents", len(agents))
+	if len(agents) != 1 || !agentlabels.IsChiefMainSession(agents[0].Labels) {
+		t.Fatalf("cron persisted agents = %+v, want only main", agents)
 	}
 }
 

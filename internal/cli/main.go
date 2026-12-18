@@ -49,6 +49,9 @@ const usageText = `byspace — single-binary AI coding agent host, desktop & mob
                                   list agents from $BYSPACE_HOME
   byspace project ls [--json]      list project IDs and root paths
   byspace workspace ls [--json]    list active workspace IDs and directories
+  byspace provider ls              list available providers
+  byspace provider models [provider]
+                                  list selectable models and thinking levels for a provider
   ` + agentProfileUsage + `
                                   choose an Agent profile by unique ID or exact name, or set launch flags directly
   byspace run [--addr host:port] [--cwd <dir>] [--workspace <id>] [--model <m>] [--thinking <l>] [--wait] <prompt>

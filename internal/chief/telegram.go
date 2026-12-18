@@ -274,6 +274,18 @@ func MakeTelegramSessionKey(chatID int64, threadID int) string {
 	return fmt.Sprintf("telegram:%d", chatID)
 }
 
+// DefaultTelegramSessionKey returns the configured Telegram default conversation key,
+// deriving one from DefaultChatID when no explicit session key is set.
+func DefaultTelegramSessionKey(cfg TelegramConfig) string {
+	if key := strings.TrimSpace(cfg.DefaultSessionKey); key != "" {
+		return key
+	}
+	if cfg.DefaultChatID != 0 {
+		return MakeTelegramSessionKey(cfg.DefaultChatID, 0)
+	}
+	return ""
+}
+
 func (p *TelegramPlatform) onMessage(ctx context.Context, msg *models.Message) {
 	if msg.From == nil {
 		return

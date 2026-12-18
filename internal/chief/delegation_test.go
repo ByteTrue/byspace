@@ -19,28 +19,35 @@ func newDelegationWorkspace(t *testing.T) string {
 }
 
 func TestChiefRefreshesKnownDelegationGuide(t *testing.T) {
-	ws := newDelegationWorkspace(t)
-	const ref = "references/delegation.md"
-	if _, err := EnsureWorkspace(ws); err != nil {
-		t.Fatal(err)
-	}
-	original := readWorkspaceFile(t, ws, ref)
-	old := readWorkspaceFile(t, "../server/testdata", "delegation-19fbb387.md")
-	old = strings.ReplaceAll(strings.ReplaceAll(old, "\r\n", "\n"), "\n", "\r\n")
-	writeWorkspaceFile(t, ws, ref, old)
-	if _, err := EnsureWorkspace(ws); err != nil {
-		t.Fatal(err)
-	}
-	if readWorkspaceFile(t, ws, ref) != original || !strings.Contains(readContextRegion(t, ws), ref) {
-		t.Error("prior stock guide lost the delegation route")
-	}
-	custom := old + "\nAsk my team first.\n"
-	writeWorkspaceFile(t, ws, ref, custom)
-	if _, err := EnsureWorkspace(ws); err != nil {
-		t.Fatal(err)
-	}
-	if readWorkspaceFile(t, ws, ref) != custom {
-		t.Fatal("overwrote customized delegation guide")
+	for _, fixture := range []string{"delegation-19fbb387.md", "delegation-90ed5513.md"} {
+		t.Run(fixture, func(t *testing.T) {
+			ws := newDelegationWorkspace(t)
+			const ref = "references/delegation.md"
+			if _, err := EnsureWorkspace(ws); err != nil {
+				t.Fatal(err)
+			}
+			original := readWorkspaceFile(t, ws, ref)
+			old := readWorkspaceFile(t, "../server/testdata", fixture)
+			if old == original {
+				t.Fatal("fixture should be older than the bundled guide")
+			}
+			old = strings.ReplaceAll(strings.ReplaceAll(old, "\r\n", "\n"), "\n", "\r\n")
+			writeWorkspaceFile(t, ws, ref, old)
+			if _, err := EnsureWorkspace(ws); err != nil {
+				t.Fatal(err)
+			}
+			if readWorkspaceFile(t, ws, ref) != original || !strings.Contains(readContextRegion(t, ws), ref) {
+				t.Error("prior stock guide lost the delegation route")
+			}
+			custom := old + "\nAsk my team first.\n"
+			writeWorkspaceFile(t, ws, ref, custom)
+			if _, err := EnsureWorkspace(ws); err != nil {
+				t.Fatal(err)
+			}
+			if readWorkspaceFile(t, ws, ref) != custom {
+				t.Fatal("overwrote customized delegation guide")
+			}
+		})
 	}
 }
 

@@ -24,6 +24,31 @@ func TestParseAtTimeReadsNaiveTimesInTheChiefTimezone(t *testing.T) {
 	}
 }
 
+func TestResolveCronSessionKey(t *testing.T) {
+	tests := []struct {
+		name   string
+		jobKey string
+		cfg    TelegramConfig
+		want   string
+	}{
+		{"explicit wins", "telegram:7:topic:9", TelegramConfig{DefaultSessionKey: "telegram:1", DefaultChatID: 42}, "telegram:7:topic:9"},
+		{"trim explicit", " main ", TelegramConfig{}, "main"},
+		{"telegram default key", "", TelegramConfig{DefaultSessionKey: "telegram:1"}, "telegram:1"},
+		{"telegram default chat", "", TelegramConfig{DefaultChatID: 42}, "telegram:42"},
+		{"falls back to main", "", TelegramConfig{}, MainSessionKey},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := ResolveCronSessionKey(test.jobKey, test.cfg); got != test.want {
+				t.Fatalf("ResolveCronSessionKey(%q, %+v) = %q, want %q", test.jobKey, test.cfg, got, test.want)
+			}
+		})
+	}
+	if MainSessionKey != "main" {
+		t.Fatalf("MainSessionKey = %q, want main", MainSessionKey)
+	}
+}
+
 func TestParseAtTimeKeepsAnExplicitZone(t *testing.T) {
 	want := time.Date(2026, 5, 1, 6, 0, 0, 0, time.UTC)
 	for _, zone := range []string{"Asia/Shanghai", "America/New_York"} {

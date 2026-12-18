@@ -710,7 +710,7 @@ func skillMarkdownLF(data []byte) []byte {
 	return bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n"))
 }
 
-// SHA-256 of SKILL.md in 861bf53d and v0.36.2, allowing Windows checkouts.
+// SHA-256 of earlier shipped SKILL.md files, allowing Windows checkouts.
 func previousSkillEntry(name string, data []byte) bool {
 	digest := fmt.Sprintf("%x", sha256.Sum256(skillMarkdownLF(data)))
 	switch name {
@@ -725,7 +725,8 @@ func previousSkillEntry(name string, data []byte) bool {
 		return digest == "0e23fd08d80ecd0ffc10ec880ff8818cee9edd6c748d6c3371747020ba8e5592"
 	case "byspace-chief":
 		return digest == "fb77fbde579c3b30870df3f422009205bc86956f0daa1a535ec8469d979b82d7" ||
-			digest == "4f6d87c34c7de898d69c95fef053e926d4b7b919a8f7f56810394c05f53e0930"
+			digest == "4f6d87c34c7de898d69c95fef053e926d4b7b919a8f7f56810394c05f53e0930" ||
+			digest == "d7256a9bd192ff9ab5248ca558874dc18442b53d10237fe2454e3cd9191ce5e1"
 	}
 	return false
 }

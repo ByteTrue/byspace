@@ -38,8 +38,8 @@ Usage:
 
 Cron subcommands:
   cron list                      list scheduled cron/reminder jobs
-  cron add --prompt <text> (--cron <expr> | --at <RFC3339> | --after <duration>) [--desc <text>] [--mute]
-                                 create a recurring cron job or one-shot reminder
+  cron add --prompt <text> (--cron <expr> | --at <RFC3339> | --after <duration>) [--desc <text>] [--session <key>] [--mute]
+                                 create a recurring cron job or one-shot reminder (default session: main)
   cron delete (del|rm) <id>      remove a cron job
   cron enable <id>               enable a cron job
   cron disable <id>              disable a cron job
@@ -233,7 +233,7 @@ func runChiefCronCmd(args []string, stdout io.Writer) error {
 	afterFlag := fs.String("after", "", "duration from now (e.g. 10m, 2h) for one-shot reminder")
 	promptFlag := fs.String("prompt", "", "prompt to execute")
 	descFlag := fs.String("desc", "", "description")
-	sessionFlag := fs.String("session", "", "target session key")
+	sessionFlag := fs.String("session", "", "target session key (default: main)")
 	muteFlag := fs.Bool("mute", false, "mute Telegram notification")
 
 	if err := parseInterspersedChiefFlags(fs, rest); err != nil {
@@ -250,6 +250,7 @@ func runChiefCronCmd(args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
+	chiefCfg := chief.ParseConfigAny(store.New(resolveChiefHome(*homeFlag)).LoadDaemonConfig()["chief"])
 
 	switch sub {
 	case "list", "ls":
@@ -266,8 +267,13 @@ func runChiefCronCmd(args []string, stdout io.Writer) error {
 			if spec == "" {
 				spec = "at " + j.RunAt
 			}
-			fmt.Fprintf(stdout, "ID: %s | Spec: %s | Enabled: %v | Mute: %v | Desc: %s | Prompt: %s\n",
-				j.ID, spec, j.Enabled, j.Mute, j.Description, j.Prompt)
+			session := chief.ResolveCronSessionKey(j.SessionKey, chiefCfg.Telegram)
+			fmt.Fprintf(stdout, "ID: %s | Spec: %s | Enabled: %v | Mute: %v | Session: %s | Desc: %s | Prompt: %s",
+				j.ID, spec, j.Enabled, j.Mute, session, j.Description, j.Prompt)
+			if errText := strings.TrimSpace(j.LastError); errText != "" {
+				fmt.Fprintf(stdout, " | Error: %s", errText)
+			}
+			fmt.Fprintln(stdout)
 		}
 		return nil
 
@@ -282,8 +288,7 @@ func runChiefCronCmd(args []string, stdout io.Writer) error {
 		cronExpr := strings.TrimSpace(*exprFlag)
 		runAt := strings.TrimSpace(*atFlag)
 		if runAt != "" {
-			cfg := chief.ParseConfigAny(store.New(resolveChiefHome(*homeFlag)).LoadDaemonConfig()["chief"])
-			parsedAt, err := chief.ParseAtTime(runAt, cfg.Location())
+			parsedAt, err := chief.ParseAtTime(runAt, chiefCfg.Location())
 			if err != nil {
 				return fmt.Errorf("invalid --at time %q: %w", runAt, err)
 			}
@@ -299,12 +304,16 @@ func runChiefCronCmd(args []string, stdout io.Writer) error {
 		if cronExpr == "" && runAt == "" {
 			return errors.New("one of --cron, --at, or --after is required")
 		}
+		sessionKey := strings.TrimSpace(*sessionFlag)
+		if sessionKey == "" {
+			sessionKey = chief.MainSessionKey
+		}
 		job := &chief.CronJob{
 			CronExpr:    cronExpr,
 			RunAt:       runAt,
 			Prompt:      prompt,
 			Description: strings.TrimSpace(*descFlag),
-			SessionKey:  strings.TrimSpace(*sessionFlag),
+			SessionKey:  sessionKey,
 			Enabled:     true,
 			Mute:        *muteFlag,
 		}

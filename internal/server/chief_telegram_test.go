@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -363,5 +364,33 @@ func TestChiefTelegramModelPaginationAndReasoning(t *testing.T) {
 	}
 	if cfg.Model != "model-02" || cfg.Thinking != "xhigh" || state.Model == nil || state.Model.ID != "model-02" || state.ThinkingLevel != "xhigh" {
 		t.Fatalf("model/reasoning not applied to config and live session: cfg=%+v state=%+v", cfg, state)
+	}
+}
+
+func TestChiefTelegramCronListShowsTargetAndError(t *testing.T) {
+	srv := newTestServer(t, t.TempDir())
+	srv.store.SaveDaemonConfig(map[string]any{
+		"chief": map[string]any{"telegram": map[string]any{"defaultChatId": 42}},
+	})
+	cs := srv.chief.cronStore
+	legacy := &chief.CronJob{ID: "legacy", CronExpr: "0 9 * * *", Prompt: "Morning"}
+	if err := cs.Add(legacy); err != nil {
+		t.Fatal(err)
+	}
+	failed := &chief.CronJob{ID: "failed", SessionKey: "telegram:7", RunAt: time.Now().Add(time.Hour).Format(time.RFC3339), Prompt: "Check"}
+	if err := cs.Add(failed); err != nil {
+		t.Fatal(err)
+	}
+	cs.MarkRun(failed.ID, errors.New("target unreachable"), true)
+
+	p := &fakeChiefCommandPlatform{}
+	if !srv.chief.handleTelegramCommand(p, &chief.TelegramMessage{SessionKey: "telegram:42"}, "/cron") {
+		t.Fatal("/cron was not handled")
+	}
+	reply := p.lastReply()
+	for _, want := range []string{"session=`telegram:42`", "session=`telegram:7`", "error: target unreachable"} {
+		if !strings.Contains(reply, want) {
+			t.Errorf("/cron reply missing %q: %s", want, reply)
+		}
 	}
 }
