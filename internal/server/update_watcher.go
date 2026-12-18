@@ -6,6 +6,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/ByteTrue/byspace/internal/home"
 	"github.com/ByteTrue/byspace/internal/selfupdate"
 )
 
@@ -51,6 +52,12 @@ func ResolveUpdatePreferences(stored map[string]any) UpdatePreferences {
 		IdleAutoRestart: true,
 		CheckInterval:   defaultUpdateCheckInterval,
 	}
+	if home.DevMode() {
+		prefs.AutoCheck = false
+		prefs.AutoDownload = false
+		prefs.IdleAutoRestart = false
+		return prefs
+	}
 	if stored == nil {
 		return prefs
 	}
@@ -73,6 +80,9 @@ func ResolveUpdatePreferences(stored map[string]any) UpdatePreferences {
 // server is up; New leaves it off because constructing a server is also how tests and offline
 // commands build one, and the cadence reaches the release feed.
 func (s *Server) StartUpdateWatcher() {
+	if home.DevMode() {
+		return
+	}
 	s.updateWatchOnce.Do(func() {
 		if !s.registerBackgroundGoroutine() {
 			return

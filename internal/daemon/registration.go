@@ -113,6 +113,9 @@ func (r Registrar) removeLegacyServices(homeDir string) error {
 // Register makes the machine start this home's daemon at login, replacing whatever the home's
 // entry held.
 func (r Registrar) Register(homeDir string) error {
+	if home.DevMode() {
+		return fmt.Errorf("start at login is disabled in development mode")
+	}
 	exe, err := r.executable()
 	if err != nil {
 		return err

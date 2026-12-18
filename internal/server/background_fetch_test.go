@@ -1,7 +1,10 @@
 package server
 
 import (
+	"io"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/ByteTrue/byspace/internal/store"
@@ -37,6 +40,32 @@ func TestBackgroundGitFetchTargetsArePerRepository(t *testing.T) {
 	}
 	if len(targets) != 2 || seen["/repos/one"] != 1 || seen["/repos/two"] != 1 {
 		t.Fatalf("targets = %v, want respositories /repos/one and /repos/two deduped", targets)
+	}
+}
+
+func TestBackgroundGitFetchSkipsRepositoryWithoutOrigin(t *testing.T) {
+	srv := newWorktreeArchiveTestServer(t)
+	repo := t.TempDir()
+	gitInit(t, repo)
+	if err := srv.store.UpsertProject(store.ProjectRecord{
+		ProjectID: "p-local", RootPath: repo, DisplayName: "local", Kind: "git",
+		CreatedAt: "2026-01-01T00:00:00Z",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldStderr := os.Stderr
+	os.Stderr = w
+	srv.runBackgroundGitFetchOnce()
+	_ = w.Close()
+	os.Stderr = oldStderr
+	out, _ := io.ReadAll(r)
+	if strings.TrimSpace(string(out)) != "" {
+		t.Fatalf("origin-less repository printed fetch failure: %s", out)
 	}
 }
 

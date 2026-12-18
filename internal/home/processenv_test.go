@@ -55,6 +55,21 @@ func TestExternalProcessEnvOverlayPrecedence(t *testing.T) {
 	}
 }
 
+func TestDevModeFlagIsRuntimeLocal(t *testing.T) {
+	t.Setenv("BYSPACE_DEV_MODE", "1")
+	if !DevMode() {
+		t.Fatal("BYSPACE_DEV_MODE=1 must report development mode")
+	}
+	t.Setenv("BYSPACE_DEV_MODE", "")
+	if DevMode() {
+		t.Fatal("an unset development flag must report normal mode")
+	}
+	joined := strings.Join(ExternalProcessEnv([]string{"PATH=/bin", "BYSPACE_DEV_MODE=1"}), "\n")
+	if strings.Contains(joined, "BYSPACE_DEV_MODE") {
+		t.Fatalf("BYSPACE_DEV_MODE leaked into a child environment:\n%s", joined)
+	}
+}
+
 func TestIsRuntimeControlEnvKey(t *testing.T) {
 	if !IsRuntimeControlEnvKey(PiTerminalHookOwnerPIDEnvKey) {
 		t.Fatal("the hook owner marker is runtime state")

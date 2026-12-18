@@ -3,6 +3,7 @@ package server
 import (
 	"time"
 
+	"github.com/ByteTrue/byspace/internal/home"
 	"github.com/ByteTrue/byspace/internal/store"
 )
 
@@ -34,6 +35,9 @@ func ResolveKeepAwake(stored any) string {
 // ResolveStartAtLogin turns a stored start-at-login preference into the one the daemon acts on.
 // It is enabled unless the configuration turns it off.
 func ResolveStartAtLogin(stored any) bool {
+	if home.DevMode() {
+		return false
+	}
 	enabled, isBool := stored.(bool)
 	if !isBool {
 		return true

@@ -262,6 +262,21 @@ func TestDaemonUpdateInstallReplacesTheExecutableAndWaitsForARestart(t *testing.
 	}
 }
 
+func TestDaemonUpdateInstallRefusesDevelopmentMode(t *testing.T) {
+	t.Setenv("BYSPACE_DEV_MODE", "1")
+	startUpdateFeed(t, "0.20.3", []byte("new-binary"))
+	srv, executable := newUpdateTestDaemon(t, "0.20.2")
+	ctx, ws := dialUpdateSession(t, srv)
+
+	resp, _ := requestUpdate(t, ctx, ws, "daemon.update.install.request", "daemon.update.install.response", "req_dev_install")
+	if resp["installed"] != false || resp["refusal"] != UpdateRefusalNotReleaseBuild {
+		t.Fatalf("development install response = %+v, want not_a_release_build refusal", resp)
+	}
+	if body := executableContents(t, executable); body != "old-binary" {
+		t.Fatalf("development mode replaced the executable with %q", body)
+	}
+}
+
 func TestDaemonUpdateInstallRefusesAReleaseWithoutChecksums(t *testing.T) {
 	feed := startUpdateFeed(t, "0.20.3", []byte("new-binary"))
 	feed.checksum = ""

@@ -56,6 +56,10 @@ func (s *Server) runBackgroundGitFetchOnce() {
 		default:
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), workspace.GitNetworkTimeout)
+		if strings.TrimSpace(workspace.OriginRemoteURL(ctx, repo)) == "" {
+			cancel()
+			continue
+		}
 		_, _, err := workspace.FetchRemote(ctx, repo)
 		cancel()
 		if err != nil {
