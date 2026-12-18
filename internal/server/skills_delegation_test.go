@@ -38,6 +38,25 @@ func TestInstalledBySpaceDelegationWithoutChief(t *testing.T) {
 	}
 }
 
+func TestDelegationGuideCoversProviderLookupAndLocalDelivery(t *testing.T) {
+	userHome, srv := selectedBySpaceSkills(t)
+	srv.AutoUpdateInstalledSkills()
+	guide, err := os.ReadFile(filepath.Join(userHome, ".agents/skills/byspace/references/delegation.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	normalized := strings.Join(strings.Fields(string(guide)), " ")
+	for _, want := range []string{
+		"byspace provider ls byspace provider models PROVIDER",
+		"verify the server responds before presenting its URL as ready",
+		"If it is not running, say so explicitly and give the exact start command",
+	} {
+		if !strings.Contains(normalized, want) {
+			t.Errorf("delegation guide does not contain instruction %q", want)
+		}
+	}
+}
+
 func selectedBySpaceSkills(t *testing.T) (string, *Server) {
 	t.Helper()
 	userHome := sandboxUserHome(t)
@@ -705,14 +724,59 @@ func TestInstalledDelegationReviewsCommittedChanges(t *testing.T) {
 }
 
 func TestSkillRefreshesOnlyKnownDelegationGuide(t *testing.T) {
+	for _, fixture := range []string{"delegation-19fbb387.md", "delegation-90ed5513.md"} {
+		t.Run(fixture, func(t *testing.T) {
+			userHome, srv := selectedBySpaceSkills(t)
+			srv.AutoUpdateInstalledSkills()
+			ref := filepath.Join(userHome, ".agents/skills/byspace/references/delegation.md")
+			current, err := os.ReadFile(ref)
+			if err != nil {
+				t.Fatal(err)
+			}
+			previous, err := os.ReadFile(filepath.Join("testdata", fixture))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(previous) == string(current) {
+				t.Fatal("fixture should be older than the bundled guide")
+			}
+			old := strings.ReplaceAll(strings.ReplaceAll(string(previous), "\r\n", "\n"), "\n", "\r\n")
+			if err := os.WriteFile(ref, []byte(old), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			srv.AutoUpdateInstalledSkills()
+			got, err := os.ReadFile(ref)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != string(current) {
+				t.Errorf("did not refresh known guide: got %q, want %q", got, current)
+			}
+			custom := old + "\nAsk our team first.\n"
+			if err := os.WriteFile(ref, []byte(custom), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			srv.AutoUpdateInstalledSkills()
+			got, err = os.ReadFile(ref)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != custom {
+				t.Errorf("overwrote customization: got %q, want %q", got, custom)
+			}
+		})
+	}
+}
+
+func TestSkillRefreshesOnlyPristineChiefSkill(t *testing.T) {
 	userHome, srv := selectedBySpaceSkills(t)
 	srv.AutoUpdateInstalledSkills()
-	ref := filepath.Join(userHome, ".agents/skills/byspace/references/delegation.md")
+	ref := filepath.Join(userHome, ".agents/skills/byspace-chief/SKILL.md")
 	current, err := os.ReadFile(ref)
 	if err != nil {
 		t.Fatal(err)
 	}
-	previous, err := os.ReadFile("testdata/delegation-19fbb387.md")
+	previous, err := os.ReadFile("testdata/byspace-chief-90ed5513.md")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -721,16 +785,24 @@ func TestSkillRefreshesOnlyKnownDelegationGuide(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv.AutoUpdateInstalledSkills()
-	if got, err := os.ReadFile(ref); err != nil || string(got) != string(current) {
-		t.Errorf("did not refresh known guide: %v", err)
+	got, err := os.ReadFile(ref)
+	if err != nil {
+		t.Fatal(err)
 	}
-	custom := old + "\nAsk our team first.\n"
+	if string(got) != string(current) {
+		t.Errorf("did not refresh known chief skill: got %q, want %q", got, current)
+	}
+	custom := old + "\nOur team uses Chief differently.\n"
 	if err := os.WriteFile(ref, []byte(custom), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	srv.AutoUpdateInstalledSkills()
-	if got, err := os.ReadFile(ref); err != nil || string(got) != custom {
-		t.Errorf("overwrote customization: %v", err)
+	got, err = os.ReadFile(ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != custom {
+		t.Errorf("overwrote customized chief skill: got %q, want %q", got, custom)
 	}
 }
 

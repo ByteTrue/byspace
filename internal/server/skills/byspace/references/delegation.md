@@ -20,6 +20,14 @@ byspace agent profile ls --json
 byspace agent profile show --json PROFILE_ID
 ```
 
+When launching by provider instead of a profile, list the available providers and the
+models they offer before inspecting source or local configuration:
+
+```bash
+byspace provider ls
+byspace provider models PROVIDER
+```
+
 Match the project root and `projectId`, then workspace `id` and `workspaceDirectory`.
 Check Agents by `workspaceId`, `cwd` and title. If one already owns the work, inspect
 and continue there. Ask if the target is ambiguous.
@@ -118,4 +126,7 @@ Read untracked additions separately. If a combined command fails, retry each
 read on its own. Check the latest test command and output in the Worker logs.
 Return gaps to the implementer and verify again. Recheck newer messages,
 blockers and earlier deliveries. Report the Agent, branch, changes, evidence,
-limitations and remaining decisions once. Obtain separate authorization to merge or release.
+limitations and remaining decisions once. When the deliverable is a locally served web app,
+verify the server responds before presenting its URL as ready. If it is not running,
+say so explicitly and give the exact start command; only present the URL as ready after
+starting and verifying it. Obtain separate authorization to merge or release.

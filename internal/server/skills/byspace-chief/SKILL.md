@@ -28,6 +28,8 @@ Use `byspace chief inbox --json` for pending changes. For a batch in `review`, c
 byspace chief status [--json]
 
 # Scheduled Reminders (Cron)
+# --session selects the target conversation; omitted defaults to `main`.
+# `cron list` shows each job's target session and any last error; failed one-shots remain listed.
 byspace chief cron list
 byspace chief cron add --at "YYYY-MM-DD HH:MM" --prompt "<prompt>" [--desc "<description>"] [--session "<sessionKey>"]
 byspace chief cron add --cron "<min hour dom month dow>" --prompt "<prompt>" [--desc "<description>"] [--session "<sessionKey>"]

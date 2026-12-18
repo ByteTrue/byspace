@@ -15,6 +15,20 @@ import (
 	"github.com/robfig/cron/v3"
 )
 
+const MainSessionKey = "main"
+
+// ResolveCronSessionKey returns the session that receives an existing cron job's result:
+// an explicit job target wins, then the configured Telegram default, then the main session.
+func ResolveCronSessionKey(jobSessionKey string, cfg TelegramConfig) string {
+	if key := strings.TrimSpace(jobSessionKey); key != "" {
+		return key
+	}
+	if key := DefaultTelegramSessionKey(cfg); key != "" {
+		return key
+	}
+	return MainSessionKey
+}
+
 type CronJob struct {
 	ID          string    `json:"id"`
 	SessionKey  string    `json:"session_key,omitempty"`

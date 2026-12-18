@@ -36,11 +36,16 @@ When a user asks to be reminded at a specific time ("remind me in 10 minutes", "
    byspace chief cron unmute <id>
    ```
 
+## Target session
+
+By default a reminder is bound to the `main` session, so when it fires the prompt runs in the main Chief chat and the reply appears there. If the user is talking to you in another session (for example a Telegram chat), pass `--session <that session key>` so the result returns to that conversation instead. `byspace chief cron list` shows each job's target session and any last error.
+
 ## Timezone
 
 A time or cron expression without an explicit zone runs in the Chief timezone: the host timezone the daemon detects by default, or the timezone pinned in Chief settings. Pass an explicit offset (`2026-05-01T15:00:00+08:00`) or an explicit `CRON_TZ=` prefix when the schedule must run in a specific zone.
 
 ## Important Rules
 
+- Never promise a reminder unless the `byspace chief cron add` command succeeded; include the returned job ID in your confirmation.
 - Do not just write reminders to `MEMORY.md` — that will not trigger a scheduled notification.
 - For periodic monitoring without a fixed clock schedule, edit `HEARTBEAT.md` under `## Active Tasks` instead.

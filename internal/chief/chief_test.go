@@ -236,6 +236,34 @@ func TestEnsureWorkspaceUpgradesOnlyBundledSessionHistory(t *testing.T) {
 	}
 }
 
+func TestEnsureWorkspaceUpgradesOnlyBundledCronSkill(t *testing.T) {
+	ws := t.TempDir()
+	if _, err := EnsureWorkspace(ws); err != nil {
+		t.Fatal(err)
+	}
+	const path = ".agents/skills/cron/SKILL.md"
+	current := readWorkspaceFile(t, ws, path)
+	previous := strings.ReplaceAll(readWorkspaceFile(t, "testdata", "cron-90ed5513.md"), "\r\n", "\n")
+	if previous == current {
+		t.Fatal("cron fixture matches current bundled skill")
+	}
+	check := func(t *testing.T, before, want string) {
+		t.Helper()
+		writeWorkspaceFile(t, ws, path, before)
+		if _, err := EnsureWorkspace(ws); err != nil {
+			t.Fatal(err)
+		}
+		if got := readWorkspaceFile(t, ws, path); got != want {
+			t.Errorf("cron skill after reopen = %q, want %q", got, want)
+		}
+	}
+	check(t, previous, current)
+	check(t, strings.ReplaceAll(previous, "\n", "\r\n"), current)
+	custom := previous + "\nMy own cron rule.\n"
+	check(t, custom, custom)
+	check(t, previous+" ", previous+" ")
+}
+
 func TestCronStoreLifecycle(t *testing.T) {
 	tmpDir := t.TempDir()
 	cs, err := NewCronStore(tmpDir)

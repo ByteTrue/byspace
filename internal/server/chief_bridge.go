@@ -399,7 +399,7 @@ func (b *chiefBridge) resolveMainAgent() (*store.AgentRecord, bool, error) {
 	}
 	rec := b.buildChiefAgentRecord(ws, "Chief", map[string]string{
 		agentlabels.ChiefMainSessionLabel: "true",
-		agentlabels.ChiefSessionKeyLabel:  "main",
+		agentlabels.ChiefSessionKeyLabel:  chief.MainSessionKey,
 	})
 	if err := b.srv.store.UpsertAgent(rec); err != nil {
 		return nil, false, err
@@ -475,7 +475,7 @@ func (b *chiefBridge) buildChiefAgentRecordWithModel(ws *store.WorkspaceRecord, 
 }
 
 func (b *chiefBridge) loadSessionForKey(sessionKey string) (*managedPi, error) {
-	if sessionKey == "" || sessionKey == "main" {
+	if sessionKey == "" || sessionKey == chief.MainSessionKey {
 		return b.loadMainSession()
 	}
 	for _, rec := range b.listChiefAgents() {
@@ -505,17 +505,10 @@ func (b *chiefBridge) loadMainSession() (*managedPi, error) {
 
 func chiefTelegramKey(rec store.AgentRecord, cfg chief.TelegramConfig) string {
 	key := rec.Labels[agentlabels.ChiefSessionKeyLabel]
-	if key != "" && key != "main" {
+	if key != "" && key != chief.MainSessionKey {
 		return key
 	}
-	return defaultChiefTelegramKey(cfg)
-}
-
-func defaultChiefTelegramKey(cfg chief.TelegramConfig) string {
-	if cfg.DefaultSessionKey == "" && cfg.DefaultChatID != 0 {
-		return chief.MakeTelegramSessionKey(cfg.DefaultChatID, 0)
-	}
-	return cfg.DefaultSessionKey
+	return chief.DefaultTelegramSessionKey(cfg)
 }
 
 // A turn can outlive its topic's binding to main. Work delegated during
@@ -622,7 +615,7 @@ func (b *chiefBridge) assignChiefSessionKey(rec *store.AgentRecord, key string) 
 	b.srv.mu.Lock()
 	defer b.srv.mu.Unlock()
 	if key == "" && agentlabels.IsChiefMainSession(rec.Labels) {
-		key = "main"
+		key = chief.MainSessionKey
 	}
 	set := func(r *store.AgentRecord) {
 		if key == "" {
@@ -1542,13 +1535,18 @@ func (b *chiefBridge) handleTelegramCommand(p chiefCommandPlatform, msg *chief.T
 			return true
 		}
 		var sb strings.Builder
+		telegramCfg := b.loadConfig().Telegram
 		sb.WriteString("⏰ **Scheduled Jobs:**\n")
 		for _, j := range jobs {
 			spec := j.CronExpr
 			if spec == "" {
 				spec = "at " + j.RunAt
 			}
-			sb.WriteString(fmt.Sprintf("• `%s` [%s] enabled=%v mute=%v — %s\n", j.ID, spec, j.Enabled, j.Mute, j.Prompt))
+			session := chief.ResolveCronSessionKey(j.SessionKey, telegramCfg)
+			sb.WriteString(fmt.Sprintf("• `%s` [%s] enabled=%v mute=%v session=`%s` — %s\n", j.ID, spec, j.Enabled, j.Mute, session, j.Prompt))
+			if j.LastError != "" {
+				sb.WriteString(fmt.Sprintf("  error: %s\n", j.LastError))
+			}
 		}
 		_ = p.Reply(ctx, msg.ReplyCtx, sb.String())
 		return true
@@ -1631,14 +1629,7 @@ func (b *chiefBridge) runCronJob(job *chief.CronJob) error {
 		prompt += job.Description + "\n"
 	}
 	prompt += job.Prompt
-	sessionKey := strings.TrimSpace(job.SessionKey)
-	if sessionKey == "" {
-		sessionKey = strings.TrimSpace(b.loadConfig().Telegram.DefaultSessionKey)
-	}
-	if sessionKey == "" {
-		_, err := b.runEphemeralChiefTurn(context.Background(), prompt, job.Mute, "")
-		return err
-	}
+	sessionKey := chief.ResolveCronSessionKey(job.SessionKey, b.loadConfig().Telegram)
 	mp, err := b.loadSessionForKey(sessionKey)
 	if err != nil {
 		return err
@@ -1810,7 +1801,7 @@ func (b *chiefBridge) archiveTranscript(rec *store.AgentRecord, transcript func(
 	}
 	sessionKey := rec.Labels[agentlabels.ChiefSessionKeyLabel]
 	if sessionKey == "" {
-		sessionKey = "main"
+		sessionKey = chief.MainSessionKey
 	}
 	archiver := chief.NewArchiver(b.workspaceDir(), runner)
 	// The transcript is read inside the archiver's per-session lock: an archive that starts while

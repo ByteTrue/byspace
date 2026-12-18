@@ -313,6 +313,18 @@ func TestReadPromptTextPrecedence(t *testing.T) {
 	}
 }
 
+func TestUsageListsProviderCommands(t *testing.T) {
+	var out, errOut bytes.Buffer
+	if code := Main("test", []string{"--help"}, &out, &errOut); code != 0 {
+		t.Fatalf("help failed (%d): %s", code, errOut.String())
+	}
+	for _, want := range []string{"provider ls", "provider models"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("help does not list %q:\n%s", want, out.String())
+		}
+	}
+}
+
 // Every incomplete form has to name itself, or the user cannot tell which piece is missing.
 func TestReadPromptTextErrors(t *testing.T) {
 	if _, _, err := readPromptText(nil, "text", ""); err == nil {
