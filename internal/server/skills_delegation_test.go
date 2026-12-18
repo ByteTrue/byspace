@@ -723,62 +723,21 @@ func TestInstalledDelegationReviewsCommittedChanges(t *testing.T) {
 	}
 }
 
-func TestSkillRefreshesOnlyKnownDelegationGuide(t *testing.T) {
-	for _, fixture := range []string{"delegation-19fbb387.md", "delegation-90ed5513.md"} {
-		t.Run(fixture, func(t *testing.T) {
-			userHome, srv := selectedBySpaceSkills(t)
-			srv.AutoUpdateInstalledSkills()
-			ref := filepath.Join(userHome, ".agents/skills/byspace/references/delegation.md")
-			current, err := os.ReadFile(ref)
-			if err != nil {
-				t.Fatal(err)
-			}
-			previous, err := os.ReadFile(filepath.Join("testdata", fixture))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if string(previous) == string(current) {
-				t.Fatal("fixture should be older than the bundled guide")
-			}
-			old := strings.ReplaceAll(strings.ReplaceAll(string(previous), "\r\n", "\n"), "\n", "\r\n")
-			if err := os.WriteFile(ref, []byte(old), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			srv.AutoUpdateInstalledSkills()
-			got, err := os.ReadFile(ref)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if string(got) != string(current) {
-				t.Errorf("did not refresh known guide: got %q, want %q", got, current)
-			}
-			custom := old + "\nAsk our team first.\n"
-			if err := os.WriteFile(ref, []byte(custom), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			srv.AutoUpdateInstalledSkills()
-			got, err = os.ReadFile(ref)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if string(got) != custom {
-				t.Errorf("overwrote customization: got %q, want %q", got, custom)
-			}
-		})
-	}
-}
-
-func TestSkillRefreshesOnlyPristineChiefSkill(t *testing.T) {
+func assertSkillRefreshesOnlyPristine(t *testing.T, fixture, rel, customSuffix string) {
+	t.Helper()
 	userHome, srv := selectedBySpaceSkills(t)
 	srv.AutoUpdateInstalledSkills()
-	ref := filepath.Join(userHome, ".agents/skills/byspace-chief/SKILL.md")
+	ref := filepath.Join(userHome, rel)
 	current, err := os.ReadFile(ref)
 	if err != nil {
 		t.Fatal(err)
 	}
-	previous, err := os.ReadFile("testdata/byspace-chief-90ed5513.md")
+	previous, err := os.ReadFile(filepath.Join("testdata", fixture))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if string(previous) == string(current) {
+		t.Fatal("fixture should be older than the bundled guide")
 	}
 	old := strings.ReplaceAll(strings.ReplaceAll(string(previous), "\r\n", "\n"), "\n", "\r\n")
 	if err := os.WriteFile(ref, []byte(old), 0o600); err != nil {
@@ -790,9 +749,9 @@ func TestSkillRefreshesOnlyPristineChiefSkill(t *testing.T) {
 		t.Fatal(err)
 	}
 	if string(got) != string(current) {
-		t.Errorf("did not refresh known chief skill: got %q, want %q", got, current)
+		t.Errorf("did not refresh known guide: got %q, want %q", got, current)
 	}
-	custom := old + "\nOur team uses Chief differently.\n"
+	custom := old + customSuffix
 	if err := os.WriteFile(ref, []byte(custom), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -802,8 +761,69 @@ func TestSkillRefreshesOnlyPristineChiefSkill(t *testing.T) {
 		t.Fatal(err)
 	}
 	if string(got) != custom {
-		t.Errorf("overwrote customized chief skill: got %q, want %q", got, custom)
+		t.Errorf("overwrote customization: got %q, want %q", got, custom)
 	}
+}
+
+func TestSkillRefreshesOnlyKnownDelegationGuide(t *testing.T) {
+	for _, fixture := range []string{"delegation-19fbb387.md", "delegation-90ed5513.md"} {
+		t.Run(fixture, func(t *testing.T) {
+			assertSkillRefreshesOnlyPristine(t, fixture, ".agents/skills/byspace/references/delegation.md", "\nAsk our team first.\n")
+		})
+	}
+}
+
+func TestManagedSkillsDocumentRuntimeGuidance(t *testing.T) {
+	userHome, srv := selectedBySpaceSkills(t)
+	srv.AutoUpdateInstalledSkills()
+	for _, tc := range []struct {
+		rel   string
+		wants []string
+	}{
+		{".agents/skills/byspace/SKILL.md", []string{
+			"byspace provider ls", "byspace provider models",
+			"BySpace source code or local catalog/config files",
+			"byspace worktree archive", "git worktree remove",
+			"report its error", "unless the user asks for that diagnosis",
+		}},
+		{".agents/skills/byspace-chief/SKILL.md", []string{
+			"byspace provider ls", "byspace provider models",
+			"BySpace source code or local catalog/config files",
+			"byspace worktree archive", "git worktree remove",
+			"report its error", "unless the user asks for that diagnosis",
+			"⏰ Scheduled reminder",
+			"Do not create another cron job for the same task unless the user asks to reschedule",
+		}},
+	} {
+		data, err := os.ReadFile(filepath.Join(userHome, tc.rel))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range tc.wants {
+			if !strings.Contains(string(data), want) {
+				t.Errorf("%s does not document %q", tc.rel, want)
+			}
+		}
+	}
+}
+
+func TestSkillRefreshesOnlyPristineV0370Skills(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		fixture string
+		rel     string
+	}{
+		{"byspace", "byspace-66743a62.md", ".agents/skills/byspace/SKILL.md"},
+		{"byspace-chief", "byspace-chief-66743a62.md", ".agents/skills/byspace-chief/SKILL.md"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assertSkillRefreshesOnlyPristine(t, tc.fixture, tc.rel, "\nOur team customization.\n")
+		})
+	}
+}
+
+func TestSkillRefreshesOnlyPristineChiefSkill(t *testing.T) {
+	assertSkillRefreshesOnlyPristine(t, "byspace-chief-90ed5513.md", ".agents/skills/byspace-chief/SKILL.md", "\nOur team uses Chief differently.\n")
 }
 
 func TestSkillPartialEntryAndUnwritableGuide(t *testing.T) {

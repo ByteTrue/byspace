@@ -421,8 +421,18 @@ func TestChiefCronWithoutSessionPromptsMainSession(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("cron did not prompt the main session")
 	}
-	if !strings.Contains(prompt, "Remind me to drink water") {
-		t.Fatalf("main prompt = %q, want reminder prompt", prompt)
+	if !strings.HasPrefix(prompt, "⏰ Scheduled reminder") {
+		t.Fatalf("main prompt = %q, want concise scheduled reminder heading", prompt)
+	}
+	for _, literal := range []string{"Drink water", "Remind me to drink water"} {
+		if strings.Count(prompt, literal) != 1 {
+			t.Fatalf("main prompt = %q, want %q exactly once", prompt, literal)
+		}
+	}
+	for _, forbidden := range []string{"Execute this scheduled cron job", "Rules:", "Scheduled task:"} {
+		if strings.Contains(prompt, forbidden) {
+			t.Fatalf("main prompt leaked internal text %q: %s", forbidden, prompt)
+		}
 	}
 	bridge.OnAgentTurnCompleted(rec, "Time to drink water.")
 	select {

@@ -112,11 +112,14 @@ func EnsureWorkspace(workspaceDir string) (bool, error) {
 // Match only the installed version at its original path. Apart from CRLF,
 // even a whitespace edit belongs to the user.
 var previousBundles = map[string][]string{
-	"HEARTBEAT.md":                               {"696bd4ef069f14375591362f55b7e55824cb8d5be3d48999c78a62137482066a"}, // 9df16408
-	".agents/skills/clawhub/SKILL.md":            {"3f81ab2890c4d75ab74e984f89399ee457a8ba04c9e50076c4e278f206155da5"}, // 9df16408
-	".agents/skills/skill-creator/SKILL.md":      {"fd05b5be89337bc823a5a96959c2bcedcc3adec162a197c53d9aed56f5e8995a"}, // 9df16408
-	".agents/skills/memory/SKILL.md":             {"74b5a28337477e9ca711118ad53e13be3a0288f66757a5a2c04ed83cbb859f4e"}, // 861bf53d
-	".agents/skills/cron/SKILL.md":               {"3180bb869d2ba3a43e5cd96521eb1aa5e92a56485de562a43299d1ec99facd8c"}, // 90ed5513
+	"HEARTBEAT.md":                          {"696bd4ef069f14375591362f55b7e55824cb8d5be3d48999c78a62137482066a"}, // 9df16408
+	".agents/skills/clawhub/SKILL.md":       {"3f81ab2890c4d75ab74e984f89399ee457a8ba04c9e50076c4e278f206155da5"}, // 9df16408
+	".agents/skills/skill-creator/SKILL.md": {"fd05b5be89337bc823a5a96959c2bcedcc3adec162a197c53d9aed56f5e8995a"}, // 9df16408
+	".agents/skills/memory/SKILL.md":        {"74b5a28337477e9ca711118ad53e13be3a0288f66757a5a2c04ed83cbb859f4e"}, // 861bf53d
+	".agents/skills/cron/SKILL.md": {
+		"cf6a3abb96c1ebd226ef18b814c538bfd10265248cf6db71336a51ec68e81991", // 66743a62
+		"3180bb869d2ba3a43e5cd96521eb1aa5e92a56485de562a43299d1ec99facd8c", // 90ed5513
+	},
 	".agents/skills/session-history/history.mjs": {"f2f00022fd9032a8df770b07f80fded8d566183372e1a5b330aed62bf3d65e01"}, // 861bf53d
 	".agents/skills/session-history/SKILL.md": {
 		"4764afde39297ca4b1141bb45ac7c5b4bd8d218134c3e2470468235a9182c592", // 3ae4b486

@@ -4886,8 +4886,17 @@ func buildProjectDescriptor(p store.ProjectRecord, iconRevision string) map[stri
 }
 
 func deriveWorkspaceDescriptorName(ws store.WorkspaceRecord, projectDisplayName, projectKind, workspaceKind string) string {
+	return deriveWorkspaceDescriptorNameWithMissing(ws, projectDisplayName, projectKind, workspaceKind, isWorktreeCheckoutMissing(ws))
+}
+
+func deriveWorkspaceDescriptorNameWithMissing(ws store.WorkspaceRecord, projectDisplayName, projectKind, workspaceKind string, checkoutMissing bool) string {
 	if isHomeWorkspaceRecord(ws) {
 		return store.HomeWorkspaceTitle
+	}
+	if checkoutMissing {
+		if slug := filepath.Base(filepath.Clean(ws.Cwd)); slug != "" && slug != "." {
+			return slug
+		}
 	}
 	if projectKind == "git" && workspaceKind != "directory" {
 		if ws.Branch != nil {
@@ -4906,6 +4915,10 @@ func deriveWorkspaceDescriptorName(ws store.WorkspaceRecord, projectDisplayName,
 }
 
 func buildWorkspaceDescriptor(ws store.WorkspaceRecord, prj store.ProjectRecord) map[string]any {
+	return buildWorkspaceDescriptorWithMissing(ws, prj, isWorktreeCheckoutMissing(ws))
+}
+
+func buildWorkspaceDescriptorWithMissing(ws store.WorkspaceRecord, prj store.ProjectRecord, checkoutMissing bool) map[string]any {
 	projectDisplayName := prj.DisplayName
 	if prj.CustomName != nil && strings.TrimSpace(*prj.CustomName) != "" {
 		projectDisplayName = strings.TrimSpace(*prj.CustomName)
@@ -4919,6 +4932,9 @@ func buildWorkspaceDescriptor(ws store.WorkspaceRecord, prj store.ProjectRecord)
 	case "directory", "local_checkout", "worktree":
 	default:
 		workspaceKind = "local_checkout"
+	}
+	if checkoutMissing {
+		workspaceKind = "worktree"
 	}
 	// Optional, not nullable: the client reads a missing `labels` as "no labels" and an empty
 	// array as a value it has to keep, so a workspace that just lost its last label would render
@@ -4934,9 +4950,9 @@ func buildWorkspaceDescriptor(ws store.WorkspaceRecord, prj store.ProjectRecord)
 			break
 		}
 	}
-	name := deriveWorkspaceDescriptorName(ws, projectDisplayName, projectKind, workspaceKind)
+	name := deriveWorkspaceDescriptorNameWithMissing(ws, projectDisplayName, projectKind, workspaceKind, checkoutMissing)
 	var gitRuntime any
-	if workspaceKind != "directory" && projectKind == "git" {
+	if !checkoutMissing && workspaceKind != "directory" && projectKind == "git" {
 		gitRuntime = map[string]any{
 			"currentBranch":          ws.Branch,
 			"defaultBranch":          nil,

@@ -83,6 +83,32 @@ func TestArchiveWorkspacesDeletesUnreferencedWorktree(t *testing.T) {
 	}
 }
 
+func TestArchiveWorkspacesRemovesStaleOwnedWorktreeDirectory(t *testing.T) {
+	srv := newWorktreeArchiveTestServer(t)
+	stale := filepath.Join(srv.worktreesBaseDir(), "reading-desk", "feat-tags")
+	if err := os.MkdirAll(stale, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.store.UpsertWorkspace(store.WorkspaceRecord{
+		WorkspaceID: "ws_stale", ProjectID: "p", Cwd: stale, Kind: "worktree",
+		DisplayName: "main", CreatedAt: "2026-01-01T00:00:00Z",
+		WorktreeRoot: &stale, IsBySpaceOwnedWorktree: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if message, pending, _, err := srv.archiveWorkspaces(context.Background(), []string{"ws_stale"}, "2026-02-01T00:00:00Z"); err != nil {
+		t.Fatalf("archiveWorkspaces() error = %v", err)
+	} else if message != nil || pending {
+		t.Fatalf("stale worktree cleanup message=%v pending=%v, want removed", message, pending)
+	}
+	if rec, ok := srv.workspaceRecord("ws_stale"); !ok || rec.ArchivedAt == nil {
+		t.Fatalf("stale workspace record was not archived: %+v", rec)
+	}
+	if _, err := os.Stat(stale); !os.IsNotExist(err) {
+		t.Fatalf("stale worktree directory still exists: %v", err)
+	}
+}
+
 // A second workspace on the same checkout keeps the directory alive. This is the Model B flow the
 // sidebar offers, and deleting on the first archive destroys an open working tree.
 func TestArchiveWorkspacesKeepsWorktreeWithSiblingWorkspace(t *testing.T) {

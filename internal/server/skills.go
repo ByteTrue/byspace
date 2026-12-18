@@ -716,7 +716,8 @@ func previousSkillEntry(name string, data []byte) bool {
 	switch name {
 	case "byspace":
 		return digest == "7d3ec365580dcce18abe5cc306d0e193066792a047ae352b5b8b87089c7d296a" ||
-			digest == "31646b96f39c0990a26ec612998afd41f63747805f2298396b86cb50d0dc3c66"
+			digest == "31646b96f39c0990a26ec612998afd41f63747805f2298396b86cb50d0dc3c66" ||
+			digest == "fc1888f09fa0e69259dca73c48bfae05a447b5df1ceaf4f698cebc50f924b803"
 	case "byspace-advisor":
 		return digest == "60600b50c99ff373ea5f564fa9997885caf0f466cb0ace80b81b873e0e809d11"
 	case "byspace-committee":
@@ -726,7 +727,8 @@ func previousSkillEntry(name string, data []byte) bool {
 	case "byspace-chief":
 		return digest == "fb77fbde579c3b30870df3f422009205bc86956f0daa1a535ec8469d979b82d7" ||
 			digest == "4f6d87c34c7de898d69c95fef053e926d4b7b919a8f7f56810394c05f53e0930" ||
-			digest == "d7256a9bd192ff9ab5248ca558874dc18442b53d10237fe2454e3cd9191ce5e1"
+			digest == "d7256a9bd192ff9ab5248ca558874dc18442b53d10237fe2454e3cd9191ce5e1" ||
+			digest == "1cdf8bd098b0f0c0f1dad1592162b32a70a509c272275f03aa52383a60f7238f"
 	}
 	return false
 }

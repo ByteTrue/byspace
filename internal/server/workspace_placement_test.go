@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/ByteTrue/byspace/internal/store"
+	"github.com/ByteTrue/byspace/internal/workspace"
 )
 
 func gitInit(t *testing.T, dir string) {
@@ -101,6 +102,72 @@ func TestReconcileWorkspacePlacementPreservesExternalLinkedWorktree(t *testing.T
 
 // An already-correct record must not be rewritten every tick: that would churn updatedAt and
 // broadcast a workspace_update for every workspace on every rescan.
+func TestStaleOwnedWorktreeDoesNotInheritEnclosingRepository(t *testing.T) {
+	outer := t.TempDir()
+	gitInit(t, outer)
+	branch := "feat/tags"
+	stale := filepath.Join(outer, "nested", "worktrees", "reading-desk", "feat-tags")
+	if err := os.MkdirAll(stale, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	status := workspace.GetCheckoutStatus(context.Background(), stale, "")
+	if !status.IsGit {
+		t.Fatal("test setup: git walks up into the enclosing repository")
+	}
+
+	rec := store.WorkspaceRecord{
+		WorkspaceID: "wks_stale", ProjectID: "p", Cwd: stale, Kind: "worktree",
+		DisplayName: "main", Branch: &branch, WorktreeRoot: &stale, IsBySpaceOwnedWorktree: true,
+		CreatedAt: "2026-01-01T00:00:00Z", UpdatedAt: "2026-01-01T00:00:00Z",
+	}
+	if _, changed := reconcileWorkspacePlacement(context.Background(), rec); changed {
+		t.Fatal("a stale worktree must not adopt the enclosing repository's facts")
+	}
+	rec.Kind = "directory"
+	rec.Branch = nil
+	next, changed := reconcileWorkspacePlacement(context.Background(), rec)
+	if !changed || next.Kind != "worktree" {
+		t.Fatalf("legacy stale worktree reconcile = %+v changed=%v, want worktree identity preserved", next, changed)
+	}
+	if next.Branch != nil {
+		t.Fatalf("stale worktree adopted outer branch %q", *next.Branch)
+	}
+
+	srv := newIsolatedTestServer(t, t.TempDir())
+	prj := store.ProjectRecord{ProjectID: "p", RootPath: outer, DisplayName: "reading-desk", Kind: "git", CreatedAt: "2026-01-01T00:00:00Z"}
+	ws := rec
+	ws.Kind = "worktree"
+	ws.WorktreeRoot = &stale
+	if err := srv.store.UpsertWorkspace(ws); err != nil {
+		t.Fatal(err)
+	}
+	srv.storeCheckoutGitRuntimeFromStatus(stale, workspace.GetCheckoutStatus(context.Background(), stale, ""))
+	srv.refreshCheckoutDiffStat(context.Background(), stale)
+	desc := srv.workspaceDescriptor(ws, prj)
+	if desc["name"] != "feat-tags" {
+		t.Fatalf("descriptor name = %v, want slug feat-tags", desc["name"])
+	}
+	if desc["workspaceKind"] != "worktree" {
+		t.Fatalf("workspaceKind = %v, want worktree", desc["workspaceKind"])
+	}
+	if desc["gitRuntime"] != nil || desc["diffStat"] != nil {
+		t.Fatalf("stale worktree leaked enclosing repo runtime: gitRuntime=%v diffStat=%v", desc["gitRuntime"], desc["diffStat"])
+	}
+	for _, cwd := range srv.prStatusCheckouts() {
+		if cwd == stale {
+			t.Fatal("stale worktree remained in PR/checkout observation targets")
+		}
+	}
+
+	if err := os.RemoveAll(stale); err != nil {
+		t.Fatal(err)
+	}
+	desc = srv.workspaceDescriptor(ws, prj)
+	if desc["name"] != "feat-tags" || desc["workspaceKind"] != "worktree" || desc["gitRuntime"] != nil || desc["diffStat"] != nil {
+		t.Fatalf("missing-directory stale worktree descriptor = %+v", desc)
+	}
+}
+
 func TestReconcileWorkspacePlacementIdempotent(t *testing.T) {
 	dir := t.TempDir()
 	gitInit(t, dir)

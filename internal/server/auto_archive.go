@@ -32,14 +32,18 @@ type autoArchiveState struct {
 //
 // Returns true when it archived, so the caller can report it.
 func (s *Server) autoArchiveAfterMerge(ctx context.Context, rec store.WorkspaceRecord) bool {
-	if rec.ArchivedAt != nil || !rec.IsBySpaceOwnedWorktree {
+	return s.autoArchiveAfterMergeWithState(ctx, rec, s.autoArchiveStateFor)
+}
+
+func (s *Server) autoArchiveAfterMergeWithState(ctx context.Context, rec store.WorkspaceRecord, readState func(context.Context, store.WorkspaceRecord) autoArchiveState) bool {
+	if rec.ArchivedAt != nil || !rec.IsBySpaceOwnedWorktree || isWorktreeCheckoutMissing(rec) {
 		return false
 	}
 	if !s.autoArchiveEnabled() {
 		return false
 	}
 
-	state := s.autoArchiveStateFor(ctx, rec)
+	state := readState(ctx, rec)
 	if !shouldAutoArchive(state) {
 		return false
 	}

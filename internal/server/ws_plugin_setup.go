@@ -696,50 +696,53 @@ func (s *Server) workspaceScriptsPayload(workspaceID, cwd string) []map[string]a
 // the client looks for the scripts menu, so a descriptor without scripts has no entry point for
 // any of them.
 func (s *Server) workspaceDescriptor(ws store.WorkspaceRecord, prj store.ProjectRecord) map[string]any {
-	out := buildWorkspaceDescriptor(ws, prj)
+	checkoutMissing := isWorktreeCheckoutMissing(ws)
+	out := buildWorkspaceDescriptorWithMissing(ws, prj, checkoutMissing)
 	status, statusEnteredAt, activityAt := s.workspaceStatusMetadata(ws.WorkspaceID, ws.UpdatedAt)
 	out["status"] = status
 	out["statusEnteredAt"] = statusEnteredAt
 	out["activityAt"] = activityAt
 	out["scripts"] = s.workspaceScriptsPayload(ws.WorkspaceID, ws.Cwd)
-	if stat := s.checkoutDiffStat(ws.Cwd); stat != nil {
-		out["diffStat"] = stat
-	}
-	// A checkout's branch, dirtiness and remote are only known from git, and the stored record's
-	// branch is set at creation and never tracks a later checkout. The composer's command center
-	// reads gitRuntime.currentBranch, so a stale value names a branch the user left.
-	if runtime := s.checkoutGitRuntime(ws.Cwd); runtime != nil {
-		copied := make(map[string]any, len(runtime)+1)
-		for k, v := range runtime {
-			copied[k] = v
+	if !checkoutMissing {
+		if stat := s.checkoutDiffStat(ws.Cwd); stat != nil {
+			out["diffStat"] = stat
 		}
-		copied["isBySpaceOwnedWorktree"] = ws.IsBySpaceOwnedWorktree
-		out["gitRuntime"] = copied
-		if !isHomeWorkspaceRecord(ws) && out["projectKind"] == "git" && out["workspaceKind"] != "directory" {
-			resolvedName := ""
-			if branch, ok := copied["currentBranch"].(string); ok {
-				if trimmed := strings.TrimSpace(branch); trimmed != "" && !strings.EqualFold(trimmed, "HEAD") {
-					resolvedName = trimmed
-				}
+		// A checkout's branch, dirtiness and remote are only known from git, and the stored record's
+		// branch is set at creation and never tracks a later checkout. The composer's command center
+		// reads gitRuntime.currentBranch, so a stale value names a branch the user left.
+		if runtime := s.checkoutGitRuntime(ws.Cwd); runtime != nil {
+			copied := make(map[string]any, len(runtime)+1)
+			for k, v := range runtime {
+				copied[k] = v
 			}
-			if resolvedName == "" {
-				if sha := s.checkoutShortHeadSHA(ws.Cwd); sha != "" {
-					resolvedName = sha
+			copied["isBySpaceOwnedWorktree"] = ws.IsBySpaceOwnedWorktree
+			out["gitRuntime"] = copied
+			if !isHomeWorkspaceRecord(ws) && out["projectKind"] == "git" && out["workspaceKind"] != "directory" {
+				resolvedName := ""
+				if branch, ok := copied["currentBranch"].(string); ok {
+					if trimmed := strings.TrimSpace(branch); trimmed != "" && !strings.EqualFold(trimmed, "HEAD") {
+						resolvedName = trimmed
+					}
 				}
-			}
-			if resolvedName != "" {
-				out["name"] = resolvedName
-				if placement, ok := out["project"].(map[string]any); ok {
-					placement["workspaceName"] = resolvedName
+				if resolvedName == "" {
+					if sha := s.checkoutShortHeadSHA(ws.Cwd); sha != "" {
+						resolvedName = sha
+					}
+				}
+				if resolvedName != "" {
+					out["name"] = resolvedName
+					if placement, ok := out["project"].(map[string]any); ok {
+						placement["workspaceName"] = resolvedName
+					}
 				}
 			}
 		}
-	}
-	// The sidebar's PR badge: the checkout's PR as the background poll last saw it.
-	if runtime, forge := s.prStatusRuntime(ws.Cwd); runtime != nil {
-		out["githubRuntime"] = runtime
-		if forge != "" {
-			out["forge"] = forge
+		// The sidebar's PR badge: the checkout's PR as the background poll last saw it.
+		if runtime, forge := s.prStatusRuntime(ws.Cwd); runtime != nil {
+			out["githubRuntime"] = runtime
+			if forge != "" {
+				out["forge"] = forge
+			}
 		}
 	}
 	return out
