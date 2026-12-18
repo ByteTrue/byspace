@@ -160,6 +160,8 @@ export interface ProcessTimelineResponseInput {
   hasActiveInitDeferred: boolean;
   initRequestDirection: InitRequestDirection;
   sendingOptimisticMessageIds: readonly string[];
+  /** The current tail is display-only cache with no authoritative coverage. */
+  currentTimelinePainted?: boolean;
 }
 
 export interface ProcessTimelineResponseOutput {
@@ -305,6 +307,14 @@ function classifySessionTimelineSeq({
   return "gap";
 }
 
+function hasPaintedTimelineTail(
+  currentCursor: TimelineCursor | undefined,
+  currentTail: StreamItem[],
+  currentTimelinePainted: boolean,
+): boolean {
+  return currentTimelinePainted || (currentCursor === undefined && currentTail.length > 0);
+}
+
 function deriveBootstrapTailTimelinePolicy({
   direction,
   reset,
@@ -312,6 +322,7 @@ function deriveBootstrapTailTimelinePolicy({
   endCursor,
   isInitializing,
   hasActiveInitDeferred,
+  hasPaintedTail,
 }: {
   direction: TimelineDirection;
   reset: boolean;
@@ -319,6 +330,7 @@ function deriveBootstrapTailTimelinePolicy({
   endCursor: { seq: number } | null;
   isInitializing: boolean;
   hasActiveInitDeferred: boolean;
+  hasPaintedTail: boolean;
 }): {
   replace: boolean;
   catchUpCursor: { epoch: string; endSeq: number } | null;
@@ -327,8 +339,11 @@ function deriveBootstrapTailTimelinePolicy({
     return { replace: true, catchUpCursor: null };
   }
 
+  // A painted cached timeline has no authoritative coverage. The first authoritative tail page
+  // has to replace it, not merge onto rows another epoch or a local submission left behind.
   const isBootstrapTailInit = direction === "tail" && isInitializing && hasActiveInitDeferred;
-  if (!isBootstrapTailInit) {
+  const isPaintedTailRefresh = direction === "tail" && hasPaintedTail;
+  if (!isBootstrapTailInit && !isPaintedTailRefresh) {
     return { replace: false, catchUpCursor: null };
   }
 
@@ -1251,6 +1266,7 @@ export function processTimelineResponse(
     hasActiveInitDeferred,
     initRequestDirection,
     sendingOptimisticMessageIds,
+    currentTimelinePainted,
   } = input;
 
   // ------------------------------------------------------------------
@@ -1314,6 +1330,11 @@ export function processTimelineResponse(
     endCursor: payload.endCursor,
     isInitializing,
     hasActiveInitDeferred,
+    hasPaintedTail: hasPaintedTimelineTail(
+      currentCursor,
+      currentTail,
+      currentTimelinePainted === true,
+    ),
   });
   const replace = bootstrapPolicy.replace;
   const sideEffects: TimelineReducerSideEffect[] = [];

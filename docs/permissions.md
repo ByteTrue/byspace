@@ -21,7 +21,7 @@ A connection that arrives through the relay starts with no permissions. The rela
 
 | Permission          | Authority                                                                  |
 | ------------------- | -------------------------------------------------------------------------- |
-| `daemon.read`       | Daemon status, diagnostics, configuration, and provider information        |
+| `daemon.read`       | Daemon status, diagnostics, configuration, and update state                |
 | `daemon.manage`     | Restart, update, configuration changes, providers, skills, and plugins     |
 | `tunnel.manage`     | Relay, service tunnel, public endpoint relationships, and daemon tunnels   |
 | `access.manage`     | Pairing invitations, principals, credentials, grants, and revocation       |
@@ -31,6 +31,8 @@ A connection that arrives through the relay starts with no permissions. The rela
 | `automation.manage` | Schedules, heartbeats, and loops                                           |
 
 An Agent profile summary is available to callers who can launch Agents (`workspace.write`) or read configuration (`daemon.read`). It includes selection notes and launch options. The daemon keeps the creation-only prompt out of the summary.
+
+Provider and model catalog reads (`byspace provider ls`, `byspace provider models`) are available to callers holding either `workspace.read` or `daemon.read`: launched agents need them to choose a provider or model, while the responses carry only catalog metadata and never provider `env` or daemon configuration. Daemon configuration, diagnostics, daemon status, and update state stay behind `daemon.read`.
 
 Agents and terminals use workspace authority. Both can execute code and mutate the workspace, so separate write permissions would claim an isolation boundary the daemon cannot enforce.
 

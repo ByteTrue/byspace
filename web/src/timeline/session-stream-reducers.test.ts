@@ -830,6 +830,33 @@ describe("processTimelineResponse", () => {
     ]);
   });
 
+  it("replaces a painted cached timeline on a non-initializing tail refresh", () => {
+    const result = processTimelineResponse({
+      ...baseTimelineInput,
+      currentTail: [makeAssistantItem("stale painted", "stale-painted")],
+      currentCursor: undefined,
+      isInitializing: false,
+      hasActiveInitDeferred: false,
+      payload: {
+        ...baseTimelineInput.payload,
+        direction: "tail",
+        startCursor: { seq: 200 },
+        endCursor: { seq: 240 },
+        hasOlder: true,
+        hasNewer: false,
+        entries: [
+          makeTimelineEntry(200, "latest user", "user_message"),
+          makeTimelineEntry(240, "latest reply", "assistant_message"),
+        ],
+      },
+    });
+
+    expect(result.commit).toBe("apply");
+    expect(getAssistantTexts(result.tail)).toEqual(["latest reply"]);
+    expect(getUserTexts(result.tail)).toEqual(["latest user"]);
+    expect(result.cursor).toEqual({ epoch: "epoch-1", startSeq: 200, endSeq: 240 });
+  });
+
   it("replaces a painted replica with an empty authoritative timeline", () => {
     const result = processTimelineResponse({
       ...baseTimelineInput,

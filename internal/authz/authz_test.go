@@ -25,6 +25,36 @@ func TestSemanticPermissions(t *testing.T) {
 	}
 }
 
+func TestProviderCatalogReadableWithWorkspaceRead(t *testing.T) {
+	reader := New([]string{"workspace.read"})
+	for _, messageType := range []string{
+		"list_available_providers_request",
+		"list_provider_models_request",
+	} {
+		if !reader.AllowsInbound(messageType) {
+			t.Errorf("workspace.read should allow %s", messageType)
+		}
+	}
+	for _, messageType := range []string{
+		"list_available_providers_response",
+		"list_provider_models_response",
+	} {
+		if !reader.AllowsOutbound(messageType) {
+			t.Errorf("workspace.read should allow %s", messageType)
+		}
+	}
+	for _, messageType := range []string{
+		"get_daemon_config_request",
+		"daemon.update.get_state.request",
+		"daemon.get_status_request",
+		"diagnostics.request",
+	} {
+		if reader.AllowsInbound(messageType) {
+			t.Errorf("workspace.read must not allow %s", messageType)
+		}
+	}
+}
+
 func TestAgentProfileDiscoveryRequiresLaunchOrConfigAccess(t *testing.T) {
 	for _, tc := range []struct {
 		permission string
