@@ -9,6 +9,7 @@ import {
   flushHeadToTail,
   hydrateStreamState,
   isAgentToolCallItem,
+  isUnreconciledLocalUserMessage,
   mergeAgentToolCallItem,
   replaceWithCanonicalStream,
   reduceStreamUpdate,
@@ -160,6 +161,8 @@ export interface ProcessTimelineResponseInput {
   hasActiveInitDeferred: boolean;
   initRequestDirection: InitRequestDirection;
   sendingOptimisticMessageIds: readonly string[];
+  /** The current tail is display-only painted cache with no authoritative coverage. */
+  displayOnlyPaintedTimeline: boolean;
 }
 
 export interface ProcessTimelineResponseOutput {
@@ -312,6 +315,7 @@ function deriveBootstrapTailTimelinePolicy({
   endCursor,
   isInitializing,
   hasActiveInitDeferred,
+  hasPaintedTail,
 }: {
   direction: TimelineDirection;
   reset: boolean;
@@ -319,6 +323,7 @@ function deriveBootstrapTailTimelinePolicy({
   endCursor: { seq: number } | null;
   isInitializing: boolean;
   hasActiveInitDeferred: boolean;
+  hasPaintedTail: boolean;
 }): {
   replace: boolean;
   catchUpCursor: { epoch: string; endSeq: number } | null;
@@ -327,8 +332,11 @@ function deriveBootstrapTailTimelinePolicy({
     return { replace: true, catchUpCursor: null };
   }
 
+  // A painted cached timeline has no authoritative coverage. The first authoritative tail page
+  // has to replace it, not merge onto rows another epoch or a local submission left behind.
   const isBootstrapTailInit = direction === "tail" && isInitializing && hasActiveInitDeferred;
-  if (!isBootstrapTailInit) {
+  const isPaintedTailRefresh = direction === "tail" && hasPaintedTail;
+  if (!isBootstrapTailInit && !isPaintedTailRefresh) {
     return { replace: false, catchUpCursor: null };
   }
 
@@ -1251,6 +1259,7 @@ export function processTimelineResponse(
     hasActiveInitDeferred,
     initRequestDirection,
     sendingOptimisticMessageIds,
+    displayOnlyPaintedTimeline,
   } = input;
 
   // ------------------------------------------------------------------
@@ -1314,6 +1323,7 @@ export function processTimelineResponse(
     endCursor: payload.endCursor,
     isInitializing,
     hasActiveInitDeferred,
+    hasPaintedTail: displayOnlyPaintedTimeline,
   });
   const replace = bootstrapPolicy.replace;
   const sideEffects: TimelineReducerSideEffect[] = [];
@@ -1354,13 +1364,21 @@ export function processTimelineResponse(
     });
   } else if (replace || resumeTailPolicy.kind === "replace") {
     const isResumeReplacement = resumeTailPolicy.kind === "replace";
+    // Display-only painted history has no authoritative coverage. Drop its cached rows before the
+    // authoritative replacement so stale or duplicated rows cannot survive continuity reconciliation;
+    // keep genuine local submissions. A painted cache with a cursor resumes through another path.
+    const replacementTail = displayOnlyPaintedTimeline
+      ? currentTail.filter(
+          (item) => item.kind === "user_message" && isUnreconciledLocalUserMessage(item),
+        )
+      : currentTail;
     timelineResult = applyTimelineReplacePath({
       timelineUnits,
       payload,
       bootstrapPolicy: isResumeReplacement
         ? { replace: true, catchUpCursor: null }
         : bootstrapPolicy,
-      currentTail,
+      currentTail: replacementTail,
       currentHead,
       sendingOptimisticMessageIds,
       preserveContinuity: shouldPreserveReplacementContinuity({

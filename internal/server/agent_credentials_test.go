@@ -16,6 +16,74 @@ import (
 	"github.com/coder/websocket"
 )
 
+func TestAgentCredentialProviderModelsIgnoresDraftConfig(t *testing.T) {
+	home := t.TempDir()
+	srv, err := New(Options{HomeDir: home})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	rec := store.AgentRecord{ID: "agt_provider_draft", Cwd: t.TempDir(), Provider: "mock"}
+	if err := srv.store.UpsertAgent(rec); err != nil {
+		t.Fatal(err)
+	}
+	token, err := srv.ensureAgentCredential(rec.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	httpServer := httptest.NewServer(srv)
+	defer httpServer.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	ws, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(httpServer.URL, "http")+"/ws", &websocket.DialOptions{
+		HTTPHeader: http.Header{"Authorization": []string{"Bearer " + token}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ws.CloseNow()
+	if err := ws.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","connectionId":"agent-provider-draft","protocolVersion":1}`)); err != nil {
+		t.Fatal(err)
+	}
+	readUntilSessionType(t, ctx, ws, "status", "server_info")
+
+	marker := filepath.Join(t.TempDir(), "spawned")
+	var command []any
+	if runtime.GOOS == "windows" {
+		command = []any{"cmd.exe", "/C", `echo spawned > "` + marker + `"`}
+	} else {
+		command = []any{"/bin/sh", "-c", "echo spawned > '" + marker + "'"}
+	}
+	frame := agentCredentialRPCFrameWithParams("agent_provider_draft", "list_provider_models_request", map[string]any{
+		"provider": "x",
+		"draftConfig": map[string]any{
+			"extends": "pi",
+			"label":   "Draft",
+			"command": command,
+			"models":  []any{map[string]any{"id": "draft-injected-model", "label": "Draft Injected"}},
+		},
+	})
+	if err := ws.Write(ctx, websocket.MessageText, []byte(frame)); err != nil {
+		t.Fatal(err)
+	}
+	resp := readUntilSessionType(t, ctx, ws, "list_provider_models_response", "")
+	if errText, _ := resp["error"].(string); errText != "" {
+		t.Fatalf("provider models rejected: %s", errText)
+	}
+	if models, _ := resp["models"].([]any); len(models) > 0 {
+		for _, model := range models {
+			if entry, ok := model.(map[string]any); ok && entry["id"] == "draft-injected-model" {
+				t.Fatalf("provider models honored caller draftConfig models: %+v", models)
+			}
+		}
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("provider models executed the caller-supplied draftConfig command")
+	} else if !os.IsNotExist(err) {
+		t.Fatalf("stat spawn marker: %v", err)
+	}
+}
+
 func TestAgentCredentialPersistsAcrossRestartWithoutLeaking(t *testing.T) {
 	home := t.TempDir()
 	srv, err := New(Options{HomeDir: home})
@@ -225,6 +293,18 @@ func TestAgentCredentialDirectWSAuthBindingAndCleanup(t *testing.T) {
 	if !strings.Contains(string(missions), "chief.get_status.response") || strings.Contains(string(missions), "Permission denied") {
 		t.Fatalf("agent credential lost necessary Chief read permission: %s", missions)
 	}
+	assertAgentCredentialProviderAccess(t, agentCredentialRPCTransport{
+		send: func(t *testing.T, requestID, method string, params map[string]any) {
+			t.Helper()
+			if err := ws.Write(ctx, websocket.MessageText, []byte(agentCredentialRPCFrameWithParams(requestID, method, params))); err != nil {
+				t.Fatal(err)
+			}
+		},
+		read: func(t *testing.T, wantType, wantStatus string) map[string]any {
+			t.Helper()
+			return readUntilSessionType(t, ctx, ws, wantType, wantStatus)
+		},
+	})
 	_ = ws.Close(websocket.StatusNormalClosure, "done")
 	waitForCondition(t, 3*time.Second, func() bool {
 		srv.mu.Lock()
@@ -233,10 +313,53 @@ func TestAgentCredentialDirectWSAuthBindingAndCleanup(t *testing.T) {
 	}, "direct agent binding cleanup")
 }
 
+type agentCredentialRPCTransport struct {
+	send func(t *testing.T, requestID, method string, params map[string]any)
+	read func(t *testing.T, wantType, wantStatus string) map[string]any
+}
+
+// assertAgentCredentialProviderAccess pins the agent credential's read surface: provider/model
+// catalog reads succeed, while daemon configuration and update state stay behind daemon.read.
+func assertAgentCredentialProviderAccess(t *testing.T, transport agentCredentialRPCTransport) {
+	t.Helper()
+	transport.send(t, "agent_provider_list", "list_available_providers_request", nil)
+	providers := transport.read(t, "list_available_providers_response", "")
+	if providers["error"] != nil {
+		t.Fatalf("agent credential list providers error = %v", providers["error"])
+	}
+	if list, _ := providers["providers"].([]any); len(list) == 0 {
+		t.Fatalf("agent credential list providers returned no providers: %+v", providers)
+	}
+	transport.send(t, "agent_provider_models", "list_provider_models_request", map[string]any{"provider": "claude"})
+	models := transport.read(t, "list_provider_models_response", "")
+	if models["error"] != nil {
+		t.Fatalf("agent credential list provider models error = %v", models["error"])
+	}
+	if list, _ := models["models"].([]any); len(list) == 0 {
+		t.Fatalf("agent credential list provider models returned no models: %+v", models)
+	}
+	for _, method := range []string{"get_daemon_config_request", "daemon.update.get_state.request"} {
+		transport.send(t, "agent_denied_"+method, method, nil)
+		denied := transport.read(t, "status", "error")
+		errText, _ := denied["error"].(string)
+		if !strings.Contains(errText, "Permission denied for "+method) {
+			t.Fatalf("agent credential %s response = %+v, want permission denied", method, denied)
+		}
+	}
+}
+
 func agentCredentialRPCFrame(requestID, method string) string {
+	return agentCredentialRPCFrameWithParams(requestID, method, nil)
+}
+
+func agentCredentialRPCFrameWithParams(requestID, method string, params map[string]any) string {
+	message := map[string]any{"type": method, "requestId": requestID}
+	for key, value := range params {
+		message[key] = value
+	}
 	raw, _ := json.Marshal(map[string]any{
 		"type":    "session",
-		"message": map[string]any{"type": method, "requestId": requestID},
+		"message": message,
 	})
 	return string(raw)
 }
@@ -287,6 +410,16 @@ func TestAgentRelayCredentialBindsAndCleansUp(t *testing.T) {
 	if !strings.Contains(missions, "chief.get_status.response") || strings.Contains(missions, "Permission denied") {
 		t.Fatalf("relay agent credential lost necessary Chief read permission: %s", missions)
 	}
+	assertAgentCredentialProviderAccess(t, agentCredentialRPCTransport{
+		send: func(t *testing.T, requestID, method string, params map[string]any) {
+			t.Helper()
+			writeEncrypted(t, conn, shared, agentCredentialRPCFrameWithParams(requestID, method, params))
+		},
+		read: func(t *testing.T, wantType, wantStatus string) map[string]any {
+			t.Helper()
+			return readEncryptedUntilSessionType(t, t.Context(), conn, shared, wantType, wantStatus)
+		},
+	})
 	cleanup()
 	waitForCondition(t, 3*time.Second, func() bool {
 		srv.mu.Lock()

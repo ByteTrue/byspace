@@ -295,6 +295,7 @@ const baseTimelineInput: ProcessTimelineResponseInput = {
   hasActiveInitDeferred: false,
   initRequestDirection: "tail",
   sendingOptimisticMessageIds: [],
+  displayOnlyPaintedTimeline: false,
 };
 
 const baseStreamInput: ProcessAgentStreamEventInput = {
@@ -828,6 +829,60 @@ describe("processTimelineResponse", () => {
         preTokens: 1200,
       }),
     ]);
+  });
+
+  it("replaces a painted cached timeline on a non-initializing tail refresh", () => {
+    const result = processTimelineResponse({
+      ...baseTimelineInput,
+      currentTail: [makeAssistantItem("stale painted", "stale-painted")],
+      currentCursor: undefined,
+      isInitializing: false,
+      hasActiveInitDeferred: false,
+      displayOnlyPaintedTimeline: true,
+      payload: {
+        ...baseTimelineInput.payload,
+        direction: "tail",
+        startCursor: { seq: 200 },
+        endCursor: { seq: 240 },
+        hasOlder: true,
+        hasNewer: false,
+        entries: [
+          makeTimelineEntry(200, "latest user", "user_message"),
+          makeTimelineEntry(240, "latest reply", "assistant_message"),
+        ],
+      },
+    });
+
+    expect(result.commit).toBe("apply");
+    expect(getAssistantTexts(result.tail)).toEqual(["latest reply"]);
+    expect(getUserTexts(result.tail)).toEqual(["latest user"]);
+    expect(result.cursor).toEqual({ epoch: "epoch-1", startSeq: 200, endSeq: 240 });
+  });
+
+  it("keeps an unresolved local submission while replacing a painted cache", () => {
+    const local = makeSubmittedUserMessage("local prompt", "client-local");
+    const result = processTimelineResponse({
+      ...baseTimelineInput,
+      currentTail: [makeAssistantItem("stale painted", "stale-painted"), local],
+      currentCursor: undefined,
+      displayOnlyPaintedTimeline: true,
+      payload: {
+        ...baseTimelineInput.payload,
+        direction: "tail",
+        startCursor: { seq: 200 },
+        endCursor: { seq: 240 },
+        hasOlder: true,
+        hasNewer: false,
+        entries: [
+          makeTimelineEntry(200, "latest user", "user_message"),
+          makeTimelineEntry(240, "latest reply", "assistant_message"),
+        ],
+      },
+    });
+
+    expect(getAssistantTexts(result.tail)).toEqual(["latest reply"]);
+    expect(getUserTexts(result.tail)).toEqual(["local prompt", "latest user"]);
+    expect(result.tail).toContain(local);
   });
 
   it("replaces a painted replica with an empty authoritative timeline", () => {

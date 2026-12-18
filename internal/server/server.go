@@ -1668,26 +1668,17 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 			// cwd scopes the probe: a project can carry repo-local provider config, so the same
 			// provider exposes different models in different checkouts.
 			Cwd string `json:"cwd"`
-			// DraftConfig describes a provider the user is configuring but has not saved. Its
-			// features must come from the draft, not from a saved entry that does not exist yet —
-			// otherwise the "add provider" form shows the wrong toggles and then changes them
-			// after saving.
-			DraftConfig map[string]any `json:"draftConfig"`
 		}
 		_ = json.Unmarshal(raw, &req)
 		prov := strings.TrimSpace(req.Provider)
 		if prov == "" {
-			if draftProvider, ok := req.DraftConfig["provider"].(string); ok && strings.TrimSpace(draftProvider) != "" {
-				prov = strings.TrimSpace(draftProvider)
-			} else {
-				prov = "pi"
-			}
+			prov = "pi"
 		}
 		now := time.Now().UTC().Format(time.RFC3339Nano)
-		// The draft wins over the saved entry: the "add provider" form loads models for a provider that is
-		// not in config yet, and while editing one the models list must match what is on screen.
-		providerCfg := mergeProviderConfig(s.providerConfigFor(prov), req.DraftConfig)
-		models := s.providerModels(ctx, prov, req.Cwd, providerCfg)
+		// Only saved provider configuration may choose launches or commands. The wire schema has no
+		// draft field here; accepting one let workspace.read callers spawn arbitrary commands while
+		// probing a draft provider.
+		models := s.providerModels(ctx, prov, req.Cwd, s.providerConfigFor(prov))
 		_ = sendSessionMsg(ctx, sink, "list_provider_models_response", map[string]any{
 			"requestId": base.RequestID,
 			"provider":  prov,

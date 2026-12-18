@@ -25,6 +25,59 @@ func TestSemanticPermissions(t *testing.T) {
 	}
 }
 
+func TestProviderCatalogReadableWithWorkspaceRead(t *testing.T) {
+	workspace := New([]string{"workspace.read"})
+	daemon := New([]string{"daemon.read"})
+	for _, messageType := range []string{
+		"list_available_providers_request",
+		"list_provider_models_request",
+	} {
+		if !workspace.AllowsInbound(messageType) || !daemon.AllowsInbound(messageType) {
+			t.Errorf("workspace.read and daemon.read should allow %s", messageType)
+		}
+	}
+	for _, messageType := range []string{
+		"list_available_providers_response",
+		"list_provider_models_response",
+	} {
+		if !workspace.AllowsOutbound(messageType) || !daemon.AllowsOutbound(messageType) {
+			t.Errorf("workspace.read and daemon.read should allow %s", messageType)
+		}
+	}
+	for _, messageType := range []string{
+		"get_daemon_config_request",
+		"daemon.update.get_state.request",
+		"daemon.get_status.request",
+		"diagnostics.request",
+		"get_providers_snapshot_request",
+		"list_provider_modes_request",
+		"list_provider_features_request",
+	} {
+		if workspace.AllowsInbound(messageType) {
+			t.Errorf("workspace.read must not allow %s", messageType)
+		}
+		if !daemon.AllowsInbound(messageType) {
+			t.Errorf("daemon.read should still allow %s", messageType)
+		}
+	}
+	for _, messageType := range []string{
+		"get_daemon_config_response",
+		"daemon.update.get_state.response",
+		"daemon.get_status.response",
+		"diagnostics.response",
+		"get_providers_snapshot_response",
+		"list_provider_modes_response",
+		"list_provider_features_response",
+	} {
+		if workspace.AllowsOutbound(messageType) {
+			t.Errorf("workspace.read must not allow %s", messageType)
+		}
+		if !daemon.AllowsOutbound(messageType) {
+			t.Errorf("daemon.read should still allow %s", messageType)
+		}
+	}
+}
+
 func TestAgentProfileDiscoveryRequiresLaunchOrConfigAccess(t *testing.T) {
 	for _, tc := range []struct {
 		permission string

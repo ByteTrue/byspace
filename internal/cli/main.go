@@ -1533,9 +1533,15 @@ func waitSessionResp(ctx context.Context, ws *websocket.Conn, wantType, wantStat
 		if err := json.Unmarshal(data, &env); err != nil || env.Type != "session" {
 			continue
 		}
-		if env.Message.Type == "status" && env.Message.Payload["status"] == "agent_create_failed" {
-			errMsg, _ := env.Message.Payload["error"].(string)
-			return nil, errors.New(errMsg)
+		if env.Message.Type == "status" {
+			status, _ := env.Message.Payload["status"].(string)
+			if status == "agent_create_failed" || status == "error" {
+				errMsg, _ := env.Message.Payload["error"].(string)
+				if strings.TrimSpace(errMsg) == "" {
+					errMsg = "the daemon reported an error"
+				}
+				return nil, errors.New(errMsg)
+			}
 		}
 		// A request the daemon refused answers with rpc_error instead of its response type. Waiting
 		// for the response type then ran into the timeout and reported that instead of the reason.

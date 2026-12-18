@@ -364,6 +364,76 @@ func TestDaemonStatusShowsTheUpdateStateAndPreferences(t *testing.T) {
 	}
 }
 
+// A principal that cannot read update state still gets its daemon status sections; the update
+// section says why it is unavailable instead of waiting out a timeout.
+func TestReportUpdateStatusDegradesWhenDenied(t *testing.T) {
+	mock := startDeniedPermissionMockChiefDaemon(t)
+	t.Setenv("BYSPACE_HOME", t.TempDir())
+	var out bytes.Buffer
+	reportUpdateStatus(&out, mock.addr)
+	text := out.String()
+	if !strings.Contains(text, "update: unavailable") || !strings.Contains(text, "Permission denied for daemon.update.get_state.request") {
+		t.Fatalf("reportUpdateStatus output = %q, want unavailable with the permission denial", text)
+	}
+}
+
+// A full daemon status with an agent credential reports the allowed sections and explains the
+// denied update read instead of timing out.
+func TestDaemonStatusFromAgentCredentialDegradesWithoutUpdateState(t *testing.T) {
+	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "1")
+	t.Setenv("BYSPACE_HOST", "")
+	homeDir := daemonHome(t)
+	t.Setenv("BYSPACE_HOME", homeDir)
+	agentID := "agt_status_denied"
+	credential := "agent-status-test-credential"
+	if err := store.New(homeDir).UpsertAgent(store.AgentRecord{ID: agentID, Cwd: t.TempDir(), Provider: "mock"}); err != nil {
+		t.Fatal(err)
+	}
+	credentialDir := filepath.Join(homeDir, "agent-credentials")
+	if err := os.MkdirAll(credentialDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	credentialFile := filepath.Join(credentialDir, fmt.Sprintf("%x.json", sha256.Sum256([]byte(agentID))))
+	raw, err := json.Marshal(map[string]string{"agentId": agentID, "credential": credential})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(credentialFile, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	srv, err := server.New(server.Options{HomeDir: homeDir, Version: "0.37.0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = srv.Close() })
+	host := httptest.NewServer(srv)
+	t.Cleanup(host.Close)
+	addr := strings.TrimPrefix(host.URL, "http://")
+	if err := daemon.WritePIDLock(homeDir, daemon.PIDLockInfo{PID: os.Getpid(), Listen: &addr}); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BYSPACE_AGENT_ID", agentID)
+	t.Setenv("BYSPACE_AGENT_CREDENTIAL", credential)
+
+	var out, errOut bytes.Buffer
+	if code := Main("0.37.0", []string{"daemon", "status"}, &out, &errOut); code != 0 {
+		t.Fatalf("daemon status failed (code %d): %s", code, errOut.String())
+	}
+	text := out.String()
+	if !strings.Contains(text, "running  addr="+addr) {
+		t.Fatalf("daemon status missing running line: %q", text)
+	}
+	if !strings.Contains(text, "update: unavailable (Permission denied for daemon.update.get_state.request)") {
+		t.Fatalf("daemon status did not surface the denied update read: %q", text)
+	}
+	if strings.Contains(text, "context deadline exceeded") {
+		t.Fatalf("daemon status waited for a timeout instead of reporting denial: %q", text)
+	}
+	if !strings.Contains(text, "providers:") || !strings.Contains(text, "relay") {
+		t.Fatalf("daemon status omitted allowed sections: %q", text)
+	}
+}
+
 // An installed update that waits for an idle moment is what the status section is for: it says why
 // the daemon still reports the old version.
 func TestDaemonStatusShowsAnInstalledUpdateWaitingForAnIdleMoment(t *testing.T) {

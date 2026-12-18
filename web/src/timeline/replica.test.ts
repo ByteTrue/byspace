@@ -30,6 +30,17 @@ function item(id: string, text: string, seq: number): StreamItem {
   };
 }
 
+function userItem(id: string, text: string, seq: number, optimisticMessageId?: string): StreamItem {
+  return {
+    kind: "user_message",
+    id,
+    text,
+    timestamp: new Date("2026-08-26T10:00:00.000Z"),
+    timelineCursor: { epoch: "epoch-1", seq },
+    ...(optimisticMessageId ? { optimisticMessageId } : {}),
+  };
+}
+
 function cachedTimeline(): CachedTimeline {
   return {
     agentId: AGENT_ID,
@@ -228,6 +239,148 @@ describe("viewed timeline persistence", () => {
       ...(session?.agentStreamTail.get(AGENT_ID) ?? []),
       ...(session?.agentStreamHead.get(AGENT_ID) ?? []),
     ]).toMatchObject([{ kind: "assistant_message", text: complete }]);
+    owner.dispose();
+  });
+
+  it("replaces a painted range-less cache on an authoritative tail refresh and commits coverage", async () => {
+    useSessionStore.getState().initializeSession(SERVER_ID, null);
+    const commits: CachedTimeline[] = [];
+    const stale: CachedTimeline = {
+      agentId: AGENT_ID,
+      items: [
+        item("stale-assistant", "stale assistant", 4),
+        userItem("canonical-user", "latest prompt", 5, "fb9e8f8b"),
+        item("canonical-reply", "latest reply", 6),
+        userItem("duplicate-local", "latest prompt", 9, "msg_local"),
+      ],
+      range: null,
+      hasOlder: false,
+    };
+    const owner = createOwner({
+      readTimeline: async () => stale,
+      commitTimeline: (_serverId, _agentId, timeline) => commits.push(timeline),
+    });
+    owner.replaceVisibleAgentIds("test", [AGENT_ID]);
+    await expect
+      .poll(() =>
+        selectAgentTimelineState(useSessionStore.getState().sessions[SERVER_ID], AGENT_ID),
+      )
+      .toMatchObject({ status: "painted" });
+
+    owner.applyTimelineResponse({
+      requestId: "tail-after-painted",
+      agentId: AGENT_ID,
+      agent: null,
+      direction: "tail",
+      projection: "projected",
+      reset: false,
+      epoch: "epoch-1",
+      window: { minSeq: 1, maxSeq: 6, nextSeq: 7 },
+      startCursor: { epoch: "epoch-1", seq: 5 },
+      endCursor: { epoch: "epoch-1", seq: 6 },
+      entries: [
+        {
+          provider: "mock",
+          item: { type: "user_message", text: "latest prompt", messageId: "fb9e8f8b" },
+          timestamp: "2026-08-26T10:00:00.000Z",
+          seqStart: 5,
+          seqEnd: 5,
+          sourceSeqRanges: [{ startSeq: 5, endSeq: 5 }],
+          collapsed: [],
+        },
+        {
+          provider: "mock",
+          item: { type: "assistant_message", text: "latest reply", messageId: "canonical-reply" },
+          timestamp: "2026-08-26T10:00:01.000Z",
+          seqStart: 6,
+          seqEnd: 6,
+          sourceSeqRanges: [{ startSeq: 6, endSeq: 6 }],
+          collapsed: [],
+        },
+      ],
+      hasNewer: false,
+      hasOlder: true,
+      staleCursor: false,
+      gap: false,
+      error: null,
+    });
+
+    const timeline = selectAgentTimelineState(
+      useSessionStore.getState().sessions[SERVER_ID],
+      AGENT_ID,
+    );
+    expect(timeline).toMatchObject({
+      status: "synced",
+      range: { epoch: "epoch-1", startSeq: 5, endSeq: 6 },
+      older: "available",
+    });
+    const items = timeline.status === "cold" ? [] : timeline.items;
+    expect(items.map((entry) => ("text" in entry ? entry.text : entry.kind))).toEqual([
+      "latest prompt",
+      "latest reply",
+    ]);
+    expect(commits.at(-1)?.range).toEqual({ epoch: "epoch-1", startSeq: 5, endSeq: 6 });
+    expect(
+      commits.at(-1)?.items.map((entry) => ("text" in entry ? entry.text : entry.kind)),
+    ).toEqual(["latest prompt", "latest reply"]);
+    owner.dispose();
+  });
+
+  it("keeps cached rows when a painted timeline with a resume cursor catches up", async () => {
+    useSessionStore.getState().initializeSession(SERVER_ID, null);
+    const owner = createOwner({
+      readTimeline: async () => cachedTimeline(),
+      commitTimeline: () => undefined,
+    });
+    owner.replaceVisibleAgentIds("test", [AGENT_ID]);
+    await expect
+      .poll(() =>
+        selectAgentTimelineState(useSessionStore.getState().sessions[SERVER_ID], AGENT_ID),
+      )
+      .toMatchObject({ status: "painted", items: cachedTimeline().items });
+
+    owner.applyTimelineResponse({
+      requestId: "tail-cached-cursor",
+      agentId: AGENT_ID,
+      agent: null,
+      direction: "tail",
+      projection: "projected",
+      reset: false,
+      epoch: "epoch-1",
+      window: { minSeq: 1, maxSeq: 5, nextSeq: 6 },
+      startCursor: { epoch: "epoch-1", seq: 5 },
+      endCursor: { epoch: "epoch-1", seq: 5 },
+      entries: [
+        {
+          provider: "mock",
+          item: { type: "assistant_message", text: "new reply", messageId: "new-reply" },
+          timestamp: "2026-08-26T10:00:02.000Z",
+          seqStart: 5,
+          seqEnd: 5,
+          sourceSeqRanges: [{ startSeq: 5, endSeq: 5 }],
+          collapsed: [],
+        },
+      ],
+      hasNewer: false,
+      hasOlder: true,
+      staleCursor: false,
+      gap: false,
+      error: null,
+    });
+
+    const timeline = selectAgentTimelineState(
+      useSessionStore.getState().sessions[SERVER_ID],
+      AGENT_ID,
+    );
+    expect(timeline).toMatchObject({
+      status: "synced",
+      range: { epoch: "epoch-1", startSeq: 1, endSeq: 5 },
+    });
+    const items = timeline.status === "cold" ? [] : timeline.items;
+    expect(items.map((entry) => ("text" in entry ? entry.text : entry.kind))).toEqual([
+      "cached",
+      "new reply",
+    ]);
     owner.dispose();
   });
 

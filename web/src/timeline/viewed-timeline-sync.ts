@@ -275,6 +275,7 @@ function applyAuthoritativeTimelineResponse(input: {
   const activeInitDeferred = getInitDeferred(initKey);
   const currentCursor =
     timeline.status === "synced" ? (timeline.range ?? undefined) : input.cachedCursor;
+  const displayOnlyPaintedTimeline = timeline.status === "painted" && currentCursor === undefined;
   const result = processTimelineResponse({
     payload,
     currentTail: timeline.status === "cold" ? [] : timeline.items,
@@ -286,6 +287,7 @@ function applyAuthoritativeTimelineResponse(input: {
     sendingOptimisticMessageIds: getSendingOptimisticMessageIds(
       session?.messageSubmissions.get(agentId),
     ),
+    displayOnlyPaintedTimeline,
   });
 
   if (result.error) {
