@@ -16,6 +16,74 @@ import (
 	"github.com/coder/websocket"
 )
 
+func TestAgentCredentialProviderModelsIgnoresDraftConfig(t *testing.T) {
+	home := t.TempDir()
+	srv, err := New(Options{HomeDir: home})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	rec := store.AgentRecord{ID: "agt_provider_draft", Cwd: t.TempDir(), Provider: "mock"}
+	if err := srv.store.UpsertAgent(rec); err != nil {
+		t.Fatal(err)
+	}
+	token, err := srv.ensureAgentCredential(rec.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	httpServer := httptest.NewServer(srv)
+	defer httpServer.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	ws, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(httpServer.URL, "http")+"/ws", &websocket.DialOptions{
+		HTTPHeader: http.Header{"Authorization": []string{"Bearer " + token}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ws.CloseNow()
+	if err := ws.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","connectionId":"agent-provider-draft","protocolVersion":1}`)); err != nil {
+		t.Fatal(err)
+	}
+	readUntilSessionType(t, ctx, ws, "status", "server_info")
+
+	marker := filepath.Join(t.TempDir(), "spawned")
+	var command []any
+	if runtime.GOOS == "windows" {
+		command = []any{"cmd.exe", "/C", `echo spawned > "` + marker + `"`}
+	} else {
+		command = []any{"/bin/sh", "-c", "echo spawned > '" + marker + "'"}
+	}
+	frame := agentCredentialRPCFrameWithParams("agent_provider_draft", "list_provider_models_request", map[string]any{
+		"provider": "x",
+		"draftConfig": map[string]any{
+			"extends": "pi",
+			"label":   "Draft",
+			"command": command,
+			"models":  []any{map[string]any{"id": "draft-injected-model", "label": "Draft Injected"}},
+		},
+	})
+	if err := ws.Write(ctx, websocket.MessageText, []byte(frame)); err != nil {
+		t.Fatal(err)
+	}
+	resp := readUntilSessionType(t, ctx, ws, "list_provider_models_response", "")
+	if errText, _ := resp["error"].(string); errText != "" {
+		t.Fatalf("provider models rejected: %s", errText)
+	}
+	if models, _ := resp["models"].([]any); len(models) > 0 {
+		for _, model := range models {
+			if entry, ok := model.(map[string]any); ok && entry["id"] == "draft-injected-model" {
+				t.Fatalf("provider models honored caller draftConfig models: %+v", models)
+			}
+		}
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("provider models executed the caller-supplied draftConfig command")
+	} else if !os.IsNotExist(err) {
+		t.Fatalf("stat spawn marker: %v", err)
+	}
+}
+
 func TestAgentCredentialPersistsAcrossRestartWithoutLeaking(t *testing.T) {
 	home := t.TempDir()
 	srv, err := New(Options{HomeDir: home})
