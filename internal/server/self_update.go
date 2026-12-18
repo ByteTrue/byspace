@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ByteTrue/byspace/internal/home"
 	"github.com/ByteTrue/byspace/internal/selfupdate"
 )
 
@@ -247,6 +248,9 @@ type UpdateRun struct {
 // afterwards: nothing here asks the process owner for a restart.
 func (c *UpdateCore) Run(ctx context.Context, run UpdateRun) UpdateOutcome {
 	install, progress := run.Install, run.Progress
+	if install && home.DevMode() {
+		return UpdateOutcome{Refusal: UpdateRefusalNotReleaseBuild}
+	}
 	c.mu.Lock()
 	if c.busy {
 		c.mu.Unlock()

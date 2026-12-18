@@ -38,6 +38,7 @@ function withDevHomeEnv(overrides, run) {
     "BYSPACE_DEV_ROOT",
     "BYSPACE_DEV_MANAGED_HOME",
     "BYSPACE_DEV_SEED_HOME",
+    "BYSPACE_DEV_MODE",
     "BYSPACE_SERVICE_DAEMON_PORT",
   ];
   const previous = new Map(keys.map((key) => [key, process.env[key]]));
@@ -72,7 +73,11 @@ test("configureDevBySpaceHome gives a workspace service a home inside its own ch
         BYSPACE_SERVICE_DAEMON_PORT: "57001",
         BYSPACE_LISTEN: "0.0.0.0:57001",
       },
-      () => configureDevBySpaceHome(),
+      () => {
+        const home = configureDevBySpaceHome();
+        assert.equal(process.env.BYSPACE_DEV_MODE, "1");
+        return home;
+      },
     );
 
     assert.equal(resolvedHome, join(checkoutRoot, ".dev/byspace-home"));

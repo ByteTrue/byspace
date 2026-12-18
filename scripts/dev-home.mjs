@@ -129,6 +129,7 @@ export function isWorkspaceServiceProcess() {
 }
 
 export function configureDevBySpaceHome() {
+  process.env.BYSPACE_DEV_MODE = process.env.BYSPACE_DEV_MODE || "1";
   const seedHome = process.env.BYSPACE_DEV_SEED_HOME;
   const managedHome = process.env.BYSPACE_DEV_MANAGED_HOME === "1";
 

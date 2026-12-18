@@ -79,6 +79,22 @@ func userHome(t *testing.T) string {
 
 // Registering a home makes the machine start the running executable for that home at login. The
 // entry names no subcommand, because running the executable is the daemon.
+func TestRegisterRefusesDevelopmentMode(t *testing.T) {
+	t.Setenv("BYSPACE_DEV_MODE", "1")
+	store := newMemoryLoginStore()
+	registrar := Registrar{
+		Store:      store,
+		Executable: func() (string, error) { return filepath.Join("opt", "byspace", "byspace"), nil },
+	}
+	err := registrar.Register(t.TempDir())
+	if err == nil || !strings.Contains(err.Error(), "development") {
+		t.Fatalf("Register in development mode = %v, want development-mode refusal", err)
+	}
+	if entries := store.snapshot(); len(entries) != 0 {
+		t.Fatalf("development mode created a login entry: %v", entries)
+	}
+}
+
 func TestRegisteringAHomeStartsTheRunningExecutableAtLogin(t *testing.T) {
 	home := filepath.Join(userHome(t), ".byspace")
 	store := newMemoryLoginStore()

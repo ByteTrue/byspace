@@ -93,6 +93,44 @@ func TestDaemonConfigWritesLifecycleSettingsAndAppliesStartAtLogin(t *testing.T)
 
 // A lifecycle setting that is not one the daemon understands is reported next to the edit that
 // caused it, and neither the configuration nor the machine changes.
+func TestDevelopmentModeDisablesMachineLifecycleAutomation(t *testing.T) {
+	t.Setenv("BYSPACE_DEV_MODE", "1")
+	if ResolveStartAtLogin(true) || ResolveStartAtLogin(nil) {
+		t.Fatal("development mode resolved start-at-login as enabled")
+	}
+	prefs := ResolveUpdatePreferences(map[string]any{
+		"autoCheck": true, "autoDownload": true, "idleAutoRestart": true,
+	})
+	if prefs.AutoCheck || prefs.AutoDownload || prefs.IdleAutoRestart {
+		t.Fatalf("development update preferences = %+v, want all automatic actions off", prefs)
+	}
+
+	srv := newIsolatedTestServer(t, t.TempDir())
+	srv.Store().SaveDaemonConfig(map[string]any{
+		"startAtLogin": true,
+		"update":       map[string]any{"autoCheck": true, "autoDownload": true, "idleAutoRestart": true},
+	})
+	var applied []bool
+	srv.SetStartAtLoginApplier(func(enabled bool) error {
+		applied = append(applied, enabled)
+		return nil
+	})
+	if err := srv.ApplyStartAtLogin(); err != nil {
+		t.Fatal(err)
+	}
+	if len(applied) != 1 || applied[0] {
+		t.Fatalf("development mode applied start-at-login %v, want once with false", applied)
+	}
+	config := srv.loadDaemonConfigView()
+	if config["startAtLogin"] != false {
+		t.Fatalf("development config startAtLogin = %v, want false", config["startAtLogin"])
+	}
+	update, _ := config["update"].(map[string]any)
+	if update["autoCheck"] != false || update["autoDownload"] != false || update["idleAutoRestart"] != false {
+		t.Fatalf("development config update = %+v, want all automatic actions false", update)
+	}
+}
+
 func TestDaemonConfigRejectsAMalformedLifecycleSetting(t *testing.T) {
 	srv := newIsolatedTestServer(t, t.TempDir())
 	var mu sync.Mutex

@@ -32,7 +32,7 @@ npm run dev:app
 Root checkout dev is split across two terminals:
 
 - `npm run build:daemon` builds `./.dev/bin/byspace` (or `./.dev/bin/byspace.exe` on Windows) without requiring `make`.
-- `npm run dev:daemon` builds `./.dev/bin/byspace` and runs the daemon on `127.0.0.1:6778` in development mode, so development-only providers such as Mock Load Test are available.
+- `npm run dev:daemon` builds `./.dev/bin/byspace` and runs the daemon on `127.0.0.1:6778` in development mode, so development-only providers such as Mock Load Test are available. Dev helpers set `BYSPACE_DEV_MODE=1`, which disables login startup registration, automatic update checks/downloads and idle auto-restart in the dev daemon; background fetch also skips repositories without an `origin` remote.
 - `npm run dev:app` (or `npm run dev`) runs the web app (`web/`, Vite) on `http://localhost:8082` and connects to the dev daemon.
 
 The launcher passes the current Git branch as `BYSPACE_DEV_BUILD_LABEL`, which the app shows in the titlebar row. Production builds leave it unset and show no label.
