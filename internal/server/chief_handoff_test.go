@@ -353,3 +353,48 @@ func TestChiefHandoffSuppressesCompactionFromItsOwnSummary(t *testing.T) {
 		t.Fatalf("suppressed compaction scheduled a handoff: %q", summary)
 	}
 }
+
+func TestChiefHandoffLogFailureRollsBackRuntimeAndHandle(t *testing.T) {
+	f := newHandoffFixture(t)
+	f.bridge.archiveRunner = func(string) (string, error) { return chief.NothingCheckpoint, nil }
+	logPath := filepath.Join(f.bridge.workspaceDir(), "memory", "handoffs.jsonl")
+	if err := os.MkdirAll(logPath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.bridge.HandoffSession(context.Background(), chief.MainSessionKey, ""); err == nil || !strings.Contains(err.Error(), "write handoff log") {
+		t.Fatalf("handoff log failure error = %v", err)
+	}
+	updated, err := f.srv.store.GetAgent(f.rec.ID)
+	if err != nil || updated == nil || updated.Persistence == nil {
+		t.Fatalf("agent record unavailable: %+v %v", updated, err)
+	}
+	if stringifyHandle(updated.Persistence.NativeHandle) != f.oldSession.state.SessionFile {
+		t.Fatalf("handoff log failure left the stored handle changed: %+v", updated.Persistence)
+	}
+	f.srv.mu.Lock()
+	registered := f.srv.agents[f.rec.ID]
+	f.srv.mu.Unlock()
+	if registered == nil || registered.session == nil {
+		t.Fatal("handoff log failure did not restore an old runtime")
+	}
+	state, _ := registered.session.GetState(context.Background())
+	if state == nil || state.SessionFile != f.oldSession.state.SessionFile {
+		t.Fatalf("restored runtime is not the old session: %+v", state)
+	}
+}
+
+func TestChiefHandoffRejectsReusedSessionFileWithoutChangingStore(t *testing.T) {
+	f := newHandoffFixture(t)
+	f.bridge.archiveRunner = func(string) (string, error) { return chief.NothingCheckpoint, nil }
+	f.newPath = f.oldSession.state.SessionFile
+	if _, err := f.bridge.HandoffSession(context.Background(), chief.MainSessionKey, ""); err == nil || !strings.Contains(err.Error(), "distinct session file") {
+		t.Fatalf("reused session file error = %v", err)
+	}
+	updated, err := f.srv.store.GetAgent(f.rec.ID)
+	if err != nil || updated == nil || updated.Persistence == nil {
+		t.Fatalf("agent record unavailable: %+v %v", updated, err)
+	}
+	if stringifyHandle(updated.Persistence.NativeHandle) != f.oldSession.state.SessionFile {
+		t.Fatalf("reused session check changed the stored handle: %+v", updated.Persistence)
+	}
+}

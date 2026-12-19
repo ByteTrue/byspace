@@ -176,9 +176,6 @@ func runChiefSessionCmd(args []string, stdout io.Writer) error {
 		sub = strings.ToLower(strings.TrimSpace(args[0]))
 		args = args[1:]
 	}
-	if sub == "handoff" {
-		return runChiefHandoffCmd(args, stdout)
-	}
 	fs := flag.NewFlagSet("chief session", flag.ContinueOnError)
 	addr := fs.String("addr", "", "daemon address")
 	sessionKey := fs.String("session-key", "", "Chief platform session key")

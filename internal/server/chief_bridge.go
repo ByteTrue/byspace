@@ -736,22 +736,17 @@ func (b *chiefBridge) handleTelegramPaired(userID string, chatID int64, sessionK
 func (b *chiefBridge) OnAgentStreamItem(rec store.AgentRecord, item sdk.TimelineItem) {
 	b.noteActivity(rec.ID)
 	if compactionLostContext(item) {
-		handoffScheduled := false
+		// Keep the existing archive-on-compaction checkpoint even when a handoff is also scheduled:
+		// the checkpoint must exist if the rotation later fails or the daemon stops before it runs.
+		b.archiveCompactedAgent(rec)
 		if b.handoffEligible(rec) && !b.handoffIsSuppressed(rec.ID) {
 			if mp := b.loadedAgent(rec.ID); mp != nil {
 				if source, ok := mp.session.(interface{ LastCompactionSummary() string }); ok {
 					if summary := strings.TrimSpace(source.LastCompactionSummary()); summary != "" {
 						b.markPendingHandoff(rec.ID, summary)
-						handoffScheduled = true
 					}
 				}
 			}
-		}
-		// A scheduled handoff snapshots and archives the old transcript itself after rotation. If a
-		// compaction could not be handed off (non-Pi, ephemeral, or no summary), keep the existing
-		// archive-on-compaction behavior.
-		if !handoffScheduled {
-			b.archiveCompactedAgent(rec)
 		}
 	}
 	b.mu.Lock()

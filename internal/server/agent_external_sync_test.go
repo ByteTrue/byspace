@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -245,5 +246,53 @@ responded:
 	}
 	if prompted := (*sessions)[len(*sessions)-1].promptedTexts(); len(prompted) != 1 || prompted[0] != "next web question" {
 		t.Fatalf("new runtime prompts = %v", prompted)
+	}
+}
+
+func TestRefreshAgentRequestReloadsExternalPiSession(t *testing.T) {
+	cwd := t.TempDir()
+	sessionFile := filepath.Join(cwd, "session.jsonl")
+	writePiSessionRows(t, sessionFile, cwd, []string{"before", "before reply"})
+	srv, sessions := newExternalSyncServer(t)
+	defer srv.Close()
+	seedExternalAgent(t, srv, cwd, sessionFile)
+	writePiSessionRows(t, sessionFile, cwd, []string{"terminal only", "terminal reply"})
+
+	sink := &recordingSink{}
+	raw, _ := json.Marshal(map[string]any{"requestId": "refresh-ext", "agentId": "agt-ext"})
+	srv.handleAgentParityOps(context.Background(), sink, "refresh_agent_request", raw)
+	if len(sink.texts) == 0 {
+		t.Fatal("refresh produced no response")
+	}
+	payload := decodeSinkStatus(t, sink.texts[len(sink.texts)-1])
+	if payload["status"] != "agent_refreshed" || payload["timelineSize"] != float64(4) {
+		t.Fatalf("refresh response = %+v", payload)
+	}
+	if len(*sessions) != 2 {
+		t.Fatalf("refresh did not reload the runtime: %d sessions", len(*sessions))
+	}
+}
+
+func TestReloadPiRuntimeBlocksReplacementWhenCloseFails(t *testing.T) {
+	cwd := t.TempDir()
+	sessionFile := filepath.Join(cwd, "session.jsonl")
+	writePiSessionRows(t, sessionFile, cwd, []string{"before", "before reply"})
+	srv, sessions := newExternalSyncServer(t)
+	defer srv.Close()
+	seedExternalAgent(t, srv, cwd, sessionFile)
+	oldMP := srv.agents["agt-ext"]
+	oldSession := (*sessions)[0]
+	oldSession.mu.Lock()
+	oldSession.closeErr = errors.New("provider refused to close")
+	oldSession.mu.Unlock()
+
+	if _, err := srv.reloadPiRuntimeFromDisk(context.Background(), oldMP); err == nil {
+		t.Fatal("reload succeeded after close failure")
+	}
+	if len(*sessions) != 1 || srv.agents["agt-ext"] != oldMP {
+		t.Fatalf("close failure did not retain the old runtime: sessions=%d registered=%p old=%p", len(*sessions), srv.agents["agt-ext"], oldMP)
+	}
+	if oldMP.closing.Load() {
+		t.Fatal("retained runtime was left marked closing")
 	}
 }

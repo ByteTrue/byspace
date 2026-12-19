@@ -35,7 +35,7 @@ Usage:
   byspace chief memory <show|sync> [options]
   byspace chief skills [--all] [--session-key <key>]
   byspace chief commands [--session-key <key>]
-  byspace chief session <list|main|switch|archive|unarchive|handoff> [options]
+  byspace chief session <list|main|switch|archive|unarchive> [options]
 
 Cron subcommands:
   cron list                      list scheduled cron/reminder jobs

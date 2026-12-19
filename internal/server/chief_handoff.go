@@ -239,6 +239,9 @@ func (b *chiefBridge) handoffLoadedAgent(ctx context.Context, mp *managedPi, opt
 
 	s := b.srv
 	restoreOld := func() {
+		if err := s.store.UpsertAgent(rec); err != nil {
+			slog.Warn("chief: handoff rollback could not restore agent record", "agent", rec.ID, "err", err)
+		}
 		restored, restoreErr := s.startOrGetPiAgent(rec)
 		if restoreErr != nil {
 			slog.Warn("chief: handoff rollback failed", "agent", rec.ID, "err", restoreErr)
@@ -282,6 +285,23 @@ func (b *chiefBridge) handoffLoadedAgent(ctx context.Context, mp *managedPi, opt
 		discardNew(restarted)
 		return chiefHandoffResult{}, fmt.Errorf("inject handoff context: %w", err)
 	}
+	newState, err := restarted.session.GetState(ctx)
+	if err != nil {
+		discardNew(restarted)
+		return chiefHandoffResult{}, fmt.Errorf("read fresh session handle: %w", err)
+	}
+	newSessionID, newSessionFile := "", ""
+	if newState != nil {
+		newSessionID = strings.TrimSpace(newState.SessionID)
+		newSessionFile = strings.TrimSpace(newState.SessionFile)
+	}
+	if newSessionFile == "" {
+		newSessionFile = newSessionID
+	}
+	if newSessionFile == "" || (oldSessionFile != "" && newSessionFile == oldSessionFile) {
+		discardNew(restarted)
+		return chiefHandoffResult{}, errors.New("fresh Pi session did not report a distinct session file")
+	}
 	s.mu.Lock()
 	restarted.mutateRecord(func(r *store.AgentRecord) {
 		r.UpdatedAt = now
@@ -294,17 +314,17 @@ func (b *chiefBridge) handoffLoadedAgent(ctx context.Context, mp *managedPi, opt
 		return chiefHandoffResult{}, fmt.Errorf("save fresh session handle: %w", err)
 	}
 	updated := restarted.recordSnapshot()
-	newSessionID, newSessionFile := "", ""
 	if updated.Persistence != nil {
-		newSessionID = strings.TrimSpace(updated.Persistence.SessionID)
-		newSessionFile = strings.TrimSpace(stringifyHandle(updated.Persistence.NativeHandle))
-	}
-	if newSessionFile == "" {
-		newSessionFile = newSessionID
-	}
-	if newSessionFile == "" || (oldSessionFile != "" && newSessionFile == oldSessionFile) {
-		discardNew(restarted)
-		return chiefHandoffResult{}, errors.New("fresh Pi session did not report a distinct session file")
+		storedFile := strings.TrimSpace(stringifyHandle(updated.Persistence.NativeHandle))
+		if storedFile == "" {
+			storedFile = strings.TrimSpace(updated.Persistence.SessionID)
+		}
+		if storedFile != "" {
+			newSessionFile = storedFile
+		}
+		if id := strings.TrimSpace(updated.Persistence.SessionID); id != "" {
+			newSessionID = id
+		}
 	}
 
 	sessionKey := ""
@@ -314,7 +334,6 @@ func (b *chiefBridge) handoffLoadedAgent(ctx context.Context, mp *managedPi, opt
 	if sessionKey == "" {
 		sessionKey = chief.MainSessionKey
 	}
-	b.takePendingHandoff(rec.ID)
 	result := chiefHandoffResult{
 		AgentID:             rec.ID,
 		SessionKey:          sessionKey,
@@ -324,15 +343,20 @@ func (b *chiefBridge) handoffLoadedAgent(ctx context.Context, mp *managedPi, opt
 		NewSessionID:        newSessionID,
 		NewSessionFile:      newSessionFile,
 	}
-	if workspace := b.workspaceDir(); workspace != "" {
-		if logErr := b.appendHandoffLog(filepath.Join(workspace, "memory", "handoffs.jsonl"), chiefHandoffLogEntry{
-			Time:               now,
-			PreviousBytes:      oldBytes,
-			chiefHandoffResult: result,
-		}); logErr != nil {
-			slog.Warn("chief: handoff log write failed", "agent", rec.ID, "err", logErr)
-		}
+	workspace := b.workspaceDir()
+	if workspace == "" {
+		discardNew(restarted)
+		return chiefHandoffResult{}, errors.New("Chief workspace is unavailable for the handoff log")
 	}
+	if logErr := b.appendHandoffLog(filepath.Join(workspace, "memory", "handoffs.jsonl"), chiefHandoffLogEntry{
+		Time:               now,
+		PreviousBytes:      oldBytes,
+		chiefHandoffResult: result,
+	}); logErr != nil {
+		discardNew(restarted)
+		return chiefHandoffResult{}, fmt.Errorf("write handoff log: %w", logErr)
+	}
+	b.takePendingHandoff(rec.ID)
 	if opts.ArchiveCheckpoint && len(oldTranscript) > 0 {
 		transcript := append([]chief.TranscriptMessage(nil), oldTranscript...)
 		archiveRec := rec
@@ -382,7 +406,7 @@ func (b *chiefBridge) schedulePendingHandoff(rec store.AgentRecord) {
 	b.srv.startChiefEventTask(func() {
 		ctx, cancel := context.WithTimeout(b.srv.backgroundContext(), 5*time.Minute)
 		defer cancel()
-		if _, err := b.handoffAgent(ctx, rec.ID, chiefHandoffOptions{Trigger: handoffTriggerCompaction, Summary: summary, ArchiveCheckpoint: true}); err != nil {
+		if _, err := b.handoffAgent(ctx, rec.ID, chiefHandoffOptions{Trigger: handoffTriggerCompaction, Summary: summary}); err != nil {
 			slog.Warn("chief: automatic handoff failed", "agent", rec.ID, "err", err)
 			if errors.Is(err, errChiefHandoffBusy) || errors.Is(err, errChiefRuntimeChanged) {
 				b.markPendingHandoff(rec.ID, summary)
