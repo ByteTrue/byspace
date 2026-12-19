@@ -176,35 +176,36 @@ type Session struct {
 	reviewTurn              bool
 	reviewText              string
 	// turnError is the failure carried by the last assistant message of the running turn, if any.
-	turnError          string
-	requireStop        bool
-	abortRequested     bool
-	pendingPromptID    string
-	promptSawAgent     bool
-	modelInput         []string
-	activeCompactionID int
-	homeDir            string
-	timeline           []TimelineEntry
-	activeTextIdx      int
-	activeThinkIdx     int
-	activeThinkStart   time.Time
-	toolIndexByID      map[string]int
-	toolArgsByID       map[string]any
-	pendingPermissions map[string]map[string]any
-	subagents          map[string]SubagentDescriptor
-	subagentRunIDs     map[string]string
-	subagentActiveRuns map[string]string
-	backgroundTasks    []BackgroundTerminalTask
-	backgroundError    string
-	backgroundChecked  bool
-	backgroundStopMu   sync.Mutex
-	commandWaiters     map[string]chan commandResult
-	treeEntryCaptures  []piTreeEntryCapture
-	ready              bool
-	cleanup            func()
-	finishWaiters      []chan error
-	eventSubscribers   map[int]func(map[string]any)
-	nextSubID          int
+	turnError             string
+	requireStop           bool
+	abortRequested        bool
+	pendingPromptID       string
+	promptSawAgent        bool
+	modelInput            []string
+	activeCompactionID    int
+	lastCompactionSummary string
+	homeDir               string
+	timeline              []TimelineEntry
+	activeTextIdx         int
+	activeThinkIdx        int
+	activeThinkStart      time.Time
+	toolIndexByID         map[string]int
+	toolArgsByID          map[string]any
+	pendingPermissions    map[string]map[string]any
+	subagents             map[string]SubagentDescriptor
+	subagentRunIDs        map[string]string
+	subagentActiveRuns    map[string]string
+	backgroundTasks       []BackgroundTerminalTask
+	backgroundError       string
+	backgroundChecked     bool
+	backgroundStopMu      sync.Mutex
+	commandWaiters        map[string]chan commandResult
+	treeEntryCaptures     []piTreeEntryCapture
+	ready                 bool
+	cleanup               func()
+	finishWaiters         []chan error
+	eventSubscribers      map[int]func(map[string]any)
+	nextSubID             int
 	// frames holds streamed updates until they go out, merged as Node merged them; an update gets its
 	// seq when it goes out, so consecutive frames carry consecutive seqs (see sdk.StreamFrames).
 	frames *sdk.StreamFrames
@@ -605,6 +606,7 @@ func (s *Session) handleRawEvent(ev map[string]any) {
 			trigger = "manual"
 		}
 		if evType == "compaction_start" {
+			s.lastCompactionSummary = ""
 			idx := s.appendItemLocked(TimelineItem{Type: "compaction", Status: "loading", Trigger: trigger})
 			s.activeCompactionID = idx
 			extraEvents = append(extraEvents, map[string]any{"type": "byspace_stream_timeline", "seq": s.timeline[idx].SeqEnd, "turnId": s.activeTurnID, "item": s.timeline[idx].Item})
@@ -628,6 +630,13 @@ func (s *Session) handleRawEvent(ev map[string]any) {
 				s.timeline[idx].Item.CompactionReason = compactedReason
 			}
 			s.activeCompactionID = -1
+			if compactedReason != "" {
+				if result, ok := ev["result"].(map[string]any); ok {
+					if summary, _ := result["summary"].(string); strings.TrimSpace(summary) != "" {
+						s.lastCompactionSummary = strings.TrimSpace(summary)
+					}
+				}
+			}
 			extraEvents = append(extraEvents, map[string]any{"type": "byspace_stream_timeline", "seq": s.timeline[idx].SeqEnd, "turnId": s.activeTurnID, "item": s.timeline[idx].Item})
 			if message, _ := ev["errorMessage"].(string); message != "" {
 				errIdx := s.appendItemLocked(TimelineItem{Type: "assistant_message", Text: "[Error] Failed to compact context: " + message})
@@ -1222,13 +1231,39 @@ func (s *Session) completePromptWithoutAgent(turnID, turnToken string) {
 	})
 }
 
-// Compact asks Pi to compact the session without routing custom instructions through slash parsing.
-func (s *Session) Compact(ctx context.Context, instructions string) error {
+// LastCompactionSummary returns the summary Pi reported for the most recent successful
+// compaction in this session. The handoff path uses it when automatic compaction triggers rotation.
+func (s *Session) LastCompactionSummary() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.lastCompactionSummary
+}
+
+// CompactWithSummary asks Pi to compact the session and returns the summary Pi produced. It uses
+// Pi's own compaction prompt; custom instructions only steer that prompt, not replace it.
+func (s *Session) CompactWithSummary(ctx context.Context, instructions string) (string, error) {
 	cmd := map[string]any{"type": "compact"}
 	if instructions = strings.TrimSpace(instructions); instructions != "" {
 		cmd["customInstructions"] = instructions
 	}
-	_, err := s.proc.Request(ctx, cmd)
+	raw, err := s.proc.Request(ctx, cmd)
+	if err != nil {
+		return "", err
+	}
+	var result struct {
+		Summary string `json:"summary"`
+	}
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &result); err != nil {
+			return "", fmt.Errorf("decode compact response: %w", err)
+		}
+	}
+	return strings.TrimSpace(result.Summary), nil
+}
+
+// Compact asks Pi to compact the session without routing custom instructions through slash parsing.
+func (s *Session) Compact(ctx context.Context, instructions string) error {
+	_, err := s.CompactWithSummary(ctx, instructions)
 	return err
 }
 

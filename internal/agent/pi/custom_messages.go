@@ -11,8 +11,27 @@ import (
 
 // Notify records the already approved message in Pi's session without prompting the model.
 func (s *Session) Notify(ctx context.Context, text string) error {
+	return s.appendCustomMessage(ctx, customMessageRequest{Text: text, CustomType: "byspace-notification", Display: true})
+}
+
+// SeedContext appends hidden background context (for example a handoff summary) to Pi's session
+// without starting a turn and without showing a synthetic message in the timeline. Pi includes
+// custom messages in the model context for the next real user turn.
+func (s *Session) SeedContext(ctx context.Context, text string) error {
+	return s.appendCustomMessage(ctx, customMessageRequest{Text: text, CustomType: "byspace-handoff"})
+}
+
+type customMessageRequest struct {
+	Text       string
+	CustomType string
+	Display    bool
+}
+
+func (s *Session) appendCustomMessage(ctx context.Context, msg customMessageRequest) error {
 	id := fmt.Sprintf("notify_%d", time.Now().UnixNano())
-	payload, err := json.Marshal(map[string]string{"text": text, "requestId": id})
+	payload, err := json.Marshal(map[string]any{
+		"text": msg.Text, "requestId": id, "customType": msg.CustomType, "display": msg.Display,
+	})
 	if err != nil {
 		return err
 	}
@@ -25,7 +44,7 @@ func (s *Session) Notify(ctx context.Context, text string) error {
 	select {
 	case res := <-result:
 		if !res.ok {
-			return fmt.Errorf("pi notification: %s", res.err)
+			return fmt.Errorf("pi custom message: %s", res.err)
 		}
 		return nil
 	case <-ctx.Done():

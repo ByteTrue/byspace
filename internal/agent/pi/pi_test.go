@@ -823,6 +823,23 @@ func TestPiCompactionEndCarriesWhyTheProviderCompacted(t *testing.T) {
 	}
 }
 
+func TestPiCompactionEndCapturesSummaryForHandoff(t *testing.T) {
+	s, _ := newEventSession(t)
+	s.handleRawEvent(map[string]any{"type": "compaction_start", "reason": "threshold"})
+	s.handleRawEvent(map[string]any{
+		"type": "compaction_end", "reason": "threshold",
+		"result": map[string]any{"summary": "  the ledger uses Postgres  "},
+	})
+	if got := s.LastCompactionSummary(); got != "the ledger uses Postgres" {
+		t.Fatalf("captured summary = %q", got)
+	}
+	s.handleRawEvent(map[string]any{"type": "compaction_start", "reason": "overflow"})
+	s.handleRawEvent(map[string]any{"type": "compaction_end", "reason": "overflow", "aborted": true, "result": map[string]any{"summary": "ignored"}})
+	if got := s.LastCompactionSummary(); got != "" {
+		t.Fatalf("aborted compaction kept summary %q", got)
+	}
+}
+
 func TestListImportableSessionsExcludesSubagentsWhileKeepingForks(t *testing.T) {
 	tmp := t.TempDir()
 	agentDir := filepath.Join(tmp, "agent")

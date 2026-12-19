@@ -237,7 +237,7 @@ func runAgentImport(args []string, stdout io.Writer) error {
 		"providerHandleId": handle,
 		"cwd":              workCwd,
 	})
-	resp, err := waitSessionResp(ctx, ws, "status", "agent_created")
+	resp, err := waitSessionResp(ctx, ws, "status", "agent_resumed")
 	if err != nil {
 		return err
 	}

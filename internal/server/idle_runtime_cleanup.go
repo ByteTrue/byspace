@@ -141,12 +141,6 @@ func idleRuntimeStopProber(rec store.AgentRecord, sess providers.ManagedSession)
 	return prober
 }
 
-// recordIsPiBacked reports whether the record's provider is Pi, the provider that keeps its
-// transcript in a session file a read can parse.
-func recordIsPiBacked(rec store.AgentRecord) bool {
-	return rec.Provider == "" || rec.Provider == "pi"
-}
-
 // idleRuntimeEligible reports whether nothing is in flight on this runtime. A false answer vetoes
 // collection of the runtime and of every ancestor that is waiting on it.
 func (s *Server) idleRuntimeEligible(mp *managedPi) bool {
@@ -202,16 +196,24 @@ func (s *Server) idleRuntimeEligibleLocked(mp *managedPi) bool {
 // lifecycle mutation keeps replacing it.
 const idleAdmissionAttempts = 8
 
-// beginLifecycleMutation marks an agent as being replaced by an archive, a delete or a restart, and
-// returns the release. It first waits for a collection that is already closing this agent's runtime:
-// the two must never overlap, because a collection unregisters the runtime and closes it, and a
-// mutation that ran in between would close it a second time or resurrect a runtime that is on its
-// way out. While the count is non-zero the sweep vetoes the runtime.
+// beginLifecycleMutation marks an agent as being replaced by an archive, a delete, a restart, a
+// handoff or a reload, and returns the release. It waits for a collection and for another lifecycle
+// mutation that is already replacing this agent's runtime: the two must never overlap, because a
+// collection or mutation unregisters the runtime and closes it, and a replacement that ran in
+// between would close it a second time or resurrect a runtime that is on its way out. While the
+// count is non-zero the sweep vetoes the runtime and prompt admission waits on the lifecycle gate.
 func (s *Server) beginLifecycleMutation(agentID string) func() {
 	s.mu.Lock()
 	s.waitForIdleCollectionLocked(agentID)
+	s.waitForLifecycleGateLocked(agentID)
 	if s.lifecycleMutations == nil {
 		s.lifecycleMutations = make(map[string]int)
+	}
+	if s.lifecycleMutations[agentID] == 0 {
+		if s.lifecycleGates == nil {
+			s.lifecycleGates = make(map[string]chan struct{})
+		}
+		s.lifecycleGates[agentID] = make(chan struct{})
 	}
 	s.lifecycleMutations[agentID]++
 	s.mu.Unlock()
@@ -220,12 +222,19 @@ func (s *Server) beginLifecycleMutation(agentID string) func() {
 	return func() {
 		once.Do(func() {
 			s.mu.Lock()
-			if remaining := s.lifecycleMutations[agentID] - 1; remaining > 0 {
+			remaining := s.lifecycleMutations[agentID] - 1
+			if remaining > 0 {
 				s.lifecycleMutations[agentID] = remaining
-			} else {
-				delete(s.lifecycleMutations, agentID)
+				s.mu.Unlock()
+				return
 			}
+			delete(s.lifecycleMutations, agentID)
+			gate := s.lifecycleGates[agentID]
+			delete(s.lifecycleGates, agentID)
 			s.mu.Unlock()
+			if gate != nil {
+				close(gate)
+			}
 		})
 	}
 }
@@ -238,9 +247,10 @@ func (s *Server) holdPromptAdmission(mp *managedPi) bool {
 	if mp == nil {
 		return false
 	}
+	agentID := mp.recordSnapshot().ID
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.idleRestartCommitted {
+	if s.idleRestartCommitted || s.lifecycleMutations[agentID] > 0 {
 		return false
 	}
 	mp.admittedPrompts++
@@ -266,6 +276,27 @@ func (s *Server) idleGateLocked(agentID string) chan struct{} {
 		return nil
 	}
 	return s.idleGates[agentID]
+}
+
+func (s *Server) lifecycleGateLocked(agentID string) chan struct{} {
+	if s.lifecycleGates == nil {
+		return nil
+	}
+	return s.lifecycleGates[agentID]
+}
+
+// waitForLifecycleGateLocked blocks until the mutation replacing this agent's runtime has released
+// its gate, and returns with the server mutex held.
+func (s *Server) waitForLifecycleGateLocked(agentID string) {
+	for {
+		gate := s.lifecycleGateLocked(agentID)
+		if gate == nil {
+			return
+		}
+		s.mu.Unlock()
+		<-gate
+		s.mu.Lock()
+	}
 }
 
 // waitForIdleCollectionLocked blocks until a collection that is closing this agent's runtime has
@@ -315,6 +346,11 @@ func (s *Server) admitPrompt(agentID string) (*managedPi, error) {
 			return nil, errIdleRestartCommitted
 		}
 		if gate := s.idleGateLocked(agentID); gate != nil {
+			s.mu.Unlock()
+			<-gate
+			continue
+		}
+		if gate := s.lifecycleGateLocked(agentID); gate != nil {
 			s.mu.Unlock()
 			<-gate
 			continue

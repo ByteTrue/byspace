@@ -168,37 +168,77 @@ func (s *Server) importHandleOnlyRecord(provider, handle, requestedCwd string) (
 	}, nil
 }
 
-// providerSessionAlreadyImported reports whether an agent already owns this provider session.
-//
-// Importing the same session twice has to fail: the second agent would resume the same provider
-// history and both would stream interleaved turns into different transcripts.
-func (s *Server) providerSessionAlreadyImported(provider, handle string) bool {
+func providerSessionHandleMatches(rec store.AgentRecord, provider, handle string) bool {
+	if rec.Provider != provider || rec.Persistence == nil {
+		return false
+	}
 	wanted := strings.TrimSpace(handle)
 	if wanted == "" {
 		return false
 	}
-	if trimmed := strings.TrimSuffix(wanted, ".jsonl"); trimmed != wanted {
-		wanted = trimmed
-	}
-	agents, err := s.store.ListAgents()
-	if err != nil {
-		return false
-	}
-	for _, rec := range agents {
-		if rec.Provider != provider || rec.Persistence == nil {
+	wantedNormalized := normalizedProviderHandle(strings.TrimSuffix(wanted, ".jsonl"))
+	for _, candidate := range []string{rec.Persistence.SessionID, stringifyHandle(rec.Persistence.NativeHandle)} {
+		trimmed := strings.TrimSpace(candidate)
+		if trimmed == "" {
 			continue
 		}
-		for _, candidate := range []string{rec.Persistence.SessionID, stringifyHandle(rec.Persistence.NativeHandle)} {
-			trimmed := strings.TrimSpace(candidate)
-			if trimmed == "" {
-				continue
-			}
-			if trimmed == wanted || strings.TrimSuffix(trimmed, ".jsonl") == wanted {
-				return true
-			}
+		if trimmed == wanted || strings.TrimSuffix(trimmed, ".jsonl") == wanted {
+			return true
+		}
+		if wantedNormalized != "" && normalizedProviderHandle(strings.TrimSuffix(trimmed, ".jsonl")) == wantedNormalized {
+			return true
 		}
 	}
 	return false
+}
+
+// providerSessionRecords returns every agent record that owns this provider session.
+func (s *Server) providerSessionRecords(provider, handle string) ([]store.AgentRecord, error) {
+	agents, err := s.store.ListAgents()
+	if err != nil {
+		return nil, err
+	}
+	var matching []store.AgentRecord
+	for _, rec := range agents {
+		if providerSessionHandleMatches(rec, provider, handle) {
+			matching = append(matching, rec)
+		}
+	}
+	return matching, nil
+}
+
+// providerSessionAlreadyImported reports whether an active agent already owns this provider session.
+// An archived record is reopenable through the import path instead of counting as a duplicate.
+func (s *Server) providerSessionAlreadyImported(provider, handle string) bool {
+	records, err := s.providerSessionRecords(provider, handle)
+	if err != nil {
+		return false
+	}
+	for _, rec := range records {
+		if rec.ArchivedAt == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// archivedProviderSession returns the most recently updated archived owner of a provider session.
+func (s *Server) archivedProviderSession(provider, handle string) *store.AgentRecord {
+	records, err := s.providerSessionRecords(provider, handle)
+	if err != nil {
+		return nil
+	}
+	var newest *store.AgentRecord
+	for i := range records {
+		rec := &records[i]
+		if rec.ArchivedAt == nil {
+			continue
+		}
+		if newest == nil || rec.UpdatedAt > newest.UpdatedAt || (rec.UpdatedAt == newest.UpdatedAt && rec.ID > newest.ID) {
+			newest = rec
+		}
+	}
+	return newest
 }
 
 func stringifyHandle(value any) string {

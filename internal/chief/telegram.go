@@ -237,6 +237,7 @@ func coreBotCommands() []models.BotCommand {
 		{Command: "new", Description: "开启新的临时支线会话"},
 		{Command: "archive", Description: "批量归档旧会话"},
 		{Command: "compact", Description: "压缩当前会话上下文"},
+		{Command: "handoff", Description: "交接摘要并换代到全新会话"},
 		{Command: "reload", Description: "重载工作区上下文"},
 		{Command: "stop", Description: "停止当前正在生成的回复"},
 		{Command: "cron", Description: "查看与管理定时任务"},

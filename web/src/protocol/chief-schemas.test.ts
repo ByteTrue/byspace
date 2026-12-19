@@ -169,6 +169,12 @@ describe("chief protocol schemas & labels", () => {
         requestId: "req-trigger",
         action: "heartbeat",
       },
+      {
+        type: "chief.trigger.request",
+        requestId: "req-handoff",
+        action: "handoff",
+        instructions: "focus on decisions",
+      },
     ];
 
     for (const msg of requests) {
