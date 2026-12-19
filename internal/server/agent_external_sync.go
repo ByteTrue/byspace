@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
+	"github.com/ByteTrue/byspace/internal/store"
 )
 
 var (
@@ -102,6 +103,32 @@ func timelineExtends(previous, next []sdk.TimelineEntry) bool {
 	return true
 }
 
+func recordWithPiSessionState(rec store.AgentRecord, state *sdk.SessionState) store.AgentRecord {
+	if state == nil {
+		return rec
+	}
+	sessionFile := strings.TrimSpace(state.SessionFile)
+	sessionID := strings.TrimSpace(state.SessionID)
+	if sessionFile == "" && sessionID == "" {
+		return rec
+	}
+	if rec.Persistence == nil {
+		rec.Persistence = &store.AgentPersistenceHandle{Provider: "pi"}
+	}
+	if sessionFile != "" {
+		rec.Persistence.NativeHandle = sessionFile
+		if sessionID == "" {
+			sessionID = sessionFile
+		}
+	} else if strings.TrimSpace(stringifyHandle(rec.Persistence.NativeHandle)) == "" {
+		rec.Persistence.NativeHandle = sessionID
+	}
+	if sessionID != "" {
+		rec.Persistence.SessionID = sessionID
+	}
+	return rec
+}
+
 // reloadPiRuntimeFromDisk replaces a live Pi runtime with a fresh process that reads the current
 // session JSONL. The old runtime is deliberately not allowed to overwrite the transcript with its
 // stale in-memory leaf; the fresh provider process owns the session from here on.
@@ -143,6 +170,9 @@ func (s *Server) reloadPiRuntimeFromDisk(ctx context.Context, mp *managedPi) (*m
 			release()
 			return nil, fmt.Errorf("%w: stop the running turn before reloading this session", errPiRuntimeBusy)
 		}
+		// The runtime's own GetState is authoritative: a newly created session may report its
+		// file before the asynchronous persistence sync has written the handle to the store.
+		rec = recordWithPiSessionState(rec, state)
 		previous := mp.session.Timeline()
 		if err := s.detachAndCloseRuntime(rec.ID, mp); err != nil {
 			release()
@@ -156,6 +186,9 @@ func (s *Server) reloadPiRuntimeFromDisk(ctx context.Context, mp *managedPi) (*m
 		if err != nil {
 			release()
 			return nil, err
+		}
+		if err := s.syncPiPersistenceChecked(restarted); err != nil {
+			slog.Warn("pi external session reload could not persist its handle", "agent", rec.ID, "err", err)
 		}
 		if !timelineExtends(previous, restarted.session.Timeline()) {
 			s.broadcastSessionMsg("agent.timeline.replacement", map[string]any{

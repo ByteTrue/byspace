@@ -339,3 +339,11 @@ func TestPiRuntimeReloadBroadcastsReplacementForDivergedTimeline(t *testing.T) {
 		t.Fatalf("diverged reload did not broadcast replacement: %v", frames)
 	}
 }
+
+func TestRecordWithPiSessionStateFillsMissingPersistence(t *testing.T) {
+	rec := store.AgentRecord{ID: "agt-ext", Provider: "pi"}
+	updated := recordWithPiSessionState(rec, &sdk.SessionState{SessionID: "sess-1", SessionFile: "/tmp/session.jsonl"})
+	if updated.Persistence == nil || updated.Persistence.SessionID != "sess-1" || stringifyHandle(updated.Persistence.NativeHandle) != "/tmp/session.jsonl" {
+		t.Fatalf("persistence = %+v", updated.Persistence)
+	}
+}
