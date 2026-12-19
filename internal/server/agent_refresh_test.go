@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -61,6 +62,17 @@ func TestRefreshAgentRestartsLoadedProviderAndPreservesTimeline(t *testing.T) {
 	srv.mu.Lock()
 	before := srv.agents[agentID].session
 	srv.mu.Unlock()
+	// The fake Pi reports a session path but does not write JSONL itself. Provide the transcript
+	// an explicit refresh now reads from disk.
+	sessionPath := fakePi + ".jsonl"
+	sessionRows := strings.Join([]string{
+		`{"type":"session","version":3,"id":"sess_fake_1","cwd":` + string(mustJSONServer(t, tmp)) + `,"timestamp":"2026-12-19T00:00:00Z"}`,
+		`{"type":"message","id":"m1","parentId":null,"timestamp":"2026-12-19T00:00:01Z","message":{"role":"user","content":[{"type":"text","text":"remember this"}]}}`,
+		`{"type":"message","id":"m2","parentId":"m1","timestamp":"2026-12-19T00:00:02Z","message":{"role":"assistant","content":[{"type":"thinking","thinking":"Thinking in Pi..."},{"type":"text","text":"Pi reply from Go daemon!"}]}}`,
+	}, "\n") + "\n"
+	if err := os.WriteFile(sessionPath, []byte(sessionRows), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	writeRequest(map[string]any{"type": "refresh_agent_request", "requestId": "refresh", "agentId": agentID})
 	response := readUntilSessionType(t, ctx, ws, "status", "agent_refreshed")
 	if response["agentId"] != agentID || response["timelineSize"] != float64(3) {

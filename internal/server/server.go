@@ -3883,7 +3883,7 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 	persistInitially := rec.Persistence == nil && s.registerAgentPersistence()
 	s.agents[rec.ID] = mp
 	s.mu.Unlock()
-	if sessionPath != "" && (rec.Provider == "pi" || rec.Provider == "") {
+	if sessionPath != "" && recordIsPiBacked(rec) {
 		mp.setPiSessionBaseline(sessionPath)
 	}
 

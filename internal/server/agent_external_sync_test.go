@@ -175,11 +175,7 @@ func TestReloadPiRuntimeFromDiskDoesNotReseedStaleTimeline(t *testing.T) {
 	}
 	rows := reloaded.session.Timeline()
 	if len(rows) != 4 || rows[2].Item.Text != "terminal only" {
-		// Fixture seeding writes 2 rows via idleStubSession.SeedTimeline only when startOrGetPiAgent seeds;
-		// SeedTimeline keeps the stub timeline, so rows should be 4.
-		if len(rows) != 4 {
-			t.Fatalf("reloaded timeline rows = %d (%+v)", len(rows), rows)
-		}
+		t.Fatalf("reloaded timeline rows = %d (%+v), want 4 with terminal turn", len(rows), rows)
 	}
 }
 

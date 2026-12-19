@@ -20,33 +20,39 @@ import (
 
 const handoffRecentCharLimit = 24000
 
+type chiefHandoffTrigger string
+
+const (
+	handoffTriggerManual     chiefHandoffTrigger = "manual"
+	handoffTriggerCompaction chiefHandoffTrigger = "compaction"
+)
+
+var (
+	errChiefHandoffBusy    = errors.New("chief handoff busy")
+	errChiefRuntimeChanged = errors.New("chief runtime changed")
+)
+
 type chiefHandoffOptions struct {
-	Trigger           string
+	Trigger           chiefHandoffTrigger
 	Instructions      string
 	Summary           string
 	ArchiveCheckpoint bool
 }
 
 type chiefHandoffResult struct {
-	AgentID             string `json:"agentId"`
-	SessionKey          string `json:"sessionKey,omitempty"`
-	Trigger             string `json:"trigger"`
-	PreviousSessionID   string `json:"previousSessionId,omitempty"`
-	PreviousSessionFile string `json:"previousSessionFile,omitempty"`
-	NewSessionID        string `json:"newSessionId,omitempty"`
-	NewSessionFile      string `json:"newSessionFile,omitempty"`
+	AgentID             string              `json:"agentId"`
+	SessionKey          string              `json:"sessionKey,omitempty"`
+	Trigger             chiefHandoffTrigger `json:"trigger"`
+	PreviousSessionID   string              `json:"previousSessionId,omitempty"`
+	PreviousSessionFile string              `json:"previousSessionFile,omitempty"`
+	NewSessionID        string              `json:"newSessionId,omitempty"`
+	NewSessionFile      string              `json:"newSessionFile,omitempty"`
 }
 
 type chiefHandoffLogEntry struct {
-	Time                string `json:"time"`
-	AgentID             string `json:"agentId"`
-	SessionKey          string `json:"sessionKey,omitempty"`
-	Trigger             string `json:"trigger"`
-	PreviousSessionID   string `json:"previousSessionId,omitempty"`
-	PreviousSessionFile string `json:"previousSessionFile,omitempty"`
-	NewSessionID        string `json:"newSessionId,omitempty"`
-	NewSessionFile      string `json:"newSessionFile,omitempty"`
-	PreviousBytes       int64  `json:"previousBytes,omitempty"`
+	Time          string `json:"time"`
+	PreviousBytes int64  `json:"previousBytes,omitempty"`
+	chiefHandoffResult
 }
 
 func (b *chiefBridge) handoffEligible(rec store.AgentRecord) bool {
@@ -56,7 +62,7 @@ func (b *chiefBridge) handoffEligible(rec store.AgentRecord) bool {
 	if rec.Labels != nil && rec.Labels[agentlabels.ChiefEphemeralSessionLabel] == "true" {
 		return false
 	}
-	if rec.Provider != "" && rec.Provider != "pi" {
+	if !recordIsPiBacked(rec) {
 		return false
 	}
 	return b.isHomeAgent(rec)
@@ -121,7 +127,7 @@ func (b *chiefBridge) HandoffSession(ctx context.Context, sessionKey, instructio
 		return chiefHandoffResult{}, errors.New("handoff is only available for a Pi Chief Home session")
 	}
 	return b.handoffAgent(ctx, rec.ID, chiefHandoffOptions{
-		Trigger:           "manual",
+		Trigger:           handoffTriggerManual,
 		Instructions:      strings.TrimSpace(instructions),
 		ArchiveCheckpoint: true,
 	})
@@ -148,7 +154,7 @@ func (b *chiefBridge) handoffAgent(ctx context.Context, agentID string, opts chi
 		release()
 		return result, err
 	}
-	return chiefHandoffResult{}, errors.New("Chief session kept changing; try again")
+	return chiefHandoffResult{}, fmt.Errorf("%w: chief session kept changing; try again", errChiefRuntimeChanged)
 }
 
 func (b *chiefBridge) handoffLoadedAgent(ctx context.Context, mp *managedPi, opts chiefHandoffOptions) (chiefHandoffResult, error) {
@@ -157,30 +163,30 @@ func (b *chiefBridge) handoffLoadedAgent(ctx context.Context, mp *managedPi, opt
 		return chiefHandoffResult{}, errors.New("handoff is only available for a Pi Chief Home session")
 	}
 	if opts.Trigger == "" {
-		opts.Trigger = "manual"
+		opts.Trigger = handoffTriggerManual
 	}
 	b.srv.mu.Lock()
 	reviewing := mp.review != nil
 	admitted := mp.admittedPrompts
 	b.srv.mu.Unlock()
 	if reviewing {
-		return chiefHandoffResult{}, errors.New("Chief is reviewing worker results; try again after the review")
+		return chiefHandoffResult{}, fmt.Errorf("%w: Chief is reviewing worker results; try again after the review", errChiefHandoffBusy)
 	}
 	if admitted > 0 {
-		return chiefHandoffResult{}, errors.New("another turn or prompt is active; wait for it to finish before handoff")
+		return chiefHandoffResult{}, fmt.Errorf("%w: another turn or prompt is active; wait for it to finish before handoff", errChiefHandoffBusy)
 	}
 	state, err := mp.session.GetState(ctx)
 	if err != nil {
 		return chiefHandoffResult{}, err
 	}
 	if state != nil && state.IsCompacting {
-		return chiefHandoffResult{}, errors.New("compaction is still running; try handoff again after it finishes")
+		return chiefHandoffResult{}, fmt.Errorf("%w: compaction is still running; try handoff again after it finishes", errChiefHandoffBusy)
 	}
 	if state != nil && state.IsStreaming {
-		return chiefHandoffResult{}, errors.New("stop the running turn before handoff")
+		return chiefHandoffResult{}, fmt.Errorf("%w: stop the running turn before handoff", errChiefHandoffBusy)
 	}
 	if mp.session.Status() == "running" {
-		return chiefHandoffResult{}, errors.New("stop the running turn before handoff")
+		return chiefHandoffResult{}, fmt.Errorf("%w: stop the running turn before handoff", errChiefHandoffBusy)
 	}
 	previousTimeline := mp.session.Timeline()
 	if len(previousTimeline) == 0 {
@@ -238,20 +244,21 @@ func (b *chiefBridge) handoffLoadedAgent(ctx context.Context, mp *managedPi, opt
 			slog.Warn("chief: handoff rollback failed", "agent", rec.ID, "err", restoreErr)
 			return
 		}
-		if len(restored.session.Timeline()) == 0 && len(previousTimeline) > 0 {
-			restored.seedHistory(previousTimeline)
-		}
 		s.markPiSessionBaseline(restored)
 	}
-
-	s.mu.Lock()
-	if s.agents[rec.ID] != mp {
-		s.mu.Unlock()
-		return chiefHandoffResult{}, errors.New("Chief session changed during handoff; try again")
+	discardNew := func(restarted *managedPi) {
+		if closeErr := s.discardReplacementRuntime(rec.ID, restarted); closeErr != nil {
+			slog.Warn("chief: handoff rollback could not close fresh runtime", "agent", rec.ID, "err", closeErr)
+		}
+		restoreOld()
 	}
-	delete(s.agents, rec.ID)
-	s.mu.Unlock()
-	_ = mp.closeSession()
+
+	if err := s.detachAndCloseRuntime(rec.ID, mp); err != nil {
+		if errors.Is(err, errChiefRuntimeChanged) {
+			return chiefHandoffResult{}, fmt.Errorf("%w: Chief session changed during handoff; try again", errChiefRuntimeChanged)
+		}
+		return chiefHandoffResult{}, err
+	}
 
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	newRec := rec
@@ -268,23 +275,11 @@ func (b *chiefBridge) handoffLoadedAgent(ctx context.Context, mp *managedPi, opt
 		SeedContext(context.Context, string) error
 	})
 	if !ok {
-		_ = restarted.session.Close()
-		s.mu.Lock()
-		if s.agents[rec.ID] == restarted {
-			delete(s.agents, rec.ID)
-		}
-		s.mu.Unlock()
-		restoreOld()
+		discardNew(restarted)
 		return chiefHandoffResult{}, errors.New("provider cannot seed handoff context")
 	}
 	if err := seeder.SeedContext(ctx, handoffPrompt); err != nil {
-		_ = restarted.session.Close()
-		s.mu.Lock()
-		if s.agents[rec.ID] == restarted {
-			delete(s.agents, rec.ID)
-		}
-		s.mu.Unlock()
-		restoreOld()
+		discardNew(restarted)
 		return chiefHandoffResult{}, fmt.Errorf("inject handoff context: %w", err)
 	}
 	s.mu.Lock()
@@ -295,13 +290,7 @@ func (b *chiefBridge) handoffLoadedAgent(ctx context.Context, mp *managedPi, opt
 	})
 	s.mu.Unlock()
 	if err := s.syncPiPersistenceChecked(restarted); err != nil {
-		_ = restarted.session.Close()
-		s.mu.Lock()
-		if s.agents[rec.ID] == restarted {
-			delete(s.agents, rec.ID)
-		}
-		s.mu.Unlock()
-		restoreOld()
+		discardNew(restarted)
 		return chiefHandoffResult{}, fmt.Errorf("save fresh session handle: %w", err)
 	}
 	updated := restarted.recordSnapshot()
@@ -314,13 +303,7 @@ func (b *chiefBridge) handoffLoadedAgent(ctx context.Context, mp *managedPi, opt
 		newSessionFile = newSessionID
 	}
 	if newSessionFile == "" || (oldSessionFile != "" && newSessionFile == oldSessionFile) {
-		_ = restarted.session.Close()
-		s.mu.Lock()
-		if s.agents[rec.ID] == restarted {
-			delete(s.agents, rec.ID)
-		}
-		s.mu.Unlock()
-		restoreOld()
+		discardNew(restarted)
 		return chiefHandoffResult{}, errors.New("fresh Pi session did not report a distinct session file")
 	}
 
@@ -343,15 +326,9 @@ func (b *chiefBridge) handoffLoadedAgent(ctx context.Context, mp *managedPi, opt
 	}
 	if workspace := b.workspaceDir(); workspace != "" {
 		if logErr := b.appendHandoffLog(filepath.Join(workspace, "memory", "handoffs.jsonl"), chiefHandoffLogEntry{
-			Time:                now,
-			AgentID:             result.AgentID,
-			SessionKey:          result.SessionKey,
-			Trigger:             result.Trigger,
-			PreviousSessionID:   result.PreviousSessionID,
-			PreviousSessionFile: result.PreviousSessionFile,
-			NewSessionID:        result.NewSessionID,
-			NewSessionFile:      result.NewSessionFile,
-			PreviousBytes:       oldBytes,
+			Time:               now,
+			PreviousBytes:      oldBytes,
+			chiefHandoffResult: result,
 		}); logErr != nil {
 			slog.Warn("chief: handoff log write failed", "agent", rec.ID, "err", logErr)
 		}
@@ -405,9 +382,9 @@ func (b *chiefBridge) schedulePendingHandoff(rec store.AgentRecord) {
 	b.srv.startChiefEventTask(func() {
 		ctx, cancel := context.WithTimeout(b.srv.backgroundContext(), 5*time.Minute)
 		defer cancel()
-		if _, err := b.handoffAgent(ctx, rec.ID, chiefHandoffOptions{Trigger: "compaction", Summary: summary, ArchiveCheckpoint: true}); err != nil {
+		if _, err := b.handoffAgent(ctx, rec.ID, chiefHandoffOptions{Trigger: handoffTriggerCompaction, Summary: summary, ArchiveCheckpoint: true}); err != nil {
 			slog.Warn("chief: automatic handoff failed", "agent", rec.ID, "err", err)
-			if strings.Contains(err.Error(), "active") || strings.Contains(err.Error(), "review") || strings.Contains(err.Error(), "changed") || strings.Contains(err.Error(), "being replaced") || strings.Contains(err.Error(), "compaction is still running") {
+			if errors.Is(err, errChiefHandoffBusy) || errors.Is(err, errChiefRuntimeChanged) {
 				b.markPendingHandoff(rec.ID, summary)
 			}
 		}

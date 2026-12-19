@@ -3,12 +3,15 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"strings"
 
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
 )
+
+var errPiRuntimeBusy = errors.New("pi runtime busy")
 
 func (mp *managedPi) setPiSessionBaseline(path string) {
 	if mp == nil {
@@ -51,7 +54,7 @@ func (mp *managedPi) piSessionExternallyModified() bool {
 		return false
 	}
 	rec := mp.recordSnapshot()
-	if rec.Provider != "" && rec.Provider != "pi" {
+	if !recordIsPiBacked(rec) {
 		return false
 	}
 	mp.sessionBaselineMu.Lock()
@@ -122,7 +125,7 @@ func (s *Server) reloadPiRuntimeFromDisk(ctx context.Context, mp *managedPi) (*m
 		}
 		if admitted {
 			release()
-			return nil, errors.New("session has a prompt in progress")
+			return nil, fmt.Errorf("%w: session has a prompt in progress", errPiRuntimeBusy)
 		}
 		state, err := mp.session.GetState(ctx)
 		if err != nil {
@@ -131,30 +134,25 @@ func (s *Server) reloadPiRuntimeFromDisk(ctx context.Context, mp *managedPi) (*m
 		}
 		if state != nil && state.IsCompacting {
 			release()
-			return nil, errors.New("session is compacting")
+			return nil, fmt.Errorf("%w: session is compacting", errPiRuntimeBusy)
 		}
 		if state != nil && state.IsStreaming {
 			release()
-			return nil, errors.New("stop the running turn before reloading this session")
+			return nil, fmt.Errorf("%w: stop the running turn before reloading this session", errPiRuntimeBusy)
 		}
 		previous := mp.session.Timeline()
-		s.mu.Lock()
-		if s.agents[rec.ID] == mp {
-			delete(s.agents, rec.ID)
+		if err := s.detachAndCloseRuntime(rec.ID, mp); err != nil {
+			release()
+			if errors.Is(err, errChiefRuntimeChanged) {
+				continue
+			}
+			return nil, err
 		}
-		s.mu.Unlock()
-		_ = mp.closeSession()
 
 		restarted, err := s.startOrGetPiAgent(rec)
 		if err != nil {
 			release()
 			return nil, err
-		}
-		// Providers used in unit fixtures (and a freshly created session whose transcript is not on
-		// disk yet) can return no restored rows. Preserve what the user was already looking at rather
-		// than blanking the timeline; real external edits restore rows from the JSONL instead.
-		if len(restarted.session.Timeline()) == 0 && len(previous) > 0 {
-			restarted.seedHistory(previous)
 		}
 		if !timelineExtends(previous, restarted.session.Timeline()) {
 			s.broadcastSessionMsg("agent.timeline.replacement", map[string]any{
@@ -165,7 +163,48 @@ func (s *Server) reloadPiRuntimeFromDisk(ctx context.Context, mp *managedPi) (*m
 		release()
 		return restarted, nil
 	}
-	return nil, errors.New("agent runtime kept changing")
+	return nil, fmt.Errorf("%w: agent runtime kept changing", errChiefRuntimeChanged)
+}
+
+// detachAndCloseRuntime unregisters a runtime and closes it for replacement. A failed close that
+// did not actually stop the provider leaves the runtime registered and returns the error, so the
+// replacement never runs beside a live old process.
+func (s *Server) detachAndCloseRuntime(agentID string, mp *managedPi) error {
+	s.mu.Lock()
+	if s.agents[agentID] != mp {
+		s.mu.Unlock()
+		return errChiefRuntimeChanged
+	}
+	delete(s.agents, agentID)
+	s.mu.Unlock()
+	if err := mp.closeSession(); err != nil && mp.session.Status() != "closed" {
+		mp.closing.Store(false)
+		s.mu.Lock()
+		if s.agents[agentID] == nil {
+			s.agents[agentID] = mp
+		}
+		s.mu.Unlock()
+		return fmt.Errorf("close previous runtime: %w", err)
+	}
+	return nil
+}
+
+// discardReplacementRuntime closes a failed replacement runtime during rollback. The caller logs
+// the error; it never sits on the live path of a successful replacement.
+func (s *Server) discardReplacementRuntime(agentID string, mp *managedPi) error {
+	if mp == nil {
+		return nil
+	}
+	s.mu.Lock()
+	if s.agents[agentID] == mp {
+		delete(s.agents, agentID)
+	}
+	s.mu.Unlock()
+	if err := mp.closeSession(); err != nil && mp.session.Status() != "closed" {
+		mp.closing.Store(false)
+		return fmt.Errorf("close replacement runtime: %w", err)
+	}
+	return nil
 }
 
 // reloadExternallyModifiedPiRuntime is called before reads and prompts. It is best-effort: an
@@ -179,7 +218,7 @@ func (s *Server) reloadExternallyModifiedPiRuntime(ctx context.Context, agentID 
 		return
 	}
 	if _, err := s.reloadPiRuntimeFromDisk(ctx, mp); err != nil {
-		if strings.Contains(err.Error(), "stop the running turn") || strings.Contains(err.Error(), "prompt in progress") || strings.Contains(err.Error(), "session is compacting") {
+		if errors.Is(err, errPiRuntimeBusy) || errors.Is(err, errChiefRuntimeChanged) {
 			return
 		}
 		slog.Warn("pi external session reload failed", "agent", agentID, "err", err)

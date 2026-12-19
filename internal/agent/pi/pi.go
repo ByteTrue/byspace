@@ -1254,7 +1254,9 @@ func (s *Session) CompactWithSummary(ctx context.Context, instructions string) (
 		Summary string `json:"summary"`
 	}
 	if len(raw) > 0 {
-		_ = json.Unmarshal(raw, &result)
+		if err := json.Unmarshal(raw, &result); err != nil {
+			return "", fmt.Errorf("decode compact response: %w", err)
+		}
 	}
 	return strings.TrimSpace(result.Summary), nil
 }

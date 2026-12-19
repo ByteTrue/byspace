@@ -1252,7 +1252,7 @@ func (b *chiefBridge) handleTelegramCommand(p chiefCommandPlatform, msg *chief.T
 			return true
 		}
 		_, handoffErr := b.handoffAgent(ctx, rec.ID, chiefHandoffOptions{
-			Trigger:           "manual",
+			Trigger:           handoffTriggerManual,
 			Instructions:      rawArgs,
 			ArchiveCheckpoint: true,
 		})
@@ -2441,7 +2441,7 @@ func (s *Server) handleChiefTrigger(ctx context.Context, sink frameSink, raw jso
 				msg = "Dream consolidation started."
 			}
 		}
-	case "handoff", "handoff_session":
+	case "handoff":
 		_, runErr = s.chief.HandoffSession(ctx, req.SessionKey, req.Instructions)
 		if runErr == nil {
 			msg = "Session handed off to a fresh session."
