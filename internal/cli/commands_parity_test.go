@@ -29,3 +29,28 @@ func TestAgentReloadWaitsForRefreshed(t *testing.T) {
 		t.Fatalf("reload output = %q", got)
 	}
 }
+
+func TestAgentImportWaitsForResumed(t *testing.T) {
+	mock := startMockChiefDaemon(t, func(req map[string]any) mockChiefResponse {
+		if req["type"] != "import_agent_request" || req["providerHandleId"] != "/tmp/session.jsonl" {
+			t.Fatalf("unexpected import request: %+v", req)
+		}
+		return mockChiefResponse{
+			MessageType: "status",
+			Payload: map[string]any{
+				"status":       "agent_resumed",
+				"agentId":      "agent-1",
+				"requestId":    req["requestId"],
+				"timelineSize": 0,
+			},
+		}
+	})
+
+	var stdout bytes.Buffer
+	if err := runAgentImport([]string{"--addr", mock.addr, "--cwd", "/tmp", "/tmp/session.jsonl"}, &stdout); err != nil {
+		t.Fatalf("import failed after agent_resumed: %v", err)
+	}
+	if got := strings.TrimSpace(stdout.String()); got != "agent-1" {
+		t.Fatalf("import output = %q, want agent-1", got)
+	}
+}

@@ -531,12 +531,43 @@ func (s *Server) handleImportAgent(ctx context.Context, sink frameSink, raw json
 		})
 	}
 
-	if s.providerSessionAlreadyImported(providerOrDefault(req.Provider), strings.TrimSpace(req.ProviderHandleID)) {
-		failImport(fmt.Sprintf("Provider session is already imported: %s", strings.TrimSpace(req.ProviderHandleID)))
+	provider := providerOrDefault(req.Provider)
+	handle := strings.TrimSpace(req.ProviderHandleID)
+	if s.providerSessionAlreadyImported(provider, handle) {
+		failImport(fmt.Sprintf("Provider session is already imported: %s", handle))
 		return
 	}
-
-	provider := providerOrDefault(req.Provider)
+	if archived := s.archivedProviderSession(provider, handle); archived != nil {
+		if strings.TrimSpace(archived.Cwd) != "" {
+			if _, ws, wsErr := s.ensureWorkspaceForCwd(archived.Cwd); wsErr != nil {
+				failImport(wsErr.Error())
+				return
+			} else if ws.WorkspaceID != "" && archived.WorkspaceID != ws.WorkspaceID {
+				archived.WorkspaceID = ws.WorkspaceID
+				if err := s.store.UpsertAgent(*archived); err != nil {
+					failImport(err.Error())
+					return
+				}
+			}
+		}
+		reopened, reopenErr := s.unarchiveAgent(ctx, archived.ID)
+		if reopenErr != nil {
+			failImport(reopenErr.Error())
+			return
+		}
+		if reopened == nil {
+			reopened = archived
+		}
+		s.broadcastAgentUpdate(*reopened)
+		_ = sendSessionMsg(ctx, sink, "status", map[string]any{
+			"status":       "agent_resumed",
+			"agentId":      reopened.ID,
+			"requestId":    req.RequestID,
+			"timelineSize": 0,
+			"agent":        s.buildAgentSnapshotPayload(*reopened),
+		})
+		return
+	}
 
 	var rec store.AgentRecord
 	var history []sdk.TimelineEntry
@@ -1226,7 +1257,7 @@ func (s *Server) importedProviderHandles() (map[string]bool, error) {
 	}
 	out := make(map[string]bool, len(agents))
 	for _, agent := range agents {
-		if agent.Persistence == nil {
+		if agent.ArchivedAt != nil || agent.Persistence == nil {
 			continue
 		}
 		handle := strings.TrimSpace(agent.Persistence.SessionID)

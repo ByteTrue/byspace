@@ -308,3 +308,24 @@ func TestHeartbeatHasActiveTasks(t *testing.T) {
 		t.Fatalf("expected active task, got has=%v tasks=%q", has2, tasks)
 	}
 }
+
+func TestEnsureWorkspaceInstallsWeeklyReviewSkill(t *testing.T) {
+	ws := t.TempDir()
+	if _, err := EnsureWorkspace(ws); err != nil {
+		t.Fatal(err)
+	}
+	content := readWorkspaceFile(t, ws, ".agents/skills/weekly-review/SKILL.md")
+	for _, want := range []string{"memory/handoffs.jsonl", "previousSessionFile", "$BYSPACE_HOME/daemon.log", "agent-credentials"} {
+		if !strings.Contains(content, want) {
+			t.Fatalf("weekly-review skill missing %q", want)
+		}
+	}
+	// A workspace that already customized the skill must not be overwritten.
+	writeWorkspaceFile(t, ws, ".agents/skills/weekly-review/SKILL.md", "My custom review.\n")
+	if _, err := EnsureWorkspace(ws); err != nil {
+		t.Fatal(err)
+	}
+	if got := readWorkspaceFile(t, ws, ".agents/skills/weekly-review/SKILL.md"); got != "My custom review.\n" {
+		t.Fatalf("custom weekly-review modified: %q", got)
+	}
+}

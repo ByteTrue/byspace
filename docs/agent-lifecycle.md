@@ -24,6 +24,27 @@ primed.
 Reload releases the old runtime before resuming its durable session: an idle provider process can
 still own an exclusive writer. A close failure retains that runtime for cleanup and blocks the
 replacement. Once closure succeeds, a failed resume leaves the durable agent closed and retryable.
+For Pi, an explicit reload reads the current session JSONL from disk instead of seeding the previous
+in-memory timeline. The daemon records a session-file baseline (path, size, mtime) and, before a
+prompt or timeline read, reloads an idle Pi runtime whose file changed underneath it. A refreshed
+timeline that is not a prefix extension of the previous one broadcasts
+`agent.timeline.replacement`; an ordinary append keeps sequence continuity. Pi session files have
+no lock, so two processes writing the same session at the same moment can still branch it.
+
+## Chief session handoff
+
+A Chief session handoff keeps the BySpace agent record, workspace, session key, and title, and
+replaces the provider conversation underneath it with a fresh Pi session. The previous raw JSONL is
+retained; each handoff appends its agent, trigger, and previous/new session handles to the Chief
+workspace's `memory/handoffs.jsonl`.
+
+Manual handoff from the Web Chief panel, `byspace chief handoff`, or Telegram `/handoff` asks Pi's
+own compaction RPC for a summary, using optional instructions only to steer that prompt. When Pi
+compacts a non-ephemeral Chief Home session on its own threshold or overflow, the bridge records
+the event's summary and rotates after the current turn settles. The new session receives a hidden
+`byspace-handoff` custom message containing the framing, the native summary, and the recent
+conversation tail; it stays in model context without adding a visible turn or prompting the model.
+Non-Pi providers and ephemeral sessions keep archive-only behavior.
 
 Idle runtimes are not kept forever. The idle runtime cleanup sweep
 (`internal/server/idlecleanup/idlecleanup.go`) closes a runtime that has been idle for an hour when its

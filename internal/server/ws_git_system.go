@@ -1117,7 +1117,12 @@ func (s *Server) handleAgentParityOps(ctx context.Context, sink frameSink, msgTy
 		s.mu.Unlock()
 		mp, err := s.ensureAgentLoaded(base.AgentID)
 		if err == nil && wasLoaded {
-			mp, err = s.restartAgentSession(ctx, mp)
+			rec, _ := s.store.GetAgent(base.AgentID)
+			if rec != nil && (rec.Provider == "pi" || rec.Provider == "") {
+				mp, err = s.reloadPiRuntimeFromDisk(ctx, mp)
+			} else {
+				mp, err = s.restartAgentSession(ctx, mp)
+			}
 		}
 		if err != nil {
 			_ = sendSessionMsg(ctx, sink, "rpc_error", map[string]any{

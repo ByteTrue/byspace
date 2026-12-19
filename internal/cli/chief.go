@@ -30,11 +30,12 @@ Usage:
   byspace chief cron <list|add|edit|delete|enable|disable|mute|unmute> [options]
   byspace chief config <get|set> [options]
   byspace chief heartbeat <status|run|pause|resume> [options]
+  byspace chief handoff [--instructions <text>] [--session-key <key>] [--json]
   byspace chief dream <status|run|log|restore|prompt> [options]
   byspace chief memory <show|sync> [options]
   byspace chief skills [--all] [--session-key <key>]
   byspace chief commands [--session-key <key>]
-  byspace chief session <list|main|switch|archive|unarchive> [options]
+  byspace chief session <list|main|switch|archive|unarchive|handoff> [options]
 
 Cron subcommands:
   cron list                      list scheduled cron/reminder jobs
@@ -135,6 +136,8 @@ func runChiefCmd(args []string, stdout io.Writer) error {
 		return runChiefConfigCmd(rest, stdout)
 	case "heartbeat":
 		return runChiefHeartbeatCmd(rest, stdout)
+	case "handoff":
+		return runChiefHandoffCmd(rest, stdout)
 	case "dream":
 		return runChiefDreamCmd(rest, stdout)
 	case "memory":
@@ -220,6 +223,52 @@ func runChiefStatusCmd(args []string, stdout io.Writer) error {
 		connected, _ := tg["connected"].(bool)
 		botUser := stringField(tg, "botUsername")
 		fmt.Fprintf(stdout, "  Telegram:      enabled=%v connected=%v bot=%s\n", enabled, connected, firstNonEmpty(botUser, "(none)"))
+	}
+	return nil
+}
+
+func runChiefHandoffCmd(args []string, stdout io.Writer) error {
+	fs := flag.NewFlagSet("chief handoff", flag.ContinueOnError)
+	addr := fs.String("addr", "", "daemon address")
+	instructions := fs.String("instructions", "", "optional handoff summary instructions")
+	sessionKey := fs.String("session-key", "", "Chief platform session key")
+	asJSON := fs.Bool("json", false, "output JSON")
+	if err := parseInterspersedChiefFlags(fs, args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			fmt.Fprint(stdout, chiefUsageText)
+			return nil
+		}
+		return err
+	}
+	req := map[string]any{
+		"type":      "chief.trigger.request",
+		"requestId": "cli_chief_handoff",
+		"action":    "handoff",
+		"wait":      true,
+	}
+	if text := strings.TrimSpace(*instructions); text != "" {
+		req["instructions"] = text
+	}
+	if key := strings.TrimSpace(*sessionKey); key != "" {
+		req["sessionKey"] = key
+	}
+	resp, err := doChiefRPC(*addr, 5*time.Minute, req, "chief.trigger.response")
+	if err != nil {
+		return err
+	}
+	if message := stringField(resp, "error"); message != "" {
+		return errors.New(message)
+	}
+	if accepted, ok := resp["accepted"].(bool); ok && !accepted {
+		return errors.New("handoff was not accepted")
+	}
+	if *asJSON {
+		return writeJSON(stdout, resp)
+	}
+	if message := stringField(resp, "message"); message != "" {
+		fmt.Fprintln(stdout, message)
+	} else {
+		fmt.Fprintln(stdout, "Session handed off to a fresh session.")
 	}
 	return nil
 }

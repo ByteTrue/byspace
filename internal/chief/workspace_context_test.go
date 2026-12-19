@@ -593,7 +593,7 @@ func TestSyncWorkspaceContextListsEveryWorkspaceSkill(t *testing.T) {
 			t.Errorf("skills summary does not give the relative path of %q:\n%s", name, region)
 		}
 	}
-	for _, name := range []string{"clawhub", "github", "memory", "skill-creator", "summarize", "tmux", "weather", "cron", "my", "session-history"} {
+	for _, name := range []string{"clawhub", "github", "memory", "skill-creator", "summarize", "tmux", "weather", "cron", "my", "session-history", "weekly-review"} {
 		if !strings.Contains(region, "- **"+name+"** — ") {
 			t.Errorf("missing bundled skill %q", name)
 		}

@@ -785,6 +785,8 @@ export interface ChiefGetStatusOptions {
 export interface ChiefTriggerOptions {
   action: ChiefTriggerRequest["action"];
   requestId?: string;
+  instructions?: string;
+  sessionKey?: string;
 }
 
 export interface RenameBranchInput {
@@ -5514,6 +5516,8 @@ export class DaemonConnection {
       message: {
         type: "chief.trigger.request",
         action: options.action,
+        ...(options.instructions ? { instructions: options.instructions } : {}),
+        ...(options.sessionKey ? { sessionKey: options.sessionKey } : {}),
       },
       timeout: 180_000,
     });

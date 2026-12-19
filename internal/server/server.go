@@ -117,6 +117,13 @@ type managedPi struct {
 	// cmd.Wait even when the daemon is the one that killed it, so without this flag every deliberate
 	// close (restart, unload, archive, harness switch, shutdown) is indistinguishable from a crash.
 	closing atomic.Bool
+	// sessionBaseline remembers the Pi session file the runtime last loaded or finished writing.
+	// A different size/mtime while the runtime is idle means another Pi process (a terminal)
+	// appended to the same session; the runtime must reload from disk before it is used again.
+	sessionBaselineMu      sync.Mutex
+	sessionBaselinePath    string
+	sessionBaselineSize    int64
+	sessionBaselineModTime time.Time
 }
 
 // closeSession closes the provider session and records that the close was deliberate, so the
@@ -337,6 +344,10 @@ type Server struct {
 	// idleGates holds one closed-on-release channel per agent whose runtime a collection is closing.
 	// A prompt or a lifecycle mutation waits on it instead of racing the close.
 	idleGates map[string]chan struct{}
+	// lifecycleGates holds one closed-on-release channel while a lifecycle mutation (restart,
+	// handoff, reload) is replacing an agent's runtime. Those mutations block prompt admission and
+	// new loads until the replacement is complete.
+	lifecycleGates map[string]chan struct{}
 	// closing rejects new session loads before the final agent snapshot.
 	closing bool
 	// agentPersistenceClosing is set only after active provider event deliveries drain.
@@ -3081,6 +3092,7 @@ func (s *Server) handleSendAgentMessage(ctx context.Context, sink frameSink, raw
 		}
 	}
 
+	s.reloadExternallyModifiedPiRuntime(ctx, req.AgentID)
 	mp, err := s.admitPrompt(req.AgentID)
 	if err != nil {
 		_ = sendSessionMsg(ctx, sink, "send_agent_message_response", map[string]any{
@@ -3253,6 +3265,7 @@ func (s *Server) handleFetchAgentTimeline(ctx context.Context, sink frameSink, r
 		projection = "projected"
 	}
 
+	s.reloadExternallyModifiedPiRuntime(ctx, req.AgentID)
 	read, err := s.historyForRead(req.AgentID)
 	if err != nil {
 		// Node's shape for an agent that cannot be loaded (session.ts): every required field present
@@ -3642,6 +3655,7 @@ func (s *Server) ensureAgentLoaded(agentID string) (*managedPi, error) {
 	// A collection that is closing this agent's runtime holds a gate. Loading now would resurrect a
 	// runtime that is on its way out, so wait for the release first.
 	s.waitForIdleCollectionLocked(agentID)
+	s.waitForLifecycleGateLocked(agentID)
 	if s.closing {
 		s.mu.Unlock()
 		return nil, errors.New("server is closing")
@@ -3869,6 +3883,9 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 	persistInitially := rec.Persistence == nil && s.registerAgentPersistence()
 	s.agents[rec.ID] = mp
 	s.mu.Unlock()
+	if sessionPath != "" && (rec.Provider == "pi" || rec.Provider == "") {
+		mp.setPiSessionBaseline(sessionPath)
+	}
 
 	if persistInitially {
 		s.launchInitialAgentPersistenceSync(mp)
@@ -4402,6 +4419,7 @@ func (s *Server) handleTurnCompleted(mp *managedPi, sess providers.ManagedSessio
 	s.markAgentAttention(rec.ID, AttentionReasonFinished, nowStr)
 	recCopy = mp.recordSnapshot()
 	s.startAgentPersistenceSync(mp)
+	s.markPiSessionBaseline(mp)
 
 	event := map[string]any{
 		"type":           "turn_completed",
@@ -4532,6 +4550,9 @@ func (s *Server) syncPiPersistenceChecked(mp *managedPi) error {
 	rec := mp.recordSnapshot()
 	if s.agents[rec.ID] != mp {
 		return nil
+	}
+	if st.SessionFile != "" {
+		mp.setPiSessionBaseline(st.SessionFile)
 	}
 	provider := strings.TrimSpace(rec.Provider)
 	var existingMeta map[string]any

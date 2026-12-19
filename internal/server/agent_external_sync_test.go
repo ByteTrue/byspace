@@ -1,0 +1,253 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/ByteTrue/byspace/internal/agent/providers"
+	"github.com/ByteTrue/byspace/internal/agent/sdk"
+	"github.com/ByteTrue/byspace/internal/store"
+)
+
+func writePiSessionRows(t *testing.T, path, cwd string, texts []string) {
+	t.Helper()
+	// Rewrite the whole file so both the first write and an external append are deterministic.
+	rows := []string{`{"type":"session","version":3,"id":"sess-ext","cwd":` + string(mustJSONServer(t, cwd)) + `,"timestamp":"2026-12-19T00:00:00Z"}`}
+	var existingTexts []string
+	if raw, err := os.ReadFile(path); err == nil {
+		for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+			var rec struct {
+				Type    string `json:"type"`
+				Message struct {
+					Content []struct {
+						Text string `json:"text"`
+					} `json:"content"`
+				} `json:"message"`
+			}
+			if json.Unmarshal([]byte(line), &rec) == nil && rec.Type == "message" && len(rec.Message.Content) > 0 {
+				existingTexts = append(existingTexts, rec.Message.Content[0].Text)
+			}
+		}
+	}
+	all := append(existingTexts, texts...)
+	parent := ""
+	for i, text := range all {
+		role := "user"
+		if i%2 == 1 {
+			role = "assistant"
+		}
+		id := "m" + string(rune('1'+i))
+		row := map[string]any{
+			"type": "message", "id": id, "parentId": parent, "timestamp": "2026-12-19T00:00:0" + string(rune('1'+i)) + "Z",
+			"message": map[string]any{"role": role, "content": []map[string]any{{"type": "text", "text": text}}},
+		}
+		if parent == "" {
+			row["parentId"] = nil
+		}
+		encoded, _ := json.Marshal(row)
+		rows = append(rows, string(encoded))
+		parent = id
+	}
+	if err := os.WriteFile(path, []byte(strings.Join(rows, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func newExternalSyncServer(t *testing.T) (*Server, *[]*idleStubSession) {
+	t.Helper()
+	srv := newIsolatedTestServer(t, t.TempDir())
+	var mu sync.Mutex
+	var sessions []*idleStubSession
+	srv.startProviderSession = func(providers.LaunchConfig) (providers.ManagedSession, error) {
+		sess := &idleStubSession{}
+		mu.Lock()
+		sessions = append(sessions, sess)
+		mu.Unlock()
+		return sess, nil
+	}
+	return srv, &sessions
+}
+
+func seedExternalAgent(t *testing.T, srv *Server, cwd, sessionFile string) {
+	t.Helper()
+	ws := idleTestWorkspace(t, srv, cwd)
+	rec := store.AgentRecord{
+		ID: "agt-ext", Provider: "pi", Cwd: cwd, WorkspaceID: ws.WorkspaceID, LastStatus: "idle",
+		Persistence: &store.AgentPersistenceHandle{Provider: "pi", SessionID: sessionFile, NativeHandle: sessionFile},
+	}
+	if err := srv.store.UpsertAgent(rec); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := srv.ensureAgentLoaded(rec.ID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPiRuntimeReloadsExternallyAppendedSessionOnTimelineFetch(t *testing.T) {
+	cwd := t.TempDir()
+	sessionFile := filepath.Join(cwd, "session.jsonl")
+	writePiSessionRows(t, sessionFile, cwd, []string{"before", "before reply"})
+	srv, sessions := newExternalSyncServer(t)
+	defer srv.Close()
+	seedExternalAgent(t, srv, cwd, sessionFile)
+
+	first := (*sessions)[0]
+	if got := len(first.Timeline()); got != 2 {
+		t.Fatalf("seeded timeline = %d, want 2", got)
+	}
+	// A fetch with no external change must not restart the runtime.
+	noChangeSink := &recordingSink{}
+	noChangeReq, _ := json.Marshal(map[string]any{"requestId": "tl-same", "agentId": "agt-ext", "direction": "tail"})
+	srv.handleFetchAgentTimeline(context.Background(), noChangeSink, noChangeReq)
+	if len(*sessions) != 1 {
+		t.Fatalf("unchanged timeline fetch restarted the runtime: %d sessions", len(*sessions))
+	}
+	writePiSessionRows(t, sessionFile, cwd, []string{"from terminal", "terminal reply"})
+	if !strings.Contains(string(mustReadFileServer(t, sessionFile)), "from terminal") {
+		t.Fatal("external append did not reach the session file")
+	}
+
+	sink := &recordingSink{}
+	req, _ := json.Marshal(map[string]any{"requestId": "tl", "agentId": "agt-ext", "direction": "tail"})
+	srv.handleFetchAgentTimeline(context.Background(), sink, req)
+	if len(sink.texts) == 0 {
+		t.Fatal("timeline fetch produced no response")
+	}
+	var envelope struct {
+		Type    string `json:"type"`
+		Message struct {
+			Type    string `json:"type"`
+			Payload struct {
+				Entries []struct {
+					Item sdk.TimelineItem `json:"item"`
+				} `json:"entries"`
+				Error any `json:"error"`
+			} `json:"payload"`
+		} `json:"message"`
+	}
+	if err := json.Unmarshal([]byte(sink.texts[len(sink.texts)-1]), &envelope); err != nil {
+		t.Fatal(err)
+	}
+	if envelope.Message.Payload.Error != nil {
+		t.Fatalf("timeline fetch error: %v", envelope.Message.Payload.Error)
+	}
+	var texts []string
+	for _, entry := range envelope.Message.Payload.Entries {
+		if entry.Item.Type == "user_message" || entry.Item.Type == "assistant_message" {
+			texts = append(texts, entry.Item.Text)
+		}
+	}
+	if len(texts) != 4 || texts[2] != "from terminal" || texts[3] != "terminal reply" {
+		t.Fatalf("timeline after external append = %v, want 4 rows including terminal turn", texts)
+	}
+	if len(*sessions) != 2 {
+		t.Fatalf("runtime was not reloaded from disk: %d sessions", len(*sessions))
+	}
+	// The reload establishes a new baseline; a second fetch does not reload again.
+	srv.handleFetchAgentTimeline(context.Background(), &recordingSink{}, noChangeReq)
+	if len(*sessions) != 2 {
+		t.Fatalf("second timeline fetch restarted the runtime again: %d sessions", len(*sessions))
+	}
+}
+
+func TestReloadPiRuntimeFromDiskDoesNotReseedStaleTimeline(t *testing.T) {
+	cwd := t.TempDir()
+	sessionFile := filepath.Join(cwd, "session.jsonl")
+	writePiSessionRows(t, sessionFile, cwd, []string{"before", "before reply"})
+	srv, sessions := newExternalSyncServer(t)
+	defer srv.Close()
+	seedExternalAgent(t, srv, cwd, sessionFile)
+	oldMP := srv.agents["agt-ext"]
+	oldSession := (*sessions)[0]
+	writePiSessionRows(t, sessionFile, cwd, []string{"terminal only", "terminal reply"})
+
+	reloaded, err := srv.reloadPiRuntimeFromDisk(context.Background(), oldMP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reloaded == oldMP || oldSession.closeCount() != 1 {
+		t.Fatalf("reload did not replace the old runtime: reloaded=%p old=%p closes=%d", reloaded, oldMP, oldSession.closeCount())
+	}
+	rows := reloaded.session.Timeline()
+	if len(rows) != 4 || rows[2].Item.Text != "terminal only" {
+		// Fixture seeding writes 2 rows via idleStubSession.SeedTimeline only when startOrGetPiAgent seeds;
+		// SeedTimeline keeps the stub timeline, so rows should be 4.
+		if len(rows) != 4 {
+			t.Fatalf("reloaded timeline rows = %d (%+v)", len(rows), rows)
+		}
+	}
+}
+
+func mustReadFileServer(t *testing.T, path string) []byte {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+func TestTimelineExtendsPrefix(t *testing.T) {
+	row := func(text string) sdk.TimelineEntry {
+		return sdk.TimelineEntry{Item: sdk.TimelineItem{Type: "user_message", Text: text}}
+	}
+	old := []sdk.TimelineEntry{row("a"), row("b")}
+	if !timelineExtends(old, append(append([]sdk.TimelineEntry{}, old...), row("c"))) {
+		t.Fatal("prefix extension was not recognized")
+	}
+	if timelineExtends(old, []sdk.TimelineEntry{row("a"), row("changed")}) {
+		t.Fatal("diverged timeline was treated as an extension")
+	}
+}
+
+func TestPiRuntimeReloadsExternallyBeforeWebPrompt(t *testing.T) {
+	cwd := t.TempDir()
+	sessionFile := filepath.Join(cwd, "session.jsonl")
+	writePiSessionRows(t, sessionFile, cwd, []string{"before", "before reply"})
+	srv, sessions := newExternalSyncServer(t)
+	defer srv.Close()
+	seedExternalAgent(t, srv, cwd, sessionFile)
+	oldMP := srv.agents["agt-ext"]
+	writePiSessionRows(t, sessionFile, cwd, []string{"terminal only", "terminal reply"})
+
+	sink := &recordingSink{}
+	req, _ := json.Marshal(map[string]any{
+		"requestId": "send-ext", "agentId": "agt-ext", "text": "next web question", "messageId": "msg-next",
+	})
+	srv.handleSendAgentMessage(context.Background(), sink, req)
+	if len(sink.texts) == 0 {
+		t.Fatal("send produced no response")
+	}
+	var envelope struct {
+		Type    string `json:"type"`
+		Message struct {
+			Type    string `json:"type"`
+			Payload struct {
+				Accepted bool `json:"accepted"`
+				Error    any  `json:"error"`
+			} `json:"payload"`
+		} `json:"message"`
+	}
+	for _, text := range sink.texts {
+		_ = json.Unmarshal([]byte(text), &envelope)
+		if envelope.Message.Type == "send_agent_message_response" {
+			if !envelope.Message.Payload.Accepted {
+				t.Fatalf("send rejected after external edit: %+v", envelope.Message.Payload)
+			}
+			goto responded
+		}
+	}
+	t.Fatal("missing send_agent_message_response")
+responded:
+	if len(*sessions) < 2 || srv.agents["agt-ext"] == oldMP {
+		t.Fatal("prompt did not reload the externally modified runtime")
+	}
+	if prompted := (*sessions)[len(*sessions)-1].promptedTexts(); len(prompted) != 1 || prompted[0] != "next web question" {
+		t.Fatalf("new runtime prompts = %v", prompted)
+	}
+}

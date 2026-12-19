@@ -140,14 +140,14 @@ export default function byspaceIntegration(pi) {
   pi.registerCommand("byspace_notify", {
     description: "Deliver a background result without starting another turn",
     handler: async (args, ctx) => {
-      const { text, requestId } = decodePayload(args.trim());
-      const message = { customType: "byspace-notification", content: text, display: true, details: { messageId: requestId } };
+      const { text, requestId, customType = "byspace-notification", display = true } = decodePayload(args.trim());
+      const message = { customType, content: text, display: display !== false, details: { messageId: requestId } };
       let active = ctx;
       try {
         await ctx.waitForIdle();
         const manager = ctx.sessionManager;
         const file = manager.getSessionFile();
-        if (!file) throw new Error("Pi notification requires a persistent session");
+        if (!file) throw new Error("Pi custom message requires a persistent session");
         if (!existsSync(file)) {
           // Pi buffers setup and custom entries until the first user or assistant
           // message. Resume its exact initial tree so Pi owns subsequent appends.
@@ -158,11 +158,11 @@ export default function byspaceIntegration(pi) {
             active = next;
             await next.sendMessage(message, { triggerTurn: false });
           }});
-          if (cancelled) throw new Error("Pi notification session switch cancelled");
+          if (cancelled) throw new Error("Pi custom message session switch cancelled");
         } else {
           const previous = manager.getLeafId();
           pi.sendMessage(message, { triggerTurn: false });
-          if (manager.getLeafId() === previous) throw new Error("Pi did not append notification");
+          if (manager.getLeafId() === previous) throw new Error("Pi did not append custom message");
         }
         emitCommandResult(active, requestId, { ok: true });
       } catch (error) {

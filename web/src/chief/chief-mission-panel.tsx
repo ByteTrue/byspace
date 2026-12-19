@@ -6,7 +6,7 @@ import type { ChiefRuntimeStatus } from "@/protocol/messages";
 import { cn } from "cn";
 import { useProvidersSnapshot } from "@/hooks/use-providers-snapshot";
 import { resolveProviderBadgeText } from "./chief-badge";
-import { Heart, Moon, RefreshCw, Send, Settings, Sparkles } from "lucide-react";
+import { ArrowRightLeft, Heart, Moon, RefreshCw, Send, Settings, Sparkles } from "lucide-react";
 import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useChiefStatus } from "./use-chief-missions";
@@ -57,7 +57,7 @@ export function ChiefMissionPanel({ serverId }: ChiefMissionPanelProps) {
   const [feedback, setFeedback] = useState<{ text: string; isError: boolean } | null>(null);
 
   const handleAction = useCallback(
-    async (action: "heartbeat" | "dream" | "sync_context") => {
+    async (action: "heartbeat" | "dream" | "sync_context" | "handoff") => {
       setBusyAction(action);
       setFeedback(null);
       try {
@@ -83,6 +83,10 @@ export function ChiefMissionPanel({ serverId }: ChiefMissionPanelProps) {
 
   const handleTriggerDream = useCallback(() => {
     void handleAction("dream");
+  }, [handleAction]);
+
+  const handleHandoff = useCallback(() => {
+    void handleAction("handoff");
   }, [handleAction]);
 
   const handleRefreshStatus = useCallback(() => {
@@ -162,6 +166,19 @@ export function ChiefMissionPanel({ serverId }: ChiefMissionPanelProps) {
           >
             <Moon className="size-3" />
             <span>{t("chief.actions.triggerDream")}</span>
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            data-testid="chief-trigger-handoff"
+            disabled={isBusy}
+            onClick={handleHandoff}
+            title={t("chief.actions.handoff")}
+            className="text-muted-foreground hover:text-foreground"
+          >
+            <ArrowRightLeft className="size-3" />
+            <span>{t("chief.actions.handoff")}</span>
           </Button>
           <Button
             type="button"
