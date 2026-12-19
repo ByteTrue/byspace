@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/robfig/cron/v3"
 
 	agentlabels "github.com/ByteTrue/byspace/internal/agent/labels"
 	"github.com/ByteTrue/byspace/internal/chief"
@@ -27,7 +28,7 @@ Usage:
   byspace chief inbox [--addr <host:port>] [--json]
   byspace chief inbox ack <batch-id> [--addr <host:port>] [--json]   close one manually reconciled review without replay
   byspace chief adopt [--json] <agent-id>   follow an existing Agent from the main Chief without changing its parent
-  byspace chief cron <list|add|delete|enable|disable|mute|unmute> [options]
+  byspace chief cron <list|add|edit|delete|enable|disable|mute|unmute> [options]
   byspace chief config <get|set> [options]
   byspace chief heartbeat <status|run|pause|resume> [options]
   byspace chief dream <status|run|log|restore|prompt> [options]
@@ -40,6 +41,8 @@ Cron subcommands:
   cron list                      list scheduled cron/reminder jobs
   cron add --prompt <text> (--cron <expr> | --at <RFC3339> | --after <duration>) [--desc <text>] [--session <key>] [--mute]
                                  create a recurring cron job or one-shot reminder (default session: main)
+  cron edit (update) <id> [--cron <expr> | --at <RFC3339> | --after <duration>] [--prompt <text>] [--desc <text>] [--session <key>] [--mute[=false]]
+                                 change a cron job in place (schedule, prompt, description, session, mute)
   cron delete (del|rm) <id>      remove a cron job
   cron enable <id>               enable a cron job
   cron disable <id>              disable a cron job
@@ -115,6 +118,10 @@ func runChiefCmd(args []string, stdout io.Writer) error {
 	}
 	group := args[0]
 	rest := args[1:]
+	if len(args) > 1 && (args[1] == "-h" || args[1] == "--help") {
+		fmt.Fprint(stdout, chiefUsageText)
+		return nil
+	}
 	switch group {
 	case "-h", "--help", "help":
 		fmt.Fprint(stdout, chiefUsageText)
@@ -285,21 +292,9 @@ func runChiefCronCmd(args []string, stdout io.Writer) error {
 		if prompt == "" {
 			return errors.New("--prompt is required")
 		}
-		cronExpr := strings.TrimSpace(*exprFlag)
-		runAt := strings.TrimSpace(*atFlag)
-		if runAt != "" {
-			parsedAt, err := chief.ParseAtTime(runAt, chiefCfg.Location())
-			if err != nil {
-				return fmt.Errorf("invalid --at time %q: %w", runAt, err)
-			}
-			runAt = parsedAt.Format(time.RFC3339)
-		}
-		if after := strings.TrimSpace(*afterFlag); after != "" {
-			d, err := time.ParseDuration(after)
-			if err != nil {
-				return fmt.Errorf("invalid --after duration %q: %w", after, err)
-			}
-			runAt = time.Now().Add(d).Format(time.RFC3339)
+		cronExpr, runAt, err := resolveCronSchedule(*exprFlag, *atFlag, *afterFlag, chiefCfg.Location())
+		if err != nil {
+			return err
 		}
 		if cronExpr == "" && runAt == "" {
 			return errors.New("one of --cron, --at, or --after is required")
@@ -328,6 +323,67 @@ func runChiefCronCmd(args []string, stdout io.Writer) error {
 			spec = "at " + job.RunAt
 		}
 		fmt.Fprintf(stdout, "Created cron job %s (%s)\n", job.ID, spec)
+		return nil
+
+	case "edit", "update":
+		pos := fs.Args()
+		if len(pos) == 0 {
+			return errors.New("usage: byspace chief cron edit <id> [--cron|--at|--after] [--prompt] [--desc] [--session] [--mute[=false]]")
+		}
+		visited := map[string]bool{}
+		fs.Visit(func(f *flag.Flag) { visited[f.Name] = true })
+		var patch chief.CronJobPatch
+		if visited["cron"] || visited["at"] || visited["after"] {
+			cronExpr, runAt, err := resolveCronSchedule(*exprFlag, *atFlag, *afterFlag, chiefCfg.Location())
+			if err != nil {
+				return err
+			}
+			if cronExpr == "" && runAt == "" {
+				return errors.New("one of --cron, --at, or --after must be non-empty")
+			}
+			patch.CronExpr = &cronExpr
+			patch.RunAt = &runAt
+		}
+		if visited["prompt"] {
+			prompt := strings.TrimSpace(*promptFlag)
+			if prompt == "" {
+				return errors.New("--prompt cannot be empty")
+			}
+			patch.Prompt = &prompt
+		}
+		if visited["desc"] {
+			desc := strings.TrimSpace(*descFlag)
+			patch.Description = &desc
+		}
+		if visited["session"] {
+			session := strings.TrimSpace(*sessionFlag)
+			if session == "" {
+				return errors.New("--session cannot be empty")
+			}
+			patch.SessionKey = &session
+		}
+		if visited["mute"] {
+			mute := *muteFlag
+			patch.Mute = &mute
+		}
+		if !hasCronEditField(visited) {
+			return errors.New("at least one field to edit is required (use --cron, --at, --after, --prompt, --desc, --session, or --mute)")
+		}
+		updated, found, err := cs.Update(pos[0], patch)
+		if err != nil {
+			return err
+		}
+		if !found {
+			return fmt.Errorf("cron job %s not found", pos[0])
+		}
+		if *asJSON {
+			return writeJSON(stdout, updated)
+		}
+		spec := updated.CronExpr
+		if spec == "" {
+			spec = "at " + updated.RunAt
+		}
+		fmt.Fprintf(stdout, "Updated cron job %s (%s)\n", updated.ID, spec)
 		return nil
 
 	case "del", "delete", "rm":
@@ -556,6 +612,47 @@ func doChiefRPC(addr string, timeout time.Duration, req map[string]any, wantResp
 		return nil, err
 	}
 	return waitSessionResp(ctx, ws, wantRespType, "")
+}
+
+func hasCronEditField(visited map[string]bool) bool {
+	for _, name := range []string{"cron", "at", "after", "prompt", "desc", "session", "mute"} {
+		if visited[name] {
+			return true
+		}
+	}
+	return false
+}
+
+func resolveCronSchedule(exprRaw, atRaw, afterRaw string, loc *time.Location) (string, string, error) {
+	expr := strings.TrimSpace(exprRaw)
+	at := strings.TrimSpace(atRaw)
+	after := strings.TrimSpace(afterRaw)
+	if expr != "" && (at != "" || after != "") {
+		return "", "", errors.New("cannot combine --cron with --at or --after")
+	}
+	if at != "" && after != "" {
+		return "", "", errors.New("cannot combine --at with --after")
+	}
+	if expr != "" {
+		if _, err := cron.ParseStandard(expr); err != nil {
+			return "", "", fmt.Errorf("invalid --cron expression %q: %w", expr, err)
+		}
+	}
+	runAt := ""
+	if at != "" {
+		parsedAt, err := chief.ParseAtTime(at, loc)
+		if err != nil {
+			return "", "", fmt.Errorf("invalid --at time %q: %w", at, err)
+		}
+		runAt = parsedAt.Format(time.RFC3339)
+	} else if after != "" {
+		d, err := time.ParseDuration(after)
+		if err != nil {
+			return "", "", fmt.Errorf("invalid --after duration %q: %w", after, err)
+		}
+		runAt = time.Now().Add(d).Format(time.RFC3339)
+	}
+	return expr, runAt, nil
 }
 
 func parseInterspersedChiefFlags(fs *flag.FlagSet, args []string) error {

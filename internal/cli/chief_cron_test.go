@@ -190,3 +190,111 @@ func TestChiefCronAddReadsOneShotTimeInTheChiefTimezone(t *testing.T) {
 		t.Fatalf("runAt = %q, want 2026-05-01T15:00:00-04:00", jobs[0].RunAt)
 	}
 }
+
+func TestChiefCronEditUpdatesJobInPlace(t *testing.T) {
+	home := t.TempDir()
+	workspace := filepath.Join(home, store.HomeWorkspaceDirName)
+	code, out, stderr := runChiefCLI(t, "cron", "add", "--home", home, "--at", "2026-05-01 10:00", "--prompt", "old prompt", "--desc", "old desc", "--json")
+	if code != 0 {
+		t.Fatalf("add failed: %s", stderr)
+	}
+	var created chief.CronJob
+	if err := json.Unmarshal([]byte(out), &created); err != nil {
+		t.Fatal(err)
+	}
+	cs, err := chief.NewCronStore(workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cs.MarkRun(created.ID, errors.New("502 bad gateway"), true)
+
+	code, out, stderr = runChiefCLI(t, "cron", "edit", created.ID, "--home", home,
+		"--at", "2026-05-02 11:30", "--prompt", "new prompt", "--desc", "new desc", "--session", "telegram:42", "--mute", "--json")
+	if code != 0 {
+		t.Fatalf("edit failed: %s", stderr)
+	}
+	var edited chief.CronJob
+	if err := json.Unmarshal([]byte(out), &edited); err != nil {
+		t.Fatalf("edit JSON: %v\n%s", err, out)
+	}
+	if edited.ID != created.ID || edited.RunAt == "" || edited.CronExpr != "" || edited.Prompt != "new prompt" || edited.Description != "new desc" || edited.SessionKey != "telegram:42" || !edited.Mute || !edited.Enabled || edited.LastError != "" {
+		t.Fatalf("edited job = %+v", edited)
+	}
+	if !edited.CreatedAt.Equal(created.CreatedAt) {
+		t.Fatalf("CreatedAt changed: %v -> %v", created.CreatedAt, edited.CreatedAt)
+	}
+
+	code, listOut, stderr := runChiefCLI(t, "cron", "list", "--home", home)
+	if code != 0 {
+		t.Fatalf("list failed: %s", stderr)
+	}
+	for _, want := range []string{created.ID, "Session: telegram:42", "Desc: new desc", "Prompt: new prompt"} {
+		if !strings.Contains(listOut, want) {
+			t.Errorf("cron list missing %q:\n%s", want, listOut)
+		}
+	}
+	if strings.Contains(listOut, "old prompt") || strings.Contains(listOut, "old desc") || strings.Contains(listOut, "Error:") {
+		t.Errorf("cron list kept stale content:\n%s", listOut)
+	}
+
+	// Editing a recurring expression clears the one-shot time and can unmute with --mute=false.
+	code, out, stderr = runChiefCLI(t, "cron", "edit", created.ID, "--home", home, "--cron", "0 21 * * 0", "--mute=false", "--json")
+	if code != 0 {
+		t.Fatalf("edit cron failed: %s", stderr)
+	}
+	var recurring chief.CronJob
+	if err := json.Unmarshal([]byte(out), &recurring); err != nil {
+		t.Fatal(err)
+	}
+	if recurring.CronExpr != "0 21 * * 0" || recurring.RunAt != "" || recurring.Mute || recurring.ID != created.ID {
+		t.Fatalf("edited recurring job = %+v", recurring)
+	}
+}
+
+func TestChiefCronEditValidationAndHelp(t *testing.T) {
+	home := t.TempDir()
+	code, out, stderr := runChiefCLI(t, "cron", "add", "--home", home, "--after", "5m", "--prompt", "ping", "--json")
+	if code != 0 {
+		t.Fatalf("add failed: %s", stderr)
+	}
+	var job chief.CronJob
+	if err := json.Unmarshal([]byte(out), &job); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"missing id", []string{"cron", "edit", "--home", home, "--prompt", "x"}, "usage: byspace chief cron edit <id>"},
+		{"no fields", []string{"cron", "edit", job.ID, "--home", home}, "at least one field"},
+		{"invalid cron", []string{"cron", "edit", job.ID, "--home", home, "--cron", "not a cron"}, "invalid --cron"},
+		{"cron and at", []string{"cron", "edit", job.ID, "--home", home, "--cron", "0 9 * * *", "--at", "2026-05-01 10:00"}, "cannot combine"},
+		{"unknown job", []string{"cron", "edit", "missing", "--home", home, "--prompt", "x"}, "not found"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			code, _, errOut := runChiefCLI(t, tc.args...)
+			if code == 0 || !strings.Contains(errOut, tc.want) {
+				t.Fatalf("exit=%d stderr=%q, want %q", code, errOut, tc.want)
+			}
+		})
+	}
+
+	// Adding an invalid cron expression is rejected before it can be saved.
+	code, _, errOut := runChiefCLI(t, "cron", "add", "--home", home, "--cron", "not a cron", "--prompt", "x")
+	if code == 0 || !strings.Contains(errOut, "invalid --cron") {
+		t.Fatalf("invalid add exit=%d stderr=%q, want invalid --cron", code, errOut)
+	}
+
+	// Both forms of group-level help are valid commands and print usage instead of failing.
+	for _, args := range [][]string{{"cron", "--help"}, {"cron", "-h"}} {
+		code, out, errOut := runChiefCLI(t, args...)
+		if code != 0 {
+			t.Fatalf("%v exit=%d stderr=%s", args, code, errOut)
+		}
+		if !strings.Contains(out, "cron edit") || !strings.Contains(out, "chief cron") {
+			t.Fatalf("%v help missing cron edit/usage:\n%s", args, out)
+		}
+	}
+}

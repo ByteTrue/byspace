@@ -253,7 +253,7 @@ func TestEnsureWorkspaceUpgradesOnlyBundledCronSkill(t *testing.T) {
 			t.Errorf("cron skill after reopen = %q, want %q", got, want)
 		}
 	}
-	for _, fixture := range []string{"cron-90ed5513.md", "cron-66743a62.md"} {
+	for _, fixture := range []string{"cron-90ed5513.md", "cron-66743a62.md", "cron-d13cf825.md"} {
 		t.Run(fixture, func(t *testing.T) {
 			previous := strings.ReplaceAll(readWorkspaceFile(t, "testdata", fixture), "\r\n", "\n")
 			if previous == current {

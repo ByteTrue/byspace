@@ -61,3 +61,91 @@ func TestParseAtTimeKeepsAnExplicitZone(t *testing.T) {
 		}
 	}
 }
+
+func TestCronStoreUpdatePatchesInPlace(t *testing.T) {
+	cs, err := NewCronStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := &CronJob{CronExpr: "0 20 * * 0", RunAt: "", Prompt: "old prompt", Description: "old desc", SessionKey: "main", Enabled: true}
+	second := &CronJob{CronExpr: "0 9 * * *", Prompt: "other", Enabled: true}
+	if err := cs.Add(first); err != nil {
+		t.Fatal(err)
+	}
+	if err := cs.Add(second); err != nil {
+		t.Fatal(err)
+	}
+	first.CreatedAt = first.CreatedAt.Truncate(time.Second)
+	runAt := "2026-05-02T11:00:00+08:00"
+	prompt := "new prompt"
+	desc := "new desc"
+	session := "telegram:42"
+	mute := true
+	updated, ok, err := cs.Update(first.ID, CronJobPatch{
+		CronExpr:    ptrString(""),
+		RunAt:       &runAt,
+		Prompt:      &prompt,
+		Description: &desc,
+		SessionKey:  &session,
+		Mute:        &mute,
+	})
+	if err != nil || !ok {
+		t.Fatalf("Update = (%+v, %v, %v), want found and saved", updated, ok, err)
+	}
+	if updated.ID != first.ID || updated.CronExpr != "" || updated.RunAt != runAt || updated.Prompt != prompt || updated.Description != desc || updated.SessionKey != session || !updated.Mute {
+		t.Fatalf("updated job = %+v", updated)
+	}
+	jobs := cs.List()
+	if len(jobs) != 2 {
+		t.Fatalf("jobs = %d, want 2", len(jobs))
+	}
+	if jobs[0].ID != first.ID || jobs[0].Prompt != prompt || jobs[1].ID != second.ID || jobs[1].Prompt != "other" || jobs[1].CronExpr != "0 9 * * *" {
+		t.Fatalf("persisted jobs = %+v", jobs)
+	}
+	if _, ok, err := cs.Update("missing", CronJobPatch{Prompt: &prompt}); ok || err != nil {
+		t.Fatalf("missing Update = (ok=%v, err=%v), want not found without error", ok, err)
+	}
+}
+
+func TestCronStoreUpdateClearsFailureAndReenablesFailedOneShotOnScheduleChange(t *testing.T) {
+	cs, err := NewCronStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	job := &CronJob{RunAt: "2026-05-01T10:00:00+08:00", Prompt: "old", Enabled: true}
+	if err := cs.Add(job); err != nil {
+		t.Fatal(err)
+	}
+	cs.MarkRun(job.ID, errTest("502 bad gateway"), true)
+	failed := cs.List()[0]
+	if failed.Enabled || failed.LastError == "" {
+		t.Fatalf("failed one-shot = %+v, want disabled with error", failed)
+	}
+	newRunAt := "2026-05-02T10:00:00+08:00"
+	updated, ok, err := cs.Update(job.ID, CronJobPatch{RunAt: &newRunAt})
+	if err != nil || !ok {
+		t.Fatalf("Update = (%+v, %v, %v)", updated, ok, err)
+	}
+	if !updated.Enabled || updated.LastError != "" || updated.RunAt != newRunAt {
+		t.Fatalf("repaired one-shot = %+v, want enabled, cleared error, new time", updated)
+	}
+	// Editing only the description keeps a deliberately disabled job disabled and clears no schedule.
+	if err := cs.Add(&CronJob{CronExpr: "0 9 * * *", Prompt: "keep off", Enabled: false}); err != nil {
+		t.Fatal(err)
+	}
+	off := cs.List()[1]
+	newDesc := "just a note"
+	updatedOff, _, err := cs.Update(off.ID, CronJobPatch{Description: &newDesc})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updatedOff.Enabled || updatedOff.Description != newDesc || updatedOff.LastError != "" {
+		t.Fatalf("edited disabled job = %+v", updatedOff)
+	}
+}
+
+func ptrString(value string) *string { return &value }
+
+type errTest string
+
+func (e errTest) Error() string { return string(e) }
