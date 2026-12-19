@@ -739,15 +739,7 @@ func (b *chiefBridge) OnAgentStreamItem(rec store.AgentRecord, item sdk.Timeline
 		// Keep the existing archive-on-compaction checkpoint even when a handoff is also scheduled:
 		// the checkpoint must exist if the rotation later fails or the daemon stops before it runs.
 		b.archiveCompactedAgent(rec)
-		if b.handoffEligible(rec) && !b.handoffIsSuppressed(rec.ID) {
-			if mp := b.loadedAgent(rec.ID); mp != nil {
-				if source, ok := mp.session.(interface{ LastCompactionSummary() string }); ok {
-					if summary := strings.TrimSpace(source.LastCompactionSummary()); summary != "" {
-						b.markPendingHandoff(rec.ID, summary)
-					}
-				}
-			}
-		}
+		b.maybeScheduleHandoffAfterCompaction(rec)
 	}
 	b.mu.Lock()
 	st := b.streams[rec.ID]
@@ -782,6 +774,26 @@ func (b *chiefBridge) OnAgentStreamItem(rec store.AgentRecord, item sdk.Timeline
 				_ = tg.Send(context.Background(), st.replyCtx, fmt.Sprintf("🔧 **Tool**: `%s`", item.Name))
 			}
 		}
+	}
+}
+
+// maybeScheduleHandoffAfterCompaction records a Pi Chief session's native compaction summary for
+// rotation once the current turn settles. Suppression covers the compaction a manual handoff asks
+// for so it cannot schedule a second rotation.
+func (b *chiefBridge) maybeScheduleHandoffAfterCompaction(rec store.AgentRecord) {
+	if !b.handoffEligible(rec) || b.handoffIsSuppressed(rec.ID) {
+		return
+	}
+	mp := b.loadedAgent(rec.ID)
+	if mp == nil {
+		return
+	}
+	source, ok := mp.session.(interface{ LastCompactionSummary() string })
+	if !ok {
+		return
+	}
+	if summary := strings.TrimSpace(source.LastCompactionSummary()); summary != "" {
+		b.markPendingHandoff(rec.ID, summary)
 	}
 }
 

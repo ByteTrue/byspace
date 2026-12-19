@@ -289,7 +289,7 @@ func TestChiefAutomaticHandoffAfterCompactionTurnCompletes(t *testing.T) {
 	archivePrompts := make(chan string, 2)
 	f.bridge.archiveRunner = func(prompt string) (string, error) {
 		archivePrompts <- prompt
-		return chief.NothingCheckpoint, nil
+		return "[durable] automatic compaction checkpoint", nil
 	}
 	f.oldSession.stateMu.Lock()
 	f.oldSession.summary = "automatic compaction summary"
@@ -327,11 +327,16 @@ func TestChiefAutomaticHandoffAfterCompactionTurnCompletes(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("automatic handoff did not archive a checkpoint of the old transcript")
 	}
+	waitForJournalEntries(t, f.bridge.workspaceDir(), 1)
 }
 
 func TestChiefTelegramHandoffCommand(t *testing.T) {
 	f := newHandoffFixture(t)
-	f.bridge.archiveRunner = func(string) (string, error) { return chief.NothingCheckpoint, nil }
+	archivePrompts := make(chan string, 1)
+	f.bridge.archiveRunner = func(prompt string) (string, error) {
+		archivePrompts <- prompt
+		return "[durable] manual handoff checkpoint", nil
+	}
 	platform := &fakeChiefCommandPlatform{}
 	msg := &chief.TelegramMessage{SessionKey: chief.MainSessionKey, ReplyCtx: chief.TelegramReplyContext{ChatID: 1}}
 	if !f.bridge.handleTelegramCommand(platform, msg, "/handoff keep it brief") {
@@ -343,12 +348,21 @@ func TestChiefTelegramHandoffCommand(t *testing.T) {
 	if len(f.oldSession.compactInstructions) != 1 || f.oldSession.compactInstructions[0] != "keep it brief" {
 		t.Fatalf("telegram handoff instructions = %v", f.oldSession.compactInstructions)
 	}
+	select {
+	case <-archivePrompts:
+	case <-time.After(3 * time.Second):
+		t.Fatal("telegram handoff did not start the old-transcript checkpoint")
+	}
+	waitForJournalEntries(t, f.bridge.workspaceDir(), 1)
 }
 
 func TestChiefHandoffSuppressesCompactionFromItsOwnSummary(t *testing.T) {
 	f := newHandoffFixture(t)
+	f.oldSession.stateMu.Lock()
+	f.oldSession.summary = "manual compaction summary"
+	f.oldSession.stateMu.Unlock()
 	f.bridge.setHandoffSuppressed(f.rec.ID, true)
-	f.bridge.OnAgentStreamItem(f.rec, sdk.TimelineItem{Type: "compaction", Status: "completed", Trigger: "manual", CompactionReason: "threshold"})
+	f.bridge.maybeScheduleHandoffAfterCompaction(f.rec)
 	if summary, ok := f.bridge.takePendingHandoff(f.rec.ID); ok {
 		t.Fatalf("suppressed compaction scheduled a handoff: %q", summary)
 	}
