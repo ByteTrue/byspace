@@ -249,7 +249,6 @@ export const en = {
     actions: {
       triggerHeartbeat: "Heartbeat",
       triggerDream: "Dream",
-      handoff: "Handoff",
       syncContext: "Sync context",
       refresh: "Refresh",
       openSettings: "Settings",

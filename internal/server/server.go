@@ -3744,7 +3744,14 @@ func (s *Server) chiefProtectedPaths(rec store.AgentRecord) []string {
 		return nil
 	}
 	ws := s.chief.workspaceDir()
-	return []string{chief.JournalPath(ws), chief.CursorPath(ws), chief.DreamCursorPath(ws), chief.ArchivePositionPath(ws)}
+	return []string{
+		chief.JournalPath(ws),
+		chief.CursorPath(ws),
+		chief.DreamCursorPath(ws),
+		chief.ArchivePositionPath(ws),
+		filepath.Join(ws, "memory", "handoffs.jsonl"),
+		filepath.Join(ws, "memory", "handoffs", rec.ID+".md"),
+	}
 }
 
 // chiefDreamToolPolicy is the write policy of a Dream run: read, write and edit, and only the
@@ -3840,6 +3847,21 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 	})
 	if err != nil {
 		return nil, err
+	}
+	if sessionPath == "" && s.chief != nil {
+		if handoffContext := s.chief.handoffContextForRecord(rec); handoffContext != "" {
+			if !providers.HandoffCapabilitiesFor(sess).SeedContext {
+				_ = sess.Close()
+				return nil, fmt.Errorf("provider %q cannot seed the stored Chief handoff context", rec.Provider)
+			}
+			seedCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			seedErr := providers.SeedHandoffContext(seedCtx, sess, handoffContext)
+			cancel()
+			if seedErr != nil {
+				_ = sess.Close()
+				return nil, fmt.Errorf("seed Chief handoff context: %w", seedErr)
+			}
+		}
 	}
 
 	if sessionPath != "" && (rec.Provider == "pi" || rec.Provider == "") {

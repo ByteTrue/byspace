@@ -15,7 +15,7 @@ Read in this order and stop when you have enough evidence:
 
 1. **Durable context:** `SOUL.md`, `USER.md`, `HEARTBEAT.md`, `memory/MEMORY.md`, and `memory/wiki/index.md` (open only relevant pages).
 2. **Journal checkpoints:** `memory/history.jsonl` — newest entries first. Each line has `timestamp`, `session_key`, `content`, and a `[permanent]` / `[durable]` / `[ephemeral]` / `[decision]` mark. Prefer recent checkpoints over older ones when they conflict.
-3. **Handoffs and raw history:** `memory/handoffs.jsonl` records each session handoff with `previousSessionFile` and `newSessionFile`. Those Pi `.jsonl` files (normally under `~/.pi/agent/sessions/`) keep the old raw messages. Read them when a quote, exact decision, or missed detail matters. The current session file is `$PI_SESSION_FILE`; `session-history` handles that one.
+3. **Handoffs and raw history:** after an idle handoff, `memory/handoffs/<agentId>.md` holds the context seeded into the new session, and `memory/handoffs.jsonl` records the idle trigger, `previousProvider`, `previousSessionId`, `previousSessionFile` (when the provider keeps a local file, such as Pi's `.jsonl` under `~/.pi/agent/sessions/`), and `handoffFile`. Read the previous raw file when a quote, exact decision, or missed detail matters; for non-file providers use the provider's session history if it is available. The current session file is `$PI_SESSION_FILE`; `session-history` handles that one.
 4. **Automations:** `crons.json` (schedules, enabled/mute, last run/error). For Dream history use the workspace's memory Git log only if it is relevant.
 5. **Runtime evidence:** `$BYSPACE_HOME/daemon.log` for failed turns, timeouts, retries, or delivery errors around the dates in question. Search for timestamps or error text instead of reading the whole file blindly.
 
@@ -40,5 +40,5 @@ The raw Pi JSONL is append-only JSON per line; message text lives under `message
 When a new session needs the background:
 
 1. Read the current `USER.md`, `MEMORY.md`, and the newest journal checkpoints.
-2. Read `memory/handoffs.jsonl` to see which previous session a handoff came from; open its `previousSessionFile` only if a detail is missing or disputed.
+2. Read `memory/handoffs.jsonl` and `memory/handoffs/<agentId>.md` to see the latest idle handoff context; open a previous `previousSessionFile` only if a detail is missing or disputed.
 3. Summarize what you found internally, then continue the user's request without asking them to re-explain what the files already answer. If the files are silent, say so plainly instead of guessing.

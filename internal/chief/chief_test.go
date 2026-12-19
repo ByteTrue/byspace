@@ -315,7 +315,7 @@ func TestEnsureWorkspaceInstallsWeeklyReviewSkill(t *testing.T) {
 		t.Fatal(err)
 	}
 	content := readWorkspaceFile(t, ws, ".agents/skills/weekly-review/SKILL.md")
-	for _, want := range []string{"memory/handoffs.jsonl", "previousSessionFile", "$BYSPACE_HOME/daemon.log", "agent-credentials"} {
+	for _, want := range []string{"memory/handoffs.jsonl", "memory/handoffs/<agentId>.md", "previousSessionFile", "handoffFile", "$BYSPACE_HOME/daemon.log", "agent-credentials"} {
 		if !strings.Contains(content, want) {
 			t.Fatalf("weekly-review skill missing %q", want)
 		}

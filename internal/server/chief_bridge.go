@@ -62,12 +62,6 @@ type chiefBridge struct {
 	// newChiefBridge sets the one-minute default; a test shortens it through Options or on the
 	// bridge it built.
 	idleSweepInterval time.Duration
-	// handoffPending carries the native compaction summary of a Chief session that compacted on
-	// its own threshold/overflow and must rotate once the current turn settles.
-	handoffPending map[string]string
-	// handoffSuppress keeps the compaction a manual handoff asks for from scheduling another
-	// automatic handoff.
-	handoffSuppress map[string]bool
 	// handoffLogMu serialises appends to memory/handoffs.jsonl.
 	handoffLogMu sync.Mutex
 }
@@ -123,8 +117,6 @@ func newChiefBridge(srv *Server) *chiefBridge {
 		contextDirty:      make(map[string]bool),
 		archiveRetryAt:    make(map[string]time.Time),
 		archiveRetryDelay: make(map[string]time.Duration),
-		handoffPending:    make(map[string]string),
-		handoffSuppress:   make(map[string]bool),
 		idleSweepInterval: time.Minute,
 	}
 	return b
@@ -283,6 +275,8 @@ func (b *chiefBridge) syncMainAgentConfig(rec store.AgentRecord, cfg chief.Confi
 		b.srv.mu.Unlock()
 		if loaded == nil {
 			rec.Provider = provider
+			rec.Persistence = nil
+			rec.RuntimeInfo = nil
 			changed = true
 		}
 	}
@@ -736,10 +730,7 @@ func (b *chiefBridge) handleTelegramPaired(userID string, chatID int64, sessionK
 func (b *chiefBridge) OnAgentStreamItem(rec store.AgentRecord, item sdk.TimelineItem) {
 	b.noteActivity(rec.ID)
 	if compactionLostContext(item) {
-		// Keep the existing archive-on-compaction checkpoint even when a handoff is also scheduled:
-		// the checkpoint must exist if the rotation later fails or the daemon stops before it runs.
 		b.archiveCompactedAgent(rec)
-		b.maybeScheduleHandoffAfterCompaction(rec)
 	}
 	b.mu.Lock()
 	st := b.streams[rec.ID]
@@ -774,26 +765,6 @@ func (b *chiefBridge) OnAgentStreamItem(rec store.AgentRecord, item sdk.Timeline
 				_ = tg.Send(context.Background(), st.replyCtx, fmt.Sprintf("🔧 **Tool**: `%s`", item.Name))
 			}
 		}
-	}
-}
-
-// maybeScheduleHandoffAfterCompaction records a Pi Chief session's native compaction summary for
-// rotation once the current turn settles. Suppression covers the compaction a manual handoff asks
-// for so it cannot schedule a second rotation.
-func (b *chiefBridge) maybeScheduleHandoffAfterCompaction(rec store.AgentRecord) {
-	if !b.handoffEligible(rec) || b.handoffIsSuppressed(rec.ID) {
-		return
-	}
-	mp := b.loadedAgent(rec.ID)
-	if mp == nil {
-		return
-	}
-	source, ok := mp.session.(interface{ LastCompactionSummary() string })
-	if !ok {
-		return
-	}
-	if summary := strings.TrimSpace(source.LastCompactionSummary()); summary != "" {
-		b.markPendingHandoff(rec.ID, summary)
 	}
 }
 
@@ -842,7 +813,6 @@ func (st *chiefTelegramStream) reviewInterrupted() bool {
 
 func (b *chiefBridge) OnAgentTurnCompleted(rec store.AgentRecord, finalText string) {
 	b.noteActivity(rec.ID)
-	defer b.schedulePendingHandoff(rec)
 	b.mu.Lock()
 	st := b.streams[rec.ID]
 	delete(b.streams, rec.ID)
@@ -1147,7 +1117,6 @@ func (b *chiefBridge) handleTelegramCommand(p chiefCommandPlatform, msg *chief.T
 			"• `/skill <name> [args]` — 直接触发 Skill\n" +
 			"• `/run_cmd <name> [args]` — 直接触发原生命令\n" +
 			"• `/compact [instructions]` — 压缩当前会话上下文\n" +
-			"• `/handoff [instructions]` — 将当前对话交接并换代到一个全新会话\n" +
 			"• `/stop` — 停止当前正在生成的回复\n\n" +
 			"**会话管理（常驻主会话 + 临时支线）：**\n" +
 			"• `/main` — 回到**常驻主会话**（永不丢失长期上下文）\n" +
@@ -1231,9 +1200,6 @@ func (b *chiefBridge) handleTelegramCommand(p chiefCommandPlatform, msg *chief.T
 				{Text: "🗜 Compact", Data: "cmd:/compact"},
 				{Text: "🌙 Dream", Data: "cmd:/dream run"},
 			},
-			{
-				{Text: "✨ Handoff", Data: "cmd:/handoff"},
-			},
 		}
 		_ = p.SendWithButtons(ctx, msg.ReplyCtx, statusText, buttons)
 		return true
@@ -1246,28 +1212,6 @@ func (b *chiefBridge) handleTelegramCommand(p chiefCommandPlatform, msg *chief.T
 		}
 		_, _ = b.switchSessionKeyToAgent(msg.SessionKey, mainRec.ID)
 		_ = p.Reply(ctx, msg.ReplyCtx, fmt.Sprintf("🏠 已回到 **常驻主会话** (`%s`).", mainRec.ID))
-		return true
-
-	case "/handoff":
-		rec, err := b.activeAgentForSessionKey(msg.SessionKey)
-		if err != nil {
-			_ = p.Reply(ctx, msg.ReplyCtx, "❌ Failed to resolve Chief session: "+err.Error())
-			return true
-		}
-		if rec == nil {
-			_ = p.Reply(ctx, msg.ReplyCtx, "❌ Failed to resolve Chief session: session unavailable")
-			return true
-		}
-		_, handoffErr := b.handoffAgent(ctx, rec.ID, chiefHandoffOptions{
-			Trigger:           handoffTriggerManual,
-			Instructions:      rawArgs,
-			ArchiveCheckpoint: true,
-		})
-		if handoffErr != nil {
-			_ = p.Reply(ctx, msg.ReplyCtx, "⚠️ Handoff 失败: "+handoffErr.Error())
-			return true
-		}
-		_ = p.Reply(ctx, msg.ReplyCtx, "✨ 已换代到新会话，旧会话记录已保留。")
 		return true
 
 	case "/new":
@@ -1862,14 +1806,32 @@ func (b *chiefBridge) archiveSessionContext(ctx context.Context, mp *managedPi, 
 	if mp == nil || mp.session == nil || rec == nil {
 		return fmt.Errorf("Chief session unavailable")
 	}
-	return b.archiveTranscript(ctx, rec, func() []chief.TranscriptMessage {
+	_, err := b.archiveTranscriptDetailed(ctx, rec, func() []chief.TranscriptMessage {
 		return chiefTranscript(mp.session.Timeline())
+	})
+	return err
+}
+
+// archiveSessionForIdle returns the archiver result for the idle sweep: whether there was pending
+// conversation and the validated checkpoint summary the handoff context can use.
+func (b *chiefBridge) archiveSessionForIdle(ctx context.Context, mp *managedPi, rec *store.AgentRecord) (chief.ArchiveResult, error) {
+	if mp == nil || mp.session == nil || rec == nil {
+		return chief.ArchiveResult{}, fmt.Errorf("Chief session unavailable")
+	}
+	timeline := mp.session.Timeline()
+	return b.archiveTranscriptDetailed(ctx, rec, func() []chief.TranscriptMessage {
+		return chiefTranscript(timeline)
 	})
 }
 
 // archiveTranscript writes one checkpoint for whatever the source reads when the archiver is ready
 // for it.
 func (b *chiefBridge) archiveTranscript(ctx context.Context, rec *store.AgentRecord, transcript func() []chief.TranscriptMessage) error {
+	_, err := b.archiveTranscriptDetailed(ctx, rec, transcript)
+	return err
+}
+
+func (b *chiefBridge) archiveTranscriptDetailed(ctx context.Context, rec *store.AgentRecord, transcript func() []chief.TranscriptMessage) (chief.ArchiveResult, error) {
 	b.mu.Lock()
 	customRunner := b.archiveRunner
 	b.mu.Unlock()
@@ -1887,8 +1849,7 @@ func (b *chiefBridge) archiveTranscript(ctx context.Context, rec *store.AgentRec
 	})
 	// The transcript is read inside the archiver's per-session lock: an archive that starts while
 	// another one is running has to see what that one archived, not a copy taken before it.
-	_, err := archiver.ArchiveLive(rec.ID, sessionKey, transcript)
-	return err
+	return archiver.ArchiveLiveResult(rec.ID, sessionKey, transcript)
 }
 
 // archiveSessionInBackground starts archiving the session a key points at and returns at once.
@@ -2383,12 +2344,10 @@ func (s *Server) reloadChiefSessions(ctx context.Context) ([]string, error) {
 
 func (s *Server) handleChiefTrigger(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var req struct {
-		RequestID    string `json:"requestId"`
-		Action       string `json:"action"`
-		Force        bool   `json:"force"`
-		Wait         bool   `json:"wait"`
-		Instructions string `json:"instructions"`
-		SessionKey   string `json:"sessionKey"`
+		RequestID string `json:"requestId"`
+		Action    string `json:"action"`
+		Force     bool   `json:"force"`
+		Wait      bool   `json:"wait"`
 	}
 	_ = json.Unmarshal(raw, &req)
 	if s.chief == nil {
@@ -2447,11 +2406,6 @@ func (s *Server) handleChiefTrigger(ctx context.Context, sink frameSink, raw jso
 				}()
 				msg = "Dream consolidation started."
 			}
-		}
-	case "handoff":
-		_, runErr = s.chief.HandoffSession(ctx, req.SessionKey, req.Instructions)
-		if runErr == nil {
-			msg = "Session handed off to a fresh session."
 		}
 	case "reload":
 		var pending []string

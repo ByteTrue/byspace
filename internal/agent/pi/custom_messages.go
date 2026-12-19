@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/ByteTrue/byspace/internal/agent/sdk"
 )
 
 // Notify records the already approved message in Pi's session without prompting the model.
@@ -14,11 +16,15 @@ func (s *Session) Notify(ctx context.Context, text string) error {
 	return s.appendCustomMessage(ctx, customMessageRequest{Text: text, CustomType: "byspace-notification", Display: true})
 }
 
-// SeedContext appends hidden background context (for example a handoff summary) to Pi's session
-// without starting a turn and without showing a synthetic message in the timeline. Pi includes
-// custom messages in the model context for the next real user turn.
-func (s *Session) SeedContext(ctx context.Context, text string) error {
+// SeedHandoffContext appends hidden background context (for example an idle handoff) to Pi's
+// session without starting a turn and without showing a synthetic message in the timeline. Pi
+// includes custom messages in the model context for the next real user turn.
+func (s *Session) SeedHandoffContext(ctx context.Context, text string) error {
 	return s.appendCustomMessage(ctx, customMessageRequest{Text: text, CustomType: "byspace-handoff"})
+}
+
+func (s *Session) HandoffCapabilities() sdk.HandoffCapabilities {
+	return sdk.HandoffCapabilities{SeedContext: true}
 }
 
 type customMessageRequest struct {
