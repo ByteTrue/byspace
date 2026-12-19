@@ -157,6 +157,25 @@ func (f *handoffFixture) sessionsSnapshot() []*handoffTestSession {
 	return append([]*handoffTestSession(nil), f.sessions...)
 }
 
+func waitForCommittedHandoffArchive(t *testing.T, workspace string) {
+	t.Helper()
+	path := chief.ArchivePositionPath(workspace)
+	waitForCondition(t, 3*time.Second, func() bool {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return false
+		}
+		var payload struct {
+			Committed map[string]int             `json:"committed"`
+			Pending   map[string]json.RawMessage `json:"pending"`
+		}
+		if json.Unmarshal(raw, &payload) != nil {
+			return false
+		}
+		return len(payload.Committed) > 0 && len(payload.Pending) == 0
+	}, "handoff archive position committed")
+}
+
 func TestChiefManualHandoffRotatesSameAgentAndInjectsSummary(t *testing.T) {
 	f := newHandoffFixture(t)
 	client := &recordingSink{}
@@ -256,6 +275,7 @@ func TestChiefManualHandoffRotatesSameAgentAndInjectsSummary(t *testing.T) {
 		t.Fatal("manual handoff did not archive a checkpoint in the background")
 	}
 	waitForJournalEntries(t, f.bridge.workspaceDir(), 1)
+	waitForCommittedHandoffArchive(t, f.bridge.workspaceDir())
 }
 
 func TestChiefHandoffRejectsRunningTurnAndAdmittedPrompt(t *testing.T) {
@@ -328,6 +348,7 @@ func TestChiefAutomaticHandoffAfterCompactionTurnCompletes(t *testing.T) {
 		t.Fatal("automatic handoff did not archive a checkpoint of the old transcript")
 	}
 	waitForJournalEntries(t, f.bridge.workspaceDir(), 1)
+	waitForCommittedHandoffArchive(t, f.bridge.workspaceDir())
 }
 
 func TestChiefTelegramHandoffCommand(t *testing.T) {
@@ -354,6 +375,7 @@ func TestChiefTelegramHandoffCommand(t *testing.T) {
 		t.Fatal("telegram handoff did not start the old-transcript checkpoint")
 	}
 	waitForJournalEntries(t, f.bridge.workspaceDir(), 1)
+	waitForCommittedHandoffArchive(t, f.bridge.workspaceDir())
 }
 
 func TestChiefHandoffSuppressesCompactionFromItsOwnSummary(t *testing.T) {
