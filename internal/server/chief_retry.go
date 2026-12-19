@@ -33,8 +33,8 @@ func isTransientProviderError(err error) bool {
 // transientProviderErrorPattern matches status codes and network wording as tokens, so an ID or
 // path containing "502" or "eof" does not turn an ordinary failure into a retry.
 var transientProviderErrorPattern = regexp.MustCompile(
-	`\bEOF\b|unexpected eof|` +
-		`(?i:\b(?:502|503|504|429)\b|` +
+	`(?i:(?:^|[\s:(])eof(?:$|[\s).,;:])|unexpected eof|` +
+		`\b(?:502|503|504|429)\b|` +
 		`bad gateway|service unavailable|gateway timeout|` +
 		`connection reset|connection refused|connection closed|` +
 		`\btimeout\b|timed out|temporarily unavailable|temporary failure|` +

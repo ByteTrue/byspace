@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import type { ProviderSnapshotEntry } from "@/protocol/agent-types";
+import type {
+  AgentModelDefinition,
+  AgentSelectOption,
+  ProviderSnapshotEntry,
+} from "@/protocol/agent-types";
 import type { ChiefRuntimeStatus } from "@/protocol/messages";
 import { resolveProviderBadgeText } from "./chief-badge";
 
@@ -32,36 +36,46 @@ function status(overrides: Partial<ChiefRuntimeStatus> = {}): ChiefRuntimeStatus
   };
 }
 
-function piEntry(): ProviderSnapshotEntry {
+function defaultPiModel(
+  thinkingOptions: AgentSelectOption[] = [
+    { id: "low", label: "Low" },
+    { id: "medium", label: "Medium" },
+  ],
+): AgentModelDefinition {
+  return {
+    provider: "pi",
+    id: "bytetrueapi/deepseek/deepseek-flash",
+    label: "DeepSeek V4.1 Flash",
+    isDefault: true,
+    isSelectable: true,
+    thinkingOptions,
+  };
+}
+
+function strongPiModel(): AgentModelDefinition {
+  return {
+    provider: "pi",
+    id: "strong",
+    aliases: ["strong-alias"],
+    label: "Strong Model",
+    isSelectable: true,
+    thinkingOptions: [{ id: "high", label: "High" }],
+  };
+}
+
+function piEntry(
+  models: AgentModelDefinition[] = [defaultPiModel(), strongPiModel()],
+  overrides: Partial<ProviderSnapshotEntry> = {},
+): ProviderSnapshotEntry {
   return {
     provider: "pi",
     label: "Pi",
     status: "ready",
     enabled: true,
-    models: [
-      {
-        provider: "pi",
-        id: "bytetrueapi/deepseek/deepseek-flash",
-        label: "DeepSeek V4.1 Flash",
-        isDefault: true,
-        isSelectable: true,
-        thinkingOptions: [
-          { id: "low", label: "Low" },
-          { id: "medium", label: "Medium" },
-        ],
-      },
-      {
-        provider: "pi",
-        id: "strong",
-        aliases: ["strong-alias"],
-        label: "Strong Model",
-        isSelectable: true,
-        thinkingOptions: [{ id: "high", label: "High" }],
-      },
-    ],
+    models,
+    ...overrides,
   };
 }
-
 describe("resolveProviderBadgeText", () => {
   it("resolves the default model label and thinking label from the provider snapshot", () => {
     expect(
@@ -99,8 +113,10 @@ describe("resolveProviderBadgeText", () => {
   });
 
   it("formats an unknown thinking id without borrowing a default model option label", () => {
-    const entry = piEntry();
-    entry.models![0]!.thinkingOptions = [{ id: "custom-level", label: "Default Model Label" }];
+    const entry = piEntry([
+      defaultPiModel([{ id: "custom-level", label: "Default Model Label" }]),
+      strongPiModel(),
+    ]);
     expect(
       resolveProviderBadgeText({
         status: status({ model: "missing-model", thinkingOptionId: "custom-level" }),
@@ -130,9 +146,23 @@ describe("resolveProviderBadgeText", () => {
     ).toBe("PI · Default model (Medium)");
   });
 
-  it("falls back for error, unavailable, and loading snapshot entries", () => {
+  it("uses cached models for non-ready entries, matching the composer", () => {
     for (const snapshotStatus of ["error", "unavailable", "loading"] as const) {
-      const entry = { ...piEntry(), status: snapshotStatus };
+      const entry = piEntry(undefined, { status: snapshotStatus });
+      expect(
+        resolveProviderBadgeText({
+          status: status({ model: null, thinkingOptionId: "medium" }),
+          entries: [entry],
+          isLoading: false,
+          defaultModelText: "Default model",
+        }),
+      ).toBe("PI · DeepSeek V4.1 Flash (Medium)");
+    }
+  });
+
+  it("falls back for non-ready snapshot entries with no model catalog", () => {
+    for (const snapshotStatus of ["error", "unavailable", "loading"] as const) {
+      const entry = piEntry([], { status: snapshotStatus });
       expect(
         resolveProviderBadgeText({
           status: status({ model: null, thinkingOptionId: "medium" }),

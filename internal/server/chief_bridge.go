@@ -1739,11 +1739,7 @@ func (b *chiefBridge) newEphemeralAgentRecord(ws *store.WorkspaceRecord, modelOv
 	}, modelOverride)
 }
 
-// runToollessPrompt isolates archiving and notification decisions from the workspace.
-func (b *chiefBridge) runToollessPrompt(prompt string) (string, error) {
-	return b.runToollessPromptContext(context.Background(), prompt)
-}
-
+// runToollessPromptContext isolates archiving and notification decisions from the workspace.
 func (b *chiefBridge) runToollessPromptContext(parent context.Context, prompt string) (string, error) {
 	ctx, cancel := context.WithTimeout(parent, 5*time.Minute)
 	defer cancel()
@@ -1799,14 +1795,7 @@ func (b *chiefBridge) newArchiverAgent() (store.AgentRecord, func(), error) {
 // archiveSession writes one checkpoint for everything said since the last archive of this
 // session's timeline, bounded by the server background context.
 func (b *chiefBridge) archiveSession(mp *managedPi, rec *store.AgentRecord) error {
-	return b.archiveSessionContext(b.archiveContext(), mp, rec)
-}
-
-func (b *chiefBridge) archiveContext() context.Context {
-	if b != nil && b.srv != nil && b.srv.bgCtx != nil {
-		return b.srv.bgCtx
-	}
-	return context.Background()
+	return b.archiveSessionContext(b.srv.backgroundContext(), mp, rec)
 }
 
 func (b *chiefBridge) archiveSessionContext(ctx context.Context, mp *managedPi, rec *store.AgentRecord) error {
@@ -1875,7 +1864,7 @@ func (b *chiefBridge) archiveAgentInBackground(rec store.AgentRecord) {
 			slog.Warn("chief: background archive skipped", "agent", rec.ID, "err", "no readable history on disk")
 			return
 		}
-		if err := b.archiveTranscript(b.archiveContext(), &rec, func() []chief.TranscriptMessage { return chiefTranscript(rows) }); err != nil {
+		if err := b.archiveTranscript(b.srv.backgroundContext(), &rec, func() []chief.TranscriptMessage { return chiefTranscript(rows) }); err != nil {
 			slog.Warn("chief: background archive failed", "agent", rec.ID, "err", err)
 		}
 	}()

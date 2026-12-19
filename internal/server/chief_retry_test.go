@@ -31,6 +31,8 @@ func TestIsTransientProviderError(t *testing.T) {
 		{"deadline", context.DeadlineExceeded, false},
 		{"numeric id without status", errors.New("request 1502 failed on port 6502"), false},
 		{"path with eof", errors.New("failed to read /tmp/eof.txt"), false},
+		{"path with EOF", errors.New("failed to read /tmp/EOF.txt"), false},
+		{"lowercase standalone eof", errors.New("stream read eof"), true},
 		{"thereof", errors.New("the left half thereof failed"), false},
 		{"nil", nil, false},
 	} {

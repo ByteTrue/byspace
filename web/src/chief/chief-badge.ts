@@ -20,18 +20,23 @@ function fallbackThinkingLabel(thinkingOptionId: string): string {
   return thinkingOptionId ? ` (${formatThinkingOptionLabel({ id: thinkingOptionId })})` : "";
 }
 
+interface EntryLabels {
+  modelLabel: string;
+  thinkingLabel: string;
+}
+
 function resolveEntryLabels(input: {
   entry: ProviderSnapshotEntry | undefined;
   configuredModel: string;
   thinkingOptionId: string;
   defaultModelText: string;
   isLoading: boolean;
-}): { modelLabel: string; thinkingLabel: string } {
+}): EntryLabels {
   const fallback = {
     modelLabel: fallbackModelLabel(input.configuredModel, input.defaultModelText),
     thinkingLabel: fallbackThinkingLabel(input.thinkingOptionId),
   };
-  if (!input.entry || input.isLoading || input.entry.status !== "ready") return fallback;
+  if (!input.entry || input.isLoading) return fallback;
   const models = filterSelectableModels(input.entry.models ?? null);
   if (!models || models.length === 0) return fallback;
   const selection = resolveAgentModelSelection({
