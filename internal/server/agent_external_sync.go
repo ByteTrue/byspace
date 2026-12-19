@@ -11,7 +11,10 @@ import (
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
 )
 
-var errPiRuntimeBusy = errors.New("pi runtime busy")
+var (
+	errPiRuntimeBusy       = errors.New("pi runtime busy")
+	errChiefRuntimeChanged = errors.New("chief runtime changed")
+)
 
 func (mp *managedPi) setPiSessionBaseline(path string) {
 	if mp == nil {
@@ -189,8 +192,9 @@ func (s *Server) detachAndCloseRuntime(agentID string, mp *managedPi) error {
 	return nil
 }
 
-// discardReplacementRuntime closes a failed replacement runtime during rollback. The caller logs
-// the error; it never sits on the live path of a successful replacement.
+// discardReplacementRuntime closes a failed replacement runtime during rollback. A close failure
+// re-registers the surviving runtime so it is retained for cleanup instead of leaving two
+// providers alive for the same agent.
 func (s *Server) discardReplacementRuntime(agentID string, mp *managedPi) error {
 	if mp == nil {
 		return nil
@@ -202,6 +206,11 @@ func (s *Server) discardReplacementRuntime(agentID string, mp *managedPi) error 
 	s.mu.Unlock()
 	if err := mp.closeSession(); err != nil && mp.session.Status() != "closed" {
 		mp.closing.Store(false)
+		s.mu.Lock()
+		if s.agents[agentID] == nil {
+			s.agents[agentID] = mp
+		}
+		s.mu.Unlock()
 		return fmt.Errorf("close replacement runtime: %w", err)
 	}
 	return nil

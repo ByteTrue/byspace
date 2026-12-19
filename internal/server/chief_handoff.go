@@ -27,10 +27,7 @@ const (
 	handoffTriggerCompaction chiefHandoffTrigger = "compaction"
 )
 
-var (
-	errChiefHandoffBusy    = errors.New("chief handoff busy")
-	errChiefRuntimeChanged = errors.New("chief runtime changed")
-)
+var errChiefHandoffBusy = errors.New("chief handoff busy")
 
 type chiefHandoffOptions struct {
 	Trigger           chiefHandoffTrigger
@@ -59,7 +56,7 @@ func (b *chiefBridge) handoffEligible(rec store.AgentRecord) bool {
 	if b == nil || b.srv == nil || rec.ArchivedAt != nil {
 		return false
 	}
-	if rec.Labels != nil && rec.Labels[agentlabels.ChiefEphemeralSessionLabel] == "true" {
+	if agentlabels.IsEphemeralSession(rec.Labels) {
 		return false
 	}
 	if !recordIsPiBacked(rec) {
@@ -182,10 +179,7 @@ func (b *chiefBridge) handoffLoadedAgent(ctx context.Context, mp *managedPi, opt
 	if state != nil && state.IsCompacting {
 		return chiefHandoffResult{}, fmt.Errorf("%w: compaction is still running; try handoff again after it finishes", errChiefHandoffBusy)
 	}
-	if state != nil && state.IsStreaming {
-		return chiefHandoffResult{}, fmt.Errorf("%w: stop the running turn before handoff", errChiefHandoffBusy)
-	}
-	if mp.session.Status() == "running" {
+	if (state != nil && state.IsStreaming) || mp.session.Status() == "running" {
 		return chiefHandoffResult{}, fmt.Errorf("%w: stop the running turn before handoff", errChiefHandoffBusy)
 	}
 	previousTimeline := mp.session.Timeline()
@@ -249,11 +243,12 @@ func (b *chiefBridge) handoffLoadedAgent(ctx context.Context, mp *managedPi, opt
 		}
 		s.markPiSessionBaseline(restored)
 	}
-	discardNew := func(restarted *managedPi) {
+	rollbackFresh := func(restarted *managedPi, cause error) (chiefHandoffResult, error) {
 		if closeErr := s.discardReplacementRuntime(rec.ID, restarted); closeErr != nil {
-			slog.Warn("chief: handoff rollback could not close fresh runtime", "agent", rec.ID, "err", closeErr)
+			return chiefHandoffResult{}, errors.Join(cause, fmt.Errorf("rollback could not close fresh runtime: %w", closeErr))
 		}
 		restoreOld()
+		return chiefHandoffResult{}, cause
 	}
 
 	if err := s.detachAndCloseRuntime(rec.ID, mp); err != nil {
@@ -278,29 +273,10 @@ func (b *chiefBridge) handoffLoadedAgent(ctx context.Context, mp *managedPi, opt
 		SeedContext(context.Context, string) error
 	})
 	if !ok {
-		discardNew(restarted)
-		return chiefHandoffResult{}, errors.New("provider cannot seed handoff context")
+		return rollbackFresh(restarted, errors.New("provider cannot seed handoff context"))
 	}
 	if err := seeder.SeedContext(ctx, handoffPrompt); err != nil {
-		discardNew(restarted)
-		return chiefHandoffResult{}, fmt.Errorf("inject handoff context: %w", err)
-	}
-	newState, err := restarted.session.GetState(ctx)
-	if err != nil {
-		discardNew(restarted)
-		return chiefHandoffResult{}, fmt.Errorf("read fresh session handle: %w", err)
-	}
-	newSessionID, newSessionFile := "", ""
-	if newState != nil {
-		newSessionID = strings.TrimSpace(newState.SessionID)
-		newSessionFile = strings.TrimSpace(newState.SessionFile)
-	}
-	if newSessionFile == "" {
-		newSessionFile = newSessionID
-	}
-	if newSessionFile == "" || (oldSessionFile != "" && newSessionFile == oldSessionFile) {
-		discardNew(restarted)
-		return chiefHandoffResult{}, errors.New("fresh Pi session did not report a distinct session file")
+		return rollbackFresh(restarted, fmt.Errorf("inject handoff context: %w", err))
 	}
 	s.mu.Lock()
 	restarted.mutateRecord(func(r *store.AgentRecord) {
@@ -310,21 +286,19 @@ func (b *chiefBridge) handoffLoadedAgent(ctx context.Context, mp *managedPi, opt
 	})
 	s.mu.Unlock()
 	if err := s.syncPiPersistenceChecked(restarted); err != nil {
-		discardNew(restarted)
-		return chiefHandoffResult{}, fmt.Errorf("save fresh session handle: %w", err)
+		return rollbackFresh(restarted, fmt.Errorf("save fresh session handle: %w", err))
 	}
 	updated := restarted.recordSnapshot()
+	newSessionID, newSessionFile := "", ""
 	if updated.Persistence != nil {
-		storedFile := strings.TrimSpace(stringifyHandle(updated.Persistence.NativeHandle))
-		if storedFile == "" {
-			storedFile = strings.TrimSpace(updated.Persistence.SessionID)
+		newSessionID = strings.TrimSpace(updated.Persistence.SessionID)
+		newSessionFile = strings.TrimSpace(stringifyHandle(updated.Persistence.NativeHandle))
+		if newSessionFile == "" {
+			newSessionFile = newSessionID
 		}
-		if storedFile != "" {
-			newSessionFile = storedFile
-		}
-		if id := strings.TrimSpace(updated.Persistence.SessionID); id != "" {
-			newSessionID = id
-		}
+	}
+	if newSessionFile == "" || (oldSessionFile != "" && newSessionFile == oldSessionFile) {
+		return rollbackFresh(restarted, errors.New("fresh Pi session did not report a distinct session file"))
 	}
 
 	sessionKey := ""
@@ -345,16 +319,14 @@ func (b *chiefBridge) handoffLoadedAgent(ctx context.Context, mp *managedPi, opt
 	}
 	workspace := b.workspaceDir()
 	if workspace == "" {
-		discardNew(restarted)
-		return chiefHandoffResult{}, errors.New("Chief workspace is unavailable for the handoff log")
+		return rollbackFresh(restarted, errors.New("Chief workspace is unavailable for the handoff log"))
 	}
 	if logErr := b.appendHandoffLog(filepath.Join(workspace, "memory", "handoffs.jsonl"), chiefHandoffLogEntry{
 		Time:               now,
 		PreviousBytes:      oldBytes,
 		chiefHandoffResult: result,
 	}); logErr != nil {
-		discardNew(restarted)
-		return chiefHandoffResult{}, fmt.Errorf("write handoff log: %w", logErr)
+		return rollbackFresh(restarted, fmt.Errorf("write handoff log: %w", logErr))
 	}
 	b.takePendingHandoff(rec.ID)
 	if opts.ArchiveCheckpoint && len(oldTranscript) > 0 {
@@ -408,9 +380,9 @@ func (b *chiefBridge) schedulePendingHandoff(rec store.AgentRecord) {
 		defer cancel()
 		if _, err := b.handoffAgent(ctx, rec.ID, chiefHandoffOptions{Trigger: handoffTriggerCompaction, Summary: summary}); err != nil {
 			slog.Warn("chief: automatic handoff failed", "agent", rec.ID, "err", err)
-			if errors.Is(err, errChiefHandoffBusy) || errors.Is(err, errChiefRuntimeChanged) {
-				b.markPendingHandoff(rec.ID, summary)
-			}
+			// Keep the summary for the next completed turn: a transient provider/start failure
+			// should not silently leave the compacted session in place.
+			b.markPendingHandoff(rec.ID, summary)
 		}
 	})
 }

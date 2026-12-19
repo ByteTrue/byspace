@@ -15,29 +15,11 @@ import (
 	"github.com/ByteTrue/byspace/internal/store"
 )
 
-func writePiSessionRows(t *testing.T, path, cwd string, texts []string) {
+func overwritePiSessionRows(t *testing.T, path, cwd string, texts []string) {
 	t.Helper()
-	// Rewrite the whole file so both the first write and an external append are deterministic.
 	rows := []string{`{"type":"session","version":3,"id":"sess-ext","cwd":` + string(mustJSONServer(t, cwd)) + `,"timestamp":"2026-12-19T00:00:00Z"}`}
-	var existingTexts []string
-	if raw, err := os.ReadFile(path); err == nil {
-		for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
-			var rec struct {
-				Type    string `json:"type"`
-				Message struct {
-					Content []struct {
-						Text string `json:"text"`
-					} `json:"content"`
-				} `json:"message"`
-			}
-			if json.Unmarshal([]byte(line), &rec) == nil && rec.Type == "message" && len(rec.Message.Content) > 0 {
-				existingTexts = append(existingTexts, rec.Message.Content[0].Text)
-			}
-		}
-	}
-	all := append(existingTexts, texts...)
 	parent := ""
-	for i, text := range all {
+	for i, text := range texts {
 		role := "user"
 		if i%2 == 1 {
 			role = "assistant"
@@ -57,6 +39,27 @@ func writePiSessionRows(t *testing.T, path, cwd string, texts []string) {
 	if err := os.WriteFile(path, []byte(strings.Join(rows, "\n")+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func writePiSessionRows(t *testing.T, path, cwd string, texts []string) {
+	t.Helper()
+	var existingTexts []string
+	if raw, err := os.ReadFile(path); err == nil {
+		for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+			var rec struct {
+				Type    string `json:"type"`
+				Message struct {
+					Content []struct {
+						Text string `json:"text"`
+					} `json:"content"`
+				} `json:"message"`
+			}
+			if json.Unmarshal([]byte(line), &rec) == nil && rec.Type == "message" && len(rec.Message.Content) > 0 {
+				existingTexts = append(existingTexts, rec.Message.Content[0].Text)
+			}
+		}
+	}
+	overwritePiSessionRows(t, path, cwd, append(existingTexts, texts...))
 }
 
 func newExternalSyncServer(t *testing.T) (*Server, *[]*idleStubSession) {
@@ -294,5 +297,45 @@ func TestReloadPiRuntimeBlocksReplacementWhenCloseFails(t *testing.T) {
 	}
 	if oldMP.closing.Load() {
 		t.Fatal("retained runtime was left marked closing")
+	}
+}
+
+func TestPiRuntimeReloadBroadcastsReplacementForDivergedTimeline(t *testing.T) {
+	cwd := t.TempDir()
+	sessionFile := filepath.Join(cwd, "session.jsonl")
+	writePiSessionRows(t, sessionFile, cwd, []string{"before", "before reply"})
+	srv, _ := newExternalSyncServer(t)
+	defer srv.Close()
+	seedExternalAgent(t, srv, cwd, sessionFile)
+	overwritePiSessionRows(t, sessionFile, cwd, []string{"different start", "different reply"})
+	client := &recordingSink{}
+	srv.mu.Lock()
+	srv.connections[client] = true
+	srv.mu.Unlock()
+	defer func() {
+		srv.mu.Lock()
+		delete(srv.connections, client)
+		srv.mu.Unlock()
+	}()
+
+	reloaded, err := srv.reloadPiRuntimeFromDisk(context.Background(), srv.agents["agt-ext"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := reloaded.session.Timeline()
+	if len(rows) != 2 || rows[0].Item.Text != "different start" || rows[1].Item.Text != "different reply" {
+		t.Fatalf("diverged reload timeline = %+v", rows)
+	}
+	client.mu.Lock()
+	frames := append([]string(nil), client.texts...)
+	client.mu.Unlock()
+	replacementSeen := false
+	for _, frame := range frames {
+		if strings.Contains(frame, `"agent.timeline.replacement"`) && strings.Contains(frame, "agt-ext") {
+			replacementSeen = true
+		}
+	}
+	if !replacementSeen {
+		t.Fatalf("diverged reload did not broadcast replacement: %v", frames)
 	}
 }

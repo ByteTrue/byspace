@@ -141,12 +141,6 @@ func idleRuntimeStopProber(rec store.AgentRecord, sess providers.ManagedSession)
 	return prober
 }
 
-// recordIsPiBacked reports whether the record's provider is Pi, the provider that keeps its
-// transcript in a session file a read can parse.
-func recordIsPiBacked(rec store.AgentRecord) bool {
-	return rec.Provider == "" || rec.Provider == "pi"
-}
-
 // idleRuntimeEligible reports whether nothing is in flight on this runtime. A false answer vetoes
 // collection of the runtime and of every ancestor that is waiting on it.
 func (s *Server) idleRuntimeEligible(mp *managedPi) bool {
