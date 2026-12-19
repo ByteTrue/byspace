@@ -23,8 +23,8 @@ while IFS= read -r line; do
   printf '%s
 ' "$line" >> "$CAPTURE"
   case "$line" in
-    *'"id":"req_1"'*) echo '{"type":"response","id":"req_1","command":"compact","success":true,"data":{"summary":"keep the migration decisions"}}' ;;
-    *) echo '{"type":"response","id":"req_2","command":"compact","success":true,"data":{"summary":"plain summary"}}' ;;
+    *'"id":"req_1"'*) echo '{"type":"response","id":"req_1","command":"compact","success":true,"data":{}}' ;;
+    *) echo '{"type":"response","id":"req_2","command":"compact","success":true,"data":{}}' ;;
   esac
 done
 `
@@ -42,9 +42,8 @@ done
 	defer sess.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	summary, err := sess.CompactWithSummary(ctx, "keep the migration decisions")
-	if err != nil || summary != "keep the migration decisions" {
-		t.Fatalf("compact summary = %q, err = %v", summary, err)
+	if err := sess.Compact(ctx, "keep the migration decisions"); err != nil {
+		t.Fatal(err)
 	}
 	if err := sess.Compact(ctx, ""); err != nil {
 		t.Fatal(err)

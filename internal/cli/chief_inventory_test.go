@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bytes"
 	"strings"
 	"testing"
 )
@@ -179,25 +178,5 @@ func TestChiefSessionCLI(t *testing.T) {
 				t.Fatalf("manage request = %+v, want action=%q target=%q", request, tc.wantAction, tc.wantTarget)
 			}
 		})
-	}
-}
-
-func TestChiefHandoffSendsTriggerWithInstructions(t *testing.T) {
-	var got map[string]any
-	mock := startMockChiefDaemon(t, func(req map[string]any) mockChiefResponse {
-		got = req
-		return mockChiefResponse{MessageType: "chief.trigger.response", Payload: map[string]any{
-			"requestId": req["requestId"], "accepted": true, "message": "Session handed off to a fresh session.", "status": nil, "error": nil,
-		}}
-	})
-	var stdout bytes.Buffer
-	if err := runChiefHandoffCmd([]string{"--addr", mock.addr, "--instructions", "focus on reminders"}, &stdout); err != nil {
-		t.Fatal(err)
-	}
-	if got["type"] != "chief.trigger.request" || got["action"] != "handoff" || got["wait"] != true || got["instructions"] != "focus on reminders" {
-		t.Fatalf("handoff request = %+v", got)
-	}
-	if strings.TrimSpace(stdout.String()) != "Session handed off to a fresh session." {
-		t.Fatalf("handoff output = %q", stdout.String())
 	}
 }

@@ -30,7 +30,6 @@ vi.mock("react-i18next", () => ({
         "chief.statusBar.cronCount": "{{count}} cron",
         "chief.actions.triggerHeartbeat": "Heartbeat",
         "chief.actions.triggerDream": "Dream",
-        "chief.actions.handoff": "Handoff",
         "chief.actions.syncContext": "Sync context",
         "chief.actions.refresh": "Refresh",
         "chief.actions.openSettings": "Settings",
@@ -184,14 +183,5 @@ describe("ChiefMissionPanel", () => {
       hbBtn?.click();
     });
     expect(triggerChief).toHaveBeenCalledWith({ action: "heartbeat" });
-
-    const handoffBtn = container.querySelector(
-      '[data-testid="chief-trigger-handoff"]',
-    ) as HTMLButtonElement | null;
-    expect(handoffBtn).not.toBeNull();
-    await act(async () => {
-      handoffBtn?.click();
-    });
-    expect(triggerChief).toHaveBeenCalledWith({ action: "handoff" });
   });
 });

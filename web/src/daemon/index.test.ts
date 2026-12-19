@@ -258,7 +258,6 @@ test("createBySpaceApi borrows daemon capabilities without exposing connection o
     | "reload"
     | "sync_context"
     | "regenerate_pair_link"
-    | "handoff"
   >();
 });
 

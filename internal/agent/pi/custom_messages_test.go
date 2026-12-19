@@ -13,9 +13,9 @@ import (
 	"time"
 )
 
-// The test binary acts as a minimal Pi RPC peer so the real SeedContext round-trip and payload
+// The test binary acts as a minimal Pi RPC peer so the real SeedHandoffContext round-trip and payload
 // shape are exercised without depending on an installed Pi CLI.
-func TestSeedContextHelperProcess(t *testing.T) {
+func TestSeedHandoffContextHelperProcess(t *testing.T) {
 	if os.Getenv("BYSPACE_SEED_CONTEXT_HELPER") != "1" {
 		t.Skip("helper process")
 	}
@@ -58,7 +58,7 @@ func TestSeedContextHelperProcess(t *testing.T) {
 	}
 }
 
-func TestSeedContextSendsHiddenHandoffCustomMessage(t *testing.T) {
+func TestSeedHandoffContextSendsHiddenHandoffCustomMessage(t *testing.T) {
 	dir := t.TempDir()
 	capture := filepath.Join(dir, "payload.json")
 	binary, err := os.Executable()
@@ -67,7 +67,7 @@ func TestSeedContextSendsHiddenHandoffCustomMessage(t *testing.T) {
 	}
 	sess, err := StartSession(LaunchOptions{
 		Command: binary,
-		Args:    []string{"-test.run=^TestSeedContextHelperProcess$", "--"},
+		Args:    []string{"-test.run=^TestSeedHandoffContextHelperProcess$", "--"},
 		Cwd:     dir,
 		Env:     append(os.Environ(), "BYSPACE_SEED_CONTEXT_HELPER=1", "BYSPACE_SEED_CONTEXT_CAPTURE="+capture),
 	})
@@ -77,7 +77,7 @@ func TestSeedContextSendsHiddenHandoffCustomMessage(t *testing.T) {
 	defer sess.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if err := sess.SeedContext(ctx, "hidden handoff context"); err != nil {
+	if err := sess.SeedHandoffContext(ctx, "hidden handoff context"); err != nil {
 		t.Fatal(err)
 	}
 	raw, err := os.ReadFile(capture)
@@ -93,7 +93,7 @@ func TestSeedContextSendsHiddenHandoffCustomMessage(t *testing.T) {
 		t.Fatal(err)
 	}
 	if payload.Text != "hidden handoff context" || payload.CustomType != "byspace-handoff" || payload.Display == nil || *payload.Display {
-		t.Fatalf("SeedContext payload = %+v (%s)", payload, raw)
+		t.Fatalf("SeedHandoffContext payload = %+v (%s)", payload, raw)
 	}
 	if len(sess.Timeline()) != 0 {
 		t.Fatalf("hidden context entered the timeline: %+v", sess.Timeline())

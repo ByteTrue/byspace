@@ -3081,7 +3081,6 @@ export const ChiefTriggerActionSchema = z.enum([
   "sync_context",
   "regenerate_pair_link",
   "reload",
-  "handoff",
 ]);
 export type ChiefTriggerAction = z.infer<typeof ChiefTriggerActionSchema>;
 
@@ -3091,8 +3090,6 @@ export const ChiefTriggerRequestSchema = z.object({
   action: ChiefTriggerActionSchema,
   force: z.boolean().optional(),
   wait: z.boolean().optional(),
-  instructions: z.string().optional(),
-  sessionKey: z.string().optional(),
 });
 
 export const ChiefInventoryListRequestSchema = z.object({

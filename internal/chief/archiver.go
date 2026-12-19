@@ -53,50 +53,73 @@ func ArchivePositionPath(workspaceDir string) string {
 	return filepath.Join(ExpandPath(workspaceDir), "memory", ".archive_position.json")
 }
 
+// ArchiveResult reports what one archive pass saw and wrote. Checkpoint preserves the historical
+// Archive return (only a newly journaled checkpoint); Summary carries the validated checkpoint even
+// when it coalesced with the journal tip, for callers that use the idle summary as handoff context.
+type ArchiveResult struct {
+	Checkpoint string
+	Summary    string
+	HadPending bool
+	Archived   bool
+}
+
 // Archive writes one checkpoint for everything said since the archived position. It returns the
 // checkpoint text, or "" when there was nothing to keep: nothing new was said, or the archiver
 // answered NothingCheckpoint. The position only moves on a successful archive.
 func (a *Archiver) Archive(positionKey, sessionKey string, timeline []TranscriptMessage) (string, error) {
+	result, err := a.ArchiveResult(positionKey, sessionKey, timeline)
+	if err != nil {
+		return "", err
+	}
+	return result.Checkpoint, nil
+}
+
+// ArchiveResult is Archive with enough detail for the idle handoff path to tell whether there was
+// new conversation and to keep a coalesced summary as handoff context.
+func (a *Archiver) ArchiveResult(positionKey, sessionKey string, timeline []TranscriptMessage) (ArchiveResult, error) {
 	if a == nil || a.runner == nil {
-		return "", errors.New("chief: archiver has no runner")
+		return ArchiveResult{}, errors.New("chief: archiver has no runner")
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
 	positionKey, pending, previous, err := a.pendingLocked(positionKey, sessionKey, timeline)
 	if err != nil {
-		return "", err
+		return ArchiveResult{}, err
 	}
 	if len(pending) == 0 {
-		return "", nil
+		return ArchiveResult{}, nil
 	}
 	raw, err := a.runner(buildArchivePrompt(pending))
 	if err != nil {
-		return "", err
+		return ArchiveResult{}, err
 	}
 	checkpoint := strings.TrimSpace(raw)
 	if checkpoint == "" {
-		return "", errors.New("chief: archiver returned an empty checkpoint")
+		return ArchiveResult{}, errors.New("chief: archiver returned an empty checkpoint")
 	}
 	// Journal clipping would discard part of the checkpoint while consuming all its input.
 	if utf8.RuneCountInString(checkpoint) > journalEntryMaxChars {
-		return "", fmt.Errorf("chief: checkpoint exceeds the journal limit of %d characters", journalEntryMaxChars)
+		return ArchiveResult{}, fmt.Errorf("chief: checkpoint exceeds the journal limit of %d characters", journalEntryMaxChars)
 	}
 	position := pending[len(pending)-1].Seq
 	cursor := 0
+	result := ArchiveResult{HadPending: true}
 	if checkpoint != NothingCheckpoint {
+		result.Summary = checkpoint
 		cursor, err = a.appendCheckpoint(positionKey, sessionKey, checkpoint, position, previous)
 		if err != nil {
-			return "", err
+			return ArchiveResult{}, err
 		}
 	}
 	if err := a.writePosition(positionKey, position, cursor, true); err != nil {
-		return "", err
+		return ArchiveResult{}, err
 	}
-	if cursor == 0 {
-		return "", nil
+	if cursor != 0 {
+		result.Checkpoint = checkpoint
+		result.Archived = true
 	}
-	return checkpoint, nil
+	return result, nil
 }
 
 // archiveLocks serializes the archives of one timeline. /new, a compaction end and /compact can
@@ -142,12 +165,20 @@ func lockArchive(workspaceDir, positionKey string) func() {
 // per-session lock, so an archive that waits for another one sees what that one archived instead
 // of a snapshot taken before it.
 func (a *Archiver) ArchiveLive(positionKey, sessionKey string, timeline func() []TranscriptMessage) (string, error) {
+	result, err := a.ArchiveLiveResult(positionKey, sessionKey, timeline)
+	if err != nil {
+		return "", err
+	}
+	return result.Checkpoint, nil
+}
+
+func (a *Archiver) ArchiveLiveResult(positionKey, sessionKey string, timeline func() []TranscriptMessage) (ArchiveResult, error) {
 	if timeline == nil {
-		return "", errors.New("chief: archiver has no timeline")
+		return ArchiveResult{}, errors.New("chief: archiver has no timeline")
 	}
 	release := lockArchive(a.workspaceDir, positionKey)
 	defer release()
-	return a.Archive(positionKey, sessionKey, timeline())
+	return a.ArchiveResult(positionKey, sessionKey, timeline())
 }
 
 // appendCheckpoint journals one checkpoint for the timeline position it covers. The position is

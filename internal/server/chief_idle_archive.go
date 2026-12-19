@@ -171,7 +171,8 @@ func (b *chiefBridge) sweepIdleSessions(now time.Time) {
 		if b.isClosed() {
 			return
 		}
-		if err := b.archiveSession(mp, &rec); err != nil {
+		result, err := b.archiveSessionForIdle(b.srv.backgroundContext(), mp, &rec)
+		if err != nil {
 			if isTransientProviderError(err) {
 				// A transient provider failure retries after a short bounded backoff instead of
 				// waiting another full idle window; keep lastActivity so the session stays idle.
@@ -184,8 +185,17 @@ func (b *chiefBridge) sweepIdleSessions(now time.Time) {
 			b.noteActivityAt(rec.ID, now)
 			continue
 		}
-		// The checkpoint is on disk now, so the runtime can go. Recording activity clears any
-		// retry state and starts the next idle window.
+		// The checkpoint is on disk now. If this provider can seed a fresh session, carry the
+		// checkpoint and recent conversation into the next runtime; otherwise keep the existing
+		// archive-and-collect behavior.
+		if plan := b.planIdleHandoff(mp, &rec, result, mp.session.Timeline()); plan != nil {
+			if handoffErr := b.rotateIdleSession(mp, rec, *plan); handoffErr != nil {
+				slog.Warn("chief: idle handoff failed; keeping the session", "agent_id", rec.ID, "err", handoffErr)
+			}
+			// Recording activity clears any retry state and starts the next idle window.
+			b.noteActivityAt(rec.ID, now)
+			continue
+		}
 		b.noteActivityAt(rec.ID, now)
 		b.collectIdleChiefRuntime(rec)
 	}

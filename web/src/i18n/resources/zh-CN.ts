@@ -251,7 +251,6 @@ export const zhCN: TranslationResources = {
     actions: {
       triggerHeartbeat: "触发心跳",
       triggerDream: "触发记忆整理",
-      handoff: "换代",
       syncContext: "同步上下文",
       refresh: "刷新",
       openSettings: "设置",
