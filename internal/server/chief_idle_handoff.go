@@ -22,24 +22,24 @@ import (
 const idleHandoffRecentCharLimit = 24000
 
 type idleHandoffPlan struct {
-	AgentID             string
-	SessionKey          string
-	Provider            string
-	PreviousSessionID   string
-	PreviousSessionFile string
-	Prompt              string
+	AgentID           string
+	SessionKey        string
+	Provider          string
+	PreviousSessionID string
+	PreviousHandle    string
+	Prompt            string
 }
 
 type chiefIdleHandoffLogEntry struct {
-	Time                string `json:"time"`
-	AgentID             string `json:"agentId"`
-	SessionKey          string `json:"sessionKey,omitempty"`
-	Trigger             string `json:"trigger"`
-	PreviousProvider    string `json:"previousProvider,omitempty"`
-	PreviousSessionID   string `json:"previousSessionId,omitempty"`
-	PreviousSessionFile string `json:"previousSessionFile,omitempty"`
-	HandoffFile         string `json:"handoffFile,omitempty"`
-	PromptBytes         int    `json:"promptBytes,omitempty"`
+	Time              string `json:"time"`
+	AgentID           string `json:"agentId"`
+	SessionKey        string `json:"sessionKey,omitempty"`
+	Trigger           string `json:"trigger"`
+	PreviousProvider  string `json:"previousProvider,omitempty"`
+	PreviousSessionID string `json:"previousSessionId,omitempty"`
+	PreviousHandle    string `json:"previousHandle,omitempty"`
+	HandoffFile       string `json:"handoffFile,omitempty"`
+	PromptBytes       int    `json:"promptBytes,omitempty"`
 }
 
 func (b *chiefBridge) handoffContextDir() string {
@@ -82,18 +82,21 @@ func (b *chiefBridge) planIdleHandoff(mp *managedPi, rec *store.AgentRecord, res
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	state, _ := mp.session.GetState(ctx)
 	cancel()
-	previousID, previousFile := "", ""
+	previousID, previousHandle := "", ""
 	if state != nil {
 		previousID = strings.TrimSpace(state.SessionID)
-		previousFile = strings.TrimSpace(state.SessionFile)
+		previousHandle = strings.TrimSpace(state.SessionFile)
 	}
 	if rec.Persistence != nil {
 		if previousID == "" {
 			previousID = strings.TrimSpace(rec.Persistence.SessionID)
 		}
-		if previousFile == "" {
-			previousFile = strings.TrimSpace(stringifyHandle(rec.Persistence.NativeHandle))
+		if previousHandle == "" {
+			previousHandle = strings.TrimSpace(stringifyHandle(rec.Persistence.NativeHandle))
 		}
+	}
+	if previousHandle == "" {
+		previousHandle = previousID
 	}
 	provider := strings.TrimSpace(rec.Provider)
 	if provider == "" {
@@ -104,12 +107,12 @@ func (b *chiefBridge) planIdleHandoff(mp *managedPi, rec *store.AgentRecord, res
 		sessionKey = chief.MainSessionKey
 	}
 	return &idleHandoffPlan{
-		AgentID:             rec.ID,
-		SessionKey:          sessionKey,
-		Provider:            provider,
-		PreviousSessionID:   previousID,
-		PreviousSessionFile: previousFile,
-		Prompt:              buildIdleHandoffPrompt(checkpoint, recent),
+		AgentID:           rec.ID,
+		SessionKey:        sessionKey,
+		Provider:          provider,
+		PreviousSessionID: previousID,
+		PreviousHandle:    previousHandle,
+		Prompt:            buildIdleHandoffPrompt(checkpoint, recent),
 	}
 }
 
@@ -140,15 +143,15 @@ func (b *chiefBridge) commitIdleHandoff(plan idleHandoffPlan) error {
 		_ = os.Remove(contextPath)
 	}
 	entry := chiefIdleHandoffLogEntry{
-		Time:                time.Now().UTC().Format(time.RFC3339Nano),
-		AgentID:             plan.AgentID,
-		SessionKey:          plan.SessionKey,
-		Trigger:             "idle",
-		PreviousProvider:    plan.Provider,
-		PreviousSessionID:   plan.PreviousSessionID,
-		PreviousSessionFile: plan.PreviousSessionFile,
-		HandoffFile:         contextPath,
-		PromptBytes:         len(plan.Prompt),
+		Time:              time.Now().UTC().Format(time.RFC3339Nano),
+		AgentID:           plan.AgentID,
+		SessionKey:        plan.SessionKey,
+		Trigger:           "idle",
+		PreviousProvider:  plan.Provider,
+		PreviousSessionID: plan.PreviousSessionID,
+		PreviousHandle:    plan.PreviousHandle,
+		HandoffFile:       contextPath,
+		PromptBytes:       len(plan.Prompt),
 	}
 	if err := b.appendHandoffLog(filepath.Join(workspace, "memory", "handoffs.jsonl"), entry); err != nil {
 		restorePrevious()

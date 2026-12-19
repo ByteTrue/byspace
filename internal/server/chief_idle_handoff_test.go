@@ -126,7 +126,7 @@ func TestIdleSweepRotatesAndStoresProviderNeutralHandoff(t *testing.T) {
 		t.Fatalf("idle handoff compacted the provider: %v", got)
 	}
 	logs := f.handoffLog()
-	if len(logs) != 1 || logs[0].Trigger != "idle" || logs[0].PreviousProvider != "pi" || logs[0].PreviousSessionID == "" || logs[0].PreviousSessionFile != oldFile || logs[0].HandoffFile != f.contextPath() {
+	if len(logs) != 1 || logs[0].Trigger != "idle" || logs[0].PreviousProvider != "pi" || logs[0].PreviousSessionID == "" || logs[0].PreviousHandle != oldFile || logs[0].HandoffFile != f.contextPath() {
 		t.Fatalf("handoff log = %+v", logs)
 	}
 	if _, err := os.Stat(oldFile); err != nil {
