@@ -1,5 +1,40 @@
 # Changelog
 
+## 0.37.1 - 2026-12-19
+
+### Added
+
+- Added `byspace chief cron edit` to update a reminder's schedule, prompt, description, session, or mute setting in place
+- Added bounded retries for transient provider failures during Chief background archives and heartbeat decisions
+
+### Improved
+
+- Chief reminders now return to the conversation that requested them, and existing jobs without a session target follow the Telegram default or main chat
+- Chief's header model and thinking labels now match the composer for default, alias, and custom models
+- Chief and agents now use `byspace provider ls` and `byspace provider models` to answer provider and model questions
+- Scheduled reminder triggers now show a concise reminder heading without internal scheduler rules
+- Chief now archives BySpace worktrees before deleting branches
+- Chief now reports CLI errors during worktree cleanup instead of inspecting source or process tables
+- Failed idle archives now retry with bounded backoff instead of waiting another full idle window
+- Development mode no longer registers a login startup item
+- Development mode no longer checks for or downloads updates or restarts itself when idle
+- Background Git fetch now skips repositories without an origin remote
+- Local web service delivery instructions now state when the service is not running and give the start command
+
+### Fixed
+
+- Fixed agent `provider ls` and `provider models` timing out with permission-denied context deadline errors
+- Fixed provider model discovery executing caller-supplied draft provider commands
+- Fixed denied CLI requests waiting for a timeout instead of returning the daemon's permission error
+- Fixed `byspace daemon status` timing out on unauthorized update state and hiding its allowed sections
+- Fixed reloading a conversation showing duplicate optimistic user messages or keeping a stale timeline page
+- Fixed stale worktrees appearing as duplicate workspace rows after git removed the worktree or directory
+- Fixed `byspace worktree archive` failing to find stale worktrees that git no longer lists
+- Fixed `byspace workspace archive` exiting silently when the daemon rejected the archive
+- Fixed `byspace workspace archive` omitting whether the workspace directory was cleaned up
+- Fixed failed one-shot reminders disappearing from `byspace chief cron list`
+- Fixed `byspace chief cron --help` reporting an unknown subcommand
+
 ## 0.37.0 - 2026-12-18
 
 ### Added
