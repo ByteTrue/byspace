@@ -29,7 +29,17 @@ When a user asks to be reminded at a specific time ("remind me in 10 minutes", "
    byspace chief cron list
    ```
 
-4. **Delete / Mute / Unmute a task**:
+4. **Edit a task in place**:
+
+   ```bash
+   byspace chief cron edit <id> --cron "0 21 * * 0" --prompt "Updated prompt" --desc "Updated description"
+   byspace chief cron edit <id> --at "2026-05-02 11:30" --session main
+   byspace chief cron edit <id> --mute=false
+   ```
+
+   Use `edit` to change a job's schedule (`--cron`, `--at`, or `--after`), `--prompt`, `--desc`, `--session`, or `--mute` instead of deleting and recreating it. The job ID and history stay intact. `--help` prints the cron usage.
+
+5. **Delete / Mute / Unmute a task**:
    ```bash
    byspace chief cron del <id>
    byspace chief cron mute <id>
@@ -50,6 +60,6 @@ A time or cron expression without an explicit zone runs in the Chief timezone: t
 
 ## Important Rules
 
-- Never promise a reminder unless the `byspace chief cron add` command succeeded; include the returned job ID in your confirmation.
+- Never promise a reminder unless the `byspace chief cron add` command succeeded; include the returned job ID in your confirmation. When editing, confirm the updated job ID after `byspace chief cron edit` succeeds.
 - Do not just write reminders to `MEMORY.md` — that will not trigger a scheduled notification.
 - For periodic monitoring without a fixed clock schedule, edit `HEARTBEAT.md` under `## Active Tasks` instead.

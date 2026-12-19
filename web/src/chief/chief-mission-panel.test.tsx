@@ -20,6 +20,7 @@ const { runtimeState, navigateMock } = vi.hoisted(() => ({
 }));
 
 vi.mock("react-i18next", () => ({
+  initReactI18next: { type: "3rdParty", init: () => {} },
   useTranslation: () => ({
     t: (key: string, values?: Record<string, string | number>) => {
       const table: Record<string, string> = {
@@ -46,6 +47,10 @@ vi.mock("react-i18next", () => ({
 
 vi.mock("@tanstack/react-router", () => ({
   useNavigate: () => navigateMock,
+}));
+
+vi.mock("@/hooks/use-providers-snapshot", () => ({
+  useProvidersSnapshot: () => ({ entries: undefined, isLoading: false }),
 }));
 
 vi.mock("@/runtime/host-runtime", () => ({

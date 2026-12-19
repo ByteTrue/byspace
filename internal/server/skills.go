@@ -728,6 +728,7 @@ func previousSkillEntry(name string, data []byte) bool {
 		return digest == "fb77fbde579c3b30870df3f422009205bc86956f0daa1a535ec8469d979b82d7" ||
 			digest == "4f6d87c34c7de898d69c95fef053e926d4b7b919a8f7f56810394c05f53e0930" ||
 			digest == "d7256a9bd192ff9ab5248ca558874dc18442b53d10237fe2454e3cd9191ce5e1" ||
+			digest == "5813399d546c08f1cfb498c99673d49136553a97a38cd93db43d7a233ed7cf5d" ||
 			digest == "1cdf8bd098b0f0c0f1dad1592162b32a70a509c272275f03aa52383a60f7238f"
 	}
 	return false

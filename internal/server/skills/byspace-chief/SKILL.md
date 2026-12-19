@@ -43,6 +43,7 @@ byspace chief status [--json]
 byspace chief cron list
 byspace chief cron add --at "YYYY-MM-DD HH:MM" --prompt "<prompt>" [--desc "<description>"] [--session "<sessionKey>"]
 byspace chief cron add --cron "<min hour dom month dow>" --prompt "<prompt>" [--desc "<description>"] [--session "<sessionKey>"]
+byspace chief cron edit <id> [--cron "<expr>" | --at "YYYY-MM-DD HH:MM" | --after "<duration>"] [--prompt "<prompt>"] [--desc "<description>"] [--session "<sessionKey>"] [--mute[=false]]
 byspace chief cron del <id>
 byspace chief cron enable <id>
 byspace chief cron disable <id>

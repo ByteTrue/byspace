@@ -117,6 +117,7 @@ var previousBundles = map[string][]string{
 	".agents/skills/skill-creator/SKILL.md": {"fd05b5be89337bc823a5a96959c2bcedcc3adec162a197c53d9aed56f5e8995a"}, // 9df16408
 	".agents/skills/memory/SKILL.md":        {"74b5a28337477e9ca711118ad53e13be3a0288f66757a5a2c04ed83cbb859f4e"}, // 861bf53d
 	".agents/skills/cron/SKILL.md": {
+		"b8c400c94d4d76384b98f83ca40da55fdb3c0ac62a0f3c2de37ce50db295b710", // d13cf825
 		"cf6a3abb96c1ebd226ef18b814c538bfd10265248cf6db71336a51ec68e81991", // 66743a62
 		"3180bb869d2ba3a43e5cd96521eb1aa5e92a56485de562a43299d1ec99facd8c", // 90ed5513
 	},

@@ -38,6 +38,8 @@ func (b *chiefBridge) noteActivityAt(agentID string, at time.Time) {
 		b.lastActivity = make(map[string]time.Time)
 	}
 	b.lastActivity[agentID] = at
+	delete(b.archiveRetryAt, agentID)
+	delete(b.archiveRetryDelay, agentID)
 }
 
 func (b *chiefBridge) lastActivityAt(agentID string) (time.Time, bool) {
@@ -59,6 +61,16 @@ func (b *chiefBridge) pruneLastActivity(sessions []store.AgentRecord) {
 	for id := range b.lastActivity {
 		if !keep[id] {
 			delete(b.lastActivity, id)
+		}
+	}
+	for id := range b.archiveRetryAt {
+		if !keep[id] {
+			delete(b.archiveRetryAt, id)
+		}
+	}
+	for id := range b.archiveRetryDelay {
+		if !keep[id] {
+			delete(b.archiveRetryDelay, id)
 		}
 	}
 }
@@ -150,6 +162,9 @@ func (b *chiefBridge) sweepIdleSessions(now time.Time) {
 		if now.Sub(last) < window {
 			continue
 		}
+		if b.archiveRetryPending(rec.ID, now) {
+			continue
+		}
 		if b.chiefSessionBusy(mp, &rec) {
 			continue
 		}
@@ -157,15 +172,22 @@ func (b *chiefBridge) sweepIdleSessions(now time.Time) {
 			return
 		}
 		if err := b.archiveSession(mp, &rec); err != nil {
+			if isTransientProviderError(err) {
+				// A transient provider failure retries after a short bounded backoff instead of
+				// waiting another full idle window; keep lastActivity so the session stays idle.
+				delay := b.scheduleArchiveRetry(rec.ID, now)
+				slog.Warn("chief: idle archive failed", "agent_id", rec.ID, "err", err, "retry_in", delay.String())
+				continue
+			}
 			slog.Warn("chief: idle archive failed", "agent_id", rec.ID, "err", err)
-		} else {
-			// The checkpoint is on disk now, so the runtime can go. A session whose checkpoint could
-			// not be written keeps its runtime: the next window retries.
-			b.collectIdleChiefRuntime(rec)
+			// Ordinary failures wait a full quiet window before trying again.
+			b.noteActivityAt(rec.ID, now)
+			continue
 		}
-		// This pass is done with the session either way: a failed archive or a nothing checkpoint
-		// must not make the next sweep run the archiver again.
+		// The checkpoint is on disk now, so the runtime can go. Recording activity clears any
+		// retry state and starts the next idle window.
 		b.noteActivityAt(rec.ID, now)
+		b.collectIdleChiefRuntime(rec)
 	}
 }
 

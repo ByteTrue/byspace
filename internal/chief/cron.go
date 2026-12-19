@@ -139,6 +139,75 @@ func (s *CronStore) Delete(id string) bool {
 	return false
 }
 
+// CronJobPatch describes the fields a cron edit changes. Nil fields stay as stored.
+type CronJobPatch struct {
+	CronExpr    *string
+	RunAt       *string
+	Prompt      *string
+	Description *string
+	SessionKey  *string
+	Mute        *bool
+}
+
+// Update applies a field patch to one job in place. The job ID, creation time and last-run time
+// survive; changing the schedule, prompt or target clears a stale failure, and repairing a failed
+// one-shot re-enables it. A missing ID returns (nil, false, nil).
+func (s *CronStore) Update(id string, patch CronJobPatch) (*CronJob, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_ = s.reloadUnlocked()
+	for _, j := range s.jobs {
+		if j.ID != id {
+			continue
+		}
+		wasFailedOneShot := !j.Enabled && strings.TrimSpace(j.LastError) != "" && j.RunAt != "" && j.CronExpr == ""
+		behaviorChanged := false
+		scheduleChanged := false
+		if patch.CronExpr != nil {
+			j.CronExpr = strings.TrimSpace(*patch.CronExpr)
+			if j.CronExpr != "" {
+				j.RunAt = ""
+			}
+			behaviorChanged = true
+			scheduleChanged = true
+		}
+		if patch.RunAt != nil {
+			j.RunAt = strings.TrimSpace(*patch.RunAt)
+			if j.RunAt != "" {
+				j.CronExpr = ""
+			}
+			behaviorChanged = true
+			scheduleChanged = true
+		}
+		if patch.Prompt != nil {
+			j.Prompt = strings.TrimSpace(*patch.Prompt)
+			behaviorChanged = true
+		}
+		if patch.Description != nil {
+			j.Description = strings.TrimSpace(*patch.Description)
+		}
+		if patch.SessionKey != nil {
+			j.SessionKey = strings.TrimSpace(*patch.SessionKey)
+			behaviorChanged = true
+		}
+		if patch.Mute != nil {
+			j.Mute = *patch.Mute
+		}
+		if behaviorChanged {
+			if scheduleChanged && wasFailedOneShot {
+				j.Enabled = true
+			}
+			j.LastError = ""
+		}
+		if err := s.saveLocked(); err != nil {
+			return nil, true, err
+		}
+		copy := *j
+		return &copy, true, nil
+	}
+	return nil, false, nil
+}
+
 func (s *CronStore) SetEnabled(id string, enabled bool) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -190,6 +259,16 @@ func (s *CronStore) MarkRun(id string, runErr error, removeIfOneShot bool) {
 			return
 		}
 	}
+}
+
+// ValidateCronExpr validates a standard five-field cron expression (including CRON_TZ and
+// descriptors) with the same parser the scheduler uses.
+func ValidateCronExpr(expr string) error {
+	expr = strings.TrimSpace(expr)
+	if _, err := cron.ParseStandard(expr); err != nil {
+		return fmt.Errorf("invalid cron expression %q: %w", expr, err)
+	}
+	return nil
 }
 
 // ParseAtTime resolves a one-shot time; a time without an explicit zone is read in loc.

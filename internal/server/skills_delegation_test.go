@@ -793,6 +793,7 @@ func TestManagedSkillsDocumentRuntimeGuidance(t *testing.T) {
 			"report its error", "unless the user asks for that diagnosis",
 			"⏰ Scheduled reminder",
 			"Do not create another cron job for the same task unless the user asks to reschedule",
+			"byspace chief cron edit",
 		}},
 	} {
 		data, err := os.ReadFile(filepath.Join(userHome, tc.rel))
@@ -814,7 +815,8 @@ func TestSkillRefreshesOnlyPristineV0370Skills(t *testing.T) {
 		rel     string
 	}{
 		{"byspace", "byspace-66743a62.md", ".agents/skills/byspace/SKILL.md"},
-		{"byspace-chief", "byspace-chief-66743a62.md", ".agents/skills/byspace-chief/SKILL.md"},
+		{"byspace-chief", "byspace-chief-d13cf825.md", ".agents/skills/byspace-chief/SKILL.md"},
+		{"byspace-chief-66743a62", "byspace-chief-66743a62.md", ".agents/skills/byspace-chief/SKILL.md"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			assertSkillRefreshesOnlyPristine(t, tc.fixture, tc.rel, "\nOur team customization.\n")

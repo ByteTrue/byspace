@@ -4,6 +4,8 @@ import { Button } from "@/ui/button";
 import { Spinner } from "@/ui/spinner";
 import type { ChiefRuntimeStatus } from "@/protocol/messages";
 import { cn } from "cn";
+import { useProvidersSnapshot } from "@/hooks/use-providers-snapshot";
+import { resolveProviderBadgeText } from "./chief-badge";
 import { Heart, Moon, RefreshCw, Send, Settings, Sparkles } from "lucide-react";
 import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -41,22 +43,15 @@ function resolveTelegramBadgeLabel(
   return t("chief.statusBar.telegramConnected");
 }
 
-function resolveProviderBadgeText(
-  status: ChiefRuntimeStatus | null,
-  defaultModelText: string,
-): string {
-  const providerLabel = status?.provider === "opencode" ? "OPENCODE" : "PI";
-  const modelLabel = status?.model || defaultModelText;
-  const thinkingLabel = status?.thinkingOptionId ? ` (${status.thinkingOptionId})` : "";
-  return `${providerLabel} · ${modelLabel}${thinkingLabel}`;
-}
-
 export function ChiefMissionPanel({ serverId }: ChiefMissionPanelProps) {
   const { t } = useTranslation();
   const router = useRouter();
   const { status, isLoading, trigger, refresh } = useChiefStatus({
     serverId,
     enabled: Boolean(serverId),
+  });
+  const { entries: providerEntries, isLoading: providersLoading } = useProvidersSnapshot(serverId, {
+    cwd: status?.workspaceDir ?? null,
   });
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ text: string; isError: boolean } | null>(null);
@@ -113,7 +108,12 @@ export function ChiefMissionPanel({ serverId }: ChiefMissionPanelProps) {
             <span>{t("chief.statusBar.title")}</span>
           </span>
           <Badge variant="secondary">
-            {resolveProviderBadgeText(status, t("chief.statusBar.defaultModel"))}
+            {resolveProviderBadgeText({
+              status,
+              entries: providerEntries,
+              isLoading: providersLoading,
+              defaultModelText: t("chief.statusBar.defaultModel"),
+            })}
           </Badge>
           <Badge variant="secondary" className={resolveTelegramBadgeClass(status)}>
             <Send className="size-3" />
