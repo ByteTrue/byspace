@@ -1428,7 +1428,7 @@ func (b *chiefBridge) handleTelegramCommand(p chiefCommandPlatform, msg *chief.T
 		}
 		// Archive before compacting: the checkpoint of what was said has to exist before the
 		// provider compacts its own context away. A failed archive leaves the session untouched.
-		if err := b.archiveSession(mp, rec); err != nil {
+		if err := b.archiveSessionContext(ctx, mp, rec); err != nil {
 			_ = p.Reply(ctx, msg.ReplyCtx, "⚠️ 归档失败，未压缩会话: "+err.Error())
 			return true
 		}
@@ -1650,9 +1650,7 @@ func (b *chiefBridge) runCronJob(job *chief.CronJob) error {
 func (b *chiefBridge) runHeartbeatPrompt(prompt string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	result, err := b.runWithTransientRetry(ctx, func(ctx context.Context) (string, error) {
-		return b.runEphemeralChiefTurn(ctx, prompt, true, "")
-	})
+	result, err := b.runEphemeralChiefTurn(ctx, prompt, true, "")
 	if err != nil {
 		if !errors.Is(err, context.Canceled) {
 			if notifyErr := b.deliverHeartbeat(ctx, "❌ Error: "+err.Error()); notifyErr != nil {
@@ -1716,9 +1714,7 @@ func (b *chiefBridge) deliverHeartbeat(ctx context.Context, result string) error
 func (b *chiefBridge) runDreamPrompt(prompt string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	return b.runWithTransientRetry(ctx, func(ctx context.Context) (string, error) {
-		return b.runChiefTurnWithRecord(ctx, prompt, true, b.newDreamAgentRecord)
-	})
+	return b.runChiefTurnWithRecord(ctx, prompt, true, b.newDreamAgentRecord)
 }
 
 // dreamModelOverride is the model configured for Dream runs only; empty means the Chief model.
@@ -1749,9 +1745,6 @@ func (b *chiefBridge) runToollessPrompt(prompt string) (string, error) {
 }
 
 func (b *chiefBridge) runToollessPromptContext(parent context.Context, prompt string) (string, error) {
-	if parent == nil {
-		parent = context.Background()
-	}
 	ctx, cancel := context.WithTimeout(parent, 5*time.Minute)
 	defer cancel()
 	rec, cleanup, err := b.newArchiverAgent()
@@ -1804,32 +1797,43 @@ func (b *chiefBridge) newArchiverAgent() (store.AgentRecord, func(), error) {
 }
 
 // archiveSession writes one checkpoint for everything said since the last archive of this
-// session's timeline.
+// session's timeline, bounded by the server background context.
 func (b *chiefBridge) archiveSession(mp *managedPi, rec *store.AgentRecord) error {
+	return b.archiveSessionContext(b.archiveContext(), mp, rec)
+}
+
+func (b *chiefBridge) archiveContext() context.Context {
+	if b != nil && b.srv != nil && b.srv.bgCtx != nil {
+		return b.srv.bgCtx
+	}
+	return context.Background()
+}
+
+func (b *chiefBridge) archiveSessionContext(ctx context.Context, mp *managedPi, rec *store.AgentRecord) error {
 	if mp == nil || mp.session == nil || rec == nil {
 		return fmt.Errorf("Chief session unavailable")
 	}
-	return b.archiveTranscript(rec, func() []chief.TranscriptMessage {
+	return b.archiveTranscript(ctx, rec, func() []chief.TranscriptMessage {
 		return chiefTranscript(mp.session.Timeline())
 	})
 }
 
 // archiveTranscript writes one checkpoint for whatever the source reads when the archiver is ready
 // for it.
-func (b *chiefBridge) archiveTranscript(rec *store.AgentRecord, transcript func() []chief.TranscriptMessage) error {
+func (b *chiefBridge) archiveTranscript(ctx context.Context, rec *store.AgentRecord, transcript func() []chief.TranscriptMessage) error {
 	b.mu.Lock()
-	runner := b.archiveRunner
+	customRunner := b.archiveRunner
 	b.mu.Unlock()
-	if runner == nil {
-		runner = b.runToollessPrompt
-	}
 	sessionKey := rec.Labels[agentlabels.ChiefSessionKeyLabel]
 	if sessionKey == "" {
 		sessionKey = chief.MainSessionKey
 	}
 	archiver := chief.NewArchiver(b.workspaceDir(), func(prompt string) (string, error) {
-		return b.runWithTransientRetry(context.Background(), func(context.Context) (string, error) {
-			return runner(prompt)
+		return b.runWithTransientRetry(ctx, func(runCtx context.Context) (string, error) {
+			if customRunner != nil {
+				return customRunner(prompt)
+			}
+			return b.runToollessPromptContext(runCtx, prompt)
 		})
 	})
 	// The transcript is read inside the archiver's per-session lock: an archive that starts while
@@ -1871,7 +1875,7 @@ func (b *chiefBridge) archiveAgentInBackground(rec store.AgentRecord) {
 			slog.Warn("chief: background archive skipped", "agent", rec.ID, "err", "no readable history on disk")
 			return
 		}
-		if err := b.archiveTranscript(&rec, func() []chief.TranscriptMessage { return chiefTranscript(rows) }); err != nil {
+		if err := b.archiveTranscript(b.archiveContext(), &rec, func() []chief.TranscriptMessage { return chiefTranscript(rows) }); err != nil {
 			slog.Warn("chief: background archive failed", "agent", rec.ID, "err", err)
 		}
 	}()

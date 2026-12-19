@@ -162,7 +162,7 @@ func (b *chiefBridge) sweepIdleSessions(now time.Time) {
 		if now.Sub(last) < window {
 			continue
 		}
-		if b.archiveRetryDue(rec.ID, now) {
+		if b.archiveRetryPending(rec.ID, now) {
 			continue
 		}
 		if b.chiefSessionBusy(mp, &rec) {

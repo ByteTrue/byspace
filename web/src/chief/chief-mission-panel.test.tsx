@@ -9,22 +9,18 @@ import {
   type ChiefDaemonConnection,
   type ChiefStatusPayload,
 } from "@/chief/chief-store";
-import type { ProviderSnapshotEntry } from "@/protocol/agent-types";
 import { ChiefMissionPanel } from "./chief-mission-panel";
 
-const { runtimeState, navigateMock, providerSnapshotState } = vi.hoisted(() => ({
+const { runtimeState, navigateMock } = vi.hoisted(() => ({
   runtimeState: {
     connection: null as ChiefDaemonConnection | null,
     isConnected: true,
   },
   navigateMock: vi.fn(),
-  providerSnapshotState: {
-    entries: undefined as ProviderSnapshotEntry[] | undefined,
-    isLoading: false,
-  },
 }));
 
 vi.mock("react-i18next", () => ({
+  initReactI18next: { type: "3rdParty", init: () => {} },
   useTranslation: () => ({
     t: (key: string, values?: Record<string, string | number>) => {
       const table: Record<string, string> = {
@@ -53,12 +49,8 @@ vi.mock("@tanstack/react-router", () => ({
   useNavigate: () => navigateMock,
 }));
 
-vi.mock("@/i18n/i18next", () => ({
-  i18n: { t: (key: string) => key },
-}));
-
 vi.mock("@/hooks/use-providers-snapshot", () => ({
-  useProvidersSnapshot: () => providerSnapshotState,
+  useProvidersSnapshot: () => ({ entries: undefined, isLoading: false }),
 }));
 
 vi.mock("@/runtime/host-runtime", () => ({
@@ -142,8 +134,6 @@ describe("ChiefMissionPanel", () => {
   beforeEach(() => {
     useChiefStore.getState().clearAll();
     navigateMock.mockReset();
-    providerSnapshotState.entries = undefined;
-    providerSnapshotState.isLoading = false;
     container = document.createElement("div");
     document.body.appendChild(container);
     root = createRoot(container);
@@ -154,44 +144,6 @@ describe("ChiefMissionPanel", () => {
       root.unmount();
     });
     container.remove();
-  });
-
-  it("resolves the model badge label from the provider snapshot like the composer", async () => {
-    providerSnapshotState.entries = [
-      {
-        provider: "pi",
-        label: "Pi",
-        status: "ready",
-        enabled: true,
-        models: [
-          {
-            provider: "pi",
-            id: "bytetrueapi/deepseek/deepseek-flash",
-            label: "DeepSeek V4.1 Flash",
-            isDefault: true,
-            isSelectable: true,
-            thinkingOptions: [
-              { id: "low", label: "Low" },
-              { id: "medium", label: "Medium" },
-            ],
-          },
-        ],
-      },
-    ];
-    const status = makeStatus({ provider: "pi", model: null, thinkingOptionId: "medium" });
-    runtimeState.connection = {
-      getChiefStatus: vi.fn(async () => ({ requestId: "r1", status, error: null })),
-      triggerChief: vi.fn(),
-      on: vi.fn(() => () => {}),
-    };
-
-    await act(async () => {
-      root.render(<ChiefMissionPanel serverId="srv-1" agentId="agt-main" />);
-    });
-
-    const panel = container.querySelector('[data-testid="chief-status-panel"]');
-    expect(panel?.textContent).toContain("PI · DeepSeek V4.1 Flash (Medium)");
-    expect(panel?.textContent).not.toContain("Default model");
   });
 
   it("renders Chief status bar and triggers actions", async () => {

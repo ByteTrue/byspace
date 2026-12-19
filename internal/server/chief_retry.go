@@ -3,7 +3,7 @@ package server
 import (
 	"context"
 	"errors"
-	"strings"
+	"regexp"
 	"time"
 )
 
@@ -27,20 +27,19 @@ func isTransientProviderError(err error) bool {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return false
 	}
-	text := strings.ToLower(err.Error())
-	for _, marker := range []string{
-		"502", "503", "504", "429",
-		"bad gateway", "service unavailable", "gateway timeout",
-		"eof", "connection reset", "connection refused", "connection closed",
-		"timeout", "timed out", "temporarily unavailable", "temporary failure",
-		"overloaded", "try again", "rate limit",
-	} {
-		if strings.Contains(text, marker) {
-			return true
-		}
-	}
-	return false
+	return transientProviderErrorPattern.MatchString(err.Error())
 }
+
+// transientProviderErrorPattern matches status codes and network wording as tokens, so an ID or
+// path containing "502" or "eof" does not turn an ordinary failure into a retry.
+var transientProviderErrorPattern = regexp.MustCompile(
+	`\bEOF\b|unexpected eof|` +
+		`(?i:\b(?:502|503|504|429)\b|` +
+		`bad gateway|service unavailable|gateway timeout|` +
+		`connection reset|connection refused|connection closed|` +
+		`\btimeout\b|timed out|temporarily unavailable|temporary failure|` +
+		`\boverloaded\b|\btry again\b|rate limit)`,
+)
 
 func (b *chiefBridge) waitTransientRetry(ctx context.Context, delay time.Duration) error {
 	if b != nil && b.retryWait != nil {
@@ -83,8 +82,9 @@ func (b *chiefBridge) runWithTransientRetry(
 	}
 }
 
-// archiveRetryDue reports whether a failed idle archive has a pending retry in the future.
-func (b *chiefBridge) archiveRetryDue(agentID string, now time.Time) bool {
+// archiveRetryPending reports whether a failed idle archive still has a retry scheduled in the
+// future.
+func (b *chiefBridge) archiveRetryPending(agentID string, now time.Time) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	at, ok := b.archiveRetryAt[agentID]

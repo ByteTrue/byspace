@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/robfig/cron/v3"
 
 	agentlabels "github.com/ByteTrue/byspace/internal/agent/labels"
 	"github.com/ByteTrue/byspace/internal/chief"
@@ -366,7 +365,7 @@ func runChiefCronCmd(args []string, stdout io.Writer) error {
 			mute := *muteFlag
 			patch.Mute = &mute
 		}
-		if !hasCronEditField(visited) {
+		if patch.CronExpr == nil && patch.RunAt == nil && patch.Prompt == nil && patch.Description == nil && patch.SessionKey == nil && patch.Mute == nil {
 			return errors.New("at least one field to edit is required (use --cron, --at, --after, --prompt, --desc, --session, or --mute)")
 		}
 		updated, found, err := cs.Update(pos[0], patch)
@@ -614,15 +613,6 @@ func doChiefRPC(addr string, timeout time.Duration, req map[string]any, wantResp
 	return waitSessionResp(ctx, ws, wantRespType, "")
 }
 
-func hasCronEditField(visited map[string]bool) bool {
-	for _, name := range []string{"cron", "at", "after", "prompt", "desc", "session", "mute"} {
-		if visited[name] {
-			return true
-		}
-	}
-	return false
-}
-
 func resolveCronSchedule(exprRaw, atRaw, afterRaw string, loc *time.Location) (string, string, error) {
 	expr := strings.TrimSpace(exprRaw)
 	at := strings.TrimSpace(atRaw)
@@ -634,8 +624,8 @@ func resolveCronSchedule(exprRaw, atRaw, afterRaw string, loc *time.Location) (s
 		return "", "", errors.New("cannot combine --at with --after")
 	}
 	if expr != "" {
-		if _, err := cron.ParseStandard(expr); err != nil {
-			return "", "", fmt.Errorf("invalid --cron expression %q: %w", expr, err)
+		if err := chief.ValidateCronExpr(expr); err != nil {
+			return "", "", fmt.Errorf("invalid --cron: %w", err)
 		}
 	}
 	runAt := ""

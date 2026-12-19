@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/ByteTrue/byspace/internal/chief"
+	"github.com/ByteTrue/byspace/internal/store"
 )
 
 func TestIsTransientProviderError(t *testing.T) {
@@ -28,6 +29,9 @@ func TestIsTransientProviderError(t *testing.T) {
 		{"canceled", context.Canceled, false},
 		{"wrapped canceled", fmt.Errorf("turn failed: %w", context.Canceled), false},
 		{"deadline", context.DeadlineExceeded, false},
+		{"numeric id without status", errors.New("request 1502 failed on port 6502"), false},
+		{"path with eof", errors.New("failed to read /tmp/eof.txt"), false},
+		{"thereof", errors.New("the left half thereof failed"), false},
 		{"nil", nil, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -166,5 +170,131 @@ func TestIdleChiefArchiveRetriesTransientFailureWithBackoff(t *testing.T) {
 	f.sweepAfter(40 * time.Minute)
 	if got := calls.Load(); got != 3 {
 		t.Fatalf("after recovered archive further sweeps ran %d times, want 3 total", got)
+	}
+}
+
+func TestArchiveRetryStopsOnContextCancellation(t *testing.T) {
+	bridge, _, _, _, _ := newChiefArchiveFixture(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	bridge.transientRetryDelays = []time.Duration{time.Second}
+	bridge.retryWait = func(ctx context.Context, _ time.Duration) error {
+		cancel()
+		return ctx.Err()
+	}
+	var calls int
+	bridge.archiveRunner = func(string) (string, error) {
+		calls++
+		return "", errors.New("502 Bad Gateway")
+	}
+	err := bridge.archiveTranscript(ctx, &store.AgentRecord{ID: "archive-cancel"}, func() []chief.TranscriptMessage {
+		return []chief.TranscriptMessage{{Seq: 1, Role: "user", Text: "hello"}}
+	})
+	if !errors.Is(err, context.Canceled) || calls != 1 {
+		t.Fatalf("archive cancellation = (%v, calls=%d), want context.Canceled after one attempt", err, calls)
+	}
+}
+
+func TestIdleArchiveRetryBackoffCapsAtFiveMinutes(t *testing.T) {
+	f := newIdleChiefFixture(t)
+	f.bridge.transientRetryDelays = []time.Duration{}
+	var calls atomic.Int32
+	f.bridge.archiveRunner = func(string) (string, error) {
+		calls.Add(1)
+		return "", errors.New("502 Bad Gateway")
+	}
+	f.sweep()
+	for i, offset := range []time.Duration{
+		15 * time.Minute,
+		16 * time.Minute,
+		18 * time.Minute,
+		22 * time.Minute,
+	} {
+		f.sweepAfter(offset)
+		if got := calls.Load(); got != int32(i+1) {
+			t.Fatalf("after sweep %d calls = %d, want %d", i+1, got, i+1)
+		}
+	}
+	f.bridge.mu.Lock()
+	delay := f.bridge.archiveRetryDelay[f.rec.ID]
+	f.bridge.mu.Unlock()
+	if delay != 5*time.Minute {
+		t.Fatalf("capped retry delay = %s, want 5m", delay)
+	}
+	f.sweepAfter(26*time.Minute + 59*time.Second)
+	if got := calls.Load(); got != 4 {
+		t.Fatalf("before five-minute retry calls = %d, want 4", got)
+	}
+	f.sweepAfter(27 * time.Minute)
+	if got := calls.Load(); got != 5 {
+		t.Fatalf("after five-minute retry calls = %d, want 5", got)
+	}
+}
+
+func TestIdleArchiveRetryStateClearsOnActivityAndPrune(t *testing.T) {
+	f := newIdleChiefFixture(t)
+	f.bridge.transientRetryDelays = []time.Duration{}
+	var calls atomic.Int32
+	f.bridge.archiveRunner = func(string) (string, error) {
+		calls.Add(1)
+		return "", errors.New("502 Bad Gateway")
+	}
+	f.sweep()
+	f.sweepAfter(15 * time.Minute)
+	f.bridge.mu.Lock()
+	_, scheduled := f.bridge.archiveRetryAt[f.rec.ID]
+	f.bridge.mu.Unlock()
+	if !scheduled {
+		t.Fatal("transient idle failure did not schedule a retry")
+	}
+	f.bridge.noteActivityAt(f.rec.ID, f.now.Add(15*time.Minute))
+	f.bridge.mu.Lock()
+	_, retryAt := f.bridge.archiveRetryAt[f.rec.ID]
+	_, retryDelay := f.bridge.archiveRetryDelay[f.rec.ID]
+	f.bridge.mu.Unlock()
+	if retryAt || retryDelay {
+		t.Fatal("activity did not clear the idle archive retry state")
+	}
+
+	f.sweepAfter(30 * time.Minute)
+	if got := calls.Load(); got != 2 {
+		t.Fatalf("calls after full idle window = %d, want 2", got)
+	}
+	f.bridge.pruneLastActivity(nil)
+	f.bridge.mu.Lock()
+	_, retryAt = f.bridge.archiveRetryAt[f.rec.ID]
+	_, retryDelay = f.bridge.archiveRetryDelay[f.rec.ID]
+	f.bridge.mu.Unlock()
+	if retryAt || retryDelay {
+		t.Fatal("prune did not clear the idle archive retry state")
+	}
+}
+
+func TestIdleArchiveNonTransientFailureWaitsFullWindow(t *testing.T) {
+	f := newIdleChiefFixture(t)
+	f.bridge.transientRetryDelays = []time.Duration{}
+	var calls atomic.Int32
+	f.bridge.archiveRunner = func(string) (string, error) {
+		calls.Add(1)
+		return "", errors.New("archiver down")
+	}
+	f.sweep()
+	f.sweepAfter(15 * time.Minute)
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("first idle sweep calls = %d, want 1", got)
+	}
+	f.bridge.mu.Lock()
+	_, scheduled := f.bridge.archiveRetryAt[f.rec.ID]
+	f.bridge.mu.Unlock()
+	if scheduled {
+		t.Fatal("non-transient idle failure scheduled a quick retry")
+	}
+	f.sweepAfter(29*time.Minute + 59*time.Second)
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("before full window elapsed calls = %d, want 1", got)
+	}
+	f.sweepAfter(30 * time.Minute)
+	if got := calls.Load(); got != 2 {
+		t.Fatalf("after second full window calls = %d, want 2", got)
 	}
 }

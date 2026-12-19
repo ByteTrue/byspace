@@ -193,6 +193,9 @@ func TestChiefCronAddReadsOneShotTimeInTheChiefTimezone(t *testing.T) {
 
 func TestChiefCronEditUpdatesJobInPlace(t *testing.T) {
 	home := t.TempDir()
+	store.New(home).SaveDaemonConfig(map[string]any{
+		"chief": map[string]any{"timezone": "America/New_York", "timezoneMode": "manual"},
+	})
 	workspace := filepath.Join(home, store.HomeWorkspaceDirName)
 	code, out, stderr := runChiefCLI(t, "cron", "add", "--home", home, "--at", "2026-05-01 10:00", "--prompt", "old prompt", "--desc", "old desc", "--json")
 	if code != 0 {
@@ -217,7 +220,7 @@ func TestChiefCronEditUpdatesJobInPlace(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &edited); err != nil {
 		t.Fatalf("edit JSON: %v\n%s", err, out)
 	}
-	if edited.ID != created.ID || edited.RunAt == "" || edited.CronExpr != "" || edited.Prompt != "new prompt" || edited.Description != "new desc" || edited.SessionKey != "telegram:42" || !edited.Mute || !edited.Enabled || edited.LastError != "" {
+	if edited.ID != created.ID || edited.RunAt != "2026-05-02T11:30:00-04:00" || edited.CronExpr != "" || edited.Prompt != "new prompt" || edited.Description != "new desc" || edited.SessionKey != "telegram:42" || !edited.Mute || !edited.Enabled || edited.LastError != "" {
 		t.Fatalf("edited job = %+v", edited)
 	}
 	if !edited.CreatedAt.Equal(created.CreatedAt) {
@@ -249,6 +252,22 @@ func TestChiefCronEditUpdatesJobInPlace(t *testing.T) {
 	if recurring.CronExpr != "0 21 * * 0" || recurring.RunAt != "" || recurring.Mute || recurring.ID != created.ID {
 		t.Fatalf("edited recurring job = %+v", recurring)
 	}
+
+	// Switching to a relative one-shot time clears the recurring expression.
+	code, out, stderr = runChiefCLI(t, "cron", "edit", created.ID, "--home", home, "--after", "30m", "--json")
+	if code != 0 {
+		t.Fatalf("edit after failed: %s", stderr)
+	}
+	var relative chief.CronJob
+	if err := json.Unmarshal([]byte(out), &relative); err != nil {
+		t.Fatal(err)
+	}
+	if relative.CronExpr != "" || relative.RunAt == "" || relative.ID != created.ID {
+		t.Fatalf("edited relative one-shot job = %+v", relative)
+	}
+	if parsed, err := time.Parse(time.RFC3339, relative.RunAt); err != nil || !parsed.After(time.Now()) {
+		t.Fatalf("edited relative RunAt = %q, want future RFC3339: %v", relative.RunAt, err)
+	}
 }
 
 func TestChiefCronEditValidationAndHelp(t *testing.T) {
@@ -271,6 +290,10 @@ func TestChiefCronEditValidationAndHelp(t *testing.T) {
 		{"no fields", []string{"cron", "edit", job.ID, "--home", home}, "at least one field"},
 		{"invalid cron", []string{"cron", "edit", job.ID, "--home", home, "--cron", "not a cron"}, "invalid --cron"},
 		{"cron and at", []string{"cron", "edit", job.ID, "--home", home, "--cron", "0 9 * * *", "--at", "2026-05-01 10:00"}, "cannot combine"},
+		{"at and after", []string{"cron", "edit", job.ID, "--home", home, "--at", "2026-05-01 10:00", "--after", "5m"}, "cannot combine"},
+		{"invalid after", []string{"cron", "edit", job.ID, "--home", home, "--after", "soon"}, "invalid --after duration"},
+		{"empty prompt", []string{"cron", "edit", job.ID, "--home", home, "--prompt", ""}, "--prompt cannot be empty"},
+		{"empty session", []string{"cron", "edit", job.ID, "--home", home, "--session", ""}, "--session cannot be empty"},
 		{"unknown job", []string{"cron", "edit", "missing", "--home", home, "--prompt", "x"}, "not found"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -281,10 +304,25 @@ func TestChiefCronEditValidationAndHelp(t *testing.T) {
 		})
 	}
 
-	// Adding an invalid cron expression is rejected before it can be saved.
+	// Adding or editing an invalid cron expression is rejected without saving.
 	code, _, errOut := runChiefCLI(t, "cron", "add", "--home", home, "--cron", "not a cron", "--prompt", "x")
 	if code == 0 || !strings.Contains(errOut, "invalid --cron") {
 		t.Fatalf("invalid add exit=%d stderr=%q, want invalid --cron", code, errOut)
+	}
+	code, listBefore, stderr := runChiefCLI(t, "cron", "list", "--home", home, "--json")
+	if code != 0 {
+		t.Fatalf("list before invalid edit failed: %s", stderr)
+	}
+	code, _, errOut = runChiefCLI(t, "cron", "edit", job.ID, "--home", home, "--cron", "not a cron")
+	if code == 0 || !strings.Contains(errOut, "invalid --cron") {
+		t.Fatalf("invalid edit exit=%d stderr=%q, want invalid --cron", code, errOut)
+	}
+	code, listAfter, stderr := runChiefCLI(t, "cron", "list", "--home", home, "--json")
+	if code != 0 {
+		t.Fatalf("list after invalid edit failed: %s", stderr)
+	}
+	if listAfter != listBefore {
+		t.Fatalf("rejected edit changed stored jobs:\nbefore=%s\nafter=%s", listBefore, listAfter)
 	}
 
 	// Both forms of group-level help are valid commands and print usage instead of failing.

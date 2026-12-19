@@ -1,6 +1,7 @@
 package chief
 
 import (
+	"errors"
 	"testing"
 	"time"
 )
@@ -67,7 +68,7 @@ func TestCronStoreUpdatePatchesInPlace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	first := &CronJob{CronExpr: "0 20 * * 0", RunAt: "", Prompt: "old prompt", Description: "old desc", SessionKey: "main", Enabled: true}
+	first := &CronJob{CronExpr: "0 20 * * 0", RunAt: "", Prompt: "old prompt", Description: "old desc", SessionKey: "main", Enabled: true, LastRun: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)}
 	second := &CronJob{CronExpr: "0 9 * * *", Prompt: "other", Enabled: true}
 	if err := cs.Add(first); err != nil {
 		t.Fatal(err)
@@ -75,7 +76,8 @@ func TestCronStoreUpdatePatchesInPlace(t *testing.T) {
 	if err := cs.Add(second); err != nil {
 		t.Fatal(err)
 	}
-	first.CreatedAt = first.CreatedAt.Truncate(time.Second)
+	firstCreatedAt := first.CreatedAt
+	firstLastRun := first.LastRun
 	runAt := "2026-05-02T11:00:00+08:00"
 	prompt := "new prompt"
 	desc := "new desc"
@@ -89,11 +91,14 @@ func TestCronStoreUpdatePatchesInPlace(t *testing.T) {
 		SessionKey:  &session,
 		Mute:        &mute,
 	})
-	if err != nil || !ok {
+	if err != nil || !ok || updated == nil {
 		t.Fatalf("Update = (%+v, %v, %v), want found and saved", updated, ok, err)
 	}
 	if updated.ID != first.ID || updated.CronExpr != "" || updated.RunAt != runAt || updated.Prompt != prompt || updated.Description != desc || updated.SessionKey != session || !updated.Mute {
 		t.Fatalf("updated job = %+v", updated)
+	}
+	if !updated.CreatedAt.Equal(firstCreatedAt) || !updated.LastRun.Equal(firstLastRun) {
+		t.Fatalf("Update did not preserve CreatedAt/LastRun: %+v", updated)
 	}
 	jobs := cs.List()
 	if len(jobs) != 2 {
@@ -116,36 +121,58 @@ func TestCronStoreUpdateClearsFailureAndReenablesFailedOneShotOnScheduleChange(t
 	if err := cs.Add(job); err != nil {
 		t.Fatal(err)
 	}
-	cs.MarkRun(job.ID, errTest("502 bad gateway"), true)
+	cs.MarkRun(job.ID, errors.New("502 bad gateway"), true)
 	failed := cs.List()[0]
 	if failed.Enabled || failed.LastError == "" {
 		t.Fatalf("failed one-shot = %+v, want disabled with error", failed)
 	}
 	newRunAt := "2026-05-02T10:00:00+08:00"
 	updated, ok, err := cs.Update(job.ID, CronJobPatch{RunAt: &newRunAt})
-	if err != nil || !ok {
+	if err != nil || !ok || updated == nil {
 		t.Fatalf("Update = (%+v, %v, %v)", updated, ok, err)
 	}
 	if !updated.Enabled || updated.LastError != "" || updated.RunAt != newRunAt {
 		t.Fatalf("repaired one-shot = %+v, want enabled, cleared error, new time", updated)
 	}
-	// Editing only the description keeps a deliberately disabled job disabled and clears no schedule.
-	if err := cs.Add(&CronJob{CronExpr: "0 9 * * *", Prompt: "keep off", Enabled: false}); err != nil {
+	// A failed one-shot whose prompt is edited without fixing its past schedule stays disabled.
+	promptOnly := &CronJob{RunAt: "2026-05-01T10:00:00+08:00", Prompt: "old", Enabled: true}
+	if err := cs.Add(promptOnly); err != nil {
 		t.Fatal(err)
 	}
-	off := cs.List()[1]
-	newDesc := "just a note"
-	updatedOff, _, err := cs.Update(off.ID, CronJobPatch{Description: &newDesc})
+	cs.MarkRun(promptOnly.ID, errors.New("502 bad gateway"), true)
+	newPromptOnly := "new prompt only"
+	updatedOneShot, _, err := cs.Update(promptOnly.ID, CronJobPatch{Prompt: &newPromptOnly})
+	if err != nil || updatedOneShot == nil {
+		t.Fatal(err)
+	}
+	if updatedOneShot.Enabled || updatedOneShot.RunAt != promptOnly.RunAt || updatedOneShot.LastError != "" || updatedOneShot.Prompt != newPromptOnly {
+		t.Fatalf("prompt-only edit of failed one-shot = %+v", updatedOneShot)
+	}
+
+	// A recurring job that failed, was then deliberately disabled, and finally edited stays off.
+	recurring := &CronJob{CronExpr: "0 9 * * *", Prompt: "keep off", Enabled: true}
+	if err := cs.Add(recurring); err != nil {
+		t.Fatal(err)
+	}
+	cs.MarkRun(recurring.ID, errors.New("502 bad gateway"), false)
+	cs.SetEnabled(recurring.ID, false)
+	newPrompt := "edited while off"
+	updatedOff, _, err := cs.Update(recurring.ID, CronJobPatch{Prompt: &newPrompt})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if updatedOff.Enabled || updatedOff.Description != newDesc || updatedOff.LastError != "" {
-		t.Fatalf("edited disabled job = %+v", updatedOff)
+	if updatedOff.Enabled || updatedOff.CronExpr != "0 9 * * *" || updatedOff.Prompt != newPrompt || updatedOff.LastError != "" {
+		t.Fatalf("edited disabled recurring job = %+v", updatedOff)
+	}
+	// Editing only the description preserves the schedule and leaves a deliberately disabled job off.
+	newDesc := "just a note"
+	updatedDesc, _, err := cs.Update(recurring.ID, CronJobPatch{Description: &newDesc})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updatedDesc.Enabled || updatedDesc.CronExpr != "0 9 * * *" || updatedDesc.Description != newDesc {
+		t.Fatalf("description-edited disabled job = %+v", updatedDesc)
 	}
 }
 
 func ptrString(value string) *string { return &value }
-
-type errTest string
-
-func (e errTest) Error() string { return string(e) }

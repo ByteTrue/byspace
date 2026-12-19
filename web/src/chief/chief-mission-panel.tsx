@@ -2,15 +2,10 @@ import { useRouter } from "@/platform/navigation";
 import { Badge } from "@/ui/badge";
 import { Button } from "@/ui/button";
 import { Spinner } from "@/ui/spinner";
-import type { ProviderSnapshotEntry } from "@/protocol/agent-types";
 import type { ChiefRuntimeStatus } from "@/protocol/messages";
-import { formatThinkingOptionLabel } from "@/agent-controls/labels";
-import { useProvidersSnapshot } from "@/hooks/use-providers-snapshot";
-import {
-  buildSelectableProviderSelectorProviders,
-  resolveSelectedModelLabel,
-} from "@/provider-selection/provider-selection";
 import { cn } from "cn";
+import { useProvidersSnapshot } from "@/hooks/use-providers-snapshot";
+import { resolveProviderBadgeText } from "./chief-badge";
 import { Heart, Moon, RefreshCw, Send, Settings, Sparkles } from "lucide-react";
 import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -46,80 +41,6 @@ function resolveTelegramBadgeLabel(
     return `@${botUsername}`;
   }
   return t("chief.statusBar.telegramConnected");
-}
-
-function resolveProviderLabel(provider: string, entry: ProviderSnapshotEntry | undefined): string {
-  if (!provider) return "PI";
-  return (entry?.label?.trim() || provider).toUpperCase();
-}
-
-function resolveBadgeModelLabel(
-  provider: string,
-  model: string,
-  entries: ProviderSnapshotEntry[] | undefined,
-  entry: ProviderSnapshotEntry | undefined,
-  isLoading: boolean,
-  fallback: string,
-): string {
-  if (!provider || !entry || isLoading) {
-    return model.trim() || fallback;
-  }
-  const providers = buildSelectableProviderSelectorProviders(entries, {
-    selectedProvider: provider,
-  });
-  return (
-    resolveSelectedModelLabel({
-      providers,
-      selectedProvider: provider,
-      selectedModel: model,
-      isLoading: false,
-    }) || fallback
-  );
-}
-
-function resolveBadgeThinkingLabel(
-  thinkingOptionId: string | null | undefined,
-  model: string,
-  entry: ProviderSnapshotEntry | undefined,
-): string {
-  if (!thinkingOptionId) return "";
-  const models = entry?.models;
-  const selectedModelId = model.trim();
-  const selectedModel =
-    models?.find((candidate) => candidate.id === selectedModelId) ??
-    models?.find((candidate) => candidate.isDefault) ??
-    models?.[0];
-  const label = selectedModel?.thinkingOptions?.find(
-    (option) => option.id === thinkingOptionId,
-  )?.label;
-  return ` (${formatThinkingOptionLabel({
-    id: thinkingOptionId,
-    ...(label ? { label } : {}),
-  })})`;
-}
-
-function resolveProviderBadgeText(
-  status: ChiefRuntimeStatus | null,
-  entries: ProviderSnapshotEntry[] | undefined,
-  isLoading: boolean,
-  defaultModelText: string,
-): string {
-  const provider = status?.provider?.trim() ?? "";
-  const model = status?.model ?? "";
-  const entry = provider
-    ? entries?.find((candidate) => candidate.provider === provider)
-    : undefined;
-  const providerLabel = resolveProviderLabel(provider, entry);
-  const modelLabel = resolveBadgeModelLabel(
-    provider,
-    model,
-    entries,
-    entry,
-    isLoading,
-    defaultModelText,
-  );
-  const thinkingLabel = resolveBadgeThinkingLabel(status?.thinkingOptionId, model, entry);
-  return `${providerLabel} · ${modelLabel}${thinkingLabel}`;
 }
 
 export function ChiefMissionPanel({ serverId }: ChiefMissionPanelProps) {
@@ -187,12 +108,12 @@ export function ChiefMissionPanel({ serverId }: ChiefMissionPanelProps) {
             <span>{t("chief.statusBar.title")}</span>
           </span>
           <Badge variant="secondary">
-            {resolveProviderBadgeText(
+            {resolveProviderBadgeText({
               status,
-              providerEntries,
-              providersLoading,
-              t("chief.statusBar.defaultModel"),
-            )}
+              entries: providerEntries,
+              isLoading: providersLoading,
+              defaultModelText: t("chief.statusBar.defaultModel"),
+            })}
           </Badge>
           <Badge variant="secondary" className={resolveTelegramBadgeClass(status)}>
             <Send className="size-3" />
