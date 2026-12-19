@@ -378,7 +378,7 @@ func (b *chiefBridge) schedulePendingHandoff(rec store.AgentRecord) {
 	b.srv.startChiefEventTask(func() {
 		ctx, cancel := context.WithTimeout(b.srv.backgroundContext(), 5*time.Minute)
 		defer cancel()
-		if _, err := b.handoffAgent(ctx, rec.ID, chiefHandoffOptions{Trigger: handoffTriggerCompaction, Summary: summary}); err != nil {
+		if _, err := b.handoffAgent(ctx, rec.ID, chiefHandoffOptions{Trigger: handoffTriggerCompaction, Summary: summary, ArchiveCheckpoint: true}); err != nil {
 			slog.Warn("chief: automatic handoff failed", "agent", rec.ID, "err", err)
 			// Keep the summary for the next completed turn: a transient provider/start failure
 			// should not silently leave the compacted session in place.

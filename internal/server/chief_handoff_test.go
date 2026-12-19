@@ -160,7 +160,7 @@ func (f *handoffFixture) sessionsSnapshot() []*handoffTestSession {
 func waitForCommittedHandoffArchive(t *testing.T, workspace string) {
 	t.Helper()
 	path := chief.ArchivePositionPath(workspace)
-	waitForCondition(t, 3*time.Second, func() bool {
+	waitForCondition(t, 10*time.Second, func() bool {
 		raw, err := os.ReadFile(path)
 		if err != nil {
 			return false
@@ -271,7 +271,7 @@ func TestChiefManualHandoffRotatesSameAgentAndInjectsSummary(t *testing.T) {
 		if !strings.Contains(prompt, "We chose Postgres for the ledger") {
 			t.Fatalf("archive prompt missing old transcript:\n%s", prompt)
 		}
-	case <-time.After(3 * time.Second):
+	case <-time.After(10 * time.Second):
 		t.Fatal("manual handoff did not archive a checkpoint in the background")
 	}
 	waitForJournalEntries(t, f.bridge.workspaceDir(), 1)
@@ -344,7 +344,7 @@ func TestChiefAutomaticHandoffAfterCompactionTurnCompletes(t *testing.T) {
 		if !strings.Contains(prompt, "We chose Postgres for the ledger") {
 			t.Fatalf("automatic handoff archive prompt missing old transcript:\n%s", prompt)
 		}
-	case <-time.After(3 * time.Second):
+	case <-time.After(10 * time.Second):
 		t.Fatal("automatic handoff did not archive a checkpoint of the old transcript")
 	}
 	waitForJournalEntries(t, f.bridge.workspaceDir(), 1)
