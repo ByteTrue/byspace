@@ -3046,10 +3046,12 @@ export const en = {
           },
           keepAwake: {
             title: "Prevent sleep",
-            hint: "Keeps this computer awake while BySpace runs agents",
+            hint: "Choose whether BySpace prevents sleep while agents work or all the time",
             off: "Off",
-            system: "On",
-            display: "Screen on too",
+            system: "While agents work: computer awake",
+            display: "While agents work: screen on",
+            alwaysSystem: "Always: computer awake",
+            alwaysDisplay: "Always: screen on",
           },
           startAtLogin: {
             title: "Open at login",

@@ -35,7 +35,7 @@ func TestWantAndKeepHoldLifecycle(t *testing.T) {
 	}
 
 	var mu sync.Mutex
-	lvl := System
+	lvl := AgentSystem
 	st := State{}
 	set := func(l Level, s State) {
 		mu.Lock()
@@ -71,9 +71,9 @@ func TestWantAndKeepHoldLifecycle(t *testing.T) {
 	}
 
 	waitHeld(0, "initial idle")
-	set(System, State{Busy: true})
+	set(AgentSystem, State{Busy: true})
 	waitHeld(1, "busy")
-	set(System, State{Last: time.Now()})
+	set(AgentSystem, State{Last: time.Now()})
 	waitHeld(1, "within grace")
 	set(Off, State{Busy: true})
 	waitHeld(0, "turned off")
