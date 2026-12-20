@@ -1,9 +1,38 @@
 package terminal
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func TestVTGridMatchesSharedInputModeFixtures(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("testdata", "input-mode-cases.json"))
+	if err != nil {
+		t.Fatalf("read shared input-mode fixtures: %v", err)
+	}
+	var cases []struct {
+		Name             string   `json:"name"`
+		Chunks           []string `json:"chunks"`
+		ExpectedPreamble string   `json:"expectedPreamble"`
+	}
+	if err := json.Unmarshal(raw, &cases); err != nil {
+		t.Fatalf("unmarshal shared input-mode fixtures: %v", err)
+	}
+	for _, tc := range cases {
+		t.Run(tc.Name, func(t *testing.T) {
+			vt := NewVTGrid(24, 80)
+			for _, chunk := range tc.Chunks {
+				vt.Write([]byte(chunk))
+			}
+			if got := vt.ReplayPreamble(); got != tc.ExpectedPreamble {
+				t.Fatalf("ReplayPreamble() = %q, want %q", got, tc.ExpectedPreamble)
+			}
+		})
+	}
+}
 
 func TestVTGridTracksAndReplaysWin32AndKittyInputModes(t *testing.T) {
 	vt := NewVTGrid(24, 80)

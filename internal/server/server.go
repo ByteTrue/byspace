@@ -5730,16 +5730,14 @@ func resolveAllowedHostnames(st *store.Store) []string {
 		}
 	}
 	if cfg := st.LoadDaemonConfig(); cfg != nil {
-		if daemon, ok := cfg["daemon"].(map[string]any); ok {
-			if list, ok := daemon["hostnames"].([]any); ok {
-				out := make([]string, 0, len(list))
-				for _, item := range list {
-					if s, ok := item.(string); ok && strings.TrimSpace(s) != "" {
-						out = append(out, strings.TrimSpace(s))
-					}
+		if list, ok := cfg["hostnames"].([]any); ok {
+			out := make([]string, 0, len(list))
+			for _, item := range list {
+				if s, ok := item.(string); ok && strings.TrimSpace(s) != "" {
+					out = append(out, strings.TrimSpace(s))
 				}
-				return out
 			}
+			return out
 		}
 	}
 	return nil

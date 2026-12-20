@@ -182,6 +182,9 @@ Tab **metadata** is persisted so daemon restarts (crash, auto-update, shutdown, 
 **Path:** `$BYSPACE_HOME/config.json`
 
 Single file, decoded as JSON and validated by `internal/store/config_validation.go` before writes.
+In Go, `store.LoadDaemonConfig()` returns the unwrapped `daemon` map directly (never index
+`cfg["daemon"]`; `internal/store/daemon_config_guard_test.go` checks this), and
+`store.SaveDaemonConfig(patch)` merges patches into `daemon`.
 
 ### Project configuration filenames
 
