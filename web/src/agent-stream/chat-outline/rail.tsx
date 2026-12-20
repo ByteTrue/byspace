@@ -151,6 +151,7 @@ export const ChatOutlineRail = memo(function ChatOutlineRail({
   const measureRef = useRef<HTMLDivElement | null>(null);
   const railRef = useRef<HTMLDivElement | null>(null);
   const closeTimer = useRef<number | null>(null);
+  const shortHoverTimer = useRef<number | null>(null);
   const isLong = prompts.length > MAX_TICKS;
 
   useEffect(() => {
@@ -177,7 +178,13 @@ export const ChatOutlineRail = memo(function ChatOutlineRail({
     clearCloseTimer();
     closeTimer.current = window.setTimeout(dismissList, LIST_CLOSE_GRACE_MS);
   }, [clearCloseTimer, dismissList]);
-  useEffect(() => () => clearCloseTimer(), [clearCloseTimer]);
+  useEffect(
+    () => () => {
+      clearCloseTimer();
+      if (shortHoverTimer.current !== null) window.clearTimeout(shortHoverTimer.current);
+    },
+    [clearCloseTimer],
+  );
 
   const handleRailPointerMove = useCallback(
     (event: PointerEvent<HTMLDivElement>) => {
@@ -192,7 +199,18 @@ export const ChatOutlineRail = memo(function ChatOutlineRail({
     },
     [clearCloseTimer, isLong],
   );
-  const handleShortHover = useCallback((index: number) => setHoveredIndex(index), []);
+  const handleShortHover = useCallback((index: number) => {
+    if (shortHoverTimer.current !== null) window.clearTimeout(shortHoverTimer.current);
+    shortHoverTimer.current = window.setTimeout(() => {
+      shortHoverTimer.current = null;
+      setHoveredIndex(index);
+    }, 120);
+  }, []);
+  const handleShortLeave = useCallback(() => {
+    if (shortHoverTimer.current !== null) window.clearTimeout(shortHoverTimer.current);
+    shortHoverTimer.current = null;
+    setHoveredIndex(null);
+  }, []);
   const handleLongHover = useCallback(
     (index: number) => {
       if (!isLong) return;
@@ -203,7 +221,6 @@ export const ChatOutlineRail = memo(function ChatOutlineRail({
     },
     [clearCloseTimer, isLong],
   );
-  const handleShortLeave = useCallback(() => setHoveredIndex(null), []);
   const handleFocusChange = useCallback((index: number, focused: boolean) => {
     setFocusedIndex((current) => {
       if (focused) return index;
