@@ -721,7 +721,7 @@ export class TerminalEmulatorRuntime {
           enhancedInputActive: this.inputModeTracker.supportsModifiedEnter(),
           win32InputMode: inputModeState.win32InputMode,
           kittyKeyboardFlags: inputModeState.kittyKeyboardFlags,
-          altGraph: event.getModifierState?.("AltGraph") ?? false,
+          altGraph: event.getModifierState("AltGraph"),
           isAppleHandheld,
         })
       ) {

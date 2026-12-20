@@ -73,32 +73,42 @@ const WIN32_PUNCT_KEYS: Readonly<Record<string, { vk: number; sc: number }>> = {
   "/": { vk: 191, sc: 53 },
 };
 
-function encodeWin32KeyPressAndRelease(vk: number, sc: number, uc: number, cs: number): string {
-  return `\x1b[${vk};${sc};${uc};1;${cs};1_\x1b[${vk};${sc};${uc};0;${cs};1_`;
+function encodeWin32KeyPressAndRelease(
+  virtualKey: number,
+  scanCode: number,
+  unicodeChar: number,
+  controlKeyState: number,
+): string {
+  return `\x1b[${virtualKey};${scanCode};${unicodeChar};1;${controlKeyState};1_\x1b[${virtualKey};${scanCode};${unicodeChar};0;${controlKeyState};1_`;
 }
 
 function encodeWin32PrintableKeyInput(input: TerminalKeyInput): string {
   const char = input.shift ? input.key.toUpperCase() : input.key;
   const upper = char.toUpperCase();
-  let vk = 0;
-  let sc = 0;
+  let virtualKey = 0;
+  let scanCode = 0;
   if (upper.length === 1 && upper >= "A" && upper <= "Z") {
-    vk = upper.charCodeAt(0);
-    sc = WIN32_LETTER_SCANCODES[upper] ?? 0;
+    virtualKey = upper.charCodeAt(0);
+    scanCode = WIN32_LETTER_SCANCODES[upper] ?? 0;
   } else if (char.length === 1 && char >= "0" && char <= "9") {
-    vk = char.charCodeAt(0);
-    sc = WIN32_DIGIT_SCANCODES[char] ?? 0;
+    virtualKey = char.charCodeAt(0);
+    scanCode = WIN32_DIGIT_SCANCODES[char] ?? 0;
   } else {
     const punct = WIN32_PUNCT_KEYS[char];
     if (punct) {
-      vk = punct.vk;
-      sc = punct.sc;
+      virtualKey = punct.vk;
+      scanCode = punct.sc;
     }
   }
-  const uc = input.ctrl
+  const unicodeChar = input.ctrl
     ? encodeCtrlChar(char, { ...input, alt: false }).charCodeAt(0)
     : (char.codePointAt(0) ?? 0);
-  return encodeWin32KeyPressAndRelease(vk, sc, uc, win32ControlKeyState(input));
+  return encodeWin32KeyPressAndRelease(
+    virtualKey,
+    scanCode,
+    unicodeChar,
+    win32ControlKeyState(input),
+  );
 }
 
 function modifierParam(input: TerminalKeyInput): number {

@@ -27,8 +27,9 @@ type DetectedShell struct {
 }
 
 type shellCandidate struct {
-	path   string
-	source string
+	path         string
+	source       string
+	disallowAuto bool
 }
 
 type shellDetectDeps struct {
@@ -71,23 +72,24 @@ func detectInstalledShellsWith(deps shellDetectDeps) []DetectedShell {
 		candidates = gatherWindowsShellCandidates(deps)
 	} else {
 		if sh := strings.TrimSpace(deps.getenv("SHELL")); sh != "" {
-			candidates = append(candidates, shellCandidate{sh, "env"})
+			candidates = append(candidates, shellCandidate{path: sh, source: "env"})
 		}
 		if deps.goos == "darwin" {
 			if login := deps.macLogin(); login != "" {
-				candidates = append(candidates, shellCandidate{login, "login"})
+				candidates = append(candidates, shellCandidate{path: login, source: "login"})
 			}
 		}
 		for _, sh := range deps.etcShells() {
-			candidates = append(candidates, shellCandidate{sh, "etc-shells"})
+			candidates = append(candidates, shellCandidate{path: sh, source: "etc-shells"})
 		}
 		for _, sh := range wellKnownUnixShells {
-			candidates = append(candidates, shellCandidate{sh, "well-known"})
+			candidates = append(candidates, shellCandidate{path: sh, source: "well-known"})
 		}
 	}
 
 	seen := make(map[string]bool, len(candidates))
 	out := make([]DetectedShell, 0, len(candidates))
+	defaultAssigned := false
 	for _, c := range candidates {
 		resolved := resolveShellPathWith(c.path, deps)
 		if resolved == "" {
@@ -103,9 +105,10 @@ func detectInstalledShellsWith(deps shellDetectDeps) []DetectedShell {
 			Name:   shellDisplayNameWith(resolved, deps.goos),
 			Source: c.source,
 		}
-		if len(out) == 0 {
-			// The first surviving candidate is what "Auto" resolves to.
+		if !defaultAssigned && !c.disallowAuto {
+			// The first eligible surviving candidate is what "Auto" resolves to.
 			shell.IsDefault = true
+			defaultAssigned = true
 		}
 		out = append(out, shell)
 	}
@@ -119,51 +122,52 @@ func gatherWindowsShellCandidates(deps shellDetectDeps) []shellCandidate {
 	systemRoot := firstNonEmpty(deps.getenv("SystemRoot"), deps.getenv("WINDIR"))
 
 	candidates := []shellCandidate{
-		{"pwsh.exe", "well-known"},
+		{path: "pwsh.exe", source: "well-known"},
 	}
 	if programFiles != "" {
 		candidates = append(candidates,
-			shellCandidate{joinWindowsPath(programFiles, "PowerShell", "7", "pwsh.exe"), "well-known"},
-			shellCandidate{joinWindowsPath(programFiles, "PowerShell", "7-preview", "pwsh.exe"), "well-known"},
+			shellCandidate{path: joinWindowsPath(programFiles, "PowerShell", "7", "pwsh.exe"), source: "well-known"},
+			shellCandidate{path: joinWindowsPath(programFiles, "PowerShell", "7-preview", "pwsh.exe"), source: "well-known"},
 		)
 	}
 	if localAppData != "" {
 		candidates = append(candidates,
-			shellCandidate{joinWindowsPath(localAppData, "Microsoft", "WindowsApps", "pwsh.exe"), "well-known"},
+			shellCandidate{path: joinWindowsPath(localAppData, "Microsoft", "WindowsApps", "pwsh.exe"), source: "well-known"},
 		)
 	}
 
-	candidates = append(candidates, shellCandidate{"powershell.exe", "well-known"})
+	candidates = append(candidates, shellCandidate{path: "powershell.exe", source: "well-known"})
 	if systemRoot != "" {
 		candidates = append(candidates,
-			shellCandidate{joinWindowsPath(systemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"), "well-known"},
+			shellCandidate{path: joinWindowsPath(systemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"), source: "well-known"},
 		)
 	}
 
 	if comspec := firstNonEmpty(deps.getenv("ComSpec"), deps.getenv("COMSPEC")); comspec != "" {
-		candidates = append(candidates, shellCandidate{comspec, "env"})
+		candidates = append(candidates, shellCandidate{path: comspec, source: "env"})
 	}
-	candidates = append(candidates, shellCandidate{"cmd.exe", "well-known"})
+	candidates = append(candidates, shellCandidate{path: "cmd.exe", source: "well-known"})
 	if systemRoot != "" {
 		candidates = append(candidates,
-			shellCandidate{joinWindowsPath(systemRoot, "System32", "cmd.exe"), "well-known"},
+			shellCandidate{path: joinWindowsPath(systemRoot, "System32", "cmd.exe"), source: "well-known"},
 		)
 	}
 
 	// Only probe standard Git install paths; System32\bash.exe is the WSL launcher shim.
+	// Git Bash is listed for manual selection and must not claim the Windows default.
 	if programFiles != "" {
 		candidates = append(candidates,
-			shellCandidate{joinWindowsPath(programFiles, "Git", "bin", "bash.exe"), "well-known"},
+			shellCandidate{path: joinWindowsPath(programFiles, "Git", "bin", "bash.exe"), source: "well-known", disallowAuto: true},
 		)
 	}
 	if programFilesX86 != "" {
 		candidates = append(candidates,
-			shellCandidate{joinWindowsPath(programFilesX86, "Git", "bin", "bash.exe"), "well-known"},
+			shellCandidate{path: joinWindowsPath(programFilesX86, "Git", "bin", "bash.exe"), source: "well-known", disallowAuto: true},
 		)
 	}
 	if localAppData != "" {
 		candidates = append(candidates,
-			shellCandidate{joinWindowsPath(localAppData, "Programs", "Git", "bin", "bash.exe"), "well-known"},
+			shellCandidate{path: joinWindowsPath(localAppData, "Programs", "Git", "bin", "bash.exe"), source: "well-known", disallowAuto: true},
 		)
 	}
 	return candidates
@@ -180,8 +184,10 @@ func resolveDefaultShellWith(configured string, deps shellDetectDeps) string {
 			return resolved
 		}
 	}
-	if shells := detectInstalledShellsWith(deps); len(shells) > 0 {
-		return shells[0].Path
+	for _, sh := range detectInstalledShellsWith(deps) {
+		if sh.IsDefault {
+			return sh.Path
+		}
 	}
 	if deps.goos == "windows" {
 		return "cmd.exe"
@@ -215,13 +221,16 @@ func resolveShellPathWith(path string, deps shellDetectDeps) string {
 	return trimmed
 }
 
+func normalizeWindowsPath(path string) string {
+	return strings.ToLower(strings.ReplaceAll(path, "/", `\`))
+}
+
 func shellDedupKey(path, goos string) string {
 	if goos == "windows" {
-		normalized := strings.ToLower(strings.ReplaceAll(path, "/", `\`))
 		if runtime.GOOS == "windows" {
 			return strings.ToLower(filepath.Clean(path))
 		}
-		return normalized
+		return normalizeWindowsPath(path)
 	}
 	return filepath.Clean(path)
 }
@@ -260,8 +269,7 @@ func shellDisplayNameWith(path, goos string) string {
 		case "cmd.exe", "cmd":
 			return "CMD"
 		case "bash.exe":
-			lowerPath := strings.ToLower(strings.ReplaceAll(path, "/", `\`))
-			if strings.Contains(lowerPath, `\git\`) {
+			if strings.Contains(normalizeWindowsPath(path), `\git\`) {
 				return "Git Bash"
 			}
 		}

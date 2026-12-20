@@ -11,8 +11,12 @@ import (
 )
 
 var (
-	csiInputModeRe           = regexp.MustCompile(`\x1b\[(?:([<>=?]?)([0-9;]*)u|\?([0-9;]*)([hl]))`)
+	csiInputModeRe           = regexp.MustCompile(`\x1b\[(?:(?P<kittyPrefix>[<>=?]?)(?P<kittyParams>[0-9;]*)u|\?(?P<decParams>[0-9;]*)(?P<decFinal>[hl]))`)
 	incompleteCSIInputModeRe = regexp.MustCompile(`\x1b\[[<>=?]?[0-9;]*$`)
+	idxKittyPrefix           = csiInputModeRe.SubexpIndex("kittyPrefix")
+	idxKittyParams           = csiInputModeRe.SubexpIndex("kittyParams")
+	idxDecParams             = csiInputModeRe.SubexpIndex("decParams")
+	idxDecFinal              = csiInputModeRe.SubexpIndex("decFinal")
 )
 
 // Cell represents a single character cell in the virtual terminal grid.
@@ -258,6 +262,14 @@ func (v *VTGrid) trackModesLocked(s string) {
 	v.trackInputModesLocked(s)
 }
 
+func captureGroup(text string, loc []int, group int) (string, bool) {
+	start, end := loc[group*2], loc[group*2+1]
+	if start < 0 || end < 0 {
+		return "", false
+	}
+	return text[start:end], true
+}
+
 // trackInputModesLocked tracks ConPTY win32-input-mode (?9001h/l) and Kitty keyboard protocol
 // sequences sequentially across chunk boundaries so snapshot restores keep keyboard encoding in
 // sync with the PTY.
@@ -270,27 +282,13 @@ func (v *VTGrid) trackInputModesLocked(data string) {
 	consumedUntil := 0
 	for _, loc := range csiInputModeRe.FindAllStringSubmatchIndex(text, -1) {
 		consumedUntil = loc[1]
-		if loc[8] >= 0 && loc[9] >= 0 {
-			params := ""
-			if loc[6] >= 0 && loc[7] >= 0 {
-				params = text[loc[6]:loc[7]]
-			}
-			final := text[loc[8]:loc[9]]
-			for _, part := range strings.Split(params, ";") {
-				if part == "9001" {
-					v.win32InputMode = final == "h"
-				}
-			}
+		if final, ok := captureGroup(text, loc, idxDecFinal); ok {
+			params, _ := captureGroup(text, loc, idxDecParams)
+			v.applyWin32InputModeLocked(params, final)
 			continue
 		}
-		prefix := ""
-		if loc[2] >= 0 && loc[3] >= 0 {
-			prefix = text[loc[2]:loc[3]]
-		}
-		params := ""
-		if loc[4] >= 0 && loc[5] >= 0 {
-			params = text[loc[4]:loc[5]]
-		}
+		prefix, _ := captureGroup(text, loc, idxKittyPrefix)
+		params, _ := captureGroup(text, loc, idxKittyParams)
 		v.applyKittyKeyboardModeLocked(prefix, params)
 	}
 	tail := text[consumedUntil:]
@@ -298,6 +296,16 @@ func (v *VTGrid) trackInputModesLocked(data string) {
 		pending := tail[pendingStart:]
 		if incompleteCSIInputModeRe.MatchString(pending) {
 			v.inputModePending = pending
+		}
+	} else if strings.HasSuffix(tail, "\x1b") {
+		v.inputModePending = "\x1b"
+	}
+}
+
+func (v *VTGrid) applyWin32InputModeLocked(params, final string) {
+	for _, part := range strings.Split(params, ";") {
+		if part == "9001" {
+			v.win32InputMode = final == "h"
 		}
 	}
 }
@@ -323,14 +331,19 @@ func (v *VTGrid) applyKittyKeyboardModeLocked(prefix, params string) {
 		}
 		v.kittyKeyboardFlags = flags
 	case "=":
+		flags, _ := parseOptInt(0)
 		mode, ok := parseOptInt(1)
 		if !ok {
 			mode = 1
 		}
-		if mode == 0 {
+		switch mode {
+		case 0:
 			v.kittyKeyboardFlags = 0
-		} else {
-			flags, _ := parseOptInt(0)
+		case 2:
+			v.kittyKeyboardFlags |= flags
+		case 3:
+			v.kittyKeyboardFlags &^= flags
+		default:
 			v.kittyKeyboardFlags = flags
 		}
 	case "<":

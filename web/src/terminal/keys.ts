@@ -103,7 +103,7 @@ export function isAppleHandheldPlatform(input: AppleHandheldDetectionInput): boo
   return false;
 }
 
-function shouldInterceptEnhancedModeKey(args: {
+interface EnhancedModeKeyInput {
   key: string;
   ctrlKey: boolean;
   shiftKey: boolean;
@@ -113,41 +113,29 @@ function shouldInterceptEnhancedModeKey(args: {
   win32InputMode?: boolean;
   kittyKeyboardFlags?: number;
   altGraph?: boolean;
-}): boolean {
+}
+
+interface DomTerminalKeyInterceptInput extends EnhancedModeKeyInput {
+  pendingModifiers: PendingTerminalModifiers;
+  isAppleHandheld?: boolean;
+}
+
+function shouldInterceptEnhancedModeKey(args: EnhancedModeKeyInput): boolean {
   if (args.key === "Enter") {
-    return (
-      Boolean(args.enhancedInputActive) &&
-      (args.shiftKey || args.ctrlKey || args.altKey || args.metaKey)
-    );
+    const hasModifier = args.shiftKey || args.ctrlKey || args.altKey || args.metaKey;
+    return Boolean(args.enhancedInputActive) && hasModifier;
   }
   // Once ConPTY has seen any win32-input-mode record, OpenConsole stops flushing bare ESC
   // and two-byte ESC+<char> sequences. Kitty mode similarly expects CSI 27 u for Escape.
   if (args.key === "Escape") {
     return Boolean(args.win32InputMode) || (args.kittyKeyboardFlags ?? 0) > 0;
   }
-  return Boolean(
-    args.win32InputMode &&
-    args.key.length === 1 &&
-    args.altKey &&
-    !args.ctrlKey &&
-    !args.metaKey &&
-    !args.altGraph,
-  );
+  const isPlainAltChar =
+    args.key.length === 1 && args.altKey && !args.ctrlKey && !args.metaKey && !args.altGraph;
+  return Boolean(args.win32InputMode) && isPlainAltChar;
 }
 
-export function shouldInterceptDomTerminalKey(args: {
-  key: string;
-  ctrlKey: boolean;
-  shiftKey: boolean;
-  altKey: boolean;
-  metaKey: boolean;
-  pendingModifiers: PendingTerminalModifiers;
-  enhancedInputActive?: boolean;
-  win32InputMode?: boolean;
-  kittyKeyboardFlags?: number;
-  altGraph?: boolean;
-  isAppleHandheld?: boolean;
-}): boolean {
+export function shouldInterceptDomTerminalKey(args: DomTerminalKeyInterceptInput): boolean {
   if (hasPendingTerminalModifiers(args.pendingModifiers)) {
     return true;
   }
@@ -157,14 +145,13 @@ export function shouldInterceptDomTerminalKey(args: {
   // COMPAT(xterm-ipad-ctrl-c): WebKit sends keyCode=13 for hardware-kbd Ctrl+C on iPad, so
   // xterm.js emits \r instead of \x03. Upstream: xtermjs/xterm.js#5721, targeting xterm.js 7.0.0.
   // Drop this block and the isAppleHandheld plumbing once @xterm/xterm is bumped past it.
-  return Boolean(
-    args.isAppleHandheld &&
+  const isPlainCtrlC =
     args.ctrlKey &&
     !args.metaKey &&
     !args.altKey &&
     !args.shiftKey &&
-    (args.key === "c" || args.key === "C"),
-  );
+    (args.key === "c" || args.key === "C");
+  return Boolean(args.isAppleHandheld) && isPlainCtrlC;
 }
 
 export function mergeTerminalModifiers(args: {

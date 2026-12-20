@@ -8,7 +8,6 @@ describe("resolveLeftSidebarToggleOwner", () => {
         isCompact: true,
         isSidebarExpanded: true,
         isFocusModeEnabled: false,
-        isRouteOwningSidebar: false,
       }),
     ).toBe("mobile");
     expect(
@@ -16,26 +15,16 @@ describe("resolveLeftSidebarToggleOwner", () => {
         isCompact: true,
         isSidebarExpanded: false,
         isFocusModeEnabled: true,
-        isRouteOwningSidebar: false,
       }),
     ).toBe("mobile");
   });
 
-  it("hides the toggle in desktop focus mode and when a route owns the sidebar", () => {
+  it("hides the toggle in desktop focus mode", () => {
     expect(
       resolveLeftSidebarToggleOwner({
         isCompact: false,
         isSidebarExpanded: false,
         isFocusModeEnabled: true,
-        isRouteOwningSidebar: false,
-      }),
-    ).toBe("none");
-    expect(
-      resolveLeftSidebarToggleOwner({
-        isCompact: false,
-        isSidebarExpanded: true,
-        isFocusModeEnabled: false,
-        isRouteOwningSidebar: true,
       }),
     ).toBe("none");
   });
@@ -46,7 +35,6 @@ describe("resolveLeftSidebarToggleOwner", () => {
         isCompact: false,
         isSidebarExpanded: true,
         isFocusModeEnabled: false,
-        isRouteOwningSidebar: false,
       }),
     ).toBe("sidebar");
     expect(
@@ -54,7 +42,6 @@ describe("resolveLeftSidebarToggleOwner", () => {
         isCompact: false,
         isSidebarExpanded: false,
         isFocusModeEnabled: false,
-        isRouteOwningSidebar: false,
       }),
     ).toBe("content");
   });

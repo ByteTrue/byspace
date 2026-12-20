@@ -24,6 +24,12 @@ const ThemedPanelLeft = withTheme(PanelLeft);
 
 export type LeftSidebarToggleOwner = "mobile" | "sidebar" | "content" | "none";
 
+interface LeftSidebarToggleOwnerInput {
+  isCompact: boolean;
+  isSidebarExpanded: boolean;
+  isFocusModeEnabled: boolean;
+}
+
 /**
  * The desktop left-sidebar toggle stays pinned at the window's top-left corner across expand and
  * collapse by swapping between two hosts: the sidebar brand bar while expanded and the active
@@ -33,15 +39,9 @@ export function resolveLeftSidebarToggleOwner({
   isCompact,
   isSidebarExpanded,
   isFocusModeEnabled,
-  isRouteOwningSidebar,
-}: {
-  isCompact: boolean;
-  isSidebarExpanded: boolean;
-  isFocusModeEnabled: boolean;
-  isRouteOwningSidebar: boolean;
-}): LeftSidebarToggleOwner {
+}: LeftSidebarToggleOwnerInput): LeftSidebarToggleOwner {
   if (isCompact) return "mobile";
-  if (isFocusModeEnabled || isRouteOwningSidebar) return "none";
+  if (isFocusModeEnabled) return "none";
   return isSidebarExpanded ? "sidebar" : "content";
 }
 
@@ -63,7 +63,6 @@ function useLeftSidebarToggleState() {
     isCompact,
     isSidebarExpanded,
     isFocusModeEnabled: isWorkspaceFocusModeEnabled,
-    isRouteOwningSidebar: false,
   });
 
   return { t, isOpen, toggle, owner };

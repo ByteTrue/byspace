@@ -22,7 +22,7 @@ func (f fakeFileInfo) Sys() any           { return nil }
 func fakeWindowsDeps(env map[string]string, lookPath map[string]string, files []string) shellDetectDeps {
 	fileSet := make(map[string]bool, len(files))
 	for _, f := range files {
-		fileSet[strings.ToLower(strings.ReplaceAll(f, "/", `\`))] = true
+		fileSet[normalizeWindowsPath(f)] = true
 	}
 	return shellDetectDeps{
 		goos: "windows",
@@ -36,8 +36,7 @@ func fakeWindowsDeps(env map[string]string, lookPath map[string]string, files []
 			return "", errors.New("not found")
 		},
 		stat: func(path string) (fs.FileInfo, error) {
-			norm := strings.ToLower(strings.ReplaceAll(path, "/", `\`))
-			if fileSet[norm] {
+			if fileSet[normalizeWindowsPath(path)] {
 				return fakeFileInfo{name: path}, nil
 			}
 			return nil, os.ErrNotExist
@@ -263,5 +262,21 @@ func TestResolveDefaultShellWithWindowsHonoursConfiguredAndFallsBack(t *testing.
 	}
 	if got := resolveDefaultShellWith(`C:\missing\shell.exe`, deps); got != pwsh {
 		t.Fatalf("missing configured should fall back to PowerShell 7: got %q, want %q", got, pwsh)
+	}
+}
+
+func TestDetectInstalledShellsWindowsGitBashNeverClaimsDefault(t *testing.T) {
+	gitBash := `C:\Program Files\Git\bin\bash.exe`
+	deps := fakeWindowsDeps(
+		map[string]string{"ProgramFiles": `C:\Program Files`},
+		map[string]string{},
+		[]string{gitBash},
+	)
+	shells := detectInstalledShellsWith(deps)
+	if len(shells) != 1 || shells[0].Path != gitBash || shells[0].IsDefault {
+		t.Fatalf("Git Bash alone must not claim default: got %+v", shells)
+	}
+	if got := resolveDefaultShellWith("", deps); got != "cmd.exe" {
+		t.Fatalf("auto default with only Git Bash = %q, want cmd.exe", got)
 	}
 }
