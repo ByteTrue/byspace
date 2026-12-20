@@ -193,6 +193,16 @@ export const ChatOutlineRail = memo(function ChatOutlineRail({
     [clearCloseTimer, isLong],
   );
   const handleShortHover = useCallback((index: number) => setHoveredIndex(index), []);
+  const handleLongHover = useCallback(
+    (index: number) => {
+      if (!isLong) return;
+      setHoveredTick(index);
+      setIsListOpen(true);
+      setIsFollowing(true);
+      clearCloseTimer();
+    },
+    [clearCloseTimer, isLong],
+  );
   const handleShortLeave = useCallback(() => setHoveredIndex(null), []);
   const handleFocusChange = useCallback((index: number, focused: boolean) => {
     setFocusedIndex((current) => {
@@ -214,6 +224,7 @@ export const ChatOutlineRail = memo(function ChatOutlineRail({
   );
   const handleTickPress = useCallback(
     (index: number) => {
+      handleFocusChange(index, false);
       if (isLong) {
         const range = resolveRange(index, prompts.length);
         let targetIndex = Math.floor((range.start + range.end - 1) / 2);
@@ -227,7 +238,7 @@ export const ChatOutlineRail = memo(function ChatOutlineRail({
       const target = prompts[index];
       if (target) onJumpToPrompt(target.seq);
     },
-    [dismissList, isLong, onJumpToPrompt, prompts],
+    [dismissList, handleFocusChange, isLong, onJumpToPrompt, prompts],
   );
 
   const promptIndexBySeq = useMemo(() => {
@@ -275,7 +286,7 @@ export const ChatOutlineRail = memo(function ChatOutlineRail({
               key={tick.seq}
               tick={tick}
               isLong={isLong}
-              onHover={handleShortHover}
+              onHover={isLong ? handleLongHover : handleShortHover}
               onFocusChange={handleFocusChange}
               onPress={handleTickPress}
             />
@@ -324,7 +335,7 @@ const ChatOutlineTick = memo(function ChatOutlineTick({
   const handleFocus = useCallback(() => onFocusChange(index, true), [index, onFocusChange]);
   const handleBlur = useCallback(() => onFocusChange(index, false), [index, onFocusChange]);
   const handlePress = useCallback(() => onPress(index), [index, onPress]);
-  const handleHover = isLong ? undefined : handlePointerEnter;
+  const handleHover = handlePointerEnter;
   const slotStyle = isLong ? CAPPED_SLOT_STYLE : SLOT_STYLE;
   return (
     <div

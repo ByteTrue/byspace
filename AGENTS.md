@@ -103,6 +103,8 @@ and updating `next`, integrating it after a release, and releasing a hotfix from
 
 - **Run `npm run test:web:related -- <files>` for shared web modules (`web/src/platform/`, `web/src/stores/`, `web/src/runtime/`).**
 
+- **Run `npm run test:e2e --workspace=@bytetrue/web -- e2e/browser/chat-outline.spec.ts` after changing `web/src/agent-stream/chat-outline/` or its browser helpers.**
+
 - **When a user asks to open or test the current checkout, run `npm run dev` to start its daemon and web app together. Verify both use this checkout. Identify an occupied port's process and working directory before reusing it; if choosing another port, pair the app with the matching daemon. A Vite welcome page is not a ready test environment.**
 
 - **NEVER restart the BySpace daemon on port 6777 without permission** — it manages running agents. If you're an agent, restarting it can kill your own process.
