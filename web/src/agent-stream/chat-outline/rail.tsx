@@ -211,6 +211,16 @@ export const ChatOutlineRail = memo(function ChatOutlineRail({
     shortHoverTimer.current = null;
     setHoveredIndex(null);
   }, []);
+  const handleShortPointerMove = useCallback(
+    (event: PointerEvent<HTMLDivElement>) => {
+      if (event.pointerType === "touch") return;
+      const rect = event.currentTarget.getBoundingClientRect();
+      const ratio = (event.clientY - rect.top) / rect.height;
+      const index = Math.max(0, Math.min(prompts.length - 1, Math.floor(ratio * prompts.length)));
+      handleShortHover(index);
+    },
+    [handleShortHover, prompts.length],
+  );
   const handleLongHover = useCallback(
     (index: number) => {
       if (!isLong) return;
@@ -294,7 +304,7 @@ export const ChatOutlineRail = memo(function ChatOutlineRail({
             isLong ? "top-1/2" : "top-[10%] bottom-[10%]",
           )}
           style={isLong ? CAPPED_RAIL_STYLE : RAIL_STYLE}
-          onPointerMove={isLong ? handleRailPointerMove : handleShortLeave}
+          onPointerMove={isLong ? handleRailPointerMove : handleShortPointerMove}
           onPointerEnter={isLong ? handleRailPointerMove : undefined}
           onPointerLeave={isLong ? scheduleClose : handleShortLeave}
         >
