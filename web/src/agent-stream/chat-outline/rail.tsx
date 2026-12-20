@@ -294,7 +294,7 @@ export const ChatOutlineRail = memo(function ChatOutlineRail({
             isLong ? "top-1/2" : "top-[10%] bottom-[10%]",
           )}
           style={isLong ? CAPPED_RAIL_STYLE : RAIL_STYLE}
-          onPointerMove={isLong ? handleRailPointerMove : undefined}
+          onPointerMove={isLong ? handleRailPointerMove : handleShortLeave}
           onPointerEnter={isLong ? handleRailPointerMove : undefined}
           onPointerLeave={isLong ? scheduleClose : handleShortLeave}
         >
