@@ -1657,7 +1657,7 @@ const AgentStreamControlButton = memo(function AgentStreamControlButton({
       <TooltipTrigger asChild>
         <Button
           variant="outline"
-          size="icon"
+          size="icon-sm"
           type="button"
           onClick={onPress}
           aria-label={accessibilityLabel}

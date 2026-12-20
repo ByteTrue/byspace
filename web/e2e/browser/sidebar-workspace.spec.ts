@@ -505,6 +505,34 @@ test.describe("Half-screen desktop layout", () => {
     }
   });
 
+  test("keeps the left sidebar toggle pinned to the window's top-left corner", async ({ page }) => {
+    const workspace = await seedWorkspace({ repoPrefix: "sidebar-left-toggle-pinned-" });
+
+    try {
+      await gotoAppShell(page);
+      await waitForSidebarProject(page, path.basename(workspace.repoPath));
+      await openWorkspaceFromSidebar(page, workspace.workspaceId);
+
+      const toggle = () => page.locator('[data-testid="menu-button"]:visible').first();
+      await expect(toggle()).toBeVisible({ timeout: 30_000 });
+      await expect(page.getByTestId("menu-button")).toHaveCount(1);
+      const expandedBounds = await toggle().boundingBox();
+      expect(expandedBounds).not.toBeNull();
+      expect(expandedBounds!.x).toBeLessThanOrEqual(8);
+
+      // Collapsing hands the same toggle to ScreenHeader without moving its corner coordinates.
+      await toggle().click();
+      await expect(pinnedSidebar(page)).toHaveCount(0);
+      await expect(page.getByTestId("menu-button")).toHaveCount(1);
+      const collapsedBounds = await toggle().boundingBox();
+      expect(collapsedBounds).not.toBeNull();
+      expect(collapsedBounds!.x).toBe(expandedBounds!.x);
+      expect(collapsedBounds!.y).toBe(expandedBounds!.y);
+    } finally {
+      await workspace.cleanup();
+    }
+  });
+
   test("keeps the Explorer toggle pinned to the window's top-right corner", async ({ page }) => {
     const workspace = await seedWorkspace({ repoPrefix: "sidebar-explorer-toggle-pinned-" });
 

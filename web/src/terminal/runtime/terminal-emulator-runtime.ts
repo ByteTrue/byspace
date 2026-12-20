@@ -709,6 +709,7 @@ export class TerminalEmulatorRuntime {
         return true;
       }
 
+      const inputModeState = this.inputModeTracker.getState();
       if (
         !shouldInterceptDomTerminalKey({
           key: normalizedKey,
@@ -718,6 +719,9 @@ export class TerminalEmulatorRuntime {
           metaKey: event.metaKey,
           pendingModifiers: this.pendingModifiers,
           enhancedInputActive: this.inputModeTracker.supportsModifiedEnter(),
+          win32InputMode: inputModeState.win32InputMode,
+          kittyKeyboardFlags: inputModeState.kittyKeyboardFlags,
+          altGraph: event.getModifierState("AltGraph"),
           isAppleHandheld,
         })
       ) {

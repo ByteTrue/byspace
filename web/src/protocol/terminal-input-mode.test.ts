@@ -1,5 +1,24 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { TerminalInputModeTracker } from "./terminal-input-mode.js";
+
+interface InputModeFixtureCase {
+  name: string;
+  chunks: string[];
+  expectedPreamble: string;
+}
+
+const SHARED_INPUT_MODE_FIXTURES: InputModeFixtureCase[] = JSON.parse(
+  readFileSync(
+    path.resolve(
+      path.dirname(fileURLToPath(import.meta.url)),
+      "../../../internal/terminal/testdata/input-mode-cases.json",
+    ),
+    "utf8",
+  ),
+);
 
 describe("TerminalInputModeTracker", () => {
   it("activates from a pushed Kitty keyboard mode and builds a replay preamble", () => {
@@ -125,4 +144,15 @@ describe("TerminalInputModeTracker", () => {
 
     expect(tracker.supportsModifiedEnter()).toBe(false);
   });
+
+  it.each(SHARED_INPUT_MODE_FIXTURES)(
+    "matches Go VTGrid fixture: $name",
+    ({ chunks, expectedPreamble }) => {
+      const tracker = new TerminalInputModeTracker();
+      for (const chunk of chunks) {
+        tracker.feed(chunk);
+      }
+      expect(tracker.getPreamble()).toBe(expectedPreamble);
+    },
+  );
 });

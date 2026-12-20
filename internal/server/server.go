@@ -1322,9 +1322,10 @@ func (s *Server) ensureTerminalSlot(slot uint8, sink frameSink) *terminal.Sessio
 
 	cwd, _ := os.Getwd()
 	created, err := terminal.StartSession(terminal.StartOptions{
-		ID:   fmt.Sprintf("term_%d", slot),
-		Name: fmt.Sprintf("Terminal %d", slot+1),
-		Cwd:  cwd,
+		ID:      fmt.Sprintf("term_%d", slot),
+		Name:    fmt.Sprintf("Terminal %d", slot+1),
+		Cwd:     cwd,
+		Command: s.resolveTerminalCommand(""),
 	})
 	if err != nil {
 		return nil
@@ -1807,14 +1808,7 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 	case "terminal.shell.detect.request":
 		// Discover every usable shell, not just $SHELL: the picker exists so a user can switch,
 		// and returning one entry made it look like only one shell was installed.
-		configured := ""
-		if cfg := s.store.LoadDaemonConfig(); cfg != nil {
-			if daemon, ok := cfg["daemon"].(map[string]any); ok {
-				if v, ok := daemon["terminalDefaultShell"].(string); ok {
-					configured = strings.TrimSpace(v)
-				}
-			}
-		}
+		configured := s.configuredTerminalDefaultShell()
 		detected := terminal.DetectInstalledShells()
 		shellList := make([]map[string]any, 0, len(detected))
 		for _, sh := range detected {
@@ -1828,7 +1822,7 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		shellDetectPayload := map[string]any{
 			"requestId":       base.RequestID,
 			"shells":          shellList,
-			"resolvedDefault": terminal.ResolveDefaultShell(configured),
+			"resolvedDefault": terminal.ResolveDefaultShell(""),
 			"error":           nil,
 		}
 		// `configured` is the explicit daemon.terminalDefaultShell; absent in auto mode.
@@ -5736,16 +5730,14 @@ func resolveAllowedHostnames(st *store.Store) []string {
 		}
 	}
 	if cfg := st.LoadDaemonConfig(); cfg != nil {
-		if daemon, ok := cfg["daemon"].(map[string]any); ok {
-			if list, ok := daemon["hostnames"].([]any); ok {
-				out := make([]string, 0, len(list))
-				for _, item := range list {
-					if s, ok := item.(string); ok && strings.TrimSpace(s) != "" {
-						out = append(out, strings.TrimSpace(s))
-					}
+		if list, ok := cfg["hostnames"].([]any); ok {
+			out := make([]string, 0, len(list))
+			for _, item := range list {
+				if s, ok := item.(string); ok && strings.TrimSpace(s) != "" {
+					out = append(out, strings.TrimSpace(s))
 				}
-				return out
 			}
+			return out
 		}
 	}
 	return nil
