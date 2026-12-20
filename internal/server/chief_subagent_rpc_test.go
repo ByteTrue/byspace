@@ -36,9 +36,21 @@ func (r subagentRequest) hasTool(name string) bool {
 	return false
 }
 
-func chiefSubagentFixture(t *testing.T, extension, crash bool) (*Server, func() subagentRequest) {
+func chiefSubagentFixture(t *testing.T, extension, crash bool, maxTurns int) (*Server, func() subagentRequest) {
 	t.Helper()
 	srv, next := chiefPiToolFixture(t, extension, crash)
+	if maxTurns > 0 {
+		// Configure the turn limit via role frontmatter so this fixture stays compatible with
+		// subagent versions that reject per-call budget parameters.
+		agentsDir := filepath.Join(os.Getenv("PI_CODING_AGENT_DIR"), "agents")
+		if err := os.MkdirAll(agentsDir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		role := fmt.Sprintf("---\nmaxTurns: %d\n---\n", maxTurns)
+		if err := os.WriteFile(filepath.Join(agentsDir, "explore.md"), []byte(role), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	sendSubagentPrompt(t, srv, subagentTask)
 	return srv, next
 }
@@ -144,7 +156,7 @@ func chiefPiToolFixture(t *testing.T, extension, crash bool) (*Server, func() su
 // BYSPACE_TEST_SUBAGENT (pi-extensions-collection ebaa2c37 subagent/subagent.ts).
 // Only the model is scripted. No BySpace-managed subagent or finish prompt participates.
 func TestChiefPiSubagentCore(t *testing.T) {
-	_, next := chiefSubagentFixture(t, false, false)
+	_, next := chiefSubagentFixture(t, false, false, 0)
 	req := next()
 	req.answer <- map[string]any{"content": "Parent ready."}
 	if !req.hasTool("read") || req.hasTool("subagent") || !strings.Contains(req.last(), subagentTask) {
@@ -170,12 +182,16 @@ func TestChiefPiSubagentExtension(t *testing.T) {
 		{"late", "completed", "completed", "Facts collected: 42."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			srv, next := chiefSubagentFixture(t, true, tc.name == "crash")
+			maxTurns := 0
+			if tc.name == "maxTurns" {
+				maxTurns = 1
+			}
+			srv, next := chiefSubagentFixture(t, true, tc.name == "crash", maxTurns)
 			parent := next()
 			if !parent.hasTool("subagent") || !strings.Contains(parent.last(), subagentTask) {
 				t.Fatal("missing delegation tool or parent prompt")
 			}
-			parent.tool("subagent", `{"agent":"explore","description":"Collect test facts","task":"Collect facts","maxTurns":1}`)
+			parent.tool("subagent", `{"agent":"explore","description":"Collect test facts","task":"Collect facts"}`)
 			launch, child := next(), next()
 			if !launch.hasTool("subagent") {
 				child, launch = launch, child
