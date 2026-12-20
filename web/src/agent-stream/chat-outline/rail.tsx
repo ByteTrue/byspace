@@ -9,6 +9,7 @@ import {
   type PointerEvent,
 } from "react";
 import { OutlineListPopover } from "@/agent-stream/chat-outline/outline-list";
+import { createChatOutlineHoverIntent } from "@/agent-stream/chat-outline/hover-intent";
 import {
   promptTickMagnification,
   type ActivePromptSource,
@@ -151,8 +152,18 @@ export const ChatOutlineRail = memo(function ChatOutlineRail({
   const measureRef = useRef<HTMLDivElement | null>(null);
   const railRef = useRef<HTMLDivElement | null>(null);
   const closeTimer = useRef<number | null>(null);
-  const shortHoverTimer = useRef<number | null>(null);
   const isLong = prompts.length > MAX_TICKS;
+
+  const shortHoverIntent = useMemo(
+    () =>
+      createChatOutlineHoverIntent({
+        activate: setHoveredIndex,
+        schedule: (callback, delayMs) => window.setTimeout(callback, delayMs),
+        cancel: (timerId) => window.clearTimeout(timerId),
+      }),
+    [],
+  );
+  useEffect(() => () => shortHoverIntent.dispose(), [shortHoverIntent]);
 
   useEffect(() => {
     const node = measureRef.current;
@@ -178,13 +189,7 @@ export const ChatOutlineRail = memo(function ChatOutlineRail({
     clearCloseTimer();
     closeTimer.current = window.setTimeout(dismissList, LIST_CLOSE_GRACE_MS);
   }, [clearCloseTimer, dismissList]);
-  useEffect(
-    () => () => {
-      clearCloseTimer();
-      if (shortHoverTimer.current !== null) window.clearTimeout(shortHoverTimer.current);
-    },
-    [clearCloseTimer],
-  );
+  useEffect(() => () => clearCloseTimer(), [clearCloseTimer]);
 
   const handleRailPointerMove = useCallback(
     (event: PointerEvent<HTMLDivElement>) => {
@@ -199,28 +204,21 @@ export const ChatOutlineRail = memo(function ChatOutlineRail({
     },
     [clearCloseTimer, isLong],
   );
-  const handleShortHover = useCallback((index: number) => {
-    if (shortHoverTimer.current !== null) window.clearTimeout(shortHoverTimer.current);
-    shortHoverTimer.current = window.setTimeout(() => {
-      shortHoverTimer.current = null;
-      setHoveredIndex(index);
-    }, 120);
-  }, []);
-  const handleShortLeave = useCallback(() => {
-    if (shortHoverTimer.current !== null) window.clearTimeout(shortHoverTimer.current);
-    shortHoverTimer.current = null;
-    setHoveredIndex(null);
-  }, []);
-  const handleShortPointerMove = useCallback(
-    (event: PointerEvent<HTMLDivElement>) => {
-      if (event.pointerType === "touch") return;
-      const rect = event.currentTarget.getBoundingClientRect();
-      const ratio = (event.clientY - rect.top) / rect.height;
-      const index = Math.max(0, Math.min(prompts.length - 1, Math.floor(ratio * prompts.length)));
-      handleShortHover(index);
-    },
-    [handleShortHover, prompts.length],
+  const handleShortHover = useCallback(
+    (index: number) => shortHoverIntent.pointAt(index),
+    [shortHoverIntent],
   );
+  const handleShortPointerEnter = useCallback(
+    (event: PointerEvent<HTMLDivElement>) =>
+      shortHoverIntent.enter({ x: event.clientX, y: event.clientY }),
+    [shortHoverIntent],
+  );
+  const handleShortPointerMove = useCallback(
+    (event: PointerEvent<HTMLDivElement>) =>
+      shortHoverIntent.move({ x: event.clientX, y: event.clientY }),
+    [shortHoverIntent],
+  );
+  const handleShortLeave = useCallback(() => shortHoverIntent.leave(), [shortHoverIntent]);
   const handleLongHover = useCallback(
     (index: number) => {
       if (!isLong) return;
@@ -305,7 +303,7 @@ export const ChatOutlineRail = memo(function ChatOutlineRail({
           )}
           style={isLong ? CAPPED_RAIL_STYLE : RAIL_STYLE}
           onPointerMove={isLong ? handleRailPointerMove : handleShortPointerMove}
-          onPointerEnter={isLong ? handleRailPointerMove : undefined}
+          onPointerEnter={isLong ? handleRailPointerMove : handleShortPointerEnter}
           onPointerLeave={isLong ? scheduleClose : handleShortLeave}
         >
           {tickModels.map((tick) => (
