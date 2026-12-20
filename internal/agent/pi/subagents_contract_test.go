@@ -178,9 +178,9 @@ export default function (pi) {
 	if firstID == "" || first["status"] != "running" || first["asyncDir"] == "" || first["runId"] != firstID {
 		t.Fatalf("launch details: %+v", first)
 	}
-	toolResult("subagent", "call-1", map[string]any{"agent": "explore", "task": "Read"}, first)
+	toolResult("subagent", "call-1", map[string]any{"agent": "explore", "task": "Read", "description": "Read fixture"}, first)
 	sub, ok := s.GetSubagent("", firstID)
-	if !ok || sub.Status != "running" || sub.SessionID == "" || sub.SessionID != first["sessionId"] || sub.Title == nil || *sub.Title != "explore" || sub.Description == nil || *sub.Description != "Read" {
+	if !ok || sub.Status != "running" || sub.SessionID == "" || sub.SessionID != first["sessionId"] || sub.Title == nil || *sub.Title != "explore" || sub.Description == nil || *sub.Description != "Read fixture" {
 		t.Fatalf("launch row: %+v, found=%t", sub, ok)
 	}
 
