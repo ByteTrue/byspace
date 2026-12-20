@@ -116,6 +116,13 @@ func (s *Session) handleCommandResultNotification(text string) {
 // which tree entry), and per-message acknowledgements. Only the first two matter to the daemon.
 func (s *Session) handleExtensionNotification(message string) {
 	trimmed := strings.TrimSpace(message)
+	if strings.HasPrefix(trimmed, ProviderTurnStartMarker) {
+		token := strings.TrimSpace(strings.TrimPrefix(trimmed, ProviderTurnStartMarker))
+		if token != "" {
+			s.providerTurnStartToken = token
+		}
+		return
+	}
 	if strings.HasPrefix(trimmed, CommandResultMarker) {
 		s.handleCommandResultNotification(trimmed)
 		return

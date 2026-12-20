@@ -8,6 +8,27 @@ import (
 	"testing"
 )
 
+func TestHistoryImportStripsDaemonCheckpointEnvelope(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "session.jsonl")
+	lines := []string{
+		`{"type":"session","id":"s1","timestamp":1700000000000}`,
+		`{"type":"message","timestamp":1700000001000,"message":{"role":"user","content":[{"type":"text","text":"<byspace-system>\n[BySpace archived Chief checkpoint context]\n\nCheckpoint 1 (archived 2026-01-02 03:04):\nremember this\n</byspace-system>"}]}}`,
+		`{"type":"message","timestamp":1700000002000,"message":{"role":"assistant","content":[{"type":"text","text":"acknowledged"}]}}`,
+	}
+	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := LoadTimelineFromJSONL(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if entry.Item.Type == "user_message" && strings.Contains(entry.Item.Text, "remember this") {
+			t.Fatalf("checkpoint context appeared as a user message: %+v", entry)
+		}
+	}
+}
+
 // `!command` typed by the user in the terminal is recorded by pi as its own message role.
 // Without handling it the command and its output vanish from an imported session, and the
 // transcript jumps from the prompt to a reply with no visible cause.

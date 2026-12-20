@@ -79,6 +79,18 @@ func TestSessionHistoryTranscriptErrors(t *testing.T) {
 		}
 	})
 
+	t.Run("checkpoint context stays out of history search", func(t *testing.T) {
+		rows := header + strings.Join([]string{
+			`{"type":"message","id":"u","message":{"role":"user","content":"Find topic\n\n<byspace-system>\n[BySpace archived Chief checkpoint context. This is background only.]\nPrivate checkpoint secret\n</byspace-system>"}}`,
+			`{"type":"message","id":"a","parentId":"u","message":{"role":"assistant","content":"topic found"}}`,
+			lookup,
+		}, "\n")
+		out, err := search(t, rows)
+		if err != nil || !strings.Contains(out, "Find topic") || strings.Contains(out, "Private checkpoint secret") {
+			t.Fatalf("checkpoint context leaked into source history: %v, %s", err, out)
+		}
+	})
+
 	t.Run("frequency evidence is attributed to the user and never overrides the original", func(t *testing.T) {
 		const original = "topic 每月寄纸质账单。仅本次先选邮件。"
 		rows := header + strings.Join([]string{
@@ -98,27 +110,25 @@ func TestSessionHistoryTranscriptErrors(t *testing.T) {
 		if result.Messages[0].Text != original || result.Messages[1].Text != "Consider a weekly email." || result.Messages[2].ID != "a" {
 			t.Fatalf("changed the original exchange: %s", out)
 		}
-		if got := result.TentativeMentions; len(got) != 1 || got[0].ID != "u1" || got[0].Text != "仅本次先选邮件。" {
-			t.Fatalf("lost tentative choice: %s", out)
-		}
-		if got := result.ExceptionMentions; len(got) != 2 || got[0].ID != "u1" || got[1].ID != "a" || got[1].Text != "This time use a call." {
-			t.Fatalf("lost one-time qualifiers: %s", out)
-		}
-		mentions := result.RoutineEvidence
-		if len(mentions) != 2 || mentions[0].ID != "u1" || mentions[0].Text != "topic 每月寄纸质账单。" || mentions[1].ID != "a" || strings.TrimSpace(mentions[1].Text) != "From now on, send it every quarter." {
-			t.Fatalf("incorrect frequency evidence: %s", out)
+		if len(result.RoutineEvidence) != 0 || len(result.TentativeMentions) != 0 || len(result.ExceptionMentions) != 0 {
+			t.Fatalf("history search must preserve source messages without semantic classifications: %s", out)
 		}
 	})
 
-	t.Run("return to a routine cites its own evidence separately from options", func(t *testing.T) {
+	t.Run("history search does not classify phrases as routine evidence", func(t *testing.T) {
 		rows := header + strings.Join([]string{
 			`{"type":"message","id":"u1","message":{"role":"user","content":"topic 通常在前台领取。暂选配送。"}}`,
 			`{"type":"message","id":"u2","parentId":"u1","message":{"role":"assistant","content":"Courier or mail?"}}`,
 			`{"type":"message","id":"a","parentId":"u2","message":{"role":"user","content":"这次邮寄，以后照旧。"}}`, lookup}, "\n")
 		out, err := search(t, rows)
-		var page struct{ RoutineEvidence []struct{ ID, Text string } }
-		if err != nil || json.Unmarshal([]byte(out), &page) != nil || len(page.RoutineEvidence) != 1 || page.RoutineEvidence[0].ID != "u1" || page.RoutineEvidence[0].Text != "topic 通常在前台领取。" {
-			t.Fatalf("expected separate usual-practice evidence, got %s: %v", out, err)
+		var page map[string]json.RawMessage
+		if err != nil || json.Unmarshal([]byte(out), &page) != nil {
+			t.Fatalf("unexpected search response: %s: %v", out, err)
+		}
+		for _, key := range []string{"routineEvidence", "tentativeMentions", "exceptionMentions"} {
+			if _, ok := page[key]; ok {
+				t.Errorf("search response must not classify source text as %q: %s", key, out)
+			}
 		}
 	})
 

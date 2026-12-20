@@ -92,11 +92,12 @@ type Options struct {
 type managedPi struct {
 	// recordMu guards record. Read it through recordSnapshot and write it through mutateRecord or
 	// replaceRecord; nothing else touches the field.
-	recordMu     sync.Mutex
-	permissionMu sync.Mutex // Serialize the pending check and response across clients.
-	record       store.AgentRecord
-	session      providers.ManagedSession
-	transition   atomic.Pointer[turnTransition]
+	recordMu        sync.Mutex
+	chiefDispatchMu sync.Mutex // orders daemon prompts and checkpoint delivery for this Chief session
+	permissionMu    sync.Mutex // Serialize the pending check and response across clients.
+	record          store.AgentRecord
+	session         providers.ManagedSession
+	transition      atomic.Pointer[turnTransition]
 	// usageMu guards usageStop. A turn can end from several goroutines at once — the provider's
 	// event stream reports process_exit while the prompt call returns its own error — and each of
 	// them stops the sampler, so an unguarded hand-off panics with "close of closed channel".
@@ -104,10 +105,12 @@ type managedPi struct {
 	// stopUsagePolling closes it. A test seeds the field directly to pin a running sampler.
 	usageMu sync.Mutex
 	// usageStop closes the in-flight usage sampler for this turn.
-	usageStop chan struct{}
-	turnSeq   int64
-	runtimeID string
-	turns     recentTurns
+	usageStop        chan struct{}
+	turnSeq          int64
+	chiefTurnSeq     int64 // provider-confirmed model starts, excluding local prompt admission
+	chiefTurnWaiters map[string]chan struct{}
+	runtimeID        string
+	turns            recentTurns
 	// admittedPrompts counts prompts the daemon has admitted and not yet handed off to the
 	// provider. While it is non-zero the runtime is not idle and must not be collected.
 	admittedPrompts int
@@ -2911,7 +2914,7 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 		// freshly created runtime alone.
 		promptErr := errIdleRestartCommitted
 		if s.holdPromptAdmission(mp) {
-			promptErr = mp.session.Prompt(ctx, createdText, createdImages)
+			promptErr = s.promptSession(ctx, mp, createdText, createdImages)
 			s.releasePromptAdmission(mp)
 		}
 		if promptErr != nil {
@@ -3159,7 +3162,7 @@ func (s *Server) handleSendAgentMessage(ctx context.Context, sink frameSink, raw
 	default:
 		change.prompting.Store(true)
 		previous, _ := mp.turns.lookup("")
-		promptErr = mp.session.Prompt(ctx, text, images)
+		promptErr = s.promptSession(ctx, mp, text, images)
 		if promptErr == nil {
 			mp.bindPrompt(previous.id, optimisticMessageID)
 		}
@@ -3743,8 +3746,6 @@ func (s *Server) chiefProtectedPaths(rec store.AgentRecord) []string {
 		chief.CursorPath(ws),
 		chief.DreamCursorPath(ws),
 		chief.ArchivePositionPath(ws),
-		filepath.Join(ws, "memory", "handoffs.jsonl"),
-		filepath.Join(ws, "memory", "handoffs", rec.ID+".md"),
 	}
 }
 
@@ -3842,22 +3843,6 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 	if err != nil {
 		return nil, err
 	}
-	if sessionPath == "" && s.chief != nil {
-		if handoffContext := s.chief.handoffContextForRecord(rec); handoffContext != "" {
-			if !providers.HandoffCapabilitiesFor(sess).SeedContext {
-				_ = sess.Close()
-				return nil, fmt.Errorf("provider %q cannot seed the stored Chief handoff context", rec.Provider)
-			}
-			seedCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			seedErr := providers.SeedHandoffContext(seedCtx, sess, handoffContext)
-			cancel()
-			if seedErr != nil {
-				_ = sess.Close()
-				return nil, fmt.Errorf("seed Chief handoff context: %w", seedErr)
-			}
-		}
-	}
-
 	if sessionPath != "" && (rec.Provider == "pi" || rec.Provider == "") {
 		if restored, loadErr := pi.LoadTimelineFromJSONL(sessionPath); loadErr == nil && len(restored) > 0 {
 			sess.SeedTimeline(restored)
@@ -3913,6 +3898,10 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 
 		// Custom Pi providers also emit raw agent_end before the settled BySpace event.
 		_, isPi := sess.(*pi.Session)
+
+		// Provider-local prompt admission events update the UI, but do not prove that a model
+		// request started. Checkpoint delivery waits for each provider's execution signal instead.
+		s.observeChiefProviderTurnStart(mp, sess, evType, ev)
 
 		switch evType {
 		case "byspace_turn_started":
@@ -3976,6 +3965,13 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 		case "byspace_stream_timeline":
 			seq, _ := ev["seq"].(int)
 			turnID, _ := ev["turnId"].(string)
+			if item, ok := ev["item"].(sdk.TimelineItem); ok && item.Type == "user_message" {
+				item, visible := visibleUserTimelineItem(item)
+				if !visible {
+					break
+				}
+				ev["item"] = item
+			}
 			// The provider's echo of a submitted prompt is the row the daemon already wrote, so it is
 			// not a new transcript entry: node reconciles the echo onto the submitted row at ingestion
 			// and dispatches the row once. Broadcasting it again would render the same message twice

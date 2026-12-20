@@ -52,7 +52,7 @@ func TestStopWorkspaceSetupTerminatesRunAndPreventsLaterCommands(t *testing.T) {
 	var first, second string
 	if runtime.GOOS == "windows" {
 		quote := func(path string) string { return "'" + strings.ReplaceAll(path, "'", "''") + "'" }
-		first = fmt.Sprintf("$p = Start-Process powershell -WindowStyle Hidden -PassThru -ArgumentList '-NoProfile','-Command','Start-Sleep -Seconds 300'; Set-Content -LiteralPath %s -Value $p.Id; Start-Sleep -Seconds 300", quote(pidPath))
+		first = fmt.Sprintf("$p = Start-Process powershell -NoNewWindow -PassThru -ArgumentList '-NoProfile','-Command','Start-Sleep -Seconds 300'; Set-Content -LiteralPath %s -Value $p.Id; Start-Sleep -Seconds 300", quote(pidPath))
 		second = fmt.Sprintf("Set-Content -LiteralPath %s -Value ran", quote(secondPath))
 	} else {
 		first = fmt.Sprintf("sleep 300 & child=$!; echo \"$child\" > %q; wait \"$child\"", pidPath)

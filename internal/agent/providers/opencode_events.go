@@ -21,16 +21,21 @@ import (
 // abort can release a turn before its native execution ends, so its owner and
 // sequence must survive the next Prompt.
 type openCodeExecution struct {
-	lastSeq    float64
-	hasSeq     bool
-	owner      string
-	submitting bool
-	pending    *openCodeTerminal
-	submitted  chan struct{}
-	stopping   chan struct{}
-	verify     bool
-	baseline   int64
-	turnCtx    context.Context
+	lastSeq            float64
+	hasSeq             bool
+	owner              string
+	startedTurnID      string
+	promptDelivered    bool
+	promptDeliveredSeq int64
+	startedSeq         int64
+	startEmitted       bool
+	submitting         bool
+	pending            *openCodeTerminal
+	submitted          chan struct{}
+	stopping           chan struct{}
+	verify             bool
+	baseline           int64
+	turnCtx            context.Context
 }
 
 type openCodeTerminal struct {
@@ -56,6 +61,7 @@ func (s *OpenCodeSession) observeOpenCodeExecutionLocked(kind string, event, dat
 	}
 	if kind == "session.execution.started" {
 		x.owner = s.activeTurnID
+		x.startedTurnID = s.activeTurnID
 		x.pending = nil
 		return nil
 	}
@@ -82,6 +88,28 @@ func (s *OpenCodeSession) observeOpenCodeExecutionLocked(kind string, event, dat
 	return terminal
 }
 
+func openCodeEventSequence(event map[string]any) int64 {
+	durable, _ := event["durable"].(map[string]any)
+	switch value := durable["seq"].(type) {
+	case float64:
+		return int64(value)
+	case int:
+		return int64(value)
+	case int64:
+		return value
+	default:
+		return 0
+	}
+}
+
+func openCodeProviderTurnStartedEvent(token string) map[string]any {
+	event := map[string]any{"type": "byspace_provider_turn_started"}
+	if token != "" {
+		event["requestToken"] = token
+	}
+	return event
+}
+
 func (s *OpenCodeSession) acceptOpenCodePrompt(turnID string) {
 	s.mu.Lock()
 	if s.activeTurnID != turnID {
@@ -93,7 +121,16 @@ func (s *OpenCodeSession) acceptOpenCodePrompt(turnID string) {
 	x.endAdmission()
 	verify := x.verify
 	ctx := x.turnCtx
+	var subs []func(map[string]any)
+	if x.startedTurnID == turnID && x.promptDelivered && x.startedSeq > x.promptDeliveredSeq && !x.startEmitted && s.activeRequestToken != "" {
+		x.startEmitted = true
+		subs = s.copyOpenCodeSubscribersLocked()
+	}
+	token := s.activeRequestToken
 	s.mu.Unlock()
+	for _, fn := range subs {
+		fn(openCodeProviderTurnStartedEvent(token))
+	}
 	if verify {
 		s.reconcileReplacement(ctx, turnID, terminal)
 		for {
@@ -240,6 +277,28 @@ func (s *OpenCodeSession) handleOpenCodeEvent(envelope map[string]any) {
 		}
 	case "session.usage.updated", "session.step.ended":
 		s.applyOpenCodeStepUsageLocked(properties)
+	case "session.inbox.delivered":
+		inboxID := openCodeString(properties["inboxID"])
+		var startSubs []func(map[string]any)
+		var startToken string
+		// Bind the confirmation to the native inbox entry and require execution to start
+		// after that durable delivery. Older session execution events cannot acknowledge a
+		// request that was queued behind them.
+		durableSeq := openCodeEventSequence(event)
+		if inboxID != "" && inboxID == s.activePromptMessageID && durableSeq > 0 {
+			s.v2Execution.promptDelivered = true
+			s.v2Execution.promptDeliveredSeq = durableSeq
+			if s.activeTurnID != "" && s.v2Execution.startedTurnID == s.activeTurnID && s.v2Execution.startedSeq > durableSeq && !s.v2Execution.submitting && !s.v2Execution.startEmitted && s.activeRequestToken != "" {
+				s.v2Execution.startEmitted = true
+				startSubs = s.copyOpenCodeSubscribersLocked()
+				startToken = s.activeRequestToken
+			}
+		}
+		s.mu.Unlock()
+		for _, fn := range startSubs {
+			fn(openCodeProviderTurnStartedEvent(startToken))
+		}
+		return
 	case "message.updated":
 		info, _ := properties["info"].(map[string]any)
 		if openCodeString(info["sessionID"]) != sid {
@@ -356,9 +415,22 @@ func (s *OpenCodeSession) handleOpenCodeEvent(envelope map[string]any) {
 	case "session.execution.started", "session.execution.succeeded", "session.execution.interrupted", "session.execution.failed":
 		turnID := s.activeTurnID
 		terminal := s.observeOpenCodeExecutionLocked(typeName, event, properties)
+		if typeName == "session.execution.started" {
+			s.v2Execution.startedSeq = openCodeEventSequence(event)
+		}
+		confirmedStart := typeName == "session.execution.started" && s.v2Execution.startedTurnID == turnID && turnID != "" && s.v2Execution.promptDelivered && s.v2Execution.startedSeq > s.v2Execution.promptDeliveredSeq && !s.v2Execution.submitting && !s.v2Execution.startEmitted && s.activeRequestToken != ""
+		var startSubs []func(map[string]any)
+		if confirmedStart {
+			s.v2Execution.startEmitted = true
+			startSubs = s.copyOpenCodeSubscribersLocked()
+		}
+		token := s.activeRequestToken
 		verify := s.v2Execution.verify && s.v2Execution.turnCtx != nil
 		ctx := s.v2Execution.turnCtx
 		s.mu.Unlock()
+		for _, fn := range startSubs {
+			fn(openCodeProviderTurnStartedEvent(token))
+		}
 		if verify && terminal != nil {
 			s.reconcileReplacement(ctx, turnID, terminal)
 			return
@@ -528,7 +600,7 @@ func publishOpenCodeTimeline(subs []func(map[string]any), seq int, turnID string
 	}
 }
 
-func (s *OpenCodeSession) dispatchOpenCodePrompt(ctx context.Context, message string, images []sdk.ImageContent, outputSchema map[string]any, delivery string) error {
+func (s *OpenCodeSession) dispatchOpenCodePrompt(ctx context.Context, message string, images []sdk.ImageContent, outputSchema map[string]any, delivery string, requestMessageID ...string) error {
 	s.mu.Lock()
 	sid, cwd := s.sessionID, s.cwd
 	model, provider, mode, variant, system := s.model, s.modelProvider, s.modeID, s.thinking, s.systemPrompt
@@ -541,6 +613,9 @@ func (s *OpenCodeSession) dispatchOpenCodePrompt(ctx context.Context, message st
 	endpoint := ""
 	if s.version == 2 {
 		body["text"] = message
+		if len(requestMessageID) > 0 && requestMessageID[0] != "" {
+			body["id"] = requestMessageID[0]
+		}
 		if delivery == "" {
 			delivery = "queue"
 		}

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -383,8 +382,6 @@ func TestChiefSessionLaunchProtectsTheJournalFiles(t *testing.T) {
 	ws := bridge.workspaceDir()
 	want := []string{
 		chief.JournalPath(ws), chief.CursorPath(ws), chief.DreamCursorPath(ws), chief.ArchivePositionPath(ws),
-		filepath.Join(ws, "memory", "handoffs.jsonl"),
-		filepath.Join(ws, "memory", "handoffs", side.ID+".md"),
 	}
 	if got := captured[len(captured)-1].ProtectedPaths; !slices.Equal(got, want) {
 		t.Fatalf("protected paths = %#v, want %#v", got, want)

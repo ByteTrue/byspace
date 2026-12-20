@@ -18,6 +18,7 @@ import (
 const (
 	EntryCaptureMarker       = "BYSPACE_ENTRY_CAPTURE"
 	SubmittedUserEntryMarker = "BYSPACE_SUBMITTED_USER_ENTRY"
+	ProviderTurnStartMarker  = "BYSPACE_PROVIDER_TURN_STARTED"
 	CommandResultMarker      = "BYSPACE_COMMAND_RESULT"
 
 	// TreeExtensionCommand is the slash command whose payload asks pi to navigate its
@@ -70,6 +71,23 @@ function toCapturedUserEntry(entry) {
   };
 }
 
+function splitCheckpointPrompt(text) {
+  const match = text.match(/\n\n(<byspace-system>\n\[BySpace archived Chief checkpoint context\.[\s\S]*\n<\/byspace-system>)$/);
+  if (!match || match.index === undefined) return undefined;
+  const context = match[1].replace(/\nBYSPACE_CHECKPOINT_REQUEST_TOKEN:[^\s]+/, "");
+  return { visible: text.slice(0, match.index), context };
+}
+
+function emitProviderTurnStart(event, ctx) {
+  if (event.messageType !== "user" || typeof event.prompt !== "string") {
+    return;
+  }
+  const match = event.prompt.match(/BYSPACE_CHECKPOINT_REQUEST_TOKEN:([^\s]+)/);
+  if (match) {
+    ctx.ui.notify("BYSPACE_PROVIDER_TURN_STARTED " + match[1], "info");
+  }
+}
+
 function emitEntryCapture(ctx, reason, requestId) {
   ctx.ui.notify(
     "BYSPACE_ENTRY_CAPTURE " + JSON.stringify({ reason, requestId, entries: getCapturedUserEntries(ctx) }),
@@ -87,6 +105,40 @@ function emitCommandResult(ctx, requestId, result) {
 export default function byspaceIntegration(pi) {
   const submittedUserMessages = [];
 
+  pi.on("before_agent_start", emitProviderTurnStart);
+  pi.on("context_with_system", async (event) => {
+    const messages = event.messages.map((message) => ({ ...message }));
+    let newestCheckpoint;
+    let hasPriorConversation = false;
+    for (let index = 0; index < messages.length; index += 1) {
+      const message = messages[index];
+      if (message.role !== "user") {
+        if (message.role === "assistant" || message.role === "toolResult") hasPriorConversation = true;
+        continue;
+      }
+      const text = readTextContent(message.content);
+      const checkpoint = splitCheckpointPrompt(text);
+      if (!checkpoint) {
+        if (text.trim()) hasPriorConversation = true;
+        continue;
+      }
+      newestCheckpoint = checkpoint;
+      messages[index] = { ...message, content: [{ type: "text", text: checkpoint.visible }] };
+    }
+    if (!newestCheckpoint) return;
+    const systemIndex = messages.findIndex((message) => message.role === "system");
+    if (!hasPriorConversation && systemIndex >= 0) {
+      const system = messages[systemIndex];
+      const content = Array.isArray(system.content)
+        ? system.content
+        : [{ type: "text", text: typeof system.content === "string" ? system.content : "" }];
+      messages[systemIndex] = {
+        ...system,
+        content: [...content, { type: "text", text: "\\n\\n" + newestCheckpoint.context }],
+      };
+    }
+    return { messages };
+  });
   function emitSubmittedUserEntries(ctx) {
     const entries = ctx.sessionManager.getEntries();
     for (let index = 0; index < submittedUserMessages.length; index += 1) {
@@ -526,24 +578,24 @@ func WriteIntegrationExtension(opts ExtensionOptions) (string, func(), error) {
 	}
 
 	source := piIntegrationExtension
+	insertGuardAfterProviderStart := func(guard string) {
+		source = strings.Replace(source,
+			`  pi.on("before_agent_start", emitProviderTurnStart);`,
+			`  pi.on("before_agent_start", emitProviderTurnStart);
+`+guard, 1)
+	}
 	switch {
 	case opts.ToolPolicy != nil:
 		guard, err := piToolPolicyGuard(*opts.ToolPolicy)
 		if err != nil {
 			return "", nil, err
 		}
-		source = strings.Replace(source,
-			"export default function byspaceIntegration(pi) {",
-			"export default function byspaceIntegration(pi) {\n"+guard, 1)
+		insertGuardAfterProviderStart(guard)
 	case opts.DisableTools:
-		source = strings.Replace(source,
-			"export default function byspaceIntegration(pi) {",
-			"export default function byspaceIntegration(pi) {\n"+piToolGuard, 1)
+		insertGuardAfterProviderStart(piToolGuard)
 	default:
 		if guard := piProtectedPathGuard(opts.ProtectedPaths); guard != "" {
-			source = strings.Replace(source,
-				"export default function byspaceIntegration(pi) {",
-				"export default function byspaceIntegration(pi) {\n"+guard, 1)
+			insertGuardAfterProviderStart(guard)
 		}
 	}
 	if len(opts.MCPServers) > 0 {

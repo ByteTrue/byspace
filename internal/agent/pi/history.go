@@ -430,14 +430,15 @@ func LoadTimelineFromJSONL(filePath string) ([]TimelineEntry, error) {
 				// to the provider but not something the human said; showing them as user
 				// bubbles makes the transcript lie about who asked.
 				reviewTurn = sdk.IsReviewPrompt(txt)
-				if sdk.IsSystemInjectedEnvelope(txt) {
+				visibleText, injected := sdk.StripSystemInjectedEnvelopeSuffix(txt)
+				if injected && visibleText == "" {
 					break
 				}
 				turnCounter++
 				currentTurnID = fmt.Sprintf("turn_%d", turnCounter)
 				appendEntry(ts, TimelineItem{
 					Type:      "user_message",
-					Text:      txt,
+					Text:      visibleText,
 					MessageID: rowID,
 				})
 			}

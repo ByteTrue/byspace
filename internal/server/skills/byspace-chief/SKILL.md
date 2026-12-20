@@ -19,7 +19,7 @@ Chief is the personal assistant in the BySpace app. Telegram is optional. Use `b
 
 ## Delegated work
 
-Use `byspace chief inbox --json` for pending changes. For a batch in `review`, check the original Agent and Chief timelines and delivery receipts. Leave uncertain actions open. After reconciliation, `byspace chief inbox ack <batch-id>` closes just that batch without replaying it.
+Use `byspace chief inbox --json` for pending changes. For a batch in `review`, read the original brief and source conversation, then compare them with the Worker report, current Agent state and delivery receipt. Follow the user's latest instructions. Relay unresolved decisions without deciding for them. Send a repair request only when the Worker is idle and authorized work is missing or unverified; preserve answered decisions and refusals. Use `INBOX_OK` for routine progress or results already delivered. Acknowledge an interrupted batch only after reconciling its actions and delivery. Leave uncertain outcomes open. After reconciliation, `byspace chief inbox ack <batch-id>` closes just that batch without replaying it.
 
 When cleaning up merged parallel worktrees, archive their BySpace workspaces first with `byspace worktree archive <branch-or-name> --cwd <repo>` (or `byspace workspace archive <id>` for a stale record), then delete the branch if the user asked. Do not run raw `git worktree remove` on BySpace-owned worktrees first; Workers keep the directory locked on Windows. If a BySpace CLI command fails, report its error rather than reading BySpace source or OS process tables unless the user asks for that diagnosis.
 

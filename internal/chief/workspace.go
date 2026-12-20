@@ -121,14 +121,16 @@ var previousBundles = map[string][]string{
 		"cf6a3abb96c1ebd226ef18b814c538bfd10265248cf6db71336a51ec68e81991", // 66743a62
 		"3180bb869d2ba3a43e5cd96521eb1aa5e92a56485de562a43299d1ec99facd8c", // 90ed5513
 	},
-	".agents/skills/session-history/history.mjs": {"f2f00022fd9032a8df770b07f80fded8d566183372e1a5b330aed62bf3d65e01"}, // 861bf53d
+	".agents/skills/session-history/history.mjs": {"f2f00022fd9032a8df770b07f80fded8d566183372e1a5b330aed62bf3d65e01", "ef3a4240b60af329e68e3ec7434799a42c4edbe895e5c6753a7a5a0b68c4e250"}, // 861bf53d, ee809d42
 	".agents/skills/session-history/SKILL.md": {
 		"4764afde39297ca4b1141bb45ac7c5b4bd8d218134c3e2470468235a9182c592", // 3ae4b486
 		"24d6dedbce7bb6de32fa7a27b186cccfc2672c5e20249fff318dce0ab132f2ae", // bc346e70
 		"e28c4c515f0638c683e48bfc0b608ac8db1ce153f71ec402e0ea414cc1f706d1", // 679c75ff
 		"bb8192c81c28f20e1aac13d3eea0e4cdcd13251d3effee0d484d58c3f71d9456", // 861bf53d
 		"2b23a689edcf63e4f167d8b105321f54def20aa6d113206dc6f41b0b786f7455", // 2f10bd79
+		"e9eb7382d3a8078c09298cc1ad29ffc358fd91f904ce507074885b18cf42540d", // ee809d42
 	},
+	".agents/skills/weekly-review/SKILL.md": {"da3a120a2b1725d805e85e382e1831f32ae3fbc021580b65ad70f5855a84bf65"},
 	legacyDelegation: {
 		"01568ce0fadde41e5f84ff25322c9ec4210eece04148ffcbc0f6bd59082b3896", // 551c3124
 		"6c9b65e5a4f6e7d3224da3d9cb9f974242814400e2f2b5d4c1c1ac9f912adfc6", // 6e06b769

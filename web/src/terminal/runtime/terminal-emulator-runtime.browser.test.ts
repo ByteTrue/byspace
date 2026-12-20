@@ -275,13 +275,26 @@ function dispatchTerminalTouch(input: {
 }
 
 function setNavigatorPlatform(platform: string): () => void {
-  const descriptor = Object.getOwnPropertyDescriptor(navigator, "platform");
+  const platformDescriptor = Object.getOwnPropertyDescriptor(navigator, "platform");
+  const userAgentDescriptor = Object.getOwnPropertyDescriptor(navigator, "userAgent");
+  let userAgent = "Mozilla/5.0 (X11; Linux x86_64)";
+  if (/^Win/i.test(platform)) {
+    userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64)";
+  } else if (/^Mac/i.test(platform)) {
+    userAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)";
+  }
   Object.defineProperty(navigator, "platform", { configurable: true, value: platform });
+  Object.defineProperty(navigator, "userAgent", { configurable: true, value: userAgent });
   return () => {
-    if (descriptor) {
-      Object.defineProperty(navigator, "platform", descriptor);
+    if (platformDescriptor) {
+      Object.defineProperty(navigator, "platform", platformDescriptor);
     } else {
       Reflect.deleteProperty(navigator, "platform");
+    }
+    if (userAgentDescriptor) {
+      Object.defineProperty(navigator, "userAgent", userAgentDescriptor);
+    } else {
+      Reflect.deleteProperty(navigator, "userAgent");
     }
   };
 }

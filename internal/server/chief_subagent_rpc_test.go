@@ -201,14 +201,34 @@ func TestChiefPiSubagentExtension(t *testing.T) {
 			if err = mp.session.WaitForFinish(ctx); err != nil {
 				t.Fatal(err)
 			}
+			explicitRecover := func() {
+				resumed := next()
+				if !resumed.hasTool("subagent_steer") {
+					t.Fatalf("restart request did not expose explicit subagent recovery: %s", resumed.last())
+				}
+				resumed.tool("subagent_steer", fmt.Sprintf(`{"id":%q,"message":"Continue remaining work"}`, ids[0]))
+				followup := next()
+				if strings.Contains(followup.last(), subagentTask) {
+					followup.answer <- map[string]any{"content": "Facts collected after explicit recovery."}
+					followup = next()
+				}
+				followup.answer <- map[string]any{"content": "Parent saw explicit recovery."}
+			}
 			switch tc.name {
-			case "restart", "crash":
-				if tc.name == "crash" {
-					p := &fakeChiefCommandPlatform{}
-					srv.chief.handleTelegramPrompt(p, &chief.TelegramMessage{SessionKey: "telegram:1", Content: "/fixture_crash"})
-					if err = mp.session.WaitForFinish(ctx); err == nil || ctx.Err() != nil {
-						t.Fatalf("expected Pi exit, got %v", err)
-					}
+			case "restart":
+				if err = srv.Close(); err != nil {
+					t.Fatal(err)
+				}
+				srv = newTestServer(t, srv.homeDir)
+				srv.chief.Start()
+				sendSubagentPrompt(t, srv, "Check progress")
+				explicitRecover()
+				return
+			case "crash":
+				p := &fakeChiefCommandPlatform{}
+				srv.chief.handleTelegramPrompt(p, &chief.TelegramMessage{SessionKey: "telegram:1", Content: "/fixture_crash"})
+				if err = mp.session.WaitForFinish(ctx); err == nil || ctx.Err() != nil {
+					t.Fatalf("expected Pi exit, got %v", err)
 				}
 				if err = srv.Close(); err != nil {
 					t.Fatal(err)
@@ -216,6 +236,8 @@ func TestChiefPiSubagentExtension(t *testing.T) {
 				srv = newTestServer(t, srv.homeDir)
 				srv.chief.Start()
 				sendSubagentPrompt(t, srv, "Check progress")
+				explicitRecover()
+				return
 			case "maxTurns":
 				child.tool("read", `{"path":"fact.txt"}`)
 			case "done":
