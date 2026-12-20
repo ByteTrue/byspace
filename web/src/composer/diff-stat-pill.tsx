@@ -26,7 +26,7 @@ export function ComposerDiffStatPill({
       onClick={onPress}
       className="pointer-events-auto"
     >
-      <DiffStat additions={additions} deletions={deletions} />
+      <DiffStat additions={additions} deletions={deletions} className="font-medium tabular-nums" />
     </Button>
   );
 }
