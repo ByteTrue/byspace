@@ -41,8 +41,17 @@ retain scrollback.
   keeps streaming. Sinks that cannot report backpressure are treated as behind. Both constants
   live in `internal/server/ws_workspace.go`.
 - **Input-mode tracking runs in the daemon's VT grid.** `ReplayPreamble()` serializes the current
-  bracketed-paste, application-keys, mouse, alt-screen, and cursor state from `VTGrid`. The
-  client independently tracks modes from the byte stream for key dispatch.
+  bracketed-paste, application-keys, mouse, alt-screen, cursor, Kitty keyboard (`CSI >|=|< u`), and
+  Windows ConPTY `win32-input-mode` (`CSI ? 9001 h/l`) state from `VTGrid`. The client mirrors
+  those modes in `web/src/protocol/terminal-input-mode.ts` and encodes keys in
+  `web/src/protocol/terminal-key-input.ts`. Shared fixture cases in
+  `internal/terminal/testdata/input-mode-cases.json` keep the Go and TypeScript trackers aligned.
+- **Windows ConPTY `OpenConsole.exe` (`1.23`) stops flushing bare ESC once any Win32 input record
+  arrives.** Sending even one `CSI ... _` sequence (such as `Shift+Enter`) sets OpenConsole's
+  `_encounteredWin32InputModeSequence` flag for the session, swallowing bare `\x1b` and two-byte
+  `\x1b<char>` inputs. Keep `Escape` and plain `Alt+<single key>` on Win32 press/release records
+  whenever `?9001h` is active, and leave xterm's beta `vtExtensions.win32InputMode` off so Windows
+  IME composition and `Ctrl+V` paste stay intact.
 - **Client output writes are not serialized per frame.** Plain writes drain back-to-back into
   xterm; only barrier operations (`clear`, `snapshot`, writes carrying `suppressInput`) wait,
   behind a zero-length sentinel write. See `web/src/terminal/runtime/terminal-emulator-runtime.ts`.

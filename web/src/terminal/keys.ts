@@ -103,36 +103,55 @@ export function isAppleHandheldPlatform(input: AppleHandheldDetectionInput): boo
   return false;
 }
 
-export function shouldInterceptDomTerminalKey(args: {
+interface EnhancedModeKeyInput {
   key: string;
   ctrlKey: boolean;
   shiftKey: boolean;
   altKey: boolean;
   metaKey: boolean;
-  pendingModifiers: PendingTerminalModifiers;
   enhancedInputActive?: boolean;
+  win32InputMode?: boolean;
+  kittyKeyboardFlags?: number;
+  altGraph?: boolean;
+}
+
+interface DomTerminalKeyInterceptInput extends EnhancedModeKeyInput {
+  pendingModifiers: PendingTerminalModifiers;
   isAppleHandheld?: boolean;
-}): boolean {
+}
+
+function shouldInterceptEnhancedModeKey(args: EnhancedModeKeyInput): boolean {
+  if (args.key === "Enter") {
+    const hasModifier = args.shiftKey || args.ctrlKey || args.altKey || args.metaKey;
+    return Boolean(args.enhancedInputActive) && hasModifier;
+  }
+  // Once ConPTY has seen any win32-input-mode record, OpenConsole stops flushing bare ESC
+  // and two-byte ESC+<char> sequences. Kitty mode similarly expects CSI 27 u for Escape.
+  if (args.key === "Escape") {
+    return Boolean(args.win32InputMode) || (args.kittyKeyboardFlags ?? 0) > 0;
+  }
+  const isPlainAltChar =
+    args.key.length === 1 && args.altKey && !args.ctrlKey && !args.metaKey && !args.altGraph;
+  return Boolean(args.win32InputMode) && isPlainAltChar;
+}
+
+export function shouldInterceptDomTerminalKey(args: DomTerminalKeyInterceptInput): boolean {
   if (hasPendingTerminalModifiers(args.pendingModifiers)) {
     return true;
   }
-  if (args.key === "Enter" && (args.shiftKey || args.ctrlKey || args.altKey || args.metaKey)) {
-    return Boolean(args.enhancedInputActive);
+  if (shouldInterceptEnhancedModeKey(args)) {
+    return true;
   }
   // COMPAT(xterm-ipad-ctrl-c): WebKit sends keyCode=13 for hardware-kbd Ctrl+C on iPad, so
   // xterm.js emits \r instead of \x03. Upstream: xtermjs/xterm.js#5721, targeting xterm.js 7.0.0.
   // Drop this block and the isAppleHandheld plumbing once @xterm/xterm is bumped past it.
-  if (
-    args.isAppleHandheld &&
+  const isPlainCtrlC =
     args.ctrlKey &&
     !args.metaKey &&
     !args.altKey &&
     !args.shiftKey &&
-    (args.key === "c" || args.key === "C")
-  ) {
-    return true;
-  }
-  return false;
+    (args.key === "c" || args.key === "C");
+  return Boolean(args.isAppleHandheld) && isPlainCtrlC;
 }
 
 export function mergeTerminalModifiers(args: {

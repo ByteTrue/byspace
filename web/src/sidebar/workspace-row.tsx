@@ -27,7 +27,11 @@ import {
 import { WorkspaceRenameModal } from "@/workspace/workspace-rename-modal";
 import { useToast } from "@/contexts/toast-context";
 import { getForgePresentation, normalizeForge } from "@/git/forge";
-import { toWorktreeArchiveRisk } from "@/git/worktree-archive-warning";
+import {
+  toWorktreeArchiveRisk,
+  shouldWaitForWorktreeArchiveRisk,
+} from "@/git/worktree-archive-warning";
+import { useCheckoutStatusQuery } from "@/git/use-status-query";
 import type { HostBadgeModel } from "@/hosts/appearance";
 import { useAppSettings } from "@/hooks/use-settings";
 import { useShortcutKeys } from "@/hooks/use-shortcut-keys";
@@ -91,6 +95,7 @@ interface WorkspaceMenuActions {
   onSelect?: () => void;
   onArchive?: () => void;
   isArchiving: boolean;
+  isArchiveRiskLoading: boolean;
   archiveShortcutKeys: ShortcutKey[][] | null;
 }
 
@@ -133,6 +138,11 @@ function WorkspaceRenameBranchMenuItem({
 function WorkspaceMenuItems({ kit, actions }: { kit: MenuKit; actions: WorkspaceMenuActions }) {
   const { t } = useTranslation();
   const key = actions.workspace.workspaceKey;
+  let archiveActionLabel = t("sidebar.workspace.actions.archive");
+  if (actions.isArchiving) archiveActionLabel = t("sidebar.workspace.actions.archiving");
+  else if (actions.isArchiveRiskLoading) {
+    archiveActionLabel = t("sidebar.workspace.actions.checkingArchiveRisk");
+  }
   return (
     <>
       <kit.Item
@@ -202,14 +212,12 @@ function WorkspaceMenuItems({ kit, actions }: { kit: MenuKit; actions: Workspace
       {actions.onArchive ? (
         <kit.Item
           onSelect={actions.onArchive}
-          disabled={actions.isArchiving}
+          disabled={actions.isArchiving || actions.isArchiveRiskLoading}
           data-testid={`sidebar-workspace-menu-archive-${key}`}
         >
           {actions.isArchiving ? <Spinner /> : <Archive />}
-          {actions.isArchiving
-            ? t("sidebar.workspace.actions.archiving")
-            : t("sidebar.workspace.actions.archive")}
-          {actions.archiveShortcutKeys && !actions.isArchiving ? (
+          {archiveActionLabel}
+          {actions.archiveShortcutKeys && !actions.isArchiving && !actions.isArchiveRiskLoading ? (
             <span className="ml-auto">
               <Shortcut chord={actions.archiveShortcutKeys} />
             </span>
@@ -269,16 +277,32 @@ function errorMessage(error: unknown, fallback: string): string {
   return error instanceof Error ? error.message : fallback;
 }
 
-function useRowArchive(workspace: SidebarWorkspaceEntry, selected: boolean) {
+function useRowArchive(workspace: SidebarWorkspaceEntry, selected: boolean, riskMenuOpen: boolean) {
   const [isHiding, setIsHiding] = useState(false);
+  const { status, isFetching, isError } = useCheckoutStatusQuery({
+    serverId: workspace.serverId,
+    cwd: workspace.workspaceDirectory,
+    enabled: riskMenuOpen && workspace.workspaceKind === "worktree",
+  });
+  const isArchiveRiskLoading =
+    workspace.workspaceKind === "worktree" && shouldWaitForWorktreeArchiveRisk(isFetching);
   const isArchiving = workspace.archivingAt !== null || isHiding;
+  const archiveRisk = toWorktreeArchiveRisk({
+    archiveHasUncommittedChanges: isError
+      ? workspace.archiveHasUncommittedChanges
+      : (status?.isDirty ?? workspace.archiveHasUncommittedChanges),
+    archiveUnpushedCommitCount: isError
+      ? null
+      : (status?.aheadOfOrigin ?? workspace.archiveUnpushedCommitCount),
+    diffStat: workspace.diffStat,
+  });
   const archiveController = useWorkspaceArchive({
     serverId: workspace.serverId,
     workspaceId: workspace.workspaceId,
     workspaceKind: workspace.workspaceKind,
     path: workspace.workspaceDirectory,
     name: workspace.name,
-    ...toWorktreeArchiveRisk(workspace),
+    ...archiveRisk,
     onArchiveStarted: () =>
       redirectIfArchivingActiveWorkspace({
         serverId: workspace.serverId,
@@ -292,7 +316,7 @@ function useRowArchive(workspace: SidebarWorkspaceEntry, selected: boolean) {
   const archive = useCallback(() => {
     if (!isArchiving) archiveController.archive();
   }, [archiveController, isArchiving]);
-  return { archive, isArchiving };
+  return { archive, isArchiving, isArchiveRiskLoading };
 }
 
 /** Everything the kebab and right-click menus offer for a row. */
@@ -303,6 +327,7 @@ function useWorkspaceMenuActions({
   canPin,
   onToggleWorkspacePin,
   openRename,
+  archiveRiskMenuOpen,
 }: {
   workspace: SidebarWorkspaceEntry;
   selected: boolean;
@@ -310,11 +335,16 @@ function useWorkspaceMenuActions({
   canPin: boolean;
   onToggleWorkspacePin: ToggleSidebarWorkspacePin;
   openRename: () => void;
+  archiveRiskMenuOpen: boolean;
 }): WorkspaceMenuActions {
   const { t } = useTranslation();
   const toast = useToast();
   const isFixedActionRow = isHomeWorkspace(workspace);
-  const { archive, isArchiving } = useRowArchive(workspace, selected);
+  const { archive, isArchiving, isArchiveRiskLoading } = useRowArchive(
+    workspace,
+    selected,
+    archiveRiskMenuOpen,
+  );
   const archiveShortcutKeys = useShortcutKeys("archive-workspace");
   const clipboard = useWorkspaceClipboardActions();
   const { hasClearableAttention, canMarkUnread, clearAttention, markUnread } =
@@ -390,6 +420,7 @@ function useWorkspaceMenuActions({
       onSelect: editable && !isSelectionMode ? selectWorkspace : undefined,
       onArchive: editable ? archive : undefined,
       isArchiving,
+      isArchiveRiskLoading,
       archiveShortcutKeys: selected && editable ? archiveShortcutKeys : null,
     }),
     [
@@ -403,6 +434,7 @@ function useWorkspaceMenuActions({
       editable,
       hasClearableAttention,
       isArchiving,
+      isArchiveRiskLoading,
       isSelectionMode,
       markAsRead,
       markAsUnread,
@@ -468,32 +500,35 @@ function WorkspaceRowText({
     (sidebarWorkspaceTrailing === "timestamp" && workspace.statusEnteredAt !== null);
   return (
     // The meta line sits right under the title, as in the Expo app (no gap between the two).
-    <span className="flex min-w-0 flex-1 flex-col">
-      <span className="flex h-5 min-w-0 items-center gap-2">
-        <span
-          className={cn("min-w-0 flex-1 truncate leading-5", isCreating && "text-muted-foreground")}
-        >
-          {title}
-        </span>
-        {isCreating ? (
-          <span className="shrink-0 text-xs text-muted-foreground">
-            {t("sidebar.workspace.status.creating")}
-          </span>
-        ) : null}
-        {hasTrailing && !showShortcut ? (
-          <span className="shrink-0">
-            <WorkspaceTrailingContent workspace={workspace} trailing={sidebarWorkspaceTrailing} />
-          </span>
-        ) : null}
+    <span className="flex min-w-0 flex-1 flex-wrap items-start gap-x-2">
+      <span
+        className={cn(
+          "min-h-5 min-w-[8ch] flex-1 basis-32 line-clamp-2 whitespace-normal break-words leading-5",
+          isCreating && "text-muted-foreground",
+        )}
+      >
+        {title}
       </span>
-      <WorkspaceMetaRow
-        projectName={leadingProjectName}
-        projectNameCue={leadingProjectNameCue}
-        hostBadge={hostBadge}
-        prHint={workspace.prHint}
-        serviceSummary={selectWorkspaceServiceSummary(workspace.scripts)}
-        labels={labels}
-      />
+      {isCreating ? (
+        <span className="shrink-0 self-center text-xs text-muted-foreground">
+          {t("sidebar.workspace.status.creating")}
+        </span>
+      ) : null}
+      {hasTrailing && !showShortcut ? (
+        <span className="shrink-0 self-center">
+          <WorkspaceTrailingContent workspace={workspace} trailing={sidebarWorkspaceTrailing} />
+        </span>
+      ) : null}
+      <span className="w-full min-w-0 max-w-full basis-full">
+        <WorkspaceMetaRow
+          projectName={leadingProjectName}
+          projectNameCue={leadingProjectNameCue}
+          hostBadge={hostBadge}
+          prHint={workspace.prHint}
+          serviceSummary={selectWorkspaceServiceSummary(workspace.scripts)}
+          labels={labels}
+        />
+      </span>
     </span>
   );
 }
@@ -713,6 +748,7 @@ export const WorkspaceRow = memo(function WorkspaceRow(props: WorkspaceRowProps)
     canPin: props.canPin,
     onToggleWorkspacePin: props.onToggleWorkspacePin,
     openRename,
+    archiveRiskMenuOpen: menuOpen || contextMenuOpen,
   });
   const isDragging = sortable?.isDragging === true;
   const anyMenuOpen = menuOpen || contextMenuOpen;

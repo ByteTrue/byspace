@@ -149,6 +149,33 @@ test.describe("Sidebar workspace list", () => {
     }
   });
 
+  test("wraps workspace titles and metadata in a narrow sidebar", async ({ page }) => {
+    const project = await seedWorkspace({
+      repoPrefix: "sidebar-narrow-wrap-project-with-long-metadata-name-",
+      git: false,
+    });
+    await project.connection.setWorkspacePinned(project.workspaceId, true);
+    try {
+      await page.setViewportSize({ width: 820, height: 900 });
+      await gotoAppShell(page);
+      const row = await waitForSidebarWorkspace(page, project.workspaceId);
+      const title = row.locator('[class*="line-clamp-2"]');
+      const projectMeta = row.getByTestId("sidebar-workspace-project");
+      await expect(title).toBeVisible();
+      await expect(projectMeta).toBeVisible();
+      const rowBox = await row.boundingBox();
+      const titleBox = await title.boundingBox();
+      const metaBox = await projectMeta.boundingBox();
+      expect(rowBox).not.toBeNull();
+      expect(titleBox).not.toBeNull();
+      expect(metaBox).not.toBeNull();
+      expect(metaBox!.x + metaBox!.width).toBeLessThanOrEqual(rowBox!.x + rowBox!.width);
+    } finally {
+      await page.close();
+      await project.cleanup();
+    }
+  });
+
   test("workspace header uses the selected folder name instead of its GitHub remote", async ({
     page,
   }) => {
@@ -218,6 +245,7 @@ test.describe("Sidebar workspace list", () => {
 
       const row = await waitForSidebarWorkspace(page, workspace.workspaceId);
       await expect(row.getByTestId("workspace-status-indicator-done")).toBeVisible();
+      await expect(page.getByTestId("sidebar-done-section-header")).toHaveText("Done");
       await (await openWorkspaceReadAction(page, workspace.workspaceId, "unread")).click();
       await openWorkspaceReadAction(page, workspace.workspaceId, "read");
 
@@ -500,6 +528,34 @@ test.describe("Half-screen desktop layout", () => {
       ).toHaveCount(0);
       await expect(explorerToggle).toHaveAccessibleName("Open Explorer sidebar");
       await expect(pinnedSidebar(page)).toBeVisible();
+    } finally {
+      await workspace.cleanup();
+    }
+  });
+
+  test("keeps the left sidebar toggle pinned to the window's top-left corner", async ({ page }) => {
+    const workspace = await seedWorkspace({ repoPrefix: "sidebar-left-toggle-pinned-" });
+
+    try {
+      await gotoAppShell(page);
+      await waitForSidebarProject(page, path.basename(workspace.repoPath));
+      await openWorkspaceFromSidebar(page, workspace.workspaceId);
+
+      const toggle = () => page.locator('[data-testid="menu-button"]:visible').first();
+      await expect(toggle()).toBeVisible({ timeout: 30_000 });
+      await expect(page.getByTestId("menu-button")).toHaveCount(1);
+      const expandedBounds = await toggle().boundingBox();
+      expect(expandedBounds).not.toBeNull();
+      expect(expandedBounds!.x).toBeLessThanOrEqual(8);
+
+      // Collapsing hands the same toggle to ScreenHeader without moving its corner coordinates.
+      await toggle().click();
+      await expect(pinnedSidebar(page)).toHaveCount(0);
+      await expect(page.getByTestId("menu-button")).toHaveCount(1);
+      const collapsedBounds = await toggle().boundingBox();
+      expect(collapsedBounds).not.toBeNull();
+      expect(collapsedBounds!.x).toBe(expandedBounds!.x);
+      expect(collapsedBounds!.y).toBe(expandedBounds!.y);
     } finally {
       await workspace.cleanup();
     }

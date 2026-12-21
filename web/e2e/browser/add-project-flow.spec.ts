@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, rm, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { test, expect } from "../support/fixtures";
+import { TEMP_CLEANUP_RETRIES, TEMP_CLEANUP_RETRY_DELAY_MS } from "../support/helpers/workspace";
 import {
   addProjectFlow,
   addProjectFlowHostTrigger,
@@ -34,6 +35,13 @@ import {
 import { expectOpenedProject } from "../support/helpers/project-picker-ui";
 import { connectSeedConnection } from "../support/helpers/seed-connection";
 import { getServerId } from "../support/helpers/server-id";
+
+const CLEANUP = {
+  recursive: true,
+  force: true,
+  maxRetries: TEMP_CLEANUP_RETRIES,
+  retryDelay: TEMP_CLEANUP_RETRY_DELAY_MS,
+};
 
 const MOD = process.platform === "darwin" ? "Meta" : "Control";
 
@@ -130,13 +138,64 @@ test.describe("Add project sheet", () => {
 
   test.describe("with two connected hosts", () => {
     let secondaryHost: IsolatedHostDaemon;
+    let secondaryHome: string;
 
     test.beforeAll(async () => {
-      secondaryHost = await startIsolatedHostDaemon(SECONDARY_HOST_ID);
+      secondaryHome = await mkdtemp(path.join(tmpdir(), "byspace-e2e-remote-home-"));
+      secondaryHost = await startIsolatedHostDaemon(SECONDARY_HOST_ID, {
+        environment: { HOME: secondaryHome, USERPROFILE: secondaryHome },
+      });
     });
 
     test.afterAll(async () => {
       await secondaryHost?.close();
+      await rm(secondaryHome, CLEANUP);
+    });
+
+    test("browses folders on the selected secondary host", async ({ page }) => {
+      const parent = await mkdtemp(path.join(secondaryHome, "remote-tree-"));
+      const childName = `remote-app-${randomUUID().slice(0, 8)}`;
+      const child = path.join(parent, childName);
+      const connection = await connectSeedConnection({ port: secondaryHost.port });
+      let childId: string | null = null;
+      try {
+        await mkdir(child);
+        await gotoAppShell(page);
+        await addConnectedHostAndReload(page, {
+          serverId: secondaryHost.serverId,
+          label: SECONDARY_HOST_LABEL,
+          port: secondaryHost.port,
+        });
+        await waitForConnectedHost(page, {
+          serverId: secondaryHost.serverId,
+          endpoint: `localhost:${secondaryHost.port}`,
+        });
+        await openAddProjectFlow(page);
+        await chooseAddProjectHost(page, secondaryHost.serverId);
+        await expect(addProjectFlowHostTrigger(page)).toContainText(SECONDARY_HOST_LABEL);
+
+        const tree = addProjectFlow(page).getByRole("tree");
+        const parentRow = tree.getByRole("treeitem", { name: path.basename(parent), exact: true });
+        await expect(parentRow).toBeVisible();
+        await parentRow.click();
+        const childRow = tree.getByRole("treeitem", { name: childName, exact: true });
+        await expect(childRow).toHaveAttribute("aria-level", "2");
+        const trail = addProjectFlow(page).getByRole("navigation", { name: "Folder path" });
+        await trail.getByRole("button", { name: path.basename(parent), exact: true }).click();
+        await expect(childRow).toHaveAttribute("aria-level", "1");
+        await childRow.click();
+        await addProjectFlowSubmit(page).click();
+        childId = await expectOpenedProject(page, childName);
+        await expectNewWorkspaceForAddedProject(page, {
+          serverId: secondaryHost.serverId,
+          projectId: childId,
+          projectName: childName,
+          projectPath: child,
+        });
+      } finally {
+        if (childId) await connection.removeProject(childId);
+        await connection.close();
+      }
     });
 
     test("New folder creates a Project on the host chosen in the sheet", async ({ page }) => {
@@ -176,7 +235,7 @@ test.describe("Add project sheet", () => {
         await expect(page.getByTestId("host-picker-trigger")).toContainText(SECONDARY_HOST_LABEL);
         await expectProjectDirectory(directoryPath);
       } finally {
-        await rm(parentDirectory, { recursive: true, force: true });
+        await rm(parentDirectory, CLEANUP);
       }
     });
   });
@@ -210,6 +269,62 @@ test.describe("Add project sheet", () => {
       await expect(addProjectFlowSubmit(page)).toBeDisabled();
     } finally {
       await droppingHost.close();
+    }
+  });
+
+  test("browses an added parent, restores the tree after search and adds its child", async ({
+    page,
+  }) => {
+    const parent = await mkdtemp(path.join(homedir(), "byspace-e2e-tree-"));
+    const childName = `new-app-${randomUUID().slice(0, 8)}`;
+    const child = path.join(parent, childName);
+    const connection = await connectSeedConnection();
+    let childId: string | null = null;
+    try {
+      await mkdir(child);
+      const added = await connection.addProject(parent);
+      expect(added.project).toBeTruthy();
+      await gotoAppShell(page);
+      await openAddProjectFlow(page);
+      const sheet = addProjectFlow(page);
+      const input = addProjectFlowInput(page);
+      const tree = sheet.getByRole("tree");
+      const parentRow = tree.getByRole("treeitem", { name: path.basename(parent), exact: true });
+      await expect(parentRow).toContainText("Already added");
+      await parentRow.click();
+      await expect(addProjectFlowSubmit(page)).toBeDisabled();
+      const childRow = tree.getByRole("treeitem", { name: childName, exact: true });
+      await expect(childRow).toBeVisible();
+      await input.fill(parent);
+      await expect(addProjectFlowSubmit(page)).toBeDisabled();
+      await input.fill(parent + path.sep + ".");
+      await expect(addProjectFlowSubmit(page)).toBeDisabled();
+      await input.fill(child + path.sep + "..");
+      await expect(addProjectFlowSubmit(page)).toBeDisabled();
+      await input.fill("~/" + path.basename(parent));
+      await expect(addProjectFlowSubmit(page)).toBeDisabled();
+      await input.fill(path.basename(parent));
+      const results = sheet.getByTestId("add-project-flow-results");
+      await expect(
+        results.getByTestId(`add-project-flow-path-${encodeURIComponent(child)}`),
+      ).toBeVisible({ timeout: 30_000 });
+      await expect(
+        results.getByTestId(`add-project-flow-path-${encodeURIComponent(parent)}`),
+      ).toHaveCount(0);
+      await input.clear();
+      await childRow.click();
+      await addProjectFlowSubmit(page).click();
+      childId = await expectOpenedProject(page, childName);
+      await expectNewWorkspaceForAddedProject(page, {
+        serverId: getServerId(),
+        projectId: childId,
+        projectName: childName,
+        projectPath: child,
+      });
+    } finally {
+      if (childId) await connection.removeProject(childId);
+      await connection.close();
+      await rm(parent, CLEANUP);
     }
   });
 
@@ -273,7 +388,7 @@ test.describe("Add project sheet", () => {
       });
     } finally {
       if (projectId) await removeCreatedProject(rowPath(11), projectId);
-      await rm(parentDirectory, { recursive: true, force: true });
+      await rm(parentDirectory, CLEANUP);
     }
   });
 
@@ -305,7 +420,7 @@ test.describe("Add project sheet", () => {
       });
     } finally {
       if (projectId) await removeCreatedProject(secondPath, projectId);
-      await rm(parentDirectory, { recursive: true, force: true });
+      await rm(parentDirectory, CLEANUP);
     }
   });
 
@@ -332,7 +447,7 @@ test.describe("Add project sheet", () => {
       await expect(addProjectFlow(page)).toBeVisible();
       await expect(addProjectFlowSubmit(page)).toBeDisabled();
     } finally {
-      await rm(parentDirectory, { recursive: true, force: true });
+      await rm(parentDirectory, CLEANUP);
     }
   });
 
@@ -392,7 +507,7 @@ test.describe("Add project sheet", () => {
       });
       await expect(addProjectFlowSubmit(page)).toBeDisabled();
     } finally {
-      await rm(parentDirectory, { recursive: true, force: true });
+      await rm(parentDirectory, CLEANUP);
     }
   });
 
@@ -417,7 +532,7 @@ test.describe("Add project sheet", () => {
       await expect(search).toBeVisible();
       await expect(location).toHaveText(locationBefore ?? "");
     } finally {
-      await rm(parentDirectory, { recursive: true, force: true });
+      await rm(parentDirectory, CLEANUP);
     }
   });
 
@@ -461,7 +576,7 @@ test.describe("Add project sheet", () => {
       await expectProjectDirectory(directoryPath);
     } finally {
       await removeCreatedProject(directoryPath, projectId).catch(() => undefined);
-      await rm(parentDirectory, { recursive: true, force: true });
+      await rm(parentDirectory, CLEANUP);
     }
   });
 });

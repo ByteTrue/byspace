@@ -42,6 +42,10 @@ import {
   AssistantMarkdownLink,
   useAssistantFileLinkActions,
 } from "@/assistant-file-links";
+import {
+  assistantThumbnailSize,
+  GROUPED_THUMBNAIL_SIZE,
+} from "@/assistant-image/assistant-image-metadata";
 import { useAssistantImage } from "@/assistant-image/use-assistant-image";
 import { AttachmentLightbox, type ImageLightboxSource } from "@/attachments/attachment-lightbox";
 import { useAttachmentPreviewUrl } from "@/attachments/use-attachment-preview-url";
@@ -95,7 +99,10 @@ import { useIsCompactFormFactor } from "@/constants/layout";
 import { useRevealedText } from "@/agent-stream/use-revealed-text";
 import { buildToolCallPresentation } from "@/tool-calls/presentation";
 import type { TaskActivity, TodoEntry, UserMessageImageAttachment } from "@/types/stream";
-import { createAssistantMarkdownParser } from "@/agent-stream/markdown-parser";
+import {
+  createAssistantMarkdownParser,
+  parseAssistantMarkdownBlock,
+} from "@/agent-stream/markdown-parser";
 import { setAssistantMarkdownBlockHeight } from "@/agent-stream/message-height-estimate";
 import { isRenderProfileEnabled } from "@/performance/render-profiler";
 import { writeMarkdownToRichClipboard } from "@/assistant-selection-copy/rich-clipboard";
@@ -105,7 +112,7 @@ import { formatDuration, formatMessageTimestamp } from "@/lib/time";
 import { resolveToolCallIcon } from "@/tool-calls/tool-call-icon";
 import { cn } from "cn";
 import { Spinner } from "@/ui/spinner";
-import { markdownNodeText, parseMarkdownAst, type MarkdownAstNode } from "@/markdown/ast";
+import { markdownNodeText, type MarkdownAstNode } from "@/markdown/ast";
 import { copyTag, MarkdownBody, type MarkdownRules } from "@/markdown/render";
 
 export type { InlinePathTarget } from "@/assistant-file-links";
@@ -487,13 +494,11 @@ export const LiveElapsed = memo(function LiveElapsed({
 
 // ---- Assistant message ----
 
-const ASSISTANT_IMAGE_MIN_HEIGHT = 160;
-
 function AssistantMarkdownImage({
   source,
   occurrenceKey,
   alt,
-  hasLeadingContent,
+  grouped,
   connection,
   workspaceRoot,
   serverId,
@@ -501,7 +506,7 @@ function AssistantMarkdownImage({
   source: string;
   occurrenceKey: string;
   alt?: string;
-  hasLeadingContent: boolean;
+  grouped: boolean;
   connection?: DaemonConnection | null;
   workspaceRoot?: string;
   serverId?: string;
@@ -514,10 +519,7 @@ function AssistantMarkdownImage({
   const binding = image.status === "failed" ? null : image.binding;
   const aspectRatio = image.status === "failed" ? null : image.aspectRatio;
   const imageUri = binding?.uri ?? "";
-  const surfaceStyle = useMemo<CSSProperties>(
-    () => (aspectRatio ? { aspectRatio } : { height: ASSISTANT_IMAGE_MIN_HEIGHT }),
-    [aspectRatio],
-  );
+  const size = grouped ? GROUPED_THUMBNAIL_SIZE : assistantThumbnailSize(aspectRatio);
   const lightboxSource = useMemo<ImageLightboxSource | null>(() => {
     if (!viewerOpen || !imageUri) return null;
     return {
@@ -526,30 +528,29 @@ function AssistantMarkdownImage({
       contentSize: aspectRatio ? { width: aspectRatio, height: 1 } : undefined,
     };
   }, [aspectRatio, imageUri, viewerOpen]);
-  const frame = cn("-mx-1 min-h-40 w-full", hasLeadingContent && "mt-4");
-  if (image.status === "failed") {
+  const frame = cn(
+    "flex items-center justify-center rounded-lg bg-muted",
+    grouped ? "max-w-[calc(50%_-_0.25rem)]" : "max-w-full",
+  );
+  if (image.status === "failed" || !binding) {
     return (
-      <div className={cn(frame, "flex h-40 flex-col items-center justify-center gap-2 px-4 py-6")}>
-        <span className="text-center text-sm text-muted-foreground">{image.message}</span>
-      </div>
-    );
-  }
-  if (!binding) {
-    return (
-      <div className={cn(frame, "flex h-40 flex-col items-center justify-center gap-2 px-4 py-6")}>
-        <Spinner className="text-muted-foreground" />
+      <div className={frame} style={size}>
+        {image.status === "failed" ? (
+          <span className="px-2 text-center text-sm text-muted-foreground">{image.message}</span>
+        ) : (
+          <Spinner className="text-muted-foreground" />
+        )}
       </div>
     );
   }
   return (
-    <div className={frame}>
+    <div className={frame} style={size}>
       <button
         type="button"
         aria-label={t("composer.attachments.openImage")}
         disabled={image.status !== "loaded"}
         onClick={openViewer}
-        className="relative block w-full overflow-hidden"
-        style={surfaceStyle}
+        className="relative block size-full cursor-zoom-in overflow-hidden rounded-lg disabled:cursor-default"
       >
         <span ref={binding.onRef} role="img" aria-label={alt} className="block size-full">
           <img
@@ -641,7 +642,7 @@ const MemoizedMarkdownBlock = memo(function MemoizedMarkdownBlock({
   rules: MarkdownRules;
   parser: MarkdownIt;
 }) {
-  const nodes = useMemo(() => parseMarkdownAst(text, parser), [parser, text]);
+  const nodes = useMemo(() => parseAssistantMarkdownBlock(text, parser), [parser, text]);
   return <MarkdownBody className="markdown-assistant" nodes={nodes} rules={rules} />;
 });
 
@@ -725,25 +726,23 @@ export const AssistantMessage = memo(function AssistantMessage({
           {children}
         </AssistantMarkdownLink>
       ),
-      image: (node, _children, parents) => {
-        const src = node.attributes.src ?? "";
-        const paragraph = parents.find((ancestor) => ancestor.type === "paragraph");
-        const imageIndex = paragraph
-          ? paragraph.children.findIndex((child) => child.key === node.key)
-          : -1;
-        return (
-          <AssistantMarkdownImage
-            key={node.key}
-            source={src}
-            occurrenceKey={`${occurrenceKey}:${node.key}`}
-            alt={node.attributes.alt}
-            hasLeadingContent={imageIndex > 0}
-            connection={connection}
-            workspaceRoot={workspaceRoot}
-            serverId={serverId}
-          />
-        );
-      },
+      image_row: (node, children) => (
+        <div key={node.key} className="my-2 flex flex-wrap items-start gap-2 first:mt-0 last:mb-0">
+          {children}
+        </div>
+      ),
+      image: (node, _children, parents) => (
+        <AssistantMarkdownImage
+          key={node.key}
+          source={node.attributes.src ?? ""}
+          occurrenceKey={`${occurrenceKey}:${node.key}`}
+          alt={node.attributes.alt}
+          grouped={parents[0]?.type === "image_row" && parents[0].children.length > 1}
+          connection={connection}
+          workspaceRoot={workspaceRoot}
+          serverId={serverId}
+        />
+      ),
     }),
     [connection, fileLinkActions, markdownParser, occurrenceKey, phase, serverId, workspaceRoot],
   );
