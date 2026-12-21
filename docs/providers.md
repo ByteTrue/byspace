@@ -53,7 +53,7 @@ This table is the inventory. When adding a provider, fill a row; when adding a s
 | Pi       | `--model`                         | — (no mode list)                              | `--thinking`                | generated extension                                                                          | refused                     | —                          |
 | OMP      | native `set_model`                | launch approval flags                         | native `set_thinking_level` | `--append-system-prompt`                                                                     | refused                     | native `set_fast_mode`     |
 | Muse     | MSP `session/setModel`            | MSP approval mode                             | `reasoningEffort`           | turn input                                                                                   | refused                     | none                       |
-| OpenCode | v1 message / v2 session model     | v1 message / v2 session agent                  | model-specific variant      | not sent                                                                                     | message `format`            | —                          |
+| OpenCode | v1 message / v2 session model     | v1 message / v2 session agent                 | model-specific variant      | not sent                                                                                     | message `format`            | —                          |
 | ACP      | `session/set_config_option` model | `session/set_config_option` mode              | `thought_level`             | not sent                                                                                     | refused                     | —                          |
 
 Usage: every provider reports token accounting, which feeds the composer's context ring. Claude's
@@ -451,9 +451,10 @@ from records BySpace previously wrote.
 ## Provider snapshot refresh
 
 Provider snapshots are views of the catalogs needed for a target. The daemon caches them by provider key
-and refreshes on demand (`internal/server/provider_catalog.go`). A refresh has one deadline per provider
-(30 seconds) covering availability plus the complete catalog probe; a stalled provider does not block
-discovery for others.
+and refreshes on demand (`internal/server/provider_catalog.go`). Each admitted provider gets its own
+30-second budget for availability and the complete catalog probe. Waiting for capacity does not consume
+the next provider's budget, and a stalled provider does not block discovery for others. Global catalogs
+are shared only while the resolved provider, protocol, launcher and environment still match.
 
 The wire envelope carries `snapshotHash` (a fingerprint of the entries), `compactSnapshot` (the same catalog
 with thinking-option lists deduped), `fetchedAt` (per-provider discovery time), and `generatedAt`. A client

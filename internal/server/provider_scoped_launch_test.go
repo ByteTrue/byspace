@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/ByteTrue/byspace/internal/agent/providers"
@@ -153,29 +154,74 @@ func TestScopedPiCatalogCacheTracksEnvironment(t *testing.T) {
 	}
 }
 
-func TestScopedLaunchIdentityUsesCanonicalEnvironmentAndProvider(t *testing.T) {
+func TestScopedUsageScopeUsesCanonicalEnvironmentAndProvider(t *testing.T) {
 	launch := providers.LaunchConfig{
 		Provider: "usage-one", ProviderConfig: map[string]any{"extends": "omp", "command": []any{filepath.Join(t.TempDir(), "not-launched"), "wrapper"}},
 		Env: []string{"FIRST=one", "SECOND=two"},
 	}
-	first := providerLaunchIdentity(launch)
+	scope := func() string {
+		t.Helper()
+		value, err := usageScope(launch)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return value
+	}
+	first := scope()
 	launch.Env = []string{"SECOND=two", "FIRST=one"}
-	if got := providerLaunchIdentity(launch); got != first {
+	if got := scope(); got != first {
 		t.Fatal("environment ordering changed launch identity")
 	}
+	launch.Env = []string{"FIRST=ignored", "SECOND=two", "FIRST=one"}
+	if got := scope(); got != first {
+		t.Fatal("shadowed environment entry changed launch identity")
+	}
+	if runtime.GOOS == "windows" {
+		launch.Env = []string{"First=one", "second=two"}
+		if got := scope(); got != first {
+			t.Fatal("Windows environment casing changed launch identity")
+		}
+	}
 	launch.Provider = "usage-two"
-	if got := providerLaunchIdentity(launch); got == first {
+	if got := scope(); got == first {
 		t.Fatal("different derived provider reused launch identity")
 	}
 	launch.Provider = "usage-one"
 	launch.Env = []string{"FIRST=other", "SECOND=two"}
-	if got := providerLaunchIdentity(launch); got == first {
+	if got := scope(); got == first {
 		t.Fatal("environment value change reused launch identity")
 	}
 	launch.Env = []string{"FIRST=one", "SECOND=two"}
 	launch.ProviderConfig["extends"] = "acp"
-	if got := providerLaunchIdentity(launch); got == first {
+	if got := scope(); got == first {
 		t.Fatal("protocol change reused launch identity")
+	}
+	launch.ProviderConfig["command"] = []any{"invalid", 7}
+	if _, err := usageScope(launch); err == nil {
+		t.Fatal("malformed command acquired a usage scope")
+	}
+}
+
+func TestScopedDerivedUsageScopeTracksInheritedEnvironment(t *testing.T) {
+	s := newProviderCatalogCacheServer(t.TempDir())
+	config := map[string]any{"providers": map[string]any{
+		"omp":           map[string]any{"command": []any{filepath.Join(t.TempDir(), "not-launched")}, "env": map[string]any{"SCOPED_ACCOUNT": "one"}},
+		"derived-usage": map[string]any{"extends": "omp"},
+	}}
+	scope := func() string {
+		t.Helper()
+		s.store.SaveDaemonConfig(config)
+		entry := s.providerConfigFor("derived-usage")
+		got, err := usageScope(providers.LaunchConfig{Provider: "derived-usage", ProviderConfig: entry, Env: s.agentEnv(store.AgentRecord{Provider: "derived-usage"})})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	first := scope()
+	config["providers"].(map[string]any)["omp"].(map[string]any)["env"].(map[string]any)["SCOPED_ACCOUNT"] = "two"
+	if second := scope(); second == first {
+		t.Fatal("derived usage scope ignored changed inherited environment")
 	}
 }
 
