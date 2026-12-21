@@ -424,7 +424,7 @@ export function SidebarNavRows({
       className="flex min-h-9 shrink-0 flex-col justify-center border-b border-sidebar-border px-2 py-0.5"
       data-testid="sidebar-nav-rows"
     >
-      <div className="grid grid-cols-5 gap-1" data-testid="sidebar-nav-compact-row">
+      <div className="flex items-center justify-start gap-0" data-testid="sidebar-nav-compact-row">
         {compactEntries.map((entry) => (
           <NavCompactIcon key={entry.id} entry={entry} onBeforeNavigate={onBeforeNavigate} />
         ))}

@@ -43,6 +43,7 @@ func chiefSubagentFixture(t *testing.T, extension, crash bool, roleMaxTurns ...i
 		maxTurns = roleMaxTurns[0]
 	}
 	srv, next := chiefPiToolFixture(t, extension, crash, maxTurns)
+
 	sendSubagentPrompt(t, srv, subagentTask)
 	return srv, next
 }

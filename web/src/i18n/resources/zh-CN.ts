@@ -2986,10 +2986,12 @@ export const zhCN: TranslationResources = {
           },
           keepAwake: {
             title: "防止休眠",
-            hint: "当 BySpace 正在运行 Agent 任务时阻止电脑进入休眠",
+            hint: "选择仅在 Agent 工作时，还是始终阻止电脑休眠",
             off: "关闭",
-            system: "开启",
-            display: "保持亮屏",
+            system: "Agent 工作时：保持电脑唤醒",
+            display: "Agent 工作时：保持亮屏",
+            alwaysSystem: "始终：保持电脑唤醒",
+            alwaysDisplay: "始终：保持亮屏",
           },
           startAtLogin: {
             title: "开机自启",

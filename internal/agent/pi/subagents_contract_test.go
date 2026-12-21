@@ -25,9 +25,18 @@ func TestSubagentExtensionRPC(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("PI_CODING_AGENT_DIR", dir)
 	t.Setenv("BYSPACE_PI_EXTENSION_PATH", "")
+	// Configure the turn limit via role frontmatter (ADR 0007 removes per-call maxTurns from the
+	// subagent tool schema while remaining backward-compatible with older revisions of the extension).
+	agentsDir := filepath.Join(dir, "agents")
+	if err := os.MkdirAll(agentsDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(agentsDir, "explore.md"), []byte("---\nmaxTurns: 1\n---\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	// Children are a scripted stand-in for Pi: the launch writes the child transcript the way Pi
 	// names it, then one assistant turn followed by a turn_start that the extension must refuse at
-	// maxTurns: 1. The process then waits to be killed, like a child that never settles on its own.
+	// the explore role's maxTurns: 1. The process then waits to be killed, like a child that never settles on its own.
 	child := filepath.Join(dir, "fake-pi.cjs")
 	childSource := `
 const fs = require("node:fs"), path = require("node:path");
@@ -75,7 +84,7 @@ export default function (pi) {
   pi.registerCommand("launch_fixture", {
     description: "Launch a turn-limited child",
     handler: async (_, ctx) => {
-      const result = await tools.subagent.execute("call-1", { agent: "explore", task: "Read", description: "Read fixture", cwd: ctx.cwd, maxTurns: 1 }, undefined, undefined, ctx);
+      const result = await tools.subagent.execute("call-1", { agent: "explore", task: "Read", description: "Read fixture", cwd: ctx.cwd }, undefined, undefined, ctx);
       first = result.details.id;
       publish(result);
     },
