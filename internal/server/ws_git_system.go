@@ -1397,6 +1397,7 @@ func (s *Server) handleAgentParityOps(ctx context.Context, sink frameSink, msgTy
 						rec.Config.FeatureValues = map[string]any{}
 					}
 					rec.Config.FeatureValues[featReq.FeatureID] = featReq.Value
+					applyEffectiveFeatures(rec, mp.session)
 					rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
 				})
 				featureErr = s.store.UpsertAgent(rec)

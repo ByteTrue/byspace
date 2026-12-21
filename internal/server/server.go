@@ -3921,6 +3921,7 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 		return nil, stateErr
 	}
 	applyACPSelection(&rec, state)
+	applyEffectiveFeatures(&rec, sess)
 	if rec.Persistence != nil && hasNativePersistenceIdentity(sess) && !nativePersistenceMatches(sess, rec) {
 		_ = sess.Close()
 		return nil, errors.New("restored native session does not match persisted identity")
@@ -4874,25 +4875,47 @@ func resolveAgentStatus(lastStatus, sessionStatus string) string {
 	return sessionStatus
 }
 
+func (s *Server) agentModeDefinitions(rec store.AgentRecord) []providers.ModeDefinition {
+	s.mu.Lock()
+	mp := s.agents[rec.ID]
+	s.mu.Unlock()
+	if mp != nil {
+		if session, ok := mp.session.(interface {
+			ModeDefinitions() []providers.ModeDefinition
+		}); ok {
+			return session.ModeDefinitions()
+		}
+	}
+	return providers.ResolveProviderSpecWithConfig(rec.Provider, s.providerConfigFor(rec.Provider)).Modes
+}
+
 func (s *Server) agentFeatureDefinitions(rec store.AgentRecord) []providers.FeatureDefinition {
 	providerConfig := s.providerConfigFor(rec.Provider)
 	spec := providers.ResolveProviderSpecWithConfig(rec.Provider, providerConfig)
 	s.mu.Lock()
 	mp := s.agents[rec.ID]
 	s.mu.Unlock()
-	if spec.Protocol == "acp" && mp != nil {
+	if mp != nil {
 		if session, ok := mp.session.(interface {
 			FeatureDefinitions() []providers.FeatureDefinition
 		}); ok {
 			return session.FeatureDefinitions()
 		}
 	}
+	features := spec.Features
+	if spec.Protocol == "codex-rpc" {
+		model := ""
+		if rec.Config != nil {
+			model = derefOr(rec.Config.Model, "")
+		}
+		features = providers.ProviderFeaturesForModelSpec(spec, rec.Provider, model, s.providerModelsFromCatalog(rec.Provider, rec.Cwd))
+	}
 	options, err := providers.EffectiveProviderOptions(rec.Provider, providerConfig, providerOptionsOf(rec))
 	if err != nil {
-		return spec.Features
+		return features
 	}
 	values := providers.EffectiveProviderFeatureValues(spec, options, featureValuesOf(rec), providerOptionsOf(rec))
-	return providers.FeaturesWithValues(spec.Features, values)
+	return providers.FeaturesWithValues(features, values)
 }
 
 func (s *Server) buildAgentSnapshotPayload(rec store.AgentRecord) map[string]any {
@@ -4978,7 +5001,7 @@ func (s *Server) buildAgentSnapshotPayload(rec store.AgentRecord) map[string]any
 			"supportsNativeSubagents":    caps.SupportsNativeSubagents,
 		},
 		"currentModeId":      modeID,
-		"availableModes":     providers.GetProviderSpec(rec.Provider).Modes,
+		"availableModes":     s.agentModeDefinitions(rec),
 		"features":           s.agentFeatureDefinitions(rec),
 		"pendingPermissions": pendingPerms,
 		"persistence":        rec.Persistence,

@@ -77,8 +77,8 @@ asked for a JSON object and got prose would parse garbage.
 A mode is a launch flag on the Claude CLI, so Claude cannot change mode mid-session; Codex, OpenCode
 and ACP apply it on the next turn. Claude and Pi can switch models and supported thinking levels
 through their control channels. Wait for the provider to accept the change before saving it: a Claude
-gateway can reject a model during validation. Codex carries `plan_mode` and the system prompt the same way, in
-`collaborationMode.settings.developer_instructions`.
+gateway can reject a model during validation. Codex Plan selects a native collaboration mode;
+its system prompt travels in `collaborationMode.settings.developer_instructions`.
 
 ## Provider-native session options
 
@@ -171,6 +171,25 @@ For gateway pickers and profile-specific settings, see [Claude model discovery](
 Verify native resume by sending the next prompt, not just by checking that history is visible. Claude
 can replay JSONL locally while the CLI starts a fresh session. It also deduplicates input UUIDs across
 processes: reusing one can produce a completed command with no model request or turn result.
+
+### Codex
+
+Speed belongs to the selected native model. A saved Fast alias resolves to the model's advertised
+Fast tier; an exact native tier ID wins over the alias. Flex also works without a catalog entry on
+Codex 0.156.0 or newer. An unavailable saved speed becomes explicit Normal, so switching back to a
+faster model cannot silently re-enable a paid tier. The running adapter reports the resolved value to
+the daemon for persistence and the picker.
+
+Speed, Plan, mode and supported thinking changes apply on the next turn, not the active turn.
+`service_tier` and `plan_mode` in per-agent options supply initial controls but are not native config
+keys. Explicit per-agent controls, including legacy Fast off, override those defaults. Live patches
+cannot change approval, sandbox or other restart-only options. Native option objects remain intact;
+validating and merging configured provider-wide defaults is a separate provider-boundary concern.
+
+The adapter requires a successful native model catalog before opening a thread. It does not guess
+that an unknown model supports a paid tier. Plan is offered by a running session only when its native
+collaboration list includes it, and Auto-review requires Codex 0.115.0 or newer. Explicit native
+approval and sandbox settings take precedence over the workflow mode.
 
 ### Pi
 

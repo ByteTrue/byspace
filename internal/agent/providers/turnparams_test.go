@@ -53,8 +53,8 @@ func TestCodexTurnParamsSkipFastForUnsupportedModels(t *testing.T) {
 		ModeID:        "auto",
 		FeatureValues: map[string]any{"fast_mode": true},
 	})
-	if _, has := params["serviceTier"]; has {
-		t.Fatalf("serviceTier sent for a model that does not support it: %v", params)
+	if params["serviceTier"] != "default" {
+		t.Fatalf("unsupported speed must explicitly use Normal: %v", params)
 	}
 }
 
