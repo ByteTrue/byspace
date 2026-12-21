@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -72,7 +73,7 @@ func newArchiveEndpoint(t *testing.T) (*chiefBridge, *archiveEndpoint) {
 	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "0")
 	t.Setenv("PI_COMMAND", "")
 	t.Setenv("NO_PROXY", "127.0.0.1")
-	models := fmt.Sprintf(`{"providers":{"fixture":{"baseUrl":"%s/v1","api":"openai-completions","apiKey":"fixture","models":[{"id":"local","contextWindow":128000,"maxTokens":32000}]}}}`, endpoint.URL)
+	models := fmt.Sprintf(`{"providers":{"fixture":{"baseUrl":"%s/v1","api":"openai-completions","apiKey":"fixture","models":[{"id":"local","input":["text","image"],"contextWindow":128000,"maxTokens":32000}]}}}`, endpoint.URL)
 	if err := os.WriteFile(filepath.Join(agent, "models.json"), []byte(models), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -107,8 +108,13 @@ func (p *archiveChat) StartTyping(context.Context, chief.TelegramReplyContext) f
 
 func sendArchiveMessage(t *testing.T, b *chiefBridge, q string) {
 	t.Helper()
+	sendArchivePrompt(t, b, &chief.TelegramMessage{Content: q, SessionKey: "telegram:1"})
+}
+
+func sendArchivePrompt(t *testing.T, b *chiefBridge, msg *chief.TelegramMessage) {
+	t.Helper()
 	p := &archiveChat{done: make(chan struct{})}
-	b.handleTelegramPrompt(p, &chief.TelegramMessage{Content: q, SessionKey: "telegram:1"})
+	b.handleTelegramPrompt(p, msg)
 	if reply := p.lastReply(); reply != "" {
 		t.Fatal(reply)
 	}
@@ -277,15 +283,39 @@ func TestChiefPiArchiveContinuity(t *testing.T) {
 	}
 	m.replies <- archiveReply{"", "tool_calls"}
 	m.replies <- archiveReply{"Noted.", "stop"}
-	m.replies <- archiveReply{"[ephemeral] Ship Atlas R-164. Blocker: legal signoff. Region A.", "stop"}
+	const firstCheckpoint = "[ephemeral] Ship Atlas R-164. Blocker: legal signoff. Region A."
+	const secondCheckpoint = "[correction] Region B."
+	m.replies <- archiveReply{firstCheckpoint, "stop"}
 	sendArchiveMessage(t, b, first)
 	archive("wake-one")
 	m.replies <- archiveReply{"Noted.", "stop"}
-	m.replies <- archiveReply{"[correction] Region B.", "stop"}
-	sendArchiveMessage(t, b, second)
+	assertDelivered := func() {
+		t.Helper()
+		rec, err := b.activeAgentForSessionKey("telegram:1")
+		if err != nil || rec == nil {
+			t.Fatalf("missing resumed Chief session: %v", err)
+		}
+		raw, err := os.ReadFile(nativeSessionHandle(*rec))
+		if err != nil || !strings.Contains(string(raw), second) || strings.Contains(string(raw), "BySpace archived Chief checkpoint context.") || strings.Contains(string(raw), "BYSPACE_CHECKPOINT_REQUEST_TOKEN") {
+			t.Fatalf("expected clean user messages in native session file: %v", err)
+		}
+		pending, _, err := chief.UndeliveredCheckpoints(b.workspaceDir(), rec.ID)
+		if err != nil || len(pending) != 0 {
+			t.Fatalf("pending checkpoints after provider reply: %v (%v)", pending, err)
+		}
+	}
+	m.replies <- archiveReply{secondCheckpoint, "stop"}
+	const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+	image, err := base64.StdEncoding.DecodeString(png)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sendArchivePrompt(t, b, &chief.TelegramMessage{Content: second, SessionKey: "telegram:1", Images: []chief.ImageAttachment{{MimeType: "image/png", Data: image}}})
+	assertDelivered()
 	archive("wake-two")
 	m.replies <- archiveReply{"ok", "stop"}
 	sendArchiveMessage(t, b, "Continue.")
+	assertDelivered()
 	if len(m.requests) != 6 {
 		t.Fatalf("got %d requests, want two chat turns, one tool result, two archives and a continuation", len(m.requests))
 	}
@@ -296,7 +326,26 @@ func TestChiefPiArchiveContinuity(t *testing.T) {
 	if archive := <-m.requests; !strings.Contains(archive, first) || strings.Contains(archive, "NOISE") {
 		t.Fatal("first checkpoint must cover the goal without the tool body")
 	}
-	if next := <-m.requests; !strings.Contains(next, "wake-one") || !strings.Contains(next, first) || !strings.Contains(next, second) {
+	assertCheckpoint := func(request, want string) {
+		t.Helper()
+		var messages []struct {
+			Role    string
+			Content json.RawMessage
+		}
+		if err := json.Unmarshal([]byte(request), &messages); err != nil {
+			t.Fatal(err)
+		}
+		if len(messages) == 0 || messages[0].Role != "system" || !strings.Contains(string(messages[0].Content), want) ||
+			strings.Count(request, "BySpace archived Chief checkpoint context.") != 1 || strings.Contains(request, "BYSPACE_CHECKPOINT_REQUEST_TOKEN") {
+			t.Errorf("expected only the current checkpoint in the system prompt: %s", want)
+		}
+	}
+	next := <-m.requests
+	assertCheckpoint(next, firstCheckpoint)
+	if !strings.Contains(next, "data:image/png;base64,"+png) {
+		t.Error("first resumed request lost the original image")
+	}
+	if !strings.Contains(next, "wake-one") || !strings.Contains(next, first) || !strings.Contains(next, second) {
 		t.Fatal("first resume lost the workspace update, goal or correction")
 	}
 	if archive := <-m.requests; !strings.Contains(archive, second) || strings.Contains(archive, "Region A") || strings.Contains(archive, "NOISE") {
@@ -306,7 +355,8 @@ func TestChiefPiArchiveContinuity(t *testing.T) {
 	if !strings.Contains(replay, "wake-two") || strings.Contains(replay, "wake-one") {
 		t.Fatal("second resume did not reload the workspace")
 	}
-	if strings.Count(replay, "Region A") != 1 || strings.Count(replay, "Region B") != 1 ||
+	assertCheckpoint(replay, secondCheckpoint)
+	if strings.Count(replay, "Region A") != 1 || strings.Count(replay, "Region B") != 2 ||
 		!strings.Contains(replay, first) || strings.Index(replay, second) <= strings.Index(replay, first) ||
 		strings.Index(replay, "Continue.") <= strings.Index(replay, second) {
 		t.Error("expected the original goal, the correction and then the continuation in native replay")
@@ -314,5 +364,53 @@ func TestChiefPiArchiveContinuity(t *testing.T) {
 	entries, err := chief.ReadJournal(b.workspaceDir())
 	if err != nil || len(entries) != 2 || entries[1].Content != "[correction] Region B." {
 		t.Fatalf("journal: %v %v", entries, err)
+	}
+}
+
+func TestChiefPiCheckpointDoesNotRewriteExtensionCommand(t *testing.T) {
+	b, endpoint := newArchiveEndpoint(t)
+	rec, err := b.EnsureMainAgent()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := chief.AppendCheckpoint(b.workspaceDir(), rec.ID, "keep this for the next model request", time.Unix(123, 0)); err != nil {
+		t.Fatal(err)
+	}
+	mp, err := b.srv.startOrGetPiAgent(*rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, err := json.Marshal(map[string]any{"text": "argument survives", "requestId": "command-proof", "customType": "checkpoint-command-proof", "display": true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	prompt := "/byspace_notify " + base64.RawURLEncoding.EncodeToString(payload)
+	commands, err := mp.session.GetCommands(t.Context())
+	if err != nil || !piPromptIsProviderCommand(prompt, commands) {
+		t.Fatalf("Pi command lookup: %v, %v", commands, err)
+	}
+	if err := b.srv.promptSession(t.Context(), mp, prompt, nil); err != nil {
+		t.Fatal(err)
+	}
+	waitCtx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if err := mp.session.WaitForFinish(waitCtx); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, row := range mp.session.Timeline() {
+		if row.Item.Type == "tool_call" && row.Item.Name == "checkpoint-command-proof" && strings.Contains(fmt.Sprint(row.Item.Detail), "argument survives") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("Pi extension command did not receive its original payload: %+v", mp.session.Timeline())
+	}
+	if len(endpoint.requests) != 0 {
+		t.Fatal("an extension command unexpectedly started a model request")
+	}
+	pending, _, err := chief.UndeliveredCheckpoints(b.workspaceDir(), rec.ID)
+	if err != nil || len(pending) != 1 || pending[0].Content != "keep this for the next model request" {
+		t.Fatalf("extension command consumed checkpoint: %v (%v)", pending, err)
 	}
 }

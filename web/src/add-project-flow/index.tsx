@@ -19,6 +19,7 @@ import { ExistingTab, useExistingTab } from "./existing-tab";
 import { focusedControlOwnsEnter } from "./focused-control";
 import {
   applyAvailableAddProjectHosts,
+  browseProjectFolder,
   currentAddProjectHost,
   moveAddProjectActiveIndex,
   openAddProjectFlow,
@@ -33,6 +34,7 @@ import {
   type AddProjectFlowState,
   type AddProjectHost,
   type AddProjectTab,
+  type BrowseFolder,
 } from "./model";
 import { NewFolderTab, useNewFolderTab } from "./new-folder-tab";
 import { buildSuggestedParentDirectories, defaultProjectLocation } from "./options";
@@ -228,7 +230,9 @@ export function AddProjectFlow({ request, onClose }: AddProjectFlowProps): React
     host,
     query: state.existing.query,
     selectedId: state.existing.selectedId,
-    recommendedPaths,
+    projectPaths,
+    tree: state.tree,
+    visible: state.tab === "existing",
     openPath: actions.openPath,
   });
   const cloneView = useCloneTab({
@@ -298,8 +302,8 @@ export function AddProjectFlow({ request, onClose }: AddProjectFlowProps): React
     onClose();
     void router.push(buildSettingsAddHostRoute(Date.now()));
   }, [onClose]);
-  const handleBrowse = useCallback(() => {
-    // Web does not have native Electron folder browse; no-op when canBrowse is false.
+  const handleBrowse = useCallback<BrowseFolder>((path, action) => {
+    setState((current) => browseProjectFolder(current, path, action));
   }, []);
 
   const handleKeyDown = useCallback(
@@ -360,7 +364,6 @@ export function AddProjectFlow({ request, onClose }: AddProjectFlowProps): React
       <ExistingTab
         view={existingView}
         query={state.existing.query}
-        canBrowse={Boolean(host && host.online && host.canBrowse)}
         disabled={isSubmitting}
         inputRef={inputRef}
         onQueryChange={handleQueryChange}

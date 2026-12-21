@@ -10,7 +10,7 @@ import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { Button } from "@/ui/button";
 import type { DaemonConnection } from "@/daemon/daemon-connection";
 import type { TFunction } from "i18next";
-import { ArrowDownToLine, ListChevronsDownUp, SquarePen } from "lucide-react";
+import { ArrowDownToLine, ListChevronsDownUp, SquarePen, WifiOff } from "lucide-react";
 import React, {
   memo,
   type ComponentType,
@@ -52,6 +52,7 @@ import { useAgentAttentionClear } from "@/panels/use-agent-attention-clear";
 import { useAgentInputDraft, type AgentInputDraft } from "@/composer/draft/input-draft";
 import {
   type AgentScreenAgent,
+  type AgentScreenCatchUpUi,
   type AgentScreenContinuity,
   type AgentScreenMissingState,
   type AgentScreenViewState,
@@ -61,6 +62,7 @@ import { useArchiveAgent } from "@/hooks/use-archive-agent";
 import { reconcileMissingAgentStateWithPresentAgent } from "@/panels/agent-panel-load-state";
 import {
   reconcileReconnectToastState,
+  retainReconnectToast,
   type ReconnectToastState,
 } from "@/panels/reconnect-toast-state";
 import { usePaneContext, usePaneFocus } from "@/panels/pane-context";
@@ -215,6 +217,19 @@ function buildChatAgentFromState(
   };
 }
 
+function AgentLoadingStatus() {
+  const { t } = useTranslation();
+  return (
+    <div
+      role="status"
+      className="flex flex-1 flex-col items-center justify-center gap-2 text-sm text-muted-foreground"
+    >
+      <Spinner aria-hidden="true" className="size-8" />
+      {t("common.states.loading")}
+    </div>
+  );
+}
+
 function AgentLoadErrorView({ message, onRetry }: { message: string; onRetry: () => void }) {
   const { t } = useTranslation();
   return (
@@ -263,9 +278,7 @@ function renderChatAgentNonReadyView(args: {
   if (viewState.tag === "boot" || !effectiveAgent) {
     return (
       <div className="flex min-h-0 flex-1 flex-col bg-background" data-testid="agent-loading">
-        <div className="flex flex-1 flex-col items-center justify-center">
-          <Spinner className="size-8 text-muted-foreground" />
-        </div>
+        <AgentLoadingStatus />
       </div>
     );
   }
@@ -752,9 +765,7 @@ function AgentPanelBody({
   if (!agent) {
     return (
       <div className="flex min-h-0 flex-1 flex-col bg-background" data-testid="agent-loading">
-        <div className="flex flex-1 flex-col items-center justify-center">
-          <Spinner className="size-8 text-muted-foreground" />
-        </div>
+        <AgentLoadingStatus />
       </div>
     );
   }
@@ -799,7 +810,6 @@ function ChatAgentContent({
   const streamViewRef = useRef<AgentStreamViewHandle>(null);
   const clearOnAgentBlurRef = useRef<() => void>(() => {});
   const wasPaneFocusedRef = useRef(isPaneFocused);
-  const reconnectToastPresentedRef = useRef(false);
   const initAttemptTokenRef = useRef(0);
   const routeBottomAnchorRequestRef = useRef<{
     routeKey: string;
@@ -899,13 +909,7 @@ function ChatAgentContent({
       reconnectToastStateByServerId.delete(serverId);
     }
 
-    if (!shouldPresentReconnectToast) {
-      if (reconnectToastPresentedRef.current) {
-        reconnectToastPresentedRef.current = false;
-        toastApi.dismiss(RECONNECT_TOAST_ID);
-      }
-      return;
-    }
+    if (!shouldPresentReconnectToast) return;
 
     const startedAt = getHostRuntimeConnectionStatusSince(serverId) ?? Date.now();
     const previousReconnectToastState = reconnectToastStateByServerId.get(serverId);
@@ -917,45 +921,37 @@ function ChatAgentContent({
       reconnectToastStateByServerId.set(serverId, reconnectToastState);
     }
 
-    if (reconnectToastState.presented) {
-      if (!reconnectToastPresentedRef.current) {
-        reconnectToastPresentedRef.current = true;
-        toastApi.show(t("agentPanel.states.reconnecting"), {
-          durationMs: null,
-          icon: (
-            <span
-              data-testid="agent-reconnecting-status-dot"
-              className="block size-2 rounded-full bg-amber-500"
-            />
-          ),
-          testID: "agent-reconnecting-toast",
-          id: RECONNECT_TOAST_ID,
-        });
-      }
-      return;
-    }
-
-    const delayMs = Math.max(0, startedAt + RECONNECT_TOAST_DELAY_MS - Date.now());
-    const timer = setTimeout(() => {
-      if (reconnectToastStateByServerId.get(serverId) !== reconnectToastState) {
-        return;
-      }
+    const showReconnectToast = () => {
       reconnectToastState.presented = true;
-      reconnectToastPresentedRef.current = true;
       toastApi.show(t("agentPanel.states.reconnecting"), {
+        compact: true,
         durationMs: null,
         icon: (
-          <span
-            data-testid="agent-reconnecting-status-dot"
-            className="block size-2 rounded-full bg-amber-500"
+          <WifiOff
+            aria-hidden="true"
+            data-testid="agent-reconnecting-icon"
+            className="size-4 text-status-warning"
           />
         ),
         testID: "agent-reconnecting-toast",
         id: RECONNECT_TOAST_ID,
       });
+      return retainReconnectToast(() => toastApi.dismiss(RECONNECT_TOAST_ID));
+    };
+    if (reconnectToastState.presented) return showReconnectToast();
+
+    let release: (() => void) | undefined;
+    const delayMs = Math.max(0, startedAt + RECONNECT_TOAST_DELAY_MS - Date.now());
+    const timer = setTimeout(() => {
+      if (reconnectToastStateByServerId.get(serverId) === reconnectToastState) {
+        release = showReconnectToast();
+      }
     }, delayMs);
 
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      release?.();
+    };
   }, [connectionStatus, serverId, shouldPresentReconnectToast, toastApi, t]);
 
   const isArchivingCurrentAgent = Boolean(agentId && isArchivingAgent({ serverId, agentId }));
@@ -1183,10 +1179,8 @@ function ChatAgentContent({
   invariant(effectiveAgent, "effectiveAgent is defined when the non-ready view is absent");
   const agentCwd = agentState.cwd;
   invariant(agentCwd, "agent cwd is defined when agent content is ready");
-  const showHistorySyncOverlay =
-    viewState.tag === "ready" &&
-    viewState.sync.status === "catching_up" &&
-    viewState.sync.ui === "overlay";
+  const historySyncUi =
+    viewState.tag === "ready" && viewState.sync.status === "catching_up" ? viewState.sync.ui : null;
   const showHistorySyncError = viewState.tag === "ready" && viewState.sync.status === "sync_error";
   const isRetryingHistorySync =
     viewState.tag === "ready" &&
@@ -1209,7 +1203,7 @@ function ChatAgentContent({
       handleComposerHeightChange={handleComposerHeightChange}
       handleMessageSent={handleMessageSent}
       handleRewindComplete={handleRewindComplete}
-      showHistorySyncOverlay={showHistorySyncOverlay}
+      historySyncUi={historySyncUi}
       showHistorySyncError={showHistorySyncError}
       isRetryingHistorySync={isRetryingHistorySync}
       cwd={agentCwd}
@@ -1236,7 +1230,7 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
   handleComposerHeightChange,
   handleMessageSent,
   handleRewindComplete,
-  showHistorySyncOverlay,
+  historySyncUi,
   showHistorySyncError,
   isRetryingHistorySync,
   retryTimelineSync,
@@ -1259,7 +1253,7 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
   handleComposerHeightChange: (height: number) => void;
   handleMessageSent: () => void;
   handleRewindComplete: () => void;
-  showHistorySyncOverlay: boolean;
+  historySyncUi: AgentScreenCatchUpUi | null;
   showHistorySyncError: boolean;
   isRetryingHistorySync: boolean;
   retryTimelineSync: () => void;
@@ -1406,6 +1400,16 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
           onScrollToBottomVisibilityChange={setShowScrollToBottom}
         />
       </RenderProfile>
+      {isPaneVisible && historySyncUi === "indicator" ? (
+        <div
+          role="status"
+          data-testid="agent-timeline-loading"
+          className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-center justify-center gap-2 bg-linear-to-b from-background via-background/95 via-60% to-transparent pt-2 pb-5 text-sm text-muted-foreground"
+        >
+          <Spinner aria-hidden="true" className="size-3.5" />
+          {t("common.states.loading")}
+        </div>
+      ) : null}
       {hasActiveComposer ? (
         <AgentTracks
           serverId={serverId}
@@ -1458,12 +1462,12 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
 
           {composerSection}
 
-          {showHistorySyncOverlay ? (
+          {historySyncUi === "overlay" ? (
             <div
               className="absolute inset-0 z-40 flex items-center justify-center bg-background"
               data-testid="agent-history-overlay"
             >
-              <Spinner className="size-8 text-muted-foreground" />
+              <AgentLoadingStatus />
             </div>
           ) : null}
         </DockedChatSurface>
@@ -1657,7 +1661,7 @@ const AgentStreamControlButton = memo(function AgentStreamControlButton({
       <TooltipTrigger asChild>
         <Button
           variant="outline"
-          size="icon"
+          size="icon-sm"
           type="button"
           onClick={onPress}
           aria-label={accessibilityLabel}

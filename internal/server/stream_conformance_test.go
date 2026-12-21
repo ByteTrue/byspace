@@ -53,6 +53,7 @@ while read line; do
       echo '{"type":"turn_start"}'
       echo '{"type":"message_start","message":{"role":"assistant","content":[]}}'
       echo '{"type":"message_update","assistantMessageEvent":{"type":"thinking_delta","delta":"Now answer."}}'
+      while [ -f "$0.hold-answer" ]; do sleep 0.01; done
       echo '{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"Today "}}'
       echo '{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"is "}}'
       echo '{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"2026-10-20."}}'
@@ -232,21 +233,10 @@ func subscribeTimeline(t *testing.T, ctx context.Context, ws *websocket.Conn, fe
 func TestStreamConformanceMultiStepTurn(t *testing.T) {
 	tmp := t.TempDir()
 	fakePi := writeFaithfulFakePi(t)
-	// The faithful script emits the whole turn in one burst, faster than the client can subscribe.
-	// Pace the second step's deltas so the turn is still running when the subscription lands — the
-	// test must observe a running agent_update and stream the deltas live, not recover them from a
-	// fetch after the turn already finished.
-	if runtime.GOOS != "windows" {
-		raw, readErr := os.ReadFile(fakePi)
-		if readErr != nil {
-			t.Fatal(readErr)
-		}
-		paced := strings.ReplaceAll(string(raw),
-			`echo '{"type":"message_update","assistantMessageEvent":{"type":"text_delta"`,
-			`sleep 0.15; echo '{"type":"message_update","assistantMessageEvent":{"type":"text_delta"`)
-		if writeErr := os.WriteFile(fakePi, []byte(paced), 0o755); writeErr != nil {
-			t.Fatal(writeErr)
-		}
+	// Keep the answer entirely on the live stream, even when the initial fetch is slow.
+	holdAnswer := fakePi + ".hold-answer"
+	if err := os.WriteFile(holdAnswer, nil, 0o600); err != nil {
+		t.Fatal(err)
 	}
 	workDir := filepath.Join(tmp, "project")
 	if err := os.MkdirAll(workDir, 0o755); err != nil {
@@ -291,6 +281,9 @@ func TestStreamConformanceMultiStepTurn(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, initialRows, earlyFrames := subscribeTimelineAndWait(t, ctx, ws)
+	if err := os.Remove(holdAnswer); err != nil {
+		t.Fatal(err)
+	}
 
 	type streamEvent struct {
 		seq     int
@@ -426,9 +419,8 @@ func TestStreamConformanceMultiStepTurn(t *testing.T) {
 		}
 	}
 
-	// The fake provider runs the whole turn before the subscribe/fetch handshake completes, so the
-	// timeline content (prompt row, reasoning, tool call, assistant text) is recovered from the
-	// initial fetch — exactly what the app does via use-agent-initialization. Inspect the rows.
+	// The prompt, reasoning, and tool call may precede the subscription. Recover them from
+	// the initial fetch, but require the answer itself to have arrived live.
 	for _, row := range initialRows {
 		item, _ := row["item"].(map[string]any)
 		itemType, _ := item["type"].(string)
@@ -442,10 +434,6 @@ func TestStreamConformanceMultiStepTurn(t *testing.T) {
 			sawReasoning = true
 		case "tool_call":
 			sawToolCall = true
-		case "assistant_message":
-			if text, ok := item["text"].(string); ok && text != "" {
-				textDeltas = append(textDeltas, text)
-			}
 		}
 	}
 
@@ -468,7 +456,7 @@ func TestStreamConformanceMultiStepTurn(t *testing.T) {
 		t.Fatal("expected assistant text frames, got none")
 	}
 	joined := strings.Join(textDeltas, "")
-	if !strings.Contains(joined, "Today is 2026-10-20") {
+	if joined != "Today is 2026-10-20." {
 		t.Fatalf("expected assembled assistant text, got %q", joined)
 	}
 	// Not one frame per token any more: deltas merge inside the coalescing window, and the client

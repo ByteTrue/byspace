@@ -102,6 +102,7 @@ function ComposerTrackPillTrigger({
     <PopoverTrigger asChild>
       <Button
         variant="outline"
+        size="sm"
         data-testid={testID}
         aria-label={accessibilityLabel}
         className="pointer-events-auto min-w-0 shrink-0"

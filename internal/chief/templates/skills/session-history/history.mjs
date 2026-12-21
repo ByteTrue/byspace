@@ -79,7 +79,13 @@ function visibleMessage(entry, reviews) {
     }
     if (type !== "message" || message.role !== "assistant") return;
   }
-  const text = messageText(message.content);
+  let text = messageText(message.content);
+  if (message.role === "user") {
+    text = text.replace(
+      /\n\n<byspace-system>\n\[BySpace archived Chief checkpoint context\..*\n<\/byspace-system>$/su,
+      "",
+    );
+  }
   if (
     message.role === "user" &&
     text.startsWith("<byspace-system>\n") &&

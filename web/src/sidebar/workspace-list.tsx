@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useRef, type ReactNode } from "react";
 import { CircleAlert, CircleCheck, CircleDot, CircleX } from "lucide-react";
 import { useLocation } from "react-router";
+import { useTranslation } from "react-i18next";
 import { isHomeProjectViewKey } from "@/chief/home-workspace";
 import { useSidebarRowItems } from "@/sidebar/display-preferences/model";
 import type { HostBadgeModel } from "@/hosts/appearance";
@@ -374,6 +375,7 @@ export function SidebarWorkspaceList({
   onAddProject,
   onImportSession,
 }: SidebarWorkspaceListProps) {
+  const { t } = useTranslation();
   const { pathname } = useLocation();
   const showShortcutBadges = useShowShortcutBadges();
   const lookups = useHostLookups(allProjects);
@@ -474,7 +476,14 @@ export function SidebarWorkspaceList({
           </div>
         ) : null}
         {doneProjects.length > 0 ? (
-          <ProjectList projects={doneProjects} context={context} onReorder={onProjectReorder} />
+          <div data-testid="sidebar-done-section">
+            <div className="px-2">
+              <SidebarGroupLabel data-testid="sidebar-done-section-header">
+                {t("sidebar.done.title")}
+              </SidebarGroupLabel>
+            </div>
+            <ProjectList projects={doneProjects} context={context} onReorder={onProjectReorder} />
+          </div>
         ) : null}
       </>
     );

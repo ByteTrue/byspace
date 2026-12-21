@@ -100,7 +100,7 @@ export async function expectReconnectingToastVisible(
     timeout: options?.timeout ?? 30_000,
   });
   await expect(toast).toHaveText("Reconnecting");
-  await expect(toast.getByTestId("agent-reconnecting-status-dot")).toBeVisible();
+  await expect(toast.getByTestId("agent-reconnecting-icon")).toBeVisible();
 }
 
 export async function expectReconnectingToastGone(

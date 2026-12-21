@@ -217,6 +217,16 @@ func (s *Session) Pid() int {
 	return s.cmd.Process.Pid
 }
 
+// Command reports the executable path used to start the session.
+func (s *Session) Command() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.cmd == nil {
+		return ""
+	}
+	return s.cmd.Path
+}
+
 // outputCoalesceWindow bounds how long a burst of PTY reads waits before being sent.
 //
 // Ported from terminal-output-coalescer.ts. Every read used to produce one websocket frame, so
