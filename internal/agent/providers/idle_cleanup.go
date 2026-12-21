@@ -3,7 +3,6 @@ package providers
 import (
 	"context"
 	"fmt"
-	"net/url"
 )
 
 // CanStopRuntime is deliberately conservative: a provider must prove that its native runtime has
@@ -92,39 +91,6 @@ func (s *CodexSession) CanStopRuntime(ctx context.Context) (bool, error) {
 				return false, nil
 			}
 		}
-	}
-	return true, nil
-}
-
-func (s *OpenCodeSession) CanStopRuntime(ctx context.Context) (bool, error) {
-	s.mu.Lock()
-	if s.closed || s.version != 2 || s.baseURL == "" || s.sessionID == "" || s.status != "idle" || s.activeTurnID != "" || len(s.pendingPermissions) != 0 || s.v2Execution.submitting || s.v2Execution.verify {
-		s.mu.Unlock()
-		return false, nil
-	}
-	generation, sessionID := s.serverGeneration, s.sessionID
-	s.mu.Unlock()
-
-	idle, err := s.nativeIdle(ctx)
-	if err != nil || !idle {
-		return false, err
-	}
-	for _, kind := range []string{"permission", "form"} {
-		var page struct{ Data []map[string]any }
-		if err := s.readV2Session(ctx, "/"+url.PathEscape(sessionID)+"/"+kind, &page); err != nil {
-			return false, err
-		}
-		if page.Data == nil {
-			return false, fmt.Errorf("OpenCode %s inventory is incomplete", kind)
-		}
-		if len(page.Data) != 0 {
-			return false, nil
-		}
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.closed || s.version != 2 || s.serverGeneration != generation || s.sessionID != sessionID || s.status != "idle" || s.activeTurnID != "" || len(s.pendingPermissions) != 0 || s.v2Execution.submitting || s.v2Execution.verify {
-		return false, nil
 	}
 	return true, nil
 }
