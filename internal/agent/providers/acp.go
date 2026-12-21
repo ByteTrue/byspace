@@ -391,7 +391,7 @@ func acpResumeMethod(capabilities map[string]any) (string, error) {
 		return "session/load", nil
 	}
 	sessionCapabilities, _ := capabilities["sessionCapabilities"].(map[string]any)
-	if _, ok := sessionCapabilities["resume"]; ok {
+	if resume := sessionCapabilities["resume"]; resume != nil && resume != false {
 		return "session/resume", nil
 	}
 	return "", fmt.Errorf("ACP agent does not support session resume")

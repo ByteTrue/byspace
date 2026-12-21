@@ -4,6 +4,8 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 
 	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
@@ -12,17 +14,31 @@ import (
 
 // Reading an Agent must never discover or launch a provider. Persist only observations made by
 // its own session, and do not apply them to a different configured adapter after a switch.
-func capabilityAdapterKey(provider string, config map[string]any) string {
-	spec := providers.ResolveProviderSpecWithConfig(provider, config)
-	encoded, _ := json.Marshal([]any{provider, spec.Protocol, config})
+func (s *Server) capabilityAdapterKey(rec store.AgentRecord, config map[string]any) string {
+	spec, _, argv := providers.ProviderCommandForLaunch(providers.LaunchConfig{Provider: rec.Provider, ProviderConfig: config})
+	command := providerCatalogRuntimeCommand(rec.Provider, config, s.piCommand)
+	identities := []string{providerBinaryIdentity(command)}
+	// Interpreted launchers can change while the interpreter and argv stay the same.
+	for _, arg := range argv {
+		path := arg
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(rec.Cwd, path)
+		}
+		if info, err := os.Stat(path); err == nil && !info.IsDir() {
+			identities = append(identities, providerBinaryFileIdentity(path))
+		}
+	}
+	encoded, _ := json.Marshal([]any{rec.Provider, spec.Protocol, rec.Cwd, s.version, config, identities})
 	return fmt.Sprintf("%x", sha256.Sum256(encoded))
 }
 
 func (s *Server) agentCapabilities(rec store.AgentRecord, session providers.ManagedSession) sdk.CapabilitySnapshot {
 	config := s.providerConfigFor(rec.Provider)
-	key := capabilityAdapterKey(rec.Provider, config)
+	key := ""
 	if session != nil && rec.CapabilitySnapshot != nil {
 		key = rec.CapabilitySnapshot.AdapterKey
+	} else {
+		key = s.capabilityAdapterKey(rec, config)
 	}
 	if session == nil && rec.CapabilitySnapshot != nil && rec.CapabilitySnapshot.AdapterKey == key {
 		return *rec.CapabilitySnapshot

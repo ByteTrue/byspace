@@ -218,6 +218,80 @@ func TestNegotiatedCapabilityWireRoundTrip(t *testing.T) {
 	if !strings.Contains(string(requests), `"method":"session/load"`) || !strings.Contains(string(requests), "next prompt") {
 		t.Fatalf("missing native resume or next prompt: %s", requests)
 	}
+	waitForCondition(t, 5*time.Second, func() bool { return resumed.session.Status() == "idle" }, "resumed prompt settles")
+	srv.mu.Lock()
+	delete(srv.agents, rec.ID)
+	srv.mu.Unlock()
+	if err := resumed.session.Close(); err != nil {
+		t.Fatal(err)
+	}
+	config["command"] = []any{node, fixture, "disabled"}
+	spec, command, args = providers.ProviderCommandForLaunch(providers.LaunchConfig{Provider: "claude", ProviderConfig: config})
+	if spec.Protocol != "acp" || command != node || !slices.Equal(args, []string{node, fixture, "disabled"}) {
+		t.Fatalf("unsafe replacement fixture launch: %s %q %v", spec.Protocol, command, args)
+	}
+	if _, err := srv.store.SaveDaemonConfigChecked(map[string]any{"providers": map[string]any{"claude": config}}); err != nil {
+		t.Fatal(err)
+	}
+	cold = srv.buildAgentSnapshotPayload(*persisted)["capabilities"].(map[string]any)
+	if cold["canSelectModel"] != false {
+		t.Fatalf("changed adapter reused old negotiation: %#v", cold)
+	}
+	disabled, err := srv.startOrGetPiAgent(*persisted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	disabledSnapshot := srv.buildAgentSnapshotPayload(disabled.recordSnapshot())
+	disabledCaps := disabledSnapshot["capabilities"].(map[string]any)
+	if disabledCaps["canSelectModel"] != false || disabledCaps["canSelectThinking"] != false || disabledCaps["supportsDynamicModes"] != false {
+		t.Fatalf("new negotiation failed to clear support: %#v", disabledCaps)
+	}
+	if len(disabledSnapshot["availableModes"].([]providers.ModeDefinition)) != 0 {
+		t.Fatal("explicit empty mode inventory was replaced")
+	}
+	if err := srv.syncPiPersistenceChecked(disabled); err != nil {
+		t.Fatal(err)
+	}
+	disabledRecord, err := srv.store.GetAgent(rec.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.mu.Lock()
+	delete(srv.agents, rec.ID)
+	srv.mu.Unlock()
+	if err := disabled.session.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if snapshot := srv.buildAgentSnapshotPayload(*disabledRecord); !reflect.DeepEqual(snapshot["capabilities"], disabledCaps) {
+		t.Fatalf("unload resurrected disabled controls: %#v", snapshot)
+	}
+}
+
+func TestCapabilitySnapshotInvalidatedByLauncherReplacement(t *testing.T) {
+	root := t.TempDir()
+	launcher := filepath.Join(root, "controlled-launcher")
+	if err := os.WriteFile(launcher, []byte("first fixture version"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	srv := &Server{store: store.New(filepath.Join(root, "home"))}
+	if _, err := srv.store.SaveDaemonConfigChecked(map[string]any{"providers": map[string]any{
+		"fixture": map[string]any{"extends": "acp", "command": []any{launcher}, "enabled": false},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	rec := store.AgentRecord{Provider: "fixture", Cwd: root}
+	observed := srv.agentCapabilities(rec, nil)
+	observed.Capabilities.CanSelectModel = true
+	rec.CapabilitySnapshot = &observed
+	if caps := srv.agentCapabilities(rec, nil); !caps.Capabilities.CanSelectModel {
+		t.Fatal("unchanged launcher discarded observation")
+	}
+	if err := os.WriteFile(launcher, []byte("second fixture version with changed protocol"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if caps := srv.agentCapabilities(rec, nil); caps.Capabilities.CanSelectModel {
+		t.Fatal("replaced launcher inherited old negotiation")
+	}
 }
 
 func TestColdCapabilitySnapshotUsesConfiguredAdapter(t *testing.T) {

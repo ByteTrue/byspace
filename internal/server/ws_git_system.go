@@ -1850,18 +1850,34 @@ func rewindCapabilitiesForSession(provider string, session providers.ManagedSess
 	if session == nil {
 		return providers.RewindCapabilitiesFor(provider)
 	}
+	var declared providers.RewindCapabilities
 	if capable, ok := session.(interface {
 		RewindCapabilities() providers.RewindCapabilities
 	}); ok {
-		return capable.RewindCapabilities()
-	}
-	if capable, ok := session.(interface {
+		declared = capable.RewindCapabilities()
+	} else if capable, ok := session.(interface {
 		RewindSupport() (conversation, files, both bool)
 	}); ok {
-		conversation, files, both := capable.RewindSupport()
-		return providers.RewindCapabilities{Conversation: conversation, Files: files, Both: both}
+		declared.Conversation, declared.Files, declared.Both = capable.RewindSupport()
 	}
-	return providers.RewindCapabilities{}
+	_, conversation := session.(interface {
+		RewindConversation(context.Context, string) error
+		TreeEntryForMessage(string) (string, bool)
+	})
+	_, files := session.(interface {
+		RewindFiles(context.Context, string) error
+	})
+	_, combined := session.(interface {
+		RewindConversationAndFiles(context.Context, string) error
+	})
+	_, scoped := session.(interface {
+		RewindConversationMode(context.Context, string, string) error
+	})
+	return providers.RewindCapabilities{
+		Conversation: declared.Conversation && conversation,
+		Files:        declared.Files && conversation && files,
+		Both:         declared.SupportsRewindBoth() && conversation && (combined || scoped || files),
+	}
 }
 
 // rewindConversation asks the provider to move its conversation branch back to a message.
@@ -1905,6 +1921,15 @@ func (s *Server) rewindConversation(ctx context.Context, mp *managedPi, target, 
 	nativeFiles, hasNativeFiles := mp.session.(interface {
 		RewindFiles(context.Context, string) error
 	})
+	combined, hasCombined := mp.session.(interface {
+		RewindConversationAndFiles(context.Context, string) error
+	})
+	scopedSession, scoped := mp.session.(interface {
+		RewindConversationMode(context.Context, string, string) error
+	})
+	if mode == "both" && !hasCombined && !scoped && !hasNativeFiles {
+		return fmt.Errorf("provider %s has no combined rewind operation", agentRecord.Provider)
+	}
 	if mode == "files" {
 		if !hasNativeFiles {
 			return fmt.Errorf("provider %s does not support files-only rewind", agentRecord.Provider)
@@ -1921,9 +1946,7 @@ func (s *Server) rewindConversation(ctx context.Context, mp *managedPi, target, 
 	// Providers with a combined primitive keep the old session alive until native file rewind
 	// succeeds, then commit the prepared conversation replacement.
 	if mode == "both" {
-		if combined, ok := mp.session.(interface {
-			RewindConversationAndFiles(context.Context, string) error
-		}); ok {
+		if hasCombined {
 			if err := combined.RewindConversationAndFiles(ctx, entryID); err != nil {
 				return err
 			}
@@ -1942,12 +1965,7 @@ func (s *Server) rewindConversation(ctx context.Context, mp *managedPi, target, 
 
 	// OpenCode performs conversation and file rewind atomically. Other providers rewind the
 	// conversation first so a failed fork cannot destroy files while leaving chat untouched.
-	_, scoped := mp.session.(interface {
-		RewindConversationMode(context.Context, string, string) error
-	})
-	if scopedSession, ok := mp.session.(interface {
-		RewindConversationMode(context.Context, string, string) error
-	}); ok {
+	if scoped {
 		if err := scopedSession.RewindConversationMode(ctx, entryID, mode); err != nil {
 			return err
 		}

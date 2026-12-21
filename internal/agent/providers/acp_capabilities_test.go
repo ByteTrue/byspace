@@ -34,6 +34,8 @@ func TestACPNegotiatedPersistenceAndHistoryCapabilities(t *testing.T) {
 	}{
 		{name: "unknown"},
 		{name: "disabled", capabilities: map[string]any{"loadSession": false}},
+		{name: "resume disabled", capabilities: map[string]any{"sessionCapabilities": map[string]any{"resume": false}}},
+		{name: "resume unknown", capabilities: map[string]any{"sessionCapabilities": map[string]any{"resume": nil}}},
 		{name: "load", capabilities: map[string]any{"loadSession": true}, persistence: true},
 		{name: "resume", capabilities: map[string]any{"sessionCapabilities": map[string]any{"resume": map[string]any{}}}, persistence: true},
 		{name: "list without load", capabilities: map[string]any{"sessionCapabilities": map[string]any{"list": map[string]any{}}}},

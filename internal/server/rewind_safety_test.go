@@ -70,6 +70,36 @@ func (s *rewindOrderSession) GetState(context.Context) (*sdk.SessionState, error
 	return nil, s.stateErr
 }
 
+type incompleteRewindSession struct {
+	providers.ManagedSession
+	calls int
+}
+
+func (s *incompleteRewindSession) RewindConversation(context.Context, string) error {
+	s.calls++
+	return nil
+}
+func (s *incompleteRewindSession) TreeEntryForMessage(id string) (string, bool) { return id, true }
+func (s *incompleteRewindSession) RewindCapabilities() providers.RewindCapabilities {
+	return providers.RewindCapabilities{Conversation: true, Files: true}
+}
+
+func TestRewindRejectsMissingCombinedPrimitiveBeforeConversation(t *testing.T) {
+	mock := providers.StartMockSession(providers.MockLaunchOptions{Cwd: t.TempDir()})
+	mock.AppendTimelineItem(sdk.TimelineItem{Type: "user_message", MessageID: "current"})
+	session := &incompleteRewindSession{ManagedSession: mock}
+	mp := &managedPi{record: store.AgentRecord{Provider: "claude"}, session: session}
+	if caps := rewindCapabilitiesForSession("claude", session); caps.Files || caps.SupportsRewindBoth() {
+		t.Fatalf("missing native operation was advertised: %#v", caps)
+	}
+	if err := (&Server{}).rewindConversation(t.Context(), mp, "current", "both"); err == nil {
+		t.Fatal("combined rewind succeeded without a file operation")
+	}
+	if session.calls != 0 || len(session.Timeline()) != 1 {
+		t.Fatal("unsupported combination changed the conversation")
+	}
+}
+
 func TestRewindRejectsUnsupportedModesBeforeMutation(t *testing.T) {
 	for _, tt := range []struct {
 		name, mode, target string
