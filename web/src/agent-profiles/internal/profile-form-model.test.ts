@@ -434,7 +434,7 @@ describe("openAgentProfileForm", () => {
       expect(model.getState().submitValue?.featureValues).toEqual({ webSearch: true });
     });
 
-    it("prunes stored values the provider no longer reports", () => {
+    it("preserves stored options that have never had a UI control", () => {
       const model = openAgentProfileForm({
         mode: "edit",
         profile: {
@@ -449,7 +449,72 @@ describe("openAgentProfileForm", () => {
         { type: "toggle", id: "webSearch", label: "Web search", value: false },
       ]);
 
-      expect(model.getState().featureValues).toEqual({ webSearch: true });
+      expect(model.getState().submitValue?.featureValues).toEqual({
+        webSearch: true,
+        retiredFlag: true,
+      });
+    });
+
+    it("omits lost controls from saves without destroying edits when they return", () => {
+      const model = openWithCatalog({
+        mode: "edit",
+        profile: {
+          id: "p1",
+          name: "UI work",
+          provider: "claude",
+          featureValues: { sandbox_mode: "read-only", webSearch: true },
+        },
+      });
+      const webSearch = {
+        type: "toggle" as const,
+        id: "webSearch",
+        label: "Web search",
+        value: false,
+      };
+      model.applyFeatures(model.getState().featureRequestKey ?? "", [webSearch]);
+      model.setModel("claude-haiku-4-5", { label: "Haiku" });
+      model.applyFeatures(model.getState().featureRequestKey ?? "", []);
+      expect(model.getState().submitValue?.featureValues).toEqual({ sandbox_mode: "read-only" });
+      model.setModel("claude-opus-5", { label: "Opus" });
+      model.applyFeatures(model.getState().featureRequestKey ?? "", [webSearch]);
+      expect(model.getState().submitValue?.featureValues).toEqual({
+        sandbox_mode: "read-only",
+        webSearch: true,
+      });
+    });
+
+    it("keeps Flex selectable and saved only while the profile model advertises it", () => {
+      const model = openWithCatalog({
+        mode: "edit",
+        profile: {
+          id: "flex",
+          name: "Flex",
+          provider: "codex",
+          model: "gpt-5.2-codex",
+          featureValues: { service_tier: "flex" },
+        },
+      });
+      const speed = {
+        type: "select" as const,
+        id: "service_tier",
+        label: "Speed",
+        value: "default",
+        options: [
+          { id: "default", label: "Normal" },
+          { id: "flex", label: "Flex" },
+        ],
+      };
+      const key = model.getState().featureRequestKey ?? "";
+      model.applyFeatures(key, [speed]);
+      expect(model.getState().features).toEqual([{ ...speed, value: "flex" }]);
+      expect(model.getState().submitValue?.featureValues).toEqual({ service_tier: "flex" });
+      model.applyFeatures(key, [{ ...speed, options: [{ id: "default", label: "Normal" }] }]);
+      expect(model.getState().submitValue?.featureValues).toBeUndefined();
+      expect(model.getState().features).toEqual([
+        { ...speed, options: [{ id: "default", label: "Normal" }] },
+      ]);
+      model.applyFeatures(key, [speed]);
+      expect(model.getState().submitValue?.featureValues).toEqual({ service_tier: "flex" });
     });
 
     it("resolves an unavailable feature listing without showing the field", () => {
