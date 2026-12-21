@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -21,6 +22,10 @@ import (
 func TestAGYFixtureProcess(t *testing.T) {
 	if os.Getenv("BYSPACE_AGY_FIXTURE") != "1" {
 		return
+	}
+	if slices.Contains(os.Args, "--version") {
+		fmt.Println("1.5.21")
+		os.Exit(0)
 	}
 	decoder, encoder := json.NewDecoder(os.Stdin), json.NewEncoder(os.Stdout)
 	for {

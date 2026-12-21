@@ -8,8 +8,11 @@ if (process.argv.includes("--version")) {
 }
 
 // The native payloads follow a657c855's provider.test.ts. This peer never executes tools.
-const base = process.argv[process.argv.indexOf("--app-data-dir") + 1];
-if (!path.isAbsolute(base)) throw new Error("A private absolute app-data directory is required");
+const appDataIndex = process.argv.indexOf("--app-data-dir");
+const base = process.argv[appDataIndex + 1];
+if (appDataIndex < 0 || typeof base !== "string" || base.trim() === "" || !path.isAbsolute(base)) {
+  throw new Error("A private absolute app-data directory is required");
+}
 const sessionId = "browser-native-parent";
 let promptId;
 let clientCapabilities;
@@ -167,7 +170,10 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       id,
       result: {
         sessionId,
-        modes: { currentModeId: "agent", availableModes: [{ id: "agent", name: "Agent" }] },
+        modes: {
+          currentModeId: "default",
+          availableModes: [{ id: "default", name: "Default" }],
+        },
         models: {
           currentModelId: "native-fixture",
           availableModels: [{ modelId: "native-fixture", name: "Native fixture" }],

@@ -50,8 +50,7 @@ async function nativeAgent(page: Page) {
       workspaceId: workspace.workspaceId,
       title: "Native acceptance",
       model: "native-fixture",
-      modeId: "agent",
-      featureValues: { auto_accept: true },
+      modeId: "full-access",
     });
     await openAgentRoute(page, { workspaceId: workspace.workspaceId, agentId: agent.id });
     await expect(
