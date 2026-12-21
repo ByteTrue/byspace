@@ -185,3 +185,57 @@ func TestClaudeGatewayModelRoundTrip(t *testing.T) {
 		})
 	}
 }
+
+func TestProviderFeatureUpdateFromSessionPersistsNegotiatedValue(t *testing.T) {
+	srv := newIsolatedTestServer(t, t.TempDir())
+	rec := coldAgent(t, srv, "agent_copilot_feature_sync", "copilot")
+	session := &idleStubSession{}
+	srv.startProviderSession = func(providers.LaunchConfig) (providers.ManagedSession, error) { return session, nil }
+	if _, err := srv.startOrGetPiAgent(rec); err != nil {
+		t.Fatal(err)
+	}
+	session.mu.Lock()
+	subs := append([]func(map[string]any){}, session.subs...)
+	session.mu.Unlock()
+	if len(subs) == 0 {
+		t.Fatal("session did not subscribe to provider events")
+	}
+	subs[0](map[string]any{"type": "feature_values_changed", "featureValues": map[string]any{"agent": ""}})
+	updated, err := srv.store.GetAgent(rec.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.Config == nil || updated.Config.FeatureValues["agent"] != "" {
+		t.Fatalf("provider feature selection was not persisted: %+v", updated.Config)
+	}
+}
+
+type negotiatedFeatureSession struct {
+	*idleStubSession
+	features []providers.FeatureDefinition
+}
+
+func (s *negotiatedFeatureSession) FeatureDefinitions() []providers.FeatureDefinition {
+	return s.features
+}
+
+func TestAgentSnapshotUsesNegotiatedProviderFeatureDefinitions(t *testing.T) {
+	srv := newIsolatedTestServer(t, t.TempDir())
+	rec := coldAgent(t, srv, "agent_configured_acp_features", "configured-acp")
+	srv.store.SaveDaemonConfig(map[string]any{"providers": map[string]any{
+		"configured-acp": map[string]any{"extends": "acp", "label": "Configured ACP", "command": []any{"/bin/sh"}},
+	}})
+	session := &negotiatedFeatureSession{
+		idleStubSession: &idleStubSession{},
+		features:        []providers.FeatureDefinition{{ID: "custom_option", Label: "Custom option", Kind: "select", DefaultValue: "accepted"}},
+	}
+	srv.startProviderSession = func(providers.LaunchConfig) (providers.ManagedSession, error) { return session, nil }
+	if _, err := srv.startOrGetPiAgent(rec); err != nil {
+		t.Fatal(err)
+	}
+	payload := srv.buildAgentSnapshotPayload(rec)
+	features, _ := payload["features"].([]providers.FeatureDefinition)
+	if len(features) != 1 || features[0].ID != "custom_option" || features[0].DefaultValue != "accepted" {
+		t.Fatalf("snapshot features = %+v", features)
+	}
+}

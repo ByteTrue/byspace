@@ -65,10 +65,13 @@ func acpChoices(values []any) []ModeDefinition {
 				id, _ = entry["id"].(string)
 			}
 		}
-		if strings.TrimSpace(id) == "" {
+		if strings.TrimSpace(id) == "" && (entry == nil || entry["value"] != "") {
 			continue
 		}
 		label, _ := entry["name"].(string)
+		if label == "" && id == "" {
+			label = "Default"
+		}
 		if label == "" {
 			label = id
 		}
