@@ -825,6 +825,7 @@ func runPermitGroupCmd(args []string, stdout io.Writer) error {
 	// over-broad command instead of denying it outright. `--interrupt` stops the agent after a
 	// denial — the difference between "not this time" and "stop, I need to rethink".
 	modifiedInput := fs.String("input", "", "modified tool input as JSON (allow only)")
+	expectedRequirement := fs.String("requirement", "", "expected approval requirement as JSON from permit ls (required for Muse approvals)")
 	interrupt := fs.Bool("interrupt", false, "stop the agent after denying")
 	if err := fs.Parse(rest); err != nil {
 		return err
@@ -836,6 +837,15 @@ func runPermitGroupCmd(args []string, stdout io.Writer) error {
 	if text := strings.TrimSpace(*modifiedInput); text != "" {
 		if err := json.Unmarshal([]byte(text), &permissionInput); err != nil {
 			return fmt.Errorf("--input is not valid JSON: %w", err)
+		}
+	}
+	var requirement map[string]any
+	if text := strings.TrimSpace(*expectedRequirement); text != "" {
+		if err := json.Unmarshal([]byte(text), &requirement); err != nil {
+			return fmt.Errorf("--requirement must be a JSON object: %w", err)
+		}
+		if len(requirement) == 0 {
+			return errors.New("--requirement must be a non-empty JSON object from permit ls")
 		}
 	}
 	if *interrupt && sub != "deny" {
@@ -861,7 +871,8 @@ func runPermitGroupCmd(args []string, stdout io.Writer) error {
 		}
 		entries, _ := resp["entries"].([]any)
 		for _, it := range entries {
-			if m, ok := it.(map[string]any); ok {
+			if entry, ok := it.(map[string]any); ok {
+				m, _ := entry["agent"].(map[string]any)
 				if *agentID != "" && m["id"] != *agentID {
 					continue
 				}
@@ -889,6 +900,10 @@ func runPermitGroupCmd(args []string, stdout io.Writer) error {
 		}
 
 		response := map[string]any{"behavior": behavior}
+		// Never fetch and substitute a newer stage for the requirement the user inspected.
+		if requirement != nil {
+			response["metadata"] = map[string]any{"requirementId": requirement}
+		}
 		if permissionInput != nil {
 			response["updatedInput"] = permissionInput
 		} else {
@@ -908,16 +923,10 @@ func runPermitGroupCmd(args []string, stdout io.Writer) error {
 		}); err != nil {
 			return err
 		}
-		for {
-			resolved, err := waitSessionResp(ctx, ws, "agent_permission_resolved", "")
-			if err != nil {
-				return err
-			}
-			if resolved["agentId"] == aid && resolved["requestId"] == reqID {
-				break
-			}
+		if err := waitPermitAdmission(ctx, ws, aid, reqID); err != nil {
+			return err
 		}
-		fmt.Fprintf(stdout, "%s %s\n", behavior, reqID)
+		fmt.Fprintf(stdout, "%s %s accepted\n", behavior, reqID)
 		return nil
 
 	default:

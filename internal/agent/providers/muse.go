@@ -21,8 +21,22 @@ type museRPC interface {
 	Close() error
 }
 
+type musePermissionResponseState uint8
+
+const (
+	musePermissionInFlight musePermissionResponseState = iota
+	musePermissionAdmitted
+	musePermissionUnconfirmed
+)
+
+const musePermissionAdmissionTimeout = 5 * time.Second
+
 type musePermissionResponse struct {
-	response map[string]any
+	response    map[string]any
+	responseKey string
+	method      string
+	params      map[string]any
+	state       musePermissionResponseState
 }
 
 type MuseSession struct {
@@ -1140,7 +1154,22 @@ func (s *MuseSession) PendingPermissions() []map[string]any {
 // Permission responses are admissions; only the native view settles a request.
 func (s *MuseSession) PermissionResponsesAreAdmissions() bool { return true }
 
-func (s *MuseSession) RespondToPermission(id string, resp map[string]any) (err error) {
+func (s *MuseSession) RespondToPermission(id string, resp map[string]any) error {
+	ctx, cancel := context.WithTimeout(context.Background(), musePermissionAdmissionTimeout)
+	defer cancel()
+	return s.respondToPermission(ctx, id, resp)
+}
+
+func (s *MuseSession) respondToPermission(ctx context.Context, id string, resp map[string]any) error {
+	encoded, err := json.Marshal(resp)
+	if err != nil {
+		return fmt.Errorf("invalid Muse permission response: %w", err)
+	}
+	var snapshot map[string]any
+	if err := json.Unmarshal(encoded, &snapshot); err != nil {
+		return fmt.Errorf("invalid Muse permission response: %w", err)
+	}
+	responseKey := string(encoded)
 	s.mu.Lock()
 	question, isQuestion := s.pendingQuestions[id]
 	approval, isApproval := s.pendingPermissions[id]
@@ -1148,68 +1177,87 @@ func (s *MuseSession) RespondToPermission(id string, resp map[string]any) (err e
 		s.mu.Unlock()
 		return errors.New("unknown Muse permission")
 	}
-	if _, exists := s.pendingResponses[id]; exists {
-		s.mu.Unlock()
-		return errors.New("Muse response already admitted or in progress; awaiting native settlement")
-	}
-	if metadata, ok := resp["metadata"].(map[string]any); isApproval && ok && !reflect.DeepEqual(metadata["requirementId"], approval["currentRequirementId"]) {
-		s.mu.Unlock()
-		return errors.New("Muse approval requirement changed; review the current request")
-	}
-	if s.pendingResponses == nil {
-		s.pendingResponses = make(map[string]*musePermissionResponse)
-	}
-	claim := &musePermissionResponse{response: resp}
-	s.pendingResponses[id] = claim
-	s.mu.Unlock()
-	defer func() {
-		if err != nil {
-			s.mu.Lock()
-			// An update can replace this stage while the command is in flight.
-			if s.pendingResponses[id] == claim {
-				delete(s.pendingResponses, id)
-			}
+	if isApproval {
+		metadata, _ := resp["metadata"].(map[string]any)
+		expected, supplied := metadata["requirementId"]
+		if !supplied || expected == nil {
 			s.mu.Unlock()
+			return errors.New("Muse approval requires the displayed requirementId; inspect the pending request before deciding")
 		}
-	}()
-	params := map[string]any{"sessionId": s.id}
-	method := "approval/decide"
-	if isQuestion {
-		params["userInputId"] = id
-		if resp["behavior"] == "deny" {
-			method = "userInput/cancel"
-			if reason, ok := resp["message"].(string); ok {
-				params["reason"] = reason
+		if !reflect.DeepEqual(expected, approval["currentRequirementId"]) {
+			s.mu.Unlock()
+			return errors.New("Muse approval requirement changed; review the current request")
+		}
+	}
+	claim := s.pendingResponses[id]
+	if claim != nil {
+		if claim.state != musePermissionUnconfirmed {
+			s.mu.Unlock()
+			return errors.New("Muse response already admitted or in progress; awaiting native settlement")
+		}
+		if responseKey != claim.responseKey {
+			s.mu.Unlock()
+			return errors.New("Muse admission is unconfirmed; retry the original response or wait for native settlement")
+		}
+		claim.state = musePermissionInFlight
+	} else {
+		params := map[string]any{"sessionId": s.id, "commandId": museCommandID()}
+		method := "approval/decide"
+		var err error
+		if isQuestion {
+			params["userInputId"] = id
+			if snapshot["behavior"] == "deny" {
+				method = "userInput/cancel"
+				if reason, ok := snapshot["message"].(string); ok {
+					params["reason"] = reason
+				}
+			} else {
+				method = "userInput/answer"
+				params["answers"], err = museQuestionAnswers(question, snapshot)
 			}
 		} else {
-			method = "userInput/answer"
-			params["answers"], err = museQuestionAnswers(question, resp)
-			if err != nil {
-				return err
-			}
+			params["approvalId"] = id
+			params["choiceId"], params["requirementId"], err = museApprovalChoice(approval, snapshot)
 		}
-	} else {
-		params["approvalId"] = id
-		params["choiceId"], params["requirementId"], err = museApprovalChoice(approval, resp)
 		if err != nil {
+			s.mu.Unlock()
 			return err
 		}
+		claim = &musePermissionResponse{response: snapshot, responseKey: responseKey, method: method, params: params, state: musePermissionInFlight}
+		if s.pendingResponses == nil {
+			s.pendingResponses = make(map[string]*musePermissionResponse)
+		}
+		s.pendingResponses[id] = claim
 	}
-	result, err := museCommand(context.Background(), s.conn, method, params)
-	if err != nil {
-		return err
+	s.mu.Unlock()
+	result, err := museCommand(ctx, s.conn, claim.method, claim.params)
+	if err == nil {
+		var ack struct {
+			CommandID string `json:"commandId"`
+			Status    string `json:"status"`
+		}
+		if decodeErr := json.Unmarshal(result, &ack); decodeErr != nil {
+			err = fmt.Errorf("invalid Muse admission: %w", decodeErr)
+		} else if ack.CommandID != claim.params["commandId"] || ack.Status != "accepted" {
+			err = errors.New("invalid Muse command admission acknowledgement")
+		}
 	}
-	var ack struct {
-		CommandID string `json:"commandId"`
-		Status    string `json:"status"`
+	s.mu.Lock()
+	if s.pendingResponses[id] == claim {
+		var rejection *msp.ResponseError
+		switch {
+		case err == nil:
+			claim.state = musePermissionAdmitted
+		case errors.As(err, &rejection) && rejection.Code != -1:
+			delete(s.pendingResponses, id)
+		default:
+			// A timeout, exit or invalid ACK does not prove that intake rejected the
+			// command. Explicit retry must replay its original ID and payload.
+			claim.state = musePermissionUnconfirmed
+		}
 	}
-	if err = json.Unmarshal(result, &ack); err != nil {
-		return fmt.Errorf("invalid Muse admission: %w", err)
-	}
-	if ack.CommandID != params["commandId"] || ack.Status != "accepted" {
-		return errors.New("invalid Muse command admission acknowledgement")
-	}
-	return nil
+	s.mu.Unlock()
+	return err
 }
 
 func (s *MuseSession) museSettlementMatchesTurn(params map[string]any, question bool) bool {

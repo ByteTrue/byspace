@@ -6,6 +6,8 @@ import (
 	"errors"
 	"reflect"
 	"testing"
+
+	"github.com/ByteTrue/byspace/internal/agent/msp"
 )
 
 func TestMusePendingPermissionsIncludesApprovalsAndQuestions(t *testing.T) {
@@ -76,7 +78,7 @@ func TestMusePermissionResponseKeepsPendingUntilNativeAccepts(t *testing.T) {
 	s := &MuseSession{id: "m", conn: rpc, subs: map[int]func(map[string]any){}, pendingPermissions: map[string]map[string]any{
 		"a": {"approvalId": "a", "currentRequirementId": "stage-9", "availableChoices": []any{map[string]any{"choiceId": "allow", "decision": "approved", "scope": "once"}}},
 	}}
-	if err := s.RespondToPermission("a", map[string]any{"behavior": "allow"}); err == nil {
+	if err := s.RespondToPermission("a", map[string]any{"behavior": "allow", "metadata": map[string]any{"requirementId": "stage-9"}}); err == nil {
 		t.Fatal("native failure was hidden")
 	}
 	if got := len(s.PendingPermissions()); got != 1 {
@@ -102,7 +104,7 @@ func TestMusePermissionResponseEscalatesAllowAndResolvesOnce(t *testing.T) {
 			resolution = event["resolution"]
 		}
 	})
-	if err := s.RespondToPermission("a", map[string]any{"behavior": "allow"}); err != nil {
+	if err := s.RespondToPermission("a", map[string]any{"behavior": "allow", "metadata": map[string]any{"requirementId": "stage-10"}}); err != nil {
 		t.Fatal(err)
 	}
 	if len(s.PendingPermissions()) != 1 || resolved != 0 {
@@ -112,7 +114,7 @@ func TestMusePermissionResponseEscalatesAllowAndResolvesOnce(t *testing.T) {
 	if rpc.params["choiceId"] != "all" || rpc.params["requirementId"] != "stage-10" || len(s.PendingPermissions()) != 0 || resolved != 1 {
 		t.Fatalf("params=%#v pending=%v resolved=%d", rpc.params, s.PendingPermissions(), resolved)
 	}
-	if !reflect.DeepEqual(resolution, map[string]any{"behavior": "allow"}) {
+	if !reflect.DeepEqual(resolution, map[string]any{"behavior": "allow", "metadata": map[string]any{"requirementId": "stage-10"}}) {
 		t.Fatalf("permission resolution = %#v", resolution)
 	}
 	s.handleNotification("approval/resolved", map[string]any{"approvalId": "a"})
@@ -131,7 +133,7 @@ func TestMuseQuestionAnswerValidationAndFailureRecovery(t *testing.T) {
 	if len(s.PendingPermissions()) != 1 {
 		t.Fatal("invalid answer discarded pending question")
 	}
-	rpc.err = errors.New("native answer failed")
+	rpc.err = &msp.ResponseError{Code: -32057, Message: "native answer rejected", Data: map[string]any{"kind": "userInputAnswerInvalid"}}
 	if err := s.RespondToPermission("q", map[string]any{"behavior": "allow", "updatedInput": map[string]any{"answers": map[string]any{"Color": "Blue"}}}); err == nil {
 		t.Fatal("native answer failure hidden")
 	}
