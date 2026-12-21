@@ -17,16 +17,13 @@ import (
 	"time"
 
 	"github.com/ByteTrue/byspace/internal/execres"
+	"github.com/ByteTrue/byspace/internal/proc"
 )
 
-// OpenCode startup and shutdown budgets, ported from server-manager.ts.
+// OpenCode startup budget, ported from server-manager.ts.
 const (
 	// OpenCodeServerStartupTimeout bounds how long `opencode serve` may take to answer.
 	OpenCodeServerStartupTimeout = 30 * time.Second
-	// openCodeGracefulShutdown is how long the server gets to exit on SIGTERM before SIGKILL.
-	openCodeGracefulShutdown = 5 * time.Second
-	// openCodeForceShutdown is how long to wait after SIGKILL.
-	openCodeForceShutdown = 1 * time.Second
 )
 
 // openCodeHomeDirName is the subdirectory of the BySpace home that holds OpenCode's own state.
@@ -44,6 +41,8 @@ type OpenCodeServer struct {
 	Password string
 	cmd      *exec.Cmd
 	exited   chan error
+	done     chan struct{}
+	identity string
 	// generation increments on every restart; a client holding an old URL must not keep using it.
 	generation int
 	// retired marks a server that has been replaced and must not be handed out again.
@@ -357,11 +356,20 @@ func (p *OpenCodePool) startServer(ctx context.Context) (*OpenCodeServer, error)
 		return nil, fmt.Errorf("opencode serve: %w", err)
 	}
 
+	var identity string
+	if cmd != nil && cmd.Process != nil {
+		identity = proc.CaptureProcessIdentity(cmd.Process.Pid)
+	}
+
 	var exited chan error
+	var done chan struct{}
 	if cmd != nil && cmd.Process != nil {
 		exited = make(chan error, 1)
+		done = make(chan struct{})
 		go func() {
-			exited <- cmd.Wait()
+			err := cmd.Wait()
+			close(done)
+			exited <- err
 			close(exited)
 		}()
 	}
@@ -372,6 +380,8 @@ func (p *OpenCodePool) startServer(ctx context.Context) (*OpenCodeServer, error)
 		Password: password,
 		cmd:      cmd,
 		exited:   exited,
+		done:     done,
+		identity: identity,
 	}
 
 	// Wait for it to answer rather than assuming it is up: a server that failed to bind returns
@@ -443,38 +453,17 @@ func probeOpenCodeServer(server *OpenCodeServer) bool {
 	return true
 }
 
-// stopServer terminates the server, escalating to SIGKILL.
+// stopServer terminates the server and every process it spawned.
 func (p *OpenCodePool) stopServer(server *OpenCodeServer) {
 	if server == nil || server.cmd == nil || server.cmd.Process == nil {
 		return
 	}
 	server.markIntentionalStop()
-	// A process that never started has pid 0; signalling the group would hit our own.
+	// A process that never started has pid 0; signalling the tree would be unsafe.
 	if server.cmd.Process.Pid <= 0 {
 		return
 	}
-	// The whole process group: opencode spawns language servers and MCP children, and killing only the
-	// parent leaves them holding ports.
-	_ = killProcessGroup(server.cmd, false)
-	done := make(chan struct{})
-	go func() {
-		if server.exited != nil {
-			<-server.exited
-		} else {
-			_, _ = server.cmd.Process.Wait()
-		}
-		close(done)
-	}()
-	select {
-	case <-done:
-		return
-	case <-time.After(openCodeGracefulShutdown):
-	}
-	_ = killProcessGroup(server.cmd, true)
-	select {
-	case <-done:
-	case <-time.After(openCodeForceShutdown):
-	}
+	proc.ShutdownProcessTree(server.cmd.Process.Pid, server.done, server.identity)
 }
 
 // freePort asks the OS for an unused port.
