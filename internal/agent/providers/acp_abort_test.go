@@ -25,6 +25,8 @@ func acpAbortPipe(t *testing.T) (*ACPSession, <-chan map[string]any, *json.Encod
 		eventSubscribers:   make(map[int]func(map[string]any)),
 	}
 	s.frames = sdk.NewStreamFrames(s.flushFramesOnTimer)
+	events := []map[string]any{}
+	s.eventSubscribers[1] = func(event map[string]any) { events = append(events, event) }
 	go s.readLoop(stdout)
 	wire := make(chan map[string]any, 8)
 	go func() {
@@ -40,7 +42,21 @@ func acpAbortPipe(t *testing.T) (*ACPSession, <-chan map[string]any, *json.Encod
 	if err := s.Prompt(t.Context(), "first", nil); err != nil {
 		t.Fatal(err)
 	}
+	if !hasTurnStartWithID(events) {
+		t.Fatalf("ACP local admission has no turn identity: %v", events)
+	}
 	return s, wire, json.NewEncoder(out)
+}
+
+func hasTurnStartWithID(events []map[string]any) bool {
+	for _, event := range events {
+		if event["type"] != "turn_start" {
+			continue
+		}
+		turnID, _ := event["turnId"].(string)
+		return turnID != ""
+	}
+	return false
 }
 
 func TestACPAbortRequiresPromptSettlement(t *testing.T) {

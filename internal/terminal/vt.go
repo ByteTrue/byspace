@@ -3,8 +3,20 @@ package terminal
 import (
 	"crypto/subtle"
 	"encoding/json"
+	"fmt"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
+)
+
+var (
+	csiInputModeRe           = regexp.MustCompile(`\x1b\[(?:(?P<kittyPrefix>[<>=?]?)(?P<kittyParams>[0-9;]*)u|\?(?P<decParams>[0-9;]*)(?P<decFinal>[hl]))`)
+	incompleteCSIInputModeRe = regexp.MustCompile(`\x1b\[[<>=?]?[0-9;]*$`)
+	idxKittyPrefix           = csiInputModeRe.SubexpIndex("kittyPrefix")
+	idxKittyParams           = csiInputModeRe.SubexpIndex("kittyParams")
+	idxDecParams             = csiInputModeRe.SubexpIndex("decParams")
+	idxDecFinal              = csiInputModeRe.SubexpIndex("decFinal")
 )
 
 // Cell represents a single character cell in the virtual terminal grid.
@@ -38,17 +50,21 @@ type StateSnapshot struct {
 
 // VTGrid maintains a lightweight pure-Go virtual terminal screen buffer and input mode tracker.
 type VTGrid struct {
-	mu              sync.Mutex
-	rows            int
-	cols            int
-	cursorX         int
-	cursorY         int
-	cursorVisible   bool
-	alternateScreen bool
-	bracketedPaste  bool
-	applicationKeys bool
-	mouseTracking   bool
-	grid            [][]Cell
+	mu                 sync.Mutex
+	rows               int
+	cols               int
+	cursorX            int
+	cursorY            int
+	cursorVisible      bool
+	alternateScreen    bool
+	bracketedPaste     bool
+	applicationKeys    bool
+	mouseTracking      bool
+	win32InputMode     bool
+	kittyKeyboardFlags int
+	kittyKeyboardStack []int
+	inputModePending   string
+	grid               [][]Cell
 }
 
 // NewVTGrid creates a virtual terminal screen buffer of the given dimensions.
@@ -243,6 +259,107 @@ func (v *VTGrid) trackModesLocked(s string) {
 	if strings.Contains(s, "\x1b[?25h") {
 		v.cursorVisible = true
 	}
+	v.trackInputModesLocked(s)
+}
+
+func captureGroup(text string, loc []int, group int) (string, bool) {
+	start, end := loc[group*2], loc[group*2+1]
+	if start < 0 || end < 0 {
+		return "", false
+	}
+	return text[start:end], true
+}
+
+// trackInputModesLocked tracks ConPTY win32-input-mode (?9001h/l) and Kitty keyboard protocol
+// sequences sequentially across chunk boundaries so snapshot restores keep keyboard encoding in
+// sync with the PTY.
+func (v *VTGrid) trackInputModesLocked(data string) {
+	if data == "" {
+		return
+	}
+	text := v.inputModePending + data
+	v.inputModePending = ""
+	consumedUntil := 0
+	for _, loc := range csiInputModeRe.FindAllStringSubmatchIndex(text, -1) {
+		consumedUntil = loc[1]
+		if final, ok := captureGroup(text, loc, idxDecFinal); ok {
+			params, _ := captureGroup(text, loc, idxDecParams)
+			v.applyWin32InputModeLocked(params, final)
+			continue
+		}
+		prefix, _ := captureGroup(text, loc, idxKittyPrefix)
+		params, _ := captureGroup(text, loc, idxKittyParams)
+		v.applyKittyKeyboardModeLocked(prefix, params)
+	}
+	tail := text[consumedUntil:]
+	if pendingStart := strings.LastIndex(tail, "\x1b["); pendingStart >= 0 {
+		pending := tail[pendingStart:]
+		if incompleteCSIInputModeRe.MatchString(pending) {
+			v.inputModePending = pending
+		}
+	} else if strings.HasSuffix(tail, "\x1b") {
+		v.inputModePending = "\x1b"
+	}
+}
+
+func (v *VTGrid) applyWin32InputModeLocked(params, final string) {
+	for _, part := range strings.Split(params, ";") {
+		if part == "9001" {
+			v.win32InputMode = final == "h"
+		}
+	}
+}
+
+func (v *VTGrid) applyKittyKeyboardModeLocked(prefix, params string) {
+	parts := strings.Split(params, ";")
+	parseOptInt := func(idx int) (int, bool) {
+		if idx >= len(parts) || parts[idx] == "" {
+			return 0, false
+		}
+		n, err := strconv.Atoi(parts[idx])
+		if err != nil || n < 0 {
+			return 0, false
+		}
+		return n, true
+	}
+	switch prefix {
+	case ">":
+		v.kittyKeyboardStack = append(v.kittyKeyboardStack, v.kittyKeyboardFlags)
+		flags, ok := parseOptInt(0)
+		if !ok {
+			flags = 1
+		}
+		v.kittyKeyboardFlags = flags
+	case "=":
+		flags, _ := parseOptInt(0)
+		mode, ok := parseOptInt(1)
+		if !ok {
+			mode = 1
+		}
+		switch mode {
+		case 0:
+			v.kittyKeyboardFlags = 0
+		case 2:
+			v.kittyKeyboardFlags |= flags
+		case 3:
+			v.kittyKeyboardFlags &^= flags
+		default:
+			v.kittyKeyboardFlags = flags
+		}
+	case "<":
+		count, ok := parseOptInt(0)
+		if !ok || count < 1 {
+			count = 1
+		}
+		for i := 0; i < count; i++ {
+			if n := len(v.kittyKeyboardStack); n > 0 {
+				v.kittyKeyboardFlags = v.kittyKeyboardStack[n-1]
+				v.kittyKeyboardStack = v.kittyKeyboardStack[:n-1]
+			} else {
+				v.kittyKeyboardFlags = 0
+			}
+		}
+	}
 }
 
 // ReplayPreamble returns the ANSI sequence needed to restore active DEC private modes on reconnect.
@@ -268,6 +385,12 @@ func (v *VTGrid) replayPreambleLocked() string {
 	}
 	if !v.cursorVisible {
 		sb.WriteString("\x1b[?25l")
+	}
+	if v.kittyKeyboardFlags > 0 {
+		fmt.Fprintf(&sb, "\x1b[=%d;1u", v.kittyKeyboardFlags)
+	}
+	if v.win32InputMode {
+		sb.WriteString("\x1b[?9001h")
 	}
 	return sb.String()
 }

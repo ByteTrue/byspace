@@ -30,12 +30,11 @@ const HOST: AddProjectHost = {
   label: "Local",
   online: true,
   canAddProject: true,
-  canBrowse: true,
   canCloneGithubRepositories: true,
   canSearchGithubRepositories: true,
   canCreateDirectory: true,
 };
-const REMOTE: AddProjectHost = { ...HOST, serverId: "host-2", label: "Remote", canBrowse: false };
+const REMOTE: AddProjectHost = { ...HOST, serverId: "host-2", label: "Remote" };
 const REMOTE_OFFLINE: AddProjectHost = { ...REMOTE, online: false };
 
 const KEY = { key: "", ctrlKey: false, metaKey: false, altKey: false, shiftKey: false };

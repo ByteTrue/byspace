@@ -21,16 +21,19 @@ import (
 // abort can release a turn before its native execution ends, so its owner and
 // sequence must survive the next Prompt.
 type openCodeExecution struct {
-	lastSeq    float64
-	hasSeq     bool
-	owner      string
-	submitting bool
-	pending    *openCodeTerminal
-	submitted  chan struct{}
-	stopping   chan struct{}
-	verify     bool
-	baseline   int64
-	turnCtx    context.Context
+	lastSeq             int64
+	hasSeq              bool
+	owner               string
+	promptDeliveredSeq  int64
+	modelStepStartedSeq int64
+	startEmitted        bool
+	submitting          bool
+	pending             *openCodeTerminal
+	submitted           chan struct{}
+	stopping            chan struct{}
+	verify              bool
+	baseline            int64
+	turnCtx             context.Context
 }
 
 type openCodeTerminal struct {
@@ -40,20 +43,6 @@ type openCodeTerminal struct {
 
 func (s *OpenCodeSession) observeOpenCodeExecutionLocked(kind string, event, data map[string]any) *openCodeTerminal {
 	x := &s.v2Execution
-	durable, _ := event["durable"].(map[string]any)
-	if id := openCodeString(durable["aggregateID"]); id != "" && id != s.sessionID {
-		return nil
-	}
-	seq, ok := durable["seq"].(float64)
-	if n, isInt := durable["seq"].(int); isInt {
-		seq, ok = float64(n), true
-	}
-	if ok {
-		if x.hasSeq && seq <= x.lastSeq {
-			return nil
-		}
-		x.lastSeq, x.hasSeq = seq, true
-	}
 	if kind == "session.execution.started" {
 		x.owner = s.activeTurnID
 		x.pending = nil
@@ -82,6 +71,38 @@ func (s *OpenCodeSession) observeOpenCodeExecutionLocked(kind string, event, dat
 	return terminal
 }
 
+func openCodeEventSequence(event map[string]any) (int64, bool) {
+	durable, _ := event["durable"].(map[string]any)
+	switch value := durable["seq"].(type) {
+	case float64:
+		return int64(value), float64(int64(value)) == value
+	case int:
+		return int64(value), true
+	case int64:
+		return value, true
+	default:
+		return 0, false
+	}
+}
+
+// Admission, inbox delivery and execution start arrive independently. Only the
+// last of the three may publish, and callbacks must run outside the session lock.
+func (s *OpenCodeSession) takeProviderStartLocked() func() {
+	x := &s.v2Execution
+	token := s.activeRequestToken
+	if token == "" || s.activeTurnID == "" ||
+		x.submitting || x.startEmitted || x.promptDeliveredSeq == 0 || x.modelStepStartedSeq <= x.promptDeliveredSeq {
+		return nil
+	}
+	x.startEmitted = true
+	subs := s.copyOpenCodeSubscribersLocked()
+	return func() {
+		for _, fn := range subs {
+			fn(map[string]any{"type": "byspace_provider_turn_started", "requestToken": token})
+		}
+	}
+}
+
 func (s *OpenCodeSession) acceptOpenCodePrompt(turnID string) {
 	s.mu.Lock()
 	if s.activeTurnID != turnID {
@@ -93,7 +114,11 @@ func (s *OpenCodeSession) acceptOpenCodePrompt(turnID string) {
 	x.endAdmission()
 	verify := x.verify
 	ctx := x.turnCtx
+	start := s.takeProviderStartLocked()
 	s.mu.Unlock()
+	if start != nil {
+		start()
+	}
 	if verify {
 		s.reconcileReplacement(ctx, turnID, terminal)
 		for {
@@ -242,9 +267,23 @@ func (s *OpenCodeSession) handleOpenCodeEvent(envelope map[string]any) {
 	s.mu.Lock()
 	s.eventTimelineIndex = -1
 	sid := s.sessionID
+	durable, _ := event["durable"].(map[string]any)
+	if aggregate := openCodeString(durable["aggregateID"]); aggregate != "" && aggregate != sid && (typeName == "session.inbox.delivered" || strings.HasPrefix(typeName, "session.execution.")) {
+		s.mu.Unlock()
+		return
+	}
 	if eventSession := openCodeString(properties["sessionID"]); eventSession != "" && eventSession != sid {
 		s.mu.Unlock()
 		return
+	}
+	if s.version == 2 {
+		if seq, ok := openCodeEventSequence(event); ok {
+			if s.v2Execution.hasSeq && seq <= s.v2Execution.lastSeq {
+				s.mu.Unlock()
+				return
+			}
+			s.v2Execution.lastSeq, s.v2Execution.hasSeq = seq, true
+		}
 	}
 	switch typeName {
 	case "session.text.delta", "session.reasoning.delta":
@@ -273,6 +312,33 @@ func (s *OpenCodeSession) handleOpenCodeEvent(envelope map[string]any) {
 		}
 	case "session.usage.updated", "session.step.ended":
 		s.applyOpenCodeStepUsageLocked(properties)
+	case "session.step.started":
+		if openCodeString(properties["sessionID"]) != sid || openCodeString(properties["assistantMessageID"]) == "" {
+			s.mu.Unlock()
+			return
+		}
+		seq, ok := openCodeEventSequence(event)
+		if ok && seq > 0 && seq > s.v2Execution.modelStepStartedSeq {
+			s.v2Execution.modelStepStartedSeq = seq
+		}
+		start := s.takeProviderStartLocked()
+		s.mu.Unlock()
+		if start != nil {
+			start()
+		}
+		return
+	case "session.inbox.delivered":
+		inboxID := openCodeString(properties["inboxID"])
+		seq, ok := openCodeEventSequence(event)
+		if openCodeString(properties["sessionID"]) == sid && ok && seq > 0 && inboxID != "" && inboxID == s.activePromptMessageID {
+			s.v2Execution.promptDeliveredSeq = seq
+		}
+		start := s.takeProviderStartLocked()
+		s.mu.Unlock()
+		if start != nil {
+			start()
+		}
+		return
 	case "message.updated":
 		info, _ := properties["info"].(map[string]any)
 		if openCodeString(info["sessionID"]) != sid {
@@ -389,9 +455,13 @@ func (s *OpenCodeSession) handleOpenCodeEvent(envelope map[string]any) {
 	case "session.execution.started", "session.execution.succeeded", "session.execution.interrupted", "session.execution.failed":
 		turnID := s.activeTurnID
 		terminal := s.observeOpenCodeExecutionLocked(typeName, event, properties)
+		start := s.takeProviderStartLocked()
 		verify := s.v2Execution.verify && s.v2Execution.turnCtx != nil
 		ctx := s.v2Execution.turnCtx
 		s.mu.Unlock()
+		if start != nil {
+			start()
+		}
 		if verify && terminal != nil {
 			s.reconcileReplacement(ctx, turnID, terminal)
 			return
@@ -561,7 +631,14 @@ func publishOpenCodeTimeline(subs []func(map[string]any), seq int, turnID string
 	}
 }
 
-func (s *OpenCodeSession) dispatchOpenCodePrompt(ctx context.Context, message string, images []sdk.ImageContent, outputSchema map[string]any, delivery string) error {
+type openCodePromptOptions struct {
+	outputSchema map[string]any
+	delivery     string
+	messageID    string
+}
+
+func (s *OpenCodeSession) dispatchOpenCodePrompt(ctx context.Context, message string, images []sdk.ImageContent, opts openCodePromptOptions) error {
+	outputSchema, delivery := opts.outputSchema, opts.delivery
 	s.mu.Lock()
 	sid, cwd := s.sessionID, s.cwd
 	model, provider, mode, variant, system := s.model, s.modelProvider, s.modeID, s.thinking, s.systemPrompt
@@ -574,6 +651,9 @@ func (s *OpenCodeSession) dispatchOpenCodePrompt(ctx context.Context, message st
 	endpoint := ""
 	if s.version == 2 {
 		body["text"] = message
+		if opts.messageID != "" {
+			body["id"] = opts.messageID
+		}
 		if delivery == "" {
 			delivery = "queue"
 		}

@@ -37,12 +37,17 @@ func TestDreamRunRevertsChangesOutsideTheMemory(t *testing.T) {
 	journalBefore := readWorkspaceFile(t, workspace, "memory/history.jsonl")
 	heartbeatBefore := readWorkspaceFile(t, workspace, "HEARTBEAT.md")
 	cursorBefore := readWorkspaceFile(t, workspace, "memory/.cursor")
+	if err := AcknowledgeCheckpoints(workspace, "agent-1", position); err != nil {
+		t.Fatalf("acknowledge checkpoint: %v", err)
+	}
+	deliveryBefore := readWorkspaceFile(t, workspace, "memory/.checkpoint_delivery.json")
 
 	ds := NewDreamScheduler(workspace, DefaultConfig().Dream, time.UTC, func(string) (string, error) {
 		writeWorkspaceFile(t, workspace, "notes.md", "scratch\n")
 		writeWorkspaceFile(t, workspace, "AGENTS.md", "rewritten by the run\n")
 		writeWorkspaceFile(t, workspace, "memory/history.jsonl", "")
 		writeWorkspaceFile(t, workspace, "memory/.cursor", "0\n")
+		writeWorkspaceFile(t, workspace, "memory/.checkpoint_delivery.json", `{"cursors":{"agent-1":999}}`+"\n")
 		if err := os.Remove(filepath.Join(workspace, "HEARTBEAT.md")); err != nil {
 			return "", err
 		}
@@ -70,10 +75,13 @@ func TestDreamRunRevertsChangesOutsideTheMemory(t *testing.T) {
 	if now := readWorkspaceFile(t, workspace, "memory/.cursor"); now != cursorBefore {
 		t.Fatalf("journal cursor = %q, want %q", now, cursorBefore)
 	}
+	if now := readWorkspaceFile(t, workspace, "memory/.checkpoint_delivery.json"); now != deliveryBefore {
+		t.Fatalf("checkpoint delivery cursor = %q, want %q", now, deliveryBefore)
+	}
 	if agents := readWorkspaceFile(t, workspace, "AGENTS.md"); strings.Contains(agents, "rewritten by the run") {
 		t.Fatalf("the run's rewrite of AGENTS.md survived:\n%s", agents)
 	}
-	for _, rel := range []string{"notes.md", "AGENTS.md", "memory/history.jsonl", "memory/.cursor", "HEARTBEAT.md"} {
+	for _, rel := range []string{"notes.md", "AGENTS.md", "memory/history.jsonl", "memory/.cursor", "memory/.checkpoint_delivery.json", "HEARTBEAT.md"} {
 		if !strings.Contains(summary, rel) {
 			t.Fatalf("the result does not report %s:\n%s", rel, summary)
 		}

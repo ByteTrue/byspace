@@ -596,6 +596,7 @@ func (s *Server) commitProviderCatalogLocked(key string, ticket uint64, catalog 
 // workspace catalogs serving the provider exactly as it was before the edit, so a client that had
 // already read the scoped catalog kept seeing a provider the user had just disabled.
 func (s *Server) invalidateProviderCatalogs() {
+	s.invalidateProviderAvailability(nil)
 	s.providerCatalogPublishMu.Lock()
 	defer s.providerCatalogPublishMu.Unlock()
 	s.providerCatalogMu.Lock()

@@ -46,7 +46,7 @@ const AGENT_STATUS_LABEL_KEYS = {
   closed: "agentList.status.closed",
 } as const satisfies Record<AgentLifecycleStatus, string>;
 
-const INFO_ROW = "flex min-w-0 items-center gap-1.5 px-3 pb-2 text-xs";
+const INFO_ROW = "flex min-w-0 max-w-full items-center gap-1.5 px-3 pb-2 text-xs";
 const INFO_ICON = "size-3 shrink-0";
 type InfoIcon = ComponentType<{ className?: string }>;
 
@@ -54,7 +54,7 @@ function InfoRow({ icon: Icon, value, testId }: { icon: InfoIcon; value: string;
   return (
     <div className={cn(INFO_ROW, "text-muted-foreground")}>
       <Icon className={INFO_ICON} />
-      <span className="min-w-0 flex-1 truncate" data-testid={testId}>
+      <span className="min-w-0 flex-1 break-words" data-testid={testId}>
         {value}
       </span>
     </div>
@@ -99,7 +99,7 @@ function CopyableInfoRow({
           <Copy className={cn(INFO_ICON, "hidden group-hover/copy:block")} />
         </>
       )}
-      <span className="min-w-0 flex-1 truncate text-left" data-testid={testId}>
+      <span className="min-w-0 flex-1 break-words text-left" data-testid={testId}>
         {value}
       </span>
     </Button>
@@ -124,7 +124,7 @@ function PrRow({ hint }: { hint: PrHint }) {
     >
       <PullRequestStateIcon state={hint.state} className="group-hover/pr:hidden" />
       <ExternalLink className={cn(INFO_ICON, "hidden group-hover/pr:block")} />
-      <span className="truncate">{hint.number}</span>
+      <span className="break-words">{hint.number}</span>
     </Button>
   );
 }
@@ -201,11 +201,11 @@ function AgentRow({ agent }: { agent: Agent }) {
         />
       </span>
       <span className="flex min-w-0 flex-1 flex-col text-xs">
-        <span className="truncate" data-testid={`hover-card-agent-title-${key}`}>
+        <span className="break-words" data-testid={`hover-card-agent-title-${key}`}>
           {agent.title || t("agentList.fallbackTitle")}
         </span>
         <span
-          className="truncate text-muted-foreground"
+          className="break-words text-muted-foreground"
           data-testid={`hover-card-agent-status-${key}`}
         >
           {t(AGENT_STATUS_LABEL_KEYS[agent.status])}
@@ -278,7 +278,7 @@ function HoverCardBody({ workspace }: { workspace: SidebarWorkspaceEntry }) {
       {agents.length > 0 ? (
         <>
           <Separator />
-          <div className="flex max-h-[40vh] flex-col gap-2 overflow-y-auto px-3 py-2">
+          <div className="flex w-fit max-w-[min(90vw,480px)] flex-col gap-2 overflow-y-auto px-3 py-2">
             {agents.map((agent) => (
               <AgentRow key={agent.id} agent={agent} />
             ))}

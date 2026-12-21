@@ -12,6 +12,30 @@ func TestSystemEnvelopeRoundTrip(t *testing.T) {
 	}
 }
 
+func TestStripSystemInjectedEnvelopeSuffix(t *testing.T) {
+	userPrompt := "Please check the build."
+	combined := userPrompt + "\n\n" + FormatSystemNotificationPrompt("[BySpace archived Chief checkpoint context. background only]\ncheckpoint context")
+	got, stripped := StripSystemInjectedEnvelopeSuffix(combined)
+	if !stripped || got != userPrompt {
+		t.Fatalf("StripSystemInjectedEnvelopeSuffix() = %q, %t", got, stripped)
+	}
+	if got, stripped := StripSystemInjectedEnvelopeSuffix(FormatSystemNotificationPrompt("[BySpace archived Chief checkpoint context. background only]\ncheckpoint context")); !stripped || got != "" {
+		t.Fatalf("envelope only = %q, %t", got, stripped)
+	}
+	lookalike := userPrompt + "\n\n<byspace-system>\nmanual text\n</byspace-system> trailing"
+	if got, stripped := StripSystemInjectedEnvelopeSuffix(lookalike); stripped || got != lookalike {
+		t.Fatalf("lookalike = %q, %t", got, stripped)
+	}
+	ordinaryEnvelope := userPrompt + "\n\n" + FormatSystemNotificationPrompt("ordinary notification")
+	if got, stripped := StripSystemInjectedEnvelopeSuffix(ordinaryEnvelope); stripped || got != ordinaryEnvelope {
+		t.Fatalf("ordinary envelope suffix = %q, %t", got, stripped)
+	}
+	combinedNotification := FormatSystemNotificationPrompt("scheduled body") + "\n\n" + FormatSystemNotificationPrompt("[BySpace archived Chief checkpoint context. background only]\ncheckpoint context")
+	if got, stripped := StripSystemInjectedEnvelopeSuffix(combinedNotification); !stripped || got != "" {
+		t.Fatalf("combined daemon notification = %q, %t", got, stripped)
+	}
+}
+
 // A user who types the tag by hand must not have their message hidden, so the match is anchored
 // and requires the exact layout the formatter produces.
 func TestSystemEnvelopeRejectsLookalikes(t *testing.T) {
