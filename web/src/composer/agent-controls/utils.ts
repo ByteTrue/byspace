@@ -1,3 +1,4 @@
+import type { Agent } from "@/stores/session-store";
 import type {
   AgentFeature,
   AgentModelDefinition,
@@ -115,9 +116,16 @@ function pickSelectedModel(
 }
 
 function resolveThinkingId(
+  runtimeThinkingOptionId: string | null | undefined,
   explicitThinkingOptionId: string | null | undefined,
   selectedModel: AgentModelDefinition | null,
 ): string | null {
+  const runtimeThinkingOption = selectedModel?.thinkingOptions?.find(
+    (option) => option.id === runtimeThinkingOptionId,
+  );
+  if (runtimeThinkingOption) {
+    return runtimeThinkingOption.id;
+  }
   if (explicitThinkingOptionId && explicitThinkingOptionId !== "default") {
     return explicitThinkingOptionId;
   }
@@ -197,13 +205,39 @@ function resolveThinkingDisplay(
   return unknownThinkingLabel;
 }
 
+export function selectAgentControlsSlice(
+  agent: Pick<
+    Agent,
+    "provider" | "cwd" | "runtimeInfo" | "model" | "features" | "thinkingOptionId" | "lastUsage"
+  > | null,
+) {
+  if (!agent) return null;
+  return {
+    provider: agent.provider,
+    cwd: agent.cwd,
+    runtimeModelId: agent.runtimeInfo?.model ?? null,
+    model: agent.model,
+    features: agent.features,
+    runtimeThinkingOptionId: agent.runtimeInfo?.thinkingOptionId ?? null,
+    thinkingOptionId: agent.thinkingOptionId,
+    lastUsage: agent.lastUsage,
+  };
+}
+
 export function resolveAgentModelSelection(input: {
   models: AgentModelDefinition[] | null;
   runtimeModelId: string | null | undefined;
   configuredModelId: string | null | undefined;
+  runtimeThinkingOptionId?: string | null;
   explicitThinkingOptionId: string | null | undefined;
 }) {
-  const { models, runtimeModelId, configuredModelId, explicitThinkingOptionId } = input;
+  const {
+    models,
+    runtimeModelId,
+    configuredModelId,
+    runtimeThinkingOptionId,
+    explicitThinkingOptionId,
+  } = input;
   const normalizedRuntimeModelId = normalizeModelId(runtimeModelId);
   const normalizedConfiguredModelId = normalizeModelId(configuredModelId);
 
@@ -224,7 +258,11 @@ export function resolveAgentModelSelection(input: {
   );
 
   const thinkingOptions = selectedModel?.thinkingOptions ?? null;
-  const resolvedThinkingId = resolveThinkingId(explicitThinkingOptionId, selectedModel);
+  const resolvedThinkingId = resolveThinkingId(
+    runtimeThinkingOptionId,
+    explicitThinkingOptionId,
+    selectedModel,
+  );
   const { effectiveThinking, selectedThinkingId } = resolveThinkingSelection({
     thinkingOptions,
     resolvedThinkingId,
