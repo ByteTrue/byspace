@@ -1245,8 +1245,8 @@ func (s *ACPSession) flushTailOnExit() {
 	}
 }
 
-// SetFeatureValues applies ACP-native feature controls that can change without restarting.
-func (s *ACPSession) SetFeatureValues(values map[string]any) {
+// ApplyFeatureValues reports native failures before the daemon persists a selection.
+func (s *ACPSession) ApplyFeatureValues(ctx context.Context, values map[string]any) error {
 	if value, exists := values[acpAutoAcceptFeatureID]; exists {
 		if enabled, ok := value.(bool); ok {
 			s.mu.Lock()
@@ -1258,10 +1258,13 @@ func (s *ACPSession) SetFeatureValues(values map[string]any) {
 		if value, exists := values[map[string]string{"_agent": "agent", "fast": "fast"}[category]]; exists {
 			selected, ok := value.(string)
 			if ok {
-				_ = s.setConfigOptionValue(context.Background(), category, selected)
+				if err := s.setConfigOptionValue(ctx, category, selected); err != nil {
+					return err
+				}
 			}
 		}
 	}
+	return nil
 }
 
 // FeatureDefinitions returns the controls negotiated by this native ACP session.

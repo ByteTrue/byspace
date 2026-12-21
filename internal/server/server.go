@@ -1769,7 +1769,7 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		providerCfg := mergeProviderConfig(s.providerConfigFor(prov), req.DraftConfig)
 		spec := providers.ResolveProviderSpecWithConfig(prov, providerCfg)
 		modelID := draftModelFromConfig(req.DraftConfig)
-		cwd := draftString(req.DraftConfig, "cwd")
+		cwd := expandUserPath(draftString(req.DraftConfig, "cwd"))
 		features := providers.ProviderFeaturesForModelSpec(spec, prov, modelID, s.providerModelsFromCatalog(prov, cwd))
 		if spec.Protocol == "acp" {
 			probeCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
