@@ -111,7 +111,10 @@ func agySignIn(env []string) string {
 }
 
 func agyDiagnostic(ctx context.Context, id string, config map[string]any) string {
-	spec, bin, _ := resolveProviderLaunch(LaunchConfig{Provider: id, ProviderConfig: config})
+	spec, bin, _, err := resolveProviderLaunch(LaunchConfig{Provider: id, ProviderConfig: config})
+	if err != nil {
+		return err.Error()
+	}
 	env := acpCatalogEnvironment(config)
 	version, err := checkAgyVersion(ctx, bin, spec.DefaultArgs, env, "")
 	lines := []string{"Antigravity (" + id + ")", "  Command: " + bin, "  Version: " + version}

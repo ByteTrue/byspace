@@ -79,7 +79,10 @@ func TestOptionalACPProvidersRemainOptInWithExactLaunchArgv(t *testing.T) {
 		{"fx", []string{"fx", "acp"}}, {"hermes", []string{"hermes", "acp"}},
 		{"hoplite", []string{"hoplite", "acp"}}, {"mistral-vibe", []string{"vibe-acp"}},
 	} {
-		spec, command, argv := ProviderCommandForLaunch(LaunchConfig{Provider: test.id, ProviderConfig: map[string]any{"extends": "acp", "command": test.argv}})
+		spec, command, argv, commandErr := ProviderCommandForLaunch(LaunchConfig{Provider: test.id, ProviderConfig: map[string]any{"extends": "acp", "command": test.argv}})
+		if commandErr != nil {
+			t.Fatal(commandErr)
+		}
 		if command != test.argv[0] || !reflect.DeepEqual(argv, test.argv) || !reflect.DeepEqual(spec.DefaultArgs, test.argv[1:]) {
 			t.Fatalf("%s launch = %s %v (args %v)", test.id, command, argv, spec.DefaultArgs)
 		}

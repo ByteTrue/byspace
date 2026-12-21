@@ -38,12 +38,15 @@ func (s *Server) listProviderAccountUsage(ctx context.Context) []providers.Accou
 	return s.providerAccountUsage(ctx, "", false)
 }
 
-func usageScope(cfg providers.LaunchConfig) string {
-	_, command, argv := providers.ProviderCommandForLaunch(cfg)
+func usageScope(cfg providers.LaunchConfig) (string, error) {
+	_, command, argv, err := providers.ProviderCommandForLaunch(cfg)
+	if err != nil {
+		return "", err
+	}
 	// Include configured environment in the private cache identity, never in the wire report.
 	// Changing accounts or launch targets must not inherit the preceding login's quota.
 	encoded, _ := json.Marshal([]any{cfg.Provider, command, argv, cfg.ProviderConfig["env"]})
-	return fmt.Sprintf("%x", sha256.Sum256(encoded))
+	return fmt.Sprintf("%x", sha256.Sum256(encoded)), nil
 }
 
 func (s *Server) providerAccountUsage(ctx context.Context, sourceID string, refresh bool) []providers.AccountUsage {
@@ -86,7 +89,13 @@ func (s *Server) usageSourceReports(ctx context.Context, source providers.UsageS
 		return []providers.AccountUsage{empty}
 	}
 	launch := providers.LaunchConfig{Provider: source.ProviderID, ProviderConfig: cfg, Cwd: s.homeDir}
-	scope := usageScope(launch)
+	scope, err := usageScope(launch)
+	if err != nil {
+		s.accountUsageMu.Lock()
+		delete(s.accountUsageReports, source.ID)
+		s.accountUsageMu.Unlock()
+		return []providers.AccountUsage{accountUsageError(source.ID, err, providers.AccountUsage{})}
+	}
 	s.accountUsageMu.Lock()
 	state := s.accountUsageReports[source.ID]
 	if state == nil || state.scope != scope {
@@ -135,8 +144,8 @@ func (s *Server) usageSourceReports(ctx context.Context, source providers.UsageS
 	currentConfig := s.store.LoadDaemonConfig()
 	currentProviders, _ := currentConfig["providers"].(map[string]any)
 	currentCfg, _ := currentProviders[source.ProviderID].(map[string]any)
-	currentScope := usageScope(providers.LaunchConfig{Provider: source.ProviderID, ProviderConfig: currentCfg})
-	if currentCfg == nil || currentCfg["enabled"] == false || currentScope != scope {
+	currentScope, scopeErr := usageScope(providers.LaunchConfig{Provider: source.ProviderID, ProviderConfig: currentCfg})
+	if currentCfg == nil || currentCfg["enabled"] == false || scopeErr != nil || currentScope != scope {
 		return s.providerAccountUsage(ctx, source.ID, false)
 	}
 	s.accountUsageMu.Lock()

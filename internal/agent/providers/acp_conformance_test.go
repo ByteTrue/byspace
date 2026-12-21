@@ -138,7 +138,7 @@ func TestACPConformanceSelectionRequiresNegotiatedState(t *testing.T) {
 
 func TestACPConformanceSelectionRejectsPrepopulatedState(t *testing.T) {
 	config := fakeACPConformanceConfig(t, "models", "model-prepopulated")
-	spec, _ := ProviderSpecForLaunch("fake", config)
+	spec := ResolveProviderSpecWithConfig("fake", config)
 	session, err := startACPSession(context.Background(), LaunchConfig{
 		Provider: "fake", ProviderConfig: config, Cwd: t.TempDir(), Env: acpConformanceEnvironment(config),
 	}, spec, "")

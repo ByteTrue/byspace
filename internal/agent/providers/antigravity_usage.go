@@ -13,7 +13,10 @@ import (
 
 // Antigravity quota is manual-only: each /usage invocation refreshes Google's quota.
 func fetchAntigravityAccountUsage(ctx context.Context, cfg LaunchConfig) (AccountUsage, error) {
-	spec, command, argv := resolveProviderLaunch(cfg)
+	spec, command, argv, err := resolveProviderLaunch(cfg)
+	if err != nil {
+		return AccountUsage{}, err
+	}
 	args := append([]string(nil), argv[min(1, len(argv)):]...)
 	if len(args) == 0 {
 		args = append(args, spec.DefaultArgs...)

@@ -54,7 +54,11 @@ func TestHostUsageUnknownAccountIsOpaqueAndHostLocal(t *testing.T) {
 	srv := newIsolatedTestServer(t, t.TempDir())
 	srv.store.SaveDaemonConfig(map[string]any{"providers": map[string]any{"omp": entry}})
 	id := read(srv, true)
-	if id == "" || id == usageScope(providers.LaunchConfig{Provider: "omp", ProviderConfig: entry}) {
+	scope, err := usageScope(providers.LaunchConfig{Provider: "omp", ProviderConfig: entry})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id == "" || id == scope {
 		t.Fatalf("public identity must not expose the private launch scope: %q", id)
 	}
 	if again := read(srv, true); again != id {

@@ -38,7 +38,10 @@ func (s *Server) probePiModelsInCwd(ctx context.Context, cwd string) []pi.Catalo
 }
 
 func (s *Server) probePiLaunch(ctx context.Context, cfg providers.LaunchConfig) []pi.CatalogModel {
-	opts := providers.PiCatalogLaunch(cfg)
+	opts, err := providers.PiCatalogLaunch(cfg)
+	if err != nil {
+		return nil
+	}
 	launch := append([]string{opts.Command}, opts.Args...)
 	cwd := opts.Cwd
 	s.mu.Lock()

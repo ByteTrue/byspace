@@ -199,7 +199,10 @@ func validOMPUsageLimit(limit ompUsageLimit) bool {
 }
 
 func fetchOMPAccountUsageReports(ctx context.Context, cfg LaunchConfig) ([]AccountUsage, error) {
-	spec, command, argv := resolveProviderLaunch(cfg)
+	spec, command, argv, err := resolveProviderLaunch(cfg)
+	if err != nil {
+		return nil, err
+	}
 	if AccountUsageFamily(cfg.Provider, cfg.ProviderConfig) != "omp" {
 		return nil, fmt.Errorf("account usage is not supported for %q", spec.ID)
 	}
@@ -232,7 +235,10 @@ func fetchOMPAccountUsageReports(ctx context.Context, cfg LaunchConfig) ([]Accou
 }
 
 func fetchMuseAccountUsage(ctx context.Context, cfg LaunchConfig) (AccountUsage, error) {
-	spec, command, argv := resolveProviderLaunch(cfg)
+	spec, command, argv, err := resolveProviderLaunch(cfg)
+	if err != nil {
+		return AccountUsage{}, err
+	}
 	if AccountUsageFamily(cfg.Provider, cfg.ProviderConfig) != "muse" {
 		return AccountUsage{}, fmt.Errorf("account usage is not supported for %q", spec.ID)
 	}
@@ -310,6 +316,9 @@ func FetchAccountUsageReports(ctx context.Context, cfg LaunchConfig) ([]AccountU
 
 // FetchAccountUsage obtains account quota through the provider's native usage interface.
 func FetchAccountUsage(ctx context.Context, cfg LaunchConfig) (AccountUsage, error) {
+	if _, _, err := ProviderSpecForLaunch(cfg.Provider, cfg.ProviderConfig); err != nil {
+		return AccountUsage{}, err
+	}
 	if AccountUsageFamily(cfg.Provider, cfg.ProviderConfig) == "antigravity" {
 		return fetchAntigravityAccountUsage(ctx, cfg)
 	}
