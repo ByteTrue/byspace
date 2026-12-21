@@ -8,7 +8,12 @@ if (process.argv.includes("--version")) {
 // ACP selectors follow the pinned a657c855 Antigravity contract: grouped config choices
 // override obsolete native model variants, and thinking belongs to the selected model.
 const scenario = process.argv[2];
-let model = "gemini-4-neon";
+const openingModels = {
+  "default-middle": "claude-opus-5-5",
+  "default-last": "custom-high",
+  "default-no-effort": "gemini-pro-orchestrator-neon",
+};
+let model = openingModels[scenario] ?? "gemini-4-neon";
 let hasPrompt = false;
 let mode = "default";
 let permissionPromptId;
