@@ -108,7 +108,11 @@ func (s *Server) handleSetAgentModel(ctx context.Context, sink frameSink, raw js
 		}
 	}
 
-	if applyErr != nil && mp.recordSnapshot().Provider == "muse" {
+	var selectedState *sdk.SessionState
+	if applyErr == nil {
+		selectedState, applyErr = acpSelectionState(ctx, mp.session)
+	}
+	if applyErr != nil && requiresLiveSelectionAcceptance(mp) {
 		_ = sendSessionMsg(ctx, sink, "set_agent_model_response", map[string]any{"requestId": req.RequestID, "agentId": req.AgentID, "accepted": false, "error": applyErr.Error()})
 		return
 	}
@@ -118,6 +122,7 @@ func (s *Server) handleSetAgentModel(ctx context.Context, sink frameSink, raw js
 			rec.Config = &store.AgentConfig{}
 		}
 		rec.Config.Model = req.ModelID
+		applyACPSelection(rec, selectedState)
 		if rec.Provider == "codex" && rec.Config.FeatureValues != nil {
 			delete(rec.Config.FeatureValues, "service_tier")
 		}
@@ -172,7 +177,11 @@ func (s *Server) handleSetAgentThinking(ctx context.Context, sink frameSink, raw
 		applyErr = mp.session.SetThinkingLevel(ctx, *req.ThinkingOptionID)
 	}
 
-	if applyErr != nil && mp.recordSnapshot().Provider == "muse" {
+	var selectedState *sdk.SessionState
+	if applyErr == nil {
+		selectedState, applyErr = acpSelectionState(ctx, mp.session)
+	}
+	if applyErr != nil && requiresLiveSelectionAcceptance(mp) {
 		_ = sendSessionMsg(ctx, sink, "set_agent_thinking_response", map[string]any{"requestId": req.RequestID, "agentId": req.AgentID, "accepted": false, "error": applyErr.Error()})
 		return
 	}
@@ -182,6 +191,7 @@ func (s *Server) handleSetAgentThinking(ctx context.Context, sink frameSink, raw
 			rec.Config = &store.AgentConfig{}
 		}
 		rec.Config.ThinkingOptionID = req.ThinkingOptionID
+		applyACPSelection(rec, selectedState)
 		rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
 	})
 	// A provider keeps the running turn on its original level and applies the new one next turn.
@@ -239,7 +249,7 @@ func (s *Server) handleSetAgentMode(ctx context.Context, sink frameSink, raw jso
 		applyErr = fmt.Errorf("%w: %s reads its mode at launch", providers.ErrSettingNeedsRestart, mp.recordSnapshot().Provider)
 	}
 
-	if applyErr != nil && mp.recordSnapshot().Provider == "muse" {
+	if applyErr != nil && requiresLiveSelectionAcceptance(mp) {
 		_ = sendSessionMsg(ctx, sink, "set_agent_mode_response", map[string]any{"requestId": req.RequestID, "agentId": req.AgentID, "accepted": false, "error": applyErr.Error()})
 		return
 	}
@@ -324,12 +334,12 @@ func (s *Server) handleAgentConfigApply(ctx context.Context, sink frameSink, raw
 			applyErr = err
 		}
 	}
-	if req.Config.ThinkingOptionID != nil && strings.TrimSpace(*req.Config.ThinkingOptionID) != "" {
+	if applyErr == nil && req.Config.ThinkingOptionID != nil && strings.TrimSpace(*req.Config.ThinkingOptionID) != "" {
 		if err := mp.session.SetThinkingLevel(ctx, *req.Config.ThinkingOptionID); err != nil && applyErr == nil {
 			applyErr = err
 		}
 	}
-	if req.Config.ModeID != nil && strings.TrimSpace(*req.Config.ModeID) != "" {
+	if applyErr == nil && req.Config.ModeID != nil && strings.TrimSpace(*req.Config.ModeID) != "" {
 		if setter, ok := mp.session.(providers.ModeSetter); ok {
 			if err := setter.SetMode(ctx, *req.Config.ModeID); err != nil && applyErr == nil {
 				applyErr = err
@@ -350,7 +360,7 @@ func (s *Server) handleAgentConfigApply(ctx context.Context, sink frameSink, raw
 			featureValues = filtered
 		}
 	}
-	if len(featureValues) > 0 {
+	if applyErr == nil && len(featureValues) > 0 {
 		if setter, ok := mp.session.(providers.FeatureValueSetter); ok {
 			setter.SetFeatureValues(featureValues)
 		} else if applyErr == nil {
@@ -358,7 +368,11 @@ func (s *Server) handleAgentConfigApply(ctx context.Context, sink frameSink, raw
 		}
 	}
 
-	if applyErr != nil && mp.recordSnapshot().Provider == "muse" {
+	var selectedState *sdk.SessionState
+	if applyErr == nil {
+		selectedState, applyErr = acpSelectionState(ctx, mp.session)
+	}
+	if applyErr != nil && requiresLiveSelectionAcceptance(mp) {
 		_ = sendSessionMsg(ctx, sink, "agent.config.apply.response", map[string]any{"requestId": req.RequestID, "agentId": req.AgentID, "accepted": false, "error": applyErr.Error()})
 		return
 	}
@@ -381,6 +395,7 @@ func (s *Server) handleAgentConfigApply(ctx context.Context, sink frameSink, raw
 		if req.Config.ThinkingOptionID != nil {
 			rec.Config.ThinkingOptionID = req.Config.ThinkingOptionID
 		}
+		applyACPSelection(rec, selectedState)
 		if len(req.Config.FeatureValues) > 0 {
 			if rec.Config.FeatureValues == nil {
 				rec.Config.FeatureValues = map[string]any{}

@@ -3912,6 +3912,13 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 		}
 	}
 
+	state, stateErr := acpSelectionState(context.Background(), sess)
+	if stateErr != nil {
+		_ = sess.Close()
+		return nil, stateErr
+	}
+	applyACPSelection(&rec, state)
+
 	mp := &managedPi{
 		record:    rec,
 		session:   sess,
