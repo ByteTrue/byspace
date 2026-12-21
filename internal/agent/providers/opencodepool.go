@@ -9,7 +9,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -39,7 +38,7 @@ type OpenCodeServer struct {
 	Port     int
 	Version  int
 	Password string
-	cmd      *exec.Cmd
+	process  *openCodeProcess
 	exited   chan error
 	done     chan struct{}
 	identity string
@@ -145,6 +144,14 @@ func (s *OpenCodeServer) notifyExit(err error) {
 	}
 }
 
+// openCodeProcess owns one launch and its tree retirement boundary. On Windows retirement is
+// a job-handle close; on Unix the existing process-group shutdown is used.
+type openCodeProcess struct {
+	root *os.Process
+	wait func() error
+	stop func()
+}
+
 // OpenCodePool starts and reuses `opencode serve` processes.
 //
 // Ported from server-manager.ts. Go had no pool at all: StartOpenCodeSession either connected to an
@@ -178,7 +185,7 @@ type OpenCodePool struct {
 	// allocPort picks a free port. Overridable for tests.
 	allocPort func() (int, error)
 	// startProcess launches the server. Overridable for tests.
-	startProcess func(ctx context.Context, command string, args []string, dir string, env []string) (*exec.Cmd, error)
+	startProcess func(ctx context.Context, command string, args []string, dir string, env []string) (*openCodeProcess, error)
 	// probe reports whether a server answers. Overridable for tests, which cannot start a real
 	// opencode binary.
 	probe func(server *OpenCodeServer) bool
@@ -200,7 +207,7 @@ func NewOpenCodePool(homeDir, command string, args []string) *OpenCodePool {
 		pool.command = "opencode"
 	}
 	pool.allocPort = freePort
-	pool.startProcess = defaultStartProcess
+	pool.startProcess = startOpenCodeProcess
 	pool.probe = probeOpenCodeServer
 	pool.probeVersion = func(ctx context.Context) (int, error) {
 		return probeOpenCodeBinaryVersion(ctx, pool.command, pool.args, pool.env)
@@ -410,23 +417,23 @@ func (p *OpenCodePool) startServer(ctx context.Context) (*OpenCodeServer, error)
 
 	// Do not pass startCtx to startProcess: startCtx is cancelled by defer as soon as startServer
 	// returns, which would immediately SIGKILL the newly started long-lived opencode serve process.
-	cmd, err := p.startProcess(context.Background(), p.command, args, p.homeDir, env)
+	process, err := p.startProcess(context.Background(), p.command, args, p.homeDir, env)
 	if err != nil {
 		return nil, fmt.Errorf("opencode serve: %w", err)
 	}
 
 	var identity string
-	if cmd != nil && cmd.Process != nil {
-		identity = proc.CaptureProcessIdentity(cmd.Process.Pid)
+	if process != nil && process.root != nil {
+		identity = proc.CaptureProcessIdentity(process.root.Pid)
 	}
 
 	var exited chan error
 	var done chan struct{}
-	if cmd != nil && cmd.Process != nil {
+	if process != nil && process.root != nil {
 		exited = make(chan error, 1)
 		done = make(chan struct{})
 		go func() {
-			err := cmd.Wait()
+			err := process.wait()
 			close(done)
 			exited <- err
 			close(exited)
@@ -437,7 +444,7 @@ func (p *OpenCodePool) startServer(ctx context.Context) (*OpenCodeServer, error)
 		Port:     port,
 		Version:  version,
 		Password: password,
-		cmd:      cmd,
+		process:  process,
 		exited:   exited,
 		done:     done,
 		identity: identity,
@@ -514,15 +521,20 @@ func probeOpenCodeServer(server *OpenCodeServer) bool {
 
 // stopServer terminates the server and every process it spawned.
 func (p *OpenCodePool) stopServer(server *OpenCodeServer) {
-	if server == nil || server.cmd == nil || server.cmd.Process == nil {
+	if server == nil || server.process == nil || server.process.root == nil {
 		return
 	}
 	server.markIntentionalStop()
-	// A process that never started has pid 0; signalling the tree would be unsafe.
-	if server.cmd.Process.Pid <= 0 {
+	if server.process.stop != nil {
+		// The job remains ours after root exit, independent of PID reuse or identity capture.
+		server.process.stop()
 		return
 	}
-	proc.ShutdownProcessTree(server.cmd.Process.Pid, server.done, server.identity)
+	// A process that never started has pid 0; signalling the tree would be unsafe.
+	if server.process.root.Pid <= 0 {
+		return
+	}
+	proc.ShutdownProcessTree(server.process.root.Pid, server.done, server.identity)
 }
 
 // freePort asks the OS for an unused port.

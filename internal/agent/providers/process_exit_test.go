@@ -762,7 +762,7 @@ func TestOpenCodeProcessExitAndShutdownSuppression(t *testing.T) {
 		oldSessionID := sess2.sessionID
 		events := make(chan map[string]any, 8)
 		sess2.OnEvent(func(ev map[string]any) { events <- ev })
-		if err := server.cmd.Process.Kill(); err != nil {
+		if err := server.process.root.Kill(); err != nil {
 			t.Fatal(err)
 		}
 		deadline := time.Now().Add(5 * time.Second)
@@ -860,10 +860,10 @@ func TestOpenCodeProcessExitAndShutdownSuppression(t *testing.T) {
 		pool.mu.Lock()
 		srv := pool.current
 		pool.mu.Unlock()
-		if srv == nil || srv.cmd == nil || srv.cmd.Process == nil {
+		if srv == nil || srv.process == nil || srv.process.root == nil {
 			t.Fatalf("expected live shared OpenCodeServer, got %+v", srv)
 		}
-		if err := srv.cmd.Process.Kill(); err != nil {
+		if err := srv.process.root.Kill(); err != nil {
 			t.Fatal(err)
 		}
 
