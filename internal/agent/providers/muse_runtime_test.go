@@ -11,6 +11,10 @@ import (
 )
 
 func runMuseMSPHelper() {
+	if os.Getenv("BYSPACE_MUSE_RECOVERY_HELPER") == "1" {
+		runMuseRecoveryHelper()
+		return
+	}
 	scanner := bufio.NewScanner(os.Stdin)
 	for scanner.Scan() {
 		var req map[string]any
