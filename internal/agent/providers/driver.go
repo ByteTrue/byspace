@@ -224,21 +224,6 @@ func GetProviderSpec(providerID string) ProviderSpec {
 	}
 }
 
-// IsBinaryAvailable checks whether a provider binary exists in PATH or via an override env var.
-func IsBinaryAvailable(spec ProviderSpec, piCommandOverride string) bool {
-	if spec.ID == "pi" && piCommandOverride != "" {
-		return true
-	}
-	envKey := strings.ToUpper(strings.ReplaceAll(spec.ID, "-", "_")) + "_COMMAND"
-	if v := strings.TrimSpace(os.Getenv(envKey)); v != "" {
-		return true
-	}
-	// LookPath alone returns the first match on PATH, which is not the same as a binary that
-	// runs: a stale install earlier in PATH shadows a good one later and the providers page then
-	// reports "not installed" for a machine where it plainly is.
-	return execres.IsCommandAvailable(context.Background(), spec.Binary)
-}
-
 // isProviderLaunchAvailable probes only the executable selected for this launch.
 func isProviderLaunchAvailable(cfg LaunchConfig) bool {
 	spec, command, _ := ProviderCommandForLaunch(cfg)
@@ -548,20 +533,6 @@ func shownModelsFromConfig(cfg map[string]any) []string {
 	}
 	if len(out) == 0 {
 		return nil
-	}
-	return out
-}
-
-// BuildAvailableProviders builds the `providers` array for `list_available_providers_response`.
-func BuildAvailableProviders(piCommandOverride string) []map[string]any {
-	out := make([]map[string]any, 0, len(BuiltinProviders))
-	for _, spec := range BuiltinProviders {
-		avail := IsBinaryAvailable(spec, piCommandOverride)
-		out = append(out, map[string]any{
-			"provider":  spec.ID,
-			"available": avail,
-			"error":     nil,
-		})
 	}
 	return out
 }

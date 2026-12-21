@@ -1,25 +1,21 @@
 package providers
 
 import (
-	"runtime"
 	"testing"
 
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
 )
 
 func TestBuildSnapshotEntriesReportsCustomACPCatalogErrors(t *testing.T) {
-	executable := "/bin/sh"
-	if runtime.GOOS == "windows" {
-		executable = "cmd.exe"
-	}
+	executable := mustTestExecutable(t)
 	entries := BuildSnapshotEntries(func(providerID string) ProviderCatalog {
 		if providerID == "custom-error" {
 			return ProviderCatalog{Error: "authentication required"}
 		}
 		return ProviderCatalog{}
-	}, "", map[string]any{
+	}, "", isolatedCatalogConfig(t, map[string]any{
 		"custom-error": map[string]any{"extends": "acp", "command": []any{executable}},
-	})
+	}))
 	entry := providerSnapshotEntry(t, entries, "custom-error")
 	if entry["status"] != "error" || entry["error"] != "authentication required" {
 		t.Fatalf("entry = %#v", entry)
@@ -30,10 +26,7 @@ func TestBuildSnapshotEntriesReportsCustomACPCatalogErrors(t *testing.T) {
 }
 
 func TestBuildSnapshotEntriesACPRuntimeCatalogOnlyForReadyProviders(t *testing.T) {
-	executable := "/bin/sh"
-	if runtime.GOOS == "windows" {
-		executable = "cmd.exe"
-	}
+	executable := mustTestExecutable(t)
 	probed := map[string]bool{}
 	entries := BuildSnapshotEntries(func(providerID string) ProviderCatalog {
 		probed[providerID] = true
@@ -44,11 +37,11 @@ func TestBuildSnapshotEntriesACPRuntimeCatalogOnlyForReadyProviders(t *testing.T
 			Models: []sdk.CatalogModel{{ID: "native", Label: "Native", Provider: providerID}},
 			Modes:  []ModeDefinition{{ID: "native-mode", Label: "Native mode"}},
 		}
-	}, "", map[string]any{
+	}, "", isolatedCatalogConfig(t, map[string]any{
 		"fake":    map[string]any{"extends": "acp", "command": []any{executable}},
 		"off":     map[string]any{"extends": "acp", "command": []any{executable}, "enabled": false},
 		"missing": map[string]any{"extends": "acp", "command": []any{"/nonexistent/acp-provider"}},
-	})
+	}))
 	entry := providerSnapshotEntry(t, entries, "fake")
 	models := entry["models"].([]sdk.CatalogModel)
 	if len(models) != 1 || models[0].ID != "native" {
@@ -66,10 +59,7 @@ func TestBuildSnapshotEntriesACPRuntimeCatalogOnlyForReadyProviders(t *testing.T
 }
 
 func TestBuildSnapshotEntriesACPModelOverridesMergeOnce(t *testing.T) {
-	executable := "/bin/sh"
-	if runtime.GOOS == "windows" {
-		executable = "cmd.exe"
-	}
+	executable := mustTestExecutable(t)
 	entries := BuildSnapshotEntries(func(providerID string) ProviderCatalog {
 		if providerID != "fake" {
 			return ProviderCatalog{}
@@ -78,13 +68,13 @@ func TestBuildSnapshotEntriesACPModelOverridesMergeOnce(t *testing.T) {
 			Models: []sdk.CatalogModel{{ID: "native", Label: "Native"}},
 			Modes:  []ModeDefinition{{ID: "native-mode", Label: "Native mode"}},
 		}
-	}, "", map[string]any{
+	}, "", isolatedCatalogConfig(t, map[string]any{
 		"fake": map[string]any{
 			"extends": "acp", "command": []any{executable},
 			"models":           []any{map[string]any{"id": "configured", "label": "Configured"}},
 			"additionalModels": []any{map[string]any{"id": "additional", "label": "Additional"}},
 		},
-	})
+	}))
 	entry := providerSnapshotEntry(t, entries, "fake")
 	models := entry["models"].([]sdk.CatalogModel)
 	if len(models) != 2 || models[0].ID != "configured" || models[1].ID != "additional" {
@@ -102,16 +92,13 @@ func TestBuildSnapshotEntriesACPModelOverridesMergeOnce(t *testing.T) {
 }
 
 func TestBuildSnapshotEntriesACPEmptyProbeKeepsFallback(t *testing.T) {
-	executable := "/bin/sh"
-	if runtime.GOOS == "windows" {
-		executable = "cmd.exe"
-	}
-	entries := BuildSnapshotEntries(func(string) ProviderCatalog { return ProviderCatalog{} }, "", map[string]any{
+	executable := mustTestExecutable(t)
+	entries := BuildSnapshotEntries(func(string) ProviderCatalog { return ProviderCatalog{} }, "", isolatedCatalogConfig(t, map[string]any{
 		"fake": map[string]any{
 			"extends": "acp", "command": []any{executable},
 			"models": []any{map[string]any{"id": "configured", "label": "Configured"}},
 		},
-	})
+	}))
 	entry := providerSnapshotEntry(t, entries, "fake")
 	models := entry["models"].([]sdk.CatalogModel)
 	if len(models) != 1 || models[0].ID != "configured" {
