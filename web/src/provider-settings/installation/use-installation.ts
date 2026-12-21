@@ -67,22 +67,32 @@ export function useInstallation({
   const status = operation.data?.status;
   useEffect(() => {
     if (status !== "succeeded") return;
-    void client.invalidateQueries({
-      queryKey: ["provider-installation", serverId, provider, "inspection"],
-    });
-    void client.invalidateQueries({
-      queryKey: ["provider-installation", serverId, provider, "check"],
-    });
+    void client.invalidateQueries(
+      {
+        queryKey: ["provider-installation", serverId, provider, "inspection"],
+      },
+      { cancelRefetch: false },
+    );
+    void client.invalidateQueries(
+      {
+        queryKey: ["provider-installation", serverId, provider, "check"],
+      },
+      { cancelRefetch: false },
+    );
   }, [client, operationId, status, serverId, provider]);
   const refresh = useMutation({
     mutationFn: async () => {
+      // fetchQuery otherwise joins an ordinary in-flight read and discards refresh=true.
+      await client.cancelQueries({ queryKey: inspectionKey, exact: true });
       const installed = await client.fetchQuery({
         queryKey: inspectionKey,
         queryFn: () => inspect(true),
         staleTime: 0,
       });
-      if (installed.status === "installed")
+      if (installed.status === "installed") {
+        await client.cancelQueries({ queryKey: checkKey, exact: true });
         await client.fetchQuery({ queryKey: checkKey, queryFn: () => check(true), staleTime: 0 });
+      }
     },
   });
   const update = useMutation({

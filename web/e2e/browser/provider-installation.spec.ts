@@ -4,7 +4,9 @@ import { expect, test } from "../support/fixtures";
 import { getServerId } from "../support/helpers/server-id";
 import { gotoAppShell } from "../support/helpers/app";
 
-const state = path.resolve("../.dev/provider-installation-fixture");
+const englishState = path.resolve("../.dev/provider-installation-fixture-en");
+const chineseState = path.resolve("../.dev/provider-installation-fixture-zh-CN");
+const command = [process.execPath, path.resolve("e2e/fixtures/provider-installation.mjs")];
 test.use({
   e2eDaemonConfig: {
     version: 1,
@@ -17,20 +19,30 @@ test.use({
         copilot: {
           enabled: true,
           extends: "acp",
-          command: [process.execPath, path.resolve("e2e/fixtures/provider-installation.mjs")],
-          env: { BYSPACE_INSTALLATION_FIXTURE: state },
+          command,
+          env: { BYSPACE_INSTALLATION_FIXTURE: englishState },
+        },
+        "copilot-zh": {
+          enabled: true,
+          extends: "copilot",
+          command,
+          env: { BYSPACE_INSTALLATION_FIXTURE: chineseState },
         },
       },
     },
   },
 });
 test.afterAll(async () => {
-  await rm(state, { recursive: true, force: true });
+  await rm(englishState, { recursive: true, force: true });
+  await rm(chineseState, { recursive: true, force: true });
 });
 
 for (const locale of ["en", "zh-CN"]) {
   test.describe(locale, () => {
     test.use({ locale });
+    // Separate saved launches also keep the two operation ledgers independent.
+    const state = locale === "en" ? englishState : chineseState;
+    const provider = locale === "en" ? "copilot" : "copilot-zh";
     test("provider updater retains progress across reload, fails, cancels and retries", async ({
       page,
     }, testInfo) => {
@@ -40,7 +52,7 @@ for (const locale of ["en", "zh-CN"]) {
       await rm(path.join(state, "release"), { force: true });
       await writeFile(path.join(state, "fail"), "1");
       await gotoAppShell(page);
-      await page.goto(`/settings/hosts/${getServerId()}/providers/copilot`);
+      await page.goto(`/settings/hosts/${getServerId()}/providers/${provider}`);
       const installation = page.getByTestId("provider-installation");
       const operation = page.getByTestId("provider-installation-operation");
       const update = page.getByTestId("provider-installation-update");

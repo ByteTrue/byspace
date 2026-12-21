@@ -62,6 +62,19 @@ describe("Provider installation settings", () => {
     expect(connection.updateProviderInstallation).toHaveBeenCalledWith("pi");
     expect(screen.getByTestId("provider-installation-update").hasAttribute("disabled")).toBe(true);
   });
+  it("forces a new inspection even when the initial read is still in flight", async () => {
+    connection.inspectProviderInstallation.mockImplementationOnce(() => new Promise(() => {}));
+    mount();
+    await waitFor(() =>
+      expect(connection.inspectProviderInstallation).toHaveBeenCalledWith("pi", false),
+    );
+    fireEvent.click(screen.getByTestId("provider-installation-refresh"));
+    await waitFor(() =>
+      expect(connection.inspectProviderInstallation).toHaveBeenCalledWith("pi", true),
+    );
+    await screen.findByText("settings.providers.installation.installedVersion");
+  });
+
   it("never reads or launches a disabled provider", () => {
     mount(false);
     expect(connection.inspectProviderInstallation).not.toHaveBeenCalled();
