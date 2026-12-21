@@ -37,6 +37,7 @@ const openCodeHomeDirName = "opencode-home"
 
 // OpenCodeServer is one running `opencode serve` process.
 type OpenCodeServer struct {
+	pool     *OpenCodePool
 	URL      string
 	Port     int
 	Version  int
@@ -260,6 +261,7 @@ func (p *OpenCodePool) Acquire(ctx context.Context) (*OpenCodeServer, error) {
 	if err == nil && server != nil {
 		p.generation++
 		server.generation = p.generation
+		server.pool = p
 		p.current = server
 	}
 	p.starting = nil

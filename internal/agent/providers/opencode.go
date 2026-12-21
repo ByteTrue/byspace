@@ -26,6 +26,9 @@ type OpenCodeSession struct {
 	httpClient       *http.Client
 	streamHTTPClient *http.Client
 	cmd              *exec.Cmd
+	pool             *OpenCodePool
+	serverGeneration int
+	streamGeneration int
 	acpFallbk        *ACPSession
 
 	mu                      sync.Mutex
@@ -647,56 +650,167 @@ func (s *OpenCodeSession) RespondToPermission(requestID string, response map[str
 
 func (s *OpenCodeSession) ListSubagents(parentAgentID string) []sdk.SubagentDescriptor {
 	s.mu.Lock()
-	sid, cwd := s.sessionID, s.cwd
-	endpoint := s.baseURL + "/session/" + url.PathEscape(sid) + "/children"
-	if s.version == 2 {
-		// OpenCode 2.3 removed the v1 children route. Its flat session list retains
-		// parentID, which is the native ownership relation.
-		endpoint = s.baseURL + "/api/session"
-	}
+	sid, cwd, base, version, client := s.sessionID, s.cwd, s.baseURL, s.version, s.httpClient
 	s.mu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint+"?directory="+url.QueryEscape(cwd), nil)
-	if err != nil {
-		return []sdk.SubagentDescriptor{}
+	var sessions []map[string]any
+	if version == 2 {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/session?directory="+url.QueryEscape(cwd), nil)
+		if err != nil {
+			return []sdk.SubagentDescriptor{}
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			return []sdk.SubagentDescriptor{}
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode >= 400 {
+			return []sdk.SubagentDescriptor{}
+		}
+		var payload any
+		if json.NewDecoder(resp.Body).Decode(&payload) != nil {
+			return []sdk.SubagentDescriptor{}
+		}
+		rows, _ := payload.([]any)
+		if object, ok := payload.(map[string]any); ok {
+			rows, _ = object["data"].([]any)
+		}
+		for _, raw := range rows {
+			if row, ok := raw.(map[string]any); ok {
+				sessions = append(sessions, row)
+			}
+		}
+	} else {
+		visited := map[string]bool{sid: true}
+		var discover func(string)
+		discover = func(parent string) {
+			if visited[parent] {
+				return
+			}
+			visited[parent] = true
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/session/"+url.PathEscape(parent)+"/children?directory="+url.QueryEscape(cwd), nil)
+			if err != nil {
+				return
+			}
+			resp, err := client.Do(req)
+			if err != nil {
+				return
+			}
+			if resp.StatusCode >= 400 {
+				resp.Body.Close()
+				return
+			}
+			var rows []map[string]any
+			decodeErr := json.NewDecoder(resp.Body).Decode(&rows)
+			resp.Body.Close()
+			if decodeErr != nil {
+				return
+			}
+			for _, row := range rows {
+				id := openCodeString(row["id"])
+				if id == "" || visited[id] {
+					continue
+				}
+				row["parentID"] = parent
+				sessions = append(sessions, row)
+				discover(id)
+			}
+		}
+		discover(sid)
 	}
-	resp, err := s.httpClient.Do(req)
-	if err != nil {
-		return []sdk.SubagentDescriptor{}
+	active := map[string]bool{}
+	if version == 2 {
+		request, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/session/active", nil)
+		if err == nil {
+			if response, requestErr := client.Do(request); requestErr == nil {
+				var projection map[string]any
+				decodeErr := json.NewDecoder(response.Body).Decode(&projection)
+				response.Body.Close()
+				if decodeErr == nil {
+					if data, ok := projection["data"].(map[string]any); ok {
+						projection = data
+					}
+					for id := range projection {
+						active[id] = true
+					}
+				}
+			}
+		}
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode >= 400 {
-		return []sdk.SubagentDescriptor{}
+	reachable := map[string]bool{sid: true}
+	parents := map[string]string{}
+	for {
+		changed := false
+		for _, row := range sessions {
+			id, parent := openCodeString(row["id"]), openCodeParentID(row)
+			if id != "" && reachable[parent] && !reachable[id] {
+				parents[id] = parent
+				reachable[id] = true
+				changed = true
+			}
+		}
+		if !changed {
+			break
+		}
 	}
-	var payload any
-	if json.NewDecoder(resp.Body).Decode(&payload) != nil {
-		return []sdk.SubagentDescriptor{}
-	}
-	children, _ := payload.([]any)
-	if object, _ := payload.(map[string]any); object != nil {
-		children, _ = object["data"].([]any)
-	}
-	result := make([]sdk.SubagentDescriptor, 0, len(children))
-	for _, raw := range children {
-		child, _ := raw.(map[string]any)
+	result := make([]sdk.SubagentDescriptor, 0, len(sessions))
+	for _, child := range sessions {
 		id := openCodeString(child["id"])
-		if id == "" || (s.version == 2 && openCodeString(child["parentID"]) != sid) {
+		parent := openCodeParentID(child)
+		if id == "" || !reachable[id] || parents[id] == "" {
 			continue
+		}
+		parentSubagentID := parent
+		if parent == sid {
+			parentSubagentID = ""
 		}
 		title := openCodeString(child["title"])
 		status := openCodeString(child["status"])
 		if status == "" {
+			status = openCodeString(mapStringMap(child["status"])["type"])
+		}
+		if active[id] {
+			status = "running"
+		}
+		if status == "" {
+			status = openCodeString(child["outcome"])
+		}
+		if status == "" && openCodeSessionCompleted(child) {
 			status = "completed"
+		}
+		if status == "" {
+			status = "running"
+		}
+		if status == "busy" {
+			status = "running"
+		}
+		if status == "succeeded" {
+			status = "completed"
+		}
+		if status == "interrupted" {
+			status = "canceled"
+		}
+		if status == "error" {
+			status = "failed"
+		}
+		if status == "idle" && openCodeSessionCompleted(child) {
+			status = "completed"
+		}
+		if status != "running" && status != "completed" && status != "failed" && status != "canceled" {
+			status = "running"
 		}
 		childCwd := openCodeString(child["directory"])
 		if childCwd == "" {
 			childCwd = cwd
 		}
 		now := time.Now().UTC().Format(time.RFC3339Nano)
-		descriptor := sdk.SubagentDescriptor{ID: id, ParentAgentID: parentAgentID, Provider: "opencode", Title: &title, Description: nil, Status: status, CreatedAt: now, UpdatedAt: now, ToolCallID: nil, Cwd: &childCwd, SessionID: id}
+		descriptor := sdk.SubagentDescriptor{ID: id, ParentAgentID: parentAgentID, Provider: "opencode", Title: &title, Status: status, CreatedAt: now, UpdatedAt: now, Cwd: &childCwd, SessionID: id}
+		if parentSubagentID != "" {
+			descriptor.ParentSubagentID = &parentSubagentID
+		}
 		applyOpenCodeSubagentFacts(child, &descriptor)
-		if s.version == 2 {
+		if version == 2 {
 			s.addOpenCodeSubagentFacts(ctx, id, childCwd, &descriptor)
 		} else {
 			descriptor.Subtitle = sdk.BuildSubagentSubtitle(descriptor.Kind, descriptor.Model, descriptor.Effort, descriptor.TotalTokens)
@@ -704,6 +818,14 @@ func (s *OpenCodeSession) ListSubagents(parentAgentID string) []sdk.SubagentDesc
 		result = append(result, descriptor)
 	}
 	return result
+}
+
+func mapStringMap(value any) map[string]any { result, _ := value.(map[string]any); return result }
+
+func openCodeSessionCompleted(session map[string]any) bool {
+	timing, _ := session["time"].(map[string]any)
+	_, completed := timing["completed"]
+	return completed
 }
 
 func (s *OpenCodeSession) addOpenCodeSubagentFacts(ctx context.Context, sessionID, cwd string, descriptor *sdk.SubagentDescriptor) {
@@ -730,7 +852,12 @@ func (s *OpenCodeSession) addOpenCodeSubagentFacts(ctx context.Context, sessionI
 	}
 	for _, raw := range messages {
 		message, _ := raw.(map[string]any)
-		if openCodeString(message["type"]) == "assistant" {
+		info, _ := message["info"].(map[string]any)
+		if info != nil {
+			if openCodeString(info["role"]) == "assistant" {
+				applyOpenCodeSubagentFacts(info, descriptor)
+			}
+		} else if openCodeString(message["type"]) == "assistant" {
 			applyOpenCodeSubagentFacts(message, descriptor)
 		}
 	}
@@ -805,7 +932,7 @@ func (s *OpenCodeSession) attachServer(server *OpenCodeServer) {
 		s.mu.Unlock()
 	}
 
-	stop := server.OnExit(s.handleServerExit)
+	stop := server.OnExit(func(err error) { s.handleServerExitFrom(server, err) })
 
 	s.mu.Lock()
 	if s.closed {
@@ -814,51 +941,110 @@ func (s *OpenCodeSession) attachServer(server *OpenCodeServer) {
 		return
 	}
 	s.stopServerWatch = stop
+	s.pool = server.pool
+	s.serverGeneration = server.generation
 	s.mu.Unlock()
 }
 
 func (s *OpenCodeSession) handleServerExit(exitErr error) {
-	errMsg := "opencode server exited"
-	if exitErr != nil {
-		errMsg = fmt.Sprintf("opencode server exited: %v", exitErr)
-	}
+	s.handleServerExitFrom(nil, exitErr)
+}
+
+func (s *OpenCodeSession) handleServerExitFrom(server *OpenCodeServer, exitErr error) {
 	s.mu.Lock()
-	if s.closed {
+	if s.closed || (server != nil && s.serverGeneration != server.generation) {
 		s.mu.Unlock()
 		return
 	}
-	s.closed = true
-	s.status = "closed"
-	s.lastError = errMsg
-	s.terminalErr = errors.New(errMsg)
-	s.activeTurnID = ""
-	clear(s.pendingPermissions)
-	eventCancel := s.eventCancel
+	pool := s.pool
+	if pool == nil || server == nil {
+		errMsg := "opencode server exited"
+		if exitErr != nil {
+			errMsg = fmt.Sprintf("opencode server exited: %v", exitErr)
+		}
+		s.closed, s.status, s.lastError = true, "closed", errMsg
+		s.terminalErr = errors.New(errMsg)
+		s.activeTurnID = ""
+		clear(s.pendingPermissions)
+		waiters := s.finishWaiters
+		s.finishWaiters = nil
+		subs := s.copyOpenCodeSubscribersLocked()
+		eventCancel := s.eventCancel
+		s.eventCancel = nil
+		s.stopServerWatch = nil
+		s.mu.Unlock()
+		if eventCancel != nil {
+			eventCancel()
+		}
+		for _, ch := range waiters {
+			ch <- s.terminalErr
+			close(ch)
+		}
+		for _, fn := range subs {
+			fn(map[string]any{"type": "process_exit", "error": errMsg})
+		}
+		return
+	}
+	streamCancel := s.eventCancel
 	s.eventCancel = nil
-	dispatchCancel := s.dispatchCancel
-	s.dispatchCancel = nil
-	s.stopServerWatch = nil
-	waiters := s.finishWaiters
-	s.finishWaiters = nil
-	subs := s.copyOpenCodeSubscribersLocked()
+	s.streamGeneration++
 	s.mu.Unlock()
+	if streamCancel != nil {
+		streamCancel()
+	}
+	go s.recoverOpenCodeServer(pool)
+}
 
-	if eventCancel != nil {
-		eventCancel()
-	}
-	if dispatchCancel != nil {
-		dispatchCancel()
-	}
-	for _, ch := range waiters {
-		ch <- s.terminalErr
-		close(ch)
-	}
-	ev := map[string]any{
-		"type":  "process_exit",
-		"error": errMsg,
-	}
-	for _, fn := range subs {
-		fn(ev)
+func (s *OpenCodeSession) recoverOpenCodeServer(pool *OpenCodePool) {
+	for {
+		s.mu.Lock()
+		closed, sessionID, cwd := s.closed, s.sessionID, s.cwd
+		s.mu.Unlock()
+		if closed {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), OpenCodeServerStartupTimeout)
+		server, err := pool.Acquire(ctx)
+		if err == nil && server != nil {
+			client := newOpenCodeHTTPClient(server.Password)
+			probePath := "/session/" + url.PathEscape(sessionID)
+			if server.Version == 2 {
+				probePath = "/api/session/" + url.PathEscape(sessionID) + "?directory=" + url.QueryEscape(cwd)
+			}
+			request, requestErr := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+probePath, nil)
+			if requestErr == nil {
+				response, probeErr := client.Do(request)
+				if probeErr == nil {
+					response.Body.Close()
+					if response.StatusCode == http.StatusOK {
+						s.mu.Lock()
+						if !s.closed {
+							s.baseURL, s.version, s.httpClient = server.URL, server.Version, client
+							s.streamHTTPClient = newOpenCodeStreamHTTPClient(server.Password)
+							s.mu.Unlock()
+							if server.Version == 2 {
+								if configureErr := s.configureV2(ctx); configureErr != nil {
+									cancel()
+									time.Sleep(time.Second)
+									continue
+								}
+							}
+							s.attachServer(server)
+							s.startEventStream()
+							_, _ = s.replayOpenCodeHistory(ctx, sessionID)
+							if s.version == 2 {
+								s.recoverOpenCodeApprovals(ctx)
+							}
+							cancel()
+							return
+						}
+						s.mu.Unlock()
+					}
+				}
+			}
+		}
+		cancel()
+		time.Sleep(time.Second)
 	}
 }
 
