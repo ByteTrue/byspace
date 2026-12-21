@@ -2,6 +2,8 @@ package server
 
 import (
 	"context"
+	"path/filepath"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
@@ -27,7 +29,15 @@ func TestIdleNativeCollectionAndRestore(t *testing.T) {
 			cwd := t.TempDir()
 			ws := idleTestWorkspace(t, srv, cwd)
 			rec := idleTestAgentRecord(ws, "agent_native_idle", providerID, clock.Now().Add(-2*time.Hour))
-			rec.Persistence = &store.AgentPersistenceHandle{Provider: providerID, SessionID: "idle-native-session", NativeHandle: "idle-native-session"}
+			handle, sessionID := "owned-acp-session", "owned-acp-session"
+			if protocol == "omp" {
+				handle, sessionID = filepath.Join(cwd, "owned-omp.jsonl"), "owned-omp-id"
+			}
+			env = idlenative.WithConversation(t, env, filepath.Join(cwd, "native-store.json"), handle, sessionID, []idlenative.Message{
+				{Role: "user", Text: "remember the violet compass"},
+				{Role: "assistant", Text: "the compass points west"},
+			})
+			rec.Persistence = &store.AgentPersistenceHandle{Provider: providerID, SessionID: sessionID, NativeHandle: handle}
 			state := idlenative.Settled()
 			if protocol == "acp" {
 				state = map[string]any{"loadSession": true}
@@ -40,17 +50,26 @@ func TestIdleNativeCollectionAndRestore(t *testing.T) {
 				}
 				return providers.StartACPSession(cfg, providers.ProviderSpec{ID: providerID, Binary: exe, DefaultArgs: args}, "")
 			}
-			sess, err := launch(providers.LaunchConfig{Provider: providerID})
+			srv.startProviderSession = func(cfg providers.LaunchConfig) (providers.ManagedSession, error) {
+				if cfg.SessionHandle != handle || cfg.SessionHandle == "" {
+					t.Fatalf("launch handle = %q, want %q", cfg.SessionHandle, handle)
+				}
+				return launch(cfg)
+			}
+			if err := srv.store.UpsertAgent(rec); err != nil {
+				t.Fatal(err)
+			}
+			loaded, err := srv.loadAgent(rec.ID)
 			if err != nil {
 				t.Fatal(err)
 			}
-			t.Cleanup(func() { _ = sess.Close() })
-			idleTestRegister(t, srv, rec, sess)
+			sess := loaded.session
+			assertNativeConversation(t, sess, []string{"remember the violet compass", "the compass points west"})
 			if protocol == "omp" {
 				state["hasPendingAsyncWork"] = true
 				idlenative.Write(t, control, idlenative.Control{State: state})
 			} else {
-				event := map[string]any{"jsonrpc": "2.0", "id": 900, "method": "session/request_permission", "params": map[string]any{"sessionId": "idle-native-session", "toolCall": map[string]any{"toolCallId": "permission-tool", "title": "Continue?", "status": "pending"}, "options": []any{map[string]any{"optionId": "allow", "name": "Allow", "kind": "allow_once"}}}}
+				event := map[string]any{"jsonrpc": "2.0", "id": 900, "method": "session/request_permission", "params": map[string]any{"sessionId": sessionID, "toolCall": map[string]any{"toolCallId": "permission-tool", "title": "Continue?", "status": "pending"}, "options": []any{map[string]any{"optionId": "allow", "name": "Allow", "kind": "allow_once"}}}}
 				idlenative.Write(t, control, idlenative.Control{State: state, Events: []map[string]any{event}})
 				if _, err := sess.SetModel(t.Context(), providerID, "fixture"); err != nil {
 					t.Fatal(err)
@@ -72,15 +91,17 @@ func TestIdleNativeCollectionAndRestore(t *testing.T) {
 			idlenative.Write(t, control, idlenative.Control{State: state})
 			srv.idleCleanup.Sweep()
 			idleTestAssertRegistered(t, srv, rec.ID, true)
+			assertNativeConversation(t, sess, []string{"remember the violet compass", "the compass points west"})
+			if err := srv.syncPiPersistenceChecked(loaded); err != nil {
+				t.Fatal(err)
+			}
+			stored, err := srv.store.GetAgent(rec.ID)
+			if err != nil || stored == nil || !reflect.DeepEqual(stored.Persistence, rec.Persistence) {
+				t.Fatalf("persisted identity = %+v, %v; want %+v", stored, err, rec.Persistence)
+			}
 			clock.Advance(2 * time.Hour)
 			srv.idleCleanup.Sweep()
 			idleTestAssertRegistered(t, srv, rec.ID, false)
-			srv.startProviderSession = func(cfg providers.LaunchConfig) (providers.ManagedSession, error) {
-				if cfg.SessionHandle != "idle-native-session" {
-					t.Fatalf("restore handle = %q", cfg.SessionHandle)
-				}
-				return launch(cfg)
-			}
 			restored, err := srv.loadAgent(rec.ID)
 			if err != nil {
 				t.Fatal(err)
@@ -88,13 +109,242 @@ func TestIdleNativeCollectionAndRestore(t *testing.T) {
 			if restored.session == sess {
 				t.Fatal("restoration reused the collected native process")
 			}
+			assertNativeConversation(t, restored.session, []string{"remember the violet compass", "the compass points west"})
 			if err := restored.session.Prompt(t.Context(), "continue fixture conversation", nil); err != nil {
 				t.Fatal(err)
 			}
 			if err := restored.session.WaitForFinish(t.Context()); err != nil {
 				t.Fatal(err)
 			}
+			assertNativeConversation(t, restored.session, []string{"remember the violet compass", "the compass points west", "continue fixture conversation", "retained: remember the violet compass | the compass points west | continue fixture conversation"})
+			if err := srv.syncPiPersistenceChecked(restored); err != nil {
+				t.Fatal(err)
+			}
+			stored, err = srv.store.GetAgent(rec.ID)
+			if err != nil || stored == nil || !reflect.DeepEqual(stored.Persistence, rec.Persistence) {
+				t.Fatalf("post-prompt persistence = %+v, %v", stored, err)
+			}
 		})
+	}
+}
+
+// WaitForFinish settles the turn before its final daemon event callbacks have drained.
+func waitNativeIdleProof(t *testing.T, sess providers.ManagedSession) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	for {
+		ok, err := sess.(runtimeStopProber).CanStopRuntime(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ok {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("native event delivery did not settle")
+		case <-time.After(time.Millisecond):
+		}
+	}
+}
+
+func assertNativeConversation(t *testing.T, sess providers.ManagedSession, want []string) {
+	t.Helper()
+	texts := []string{}
+	for _, entry := range sess.Timeline() {
+		if entry.Item.Type == "user_message" || entry.Item.Type == "assistant_message" {
+			texts = append(texts, entry.Item.Text)
+		}
+	}
+	if !reflect.DeepEqual(texts, want) {
+		t.Fatalf("native conversation = %#v, want %#v", texts, want)
+	}
+}
+
+func TestIdleNativeFreshSessionPersistsAndResumes(t *testing.T) {
+	for _, protocol := range []string{"omp", "acp"} {
+		t.Run(protocol, func(t *testing.T) {
+			srv, clock := newIdleCleanupTestServer(t)
+			exe, args, env, control := idlenative.Launch(t, protocol)
+			cwd := t.TempDir()
+			env = idlenative.WithConversation(t, env, filepath.Join(cwd, "native-store.json"), "unrelated-session", "unrelated-id", []idlenative.Message{{Role: "user", Text: "must not appear"}})
+			providerID := "idle-native-" + protocol
+			config := srv.store.LoadDaemonConfig()
+			config["providers"].(map[string]any)[providerID] = map[string]any{"extends": protocol, "command": append([]string{exe}, args...)}
+			if _, err := srv.store.SaveDaemonConfigChecked(config); err != nil {
+				t.Fatal(err)
+			}
+			if protocol == "acp" {
+				idlenative.Write(t, control, idlenative.Control{State: map[string]any{"loadSession": true}})
+			}
+			ws := idleTestWorkspace(t, srv, cwd)
+			rec := idleTestAgentRecord(ws, "fresh-native", providerID, clock.Now().Add(-2*time.Hour))
+			if err := srv.store.UpsertAgent(rec); err != nil {
+				t.Fatal(err)
+			}
+			expectedHandle := ""
+			srv.startProviderSession = func(cfg providers.LaunchConfig) (providers.ManagedSession, error) {
+				if cfg.SessionHandle != expectedHandle {
+					t.Fatalf("launch handle = %q, want %q", cfg.SessionHandle, expectedHandle)
+				}
+				cfg.Env, cfg.Cwd = env, cwd
+				if protocol == "omp" {
+					return providers.StartOMPSession(cfg, exe, args)
+				}
+				return providers.StartACPSession(cfg, providers.ProviderSpec{ID: providerID, Binary: exe, DefaultArgs: args}, "")
+			}
+			loaded, err := srv.loadAgent(rec.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			srv.agentPersistence.Wait()
+			stored, err := srv.store.GetAgent(rec.ID)
+			if err != nil || stored == nil || stored.Persistence == nil {
+				t.Fatalf("fresh persistence = %+v, %v", stored, err)
+			}
+			expectedHandle, _ = stored.Persistence.NativeHandle.(string)
+			if expectedHandle == "" || expectedHandle == "unrelated-session" || stored.Persistence.SessionID == "" || stored.Persistence.SessionID == "unrelated-id" {
+				t.Fatalf("invalid fresh identity: %+v", stored.Persistence)
+			}
+			assertNativeConversation(t, loaded.session, []string{})
+			if err := loaded.session.Prompt(t.Context(), "fresh conversation", nil); err != nil {
+				t.Fatal(err)
+			}
+			if err := loaded.session.WaitForFinish(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			srv.agentPersistence.Wait()
+			waitNativeIdleProof(t, loaded.session)
+			clock.Advance(2 * time.Hour)
+			srv.idleCleanup.Sweep()
+			idleTestAssertRegistered(t, srv, rec.ID, false)
+			restored, err := srv.loadAgent(rec.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertNativeConversation(t, restored.session, []string{"fresh conversation", "retained: fresh conversation"})
+		})
+	}
+}
+
+func TestIdleNativeRejectsFreshReplacementOnRestore(t *testing.T) {
+	for _, protocol := range []string{"omp", "acp"} {
+		t.Run(protocol, func(t *testing.T) {
+			srv, clock := newIdleCleanupTestServer(t)
+			exe, args, env, control := idlenative.Launch(t, protocol)
+			cwd := t.TempDir()
+			handle, id := filepath.Join(cwd, "owned.jsonl"), "owned-id"
+			if protocol == "acp" {
+				handle = id
+			}
+			env = idlenative.WithConversation(t, env, filepath.Join(cwd, "native-store.json"), handle, id, []idlenative.Message{{Role: "user", Text: "must survive"}})
+			providerID := "idle-native-" + protocol
+			config := srv.store.LoadDaemonConfig()
+			config["providers"].(map[string]any)[providerID] = map[string]any{"extends": protocol, "command": append([]string{exe}, args...)}
+			if _, err := srv.store.SaveDaemonConfigChecked(config); err != nil {
+				t.Fatal(err)
+			}
+			if protocol == "acp" {
+				idlenative.Write(t, control, idlenative.Control{State: map[string]any{"loadSession": true}})
+			}
+			ws := idleTestWorkspace(t, srv, cwd)
+			rec := idleTestAgentRecord(ws, "replaced-on-restore", providerID, clock.Now().Add(-2*time.Hour))
+			rec.Persistence = &store.AgentPersistenceHandle{Provider: providerID, SessionID: id, NativeHandle: handle}
+			if err := srv.store.UpsertAgent(rec); err != nil {
+				t.Fatal(err)
+			}
+			srv.startProviderSession = func(cfg providers.LaunchConfig) (providers.ManagedSession, error) {
+				if cfg.SessionHandle != handle {
+					t.Fatalf("requested handle = %q", cfg.SessionHandle)
+				}
+				// A regressed adapter silently starts a new session instead of restoring.
+				cfg.SessionHandle, cfg.Env, cfg.Cwd = "", env, cwd
+				if protocol == "omp" {
+					return providers.StartOMPSession(cfg, exe, args)
+				}
+				return providers.StartACPSession(cfg, providers.ProviderSpec{ID: providerID, Binary: exe, DefaultArgs: args}, "")
+			}
+			if _, err := srv.loadAgent(rec.ID); err == nil {
+				t.Fatal("restore accepted a fresh conversation")
+			}
+			idleTestAssertRegistered(t, srv, rec.ID, false)
+			stored, err := srv.store.GetAgent(rec.ID)
+			if err != nil || stored == nil || !reflect.DeepEqual(stored.Persistence, rec.Persistence) {
+				t.Fatalf("restore replaced persistence: %+v, %v", stored, err)
+			}
+		})
+	}
+}
+
+func TestIdleNativeRejectsUnownedPersistence(t *testing.T) {
+	for _, protocol := range []string{"omp", "acp"} {
+		for _, mismatch := range []string{"id", "handle", "missing", "stored", "stored-missing"} {
+			t.Run(protocol+"/"+mismatch, func(t *testing.T) {
+				srv, clock := newIdleCleanupTestServer(t)
+				exe, args, env, control := idlenative.Launch(t, protocol)
+				ws := idleTestWorkspace(t, srv, t.TempDir())
+				handle := "idle-native-session"
+				if protocol == "omp" {
+					handle = "idle-native-session.jsonl"
+				}
+				cfg := providers.LaunchConfig{Provider: protocol, Cwd: ws.Cwd, Env: env, SessionHandle: handle}
+				var sess providers.ManagedSession
+				var err error
+				if protocol == "omp" {
+					sess, err = providers.StartOMPSession(cfg, exe, args)
+				} else {
+					idlenative.Write(t, control, idlenative.Control{State: map[string]any{"loadSession": true}})
+					sess, err = providers.StartACPSession(cfg, providers.ProviderSpec{ID: protocol, Binary: exe, DefaultArgs: args}, "")
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = sess.Close() })
+				if _, err := sess.GetState(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				rec := idleTestAgentRecord(ws, "unowned-native", protocol, clock.Now().Add(-2*time.Hour))
+				rec.Persistence = &store.AgentPersistenceHandle{Provider: protocol, SessionID: "idle-native-session", NativeHandle: handle}
+				switch mismatch {
+				case "id":
+					rec.Persistence.SessionID = "other-session"
+				case "handle":
+					rec.Persistence.NativeHandle = "other-handle"
+				case "missing":
+					rec.Persistence = nil
+				}
+				mp := idleTestRegister(t, srv, rec, sess)
+				if mismatch == "stored" || mismatch == "stored-missing" {
+					stored := rec
+					stored.Persistence = &store.AgentPersistenceHandle{Provider: protocol, SessionID: "replaced-on-disk", NativeHandle: "replaced-on-disk"}
+					if mismatch == "stored-missing" {
+						stored.Persistence = nil
+					}
+					if err := srv.store.UpsertAgent(stored); err != nil {
+						t.Fatal(err)
+					}
+				}
+				before, err := srv.store.GetAgent(rec.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				srv.idleCleanup.Sweep()
+				idleTestAssertRegistered(t, srv, rec.ID, true)
+				if srv.idleCleanup.Collect(rec.ID) {
+					t.Fatal("explicit collection accepted unowned persistence")
+				}
+				if mismatch != "missing" {
+					if err := srv.syncPiPersistenceChecked(mp); err == nil {
+						t.Fatal("stale native persistence write was accepted")
+					}
+					after, err := srv.store.GetAgent(rec.ID)
+					if err != nil || !reflect.DeepEqual(after, before) {
+						t.Fatalf("stale write changed stored record: %+v, %v", after, err)
+					}
+				}
+			})
+		}
 	}
 }
 
@@ -102,10 +352,10 @@ func TestIdleNativeEventCannotCollectReplacement(t *testing.T) {
 	srv, clock := newIdleCleanupTestServer(t)
 	ws := idleTestWorkspace(t, srv, t.TempDir())
 	rec := idleTestAgentRecord(ws, "agent_replaced_native", "omp", clock.Now().Add(-2*time.Hour))
-	rec.Persistence = &store.AgentPersistenceHandle{Provider: "omp", SessionID: "idle-native-session", NativeHandle: "idle-native-session"}
+	rec.Persistence = &store.AgentPersistenceHandle{Provider: "omp", SessionID: "idle-native-session", NativeHandle: "idle-native-session.jsonl"}
 	start := func() (*providers.OMPManagedSession, string) {
 		exe, args, env, path := idlenative.Launch(t, "omp")
-		session, err := providers.StartOMPSession(providers.LaunchConfig{Provider: "omp", Cwd: ws.Cwd, Env: env}, exe, args)
+		session, err := providers.StartOMPSession(providers.LaunchConfig{Provider: "omp", Cwd: ws.Cwd, Env: env, SessionHandle: "idle-native-session.jsonl"}, exe, args)
 		if err != nil {
 			t.Fatal(err)
 		}

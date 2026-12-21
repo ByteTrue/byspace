@@ -105,7 +105,15 @@ func (s *Server) idleRuntimeCandidates() []idlecleanup.Candidate {
 			candidate.AlwaysCollectable = true
 		}
 		if prober := idleRuntimeStopProber(rec, entry.sess); prober != nil {
-			candidate.CanStopRuntime = prober.CanStopRuntime
+			candidate.CanStopRuntime = func(ctx context.Context) (bool, error) {
+				ok, err := prober.CanStopRuntime(ctx)
+				if err != nil || !ok {
+					return false, err
+				}
+				s.mu.Lock()
+				defer s.mu.Unlock()
+				return s.idleRuntimePersistenceMatchesLocked(mp), nil
+			}
 		}
 		candidates = append(candidates, candidate)
 	}
@@ -149,6 +157,46 @@ func idleRuntimeStopProber(rec store.AgentRecord, sess providers.ManagedSession)
 	}
 	prober, _ := sess.(runtimeStopProber)
 	return prober
+}
+
+// Native proofs authorize only the session that the daemon can actually restore. Re-read the
+// durable record as well: an in-memory match cannot authorize collection after a stale write.
+func (s *Server) idleRuntimePersistenceMatchesLocked(mp *managedPi) bool {
+	if !hasNativePersistenceIdentity(mp.session) {
+		return true
+	}
+	rec := mp.recordSnapshot()
+	stored, err := s.store.GetAgent(rec.ID)
+	return s.agents[rec.ID] == mp && err == nil && stored != nil && stored.ArchivedAt == nil &&
+		nativePersistenceMatches(mp.session, rec) && nativePersistenceMatches(mp.session, *stored)
+}
+
+func hasNativePersistenceIdentity(sess providers.ManagedSession) bool {
+	switch sess.(type) {
+	case *providers.OMPManagedSession, *providers.ACPSession:
+		return true
+	default:
+		return false
+	}
+}
+
+func nativePersistenceMatches(sess providers.ManagedSession, rec store.AgentRecord) bool {
+	p := rec.Persistence
+	if p == nil || p.Provider != rec.Provider {
+		return false
+	}
+	handle, ok := p.NativeHandle.(string)
+	if !ok || strings.TrimSpace(handle) == "" || strings.TrimSpace(p.SessionID) == "" {
+		return false
+	}
+	switch native := sess.(type) {
+	case *providers.OMPManagedSession:
+		return native.MatchesPersistence(p.SessionID, handle)
+	case *providers.ACPSession:
+		return native.MatchesPersistence(p.SessionID, handle)
+	default:
+		return false
+	}
 }
 
 func providerHasRuntimeStopProbe(provider string) bool {
@@ -417,7 +465,7 @@ func (s *Server) collectIdleRuntime(mp *managedPi, revalidate func() bool) bool 
 	}
 
 	s.mu.Lock()
-	if !s.idleRuntimeEligibleLocked(mp) {
+	if !s.idleRuntimeEligibleLocked(mp) || !s.idleRuntimePersistenceMatchesLocked(mp) {
 		s.mu.Unlock()
 		return false
 	}
@@ -466,15 +514,17 @@ func (s *Server) collectIdleRuntime(mp *managedPi, revalidate func() bool) bool 
 	}
 	// Stamp the closed status onto the record that is actually stored. An agent that was archived or
 	// removed on disk while its runtime was closing must not be brought back by this write.
-	stored, err := s.store.GetAgent(agentID)
-	if err != nil || stored == nil || stored.ArchivedAt != nil {
+	stored, updated, err := s.store.UpdateAgent(agentID, func(current *store.AgentRecord) bool {
+		if current.ArchivedAt != nil || (hasNativePersistenceIdentity(mp.session) && !nativePersistenceMatches(mp.session, *current)) {
+			return false
+		}
+		current.LastStatus = "closed"
+		current.LastError = nil
+		return true
+	})
+	if err != nil || !updated {
 		slog.Warn("idle runtime cleanup: skipping the closed status, the stored agent changed", "agent", agentID, "err", err)
 		return true
-	}
-	stored.LastStatus = "closed"
-	stored.LastError = nil
-	if err := s.store.UpsertAgent(*stored); err != nil {
-		slog.Warn("idle runtime cleanup: could not store the closed status", "agent", agentID, "err", err)
 	}
 	s.broadcastAgentUpdate(*stored)
 	return true
