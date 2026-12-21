@@ -19,6 +19,10 @@ func TestMuseQuestionNotificationBecomesPendingPermission(t *testing.T) {
 	if len(s.PendingPermissions()) != 1 || emitted == nil {
 		t.Fatalf("pending=%v event=%v", s.PendingPermissions(), emitted)
 	}
+	request, _ := emitted["request"].(map[string]any)
+	if emitted["requestId"] != "q1" || request["id"] != "q1" || request["kind"] != "question" {
+		t.Fatalf("live question was not normalized: %#v", emitted)
+	}
 }
 func TestMuseNotificationMapsTimelineAndCompletion(t *testing.T) {
 	s := &MuseSession{id: "muse-1", status: "running", finish: make(chan struct{}), timeline: []sdk.TimelineEntry{}, subs: map[int]func(map[string]any){}}
@@ -65,5 +69,37 @@ func TestMuseTurnStartedNotificationEmitsAfterStartResponseIdentity(t *testing.T
 	s.handleNotification("turn/started", map[string]any{"sessionId": "m", "turnId": "turn-1", "commandId": "command-1"})
 	if len(events) != 1 || events[0]["type"] != "byspace_turn_started" || events[0]["turnToken"] != "command-1" {
 		t.Fatalf("events=%v", events)
+	}
+}
+
+func TestMuseApprovalNotificationUsesNormalizedRequestAndSuppressesSettledDuplicates(t *testing.T) {
+	s := &MuseSession{id: "m", subs: map[int]func(map[string]any){}, pendingPermissions: map[string]map[string]any{}, pendingQuestions: map[string]map[string]any{}}
+	var events []map[string]any
+	s.OnEvent(func(event map[string]any) { events = append(events, event) })
+	params := map[string]any{"sessionId": "m", "approvalId": "a", "toolName": "shell", "toolInput": map[string]any{"command": "pwd"}, "currentRequirementId": "stage-a", "availableChoices": []any{map[string]any{"choiceId": "allow", "decision": "approved", "scope": "once"}}}
+	s.handleNotification("approval/requested", params)
+	if len(events) != 1 || events[0]["requestId"] != "a" || events[0]["request"].(map[string]any)["kind"] != "approval" {
+		t.Fatalf("events=%#v", events)
+	}
+	s.handleNotification("approval/resolved", map[string]any{"approvalId": "a"})
+	s.handleNotification("approval/resolved", map[string]any{"approvalId": "a"})
+	resolved := 0
+	for _, event := range events {
+		if event["type"] == "permission_resolved" {
+			resolved++
+		}
+	}
+	if resolved != 1 {
+		t.Fatalf("resolved event count = %d, events=%#v", resolved, events)
+	}
+}
+
+func TestMuseResolvedApprovalStageIsSuppressed(t *testing.T) {
+	s := &MuseSession{id: "m", subs: map[int]func(map[string]any){}, pendingPermissions: map[string]map[string]any{}, pendingQuestions: map[string]map[string]any{}}
+	var events []map[string]any
+	s.OnEvent(func(event map[string]any) { events = append(events, event) })
+	s.handleNotification("approval/updated", map[string]any{"approvalId": "resolved-stage", "status": "resolved", "currentRequirementId": "stage-done", "availableChoices": []any{}})
+	if len(events) != 0 || len(s.PendingPermissions()) != 0 {
+		t.Fatalf("resolved stage became actionable: events=%#v pending=%#v", events, s.PendingPermissions())
 	}
 }

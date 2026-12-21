@@ -13,9 +13,14 @@ import (
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
 )
 
+type museRPC interface {
+	Request(context.Context, string, any) (json.RawMessage, error)
+	Close() error
+}
+
 type MuseSession struct {
 	mu                  sync.Mutex
-	conn                *msp.Connection
+	conn                museRPC
 	id                  string
 	model               string
 	activeTurnID        string
@@ -72,7 +77,8 @@ func StartMuseSession(cfg LaunchConfig, command string, args []string) (*MuseSes
 			ModelID    string `json:"modelId"`
 			ProviderID string `json:"providerId"`
 		} `json:"session"`
-		History struct {
+		PendingRequests []map[string]any `json:"pendingRequests"`
+		History         struct {
 			Mode  string `json:"mode"`
 			Items []struct {
 				Role        string `json:"role"`
@@ -113,6 +119,16 @@ func StartMuseSession(cfg LaunchConfig, command string, args []string) (*MuseSes
 		}
 	}
 	s := &MuseSession{conn: conn, id: id, model: model, thinking: cfg.ThinkingOptionID, status: "idle", finish: closedSignal(), subs: map[int]func(map[string]any){}, pendingPermissions: map[string]map[string]any{}, pendingQuestions: map[string]map[string]any{}}
+	for _, pending := range response.PendingRequests {
+		if id := museString(pending["approvalId"]); id != "" {
+			if museApprovalStageResolved(pending) {
+				continue
+			}
+			s.pendingPermissions[id] = pending
+		} else if id := museString(pending["userInputId"]); id != "" {
+			s.pendingQuestions[id] = pending
+		}
+	}
 	for _, item := range response.History.Items {
 		text := item.Text
 		if text == "" {
@@ -192,49 +208,43 @@ func (s *MuseSession) handleNotification(method string, raw any) {
 	if method == "userInput/requested" {
 		id, _ := params["userInputId"].(string)
 		if id != "" {
+			request := normalizeMuseQuestion(params)
 			s.mu.Lock()
 			s.pendingQuestions[id] = params
 			callbacks := s.subsValues()
 			s.mu.Unlock()
 			for _, fn := range callbacks {
-				fn(map[string]any{"type": "permission_requested", "requestId": id, "request": map[string]any{"id": id, "kind": "question", "name": params["toolName"], "input": map[string]any{"questions": params["questions"]}}})
+				fn(map[string]any{"type": "permission_requested", "requestId": id, "request": request})
 			}
 		}
 		return
 	}
 	if method == "userInput/settled" {
 		id, _ := params["userInputId"].(string)
-		s.mu.Lock()
-		delete(s.pendingQuestions, id)
-		callbacks := s.subsValues()
-		s.mu.Unlock()
-		for _, fn := range callbacks {
-			fn(map[string]any{"type": "permission_resolved", "requestId": id})
-		}
+		s.resolveMusePermission(id, true)
 		return
 	}
 	if method == "approval/requested" || method == "approval/updated" {
 		id, _ := params["approvalId"].(string)
 		if id != "" {
+			if museApprovalStageResolved(params) {
+				s.resolveMusePermission(id, false)
+				return
+			}
 			s.mu.Lock()
+			request := normalizeMuseApproval(params)
 			s.pendingPermissions[id] = params
 			callbacks := s.subsValues()
 			s.mu.Unlock()
 			for _, fn := range callbacks {
-				fn(map[string]any{"type": "permission_requested", "requestId": id, "request": params})
+				fn(map[string]any{"type": "permission_requested", "requestId": id, "request": request})
 			}
 		}
 		return
 	}
 	if method == "approval/resolved" {
 		id, _ := params["approvalId"].(string)
-		s.mu.Lock()
-		delete(s.pendingPermissions, id)
-		callbacks := s.subsValues()
-		s.mu.Unlock()
-		for _, fn := range callbacks {
-			fn(map[string]any{"type": "permission_resolved", "requestId": id})
-		}
+		s.resolveMusePermission(id, false)
 		return
 	}
 	if method == "session/tokenUsage" || method == "session/contextUsage" {
@@ -858,87 +868,266 @@ func (s *MuseSession) PendingPermissions() []map[string]any {
 	defer s.mu.Unlock()
 	out := make([]map[string]any, 0, len(s.pendingPermissions)+len(s.pendingQuestions))
 	for _, p := range s.pendingPermissions {
-		out = append(out, p)
+		out = append(out, normalizeMuseApproval(p))
 	}
 	for _, p := range s.pendingQuestions {
-		out = append(out, p)
+		out = append(out, normalizeMuseQuestion(p))
 	}
 	return out
 }
+
 func (s *MuseSession) RespondToPermission(id string, resp map[string]any) error {
 	s.mu.Lock()
-	if question, ok := s.pendingQuestions[id]; ok {
-		delete(s.pendingQuestions, id)
-		s.mu.Unlock()
-		if resp["behavior"] == "deny" {
-			_, err := s.conn.Request(context.Background(), "userInput/cancel", map[string]any{"sessionId": s.id, "userInputId": id, "reason": resp["message"]})
-			return err
-		}
-		updated, _ := resp["updatedInput"].(map[string]any)
-		supplied, _ := updated["answers"].(map[string]any)
-		rawQuestions, _ := question["questions"].([]any)
-		answers := make([]map[string]any, 0, len(rawQuestions))
-		for _, raw := range rawQuestions {
-			q, _ := raw.(map[string]any)
-			header, _ := q["header"].(string)
-			qid, _ := q["id"].(string)
-			answer, _ := supplied[header].(string)
-			selection, _ := q["selection"].(map[string]any)
-			if selection["mode"] == "multiple" {
-				labels := strings.Split(answer, ",")
-				trimmed := make([]string, 0, len(labels))
-				for _, label := range labels {
-					if v := strings.TrimSpace(label); v != "" {
-						trimmed = append(trimmed, v)
-					}
-				}
-				answers = append(answers, map[string]any{"questionId": qid, "selectedLabels": trimmed})
-			} else {
-				options, _ := q["options"].([]any)
-				found := false
-				for _, o := range options {
-					opt, _ := o.(map[string]any)
-					if opt["label"] == answer {
-						found = true
-					}
-				}
-				if found {
-					answers = append(answers, map[string]any{"questionId": qid, "selectedLabel": answer})
-				} else {
-					answers = append(answers, map[string]any{"questionId": qid, "freeText": answer})
-				}
-			}
-		}
-		_, err := s.conn.Request(context.Background(), "userInput/answer", map[string]any{"sessionId": s.id, "userInputId": id, "answers": answers})
-		return err
-	}
-	approval, ok := s.pendingPermissions[id]
-	if !ok {
+	question, isQuestion := s.pendingQuestions[id]
+	approval, isApproval := s.pendingPermissions[id]
+	if !isQuestion && !isApproval {
 		s.mu.Unlock()
 		return errors.New("unknown Muse permission")
 	}
-	delete(s.pendingPermissions, id)
 	s.mu.Unlock()
-	choiceID, _ := resp["selectedActionId"].(string)
-	if choiceID == "" {
-		behavior, _ := resp["behavior"].(string)
-		choices, _ := approval["availableChoices"].([]any)
+
+	if isQuestion {
+		if resp["behavior"] == "deny" {
+			_, err := s.conn.Request(context.Background(), "userInput/cancel", map[string]any{"sessionId": s.id, "userInputId": id, "reason": resp["message"]})
+			if err == nil {
+				s.resolveMusePermission(id, true)
+			}
+			return err
+		}
+		answers, err := museQuestionAnswers(question, resp)
+		if err != nil {
+			return err
+		}
+		_, err = s.conn.Request(context.Background(), "userInput/answer", map[string]any{"sessionId": s.id, "userInputId": id, "answers": answers})
+		if err == nil {
+			s.resolveMusePermission(id, true)
+		}
+		return err
+	}
+
+	choiceID, requirementID, err := museApprovalChoice(approval, resp)
+	if err != nil {
+		return err
+	}
+	_, err = s.conn.Request(context.Background(), "approval/decide", map[string]any{"sessionId": s.id, "approvalId": id, "choiceId": choiceID, "requirementId": requirementID})
+	if err == nil {
+		s.resolveMusePermission(id, false)
+	}
+	return err
+}
+
+func (s *MuseSession) resolveMusePermission(id string, question bool) {
+	s.mu.Lock()
+	var pending map[string]map[string]any
+	if question {
+		pending = s.pendingQuestions
+	} else {
+		pending = s.pendingPermissions
+	}
+	if _, ok := pending[id]; !ok {
+		s.mu.Unlock()
+		return
+	}
+	delete(pending, id)
+	callbacks := s.subsValues()
+	s.mu.Unlock()
+	for _, fn := range callbacks {
+		fn(map[string]any{"type": "permission_resolved", "requestId": id})
+	}
+}
+
+func museApprovalStageResolved(native map[string]any) bool {
+	for _, key := range []string{"stageStatus", "currentRequirementStatus", "status"} {
+		status := strings.ToLower(museString(native[key]))
+		if status == "resolved" || status == "approved" || status == "denied" || status == "completed" {
+			return true
+		}
+	}
+	if resolved, ok := native["resolved"].(bool); ok && resolved {
+		return true
+	}
+	if stage, ok := native["currentRequirement"].(map[string]any); ok {
+		status := strings.ToLower(museString(stage["status"]))
+		if status == "resolved" || status == "approved" || status == "denied" || status == "completed" {
+			return true
+		}
+	}
+	return false
+}
+
+func normalizeMuseApproval(native map[string]any) map[string]any {
+	id := museString(native["approvalId"])
+	name := museString(native["toolName"])
+	if name == "" {
+		name = museString(native["name"])
+	}
+	choices, _ := native["availableChoices"].([]any)
+	actions := make([]any, 0, len(choices))
+	for _, raw := range choices {
+		choice, _ := raw.(map[string]any)
+		if choice == nil {
+			continue
+		}
+		decision := museString(choice["decision"])
+		behavior := "deny"
+		if decision == "approved" {
+			behavior = "allow"
+		}
+		label := museString(choice["label"])
+		if label == "" {
+			label = museString(choice["description"])
+		}
+		if label == "" {
+			label = behavior
+		}
+		actions = append(actions, map[string]any{"id": choice["choiceId"], "label": label, "behavior": behavior, "scope": choice["scope"]})
+	}
+	metadata := map[string]any{"nativeApprovalId": id, "requirementId": native["currentRequirementId"]}
+	request := map[string]any{"id": id, "kind": "approval", "name": name, "title": name, "input": native["toolInput"], "actions": actions, "metadata": metadata}
+	return request
+}
+
+func normalizeMuseQuestion(native map[string]any) map[string]any {
+	id := museString(native["userInputId"])
+	questions, _ := native["questions"].([]any)
+	normalized := make([]any, 0, len(questions))
+	for _, raw := range questions {
+		q, _ := raw.(map[string]any)
+		if q == nil {
+			continue
+		}
+		selection, _ := q["selection"].(map[string]any)
+		options, _ := q["options"].([]any)
+		item := map[string]any{"id": q["id"], "header": q["header"], "question": q["question"], "options": options, "optional": q["optional"] == true, "selectionMode": selection["mode"], "allowFreeText": selection["allowFreeText"] == true}
+		normalized = append(normalized, item)
+	}
+	return map[string]any{"id": id, "kind": "question", "name": native["toolName"], "title": native["toolName"], "input": map[string]any{"questions": normalized}, "metadata": map[string]any{"nativeUserInputId": id}}
+}
+
+func museApprovalChoice(approval, response map[string]any) (string, any, error) {
+	choices, _ := approval["availableChoices"].([]any)
+	requested := museString(response["selectedActionId"])
+	behavior := museString(response["behavior"])
+	var selected map[string]any
+	for _, raw := range choices {
+		choice, _ := raw.(map[string]any)
+		if choice == nil {
+			continue
+		}
+		if requested != "" && museString(choice["choiceId"]) == requested {
+			selected = choice
+			break
+		}
+	}
+	if requested != "" && selected == nil {
+		return "", nil, errors.New("choose one of Muse's available approval actions")
+	}
+	if selected == nil {
 		for _, raw := range choices {
 			choice, _ := raw.(map[string]any)
-			decision, _ := choice["decision"].(string)
-			scope, _ := choice["scope"].(string)
-			if scope == "once" && ((behavior == "allow" && decision == "approved") || (behavior == "deny" && decision == "denied")) {
-				choiceID, _ = choice["choiceId"].(string)
-				break
+			if choice == nil {
+				continue
+			}
+			decision := museString(choice["decision"])
+			if (behavior == "allow" && decision != "approved") || (behavior == "deny" && decision != "denied") {
+				continue
+			}
+			if selected == nil || museScopeRank(choice["scope"]) > museScopeRank(selected["scope"]) {
+				selected = choice
 			}
 		}
 	}
-	if choiceID == "" {
-		return errors.New("choose one of Muse's available approval actions")
+	if selected == nil || (behavior != "allow" && behavior != "deny" && requested == "") {
+		return "", nil, errors.New("choose one of Muse's available approval actions")
 	}
-	_, err := s.conn.Request(context.Background(), "approval/decide", map[string]any{"sessionId": s.id, "approvalId": id, "choiceId": choiceID, "requirementId": approval["currentRequirementId"]})
-	return err
+	return museString(selected["choiceId"]), approval["currentRequirementId"], nil
 }
+
+func museScopeRank(value any) int {
+	switch museString(value) {
+	case "always", "all", "session":
+		return 2
+	case "once":
+		return 1
+	}
+	return 0
+}
+func museString(value any) string { text, _ := value.(string); return text }
+
+func museQuestionAnswers(question map[string]any, response map[string]any) ([]map[string]any, error) {
+	updated, _ := response["updatedInput"].(map[string]any)
+	supplied, _ := updated["answers"].(map[string]any)
+	rawQuestions, _ := question["questions"].([]any)
+	answers := make([]map[string]any, 0, len(rawQuestions))
+	for _, raw := range rawQuestions {
+		q, _ := raw.(map[string]any)
+		if q == nil {
+			continue
+		}
+		header, _ := q["header"].(string)
+		qid, _ := q["id"].(string)
+		value, exists := supplied[header]
+		if !exists || value == nil || value == "" {
+			if q["optional"] == true {
+				continue
+			}
+			return nil, errors.New("answer required Muse question: " + header)
+		}
+		selection, _ := q["selection"].(map[string]any)
+		mode := museString(selection["mode"])
+		options, _ := q["options"].([]any)
+		labels := make(map[string]bool, len(options))
+		for _, optRaw := range options {
+			opt, _ := optRaw.(map[string]any)
+			if opt != nil {
+				labels[museString(opt["label"])] = true
+			}
+		}
+		if mode == "multiple" {
+			selected, ok := museStringSlice(value)
+			if !ok {
+				return nil, errors.New("Muse multiple-choice answer must be a list")
+			}
+			for _, label := range selected {
+				if !labels[label] {
+					return nil, errors.New("answer is not an offered choice for Muse question: " + header)
+				}
+			}
+			answers = append(answers, map[string]any{"questionId": qid, "selectedLabels": selected})
+			continue
+		}
+		answer, ok := value.(string)
+		if !ok {
+			return nil, errors.New("Muse question answer must be text")
+		}
+		if labels[answer] {
+			answers = append(answers, map[string]any{"questionId": qid, "selectedLabel": answer})
+		} else if selection["allowFreeText"] == true {
+			answers = append(answers, map[string]any{"questionId": qid, "freeText": answer})
+		} else {
+			return nil, errors.New("answer is not an offered choice for Muse question: " + header)
+		}
+	}
+	return answers, nil
+}
+func museStringSlice(value any) ([]string, bool) {
+	switch items := value.(type) {
+	case []string:
+		return items, true
+	case []any:
+		out := make([]string, 0, len(items))
+		for _, item := range items {
+			text, ok := item.(string)
+			if !ok {
+				return nil, false
+			}
+			out = append(out, text)
+		}
+		return out, true
+	}
+	return nil, false
+}
+
 func (s *MuseSession) ListSubagents(string) []sdk.SubagentDescriptor { return nil }
 func (s *MuseSession) GetSubagent(string, string) (sdk.SubagentDescriptor, bool) {
 	return sdk.SubagentDescriptor{}, false
