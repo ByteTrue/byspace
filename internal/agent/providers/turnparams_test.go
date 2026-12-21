@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -187,6 +188,66 @@ func TestClaudeLaunchArgsSkipNonEffortThinking(t *testing.T) {
 		if strings.Contains(strings.Join(args, " "), "--effort") {
 			t.Fatalf("thinking %q produced --effort: %v", thinking, args)
 		}
+	}
+}
+
+func TestClaudeLaunchArgsIndependentUltracodeOffOverridesLegacy(t *testing.T) {
+	args := claudeLaunchArgs(LaunchConfig{
+		Model: "claude-opus-5-5", ThinkingOptionID: "ultracode",
+		FeatureValues:   map[string]any{"ultracode": false},
+		ProviderOptions: map[string]any{"independentUltracode": true},
+	})
+	if !strings.Contains(strings.Join(args, "\x00"), `"ultracode":false`) {
+		t.Fatalf("explicit Off lost to the legacy thinking ID: %v", args)
+	}
+}
+
+func TestClaudeLaunchArgsUltracodeSettings(t *testing.T) {
+	for _, tt := range []struct {
+		name        string
+		model       string
+		thinking    string
+		independent bool
+		features    map[string]any
+		options     map[string]any
+		wantEffort  string
+		wantSetting any
+	}{
+		{"off", "claude-opus-5-5", "xhigh", true, map[string]any{"ultracode": false}, nil, "xhigh", false},
+		{"reset", "claude-opus-5-5", "xhigh", true, nil, nil, "xhigh", nil},
+		{"on", "claude-opus-5-5", "xhigh", true, map[string]any{"ultracode": true}, nil, "xhigh", true},
+		{"medium on", "claude-opus-5-5", "medium", true, map[string]any{"ultracode": true}, nil, "medium", true},
+		{"high on", "claude-opus-5-5", "high", true, map[string]any{"ultracode": true}, nil, "high", true},
+		{"unconverted legacy", "claude-opus-5-5", "ultracode", true, nil, nil, "xhigh", true},
+		{"provider option off wins", "claude-opus-5-5", "ultracode", true, map[string]any{"ultracode": true}, map[string]any{"ultracode": false}, "xhigh", false},
+		{"older legacy", "claude-opus-4-8", "ultracode", false, map[string]any{"ultracode": false}, nil, "xhigh", true},
+		{"older high ignores independent on", "claude-opus-4-8", "high", false, map[string]any{"ultracode": true}, nil, "high", nil},
+		{"unsupported", "claude-opus-4-6", "high", true, map[string]any{"ultracode": true}, nil, "high", nil},
+		{"unsupported legacy", "claude-haiku-4-5", "ultracode", true, map[string]any{"ultracode": true}, nil, "xhigh", nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			options := map[string]any{"independentUltracode": tt.independent}
+			for key, value := range tt.options {
+				options[key] = value
+			}
+			args := claudeLaunchArgs(LaunchConfig{
+				Model: tt.model, ThinkingOptionID: tt.thinking,
+				FeatureValues: tt.features, ProviderOptions: options,
+			})
+			effortIndex := slices.Index(args, "--effort")
+			if effortIndex < 0 || args[effortIndex+1] != tt.wantEffort {
+				t.Fatalf("effort: want %q, args %v", tt.wantEffort, args)
+			}
+			settings := map[string]any{}
+			if index := slices.Index(args, "--settings"); index >= 0 {
+				if err := json.Unmarshal([]byte(args[index+1]), &settings); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if settings["ultracode"] != tt.wantSetting {
+				t.Fatalf("Ultracode: want %v, settings %v, args %v", tt.wantSetting, settings, args)
+			}
+		})
 	}
 }
 
