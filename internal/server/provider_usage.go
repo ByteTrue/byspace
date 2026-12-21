@@ -33,6 +33,15 @@ func accountUsageUnavailable(provider string, err error) providers.AccountUsage 
 	return providers.AccountUsage{Provider: provider, DisplayName: label, Status: "unavailable", PlanLabel: nil, Windows: []providers.AccountUsageWindow{}, Error: &message}
 }
 
+// Manual usage is scoped to the resolved provider, protocol, launcher and environment.
+// Only the digest is retained; environment values never enter a usage report.
+func usageScope(cfg providers.LaunchConfig) (string, error) {
+	if _, _, _, err := providers.ProviderCommandForLaunch(cfg); err != nil {
+		return "", err
+	}
+	return providerLaunchIdentity(cfg), nil
+}
+
 func (s *Server) listProviderAccountUsage(ctx context.Context) []providers.AccountUsage {
 	config := s.store.LoadDaemonConfig()
 	configured := providersFromConfig(config)
@@ -64,7 +73,14 @@ func (s *Server) listProviderAccountUsage(ctx context.Context) []providers.Accou
 			Provider: id, ProviderConfig: cfg, Cwd: s.homeDir,
 			Env: s.agentEnv(store.AgentRecord{Provider: id}),
 		}
-		identity := providerLaunchIdentity(launch)
+		identity, scopeErr := usageScope(launch)
+		if scopeErr != nil {
+			s.accountUsageMu.Lock()
+			delete(s.accountUsageLastSuccessful, id)
+			s.accountUsageMu.Unlock()
+			result = append(result, accountUsageError(id, scopeErr, providers.AccountUsage{}))
+			continue
+		}
 		fetchCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 		usage, err := providers.FetchAccountUsage(fetchCtx, launch)
 		cancel()

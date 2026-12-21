@@ -20,15 +20,23 @@ func runScopedLaunchHelper() int {
 	}
 	_ = json.NewEncoder(file).Encode(os.Args[1:])
 	_ = file.Close()
+	if raw := os.Getenv("BYSPACE_SCOPED_EXPECT_ARGV"); raw != "" {
+		var expected []string
+		if json.Unmarshal([]byte(raw), &expected) != nil || !slices.Equal(os.Args[1:], expected) {
+			return 43
+		}
+	}
 	if len(os.Args) < 3 || os.Args[1] != "scoped-prefix" || os.Getenv("SCOPED_VALUE") != "resolved" {
 		return 41
 	}
 	if _, present := os.LookupEnv("SCOPED_REMOVED"); present {
 		return 42
 	}
-	switch os.Args[2] {
-	case "--version":
+	if os.Args[len(os.Args)-1] == "--version" {
 		fmt.Println("2.1.122")
+		return 0
+	}
+	switch os.Args[2] {
 	case "models":
 		fmt.Println("fixture/scoped-model")
 	default:
@@ -129,6 +137,11 @@ func TestScopedOpenCodeSessionUsesResolvedEndpointAndAuth(t *testing.T) {
 		if r.URL.Path == "/api/session" && r.Method == http.MethodPost {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"data":{"id":"scoped-session"}}`))
+			return
+		}
+		if r.URL.Path == "/api/session/scoped-session" && r.Method == http.MethodGet {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"data":{"id":"scoped-session","agent":"build"}}`))
 			return
 		}
 		http.NotFound(w, r)

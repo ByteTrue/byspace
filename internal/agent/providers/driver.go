@@ -93,6 +93,20 @@ type ProviderSpec struct {
 	Models         []sdk.CatalogModel
 }
 
+// CatalogIsGlobal reports whether discovery is independent of the workspace. Unknown runtimes
+// stay scoped. Hoplite intentionally opens remote workspaces only for workspace catalogs.
+func (spec ProviderSpec) CatalogIsGlobal() bool {
+	if spec.ID == "hoplite" {
+		return false
+	}
+	switch spec.Protocol {
+	case "claude-stream", "codex-rpc", "acp", "msp":
+		return true
+	default:
+		return false
+	}
+}
+
 func (spec ProviderSpec) CatalogRefreshPolicy() CatalogRefreshMode {
 	if spec.CatalogRefresh == "" {
 		return CatalogRefreshBackground
@@ -164,14 +178,9 @@ var BuiltinProviders = []ProviderSpec{
 		DefaultArgs:   []string{"serve"},
 		Protocol:      "opencode-http",
 		DefaultModeID: nil,
-		Modes: []ModeDefinition{
-			{ID: "build", Label: "Build", Description: "Default mode with full tool access for building and editing", Icon: "Shield", ColorTier: "moderate"},
-			{ID: "plan", Label: "Plan", Description: "Read-only planning mode that avoids file edits", Icon: "ShieldEllipsis", ColorTier: "planning"},
-		},
-		Features: []FeatureDefinition{},
-		Models: []sdk.CatalogModel{
-			{ID: "anthropic/claude-sonnet-4-5", Label: "Claude Sonnet 4.5", Provider: "opencode", IsDefault: true, IsSelectable: true, ThinkingOptions: builtinThinkingOptions, DefaultThinkingOptionID: "medium"},
-		},
+		Modes:         []ModeDefinition{},
+		Features:      []FeatureDefinition{},
+		Models:        []sdk.CatalogModel{},
 	},
 	{
 		ID:          "pi",
@@ -331,17 +340,19 @@ func buildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 		providerErr := ""
 		models := spec.Models
 		modes := spec.Modes
+		defaultModeID := spec.DefaultModeID
 		launch := LaunchConfig{Provider: spec.ID, ProviderConfig: override}
 		if spec.Protocol == "pi-rpc" && spec.ID == "pi" {
 			launch.CommandOverride = piCommandOverride
 		}
+		configuredCatalog := hasConfiguredCatalog(spec, override)
 		_, _, commandErr := ProviderSpecForLaunch(spec.ID, override)
 		if commandErr != nil {
 			status = "error"
 			providerErr = commandErr.Error()
 		} else if enabled && available(launch) {
 			status = "ready"
-			if spec.Protocol == "claude-stream" {
+			if !configuredCatalog && spec.Protocol == "claude-stream" {
 				// Local settings are available before runtime discovery. Once probing is requested,
 				// keep its curated fallback catalog and expose probe errors through the normal contract.
 				override, _ := customProviders[spec.ID].(map[string]any)
@@ -349,19 +360,22 @@ func buildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 					discovered := discoverCatalog(spec.ID)
 					providerErr = discovered.Error
 					if discovered.ModelsProvided || len(discovered.Models) > 0 {
-						models = MergeProviderModels(spec.ID, override, discovered.Models)
+						models = discovered.Models
 					}
 					if providerErr != "" {
 						status = "error"
 					}
 				} else {
-					models = MergeProviderModels(spec.ID, override, claudeModels(override))
+					models = claudeModels(override)
 				}
-			} else if discoverCatalog != nil {
+			} else if !configuredCatalog && discoverCatalog != nil {
 				discovered := discoverCatalog(spec.ID)
 				providerErr = discovered.Error
 				if discovered.ModelsProvided || len(discovered.Models) > 0 {
 					models = discovered.Models
+				}
+				if discovered.DefaultModeID != "" {
+					defaultModeID = discovered.DefaultModeID
 				}
 				if discovered.ModesProvided || len(discovered.Modes) > 0 {
 					modes = discovered.Modes
@@ -378,13 +392,13 @@ func buildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 			"enabled":       enabled,
 			"source":        "builtin",
 			"fetchedAt":     now,
-			"defaultModeId": spec.DefaultModeID,
+			"defaultModeId": defaultModeID,
 			"description":   spec.Description,
 		}
 		if providerErr != "" {
 			entry["error"] = providerErr
 		}
-		entries = append(entries, withShownModels(withCatalog(entry, models, modes), override))
+		entries = append(entries, withShownModels(withCatalog(entry, MergeProviderModels(spec.ID, override, models), modes), override))
 	}
 
 	// The scripted providers follow the built-ins, matching node's registry which lists every registered
@@ -466,10 +480,11 @@ func buildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 		} else if !available(LaunchConfig{Provider: id, ProviderConfig: cfgMap}) {
 			status = "unavailable"
 		}
-		if status == "ready" && spec.Protocol == "claude-stream" {
+		configuredCatalog := hasConfiguredCatalog(spec, cfgMap)
+		if status == "ready" && !configuredCatalog && spec.Protocol == "claude-stream" {
 			runtimeModels = claudeModels(cfgMap)
 		}
-		if status == "ready" && discoverCatalog != nil {
+		if status == "ready" && !configuredCatalog && discoverCatalog != nil {
 			discovered := discoverCatalog(id)
 			providerErr = discovered.Error
 			if discovered.ModelsProvided || len(discovered.Models) > 0 {
@@ -497,6 +512,15 @@ func buildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 		entries = append(entries, withShownModels(withCatalog(entry, MergeProviderModels(id, cfgMap, runtimeModels), runtimeModes), cfgMap))
 	}
 	return entries
+}
+
+// Only native runtimes with static modes can supply a complete configured catalog.
+// OpenCode agents and explicit ACP overrides still negotiate their modes at runtime.
+func hasConfiguredCatalog(spec ProviderSpec, cfg map[string]any) bool {
+	if spec.Protocol == "acp" || spec.Protocol == "opencode-http" || configStringField(cfg, "extends") == "acp" {
+		return false
+	}
+	return len(spec.Modes) > 0 && len(catalogModelsFromConfig(cfg["models"], spec.ID)) > 0
 }
 
 // withCatalog adds models and modes for providers whose CLI is ready. A provider with a catalog

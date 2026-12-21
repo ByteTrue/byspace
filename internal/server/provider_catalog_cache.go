@@ -8,6 +8,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/ByteTrue/byspace/internal/agent/providers"
@@ -97,7 +98,18 @@ func providerLaunchIdentity(launch providers.LaunchConfig) string {
 	if env == nil {
 		env = providers.ProviderEnvironment(os.Environ(), launch.ProviderConfig)
 	}
-	encoded, _ := json.Marshal([]any{spec.Protocol, command, argv, launch.ProviderConfig, env, providerBinaryIdentityEnv(command, env)})
+	environment := make(map[string]string, len(env))
+	for _, entry := range env {
+		key, value, ok := strings.Cut(entry, "=")
+		if !ok {
+			continue
+		}
+		if runtime.GOOS == "windows" {
+			key = strings.ToUpper(key)
+		}
+		environment[key] = value
+	}
+	encoded, _ := json.Marshal([]any{launch.Provider, spec.Protocol, command, argv, launch.ProviderConfig, environment, providerBinaryIdentityEnv(command, env)})
 	sum := sha256.Sum256(encoded)
 	return hex.EncodeToString(sum[:])
 }

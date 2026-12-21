@@ -45,7 +45,7 @@ func BuildProviderDiagnostic(ctx context.Context, providerID, piCommandOverride 
 		lines = append(lines, "  Version: not run")
 	} else {
 		lines = append(lines, "  Resolved path: "+resolved)
-		version, err := execres.VersionWithArgs(ctx, resolved, argv[min(1, len(argv)):], launch.Env)
+		version, err := execres.VersionWithArgs(ctx, resolved, providerVersionPrefix(spec, argv), launch.Env)
 		if err != nil || version == "" {
 			lines = append(lines, "  Version: (--version failed)")
 		} else {

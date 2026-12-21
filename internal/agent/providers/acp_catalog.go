@@ -16,6 +16,7 @@ import (
 type ProviderCatalog struct {
 	Models         []sdk.CatalogModel
 	Modes          []ModeDefinition
+	DefaultModeID  string
 	Features       []FeatureDefinition
 	Error          string
 	ModelsProvided bool
@@ -24,6 +25,9 @@ type ProviderCatalog struct {
 
 // FetchACPProviderCatalog starts a disposable ACP session and snapshots its negotiated catalogs.
 func FetchACPProviderCatalog(ctx context.Context, providerID string, providerConfig map[string]any, cwd string) (ProviderCatalog, error) {
+	if _, _, err := ProviderSpecForLaunch(providerID, providerConfig); err != nil {
+		return ProviderCatalog{}, err
+	}
 	if providerID == "hoplite" && strings.TrimSpace(cwd) == "" {
 		return ProviderCatalog{ModelsProvided: true, ModesProvided: true}, nil
 	}

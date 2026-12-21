@@ -167,6 +167,11 @@ func TestNativeOpenCodeUsesHTTPPeer(t *testing.T) {
 			_, _ = w.Write([]byte(`{"data":{"id":"controlled-native-session"}}`))
 			return
 		}
+		if r.URL.Path == "/api/session/controlled-native-session" && r.Method == http.MethodGet {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"data":{"id":"controlled-native-session","agent":"build","model":{"providerID":"owned","id":"native-a"}}}`))
+			return
+		}
 		http.NotFound(w, r)
 	}))
 	defer peer.Close()

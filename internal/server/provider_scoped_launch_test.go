@@ -2,6 +2,7 @@ package server
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -149,6 +150,75 @@ func TestScopedPiCatalogCacheTracksEnvironment(t *testing.T) {
 		if len(got) != 1 || got[0].ID != "fixture/"+model {
 			t.Fatalf("catalog for %s = %+v", model, got)
 		}
+	}
+}
+
+func TestScopedLaunchIdentityUsesCanonicalEnvironmentAndProvider(t *testing.T) {
+	launch := providers.LaunchConfig{
+		Provider: "usage-one", ProviderConfig: map[string]any{"extends": "omp", "command": []any{filepath.Join(t.TempDir(), "not-launched"), "wrapper"}},
+		Env: []string{"FIRST=one", "SECOND=two"},
+	}
+	first := providerLaunchIdentity(launch)
+	launch.Env = []string{"SECOND=two", "FIRST=one"}
+	if got := providerLaunchIdentity(launch); got != first {
+		t.Fatal("environment ordering changed launch identity")
+	}
+	launch.Provider = "usage-two"
+	if got := providerLaunchIdentity(launch); got == first {
+		t.Fatal("different derived provider reused launch identity")
+	}
+	launch.Provider = "usage-one"
+	launch.Env = []string{"FIRST=other", "SECOND=two"}
+	if got := providerLaunchIdentity(launch); got == first {
+		t.Fatal("environment value change reused launch identity")
+	}
+	launch.Env = []string{"FIRST=one", "SECOND=two"}
+	launch.ProviderConfig["extends"] = "acp"
+	if got := providerLaunchIdentity(launch); got == first {
+		t.Fatal("protocol change reused launch identity")
+	}
+}
+
+func TestScopedGlobalCatalogTracksRuntimeAndEnvironment(t *testing.T) {
+	for _, change := range []string{"environment", "runtime", "launcher"} {
+		t.Run(change, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Setenv("CLAUDE_CONFIG_DIR", dir)
+			t.Setenv("CODEX_COMMAND", "")
+			t.Setenv("SCOPED_GLOBAL_ACCOUNT", "one")
+			command := filepath.Join(dir, "fixture-runtime")
+			if err := os.WriteFile(command, []byte("presence only"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			config := map[string]any{"providers": map[string]any{"codex": map[string]any{"command": []any{command}}}}
+			s := newProviderCatalogCacheServer(t.TempDir())
+			s.store.SaveDaemonConfig(config)
+			calls := 0
+			s.providerCatalogBuilder = func(_ context.Context, _ map[string]any, _ string, _ []string) *providerCatalog {
+				calls++
+				return fixtureProviderCatalog("codex", fmt.Sprint(calls))
+			}
+			s.rebuildProviderCatalog(t.Context(), config, "", []string{"codex"}, catalogRefreshWarmup)
+			switch change {
+			case "environment":
+				t.Setenv("SCOPED_GLOBAL_ACCOUNT", "two")
+			case "runtime":
+				if err := os.WriteFile(command, []byte("replacement presence only"), 0700); err != nil {
+					t.Fatal(err)
+				}
+			case "launcher":
+				t.Setenv("CODEX_COMMAND", filepath.Join(dir, "replacement-runtime"))
+			}
+			workspace := t.TempDir()
+			s.rebuildProviderCatalog(t.Context(), config, workspace, []string{"codex"}, catalogRefreshReuse)
+			if calls != 2 || catalogValues(s.cachedProviderCatalog(workspace))["codex"] != "2" {
+				t.Fatalf("%s change reused stale global result: calls=%d", change, calls)
+			}
+			s.rebuildProviderCatalog(t.Context(), config, t.TempDir(), []string{"codex"}, catalogRefreshReuse)
+			if calls != 2 {
+				t.Fatalf("unchanged identity was not shared: calls=%d", calls)
+			}
+		})
 	}
 }
 

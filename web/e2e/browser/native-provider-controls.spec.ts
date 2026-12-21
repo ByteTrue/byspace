@@ -2,6 +2,8 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, test as base, type Page } from "../support/fixtures";
+import type { DaemonConnection } from "@/daemon/daemon-connection";
+import { connectToDaemon } from "../support/helpers/daemon-connection-loader";
 import { startOpenCodeControlPeer } from "../support/helpers/opencode-control-peer";
 import { seedWorkspace } from "../support/helpers/seed-connection";
 import { gotoWorkspace, clickNewChat } from "../support/helpers/launcher";
@@ -10,14 +12,20 @@ import {
   waitForDraftComposer,
 } from "../support/helpers/command-center-agent-controls";
 
-const test = base.extend<{}, { nativePeers: { url: string; home: string } }>({
+interface NativePeers {
+  url: string;
+  home: string;
+  peer: Awaited<ReturnType<typeof startOpenCodeControlPeer>>;
+}
+
+const test = base.extend<{}, { nativePeers: NativePeers }>({
   nativePeers: [
     async ({ e2eForkProviders }, provide) => {
       expect(e2eForkProviders).toEqual([]);
       const peer = await startOpenCodeControlPeer();
       const home = await mkdtemp(path.join(tmpdir(), "byspace-native-controls-"));
       try {
-        await provide({ url: peer.url, home });
+        await provide({ url: peer.url, home, peer });
       } finally {
         await peer.close();
         await rm(home, { recursive: true, force: true });
@@ -47,7 +55,7 @@ const test = base.extend<{}, { nativePeers: { url: string; home: string } }>({
               command: [...command, "pi"],
               env: { PI_CODING_AGENT_DIR: nativePeers.home },
             },
-            opencode: { enabled: true, command: [nativePeers.url] },
+            opencode: { enabled: true, command: [...command, "opencode"] },
           },
         },
       });
@@ -64,6 +72,11 @@ const test = base.extend<{}, { nativePeers: { url: string; home: string } }>({
         PI_CODING_AGENT_DIR: nativePeers.home,
         OPENCODE_SERVER_URL: nativePeers.url,
         OPENCODE_SERVER_PASSWORD: "",
+        CLAUDE_COMMAND: "",
+        CODEX_COMMAND: "",
+        PI_COMMAND: "",
+        PI_ACP_PI_COMMAND: "",
+        OPENCODE_COMMAND: "",
       });
     },
     { scope: "worker" },
@@ -71,6 +84,34 @@ const test = base.extend<{}, { nativePeers: { url: string; home: string } }>({
 });
 
 test.use({ actionTimeout: 15_000 });
+
+async function waitForNativeCatalogs(cwd: string) {
+  const connection = await connectToDaemon<DaemonConnection>({
+    connectionIdPrefix: "native-catalogs",
+  });
+  try {
+    await connection.refreshProvidersSnapshot({
+      cwd,
+      providers: ["claude", "codex", "pi", "opencode"],
+    });
+    await expect
+      .poll(async () => {
+        const snapshot = await connection.getProvidersSnapshot({ cwd });
+        return snapshot.entries
+          .filter((entry) => ["claude", "codex", "pi", "opencode"].includes(entry.provider))
+          .map((entry) => ({ provider: entry.provider, status: entry.status }))
+          .sort((a, b) => a.provider.localeCompare(b.provider));
+      })
+      .toEqual([
+        { provider: "claude", status: "ready" },
+        { provider: "codex", status: "ready" },
+        { provider: "opencode", status: "ready" },
+        { provider: "pi", status: "ready" },
+      ]);
+  } finally {
+    await connection.close();
+  }
+}
 
 async function selectModel(page: Page, provider: string, model: string, draft = false) {
   await page.getByTestId("combined-model-selector").filter({ visible: true }).click();
@@ -117,18 +158,20 @@ const cases = [
     first: "owned/native-a",
     second: "owned/native-b",
     firstReply: "Native opencode: model=native-a; agent=build; variant=default; turn=1",
-    secondReply: "Native opencode: model=native-b; agent=build; variant=default; turn=2",
-    restoredReply: "Native opencode: model=native-b; agent=build; variant=default; turn=3",
+    secondReply: "Native opencode: model=native-b; agent=build; variant=high; turn=2",
+    restoredReply: "Native opencode: model=native-b; agent=build; variant=high; turn=3",
   },
 ];
 
 for (const scenario of cases) {
   test(`${scenario.provider} native selection, launch, live control and browser recovery`, async ({
     page,
+    nativePeers,
   }, testInfo) => {
     test.setTimeout(120_000);
     const workspace = await seedWorkspace({ repoPrefix: `native-${scenario.provider}-` });
     try {
+      await waitForNativeCatalogs(workspace.repoPath);
       await gotoWorkspace(page, workspace.workspaceId);
       await clickNewChat(page);
       await waitForDraftComposer(page);
@@ -154,7 +197,19 @@ for (const scenario of cases) {
         await expect(page.getByRole("button", { name: /^Select agent mode \(Plan/ })).toBeVisible();
         await page.screenshot({ path: testInfo.outputPath("rejected-mode.png") });
       }
+      let controlWrites = 0;
+      if (scenario.provider === "opencode") {
+        await page.getByTestId("agent-thinking-selector").filter({ visible: true }).click();
+        await page.getByRole("option", { name: "High", exact: true }).click();
+        await expect
+          .poll(() => nativePeers.peer.readState().sessions)
+          .toEqual([{ model: "native-b", agent: "build", variant: "high", turn: 1 }]);
+        controlWrites = nativePeers.peer.readState().controlWrites;
+      }
       await sendPrompt(page, "Verify live native control", scenario.secondReply);
+      if (scenario.provider === "opencode") {
+        expect(nativePeers.peer.readState().controlWrites).toBe(controlWrites);
+      }
       await page.screenshot({ path: testInfo.outputPath("live-control.png") });
       await page.reload();
       await expect(page.getByText(scenario.firstReply, { exact: true })).toBeVisible({
@@ -162,6 +217,9 @@ for (const scenario of cases) {
       });
       await expect(page.getByText(scenario.secondReply, { exact: true })).toBeVisible();
       await sendPrompt(page, "Verify browser recovery", scenario.restoredReply);
+      if (scenario.provider === "opencode") {
+        expect(nativePeers.peer.readState().controlWrites).toBe(controlWrites);
+      }
       await page.screenshot({ path: testInfo.outputPath("recovered-timeline.png") });
     } catch (error) {
       await writeFile(

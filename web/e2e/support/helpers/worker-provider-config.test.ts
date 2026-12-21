@@ -2,9 +2,76 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { configureWorkerProviders, isolateWorkerProviders } from "./worker-provider-config";
+import {
+  configureWorkerProviders,
+  isolateWorkerProviders,
+  writeWorkerDaemonConfig,
+} from "./worker-provider-config";
 
 describe("ordinary worker provider isolation", () => {
+  it.each([
+    { name: "new home", original: null },
+    { name: "existing home", original: '{"version":1,"retained":"unchanged"}\n' },
+  ])("rejects initial worker config before persistence: $name", async ({ original }) => {
+    const home = await mkdtemp(path.join(tmpdir(), "byspace-invalid-worker-write-"));
+    const configPath = path.join(home, "config.json");
+    try {
+      if (original !== null) await writeFile(configPath, original);
+      await expect(
+        writeWorkerDaemonConfig(home, {
+          agents: {
+            providers: { "fixture-301": { command: ["synthetic-301", "private-argument", ""] } },
+          },
+        }),
+      ).rejects.toThrow("providers.fixture-301.command[2]");
+      if (original === null) {
+        await expect(readFile(configPath, "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+      } else {
+        expect(await readFile(configPath, "utf8")).toBe(original);
+      }
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
+    { name: "root", config: { providers: { "fixture-301": { command: ["synthetic-301", ""] } } } },
+    {
+      name: "daemon",
+      config: { daemon: { providers: { "fixture-301": { command: ["synthetic-301", ""] } } } },
+    },
+    {
+      name: "daemon.agents",
+      config: {
+        daemon: { agents: { providers: { "fixture-301": { command: ["synthetic-301", ""] } } } },
+      },
+    },
+  ])("rejects malformed argv in $name provider settings", ({ config }) => {
+    expect(() => isolateWorkerProviders(config, path.resolve("fixture-home"))).toThrow(
+      "providers.fixture-301.command[1]",
+    );
+  });
+
+  it("preserves valid command absence, legacy strings and exact wrapper arguments when writing", async () => {
+    const home = await mkdtemp(path.join(tmpdir(), "byspace-valid-worker-write-"));
+    const config = {
+      agents: {
+        providers: {
+          absent: { enabled: false },
+          removed: { command: null },
+          legacy: { command: "synthetic-legacy-301" },
+          wrapper: { command: ["synthetic-wrapper-301", " argument with spaces "] },
+        },
+      },
+    };
+    try {
+      await writeWorkerDaemonConfig(home, config);
+      expect(JSON.parse(await readFile(path.join(home, "config.json"), "utf8"))).toEqual(config);
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
   it.each([true, false])(
     "rejects malformed explicit commands before writing or starting a worker (isolate=%s)",
     async (isolate) => {

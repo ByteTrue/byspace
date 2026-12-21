@@ -43,6 +43,45 @@ func TestAntigravityDeferredCancelSuppressesLateToolsAndQuestions(t *testing.T) 
 	}
 }
 
+func TestAntigravityCancelSuppressesTextUntilNativeTerminal(t *testing.T) {
+	question := map[string]any{"jsonrpc": "2.0", "id": "question", "method": "elicitation/create", "params": map[string]any{
+		"sessionId": "agy-test", "toolCallId": "ask", "mode": "form", "message": "Continue?",
+		"requestedSchema": map[string]any{"type": "object", "properties": map[string]any{"answer": map[string]any{"type": "boolean"}}},
+	}}
+	steps := []agyStep{
+		agyUpdate(map[string]any{"sessionUpdate": "tool_call", "toolCallId": "ask", "name": "ask_question", "status": "in_progress"}),
+		{Message: question, WantResult: map[string]any{"action": "cancel"}, CancelBefore: true},
+		agyUpdate(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "Canceled reply residue"}}),
+		agyUpdate(map[string]any{"sessionUpdate": "agent_thought_chunk", "content": map[string]any{"type": "text", "text": "Canceled thought residue"}}),
+		{Result: map[string]any{"stopReason": "cancelled"}},
+		{Gate: "after-terminal"},
+		agyUpdate(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "New native activity"}}),
+		agyUpdate(map[string]any{"sessionUpdate": "usage_update", "used": 1, "size": 1000}),
+	}
+	s, ctx, events, release := startAntigravityTest(t, "agy", steps)
+	awaitAntigravityEvent(t, ctx, events, "permission_requested")
+	if err := s.Abort(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WaitForFinish(ctx); !errors.Is(err, ErrACPTurnCanceled) {
+		t.Fatalf("cancel: %v", err)
+	}
+	for _, row := range s.Timeline() {
+		if row.Item.Type == "tool_call" && (row.Item.Status != "canceled" || row.Item.Error != nil) {
+			t.Fatalf("canceled tool must retain the wire schema's null error: %#v", row)
+		}
+		if row.Item.Type == "assistant_message" || row.Item.Type == "reasoning" {
+			t.Fatalf("canceled content reached the timeline: %#v", row)
+		}
+	}
+	release("after-terminal")
+	awaitAntigravityEvent(t, ctx, events, "usage_updated")
+	rows := s.Timeline()
+	if rows[len(rows)-1].Item.Text != "New native activity" {
+		t.Fatalf("native terminal did not reopen updates: %#v", rows)
+	}
+}
+
 func TestAntigravityWaitsForReplyAfterForegroundCompletion(t *testing.T) {
 	steps := []agyStep{
 		agyUpdate(map[string]any{"sessionUpdate": "tool_call", "toolCallId": "call_work", "name": "run_command", "status": "in_progress", "rawInput": map[string]any{"CommandLine": "build"}}),

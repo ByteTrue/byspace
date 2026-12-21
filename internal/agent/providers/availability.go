@@ -9,6 +9,23 @@ import (
 	"github.com/ByteTrue/byspace/internal/proc"
 )
 
+// Version is a top-level OMP CLI operation, not an RPC-session command. Only a
+// trailing mode selector belongs to the preset; earlier arguments may belong to a wrapper.
+func providerVersionPrefix(spec ProviderSpec, argv []string) []string {
+	args := append([]string(nil), argv[min(1, len(argv)):]...)
+	if spec.Protocol != "omp-rpc" {
+		return args
+	}
+	n := len(args)
+	if n >= 2 && args[n-2] == "--mode" && (args[n-1] == "rpc" || args[n-1] == "rpc-ui") {
+		return args[:n-2]
+	}
+	if n > 0 && (args[n-1] == "--mode=rpc" || args[n-1] == "--mode=rpc-ui") {
+		return args[:n-1]
+	}
+	return args
+}
+
 // CheckLaunchAvailability runs only the selected launcher's version command. It does
 // not start a session, discover models, or fall back from an explicit command.
 func CheckLaunchAvailability(ctx context.Context, cfg LaunchConfig) error {
@@ -35,8 +52,7 @@ func CheckLaunchAvailability(ctx context.Context, cfg LaunchConfig) error {
 	if len(candidates) == 0 {
 		return fmt.Errorf("provider command not found: %s", command)
 	}
-	args := append([]string(nil), argv[min(1, len(argv)):]...)
-	args = append(args, "--version")
+	args := append(providerVersionPrefix(spec, argv), "--version")
 	var lastErr error
 	for _, candidate := range candidates {
 		if err := ctx.Err(); err != nil {
