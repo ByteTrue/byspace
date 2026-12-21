@@ -25,7 +25,7 @@ Go 重写把 Node 的每个能力逐条翻译过来，所以「翻译漏了」�
 | `node scripts/e2e-runnable.mjs` | 哪些 spec 能对 Go daemon 说话 | 拿错清单会造出成片假失败                   |
 | `npm run audit:browser`         | 真实浏览器里能不能用          | 页面报错、菜单缺项、状态不对、操作序列后果 |
 
-`audit:browser` 需要 daemon 在跑（`npm run dev` 起的开发版，6778）。它用仓库里的 Playwright 开无头 Chromium，不动你自己的浏览器，也不需要另装命令行工具。
+`audit:browser` 默认用临时 E2E worker 和内嵌页面，不连接已有 daemon。它用仓库里的 Playwright 开无头 Chromium，不动你自己的浏览器；构建、隔离边界和清理验证见 [Disposable browser conformance](ad-hoc-daemon-testing.md#disposable-browser-conformance)。
 
 ## 基线守卫
 
