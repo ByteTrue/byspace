@@ -69,7 +69,10 @@ func providerCatalogRuntimeCommand(id string, config map[string]any, piCommandOv
 	if id == "pi" {
 		launch.CommandOverride = piCommandOverride
 	}
-	spec, command, _ := providers.ProviderCommandForLaunch(launch)
+	spec, command, _, err := providers.ProviderCommandForLaunch(launch)
+	if err != nil {
+		return ""
+	}
 	if spec.Protocol == "opencode-http" {
 		command = strings.TrimSuffix(command, " acp")
 	}

@@ -161,13 +161,17 @@ func claudeLaunchArgs(cfg LaunchConfig) []string {
 		settings["fastMode"] = true
 	}
 	independentUltracode, _ := cfg.ProviderOptions["independentUltracode"].(bool)
-	ultracode, _ := cfg.FeatureValues["ultracode"].(bool)
+	ultracode, hasUltracode := cfg.FeatureValues["ultracode"].(bool)
 	if configured, ok := cfg.ProviderOptions["ultracode"].(bool); ok {
-		ultracode = configured
+		ultracode, hasUltracode = configured, true
 	}
 	legacyUltracode := cfg.ThinkingOptionID == claudeUltraCodeThinkingOptionID
-	if ClaudeModelSupportsUltracode(cfg.Model) && (legacyUltracode || independentUltracode && ultracode) {
-		settings["ultracode"] = true
+	if ClaudeModelSupportsUltracode(cfg.Model) {
+		if independentUltracode && hasUltracode {
+			settings["ultracode"] = ultracode
+		} else if legacyUltracode {
+			settings["ultracode"] = true
+		}
 	}
 	// Per-agent provider options (config.options) reach the CLI two ways: tool rules and extra
 	// directories are launch flags, while `settings` and `sandbox` are nested objects the CLI consumes
@@ -249,6 +253,9 @@ func providerDisallowedTools(providerConfig map[string]any) []string {
 
 // StartClaudeSession launches a Claude Code stream-json subprocess.
 func StartClaudeSession(cfg LaunchConfig, cmdOverride string) (*ClaudeSession, error) {
+	if _, _, err := ProviderSpecForLaunch(cfg.Provider, cfg.ProviderConfig); err != nil {
+		return nil, err
+	}
 	bin := strings.TrimSpace(cmdOverride)
 	if bin == "" {
 		bin = "claude"
@@ -1076,6 +1083,14 @@ func (s *ClaudeSession) SetMode(ctx context.Context, modeID string) error {
 }
 
 func (s *ClaudeSession) SetModel(ctx context.Context, provider, modelID string) (*sdk.Model, error) {
+	s.mu.Lock()
+	previousModel := s.model
+	fast, _ := s.launchConfig.FeatureValues["fast_mode"].(bool)
+	ultracode, configuredUltra := s.launchConfig.FeatureValues["ultracode"].(bool)
+	if value, ok := s.launchConfig.ProviderOptions["ultracode"].(bool); ok {
+		ultracode, configuredUltra = value, true
+	}
+	s.mu.Unlock()
 	var nativeModel any = modelID
 	if modelID == "" || modelID == "default" {
 		nativeModel = nil
@@ -1083,10 +1098,45 @@ func (s *ClaudeSession) SetModel(ctx context.Context, provider, modelID string) 
 	if _, err := s.control(ctx, "set_model", map[string]any{"model": nativeModel}); err != nil {
 		return nil, err
 	}
+	selected := &sdk.Model{Provider: provider, ID: modelID}
 	s.mu.Lock()
 	s.model = modelID
+	s.launchConfig.Model = modelID
 	s.mu.Unlock()
-	return &sdk.Model{Provider: provider, ID: modelID}, nil
+	settings := map[string]any{}
+	fastSupported := ClaudeModelSupportsFastMode(modelID)
+	if fast {
+		settings["fastMode"] = fastSupported
+	}
+	previousUltra := ultracode && ClaudeModelSupportsUltracode(previousModel)
+	nextUltra := ultracode && ClaudeModelSupportsUltracode(modelID)
+	if configuredUltra && previousUltra != nextUltra {
+		settings["ultracode"] = nextUltra
+	}
+	if len(settings) > 0 {
+		if _, err := s.control(ctx, "apply_flag_settings", map[string]any{"settings": settings}); err != nil {
+			// The model was acknowledged even when a dependent flag was refused.
+			return selected, err
+		}
+	}
+	if fast && !fastSupported {
+		s.mu.Lock()
+		values := make(map[string]any, len(s.launchConfig.FeatureValues))
+		for key, value := range s.launchConfig.FeatureValues {
+			values[key] = value
+		}
+		values["fast_mode"] = false
+		s.launchConfig.FeatureValues = values
+		callbacks := make([]func(map[string]any), 0, len(s.eventSubscribers))
+		for _, callback := range s.eventSubscribers {
+			callbacks = append(callbacks, callback)
+		}
+		s.mu.Unlock()
+		for _, callback := range callbacks {
+			callback(map[string]any{"type": "feature_values_changed", "values": map[string]any{"fast_mode": false}})
+		}
+	}
+	return selected, nil
 }
 
 func (s *ClaudeSession) SetThinkingLevel(ctx context.Context, level string) error {

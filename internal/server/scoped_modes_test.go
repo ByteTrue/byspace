@@ -262,6 +262,39 @@ func TestScopedModesOptionalProfilesAndLiveCatalog(t *testing.T) {
 	}
 }
 
+func TestScopedModesWarmupDoesNotReuseAnotherACPWorkspace(t *testing.T) {
+	srv := scopedACPServer(t)
+	a, b := t.TempDir(), t.TempDir()
+	writeScopedInventory(t, a, `{"modes":[{"id":"review-a","name":"Review A"}]}`)
+	writeScopedInventory(t, b, `{"modes":[{"id":"review-b","name":"Review B"}]}`)
+	for _, cwd := range []string{a, b} {
+		srv.rebuildProviderCatalog(t.Context(), srv.store.LoadDaemonConfig(), cwd, []string{"scoped-acp"}, catalogRefreshWarmup)
+	}
+	want := []providers.ModeDefinition{{ID: "review-b", Label: "Review B"}}
+	if got := scopedListModes(t, srv, b); !reflect.DeepEqual(got, want) {
+		t.Fatalf("warmup borrowed another workspace's modes: %+v", got)
+	}
+}
+
+func TestScopedModesRejectInvalidConfiguredCommand(t *testing.T) {
+	srv := newAgentCreateTestServer(t)
+	if _, err := srv.store.SaveDaemonConfigChecked(map[string]any{"providers": map[string]any{
+		"invalid-native": map[string]any{"extends": "claude", "command": []any{"fixture", "private-argument", ""}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	sink := &recordingSink{}
+	srv.handleSessionMessage(t.Context(), sink, request(t, map[string]any{"type": "list_provider_modes_request", "provider": "invalid-native", "cwd": t.TempDir()}))
+	response := lastSessionPayload[map[string]any](t, sink, "list_provider_modes_response")
+	message, _ := response["error"].(string)
+	if !strings.Contains(message, "command[2]") || strings.Contains(message, "private-argument") {
+		t.Fatalf("invalid command not preserved as a redacted mode error: %+v", response)
+	}
+	if _, exists := response["modes"]; exists {
+		t.Fatalf("invalid adapter advertised modes: %+v", response)
+	}
+}
+
 func TestScopedModesReadsDoNotDiscoverAndInvalidationDropsInventory(t *testing.T) {
 	srv := scopedACPServer(t)
 	a, b := t.TempDir(), t.TempDir()

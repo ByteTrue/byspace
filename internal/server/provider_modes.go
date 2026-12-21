@@ -19,7 +19,10 @@ func (s *Server) providerModes(provider, cwd string, session providers.ManagedSe
 	if !providers.IsKnownProvider(provider) && config == nil {
 		return nil, fmt.Errorf("unknown provider %q", provider)
 	}
-	spec := providers.ResolveProviderSpecWithConfig(provider, config)
+	spec, _, err := providers.ProviderSpecForLaunch(provider, config)
+	if err != nil {
+		return nil, err
+	}
 	if !providers.HasDynamicModes(spec) {
 		return spec.Modes, nil
 	}

@@ -6,7 +6,7 @@ import path from "node:path";
 import { forkBySpaceHomeMetadata, resolveBySpaceHomePath } from "./byspace-home-fork";
 import { startIsolatedHostDaemon } from "./isolated-host-daemon";
 import { startLocalGoRelay, type LocalGoRelay } from "./local-go-relay";
-import { configureWorkerProviders } from "./worker-provider-config";
+import { configureWorkerProviders, writeWorkerDaemonConfig } from "./worker-provider-config";
 
 export interface E2EWorker {
   close(): Promise<void>;
@@ -161,10 +161,7 @@ async function applyMetadataFork(targetHome: string, providerIds: string[]): Pro
       return [providerId, provider];
     }),
   );
-  await writeFile(
-    path.join(targetHome, "config.json"),
-    `${JSON.stringify({ version: 1, agents: { providers } }, null, 2)}\n`,
-  );
+  await writeWorkerDaemonConfig(targetHome, { version: 1, agents: { providers } });
 }
 
 export async function startE2EWorker(
@@ -188,10 +185,7 @@ export async function startE2EWorker(
     // Worker-scoped fixture config lets a spec exercise provider discovery without
     // reading the developer's provider state or sharing configuration with other specs.
     if (options.daemonConfig) {
-      await writeFile(
-        path.join(byspaceHome, "config.json"),
-        `${JSON.stringify(options.daemonConfig, null, 2)}\n`,
-      );
+      await writeWorkerDaemonConfig(byspaceHome, options.daemonConfig);
     }
     await configureWorkerProviders(byspaceHome, options.isolateProviders !== false);
     if (options.injectBySpaceTools) {
@@ -268,22 +262,15 @@ async function enableBySpaceTools(byspaceHome: string): Promise<void> {
   const existing = existsSync(configPath)
     ? JSON.parse(await readFile(configPath, "utf8"))
     : { version: 1 };
-  await writeFile(
-    configPath,
-    `${JSON.stringify(
-      {
-        ...existing,
-        daemon: {
-          ...existing.daemon,
-          mcp: {
-            ...existing.daemon?.mcp,
-            enabled: true,
-            injectIntoAgents: true,
-          },
-        },
+  await writeWorkerDaemonConfig(byspaceHome, {
+    ...existing,
+    daemon: {
+      ...existing.daemon,
+      mcp: {
+        ...existing.daemon?.mcp,
+        enabled: true,
+        injectIntoAgents: true,
       },
-      null,
-      2,
-    )}\n`,
-  );
+    },
+  });
 }
