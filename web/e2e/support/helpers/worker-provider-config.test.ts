@@ -1,0 +1,78 @@
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import { configureWorkerProviders, isolateWorkerProviders } from "./worker-provider-config";
+
+describe("ordinary worker provider isolation", () => {
+  it("persists default isolation before the worker starts a daemon", async () => {
+    const home = await mkdtemp(path.join(tmpdir(), "byspace-worker-providers-"));
+    try {
+      await configureWorkerProviders(home);
+      expect(JSON.parse(await readFile(path.join(home, "config.json"), "utf8"))).toEqual({
+        version: 1,
+        agents: {
+          providers: {
+            claude: {
+              enabled: false,
+              command: [path.join(home, "uninstalled-providers", "claude")],
+            },
+            codex: { enabled: false, command: [path.join(home, "uninstalled-providers", "codex")] },
+            opencode: {
+              enabled: false,
+              command: [path.join(home, "uninstalled-providers", "opencode")],
+            },
+            pi: { enabled: false, command: [path.join(home, "uninstalled-providers", "pi")] },
+          },
+        },
+      });
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
+  it("leaves real-provider suite configuration byte-for-byte unchanged", async () => {
+    const home = await mkdtemp(path.join(tmpdir(), "byspace-real-providers-"));
+    const original = '{"version":1,"agents":{"providers":{"pi":{"enabled":true}}}}\n';
+    try {
+      await writeFile(path.join(home, "config.json"), original);
+      await configureWorkerProviders(home, false);
+      expect(await readFile(path.join(home, "config.json"), "utf8")).toBe(original);
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
+  it("excludes host native providers before daemon startup and later catalog reads", () => {
+    const home = path.resolve("fixture-home");
+    const config = isolateWorkerProviders({ version: 1 }, home);
+    expect(config.agents?.providers).toEqual({
+      claude: { enabled: false, command: [path.join(home, "uninstalled-providers", "claude")] },
+      codex: { enabled: false, command: [path.join(home, "uninstalled-providers", "codex")] },
+      opencode: { enabled: false, command: [path.join(home, "uninstalled-providers", "opencode")] },
+      pi: { enabled: false, command: [path.join(home, "uninstalled-providers", "pi")] },
+    });
+  });
+
+  it("preserves explicit native, custom and scripted fixtures and unrelated settings", () => {
+    const explicit = {
+      version: 1,
+      daemon: { mcp: { enabled: true } },
+      agents: {
+        appendSystemPrompt: "fixture",
+        providers: {
+          opencode: { command: ["controlled-opencode"], enabled: true },
+          acpFixture: { extends: "acp", command: ["controlled-acp"] },
+          mock: { enabled: true },
+        },
+      },
+    };
+    const config = isolateWorkerProviders(explicit, path.resolve("fixture-home"));
+    expect(config.daemon).toEqual(explicit.daemon);
+    expect(config.agents?.appendSystemPrompt).toBe("fixture");
+    expect(config.agents?.providers?.opencode).toEqual(explicit.agents.providers.opencode);
+    expect(config.agents?.providers?.acpFixture).toEqual(explicit.agents.providers.acpFixture);
+    expect(config.agents?.providers?.mock).toEqual({ enabled: true });
+    expect(Object.keys(explicit.agents.providers)).toEqual(["opencode", "acpFixture", "mock"]);
+  });
+});

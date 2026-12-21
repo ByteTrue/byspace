@@ -35,7 +35,7 @@ func devicesAgainst(t *testing.T, srv *server.Server, args ...string) string {
 }
 
 func TestDevicesAddListAndRemove(t *testing.T) {
-	srv, err := server.New(server.Options{HomeDir: t.TempDir(), Version: "test"})
+	srv, err := server.New(isolatedCLIServerOptions(t, server.Options{HomeDir: t.TempDir(), Version: "test"}))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/ByteTrue/byspace/internal/agent/providers"
+	"github.com/ByteTrue/byspace/internal/store"
 )
 
 func TestPiCatalogFollowsConfiguredLaunchCommand(t *testing.T) {
@@ -14,7 +15,6 @@ func TestPiCatalogFollowsConfiguredLaunchCommand(t *testing.T) {
 	t.Setenv("PI_CODING_AGENT_DIR", dir)
 	t.Setenv("PI_COMMAND", "")
 	t.Setenv("PI_ACP_PI_COMMAND", filepath.Join(dir, "unused"))
-	srv := newAgentCreateTestServer(t)
 	script := filepath.Join(dir, "test catalog.cjs")
 	const probe = `require('node:readline').createInterface({ input: process.stdin }).on('line', line => {
   const {id, type} = JSON.parse(line);
@@ -25,6 +25,13 @@ func TestPiCatalogFollowsConfiguredLaunchCommand(t *testing.T) {
 	if err := os.WriteFile(script, []byte(probe), 0600); err != nil {
 		t.Fatal(err)
 	}
+	home := t.TempDir()
+	if _, err := store.New(home).SaveDaemonConfigChecked(map[string]any{
+		"providers": map[string]any{"pi": map[string]any{"enabled": true, "command": []any{"node", script, "worker"}}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	srv := newAgentCreateTestServerAt(t, home)
 	for _, model := range []string{"worker", "reviewer"} {
 		cfg := map[string]any{"command": []any{"node", script, model}}
 		if _, err := srv.store.SaveDaemonConfigChecked(map[string]any{"providers": map[string]any{"pi": cfg}}); err != nil {

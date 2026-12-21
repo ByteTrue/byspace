@@ -17,7 +17,7 @@ import (
 // trip away.
 func TestProviderCatalogServesRepeatRequestsFromCache(t *testing.T) {
 	tmp := t.TempDir()
-	srv, err := New(Options{HomeDir: filepath.Join(tmp, "home"), Version: "test", PiCommand: writeFaithfulFakePi(t)})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: filepath.Join(tmp, "home"), Version: "test", PiCommand: writeFaithfulFakePi(t)}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +48,7 @@ func TestProviderCatalogColdReadSkipsProbes(t *testing.T) {
 	if err := os.WriteFile(slowPi, []byte("#!/bin/sh\nsleep 2\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	srv, err := New(Options{HomeDir: filepath.Join(tmp, "home"), Version: "test", PiCommand: slowPi})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: filepath.Join(tmp, "home"), Version: "test", PiCommand: slowPi}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +78,7 @@ func TestProviderCatalogColdReadSkipsProbes(t *testing.T) {
 // reach a client that asks for the snapshot again.
 func TestStoreProviderCatalogReplacesCachedValue(t *testing.T) {
 	tmp := t.TempDir()
-	srv, err := New(Options{HomeDir: filepath.Join(tmp, "home"), Version: "test", PiCommand: writeFaithfulFakePi(t)})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: filepath.Join(tmp, "home"), Version: "test", PiCommand: writeFaithfulFakePi(t)}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +130,7 @@ func TestProviderCatalogPayloadNotModifiedKeepsHash(t *testing.T) {
 // its cached snapshot by cwd for exactly this reason.
 func TestProviderCatalogScopesByCwd(t *testing.T) {
 	tmp := t.TempDir()
-	srv, err := New(Options{HomeDir: filepath.Join(tmp, "home"), Version: "test", PiCommand: writeFaithfulFakePi(t)})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: filepath.Join(tmp, "home"), Version: "test", PiCommand: writeFaithfulFakePi(t)}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,7 +166,7 @@ func TestProviderCatalogBuildsGenericACPRuntimeMetadata(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		executable = "cmd.exe"
 	}
-	srv, err := New(Options{HomeDir: filepath.Join(t.TempDir(), "home"), Version: "test", PiCommand: writeFaithfulFakePi(t)})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: filepath.Join(t.TempDir(), "home"), Version: "test", PiCommand: writeFaithfulFakePi(t)}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -198,7 +198,7 @@ func TestProviderCatalogBuildsGenericACPRuntimeMetadata(t *testing.T) {
 
 func TestProviderCatalogDropsBuildsOvertakenByNewerOnes(t *testing.T) {
 	tmp := t.TempDir()
-	srv, err := New(Options{HomeDir: filepath.Join(tmp, "home"), Version: "test", PiCommand: writeFaithfulFakePi(t)})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: filepath.Join(tmp, "home"), Version: "test", PiCommand: writeFaithfulFakePi(t)}))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/ByteTrue/byspace/internal/chief"
+	"github.com/ByteTrue/byspace/internal/store"
 )
 
 type archiveReply struct{ text, finish string }
@@ -75,14 +76,19 @@ func newArchiveEndpoint(t *testing.T) (*chiefBridge, *archiveEndpoint) {
 	if err := os.WriteFile(filepath.Join(agent, "models.json"), []byte(models), 0600); err != nil {
 		t.Fatal(err)
 	}
-	srv, err := New(Options{HomeDir: dir, Version: "test"})
+	// The opt-in fixture owns this Pi command; install it before isolating defaults.
+	if _, err := store.New(dir).SaveDaemonConfigChecked(map[string]any{
+		"providers": map[string]any{"pi": map[string]any{"enabled": true, "command": []any{"node", cli}}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: dir, Version: "test"}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = srv.Close() })
 	_, err = srv.store.SaveDaemonConfigChecked(map[string]any{
-		"chief":     map[string]any{"sessionTtlMinutes": 1, "provider": "pi", "model": "fixture/local"},
-		"providers": map[string]any{"pi": map[string]any{"command": []any{"node", cli}}},
+		"chief": map[string]any{"sessionTtlMinutes": 1, "provider": "pi", "model": "fixture/local"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -217,7 +223,7 @@ func TestChiefPiArchiveLegacyPosition(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			srv, err := New(Options{HomeDir: os.Getenv("BYSPACE_HOME"), Version: "test"})
+			srv, err := New(isolatedServerOptions(t, Options{HomeDir: os.Getenv("BYSPACE_HOME"), Version: "test"}))
 			if err != nil {
 				t.Fatal(err)
 			}

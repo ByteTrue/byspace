@@ -253,7 +253,7 @@ func TestFinishNotificationRechecksRelationshipAtIdle(t *testing.T) {
 func newNotificationTestServer(t *testing.T) *Server {
 	t.Helper()
 	tmp := t.TempDir()
-	srv, err := New(Options{HomeDir: tmp, Version: "test", PiCommand: writeFaithfulFakePi(t)})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: tmp, Version: "test", PiCommand: writeFaithfulFakePi(t)}))
 	if err != nil {
 		t.Fatal(err)
 	}

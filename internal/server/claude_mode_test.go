@@ -15,19 +15,23 @@ import (
 )
 
 // The daemon and Claude adapter are real; only the external CLI is deterministic.
-// Warmup is disabled so no unrelated provider is discovered or launched.
+// The fixture owns its command, and unrelated providers stay isolated on lazy reads too.
 func claudeModeServer(t *testing.T, binary, provider string, extraEnv ...string) (*Server, *managedPi, *providers.ClaudeSession) {
 	t.Helper()
 	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "1")
 	home := t.TempDir()
-	srv, err := New(Options{HomeDir: home, Version: "test", SkipProviderCatalogWarmup: true})
+	config := map[string]any{"command": []any{binary}, "enabled": true}
+	if provider != "claude" {
+		config["extends"] = "claude"
+	}
+	if _, err := store.New(home).SaveDaemonConfigChecked(map[string]any{"providers": map[string]any{provider: config}}); err != nil {
+		t.Fatal(err)
+	}
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: home, Version: "test", SkipProviderCatalogWarmup: true}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = srv.Close() })
-	if provider != "claude" {
-		srv.store.SaveDaemonConfig(map[string]any{"providers": map[string]any{provider: map[string]any{"extends": "claude", "command": []any{binary}}}})
-	}
 	rec := coldAgent(t, srv, "agt_claude_mode", provider)
 	mode := "default"
 	rec.Config = &store.AgentConfig{ModeID: &mode}
@@ -132,7 +136,7 @@ func TestClaudeRejectedModeLeavesDaemonStateUnchanged(t *testing.T) {
 func claudeModeOwnershipServer(t *testing.T) (*Server, *managedPi, *idleStubSession) {
 	t.Helper()
 	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "1")
-	srv, err := New(Options{HomeDir: t.TempDir(), Version: "test", SkipProviderCatalogWarmup: true})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: t.TempDir(), Version: "test", SkipProviderCatalogWarmup: true}))
 	if err != nil {
 		t.Fatal(err)
 	}

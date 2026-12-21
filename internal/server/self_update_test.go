@@ -59,7 +59,7 @@ func startUpdateFeed(t *testing.T, version string, payload []byte) *updateFeed {
 func newUpdateTestDaemon(t *testing.T, version string) (*Server, string) {
 	t.Helper()
 	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "1")
-	srv, err := New(Options{HomeDir: filepath.Join(t.TempDir(), "home"), Version: version})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: filepath.Join(t.TempDir(), "home"), Version: version}))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -23,7 +23,7 @@ import (
 func TestDaemonStatusProbesTheAddressTheDaemonRecorded(t *testing.T) {
 	t.Setenv("BYSPACE_HOST", "")
 	homeDir := t.TempDir()
-	srv, err := server.New(server.Options{HomeDir: filepath.Join(homeDir, "daemon"), Version: "9.9.9-test"})
+	srv, err := server.New(isolatedCLIServerOptions(t, server.Options{HomeDir: filepath.Join(homeDir, "daemon"), Version: "9.9.9-test"}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,7 +147,7 @@ func TestDaemonLogTailFallsBackToTheWholeLog(t *testing.T) {
 // spawned a second process for the same home, which lost the bind race and reported a timeout.
 func TestDaemonStartReportsADaemonAlreadyOwnsTheHome(t *testing.T) {
 	homeDir := t.TempDir()
-	srv, err := server.New(server.Options{HomeDir: filepath.Join(homeDir, "daemon"), Version: "9.9.9-test"})
+	srv, err := server.New(isolatedCLIServerOptions(t, server.Options{HomeDir: filepath.Join(homeDir, "daemon"), Version: "9.9.9-test"}))
 	if err != nil {
 		t.Fatal(err)
 	}

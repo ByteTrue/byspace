@@ -140,7 +140,7 @@ func placementRepo(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv, err := server.New(server.Options{HomeDir: home, Version: "test", PiCommand: exe})
+	srv, err := server.New(isolatedCLIServerOptions(t, server.Options{HomeDir: home, Version: "test", PiCommand: exe}))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -19,7 +19,7 @@ import (
 // It used to reach a channel nobody read and produce no reply at all, so the app's restart button
 // neither restarted the daemon nor reported that nothing happened.
 func TestControlRequestIsAckedAndReachesTheProcessOwner(t *testing.T) {
-	srv, err := New(Options{HomeDir: filepath.Join(t.TempDir(), "home"), Version: "0.20.2-test"})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: filepath.Join(t.TempDir(), "home"), Version: "0.20.2-test"}))
 	if err != nil {
 		t.Fatal(err)
 	}

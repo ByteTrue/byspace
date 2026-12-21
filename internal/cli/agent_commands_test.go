@@ -33,7 +33,7 @@ func agentCLIDaemon(t *testing.T, providers map[string]any) agentCLI {
 			t.Fatal(err)
 		}
 	}
-	srv, err := server.New(server.Options{HomeDir: home, Version: "test"})
+	srv, err := server.New(isolatedCLIServerOptions(t, server.Options{HomeDir: home, Version: "test"}))
 	if err != nil {
 		t.Fatal(err)
 	}

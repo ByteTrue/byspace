@@ -14,6 +14,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/ByteTrue/byspace/internal/server"
+	"github.com/ByteTrue/byspace/internal/testutil/providerfixture"
 )
 
 // The tray is tested as a trigger: every menu action is asserted to call the daemon API, over the
@@ -175,7 +176,7 @@ func TestTrayCheckForUpdatesAsksTheDaemonForTheOneOperation(t *testing.T) {
 func TestTrayRestartAndQuitReachTheDaemonControlChannel(t *testing.T) {
 	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "1")
 	homeDir := t.TempDir()
-	srv, err := server.New(server.Options{HomeDir: homeDir, Version: "0.0.0-test"})
+	srv, err := server.New(server.Options{HomeDir: homeDir, Version: "0.0.0-test", PiCommand: providerfixture.Configure(t, homeDir, "")})
 	if err != nil {
 		t.Fatalf("server.New: %v", err)
 	}

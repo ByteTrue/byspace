@@ -15,7 +15,17 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/ByteTrue/byspace/internal/server"
+	"github.com/ByteTrue/byspace/internal/testutil/providerfixture"
 )
+
+func TestOrdinaryTrayFixturesDoNotProbeOrServeHostProviders(t *testing.T) {
+	assertNoProbes := providerfixture.InstallSentinels(t)
+	t.Run("host settings", func(t *testing.T) {
+		startTrayHost(t, t.TempDir())
+	})
+	t.Run("control channel", TestTrayRestartAndQuitReachTheDaemonControlChannel)
+	assertNoProbes()
+}
 
 // trayHostConfig asks the daemon this process serves for its configuration, the way the web
 // settings do, and returns the configuration block.
@@ -75,7 +85,7 @@ func trayHostConfig(t *testing.T, addr string) map[string]any {
 func startTrayHost(t *testing.T, homeDir string) string {
 	t.Helper()
 	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "1")
-	srv, err := server.New(server.Options{HomeDir: homeDir, Version: "0.0.0-test"})
+	srv, err := server.New(server.Options{HomeDir: homeDir, Version: "0.0.0-test", PiCommand: providerfixture.Configure(t, homeDir, "")})
 	if err != nil {
 		t.Fatal(err)
 	}

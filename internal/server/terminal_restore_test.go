@@ -30,7 +30,7 @@ func TestRestoredTerminalsKeepTheirSlotMapping(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	srv, err := New(Options{HomeDir: homeDir, Version: "test"})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: homeDir, Version: "test"}))
 	if err != nil {
 		t.Fatal(err)
 	}

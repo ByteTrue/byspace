@@ -113,9 +113,11 @@ func TestCLICredentialSurvivesAPasswordChange(t *testing.T) {
 	}
 }
 
+// newTestServer excludes ambient native providers before catalog warmup. Tests
+// that intentionally discover providers configure their entries before calling it.
 func newTestServer(t *testing.T, homeDir string) *Server {
 	t.Helper()
-	srv, err := New(Options{HomeDir: homeDir, Version: "test"})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: homeDir, Version: "test"}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -217,7 +219,7 @@ func TestWebUIIsServedBeforeAuth(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(webDir, "index.html"), []byte("<!doctype html><title>app</title>"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	srv, err := New(Options{HomeDir: t.TempDir(), Version: "test", WebUI: webui.NewFSHandler(os.DirFS(webDir))})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: t.TempDir(), Version: "test", WebUI: webui.NewFSHandler(os.DirFS(webDir))}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -254,7 +256,7 @@ func TestWebUILoopbackAutoInjectsCLICredentialOnlyForDirectLoopback(t *testing.T
 	if err := os.WriteFile(filepath.Join(webDir, "index.html"), []byte("<!doctype html><head><title>app</title></head><body>ok</body>"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	srv, err := New(Options{HomeDir: homeDir, Version: "test", WebUI: webui.NewFSHandler(os.DirFS(webDir))})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: homeDir, Version: "test", WebUI: webui.NewFSHandler(os.DirFS(webDir))}))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -58,6 +58,7 @@ const daemonTest = browserTest.extend<
         environment: e2eDaemonEnvironment,
         forkProviders: e2eForkProviders,
         injectBySpaceTools: e2eInjectBySpaceTools,
+        isolateProviders: workerInfo.project.name !== "real-provider",
       });
       try {
         await provide();

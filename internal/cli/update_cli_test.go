@@ -109,7 +109,7 @@ func startUpdateDaemonWithSuccessor(t *testing.T, version, successorVersion stri
 	if err := os.WriteFile(executable, []byte("old-binary"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	srv, err := server.New(server.Options{HomeDir: homeDir, Version: version, UpdateExecutable: executable})
+	srv, err := server.New(isolatedCLIServerOptions(t, server.Options{HomeDir: homeDir, Version: version, UpdateExecutable: executable}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,7 +121,7 @@ func startUpdateDaemonWithSuccessor(t *testing.T, version, successorVersion stri
 	}))
 	t.Cleanup(host.Close)
 	if successorVersion != "" {
-		successor, err := server.New(server.Options{HomeDir: homeDir, Version: successorVersion, UpdateExecutable: executable})
+		successor, err := server.New(isolatedCLIServerOptions(t, server.Options{HomeDir: homeDir, Version: successorVersion, UpdateExecutable: executable}))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -401,7 +401,7 @@ func TestDaemonStatusFromAgentCredentialDegradesWithoutUpdateState(t *testing.T)
 	if err := os.WriteFile(credentialFile, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	srv, err := server.New(server.Options{HomeDir: homeDir, Version: "0.37.0"})
+	srv, err := server.New(isolatedCLIServerOptions(t, server.Options{HomeDir: homeDir, Version: "0.37.0"}))
 	if err != nil {
 		t.Fatal(err)
 	}

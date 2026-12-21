@@ -66,7 +66,7 @@ func TestChiefCronExpiredTargetStaysFailedAfterRestart(t *testing.T) {
 
 func TestChiefCronUsesExactSessionKeyWithoutMutatingMain(t *testing.T) {
 	tmp := t.TempDir()
-	srv, err := New(Options{HomeDir: filepath.Join(tmp, "home"), Version: "test"})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: filepath.Join(tmp, "home"), Version: "test"}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -307,7 +307,7 @@ func TestChiefDreamUsesEphemeralSession(t *testing.T) {
 	if err := os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	srv, err := New(Options{HomeDir: filepath.Join(tmp, "home"), Version: "test", PiCommand: wrapper})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: filepath.Join(tmp, "home"), Version: "test", PiCommand: wrapper}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -388,7 +388,7 @@ func TestChiefCronPiScheduledPromptWithoutDefault(t *testing.T) {
 
 func TestChiefCronWithoutSessionPromptsMainSession(t *testing.T) {
 	tmp := t.TempDir()
-	srv, err := New(Options{HomeDir: filepath.Join(tmp, "home"), Version: "test", PiCommand: filepath.Join(tmp, "missing-pi")})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: filepath.Join(tmp, "home"), Version: "test", PiCommand: filepath.Join(tmp, "missing-pi")}))
 	if err != nil {
 		t.Fatal(err)
 	}

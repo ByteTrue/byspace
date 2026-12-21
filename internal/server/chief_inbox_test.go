@@ -198,7 +198,7 @@ func TestChiefInboxPiRestartWithHeartbeatDisabled(t *testing.T) {
 	if err := srv.Close(); err != nil {
 		t.Fatal(err)
 	}
-	reopened, err := New(Options{HomeDir: srv.HomeDir(), Version: "test", PiCommand: "node"})
+	reopened, err := New(isolatedServerOptions(t, Options{HomeDir: srv.HomeDir(), Version: "test", PiCommand: "node"}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -533,7 +533,7 @@ func TestChiefInboxRestartAfterWorkerInterruption(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Prevent an actual provider launch while inspecting the recovered work.
-	reopened, err := New(Options{HomeDir: srv.HomeDir(), Version: "test", PiCommand: filepath.Join(t.TempDir(), "missing")})
+	reopened, err := New(isolatedServerOptions(t, Options{HomeDir: srv.HomeDir(), Version: "test", PiCommand: filepath.Join(t.TempDir(), "missing")}))
 	if err != nil {
 		t.Fatal(err)
 	}
