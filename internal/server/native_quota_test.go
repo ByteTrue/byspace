@@ -215,6 +215,24 @@ func TestHostMuseQuotaRejectsReplacedInFlightRuntime(t *testing.T) {
 	}
 }
 
+func TestHostNativeQuotaEffectiveEnvironmentInvalidatesCache(t *testing.T) {
+	entry, _, log := hostQuotaFixture(t, `{"reports":[{"provider":"native","metadata":{"accountId":"synthetic"},"limits":[{"id":"weekly","amount":{"usedFraction":0.25}}]}]}`)
+	t.Setenv("BYSPACE_SYNTHETIC_QUOTA_SCOPE", "first")
+	srv := newIsolatedTestServer(t, t.TempDir())
+	if _, err := srv.store.SaveDaemonConfigChecked(map[string]any{"providers": map[string]any{"omp": entry}}); err != nil {
+		t.Fatal(err)
+	}
+	first := srv.providerAccountUsage(t.Context(), "omp", true)
+	if len(first) != 1 || first[0].Status != "available" {
+		t.Fatalf("initial=%+v", first)
+	}
+	t.Setenv("BYSPACE_SYNTHETIC_QUOTA_SCOPE", "replacement")
+	next := srv.providerAccountUsage(t.Context(), "omp", false)
+	if len(next) != 1 || next[0].Status != "not_fetched" || next[0].LastSuccessful != nil || next[0].AccountID != "" || hostQuotaCalls(t, log) != "usage\n" {
+		t.Fatalf("effective env inherited cached account: %+v", next)
+	}
+}
+
 func TestHostNativeQuotaRefreshAuthorization(t *testing.T) {
 	omp, _, ompLog := hostQuotaFixture(t, `{"reports":[{"provider":"native","metadata":{"accountId":"synthetic"},"limits":[{"id":"weekly","amount":{"usedFraction":0.25}}]}]}`)
 	muse, _, museLog := hostQuotaFixture(t, `{}`)

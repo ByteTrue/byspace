@@ -6,11 +6,14 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/ByteTrue/byspace/internal/agent/providers"
+	"github.com/ByteTrue/byspace/internal/execres"
 	"github.com/ByteTrue/byspace/internal/store"
 )
 
@@ -62,11 +65,26 @@ func usageScope(cfg providers.LaunchConfig) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	// Include configured environment in the private cache identity, never in the wire report.
-	// Changing accounts or launch targets must not inherit the preceding login's quota.
-	// Protocol and family are part of the account scope: changing only extends
-	// must not retain a report read through the preceding native protocol.
-	encoded, _ := json.Marshal([]any{cfg.Provider, spec.ID, spec.Protocol, providers.AccountUsageFamily(cfg.Provider, cfg.ProviderConfig), cfg.ProviderConfig["extends"], command, argv, cfg.ProviderConfig["env"]})
+	lookup := command
+	if !filepath.IsAbs(lookup) && strings.ContainsAny(lookup, `/\`) {
+		lookup = filepath.Join(cfg.Cwd, lookup)
+	}
+	resolved := execres.LookupEnv(lookup, cfg.Env)
+	env := make(map[string]string)
+	for _, entry := range cfg.Env {
+		key, value, ok := strings.Cut(entry, "=")
+		if !ok {
+			continue
+		}
+		if runtime.GOOS == "windows" {
+			key = strings.ToUpper(key)
+		}
+		env[key] = value
+	}
+	// Resolution is metadata-only: listing quota must not run version probes.
+	// Include the effective last-value environment and cwd at every check, so a
+	// changed inherited launch cannot reuse a previous account's report.
+	encoded, _ := json.Marshal([]any{cfg.Provider, spec.ID, spec.Protocol, providers.AccountUsageFamily(cfg.Provider, cfg.ProviderConfig), cfg.ProviderConfig["extends"], command, resolved, argv, cfg.Cwd, env})
 	return fmt.Sprintf("%x", sha256.Sum256(encoded)), nil
 }
 
@@ -117,7 +135,7 @@ func (s *Server) usageSourceReports(ctx context.Context, source providers.UsageS
 		empty.Status = "missing"
 		return []providers.AccountUsage{empty}
 	}
-	launch := providers.LaunchConfig{Provider: source.ProviderID, ProviderConfig: cfg, Cwd: s.homeDir}
+	launch := providers.LaunchConfig{Provider: source.ProviderID, ProviderConfig: cfg, Cwd: s.homeDir, Env: s.agentEnv(store.AgentRecord{Provider: source.ProviderID})}
 	scope, err := usageScope(launch)
 	if err != nil {
 		s.accountUsageMu.Lock()
@@ -144,7 +162,6 @@ func (s *Server) usageSourceReports(ctx context.Context, source providers.UsageS
 		empty.Status = "not_fetched"
 		return []providers.AccountUsage{empty}
 	}
-	launch.Env = s.agentEnv(store.AgentRecord{Provider: source.ProviderID})
 	fetchCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	reports, err := s.fetchAccountUsageReports(fetchCtx, launch)
 	cancel()
@@ -174,7 +191,7 @@ func (s *Server) usageSourceReports(ctx context.Context, source providers.UsageS
 	currentConfig := s.store.LoadDaemonConfig()
 	currentProviders, _ := currentConfig["providers"].(map[string]any)
 	currentCfg, _ := currentProviders[source.ProviderID].(map[string]any)
-	currentScope, scopeErr := usageScope(providers.LaunchConfig{Provider: source.ProviderID, ProviderConfig: currentCfg})
+	currentScope, scopeErr := usageScope(providers.LaunchConfig{Provider: source.ProviderID, ProviderConfig: currentCfg, Cwd: s.homeDir, Env: s.agentEnv(store.AgentRecord{Provider: source.ProviderID})})
 	if currentCfg == nil || currentCfg["enabled"] == false || scopeErr != nil || currentScope != scope {
 		return s.providerAccountUsage(ctx, source.ID, false)
 	}
