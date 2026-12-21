@@ -2,6 +2,7 @@ package providers
 
 import (
 	"context"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -97,6 +98,96 @@ func TestOMPDenyPermissionSendsNativeDenyValue(t *testing.T) {
 	}
 }
 
+func TestOMPApprovalMapsToolArgumentsScopesAndDefaultAction(t *testing.T) {
+	request, ok := mapOMPUIRequest(map[string]any{
+		"id": "approval-1", "method": "select", "title": "Allow tool: bash",
+		"toolName": "bash", "toolInput": map[string]any{"command": "git status", "cwd": "/repo"},
+		"options": []any{"Approve Once", "Approve for Session", "Deny"},
+	})
+	if !ok {
+		t.Fatal("approval was not mapped")
+	}
+	if request["kind"] != "tool" || request["name"] != "bash" || !reflect.DeepEqual(request["input"], map[string]any{"command": "git status", "cwd": "/repo"}) {
+		t.Fatalf("approval details = %#v", request)
+	}
+	actions := request["actions"].([]map[string]any)
+	metadata := request["metadata"].(map[string]any)
+	scopes := metadata["nativeActionScopes"].(map[string]string)
+	if len(actions) != 3 || actions[0]["behavior"] != "allow" || scopes["option-0"] != "once" || scopes["option-1"] != "session" || actions[2]["behavior"] != "deny" {
+		t.Fatalf("approval actions = %#v scopes=%#v", actions, scopes)
+	}
+	if metadata["defaultActionId"] != actions[0]["id"] {
+		t.Fatalf("default action = %#v, actions = %#v", metadata["defaultActionId"], actions)
+	}
+	detail, _ := request["detail"].(map[string]any)
+	if detail["type"] != "shell" || detail["command"] != "git status" {
+		t.Fatalf("tool detail = %#v", detail)
+	}
+}
+
+func TestOMPOptionalInputCanResolveWithEmptyNativeValue(t *testing.T) {
+	transport := &ompTestTransport{sends: make(chan map[string]any, 1)}
+	s := &OMPManagedSession{transport: transport, pendingPermissions: map[string]map[string]any{}}
+	request, ok := mapOMPUIRequest(map[string]any{"id": "optional", "method": "input", "title": "Optional note", "placeholder": "Optional"})
+	if !ok || request["kind"] != "question" {
+		t.Fatalf("request = %#v", request)
+	}
+	s.pendingPermissions["optional"] = request
+	if err := s.RespondToPermission("optional", map[string]any{"behavior": "allow", "updatedInput": map[string]any{"answers": map[string]any{"Response": ""}}}); err != nil {
+		t.Fatal(err)
+	}
+	if wire := <-transport.sends; wire["value"] != "" || wire["cancelled"] != nil {
+		t.Fatalf("wire = %#v", wire)
+	}
+	required, _ := mapOMPUIRequest(map[string]any{"id": "required", "method": "input", "title": "Required note"})
+	s.pendingPermissions["required"] = required
+	if err := s.RespondToPermission("required", map[string]any{"behavior": "allow", "updatedInput": map[string]any{"answers": map[string]any{}}}); err != nil {
+		t.Fatal(err)
+	}
+	if wire := <-transport.sends; wire["cancelled"] != true {
+		t.Fatalf("required empty wire = %#v", wire)
+	}
+}
+
+func TestOMPApprovalResponsePreservesSelectedNativeAction(t *testing.T) {
+	transport := &ompTestTransport{sends: make(chan map[string]any, 1)}
+	s := &OMPManagedSession{transport: transport, pendingPermissions: map[string]map[string]any{}}
+	request, ok := mapOMPUIRequest(map[string]any{"id": "approval-map", "method": "select", "title": "Allow tool: read", "options": []any{"Approve Once", "Approve Always", "Deny"}})
+	if !ok {
+		t.Fatal("approval was not mapped")
+	}
+	s.pendingPermissions["approval-map"] = request
+	if err := s.RespondToPermission("approval-map", map[string]any{"behavior": "allow", "selectedActionId": request["actions"].([]map[string]any)[1]["id"]}); err != nil {
+		t.Fatal(err)
+	}
+	if wire := <-transport.sends; wire["value"] != "Approve Always" {
+		t.Fatalf("wire = %#v", wire)
+	}
+	s.pendingPermissions["approval-map"] = request
+	if err := s.RespondToPermission("approval-map", map[string]any{"behavior": "allow"}); err != nil {
+		t.Fatal(err)
+	}
+	if wire := <-transport.sends; wire["value"] != "Approve Once" {
+		t.Fatalf("default wire = %#v", wire)
+	}
+}
+
+func TestOMPPendingPermissionSnapshotMatchesLiveNormalizedRequest(t *testing.T) {
+	transport := &ompTestTransport{sends: make(chan map[string]any, 1)}
+	s := &OMPManagedSession{transport: transport, pendingPermissions: map[string]map[string]any{}, finish: closedSignal(), subs: map[int]func(map[string]any){}}
+	var live map[string]any
+	s.subs[0] = func(event map[string]any) {
+		if event["type"] == "permission_requested" {
+			live, _ = event["request"].(map[string]any)
+		}
+	}
+	s.handleEvent(map[string]any{"type": "extension_ui_request", "id": "snapshot-1", "method": "select", "title": "Allow tool: exec", "toolName": "exec", "toolInput": map[string]any{"cmd": "pwd"}, "options": []any{"Approve Once", "Deny"}})
+	pending := s.PendingPermissions()
+	if len(pending) != 1 || !reflect.DeepEqual(live, pending[0]) || pending[0]["kind"] != "tool" || pending[0]["input"] == nil {
+		t.Fatalf("live=%#v pending=%#v", live, pending)
+	}
+}
+
 func TestOMPUnknownUIRequestIsNotMappedAsPermission(t *testing.T) {
 	if _, ok := mapOMPUIRequest(map[string]any{"id": "status-1", "method": "setStatus", "message": "working"}); ok {
 		t.Fatal("setStatus became a pending permission")
@@ -120,6 +211,19 @@ func TestOMPQuestionRequestsMapAnswersToNativeResponses(t *testing.T) {
 	wire := <-transport.sends
 	if wire["value"] != "B" {
 		t.Fatalf("wire=%#v", wire)
+	}
+	questions := request["input"].(map[string]any)["questions"].([]any)
+	options := questions[0].(map[string]any)["options"].([]map[string]any)
+	if len(options) != 2 || options[1]["label"] != "B" {
+		t.Fatalf("question options = %#v", options)
+	}
+	valueRequest, _ := mapOMPUIRequest(map[string]any{"id": "q-value", "method": "select", "title": "Choose", "options": []any{map[string]any{"label": "Friendly", "value": "native-id"}}})
+	s.pendingPermissions["q-value"] = valueRequest
+	if err := s.RespondToPermission("q-value", map[string]any{"behavior": "allow", "updatedInput": map[string]any{"answers": map[string]any{"Response": "Friendly"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if wire := <-transport.sends; wire["value"] != "native-id" {
+		t.Fatalf("native select value = %#v", wire)
 	}
 	confirm, _ := mapOMPUIRequest(map[string]any{"id": "q2", "method": "confirm", "title": "Proceed?"})
 	s.pendingPermissions["q2"] = confirm

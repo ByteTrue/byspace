@@ -909,7 +909,7 @@ func (s *OMPManagedSession) RespondToPermission(requestID string, response map[s
 						answer = defaults[0]
 					}
 				}
-				if answer != nil {
+				if answer != nil || question["allowEmpty"] == true {
 					if values := optionValues[name]; values != nil {
 						switch selected := answer.(type) {
 						case string:
@@ -954,15 +954,31 @@ func (s *OMPManagedSession) RespondToPermission(requestID string, response map[s
 			answers, _ = updated["answers"].(map[string]any)
 		}
 		var answer string
-		for _, value := range answers {
-			if text, ok := value.(string); ok {
-				answer = text
-				break
+		answerProvided := false
+		metadata, _ := request["metadata"].(map[string]any)
+		header := stringValue(metadata["answerHeader"])
+		if value, exists := answers[header]; exists && header != "" {
+			answer, answerProvided = value.(string)
+		} else {
+			for _, value := range answers {
+				if text, ok := value.(string); ok {
+					answer, answerProvided = text, true
+					break
+				}
 			}
 		}
 		if method == "confirm" {
 			wire["confirmed"] = strings.EqualFold(strings.TrimSpace(answer), "yes")
-		} else if answer != "" {
+		} else if answerProvided || ompQuestionAllowsEmpty(request) {
+			if method == "select" {
+				if metadata, ok := request["metadata"].(map[string]any); ok {
+					if values, ok := metadata["optionValues"].(map[string]any); ok {
+						if native, exists := values[answer]; exists {
+							answer = stringValue(native)
+						}
+					}
+				}
+			}
 			wire["value"] = answer
 		} else {
 			wire["cancelled"] = true
@@ -970,6 +986,15 @@ func (s *OMPManagedSession) RespondToPermission(requestID string, response map[s
 	} else {
 		actions, _ := request["actions"].([]map[string]any)
 		selected := stringValue(response["selectedActionId"])
+		if selected == "" {
+			if metadata, ok := request["metadata"].(map[string]any); ok {
+				if behavior == "allow" {
+					selected = stringValue(metadata["defaultActionId"])
+				} else if behavior == "deny" {
+					selected = stringValue(metadata["defaultDenyActionId"])
+				}
+			}
+		}
 		selectedLabel := ""
 		for _, action := range actions {
 			if action["id"] == selected {
@@ -1610,28 +1635,67 @@ func mapOMPUIRequest(event map[string]any) (map[string]any, bool) {
 		}
 		return map[string]any{"id": id, "method": method, "provider": "omp", "name": "OMP form", "kind": "question", "title": title, "input": map[string]any{"questions": questions}, "metadata": map[string]any{"extensionUiMethod": "form", "optionValues": optionValues}}, true
 	}
-	if method == "select" && strings.Contains(strings.ToLower(title), "allow tool:") {
+	if method == "select" && isOMPApprovalRequest(event, title) {
 		choices, _ := event["options"].([]any)
 		actions := make([]map[string]any, 0, len(choices))
-		allow, deny := false, false
+		scopes := make(map[string]string)
+		defaultActionID := ""
+		defaultDenyActionID := ""
 		for i, raw := range choices {
-			label, _ := raw.(string)
-			if label == "" {
+			label, ok := raw.(string)
+			if !ok || strings.TrimSpace(label) == "" {
 				continue
 			}
-			behavior := "allow"
-			if strings.EqualFold(label, "deny") {
-				behavior = "deny"
-				deny = true
-			} else {
-				allow = true
+			behavior, scope := ompApprovalAction(label)
+			if behavior == "unknown" {
+				continue
 			}
-			actions = append(actions, map[string]any{"id": fmt.Sprintf("option-%d", i), "label": label, "behavior": behavior})
+			actionID := fmt.Sprintf("option-%d", i)
+			actions = append(actions, map[string]any{"id": actionID, "label": label, "behavior": behavior})
+			scopes[actionID] = scope
+			if defaultActionID == "" && behavior == "allow" && scope == "once" {
+				defaultActionID = actionID
+			}
+			if defaultDenyActionID == "" && behavior == "deny" {
+				defaultDenyActionID = actionID
+			}
 		}
-		if !allow || !deny {
+		if len(actions) < 2 {
 			return nil, false
 		}
-		return map[string]any{"id": id, "method": method, "provider": "omp", "name": "select", "kind": "tool", "title": title, "detail": map[string]any{"type": "plain_text", "text": title}, "actions": actions, "metadata": map[string]any{"extensionUiMethod": method, "rawRequest": event}}, true
+		if defaultActionID == "" {
+			for _, action := range actions {
+				if action["behavior"] == "allow" {
+					defaultActionID = stringValue(action["id"])
+					break
+				}
+			}
+		}
+		toolName := firstString(event, "toolName", "tool", "name")
+		if toolName == "" {
+			toolName = strings.TrimSpace(strings.TrimPrefix(title, "Allow tool:"))
+		}
+		toolInput := firstValue(event, "toolInput", "args", "input", "arguments")
+		if toolInput == nil {
+			toolInput = map[string]any{}
+		}
+		detail := sdk.BuildToolCallDetail(toolName, toolInput, nil)
+		if title == "" {
+			title = "Allow tool: " + toolName
+		}
+		if explicit := stringValue(event["defaultOption"]); explicit != "" {
+			for _, action := range actions {
+				if action["label"] == explicit || action["id"] == explicit {
+					defaultActionID = stringValue(action["id"])
+					break
+				}
+			}
+		}
+		return map[string]any{
+			"id": id, "method": method, "provider": "omp", "name": toolName, "kind": "tool", "title": title,
+			"input": toolInput, "detail": detail, "actions": actions,
+			"metadata": map[string]any{"extensionUiMethod": method, "nativeActionScopes": scopes, "defaultActionId": defaultActionID, "defaultDenyActionId": defaultDenyActionID, "rawRequest": event},
+		}, true
 	}
 	if method != "select" && method != "confirm" && method != "input" && method != "editor" {
 		return nil, false
@@ -1639,23 +1703,126 @@ func mapOMPUIRequest(event map[string]any) (map[string]any, bool) {
 	if title == "" {
 		title = "Enter a response"
 	}
-	options := event["options"]
+	options, optionValues := ompQuestionOptions(event["options"])
 	if method == "confirm" {
-		options = []any{"Yes", "No"}
+		options = []map[string]any{{"label": "Yes"}, {"label": "No"}}
 	}
 	if method == "input" || method == "editor" {
-		options = []any{}
+		options = []map[string]any{}
 	}
 	question := map[string]any{"question": title, "header": "Response", "options": options, "multiSelect": false}
 	if placeholder := stringValue(event["placeholder"]); placeholder != "" {
 		question["placeholder"] = placeholder
-		lower := strings.ToLower(placeholder)
-		if strings.Contains(lower, "optional") || strings.Contains(lower, "skip") {
+	}
+	if method == "input" || method == "editor" {
+		placeholder := strings.ToLower(stringValue(event["placeholder"]))
+		allowEmpty := event["allowEmpty"] == true || event["optional"] == true || strings.Contains(placeholder, "optional") || strings.Contains(placeholder, "skip")
+		if allowEmpty {
 			question["allowEmpty"] = true
 			question["dismissLabel"] = "Skip"
 		}
 	}
-	return map[string]any{"id": id, "method": method, "provider": "omp", "name": "OMP " + method, "kind": "question", "title": title, "input": map[string]any{"questions": []any{question}}, "metadata": map[string]any{"extensionUiMethod": method, "answerHeader": "Response"}}, true
+	return map[string]any{"id": id, "method": method, "provider": "omp", "name": "OMP " + method, "kind": "question", "title": title, "input": map[string]any{"questions": []any{question}}, "metadata": map[string]any{"extensionUiMethod": method, "answerHeader": "Response", "optionValues": optionValues}}, true
+}
+
+func ompQuestionAllowsEmpty(request map[string]any) bool {
+	input, _ := request["input"].(map[string]any)
+	questions, _ := input["questions"].([]any)
+	if len(questions) != 1 {
+		return false
+	}
+	question, _ := questions[0].(map[string]any)
+	return question["allowEmpty"] == true
+}
+
+func ompQuestionOptions(raw any) ([]map[string]any, map[string]any) {
+	values, _ := raw.([]any)
+	options := make([]map[string]any, 0, len(values))
+	nativeValues := make(map[string]any)
+	for _, value := range values {
+		switch option := value.(type) {
+		case string:
+			options = append(options, map[string]any{"label": option})
+			nativeValues[option] = option
+		case map[string]any:
+			label := firstString(option, "label", "value", "name")
+			if label == "" {
+				continue
+			}
+			item := map[string]any{"label": label}
+			if description := stringValue(option["description"]); description != "" {
+				item["description"] = description
+			}
+			options = append(options, item)
+			if value, exists := option["value"]; exists {
+				nativeValues[label] = value
+			} else {
+				nativeValues[label] = label
+			}
+		}
+	}
+	return options, nativeValues
+}
+
+func isOMPApprovalRequest(event map[string]any, title string) bool {
+	if strings.Contains(strings.ToLower(title), "allow tool:") {
+		return true
+	}
+	if firstString(event, "toolName", "tool") == "" {
+		return false
+	}
+	options, _ := event["options"].([]any)
+	allow, deny := false, false
+	for _, raw := range options {
+		label, _ := raw.(string)
+		behavior, _ := ompApprovalAction(label)
+		allow = allow || behavior == "allow"
+		deny = deny || behavior == "deny"
+	}
+	return allow && deny
+}
+
+func ompApprovalAction(label string) (behavior, scope string) {
+	lower := strings.ToLower(strings.TrimSpace(label))
+	if strings.Contains(lower, "deny") || strings.Contains(lower, "reject") {
+		return "deny", "none"
+	}
+	scope = "once"
+	if strings.Contains(lower, "always") || strings.Contains(lower, "remember") || strings.Contains(lower, "permanent") {
+		scope = "always"
+	} else if strings.Contains(lower, "session") {
+		scope = "session"
+	} else if strings.Contains(lower, "project") || strings.Contains(lower, "workspace") {
+		scope = "project"
+	}
+	return "allow", scope
+}
+
+func ompToolNameFromTitle(title string) string {
+	lower := strings.ToLower(title)
+	const prefix = "allow tool:"
+	if at := strings.Index(lower, prefix); at >= 0 {
+		return strings.TrimSpace(title[at+len(prefix):])
+	}
+	return ""
+}
+
+func firstString(values map[string]any, keys ...string) string {
+	for _, key := range keys {
+		if value := stringValue(values[key]); value != "" {
+			return value
+		}
+	}
+	return ""
+}
+
+func firstValue(values map[string]any, keys ...string) any {
+	for _, key := range keys {
+		if value, ok := values[key]; ok && value != nil {
+			return value
+		}
+	}
+	return nil
 }
 
 func (s *OMPManagedSession) updateToolCallLocked(event map[string]any, status string, result, callErr any) []map[string]any {
