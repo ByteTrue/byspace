@@ -4,241 +4,368 @@ package providers
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
 
-const (
-	openCodeTreeHelperModeEnv = "BYSPACE_OPENCODE_TREE_HELPER_MODE"
-	openCodeTreeHelperLockEnv = "BYSPACE_OPENCODE_TREE_HELPER_LOCK"
-	openCodeTreeHelperPIDEnv  = "BYSPACE_OPENCODE_TREE_HELPER_PID"
-)
+const openCodeTreeMode = "BYSPACE_OPENCODE_TREE_MODE"
+const openCodeTreeDir = "BYSPACE_OPENCODE_TREE_DIR"
 
-// TestOpenCodePoolShutdownCleansDescendantFileLock exercises the provider seam where a pooled
-// OpenCode root has already exited while a helper it spawned still owns state below opencode-home.
-func TestOpenCodePoolShutdownCleansDescendantFileLock(t *testing.T) {
+// The outer job is only a test safety net. It stays open when we kill the pool owner, so
+// only the pool's own lifetime mechanism can release the locks before the assertion.
+func TestOpenCodePoolForcedOwnerExit(t *testing.T) {
+	dir := t.TempDir()
+	owner := startOpenCodeTreeScenario(t, dir, "owner")
+	waitOpenCodeTreeFile(t, filepath.Join(dir, "acquired"))
+	assertOpenCodeTreeLocked(t, filepath.Join(dir, "root.lock"))
+	assertOpenCodeTreeLocked(t, filepath.Join(dir, "child.lock"))
+	if err := owner.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	_ = owner.Wait()
+	waitOpenCodeTreeUnlocked(t, filepath.Join(dir, "root.lock"))
+	waitOpenCodeTreeUnlocked(t, filepath.Join(dir, "child.lock"))
+	assertOpenCodeTreeLocked(t, filepath.Join(dir, "external.lock"))
+}
+
+func TestOpenCodePoolOwnerExitDuringStartup(t *testing.T) {
+	dir := t.TempDir()
+	owner := startOpenCodeTreeScenario(t, dir, "starting-owner")
+	waitOpenCodeTreeFile(t, filepath.Join(dir, "starting"))
+	assertOpenCodeTreeLocked(t, filepath.Join(dir, "root.lock"))
+	assertOpenCodeTreeLocked(t, filepath.Join(dir, "child.lock"))
+	if err := owner.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	_ = owner.Wait()
+	waitOpenCodeTreeUnlocked(t, filepath.Join(dir, "root.lock"))
+	waitOpenCodeTreeUnlocked(t, filepath.Join(dir, "child.lock"))
+	assertOpenCodeTreeLocked(t, filepath.Join(dir, "external.lock"))
+}
+
+func TestOpenCodePoolStartupFailureCleansTree(t *testing.T) {
+	for _, mode := range []string{"failure-owner", "cancel-owner"} {
+		t.Run(mode, func(t *testing.T) {
+			dir := t.TempDir()
+			owner := startOpenCodeTreeScenario(t, dir, mode)
+			waitOpenCodeTreeFile(t, filepath.Join(dir, "failed"))
+			waitOpenCodeTreeUnlocked(t, filepath.Join(dir, "root.lock"))
+			waitOpenCodeTreeUnlocked(t, filepath.Join(dir, "child.lock"))
+			assertOpenCodeTreeLocked(t, filepath.Join(dir, "external.lock"))
+			writeOpenCodeTreeFile(t, filepath.Join(dir, "stop-owner"))
+			if err := owner.Wait(); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestOpenCodePoolReplacementAndShutdown(t *testing.T) {
+	dir := t.TempDir()
+	owner := startOpenCodeTreeScenario(t, dir, "replacement-owner")
+	waitOpenCodeTreeFile(t, filepath.Join(dir, "acquired"))
+	assertOpenCodeTreeLocked(t, filepath.Join(dir, "child.lock"))
+	writeOpenCodeTreeFile(t, filepath.Join(dir, "replace"))
+	waitOpenCodeTreeFile(t, filepath.Join(dir, "replaced"))
+	waitOpenCodeTreeUnlocked(t, filepath.Join(dir, "child.lock"))
+	assertOpenCodeTreeLocked(t, filepath.Join(dir, "replacement", "root.lock"))
+	assertOpenCodeTreeLocked(t, filepath.Join(dir, "replacement", "child.lock"))
+	assertOpenCodeTreeLocked(t, filepath.Join(dir, "external.lock"))
+	writeOpenCodeTreeFile(t, filepath.Join(dir, "stop-owner"))
+	if err := owner.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	waitOpenCodeTreeUnlocked(t, filepath.Join(dir, "replacement", "root.lock"))
+	waitOpenCodeTreeUnlocked(t, filepath.Join(dir, "replacement", "child.lock"))
+	assertOpenCodeTreeLocked(t, filepath.Join(dir, "external.lock"))
+}
+
+func TestOpenCodePoolShutdownWaitsForLocks(t *testing.T) {
+	dir := t.TempDir()
+	owner := startOpenCodeTreeScenario(t, dir, "shutdown-owner")
+	waitOpenCodeTreeFile(t, filepath.Join(dir, "acquired"))
+	writeOpenCodeTreeFile(t, filepath.Join(dir, "stop-owner"))
+	if err := owner.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	assertOpenCodeTreeLocked(t, filepath.Join(dir, "external.lock"))
+}
+
+func TestOpenCodePoolAssertionFailureCleanup(t *testing.T) {
+	dir := t.TempDir()
+	owner := startOpenCodeTreeScenario(t, dir, "assertion-owner")
+	waitOpenCodeTreeFile(t, filepath.Join(dir, "acquired"))
+	writeOpenCodeTreeFile(t, filepath.Join(dir, "assert"))
+	if err := owner.Wait(); err == nil {
+		t.Fatal("expected nested test assertion failure")
+	}
+	waitOpenCodeTreeUnlocked(t, filepath.Join(dir, "root.lock"))
+	waitOpenCodeTreeUnlocked(t, filepath.Join(dir, "child.lock"))
+	assertOpenCodeTreeLocked(t, filepath.Join(dir, "external.lock"))
+}
+
+// Each scenario lives inside a job held by the test, not by the pool owner. No process is
+// found or killed by name, port, or a PID file, including on t.Fatal.
+func startOpenCodeTreeScenario(t *testing.T, dir, mode string) *exec.Cmd {
+	t.Helper()
+	job, err := windows.CreateJobObject(nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	limits := windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION{}
+	limits.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+	if _, err := windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&limits)), uint32(unsafe.Sizeof(limits))); err != nil {
+		_ = windows.CloseHandle(job)
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = windows.TerminateJobObject(job, 1)
+		_ = windows.CloseHandle(job)
+		// Job termination is asynchronous. Wait for filesystem ownership before TempDir cleanup.
+		for _, base := range []string{dir, filepath.Join(dir, "replacement")} {
+			for _, name := range []string{"root.lock", "child.lock", "external.lock"} {
+				waitOpenCodeTreeUnlocked(t, filepath.Join(base, name))
+			}
+		}
+	})
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	homeDir := t.TempDir()
-	lockPath := filepath.Join(homeDir, openCodeHomeDirName, "descendant.lock")
-	pidPath := filepath.Join(homeDir, "descendant.pid")
-	helperArgs := []string{"-test.run=^TestOpenCodeTreeHelper$", "--"}
-
-	pool := sharedOpenCodePool(homeDir, exe, helperArgs, map[string]string{
-		openCodeTreeHelperModeEnv: "root",
-		openCodeTreeHelperLockEnv: lockPath,
-		openCodeTreeHelperPIDEnv:  pidPath,
-	})
-	pool.probeVersion = func(context.Context) (int, error) { return 2, nil }
-	pool.probe = func(*OpenCodeServer) bool { return true }
-
-	server, err := pool.Acquire(context.Background())
+	cmd := exec.Command(exe, "-test.run=^TestOpenCodeTreeHelper$", "--")
+	cmd.Env = openCodeTreeEnvironment(mode, dir)
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	// The owner waits for go before spawning anything, so assigning this test-only job
+	// cannot race its descendants. Hold a verified process handle rather than kill a PID.
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	handle, err := windows.OpenProcess(windows.PROCESS_SET_QUOTA|windows.PROCESS_TERMINATE, false, uint32(cmd.Process.Pid))
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		ShutdownOpenCodePool()
-		killOpenCodeTreeHelpersFromPIDFile(t, pidPath)
-	})
-	childPIDs := []int{waitForOpenCodeTreeHelper(t, pidPath)}
-
-	select {
-	case <-server.done:
-	case <-time.After(3 * time.Second):
-		t.Fatal("OpenCode root helper did not exit")
-	}
-	deadline := time.Now().Add(3 * time.Second)
-	for !server.exitedAlready() && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
-	if !server.exitedAlready() {
-		t.Fatal("OpenCode root exit was not observed by the pool")
-	}
-
-	if waitWindowsTestProcess(t, childPIDs[0], 100*time.Millisecond) {
-		t.Fatalf("OpenCode descendant %d exited before pool shutdown", childPIDs[0])
-	}
-	if err := os.Remove(lockPath); err == nil {
-		t.Fatal("descendant lock was removable while helper was alive")
-	}
-
-	replacement, err := pool.Acquire(context.Background())
+	err = windows.AssignProcessToJobObject(job, handle)
+	_ = windows.CloseHandle(handle)
 	if err != nil {
-		t.Fatalf("Acquire after root exit: %v", err)
+		t.Fatal(err)
 	}
-	childPIDs = waitForOpenCodeTreeHelpers(t, pidPath, 2)
-	if replacement == server {
-		t.Fatal("pool returned the exited OpenCode server")
-	}
-	if !waitWindowsTestProcess(t, childPIDs[0], 3*time.Second) {
-		t.Fatalf("descendant %d survived replacement of its exited root", childPIDs[0])
-	}
-
-	ShutdownOpenCodePool()
-	for _, childPID := range childPIDs {
-		if !waitWindowsTestProcess(t, childPID, 3*time.Second) {
-			t.Fatalf("OpenCode descendant %d survived pool shutdown", childPID)
-		}
-	}
-	if err := os.RemoveAll(homeDir); err != nil {
-		t.Fatalf("opencode-home remained locked after pool shutdown: %v", err)
-	}
+	writeOpenCodeTreeFile(t, filepath.Join(dir, "go"))
+	return cmd
 }
 
-// TestOpenCodeTreeHelper is a subprocess entrypoint for the provider cleanup regression.
 func TestOpenCodeTreeHelper(t *testing.T) {
-	switch os.Getenv(openCodeTreeHelperModeEnv) {
-	case "root":
-		lockPath := os.Getenv(openCodeTreeHelperLockEnv)
-		pidPath := os.Getenv(openCodeTreeHelperPIDEnv)
+	mode, dir := os.Getenv(openCodeTreeMode), os.Getenv(openCodeTreeDir)
+	switch mode {
+	case "owner", "starting-owner", "failure-owner", "cancel-owner", "replacement-owner", "assertion-owner", "shutdown-owner":
+		runOpenCodeTreeOwner(t, mode, dir)
+	case "root", "exiting-root":
+		lock := holdOpenCodeTreeLock(t, filepath.Join(dir, "root.lock"))
+		defer windows.CloseHandle(lock)
 		child := exec.Command(os.Args[0], "-test.run=^TestOpenCodeTreeHelper$", "--")
-		child.Env = helperEnvironment(
-			openCodeTreeHelperModeEnv+"=child",
-			openCodeTreeHelperLockEnv+"="+lockPath,
-			openCodeTreeHelperPIDEnv+"="+pidPath,
-		)
+		child.Env = openCodeTreeEnvironment("child", dir)
 		if err := child.Start(); err != nil {
 			t.Fatal(err)
 		}
-		pidFile, err := os.OpenFile(pidPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
-		if err != nil {
-			_ = child.Process.Kill()
-			t.Fatal(err)
+		waitOpenCodeTreeFile(t, filepath.Join(dir, "child.lock.ready"))
+		if mode == "exiting-root" {
+			return
 		}
-		_, writeErr := pidFile.WriteString(strconv.Itoa(child.Process.Pid) + "\n")
-		closeErr := pidFile.Close()
-		if writeErr != nil || closeErr != nil {
-			_ = child.Process.Kill()
-			t.Fatalf("write helper PID: write %v, close %v", writeErr, closeErr)
+		waitOpenCodeTreeFile(t, filepath.Join(dir, "stop"))
+	case "child", "external":
+		lock := holdOpenCodeTreeLock(t, filepath.Join(dir, mode+".lock"))
+		defer windows.CloseHandle(lock)
+		waitOpenCodeTreeFile(t, filepath.Join(dir, "stop"))
+	}
+}
+
+func runOpenCodeTreeOwner(t *testing.T, mode, dir string) {
+	t.Helper()
+	waitOpenCodeTreeFile(t, filepath.Join(dir, "go"))
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	external := exec.Command(exe, "-test.run=^TestOpenCodeTreeHelper$", "--")
+	external.Env = openCodeTreeEnvironment("external", dir)
+	if err := external.Start(); err != nil {
+		t.Fatal(err)
+	}
+	waitOpenCodeTreeFile(t, filepath.Join(dir, "external.lock.ready"))
+	// Deliberately leave this unrelated helper outside the pool. The outer test job owns it.
+	pool := NewOpenCodePool(dir, exe, []string{"-test.run=^TestOpenCodeTreeHelper$", "--"})
+	t.Cleanup(pool.Shutdown)
+	rootMode := "root"
+	if mode == "failure-owner" || mode == "replacement-owner" {
+		rootMode = "exiting-root"
+	}
+	setRoot := func(rootDir, rootMode string) {
+		pool.SetEnv(map[string]string{openCodeTreeMode: rootMode, openCodeTreeDir: rootDir})
+	}
+	setRoot(dir, rootMode)
+	pool.probeVersion = func(context.Context) (int, error) { return 2, nil }
+	readyDir := dir
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	pool.probe = func(server *OpenCodeServer) bool {
+		if server.URL == "http://external.invalid" {
+			return true
 		}
-		// The root exits immediately after creating the child. Shutdown therefore has to use
-		// the captured root identity and process ancestry rather than waiting on the root alone.
+		_, rootErr := os.Stat(filepath.Join(readyDir, "root.lock.ready"))
+		_, childErr := os.Stat(filepath.Join(readyDir, "child.lock.ready"))
+		ready := rootErr == nil && childErr == nil
+		if mode == "cancel-owner" {
+			if ready {
+				cancel()
+			}
+			return false
+		}
+		if mode == "starting-owner" {
+			if ready {
+				writeOpenCodeTreeFile(t, filepath.Join(dir, "starting"))
+			}
+			return false
+		}
+		return ready && mode != "failure-owner"
+	}
+	if adopted := pool.AcquireExisting("http://external.invalid"); adopted == nil {
+		t.Fatal("external service was not adopted")
+	}
+	first, err := pool.Acquire(ctx)
+	if mode == "failure-owner" || mode == "cancel-owner" {
+		if err == nil {
+			t.Fatal("an unready root must fail startup")
+		}
+		if mode == "cancel-owner" && !errors.Is(err, context.Canceled) {
+			t.Fatalf("startup error = %v, want cancellation", err)
+		}
+		writeOpenCodeTreeFile(t, filepath.Join(dir, "failed"))
+		waitOpenCodeTreeFile(t, filepath.Join(dir, "stop-owner"))
 		return
-	case "child":
-		lockPath := os.Getenv(openCodeTreeHelperLockEnv)
-		if err := os.MkdirAll(filepath.Dir(lockPath), 0o700); err != nil {
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mode == "replacement-owner" {
+		select {
+		case <-first.done:
+		case <-time.After(5 * time.Second):
+			t.Fatal("root did not exit")
+		}
+		deadline := time.Now().Add(5 * time.Second)
+		for !first.exitedAlready() {
+			if time.Now().After(deadline) {
+				t.Fatal("root exit was not observed")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	} else {
+		reused, err := pool.Acquire(context.Background())
+		if err != nil || reused != first {
+			t.Fatalf("live shared generation was not reused: %v", err)
+		}
+	}
+	writeOpenCodeTreeFile(t, filepath.Join(dir, "acquired"))
+	if mode == "assertion-owner" {
+		waitOpenCodeTreeFile(t, filepath.Join(dir, "assert"))
+		t.Fatal("intentional nested assertion failure")
+	}
+	if mode == "replacement-owner" {
+		waitOpenCodeTreeFile(t, filepath.Join(dir, "replace"))
+		readyDir = filepath.Join(dir, "replacement")
+		if err := os.MkdirAll(readyDir, 0o700); err != nil {
 			t.Fatal(err)
 		}
-		handle, err := windows.CreateFile(
-			windows.StringToUTF16Ptr(lockPath),
-			windows.GENERIC_READ|windows.GENERIC_WRITE,
-			0,
-			nil,
-			windows.CREATE_ALWAYS,
-			windows.FILE_ATTRIBUTE_NORMAL,
-			0,
-		)
-		if err != nil {
-			t.Fatal(err)
+		setRoot(readyDir, "root")
+		replacement, err := pool.Acquire(context.Background())
+		if err != nil || replacement == first {
+			t.Fatalf("exited generation was not replaced: %v", err)
 		}
-		defer windows.CloseHandle(handle)
-		for {
-			time.Sleep(time.Hour)
+		shared, err := pool.Acquire(context.Background())
+		if err != nil || shared != replacement {
+			t.Fatalf("replacement was not shared: %v", err)
+		}
+		writeOpenCodeTreeFile(t, filepath.Join(dir, "replaced"))
+	}
+	waitOpenCodeTreeFile(t, filepath.Join(dir, "stop-owner"))
+	if mode == "shutdown-owner" {
+		pool.Shutdown()
+		for _, name := range []string{"root.lock", "child.lock"} {
+			if err := os.Remove(filepath.Join(dir, name)); err != nil {
+				t.Fatalf("Shutdown returned before releasing %s: %v", name, err)
+			}
 		}
 	}
 }
 
-func helperEnvironment(values ...string) []string {
-	keys := make(map[string]struct{}, len(values))
-	for _, value := range values {
-		key, _, _ := strings.Cut(value, "=")
-		keys[key] = struct{}{}
-	}
-	env := make([]string, 0, len(os.Environ())+len(values))
+func openCodeTreeEnvironment(mode, dir string) []string {
+	env := make([]string, 0, len(os.Environ())+2)
 	for _, value := range os.Environ() {
 		key, _, _ := strings.Cut(value, "=")
-		if _, exists := keys[key]; !exists {
+		if !strings.EqualFold(key, openCodeTreeMode) && !strings.EqualFold(key, openCodeTreeDir) {
 			env = append(env, value)
 		}
 	}
-	return append(env, values...)
+	return append(env, openCodeTreeMode+"="+mode, openCodeTreeDir+"="+dir)
 }
 
-func waitForOpenCodeTreeHelper(t *testing.T, pidPath string) int {
+func holdOpenCodeTreeLock(t *testing.T, path string) windows.Handle {
 	t.Helper()
-	return waitForOpenCodeTreeHelpers(t, pidPath, 1)[0]
+	handle, err := windows.CreateFile(windows.StringToUTF16Ptr(path), windows.GENERIC_READ|windows.GENERIC_WRITE, 0, nil, windows.CREATE_ALWAYS, windows.FILE_ATTRIBUTE_NORMAL, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeOpenCodeTreeFile(t, path+".ready")
+	return handle
 }
 
-func waitForOpenCodeTreeHelpers(t *testing.T, pidPath string, count int) []int {
+func writeOpenCodeTreeFile(t *testing.T, path string) {
+	t.Helper()
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func waitOpenCodeTreeFile(t *testing.T, path string) {
+	t.Helper()
+	deadline := time.Now().Add(15 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(path); err == nil {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("helper did not acknowledge " + path)
+}
+
+func assertOpenCodeTreeLocked(t *testing.T, path string) {
+	t.Helper()
+	if err := os.Remove(path); !errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
+		t.Fatalf("expected a held lock at %s, got %v", path, err)
+	}
+}
+
+func waitOpenCodeTreeUnlocked(t *testing.T, path string) {
 	t.Helper()
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
-		if raw, err := os.ReadFile(pidPath); err == nil {
-			lines := strings.Fields(string(raw))
-			if len(lines) >= count {
-				pids := make([]int, 0, len(lines))
-				for _, line := range lines {
-					pid, parseErr := strconv.Atoi(line)
-					if parseErr != nil || pid <= 0 {
-						t.Fatalf("invalid descendant PID %q: %v", line, parseErr)
-					}
-					pids = append(pids, pid)
-				}
-				return pids
-			}
+		err := os.Remove(path)
+		if err == nil || errors.Is(err, os.ErrNotExist) {
+			return
 		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	t.Fatalf("expected %d descendant PIDs in %s", count, pidPath)
-	return nil
-}
-
-func waitWindowsTestProcess(t *testing.T, pid int, timeout time.Duration) bool {
-	t.Helper()
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		handle, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
-		if err != nil {
-			return true
+		if !errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
+			t.Fatal(fmt.Errorf("remove helper lock: %w", err))
 		}
-		var code uint32
-		err = windows.GetExitCodeProcess(handle, &code)
-		_ = windows.CloseHandle(handle)
-		if err != nil || code != 259 {
-			return true
-		}
-		time.Sleep(20 * time.Millisecond)
+		time.Sleep(10 * time.Millisecond)
 	}
-	return false
-}
-
-func killOpenCodeTreeHelpersFromPIDFile(t *testing.T, pidPath string) {
-	t.Helper()
-	raw, err := os.ReadFile(pidPath)
-	if err != nil {
-		return
-	}
-	for _, line := range strings.Fields(string(raw)) {
-		pid, err := strconv.Atoi(line)
-		if err != nil || pid <= 0 {
-			t.Errorf("invalid descendant PID %q during cleanup: %v", line, err)
-			continue
-		}
-		killWindowsTestProcess(t, pid)
-	}
-}
-
-func killWindowsTestProcess(t *testing.T, pid int) {
-	t.Helper()
-	if pid <= 0 {
-		return
-	}
-	handle, err := windows.OpenProcess(windows.PROCESS_TERMINATE, false, uint32(pid))
-	if err != nil {
-		return
-	}
-	_ = windows.TerminateProcess(handle, 1)
-	_ = windows.CloseHandle(handle)
-	if !waitWindowsTestProcess(t, pid, 3*time.Second) {
-		t.Errorf("Windows test process %d did not exit after termination", pid)
-	}
+	t.Errorf("owned helper lock survived: %s", path)
 }
