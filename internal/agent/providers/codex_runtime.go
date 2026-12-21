@@ -28,8 +28,8 @@ func (s *CodexSession) Capabilities() sdk.AgentCapabilities {
 }
 
 // ProbeCodexModels reads the installed app-server catalog without creating a thread.
-func ProbeCodexModels(ctx context.Context, command, cwd string, env []string) ([]sdk.CatalogModel, error) {
-	s, err := probeCodexSession(ctx, command, cwd, env)
+func ProbeCodexModels(ctx context.Context, command, cwd string, env []string, commandArgs ...string) ([]sdk.CatalogModel, error) {
+	s, err := probeCodexSessionWithArgs(ctx, command, commandArgs, cwd, env)
 	if err != nil {
 		return nil, err
 	}

@@ -269,9 +269,6 @@ func ResolveProviderSpecWithConfig(providerID string, cfg map[string]any) Provid
 	}
 	derived := base
 	derived.ID = providerID
-	if derived.Binary == "" || derived.Binary == extends {
-		derived.Binary = providerID
-	}
 	return applySpecOverrides(derived, providerID, cfg)
 }
 
