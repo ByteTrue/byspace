@@ -3087,6 +3087,10 @@ export const zhCN: TranslationResources = {
         accountVisibilityFailed: "无法保存用量可见性，请重试。",
         accountStatus_missing: "没有账户报告。请配置此来源或启动其原生会话。",
         accountStatus_unsupported: "不支持。BySpace 尚未提供此用量来源的授权适配器。",
+        accountCopilotUnsupported:
+          "Copilot SDK 可提供账户配额，但此处未连接该 SDK。ACP 会话令牌数和费用不代表账户配额。",
+        accountCursorUnsupported:
+          "未连接 Cursor 账户配额读取器。ACP 会话令牌数和费用不提供套餐用量、余额或账期重置时间。",
         accountStatus_not_fetched: "尚未刷新。手动刷新以读取原生配额。",
         accountStatus_unavailable: "原生提供商未报告配额。",
         accountStatus_error: "用量刷新失败，请重试。",

@@ -13,6 +13,10 @@ import { readValidatedJson } from "@/storage/validated-storage";
 import { refreshAccountUsage } from "./account-usage-refresh";
 import { accountUsagePresentation } from "./account-usage-presentation";
 
+const UNSUPPORTED_SOURCE_KEYS = new Map([
+  ["copilot", "accountCopilotUnsupported"],
+  ["cursor", "accountCursorUnsupported"],
+]);
 const hiddenSchema = z.array(z.string());
 type AccountUsage = z.infer<typeof ProviderAccountUsageSchema>;
 
@@ -150,6 +154,11 @@ function AccountUsageCard({ report, serverId }: { report: AccountUsage; serverId
   const toggle = useCallback((value: boolean) => setVisibility.mutate(value), [setVisibility]);
   const visible = !visibility.data?.includes(report.id);
   const view = accountUsagePresentation(report, t);
+  const unsupportedKey = UNSUPPORTED_SOURCE_KEYS.get(report.sourceId);
+  const unsupportedHint =
+    report.status === "unsupported" && unsupportedKey
+      ? t(`settings.providers.detail.${unsupportedKey}`)
+      : undefined;
   return (
     <div
       data-testid={`provider-account-usage-${report.providerId}`}
@@ -185,7 +194,7 @@ function AccountUsageCard({ report, serverId }: { report: AccountUsage; serverId
               </SettingsRow>
             ))}
             {view.failure ? (
-              <SettingsRow label={view.failure} hint={view.staleHint ?? undefined} />
+              <SettingsRow label={view.failure} hint={view.staleHint ?? unsupportedHint} />
             ) : null}
           </>
         ) : null}
