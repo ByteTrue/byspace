@@ -3,11 +3,16 @@ package server
 import (
 	"context"
 	"fmt"
+	"os"
 	"reflect"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/ByteTrue/byspace/internal/agent/sdk"
+	"github.com/ByteTrue/byspace/internal/testutil/providerfixture"
 )
 
 type catalogScheduleClock struct {
@@ -144,6 +149,7 @@ func TestProviderScheduleCancellationAndShutdown(t *testing.T) {
 func newCoordinatedCatalogServer(t *testing.T) *Server {
 	t.Helper()
 	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "1")
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	srv, err := New(isolatedServerOptions(t, Options{HomeDir: t.TempDir(), Version: "test", SkipProviderCatalogWarmup: true}))
 	if err != nil {
 		t.Fatal(err)
@@ -172,6 +178,43 @@ func awaitCatalogSignal(t *testing.T, signal <-chan struct{}) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("catalog operation did not reach fixture barrier")
 	}
+}
+
+func TestProviderCoordinationTargetedRefreshDoesNotProbeUnrelatedInstalledProviders(t *testing.T) {
+	assertNoProbes := providerfixture.InstallSentinels(t)
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	cwd, config := catalogSelectedLauncherConfig(t, "codex")
+	srv := newCoordinatedCatalogServer(t)
+	entries := providersFromConfig(srv.store.LoadDaemonConfig())
+	for _, id := range []string{"claude", "codex", "opencode"} {
+		entries[id] = map[string]any{"enabled": true, "command": []any{os.Getenv(strings.ToUpper(id) + "_COMMAND")}}
+	}
+	entries["fixture-codex"] = config
+	if _, err := srv.store.SaveDaemonConfigChecked(map[string]any{"providers": entries}); err != nil {
+		t.Fatal(err)
+	}
+	srv.startProviderCatalogRefreshScheduler()
+	srv.recordProviderCatalogRefresh([]string{"fixture-codex"})
+	if got := srv.providerCatalogSchedule.providers; !reflect.DeepEqual(got, []string{"claude", "codex", "opencode", "fixture-codex"}) {
+		t.Fatalf("scheduler participants = %v", got)
+	}
+	catalog, current := srv.rebuildProviderCatalogFor(t.Context(), srv.store.LoadDaemonConfig(), cwd, []string{"fixture-codex"})
+	if !current {
+		t.Fatal("targeted refresh did not commit")
+	}
+	var models []sdk.CatalogModel
+	for _, entry := range catalog.entries {
+		if entry["provider"] == "fixture-codex" {
+			models, _ = entry["models"].([]sdk.CatalogModel)
+		}
+	}
+	if len(models) != 1 || models[0].ID != "selected-codex" || models[0].Provider != "fixture-codex" {
+		t.Fatalf("targeted refresh lost selected launcher identity: %#v", models)
+	}
+	if err := srv.Close(); err != nil {
+		t.Fatal(err)
+	}
+	assertNoProbes()
 }
 
 func TestProviderCoordinationDoesNotStallOrLoseUnrelatedResults(t *testing.T) {

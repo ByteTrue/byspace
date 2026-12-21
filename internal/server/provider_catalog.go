@@ -48,7 +48,13 @@ func providerCatalogKey(cwd string) string {
 // A nil discover func means "spec metadata only": runtime discovery probes do not run,
 // which is what a request can afford while the probing build is still in flight.
 func (s *Server) buildCatalog(cfg map[string]any, discover func(providerID string) providers.ProviderCatalog) *providerCatalog {
-	entries := providers.BuildSnapshotEntries(discover, s.piCommand, providersFromConfig(cfg))
+	if discover == nil {
+		return catalogFromEntries(providers.BuildSnapshotMetadata(s.piCommand, providersFromConfig(cfg)))
+	}
+	return catalogFromEntries(providers.BuildSnapshotEntries(discover, s.piCommand, providersFromConfig(cfg)))
+}
+
+func catalogFromEntries(entries []map[string]any) *providerCatalog {
 	for _, entry := range entries {
 		if entry["error"] != nil {
 			delete(entry, "fetchedAt")
@@ -82,16 +88,14 @@ func (s *Server) buildProviderCatalogFor(ctx context.Context, cfg map[string]any
 	if !selective || wanted["pi"] {
 		piModels = s.probePiModelsInCwd(ctx, cwd)
 	}
-	return s.buildCatalog(cfg, func(providerID string) providers.ProviderCatalog {
-		if selective && !wanted[providerID] {
-			return providers.ProviderCatalog{}
-		}
+	discover := func(providerID string) providers.ProviderCatalog {
 		// Pi was just probed (its catalog drives the naming model too); do not spawn it twice.
 		if providerID == "pi" {
 			return providers.ProviderCatalog{Models: piModels}
 		}
 		return s.discoveredProviderCatalog(ctx, providerID, cwd)
-	})
+	}
+	return catalogFromEntries(providers.BuildSnapshotEntriesFor(discover, s.piCommand, providersFromConfig(cfg), only))
 }
 
 func (s *Server) discoveredProviderCatalog(ctx context.Context, providerID, cwd string) providers.ProviderCatalog {
