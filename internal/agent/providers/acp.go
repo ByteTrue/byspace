@@ -170,7 +170,8 @@ func startACPSessionWithNegotiationTimeout(ctx context.Context, negotiationTimeo
 		args = []string{"acp"}
 		bin = strings.TrimSuffix(bin, " acp")
 	}
-	if resolved := execres.Find(ctx, bin); resolved != "" {
+	env := launchEnvironment(cfg)
+	if resolved := execres.LookupEnv(bin, env); resolved != "" {
 		bin = resolved
 	}
 
@@ -178,11 +179,7 @@ func startACPSessionWithNegotiationTimeout(ctx context.Context, negotiationTimeo
 	if cfg.Cwd != "" {
 		cmd.Dir = cfg.Cwd
 	}
-	if len(cfg.Env) > 0 {
-		cmd.Env = home.ProviderProcessEnv(cfg.Env)
-	} else {
-		cmd.Env = ProviderEnvironment(os.Environ(), cfg.ProviderConfig)
-	}
+	cmd.Env = home.ProviderProcessEnv(env)
 	cmd.Env = execres.AppendStandardDirs(cmd.Env)
 
 	stdin, err := cmd.StdinPipe()

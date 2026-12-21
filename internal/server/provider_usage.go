@@ -11,6 +11,11 @@ import (
 	"github.com/ByteTrue/byspace/internal/store"
 )
 
+type providerUsageObservation struct {
+	identity string
+	usage    providers.AccountUsage
+}
+
 func accountUsageError(provider string, err error, previous providers.AccountUsage) providers.AccountUsage {
 	label := usageDisplayName(provider)
 	message := err.Error()
@@ -48,25 +53,35 @@ func (s *Server) listProviderAccountUsage(ctx context.Context) []providers.Accou
 		if cfg == nil && !active {
 			continue
 		}
+		if cfg["enabled"] == false {
+			s.accountUsageMu.Lock()
+			delete(s.accountUsageLastSuccessful, id)
+			s.accountUsageMu.Unlock()
+			result = append(result, accountUsageUnavailable(id, fmt.Errorf("provider %s is disabled", id)))
+			continue
+		}
+		launch := providers.LaunchConfig{
+			Provider: id, ProviderConfig: cfg, Cwd: s.homeDir,
+			Env: s.agentEnv(store.AgentRecord{Provider: id}),
+		}
+		identity := providerLaunchIdentity(launch)
 		fetchCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-		usage, err := providers.FetchAccountUsage(fetchCtx, providers.LaunchConfig{
-			Provider:       id,
-			ProviderConfig: cfg,
-			Cwd:            s.homeDir,
-			Env:            s.agentEnv(store.AgentRecord{Provider: id}),
-		})
+		usage, err := providers.FetchAccountUsage(fetchCtx, launch)
 		cancel()
 		if err == nil {
 			usage.FetchedAt = stringPointer(time.Now().UTC().Format(time.RFC3339Nano))
 			s.accountUsageMu.Lock()
 			usage.LastSuccessful = nil
-			s.accountUsageLastSuccessful[id] = usage
+			s.accountUsageLastSuccessful[id] = providerUsageObservation{identity: identity, usage: usage}
 			s.accountUsageMu.Unlock()
 			result = append(result, usage)
 			continue
 		}
 		s.accountUsageMu.Lock()
-		previous := s.accountUsageLastSuccessful[id]
+		previous := providers.AccountUsage{}
+		if observation := s.accountUsageLastSuccessful[id]; observation.identity == identity {
+			previous = observation.usage
+		}
 		s.accountUsageMu.Unlock()
 		if cfg == nil {
 			result = append(result, accountUsageUnavailable(id, fmt.Errorf("%s credentials are not configured", usageDisplayName(id))))

@@ -66,10 +66,10 @@ account identity; matching plans or limits do not establish a shared account. An
 notification clears that process's last-good observation. No credentials are read or account endpoints
 polled to fill missing Codex quota.
 
-A per-agent `env` is handed to the provider process (Claude, Pi, Codex, ACP). OpenCode cannot take one:
-it drives a shared `opencode serve`, so the environment is the daemon's own — and that is also the one
-provider where `BYSPACE_AGENT_ID` is missing. The BySpace identity variables are applied last, so an
-agent cannot rename itself through `env`.
+Provider and per-agent environments follow the [inheritance rules](custom-providers.md#extending-a-built-in-provider).
+OpenCode shares a server only among launches with the same resolved environment; it excludes per-agent
+BySpace identity from that shared process. Other provider processes receive daemon-assigned identity
+after the environment is resolved.
 
 "refused" means the daemon fails the request instead of running the turn without it: a caller that
 asked for a JSON object and got prose would parse garbage.
@@ -204,12 +204,11 @@ spec list is only a fallback when the command is unavailable. The command prints
 from the id and thinking variants are not offered; use OpenCode's server model listing when those become
 required.
 
-OpenCode keeps the process environment outside the session boundary. The Go daemon starts or reuses one
-`opencode serve` and drives it over HTTP (`internal/agent/providers/opencodepool.go`); session
-configuration, including `mcpServers`, arrives per session, but the environment does not. An OpenCode agent
-therefore inherits the daemon's environment: `byspace` works only if the daemon's own `PATH` and
-`BYSPACE_HOME` reach it, and `BYSPACE_AGENT_ID` names no agent. Configure custom MCP with `mcp.add`; do not
-follow it with `mcp.connect`, which only toggles config-backed servers.
+OpenCode keeps process environment outside the HTTP session boundary. The daemon pools
+`opencode serve` by command, arguments, and resolved environment (`internal/agent/providers/opencodepool.go`).
+`OPENCODE_SERVER_URL` and `OPENCODE_SERVER_PASSWORD` come from that same environment, including explicit
+removals. A selected external server failure must not launch a local CLI. Configure custom MCP with
+`mcp.add`; do not follow it with `mcp.connect`, which only toggles config-backed servers.
 
 OpenCode owns user message IDs. Do not pass BySpace-generated IDs to OpenCode prompt APIs; let OpenCode
 create `msg*` IDs and record the user timeline item from the `message.updated` event.

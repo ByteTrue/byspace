@@ -3,7 +3,6 @@ package providers
 import (
 	"context"
 	"fmt"
-	"os"
 	"strings"
 
 	"github.com/ByteTrue/byspace/internal/execres"
@@ -25,19 +24,16 @@ func CheckLaunchAvailability(ctx context.Context, cfg LaunchConfig) error {
 			return fmt.Errorf("availability of a remote OpenCode server requires a connection check")
 		}
 	}
+	env := launchEnvironment(cfg)
 	candidates := []string{command}
 	if !strings.ContainsAny(command, `/\`) {
-		candidates = execres.Enumerate(command)
+		candidates = execres.EnumerateEnv(command, env)
 	}
 	if len(candidates) == 0 {
 		return fmt.Errorf("provider command not found: %s", command)
 	}
 	args := append([]string(nil), argv[min(1, len(argv)):]...)
 	args = append(args, "--version")
-	env := cfg.Env
-	if len(env) == 0 {
-		env = os.Environ()
-	}
 	var lastErr error
 	for _, candidate := range candidates {
 		if err := ctx.Err(); err != nil {

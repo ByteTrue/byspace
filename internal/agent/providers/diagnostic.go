@@ -21,29 +21,25 @@ func BuildProviderDiagnostic(ctx context.Context, providerID, piCommandOverride 
 	if id == "" {
 		id = "pi"
 	}
-	spec := ResolveProviderSpecWithConfig(id, cfg)
-	command := strings.TrimSpace(spec.Binary)
-	// Mirror the launch order: an explicit Pi override beats the environment, and a
-	// <PROVIDER>_COMMAND environment variable beats the config/default binary.
-	envCommand := strings.TrimSpace(os.Getenv(strings.ToUpper(strings.ReplaceAll(id, "-", "_")) + "_COMMAND"))
-	switch {
-	case id == "pi" && strings.TrimSpace(piCommandOverride) != "":
-		command = strings.TrimSpace(piCommandOverride)
-	case envCommand != "":
-		command = envCommand
+	launch := LaunchConfig{Provider: id, ProviderConfig: cfg, Env: ProviderEnvironment(os.Environ(), cfg)}
+	if id == "pi" && ResolveProviderSpecWithConfig(id, cfg).Protocol == "pi-rpc" {
+		launch.CommandOverride = piCommandOverride
 	}
-	if command == "" {
-		command = id
-	}
-
+	spec, command, argv := ProviderCommandForLaunch(launch)
 	lines := []string{spec.Label + " (" + id + ")", "  Command: " + command}
-	resolved := resolveDiagnosticCommand(ctx, command)
+	if cfg["enabled"] == false {
+		return strings.Join(append(lines, "  Version: not run (provider disabled)"), "\n")
+	}
+	resolved := execres.LookupEnv(command, launch.Env)
+	if _, err := os.Stat(resolved); err != nil {
+		resolved = ""
+	}
 	if resolved == "" {
 		lines = append(lines, "  Resolved path: not found")
 		lines = append(lines, "  Version: not run")
 	} else {
 		lines = append(lines, "  Resolved path: "+resolved)
-		version, err := execres.Version(ctx, resolved)
+		version, err := execres.VersionWithArgs(ctx, resolved, argv[min(1, len(argv)):], launch.Env)
 		if err != nil || version == "" {
 			lines = append(lines, "  Version: (--version failed)")
 		} else {
@@ -52,34 +48,19 @@ func BuildProviderDiagnostic(ctx context.Context, providerID, piCommandOverride 
 	}
 
 	if !strings.ContainsAny(command, `/\`) {
-		matches := execres.Enumerate(command)
+		matches := execres.EnumerateEnv(command, launch.Env)
 		if len(matches) == 0 {
 			lines = append(lines, "  PATH matches: none")
 		} else {
 			lines = append(lines, "  PATH matches: "+strings.Join(matches, "\n    "))
 		}
 	}
-	lines = append(lines, "  Daemon PATH: "+os.Getenv("PATH"))
+	lines = append(lines, "  Provider PATH: "+providerEnvironmentValue(launch.Env, "PATH"))
 
 	for _, row := range providerConfigRows(id) {
 		lines = append(lines, "  "+row[0]+": "+row[1])
 	}
 	return strings.Join(lines, "\n")
-}
-
-// resolveDiagnosticCommand resolves a bare name across PATH and the standard install dirs, and a
-// path with a separator literally.
-func resolveDiagnosticCommand(ctx context.Context, command string) string {
-	if strings.TrimSpace(command) == "" {
-		return ""
-	}
-	if strings.ContainsAny(command, `/\`) {
-		if execres.Probe(ctx, command) {
-			return command
-		}
-		return ""
-	}
-	return execres.Find(ctx, command)
 }
 
 // providerConfigRows reports the files whose contents select models or credentials for a provider.

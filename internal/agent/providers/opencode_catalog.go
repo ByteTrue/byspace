@@ -7,7 +7,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
@@ -64,6 +63,9 @@ func ProbeOpenCodeCatalog(ctx context.Context, homeDir, command string, commandA
 		}
 	}
 	if server == nil {
+		if serverURL != "" {
+			return ProviderCatalog{ModelsProvided: true, ModesProvided: true, Error: "OpenCode external server catalog unavailable"}
+		}
 		return ProviderCatalog{Models: probeOpenCodeModels(ctx, command, commandArgs, cwd, env)}
 	}
 	if server.Version == 1 {
@@ -82,6 +84,9 @@ func ProbeOpenCodeCatalog(ctx context.Context, homeDir, command string, commandA
 	if fetchOpenCodeV2Catalog(ctx, client, server.URL+"/api/model"+location, &models) != nil ||
 		fetchOpenCodeV2Catalog(ctx, client, server.URL+"/api/provider"+location, &providerData) != nil ||
 		fetchOpenCodeV2Catalog(ctx, client, server.URL+"/api/agent"+location, &agents) != nil {
+		if serverURL != "" {
+			return ProviderCatalog{ModelsProvided: true, ModesProvided: true, Error: "OpenCode external server catalog unavailable"}
+		}
 		return ProviderCatalog{Models: probeOpenCodeModels(ctx, command, commandArgs, cwd, env)}
 	}
 	return mapOpenCodeV2Catalog(models, providerData, agents)
@@ -131,13 +136,7 @@ func mapOpenCodeV2Catalog(models []openCodeV2Model, providerData json.RawMessage
 }
 
 func openCodeCatalogEnv(env []string, key string) string {
-	prefix := key + "="
-	for _, entry := range env {
-		if strings.HasPrefix(entry, prefix) {
-			return strings.TrimPrefix(entry, prefix)
-		}
-	}
-	return strings.TrimSpace(os.Getenv(key))
+	return providerEnvironmentValue(env, key)
 }
 
 func openCodeCatalogHasProviders(raw json.RawMessage) bool {

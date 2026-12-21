@@ -2,9 +2,7 @@ package server
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"os"
 	"sort"
 	"sync"
 	"time"
@@ -82,13 +80,8 @@ func (s *Server) getProviderAvailability(ctx context.Context, id string, config 
 	if enabled, ok := cfg["enabled"].(bool); ok && !enabled {
 		return unavailable(fmt.Errorf("provider %s is disabled", id))
 	}
-	launch := providers.LaunchConfig{Provider: id, ProviderConfig: cfg, Env: providers.ProviderEnvironment(os.Environ(), cfg)}
-	if id == "pi" && providers.ResolveProviderSpecWithConfig(id, cfg).Protocol == "pi-rpc" {
-		launch.CommandOverride = s.piCommand
-	}
-	spec, command, argv := providers.ProviderCommandForLaunch(launch)
-	encoded, _ := json.Marshal([]any{spec.Protocol, command, argv, cfg, providerBinaryIdentity(command)})
-	identity := string(encoded)
+	launch := providerCatalogLaunch(id, cfg, s.piCommand)
+	identity := providerLaunchIdentity(launch)
 	state := &s.providerAvailability
 	state.mu.Lock()
 	if state.closed || generation != state.generation || providerGeneration != state.generations[id] {

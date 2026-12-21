@@ -50,6 +50,26 @@ func ProviderEnvironment(base []string, config map[string]any, overlays ...map[s
 	return home.ProviderProcessEnv(home.ExternalProcessEnv(env))
 }
 
+func launchEnvironment(cfg LaunchConfig) []string {
+	if cfg.Env != nil {
+		return cfg.Env
+	}
+	return ProviderEnvironment(os.Environ(), cfg.ProviderConfig)
+}
+
+func providerEnvironmentValue(env []string, key string) string {
+	if env == nil {
+		env = os.Environ()
+	}
+	for i := len(env) - 1; i >= 0; i-- {
+		name, value, ok := strings.Cut(env[i], "=")
+		if ok && providerEnvironmentKey(name) == providerEnvironmentKey(key) {
+			return value
+		}
+	}
+	return ""
+}
+
 func openCodeLaunchEnvironment(resolved map[string]string) []string {
 	if resolved == nil {
 		return ProviderEnvironment(os.Environ(), nil)

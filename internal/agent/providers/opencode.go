@@ -10,7 +10,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"os/exec"
 	"strings"
 	"sync"
@@ -85,13 +84,13 @@ func StartOpenCodeSession(cfg LaunchConfig, cmdOverride string) (ManagedSession,
 }
 
 func startOpenCodeSessionWithArgs(cfg LaunchConfig, cmdOverride string, commandArgs []string) (ManagedSession, error) {
-	urlOverride := strings.TrimSpace(os.Getenv("OPENCODE_SERVER_URL"))
+	urlOverride := strings.TrimSpace(openCodeCatalogEnv(cfg.Env, "OPENCODE_SERVER_URL"))
 	if strings.HasPrefix(cmdOverride, "http://") || strings.HasPrefix(cmdOverride, "https://") {
 		urlOverride = cmdOverride
 	}
 
 	if urlOverride != "" {
-		return newHTTPOpenCodeSessionForVersion(cfg, strings.TrimRight(urlOverride, "/"), 2, os.Getenv("OPENCODE_SERVER_PASSWORD"))
+		return newHTTPOpenCodeSessionForVersion(cfg, strings.TrimRight(urlOverride, "/"), 2, openCodeCatalogEnv(cfg.Env, "OPENCODE_SERVER_PASSWORD"))
 	}
 
 	// No override and no explicit ACP request: start (or reuse) an `opencode serve` process. Without this

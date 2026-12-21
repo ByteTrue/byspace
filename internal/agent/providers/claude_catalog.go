@@ -9,7 +9,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -48,10 +47,7 @@ func ProbeClaudeModels(ctx context.Context, providerConfig map[string]any) (map[
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, claudeCatalogWait)
 	defer cancel()
-	binary := command
-	if !filepath.IsAbs(command) {
-		binary = execres.Find(probeCtx, command)
-	}
+	binary := execres.LookupEnv(command, claudeDiscoveryEnv(providerConfig))
 	if binary == "" {
 		return nil, fmt.Errorf("Claude model discovery: executable %q was not found", command)
 	}

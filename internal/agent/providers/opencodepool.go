@@ -213,9 +213,6 @@ func NewOpenCodePool(homeDir, command string, args []string) *OpenCodePool {
 		return probeOpenCodeBinaryVersion(ctx, pool.command, pool.args, pool.env)
 	}
 	pool.startupTimeout = OpenCodeServerStartupTimeout
-	if resolved := execres.Find(context.Background(), pool.command); resolved != "" {
-		pool.command = resolved
-	}
 	return pool
 }
 
@@ -413,7 +410,11 @@ func (p *OpenCodePool) startServer(ctx context.Context) (*OpenCodeServer, error)
 
 	// Do not pass startCtx to startProcess: startCtx is cancelled by defer as soon as startServer
 	// returns, which would immediately SIGKILL the newly started long-lived opencode serve process.
-	process, err := p.startProcess(context.Background(), p.command, args, p.homeDir, env)
+	command := p.command
+	if resolved := execres.LookupEnv(command, env); resolved != "" {
+		command = resolved
+	}
+	process, err := p.startProcess(context.Background(), command, args, p.homeDir, env)
 	if err != nil {
 		return nil, fmt.Errorf("opencode serve: %w", err)
 	}

@@ -256,7 +256,7 @@ type Server struct {
 	piCommand                  string
 	piSessionDir               string
 	accountUsageMu             sync.Mutex
-	accountUsageLastSuccessful map[string]providers.AccountUsage
+	accountUsageLastSuccessful map[string]providerUsageObservation
 
 	mu                sync.Mutex
 	agents            map[string]*managedPi
@@ -465,7 +465,7 @@ type Server struct {
 	// cachedPiModelsCwd records which directory the cached model list was probed in: a different
 	// project can expose different models, so the cache must not outlive its context.
 	cachedPiModelsCwd    string
-	cachedPiLaunch       []string
+	cachedPiLaunch       string
 	cachedPiCommands     []pi.SlashCommand
 	providerAvailability providerAvailabilityState
 	// providerCatalogMu guards providerCatalogValue, which is the provider snapshot served to
@@ -606,7 +606,7 @@ func New(opts Options) (*Server, error) {
 		diffEngine:                 gitdiff.New(),
 		skillsQueue:                newSerialQueue(),
 		startProviderSession:       providers.StartProviderSession,
-		accountUsageLastSuccessful: make(map[string]providers.AccountUsage),
+		accountUsageLastSuccessful: make(map[string]providerUsageObservation),
 	}
 	srv.update = NewUpdateCore(ver, srv.updateExecutablePath)
 	// BYSPACE_HOSTNAMES / BYSPACE_ALLOWED_HOSTS accept a comma-separated allow-list, and

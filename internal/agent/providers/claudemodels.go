@@ -1,7 +1,6 @@
 package providers
 
 import (
-	"context"
 	"encoding/json"
 	"net/url"
 	"os"
@@ -174,7 +173,7 @@ func ClaudeCatalogSettings(cfg map[string]any) ClaudePicker {
 // `modelPicker.options`, `model` and the `ANTHROPIC_*_MODEL` env keys. The daemon shipped only the
 // Anthropic manifest, so those users saw no model they could actually run.
 func ClaudeModelsWithSettings(cfg map[string]any) []sdk.CatalogModel {
-	return ClaudeModelsWithSettingsVersion(cfg, ProbeClaudeCodeVersion(context.Background(), cfg), map[string]struct{}{})
+	return ClaudeModelsWithSettingsVersion(cfg, "", map[string]struct{}{})
 }
 
 func ClaudeModelsWithSettingsVersion(cfg map[string]any, version string, discovered map[string]struct{}) []sdk.CatalogModel {

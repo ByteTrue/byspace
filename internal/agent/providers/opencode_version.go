@@ -3,6 +3,7 @@ package providers
 import (
 	"context"
 	"fmt"
+	"github.com/ByteTrue/byspace/internal/execres"
 	"github.com/ByteTrue/byspace/internal/proc"
 	"regexp"
 	"strconv"
@@ -43,8 +44,12 @@ func probeOpenCodeBinaryVersion(ctx context.Context, command string, args []stri
 	probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	argv := append(append([]string{}, args...), "--version")
+	resolvedEnv := execres.AppendStandardDirs(openCodeLaunchEnvironment(env))
+	if resolved := execres.LookupEnv(command, resolvedEnv); resolved != "" {
+		command = resolved
+	}
 	cmd := proc.CommandContext(probeCtx, command, argv...)
-	cmd.Env = openCodeLaunchEnvironment(env)
+	cmd.Env = resolvedEnv
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		return 1, fmt.Errorf("opencode --version: %w: %s", err, strings.TrimSpace(string(output)))

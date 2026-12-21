@@ -93,7 +93,7 @@ func (s *Server) buildProviderCatalogFor(ctx context.Context, cfg map[string]any
 	piSpec := providers.ResolveProviderSpecWithConfig("pi", piConfig)
 	nativePi := piSpec.Protocol == "pi-rpc"
 	var piModels []pi.CatalogModel
-	if nativePi && (!selective || wanted["pi"]) {
+	if nativePi && piConfig["enabled"] != false && (!selective || wanted["pi"]) {
 		piModels = s.probePiModelsInCwd(ctx, cwd)
 	}
 	discover := func(providerID string) providers.ProviderCatalog {
@@ -159,7 +159,7 @@ func (s *Server) probeOpenCodeCatalog(ctx context.Context, cwd string) providers
 }
 
 func (s *Server) probeOpenCodeCatalogFor(ctx context.Context, providerID string, config map[string]any, cwd string) providers.ProviderCatalog {
-	_, command, argv := providers.ResolveProviderLaunch(providers.LaunchConfig{Provider: providerID, ProviderConfig: config})
+	_, command, argv := providers.ProviderCommandForLaunch(providers.LaunchConfig{Provider: providerID, ProviderConfig: config, Env: s.agentEnv(store.AgentRecord{Provider: providerID})})
 	return providers.ProbeOpenCodeCatalog(ctx, s.homeDir, command, argv[min(1, len(argv)):], cwd, s.agentEnv(store.AgentRecord{Provider: providerID}))
 }
 
