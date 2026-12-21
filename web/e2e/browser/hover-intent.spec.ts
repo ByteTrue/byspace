@@ -51,9 +51,11 @@ test("sidebar labels wait for a deliberate hover on each icon", async ({ page })
   // Cross the gap inside Radix's default 300ms skip window, then move within the new icon.
   await page.mouse.move(500, 12);
   await page.clock.runFor(50);
+  // The first move clears the previous tooltip's pointer grace area; the second arms the delay.
+  await settings.hover({ position: { x: 6, y: 8 } });
   await expectHoverDelay(page, settings);
   expect.soft(await tooltip.filter({ hasText: "Settings" }).count()).toBe(0);
-  await page.clock.runFor(HOVER_OPEN_DELAY_MS + 50);
+  await page.clock.runFor(1);
   await expect(tooltip.filter({ hasText: "Settings" })).toBeVisible();
 });
 
