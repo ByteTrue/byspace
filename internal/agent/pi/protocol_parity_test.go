@@ -80,14 +80,3 @@ func TestPiToolImagesAreMaterializedNotPersistedAsBase64(t *testing.T) {
 		t.Fatalf("sanitized content = %#v", content[1])
 	}
 }
-
-func TestPiNegotiatedImageCapability(t *testing.T) {
-	s := &Session{modelInput: []string{"text"}}
-	if s.Capabilities().SupportsImages {
-		t.Fatal("text-only model advertised image support")
-	}
-	s.modelInput = []string{"text", "image"}
-	if !s.Capabilities().SupportsImages {
-		t.Fatal("image-capable model rejected images")
-	}
-}

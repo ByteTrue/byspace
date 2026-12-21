@@ -53,8 +53,19 @@ type MuseSession struct {
 	nativeRevisions     map[string]float64
 	nativeTimelineSeq   map[string]int
 	viewCursor          string
-	recoveringHistory   bool
-	lastViewActivity    time.Time
+	notificationMu      sync.Mutex
+	viewRecovering      bool
+	bufferedView        []museNotification
+	seenViewCursors     map[museViewCursor]bool
+	viewCursorOrder     []museViewCursor
+	viewCursorEvicted   bool
+	recoveryTimer       *time.Timer
+	recoveryCancel      context.CancelFunc
+	recoverySilence     time.Duration
+	recoveryGeneration  uint64
+	recoveryDone        chan struct{}
+	recoveryRetryCursor string
+	recoveryGaps        []string
 	childSessions       map[string]sdk.SubagentDescriptor
 	childTimelines      map[string][]sdk.TimelineEntry
 }
@@ -179,6 +190,10 @@ func StartMuseSession(cfg LaunchConfig, command string, args []string) (*MuseSes
 		_ = conn.Close()
 		return nil, errors.New("Muse session/start returned no sessionId")
 	}
+	if response.ViewCursor == "" {
+		_ = conn.Close()
+		return nil, errors.New("Muse session returned no viewCursor; reopen the session")
+	}
 	model := response.Session.ModelID
 	if model == "" {
 		model = cfg.Model
@@ -202,6 +217,26 @@ func StartMuseSession(cfg LaunchConfig, command string, args []string) (*MuseSes
 	}
 	session = &MuseSession{conn: conn, id: id, model: model, modelProvider: response.Session.ProviderID, modeID: museApprovalMode(cfg.ModeID), systemPrompt: cfg.SystemPrompt, thinking: cfg.ThinkingOptionID, status: "idle", finish: closedSignal(), subs: map[int]func(map[string]any){}, pendingPermissions: map[string]map[string]any{}, pendingQuestions: map[string]map[string]any{}, viewCursor: response.ViewCursor}
 	s := session
+	for _, pending := range response.PendingRequests {
+		kind := museString(pending["kind"])
+		if kind != "approval" && kind != "userInput" {
+			continue
+		}
+		raw, pendingErr := conn.Request(ctx, "approval/listPending", map[string]any{"sessionId": id})
+		var snapshot struct {
+			Approvals  []map[string]any `json:"approvals"`
+			UserInputs []map[string]any `json:"userInputs"`
+		}
+		if pendingErr == nil {
+			pendingErr = json.Unmarshal(raw, &snapshot)
+		}
+		if pendingErr != nil {
+			_ = conn.Close()
+			return nil, fmt.Errorf("restore Muse pending requests: %w", pendingErr)
+		}
+		response.PendingRequests = append(snapshot.Approvals, snapshot.UserInputs...)
+		break
+	}
 	for _, pending := range response.PendingRequests {
 		if id := museString(pending["approvalId"]); id != "" {
 			if museApprovalStageResolved(pending) {
@@ -234,6 +269,8 @@ func StartMuseSession(cfg LaunchConfig, command string, args []string) (*MuseSes
 		s.seq++
 		s.timeline = append(s.timeline, sdk.TimelineEntry{Seq: s.seq, SeqEnd: s.seq, Timestamp: museString(item["timestamp"]), Item: sdk.TimelineItem{Type: typ, Text: text, MessageID: museString(item["itemId"])}})
 	}
+	// Repair the notification suffix before publishing the session, even for a new session.
+	s.recoverMuseView(ctx, "")
 	// Replay notifications received while resume/read was in flight after the inline snapshot.
 	startupMu.Lock()
 	for _, notification := range startupNotifications {
@@ -242,85 +279,9 @@ func StartMuseSession(cfg LaunchConfig, command string, args []string) (*MuseSes
 	startupNotifications = nil
 	startupReady = true
 	startupMu.Unlock()
-	if cfg.SessionHandle != "" {
-		go s.recoverMuseHistory(context.Background())
-		go s.recoverMuseHistoryAfterSilence()
-	}
-
 	conn.OnExit(s.handleProcessExit)
 	return s, nil
 }
-func (s *MuseSession) recoverMuseHistoryAfterSilence() {
-	timer := time.NewTimer(900 * time.Millisecond)
-	defer timer.Stop()
-	<-timer.C
-	s.mu.Lock()
-	silent := time.Since(s.lastViewActivity) >= 850*time.Millisecond && !s.closed
-	s.mu.Unlock()
-	if silent {
-		s.recoverMuseHistory(context.Background())
-	}
-}
-
-func (s *MuseSession) recoverMuseHistory(ctx context.Context) {
-	s.mu.Lock()
-	if s.closed || s.recoveringHistory {
-		s.mu.Unlock()
-		return
-	}
-	s.recoveringHistory = true
-	cursor := s.viewCursor
-	s.mu.Unlock()
-	defer func() { s.mu.Lock(); s.recoveringHistory = false; s.mu.Unlock() }()
-	for page := 0; page < 100; page++ {
-		pageCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		raw, err := s.conn.Request(pageCtx, "session/read", map[string]any{"sessionId": s.id, "cursor": cursor, "limit": 200})
-		cancel()
-		if err != nil {
-			return
-		}
-		var response struct {
-			Items      []map[string]any `json:"items"`
-			NextCursor string           `json:"nextCursor"`
-			ViewCursor string           `json:"viewCursor"`
-			HasMore    bool             `json:"hasMore"`
-			History    struct {
-				Items      []map[string]any `json:"items"`
-				NextCursor string           `json:"nextCursor"`
-				HasMore    bool             `json:"hasMore"`
-			} `json:"history"`
-		}
-		if json.Unmarshal(raw, &response) != nil {
-			return
-		}
-		items := response.Items
-		next := response.NextCursor
-		more := response.HasMore
-		if len(items) == 0 {
-			items = response.History.Items
-		}
-		if next == "" {
-			next = response.History.NextCursor
-		}
-		more = more || response.History.HasMore || next != ""
-		for _, item := range items {
-			s.applyMuseItem(item)
-		}
-		if response.ViewCursor != "" {
-			s.mu.Lock()
-			s.viewCursor = response.ViewCursor
-			s.mu.Unlock()
-		}
-		if next == "" || next == cursor || !more {
-			return
-		}
-		cursor = next
-		s.mu.Lock()
-		s.viewCursor = cursor
-		s.mu.Unlock()
-	}
-}
-
 func museSessionConfig(cfg LaunchConfig) map[string]any {
 	// MSP SessionConfig currently admits mcpServers only. System instructions have no native
 	// system-role channel; they are carried as text input on each turn below. Provider options are
@@ -329,6 +290,14 @@ func museSessionConfig(cfg LaunchConfig) map[string]any {
 }
 
 func (s *MuseSession) handleProcessExit(processErr error) {
+	s.notificationMu.Lock()
+	defer s.notificationMu.Unlock()
+	s.stopMuseRecovery()
+	s.failMuseRuntime(processErr)
+}
+
+// Caller serializes this with notification projection.
+func (s *MuseSession) failMuseRuntime(processErr error) {
 	s.mu.Lock()
 	if s.closed || s.status == "closed" {
 		s.mu.Unlock()
@@ -357,21 +326,12 @@ func (s *MuseSession) handleProcessExit(processErr error) {
 	}
 }
 
-func (s *MuseSession) handleNotification(method string, raw any) {
+func (s *MuseSession) processMuseNotification(method string, raw any) {
 	params, _ := raw.(map[string]any)
 	if sid, _ := params["sessionId"].(string); sid != "" && sid != s.id {
 		return
 	}
 	if strings.HasPrefix(method, "view/") {
-		s.mu.Lock()
-		s.lastViewActivity = time.Now()
-		if cursor := museString(params["cursor"]); cursor != "" {
-			s.viewCursor = cursor
-		}
-		s.mu.Unlock()
-		if method == "view/gap" {
-			go s.recoverMuseHistory(context.Background())
-		}
 		return
 	}
 	if method == "turn/started" {
@@ -410,7 +370,9 @@ func (s *MuseSession) handleNotification(method string, raw any) {
 	}
 	if method == "userInput/settled" {
 		id, _ := params["userInputId"].(string)
-		s.resolveMusePermission(id, true)
+		if s.museSettlementMatchesTurn(params, true) {
+			s.resolveMusePermission(id, true)
+		}
 		return
 	}
 	if method == "approval/requested" || method == "approval/updated" {
@@ -433,7 +395,9 @@ func (s *MuseSession) handleNotification(method string, raw any) {
 	}
 	if method == "approval/resolved" {
 		id, _ := params["approvalId"].(string)
-		s.resolveMusePermission(id, false)
+		if s.museSettlementMatchesTurn(params, false) {
+			s.resolveMusePermission(id, false)
+		}
 		return
 	}
 	if method == "subagent/updated" || method == "session/childUpdated" {
@@ -546,6 +510,9 @@ func (s *MuseSession) handleNotification(method string, raw any) {
 	if method == "item/delta" {
 		itemID, _ := params["itemId"].(string)
 		field, _ := params["field"].(string)
+		if field == "" {
+			field = "text"
+		}
 		delta, _ := params["delta"].(string)
 		index, hasIndex := museNumber(params["index"])
 		s.mu.Lock()
@@ -591,16 +558,20 @@ func (s *MuseSession) finishMuseTurn(turnID, method string, params map[string]an
 		return
 	}
 	errText, _ := params["error"].(string)
+	if detail, ok := params["error"].(map[string]any); ok {
+		errText = museString(detail["message"])
+	}
 	var outcome error
 	event := map[string]any{"type": "agent_end", "turnId": turnID, "turnToken": commandID}
-	if method == "turn/failed" {
+	terminal := museString(params["terminal"])
+	if method == "turn/failed" || terminal == "failed" || params["error"] != nil {
 		if errText == "" {
 			errText = "Muse turn failed"
 		}
 		outcome = errors.New(errText)
 		event = map[string]any{"type": "byspace_turn_failed", "turnId": turnID, "turnToken": commandID, "error": errText}
 	}
-	if method == "turn/cancelled" || method == "turn/canceled" {
+	if method == "turn/cancelled" || method == "turn/canceled" || terminal == "cancelled" || terminal == "canceled" {
 		event = map[string]any{"type": "byspace_turn_canceled", "turnId": turnID, "turnToken": commandID, "reason": "Interrupted"}
 	}
 	s.turnErr = outcome
@@ -913,8 +884,13 @@ func (s *MuseSession) compact(ctx context.Context, _ string) error {
 	return err
 }
 func (s *MuseSession) sendTurn(ctx context.Context, message string, images []sdk.ImageContent, delivery string) error {
+	defer func() {
+		s.notificationMu.Lock()
+		s.armMuseRecovery()
+		s.notificationMu.Unlock()
+	}()
 	s.mu.Lock()
-	if s.closed {
+	if s.closed || s.status == "closed" {
 		s.mu.Unlock()
 		return errors.New("Muse session is closed")
 	}
@@ -1020,6 +996,11 @@ func (s *MuseSession) Steer(ctx context.Context, message string, images []sdk.Im
 	return s.sendTurn(ctx, message, images, "steer")
 }
 func (s *MuseSession) Abort(ctx context.Context) error {
+	defer func() {
+		s.notificationMu.Lock()
+		s.armMuseRecovery()
+		s.notificationMu.Unlock()
+	}()
 	s.mu.Lock()
 	turnID := s.activeTurnID
 	if s.status != "running" {
@@ -1205,6 +1186,18 @@ func (s *MuseSession) RespondToPermission(id string, resp map[string]any) error 
 		s.resolveMusePermission(id, false)
 	}
 	return err
+}
+
+func (s *MuseSession) museSettlementMatchesTurn(params map[string]any, question bool) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	pending := s.pendingPermissions[museString(params["approvalId"])]
+	if question {
+		pending = s.pendingQuestions[museString(params["userInputId"])]
+	}
+	turn := museString(params["turnId"])
+	owner := museString(pending["turnId"])
+	return turn == "" || owner == "" || turn == owner
 }
 
 func (s *MuseSession) resolveMusePermission(id string, question bool) {
@@ -1613,12 +1606,16 @@ func (s *MuseSession) AppendTimelineItem(item sdk.TimelineItem) sdk.TimelineEntr
 	return e
 }
 func (s *MuseSession) Close() error {
+	s.notificationMu.Lock()
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
+		s.notificationMu.Unlock()
 		return nil
 	}
 	s.closed = true
+	s.stopMuseRecovery()
+	done := s.recoveryDone
 	if s.status == "running" {
 		s.status = "closed"
 		s.turnErr = errors.New("Muse session closed")
@@ -1629,8 +1626,13 @@ func (s *MuseSession) Close() error {
 		s.status = "closed"
 	}
 	s.mu.Unlock()
+	s.notificationMu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer cancel()
 	_, _ = s.conn.Request(ctx, "session/close", map[string]any{"sessionId": s.id})
-	return s.conn.Close()
+	err := s.conn.Close()
+	if done != nil {
+		<-done
+	}
+	return err
 }

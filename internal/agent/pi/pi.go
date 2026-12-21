@@ -182,6 +182,7 @@ type Session struct {
 	pendingPromptID      string
 	promptSawAgent       bool
 	modelInput           []string
+	promptImages         sdk.PromptImages
 	activeCompactionID   int
 	homeDir              string
 	timeline             []TimelineEntry
@@ -700,6 +701,7 @@ func (s *Session) handleRawEvent(ev map[string]any) {
 		}
 
 	case "process_exit":
+		_ = s.promptImages.Close()
 		errMsg, _ := ev["error"].(string)
 		s.status = "closed"
 		s.lastError = errMsg
@@ -1019,13 +1021,7 @@ func (s *Session) SetNextOptimisticMessageID(id string) {
 
 // Prompt sends a user prompt to Pi and appends the user_message to the timeline.
 func (s *Session) Prompt(ctx context.Context, message string, images []ImageContent) error {
-	if len(images) > 0 {
-		known, supported := s.imageInputSupport()
-		// Nil capabilities mean startup has not negotiated input kinds yet; let Pi decide then.
-		if known && !supported {
-			return errors.New("the selected Pi model does not support image input")
-		}
-	}
+	message, images = s.promptImages.Prepare(message, images, s.supportsImages())
 	// Held until the prompt's row is delivered, so its seq reaches subscribers in order with the
 	// frames around it. What is still merging goes out first: it arrived before the prompt.
 	s.emitMu.Lock()
@@ -1094,24 +1090,7 @@ func (s *Session) Prompt(ctx context.Context, message string, images []ImageCont
 		"message": message,
 	}
 	if len(images) > 0 {
-		blocks := make([]map[string]any, 0, len(images))
-		for _, img := range images {
-			if img.Data == "" {
-				continue
-			}
-			mimeType := img.MimeType
-			if mimeType == "" {
-				mimeType = "image/png"
-			}
-			blocks = append(blocks, map[string]any{
-				"type":     "image",
-				"data":     img.Data,
-				"mimeType": mimeType,
-			})
-		}
-		if len(blocks) > 0 {
-			cmd["images"] = blocks
-		}
+		cmd["images"] = images
 	}
 	go func() {
 		rctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
@@ -1165,8 +1144,9 @@ func (s *Session) handlePromptRequestError(requestID, turnID string, err error) 
 
 func (s *Session) Capabilities() sdk.AgentCapabilities {
 	caps := sdk.DefaultAgentCapabilities()
-	caps.SupportsImages = s.supportsImages()
-	caps.SupportsAttachments = caps.SupportsImages
+	// These describe accepted composer input, not the model's native content blocks.
+	caps.SupportsImages = true
+	caps.SupportsAttachments = true
 	caps.SupportsHistoryImport = true
 	caps.SupportsNativeSubagents = true
 	return caps
@@ -1235,6 +1215,7 @@ func (s *Session) Compact(ctx context.Context, instructions string) error {
 
 // Steer sends a steering message during an active turn.
 func (s *Session) Steer(ctx context.Context, message string, images []ImageContent) error {
+	message, images = s.promptImages.Prepare(message, images, s.supportsImages())
 	cmd := map[string]any{
 		"type":    "steer",
 		"message": message,
@@ -1331,11 +1312,12 @@ func (s *Session) GetState(ctx context.Context) (*SessionState, error) {
 	if err := json.Unmarshal(raw, &st); err != nil {
 		return nil, err
 	}
+	s.mu.Lock()
+	s.modelInput = nil
 	if st.Model != nil {
-		s.mu.Lock()
 		s.modelInput = cloneModelInput(st.Model.Input)
-		s.mu.Unlock()
 	}
+	s.mu.Unlock()
 	return &st, nil
 }
 
@@ -1708,7 +1690,7 @@ func (s *Session) Close() error {
 	if cleanup != nil {
 		cleanup()
 	}
-	return err
+	return errors.Join(err, s.promptImages.Close())
 }
 
 // readyTimeout bounds how long StartSession waits for pi's startup sequence. A cold start with

@@ -51,6 +51,8 @@ type OMPManagedSession struct {
 	usage                   *sdk.AgentUsage
 	featureValues           map[string]any
 	model                   string
+	modelInput              []string
+	promptImages            sdk.PromptImages
 	thinking                string
 	activeCompactionIdx     int
 	compactionActive        bool
@@ -155,6 +157,7 @@ func StartOMPSession(cfg LaunchConfig, command string, args []string) (*OMPManag
 }
 
 func (s *OMPManagedSession) handleOMPProcessExit(processErr error) {
+	_ = s.promptImages.Close()
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
@@ -451,6 +454,7 @@ func (s *OMPManagedSession) Prompt(ctx context.Context, message string, images [
 	if handled, commandErr := s.handleSlashCommand(ctx, message); handled {
 		return commandErr
 	}
+	message, images = s.promptImages.Prepare(message, images, s.supportsImageInput())
 	s.mu.Lock()
 	s.turnCounter++
 	s.turnID = fmt.Sprintf("turn_%d", s.turnCounter)
@@ -469,11 +473,11 @@ func (s *OMPManagedSession) Prompt(ctx context.Context, message string, images [
 	for _, fn := range callbacks {
 		fn(ompTimelineEvent(userEntry))
 	}
-	wireImages := make([]map[string]any, 0, len(images))
-	for _, image := range images {
-		wireImages = append(wireImages, map[string]any{"type": "image", "data": image.Data, "mimeType": image.MimeType})
+	command := map[string]any{"type": "prompt", "message": message}
+	if len(images) > 0 {
+		command["images"] = images
 	}
-	result, err := s.transport.Request(ctx, map[string]any{"type": "prompt", "message": message, "images": wireImages})
+	result, err := s.transport.Request(ctx, command)
 	if err != nil {
 		s.mu.Lock()
 		if s.turnID == turnID && s.status == "running" {
@@ -528,12 +532,35 @@ func (s *OMPManagedSession) handlePromptResultLocked(event map[string]any) {
 	}
 }
 func (s *OMPManagedSession) Steer(ctx context.Context, message string, images []sdk.ImageContent) error {
-	wireImages := make([]map[string]any, 0, len(images))
-	for _, image := range images {
-		wireImages = append(wireImages, map[string]any{"type": "image", "data": image.Data, "mimeType": image.MimeType})
+	message, images = s.promptImages.Prepare(message, images, s.supportsImageInput())
+	command := map[string]any{"type": "steer", "message": message}
+	if len(images) > 0 {
+		command["images"] = images
 	}
-	_, err := s.transport.Request(ctx, map[string]any{"type": "steer", "message": message, "images": wireImages})
+	_, err := s.transport.Request(ctx, command)
 	return err
+}
+
+func (s *OMPManagedSession) supportsImageInput() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, input := range s.modelInput {
+		if input == "image" {
+			return true
+		}
+	}
+	return false
+}
+
+func ompModelInput(model map[string]any) []string {
+	input, _ := model["input"].([]any)
+	kinds := make([]string, 0, len(input))
+	for _, value := range input {
+		if kind, ok := value.(string); ok {
+			kinds = append(kinds, kind)
+		}
+	}
+	return kinds
 }
 
 func (s *OMPManagedSession) Abort(ctx context.Context) error {
@@ -670,7 +697,9 @@ func (s *OMPManagedSession) LoadNativeHistory(ctx context.Context) error {
 		return stateErr
 	}
 	s.mu.Lock()
+	s.modelInput = nil
 	if nativeModel, ok := state["model"].(map[string]any); ok {
+		s.modelInput = ompModelInput(nativeModel)
 		if id := stringValue(nativeModel["id"]); id != "" {
 			s.model = id
 		}
@@ -726,7 +755,9 @@ func (s *OMPManagedSession) GetState(ctx context.Context) (*sdk.SessionState, er
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	provider, modelID, modelName := s.providerID, s.model, s.model
+	s.modelInput = nil
 	if nativeModel, ok := state["model"].(map[string]any); ok {
+		s.modelInput = ompModelInput(nativeModel)
 		if value := stringValue(nativeModel["provider"]); value != "" {
 			provider = value
 		}
@@ -746,7 +777,7 @@ func (s *OMPManagedSession) GetState(ctx context.Context) (*sdk.SessionState, er
 	}
 	streaming, _ := state["isStreaming"].(bool)
 	return &sdk.SessionState{
-		SessionID: stringValue(state["sessionId"]), Model: &sdk.Model{Provider: provider, ID: modelID, Name: modelName},
+		SessionID: stringValue(state["sessionId"]), Model: &sdk.Model{Provider: provider, ID: modelID, Name: modelName, Input: append([]string(nil), s.modelInput...)},
 		ThinkingLevel: thinking, IsStreaming: streaming || s.status == "running",
 		IsCompacting: ompBool(state["isCompacting"]), SessionName: stringValue(state["sessionName"]),
 		MessageCount: ompInt(state["messageCount"]), PendingMessageCount: ompInt(state["queuedMessageCount"]),
@@ -767,8 +798,9 @@ func (s *OMPManagedSession) SetModel(ctx context.Context, provider, modelID stri
 	}
 	s.mu.Lock()
 	s.model = provider + "/" + model
+	s.modelInput = ompModelInput(result)
 	s.mu.Unlock()
-	return &sdk.Model{Provider: provider, ID: model, Name: name}, nil
+	return &sdk.Model{Provider: provider, ID: model, Name: name, Input: ompModelInput(result)}, nil
 }
 func (s *OMPManagedSession) SetThinkingLevel(ctx context.Context, level string) error {
 	_, err := s.transport.Request(ctx, map[string]any{"type": "set_thinking_level", "level": level})
@@ -1260,7 +1292,7 @@ func (s *OMPManagedSession) Close() error {
 	s.frames.Stop()
 	s.mu.Unlock()
 	s.hostTools.close()
-	return s.transport.Close()
+	return errors.Join(s.transport.Close(), s.promptImages.Close())
 }
 
 func (s *OMPManagedSession) appendVisibleItemLocked(item sdk.TimelineItem) map[string]any {
@@ -1409,6 +1441,7 @@ func (s *OMPManagedSession) handleEvent(event map[string]any) {
 	case "model_changed":
 		modelID := stringValue(event["modelId"])
 		model, _ := event["model"].(map[string]any)
+		s.modelInput = ompModelInput(model)
 		if modelID == "" && model != nil {
 			modelID = stringValue(model["id"])
 			if provider := stringValue(model["provider"]); provider != "" && modelID != "" {
