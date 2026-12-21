@@ -209,7 +209,7 @@ func GetProviderSpec(providerID string) ProviderSpec {
 	if id == "muse" {
 		return MuseProviderSpec()
 	}
-	if isAgy(id) {
+	if isAntigravity(id) {
 		return agyProviderSpec(id)
 	}
 	return ProviderSpec{

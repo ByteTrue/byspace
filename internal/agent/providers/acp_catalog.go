@@ -117,7 +117,7 @@ func FetchACPProviderCatalog(ctx context.Context, providerID string, providerCon
 			catalog.Error = "Cursor model catalog returned no models. Check that the Cursor CLI is installed and signed in."
 		}
 	}
-	if isAgy(providerID) {
+	if isAntigravity(providerID) {
 		catalog.Modes = agyModes(catalog.Modes)
 	}
 	catalog.Features = acpFeaturesForProvider(providerID, originalOptions)
@@ -171,7 +171,7 @@ func mapCursorACPModels(entries []any, defaultModelID string) []sdk.CatalogModel
 
 func acpFeaturesForProvider(providerID string, options []any) []FeatureDefinition {
 	features := []FeatureDefinition{}
-	if providerID != "copilot" && providerID != "cursor" && providerID != "hermes" && !isAgy(providerID) {
+	if providerID != "copilot" && providerID != "cursor" && providerID != "hermes" && !isAntigravity(providerID) {
 		features = append(features, FeatureDefinition{
 			ID: acpAutoAcceptFeatureID, Label: "Auto Accept",
 			Description: "Automatically approves ACP permission prompts.", Kind: "toggle", DefaultValue: false,

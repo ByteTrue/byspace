@@ -251,6 +251,9 @@ func TestAgyOptInDefinition(t *testing.T) {
 			}
 		}
 		spec := GetProviderSpec(provider)
+		if spec.Features == nil {
+			t.Fatal("opt-in features must encode as an empty array, not null")
+		}
 		if spec.Binary != "agy" || !reflect.DeepEqual(spec.DefaultArgs, []string{"acp"}) || spec.DefaultModeID != "default" {
 			t.Fatalf("opt-in launch = %+v", spec)
 		}

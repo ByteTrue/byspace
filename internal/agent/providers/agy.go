@@ -17,8 +17,6 @@ import (
 	"github.com/ByteTrue/byspace/internal/proc"
 )
 
-func isAgy(provider string) bool { return provider == "agy" || provider == "antigravity" }
-
 var agyVersionPattern = regexp.MustCompile(`\b(\d+)\.(\d+)\.(\d+)(?:[-+][\w.-]+)?`)
 var agyVersions = struct {
 	sync.Mutex
@@ -135,34 +133,8 @@ func agySessionMetadata(initialized map[string]any, prompt string) map[string]an
 	return map[string]any{"antigravity": map[string]any{"systemPrompt": map[string]any{"append": prompt}}}
 }
 
-var agyTrailingExecutorError = regexp.MustCompile(`\n⚠ ((?:agent executor error|failed to construct executor): [^\r\n]+)\n$`)
-var agyStandaloneExecutorError = regexp.MustCompile(`^(?:⚠\x{FE0F}?\s*)?((?:agent executor error|failed to construct executor): [^\r\n]+)\n?$`)
-
-func (s *ACPSession) agyTurnError(turnID string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for i := len(s.timeline) - 1; i >= 0; i-- {
-		entry := s.timeline[i]
-		if entry.TurnID != turnID {
-			continue
-		}
-		if entry.Item.Type != "assistant_message" {
-			continue
-		}
-		match := agyTrailingExecutorError.FindStringSubmatch(entry.Item.Text)
-		if match == nil {
-			match = agyStandaloneExecutorError.FindStringSubmatch(entry.Item.Text)
-		}
-		if match != nil {
-			return fmt.Errorf("%s", match[1])
-		}
-		return nil
-	}
-	return nil
-}
-
 func agyProviderSpec(id string) ProviderSpec {
-	return ProviderSpec{ID: id, Label: "Antigravity", Description: "Antigravity CLI on your host", Binary: "agy", DefaultArgs: []string{"acp"}, Protocol: "acp", CatalogRefresh: CatalogRefreshOnDemand, DefaultModeID: "default", Modes: agyModes([]ModeDefinition{{ID: "default", Label: "Default"}}), Models: []sdk.CatalogModel{}}
+	return ProviderSpec{ID: id, Label: "Antigravity", Description: "Antigravity CLI on your host", Binary: "agy", DefaultArgs: []string{"acp"}, Protocol: "acp", CatalogRefresh: CatalogRefreshOnDemand, DefaultModeID: "default", Modes: agyModes([]ModeDefinition{{ID: "default", Label: "Default"}}), Features: []FeatureDefinition{}, Models: []sdk.CatalogModel{}}
 }
 
 // Auto is attended but can write outside the workspace. Its permission tier must not be

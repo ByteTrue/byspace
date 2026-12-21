@@ -6,15 +6,12 @@ import (
 	"testing"
 
 	"github.com/ByteTrue/byspace/internal/agent/providers"
+	"github.com/ByteTrue/byspace/internal/agent/sdk"
+	"github.com/ByteTrue/byspace/internal/store"
 )
 
 func agySemanticsServer(t *testing.T, provider, scenario string) *Server {
 	t.Helper()
-	// Keep any built-in availability checks on the interpreter, never a real provider.
-	for _, key := range []string{"CLAUDE_COMMAND", "CODEX_COMMAND", "OPENCODE_COMMAND", "PI_COMMAND"} {
-		t.Setenv(key, "node")
-	}
-	srv := newAgentCreateTestServer(t)
 	script, err := filepath.Abs("../agent/providers/testdata/agy-semantics.cjs")
 	if err != nil {
 		t.Fatal(err)
@@ -24,8 +21,11 @@ func agySemanticsServer(t *testing.T, provider, scenario string) *Server {
 		configured[id] = map[string]any{"enabled": false}
 	}
 	configured[provider] = map[string]any{"extends": "acp", "command": []any{"node", script, scenario, "acp"}}
-	srv.store.SaveDaemonConfig(map[string]any{"providers": configured})
-	return srv
+	home := t.TempDir()
+	if _, err := store.New(home).SaveDaemonConfigChecked(map[string]any{"providers": configured}); err != nil {
+		t.Fatal(err)
+	}
+	return newAgentCreateTestServerAt(t, home)
 }
 
 func TestAgyDaemonCatalogAndModeControls(t *testing.T) {
@@ -61,6 +61,42 @@ func TestAgyDaemonCatalogAndModeControls(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestAgyBrowserFixtureUsesNativeDefaultMode(t *testing.T) {
+	script, err := filepath.Abs("../../web/e2e/fixtures/antigravity-controls.mjs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := t.TempDir()
+	if _, err := store.New(home).SaveDaemonConfigChecked(map[string]any{"providers": map[string]any{
+		"agy": map[string]any{"extends": "acp", "command": []any{"node", script, "ok", "acp"}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	srv := newAgentCreateTestServerAt(t, home)
+	cwd := t.TempDir()
+	catalog := srv.buildProviderCatalogFor(t.Context(), srv.store.LoadDaemonConfig(), cwd, []string{"agy"})
+	var entry map[string]any
+	for _, candidate := range catalog.entries {
+		if candidate["provider"] == "agy" {
+			entry = candidate
+			break
+		}
+	}
+	if entry == nil || entry["status"] != "ready" {
+		t.Fatalf("browser fixture catalog = %+v", entry)
+	}
+	models := entry["models"].([]sdk.CatalogModel)
+	if len(models) != 6 || models[0].ID != "gemini-4-neon" {
+		t.Fatalf("browser fixture models = %+v", models)
+	}
+	rec := createTestAgent(t, srv, map[string]any{"requestId": "create", "config": map[string]any{
+		"provider": "agy", "cwd": cwd, "modeId": "default", "model": "gemini-4-neon",
+	}})
+	if rec.Config.ModeID == nil || *rec.Config.ModeID != "default" {
+		t.Fatalf("browser fixture mode = %+v", rec.Config)
 	}
 }
 

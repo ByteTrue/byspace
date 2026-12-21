@@ -21,7 +21,7 @@ func BuildProviderDiagnostic(ctx context.Context, providerID, piCommandOverride 
 	if id == "" {
 		id = "pi"
 	}
-	if isAgy(id) {
+	if isAntigravity(id) {
 		return agyDiagnostic(ctx, id, cfg)
 	}
 	spec := ResolveProviderSpecWithConfig(id, cfg)

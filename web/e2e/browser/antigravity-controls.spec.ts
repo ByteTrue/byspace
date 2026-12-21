@@ -19,6 +19,7 @@ import {
 import { getServerId } from "../support/helpers/server-id";
 import { daemonWsRoutePattern } from "../support/helpers/daemon-port";
 import { clickNewChat, gotoWorkspace } from "../support/helpers/launcher";
+import { choosePermissionAction, waitForPermissionPrompt } from "../support/helpers/permissions";
 import { seedWorkspace } from "../support/helpers/seed-connection";
 import {
   submitDraftAgent,
@@ -48,8 +49,13 @@ test.afterEach(async () => {
 });
 
 async function addAntigravity(page: Page, failure = ""): Promise<void> {
-  const command = [process.execPath, path.resolve("e2e/fixtures/antigravity-controls.mjs")];
-  if (failure) command.push(failure);
+  const command = [
+    process.execPath,
+    path.resolve("e2e/fixtures/antigravity-controls.mjs"),
+    failure || "ok",
+    "acp",
+  ];
+  expect(command.every((argument) => argument.trim().length > 0)).toBe(true);
   // Bind only the catalog's executable at the process boundary. Every response, discovery,
   // model change and prompt still traverses the real daemon and the native ACP subprocess.
   // Install this before navigation/add so the default `agy` binary can never be launched.
@@ -84,7 +90,24 @@ async function addAntigravity(page: Page, failure = ""): Promise<void> {
   await expect(page.getByRole("button", { name: "Remove Antigravity", exact: true })).toBeVisible({
     timeout: 30_000,
   });
-  await expect(page.getByRole("checkbox")).toHaveCount(6);
+  const connection = await connectToDaemon<DaemonConnection>({
+    connectionIdPrefix: "agy-fixture-check",
+  });
+  try {
+    const { config } = await connection.getDaemonConfig();
+    expect(config.providers?.agy?.command).toEqual(command);
+  } finally {
+    await connection.close();
+  }
+  try {
+    await expect(page.getByRole("checkbox")).toHaveCount(6);
+  } catch (error) {
+    await test.info().attach("catalog-before-cleanup", {
+      body: await page.locator("body").ariaSnapshot(),
+      contentType: "text/plain",
+    });
+    throw error;
+  }
 }
 
 async function openModels(page: Page): Promise<void> {
@@ -137,6 +160,77 @@ async function sendLivePrompt(page: Page, prompt: string, selection: string): Pr
   await expect(replies).toHaveCount(previousCount + 1, { timeout: 30_000 });
   await expect(replies.last()).toBeVisible();
 }
+
+async function selectMode(page: Page, label: string): Promise<void> {
+  await page
+    .getByRole("button", { name: /^Select agent mode \(/ })
+    .filter({ visible: true })
+    .click();
+  await page.getByTestId("combobox-desktop-container").getByText(label, { exact: true }).click();
+  await expect(
+    page
+      .getByRole("button", { name: `Select agent mode (${label})`, exact: true })
+      .filter({ visible: true }),
+  ).toBeVisible();
+}
+
+test("Antigravity starts in native default mode and reverses explicit full access", async ({
+  page,
+}, testInfo) => {
+  test.setTimeout(180_000);
+  await addAntigravity(page);
+  const workspace = await seedWorkspace({ repoPrefix: "antigravity-mode-" });
+  try {
+    await gotoWorkspace(page, workspace.workspaceId);
+    await clickNewChat(page);
+    await waitForDraftComposer(page);
+    await chooseModel(page, "gemini-4-neon");
+    const defaultControl = page
+      .getByRole("button", { name: "Select agent mode (Default)", exact: true })
+      .filter({ visible: true });
+    await expect(defaultControl).toBeVisible();
+    await submitDraftAgent(page, "Request fixture approval");
+    await waitForPermissionPrompt(page);
+    await page.screenshot({ path: testInfo.outputPath("native-default-approval.png") });
+    await choosePermissionAction(page, "Allow");
+    await expect(
+      page.getByText("Permission allowed; native mode default", { exact: true }),
+    ).toBeVisible();
+    await expect(defaultControl).toBeVisible();
+
+    await selectMode(page, "Full access");
+    await sendLivePrompt(
+      page,
+      "Request fixture approval",
+      "Permission allowed; native mode default",
+    );
+    await expect(page.getByTestId("permission-request-question")).toHaveCount(0);
+    await page.screenshot({ path: testInfo.outputPath("explicit-full-access.png") });
+
+    await selectMode(page, "Default");
+    const composer = page
+      .getByRole("textbox", { name: "Message agent...", exact: true })
+      .filter({ visible: true });
+    await composer.fill("Request fixture approval");
+    await composer.press("Enter");
+    await waitForPermissionPrompt(page);
+    await page.screenshot({ path: testInfo.outputPath("restored-default-approval.png") });
+    await choosePermissionAction(page, "Allow");
+    await expect(
+      page.getByText("Permission allowed; native mode default", { exact: true }),
+    ).toHaveCount(3);
+    await expect(defaultControl).toBeVisible();
+  } catch (error) {
+    await testInfo.attach("mode-before-cleanup", {
+      body: await page.locator("body").ariaSnapshot(),
+      contentType: "text/plain",
+    });
+    await page.screenshot({ path: testInfo.outputPath("mode-before-cleanup.png") });
+    throw error;
+  } finally {
+    await workspace.cleanup();
+  }
+});
 
 test("Antigravity catalog and draft expose canonical models and model-specific thinking", async ({
   page,

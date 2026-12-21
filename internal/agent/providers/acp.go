@@ -182,7 +182,7 @@ func startACPSessionWithNegotiationTimeout(ctx context.Context, negotiationTimeo
 		cmd.Env = os.Environ()
 	}
 	cmd.Env = execres.AppendStandardDirs(cmd.Env)
-	if isAgy(spec.ID) {
+	if isAntigravity(spec.ID) {
 		if _, err := checkAgyVersion(ctx, bin, args, cmd.Env, cfg.Cwd); err != nil {
 			return nil, &ACPStartupError{Stage: ACPStartupLaunch, Err: err}
 		}
@@ -254,7 +254,7 @@ func startACPSessionWithNegotiationTimeout(ctx context.Context, negotiationTimeo
 	}
 
 	openParams := map[string]any{"cwd": cfg.Cwd, "mcpServers": mcpServers}
-	if isAgy(spec.ID) {
+	if isAntigravity(spec.ID) {
 		if metadata := agySessionMetadata(initializeResult, cfg.SystemPrompt); metadata != nil {
 			openParams["_meta"] = metadata
 		}
@@ -307,7 +307,7 @@ func startACPSessionWithNegotiationTimeout(ctx context.Context, negotiationTimeo
 			return failStart(ACPStartupSession, err)
 		}
 	}
-	if isAgy(spec.ID) {
+	if isAntigravity(spec.ID) {
 		if err := s.setAgyInitialMode(ctx, cfg.ModeID); err != nil {
 			return failStart(ACPStartupSession, err)
 		}
@@ -914,7 +914,7 @@ func (s *ACPSession) handleNotificationOrRequest(method string, rpcID any, msg m
 			if s.provider == "copilot" {
 				modeID = copilotModeID(modeID)
 			}
-			if isAgy(s.provider) {
+			if isAntigravity(s.provider) {
 				modeID = s.agyReportedModeLocked(modeID)
 			}
 			s.modeID = modeID
@@ -1299,7 +1299,7 @@ func (s *ACPSession) applyNegotiatedConfigOptionsLocked(options []any) []map[str
 		events = append(events, map[string]any{"type": "model_changed", "provider": s.provider, "modelId": model})
 	}
 	if mode := acpOption(options, "mode").current; mode != "" && (len(s.nativeModes) == 0 || s.provider == "hermes") {
-		if isAgy(s.provider) {
+		if isAntigravity(s.provider) {
 			mode = s.agyReportedModeLocked(mode)
 		}
 		if s.provider == "hermes" && s.hermesFullAccess && mode == "ask" {
@@ -1473,16 +1473,15 @@ func (s *ACPSession) Prompt(ctx context.Context, message string, images []sdk.Im
 		if err == nil && stopReason == "" {
 			err = fmt.Errorf("acp session/prompt: response has no stopReason")
 		}
-		if err == nil && stopReason == "end_turn" && isAgy(s.provider) {
-			err = s.agyTurnError(turnID)
-		}
 		if stopReason == "cancelled" {
 			s.cancelPromptForID(turnID, "Cancelled by agent")
 			return
 		}
 		if err == nil && stopReason == "end_turn" && isAntigravity(s.provider) {
 			s.mu.Lock()
-			err = s.antigravityTurnErrorLocked()
+			if s.activeTurnID == turnID {
+				err = s.antigravityTurnErrorLocked()
+			}
 			s.mu.Unlock()
 		}
 		if !s.deferAntigravityPrompt(turnID, stopReason, err) {
@@ -1879,7 +1878,7 @@ func (s *ACPSession) SetModel(ctx context.Context, provider, modelID string) (*s
 }
 
 func (s *ACPSession) SetMode(ctx context.Context, modeID string) error {
-	if isAgy(s.provider) {
+	if isAntigravity(s.provider) {
 		return s.setAgyMode(ctx, modeID)
 	}
 	if s.provider == "hermes" {
@@ -1971,7 +1970,7 @@ func (s *ACPSession) setSelection(ctx context.Context, category, value string) e
 	modelRevision := s.negotiatedSelectionRevisions["model"]
 	modeRevision := s.negotiatedSelectionRevisions["mode"]
 	requireModelConfirmation := category == "model" && acpPerModelThinking(s.provider) && acpOption(options, "model").hasChoices
-	requireModeConfirmation := category == "mode" && isAgy(s.provider) && len(modes) == 0 && acpOption(options, "mode").hasChoices
+	requireModeConfirmation := category == "mode" && isAntigravity(s.provider) && len(modes) == 0 && acpOption(options, "mode").hasChoices
 	s.mu.Unlock()
 	method := "session/set_config_option"
 	params := map[string]any{"sessionId": sid}
@@ -2039,7 +2038,7 @@ func (s *ACPSession) GetCommands(ctx context.Context) ([]sdk.SlashCommand, error
 	defer s.mu.Unlock()
 	out := make([]sdk.SlashCommand, len(s.commands))
 	copy(out, s.commands)
-	if isAgy(s.provider) {
+	if isAntigravity(s.provider) {
 		for index := range out {
 			out[index].Kind = agyCommandKind(out[index].Name)
 		}
