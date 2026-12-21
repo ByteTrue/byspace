@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ByteTrue/byspace/internal/providercommand"
 	"github.com/robfig/cron/v3"
 
 	_ "time/tzdata" // a pinned zone must validate on hosts without a system zone database
@@ -529,6 +530,9 @@ func validateProviders(raw any, served map[string]bool) error {
 		config, isObject := entry.(map[string]any)
 		if !isObject {
 			return fmt.Errorf("providers.%s: must be an object", id)
+		}
+		if _, err := providercommand.Parse(config["command"]); err != nil {
+			return fmt.Errorf("providers.%s.%w", id, err)
 		}
 		if !canLaunchProvider(id, config, served) {
 			return fmt.Errorf("providers.%s: needs one of command, extends or baseUrl", id)
