@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -69,6 +70,8 @@ type OMPManagedSession struct {
 	sessionFile             string
 	backgroundWork          ompBackgroundWorkState
 	backgroundCleanup       func()
+	backgroundControlDir    string
+	backgroundStopMu        sync.Mutex
 	hostTools               *ompHostTools
 }
 
@@ -119,6 +122,7 @@ func StartOMPSession(cfg LaunchConfig, command string, args []string) (*OMPManag
 	s := &OMPManagedSession{transport: transport, providerID: cfg.Provider, status: "idle", model: model, thinking: cfg.ThinkingOptionID, modeID: cfg.ModeID, featureValues: cfg.FeatureValues, finish: closedSignal(), subs: make(map[int]func(map[string]any))}
 	s.noSession = cfg.NoSession
 	s.backgroundCleanup = cleanup
+	s.backgroundControlDir = filepath.Dir(extension)
 	s.sessionFile = cfg.SessionHandle
 	s.transport = &ompIdleTransport{ompTransport: transport, activity: &s.idleActivity}
 	if s.providerID == "" {
