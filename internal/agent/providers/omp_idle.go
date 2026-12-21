@@ -13,6 +13,8 @@ func (s *OMPManagedSession) scheduleOMPActivity(work func()) {
 	go func() { defer done(); work() }()
 }
 
+// Track I/O as well as whole session operations: transport completion can precede
+// state publication or subscriber delivery, so operation guards must outlive it.
 type ompIdleTransport struct {
 	ompTransport
 	activity *nativeIdleActivity

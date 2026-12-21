@@ -2,8 +2,10 @@ package server
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -395,6 +397,87 @@ func TestIdleNativeEventCannotCollectReplacement(t *testing.T) {
 	if current == nil || current.session != replacement || replacement.Status() != "idle" || old.Status() != "idle" {
 		t.Fatal("stale native probe collected an owned runtime")
 	}
+}
+
+func TestIdleNativeFastRejectionCannotRaceCollection(t *testing.T) {
+	srv, clock := newIdleCleanupTestServer(t)
+	ws := idleTestWorkspace(t, srv, t.TempDir())
+	rec := idleTestAgentRecord(ws, "agent_native_fast", "omp", clock.Now().Add(-2*time.Hour))
+	rec.Persistence = &store.AgentPersistenceHandle{Provider: "omp", SessionID: "idle-native-session", NativeHandle: "idle-native-session.jsonl"}
+	rec.Config = &store.AgentConfig{FeatureValues: map[string]any{"fast_mode": false}}
+	exe, args, env, control := idlenative.Launch(t, "omp")
+	session, err := providers.StartOMPSession(providers.LaunchConfig{Provider: "omp", Cwd: ws.Cwd, Env: env, SessionHandle: "idle-native-session.jsonl", FeatureValues: rec.Config.FeatureValues}, exe, args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = session.Close() })
+	mp := idleTestRegister(t, srv, rec, session)
+	observer := attachTestBroadcastClient(t, srv)
+	started, release := filepath.Join(t.TempDir(), "started"), filepath.Join(t.TempDir(), "release")
+	idlenative.Write(t, control, idlenative.Control{State: idlenative.Settled(), FastModeError: "native Fast mode refused", FastModeStarted: started, FastModeRelease: release})
+	releaseOnce := sync.OnceFunc(func() {
+		if err := os.WriteFile(release, nil, 0600); err != nil {
+			t.Error(err)
+		}
+	})
+	defer releaseOnce()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	sink, completed := &recordingSink{}, make(chan struct{})
+	req := request(t, map[string]any{"agentId": rec.ID, "featureId": "fast_mode", "value": true})
+	go func() {
+		srv.handleAgentParityOps(ctx, sink, "set_agent_feature_request", req)
+		close(completed)
+	}()
+	waitForCondition(t, 3*time.Second, func() bool { _, err := os.Stat(started); return err == nil }, "native Fast request")
+	select {
+	case <-completed:
+		t.Fatal("control returned before the native ACK")
+	default:
+	}
+	if ok, err := session.CanStopRuntime(ctx); ok || err != nil {
+		t.Fatalf("blocked Fast safe stop = %t, %v", ok, err)
+	}
+	if srv.idleCleanup.Collect(rec.ID) {
+		t.Fatal("explicit collection overtook native control")
+	}
+	srv.idleCleanup.Sweep()
+	idleTestAssertRegistered(t, srv, rec.ID, true)
+	assertUnchanged := func() {
+		t.Helper()
+		saved, err := srv.store.GetAgent(rec.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if saved.Config.FeatureValues["fast_mode"] != false || mp.recordSnapshot().Config.FeatureValues["fast_mode"] != false {
+			t.Fatal("unacknowledged Fast value reached the agent record")
+		}
+		if observer.count() != 0 {
+			t.Fatalf("unacknowledged Fast value was broadcast: %v", decodeRecordedMessages(t, observer))
+		}
+		if session.Status() != "idle" {
+			t.Fatalf("native control replaced or closed runtime: %s", session.Status())
+		}
+	}
+	assertUnchanged()
+	releaseOnce()
+	select {
+	case <-completed:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	response := responsePayload(t, sink)
+	if response["accepted"] != false || !strings.Contains(response["error"].(string), "native Fast mode refused") {
+		t.Fatalf("rejected native control = %v", response)
+	}
+	assertUnchanged()
+	if ok, err := session.CanStopRuntime(ctx); !ok || err != nil {
+		t.Fatalf("settled Fast safe stop = %t, %v", ok, err)
+	}
+	if !srv.idleCleanup.Collect(rec.ID) {
+		t.Fatal("settled native runtime was not collectable")
+	}
+	idleTestAssertRegistered(t, srv, rec.ID, false)
 }
 
 func TestIdleDoesNotInferTransportPluginProbe(t *testing.T) {

@@ -12,15 +12,18 @@ import (
 const envKey = "BYSPACE_IDLE_NATIVE_FIXTURE"
 
 type Control struct {
-	State          map[string]any   `json:"state"`
-	States         []map[string]any `json:"states,omitempty"`
-	Events         []map[string]any `json:"events,omitempty"`
-	Disconnect     bool             `json:"disconnect,omitempty"`
-	Hang           bool             `json:"hang,omitempty"`
-	StopReason     string           `json:"stopReason,omitempty"`
-	ReplaceSession bool             `json:"replaceSession,omitempty"`
-	LoadSessionID  any              `json:"loadSessionId,omitempty"`
-	NullLoadResult bool             `json:"nullLoadResult,omitempty"`
+	State           map[string]any   `json:"state"`
+	States          []map[string]any `json:"states,omitempty"`
+	Events          []map[string]any `json:"events,omitempty"`
+	Disconnect      bool             `json:"disconnect,omitempty"`
+	Hang            bool             `json:"hang,omitempty"`
+	StopReason      string           `json:"stopReason,omitempty"`
+	ReplaceSession  bool             `json:"replaceSession,omitempty"`
+	LoadSessionID   any              `json:"loadSessionId,omitempty"`
+	NullLoadResult  bool             `json:"nullLoadResult,omitempty"`
+	FastModeError   string           `json:"fastModeError,omitempty"`
+	FastModeStarted string           `json:"fastModeStarted,omitempty"`
+	FastModeRelease string           `json:"fastModeRelease,omitempty"`
 }
 
 func Settled() map[string]any {
@@ -117,7 +120,26 @@ func Run() {
 			}
 		}
 		if protocol == "omp" {
+			success := true
 			switch kind {
+			case "set_fast_mode":
+				if control.FastModeStarted != "" {
+					if err := os.WriteFile(control.FastModeStarted, nil, 0600); err != nil {
+						os.Exit(5)
+					}
+					deadline := time.Now().Add(30 * time.Second)
+					for {
+						if _, err := os.Stat(control.FastModeRelease); err == nil {
+							break
+						}
+						if time.Now().After(deadline) {
+							os.Exit(6)
+						}
+						time.Sleep(time.Millisecond)
+					}
+				}
+				success = control.FastModeError == ""
+				data["enabled"] = request["enabled"]
 			case "get_state":
 				data = control.State
 				if len(control.States) > 0 {
@@ -153,7 +175,7 @@ func Run() {
 				}
 				_ = encoder.Encode(map[string]any{"type": "agent_end", "isTerminal": true})
 			}
-			_ = encoder.Encode(map[string]any{"type": "response", "id": request["id"], "command": kind, "success": true, "data": data})
+			_ = encoder.Encode(map[string]any{"type": "response", "id": request["id"], "command": kind, "success": success, "error": control.FastModeError, "data": data})
 		} else {
 			switch kind {
 			case "initialize":

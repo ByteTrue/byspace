@@ -43,6 +43,10 @@ func main() {
 		switch req["subtype"] {
 		case "set_permission_mode":
 			mode, ok := req["mode"].(string)
+			if mode == "default" && heldModeResponse != nil {
+				out.Encode(map[string]any{"type": "control_response", "response": heldModeResponse})
+				heldModeResponse = nil
+			}
 			if mode == "bypassPermissions" {
 				if i := slices.Index(os.Args, "--settings"); i >= 0 && i+1 < len(os.Args) {
 					var settings map[string]any
@@ -76,12 +80,34 @@ func main() {
 				continue
 			}
 		case "set_model":
+			if req["model"] == "reject-model" {
+				response["subtype"] = "error"
+				response["error"] = "model refused by policy"
+			}
 			if req["model"] == "release-mode" && heldModeResponse != nil {
 				out.Encode(map[string]any{"type": "control_response", "response": heldModeResponse})
 				heldModeResponse = nil
 			}
 			if req["model"] == "observe-default" {
 				out.Encode(map[string]any{"type": "system", "subtype": "status", "permissionMode": "default"})
+			}
+		case "apply_flag_settings":
+			settings, ok := req["settings"].(map[string]any)
+			if !ok || len(settings) == 0 {
+				panic("invalid flag settings")
+			}
+			if settings["fastMode"] == false && os.Getenv("BYSPACE_CLAUDE_HOLD_FLAG_DISABLE") == "1" {
+				heldModeResponse = response
+				out.Encode(map[string]any{"type": "system", "subtype": "fixture_flags_pending"})
+				continue
+			}
+			if settings["fastMode"] == false && os.Getenv("BYSPACE_CLAUDE_REJECT_FLAG_DISABLE") == "1" {
+				response["subtype"] = "error"
+				response["error"] = "flag disable refused by policy"
+			}
+			if settings["effortLevel"] == "low" || os.Getenv("BYSPACE_CLAUDE_REJECT_FLAGS") == "1" {
+				response["subtype"] = "error"
+				response["error"] = "flag settings refused by policy"
 			}
 		default:
 			response["subtype"] = "error"

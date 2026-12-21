@@ -316,48 +316,49 @@ func ompConfiguredExtraArgs(config map[string]any) []string {
 	}
 	return out
 }
-func (s *OMPManagedSession) SetFeatureValues(values map[string]any) {
-	s.mu.Lock()
-	previous := make(map[string]any, len(s.featureValues))
-	for key, value := range s.featureValues {
-		previous[key] = value
+func (s *OMPManagedSession) ApplyFeatureValues(ctx context.Context, values map[string]any) error {
+	done := s.idleActivity.begin()
+	defer done()
+	for key, value := range values {
+		if key != "fast_mode" {
+			return fmt.Errorf("unsupported OMP feature %q", key)
+		}
+		if _, ok := value.(bool); !ok {
+			return fmt.Errorf("OMP Fast mode requires a boolean")
+		}
 	}
-	if s.featureValues == nil {
-		s.featureValues = map[string]any{}
+	if enabled, ok := values["fast_mode"].(bool); ok {
+		result, err := s.transport.Request(ctx, map[string]any{"type": "set_fast_mode", "enabled": enabled})
+		if err != nil {
+			return err
+		}
+		actual, confirmed := result["enabled"].(bool)
+		if !confirmed || actual != enabled {
+			return fmt.Errorf("OMP Fast mode response did not confirm requested state %t", enabled)
+		}
+	}
+	s.mu.Lock()
+	updated := make(map[string]any, len(s.featureValues)+len(values))
+	for key, value := range s.featureValues {
+		updated[key] = value
 	}
 	for key, value := range values {
-		s.featureValues[key] = value
+		updated[key] = value
 	}
+	s.featureValues = updated
 	s.mu.Unlock()
-	if enabled, ok := values["fast_mode"].(bool); ok {
-		s.scheduleOMPActivity(func() {
-			result, err := s.transport.Request(context.Background(), map[string]any{"type": "set_fast_mode", "enabled": enabled})
-			actual, hasActual := result["enabled"].(bool)
-			if err == nil && (!hasActual || actual != enabled) {
-				err = fmt.Errorf("OMP Fast mode response did not confirm requested state %t", enabled)
-			}
-			s.mu.Lock()
-			if err != nil {
-				s.featureValues = previous
-				s.lastError = err.Error()
-				callbacks := s.copySubscribersLocked()
-				actual := any(false)
-				if value, ok := previous["fast_mode"]; ok {
-					actual = value
-				}
-				s.mu.Unlock()
-				for _, fn := range callbacks {
-					fn(map[string]any{"type": "feature_values_changed", "provider": s.providerID, "accepted": false, "values": map[string]any{"fast_mode": actual}, "error": err.Error()})
-				}
-				return
-			}
-			s.featureValues["fast_mode"] = actual
-			callbacks := s.copySubscribersLocked()
-			s.mu.Unlock()
-			for _, fn := range callbacks {
-				fn(map[string]any{"type": "feature_values_changed", "provider": s.providerID, "accepted": true, "values": map[string]any{"fast_mode": actual}})
-			}
-		})
+	return nil
+}
+
+// Kept for callers using the infallible per-turn setter. Daemon controls use
+// ApplyFeatureValues so native errors reach the request that caused them.
+func (s *OMPManagedSession) SetFeatureValues(values map[string]any) {
+	done := s.idleActivity.begin()
+	defer done()
+	if err := s.ApplyFeatureValues(context.Background(), values); err != nil {
+		s.mu.Lock()
+		s.lastError = err.Error()
+		s.mu.Unlock()
 	}
 }
 
@@ -386,6 +387,8 @@ func (s *OMPManagedSession) SeedTimeline(entries []sdk.TimelineEntry) {
 }
 func (s *OMPManagedSession) StreamSeq() int { s.mu.Lock(); defer s.mu.Unlock(); return s.seq }
 func (s *OMPManagedSession) Usage(ctx context.Context) *sdk.AgentUsage {
+	done := s.idleActivity.begin()
+	defer done()
 	result, err := s.transport.Request(ctx, map[string]any{"type": "get_session_stats"})
 	if err == nil {
 		stats, _ := result["tokens"].(map[string]any)
@@ -633,6 +636,8 @@ func (s *OMPManagedSession) WaitForFinish(ctx context.Context) error {
 	}
 }
 func (s *OMPManagedSession) GetAvailableModels(ctx context.Context) ([]sdk.CatalogModel, error) {
+	done := s.idleActivity.begin()
+	defer done()
 	result, err := s.transport.Request(ctx, map[string]any{"type": "get_available_models"})
 	if err != nil {
 		return nil, err
@@ -811,6 +816,8 @@ func (s *OMPManagedSession) GetState(ctx context.Context) (*sdk.SessionState, er
 	}, nil
 }
 func (s *OMPManagedSession) SetModel(ctx context.Context, provider, modelID string) (*sdk.Model, error) {
+	done := s.idleActivity.begin()
+	defer done()
 	result, err := s.transport.Request(ctx, map[string]any{"type": "set_model", "provider": provider, "modelId": modelID})
 	if err != nil {
 		return nil, err
@@ -830,6 +837,8 @@ func (s *OMPManagedSession) SetModel(ctx context.Context, provider, modelID stri
 	return &sdk.Model{Provider: provider, ID: model, Name: name, Input: ompModelInput(result)}, nil
 }
 func (s *OMPManagedSession) SetThinkingLevel(ctx context.Context, level string) error {
+	done := s.idleActivity.begin()
+	defer done()
 	_, err := s.transport.Request(ctx, map[string]any{"type": "set_thinking_level", "level": level})
 	if err == nil {
 		s.mu.Lock()
@@ -862,6 +871,8 @@ func ompCommandsWithBuiltins(commands []sdk.SlashCommand) []sdk.SlashCommand {
 }
 
 func (s *OMPManagedSession) GetCommands(ctx context.Context) ([]sdk.SlashCommand, error) {
+	done := s.idleActivity.begin()
+	defer done()
 	s.mu.Lock()
 	if len(s.commands) > 0 {
 		out := append([]sdk.SlashCommand(nil), s.commands...)
@@ -1083,6 +1094,8 @@ func (s *OMPManagedSession) RewindCapabilities() RewindCapabilities {
 }
 
 func (s *OMPManagedSession) RewindConversation(ctx context.Context, messageID string) error {
+	done := s.idleActivity.begin()
+	defer done()
 	messageID = strings.TrimSpace(messageID)
 	if messageID == "" {
 		return errors.New("rewind needs a message id")
@@ -1149,6 +1162,8 @@ func (s *OMPManagedSession) handleSlashCommand(ctx context.Context, message stri
 }
 
 func (s *OMPManagedSession) SubagentTimeline(_ string, subagentID string) ([]sdk.TimelineEntry, error) {
+	done := s.idleActivity.begin()
+	defer done()
 	s.mu.Lock()
 	rows := append([]sdk.TimelineEntry(nil), s.subagentTimelines[subagentID]...)
 	descriptor := s.subagents[subagentID]
