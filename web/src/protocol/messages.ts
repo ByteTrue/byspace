@@ -5835,6 +5835,7 @@ export const TerminalAttentionRequiredSchema = z.object({
     cwd: z.string(),
     workspaceId: z.string().optional(),
     reason: z.enum(["finished", "needs_input"]),
+    timestamp: z.string(),
     title: z.string(),
     body: z.string(),
     shouldNotify: z.boolean(),

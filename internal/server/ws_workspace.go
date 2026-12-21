@@ -753,8 +753,8 @@ func (s *Server) handleCreateTerminal(ctx context.Context, sink frameSink, raw j
 		// Activity travels inside terminals_changed rather than as its own message, because the
 		// client already replaces its terminal list from that payload — a separate event would
 		// need a second reducer and could disagree with the list.
-		OnActivityChange: func(_state, _attentionReason string) {
-			s.broadcastTerminalsChanged(cwd, req.WorkspaceID)
+		OnActivityChange: func(_state, reason string) {
+			s.terminalActivityChanged(termID, cwd, req.WorkspaceID, reason)
 		},
 	})
 	if err != nil {

@@ -70,6 +70,7 @@ describe("sendOsNotification", () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
     vi.resetModules();
     restoreGlobals();
   });
@@ -182,9 +183,48 @@ describe("sendOsNotification", () => {
     expect(clicked.clickListeners).toHaveLength(1);
     clicked.clickListeners[0]?.({} as Event);
 
-    expect(assign).toHaveBeenCalledWith(
-      "/h/srv%20with%20space/workspace/workspace-1?open=agent%3Aagent%2F1",
+    expect(assign).toHaveBeenCalledWith("/h/srv%20with%20space/agent/agent%2F1");
+  });
+
+  it("uses the service worker for authorized mobile browser notifications", async () => {
+    class MobileNotification {
+      static permission = "granted";
+      constructor() {
+        throw new TypeError("Use ServiceWorkerRegistration.showNotification() instead.");
+      }
+    }
+    const showNotification = vi.fn(async () => undefined);
+    vi.stubGlobal("Notification", MobileNotification);
+    vi.stubGlobal("navigator", {
+      serviceWorker: { getRegistration: async () => ({ active: {}, showNotification }) },
+    });
+    const { sendOsNotification } = await loadModule();
+    expect(
+      await sendOsNotification({
+        title: "Terminal needs input",
+        body: "Ready",
+        data: { serverId: "host", terminalId: "terminal" },
+      }),
+    ).toBe(true);
+    expect(showNotification).toHaveBeenCalledWith(
+      "Terminal needs input",
+      expect.objectContaining({ body: "Ready", tag: "host:terminal:terminal" }),
     );
+  });
+
+  it("does not request permission in response to an incoming event", async () => {
+    const requestPermission = vi.fn(async () => "granted");
+    class Notification {
+      constructor() {
+        throw new TypeError("Not authorized");
+      }
+      static permission = "default";
+      static requestPermission = requestPermission;
+    }
+    (globalThis as { Notification?: unknown }).Notification = Notification;
+    const { sendOsNotification } = await loadModule();
+    expect(await sendOsNotification({ title: "Agent needs attention" })).toBe(false);
+    expect(requestPermission).not.toHaveBeenCalled();
   });
 
   it("returns false when the Notification API is unavailable", async () => {

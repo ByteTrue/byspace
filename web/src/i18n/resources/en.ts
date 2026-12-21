@@ -2079,6 +2079,35 @@ export const en = {
       vimHint: "Applies to source files on web and desktop.",
     },
     notifications: {
+      title: "Notifications on this device",
+      openFailed: "Could not open this notification. Retry to look up the current session.",
+      waitingForHost: "Waiting for the notification's host to connect.",
+      allow: "Allow notifications",
+      denied: "Notifications are blocked. Allow this site in browser settings.",
+      unsupported: "System notifications are unavailable in this browser.",
+      authorizationFailed: "Could not request notification permission. Try again.",
+      description:
+        "Choose which activity reaches the operating system. Per-Host Web Push controls remain separate.",
+      enabled: "System notifications",
+      enabledHint: "Sidebar attention and in-app notices are unaffected.",
+      content: {
+        hidden: "Open BySpace to view the update.",
+        agentPermission: { title: "Agent needs permission", body: "Permission requested." },
+        agentError: { title: "Agent needs attention", body: "Encountered an error." },
+        agentFinished: { title: "Agent finished", body: "Finished working." },
+        terminalNeedsInput: { title: "Terminal needs input", body: "Input requested." },
+        terminalFinished: { title: "Terminal finished", body: "Finished working." },
+      },
+      hidePreviews: "Hide previews",
+      hidePreviewsHint: "Hide activity text, names and paths in notifications.",
+      saveFailed: "Could not save notification settings. Try changing the setting again.",
+      events: {
+        agentPermission: "Agent permission",
+        agentError: "Agent error",
+        agentFinished: "Agent finished",
+        terminalNeedsInput: "Terminal needs input",
+        terminalFinished: "Terminal finished",
+      },
       webPush: {
         title: "Browser notifications",
         description:

@@ -82,6 +82,7 @@ import { Button } from "@/ui/button";
 
 import { CommunityLinks } from "@/screens/community-links";
 import { WebPushSection } from "@/settings/web-push-section";
+import { NotificationsSection } from "@/settings/notifications-section";
 import { KeyboardShortcutsSection } from "@/settings/keyboard-shortcuts-section";
 import { HostDetailPage, HostsSection } from "@/settings/device-hosts-page";
 import { ProviderDetailPage } from "@/provider-settings";
@@ -928,7 +929,12 @@ function renderSettingsContent({
       case "shortcuts":
         return <KeyboardShortcutsSection />;
       case "notifications":
-        return <WebPushSection />;
+        return (
+          <>
+            <NotificationsSection />
+            <WebPushSection />
+          </>
+        );
       case "about":
         return <AboutSection appVersionText={appVersionText} />;
     }

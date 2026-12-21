@@ -53,16 +53,17 @@ user visited.
 
 ## Agent targets
 
-Notifications and agent URLs carry different targets.
+Notifications and deep links resolve targets from their current host records, not a notification's
+workspace hint. A session can move after an OS notification was delivered.
 
-- Notifications carry `serverId`, `workspaceId`, and `agentId`. Route them straight to the
-  workspace with the agent open intent.
-- Agent URLs carry only `serverId` and `agentId`. Route them through
-  `/h/[serverId]/agent/[agentId]`, which waits for the host, resolves the agent's workspace, and
-  opens the agent there.
+- Agent targets carry `serverId` and `agentId`. Warm clicks use `navigateToAgent()` without a
+  workspace hint. Cold clicks use `/h/[serverId]/agent/[agentId]`, which waits for the host and
+  resolves the current workspace.
+- Terminal targets use `/h/[serverId]/terminal/[terminalId]`. That route waits for the host,
+  looks up the terminal's current workspace, and opens its tab through `navigateToWorkspace()`.
+  A removed or unowned terminal returns to the host root.
 
-Both converge on `navigateToAgent()`. Do not make notification routing guess a workspace, and do
-not add a workspace to the agent URL format.
+Do not add a workspace to the agent URL format or bypass these lookups with notification data.
 
 ## Params
 

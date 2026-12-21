@@ -14,6 +14,11 @@ import {
 
 import { FONT_SIZE, THEME_OPTIONS, type ThemePreference } from "@/styles/theme";
 import { z } from "zod";
+import {
+  DEFAULT_NOTIFICATION_PREFERENCES,
+  normalizeNotificationPreferences,
+  type NotificationPreferences,
+} from "@/protocol/notification-preferences";
 import { APP_SETTINGS_KEY } from "./keys";
 
 export { APP_SETTINGS_KEY } from "./keys";
@@ -81,6 +86,7 @@ export const MAX_CODE_FONT_SIZE = 22; // line-height 1.5×22=33 stays safe
 export const MAX_FONT_FAMILY_LENGTH = 200;
 
 export interface AppSettings {
+  notifications: NotificationPreferences;
   theme: ThemePreference;
   terminalAppearance: TerminalAppearance;
   language: AppLanguage;
@@ -138,6 +144,7 @@ export interface Settings extends AppSettings {
 }
 
 export const DEFAULT_APP_SETTINGS: AppSettings = {
+  notifications: DEFAULT_NOTIFICATION_PREFERENCES,
   theme: DEFAULT_THEME_PREFERENCE,
   terminalAppearance: "match",
   language: "system",
@@ -192,6 +199,10 @@ const SidebarRowItemsSchema = z
 
 const StoredAppSettingsSchema = z
   .looseObject({
+    notifications: z
+      .unknown()
+      .default(DEFAULT_NOTIFICATION_PREFERENCES)
+      .transform(normalizeNotificationPreferences),
     theme: ThemePreferenceSchema.catch(DEFAULT_THEME_PREFERENCE),
     terminalAppearance: z.enum(["match", "dark", "light"]).catch("match"),
     language: z.enum(["system", "en", "zh-CN"]).catch("system"),

@@ -1,4 +1,3 @@
-import { buildHostWorkspaceOpenRoute } from "@/utils/host-routes";
 import { notificationLaunchRoute } from "@/app/notification-routing";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -146,9 +145,7 @@ describe("service worker push handling", () => {
       const url = new URL(openWindow.mock.calls[0]![0], "https://app.example");
       expect(url.search).toBe("");
       expect(url.hash).not.toContain("private");
-      expect(notificationLaunchRoute(url.hash)).toBe(
-        buildHostWorkspaceOpenRoute("s1", "w & 2", kind + ":a+1"),
-      );
+      expect(notificationLaunchRoute(url.hash)).toBe(`/h/s1/${kind}/a%2B1`);
     },
   );
 

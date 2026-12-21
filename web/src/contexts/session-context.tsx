@@ -1,4 +1,4 @@
-import { useRef, ReactNode, useCallback, useEffect } from "react";
+import { useRef, useMemo, ReactNode, useCallback, useEffect } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useAppActivity } from "@/contexts/use-app-activity";
@@ -8,7 +8,6 @@ import {
   createSetAgentInitializing,
   refreshAgentInitializationTimeout,
 } from "@/contexts/use-agent-initialization";
-import type { StreamItem } from "@/types/stream";
 import { deriveAgentStreamTurnLiveness } from "@/timeline/session-stream-reducers";
 import {
   consumeForcedTimelineTailReplacement,
@@ -19,21 +18,14 @@ import {
 import type { TimelineResponsePayload, ViewedTimelineOwner } from "@/timeline/viewed-timeline-sync";
 import type { SessionOutboundMessage } from "@/protocol/messages";
 import { parseServerInfoStatusPayload } from "@/protocol/messages";
-import {
-  buildAgentAttentionNotificationPayload,
-  type AgentAttentionReason,
-  type AgentAttentionNotificationPayload,
-  type NotificationPermissionRequest,
-} from "@/protocol/agent-attention-notification";
+import { createSessionNotifications } from "@/contexts/session-notifications";
+import { APP_SETTINGS_QUERY_KEY, type AppSettings } from "@/hooks/use-settings/storage";
+import { DEFAULT_NOTIFICATION_PREFERENCES } from "@/protocol/notification-preferences";
 
 import type { DaemonConnection } from "@/daemon/daemon-connection";
 import type { AgentPermissionResponse } from "@/protocol/agent-types";
 import { getHostRuntimeStore, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
-import {
-  selectAgentTimelineState,
-  useSessionStore,
-  type SessionState,
-} from "@/stores/session-store";
+import { selectAgentTimelineState, useSessionStore } from "@/stores/session-store";
 import { useWorkspaceSetupStore } from "@/stores/workspace-setup-store";
 import { sendOsNotification } from "@/push-notifications/os-notifications";
 import { getIsAppActivelyVisible, getIsAppVisible } from "@/platform/app-visibility";
@@ -52,71 +44,6 @@ import { useProviderSubagentStore } from "@/subagents/provider-store";
 import { revalidateSessionAfterResume } from "@/contexts/session-resume-revalidation";
 import { AppState } from "@/platform/app-state";
 import { applyWorktreeCleanupOutcome } from "@/workspace/workspace-archive";
-
-const findLatestAssistantMessageText = (items: StreamItem[]): string | null => {
-  for (let i = items.length - 1; i >= 0; i -= 1) {
-    const item = items[i];
-    if (item.kind === "assistant_message") {
-      return item.text;
-    }
-  }
-  return null;
-};
-
-const getLatestPermissionRequest = (
-  session: SessionState | undefined,
-  agentId: string,
-): NotificationPermissionRequest | null => {
-  if (!session) {
-    return null;
-  }
-
-  let latest: NotificationPermissionRequest | null = null;
-  for (const pending of session.pendingPermissions.values()) {
-    if (pending.agentId === agentId) {
-      latest = pending.request;
-    }
-  }
-  if (latest) {
-    return latest;
-  }
-
-  const agentPending = session.agents.get(agentId)?.pendingPermissions;
-  if (agentPending && agentPending.length > 0) {
-    return agentPending[agentPending.length - 1] as NotificationPermissionRequest;
-  }
-
-  return null;
-};
-
-interface AgentAttentionNotificationInput {
-  notification?: AgentAttentionNotificationPayload;
-  reason: AgentAttentionReason;
-  serverId: string;
-  workspaceId: string | undefined;
-  agentId: string;
-  assistantMessage: string | null;
-  permissionRequest: NotificationPermissionRequest | null;
-}
-
-function resolveAgentAttentionNotification(
-  input: AgentAttentionNotificationInput,
-): AgentAttentionNotificationPayload | null {
-  if (input.notification) {
-    return input.notification.data.workspaceId ? input.notification : null;
-  }
-  if (!input.workspaceId) {
-    return null;
-  }
-  return buildAgentAttentionNotificationPayload({
-    reason: input.reason,
-    serverId: input.serverId,
-    workspaceId: input.workspaceId,
-    agentId: input.agentId,
-    assistantMessage: input.reason === "finished" ? input.assistantMessage : null,
-    permissionRequest: input.reason === "permission" ? input.permissionRequest : null,
-  });
-}
 
 type WorkspaceSetupProgressPayload = Extract<
   SessionOutboundMessage,
@@ -183,7 +110,6 @@ function SessionProviderInternal({
     (state) => state.sessions[serverId]?.focusedTerminalId ?? null,
   );
   const _sessionStateTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const attentionNotifiedRef = useRef<Map<string, number>>(new Map());
   const appStateRef = useRef(AppState.currentState);
   const forcedTimelineTailReplacements = useRef(new TimelineReplacementRequests());
   const viewedTimelineSyncRef = useRef<ViewedTimelineOwner | null>(null);
@@ -223,59 +149,20 @@ function SessionProviderInternal({
   });
   useEffect(() => startPushNotifications({ connection, serverId }), [connection, serverId]);
 
-  const notifyAgentAttention = useCallback(
-    (params: {
-      agentId: string;
-      reason: "finished" | "error" | "permission";
-      timestamp: string;
-      notification?: AgentAttentionNotificationPayload;
-    }) => {
-      const appState = appStateRef.current;
-      const session = useSessionStore.getState().sessions[serverId];
-      const attentionFocusedAgentId = session?.focusedAgentId ?? null;
-      if (params.reason === "error") {
-        return;
-      }
-      const isActivelyVisible = getIsAppActivelyVisible(appState);
-      const isAwayFromAgent = !isActivelyVisible || attentionFocusedAgentId !== params.agentId;
-      if (!isAwayFromAgent) {
-        return;
-      }
-
-      const timestampMs = new Date(params.timestamp).getTime();
-      const lastNotified = attentionNotifiedRef.current.get(params.agentId);
-      if (lastNotified && lastNotified >= timestampMs) {
-        return;
-      }
-      attentionNotifiedRef.current.set(params.agentId, timestampMs);
-
-      const head = session?.agentStreamHead.get(params.agentId) ?? [];
-      const tail = session?.agentStreamTail.get(params.agentId) ?? [];
-      const assistantMessage =
-        findLatestAssistantMessageText(head) ?? findLatestAssistantMessageText(tail);
-      const permissionRequest = getLatestPermissionRequest(session, params.agentId);
-      const workspaceId = session?.agents?.get(params.agentId)?.workspaceId;
-
-      const notification = resolveAgentAttentionNotification({
-        notification: params.notification,
-        reason: params.reason,
+  const notifications = useMemo(
+    () =>
+      createSessionNotifications({
         serverId,
-        workspaceId,
-        agentId: params.agentId,
-        assistantMessage,
-        permissionRequest,
-      });
-      if (!notification) {
-        return;
-      }
-
-      void sendOsNotification({
-        title: notification.title,
-        body: notification.body,
-        data: notification.data,
-      });
-    },
-    [serverId],
+        getPreferences: () => {
+          const settings = queryClient.getQueryData<AppSettings>(APP_SETTINGS_QUERY_KEY);
+          // A cold connection must wait for the persisted device policy.
+          return settings?.notifications ?? { ...DEFAULT_NOTIFICATION_PREFERENCES, enabled: false };
+        },
+        getSession: () => useSessionStore.getState().sessions[serverId],
+        isActivelyVisible: () => getIsAppActivelyVisible(appStateRef.current),
+        sendNotification: sendOsNotification,
+      }),
+    [queryClient, serverId],
   );
 
   useEffect(() => {
@@ -450,9 +337,7 @@ function SessionProviderInternal({
     });
 
     const unsubAgentAttention = connection.onAgentAttentionRequired((notification) => {
-      if (notification.shouldNotify) {
-        notifyAgentAttention(notification);
-      }
+      notifications.agent(notification);
     });
 
     const unsubAgentTimeline = connection.on("fetch_agent_timeline_response", (message) => {
@@ -572,21 +457,7 @@ function SessionProviderInternal({
       if (message.type !== "terminal_attention_required") {
         return;
       }
-      if (!message.payload.shouldNotify) {
-        return;
-      }
-      void sendOsNotification({
-        title: message.payload.title,
-        body: message.payload.body,
-        // serverId + workspaceId + terminalId route a tap to the terminal tab; cwd is
-        // carried as a fallback identifier when the daemon resolved no workspace.
-        data: {
-          serverId: message.payload.serverId ?? serverId,
-          terminalId: message.payload.terminalId,
-          cwd: message.payload.cwd,
-          ...(message.payload.workspaceId ? { workspaceId: message.payload.workspaceId } : {}),
-        },
-      });
+      notifications.terminal(message.payload);
     });
 
     return () => {
@@ -615,7 +486,7 @@ function SessionProviderInternal({
     setInitializingAgents,
     setAgents,
     setPendingPermissions,
-    notifyAgentAttention,
+    notifications,
     applyWorkspaceSetupProgress,
     applyTimelineResponse,
     updateSessionServerInfo,

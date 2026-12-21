@@ -1,5 +1,6 @@
 import { createBrowserRouter, Navigate } from "react-router";
 import HostAgentRoute from "@/app/h/[serverId]/agent/[agentId]";
+import HostTerminalRoute from "@/app/h/[serverId]/terminal/[terminalId]";
 import HostIndexRoute from "@/app/h/[serverId]/index";
 import NewWorkspaceRoute from "@/app/new";
 import OpenProjectRoute from "@/app/open-project";
@@ -66,6 +67,7 @@ export const router = createBrowserRouter([
           // Rendered by the shell's WorkspaceLayer, which keeps it mounted under pushed screens.
           WORKSPACE_ROUTE,
           { path: "agent/:agentId", element: <HostAgentRoute /> },
+          { path: "terminal/:terminalId", element: <HostTerminalRoute /> },
         ],
       },
       { path: "*", element: <Navigate to="/" replace /> },

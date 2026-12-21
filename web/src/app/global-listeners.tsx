@@ -24,9 +24,9 @@ import { setAlertHandler } from "@/platform/alert";
 /** A notification click (page notification or Web Push via the service worker) opens its target. */
 export function PushNotificationRouter() {
   const openNotification = useStableEvent((data: Record<string, unknown> | undefined) => {
-    const { serverId, workspaceId, agentId } = resolveNotificationTarget(data);
-    if (serverId && workspaceId && agentId) {
-      navigateToAgent({ serverId, workspaceId, agentId, pin: true });
+    const { serverId, agentId } = resolveNotificationTarget(data);
+    if (serverId && agentId) {
+      navigateToAgent({ serverId, agentId, pin: true });
       return;
     }
     router.navigate(buildNotificationRoute(data));
