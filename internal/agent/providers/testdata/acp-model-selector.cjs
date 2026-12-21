@@ -1,12 +1,22 @@
 // ACP wire fixture for the pinned Antigravity selector contract (a657c855).
 // Native models deliberately disagree with the grouped, canonical config selector.
 const { createInterface } = require("node:readline");
+const { writeFileSync } = require("node:fs");
 if (process.argv.includes("--version")) {
   console.log("Antigravity CLI 1.5.25");
   process.exit(0);
 }
 const failure = process.argv[2];
-let model = "gemini-4-neon";
+const openingModels = {
+  "default-middle": "claude-opus-5-5",
+  "default-last": "custom-high",
+  "default-no-effort": "gemini-pro-orchestrator-neon",
+  "restore-reject": "claude-opus-5-5",
+  "restore-unacknowledged": "claude-opus-5-5",
+  "restore-unchanged": "claude-opus-5-5",
+  "kimi-reject-opening": "gemini-4-carbon",
+};
+let model = openingModels[failure] ?? "gemini-4-neon";
 const thinking = {
   "gemini-4-neon": { currentValue: "high", values: ["low", "medium", "high", "xhigh"] },
   "gemini-4-carbon": { currentValue: "high", values: ["low", "medium", "high"] },
@@ -79,7 +89,20 @@ function setConfigOption(id, params) {
       ].includes(params.value)
     )
       return reject("unknown model");
-    if (params.value === "gemini-4-carbon" && failure === "reject")
+    if (params.value === openingModels[failure] && model === "custom-high") {
+      if (failure === "restore-reject") return reject("opening model unavailable");
+      if (failure === "restore-unacknowledged") return send({ id, result: {} });
+      if (failure === "restore-unchanged")
+        return send({ id, result: { configOptions: configOptions() } });
+    }
+    if (params.value === "gemini-4-carbon" && failure === "stall") {
+      writeFileSync(process.env.SELECTOR_PROBE_READY, "probing gemini-4-carbon");
+      return;
+    }
+    if (
+      params.value === "gemini-4-carbon" &&
+      ["reject", "kimi-reject-sibling", "kimi-reject-opening"].includes(failure)
+    )
       return reject("model unavailable");
     if (params.value === "gemini-4-carbon" && failure === "unacknowledged")
       return send({ id, result: {} });

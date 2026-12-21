@@ -95,9 +95,21 @@ func FetchACPProviderCatalog(ctx context.Context, providerID string, providerCon
 	if perModelThinking {
 		for i := range catalog.Models {
 			model := &catalog.Models[i]
-			if model.ID != defaultModelID {
+			session.mu.Lock()
+			selectedModelID := acpOption(session.configOptions, "model").current
+			session.mu.Unlock()
+			if providerID == "kimi" || model.ID != selectedModelID {
 				if _, err := session.SetModel(ctx, providerID, model.ID); err != nil {
-					return ProviderCatalog{}, fmt.Errorf("discover thinking options for model %q: %w", model.ID, err)
+					interrupted := ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+					if providerID != "kimi" || interrupted {
+						return ProviderCatalog{}, fmt.Errorf("discover thinking options for model %q: %w", model.ID, err)
+					}
+					// Only the opening model's options were observed before the rejected probe.
+					// Other rejected models stay selectable without borrowing a sibling's effort.
+					if model.ID == defaultModelID {
+						model.ThinkingOptions, model.DefaultThinkingOptionID = acpThinkingOptions(thinkingChoices, currentThinking)
+					}
+					continue
 				}
 			}
 			session.mu.Lock()
@@ -105,6 +117,16 @@ func FetchACPProviderCatalog(ctx context.Context, providerID string, providerCon
 			current := acpOption(session.configOptions, "thought_level").current
 			session.mu.Unlock()
 			model.ThinkingOptions, model.DefaultThinkingOptionID = acpThinkingOptions(choices, current)
+		}
+		if isAntigravity(providerID) && defaultModelID != "" {
+			session.mu.Lock()
+			selectedModelID := acpOption(session.configOptions, "model").current
+			session.mu.Unlock()
+			if selectedModelID != defaultModelID {
+				if _, err := session.SetModel(ctx, providerID, defaultModelID); err != nil {
+					return ProviderCatalog{}, fmt.Errorf("restore opening model %q: %w", defaultModelID, err)
+				}
+			}
 		}
 	}
 	if providerID == "cursor" {

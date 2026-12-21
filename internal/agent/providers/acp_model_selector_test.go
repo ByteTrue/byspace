@@ -1,9 +1,15 @@
 package providers
 
 import (
+	"context"
+	"errors"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
+	"time"
 )
 
 func acpModelSelectorConfig(t *testing.T, failure string) map[string]any {
@@ -15,7 +21,137 @@ func acpModelSelectorConfig(t *testing.T, failure string) map[string]any {
 	if failure == "" {
 		failure = "ok"
 	}
-	return map[string]any{"extends": "acp", "command": []any{"node", script, failure}}
+	launcher, err := exec.LookPath("node")
+	if err != nil {
+		t.Fatal(err)
+	}
+	launcher, err = filepath.Abs(launcher)
+	if err != nil {
+		t.Fatal(err)
+	}
+	command := []any{launcher, script, failure}
+	for _, argument := range command {
+		if strings.TrimSpace(argument.(string)) == "" {
+			t.Fatal("blank fixture argument")
+		}
+	}
+	for _, file := range []string{launcher, script} {
+		if info, err := os.Stat(file); err != nil || info.IsDir() || !filepath.IsAbs(file) {
+			t.Fatalf("invalid fixture file %q: %v", file, err)
+		}
+	}
+	home := t.TempDir()
+	return map[string]any{"extends": "acp", "command": command, "env": map[string]any{"HOME": home, "USERPROFILE": home}}
+}
+
+func TestACPModelSelectorCatalogNonFirstDefault(t *testing.T) {
+	for _, provider := range []string{"agy", "antigravity"} {
+		for _, scenario := range []string{"default-middle", "default-last", "default-no-effort"} {
+			t.Run(provider+"/"+scenario, func(t *testing.T) {
+				catalog, err := FetchACPProviderCatalog(t.Context(), provider, acpModelSelectorConfig(t, scenario), t.TempDir())
+				if err != nil {
+					t.Fatal(err)
+				}
+				wantDefault := map[string]string{"default-middle": "claude-opus-5-5", "default-last": "custom-high", "default-no-effort": "gemini-pro-orchestrator-neon"}[scenario]
+				wantIDs := []string{"gemini-4-neon", "gemini-4-carbon", "gemini-pro-orchestrator-neon", "claude-opus-5-5", "custom", "custom-high"}
+				wantLevels := [][]string{{"low", "medium", "high", "xhigh"}, {"low", "medium", "high"}, {}, {"low", "medium", "high"}, {"low", "high"}, {"medium"}}
+				wantDefaults := []string{"high", "high", "", "medium", "low", "medium"}
+				if len(catalog.Models) != len(wantIDs) {
+					t.Fatalf("canonical inventory = %+v", catalog.Models)
+				}
+				for i, model := range catalog.Models {
+					levels := []string{}
+					for _, option := range model.ThinkingOptions {
+						levels = append(levels, option.ID)
+					}
+					if model.ID != wantIDs[i] || model.IsDefault != (model.ID == wantDefault) || !reflect.DeepEqual(levels, wantLevels[i]) || model.DefaultThinkingOptionID != wantDefaults[i] {
+						t.Fatalf("%s: model = %+v, thinking = %v; want %s/%v/%s (opening %s)", scenario, model, levels, wantIDs[i], wantLevels[i], wantDefaults[i], wantDefault)
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestACPModelSelectorKimiIsolatesRejectedModels(t *testing.T) {
+	for _, scenario := range []string{"kimi-reject-sibling", "kimi-reject-opening", "unacknowledged", "unchanged"} {
+		t.Run(scenario, func(t *testing.T) {
+			catalog, err := FetchACPProviderCatalog(t.Context(), "kimi", acpModelSelectorConfig(t, scenario), t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantIDs := []string{"gemini-4-neon", "gemini-4-carbon", "gemini-pro-orchestrator-neon", "claude-opus-5-5", "custom", "custom-high"}
+			wantLevels := [][]string{{"low", "medium", "high", "xhigh"}, {}, {}, {"low", "medium", "high"}, {"low", "high"}, {"medium"}}
+			wantDefaults := []string{"high", "", "", "medium", "low", "medium"}
+			opening := "gemini-4-neon"
+			if scenario == "kimi-reject-opening" {
+				opening = "gemini-4-carbon"
+				wantLevels[1] = []string{"low", "medium", "high"}
+				wantDefaults[1] = "high"
+			}
+			if len(catalog.Models) != len(wantIDs) {
+				t.Fatalf("models = %+v", catalog.Models)
+			}
+			for i, model := range catalog.Models {
+				levels := []string{}
+				for _, option := range model.ThinkingOptions {
+					levels = append(levels, option.ID)
+				}
+				if model.ID != wantIDs[i] || model.IsDefault != (model.ID == opening) || !reflect.DeepEqual(levels, wantLevels[i]) || model.DefaultThinkingOptionID != wantDefaults[i] {
+					t.Fatalf("model = %+v, thinking = %v; want %s/%v/%s", model, levels, wantIDs[i], wantLevels[i], wantDefaults[i])
+				}
+			}
+		})
+	}
+}
+
+func TestACPModelSelectorKimiPropagatesInterruption(t *testing.T) {
+	for _, interruption := range []string{"cancel", "deadline"} {
+		t.Run(interruption, func(t *testing.T) {
+			config := acpModelSelectorConfig(t, "stall")
+			ready := filepath.Join(t.TempDir(), "probe-ready")
+			config["env"].(map[string]any)["SELECTOR_PROBE_READY"] = ready
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			result := make(chan error, 1)
+			go func() {
+				_, err := FetchACPProviderCatalog(ctx, "kimi", config, t.TempDir())
+				result <- err
+			}()
+			// Do not mistake a startup timeout for an interrupted model probe.
+			for {
+				if _, err := os.Stat(ready); err == nil {
+					break
+				}
+				select {
+				case err := <-result:
+					t.Fatalf("fixture did not reach the model probe: %v", err)
+				case <-time.After(10 * time.Millisecond):
+				}
+			}
+			want := context.DeadlineExceeded
+			if interruption == "cancel" {
+				want = context.Canceled
+				cancel()
+			}
+			if err := <-result; !errors.Is(err, want) {
+				t.Fatalf("interrupted probe = %v, want %v", err, want)
+			}
+		})
+	}
+}
+
+func TestACPModelSelectorCatalogRequiresConfirmedRestore(t *testing.T) {
+	for _, provider := range []string{"agy", "antigravity"} {
+		for _, scenario := range []string{"restore-reject", "restore-unacknowledged", "restore-unchanged"} {
+			t.Run(provider+"/"+scenario, func(t *testing.T) {
+				_, err := FetchACPProviderCatalog(t.Context(), provider, acpModelSelectorConfig(t, scenario), t.TempDir())
+				if err == nil || !strings.Contains(err.Error(), "restore opening model") {
+					t.Fatalf("unconfirmed restore was accepted: %v", err)
+				}
+			})
+		}
+	}
 }
 
 func TestACPModelSelectorCatalogPrefersCanonicalInventory(t *testing.T) {
