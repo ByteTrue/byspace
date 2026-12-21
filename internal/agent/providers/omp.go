@@ -65,6 +65,8 @@ type OMPManagedSession struct {
 	closed                  bool
 	idleActivity            nativeIdleActivity
 	noSession               bool
+	sessionID               string
+	sessionFile             string
 	backgroundWork          ompBackgroundWorkState
 	hostTools               *ompHostTools
 }
@@ -85,6 +87,9 @@ func StartOMPSession(cfg LaunchConfig, command string, args []string) (*OMPManag
 	if _, _, err := ProviderSpecForLaunch(cfg.Provider, cfg.ProviderConfig); err != nil {
 		return nil, err
 	}
+	if cfg.SessionHandle != "" && strings.TrimSpace(cfg.SessionHandle) == "" {
+		return nil, errors.New("OMP session handle is blank")
+	}
 	model := cfg.Model
 	if cfg.ModelProvider != "" && model != "" {
 		model = cfg.ModelProvider + "/" + model
@@ -102,6 +107,7 @@ func StartOMPSession(cfg LaunchConfig, command string, args []string) (*OMPManag
 	}
 	s := &OMPManagedSession{transport: transport, providerID: cfg.Provider, status: "idle", model: model, thinking: cfg.ThinkingOptionID, modeID: cfg.ModeID, featureValues: cfg.FeatureValues, finish: closedSignal(), subs: make(map[int]func(map[string]any))}
 	s.noSession = cfg.NoSession
+	s.sessionFile = cfg.SessionHandle
 	s.transport = &ompIdleTransport{ompTransport: transport, activity: &s.idleActivity}
 	if s.providerID == "" {
 		s.providerID = "omp"
@@ -722,6 +728,9 @@ func (s *OMPManagedSession) LoadNativeHistory(ctx context.Context) error {
 	if stateErr != nil {
 		return stateErr
 	}
+	if !s.acceptOMPSessionIdentity(state) {
+		return errors.New("OMP history does not match the owned session")
+	}
 	s.mu.Lock()
 	s.modelInput = nil
 	if nativeModel, ok := state["model"].(map[string]any); ok {
@@ -780,6 +789,9 @@ func (s *OMPManagedSession) GetState(ctx context.Context) (*sdk.SessionState, er
 	if err != nil {
 		return nil, err
 	}
+	if !s.noSession && !s.acceptOMPSessionIdentity(state) {
+		return nil, errors.New("OMP state does not match the owned session")
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	provider, modelID, modelName := s.providerID, s.model, s.model
@@ -805,7 +817,7 @@ func (s *OMPManagedSession) GetState(ctx context.Context) (*sdk.SessionState, er
 	}
 	streaming, _ := state["isStreaming"].(bool)
 	return &sdk.SessionState{
-		SessionID: stringValue(state["sessionId"]), Model: &sdk.Model{Provider: provider, ID: modelID, Name: modelName, Input: append([]string(nil), s.modelInput...)},
+		SessionID: stringValue(state["sessionId"]), SessionFile: stringValue(state["sessionFile"]), Model: &sdk.Model{Provider: provider, ID: modelID, Name: modelName, Input: append([]string(nil), s.modelInput...)},
 		ThinkingLevel: thinking, IsStreaming: streaming || s.status == "running",
 		IsCompacting: ompBool(state["isCompacting"]), SessionName: stringValue(state["sessionName"]),
 		MessageCount: ompInt(state["messageCount"]), PendingMessageCount: ompInt(state["queuedMessageCount"]),

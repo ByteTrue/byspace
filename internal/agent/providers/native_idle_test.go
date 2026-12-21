@@ -3,6 +3,7 @@ package providers
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
@@ -51,6 +52,34 @@ func startIdleACP(t *testing.T, capabilities map[string]any) (*ACPSession, strin
 	}
 	t.Cleanup(func() { _ = session.Close() })
 	return session, control
+}
+
+func TestACPIdleRestoreIdentity(t *testing.T) {
+	for _, returned := range []any{nil, "", "different-session", " ", 42} {
+		t.Run(fmt.Sprint(returned), func(t *testing.T) {
+			exe, args, env, control := idlenative.Launch(t, "acp")
+			idlenative.Write(t, control, idlenative.Control{State: map[string]any{"loadSession": true}, LoadSessionID: returned, NullLoadResult: returned == nil})
+			session, err := StartACPSession(LaunchConfig{Provider: "fixture-acp", Cwd: t.TempDir(), Env: env, SessionHandle: "owned-session"}, ProviderSpec{ID: "fixture-acp", Binary: exe, DefaultArgs: args}, "")
+			if err == nil {
+				_ = session.Close()
+				t.Fatal("accepted changed ACP restoration identity")
+			}
+		})
+	}
+	// ACP load responses normally omit sessionId; the requested id remains authoritative.
+	exe, args, env, control := idlenative.Launch(t, "acp")
+	// Explicitly advertise load support, without adding a nonstandard returned id.
+	idlenative.Write(t, control, idlenative.Control{State: map[string]any{"loadSession": true}})
+	session, err := StartACPSession(LaunchConfig{Provider: "fixture-acp", Cwd: t.TempDir(), Env: env, SessionHandle: "owned-session"}, ProviderSpec{ID: "fixture-acp", Binary: exe, DefaultArgs: args}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = session.Close() })
+	state, err := session.GetState(t.Context())
+	if err != nil || state.SessionID != "owned-session" {
+		t.Fatalf("restored state = %+v, %v", state, err)
+	}
+	requireNativeIdle(t, session, true)
 }
 
 func TestACPIdleNativeResumability(t *testing.T) {
@@ -153,6 +182,68 @@ func TestOMPIdleRetainsLocalWorkDespiteSettledNativeState(t *testing.T) {
 				requireNativeIdle(t, s, true)
 			}
 		})
+	}
+}
+
+func TestNativeIdleRejectsPeerReplacement(t *testing.T) {
+	for _, protocol := range []string{"omp", "acp"} {
+		t.Run(protocol, func(t *testing.T) {
+			exe, args, env, control := idlenative.Launch(t, protocol)
+			cwd := t.TempDir()
+			handle, id := filepath.Join(cwd, "owned.jsonl"), "owned-id"
+			state := idlenative.Settled()
+			if protocol == "acp" {
+				handle, state = id, map[string]any{"loadSession": true}
+			}
+			env = idlenative.WithConversation(t, env, filepath.Join(cwd, "native-store.json"), handle, id, []idlenative.Message{{Role: "user", Text: "prior conversation"}})
+			idlenative.Write(t, control, idlenative.Control{State: state, ReplaceSession: true})
+			cfg := LaunchConfig{Provider: protocol, Cwd: cwd, Env: env, SessionHandle: handle}
+			if protocol == "acp" {
+				session, err := StartACPSession(cfg, ProviderSpec{ID: protocol, Binary: exe, DefaultArgs: args}, "")
+				if err == nil {
+					_ = session.Close()
+					t.Fatal("ACP accepted a fresh session in place of the requested one")
+				}
+				return
+			}
+			session, err := StartOMPSession(cfg, exe, args)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = session.Close() })
+			if err := session.LoadNativeHistory(t.Context()); err == nil {
+				t.Fatal("OMP accepted history from a fresh replacement")
+			}
+			requireNativeIdle(t, session, false)
+		})
+	}
+}
+
+func TestOMPIdleRejectsStableForeignSession(t *testing.T) {
+	exe, args, env, control := idlenative.Launch(t, "omp")
+	session, err := StartOMPSession(LaunchConfig{Provider: "omp", Cwd: t.TempDir(), Env: env, SessionHandle: "owned-session.jsonl"}, exe, args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = session.Close() })
+	idlenative.Write(t, control, idlenative.Control{State: idlenative.Settled()})
+	requireNativeIdle(t, session, false)
+	if _, err := session.GetState(t.Context()); err == nil {
+		t.Fatal("foreign native state was accepted for persistence")
+	}
+}
+
+func TestOMPIdleRejectsStableChangedID(t *testing.T) {
+	session, control := startIdleOMP(t, false)
+	if _, err := session.GetState(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	state := idlenative.Settled()
+	state["sessionId"] = "different-id-at-same-file"
+	idlenative.Write(t, control, idlenative.Control{State: state})
+	requireNativeIdle(t, session, false)
+	if _, err := session.GetState(t.Context()); err == nil {
+		t.Fatal("changed session id was accepted for persistence")
 	}
 }
 

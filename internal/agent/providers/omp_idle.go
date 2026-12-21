@@ -45,24 +45,18 @@ func (s *OMPManagedSession) CanStopRuntime(ctx context.Context) (bool, error) {
 	if tracked, ok := transport.(*ompIdleTransport); ok {
 		transport = tracked.ompTransport
 	}
-	var identity string
 	for range 2 {
 		state, err := transport.Request(ctx, map[string]any{"type": "get_state"})
 		if err != nil {
 			return false, err
 		}
-		if !ompNativeSettled(state) {
+		if !ompNativeSettled(state) || !s.acceptOMPSessionIdentity(state) {
 			return false, nil
 		}
 		observed, quiet := s.idleActivity.snapshot()
 		if !quiet || observed != revision {
 			return false, nil
 		}
-		next := stringValue(state["sessionId"]) + "\x00" + stringValue(state["sessionFile"])
-		if identity != "" && identity != next {
-			return false, nil
-		}
-		identity = next
 	}
 	if err := ctx.Err(); err != nil {
 		return false, err
@@ -72,6 +66,29 @@ func (s *OMPManagedSession) CanStopRuntime(ctx context.Context) (bool, error) {
 	}
 	after, quiet := s.idleActivity.snapshot()
 	return quiet && after == revision, nil
+}
+
+// acceptOMPSessionIdentity pins fresh sessions once, and never replaces a restored launch
+// handle with an unrelated native response. OMP's session id is not its resume file.
+func (s *OMPManagedSession) acceptOMPSessionIdentity(state map[string]any) bool {
+	id, file := stringValue(state["sessionId"]), stringValue(state["sessionFile"])
+	if strings.TrimSpace(id) == "" || strings.TrimSpace(file) == "" {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if (s.sessionID != "" && s.sessionID != id) || (s.sessionFile != "" && s.sessionFile != file) {
+		return false
+	}
+	s.sessionID, s.sessionFile = id, file
+	return true
+}
+
+// MatchesPersistence binds the daemon's durable record to this runtime's native identity.
+func (s *OMPManagedSession) MatchesPersistence(id, handle string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return !s.noSession && s.sessionID != "" && s.sessionFile != "" && id == s.sessionID && handle == s.sessionFile
 }
 
 func ompNativeSettled(state map[string]any) bool {

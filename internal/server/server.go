@@ -4647,6 +4647,36 @@ func (s *Server) syncPiPersistenceChecked(mp *managedPi) error {
 	if s.agents[rec.ID] != mp || mp.closing.Load() {
 		return nil
 	}
+	if hasNativePersistenceIdentity(mp.session) {
+		proposed := rec
+		proposed.Persistence = &store.AgentPersistenceHandle{Provider: rec.Provider, SessionID: sid, NativeHandle: handle}
+		if !nativePersistenceMatches(mp.session, proposed) ||
+			(rec.Persistence != nil && !nativePersistenceMatches(mp.session, rec)) {
+			return errors.New("native persistence does not match the owned runtime")
+		}
+		// Compare and write under the store lock. A new session may establish its first
+		// handle, but a late writer cannot replace or resurrect an existing conversation.
+		stored, updated, err := s.store.UpdateAgent(rec.ID, func(current *store.AgentRecord) bool {
+			if current.Provider != rec.Provider || current.ArchivedAt != nil || (rec.Persistence != nil && current.Persistence == nil) ||
+				(current.Persistence != nil && !nativePersistenceMatches(mp.session, *current)) {
+				return false
+			}
+			metadata := map[string]any(nil)
+			if current.Persistence != nil {
+				metadata = current.Persistence.Metadata
+			}
+			current.Persistence = &store.AgentPersistenceHandle{Provider: rec.Provider, SessionID: sid, NativeHandle: handle, Metadata: metadata}
+			return true
+		})
+		if err != nil {
+			return err
+		}
+		if !updated {
+			return errors.New("native persistence record changed or is no longer live")
+		}
+		mp.replaceRecord(*stored)
+		return nil
+	}
 	if st.SessionFile != "" {
 		mp.setPiSessionBaseline(st.SessionFile)
 	}

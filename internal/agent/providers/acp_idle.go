@@ -5,6 +5,13 @@ import (
 	"time"
 )
 
+// MatchesPersistence uses ACP's session id as its resume handle; it is not a session file.
+func (s *ACPSession) MatchesPersistence(id, handle string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.sessionID != "" && id == s.sessionID && handle == s.sessionID
+}
+
 // CanStopRuntime uses the native ACP session ledger, not a transport/plugin capability. ACP
 // has no generic idle RPC: only an owned, connected, negotiated resumable session with no
 // foreground/deferred work, requests, buffered output, terminals or observed children may stop.

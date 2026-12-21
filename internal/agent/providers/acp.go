@@ -162,6 +162,9 @@ func startACPSessionWithNegotiationTimeout(ctx context.Context, negotiationTimeo
 	if _, _, err := ProviderSpecForLaunch(cfg.Provider, cfg.ProviderConfig); err != nil {
 		return nil, &ACPStartupError{Stage: ACPStartupLaunch, Err: err}
 	}
+	if cfg.SessionHandle != "" && strings.TrimSpace(cfg.SessionHandle) == "" {
+		return nil, &ACPStartupError{Stage: ACPStartupSession, Err: errors.New("ACP session handle is blank")}
+	}
 	bin := strings.TrimSpace(cmdOverride)
 	args := append([]string(nil), spec.DefaultArgs...)
 	if bin == "" {
@@ -285,6 +288,19 @@ func startACPSessionWithNegotiationTimeout(ctx context.Context, negotiationTimeo
 		if err != nil {
 			return failStart(ACPStartupSession, fmt.Errorf("acp %s: %w", method, err))
 		}
+		if res == nil {
+			return failStart(ACPStartupSession, fmt.Errorf("acp %s: response has no session state", method))
+		}
+		if returned, present := res["sessionId"]; present && returned != cfg.SessionHandle {
+			return failStart(ACPStartupSession, fmt.Errorf("acp %s: response changed the restored session identity", method))
+		}
+		// The load response ends replay. Commit its last buffered message before exposing
+		// the session, and do not leave replay cursors looking like foreground work.
+		s.flushFramesOnTimer()
+		s.mu.Lock()
+		s.activeTextIdx, s.activeThinkIdx, s.activeUserTextIdx = -1, -1, -1
+		s.activeUserMessageID = ""
+		s.mu.Unlock()
 		s.applyACPSessionCatalog(res)
 		// Hermes' client-owned approval mode is not part of the native session snapshot.
 		if !cfg.ApplyResumeOverrides && cfg.Provider != "agy" && cfg.Provider != "antigravity" && cfg.Provider != "hermes" {
@@ -296,7 +312,7 @@ func startACPSessionWithNegotiationTimeout(ctx context.Context, negotiationTimeo
 			return failStart(ACPStartupSession, fmt.Errorf("acp session/new: %w", err))
 		}
 		sid, _ := res["sessionId"].(string)
-		if sid == "" {
+		if strings.TrimSpace(sid) == "" {
 			return failStart(ACPStartupSession, fmt.Errorf("acp session/new: response has no sessionId"))
 		}
 		s.mu.Lock()
@@ -802,6 +818,10 @@ func (s *ACPSession) handleNotificationOrRequest(method string, rpcID any, msg m
 	updType, _ := upd["sessionUpdate"].(string)
 
 	s.mu.Lock()
+	if sessionID, present := params["sessionId"]; present && s.sessionID != "" && sessionID != s.sessionID {
+		s.mu.Unlock()
+		return
+	}
 	if s.suppressAntigravityUpdateLocked(updType) {
 		s.mu.Unlock()
 		return

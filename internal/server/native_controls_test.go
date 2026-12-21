@@ -13,6 +13,18 @@ import (
 	"time"
 )
 
+// Catalog warmup publishes independently of a control request. Permit only those snapshots;
+// rejected controls must still produce no agent, workspace, or other side-effect broadcasts.
+func assertNoNativeControlBroadcasts(t *testing.T, observer *recordingSink) {
+	t.Helper()
+	for _, envelope := range decodeRecordedMessages(t, observer) {
+		message, _ := envelope["message"].(map[string]any)
+		if message["type"] != "providers_snapshot_update" {
+			t.Fatalf("unacknowledged control broadcast: %v", envelope)
+		}
+	}
+}
+
 func TestNativeProfileRetainsAcknowledgedModelWhenThinkingFails(t *testing.T) {
 	srv, mp, _ := claudeModeServer(t, buildClaudeModeCLI(t), "claude")
 	sink := &recordingSink{}
@@ -67,9 +79,7 @@ func TestNativeControlRejectionKeepsAcknowledgedSettings(t *testing.T) {
 					if tc.name == "thinking" && !sameControl(saved.Config.ThinkingOptionID, before.ThinkingOptionID) {
 						t.Fatalf("rejected thinking persisted: %+v", saved.Config)
 					}
-					if observer.count() != 0 {
-						t.Fatalf("rejected settings published: %v", decodeRecordedMessages(t, observer))
-					}
+					assertNoNativeControlBroadcasts(t, observer)
 				})
 			}
 		})
@@ -251,6 +261,7 @@ func TestNativeOMPControlPeer(t *testing.T) {
 			success = false
 		case "get_state":
 			data["sessionId"] = "omp-controls"
+			data["sessionFile"] = "omp-controls.jsonl"
 		}
 		_ = out.Encode(map[string]any{"type": "response", "id": req["id"], "command": req["type"], "success": success, "error": "native OMP control refused", "data": data})
 	}
@@ -402,9 +413,7 @@ func TestNativeStaleControlCannotRecreateDeletedRecord(t *testing.T) {
 	if err != nil || saved != nil {
 		t.Fatalf("deleted record recreated: %+v %v", saved, err)
 	}
-	if observer.count() != 0 {
-		t.Fatalf("stale control broadcast: %v", decodeRecordedMessages(t, observer))
-	}
+	assertNoNativeControlBroadcasts(t, observer)
 }
 
 func TestNativeStaleFeatureObservationCannotRecreateRecord(t *testing.T) {
@@ -445,9 +454,10 @@ func TestNativeStaleFeatureObservationCannotRecreateRecord(t *testing.T) {
 		t.Fatal("model did not finish")
 	}
 	saved, err := store.New(srv.homeDir).GetAgent(id)
-	if err != nil || saved != nil || observer.count() != 0 || responsePayload(t, sink)["accepted"] != false {
+	if err != nil || saved != nil || responsePayload(t, sink)["accepted"] != false {
 		t.Fatalf("stale feature observation restored record: saved=%+v error=%v frames=%v response=%v", saved, err, decodeRecordedMessages(t, observer), responsePayload(t, sink))
 	}
+	assertNoNativeControlBroadcasts(t, observer)
 }
 
 func TestNativeProfileModelResetAndRestartOnlyThinking(t *testing.T) {
