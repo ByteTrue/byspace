@@ -3886,7 +3886,8 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 			sess.SeedTimeline(restored)
 		}
 	}
-	if sessionPath != "" && (rec.Provider == "codex" || rec.Provider == "opencode" || rec.Provider == "omp") {
+	sessionProviderSpec, _ := providers.ProviderSpecForLaunch(rec.Provider, providerConfig)
+	if sessionPath != "" && (sessionProviderSpec.Protocol == "codex-rpc" || sessionProviderSpec.Protocol == "opencode-http" || sessionProviderSpec.Protocol == "omp-rpc") {
 		loader, ok := sess.(interface {
 			LoadNativeHistory(context.Context) error
 		})

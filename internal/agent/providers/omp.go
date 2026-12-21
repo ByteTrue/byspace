@@ -680,51 +680,40 @@ func (s *OMPManagedSession) LoadNativeHistory(ctx context.Context) error {
 	}
 	s.sessionName = stringValue(state["sessionName"])
 	s.mu.Unlock()
+	// OMP's get_messages is a transcript of the current durable leaf, so a resumed session
+	// already excludes abandoned branches. It is read-only and does not schedule a turn.
 	result, err := s.transport.Request(ctx, map[string]any{"type": "get_messages"})
 	if err != nil {
 		return err
 	}
 	messages, _ := result["messages"].([]any)
+	childrenResult, childrenErr := s.transport.Request(ctx, map[string]any{"type": "get_subagents"})
+	if childrenErr != nil {
+		childrenResult = nil
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if len(s.timeline) > 0 {
-		return nil
+		// Seeded history may already cover the parent, but child recovery still needs the native
+		// registry snapshot after a process replacement.
+		messages = nil
 	}
-	for _, raw := range messages {
-		message, _ := raw.(map[string]any)
-		role := stringValue(message["role"])
-		switch role {
-		case "user":
-			s.timeline = append(s.timeline, sdk.TimelineEntry{Seq: s.seq + 1, SeqEnd: s.seq + 1, Item: sdk.TimelineItem{Type: "user_message", Text: ompMessageText(message["content"])}})
-			s.seq++
-		case "assistant":
-			blocks, _ := message["content"].([]any)
-			for _, blockRaw := range blocks {
-				block, _ := blockRaw.(map[string]any)
-				typ := stringValue(block["type"])
-				item := sdk.TimelineItem{}
-				switch typ {
-				case "text":
-					item = sdk.TimelineItem{Type: "assistant_message", Text: stringValue(block["text"]), MessageID: stringValue(message["responseId"])}
-				case "thinking":
-					item = sdk.TimelineItem{Type: "reasoning", Text: stringValue(block["thinking"])}
-				case "toolCall":
-					item = sdk.TimelineItem{Type: "tool_call", CallID: stringValue(block["id"]), Name: stringValue(block["name"]), Status: "completed", Detail: sdk.BuildToolCallDetail(stringValue(block["name"]), block["arguments"], nil)}
-				default:
-					continue
-				}
-				s.timeline = append(s.timeline, sdk.TimelineEntry{Seq: s.seq + 1, SeqEnd: s.seq + 1, Item: item})
-				s.seq++
+	if s.subagents == nil {
+		s.subagents = make(map[string]sdk.SubagentDescriptor)
+	}
+	s.restoreOMPHistoryLocked(messages)
+	if childrenResult != nil {
+		children, _ := childrenResult["subagents"].([]any)
+		if children == nil {
+			children, _ = childrenResult["children"].([]any)
+		}
+		for _, rawChild := range children {
+			if child, ok := rawChild.(map[string]any); ok {
+				s.upsertOMPSubagentLocked(map[string]any{"type": "subagent_lifecycle", "timestamp": child["updatedAt"], "payload": child}, true)
 			}
-		case "toolResult":
-			item := sdk.TimelineItem{Type: "tool_call", CallID: stringValue(message["toolCallId"]), Name: stringValue(message["toolName"]), Status: "completed", Detail: sdk.BuildToolCallDetail(stringValue(message["toolName"]), nil, message["content"])}
-			if failed, _ := message["isError"].(bool); failed {
-				item.Status = "failed"
-			}
-			s.timeline = append(s.timeline, sdk.TimelineEntry{Seq: s.seq + 1, SeqEnd: s.seq + 1, Item: item})
-			s.seq++
 		}
 	}
+	s.recoverOMPSubagentsLocked()
 	return nil
 }
 
@@ -1100,8 +1089,26 @@ func (s *OMPManagedSession) handleSlashCommand(ctx context.Context, message stri
 
 func (s *OMPManagedSession) SubagentTimeline(_ string, subagentID string) ([]sdk.TimelineEntry, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	return append([]sdk.TimelineEntry(nil), s.subagentTimelines[subagentID]...), nil
+	rows := append([]sdk.TimelineEntry(nil), s.subagentTimelines[subagentID]...)
+	descriptor := s.subagents[subagentID]
+	s.mu.Unlock()
+	if len(rows) > 0 {
+		return rows, nil
+	}
+	// The native API resolves the child's current durable branch. Fall back to its session file
+	// when older OMP versions do not expose the child transcript command.
+	result, err := s.transport.Request(context.Background(), map[string]any{"type": "get_subagent_messages", "subagentId": subagentID, "sessionFile": descriptor.SessionFile})
+	if err == nil {
+		if messages, ok := result["messages"].([]any); ok {
+			if restored := mapOMPChildMessages(messages); len(restored) > 0 {
+				return restored, nil
+			}
+		}
+	}
+	if descriptor.SessionFile == "" {
+		return nil, nil
+	}
+	return loadOMPChildTimeline(descriptor.SessionFile)
 }
 
 func (s *OMPManagedSession) ListSubagents(parentAgentID string) []sdk.SubagentDescriptor {
@@ -1146,9 +1153,16 @@ func (s *OMPManagedSession) upsertOMPSubagentLocked(event map[string]any, lifecy
 		}
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
+	if eventAt := ompHistoryTimestamp(event["timestamp"]); eventAt != "" {
+		now = eventAt
+	}
 	descriptor, exists := s.subagents[id]
 	if !exists {
-		descriptor = sdk.SubagentDescriptor{ID: id, Provider: s.providerID, Status: "running", CreatedAt: now, UpdatedAt: now}
+		createdAt := stringValue(payload["createdAt"])
+		if createdAt == "" {
+			createdAt = now
+		}
+		descriptor = sdk.SubagentDescriptor{ID: id, Provider: s.providerID, Status: "running", CreatedAt: createdAt, UpdatedAt: now}
 	}
 	if agent := stringValue(payload["agent"]); agent != "" {
 		descriptor.Title = &agent
@@ -1167,7 +1181,7 @@ func (s *OMPManagedSession) upsertOMPSubagentLocked(event map[string]any, lifecy
 	}
 	if lifecycle {
 		switch stringValue(payload["status"]) {
-		case "started":
+		case "started", "running", "pending":
 			descriptor.Status = "running"
 		case "completed":
 			descriptor.Status = "completed"
