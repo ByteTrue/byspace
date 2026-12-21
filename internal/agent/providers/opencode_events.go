@@ -118,11 +118,13 @@ func (s *OpenCodeSession) startEventStream() {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s.eventCancel = cancel
+	s.streamGeneration++
+	generation := s.streamGeneration
 	s.mu.Unlock()
-	go s.consumeOpenCodeEvents(ctx)
+	go s.consumeOpenCodeEvents(ctx, generation)
 }
 
-func (s *OpenCodeSession) consumeOpenCodeEvents(ctx context.Context) {
+func (s *OpenCodeSession) consumeOpenCodeEvents(ctx context.Context, generation int) {
 	client := s.streamHTTPClient
 	if client == nil {
 		client = s.httpClient
@@ -141,7 +143,14 @@ func (s *OpenCodeSession) consumeOpenCodeEvents(ctx context.Context) {
 				if s.version == 2 {
 					s.recoverOpenCodeApprovals(ctx)
 				}
-				records, streamErr := readOpenCodeStream(ctx, resp.Body, 5*time.Second, 30*time.Second, s.handleOpenCodeEvent)
+				records, streamErr := readOpenCodeStream(ctx, resp.Body, 5*time.Second, 30*time.Second, func(event map[string]any) {
+					s.mu.Lock()
+					current := !s.closed && s.streamGeneration == generation
+					s.mu.Unlock()
+					if current {
+						s.handleOpenCodeEvent(event)
+					}
+				})
 				_ = resp.Body.Close()
 				if streamErr == nil && records > 0 {
 					backoff = 100 * time.Millisecond

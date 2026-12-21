@@ -11,6 +11,7 @@ export interface AcpProviderCatalogEntry {
   installLink: string;
   install?: string;
   command: readonly [string, ...string[]];
+  extends?: string;
   env?: Readonly<Record<string, string>>;
   params?: Readonly<Record<string, unknown>>;
 }

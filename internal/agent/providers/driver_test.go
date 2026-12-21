@@ -1,6 +1,8 @@
 package providers
 
 import (
+	"os"
+	"strings"
 	"testing"
 
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
@@ -73,4 +75,45 @@ func TestSnapshotUsesDiscoveredModelsOnlyForReadyProviders(t *testing.T) {
 		return
 	}
 	t.Fatal("pi is missing from the snapshot")
+}
+
+func TestClaudeDiscoveryFailureKeepsCuratedCatalogAndPublishesError(t *testing.T) {
+	entries := BuildSnapshotEntries(func(providerID string) ProviderCatalog {
+		if providerID == "claude" {
+			return ProviderCatalog{
+				Models:         ClaudeModelsWithSettingsVersion(nil, "2.1.321", map[string]struct{}{}),
+				ModelsProvided: true,
+				Error:          "Claude model discovery timed out",
+			}
+		}
+		return ProviderCatalog{}
+	}, "fake-pi", map[string]any{"claude": map[string]any{"command": []any{mustTestExecutable(t)}}})
+	for _, entry := range entries {
+		if entry["provider"] != "claude" {
+			continue
+		}
+		if entry["status"] != "error" || entry["error"] != "Claude model discovery timed out" {
+			t.Fatalf("Claude discovery error was not published: %#v", entry)
+		}
+		models, _ := entry["models"].([]sdk.CatalogModel)
+		if len(models) == 0 {
+			t.Fatalf("failed discovery discarded the curated catalog: %#v", entry)
+		}
+		for _, model := range models {
+			if strings.HasPrefix(model.ID, "claude-mythos-") {
+				t.Fatalf("curated fallback exposed an unverified model %q", model.ID)
+			}
+		}
+		return
+	}
+	t.Fatal("Claude is missing from the snapshot")
+}
+
+func mustTestExecutable(t *testing.T) string {
+	t.Helper()
+	path, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return path
 }
