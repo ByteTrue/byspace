@@ -61,7 +61,7 @@ func TestOpenCodeSameDirectorySessionContextIsIsolatedAndReleased(t *testing.T) 
 	cwd := t.TempDir()
 	t.Setenv("CUSTOM_TOKEN", "never-transmit")
 	cfg := LaunchConfig{Cwd: cwd, SessionHandle: "first", Env: []string{"PATH=fixture-path", "BYSPACE_AGENT_ID=agent-one", "BYSPACE_AGENT_CREDENTIAL=never-transmit", "CUSTOM_TOKEN=never-transmit"}}
-	first, err := StartOpenCodeSession(cfg, peer.URL)
+	first, err := newOpenCodeV2SessionWithContext(cfg, peer.URL, "", false, newOpenCodeSessionContext(cfg))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +69,7 @@ func TestOpenCodeSameDirectorySessionContextIsIsolatedAndReleased(t *testing.T) 
 	cfg.SessionHandle = "second"
 	cfg.Env = append(cfg.Env[:0:0], cfg.Env...)
 	cfg.Env[1] = "BYSPACE_AGENT_ID=agent-two"
-	second, err := StartOpenCodeSession(cfg, peer.URL)
+	second, err := newOpenCodeV2SessionWithContext(cfg, peer.URL, "", false, newOpenCodeSessionContext(cfg))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +86,7 @@ func TestOpenCodeSameDirectorySessionContextIsIsolatedAndReleased(t *testing.T) 
 	}
 	mu.Unlock()
 	cfg.SessionHandle = "first"
-	duplicate, err := StartOpenCodeSession(cfg, peer.URL)
+	duplicate, err := newOpenCodeV2SessionWithContext(cfg, peer.URL, "", false, newOpenCodeSessionContext(cfg))
 	if duplicate != nil {
 		_ = duplicate.Close()
 	}
@@ -104,7 +104,7 @@ func TestOpenCodeSameDirectorySessionContextIsIsolatedAndReleased(t *testing.T) 
 		t.Error("closing first changed second")
 	}
 	mu.Unlock()
-	reused, err := StartOpenCodeSession(cfg, peer.URL)
+	reused, err := newOpenCodeV2SessionWithContext(cfg, peer.URL, "", false, newOpenCodeSessionContext(cfg))
 	if err != nil {
 		t.Fatal(err)
 	}

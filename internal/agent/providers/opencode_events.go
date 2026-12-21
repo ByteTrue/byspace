@@ -150,6 +150,7 @@ func (s *OpenCodeSession) startEventStream() {
 }
 
 func (s *OpenCodeSession) consumeOpenCodeEvents(ctx context.Context, generation int) {
+	go s.maintainOpenCodeContext(ctx)
 	client := s.streamHTTPClient
 	if client == nil {
 		client = s.httpClient
@@ -179,6 +180,7 @@ func (s *OpenCodeSession) consumeOpenCodeEvents(ctx context.Context, generation 
 			resp, err = client.Do(req)
 			if err == nil && resp.StatusCode >= 200 && resp.StatusCode < 300 {
 				if s.version == 2 {
+					s.requestOpenCodeContextRecovery()
 					s.recoverOpenCodeApprovals(ctx)
 				}
 				records, streamErr := readOpenCodeStream(ctx, resp.Body, 5*time.Second, 30*time.Second, func(event map[string]any) {
@@ -186,7 +188,7 @@ func (s *OpenCodeSession) consumeOpenCodeEvents(ctx context.Context, generation 
 					current := !s.closed && s.streamGeneration == generation
 					s.mu.Unlock()
 					if current {
-						s.handleOpenCodeEvent(event)
+						s.handleOpenCodeEventContext(ctx, event)
 					}
 				})
 				_ = resp.Body.Close()
@@ -234,6 +236,10 @@ func openCodeModelParts(provider, model string) (string, string) {
 }
 
 func (s *OpenCodeSession) handleOpenCodeEvent(envelope map[string]any) {
+	s.handleOpenCodeEventContext(context.Background(), envelope)
+}
+
+func (s *OpenCodeSession) handleOpenCodeEventContext(eventCtx context.Context, envelope map[string]any) {
 	event := envelope
 	if payload, ok := envelope["payload"].(map[string]any); ok {
 		event = payload
@@ -248,10 +254,11 @@ func (s *OpenCodeSession) handleOpenCodeEvent(envelope map[string]any) {
 	typeName := openCodeString(event["type"])
 	if s.version == 2 {
 		if typeName == "session.created" {
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			ctx, cancel := context.WithTimeout(eventCtx, 2*time.Second)
 			err := s.adoptOpenCodeContext(ctx, openCodeString(properties["sessionID"]), openCodeString(properties["parentID"]))
 			cancel()
 			if err != nil {
+				s.requestOpenCodeContextRecovery()
 				s.mu.Lock()
 				s.lastError = err.Error()
 				s.mu.Unlock()

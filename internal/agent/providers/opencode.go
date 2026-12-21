@@ -124,8 +124,8 @@ func startOpenCodeSessionWithArgs(cfg LaunchConfig, cmdOverride string, commandA
 		if err == nil && server != nil {
 			var sess *OpenCodeSession
 			var sessErr error
-			if dedicated && server.Version == 2 {
-				sess, sessErr = newOpenCodeV2SessionWithMCP(cfg, server.URL, server.Password, true)
+			if server.Version == 2 {
+				sess, sessErr = newOpenCodeV2SessionWithContext(cfg, server.URL, server.Password, dedicated, newOpenCodeSessionContext(cfg))
 			} else if dedicated {
 				sessErr = fmt.Errorf("scoped MCP requires OpenCode v2")
 			} else {

@@ -58,14 +58,14 @@ func TestOpenCodeDescendantContextFollowsOnlyItsNativeOwnerAndReconnects(t *test
 	}))
 	defer peer.Close()
 	cfg := LaunchConfig{Cwd: t.TempDir(), SessionHandle: "root-one", Env: []string{"BYSPACE_AGENT_ID=agent-one"}}
-	first, err := StartOpenCodeSession(cfg, peer.URL)
+	first, err := newOpenCodeV2SessionWithContext(cfg, peer.URL, "", false, newOpenCodeSessionContext(cfg))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer first.Close()
 	cfg.SessionHandle = "root-two"
 	cfg.Env = []string{"BYSPACE_AGENT_ID=agent-two"}
-	second, err := StartOpenCodeSession(cfg, peer.URL)
+	second, err := newOpenCodeV2SessionWithContext(cfg, peer.URL, "", false, newOpenCodeSessionContext(cfg))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -18,6 +18,8 @@ type openCodeSessionContext struct {
 	mu        sync.Mutex
 	keys      map[string]bool
 	variables map[string]string
+	transport *OpenCodeSession
+	refresh   chan struct{}
 	sessions  map[string]bool
 	released  bool
 }
@@ -42,7 +44,7 @@ func newOpenCodeSessionContext(cfg LaunchConfig) *openCodeSessionContext {
 		return nil
 	}
 	variables["BYSPACE_AGENT_CWD"] = cfg.Cwd
-	return &openCodeSessionContext{variables: variables, sessions: make(map[string]bool), keys: make(map[string]bool)}
+	return &openCodeSessionContext{variables: variables, sessions: make(map[string]bool), keys: make(map[string]bool), refresh: make(chan struct{}, 1)}
 }
 
 func openCodeContextVariable(key string) bool {
@@ -86,10 +88,16 @@ func (s *OpenCodeSession) bindOpenCodeContext(ctx context.Context) error {
 	if scope.released {
 		return fmt.Errorf("OpenCode session context is released")
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	scope.transport = &OpenCodeSession{baseURL: s.baseURL, httpClient: s.httpClient}
+	s.mu.Unlock()
 	if err := s.claimOpenCodeContext(scope, s.sessionID); err != nil {
 		return err
 	}
-	if err := s.putOpenCodeContext(ctx, s.sessionID, scope.variables); err != nil {
+	if err := s.putOpenCodeContext(ctx, scope, s.sessionID, scope.variables); err != nil {
 		return err
 	}
 	for id := range scope.sessions {
@@ -97,7 +105,7 @@ func (s *OpenCodeSession) bindOpenCodeContext(ctx context.Context) error {
 			if err := s.claimOpenCodeContext(scope, id); err != nil {
 				return err
 			}
-			if err := s.putOpenCodeContext(ctx, id, scope.variables); err != nil {
+			if err := s.putOpenCodeContext(ctx, scope, id, scope.variables); err != nil {
 				return err
 			}
 		}
@@ -108,7 +116,7 @@ func (s *OpenCodeSession) bindOpenCodeContext(ctx context.Context) error {
 // scope.mu serializes binding, reconnect and close, so a delayed event cannot
 // reinstall identity after its owner closes.
 func (s *OpenCodeSession) claimOpenCodeContext(scope *openCodeSessionContext, id string) error {
-	key := s.baseURL + "\x00" + id
+	key := scope.transport.baseURL + "\x00" + id
 	openCodeContexts.Lock()
 	defer openCodeContexts.Unlock()
 	if previous := openCodeContexts.owners[key]; previous != nil && previous != scope {
@@ -120,8 +128,10 @@ func (s *OpenCodeSession) claimOpenCodeContext(scope *openCodeSessionContext, id
 	return nil
 }
 
-func (s *OpenCodeSession) putOpenCodeContext(ctx context.Context, id string, variables map[string]string) error {
-	return s.putOpenCodeV2(ctx, "/api/session/"+url.PathEscape(id)+"/environment", map[string]any{"variables": variables})
+func (s *OpenCodeSession) putOpenCodeContext(ctx context.Context, scope *openCodeSessionContext, id string, variables map[string]string) error {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	return scope.transport.putOpenCodeV2(ctx, "/api/session/"+url.PathEscape(id)+"/environment", map[string]any{"variables": variables})
 }
 
 func (s *OpenCodeSession) adoptOpenCodeContext(ctx context.Context, id, parent string) error {
@@ -134,10 +144,120 @@ func (s *OpenCodeSession) adoptOpenCodeContext(ctx context.Context, id, parent s
 	if scope.released || !scope.sessions[parent] || scope.sessions[id] {
 		return nil
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := s.claimOpenCodeContext(scope, id); err != nil {
 		return err
 	}
-	return s.putOpenCodeContext(ctx, id, scope.variables)
+	if err := s.putOpenCodeContext(ctx, scope, id, scope.variables); err != nil {
+		key := scope.transport.baseURL + "\x00" + id
+		openCodeContexts.Lock()
+		if openCodeContexts.owners[key] == scope {
+			delete(openCodeContexts.owners, key)
+		}
+		openCodeContexts.Unlock()
+		delete(scope.keys, key)
+		delete(scope.sessions, id)
+		return err
+	}
+	return nil
+}
+
+func (s *OpenCodeSession) requestOpenCodeContextRecovery() {
+	if scope := s.sessionContext; scope != nil {
+		select {
+		case scope.refresh <- struct{}{}:
+		default:
+		}
+	}
+}
+
+func (s *OpenCodeSession) maintainOpenCodeContext(ctx context.Context) {
+	if s.sessionContext == nil {
+		return
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-s.sessionContext.refresh:
+		}
+		backoff := 100 * time.Millisecond
+		for ctx.Err() == nil {
+			err := s.recoverOpenCodeChildContexts(ctx)
+			if err == nil {
+				break
+			}
+			s.mu.Lock()
+			s.lastError = err.Error()
+			s.mu.Unlock()
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(backoff):
+			}
+			backoff = min(backoff*2, 2*time.Second)
+		}
+	}
+}
+
+func (s *OpenCodeSession) recoverOpenCodeChildContexts(ctx context.Context) error {
+	if s.sessionContext == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	s.mu.Lock()
+	transport := &OpenCodeSession{baseURL: s.baseURL, httpClient: s.httpClient}
+	s.mu.Unlock()
+	parents := []string{s.sessionID}
+	seen := map[string]bool{s.sessionID: true}
+	pages := 0
+	for i := 0; i < len(parents); i++ {
+		parent := parents[i]
+		cursor := ""
+		cursors := make(map[string]bool)
+		for {
+			pages++
+			if pages > 256 || len(parents) > 1024 {
+				return fmt.Errorf("OpenCode child context inventory exceeds recovery limit")
+			}
+			query := url.Values{"parentID": {parent}, "limit": {"100"}}
+			if cursor != "" {
+				query = url.Values{"cursor": {cursor}, "limit": {"100"}}
+			}
+			var page struct {
+				Data   []struct{ ID, ParentID string }
+				Cursor struct{ Next string }
+			}
+			if err := transport.readV2Session(ctx, "?"+query.Encode(), &page); err != nil {
+				return err
+			}
+			if page.Data == nil {
+				return fmt.Errorf("OpenCode child context inventory is missing data")
+			}
+			for _, child := range page.Data {
+				if child.ID == "" || child.ParentID != parent || seen[child.ID] {
+					continue
+				}
+				if err := s.adoptOpenCodeContext(ctx, child.ID, parent); err != nil {
+					return err
+				}
+				seen[child.ID] = true
+				parents = append(parents, child.ID)
+			}
+			cursor = page.Cursor.Next
+			if cursor == "" {
+				break
+			}
+			if cursors[cursor] {
+				return fmt.Errorf("OpenCode child context inventory repeated cursor")
+			}
+			cursors[cursor] = true
+		}
+	}
+	return nil
 }
 
 func (s *OpenCodeSession) releaseOpenCodeContext() error {
@@ -161,14 +281,14 @@ func (s *OpenCodeSession) releaseOpenCodeContext() error {
 	defer cancel()
 	var firstErr error
 	for id := range scope.sessions {
-		key := s.baseURL + "\x00" + id
+		key := scope.transport.baseURL + "\x00" + id
 		openCodeContexts.Lock()
 		owned := openCodeContexts.owners[key] == scope
 		openCodeContexts.Unlock()
 		if !owned {
 			continue
 		}
-		if err := s.putOpenCodeContext(ctx, id, baseline); err != nil && firstErr == nil {
+		if err := s.putOpenCodeContext(ctx, scope, id, baseline); err != nil && firstErr == nil {
 			firstErr = err
 		}
 	}

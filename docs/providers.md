@@ -212,12 +212,14 @@ ownership as other OpenCode helpers. External services reject this configuration
 session; BySpace does not install a plugin or mutate their global configuration. Identity-only Agents
 still share helpers.
 
-Native session context is rebound on reconnect and cleared on close. Descendants observed in native
-creation events inherit only their owning Agent's non-secret context. This is CLI attribution, not a
-permission grant: no Agent credential is transferred. Unlike a provider-side pre-request plugin, an
-event observer cannot guarantee context is installed before a new descendant's first tool call, or
-recover descendants created while disconnected. BySpace does not add a local context endpoint to
-bridge that gap.
+Owned helpers rebind native session context on reconnect and clear it on close. Recovery walks the
+native paginated parent inventory, including descendants created while disconnected, and retries
+failed adoption within bounded requests. This is CLI attribution, not a permission grant: no Agent
+credential is transferred. An event observer still cannot guarantee context is installed before a
+new descendant's first tool call. External services receive no environment writes: the native API
+replaces the whole shell environment and offers no verified merge operation, so BySpace cannot
+preserve an external service's environment while adding attribution. BySpace does not install a
+plugin or add a local context endpoint to bridge that gap.
 
 OpenCode owns user message IDs. Do not pass BySpace-generated IDs to OpenCode prompt APIs; let OpenCode
 create `msg*` IDs and record the user timeline item from the `message.updated` event.
@@ -270,8 +272,8 @@ tool catalog. A provider needs exactly one thing to participate: an agent proces
 `BYSPACE_AGENT_ID` is what makes a created agent a subagent of its caller; the CLI sends it as
 `callerAgentId`.
 
-OpenCode v2 carries non-secret caller identity through its native session environment even when the
-process is shared; see [OpenCode](#opencode) for the scope and descendant timing limits. Providers without
+Owned OpenCode v2 helpers carry non-secret caller identity through the native session environment even
+when the process is shared; see [OpenCode](#opencode) for the scope and descendant timing limits. Providers without
 a per-session environment can still run the CLI, but cannot reliably attribute its caller. CLI authority
 remains the host's own `cli-credential`, the same principal the user's shell uses.
 

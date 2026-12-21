@@ -8,6 +8,35 @@ import (
 	"testing"
 )
 
+func TestOpenCodeExternalSessionPreservesNativeEnvironment(t *testing.T) {
+	var environmentWrites atomic.Int32
+	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/environment") {
+			environmentWrites.Add(1)
+		}
+		if r.URL.Path == "/api/event" {
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+			return
+		}
+		_, _ = w.Write([]byte(`{"data":[]}`))
+	}))
+	defer peer.Close()
+	session, err := StartOpenCodeSession(LaunchConfig{
+		Cwd: t.TempDir(), SessionHandle: "native-root",
+		Env: []string{"BYSPACE_AGENT_ID=local-agent", "PATH=local-path", "HOME=local-home"},
+	}, peer.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got := environmentWrites.Load(); got != 0 {
+		t.Fatalf("external native environment overwritten %d times", got)
+	}
+}
+
 func TestOpenCodeExternalSessionRejectsProcessOverridesBeforeMutation(t *testing.T) {
 	var writes atomic.Int32
 	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
