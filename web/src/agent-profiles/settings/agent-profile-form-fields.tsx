@@ -268,13 +268,13 @@ function AgentProfileAdvancedFields({
                 disabled={state.isSubmitting}
                 data-testid={`agent-profile-tier-${tier}`}
               >
-                {t(`settings.host.agentProfiles.tiers.${tier}.label`)}
+                {t(`settings.host.agentProfiles.tiers.${tier}`)}
               </TabsTrigger>
             ))}
           </TabsList>
         </Tabs>
         <FieldDescription data-testid="agent-profile-tier-field-hint">
-          {t(`settings.host.agentProfiles.tiers.${state.tier}.hint`)}
+          {t("settings.host.agentProfiles.tierHint")}
         </FieldDescription>
       </Field>
 

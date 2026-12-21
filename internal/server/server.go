@@ -469,19 +469,21 @@ type Server struct {
 	// clients. It has its own lock: building one shells out to every provider CLI, and holding s.mu
 	// for that would stall every other request.
 	providerCatalogMu          sync.Mutex
+	providerCatalogPublishMu   sync.Mutex
 	providerCatalogs           map[string]*providerCatalog
 	providerCatalogCacheLoaded bool
 	providerCatalogCacheClosed bool
 	providerCatalogDiscovered  map[string]bool
-	// providerCatalogSeq numbers catalog builds as they start; providerCatalogPublished holds, per
-	// scope, the number of the build that is cached; providerCatalogFloor is the last number issued
-	// before a providers-config edit. A build at or below either is stale (provider_catalog.go).
+	// Builds reserve sequence numbers before probing. Full-scope publication is ordered by ticket;
+	// disjoint provider results merge atomically. Invalidation retires every reserved ticket.
 	providerCatalogSeq       uint64
 	providerCatalogPublished map[string]uint64
 	providerCatalogFloor     uint64
-	// providerCatalogRefreshing holds the one build per scope, including startup warmup, synchronous
-	// refreshes, and scheduled refreshes. Waiters cannot start a duplicate probe during startup.
-	providerCatalogRefreshing map[string]chan struct{}
+	// Full warmups reserve a scope; targeted refreshes reserve just their provider. Invalidation
+	// wakes waiters and detaches retired reservations without waiting for obsolete probes.
+	providerCatalogRefreshing         map[string]chan struct{}
+	providerCatalogProviderRefreshing map[string]map[string]chan struct{}
+	providerCatalogInvalidated        chan struct{}
 	// providerCatalogProbeTimeout shortens a probe attempt in tests; zero uses the 30s default.
 	providerCatalogProbeTimeout time.Duration
 	// providerCatalogBuilder is an explicit probe seam for lifecycle tests; production uses the
@@ -489,8 +491,7 @@ type Server struct {
 	// test with the wait branch, so its concurrency assertion needs no timing window.
 	providerCatalogBuilder     func(context.Context, map[string]any, string, []string) *providerCatalog
 	providerCatalogWaitStarted func()
-	providerCatalogRefreshWake chan struct{}
-	providerCatalogRefreshLast map[string]time.Time
+	providerCatalogSchedule    *providerRefreshSchedule
 	providerCatalogBuildWg     sync.WaitGroup
 	skipProviderCatalogWarmup  bool
 
@@ -3838,6 +3839,12 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 
 	providerConfig := s.providerConfigFor(rec.Provider)
 	spec := providers.ResolveProviderSpecWithConfig(rec.Provider, providerConfig)
+	// Saved generic ACP controls are observations, not explicit resume overrides.
+	// Native load owns them; live control requests run after the restore. Keep
+	// Antigravity's saved-selection migration behavior established by #254.
+	if sessionPath != "" && spec.Protocol == "acp" && rec.Provider != "agy" && rec.Provider != "antigravity" {
+		model, modeID, thinking = "", "", ""
+	}
 	modelProvider, modelID, modelErr := spec.ResolveModelIdentity(model, providerOptionsOf(rec))
 	if modelErr != nil {
 		return nil, modelErr
@@ -4167,6 +4174,17 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 				})
 				s.markAgentAttention(rec.ID, AttentionReasonPermission, nowStr)
 			}
+
+		case "session_info_updated":
+			state, err := acpSelectionState(context.Background(), sess)
+			if err != nil || state == nil {
+				break
+			}
+			updated := mp.mutateRecord(func(record *store.AgentRecord) {
+				applyACPSessionInfo(record, state)
+			})
+			_ = s.store.UpsertAgent(updated)
+			s.broadcastAgentUpdate(updated)
 
 		case "feature_values_changed":
 			values, _ := ev["values"].(map[string]any)
