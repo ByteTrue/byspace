@@ -71,7 +71,17 @@ func (p Peer) Config(id string) map[string]any {
 	return map[string]any{"extends": "codex", "label": "Fixture " + id, "command": command, "env": map[string]any{"OPENAI_BASE_URL": "https://gateway.invalid/v1/responses/", "CODEX_HOME": p.Home}}
 }
 
+func (p Peer) NativeScope(t *testing.T, provider string) {
+	t.Helper()
+	p.setScenario(t, "nativeProvider", provider)
+}
+
 func (p Peer) RespondWithProvider(t *testing.T, method, provider string) {
+	t.Helper()
+	p.setScenario(t, "resultProviders", map[string]any{method: provider})
+}
+
+func (p Peer) setScenario(t *testing.T, key string, value any) {
 	t.Helper()
 	raw, err := os.ReadFile(p.Scenario)
 	if err != nil {
@@ -81,7 +91,7 @@ func (p Peer) RespondWithProvider(t *testing.T, method, provider string) {
 	if err := json.Unmarshal(raw, &scenario); err != nil {
 		t.Fatal(err)
 	}
-	scenario["resultProviders"] = map[string]any{method: provider}
+	scenario[key] = value
 	raw, err = json.Marshal(scenario)
 	if err != nil {
 		t.Fatal(err)

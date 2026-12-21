@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"runtime"
 	"strings"
 )
 
@@ -23,8 +24,10 @@ func resolveCodexInstance(cfg LaunchConfig) (*codexInstance, error) {
 	if cfg.Provider == "codex" || cfg.ProviderConfig["extends"] != "codex" {
 		return nil, nil
 	}
-	env, _ := cfg.ProviderConfig["env"].(map[string]any)
-	raw, exists := env["OPENAI_BASE_URL"]
+	raw, exists, err := codexConfiguredEnv(cfg.ProviderConfig, "OPENAI_BASE_URL")
+	if err != nil {
+		return nil, err
+	}
 	if !exists {
 		return nil, nil
 	}
@@ -52,16 +55,59 @@ func resolveCodexInstance(cfg LaunchConfig) (*codexInstance, error) {
 	label, _ := cfg.ProviderConfig["label"].(string)
 	instance := &codexInstance{key: codexInstancePrefix + cfg.Provider, definition: map[string]any{
 		"name": label, "base_url": parsed.String(), "wire_api": "responses",
-		// Codex resolves this reference inside its own process; no account material
-		// is read or copied into a thread's config, persistence or diagnostics.
-		"env_key": "OPENAI_API_KEY", "requires_openai_auth": false,
 	}}
+	configuredKey, _, err := codexConfiguredEnv(cfg.ProviderConfig, "OPENAI_API_KEY")
+	if err != nil {
+		return nil, err
+	}
+	key, _ := configuredKey.(string)
+	if strings.TrimSpace(key) != "" && (cfg.Env == nil || codexEffectiveKeyPresent(cfg.Env)) {
+		// Only the reference reaches Codex. An authoritative launch environment
+		// can remove/blank a configured key; ambient keys cannot opt into auth.
+		instance.definition["env_key"] = "OPENAI_API_KEY"
+		instance.definition["requires_openai_auth"] = false
+	}
 	switch cfg.Provider {
 	case "openai", "ollama", "lmstudio", "amazon-bedrock", "amazon-bedrock-runtime", "gcp":
 	default:
 		instance.legacy = cfg.Provider
 	}
 	return instance, nil
+}
+
+// ProviderConfig is the explicit (possibly inherited) view, not os.Environ.
+// #290 applies unsetEnv before configured env and supplies the final Env block.
+func codexConfiguredEnv(config map[string]any, name string) (any, bool, error) {
+	env, _ := config["env"].(map[string]any)
+	var value any
+	found := false
+	for key, raw := range env {
+		if !codexEnvNameEqual(key, name) {
+			continue
+		}
+		if found {
+			return nil, false, fmt.Errorf("Codex configured environment contains duplicate %s names", name)
+		}
+		value, found = raw, true
+	}
+	return value, found, nil
+}
+
+func codexEffectiveKeyPresent(env []string) bool {
+	for i := len(env) - 1; i >= 0; i-- {
+		key, value, ok := strings.Cut(env[i], "=")
+		if ok && codexEnvNameEqual(key, "OPENAI_API_KEY") {
+			return strings.TrimSpace(value) != ""
+		}
+	}
+	return false
+}
+
+func codexEnvNameEqual(a, b string) bool {
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(a, b)
+	}
+	return a == b
 }
 
 func (i *codexInstance) owns(key string) bool {

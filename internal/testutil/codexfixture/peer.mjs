@@ -52,9 +52,17 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
     case "thread/fork":
       result = { thread: { id: "forked", modelProvider: request.params.modelProvider } };
       break;
-    case "thread/list":
-      result = { data: scenario.rows ?? [], nextCursor: null };
+    case "thread/list": {
+      const providers = scenario.nativeProvider
+        ? (request.params.modelProviders ?? [scenario.nativeProvider])
+        : null;
+      const rows = scenario.rows ?? [];
+      result = {
+        data: providers ? rows.filter((row) => providers.includes(row.modelProvider)) : rows,
+        nextCursor: null,
+      };
       break;
+    }
     case "collaborationMode/list":
     case "model/list":
       result = { data: [] };
