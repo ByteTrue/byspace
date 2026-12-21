@@ -95,13 +95,13 @@ func (s *Server) handleSetAgentModel(ctx context.Context, sink frameSink, raw js
 		return
 	}
 
-	selectedModel, applyErr := s.applyModelControl(ctx, mp, req.ModelID)
+	selectedModel, modelApplied, applyErr := s.applyModelControl(ctx, mp, req.ModelID)
 
 	var selectedState *sdk.SessionState
 	if applyErr == nil {
 		selectedState, applyErr = s.agentControlState(ctx, mp)
 	}
-	if applyErr != nil && selectedModel == nil {
+	if applyErr != nil && !modelApplied {
 		_ = sendSessionMsg(ctx, sink, "set_agent_model_response", map[string]any{"requestId": req.RequestID, "agentId": req.AgentID, "accepted": false, "error": applyErr.Error()})
 		return
 	}
@@ -336,8 +336,7 @@ func (s *Server) handleAgentConfigApply(ctx context.Context, sink frameSink, raw
 	var modelApplied, thinkingApplied, modeApplied, featuresApplied bool
 	if modelRequested {
 		var selectedModel *string
-		selectedModel, applyErr = s.applyModelControl(ctx, mp, req.Config.ModelID)
-		modelApplied = applyErr == nil || selectedModel != nil
+		selectedModel, modelApplied, applyErr = s.applyModelControl(ctx, mp, req.Config.ModelID)
 		if modelApplied {
 			req.Config.ModelID = selectedModel
 		}

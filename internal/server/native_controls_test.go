@@ -221,6 +221,15 @@ func TestClaudeModelKeepsAcknowledgedChangeWhenDependentFlagFails(t *testing.T) 
 	if err != nil || *saved.Config.Model != "claude-sonnet-4-6" || saved.Config.FeatureValues["fast_mode"] != true {
 		t.Fatalf("acknowledged prefix lost: %+v %v", saved, err)
 	}
+	reset := &recordingSink{}
+	srv.handleSetAgentModel(t.Context(), reset, request(t, map[string]any{"agentId": id, "modelId": nil}))
+	if responsePayload(t, reset)["accepted"] != false {
+		t.Fatal(responsePayload(t, reset))
+	}
+	saved, err = store.New(srv.homeDir).GetAgent(id)
+	if err != nil || saved.Config.Model != nil {
+		t.Fatalf("acknowledged reset lost after flag rejection: %+v %v", saved, err)
+	}
 }
 
 func TestNativeOMPControlPeer(t *testing.T) {

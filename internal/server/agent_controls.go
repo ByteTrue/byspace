@@ -53,7 +53,7 @@ func normalizedControl(value *string) *string {
 	return &trimmed
 }
 
-func (s *Server) applyModelControl(ctx context.Context, mp *managedPi, value *string) (*string, error) {
+func (s *Server) applyModelControl(ctx context.Context, mp *managedPi, value *string) (*string, bool, error) {
 	value = normalizedControl(value)
 	model := ""
 	if value != nil {
@@ -62,11 +62,11 @@ func (s *Server) applyModelControl(ctx context.Context, mp *managedPi, value *st
 	rec := mp.recordSnapshot()
 	provider, nativeModel, err := s.resolveAgentModel(rec, model)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	selected, err := mp.session.SetModel(ctx, provider, nativeModel)
 	if err != nil && selected == nil {
-		return nil, err
+		return nil, false, err
 	}
 	if value != nil && selected != nil {
 		effective := selected.ID
@@ -76,7 +76,7 @@ func (s *Server) applyModelControl(ctx context.Context, mp *managedPi, value *st
 		}
 		value = &effective
 	}
-	return value, err
+	return value, true, err
 }
 
 // OpenCode acknowledges a model/variant pair, just as ACP acknowledges negotiated
