@@ -8,6 +8,7 @@ import {
   type CSSProperties,
 } from "react";
 import { createPortal } from "react-dom";
+import { cn } from "cn";
 import { useTranslation } from "react-i18next";
 import { CircleCheck, Info, TriangleAlert, X } from "lucide-react";
 import { createToastHostStore, type ToastApi, type ToastState } from "./toast-host-store";
@@ -139,7 +140,12 @@ export function AppToaster({ host }: { host: ToastHost }) {
     >
       <Alert
         variant={alertVariant}
-        className="pointer-events-auto w-fit max-w-[480px] pr-10 shadow-md"
+        className={cn(
+          "pointer-events-auto w-fit max-w-[480px] pr-10",
+          toast.options.compact
+            ? "bg-popover pl-3 font-medium text-popover-foreground shadow-sm"
+            : "shadow-md",
+        )}
         onPointerEnter={pause}
         onPointerLeave={resume}
       >

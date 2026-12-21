@@ -132,7 +132,6 @@ type childEntry struct {
 type traversedEntry struct {
 	childEntry
 	visiblePath string
-	depth       int
 }
 
 type rankedEntry struct {
@@ -291,14 +290,13 @@ func searchChildren(input *searchInput) []rankedEntry {
 		return nil
 	}
 	var out []rankedEntry
-	for _, entry := range readChildren(parent) {
+	for _, entry := range input.readChildren(parent) {
 		if !isInsideRoot(input.root, entry.resolvedPath) || !shouldDiscover(entry, input) {
 			continue
 		}
 		candidate := traversedEntry{
 			childEntry:  entry,
 			visiblePath: filepath.Join(visibleParent, entry.name),
-			depth:       1,
 		}
 		if shouldSuggest(candidate, input) {
 			out = append(out, rank(candidate, input))
@@ -308,57 +306,37 @@ func searchChildren(input *searchInput) []rankedEntry {
 }
 
 func searchTree(input *searchInput) []rankedEntry {
-	if input.maxEntriesScanned <= 0 {
-		return nil
-	}
-	roots := make([]traversedEntry, 0)
-	for _, entry := range readChildren(input.root) {
-		if !isInsideRoot(input.root, entry.resolvedPath) || !shouldDiscover(entry, input) {
-			continue
-		}
-		roots = append(roots, traversedEntry{
-			childEntry:  entry,
-			visiblePath: filepath.Join(input.root, entry.name),
-			depth:       1,
-		})
-	}
-
 	visited := map[string]bool{input.root: true}
 	var ranked []rankedEntry
 	scanned := 0
-	queue := roots
-	for len(queue) > 0 {
-		next := queue[0]
-		queue = queue[1:]
-		scanned++
-		if shouldSuggest(next, input) {
-			ranked = append(ranked, rank(next, input))
-		}
-		if next.kind == KindDirectory && !visited[next.resolvedPath] && next.depth < input.maxDepth {
-			visited[next.resolvedPath] = true
-			for _, child := range readChildren(next.resolvedPath) {
+	parents := []traversedEntry{{childEntry: childEntry{resolvedPath: input.root}, visiblePath: input.root}}
+	// Rank a whole breadth-first level before opening any of its directories. A wide
+	// level can already contain the best match when we reach the confidence budget.
+	for depth := 1; depth <= input.maxDepth && len(parents) > 0; depth++ {
+		var next []traversedEntry
+		for _, parent := range parents {
+			for _, child := range input.readChildren(parent.resolvedPath) {
 				if !isInsideRoot(input.root, child.resolvedPath) || !shouldDiscover(child, input) {
 					continue
 				}
-				queue = append(queue, traversedEntry{
-					childEntry:  child,
-					visiblePath: filepath.Join(next.visiblePath, child.name),
-					depth:       next.depth + 1,
-				})
+				entry := traversedEntry{childEntry: child, visiblePath: filepath.Join(parent.visiblePath, child.name)}
+				if shouldSuggest(entry, input) {
+					ranked = append(ranked, rank(entry, input))
+				}
+				scanned++
+				if scanned >= input.maxEntriesScanned {
+					return ranked
+				}
+				if depth < input.maxDepth && child.kind == KindDirectory && !visited[child.resolvedPath] {
+					visited[child.resolvedPath] = true
+					next = append(next, entry)
+				}
 			}
 		}
-		if scanned >= input.maxEntriesScanned {
+		if input.confidentThreshold > 0 && scanned >= input.confidentThreshold && hasConfidentResult(ranked, input.plan.normalizedQuery) {
 			break
 		}
-		if input.confidentThreshold > 0 && scanned >= input.confidentThreshold {
-			query := input.plan.normalizedQuery
-			if query == "" {
-				query = input.plan.searchTerm
-			}
-			if hasConfidentResult(ranked, query) {
-				break
-			}
-		}
+		parents = next
 	}
 	return ranked
 }

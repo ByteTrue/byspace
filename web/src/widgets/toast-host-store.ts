@@ -6,6 +6,8 @@ export type ToastDismissReason = "dismissed" | "replaced";
 export interface ToastShowOptions {
   icon?: ReactNode;
   variant?: ToastVariant;
+  /** Fit a short, persistent status to its icon and label. */
+  compact?: boolean;
   /** null keeps it until dismissed. */
   durationMs?: number | null;
   testID?: string;

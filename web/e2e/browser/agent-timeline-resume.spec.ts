@@ -8,6 +8,7 @@ import {
   scrollTimelinePromptIntoView,
   scrollTimelineUntilOlderHistoryIsReachable,
   seedLongMockAgentTimeline,
+  waitForPersistedCanonicalTimelineRange,
 } from "../support/helpers/timeline-pagination";
 import {
   commitTimelineTurnsWhileDisconnected,
@@ -19,6 +20,39 @@ import {
 } from "../support/helpers/timeline-resume";
 
 test.describe("Agent timeline resume", () => {
+  test("shows loading over cached messages until the refreshed timeline arrives", async ({
+    page,
+  }, testInfo) => {
+    const gate = await installDaemonWebSocketGate(page);
+    const agent = await seedLongMockAgentTimeline({ turns: 3 });
+    try {
+      gate.holdTimelineResponses(agent.agentId);
+      await openAgentTimeline(page, agent);
+      await gate.waitForHeldTimelineResponse();
+      await expect(page.getByTestId("agent-loading")).toHaveText("Loading...");
+      gate.releaseHeldTimelineResponses();
+      await expectTimelinePromptVisible(page, agent.newestPrompt);
+      await waitForPersistedCanonicalTimelineRange(page, agent.agentId);
+      gate.holdTimelineResponses(agent.agentId);
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.reload();
+      await gate.waitForHeldTimelineResponse();
+      await expectTimelinePromptVisible(page, agent.newestPrompt);
+      const loading = page.getByTestId("agent-timeline-loading");
+      await expect(loading).toBeVisible();
+      await expect(loading).toHaveText("Loading...");
+      await expect(page.getByTestId("agent-history-overlay")).toHaveCount(0);
+      await page.screenshot({ path: testInfo.outputPath("cached-loading.png") });
+      gate.releaseHeldTimelineResponses();
+      await expect(loading).toBeHidden();
+      await expectTimelinePromptVisible(page, agent.newestPrompt);
+    } finally {
+      gate.releaseHeldTimelineResponses();
+      gate.restore();
+      await agent.cleanup();
+    }
+  });
+
   test("recovers missing concurrent tools and their reply without a reload", async ({ page }) => {
     const gate = await installDaemonWebSocketGate(page);
     const agent = await seedLongMockAgentTimeline({ turns: 3 });

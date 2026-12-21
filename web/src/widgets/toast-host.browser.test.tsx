@@ -2,6 +2,7 @@ import "../index.css";
 import { i18n } from "@/i18n/i18next";
 import { ToastProvider } from "@/contexts/toast-context";
 import { Button } from "@/ui/button";
+import { WifiOff } from "lucide-react";
 import { useLayoutEffect } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
@@ -76,17 +77,18 @@ it("keeps the reconnect indicator inside its persistent status notice", async ()
   flushSync(() =>
     toast.show("Reconnecting", {
       durationMs: null,
+      compact: true,
       testID: "agent-reconnecting-toast",
       icon: (
-        <span
-          data-testid="agent-reconnecting-status-dot"
-          className="block size-2 rounded-full bg-amber-500"
-        />
+        <WifiOff data-testid="agent-reconnecting-icon" className="size-4 text-status-warning" />
       ),
     }),
   );
   const notice = page.getByTestId("agent-reconnecting-toast");
-  await expect.element(notice.getByTestId("agent-reconnecting-status-dot")).toBeVisible();
+  await expect.element(notice.getByTestId("agent-reconnecting-icon")).toBeVisible();
+  const bounds = page.getByRole("alert").element().getBoundingClientRect();
+  expect(bounds.width).toBeLessThan(200);
+  expect(bounds.height).toBeLessThanOrEqual(40);
   await expect.element(notice).toHaveTextContent("Reconnecting");
 });
 

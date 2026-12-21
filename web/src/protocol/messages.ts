@@ -2538,6 +2538,12 @@ export const OpenProjectRequestSchema = z.object({
 // Smallest shorthand repo path is "a/b": owner, slash, repository.
 const MIN_REPOSITORY_PATH_LENGTH = 3;
 
+export const ProjectDirectoryListRequestSchema = z.object({
+  type: z.literal("project.directory.list.request"),
+  path: z.string().min(1),
+  requestId: z.string(),
+});
+
 export const ProjectAddRequestSchema = z.object({
   type: z.literal("project.add.request"),
   cwd: z.string(),
@@ -3267,6 +3273,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   WorkspaceSetupStatusRequestSchema,
   WorkspaceSetupRunRequestSchema,
   OpenProjectRequestSchema,
+  ProjectDirectoryListRequestSchema,
   ProjectAddRequestSchema,
   ProjectCreateDirectoryRequestSchema,
   WorkspaceGithubSearchRepositoriesRequestSchema,
@@ -3983,6 +3990,16 @@ export const OpenProjectResponseMessageSchema = z.object({
     error: z.string().nullable(),
     // Unknown codes from newer daemons degrade to null; clients fall back to `error`.
     errorCode: z.enum(["directory_not_found"]).nullish().catch(null),
+  }),
+});
+
+export const ProjectDirectoryListResponseSchema = z.object({
+  type: z.literal("project.directory.list.response"),
+  payload: z.object({
+    path: z.string(),
+    directories: z.array(z.string()),
+    error: z.string().nullable(),
+    requestId: z.string(),
   }),
 });
 
@@ -6125,6 +6142,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   FetchAgentHistoryResponseMessageSchema,
   FetchRecentProviderSessionsResponseMessageSchema,
   FetchWorkspacesResponseMessageSchema,
+  ProjectDirectoryListResponseSchema,
   ProjectAddResponseSchema,
   ProjectCreateDirectoryResponseSchema,
   OpenProjectResponseMessageSchema,

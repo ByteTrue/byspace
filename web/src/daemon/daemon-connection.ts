@@ -2392,6 +2392,12 @@ export class DaemonConnection {
     });
   }
 
+  async listProjectDirectories(path: string) {
+    return this.sendNamespacedCorrelatedSessionRequest<"project.directory.list.response">({
+      message: { type: "project.directory.list.request", path },
+    });
+  }
+
   async addProject(cwd: string, requestId?: string): Promise<ProjectAddPayload> {
     return this.sendCorrelatedSessionRequest({
       requestId,
