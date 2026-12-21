@@ -128,12 +128,18 @@ func runMuseRecoveryHelper() {
 					}
 					_ = encoder.Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "error": map[string]any{"code": -32000, "message": "page unavailable"}})
 					_ = encoder.Encode(map[string]any{"jsonrpc": "2.0", "method": "session/contextUsage", "params": map[string]any{"sessionId": "recovery-session", "viewCursor": "live-after-error", "usedTokens": 12}})
+					_ = encoder.Encode(map[string]any{"jsonrpc": "2.0", "method": "view/gap", "params": map[string]any{"sessionId": "recovery-session", "after": "live-after-error", "next": "later"}})
 					continue
 				case 3:
 					if req.Params["cursor"] != "resume-page" {
 						return
 					}
 					result = map[string]any{"events": []any{museRecoveryEvent("turn/completed", "partial-terminal", map[string]any{"turnId": "turn-1", "commandId": commandID})}, "nextCursor": nil}
+				case 4:
+					if req.Params["cursor"] != "live-after-error" {
+						return
+					}
+					result = map[string]any{"events": []any{}, "nextCursor": nil}
 				default:
 					return
 				}

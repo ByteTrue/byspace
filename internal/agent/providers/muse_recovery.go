@@ -102,11 +102,27 @@ func (s *MuseSession) recoverMuseViewAt(ctx context.Context, after string, gener
 	s.mu.Lock()
 	closed := s.closed || s.status == "closed"
 	s.mu.Unlock()
-	if closed || s.viewRecovering || s.viewCursor == "" || (generation != 0 && generation != s.recoveryGeneration) {
+	if closed || s.viewCursor == "" || (generation != 0 && generation != s.recoveryGeneration) {
 		s.notificationMu.Unlock()
 		return
 	}
-	if after != "" && s.viewCursorEvicted && !s.seenViewCursors[museViewCursor{Cursor: after}] && after != s.viewCursor {
+	if after != "" && !s.queueMuseGap(after) {
+		s.notificationMu.Unlock()
+		return
+	}
+	if s.viewRecovering {
+		s.notificationMu.Unlock()
+		return
+	}
+	cursor := s.recoveryRetryCursor
+	if cursor == "" && len(s.recoveryGaps) > 0 {
+		cursor = s.recoveryGaps[0]
+		s.recoveryGaps = s.recoveryGaps[1:]
+	}
+	if cursor == "" {
+		cursor = s.viewCursor
+	}
+	if s.viewCursorEvicted && !s.seenViewCursors[museViewCursor{Cursor: cursor}] && cursor != s.viewCursor {
 		s.stopMuseRecovery()
 		s.failMuseRuntime(errors.New("Muse view gap exceeds retained cursor coverage; reopen the session"))
 		s.notificationMu.Unlock()
@@ -119,13 +135,6 @@ func (s *MuseSession) recoverMuseViewAt(ctx context.Context, after string, gener
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	s.recoveryCancel = cancel
 	s.recoveryDone = make(chan struct{})
-	cursor := after
-	if cursor == "" {
-		cursor = s.recoveryRetryCursor
-	}
-	if cursor == "" {
-		cursor = s.viewCursor
-	}
 	complete := false
 	s.notificationMu.Unlock()
 	defer func() {
@@ -137,7 +146,6 @@ func (s *MuseSession) recoverMuseViewAt(ctx context.Context, after string, gener
 		s.mu.Lock()
 		closed := s.closed || s.status == "closed"
 		s.mu.Unlock()
-		var nextGap string
 		if !closed {
 			if complete {
 				s.recoveryRetryCursor = ""
@@ -146,8 +154,8 @@ func (s *MuseSession) recoverMuseViewAt(ctx context.Context, after string, gener
 			}
 			for _, event := range s.bufferedView {
 				if event.Method == "view/gap" {
-					if nextGap == "" {
-						nextGap = museString(event.Params["after"])
+					if !s.queueMuseGap(museString(event.Params["after"])) {
+						break
 					}
 				} else {
 					s.applyMuseNotification(event, false)
@@ -157,9 +165,10 @@ func (s *MuseSession) recoverMuseViewAt(ctx context.Context, after string, gener
 		s.bufferedView = nil
 		s.viewRecovering = false
 		s.armMuseRecovery()
+		nextGap := !closed && complete && len(s.recoveryGaps) > 0
 		s.notificationMu.Unlock()
-		if nextGap != "" {
-			go s.recoverMuseView(context.Background(), nextGap)
+		if nextGap {
+			go s.recoverMuseView(context.Background(), "")
 		}
 	}()
 	visited := map[string]bool{}
@@ -210,6 +219,26 @@ func (s *MuseSession) recoverMuseViewAt(ctx context.Context, after string, gener
 		}
 		cursor = *next
 	}
+}
+
+// Gaps cannot supersede an incomplete page: their opaque cursors have no sortable
+// relation. Drain the failed checkpoint first, then each distinct reported gap.
+func (s *MuseSession) queueMuseGap(after string) bool {
+	if after == "" {
+		return true
+	}
+	for _, cursor := range s.recoveryGaps {
+		if cursor == after {
+			return true
+		}
+	}
+	if len(s.recoveryGaps) >= museViewRecoveryPages {
+		s.stopMuseRecovery()
+		s.failMuseRuntime(errors.New("Muse view recovery exceeded its gap queue; reopen the session"))
+		return false
+	}
+	s.recoveryGaps = append(s.recoveryGaps, after)
+	return true
 }
 
 // Called with notificationMu held.

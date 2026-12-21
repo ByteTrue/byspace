@@ -65,6 +65,7 @@ type MuseSession struct {
 	recoveryGeneration  uint64
 	recoveryDone        chan struct{}
 	recoveryRetryCursor string
+	recoveryGaps        []string
 	childSessions       map[string]sdk.SubagentDescriptor
 	childTimelines      map[string][]sdk.TimelineEntry
 }
