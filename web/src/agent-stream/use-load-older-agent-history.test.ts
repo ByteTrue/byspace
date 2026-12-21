@@ -58,6 +58,7 @@ function createToast(): FakeToast {
       shown.push({ message, options });
     },
     copied: () => {},
+    whenIdle: (callback) => callback(),
     dismiss: () => {},
     error: () => {},
   };

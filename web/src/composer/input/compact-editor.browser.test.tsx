@@ -29,7 +29,13 @@ beforeEach(async () => {
     root.render(
       <QueryClientProvider client={new QueryClient()}>
         <ToastApiProvider
-          api={{ show: vi.fn(), error: vi.fn(), copied: vi.fn(), dismiss: vi.fn() }}
+          api={{
+            show: vi.fn(),
+            error: vi.fn(),
+            copied: vi.fn(),
+            dismiss: vi.fn(),
+            whenIdle: (callback) => callback(),
+          }}
         >
           <TooltipProvider>
             <MessageInput
