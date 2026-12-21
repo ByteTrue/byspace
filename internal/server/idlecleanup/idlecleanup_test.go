@@ -594,3 +594,35 @@ func waitUntilStopped(t *testing.T, cleanup *Cleanup) {
 	}
 	t.Fatal("Close never started")
 }
+
+func TestProbeFromReplacedRuntimeCannotAuthorizeCollection(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	old := idleRuntime("agent")
+	old.identity = new(int)
+	old.probe = func(context.Context) (bool, error) {
+		close(started)
+		<-release
+		return true, nil
+	}
+	replacement := idleRuntime("agent")
+	replacement.identity = new(int)
+	closeAccepted := false
+	old.decide = func(revalidate func() bool) bool {
+		closeAccepted = revalidate()
+		return closeAccepted
+	}
+	host := newFakeHost(old)
+	cleanup := host.cleanup()
+	done := make(chan struct{})
+	go func() { cleanup.Sweep(); close(done) }()
+	<-started
+	host.runtimes = []*fakeRuntime{replacement}
+	close(release)
+	<-done
+	if old.closeCalls != 1 || closeAccepted {
+		t.Fatalf("obsolete runtime close attempts = %d, accepted = %t; want one rejected attempt", old.closeCalls, closeAccepted)
+	}
+	if replacement.closeCalls != 0 {
+		t.Fatalf("replacement close calls = %d, want 0", replacement.closeCalls)
+	}
+}

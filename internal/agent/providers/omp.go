@@ -46,11 +46,15 @@ type OMPManagedSession struct {
 	toolArgs                map[string]any
 	pendingPermissions      map[string]map[string]any
 	subagents               map[string]sdk.SubagentDescriptor
+	subagentTimelines       map[string][]sdk.TimelineEntry
 	commands                []sdk.SlashCommand
 	usage                   *sdk.AgentUsage
 	featureValues           map[string]any
 	model                   string
 	thinking                string
+	activeCompactionIdx     int
+	compactionActive        bool
+	turnStartedEmitted      bool
 	sessionName             string
 	modeID                  string
 	finish                  chan struct{}
@@ -58,6 +62,18 @@ type OMPManagedSession struct {
 	nextSub                 int
 	closed                  bool
 	hostTools               *ompHostTools
+}
+
+func subscribeOMPSubagents(ctx context.Context, transport ompTransport) error {
+	_, err := transport.Request(ctx, map[string]any{"type": "set_subagent_subscription", "level": "events"})
+	if err == nil {
+		return nil
+	}
+	_, fallbackErr := transport.Request(ctx, map[string]any{"type": "set_subagent_subscription", "level": "progress"})
+	if fallbackErr != nil {
+		return errors.Join(err, fallbackErr)
+	}
+	return nil
 }
 
 func StartOMPSession(cfg LaunchConfig, command string, args []string) (*OMPManagedSession, error) {
@@ -105,6 +121,7 @@ func StartOMPSession(cfg LaunchConfig, command string, args []string) (*OMPManag
 	s.pendingPermissions = make(map[string]map[string]any)
 	s.pendingPromptResults = make(map[string]map[string]any)
 	s.subagents = make(map[string]sdk.SubagentDescriptor)
+	s.subagentTimelines = make(map[string][]sdk.TimelineEntry)
 	if len(cfg.MCPServers) > 0 {
 		bridge, definitions, bridgeErr := connectOMPHostTools(context.Background(), cfg.MCPServers, cfg.Cwd, currentOMPEnvironment(cfg.Env))
 		if bridgeErr != nil {
@@ -123,6 +140,10 @@ func StartOMPSession(cfg LaunchConfig, command string, args []string) (*OMPManag
 			_ = transport.Close()
 			return nil, fmt.Errorf("configure OMP host tools: %w", setupErr)
 		}
+	}
+	if err := subscribeOMPSubagents(context.Background(), transport); err != nil {
+		_ = transport.Close()
+		return nil, fmt.Errorf("configure OMP subagent events: %w", err)
 	}
 	transport.OnEvent(func(event map[string]any) {
 		if !s.hostTools.handle(context.Background(), transport, event) {
@@ -198,6 +219,9 @@ func ompApprovalArgs(modeID string) ([]string, error) {
 }
 
 func (s *OMPManagedSession) refreshUsageEventForTurn(turnID string) {
+	if s.transport == nil {
+		return
+	}
 	s.mu.Lock()
 	before := s.usage
 	if before != nil {
@@ -279,12 +303,17 @@ func ompConfiguredExtraArgs(config map[string]any) []string {
 	return out
 }
 func (s *OMPManagedSession) SetFeatureValues(values map[string]any) {
-	copy := make(map[string]any, len(values))
-	for key, value := range values {
-		copy[key] = value
-	}
 	s.mu.Lock()
-	s.featureValues = copy
+	previous := make(map[string]any, len(s.featureValues))
+	for key, value := range s.featureValues {
+		previous[key] = value
+	}
+	if s.featureValues == nil {
+		s.featureValues = map[string]any{}
+	}
+	for key, value := range values {
+		s.featureValues[key] = value
+	}
 	s.mu.Unlock()
 	if enabled, ok := values["fast_mode"].(bool); ok {
 		go func() {
@@ -294,12 +323,26 @@ func (s *OMPManagedSession) SetFeatureValues(values map[string]any) {
 				err = fmt.Errorf("OMP Fast mode response did not confirm requested state %t", enabled)
 			}
 			s.mu.Lock()
-			defer s.mu.Unlock()
 			if err != nil {
+				s.featureValues = previous
 				s.lastError = err.Error()
+				callbacks := s.copySubscribersLocked()
+				actual := any(false)
+				if value, ok := previous["fast_mode"]; ok {
+					actual = value
+				}
+				s.mu.Unlock()
+				for _, fn := range callbacks {
+					fn(map[string]any{"type": "feature_values_changed", "provider": s.providerID, "accepted": false, "values": map[string]any{"fast_mode": actual}, "error": err.Error()})
+				}
 				return
 			}
 			s.featureValues["fast_mode"] = actual
+			callbacks := s.copySubscribersLocked()
+			s.mu.Unlock()
+			for _, fn := range callbacks {
+				fn(map[string]any{"type": "feature_values_changed", "provider": s.providerID, "accepted": true, "values": map[string]any{"fast_mode": actual}})
+			}
 		}()
 	}
 }
@@ -404,6 +447,11 @@ func (s *OMPManagedSession) Prompt(ctx context.Context, message string, images [
 		s.mu.Unlock()
 		return errors.New("OMP turn is already running")
 	}
+	s.mu.Unlock()
+	if handled, commandErr := s.handleSlashCommand(ctx, message); handled {
+		return commandErr
+	}
+	s.mu.Lock()
 	s.turnCounter++
 	s.turnID = fmt.Sprintf("turn_%d", s.turnCounter)
 	s.turnToken = fmt.Sprintf("omp-%d", time.Now().UnixNano())
@@ -742,10 +790,36 @@ func (s *OMPManagedSession) SetThinkingLevel(ctx context.Context, level string) 
 	}
 	return err
 }
+
+var ompBuiltinCommands = []sdk.SlashCommand{
+	{Name: "compact", Description: "Manually compact the session context", ArgumentHint: "[instructions]", Source: "builtin", Kind: "command"},
+	{Name: "autocompact", Description: "Toggle automatic context compaction", ArgumentHint: "[on|off|toggle]", Source: "builtin", Kind: "command"},
+	{Name: "handoff", Description: "Hand off from planning to implementation", ArgumentHint: "[instructions]", Source: "builtin", Kind: "command"},
+	{Name: "rewind", Description: "Rewind the conversation", ArgumentHint: "<messageId>", Source: "builtin", Kind: "command"},
+}
+
+func ompCommandsWithBuiltins(commands []sdk.SlashCommand) []sdk.SlashCommand {
+	out := append([]sdk.SlashCommand(nil), ompBuiltinCommands...)
+	seen := make(map[string]bool, len(out))
+	for _, command := range out {
+		seen[command.Name] = true
+	}
+	for _, command := range commands {
+		if !seen[command.Name] {
+			out = append(out, command)
+			seen[command.Name] = true
+		}
+	}
+	return out
+}
+
 func (s *OMPManagedSession) GetCommands(ctx context.Context) ([]sdk.SlashCommand, error) {
 	s.mu.Lock()
 	if len(s.commands) > 0 {
 		out := append([]sdk.SlashCommand(nil), s.commands...)
+		if s.providerID != "" {
+			out = ompCommandsWithBuiltins(out)
+		}
 		s.mu.Unlock()
 		return out, nil
 	}
@@ -755,7 +829,11 @@ func (s *OMPManagedSession) GetCommands(ctx context.Context) ([]sdk.SlashCommand
 		return nil, err
 	}
 	commands := mapOMPCommands(result["commands"])
+	if s.providerID != "" {
+		commands = ompCommandsWithBuiltins(commands)
+	}
 	s.mu.Lock()
+	s.commands = append([]sdk.SlashCommand(nil), commands...)
 	s.mu.Unlock()
 	return commands, nil
 }
@@ -924,6 +1002,83 @@ func (s *OMPManagedSession) RespondToPermission(requestID string, response map[s
 	s.mu.Unlock()
 	return nil
 }
+
+func (s *OMPManagedSession) RewindCapabilities() RewindCapabilities {
+	return RewindCapabilities{Conversation: true}
+}
+
+func (s *OMPManagedSession) RewindConversation(ctx context.Context, messageID string) error {
+	messageID = strings.TrimSpace(messageID)
+	if messageID == "" {
+		return errors.New("rewind needs a message id")
+	}
+	_, err := s.transport.Request(ctx, map[string]any{"type": "branch", "entryId": messageID})
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.timeline = nil
+	s.seq = 0
+	s.activeTextIdx, s.activeThinkIdx = -1, -1
+	s.mu.Unlock()
+	return nil
+}
+
+func (s *OMPManagedSession) handleSlashCommand(ctx context.Context, message string) (bool, error) {
+	trimmed := strings.TrimSpace(message)
+	if !strings.HasPrefix(trimmed, "/") || strings.HasPrefix(trimmed, "//") {
+		return false, nil
+	}
+	name, args, _ := strings.Cut(strings.TrimPrefix(trimmed, "/"), " ")
+	name, args = strings.TrimSpace(name), strings.TrimSpace(args)
+	if name == "" {
+		return false, nil
+	}
+	switch name {
+	case "compact":
+		_, err := s.transport.Request(ctx, map[string]any{"type": "compact", "customInstructions": args})
+		if err == nil {
+			s.handleEvent(map[string]any{"type": "compaction_start", "reason": "manual"})
+			s.handleEvent(map[string]any{"type": "compaction_end", "reason": "manual"})
+		}
+		return true, err
+	case "autocompact":
+		enabled := strings.EqualFold(args, "on")
+		if strings.EqualFold(args, "toggle") || args == "" {
+			state, err := s.GetState(ctx)
+			if err != nil {
+				return true, err
+			}
+			enabled = !state.AutoCompactionEnabled
+		} else if !enabled && !strings.EqualFold(args, "off") {
+			return true, fmt.Errorf("usage: /autocompact [on|off|toggle]")
+		}
+		_, err := s.transport.Request(ctx, map[string]any{"type": "set_auto_compaction", "enabled": enabled})
+		if err == nil {
+			s.mu.Lock()
+			if s.featureValues == nil {
+				s.featureValues = map[string]any{}
+			}
+			s.featureValues["auto_compaction"] = enabled
+			s.mu.Unlock()
+		}
+		return true, err
+	case "handoff":
+		_, err := s.transport.Request(ctx, map[string]any{"type": "handoff", "customInstructions": args})
+		return true, err
+	case "rewind":
+		return true, s.RewindConversation(ctx, args)
+	default:
+		return false, nil
+	}
+}
+
+func (s *OMPManagedSession) SubagentTimeline(_ string, subagentID string) ([]sdk.TimelineEntry, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]sdk.TimelineEntry(nil), s.subagentTimelines[subagentID]...), nil
+}
+
 func (s *OMPManagedSession) ListSubagents(parentAgentID string) []sdk.SubagentDescriptor {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -981,6 +1136,9 @@ func (s *OMPManagedSession) upsertOMPSubagentLocked(event map[string]any, lifecy
 	}
 	if toolCallID := stringValue(payload["parentToolCallId"]); toolCallID != "" {
 		descriptor.ToolCallID = &toolCallID
+	}
+	if parentSubagentID := stringValue(payload["parentSubagentId"]); parentSubagentID != "" {
+		descriptor.ParentSubagentID = &parentSubagentID
 	}
 	if lifecycle {
 		switch stringValue(payload["status"]) {
@@ -1066,11 +1224,147 @@ func (s *OMPManagedSession) Close() error {
 	return s.transport.Close()
 }
 
+func (s *OMPManagedSession) appendVisibleItemLocked(item sdk.TimelineItem) map[string]any {
+	entry := s.appendLocked(item)
+	return ompTimelineEvent(entry)
+}
+
+func ompStatusTool(name, callID, label, text, status string, metadata map[string]any) sdk.TimelineItem {
+	return sdk.TimelineItem{Type: "tool_call", CallID: callID, Name: name, Status: status, Detail: map[string]any{"type": "plain_text", "label": label, "text": text}, Metadata: metadata}
+}
+
+func ompTodoItem(raw map[string]any) sdk.TaskItem {
+	status := stringValue(raw["status"])
+	return sdk.TaskItem{Text: stringValue(raw["content"]), Status: status, Completed: status == "completed"}
+}
+
+func ompTodoTimeline(raw any) (sdk.TimelineItem, bool) {
+	rows, ok := raw.([]any)
+	if !ok {
+		if result, ok := raw.(map[string]any); ok {
+			if details, ok := result["details"].(map[string]any); ok {
+				if phases, ok := details["phases"].([]any); ok {
+					for _, phaseRaw := range phases {
+						if phase, ok := phaseRaw.(map[string]any); ok {
+							if tasks, ok := phase["tasks"].([]any); ok {
+								rows = append(rows, tasks...)
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	if len(rows) == 0 {
+		return sdk.TimelineItem{}, false
+	}
+	items := make([]sdk.TaskItem, 0, len(rows))
+	for _, value := range rows {
+		row, ok := value.(map[string]any)
+		if ok {
+			items = append(items, ompTodoItem(row))
+		}
+	}
+	if len(items) == 0 {
+		return sdk.TimelineItem{}, false
+	}
+	return sdk.TimelineItem{Type: "todo", Items: items}, true
+}
+
+func ompCustomTimeline(message map[string]any) (sdk.TimelineItem, bool) {
+	customType := stringValue(message["customType"])
+	if customType == "" {
+		return sdk.TimelineItem{}, false
+	}
+	display, ok := message["display"].(bool)
+	if !ok {
+		display = true
+	}
+	content := ompMessageText(message["content"])
+	if content == "" {
+		content = stringValue(message["text"])
+	}
+	return sdk.TimelineItem{Type: "custom_message", CustomType: customType, Display: display, Content: content, Details: message["details"]}, true
+}
+
+func (s *OMPManagedSession) appendTelemetryLocked(event map[string]any) []map[string]any {
+	typ := stringValue(event["type"])
+	var item sdk.TimelineItem
+	switch typ {
+	case "notice":
+		level := stringValue(event["level"])
+		if level == "" {
+			level = "info"
+		}
+		item = sdk.TimelineItem{Type: "notification", Level: level, Message: stringValue(event["message"])}
+	case "goal_updated":
+		goal, _ := event["goal"].(map[string]any)
+		objective := stringValue(goal["objective"])
+		if objective == "" {
+			objective = "OMP goal updated"
+		}
+		item = ompStatusTool("omp_goal_updated", "omp-goal:"+stringValue(goal["id"]), "OMP goal "+stringValue(goal["status"]), objective, "completed", map[string]any{"synthetic": true, "source": "omp_goal_updated"})
+	case "auto_retry_start":
+		attempt := ompInt(event["attempt"])
+		max := ompInt(event["maxAttempts"])
+		item = ompStatusTool("omp_auto_retry", fmt.Sprintf("omp-auto-retry:%d", attempt), fmt.Sprintf("OMP retry %d/%d", attempt, max), stringValue(event["errorMessage"]), "running", map[string]any{"synthetic": true, "source": typ})
+	case "auto_retry_end":
+		attempt := ompInt(event["attempt"])
+		status, text := "failed", stringValue(event["finalError"])
+		if ompBool(event["success"]) {
+			status, text = "completed", "Retry recovered."
+		}
+		item = ompStatusTool("omp_auto_retry", fmt.Sprintf("omp-auto-retry:%d", attempt), "OMP retry", text, status, map[string]any{"synthetic": true, "source": typ})
+	case "retry_fallback_applied", "retry_fallback_succeeded":
+		item = ompStatusTool("omp_retry_fallback", "omp-retry-fallback:"+typ, "OMP retry fallback", stringValue(event["model"]), "completed", map[string]any{"synthetic": true, "source": typ})
+	default:
+		return nil
+	}
+	return []map[string]any{s.appendVisibleItemLocked(item)}
+}
+
+func (s *OMPManagedSession) appendCompactionLocked(event map[string]any) []map[string]any {
+	typ := stringValue(event["type"])
+	trigger := "auto"
+	if stringValue(event["reason"]) == "manual" {
+		trigger = "manual"
+	}
+	if typ == "auto_compaction_start" || typ == "compaction_start" {
+		entry := s.appendLocked(sdk.TimelineItem{Type: "compaction", Status: "loading", Trigger: trigger})
+		s.activeCompactionIdx = len(s.timeline) - 1
+		s.compactionActive = true
+		return []map[string]any{ompTimelineEvent(entry)}
+	}
+	if !s.compactionActive || s.activeCompactionIdx < 0 || s.activeCompactionIdx >= len(s.timeline) {
+		entry := s.appendLocked(sdk.TimelineItem{Type: "compaction", Status: "completed", Trigger: trigger})
+		return []map[string]any{ompTimelineEvent(entry)}
+	}
+	entry := &s.timeline[s.activeCompactionIdx]
+	entry.Item.Status = "completed"
+	entry.Item.Trigger = trigger
+	if result, ok := event["result"].(map[string]any); ok {
+		entry.Item.PreTokens = ompInt(result["tokensBefore"])
+	}
+	if ompBool(event["aborted"]) || stringValue(event["errorMessage"]) != "" {
+		entry.Item.CompactionReason = ""
+	} else {
+		entry.Item.CompactionReason = stringValue(event["reason"])
+	}
+	s.activeCompactionIdx = -1
+	s.compactionActive = false
+	return []map[string]any{map[string]any{"type": "byspace_stream_timeline", "seq": entry.SeqEnd, "turnId": s.turnID, "item": entry.Item}}
+}
+
 func (s *OMPManagedSession) handleEvent(event map[string]any) {
 	s.mu.Lock()
 	var emitted []map[string]any
 	switch event["type"] {
 	case "agent_start", "turn_start":
+		if !s.turnStartedEmitted {
+			s.status = "running"
+			s.turnStartedEmitted = true
+			emitted = append(emitted, map[string]any{"type": "byspace_turn_started", "turnId": s.turnID, "turnToken": s.turnToken})
+		}
 	case "prompt_result":
 		s.handlePromptResultLocked(event)
 	case "model_changed":
@@ -1097,12 +1391,55 @@ func (s *OMPManagedSession) handleEvent(event map[string]any) {
 		emitted = append(emitted, map[string]any{"type": "thinking_option_changed", "provider": s.providerID, "thinkingOptionId": s.thinking})
 	case "subagent_lifecycle":
 		s.upsertOMPSubagentLocked(event, true)
+		if payload, ok := event["payload"].(map[string]any); ok {
+			if sub, ok := s.subagents[stringValue(payload["id"])]; ok {
+				emitted = append(emitted, map[string]any{"type": "byspace_provider_subagents", "kind": "upsert", "subagent": sub})
+			}
+		}
+	case "subagent_event":
+		if payload, ok := event["payload"].(map[string]any); ok {
+			if s.subagentTimelines == nil {
+				s.subagentTimelines = make(map[string][]sdk.TimelineEntry)
+			}
+			childID := stringValue(payload["id"])
+			nested, _ := payload["event"].(map[string]any)
+			if childID != "" {
+				if message, ok := nested["message"].(map[string]any); ok {
+					if item, ok := ompCustomTimeline(message); ok {
+						n := len(s.subagentTimelines[childID]) + 1
+						s.subagentTimelines[childID] = append(s.subagentTimelines[childID], sdk.TimelineEntry{Seq: n, SeqEnd: n, TurnID: s.turnID, Timestamp: time.Now().UTC().Format(time.RFC3339Nano), Item: item})
+					}
+				}
+			}
+		}
 	case "subagent_progress":
 		s.upsertOMPSubagentLocked(event, false)
+		if payload, ok := event["payload"].(map[string]any); ok {
+			if progress, ok := payload["progress"].(map[string]any); ok {
+				if sub, ok := s.subagents[stringValue(progress["id"])]; ok {
+					emitted = append(emitted, map[string]any{"type": "byspace_provider_subagents", "kind": "upsert", "subagent": sub})
+				}
+			}
+		}
+	case "todo_reminder":
+		if item, ok := ompTodoTimeline(event["todos"]); ok {
+			emitted = append(emitted, s.appendVisibleItemLocked(item))
+		}
+	case "notice", "goal_updated", "auto_retry_start", "auto_retry_end", "retry_fallback_applied", "retry_fallback_succeeded":
+		emitted = append(emitted, s.appendTelemetryLocked(event)...)
+	case "compaction_start", "compaction_end", "auto_compaction_start", "auto_compaction_end":
+		emitted = append(emitted, s.appendCompactionLocked(event)...)
 	case "available_commands_update":
 		commands := mapOMPCommands(event["commands"])
+		if s.providerID != "" {
+			commands = ompCommandsWithBuiltins(commands)
+		}
 		s.commands = append([]sdk.SlashCommand(nil), commands...)
 		emitted = append(emitted, map[string]any{"type": "commands_updated", "commands": commands})
+	case "custom_message":
+		if item, ok := ompCustomTimeline(event); ok {
+			emitted = append(emitted, s.appendVisibleItemLocked(item))
+		}
 	case "message_start":
 		message, _ := event["message"].(map[string]any)
 		if message["role"] == "assistant" {
@@ -1155,6 +1492,10 @@ func (s *OMPManagedSession) handleEvent(event map[string]any) {
 			s.activeTextIdx = -1
 			s.activeThinkIdx = -1
 			s.activeMessageID = ""
+		} else if role == "custom" {
+			if item, ok := ompCustomTimeline(message); ok {
+				emitted = append(emitted, s.appendVisibleItemLocked(item))
+			}
 		} else if role == "user" {
 			text := ompMessageText(message["content"])
 			if text != "" {
@@ -1180,6 +1521,11 @@ func (s *OMPManagedSession) handleEvent(event map[string]any) {
 			callErr = event["result"]
 		}
 		emitted = append(emitted, s.updateToolCallLocked(event, status, event["result"], callErr)...)
+		if stringValue(event["toolName"]) == "todo" {
+			if item, ok := ompTodoTimeline(event["result"]); ok {
+				emitted = append(emitted, s.appendVisibleItemLocked(item))
+			}
+		}
 	case "extension_ui_request":
 		method := stringValue(event["method"])
 		if method == "notify" {
@@ -1195,6 +1541,12 @@ func (s *OMPManagedSession) handleEvent(event map[string]any) {
 			break
 		}
 		if method == "setStatus" {
+			if stringValue(event["statusKey"]) == "byspace:background-work" {
+				var snapshot map[string]any
+				if json.Unmarshal([]byte(stringValue(event["statusText"])), &snapshot) == nil {
+					emitted = append(emitted, map[string]any{"type": "background_work", "provider": s.providerID, "items": snapshot["jobs"]})
+				}
+			}
 			break
 		}
 		if method == "cancel" {
@@ -1211,12 +1563,25 @@ func (s *OMPManagedSession) handleEvent(event map[string]any) {
 			_ = s.transport.Send(map[string]any{"type": "extension_ui_response", "id": event["id"], "cancelled": true})
 		}
 	case "agent_end":
-		terminal, ok := event["isTerminal"].(bool)
-		if !ok || terminal {
+		terminal, hasTerminal := event["isTerminal"].(bool)
+		if !hasTerminal {
+			terminal = !ompBool(event["willRetry"])
+		}
+		if terminal {
 			emitted = append(emitted, s.flushFramesLocked()...)
 			s.status = "idle"
 			s.finishLocked()
-			emitted = append(emitted, map[string]any{"type": "agent_end"})
+			eventType := "byspace_turn_completed"
+			if ompBool(event["aborted"]) {
+				eventType = "byspace_turn_canceled"
+			}
+			if errorText := stringValue(event["errorMessage"]); errorText != "" {
+				eventType = "byspace_turn_failed"
+				emitted = append(emitted, map[string]any{"type": eventType, "turnId": s.turnID, "turnToken": s.turnToken, "error": errorText})
+			} else {
+				emitted = append(emitted, map[string]any{"type": eventType, "turnId": s.turnID, "turnToken": s.turnToken})
+			}
+			s.turnStartedEmitted = false
 			go s.refreshUsageEventForTurn(s.turnID)
 		}
 	}

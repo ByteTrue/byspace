@@ -23,7 +23,11 @@ func runMuseMSPHelper() {
 		case "initialize":
 			result = map[string]any{"schema": map[string]any{"fingerprint": "test"}}
 		case "session/start", "session/resume":
-			result = map[string]any{"session": map[string]any{"sessionId": "native-muse-1", "modelId": "model-a", "providerId": "meta"}, "viewCursor": "c1", "pendingRequests": []any{}, "history": map[string]any{"mode": "inline", "items": []any{map[string]any{"role": "user", "text": "old request"}, map[string]any{"role": "assistant", "text": "old answer"}}}}
+			pending := []any{}
+			if os.Getenv("BYSPACE_MUSE_PENDING_HELPER") == "1" {
+				pending = []any{map[string]any{"userInputId": "resume-q", "toolName": "ask_user", "questions": []any{map[string]any{"id": "q", "header": "Answer", "question": "Choose", "options": []any{}, "optional": true, "selection": map[string]any{"mode": "single", "allowFreeText": true}}}}}
+			}
+			result = map[string]any{"session": map[string]any{"sessionId": "native-muse-1", "modelId": "model-a", "providerId": "meta"}, "viewCursor": "c1", "pendingRequests": pending, "history": map[string]any{"mode": "inline", "items": []any{map[string]any{"role": "user", "text": "old request"}, map[string]any{"role": "assistant", "text": "old answer"}}}}
 		case "session/setModel", "session/setApprovalMode":
 			result = map[string]any{}
 		case "skill/list":
@@ -147,5 +151,18 @@ func TestMuseProcessExitSettlesRunningTurn(t *testing.T) {
 	}
 	if s.Status() != "closed" {
 		t.Fatalf("status=%s", s.Status())
+	}
+}
+
+func TestMuseResumeNormalizesPendingPermissionSnapshot(t *testing.T) {
+	env := append(os.Environ(), "BYSPACE_MUSE_HELPER=1", "BYSPACE_MUSE_PENDING_HELPER=1")
+	s, err := StartMuseSession(LaunchConfig{Provider: "muse", Cwd: t.TempDir(), Env: env, SessionHandle: "native-old"}, os.Args[0], []string{"-test.run=^$"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	pending := s.PendingPermissions()
+	if len(pending) != 1 || pending[0]["id"] != "resume-q" || pending[0]["kind"] != "question" {
+		t.Fatalf("pending snapshot = %#v", pending)
 	}
 }

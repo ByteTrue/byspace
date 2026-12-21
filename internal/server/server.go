@@ -4143,7 +4143,10 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 			}
 
 		case "feature_values_changed":
-			values, _ := ev["featureValues"].(map[string]any)
+			values, _ := ev["values"].(map[string]any)
+			if len(values) == 0 {
+				values, _ = ev["featureValues"].(map[string]any)
+			}
 			if len(values) == 0 {
 				break
 			}

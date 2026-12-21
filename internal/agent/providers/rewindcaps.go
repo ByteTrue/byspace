@@ -24,6 +24,8 @@ func RewindCapabilitiesFor(provider string) RewindCapabilities {
 	case "opencode":
 		// A loaded session narrows this by native API version. Never advertise file-only rewind.
 		return RewindCapabilities{Conversation: true, Both: true}
+	case "omp":
+		return RewindCapabilities{Conversation: true}
 	case "codex":
 		// `thread/rollback` drops turns from the thread; the working tree is untouched.
 		return RewindCapabilities{Conversation: true}
