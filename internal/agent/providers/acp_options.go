@@ -8,11 +8,21 @@ import (
 type acpConfigOption struct {
 	id, current string
 	choices     []ModeDefinition
+	hasChoices  bool
 }
 
 // Category identifies the control, while id is the opaque key for writes.
-// Multiple controls in one category cannot be represented by a single picker.
+// A canonical model ID disambiguates agents that group other controls under "model".
 func acpOption(options []any, category string) acpConfigOption {
+	if category == "model" {
+		for _, raw := range options {
+			option, _ := raw.(map[string]any)
+			if option["id"] == "model" && (option["category"] == "model" || option["category"] == nil || option["category"] == "") {
+				options = []any{option}
+				break
+			}
+		}
+	}
 	var match map[string]any
 	for _, raw := range options {
 		option, _ := raw.(map[string]any)
@@ -37,6 +47,7 @@ func acpOption(options []any, category string) acpConfigOption {
 	option := acpConfigOption{id: id, current: current}
 	if strings.TrimSpace(id) != "" {
 		if values, ok := match["options"].([]any); ok {
+			option.hasChoices = true
 			option.choices = acpChoices(values)
 			if !option.contains(current) {
 				option.current = ""
@@ -44,6 +55,42 @@ func acpOption(options []any, category string) acpConfigOption {
 		}
 	}
 	return option
+}
+
+// The config selector is authoritative when both ACP catalog forms are advertised.
+func (s *ACPSession) modelChoicesLocked() []ModeDefinition {
+	option := acpOption(s.configOptions, "model")
+	if option.hasChoices {
+		return option.choices
+	}
+	choices := make([]ModeDefinition, 0, len(s.nativeModels))
+	for _, model := range s.nativeModels {
+		choices = append(choices, ModeDefinition{ID: model.ID, Label: model.Name})
+	}
+	return choices
+}
+
+// ResolveACPModelSelection recognizes saved Antigravity stream-json selections only when
+// the negotiated catalog has the base model but not the exact suffix-bearing ID.
+// The caller must select the base before checking whether the returned thinking level exists.
+func ResolveACPModelSelection(providerID, modelID string, modelIDs []string) (string, string) {
+	if providerID != "agy" && providerID != "antigravity" || slices.Contains(modelIDs, modelID) {
+		return modelID, ""
+	}
+	index := strings.LastIndexByte(modelID, '-')
+	if index < 0 {
+		return modelID, ""
+	}
+	base, level := modelID[:index], modelID[index+1:]
+	if !slices.Contains(modelIDs, base) {
+		return modelID, ""
+	}
+	switch level {
+	case "xhigh", "high", "medium", "low", "minimal":
+		return base, level
+	default:
+		return modelID, ""
+	}
 }
 
 func (option acpConfigOption) contains(value string) bool {

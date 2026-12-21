@@ -339,10 +339,11 @@ func runACPSelectionCheck(ctx context.Context, report *ACPConformanceReport, ses
 func acpSelectionValues(session *ACPSession, kind string) []string {
 	session.mu.Lock()
 	defer session.mu.Unlock()
-	if kind == "model" && len(session.nativeModels) > 0 {
-		values := make([]string, 0, len(session.nativeModels))
-		for _, model := range session.nativeModels {
-			values = append(values, model.ID)
+	if kind == "model" {
+		choices := session.modelChoicesLocked()
+		values := make([]string, 0, len(choices))
+		for _, choice := range choices {
+			values = append(values, choice.ID)
 		}
 		return values
 	}

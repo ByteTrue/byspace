@@ -51,23 +51,15 @@ func FetchACPProviderCatalog(ctx context.Context, providerID string, providerCon
 	thinkingChoices := acpOption(session.configOptions, "thought_level").choices
 	currentThinking := session.thinking
 	nativeModels := append([]sdk.Model(nil), session.nativeModels...)
-	modeOption := acpOption(session.configOptions, "model")
-	originalMode := session.modeID
+	modelOption := acpOption(session.configOptions, "model")
+	perModelThinking := acpPerModelThinking(providerID) && modelOption.hasChoices
 	originalOptions := append([]any(nil), session.configOptions...)
-	for _, model := range nativeModels {
+	for _, choice := range session.modelChoicesLocked() {
 		catalog.Models = append(catalog.Models, sdk.CatalogModel{
-			ID: model.ID, Label: model.Name, Provider: providerID,
-			IsDefault:    model.ID == defaultModelID || defaultModelID == "" && len(catalog.Models) == 0,
+			ID: choice.ID, Label: choice.Label, Description: choice.Description, Provider: providerID,
+			IsDefault:    choice.ID == defaultModelID || defaultModelID == "" && len(catalog.Models) == 0,
 			IsSelectable: true,
 		})
-	}
-	if len(catalog.Models) == 0 {
-		for _, choice := range acpOption(session.configOptions, "model").choices {
-			catalog.Models = append(catalog.Models, sdk.CatalogModel{
-				ID: choice.ID, Label: choice.Label, Description: choice.Description, Provider: providerID,
-				IsDefault: choice.ID == defaultModelID, IsSelectable: true,
-			})
-		}
 	}
 	if len(catalog.Modes) == 0 {
 		catalog.Modes = acpOption(session.configOptions, "mode").choices
@@ -76,9 +68,12 @@ func FetchACPProviderCatalog(ctx context.Context, providerID string, providerCon
 
 	for i := range catalog.Models {
 		model := &catalog.Models[i]
-		metadata := modelMetadataForACP(nativeModels, model.ID)
-		if metadata == nil {
-			metadata = modelOptionMetadata[model.ID]
+		if perModelThinking {
+			continue
+		}
+		metadata := modelOptionMetadata[model.ID]
+		if !modelOption.hasChoices {
+			metadata = modelMetadataForACP(nativeModels, model.ID)
 		}
 		model.ThinkingOptions, model.DefaultThinkingOptionID = acpThinkingFromMetadata(
 			metadata, model.ID == defaultModelID, thinkingChoices, currentThinking,
@@ -88,14 +83,13 @@ func FetchACPProviderCatalog(ctx context.Context, providerID string, providerCon
 	// Antigravity (agy) and Kimi expose thought_level only for the selected model. Their
 	// advertised model metadata does not carry the complete catalog, so probe each model in the
 	// disposable catalog session and collect the resulting selector options.
-	if (providerID == "antigravity" || providerID == "agy" || providerID == "kimi") && modeOption.id != "" {
+	if perModelThinking {
 		for i := range catalog.Models {
 			model := &catalog.Models[i]
-			if model.ID == defaultModelID || model.ID == "" {
-				continue
-			}
-			if err := session.setConfigOptionValue(ctx, "model", model.ID); err != nil {
-				continue
+			if model.ID != defaultModelID {
+				if _, err := session.SetModel(ctx, providerID, model.ID); err != nil {
+					return ProviderCatalog{}, fmt.Errorf("discover thinking options for model %q: %w", model.ID, err)
+				}
 			}
 			session.mu.Lock()
 			choices := acpOption(session.configOptions, "thought_level").choices
@@ -103,18 +97,6 @@ func FetchACPProviderCatalog(ctx context.Context, providerID string, providerCon
 			session.mu.Unlock()
 			model.ThinkingOptions, model.DefaultThinkingOptionID = acpThinkingOptions(choices, current)
 		}
-		if defaultModelID != "" {
-			_ = session.setConfigOptionValue(ctx, "model", defaultModelID)
-		}
-		if currentThinking != "" {
-			_ = session.setConfigOptionValue(ctx, "thought_level", currentThinking)
-		}
-		session.mu.Lock()
-		session.model = defaultModelID
-		session.modeID = originalMode
-		session.thinking = currentThinking
-		session.configOptions = originalOptions
-		session.mu.Unlock()
 	}
 	if providerID == "cursor" {
 		cursorModels, err := fetchCursorACPModels(ctx, session, defaultModelID)

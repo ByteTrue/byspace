@@ -57,6 +57,7 @@ import {
   getAgentControlHintKey,
   resolveAgentModelSelection,
   resolveThinkingTriggerLabel,
+  selectAgentControlsSlice,
 } from "@/composer/agent-controls/utils";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { useToast } from "@/contexts/toast-context";
@@ -374,36 +375,6 @@ function pickDesktopModel({
   if (nextProviderId === currentProvider) {
     onSelectModel?.(modelId);
   }
-}
-
-type AgentControlsSlice = {
-  provider: string;
-  cwd: string | null;
-  runtimeModelId: string | null;
-  model: string | null | undefined;
-  features: AgentFeature[] | undefined;
-  thinkingOptionId: string | null | undefined;
-  lastUsage: unknown;
-} | null;
-
-function selectAgentControlsSlice(
-  state: ReturnType<typeof useSessionStore.getState>,
-  serverId: string,
-  agentId: string,
-): AgentControlsSlice {
-  const currentAgent = state.sessions[serverId]?.agents?.get(agentId) ?? null;
-  if (!currentAgent) {
-    return null;
-  }
-  return {
-    provider: currentAgent.provider,
-    cwd: currentAgent.cwd,
-    runtimeModelId: currentAgent.runtimeInfo?.model ?? null,
-    model: currentAgent.model,
-    features: currentAgent.features,
-    thinkingOptionId: currentAgent.thinkingOptionId,
-    lastUsage: currentAgent.lastUsage,
-  };
 }
 
 function resolveSnapshotSelectedEntry(
@@ -1483,7 +1454,9 @@ export const AgentControls = memo(function AgentControls({
 }: AgentControlsProps) {
   const { updatePreferences } = useFormPreferences();
   const agent = useSessionStore(
-    useShallow((state) => selectAgentControlsSlice(state, serverId, agentId)),
+    useShallow((state) =>
+      selectAgentControlsSlice(state.sessions[serverId]?.agents?.get(agentId) ?? null),
+    ),
   );
   const isConnected = useHostRuntimeIsConnected(serverId);
   const sessionConnection = useSessionStore(
@@ -1530,11 +1503,18 @@ export const AgentControls = memo(function AgentControls({
     });
   }, [agentProviderDefinitions, agentProviderModels, snapshotSelectedEntry]);
 
+  const {
+    runtimeModelId,
+    model: configuredModelId,
+    runtimeThinkingOptionId,
+    thinkingOptionId: explicitThinkingOptionId,
+  } = agent ?? {};
   const modelSelection = resolveAgentModelSelection({
     models,
-    runtimeModelId: agent?.runtimeModelId,
-    configuredModelId: agent?.model,
-    explicitThinkingOptionId: agent?.thinkingOptionId,
+    runtimeModelId,
+    configuredModelId,
+    runtimeThinkingOptionId,
+    explicitThinkingOptionId,
   });
 
   const modelOptions = useMemo<AgentControlOption[]>(() => {
