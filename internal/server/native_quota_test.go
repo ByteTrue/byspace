@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"github.com/ByteTrue/byspace/internal/store"
@@ -91,6 +92,18 @@ func TestHostNativeQuotaPeer(t *testing.T) {
 		case "session/close":
 			result = map[string]any{}
 		case "usage/read":
+			if gate := os.Getenv("BYSPACE_QUOTA_GATE"); gate != "" {
+				for {
+					value, err := os.ReadFile(gate)
+					if err != nil {
+						os.Exit(101)
+					}
+					if string(value) == "release" {
+						break
+					}
+					time.Sleep(time.Millisecond)
+				}
+			}
 			raw, err := os.ReadFile(os.Getenv("BYSPACE_QUOTA_FILE"))
 			if err != nil {
 				os.Exit(95)
@@ -141,6 +154,65 @@ func hostQuotaCalls(t *testing.T, log string) string {
 		t.Fatal(err)
 	}
 	return string(raw)
+}
+
+func TestHostMuseQuotaRejectsReplacedInFlightRuntime(t *testing.T) {
+	entry, file, log := hostQuotaFixture(t, `{"usage":{"tier":"Pro","observedAtMs":1700000000000,"window":{"usedPercent":25,"resetsAtMs":1700018000000,"windowDurationMins":300},"weekly":{"usedPercent":40,"resetsAtMs":1700604800000}}}`)
+	gate := filepath.Join(filepath.Dir(file), "gate")
+	if err := os.WriteFile(gate, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(gate); err != nil || !filepath.IsAbs(gate) || !info.Mode().IsRegular() {
+		t.Fatal("unverified gate")
+	}
+	defer os.WriteFile(gate, []byte("release"), 0600)
+	entry["env"].(map[string]any)["BYSPACE_QUOTA_GATE"] = gate
+	srv := newIsolatedTestServer(t, t.TempDir())
+	if _, err := srv.store.SaveDaemonConfigChecked(map[string]any{"providers": map[string]any{"muse": entry}}); err != nil {
+		t.Fatal(err)
+	}
+	record := store.AgentRecord{ID: "muse", Provider: "muse", Cwd: srv.homeDir}
+	launch := providers.LaunchConfig{Provider: "muse", ProviderConfig: entry, Cwd: record.Cwd, Env: srv.agentEnv(record)}
+	old, err := providers.StartProviderSession(launch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer old.Close()
+	srv.mu.Lock()
+	srv.agents[record.ID] = &managedPi{record: record, session: old}
+	srv.mu.Unlock()
+	result := make(chan []providers.AccountUsage, 1)
+	go func() { result <- srv.providerAccountUsage(t.Context(), "muse", true) }()
+	deadline := time.NewTimer(5 * time.Second)
+	defer deadline.Stop()
+	tick := time.NewTicker(time.Millisecond)
+	defer tick.Stop()
+	for !strings.Contains(hostQuotaCalls(t, log), "usage/read\n") {
+		select {
+		case <-tick.C:
+		case <-deadline.C:
+			t.Fatal("controlled peer did not receive quota read")
+		}
+	}
+	replacement, err := providers.StartProviderSession(launch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer replacement.Close()
+	srv.mu.Lock()
+	srv.agents[record.ID] = &managedPi{record: record, session: replacement}
+	srv.mu.Unlock()
+	if err := os.WriteFile(gate, []byte("release"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	reports := <-result
+	if len(reports) != 1 || reports[0].Status != "unavailable" || reports[0].LastSuccessful != nil || len(reports[0].Windows) != 0 {
+		t.Fatalf("stale runtime escaped: %+v", reports)
+	}
+	fresh := srv.providerAccountUsage(t.Context(), "muse", true)
+	if len(fresh) != 1 || fresh[0].Status != "available" || *fresh[0].Windows[0].UsedPct != 25 {
+		t.Fatalf("replacement quota missing: %+v", fresh)
+	}
 }
 
 func TestHostNativeQuotaRefreshAuthorization(t *testing.T) {

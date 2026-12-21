@@ -129,7 +129,9 @@ func TestAttachedMuseQuotaPeer(t *testing.T) {
 	if os.Getenv("BYSPACE_MUSE_QUOTA_PEER") != "1" {
 		return
 	}
-	if !reflect.DeepEqual(os.Args[1:], []string{"-test.run=^TestAttachedMuseQuotaPeer$", "--", "--disable-sandbox", "--trust-workspace", "serve"}) {
+	attachedArgs := []string{"-test.run=^TestAttachedMuseQuotaPeer$", "--", "--disable-sandbox", "--trust-workspace", "serve"}
+	standaloneArgs := []string{"-test.run=^TestAttachedMuseQuotaPeer$", "--", "serve"}
+	if !reflect.DeepEqual(os.Args[1:], attachedArgs) && !reflect.DeepEqual(os.Args[1:], standaloneArgs) {
 		os.Exit(91)
 	}
 	log, err := os.OpenFile(os.Getenv("BYSPACE_NATIVE_QUOTA_LOG"), os.O_APPEND|os.O_WRONLY, 0600)
@@ -163,6 +165,10 @@ func TestAttachedMuseQuotaPeer(t *testing.T) {
 			raw, err := os.ReadFile(os.Getenv("BYSPACE_NATIVE_QUOTA_FILE"))
 			if err != nil {
 				os.Exit(94)
+			}
+			if string(raw) == `{"fixtureNativeError":true}` {
+				_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"jsonrpc": "2.0", "id": request.ID, "error": map[string]any{"code": -32001, "message": "private-account token fixture-secret C:/private/account.json"}})
+				continue
 			}
 			result = json.RawMessage(raw)
 		default:
@@ -213,6 +219,16 @@ func TestMuseQuotaReadsOnlyMatchingAttachedSession(t *testing.T) {
 			t.Fatalf("invented usage for %s: %+v %v", invalid, got, err)
 		}
 	}
+	if err := os.WriteFile(filepath.Join(cfg.Cwd, "quota.json"), []byte(`{"fixtureNativeError":true}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, matched, err = reader.ReadAccountUsage(t.Context(), cfg)
+	if !matched || err == nil || err.Error() != museUsageFailureMessage {
+		t.Fatalf("attached native error leaked: %v", err)
+	}
+	if _, err := FetchAccountUsageReports(t.Context(), cfg); err == nil || err.Error() != museUsageFailureMessage {
+		t.Fatalf("standalone native error leaked: %v", err)
+	}
 	if session.Status() != "idle" || len(session.Timeline()) != 0 {
 		t.Fatalf("quota woke agent: %s %+v", session.Status(), session.Timeline())
 	}
@@ -226,7 +242,7 @@ func TestMuseQuotaReadsOnlyMatchingAttachedSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(requests) != "initialize\ninitialized\nsession/start\nview/page\nusage/read\nusage/read\nusage/read\nusage/read\nusage/read\nsession/close\n" {
+	if string(requests) != "initialize\ninitialized\nsession/start\nview/page\nusage/read\nusage/read\nusage/read\nusage/read\nusage/read\nusage/read\ninitialize\ninitialized\nusage/read\nsession/close\n" {
 		t.Fatalf("unexpected native calls: %s", requests)
 	}
 }

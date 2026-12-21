@@ -199,8 +199,9 @@ func (s *Server) fetchNativeAccountUsageReports(ctx context.Context, launch prov
 // its own opaque identity because MSP publishes no stable account identifier.
 func (s *Server) attachedMuseAccountUsage(ctx context.Context, launch providers.LaunchConfig) ([]providers.AccountUsage, error) {
 	type source struct {
-		record store.AgentRecord
-		reader providers.AttachedAccountUsageReader
+		record  store.AgentRecord
+		reader  providers.AttachedAccountUsageReader
+		session providers.ManagedSession
 	}
 	s.mu.Lock()
 	var sources []source
@@ -210,7 +211,7 @@ func (s *Server) attachedMuseAccountUsage(ctx context.Context, launch providers.
 			continue
 		}
 		if reader, ok := agent.session.(providers.AttachedAccountUsageReader); ok {
-			sources = append(sources, source{record, reader})
+			sources = append(sources, source{record, reader, agent.session})
 		}
 	}
 	s.mu.Unlock()
@@ -222,7 +223,11 @@ func (s *Server) attachedMuseAccountUsage(ctx context.Context, launch providers.
 		// The selected source's environment is authoritative. A per-agent override
 		// must not turn a host refresh into a read of another account.
 		report, matched, err := source.reader.ReadAccountUsage(ctx, candidate)
-		if !matched {
+		s.mu.Lock()
+		current := s.agents[source.record.ID]
+		stillAttached := current != nil && current.session == source.session
+		s.mu.Unlock()
+		if !matched || !stillAttached {
 			continue
 		}
 		if err != nil {
@@ -235,7 +240,7 @@ func (s *Server) attachedMuseAccountUsage(ctx context.Context, launch providers.
 		reports = append(reports, report)
 	}
 	if len(reports) == 0 {
-		return nil, fmt.Errorf("Muse quota requires an attached session matching this provider's command and environment.")
+		return []providers.AccountUsage{{Provider: launch.Provider, Status: "unavailable", Windows: []providers.AccountUsageWindow{}, Error: stringPointer("Muse quota requires an attached session matching this provider's command and environment.")}}, nil
 	}
 	return reports, nil
 }

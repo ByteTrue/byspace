@@ -53,14 +53,14 @@ func (s *MuseSession) ReadAccountUsage(ctx context.Context, cfg LaunchConfig) (A
 	conn, quotaID := s.conn, s.quotaID
 	s.mu.Unlock()
 	raw, err := conn.Request(ctx, "usage/read", map[string]any{})
-	if err != nil {
-		return AccountUsage{AccountID: quotaID}, true, errors.New(museUsageFailureMessage)
-	}
 	s.mu.Lock()
 	attached := !s.closed && s.status != "closed" && owner == s.quotaOwner
 	s.mu.Unlock()
 	if !attached {
 		return AccountUsage{}, false, nil
+	}
+	if err != nil {
+		return AccountUsage{AccountID: quotaID}, true, errors.New(museUsageFailureMessage)
 	}
 	report, err := parseMuseAccountUsage(raw)
 	report.AccountID = quotaID
