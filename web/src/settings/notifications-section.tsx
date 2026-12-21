@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { SettingsSection } from "@/components/settings/headings/settings-section";
+import { SettingsCard, SettingsSwitch, SettingsSection } from "@/components/settings";
+import { Info, TriangleAlert } from "lucide-react";
+import { Spinner } from "@/ui/spinner";
+import { notificationOperation } from "@/push-notifications/errors";
 import { useAppSettings } from "@/hooks/use-settings";
 import { APP_SETTINGS_QUERY_KEY } from "@/hooks/use-settings/storage";
 import type {
@@ -9,8 +12,6 @@ import type {
   NotificationPreferences,
 } from "@/protocol/notification-preferences";
 import { Alert, AlertTitle } from "@/ui/alert";
-import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/ui/item";
-import { Switch } from "@/ui/switch";
 import { Button } from "@/ui/button";
 import {
   getNotificationPermission,
@@ -42,7 +43,8 @@ export function NotificationsSection() {
     return () => window.removeEventListener("focus", refreshPermission);
   }, []);
   const mutation = useMutation({
-    mutationFn: (notifications: NotificationPreferences) => updateSettings({ notifications }),
+    mutationFn: (notifications: NotificationPreferences) =>
+      notificationOperation("settings-save", () => updateSettings({ notifications })),
     onError: () => queryClient.invalidateQueries({ queryKey: APP_SETTINGS_QUERY_KEY }),
   });
   const preferences = settings.notifications;
@@ -68,75 +70,63 @@ export function NotificationsSection() {
     [preferences, save],
   );
 
+  let status: string | null = null;
+  let statusVariant: "default" | "destructive" = "default";
+  if (error || mutation.isError) {
+    status = t("settings.notifications.saveFailed");
+    statusVariant = "destructive";
+  } else if (authorization.isError) {
+    status = t("settings.notifications.authorizationFailed");
+    statusVariant = "destructive";
+  } else if (permission === "denied") {
+    status = t("settings.notifications.denied");
+  } else if (permission === "unsupported") {
+    status = t("settings.notifications.unsupported");
+  }
+  const StatusIcon = statusVariant === "destructive" ? TriangleAlert : Info;
+
   return (
     <SettingsSection
       title={t("settings.notifications.title")}
       info={t("settings.notifications.description")}
     >
-      {error || mutation.isError ? (
-        <Alert variant="destructive">
-          <AlertTitle>{t("settings.notifications.saveFailed")}</AlertTitle>
+      {status !== null ? (
+        <Alert variant={statusVariant}>
+          <StatusIcon />
+          <AlertTitle>{status}</AlertTitle>
         </Alert>
       ) : null}
       {permission === "default" ? (
         <Button variant="outline" disabled={authorization.isPending} onClick={handleAuthorize}>
+          {authorization.isPending ? <Spinner data-icon="inline-start" /> : null}
           {t("settings.notifications.allow")}
         </Button>
       ) : null}
-      {permission === "denied" ? (
-        <Alert>
-          <AlertTitle>{t("settings.notifications.denied")}</AlertTitle>
-        </Alert>
-      ) : null}
-      {permission === "unsupported" ? (
-        <Alert>
-          <AlertTitle>{t("settings.notifications.unsupported")}</AlertTitle>
-        </Alert>
-      ) : null}
-      {authorization.isError ? (
-        <Alert variant="destructive">
-          <AlertTitle>{t("settings.notifications.authorizationFailed")}</AlertTitle>
-        </Alert>
-      ) : null}
-      <ItemGroup>
-        <Item variant="outline">
-          <ItemContent>
-            <ItemTitle>{t("settings.notifications.enabled")}</ItemTitle>
-            <ItemDescription>{t("settings.notifications.enabledHint")}</ItemDescription>
-          </ItemContent>
-          <Switch
-            aria-label={t("settings.notifications.enabled")}
-            checked={preferences.enabled}
-            disabled={disabled}
-            onCheckedChange={handleEnabled}
-          />
-        </Item>
-        <Item variant="outline">
-          <ItemContent>
-            <ItemTitle>{t("settings.notifications.hidePreviews")}</ItemTitle>
-            <ItemDescription>{t("settings.notifications.hidePreviewsHint")}</ItemDescription>
-          </ItemContent>
-          <Switch
-            aria-label={t("settings.notifications.hidePreviews")}
-            checked={preferences.hidePreviews}
-            disabled={disabled}
-            onCheckedChange={handlePreviews}
-          />
-        </Item>
+      <SettingsCard>
+        <SettingsSwitch
+          label={t("settings.notifications.enabled")}
+          hint={t("settings.notifications.enabledHint")}
+          value={preferences.enabled}
+          disabled={disabled}
+          onValueChange={handleEnabled}
+        />
+        <SettingsSwitch
+          label={t("settings.notifications.hidePreviews")}
+          hint={t("settings.notifications.hidePreviewsHint")}
+          value={preferences.hidePreviews}
+          disabled={disabled}
+          onValueChange={handlePreviews}
+        />
         {eventRows.map(({ event, onCheckedChange }) => (
-          <Item variant="outline" key={event}>
-            <ItemContent>
-              <ItemTitle>{t(`settings.notifications.events.${event}`)}</ItemTitle>
-            </ItemContent>
-            <Switch
-              aria-label={t(`settings.notifications.events.${event}`)}
-              checked={preferences.events[event]}
-              disabled={disabled}
-              onCheckedChange={onCheckedChange}
-            />
-          </Item>
+          <SettingsSwitch
+            key={event}
+            label={t(`settings.notifications.events.${event}`)}
+            value={preferences.events[event]}
+            disabled={disabled}
+            onValueChange={onCheckedChange}
+          />
         ))}
-      </ItemGroup>
+      </SettingsCard>
     </SettingsSection>
   );
 }

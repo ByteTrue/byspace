@@ -9,6 +9,7 @@ import { buildHostRootRoute } from "@/utils/host-routes";
 import { Alert, AlertTitle } from "@/ui/alert";
 import { Button } from "@/ui/button";
 import { Spinner } from "@/ui/spinner";
+import { NotificationOperationError, notificationOperation } from "@/push-notifications/errors";
 
 export default function HostTerminalRoute() {
   return (
@@ -32,8 +33,10 @@ function TerminalTarget() {
   const lookup = useFetchQuery({
     queryKey: ["terminalNotificationTarget", serverId, terminalId],
     queryFn: async () => {
-      if (!connection) throw new Error("Target host connection is unavailable");
-      const response = await connection.listTerminals();
+      if (!connection) throw new NotificationOperationError("terminal-connection");
+      const response = await notificationOperation("terminal-lookup", () =>
+        connection.listTerminals(),
+      );
       return response.terminals.find((terminal) => terminal.id === terminalId)?.workspaceId ?? null;
     },
     enabled: online && Boolean(connection),

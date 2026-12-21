@@ -203,6 +203,7 @@ describe("sendOsNotification", () => {
       serviceWorker: {
         getRegistration: async () => ({
           scope: "https://app.example/push/host/",
+          update: async () => undefined,
           active: { state: "activated", scriptURL: "https://app.example/sw.js", postMessage },
         }),
       },
@@ -242,6 +243,7 @@ describe("sendOsNotification", () => {
     const subscribe = vi.fn();
     const register = vi.fn(async () => ({
       scope: "https://app.example/push/host/",
+      update: async () => undefined,
       active: { state: "activated", scriptURL: "https://app.example/sw.js", postMessage },
       pushManager: { subscribe },
     }));
