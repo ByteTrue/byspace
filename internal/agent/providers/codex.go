@@ -34,6 +34,7 @@ type CodexSession struct {
 	lastUsage *sdk.AgentUsage
 	// Quota snapshots belong to this native process, never to a provider-global cache.
 	lastAccountUsage    *AccountUsage
+	accountUsageBuckets map[string]AccountUsage
 	accountUsageInvalid bool
 	// lastError is the provider's own text for the most recent failure.
 	lastError   string
@@ -384,15 +385,11 @@ func (s *CodexSession) handleNotificationOrRequest(method string, rpcID any, msg
 	}
 	switch method {
 	case "account/rateLimits/updated":
-		if report := codexAccountUsage(params["rateLimits"]); report != nil {
-			s.lastAccountUsage = report
-			s.accountUsageInvalid = false
-		} else {
-			s.accountUsageInvalid = true
-		}
+		s.observeCodexAccountUsageLocked(params["rateLimits"])
 	case "account/updated":
 		// Even an identical plan is not proof that the account is unchanged.
 		s.lastAccountUsage = nil
+		s.accountUsageBuckets = nil
 		s.accountUsageInvalid = false
 	case "turn/started":
 		id := codexNativeTurnID(params)

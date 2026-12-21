@@ -13,6 +13,7 @@ const ompReport = {
   reports: [
     {
       provider: "openai-codex",
+      metadata: { accountId: "synthetic-omp-a", subscriptionPlan: "Fixture Plus" },
       limits: [
         {
           id: "five-hour",
@@ -21,6 +22,8 @@ const ompReport = {
           window: { durationMs: 18000000, resetsAt: 1893456000000 },
           amount: { usedFraction: 0.37, remainingFraction: 0.63 },
         },
+        { id: "requests", label: "Requests", amount: { used: 20, limit: 80, unit: "requests" } },
+        { id: "credit", label: "Balance", amount: { remaining: 12.5, unit: "usd" } },
       ],
     },
   ],
@@ -116,6 +119,23 @@ if (isAntigravity && process.argv.includes("-p")) {
         process.stdout.write(
           `${JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { models: [] } })}\n`,
         );
+      } else if (request.method === "session/start" || request.method === "session/resume") {
+        process.stdout.write(
+          `${JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { session: { sessionId: "quota-fixture" }, viewCursor: "quota-cursor", history: { items: [] } } })}\n`,
+        );
+      } else if (request.method === "view/page") {
+        process.stdout.write(
+          `${JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { items: [], nextCursor: "quota-cursor", hasMore: false } })}\n`,
+        );
+      } else if (request.method === "turn/start") {
+        process.stdout.write(
+          `${JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { turnId: "quota-turn", commandId: request.params.commandId, disposition: "started" } })}\n`,
+        );
+        process.stdout.write(
+          `${JSON.stringify({ jsonrpc: "2.0", method: "turn/completed", params: { sessionId: "quota-fixture", turnId: "quota-turn" } })}\n`,
+        );
+      } else if (request.method === "session/close" || request.method === "skill/list") {
+        process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} })}\n`);
       } else if (request.method === "usage/read") {
         const response = shouldFail()
           ? {

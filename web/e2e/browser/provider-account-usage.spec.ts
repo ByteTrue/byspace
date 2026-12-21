@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { statSync } from "node:fs";
 import path from "node:path";
 import type { DaemonConnection } from "@/daemon/daemon-connection";
 import { expect, test } from "../support/fixtures";
@@ -13,13 +14,25 @@ import {
 import { connectToDaemon } from "../support/helpers/daemon-connection-loader";
 import { daemonWsRoutePattern } from "../support/helpers/daemon-port";
 
+import { seedWorkspace } from "../support/helpers/seed-connection";
+
 const helper = path.resolve("e2e/fixtures/provider-account-usage.mjs");
+for (const file of [process.execPath, helper]) {
+  if (!path.isAbsolute(file) || !statSync(file).isFile())
+    throw new Error(`Unverified quota fixture: ${file}`);
+}
+function quotaCommand(provider: string, args: string[]): string[] {
+  const command = [process.execPath, helper, "--provider", provider, ...args];
+  if (command.some((arg) => arg.trim().length === 0))
+    throw new Error("Blank quota fixture argument");
+  return command;
+}
 const providers = ["omp", "muse", "antigravity"] as const;
 const nativeArgs = { omp: ["--mode", "rpc-ui"], muse: [], antigravity: ["acp"] };
 if (!process.execPath) throw new Error("The controlled provider executable must be nonempty");
 const antigravityConfig = {
   extends: "acp",
-  command: [process.execPath, helper, "--provider", "antigravity", "acp"],
+  command: quotaCommand("antigravity", ["acp"]),
   enabled: true,
 };
 
@@ -32,13 +45,36 @@ test.use({
           provider,
           {
             ...(provider === "antigravity" ? { extends: "acp" } : {}),
-            command: [process.execPath, helper, "--provider", provider, ...nativeArgs[provider]],
+            command: quotaCommand(provider, nativeArgs[provider]),
             enabled: true,
           },
         ]),
       ),
     },
   },
+});
+
+const attachedMuseTest = test.extend<{ attachedMuseQuota: void }>({
+  attachedMuseQuota: [
+    async ({ page: _page }, provide) => {
+      const workspace = await seedWorkspace({ repoPrefix: "muse-quota-" });
+      try {
+        const agent = await workspace.connection.createAgent({
+          provider: "muse",
+          cwd: workspace.repoPath,
+          workspaceId: workspace.workspaceId,
+          title: "Attached quota peer",
+        });
+        await workspace.connection.sendAgentMessage(agent.id, "attach controlled peer");
+        const result = await workspace.connection.waitForFinish(agent.id);
+        expect(result.status).toBe("idle");
+        await provide();
+      } finally {
+        await workspace.cleanup();
+      }
+    },
+    { auto: true },
+  ],
 });
 
 const providersForDisplay = [
@@ -68,7 +104,7 @@ test("host quota sources distinguish unsupported and missing and refresh only on
   await openSettings(page);
   await openSettingsHost(page, getServerId());
   await openSettingsHostSection(page, getServerId(), "providers");
-  await expect(page.getByTestId("usage-source-claude")).toContainText("Not supported");
+  await expect(page.getByTestId("usage-source-claude")).toContainText("No account report");
   await expect(page.getByTestId("usage-source-codex")).toContainText("No account report");
   const omp = page.getByTestId("usage-source-omp");
   await expect(omp).toContainText("Not refreshed");
@@ -103,7 +139,7 @@ test("catalog Antigravity preset refreshes only explicitly through its ACP launc
   page,
 }, testInfo) => {
   test.setTimeout(120_000);
-  const command = [process.execPath, helper, "--provider", "agy", "acp"];
+  const command = quotaCommand("agy", ["acp"]);
   expect(command[0]).not.toBe("");
   const connection = await connectToDaemon<DaemonConnection>({
     connectionIdPrefix: "agy-preset-usage",
@@ -201,36 +237,10 @@ test("catalog Antigravity preset refreshes only explicitly through its ACP launc
 });
 
 for (const provider of providersForDisplay) {
-  test(`${provider.title} account usage shows native quota windows and reset times`, async ({
-    page,
-  }) => {
-    await gotoAppShell(page);
-    await openSettings(page);
-    await openSettingsHost(page, getServerId());
-    await openSettingsHostSection(page, getServerId(), "providers");
-    await openProviderDetail(page, provider.title);
-    await page.getByRole("button", { name: "Refresh usage", exact: true }).click();
-
-    await expect(page.getByText(provider.tier, { exact: true })).toBeVisible();
-    for (const [label, percentage, reset] of provider.rows) {
-      await expect(page.getByText(label, { exact: true })).toBeVisible();
-      await expect(page.getByText(percentage, { exact: true })).toBeVisible();
-      await expect(page.getByText(reset, { exact: true })).toBeVisible();
-    }
-  });
-
-  test(`${provider.title} account usage keeps the last successful report after refresh failure`, async ({
-    page,
-  }) => {
-    const connection = await connectToDaemon<{
-      connect(): Promise<void>;
-      close(): Promise<void>;
-      patchDaemonConfig(config: {
-        providers: Record<string, { failUsage: boolean }>;
-      }): Promise<unknown>;
-    }>({ connectionIdPrefix: `provider-usage-${provider.id}` });
-
-    try {
+  const providerTest = provider.id === "muse" ? attachedMuseTest : test;
+  providerTest(
+    `${provider.title} account usage shows native quota windows and reset times`,
+    async ({ page }, testInfo) => {
       await gotoAppShell(page);
       await openSettings(page);
       await openSettingsHost(page, getServerId());
@@ -239,22 +249,67 @@ for (const provider of providersForDisplay) {
       await page.getByRole("button", { name: "Refresh usage", exact: true }).click();
 
       await expect(page.getByText(provider.tier, { exact: true })).toBeVisible();
-
-      await connection.patchDaemonConfig({ providers: { [provider.id]: { failUsage: true } } });
-      await page.getByTestId("provider-detail-back").click();
-      await openProviderDetail(page, provider.title);
-      await page.getByRole("button", { name: "Refresh usage", exact: true }).click();
-
-      await expect(page.getByText(provider.tier, { exact: true })).toBeVisible();
-      for (const [label, percentage] of provider.rows) {
+      for (const [label, percentage, reset] of provider.rows) {
         await expect(page.getByText(label, { exact: true })).toBeVisible();
         await expect(page.getByText(percentage, { exact: true })).toBeVisible();
+        await expect(page.getByText(reset, { exact: true })).toBeVisible();
       }
-      await expect(page.getByText(provider.error, { exact: true })).toBeVisible();
-      await expect(page.locator("body")).not.toContainText("fixture-secret");
-      await expect(page.locator("body")).not.toContainText("C:/private/account.json");
-    } finally {
-      await connection.close();
-    }
-  });
+      if (provider.id === "omp") {
+        await expect(
+          page.getByText("Used: 20 / 80 requests · Remaining: 60 requests", { exact: true }),
+        ).toBeVisible();
+        await expect(page.getByText("Remaining: $12.50", { exact: true })).toBeVisible();
+      }
+      await page.screenshot({
+        path: testInfo.outputPath(`${provider.id}-native-quota-wide.png`),
+        fullPage: true,
+      });
+      await page.setViewportSize({ width: 390, height: 844 });
+      await expect(page.getByText(provider.tier, { exact: true })).toBeVisible();
+      await page.screenshot({
+        path: testInfo.outputPath(`${provider.id}-native-quota-compact.png`),
+        fullPage: true,
+      });
+    },
+  );
+
+  providerTest(
+    `${provider.title} account usage keeps the last successful report after refresh failure`,
+    async ({ page }) => {
+      const connection = await connectToDaemon<{
+        connect(): Promise<void>;
+        close(): Promise<void>;
+        patchDaemonConfig(config: {
+          providers: Record<string, { failUsage: boolean }>;
+        }): Promise<unknown>;
+      }>({ connectionIdPrefix: `provider-usage-${provider.id}` });
+
+      try {
+        await gotoAppShell(page);
+        await openSettings(page);
+        await openSettingsHost(page, getServerId());
+        await openSettingsHostSection(page, getServerId(), "providers");
+        await openProviderDetail(page, provider.title);
+        await page.getByRole("button", { name: "Refresh usage", exact: true }).click();
+
+        await expect(page.getByText(provider.tier, { exact: true })).toBeVisible();
+
+        await connection.patchDaemonConfig({ providers: { [provider.id]: { failUsage: true } } });
+        await page.getByTestId("provider-detail-back").click();
+        await openProviderDetail(page, provider.title);
+        await page.getByRole("button", { name: "Refresh usage", exact: true }).click();
+
+        await expect(page.getByText(provider.tier, { exact: true })).toBeVisible();
+        for (const [label, percentage] of provider.rows) {
+          await expect(page.getByText(label, { exact: true })).toBeVisible();
+          await expect(page.getByText(percentage, { exact: true })).toBeVisible();
+        }
+        await expect(page.getByText(provider.error, { exact: true })).toBeVisible();
+        await expect(page.locator("body")).not.toContainText("fixture-secret");
+        await expect(page.locator("body")).not.toContainText("C:/private/account.json");
+      } finally {
+        await connection.close();
+      }
+    },
+  );
 }

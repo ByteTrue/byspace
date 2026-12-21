@@ -1,4 +1,5 @@
 import path from "node:path";
+import { statSync } from "node:fs";
 import type { DaemonConnection } from "@/daemon/daemon-connection";
 import { connectToDaemon } from "../support/helpers/daemon-connection-loader";
 import { expect, test } from "../support/fixtures";
@@ -11,13 +12,20 @@ import {
 } from "../support/helpers/settings";
 import { seedWorkspace } from "../support/helpers/seed-connection";
 
+const command = [process.execPath, path.resolve("e2e/fixtures/codex-account-usage.mjs")];
+for (const file of command) {
+  if (!path.isAbsolute(file) || !statSync(file).isFile())
+    throw new Error(`Unverified quota fixture: ${file}`);
+}
+if (command.some((arg) => arg.trim().length === 0)) throw new Error("Blank quota fixture argument");
+
 test.use({
   e2eDaemonConfig: {
     version: 1,
     agents: {
       providers: {
         codex: {
-          command: [process.execPath, path.resolve("e2e/fixtures/codex-account-usage.mjs")],
+          command,
           enabled: true,
         },
       },
@@ -27,7 +35,7 @@ test.use({
 
 test("Codex settings keep native account observations separate and show last-good quota", async ({
   page,
-}) => {
+}, testInfo) => {
   const session = await seedWorkspace({ repoPrefix: "codex-quota-" });
   const connection = await connectToDaemon<DaemonConnection>({ connectionIdPrefix: "codex-quota" });
   try {
@@ -69,10 +77,16 @@ test("Codex settings keep native account observations separate and show last-goo
     await expect(firstCard).toContainText("37%");
     await expect(firstCard).toContainText("61%");
     await expect(firstCard).toContainText("2030-01-01T00:00:00Z");
-    await expect(firstCard).toContainText("12.5");
+    await expect(firstCard).toContainText("12.5 credits");
+    await expect(firstCard).toContainText("Code review · Primary limit");
+    await expect(firstCard).toContainText("19%");
     await expect(secondCard).toContainText("Fixture Team");
     await expect(secondCard).toContainText("70%");
     await expect(secondCard).not.toContainText("37%");
+    await page.screenshot({
+      path: testInfo.outputPath("codex-native-extra-limits.png"),
+      fullPage: true,
+    });
 
     await session.connection.sendAgentMessage(first.id, "unavailable");
     await expect

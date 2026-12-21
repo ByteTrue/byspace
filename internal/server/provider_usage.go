@@ -34,6 +34,25 @@ func accountUsageError(provider string, err error, previous providers.AccountUsa
 	return result
 }
 
+func retainAccountUsageHistory(reports, previous []providers.AccountUsage) {
+	goodByAccount := make(map[string]*providers.AccountUsage)
+	for _, report := range previous {
+		if report.LastSuccessful != nil {
+			report = *report.LastSuccessful
+		}
+		if report.AccountID == "" || report.Status != "available" {
+			continue
+		}
+		report.LastSuccessful = nil
+		goodByAccount[report.AccountID] = &report
+	}
+	for i := range reports {
+		if reports[i].Status != "available" && reports[i].LastSuccessful == nil {
+			reports[i].LastSuccessful = goodByAccount[reports[i].AccountID]
+		}
+	}
+}
+
 func (s *Server) listProviderAccountUsage(ctx context.Context) []providers.AccountUsage {
 	return s.providerAccountUsage(ctx, "", false)
 }
@@ -78,7 +97,7 @@ func (s *Server) usageSourceReports(ctx context.Context, source providers.UsageS
 		return []providers.AccountUsage{empty}
 	}
 	if source.Refresh == "observed" {
-		return s.observedCodexAccountUsage()
+		return s.observedProviderAccountUsage(source, configured)
 	}
 	cfg, _ := configured[source.ProviderID].(map[string]any)
 	if cfg == nil || cfg["enabled"] == false {
@@ -130,6 +149,7 @@ func (s *Server) usageSourceReports(ctx context.Context, source providers.UsageS
 			reports = append(reports, report)
 		}
 	}
+	retainAccountUsageHistory(reports, previous)
 	for i := range reports {
 		if reports[i].FetchedAt == nil {
 			reports[i].FetchedAt = stringPointer(time.Now().UTC().Format(time.RFC3339Nano))
@@ -158,9 +178,63 @@ func (s *Server) usageSourceReports(ctx context.Context, source providers.UsageS
 	return reports
 }
 
-// observedCodexAccountUsage never launches or polls a provider. Each process is a distinct
+func (s *Server) fetchNativeAccountUsageReports(ctx context.Context, launch providers.LaunchConfig) ([]providers.AccountUsage, error) {
+	if providers.AccountUsageFamily(launch.Provider, launch.ProviderConfig) == "muse" {
+		return s.attachedMuseAccountUsage(ctx, launch)
+	}
+	return providers.FetchAccountUsageReports(ctx, launch)
+}
+
+// attachedMuseAccountUsage only consults already attached runtimes. Each runtime keeps
+// its own opaque identity because MSP publishes no stable account identifier.
+func (s *Server) attachedMuseAccountUsage(ctx context.Context, launch providers.LaunchConfig) ([]providers.AccountUsage, error) {
+	type source struct {
+		record store.AgentRecord
+		reader providers.AttachedAccountUsageReader
+	}
+	s.mu.Lock()
+	var sources []source
+	for _, agent := range s.agents {
+		record := agent.recordSnapshot()
+		if record.Provider != launch.Provider {
+			continue
+		}
+		if reader, ok := agent.session.(providers.AttachedAccountUsageReader); ok {
+			sources = append(sources, source{record, reader})
+		}
+	}
+	s.mu.Unlock()
+	sort.Slice(sources, func(i, j int) bool { return sources[i].record.ID < sources[j].record.ID })
+	var reports []providers.AccountUsage
+	for _, source := range sources {
+		candidate := launch
+		candidate.Cwd = source.record.Cwd
+		// The selected source's environment is authoritative. A per-agent override
+		// must not turn a host refresh into a read of another account.
+		report, matched, err := source.reader.ReadAccountUsage(ctx, candidate)
+		if !matched {
+			continue
+		}
+		if err != nil {
+			failed := accountUsageError(launch.Provider, err, providers.AccountUsage{})
+			failed.AccountID = report.AccountID
+			report = failed
+		}
+		report.AgentID = source.record.ID
+		report.SourceLabel = stringPointer(source.record.ID)
+		reports = append(reports, report)
+	}
+	if len(reports) == 0 {
+		return nil, fmt.Errorf("Muse quota requires an attached session matching this provider's command and environment.")
+	}
+	return reports, nil
+}
+
+// observedProviderAccountUsage never launches or polls a provider. Each process is a distinct
 // observation source, even when its plan and quota happen to match another process.
-func (s *Server) observedCodexAccountUsage() []providers.AccountUsage {
+func (s *Server) observedProviderAccountUsage(usageSource providers.UsageSource, configured map[string]any) []providers.AccountUsage {
+	cfg, _ := configured[usageSource.ProviderID].(map[string]any)
+	family := providers.AccountUsageFamily(usageSource.ProviderID, cfg)
 	type source struct {
 		snapshot store.AgentRecord
 		observer providers.AccountUsageObserver
@@ -168,7 +242,7 @@ func (s *Server) observedCodexAccountUsage() []providers.AccountUsage {
 	s.mu.Lock()
 	var sources []source
 	for _, agent := range s.agents {
-		if agent.recordSnapshot().Provider != "codex" {
+		if agent.recordSnapshot().Provider != usageSource.ProviderID {
 			continue
 		}
 		if observer, ok := agent.session.(providers.AccountUsageObserver); ok {
@@ -180,13 +254,16 @@ func (s *Server) observedCodexAccountUsage() []providers.AccountUsage {
 	result := make([]providers.AccountUsage, 0, len(sources))
 	for _, source := range sources {
 		report := source.observer.AccountUsage()
+		if report.Provider != family {
+			continue
+		}
 		report.Provider = source.snapshot.Provider
 		report.AgentID = source.snapshot.ID
 		report.SourceLabel = stringPointer(source.snapshot.ID)
 		result = append(result, report)
 	}
 	if len(result) == 0 {
-		result = append(result, providers.AccountUsage{Provider: "codex", DisplayName: "Codex", Status: "missing", Windows: []providers.AccountUsageWindow{}})
+		result = append(result, providers.AccountUsage{Provider: usageSource.ProviderID, DisplayName: usageSource.Label, Status: "missing", Windows: []providers.AccountUsageWindow{}})
 	}
 	return result
 }

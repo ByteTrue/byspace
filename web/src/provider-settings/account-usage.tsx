@@ -11,12 +11,8 @@ import { useHostRuntimeConnection } from "@/runtime/host-runtime";
 import localStorageAsync from "@/platform/local-storage-async";
 import { readValidatedJson } from "@/storage/validated-storage";
 import { refreshAccountUsage } from "./account-usage-refresh";
+import { accountUsagePresentation } from "./account-usage-presentation";
 
-const CODEX_WINDOW_KEYS = new Map([
-  ["primary", "accountPrimary"],
-  ["secondary", "accountSecondary"],
-  ["individual_limit", "accountIndividual"],
-]);
 const hiddenSchema = z.array(z.string());
 type AccountUsage = z.infer<typeof ProviderAccountUsageSchema>;
 
@@ -153,8 +149,7 @@ function AccountUsageCard({ report, serverId }: { report: AccountUsage; serverId
   });
   const toggle = useCallback((value: boolean) => setVisibility.mutate(value), [setVisibility]);
   const visible = !visibility.data?.includes(report.id);
-  const successful = report.status === "available" ? report : report.lastSuccessful;
-  const identity = report.accountLabel ?? t("settings.providers.detail.accountIdentityUnknown");
+  const view = accountUsagePresentation(report, t);
   return (
     <div
       data-testid={`provider-account-usage-${report.providerId}`}
@@ -164,7 +159,7 @@ function AccountUsageCard({ report, serverId }: { report: AccountUsage; serverId
       <SettingsCard>
         <SettingsSwitch
           label={t("settings.providers.detail.accountShow")}
-          hint={identity}
+          hint={view.identity}
           value={visible}
           onValueChange={toggle}
           disabled={visibility.isPending || setVisibility.isPending}
@@ -174,59 +169,23 @@ function AccountUsageCard({ report, serverId }: { report: AccountUsage; serverId
         ) : null}
         {visible ? (
           <>
-            {report.sourceLabel ? (
+            {view.sourceLabel ? (
               <SettingsRow label={t("settings.providers.detail.accountSource")}>
-                <span className="text-sm text-muted-foreground">{report.sourceLabel}</span>
+                <span className="text-sm text-muted-foreground">{view.sourceLabel}</span>
               </SettingsRow>
             ) : null}
-            {successful ? (
+            {view.planLabel ? (
               <SettingsRow label={t("settings.providers.detail.accountTier")}>
-                <span className="text-sm text-muted-foreground">{successful.planLabel ?? "—"}</span>
+                <span className="text-sm text-muted-foreground">{view.planLabel}</span>
               </SettingsRow>
             ) : null}
-            {successful?.windows.map((window) => {
-              const slot = window.id.split(":").at(-1);
-              const labelKey = CODEX_WINDOW_KEYS.get(slot ?? "");
-              const scope = window.label.includes(" · ")
-                ? window.label.slice(0, window.label.lastIndexOf(" · ") + 3)
-                : "";
-              const label =
-                report.providerId === "codex" && labelKey
-                  ? scope + t(`settings.providers.detail.${labelKey}`)
-                  : window.label;
-              return (
-                <SettingsRow key={window.id} label={label} hint={window.resetsAt ?? undefined}>
-                  <span className="text-sm text-muted-foreground">
-                    {window.usedPct == null ? "—" : `${Math.round(window.usedPct)}%`}
-                  </span>
-                </SettingsRow>
-              );
-            })}
-            {successful?.details?.map((detail) => (
-              <SettingsRow
-                key={detail.id}
-                label={
-                  detail.id === "credits"
-                    ? t("settings.providers.detail.accountCredits")
-                    : detail.label
-                }
-              >
-                <span className="text-sm text-muted-foreground">{detail.value}</span>
+            {view.rows.map((row) => (
+              <SettingsRow key={row.id} label={row.label} hint={row.hint ?? undefined}>
+                <span className="text-sm text-muted-foreground">{row.value}</span>
               </SettingsRow>
             ))}
-            {report.status !== "available" ? (
-              <SettingsRow
-                label={
-                  report.error ?? t(`settings.providers.detail.accountStatus_${report.status}`)
-                }
-                hint={
-                  successful
-                    ? t("settings.providers.detail.accountLastGood", {
-                        time: successful.fetchedAt ?? "—",
-                      })
-                    : undefined
-                }
-              />
+            {view.failure ? (
+              <SettingsRow label={view.failure} hint={view.staleHint ?? undefined} />
             ) : null}
           </>
         ) : null}

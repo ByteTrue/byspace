@@ -1,0 +1,124 @@
+import type { TFunction } from "i18next";
+import type { z } from "zod";
+import type { ProviderAccountUsageSchema, ProviderUsageBalanceSchema } from "@/protocol/messages";
+
+type AccountUsage = z.infer<typeof ProviderAccountUsageSchema>;
+type Balance = z.infer<typeof ProviderUsageBalanceSchema>;
+
+interface UsageRow {
+  id: string;
+  label: string;
+  value: string;
+  hint: string | null;
+}
+
+interface UsagePresentation {
+  identity: string;
+  sourceLabel: string | null;
+  planLabel: string | null;
+  rows: UsageRow[];
+  failure: string | null;
+  staleHint: string | null;
+}
+
+const LABELS = new Map([
+  ["Primary limit", "accountPrimary"],
+  ["Secondary limit", "accountSecondary"],
+  ["Individual spend limit", "accountIndividual"],
+  ["Code review", "accountCodeReview"],
+  ["Credits", "accountCredits"],
+  ["Session", "accountSession"],
+  ["Weekly", "accountWeekly"],
+]);
+
+function label(text: string, t: TFunction): string {
+  return text
+    .split(" · ")
+    .map((part) => {
+      const key = LABELS.get(part);
+      return key ? t(`settings.providers.detail.${key}`) : part;
+    })
+    .join(" · ");
+}
+
+function amount(value: number, unit: Balance["unit"], t: TFunction): string {
+  if (unit === "usd")
+    return new Intl.NumberFormat("en", { style: "currency", currency: "USD" }).format(value);
+  return `${value} ${t(`settings.providers.detail.accountUnit_${unit}`)}`;
+}
+
+function balanceValue(balance: Balance, t: TFunction): string {
+  const parts: string[] = [];
+  if (balance.used !== undefined) {
+    let value = amount(balance.used, balance.unit, t);
+    if (balance.limit !== undefined)
+      value = `${balance.used} / ${amount(balance.limit, balance.unit, t)}`;
+    parts.push(t("settings.providers.detail.accountUsed", { value }));
+  } else if (balance.limit !== undefined) {
+    parts.push(amount(balance.limit, balance.unit, t));
+  }
+  if (balance.remaining !== undefined) {
+    parts.push(
+      t("settings.providers.detail.accountRemaining", {
+        value: amount(balance.remaining, balance.unit, t),
+      }),
+    );
+  }
+  return parts.join(" · ") || "—";
+}
+
+function windowRow(window: AccountUsage["windows"][number], t: TFunction): UsageRow {
+  let value = "—";
+  if (window.usedPct != null) value = `${Math.round(window.usedPct)}%`;
+  else if (window.remainingPct != null)
+    value = t("settings.providers.detail.accountRemaining", {
+      value: `${Math.round(window.remainingPct)}%`,
+    });
+  return {
+    id: `window:${window.id}`,
+    label: label(window.label, t),
+    value,
+    hint: window.resetsAt ?? null,
+  };
+}
+
+export function accountUsagePresentation(report: AccountUsage, t: TFunction): UsagePresentation {
+  const successful = report.status === "available" ? report : report.lastSuccessful;
+  const rows: UsageRow[] = [];
+  for (const window of successful?.windows ?? []) {
+    rows.push(windowRow(window, t));
+  }
+  for (const balance of successful?.balances ?? []) {
+    rows.push({
+      id: `balance:${balance.id}`,
+      label: label(balance.label, t),
+      value: balanceValue(balance, t),
+      hint: balance.resetsAt ?? null,
+    });
+  }
+  for (const detail of successful?.details ?? []) {
+    rows.push({
+      id: `detail:${detail.id}`,
+      label: label(detail.label, t),
+      value: detail.value,
+      hint: null,
+    });
+  }
+  let failure: string | null = null;
+  let staleHint: string | null = null;
+  if (report.status !== "available") {
+    failure = report.error ?? t(`settings.providers.detail.accountStatus_${report.status}`);
+    if (successful)
+      staleHint = t("settings.providers.detail.accountLastGood", {
+        time: successful.fetchedAt ?? "—",
+      });
+  }
+  return {
+    identity: report.accountLabel ?? t("settings.providers.detail.accountIdentityUnknown"),
+    sourceLabel: report.sourceLabel ?? null,
+    planLabel: successful?.planLabel ?? null,
+    rows,
+    failure,
+    staleHint,
+  };
+}

@@ -10,7 +10,7 @@ type UsageSource struct {
 }
 
 var UsageSources = []UsageSource{
-	{ID: "claude", Label: "Claude", Refresh: "unsupported"},
+	{ID: "claude", Label: "Claude", Refresh: "observed"},
 	{ID: "codex", Label: "Codex", Refresh: "observed"},
 	{ID: "copilot", Label: "GitHub Copilot", Refresh: "unsupported"},
 	{ID: "cursor", Label: "Cursor", Refresh: "unsupported"},
@@ -36,7 +36,7 @@ func AccountUsageFamily(providerID string, cfg map[string]any) string {
 	switch base {
 	case "agy", "antigravity":
 		return "antigravity"
-	case "omp", "muse":
+	case "omp", "muse", "claude", "codex":
 		return base
 	default:
 		return ""
@@ -70,7 +70,11 @@ func UsageSourcesForConfig(configured map[string]any) []UsageSource {
 		if label == "" {
 			label = id
 		}
-		sources = append(sources, UsageSource{ID: id, ProviderID: id, Label: label, Refresh: "manual"})
+		refresh := "manual"
+		if family := AccountUsageFamily(id, cfg); family == "claude" || family == "codex" {
+			refresh = "observed"
+		}
+		sources = append(sources, UsageSource{ID: id, ProviderID: id, Label: label, Refresh: refresh})
 	}
 	return sources
 }

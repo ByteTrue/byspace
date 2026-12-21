@@ -24,6 +24,8 @@ type museRPC interface {
 type MuseSession struct {
 	mu                  sync.Mutex
 	conn                museRPC
+	quotaOwner          string
+	quotaID             string
 	id                  string
 	model               string
 	modelProvider       string
@@ -218,7 +220,7 @@ func StartMuseSession(cfg LaunchConfig, command string, args []string) (*MuseSes
 			}
 		}
 	}
-	session = &MuseSession{conn: conn, id: id, model: model, modelProvider: response.Session.ProviderID, modeID: museApprovalMode(cfg.ModeID), systemPrompt: cfg.SystemPrompt, thinking: cfg.ThinkingOptionID, status: "idle", finish: closedSignal(), subs: map[int]func(map[string]any){}, pendingPermissions: map[string]map[string]any{}, pendingQuestions: map[string]map[string]any{}, viewCursor: response.ViewCursor}
+	session = &MuseSession{quotaID: rand.Text(), quotaOwner: museQuotaOwner(cfg, command, args), conn: conn, id: id, model: model, modelProvider: response.Session.ProviderID, modeID: museApprovalMode(cfg.ModeID), systemPrompt: cfg.SystemPrompt, thinking: cfg.ThinkingOptionID, status: "idle", finish: closedSignal(), subs: map[int]func(map[string]any){}, pendingPermissions: map[string]map[string]any{}, pendingQuestions: map[string]map[string]any{}, viewCursor: response.ViewCursor}
 	s := session
 	for _, pending := range response.PendingRequests {
 		kind := museString(pending["kind"])

@@ -81,8 +81,9 @@ Settings → Host → Providers lists quota sources separately from installed ag
 can be registered without an authorized reader. `unsupported` means no reader exists; `missing` means
 a supported source has no configured launch or native observation. Neither means zero usage.
 
-Listing and reconnecting never launch quota commands. Refresh names one source; OMP, Muse and
-Antigravity run only after that explicit request. Antigravity must remain manual-only: `agy -p /usage`
+Listing and reconnecting never launch quota commands. Refresh names one source; OMP and
+Antigravity run only after that explicit request. Muse refresh reads only matching, already attached
+MSP sessions; it neither launches a helper nor resumes an idle Agent. Antigravity must remain manual-only: `agy -p /usage`
 refreshes quota on Google's backend, which publishes no safe polling interval. The app's visibility
 switch hides an individual source/account report on this device; it does not authorize polling.
 Quota reads and explicit refreshes use different [daemon permissions](permissions.md#permissions).
@@ -90,37 +91,43 @@ The Antigravity source accepts the configured `agy` or `antigravity` key. Config
 `agy`, `antigravity`, `omp`, or `muse` retain their own source and launch scope.
 
 Cache entries stay inside one daemon and one configured launch/environment. OMP reports with native
-account metadata remain separate, including on failure. Codex observations remain scoped to their
-reporting agent: matching plans or quotas are not an account identity, and an account-change notification
-clears last-good data. Muse and Antigravity currently expose no account identity through these readers;
-the UI says so and assigns opaque host-local IDs scoped to the launch, never configuration fingerprints.
-A newer refresh or configuration invalidation discards older in-flight results. A login change inside the same native home
+account metadata remain separate, including on failure. Claude and Codex observations remain scoped to their
+reporting agent and native process: matching plans or quotas are not an account identity. A Codex
+account-change notification and a replacement native session clear previous observations. Muse and Antigravity expose no account identity through these readers;
+the UI says so. Attached Muse reports are scoped to the reporting Agent's current process; command
+readers receive opaque
+host-local IDs scoped to the launch, never configuration fingerprints. Muse reuse compares the captured
+command, arguments, working directory and effective environment against the requested source. Per-agent
+environment overrides cannot authorize a different account for a host refresh. A newer refresh or configuration invalidation discards older in-flight results. A login change inside the same native home
 cannot be inferred from a plan label. Do not merge these reports with identified accounts.
 
 The comparison target for #271 is Paseo `a657c855`: its server usage-source registry, app usage
 options, and individual plugin usage readers. Native command adapters are implemented, not full reference parity:
 
-| Source          | Current reader and reports                                                                                                                        | Provider-specific follow-up                                                                                                                                                        |
-| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Claude          | **Unsupported**                                                                                                                                   | Authorized identity/usage reader for OAuth windows and extra-usage billing; do not port credential-store scanning.                                                                 |
-| Codex           | **Implemented observation reader**: native app-server quota windows, named limits and credit details; one reporting agent per card                | Authorized host account discovery, code-review/balance presentation beyond current observations, and stable native account identity. No host OAuth endpoint reader is implemented. |
-| Copilot         | **Unsupported**                                                                                                                                   | Authorized native/API reader for premium-interaction quota, reset and plan; the reference uses its internal user endpoint.                                                         |
-| Cursor          | **Unsupported**                                                                                                                                   | Authorized reader for current-period plan usage and balances; do not copy keychain/token discovery.                                                                                |
-| Grok            | **Unsupported**                                                                                                                                   | Authorized reader for billing credit balance and usage-period limits.                                                                                                              |
-| Kimi            | **Unsupported**                                                                                                                                   | Authorized reader for regional coding usage/limit windows and native identity.                                                                                                     |
-| MiniMax         | **Unsupported**                                                                                                                                   | Authorized reader for regional per-model interval and weekly limits.                                                                                                               |
-| OMP             | **Implemented native command**: `usage --json`, individual reported accounts, fractional quota windows, resets and tier                           | Remaining amount/balance variants, account-without-usage errors, and plan metadata variants. Unidentified native entries are not verified account identities.                      |
-| OpenCode Go     | **Unsupported**                                                                                                                                   | Authorized Go quota reader distinct from OpenCode agent usage and Zen billing.                                                                                                     |
-| OpenRouter host | **Unsupported**                                                                                                                                   | Authorized host key/credit balance reader; no agent provider is implied by this source.                                                                                            |
-| Z.ai            | **Unsupported**                                                                                                                                   | Authorized subscription/plan detail reader; reference reports subscription metadata, not quota windows.                                                                            |
-| Antigravity     | **Implemented manual native command**: `agy -p /usage --output-format json`, grouped buckets, resets, disabled limits and no-quota/API-key result | Stable native account identity and full reference label/summary formatting.                                                                                                        |
-| Muse            | **Implemented native MSP reader**: `usage/read`, current/weekly windows, tier and observed time                                                   | Reuse an already attached MSP session and stable native account identity.                                                                                                          |
+| Source          | Current reader and reports                                                                                                                                                           | Provider-specific follow-up                                                                                                          |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
+| Claude          | **Implemented observation reader**: native `rate_limit_event` session/weekly windows; only windows actually published by the process                                                 | Authorized OAuth windows and extra-usage billing remain separate work in #294; no credential-store scanning.                         |
+| Codex           | **Implemented observation reader**: native app-server quota windows, independently published named limits (including code review), and credit balances; one reporting Agent per card | Authorized host account discovery and stable native account identity remain #294 work. No host OAuth endpoint reader is implemented. |
+| Copilot         | **Unsupported**                                                                                                                                                                      | Authorized native/API reader for premium-interaction quota, reset and plan; the reference uses its internal user endpoint.           |
+| Cursor          | **Unsupported**                                                                                                                                                                      | Authorized reader for current-period plan usage and balances; do not copy keychain/token discovery.                                  |
+| Grok            | **Unsupported**                                                                                                                                                                      | Authorized reader for billing credit balance and usage-period limits.                                                                |
+| Kimi            | **Unsupported**                                                                                                                                                                      | Authorized reader for regional coding usage/limit windows and native identity.                                                       |
+| MiniMax         | **Unsupported**                                                                                                                                                                      | Authorized reader for regional per-model interval and weekly limits.                                                                 |
+| OMP             | **Implemented native command**: `usage --json`, reported accounts, fractional/amount/percent windows, balances, resets, plan metadata and native account-without-usage errors        | Unidentified native entries are not verified account identities. No account-store scanning.                                          |
+| OpenCode Go     | **Unsupported**                                                                                                                                                                      | Authorized Go quota reader distinct from OpenCode agent usage and Zen billing.                                                       |
+| OpenRouter host | **Unsupported**                                                                                                                                                                      | Authorized host key/credit balance reader; no agent provider is implied by this source.                                              |
+| Z.ai            | **Unsupported**                                                                                                                                                                      | Authorized subscription/plan detail reader; reference reports subscription metadata, not quota windows.                              |
+| Antigravity     | **Implemented manual native command**: `agy -p /usage --output-format json`, grouped buckets, resets, disabled limits and no-quota/API-key result                                    | Stable native account identity and full reference label/summary formatting.                                                          |
+| Muse            | **Implemented attached MSP reader**: explicit `usage/read` on a matching attached session, current/weekly windows, tier and observed time                                            | MSP exposes no stable account identity. A missing/mismatched/closed session cannot be woken for quota.                               |
 
 BySpace does not scan credential stores for these sources. Test fixtures contain synthetic accounts and
 reports, not real credentials. `internal/server/host_usage_test.go` checks the RPC's source inventory,
 refresh isolation, account separation, persistent errors and launch/host cache boundaries.
 `internal/server/host_usage_permissions_test.go` covers pre-dispatch permission denial, opaque IDs,
-configured aliases and superseded refreshes at the RPC seam. Isolated app refresh tests cover request
+configured aliases and superseded refreshes at the RPC seam. Controlled native peers in
+`internal/agent/providers/native_quota_test.go` and `internal/server/native_quota_test.go` cover report
+variants, attached ownership, source aliases, replacement sessions and account-specific retained errors.
+Isolated app refresh tests cover request
 races and host cache invalidation without invoking providers.
 `web/e2e/browser/provider-account-usage.spec.ts` and `web/e2e/browser/codex-account-usage.spec.ts` run
 through isolated daemon workers and a browser. They cover visibility, explicit refresh, native report

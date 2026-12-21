@@ -608,8 +608,8 @@ func New(opts Options) (*Server, error) {
 		skillsQueue:               newSerialQueue(),
 		startProviderSession:      providers.StartProviderSession,
 		accountUsageReports:       make(map[string]*accountUsageState),
-		fetchAccountUsageReports:  providers.FetchAccountUsageReports,
 	}
+	srv.fetchAccountUsageReports = srv.fetchNativeAccountUsageReports
 	srv.update = NewUpdateCore(ver, srv.updateExecutablePath)
 	// BYSPACE_HOSTNAMES / BYSPACE_ALLOWED_HOSTS accept a comma-separated allow-list, and
 	// config.daemon.hostnames takes precedence when present.

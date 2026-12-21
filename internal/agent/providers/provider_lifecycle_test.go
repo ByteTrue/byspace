@@ -16,6 +16,10 @@ import (
 )
 
 func TestMain(m *testing.M) {
+	if os.Getenv("BYSPACE_CLAUDE_QUOTA_PEER") == "1" {
+		runClaudeQuotaPeer()
+		return
+	}
 	if (os.Getenv("BYSPACE_AGY_FIXTURE") == "1" || os.Getenv("BYSPACE_AGY_SCRIPT") != "" || os.Getenv("BYSPACE_AGY_REPLAY_DIR") != "") && slices.Contains(os.Args, "--version") {
 		fmt.Println("1.5.25")
 		os.Exit(0)
