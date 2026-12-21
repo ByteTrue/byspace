@@ -15,6 +15,91 @@ import (
 
 // The page/cursor contract is from pinned Paseo a657c855, v2/children.ts:331.
 // Unknown routes fail instead of teaching the adapter a fictitious native API.
+func TestOpenCodeContextRejectsIncompleteAndUnboundedInventory(t *testing.T) {
+	oversized := make([]map[string]string, 101)
+	for i := range oversized {
+		oversized[i] = map[string]string{"id": fmt.Sprintf("child-%d", i), "parentID": "root"}
+	}
+	largePage, err := json.Marshal(map[string]any{"data": oversized, "cursor": map[string]any{"next": nil}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ name, page, failure string }{
+		{"missing cursor", `{"data":[]}`, "incomplete"},
+		{"oversized page", string(largePage), "exceeds recovery limit"},
+		{"repeated cursor", `{"data":[],"cursor":{"next":"repeat"}}`, "repeated cursor"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var childWrites atomic.Int32
+			peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.URL.Path == "/api/event":
+					w.(http.Flusher).Flush()
+					<-r.Context().Done()
+				case r.URL.Path == "/api/session":
+					_, _ = w.Write([]byte(tc.page))
+				case strings.HasSuffix(r.URL.Path, "/environment"):
+					if r.URL.Path != "/api/session/root/environment" {
+						childWrites.Add(1)
+					}
+					w.WriteHeader(http.StatusNoContent)
+				default:
+					_, _ = w.Write([]byte(`{"data":[]}`))
+				}
+			}))
+			defer peer.Close()
+			cfg := LaunchConfig{Cwd: t.TempDir(), SessionHandle: "root", Env: []string{"BYSPACE_AGENT_ID=owner"}}
+			session, err := newOpenCodeV2SessionWithContext(cfg, peer.URL, "", false, newOpenCodeSessionContext(cfg))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer session.Close()
+			deadline := time.Now().Add(3 * time.Second)
+			for !strings.Contains(session.LastError(), tc.failure) {
+				if time.Now().After(deadline) {
+					t.Fatalf("invalid inventory was accepted: %q", session.LastError())
+				}
+				time.Sleep(time.Millisecond)
+			}
+			if childWrites.Load() != 0 {
+				t.Fatal("invalid inventory installed child context")
+			}
+		})
+	}
+}
+
+func TestOpenCodeControlInitializationFailureReleasesContext(t *testing.T) {
+	for _, handle := range []string{"", "root"} {
+		t.Run("resume="+handle, func(t *testing.T) {
+			peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/api/event" {
+					w.(http.Flusher).Flush()
+					<-r.Context().Done()
+					return
+				}
+				if r.URL.Path == "/api/session" && r.Method == http.MethodPost {
+					_, _ = w.Write([]byte(`{"data":{"id":"root"}}`))
+					return
+				}
+				_, _ = w.Write([]byte(`{"data":[],"cursor":{"next":null}}`))
+			}))
+			defer peer.Close()
+			cfg := LaunchConfig{Cwd: t.TempDir(), SessionHandle: handle, Env: []string{"BYSPACE_AGENT_ID=owner"}, ProviderOptions: map[string]any{"permission": "unsupported"}}
+			failed, err := newOpenCodeV2SessionWithContext(cfg, peer.URL, "", false, newOpenCodeSessionContext(cfg))
+			if err == nil || failed != nil || !strings.Contains(err.Error(), "permission rules are not supported") {
+				t.Fatalf("control error was masked: session=%v, err=%v", failed, err)
+			}
+			cfg.SessionHandle = "root"
+			cfg.ProviderOptions = nil
+			session, err := newOpenCodeV2SessionWithContext(cfg, peer.URL, "", false, newOpenCodeSessionContext(cfg))
+			if err != nil {
+				t.Fatalf("failed control setup retained native context: %v", err)
+			}
+			defer session.Close()
+		})
+	}
+}
+
 func TestOpenCodeFailedChildContextDoesNotRetainOwnership(t *testing.T) {
 	var lists atomic.Int32
 	retrying := make(chan struct{}, 1)

@@ -83,6 +83,8 @@ func (s *OpenCodeSession) bindOpenCodeContext(ctx context.Context) error {
 	if scope == nil {
 		return nil
 	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
 	scope.mu.Lock()
 	defer scope.mu.Unlock()
 	if scope.released {
@@ -141,7 +143,11 @@ func (s *OpenCodeSession) adoptOpenCodeContext(ctx context.Context, id, parent s
 	}
 	scope.mu.Lock()
 	defer scope.mu.Unlock()
-	if scope.released || !scope.sessions[parent] || scope.sessions[id] {
+	if scope.released || scope.sessions[id] {
+		return nil
+	}
+	if !scope.sessions[parent] {
+		s.requestOpenCodeContextRecovery()
 		return nil
 	}
 	if err := ctx.Err(); err != nil {
@@ -229,17 +235,23 @@ func (s *OpenCodeSession) recoverOpenCodeChildContexts(ctx context.Context) erro
 			}
 			var page struct {
 				Data   []struct{ ID, ParentID string }
-				Cursor struct{ Next string }
+				Cursor *struct{ Next string }
 			}
 			if err := transport.readV2Session(ctx, "?"+query.Encode(), &page); err != nil {
 				return err
 			}
-			if page.Data == nil {
-				return fmt.Errorf("OpenCode child context inventory is missing data")
+			if page.Data == nil || page.Cursor == nil {
+				return fmt.Errorf("OpenCode child context inventory is incomplete")
+			}
+			if len(page.Data) > 100 {
+				return fmt.Errorf("OpenCode child context page exceeds recovery limit")
 			}
 			for _, child := range page.Data {
 				if child.ID == "" || child.ParentID != parent || seen[child.ID] {
 					continue
+				}
+				if len(parents) == 1024 {
+					return fmt.Errorf("OpenCode child context inventory exceeds recovery limit")
 				}
 				if err := s.adoptOpenCodeContext(ctx, child.ID, parent); err != nil {
 					return err
@@ -299,5 +311,7 @@ func (s *OpenCodeSession) releaseOpenCodeContext() error {
 		}
 	}
 	openCodeContexts.Unlock()
+	clear(scope.keys)
+	clear(scope.sessions)
 	return firstErr
 }

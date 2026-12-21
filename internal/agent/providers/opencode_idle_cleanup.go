@@ -50,13 +50,13 @@ func (s *OpenCodeSession) CanStopRuntime(ctx context.Context) (bool, error) {
 }
 
 func (s *OpenCodeSession) idleRuntimeReadyLocked() bool {
-	// Close never releases a pooled server. Reject a direct process handle, whose Close can kill
-	// unrelated native work, rather than inventing a server-wide ownership proof for that path.
+	// Shared pools and external servers survive Close. Dedicated MCP pools do not:
+	// without a server-wide work proof, automatic collection must leave them alive.
 	connected := !s.closed && s.terminalErr == nil && s.version == 2 && s.baseURL != "" && s.httpClient != nil
 	identified := s.sessionID != "" && s.cwd != ""
 	idle := s.status == "idle" && s.activeTurnID == "" && len(s.pendingPermissions) == 0
 	settled := !s.v2Execution.submitting && !s.v2Execution.verify && s.v2Execution.stopping == nil && s.v2Execution.pending == nil
-	return connected && identified && idle && settled && s.cmd == nil
+	return connected && identified && idle && settled && s.cmd == nil && s.ownedPool == nil
 }
 
 func (p openCodeIdleProbe) currentOwner(pool *OpenCodePool, generation int) (*OpenCodeServer, bool) {

@@ -223,7 +223,8 @@ OpenCode's native MCP configuration is directory-scoped, not session-scoped. An 
 MCP servers gets an owned, dedicated helper, retired on close or failed setup through the same process-tree
 ownership as other OpenCode helpers. External services reject this configuration before creating a
 session; BySpace does not install a plugin or mutate their global configuration. Identity-only Agents
-still share helpers.
+still share helpers. Dedicated helpers are not automatically idle-collected: their shutdown could
+stop native work outside the owning Agent's family.
 
 Owned helpers rebind native session context on reconnect and clear it on close. Recovery walks the
 native paginated parent inventory, including descendants created while disconnected, and retries
