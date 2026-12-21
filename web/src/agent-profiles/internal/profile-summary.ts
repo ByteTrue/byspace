@@ -1,6 +1,7 @@
 import type { ProviderSnapshotEntry } from "@/protocol/agent-types";
 import type { AgentProfile } from "@/protocol/messages";
 import { formatAgentModeLabel, formatThinkingOptionLabel } from "@/agent-controls/labels";
+import { resolveLegacyAntigravitySelection } from "@/provider-selection/model-catalog";
 
 export interface AgentProfileTag {
   id: string;
@@ -100,10 +101,9 @@ function findEntry(
 }
 
 function resolveModelTag(
-  profile: AgentProfile,
+  modelId: string,
   entry: ProviderSnapshotEntry | null,
 ): AgentProfileTag | null {
-  const modelId = profile.model?.trim();
   if (!modelId) return null;
   const model = entry?.models?.find((candidate) => candidate.id === modelId);
   return { id: "model", label: model?.label ?? modelId };
@@ -134,12 +134,18 @@ export function buildAgentProfileTags(input: {
   const tags: AgentProfileTag[] = [
     { id: "provider", label: entry?.label ?? input.profile.provider },
   ];
-  const modelTag = resolveModelTag(input.profile, entry);
+  const selection = resolveLegacyAntigravitySelection({
+    provider: input.profile.provider,
+    models: entry?.models ?? null,
+    modelId: input.profile.model?.trim() ?? "",
+    thinkingOptionId: input.profile.thinkingOptionId?.trim() ?? "",
+  });
+  const modelTag = resolveModelTag(selection.modelId, entry);
   if (modelTag) tags.push(modelTag);
   const modeTag = resolveModeTag(input.profile, entry);
   if (modeTag) tags.push(modeTag);
 
-  const thinkingOptionId = input.profile.thinkingOptionId?.trim();
+  const thinkingOptionId = selection.thinkingOptionId;
   if (thinkingOptionId) {
     tags.push({ id: "thinking", label: formatThinkingOptionLabel({ id: thinkingOptionId }) });
   }
