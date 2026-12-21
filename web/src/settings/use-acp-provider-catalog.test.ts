@@ -59,17 +59,34 @@ describe("buildAcpProviderConfigPatch", () => {
   });
 
   it.each([
-    { id: "agy", label: "Antigravity", command: ["agy", "acp"], env: {} },
+    { id: "agy", label: "Antigravity", extends: "acp", command: ["agy", "acp"], env: {} },
     {
-      id: "muse-code",
+      id: "muse",
       label: "Muse Code",
-      command: ["muse", "acp"],
-      env: { MUSE_EXPERIMENTAL_ACP: "on" },
+      command: ["muse"],
+      env: {},
+      extends: "muse",
     },
-  ])("serializes only the selected local preset $id", ({ id, label, command, env }) => {
-    const patch = buildAcpProviderConfigPatch(findProvider(id));
-    expect(JSON.parse(JSON.stringify(patch))).toEqual({
-      providers: { [id]: { extends: "acp", label, description: expect.any(String), command, env } },
+  ])(
+    "serializes only the selected local preset $id",
+    ({ id, label, command, env, extends: base }) => {
+      const patch = buildAcpProviderConfigPatch(findProvider(id));
+      expect(JSON.parse(JSON.stringify(patch))).toEqual({
+        providers: { [id]: { extends: base, label, description: expect.any(String), command, env } },
+      });
+    },
+  );
+
+  it.each([
+    { id: "omp", label: "Oh My Pi", command: ["omp", "--mode", "rpc"] },
+    { id: "muse", label: "Muse Code", command: ["muse"] },
+  ])("configures $label with its native protocol", ({ id, label, command }) => {
+    const entry = findProvider(id);
+    expect(entry).toMatchObject({ id, title: label, extends: id, command });
+    expect(buildAcpProviderConfigPatch(entry).providers?.[id]).toMatchObject({
+      extends: id,
+      label,
+      command,
     });
   });
 
