@@ -65,6 +65,35 @@ func TestNativeOptionControlAppliesOnlyExplicitAutoAccept(t *testing.T) {
 	}
 }
 
+func TestNativeOptionControlRejectsPermissionRuleChanges(t *testing.T) {
+	srv := newIsolatedTestServer(t, t.TempDir())
+	rec := coldAgent(t, srv, "agt_option_rules", "opencode")
+	rec.Config = &store.AgentConfig{ProviderOptions: map[string]any{"permission": "deny"}}
+	if err := srv.store.UpsertAgent(rec); err != nil {
+		t.Fatal(err)
+	}
+	session := &nativeOptionSession{idleStubSession: &idleStubSession{}}
+	srv.startProviderSession = func(providers.LaunchConfig) (providers.ManagedSession, error) { return session, nil }
+	if _, err := srv.startOrGetPiAgent(rec); err != nil {
+		t.Fatal(err)
+	}
+	srv.agentPersistence.Wait()
+	sink := &recordingSink{}
+	srv.handleAgentConfigApply(t.Context(), sink, request(t, map[string]any{
+		"agentId": rec.ID, "config": map[string]any{"featureValues": map[string]any{"auto_accept": true, "permission": "allow"}},
+	}))
+	if responsePayload(t, sink)["accepted"] != false || session.patch != nil {
+		t.Fatalf("permission rules reached native option setter: response=%v patch=%v", responsePayload(t, sink), session.patch)
+	}
+	saved, err := store.New(srv.homeDir).GetAgent(rec.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.Config.ProviderOptions["permission"] != "deny" || saved.Config.FeatureValues["auto_accept"] != nil {
+		t.Fatalf("rejected permission rules persisted: %+v", saved.Config)
+	}
+}
+
 func testBoolName(value bool) string {
 	if value {
 		return "true"

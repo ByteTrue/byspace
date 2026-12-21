@@ -102,6 +102,7 @@ func (s *Server) handleSetAgentModel(ctx context.Context, sink frameSink, raw js
 		selectedState, applyErr = s.agentControlState(ctx, mp)
 	}
 	if applyErr != nil && !modelApplied {
+		s.syncACPSelection(ctx, mp)
 		_ = sendSessionMsg(ctx, sink, "set_agent_model_response", map[string]any{"requestId": req.RequestID, "agentId": req.AgentID, "accepted": false, "error": applyErr.Error()})
 		return
 	}
@@ -387,6 +388,9 @@ func (s *Server) handleAgentConfigApply(ctx context.Context, sink frameSink, raw
 		applyErr = selectionErr
 	}
 	if !modelApplied && !thinkingApplied && !modeApplied && !featuresApplied {
+		if applyErr != nil {
+			s.syncACPSelection(ctx, mp)
+		}
 		_ = sendSessionMsg(ctx, sink, "agent.config.apply.response", map[string]any{"requestId": req.RequestID, "agentId": req.AgentID, "accepted": applyErr == nil, "error": errorText(applyErr)})
 		return
 	}

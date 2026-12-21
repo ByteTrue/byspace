@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -28,6 +29,7 @@ func applyACPSelection(rec *store.AgentRecord, state *sdk.SessionState) {
 	if rec.Config == nil {
 		rec.Config = &store.AgentConfig{}
 	}
+	rec.Config.Model = nil
 	if state.Model != nil {
 		rec.Config.Model = &state.Model.ID
 	}
@@ -85,4 +87,26 @@ func (s *Server) applyACPResumeOverrides(ctx context.Context, mp *managedPi, ove
 	}
 	rec := mp.mutateRecord(func(rec *store.AgentRecord) { applyACPSelection(rec, state) })
 	return s.store.UpsertAgent(rec)
+}
+
+// A failed multi-step selection can still change native state. Keep that confirmed
+// state for controls and the next launch without persisting any rejected request.
+func (s *Server) syncACPSelection(ctx context.Context, mp *managedPi) {
+	state, err := acpSelectionState(ctx, mp.session)
+	if err != nil || state == nil {
+		return
+	}
+	if err := s.checkAgentControl(mp); err != nil {
+		return
+	}
+	s.mu.Lock()
+	rec := mp.mutateRecord(func(rec *store.AgentRecord) {
+		applyACPSelection(rec, state)
+		rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+	})
+	s.mu.Unlock()
+	if err := s.store.UpsertAgent(rec); err != nil {
+		slog.Error("persist confirmed ACP selection", "agentId", rec.ID, "error", err)
+	}
+	s.broadcastAgentUpdate(rec)
 }
