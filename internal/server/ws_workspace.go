@@ -340,11 +340,23 @@ func (s *Server) handleFetchRecentProviderSessions(ctx context.Context, sink fra
 	// answer as a failure rather than an empty list: an empty list reads as "you have no history"
 	// and the inline retry row never appears.
 	providerErrors := make([]map[string]any, 0, len(req.Providers))
+	canListFiles := func(provider string, included bool) bool {
+		if !included {
+			return false
+		}
+		if _, _, err := providers.ProviderSpecForLaunch(provider, s.providerConfigFor(provider)); err != nil {
+			providerErrors = append(providerErrors, map[string]any{"provider": provider, "message": err.Error()})
+			return false
+		}
+		return true
+	}
+	includePi = canListFiles("pi", includePi)
+	includeClaude = canListFiles("claude", includeClaude)
 	for _, provider := range req.Providers {
 		if provider == "pi" || provider == "claude" {
 			continue
 		}
-		spec, _ := providers.ProviderSpecForLaunch(provider, s.providerConfigFor(provider))
+		spec := providers.ResolveProviderSpecWithConfig(provider, s.providerConfigFor(provider))
 		if spec.Protocol != "codex-rpc" && spec.Protocol != "opencode-http" && spec.Protocol != "msp" && spec.Protocol != "acp" && spec.Protocol != "omp-rpc" {
 			providerErrors = append(providerErrors, map[string]any{"provider": provider, "message": fmt.Sprintf("%s sessions cannot be listed by this host", provider)})
 		}
@@ -440,7 +452,7 @@ func (s *Server) handleFetchRecentProviderSessions(ctx context.Context, sink fra
 			if _, ok := raw.(map[string]any); !ok {
 				continue
 			}
-			spec, _ := providers.ProviderSpecForLaunch(providerID, s.providerConfigFor(providerID))
+			spec := providers.ResolveProviderSpecWithConfig(providerID, s.providerConfigFor(providerID))
 			if spec.Protocol == "omp-rpc" {
 				nativeProviders = append(nativeProviders, providerID)
 			}
@@ -451,7 +463,7 @@ func (s *Server) handleFetchRecentProviderSessions(ctx context.Context, sink fra
 		if provider == "pi" || provider == "claude" {
 			continue
 		}
-		spec, _ := providers.ProviderSpecForLaunch(provider, s.providerConfigFor(provider))
+		spec := providers.ResolveProviderSpecWithConfig(provider, s.providerConfigFor(provider))
 		if spec.Protocol != "codex-rpc" && spec.Protocol != "opencode-http" && spec.Protocol != "msp" && spec.Protocol != "acp" && spec.Protocol != "omp-rpc" {
 			continue
 		}
@@ -484,7 +496,10 @@ func (s *Server) handleFetchRecentProviderSessions(ctx context.Context, sink fra
 
 func (s *Server) listNativeProviderSessions(ctx context.Context, provider, cwd string, limit int) ([]sdk.ImportableSession, error) {
 	providerConfig := s.providerConfigFor(provider)
-	spec, argv := providers.ProviderSpecForLaunch(provider, providerConfig)
+	spec, argv, err := providers.ProviderSpecForLaunch(provider, providerConfig)
+	if err != nil {
+		return nil, err
+	}
 	command := spec.Binary
 	if len(argv) > 0 {
 		command = argv[0]
@@ -496,7 +511,7 @@ func (s *Server) listNativeProviderSessions(ctx context.Context, provider, cwd s
 	case "opencode-http":
 		return providers.ListOpenCodeSessions(ctx, cfg, command, cwd, limit)
 	case "msp":
-		return providers.ListMuseSessions(ctx, cfg, command, argv[1:], limit)
+		return providers.ListMuseSessions(ctx, cfg, command, argv[min(1, len(argv)):], limit)
 	case "omp-rpc":
 		return providers.ListOMPProviderSessions(cfg, cwd, limit)
 	case "acp":
@@ -564,6 +579,10 @@ func (s *Server) handleImportAgent(ctx context.Context, sink frameSink, raw json
 		return
 	}
 	provider := providerOrDefault(req.Provider)
+	if _, _, err := providers.ProviderSpecForLaunch(provider, s.providerConfigFor(provider)); err != nil {
+		failImport(err.Error())
+		return
+	}
 	handle := strings.TrimSpace(req.ProviderHandleID)
 	if s.providerSessionAlreadyImported(provider, handle) {
 		failImport(fmt.Sprintf("Provider session is already imported: %s", handle))

@@ -112,6 +112,9 @@ func StartCodexSession(cfg LaunchConfig, cmdOverride string) (*CodexSession, err
 }
 
 func startCodexSessionWithArgs(cfg LaunchConfig, cmdOverride string, commandArgs []string) (*CodexSession, error) {
+	if _, _, err := ProviderSpecForLaunch(cfg.Provider, cfg.ProviderConfig); err != nil {
+		return nil, err
+	}
 	bin := strings.TrimSpace(cmdOverride)
 	if bin == "" {
 		bin = "codex"

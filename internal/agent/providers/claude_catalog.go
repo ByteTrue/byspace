@@ -43,7 +43,11 @@ var claudeCatalogProcesses = struct {
 func ProbeClaudeModels(ctx context.Context, providerConfig map[string]any) (map[string]struct{}, error) {
 	command := "claude"
 	args := []string(nil)
-	if configured := configCommandArgv(providerConfig); len(configured) > 0 {
+	configured, err := configCommandArgv(providerConfig)
+	if err != nil {
+		return nil, fmt.Errorf("providers.claude.%w", err)
+	}
+	if len(configured) > 0 {
 		command = configured[0]
 		args = append(args, configured[1:]...)
 	}

@@ -27,7 +27,10 @@ func (s *Server) prepareAgentSession(rec store.AgentRecord) (providers.ManagedSe
 	sessionPath = nativeSessionHandle(rec)
 
 	providerConfig := s.providerConfigFor(rec.Provider)
-	spec := providers.ResolveProviderSpecWithConfig(rec.Provider, providerConfig)
+	spec, _, err := providers.ProviderSpecForLaunch(rec.Provider, providerConfig)
+	if err != nil {
+		return nil, rec, err
+	}
 	// Saved generic ACP controls are observations, not explicit resume overrides.
 	// Native load owns them; live control requests run after the restore. Keep
 	// Antigravity's saved-selection migration behavior established by #254.
@@ -91,8 +94,7 @@ func (s *Server) prepareAgentSession(rec store.AgentRecord) (providers.ManagedSe
 			sess.SeedTimeline(restored)
 		}
 	}
-	sessionProviderSpec, _ := providers.ProviderSpecForLaunch(rec.Provider, providerConfig)
-	if sessionPath != "" && (sessionProviderSpec.Protocol == "codex-rpc" || sessionProviderSpec.Protocol == "opencode-http" || sessionProviderSpec.Protocol == "omp-rpc") {
+	if sessionPath != "" && (spec.Protocol == "codex-rpc" || spec.Protocol == "opencode-http" || spec.Protocol == "omp-rpc") {
 		loader, ok := sess.(interface {
 			LoadNativeHistory(context.Context) error
 		})

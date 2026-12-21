@@ -121,6 +121,9 @@ func museLaunchArgs(args []string, options map[string]any) ([]string, error) {
 }
 
 func StartMuseSession(cfg LaunchConfig, command string, args []string) (*MuseSession, error) {
+	if _, _, err := ProviderSpecForLaunch(cfg.Provider, cfg.ProviderConfig); err != nil {
+		return nil, err
+	}
 	launchArgs, err := museLaunchArgs(args, cfg.ProviderOptions)
 	if err != nil {
 		return nil, err

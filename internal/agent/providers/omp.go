@@ -82,6 +82,9 @@ func subscribeOMPSubagents(ctx context.Context, transport ompTransport) error {
 }
 
 func StartOMPSession(cfg LaunchConfig, command string, args []string) (*OMPManagedSession, error) {
+	if _, _, err := ProviderSpecForLaunch(cfg.Provider, cfg.ProviderConfig); err != nil {
+		return nil, err
+	}
 	model := cfg.Model
 	if cfg.ModelProvider != "" && model != "" {
 		model = cfg.ModelProvider + "/" + model
@@ -192,7 +195,10 @@ func (s *OMPManagedSession) handleOMPProcessExit(processErr error) {
 	}
 }
 func ProbeOMPCatalog(ctx context.Context, cfg LaunchConfig) ProviderCatalog {
-	spec, command, argv := resolveProviderLaunch(cfg)
+	spec, command, argv, err := resolveProviderLaunch(cfg)
+	if err != nil {
+		return ProviderCatalog{Error: err.Error()}
+	}
 	args := append([]string(nil), spec.DefaultArgs...)
 	if len(argv) > 1 {
 		args = append(argv[1:], args...)
