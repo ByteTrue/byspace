@@ -86,7 +86,8 @@ func providerBinaryIdentity(command string) string {
 		if len(candidates) > 0 {
 			identities := make([]string, 0, len(candidates))
 			for _, candidate := range candidates {
-				identities = append(identities, providerBinaryIdentity(candidate))
+				// PATH=. can enumerate a bare filename; it is already resolved.
+				identities = append(identities, providerBinaryFileIdentity(candidate))
 			}
 			encoded, _ := json.Marshal(identities)
 			return string(encoded)
@@ -100,11 +101,15 @@ func providerBinaryIdentity(command string) string {
 			return "missing:" + command
 		}
 	}
-	info, err := os.Stat(resolved)
+	return providerBinaryFileIdentity(resolved)
+}
+
+func providerBinaryFileIdentity(path string) string {
+	info, err := os.Stat(path)
 	if err != nil {
-		return "unstatable:" + resolved
+		return "unstatable:" + path
 	}
-	return fmt.Sprintf("%s:%d:%d", resolved, info.Size(), info.ModTime().UnixNano())
+	return fmt.Sprintf("%s:%d:%d", path, info.Size(), info.ModTime().UnixNano())
 }
 
 func (s *Server) loadProviderCatalogCache() {
