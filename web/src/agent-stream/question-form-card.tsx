@@ -246,10 +246,11 @@ export function QuestionFormCard({ permission, onRespond, isResponding }: Questi
               <QuestionnaireError />
             </QuestionnaireItem>
           ))}
-          <div className="flex flex-wrap justify-end gap-2">
+          <QuestionnaireActions className="flex w-full flex-wrap items-center justify-end gap-2 sm:min-h-8">
             <Button
               type="button"
               variant="outline"
+              className="mr-auto"
               onClick={handleDismiss}
               disabled={isResponding}
               data-testid="question-form-dismiss"
@@ -261,11 +262,14 @@ export function QuestionFormCard({ permission, onRespond, isResponding }: Questi
               )}
               {dismissLabel}
             </Button>
+            <QuestionnaireSkip disabled={isResponding} data-testid="question-form-skip">
+              {t("message.question.skip")}
+            </QuestionnaireSkip>
+            <QuestionnairePrevious />
             {isElicitation ? (
               <Button
                 type="button"
                 variant="ghost"
-                className="justify-self-start"
                 disabled={isResponding}
                 data-testid="question-form-decline"
                 onClick={handleDecline}
@@ -274,12 +278,6 @@ export function QuestionFormCard({ permission, onRespond, isResponding }: Questi
                 {t("message.question.decline")}
               </Button>
             ) : null}
-          </div>
-          <QuestionnaireActions>
-            <QuestionnaireSkip disabled={isResponding} data-testid="question-form-skip">
-              {t("message.question.skip")}
-            </QuestionnaireSkip>
-            <QuestionnairePrevious />
             <QuestionnaireNext data-testid="question-form-primary-action">
               {t("message.question.next")}
             </QuestionnaireNext>

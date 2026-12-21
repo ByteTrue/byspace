@@ -56,6 +56,20 @@ describe("assistant image metadata", () => {
     ).toBeGreaterThan(220);
   });
 
+  it("counts consecutive images as one row and starts another after a caption", () => {
+    const row = "![one](one.png)\n\n![two](two.png)";
+    const oneRow = estimateAssistantMessageHeightFromCache(row);
+    expect(oneRow).toBe(220);
+    expect(estimateAssistantMessageHeightFromCache(row + "\nCaption\n" + row)).toBeGreaterThan(
+      oneRow ?? 0,
+    );
+  });
+
+  it("reserves only thumbnail height for a tall screenshot", () => {
+    setAssistantImageMetadata({ source: "tall.png" }, { width: 800, height: 6400 });
+    expect(estimateAssistantMessageHeightFromCache("![Screenshot](tall.png)")).toBe(224);
+  });
+
   it("estimates image-only data-image markdown without caching the full payload as text", () => {
     const source = `data:image/png;base64,${"a".repeat(512)}`;
     setAssistantImageMetadata({ source }, { width: 1200, height: 800 });

@@ -131,10 +131,10 @@ func appendCheckpointLocked(workspaceDir, sessionKey, content string, now time.T
 	return nil
 }
 
-// pruneJournalLocked applies retention: the newest journalRetainedEntries entries stay, and the
-// dream cursor is a floor — an entry Dream has not processed yet is never dropped, even when
-// that leaves more than the limit. Trimming is best effort: the checkpoint that was just
-// journalled is safe either way, and the next append trims again.
+// pruneJournalLocked applies retention: the newest journalRetainedEntries entries stay, while the
+// Dream cursor and the slowest registered Chief session are floors — unprocessed entries are never
+// dropped, even when that leaves more than the limit. Trimming is best effort: the checkpoint that
+// was just journalled is safe either way, and the next append trims again.
 // dreamReads counts the Dream runs that currently hold a line range open in the journal.
 // Retention rewrites the file in place, so it must not run underneath them: a Dream prompt names
 // physical lines, and trimming processed records would move the range the agent was told to read.
@@ -171,7 +171,21 @@ func pruneJournalLocked(workspaceDir string) {
 			break
 		}
 	}
-	keepFrom := min(len(entries)-journalRetainedEntries, firstUnprocessed)
+	firstUndelivered := len(entries)
+	floor, hasDeliveryFloor, err := checkpointDeliveryFloor(workspaceDir)
+	if err != nil {
+		slog.Warn("chief: journal retention skipped", "err", err)
+		return
+	}
+	if hasDeliveryFloor {
+		for i, entry := range entries {
+			if entry.Cursor > floor {
+				firstUndelivered = i
+				break
+			}
+		}
+	}
+	keepFrom := min(len(entries)-journalRetainedEntries, firstUnprocessed, firstUndelivered)
 	if keepFrom <= 0 {
 		return
 	}

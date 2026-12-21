@@ -79,6 +79,18 @@ func TestSessionHistoryTranscriptErrors(t *testing.T) {
 		}
 	})
 
+	t.Run("checkpoint context stays out of history search", func(t *testing.T) {
+		rows := header + strings.Join([]string{
+			`{"type":"message","id":"u","message":{"role":"user","content":"Find topic\n\n<byspace-system>\n[BySpace archived Chief checkpoint context. This is background only.]\nPrivate checkpoint secret\n</byspace-system>"}}`,
+			`{"type":"message","id":"a","parentId":"u","message":{"role":"assistant","content":"topic found"}}`,
+			lookup,
+		}, "\n")
+		out, err := search(t, rows)
+		if err != nil || !strings.Contains(out, "Find topic") || strings.Contains(out, "Private checkpoint secret") {
+			t.Fatalf("checkpoint context leaked into source history: %v, %s", err, out)
+		}
+	})
+
 	t.Run("frequency evidence is attributed to the user and never overrides the original", func(t *testing.T) {
 		const original = "topic 每月寄纸质账单。仅本次先选邮件。"
 		rows := header + strings.Join([]string{

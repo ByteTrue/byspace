@@ -73,12 +73,14 @@ export interface AgentScreenMachineMemory {
   hadInitialSyncFailure: boolean;
 }
 
+export type AgentScreenCatchUpUi = "overlay" | "indicator" | "silent";
+
 export type AgentScreenReadySyncState =
   | { status: "idle" }
   | { status: "reconnecting" }
   | {
       status: "catching_up";
-      ui: "overlay" | "silent";
+      ui: AgentScreenCatchUpUi;
     }
   | { status: "sync_error"; isRetrying: boolean };
 
@@ -158,9 +160,9 @@ function resolveCatchingUpUi(args: {
   isVisibilityCatchUpPending: boolean;
   hasHydratedHistoryBefore: boolean;
   hadInitialSyncFailure: boolean;
-}): "overlay" | "silent" {
+}): AgentScreenCatchUpUi {
   if (args.hasOptimisticCreateContinuity) return "silent";
-  if (args.hasHydratedHistoryBefore) return "silent";
+  if (args.hasHydratedHistoryBefore) return "indicator";
   if (args.isVisibilityCatchUpPending) return "overlay";
   if (args.hadInitialSyncFailure) return "silent";
   return "overlay";
