@@ -19,11 +19,12 @@ import (
 // whether it is available, and a cold pi probe spawns the CLI. Node keeps the same state in its
 // snapshot manager and answers reads from it.
 type providerCatalog struct {
-	entries     []map[string]any
-	hash        string
-	fetchedAt   map[string]string
-	generatedAt string
-	compact     map[string]any
+	entries          []map[string]any
+	hash             string
+	fetchedAt        map[string]string
+	generatedAt      string
+	compact          map[string]any
+	gooseFingerprint string
 }
 
 // providerCatalogKey normalizes the scope a catalog belongs to.
@@ -48,6 +49,7 @@ func providerCatalogKey(cwd string) string {
 // A nil discover func means "spec metadata only": runtime discovery probes do not run,
 // which is what a request can afford while the probing build is still in flight.
 func (s *Server) buildCatalog(cfg map[string]any, discover func(providerID string) providers.ProviderCatalog) *providerCatalog {
+	gooseFingerprint := gooseCatalogFingerprint(providersFromConfig(cfg))
 	entries := providers.BuildSnapshotEntries(discover, s.piCommand, providersFromConfig(cfg))
 	for _, entry := range entries {
 		if entry["error"] != nil {
@@ -56,11 +58,12 @@ func (s *Server) buildCatalog(cfg map[string]any, discover func(providerID strin
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	return &providerCatalog{
-		entries:     entries,
-		hash:        providerSnapshotHash(entries),
-		fetchedAt:   providerFetchedAt(entries, now),
-		generatedAt: now,
-		compact:     providers.BuildCompactSnapshot(entries),
+		entries:          entries,
+		hash:             providerSnapshotHash(entries),
+		fetchedAt:        providerFetchedAt(entries, now),
+		generatedAt:      now,
+		compact:          providers.BuildCompactSnapshot(entries),
+		gooseFingerprint: gooseFingerprint,
 	}
 }
 
@@ -196,6 +199,7 @@ func (s *Server) resolveAgentModel(rec store.AgentRecord, model string) (string,
 
 func (s *Server) cachedProviderCatalog(cwd string) *providerCatalog {
 	s.loadProviderCatalogCache()
+	s.invalidateChangedGooseCatalogs()
 	s.providerCatalogMu.Lock()
 	defer s.providerCatalogMu.Unlock()
 	return s.providerCatalogs[providerCatalogKey(cwd)]
@@ -203,6 +207,7 @@ func (s *Server) cachedProviderCatalog(cwd string) *providerCatalog {
 
 // providerModelsFromCatalog returns the newest cached model metadata for a provider.
 func (s *Server) providerModelsFromCatalog(providerID, cwd string) []sdk.CatalogModel {
+	s.invalidateChangedGooseCatalogs()
 	s.providerCatalogMu.Lock()
 	defer s.providerCatalogMu.Unlock()
 	var selected []sdk.CatalogModel
@@ -239,6 +244,7 @@ func (s *Server) providerModelsFromCatalog(providerID, cwd string) []sdk.Catalog
 }
 
 func (s *Server) providerModesFromCatalog(providerID, cwd string) []providers.ModeDefinition {
+	s.invalidateChangedGooseCatalogs()
 	s.providerCatalogMu.Lock()
 	defer s.providerCatalogMu.Unlock()
 	var selected []providers.ModeDefinition
@@ -340,6 +346,7 @@ func (s *Server) buildAndCommitProviderCatalog(ctx context.Context, cfg map[stri
 	if s.providerCatalogBuilder != nil {
 		build = s.providerCatalogBuilder
 	}
+	gooseFingerprint := gooseCatalogFingerprint(providersFromConfig(cfg))
 	catalog := build(ctx, cfg, cwd, only)
 	if len(only) > 0 {
 		prior := s.cachedProviderCatalog(cwd)
@@ -350,6 +357,7 @@ func (s *Server) buildAndCommitProviderCatalog(ctx context.Context, cfg map[stri
 	} else if prior := s.cachedProviderCatalog(cwd); prior != nil {
 		catalog = preserveFailedProviderCatalogEntries(prior, catalog)
 	}
+	catalog.gooseFingerprint = gooseFingerprint
 	return catalog, s.commitProviderCatalog(cwd, ticket, catalog)
 }
 
@@ -434,6 +442,11 @@ func (s *Server) beginProviderCatalogBuild() uint64 {
 // commitProviderCatalog caches the catalog a build produced if the build is still the newest for
 // its scope and started after the last providers edit.
 func (s *Server) commitProviderCatalog(cwd string, ticket uint64, catalog *providerCatalog) bool {
+	fingerprint := gooseCatalogFingerprint(providersFromConfig(s.store.LoadDaemonConfig()))
+	if catalog.gooseFingerprint != "" && catalog.gooseFingerprint != fingerprint {
+		return false
+	}
+	catalog.gooseFingerprint = fingerprint
 	key := providerCatalogKey(cwd)
 	s.providerCatalogMu.Lock()
 	defer s.providerCatalogMu.Unlock()
