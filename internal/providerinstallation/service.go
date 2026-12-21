@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/ByteTrue/byspace/internal/proc"
+	"github.com/ByteTrue/byspace/internal/providercommand"
 )
 
 type Launch struct {
@@ -102,7 +103,10 @@ func (s *Service) resolve(id string) (Launch, string, error) {
 	if err != nil {
 		return launch, "", err
 	}
-	launch.External = strings.HasPrefix(launch.Command, "http://") || strings.HasPrefix(launch.Command, "https://")
+	if _, err := providercommand.Parse(append([]string{launch.Command}, launch.Args...)); err != nil {
+		return launch, "", fmt.Errorf("providers.%s.%w", id, err)
+	}
+	launch.External = launch.External || strings.HasPrefix(launch.Command, "http://") || strings.HasPrefix(launch.Command, "https://")
 	if launch.Kind == "opencode" && strings.TrimSpace(envValue(launch.Env, "OPENCODE_SERVER_URL")) != "" {
 		launch.External = true
 	}

@@ -158,6 +158,9 @@ func startACPSession(ctx context.Context, cfg LaunchConfig, spec ProviderSpec, c
 }
 
 func startACPSessionWithNegotiationTimeout(ctx context.Context, negotiationTimeout time.Duration, cfg LaunchConfig, spec ProviderSpec, cmdOverride string) (*ACPSession, error) {
+	if _, _, err := ProviderSpecForLaunch(cfg.Provider, cfg.ProviderConfig); err != nil {
+		return nil, &ACPStartupError{Stage: ACPStartupLaunch, Err: err}
+	}
 	bin := strings.TrimSpace(cmdOverride)
 	args := append([]string(nil), spec.DefaultArgs...)
 	if bin == "" {

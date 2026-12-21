@@ -36,7 +36,10 @@ func (s *Server) installationLaunch(id string) (providerinstallation.Launch, err
 	if id == "pi" && base != "acp" {
 		launch.CommandOverride = s.piCommand
 	}
-	_, command, argv := providers.ProviderCommandForLaunch(launch)
+	_, command, argv, err := providers.ProviderCommandForLaunch(launch)
+	if err != nil {
+		return providerinstallation.Launch{}, err
+	}
 	kind := id
 	if base != "" && base != "acp" {
 		kind = base

@@ -7,11 +7,13 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/ByteTrue/byspace/internal/providerinstallation"
+	"github.com/ByteTrue/byspace/internal/testutil/providerfixture"
 )
 
 // This helper accepts only the pinned OMP installation CLI, not its session flags.
@@ -102,6 +104,54 @@ func TestInstallationRPCRejectsUnestablishedACPUpdaters(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestInstallationRPCRejectsPersistedInvalidCommandWithoutSideEffects(t *testing.T) {
+	noAmbient := providerfixture.InstallSentinels(t)
+	t.Cleanup(noAmbient)
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"claude", "codex", "pi", "opencode", "omp", "muse", "copilot", "fixture-301-install"} {
+		t.Run(id, func(t *testing.T) {
+			srv := newIsolatedTestServer(t, t.TempDir())
+			defer srv.Close()
+			var reads atomic.Int32
+			srv.installations.Close()
+			srv.installations = providerinstallation.New(providerinstallation.Options{
+				Resolve: srv.installationLaunch,
+				ReadRelease: func(context.Context, providerinstallation.Launch) (string, error) {
+					reads.Add(1)
+					return "99.0.0", nil
+				},
+			})
+			for _, command := range []any{"", " ", []any{}, []any{executable, ""}, []any{executable, 17}, []any{executable, "\x00"}} {
+				// Emulate a file persisted by an older build, bypassing config RPC validation.
+				entry := map[string]any{"enabled": true, "extends": "pi", "command": command}
+				if _, err := srv.store.SaveDaemonConfigChecked(map[string]any{"providerUpdateChecks": true, "providers": map[string]any{id: entry}}); err != nil {
+					t.Fatal(err)
+				}
+				before := srv.providerConfigFor(id)
+				for _, operation := range []string{"inspect", "check", "update"} {
+					result := installationRPC(t, srv, map[string]any{"type": "provider.installation." + operation + ".request", "provider": id}, nil)
+					message, _ := result["error"].(string)
+					if !strings.Contains(message, "providers."+id+".command") {
+						t.Errorf("invalid %s returned %#v", operation, result)
+					}
+				}
+				if !reflect.DeepEqual(before, srv.providerConfigFor(id)) {
+					t.Fatal("invalid config was changed instead of preserved for repair")
+				}
+				if srv.installations.Snapshot(id) != nil {
+					t.Fatal("invalid command constructed an update operation")
+				}
+			}
+			if reads.Load() != 0 {
+				t.Fatalf("invalid commands read %d releases", reads.Load())
+			}
+		})
 	}
 }
 

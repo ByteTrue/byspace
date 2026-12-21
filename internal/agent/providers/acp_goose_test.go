@@ -47,7 +47,7 @@ func TestGooseCatalogQualifiesConfiguredBackends(t *testing.T) {
 func startGooseFixture(t *testing.T, provider, behavior string) *ACPSession {
 	t.Helper()
 	config := gooseFixtureConfig(t, behavior)
-	spec, _ := ProviderSpecForLaunch(provider, config)
+	spec := ResolveProviderSpecWithConfig(provider, config)
 	session, err := StartACPSession(LaunchConfig{
 		Provider: provider, ProviderConfig: config, Cwd: t.TempDir(), Env: acpConformanceEnvironment(config),
 	}, spec, "")
@@ -79,7 +79,7 @@ func TestGooseLaunchAppliesQualifiedDraftModel(t *testing.T) {
 	for _, behavior := range []string{"", "model-reject"} {
 		t.Run(behavior, func(t *testing.T) {
 			config := gooseFixtureConfig(t, behavior)
-			spec, _ := ProviderSpecForLaunch("goose", config)
+			spec := ResolveProviderSpecWithConfig("goose", config)
 			session, err := StartACPSession(LaunchConfig{
 				Provider: "goose", ProviderConfig: config, Cwd: t.TempDir(), Env: acpConformanceEnvironment(config),
 				Model: "gateway/vendor/nested/model",
