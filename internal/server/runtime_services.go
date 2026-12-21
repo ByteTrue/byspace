@@ -18,7 +18,6 @@ import (
 
 	"github.com/skip2/go-qrcode"
 
-	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"github.com/ByteTrue/byspace/internal/gitdiff"
 	"github.com/ByteTrue/byspace/internal/store"
 	"github.com/ByteTrue/byspace/internal/terminal"
@@ -986,7 +985,7 @@ func (s *Server) pushProviderSnapshot(ctx context.Context, cfg map[string]any, o
 	return committed
 }
 
-func (s *Server) broadcastProviderSnapshot(only []string, cwd string) bool {
+func (s *Server) broadcastProviderSnapshot(cwd string) bool {
 	s.providerCatalogPublishMu.Lock()
 	defer s.providerCatalogPublishMu.Unlock()
 	s.providerCatalogMu.Lock()
@@ -996,19 +995,15 @@ func (s *Server) broadcastProviderSnapshot(only []string, cwd string) bool {
 	if closed || current == nil {
 		return false
 	}
-	// A concurrent disjoint commit may have merged into a newer catalog since this build.
-	// Publish from that current view, never from a retired configuration or an older merge.
-	entries := current.entries
-	if len(only) > 0 {
-		entries = filterSnapshotEntries(entries, only)
-	}
-	nowStr := time.Now().UTC().Format(time.RFC3339Nano)
+	// Announce the complete current scope, not the provider that triggered this refresh.
+	// Both the app cache and the SDK replace a scope when they resolve an announcement.
+	// Reuse the catalog identity/freshness and let observed clients pull its compact body;
+	// independent provider completions must not each serialize the whole model catalog.
 	payload := map[string]any{
-		"generatedAt":     nowStr,
-		"entries":         entries,
-		"snapshotHash":    providerSnapshotHash(entries),
-		"fetchedAt":       providerFetchedAt(entries, nowStr),
-		"compactSnapshot": providers.BuildCompactSnapshot(entries),
+		"generatedAt":  current.generatedAt,
+		"entries":      []any{},
+		"snapshotHash": current.hash,
+		"fetchedAt":    current.fetchedAt,
 	}
 	if key := providerCatalogKey(cwd); key != "" {
 		payload["cwd"] = key

@@ -128,6 +128,63 @@ function writeSnapshot(
 }
 
 describe("provider snapshot cache", () => {
+  it("retains unrelated ready providers across complete scoped refreshes and persisted reference reloads", async () => {
+    const storage = createStorage();
+    const cache = createProviderSnapshotCache(storage);
+    const unrelated: ProviderSnapshotEntry = {
+      provider: "codex",
+      enabled: true,
+      status: "ready",
+      models: [{ provider: "codex", id: "unrelated", label: "Unrelated" }],
+    };
+    for (const [hash, label] of [
+      ["before", "old"],
+      ["after", "new"],
+    ]) {
+      const entries = [...snapshotEntries(label), unrelated];
+      const snapshot = await cache.materialize("server-1", {
+        requestId: hash,
+        cwd: "/repo",
+        entries: [],
+        snapshotHash: hash,
+        generatedAt: "2026-09-08T00:00:00.000Z",
+        compactSnapshot: compactProviderSnapshot(entries),
+      });
+      expect(snapshot.entries).toEqual(entries);
+      await cache.write({
+        serverId: "server-1",
+        cwd: "/repo",
+        hash,
+        generatedAt: snapshot.generatedAt,
+        compactSnapshot: snapshot.compactSnapshot!,
+      });
+    }
+
+    const restarted = createProviderSnapshotCache(storage);
+    const persisted = await restarted.read("server-1", "/repo");
+    expect(persisted?.hash).toBe("after");
+    expect(persisted?.entries).toEqual([...snapshotEntries("new"), unrelated]);
+    const resolved = await restarted.materialize("server-1", {
+      requestId: "reference",
+      cwd: "/repo",
+      entries: [],
+      snapshotHash: "after",
+      generatedAt: "2026-09-08T00:01:00.000Z",
+      fetchedAt: { pi: "2026-09-08T00:01:00.000Z", codex: "2026-09-08T00:00:00.000Z" },
+    });
+    expect(
+      resolved.entries.map(({ provider, models, fetchedAt }) => ({ provider, models, fetchedAt })),
+    ).toEqual([
+      {
+        provider: "pi",
+        models: snapshotEntries("new")[0].models,
+        fetchedAt: "2026-09-08T00:01:00.000Z",
+      },
+      { provider: "codex", models: unrelated.models, fetchedAt: "2026-09-08T00:00:00.000Z" },
+    ]);
+    await expect(restarted.read("server-1", "/other-repo")).resolves.toBeNull();
+  });
+
   it("removes externally lost body references and retains independent orphan bodies on reconciliation", async () => {
     const storage = createStorage();
     const cache = createProviderSnapshotCache(storage);
