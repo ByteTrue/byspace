@@ -89,6 +89,11 @@ func (s *Server) prepareAgentLaunch(ctx context.Context, cfg *createAgentConfig,
 	}
 	models := s.providerModels(ctx, provider, cwd, override)
 	modelID := derefOr(cfg.Model, "")
+	modelIDs := make([]string, 0, len(models))
+	for _, model := range models {
+		modelIDs = append(modelIDs, model.ID)
+	}
+	modelID, legacyThinking := providers.ResolveACPModelSelection(provider, modelID, modelIDs)
 	var chosen *sdk.CatalogModel
 	for i, m := range models {
 		if (modelID == "" && m.IsDefault) || (modelID != "" && (m.ID == modelID || slices.Contains(m.Aliases, modelID))) {
@@ -103,6 +108,9 @@ func (s *Server) prepareAgentLaunch(ctx context.Context, cfg *createAgentConfig,
 	}
 	if cfg.Model != nil {
 		cfg.Model = &chosen.ID
+	}
+	if cfg.ThinkingOptionID == nil && legacyThinking != "" && slices.ContainsFunc(chosen.ThinkingOptions, func(o sdk.ThinkingOption) bool { return o.ID == legacyThinking }) {
+		cfg.ThinkingOptionID = &legacyThinking
 	}
 	if cfg.ThinkingOptionID != nil && !slices.ContainsFunc(chosen.ThinkingOptions, func(o sdk.ThinkingOption) bool { return o.ID == *cfg.ThinkingOptionID }) {
 		return fmt.Errorf("unsupported thinking option %q for %s/%s", *cfg.ThinkingOptionID, provider, chosen.ID)
@@ -146,6 +154,9 @@ func (s *Server) prepareAgentLaunch(ctx context.Context, cfg *createAgentConfig,
 func (s *Server) providerModels(ctx context.Context, prov, cwd string, providerCfg map[string]any) []sdk.CatalogModel {
 	spec := providers.ResolveProviderSpecWithConfig(prov, providerCfg)
 	models := s.discoveredModels(ctx, prov, cwd)
+	if spec.Protocol == "acp" {
+		models = s.discoveredProviderCatalog(ctx, prov, cwd).Models
+	}
 	if spec.Protocol == "claude-stream" {
 		// Only saved provider settings may select a directory on the host.
 		models = providers.ClaudeModelsWithSettings(s.providerConfigFor(prov))

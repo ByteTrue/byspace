@@ -14,15 +14,20 @@ type acpReasoningEffort struct {
 	IsDefault   bool
 }
 
+func acpPerModelThinking(providerID string) bool {
+	return providerID == "antigravity" || providerID == "agy" || providerID == "kimi"
+}
+
 func acpModelConfigMetadata(options []any) map[string]map[string]any {
 	out := make(map[string]map[string]any)
+	modelOption := acpOption(options, "model")
 	for _, raw := range options {
 		option, _ := raw.(map[string]any)
 		category, _ := option["category"].(string)
 		if category == "" {
 			category, _ = option["id"].(string)
 		}
-		if category != "model" {
+		if category != "model" || option["id"] != modelOption.id {
 			continue
 		}
 		choices, _ := option["options"].([]any)
