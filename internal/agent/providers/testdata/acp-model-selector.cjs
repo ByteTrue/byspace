@@ -1,6 +1,10 @@
 // ACP wire fixture for the pinned Antigravity selector contract (a657c855).
 // Native models deliberately disagree with the grouped, canonical config selector.
 const { createInterface } = require("node:readline");
+if (process.argv.includes("--version")) {
+  console.log("Antigravity CLI 1.5.25");
+  process.exit(0);
+}
 const failure = process.argv[2];
 let model = "gemini-4-neon";
 const thinking = {
