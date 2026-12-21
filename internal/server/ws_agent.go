@@ -120,6 +120,7 @@ func (s *Server) handleSetAgentModel(ctx context.Context, sink frameSink, raw js
 		selectedState, applyErr = acpSelectionState(ctx, mp.session)
 	}
 	if applyErr != nil && requiresLiveSelectionAcceptance(mp) {
+		s.syncACPSelection(ctx, mp)
 		_ = sendSessionMsg(ctx, sink, "set_agent_model_response", map[string]any{"requestId": req.RequestID, "agentId": req.AgentID, "accepted": false, "error": applyErr.Error()})
 		return
 	}
@@ -407,6 +408,7 @@ func (s *Server) handleAgentConfigApply(ctx context.Context, sink frameSink, raw
 		selectedState, applyErr = acpSelectionState(ctx, mp.session)
 	}
 	if applyErr != nil && (requiresLiveSelectionAcceptance(mp) || spec.Protocol == "claude-stream" && req.Config.ModeID != nil) {
+		s.syncACPSelection(ctx, mp)
 		_ = sendSessionMsg(ctx, sink, "agent.config.apply.response", map[string]any{"requestId": req.RequestID, "agentId": req.AgentID, "accepted": false, "error": applyErr.Error()})
 		return
 	}
