@@ -898,6 +898,7 @@ export const zhCN: TranslationResources = {
           deletedLines: "删除 {{count}} 行",
           unpushedCommit: "{{count}} 个未 push 的 commit",
           unpushedCommits: "{{count}} 个未 push 的 commit",
+          unpushedUnknown: "无法确认此工作区是否有未 push 的 commit",
         },
       },
       diff: {
@@ -1120,6 +1121,9 @@ export const zhCN: TranslationResources = {
     workspacesEmpty: {
       title: "暂无工作区",
     },
+    done: {
+      title: "已完成",
+    },
     pinned: {
       title: "已置顶",
     },
@@ -1220,6 +1224,7 @@ export const zhCN: TranslationResources = {
         archiveWorkspace: "归档工作区",
         hideFromSidebar: "从侧边栏隐藏",
         archiving: "正在归档...",
+        checkingArchiveRisk: "正在检查归档风险...",
         hiding: "正在隐藏...",
       },
       confirmations: {

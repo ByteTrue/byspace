@@ -149,6 +149,33 @@ test.describe("Sidebar workspace list", () => {
     }
   });
 
+  test("wraps workspace titles and metadata in a narrow sidebar", async ({ page }) => {
+    const project = await seedWorkspace({
+      repoPrefix: "sidebar-narrow-wrap-project-with-long-metadata-name-",
+      git: false,
+    });
+    await project.connection.setWorkspacePinned(project.workspaceId, true);
+    try {
+      await page.setViewportSize({ width: 820, height: 900 });
+      await gotoAppShell(page);
+      const row = await waitForSidebarWorkspace(page, project.workspaceId);
+      const title = row.locator('[class*="line-clamp-2"]');
+      const projectMeta = row.getByTestId("sidebar-workspace-project");
+      await expect(title).toBeVisible();
+      await expect(projectMeta).toBeVisible();
+      const rowBox = await row.boundingBox();
+      const titleBox = await title.boundingBox();
+      const metaBox = await projectMeta.boundingBox();
+      expect(rowBox).not.toBeNull();
+      expect(titleBox).not.toBeNull();
+      expect(metaBox).not.toBeNull();
+      expect(metaBox!.x + metaBox!.width).toBeLessThanOrEqual(rowBox!.x + rowBox!.width);
+    } finally {
+      await page.close();
+      await project.cleanup();
+    }
+  });
+
   test("workspace header uses the selected folder name instead of its GitHub remote", async ({
     page,
   }) => {
@@ -218,6 +245,7 @@ test.describe("Sidebar workspace list", () => {
 
       const row = await waitForSidebarWorkspace(page, workspace.workspaceId);
       await expect(row.getByTestId("workspace-status-indicator-done")).toBeVisible();
+      await expect(page.getByTestId("sidebar-done-section-header")).toHaveText("Done");
       await (await openWorkspaceReadAction(page, workspace.workspaceId, "unread")).click();
       await openWorkspaceReadAction(page, workspace.workspaceId, "read");
 
