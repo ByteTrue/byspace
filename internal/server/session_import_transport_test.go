@@ -21,6 +21,10 @@ func TestConfiguredACPHistoryPeer(t *testing.T) {
 	if os.Getenv("BYSPACE_ACP_HISTORY_PEER") != "1" {
 		return
 	}
+	if os.Getenv("BYSPACE_ACP_HISTORY_SCOPE") != "configured" || os.Getenv("BYSPACE_ACP_HISTORY_REMOVED") != "" {
+		fmt.Fprintln(os.Stderr, "ACP history inherited the wrong environment")
+		os.Exit(9)
+	}
 	expected := []string{"-test.run=^TestConfiguredACPHistoryPeer$", "--", "configured-acp", " argument with spaces "}
 	if slices.Equal(os.Args[1:], append(slices.Clone(expected), "--version")) {
 		fmt.Println("1.0.0")
@@ -92,6 +96,8 @@ func TestSameIDACPHistoryNeverReadsNativeFiles(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
 	t.Setenv("PI_CODING_AGENT_DIR", filepath.Join(home, ".pi", "agent"))
 	t.Setenv("PI_CODING_AGENT_SESSION_DIR", "")
+	t.Setenv("BYSPACE_ACP_HISTORY_SCOPE", "ambient")
+	t.Setenv("BYSPACE_ACP_HISTORY_REMOVED", "ambient")
 	for _, id := range []string{"pi", "claude"} {
 		t.Run(id, func(t *testing.T) {
 			srv := newIsolatedTestServer(t, t.TempDir())
@@ -106,7 +112,7 @@ func TestSameIDACPHistoryNeverReadsNativeFiles(t *testing.T) {
 			}
 			log := filepath.Join(t.TempDir(), "wire.jsonl")
 			handle := "opaque-" + id + ".jsonl"
-			config := map[string]any{"enabled": true, "extends": "acp", "label": "Configured " + id, "command": []any{executable, "-test.run=^TestConfiguredACPHistoryPeer$", "--", "configured-acp", " argument with spaces "}, "env": map[string]any{"BYSPACE_ACP_HISTORY_PEER": "1", "BYSPACE_ACP_HISTORY_LOG": log, "BYSPACE_ACP_HISTORY_HANDLE": handle, "BYSPACE_ACP_HISTORY_CWD": cwd}}
+			config := map[string]any{"enabled": true, "extends": "acp", "label": "Configured " + id, "command": []any{executable, "-test.run=^TestConfiguredACPHistoryPeer$", "--", "configured-acp", " argument with spaces "}, "env": map[string]any{"BYSPACE_ACP_HISTORY_PEER": "1", "BYSPACE_ACP_HISTORY_LOG": log, "BYSPACE_ACP_HISTORY_HANDLE": handle, "BYSPACE_ACP_HISTORY_CWD": cwd, "BYSPACE_ACP_HISTORY_SCOPE": "configured"}, "unsetEnv": []any{"BYSPACE_ACP_HISTORY_REMOVED"}}
 			if _, err := srv.store.SaveDaemonConfigChecked(map[string]any{"providers": map[string]any{id: config}}); err != nil {
 				t.Fatal(err)
 			}
@@ -266,6 +272,40 @@ func TestHistoryRootsUnsetNeverReinheritAmbientHome(t *testing.T) {
 			listed = sessionListPayload(t, srv, map[string]any{"providers": []string{id}, "cwd": cwd})
 			if len(listed["entries"].([]any)) != 1 || len(listed["providerErrors"].([]any)) != 0 {
 				t.Fatalf("explicit history root did not override removals: %#v", listed)
+			}
+		})
+	}
+}
+
+func TestDerivedHistoryUsesEffectiveBaseRoots(t *testing.T) {
+	for _, base := range []string{"pi", "claude"} {
+		t.Run(base, func(t *testing.T) {
+			srv := newIsolatedTestServer(t, t.TempDir())
+			cwd, root := t.TempDir(), t.TempDir()
+			id := "inherited-" + base
+			rootKey, handle := "CLAUDE_CONFIG_DIR", "inherited-session"
+			if base == "pi" {
+				rootKey = "PI_CODING_AGENT_SESSION_DIR"
+				handle = filepath.Join(root, "session.jsonl")
+				writeRepoFile(t, root, "session.jsonl", `{"type":"session","version":3,"id":"inherited-session","cwd":`+string(mustJSONServer(t, cwd))+`}`+"\n"+`{"type":"message","message":{"role":"user","content":"configured base history"}}`+"\n")
+			} else {
+				writeRepoFile(t, filepath.Join(root, "projects", "fixture"), "inherited-session.jsonl", `{"type":"user","sessionId":"inherited-session","cwd":`+string(mustJSONServer(t, cwd))+`,"message":{"role":"user","content":"configured base history"}}`+"\n")
+			}
+			_, err := srv.store.SaveDaemonConfigChecked(map[string]any{"providers": map[string]any{
+				base: map[string]any{"enabled": false, "command": []any{filepath.Join(root, "missing-native")}, "env": map[string]any{rootKey: root}},
+				id:   map[string]any{"extends": base, "label": "Inherited history", "unsetEnv": []any{"HOME", "USERPROFILE", "PI_CODING_AGENT_DIR", "PI_CODING_AGENT_SESSION_DIR", "CLAUDE_CONFIG_DIR"}},
+			}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			listed := sessionListPayload(t, srv, map[string]any{"providers": []string{id}, "cwd": cwd})
+			rows := listed["entries"].([]any)
+			if len(rows) != 1 || len(listed["providerErrors"].([]any)) != 0 {
+				t.Fatalf("effective history = %#v", listed)
+			}
+			row := rows[0].(map[string]any)
+			if row["providerId"] != id || row["providerLabel"] != "Inherited history" || row["providerHandleId"] != handle {
+				t.Fatalf("effective identity = %#v", row)
 			}
 		})
 	}

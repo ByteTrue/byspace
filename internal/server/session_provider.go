@@ -63,9 +63,10 @@ func (s *Server) sessionProviderIDs() []string {
 }
 
 func (s *Server) piHistoryOptions(provider, cwd string, limit int) (pi.HistoryOptions, error) {
-	agentDir := s.historyEnvValue(provider, "PI_CODING_AGENT_DIR")
+	env := s.agentEnv(store.AgentRecord{Provider: provider})
+	agentDir := envValue(env, "PI_CODING_AGENT_DIR")
 	if agentDir == "" {
-		if home := s.historyUserHome(provider); home != "" {
+		if home := historyUserHome(env); home != "" {
 			agentDir = filepath.Join(home, ".pi", "agent")
 		}
 	}
@@ -80,7 +81,7 @@ func (s *Server) piHistoryOptions(provider, cwd string, limit int) (pi.HistoryOp
 		}
 	}
 	if explicit == "" {
-		explicit = s.historyEnvValue(provider, "PI_CODING_AGENT_SESSION_DIR")
+		explicit = envValue(env, "PI_CODING_AGENT_SESSION_DIR")
 	}
 	if explicit == "" {
 		settingsFiles := []string{}
@@ -116,38 +117,21 @@ func (s *Server) piHistoryOptions(provider, cwd string, limit int) (pi.HistoryOp
 	return pi.HistoryOptions{SessionDir: explicit, AgentDir: agentDir, Cwd: cwd, Limit: limit}, nil
 }
 
-// History discovery must not consult process-global defaults after the selected
-// configuration removed them. Explicit profile values still override removals.
-func (s *Server) historyEnvValue(provider, key string) string {
-	cfg := s.providerConfigFor(provider)
-	configured, _ := cfg["env"].(map[string]any)
-	for name, raw := range configured {
-		if sameEnvKey(name, key) {
-			value, _ := raw.(string)
-			return value
-		}
-	}
-	unset, _ := cfg["unsetEnv"].([]any)
-	for _, raw := range unset {
-		if name, ok := raw.(string); ok && sameEnvKey(name, key) {
-			return ""
-		}
-	}
-	return envValue(s.agentEnv(store.AgentRecord{Provider: provider}), key)
-}
-
-func (s *Server) historyUserHome(provider string) string {
-	if home := s.historyEnvValue(provider, "USERPROFILE"); home != "" && runtime.GOOS == "windows" {
+// The resolved environment is authoritative; a removed home is not permission
+// to ask os.UserHomeDir for the daemon process's ambient home again.
+func historyUserHome(env []string) string {
+	if home := envValue(env, "USERPROFILE"); home != "" && runtime.GOOS == "windows" {
 		return home
 	}
-	return s.historyEnvValue(provider, "HOME")
+	return envValue(env, "HOME")
 }
 
 func (s *Server) claudeHistoryDirectory(provider string) string {
-	if root := s.historyEnvValue(provider, "CLAUDE_CONFIG_DIR"); root != "" {
+	env := s.agentEnv(store.AgentRecord{Provider: provider})
+	if root := envValue(env, "CLAUDE_CONFIG_DIR"); root != "" {
 		return root
 	}
-	if home := s.historyUserHome(provider); home != "" {
+	if home := historyUserHome(env); home != "" {
 		return filepath.Join(home, ".claude")
 	}
 	return ""
