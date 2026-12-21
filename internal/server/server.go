@@ -464,9 +464,10 @@ type Server struct {
 	cachedPiModels     []pi.CatalogModel
 	// cachedPiModelsCwd records which directory the cached model list was probed in: a different
 	// project can expose different models, so the cache must not outlive its context.
-	cachedPiModelsCwd string
-	cachedPiLaunch    []string
-	cachedPiCommands  []pi.SlashCommand
+	cachedPiModelsCwd    string
+	cachedPiLaunch       []string
+	cachedPiCommands     []pi.SlashCommand
+	providerAvailability providerAvailabilityState
 	// providerCatalogMu guards providerCatalogValue, which is the provider snapshot served to
 	// clients. It has its own lock: building one shells out to every provider CLI, and holding s.mu
 	// for that would stall every other request.
@@ -670,6 +671,7 @@ func (s *Server) Store() *store.Store  { return s.store }
 
 // Close shuts down any live Pi agent subprocesses and PTY sessions.
 func (s *Server) Close() error {
+	s.closeProviderAvailability()
 	if s.installations != nil {
 		s.installations.Close()
 	}
@@ -1630,9 +1632,7 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 			"pid":          os.Getpid(),
 			"nodePath":     exe,
 			"listen":       nil,
-			"providers": []map[string]any{
-				{"provider": "pi", "available": true, "error": nil},
-			},
+			"providers":    s.listProviderAvailability(ctx),
 		})
 
 	case "get_daemon_config_request":
@@ -1647,7 +1647,7 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 			"requestId": base.RequestID,
 			"fetchedAt": now,
 			"error":     nil,
-			"providers": providers.BuildAvailableProviders(s.piCommand),
+			"providers": s.listProviderAvailability(ctx),
 		})
 
 	case "get_providers_snapshot_request":
@@ -1681,6 +1681,7 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		// A targeted refresh must not trigger discovery for providers outside the request.
 		// The cache merge retains every untouched provider and keeps prior usable metadata
 		// for a provider whose new probe fails.
+		s.invalidateProviderAvailability(refreshReq.Providers)
 		s.notifyProviderCatalogRefresh()
 		s.pushProviderSnapshot(ctx, s.store.LoadDaemonConfig(), refreshReq.Providers, refreshReq.Cwd)
 		_ = sendSessionMsg(ctx, sink, "refresh_providers_snapshot_response", map[string]any{
