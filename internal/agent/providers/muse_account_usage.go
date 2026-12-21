@@ -3,6 +3,7 @@ package providers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"runtime"
 	"strings"
 
@@ -53,7 +54,7 @@ func (s *MuseSession) ReadAccountUsage(ctx context.Context, cfg LaunchConfig) (A
 	s.mu.Unlock()
 	raw, err := conn.Request(ctx, "usage/read", map[string]any{})
 	if err != nil {
-		return AccountUsage{AccountID: quotaID}, true, err
+		return AccountUsage{AccountID: quotaID}, true, errors.New(museUsageFailureMessage)
 	}
 	s.mu.Lock()
 	attached := !s.closed && s.status != "closed" && owner == s.quotaOwner

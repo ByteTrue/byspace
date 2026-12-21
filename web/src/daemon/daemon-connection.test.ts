@@ -183,6 +183,94 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
+test.each([
+  { options: {}, expected: {} },
+  {
+    options: { sourceId: "omp", refresh: true, requestId: "quota-request" },
+    expected: { sourceId: "omp", refresh: true, requestId: "quota-request" },
+  },
+])("preserves quota RPC scope and refresh options: $options", async ({ options, expected }) => {
+  const mock = createMockTransport();
+  const connection = new DaemonConnection({
+    url: "ws://test",
+    connectionId: "quota-reconcile",
+    transportFactory: () => mock.transport,
+    reconnect: { enabled: false },
+  });
+  connections.push(connection);
+  const ready = connection.connect();
+  mock.triggerOpen();
+  await ready;
+  const pending = connection.listProviderAccountUsage(options);
+  const request = parseSentFrame(mock.sent[0]);
+  expect(request).toEqual({
+    type: "provider.usage.list.request",
+    requestId: expect.any(String),
+    ...expected,
+  });
+  const payload = {
+    requestId: request.requestId,
+    fetchedAt: "2030-01-01T00:00:00Z",
+    providers: [],
+  };
+  mock.triggerMessage(wrapSessionMessage({ type: "provider.usage.list.response", payload }));
+  await expect(pending).resolves.toEqual(payload);
+});
+
+test.each([
+  {
+    operation: "inspect",
+    invoke: (connection: DaemonConnection) => connection.inspectProviderInstallation("omp", true),
+    fields: { refresh: true },
+  },
+  {
+    operation: "check",
+    invoke: (connection: DaemonConnection) => connection.checkProviderInstallation("omp"),
+    fields: { refresh: false },
+  },
+  {
+    operation: "update",
+    invoke: (connection: DaemonConnection) => connection.updateProviderInstallation("omp"),
+    fields: {},
+  },
+  {
+    operation: "get_update",
+    invoke: (connection: DaemonConnection) => connection.getProviderInstallationUpdate("omp"),
+    fields: {},
+  },
+  {
+    operation: "cancel_update",
+    invoke: (connection: DaemonConnection) =>
+      connection.cancelProviderInstallationUpdate("omp", "operation-id"),
+    fields: { operationId: "operation-id" },
+  },
+])("preserves installation RPC correlation: $operation", async ({ operation, invoke, fields }) => {
+  const mock = createMockTransport();
+  const connection = new DaemonConnection({
+    url: "ws://test",
+    connectionId: "installation-reconcile",
+    transportFactory: () => mock.transport,
+    reconnect: { enabled: false },
+  });
+  connections.push(connection);
+  const ready = connection.connect();
+  mock.triggerOpen();
+  await ready;
+  const pending = invoke(connection);
+  const request = parseSentFrame(mock.sent[0]);
+  expect(request).toEqual({
+    type: `provider.installation.${operation}.request`,
+    provider: "omp",
+    requestId: expect.any(String),
+    ...fields,
+  });
+  const payload = { requestId: request.requestId, provider: "omp", error: null };
+  mock.triggerMessage(
+    wrapSessionMessage({ type: `provider.installation.${operation}.response`, payload }),
+  );
+  await expect(pending).resolves.toEqual(payload);
+});
+
 test("traces WebSocket frames, message types, and JSON parse duration", async () => {
   const mock = createMockTransport();
   const recorder = createTraceRecorder();

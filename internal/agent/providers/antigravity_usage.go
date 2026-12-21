@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/ByteTrue/byspace/internal/proc"
+	"github.com/ByteTrue/byspace/internal/providercommand"
 )
 
 // Antigravity quota is manual-only: each /usage invocation refreshes Google's quota.
@@ -21,17 +22,11 @@ func fetchAntigravityAccountUsage(ctx context.Context, cfg LaunchConfig) (Accoun
 	if len(args) == 0 {
 		args = append(args, spec.DefaultArgs...)
 	}
-	acp := -1
-	for index, arg := range args {
-		if arg == "acp" {
-			acp = index
-			break
-		}
-	}
-	if acp < 0 {
+	prefix := providercommand.BeforeSubcommand(args, "acp", "--profile")
+	if len(prefix) == len(args) {
 		return AccountUsage{}, errors.New("Antigravity launch does not contain the acp subcommand")
 	}
-	args = append(args[:acp], "-p", "/usage", "--output-format", "json")
+	args = append(prefix, "-p", "/usage", "--output-format", "json")
 	cmd := proc.CommandContext(ctx, command, args...)
 	cmd.Dir, cmd.Env = cfg.Cwd, cfg.Env
 	raw, runErr := cmd.Output()

@@ -21,8 +21,15 @@ class WorkerProviderCommandError extends Error {
   }
 }
 
-function validateWorkerProviderCommands(config: WorkerDaemonConfig): void {
-  for (const [provider, entry] of Object.entries(config.agents?.providers ?? {})) {
+function isConfigRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function validateProviderCommands(raw: unknown): void {
+  if (raw === undefined || raw === null) return;
+  if (!isConfigRecord(raw)) throw new TypeError("providers: expected an object");
+  for (const [provider, entry] of Object.entries(raw)) {
+    if (!isConfigRecord(entry)) throw new TypeError(`providers.${provider}: expected an object`);
     const command = entry.command;
     if (command === undefined || command === null) continue;
     const argv: unknown[] = Array.isArray(command) ? command : [command];
@@ -35,6 +42,25 @@ function validateWorkerProviderCommands(config: WorkerDaemonConfig): void {
   }
 }
 
+export function validateWorkerProviderCommands(config: WorkerDaemonConfig): void {
+  validateProviderCommands(config.providers);
+  validateProviderCommands(config.agents?.providers);
+  if (isConfigRecord(config.daemon)) {
+    validateProviderCommands(config.daemon.providers);
+    if (isConfigRecord(config.daemon.agents)) {
+      validateProviderCommands(config.daemon.agents.providers);
+    }
+  }
+}
+
+export async function writeWorkerDaemonConfig(
+  home: string,
+  config: WorkerDaemonConfig,
+): Promise<void> {
+  validateWorkerProviderCommands(config);
+  await writeFile(path.join(home, "config.json"), `${JSON.stringify(config, null, 2)}\n`);
+}
+
 export async function configureWorkerProviders(home: string, isolate = true): Promise<void> {
   const configPath = path.join(home, "config.json");
   const config: WorkerDaemonConfig = existsSync(configPath)
@@ -42,7 +68,7 @@ export async function configureWorkerProviders(home: string, isolate = true): Pr
     : { version: 1 };
   validateWorkerProviderCommands(config);
   if (!isolate) return;
-  await writeFile(configPath, `${JSON.stringify(isolateWorkerProviders(config, home), null, 2)}\n`);
+  await writeWorkerDaemonConfig(home, isolateWorkerProviders(config, home));
 }
 
 /** Ordinary workers must not discover native providers installed on the host. */

@@ -58,13 +58,15 @@ func (s *Server) listProviderAccountUsage(ctx context.Context) []providers.Accou
 }
 
 func usageScope(cfg providers.LaunchConfig) (string, error) {
-	_, command, argv, err := providers.ProviderCommandForLaunch(cfg)
+	spec, command, argv, err := providers.ProviderCommandForLaunch(cfg)
 	if err != nil {
 		return "", err
 	}
 	// Include configured environment in the private cache identity, never in the wire report.
 	// Changing accounts or launch targets must not inherit the preceding login's quota.
-	encoded, _ := json.Marshal([]any{cfg.Provider, command, argv, cfg.ProviderConfig["env"]})
+	// Protocol and family are part of the account scope: changing only extends
+	// must not retain a report read through the preceding native protocol.
+	encoded, _ := json.Marshal([]any{cfg.Provider, spec.ID, spec.Protocol, providers.AccountUsageFamily(cfg.Provider, cfg.ProviderConfig), cfg.ProviderConfig["extends"], command, argv, cfg.ProviderConfig["env"]})
 	return fmt.Sprintf("%x", sha256.Sum256(encoded)), nil
 }
 

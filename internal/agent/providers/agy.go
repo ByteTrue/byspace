@@ -15,6 +15,7 @@ import (
 
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
 	"github.com/ByteTrue/byspace/internal/proc"
+	"github.com/ByteTrue/byspace/internal/providercommand"
 )
 
 var agyVersionPattern = regexp.MustCompile(`\b(\d+)\.(\d+)\.(\d+)(?:[-+][\w.-]+)?`)
@@ -59,10 +60,7 @@ func agyVersionKey(bin string, prefix, env []string, cwd string) string {
 }
 
 func checkAgyVersion(ctx context.Context, bin string, args, env []string, cwd string) (string, error) {
-	prefix := args
-	if index := slices.Index(args, "acp"); index >= 0 {
-		prefix = args[:index]
-	}
+	prefix := providercommand.BeforeSubcommand(args, "acp", "--profile")
 	key := agyVersionKey(bin, prefix, env, cwd)
 	agyVersions.Lock()
 	cached := agyVersions.entries[key]

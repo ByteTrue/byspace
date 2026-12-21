@@ -3190,6 +3190,23 @@ export const zhCN: TranslationResources = {
         updated: "已更新 {{time}}",
       },
       installation: {
+        title: "安装",
+        unsupported: "不支持检查安装状态",
+        checkingUpdates: "正在检查更新…",
+        inconclusive: "暂时无法确定是否有更新",
+        checkUnsupported: "不支持自动检查更新",
+        updateGuide: "更新说明",
+        cancel: "取消更新",
+        truncated: "较早的输出已截断",
+        newAgents: "新建智能体将使用更新后的版本，正在运行的智能体不受影响。",
+        restartOpenCode:
+          "请在方便时重启 BySpace 守护进程以使用更新后的 OpenCode 服务，正在运行的智能体不受影响。",
+        operation: {
+          running: "正在更新",
+          succeeded: "更新完成",
+          failed: "更新失败，请重试更新或查看更新说明",
+          cancelled: "已取消更新",
+        },
         checking: "正在检查安装状态...",
         installedVersion: "已安装 ({{version}})",
         installedUnknownVersion: "已安装",

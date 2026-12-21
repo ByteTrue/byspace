@@ -12,6 +12,7 @@ import (
 
 	"github.com/ByteTrue/byspace/internal/agent/msp"
 	"github.com/ByteTrue/byspace/internal/proc"
+	"github.com/ByteTrue/byspace/internal/providercommand"
 )
 
 // AccountUsageWindow is provider quota usage. It is deliberately separate from sdk.AgentUsage,
@@ -325,18 +326,7 @@ func fetchOMPAccountUsageReports(ctx context.Context, cfg LaunchConfig) ([]Accou
 	if AccountUsageFamily(cfg.Provider, cfg.ProviderConfig) != "omp" {
 		return nil, fmt.Errorf("account usage is not supported for %q", spec.ID)
 	}
-	args := []string(nil)
-	if len(argv) > 1 {
-		args = append(args, argv[1:]...)
-	}
-	// The opt-in launch ends with the RPC session mode. Usage is a separate
-	// CLI command; remove only that suffix, preserving wrapper/profile arguments.
-	if n := len(args); n >= 2 && args[n-2] == "--mode" && (args[n-1] == "rpc" || args[n-1] == "rpc-ui") {
-		args = args[:n-2]
-	} else if n > 0 && (args[n-1] == "--mode=rpc" || args[n-1] == "--mode=rpc-ui") {
-		args = args[:n-1]
-	}
-	args = append(args, "usage", "--json")
+	args := append(providercommand.OMPCLIArgs(argv[min(1, len(argv)):]), "usage", "--json")
 	command = strings.TrimSpace(command)
 	if command == "" {
 		return nil, errors.New("OMP command is unavailable")
@@ -353,6 +343,8 @@ func fetchOMPAccountUsageReports(ctx context.Context, cfg LaunchConfig) ([]Accou
 	return parseOMPAccountUsageReports(output)
 }
 
+const museUsageFailureMessage = "Muse usage command failed; check the configured launch and sign-in, then retry."
+
 func fetchMuseAccountUsage(ctx context.Context, cfg LaunchConfig) (AccountUsage, error) {
 	spec, command, argv, err := resolveProviderLaunch(cfg)
 	if err != nil {
@@ -367,15 +359,15 @@ func fetchMuseAccountUsage(ctx context.Context, cfg LaunchConfig) (AccountUsage,
 	}
 	conn, err := msp.Start(msp.LaunchOptions{Command: command, Args: append(museArgs, "serve"), Cwd: cfg.Cwd, Env: cfg.Env})
 	if err != nil {
-		return AccountUsage{}, err
+		return AccountUsage{}, errors.New(museUsageFailureMessage)
 	}
 	defer conn.Close()
 	if err := conn.Initialize(ctx); err != nil {
-		return AccountUsage{}, err
+		return AccountUsage{}, errors.New(museUsageFailureMessage)
 	}
 	raw, err := conn.Request(ctx, "usage/read", map[string]any{})
 	if err != nil {
-		return AccountUsage{}, err
+		return AccountUsage{}, errors.New(museUsageFailureMessage)
 	}
 	return parseMuseAccountUsage(raw)
 }
@@ -397,7 +389,7 @@ func parseMuseAccountUsage(raw []byte) (AccountUsage, error) {
 		} `json:"usage"`
 	}
 	if err := json.Unmarshal(raw, &response); err != nil {
-		return AccountUsage{}, fmt.Errorf("decode Muse usage: %w", err)
+		return AccountUsage{}, errors.New("Muse returned invalid account usage")
 	}
 	if response.Usage == nil {
 		return AccountUsage{}, errors.New("Muse returned no account usage")
