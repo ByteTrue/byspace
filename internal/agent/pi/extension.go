@@ -71,21 +71,22 @@ function toCapturedUserEntry(entry) {
   };
 }
 
-function splitCheckpointPrompt(text) {
-  const match = text.match(/\n\n(<byspace-system>\n\[BySpace archived Chief checkpoint context\.[\s\S]*\n<\/byspace-system>)$/);
-  if (!match || match.index === undefined) return undefined;
-  const context = match[1].replace(/\nBYSPACE_CHECKPOINT_REQUEST_TOKEN:[^\s]+/, "");
-  return { visible: text.slice(0, match.index), context };
+function checkpointForPrompt(prompt) {
+  const match = prompt.match(/\n\n(<byspace-system>\n\[BySpace archived Chief checkpoint context\.[^\n]*\nBYSPACE_CHECKPOINT_REQUEST_TOKEN:([^\s]+)\n[\s\S]*\n<\/byspace-system>)$/);
+  if (!match) return;
+  return {
+    suffix: match[0],
+    context: match[1].replace("\nBYSPACE_CHECKPOINT_REQUEST_TOKEN:" + match[2], ""),
+    token: match[2],
+  };
 }
 
-function emitProviderTurnStart(event, ctx) {
-  if (event.messageType !== "user" || typeof event.prompt !== "string") {
-    return;
-  }
-  const match = event.prompt.match(/BYSPACE_CHECKPOINT_REQUEST_TOKEN:([^\s]+)/);
-  if (match) {
-    ctx.ui.notify("BYSPACE_PROVIDER_TURN_STARTED " + match[1], "info");
-  }
+function stripCheckpoint(message, suffix) {
+  // Pi may append image normalization hints after the original prompt.
+  const strip = text => text.replace(suffix, "");
+  if (typeof message.content === "string") return { ...message, content: strip(message.content) };
+  const content = message.content.map(part => part.type === "text" ? { ...part, text: strip(part.text) } : part);
+  return { ...message, content };
 }
 
 function emitEntryCapture(ctx, reason, requestId) {
@@ -105,39 +106,46 @@ function emitCommandResult(ctx, requestId, result) {
 export default function byspaceIntegration(pi) {
   const submittedUserMessages = [];
 
-  pi.on("before_agent_start", emitProviderTurnStart);
-  pi.on("context_with_system", async (event) => {
-    const messages = event.messages.map((message) => ({ ...message }));
-    let newestCheckpoint;
-    let hasPriorConversation = false;
-    for (let index = 0; index < messages.length; index += 1) {
-      const message = messages[index];
-      if (message.role !== "user") {
-        if (message.role === "assistant" || message.role === "toolResult") hasPriorConversation = true;
-        continue;
+  let prepared;
+  let checkpoint;
+  let projected = false;
+  pi.on("before_agent_start", (event) => {
+    prepared = event.messageType === "user" ? checkpointForPrompt(event.prompt) : undefined;
+    checkpoint = undefined;
+    projected = false;
+  });
+  pi.on("context_with_system", (event) => {
+    // Old Pi sessions can contain envelopes persisted before message_end stripped them.
+    const messages = event.messages.map(message => {
+      if (message.role !== "user") return message;
+      const previous = checkpointForPrompt(readTextContent(message.content));
+      return previous ? stripCheckpoint(message, previous.suffix) : message;
+    });
+    if (checkpoint) {
+      const head = messages[0];
+      if (head?.role === "system") {
+        const content = Array.isArray(head.content) ? head.content : [{ type: "text", text: head.content }];
+        messages[0] = { ...head, content: [...content, { type: "text", text: "\n\n" + checkpoint.context }] };
+      } else {
+        messages.unshift({ role: "system", content: checkpoint.context, timestamp: 0 });
       }
-      const text = readTextContent(message.content);
-      const checkpoint = splitCheckpointPrompt(text);
-      if (!checkpoint) {
-        if (text.trim()) hasPriorConversation = true;
-        continue;
-      }
-      newestCheckpoint = checkpoint;
-      messages[index] = { ...message, content: [{ type: "text", text: checkpoint.visible }] };
-    }
-    if (!newestCheckpoint) return;
-    const systemIndex = messages.findIndex((message) => message.role === "system");
-    if (!hasPriorConversation && systemIndex >= 0) {
-      const system = messages[systemIndex];
-      const content = Array.isArray(system.content)
-        ? system.content
-        : [{ type: "text", text: typeof system.content === "string" ? system.content : "" }];
-      messages[systemIndex] = {
-        ...system,
-        content: [...content, { type: "text", text: "\\n\\n" + newestCheckpoint.context }],
-      };
+      projected = true;
     }
     return { messages };
+  });
+  function confirmCheckpoint(_event, ctx) {
+    if (!projected || !checkpoint) return;
+    ctx.ui.notify("BYSPACE_PROVIDER_TURN_STARTED " + checkpoint.token, "info");
+    checkpoint = undefined;
+  }
+  pi.on("after_provider_response", (event, ctx) => {
+    if (event.status >= 200 && event.status < 300) confirmCheckpoint(event, ctx);
+  });
+  // WebSocket transports have no HTTP response hook.
+  pi.on("provider_stream_event", confirmCheckpoint);
+  pi.on("agent_settled", () => {
+    prepared = undefined;
+    checkpoint = undefined;
   });
   function emitSubmittedUserEntries(ctx) {
     const entries = ctx.sessionManager.getEntries();
@@ -164,9 +172,18 @@ export default function byspaceIntegration(pi) {
     emitEntryCapture(ctx, "session_start");
   });
 
-  pi.on("message_end", async (event) => {
-    if (event.message?.role === "user") {
-      submittedUserMessages.push(event.message);
+  pi.on("message_end", (event, ctx) => {
+    const message = event.message;
+    if (message.role === "user") {
+      submittedUserMessages.push(message);
+      if (prepared && readTextContent(message.content).includes(prepared.suffix)) {
+        checkpoint = prepared;
+        prepared = undefined;
+        return { message: stripCheckpoint(message, checkpoint.suffix) };
+      }
+    } else if (message.role === "assistant" && message.stopReason !== "error" && message.stopReason !== "aborted") {
+      // Custom transports may expose neither HTTP nor raw stream callbacks.
+      confirmCheckpoint(event, ctx);
     }
   });
 
@@ -578,11 +595,8 @@ func WriteIntegrationExtension(opts ExtensionOptions) (string, func(), error) {
 	}
 
 	source := piIntegrationExtension
-	insertGuardAfterProviderStart := func(guard string) {
-		source = strings.Replace(source,
-			`  pi.on("before_agent_start", emitProviderTurnStart);`,
-			`  pi.on("before_agent_start", emitProviderTurnStart);
-`+guard, 1)
+	insertGuard := func(guard string) {
+		source = strings.Replace(source, "  function emitSubmittedUserEntries(ctx) {", guard+"\n  function emitSubmittedUserEntries(ctx) {", 1)
 	}
 	switch {
 	case opts.ToolPolicy != nil:
@@ -590,12 +604,12 @@ func WriteIntegrationExtension(opts ExtensionOptions) (string, func(), error) {
 		if err != nil {
 			return "", nil, err
 		}
-		insertGuardAfterProviderStart(guard)
+		insertGuard(guard)
 	case opts.DisableTools:
-		insertGuardAfterProviderStart(piToolGuard)
+		insertGuard(piToolGuard)
 	default:
 		if guard := piProtectedPathGuard(opts.ProtectedPaths); guard != "" {
-			insertGuardAfterProviderStart(guard)
+			insertGuard(guard)
 		}
 	}
 	if len(opts.MCPServers) > 0 {

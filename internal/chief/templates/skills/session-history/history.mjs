@@ -118,6 +118,27 @@ function boundary(text, index) {
   return c >= 0xdc00 && c <= 0xdfff ? index - 1 : index;
 }
 
+// Copy the user's exact sentences, not interpretations. A sentence may
+// contain more than one cue, including a negation or a change of plan.
+const scopeCues = {
+  tentativeMentions:
+    /暂定|暂选|暂时|先选|先用|先按|暂且|\b(?:tentatively|provisionally|for now|initially)\b/iu,
+  exceptionMentions:
+    /本次|这次|这回|仅限|临时|照旧|恢复|\b(?:this time|just once|one[- ]off|as usual|back to normal)\b/iu,
+  routineEvidence:
+    /例行|每[週周日天月年季]|每个(?:星期|周|月|季度|工作日)|常规|固定|通常|\b(?:every|usually|normally|regularly|recurring|daily|weekly|monthly|yearly|from now on)\b/iu,
+};
+
+function collectScopeCues(evidence, id, text) {
+  const sentences = text.split(/(?<=[。！？!?])|(?<=\.)(?=\s)/u).filter(Boolean);
+  for (const [key, pattern] of Object.entries(scopeCues)) {
+    const excerpts = sentences.filter((s) => pattern.test(s));
+    if (excerpts.length === 0 || excerpts.length > 8) continue;
+    const rows = (evidence[key] ??= []);
+    for (const excerpt of excerpts) rows.push({ id, text: excerpt });
+  }
+}
+
 function readPage(messages, value) {
   const [id, cursor] = value.split(":");
   const index = messages.findIndex((m) => m.id === id);
@@ -131,19 +152,35 @@ function readPage(messages, value) {
     unavailable();
   }
   const page = [];
+  const evidence = {};
+  function result(next) {
+    // Keep the user's recurring terms apart from provisional choices. A phrase
+    // such as “as usual” points back to a rule; it does not establish one.
+    const { routineEvidence, ...other } = evidence;
+    if (!routineEvidence) return { messages: page, next, ...other };
+    return { messages: page, next, ...other, routineEvidence };
+  }
   let remaining = 6000;
   const start = cursor === undefined ? Math.max(0, index - 2) : index;
   for (let i = start; i < messages.length; i++) {
     const message = messages[i];
-    if (page.length === 6 || remaining < 2) return { messages: page, next: message.id + ":0" };
+    if (page.length === 6 || remaining < 2) return result(message.id + ":0");
     const end = boundary(message.text, Math.min(message.text.length, offset + remaining));
     const text = message.text.slice(offset, end);
     page.push({ ...message, text });
-    if (end < message.text.length) return { messages: page, next: message.id + ":" + end };
+    if (
+      message.role === "user" &&
+      offset === 0 &&
+      end === message.text.length &&
+      text.length <= 800
+    ) {
+      collectScopeCues(evidence, message.id, text);
+    }
+    if (end < message.text.length) return result(message.id + ":" + end);
     remaining -= message.text.length - offset;
     offset = 0;
   }
-  return { messages: page, next: null };
+  return result(null);
 }
 
 const [command, value, scope] = process.argv.slice(2);

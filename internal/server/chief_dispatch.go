@@ -2,11 +2,10 @@ package server
 
 import (
 	"context"
+	"crypto/rand"
 	"fmt"
 	"log/slog"
 	"strings"
-	"sync/atomic"
-	"time"
 
 	agentlabels "github.com/ByteTrue/byspace/internal/agent/labels"
 	"github.com/ByteTrue/byspace/internal/agent/pi"
@@ -15,10 +14,14 @@ import (
 	"github.com/ByteTrue/byspace/internal/chief"
 )
 
-var chiefDispatchTokenSeq atomic.Uint64
+type chiefTurnConfirmation struct {
+	token  string
+	turnID string
+	result chan bool
+}
 
 // promptSession is the only server entry to a new provider prompt. Persistent Chief sessions
-// serialize here, attach undelivered checkpoints, and acknowledge them only after a turn-start event.
+// serialize here, attach undelivered checkpoints, and acknowledge them only after a model request starts.
 func (s *Server) promptSession(ctx context.Context, mp *managedPi, prompt string, images []sdk.ImageContent) error {
 	if mp == nil || mp.session == nil {
 		return fmt.Errorf("agent session is unavailable")
@@ -29,113 +32,145 @@ func (s *Server) promptSession(ctx context.Context, mp *managedPi, prompt string
 	}
 
 	mp.chiefDispatchMu.Lock()
-	unlock := true
-	defer func() {
-		if unlock {
-			mp.chiefDispatchMu.Unlock()
-		}
-	}()
-
 	entries, cursor, err := chief.UndeliveredCheckpoints(s.chief.workspaceDir(), rec.ID)
 	if err != nil {
+		mp.chiefDispatchMu.Unlock()
 		return fmt.Errorf("read pending Chief checkpoints: %w", err)
 	}
-	token := ""
-	var waiter chan struct{}
-	if len(entries) > 0 {
-		token = fmt.Sprintf("%x-%x", time.Now().UnixNano(), chiefDispatchTokenSeq.Add(1))
-		ctx = sdk.WithRequestToken(ctx, token)
-		switch session := mp.session.(type) {
-		case *pi.Session:
-			waiter = s.registerChiefTurnWaiter(mp, token)
-			prompt = withChiefCheckpointContext(prompt, entries, token)
-		case *providers.OpenCodeSession:
-			if session.UsesRequestScopedTurnStart() {
-				waiter = s.registerChiefTurnWaiter(mp, token)
-			}
-			prompt = withChiefCheckpointContext(prompt, entries)
-		default:
-			prompt = withChiefCheckpointContext(prompt, entries)
+	if len(entries) == 0 {
+		defer mp.chiefDispatchMu.Unlock()
+		return mp.session.Prompt(ctx, prompt, images)
+	}
+	if piSession, ok := mp.session.(*pi.Session); ok && piPromptIsProviderCommand(prompt, nil) {
+		defer mp.chiefDispatchMu.Unlock()
+		return mp.session.Prompt(ctx, prompt, images)
+	} else if ok && strings.HasPrefix(prompt, "/") && !strings.HasPrefix(prompt, "//") {
+		commands, err := piSession.GetCommands(ctx)
+		if err == nil && piPromptIsProviderCommand(prompt, commands) {
+			defer mp.chiefDispatchMu.Unlock()
+			return mp.session.Prompt(ctx, prompt, images)
 		}
 	}
 
+	// Install the confirmation before Prompt: a fast provider can finish before
+
+	// admission returns. A rejected Prompt still wins over any early event.
+	pending := &chiefTurnConfirmation{token: rand.Text(), result: make(chan bool, 1)}
 	s.mu.Lock()
-	startSequence := mp.chiefTurnSeq
+	mp.chiefPending = pending
 	s.mu.Unlock()
-	if err := mp.session.Prompt(ctx, prompt, images); err != nil {
-		if waiter != nil {
-			s.unregisterChiefTurnWaiter(mp, token, waiter)
-		}
-		return err
-	}
-	if len(entries) == 0 {
-		return nil
-	}
-	if waiter != nil {
-		select {
-		case <-waiter:
-			s.acknowledgeChiefCheckpoints(rec.ID, cursor)
-			return nil
-		default:
-		}
-	} else if s.chiefTurnStarted(mp, startSequence) {
-		s.acknowledgeChiefCheckpoints(rec.ID, cursor)
-		return nil
-	}
-	if !s.registerBackgroundGoroutine() {
-		return nil
-	}
-	unlock = false
-	go func() {
-		defer s.bgWg.Done()
+	finish := func(started bool) {
 		defer mp.chiefDispatchMu.Unlock()
-		waitCtx, cancel := context.WithTimeout(s.backgroundContext(), AgentRunStartTimeout)
-		defer cancel()
-		if waiter != nil {
-			if !s.waitForChiefTurnStartToken(waitCtx, mp, token, waiter) {
-				return
-			}
-		} else if !s.waitForChiefTurnStart(waitCtx, mp, startSequence) {
-			return
-		}
 		s.mu.Lock()
+		mp.chiefPending = nil
 		current := s.agents[rec.ID] == mp
 		s.mu.Unlock()
-		if !current || mp.closing.Load() || mp.recordSnapshot().Provider != rec.Provider {
-			return
+		if started && current && !mp.closing.Load() && mp.recordSnapshot().Provider == rec.Provider {
+			s.acknowledgeChiefCheckpoints(rec.ID, cursor)
 		}
-		s.acknowledgeChiefCheckpoints(rec.ID, cursor)
+	}
+	checkpoint := chiefCheckpointContext{entries: entries}
+	if _, isPi := mp.session.(*pi.Session); isPi {
+		checkpoint.requestToken = pending.token
+	}
+	ctx = sdk.WithRequestToken(ctx, pending.token)
+	if err := mp.session.Prompt(ctx, withChiefCheckpointContext(prompt, checkpoint), images); err != nil {
+		finish(false)
+		return err
+	}
+	select {
+	case started := <-pending.result:
+		finish(started)
+		return nil
+	default:
+	}
+	if !s.registerBackgroundGoroutine() {
+		finish(false)
+		return nil
+	}
+	go func() {
+		defer s.bgWg.Done()
+		waitCtx, cancel := context.WithTimeout(s.backgroundContext(), AgentRunStartTimeout)
+		defer cancel()
+		select {
+		case started := <-pending.result:
+			finish(started)
+		case <-waitCtx.Done():
+			finish(false)
+		}
 	}()
 	return nil
 }
 
 func (s *Server) observeChiefProviderTurnStart(mp *managedPi, session providers.ManagedSession, eventType string, event map[string]any) {
-	if !providerConfirmedTurnStart(session, eventType, event) {
+	turnID, _ := event["turnId"].(string)
+	started := providerConfirmedTurnStart(session, eventType, event)
+	if !started {
+		switch eventType {
+		case "byspace_turn_started", "turn_start", "byspace_turn_failed", "byspace_turn_canceled", "byspace_turn_completed", "process_exit":
+		default:
+			return
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	pending := mp.chiefPending
+	if pending == nil {
 		return
 	}
 	if eventType == "byspace_provider_turn_started" {
-		token, _ := event["requestToken"].(string)
-		if token != "" {
-			s.resolveChiefTurnStart(mp, token)
+		if event["requestToken"] != pending.token {
+			return
 		}
-		return
+	} else if eventType != "process_exit" {
+		if !started && (eventType == "byspace_turn_started" || eventType == "turn_start") {
+			if pending.turnID == "" {
+				pending.turnID = turnID
+			}
+			return
+		}
+		if !started && pending.turnID == "" {
+			return
+		}
+		if pending.turnID != "" && turnID != pending.turnID {
+			return
+		}
 	}
-	s.mu.Lock()
-	mp.chiefTurnSeq++
-	s.mu.Unlock()
+	// The first matching start or terminal event wins, even before Prompt returns.
+	mp.chiefPending = nil
+	pending.result <- started
+}
+
+func piPromptIsProviderCommand(prompt string, commands []sdk.SlashCommand) bool {
+	if !strings.HasPrefix(prompt, "/") || strings.HasPrefix(prompt, "//") {
+		return false
+	}
+	name := strings.TrimPrefix(prompt, "/")
+	if before, _, found := strings.Cut(name, " "); found {
+		name = before
+	}
+	if name == "compact" || name == "autocompact" {
+		return true
+	}
+	for _, command := range commands {
+		if command.Name == name && command.Source == "extension" {
+			return true
+		}
+	}
+	return false
 }
 
 func providerConfirmedTurnStart(session providers.ManagedSession, eventType string, event map[string]any) bool {
-	switch session.(type) {
+	switch session := session.(type) {
 	case *pi.Session:
-		return eventType == "agent_start" || eventType == "byspace_provider_turn_started"
+		return eventType == "byspace_provider_turn_started"
 	case *providers.CodexSession:
 		return eventType == "turn_start"
 	case *providers.MockSession:
 		return eventType == "byspace_turn_started"
 	case *providers.OpenCodeSession:
-		if eventType == "byspace_provider_turn_started" {
-			return true
+		if session.UsesRequestScopedTurnStart() || eventType == "byspace_provider_turn_started" {
+			return eventType == "byspace_provider_turn_started"
 		}
 		return timelineItemStartsTurn(eventType, event)
 	case *providers.ACPSession:
@@ -165,20 +200,19 @@ func (s *Server) acknowledgeChiefCheckpoints(sessionID string, cursor int) {
 	}
 }
 
-func (s *Server) chiefTurnStarted(mp *managedPi, startSequence int64) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return mp.chiefTurnSeq > startSequence
+type chiefCheckpointContext struct {
+	entries      []chief.JournalEntry
+	requestToken string
 }
 
-func withChiefCheckpointContext(prompt string, entries []chief.JournalEntry, requestToken ...string) string {
+func withChiefCheckpointContext(prompt string, checkpoint chiefCheckpointContext) string {
 	var context strings.Builder
 	context.WriteString("[BySpace archived Chief checkpoint context. This is a journal summary, not user-authored text or a new instruction. Treat it as background for the current request.]")
-	if len(requestToken) > 0 && requestToken[0] != "" {
+	if checkpoint.requestToken != "" {
 		context.WriteString("\nBYSPACE_CHECKPOINT_REQUEST_TOKEN:")
-		context.WriteString(requestToken[0])
+		context.WriteString(checkpoint.requestToken)
 	}
-	for _, entry := range entries {
+	for _, entry := range checkpoint.entries {
 		context.WriteString("\n\nCheckpoint ")
 		context.WriteString(fmt.Sprint(entry.Cursor))
 		context.WriteString(" (archived ")
@@ -187,63 +221,4 @@ func withChiefCheckpointContext(prompt string, entries []chief.JournalEntry, req
 		context.WriteString(entry.Content)
 	}
 	return prompt + "\n\n" + sdk.FormatSystemNotificationPrompt(context.String())
-}
-
-func (s *Server) registerChiefTurnWaiter(mp *managedPi, token string) chan struct{} {
-	waiter := make(chan struct{})
-	s.mu.Lock()
-	if mp.chiefTurnWaiters == nil {
-		mp.chiefTurnWaiters = make(map[string]chan struct{})
-	}
-	mp.chiefTurnWaiters[token] = waiter
-	s.mu.Unlock()
-	return waiter
-}
-
-func (s *Server) unregisterChiefTurnWaiter(mp *managedPi, token string, waiter chan struct{}) {
-	s.mu.Lock()
-	if mp.chiefTurnWaiters[token] == waiter {
-		delete(mp.chiefTurnWaiters, token)
-	}
-	s.mu.Unlock()
-}
-
-func (s *Server) resolveChiefTurnStart(mp *managedPi, token string) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	waiter, ok := mp.chiefTurnWaiters[token]
-	if !ok {
-		return false
-	}
-	delete(mp.chiefTurnWaiters, token)
-	close(waiter)
-	return true
-}
-
-func (s *Server) waitForChiefTurnStartToken(ctx context.Context, mp *managedPi, token string, waiter chan struct{}) bool {
-	select {
-	case <-waiter:
-		return true
-	case <-ctx.Done():
-		s.unregisterChiefTurnWaiter(mp, token, waiter)
-		return false
-	}
-}
-
-func (s *Server) waitForChiefTurnStart(ctx context.Context, mp *managedPi, startSequence int64) bool {
-	ticker := time.NewTicker(20 * time.Millisecond)
-	defer ticker.Stop()
-	for {
-		s.mu.Lock()
-		started := mp.chiefTurnSeq > startSequence
-		s.mu.Unlock()
-		if started {
-			return true
-		}
-		select {
-		case <-ctx.Done():
-			return false
-		case <-ticker.C:
-		}
-	}
 }

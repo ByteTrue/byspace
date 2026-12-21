@@ -319,10 +319,8 @@ func (s *OpenCodeSession) Prompt(ctx context.Context, message string, images []s
 		s.v2Execution.submitted = make(chan struct{})
 		s.v2Execution.submitting = true
 		s.v2Execution.pending = nil
-		s.v2Execution.startedTurnID = ""
-		s.v2Execution.promptDelivered = false
 		s.v2Execution.promptDeliveredSeq = 0
-		s.v2Execution.startedSeq = 0
+		s.v2Execution.modelStepStartedSeq = 0
 		s.v2Execution.startEmitted = false
 	}
 	turnID := s.activeTurnID
@@ -343,7 +341,7 @@ func (s *OpenCodeSession) Prompt(ctx context.Context, message string, images []s
 	subs := s.copyOpenCodeSubscribersLocked()
 	s.mu.Unlock()
 	for _, fn := range subs {
-		fn(map[string]any{"type": "turn_start"})
+		fn(map[string]any{"type": "turn_start", "turnId": turnID})
 	}
 	publishOpenCodeTimeline(subs, userEntry.Seq, userEntry.TurnID, userEntry.Item)
 	go func() {
@@ -363,7 +361,7 @@ func (s *OpenCodeSession) Prompt(ctx context.Context, message string, images []s
 				return
 			}
 		}
-		if err := s.dispatchOpenCodePrompt(requestCtx, message, images, outputSchema, "queue", requestMessageID); err != nil {
+		if err := s.dispatchOpenCodePrompt(requestCtx, message, images, openCodePromptOptions{outputSchema: outputSchema, messageID: requestMessageID}); err != nil {
 			// A dispatch timeout is a terminal dispatch failure, not permission to leave the turn
 			// running forever. A late error still cannot settle a newer turn.
 			s.finishOpenCodeTurnForID(turnID, err, false)
@@ -464,7 +462,7 @@ func (s *OpenCodeSession) Steer(ctx context.Context, message string, images []sd
 		return fmt.Errorf("OpenCode has no active turn to steer")
 	}
 	s.mu.Unlock()
-	if err := s.dispatchOpenCodePrompt(ctx, message, images, nil, "steer"); err != nil {
+	if err := s.dispatchOpenCodePrompt(ctx, message, images, openCodePromptOptions{delivery: "steer"}); err != nil {
 		return err
 	}
 	s.mu.Lock()

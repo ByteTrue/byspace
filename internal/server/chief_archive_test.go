@@ -381,7 +381,7 @@ func TestChiefSessionLaunchProtectsTheJournalFiles(t *testing.T) {
 
 	ws := bridge.workspaceDir()
 	want := []string{
-		chief.JournalPath(ws), chief.CursorPath(ws), chief.DreamCursorPath(ws), chief.ArchivePositionPath(ws),
+		chief.JournalPath(ws), chief.CursorPath(ws), chief.DreamCursorPath(ws), chief.ArchivePositionPath(ws), chief.CheckpointDeliveryPath(ws),
 	}
 	if got := captured[len(captured)-1].ProtectedPaths; !slices.Equal(got, want) {
 		t.Fatalf("protected paths = %#v, want %#v", got, want)

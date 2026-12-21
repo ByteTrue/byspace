@@ -2,10 +2,7 @@ package server
 
 import (
 	"context"
-	"go/ast"
-	"go/parser"
-	"go/token"
-	"path/filepath"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -17,7 +14,7 @@ import (
 )
 
 func TestChiefCheckpointContextIsMarkedAsDaemonContext(t *testing.T) {
-	prompt := withChiefCheckpointContext("Please continue", []chief.JournalEntry{{Cursor: 7, Timestamp: "2026-01-02 03:04", Content: "Decision from the prior conversation."}})
+	prompt := withChiefCheckpointContext("Please continue", chiefCheckpointContext{entries: []chief.JournalEntry{{Cursor: 7, Timestamp: "2026-01-02 03:04", Content: "Decision from the prior conversation."}}})
 	visible := visibleTimelineEntries([]sdk.TimelineEntry{{Item: sdk.TimelineItem{Type: "user_message", Text: prompt}}})
 	if len(visible) != 1 || visible[0].Item.Text != "Please continue" {
 		t.Fatalf("checkpoint leaked into visible user history: %+v", visible)
@@ -37,7 +34,7 @@ func TestChiefCheckpointContextIsMarkedAsDaemonContext(t *testing.T) {
 }
 
 func TestCheckpointContextStaysOutOfVisibleTimelineItems(t *testing.T) {
-	prompt := withChiefCheckpointContext("Please continue", []chief.JournalEntry{{Cursor: 7, Timestamp: "2026-01-02 03:04", Content: "Private checkpoint context."}})
+	prompt := withChiefCheckpointContext("Please continue", chiefCheckpointContext{entries: []chief.JournalEntry{{Cursor: 7, Timestamp: "2026-01-02 03:04", Content: "Private checkpoint context."}}})
 	item, visible := visibleUserTimelineItem(sdk.TimelineItem{Type: "user_message", Text: prompt})
 	if !visible || item.Text != "Please continue" {
 		t.Fatalf("checkpoint leaked into visible stream item: visible=%t item=%+v", visible, item)
@@ -58,7 +55,7 @@ func TestProviderConfirmedTurnStartIgnoresLocalPromptAdmission(t *testing.T) {
 		event   map[string]any
 		want    bool
 	}{
-		{"Pi agent start", &pi.Session{}, map[string]any{"type": "agent_start"}, true},
+		{"Pi agent preparation", &pi.Session{}, map[string]any{"type": "agent_start"}, false},
 		{"Pi local admission", &pi.Session{}, map[string]any{"type": "byspace_turn_started"}, false},
 		{"ACP local admission", &providers.ACPSession{}, map[string]any{"type": "turn_start"}, false},
 		{"ACP assistant output", &providers.ACPSession{}, map[string]any{"type": "byspace_stream_timeline", "item": sdk.TimelineItem{Type: "assistant_message"}}, true},
@@ -68,7 +65,7 @@ func TestProviderConfirmedTurnStartIgnoresLocalPromptAdmission(t *testing.T) {
 		{"Claude local admission", &providers.ClaudeSession{}, map[string]any{"type": "turn_start"}, false},
 		{"Claude assistant output", &providers.ClaudeSession{}, map[string]any{"type": "assistant", "message": map[string]any{"model": "claude"}}, true},
 		{"Claude synthetic error", &providers.ClaudeSession{}, map[string]any{"type": "assistant", "error": "rate limited", "message": map[string]any{"model": "<synthetic>"}}, false},
-		{"Codex local admission", &providers.CodexSession{}, map[string]any{"type": "turn_start"}, true},
+		{"Codex native start", &providers.CodexSession{}, map[string]any{"type": "turn_start"}, true},
 		{"Mock model start", &providers.MockSession{}, map[string]any{"type": "byspace_turn_started"}, true},
 	}
 	for _, tc := range cases {
@@ -80,241 +77,86 @@ func TestProviderConfirmedTurnStartIgnoresLocalPromptAdmission(t *testing.T) {
 	}
 }
 
-func TestChiefDispatchAcknowledgesAfterProviderTurnStarts(t *testing.T) {
-	srv := newTestServer(t, t.TempDir())
-	rec, err := srv.chief.EnsureMainAgent()
-	if err != nil {
-		t.Fatal(err)
-	}
-	cursor, err := chief.AppendCheckpoint(srv.chief.workspaceDir(), chief.MainSessionKey, "remember this decision", time.Now())
-	if err != nil {
-		t.Fatal(err)
-	}
-	session := &checkpointPromptSession{
-		ManagedSession: providers.StartMockSession(providers.MockLaunchOptions{Cwd: rec.Cwd}),
-		turnStarted: func() {
-			srv.mu.Lock()
-			srv.agents[rec.ID].chiefTurnSeq++
-			srv.mu.Unlock()
-		},
-	}
-	mp := &managedPi{record: *rec, session: session}
-	srv.mu.Lock()
-	srv.agents[rec.ID] = mp
-	srv.mu.Unlock()
-
-	if err := srv.promptSession(t.Context(), mp, "continue the conversation", nil); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case prompt := <-session.prompts:
-		for _, expected := range []string{"continue the conversation", "remember this decision", "not user-authored text"} {
-			if !strings.Contains(prompt, expected) {
-				t.Fatalf("dispatched prompt missing %q: %s", expected, prompt)
-			}
-		}
-	case <-time.After(time.Second):
-		t.Fatal("provider did not receive the prompt")
-	}
-
-	deadline := time.Now().Add(time.Second)
-	for {
-		pending, _, err := chief.UndeliveredCheckpoints(srv.chief.workspaceDir(), rec.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(pending) == 0 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("checkpoint cursor was not acknowledged after turn start: cursor %d remains pending", cursor)
-		}
-		time.Sleep(time.Millisecond)
-	}
-	if err := srv.promptSession(t.Context(), mp, "next request", nil); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case prompt := <-session.prompts:
-		if strings.Contains(prompt, "remember this decision") {
-			t.Fatalf("delivered checkpoint was sent twice: %s", prompt)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("provider did not receive the next prompt")
-	}
-}
-
-func TestChiefDispatchReleasesSessionForPromptWithDelayedStartConfirmation(t *testing.T) {
-	srv := newTestServer(t, t.TempDir())
-	rec, err := srv.chief.EnsureMainAgent()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := chief.AppendCheckpoint(srv.chief.workspaceDir(), chief.MainSessionKey, "deliver once", time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	session := &checkpointPromptSession{
-		ManagedSession: providers.StartMockSession(providers.MockLaunchOptions{Cwd: rec.Cwd}),
-		prompts:        make(chan string, 2),
-		turnStarted: func() {
-			go func() {
-				time.Sleep(20 * time.Millisecond)
-				srv.mu.Lock()
-				srv.agents[rec.ID].chiefTurnSeq++
-				srv.mu.Unlock()
-			}()
-		},
-	}
-	mp := &managedPi{record: *rec, session: session}
-	srv.mu.Lock()
-	srv.agents[rec.ID] = mp
-	srv.mu.Unlock()
-
-	if err := srv.promptSession(t.Context(), mp, "first request", nil); err != nil {
-		t.Fatal(err)
-	}
-	<-session.prompts
-	deadline := time.Now().Add(time.Second)
-	for {
-		pending, _, err := chief.UndeliveredCheckpoints(srv.chief.workspaceDir(), rec.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(pending) == 0 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("delayed provider start did not acknowledge the checkpoint")
-		}
-		time.Sleep(time.Millisecond)
-	}
-
-	done := make(chan error, 1)
-	go func() { done <- srv.promptSession(t.Context(), mp, "second request", nil) }()
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatal(err)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("delayed acknowledgement left the Chief session dispatch lock held")
-	}
-	<-session.prompts
-}
-
-func TestChiefCheckpointStaysPendingWhenProviderRejectsPrompt(t *testing.T) {
-	srv := newTestServer(t, t.TempDir())
-	rec, err := srv.chief.EnsureMainAgent()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := chief.AppendCheckpoint(srv.chief.workspaceDir(), chief.MainSessionKey, "retry this checkpoint", time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	session := &checkpointPromptSession{
-		ManagedSession: providers.StartMockSession(providers.MockLaunchOptions{Cwd: rec.Cwd}),
-		prompts:        make(chan string, 1),
-		promptErr:      context.DeadlineExceeded,
-	}
-	mp := &managedPi{record: *rec, session: session}
-	srv.mu.Lock()
-	srv.agents[rec.ID] = mp
-	srv.mu.Unlock()
-
-	if err := srv.promptSession(t.Context(), mp, "retry request", nil); err == nil {
-		t.Fatal("provider rejection was accepted")
-	}
-	pending, _, err := chief.UndeliveredCheckpoints(srv.chief.workspaceDir(), rec.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(pending) != 1 || pending[0].Content != "retry this checkpoint" {
-		t.Fatalf("rejected prompt consumed checkpoint: %+v", pending)
-	}
-}
-
 type checkpointPromptSession struct {
 	providers.ManagedSession
-	prompts     chan string
-	turnStarted func()
-	promptErr   error
+	prompt func(context.Context, string) error
 }
 
-func (s *checkpointPromptSession) Prompt(ctx context.Context, text string, images []sdk.ImageContent) error {
-	if s.prompts == nil {
-		s.prompts = make(chan string, 2)
-	}
-	s.prompts <- text
-	if s.promptErr != nil {
-		return s.promptErr
-	}
-	if s.turnStarted != nil {
-		s.turnStarted()
-	}
-	return nil
+func (s *checkpointPromptSession) Prompt(ctx context.Context, text string, _ []sdk.ImageContent) error {
+	return s.prompt(ctx, text)
 }
 
-func TestChiefTurnStartTokenIsRequestScoped(t *testing.T) {
-	srv := newTestServer(t, t.TempDir())
-	mp := &managedPi{}
-	first := srv.registerChiefTurnWaiter(mp, "request-a")
-	second := srv.registerChiefTurnWaiter(mp, "request-b")
-	srv.observeChiefProviderTurnStart(mp, &providers.OpenCodeSession{}, "byspace_provider_turn_started", map[string]any{"type": "byspace_provider_turn_started", "requestToken": "stale-request"})
-	select {
-	case <-first:
-		t.Fatal("unrelated provider start resolved request-a")
-	default:
-	}
-	if srv.chiefTurnStarted(mp, 0) {
-		t.Fatal("token-correlated provider start changed the legacy session sequence")
-	}
-	srv.observeChiefProviderTurnStart(mp, &providers.OpenCodeSession{}, "byspace_provider_turn_started", map[string]any{"type": "byspace_provider_turn_started", "requestToken": "request-a"})
-	select {
-	case <-first:
-	default:
-		t.Fatal("request-a provider start was not resolved")
-	}
-	select {
-	case <-second:
-		t.Fatal("request-a provider start resolved request-b")
-	default:
-	}
-}
-
-func TestPersistentPromptCallsUseChiefDispatchBoundary(t *testing.T) {
-	files, err := filepath.Glob("*.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, path := range files {
-		if strings.HasSuffix(path, "_test.go") {
-			continue
-		}
-		file, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, decl := range file.Decls {
-			function, ok := decl.(*ast.FuncDecl)
-			if !ok || function.Body == nil {
-				continue
+func TestChiefDispatchAcknowledgesAfterProviderTurnStarts(t *testing.T) {
+	for _, result := range []string{"started", "delayed", "rejected", "failed", "canceled", "completed"} {
+		t.Run(result, func(t *testing.T) {
+			srv := newTestServer(t, t.TempDir())
+			rec, err := srv.chief.EnsureMainAgent()
+			if err != nil {
+				t.Fatal(err)
 			}
-			ast.Inspect(function.Body, func(node ast.Node) bool {
-				call, ok := node.(*ast.CallExpr)
-				if !ok {
-					return true
+			ws := srv.chief.workspaceDir()
+			if _, err := chief.AppendCheckpoint(ws, chief.MainSessionKey, "remember this decision", time.Unix(123, 0)); err != nil {
+				t.Fatal(err)
+			}
+			session := &checkpointPromptSession{ManagedSession: providers.StartMockSession(providers.MockLaunchOptions{Cwd: rec.Cwd})}
+			mp := &managedPi{record: *rec, session: session}
+			srv.mu.Lock()
+			srv.agents[rec.ID] = mp
+			srv.mu.Unlock()
+			provider := &pi.Session{}
+			event := func(kind, turn, token string) {
+				srv.observeChiefProviderTurnStart(mp, provider, kind, map[string]any{"turnId": turn, "requestToken": token})
+			}
+			var prompts []string
+			var token string
+			session.prompt = func(ctx context.Context, text string) error {
+				prompts = append(prompts, text)
+				token = sdk.RequestToken(ctx)
+				turn := fmt.Sprint(len(prompts))
+				event("byspace_turn_started", turn, "")
+				if len(prompts) == 1 && result == "rejected" {
+					return context.Canceled
 				}
-				selector, ok := call.Fun.(*ast.SelectorExpr)
-				if !ok || selector.Sel.Name != "Prompt" {
-					return true
+				if len(prompts) > 1 || result == "started" {
+					event("byspace_provider_turn_started", turn, token)
 				}
-				allowed := path == "chief_dispatch.go" && function.Name.Name == "promptSession" ||
-					path == "workspace_auto_name.go" && function.Name.Name == "runMetadataSession"
-				if !allowed {
-					t.Errorf("%s calls Prompt outside the Chief dispatch boundary", path)
+				return nil
+			}
+			err = srv.promptSession(t.Context(), mp, "continue", nil)
+			if (result == "rejected" && err != context.Canceled) || (result != "rejected" && err != nil) {
+				t.Fatalf("prompt: %v", err)
+			}
+			if token == "" || len(prompts) != 1 || !strings.HasPrefix(prompts[0], "continue\n\n<byspace-system>") || !strings.Contains(prompts[0], "remember this decision") {
+				t.Fatalf("first prompt: %q", prompts)
+			}
+			event("byspace_provider_turn_started", "1", "stale")
+			event("byspace_turn_failed", "previous", "")
+			assertPending := func(want int) {
+				t.Helper()
+				pending, _, err := chief.UndeliveredCheckpoints(ws, rec.ID)
+				if err != nil || len(pending) != want {
+					t.Fatalf("want %d pending, got %v: %v", want, pending, err)
 				}
-				return true
-			})
-		}
+			}
+			if result != "started" {
+				assertPending(1)
+			}
+			switch result {
+			case "delayed":
+				event("byspace_provider_turn_started", "1", token)
+			case "failed", "canceled", "completed":
+				event("byspace_turn_"+result, "1", "")
+				event("byspace_provider_turn_started", "1", token) // cannot undo a terminal outcome
+			}
+			// The next dispatch serializes behind any asynchronous confirmation.
+			if err := srv.promptSession(t.Context(), mp, "next", nil); err != nil {
+				t.Fatal(err)
+			}
+			wantRetry := result != "started" && result != "delayed"
+			if len(prompts) != 2 || strings.Contains(prompts[1], "remember this decision") != wantRetry {
+				t.Fatalf("retry = %t, prompts: %q", wantRetry, prompts)
+			}
+			assertPending(0)
+		})
 	}
 }

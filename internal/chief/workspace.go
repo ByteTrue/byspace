@@ -128,7 +128,6 @@ var previousBundles = map[string][]string{
 		"e28c4c515f0638c683e48bfc0b608ac8db1ce153f71ec402e0ea414cc1f706d1", // 679c75ff
 		"bb8192c81c28f20e1aac13d3eea0e4cdcd13251d3effee0d484d58c3f71d9456", // 861bf53d
 		"2b23a689edcf63e4f167d8b105321f54def20aa6d113206dc6f41b0b786f7455", // 2f10bd79
-		"e9eb7382d3a8078c09298cc1ad29ffc358fd91f904ce507074885b18cf42540d", // ee809d42
 	},
 	".agents/skills/weekly-review/SKILL.md": {"da3a120a2b1725d805e85e382e1831f32ae3fbc021580b65ad70f5855a84bf65"},
 	legacyDelegation: {

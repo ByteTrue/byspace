@@ -66,21 +66,34 @@ func TestCheckpointDeliveryRejectsCursorOutsideJournal(t *testing.T) {
 
 func TestCheckpointDeliveryPrunesInactiveSessions(t *testing.T) {
 	workspace := t.TempDir()
+	cursor, err := AppendCheckpoint(workspace, MainSessionKey, "checkpoint before pruning", time.Date(2026, 1, 2, 3, 4, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := InitializeCheckpointDelivery(workspace, "agent-a"); err != nil {
+		t.Fatal(err)
+	}
+	if err := AcknowledgeCheckpoints(workspace, "agent-a", cursor); err != nil {
 		t.Fatal(err)
 	}
 	if err := InitializeCheckpointDelivery(workspace, "agent-b"); err != nil {
 		t.Fatal(err)
 	}
+	if err := AcknowledgeCheckpoints(workspace, "agent-b", cursor); err != nil {
+		t.Fatal(err)
+	}
 	if err := RetainCheckpointDeliverySessions(workspace, []string{"agent-a"}); err != nil {
 		t.Fatal(err)
 	}
-	state, err := readCheckpointDeliveryState(workspace)
+	if _, err := AppendCheckpoint(workspace, MainSessionKey, "checkpoint after pruning", time.Date(2026, 1, 2, 3, 5, 0, 0, time.UTC)); err != nil {
+		t.Fatal(err)
+	}
+	pending, _, err := UndeliveredCheckpoints(workspace, "agent-b")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(state.Cursors) != 1 || state.Cursors["agent-a"] != 0 {
-		t.Fatalf("retained delivery cursors = %+v", state.Cursors)
+	if len(pending) != 2 || pending[0].Content != "checkpoint before pruning" || pending[1].Content != "checkpoint after pruning" {
+		t.Fatalf("pruned session did not restart at the beginning of journal history: %+v", pending)
 	}
 }
 

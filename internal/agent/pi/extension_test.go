@@ -28,8 +28,6 @@ func TestWriteIntegrationExtension(t *testing.T) {
 		"navigateTree",
 		"customType = \"byspace-notification\"",
 		"display: display !== false",
-		"BYSPACE_PROVIDER_TURN_STARTED",
-		"context_with_system",
 	} {
 		if !strings.Contains(source, want) {
 			t.Fatalf("extension is missing %q", want)

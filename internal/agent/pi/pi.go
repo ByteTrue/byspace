@@ -176,36 +176,35 @@ type Session struct {
 	reviewTurn              bool
 	reviewText              string
 	// turnError is the failure carried by the last assistant message of the running turn, if any.
-	turnError              string
-	requireStop            bool
-	abortRequested         bool
-	pendingPromptID        string
-	promptSawAgent         bool
-	modelInput             []string
-	activeCompactionID     int
-	homeDir                string
-	timeline               []TimelineEntry
-	activeTextIdx          int
-	activeThinkIdx         int
-	activeThinkStart       time.Time
-	toolIndexByID          map[string]int
-	toolArgsByID           map[string]any
-	pendingPermissions     map[string]map[string]any
-	subagents              map[string]SubagentDescriptor
-	subagentRunIDs         map[string]string
-	subagentActiveRuns     map[string]string
-	backgroundTasks        []BackgroundTerminalTask
-	backgroundError        string
-	backgroundChecked      bool
-	backgroundStopMu       sync.Mutex
-	commandWaiters         map[string]chan commandResult
-	providerTurnStartToken string
-	treeEntryCaptures      []piTreeEntryCapture
-	ready                  bool
-	cleanup                func()
-	finishWaiters          []chan error
-	eventSubscribers       map[int]func(map[string]any)
-	nextSubID              int
+	turnError          string
+	requireStop        bool
+	abortRequested     bool
+	pendingPromptID    string
+	promptSawAgent     bool
+	modelInput         []string
+	activeCompactionID int
+	homeDir            string
+	timeline           []TimelineEntry
+	activeTextIdx      int
+	activeThinkIdx     int
+	activeThinkStart   time.Time
+	toolIndexByID      map[string]int
+	toolArgsByID       map[string]any
+	pendingPermissions map[string]map[string]any
+	subagents          map[string]SubagentDescriptor
+	subagentRunIDs     map[string]string
+	subagentActiveRuns map[string]string
+	backgroundTasks    []BackgroundTerminalTask
+	backgroundError    string
+	backgroundChecked  bool
+	backgroundStopMu   sync.Mutex
+	commandWaiters     map[string]chan commandResult
+	treeEntryCaptures  []piTreeEntryCapture
+	ready              bool
+	cleanup            func()
+	finishWaiters      []chan error
+	eventSubscribers   map[int]func(map[string]any)
+	nextSubID          int
 	// frames holds streamed updates until they go out, merged as Node merged them; an update gets its
 	// seq when it goes out, so consecutive frames carry consecutive seqs (see sdk.StreamFrames).
 	frames *sdk.StreamFrames
@@ -579,12 +578,10 @@ func (s *Session) handleRawEvent(ev map[string]any) {
 		// ours to consume, not user-facing UI requests.
 		if method == "notify" {
 			if message, _ := ev["message"].(string); message != "" {
-				s.handleExtensionNotification(message)
-				if token := s.providerTurnStartToken; token != "" {
+				if token := s.handleExtensionNotification(message); token != "" {
 					extraEvents = append(extraEvents, map[string]any{
 						"type": "byspace_provider_turn_started", "requestToken": token,
 					})
-					s.providerTurnStartToken = ""
 				}
 			}
 			break
@@ -1067,6 +1064,11 @@ func (s *Session) Prompt(ctx context.Context, message string, images []ImageCont
 		MessageID:           msgID,
 		OptimisticMessageID: optimisticMsgID,
 	}
+	if sdk.RequestToken(ctx) != "" {
+		if visible, stripped := sdk.StripSystemInjectedEnvelopeSuffix(message); stripped && visible != "" {
+			userItem.Text = visible
+		}
+	}
 	s.reviewTurn = sdk.IsReviewPrompt(message)
 	s.reviewText = ""
 	var seq int
@@ -1140,7 +1142,6 @@ func (s *Session) Prompt(ctx context.Context, message string, images []ImageCont
 			s.handlePromptRequestError(requestID, turnID, err)
 		}
 	}()
-	_ = ctx
 	return nil
 }
 

@@ -105,12 +105,11 @@ type managedPi struct {
 	// stopUsagePolling closes it. A test seeds the field directly to pin a running sampler.
 	usageMu sync.Mutex
 	// usageStop closes the in-flight usage sampler for this turn.
-	usageStop        chan struct{}
-	turnSeq          int64
-	chiefTurnSeq     int64 // provider-confirmed model starts, excluding local prompt admission
-	chiefTurnWaiters map[string]chan struct{}
-	runtimeID        string
-	turns            recentTurns
+	usageStop    chan struct{}
+	turnSeq      int64
+	chiefPending *chiefTurnConfirmation // guarded by Server.mu; one per serialized dispatch
+	runtimeID    string
+	turns        recentTurns
 	// admittedPrompts counts prompts the daemon has admitted and not yet handed off to the
 	// provider. While it is non-zero the runtime is not idle and must not be collected.
 	admittedPrompts int
@@ -3746,6 +3745,7 @@ func (s *Server) chiefProtectedPaths(rec store.AgentRecord) []string {
 		chief.CursorPath(ws),
 		chief.DreamCursorPath(ws),
 		chief.ArchivePositionPath(ws),
+		chief.CheckpointDeliveryPath(ws),
 	}
 }
 

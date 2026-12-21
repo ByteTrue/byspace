@@ -22,10 +22,8 @@ func TestHistoryImportStripsDaemonCheckpointEnvelope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, entry := range entries {
-		if entry.Item.Type == "user_message" && strings.Contains(entry.Item.Text, "remember this") {
-			t.Fatalf("checkpoint context appeared as a user message: %+v", entry)
-		}
+	if len(entries) != 1 || entries[0].Item.Type != "assistant_message" || entries[0].Item.Text != "acknowledged" {
+		t.Fatalf("checkpoint removal changed imported history: %+v", entries)
 	}
 }
 
