@@ -1,3 +1,4 @@
+import type { Agent } from "@/stores/session-store";
 import { describe, expect, it } from "vitest";
 import {
   getFeatureHighlightColor,
@@ -6,6 +7,7 @@ import {
   normalizeModelId,
   resolveAgentModelSelection,
   resolveThinkingTriggerLabel,
+  selectAgentControlsSlice,
 } from "./utils";
 
 describe("getAgentControlHintKey", () => {
@@ -53,6 +55,63 @@ describe("normalizeModelId", () => {
   });
 });
 
+describe("selectAgentControlsSlice", () => {
+  it("projects live thinking separately from the configured level", () => {
+    const slice = selectAgentControlsSlice({
+      provider: "codex",
+      cwd: "/workspace",
+      model: "a",
+      thinkingOptionId: "low",
+      runtimeInfo: {
+        provider: "codex",
+        sessionId: "session-1",
+        model: "a",
+        thinkingOptionId: "high",
+      },
+    });
+
+    expect(slice).toEqual({
+      provider: "codex",
+      cwd: "/workspace",
+      runtimeModelId: "a",
+      model: "a",
+      features: undefined,
+      runtimeThinkingOptionId: "high",
+      thinkingOptionId: "low",
+      lastUsage: undefined,
+    });
+  });
+
+  it.each<{ runtimeInfo: Agent["runtimeInfo"] }>([
+    { runtimeInfo: undefined },
+    { runtimeInfo: { provider: "codex", sessionId: "session-1" } },
+    { runtimeInfo: { provider: "codex", sessionId: "session-1", thinkingOptionId: null } },
+  ])("preserves configured values when live values are absent: $runtimeInfo", ({ runtimeInfo }) => {
+    expect(
+      selectAgentControlsSlice({
+        provider: "codex",
+        cwd: "/workspace",
+        model: "a",
+        thinkingOptionId: "max",
+        runtimeInfo,
+      }),
+    ).toEqual({
+      provider: "codex",
+      cwd: "/workspace",
+      runtimeModelId: null,
+      model: "a",
+      features: undefined,
+      runtimeThinkingOptionId: null,
+      thinkingOptionId: "max",
+      lastUsage: undefined,
+    });
+  });
+
+  it("returns no controls for an absent agent", () => {
+    expect(selectAgentControlsSlice(null)).toBeNull();
+  });
+});
+
 describe("resolveAgentModelSelection", () => {
   it("resolves a configured model alias to its canonical catalog model", () => {
     const selection = resolveAgentModelSelection({
@@ -95,6 +154,140 @@ describe("resolveAgentModelSelection", () => {
     expect(selection.activeModelId).toBe("a");
     expect(selection.displayModel).toBe("Model A");
     expect(selection.selectedThinkingId).toBe("low");
+  });
+
+  it("prefers a supported runtime thinking level over stale configured effort", () => {
+    const selection = resolveAgentModelSelection({
+      models: [
+        {
+          id: "a",
+          provider: "codex",
+          label: "Model A",
+          thinkingOptions: [
+            { id: "low", label: "Low" },
+            { id: "high", label: "High" },
+          ],
+          defaultThinkingOptionId: "low",
+        },
+      ],
+      runtimeModelId: "a",
+      configuredModelId: "a",
+      explicitThinkingOptionId: "low",
+      runtimeThinkingOptionId: "high",
+    });
+
+    expect(selection.selectedThinkingId).toBe("high");
+    expect(selection.displayThinking).toBe("High");
+  });
+
+  it.each([undefined, null, "", "unsupported"])(
+    "preserves an unavailable configured level when live effort is %s",
+    (runtimeThinkingOptionId) => {
+      const selection = resolveAgentModelSelection({
+        models: [
+          {
+            id: "a",
+            provider: "codex",
+            label: "Model A",
+            thinkingOptions: [{ id: "low", label: "Low" }],
+            defaultThinkingOptionId: "low",
+          },
+        ],
+        runtimeModelId: "a",
+        configuredModelId: "a",
+        explicitThinkingOptionId: "max",
+        runtimeThinkingOptionId,
+      });
+
+      expect(selection.selectedThinkingId).toBe("max");
+      expect(selection.displayThinking).toBe("Max");
+      expect(selection.thinkingOptions).toEqual([{ id: "low", label: "Low" }]);
+    },
+  );
+
+  it.each([undefined, null, "default"])(
+    "uses the model default when configured effort is %s and live effort is unsupported",
+    (explicitThinkingOptionId) => {
+      const selection = resolveAgentModelSelection({
+        models: [
+          {
+            id: "a",
+            provider: "codex",
+            label: "Model A",
+            thinkingOptions: [
+              { id: "low", label: "Low" },
+              { id: "high", label: "High" },
+            ],
+            defaultThinkingOptionId: "high",
+          },
+        ],
+        runtimeModelId: "a",
+        configuredModelId: "a",
+        explicitThinkingOptionId,
+        runtimeThinkingOptionId: "unsupported",
+      });
+
+      expect(selection.selectedThinkingId).toBe("high");
+      expect(selection.displayThinking).toBe("High");
+    },
+  );
+
+  it("validates runtime effort against the live model resolved through its alias", () => {
+    const selection = resolveAgentModelSelection({
+      models: [
+        {
+          id: "live-model",
+          provider: "codex",
+          aliases: ["live-alias"],
+          label: "Live model",
+          thinkingOptions: [{ id: "low", label: "Low" }],
+        },
+        {
+          id: "configured-model",
+          provider: "codex",
+          label: "Configured model",
+          thinkingOptions: [{ id: "high", label: "High" }],
+        },
+      ],
+      runtimeModelId: "live-alias",
+      configuredModelId: "configured-model",
+      runtimeThinkingOptionId: "high",
+      explicitThinkingOptionId: "max",
+    });
+
+    expect(selection.activeModelId).toBe("live-model");
+    expect(selection.selectedThinkingId).toBe("max");
+    expect(selection.displayThinking).toBe("Max");
+  });
+
+  it.each([null, []])("does not adopt unverified runtime effort without models: %s", (models) => {
+    const selection = resolveAgentModelSelection({
+      models,
+      runtimeModelId: "unlisted-model",
+      configuredModelId: "unlisted-model",
+      runtimeThinkingOptionId: "high",
+      explicitThinkingOptionId: "max",
+    });
+
+    expect(selection.selectedModel).toBeNull();
+    expect(selection.activeModelId).toBe("unlisted-model");
+    expect(selection.displayModel).toBe("unlisted-model");
+    expect(selection.selectedThinkingId).toBe("max");
+    expect(selection.displayThinking).toBe("Max");
+    expect(selection.thinkingOptions).toBeNull();
+  });
+
+  it("does not invent thinking options for a model without effort support", () => {
+    const selection = resolveAgentModelSelection({
+      models: [{ id: "a", provider: "codex", label: "Model A" }],
+      runtimeModelId: "a",
+      configuredModelId: "a",
+      runtimeThinkingOptionId: "high",
+      explicitThinkingOptionId: null,
+    });
+
+    expect(selection.selectedThinkingId).toBeNull();
+    expect(selection.thinkingOptions).toBeNull();
   });
 
   it("uses explicit thinking option when provided", () => {
