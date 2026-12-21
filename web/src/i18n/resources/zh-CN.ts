@@ -189,6 +189,7 @@ export const zhCN: TranslationResources = {
     staged: "下一条消息将切换至 {{provider}}",
     cancel: "取消切换",
     failed: "切换至 {{provider}} 失败。编辑或立即发送以重试。",
+    marker: "已从 {{from}} 切换至 {{to}}",
   },
   agentControls: {
     provider: {

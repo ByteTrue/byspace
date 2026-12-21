@@ -1362,15 +1362,28 @@ func (s *Server) handleAgentParityOps(ctx context.Context, sink frameSink, msgTy
 
 	case "set_agent_feature_request":
 		var featReq struct {
-			RequestID string `json:"requestId"`
-			AgentID   string `json:"agentId"`
-			FeatureID string `json:"featureId"`
-			Value     any    `json:"value"`
+			ExpectedProvider string `json:"expectedProvider"`
+			RequestID        string `json:"requestId"`
+			AgentID          string `json:"agentId"`
+			FeatureID        string `json:"featureId"`
+			Value            any    `json:"value"`
 		}
 		_ = json.Unmarshal(raw, &featReq)
+		mp := s.runtimeForRead(featReq.AgentID)
+		if mp != nil {
+			if err := s.lockAgentControls(mp, featReq.ExpectedProvider); err != nil {
+				_ = sendSessionMsg(ctx, sink, "set_agent_feature_response", map[string]any{"requestId": featReq.RequestID, "agentId": featReq.AgentID, "accepted": false, "error": err.Error()})
+				return
+			}
+			defer mp.controlMu.Unlock()
+		}
 		accepted := false
 		var featureErr error
 		if rec, _ := s.store.GetAgent(featReq.AgentID); rec != nil && featReq.FeatureID != "" {
+			if featReq.ExpectedProvider != "" && rec.Provider != featReq.ExpectedProvider {
+				_ = sendSessionMsg(ctx, sink, "set_agent_feature_response", map[string]any{"requestId": featReq.RequestID, "agentId": featReq.AgentID, "accepted": false, "error": "agent provider changed"})
+				return
+			}
 			if rec.Config == nil {
 				rec.Config = &store.AgentConfig{}
 			}
@@ -1379,14 +1392,15 @@ func (s *Server) handleAgentParityOps(ctx context.Context, sink frameSink, msgTy
 			}
 			rec.Config.FeatureValues[featReq.FeatureID] = featReq.Value
 			rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+			if mp != nil {
+				copy := mp.replaceRecord(*rec)
+				rec = &copy
+			}
 			_ = s.store.UpsertAgent(*rec)
 			s.broadcastAgentUpdate(*rec)
 			accepted = true
 			// A provider that reads toggles per turn takes the change now; one that reads them at
 			// launch gets a relaunch, which is what the picker was asking for anyway.
-			s.mu.Lock()
-			mp := s.agents[featReq.AgentID]
-			s.mu.Unlock()
 			if mp != nil && mp.session != nil {
 				if setter, ok := mp.session.(providers.FeatureValueSetter); ok {
 					setter.SetFeatureValues(rec.Config.FeatureValues)

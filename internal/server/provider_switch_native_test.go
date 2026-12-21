@@ -170,4 +170,33 @@ func TestProviderSwitchNativeContextAndRecovery(t *testing.T) {
 	if read.record.Provider != "target" || len(read.record.ProviderHistory.Previous) != 1 || len(read.rows) < 5 {
 		t.Fatalf("reload lost chat: %#v", read)
 	}
+	f.server = restored
+	if ok, err := f.send(t, "resumed", "resume same native target", nil, ""); !ok {
+		t.Fatal(err)
+	}
+	f.finish(t)
+	sink = &recordingSink{}
+	archiveRequest, _ := json.Marshal(map[string]any{"agentId": f.id})
+	restored.handleArchiveAgent(t.Context(), sink, archiveRequest)
+	read, err = restored.historyForRead(f.id)
+	if err != nil || read.record.ArchivedAt == nil {
+		t.Fatalf("archived history unavailable: %v", err)
+	}
+	if ok, err := f.send(t, "unarchived", "after archive", nil, ""); !ok {
+		t.Fatal(err)
+	}
+	f.finish(t)
+	read, err = restored.historyForRead(f.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	markers = 0
+	for _, row := range read.rows {
+		if row.Item.CustomType == "byspace-provider-switch" {
+			markers++
+		}
+	}
+	if markers != 1 {
+		t.Fatalf("reload/archive duplicated marker: %d", markers)
+	}
 }

@@ -3384,10 +3384,15 @@ export class DaemonConnection {
     }
   }
 
-  async setAgentMode(agentId: string, modeId: string): Promise<AgentProviderNotice | null> {
+  async setAgentMode(
+    agentId: string,
+    modeId: string,
+    options?: { expectedProvider: string },
+  ): Promise<AgentProviderNotice | null> {
     const requestId = this.createRequestId();
     const message = SessionInboundMessageSchema.parse({
       type: "set_agent_mode_request",
+      expectedProvider: options?.expectedProvider,
       agentId,
       modeId,
       requestId,
@@ -3412,10 +3417,15 @@ export class DaemonConnection {
     return payload.notice ?? null;
   }
 
-  async setAgentModel(agentId: string, modelId: string | null): Promise<void> {
+  async setAgentModel(
+    agentId: string,
+    modelId: string | null,
+    options?: { expectedProvider: string },
+  ): Promise<void> {
     const requestId = this.createRequestId();
     const message = SessionInboundMessageSchema.parse({
       type: "set_agent_model_request",
+      expectedProvider: options?.expectedProvider,
       agentId,
       modelId,
       requestId,
@@ -3439,10 +3449,16 @@ export class DaemonConnection {
     }
   }
 
-  async setAgentFeature(agentId: string, featureId: string, value: unknown): Promise<void> {
+  async setAgentFeature(
+    agentId: string,
+    featureId: string,
+    value: unknown,
+    options?: { expectedProvider: string },
+  ): Promise<void> {
     const requestId = this.createRequestId();
     const message = SessionInboundMessageSchema.parse({
       type: "set_agent_feature_request",
+      expectedProvider: options?.expectedProvider,
       agentId,
       featureId,
       value,
@@ -3470,10 +3486,12 @@ export class DaemonConnection {
   async setAgentThinkingOption(
     agentId: string,
     thinkingOptionId: string | null,
+    options?: { expectedProvider: string },
   ): Promise<AgentProviderNotice | null> {
     const requestId = this.createRequestId();
     const message = SessionInboundMessageSchema.parse({
       type: "set_agent_thinking_request",
+      expectedProvider: options?.expectedProvider,
       agentId,
       thinkingOptionId,
       requestId,
@@ -3507,10 +3525,12 @@ export class DaemonConnection {
   async applyAgentConfig(
     agentId: string,
     config: AgentConfigApply,
+    options?: { expectedProvider: string },
   ): Promise<AgentProviderNotice | null> {
     const requestId = this.createRequestId();
     const message = SessionInboundMessageSchema.parse({
       type: "agent.config.apply.request",
+      expectedProvider: options?.expectedProvider,
       agentId,
       config,
       requestId,

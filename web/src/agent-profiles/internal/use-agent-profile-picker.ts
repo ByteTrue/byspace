@@ -157,7 +157,9 @@ export function useAgentProfilePicker(
         return;
       }
       void connection
-        .applyAgentConfig(target.agentId, toAgentConfigApply(reconciled))
+        .applyAgentConfig(target.agentId, toAgentConfigApply(reconciled), {
+          expectedProvider: reconciled.provider,
+        })
         .then((notice) => showProviderNoticeToast(toast, notice))
         .catch((error) => {
           console.warn("[useAgentProfilePicker] applyAgentConfig failed", error);

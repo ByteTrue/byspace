@@ -63,6 +63,7 @@ import {
 import { schedulesQueryBaseKey } from "@/schedules/aggregated-schedules";
 import { trackOutboxSend } from "@/composer/track-outbox-send";
 import { clearOutbox } from "@/composer/outbox";
+import { providerSwitchBlocksQueue } from "@/composer/provider-switch/store";
 import { dispatchComposerAgentMessage, sendQueuedComposerMessageNow } from "@/composer/actions";
 import { createMessageSubmissionWriter } from "@/composer/submission/writer";
 import { encodeImages } from "@/attachments/encode-images";
@@ -2450,7 +2451,8 @@ export class HostRuntimeStore {
     source: "snapshot" | "turn-closed" = "snapshot",
   ): void {
     const drainKey = `${serverId}:${agentId}`;
-    if (this.queuedAgentDrainInFlight.has(drainKey)) return;
+    if (this.queuedAgentDrainInFlight.has(drainKey) || providerSwitchBlocksQueue(serverId, agentId))
+      return;
     const store = useSessionStore.getState();
     const session = store.sessions[serverId];
     const queue = session?.queuedMessages.get(agentId);
@@ -2474,6 +2476,7 @@ export class HostRuntimeStore {
       this.queuedAgentDrainInFlight.delete(drainKey);
       return;
     }
+    let submitted = false;
     void sendQueuedComposerMessageNow({
       agentId,
       messageId: next.id,
@@ -2505,6 +2508,7 @@ export class HostRuntimeStore {
       },
     })
       .then((result) => {
+        submitted = result.status === "submitted";
         if (result.status === "failed") {
           console.error("[HostRuntime] failed to drain queued agent message", {
             serverId,
@@ -2516,6 +2520,7 @@ export class HostRuntimeStore {
       })
       .finally(() => {
         this.queuedAgentDrainInFlight.delete(drainKey);
+        if (submitted) this.drainQueuedAgentMessage(serverId, agentId);
       });
   }
 

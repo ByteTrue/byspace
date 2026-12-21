@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 const [label, log, stateFile, gate] = process.argv.slice(2);
 let session = { id: randomUUID(), model: "base", thinking: "low" };
 const pending = new Map();
+const gateValue = () => (gate && existsSync(gate) ? readFileSync(gate, "utf8") : "");
 const send = (message) =>
   process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
 const configOptions = () => [
@@ -48,11 +49,15 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   if (method === "initialize")
     return result({
       protocolVersion: 1,
-      agentCapabilities: { loadSession: true, promptCapabilities: { embeddedContext: true } },
+      agentCapabilities: {
+        loadSession: true,
+        promptCapabilities: {
+          embeddedContext: gateValue() !== "no-context",
+        },
+      },
     });
   if (method === "session/new" || method === "session/load") {
-    if (gate && existsSync(gate) && readFileSync(gate, "utf8") === "fail")
-      return reject("controlled startup failure");
+    if (gateValue() === "fail") return reject("controlled startup failure");
     if (method === "session/load" && existsSync(stateFile))
       session = JSON.parse(readFileSync(stateFile, "utf8"));
     writeFileSync(stateFile, JSON.stringify(session));
@@ -73,6 +78,22 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       .filter((block) => block.type === "text")
       .map((block) => block.text)
       .join("\n");
+    if (text === "/tool") {
+      send({
+        method: "session/update",
+        params: {
+          sessionId: session.id,
+          update: {
+            sessionUpdate: "tool_call",
+            toolCallId: "call-1",
+            title: label + " tool",
+            kind: "read",
+            status: "completed",
+            content: [],
+          },
+        },
+      });
+    }
     if (text === "/reject") return reject("controlled turn failure");
     for (const block of params.prompt.filter((candidate) => candidate.type === "resource")) {
       send({

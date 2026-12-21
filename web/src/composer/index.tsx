@@ -4,6 +4,10 @@
 // Converted from the Expo file by archive/expo-app:web/scripts/port/composer.py; edit it directly.
 import type { ProviderSwitch } from "@/protocol/messages";
 import {
+  beginProviderSwitch,
+  failProviderSwitch,
+  endProviderSwitch,
+  settleCommittedProviderSwitch,
   captureProviderSwitch,
   settleProviderSwitch,
   useProviderSwitch,
@@ -1390,25 +1394,44 @@ function ComposerContentImpl({
       if (!connection) {
         throw new Error(t("workspace.terminal.hostDisconnected"));
       }
-      await dispatchComposerAgentMessage({
-        connection,
-        agentId: targetAgentId,
-        messageId,
-        text,
-        attachments: sendAttachments,
-        providerSwitch,
-        encodeImages,
-        submission: createMessageSubmissionWriter(serverId),
-        activeTurnBehavior,
-        activeTurnId:
-          activeTurnBehavior === "steer"
-            ? (selectAgentTurnPresentation(
-                useSessionStore.getState().sessions[serverId],
-                targetAgentId,
-              ).turnId ?? undefined)
-            : undefined,
-      });
-      if (providerSwitch) settleProviderSwitch(serverId, targetAgentId, providerSwitch);
+      if (providerSwitch) beginProviderSwitch(serverId, targetAgentId);
+      try {
+        await dispatchComposerAgentMessage({
+          connection,
+          agentId: targetAgentId,
+          messageId,
+          text,
+          attachments: sendAttachments,
+          providerSwitch,
+          encodeImages,
+          submission: createMessageSubmissionWriter(serverId),
+          activeTurnBehavior,
+          activeTurnId:
+            activeTurnBehavior === "steer"
+              ? (selectAgentTurnPresentation(
+                  useSessionStore.getState().sessions[serverId],
+                  targetAgentId,
+                ).turnId ?? undefined)
+              : undefined,
+        });
+        if (providerSwitch) {
+          const error = await settleCommittedProviderSwitch(
+            serverId,
+            targetAgentId,
+            providerSwitch,
+            connection,
+          );
+          if (error) setSendError(error);
+        }
+      } catch (error) {
+        if (providerSwitch) failProviderSwitch(serverId, targetAgentId, error);
+        throw error;
+      } finally {
+        if (providerSwitch) {
+          endProviderSwitch(serverId, targetAgentId);
+          getHostRuntimeStore().drainQueuedAgentMessage(serverId, targetAgentId);
+        }
+      }
       onAttentionPromptSend?.();
     };
   }, [appSettings.sendBehavior, connection, onAttentionPromptSend, serverId, t]);

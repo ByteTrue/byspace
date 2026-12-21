@@ -121,7 +121,9 @@ func (s *Server) prepareAgentSession(rec store.AgentRecord) (providers.ManagedSe
 	applyACPSelection(&rec, state)
 
 	if rec.ProviderHistory != nil {
-		sess.SeedTimeline(rec.ProviderHistory.Snapshot)
+		restored := restoreProviderSwitchTimeline(rec.ProviderHistory, sess.Timeline())
+		sess.SeedTimeline(restored)
+		rec.ProviderHistory.Snapshot = restored
 	}
 	return sess, rec, nil
 }

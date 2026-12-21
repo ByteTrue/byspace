@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from "react";
+import { useCallback, useMemo, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import type { ProviderSnapshotEntry } from "@/protocol/agent-types";
 import { ProviderSwitchSchema, type ProviderSwitch } from "@/protocol/messages";
@@ -7,7 +7,7 @@ import { buildSelectableProviderSelectorProviders } from "@/provider-selection/p
 import { resolveProviderDefinition } from "@/utils/provider-definitions";
 import { useDraftAgentFeatures } from "@/composer/use-draft-agent-features";
 import { Button } from "@/ui/button";
-import { useProviderSwitch } from "./store";
+import { useProviderSwitch, useProviderSwitchFailure } from "./store";
 
 const emptyEntries: ProviderSnapshotEntry[] = [];
 
@@ -40,6 +40,15 @@ export function ProviderSwitchControls({
     thinkingOptionId: draft.thinkingOptionId,
     initialFeatureValues: draft.featureValues,
   });
+  const failure = useProviderSwitchFailure(serverId, agentId);
+  useEffect(() => {
+    if (!draft.featureValues && features.featureValues)
+      stage(
+        serverId,
+        agentId,
+        ProviderSwitchSchema.parse({ ...draft, featureValues: features.featureValues }),
+      );
+  }, [draft, features.featureValues, stage, serverId, agentId]);
   const cancel = useCallback(() => stage(serverId, agentId, null), [stage, serverId, agentId]);
   const props = useMemo<DraftAgentControlsProps>(() => {
     const patch = (change: Partial<ProviderSwitch>) =>
@@ -99,6 +108,11 @@ export function ProviderSwitchControls({
           {t("providerSwitch.cancel")}
         </Button>
       </div>
+      {failure && (
+        <span className="text-xs text-destructive" role="alert">
+          {failure}
+        </span>
+      )}
       <DraftAgentControls {...props} />
     </div>
   );

@@ -2017,6 +2017,7 @@ export const AgentForkContextRequestMessageSchema = z.object({
 
 export const SetAgentModeRequestMessageSchema = z.object({
   type: z.literal("set_agent_mode_request"),
+  expectedProvider: z.string().optional(),
   agentId: z.string(),
   modeId: z.string(),
   requestId: z.string(),
@@ -2037,6 +2038,7 @@ export const SetAgentModeResponseMessageSchema = z.object({
 
 export const SetAgentModelRequestMessageSchema = z.object({
   type: z.literal("set_agent_model_request"),
+  expectedProvider: z.string().optional(),
   agentId: z.string(),
   modelId: z.string().nullable(),
   requestId: z.string(),
@@ -2049,6 +2051,7 @@ export const SetAgentModelResponseMessageSchema = z.object({
 
 export const SetAgentThinkingRequestMessageSchema = z.object({
   type: z.literal("set_agent_thinking_request"),
+  expectedProvider: z.string().optional(),
   agentId: z.string(),
   thinkingOptionId: z.string().nullable(),
   requestId: z.string(),
@@ -2061,6 +2064,7 @@ export const SetAgentThinkingResponseMessageSchema = z.object({
 
 export const SetAgentFeatureRequestMessageSchema = z.object({
   type: z.literal("set_agent_feature_request"),
+  expectedProvider: z.string().optional(),
   agentId: z.string(),
   featureId: z.string(),
   value: z.unknown(),
@@ -2095,6 +2099,7 @@ export type AgentConfigApply = z.infer<typeof AgentConfigApplySchema>;
 export const AgentConfigApplyRequestMessageSchema = z.object({
   type: z.literal("agent.config.apply.request"),
   agentId: z.string(),
+  expectedProvider: z.string().optional(),
   config: AgentConfigApplySchema,
   requestId: z.string(),
 });

@@ -187,6 +187,7 @@ export const en = {
     staged: "Next message switches to {{provider}}",
     cancel: "Cancel switch",
     failed: "Switch to {{provider}} failed. Edit or send now to retry.",
+    marker: "Switched from {{from}} to {{to}}",
   },
   agentControls: {
     provider: {

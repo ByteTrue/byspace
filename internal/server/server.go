@@ -95,6 +95,7 @@ type managedPi struct {
 	// replaceRecord; nothing else touches the field.
 	recordMu        sync.Mutex
 	chiefDispatchMu sync.Mutex // orders daemon prompts and checkpoint delivery for this Chief session
+	controlMu       sync.Mutex // serializes native controls with provider replacement
 	permissionMu    sync.Mutex // Serialize the pending check and response across clients.
 	record          store.AgentRecord
 	session         providers.ManagedSession
@@ -3230,6 +3231,7 @@ func (s *Server) handleSendAgentMessage(ctx context.Context, sink frameSink, raw
 		}
 	}
 	s.appendSubmittedPromptRow(mp.recordSnapshot(), mp.session, optimisticMessageID, text)
+	s.persistProviderSwitchTimeline(mp)
 	if actor, _ := s.verifiedChiefActor(sink, "", false); actor == "" {
 		input := store.AgentInput{Timestamp: stampedAt, Kind: "message", MessageID: optimisticMessageID, MessageDigest: fmt.Sprintf("%x", sha256.Sum256([]byte(text)))}
 		if err := s.store.RecordAgentInput(req.AgentID, input); err != nil {
@@ -4467,6 +4469,10 @@ func (s *Server) handleTurnCompleted(mp *managedPi, sess providers.ManagedSessio
 	recCopy := mp.mutateRecord(func(rec *store.AgentRecord) {
 		rec.LastStatus = "idle"
 		rec.UpdatedAt = nowStr
+		if rec.ProviderHistory != nil {
+			rec.ProviderHistory.ContextPending = false
+			rec.ProviderHistory.Snapshot = dedupeSubmittedPrompts(visibleTimelineEntries(sess.Timeline()))
+		}
 	})
 	s.mu.Unlock()
 
@@ -4633,10 +4639,8 @@ func (s *Server) syncPiPersistenceChecked(mp *managedPi) error {
 		provider = "pi"
 	}
 	if rec.ProviderHistory != nil {
-		rec.ProviderHistory.Snapshot = dedupeSubmittedPrompts(mp.session.Timeline())
-		if mp.session.Status() == "idle" && mp.session.LastError() == "" && len(rec.ProviderHistory.Snapshot) > len(rec.ProviderHistory.Prefix) {
-			rec.ProviderHistory.ContextPending = false
-		}
+		rec.ProviderHistory.Snapshot = dedupeSubmittedPrompts(visibleTimelineEntries(mp.session.Timeline()))
+
 	}
 	rec.Persistence = &store.AgentPersistenceHandle{
 		Provider:     provider,

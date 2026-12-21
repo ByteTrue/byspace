@@ -1,5 +1,7 @@
 import path from "node:path";
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
+import { sendDraftToQueue } from "../support/helpers/composer";
+import { installDaemonWebSocketGate } from "../support/helpers/daemon-websocket-gate";
 import { expect, test, type Page } from "../support/fixtures";
 import { gotoWorkspace, clickNewChat } from "../support/helpers/launcher";
 import { seedWorkspace } from "../support/helpers/seed-connection";
@@ -81,6 +83,9 @@ test("same chat switch is staged, cancelable, editable and survives reload", asy
     await choose(page, "switch-target", "base");
     await expect(page.getByTestId("provider-switch-draft")).toContainText("Next message switches");
     expect(targetPrompts()).toBe(count);
+    await page.reload();
+    await expect(page.getByTestId("provider-switch-draft")).toContainText("Next message switches");
+    expect(targetPrompts()).toBe(count);
     await page.getByRole("button", { name: "Cancel switch", exact: true }).click();
     await expect(page.getByTestId("provider-switch-draft")).toHaveCount(0);
     await choose(page, "switch-target", "base");
@@ -116,6 +121,89 @@ test("same chat switch is staged, cancelable, editable and survives reload", asy
     ).toBeVisible();
     await page.screenshot({ path: testInfo.outputPath("reloaded-same-chat.png") });
   } finally {
+    await workspace.cleanup();
+  }
+});
+
+test("edits during switch startup apply before the next turn", async ({ page }) => {
+  const workspace = await seedWorkspace({ repoPrefix: "provider-switch-edit-" });
+  try {
+    const gate = await installDaemonWebSocketGate(page);
+    await gotoWorkspace(page, workspace.workspaceId);
+    await clickNewChat(page);
+    await waitForDraftComposer(page);
+    await choose(page, "switch-source", "base");
+    await submitDraftAgent(page, "original before edits");
+    await expect(
+      page.getByText("source: original before edits; model base; thinking low", { exact: true }),
+    ).toBeVisible();
+    await choose(page, "switch-target", "base");
+    gate.holdNextServerMessage("send_agent_message_response");
+    await send(page, "start target before edit");
+    await gate.waitForHeldServerMessage("send_agent_message_response");
+    await choose(page, "switch-target", "alt");
+    gate.releaseHeldServerMessage("send_agent_message_response");
+    await expect(page.getByTestId("provider-switch-draft")).toHaveCount(0);
+    await send(page, "after startup edit");
+    await expect(
+      page.getByText("target: after startup edit; model alt; thinking low", { exact: true }),
+    ).toBeVisible();
+  } finally {
+    await workspace.cleanup();
+  }
+});
+
+test("queued switch holds on startup failure and survives reload for explicit retry", async ({
+  page,
+}, testInfo) => {
+  const workspace = await seedWorkspace({ repoPrefix: "provider-switch-queue-" });
+  const fail = path.join(peers, "target.gate");
+  try {
+    await gotoWorkspace(page, workspace.workspaceId);
+    await clickNewChat(page);
+    await waitForDraftComposer(page);
+    await choose(page, "switch-source", "base");
+    await submitDraftAgent(page, "/hold");
+    await expect(page.getByText("source waiting", { exact: true })).toBeVisible();
+    await choose(page, "switch-target", "alt");
+    writeFileSync(fail, "fail");
+    const composer = page
+      .getByRole("textbox", { name: "Message agent...", exact: true })
+      .filter({ visible: true });
+    await composer.fill("queued target request");
+    await sendDraftToQueue(page);
+    await composer.fill("queued follow-up");
+    await sendDraftToQueue(page);
+    await expect(
+      page.getByRole("button", { name: "Send queued message now", exact: true }),
+    ).toHaveCount(2);
+    await expect(page.getByTestId("provider-switch-draft")).toHaveCount(0);
+    const count = targetPrompts();
+    await page.getByRole("button", { name: "Stop agent", exact: true }).click();
+    await expect(
+      page.getByText("Switch to switch-target failed. Edit or send now to retry.", { exact: true }),
+    ).toBeVisible();
+    expect(targetPrompts()).toBe(count);
+    await page.screenshot({ path: testInfo.outputPath("queued-switch-failure.png") });
+    await page.reload();
+    await expect(
+      page.getByText("Switch to switch-target failed. Edit or send now to retry.", { exact: true }),
+    ).toBeVisible();
+    rmSync(fail);
+    await page
+      .getByRole("button", { name: "Send queued message now", exact: true })
+      .first()
+      .click();
+    await expect(
+      page.getByText("target: queued target request; model alt; thinking low", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByText("target: queued follow-up; model alt; thinking low", { exact: true }),
+    ).toBeVisible();
+    expect(targetPrompts()).toBe(count + 2);
+    await page.screenshot({ path: testInfo.outputPath("queued-switch-recovered.png") });
+  } finally {
+    rmSync(fail, { force: true });
     await workspace.cleanup();
   }
 });

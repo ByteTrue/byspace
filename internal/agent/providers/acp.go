@@ -244,6 +244,12 @@ func startACPSessionWithNegotiationTimeout(ctx context.Context, negotiationTimeo
 		return failStart(ACPStartupInitialize, fmt.Errorf("acp initialize: %w", err))
 	}
 	s.agentCapabilities, _ = initializeResult["agentCapabilities"].(map[string]any)
+	if cfg.HandoffContext != "" {
+		promptCapabilities, _ := s.agentCapabilities["promptCapabilities"].(map[string]any)
+		if promptCapabilities["embeddedContext"] != true {
+			return failStart(ACPStartupInitialize, fmt.Errorf("ACP provider cannot receive private chat history: embedded context is unsupported"))
+		}
+	}
 	s.configureAntigravityReplay(initializeResult)
 	mcpServers, err := normalizeACPMCPServers(cfg.MCPServers)
 	if err != nil {

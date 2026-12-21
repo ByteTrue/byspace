@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -24,6 +25,8 @@ func (s *Server) switchProviderForTurn(ctx context.Context, id string, choice pr
 	if err != nil {
 		return nil, nil, err
 	}
+	old.controlMu.Lock()
+	defer old.controlMu.Unlock()
 	release := s.beginLifecycleMutation(id)
 	fail := func(err error) (*managedPi, func(), error) { release(); return nil, nil, err }
 	s.mu.Lock()
@@ -33,6 +36,9 @@ func (s *Server) switchProviderForTurn(ctx context.Context, id string, choice pr
 		return fail(errors.New("agent is busy; retry the provider switch"))
 	}
 	if old.recordSnapshot().Provider == choice.Provider {
+		if err := s.applyQueuedSwitchSettings(ctx, old, choice); err != nil {
+			return fail(err)
+		}
 		s.mu.Lock()
 		old.admittedPrompts++
 		s.mu.Unlock()
@@ -74,7 +80,7 @@ func (s *Server) switchProviderForTurn(ctx context.Context, id string, choice pr
 		target.Config.MCPServers = rec.Config.MCPServers
 		target.Config.Env = rec.Config.Env
 	}
-	rows := dedupeSubmittedPrompts(old.session.Timeline())
+	rows := freezeProviderSegment(dedupeSubmittedPrompts(visibleTimelineEntries(old.session.Timeline())))
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	history := &store.ProviderHistory{}
 	if rec.ProviderHistory != nil {
@@ -88,7 +94,7 @@ func (s *Server) switchProviderForTurn(ctx context.Context, id string, choice pr
 	if len(rows) > 0 {
 		seq = timelineSeqEndOf(rows[len(rows)-1]) + 1
 	}
-	marker := sdk.TimelineEntry{Seq: seq, Timestamp: now, Item: sdk.TimelineItem{Type: "custom_message", CustomType: "byspace-provider-switch", Display: true, Content: fmt.Sprintf("Switched from %s to %s", rec.Provider, target.Provider)}}
+	marker := sdk.TimelineEntry{Seq: seq, Timestamp: now, Item: sdk.TimelineItem{Type: "custom_message", CustomType: "byspace-provider-switch", Display: true, Content: fmt.Sprintf("Switched from %s to %s", rec.Provider, target.Provider), Details: map[string]any{"fromProvider": rec.Provider, "toProvider": target.Provider}}}
 	history.Prefix = append(history.Prefix, marker)
 	history.Snapshot = history.Prefix
 	target.ProviderHistory = history
@@ -106,9 +112,10 @@ func (s *Server) switchProviderForTurn(ctx context.Context, id string, choice pr
 	if err != nil {
 		return fail(err)
 	}
-	if state != nil {
-		target = recordWithProviderState(target, state)
+	if state == nil || (state.SessionID == "" && state.SessionFile == "") {
+		return fail(fmt.Errorf("target provider did not expose a resumable session"))
 	}
+	target = recordWithProviderState(target, state)
 	// Finish the source snapshot before it loses ownership. No old native session
 	// is deleted or reused as the target's resume handle.
 	if err = s.syncPiPersistenceChecked(old); err != nil {
@@ -148,6 +155,44 @@ func recordWithProviderState(rec store.AgentRecord, state *sdk.SessionState) sto
 		rec.Persistence = &store.AgentPersistenceHandle{Provider: rec.Provider, SessionID: state.SessionID, NativeHandle: handle}
 	}
 	return rec
+}
+
+func (s *Server) persistProviderSwitchTimeline(mp *managedPi) {
+	if mp.recordSnapshot().ProviderHistory == nil {
+		return
+	}
+	rows := dedupeSubmittedPrompts(visibleTimelineEntries(mp.session.Timeline()))
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.agents[mp.recordSnapshot().ID] != mp {
+		return
+	}
+	rec := mp.mutateRecord(func(rec *store.AgentRecord) { rec.ProviderHistory.Snapshot = rows })
+	if err := s.store.UpsertAgent(rec); err != nil {
+		slog.Warn("could not save provider switch timeline", "agentId", rec.ID, "error", err)
+	}
+}
+
+// Native history recovers a turn written before a hard daemon exit. Prefix
+// rows belong to earlier sessions and are never replaced by the native loader.
+func restoreProviderSwitchTimeline(history *store.ProviderHistory, native []sdk.TimelineEntry) []sdk.TimelineEntry {
+	native = dedupeSubmittedPrompts(visibleTimelineEntries(native))
+	if len(native) == 0 {
+		return history.Snapshot
+	}
+	rows := append([]sdk.TimelineEntry(nil), history.Prefix...)
+	offset := 0
+	if len(rows) > 0 {
+		offset = timelineSeqEndOf(rows[len(rows)-1])
+	}
+	for _, row := range native {
+		row.Seq += offset
+		if row.SeqEnd > 0 {
+			row.SeqEnd += offset
+		}
+		rows = append(rows, row)
+	}
+	return rows
 }
 
 const switchContextBudget = 24000

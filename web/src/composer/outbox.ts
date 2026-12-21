@@ -153,8 +153,8 @@ function saveRecovery(serverId: string, state: Outbox) {
       );
     }
     for (const [agentId, items] of state.queuedMessages)
-      for (const { id, text, attachments } of items) {
-        remember(agentId, { id, message: text, attachments, error: null });
+      for (const { id, text, attachments, providerSwitch } of items) {
+        remember(agentId, { id, message: text, attachments, providerSwitch, error: null });
       }
     for (const [agentId, items] of state.failedMessages)
       for (const { sending: _sending, ...item } of items) {

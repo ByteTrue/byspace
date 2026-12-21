@@ -6,6 +6,23 @@ import (
 	"testing"
 )
 
+func TestProviderSwitchWithoutPrivateContextSupportKeepsSource(t *testing.T) {
+	f := newSwitchPeerFixture(t)
+	if err := os.WriteFile(f.targetGate, []byte("no-context"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := f.send(t, "switch", "next", map[string]any{"provider": "target"}, ""); ok || !strings.Contains(err, "embedded context is unsupported") {
+		t.Fatalf("unsupported handoff=%v %s", ok, err)
+	}
+	read, err := f.server.historyForRead(f.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if read.record.Provider != "source" || read.record.ProviderHistory != nil {
+		t.Fatal("unsupported handoff changed source")
+	}
+}
+
 func TestProviderSwitchStartupFailureKeepsOriginalAndRetry(t *testing.T) {
 	f := newSwitchPeerFixture(t)
 	if ok, err := f.send(t, "first", "original work", nil, ""); !ok {

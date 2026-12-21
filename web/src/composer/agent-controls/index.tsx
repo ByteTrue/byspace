@@ -1544,7 +1544,7 @@ export const AgentControls = memo(function AgentControls({
         return;
       }
       try {
-        await connection.setAgentModel(agentId, modelId);
+        await connection.setAgentModel(agentId, modelId, { expectedProvider: agentProvider });
         await updatePreferences((current) =>
           mergeProviderPreferences({
             preferences: current,
@@ -1609,7 +1609,7 @@ export const AgentControls = memo(function AgentControls({
         });
       }
       void connection
-        .setAgentThinkingOption(agentId, thinkingOptionId)
+        .setAgentThinkingOption(agentId, thinkingOptionId, { expectedProvider: agentProvider })
         .then((notice) => showProviderNoticeToast(toast, notice))
         .catch((error) => {
           console.warn("[AgentControls] setAgentThinkingOption failed", error);
@@ -1637,10 +1637,12 @@ export const AgentControls = memo(function AgentControls({
       ).catch((error) => {
         console.warn("[AgentControls] persist feature preference failed", error);
       });
-      void connection.setAgentFeature(agentId, featureId, value).catch((error) => {
-        console.warn("[AgentControls] setAgentFeature failed", error);
-        toast.error(toErrorMessage(error));
-      });
+      void connection
+        .setAgentFeature(agentId, featureId, value, { expectedProvider: agentProvider })
+        .catch((error) => {
+          console.warn("[AgentControls] setAgentFeature failed", error);
+          toast.error(toErrorMessage(error));
+        });
     },
     [agentId, agentProvider, connection, toast, updatePreferences],
   );
@@ -1713,6 +1715,7 @@ export const AgentControls = memo(function AgentControls({
   if (stagedSwitch)
     return (
       <ProviderSwitchControls
+        key={stagedSwitch.provider}
         serverId={serverId}
         agentId={agentId}
         cwd={agent.cwd}

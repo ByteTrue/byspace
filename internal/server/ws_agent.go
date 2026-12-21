@@ -77,9 +77,10 @@ func (s *Server) probePiLaunch(ctx context.Context, cfg providers.LaunchConfig) 
 
 func (s *Server) handleSetAgentModel(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var req struct {
-		RequestID string  `json:"requestId"`
-		AgentID   string  `json:"agentId"`
-		ModelID   *string `json:"modelId"`
+		ExpectedProvider string  `json:"expectedProvider"`
+		RequestID        string  `json:"requestId"`
+		AgentID          string  `json:"agentId"`
+		ModelID          *string `json:"modelId"`
 	}
 	_ = json.Unmarshal(raw, &req)
 
@@ -93,6 +94,12 @@ func (s *Server) handleSetAgentModel(ctx context.Context, sink frameSink, raw js
 		})
 		return
 	}
+
+	if err := s.lockAgentControls(mp, req.ExpectedProvider); err != nil {
+		_ = sendSessionMsg(ctx, sink, "set_agent_model_response", map[string]any{"requestId": req.RequestID, "agentId": req.AgentID, "accepted": false, "error": err.Error()})
+		return
+	}
+	defer mp.controlMu.Unlock()
 
 	// The record is written whether or not the running session can take the change: a provider
 	// that reads its model at launch (Claude) applies it on the next start, and losing the value
@@ -155,6 +162,7 @@ func errorText(err error) any {
 
 func (s *Server) handleSetAgentThinking(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var req struct {
+		ExpectedProvider string  `json:"expectedProvider"`
 		RequestID        string  `json:"requestId"`
 		AgentID          string  `json:"agentId"`
 		ThinkingOptionID *string `json:"thinkingOptionId"`
@@ -171,6 +179,12 @@ func (s *Server) handleSetAgentThinking(ctx context.Context, sink frameSink, raw
 		})
 		return
 	}
+
+	if err := s.lockAgentControls(mp, req.ExpectedProvider); err != nil {
+		_ = sendSessionMsg(ctx, sink, "set_agent_thinking_response", map[string]any{"requestId": req.RequestID, "agentId": req.AgentID, "accepted": false, "error": err.Error()})
+		return
+	}
+	defer mp.controlMu.Unlock()
 
 	var applyErr error
 	if req.ThinkingOptionID != nil && strings.TrimSpace(*req.ThinkingOptionID) != "" {
@@ -221,9 +235,10 @@ func (s *Server) handleSetAgentThinking(ctx context.Context, sink frameSink, raw
 
 func (s *Server) handleSetAgentMode(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var req struct {
-		RequestID string `json:"requestId"`
-		AgentID   string `json:"agentId"`
-		ModeID    string `json:"modeId"`
+		ExpectedProvider string `json:"expectedProvider"`
+		RequestID        string `json:"requestId"`
+		AgentID          string `json:"agentId"`
+		ModeID           string `json:"modeId"`
 	}
 	_ = json.Unmarshal(raw, &req)
 
@@ -237,6 +252,12 @@ func (s *Server) handleSetAgentMode(ctx context.Context, sink frameSink, raw jso
 		})
 		return
 	}
+
+	if err := s.lockAgentControls(mp, req.ExpectedProvider); err != nil {
+		_ = sendSessionMsg(ctx, sink, "set_agent_mode_response", map[string]any{"requestId": req.RequestID, "agentId": req.AgentID, "accepted": false, "error": err.Error()})
+		return
+	}
+	defer mp.controlMu.Unlock()
 
 	// Tell the provider when it can take a mode mid-session. Recording it and telling the user
 	// "applies next turn" was true for none of the providers: nothing ever read the new value.
@@ -301,9 +322,10 @@ func (s *Server) applyOrRestart(ctx context.Context, mp *managedPi, applyErr err
 
 func (s *Server) handleAgentConfigApply(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var req struct {
-		RequestID string `json:"requestId"`
-		AgentID   string `json:"agentId"`
-		Config    struct {
+		ExpectedProvider string `json:"expectedProvider"`
+		RequestID        string `json:"requestId"`
+		AgentID          string `json:"agentId"`
+		Config           struct {
 			ModelID          *string        `json:"modelId"`
 			ModeID           *string        `json:"modeId"`
 			ThinkingOptionID *string        `json:"thinkingOptionId"`
@@ -323,6 +345,16 @@ func (s *Server) handleAgentConfigApply(ctx context.Context, sink frameSink, raw
 		return
 	}
 
+	if err := s.lockAgentControls(mp, req.ExpectedProvider); err != nil {
+		_ = sendSessionMsg(ctx, sink, "agent.config.apply.response", map[string]any{"requestId": req.RequestID, "agentId": req.AgentID, "accepted": false, "error": err.Error()})
+		return
+	}
+	defer mp.controlMu.Unlock()
+
+	if req.ExpectedProvider != "" && mp.recordSnapshot().Provider != req.ExpectedProvider {
+		_ = sendSessionMsg(ctx, sink, "agent.config.apply.response", map[string]any{"requestId": req.RequestID, "agentId": req.AgentID, "accepted": false, "error": "agent provider changed before applying settings"})
+		return
+	}
 	// A bundle is recorded even when the running session cannot take it (a provider that reads
 	// model/thinking at launch applies the record on the next start). The response says so instead
 	// of reporting success for a change the process never received.
