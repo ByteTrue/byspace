@@ -68,6 +68,7 @@ type ACPSession struct {
 	modeID                  string
 	thinking                string
 	autoAccept              bool
+	antigravity             antigravityTurnState
 	turnCounter             int
 	nextOptimisticMessageID string
 	activeTurnID            string
@@ -428,6 +429,9 @@ func (s *ACPSession) rpcCallWithSent(ctx context.Context, method string, params 
 		return nil, fmt.Errorf("acp process closed")
 	}
 	s.pending[id] = ch
+	if isAntigravity(s.provider) && method == "session/prompt" {
+		s.antigravity.promptID = id
+	}
 	s.mu.Unlock()
 
 	req := map[string]any{
@@ -506,6 +510,7 @@ func (s *ACPSession) readLoop(stdout io.Reader) {
 			ch, ok := s.pending[numID]
 			if ok {
 				delete(s.pending, numID)
+				s.noteAntigravityPromptResponseLocked(numID, msg)
 			}
 			s.mu.Unlock()
 			if ok {
@@ -646,6 +651,7 @@ func (s *ACPSession) handleNotificationOrRequest(method string, rpcID any, msg m
 		toolCall, _ := params["toolCall"].(map[string]any)
 		s.mu.Lock()
 		callID, _ := toolCall["toolCallId"].(string)
+		canceledTool := isAntigravity(s.provider) && (s.antigravity.canceledCalls[callID] || (s.activeTurnID != "" && s.interruptTurnID == s.activeTurnID))
 		snapshot := sdk.TimelineItem{Type: "tool_call", CallID: callID}
 		idx, exists := s.toolIndexByID[callID]
 		if exists && idx >= 0 && idx < len(s.timeline) {
@@ -655,7 +661,7 @@ func (s *ACPSession) handleNotificationOrRequest(method string, rpcID any, msg m
 			toolCall = s.transformCopilotToolUpdate(toolCall)
 		}
 		s.mergeACPToolSnapshot(&snapshot, toolCall)
-		if exists && idx >= 0 && idx < len(s.timeline) {
+		if !canceledTool && exists && idx >= 0 && idx < len(s.timeline) {
 			s.timeline[idx].Item = snapshot
 		}
 		s.mu.Unlock()
@@ -682,7 +688,7 @@ func (s *ACPSession) handleNotificationOrRequest(method string, rpcID any, msg m
 			}
 			actions = append(actions, map[string]any{"id": optionID, "label": label, "behavior": behavior})
 		}
-		if s.shouldAutoAcceptPermission(nativeOptions) {
+		if !canceledTool && s.shouldAutoAcceptPermission(nativeOptions) {
 			if allow := firstACPAllowOption(nativeOptions); allow != nil {
 				_ = s.sendJSON(map[string]any{"jsonrpc": "2.0", "id": rpcID, "result": map[string]any{"outcome": map[string]any{"outcome": "selected", "optionId": allow["optionId"]}}})
 				return
@@ -789,6 +795,15 @@ func (s *ACPSession) handleNotificationOrRequest(method string, rpcID any, msg m
 		s.activeUserTextIdx = -1
 		s.activeUserMessageID = ""
 		callID, _ := upd["toolCallId"].(string)
+		if s.skipAntigravityToolLocked(callID) {
+			if status := acpToolStatus(acpDetailString(upd, "status")); status != "running" {
+				extraEvents = append(extraEvents, s.retirePermissionsLocked(func(id string) bool {
+					metadata, _ := s.pendingPermissions[id]["metadata"].(map[string]any)
+					return metadata["toolCallId"] == callID
+				})...)
+			}
+			break
+		}
 		idx, exists := s.toolIndexByID[callID]
 		if !exists || idx < 0 || idx >= len(s.timeline) {
 			idx = s.appendItemLocked(sdk.TimelineItem{Type: "tool_call", CallID: callID, Error: nil})
@@ -922,6 +937,7 @@ func (s *ACPSession) handleNotificationOrRequest(method string, rpcID any, msg m
 		}
 	}
 
+	s.noteAntigravityUpdateLocked(updType)
 	if updType != "user_message_chunk" && updType != "agent_message_chunk" && updType != "agent_thought_chunk" &&
 		updType != "tool_call" && updType != "tool_call_update" {
 		extraEvents = append(s.flushFramesLocked(), extraEvents...)
@@ -951,7 +967,10 @@ func (s *ACPSession) publishACPPermission(rpcID any, request map[string]any, for
 	s.permissionTurns[reqID] = s.activeTurnID
 	s.permissionRPCIDs[reqID] = rpcID
 	s.pendingPermissions[reqID] = request
-	if s.activeTurnID != "" && s.interruptTurnID == s.activeTurnID {
+	metadata, _ := request["metadata"].(map[string]any)
+	callID, _ := metadata["toolCallId"].(string)
+	canceledTool := isAntigravity(s.provider) && s.antigravity.canceledCalls[callID]
+	if canceledTool || (s.activeTurnID != "" && s.interruptTurnID == s.activeTurnID) {
 		s.retirePermissionsLocked(func(id string) bool { return id == reqID })
 		if s.pendingPermissions[reqID] == nil {
 			s.mu.Unlock()
@@ -1007,7 +1026,7 @@ func (s *ACPSession) mergeACPToolSnapshot(item *sdk.TimelineItem, upd map[string
 	for key, value := range item.Metadata {
 		metadata[key] = value
 	}
-	for _, key := range []string{"content", "locations", "kind", "rawInput", "rawOutput", "mcp"} {
+	for _, key := range []string{"name", "content", "locations", "kind", "rawInput", "rawOutput", "mcp"} {
 		if value, exists := upd[key]; exists && value != nil {
 			metadata[key] = value
 		}
@@ -1019,6 +1038,9 @@ func (s *ACPSession) mergeACPToolSnapshot(item *sdk.TimelineItem, upd map[string
 	}
 	item.Metadata = metadata
 	item.Detail = s.buildACPToolDetail(*item)
+	if isAntigravity(s.provider) {
+		s.decorateAntigravityTool(item)
+	}
 	item.Error = nil
 	if item.Status == "failed" {
 		item.Error = metadata["rawOutput"]
@@ -1328,6 +1350,7 @@ func (s *ACPSession) Prompt(ctx context.Context, message string, images []sdk.Im
 		return fmt.Errorf("ACP agent does not support image input")
 	}
 	s.turnCounter++
+	s.resetAntigravityTurnLocked()
 	s.activeTurnID = fmt.Sprintf("turn_%d", s.turnCounter)
 	turnID := s.activeTurnID
 	promptCtx, promptCancel := context.WithCancel(context.Background())
@@ -1374,7 +1397,14 @@ func (s *ACPSession) Prompt(ctx context.Context, message string, images []sdk.Im
 			s.cancelPromptForID(turnID, "Cancelled by agent")
 			return
 		}
-		s.finishPromptForID(turnID, err)
+		if err == nil && stopReason == "end_turn" && isAntigravity(s.provider) {
+			s.mu.Lock()
+			err = s.antigravityTurnErrorLocked()
+			s.mu.Unlock()
+		}
+		if !s.deferAntigravityPrompt(turnID, stopReason, err) {
+			s.finishPromptForID(turnID, err)
+		}
 	}()
 	_ = ctx
 	return nil
@@ -1391,10 +1421,16 @@ func (s *ACPSession) finishPromptForID(expectedTurnID string, err error) {
 	s.emitMu.Lock()
 	defer s.emitMu.Unlock()
 	s.mu.Lock()
+	s.finishPromptLocked(expectedTurnID, err)
+}
+
+// Called with emitMu and mu held; releases mu before delivering the terminal.
+func (s *ACPSession) finishPromptLocked(expectedTurnID string, err error) {
 	if s.activeTurnID == "" || s.activeTurnID != expectedTurnID {
 		s.mu.Unlock()
 		return
 	}
+	s.stopAntigravityTimerLocked()
 	if s.interruptTurnID == expectedTurnID && err == nil {
 		s.deliverCancellationLocked("Interrupted")
 		return
@@ -1476,6 +1512,13 @@ func (s *ACPSession) Abort(ctx context.Context) error {
 		return nil
 	}
 	s.interruptTurnID = turnID
+	if isAntigravity(s.provider) {
+		s.rememberAntigravityCanceledRequestsLocked()
+	}
+	if isAntigravity(s.provider) && s.antigravity.wireDone {
+		s.deliverCancellationLocked("Interrupted")
+		return nil
+	}
 	events := s.retirePermissionsLocked(nil)
 	subs := s.copySubscribersLocked()
 	s.mu.Unlock()
@@ -1503,6 +1546,7 @@ func (s *ACPSession) sendTurnCancel(ctx context.Context, turnID string) error {
 
 // Teardown ends the transport itself; don't wait on a final pipe write.
 func (s *ACPSession) clearPermissionsLocked() {
+	s.stopAntigravityTimerLocked()
 	clear(s.pendingPermissions)
 	clear(s.permissionRPCIDs)
 	clear(s.permissionTurns)
@@ -1580,6 +1624,10 @@ func (s *ACPSession) retirePermissionsLocked(match func(string) bool) []map[stri
 // finishCancellationLocked clears every client-visible interaction before the
 // turn's terminal event. Native permission requests are answered as cancelled.
 func (s *ACPSession) finishCancellationLocked(reason string) []map[string]any {
+	s.stopAntigravityTimerLocked()
+	if isAntigravity(s.provider) {
+		s.rememberAntigravityCanceledRequestsLocked()
+	}
 	turnID := s.activeTurnID
 	if s.promptCancel != nil {
 		s.promptCancel()
@@ -1589,7 +1637,13 @@ func (s *ACPSession) finishCancellationLocked(reason string) []map[string]any {
 	if s.closed && s.activeTurnID != turnID {
 		return nil
 	}
-	for _, index := range failRunningToolCalls(s.timeline, reason) {
+	var changedTools []int
+	if isAntigravity(s.provider) {
+		changedTools = s.cancelAntigravityToolsLocked(reason)
+	} else {
+		changedTools = failRunningToolCalls(s.timeline, reason)
+	}
+	for _, index := range changedTools {
 		s.frames.AddToolCall(index, s.timeline[index].Item, turnID, nil)
 	}
 	events := append(s.flushFramesLocked(), resolved...)
@@ -2000,7 +2054,11 @@ func (s *ACPSession) RespondToPermission(requestID string, resp map[string]any) 
 	var result map[string]any
 	var err error
 	if form := s.elicitationForms[requestID]; form != nil {
-		result, err = form.result(resp)
+		if isAntigravity(s.provider) {
+			result, err = antigravityFormResult(form, request, resp)
+		} else {
+			result, err = form.result(resp)
+		}
 	} else {
 		var selected map[string]any
 		selected, err = acpPermissionOutcome(request, resp)
@@ -2021,6 +2079,9 @@ func (s *ACPSession) RespondToPermission(requestID string, resp map[string]any) 
 	}
 	s.mu.Lock()
 	s.settlePermissionLocked(requestID, rpcID, err)
+	if s.antigravity.deferred {
+		s.scheduleAntigravitySettlementLocked()
+	}
 	s.mu.Unlock()
 	return err
 }
