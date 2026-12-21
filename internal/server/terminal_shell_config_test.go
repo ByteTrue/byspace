@@ -1,0 +1,163 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/ByteTrue/byspace/internal/terminal"
+)
+
+func pickAlternateInstalledShell(t *testing.T) (autoDefault, alternate string) {
+	t.Helper()
+	shells := terminal.DetectInstalledShells()
+	if len(shells) < 2 {
+		t.Skip("need at least two installed shells to verify configured override")
+	}
+	return shells[0].Path, shells[1].Path
+}
+
+func writeDaemonTerminalDefaultShell(t *testing.T, srv *Server, shell string) {
+	t.Helper()
+	if _, err := srv.store.SaveDaemonConfigChecked(map[string]any{
+		"terminalDefaultShell": shell,
+	}); err != nil {
+		t.Fatalf("save daemon config: %v", err)
+	}
+}
+
+func TestTerminalShellDetectReportsAutoResolvedDefaultWhenConfigured(t *testing.T) {
+	autoDefault, alternate := pickAlternateInstalledShell(t)
+	srv := newIsolatedTestServer(t, t.TempDir())
+	writeDaemonTerminalDefaultShell(t, srv, alternate)
+
+	sink := &recordingSink{}
+	req, _ := json.Marshal(map[string]any{
+		"type":      "terminal.shell.detect.request",
+		"requestId": "req_detect_1",
+	})
+	srv.handleSessionMessage(context.Background(), sink, req)
+
+	if len(sink.texts) != 1 {
+		t.Fatalf("expected 1 response frame, got %d", len(sink.texts))
+	}
+	var envelope struct {
+		Message struct {
+			Type    string `json:"type"`
+			Payload struct {
+				ResolvedDefault string `json:"resolvedDefault"`
+				Configured      string `json:"configured"`
+			} `json:"payload"`
+		} `json:"message"`
+	}
+	if err := json.Unmarshal([]byte(sink.texts[0]), &envelope); err != nil {
+		t.Fatalf("unmarshal response: %v", err)
+	}
+	resp := envelope.Message
+	if resp.Type != "terminal.shell.detect.response" {
+		t.Fatalf("response type = %q, want terminal.shell.detect.response (raw=%s)", resp.Type, sink.texts[0])
+	}
+	if resp.Payload.Configured != alternate {
+		t.Fatalf("configured = %q, want %q", resp.Payload.Configured, alternate)
+	}
+	if resp.Payload.ResolvedDefault != autoDefault {
+		t.Fatalf("resolvedDefault = %q, want auto default %q", resp.Payload.ResolvedDefault, autoDefault)
+	}
+}
+
+func TestCreateTerminalUsesConfiguredDefaultShell(t *testing.T) {
+	_, alternate := pickAlternateInstalledShell(t)
+	srv := newIsolatedTestServer(t, t.TempDir())
+	writeDaemonTerminalDefaultShell(t, srv, alternate)
+
+	sink := &recordingSink{}
+	req, _ := json.Marshal(map[string]any{
+		"type":      "create_terminal_request",
+		"cwd":       t.TempDir(),
+		"name":      "Configured Shell",
+		"requestId": "req_create_1",
+	})
+	srv.handleSessionMessage(context.Background(), sink, req)
+
+	if len(sink.texts) < 1 {
+		t.Fatalf("expected create_terminal_response, got %v", sink.texts)
+	}
+	var termID string
+	for _, text := range sink.texts {
+		var envelope struct {
+			Message struct {
+				Type    string `json:"type"`
+				Payload struct {
+					Terminal struct {
+						ID string `json:"id"`
+					} `json:"terminal"`
+				} `json:"payload"`
+			} `json:"message"`
+		}
+		if err := json.Unmarshal([]byte(text), &envelope); err == nil && envelope.Message.Type == "create_terminal_response" {
+			termID = envelope.Message.Payload.Terminal.ID
+		}
+	}
+	if termID == "" {
+		t.Fatalf("missing terminal id in responses: %v", sink.texts)
+	}
+	srv.mu.Lock()
+	slot, ok := srv.terminalSlotsByID[termID]
+	sess := srv.terminals[slot]
+	srv.mu.Unlock()
+	if !ok || sess == nil {
+		t.Fatalf("created terminal %q not registered", termID)
+	}
+	if !strings.EqualFold(sess.Command(), alternate) {
+		t.Fatalf("created terminal command = %q, want %q", sess.Command(), alternate)
+	}
+}
+
+func TestEnsureTerminalSlotUsesConfiguredDefaultShell(t *testing.T) {
+	_, alternate := pickAlternateInstalledShell(t)
+	srv := newIsolatedTestServer(t, t.TempDir())
+	writeDaemonTerminalDefaultShell(t, srv, alternate)
+
+	sess := srv.ensureTerminalSlot(0, &recordingSink{})
+	if sess == nil {
+		t.Fatal("ensureTerminalSlot returned nil")
+	}
+	if !strings.EqualFold(sess.Command(), alternate) {
+		t.Fatalf("slot terminal command = %q, want %q", sess.Command(), alternate)
+	}
+}
+
+func TestRestorePersistedTerminalsUsesConfiguredDefaultShell(t *testing.T) {
+	_, alternate := pickAlternateInstalledShell(t)
+	homeDir := t.TempDir()
+	cwd := t.TempDir()
+	sessions := []terminal.PersistedTerminalSession{{
+		ID:   "term_restore_cfg",
+		Cwd:  cwd,
+		Name: "restored",
+	}}
+	payload, err := json.Marshal(sessions)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(terminal.TerminalSessionsFile(homeDir), payload, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	srv := newIsolatedTestServer(t, homeDir)
+	writeDaemonTerminalDefaultShell(t, srv, alternate)
+	srv.restorePersistedTerminals()
+
+	srv.mu.Lock()
+	slot, ok := srv.terminalSlotsByID["term_restore_cfg"]
+	sess := srv.terminals[slot]
+	srv.mu.Unlock()
+	if !ok || sess == nil {
+		t.Fatal("restored terminal not registered")
+	}
+	if !strings.EqualFold(sess.Command(), alternate) {
+		t.Fatalf("restored terminal command = %q, want %q", sess.Command(), alternate)
+	}
+}

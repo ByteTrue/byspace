@@ -112,17 +112,18 @@ func (s *Session) handleCommandResultNotification(text string) {
 
 // handleExtensionNotification routes a `ctx.ui.notify` payload from the integration extension.
 //
-// Three markers exist: command results (rewind), entry captures (which user message maps to
-// which tree entry), and per-message acknowledgements. Only the first two matter to the daemon.
-func (s *Session) handleExtensionNotification(message string) {
+// Return the request token only for a provider-confirmed checkpoint start.
+func (s *Session) handleExtensionNotification(message string) string {
 	trimmed := strings.TrimSpace(message)
+	if token, ok := strings.CutPrefix(trimmed, ProviderTurnStartMarker); ok {
+		return strings.TrimSpace(token)
+	}
 	if strings.HasPrefix(trimmed, CommandResultMarker) {
 		s.handleCommandResultNotification(trimmed)
-		return
-	}
-	if strings.HasPrefix(trimmed, EntryCaptureMarker) || strings.HasPrefix(trimmed, SubmittedUserEntryMarker) {
+	} else if strings.HasPrefix(trimmed, EntryCaptureMarker) || strings.HasPrefix(trimmed, SubmittedUserEntryMarker) {
 		s.handleEntryCaptureNotification(trimmed)
 	}
+	return ""
 }
 
 // handleEntryCaptureNotification records the pi tree entry id for each user message.

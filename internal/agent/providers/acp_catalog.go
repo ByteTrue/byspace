@@ -117,6 +117,9 @@ func FetchACPProviderCatalog(ctx context.Context, providerID string, providerCon
 			catalog.Error = "Cursor model catalog returned no models. Check that the Cursor CLI is installed and signed in."
 		}
 	}
+	if providerID == "goose" {
+		catalog = session.gooseCatalog(ctx, catalog)
+	}
 	catalog.Features = acpFeaturesForProvider(providerID, originalOptions)
 	return catalog, nil
 }

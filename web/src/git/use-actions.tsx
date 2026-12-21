@@ -26,7 +26,11 @@ import {
   type ActiveWorkspaceSelection,
 } from "@/stores/navigation-active-workspace-store";
 import { redirectIfArchivingActiveWorkspace } from "@/sidebar/workspace-archive-redirect";
-import { type WorktreeArchiveWarningLabels } from "@/git/worktree-archive-warning";
+import {
+  resolveWorktreeArchiveRisk,
+  shouldWaitForWorktreeArchiveRisk,
+  type WorktreeArchiveWarningLabels,
+} from "@/git/worktree-archive-warning";
 import { isHomeWorkspace } from "@/chief/home-workspace";
 import { useWorkspaceArchive } from "@/workspace/use-workspace-archive";
 import { resolveWorkspaceMapKeyByIdentity } from "@/utils/workspace-identity";
@@ -215,6 +219,8 @@ interface UseWorkspaceScreenArchiveControllerInput {
   workspaceDirectory: string | null | undefined;
   branchLabel: string;
   gitStatus: CheckoutStatusPayload | null;
+  isStatusLoading: boolean;
+  isStatusError: boolean;
   t: (key: string, options?: Record<string, unknown>) => string;
 }
 
@@ -245,23 +251,36 @@ function resolveArchiveWorkspaceDescriptor(input: {
 
 function resolveWorkspaceArchiveRisk(
   workspace: WorkspaceDescriptor | null,
-  gitStatus: CheckoutStatusPayload | null,
-): { isDirty: boolean | null | undefined; aheadOfOrigin: number | null | undefined } {
-  return {
-    isDirty: gitStatus?.isDirty ?? workspace?.gitRuntime?.isDirty,
-    aheadOfOrigin: gitStatus?.aheadOfOrigin ?? workspace?.gitRuntime?.aheadOfOrigin,
-  };
+  checkoutStatus: CheckoutStatusPayload | null,
+  isStatusError: boolean,
+): ReturnType<typeof resolveWorktreeArchiveRisk> {
+  return resolveWorktreeArchiveRisk({
+    latest:
+      checkoutStatus === null
+        ? null
+        : {
+            isDirty: checkoutStatus.isDirty,
+            aheadOfOrigin: checkoutStatus.aheadOfOrigin,
+          },
+    latestFailed: isStatusError,
+    previous: workspace?.gitRuntime
+      ? {
+          isDirty: workspace.gitRuntime.isDirty,
+          aheadOfOrigin: workspace.gitRuntime.aheadOfOrigin,
+        }
+      : undefined,
+  });
 }
 
 function canArchiveWorkspace(
   workspace: WorkspaceDescriptor | null,
   risk: ReturnType<typeof resolveWorkspaceArchiveRisk>,
+  isRiskLoading: boolean,
 ): boolean {
   return (
     workspace !== null &&
     !isHomeWorkspace(workspace) &&
-    (workspace.workspaceKind !== "worktree" ||
-      (risk.isDirty !== undefined && risk.aheadOfOrigin !== undefined))
+    !(workspace.workspaceKind === "worktree" && shouldWaitForWorktreeArchiveRisk(isRiskLoading))
   );
 }
 
@@ -271,6 +290,8 @@ function useWorkspaceScreenArchiveController({
   workspaceDirectory,
   branchLabel,
   gitStatus,
+  isStatusLoading,
+  isStatusError,
   t,
 }: UseWorkspaceScreenArchiveControllerInput) {
   const sessionWorkspaces = useSessionStore((state) => state.sessions[serverId]?.workspaces);
@@ -284,7 +305,7 @@ function useWorkspaceScreenArchiveController({
       }),
     [activeWorkspaceSelection, sessionWorkspaces, workspaceDirectory],
   );
-  const archiveRisk = resolveWorkspaceArchiveRisk(workspaceDescriptor, gitStatus);
+  const archiveRisk = resolveWorkspaceArchiveRisk(workspaceDescriptor, gitStatus, isStatusError);
 
   const controller = useWorkspaceArchive({
     serverId,
@@ -312,7 +333,7 @@ function useWorkspaceScreenArchiveController({
   return {
     ...controller,
     isArchiving: workspaceDescriptor?.archivingAt != null || isHidingWorkspace,
-    canArchive: canArchiveWorkspace(workspaceDescriptor, archiveRisk),
+    canArchive: canArchiveWorkspace(workspaceDescriptor, archiveRisk, isStatusLoading),
   };
 }
 
@@ -323,7 +344,14 @@ export function useGitActions({ serverId, cwd, icons }: UseGitActionsInput): Use
   const [postShipArchiveSuggested, setPostShipArchiveSuggested] = useState(false);
   const [shipDefault, setShipDefault] = useState<"merge" | "pr">("pr");
 
-  const { status, isLoading: isStatusLoading } = useCheckoutStatusQuery({ serverId, cwd });
+  const {
+    status,
+    isLoading: isStatusLoading,
+    isError: isStatusError,
+  } = useCheckoutStatusQuery({
+    serverId,
+    cwd,
+  });
   const gitStatus = status && status.isGit ? status : null;
   const isGit = Boolean(gitStatus);
   const notGit = status !== null && !status.isGit && !status.error;
@@ -655,7 +683,9 @@ export function useGitActions({ serverId, cwd, icons }: UseGitActionsInput): Use
     activeWorkspaceSelection,
     workspaceDirectory: status?.cwd,
     branchLabel,
-    gitStatus,
+    gitStatus: status,
+    isStatusLoading,
+    isStatusError,
     t,
   });
 
@@ -1143,5 +1173,6 @@ function getWorktreeArchiveWarningLabels(
           : "workspace.git.actions.archiveWarning.unpushedCommits",
         { count },
       ),
+    unpushedUnknown: t("workspace.git.actions.archiveWarning.unpushedUnknown"),
   };
 }
