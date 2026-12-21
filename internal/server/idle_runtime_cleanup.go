@@ -134,11 +134,20 @@ func idleRuntimeActivityTime(rec store.AgentRecord) time.Time {
 }
 
 func idleRuntimeStopProber(rec store.AgentRecord, sess providers.ManagedSession) runtimeStopProber {
-	if sess == nil || !recordIsPiBacked(rec) {
+	if sess == nil || !providerHasRuntimeStopProbe(rec.Provider) {
 		return nil
 	}
 	prober, _ := sess.(runtimeStopProber)
 	return prober
+}
+
+func providerHasRuntimeStopProbe(provider string) bool {
+	switch provider {
+	case "claude", "codex", "opencode", "pi":
+		return true
+	default:
+		return false
+	}
 }
 
 // idleRuntimeEligible reports whether nothing is in flight on this runtime. A false answer vetoes

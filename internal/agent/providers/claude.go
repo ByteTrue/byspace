@@ -70,27 +70,28 @@ type ClaudeSession struct {
 	commands []sdk.SlashCommand
 	// commandsReady closes when that init message arrives. A listing asked for before it would answer
 	// with the two-command fallback below and never the user's own skills.
-	commandsReady      chan struct{}
-	controlCounter     int
-	pendingControls    map[string]chan claudeControlResult
-	queuedMessages     map[string]bool
-	mainMessageID      string
-	frames             *sdk.StreamFrames
-	streamSeq          int
-	streamMessageID    string
-	streamText         map[string]string
-	streamReasoning    map[string]string
-	streamTextIdx      map[string]int
-	streamReasoningIdx map[string]int
-	streamBlocks       map[int]string
-	streamToolJSON     map[string]string
-	nativeTasks        bool
-	nativeTaskIDs      map[string]string
-	subagentBackground map[string]bool
-	compactionOpen     bool
-	compactionIdx      int
-	backgroundTasks    []sdk.BackgroundTask
-	backgroundStops    map[string]bool
+	commandsReady        chan struct{}
+	controlCounter       int
+	pendingControls      map[string]chan claudeControlResult
+	queuedMessages       map[string]bool
+	mainMessageID        string
+	frames               *sdk.StreamFrames
+	streamSeq            int
+	streamMessageID      string
+	streamText           map[string]string
+	streamReasoning      map[string]string
+	streamTextIdx        map[string]int
+	streamReasoningIdx   map[string]int
+	streamBlocks         map[int]string
+	streamToolJSON       map[string]string
+	nativeTasks          bool
+	nativeTaskIDs        map[string]string
+	subagentBackground   map[string]bool
+	compactionOpen       bool
+	compactionIdx        int
+	backgroundTasks      []sdk.BackgroundTask
+	backgroundTasksKnown bool
+	backgroundStops      map[string]bool
 	// Claude may acknowledge interrupt before emitting the canceled command's result.
 	canceledMessageIDs map[string]bool
 	canceledTurnIDs    map[string]bool
