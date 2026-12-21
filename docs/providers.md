@@ -176,6 +176,8 @@ notifications; the extension's `notifyType` maps to the timeline level and an un
 
 ### Process ownership
 
+On Windows, graceful shutdown asks `taskkill` to close the tree. Forced shutdown of an owned root does not depend on that command: BySpace checks the creation time and terminates the process through the same Windows handle. It also checks for descendants after the launcher exits.
+
 On close, BySpace gives an owned provider time to finish writing, then signals its process tree and checks for survivors before releasing the checkout. Waiting for the launcher alone can leave children holding files open. Output drains independently of the launcher so its final frames survive exit. An OpenCode session releases its lease; it cannot stop a server used by another session or an external server.
 
 ### OpenCode

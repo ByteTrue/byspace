@@ -7,10 +7,11 @@ import (
 	"strconv"
 	"syscall"
 	"time"
+
+	"golang.org/x/sys/windows"
 )
 
-// OwnProcessGroup keeps console signals for the child separate from the daemon. Windows tree
-// termination itself is addressed by the root PID through taskkill /T.
+// OwnProcessGroup keeps console signals for the child separate from the daemon.
 func OwnProcessGroup(attr *syscall.SysProcAttr) *syscall.SysProcAttr {
 	if attr == nil {
 		attr = &syscall.SysProcAttr{}
@@ -131,11 +132,28 @@ func SignalProcessTree(pid int, force bool) {
 // anchored on rootStart (0 when the caller has no anchor).
 func signalTree(pid int, force bool, signalTheRoot bool, rootStart int64) {
 	if signalTheRoot {
-		signalRoot(pid, force)
+		if force && rootStart > 0 {
+			terminateOwnedRoot(uint32(pid), rootStart)
+		} else {
+			signalRoot(pid, force)
+		}
 	}
 	if force {
 		// An exited root cannot anchor taskkill /T. Keep retrying snapshots through the bounded force phase.
 		forceKillDescendants(pid, rootStart, processTreeShutdownPhase)
+	}
+}
+
+// taskkill may time out or be unavailable. In the force phase, verify the
+// creation time on the very handle we terminate so a reused PID is safe.
+func terminateOwnedRoot(pid uint32, rootStart int64) {
+	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION|windows.PROCESS_TERMINATE, false, pid)
+	if err != nil {
+		return
+	}
+	defer windows.CloseHandle(h)
+	if started, ok := handleStartTime(h); ok && started == rootStart {
+		_ = windows.TerminateProcess(h, 1)
 	}
 }
 

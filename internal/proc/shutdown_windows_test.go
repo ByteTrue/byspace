@@ -17,6 +17,43 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+func TestShutdownOwnedRootWithoutTaskkill(t *testing.T) {
+	cmd := exec.Command(filepath.Join(os.Getenv("SystemRoot"), "System32", "cmd.exe"), "/d", "/q")
+	cmd.SysProcAttr = OwnProcessGroup(cmd.SysProcAttr)
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() { _ = cmd.Wait(); close(done) }()
+	t.Cleanup(func() {
+		_ = stdin.Close()
+		_ = cmd.Process.Kill()
+		<-done
+	})
+	pid := cmd.Process.Pid
+	identity := CaptureProcessIdentity(pid)
+	if identity == "" {
+		t.Fatal("no root identity")
+	}
+	// Simulate taskkill failing to start. The owned root must still be stopped,
+	// but the same PID with an unrelated creation time must never be signalled.
+	t.Setenv("PATH", t.TempDir())
+	terminateOwnedRoot(uint32(pid), 1)
+	if !processAlive(pid) {
+		t.Fatal("terminated a foreign root")
+	}
+	if err := ShutdownProcessTree(pid, done, identity); err != nil {
+		t.Fatal(err)
+	}
+	if processAlive(pid) {
+		t.Fatal("owned root survived force shutdown")
+	}
+}
+
 func TestProcessIdentityRejectsLiveReplacement(t *testing.T) {
 	pid := os.Getpid()
 	if CaptureProcessIdentity(pid) == "" {
