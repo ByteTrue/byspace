@@ -18,16 +18,24 @@ var validProfileTiers = map[string]int{
 	"strong":   3,
 }
 
-// The keep-awake levels a daemon configuration may carry. "system" holds system sleep off while
-// agents work and lets the display dim; "display" holds both; "off" holds nothing.
+// The keep-awake levels a daemon configuration may carry. "system" and "display" apply while
+// agents work; "always-system" and "always-display" apply continuously; "off" holds nothing.
 const (
-	KeepAwakeOff     = "off"
-	KeepAwakeSystem  = "system"
-	KeepAwakeDisplay = "display"
+	KeepAwakeOff           = "off"
+	KeepAwakeSystem        = "system"
+	KeepAwakeDisplay       = "display"
+	KeepAwakeAlwaysSystem  = "always-system"
+	KeepAwakeAlwaysDisplay = "always-display"
 )
 
 // KeepAwakeLevels lists the levels in the order a picker offers them.
-var KeepAwakeLevels = []string{KeepAwakeOff, KeepAwakeSystem, KeepAwakeDisplay}
+var KeepAwakeLevels = []string{
+	KeepAwakeOff,
+	KeepAwakeSystem,
+	KeepAwakeDisplay,
+	KeepAwakeAlwaysSystem,
+	KeepAwakeAlwaysDisplay,
+}
 
 // ValidateDaemonConfig checks the parts the daemon acts on.
 func ValidateDaemonConfig(patch map[string]any) error {

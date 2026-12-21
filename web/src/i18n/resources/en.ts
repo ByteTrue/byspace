@@ -925,6 +925,7 @@ export const en = {
           deletedLines: "{{count}} deleted lines",
           unpushedCommit: "{{count}} unpushed commit",
           unpushedCommits: "{{count}} unpushed commits",
+          unpushedUnknown: "Unable to verify whether this worktree has unpushed commits",
         },
       },
       diff: {
@@ -1147,6 +1148,9 @@ export const en = {
     workspacesEmpty: {
       title: "No workspaces yet",
     },
+    done: {
+      title: "Done",
+    },
     pinned: {
       title: "Pinned",
     },
@@ -1249,6 +1253,7 @@ export const en = {
         archiveWorkspace: "Archive workspace",
         hideFromSidebar: "Hide from sidebar",
         archiving: "Archiving...",
+        checkingArchiveRisk: "Checking archive risks...",
         hiding: "Hiding...",
       },
       confirmations: {
@@ -1456,6 +1461,22 @@ export const en = {
     },
   },
   projectPicker: {
+    openProject: "Open project",
+    openFolder: "Open {{path}}",
+    fromPath: "From path",
+    connectHost: "Connect a host to open a folder",
+    offline: "{{host}} is offline",
+    updateHost: "Update {{host}} to open a folder",
+    searchFolders: "Search folders or enter a path",
+    searchingFolders: "Searching folders...",
+    added: "Already added",
+    noMatches: "No matching folders",
+    noChildren: "No visible subfolders",
+    folders: "Folders",
+    folderPath: "Folder path",
+    home: "Home folder",
+    showHidden: "Show hidden folders",
+    hideHidden: "Hide hidden folders",
     placeholder: "Type to search...",
     browse: "Browse…",
     opening: "Opening project...",
@@ -3051,10 +3072,12 @@ export const en = {
           },
           keepAwake: {
             title: "Prevent sleep",
-            hint: "Keeps this computer awake while BySpace runs agents",
+            hint: "Choose whether BySpace prevents sleep while agents work or all the time",
             off: "Off",
-            system: "On",
-            display: "Screen on too",
+            system: "While agents work: computer awake",
+            display: "While agents work: screen on",
+            alwaysSystem: "Always: computer awake",
+            alwaysDisplay: "Always: screen on",
           },
           startAtLogin: {
             title: "Open at login",

@@ -1228,7 +1228,7 @@ func (s *Server) handleAgentParityOps(ctx context.Context, sink frameSink, msgTy
 			// that would destroy unrelated edits, untracked files, and another session's work.
 			target := strings.TrimSpace(req.MessageID)
 			if target == "" && req.Seq > 0 {
-				tl := dedupeSubmittedPrompts(mp.session.Timeline())
+				tl := dedupeSubmittedPrompts(visibleTimelineEntries(mp.session.Timeline()))
 				for i := len(tl) - 1; i >= 0; i-- {
 					if tl[i].Seq <= req.Seq && tl[i].Item.Type == "user_message" {
 						target = tl[i].Item.Text

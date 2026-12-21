@@ -91,21 +91,6 @@ func (s *Server) prepareAgentSession(rec store.AgentRecord) (providers.ManagedSe
 	if err != nil {
 		return nil, rec, err
 	}
-	if sessionPath == "" && s.chief != nil {
-		if handoffContext := s.chief.handoffContextForRecord(rec); handoffContext != "" {
-			if !providers.HandoffCapabilitiesFor(sess).SeedContext {
-				_ = sess.Close()
-				return nil, rec, fmt.Errorf("provider %q cannot seed the stored Chief handoff context", rec.Provider)
-			}
-			seedCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			seedErr := providers.SeedHandoffContext(seedCtx, sess, handoffContext)
-			cancel()
-			if seedErr != nil {
-				_ = sess.Close()
-				return nil, rec, fmt.Errorf("seed Chief handoff context: %w", seedErr)
-			}
-		}
-	}
 
 	if sessionPath != "" && (rec.Provider == "pi" || rec.Provider == "") {
 		if restored, loadErr := pi.LoadTimelineFromJSONL(sessionPath); loadErr == nil && len(restored) > 0 {

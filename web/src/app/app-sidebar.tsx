@@ -8,7 +8,12 @@ import { usePanelStore } from "@/stores/panel-store";
 import { useSidebarViewStore } from "@/sidebar/view-store";
 import { SidebarContent } from "@/ui/sidebar";
 import { SidebarListSkeleton } from "@/sidebar/list-parts";
-import { SidebarNavRows, CompactSidebarHeader, CompactSidebarFooter } from "@/sidebar/nav-menu";
+import {
+  SidebarBrandHeader,
+  SidebarNavRows,
+  CompactSidebarHeader,
+  CompactSidebarFooter,
+} from "@/sidebar/nav-menu";
 import { SidebarWorkspaceList } from "@/sidebar/workspace-list";
 
 const DEV_BUILD_LABEL = process.env.BYSPACE_DEV_BUILD_LABEL?.trim() || null;
@@ -64,9 +69,12 @@ export function AppSidebar({
       {isCompact ? (
         <CompactSidebarHeader onClose={showMobileAgent} />
       ) : (
-        <div className="shrink-0 empty:hidden">
-          <SidebarNavRows onBeforeNavigate={closeOnNavigate} onImportSession={importSession} />
-        </div>
+        <>
+          <SidebarBrandHeader onBeforeNavigate={closeOnNavigate} onImportSession={importSession} />
+          <div className="shrink-0 empty:hidden">
+            <SidebarNavRows onBeforeNavigate={closeOnNavigate} onImportSession={importSession} />
+          </div>
+        </>
       )}
       {/* overflow-x hidden as the Expo app's list: it scrolls up and down only. */}
       <SidebarContent

@@ -124,7 +124,10 @@ export function InfoHoverCardContent({
     <HoverCardContent
       collisionPadding={collisionPadding}
       data-info-hover-card-read-only={readOnly ? "" : undefined}
-      className={cn("w-[260px] p-2.5 text-sm leading-[1.4]", className)}
+      className={cn(
+        "w-fit max-w-[min(90vw,480px)] break-words p-2.5 text-sm leading-[1.4]",
+        className,
+      )}
       data-testid="info-hover-card"
       {...props}
     />

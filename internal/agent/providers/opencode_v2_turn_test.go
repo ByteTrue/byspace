@@ -1,13 +1,162 @@
 package providers
 
 import (
+	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/ByteTrue/byspace/internal/agent/sdk"
 )
+
+// The transport exposes the submitted inbox ID and lets the test order the POST
+// response relative to native execution events without a network or a clock.
+type openCodePromptTransport struct {
+	requests  chan string
+	responses chan int
+}
+
+func (p openCodePromptTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	defer r.Body.Close()
+	if r.Method != http.MethodPost || r.URL.Path != "/api/session/session-1/prompt" {
+		return nil, fmt.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+	}
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		return nil, err
+	}
+	var request struct{ ID string }
+	if err := json.Unmarshal(body, &request); err != nil {
+		return nil, err
+	}
+	if !strings.HasPrefix(request.ID, "msg_byspace_") || strings.Contains(string(body), "checkpoint-request-") {
+		return nil, fmt.Errorf("invalid native prompt: %s", body)
+	}
+	p.requests <- request.ID
+	select {
+	case status := <-p.responses:
+		return &http.Response{StatusCode: status, Status: http.StatusText(status), Body: io.NopCloser(strings.NewReader(http.StatusText(status)))}, nil
+	case <-r.Context().Done():
+		return nil, r.Context().Err()
+	}
+}
+
+func TestOpenCodeV2ExecutionStartRequiresAcceptedPrompt(t *testing.T) {
+	for _, order := range []string{"before admission", "after admission", "start before inbox", "rejected then replayed", "wrong session", "missing assistant ID"} {
+		t.Run(order, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s := newOpenCodeEventFixture()
+				s.version, s.status, s.activeTurnID, s.baseURL = 2, "idle", "", "http://opencode.test"
+				defer s.Close()
+				transport := openCodePromptTransport{make(chan string, 1), make(chan int, 1)}
+				s.httpClient = &http.Client{Transport: transport}
+				var starts []string
+				s.OnEvent(func(event map[string]any) {
+					if event["type"] == "byspace_provider_turn_started" {
+						starts = append(starts, openCodeString(event["requestToken"]))
+					}
+				})
+				prompt := func(token string) string {
+					t.Helper()
+					if err := s.Prompt(sdk.WithRequestToken(t.Context(), token), "continue", nil); err != nil {
+						t.Fatal(err)
+					}
+					synctest.Wait()
+					select {
+					case id := <-transport.requests:
+						return id
+					default:
+						t.Fatalf("missing prompt: %s", s.LastError())
+						return ""
+					}
+				}
+				respond := func(status int) { transport.responses <- status; synctest.Wait() }
+				event := func(kind, aggregate, id string, seq int) {
+					s.handleOpenCodeEvent(map[string]any{
+						"type":    "session." + kind,
+						"durable": map[string]any{"aggregateID": aggregate, "seq": float64(seq)},
+						"data":    map[string]any{"sessionID": s.sessionID, "inboxID": id},
+					})
+				}
+				start := func(seq int) { event("execution.started", s.sessionID, "", seq) }
+				modelStep := func(aggregate string, seq int) {
+					s.handleOpenCodeEvent(map[string]any{
+						"type":    "session.step.started",
+						"durable": map[string]any{"aggregateID": aggregate, "seq": float64(seq)},
+						"data":    map[string]any{"sessionID": aggregate, "assistantMessageID": fmt.Sprintf("assistant-%d", seq)},
+					})
+				}
+				deliver := func(id string, seq int) { event("inbox.delivered", s.sessionID, id, seq) }
+				assertPending := func() {
+					t.Helper()
+					if len(starts) != 0 {
+						t.Fatalf("unconfirmed execution emitted %v", starts)
+					}
+				}
+				var rejected string
+				if order == "rejected then replayed" {
+					rejected = prompt("checkpoint-request-rejected")
+					deliver(rejected, 1)
+					start(2)
+					assertPending()
+					respond(http.StatusConflict)
+					if err := s.WaitForFinish(t.Context()); err == nil || !strings.Contains(err.Error(), "Conflict") {
+						t.Fatalf("rejection: %v", err)
+					}
+					assertPending()
+				}
+				id := prompt("checkpoint-request-current")
+				if order != "before admission" {
+					respond(http.StatusOK)
+				}
+				if rejected != "" {
+					start(2)
+					modelStep(s.sessionID, 3)
+					deliver(rejected, 4)
+				}
+				start(5)
+				assertPending()
+				if order == "wrong session" {
+					modelStep("other", 6)
+					assertPending()
+				}
+				if order == "missing assistant ID" {
+					s.handleOpenCodeEvent(map[string]any{
+						"type":    "session.step.started",
+						"durable": map[string]any{"aggregateID": s.sessionID, "seq": float64(6)},
+						"data":    map[string]any{"sessionID": s.sessionID},
+					})
+					assertPending()
+				}
+				if order == "start before inbox" {
+					modelStep(s.sessionID, 9)
+					modelStep(s.sessionID, 8) // A replay cannot overwrite newer durable order.
+					assertPending()
+					deliver(id, 10)
+				} else {
+					deliver(id, 10)
+					start(11)
+					assertPending()
+					modelStep(s.sessionID, 12)
+				}
+				if order == "before admission" {
+					event("execution.succeeded", s.sessionID, "", 13)
+					assertPending()
+					respond(http.StatusOK)
+				}
+				deliver(id, 10)
+				modelStep(s.sessionID, 14)
+				if len(starts) != 1 || starts[0] != "checkpoint-request-current" {
+					t.Fatalf("confirmed starts: %v", starts)
+				}
+			})
+		})
+	}
+}
 
 func TestOpenCodeV2StopAndReplace(t *testing.T) {
 	for _, kind := range []string{"failed", "interrupted", "succeeded", "missing", "wrapped", "inflight", "timeout", "rejected"} {

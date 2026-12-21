@@ -25,6 +25,8 @@ export const RESULT_ROW_HEIGHT = 36;
 export const RESULT_LIST_ROWS = 6;
 export const RESULT_LIST_HEIGHT = RESULT_ROW_HEIGHT * RESULT_LIST_ROWS;
 const RESULT_LIST_STYLE = { height: RESULT_LIST_HEIGHT } as const;
+// The search field should not move as the folder tree gives way to global results.
+export const FOLDER_LIST_STYLE = { height: "min(40dvh, 18rem)" } as const;
 
 function ResultRowButton({
   row,
@@ -127,6 +129,7 @@ function ResultListEmptyState({
 
 export function ResultList({
   rows,
+  style = RESULT_LIST_STYLE,
   activeIndex,
   disabled = false,
   loading,
@@ -137,6 +140,7 @@ export function ResultList({
   onSelectIndex,
 }: {
   rows: readonly ResultRow[];
+  style?: React.CSSProperties;
   activeIndex: number;
   disabled?: boolean;
   loading: boolean;
@@ -170,7 +174,7 @@ export function ResultList({
   return (
     <div
       className="flex flex-col overflow-hidden rounded-lg border border-border bg-muted/20"
-      style={RESULT_LIST_STYLE}
+      style={style}
       data-testid={RESULTS_TEST_ID}
     >
       {rows.length > 0 ? (

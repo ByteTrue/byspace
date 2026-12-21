@@ -903,6 +903,7 @@ export const zhCN: TranslationResources = {
           deletedLines: "删除 {{count}} 行",
           unpushedCommit: "{{count}} 个未 push 的 commit",
           unpushedCommits: "{{count}} 个未 push 的 commit",
+          unpushedUnknown: "无法确认此工作区是否有未 push 的 commit",
         },
       },
       diff: {
@@ -1125,6 +1126,9 @@ export const zhCN: TranslationResources = {
     workspacesEmpty: {
       title: "暂无工作区",
     },
+    done: {
+      title: "已完成",
+    },
     pinned: {
       title: "已置顶",
     },
@@ -1225,6 +1229,7 @@ export const zhCN: TranslationResources = {
         archiveWorkspace: "归档工作区",
         hideFromSidebar: "从侧边栏隐藏",
         archiving: "正在归档...",
+        checkingArchiveRisk: "正在检查归档风险...",
         hiding: "正在隐藏...",
       },
       confirmations: {
@@ -1428,6 +1433,22 @@ export const zhCN: TranslationResources = {
     },
   },
   projectPicker: {
+    openProject: "打开项目",
+    openFolder: "打开 {{path}}",
+    fromPath: "使用输入的路径",
+    connectHost: "连接主机以打开文件夹",
+    offline: "{{host}} 已离线",
+    updateHost: "更新 {{host}} 以打开文件夹",
+    searchFolders: "搜索文件夹或输入路径",
+    searchingFolders: "正在搜索文件夹…",
+    added: "已添加",
+    noMatches: "没有匹配的文件夹",
+    noChildren: "没有可见的子文件夹",
+    folders: "文件夹",
+    folderPath: "文件夹路径",
+    home: "主目录",
+    showHidden: "显示隐藏文件夹",
+    hideHidden: "不显示隐藏文件夹",
     placeholder: "输入以搜索...",
     browse: "浏览…",
     opening: "正在打开 project...",
@@ -2991,10 +3012,12 @@ export const zhCN: TranslationResources = {
           },
           keepAwake: {
             title: "防止休眠",
-            hint: "当 BySpace 正在运行 Agent 任务时阻止电脑进入休眠",
+            hint: "选择仅在 Agent 工作时，还是始终阻止电脑休眠",
             off: "关闭",
-            system: "开启",
-            display: "保持亮屏",
+            system: "Agent 工作时：保持电脑唤醒",
+            display: "Agent 工作时：保持亮屏",
+            alwaysSystem: "始终：保持电脑唤醒",
+            alwaysDisplay: "始终：保持亮屏",
           },
           startAtLogin: {
             title: "开机自启",

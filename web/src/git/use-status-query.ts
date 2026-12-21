@@ -11,9 +11,14 @@ export const CHECKOUT_STATUS_STALE_TIME = 15_000;
 interface UseCheckoutStatusQueryOptions {
   serverId: string;
   cwd: string;
+  enabled?: boolean;
 }
 
-export function useCheckoutStatusQuery({ serverId, cwd }: UseCheckoutStatusQueryOptions) {
+export function useCheckoutStatusQuery({
+  serverId,
+  cwd,
+  enabled = true,
+}: UseCheckoutStatusQueryOptions) {
   const { t } = useTranslation();
   const connection = useHostRuntimeConnection(serverId);
   const isConnected = useHostRuntimeIsConnected(serverId);
@@ -26,7 +31,7 @@ export function useCheckoutStatusQuery({ serverId, cwd }: UseCheckoutStatusQuery
       }
       return await fetchCheckoutStatus({ connection, serverId, cwd });
     },
-    enabled: !!connection && isConnected && !!cwd,
+    enabled: enabled && !!connection && isConnected && !!cwd,
     staleTime: Infinity,
     // Freshness is push-driven (checkout_status_update applied globally); with
     // staleTime: Infinity, refetchOnMount only fires after an explicit invalidation
