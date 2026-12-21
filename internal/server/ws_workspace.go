@@ -453,7 +453,7 @@ func (s *Server) listNativeProviderSessions(ctx context.Context, provider, cwd s
 	case "claude-stream":
 		return providers.ListClaudeSessions(s.claudeHistoryDirectory(provider), cwd, limit)
 	case "codex-rpc":
-		return providers.ListCodexSessions(ctx, command, cwd, cfg.Env, limit, args...)
+		return providers.ListCodexSessions(ctx, cfg, limit)
 	case "opencode-http":
 		return providers.ListOpenCodeSessions(ctx, cfg, command, cwd, limit, args...)
 	case "msp":

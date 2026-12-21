@@ -46,11 +46,20 @@ func probeCodexSessionWithArgs(ctx context.Context, command string, commandArgs 
 	return s, nil
 }
 
-func ListCodexSessions(ctx context.Context, command, cwd string, env []string, limit int, commandArgs ...string) ([]sdk.ImportableSession, error) {
+func ListCodexSessions(ctx context.Context, cfg LaunchConfig, limit int) ([]sdk.ImportableSession, error) {
+	instance, err := resolveCodexInstance(cfg)
+	if err != nil {
+		return nil, err
+	}
+	spec, command, argv, err := ResolveProviderLaunch(cfg)
+	if err != nil {
+		return nil, err
+	}
+	cwd := cfg.Cwd
 	if limit <= 0 {
 		limit = 50
 	}
-	s, err := probeCodexSessionWithArgs(ctx, command, commandArgs, cwd, env)
+	s, err := probeCodexSessionWithArgs(ctx, command, argv[min(1, len(argv)):], cwd, cfg.Env)
 	if err != nil {
 		return nil, err
 	}
@@ -60,6 +69,9 @@ func ListCodexSessions(ctx context.Context, command, cwd string, env []string, l
 	cursor := ""
 	for len(entries) < limit && len(seen) < 500 {
 		params := map[string]any{"limit": 50, "sortKey": "updated_at"}
+		if instance != nil {
+			params["modelProviders"] = instance.keys()
+		}
 		if cwd != "" {
 			params["cwd"] = cwd
 		}
@@ -78,7 +90,7 @@ func ListCodexSessions(ctx context.Context, command, cwd string, env []string, l
 				continue
 			}
 			seen[id] = true
-			if isCodexSubagentThread(row) {
+			if isCodexSubagentThread(row) || !codexThreadOwned(instance, row) {
 				continue
 			}
 			rowCwd, _ := row["cwd"].(string)
@@ -94,7 +106,7 @@ func ListCodexSessions(ctx context.Context, command, cwd string, env []string, l
 			if preview != "" {
 				previewPtr = &preview
 			}
-			entries = append(entries, sdk.ImportableSession{Provider: "codex", ProviderLabel: "Codex", ProviderHandleID: id, Cwd: rowCwd, Title: title, FirstPromptPreview: previewPtr, LastPromptPreview: previewPtr, LastActivityAt: codexSessionTime(row)})
+			entries = append(entries, sdk.ImportableSession{Provider: cfg.Provider, ProviderLabel: spec.Label, ProviderHandleID: id, Cwd: rowCwd, Title: title, FirstPromptPreview: previewPtr, LastPromptPreview: previewPtr, LastActivityAt: codexSessionTime(row)})
 			if len(entries) >= limit {
 				break
 			}

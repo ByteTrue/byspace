@@ -91,10 +91,12 @@ not keys inside `providerOptions`.
 
 How each adapter consumes the options:
 
-- **Codex:** passed verbatim into the `config` object of `thread/start` / `thread/resume`, so Codex
+- **Codex:** passed into the `config` object of `thread/start` / `thread/resume`, so Codex
   reads its own native keys: `approval_policy`, `sandbox_mode`,
   `sandbox_workspace_write.{writable_roots,network_access,exclude_slash_tmp,exclude_tmpdir_env_var}`,
-  `web_search`, `features.multi_agent_v2`, and `features.network_proxy`. See the
+  `web_search`, `features.multi_agent_v2`, and `features.network_proxy`. Explicit
+  [derived endpoint identities](custom-providers.md#codex-with-a-custom-openai-compatible-endpoint)
+  and the daemon's MCP entries take precedence over those fields in native options. See the
   [Codex configuration reference](https://developers.openai.com/codex/config-reference).
 - **Claude:** mapped to launch flags and a merged `--settings` JSON. `allowedTools` →
   `--allowedTools`, `additionalDirectories` → `--add-dir`, and `disallowedTools` → `--disallowedTools`

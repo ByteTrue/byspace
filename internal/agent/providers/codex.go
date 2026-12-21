@@ -65,6 +65,7 @@ type CodexSession struct {
 	nextOutputSchema map[string]any
 	nextInputPrefix  []map[string]any
 	innerConfig      map[string]any
+	instance         *codexInstance
 	latestPlanText   string
 	goalsEnabled     bool
 	skills           map[string]codexSkill
@@ -115,6 +116,15 @@ func startCodexSessionWithArgs(cfg LaunchConfig, cmdOverride string, commandArgs
 	if _, _, err := ProviderSpecForLaunch(cfg.Provider, cfg.ProviderConfig); err != nil {
 		return nil, err
 	}
+	instance, err := resolveCodexInstance(cfg)
+	if err != nil {
+		return nil, err
+	}
+	inner := codexInnerConfig(cfg)
+	if instance != nil {
+		cfg.ModelProvider = instance.key
+		instance.apply(inner, instance.key)
+	}
 	bin := strings.TrimSpace(cmdOverride)
 	if bin == "" {
 		bin = "codex"
@@ -160,7 +170,8 @@ func startCodexSessionWithArgs(cfg LaunchConfig, cmdOverride string, commandArgs
 		featureValues:      cfg.FeatureValues,
 		providerOptions:    cfg.ProviderOptions,
 		systemPrompt:       cfg.SystemPrompt,
-		innerConfig:        codexInnerConfig(cfg),
+		innerConfig:        inner,
+		instance:           instance,
 		goalsEnabled:       goalsEnabled,
 		activeTextIdx:      -1,
 		activeThinkIdx:     -1,
@@ -195,8 +206,35 @@ func startCodexSessionWithArgs(cfg LaunchConfig, cmdOverride string, commandArgs
 	}
 	s.supportsUnadvertisedFlex = codexUnadvertisedFlexSupported(initialized)
 	if cfg.SessionHandle != "" {
-		if _, err := s.rpcCall(ctx, "thread/resume", codexThreadParams(cfg, map[string]any{"threadId": cfg.SessionHandle})); err != nil {
+		metadata, err := s.rpcCall(ctx, "thread/read", map[string]any{"threadId": cfg.SessionHandle, "includeTurns": false})
+		if err != nil {
+			return failStart(fmt.Errorf("codex thread identity: %w", err))
+		}
+		thread, _ := metadata["thread"].(map[string]any)
+		if !codexThreadOwned(instance, thread) {
+			return failStart(fmt.Errorf("codex thread belongs to a different provider instance"))
+		}
+		if instance != nil {
+			cfg.ModelProvider, _ = thread["modelProvider"].(string)
+			s.modelProvider = cfg.ModelProvider
+			instance.apply(inner, cfg.ModelProvider)
+		}
+		params := codexThreadParams(cfg, map[string]any{"threadId": cfg.SessionHandle})
+		if cfg.Model != "" {
+			params["model"] = cfg.Model
+		}
+		if len(inner) > 0 {
+			params["config"] = inner
+		}
+		if cfg.ModelProvider != "" {
+			params["modelProvider"] = cfg.ModelProvider
+		}
+		res, err := s.rpcCall(ctx, "thread/resume", params)
+		if err != nil {
 			return failStart(fmt.Errorf("codex thread/resume: %w", err))
+		}
+		if err := instance.verify(res, cfg.ModelProvider); err != nil {
+			return failStart(err)
 		}
 		s.threadID = cfg.SessionHandle
 	} else {
@@ -210,12 +248,15 @@ func startCodexSessionWithArgs(cfg LaunchConfig, cmdOverride string, commandArgs
 		// Codex takes its provider settings and MCP servers as an inner `config` object. Without it a
 		// user's sandbox_mode / approval_policy never reached the process, and the BySpace MCP bridge
 		// was never registered — so the 37 orchestration tools did not exist for a Codex agent.
-		if inner := codexInnerConfig(cfg); len(inner) > 0 {
+		if len(inner) > 0 {
 			startParams["config"] = inner
 		}
 		res, err := s.rpcCall(ctx, "thread/start", startParams)
 		if err != nil {
 			return failStart(fmt.Errorf("codex thread/start: %w", err))
+		}
+		if err := instance.verify(res, cfg.ModelProvider); err != nil {
+			return failStart(err)
 		}
 		th, _ := res["thread"].(map[string]any)
 		tid, _ := th["id"].(string)
@@ -1294,7 +1335,9 @@ func (s *CodexSession) GetState(_ context.Context) (*sdk.SessionState, error) {
 func (s *CodexSession) SetModel(_ context.Context, provider, modelID string) (*sdk.Model, error) {
 	s.mu.Lock()
 	s.model = modelID
-	s.modelProvider = provider
+	if s.instance == nil {
+		s.modelProvider = provider
+	}
 	if _, selected := s.featureValues["service_tier"]; selected {
 		values := make(map[string]any, len(s.featureValues))
 		for key, value := range s.featureValues {
@@ -1953,10 +1996,11 @@ func (s *CodexSession) RewindConversation(ctx context.Context, messageID string)
 	if targetTurn >= 0 && targetTurn < len(turns) {
 		targetTurnID = turns[targetTurn]
 	}
-	forkParams := map[string]any{
+	selectedProvider := s.modelProvider
+	forkParams := codexThreadParams(LaunchConfig{ModeID: s.modeID, ProviderOptions: s.providerOptions}, map[string]any{
 		"threadId": threadID, "cwd": s.cwd, "model": s.model,
 		"excludeTurns": true, "persistExtendedHistory": true,
-	}
+	})
 	if s.modelProvider != "" {
 		forkParams["modelProvider"] = s.modelProvider
 	}
@@ -1987,6 +2031,9 @@ func (s *CodexSession) RewindConversation(ctx context.Context, messageID string)
 		if err != nil {
 			return err
 		}
+		if err := s.instance.verify(response, selectedProvider); err != nil {
+			return err
+		}
 		forkedID := codexForkedThreadID(response)
 		if forkedID == "" {
 			return errors.New("codex fork response has no thread id")
@@ -1995,6 +2042,9 @@ func (s *CodexSession) RewindConversation(ctx context.Context, messageID string)
 		if err != nil {
 			return err
 		}
+	}
+	if err := s.instance.verify(response, selectedProvider); err != nil {
+		return err
 	}
 	forkedID := codexForkedThreadID(response)
 	if forkedID == "" {
