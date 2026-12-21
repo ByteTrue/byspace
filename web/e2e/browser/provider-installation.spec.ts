@@ -1,14 +1,20 @@
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { expect, test } from "../support/fixtures";
+import { checkedNodeFixtureCommand } from "../support/helpers/fixture-command";
 import { getServerId } from "../support/helpers/server-id";
 import { gotoAppShell } from "../support/helpers/app";
 
-const englishState = path.resolve("../.dev/provider-installation-fixture-en");
-const chineseState = path.resolve("../.dev/provider-installation-fixture-zh-CN");
-const inspectionState = path.resolve("../.dev/provider-installation-inspection");
-const disabledState = path.resolve("../.dev/provider-installation-disabled");
-const command = [process.execPath, path.resolve("e2e/fixtures/provider-installation.mjs")];
+const fixtureRoot = fileURLToPath(new URL("../../../.dev/", import.meta.url));
+const englishState = path.join(fixtureRoot, "provider-installation-fixture-en");
+const chineseState = path.join(fixtureRoot, "provider-installation-fixture-zh-CN");
+const inspectionState = path.join(fixtureRoot, "provider-installation-inspection");
+const disabledState = path.join(fixtureRoot, "provider-installation-disabled");
+const command = checkedNodeFixtureCommand(
+  process.execPath,
+  fileURLToPath(new URL("../fixtures/provider-installation.mjs", import.meta.url)),
+);
 test.use({
   e2eDaemonConfig: {
     version: 1,
