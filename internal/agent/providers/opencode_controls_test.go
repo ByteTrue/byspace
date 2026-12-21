@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-// HTTP shapes match @opencode/client@2.0.10, pinned by Paseo a657c855.
+// HTTP shapes match @opencode/client@2.0.10, pinned at a657c855.
 // This peer never starts a provider process.
 type openCodeControlsPeer struct {
 	mu         sync.Mutex
