@@ -124,3 +124,19 @@ func TestProviderCatalogCacheDoesNotWriteAfterServerClose(t *testing.T) {
 		t.Fatalf("late catalog write created %s after Close", providerCatalogCachePath(homeDir))
 	}
 }
+
+func TestProviderCatalogCacheTracksConfiguredBinaryIdentity(t *testing.T) {
+	dir := t.TempDir()
+	command := filepath.Join(dir, "provider")
+	if err := os.WriteFile(command, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfg := map[string]any{"providers": map[string]any{"derived": map[string]any{"extends": "acp", "command": []any{command}}}}
+	first := providerCatalogConfigHash(cfg)
+	if err := os.WriteFile(command, []byte("#!/bin/sh\n# new runtime\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if second := providerCatalogConfigHash(cfg); second == first {
+		t.Fatal("cache identity ignored a changed provider binary")
+	}
+}

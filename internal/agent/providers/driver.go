@@ -397,7 +397,7 @@ func BuildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 		runtimeModels := spec.Models
 		runtimeModes := spec.Modes
 		if spec.Protocol == "pi-rpc" && discoverCatalog != nil {
-			if discovered := discoverCatalog("pi"); len(discovered.Models) > 0 {
+			if discovered := discoverCatalog(id); len(discovered.Models) > 0 {
 				runtimeModels = discovered.Models
 			}
 		}
@@ -609,7 +609,7 @@ func resolveProviderLaunch(cfg LaunchConfig) (ProviderSpec, string, []string) {
 // PiCatalogLaunch uses the same interpreter, script and flags as a normal Pi session.
 func PiCatalogLaunch(cfg LaunchConfig) pi.LaunchOptions {
 	_, command, argv := resolveProviderLaunch(cfg)
-	return pi.LaunchOptions{Command: command, Args: argv[min(1, len(argv)):], Cwd: cfg.Cwd}
+	return pi.LaunchOptions{Command: command, Args: argv[min(1, len(argv)):], Cwd: cfg.Cwd, Env: cfg.Env}
 }
 
 func MuseProviderSpec() ProviderSpec {
