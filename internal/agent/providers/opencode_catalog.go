@@ -47,6 +47,7 @@ func ProbeOpenCodeCatalog(ctx context.Context, homeDir, command string, commandA
 	if strings.HasPrefix(command, "http://") || strings.HasPrefix(command, "https://") {
 		serverURL = command
 	}
+	external := serverURL != ""
 	password := openCodeCatalogEnv(env, "OPENCODE_SERVER_PASSWORD")
 	version := 0
 	if serverURL == "" {
@@ -59,6 +60,11 @@ func ProbeOpenCodeCatalog(ctx context.Context, homeDir, command string, commandA
 	}
 	catalog, err := readOpenCodeCatalog(ctx, newOpenCodeHTTPClient(password), strings.TrimRight(serverURL, "/"), cwd, version)
 	if err != nil {
+		// An external server is the selected provider, not a hint to query an
+		// unrelated local installation when that server is unavailable.
+		if external {
+			return ProviderCatalog{ModelsProvided: true, ModesProvided: true, Error: fmt.Sprintf("OpenCode external server catalog unavailable: %v", err)}
+		}
 		return degradedOpenCodeCatalog(ctx, command, commandArgs, cwd, env, err)
 	}
 	return catalog

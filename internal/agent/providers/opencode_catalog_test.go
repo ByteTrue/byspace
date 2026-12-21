@@ -6,8 +6,37 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
+	"sync/atomic"
 	"testing"
 )
+
+func TestOpenCodeExternalURLCatalogFailureDoesNotFallBackToCLI(t *testing.T) {
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		switch r.URL.Path {
+		case "/api/model":
+			http.NotFound(w, r)
+		case "/provider":
+			if r.Method != http.MethodGet || r.URL.Query().Get("directory") != "/fixture" {
+				t.Errorf("v1 request = %s %s", r.Method, r.URL)
+			}
+			http.Error(w, "controlled v1 failure", http.StatusServiceUnavailable)
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL)
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	catalog := ProbeOpenCodeCatalog(t.Context(), t.TempDir(), server.URL, nil, "/fixture", []string{"OPENCODE_SERVER_URL=", "OPENCODE_SERVER_PASSWORD="})
+	if !strings.Contains(catalog.Error, "controlled v1 failure") || strings.Contains(catalog.Error, "CLI-only") || !catalog.ModelsProvided || !catalog.ModesProvided || len(catalog.Models) != 0 || len(catalog.Modes) != 0 {
+		t.Fatalf("external URL failure = %+v", catalog)
+	}
+	if got := requests.Load(); got != 2 {
+		t.Fatalf("external catalog requests = %d, want protocol detection and v1 catalog only", got)
+	}
+}
 
 func TestOpenCodeV2CatalogUsesNativeWorkspaceQuery(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

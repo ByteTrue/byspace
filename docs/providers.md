@@ -203,8 +203,10 @@ notifications; the extension's `notifyType` maps to the timeline level and an un
 
 OpenCode has no reliable static catalog. Discovery uses the configured server's model and agent
 catalogs for both v1 and v2; only connected providers (and configured v1 API providers) contribute
-models. If server discovery fails, `opencode models` is an explicitly degraded ID-only listing: it
-cannot supply native labels, variants or modes. No hardcoded model or mode fills that gap.
+models. If a locally managed server's discovery fails, `opencode models` is an explicitly degraded
+ID-only listing: it cannot supply native labels, variants or modes. An external server selected by
+`OPENCODE_SERVER_URL` or a URL command never falls back to a local CLI: its models may belong to a
+different installation or account. No hardcoded model or mode fills that gap.
 
 Variants belong to one model. Selecting Default omits the native variant, and changing models retains
 an effort only when the target advertises it. An unavailable explicit variant fails instead of being
