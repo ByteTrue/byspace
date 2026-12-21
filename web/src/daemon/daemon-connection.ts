@@ -4570,6 +4570,40 @@ export class DaemonConnection {
   // Provider Models / Commands
   // ============================================================================
 
+  async inspectProviderInstallation(provider: string, refresh = false) {
+    return this.sendNamespacedCorrelatedSessionRequest<"provider.installation.inspect.response">({
+      message: { type: "provider.installation.inspect.request", provider, refresh },
+    });
+  }
+
+  async checkProviderInstallation(provider: string, refresh = false) {
+    return this.sendNamespacedCorrelatedSessionRequest<"provider.installation.check.response">({
+      message: { type: "provider.installation.check.request", provider, refresh },
+    });
+  }
+
+  async updateProviderInstallation(provider: string) {
+    return this.sendNamespacedCorrelatedSessionRequest<"provider.installation.update.response">({
+      message: { type: "provider.installation.update.request", provider },
+    });
+  }
+
+  async getProviderInstallationUpdate(provider: string) {
+    return this.sendNamespacedCorrelatedSessionRequest<"provider.installation.get_update.response">(
+      {
+        message: { type: "provider.installation.get_update.request", provider },
+      },
+    );
+  }
+
+  async cancelProviderInstallationUpdate(provider: string, operationId: string) {
+    return this.sendNamespacedCorrelatedSessionRequest<"provider.installation.cancel_update.response">(
+      {
+        message: { type: "provider.installation.cancel_update.request", provider, operationId },
+      },
+    );
+  }
+
   async listProviderAccountUsage(requestId?: string): Promise<ProviderUsageListPayload> {
     return this.sendNamespacedCorrelatedSessionRequest({
       requestId,

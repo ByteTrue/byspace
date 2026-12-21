@@ -1,4 +1,16 @@
 import { z } from "zod";
+import {
+  ProviderInstallationInspectRequestSchema,
+  ProviderInstallationCheckRequestSchema,
+  ProviderInstallationUpdateRequestSchema,
+  ProviderInstallationGetUpdateRequestSchema,
+  ProviderInstallationCancelUpdateRequestSchema,
+  ProviderInstallationInspectResponseSchema,
+  ProviderInstallationCheckResponseSchema,
+  ProviderInstallationUpdateResponseSchema,
+  ProviderInstallationGetUpdateResponseSchema,
+  ProviderInstallationCancelUpdateResponseSchema,
+} from "./provider-installation.js";
 import { TerminalActivitySchema } from "./terminal-activity.js";
 import { AGENT_LIFECYCLE_STATUSES } from "./agent-lifecycle.js";
 import { MAX_EXPLICIT_AGENT_TITLE_CHARS } from "./agent-title-limits.js";
@@ -3224,6 +3236,11 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   RefreshProvidersSnapshotRequestMessageSchema,
   ProviderDiagnosticRequestMessageSchema,
   ProviderUsageListRequestMessageSchema,
+  ProviderInstallationInspectRequestSchema,
+  ProviderInstallationCheckRequestSchema,
+  ProviderInstallationUpdateRequestSchema,
+  ProviderInstallationGetUpdateRequestSchema,
+  ProviderInstallationCancelUpdateRequestSchema,
   ResumeAgentRequestMessageSchema,
   ImportAgentRequestMessageSchema,
   RefreshAgentRequestMessageSchema,
@@ -6288,6 +6305,11 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   RefreshProvidersSnapshotResponseMessageSchema,
   ProviderDiagnosticResponseMessageSchema,
   ProviderUsageListResponseMessageSchema,
+  ProviderInstallationInspectResponseSchema,
+  ProviderInstallationCheckResponseSchema,
+  ProviderInstallationUpdateResponseSchema,
+  ProviderInstallationGetUpdateResponseSchema,
+  ProviderInstallationCancelUpdateResponseSchema,
   ListCommandsResponseSchema,
   ListTerminalsResponseSchema,
   TerminalsChangedSchema,
