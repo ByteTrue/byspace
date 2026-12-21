@@ -9,7 +9,7 @@ import {
   type FormPreferences,
   type ProviderPreferences,
 } from "@/hooks/use-form-preferences";
-import { findModelByReference } from "./model-catalog";
+import { findModelByReference, resolveLegacyAntigravitySelection } from "./model-catalog";
 
 export interface FormInitialValues {
   provider?: AgentProvider;
@@ -546,8 +546,13 @@ function completeResolution(
 }
 
 function applyProfile(state: AgentFormReducerState, action: ApplyProfileAction) {
-  const preferredModelId = action.modelId || action.providerPrefs?.model || "";
-  const normalizedModelId = resolveCanonicalModelId(action.providerModels, preferredModelId);
+  const preferred = resolveLegacyAntigravitySelection({
+    provider: action.provider,
+    models: action.providerModels,
+    modelId: action.modelId || action.providerPrefs?.model || "",
+    thinkingOptionId: action.thinkingOptionId,
+  });
+  const normalizedModelId = resolveCanonicalModelId(action.providerModels, preferred.modelId);
   const nextModelId = normalizedModelId || resolveDefaultModelId(action.providerModels);
   const availableModeIds = new Set(action.providerDef?.modes.map((mode) => mode.id) ?? []);
   const preferredModeId = action.modeId || action.providerPrefs?.mode || "";
@@ -559,7 +564,7 @@ function applyProfile(state: AgentFormReducerState, action: ApplyProfileAction) 
     nextModeId = defaultModeId;
   }
   const nextThinkingOptionId =
-    action.thinkingOptionId ||
+    preferred.thinkingOptionId ||
     pickNextThinkingOptionForProvider({
       providerModels: action.providerModels,
       providerPrefs: action.providerPrefs,

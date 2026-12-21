@@ -13,7 +13,10 @@ import {
 } from "@/protocol/messages";
 import { formatAgentModeLabel, formatThinkingOptionLabel } from "@/agent-controls/labels";
 import { applyFeatureValues, pruneFeatureValues } from "@/agent-profiles/feature-preferences";
-import { filterSelectableModels } from "@/provider-selection/model-catalog";
+import {
+  filterSelectableModels,
+  resolveLegacyAntigravitySelection,
+} from "@/provider-selection/model-catalog";
 import { formatShortModelLabel } from "./profile-summary";
 
 export interface AgentProfileValue {
@@ -431,10 +434,17 @@ function seedSelections(
     modes: readonly AgentMode[];
   },
 ): AgentProfileFormState {
-  const modelId = next.modelId || defaultModelId(input.models);
+  const selection = resolveLegacyAntigravitySelection({
+    provider: next.provider,
+    models: input.models,
+    modelId: next.modelId,
+    thinkingOptionId: next.thinkingOptionId,
+  });
+  const modelId = selection.modelId || defaultModelId(input.models);
   const modeId = next.modeId || defaultModeId(input.entry, input.modes);
   const thinkingOptionId =
-    next.thinkingOptionId || defaultThinkingOptionId(resolveEffectiveModel(input.models, modelId));
+    selection.thinkingOptionId ||
+    defaultThinkingOptionId(resolveEffectiveModel(input.models, modelId));
   if (
     modelId === next.modelId &&
     modeId === next.modeId &&
