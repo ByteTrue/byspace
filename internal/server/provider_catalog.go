@@ -18,11 +18,12 @@ import (
 // whether it is available, and a cold pi probe spawns the CLI. Node keeps the same state in its
 // snapshot manager and answers reads from it.
 type providerCatalog struct {
-	entries     []map[string]any
-	hash        string
-	fetchedAt   map[string]string
-	generatedAt string
-	compact     map[string]any
+	entries          []map[string]any
+	hash             string
+	fetchedAt        map[string]string
+	generatedAt      string
+	compact          map[string]any
+	gooseFingerprint string
 }
 
 // providerCatalogKey normalizes the scope a catalog belongs to.
@@ -47,10 +48,14 @@ func providerCatalogKey(cwd string) string {
 // A nil discover func means "spec metadata only": runtime discovery probes do not run,
 // which is what a request can afford while the probing build is still in flight.
 func (s *Server) buildCatalog(cfg map[string]any, discover func(providerID string) providers.ProviderCatalog) *providerCatalog {
+	var catalog *providerCatalog
 	if discover == nil {
-		return catalogFromEntries(providers.BuildSnapshotMetadata(s.piCommand, providersFromConfig(cfg)))
+		catalog = catalogFromEntries(providers.BuildSnapshotMetadata(s.piCommand, providersFromConfig(cfg)))
+	} else {
+		catalog = catalogFromEntries(providers.BuildSnapshotEntries(discover, s.piCommand, providersFromConfig(cfg)))
 	}
-	return catalogFromEntries(providers.BuildSnapshotEntries(discover, s.piCommand, providersFromConfig(cfg)))
+	catalog.gooseFingerprint = gooseCatalogFingerprint(providersFromConfig(cfg))
+	return catalog
 }
 
 func catalogFromEntries(entries []map[string]any) *providerCatalog {
@@ -191,6 +196,7 @@ func (s *Server) resolveAgentModel(rec store.AgentRecord, model string) (string,
 
 func (s *Server) cachedProviderCatalog(cwd string) *providerCatalog {
 	s.loadProviderCatalogCache()
+	s.invalidateChangedGooseCatalogs()
 	s.providerCatalogMu.Lock()
 	defer s.providerCatalogMu.Unlock()
 	return s.providerCatalogs[providerCatalogKey(cwd)]
@@ -198,6 +204,7 @@ func (s *Server) cachedProviderCatalog(cwd string) *providerCatalog {
 
 // providerModelsFromCatalog returns the newest cached model metadata for a provider.
 func (s *Server) providerModelsFromCatalog(providerID, cwd string) []sdk.CatalogModel {
+	s.invalidateChangedGooseCatalogs()
 	s.providerCatalogMu.Lock()
 	defer s.providerCatalogMu.Unlock()
 	var selected []sdk.CatalogModel
@@ -234,6 +241,7 @@ func (s *Server) providerModelsFromCatalog(providerID, cwd string) []sdk.Catalog
 }
 
 func (s *Server) providerModesFromCatalog(providerID, cwd string) []providers.ModeDefinition {
+	s.invalidateChangedGooseCatalogs()
 	s.providerCatalogMu.Lock()
 	defer s.providerCatalogMu.Unlock()
 	var selected []providers.ModeDefinition
@@ -383,6 +391,7 @@ func (s *Server) buildAndCommitProviderCatalogTicket(ctx context.Context, cfg ma
 	if stopped {
 		return s.cachedProviderCatalog(cwd), false
 	}
+	gooseFingerprint := gooseCatalogFingerprint(providersFromConfig(cfg))
 	catalog := s.probeProviderCatalog(ctx, cfg, cwd, only[0], ticket, reason)
 	if catalog == nil {
 		return s.cachedProviderCatalog(cwd), false
@@ -405,6 +414,7 @@ func (s *Server) buildAndCommitProviderCatalogTicket(ctx context.Context, cfg ma
 	} else if prior != nil {
 		catalog = preserveFailedProviderCatalogEntries(prior, catalog)
 	}
+	catalog.gooseFingerprint = gooseFingerprint
 	return catalog, s.commitProviderCatalogLocked(key, ticket, catalog, len(only) > 0)
 }
 
@@ -506,6 +516,11 @@ func (s *Server) beginProviderCatalogBuild() uint64 {
 // commitProviderCatalog caches the catalog a build produced if the build is still the newest for
 // its scope and started after the last providers edit.
 func (s *Server) commitProviderCatalog(cwd string, ticket uint64, catalog *providerCatalog) bool {
+	fingerprint := gooseCatalogFingerprint(providersFromConfig(s.store.LoadDaemonConfig()))
+	if catalog.gooseFingerprint != "" && catalog.gooseFingerprint != fingerprint {
+		return false
+	}
+	catalog.gooseFingerprint = fingerprint
 	key := providerCatalogKey(cwd)
 	s.providerCatalogMu.Lock()
 	defer s.providerCatalogMu.Unlock()
