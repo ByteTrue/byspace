@@ -3115,6 +3115,9 @@ export const en = {
         terminalSectionTitle: "Terminal",
         troubleshootingSectionTitle: "Troubleshooting",
         diagnosticHint: "Inspect how BySpace detects and launches {{name}} on this host",
+        accountUsage: "Account usage",
+        accountTier: "Tier",
+        accountUnavailable: "Unavailable",
       },
       catalog: {
         search: "Search providers",

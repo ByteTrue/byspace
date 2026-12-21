@@ -253,6 +253,8 @@ type Server struct {
 	startAtLoginApplier func(enabled bool) error
 	piCommand           string
 	piSessionDir        string
+	accountUsageMu sync.Mutex
+	accountUsageLastSuccessful map[string]providers.AccountUsage
 
 	mu                sync.Mutex
 	agents            map[string]*managedPi
@@ -592,6 +594,7 @@ func New(opts Options) (*Server, error) {
 		diffEngine:                gitdiff.New(),
 		skillsQueue:               newSerialQueue(),
 		startProviderSession:      providers.StartProviderSession,
+		accountUsageLastSuccessful: make(map[string]providers.AccountUsage),
 	}
 	srv.update = NewUpdateCore(ver, srv.updateExecutablePath)
 	// BYSPACE_HOSTNAMES / BYSPACE_ALLOWED_HOSTS accept a comma-separated allow-list, and
@@ -2012,6 +2015,13 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 
 	case "agent_permission_response":
 		s.handleAgentPermissionResponse(ctx, sink, raw)
+
+	case "provider.usage.list.request":
+		_ = sendSessionMsg(ctx, sink, "provider.usage.list.response", map[string]any{
+			"requestId": base.RequestID,
+			"fetchedAt": time.Now().UTC().Format(time.RFC3339Nano),
+			"providers": s.listProviderAccountUsage(ctx),
+		})
 
 	case "provider.acp.get_onboarding_prompt.request":
 		s.handleACPOnboardingPrompt(ctx, sink, base.RequestID)
