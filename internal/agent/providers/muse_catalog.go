@@ -50,7 +50,7 @@ func ProbeMuseCatalog(ctx context.Context, cfg LaunchConfig) ProviderCatalog {
 		return ProviderCatalog{Error: err.Error()}
 	}
 	args = append(args, "serve")
-	conn, err := msp.Start(command, args, cfg.Cwd, cfg.Env)
+	conn, err := msp.Start(msp.LaunchOptions{Command: command, Args: args, Cwd: cfg.Cwd, Env: cfg.Env})
 	if err != nil {
 		return ProviderCatalog{Error: err.Error()}
 	}

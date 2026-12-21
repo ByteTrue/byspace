@@ -15,6 +15,9 @@ Four providers are built in, each with a native adapter under `internal/agent/pr
 | `opencode` | `opencode-http` | `opencode.go`        | `opencode serve`                          |
 | `pi`       | `pi-rpc`        | `internal/agent/pi/` | `pi --mode rpc --approve`                 |
 
+Oh My Pi (`omp`) and Muse Code (`muse`) are opt-in native provider choices, not defaults. OMP uses
+native JSONL RPC; Muse uses native MSP.
+
 Every other agent — GitHub Copilot, Cursor, Kimi, Kiro, Trae, and any ACP-compatible binary — connects
 through the generic ACP host (`acp.go`), not a built-in adapter. There are two ways in:
 
@@ -41,18 +44,21 @@ Each provider has its own channel for the settings the app exposes, and a channe
 fails silently: the record changes, the UI shows the new value, and the provider keeps its default.
 This table is the inventory. When adding a provider, fill a row; when adding a setting, fill a column.
 
-|          | Model                             | Mode                                          | Thinking                   | System prompt                                                                                | Output schema               | Fast                       |
-| -------- | --------------------------------- | --------------------------------------------- | -------------------------- | -------------------------------------------------------------------------------------------- | --------------------------- | -------------------------- |
-| Claude   | `--model`                         | `--permission-mode`                           | `--effort` (low..max only) | `--append-system-prompt`                                                                     | refused                     | `--settings` fastMode      |
-| Codex    | `thread/start` + `turn/start`     | `turn/start` `approvalPolicy`/`sandboxPolicy` | `turn/start` `effort`      | `collaborationMode` settings; `turn/start` `developerInstructions` when no mode is available | `turn/start` `outputSchema` | `turn/start` `serviceTier` |
-| Pi       | `--model`                         | — (no mode list)                              | `--thinking`               | generated extension                                                                          | refused                     | —                          |
-| OpenCode | message `model`                   | message `agent`                               | message `variant`          | not sent                                                                                     | message `format`            | —                          |
-| ACP      | `session/set_config_option` model | `session/set_config_option` mode              | `thought_level`            | not sent                                                                                     | refused                     | —                          |
+|          | Model                             | Mode                                          | Thinking                    | System prompt                                                                                | Output schema               | Fast                       |
+| -------- | --------------------------------- | --------------------------------------------- | --------------------------- | -------------------------------------------------------------------------------------------- | --------------------------- | -------------------------- |
+| Claude   | `--model`                         | `--permission-mode`                           | `--effort` (low..max only)  | `--append-system-prompt`                                                                     | refused                     | `--settings` fastMode      |
+| Codex    | `thread/start` + `turn/start`     | `turn/start` `approvalPolicy`/`sandboxPolicy` | `turn/start` `effort`       | `collaborationMode` settings; `turn/start` `developerInstructions` when no mode is available | `turn/start` `outputSchema` | `turn/start` `serviceTier` |
+| Pi       | `--model`                         | — (no mode list)                              | `--thinking`                | generated extension                                                                          | refused                     | —                          |
+| OMP      | native `set_model`                | launch approval flags                         | native `set_thinking_level` | `--append-system-prompt`                                                                     | refused                     | native `set_fast_mode`     |
+| Muse     | MSP `session/setModel`            | MSP approval mode                             | `reasoningEffort`           | turn input                                                                                   | refused                     | none                       |
+| OpenCode | message `model`                   | message `agent`                               | message `variant`           | not sent                                                                                     | message `format`            | —                          |
+| ACP      | `session/set_config_option` model | `session/set_config_option` mode              | `thought_level`             | not sent                                                                                     | refused                     | —                          |
 
 Usage: every provider reports token accounting, which feeds the composer's context ring. Claude's
 "used" is the whole prompt (fresh input plus both cache buckets), OpenCode's is the sum of every bucket
 in the step, Codex reports the last request directly, and ACP returns it once per turn on the prompt
-result.
+result. Account quota usage is available for configured OMP and Muse through OMP's `usage --json`
+command and Muse's MSP `usage/read` request.
 
 A per-agent `env` is handed to the provider process (Claude, Pi, Codex, ACP). OpenCode cannot take one:
 it drives a shared `opencode serve`, so the environment is the daemon's own — and that is also the one

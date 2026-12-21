@@ -7,11 +7,11 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"os/exec"
 	"strings"
 	"sync"
 
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
+	"github.com/ByteTrue/byspace/internal/proc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -38,7 +38,7 @@ func connectOMPHostTools(ctx context.Context, servers map[string]sdk.MCPServerCo
 				bridge.close()
 				return nil, nil, fmt.Errorf("OMP MCP server %q has no command", name)
 			}
-			command := exec.Command(config.Command, config.Args...)
+			command := proc.Command(config.Command, config.Args...)
 			command.Dir = cwd
 			command.Env = mergeEnvironment(env, config.Env)
 			transport = &mcp.CommandTransport{Command: command}

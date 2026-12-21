@@ -11,10 +11,7 @@ import (
 )
 
 func accountUsageError(provider string, err error, previous providers.AccountUsage) providers.AccountUsage {
-	label := map[string]string{"omp": "Oh My Pi", "muse": "Muse Code"}[provider]
-	if label == "" {
-		label = provider
-	}
+	label := usageDisplayName(provider)
 	message := err.Error()
 	result := providers.AccountUsage{Provider: provider, DisplayName: label, Status: "error", PlanLabel: nil, Windows: []providers.AccountUsageWindow{}, Error: &message}
 	if previous.Provider != "" {
@@ -25,10 +22,7 @@ func accountUsageError(provider string, err error, previous providers.AccountUsa
 }
 
 func accountUsageUnavailable(provider string, err error) providers.AccountUsage {
-	label := map[string]string{"omp": "Oh My Pi", "muse": "Muse Code"}[provider]
-	if label == "" {
-		label = provider
-	}
+	label := usageDisplayName(provider)
 	message := err.Error()
 	return providers.AccountUsage{Provider: provider, DisplayName: label, Status: "unavailable", PlanLabel: nil, Windows: []providers.AccountUsageWindow{}, Error: &message}
 }

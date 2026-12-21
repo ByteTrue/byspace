@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ByteTrue/byspace/internal/agent/msp"
+	"github.com/ByteTrue/byspace/internal/proc"
 )
 
 // AccountUsageWindow is provider quota usage. It is deliberately separate from sdk.AgentUsage,
@@ -131,7 +132,7 @@ func fetchOMPAccountUsage(ctx context.Context, cfg LaunchConfig) (AccountUsage, 
 	if command == "" {
 		return AccountUsage{}, errors.New("OMP command is unavailable")
 	}
-	cmd := exec.CommandContext(ctx, command, args...)
+	cmd := proc.CommandContext(ctx, command, args...)
 	cmd.Dir = cfg.Cwd
 	if cfg.Env != nil {
 		cmd.Env = cfg.Env
@@ -156,7 +157,7 @@ func fetchMuseAccountUsage(ctx context.Context, cfg LaunchConfig) (AccountUsage,
 	if len(argv) > 1 {
 		museArgs = append(museArgs, argv[1:]...)
 	}
-	conn, err := msp.Start(command, append(museArgs, "serve"), cfg.Cwd, cfg.Env)
+	conn, err := msp.Start(msp.LaunchOptions{Command: command, Args: append(museArgs, "serve"), Cwd: cfg.Cwd, Env: cfg.Env})
 	if err != nil {
 		return AccountUsage{}, err
 	}

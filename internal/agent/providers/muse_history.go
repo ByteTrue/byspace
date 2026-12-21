@@ -20,7 +20,7 @@ func ListMuseSessions(ctx context.Context, cfg LaunchConfig, command string, arg
 	if err != nil {
 		return nil, err
 	}
-	conn, err := msp.Start(command, append(launchArgs, "serve"), cfg.Cwd, cfg.Env)
+	conn, err := msp.Start(msp.LaunchOptions{Command: command, Args: append(launchArgs, "serve"), Cwd: cfg.Cwd, Env: cfg.Env})
 	if err != nil {
 		return nil, err
 	}
