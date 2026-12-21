@@ -108,7 +108,7 @@ func (s *Server) handleSetAgentModel(ctx context.Context, sink frameSink, raw js
 		}
 	}
 
-	if applyErr != nil && mp.recordSnapshot().Provider == "muse" {
+	if applyErr != nil && (mp.recordSnapshot().Provider == "muse" || mp.recordSnapshot().Provider == "goose") {
 		_ = sendSessionMsg(ctx, sink, "set_agent_model_response", map[string]any{"requestId": req.RequestID, "agentId": req.AgentID, "accepted": false, "error": applyErr.Error()})
 		return
 	}
@@ -358,7 +358,7 @@ func (s *Server) handleAgentConfigApply(ctx context.Context, sink frameSink, raw
 		}
 	}
 
-	if applyErr != nil && mp.recordSnapshot().Provider == "muse" {
+	if applyErr != nil && (mp.recordSnapshot().Provider == "muse" || mp.recordSnapshot().Provider == "goose") {
 		_ = sendSessionMsg(ctx, sink, "agent.config.apply.response", map[string]any{"requestId": req.RequestID, "agentId": req.AgentID, "accepted": false, "error": applyErr.Error()})
 		return
 	}

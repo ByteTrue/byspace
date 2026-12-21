@@ -48,8 +48,9 @@ type ACPSession struct {
 	cmd      *exec.Cmd
 	stdin    io.WriteCloser
 
-	writeMu sync.Mutex
-	nextID  atomic.Int64
+	writeMu          sync.Mutex
+	gooseSelectionMu sync.Mutex
+	nextID           atomic.Int64
 
 	// acpTerminals holds the commands the agent asked the client to run (reverse terminal).
 	acpTerminals   map[string]*acpTerminal
@@ -1165,10 +1166,10 @@ func (s *ACPSession) applyNegotiatedConfigOptionsLocked(options []any) []map[str
 	var events []map[string]any
 	model := acpOption(options, "model").current
 	// Some native agents acknowledge set_model via config_option_update.
-	if model != "" && (len(s.nativeModels) == 0 || slices.ContainsFunc(s.nativeModels, func(m sdk.Model) bool { return m.ID == model })) {
+	if model != "" && (s.provider == "goose" || len(s.nativeModels) == 0 || slices.ContainsFunc(s.nativeModels, func(m sdk.Model) bool { return m.ID == model })) {
 		s.model = model
 		s.recordNegotiatedSelectionLocked("model", model)
-		events = append(events, map[string]any{"type": "model_changed", "provider": s.provider, "modelId": model})
+		events = append(events, map[string]any{"type": "model_changed", "provider": s.provider, "modelId": s.gooseModelIDLocked(model)})
 	}
 	if mode := acpOption(options, "mode").current; mode != "" && len(s.nativeModes) == 0 {
 		s.modeID = mode
@@ -1615,7 +1616,8 @@ func (s *ACPSession) GetState(_ context.Context) (*sdk.SessionState, error) {
 		IsStreaming:   s.status == "running",
 	}
 	if s.model != "" {
-		state.Model = &sdk.Model{Provider: s.provider, ID: s.model, Name: s.model}
+		model := s.gooseModelIDLocked(s.model)
+		state.Model = &sdk.Model{Provider: s.provider, ID: model, Name: model}
 	}
 	return state, nil
 }
@@ -1658,12 +1660,23 @@ func (s *ACPSession) setConfigOptionValue(ctx context.Context, category, value s
 }
 
 func (s *ACPSession) SetModel(ctx context.Context, provider, modelID string) (*sdk.Model, error) {
-	if err := s.setSelection(ctx, "model", modelID); err != nil {
-		return nil, err
+	handled := false
+	if s.provider == "goose" {
+		var err error
+		handled, err = s.setGooseModel(ctx, modelID)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if !handled {
+		if err := s.setSelection(ctx, "model", modelID); err != nil {
+			return nil, err
+		}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return &sdk.Model{Provider: provider, ID: s.model, Name: s.model}, nil
+	model := s.gooseModelIDLocked(s.model)
+	return &sdk.Model{Provider: provider, ID: model, Name: model}, nil
 }
 
 func (s *ACPSession) SetMode(ctx context.Context, modeID string) error {

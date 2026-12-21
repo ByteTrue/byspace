@@ -37,6 +37,25 @@ describe("buildAcpProviderConfigPatch", () => {
     });
   });
 
+  it("offers Goose as an opt-in ACP preset without changing defaults", () => {
+    expect(findProvider("goose")).toMatchObject({
+      id: "goose",
+      title: "goose",
+      command: ["goose", "acp"],
+    });
+    expect(buildAcpProviderConfigPatch(findProvider("goose"))).toEqual({
+      providers: {
+        goose: {
+          extends: "acp",
+          label: "goose",
+          description: expect.any(String),
+          command: ["goose", "acp"],
+          env: {},
+        },
+      },
+    });
+  });
+
   it("preserves pinned env and params", () => {
     expect(buildAcpProviderConfigPatch(findProvider("auggie")).providers?.auggie?.env).toEqual({
       AUGMENT_DISABLE_AUTO_UPDATE: "1",

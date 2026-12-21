@@ -58,7 +58,7 @@ func providerCatalogConfigHash(cfg map[string]any, piCommandOverride string) str
 		command := providerCatalogRuntimeCommand(id, spec, argv, piCommandOverride)
 		runtimeIdentity[id] = providerBinaryIdentity(command)
 	}
-	encoded, _ := json.Marshal([]any{entries, pickers, runtimeIdentity})
+	encoded, _ := json.Marshal([]any{entries, pickers, runtimeIdentity, gooseCatalogFingerprint(entries)})
 	sum := sha256.Sum256(encoded)
 	return hex.EncodeToString(sum[:])
 }
@@ -118,6 +118,7 @@ func (s *Server) loadProviderCatalogCache() {
 		return
 	}
 
+	gooseFingerprint := gooseCatalogFingerprint(providersFromConfig(s.store.LoadDaemonConfig()))
 	s.providerCatalogMu.Lock()
 	defer s.providerCatalogMu.Unlock()
 	if floor != s.providerCatalogFloor {
@@ -132,7 +133,7 @@ func (s *Server) loadProviderCatalogCache() {
 		}
 		s.providerCatalogs[key] = &providerCatalog{
 			entries: entry.Entries, hash: entry.Hash, fetchedAt: entry.FetchedAt,
-			generatedAt: entry.GeneratedAt, compact: entry.Compact,
+			generatedAt: entry.GeneratedAt, compact: entry.Compact, gooseFingerprint: gooseFingerprint,
 		}
 		if s.providerCatalogDiscovered == nil {
 			s.providerCatalogDiscovered = make(map[string]bool)
