@@ -424,15 +424,11 @@ type Server struct {
 	// names (Node's ProjectIconReader). Its own map, not s.mu: descriptors are built under s.mu.
 	projectIcons sync.Map
 	// setupRuns guards against two concurrent setup runs for one workspace.
-	setupRunsMu sync.Mutex
-	setupRuns   map[string]*workspaceSetupRun
-	// deleteOwnedWorktree and waitWorktreeCleanup are focused-test overrides.
+	setupRunsMu                     sync.Mutex
+	setupRuns                       map[string]*workspaceSetupRun
 	deleteOwnedWorktree             func(context.Context, string, string, func() error) error
-	waitWorktreeCleanup             func(context.Context, time.Duration) error
 	beforeWorktreeWorkspaceRegister func(string)
 	worktreeLifecycleLocks          sync.Map
-	worktreeCleanupMu               sync.Mutex
-	worktreeCleanups                map[string]*worktreeCleanup
 	// controlRequests receives a client's restart/stop ask. The process owner listens: the
 	// executable that started the daemon. A server cannot restart itself.
 	controlRequests chan ControlRequest

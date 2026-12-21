@@ -388,13 +388,21 @@ func runWorkspaceGroupCmd(args []string, stdout io.Writer) error {
 		rest = args[1:]
 	}
 	fs := flag.NewFlagSet("workspace "+sub, flag.ContinueOnError)
+	var force bool
+	if sub == "archive" {
+		fs.BoolVar(&force, "force", false, "confirm removal of uncommitted changes")
+	}
 	addr := fs.String("addr", "", "daemon address (default "+defaultListenAddr()+")")
 	asJSON := fs.Bool("json", false, "output JSON")
 	// `workspace create` flags. --path defaults to the positional argument (or the current
 	// directory), and --project attaches the workspace to an existing project instead of creating one.
 	wsPath := fs.String("path", "", "local directory or source checkout (default: the positional argument)")
 	wsProject := fs.String("project", "", "existing project id")
-	if err := fs.Parse(rest); err != nil {
+	parse := fs.Parse
+	if sub == "archive" {
+		parse = func(args []string) error { return parseInterspersedChiefFlags(fs, args) }
+	}
+	if err := parse(rest); err != nil {
 		return err
 	}
 
@@ -484,10 +492,10 @@ func runWorkspaceGroupCmd(args []string, stdout io.Writer) error {
 
 	case "archive":
 		if fs.NArg() < 1 {
-			return errors.New("usage: byspace workspace archive <workspace-id>")
+			return errors.New("usage: byspace workspace archive <workspace-id> [--force]")
 		}
 		workspaceID := fs.Arg(0)
-		payload, err := sendWorkspaceArchive(ctx, ws, workspaceID, "cli_wa")
+		payload, err := sendWorkspaceArchive(ctx, ws, workspaceID, "cli_wa", force)
 		if err != nil {
 			return err
 		}

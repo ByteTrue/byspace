@@ -484,6 +484,7 @@ func (s *Server) handleArchiveWorkspace(ctx context.Context, sink frameSink, msg
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	if msgType == "byspace_worktree_archive_request" {
 		var req struct {
+			Force        bool   `json:"force"`
 			RequestID    string `json:"requestId"`
 			WorktreePath string `json:"worktreePath"`
 			Scope        string `json:"scope"`
@@ -503,64 +504,37 @@ func (s *Server) handleArchiveWorkspace(ctx context.Context, sink frameSink, msg
 		// the same checkout. Node's worktree RPC used to ignore scope entirely, so "worktree"
 		// behaves as "every active workspace on this directory" and "workspace" as one record.
 		targets := s.worktreeArchiveTargets(req.WorktreePath, req.RepoRoot, req.BranchName, req.WorkspaceID, req.Scope)
-		directoryError, _, _, archiveErr := s.archiveWorkspaces(ctx, targets, now)
-		if archiveErr != nil {
-			_ = sendSessionMsg(ctx, sink, "byspace_worktree_archive_response", map[string]any{
-				"requestId": req.RequestID, "success": false, "removedAgents": []string{}, "error": archiveErr.Error(),
-			})
-			return
+		left, err := s.archiveWithConfirmation(ctx, targets, now, req.Force)
+		var failure any
+		if err != nil {
+			failure = map[string]any{"code": "UNKNOWN", "message": err.Error()}
 		}
 		_ = sendSessionMsg(ctx, sink, "byspace_worktree_archive_response", map[string]any{
-			"requestId":     req.RequestID,
-			"success":       true,
-			"removedAgents": []string{},
-			"error":         nil,
+			"requestId": req.RequestID, "success": err == nil, "removedAgents": []string{}, "error": failure, "directoryLeftBehind": left,
 		})
-		// The client reports a directory that survived separately from a hard error, the same
-		// way archive_workspace_response carries directoryError. The worktree response schema has
-		// no field for it yet, so the fact goes to the daemon log rather than being dropped.
-		if directoryError != nil {
-			fmt.Fprintf(os.Stderr, "byspace_worktree_archive: worktree left on disk: %s\n", *directoryError)
-		}
 		return
 	}
 
 	var req struct {
+		Force       bool   `json:"force"`
 		RequestID   string `json:"requestId"`
 		WorkspaceID string `json:"workspaceId"`
 	}
 	_ = json.Unmarshal(raw, &req)
-	// Archiving one workspace removes its worktree only when nothing else references it, which is
-	// what keeps a sibling workspace on the same checkout alive.
-	directoryError, directoryCleanupPending, directoryCleanupKey, archiveErr := s.archiveWorkspaces(ctx, []string{req.WorkspaceID}, now)
-	if archiveErr != nil {
-		_ = sendSessionMsg(ctx, sink, "archive_workspace_response", map[string]any{
-			"requestId": req.RequestID, "workspaceId": req.WorkspaceID, "archivedAt": nil,
-			"directoryError": nil, "directoryCleanupPending": false, "directoryCleanupKey": "", "error": archiveErr.Error(),
-		})
-		return
-	}
-	_, found := s.workspaceRecord(req.WorkspaceID)
-	if !found {
-		_ = sendSessionMsg(ctx, sink, "archive_workspace_response", map[string]any{
-			"requestId":               req.RequestID,
-			"workspaceId":             req.WorkspaceID,
-			"archivedAt":              nil,
-			"directoryError":          nil,
-			"directoryCleanupPending": false,
-			"directoryCleanupKey":     "",
-			"error":                   "Workspace not found: " + req.WorkspaceID,
-		})
-		return
+	left, err := s.archiveWithConfirmation(ctx, []string{req.WorkspaceID}, now, req.Force)
+	rec, found := s.workspaceRecord(req.WorkspaceID)
+	var failure *string
+	if err != nil {
+		message := err.Error()
+		failure = &message
+	} else if !found {
+		message := "Workspace not found: " + req.WorkspaceID
+		failure = &message
 	}
 	_ = sendSessionMsg(ctx, sink, "archive_workspace_response", map[string]any{
-		"requestId":               req.RequestID,
-		"workspaceId":             req.WorkspaceID,
-		"archivedAt":              now,
-		"directoryError":          directoryError,
-		"directoryCleanupPending": directoryCleanupPending,
-		"directoryCleanupKey":     directoryCleanupKey,
-		"error":                   nil,
+		"requestId": req.RequestID, "workspaceId": req.WorkspaceID, "archivedAt": rec.ArchivedAt,
+		"requiresConfirmation": errors.Is(err, errArchiveNeedsConfirmation),
+		"directoryLeftBehind":  left, "error": failure,
 	})
 }
 

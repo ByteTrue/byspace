@@ -2491,12 +2491,14 @@ export class DaemonConnection {
   async archiveWorkspace(
     workspaceId: string,
     requestId?: string,
+    options?: { force?: boolean },
   ): Promise<ArchiveWorkspacePayload> {
     return this.sendCorrelatedSessionRequest({
       requestId,
       message: {
         type: "archive_workspace_request",
         workspaceId,
+        ...(options?.force ? { force: true } : {}),
       },
       responseType: "archive_workspace_response",
       timeout: ARCHIVE_WORKSPACE_TIMEOUT_MS,
@@ -4129,6 +4131,7 @@ export class DaemonConnection {
       branchName?: string;
       workspaceId?: string;
       scope?: "workspace" | "worktree";
+      force?: boolean;
     },
     requestId?: string,
   ): Promise<BySpaceWorktreeArchivePayload> {
@@ -4136,6 +4139,7 @@ export class DaemonConnection {
       requestId,
       message: {
         type: "byspace_worktree_archive_request",
+        ...(input.force ? { force: true } : {}),
         worktreePath: input.worktreePath,
         repoRoot: input.repoRoot,
         branchName: input.branchName,

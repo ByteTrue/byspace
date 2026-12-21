@@ -6,44 +6,33 @@ import {
 import { useSessionStore, type WorkspaceDescriptor } from "@/stores/session-store";
 import { resolveWorkspaceMapKeyByIdentity } from "@/utils/workspace-identity";
 import { i18n } from "@/i18n/i18next";
-import type { ToastApi } from "@/widgets/toast-host";
 
 export interface WorkspaceArchiveTarget {
   serverId: string;
   workspaceId: string;
 }
 
-export function worktreeCleanupToastId(input: { serverId: string; cleanupKey: string }): string {
-  return `workspace-worktree-cleanup:${input.serverId}:${input.cleanupKey}`;
+export interface WorkspaceDirectoryLeftBehind {
+  path: string;
+  reason: string;
 }
 
-export function applyWorktreeCleanupOutcome(input: {
-  serverId: string;
-  cleanupKey: string;
-  status: "succeeded" | "failed" | "cancelled";
-  successMessage: string;
-  failureMessage: string;
-  toast: Pick<ToastApi, "show" | "dismiss">;
-}): void {
-  const id = worktreeCleanupToastId(input);
-  if (input.status === "cancelled") {
-    input.toast.dismiss(id);
-    return;
-  }
-  const succeeded = input.status === "succeeded";
-  input.toast.show(succeeded ? input.successMessage : input.failureMessage, {
-    id,
-    variant: succeeded ? "success" : "error",
-    ...(succeeded ? {} : { durationMs: 3200 }),
+export function formatDirectoryLeftBehindMessage(directory: WorkspaceDirectoryLeftBehind): string {
+  return i18n.t("sidebar.workspace.toasts.archivedDirectoryLeftBehind", {
+    path: directory.path,
+    reason: directory.reason,
   });
 }
 
-interface WorkspaceArchiveConnection {
-  archiveWorkspace: (workspaceId: string) => Promise<{
+export interface WorkspaceArchiveConnection {
+  archiveWorkspace: (
+    workspaceId: string,
+    requestId?: string,
+    options?: { force?: boolean },
+  ) => Promise<{
+    requiresConfirmation: boolean;
     error: string | null;
-    directoryError: string | null;
-    directoryCleanupPending: boolean;
-    directoryCleanupKey: string;
+    directoryLeftBehind: WorkspaceDirectoryLeftBehind | null;
   }>;
 }
 
@@ -60,22 +49,13 @@ interface OptimisticWorkspaceArchiveSnapshot {
  * and on Windows that is the normal case — teardown, git worktree removal and
  * retried directory deletion push a worktree archive past 60s.
  */
-class WorkspaceArchiveRejectedError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "WorkspaceArchiveRejectedError";
-  }
-}
-
-/** Archive succeeded; only the on-disk removal failed. Not a reason to restore the workspace. */
-export class WorkspaceDirectoryRemovalError extends Error {
+export class WorkspaceArchiveRejectedError extends Error {
   constructor(
     message: string,
-    readonly cleanupPending: boolean,
-    readonly cleanupKey: string,
+    readonly requiresConfirmation: boolean,
   ) {
     super(message);
-    this.name = "WorkspaceDirectoryRemovalError";
+    this.name = "WorkspaceArchiveRejectedError";
   }
 }
 
@@ -128,26 +108,6 @@ function restoreOptimisticallyHiddenWorkspace(input: {
   }
 }
 
-async function archiveWorkspaceOrThrow(input: {
-  connection: WorkspaceArchiveConnection;
-  workspaceId: string;
-}): Promise<void> {
-  const payload = await input.connection.archiveWorkspace(input.workspaceId);
-  if (payload.error) {
-    throw new WorkspaceArchiveRejectedError(payload.error);
-  }
-  // The archive itself succeeded, but the backing directory could not be
-  // deleted (a file handle kept the tree busy on Windows). The workspace is
-  // gone from the sidebar either way; surface the residue so the user can act.
-  if (payload.directoryError) {
-    throw new WorkspaceDirectoryRemovalError(
-      payload.directoryError,
-      payload.directoryCleanupPending,
-      payload.directoryCleanupKey,
-    );
-  }
-}
-
 /**
  * The archive outcome is unknown: keep the workspace hidden and let the daemon
  * decide. Clearing the pending mark lets the refresh result through, so a
@@ -170,14 +130,18 @@ async function reconcileUndecidedWorkspaceArchive(
 export async function archiveWorkspaceOptimistically(input: {
   connection: WorkspaceArchiveConnection;
   workspace: WorkspaceArchiveTarget;
-}): Promise<void> {
+  force?: boolean;
+}): Promise<WorkspaceDirectoryLeftBehind | null> {
   const snapshot = hideWorkspaceOptimistically(input.workspace);
-
   try {
-    await archiveWorkspaceOrThrow({
-      connection: input.connection,
-      workspaceId: input.workspace.workspaceId,
-    });
+    const payload = await input.connection.archiveWorkspace(
+      input.workspace.workspaceId,
+      undefined,
+      { force: input.force },
+    );
+    if (payload.error)
+      throw new WorkspaceArchiveRejectedError(payload.error, payload.requiresConfirmation);
+    return payload.directoryLeftBehind;
   } catch (error) {
     if (error instanceof WorkspaceArchiveRejectedError) {
       restoreOptimisticallyHiddenWorkspace({
@@ -185,7 +149,7 @@ export async function archiveWorkspaceOptimistically(input: {
         workspaceId: input.workspace.workspaceId,
         snapshot,
       });
-    } else if (!(error instanceof WorkspaceDirectoryRemovalError)) {
+    } else {
       await reconcileUndecidedWorkspaceArchive(input.workspace);
     }
     throw error;

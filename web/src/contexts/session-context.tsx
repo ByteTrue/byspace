@@ -1,6 +1,5 @@
 import { useRef, ReactNode, useCallback, useEffect } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { useTranslation } from "react-i18next";
 import { useAppActivity } from "@/contexts/use-app-activity";
 import { useAppVisible } from "@/hooks/use-app-visible";
 import { startPushNotifications } from "@/push-notifications";
@@ -51,7 +50,6 @@ import { applyCheckoutStatusUpdateFromEvent } from "@/git/checkout-status-cache"
 import { useProviderSubagentStore } from "@/subagents/provider-store";
 import { revalidateSessionAfterResume } from "@/contexts/session-resume-revalidation";
 import { AppState } from "@/platform/app-state";
-import { applyWorktreeCleanupOutcome } from "@/workspace/workspace-archive";
 
 const findLatestAssistantMessageText = (items: StreamItem[]): string | null => {
   for (let i = items.length - 1; i >= 0; i -= 1) {
@@ -156,7 +154,6 @@ function SessionProviderInternal({
   serverId,
   connection,
 }: SessionProviderConnectionProps) {
-  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const isConnected = useHostRuntimeIsConnected(serverId);
   const toast = useToast();
@@ -509,19 +506,6 @@ function SessionProviderInternal({
       },
     );
 
-    const unsubWorktreeCleanup = connection.on("workspace.worktree.cleanup", (message) => {
-      if (message.type !== "workspace.worktree.cleanup") return;
-      const { path, cleanupKey, status } = message.payload;
-      applyWorktreeCleanupOutcome({
-        serverId,
-        cleanupKey,
-        status,
-        successMessage: t("sidebar.workspace.toasts.archiveDirectoryCleanupSucceeded", { path }),
-        failureMessage: t("sidebar.workspace.toasts.archiveDirectoryCleanupFailed", { path }),
-        toast,
-      });
-    });
-
     const unsubStatus = connection.on("status", (message) => {
       if (message.type !== "status") return;
       const serverInfo = parseServerInfoStatusPayload(message.payload);
@@ -598,7 +582,6 @@ function SessionProviderInternal({
       unsubCheckoutStatusUpdate();
       unsubWorkspaceSetupProgress();
       unsubWorkspaceSetupStatusResponse();
-      unsubWorktreeCleanup();
       unsubStatus();
       unsubPermissionRequest();
       unsubPermissionResolved();
@@ -619,8 +602,6 @@ function SessionProviderInternal({
     applyWorkspaceSetupProgress,
     applyTimelineResponse,
     updateSessionServerInfo,
-    t,
-    toast,
   ]);
 
   const _cancelAgentRun = useCallback(

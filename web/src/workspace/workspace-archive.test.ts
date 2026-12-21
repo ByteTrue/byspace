@@ -8,10 +8,8 @@ import {
 } from "@/contexts/session-workspace-upserts";
 import { useSessionStore, type WorkspaceDescriptor } from "@/stores/session-store";
 import {
-  applyWorktreeCleanupOutcome,
   archiveWorkspaceOptimistically,
   archiveWorkspacesOptimistically,
-  worktreeCleanupToastId,
   type WorkspaceArchiveTarget,
 } from "@/workspace/workspace-archive";
 
@@ -23,18 +21,15 @@ type ArchiveWorkspacePayload = Awaited<ReturnType<DaemonConnection["archiveWorks
 function archivePayload(input: {
   workspaceId: string;
   error?: string | null;
-  directoryError?: string | null;
-  directoryCleanupPending?: boolean;
-  directoryCleanupKey?: string;
+  directoryLeftBehind?: { path: string; reason: string };
 }): ArchiveWorkspacePayload {
   return {
     requestId: "request",
     workspaceId: input.workspaceId,
     archivedAt: null,
     error: input.error ?? null,
-    directoryError: input.directoryError ?? null,
-    directoryCleanupPending: input.directoryCleanupPending ?? false,
-    directoryCleanupKey: input.directoryCleanupKey ?? "",
+    requiresConfirmation: false,
+    directoryLeftBehind: input.directoryLeftBehind ?? null,
   };
 }
 
@@ -157,6 +152,24 @@ describe("archiveWorkspaceOptimistically", () => {
     ).toBe(false);
   });
 
+  it("does not force a new risk without confirmation", async () => {
+    const archived = workspace();
+    getHostRuntimeStore().acceptWorkspaceSnapshots(SERVER_ID, [archived]);
+    const request = vi.fn<DaemonConnection["archiveWorkspace"]>(async (workspaceId, _id, options) =>
+      options?.force
+        ? archivePayload({ workspaceId })
+        : { ...archivePayload({ workspaceId, error: "changed" }), requiresConfirmation: true },
+    );
+    const connection = createConnection(request);
+    await expect(
+      archiveWorkspaceOptimistically({ connection, workspace: target() }),
+    ).rejects.toMatchObject({ requiresConfirmation: true });
+    expect(storedWorkspace(archived.id)).toEqual(archived);
+    expect(request).toHaveBeenCalledTimes(1);
+    await archiveWorkspaceOptimistically({ connection, workspace: target(), force: true });
+    expect(storedWorkspace(archived.id)).toBeUndefined();
+  });
+
   it("keeps the workspace hidden when the archive outcome is unknown", async () => {
     const archived = workspace();
     getHostRuntimeStore().acceptWorkspaceSnapshots(SERVER_ID, [archived]);
@@ -191,49 +204,13 @@ describe("archiveWorkspaceOptimistically", () => {
       vi.fn(async (workspaceId) =>
         archivePayload({
           workspaceId,
-          directoryError: "Directory still present after rm: C:/repo/.byspace/worktrees/x",
-          directoryCleanupPending: true,
+          directoryLeftBehind: { path: "C:/repo/worktrees/x", reason: "directory locked" },
         }),
       ),
     );
-
     await expect(
-      archiveWorkspaceOptimistically({
-        connection,
-        workspace: target(),
-      }),
-    ).rejects.toMatchObject({
-      name: "WorkspaceDirectoryRemovalError",
-      message: expect.stringContaining("Directory still present after rm"),
-      cleanupPending: true,
-      cleanupKey: "",
-    });
-
-    // The archive is authoritative: the workspace stays out of the sidebar even
-    // though its folder is still on disk. The residue is reported, not restored.
-    expect(storedWorkspace(archived.id)).toBeUndefined();
-  });
-
-  it("distinguishes a directory error without deferred cleanup", async () => {
-    const archived = workspace();
-    getHostRuntimeStore().acceptWorkspaceSnapshots(SERVER_ID, [archived]);
-    const connection = createConnection(
-      vi.fn(async (workspaceId) =>
-        archivePayload({
-          workspaceId,
-          directoryError: "teardown command failed: pnpm teardown",
-          directoryCleanupPending: false,
-        }),
-      ),
-    );
-
-    const archive = archiveWorkspaceOptimistically({ connection, workspace: target() });
-    await expect(archive).rejects.toEqual(
-      expect.objectContaining({
-        cleanupPending: false,
-        message: "teardown command failed: pnpm teardown",
-      }),
-    );
+      archiveWorkspaceOptimistically({ connection, workspace: target() }),
+    ).resolves.toEqual({ path: "C:/repo/worktrees/x", reason: "directory locked" });
     expect(storedWorkspace(archived.id)).toBeUndefined();
   });
 });
@@ -308,54 +285,5 @@ describe("archiveWorkspacesOptimistically", () => {
     );
     expect(storedWorkspaceOn(SERVER_ID, first.id)).toBeUndefined();
     expect(storedWorkspaceOn(SECOND_SERVER_ID, second.id)).toBeUndefined();
-  });
-});
-
-describe("worktree cleanup toasts", () => {
-  it("uses the daemon's canonical key for path aliases and duplicate workspaces", () => {
-    const first = worktreeCleanupToastId({
-      serverId: SERVER_ID,
-      cleanupKey: "c:/resolved/worktrees/shared",
-    });
-    const second = worktreeCleanupToastId({
-      serverId: SERVER_ID,
-      cleanupKey: "c:/resolved/worktrees/shared",
-    });
-    expect(first).toBe(second);
-  });
-
-  it("dismisses the shared pending toast when cleanup is cancelled", () => {
-    const toast = { show: vi.fn(), dismiss: vi.fn() };
-    const cleanupKey = "c:/resolved/worktrees/shared";
-    applyWorktreeCleanupOutcome({
-      serverId: SERVER_ID,
-      cleanupKey,
-      status: "cancelled",
-      successMessage: "done",
-      failureMessage: "failed",
-      toast,
-    });
-    expect(toast.dismiss).toHaveBeenCalledWith(
-      worktreeCleanupToastId({ serverId: SERVER_ID, cleanupKey }),
-    );
-    expect(toast.show).not.toHaveBeenCalled();
-  });
-
-  it("replaces the canonically keyed pending toast with the final outcome", () => {
-    const toast = { show: vi.fn(), dismiss: vi.fn() };
-    const cleanupKey = "c:/resolved/worktrees/shared";
-    applyWorktreeCleanupOutcome({
-      serverId: SERVER_ID,
-      cleanupKey,
-      status: "failed",
-      successMessage: "done",
-      failureMessage: "failed",
-      toast,
-    });
-    expect(toast.show).toHaveBeenCalledWith("failed", {
-      id: worktreeCleanupToastId({ serverId: SERVER_ID, cleanupKey }),
-      variant: "error",
-      durationMs: 3200,
-    });
   });
 });

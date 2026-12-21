@@ -1287,11 +1287,8 @@ export const en = {
         archivedCount: "{{count}} workspaces archived",
         undoArchive: "Undo",
         undoArchiveFailed: "Couldn't undo the archive",
-        archiveDirectoryCleanupPending:
-          "Workspace archived. BySpace is still cleaning up {{path}} in the background.",
-        archiveDirectoryCleanupSucceeded: "Removed archived workspace folder {{path}}.",
-        archiveDirectoryCleanupFailed:
-          "Background cleanup failed for {{path}}. Close programs using it, then delete the folder manually.",
+        archivedDirectoryLeftBehind:
+          "Workspace archived. Folder still on disk: {{path}}. Reason: {{reason}}",
       },
     },
   },

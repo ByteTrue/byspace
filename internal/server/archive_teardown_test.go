@@ -97,7 +97,7 @@ func TestWorkspaceArchiveDoesNotMutateLocalRecordsAfterNativeFailure(t *testing.
 	if err := srv.store.UpsertWorkspace(store.WorkspaceRecord{WorkspaceID: "ws_1", Cwd: dir}); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, _, err := srv.archiveWorkspaces(context.Background(), []string{"ws_1"}, "2026-02-01T00:00:00Z"); err == nil {
+	if _, err := srv.archiveWorkspaces(context.Background(), []string{"ws_1"}, "2026-02-01T00:00:00Z"); err == nil {
 		t.Fatal("workspace archive hid the native failure")
 	}
 	workspace, found := srv.workspaceRecord("ws_1")
@@ -149,7 +149,7 @@ func TestNativeArchiveFailureArchiveTeardown(t *testing.T) {
 
 	t.Run("workspace batch", func(t *testing.T) {
 		srv := setup(t)
-		if _, _, _, err := srv.archiveWorkspaces(context.Background(), []string{"ws_1", "ws_2"}, "2026-02-01T00:00:00Z"); err == nil {
+		if _, err := srv.archiveWorkspaces(context.Background(), []string{"ws_1", "ws_2"}, "2026-02-01T00:00:00Z"); err == nil {
 			t.Fatal("expected native archive failure")
 		}
 		assertUntouched(t, srv)

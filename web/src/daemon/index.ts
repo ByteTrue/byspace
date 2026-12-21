@@ -145,6 +145,8 @@ export type BySpaceWorkspaceCreateOptions = Omit<WorkspaceCreateRequest, "type" 
 };
 
 export interface BySpaceWorkspaceArchiveResult {
+  directoryLeftBehind: { path: string; reason: string } | null;
+  requiresConfirmation: boolean;
   requestId: string;
   workspaceId: string;
   archivedAt: string | null;

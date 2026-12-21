@@ -1262,10 +1262,7 @@ export const zhCN: TranslationResources = {
         archivedCount: "已归档 {{count}} 个工作区",
         undoArchive: "撤销",
         undoArchiveFailed: "无法撤销归档",
-        archiveDirectoryCleanupPending: "工作区已归档，BySpace 仍在后台清理 {{path}}。",
-        archiveDirectoryCleanupSucceeded: "已删除归档工作区文件夹 {{path}}。",
-        archiveDirectoryCleanupFailed:
-          "后台清理 {{path}} 失败。请关闭占用它的程序，然后手动删除该文件夹。",
+        archivedDirectoryLeftBehind: "工作区已归档，文件夹仍在磁盘上：{{path}}。原因：{{reason}}",
       },
     },
   },

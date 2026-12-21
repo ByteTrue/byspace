@@ -43,7 +43,7 @@ func (s *Server) scheduleHooks() schedule.Hooks {
 			if ws, ok := s.workspaceRecord(workspaceID); !ok || ws.Kind != "worktree" {
 				return nil
 			}
-			_, _, _, _ = s.archiveWorkspaces(context.Background(), []string{workspaceID}, time.Now().UTC().Format(time.RFC3339Nano))
+			_, _ = s.archiveWorkspaces(context.Background(), []string{workspaceID}, time.Now().UTC().Format(time.RFC3339Nano))
 			return nil
 		},
 		Logf: func(format string, args ...any) {
@@ -87,7 +87,7 @@ func (s *Server) executeScheduledRun(ctx context.Context, sched schedule.StoredS
 		if createdWorkspace {
 			// The run's own workspace, never the project's: the run created it, and it goes once the run
 			// is over unless the schedule asked to keep it for inspection.
-			_, _, _, _ = s.archiveWorkspaces(context.Background(), []string{ws.WorkspaceID}, time.Now().UTC().Format(time.RFC3339Nano))
+			_, _ = s.archiveWorkspaces(context.Background(), []string{ws.WorkspaceID}, time.Now().UTC().Format(time.RFC3339Nano))
 			return
 		}
 		if agentID != nil {

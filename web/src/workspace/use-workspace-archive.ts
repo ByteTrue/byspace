@@ -12,8 +12,8 @@ import { useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
 import { buildWorkspaceTabPersistenceKey } from "@/workspace-tabs/model";
 import {
   archiveWorkspaceOptimistically,
-  WorkspaceDirectoryRemovalError,
-  worktreeCleanupToastId,
+  formatDirectoryLeftBehindMessage,
+  WorkspaceArchiveRejectedError,
 } from "@/workspace/workspace-archive";
 
 function purgeArchivedWorkspaceState(input: { serverId: string; workspaceId: string }): void {
@@ -46,7 +46,6 @@ export function useWorkspaceArchive(input: ArchiveWorkspaceInput): WorkspaceArch
     serverId,
     workspaceId,
     workspaceKind,
-    path,
     name,
     isDirty,
     aheadOfOrigin,
@@ -58,39 +57,61 @@ export function useWorkspaceArchive(input: ArchiveWorkspaceInput): WorkspaceArch
   const { t } = useTranslation();
   const toast = useToast();
 
-  const archiveWorkspaceRecord = useCallback(async () => {
-    const connection = getHostRuntimeStore().getDaemonConnection(serverId);
-    if (!connection) {
-      toast.error(t("sidebar.workspace.toasts.hostDisconnected"));
-      return;
-    }
-    onSetHiding?.(true);
-    try {
-      onArchiveStarted();
-      await archiveWorkspaceOptimistically({
-        connection,
-        workspace: {
-          serverId,
-          workspaceId,
-        },
-      });
-      purgeArchivedWorkspaceState({ serverId, workspaceId });
-    } catch (error) {
-      if (error instanceof WorkspaceDirectoryRemovalError && error.cleanupPending) {
-        toast.show(t("sidebar.workspace.toasts.archiveDirectoryCleanupPending", { path }), {
-          id: worktreeCleanupToastId({ serverId, cleanupKey: error.cleanupKey }),
-          variant: "warning",
-          durationMs: null,
-        });
-      } else {
+  const archiveWorkspaceRecord = useCallback(
+    async (force: boolean) => {
+      const connection = getHostRuntimeStore().getDaemonConnection(serverId);
+      if (!connection) {
+        toast.error(t("sidebar.workspace.toasts.hostDisconnected"));
+        return;
+      }
+      onSetHiding?.(true);
+      try {
+        onArchiveStarted();
+        const workspace = { serverId, workspaceId };
+        let left;
+        try {
+          left = await archiveWorkspaceOptimistically({ connection, workspace, force });
+        } catch (error) {
+          if (
+            !(error instanceof WorkspaceArchiveRejectedError && error.requiresConfirmation) ||
+            force
+          )
+            throw error;
+          if (
+            !(await confirmRiskyWorktreeArchive(
+              { workspaceName: name, isDirty: true, aheadOfOrigin },
+              warningLabels,
+            ))
+          )
+            return;
+          left = await archiveWorkspaceOptimistically({ connection, workspace, force: true });
+        }
+        purgeArchivedWorkspaceState(workspace);
+        if (left)
+          toast.show(formatDirectoryLeftBehindMessage(left), {
+            variant: "warning",
+            durationMs: 5000,
+          });
+      } catch (error) {
         toast.error(
           error instanceof Error ? error.message : t("sidebar.workspace.toasts.archiveFailed"),
         );
+      } finally {
+        onSetHiding?.(false);
       }
-    } finally {
-      onSetHiding?.(false);
-    }
-  }, [onArchiveStarted, onSetHiding, path, serverId, t, toast, workspaceId]);
+    },
+    [
+      onArchiveStarted,
+      onSetHiding,
+      serverId,
+      t,
+      toast,
+      workspaceId,
+      name,
+      aheadOfOrigin,
+      warningLabels,
+    ],
+  );
 
   const archive = useCallback(() => {
     void (async () => {
@@ -108,7 +129,7 @@ export function useWorkspaceArchive(input: ArchiveWorkspaceInput): WorkspaceArch
           return;
         }
       }
-      await archiveWorkspaceRecord();
+      await archiveWorkspaceRecord(workspaceKind === "worktree" && isDirty === true);
     })();
   }, [
     aheadOfOrigin,

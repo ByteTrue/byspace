@@ -14,19 +14,13 @@ import { redirectIfArchivingActiveWorkspace } from "@/sidebar/workspace-archive-
 import { buildWorkspaceTabPersistenceKey } from "@/workspace-tabs/model";
 import {
   archiveWorkspaceOptimistically,
-  WorkspaceDirectoryRemovalError,
-  worktreeCleanupToastId,
+  formatDirectoryLeftBehindMessage,
+  WorkspaceArchiveRejectedError,
+  type WorkspaceArchiveConnection,
   type WorkspaceArchiveTarget,
 } from "@/workspace/workspace-archive";
 
-export interface BulkArchiveConnection extends CheckoutStatusConnection {
-  archiveWorkspace: (workspaceId: string) => Promise<{
-    error: string | null;
-    directoryError: string | null;
-    directoryCleanupPending: boolean;
-    directoryCleanupKey: string;
-  }>;
-}
+export type BulkArchiveConnection = CheckoutStatusConnection & WorkspaceArchiveConnection;
 
 export interface BulkArchiveWorkspacesDeps {
   getDaemonConnection: (serverId: string) => BulkArchiveConnection | null;
@@ -74,6 +68,7 @@ function formatArchiveFailureMessage(failures: ReadonlyArray<{ error: unknown }>
 interface ResolvedWorkspaceTarget {
   entry: SidebarWorkspaceEntry;
   connection: BulkArchiveConnection;
+  force?: boolean;
 }
 
 export async function archiveSelectedWorkspaces(input: {
@@ -100,8 +95,10 @@ export async function archiveSelectedWorkspaces(input: {
   if (worktrees.length > 0) {
     try {
       const risks = await Promise.all(
-        worktrees.map(async ({ entry, connection }) => {
+        worktrees.map(async (item) => {
+          const { entry, connection } = item;
           const risk = await deps.readWorktreeRisk(connection, entry.workspaceDirectory);
+          item.force = risk.isDirty === true;
           return {
             workspaceName: entry.name,
             diffStat: entry.diffStat,
@@ -136,40 +133,42 @@ export async function archiveSelectedWorkspaces(input: {
   onArchiveStarted();
 
   const failures: Array<{ error: unknown }> = [];
+  const leftovers: string[] = [];
   let succeededCount = 0;
 
-  await Promise.all(
-    resolved.map(async ({ entry, connection }) => {
-      const workspace = { serverId: entry.serverId, workspaceId: entry.workspaceId };
-      try {
-        await deps.archiveWithoutUndo({ connection, workspace });
-        deps.purgeWorkspaceState(workspace);
-        succeededCount += 1;
-      } catch (error) {
-        if (error instanceof WorkspaceDirectoryRemovalError && error.cleanupPending) {
-          deps.purgeWorkspaceState(workspace);
-          succeededCount += 1;
-          toast.show(
-            i18n.t("sidebar.workspace.toasts.archiveDirectoryCleanupPending", {
-              path: entry.workspaceDirectory,
-            }),
-            {
-              id: worktreeCleanupToastId({
-                serverId: entry.serverId,
-                cleanupKey: error.cleanupKey,
-              }),
-              variant: "warning",
-              durationMs: null,
-            },
-          );
-          return;
-        }
-        failures.push({ error });
-      }
-    }),
-  );
+  const changed: ResolvedWorkspaceTarget[] = [];
+  async function runArchive(item: ResolvedWorkspaceTarget): Promise<void> {
+    const { entry, connection, force } = item;
+    const workspace = { serverId: entry.serverId, workspaceId: entry.workspaceId };
+    try {
+      const left = await deps.archiveWithoutUndo({ connection, workspace, force });
+      if (left) leftovers.push(formatDirectoryLeftBehindMessage(left));
+      deps.purgeWorkspaceState(workspace);
+      succeededCount += 1;
+    } catch (error) {
+      if (!force && error instanceof WorkspaceArchiveRejectedError && error.requiresConfirmation)
+        changed.push(item);
+      else failures.push({ error });
+    }
+  }
+  await Promise.all(resolved.map(runArchive));
+  if (
+    changed.length &&
+    (await deps.confirmRiskyBulkArchive({
+      totalCount: changed.length,
+      riskyWorkspaces: changed.map(({ entry }) => ({ workspaceName: entry.name, isDirty: true })),
+    }))
+  ) {
+    await Promise.all(changed.map((item) => runArchive({ ...item, force: true })));
+  }
 
-  if (failures.length > 0) {
+  if (leftovers.length > 0) {
+    if (failures.length) leftovers.unshift(formatArchiveFailureMessage(failures));
+    toast.show(leftovers.join("\n"), {
+      variant: failures.length ? "error" : "warning",
+      durationMs: 5000,
+    });
+  } else if (failures.length > 0) {
     toast.error(formatArchiveFailureMessage(failures));
   } else if (succeededCount > 0) {
     toast.show(

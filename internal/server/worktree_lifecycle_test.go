@@ -12,9 +12,8 @@ import (
 	"github.com/ByteTrue/byspace/internal/workspace"
 )
 
-func TestDeferredWorktreeCleanupWaitsForCreationRegistration(t *testing.T) {
+func TestArchiveWorktreeRemovalWaitsForCreationRegistration(t *testing.T) {
 	srv := newWorktreeArchiveTestServer(t)
-	_, outcomes := captureWorktreeCleanups(srv)
 	repo := t.TempDir()
 	gitInit(t, repo)
 	targetPath, _, err := workspace.WorktreePath(context.Background(), repo, srv.worktreesBaseDir(), "creation-race")
@@ -44,36 +43,17 @@ func TestDeferredWorktreeCleanupWaitsForCreationRegistration(t *testing.T) {
 		t.Fatal("worktree creation did not reach registration")
 	}
 
-	deleteCalled := make(chan struct{}, 1)
-	srv.deleteOwnedWorktree = func(_ context.Context, _, _ string, guard func() error) error {
-		deleteCalled <- struct{}{}
-		return guard()
-	}
-	cleanupWaiting := make(chan struct{})
-	srv.waitWorktreeCleanup = func(context.Context, time.Duration) error {
-		close(cleanupWaiting)
-		return nil
-	}
-	entry := srv.scheduleWorktreeCleanup(worktreeCleanupTarget{workspaceID: "archived", path: targetPath})
-	select {
-	case <-cleanupWaiting:
-	case <-time.After(2 * time.Second):
-		t.Fatal("deferred cleanup did not start")
-	}
-	select {
-	case <-deleteCalled:
-		t.Fatal("cleanup entered deletion while creation was waiting to register")
-	case <-time.After(50 * time.Millisecond):
-	}
+	removal := make(chan *directoryLeftBehind, 1)
+	go func() {
+		removal <- srv.removeArchivedWorktree(t.Context(), store.WorkspaceRecord{Cwd: targetPath, IsBySpaceOwnedWorktree: true}, false)
+	}()
 	close(releaseRegistration)
 	creation := <-creationDone
 	if creation.err != nil {
 		t.Fatalf("createWorktreeWorkspace() error = %v", creation.err)
 	}
-	awaitWorktreeCleanup(t, entry)
-	got := outcomes()
-	if len(got) != 1 || got[0].Status != "cancelled" {
-		t.Fatalf("cleanup outcomes = %+v", got)
+	if left := <-removal; left != nil {
+		t.Fatalf("reclaimed directory reported as failure: %+v", left)
 	}
 	if rec, ok := srv.workspaceRecord(creation.workspace.WorkspaceID); !ok || rec.ArchivedAt != nil {
 		t.Fatal("created workspace is not active after cleanup")
@@ -83,9 +63,8 @@ func TestDeferredWorktreeCleanupWaitsForCreationRegistration(t *testing.T) {
 	}
 }
 
-func TestDeferredWorktreeCleanupWaitsForNestedWorkspaceActivation(t *testing.T) {
+func TestArchiveWorktreeRemovalWaitsForNestedWorkspaceActivation(t *testing.T) {
 	srv := newWorktreeArchiveTestServer(t)
-	_, outcomes := captureWorktreeCleanups(srv)
 	targetPath := filepath.Join(srv.worktreesBaseDir(), "repo", "nested-race")
 	nestedPath := filepath.Join(targetPath, "subdir")
 	if err := os.MkdirAll(nestedPath, 0o755); err != nil {
@@ -110,53 +89,34 @@ func TestDeferredWorktreeCleanupWaitsForNestedWorkspaceActivation(t *testing.T) 
 		t.Fatal("nested workspace did not reach registration")
 	}
 
-	deleteCalled := make(chan struct{}, 1)
-	srv.deleteOwnedWorktree = func(_ context.Context, _, _ string, guard func() error) error {
-		deleteCalled <- struct{}{}
-		return guard()
-	}
-	cleanupWaiting := make(chan struct{})
-	srv.waitWorktreeCleanup = func(context.Context, time.Duration) error {
-		close(cleanupWaiting)
-		return nil
-	}
-	entry := srv.scheduleWorktreeCleanup(worktreeCleanupTarget{workspaceID: "archived", path: targetPath})
-	select {
-	case <-cleanupWaiting:
-	case <-time.After(2 * time.Second):
-		t.Fatal("deferred cleanup did not start")
-	}
-	select {
-	case <-deleteCalled:
-		t.Fatal("cleanup entered deletion while nested activation held the root lock")
-	case <-time.After(50 * time.Millisecond):
-	}
+	removal := make(chan *directoryLeftBehind, 1)
+	go func() {
+		removal <- srv.removeArchivedWorktree(t.Context(), store.WorkspaceRecord{Cwd: targetPath, IsBySpaceOwnedWorktree: true}, false)
+	}()
 	close(releaseRegistration)
 	if err := <-activationDone; err != nil {
 		t.Fatalf("ensureWorkspaceForCwd() error = %v", err)
 	}
-	awaitWorktreeCleanup(t, entry)
-	got := outcomes()
-	if len(got) != 1 || got[0].Status != "cancelled" {
-		t.Fatalf("cleanup outcomes = %+v", got)
+	if left := <-removal; left != nil {
+		t.Fatalf("reclaimed directory reported as failure: %+v", left)
 	}
 	if _, err := os.Stat(targetPath); err != nil {
 		t.Fatalf("nested workspace worktree is missing: %v", err)
 	}
 }
 
-func TestWorktreeCleanupKeyStableAcrossCreation(t *testing.T) {
+func TestWorktreeLifecycleKeyStableAcrossCreation(t *testing.T) {
 	root := t.TempDir()
 	link := filepath.Join(t.TempDir(), "linked")
 	if err := os.Symlink(root, link); err != nil {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
 	path := filepath.Join(link, "repo", "new-worktree")
-	before := worktreeCleanupKey(path)
+	before := worktreeLifecycleKey(path)
 	if err := os.MkdirAll(path, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if after := worktreeCleanupKey(path); after != before {
+	if after := worktreeLifecycleKey(path); after != before {
 		t.Fatalf("key changed across creation: before %q, after %q", before, after)
 	}
 }
