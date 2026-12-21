@@ -3,6 +3,7 @@ package providers
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -40,10 +41,32 @@ type agyCreatedChild struct {
 	Workspaces []string `json:"workspaceUris"`
 }
 
+type agyTranscriptFile interface {
+	io.ReaderAt
+	Stat() (os.FileInfo, error)
+	Close() error
+}
+
+type agyTranscriptFiles interface {
+	EvalSymlinks(string) (string, error)
+	Open(string) (agyTranscriptFile, error)
+}
+
+type agyLocalTranscriptFiles struct{}
+
+func (agyLocalTranscriptFiles) EvalSymlinks(path string) (string, error) {
+	return filepath.EvalSymlinks(path)
+}
+func (agyLocalTranscriptFiles) Open(path string) (agyTranscriptFile, error) {
+	return os.Open(path)
+}
+
 // Each reader is confined to one native conversation below the launch's app-data root.
 // Native log URIs do not grant access outside that conversation, including through symlinks.
 type agyTranscript struct {
+	files          agyTranscriptFiles
 	base, id, path string
+	lastInfo       os.FileInfo
 	offset         int64
 	pending        []byte
 	dropping       bool
@@ -67,69 +90,74 @@ func agyFileURI(raw string) string {
 	}
 	return filepath.FromSlash(path)
 }
-func (r *agyTranscript) open() *os.File {
-	base, err := filepath.EvalSymlinks(r.base)
-	if err != nil {
-		return nil
+func (r *agyTranscript) open() (agyTranscriptFile, os.FileInfo) {
+	files := r.files
+	if files == nil {
+		files = agyLocalTranscriptFiles{}
 	}
-	path, err := filepath.EvalSymlinks(r.path)
+	base, err := files.EvalSymlinks(r.base)
 	if err != nil {
-		return nil
+		return nil, nil
+	}
+	path, err := files.EvalSymlinks(r.path)
+	if err != nil {
+		return nil, nil
 	}
 	if !agyWithin(filepath.Join(base, "brain", r.id), path) {
-		return nil
+		return nil, nil
 	}
-	file, err := os.Open(path)
+	file, err := files.Open(path)
 	if err != nil {
-		return nil
+		return nil, nil
 	}
 	info, err := file.Stat()
 	if err != nil || !info.Mode().IsRegular() {
 		file.Close()
-		return nil
+		return nil, nil
 	}
-	return file
+	return file, info
 }
-func (r *agyTranscript) seekEnd() {
-	file := r.open()
+
+func (r *agyTranscript) scan(visit func(agyTranscriptStep)) {
+	file, info := r.open()
 	if file == nil {
 		return
 	}
 	defer file.Close()
-	if info, err := file.Stat(); err == nil {
-		r.offset = info.Size()
-		r.pending = nil
-		r.dropping = false
-	}
-}
-func (r *agyTranscript) end() int64 {
-	file := r.open()
-	if file == nil {
-		return r.offset
-	}
-	defer file.Close()
-	info, err := file.Stat()
-	if err != nil {
-		return r.offset
-	}
-	return info.Size()
-}
-func (r *agyTranscript) read(end int64) []agyTranscriptStep {
-	file := r.open()
-	if file == nil {
-		return nil
-	}
-	defer file.Close()
-	info, err := file.Stat()
-	if err != nil {
-		return nil
-	}
-	if info.Size() < r.offset {
+	if info.Size() < r.offset || (r.lastInfo != nil && !os.SameFile(r.lastInfo, info)) {
 		r.offset = 0
 		r.pending = nil
 		r.dropping = false
 	}
-	limit := min(info.Size(), end)
+	r.lastInfo = info
+	// Use the same validated handle and size for every batch, including an
+	// empty refresh. Reopening between batches can mix two rotated files.
+	end := info.Size()
+	for r.offset < end {
+		before := r.offset
+		steps, err := r.read(file, end)
+		for _, step := range steps {
+			visit(step)
+		}
+		if err != nil || r.offset == before {
+			return
+		}
+	}
+}
+
+func (r *agyTranscript) seekEnd() {
+	file, info := r.open()
+	if file == nil {
+		return
+	}
+	defer file.Close()
+	r.lastInfo = info
+	r.offset = info.Size()
+	r.pending = nil
+	r.dropping = false
+}
+func (r *agyTranscript) read(file agyTranscriptFile, end int64) ([]agyTranscriptStep, error) {
+	limit := end
 	if limit > r.offset+agyMaxLine {
 		limit = r.offset + agyMaxLine
 	}
@@ -167,10 +195,10 @@ func (r *agyTranscript) read(end int64) []agyTranscriptStep {
 			chunk = chunk[end+1:]
 		}
 		if err != nil || n == 0 {
-			break
+			return steps, err
 		}
 	}
-	return steps
+	return steps, nil
 }
 func agyDecodeArgs(args map[string]any) map[string]any {
 	out := make(map[string]any, len(args))

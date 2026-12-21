@@ -107,16 +107,7 @@ func (s *ACPSession) readyAGYSubagents() {
 		// Baseline topology remains addressable for explicit sends, but cannot leak historical rows.
 		for i := 0; i < len(a.order); i++ {
 			o := a.order[i]
-			end := o.reader.end()
-			for {
-				before := o.reader.offset
-				for _, step := range o.reader.read(end) {
-					a.step(o, step, false)
-				}
-				if o.reader.offset >= end || o.reader.offset == before {
-					break
-				}
-			}
+			o.reader.scan(func(step agyTranscriptStep) { a.step(o, step, false) })
 			o.pending = nil
 		}
 		for _, o := range a.order[1:] {
@@ -128,23 +119,34 @@ func (s *ACPSession) readyAGYSubagents() {
 	a.events = nil
 	stop := a.stop
 	s.mu.Unlock()
-	go func() {
-		timer := time.NewTicker(agyPollInterval)
-		defer timer.Stop()
-		for {
-			select {
-			case <-stop:
-				return
-			case <-timer.C:
-				s.pollAGYSubagents()
-			}
+	go s.runAGYPoller(stop)
+}
+
+func (s *ACPSession) runAGYPoller(stop <-chan struct{}) {
+	timer := time.NewTimer(agyPollInterval)
+	defer timer.Stop()
+	for {
+		select {
+		case <-stop:
+			return
+		case <-timer.C:
+			s.pollAGYSubagents()
+			// A scan can outlast the interval. Schedule from completion rather
+			// than immediately consuming a ticker event queued during file I/O.
+			timer.Reset(agyPollInterval)
 		}
-	}()
+	}
 }
 func (s *ACPSession) pollAGYSubagents() {
-	s.emitMu.Lock()
+	// Native updates and terminal settlement already drain the observer. A
+	// background refresh must not queue another full scan behind those paths.
+	if !s.emitMu.TryLock() {
+		return
+	}
 	defer s.emitMu.Unlock()
-	s.mu.Lock()
+	if !s.mu.TryLock() {
+		return
+	}
 	a := s.agy
 	if a == nil || !a.ready || s.closed {
 		s.mu.Unlock()
@@ -316,23 +318,16 @@ func (a *agySubagents) poll(replay bool) {
 }
 func (a *agySubagents) drain(o *agyOwner, boundary time.Time, replay bool) bool {
 	crossed := false
-	end := o.reader.end()
-	for {
-		before := o.reader.offset
-		for _, step := range o.reader.read(end) {
-			sender := agySender.FindStringSubmatch(step.Content)
-			incoming := step.Type == "SYSTEM_MESSAGE" && len(sender) > 1 && sender[1] != "system"
-			at := agyStepTime(step)
-			if !crossed && incoming && !boundary.IsZero() && at.After(boundary) {
-				a.finish(o, agyTerminal(o.plannerStatus))
-				crossed = true
-			}
-			a.step(o, step, true)
+	o.reader.scan(func(step agyTranscriptStep) {
+		sender := agySender.FindStringSubmatch(step.Content)
+		incoming := step.Type == "SYSTEM_MESSAGE" && len(sender) > 1 && sender[1] != "system"
+		at := agyStepTime(step)
+		if !crossed && incoming && !boundary.IsZero() && at.After(boundary) {
+			a.finish(o, agyTerminal(o.plannerStatus))
+			crossed = true
 		}
-		if o.reader.offset >= end || o.reader.offset == before {
-			break
-		}
-	}
+		a.step(o, step, true)
+	})
 	return crossed
 }
 func (a *agySubagents) discover(owner *agyOwner, call *agyPendingCall, created agyCreatedChild, emit bool, at string) bool {
@@ -366,7 +361,7 @@ func (a *agySubagents) discover(owner *agyOwner, call *agyPendingCall, created a
 	if uriPath := agyFileURI(created.LogURI); uriPath != "" && agyWithin(filepath.Join(a.base, "brain", created.ID), uriPath) && filepath.Base(uriPath) == "transcript.jsonl" {
 		path = uriPath
 	}
-	child := &agyOwner{id: created.ID, parent: owner.id, depth: owner.depth + 1, hidden: true, reader: agyTranscript{base: a.base, id: created.ID, path: path}, descriptor: descriptor, rowIndex: map[string]int{}}
+	child := &agyOwner{id: created.ID, parent: owner.id, depth: owner.depth + 1, hidden: true, reader: agyTranscript{base: a.base, id: created.ID, path: path, files: a.root.reader.files}, descriptor: descriptor, rowIndex: map[string]int{}}
 	a.owners[child.id] = child
 	a.order = append(a.order, child)
 	if emit {
