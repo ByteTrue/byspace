@@ -552,7 +552,10 @@ type LaunchConfig struct {
 	ModeID           string
 	ThinkingOptionID string
 	SessionHandle    string
-	Env              []string
+	// ApplyResumeOverrides marks selections as explicitly requested for this
+	// resume, rather than saved observations. ACP otherwise preserves native state.
+	ApplyResumeOverrides bool
+	Env                  []string
 	// ProviderOptions is structured provider configuration the user set in the provider sheet
 	// (codex's sandbox_mode / approval_policy, opencode's model provider). Passed through to the
 	// adapter; it is not environment variables.

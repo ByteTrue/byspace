@@ -113,6 +113,9 @@ type ACPSession struct {
 	waitDone                     chan struct{}
 	currentTitle                 string
 	lastActivityAt               string
+	importHistory                *acpImportHistory
+	diagnostics                  *acpDiagnostics
+	processErr                   error
 }
 
 // ACPStartupStage identifies the startup operation that failed.
@@ -177,6 +180,8 @@ func startACPSessionWithNegotiationTimeout(ctx context.Context, negotiationTimeo
 	if err != nil {
 		return nil, &ACPStartupError{Stage: ACPStartupLaunch, Err: err}
 	}
+	diagnostics := newACPDiagnostics(cmd.Env)
+	cmd.Stderr = diagnostics
 	if err := cmd.Start(); err != nil {
 		return nil, &ACPStartupError{Stage: ACPStartupLaunch, Err: err}
 	}
@@ -208,17 +213,15 @@ func startACPSessionWithNegotiationTimeout(ctx context.Context, negotiationTimeo
 		permissionRPCIDs:   make(map[string]any),
 		eventSubscribers:   make(map[int]func(map[string]any)),
 		waitDone:           make(chan struct{}),
+		diagnostics:        diagnostics,
 	}
-	go func() {
-		_ = cmd.Wait()
-		close(s.waitDone)
-	}()
+	go s.waitForProcess()
 	s.frames = sdk.NewStreamFrames(s.flushFramesOnTimer)
 	go s.readLoop(stdout)
 
 	failStart := func(stage ACPStartupStage, err error) (*ACPSession, error) {
 		_ = s.Close()
-		return nil, &ACPStartupError{Stage: stage, Err: err}
+		return nil, &ACPStartupError{Stage: stage, Err: s.withDiagnostics(err)}
 	}
 	initializeResult, err := s.rpcCall(ctx, "initialize", map[string]any{
 		"protocolVersion":    1,
@@ -251,9 +254,7 @@ func startACPSessionWithNegotiationTimeout(ctx context.Context, negotiationTimeo
 			return failStart(ACPStartupSession, fmt.Errorf("acp %s: %w", method, err))
 		}
 		s.applyACPSessionCatalog(res)
-		// Generic ACP restores its native snapshot. Antigravity also applies saved launch
-		// selections after loading, including the old stream-json compound model IDs.
-		if _, ok := res["configOptions"].([]any); ok && cfg.Provider != "agy" && cfg.Provider != "antigravity" {
+		if !cfg.ApplyResumeOverrides && cfg.Provider != "agy" && cfg.Provider != "antigravity" {
 			return s, nil
 		}
 	} else {
@@ -535,10 +536,7 @@ func (s *ACPSession) readLoop(stdout io.Reader) {
 	}
 
 	s.flushTailOnExit()
-	exitErr := fmt.Errorf("acp process exited")
-	if scErr := sc.Err(); scErr != nil {
-		exitErr = fmt.Errorf("acp process exited: %w", scErr)
-	}
+	exitErr := s.processExitError(sc.Err())
 	s.mu.Lock()
 	alreadyClosed := s.closed || s.closeRequested
 	s.closed = true
@@ -554,7 +552,7 @@ func (s *ACPSession) readLoop(stdout io.Reader) {
 	}
 	for id, ch := range s.pending {
 		delete(s.pending, id)
-		ch <- map[string]any{"error": map[string]any{"message": "process exited"}}
+		ch <- map[string]any{"error": map[string]any{"message": exitErr.Error()}}
 	}
 	if !alreadyClosed || len(s.finishWaiters) > 0 {
 		s.notifyFinishLocked(exitErr)
@@ -564,6 +562,11 @@ func (s *ACPSession) readLoop(stdout io.Reader) {
 		subs = s.copySubscribersLocked()
 	}
 	s.mu.Unlock()
+	// A closed stdout can precede process exit. Reclaim that owned process even
+	// when the daemon drops this runtime after receiving process_exit.
+	if s.cmd != nil {
+		go s.closeACPProcess()
+	}
 	if len(subs) > 0 {
 		s.deliverEvents(subs, []map[string]any{{"type": "process_exit", "error": exitErr.Error()}})
 	}
@@ -571,6 +574,9 @@ func (s *ACPSession) readLoop(stdout io.Reader) {
 
 func (s *ACPSession) handleNotificationOrRequest(method string, rpcID any, msg map[string]any) {
 	params, _ := msg["params"].(map[string]any)
+	if method == "session/update" && s.collectImportUpdate(params) {
+		return
+	}
 	var extraEvents []map[string]any
 
 	s.emitMu.Lock()
@@ -858,8 +864,15 @@ func (s *ACPSession) handleNotificationOrRequest(method string, rpcID any, msg m
 		}
 
 	case "session_info_update":
-		s.currentTitle, _ = upd["title"].(string)
-		s.lastActivityAt, _ = upd["updatedAt"].(string)
+		if title, ok := upd["title"].(string); ok {
+			s.currentTitle = title
+		}
+		if updated, ok := upd["updatedAt"].(string); ok {
+			if _, err := time.Parse(time.RFC3339Nano, updated); err == nil {
+				s.lastActivityAt = updated
+			}
+		}
+		extraEvents = append(extraEvents, map[string]any{"type": "session_info_updated"})
 
 	case "usage_update":
 		maxTokens, maxOK := numericParam(upd, "size")
@@ -1632,9 +1645,12 @@ func (s *ACPSession) GetState(_ context.Context) (*sdk.SessionState, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	state := &sdk.SessionState{
-		SessionID:     s.sessionID,
-		ThinkingLevel: s.thinking,
-		IsStreaming:   s.status == "running",
+		SessionID:      s.sessionID,
+		SessionName:    s.currentTitle,
+		LastActivityAt: s.lastActivityAt,
+		ModeID:         s.modeID,
+		ThinkingLevel:  s.thinking,
+		IsStreaming:    s.status == "running",
 	}
 	if s.model != "" {
 		state.Model = &sdk.Model{Provider: s.provider, ID: s.model, Name: s.model}
