@@ -167,7 +167,15 @@ func (s *ClaudeSession) handleClaudeTaskLocked(subtype string, ev map[string]any
 		descriptor.TotalTokens = &tokens64
 	case "task_updated":
 		patch, _ := ev["patch"].(map[string]any)
-		descriptor.Status = claudeNativeTaskStatus(patch["status"])
+		if status, ok := patch["status"].(string); ok {
+			descriptor.Status = claudeNativeTaskStatus(status)
+		}
+		if background, ok := patch["is_backgrounded"].(bool); ok {
+			if s.subagentBackground == nil {
+				s.subagentBackground = make(map[string]bool)
+			}
+			s.subagentBackground[canonical] = background
+		}
 	case "task_notification":
 		descriptor.Status = claudeNativeTaskStatus(ev["status"])
 		if summary, _ := ev["summary"].(string); summary != "" && (descriptor.Kind == nil || *descriptor.Kind != "Workflow") {
@@ -210,4 +218,29 @@ func (s *ClaudeSession) claudeTimelineEventLocked(idx int) map[string]any {
 		"type": "byspace_stream_timeline", "seq": s.streamSeq,
 		"turnId": s.activeTurnID, "item": entry.Item,
 	}
+}
+
+// Keep the session-scoped native routing intact: background work can outlive an
+// interrupted turn, and a terminal task notification can correct this local guess.
+func (s *ClaudeSession) interruptClaudeSubagentsLocked() []map[string]any {
+	var events []map[string]any
+	for id, descriptor := range s.subagents {
+		background := s.subagentBackground[id]
+		if input, _ := s.toolArgsByID[id].(map[string]any); input != nil {
+			if _, observed := s.subagentBackground[id]; !observed {
+				background, _ = input["run_in_background"].(bool)
+			}
+		}
+		if descriptor.Status != "running" || background {
+			continue
+		}
+		descriptor.Status = "canceled"
+		descriptor.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+		s.subagents[id] = descriptor
+		events = append(events, map[string]any{
+			"type": "byspace_provider_subagents", "kind": "upsert",
+			"subagent": descriptor, "updatedAt": descriptor.UpdatedAt,
+		})
+	}
+	return events
 }

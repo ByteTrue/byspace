@@ -89,6 +89,11 @@ type CodexSession struct {
 	subagentTimelines   map[string][]sdk.TimelineEntry
 	subagentOutputIdx   map[string]int
 	finishWaiters       []chan error
+	terminalProcesses   map[string]map[string]bool
+	interruptedTurns    map[string]bool
+	terminalTurnOrder   []string
+	terminalCleanup     chan struct{}
+	terminalCleanupN    int
 	eventSubscribers    map[int]func(map[string]any)
 	nextSubID           int
 	closed              bool
@@ -357,6 +362,7 @@ func (s *CodexSession) handleNotificationOrRequest(method string, rpcID any, msg
 		}
 	}
 	var extraEvents []map[string]any
+	var lateTerminalProcess string
 
 	s.emitMu.Lock()
 	defer s.emitMu.Unlock()
@@ -471,6 +477,7 @@ func (s *CodexSession) handleNotificationOrRequest(method string, rpcID any, msg
 		}
 
 	case "item/started":
+		lateTerminalProcess = s.trackCodexTerminalProcessLocked(method, params)
 		if item, ok := params["item"].(map[string]any); ok {
 			extraEvents = append(extraEvents, s.startCodexItemLocked(item)...)
 			if itemType, _ := item["type"].(string); itemType == "contextCompaction" {
@@ -479,6 +486,7 @@ func (s *CodexSession) handleNotificationOrRequest(method string, rpcID any, msg
 		}
 
 	case "item/completed":
+		lateTerminalProcess = s.trackCodexTerminalProcessLocked(method, params)
 		if item, ok := params["item"].(map[string]any); ok {
 			extraEvents = append(extraEvents, s.completeCodexItemLocked(item)...)
 			if itemType, _ := item["type"].(string); itemType == "contextCompaction" {
@@ -615,6 +623,9 @@ func (s *CodexSession) handleNotificationOrRequest(method string, rpcID any, msg
 		if id == "" && s.nativeTurnID != "" {
 			break
 		}
+		if codexNativeTurnStatus(params) != "interrupted" {
+			delete(s.terminalProcesses, id)
+		}
 		if s.activeTextIdx >= 0 {
 			extraEvents = append(extraEvents, map[string]any{"type": "message_end"})
 		}
@@ -663,6 +674,9 @@ func (s *CodexSession) handleNotificationOrRequest(method string, rpcID any, msg
 	}
 	s.delivering++
 	s.mu.Unlock()
+	if lateTerminalProcess != "" {
+		go s.terminateCodexTerminal(lateTerminalProcess)
+	}
 	if s.beforeEventDelivery != nil {
 		s.beforeEventDelivery()
 	}
@@ -855,6 +869,9 @@ func (s *CodexSession) prompt(ctx context.Context, message string, images []sdk.
 			return err
 		}
 	}
+	if err := s.waitForTerminalCleanup(ctx); err != nil {
+		return err
+	}
 	s.dismissCodexPlanApprovals("The user answered with a message instead of approving. Their message follows.")
 	s.mu.Lock()
 	s.turnCounter++
@@ -997,6 +1014,113 @@ func (s *CodexSession) signalNativeTurnReadyLocked() {
 	}
 }
 
+const codexTerminalCleanupLimit = 2 * time.Second
+
+func (s *CodexSession) trackCodexTerminalProcessLocked(method string, params map[string]any) string {
+	threadID, _ := params["threadId"].(string)
+	turnID := codexNativeTurnID(params)
+	item, _ := params["item"].(map[string]any)
+	processID, _ := item["processId"].(string)
+	if threadID != s.threadID || turnID == "" || processID == "" || normalizeCodexItemType(stringFromCodexItem(item["type"])) != "commandExecution" {
+		return ""
+	}
+	if method == "item/completed" {
+		if item["status"] == "completed" {
+			delete(s.terminalProcesses[turnID], processID)
+		}
+		return ""
+	}
+	if s.terminalProcesses == nil {
+		s.terminalProcesses = make(map[string]map[string]bool)
+	}
+	if s.terminalProcesses[turnID] == nil {
+		s.terminalProcesses[turnID] = make(map[string]bool)
+	}
+	if _, exists := s.terminalProcesses[turnID][processID]; exists {
+		return ""
+	}
+	s.terminalProcesses[turnID][processID] = false
+	if !s.interruptedTurns[turnID] {
+		return ""
+	}
+	s.terminalProcesses[turnID][processID] = true
+	return processID
+}
+
+func stringFromCodexItem(value any) string {
+	text, _ := value.(string)
+	return text
+}
+
+func (s *CodexSession) beginTerminalCleanup() chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.terminalCleanupN == 0 {
+		s.terminalCleanup = make(chan struct{})
+	}
+	s.terminalCleanupN++
+	return s.terminalCleanup
+}
+
+func (s *CodexSession) finishTerminalCleanup() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.terminalCleanupN--
+	if s.terminalCleanupN == 0 && s.terminalCleanup != nil {
+		close(s.terminalCleanup)
+		s.terminalCleanup = nil
+	}
+}
+
+func (s *CodexSession) terminateCodexTerminals(threadID string, processIDs []string) {
+	if len(processIDs) == 0 {
+		return
+	}
+	done := s.beginTerminalCleanup()
+	for _, processID := range processIDs {
+		go func(processID string) {
+			defer s.finishTerminalCleanup()
+			ctx, cancel := context.WithTimeout(context.Background(), codexTerminalCleanupLimit)
+			defer cancel()
+			_, _ = s.rpcCall(ctx, "thread/backgroundTerminals/terminate", map[string]any{
+				"threadId": threadID, "processId": processID,
+			})
+		}(processID)
+	}
+	timer := time.NewTimer(codexTerminalCleanupLimit)
+	defer timer.Stop()
+	select {
+	case <-done:
+	case <-timer.C:
+	}
+}
+
+func (s *CodexSession) terminateCodexTerminal(processID string) {
+	s.mu.Lock()
+	threadID := s.threadID
+	s.mu.Unlock()
+	s.terminateCodexTerminals(threadID, []string{processID})
+}
+
+func (s *CodexSession) waitForTerminalCleanup(ctx context.Context) error {
+	s.mu.Lock()
+	done := s.terminalCleanup
+	s.mu.Unlock()
+	if done == nil {
+		return nil
+	}
+	timer := time.NewTimer(codexTerminalCleanupLimit)
+	defer timer.Stop()
+	select {
+	case <-done:
+		return nil
+	case <-timer.C:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
 func (s *CodexSession) Abort(ctx context.Context) error {
 	var tid, turnID, localID string
 	for {
@@ -1034,6 +1158,29 @@ func (s *CodexSession) Abort(ctx context.Context) error {
 	if rpcErr != nil {
 		return rpcErr
 	}
+	s.mu.Lock()
+	if s.interruptedTurns == nil {
+		s.interruptedTurns = make(map[string]bool)
+	}
+	if !s.interruptedTurns[turnID] {
+		s.terminalTurnOrder = append(s.terminalTurnOrder, turnID)
+	}
+	s.interruptedTurns[turnID] = true
+	for len(s.terminalTurnOrder) > 128 {
+		oldest := s.terminalTurnOrder[0]
+		s.terminalTurnOrder = s.terminalTurnOrder[1:]
+		delete(s.interruptedTurns, oldest)
+		delete(s.terminalProcesses, oldest)
+	}
+	processes := make([]string, 0, len(s.terminalProcesses[turnID]))
+	for processID := range s.terminalProcesses[turnID] {
+		if !s.terminalProcesses[turnID][processID] {
+			s.terminalProcesses[turnID][processID] = true
+			processes = append(processes, processID)
+		}
+	}
+	s.mu.Unlock()
+	s.terminateCodexTerminals(tid, processes)
 
 	s.emitMu.Lock()
 	defer s.emitMu.Unlock()
