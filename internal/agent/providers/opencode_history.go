@@ -6,36 +6,35 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 	"time"
 
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
 )
 
-func ListOpenCodeSessions(ctx context.Context, cfg LaunchConfig, command, cwd string, limit int) ([]sdk.ImportableSession, error) {
+func ListOpenCodeSessions(ctx context.Context, cfg LaunchConfig, command, cwd string, limit int, commandArgs ...string) ([]sdk.ImportableSession, error) {
 	if limit <= 0 {
 		limit = 50
 	}
-	baseURL := strings.TrimRight(strings.TrimSpace(os.Getenv("OPENCODE_SERVER_URL")), "/")
-	password := os.Getenv("OPENCODE_SERVER_PASSWORD")
+	baseURL := strings.TrimRight(strings.TrimSpace(openCodeCatalogEnv(cfg.Env, "OPENCODE_SERVER_URL")), "/")
+	password := openCodeCatalogEnv(cfg.Env, "OPENCODE_SERVER_PASSWORD")
 	version := 0
 	if strings.HasPrefix(command, "http://") || strings.HasPrefix(command, "https://") {
 		baseURL, version = strings.TrimRight(command, "/"), 2
 	}
 	if baseURL == "" {
-		server, err := sharedOpenCodePool(cfg.HomeDir, command, nil, openCodePoolEnv(cfg.Env)).Acquire(ctx)
+		server, err := sharedOpenCodePool(cfg.HomeDir, command, commandArgs, openCodePoolEnv(cfg.Env)).Acquire(ctx)
 		if err != nil {
 			return nil, err
 		}
 		baseURL, version, password = server.URL, server.Version, server.Password
 	}
-	if version == 0 && strings.TrimSpace(os.Getenv("OPENCODE_SERVER_URL")) != "" {
+	if version == 0 && strings.TrimSpace(openCodeCatalogEnv(cfg.Env, "OPENCODE_SERVER_URL")) != "" {
 		version = 2
 	}
 	if version == 0 {
 		var err error
-		version, err = probeOpenCodeBinaryVersion(ctx, command, nil, openCodePoolEnv(cfg.Env))
+		version, err = probeOpenCodeBinaryVersion(ctx, command, commandArgs, openCodePoolEnv(cfg.Env))
 		if err != nil {
 			return nil, err
 		}

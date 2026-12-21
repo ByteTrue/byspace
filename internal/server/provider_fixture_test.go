@@ -18,6 +18,14 @@ func isolatedServerOptions(t *testing.T, opts Options) Options {
 
 func TestOrdinaryFixturesDoNotProbeOrServeHostProviders(t *testing.T) {
 	assertNoProbes := providerfixture.InstallSentinels(t)
+	// Unfiltered history must obey these fixture-owned homes as well as the
+	// configured launchers; an enabled scripted Pi is not permission to read a user home.
+	historyHome := t.TempDir()
+	t.Setenv("HOME", historyHome)
+	t.Setenv("USERPROFILE", historyHome)
+	t.Setenv("CLAUDE_CONFIG_DIR", historyHome)
+	t.Setenv("PI_CODING_AGENT_DIR", historyHome)
+	t.Setenv("PI_CODING_AGENT_SESSION_DIR", "")
 	for name, construct := range map[string]func(*testing.T, string) *Server{
 		"default":  newTestServer,
 		"isolated": newIsolatedTestServer,
@@ -53,6 +61,10 @@ func TestOrdinaryFixturesDoNotProbeOrServeHostProviders(t *testing.T) {
 			srv.providerCatalogOrBuild("")
 			srv.providerCatalogOrBuild(t.TempDir())
 			srv.providerCatalogBuildWg.Wait()
+			payload := sessionListPayload(t, srv, map[string]any{})
+			if rows := payload["entries"].([]any); len(rows) != 0 {
+				t.Fatalf("ordinary fixture read unowned history: %#v", rows)
+			}
 			if err := srv.Close(); err != nil {
 				t.Fatal(err)
 			}

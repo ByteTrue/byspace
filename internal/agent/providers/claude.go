@@ -1225,9 +1225,19 @@ func ListClaudeSessions(claudeDirOverride, cwdFilter string, limit int) ([]sdk.I
 		}
 		root = filepath.Join(h, ".claude")
 	}
+	if info, err := os.Stat(root); err == nil && !info.IsDir() {
+		return nil, fmt.Errorf("Claude config directory is not a directory: %s", root)
+	} else if err != nil && !os.IsNotExist(err) {
+		return nil, err
+	}
 	projectsDir := filepath.Join(root, "projects")
-	if _, err := os.Stat(projectsDir); err != nil {
-		return []sdk.ImportableSession{}, nil
+	if info, err := os.Stat(projectsDir); err != nil {
+		if os.IsNotExist(err) {
+			return []sdk.ImportableSession{}, nil
+		}
+		return nil, err
+	} else if !info.IsDir() {
+		return nil, fmt.Errorf("Claude projects directory is not a directory: %s", projectsDir)
 	}
 
 	// A cwd filter can be answered by reading exactly one project directory: the SDK names it after the
@@ -1252,9 +1262,11 @@ func ListClaudeSessions(claudeDirOverride, cwdFilter string, limit int) ([]sdk.I
 		mtime time.Time
 	}
 	var files []cand
+	var scanErr error
 	collectProjectDir := func(projectDir string) {
 		entries, err := os.ReadDir(projectDir)
 		if err != nil {
+			scanErr = err
 			return
 		}
 		// Claude places subagent sidecars under <sessionId>/subagents/agent-*.jsonl; scanning only
@@ -1279,6 +1291,11 @@ func ListClaudeSessions(claudeDirOverride, cwdFilter string, limit int) ([]sdk.I
 				collectProjectDir(projectPath)
 			}
 		}
+	} else {
+		scanErr = err
+	}
+	if scanErr != nil {
+		return nil, scanErr
 	}
 	sort.Slice(files, func(i, j int) bool {
 		return files[i].mtime.After(files[j].mtime)

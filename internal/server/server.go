@@ -3801,6 +3801,9 @@ func (s *Server) chiefDreamToolPolicy(rec store.AgentRecord) *pi.ToolPolicy {
 }
 
 func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
+	if _, err := s.sessionProvider(providerOrDefault(rec.Provider)); err != nil {
+		return nil, err
+	}
 	s.mu.Lock()
 	if s.closing {
 		s.mu.Unlock()
@@ -3879,7 +3882,7 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 	if err != nil {
 		return nil, err
 	}
-	if sessionPath != "" && (rec.Provider == "pi" || rec.Provider == "") {
+	if sessionPath != "" && spec.Protocol == "pi-rpc" {
 		if restored, loadErr := pi.LoadTimelineFromJSONL(sessionPath); loadErr == nil && len(restored) > 0 {
 			sess.SeedTimeline(restored)
 		}

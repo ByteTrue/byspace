@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -23,17 +24,18 @@ type importedTranscript struct {
 
 // importProviderTranscript builds an agent record from a provider session handle.
 //
-// Only Claude Code is handled: it is the one non-pi provider whose transcript the daemon can read
-// back, and the handle the client sends is the session id Claude itself wrote, not a path — the
-// transcript lives under an encoded directory the client never sees.
+// File-based Claude clients hydrate from their own configured history; other
+// protocols load native history when their configured client resumes the handle.
 func (s *Server) importProviderTranscript(provider, handle, requestedCwd string) (importedTranscript, error) {
-	if provider != "claude" {
-		// A provider that cannot be probed still imports: the transcript is the caller's, and the
-		// handle is only ever a label. Refusing here made the manual import form unusable for every
-		// provider whose CLI is not installed, which is exactly when a user reaches for it.
+	spec, err := s.sessionProvider(provider)
+	if err != nil {
+		return importedTranscript{}, err
+	}
+	if spec.Protocol != "claude-stream" {
+		// Native clients own lookup and history hydration when resuming this handle.
 		return s.importHandleOnlyRecord(provider, handle, requestedCwd)
 	}
-	transcript, err := findClaudeTranscript(handle)
+	transcript, err := findClaudeTranscriptIn(s.claudeHistoryDirectory(provider), handle)
 	if err != nil {
 		return importedTranscript{}, err
 	}
@@ -62,7 +64,7 @@ func (s *Server) importProviderTranscript(provider, handle, requestedCwd string)
 	return importedTranscript{
 		record: store.AgentRecord{
 			ID:          newAgentID(),
-			Provider:    "claude",
+			Provider:    provider,
 			Cwd:         cwd,
 			WorkspaceID: ws.WorkspaceID,
 			CreatedAt:   time.Now().UTC().Format(time.RFC3339Nano),
@@ -70,7 +72,7 @@ func (s *Server) importProviderTranscript(provider, handle, requestedCwd string)
 			Title:       &title,
 			LastStatus:  "idle",
 			Persistence: &store.AgentPersistenceHandle{
-				Provider:  "claude",
+				Provider:  provider,
 				SessionID: strings.TrimSuffix(handle, ".jsonl"),
 				// The session id, not the transcript path: the provider resumes by id, and the
 				// imported history is seeded from the transcript separately.
@@ -79,6 +81,21 @@ func (s *Server) importProviderTranscript(provider, handle, requestedCwd string)
 		},
 		history: history,
 	}, nil
+}
+
+// rollbackArchivedImport restores the durable owner and closes any staged runtime
+// if native resume or an explicit selection override fails.
+func (s *Server) rollbackArchivedImport(ctx context.Context, original store.AgentRecord, mp *managedPi) error {
+	archiveErr := s.archiveNativeRecord(ctx, original)
+	var closeErr error
+	if mp != nil {
+		closeErr = s.detachAndCloseRuntime(original.ID, mp)
+	}
+	saveErr := s.store.UpsertAgent(original)
+	if saveErr == nil {
+		s.broadcastAgentUpdate(original)
+	}
+	return errors.Join(archiveErr, closeErr, saveErr)
 }
 
 // importFailureMessage turns a launch failure into something a user can act on.
@@ -92,11 +109,11 @@ func importFailureMessage(provider string, err error) string {
 	return err.Error()
 }
 
-// findClaudeTranscript locates `<config>/projects/**\/<sessionId>.jsonl`.
+// findClaudeTranscriptIn locates `<config>/projects/**\/<sessionId>.jsonl`.
 //
 // The session id is the file name, so the project directory does not have to be guessed from the
 // cwd — which matters when the caller only has a handle.
-func findClaudeTranscript(handle string) (string, error) {
+func findClaudeTranscriptIn(root, handle string) (string, error) {
 	trimmed := strings.TrimSpace(handle)
 	if trimmed == "" {
 		return "", errors.New("an import needs the provider session handle")
@@ -107,7 +124,9 @@ func findClaudeTranscript(handle string) (string, error) {
 		}
 		return "", fmt.Errorf("no Claude transcript at %s", trimmed)
 	}
-	root := strings.TrimSpace(os.Getenv("CLAUDE_CONFIG_DIR"))
+	if root == "" {
+		root = strings.TrimSpace(os.Getenv("CLAUDE_CONFIG_DIR"))
+	}
 	if root == "" {
 		home, err := os.UserHomeDir()
 		if err != nil {
