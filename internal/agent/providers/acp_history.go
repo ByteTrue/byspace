@@ -16,6 +16,9 @@ func ListACPSessions(ctx context.Context, cfg LaunchConfig, spec ProviderSpec, c
 	if limit <= 0 {
 		limit = 50
 	}
+	if limit > 500 {
+		limit = 500
+	}
 	bin := strings.TrimSpace(command)
 	args := append([]string(nil), spec.DefaultArgs...)
 	if bin == "" {
@@ -40,13 +43,17 @@ func ListACPSessions(ctx context.Context, cfg LaunchConfig, spec ProviderSpec, c
 	if err != nil {
 		return nil, err
 	}
+	diagnostics := newACPDiagnostics(cmd.Env)
+	cmd.Stderr = diagnostics
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
 	s := &ACPSession{provider: spec.ID, cmd: cmd, stdin: stdin, cwd: cwd, pending: make(map[int64]chan map[string]any), eventSubscribers: make(map[int]func(map[string]any)), pendingPermissions: make(map[string]map[string]any), permissionRPCIDs: make(map[string]any), waitDone: make(chan struct{}), activeTextIdx: -1, activeThinkIdx: -1, activeUserTextIdx: -1, toolIndexByID: make(map[string]int), status: "idle"}
+	s.diagnostics = diagnostics
+	s.importHistory = &acpImportHistory{}
 	s.frames = sdk.NewStreamFrames(func() {})
 	go s.readLoop(stdout)
-	go func() { _ = cmd.Wait(); close(s.waitDone) }()
+	go s.waitForProcess()
 	defer s.Close()
 	caps := acpProviderClientCapabilities(spec.ID, cfg.ProviderConfig)
 	delete(caps, "elicitation") // History discovery has no user to answer forms.
@@ -54,15 +61,23 @@ func ListACPSessions(ctx context.Context, cfg LaunchConfig, spec ProviderSpec, c
 	if err != nil {
 		return nil, fmt.Errorf("acp initialize: %w", err)
 	}
+	s.configureAntigravityReplay(initialized)
 	capabilities, _ := initialized["agentCapabilities"].(map[string]any)
 	sessionCapabilities, _ := capabilities["sessionCapabilities"].(map[string]any)
 	if sessionCapabilities["list"] == nil {
 		return []sdk.ImportableSession{}, nil
 	}
 	entries := make([]sdk.ImportableSession, 0, limit)
+	canLoad, _ := capabilities["loadSession"].(bool)
+	canClose := sessionCapabilities["close"] != nil
+	if enabled, ok := sessionCapabilities["close"].(bool); ok {
+		canClose = enabled
+	}
+	historyDeadline := time.Now().Add(60 * time.Second)
+	scanned := 0
 	seen, cursors := map[string]bool{}, map[string]bool{}
 	cursor := ""
-	for len(entries) < limit && len(seen) < 500 {
+	for len(entries) < limit && scanned < 500 {
 		params := map[string]any{}
 		if cwd != "" {
 			params["cwd"] = cwd
@@ -76,6 +91,10 @@ func ListACPSessions(ctx context.Context, cfg LaunchConfig, spec ProviderSpec, c
 		}
 		rows, _ := response["sessions"].([]any)
 		for _, raw := range rows {
+			if scanned >= 500 || len(entries) >= limit {
+				break
+			}
+			scanned++
 			row, _ := raw.(map[string]any)
 			id, _ := row["sessionId"].(string)
 			if id == "" || seen[id] {
@@ -88,7 +107,17 @@ func ListACPSessions(ctx context.Context, cfg LaunchConfig, spec ProviderSpec, c
 			if updated == "" {
 				updated = time.Unix(0, 0).UTC().Format(time.RFC3339Nano)
 			}
-			entries = append(entries, sdk.ImportableSession{Provider: cfg.Provider, ProviderLabel: spec.Label, ProviderHandleID: id, Cwd: rowCwd, Title: title, LastActivityAt: updated})
+			entry := sdk.ImportableSession{Provider: cfg.Provider, ProviderLabel: spec.Label, ProviderHandleID: id, Cwd: rowCwd, Title: title, LastActivityAt: updated}
+			if canLoad && time.Now().Before(historyDeadline) {
+				keep, err := s.loadImportPreviews(ctx, historyDeadline, canClose, &entry)
+				if err != nil {
+					return nil, err
+				}
+				if !keep {
+					continue
+				}
+			}
+			entries = append(entries, entry)
 			if len(entries) >= limit {
 				break
 			}
