@@ -1388,6 +1388,16 @@ func LoadClaudeTranscript(filePath string) ([]sdk.TimelineEntry, string, string,
 	return entries, cwd, title, nil
 }
 
+// ReadClaudeImport reads the native identity and replay from the same transcript.
+// A caller-supplied filename is not a native session ID.
+func ReadClaudeImport(filePath string) (sdk.ImportableSession, []sdk.TimelineEntry, error) {
+	meta := parseClaudeSessionMeta(filePath, time.Now())
+	if strings.TrimSpace(meta.handle) == "" {
+		return sdk.ImportableSession{}, nil, fmt.Errorf("Claude transcript has no native session ID: %s", filePath)
+	}
+	return sdk.ImportableSession{Provider: "claude", ProviderLabel: "Claude", ProviderHandleID: meta.handle, Cwd: meta.cwd, Title: meta.displayTitle()}, meta.entries, nil
+}
+
 // claudeSessionMeta is everything the import sheet shows for one transcript.
 //
 // The handle is the session id, not the file path: the file lives under an encoded directory the

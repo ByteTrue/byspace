@@ -39,10 +39,11 @@ func (s *Server) importProviderTranscript(provider, handle, requestedCwd string)
 	if err != nil {
 		return importedTranscript{}, err
 	}
-	history, transcriptCwd, title, err := providers.LoadClaudeTranscript(transcript)
+	descriptor, history, err := providers.ReadClaudeImport(transcript)
 	if err != nil {
 		return importedTranscript{}, err
 	}
+	transcriptCwd, title := descriptor.Cwd, descriptor.Title
 	if len(history) == 0 {
 		return importedTranscript{}, errors.New("the Claude transcript has no messages to import")
 	}
@@ -73,10 +74,10 @@ func (s *Server) importProviderTranscript(provider, handle, requestedCwd string)
 			LastStatus:  "idle",
 			Persistence: &store.AgentPersistenceHandle{
 				Provider:  provider,
-				SessionID: strings.TrimSuffix(handle, ".jsonl"),
+				SessionID: descriptor.ProviderHandleID,
 				// The session id, not the transcript path: the provider resumes by id, and the
 				// imported history is seeded from the transcript separately.
-				NativeHandle: strings.TrimSuffix(handle, ".jsonl"),
+				NativeHandle: descriptor.ProviderHandleID,
 			},
 		},
 		history: history,
@@ -125,14 +126,7 @@ func findClaudeTranscriptIn(root, handle string) (string, error) {
 		return "", fmt.Errorf("no Claude transcript at %s", trimmed)
 	}
 	if root == "" {
-		root = strings.TrimSpace(os.Getenv("CLAUDE_CONFIG_DIR"))
-	}
-	if root == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return "", err
-		}
-		root = filepath.Join(home, ".claude")
+		return "", errors.New("Claude history has no configured directory or home")
 	}
 	projectsDir := filepath.Join(root, "projects")
 	var found string

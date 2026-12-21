@@ -5,13 +5,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 
 	"github.com/ByteTrue/byspace/internal/agent/pi"
 	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"github.com/ByteTrue/byspace/internal/store"
-	"runtime"
 )
 
 // sessionProvider selects a configured client without probing or inventing a command.
@@ -62,11 +62,12 @@ func (s *Server) sessionProviderIDs() []string {
 	return out
 }
 
-func (s *Server) piHistoryOptions(provider, cwd string, limit int) pi.HistoryOptions {
-	env := s.agentEnv(store.AgentRecord{Provider: provider})
-	agentDir := envValue(env, "PI_CODING_AGENT_DIR")
+func (s *Server) piHistoryOptions(provider, cwd string, limit int) (pi.HistoryOptions, error) {
+	agentDir := s.historyEnvValue(provider, "PI_CODING_AGENT_DIR")
 	if agentDir == "" {
-		agentDir = filepath.Join(providerUserHome(env), ".pi", "agent")
+		if home := s.historyUserHome(provider); home != "" {
+			agentDir = filepath.Join(home, ".pi", "agent")
+		}
 	}
 	explicit := ""
 	if provider == "pi" {
@@ -79,13 +80,17 @@ func (s *Server) piHistoryOptions(provider, cwd string, limit int) pi.HistoryOpt
 		}
 	}
 	if explicit == "" {
-		explicit = envValue(env, "PI_CODING_AGENT_SESSION_DIR")
+		explicit = s.historyEnvValue(provider, "PI_CODING_AGENT_SESSION_DIR")
 	}
 	if explicit == "" {
-		for _, settings := range []string{filepath.Join(cwd, ".pi", "settings.json"), filepath.Join(agentDir, "settings.json")} {
-			if cwd == "" && settings == filepath.Join(cwd, ".pi", "settings.json") {
-				continue
-			}
+		settingsFiles := []string{}
+		if cwd != "" {
+			settingsFiles = append(settingsFiles, filepath.Join(cwd, ".pi", "settings.json"))
+		}
+		if agentDir != "" {
+			settingsFiles = append(settingsFiles, filepath.Join(agentDir, "settings.json"))
+		}
+		for _, settings := range settingsFiles {
 			raw, err := os.ReadFile(settings)
 			if err != nil {
 				continue
@@ -100,31 +105,52 @@ func (s *Server) piHistoryOptions(provider, cwd string, limit int) pi.HistoryOpt
 		}
 	}
 	if explicit == "" {
+		if agentDir == "" {
+			return pi.HistoryOptions{}, fmt.Errorf("provider %q has no configured history directory or home", provider)
+		}
 		explicit = filepath.Join(agentDir, "sessions")
 	}
 	if !filepath.IsAbs(explicit) && cwd != "" {
 		explicit = filepath.Join(cwd, explicit)
 	}
-	return pi.HistoryOptions{SessionDir: explicit, AgentDir: agentDir, Cwd: cwd, Limit: limit}
+	return pi.HistoryOptions{SessionDir: explicit, AgentDir: agentDir, Cwd: cwd, Limit: limit}, nil
 }
 
-func providerUserHome(env []string) string {
-	if home := envValue(env, "USERPROFILE"); home != "" && runtime.GOOS == "windows" {
+// History discovery must not consult process-global defaults after the selected
+// configuration removed them. Explicit profile values still override removals.
+func (s *Server) historyEnvValue(provider, key string) string {
+	cfg := s.providerConfigFor(provider)
+	configured, _ := cfg["env"].(map[string]any)
+	for name, raw := range configured {
+		if sameEnvKey(name, key) {
+			value, _ := raw.(string)
+			return value
+		}
+	}
+	unset, _ := cfg["unsetEnv"].([]any)
+	for _, raw := range unset {
+		if name, ok := raw.(string); ok && sameEnvKey(name, key) {
+			return ""
+		}
+	}
+	return envValue(s.agentEnv(store.AgentRecord{Provider: provider}), key)
+}
+
+func (s *Server) historyUserHome(provider string) string {
+	if home := s.historyEnvValue(provider, "USERPROFILE"); home != "" && runtime.GOOS == "windows" {
 		return home
 	}
-	if home := envValue(env, "HOME"); home != "" {
-		return home
-	}
-	home, _ := os.UserHomeDir()
-	return home
+	return s.historyEnvValue(provider, "HOME")
 }
 
 func (s *Server) claudeHistoryDirectory(provider string) string {
-	env := s.agentEnv(store.AgentRecord{Provider: provider})
-	if root := envValue(env, "CLAUDE_CONFIG_DIR"); root != "" {
+	if root := s.historyEnvValue(provider, "CLAUDE_CONFIG_DIR"); root != "" {
 		return root
 	}
-	return filepath.Join(providerUserHome(env), ".claude")
+	if home := s.historyUserHome(provider); home != "" {
+		return filepath.Join(home, ".claude")
+	}
+	return ""
 }
 
 func supportsSessionListing(protocol string) bool {

@@ -440,7 +440,11 @@ func (s *Server) listNativeProviderSessions(ctx context.Context, provider, cwd s
 	args := argv[min(1, len(argv)):]
 	switch spec.Protocol {
 	case "pi-rpc":
-		sessions, err := pi.ListImportableSessions(s.piHistoryOptions(provider, cwd, limit))
+		historyOptions, err := s.piHistoryOptions(provider, cwd, limit)
+		if err != nil {
+			return nil, err
+		}
+		sessions, err := pi.ListImportableSessions(historyOptions)
 		out := make([]sdk.ImportableSession, 0, len(sessions))
 		for _, session := range sessions {
 			title := ""
@@ -451,7 +455,11 @@ func (s *Server) listNativeProviderSessions(ctx context.Context, provider, cwd s
 		}
 		return out, err
 	case "claude-stream":
-		return providers.ListClaudeSessions(s.claudeHistoryDirectory(provider), cwd, limit)
+		root := s.claudeHistoryDirectory(provider)
+		if root == "" {
+			return nil, fmt.Errorf("provider %q has no configured history directory or home", provider)
+		}
+		return providers.ListClaudeSessions(root, cwd, limit)
 	case "codex-rpc":
 		return providers.ListCodexSessions(ctx, command, cwd, cfg.Env, limit, args...)
 	case "opencode-http":
@@ -525,11 +533,20 @@ func (s *Server) handleImportAgent(ctx context.Context, sink frameSink, raw json
 		return
 	}
 	provider := providerOrDefault(req.Provider)
-	if _, err := s.sessionProvider(provider); err != nil {
+	spec, err := s.sessionProvider(provider)
+	if err != nil {
 		failImport(err.Error())
 		return
 	}
 	handle := strings.TrimSpace(req.ProviderHandleID)
+	if spec.Protocol == "claude-stream" && strings.HasSuffix(handle, ".jsonl") {
+		descriptor, _, err := providers.ReadClaudeImport(handle)
+		if err != nil {
+			failImport(err.Error())
+			return
+		}
+		handle = descriptor.ProviderHandleID
+	}
 	if s.providerSessionAlreadyImported(provider, handle) {
 		failImport(fmt.Sprintf("Provider session is already imported: %s", handle))
 		return
@@ -581,7 +598,6 @@ func (s *Server) handleImportAgent(ctx context.Context, sink frameSink, raw json
 
 	var rec store.AgentRecord
 	var history []sdk.TimelineEntry
-	spec, _ := s.sessionProvider(provider)
 	if spec.Protocol == "pi-rpc" {
 		sessionFile := strings.TrimSpace(req.ProviderHandleID)
 		desc, err := pi.ParseSessionFile(sessionFile, time.Now())
