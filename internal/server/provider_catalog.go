@@ -83,7 +83,7 @@ func (s *Server) discoveredProviderCatalog(ctx context.Context, providerID, cwd 
 	case "pi-rpc", "codex-rpc":
 		return providers.ProviderCatalog{Models: s.discoveredModels(ctx, providerID, cwd)}
 	case "claude-stream":
-		return providers.ProviderCatalog{Models: s.discoveredClaudeModels(ctx), ModelsProvided: true}
+		return s.discoveredClaudeModels(ctx, providerID)
 	case "opencode-http":
 		return s.probeOpenCodeCatalog(ctx, cwd)
 	}
@@ -96,10 +96,19 @@ func (s *Server) discoveredProviderCatalog(ctx context.Context, providerID, cwd 
 	return catalog
 }
 
-func (s *Server) discoveredClaudeModels(ctx context.Context) []sdk.CatalogModel {
-	config := s.providerConfigFor("claude")
+func (s *Server) discoveredClaudeModels(ctx context.Context, providerID string) providers.ProviderCatalog {
+	config := s.providerConfigFor(providerID)
 	version := providers.ProbeClaudeCodeVersion(ctx, config)
-	return providers.ClaudeModelsWithSettingsVersion(config, version, map[string]struct{}{})
+	discovered, err := providers.ProbeClaudeModels(ctx, config)
+	catalog := providers.ProviderCatalog{
+		Models:         providers.ClaudeModelsWithSettingsVersion(config, version, discovered),
+		ModelsProvided: true,
+	}
+	if err != nil {
+		catalog.Error = err.Error()
+		catalog.Models = providers.ClaudeModelsWithSettingsVersion(config, version, map[string]struct{}{})
+	}
+	return catalog
 }
 
 func (s *Server) probeOpenCodeCatalog(ctx context.Context, cwd string) providers.ProviderCatalog {
