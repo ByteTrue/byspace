@@ -27,8 +27,8 @@ type providerCatalogSharedProbe struct {
 
 func providerCatalogIsGlobal(cfg map[string]any, id string) bool {
 	config, _ := providersFromConfig(cfg)[id].(map[string]any)
-	spec, _ := providers.ProviderSpecForLaunch(id, config)
-	return spec.CatalogIsGlobal()
+	spec, _, err := providers.ProviderSpecForLaunch(id, config)
+	return err == nil && spec.CatalogIsGlobal()
 }
 
 // Entry maps are private to each merge; a failed probe can inherit different last-good fields

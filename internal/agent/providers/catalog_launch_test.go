@@ -52,7 +52,10 @@ func TestCatalogDerivedProviderInheritsNativeExecutable(t *testing.T) {
 			t.Setenv("CATALOG_ALIAS_COMMAND", "")
 			t.Setenv("PI_COMMAND", "")
 			t.Setenv("PI_ACP_PI_COMMAND", "")
-			_, command, _ := ProviderCommandForLaunch(LaunchConfig{Provider: "catalog-alias", ProviderConfig: map[string]any{"extends": id}})
+			_, command, _, commandErr := ProviderCommandForLaunch(LaunchConfig{Provider: "catalog-alias", ProviderConfig: map[string]any{"extends": id}})
+			if commandErr != nil {
+				t.Fatal(commandErr)
+			}
 			if command != id {
 				t.Fatalf("inherited command = %q, want %q", command, id)
 			}

@@ -244,7 +244,10 @@ func GetProviderSpec(providerID string) ProviderSpec {
 
 // isProviderLaunchAvailable probes only the executable selected for this launch.
 func isProviderLaunchAvailable(cfg LaunchConfig) bool {
-	spec, command, _ := ProviderCommandForLaunch(cfg)
+	spec, command, _, err := ProviderCommandForLaunch(cfg)
+	if err != nil {
+		return false
+	}
 	if spec.Protocol == "opencode-http" {
 		if strings.HasPrefix(command, "http://") || strings.HasPrefix(command, "https://") {
 			return true
@@ -300,7 +303,10 @@ func BuildSnapshotEntriesFor(discoverCatalog func(providerID string) ProviderCat
 // It supplies a preliminary catalog while runtime discovery runs independently.
 func BuildSnapshotMetadata(piCommandOverride string, customProviders map[string]any) []map[string]any {
 	present := func(cfg LaunchConfig) bool {
-		spec, command, _ := ProviderCommandForLaunch(cfg)
+		spec, command, _, err := ProviderCommandForLaunch(cfg)
+		if err != nil {
+			return false
+		}
 		if spec.Protocol == "opencode-http" {
 			if strings.HasPrefix(command, "http://") || strings.HasPrefix(command, "https://") {
 				return true
@@ -311,7 +317,7 @@ func BuildSnapshotMetadata(piCommandOverride string, customProviders map[string]
 		if resolved == "" {
 			return false
 		}
-		_, err := os.Stat(resolved)
+		_, err = os.Stat(resolved)
 		return err == nil
 	}
 	claudeModels := func(cfg map[string]any) []sdk.CatalogModel {
@@ -350,9 +356,14 @@ func buildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 		if spec.ID == "pi" {
 			launch.CommandOverride = piCommandOverride
 		}
-		if enabled && available(launch) {
+		configuredCatalog := hasConfiguredCatalog(spec, override)
+		_, _, commandErr := ProviderSpecForLaunch(spec.ID, override)
+		if commandErr != nil {
+			status = "error"
+			providerErr = commandErr.Error()
+		} else if enabled && available(launch) {
 			status = "ready"
-			if spec.ID == "claude" {
+			if !configuredCatalog && spec.ID == "claude" {
 				// Local settings are available before runtime discovery. Once probing is requested,
 				// keep its curated fallback catalog and expose probe errors through the normal contract.
 				override, _ := customProviders[spec.ID].(map[string]any)
@@ -360,15 +371,15 @@ func buildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 					discovered := discoverCatalog(spec.ID)
 					providerErr = discovered.Error
 					if discovered.ModelsProvided || len(discovered.Models) > 0 {
-						models = MergeProviderModels(spec.ID, override, discovered.Models)
+						models = discovered.Models
 					}
 					if providerErr != "" {
 						status = "error"
 					}
 				} else {
-					models = MergeProviderModels(spec.ID, override, claudeModels(override))
+					models = claudeModels(override)
 				}
-			} else if discoverCatalog != nil {
+			} else if !configuredCatalog && discoverCatalog != nil {
 				discovered := discoverCatalog(spec.ID)
 				providerErr = discovered.Error
 				if discovered.ModelsProvided || len(discovered.Models) > 0 {
@@ -395,7 +406,7 @@ func buildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 		if providerErr != "" {
 			entry["error"] = providerErr
 		}
-		entries = append(entries, withShownModels(withCatalog(entry, models, modes), override))
+		entries = append(entries, withShownModels(withCatalog(entry, MergeProviderModels(spec.ID, override, models), modes), override))
 	}
 
 	// The scripted providers follow the built-ins, matching node's registry which lists every registered
@@ -420,7 +431,7 @@ func buildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 			status = "ready"
 		}
 		override, _ := customProviders[spec.ID].(map[string]any)
-		entries = append(entries, withShownModels(withCatalog(map[string]any{
+		entry := map[string]any{
 			"provider":    spec.ID,
 			"label":       spec.Label,
 			"status":      status,
@@ -428,7 +439,12 @@ func buildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 			"source":      "builtin",
 			"fetchedAt":   now,
 			"description": spec.Description,
-		}, spec.Models, spec.Modes), override))
+		}
+		if _, _, err := ProviderSpecForLaunch(spec.ID, override); err != nil {
+			entry["status"] = "error"
+			entry["error"] = err.Error()
+		}
+		entries = append(entries, withShownModels(withCatalog(entry, spec.Models, spec.Modes), override))
 	}
 
 	// Append user-added custom/plugin providers (e.g. Cursor, Kimi, Kiro, Trae, Z.AI, etc.)
@@ -462,16 +478,21 @@ func buildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 		// only `enabled` made a provider whose CLI had been removed look usable until the first message failed —
 		// and the picker offered it as a choice.
 		status := "ready"
-		if !enabled {
+		providerErr := ""
+		_, _, commandErr := ProviderSpecForLaunch(id, cfgMap)
+		if commandErr != nil {
+			status = "error"
+			providerErr = commandErr.Error()
+		} else if !enabled {
 			status = "unavailable"
 		} else if !available(LaunchConfig{Provider: id, ProviderConfig: cfgMap}) {
 			status = "unavailable"
 		}
-		providerErr := ""
-		if status == "ready" && spec.Protocol == "claude-stream" {
+		configuredCatalog := hasConfiguredCatalog(spec, cfgMap)
+		if status == "ready" && !configuredCatalog && spec.Protocol == "claude-stream" {
 			runtimeModels = claudeModels(cfgMap)
 		}
-		if status == "ready" && discoverCatalog != nil {
+		if status == "ready" && !configuredCatalog && discoverCatalog != nil {
 			discovered := discoverCatalog(id)
 			providerErr = discovered.Error
 			if discovered.ModelsProvided || len(discovered.Models) > 0 {
@@ -499,6 +520,15 @@ func buildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 		entries = append(entries, withShownModels(withCatalog(entry, MergeProviderModels(id, cfgMap, runtimeModels), runtimeModes), cfgMap))
 	}
 	return entries
+}
+
+// Only native runtimes with static modes can supply a complete configured catalog.
+// OpenCode agents and explicit ACP overrides still negotiate their modes at runtime.
+func hasConfiguredCatalog(spec ProviderSpec, cfg map[string]any) bool {
+	if spec.Protocol == "acp" || spec.Protocol == "opencode-http" || configStringField(cfg, "extends") == "acp" {
+		return false
+	}
+	return len(spec.Modes) > 0 && len(catalogModelsFromConfig(cfg["models"], spec.ID)) > 0
 }
 
 // withCatalog adds models and modes for providers whose CLI is ready. A provider with a catalog
@@ -616,8 +646,11 @@ func piExtensionOptionsFor(cfg LaunchConfig) pi.ExtensionOptions {
 
 // ProviderCommandForLaunch selects the configured command without starting a process.
 // Cache identity uses this too, including while holding the catalog lock.
-func ProviderCommandForLaunch(cfg LaunchConfig) (ProviderSpec, string, []string) {
-	spec, argv := ProviderSpecForLaunch(cfg.Provider, cfg.ProviderConfig)
+func ProviderCommandForLaunch(cfg LaunchConfig) (ProviderSpec, string, []string, error) {
+	spec, argv, err := ProviderSpecForLaunch(cfg.Provider, cfg.ProviderConfig)
+	if err != nil {
+		return spec, "", nil, err
+	}
 	cmd := strings.TrimSpace(cfg.CommandOverride)
 	if cmd == "" {
 		envKey := strings.ToUpper(strings.ReplaceAll(spec.ID, "-", "_")) + "_COMMAND"
@@ -635,16 +668,19 @@ func ProviderCommandForLaunch(cfg LaunchConfig) (ProviderSpec, string, []string)
 	if cmd == "" {
 		cmd = spec.Binary
 	}
-	return spec, cmd, argv
+	return spec, cmd, argv, nil
 }
 
 // ResolveProviderLaunch applies the same executable resolution as session launch.
-func ResolveProviderLaunch(cfg LaunchConfig) (ProviderSpec, string, []string) {
+func ResolveProviderLaunch(cfg LaunchConfig) (ProviderSpec, string, []string, error) {
 	return resolveProviderLaunch(cfg)
 }
 
-func resolveProviderLaunch(cfg LaunchConfig) (ProviderSpec, string, []string) {
-	spec, cmd, argv := ProviderCommandForLaunch(cfg)
+func resolveProviderLaunch(cfg LaunchConfig) (ProviderSpec, string, []string, error) {
+	spec, cmd, argv, err := ProviderCommandForLaunch(cfg)
+	if err != nil {
+		return spec, "", nil, err
+	}
 	if cmd != "" {
 		resolveCommand := cmd
 		if spec.Protocol == "opencode-http" && strings.HasSuffix(cmd, " acp") {
@@ -658,13 +694,16 @@ func resolveProviderLaunch(cfg LaunchConfig) (ProviderSpec, string, []string) {
 			cmd = resolved
 		}
 	}
-	return spec, cmd, argv
+	return spec, cmd, argv, nil
 }
 
 // PiCatalogLaunch uses the same interpreter, script and flags as a normal Pi session.
-func PiCatalogLaunch(cfg LaunchConfig) pi.LaunchOptions {
-	_, command, argv := resolveProviderLaunch(cfg)
-	return pi.LaunchOptions{Command: command, Args: argv[min(1, len(argv)):], Cwd: cfg.Cwd, Env: cfg.Env}
+func PiCatalogLaunch(cfg LaunchConfig) (pi.LaunchOptions, error) {
+	_, command, argv, err := resolveProviderLaunch(cfg)
+	if err != nil {
+		return pi.LaunchOptions{}, err
+	}
+	return pi.LaunchOptions{Command: command, Args: argv[min(1, len(argv)):], Cwd: cfg.Cwd, Env: cfg.Env}, nil
 }
 
 func MuseProviderSpec() ProviderSpec {
@@ -688,21 +727,26 @@ func OMPProviderSpec() ProviderSpec {
 
 // StartProviderSession launches the appropriate host session for any built-in or custom provider.
 func StartProviderSession(cfg LaunchConfig) (ManagedSession, error) {
+	spec, cmd, argv, err := ProviderCommandForLaunch(cfg)
+	if err != nil {
+		return nil, err
+	}
 	// Fail closed before anything is resolved or spawned: a session that must not touch the
 	// workspace cannot run on a protocol with no way to enforce that.
 	if cfg.DisableTools {
-		spec, _ := ProviderSpecForLaunch(cfg.Provider, cfg.ProviderConfig)
 		if spec.Protocol != "pi-rpc" {
 			return nil, fmt.Errorf("provider %q cannot start a session with every tool disabled: only pi can enforce it", spec.ID)
 		}
 	}
 	if cfg.ToolPolicy != nil {
-		spec, _ := ProviderSpecForLaunch(cfg.Provider, cfg.ProviderConfig)
 		if spec.Protocol != "pi-rpc" {
 			return nil, fmt.Errorf("provider %q cannot start a session under a tool policy: only pi can enforce it", spec.ID)
 		}
 	}
-	spec, cmd, argv := resolveProviderLaunch(cfg)
+	spec, cmd, argv, err = resolveProviderLaunch(cfg)
+	if err != nil {
+		return nil, err
+	}
 	// A profile's command may name an interpreter plus the script to run. Dropping the tail started
 	// the interpreter with the provider's flags instead of the program the user configured.
 	var providerArgs []string
