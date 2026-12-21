@@ -39,6 +39,8 @@ func TestProcessExitSubprocessHelper(t *testing.T) {
 		os.Exit(runProcessExitCodexHelper())
 	case "opencode":
 		os.Exit(runProcessExitOpenCodeHelper())
+	case "omp":
+		os.Exit(runProcessExitOMPHelper())
 	default:
 		os.Exit(2)
 	}
@@ -297,6 +299,216 @@ func TestCodexProcessExitAndCloseSuppression(t *testing.T) {
 			t.Fatalf("intentional close late wait: %v", err)
 		}
 	})
+}
+
+func TestCodexAutoReviewInitializesThreadReviewer(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, resume := range []bool{false, true} {
+		t.Run(map[bool]string{false: "start", true: "resume"}[resume], func(t *testing.T) {
+			capturePath := filepath.Join(t.TempDir(), "codex-requests.jsonl")
+			env := append(os.Environ(), processExitHelperEnv+"=codex", "BYSPACE_CODEX_CAPTURE_PATH="+capturePath)
+			handle := ""
+			if resume {
+				handle = "thread-existing"
+			}
+			sess, err := startCodexSessionWithArgs(LaunchConfig{
+				Cwd: t.TempDir(), Model: "gpt-5.4", ModeID: "auto-review", SessionHandle: handle, Env: env,
+			}, exe, []string{"-test.run=^TestProcessExitSubprocessHelper$", "--"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer sess.Close()
+			raw, err := os.ReadFile(capturePath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var threadParams map[string]any
+			wantedMethod := "thread/start"
+			if resume {
+				wantedMethod = "thread/resume"
+			}
+			for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+				var req map[string]any
+				if json.Unmarshal([]byte(line), &req) != nil || req["method"] != wantedMethod {
+					continue
+				}
+				threadParams, _ = req["params"].(map[string]any)
+			}
+			if threadParams == nil || threadParams["approvalsReviewer"] != "auto_review" {
+				t.Fatalf("%s params = %#v", wantedMethod, threadParams)
+			}
+			if threadParams["approvalPolicy"] != "on-request" {
+				t.Fatalf("%s approvalPolicy = %#v", wantedMethod, threadParams["approvalPolicy"])
+			}
+			sandbox, _ := threadParams["sandbox"].(string)
+			if sandbox != "workspace-write" {
+				t.Fatalf("%s sandbox = %q, want workspace-write", wantedMethod, sandbox)
+			}
+		})
+	}
+}
+
+func runProcessExitOMPHelper() int {
+	encoder := json.NewEncoder(os.Stdout)
+	decoder := json.NewDecoder(os.Stdin)
+	if encoder.Encode(map[string]any{"type": "ready", "protocolVersion": 1}) != nil {
+		return 2
+	}
+	for {
+		var request map[string]any
+		if err := decoder.Decode(&request); err != nil {
+			return 0
+		}
+		id := request["id"]
+		command := request["type"]
+		if command == "get_available_models" {
+			if encoder.Encode(map[string]any{"type": "response", "id": id, "command": command, "success": true, "data": map[string]any{"models": []any{map[string]any{"provider": "openai", "id": "gpt-5", "name": "GPT-5", "reasoning": true, "thinking": map[string]any{"efforts": []string{"low", "high"}, "defaultLevel": "high"}}}}}) != nil {
+				return 2
+			}
+			continue
+		}
+		if command == "set_fast_mode" {
+			if encoder.Encode(map[string]any{"type": "response", "id": id, "command": command, "success": true, "data": map[string]any{"enabled": request["enabled"], "active": request["enabled"]}}) != nil {
+				return 2
+			}
+			continue
+		}
+		if command == "prompt" {
+			if encoder.Encode(map[string]any{"type": "extension_ui_request", "id": "approval-1", "method": "select", "title": "Allow tool: read", "options": []string{"Approve Once", "Deny"}}) != nil {
+				return 2
+			}
+			var permissionResponse map[string]any
+			if err := decoder.Decode(&permissionResponse); err != nil || permissionResponse["type"] != "extension_ui_response" || permissionResponse["id"] != "approval-1" || permissionResponse["value"] != "Approve Once" {
+				return 3
+			}
+			for _, event := range []map[string]any{
+				{"type": "agent_start"},
+				{"type": "turn_start"},
+				{"type": "tool_execution_start", "toolCallId": "tool-1", "toolName": "read", "args": map[string]any{"path": "README.md"}},
+				{"type": "tool_execution_update", "toolCallId": "tool-1", "toolName": "read", "partialResult": map[string]any{"content": "partial"}},
+				{"type": "tool_execution_end", "toolCallId": "tool-1", "toolName": "read", "result": map[string]any{"content": "done"}},
+				{"type": "message_end", "message": map[string]any{"role": "assistant", "responseId": "response-1", "content": []any{map[string]any{"type": "text", "text": "OMP reply"}}}},
+				{"type": "agent_end", "isTerminal": true},
+			} {
+				if encoder.Encode(event) != nil {
+					return 2
+				}
+			}
+		}
+		if encoder.Encode(map[string]any{"type": "response", "id": id, "command": command, "success": true, "data": map[string]any{}}) != nil {
+			return 2
+		}
+	}
+}
+
+func TestProbeOMPCatalogUsesNativeModelRPC(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := LaunchConfig{Provider: "omp", Cwd: t.TempDir(), Env: append(os.Environ(), processExitHelperEnv+"=omp"), ProviderConfig: map[string]any{"command": []any{exe, "-test.run=^TestProcessExitSubprocessHelper$", "--"}}}
+	catalog := ProbeOMPCatalog(t.Context(), cfg)
+	if catalog.Error != "" || !catalog.ModelsProvided || len(catalog.Models) != 1 {
+		t.Fatalf("catalog = %+v", catalog)
+	}
+	model := catalog.Models[0]
+	if model.ID != "openai/gpt-5" || model.DefaultThinkingOptionID != "high" || len(model.ThinkingOptions) != 3 {
+		t.Fatalf("model = %+v", model)
+	}
+}
+
+func TestConfiguredOMPUsesNativeJSONLSession(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := LaunchConfig{
+		Provider: "byomp", Cwd: t.TempDir(), Env: append(os.Environ(), processExitHelperEnv+"=omp"),
+		ProviderConfig: map[string]any{"extends": "omp", "command": []any{exe, "-test.run=^TestProcessExitSubprocessHelper$", "--"}},
+	}
+	session, err := StartProviderSession(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	permissionEvents := make(chan map[string]any, 1)
+	var streamEvents []map[string]any
+	unsubscribe := session.OnEvent(func(event map[string]any) {
+		if event["type"] == "permission_requested" {
+			permissionEvents <- event
+		}
+		streamEvents = append(streamEvents, event)
+	})
+	defer unsubscribe()
+	promptDone := make(chan error, 1)
+	go func() { promptDone <- session.Prompt(t.Context(), "hello OMP", nil) }()
+	select {
+	case event := <-permissionEvents:
+		request, _ := event["request"].(map[string]any)
+		if request["id"] != "approval-1" || request["kind"] != "tool" {
+			t.Fatalf("permission request = %#v", request)
+		}
+		if len(session.PendingPermissions()) != 1 {
+			t.Fatal("pending OMP permission missing")
+		}
+		if err := session.RespondToPermission("approval-1", map[string]any{"behavior": "allow", "selectedActionId": "option-0"}); err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("OMP permission request was not emitted")
+	}
+	if err := <-promptDone; err != nil {
+		t.Fatal(err)
+	}
+	if err := session.WaitForFinish(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := session.LastAssistantText(); got != "OMP reply" {
+		t.Fatalf("assistant text = %q", got)
+	}
+	if len(session.PendingPermissions()) != 0 {
+		t.Fatal("OMP permission remained pending after response")
+	}
+	streamed := false
+	runningToolStream := false
+	completedToolStream := false
+	for _, event := range streamEvents {
+		if event["type"] == "byspace_stream_timeline" {
+			streamed = true
+			item, _ := event["item"].(sdk.TimelineItem)
+			if item.CallID == "tool-1" && item.Status == "running" {
+				runningToolStream = true
+			}
+			if item.CallID == "tool-1" && item.Status == "completed" {
+				completedToolStream = true
+			}
+		}
+	}
+	if !streamed {
+		t.Fatalf("OMP text delta was not streamed: %+v", streamEvents)
+	}
+	if !runningToolStream || !completedToolStream {
+		t.Fatalf("OMP tool lifecycle states not streamed (running=%t completed=%t): %+v", runningToolStream, completedToolStream, streamEvents)
+	}
+	toolCompleted := false
+	assistantFound := false
+	for _, entry := range session.Timeline() {
+		if entry.Item.CallID == "tool-1" && entry.Item.Type == "tool_call" && entry.Item.Status == "completed" {
+			toolCompleted = true
+		}
+		if entry.Item.Text == "OMP reply" && entry.Item.Type == "assistant_message" {
+			assistantFound = true
+		}
+	}
+	if !assistantFound {
+		t.Fatalf("OMP response missing from timeline: %+v", session.Timeline())
+	}
+	if !toolCompleted {
+		t.Fatalf("OMP tool lifecycle did not complete: %+v", session.Timeline())
+	}
 }
 
 func TestCodexSessionHonorsReadOnlyVerifierTurnParams(t *testing.T) {

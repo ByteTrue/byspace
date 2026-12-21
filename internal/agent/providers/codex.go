@@ -36,18 +36,19 @@ type CodexSession struct {
 	lastError   string
 	terminalErr error
 
-	mu              sync.Mutex
-	pending         map[int64]chan map[string]any
-	status          string
-	threadID        string
-	cwd             string
-	model           string
-	modelProvider   string
-	thinking        string
-	modeID          string
-	featureValues   map[string]any
-	providerOptions map[string]any
-	systemPrompt    string
+	mu                       sync.Mutex
+	pending                  map[int64]chan map[string]any
+	status                   string
+	threadID                 string
+	cwd                      string
+	model                    string
+	modelProvider            string
+	thinking                 string
+	modeID                   string
+	featureValues            map[string]any
+	providerOptions          map[string]any
+	supportsUnadvertisedFlex bool
+	systemPrompt             string
 	// collaborationModes are Codex's answer to collaborationMode/list. Plan mode and the daemon's
 	// system prompt both travel inside a collaboration mode's settings, so without this list there
 	// is no way to send either.
@@ -74,6 +75,7 @@ type CodexSession struct {
 	// nativeTurnID is Codex's own turn id, which `turn/steer` requires. activeTurnID is ours and
 	// means nothing to the provider.
 	nativeTurnID        string
+	nativeTurnReady     chan struct{}
 	activeTextIdx       int
 	activeThinkIdx      int
 	streamSeq           int
@@ -168,7 +170,7 @@ func startCodexSessionWithArgs(cfg LaunchConfig, cmdOverride string, commandArgs
 		_ = s.Close()
 		return nil, err
 	}
-	if _, err := s.rpcCall(ctx, "initialize", map[string]any{
+	initialized, err := s.rpcCall(ctx, "initialize", map[string]any{
 		"clientInfo": map[string]any{
 			"name":    "byspace",
 			"version": "0.20.2",
@@ -176,21 +178,21 @@ func startCodexSessionWithArgs(cfg LaunchConfig, cmdOverride string, commandArgs
 		"capabilities": map[string]any{
 			"experimentalApi": true, "mcpServerOpenaiFormElicitation": true,
 		},
-	}); err != nil {
+	})
+	if err != nil {
 		return failStart(fmt.Errorf("codex initialize: %w", err))
 	}
+	s.supportsUnadvertisedFlex = codexUnadvertisedFlexSupported(initialized)
 	if cfg.SessionHandle != "" {
-		if _, err := s.rpcCall(ctx, "thread/resume", map[string]any{
-			"threadId": cfg.SessionHandle,
-		}); err != nil {
+		if _, err := s.rpcCall(ctx, "thread/resume", codexThreadParams(cfg, map[string]any{"threadId": cfg.SessionHandle})); err != nil {
 			return failStart(fmt.Errorf("codex thread/resume: %w", err))
 		}
 		s.threadID = cfg.SessionHandle
 	} else {
-		startParams := map[string]any{
+		startParams := codexThreadParams(cfg, map[string]any{
 			"cwd":   cfg.Cwd,
 			"model": cfg.Model,
-		}
+		})
 		if cfg.ModelProvider != "" {
 			startParams["modelProvider"] = cfg.ModelProvider
 		}
@@ -323,6 +325,7 @@ func (s *CodexSession) readLoop(stdout io.Reader) {
 	s.status = "closed"
 	s.activeTurnID = ""
 	s.nativeTurnID = ""
+	s.signalNativeTurnReadyLocked()
 	if !alreadyClosed {
 		s.lastError = exitErr.Error()
 		s.terminalErr = exitErr
@@ -381,6 +384,7 @@ func (s *CodexSession) handleNotificationOrRequest(method string, rpcID any, msg
 		if id != "" {
 			s.nativeTurnID = id
 			s.recordTurnIDLocked(id)
+			s.signalNativeTurnReadyLocked()
 		}
 		if s.activeTurnID == "" {
 			s.turnCounter++
@@ -626,6 +630,7 @@ func (s *CodexSession) handleNotificationOrRequest(method string, rpcID any, msg
 			s.status = "idle"
 			s.activeTurnID = ""
 			s.nativeTurnID = ""
+			s.signalNativeTurnReadyLocked()
 			s.activeTextIdx = -1
 			s.activeThinkIdx = -1
 			s.notifyFinishLocked(errors.New(failure))
@@ -640,6 +645,7 @@ func (s *CodexSession) handleNotificationOrRequest(method string, rpcID any, msg
 		s.status = "idle"
 		s.activeTurnID = ""
 		s.nativeTurnID = ""
+		s.signalNativeTurnReadyLocked()
 		s.activeTextIdx = -1
 		s.activeThinkIdx = -1
 		s.notifyFinishLocked(nil)
@@ -856,6 +862,7 @@ func (s *CodexSession) prompt(ctx context.Context, message string, images []sdk.
 	s.activeTurnID = fmt.Sprintf("turn_%d", s.turnCounter)
 	turnID := s.activeTurnID
 	s.nativeTurnID = ""
+	s.nativeTurnReady = make(chan struct{})
 	s.status = "running"
 	s.activeTextIdx = -1
 	s.activeThinkIdx = -1
@@ -908,6 +915,7 @@ func (s *CodexSession) prompt(ctx context.Context, message string, images []sdk.
 			s.pendingUserLocal = false
 			s.pendingUserIndex = -1
 			s.pendingUserText = ""
+			s.signalNativeTurnReadyLocked()
 			s.notifyFinishLocked(err)
 		}
 		s.mu.Unlock()
@@ -919,6 +927,7 @@ func (s *CodexSession) prompt(ctx context.Context, message string, images []sdk.
 		if s.activeTurnID == turnID && s.nativeTurnID == "" {
 			s.nativeTurnID = id
 			s.recordTurnIDLocked(id)
+			s.signalNativeTurnReadyLocked()
 		}
 		s.mu.Unlock()
 	}
@@ -981,12 +990,40 @@ func (s *CodexSession) Steer(ctx context.Context, message string, images []sdk.I
 	return nil
 }
 
+func (s *CodexSession) signalNativeTurnReadyLocked() {
+	if s.nativeTurnReady != nil {
+		close(s.nativeTurnReady)
+		s.nativeTurnReady = nil
+	}
+}
+
 func (s *CodexSession) Abort(ctx context.Context) error {
-	s.mu.Lock()
-	tid := s.threadID
-	turnID := s.nativeTurnID
-	localID := s.activeTurnID
-	s.mu.Unlock()
+	var tid, turnID, localID string
+	for {
+		s.mu.Lock()
+		if localID == "" {
+			localID, tid = s.activeTurnID, s.threadID
+		}
+		if localID == "" || s.activeTurnID != localID || s.threadID != tid {
+			s.mu.Unlock()
+			return nil
+		}
+		turnID = s.nativeTurnID
+		if turnID != "" {
+			s.mu.Unlock()
+			break
+		}
+		ready := s.nativeTurnReady
+		s.mu.Unlock()
+		if ready == nil {
+			return errors.New("codex interrupt requires an active native turn")
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ready:
+		}
+	}
 	if localID == "" {
 		return nil
 	}
@@ -1045,6 +1082,7 @@ func (s *CodexSession) finishCancellationLocked(reason string) []map[string]any 
 	s.status = "idle"
 	s.activeTurnID = ""
 	s.nativeTurnID = ""
+	s.signalNativeTurnReadyLocked()
 	s.activeTextIdx = -1
 	s.activeThinkIdx = -1
 	s.notifyFinishLocked(nil)
@@ -1093,6 +1131,15 @@ func (s *CodexSession) SetModel(_ context.Context, provider, modelID string) (*s
 	s.mu.Lock()
 	s.model = modelID
 	s.modelProvider = provider
+	if _, selected := s.featureValues["service_tier"]; selected {
+		values := make(map[string]any, len(s.featureValues))
+		for key, value := range s.featureValues {
+			if key != "service_tier" {
+				values[key] = value
+			}
+		}
+		s.featureValues = values
+	}
 	s.mu.Unlock()
 	return &sdk.Model{Provider: provider, ID: modelID, Name: modelID}, nil
 }
@@ -1615,6 +1662,31 @@ func codexAgentUsage(params map[string]any) *sdk.AgentUsage {
 
 // codexInnerConfig assembles the `config` object Codex's thread/start and thread/resume accept:
 // the user's provider options.
+func codexThreadParams(cfg LaunchConfig, params map[string]any) map[string]any {
+	modeID := strings.TrimSpace(cfg.ModeID)
+	preset, ok := codexModePresets[modeID]
+	if !ok {
+		return params
+	}
+	_, pinnedApproval := cfg.ProviderOptions["approval_policy"]
+	if !pinnedApproval && preset.approvalPolicy != "" {
+		params["approvalPolicy"] = preset.approvalPolicy
+	}
+	if preset.approvalsReviewer != "" {
+		params["approvalsReviewer"] = preset.approvalsReviewer
+	}
+	if cfg.ProviderOptions != nil {
+		if sandbox, pinned := cfg.ProviderOptions["sandbox_mode"].(string); pinned && sandbox != "" {
+			params["sandbox"] = sandbox
+			return params
+		}
+	}
+	if preset.sandbox != "" {
+		params["sandbox"] = preset.sandbox
+	}
+	return params
+}
+
 func codexInnerConfig(cfg LaunchConfig) map[string]any {
 	inner := make(map[string]any, len(cfg.ProviderOptions))
 	for key, value := range cfg.ProviderOptions {

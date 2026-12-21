@@ -61,11 +61,12 @@ type ModeDefinition struct {
 
 // FeatureDefinition describes a provider toggle/select feature.
 type FeatureDefinition struct {
-	ID           string `json:"id"`
-	Label        string `json:"label"`
-	Description  string `json:"description,omitempty"`
-	Kind         string `json:"type"` // "toggle" | "select"
-	DefaultValue any    `json:"value"`
+	ID           string               `json:"id"`
+	Label        string               `json:"label"`
+	Description  string               `json:"description,omitempty"`
+	Kind         string               `json:"type"` // "toggle" | "select"
+	DefaultValue any                  `json:"value"`
+	Options      []sdk.ThinkingOption `json:"options,omitempty"`
 }
 
 // ProviderSpec defines a built-in or custom agent provider.
@@ -131,9 +132,6 @@ var BuiltinProviders = []ProviderSpec{
 			{ID: "full-access", Label: "Full Access", Description: "Edit files, run commands, and access the network without additional prompts.", Icon: "ShieldOff", ColorTier: "dangerous", IsUnattended: true},
 		},
 		Features: []FeatureDefinition{
-			// The id is `fast_mode` to match the node daemon (and Codex's own feature name). Go had
-			// shipped `fast`, which the provider sheet would send back as an unknown toggle.
-			{ID: "fast_mode", Label: "Fast", Description: "Priority inference at increased usage", Kind: "toggle", DefaultValue: false},
 			{ID: "plan_mode", Label: "Plan", Description: "Switch Codex into planning-only collaboration mode", Kind: "toggle", DefaultValue: false},
 		},
 		Models: []sdk.CatalogModel{
@@ -187,6 +185,12 @@ func GetProviderSpec(providerID string) ProviderSpec {
 		if spec.ID == id {
 			return spec
 		}
+	}
+	if id == "omp" {
+		return OMPProviderSpec()
+	}
+	if id == "muse" {
+		return MuseProviderSpec()
 	}
 	return ProviderSpec{
 		ID:          id,
@@ -295,21 +299,38 @@ func BuildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 			}
 		}
 		status := "unavailable"
+		providerErr := ""
 		models := spec.Models
+		modes := spec.Modes
 		if enabled && avail {
 			status = "ready"
 			if spec.ID == "claude" {
 				// Settings are local: even the initial snapshot must not select an unavailable default.
 				override, _ := customProviders[spec.ID].(map[string]any)
-				models = MergeProviderModels(spec.ID, override, ClaudeModelsWithSettings(override))
+				if discoverCatalog != nil {
+					discovered := discoverCatalog(spec.ID)
+					if discovered.ModelsProvided || len(discovered.Models) > 0 {
+						models = MergeProviderModels(spec.ID, override, discovered.Models)
+					}
+				} else {
+					models = MergeProviderModels(spec.ID, override, ClaudeModelsWithSettings(override))
+				}
 			} else if discoverCatalog != nil {
-				if discovered := discoverCatalog(spec.ID); len(discovered.Models) > 0 {
+				discovered := discoverCatalog(spec.ID)
+				providerErr = discovered.Error
+				if discovered.ModelsProvided || len(discovered.Models) > 0 {
 					models = discovered.Models
+				}
+				if discovered.ModesProvided || len(discovered.Modes) > 0 {
+					modes = discovered.Modes
+				}
+				if providerErr != "" {
+					status = "error"
 				}
 			}
 		}
 		override, _ := customProviders[spec.ID].(map[string]any)
-		entries = append(entries, withShownModels(withCatalog(map[string]any{
+		entry := map[string]any{
 			"provider":      spec.ID,
 			"label":         spec.Label,
 			"status":        status,
@@ -318,7 +339,11 @@ func BuildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 			"fetchedAt":     now,
 			"defaultModeId": spec.DefaultModeID,
 			"description":   spec.Description,
-		}, models, spec.Modes), override))
+		}
+		if providerErr != "" {
+			entry["error"] = providerErr
+		}
+		entries = append(entries, withShownModels(withCatalog(entry, models, modes), override))
 	}
 
 	// The scripted providers follow the built-ins, matching node's registry which lists every registered
@@ -392,19 +417,24 @@ func BuildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 		} else if binary := customProviderBinary(cfgMap, spec); binary != "" && !execres.IsCommandAvailable(context.Background(), binary) {
 			status = "unavailable"
 		}
+		providerErr := ""
 		if status == "ready" && spec.Protocol == "claude-stream" {
 			runtimeModels = ClaudeModelsWithSettings(cfgMap)
 		}
-		if status == "ready" && spec.Protocol == "acp" && discoverCatalog != nil {
+		if status == "ready" && (spec.Protocol == "acp" || spec.Protocol == "omp-rpc" || spec.Protocol == "msp") && discoverCatalog != nil {
 			discovered := discoverCatalog(id)
+			providerErr = discovered.Error
 			if len(discovered.Models) > 0 {
 				runtimeModels = discovered.Models
 			}
 			if len(discovered.Modes) > 0 {
 				runtimeModes = discovered.Modes
 			}
+			if providerErr != "" {
+				status = "error"
+			}
 		}
-		entries = append(entries, withShownModels(withCatalog(map[string]any{
+		entry := map[string]any{
 			"provider":    id,
 			"label":       label,
 			"status":      status,
@@ -412,7 +442,11 @@ func BuildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 			"source":      "custom",
 			"fetchedAt":   now,
 			"description": desc,
-		}, MergeProviderModels(id, cfgMap, runtimeModels), runtimeModes), cfgMap))
+		}
+		if providerErr != "" {
+			entry["error"] = providerErr
+		}
+		entries = append(entries, withShownModels(withCatalog(entry, MergeProviderModels(id, cfgMap, runtimeModels), runtimeModes), cfgMap))
 	}
 	return entries
 }
@@ -575,6 +609,25 @@ func PiCatalogLaunch(cfg LaunchConfig) pi.LaunchOptions {
 	return pi.LaunchOptions{Command: command, Args: argv[min(1, len(argv)):], Cwd: cfg.Cwd}
 }
 
+func MuseProviderSpec() ProviderSpec {
+	return ProviderSpec{ID: "muse", Label: "Muse Code", Description: "Meta Muse Code native MSP agent", Binary: "muse", Protocol: "msp", DefaultModeID: "onRequest", Modes: []ModeDefinition{{ID: "onRequest", Label: "Default", ColorTier: "safe"}, {ID: "promptUnmatched", Label: "Ask", ColorTier: "moderate"}, {ID: "denyUnmatched", Label: "Strict", ColorTier: "safe"}, {ID: "allowAll", Label: "Full Access", ColorTier: "dangerous", IsUnattended: true}}, Features: []FeatureDefinition{}, Models: []sdk.CatalogModel{{ID: "default", Label: "Muse Default", Provider: "muse", IsDefault: true, IsSelectable: true}}}
+}
+
+func OMPProviderSpec() ProviderSpec {
+	return ProviderSpec{
+		ID: "omp", Label: "Oh My Pi", Description: "Native JSONL RPC coding agent",
+		Binary: "omp", DefaultArgs: []string{"--mode", "rpc"}, Protocol: "omp-rpc",
+		DefaultModeID: "full",
+		Modes: []ModeDefinition{
+			{ID: "full", Label: "Full Access", Description: "Launches OMP with yolo approval mode so tools run without prompts.", IsUnattended: true},
+			{ID: "write", Label: "Write Approval", Description: "Launches OMP with write approval mode — reads are free, writes require approval."},
+			{ID: "ask", Label: "Always Ask", Description: "Launches OMP with always-ask approval mode for write and exec tools."},
+		},
+		Features: []FeatureDefinition{{ID: "fast_mode", Label: "Fast Mode", Kind: "toggle", DefaultValue: false}},
+		Models:   []sdk.CatalogModel{{ID: "default", Label: "OMP Default", Provider: "omp", IsDefault: true, IsSelectable: true}},
+	}
+}
+
 // StartProviderSession launches the appropriate host session for any built-in or custom provider.
 func StartProviderSession(cfg LaunchConfig) (ManagedSession, error) {
 	// Fail closed before anything is resolved or spawned: a session that must not touch the
@@ -651,8 +704,10 @@ func StartProviderSession(cfg LaunchConfig) (ManagedSession, error) {
 			SessionID:     cfg.SessionHandle,
 			FeatureValues: cfg.FeatureValues,
 		}), nil
-	case "opencode-http":
-		return startOpenCodeSessionWithArgs(cfg, cmd, providerArgs)
+	case "omp-rpc":
+		return StartOMPSession(cfg, cmd, providerArgs)
+	case "msp":
+		return StartMuseSession(cfg, cmd, providerArgs)
 	default:
 		return StartACPSession(cfg, spec, cmd)
 	}
@@ -779,6 +834,9 @@ func BuildCompactSnapshot(entries []map[string]any) map[string]any {
 				}
 				if model.Description != "" {
 					m["description"] = model.Description
+				}
+				if model.ContextWindowMaxTokens > 0 {
+					m["contextWindowMaxTokens"] = model.ContextWindowMaxTokens
 				}
 				if len(model.Metadata) > 0 {
 					m["metadata"] = model.Metadata

@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"path/filepath"
 	"strings"
 	"time"
@@ -72,21 +73,44 @@ func (s *Server) buildProviderCatalog(ctx context.Context, cfg map[string]any, c
 }
 
 func (s *Server) discoveredProviderCatalog(ctx context.Context, providerID, cwd string) providers.ProviderCatalog {
-	switch providerID {
-	case "pi", "codex", "opencode":
+	config := s.providerConfigFor(providerID)
+	spec, _ := providers.ProviderSpecForLaunch(providerID, config)
+	switch spec.Protocol {
+	case "omp-rpc":
+		return providers.ProbeOMPCatalog(ctx, providers.LaunchConfig{Provider: providerID, Cwd: cwd, Env: s.agentEnv(store.AgentRecord{Provider: providerID}), ProviderConfig: config})
+	case "msp":
+		return providers.ProbeMuseCatalog(ctx, providers.LaunchConfig{Provider: providerID, Cwd: cwd, Env: s.agentEnv(store.AgentRecord{Provider: providerID}), ProviderConfig: config})
+	case "pi-rpc", "codex-rpc":
 		return providers.ProviderCatalog{Models: s.discoveredModels(ctx, providerID, cwd)}
+	case "claude-stream":
+		return providers.ProviderCatalog{Models: s.discoveredClaudeModels(ctx), ModelsProvided: true}
+	case "opencode-http":
+		return s.probeOpenCodeCatalog(ctx, cwd)
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	catalog, err := providers.FetchACPProviderCatalog(probeCtx, providerID, s.providerConfigFor(providerID), cwd)
+	catalog, err := providers.FetchACPProviderCatalog(probeCtx, providerID, config, cwd)
 	if err != nil {
-		return providers.ProviderCatalog{}
+		return providers.ProviderCatalog{Error: err.Error()}
 	}
 	return catalog
 }
 
-// discoveredModels asks a provider for the models it actually offers right now.
-//
+func (s *Server) discoveredClaudeModels(ctx context.Context) []sdk.CatalogModel {
+	config := s.providerConfigFor("claude")
+	version := providers.ProbeClaudeCodeVersion(ctx, config)
+	return providers.ClaudeModelsWithSettingsVersion(config, version, map[string]struct{}{})
+}
+
+func (s *Server) probeOpenCodeCatalog(ctx context.Context, cwd string) providers.ProviderCatalog {
+	spec, argv := providers.ProviderSpecForLaunch("opencode", s.providerConfigFor("opencode"))
+	command, args := spec.Binary, []string(nil)
+	if len(argv) > 0 {
+		command, args = argv[0], append(args, argv[1:]...)
+	}
+	return providers.ProbeOpenCodeCatalog(ctx, s.homeDir, command, args, cwd, s.agentEnv(store.AgentRecord{Provider: "opencode"}))
+}
+
 // Only providers whose catalog depends on the user's own config live here. The result is empty when
 // the probe fails or the provider has no runtime discovery, and the caller keeps the spec catalog.
 func (s *Server) discoveredModels(ctx context.Context, providerID, cwd string) []sdk.CatalogModel {
@@ -105,12 +129,7 @@ func (s *Server) discoveredModels(ctx context.Context, providerID, cwd string) [
 		}
 		return models
 	case "opencode":
-		spec, argv := providers.ProviderSpecForLaunch(providerID, s.providerConfigFor(providerID))
-		command := spec.Binary
-		if len(argv) > 0 {
-			command = argv[0]
-		}
-		return providers.ProbeOpenCodeModels(ctx, command, cwd)
+		return s.probeOpenCodeCatalog(ctx, cwd).Models
 	}
 	return nil
 }
@@ -138,6 +157,79 @@ func (s *Server) cachedProviderCatalog(cwd string) *providerCatalog {
 	s.providerCatalogMu.Lock()
 	defer s.providerCatalogMu.Unlock()
 	return s.providerCatalogs[providerCatalogKey(cwd)]
+}
+
+// providerModelsFromCatalog returns the newest cached model metadata for a provider.
+func (s *Server) providerModelsFromCatalog(providerID, cwd string) []sdk.CatalogModel {
+	s.providerCatalogMu.Lock()
+	defer s.providerCatalogMu.Unlock()
+	var selected []sdk.CatalogModel
+	var latest string
+	preferredKey := ""
+	if cwd != "" {
+		preferredKey = providerCatalogKey(cwd)
+		if s.providerCatalogs[preferredKey] == nil {
+			preferredKey = ""
+		}
+	}
+	for key, catalog := range s.providerCatalogs {
+		if cwd != "" && key != preferredKey {
+			continue
+		}
+		if catalog.generatedAt < latest {
+			continue
+		}
+		for _, entry := range catalog.entries {
+			if entry["provider"] != providerID {
+				continue
+			}
+			encoded, err := json.Marshal(entry["models"])
+			if err != nil {
+				continue
+			}
+			var models []sdk.CatalogModel
+			if json.Unmarshal(encoded, &models) == nil {
+				selected, latest = models, catalog.generatedAt
+			}
+		}
+	}
+	return selected
+}
+
+func (s *Server) providerModesFromCatalog(providerID, cwd string) []providers.ModeDefinition {
+	s.providerCatalogMu.Lock()
+	defer s.providerCatalogMu.Unlock()
+	var selected []providers.ModeDefinition
+	var latest string
+	preferredKey := ""
+	if cwd != "" {
+		preferredKey = providerCatalogKey(cwd)
+		if s.providerCatalogs[preferredKey] == nil {
+			preferredKey = ""
+		}
+	}
+	for key, catalog := range s.providerCatalogs {
+		if cwd != "" && key != preferredKey {
+			continue
+		}
+		if catalog.generatedAt < latest {
+			continue
+		}
+		for _, entry := range catalog.entries {
+			if entry["provider"] != providerID {
+				continue
+			}
+			encoded, err := json.Marshal(entry["modes"])
+			if err != nil {
+				continue
+			}
+			var modes []providers.ModeDefinition
+			if json.Unmarshal(encoded, &modes) == nil && len(modes) > 0 {
+				selected, latest = modes, catalog.generatedAt
+			}
+		}
+	}
+	return selected
 }
 
 // storeProviderCatalog caches a catalog for one scope. A nil catalog drops the scope, which is how

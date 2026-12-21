@@ -50,7 +50,7 @@ func TestClaudeGatewayOfficialEndpointKeepsManifest(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"modelPicker":{"options":[{"model":"vendor/one"}]}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if n := len(ClaudeModelsWithSettings(nil)); n != len(ClaudeManifestModels())+1 {
+	if n := len(ClaudeModelsWithSettings(nil)); n != len(ClaudeManifestModelsForVersion("", map[string]struct{}{}))+1 {
 		t.Fatalf("official catalog size = %d", n)
 	}
 }

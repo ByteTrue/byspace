@@ -38,15 +38,52 @@ func ProbeCodexModels(ctx context.Context, command, cwd string, env []string) ([
 }
 
 func (s *CodexSession) GetAvailableModels(ctx context.Context) ([]sdk.CatalogModel, error) {
-	response, err := s.rpcCall(ctx, "model/list", map[string]any{})
+	entries, err := collectCodexModelPages(ctx, func(ctx context.Context, cursor string) (map[string]any, error) {
+		params := map[string]any{}
+		if cursor != "" {
+			params["cursor"] = cursor
+		}
+		return s.rpcCall(ctx, "model/list", params)
+	})
 	if err != nil {
 		return nil, err
 	}
-	entries, _ := response["data"].([]any)
-	if len(entries) == 0 {
-		entries, _ = response["models"].([]any)
+	return mapCodexCatalogModels(entries, s.supportsUnadvertisedFlex)
+}
+
+func collectCodexModelPages(ctx context.Context, fetch func(context.Context, string) (map[string]any, error)) ([]any, error) {
+	entries := make([]any, 0, 32)
+	seenCursors := make(map[string]struct{})
+	cursor := ""
+	for page := 0; page < 100; page++ {
+		response, err := fetch(ctx, cursor)
+		if err != nil {
+			return nil, err
+		}
+		pageEntries, _ := response["data"].([]any)
+		if len(pageEntries) == 0 && page == 0 {
+			pageEntries, _ = response["models"].([]any)
+		}
+		entries = append(entries, pageEntries...)
+		nextCursor, _ := response["nextCursor"].(string)
+		if nextCursor == "" {
+			return entries, nil
+		}
+		if _, repeated := seenCursors[nextCursor]; repeated {
+			return nil, fmt.Errorf("codex model/list repeated cursor %q", nextCursor)
+		}
+		seenCursors[nextCursor] = struct{}{}
+		cursor = nextCursor
+		if page == 99 {
+			return nil, fmt.Errorf("codex model/list exceeded 100 pages")
+		}
 	}
+	return entries, nil
+}
+
+func mapCodexCatalogModels(entries []any, supportsUnadvertisedFlex bool) ([]sdk.CatalogModel, error) {
 	models := make([]sdk.CatalogModel, 0, len(entries))
+	seenModels := make(map[string]int, len(entries))
 	for _, raw := range entries {
 		entry, _ := raw.(map[string]any)
 		id, _ := entry["id"].(string)
@@ -62,6 +99,23 @@ func (s *CodexSession) GetAvailableModels(ctx context.Context) ([]sdk.CatalogMod
 		}
 		description, _ := entry["description"].(string)
 		model := sdk.CatalogModel{Provider: "codex", ID: id, Label: name, Description: description, IsSelectable: true, IsDefault: entry["isDefault"] == true}
+		tiers, _ := entry["serviceTiers"].([]any)
+		if supportsUnadvertisedFlex {
+			hasFlex := false
+			for _, rawTier := range tiers {
+				tier, _ := rawTier.(map[string]any)
+				if tier["id"] == "flex" {
+					hasFlex = true
+					break
+				}
+			}
+			if !hasFlex {
+				tiers = append([]any{map[string]any{"id": "flex", "name": "Flex", "description": "Slower processing, reduced usage"}}, tiers...)
+			}
+		}
+		if len(tiers) > 0 {
+			model.Metadata = map[string]any{"serviceTiers": tiers}
+		}
 		model.DefaultThinkingOptionID, _ = entry["defaultReasoningEffort"].(string)
 		efforts, _ := entry["supportedReasoningEfforts"].([]any)
 		for _, rawEffort := range efforts {
@@ -72,7 +126,12 @@ func (s *CodexSession) GetAvailableModels(ctx context.Context) ([]sdk.CatalogMod
 				model.ThinkingOptions = append(model.ThinkingOptions, sdk.ThinkingOption{ID: level, Label: level, Description: optionDescription, IsDefault: level == model.DefaultThinkingOptionID})
 			}
 		}
-		models = append(models, model)
+		if index, exists := seenModels[id]; exists {
+			models[index] = model
+		} else {
+			seenModels[id] = len(models)
+			models = append(models, model)
+		}
 	}
 	if len(models) == 0 {
 		return nil, fmt.Errorf("codex model/list returned no models")

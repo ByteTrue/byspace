@@ -68,6 +68,16 @@ const CATALOG_DATA = [
     command: ["npx", "-y", "cline@3.0.73", "--acp"],
   },
   {
+    id: "copilot",
+    title: "GitHub Copilot CLI",
+    description: "GitHub Copilot's CLI agent with native ACP support",
+    version: "manual",
+    iconId: "copilot",
+    installLink:
+      "https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli",
+    command: ["copilot", "--acp"],
+  },
+  {
     id: "codebuddy-code",
     title: "Codebuddy Code",
     description: "Tencent Cloud's official intelligent coding tool",

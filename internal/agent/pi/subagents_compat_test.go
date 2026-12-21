@@ -94,6 +94,26 @@ func TestSubagentCompletionCompatibility(t *testing.T) {
 	}
 }
 
+func TestSubagentRestoreKeepsTerminalStatusAfterLateRunningResult(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "parent.jsonl")
+	rows := []string{
+		`{"type":"session","version":3}`,
+		`{"type":"message","id":"a","parentId":null,"timestamp":"2026-11-01T10:00:00Z","message":{"role":"assistant","content":[{"type":"toolCall","id":"run1","name":"subagent","arguments":{"agent":"explore","task":"Read history"}}]}}`,
+		`{"type":"message","id":"b","parentId":"a","timestamp":"2026-11-01T10:00:01Z","message":{"role":"toolResult","toolName":"subagent","toolCallId":"run1","details":{"id":"run1","status":"running","sessionId":"child1"}}}`,
+		`{"type":"custom","id":"c","parentId":"b","timestamp":"2026-11-01T10:00:02Z","customType":"subagent-exit","details":{"id":"run1","status":"completed","sessionId":"child1"}}`,
+		`{"type":"message","id":"d","parentId":"c","timestamp":"2026-11-01T10:00:03Z","message":{"role":"toolResult","toolName":"subagent","toolCallId":"run1","details":{"id":"run1","status":"running","sessionId":"child1"}}}`,
+	}
+	if err := os.WriteFile(path, []byte(strings.Join(rows, "\n")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := &Session{subagents: make(map[string]SubagentDescriptor)}
+	s.restoreSubagents(path)
+	got, ok := s.subagents["run1"]
+	if !ok || got.Status != "completed" || got.UpdatedAt != "2026-11-01T10:00:02Z" {
+		t.Fatalf("late running result reopened terminal subagent: %+v, found=%t", got, ok)
+	}
+}
+
 // A broken parent chain must degrade to a full linear replay (with historical timestamps kept),
 // not silently restore nothing.
 func TestSubagentRestoreBrokenChainReplaysLinearly(t *testing.T) {

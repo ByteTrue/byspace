@@ -3,9 +3,9 @@ import { ACP_PROVIDER_CATALOG } from "./acp-provider-catalog";
 import { ACP_PROVIDER_ICON_SVGS } from "@/assets/acp-provider-icons";
 
 describe("ACP provider catalog", () => {
-  it("vendors 40 unique presets with local icons and concrete install metadata", () => {
-    expect(ACP_PROVIDER_CATALOG).toHaveLength(40);
-    expect(new Set(ACP_PROVIDER_CATALOG.map((entry) => entry.id)).size).toBe(40);
+  it("vendors 41 unique presets with local icons and concrete install metadata", () => {
+    expect(ACP_PROVIDER_CATALOG).toHaveLength(41);
+    expect(new Set(ACP_PROVIDER_CATALOG.map((entry) => entry.id)).size).toBe(41);
     expect(ACP_PROVIDER_CATALOG.filter((entry) => !entry.iconSvg).map((entry) => entry.id)).toEqual(
       [],
     );
@@ -29,6 +29,7 @@ describe("ACP provider catalog", () => {
 
   it("preserves current pinned commands and excludes unsupported or primary providers", () => {
     const byId = new Map(ACP_PROVIDER_CATALOG.map((entry) => [entry.id, entry]));
+    expect(byId.get("copilot")?.command).toEqual(["copilot", "--acp"]);
     expect(byId.get("auggie")?.version).toBe("0.36.0");
     expect(byId.get("minimax-code")?.command).toEqual([
       "npx",

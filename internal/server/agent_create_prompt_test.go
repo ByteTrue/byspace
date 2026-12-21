@@ -21,7 +21,7 @@ func newAgentCreateTestServer(t *testing.T) *Server {
 	t.Helper()
 	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "1")
 	t.Setenv("BYSPACE_NODE_ENV", "development")
-	srv, err := New(Options{HomeDir: filepath.Join(t.TempDir(), "home"), Version: "test"})
+	srv, err := New(Options{HomeDir: filepath.Join(t.TempDir(), "home"), Version: "test", SkipProviderCatalogWarmup: true})
 	if err != nil {
 		t.Fatal(err)
 	}

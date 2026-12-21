@@ -7,6 +7,28 @@ import (
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
 )
 
+func TestBuildSnapshotEntriesReportsCustomACPCatalogErrors(t *testing.T) {
+	executable := "/bin/sh"
+	if runtime.GOOS == "windows" {
+		executable = "cmd.exe"
+	}
+	entries := BuildSnapshotEntries(func(providerID string) ProviderCatalog {
+		if providerID == "custom-error" {
+			return ProviderCatalog{Error: "authentication required"}
+		}
+		return ProviderCatalog{}
+	}, "", map[string]any{
+		"custom-error": map[string]any{"extends": "acp", "command": []any{executable}},
+	})
+	entry := providerSnapshotEntry(t, entries, "custom-error")
+	if entry["status"] != "error" || entry["error"] != "authentication required" {
+		t.Fatalf("entry = %#v", entry)
+	}
+	if _, hasModels := entry["models"]; hasModels {
+		t.Fatalf("failed catalog still exposed models: %#v", entry)
+	}
+}
+
 func TestBuildSnapshotEntriesACPRuntimeCatalogOnlyForReadyProviders(t *testing.T) {
 	executable := "/bin/sh"
 	if runtime.GOOS == "windows" {

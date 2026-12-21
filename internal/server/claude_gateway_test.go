@@ -74,6 +74,77 @@ func (s *gatewayModelSession) SetModel(_ context.Context, provider, id string) (
 	return &sdk.Model{Provider: provider, ID: id}, nil
 }
 
+type codexFeatureGatewaySession struct {
+	*gatewayModelSession
+	features map[string]any
+}
+
+func (s *codexFeatureGatewaySession) SetFeatureValues(values map[string]any) {
+	s.features = values
+}
+
+func TestCodexModelSwitchClearsPersistedServiceTierFromBundle(t *testing.T) {
+	srv := newIsolatedTestServer(t, t.TempDir())
+	rec := coldAgent(t, srv, "agent_codex_bundle_tier", "codex")
+	oldModel := "gpt-5.3-codex"
+	rec.Config = &store.AgentConfig{Model: &oldModel, FeatureValues: map[string]any{"service_tier": "flex"}}
+	sess := &codexFeatureGatewaySession{gatewayModelSession: &gatewayModelSession{idleStubSession: &idleStubSession{}}}
+	srv.startProviderSession = func(providers.LaunchConfig) (providers.ManagedSession, error) { return sess, nil }
+	if _, err := srv.startOrGetPiAgent(rec); err != nil {
+		t.Fatal(err)
+	}
+	sink := &recordingSink{}
+	srv.handleAgentConfigApply(t.Context(), sink, request(t, map[string]any{
+		"agentId": rec.ID, "requestId": "bundle-switch",
+		"config": map[string]any{"modelId": "gpt-5.2", "featureValues": map[string]any{"service_tier": "flex", "plan_mode": true}},
+	}))
+	if payload := responsePayload(t, sink); payload["accepted"] != true {
+		t.Fatalf("response = %+v", payload)
+	}
+	updated, err := srv.store.GetAgent(rec.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, exists := updated.Config.FeatureValues["service_tier"]; exists {
+		t.Fatalf("persisted stale tier: %+v", updated.Config.FeatureValues)
+	}
+	if updated.Config.FeatureValues["plan_mode"] != true {
+		t.Fatalf("unrelated feature lost: %+v", updated.Config.FeatureValues)
+	}
+}
+
+func TestCodexModelSwitchClearsPersistedServiceTier(t *testing.T) {
+	srv := newIsolatedTestServer(t, t.TempDir())
+	rec := coldAgent(t, srv, "agent_codex_tier", "codex")
+	oldModel := "gpt-5.3-codex"
+	rec.Config = &store.AgentConfig{
+		Model:         &oldModel,
+		FeatureValues: map[string]any{"service_tier": "flex", "plan_mode": true},
+	}
+	sess := &gatewayModelSession{idleStubSession: &idleStubSession{}}
+	srv.startProviderSession = func(providers.LaunchConfig) (providers.ManagedSession, error) { return sess, nil }
+	if _, err := srv.startOrGetPiAgent(rec); err != nil {
+		t.Fatal(err)
+	}
+	sink := &recordingSink{}
+	srv.handleSetAgentModel(t.Context(), sink, request(t, map[string]any{
+		"agentId": rec.ID, "requestId": "switch", "modelId": "gpt-5.2",
+	}))
+	if payload := responsePayload(t, sink); payload["accepted"] != true {
+		t.Fatalf("response = %+v", payload)
+	}
+	updated, err := srv.store.GetAgent(rec.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, exists := updated.Config.FeatureValues["service_tier"]; exists {
+		t.Fatalf("persisted stale tier: %+v", updated.Config.FeatureValues)
+	}
+	if updated.Config.FeatureValues["plan_mode"] != true {
+		t.Fatalf("unrelated feature lost: %+v", updated.Config.FeatureValues)
+	}
+}
+
 func TestClaudeGatewayModelRoundTrip(t *testing.T) {
 	for _, provider := range []string{"claude", "my-claude"} {
 		t.Run(provider, func(t *testing.T) {

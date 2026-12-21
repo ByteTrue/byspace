@@ -86,7 +86,8 @@ type Options struct {
 	// UpdateExecutable is the binary an install replaces. Empty resolves the one this process runs
 	// from, which is what a daemon always uses; a fixture that must not overwrite the binary it is
 	// running from names a file of its own.
-	UpdateExecutable string
+	UpdateExecutable          string
+	SkipProviderCatalogWarmup bool
 }
 
 type managedPi struct {
@@ -481,6 +482,7 @@ type Server struct {
 	providerCatalogBuilding map[string]bool
 	// providerCatalogProbeTimeout shortens a probe attempt in tests; zero uses the 30s default.
 	providerCatalogProbeTimeout time.Duration
+	skipProviderCatalogWarmup   bool
 
 	namingGenerator naming.Generator
 	autoNameMu      sync.Mutex
@@ -543,52 +545,53 @@ func New(opts Options) (*Server, error) {
 	_ = EnsureCLICredential(homeDir)
 
 	srv := &Server{
-		providerCatalogs:      make(map[string]*providerCatalog),
-		controlRequests:       make(chan ControlRequest, 1),
-		updateNow:             opts.UpdateClock,
-		updateWatchInterval:   opts.UpdateWatchInterval,
-		updateExecutable:      opts.UpdateExecutable,
-		homeDir:               homeDir,
-		listenAddr:            opts.ListenAddr,
-		relay:                 newRelayRuntime(RelayConfig{}),
-		relayUseTLS:           opts.RelayUseTLS,
-		serverID:              serverID,
-		version:               ver,
-		epoch:                 fmt.Sprintf("ep_%d", time.Now().UnixMilli()),
-		startedAt:             time.Now(),
-		metrics:               newRuntimeMetrics(),
-		directory:             directorysync.NewService(),
-		keyPair:               kp,
-		pubKeyB64:             pubB64,
-		vapidKeys:             vapidKeys,
-		store:                 st,
-		webUI:                 ui,
-		piCommand:             opts.PiCommand,
-		piSessionDir:          opts.PiSessionDir,
-		agents:                make(map[string]*managedPi),
-		terminals:             make(map[uint8]*terminal.Session),
-		terminalSlotsByID:     make(map[string]uint8),
-		downloadTokens:        make(map[string]downloadTokenEntry),
-		setupSnapshots:        make(map[string]*setupSnapshot),
-		workspaceScripts:      make(map[string]*workspaceScript),
-		scriptPorts:           newServicePortAllocator(),
-		agentLoads:            make(map[string]*agentLoad),
-		lifecycleMutations:    make(map[string]int),
-		terminalUnsubscribers: make(map[frameSink]map[string][]func()),
-		terminalDelivered:     make(map[frameSink]map[string]int64),
-		idempotentAgents:      make(map[string]string),
-		fileSubs:              make(map[string]fileSubscription),
-		diffSubs:              make(map[string]diffSubscription),
-		connections:           make(map[frameSink]bool),
-		timelineViews:         make(map[frameSink]map[string]bool),
-		connectionPresence:    make(map[frameSink]attention.ConnectionPresence),
-		directorySyncSinks:    make(map[frameSink]bool),
-		pollStop:              make(chan struct{}),
-		gitInvalidations:      newGitInvalidationQueue(),
-		gitRefs:               newGitRefProbe(),
-		diffEngine:            gitdiff.New(),
-		skillsQueue:           newSerialQueue(),
-		startProviderSession:  providers.StartProviderSession,
+		providerCatalogs:          make(map[string]*providerCatalog),
+		controlRequests:           make(chan ControlRequest, 1),
+		updateNow:                 opts.UpdateClock,
+		updateWatchInterval:       opts.UpdateWatchInterval,
+		updateExecutable:          opts.UpdateExecutable,
+		skipProviderCatalogWarmup: opts.SkipProviderCatalogWarmup,
+		homeDir:                   homeDir,
+		listenAddr:                opts.ListenAddr,
+		relay:                     newRelayRuntime(RelayConfig{}),
+		relayUseTLS:               opts.RelayUseTLS,
+		serverID:                  serverID,
+		version:                   ver,
+		epoch:                     fmt.Sprintf("ep_%d", time.Now().UnixMilli()),
+		startedAt:                 time.Now(),
+		metrics:                   newRuntimeMetrics(),
+		directory:                 directorysync.NewService(),
+		keyPair:                   kp,
+		pubKeyB64:                 pubB64,
+		vapidKeys:                 vapidKeys,
+		store:                     st,
+		webUI:                     ui,
+		piCommand:                 opts.PiCommand,
+		piSessionDir:              opts.PiSessionDir,
+		agents:                    make(map[string]*managedPi),
+		terminals:                 make(map[uint8]*terminal.Session),
+		terminalSlotsByID:         make(map[string]uint8),
+		downloadTokens:            make(map[string]downloadTokenEntry),
+		setupSnapshots:            make(map[string]*setupSnapshot),
+		workspaceScripts:          make(map[string]*workspaceScript),
+		scriptPorts:               newServicePortAllocator(),
+		agentLoads:                make(map[string]*agentLoad),
+		lifecycleMutations:        make(map[string]int),
+		terminalUnsubscribers:     make(map[frameSink]map[string][]func()),
+		terminalDelivered:         make(map[frameSink]map[string]int64),
+		idempotentAgents:          make(map[string]string),
+		fileSubs:                  make(map[string]fileSubscription),
+		diffSubs:                  make(map[string]diffSubscription),
+		connections:               make(map[frameSink]bool),
+		timelineViews:             make(map[frameSink]map[string]bool),
+		connectionPresence:        make(map[frameSink]attention.ConnectionPresence),
+		directorySyncSinks:        make(map[frameSink]bool),
+		pollStop:                  make(chan struct{}),
+		gitInvalidations:          newGitInvalidationQueue(),
+		gitRefs:                   newGitRefProbe(),
+		diffEngine:                gitdiff.New(),
+		skillsQueue:               newSerialQueue(),
+		startProviderSession:      providers.StartProviderSession,
 	}
 	srv.update = NewUpdateCore(ver, srv.updateExecutablePath)
 	// BYSPACE_HOSTNAMES / BYSPACE_ALLOWED_HOSTS accept a comma-separated allow-list, and
@@ -602,7 +605,9 @@ func New(opts Options) (*Server, error) {
 	// Build the catalog before anyone asks for it. Proving which providers are installed and
 	// discovering their models runs each CLI, and a client that asks first must not wait for that
 	// probe — it reads the spec-only catalog until this lands.
-	srv.startProviderCatalogBuild("")
+	if !srv.skipProviderCatalogWarmup {
+		srv.startProviderCatalogBuild("")
+	}
 
 	// Nothing else drives file and git-diff subscriptions. Without this loop they are
 	// registered and then never fire, so an open editor never sees a file change made by an
@@ -1714,10 +1719,14 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		// A configured provider inherits its base's modes: `GetProviderSpec` only knows the six
 		// built-ins, so a profile extending claude would otherwise expose the generic ACP mode set.
 		spec := providers.ResolveProviderSpecWithConfig(prov, s.providerConfigFor(prov))
+		modes := s.providerModesFromCatalog(prov, req.Cwd)
+		if len(modes) == 0 {
+			modes = spec.Modes
+		}
 		_ = sendSessionMsg(ctx, sink, "list_provider_modes_response", map[string]any{
 			"requestId": base.RequestID,
 			"provider":  prov,
-			"modes":     spec.Modes,
+			"modes":     modes,
 			"error":     nil,
 			"fetchedAt": now,
 		})
@@ -1748,13 +1757,19 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		// draft only names the selection on screen and must not erase it.
 		providerCfg := mergeProviderConfig(s.providerConfigFor(prov), req.DraftConfig)
 		spec := providers.ResolveProviderSpecWithConfig(prov, providerCfg)
+		modelID := draftModelFromConfig(req.DraftConfig)
+		cwd := draftString(req.DraftConfig, "cwd")
+		features := providers.ProviderFeaturesForModelSpec(spec, prov, modelID, s.providerModelsFromCatalog(prov, cwd))
+		if prov == "copilot" || prov == "cursor" {
+			probeCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+			catalog := s.discoveredProviderCatalog(probeCtx, prov, cwd)
+			cancel()
+			features = append(features, catalog.Features...)
+		}
 		_ = sendSessionMsg(ctx, sink, "list_provider_features_response", map[string]any{
 			"requestId": base.RequestID,
 			"provider":  prov,
-			// The model comes from the draft: the provider sheet asks for features while the user is
-			// still choosing, and a model-gated feature (fast mode) must not appear before a model that
-			// supports it is picked.
-			"features":  providers.ProviderFeaturesForSpec(spec, prov, draftModelFromConfig(req.DraftConfig)),
+			"features":  features,
 			"error":     nil,
 			"fetchedAt": now,
 		})
@@ -3869,7 +3884,7 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 			sess.SeedTimeline(restored)
 		}
 	}
-	if sessionPath != "" && (rec.Provider == "codex" || rec.Provider == "opencode") {
+	if sessionPath != "" && (rec.Provider == "codex" || rec.Provider == "opencode" || rec.Provider == "omp") {
 		loader, ok := sess.(interface {
 			LoadNativeHistory(context.Context) error
 		})

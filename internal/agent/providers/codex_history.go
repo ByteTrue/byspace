@@ -37,10 +37,12 @@ func probeCodexSessionWithArgs(ctx context.Context, command string, commandArgs 
 	s := &CodexSession{cmd: cmd, stdin: pipe, cwd: cwd, pending: make(map[int64]chan map[string]any), frames: sdk.NewStreamFrames(func() {})}
 	go s.readLoop(out)
 	go func() { _ = cmd.Wait() }()
-	if _, err := s.rpcCall(ctx, "initialize", map[string]any{"clientInfo": map[string]any{"name": "byspace", "version": "0.0.0"}, "capabilities": map[string]any{"experimentalApi": true}}); err != nil {
+	initialized, err := s.rpcCall(ctx, "initialize", map[string]any{"clientInfo": map[string]any{"name": "byspace", "version": "0.0.0"}, "capabilities": map[string]any{"experimentalApi": true}})
+	if err != nil {
 		_ = s.Close()
 		return nil, err
 	}
+	s.supportsUnadvertisedFlex = codexUnadvertisedFlexSupported(initialized)
 	return s, nil
 }
 

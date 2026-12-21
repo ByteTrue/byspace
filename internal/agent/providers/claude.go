@@ -150,11 +150,19 @@ func claudeLaunchArgs(cfg LaunchConfig) []string {
 		}
 		args = append(args, "--mcp-config", string(encoded))
 	}
-	// Fast mode is a settings flag, not a launch flag: the CLI merges --settings into its settings
-	// file. Codex has a per-turn serviceTier; Claude reads this once per process.
+	// Fast mode and independent Ultracode are CLI settings, not launch flags.
 	settings := map[string]any{}
 	if fast, _ := cfg.FeatureValues["fast_mode"].(bool); fast && ClaudeModelSupportsFastMode(cfg.Model) {
 		settings["fastMode"] = true
+	}
+	independentUltracode, _ := cfg.ProviderOptions["independentUltracode"].(bool)
+	ultracode, _ := cfg.FeatureValues["ultracode"].(bool)
+	if configured, ok := cfg.ProviderOptions["ultracode"].(bool); ok {
+		ultracode = configured
+	}
+	legacyUltracode := cfg.ThinkingOptionID == claudeUltraCodeThinkingOptionID
+	if ClaudeModelSupportsUltracode(cfg.Model) && (legacyUltracode || independentUltracode && ultracode) {
+		settings["ultracode"] = true
 	}
 	// Per-agent provider options (config.options) reach the CLI two ways: tool rules and extra
 	// directories are launch flags, while `settings` and `sandbox` are nested objects the CLI consumes
@@ -241,6 +249,16 @@ func StartClaudeSession(cfg LaunchConfig, cmdOverride string) (*ClaudeSession, e
 		bin = "claude"
 	}
 	args := claudeLaunchArgs(cfg)
+	version := ProbeClaudeCodeVersion(context.Background(), cfg.ProviderConfig)
+	if claudeCodeVersionAtLeast(version, "2.1.284") {
+		options := make(map[string]any, len(cfg.ProviderOptions)+1)
+		for key, value := range cfg.ProviderOptions {
+			options[key] = value
+		}
+		options["independentUltracode"] = true
+		cfg.ProviderOptions = options
+		args = claudeLaunchArgs(cfg)
+	}
 
 	proc, err := jsonl.Start(jsonl.LaunchConfig{
 		Command: bin,
@@ -1873,6 +1891,8 @@ func (s *ClaudeSession) TreeEntryForMessage(messageID string) (string, bool) {
 // effort levels: passing them as --effort makes the CLI reject the launch.
 func claudeEffortArg(thinking string) string {
 	switch strings.TrimSpace(thinking) {
+	case "ultracode":
+		return "xhigh"
 	case "low", "medium", "high", "xhigh", "max":
 		return strings.TrimSpace(thinking)
 	}

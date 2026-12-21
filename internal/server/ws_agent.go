@@ -114,6 +114,9 @@ func (s *Server) handleSetAgentModel(ctx context.Context, sink frameSink, raw js
 			rec.Config = &store.AgentConfig{}
 		}
 		rec.Config.Model = req.ModelID
+		if rec.Provider == "codex" && rec.Config.FeatureValues != nil {
+			delete(rec.Config.FeatureValues, "service_tier")
+		}
 		rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
 	})
 	s.mu.Unlock()
@@ -321,9 +324,21 @@ func (s *Server) handleAgentConfigApply(ctx context.Context, sink frameSink, raw
 			applyErr = fmt.Errorf("%s reads its mode at launch; restart the agent to change it", mp.recordSnapshot().Provider)
 		}
 	}
-	if len(req.Config.FeatureValues) > 0 {
+	featureValues := req.Config.FeatureValues
+	if req.Config.ModelID != nil && mp.recordSnapshot().Provider == "codex" {
+		if len(featureValues) > 0 {
+			filtered := make(map[string]any, len(featureValues))
+			for key, value := range featureValues {
+				if key != "service_tier" {
+					filtered[key] = value
+				}
+			}
+			featureValues = filtered
+		}
+	}
+	if len(featureValues) > 0 {
 		if setter, ok := mp.session.(providers.FeatureValueSetter); ok {
-			setter.SetFeatureValues(req.Config.FeatureValues)
+			setter.SetFeatureValues(featureValues)
 		} else if applyErr == nil {
 			applyErr = fmt.Errorf("%s reads its feature toggles at launch; restart the agent to apply", mp.recordSnapshot().Provider)
 		}
@@ -337,6 +352,9 @@ func (s *Server) handleAgentConfigApply(ctx context.Context, sink frameSink, raw
 		if req.Config.ModelID != nil {
 			rec.Config.Model = req.Config.ModelID
 		}
+		if req.Config.ModelID != nil && rec.Provider == "codex" && rec.Config.FeatureValues != nil {
+			delete(rec.Config.FeatureValues, "service_tier")
+		}
 		if req.Config.ModeID != nil {
 			rec.Config.ModeID = req.Config.ModeID
 			rec.LastModeID = req.Config.ModeID
@@ -348,7 +366,7 @@ func (s *Server) handleAgentConfigApply(ctx context.Context, sink frameSink, raw
 			if rec.Config.FeatureValues == nil {
 				rec.Config.FeatureValues = map[string]any{}
 			}
-			for key, value := range req.Config.FeatureValues {
+			for key, value := range featureValues {
 				rec.Config.FeatureValues[key] = value
 			}
 		}

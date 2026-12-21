@@ -103,6 +103,51 @@ func TestACPConfigSelection(t *testing.T) {
 	}
 }
 
+func TestCursorAdvertisesParameterizedModelPicker(t *testing.T) {
+	caps := acpProviderClientCapabilities("cursor", nil)
+	meta, _ := caps["_meta"].(map[string]any)
+	if meta["parameterizedModelPicker"] != true {
+		t.Fatalf("client capability metadata = %+v", meta)
+	}
+}
+
+func TestCursorCatalogMapsExtensionModelsAndFastFeature(t *testing.T) {
+	entries := []any{map[string]any{
+		"value": "claude-4.8", "name": "Claude 4.8",
+		"configOptions": []any{map[string]any{
+			"id": "thought_level", "category": "thought_level", "type": "select", "currentValue": "high",
+			"options": []any{map[string]any{"value": "low", "name": "Low"}, map[string]any{"value": "high", "name": "High"}},
+		}},
+	}}
+	models := mapCursorACPModels(entries, "claude-4.8")
+	if len(models) != 1 || !models[0].IsDefault || models[0].DefaultThinkingOptionID != "high" || len(models[0].ThinkingOptions) != 2 {
+		t.Fatalf("Cursor models = %+v", models)
+	}
+	features := acpFeaturesForProvider("cursor", []any{map[string]any{
+		"id": "fast", "category": "fast", "type": "select", "currentValue": "on",
+		"options": []any{map[string]any{"value": "on", "name": "On"}, map[string]any{"value": "off", "name": "Off"}},
+	}})
+	if len(features) != 1 || features[0].ID != "fast" || features[0].Kind != "select" || features[0].DefaultValue != "on" {
+		t.Fatalf("Cursor features = %+v", features)
+	}
+}
+
+func TestACPProviderFeaturesExposeCopilotCustomAgents(t *testing.T) {
+	features := acpFeaturesForProvider("copilot", []any{map[string]any{
+		"id": "agent", "category": "_agent", "type": "select", "currentValue": "review",
+		"options": []any{
+			map[string]any{"value": "review", "name": "Review", "description": "Review code"},
+			map[string]any{"value": "default", "name": "Default"},
+		},
+	}})
+	if len(features) != 1 || features[0].ID != "agent" || features[0].Kind != "select" || features[0].DefaultValue != "review" || len(features[0].Options) != 2 {
+		t.Fatalf("features = %+v", features)
+	}
+	if got := acpFeaturesForProvider("cursor", []any{map[string]any{"id": "agent", "category": "_agent", "type": "select", "options": []any{map[string]any{"value": "review"}}}}); len(got) != 0 {
+		t.Fatalf("non-Copilot features = %+v", got)
+	}
+}
+
 func TestACPConfigCatalog(t *testing.T) {
 	catalog, err := FetchACPProviderCatalog(t.Context(), "fake", fakeACPConformanceConfig(t, "config", ""), t.TempDir())
 	if err != nil {
@@ -114,7 +159,7 @@ func TestACPConfigCatalog(t *testing.T) {
 	if len(catalog.Modes) != 2 || catalog.Modes[1].ID != "plan" || catalog.Modes[1].Label != "Plan" {
 		t.Fatalf("modes: %+v", catalog.Modes)
 	}
-	if len(catalog.Models[1].ThinkingOptions) != 2 || catalog.Models[1].DefaultThinkingOptionID != "low" || len(catalog.Models[0].ThinkingOptions) != 0 {
-		t.Fatalf("model-specific effort: %+v", catalog.Models)
+	if len(catalog.Models[1].ThinkingOptions) != 2 || catalog.Models[1].DefaultThinkingOptionID != "low" || len(catalog.Models[0].ThinkingOptions) != 2 || catalog.Models[0].DefaultThinkingOptionID != "low" {
+		t.Fatalf("per-model effort fallback: %+v", catalog.Models)
 	}
 }

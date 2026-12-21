@@ -1,0 +1,1441 @@
+package providers
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/ByteTrue/byspace/internal/agent/omp"
+	"github.com/ByteTrue/byspace/internal/agent/sdk"
+)
+
+type ompTransport interface {
+	Request(context.Context, map[string]any) (map[string]any, error)
+	Send(map[string]any) error
+	Done() <-chan struct{}
+	Err() error
+	Close() error
+}
+
+// OMPManagedSession maps OMP's native command/event stream into the daemon session contract.
+type OMPManagedSession struct {
+	mu                      sync.Mutex
+	transport               ompTransport
+	providerID              string
+	status                  string
+	lastError               string
+	turnError               error
+	turnID                  string
+	turnToken               string
+	turnCounter             int
+	seq                     int
+	timeline                []sdk.TimelineEntry
+	frames                  *sdk.StreamFrames
+	activeTextIdx           int
+	activeThinkIdx          int
+	activeMessageID         string
+	activePromptRequestID   string
+	nextOptimisticMessageID string
+	pendingPromptResults    map[string]map[string]any
+	toolIndex               map[string]int
+	toolArgs                map[string]any
+	pendingPermissions      map[string]map[string]any
+	subagents               map[string]sdk.SubagentDescriptor
+	commands                []sdk.SlashCommand
+	usage                   *sdk.AgentUsage
+	featureValues           map[string]any
+	model                   string
+	thinking                string
+	sessionName             string
+	modeID                  string
+	finish                  chan struct{}
+	subs                    map[int]func(map[string]any)
+	nextSub                 int
+	closed                  bool
+}
+
+func StartOMPSession(cfg LaunchConfig, command string, args []string) (*OMPManagedSession, error) {
+	model := cfg.Model
+	if cfg.ModelProvider != "" && model != "" {
+		model = cfg.ModelProvider + "/" + model
+	}
+	extra, err := ompApprovalArgs(cfg.ModeID)
+	if err != nil {
+		return nil, err
+	}
+	extra = append(extra, ompConfiguredExtraArgs(cfg.ProviderConfig)...)
+	extra = append(extra, ompModelRoleArgs(cfg.ProviderOptions)...)
+	transport, err := omp.Start(context.Background(), command, args, cfg.Cwd, cfg.Env, cfg.SessionHandle, cfg.NoSession, model, cfg.ThinkingOptionID, extra, 20*time.Second)
+	if err != nil {
+		return nil, err
+	}
+	s := &OMPManagedSession{transport: transport, providerID: cfg.Provider, status: "idle", model: model, thinking: cfg.ThinkingOptionID, modeID: cfg.ModeID, featureValues: cfg.FeatureValues, finish: closedSignal(), subs: make(map[int]func(map[string]any))}
+	if s.providerID == "" {
+		s.providerID = "omp"
+	}
+	s.activeTextIdx = -1
+	s.activeThinkIdx = -1
+	if enabled, ok := cfg.ProviderOptions["fast_mode"].(bool); ok {
+		result, requestErr := transport.Request(context.Background(), map[string]any{"type": "set_fast_mode", "enabled": enabled})
+		if requestErr != nil {
+			_ = transport.Close()
+			return nil, fmt.Errorf("configure OMP fast mode: %w", requestErr)
+		}
+		actual, hasActual := result["enabled"].(bool)
+		if !hasActual {
+			_ = transport.Close()
+			return nil, errors.New("configure OMP fast mode: response omitted enabled state")
+		}
+		if actual != enabled {
+			_ = transport.Close()
+			return nil, fmt.Errorf("configure OMP fast mode: requested %t, provider enabled %t", enabled, actual)
+		}
+		s.featureValues = map[string]any{"fast_mode": actual}
+	}
+	s.frames = sdk.NewStreamFrames(s.flushFramesOnTimer)
+	s.toolIndex = make(map[string]int)
+	s.toolArgs = make(map[string]any)
+	s.pendingPermissions = make(map[string]map[string]any)
+	s.pendingPromptResults = make(map[string]map[string]any)
+	s.subagents = make(map[string]sdk.SubagentDescriptor)
+	transport.OnEvent(s.handleEvent)
+	go func() { <-transport.Done(); s.handleOMPProcessExit(transport.Err()) }()
+	return s, nil
+}
+
+func (s *OMPManagedSession) handleOMPProcessExit(processErr error) {
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return
+	}
+	s.status = "closed"
+	if processErr != nil {
+		s.lastError = processErr.Error()
+	} else if s.lastError == "" {
+		s.lastError = "OMP process exited"
+	}
+	pending := make([]string, 0, len(s.pendingPermissions))
+	for id := range s.pendingPermissions {
+		pending = append(pending, id)
+		delete(s.pendingPermissions, id)
+	}
+	s.turnError = errors.New(s.lastError)
+	s.finishLocked()
+	callbacks := s.copySubscribersLocked()
+	turnID := s.turnID
+	s.mu.Unlock()
+	for _, fn := range callbacks {
+		for _, id := range pending {
+			fn(map[string]any{"type": "permission_resolved", "requestId": id, "resolution": map[string]any{"behavior": "deny", "message": "OMP process exited"}, "turnId": turnID})
+		}
+	}
+}
+func ProbeOMPCatalog(ctx context.Context, cfg LaunchConfig) ProviderCatalog {
+	spec, command, argv := resolveProviderLaunch(cfg)
+	args := append([]string(nil), spec.DefaultArgs...)
+	if len(argv) > 1 {
+		args = append(argv[1:], args...)
+	}
+	cfg.Provider = spec.ID
+	session, err := StartOMPSession(cfg, command, args)
+	if err != nil {
+		return ProviderCatalog{Error: err.Error()}
+	}
+	defer session.Close()
+	models, err := session.GetAvailableModels(ctx)
+	if err != nil {
+		return ProviderCatalog{Error: err.Error()}
+	}
+	return ProviderCatalog{Models: models, ModelsProvided: true}
+}
+
+func ompApprovalArgs(modeID string) ([]string, error) {
+	if modeID == "" {
+		modeID = "full"
+	}
+	switch modeID {
+	case "full":
+		return []string{"--approval-mode", "yolo"}, nil
+	case "write":
+		return []string{"--approval-mode", "write"}, nil
+	case "ask":
+		return []string{"--approval-mode", "always-ask"}, nil
+	default:
+		return nil, fmt.Errorf("unsupported OMP mode %q", modeID)
+	}
+}
+
+func (s *OMPManagedSession) refreshUsageEventForTurn(turnID string) {
+	s.mu.Lock()
+	before := s.usage
+	if before != nil {
+		copy := *before
+		before = &copy
+	}
+	s.mu.Unlock()
+	usage := s.Usage(context.Background())
+	if usage == nil || (before != nil && ompUsageEqual(before, usage)) {
+		return
+	}
+	s.mu.Lock()
+	callbacks := s.copySubscribersLocked()
+	s.mu.Unlock()
+	event := map[string]any{"type": "usage_updated", "provider": s.providerID, "usage": usage, "turnId": turnID}
+	for _, fn := range callbacks {
+		fn(event)
+	}
+}
+
+func ompUsageEqual(a, b *sdk.AgentUsage) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.InputTokens == b.InputTokens && a.OutputTokens == b.OutputTokens && a.CachedInputTokens == b.CachedInputTokens && a.TotalCostUSD == b.TotalCostUSD && pointersEqual(a.ContextWindowUsedTokens, b.ContextWindowUsedTokens) && pointersEqual(a.ContextWindowMaxTokens, b.ContextWindowMaxTokens)
+}
+func pointersEqual(a, b *int) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
+func (s *OMPManagedSession) startUsagePoller(finish <-chan struct{}, turnID string) {
+	go func() {
+		ticker := time.NewTicker(3 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ticker.C:
+				s.refreshUsageEventForTurn(turnID)
+			case <-finish:
+				return
+			}
+		}
+	}()
+}
+
+func ompModelRoleArgs(options map[string]any) []string {
+	args := make([]string, 0, 6)
+	for _, role := range []struct{ key, flag string }{{"smolModel", "--smol"}, {"slowModel", "--slow"}, {"planModel", "--plan"}} {
+		if value, ok := options[role.key].(string); ok && strings.TrimSpace(value) != "" {
+			args = append(args, role.flag, strings.TrimSpace(value))
+		}
+	}
+	return args
+}
+func ompConfiguredExtraArgs(config map[string]any) []string {
+	value, ok := config["extraArgs"]
+	if !ok {
+		return nil
+	}
+	var raw []any
+	switch value := value.(type) {
+	case []any:
+		raw = value
+	case []string:
+		out := append([]string(nil), value...)
+		return out
+	default:
+		return nil
+	}
+	out := make([]string, 0, len(raw))
+	for _, item := range raw {
+		if text, ok := item.(string); ok && strings.TrimSpace(text) != "" {
+			out = append(out, text)
+		}
+	}
+	return out
+}
+func (s *OMPManagedSession) SetFeatureValues(values map[string]any) {
+	copy := make(map[string]any, len(values))
+	for key, value := range values {
+		copy[key] = value
+	}
+	s.mu.Lock()
+	s.featureValues = copy
+	s.mu.Unlock()
+	if enabled, ok := values["fast_mode"].(bool); ok {
+		go func() {
+			result, err := s.transport.Request(context.Background(), map[string]any{"type": "set_fast_mode", "enabled": enabled})
+			actual, hasActual := result["enabled"].(bool)
+			if err == nil && (!hasActual || actual != enabled) {
+				err = fmt.Errorf("OMP Fast mode response did not confirm requested state %t", enabled)
+			}
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			if err != nil {
+				s.lastError = err.Error()
+				return
+			}
+			s.featureValues["fast_mode"] = actual
+		}()
+	}
+}
+
+func (s *OMPManagedSession) SetMode(_ context.Context, modeID string) error {
+	if _, err := ompApprovalArgs(modeID); err != nil {
+		return err
+	}
+	return fmt.Errorf("%w: OMP approval mode is fixed at launch", ErrSettingNeedsRestart)
+}
+
+func (s *OMPManagedSession) Status() string { s.mu.Lock(); defer s.mu.Unlock(); return s.status }
+func (s *OMPManagedSession) Timeline() []sdk.TimelineEntry {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]sdk.TimelineEntry(nil), s.timeline...)
+}
+func (s *OMPManagedSession) SeedTimeline(entries []sdk.TimelineEntry) {
+	s.mu.Lock()
+	s.timeline = append([]sdk.TimelineEntry(nil), entries...)
+	for _, entry := range entries {
+		if entry.SeqEnd > s.seq {
+			s.seq = entry.SeqEnd
+		}
+	}
+	s.mu.Unlock()
+}
+func (s *OMPManagedSession) StreamSeq() int { s.mu.Lock(); defer s.mu.Unlock(); return s.seq }
+func (s *OMPManagedSession) Usage(ctx context.Context) *sdk.AgentUsage {
+	result, err := s.transport.Request(ctx, map[string]any{"type": "get_session_stats"})
+	if err == nil {
+		stats, _ := result["tokens"].(map[string]any)
+		usage := &sdk.AgentUsage{}
+		usage.InputTokens, _ = stats["input"].(int)
+		if value, ok := stats["input"].(float64); ok {
+			usage.InputTokens = int(value)
+		}
+		usage.OutputTokens, _ = stats["output"].(int)
+		if value, ok := stats["output"].(float64); ok {
+			usage.OutputTokens = int(value)
+		}
+		usage.CachedInputTokens, _ = stats["cacheRead"].(int)
+		if value, ok := stats["cacheRead"].(float64); ok {
+			usage.CachedInputTokens = int(value)
+		}
+		usage.TotalCostUSD, _ = result["cost"].(float64)
+		if contextUsage, ok := result["contextUsage"].(map[string]any); ok {
+			if value, ok := contextUsage["tokens"].(float64); ok {
+				used := int(value)
+				usage.ContextWindowUsedTokens = &used
+			}
+			if value, ok := contextUsage["contextWindow"].(float64); ok {
+				max := int(value)
+				usage.ContextWindowMaxTokens = &max
+			}
+		}
+		s.mu.Lock()
+		s.usage = usage
+		s.mu.Unlock()
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.usage == nil {
+		return nil
+	}
+	copy := *s.usage
+	return &copy
+}
+func (s *OMPManagedSession) TurnToken() string { s.mu.Lock(); defer s.mu.Unlock(); return s.turnToken }
+func (s *OMPManagedSession) LastError() string { s.mu.Lock(); defer s.mu.Unlock(); return s.lastError }
+func (s *OMPManagedSession) ActiveTurn() (string, string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.status != "running" {
+		return "", ""
+	}
+	return s.turnID, ""
+}
+func (s *OMPManagedSession) LastAssistantText() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := len(s.timeline) - 1; i >= 0; i-- {
+		if s.timeline[i].Item.Type == "assistant_message" {
+			return s.timeline[i].Item.Text
+		}
+	}
+	return ""
+}
+func (s *OMPManagedSession) SetNextOptimisticMessageID(id string) {
+	s.mu.Lock()
+	s.nextOptimisticMessageID = strings.TrimSpace(id)
+	s.mu.Unlock()
+}
+
+func (s *OMPManagedSession) Prompt(ctx context.Context, message string, images []sdk.ImageContent) error {
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return errors.New("OMP session is closed")
+	}
+	if s.status == "running" {
+		s.mu.Unlock()
+		return errors.New("OMP turn is already running")
+	}
+	s.turnCounter++
+	s.turnID = fmt.Sprintf("turn_%d", s.turnCounter)
+	s.turnToken = fmt.Sprintf("omp-%d", time.Now().UnixNano())
+	s.lastError = ""
+	s.status = "running"
+	s.finish = make(chan struct{})
+	turnID := s.turnID
+	optimisticID := s.nextOptimisticMessageID
+	s.nextOptimisticMessageID = ""
+	userEntry := s.appendLocked(sdk.TimelineItem{Type: "user_message", Text: message, OptimisticMessageID: optimisticID})
+	callbacks := s.copySubscribersLocked()
+	finish := s.finish
+	s.mu.Unlock()
+	s.startUsagePoller(finish, turnID)
+	for _, fn := range callbacks {
+		fn(ompTimelineEvent(userEntry))
+	}
+	wireImages := make([]map[string]any, 0, len(images))
+	for _, image := range images {
+		wireImages = append(wireImages, map[string]any{"type": "image", "data": image.Data, "mimeType": image.MimeType})
+	}
+	result, err := s.transport.Request(ctx, map[string]any{"type": "prompt", "message": message, "images": wireImages})
+	if err != nil {
+		s.mu.Lock()
+		if s.turnID == turnID && s.status == "running" {
+			s.status = "idle"
+			s.lastError = err.Error()
+			s.finishLocked()
+		}
+		s.mu.Unlock()
+		return err
+	}
+	if requestID := stringValue(result["requestId"]); requestID != "" {
+		s.mu.Lock()
+		s.activePromptRequestID = requestID
+		pending := s.pendingPromptResults[requestID]
+		delete(s.pendingPromptResults, requestID)
+		if pending != nil && stringValue(pending["status"]) == "error" {
+			s.status = "idle"
+			s.lastError = stringValue(pending["error"])
+			s.finishLocked()
+			s.mu.Unlock()
+			return errors.New(s.lastError)
+		}
+		if invoked, ok := result["agentInvoked"].(bool); ok && !invoked {
+			s.status = "idle"
+			s.finishLocked()
+		}
+		s.mu.Unlock()
+	}
+	return nil
+}
+
+func (s *OMPManagedSession) handlePromptResultLocked(event map[string]any) {
+	requestID := stringValue(event["id"])
+	if requestID == "" {
+		return
+	}
+	result := map[string]any{"status": stringValue(event["status"]), "error": stringValue(event["error"])}
+	if invoked, ok := event["agentInvoked"].(bool); ok {
+		result["agentInvoked"] = invoked
+	}
+	if requestID != s.activePromptRequestID {
+		s.pendingPromptResults[requestID] = result
+		return
+	}
+	if stringValue(result["status"]) == "error" || result["agentInvoked"] == false {
+		s.status = "idle"
+		s.lastError = stringValue(result["error"])
+		if s.lastError == "" && result["agentInvoked"] == false {
+			s.lastError = "OMP prompt did not invoke an agent"
+		}
+		s.finishLocked()
+	}
+}
+func (s *OMPManagedSession) Steer(ctx context.Context, message string, images []sdk.ImageContent) error {
+	wireImages := make([]map[string]any, 0, len(images))
+	for _, image := range images {
+		wireImages = append(wireImages, map[string]any{"type": "image", "data": image.Data, "mimeType": image.MimeType})
+	}
+	_, err := s.transport.Request(ctx, map[string]any{"type": "steer", "message": message, "images": wireImages})
+	return err
+}
+
+func (s *OMPManagedSession) Abort(ctx context.Context) error {
+	s.mu.Lock()
+	ids := make([]string, 0, len(s.pendingPermissions))
+	for id := range s.pendingPermissions {
+		ids = append(ids, id)
+	}
+	s.mu.Unlock()
+	for _, id := range ids {
+		if err := s.transport.Send(map[string]any{"type": "extension_ui_response", "id": id, "cancelled": true}); err != nil {
+			return err
+		}
+	}
+	_, err := s.transport.Request(ctx, map[string]any{"type": "abort"})
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	for _, id := range ids {
+		delete(s.pendingPermissions, id)
+	}
+	if s.status == "running" {
+		s.status = "idle"
+		s.lastError = "OMP turn aborted"
+		s.turnError = errors.New(s.lastError)
+		s.finishLocked()
+	}
+	turnID := s.turnID
+	callbacks := s.copySubscribersLocked()
+	s.mu.Unlock()
+	for _, fn := range callbacks {
+		for _, id := range ids {
+			fn(map[string]any{"type": "permission_resolved", "requestId": id, "resolution": map[string]any{"behavior": "deny", "message": "OMP turn aborted"}, "turnId": turnID})
+		}
+	}
+	return nil
+}
+func (s *OMPManagedSession) WaitForFinish(ctx context.Context) error {
+	s.mu.Lock()
+	ch := s.finish
+	s.mu.Unlock()
+	select {
+	case <-ch:
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.lastError != "" {
+			return errors.New(s.lastError)
+		}
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+func (s *OMPManagedSession) GetAvailableModels(ctx context.Context) ([]sdk.CatalogModel, error) {
+	result, err := s.transport.Request(ctx, map[string]any{"type": "get_available_models"})
+	if err != nil {
+		return nil, err
+	}
+	rows, _ := result["models"].([]any)
+	models := make([]sdk.CatalogModel, 0, len(rows))
+	for _, raw := range rows {
+		model, _ := raw.(map[string]any)
+		provider := stringValue(model["provider"])
+		id := stringValue(model["id"])
+		if provider == "" || id == "" {
+			continue
+		}
+		label := stringValue(model["name"])
+		if label == "" {
+			label = id
+		}
+		entry := sdk.CatalogModel{
+			ID: provider + "/" + id, Label: label, Description: provider + "/" + id,
+			Provider: s.providerID, IsSelectable: true,
+			Metadata: map[string]any{"provider": provider, "modelId": id},
+		}
+		if contextWindow, ok := model["contextWindow"].(float64); ok && contextWindow > 0 {
+			entry.ContextWindowMaxTokens = int(contextWindow)
+		}
+		if reasoning, _ := model["reasoning"].(bool); reasoning {
+			entry.ThinkingOptions, entry.DefaultThinkingOptionID = ompThinkingOptions(model)
+		}
+		models = append(models, entry)
+	}
+	return models, nil
+}
+
+func ompThinkingOptions(model map[string]any) ([]sdk.ThinkingOption, string) {
+	labels := map[string]string{"auto": "Auto", "off": "Off", "minimal": "Minimal", "low": "Low", "medium": "Medium", "high": "High", "xhigh": "XHigh", "max": "Max", "persistent": "Persistent"}
+	thinking, _ := model["thinking"].(map[string]any)
+	efforts, _ := thinking["efforts"].([]any)
+	if len(efforts) == 0 {
+		efforts = []any{"off", "minimal", "low", "medium", "high", "xhigh", "max"}
+	}
+	defaultID := stringValue(thinking["defaultLevel"])
+	options := []sdk.ThinkingOption{{ID: "auto", Label: "Auto", Description: "OMP picks the effort each turn"}}
+	seen := map[string]bool{"auto": true}
+	for _, raw := range efforts {
+		id, _ := raw.(string)
+		if id == "" || seen[id] || id == "auto" {
+			continue
+		}
+		seen[id] = true
+		if defaultID == "" {
+			defaultID = id
+		}
+		options = append(options, sdk.ThinkingOption{ID: id, Label: labels[id]})
+	}
+	if defaultID == "" {
+		defaultID = "medium"
+	}
+	for i := range options {
+		options[i].IsDefault = options[i].ID == defaultID
+	}
+	return options, defaultID
+}
+
+func ompBool(value any) bool { result, _ := value.(bool); return result }
+func ompInt(value any) int {
+	switch value := value.(type) {
+	case float64:
+		return int(value)
+	case int:
+		return value
+	default:
+		return 0
+	}
+}
+
+func (s *OMPManagedSession) LoadNativeHistory(ctx context.Context) error {
+	state, stateErr := s.transport.Request(ctx, map[string]any{"type": "get_state"})
+	if stateErr != nil {
+		return stateErr
+	}
+	s.mu.Lock()
+	if nativeModel, ok := state["model"].(map[string]any); ok {
+		if id := stringValue(nativeModel["id"]); id != "" {
+			s.model = id
+		}
+	}
+	if level := stringValue(state["thinkingLevel"]); level != "" {
+		s.thinking = level
+	}
+	s.sessionName = stringValue(state["sessionName"])
+	s.mu.Unlock()
+	result, err := s.transport.Request(ctx, map[string]any{"type": "get_messages"})
+	if err != nil {
+		return err
+	}
+	messages, _ := result["messages"].([]any)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.timeline) > 0 {
+		return nil
+	}
+	for _, raw := range messages {
+		message, _ := raw.(map[string]any)
+		role := stringValue(message["role"])
+		switch role {
+		case "user":
+			s.timeline = append(s.timeline, sdk.TimelineEntry{Seq: s.seq + 1, SeqEnd: s.seq + 1, Item: sdk.TimelineItem{Type: "user_message", Text: ompMessageText(message["content"])}})
+			s.seq++
+		case "assistant":
+			blocks, _ := message["content"].([]any)
+			for _, blockRaw := range blocks {
+				block, _ := blockRaw.(map[string]any)
+				typ := stringValue(block["type"])
+				item := sdk.TimelineItem{}
+				switch typ {
+				case "text":
+					item = sdk.TimelineItem{Type: "assistant_message", Text: stringValue(block["text"]), MessageID: stringValue(message["responseId"])}
+				case "thinking":
+					item = sdk.TimelineItem{Type: "reasoning", Text: stringValue(block["thinking"])}
+				case "toolCall":
+					item = sdk.TimelineItem{Type: "tool_call", CallID: stringValue(block["id"]), Name: stringValue(block["name"]), Status: "completed", Detail: sdk.BuildToolCallDetail(stringValue(block["name"]), block["arguments"], nil)}
+				default:
+					continue
+				}
+				s.timeline = append(s.timeline, sdk.TimelineEntry{Seq: s.seq + 1, SeqEnd: s.seq + 1, Item: item})
+				s.seq++
+			}
+		case "toolResult":
+			item := sdk.TimelineItem{Type: "tool_call", CallID: stringValue(message["toolCallId"]), Name: stringValue(message["toolName"]), Status: "completed", Detail: sdk.BuildToolCallDetail(stringValue(message["toolName"]), nil, message["content"])}
+			if failed, _ := message["isError"].(bool); failed {
+				item.Status = "failed"
+			}
+			s.timeline = append(s.timeline, sdk.TimelineEntry{Seq: s.seq + 1, SeqEnd: s.seq + 1, Item: item})
+			s.seq++
+		}
+	}
+	return nil
+}
+
+func (s *OMPManagedSession) GetState(ctx context.Context) (*sdk.SessionState, error) {
+
+	state, err := s.transport.Request(ctx, map[string]any{"type": "get_state"})
+	if err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	provider, modelID, modelName := s.providerID, s.model, s.model
+	if nativeModel, ok := state["model"].(map[string]any); ok {
+		if value := stringValue(nativeModel["provider"]); value != "" {
+			provider = value
+		}
+		if value := stringValue(nativeModel["id"]); value != "" {
+			modelID = value
+		}
+		if value := stringValue(nativeModel["name"]); value != "" {
+			modelName = value
+		}
+	}
+	if provider == "" {
+		provider = "omp"
+	}
+	thinking := stringValue(state["thinkingLevel"])
+	if thinking == "" {
+		thinking = s.thinking
+	}
+	streaming, _ := state["isStreaming"].(bool)
+	return &sdk.SessionState{
+		SessionID: stringValue(state["sessionId"]), Model: &sdk.Model{Provider: provider, ID: modelID, Name: modelName},
+		ThinkingLevel: thinking, IsStreaming: streaming || s.status == "running",
+		IsCompacting: ompBool(state["isCompacting"]), SessionName: stringValue(state["sessionName"]),
+		MessageCount: ompInt(state["messageCount"]), PendingMessageCount: ompInt(state["queuedMessageCount"]),
+	}, nil
+}
+func (s *OMPManagedSession) SetModel(ctx context.Context, provider, modelID string) (*sdk.Model, error) {
+	result, err := s.transport.Request(ctx, map[string]any{"type": "set_model", "provider": provider, "modelId": modelID})
+	if err != nil {
+		return nil, err
+	}
+	model, _ := result["id"].(string)
+	if model == "" {
+		model = modelID
+	}
+	name, _ := result["name"].(string)
+	if name == "" {
+		name = model
+	}
+	s.mu.Lock()
+	s.model = provider + "/" + model
+	s.mu.Unlock()
+	return &sdk.Model{Provider: provider, ID: model, Name: name}, nil
+}
+func (s *OMPManagedSession) SetThinkingLevel(ctx context.Context, level string) error {
+	_, err := s.transport.Request(ctx, map[string]any{"type": "set_thinking_level", "level": level})
+	if err == nil {
+		s.mu.Lock()
+		s.thinking = level
+		s.mu.Unlock()
+	}
+	return err
+}
+func (s *OMPManagedSession) GetCommands(ctx context.Context) ([]sdk.SlashCommand, error) {
+	s.mu.Lock()
+	if len(s.commands) > 0 {
+		out := append([]sdk.SlashCommand(nil), s.commands...)
+		s.mu.Unlock()
+		return out, nil
+	}
+	s.mu.Unlock()
+	result, err := s.transport.Request(ctx, map[string]any{"type": "get_available_commands"})
+	if err != nil {
+		return nil, err
+	}
+	commands := mapOMPCommands(result["commands"])
+	s.mu.Lock()
+	s.mu.Unlock()
+	return commands, nil
+}
+func mapOMPCommands(raw any) []sdk.SlashCommand {
+	rows, _ := raw.([]any)
+	out := make([]sdk.SlashCommand, 0, len(rows))
+	for _, item := range rows {
+		entry, _ := item.(map[string]any)
+		name := stringValue(entry["name"])
+		if name == "" {
+			continue
+		}
+		hint := ""
+		if input, ok := entry["input"].(map[string]any); ok {
+			hint = stringValue(input["hint"])
+		}
+		out = append(out, sdk.SlashCommand{Name: name, Description: stringValue(entry["description"]), ArgumentHint: hint, Kind: "command", Source: stringValue(entry["source"]), Scope: "omp"})
+	}
+	return out
+}
+
+func (s *OMPManagedSession) PendingPermissions() []map[string]any {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]map[string]any, 0, len(s.pendingPermissions))
+	for _, request := range s.pendingPermissions {
+		out = append(out, request)
+	}
+	return out
+}
+
+func (s *OMPManagedSession) RespondToPermission(requestID string, response map[string]any) error {
+	s.mu.Lock()
+	request, ok := s.pendingPermissions[requestID]
+	if !ok {
+		s.mu.Unlock()
+		return fmt.Errorf("unknown OMP permission request %q", requestID)
+	}
+	method := stringValue(request["method"])
+	wire := map[string]any{"type": "extension_ui_response", "id": requestID}
+	behavior, _ := response["behavior"].(string)
+	if method == "form" {
+		updated, _ := response["updatedInput"].(map[string]any)
+		answers, _ := updated["answers"].(map[string]any)
+		if response["behavior"] != "allow" {
+			wire["cancelled"] = true
+		} else {
+			data := make(map[string]any, len(answers))
+			optionValues, _ := request["metadata"].(map[string]any)["optionValues"].(map[string]map[string]string)
+			for _, raw := range request["input"].(map[string]any)["questions"].([]any) {
+				question, _ := raw.(map[string]any)
+				name := stringValue(question["header"])
+				if name == "" {
+					continue
+				}
+				answer, exists := answers[name]
+				if !exists {
+					answer = answers[stringValue(question["question"])]
+				}
+				if answer == nil {
+					defaults := make([]string, 0)
+					for _, rawOption := range question["options"].([]any) {
+						option, _ := rawOption.(map[string]any)
+						if option["description"] == "Default" {
+							defaults = append(defaults, stringValue(option["label"]))
+						}
+					}
+					if question["multiSelect"] == true {
+						if len(defaults) > 0 {
+							answer = defaults
+						}
+					} else if len(defaults) > 0 {
+						answer = defaults[0]
+					}
+				}
+				if answer != nil {
+					if values := optionValues[name]; values != nil {
+						switch selected := answer.(type) {
+						case string:
+							if value, ok := values[selected]; ok {
+								answer = value
+							}
+						case []string:
+							mapped := make([]string, 0, len(selected))
+							for _, label := range selected {
+								if value, ok := values[label]; ok {
+									mapped = append(mapped, value)
+								}
+							}
+							answer = mapped
+						case []any:
+							mapped := make([]string, 0, len(selected))
+							for _, item := range selected {
+								label, _ := item.(string)
+								if value, ok := values[label]; ok {
+									mapped = append(mapped, value)
+								}
+							}
+							answer = mapped
+						}
+					}
+					data[name] = answer
+				}
+			}
+			if len(data) == 0 {
+				wire["cancelled"] = true
+			} else {
+				wire["data"] = data
+			}
+		}
+	} else if method == "input" || method == "editor" || request["kind"] == "question" {
+		var answers map[string]any
+		if direct, ok := response["answers"].(map[string]any); ok {
+			answers = direct
+		}
+		if answers == nil {
+			updated, _ := response["updatedInput"].(map[string]any)
+			answers, _ = updated["answers"].(map[string]any)
+		}
+		var answer string
+		for _, value := range answers {
+			if text, ok := value.(string); ok {
+				answer = text
+				break
+			}
+		}
+		if method == "confirm" {
+			wire["confirmed"] = strings.EqualFold(strings.TrimSpace(answer), "yes")
+		} else if answer != "" {
+			wire["value"] = answer
+		} else {
+			wire["cancelled"] = true
+		}
+	} else {
+		actions, _ := request["actions"].([]map[string]any)
+		selected := stringValue(response["selectedActionId"])
+		selectedLabel := ""
+		for _, action := range actions {
+			if action["id"] == selected {
+				selectedLabel = stringValue(action["label"])
+				break
+			}
+		}
+		if behavior != "allow" {
+			if selectedLabel != "" {
+				wire["value"] = selectedLabel
+			} else if method == "confirm" {
+				wire["confirmed"] = false
+			} else {
+				wire["cancelled"] = true
+			}
+		} else if method == "confirm" {
+			wire["confirmed"] = selectedLabel != "No" && selectedLabel != "false"
+		} else if selectedLabel != "" {
+			wire["value"] = selectedLabel
+		} else {
+			wire["cancelled"] = true
+		}
+	}
+	s.mu.Unlock()
+	if err := s.transport.Send(wire); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	delete(s.pendingPermissions, requestID)
+	s.mu.Unlock()
+	return nil
+}
+func (s *OMPManagedSession) ListSubagents(parentAgentID string) []sdk.SubagentDescriptor {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]sdk.SubagentDescriptor, 0, len(s.subagents))
+	for _, descriptor := range s.subagents {
+		if descriptor.ParentAgentID == "" {
+			descriptor.ParentAgentID = parentAgentID
+		}
+		out = append(out, descriptor)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt < out[j].CreatedAt })
+	return out
+}
+func (s *OMPManagedSession) GetSubagent(parentAgentID, id string) (sdk.SubagentDescriptor, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	descriptor, ok := s.subagents[id]
+	if ok && descriptor.ParentAgentID == "" {
+		descriptor.ParentAgentID = parentAgentID
+	}
+	return descriptor, ok
+}
+func (s *OMPManagedSession) upsertOMPSubagentLocked(event map[string]any, lifecycle bool) {
+	payload, _ := event["payload"].(map[string]any)
+	if payload == nil {
+		return
+	}
+	id := stringValue(payload["id"])
+	progress, isProgress := payload["progress"].(map[string]any)
+	if lifecycle {
+		if id == "" {
+			return
+		}
+	} else {
+		if isProgress {
+			id = stringValue(progress["id"])
+		}
+		if id == "" {
+			return
+		}
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	descriptor, exists := s.subagents[id]
+	if !exists {
+		descriptor = sdk.SubagentDescriptor{ID: id, Provider: s.providerID, Status: "running", CreatedAt: now, UpdatedAt: now}
+	}
+	if agent := stringValue(payload["agent"]); agent != "" {
+		descriptor.Title = &agent
+	}
+	if description := stringValue(payload["description"]); description != "" {
+		descriptor.Description = &description
+	}
+	if task := stringValue(payload["task"]); task != "" {
+		descriptor.Description = &task
+	}
+	if toolCallID := stringValue(payload["parentToolCallId"]); toolCallID != "" {
+		descriptor.ToolCallID = &toolCallID
+	}
+	if lifecycle {
+		switch stringValue(payload["status"]) {
+		case "started":
+			descriptor.Status = "running"
+		case "completed":
+			descriptor.Status = "completed"
+		case "failed":
+			descriptor.Status = "failed"
+		case "aborted":
+			descriptor.Status = "canceled"
+		}
+	} else if progress, ok := payload["progress"].(map[string]any); ok {
+		if description := stringValue(progress["description"]); description != "" {
+			descriptor.Description = &description
+		} else if assignment := stringValue(payload["assignment"]); assignment != "" {
+			descriptor.Description = &assignment
+		}
+		if model := stringValue(progress["resolvedModel"]); model != "" {
+			descriptor.Model = &model
+			descriptor.Title = ompSubagentTitle(stringValue(payload["agent"]), model)
+		}
+		switch stringValue(progress["status"]) {
+		case "pending":
+			descriptor.Status = "running"
+		case "running":
+			descriptor.Status = "running"
+		case "completed":
+			descriptor.Status = "completed"
+		case "failed":
+			descriptor.Status = "failed"
+		case "aborted":
+			descriptor.Status = "canceled"
+		}
+	}
+	if sessionFile := stringValue(payload["sessionFile"]); sessionFile != "" {
+		descriptor.SessionFile = sessionFile
+	}
+	descriptor.SessionID = id
+	descriptor.UpdatedAt = now
+	s.subagents[id] = descriptor
+}
+
+func ompSubagentTitle(title, model string) *string {
+	title = strings.TrimSpace(title)
+	if title == "" {
+		title = "OMP subagent"
+	}
+	model = strings.TrimSpace(model)
+	if model == "" {
+		return &title
+	}
+	separator := strings.IndexByte(model, '/')
+	if separator <= 0 || separator == len(model)-1 {
+		title += " · " + model
+	} else {
+		title += " · " + model[separator+1:] + " (" + model[:separator] + ")"
+	}
+	return &title
+}
+
+func (s *OMPManagedSession) OnEvent(fn func(map[string]any)) func() {
+	s.mu.Lock()
+	id := s.nextSub
+	s.nextSub++
+	s.subs[id] = fn
+	s.mu.Unlock()
+	return func() { s.mu.Lock(); delete(s.subs, id); s.mu.Unlock() }
+}
+func (s *OMPManagedSession) AppendTimelineItem(item sdk.TimelineItem) sdk.TimelineEntry {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.appendLocked(item)
+}
+func (s *OMPManagedSession) Close() error {
+	s.mu.Lock()
+	s.closed = true
+	s.status = "closed"
+	s.finishLocked()
+	s.frames.Stop()
+	s.mu.Unlock()
+	return s.transport.Close()
+}
+
+func (s *OMPManagedSession) handleEvent(event map[string]any) {
+	s.mu.Lock()
+	var emitted []map[string]any
+	switch event["type"] {
+	case "agent_start", "turn_start":
+	case "prompt_result":
+		s.handlePromptResultLocked(event)
+	case "model_changed":
+		modelID := stringValue(event["modelId"])
+		model, _ := event["model"].(map[string]any)
+		if modelID == "" && model != nil {
+			modelID = stringValue(model["id"])
+			if provider := stringValue(model["provider"]); provider != "" && modelID != "" {
+				modelID = provider + "/" + modelID
+			}
+		}
+		if modelID != "" {
+			s.model = modelID
+		}
+		emitted = append(emitted, map[string]any{"type": "model_changed", "provider": s.providerID, "modelId": s.model})
+	case "thinking_level_changed":
+		level := stringValue(event["configured"])
+		if level == "" {
+			level = stringValue(event["thinkingLevel"])
+		}
+		if level != "" {
+			s.thinking = level
+		}
+		emitted = append(emitted, map[string]any{"type": "thinking_option_changed", "provider": s.providerID, "thinkingOptionId": s.thinking})
+	case "subagent_lifecycle":
+		s.upsertOMPSubagentLocked(event, true)
+	case "subagent_progress":
+		s.upsertOMPSubagentLocked(event, false)
+	case "available_commands_update":
+		commands := mapOMPCommands(event["commands"])
+		s.commands = append([]sdk.SlashCommand(nil), commands...)
+		emitted = append(emitted, map[string]any{"type": "commands_updated", "commands": commands})
+	case "message_start":
+		message, _ := event["message"].(map[string]any)
+		if message["role"] == "assistant" {
+			s.activeTextIdx = -1
+			s.activeThinkIdx = -1
+			s.activeMessageID = stringValue(message["responseId"])
+		}
+	case "message_update":
+		message, _ := event["message"].(map[string]any)
+		if message != nil && message["role"] != "assistant" {
+			break
+		}
+		messageID := stringValue(event["messageId"])
+		if messageID == "" && message != nil {
+			messageID = stringValue(message["responseId"])
+		}
+		if messageID != "" {
+			s.activeMessageID = messageID
+		}
+		update, _ := event["assistantMessageEvent"].(map[string]any)
+		delta := stringValue(update["delta"])
+		switch update["type"] {
+		case "text_delta":
+			if delta != "" {
+				if s.activeTextIdx < 0 || s.activeTextIdx >= len(s.timeline) {
+					s.activeTextIdx = s.appendStreamRowLocked(sdk.TimelineItem{Type: "assistant_message", MessageID: s.activeMessageID})
+				}
+				s.timeline[s.activeTextIdx].Item.Text += delta
+				if s.frames.AddText(s.activeTextIdx, sdk.TimelineItem{Type: "assistant_message", Text: delta, MessageID: s.activeMessageID}, s.turnID) {
+					emitted = append(emitted, s.flushFramesLocked()...)
+				}
+			}
+		case "thinking_delta":
+			if delta != "" {
+				if s.activeThinkIdx < 0 || s.activeThinkIdx >= len(s.timeline) {
+					s.activeThinkIdx = s.appendStreamRowLocked(sdk.TimelineItem{Type: "reasoning"})
+				}
+				s.timeline[s.activeThinkIdx].Item.Text += delta
+				if s.frames.AddText(s.activeThinkIdx, sdk.TimelineItem{Type: "reasoning", Text: delta}, s.turnID) {
+					emitted = append(emitted, s.flushFramesLocked()...)
+				}
+			}
+		}
+	case "message_end":
+		message, _ := event["message"].(map[string]any)
+		role := stringValue(message["role"])
+		if role == "assistant" {
+			emitted = append(emitted, s.mapCompleteAssistantMessageLocked(message)...)
+			emitted = append(emitted, s.flushFramesLocked()...)
+			s.activeTextIdx = -1
+			s.activeThinkIdx = -1
+			s.activeMessageID = ""
+		} else if role == "user" {
+			text := ompMessageText(message["content"])
+			if text != "" {
+				if len(s.timeline) > 0 {
+					last := s.timeline[len(s.timeline)-1]
+					if last.Item.Type == "user_message" && last.Item.Text == text && last.Item.OptimisticMessageID != "" {
+						break
+					}
+				}
+				entry := s.appendLocked(sdk.TimelineItem{Type: "user_message", Text: text})
+				emitted = append(emitted, ompTimelineEvent(entry))
+			}
+		}
+	case "tool_execution_start":
+		emitted = append(emitted, s.updateToolCallLocked(event, "running", nil, nil)...)
+	case "tool_execution_update":
+		emitted = append(emitted, s.updateToolCallLocked(event, "running", event["partialResult"], nil)...)
+	case "tool_execution_end":
+		status := "completed"
+		var callErr any
+		if failed, _ := event["isError"].(bool); failed {
+			status = "failed"
+			callErr = event["result"]
+		}
+		emitted = append(emitted, s.updateToolCallLocked(event, status, event["result"], callErr)...)
+	case "extension_ui_request":
+		method := stringValue(event["method"])
+		if method == "notify" {
+			message := stringValue(event["message"])
+			if message != "" {
+				level := stringValue(event["notifyType"])
+				if level != "warning" && level != "error" {
+					level = "info"
+				}
+				entry := s.appendLocked(sdk.TimelineItem{Type: "notification", Level: level, Message: message})
+				emitted = append(emitted, ompTimelineEvent(entry))
+			}
+			break
+		}
+		if method == "setStatus" {
+			break
+		}
+		if method == "cancel" {
+			if targetID := stringValue(event["targetId"]); targetID != "" {
+				delete(s.pendingPermissions, targetID)
+				emitted = append(emitted, map[string]any{"type": "permission_resolved", "requestId": targetID, "resolution": map[string]any{"behavior": "deny", "message": "OMP closed the question."}})
+			}
+			break
+		}
+		if request, ok := mapOMPUIRequest(event); ok {
+			s.pendingPermissions[stringValue(request["id"])] = request
+			emitted = append(emitted, map[string]any{"type": "permission_requested", "request": request, "turnId": s.turnID})
+		} else if method != "notify" && method != "setStatus" {
+			_ = s.transport.Send(map[string]any{"type": "extension_ui_response", "id": event["id"], "cancelled": true})
+		}
+	case "agent_end":
+		terminal, ok := event["isTerminal"].(bool)
+		if !ok || terminal {
+			emitted = append(emitted, s.flushFramesLocked()...)
+			s.status = "idle"
+			s.finishLocked()
+			emitted = append(emitted, map[string]any{"type": "agent_end"})
+			go s.refreshUsageEventForTurn(s.turnID)
+		}
+	}
+	callbacks := s.copySubscribersLocked()
+	s.mu.Unlock()
+	for _, event := range emitted {
+		for _, fn := range callbacks {
+			fn(event)
+		}
+	}
+}
+
+func mapOMPUIRequest(event map[string]any) (map[string]any, bool) {
+	id, method := stringValue(event["id"]), stringValue(event["method"])
+	if id == "" {
+		return nil, false
+	}
+	title := stringValue(event["title"])
+	if title == "" {
+		title = stringValue(event["message"])
+	}
+	if method == "form" {
+		questions, optionValues, ok := mapOMPHTMLForm(stringValue(event["html"]))
+		if !ok {
+			return nil, false
+		}
+		return map[string]any{"id": id, "method": method, "provider": "omp", "name": "OMP form", "kind": "question", "title": title, "input": map[string]any{"questions": questions}, "metadata": map[string]any{"extensionUiMethod": "form", "optionValues": optionValues}}, true
+	}
+	if method == "select" && strings.Contains(strings.ToLower(title), "allow tool:") {
+		choices, _ := event["options"].([]any)
+		actions := make([]map[string]any, 0, len(choices))
+		allow, deny := false, false
+		for i, raw := range choices {
+			label, _ := raw.(string)
+			if label == "" {
+				continue
+			}
+			behavior := "allow"
+			if strings.EqualFold(label, "deny") {
+				behavior = "deny"
+				deny = true
+			} else {
+				allow = true
+			}
+			actions = append(actions, map[string]any{"id": fmt.Sprintf("option-%d", i), "label": label, "behavior": behavior})
+		}
+		if !allow || !deny {
+			return nil, false
+		}
+		return map[string]any{"id": id, "method": method, "provider": "omp", "name": "select", "kind": "tool", "title": title, "detail": map[string]any{"type": "plain_text", "text": title}, "actions": actions, "metadata": map[string]any{"extensionUiMethod": method, "rawRequest": event}}, true
+	}
+	if method != "select" && method != "confirm" && method != "input" && method != "editor" {
+		return nil, false
+	}
+	if title == "" {
+		title = "Enter a response"
+	}
+	options := event["options"]
+	if method == "confirm" {
+		options = []any{"Yes", "No"}
+	}
+	if method == "input" || method == "editor" {
+		options = []any{}
+	}
+	question := map[string]any{"question": title, "header": "Response", "options": options, "multiSelect": false}
+	if placeholder := stringValue(event["placeholder"]); placeholder != "" {
+		question["placeholder"] = placeholder
+		lower := strings.ToLower(placeholder)
+		if strings.Contains(lower, "optional") || strings.Contains(lower, "skip") {
+			question["allowEmpty"] = true
+			question["dismissLabel"] = "Skip"
+		}
+	}
+	return map[string]any{"id": id, "method": method, "provider": "omp", "name": "OMP " + method, "kind": "question", "title": title, "input": map[string]any{"questions": []any{question}}, "metadata": map[string]any{"extensionUiMethod": method, "answerHeader": "Response"}}, true
+}
+
+func (s *OMPManagedSession) updateToolCallLocked(event map[string]any, status string, result, callErr any) []map[string]any {
+	callID := stringValue(event["toolCallId"])
+	name := stringValue(event["toolName"])
+	index, ok := s.toolIndex[callID]
+	if !ok || index < 0 || index >= len(s.timeline) {
+		index = s.appendStreamRowLocked(sdk.TimelineItem{Type: "tool_call", CallID: callID, Name: name, Error: nil})
+		if callID != "" {
+			s.toolIndex[callID] = index
+		}
+	}
+	previous := s.timeline[index].Item
+	if name == "" {
+		name = previous.Name
+	}
+	if args := event["args"]; args != nil {
+		s.toolArgs[callID] = args
+	}
+	args := s.toolArgs[callID]
+	item := sdk.TimelineItem{
+		Type: "tool_call", CallID: callID, Name: name, Status: status,
+		Detail: sdk.BuildToolCallDetail(name, args, result), Error: callErr,
+	}
+	s.timeline[index].Item = item
+	var visible *sdk.TimelineItem
+	if s.timeline[index].Seq != 0 {
+		copy := previous
+		visible = &copy
+	}
+	flushed := []map[string]any(nil)
+	if s.frames.AddToolCall(index, item, s.turnID, visible) {
+		flushed = s.flushFramesLocked()
+	}
+	if status == "completed" || status == "failed" || status == "canceled" {
+		delete(s.toolArgs, callID)
+	}
+	return flushed
+}
+
+func (s *OMPManagedSession) mapCompleteAssistantMessageLocked(message map[string]any) []map[string]any {
+	blocks, _ := message["content"].([]any)
+	var emitted []map[string]any
+	for _, raw := range blocks {
+		block, _ := raw.(map[string]any)
+		typ := stringValue(block["type"])
+		var item sdk.TimelineItem
+		switch typ {
+		case "text":
+			if s.activeTextIdx >= 0 {
+				continue
+			}
+			text := stringValue(block["text"])
+			if text == "" {
+				continue
+			}
+			item = sdk.TimelineItem{Type: "assistant_message", Text: text, MessageID: stringValue(message["responseId"])}
+		case "thinking":
+			if s.activeThinkIdx >= 0 {
+				continue
+			}
+			text := stringValue(block["thinking"])
+			if text == "" {
+				continue
+			}
+			item = sdk.TimelineItem{Type: "reasoning", Text: text}
+		case "toolCall":
+			id := stringValue(block["id"])
+			if _, streamed := s.toolIndex[id]; streamed {
+				continue
+			}
+			name := stringValue(block["name"])
+			item = sdk.TimelineItem{Type: "tool_call", CallID: stringValue(block["id"]), Name: name, Status: "completed", Detail: sdk.BuildToolCallDetail(name, block["arguments"], nil)}
+		default:
+			continue
+		}
+		entry := s.appendLocked(item)
+		emitted = append(emitted, ompTimelineEvent(entry))
+	}
+	return emitted
+}
+
+func (s *OMPManagedSession) copySubscribersLocked() []func(map[string]any) {
+	callbacks := make([]func(map[string]any), 0, len(s.subs))
+	for _, fn := range s.subs {
+		callbacks = append(callbacks, fn)
+	}
+	return callbacks
+}
+
+func (s *OMPManagedSession) flushFramesLocked() []map[string]any {
+	frames := s.frames.Take()
+	if len(frames) == 0 {
+		return nil
+	}
+	events := make([]map[string]any, 0, len(frames))
+	for _, frame := range frames {
+		if frame.Row < 0 || frame.Row >= len(s.timeline) {
+			continue
+		}
+		s.seq++
+		entry := &s.timeline[frame.Row]
+		if entry.Seq == 0 {
+			entry.Seq = s.seq
+		}
+		entry.SeqEnd = s.seq
+		events = append(events, map[string]any{"type": "byspace_stream_timeline", "seq": s.seq, "turnId": frame.TurnID, "item": frame.Item})
+	}
+	return events
+}
+
+func (s *OMPManagedSession) flushFramesOnTimer() {
+	s.mu.Lock()
+	events := s.flushFramesLocked()
+	callbacks := s.copySubscribersLocked()
+	s.mu.Unlock()
+	for _, event := range events {
+		for _, fn := range callbacks {
+			fn(event)
+		}
+	}
+}
+func ompTimelineEvent(entry sdk.TimelineEntry) map[string]any {
+	return map[string]any{"type": "byspace_stream_timeline", "seq": entry.SeqEnd, "turnId": entry.TurnID, "item": entry.Item}
+}
+
+func (s *OMPManagedSession) appendLocked(item sdk.TimelineItem) sdk.TimelineEntry {
+	s.seq++
+	entry := sdk.TimelineEntry{Seq: s.seq, SeqEnd: s.seq, TurnID: s.turnID, Item: item, Timestamp: time.Now().UTC().Format(time.RFC3339Nano)}
+	s.timeline = append(s.timeline, entry)
+	return entry
+}
+func (s *OMPManagedSession) appendStreamRowLocked(item sdk.TimelineItem) int {
+	index := len(s.timeline)
+	s.timeline = append(s.timeline, sdk.TimelineEntry{
+		TurnID: s.turnID, Timestamp: time.Now().UTC().Format(time.RFC3339Nano), Item: item,
+	})
+	return index
+}
+
+func closedSignal() chan struct{} {
+	ch := make(chan struct{})
+	close(ch)
+	return ch
+}
+
+func (s *OMPManagedSession) finishLocked() {
+	select {
+	case <-s.finish:
+	default:
+		close(s.finish)
+	}
+}
+func stringValue(value any) string { text, _ := value.(string); return text }
+func ompMessageText(content any) string {
+	if text, ok := content.(string); ok {
+		return text
+	}
+	blocks, _ := content.([]any)
+	out := ""
+	for _, raw := range blocks {
+		block, _ := raw.(map[string]any)
+		if block["type"] == "text" {
+			out += stringValue(block["text"])
+		}
+	}
+	return out
+}
+func decodeOMPResult(raw json.RawMessage) map[string]any {
+	var result map[string]any
+	_ = json.Unmarshal(raw, &result)
+	return result
+}
+
+var _ ManagedSession = (*OMPManagedSession)(nil)

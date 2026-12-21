@@ -48,7 +48,7 @@ func ListACPSessions(ctx context.Context, cfg LaunchConfig, spec ProviderSpec, c
 	go s.readLoop(stdout)
 	go func() { _ = cmd.Wait(); close(s.waitDone) }()
 	defer s.Close()
-	caps := acpClientCapabilities(cfg.ProviderConfig)
+	caps := acpProviderClientCapabilities(spec.ID, cfg.ProviderConfig)
 	delete(caps, "elicitation") // History discovery has no user to answer forms.
 	initialized, err := s.rpcCall(ctx, "initialize", map[string]any{"protocolVersion": 1, "clientCapabilities": caps})
 	if err != nil {

@@ -14,6 +14,10 @@ import (
 )
 
 func TestMain(m *testing.M) {
+	if os.Getenv("BYSPACE_MUSE_HELPER") == "1" {
+		runMuseMSPHelper()
+		return
+	}
 	switch os.Getenv("BYSPACE_PROVIDER_HELPER") {
 	case "jsonrpc-error":
 		runJSONRPCErrorHelper()

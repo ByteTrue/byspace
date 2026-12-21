@@ -33,6 +33,7 @@ type LaunchConfig struct {
 	Args    []string
 	Cwd     string
 	Env     []string
+	OnEvent func(map[string]any)
 }
 
 type rpcResponse struct {
@@ -135,6 +136,10 @@ func Start(cfg LaunchConfig) (*Process, error) {
 		pending: make(map[string]*pendingCall),
 		subs:    make(map[int]func(map[string]any)),
 		done:    make(chan struct{}),
+	}
+	if cfg.OnEvent != nil {
+		p.subs[0] = cfg.OnEvent
+		p.nextSub = 1
 	}
 
 	go p.readStderr()
@@ -378,6 +383,16 @@ func (p *Process) RequestWithID(ctx context.Context, reqID string, command map[s
 		p.mu.Unlock()
 		return nil, ctx.Err()
 	}
+}
+
+// Done closes when the subprocess exits and its final event has been delivered.
+func (p *Process) Done() <-chan struct{} { return p.done }
+
+// Err reports the process exit error after Done closes.
+func (p *Process) Err() error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.exitErr
 }
 
 // Close terminates the subprocess and waits for reader goroutines to finish.

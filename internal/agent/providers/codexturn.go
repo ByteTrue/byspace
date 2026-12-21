@@ -128,7 +128,10 @@ func codexTurnParams(st codexTurnState) map[string]any {
 	if thinking := strings.TrimSpace(st.Thinking); thinking != "" && thinking != "default" {
 		params["effort"] = thinking
 	}
-	if fast, ok := st.FeatureValues["fast_mode"].(bool); ok && fast && CodexModelSupportsFastMode(st.Model) {
+	if tier, ok := st.FeatureValues["service_tier"].(string); ok && tier != "" && tier != "default" {
+		params["serviceTier"] = tier
+	} else if fast, ok := st.FeatureValues["fast_mode"].(bool); ok && fast && CodexModelSupportsFastMode(st.Model) {
+		// Preserve old saved-session behavior while new controls send service_tier directly.
 		params["serviceTier"] = "fast"
 	}
 	planMode, _ := st.FeatureValues["plan_mode"].(bool)

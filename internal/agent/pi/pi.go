@@ -176,35 +176,36 @@ type Session struct {
 	reviewTurn              bool
 	reviewText              string
 	// turnError is the failure carried by the last assistant message of the running turn, if any.
-	turnError          string
-	requireStop        bool
-	abortRequested     bool
-	pendingPromptID    string
-	promptSawAgent     bool
-	modelInput         []string
-	activeCompactionID int
-	homeDir            string
-	timeline           []TimelineEntry
-	activeTextIdx      int
-	activeThinkIdx     int
-	activeThinkStart   time.Time
-	toolIndexByID      map[string]int
-	toolArgsByID       map[string]any
-	pendingPermissions map[string]map[string]any
-	subagents          map[string]SubagentDescriptor
-	subagentRunIDs     map[string]string
-	subagentActiveRuns map[string]string
-	backgroundTasks    []BackgroundTerminalTask
-	backgroundError    string
-	backgroundChecked  bool
-	backgroundStopMu   sync.Mutex
-	commandWaiters     map[string]chan commandResult
-	treeEntryCaptures  []piTreeEntryCapture
-	ready              bool
-	cleanup            func()
-	finishWaiters      []chan error
-	eventSubscribers   map[int]func(map[string]any)
-	nextSubID          int
+	turnError            string
+	requireStop          bool
+	abortRequested       bool
+	pendingPromptID      string
+	promptSawAgent       bool
+	modelInput           []string
+	activeCompactionID   int
+	homeDir              string
+	timeline             []TimelineEntry
+	activeTextIdx        int
+	activeThinkIdx       int
+	activeThinkStart     time.Time
+	toolIndexByID        map[string]int
+	toolArgsByID         map[string]any
+	pendingPermissions   map[string]map[string]any
+	subagents            map[string]SubagentDescriptor
+	subagentRunIDs       map[string]string
+	subagentActiveRuns   map[string]string
+	subagentTerminalRuns map[string]string
+	backgroundTasks      []BackgroundTerminalTask
+	backgroundError      string
+	backgroundChecked    bool
+	backgroundStopMu     sync.Mutex
+	commandWaiters       map[string]chan commandResult
+	treeEntryCaptures    []piTreeEntryCapture
+	ready                bool
+	cleanup              func()
+	finishWaiters        []chan error
+	eventSubscribers     map[int]func(map[string]any)
+	nextSubID            int
 	// frames holds streamed updates until they go out, merged as Node merged them; an update gets its
 	// seq when it goes out, so consecutive frames carry consecutive seqs (see sdk.StreamFrames).
 	frames *sdk.StreamFrames
@@ -1522,7 +1523,19 @@ func (s *Session) subagentListLocked() []SubagentDescriptor {
 // Normalize execution ids before joining completions to their native child session. Older
 // extensions identify only the session; later runs must not inherit a prior execution's exit.
 func (s *Session) applySubagentExitLocked(details any, now string) []SubagentDescriptor {
-	updates := SubagentExitUpdates(s.subagentListLocked(), s.currentSubagentExitsLocked(details), now)
+	records := s.currentSubagentExitsLocked(details)
+	for _, rec := range subagentRecords(records) {
+		id, _ := rec["id"].(string)
+		executionID, _ := rec["executionId"].(string)
+		status, _ := rec["status"].(string)
+		if id != "" && executionID != "" && isSubagentTerminalStatus(mapSubagentStatus(status)) {
+			if s.subagentTerminalRuns == nil {
+				s.subagentTerminalRuns = make(map[string]string)
+			}
+			s.subagentTerminalRuns[id] = executionID
+		}
+	}
+	updates := SubagentExitUpdates(s.subagentListLocked(), records, now)
 	for i, sub := range updates {
 		s.mergeSubagentLocked(sub)
 		updates[i] = s.subagents[sub.ID]
@@ -1531,11 +1544,18 @@ func (s *Session) applySubagentExitLocked(details any, now string) []SubagentDes
 }
 
 func (s *Session) upsertSubagentLocked(sub SubagentDescriptor) {
+	runID := sub.ID
 	id, current := s.trackSubagentRunLocked(sub)
 	if !current {
 		return
 	}
 	sub.ID = id
+	if existing, ok := s.subagents[id]; ok && sub.Status == "running" && s.subagentTerminalRuns[id] == runID {
+		sub.Status = existing.Status
+		if existing.UpdatedAt != "" {
+			sub.UpdatedAt = existing.UpdatedAt
+		}
+	}
 	s.mergeSubagentLocked(sub)
 }
 
@@ -1570,6 +1590,15 @@ func (s *Session) mergeSubagentLocked(sub SubagentDescriptor) {
 		}
 	}
 	s.subagents[sub.ID] = sub
+}
+
+func isSubagentTerminalStatus(status string) bool {
+	switch status {
+	case "completed", "failed", "canceled":
+		return true
+	default:
+		return false
+	}
 }
 
 func piQuestionCanceled(id string) map[string]any {

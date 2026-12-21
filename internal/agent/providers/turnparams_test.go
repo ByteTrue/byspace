@@ -182,11 +182,29 @@ func TestClaudeLaunchArgsCarryProviderOptions(t *testing.T) {
 // "off" and "default" are BySpace option ids, not Claude effort levels: passing them makes the CLI
 // reject the launch.
 func TestClaudeLaunchArgsSkipNonEffortThinking(t *testing.T) {
-	for _, thinking := range []string{"off", "default", "ultracode", ""} {
+	for _, thinking := range []string{"off", "default", ""} {
 		args := claudeLaunchArgs(LaunchConfig{ThinkingOptionID: thinking, Model: "opus"})
 		if strings.Contains(strings.Join(args, " "), "--effort") {
 			t.Fatalf("thinking %q produced --effort: %v", thinking, args)
 		}
+	}
+}
+
+func TestClaudeLaunchArgsUltracode(t *testing.T) {
+	args := claudeLaunchArgs(LaunchConfig{
+		Model: "claude-opus-5-5", ThinkingOptionID: "medium",
+		FeatureValues:   map[string]any{"ultracode": true},
+		ProviderOptions: map[string]any{"independentUltracode": true},
+	})
+	joined := strings.Join(args, "\x00")
+	if !strings.Contains(joined, `--settings`+"\x00"+`{"ultracode":true}`) {
+		t.Fatalf("independent Ultracode missing from settings: %v", args)
+	}
+
+	legacy := claudeLaunchArgs(LaunchConfig{Model: "claude-opus-5-5", ThinkingOptionID: "ultracode"})
+	legacyJoined := strings.Join(legacy, "\x00")
+	if !strings.Contains(legacyJoined, "--effort\x00xhigh") || !strings.Contains(legacyJoined, "ultracode") {
+		t.Fatalf("legacy Ultracode did not map to xhigh + setting: %v", legacy)
 	}
 }
 

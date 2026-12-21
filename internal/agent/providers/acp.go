@@ -26,6 +26,13 @@ var ErrACPTurnCanceled = errors.New("ACP turn cancelled")
 
 // ACPSession hosts any Agent Client Protocol (ACP) JSON-RPC 2.0 agent
 // (Copilot, Cursor, Kimi, Kiro, Trae, or any custom ACP binary a user connects).
+const (
+	copilotAgentModeID      = "https://agentclientprotocol.com/protocol/session-modes#agent"
+	copilotAutopilotModeID  = "https://agentclientprotocol.com/protocol/session-modes#autopilot"
+	copilotAllowAllModeID   = "allow-all"
+	copilotAllowAllConfigID = "allow_all"
+)
+
 type ACPSession struct {
 	provider string
 	cmd      *exec.Cmd
@@ -62,6 +69,7 @@ type ACPSession struct {
 	emitMu                  sync.Mutex
 	timeline                []sdk.TimelineEntry
 	toolIndexByID           map[string]int
+	mcpServerNames          []string
 	commands                []sdk.SlashCommand
 	// commandsUpdatedAt is when the agent last published part of its command inventory, and
 	// commandsSettled records that the first listing already waited for it. ACP agents publish in
@@ -183,6 +191,7 @@ func startACPSessionWithNegotiationTimeout(ctx context.Context, negotiationTimeo
 		activeThinkIdx:     -1,
 		activeUserTextIdx:  -1,
 		toolIndexByID:      make(map[string]int),
+		mcpServerNames:     acpMCPServerNames(cfg.MCPServers),
 		pendingPermissions: make(map[string]map[string]any),
 		permissionRPCIDs:   make(map[string]any),
 		eventSubscribers:   make(map[int]func(map[string]any)),
@@ -201,7 +210,7 @@ func startACPSessionWithNegotiationTimeout(ctx context.Context, negotiationTimeo
 	}
 	initializeResult, err := s.rpcCall(ctx, "initialize", map[string]any{
 		"protocolVersion":    1,
-		"clientCapabilities": acpClientCapabilities(cfg.ProviderConfig),
+		"clientCapabilities": acpProviderClientCapabilities(cfg.Provider, cfg.ProviderConfig),
 	})
 	if err != nil {
 		return failStart(ACPStartupInitialize, fmt.Errorf("acp initialize: %w", err))
@@ -253,8 +262,14 @@ func startACPSessionWithNegotiationTimeout(ctx context.Context, negotiationTimeo
 	}
 
 	// Native catalogs use their dedicated RPCs; config-only agents use set_config_option.
-	if value := strings.TrimSpace(cfg.Model); value != "" && value != "default" {
-		if _, err := s.SetModel(ctx, cfg.Provider, value); err != nil {
+	modelToSet := strings.TrimSpace(cfg.Model)
+	if cfg.Provider == "copilot" {
+		s.mu.Lock()
+		modelToSet = copilotInitialModel(modelToSet, s.model)
+		s.mu.Unlock()
+	}
+	if modelToSet != "" && modelToSet != "default" {
+		if _, err := s.SetModel(ctx, cfg.Provider, modelToSet); err != nil {
 			return failStart(ACPStartupSession, err)
 		}
 	}
@@ -266,6 +281,20 @@ func startACPSessionWithNegotiationTimeout(ctx context.Context, negotiationTimeo
 	if value := strings.TrimSpace(cfg.ThinkingOptionID); value != "" && value != "default" {
 		if err := s.SetThinkingLevel(ctx, value); err != nil {
 			return failStart(ACPStartupSession, err)
+		}
+	}
+	if cfg.Provider == "copilot" {
+		if value, _ := cfg.FeatureValues["agent"].(string); strings.TrimSpace(value) != "" {
+			if err := s.setConfigOptionValue(ctx, "_agent", strings.TrimSpace(value)); err != nil {
+				return failStart(ACPStartupSession, err)
+			}
+		}
+	}
+	if cfg.Provider == "cursor" {
+		if value, _ := cfg.FeatureValues["fast"].(string); strings.TrimSpace(value) != "" {
+			if err := s.setConfigOptionValue(ctx, "fast", strings.TrimSpace(value)); err != nil {
+				return failStart(ACPStartupSession, err)
+			}
 		}
 	}
 
@@ -284,7 +313,8 @@ func (s *ACPSession) applyACPSessionCatalog(result map[string]any) {
 			id, _ := entry["modelId"].(string)
 			name, _ := entry["name"].(string)
 			if id != "" {
-				s.nativeModels = append(s.nativeModels, sdk.Model{Provider: s.provider, ID: id, Name: name})
+				metadata, _ := entry["_meta"].(map[string]any)
+				s.nativeModels = append(s.nativeModels, sdk.Model{Provider: s.provider, ID: id, Name: name, Metadata: metadata})
 			}
 		}
 	}
@@ -304,6 +334,9 @@ func (s *ACPSession) applyACPSessionCatalog(result map[string]any) {
 	}
 	if options, ok := result["configOptions"].([]any); ok {
 		s.applyNegotiatedConfigOptionsLocked(options)
+	}
+	if s.provider == "copilot" {
+		s.normalizeCopilotCatalogLocked()
 	}
 }
 
@@ -325,6 +358,14 @@ func acpSupportsImages(capabilities map[string]any) bool {
 	promptCapabilities, _ := capabilities["promptCapabilities"].(map[string]any)
 	supported, _ := promptCapabilities["image"].(bool)
 	return supported
+}
+
+func acpProviderClientCapabilities(providerID string, providerConfig map[string]any) map[string]any {
+	caps := acpClientCapabilities(providerConfig)
+	if providerID == "cursor" {
+		caps["_meta"] = map[string]any{"parameterizedModelPicker": true}
+	}
+	return caps
 }
 
 func acpClientCapabilities(providerConfig map[string]any) map[string]any {
@@ -710,6 +751,9 @@ func (s *ACPSession) handleNotificationOrRequest(method string, rpcID any, msg m
 			s.toolIndexByID[callID] = idx
 		}
 		item := s.timeline[idx].Item
+		if s.provider == "copilot" {
+			upd = s.transformCopilotToolUpdate(upd)
+		}
 		previousStatus := item.Status
 		mergeACPToolSnapshot(&item, upd)
 		s.timeline[idx].Item = item
@@ -754,6 +798,9 @@ func (s *ACPSession) handleNotificationOrRequest(method string, rpcID any, msg m
 
 	case "current_mode_update":
 		if modeID, ok := upd["currentModeId"].(string); ok {
+			if s.provider == "copilot" {
+				modeID = copilotModeID(modeID)
+			}
 			s.modeID = modeID
 			s.recordNegotiatedSelectionLocked("mode", modeID)
 		}
@@ -761,7 +808,11 @@ func (s *ACPSession) handleNotificationOrRequest(method string, rpcID any, msg m
 
 	case "config_option_update":
 		if options, ok := upd["configOptions"].([]any); ok {
+			previousMode := s.modeID
 			extraEvents = append(extraEvents, s.applyNegotiatedConfigOptionsLocked(options)...)
+			if s.provider == "copilot" && previousMode != s.modeID {
+				extraEvents = append(extraEvents, map[string]any{"type": "mode_changed", "provider": s.provider, "currentModeId": s.modeID})
+			}
 		}
 
 	case "session_info_update":
@@ -900,7 +951,7 @@ func mergeACPToolSnapshot(item *sdk.TimelineItem, upd map[string]any) {
 	for key, value := range item.Metadata {
 		metadata[key] = value
 	}
-	for _, key := range []string{"content", "locations", "kind", "rawInput", "rawOutput"} {
+	for _, key := range []string{"content", "locations", "kind", "rawInput", "rawOutput", "mcp"} {
 		if value, exists := upd[key]; exists && value != nil {
 			metadata[key] = value
 		}
@@ -1039,6 +1090,9 @@ func (s *ACPSession) applyNegotiatedConfigOptionsLocked(options []any) []map[str
 		s.thinking = effort
 		s.recordNegotiatedSelectionLocked("thinking", effort)
 		events = append(events, map[string]any{"type": "thinking_option_changed", "provider": s.provider, "thinkingOptionId": effort})
+	}
+	if s.provider == "copilot" {
+		s.normalizeCopilotCatalogLocked()
 	}
 	return events
 }
@@ -1477,6 +1531,32 @@ func (s *ACPSession) GetState(_ context.Context) (*sdk.SessionState, error) {
 	return state, nil
 }
 
+func (s *ACPSession) setConfigOptionValue(ctx context.Context, category, value string) error {
+	s.mu.Lock()
+	sid := s.sessionID
+	option := acpOption(s.configOptions, category)
+	s.mu.Unlock()
+	if option.id == "" || !option.contains(value) {
+		return fmt.Errorf("ACP %s %q is not available as a config option", category, value)
+	}
+	result, err := s.rpcCall(ctx, "session/set_config_option", map[string]any{
+		"sessionId": sid, "configId": option.id, "value": value,
+	})
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if options, ok := result["configOptions"].([]any); ok {
+		s.applyNegotiatedConfigOptionsLocked(options)
+	} else if category == "model" {
+		s.model = value
+	} else if category == "thought_level" {
+		s.thinking = value
+	}
+	return nil
+}
+
 func (s *ACPSession) SetModel(ctx context.Context, provider, modelID string) (*sdk.Model, error) {
 	if err := s.setSelection(ctx, "model", modelID); err != nil {
 		return nil, err
@@ -1487,7 +1567,71 @@ func (s *ACPSession) SetModel(ctx context.Context, provider, modelID string) (*s
 }
 
 func (s *ACPSession) SetMode(ctx context.Context, modeID string) error {
+	if s.provider != "copilot" {
+		return s.setSelection(ctx, "mode", modeID)
+	}
+	if modeID == copilotAllowAllModeID {
+		if err := s.setSelection(ctx, "mode", copilotAgentModeID); err != nil {
+			return err
+		}
+		if err := s.setACPConfigID(ctx, copilotAllowAllConfigID, "on"); err != nil {
+			return err
+		}
+		s.mu.Lock()
+		s.modeID = copilotAllowAllModeID
+		s.mu.Unlock()
+		return nil
+	}
+	modeID = copilotModeID(modeID)
+	s.mu.Lock()
+	leavingAllowAll := s.modeID == copilotAllowAllModeID
+	s.mu.Unlock()
+	if leavingAllowAll {
+		if err := s.setACPConfigID(ctx, copilotAllowAllConfigID, "off"); err != nil {
+			return err
+		}
+	}
 	return s.setSelection(ctx, "mode", modeID)
+}
+
+func (s *ACPSession) setACPConfigID(ctx context.Context, configID, value string) error {
+	s.mu.Lock()
+	var option acpConfigOption
+	for _, raw := range s.configOptions {
+		entry, _ := raw.(map[string]any)
+		id, _ := entry["id"].(string)
+		if id == configID {
+			choices, _ := entry["options"].([]any)
+			current, _ := entry["currentValue"].(string)
+			option = acpConfigOption{id: id, current: current, choices: acpChoices(choices)}
+			break
+		}
+	}
+	sid := s.sessionID
+	s.mu.Unlock()
+	if option.id == "" || !option.contains(value) {
+		return fmt.Errorf("ACP config %s value %q is unavailable", configID, value)
+	}
+	result, err := s.rpcCall(ctx, "session/set_config_option", map[string]any{
+		"sessionId": sid, "configId": configID, "value": value,
+	})
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	if options, ok := result["configOptions"].([]any); ok {
+		s.applyNegotiatedConfigOptionsLocked(options)
+	} else {
+		for _, raw := range s.configOptions {
+			entry, _ := raw.(map[string]any)
+			if entry["id"] == configID {
+				entry["currentValue"] = value
+			}
+		}
+	}
+	s.normalizeCopilotCatalogLocked()
+	s.mu.Unlock()
+	return nil
 }
 
 func (s *ACPSession) SetThinkingLevel(ctx context.Context, level string) error {

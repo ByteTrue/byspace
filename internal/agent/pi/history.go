@@ -228,6 +228,7 @@ func hasSubagentPathSegment(filePath string) bool {
 
 // ParseSessionFile inspects a single Pi .jsonl file and extracts its ImportableSession metadata.
 func ParseSessionFile(filePath string, fallbackMtime time.Time) (*ImportableSession, error) {
+	activeEntries := activePiTranscriptEntryIDs(filePath)
 	f, err := os.Open(filePath)
 	if err != nil {
 		return nil, err
@@ -287,6 +288,10 @@ func ParseSessionFile(filePath string, fallbackMtime time.Time) (*ImportableSess
 			continue
 		}
 		lineIdx++
+		rowID, _ := rec["id"].(string)
+		if activeEntries != nil && !activeEntries[rowID] && recType != "session_info" {
+			continue
+		}
 
 		if ts, _ := rec["timestamp"].(string); ts != "" {
 			lastTS = ts
@@ -371,6 +376,7 @@ func ParseSessionFile(filePath string, fallbackMtime time.Time) (*ImportableSess
 
 // LoadTimelineFromJSONL reads a Pi .jsonl file and converts its persisted messages into TimelineEntries.
 func LoadTimelineFromJSONL(filePath string) ([]TimelineEntry, error) {
+	activeEntries := activePiTranscriptEntryIDs(filePath)
 	f, err := os.Open(filePath)
 	if err != nil {
 		return nil, err
@@ -410,6 +416,9 @@ func LoadTimelineFromJSONL(filePath string) ([]TimelineEntry, error) {
 			continue
 		}
 		rowID, _ := rec["id"].(string)
+		if activeEntries != nil && !activeEntries[rowID] {
+			continue
+		}
 		ts, _ := rec["timestamp"].(string)
 		if rec["type"] == "custom_message" && rec["customType"] == "byspace-notification" {
 			appendEntry(ts, notificationItem(rec, rowID))
@@ -547,6 +556,68 @@ func LoadTimelineFromJSONL(filePath string) ([]TimelineEntry, error) {
 		}
 	}
 	return entries, nil
+}
+
+// activePiTranscriptEntryIDs selects the persisted ancestry Pi currently displays. Legacy or
+// incomplete transcripts fall back to linear replay so older session files remain readable.
+func activePiTranscriptEntryIDs(filePath string) map[string]bool {
+	f, err := os.Open(filePath)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	type treeEntry struct {
+		parent string
+		index  int
+	}
+	byID := make(map[string]treeEntry)
+	var leafID string
+	hasTree := false
+	valid := true
+	index := 0
+	scanner := bufio.NewScanner(f)
+	scanner.Buffer(make([]byte, 64*1024), 16*1024*1024)
+	for scanner.Scan() {
+		var rec map[string]any
+		if json.Unmarshal(scanner.Bytes(), &rec) != nil {
+			continue
+		}
+		if rec["type"] == "session" {
+			continue
+		}
+		id, _ := rec["id"].(string)
+		if id == "" {
+			continue
+		}
+		parentRaw, hasParent := rec["parentId"]
+		if !hasParent {
+			valid = false
+			continue
+		}
+		hasTree = true
+		parent, _ := parentRaw.(string)
+		if _, duplicate := byID[id]; duplicate {
+			valid = false
+		}
+		byID[id] = treeEntry{parent: parent, index: index}
+		leafID = id
+		index++
+	}
+	if scanner.Err() != nil || !hasTree || !valid || leafID == "" {
+		return nil
+	}
+	branch := make(map[string]bool, len(byID))
+	limit := len(byID)
+	for leafID != "" {
+		entry, ok := byID[leafID]
+		if !ok || entry.index >= limit {
+			return nil
+		}
+		branch[leafID] = true
+		leafID = entry.parent
+		limit = entry.index
+	}
+	return branch
 }
 
 func extractUserContentText(content any) string {

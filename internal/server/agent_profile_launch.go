@@ -107,18 +107,36 @@ func (s *Server) prepareAgentLaunch(ctx context.Context, cfg *createAgentConfig,
 	if cfg.ThinkingOptionID != nil && !slices.ContainsFunc(chosen.ThinkingOptions, func(o sdk.ThinkingOption) bool { return o.ID == *cfg.ThinkingOptionID }) {
 		return fmt.Errorf("unsupported thinking option %q for %s/%s", *cfg.ThinkingOptionID, provider, chosen.ID)
 	}
-	features := providers.ProviderFeaturesForSpec(spec, provider, chosen.ID)
+	features := providers.ProviderFeaturesForModel(spec, provider, *chosen)
+	if provider == "copilot" || provider == "cursor" {
+		features = append(features, s.discoveredProviderCatalog(ctx, provider, cwd).Features...)
+	}
 	for key, value := range cfg.FeatureValues {
 		if spec.Protocol == "mock-native" && key == "mockAssistantResponse" {
 			if _, ok := value.(string); ok {
 				continue
 			}
 		}
-		if !slices.ContainsFunc(features, func(f providers.FeatureDefinition) bool { return f.ID == key }) {
+		var feature *providers.FeatureDefinition
+		for i := range features {
+			if features[i].ID == key {
+				feature = &features[i]
+				break
+			}
+		}
+		if feature == nil {
 			return fmt.Errorf("unsupported feature %q for %s/%s", key, provider, chosen.ID)
 		}
-		if _, ok := value.(bool); !ok {
-			return fmt.Errorf("feature %q requires a boolean", key)
+		switch feature.Kind {
+		case "select":
+			selected, ok := value.(string)
+			if !ok || !slices.ContainsFunc(feature.Options, func(option sdk.ThinkingOption) bool { return option.ID == selected }) {
+				return fmt.Errorf("unsupported value for feature %q on %s/%s", key, provider, chosen.ID)
+			}
+		default:
+			if _, ok := value.(bool); !ok {
+				return fmt.Errorf("feature %q requires a boolean", key)
+			}
 		}
 	}
 	return nil

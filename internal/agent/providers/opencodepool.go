@@ -214,10 +214,13 @@ func (p *OpenCodePool) SetEnv(env map[string]string) {
 	p.env = env
 }
 
-// Acquire returns a live server, starting one if needed.
-//
-// Every agent shares one server: an OpenCode server hosts many sessions, and one process per agent would
-// multiply the ports and the memory for no benefit.
+// ProbeVersion checks which catalog API the installed OpenCode binary supports.
+func (p *OpenCodePool) ProbeVersion(ctx context.Context) (int, error) {
+	return p.probeVersion(ctx)
+}
+
+// Acquire returns a live server, starting one if needed. Every agent shares one server: an OpenCode
+// server hosts many sessions, and one process per agent would multiply ports and memory.
 func (p *OpenCodePool) Acquire(ctx context.Context) (*OpenCodeServer, error) {
 	p.mu.Lock()
 	if p.current != nil && !p.current.retired && !p.current.exitedAlready() && p.serverAlive(p.current) {

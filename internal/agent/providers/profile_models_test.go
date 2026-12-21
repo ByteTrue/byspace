@@ -1,6 +1,7 @@
 package providers
 
 import (
+	"os"
 	"testing"
 
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
@@ -146,6 +147,45 @@ func TestResolveProviderSpecWithConfigACPUsesCommandTail(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestBuildSnapshotEntriesPreservesCustomDiscoveryError(t *testing.T) {
+	exe, _ := os.Executable()
+	entries := BuildSnapshotEntries(func(id string) ProviderCatalog {
+		if id == "broken" {
+			return ProviderCatalog{Error: "initialize failed"}
+		}
+		return ProviderCatalog{}
+	}, "", map[string]any{"broken": map[string]any{"extends": "acp", "command": []any{exe}, "enabled": true}})
+	for _, entry := range entries {
+		if entry["provider"] == "broken" {
+			if entry["status"] != "error" || entry["error"] != "initialize failed" {
+				t.Fatalf("entry=%#v", entry)
+			}
+			return
+		}
+	}
+	t.Fatal("broken provider entry missing")
+}
+func TestBuildSnapshotEntriesDiscoversConfiguredOMPModels(t *testing.T) {
+	exe, _ := os.Executable()
+	constProviderConfig := map[string]any{"providers": map[string]any{"byomp": map[string]any{"extends": "omp", "command": []any{exe}, "enabled": true}}}
+	entries := BuildSnapshotEntries(func(id string) ProviderCatalog {
+		if id == "byomp" {
+			return ProviderCatalog{Models: []sdk.CatalogModel{{ID: "openai/gpt-5", Label: "GPT-5", Provider: "byomp", IsSelectable: true}}, ModelsProvided: true}
+		}
+		return ProviderCatalog{}
+	}, "", constProviderConfig["providers"].(map[string]any))
+	for _, entry := range entries {
+		if entry["provider"] == "byomp" {
+			models, _ := entry["models"].([]sdk.CatalogModel)
+			if len(models) != 1 || models[0].ID != "openai/gpt-5" {
+				t.Fatalf("entry=%#v", entry)
+			}
+			return
+		}
+	}
+	t.Fatal("configured OMP entry missing")
 }
 
 func TestProviderSpecForLaunchKeepsCommandTail(t *testing.T) {

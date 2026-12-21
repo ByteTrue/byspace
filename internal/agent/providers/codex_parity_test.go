@@ -115,6 +115,25 @@ func TestCodexToolOutcomeLiveAndHistory(t *testing.T) {
 	}
 }
 
+func TestCodexModelSwitchClearsStaleServiceTier(t *testing.T) {
+	s := &CodexSession{
+		featureValues: map[string]any{"service_tier": "flex", "plan_mode": true},
+	}
+	model, err := s.SetModel(t.Context(), "codex", "gpt-5.4-mini")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if model.ID != "gpt-5.4-mini" {
+		t.Fatalf("model = %+v", model)
+	}
+	if _, exists := s.featureValues["service_tier"]; exists {
+		t.Fatalf("stale service tier retained after model switch: %+v", s.featureValues)
+	}
+	if s.featureValues["plan_mode"] != true {
+		t.Fatalf("unrelated feature lost: %+v", s.featureValues)
+	}
+}
+
 func TestCodexHistoryCompletionIsIdempotent(t *testing.T) {
 	var events []map[string]any
 	s := newCodexStreamTestSession(&events)
