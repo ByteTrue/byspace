@@ -56,18 +56,18 @@ func ProbeOpenCodeCatalog(ctx context.Context, homeDir, command string, commandA
 	} else {
 		version, err := pool.ProbeVersion(ctx)
 		if err != nil || version != 2 {
-			return ProviderCatalog{Models: ProbeOpenCodeModels(ctx, command, cwd)}
+			return ProviderCatalog{Models: probeOpenCodeModels(ctx, command, commandArgs, cwd, env)}
 		}
 		server, err = pool.Acquire(ctx)
 		if err != nil {
-			return ProviderCatalog{Models: ProbeOpenCodeModels(ctx, command, cwd)}
+			return ProviderCatalog{Models: probeOpenCodeModels(ctx, command, commandArgs, cwd, env)}
 		}
 	}
 	if server == nil {
-		return ProviderCatalog{Models: ProbeOpenCodeModels(ctx, command, cwd)}
+		return ProviderCatalog{Models: probeOpenCodeModels(ctx, command, commandArgs, cwd, env)}
 	}
 	if server.Version == 1 {
-		return ProviderCatalog{Models: ProbeOpenCodeModels(ctx, command, cwd)}
+		return ProviderCatalog{Models: probeOpenCodeModels(ctx, command, commandArgs, cwd, env)}
 	}
 	password := server.Password
 	if password == "" {
@@ -82,7 +82,7 @@ func ProbeOpenCodeCatalog(ctx context.Context, homeDir, command string, commandA
 	if fetchOpenCodeV2Catalog(ctx, client, server.URL+"/api/model"+location, &models) != nil ||
 		fetchOpenCodeV2Catalog(ctx, client, server.URL+"/api/provider"+location, &providerData) != nil ||
 		fetchOpenCodeV2Catalog(ctx, client, server.URL+"/api/agent"+location, &agents) != nil {
-		return ProviderCatalog{Models: ProbeOpenCodeModels(ctx, command, cwd)}
+		return ProviderCatalog{Models: probeOpenCodeModels(ctx, command, commandArgs, cwd, env)}
 	}
 	return mapOpenCodeV2Catalog(models, providerData, agents)
 }
