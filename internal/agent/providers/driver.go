@@ -242,6 +242,18 @@ func IsBinaryAvailable(spec ProviderSpec, piCommandOverride string) bool {
 	return execres.IsCommandAvailable(context.Background(), spec.Binary)
 }
 
+// isProviderLaunchAvailable probes only the executable selected for this launch.
+func isProviderLaunchAvailable(cfg LaunchConfig) bool {
+	spec, command, _ := ProviderCommandForLaunch(cfg)
+	if spec.Protocol == "opencode-http" {
+		if strings.HasPrefix(command, "http://") || strings.HasPrefix(command, "https://") {
+			return true
+		}
+		command = strings.TrimSuffix(command, " acp")
+	}
+	return execres.IsCommandAvailable(context.Background(), command)
+}
+
 // ResolveProviderCommand gives process launches the same executable as availability checks.
 // An explicit path remains literal; a bare command also searches the standard install locations
 // that a desktop app's OS-provided PATH omits.
@@ -251,31 +263,6 @@ func ResolveProviderCommand(ctx context.Context, command string) string {
 	}
 	// Preserve the launch error for a missing command instead of turning it into "empty command".
 	return command
-}
-
-// customProviderBinary is the executable a custom provider will actually launch.
-//
-// `command` is where the config says so — it may be an array (`[path, args...]`) or a string — and it is what the test
-// fixtures rely on: a provider pointed at `provider-node` in a temp directory is unavailable exactly when that file is
-// gone. Falling back to the spec's default binary would probe a name the config never mentioned.
-func customProviderBinary(cfg map[string]any, spec ProviderSpec) string {
-	switch command := cfg["command"].(type) {
-	case []any:
-		if len(command) > 0 {
-			if text, ok := command[0].(string); ok && strings.TrimSpace(text) != "" {
-				return strings.TrimSpace(text)
-			}
-		}
-	case []string:
-		if len(command) > 0 && strings.TrimSpace(command[0]) != "" {
-			return strings.TrimSpace(command[0])
-		}
-	case string:
-		if trimmed := strings.TrimSpace(command); trimmed != "" {
-			return trimmed
-		}
-	}
-	return spec.Binary
 }
 
 // ServedProviderIDs returns the provider ids this daemon answers for, including the scripted ones
@@ -307,7 +294,7 @@ func BuildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 
 	for _, spec := range BuiltinProviders {
 		builtinSet[spec.ID] = true
-		avail := IsBinaryAvailable(spec, piCommandOverride)
+		override, _ := customProviders[spec.ID].(map[string]any)
 		// `enabled` is the user's switch, not a verdict on the CLI: the app filters its provider
 		// lists by it, so deriving it from availability hid every provider whose binary was not on
 		// PATH — the import sheet asked only the survivors and read the silence as "no history".
@@ -322,7 +309,11 @@ func BuildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 		providerErr := ""
 		models := spec.Models
 		modes := spec.Modes
-		if enabled && avail {
+		launch := LaunchConfig{Provider: spec.ID, ProviderConfig: override}
+		if spec.ID == "pi" {
+			launch.CommandOverride = piCommandOverride
+		}
+		if enabled && isProviderLaunchAvailable(launch) {
 			status = "ready"
 			if spec.ID == "claude" {
 				// Local settings are available before runtime discovery. Once probing is requested,
@@ -354,7 +345,6 @@ func BuildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 				}
 			}
 		}
-		override, _ := customProviders[spec.ID].(map[string]any)
 		entry := map[string]any{
 			"provider":      spec.ID,
 			"label":         spec.Label,
@@ -416,11 +406,6 @@ func BuildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 		// config named. A pi-derived provider merges onto pi's probed catalog rather than the placeholder spec.
 		runtimeModels := spec.Models
 		runtimeModes := spec.Modes
-		if spec.Protocol == "pi-rpc" && discoverCatalog != nil {
-			if discovered := discoverCatalog(id); len(discovered.Models) > 0 {
-				runtimeModels = discovered.Models
-			}
-		}
 		label, _ := cfgMap["label"].(string)
 		if label == "" {
 			label = spec.Label
@@ -439,14 +424,14 @@ func BuildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 		status := "ready"
 		if !enabled {
 			status = "unavailable"
-		} else if binary := customProviderBinary(cfgMap, spec); binary != "" && !execres.IsCommandAvailable(context.Background(), binary) {
+		} else if !isProviderLaunchAvailable(LaunchConfig{Provider: id, ProviderConfig: cfgMap}) {
 			status = "unavailable"
 		}
 		providerErr := ""
 		if status == "ready" && spec.Protocol == "claude-stream" {
 			runtimeModels = ClaudeModelsWithSettings(cfgMap)
 		}
-		if status == "ready" && (spec.Protocol == "acp" || spec.Protocol == "omp-rpc" || spec.Protocol == "msp") && discoverCatalog != nil {
+		if status == "ready" && discoverCatalog != nil {
 			discovered := discoverCatalog(id)
 			providerErr = discovered.Error
 			if len(discovered.Models) > 0 {
@@ -600,7 +585,9 @@ func piExtensionOptionsFor(cfg LaunchConfig) pi.ExtensionOptions {
 	}
 }
 
-func resolveProviderLaunch(cfg LaunchConfig) (ProviderSpec, string, []string) {
+// ProviderCommandForLaunch selects the configured command without starting a process.
+// Cache identity uses this too, including while holding the catalog lock.
+func ProviderCommandForLaunch(cfg LaunchConfig) (ProviderSpec, string, []string) {
 	spec, argv := ProviderSpecForLaunch(cfg.Provider, cfg.ProviderConfig)
 	cmd := strings.TrimSpace(cfg.CommandOverride)
 	if cmd == "" {
@@ -610,6 +597,25 @@ func resolveProviderLaunch(cfg LaunchConfig) (ProviderSpec, string, []string) {
 	if cmd == "" && len(argv) > 0 {
 		cmd = argv[0]
 	}
+	if cmd == "" && spec.Protocol == "pi-rpc" {
+		cmd = strings.TrimSpace(os.Getenv("PI_COMMAND"))
+		if cmd == "" {
+			cmd = strings.TrimSpace(os.Getenv("PI_ACP_PI_COMMAND"))
+		}
+	}
+	if cmd == "" {
+		cmd = spec.Binary
+	}
+	return spec, cmd, argv
+}
+
+// ResolveProviderLaunch applies the same executable resolution as session launch.
+func ResolveProviderLaunch(cfg LaunchConfig) (ProviderSpec, string, []string) {
+	return resolveProviderLaunch(cfg)
+}
+
+func resolveProviderLaunch(cfg LaunchConfig) (ProviderSpec, string, []string) {
+	spec, cmd, argv := ProviderCommandForLaunch(cfg)
 	if cmd != "" {
 		resolveCommand := cmd
 		if spec.Protocol == "opencode-http" && strings.HasSuffix(cmd, " acp") {
