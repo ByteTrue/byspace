@@ -27,7 +27,7 @@ func TestCatalogSelectedLauncherHelper(t *testing.T) {
 		os.Exit(3)
 	}
 	if slices.Contains(os.Args, "--version") {
-		fmt.Println("1.0.0")
+		fmt.Println("1.5.25")
 		os.Exit(0)
 	}
 	if kind == "claude" {
@@ -113,6 +113,28 @@ func TestExplicitACPPiAvailabilityUsesConfiguredLauncher(t *testing.T) {
 	result := srv.getProviderAvailability(ctx, "pi", map[string]any{"pi": config}, 0, 0)
 	if !result.Available || result.Error != nil {
 		t.Fatalf("explicit ACP availability = %#v", result)
+	}
+}
+
+func TestCatalogDiscoversSavedAntigravityPreset(t *testing.T) {
+	cwd, config := catalogSelectedLauncherConfig(t, "acp")
+	config["label"] = "Antigravity"
+	config["description"] = "Google Antigravity CLI (agy acp)"
+	t.Setenv("AGY_COMMAND", "")
+	srv := newProviderCatalogCacheServer(t.TempDir())
+	cfg := map[string]any{"providers": map[string]any{"agy": config}}
+	srv.store.SaveDaemonConfig(cfg)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	catalog := srv.buildProviderCatalogFor(ctx, cfg, cwd, []string{"agy"})
+	if len(catalog.entries) != 1 {
+		t.Fatalf("catalog entries = %#v", catalog.entries)
+	}
+	entry := catalog.entries[0]
+	models, _ := entry["models"].([]sdk.CatalogModel)
+	modes, _ := entry["modes"].([]providers.ModeDefinition)
+	if entry["status"] != "ready" || len(models) != 1 || models[0].ID != "selected-acp-model" || models[0].Provider != "agy" || len(modes) != 2 || modes[0].ID != "default" || modes[1].ID != "full-access" {
+		t.Fatalf("saved Antigravity catalog = %#v", entry)
 	}
 }
 
