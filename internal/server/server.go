@@ -658,6 +658,7 @@ func (s *Server) Close() error {
 	if s.bgCancel != nil {
 		s.bgCancel()
 	}
+	providers.ShutdownClaudeModelDiscoveries()
 	if s.chief != nil {
 		s.chief.Close()
 	}
