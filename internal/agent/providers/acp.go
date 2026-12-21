@@ -1630,9 +1630,10 @@ func (s *ACPSession) finishPromptLocked(expectedTurnID string, err error) {
 		// A prompt the agent refused (auth, quota, a rejected request) is a failed turn. Reporting
 		// agent_end made the daemon call it completed and write no [System Error] row.
 		events = append(events, map[string]any{
-			"type":   "byspace_turn_failed",
-			"turnId": finishedTurnID,
-			"error":  err.Error(),
+			"type":              "byspace_turn_failed",
+			"turnId":            finishedTurnID,
+			"error":             err.Error(),
+			"admissionRejected": IsNativePromptRejection(err),
 		})
 	} else {
 		events = append(events, map[string]any{"type": "agent_end"})

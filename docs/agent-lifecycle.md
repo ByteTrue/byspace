@@ -82,13 +82,22 @@ explicit retry, including after reload.
 
 The original native session owns the Agent until the target has initialized and the switch is
 saved. A failure before that boundary keeps the original session resumable. A first-turn failure
-after it leaves the Agent on the target; retry there instead of replaying the request on the source.
-Earlier native sessions remain owned by the same Agent and cannot be imported as separate Agents.
+after it leaves the Agent on the target. Retry a confirmed rejection there instead of replaying the
+request on the source. Earlier native sessions remain owned by the same Agent and cannot be imported
+as separate Agents.
 
 Context transfer is a bounded, private conversation tail, not another user message or a permission
 grant. ACP Providers must advertise embedded-context support; otherwise the switch is rejected
 before commit rather than exposing the handoff as user text. Provider-specific modes, features,
 and approval settings do not carry across automatically.
+
+Native user history is not an admission receipt: a provider can write a user row before rejecting the
+request. If a handoff attempt has no durable admission or rejection outcome, restoration fails closed
+rather than inferring delivery from that history and injecting context again. Review the native
+conversation before resolving this state. A crash after the attempt is saved but before transmission
+can therefore require review even if no work ran; arbitrary crashes do not have an exactly-once
+execution guarantee.
+
 The visible switch marker and earlier history survive closing, archiving, and resuming the Agent.
 Rewind is limited to messages after the latest switch because earlier checkpoints belong to another
 native session. The daemon enforces that boundary even when it is outside the client's loaded page.

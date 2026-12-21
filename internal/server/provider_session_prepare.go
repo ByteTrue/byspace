@@ -12,6 +12,9 @@ import (
 )
 
 func (s *Server) prepareAgentSession(rec store.AgentRecord) (providers.ManagedSession, store.AgentRecord, error) {
+	if h := rec.ProviderHistory; h != nil && h.ContextPending && h.ContextAttemptID != "" {
+		return nil, rec, errHandoffUncertain
+	}
 	var model, modeID, thinking, sessionPath string
 	if rec.Config != nil {
 		if rec.Config.Model != nil {

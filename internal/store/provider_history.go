@@ -10,6 +10,8 @@ type ProviderHistory struct {
 	Snapshot       []sdk.TimelineEntry       `json:"snapshot"`
 	Context        string                    `json:"context"`
 	ContextPending bool                      `json:"contextPending"`
+	// A durable attempt without a durable outcome makes restoration uncertain.
+	ContextAttemptID string `json:"contextAttemptId,omitempty"`
 }
 
 type PreviousProviderSession struct {
