@@ -205,6 +205,8 @@ Page-level alerts — informational notices, success confirmations, warnings, or
 
 Sidebar callouts — cross-cutting alerts that apply across the whole app, like worktree setup — register through `useSidebarCallouts()` and render in the left sidebar via `<SidebarCallout>` (`web/src/sidebar/sidebar-callout.tsx`). The chrome (top-border-only, full-width action buttons) is tuned for that ~280px column. Canonical source: `web/src/app/worktree-setup-callout-source.tsx`. Never import `<SidebarCallout>` into a page — that's what `<Alert>` is for.
 
+Imperative toast hosts (`web/src/widgets/toast-host.tsx`) deliberately use shadcn `Alert` and `Button` rather than Sonner. Keyed action notices need content updates that preserve the original deadline and dismissal callback, while status replacements restart their duration. Each mounted host also owns an independent FIFO idle queue; a global Sonner queue cannot arbitrate these host-local actions without duplicating its state.
+
 Imperative errors are `showAlert("Error", "Unable to ...")` (`@/platform/alert`, shown as an error toast; not this component) for failures that interrupt the flow and have no place on the page.
 
 Disabled state is opacity on the outer control, as shadcn's components draw it. Color changes for disabled state are wrong; a disabled button is the same button, dimmer.

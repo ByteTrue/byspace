@@ -5,12 +5,14 @@ import {
   APP_SETTINGS_KEY,
   APP_SETTINGS_QUERY_KEY,
 } from "@/hooks/use-settings/storage";
+import { NotificationOperationError } from "../errors";
 import type { PushConnection } from "./types";
 import {
   enableWebPush,
   getWebPushState,
   revokeWebSubscription,
   startWebSubscription,
+  subscribeWebPushState,
 } from "./web-subscription";
 
 const stops: Array<() => void> = [];
@@ -37,6 +39,7 @@ function createRegistration() {
   };
   return {
     scope: "https://app.example/push/s1/",
+    update: vi.fn(async () => undefined),
     active: {
       state: "activated",
       scriptURL: "https://app.example/sw.js",
@@ -117,13 +120,78 @@ function start() {
   stops.push(startWebSubscription(input()));
 }
 
+function nextReconciliation(): Promise<void> {
+  return new Promise((resolve) => {
+    const unsubscribe = subscribeWebPushState("s1", () => {
+      unsubscribe();
+      resolve();
+    });
+  });
+}
+
 it("never enables a new host just because another host granted browser permission", async () => {
+  const started = nextReconciliation();
   start();
-  await vi.waitFor(() => expect(statusListener).toBeTypeOf("function"));
+  await started;
+  const reconnected = nextReconciliation();
   statusListener({ status: "connected" });
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await reconnected;
   expect(registration.pushManager.subscribe).not.toHaveBeenCalled();
   expect(registerPushToken).not.toHaveBeenCalled();
+});
+
+it("updates an existing worker before its first policy message", async () => {
+  subscribed = true;
+  const order: string[] = [];
+  registration.update.mockImplementation(async () => {
+    order.push("update");
+  });
+  registration.active.postMessage.mockImplementation((message: unknown, ports: MessagePort[]) => {
+    order.push("message");
+    // oxlint-disable-next-line unicorn/require-post-message-target-origin -- MessagePort, not Window.
+    ports[0]!.postMessage({ result: true });
+  });
+  expect(await enableWebPush(input())).toBe("enabled");
+  expect(order[0]).toBe("update");
+  expect(order.slice(1)).toEqual(["message", "message"]);
+  expect(registration.pushManager.subscribe).not.toHaveBeenCalled();
+});
+
+it("keeps an existing subscription after a worker acknowledgement timeout and retries the upgrade", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  subscribed = true;
+  let sent!: () => void;
+  const posted = new Promise<void>((resolve) => {
+    sent = resolve;
+  });
+  registration.active.postMessage.mockImplementationOnce(() => {
+    sent();
+  });
+  const enabling = enableWebPush(input());
+  const rejected = expect(enabling).rejects.toMatchObject({
+    operation: "worker-acknowledgement-timeout",
+  });
+  await posted;
+  await vi.advanceTimersByTimeAsync(5000);
+  await rejected;
+  expect(subscribed).toBe(true);
+  expect(registration.subscription.unsubscribe).not.toHaveBeenCalled();
+  expect(unregisterPushToken).not.toHaveBeenCalled();
+  expect(await getWebPushState(connection, "s1")).toBe("error");
+  expect(await enableWebPush(input())).toBe("enabled");
+  expect(registration.update).toHaveBeenCalledTimes(2);
+});
+
+it("keeps an existing subscription if fetching the worker upgrade fails", async () => {
+  subscribed = true;
+  const cause = new TypeError("offline");
+  registration.update.mockRejectedValueOnce(cause);
+  const enabling = enableWebPush(input());
+  await expect(enabling).rejects.toBeInstanceOf(NotificationOperationError);
+  await expect(enabling).rejects.toMatchObject({ operation: "worker-update", cause });
+  expect(subscribed).toBe(true);
+  expect(registration.active.postMessage).not.toHaveBeenCalled();
+  expect(unregisterPushToken).not.toHaveBeenCalled();
 });
 
 it("loads saved privacy and locale before renewing an existing subscription", async () => {
@@ -190,6 +258,9 @@ it("waits for the scoped worker to activate before subscribing", async () => {
     scriptURL: "https://app.example/sw.js",
     postMessage: registration.active.postMessage,
   });
+  registration.update.mockImplementation(async () => {
+    expect(installing.state).toBe("activated");
+  });
   const register = vi.fn(async () => ({ ...registration, active: null, installing }));
   vi.stubGlobal("navigator", {
     languages: ["en"],
@@ -209,10 +280,15 @@ it("waits for the scoped worker to activate before subscribing", async () => {
 it("does not re-enable an opted-out host on reconnect, even when unsubscribe fails", async () => {
   subscribed = true;
   registration.subscription.unsubscribe.mockResolvedValue(false);
-  await expect(revokeWebSubscription(input())).rejects.toThrow("Could not remove");
+  await expect(revokeWebSubscription(input())).rejects.toMatchObject({
+    operation: "subscription-remove",
+  });
+  const started = nextReconciliation();
   start();
+  await started;
+  const reconnected = nextReconciliation();
   statusListener({ status: "connected" });
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await reconnected;
   expect(registerPushToken).not.toHaveBeenCalled();
   expect(values.get("byspace:web-push:s1")).toBe("disabled");
 });

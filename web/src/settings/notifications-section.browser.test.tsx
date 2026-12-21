@@ -12,7 +12,7 @@ import {
   type AppSettings,
 } from "@/hooks/use-settings/storage";
 import { normalizeNotificationPreferences } from "@/protocol/notification-preferences";
-import { createSessionNotifications } from "@/contexts/session-notifications";
+import { createSessionNotifications } from "@/push-notifications/session-notifications";
 import { sendOsNotification } from "@/push-notifications/os-notifications";
 import { NotificationsSection } from "./notifications-section";
 
@@ -147,6 +147,55 @@ it("reports permission denial in both languages without changing device preferen
   await expect
     .element(page.getByText("通知已被阻止，请在浏览器设置中允许此网站发送通知。"))
     .toBeVisible();
+});
+
+it("shows a spinner while browser authorization is pending", async () => {
+  let grant!: (permission: NotificationPermission) => void;
+  class BrowserNotification {
+    constructor() {
+      throw new TypeError("Not authorized");
+    }
+    static permission = "default";
+    static requestPermission = () =>
+      new Promise<NotificationPermission>((resolve) => {
+        grant = resolve;
+      });
+  }
+  vi.stubGlobal("Notification", BrowserNotification);
+  await i18n.changeLanguage("en");
+  mount();
+  const authorize = page.getByRole("button", { name: /Allow notifications/ });
+  await authorize.click();
+  await expect.element(authorize).toBeDisabled();
+  await expect.element(page.getByRole("status", { name: "Loading" })).toBeVisible();
+  BrowserNotification.permission = "granted";
+  grant("granted");
+  await expect.element(authorize).not.toBeInTheDocument();
+});
+
+it("prioritizes a save failure over the browser permission notice", async () => {
+  class BrowserNotification {
+    constructor() {
+      throw new TypeError("Not authorized");
+    }
+    static permission = "denied";
+  }
+  vi.stubGlobal("Notification", BrowserNotification);
+  await i18n.changeLanguage("en");
+  mount();
+  const previews = page.getByRole("switch", { name: "Hide previews", exact: true });
+  await expect.element(previews).toBeEnabled();
+  vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce(() => {
+    throw new DOMException("Storage full", "QuotaExceededError");
+  });
+  await previews.click();
+  await expect
+    .element(page.getByRole("alert"))
+    .toHaveTextContent("Could not save notification settings.");
+  expect(document.querySelectorAll('[role="alert"]')).toHaveLength(1);
+  await expect
+    .element(page.getByText("Notifications are blocked. Allow this site in browser settings."))
+    .not.toBeInTheDocument();
 });
 
 it("persists device notification choices independently of event defaults", async () => {

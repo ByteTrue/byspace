@@ -1,3 +1,4 @@
+import { notificationOperation } from "./errors";
 import {
   DEFAULT_NOTIFICATION_PREFERENCES,
   type NotificationPreferences,
@@ -5,6 +6,7 @@ import {
 import { resolveSupportedLocale, type SupportedLocale } from "@/i18n/locales";
 import {
   ensureHostPushWorker,
+  updateHostPushWorker,
   getHostPushRegistration,
   postWorkerMessage,
 } from "./internal/worker";
@@ -41,7 +43,7 @@ export function getNotificationPermission(): BrowserNotificationPermission {
 
 export async function requestNotificationPermission(): Promise<BrowserNotificationPermission> {
   if (typeof Notification === "undefined") return "unsupported";
-  return Notification.requestPermission();
+  return notificationOperation("permission-request", () => Notification.requestPermission());
 }
 
 function hasNotificationClickTarget(data: Record<string, unknown> | undefined): boolean {
@@ -106,15 +108,23 @@ function attachWebClickHandler(
   });
 }
 
-async function showThroughWorker(
-  registration: ServiceWorkerRegistration,
-  payload: OsNotificationPayload,
-  policy?: OsNotificationPolicy,
-): Promise<boolean> {
+interface WorkerDelivery {
+  registration: ServiceWorkerRegistration;
+  payload: OsNotificationPayload;
+  policy: OsNotificationPolicy | undefined;
+  serverId: string;
+}
+
+async function showThroughWorker({
+  registration,
+  payload,
+  policy,
+  serverId,
+}: WorkerDelivery): Promise<boolean> {
   if (policy) {
     await postWorkerMessage(registration, {
       type: "byspace:live-policy",
-      policy: { ...policy, serverId: payload.data?.serverId },
+      policy: { ...policy, serverId },
     });
   }
   return postWorkerMessage(registration, {
@@ -142,8 +152,9 @@ export async function sendOsNotification(
     const serviceWorker = typeof navigator === "undefined" ? undefined : navigator.serviceWorker;
     const registration =
       serviceWorker && target.serverId ? await getHostPushRegistration(target.serverId) : undefined;
-    if (registration) {
-      return await showThroughWorker(registration, payload, policy);
+    if (registration && target.serverId) {
+      await updateHostPushWorker(registration);
+      return await showThroughWorker({ registration, payload, policy, serverId: target.serverId });
     }
     try {
       const notification = new Notification(payload.title, options);
@@ -159,7 +170,12 @@ export async function sendOsNotification(
         preferences: DEFAULT_NOTIFICATION_PREFERENCES,
         locale: resolveSupportedLocale("system", navigator.languages ?? []),
       };
-      return await showThroughWorker(worker, payload, livePolicy);
+      return await showThroughWorker({
+        registration: worker,
+        payload,
+        policy: livePolicy,
+        serverId: target.serverId,
+      });
     }
   } catch (error) {
     if (error instanceof TypeError || error instanceof DOMException) return false;

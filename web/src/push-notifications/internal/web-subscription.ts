@@ -1,9 +1,11 @@
 import {
-  activeWorker,
+  ensureHostPushWorker,
+  updateHostPushWorker,
   getHostPushRegistration,
   postWorkerMessage,
-  registrationScope,
+  type WorkerPolicy,
 } from "./worker";
+import { NotificationOperationError, notificationOperation } from "../errors";
 import { loadAppSettingsFromStorage } from "@/hooks/use-settings";
 import { APP_SETTINGS_QUERY_KEY, type AppSettings } from "@/hooks/use-settings/storage";
 import { resolveSupportedLocale } from "@/i18n/locales";
@@ -13,7 +15,6 @@ import type {
   PushConnection,
 } from "./types";
 
-const SERVICE_WORKER_URL = "/sw.js";
 // The daemon lease is 48 hours. Renew while open, and on reconnect/resume too.
 const RENEW_INTERVAL_MS = 12 * 60 * 60 * 1000;
 
@@ -65,6 +66,10 @@ function readChoice(serverId: string): HostChoice | null {
   return value === "enabled" || value === "disabled" ? value : null;
 }
 
+function allowsExistingSubscription(choice: HostChoice | null): boolean {
+  return choice !== "disabled" && Notification.permission === "granted";
+}
+
 function writeChoice(serverId: string, choice: HostChoice): void {
   window.localStorage.setItem(choiceKey(serverId), choice);
 }
@@ -86,11 +91,13 @@ function readVapidPublicKey(connection: PushConnection | null): string | null {
 }
 
 function readSettings(input: StartPushNotificationsInput): Promise<AppSettings> {
-  return input.queryClient.ensureQueryData({
-    queryKey: APP_SETTINGS_QUERY_KEY,
-    queryFn: () => loadAppSettingsFromStorage(),
-    staleTime: Infinity,
-  });
+  return notificationOperation("settings-load", () =>
+    input.queryClient.ensureQueryData({
+      queryKey: APP_SETTINGS_QUERY_KEY,
+      queryFn: () => loadAppSettingsFromStorage(),
+      staleTime: Infinity,
+    }),
+  );
 }
 
 export async function getWebPushState(
@@ -104,7 +111,7 @@ export async function getWebPushState(
   if (operations(serverId).error) return "error";
   if (Notification.permission !== "granted") return "prompt";
   const registration = await getHostPushRegistration(serverId);
-  const subscription = await registration?.pushManager.getSubscription();
+  const subscription = registration ? await readSubscription(registration) : null;
   return subscription ? "enabled" : "prompt";
 }
 
@@ -123,7 +130,8 @@ export async function enableWebPush(input: StartPushNotificationsInput): Promise
   if (!readVapidPublicKey(input.connection)) return "unavailable";
   const host = operations(input.serverId);
   const intent = ++host.intent;
-  if (Notification.permission === "default") await Notification.requestPermission();
+  if (Notification.permission === "default")
+    await notificationOperation("permission-request", () => Notification.requestPermission());
   if (host.intent !== intent) return getWebPushState(input.connection, input.serverId);
   if (Notification.permission !== "granted")
     return getWebPushState(input.connection, input.serverId);
@@ -206,13 +214,21 @@ async function reconcile(
 ): Promise<void> {
   const host = operations(input.serverId);
   let registration: ServiceWorkerRegistration | undefined;
+  let existing: PushSubscription | null = null;
   try {
     // No registration or subscription is created before saved privacy is loaded.
     const settings = await readSettings(input);
     if (!current()) return;
     registration = await getHostPushRegistration(input.serverId);
+    existing = registration ? await readSubscription(registration) : null;
     const locale = resolveSupportedLocale(settings.language, navigator.languages);
+    const choice = readChoice(input.serverId);
+    if (!allowsExistingSubscription(choice)) {
+      await removeSubscription(input.connection, registration);
+      return;
+    }
     if (registration) {
+      await updateHostPushWorker(registration);
       // Apply the local veto/redaction even while the daemon is disconnected.
       await postWorkerMessage(registration, {
         type: "byspace:notification-policy",
@@ -220,12 +236,6 @@ async function reconcile(
       });
       await flushRevocation(input.connection, registration);
     }
-    const choice = readChoice(input.serverId);
-    if (choice === "disabled" || Notification.permission !== "granted") {
-      await removeSubscription(input.connection, registration);
-      return;
-    }
-    const existing = await registration?.pushManager.getSubscription();
     if (!choice && !existing) return;
     if (!current() || !input.connection.isConnected) return;
     const publicKey = readVapidPublicKey(input.connection);
@@ -233,27 +243,14 @@ async function reconcile(
     // A pre-existing subscription is a prior explicit opt-in, not permission alone.
     if (!choice) writeChoice(input.serverId, "enabled");
     const applicationServerKey = decodeBase64Url(publicKey);
-    if (!applicationServerKey) throw new Error("Invalid Web Push application key");
-    registration = await navigator.serviceWorker.register(SERVICE_WORKER_URL, {
-      scope: registrationScope(input.serverId),
-    });
-    await activeWorker(registration);
+    if (!applicationServerKey) throw new NotificationOperationError("application-key-invalid");
+    registration ??= await ensureHostPushWorker(input.serverId);
     if (!current()) return;
-    const subscription = await prepareSubscription(
-      input.connection,
+    const confirmed = await confirmSubscription({
+      connection: input.connection,
       registration,
       applicationServerKey,
       current,
-    );
-    if (!subscription) return;
-    const token = serializeSubscription(subscription);
-    if (!token) throw new Error("Incomplete Web Push subscription");
-    if (!current()) {
-      await removeSubscription(input.connection, registration);
-      return;
-    }
-    await postWorkerMessage(registration, {
-      type: "byspace:push-policy",
       policy: {
         serverId: input.serverId,
         pushEnabled: true,
@@ -261,20 +258,19 @@ async function reconcile(
         locale,
       },
     });
-    if (!current()) {
-      await removeSubscription(input.connection, registration);
-      return;
-    }
-    await input.connection.registerPushToken(token, settings.notifications, locale);
-    if (!current()) {
-      await removeSubscription(input.connection, registration);
-      return;
-    }
+    if (!confirmed) return;
     host.error = false;
   } catch (error) {
-    // A failed update must not leave an older, less-private policy delivering.
+    // A worker upgrade/acknowledgement failure is not an opt-out. Keep an
+    // existing endpoint so a retry can finish the upgrade without losing consent.
     host.error = true;
+    if (!(error instanceof NotificationOperationError)) throw error;
+    const retainExisting =
+      existing !== null && allowsExistingSubscription(readChoice(input.serverId));
+    if (error.operation.startsWith("worker-") && retainExisting) throw error;
+    // A rejected privacy update must not leave the older policy delivering.
     await removeSubscription(input.connection, registration).catch((cleanupError) => {
+      if (!(cleanupError instanceof NotificationOperationError)) throw cleanupError;
       console.warn("[WebPush] Failed to remove unconfirmed subscription", cleanupError);
     });
     throw error;
@@ -283,13 +279,59 @@ async function reconcile(
   }
 }
 
+interface SubscriptionConfirmation {
+  connection: PushConnection;
+  registration: ServiceWorkerRegistration;
+  applicationServerKey: Uint8Array<ArrayBuffer>;
+  current: () => boolean;
+  policy: WorkerPolicy;
+}
+
+async function confirmSubscription({
+  connection,
+  registration,
+  applicationServerKey,
+  current,
+  policy,
+}: SubscriptionConfirmation): Promise<boolean> {
+  const subscription = await prepareSubscription(
+    connection,
+    registration,
+    applicationServerKey,
+    current,
+  );
+  if (!subscription) return false;
+  const token = serializeSubscription(subscription);
+  if (!token) throw new NotificationOperationError("subscription-invalid");
+  if (!current()) {
+    await removeSubscription(connection, registration);
+    return false;
+  }
+  await postWorkerMessage(registration, {
+    type: "byspace:push-policy",
+    policy,
+  });
+  if (!current()) {
+    await removeSubscription(connection, registration);
+    return false;
+  }
+  await notificationOperation("daemon-register", () =>
+    connection.registerPushToken(token, policy.preferences, policy.locale),
+  );
+  if (!current()) {
+    await removeSubscription(connection, registration);
+    return false;
+  }
+  return true;
+}
+
 async function prepareSubscription(
   connection: PushConnection,
   registration: ServiceWorkerRegistration,
   applicationServerKey: Uint8Array<ArrayBuffer>,
   current: () => boolean,
 ): Promise<PushSubscription | null> {
-  let subscription = await registration.pushManager.getSubscription();
+  let subscription = await readSubscription(registration);
   if (subscription && hasDifferentApplicationServerKey(subscription, applicationServerKey)) {
     await removeSubscription(connection, registration);
     subscription = null;
@@ -297,7 +339,17 @@ async function prepareSubscription(
   if (!current()) return null;
   return (
     subscription ??
-    registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey })
+    notificationOperation("subscription-create", () =>
+      registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey }),
+    )
+  );
+}
+
+function readSubscription(
+  registration: ServiceWorkerRegistration,
+): Promise<PushSubscription | null> {
+  return notificationOperation("subscription-read", () =>
+    registration.pushManager.getSubscription(),
   );
 }
 
@@ -312,7 +364,7 @@ async function flushRevocation(
   const key = revocationKey(registration);
   const token = window.localStorage.getItem(key);
   if (!token || !connection?.isConnected) return;
-  await connection.unregisterPushToken(token);
+  await notificationOperation("daemon-unregister", () => connection.unregisterPushToken(token));
   window.localStorage.removeItem(key);
 }
 
@@ -322,13 +374,15 @@ async function removeSubscription(
 ): Promise<void> {
   if (!registration) return;
   // Persist a local veto before contacting the daemon, including offline opt-outs.
-  let workerError: unknown;
+  let workerError: NotificationOperationError | null = null;
   try {
+    await updateHostPushWorker(registration);
     await postWorkerMessage(registration, { type: "byspace:push-disable" });
   } catch (error) {
+    if (!(error instanceof NotificationOperationError)) throw error;
     workerError = error;
   }
-  const subscription = await registration.pushManager.getSubscription();
+  const subscription = await readSubscription(registration);
   if (!subscription) {
     await flushRevocation(connection, registration);
     if (workerError) throw workerError;
@@ -338,9 +392,11 @@ async function removeSubscription(
   if (token) window.localStorage.setItem(revocationKey(registration), token);
   // Stop local delivery even if the daemon is unreachable. Keep the registration:
   // its worker also owns click handling for already displayed notifications.
-  const removed = await subscription.unsubscribe();
+  const removed = await notificationOperation("subscription-remove", () =>
+    subscription.unsubscribe(),
+  );
   await flushRevocation(connection, registration);
-  if (!removed) throw new Error("Could not remove Web Push subscription");
+  if (!removed) throw new NotificationOperationError("subscription-remove");
   if (workerError) throw workerError;
 }
 

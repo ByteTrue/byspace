@@ -17,7 +17,7 @@ import {
 import type { TimelineResponsePayload, ViewedTimelineOwner } from "@/timeline/viewed-timeline-sync";
 import type { SessionOutboundMessage } from "@/protocol/messages";
 import { parseServerInfoStatusPayload } from "@/protocol/messages";
-import { createSessionNotifications } from "@/contexts/session-notifications";
+import { createSessionNotifications } from "@/push-notifications/session-notifications";
 import { APP_SETTINGS_QUERY_KEY, type AppSettings } from "@/hooks/use-settings/storage";
 import { DEFAULT_NOTIFICATION_PREFERENCES } from "@/protocol/notification-preferences";
 
