@@ -249,7 +249,6 @@ func TestChiefPiSubagentExtension(t *testing.T) {
 			if err = mp.session.WaitForFinish(ctx); err != nil {
 				t.Fatal(err)
 			}
-			var journal string
 			switch tc.name {
 			case "restart":
 				// Pi only persists the child session after its first assistant message.
@@ -261,7 +260,6 @@ func TestChiefPiSubagentExtension(t *testing.T) {
 				if err != nil || len(journals) != 1 {
 					t.Fatalf("expected one live child journal, got %v: %v", journals, err)
 				}
-				journal = journals[0]
 				if err = srv.Close(); err != nil {
 					t.Fatal(err)
 				}
@@ -342,40 +340,7 @@ func TestChiefPiSubagentExtension(t *testing.T) {
 			if row["status"] != tc.status || row["id"] != ids[0] {
 				t.Fatal(row)
 			}
-			if tc.detail == "interrupted" {
-				steer := fmt.Sprintf(`{"id":%q,"message":"Continue remaining work"}`, ids[0])
-				notice.tool("subagent_steer", steer)
-				receipt := next()
-				// Model the operator's unlock only after confirming the child journal is gone
-				// and the extension reported this exact session lock.
-				lock := filepath.Join(filepath.Dir(srv.homeDir), "subagent-sessions", ids[1]+".lock")
-				if _, err := os.Stat(journal); !os.IsNotExist(err) || !strings.Contains(receipt.last(), "crash lock") || !strings.Contains(receipt.last(), lock) {
-					t.Fatalf("unverified crash lock: %s (journal: %s)", receipt.last(), journal)
-				}
-				if err := os.Remove(lock); err != nil {
-					t.Fatal(err)
-				}
-				receipt.tool("subagent_steer", steer)
-				receipt = next()
-				continued := next()
-				// The parent tool receipt and resumed child prompt are concurrent requests.
-				// Normalize their arrival order before applying the same assertions every run.
-				if !receipt.hasTool("subagent") {
-					receipt, continued = continued, receipt
-				}
-				if !strings.Contains(receipt.last(), "New task ID:") || !strings.Contains(receipt.last(), ids[1]) || !strings.Contains(continued.last(), "Continue remaining work") {
-					t.Fatalf("expected continuation of %s, got %s / %s", ids[1], receipt.last(), continued.last())
-				}
-				receipt.answer <- map[string]any{"content": "Parent saw explicit recovery."}
-				continued.answer <- map[string]any{"content": "Facts collected after explicit recovery."}
-				completed := next()
-				if !strings.Contains(completed.last(), ids[1]) || !strings.Contains(completed.last(), "Facts collected after explicit recovery.") {
-					t.Fatal(completed.last())
-				}
-				completed.answer <- map[string]any{"content": "Recovery verified."}
-			} else {
-				notice.answer <- map[string]any{"content": "Parent saw wakeup."}
-			}
+			notice.answer <- map[string]any{"content": "Parent saw wakeup."}
 			if tc.name == "done" {
 				sink = &recordingSink{}
 				srv.handleProviderSubagentTimeline(ctx, sink, request(t, map[string]any{"requestId": "read", "parentAgentId": rec.ID, "subagentId": ids[0]}))
@@ -421,6 +386,7 @@ func TestChiefPiSubagentCrashRequiresExplicitRecovery(t *testing.T) {
 	if err != nil || len(journals) != 1 {
 		t.Fatalf("expected one live child journal, got %v: %v", journals, err)
 	}
+	journal := journals[0]
 	p := &fakeChiefCommandPlatform{}
 	srv.chief.handleTelegramPrompt(p, &chief.TelegramMessage{SessionKey: "telegram:1", Content: "/fixture_crash"})
 	if err := main.session.WaitForFinish(ctx); err == nil || ctx.Err() != nil {
@@ -456,6 +422,37 @@ func TestChiefPiSubagentCrashRequiresExplicitRecovery(t *testing.T) {
 	if len(rows) != 1 || rows[0].(map[string]any)["id"] != ids[0] || rows[0].(map[string]any)["status"] != "failed" {
 		t.Fatalf("expected one explicitly recoverable interrupted task, got %#v", rows)
 	}
+	steer := fmt.Sprintf(`{"id":%q,"message":"Continue remaining work"}`, ids[0])
+	recovered.tool("subagent_steer", steer)
+	lockNotice := next()
+	lock := filepath.Join(filepath.Dir(srv.homeDir), "subagent-sessions", ids[1]+".lock")
+	if _, err := os.Stat(journal); !os.IsNotExist(err) || !strings.Contains(lockNotice.last(), "crash lock") || !strings.Contains(lockNotice.last(), lock) {
+		t.Fatalf("unverified crash lock: %s (journal: %s)", lockNotice.last(), journal)
+	}
+	if err := os.Remove(lock); err != nil {
+		t.Fatal(err)
+	}
+	lockNotice.tool("subagent_steer", steer)
+	first, second := next(), next()
+	requests := []subagentRequest{first, second}
+	var receipt, continued subagentRequest
+	for _, candidate := range requests {
+		if candidate.hasTool("subagent") {
+			receipt = candidate
+		} else {
+			continued = candidate
+		}
+	}
+	if !strings.Contains(receipt.last(), "New task ID:") || !strings.Contains(receipt.last(), ids[1]) || !strings.Contains(continued.last(), "Continue remaining work") {
+		t.Fatalf("expected continuation of %s, got %s / %s", ids[1], receipt.last(), continued.last())
+	}
+	receipt.answer <- map[string]any{"content": "Parent saw explicit recovery."}
+	continued.answer <- map[string]any{"content": "Facts collected after explicit recovery."}
+	completed := next()
+	if !strings.Contains(completed.last(), ids[1]) || !strings.Contains(completed.last(), "Facts collected after explicit recovery.") {
+		t.Fatal(completed.last())
+	}
+	completed.answer <- map[string]any{"content": "Recovery verified."}
 }
 
 func sendSubagentPrompt(t *testing.T, srv *Server, msg string) {
