@@ -57,6 +57,7 @@ type OMPManagedSession struct {
 	subs                    map[int]func(map[string]any)
 	nextSub                 int
 	closed                  bool
+	hostTools               *ompHostTools
 }
 
 func StartOMPSession(cfg LaunchConfig, command string, args []string) (*OMPManagedSession, error) {
@@ -70,6 +71,7 @@ func StartOMPSession(cfg LaunchConfig, command string, args []string) (*OMPManag
 	}
 	extra = append(extra, ompConfiguredExtraArgs(cfg.ProviderConfig)...)
 	extra = append(extra, ompModelRoleArgs(cfg.ProviderOptions)...)
+	extra = append(extra, ompSystemPromptArgs(cfg.SystemPrompt)...)
 	transport, err := omp.Start(context.Background(), command, args, cfg.Cwd, cfg.Env, cfg.SessionHandle, cfg.NoSession, model, cfg.ThinkingOptionID, extra, 20*time.Second)
 	if err != nil {
 		return nil, err
@@ -103,7 +105,30 @@ func StartOMPSession(cfg LaunchConfig, command string, args []string) (*OMPManag
 	s.pendingPermissions = make(map[string]map[string]any)
 	s.pendingPromptResults = make(map[string]map[string]any)
 	s.subagents = make(map[string]sdk.SubagentDescriptor)
-	transport.OnEvent(s.handleEvent)
+	if len(cfg.MCPServers) > 0 {
+		bridge, definitions, bridgeErr := connectOMPHostTools(context.Background(), cfg.MCPServers, cfg.Cwd, currentOMPEnvironment(cfg.Env))
+		if bridgeErr != nil {
+			_ = transport.Close()
+			return nil, bridgeErr
+		}
+		s.hostTools = bridge
+		result, setupErr := transport.Request(context.Background(), map[string]any{"type": "set_host_tools", "tools": definitions})
+		if setupErr == nil {
+			if names, ok := result["toolNames"].([]any); !ok || len(names) != len(definitions) {
+				setupErr = fmt.Errorf("OMP host tool registration returned an incomplete tool list")
+			}
+		}
+		if setupErr != nil {
+			bridge.close()
+			_ = transport.Close()
+			return nil, fmt.Errorf("configure OMP host tools: %w", setupErr)
+		}
+	}
+	transport.OnEvent(func(event map[string]any) {
+		if !s.hostTools.handle(context.Background(), transport, event) {
+			s.handleEvent(event)
+		}
+	})
 	go func() { <-transport.Done(); s.handleOMPProcessExit(transport.Err()) }()
 	return s, nil
 }
@@ -115,6 +140,7 @@ func (s *OMPManagedSession) handleOMPProcessExit(processErr error) {
 		return
 	}
 	s.status = "closed"
+	s.hostTools.close()
 	if processErr != nil {
 		s.lastError = processErr.Error()
 	} else if s.lastError == "" {
@@ -1036,6 +1062,7 @@ func (s *OMPManagedSession) Close() error {
 	s.finishLocked()
 	s.frames.Stop()
 	s.mu.Unlock()
+	s.hostTools.close()
 	return s.transport.Close()
 }
 

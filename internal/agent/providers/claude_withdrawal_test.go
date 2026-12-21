@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ByteTrue/byspace/internal/agent/jsonl"
+	"github.com/ByteTrue/byspace/internal/agent/sdk"
 )
 
 // Echo the wire messages so the parent can schedule lifecycle events at RPC boundaries.
@@ -208,5 +209,64 @@ func TestClaudeWithdrawal(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestClaudeInterruptSettlesForegroundSubagentsAndRetainsBackground(t *testing.T) {
+	ctx, s, _, next := claudeWithdrawalSession(t)
+	s.subagents = make(map[string]sdk.SubagentDescriptor)
+	s.nativeTaskIDs = make(map[string]string)
+	s.subagentToolOwners = make(map[string]string)
+	s.toolArgsByID = make(map[string]any)
+	s.subagentTimelines = make(map[string][]sdk.TimelineEntry)
+	s.eventSubscribers = make(map[int]func(map[string]any))
+	if err := s.Prompt(ctx, "Delegate work", nil); err != nil {
+		t.Fatal(err)
+	}
+	command := next()["uuid"]
+	s.handleRawEvent(map[string]any{"type": "command_lifecycle", "command_uuid": command, "state": "started"})
+	for _, id := range []string{"foreground", "background", "finished"} {
+		s.handleRawEvent(map[string]any{
+			"type": "system", "subtype": "task_started", "task_id": id, "tool_use_id": id,
+			"task_type": "local_agent", "description": id,
+		})
+	}
+	s.handleRawEvent(map[string]any{"type": "system", "subtype": "task_updated", "task_id": "background", "patch": map[string]any{"is_backgrounded": true}})
+	s.handleRawEvent(map[string]any{"type": "system", "subtype": "task_notification", "task_id": "finished", "status": "completed"})
+	before, _ := s.GetSubagent("parent", "background")
+	var updates []sdk.SubagentDescriptor
+	stop := s.OnEvent(func(ev map[string]any) {
+		if ev["type"] == "byspace_provider_subagents" {
+			updates = append(updates, ev["subagent"].(sdk.SubagentDescriptor))
+		}
+	})
+	defer stop()
+	done := make(chan error, 1)
+	go func() { done <- s.Abort(ctx) }()
+	interrupt := next()
+	if interrupt["request"].(map[string]any)["subtype"] != "interrupt" {
+		t.Fatal(interrupt)
+	}
+	s.handleRawEvent(map[string]any{"type": "control_response", "response": map[string]any{"subtype": "success", "request_id": interrupt["request_id"]}})
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	foreground, _ := s.GetSubagent("parent", "foreground")
+	background, _ := s.GetSubagent("parent", "background")
+	finished, _ := s.GetSubagent("parent", "finished")
+	if foreground.Status != "canceled" || background.Status != "running" || background.UpdatedAt != before.UpdatedAt || finished.Status != "completed" {
+		t.Fatalf("after interrupt: foreground=%#v background=%#v finished=%#v", foreground, background, finished)
+	}
+	if len(updates) != 1 || updates[0].ID != "foreground" || updates[0].Status != "canceled" {
+		t.Fatalf("interrupt updates = %#v", updates)
+	}
+	// Keep native task routing across turns: both background completion and a
+	// terminal notification correcting the local foreground guess remain valid.
+	for _, id := range []string{"background", "foreground"} {
+		s.handleRawEvent(map[string]any{"type": "system", "subtype": "task_notification", "task_id": id, "status": "completed"})
+		child, ok := s.GetSubagent("parent", id)
+		if !ok || child.Status != "completed" {
+			t.Fatalf("late native completion for %s = %#v", id, child)
+		}
 	}
 }

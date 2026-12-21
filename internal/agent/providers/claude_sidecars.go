@@ -48,8 +48,37 @@ func (s *ClaudeSession) refreshClaudeSidecarsLocked() {
 		sidecars = append(sidecars, entry)
 		byToolID[meta.ToolUseID] = entry
 	}
+	// A sidecar directory contains every descendant and ambient work. Only the
+	// root, then transcripts admitted by that root, can establish ownership.
+	type owner struct {
+		id   string
+		path string
+	}
+	owners := []owner{{path: root}}
+	parents := make(map[string]*string)
+	for len(owners) > 0 {
+		parent := owners[0]
+		owners = owners[1:]
+		for toolID, child := range byToolID {
+			if !claudeTranscriptDeclaresTask(parent.path, toolID) {
+				continue
+			}
+			var parentID *string
+			if parent.id != "" {
+				id := parent.id
+				parentID = &id
+			}
+			parents[toolID] = parentID
+			delete(byToolID, toolID)
+			owners = append(owners, owner{id: toolID, path: child.path})
+		}
+	}
 	for _, child := range sidecars {
 		toolID := child.meta.ToolUseID
+		parentID, admitted := parents[toolID]
+		if !admitted {
+			continue
+		}
 		descriptor := s.subagents[toolID]
 		title := child.meta.Description
 		if title == "" && descriptor.Title != nil {
@@ -71,16 +100,7 @@ func (s *ClaudeSession) refreshClaudeSidecarsLocked() {
 		descriptor.Kind = &kind
 		descriptor.ToolCallID = &toolID
 		descriptor.SessionFile = child.path
-		if !claudeTranscriptDeclaresTask(root, toolID) {
-			for ownerID, owner := range byToolID {
-				if ownerID != toolID && claudeTranscriptDeclaresTask(owner.path, toolID) {
-					descriptor.ParentSubagentID = &ownerID
-					break
-				}
-			}
-		} else {
-			descriptor.ParentSubagentID = nil
-		}
+		descriptor.ParentSubagentID = parentID
 		sdk.RefreshSubagentSubtitle(&descriptor)
 		s.subagents[toolID] = descriptor
 	}
