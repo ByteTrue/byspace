@@ -10,7 +10,7 @@ import {
 import { connectToDaemon } from "../support/helpers/daemon-connection-loader";
 
 const helper = path.resolve("e2e/fixtures/provider-account-usage.mjs");
-const providers = ["omp", "muse"] as const;
+const providers = ["omp", "muse", "antigravity"] as const;
 
 test.use({
   e2eDaemonConfig: {
@@ -20,7 +20,13 @@ test.use({
         providers.map((provider) => [
           provider,
           {
-            command: [process.execPath, helper, "--provider", provider],
+            command: [
+              process.execPath,
+              helper,
+              "--provider",
+              provider,
+              ...(provider === "antigravity" ? ["acp"] : []),
+            ],
             enabled: true,
           },
         ]),
@@ -66,6 +72,23 @@ test("host quota sources distinguish unsupported and missing and refresh only on
   await expect(omp.getByText("Fixture Plus", { exact: true })).toHaveCount(0);
   await page.reload();
   await expect(page.getByTestId("usage-source-omp").getByRole("switch")).not.toBeChecked();
+});
+
+test("Antigravity quota remains manual-only and renders native grouped limits", async ({
+  page,
+}) => {
+  await gotoAppShell(page);
+  await openSettings(page);
+  await openSettingsHost(page, getServerId());
+  await openSettingsHostSection(page, getServerId(), "providers");
+  const agy = page.getByTestId("usage-source-antigravity");
+  await expect(agy).toContainText("Not refreshed");
+  await expect(agy.getByText("40%", { exact: true })).toHaveCount(0);
+  await agy.getByRole("button", { name: "Refresh usage", exact: true }).click();
+  await expect(agy.getByText("40%", { exact: true })).toBeVisible();
+  await expect(agy.getByText("Claude models · Weekly Remaining", { exact: true })).toBeVisible();
+  await expect(agy.getByText("2030-01-06T00:00:00Z", { exact: true })).toBeVisible();
+  await expect(page.getByTestId("usage-source-muse")).toContainText("Not refreshed");
 });
 
 for (const provider of providersForDisplay) {

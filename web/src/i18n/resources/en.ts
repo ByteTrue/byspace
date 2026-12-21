@@ -3117,7 +3117,7 @@ export const en = {
         diagnosticHint: "Inspect how BySpace detects and launches {{name}} on this host",
         accountUsage: "Account usage",
         accountSourcesHint:
-          "Usage sources are separate from agent providers. Native quota commands run only when you refresh a source. No credentials are read by BySpace.",
+          "Usage sources are separate from agent providers. Native quota commands run only when you refresh a source. BySpace does not scan credential stores.",
         accountHost: "Host",
         accountShow: "Show usage",
         accountIdentityUnknown: "Account identity not reported",

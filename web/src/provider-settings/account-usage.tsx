@@ -162,77 +162,81 @@ function AccountUsageCard({ report, serverId }: { report: AccountUsage; serverId
   const successful = report.status === "available" ? report : report.lastSuccessful;
   const identity = report.accountLabel ?? t("settings.providers.detail.accountIdentityUnknown");
   return (
-    <SettingsCard
+    <div
       data-testid={`provider-account-usage-${report.providerId}`}
       data-agent-id={report.agentId}
       data-account-id={report.accountId}
     >
-      <SettingsSwitch
-        label={t("settings.providers.detail.accountShow")}
-        hint={identity}
-        value={visible}
-        onValueChange={toggle}
-        disabled={visibility.isPending || setVisibility.isPending}
-      />
-      {setVisibility.isError || visibility.isError ? (
-        <SettingsRow label={t("settings.providers.detail.accountVisibilityFailed")} />
-      ) : null}
-      {visible ? (
-        <>
-          {report.sourceLabel ? (
-            <SettingsRow label={t("settings.providers.detail.accountSource")}>
-              <span className="text-sm text-muted-foreground">{report.sourceLabel}</span>
-            </SettingsRow>
-          ) : null}
-          {successful ? (
-            <SettingsRow label={t("settings.providers.detail.accountTier")}>
-              <span className="text-sm text-muted-foreground">{successful.planLabel ?? "—"}</span>
-            </SettingsRow>
-          ) : null}
-          {successful?.windows.map((window) => {
-            const slot = window.id.split(":").at(-1);
-            const labelKey = CODEX_WINDOW_KEYS.get(slot ?? "");
-            const scope = window.label.includes(" · ")
-              ? window.label.slice(0, window.label.lastIndexOf(" · ") + 3)
-              : "";
-            const label =
-              report.providerId === "codex" && labelKey
-                ? scope + t(`settings.providers.detail.${labelKey}`)
-                : window.label;
-            return (
-              <SettingsRow key={window.id} label={label} hint={window.resetsAt ?? undefined}>
-                <span className="text-sm text-muted-foreground">
-                  {window.usedPct == null ? "—" : `${Math.round(window.usedPct)}%`}
-                </span>
+      <SettingsCard>
+        <SettingsSwitch
+          label={t("settings.providers.detail.accountShow")}
+          hint={identity}
+          value={visible}
+          onValueChange={toggle}
+          disabled={visibility.isPending || setVisibility.isPending}
+        />
+        {setVisibility.isError || visibility.isError ? (
+          <SettingsRow label={t("settings.providers.detail.accountVisibilityFailed")} />
+        ) : null}
+        {visible ? (
+          <>
+            {report.sourceLabel ? (
+              <SettingsRow label={t("settings.providers.detail.accountSource")}>
+                <span className="text-sm text-muted-foreground">{report.sourceLabel}</span>
               </SettingsRow>
-            );
-          })}
-          {successful?.details?.map((detail) => (
-            <SettingsRow
-              key={detail.id}
-              label={
-                detail.id === "credits"
-                  ? t("settings.providers.detail.accountCredits")
-                  : detail.label
-              }
-            >
-              <span className="text-sm text-muted-foreground">{detail.value}</span>
-            </SettingsRow>
-          ))}
-          {report.status !== "available" ? (
-            <SettingsRow
-              label={report.error ?? t(`settings.providers.detail.accountStatus_${report.status}`)}
-              hint={
-                successful
-                  ? t("settings.providers.detail.accountLastGood", {
-                      time: successful.fetchedAt ?? "—",
-                    })
-                  : undefined
-              }
-            />
-          ) : null}
-        </>
-      ) : null}
-    </SettingsCard>
+            ) : null}
+            {successful ? (
+              <SettingsRow label={t("settings.providers.detail.accountTier")}>
+                <span className="text-sm text-muted-foreground">{successful.planLabel ?? "—"}</span>
+              </SettingsRow>
+            ) : null}
+            {successful?.windows.map((window) => {
+              const slot = window.id.split(":").at(-1);
+              const labelKey = CODEX_WINDOW_KEYS.get(slot ?? "");
+              const scope = window.label.includes(" · ")
+                ? window.label.slice(0, window.label.lastIndexOf(" · ") + 3)
+                : "";
+              const label =
+                report.providerId === "codex" && labelKey
+                  ? scope + t(`settings.providers.detail.${labelKey}`)
+                  : window.label;
+              return (
+                <SettingsRow key={window.id} label={label} hint={window.resetsAt ?? undefined}>
+                  <span className="text-sm text-muted-foreground">
+                    {window.usedPct == null ? "—" : `${Math.round(window.usedPct)}%`}
+                  </span>
+                </SettingsRow>
+              );
+            })}
+            {successful?.details?.map((detail) => (
+              <SettingsRow
+                key={detail.id}
+                label={
+                  detail.id === "credits"
+                    ? t("settings.providers.detail.accountCredits")
+                    : detail.label
+                }
+              >
+                <span className="text-sm text-muted-foreground">{detail.value}</span>
+              </SettingsRow>
+            ))}
+            {report.status !== "available" ? (
+              <SettingsRow
+                label={
+                  report.error ?? t(`settings.providers.detail.accountStatus_${report.status}`)
+                }
+                hint={
+                  successful
+                    ? t("settings.providers.detail.accountLastGood", {
+                        time: successful.fetchedAt ?? "—",
+                      })
+                    : undefined
+                }
+              />
+            ) : null}
+          </>
+        ) : null}
+      </SettingsCard>
+    </div>
   );
 }

@@ -81,7 +81,7 @@ test("Codex settings keep native account observations separate and show last-goo
         return result.providers.find((report) => report.agentId === first.id)?.status;
       })
       .toBe("unavailable");
-    await page.getByRole("button", { name: "Refresh account usage", exact: true }).click();
+    await page.getByRole("button", { name: "Refresh usage", exact: true }).click();
     await expect(firstCard).toContainText("Last successful observation:");
     await expect(firstCard).toContainText("37%");
     await expect(secondCard).not.toContainText("Last successful observation:");
@@ -93,9 +93,9 @@ test("Codex settings keep native account observations separate and show last-goo
         return result.providers.find((report) => report.agentId === first.id)?.lastSuccessful;
       })
       .toBeUndefined();
-    await page.getByRole("button", { name: "Refresh account usage", exact: true }).click();
+    await page.getByRole("button", { name: "Refresh usage", exact: true }).click();
     await expect(firstCard).not.toContainText("37%");
-    await expect(firstCard).toContainText("Unavailable");
+    await expect(firstCard).toContainText("No quota reported by the native provider.");
     await expect(secondCard).toContainText("70%");
   } finally {
     await connection.close();

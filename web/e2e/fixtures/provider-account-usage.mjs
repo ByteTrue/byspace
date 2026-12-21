@@ -24,7 +24,40 @@ const ompReport = {
   ],
 };
 
-if (provider === "omp") {
+if (process.argv.includes("--version")) {
+  process.stdout.write(`${provider} fixture 1.0\n`);
+  process.exit(0);
+}
+
+if (provider === "antigravity" && process.argv.includes("-p")) {
+  if (!process.argv.includes("/usage") || !process.argv.includes("--output-format")) {
+    process.exit(9);
+  }
+  process.stdout.write(
+    JSON.stringify({
+      status: "SUCCESS",
+      command: {
+        name: "usage",
+        data: {
+          groups: [
+            {
+              name: "Claude models",
+              buckets: [
+                {
+                  id: "weekly",
+                  name: "Weekly Remaining",
+                  window: "weekly",
+                  remaining_fraction: 0.6,
+                  reset_time: "2030-01-06T00:00:00Z",
+                },
+              ],
+            },
+          ],
+        },
+      },
+    }),
+  );
+} else if (provider === "omp") {
   if (shouldFail()) {
     process.stderr.write("Fixture OMP usage refresh failed; check the configured helper.\n");
     process.exit(1);
@@ -46,7 +79,19 @@ if (provider === "omp") {
         continue;
       }
       if (request.method === "initialize") {
-        process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} })}\n`);
+        const result =
+          provider === "antigravity"
+            ? {
+                protocolVersion: 1,
+                agentCapabilities: {},
+                agentInfo: { name: "usage-fixture", version: "1.0" },
+              }
+            : {};
+        process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id: request.id, result })}\n`);
+      } else if (request.method === "session/new") {
+        process.stdout.write(
+          `${JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId: "quota-fixture" } })}\n`,
+        );
       } else if (request.method === "usage/read") {
         const response = shouldFail()
           ? {
