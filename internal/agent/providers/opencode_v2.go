@@ -38,6 +38,9 @@ func newOpenCodeV2Session(cfg LaunchConfig, baseURL, password string) (*OpenCode
 		if err := s.configureV2(context.Background()); err != nil {
 			return nil, err
 		}
+		if err := s.initializeControls(context.Background(), cfg); err != nil {
+			return nil, err
+		}
 		s.startEventStream()
 		return s, nil
 	}
@@ -70,6 +73,9 @@ func newOpenCodeV2Session(cfg LaunchConfig, baseURL, password string) (*OpenCode
 	}
 	s.sessionID = id
 	if err := s.configureV2(context.Background()); err != nil {
+		return nil, err
+	}
+	if err := s.initializeControls(context.Background(), cfg); err != nil {
 		return nil, err
 	}
 	s.startEventStream()

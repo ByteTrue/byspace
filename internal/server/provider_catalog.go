@@ -149,7 +149,7 @@ func (s *Server) probeOpenCodeCatalog(ctx context.Context, cwd string) providers
 }
 
 func (s *Server) probeOpenCodeCatalogFor(ctx context.Context, providerID string, config map[string]any, cwd string) providers.ProviderCatalog {
-	_, command, argv := providers.ResolveProviderLaunch(providers.LaunchConfig{Provider: providerID, ProviderConfig: config})
+	_, command, argv := providers.ProviderCommandForLaunch(providers.LaunchConfig{Provider: providerID, ProviderConfig: config})
 	return providers.ProbeOpenCodeCatalog(ctx, s.homeDir, command, argv[min(1, len(argv)):], cwd, s.agentEnv(store.AgentRecord{Provider: providerID}))
 }
 

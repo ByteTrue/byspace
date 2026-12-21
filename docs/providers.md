@@ -53,7 +53,7 @@ This table is the inventory. When adding a provider, fill a row; when adding a s
 | Pi       | `--model`                         | — (no mode list)                              | `--thinking`                | generated extension                                                                          | refused                     | —                          |
 | OMP      | native `set_model`                | launch approval flags                         | native `set_thinking_level` | `--append-system-prompt`                                                                     | refused                     | native `set_fast_mode`     |
 | Muse     | MSP `session/setModel`            | MSP approval mode                             | `reasoningEffort`           | turn input                                                                                   | refused                     | none                       |
-| OpenCode | message `model`                   | message `agent`                               | message `variant`           | not sent                                                                                     | message `format`            | —                          |
+| OpenCode | v1 message / v2 session model     | v1 message / v2 session agent                  | model-specific variant      | not sent                                                                                     | message `format`            | —                          |
 | ACP      | `session/set_config_option` model | `session/set_config_option` mode              | `thought_level`             | not sent                                                                                     | refused                     | —                          |
 
 Usage: every provider reports token accounting, which feeds the composer's context ring. Claude's
@@ -74,8 +74,9 @@ agent cannot rename itself through `env`.
 "refused" means the daemon fails the request instead of running the turn without it: a caller that
 asked for a JSON object and got prose would parse garbage.
 
-A mode is a launch flag on the Claude CLI, so Claude cannot change mode mid-session; Codex, OpenCode
-and ACP apply it on the next turn. Claude and Pi can switch models and supported thinking levels
+A mode is a launch flag on the Claude CLI, so Claude cannot change mode mid-session; Codex and
+OpenCode v1 apply it on the next turn. OpenCode v2 switches the native session's agent and model before
+acknowledging a change. Claude and Pi can switch models and supported thinking levels
 through their control channels. Wait for the provider to accept the change before saving it: a Claude
 gateway can reject a model during validation. Codex carries `plan_mode` and the system prompt the same way, in
 `collaborationMode.settings.developer_instructions`.
@@ -101,9 +102,11 @@ How each adapter consumes the options:
   (merged with the provider entry's `disallowedTools`, duplicates dropped). `settings` and `sandbox`
   are nested objects the Claude CLI consumes itself, so they merge into `--settings` rather than being
   mapped field by field. See the [Claude settings reference](https://code.claude.com/docs/en/settings).
-- **OpenCode:** `providerOptions` is not forwarded. OpenCode permissions are application policy set in
-  OpenCode's own config (`opencode.json`), not a per-session parameter the HTTP API accepts, so configure
-  them there. See the [OpenCode permissions reference](https://opencode.ai/docs/permissions/).
+- **OpenCode:** configure permission rules in OpenCode's own config (`opencode.json`), not
+  `providerOptions.permission`. The adapter rejects that unsupported option rather than dropping a
+  requested restriction. `providerOptions.auto_accept` controls one-time replies to permission requests;
+  it does not replace the server's rules. See the
+  [OpenCode permissions reference](https://opencode.ai/docs/permissions/).
 
 ## Provider-specific notes
 
@@ -198,11 +201,23 @@ notifications; the extension's `notifyType` maps to the timeline level and an un
 
 ### OpenCode
 
-OpenCode has no reliable static catalog. The daemon asks `opencode models` in the workspace and offers
-what OpenCode reports, because its provider list depends on the user's own config and credentials; the
-spec list is only a fallback when the command is unavailable. The command prints ids only, so labels come
-from the id and thinking variants are not offered; use OpenCode's server model listing when those become
-required.
+OpenCode has no reliable static catalog. Discovery uses the configured server's model and agent
+catalogs for both v1 and v2; only connected providers (and configured v1 API providers) contribute
+models. If a locally managed server's discovery fails, `opencode models` is an explicitly degraded
+ID-only listing: it cannot supply native labels, variants or modes. An external server selected by
+`OPENCODE_SERVER_URL` or a URL command never falls back to a local CLI: its models may belong to a
+different installation or account. No hardcoded model or mode fills that gap.
+
+Variants belong to one model. Selecting Default omits the native variant, and changing models retains
+an effort only when the target advertises it. An unavailable explicit variant fails instead of being
+silently replaced. V2 runtime reads reconcile with the native session, including after reconnect.
+
+Auto-accept is separate from agent selection. The session adapter's explicit `auto_accept` option
+answers pending tool permissions once; it never writes a broader permission ruleset, answers questions,
+or maps legacy full-access modes to an approval policy. A failed live enable restores the previous
+toggle, but approvals already accepted by OpenCode cannot be undone. The daemon needs a fallible
+options path before exposing this live toggle; the fire-and-forget feature setter cannot acknowledge
+native rejection.
 
 OpenCode keeps the process environment outside the session boundary. The Go daemon starts or reuses one
 `opencode serve` and drives it over HTTP (`internal/agent/providers/opencodepool.go`); session
