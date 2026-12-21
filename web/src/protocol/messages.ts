@@ -2577,6 +2577,12 @@ export const ProjectGithubCloneRequestSchema = z.object({
   requestId: z.string(),
 });
 
+export const WorkspaceArchiveUndoRequestSchema = z.object({
+  type: z.literal("workspace.archive.undo.request"),
+  workspaceId: z.string(),
+  requestId: z.string(),
+});
+
 export const ArchiveWorkspaceRequestSchema = z.object({
   type: z.literal("archive_workspace_request"),
   force: z.boolean().optional(),
@@ -3255,6 +3261,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   WorkspaceGithubSearchRepositoriesRequestSchema,
   ProjectGithubCloneRequestSchema,
   ArchiveWorkspaceRequestSchema,
+  WorkspaceArchiveUndoRequestSchema,
   WorkspaceCreateRequestSchema,
   WorkspaceClearAttentionRequestSchema,
   WorkspaceMarkUnreadRequestSchema,
@@ -4083,6 +4090,16 @@ export const WorkspaceScriptStopResponseMessageSchema = z.object({
 
 const DirectoryLeftBehindSchema = z.object({ path: z.string(), reason: z.string() });
 
+export const WorkspaceArchiveUndoResponseMessageSchema = z.object({
+  type: z.literal("workspace.archive.undo.response"),
+  payload: z.object({
+    workspaceId: z.string(),
+    requestId: z.string(),
+    accepted: z.boolean(),
+    error: z.string().nullable(),
+  }),
+});
+
 export const ArchiveWorkspaceResponseMessageSchema = z.object({
   type: z.literal("archive_workspace_response"),
   payload: z.object({
@@ -4091,6 +4108,7 @@ export const ArchiveWorkspaceResponseMessageSchema = z.object({
     archivedAt: z.string().nullable(),
     error: z.string().nullable(),
     requiresConfirmation: z.boolean(),
+    canceled: z.boolean().optional(),
     directoryLeftBehind: DirectoryLeftBehindSchema.nullable(),
   }),
 });
@@ -6104,6 +6122,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   WorkspaceScriptStartResponseMessageSchema,
   WorkspaceScriptStopResponseMessageSchema,
   ArchiveWorkspaceResponseMessageSchema,
+  WorkspaceArchiveUndoResponseMessageSchema,
   FetchAgentResponseMessageSchema,
   FetchAgentTimelineResponseMessageSchema,
   AgentTimelineReplacementMessageSchema,

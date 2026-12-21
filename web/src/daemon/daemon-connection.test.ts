@@ -1083,6 +1083,45 @@ test("defaults session RPC waiters to sixty seconds", async () => {
   await expect(responsePromise).rejects.toThrow("Timeout waiting for message (60000ms)");
 });
 
+test("correlates workspace Undo without letting a stale response settle it", async () => {
+  const mock = createMockTransport();
+  const connection = new DaemonConnection({
+    url: "ws://test",
+    connectionId: "undo-test",
+    logger: createMockLogger(),
+    reconnect: { enabled: false },
+    transportFactory: () => mock.transport,
+  });
+  connections.push(connection);
+  const connected = connection.connect();
+  mock.triggerOpen();
+  await connected;
+  const undo = connection.undoWorkspaceArchive("workspace-1", "undo-1");
+  expect(parseSentFrame(mock.sent[0])).toEqual({
+    type: "workspace.archive.undo.request",
+    workspaceId: "workspace-1",
+    requestId: "undo-1",
+  });
+  mock.triggerMessage(
+    wrapSessionMessage({
+      type: "workspace.archive.undo.response",
+      payload: { workspaceId: "workspace-1", requestId: "stale", accepted: false, error: "stale" },
+    }),
+  );
+  mock.triggerMessage(
+    wrapSessionMessage({
+      type: "workspace.archive.undo.response",
+      payload: { workspaceId: "workspace-1", requestId: "undo-1", accepted: true, error: null },
+    }),
+  );
+  await expect(undo).resolves.toEqual({
+    workspaceId: "workspace-1",
+    requestId: "undo-1",
+    accepted: true,
+    error: null,
+  });
+});
+
 test("waits five minutes for an archive, which outlives the default session RPC timeout", async () => {
   useHeartbeatClock();
   const logger = createMockLogger();

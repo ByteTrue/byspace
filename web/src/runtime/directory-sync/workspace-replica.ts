@@ -10,6 +10,8 @@ import {
 import { useWorkspaceSetupStore } from "@/stores/workspace-setup-store";
 import {
   clearWorkspaceArchivePending,
+  confirmWorkspaceArchiveUndo,
+  isWorkspaceArchiveUndoPending,
   shouldSuppressWorkspaceForLocalArchive,
 } from "@/contexts/session-workspace-upserts";
 import { resolveWorkspaceMapKeyByIdentity } from "@/utils/workspace-identity";
@@ -41,6 +43,9 @@ export class WorkspaceDirectoryReplica {
     if (delta.kind === "script_status") return this.applyScriptStatus(delta.update);
     if ("projectId" in delta || "project" in delta) return this.applyProjectDelta(delta);
     if (delta.kind === "remove") return this.removeWorkspace(delta);
+    if (!delta.workspace.archivingAt) {
+      confirmWorkspaceArchiveUndo({ serverId: this.serverId, workspaceId: delta.workspace.id });
+    }
     return this.upsertWorkspace(normalizeWorkspaceDescriptor(delta.workspace));
   }
 
@@ -96,6 +101,11 @@ export class WorkspaceDirectoryReplica {
     const workspaces = new Map<string, WorkspaceDescriptor>();
     for (const [workspaceId, workspace] of snapshot.workspaces) {
       if (!shouldSuppressWorkspaceForLocalArchive({ serverId: this.serverId, workspace })) {
+        workspaces.set(workspaceId, workspace);
+      }
+    }
+    for (const [workspaceId, workspace] of this.workspaces) {
+      if (isWorkspaceArchiveUndoPending({ serverId: this.serverId, workspaceId })) {
         workspaces.set(workspaceId, workspace);
       }
     }
@@ -164,6 +174,8 @@ export class WorkspaceDirectoryReplica {
       kind: "remove";
     },
   ): DirectoryReplicaMutation[] {
+    if (isWorkspaceArchiveUndoPending({ serverId: this.serverId, workspaceId: delta.id }))
+      return [];
     this.deleteWorkspace(delta.id);
     const mutations: DirectoryReplicaMutation[] = [
       { kind: "workspace", type: "delete", id: delta.id },
@@ -186,6 +198,11 @@ export class WorkspaceDirectoryReplica {
   }
 
   private upsertWorkspace(workspace: WorkspaceDescriptor): DirectoryReplicaMutation[] {
+    const undoPending = isWorkspaceArchiveUndoPending({
+      serverId: this.serverId,
+      workspaceId: workspace.id,
+    });
+    if (undoPending && workspace.archivingAt) return [];
     if (shouldSuppressWorkspaceForLocalArchive({ serverId: this.serverId, workspace })) {
       if (!this.workspaces.has(workspace.id)) return [];
       this.deleteWorkspace(workspace.id);
