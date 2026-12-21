@@ -32,7 +32,7 @@
     "build:daemon-web-ui": "node scripts/build-daemon-web-ui.mjs",
     "generate:validators": "node scripts/generate-validation-aot.mjs",
     "cli": "node ./scripts/dev-cli.mjs",
-    "dev": "node ./scripts/dev-web.mjs",
+    "dev": "node ./scripts/dev-full.mjs",
     "dev:app": "node ./scripts/dev-web.mjs",
     "dev:daemon": "node ./scripts/dev-daemon.mjs",
     "format": "oxfmt .",

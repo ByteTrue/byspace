@@ -26,7 +26,7 @@ import (
 
 func expandUserPath(raw string) string {
 	trimmed := strings.TrimSpace(raw)
-	if trimmed == "~" || strings.HasPrefix(trimmed, "~/") {
+	if trimmed == "~" || strings.HasPrefix(filepath.ToSlash(trimmed), "~/") {
 		if h, err := os.UserHomeDir(); err == nil {
 			if trimmed == "~" {
 				return h
@@ -402,9 +402,38 @@ func (s *Server) handleOpenProject(ctx context.Context, sink frameSink, raw json
 	})
 }
 
+// Browsing must not lose siblings to fuzzy ranking, ignore rules or a suggestion limit.
+func (s *Server) handleProjectDirectoryList(ctx context.Context, sink frameSink, raw json.RawMessage) {
+	var req struct {
+		RequestID string `json:"requestId"`
+		Path      string `json:"path"`
+	}
+	_ = json.Unmarshal(raw, &req)
+	path := expandUserPath(req.Path)
+	names := []string{}
+	var problem *string
+	entries, err := os.ReadDir(path)
+	if err != nil {
+		message := err.Error()
+		problem = &message
+	}
+	for _, entry := range entries {
+		if entry.IsDir() {
+			names = append(names, entry.Name())
+		} else if entry.Type()&(os.ModeSymlink|os.ModeIrregular) != 0 {
+			if info, err := os.Stat(filepath.Join(path, entry.Name())); err == nil && info.IsDir() {
+				names = append(names, entry.Name())
+			}
+		}
+	}
+	_ = sendSessionMsg(ctx, sink, "project.directory.list.response", map[string]any{
+		"requestId": req.RequestID, "path": path, "directories": names, "error": problem,
+	})
+}
+
 // handleDirectorySuggestions ports DirectorySuggestionsRequest handling from
 // archive/packages/server/src/server/session.ts:4260. Everything that decides *what* to show
-// lives in internal/dirstream, which is a translation of utils/directory-suggestions.ts.
+// lives in internal/workspace/dirstream, a translation of utils/directory-suggestions.ts.
 func (s *Server) handleDirectorySuggestions(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var req struct {
 		RequestID    string `json:"requestId"`

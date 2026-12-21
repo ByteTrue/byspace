@@ -825,7 +825,7 @@ func (s *Server) restorePersistedTerminals() {
 			Name:        record.Name,
 			Cwd:         record.Cwd,
 			WorkspaceID: record.WorkspaceID,
-			Command:     record.Command,
+			Command:     s.resolveTerminalCommand(record.Command),
 			Args:        record.Args,
 			OnActivityChange: func(_state, _attentionReason string) {
 				s.broadcastTerminalsChanged(record.Cwd, record.WorkspaceID)

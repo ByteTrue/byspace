@@ -34,6 +34,23 @@ func IsSystemInjectedEnvelope(text string) bool {
 	return systemEnvelopePattern.MatchString(text)
 }
 
+func StripSystemInjectedEnvelopeSuffix(text string) (string, bool) {
+	if IsSystemInjectedEnvelope(text) {
+		return "", true
+	}
+	loc := systemEnvelopeSuffixPattern.FindStringIndex(text)
+	if loc == nil {
+		return text, false
+	}
+	visible := text[:loc[0]]
+	if IsSystemInjectedEnvelope(visible) {
+		return "", true
+	}
+	return visible, true
+}
+
+var systemEnvelopeSuffixPattern = regexp.MustCompile(`(?s)\n\n<byspace-system>\n\[BySpace archived Chief checkpoint context\..*\n</byspace-system>$`)
+
 // Review prompts and their draft answers stay in native history. The daemon
 // publishes the accepted answer separately after checking for newer input.
 const ReviewEnvelopePrefix = SystemEnvelopeOpen + "\n[Internal review]\n"

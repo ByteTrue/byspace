@@ -16,6 +16,101 @@ const WIN32_LEFT_ALT_PRESSED = 0x0002;
 const WIN32_LEFT_CTRL_PRESSED = 0x0008;
 const WIN32_SHIFT_PRESSED = 0x0010;
 
+const WIN32_LETTER_SCANCODES: Readonly<Record<string, number>> = {
+  A: 30,
+  B: 48,
+  C: 46,
+  D: 32,
+  E: 18,
+  F: 33,
+  G: 34,
+  H: 35,
+  I: 23,
+  J: 36,
+  K: 37,
+  L: 38,
+  M: 50,
+  N: 49,
+  O: 24,
+  P: 25,
+  Q: 16,
+  R: 19,
+  S: 31,
+  T: 20,
+  U: 22,
+  V: 47,
+  W: 17,
+  X: 45,
+  Y: 21,
+  Z: 44,
+};
+
+const WIN32_DIGIT_SCANCODES: Readonly<Record<string, number>> = {
+  "0": 11,
+  "1": 2,
+  "2": 3,
+  "3": 4,
+  "4": 5,
+  "5": 6,
+  "6": 7,
+  "7": 8,
+  "8": 9,
+  "9": 10,
+};
+
+const WIN32_PUNCT_KEYS: Readonly<Record<string, { vk: number; sc: number }>> = {
+  " ": { vk: 32, sc: 57 },
+  "-": { vk: 189, sc: 12 },
+  "=": { vk: 187, sc: 13 },
+  "[": { vk: 219, sc: 26 },
+  "]": { vk: 221, sc: 27 },
+  "\\": { vk: 220, sc: 43 },
+  ";": { vk: 186, sc: 39 },
+  "'": { vk: 222, sc: 40 },
+  "`": { vk: 192, sc: 41 },
+  ",": { vk: 188, sc: 51 },
+  ".": { vk: 190, sc: 52 },
+  "/": { vk: 191, sc: 53 },
+};
+
+function encodeWin32KeyPressAndRelease(
+  virtualKey: number,
+  scanCode: number,
+  unicodeChar: number,
+  controlKeyState: number,
+): string {
+  return `\x1b[${virtualKey};${scanCode};${unicodeChar};1;${controlKeyState};1_\x1b[${virtualKey};${scanCode};${unicodeChar};0;${controlKeyState};1_`;
+}
+
+function encodeWin32PrintableKeyInput(input: TerminalKeyInput): string {
+  const char = input.shift ? input.key.toUpperCase() : input.key;
+  const upper = char.toUpperCase();
+  let virtualKey = 0;
+  let scanCode = 0;
+  if (upper.length === 1 && upper >= "A" && upper <= "Z") {
+    virtualKey = upper.charCodeAt(0);
+    scanCode = WIN32_LETTER_SCANCODES[upper] ?? 0;
+  } else if (char.length === 1 && char >= "0" && char <= "9") {
+    virtualKey = char.charCodeAt(0);
+    scanCode = WIN32_DIGIT_SCANCODES[char] ?? 0;
+  } else {
+    const punct = WIN32_PUNCT_KEYS[char];
+    if (punct) {
+      virtualKey = punct.vk;
+      scanCode = punct.sc;
+    }
+  }
+  const unicodeChar = input.ctrl
+    ? encodeCtrlChar(char, { ...input, alt: false }).charCodeAt(0)
+    : (char.codePointAt(0) ?? 0);
+  return encodeWin32KeyPressAndRelease(
+    virtualKey,
+    scanCode,
+    unicodeChar,
+    win32ControlKeyState(input),
+  );
+}
+
 function modifierParam(input: TerminalKeyInput): number {
   let value = 1;
   if (input.shift) value += 1;
@@ -207,6 +302,33 @@ function encodeNavigationKey(
   }
 }
 
+function encodeEscapeKey(
+  input: TerminalKeyInput,
+  options: TerminalKeyInputEncodingOptions,
+): string {
+  // OpenConsole stops flushing bare ESC (and ESC+char) once any win32-input-mode
+  // sequence has been seen on the pipe, so Escape must use Win32 records too.
+  if (options.inputMode?.win32InputMode) {
+    return encodeWin32KeyPressAndRelease(27, 1, 27, win32ControlKeyState(input));
+  }
+  if ((options.inputMode?.kittyKeyboardFlags ?? 0) > 0) {
+    const mod = modifierParam(input);
+    return mod === 1 ? "\x1b[27u" : `\x1b[27;${mod}u`;
+  }
+  return "\x1b";
+}
+
+function encodeEnterKey(input: TerminalKeyInput, options: TerminalKeyInputEncodingOptions): string {
+  const mod = modifierParam(input);
+  if (mod > 1 && shouldUseWin32InputMode(input, options)) {
+    return encodeWin32EnterKeyInput(input);
+  }
+  if (mod > 1 && shouldUseKittyKeyboardMode(input, options)) {
+    return `\x1b[13;${mod}u`;
+  }
+  return "\r";
+}
+
 export function encodeTerminalKeyInput(
   input: TerminalKeyInput,
   options: TerminalKeyInputEncodingOptions = {},
@@ -217,20 +339,15 @@ export function encodeTerminalKeyInput(
   }
 
   if (key.length === 1) {
+    if (input.alt && options.inputMode?.win32InputMode) {
+      return encodeWin32PrintableKeyInput(input);
+    }
     return encodePrintableKey(input);
   }
 
   switch (key) {
-    case "Enter": {
-      const mod = modifierParam(input);
-      if (mod > 1 && shouldUseWin32InputMode(input, options)) {
-        return encodeWin32EnterKeyInput(input);
-      }
-      if (mod > 1 && shouldUseKittyKeyboardMode(input, options)) {
-        return `\x1b[13;${mod}u`;
-      }
-      return "\r";
-    }
+    case "Enter":
+      return encodeEnterKey(input, options);
     case "Tab":
       if (input.shift && !input.ctrl && !input.alt && !input.meta) {
         return "\x1b[Z";
@@ -239,7 +356,7 @@ export function encodeTerminalKeyInput(
     case "Backspace":
       return applyAltLikePrefix("\x7f", input);
     case "Escape":
-      return "\x1b";
+      return encodeEscapeKey(input, options);
     default:
       break;
   }
