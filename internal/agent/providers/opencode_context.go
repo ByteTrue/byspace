@@ -2,9 +2,14 @@ package providers
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"net/url"
 	"os"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -15,14 +20,17 @@ import (
 // variables and non-secret identity cross this boundary; credentials stay out of
 // both native session state and descendants. This is attribution, not authority.
 type openCodeSessionContext struct {
-	mu        sync.Mutex
-	keys      map[string]bool
-	variables map[string]string
-	transport *OpenCodeSession
-	refresh   chan struct{}
-	sessions  map[string]bool
-	released  bool
+	mu          sync.Mutex
+	keys        map[string]bool
+	variables   map[string]string
+	transport   *OpenCodeSession
+	unsupported *OpenCodeSession
+	refresh     chan struct{}
+	sessions    map[string]bool
+	released    bool
 }
+
+var errOpenCodeContextInventoryUnsupported = errors.New("OpenCode child context inventory is unsupported")
 
 var openCodeContexts = struct {
 	sync.Mutex
@@ -31,25 +39,50 @@ var openCodeContexts = struct {
 
 func newOpenCodeSessionContext(cfg LaunchConfig) *openCodeSessionContext {
 	variables := make(map[string]string)
+	spellings := make(map[string]string)
+	agentID := ""
 	for _, entry := range cfg.Env {
 		key, value, ok := strings.Cut(entry, "=")
-		if !ok {
+		if !ok || !openCodeContextVariable(key) {
 			continue
 		}
-		if openCodeContextVariable(key) {
-			variables[strings.ToUpper(key)] = value
+		canonical := openCodeEnvironmentKey(key)
+		if previous, exists := spellings[canonical]; exists {
+			delete(variables, previous)
+		}
+		spellings[canonical] = key
+		if canonical == "PWD" {
+			value = cfg.Cwd
+		}
+		variables[key] = value
+		if canonical == "BYSPACE_AGENT_ID" {
+			agentID = value
 		}
 	}
-	if variables["BYSPACE_AGENT_ID"] == "" {
+	if agentID == "" {
 		return nil
 	}
+	delete(variables, spellings["BYSPACE_AGENT_CWD"])
 	variables["BYSPACE_AGENT_CWD"] = cfg.Cwd
 	return &openCodeSessionContext{variables: variables, sessions: make(map[string]bool), keys: make(map[string]bool), refresh: make(chan struct{}, 1)}
 }
 
+func openCodeEnvironmentKey(key string) string {
+	if runtime.GOOS == "windows" {
+		return strings.ToUpper(key)
+	}
+	return key
+}
+
 func openCodeContextVariable(key string) bool {
-	switch strings.ToUpper(key) {
-	case "PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "COMSPEC", "HOME", "USERPROFILE", "TMP", "TEMP", "TMPDIR", "LANG", "LC_ALL", "TERM", "BYSPACE_HOME", "BYSPACE_HOST", "BYSPACE_AGENT_ID", "BYSPACE_AGENT_CWD":
+	// Explicit names only: accepting arbitrary *_HOME, LC_* or provider-prefixed
+	// variables could copy credentials into native session state.
+	switch openCodeEnvironmentKey(key) {
+	case "PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "COMSPEC", "HOME", "USERPROFILE", "USER", "USERNAME", "LOGNAME", "SHELL", "PWD",
+		"TMP", "TEMP", "TMPDIR", "LANG", "LANGUAGE", "LC_ALL", "LC_COLLATE", "LC_CTYPE", "LC_MESSAGES", "LC_MONETARY", "LC_NUMERIC", "LC_TIME", "TERM", "COLORTERM",
+		"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR",
+		"GOPATH", "GOROOT", "GOTOOLDIR", "CARGO_HOME", "RUSTUP_HOME", "JAVA_HOME", "JDK_HOME", "SDKROOT", "DEVELOPER_DIR", "ANDROID_HOME", "ANDROID_SDK_ROOT", "ANDROID_NDK_HOME", "VIRTUAL_ENV", "CONDA_PREFIX", "NVM_DIR", "PNPM_HOME", "BUN_INSTALL",
+		"NO_PROXY", "no_proxy", "BYSPACE_HOME", "BYSPACE_HOST", "BYSPACE_AGENT_ID", "BYSPACE_AGENT_CWD":
 		return true
 	}
 	return false
@@ -59,15 +92,19 @@ func validateExternalOpenCodeEnvironment(env []string) error {
 	baseline := make(map[string]string)
 	for _, entry := range os.Environ() {
 		key, value, _ := strings.Cut(entry, "=")
-		baseline[strings.ToUpper(key)] = value
+		baseline[openCodeEnvironmentKey(key)] = value
 	}
 	var incompatible []string
-	for key, value := range openCodePoolEnv(env) {
-		switch strings.ToUpper(key) {
-		case "OPENCODE_SERVER_URL", "OPENCODE_SERVER_PASSWORD":
+	for _, entry := range env {
+		key, value, ok := strings.Cut(entry, "=")
+		if !ok {
 			continue
 		}
-		if !openCodeContextVariable(key) && baseline[strings.ToUpper(key)] != value {
+		switch openCodeEnvironmentKey(key) {
+		case "OPENCODE_SERVER_URL", "OPENCODE_SERVER_PASSWORD", "BYSPACE_AGENT_CREDENTIAL", "BYSPACE_SUBAGENT_REPORT_TOKEN", "BYSPACE_SUBAGENT_REPORT_URL":
+			continue
+		}
+		if !openCodeContextVariable(key) && baseline[openCodeEnvironmentKey(key)] != value {
 			incompatible = append(incompatible, key)
 		}
 	}
@@ -134,12 +171,22 @@ func (s *OpenCodeSession) putOpenCodeContext(ctx context.Context, scope *openCod
 }
 
 func (s *OpenCodeSession) adoptOpenCodeContext(ctx context.Context, id, parent string) error {
+	if id == "" || parent == "" {
+		return nil
+	}
+	return s.adoptOpenCodeContextFrom(ctx, id, parent, nil)
+}
+
+func (s *OpenCodeSession) adoptOpenCodeContextFrom(ctx context.Context, id, parent string, transport *OpenCodeSession) error {
 	scope := s.sessionContext
-	if scope == nil || id == "" || parent == "" {
+	if scope == nil {
 		return nil
 	}
 	scope.mu.Lock()
 	defer scope.mu.Unlock()
+	if transport != nil && (scope.released || scope.transport != transport) {
+		return context.Canceled
+	}
 	if scope.released || scope.sessions[id] {
 		return nil
 	}
@@ -193,14 +240,19 @@ func (s *OpenCodeSession) maintainOpenCodeContext(ctx context.Context) {
 		case <-s.sessionContext.refresh:
 		}
 		backoff := 100 * time.Millisecond
-		for ctx.Err() == nil {
+		for attempt := 0; attempt < 3 && ctx.Err() == nil; attempt++ {
 			err := s.recoverOpenCodeChildContexts(ctx)
-			if err == nil {
+			if err == nil || err == context.Canceled {
 				break
 			}
 			s.mu.Lock()
-			s.lastError = err.Error()
+			if !s.closed {
+				s.lastError = err.Error()
+			}
 			s.mu.Unlock()
+			if attempt == 2 || errors.Is(err, errOpenCodeContextInventoryUnsupported) {
+				break
+			}
 			select {
 			case <-ctx.Done():
 				return
@@ -217,9 +269,18 @@ func (s *OpenCodeSession) recoverOpenCodeChildContexts(ctx context.Context) erro
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	s.mu.Lock()
-	transport := &OpenCodeSession{baseURL: s.baseURL, httpClient: s.httpClient}
-	s.mu.Unlock()
+	scope := s.sessionContext
+	scope.mu.Lock()
+	transport := scope.transport
+	released := scope.released
+	unsupported := scope.unsupported
+	scope.mu.Unlock()
+	if released || transport == nil {
+		return context.Canceled
+	}
+	if unsupported != nil && unsupported.baseURL == transport.baseURL && unsupported.httpClient == transport.httpClient {
+		return errOpenCodeContextInventoryUnsupported
+	}
 	parents := []string{s.sessionID}
 	seen := map[string]bool{s.sessionID: true}
 	pages := 0
@@ -240,7 +301,14 @@ func (s *OpenCodeSession) recoverOpenCodeChildContexts(ctx context.Context) erro
 				Data   []struct{ ID, ParentID string }
 				Cursor *struct{ Next string }
 			}
-			if err := transport.readV2Session(ctx, "?"+query.Encode(), &page); err != nil {
+			if err := readOpenCodeContextPage(ctx, transport, query, &page); err != nil {
+				if errors.Is(err, errOpenCodeContextInventoryUnsupported) {
+					scope.mu.Lock()
+					if scope.transport == transport {
+						scope.unsupported = transport
+					}
+					scope.mu.Unlock()
+				}
 				return err
 			}
 			if page.Data == nil || page.Cursor == nil {
@@ -256,7 +324,7 @@ func (s *OpenCodeSession) recoverOpenCodeChildContexts(ctx context.Context) erro
 				if len(parents) == 1024 {
 					return fmt.Errorf("OpenCode child context inventory exceeds recovery limit")
 				}
-				if err := s.adoptOpenCodeContext(ctx, child.ID, parent); err != nil {
+				if err := s.adoptOpenCodeContextFrom(ctx, child.ID, parent, transport); err != nil {
 					return err
 				}
 				seen[child.ID] = true
@@ -275,6 +343,26 @@ func (s *OpenCodeSession) recoverOpenCodeChildContexts(ctx context.Context) erro
 	return nil
 }
 
+func readOpenCodeContextPage(ctx context.Context, transport *OpenCodeSession, query url.Values, page any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, transport.baseURL+"/api/session?"+query.Encode(), nil)
+	if err != nil {
+		return err
+	}
+	resp, err := transport.httpClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	switch resp.StatusCode {
+	case http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusNotImplemented:
+		return fmt.Errorf("%w: %s", errOpenCodeContextInventoryUnsupported, resp.Status)
+	case http.StatusOK:
+		return json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(page)
+	default:
+		return fmt.Errorf("OpenCode child context inventory: %s", resp.Status)
+	}
+}
+
 func (s *OpenCodeSession) releaseOpenCodeContext() error {
 	scope := s.sessionContext
 	if scope == nil {
@@ -288,7 +376,8 @@ func (s *OpenCodeSession) releaseOpenCodeContext() error {
 	scope.released = true
 	baseline := make(map[string]string, len(scope.variables))
 	for key, value := range scope.variables {
-		if key != "BYSPACE_AGENT_ID" && key != "BYSPACE_AGENT_CWD" {
+		canonical := openCodeEnvironmentKey(key)
+		if canonical != "BYSPACE_AGENT_ID" && canonical != "BYSPACE_AGENT_CWD" {
 			baseline[key] = value
 		}
 	}

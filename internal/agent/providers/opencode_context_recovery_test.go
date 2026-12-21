@@ -15,6 +15,110 @@ import (
 
 // The page/cursor contract is from pinned Paseo a657c855, v2/children.ts:331.
 // Unknown routes fail instead of teaching the adapter a fictitious native API.
+func TestOpenCodeContextBoundsUnsupportedInventoryRetries(t *testing.T) {
+	reads := make(chan struct{}, 16)
+	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/event" {
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+			return
+		}
+		if r.URL.Path == "/api/session" && r.URL.Query().Get("limit") == "100" {
+			reads <- struct{}{}
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte(`{"data":[]}`))
+	}))
+	defer peer.Close()
+	cfg := LaunchConfig{Cwd: t.TempDir(), SessionHandle: "root", Env: []string{"BYSPACE_AGENT_ID=owner"}}
+	session, err := newOpenCodeV2SessionWithContext(cfg, peer.URL, "", false, newOpenCodeSessionContext(cfg))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	select {
+	case <-reads:
+	case <-time.After(3 * time.Second):
+		t.Fatal("recovery did not probe child inventory")
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for !strings.Contains(session.LastError(), "404") {
+		if time.Now().After(deadline) {
+			t.Fatal("unsupported inventory did not settle")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if err := session.bindOpenCodeContext(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	session.requestOpenCodeContextRecovery()
+	select {
+	case <-reads:
+		t.Fatal("permanently unsupported child inventory retried on the same helper")
+	case <-time.After(600 * time.Millisecond):
+	}
+	session.mu.Lock()
+	session.httpClient = &http.Client{Transport: peer.Client().Transport}
+	session.mu.Unlock()
+	if err := session.bindOpenCodeContext(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	session.requestOpenCodeContextRecovery()
+	select {
+	case <-reads:
+	case <-time.After(3 * time.Second):
+		t.Fatal("replacement helper inherited the old helper's unsupported inventory state")
+	}
+}
+
+func TestOpenCodeContextDoesNotAdoptInventoryFromReplacedOwner(t *testing.T) {
+	entered, release := make(chan struct{}), make(chan struct{})
+	old := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/session" && r.URL.Query().Get("parentID") == "root" {
+			close(entered)
+			<-release
+			_, _ = w.Write([]byte(`{"data":[{"id":"old-child","parentID":"root"}],"cursor":{"next":null}}`))
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer old.Close()
+	var staleWrites atomic.Int32
+	next := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/session/old-child/environment" {
+			staleWrites.Add(1)
+		}
+		_, _ = w.Write([]byte(`{"data":[],"cursor":{"next":null}}`))
+	}))
+	defer next.Close()
+	cfg := LaunchConfig{Cwd: t.TempDir(), Env: []string{"BYSPACE_AGENT_ID=owner"}}
+	session := &OpenCodeSession{baseURL: old.URL, httpClient: old.Client(), sessionID: "root", sessionContext: newOpenCodeSessionContext(cfg)}
+	defer session.releaseOpenCodeContext()
+	if err := session.bindOpenCodeContext(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	result := make(chan error, 1)
+	go func() { result <- session.recoverOpenCodeChildContexts(context.Background()) }()
+	<-entered
+	session.mu.Lock()
+	session.baseURL, session.httpClient = next.URL, next.Client()
+	session.mu.Unlock()
+	if err := session.bindOpenCodeContext(context.Background()); err != nil {
+		close(release)
+		t.Fatal(err)
+	}
+	close(release)
+	select {
+	case <-result:
+	case <-time.After(3 * time.Second):
+		t.Fatal("old inventory did not settle")
+	}
+	if staleWrites.Load() != 0 {
+		t.Fatal("old inventory wrote context into the replacement owner")
+	}
+}
+
 func TestOpenCodeContextRejectsIncompleteAndUnboundedInventory(t *testing.T) {
 	oversized := make([]map[string]string, 101)
 	for i := range oversized {

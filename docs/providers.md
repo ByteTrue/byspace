@@ -228,14 +228,26 @@ session; BySpace does not install a plugin or mutate their global configuration.
 still share helpers. Dedicated helpers are not automatically idle-collected: their shutdown could
 stop native work outside the owning Agent's family.
 
-Owned helpers rebind native session context on reconnect and clear it on close. Recovery walks the
-native paginated parent inventory, including descendants created while disconnected, and retries
-failed adoption within bounded requests. This is CLI attribution, not a permission grant: no Agent
-credential is transferred. An event observer still cannot guarantee context is installed before a
-new descendant's first tool call. External services receive no environment writes: the native API
-replaces the whole shell environment and offers no verified merge operation, so BySpace cannot
-preserve an external service's environment while adding attribution. BySpace does not install a
-plugin or add a local context endpoint to bridge that gap.
+Owned helpers rebind native session context on reconnect and clear identity on close. The snapshot
+preserves supported login/shell directories, locale and temporary-directory variables, and explicit
+SDK/toolchain roots from the resolved launch environment. Omitted keys stay omitted; empty values
+stay empty. Names follow the host OS's case rules, and `PWD` (when present) and `BYSPACE_AGENT_CWD`
+use the daemon-selected directory. Unlike upstream's complete environment snapshot, arbitrary
+variables, proxy URLs, credentials and nested-agent/build flags are deliberately not copied into
+native state. Changes another client makes to an owned session's environment are not merged back.
+
+Recovery walks the native paginated parent inventory, including descendants created while
+disconnected. It allows three bounded attempts per recovery trigger; further attempts wait for a new
+event or connection. A missing or unsupported child-list endpoint is remembered for that helper
+rather than retried on every stream reconnect; replacing the helper permits a new probe. An inventory
+read from an old helper cannot bind children on its replacement.
+This is CLI attribution, not a permission grant: no Agent credential is transferred. An event observer
+still cannot guarantee context is installed before a new descendant's first tool call. External
+services receive no environment writes: the native API replaces the whole shell environment and
+offers no verified merge operation, so BySpace cannot preserve an external service's environment
+while adding attribution. Daemon-supplied operational variables (including local `NO_PROXY` bypasses)
+do not require such writes. BySpace does not install a plugin or add a local context endpoint to
+bridge that gap.
 
 OpenCode owns user message IDs. Do not pass BySpace-generated IDs to OpenCode prompt APIs; let OpenCode
 create `msg*` IDs and record the user timeline item from the `message.updated` event.
