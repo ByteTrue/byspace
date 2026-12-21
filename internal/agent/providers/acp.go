@@ -791,6 +791,10 @@ func (s *ACPSession) handleNotificationOrRequest(method string, rpcID any, msg m
 	updType, _ := upd["sessionUpdate"].(string)
 
 	s.mu.Lock()
+	if s.suppressAntigravityUpdateLocked(updType) {
+		s.mu.Unlock()
+		return
+	}
 	switch updType {
 	case "user_message_chunk":
 		s.activeTextIdx = -1
@@ -1737,7 +1741,7 @@ func (s *ACPSession) finishCancellationLocked(reason string) []map[string]any {
 	}
 	var changedTools []int
 	if isAntigravity(s.provider) {
-		changedTools = s.cancelAntigravityToolsLocked(reason)
+		changedTools = s.cancelAntigravityToolsLocked()
 	} else {
 		changedTools = failRunningToolCalls(s.timeline, reason)
 	}

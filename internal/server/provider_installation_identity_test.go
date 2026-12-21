@@ -59,6 +59,7 @@ func TestInstallationRPCRejectsUnestablishedACPUpdaters(t *testing.T) {
 	for _, id := range []string{"opencode", "claude", "codex", "pi", "omp", "muse"} {
 		for _, externalURL := range []string{"", "http://127.0.0.1:9"} {
 			t.Run(id+"/"+externalURL, func(t *testing.T) {
+				t.Setenv(strings.ToUpper(id)+"_COMMAND", executable)
 				t.Setenv("OPENCODE_SERVER_URL", externalURL)
 				record := filepath.Join(t.TempDir(), "argv.jsonl")
 				t.Setenv("BYSPACE_OMP_INSTALLATION_FIXTURE", "1")
@@ -162,6 +163,7 @@ func TestOMPInstallationRPCUsesCLIPrefixWithoutSessionMode(t *testing.T) {
 	}
 	for _, suffix := range [][]string{{"--mode", "rpc-ui"}, {"--mode", "rpc"}, {"--mode=rpc-ui"}, {"--mode=rpc"}} {
 		t.Run(fmt.Sprint(suffix), func(t *testing.T) {
+			t.Setenv("OMP_COMMAND", executable)
 			srv := newIsolatedTestServer(t, t.TempDir())
 			record := filepath.Join(t.TempDir(), "argv.jsonl")
 			t.Setenv("BYSPACE_OMP_INSTALLATION_FIXTURE", "1")
