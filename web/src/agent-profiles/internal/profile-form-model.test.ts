@@ -363,6 +363,58 @@ describe("openAgentProfileForm", () => {
   });
 
   describe("features", () => {
+    it.each([
+      ["Off", false],
+      ["reset", null],
+      ["On", true],
+    ] as const)(
+      "saves %s from a legacy Ultracode profile separately from its effort",
+      (_label, value) => {
+        const model = openAgentProfileForm({
+          mode: "edit",
+          profile: {
+            id: "legacy-ultracode",
+            name: "Legacy Ultracode",
+            provider: "claude",
+            model: "claude-opus-5-5",
+            thinkingOptionId: "ultracode",
+          },
+          entries: [
+            {
+              ...CLAUDE,
+              models: [
+                {
+                  provider: "claude",
+                  id: "claude-opus-5-5",
+                  label: "Opus 5.5",
+                  defaultThinkingOptionId: "medium",
+                  thinkingOptions: [
+                    { id: "medium", label: "Medium" },
+                    {
+                      id: "xhigh",
+                      label: "Extra high",
+                      metadata: { replacesThinkingOptionId: "ultracode" },
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        });
+        expect(model.getState().submitValue?.thinkingOptionId).toBe("ultracode");
+        model.applyFeatures(model.getState().featureRequestKey ?? "", [
+          { type: "toggle", id: "ultracode", label: "Ultracode", value: false },
+        ]);
+        expect(model.getState().submitValue?.featureValues).toEqual({ ultracode: true });
+        model.setFeatureValue("ultracode", value);
+        model.applyFeatures(model.getState().featureRequestKey ?? "", [
+          { type: "toggle", id: "ultracode", label: "Ultracode", value: false },
+        ]);
+        const saved = model.getState().submitValue;
+        expect(saved?.thinkingOptionId).toBe("xhigh");
+        expect(saved?.featureValues).toEqual(value === null ? undefined : { ultracode: value });
+      },
+    );
     it("asks for features per provider/model/mode/thinking combination", () => {
       const model = openWithCatalog({ mode: "create" });
       selectClaude(model);

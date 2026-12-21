@@ -26,7 +26,7 @@ func main() {
 	sessionID := fmt.Sprintf("draft-profile-%d", os.Getpid())
 	out := json.NewEncoder(os.Stdout)
 	out.Encode(map[string]any{"type": "system", "subtype": "init", "session_id": sessionID,
-		"models": []map[string]string{{"value": "claude-opus-4-6"}, {"value": "claude-haiku-4-5"}}})
+		"models": []map[string]string{{"value": "claude-opus-4-6"}, {"value": "claude-haiku-4-5"}, {"value": "claude-opus-5-5"}}})
 	scanner := bufio.NewScanner(os.Stdin)
 	for scanner.Scan() {
 		var frame map[string]any
@@ -40,6 +40,17 @@ func main() {
 			}})
 		case "user":
 			text := fmt.Sprintf("Fixture %s; fast %t", model, settings["fastMode"] == true)
+			if model == "claude-opus-5-5" {
+				args, err := json.Marshal(os.Args[1:])
+				if err != nil {
+					panic(err)
+				}
+				message, _ := frame["message"].(map[string]any)
+				content, _ := message["content"].([]any)
+				block, _ := content[0].(map[string]any)
+				prompt, _ := block["text"].(string)
+				text = "Native argv " + prompt + " `" + string(args) + "`"
+			}
 			out.Encode(map[string]any{"type": "assistant", "session_id": sessionID, "message": map[string]any{
 				"id": "fixture-reply", "role": "assistant", "model": model,
 				"content": []map[string]string{{"type": "text", "text": text}}, "stop_reason": "end_turn",

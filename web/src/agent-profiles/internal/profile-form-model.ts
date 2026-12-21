@@ -21,6 +21,7 @@ import {
 import {
   filterSelectableModels,
   resolveLegacyAntigravitySelection,
+  resolveLegacyUltracodeThinking,
 } from "@/provider-selection/model-catalog";
 import { formatShortModelLabel } from "./profile-summary";
 
@@ -608,7 +609,10 @@ function applyProviderModelSelection(
   };
 }
 
-function draftValue(state: AgentProfileFormState): AgentProfileValue {
+function draftValue(
+  state: AgentProfileFormState,
+  models: readonly AgentModelDefinition[],
+): AgentProfileValue {
   const name = state.name.trim();
   const notes = state.notes.trim();
   const systemPrompt = state.systemPrompt.trim();
@@ -618,6 +622,11 @@ function draftValue(state: AgentProfileFormState): AgentProfileValue {
     state.availableFeatures,
   );
   const featureValues = resolveOwnedFeatureValues(ownedValues, state.availableFeatures);
+  const thinkingOptionId = resolveLegacyUltracodeThinking({
+    model: resolveEffectiveModel(models, state.modelId),
+    thinkingOptionId: state.thinkingOptionId,
+    features: state.availableFeatures,
+  });
   return {
     name,
     ...(state.icon ? { icon: state.icon } : {}),
@@ -625,7 +634,7 @@ function draftValue(state: AgentProfileFormState): AgentProfileValue {
     provider: state.provider,
     ...(state.modelId ? { model: state.modelId } : {}),
     ...(state.modeId ? { modeId: state.modeId } : {}),
-    ...(state.thinkingOptionId ? { thinkingOptionId: state.thinkingOptionId } : {}),
+    ...(thinkingOptionId ? { thinkingOptionId } : {}),
     tier: state.tier,
     ...(Object.keys(featureValues).length > 0 ? { featureValues } : {}),
     ...(notes ? { notes } : {}),
@@ -816,9 +825,10 @@ export function openAgentProfileForm(snapshot: AgentProfileFormSnapshot): AgentP
       withOptions.provider.length > 0 &&
       !withOptions.isSubmitting;
     const resolved: AgentProfileFormState = { ...withOptions, disclosure, canSubmit };
-    const draft = draftValue(resolved);
+    const draft = draftValue(resolved, models);
     const submitValue = canSubmit ? draft : null;
-    const isDirty = !isProfileValueEqual(draft, draftValue(baseline));
+    const baselineModels = resolveModels(entries, baseline.provider);
+    const isDirty = !isProfileValueEqual(draft, draftValue(baseline, baselineModels));
     return { ...resolved, isDirty, submitValue };
   }
 
