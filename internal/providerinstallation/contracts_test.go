@@ -68,7 +68,7 @@ func TestInspectionInFlightSharingAndDeadline(t *testing.T) {
 	launch, record := fixture(t, "pi", "1.0.0")
 	release := filepath.Join(t.TempDir(), "release")
 	launch.Env = append(launch.Env, "INSTALLATION_VERSION_WAIT="+release)
-	service := providerinstallation.New(providerinstallation.Options{Resolve: func(string) (providerinstallation.Launch, error) { return launch, nil }, Timeout: 2 * time.Second})
+	service := providerinstallation.New(providerinstallation.Options{Resolve: func(string) (providerinstallation.Launch, error) { return launch, nil }, InspectTimeout: 2 * time.Second})
 	defer service.Close()
 	var wg sync.WaitGroup
 	for i := 0; i < 4; i++ {

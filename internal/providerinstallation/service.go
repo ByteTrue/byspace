@@ -22,6 +22,9 @@ import (
 type Launch struct {
 	Kind, Command, Cwd string
 	Args, Env          []string
+	ChecksDisabled     bool
+	External           bool
+	ReleaseChannel     string
 }
 type Inspection struct {
 	Status     string `json:"status"`
@@ -37,13 +40,14 @@ type Check struct {
 	Message  string   `json:"message"`
 }
 type Options struct {
-	HTTPClient                    *http.Client
-	Resolve                       func(string) (Launch, error)
-	ReadRelease                   func(context.Context, Launch) (string, error)
-	Now                           func() time.Time
-	InspectTTL, CheckTTL, Timeout time.Duration
-	OutputLimit                   int
-	OnUpdated                     func(string)
+	HTTPClient                   *http.Client
+	Resolve                      func(string) (Launch, error)
+	ReadRelease                  func(context.Context, Launch) (string, error)
+	Now                          func() time.Time
+	InspectTTL, CheckTTL         time.Duration
+	InspectTimeout, CheckTimeout time.Duration
+	OutputLimit                  int
+	OnUpdated                    func(string)
 }
 type cached[T any] struct {
 	ready   chan struct{}
@@ -73,8 +77,11 @@ func New(options Options) *Service {
 	if options.CheckTTL == 0 {
 		options.CheckTTL = time.Hour
 	}
-	if options.Timeout == 0 {
-		options.Timeout = 25 * time.Second
+	if options.InspectTimeout == 0 {
+		options.InspectTimeout = 20 * time.Second
+	}
+	if options.CheckTimeout == 0 {
+		options.CheckTimeout = 25 * time.Second
 	}
 	if options.OutputLimit == 0 {
 		options.OutputLimit = 64 * 1024
@@ -95,13 +102,28 @@ func (s *Service) resolve(id string) (Launch, string, error) {
 	if err != nil {
 		return launch, "", err
 	}
-	launch.Command = resolveCommand(launch)
-	identity, _ := json.Marshal(launch)
+	launch.External = strings.HasPrefix(launch.Command, "http://") || strings.HasPrefix(launch.Command, "https://")
+	if launch.Kind == "opencode" && strings.TrimSpace(envValue(launch.Env, "OPENCODE_SERVER_URL")) != "" {
+		launch.External = true
+	}
+	if !launch.External {
+		launch.Command = resolveCommand(launch)
+		if target, err := filepath.EvalSymlinks(launch.Command); err == nil {
+			launch.Command = target
+		}
+	}
+	if launch.Kind == "claude" {
+		launch.ReleaseChannel = claudeReleaseChannel(launch)
+	}
 	stamp := "missing"
 	if info, err := os.Stat(launch.Command); err == nil {
 		stamp = fmt.Sprintf("%d:%d", info.Size(), info.ModTime().UnixNano())
 	}
-	return launch, id + ":" + string(identity) + stamp, nil
+	return launch, launchIdentity(id, launch) + ":" + stamp, nil
+}
+func launchIdentity(id string, launch Launch) string {
+	identity, _ := json.Marshal(launch)
+	return id + ":" + string(identity)
 }
 func resolveCommand(launch Launch) string {
 	command := launch.Command
@@ -145,7 +167,7 @@ func envValue(env []string, key string) string {
 	}
 	return ""
 }
-func cachedRead[T any](ctx context.Context, s *Service, cache map[string]*cached[T], key string, refresh bool, ttl func(T) time.Duration, run func(context.Context) T) (T, error) {
+func cachedRead[T any](ctx context.Context, s *Service, cache map[string]*cached[T], key string, refresh bool, timeout time.Duration, ttl func(T) time.Duration, run func(context.Context) T) (T, error) {
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
@@ -168,7 +190,7 @@ func cachedRead[T any](ctx context.Context, s *Service, cache map[string]*cached
 		s.wg.Add(1)
 		go func(entry *cached[T]) {
 			defer s.wg.Done()
-			runCtx, cancel := context.WithTimeout(s.ctx, s.options.Timeout)
+			runCtx, cancel := context.WithTimeout(s.ctx, timeout)
 			defer cancel()
 			value := run(runCtx)
 			s.mu.Lock()
@@ -192,12 +214,16 @@ func (s *Service) Inspect(ctx context.Context, id string, refresh bool) (Inspect
 	if err != nil {
 		return Inspection{}, err
 	}
-	return cachedRead(ctx, s, s.inspections, key, refresh, func(Inspection) time.Duration { return s.options.InspectTTL }, func(ctx context.Context) Inspection { return inspect(ctx, launch) })
+	return s.inspectLaunch(ctx, launch, key, refresh)
+}
+func (s *Service) inspectLaunch(ctx context.Context, launch Launch, key string, refresh bool) (Inspection, error) {
+	return cachedRead(ctx, s, s.inspections, key, refresh, s.options.InspectTimeout, func(Inspection) time.Duration { return s.options.InspectTTL }, func(ctx context.Context) Inspection { return inspect(ctx, launch) })
 }
 func inspect(ctx context.Context, launch Launch) Inspection {
 	policy, ok := policies[launch.Kind]
 	result := Inspection{Status: "unsupported", InstallURL: policy.install, UpdateURL: policy.update, CanUpdate: len(policy.args) > 0}
-	if !ok {
+	if !ok || launch.External {
+		result.CanUpdate = false
 		return result
 	}
 	info, err := os.Stat(launch.Command)
@@ -246,16 +272,16 @@ type boundedOutput struct {
 	text      string
 	limit     int
 	truncated bool
+	sanitizer outputSanitizer
 }
 
 func (b *boundedOutput) Write(p []byte) (int, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.text += string(p)
-	if len(b.text) > b.limit {
-		b.text = b.text[len(b.text)-b.limit:]
-		b.truncated = true
-	}
+	b.text += b.sanitizer.append(p)
+	var truncated bool
+	b.text, truncated = outputTail(b.text, b.limit)
+	b.truncated = b.truncated || truncated
 	return len(p), nil
 }
 func (b *boundedOutput) String() string { b.mu.Lock(); defer b.mu.Unlock(); return b.text }

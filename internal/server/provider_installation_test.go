@@ -49,6 +49,44 @@ func installationRPC(t *testing.T, srv *Server, request map[string]any, permissi
 	payload, _ := message["payload"].(map[string]any)
 	return payload
 }
+func TestProviderInstallationOfflineConfiguration(t *testing.T) {
+	srv := newIsolatedTestServer(t, t.TempDir())
+	if _, err := srv.store.SaveDaemonConfigChecked(map[string]any{"providerUpdateChecks": false, "providers": map[string]any{"codex": map[string]any{"enabled": true, "command": []any{"missing-offline-provider"}}}}); err != nil {
+		t.Fatal(err)
+	}
+	launch, err := srv.installationLaunch("codex")
+	if err != nil || !launch.ChecksDisabled {
+		t.Fatalf("offline launch = %+v, %v", launch, err)
+	}
+	result := installationRPC(t, srv, map[string]any{"type": "provider.installation.check.request", "provider": "codex", "refresh": true}, nil)
+	check, _ := result["check"].(map[string]any)
+	if result["error"] != nil || check["message"] != "Provider update checks are disabled by the host" {
+		t.Fatalf("offline RPC = %#v", result)
+	}
+}
+
+func TestInstallationLaunchPreservesProviderSpecificArgv(t *testing.T) {
+	srv := newIsolatedTestServer(t, t.TempDir())
+	entries := map[string]any{
+		"copilot":   map[string]any{"enabled": true, "command": []any{"controlled-node", "copilot.mjs", "--acp"}},
+		"opencode":  map[string]any{"enabled": true, "command": []any{"controlled-opencode acp"}},
+		"custom-pi": map[string]any{"extends": "pi", "command": []any{"controlled-node", "pi.mjs", "--config", "local.json"}},
+	}
+	if _, err := srv.store.SaveDaemonConfigChecked(map[string]any{"providers": entries}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct{ id, kind, command, args string }{
+		{"copilot", "copilot", "controlled-node", "copilot.mjs"},
+		{"opencode", "opencode", "controlled-opencode", ""},
+		{"custom-pi", "pi", "controlled-node", "pi.mjs|--config|local.json"},
+	} {
+		launch, err := srv.installationLaunch(tt.id)
+		if err != nil || launch.Kind != tt.kind || launch.Command != tt.command || strings.Join(launch.Args, "|") != tt.args {
+			t.Errorf("%s launch kind/command/args = %s %s %q, %v", tt.id, launch.Kind, launch.Command, launch.Args, err)
+		}
+	}
+}
+
 func TestProviderInstallationRPCUsesOnlyConfiguredAuthorizedLaunch(t *testing.T) {
 	srv := newIsolatedTestServer(t, t.TempDir())
 	executable, err := os.Executable()

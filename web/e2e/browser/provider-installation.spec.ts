@@ -1,4 +1,4 @@
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { expect, test } from "../support/fixtures";
 import { getServerId } from "../support/helpers/server-id";
@@ -6,13 +6,15 @@ import { gotoAppShell } from "../support/helpers/app";
 
 const englishState = path.resolve("../.dev/provider-installation-fixture-en");
 const chineseState = path.resolve("../.dev/provider-installation-fixture-zh-CN");
+const inspectionState = path.resolve("../.dev/provider-installation-inspection");
+const disabledState = path.resolve("../.dev/provider-installation-disabled");
 const command = [process.execPath, path.resolve("e2e/fixtures/provider-installation.mjs")];
 test.use({
   e2eDaemonConfig: {
     version: 1,
     agents: {
       providers: {
-        claude: { enabled: false },
+        claude: { enabled: false, command, env: { BYSPACE_INSTALLATION_FIXTURE: disabledState } },
         codex: { enabled: false },
         opencode: { enabled: false },
         pi: { enabled: false },
@@ -21,6 +23,12 @@ test.use({
           extends: "acp",
           command,
           env: { BYSPACE_INSTALLATION_FIXTURE: englishState },
+        },
+        "copilot-inspection": {
+          enabled: true,
+          extends: "copilot",
+          command,
+          env: { BYSPACE_INSTALLATION_FIXTURE: inspectionState },
         },
         "copilot-zh": {
           enabled: true,
@@ -35,6 +43,41 @@ test.use({
 test.afterAll(async () => {
   await rm(englishState, { recursive: true, force: true });
   await rm(chineseState, { recursive: true, force: true });
+  await rm(inspectionState, { recursive: true, force: true });
+  await rm(disabledState, { recursive: true, force: true });
+});
+
+test("disabled installations stay hidden; pending inspection can be refreshed and retried after failure", async ({
+  page,
+}) => {
+  await mkdir(disabledState, { recursive: true });
+  await mkdir(inspectionState, { recursive: true });
+  await writeFile(path.join(inspectionState, "inspect-wait"), "1");
+  await gotoAppShell(page);
+  await page.goto(`/settings/hosts/${getServerId()}/providers/claude`);
+  await expect(page.getByTestId("provider-installation")).toHaveCount(0);
+  await expect(readFile(path.join(disabledState, "calls"), "utf8")).rejects.toThrow();
+  await page.goto(`/settings/hosts/${getServerId()}/providers/copilot-inspection`);
+  await expect
+    .poll(async () =>
+      readFile(path.join(inspectionState, "inspect-started"), "utf8").catch(() => ""),
+    )
+    .toBe("1");
+  const installation = page.getByTestId("provider-installation");
+  const refresh = page.getByTestId("provider-installation-refresh");
+  await refresh.click();
+  await expect(refresh).toBeDisabled();
+  await writeFile(path.join(inspectionState, "inspect-fail"), "1");
+  await writeFile(path.join(inspectionState, "inspect-release"), "1");
+  await expect(installation).toContainText("Unable to check installation");
+  await expect(installation.getByRole("alert")).toBeVisible();
+  await expect(refresh).toBeEnabled();
+  await rm(path.join(inspectionState, "inspect-wait"), { force: true });
+  await rm(path.join(inspectionState, "inspect-fail"), { force: true });
+  await refresh.click();
+  await expect(installation).toContainText("1.0.110");
+  await expect(installation.getByRole("alert")).toHaveCount(0);
+  expect(await readFile(path.join(inspectionState, "calls"), "utf8")).not.toContain("update");
 });
 
 for (const locale of ["en", "zh-CN"]) {

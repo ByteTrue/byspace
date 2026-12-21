@@ -50,7 +50,14 @@ func TestInstallationProcess(t *testing.T) {
 		if os.Getenv("INSTALLATION_RECORD_HOME") == "1" {
 			fmt.Printf("CODEX_HOME=%s\n", os.Getenv("CODEX_HOME"))
 		}
-		fmt.Print(strings.Repeat("progress\n", 100))
+		if os.Getenv("INSTALLATION_CONTROL_OUTPUT") == "1" {
+			for _, chunk := range []string{"xxxxxxxxxx\x1b[", "31m红色\x1b", "]0;hidden-title", "\a\x1b[0m\x00\n"} {
+				fmt.Print(chunk)
+				time.Sleep(10 * time.Millisecond)
+			}
+		} else {
+			fmt.Print(strings.Repeat("progress\n", 100))
+		}
 		for os.Getenv("INSTALLATION_WAIT") != "" {
 			if _, err := os.Stat(os.Getenv("INSTALLATION_WAIT")); err == nil {
 				break

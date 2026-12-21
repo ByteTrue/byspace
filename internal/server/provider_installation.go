@@ -48,7 +48,7 @@ func (s *Server) installationLaunch(id string) (providerinstallation.Launch, err
 		command = strings.TrimSuffix(command, " acp")
 	}
 	env := execres.AppendStandardDirs(s.agentEnv(store.AgentRecord{Provider: id}))
-	return providerinstallation.Launch{Kind: kind, Command: command, Args: args, Env: env, Cwd: s.homeDir}, nil
+	return providerinstallation.Launch{Kind: kind, Command: command, Args: args, Env: env, Cwd: s.homeDir, ChecksDisabled: config["providerUpdateChecks"] == false}, nil
 }
 
 func (s *Server) handleProviderInstallation(ctx context.Context, sink frameSink, raw json.RawMessage) {

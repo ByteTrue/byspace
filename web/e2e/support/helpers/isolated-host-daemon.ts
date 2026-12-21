@@ -48,7 +48,6 @@ export async function writeIsolatedDaemonConfig(
   byspaceHome: string,
   options: IsolatedHostDaemonOptions,
 ): Promise<void> {
-  if (!options.mutableRelay && !options.daemonConfig) return;
   const endpoint =
     options.mutableRelay?.endpoint ??
     (process.env.E2E_RELAY_PORT ? `127.0.0.1:${process.env.E2E_RELAY_PORT}` : "127.0.0.1:9");
@@ -63,6 +62,9 @@ export async function writeIsolatedDaemonConfig(
       version: 1,
       daemon: {
         ...existing.daemon,
+        // Release feeds stay offline even when a worker inherits enabled real providers.
+        providerUpdateChecks: false,
+        update: { autoCheck: false, autoDownload: false, idleAutoRestart: false },
         ...(options.mutableRelay
           ? {
               relay: {

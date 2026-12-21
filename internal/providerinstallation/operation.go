@@ -22,25 +22,30 @@ type runningUpdate struct {
 	operation Operation
 	cancel    context.CancelFunc
 	identity  string
+	output    outputSanitizer
 }
 
 // Update starts only the allowlisted native updater of the saved launch. An open
 // Settings view does not own this process; closing or reconnecting keeps it running.
 func (s *Service) Update(id string) (*Operation, error) {
-	launch, identity, err := s.resolve(id)
+	launch, _, err := s.resolve(id)
 	if err != nil {
 		return nil, err
 	}
 	policy, ok := policies[launch.Kind]
-	if !ok || len(policy.args) == 0 {
+	if !ok || len(policy.args) == 0 || launch.External {
 		return nil, errors.New("provider has no supported native updater")
 	}
+	identity := launchIdentity(id, launch)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
 		return nil, errors.New("provider installations are closed")
 	}
 	if current := s.updates[id]; current != nil && current.operation.Status == "running" {
+		if current.identity != identity {
+			return nil, errors.New("the previous provider launch is still updating")
+		}
 		return copyOperation(current), nil
 	}
 	s.sequence++
@@ -59,9 +64,18 @@ func copyOperation(current *runningUpdate) *Operation {
 	return &snapshot
 }
 func (s *Service) Snapshot(id string) *Operation {
+	launch, _, err := s.resolve(id)
+	if err != nil {
+		return nil
+	}
+	identity := launchIdentity(id, launch)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return copyOperation(s.updates[id])
+	current := s.updates[id]
+	if current == nil || current.identity != identity {
+		return nil
+	}
+	return copyOperation(current)
 }
 func (s *Service) Cancel(id, operationID string) error {
 	s.mu.Lock()
@@ -86,11 +100,10 @@ func (w progressWriter) Write(p []byte) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	op := &w.current.operation
-	op.Output += string(p)
-	if len(op.Output) > s.options.OutputLimit {
-		op.Output = op.Output[len(op.Output)-s.options.OutputLimit:]
-		op.Truncated = true
-	}
+	op.Output += w.current.output.append(p)
+	var truncated bool
+	op.Output, truncated = outputTail(op.Output, s.options.OutputLimit)
+	op.Truncated = op.Truncated || truncated
 	return len(p), nil
 }
 
@@ -140,7 +153,11 @@ func (s *Service) runUpdate(ctx context.Context, id string, launch Launch, args 
 		op.Message = ctx.Err().Error()
 	}
 	if op.Status == "succeeded" {
-		delete(s.inspections, current.identity)
+		for key := range s.inspections {
+			if strings.HasPrefix(key, current.identity) {
+				delete(s.inspections, key)
+			}
+		}
 		for key := range s.checks {
 			delete(s.checks, key)
 		}

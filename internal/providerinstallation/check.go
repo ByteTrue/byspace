@@ -20,20 +20,23 @@ func (s *Service) Check(ctx context.Context, id string, refresh bool) (Check, er
 	if err != nil {
 		return Check{}, err
 	}
-	inspection, err := s.Inspect(ctx, id, refresh)
+	if policies[launch.Kind].check == "" || launch.External {
+		return checkStatus("unsupported", ""), nil
+	}
+	if launch.ChecksDisabled {
+		return checkStatus("unknown", "Provider update checks are disabled by the host"), nil
+	}
+	inspection, err := s.inspectLaunch(ctx, launch, key, refresh)
 	if err != nil {
 		return Check{}, err
 	}
 	key += ":" + inspection.Version
-	return cachedRead(ctx, s, s.checks, key, refresh, func(check Check) time.Duration {
+	return cachedRead(ctx, s, s.checks, key, refresh, s.options.CheckTimeout, func(check Check) time.Duration {
 		if check.Status == "current" || check.Status == "available" {
 			return s.options.CheckTTL
 		}
 		return s.options.InspectTTL
 	}, func(ctx context.Context) Check {
-		if policies[launch.Kind].check == "" {
-			return checkStatus("unsupported", "")
-		}
 		if inspection.Status != "installed" {
 			return checkStatus("unknown", inspection.Status)
 		}
@@ -109,6 +112,29 @@ func compare(installed, latest string) Check {
 	}
 	return checkStatus("current", "")
 }
+func claudeReleaseChannel(launch Launch) string {
+	root := envValue(launch.Env, "CLAUDE_CONFIG_DIR")
+	if root == "" {
+		home := envValue(launch.Env, "HOME")
+		if home == "" {
+			home = envValue(launch.Env, "USERPROFILE")
+		}
+		root = filepath.Join(home, ".claude")
+	}
+	file, err := os.Open(filepath.Join(root, "settings.json"))
+	if err != nil {
+		return "latest"
+	}
+	defer file.Close()
+	var settings struct {
+		Channel string `json:"autoUpdatesChannel"`
+	}
+	if json.NewDecoder(io.LimitReader(file, 65536)).Decode(&settings) == nil && (settings.Channel == "stable" || settings.Channel == "rc") {
+		return settings.Channel
+	}
+	return "latest"
+}
+
 func readRelease(ctx context.Context, launch Launch, client *http.Client) (string, error) {
 	executable, err := filepath.EvalSymlinks(launch.Command)
 	if err != nil {
@@ -123,23 +149,9 @@ func readRelease(ctx context.Context, launch Launch, client *http.Client) (strin
 	}
 	switch launch.Kind {
 	case "claude":
-		channel := "latest"
-		root := envValue(launch.Env, "CLAUDE_CONFIG_DIR")
-		if root == "" {
-			home := envValue(launch.Env, "HOME")
-			if home == "" {
-				home = envValue(launch.Env, "USERPROFILE")
-			}
-			root = filepath.Join(home, ".claude")
-		}
-		bytes, err := os.ReadFile(filepath.Join(root, "settings.json"))
-		if err == nil {
-			var settings struct {
-				Channel string `json:"autoUpdatesChannel"`
-			}
-			if json.Unmarshal(bytes, &settings) == nil && (settings.Channel == "stable" || settings.Channel == "rc") {
-				channel = settings.Channel
-			}
+		channel := launch.ReleaseChannel
+		if channel == "" {
+			channel = claudeReleaseChannel(launch)
 		}
 		return releaseText(ctx, client, "https://downloads.claude.ai/claude-code-releases/"+channel)
 	case "codex":
