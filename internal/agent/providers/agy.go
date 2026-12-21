@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
+	"github.com/ByteTrue/byspace/internal/execres"
 	"github.com/ByteTrue/byspace/internal/proc"
 	"github.com/ByteTrue/byspace/internal/providercommand"
 )
@@ -109,11 +110,15 @@ func agySignIn(env []string) string {
 }
 
 func agyDiagnostic(ctx context.Context, id string, config map[string]any) string {
-	spec, bin, _, err := resolveProviderLaunch(LaunchConfig{Provider: id, ProviderConfig: config})
+	spec, bin, _, err := ProviderCommandForLaunch(LaunchConfig{Provider: id, ProviderConfig: config})
 	if err != nil {
 		return err.Error()
 	}
 	env := acpCatalogEnvironment(config)
+	bin = execres.LookupEnv(bin, env)
+	if bin == "" {
+		return "Antigravity command not found on the provider PATH"
+	}
 	version, err := checkAgyVersion(ctx, bin, spec.DefaultArgs, env, "")
 	lines := []string{"Antigravity (" + id + ")", "  Command: " + bin, "  Version: " + version}
 	if err != nil {

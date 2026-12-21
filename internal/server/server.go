@@ -484,13 +484,15 @@ type Server struct {
 	providerCatalogSeq       uint64
 	providerCatalogPublished map[string]uint64
 	providerCatalogFloor     uint64
-	// Full warmups reserve a scope; targeted refreshes reserve just their provider. Invalidation
-	// wakes waiters and detaches retired reservations without waiting for obsolete probes.
+	// The scope marker deduplicates warmup scheduling only; all probes reserve their provider.
+	// Invalidation wakes waiters and detaches retired reservations without waiting for old probes.
 	providerCatalogRefreshing         map[string]chan struct{}
 	providerCatalogProviderRefreshing map[string]map[string]chan struct{}
 	providerCatalogInvalidated        chan struct{}
-	// providerCatalogProbeTimeout shortens a probe attempt in tests; zero uses the 30s default.
+	// providerCatalogProbeTimeout bounds each admitted provider probe; zero uses the 30s default.
 	providerCatalogProbeTimeout time.Duration
+	providerCatalogProbes       providerCatalogProbeState
+	providerCatalogDirectories  providerCatalogDirectoryState
 	// providerCatalogBuilder is an explicit probe seam for lifecycle tests; production uses the
 	// provider registry builder directly. providerCatalogWaitStarted synchronizes the single-flight
 	// test with the wait branch, so its concurrency assertion needs no timing window.
