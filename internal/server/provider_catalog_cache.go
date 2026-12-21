@@ -4,8 +4,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"log"
 	"os"
+	"os/exec"
 	"path/filepath"
 
 	"github.com/ByteTrue/byspace/internal/agent/providers"
@@ -44,9 +46,41 @@ func providerCatalogConfigHash(cfg map[string]any) string {
 			pickers[id] = providers.ClaudeCatalogSettings(entry)
 		}
 	}
-	encoded, _ := json.Marshal([]any{entries, pickers})
+	runtimeIdentity := make(map[string]string, len(providers.BuiltinProviders)+len(entries))
+	for _, spec := range providers.BuiltinProviders {
+		runtimeIdentity[spec.ID] = providerBinaryIdentity(spec.Binary)
+	}
+	for id, raw := range entries {
+		config, _ := raw.(map[string]any)
+		spec, argv := providers.ProviderSpecForLaunch(id, config)
+		command := spec.Binary
+		if len(argv) > 0 {
+			command = argv[0]
+		}
+		runtimeIdentity[id] = providerBinaryIdentity(command)
+	}
+	encoded, _ := json.Marshal([]any{entries, pickers, runtimeIdentity})
 	sum := sha256.Sum256(encoded)
 	return hex.EncodeToString(sum[:])
+}
+
+func providerBinaryIdentity(command string) string {
+	if command == "" {
+		return ""
+	}
+	resolved, err := exec.LookPath(command)
+	if err != nil {
+		if _, statErr := os.Stat(command); statErr == nil {
+			resolved = command
+		} else {
+			return "missing:" + command
+		}
+	}
+	info, err := os.Stat(resolved)
+	if err != nil {
+		return "unstatable:" + resolved
+	}
+	return fmt.Sprintf("%s:%d:%d", resolved, info.Size(), info.ModTime().UnixNano())
 }
 
 func (s *Server) loadProviderCatalogCache() {

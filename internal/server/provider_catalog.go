@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ByteTrue/byspace/internal/agent/pi"
 	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
 	"github.com/ByteTrue/byspace/internal/store"
@@ -48,6 +49,11 @@ func providerCatalogKey(cwd string) string {
 // which is what a request can afford while the probing build is still in flight.
 func (s *Server) buildCatalog(cfg map[string]any, discover func(providerID string) providers.ProviderCatalog) *providerCatalog {
 	entries := providers.BuildSnapshotEntries(discover, s.piCommand, providersFromConfig(cfg))
+	for _, entry := range entries {
+		if entry["error"] != nil {
+			delete(entry, "fetchedAt")
+		}
+	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	return &providerCatalog{
 		entries:     entries,
@@ -62,8 +68,24 @@ func (s *Server) buildCatalog(cfg map[string]any, discover func(providerID strin
 //
 // This is the expensive path; it runs in the background, never in a request handler.
 func (s *Server) buildProviderCatalog(ctx context.Context, cfg map[string]any, cwd string) *providerCatalog {
-	piModels := s.probePiModelsInCwd(ctx, cwd)
+	return s.buildProviderCatalogFor(ctx, cfg, cwd, nil)
+}
+
+// buildProviderCatalogFor discovers only the requested providers. nil/empty means a full build.
+func (s *Server) buildProviderCatalogFor(ctx context.Context, cfg map[string]any, cwd string, only []string) *providerCatalog {
+	wanted := make(map[string]bool, len(only))
+	for _, id := range only {
+		wanted[id] = true
+	}
+	selective := len(wanted) > 0
+	var piModels []pi.CatalogModel
+	if !selective || wanted["pi"] {
+		piModels = s.probePiModelsInCwd(ctx, cwd)
+	}
 	return s.buildCatalog(cfg, func(providerID string) providers.ProviderCatalog {
+		if selective && !wanted[providerID] {
+			return providers.ProviderCatalog{}
+		}
 		// Pi was just probed (its catalog drives the naming model too); do not spawn it twice.
 		if providerID == "pi" {
 			return providers.ProviderCatalog{Models: piModels}
@@ -80,12 +102,15 @@ func (s *Server) discoveredProviderCatalog(ctx context.Context, providerID, cwd 
 		return providers.ProbeOMPCatalog(ctx, providers.LaunchConfig{Provider: providerID, Cwd: cwd, Env: s.agentEnv(store.AgentRecord{Provider: providerID}), ProviderConfig: config})
 	case "msp":
 		return providers.ProbeMuseCatalog(ctx, providers.LaunchConfig{Provider: providerID, Cwd: cwd, Env: s.agentEnv(store.AgentRecord{Provider: providerID}), ProviderConfig: config})
-	case "pi-rpc", "codex-rpc":
+	case "pi-rpc":
+		models := s.probePiLaunch(ctx, providers.LaunchConfig{Provider: providerID, ProviderConfig: config, Cwd: cwd, Env: s.agentEnv(store.AgentRecord{Provider: providerID})})
+		return providers.ProviderCatalog{Models: models}
+	case "codex-rpc":
 		return providers.ProviderCatalog{Models: s.discoveredModels(ctx, providerID, cwd)}
 	case "claude-stream":
 		return s.discoveredClaudeModels(ctx, providerID)
 	case "opencode-http":
-		return s.probeOpenCodeCatalog(ctx, cwd)
+		return s.probeOpenCodeCatalogFor(ctx, providerID, config, cwd)
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -112,12 +137,16 @@ func (s *Server) discoveredClaudeModels(ctx context.Context, providerID string) 
 }
 
 func (s *Server) probeOpenCodeCatalog(ctx context.Context, cwd string) providers.ProviderCatalog {
-	spec, argv := providers.ProviderSpecForLaunch("opencode", s.providerConfigFor("opencode"))
+	return s.probeOpenCodeCatalogFor(ctx, "opencode", s.providerConfigFor("opencode"), cwd)
+}
+
+func (s *Server) probeOpenCodeCatalogFor(ctx context.Context, providerID string, config map[string]any, cwd string) providers.ProviderCatalog {
+	spec, argv := providers.ProviderSpecForLaunch(providerID, config)
 	command, args := spec.Binary, []string(nil)
 	if len(argv) > 0 {
 		command, args = argv[0], append(args, argv[1:]...)
 	}
-	return providers.ProbeOpenCodeCatalog(ctx, s.homeDir, command, args, cwd, s.agentEnv(store.AgentRecord{Provider: "opencode"}))
+	return providers.ProbeOpenCodeCatalog(ctx, s.homeDir, command, args, cwd, s.agentEnv(store.AgentRecord{Provider: providerID}))
 }
 
 // Only providers whose catalog depends on the user's own config live here. The result is empty when
@@ -267,6 +296,84 @@ func (s *Server) rebuildProviderCatalog(ctx context.Context, cfg map[string]any,
 	ticket := s.beginProviderCatalogBuild()
 	catalog := s.buildProviderCatalog(ctx, cfg, cwd)
 	return catalog, s.commitProviderCatalog(cwd, ticket, catalog)
+}
+
+func (s *Server) rebuildProviderCatalogFor(ctx context.Context, cfg map[string]any, cwd string, only []string) (*providerCatalog, bool) {
+	key := providerCatalogKey(cwd)
+	s.providerCatalogMu.Lock()
+	if s.providerCatalogRefreshing[key] {
+		cached := s.providerCatalogs[key]
+		s.providerCatalogMu.Unlock()
+		return cached, false
+	}
+	if s.providerCatalogRefreshing == nil {
+		s.providerCatalogRefreshing = make(map[string]bool)
+	}
+	s.providerCatalogRefreshing[key] = true
+	s.providerCatalogMu.Unlock()
+	defer func() {
+		s.providerCatalogMu.Lock()
+		delete(s.providerCatalogRefreshing, key)
+		s.providerCatalogMu.Unlock()
+	}()
+	ticket := s.beginProviderCatalogBuild()
+	catalog := s.buildProviderCatalogFor(ctx, cfg, cwd, only)
+	if len(only) > 0 {
+		prior := s.cachedProviderCatalog(cwd)
+		if prior == nil {
+			prior = s.buildCatalog(cfg, nil)
+		}
+		catalog = mergeProviderCatalogEntries(prior, catalog, only)
+	}
+	return catalog, s.commitProviderCatalog(cwd, ticket, catalog)
+}
+
+func mergeProviderCatalogEntries(prior, refreshed *providerCatalog, only []string) *providerCatalog {
+	wanted := make(map[string]bool, len(only))
+	for _, id := range only {
+		wanted[id] = true
+	}
+	updated := make(map[string]map[string]any, len(refreshed.entries))
+	for _, entry := range refreshed.entries {
+		if id, _ := entry["provider"].(string); wanted[id] {
+			updated[id] = entry
+		}
+	}
+	entries := make([]map[string]any, 0, len(prior.entries))
+	for _, old := range prior.entries {
+		id, _ := old["provider"].(string)
+		next := updated[id]
+		if !wanted[id] {
+			entries = append(entries, old)
+			continue
+		}
+		if next == nil {
+			entries = append(entries, old)
+			continue
+		}
+		if next["error"] != nil {
+			delete(next, "fetchedAt")
+			for _, field := range []string{"models", "modes", "shownModels"} {
+				if old[field] != nil {
+					next[field] = old[field]
+				}
+			}
+			if ts, ok := old["fetchedAt"]; ok {
+				next["fetchedAt"] = ts
+			}
+		}
+		entries = append(entries, next)
+		delete(updated, id)
+	}
+	for _, next := range refreshed.entries {
+		id, _ := next["provider"].(string)
+		if updated[id] != nil {
+			entries = append(entries, next)
+			delete(updated, id)
+		}
+	}
+	now := refreshed.generatedAt
+	return &providerCatalog{entries: entries, hash: providerSnapshotHash(entries), fetchedAt: providerFetchedAt(entries, now), generatedAt: now, compact: providers.BuildCompactSnapshot(entries)}
 }
 
 func (s *Server) beginProviderCatalogBuild() uint64 {
@@ -461,4 +568,85 @@ func (c *providerCatalog) payload(requestID, cwd string, notModified bool) map[s
 		payload["cwd"] = cwd
 	}
 	return payload
+}
+
+const providerCatalogRefreshInterval = 30 * time.Minute
+const providerCatalogRefreshStagger = 15 * time.Second
+
+func (s *Server) notifyProviderCatalogRefresh() {
+	if s.providerCatalogRefreshWake == nil {
+		return
+	}
+	select {
+	case s.providerCatalogRefreshWake <- struct{}{}:
+	default:
+	}
+}
+
+func (s *Server) startProviderCatalogRefreshScheduler() {
+	if s.providerCatalogRefreshWake == nil {
+		s.providerCatalogRefreshWake = make(chan struct{}, 1)
+	}
+	go func() {
+		ctx := s.backgroundContext()
+		timer := time.NewTimer(providerCatalogRefreshInterval)
+		defer timer.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-s.providerCatalogRefreshWake:
+				if !timer.Stop() {
+					select {
+					case <-timer.C:
+					default:
+					}
+				}
+				timer.Reset(providerCatalogRefreshInterval)
+			case <-timer.C:
+				s.refreshBackgroundProviderCatalogs(ctx)
+				timer.Reset(providerCatalogRefreshInterval)
+			}
+		}
+	}()
+}
+
+func (s *Server) refreshBackgroundProviderCatalogs(ctx context.Context) {
+	catalog := s.cachedProviderCatalog("")
+	if catalog == nil {
+		return
+	}
+	cfg := s.store.LoadDaemonConfig()
+	configured := providersFromConfig(cfg)
+	ids := make([]string, 0, len(catalog.entries))
+	for _, entry := range catalog.entries {
+		id, _ := entry["provider"].(string)
+		enabled, _ := entry["enabled"].(bool)
+		if !enabled || id == "" {
+			continue
+		}
+		providerConfig, _ := configured[id].(map[string]any)
+		spec, _ := providers.ProviderSpecForLaunch(id, providerConfig)
+		if spec.Protocol == "acp" {
+			continue
+		}
+		ids = append(ids, id)
+	}
+	for index, id := range ids {
+		if index > 0 {
+			timer := time.NewTimer(providerCatalogRefreshStagger)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		probeCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		s.pushProviderSnapshot(probeCtx, cfg, []string{id}, "")
+		cancel()
+	}
 }

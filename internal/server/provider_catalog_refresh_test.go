@@ -263,3 +263,26 @@ func TestProviderSettingsRefreshInvalidatesWorkspaceCatalogs(t *testing.T) {
 		t.Fatalf("settings refresh did not rebuild the host catalog: %#v", cached)
 	}
 }
+
+func TestTargetedProviderCatalogBuildSkipsPiUnlessRequested(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a shell helper")
+	}
+	tmp := t.TempDir()
+	marker := filepath.Join(tmp, "pi-probed")
+	inner := writeFakePiScript(t, tmp)
+	pi := filepath.Join(tmp, "pi.sh")
+	script := fmt.Sprintf("#!/bin/sh\n: > %q\nexec %q \"$@\"\n", marker, inner)
+	if err := os.WriteFile(pi, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	srv, err := New(Options{HomeDir: filepath.Join(tmp, "home"), Version: "test", PiCommand: pi, SkipProviderCatalogWarmup: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	srv.buildProviderCatalogFor(context.Background(), srv.store.LoadDaemonConfig(), "", []string{"codex"})
+	if hasFile(marker) {
+		t.Fatal("targeted Codex catalog build also probed Pi")
+	}
+}

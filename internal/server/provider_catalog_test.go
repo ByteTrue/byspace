@@ -234,3 +234,29 @@ func TestProviderCatalogDropsBuildsOvertakenByNewerOnes(t *testing.T) {
 		t.Fatal("a build started after the edit was rejected")
 	}
 }
+
+func TestTargetedProviderRefreshKeepsLastSuccessfulModelsAndTimestampOnError(t *testing.T) {
+	prior := &providerCatalog{entries: []map[string]any{
+		{"provider": "codex", "status": "ready", "models": []sdk.CatalogModel{{ID: "old/model", Label: "Old", Provider: "codex"}}, "fetchedAt": "2025-01-01T00:00:00Z"},
+		{"provider": "pi", "status": "ready", "models": []sdk.CatalogModel{{ID: "pi/model", Label: "Pi", Provider: "pi"}}, "fetchedAt": "2025-01-01T00:00:00Z"},
+	}}
+	refreshed := &providerCatalog{generatedAt: "2025-02-01T00:00:00Z", entries: []map[string]any{
+		{"provider": "codex", "status": "error", "error": "login required", "models": []sdk.CatalogModel{{ID: "static/model", Provider: "codex"}}, "fetchedAt": "2025-02-01T00:00:00Z"},
+		{"provider": "pi", "status": "ready", "models": []sdk.CatalogModel{{ID: "wrong/model", Provider: "pi"}}},
+	}}
+	merged := mergeProviderCatalogEntries(prior, refreshed, []string{"codex"})
+	for _, entry := range merged.entries {
+		switch entry["provider"] {
+		case "codex":
+			models := entry["models"].([]sdk.CatalogModel)
+			if entry["error"] != "login required" || len(models) != 1 || models[0].ID != "old/model" || entry["fetchedAt"] != "2025-01-01T00:00:00Z" {
+				t.Fatalf("failed refresh did not preserve usable success: %#v", entry)
+			}
+		case "pi":
+			models := entry["models"].([]sdk.CatalogModel)
+			if len(models) != 1 || models[0].ID != "pi/model" {
+				t.Fatalf("unrequested Provider changed: %#v", entry)
+			}
+		}
+	}
+}

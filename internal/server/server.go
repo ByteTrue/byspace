@@ -249,11 +249,11 @@ type Server struct {
 	// startAtLoginApplier registers BySpace to start at login. The preference lives in the daemon
 	// configuration; the registration is applied through this executor, which the process that
 	// serves the daemon installs (see SetStartAtLoginApplier).
-	startAtLoginMu      sync.Mutex
-	startAtLoginApplier func(enabled bool) error
-	piCommand           string
-	piSessionDir        string
-	accountUsageMu sync.Mutex
+	startAtLoginMu             sync.Mutex
+	startAtLoginApplier        func(enabled bool) error
+	piCommand                  string
+	piSessionDir               string
+	accountUsageMu             sync.Mutex
 	accountUsageLastSuccessful map[string]providers.AccountUsage
 
 	mu                sync.Mutex
@@ -481,9 +481,11 @@ type Server struct {
 	providerCatalogFloor     uint64
 	// providerCatalogBuilding marks the scopes a background probe is filling, so a burst of cold
 	// requests starts one build instead of one per request (provider_catalog.go).
-	providerCatalogBuilding map[string]bool
+	providerCatalogBuilding   map[string]bool
+	providerCatalogRefreshing map[string]bool
 	// providerCatalogProbeTimeout shortens a probe attempt in tests; zero uses the 30s default.
 	providerCatalogProbeTimeout time.Duration
+	providerCatalogRefreshWake  chan struct{}
 	skipProviderCatalogWarmup   bool
 
 	namingGenerator naming.Generator
@@ -547,53 +549,53 @@ func New(opts Options) (*Server, error) {
 	_ = EnsureCLICredential(homeDir)
 
 	srv := &Server{
-		providerCatalogs:          make(map[string]*providerCatalog),
-		controlRequests:           make(chan ControlRequest, 1),
-		updateNow:                 opts.UpdateClock,
-		updateWatchInterval:       opts.UpdateWatchInterval,
-		updateExecutable:          opts.UpdateExecutable,
-		skipProviderCatalogWarmup: opts.SkipProviderCatalogWarmup,
-		homeDir:                   homeDir,
-		listenAddr:                opts.ListenAddr,
-		relay:                     newRelayRuntime(RelayConfig{}),
-		relayUseTLS:               opts.RelayUseTLS,
-		serverID:                  serverID,
-		version:                   ver,
-		epoch:                     fmt.Sprintf("ep_%d", time.Now().UnixMilli()),
-		startedAt:                 time.Now(),
-		metrics:                   newRuntimeMetrics(),
-		directory:                 directorysync.NewService(),
-		keyPair:                   kp,
-		pubKeyB64:                 pubB64,
-		vapidKeys:                 vapidKeys,
-		store:                     st,
-		webUI:                     ui,
-		piCommand:                 opts.PiCommand,
-		piSessionDir:              opts.PiSessionDir,
-		agents:                    make(map[string]*managedPi),
-		terminals:                 make(map[uint8]*terminal.Session),
-		terminalSlotsByID:         make(map[string]uint8),
-		downloadTokens:            make(map[string]downloadTokenEntry),
-		setupSnapshots:            make(map[string]*setupSnapshot),
-		workspaceScripts:          make(map[string]*workspaceScript),
-		scriptPorts:               newServicePortAllocator(),
-		agentLoads:                make(map[string]*agentLoad),
-		lifecycleMutations:        make(map[string]int),
-		terminalUnsubscribers:     make(map[frameSink]map[string][]func()),
-		terminalDelivered:         make(map[frameSink]map[string]int64),
-		idempotentAgents:          make(map[string]string),
-		fileSubs:                  make(map[string]fileSubscription),
-		diffSubs:                  make(map[string]diffSubscription),
-		connections:               make(map[frameSink]bool),
-		timelineViews:             make(map[frameSink]map[string]bool),
-		connectionPresence:        make(map[frameSink]attention.ConnectionPresence),
-		directorySyncSinks:        make(map[frameSink]bool),
-		pollStop:                  make(chan struct{}),
-		gitInvalidations:          newGitInvalidationQueue(),
-		gitRefs:                   newGitRefProbe(),
-		diffEngine:                gitdiff.New(),
-		skillsQueue:               newSerialQueue(),
-		startProviderSession:      providers.StartProviderSession,
+		providerCatalogs:           make(map[string]*providerCatalog),
+		controlRequests:            make(chan ControlRequest, 1),
+		updateNow:                  opts.UpdateClock,
+		updateWatchInterval:        opts.UpdateWatchInterval,
+		updateExecutable:           opts.UpdateExecutable,
+		skipProviderCatalogWarmup:  opts.SkipProviderCatalogWarmup,
+		homeDir:                    homeDir,
+		listenAddr:                 opts.ListenAddr,
+		relay:                      newRelayRuntime(RelayConfig{}),
+		relayUseTLS:                opts.RelayUseTLS,
+		serverID:                   serverID,
+		version:                    ver,
+		epoch:                      fmt.Sprintf("ep_%d", time.Now().UnixMilli()),
+		startedAt:                  time.Now(),
+		metrics:                    newRuntimeMetrics(),
+		directory:                  directorysync.NewService(),
+		keyPair:                    kp,
+		pubKeyB64:                  pubB64,
+		vapidKeys:                  vapidKeys,
+		store:                      st,
+		webUI:                      ui,
+		piCommand:                  opts.PiCommand,
+		piSessionDir:               opts.PiSessionDir,
+		agents:                     make(map[string]*managedPi),
+		terminals:                  make(map[uint8]*terminal.Session),
+		terminalSlotsByID:          make(map[string]uint8),
+		downloadTokens:             make(map[string]downloadTokenEntry),
+		setupSnapshots:             make(map[string]*setupSnapshot),
+		workspaceScripts:           make(map[string]*workspaceScript),
+		scriptPorts:                newServicePortAllocator(),
+		agentLoads:                 make(map[string]*agentLoad),
+		lifecycleMutations:         make(map[string]int),
+		terminalUnsubscribers:      make(map[frameSink]map[string][]func()),
+		terminalDelivered:          make(map[frameSink]map[string]int64),
+		idempotentAgents:           make(map[string]string),
+		fileSubs:                   make(map[string]fileSubscription),
+		diffSubs:                   make(map[string]diffSubscription),
+		connections:                make(map[frameSink]bool),
+		timelineViews:              make(map[frameSink]map[string]bool),
+		connectionPresence:         make(map[frameSink]attention.ConnectionPresence),
+		directorySyncSinks:         make(map[frameSink]bool),
+		pollStop:                   make(chan struct{}),
+		gitInvalidations:           newGitInvalidationQueue(),
+		gitRefs:                    newGitRefProbe(),
+		diffEngine:                 gitdiff.New(),
+		skillsQueue:                newSerialQueue(),
+		startProviderSession:       providers.StartProviderSession,
 		accountUsageLastSuccessful: make(map[string]providers.AccountUsage),
 	}
 	srv.update = NewUpdateCore(ver, srv.updateExecutablePath)
@@ -610,6 +612,7 @@ func New(opts Options) (*Server, error) {
 	// probe — it reads the spec-only catalog until this lands.
 	if !srv.skipProviderCatalogWarmup {
 		srv.startProviderCatalogBuild("")
+		srv.startProviderCatalogRefreshScheduler()
 	}
 
 	// Nothing else drives file and git-diff subscriptions. Without this loop they are
@@ -1659,22 +1662,10 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		}
 		_ = json.Unmarshal(raw, &refreshReq)
 
-		s.mu.Lock()
-		s.cachedPiModels = nil
-		if strings.TrimSpace(refreshReq.Cwd) != "" {
-			s.cachedPiModelsCwd = refreshReq.Cwd
-		}
-		s.mu.Unlock()
-		_ = s.probePiModelsInCwd(ctx, refreshReq.Cwd)
-		// A settings refresh has no cwd, but workspace composers have their own cached snapshots.
-		// Drop every scope so those clients cannot reload the old project catalog after the host push.
-		if strings.TrimSpace(refreshReq.Cwd) == "" {
-			s.invalidateProviderCatalogs()
-		} else {
-			s.storeProviderCatalog(refreshReq.Cwd, nil)
-		}
-		// The providers sheet subscribes to providers_snapshot_update and swaps its cached
-		// catalog on this message; sending only the response left open sheets stale.
+		// A targeted refresh must not trigger discovery for providers outside the request.
+		// The cache merge retains every untouched provider and keeps prior usable metadata
+		// for a provider whose new probe fails.
+		s.notifyProviderCatalogRefresh()
 		s.pushProviderSnapshot(ctx, s.store.LoadDaemonConfig(), refreshReq.Providers, refreshReq.Cwd)
 		_ = sendSessionMsg(ctx, sink, "refresh_providers_snapshot_response", map[string]any{
 			"requestId":    base.RequestID,
@@ -5708,6 +5699,9 @@ func providerFetchedAt(entries []map[string]any, fallback string) map[string]str
 		}
 		if ts, ok := entry["fetchedAt"].(string); ok && ts != "" {
 			out[provider] = ts
+			continue
+		}
+		if entry["error"] != nil {
 			continue
 		}
 		out[provider] = fallback
