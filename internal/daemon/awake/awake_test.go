@@ -28,14 +28,16 @@ func TestWantAndKeepHoldLifecycle(t *testing.T) {
 	tick = 5 * time.Millisecond
 
 	var held, takes atomic.Int32
-	hold = func(bool) (func(), error) {
+	var display atomic.Bool
+	hold = func(wantDisplay bool) (func(), error) {
+		display.Store(wantDisplay)
 		held.Add(1)
 		takes.Add(1)
 		return func() { held.Add(-1) }, nil
 	}
 
 	var mu sync.Mutex
-	lvl := System
+	lvl := AgentSystem
 	st := State{}
 	set := func(l Level, s State) {
 		mu.Lock()
@@ -70,11 +72,28 @@ func TestWantAndKeepHoldLifecycle(t *testing.T) {
 		}
 	}
 
+	waitDisplay := func(want bool, label string) {
+		t.Helper()
+		deadline := time.Now().Add(2 * time.Second)
+		for display.Load() != want {
+			if time.Now().After(deadline) {
+				t.Fatalf("%s: display=%t, want %t", label, display.Load(), want)
+			}
+			time.Sleep(2 * time.Millisecond)
+		}
+	}
+
 	waitHeld(0, "initial idle")
-	set(System, State{Busy: true})
+	set(AgentSystem, State{Busy: true})
 	waitHeld(1, "busy")
-	set(System, State{Last: time.Now()})
+	set(AgentSystem, State{Last: time.Now()})
 	waitHeld(1, "within grace")
+	set(AlwaysSystem, State{})
+	waitHeld(1, "always system while idle")
+	waitDisplay(false, "always system display state")
+	set(AlwaysDisplay, State{})
+	waitHeld(1, "always display while idle")
+	waitDisplay(true, "always display display state")
 	set(Off, State{Busy: true})
 	waitHeld(0, "turned off")
 	cancel()

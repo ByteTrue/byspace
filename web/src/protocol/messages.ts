@@ -333,8 +333,14 @@ export type TerminalAgentHookProviderId = z.infer<typeof TerminalAgentHookProvid
 export const TerminalAgentHookSettingsSchema = z.record(z.string().min(1), z.boolean());
 export type TerminalAgentHookSettings = z.infer<typeof TerminalAgentHookSettingsSchema>;
 
-/** How much sleep the daemon holds off while agents work. */
-export const KeepAwakeLevelSchema = z.enum(["off", "system", "display"]);
+/** How much sleep the daemon holds off and whether the policy applies continuously. */
+export const KeepAwakeLevelSchema = z.enum([
+  "off",
+  "system",
+  "display",
+  "always-system",
+  "always-display",
+]);
 export type KeepAwakeLevel = z.infer<typeof KeepAwakeLevelSchema>;
 
 /**

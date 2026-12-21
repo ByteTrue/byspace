@@ -74,10 +74,11 @@ Before creating or editing files in `docs/`, read [docs/coding-standards.md#writ
 
 ```bash
 npm run build:daemon                 # Build ./.dev/bin/byspace across platforms
-npm run dev:daemon                   # Start the Go dev daemon (builds ./.dev/bin/byspace first)
+npm run dev                           # Start this checkout's dev daemon and web app together
+npm run dev:daemon                   # Start only this checkout's Go dev daemon
+npm run dev:app                      # Start only this checkout's web app on 8082
 npm run test:web:unit                # Run unit tests in web/src
 npm run test:web:related -- <files>  # Run web unit tests related to changed files (runs make build first)
-npm run dev:app                      # Start the web app (web/, Vite on 8082) against the dev daemon
 npm run cli -- ls -a -g              # List all agents
 npm run cli -- daemon status         # Check daemon status
 npm run test:go                      # Go tests
@@ -101,6 +102,10 @@ and updating `next`, integrating it after a release, and releasing a hotfix from
 ## Critical rules
 
 - **Run `npm run test:web:related -- <files>` for shared web modules (`web/src/platform/`, `web/src/stores/`, `web/src/runtime/`).**
+
+- **Run `npm run test:e2e --workspace=@bytetrue/web -- e2e/browser/chat-outline.spec.ts` after changing `web/src/agent-stream/chat-outline/` or its browser helpers.**
+
+- **When a user asks to open or test the current checkout, run `npm run dev` to start its daemon and web app together. Verify both use this checkout. Identify an occupied port's process and working directory before reusing it; if choosing another port, pair the app with the matching daemon. A Vite welcome page is not a ready test environment.**
 
 - **NEVER restart the BySpace daemon on port 6777 without permission** — it manages running agents. If you're an agent, restarting it can kill your own process.
 - **NEVER change the production home's relay, tunnel, or listen config** (`byspace onboard --relay-endpoint`, `daemon reload` that applies it) while a session is running over it. The `~/.byspace` daemon's relay endpoint is the path a remote session travels over; rewriting it strands the client and stops the work mid-task, including your own. Test relay and pairing changes on `.dev/byspace-home` (`npm run cli -- onboard …`, `npm run dev:daemon`). See [docs/development.md](docs/development.md#never-rewrite-the-production-home-to-test-something).

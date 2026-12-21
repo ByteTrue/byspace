@@ -21,6 +21,14 @@ const KEEP_AWAKE_OPTIONS = [
   { level: "off", labelKey: "settings.host.daemon.lifecycle.keepAwake.off" },
   { level: "system", labelKey: "settings.host.daemon.lifecycle.keepAwake.system" },
   { level: "display", labelKey: "settings.host.daemon.lifecycle.keepAwake.display" },
+  {
+    level: "always-system",
+    labelKey: "settings.host.daemon.lifecycle.keepAwake.alwaysSystem",
+  },
+  {
+    level: "always-display",
+    labelKey: "settings.host.daemon.lifecycle.keepAwake.alwaysDisplay",
+  },
 ] as const satisfies ReadonlyArray<{ level: KeepAwakeLevel; labelKey: string }>;
 
 /**
