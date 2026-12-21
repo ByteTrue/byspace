@@ -481,9 +481,11 @@ type Server struct {
 	providerCatalogFloor     uint64
 	// providerCatalogBuilding marks the scopes a background probe is filling, so a burst of cold
 	// requests starts one build instead of one per request (provider_catalog.go).
-	providerCatalogBuilding map[string]bool
+	providerCatalogBuilding   map[string]bool
+	providerCatalogRefreshing map[string]bool
 	// providerCatalogProbeTimeout shortens a probe attempt in tests; zero uses the 30s default.
 	providerCatalogProbeTimeout time.Duration
+	providerCatalogRefreshWake  chan struct{}
 	skipProviderCatalogWarmup   bool
 
 	namingGenerator naming.Generator
@@ -610,6 +612,7 @@ func New(opts Options) (*Server, error) {
 	// probe — it reads the spec-only catalog until this lands.
 	if !srv.skipProviderCatalogWarmup {
 		srv.startProviderCatalogBuild("")
+		srv.startProviderCatalogRefreshScheduler()
 	}
 
 	// Nothing else drives file and git-diff subscriptions. Without this loop they are
@@ -1659,22 +1662,10 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		}
 		_ = json.Unmarshal(raw, &refreshReq)
 
-		s.mu.Lock()
-		s.cachedPiModels = nil
-		if strings.TrimSpace(refreshReq.Cwd) != "" {
-			s.cachedPiModelsCwd = refreshReq.Cwd
-		}
-		s.mu.Unlock()
-		_ = s.probePiModelsInCwd(ctx, refreshReq.Cwd)
-		// A settings refresh has no cwd, but workspace composers have their own cached snapshots.
-		// Drop every scope so those clients cannot reload the old project catalog after the host push.
-		if strings.TrimSpace(refreshReq.Cwd) == "" {
-			s.invalidateProviderCatalogs()
-		} else {
-			s.storeProviderCatalog(refreshReq.Cwd, nil)
-		}
-		// The providers sheet subscribes to providers_snapshot_update and swaps its cached
-		// catalog on this message; sending only the response left open sheets stale.
+		// A targeted refresh must not trigger discovery for providers outside the request.
+		// The cache merge retains every untouched provider and keeps prior usable metadata
+		// for a provider whose new probe fails.
+		s.notifyProviderCatalogRefresh()
 		s.pushProviderSnapshot(ctx, s.store.LoadDaemonConfig(), refreshReq.Providers, refreshReq.Cwd)
 		_ = sendSessionMsg(ctx, sink, "refresh_providers_snapshot_response", map[string]any{
 			"requestId":    base.RequestID,
@@ -5711,6 +5702,9 @@ func providerFetchedAt(entries []map[string]any, fallback string) map[string]str
 		}
 		if ts, ok := entry["fetchedAt"].(string); ok && ts != "" {
 			out[provider] = ts
+			continue
+		}
+		if entry["error"] != nil {
 			continue
 		}
 		out[provider] = fallback
