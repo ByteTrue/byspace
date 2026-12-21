@@ -924,17 +924,34 @@ func (s *Server) runPlacementTick() {
 // renders from it, so a catalog change has to reach them without a manual refresh; `only` narrows
 // the push to the cards a caller touched. The push omits requestId because it answers no request.
 //
-// The rebuilt catalog also replaces the cached one, so a sheet that reconnects right after gets the
-// same entries the push carried instead of re-probing every provider CLI.
+// Each provider publishes as soon as it settles. A host refresh also refreshes that provider in
+// cached workspace scopes: a settings/config change may affect them, but their models must still
+// be discovered in their own cwd rather than copied from the host catalog.
 func (s *Server) pushProviderSnapshot(ctx context.Context, cfg map[string]any, only []string, cwd string) bool {
 	s.recordProviderCatalogRefresh(only)
-	_, current := s.rebuildProviderCatalogFor(ctx, cfg, cwd, only)
-	if !current {
-		// A newer build or a providers edit overtook this one while it probed: broadcasting it
-		// would put back a provider the user just removed, or take away one just added.
-		return false
+	scopes := []string{cwd}
+	if providerCatalogKey(cwd) == "" {
+		s.providerCatalogMu.Lock()
+		for key := range s.providerCatalogs {
+			if key != "" {
+				scopes = append(scopes, key)
+			}
+		}
+		s.providerCatalogMu.Unlock()
 	}
-	return s.broadcastProviderSnapshot(only, cwd)
+	results := make(chan bool, len(scopes))
+	for _, scope := range scopes {
+		go func() {
+			_, current := s.rebuildProviderCatalogFor(ctx, cfg, scope, only)
+			results <- current
+		}()
+	}
+	committed := false
+	for range scopes {
+		current := <-results
+		committed = committed || current
+	}
+	return committed
 }
 
 func (s *Server) broadcastProviderSnapshot(only []string, cwd string) bool {

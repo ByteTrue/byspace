@@ -42,7 +42,10 @@ func TestProviderCatalogCloseWaitsForInFlightBuild(t *testing.T) {
 	}
 	started := make(chan struct{})
 	release := make(chan struct{})
-	srv.providerCatalogBuilder = func(_ context.Context, cfg map[string]any, _ string, _ []string) *providerCatalog {
+	srv.providerCatalogBuilder = func(_ context.Context, cfg map[string]any, _ string, only []string) *providerCatalog {
+		if only[0] != "pi" {
+			return fixtureProviderCatalog(only[0], "independent")
+		}
 		close(started)
 		<-release
 		return srv.buildCatalog(cfg, nil)

@@ -312,10 +312,18 @@ func TestProviderCatalogManualRefreshResetsOnlyRequestedProvider(t *testing.T) {
 func TestProviderCoordinationWarmupDoesNotOverlapActiveProvider(t *testing.T) {
 	srv := newCoordinatedCatalogServer(t)
 	started := make(chan struct{})
+	joined := make(chan struct{})
 	release := make(chan struct{})
 	defer close(release)
-	srv.providerCatalogBuilder = func(_ context.Context, _ map[string]any, _ string, _ []string) *providerCatalog {
-		close(started)
+	var calls atomic.Int32
+	srv.providerCatalogWaitStarted = func() { close(joined) }
+	srv.providerCatalogBuilder = func(_ context.Context, _ map[string]any, _ string, only []string) *providerCatalog {
+		if only[0] != "pi" {
+			return fixtureProviderCatalog(only[0], "independent")
+		}
+		if calls.Add(1) == 1 {
+			close(started)
+		}
 		<-release
 		return fixtureProviderCatalog("pi", "new")
 	}
@@ -325,11 +333,16 @@ func TestProviderCoordinationWarmupDoesNotOverlapActiveProvider(t *testing.T) {
 		srv.rebuildProviderCatalogFor(context.Background(), nil, "", []string{"pi"})
 	}()
 	awaitCatalogSignal(t, started)
-	if srv.startProviderCatalogBuild("") {
-		t.Fatal("warmup duplicated an active provider probe")
+	if !srv.startProviderCatalogBuild("") {
+		t.Fatal("active provider blocked unrelated warmup work")
 	}
+	awaitCatalogSignal(t, joined)
 	release <- struct{}{}
 	awaitCatalogSignal(t, done)
+	srv.providerCatalogBuildWg.Wait()
+	if calls.Load() != 1 {
+		t.Fatal("warmup duplicated an active provider probe")
+	}
 }
 
 func TestProviderCoordinationRejectsRetiredPublication(t *testing.T) {
@@ -490,7 +503,10 @@ func TestProviderCoordinationInvalidationOvertakesRunningAndQueuedWork(t *testin
 	defer close(release)
 	var oldCalls atomic.Int32
 	srv.providerCatalogWaitStarted = func() { close(queued) }
-	srv.providerCatalogBuilder = func(_ context.Context, cfg map[string]any, _ string, _ []string) *providerCatalog {
+	srv.providerCatalogBuilder = func(_ context.Context, cfg map[string]any, _ string, only []string) *providerCatalog {
+		if only[0] != "pi" {
+			return fixtureProviderCatalog(only[0], "independent")
+		}
 		if cfg["generation"] == "old" {
 			if oldCalls.Add(1) == 1 {
 				close(started)
