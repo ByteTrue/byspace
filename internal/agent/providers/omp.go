@@ -63,6 +63,9 @@ type OMPManagedSession struct {
 	subs                    map[int]func(map[string]any)
 	nextSub                 int
 	closed                  bool
+	idleActivity            nativeIdleActivity
+	noSession               bool
+	backgroundWork          ompBackgroundWorkState
 	hostTools               *ompHostTools
 }
 
@@ -95,6 +98,8 @@ func StartOMPSession(cfg LaunchConfig, command string, args []string) (*OMPManag
 		return nil, err
 	}
 	s := &OMPManagedSession{transport: transport, providerID: cfg.Provider, status: "idle", model: model, thinking: cfg.ThinkingOptionID, modeID: cfg.ModeID, featureValues: cfg.FeatureValues, finish: closedSignal(), subs: make(map[int]func(map[string]any))}
+	s.noSession = cfg.NoSession
+	s.transport = &ompIdleTransport{ompTransport: transport, activity: &s.idleActivity}
 	if s.providerID == "" {
 		s.providerID = "omp"
 	}
@@ -148,7 +153,7 @@ func StartOMPSession(cfg LaunchConfig, command string, args []string) (*OMPManag
 		return nil, fmt.Errorf("configure OMP subagent events: %w", err)
 	}
 	transport.OnEvent(func(event map[string]any) {
-		if !s.hostTools.handle(context.Background(), transport, event) {
+		if !s.hostTools.handle(context.Background(), s.transport, event) {
 			s.handleEvent(event)
 		}
 	})
@@ -259,7 +264,7 @@ func pointersEqual(a, b *int) bool {
 }
 
 func (s *OMPManagedSession) startUsagePoller(finish <-chan struct{}, turnID string) {
-	go func() {
+	s.scheduleOMPActivity(func() {
 		ticker := time.NewTicker(3 * time.Second)
 		defer ticker.Stop()
 		for {
@@ -270,7 +275,7 @@ func (s *OMPManagedSession) startUsagePoller(finish <-chan struct{}, turnID stri
 				return
 			}
 		}
-	}()
+	})
 }
 
 func ompModelRoleArgs(options map[string]any) []string {
@@ -319,7 +324,7 @@ func (s *OMPManagedSession) SetFeatureValues(values map[string]any) {
 	}
 	s.mu.Unlock()
 	if enabled, ok := values["fast_mode"].(bool); ok {
-		go func() {
+		s.scheduleOMPActivity(func() {
 			result, err := s.transport.Request(context.Background(), map[string]any{"type": "set_fast_mode", "enabled": enabled})
 			actual, hasActual := result["enabled"].(bool)
 			if err == nil && (!hasActual || actual != enabled) {
@@ -346,7 +351,7 @@ func (s *OMPManagedSession) SetFeatureValues(values map[string]any) {
 			for _, fn := range callbacks {
 				fn(map[string]any{"type": "feature_values_changed", "provider": s.providerID, "accepted": true, "values": map[string]any{"fast_mode": actual}})
 			}
-		}()
+		})
 	}
 }
 
@@ -441,6 +446,8 @@ func (s *OMPManagedSession) SetNextOptimisticMessageID(id string) {
 }
 
 func (s *OMPManagedSession) Prompt(ctx context.Context, message string, images []sdk.ImageContent) error {
+	done := s.idleActivity.begin()
+	defer done()
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
@@ -532,6 +539,8 @@ func (s *OMPManagedSession) handlePromptResultLocked(event map[string]any) {
 	}
 }
 func (s *OMPManagedSession) Steer(ctx context.Context, message string, images []sdk.ImageContent) error {
+	done := s.idleActivity.begin()
+	defer done()
 	message, images = s.promptImages.Prepare(message, images, s.supportsImageInput())
 	command := map[string]any{"type": "steer", "message": message}
 	if len(images) > 0 {
@@ -564,6 +573,8 @@ func ompModelInput(model map[string]any) []string {
 }
 
 func (s *OMPManagedSession) Abort(ctx context.Context) error {
+	done := s.idleActivity.begin()
+	defer done()
 	s.mu.Lock()
 	ids := make([]string, 0, len(s.pendingPermissions))
 	for id := range s.pendingPermissions {
@@ -887,6 +898,8 @@ func (s *OMPManagedSession) PendingPermissions() []map[string]any {
 }
 
 func (s *OMPManagedSession) RespondToPermission(requestID string, response map[string]any) error {
+	done := s.idleActivity.begin()
+	defer done()
 	s.mu.Lock()
 	request, ok := s.pendingPermissions[requestID]
 	if !ok {
@@ -1427,6 +1440,8 @@ func (s *OMPManagedSession) appendCompactionLocked(event map[string]any) []map[s
 }
 
 func (s *OMPManagedSession) handleEvent(event map[string]any) {
+	done := s.idleActivity.begin()
+	defer done()
 	s.mu.Lock()
 	var emitted []map[string]any
 	switch event["type"] {
@@ -1614,6 +1629,7 @@ func (s *OMPManagedSession) handleEvent(event map[string]any) {
 		}
 		if method == "setStatus" {
 			if stringValue(event["statusKey"]) == "byspace:background-work" {
+				s.recordOMPBackgroundSafetyLocked(stringValue(event["statusText"]))
 				var snapshot map[string]any
 				if json.Unmarshal([]byte(stringValue(event["statusText"])), &snapshot) == nil {
 					emitted = append(emitted, map[string]any{"type": "background_work", "provider": s.providerID, "items": snapshot["jobs"]})
@@ -1654,7 +1670,8 @@ func (s *OMPManagedSession) handleEvent(event map[string]any) {
 				emitted = append(emitted, map[string]any{"type": eventType, "turnId": s.turnID, "turnToken": s.turnToken})
 			}
 			s.turnStartedEmitted = false
-			go s.refreshUsageEventForTurn(s.turnID)
+			turnID := s.turnID
+			s.scheduleOMPActivity(func() { s.refreshUsageEventForTurn(turnID) })
 		}
 	}
 	callbacks := s.copySubscribersLocked()
@@ -1982,6 +1999,8 @@ func (s *OMPManagedSession) flushFramesLocked() []map[string]any {
 }
 
 func (s *OMPManagedSession) flushFramesOnTimer() {
+	done := s.idleActivity.begin()
+	defer done()
 	s.mu.Lock()
 	events := s.flushFramesLocked()
 	callbacks := s.copySubscribersLocked()
