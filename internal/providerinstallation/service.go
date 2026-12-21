@@ -176,9 +176,11 @@ func resolveCommand(launch Launch) string {
 	return filepath.Join(launch.Cwd, ".byspace-missing-provider", filepath.Base(command))
 }
 func envValue(env []string, key string) string {
-	for _, entry := range env {
-		k, v, ok := strings.Cut(entry, "=")
-		if ok && strings.EqualFold(k, key) {
+	// Match os/exec's effective environment: the last duplicate wins, and
+	// Windows variable names are case-insensitive.
+	for i := len(env) - 1; i >= 0; i-- {
+		k, v, ok := strings.Cut(env[i], "=")
+		if ok && (k == key || runtime.GOOS == "windows" && strings.EqualFold(k, key)) {
 			return v
 		}
 	}
@@ -252,7 +254,7 @@ func inspect(ctx context.Context, launch Launch) Inspection {
 	output, err := run(ctx, launch, []string{"--version"}, 8192)
 	if err != nil {
 		result.Status = "error"
-		result.Message = err.Error()
+		result.Message = fmt.Sprintf("Could not read provider version: %v. Check the configured command and environment.", err)
 		result.CanUpdate = false
 		return result
 	}
@@ -281,12 +283,7 @@ func command(ctx context.Context, launch Launch, args []string) *exec.Cmd {
 		}
 	}
 	if launch.Kind == "agy" || launch.Kind == "hoplite" {
-		for i, arg := range prefix {
-			if arg == "acp" {
-				prefix = prefix[:i]
-				break
-			}
-		}
+		prefix = providercommand.BeforeSubcommand(prefix, "acp", "--profile")
 	}
 	cmd := proc.CommandContext(ctx, launch.Command, append(prefix, args...)...)
 	cmd.Dir = launch.Cwd
