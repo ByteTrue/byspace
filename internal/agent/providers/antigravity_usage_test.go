@@ -19,11 +19,19 @@ func TestAntigravityUsageHelper(t *testing.T) {
 }
 
 func TestAntigravityUsageUsesOnlyExplicitNativeUsageCommand(t *testing.T) {
-	reports, err := FetchAccountUsageReports(context.Background(), LaunchConfig{Provider: "antigravity", ProviderConfig: map[string]any{"command": []any{os.Args[0], "-test.run=^TestAntigravityUsageHelper$", "--", "--fixture-profile", "synthetic", "acp"}}, Env: append(os.Environ(), "BYSPACE_AGY_USAGE_FIXTURE=1")})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(reports) != 1 || reports[0].Status != "available" || len(reports[0].Windows) != 2 || *reports[0].Windows[0].UsedPct != 40 || reports[0].Windows[1].UsedPct != nil {
-		t.Fatalf("usage = %+v", reports)
+	for _, provider := range []string{"antigravity", "agy", "work-agy"} {
+		t.Run(provider, func(t *testing.T) {
+			cfg := map[string]any{"command": []any{os.Args[0], "-test.run=^TestAntigravityUsageHelper$", "--", "--fixture-profile", "synthetic", "acp"}}
+			if provider == "work-agy" {
+				cfg["extends"] = "agy"
+			}
+			reports, err := FetchAccountUsageReports(context.Background(), LaunchConfig{Provider: provider, ProviderConfig: cfg, Env: append(os.Environ(), "BYSPACE_AGY_USAGE_FIXTURE=1")})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(reports) != 1 || reports[0].Status != "available" || len(reports[0].Windows) != 2 || *reports[0].Windows[0].UsedPct != 40 || reports[0].Windows[1].UsedPct != nil {
+				t.Fatalf("usage = %+v", reports)
+			}
+		})
 	}
 }

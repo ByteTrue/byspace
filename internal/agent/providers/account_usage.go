@@ -117,7 +117,7 @@ func parseOMPAccountUsageReports(raw []byte) ([]AccountUsage, error) {
 		return nil, errors.New("OMP returned no account usage")
 	}
 	reports := make([]AccountUsage, 0, len(envelope.Reports))
-	for index, report := range envelope.Reports {
+	for _, report := range envelope.Reports {
 		usage := AccountUsage{Provider: "omp", DisplayName: "Oh My Pi", Status: "available", Windows: []AccountUsageWindow{}}
 		accountID, orgID, projectID := report.Metadata.AccountID, report.Metadata.OrgID, report.Metadata.ProjectID
 		for _, limit := range report.Limits {
@@ -155,9 +155,7 @@ func parseOMPAccountUsageReports(raw []byte) ([]AccountUsage, error) {
 			}
 		}
 		identity := []any{report.Provider, accountID, orgID, projectID, report.Metadata.Email}
-		if accountID == "" && report.Metadata.Email == "" {
-			identity = append(identity, index)
-		} else {
+		if accountID != "" || report.Metadata.Email != "" {
 			label := accountID
 			if report.Metadata.Email != "" {
 				label = report.Metadata.Email
@@ -166,9 +164,9 @@ func parseOMPAccountUsageReports(raw []byte) ([]AccountUsage, error) {
 			if orgID != "" {
 				usage.AccountLabel += " · " + orgID
 			}
+			encoded, _ := json.Marshal(identity)
+			usage.AccountID = fmt.Sprintf("%x", sha256.Sum256(encoded))
 		}
-		encoded, _ := json.Marshal(identity)
-		usage.AccountID = fmt.Sprintf("%x", sha256.Sum256(encoded))
 		usage.FetchedAt = usageTimestamp(envelope.GeneratedAt)
 		reports = append(reports, usage)
 	}
@@ -177,7 +175,7 @@ func parseOMPAccountUsageReports(raw []byte) ([]AccountUsage, error) {
 
 func fetchOMPAccountUsageReports(ctx context.Context, cfg LaunchConfig) ([]AccountUsage, error) {
 	spec, command, argv := resolveProviderLaunch(cfg)
-	if spec.ID != "omp" {
+	if AccountUsageFamily(cfg.Provider, cfg.ProviderConfig) != "omp" {
 		return nil, fmt.Errorf("account usage is not supported for %q", spec.ID)
 	}
 	args := []string(nil)
@@ -207,7 +205,7 @@ func fetchOMPAccountUsageReports(ctx context.Context, cfg LaunchConfig) ([]Accou
 
 func fetchMuseAccountUsage(ctx context.Context, cfg LaunchConfig) (AccountUsage, error) {
 	spec, command, argv := resolveProviderLaunch(cfg)
-	if spec.ID != "muse" {
+	if AccountUsageFamily(cfg.Provider, cfg.ProviderConfig) != "muse" {
 		return AccountUsage{}, fmt.Errorf("account usage is not supported for %q", spec.ID)
 	}
 	museArgs := []string(nil)
@@ -272,7 +270,7 @@ func fetchMuseAccountUsage(ctx context.Context, cfg LaunchConfig) (AccountUsage,
 
 // FetchAccountUsageReports obtains reports only from the explicitly selected native source.
 func FetchAccountUsageReports(ctx context.Context, cfg LaunchConfig) ([]AccountUsage, error) {
-	if cfg.Provider == "omp" {
+	if AccountUsageFamily(cfg.Provider, cfg.ProviderConfig) == "omp" {
 		return fetchOMPAccountUsageReports(ctx, cfg)
 	}
 	report, err := FetchAccountUsage(ctx, cfg)
@@ -284,7 +282,7 @@ func FetchAccountUsageReports(ctx context.Context, cfg LaunchConfig) ([]AccountU
 
 // FetchAccountUsage obtains account quota through the provider's native usage interface.
 func FetchAccountUsage(ctx context.Context, cfg LaunchConfig) (AccountUsage, error) {
-	if cfg.Provider == "antigravity" {
+	if AccountUsageFamily(cfg.Provider, cfg.ProviderConfig) == "antigravity" {
 		return fetchAntigravityAccountUsage(ctx, cfg)
 	}
 	switch ResolveProviderSpecWithConfig(cfg.Provider, cfg.ProviderConfig).Protocol {

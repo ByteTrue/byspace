@@ -52,6 +52,7 @@ func TestHostUsageRefreshIsScopedAndRetainsAccountReports(t *testing.T) {
 	entry := map[string]any{"command": []any{os.Args[0], "-test.run=^TestHostUsageNativeFixture$", "--"}, "env": map[string]any{"BYSPACE_HOST_USAGE_FIXTURE": "1", "BYSPACE_HOST_USAGE_FAIL_FILE": failFile}}
 	srv.store.SaveDaemonConfig(map[string]any{"providers": map[string]any{"omp": entry, "muse": map[string]any{"command": []any{"unrelated-muse-must-not-launch"}}}})
 	sink := &recordingSink{}
+	srv.SetSinkPermissions(sink, []string{"daemon.read", "daemon.manage"})
 	srv.handleSessionMessage(t.Context(), sink, request(t, map[string]any{"type": "provider.usage.list.request", "sourceId": "omp", "refresh": true, "requestId": "explicit"}))
 	payload := responsePayload(t, sink)
 	reports := payload["providers"].([]any)

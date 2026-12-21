@@ -251,12 +251,13 @@ type Server struct {
 	// startAtLoginApplier registers BySpace to start at login. The preference lives in the daemon
 	// configuration; the registration is applied through this executor, which the process that
 	// serves the daemon installs (see SetStartAtLoginApplier).
-	startAtLoginMu      sync.Mutex
-	startAtLoginApplier func(enabled bool) error
-	piCommand           string
-	piSessionDir        string
-	accountUsageMu      sync.Mutex
-	accountUsageReports map[string][]providers.AccountUsage
+	startAtLoginMu           sync.Mutex
+	startAtLoginApplier      func(enabled bool) error
+	piCommand                string
+	piSessionDir             string
+	accountUsageMu           sync.Mutex
+	accountUsageReports      map[string]*accountUsageState
+	fetchAccountUsageReports func(context.Context, providers.LaunchConfig) ([]providers.AccountUsage, error)
 
 	mu                sync.Mutex
 	agents            map[string]*managedPi
@@ -606,7 +607,8 @@ func New(opts Options) (*Server, error) {
 		diffEngine:                gitdiff.New(),
 		skillsQueue:               newSerialQueue(),
 		startProviderSession:      providers.StartProviderSession,
-		accountUsageReports:       make(map[string][]providers.AccountUsage),
+		accountUsageReports:       make(map[string]*accountUsageState),
+		fetchAccountUsageReports:  providers.FetchAccountUsageReports,
 	}
 	srv.update = NewUpdateCore(ver, srv.updateExecutablePath)
 	// BYSPACE_HOSTNAMES / BYSPACE_ALLOWED_HOSTS accept a comma-separated allow-list, and
@@ -1540,7 +1542,7 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 	// creates them. Running it through the table rejected it on a pending relay socket, so the
 	// proof was answered "Permission denied", the socket stayed unproven, and the hello that
 	// followed closed it — a client saw a relay connection that never finished connecting.
-	if base.Type != "auth.password.submit.request" && !s.authorizationForSink(sink).AllowsInbound(base.Type) {
+	if base.Type != "auth.password.submit.request" && !s.authorizationForSink(sink).AllowsRequest(base.Type, raw) {
 		_ = sendSessionMsg(ctx, sink, "status", map[string]any{
 			"status":    "error",
 			"error":     "Permission denied for " + base.Type,

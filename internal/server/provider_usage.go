@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -12,6 +13,13 @@ import (
 	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"github.com/ByteTrue/byspace/internal/store"
 )
+
+type accountUsageState struct {
+	scope      string
+	id         string
+	generation uint64
+	reports    []providers.AccountUsage
+}
 
 func accountUsageError(provider string, err error, previous providers.AccountUsage) providers.AccountUsage {
 	message := err.Error()
@@ -42,8 +50,8 @@ func (s *Server) providerAccountUsage(ctx context.Context, sourceID string, refr
 	config := s.store.LoadDaemonConfig()
 	configured, _ := config["providers"].(map[string]any)
 	result := make([]providers.AccountUsage, 0, len(providers.UsageSources))
-	for _, source := range providers.UsageSources {
-		if sourceID != "" && source.ID != sourceID {
+	for _, source := range providers.UsageSourcesForConfig(configured) {
+		if sourceID != "" && source.ID != sourceID && source.ProviderID != sourceID {
 			continue
 		}
 		reports := s.usageSourceReports(ctx, source, configured, refresh)
@@ -69,15 +77,27 @@ func (s *Server) usageSourceReports(ctx context.Context, source providers.UsageS
 	if source.Refresh == "observed" {
 		return s.observedCodexAccountUsage()
 	}
-	cfg, _ := configured[source.ID].(map[string]any)
+	cfg, _ := configured[source.ProviderID].(map[string]any)
 	if cfg == nil || cfg["enabled"] == false {
+		s.accountUsageMu.Lock()
+		delete(s.accountUsageReports, source.ID)
+		s.accountUsageMu.Unlock()
 		empty.Status = "missing"
 		return []providers.AccountUsage{empty}
 	}
-	launch := providers.LaunchConfig{Provider: source.ID, ProviderConfig: cfg, Cwd: s.homeDir}
+	launch := providers.LaunchConfig{Provider: source.ProviderID, ProviderConfig: cfg, Cwd: s.homeDir}
 	scope := usageScope(launch)
 	s.accountUsageMu.Lock()
-	previous := append([]providers.AccountUsage(nil), s.accountUsageReports[scope]...)
+	state := s.accountUsageReports[source.ID]
+	if state == nil || state.scope != scope {
+		state = &accountUsageState{scope: scope, id: rand.Text()}
+		s.accountUsageReports[source.ID] = state
+	}
+	previous := append([]providers.AccountUsage(nil), state.reports...)
+	if refresh {
+		state.generation++
+	}
+	generation := state.generation
 	s.accountUsageMu.Unlock()
 	if !refresh {
 		if len(previous) > 0 {
@@ -86,40 +106,45 @@ func (s *Server) usageSourceReports(ctx context.Context, source providers.UsageS
 		empty.Status = "not_fetched"
 		return []providers.AccountUsage{empty}
 	}
-	launch.Env = s.agentEnv(store.AgentRecord{Provider: source.ID})
+	launch.Env = s.agentEnv(store.AgentRecord{Provider: source.ProviderID})
 	fetchCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	reports, err := providers.FetchAccountUsageReports(fetchCtx, launch)
+	reports, err := s.fetchAccountUsageReports(fetchCtx, launch)
 	cancel()
 	if err != nil {
+		reports = make([]providers.AccountUsage, 0, max(1, len(previous)))
 		if len(previous) == 0 {
-			s.accountUsageMu.Lock()
-			s.accountUsageReports[scope] = []providers.AccountUsage{accountUsageError(source.ID, err, providers.AccountUsage{})}
-			s.accountUsageMu.Unlock()
-			return []providers.AccountUsage{accountUsageError(source.ID, err, providers.AccountUsage{})}
+			previous = []providers.AccountUsage{{}}
 		}
-		failed := make([]providers.AccountUsage, 0, len(previous))
 		for _, good := range previous {
 			report := accountUsageError(source.ID, err, good)
 			report.AccountID, report.AccountLabel = good.AccountID, good.AccountLabel
-			failed = append(failed, report)
+			reports = append(reports, report)
 		}
-		s.accountUsageMu.Lock()
-		s.accountUsageReports[scope] = failed
-		s.accountUsageMu.Unlock()
-		return failed
 	}
 	for i := range reports {
 		if reports[i].FetchedAt == nil {
 			reports[i].FetchedAt = stringPointer(time.Now().UTC().Format(time.RFC3339Nano))
 		}
 		if reports[i].AccountID == "" {
-			// The native interface gives no account identity. Scope to this launch, do not
-			// pretend that the plan label or provider ID identifies a signed-in person.
-			reports[i].AccountID = scope
+			// No native identity: retain an opaque host-local ID only for this launch.
+			reports[i].AccountID = fmt.Sprintf("%s:%d", state.id, i)
 		}
 	}
+	// A config edit or a newer refresh invalidates both the cache write and this
+	// response. Read current cached data instead; never run another native command.
+	currentConfig := s.store.LoadDaemonConfig()
+	currentProviders, _ := currentConfig["providers"].(map[string]any)
+	currentCfg, _ := currentProviders[source.ProviderID].(map[string]any)
+	currentScope := usageScope(providers.LaunchConfig{Provider: source.ProviderID, ProviderConfig: currentCfg})
+	if currentCfg == nil || currentCfg["enabled"] == false || currentScope != scope {
+		return s.providerAccountUsage(ctx, source.ID, false)
+	}
 	s.accountUsageMu.Lock()
-	s.accountUsageReports[scope] = reports
+	if s.accountUsageReports[source.ID] != state || state.generation != generation {
+		s.accountUsageMu.Unlock()
+		return s.providerAccountUsage(ctx, source.ID, false)
+	}
+	state.reports = reports
 	s.accountUsageMu.Unlock()
 	return reports
 }

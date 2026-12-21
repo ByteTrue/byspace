@@ -10,6 +10,7 @@ import type { ProviderAccountUsageSchema } from "@/protocol/messages";
 import { useHostRuntimeConnection } from "@/runtime/host-runtime";
 import localStorageAsync from "@/platform/local-storage-async";
 import { readValidatedJson } from "@/storage/validated-storage";
+import { refreshAccountUsage } from "./account-usage-refresh";
 
 const CODEX_WINDOW_KEYS = new Map([
   ["primary", "accountPrimary"],
@@ -33,9 +34,10 @@ export function ProviderAccountUsage({ serverId, provider }: UsageProps) {
   );
   const query = useFetchQuery({
     queryKey,
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       if (!connection) throw new Error("Host connection is unavailable");
       const result = await connection.listProviderAccountUsage({ sourceId: provider });
+      signal.throwIfAborted();
       return result.providers;
     },
     enabled: connection !== null,
@@ -86,18 +88,7 @@ function UsageSource({ serverId, reports }: { serverId: string; reports: Account
   const refresh = useMutation({
     mutationFn: async () => {
       if (!connection) throw new Error("Host connection is unavailable");
-      return connection.listProviderAccountUsage({ sourceId: source.sourceId, refresh: true });
-    },
-    onSuccess: (result) => {
-      queryClient.setQueriesData<AccountUsage[]>(
-        { queryKey: ["host", serverId, "provider-account-usage"] },
-        (previous) => {
-          if (!previous?.some((report) => report.sourceId === source.sourceId)) return previous;
-          return previous
-            .filter((report) => report.sourceId !== source.sourceId)
-            .concat(result.providers);
-        },
-      );
+      return refreshAccountUsage({ queryClient, connection, serverId, sourceId: source.sourceId });
     },
   });
   const mutate = refresh.mutate;
@@ -127,7 +118,10 @@ function UsageSource({ serverId, reports }: { serverId: string; reports: Account
           ) : null}
         </SettingsRow>
         {refresh.isError ? (
-          <SettingsRow label={t("settings.providers.detail.accountRefreshFailed")} />
+          <SettingsRow
+            label={t("settings.providers.detail.accountRefreshFailed")}
+            hint={refresh.error.message}
+          />
         ) : null}
       </SettingsCard>
       {reports.map((report) => (
