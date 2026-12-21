@@ -38,6 +38,14 @@ func runMuseAdmissionPeer() {
 		case "initialize":
 			result["schema"] = map[string]any{"fingerprint": "admission-peer"}
 		case "initialized":
+			if os.Getenv("BYSPACE_MUSE_ADMISSION_MODE") == "blocked" {
+				if err := encoder.Encode(map[string]any{"jsonrpc": "2.0", "method": "fixture/blocked", "params": map[string]any{}}); err != nil {
+					panic(err)
+				}
+				for {
+					time.Sleep(time.Hour)
+				}
+			}
 			continue
 		case "userInput/cancel":
 			if err := json.NewEncoder(log).Encode(request); err != nil {
@@ -89,10 +97,23 @@ func startMuseAdmissionPeer(t *testing.T, mode string) (*msp.Connection, string)
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
+	blocked := make(chan struct{})
+	conn.OnNotification(func(method string, _ any) {
+		if method == "fixture/blocked" {
+			close(blocked)
+		}
+	})
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
 	if err := conn.Initialize(ctx); err != nil {
 		t.Fatal(err)
+	}
+	if mode == "blocked" {
+		select {
+		case <-blocked:
+		case <-ctx.Done():
+			t.Fatal("peer did not stop reading stdin")
+		}
 	}
 	return conn, log
 }
@@ -166,5 +187,71 @@ func TestMuseNativeLateACKCannotAdmitRetryWithWrongIdentity(t *testing.T) {
 	}
 	if err := s.RespondToPermission("q", response); err == nil {
 		t.Fatal("admitted response sent twice")
+	}
+}
+
+type musePipeFiller struct{ started chan struct{} }
+
+func (p *musePipeFiller) MarshalJSON() ([]byte, error) {
+	close(p.started)
+	return json.Marshal(map[string]any{"commandId": "018f0000-0000-7000-8000-000000000001", "sessionId": "m", "input": []any{map[string]any{"type": "text", "text": strings.Repeat("x", 8*1024*1024)}}})
+}
+
+func TestMusePermissionDeadlineIncludesBlockedPipeQueue(t *testing.T) {
+	conn, log := startMuseAdmissionPeer(t, "blocked")
+	s := &MuseSession{id: "m", conn: conn, pendingQuestions: map[string]map[string]any{"q": {"userInputId": "q"}}}
+	filling, stopFill := context.WithCancel(t.Context())
+	defer stopFill()
+	filler := make(chan error, 1)
+	started := make(chan struct{})
+	go func() {
+		_, err := conn.Request(filling, "turn/start", &musePipeFiller{started: started})
+		filler <- err
+	}()
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("filler never acquired writer")
+	}
+	response := map[string]any{"behavior": "deny", "message": "declined"}
+	answered := make(chan error, 1)
+	go func() { answered <- s.RespondToPermission("q", response) }()
+	select {
+	case err := <-answered:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("queued permission result=%v", err)
+		}
+	case <-time.After(7 * time.Second):
+		t.Fatal("permission exceeded its five-second deadline behind full pipe")
+	}
+	select {
+	case err := <-filler:
+		t.Fatalf("filler unexpectedly completed: %v", err)
+	default:
+	}
+	if len(s.PendingPermissions()) != 1 {
+		t.Fatal("write-queue deadline lost pending prompt")
+	}
+	commandID := s.pendingResponses["q"].params["commandId"]
+	stopFill()
+	select {
+	case err := <-filler:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("filler error=%v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("canceled filler writer leaked")
+	}
+	if err := conn.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RespondToPermission("q", response); err == nil {
+		t.Fatal("closed transport admitted retry")
+	}
+	if s.pendingResponses["q"].params["commandId"] != commandID {
+		t.Fatal("uncertain write-queue timeout changed command ID")
+	}
+	if requests := readMuseAdmissionRequests(t, log); len(requests) != 0 {
+		t.Fatalf("peer read after deliberately stopping stdin: %v", requests)
 	}
 }
