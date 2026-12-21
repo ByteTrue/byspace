@@ -1,7 +1,6 @@
 package providers
 
 import (
-	"runtime"
 	"testing"
 
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
@@ -10,35 +9,32 @@ import (
 // A configured provider whose executable is gone must report unavailable. Reporting only `enabled` made a provider whose
 // CLI had been removed look usable until the first message failed.
 func TestCustomProviderStatusProbesItsConfiguredCommand(t *testing.T) {
-	entries := BuildSnapshotEntries(nil, "", map[string]any{
+	entries := BuildSnapshotEntries(nil, "", isolatedCatalogConfig(t, map[string]any{
 		"diag": map[string]any{
 			"command": []any{"/nonexistent/provider-node", "/tmp/fake.mjs"},
 			"enabled": true,
 		},
-	})
+	}))
 	if got := entryStatus(t, entries, "diag"); got != "unavailable" {
 		t.Fatalf("missing binary reported %q", got)
 	}
 
-	// A binary that certainly exists on the host: /bin/sh is a Unix path and Windows has no /bin.
-	existing := "/bin/sh"
-	if runtime.GOOS == "windows" {
-		existing = "cmd.exe"
-	}
-	present := BuildSnapshotEntries(nil, "", map[string]any{
+	// The test executable is a controlled process, never an installed provider.
+	existing := mustTestExecutable(t)
+	present := BuildSnapshotEntries(nil, "", isolatedCatalogConfig(t, map[string]any{
 		"diag": map[string]any{
 			"command": []any{existing, "/tmp/fake.mjs"},
 			"enabled": true,
 		},
-	})
+	}))
 	if got := entryStatus(t, present, "diag"); got != "ready" {
 		t.Fatalf("existing binary reported %q", got)
 	}
 
 	// An explicitly disabled provider stays unavailable regardless of the binary.
-	disabled := BuildSnapshotEntries(nil, "", map[string]any{
+	disabled := BuildSnapshotEntries(nil, "", isolatedCatalogConfig(t, map[string]any{
 		"diag": map[string]any{"command": []any{existing}, "enabled": false},
-	})
+	}))
 	if got := entryStatus(t, disabled, "diag"); got != "unavailable" {
 		t.Fatalf("disabled provider reported %q", got)
 	}
@@ -62,11 +58,11 @@ func TestUnavailableProvidersCarryNoCatalog(t *testing.T) {
 	// Disable built-ins whose CLIs may be installed on the development machine or in CI.
 	t.Setenv("BYSPACE_NODE_ENV", "development")
 	t.Setenv("PATH", t.TempDir())
-	entries := BuildSnapshotEntries(nil, "", map[string]any{
+	entries := BuildSnapshotEntries(nil, "", isolatedCatalogConfig(t, map[string]any{
 		"codex":        map[string]any{"enabled": false},
 		MockProviderID: map[string]any{"enabled": false},
 		"diag":         map[string]any{"command": []any{"/nonexistent/provider"}, "enabled": false},
-	})
+	}))
 	byID := map[string]map[string]any{}
 	for _, entry := range entries {
 		byID[entry["provider"].(string)] = entry
@@ -87,7 +83,7 @@ func TestUnavailableProvidersCarryNoCatalog(t *testing.T) {
 		t.Fatalf("a custom provider switched off reports enabled=%v", byID["diag"]["enabled"])
 	}
 
-	ready := BuildSnapshotEntries(nil, "", nil)
+	ready := BuildSnapshotEntries(nil, "", isolatedCatalogConfig(t, nil))
 	for _, entry := range ready {
 		if entry["provider"] == MockProviderID {
 			if models, _ := entry["models"].([]sdk.CatalogModel); entry["status"] != "ready" || len(models) == 0 || entry["modes"] == nil {

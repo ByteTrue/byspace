@@ -4,16 +4,22 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
 
 func TestMain(m *testing.M) {
+	if (os.Getenv("BYSPACE_AGY_FIXTURE") == "1" || os.Getenv("BYSPACE_AGY_SCRIPT") != "" || os.Getenv("BYSPACE_AGY_REPLAY_DIR") != "") && slices.Contains(os.Args, "--version") {
+		fmt.Println("1.5.25")
+		os.Exit(0)
+	}
 	if os.Getenv("BYSPACE_MUSE_HELPER") == "1" {
 		runMuseMSPHelper()
 		return

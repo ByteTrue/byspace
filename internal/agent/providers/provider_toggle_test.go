@@ -19,7 +19,7 @@ func TestScriptedProviderRespectsTheEnabledSwitch(t *testing.T) {
 		return nil
 	}
 
-	on := entry(BuildSnapshotEntries(nil, "", nil), MockProviderID)
+	on := entry(BuildSnapshotEntries(nil, "", isolatedCatalogConfig(t, nil)), MockProviderID)
 	if on == nil {
 		t.Fatal("the development build should list the scripted provider")
 	}
@@ -27,9 +27,9 @@ func TestScriptedProviderRespectsTheEnabledSwitch(t *testing.T) {
 		t.Fatalf("enabled=%v status=%v, want it ready by default", on["enabled"], on["status"])
 	}
 
-	off := entry(BuildSnapshotEntries(nil, "", map[string]any{
+	off := entry(BuildSnapshotEntries(nil, "", isolatedCatalogConfig(t, map[string]any{
 		MockProviderID: map[string]any{"enabled": false},
-	}), MockProviderID)
+	})), MockProviderID)
 	if off == nil {
 		t.Fatal("the entry must stay listed so settings can switch it back on")
 	}
@@ -49,9 +49,9 @@ func TestScriptedProviderRespectsTheEnabledSwitch(t *testing.T) {
 func TestScriptedProviderAppearsOnce(t *testing.T) {
 	t.Setenv("BYSPACE_NODE_ENV", "development")
 
-	entries := BuildSnapshotEntries(nil, "", map[string]any{
+	entries := BuildSnapshotEntries(nil, "", isolatedCatalogConfig(t, map[string]any{
 		MockProviderID: map[string]any{"enabled": false},
-	})
+	}))
 	count := 0
 	for _, e := range entries {
 		if e["provider"] == MockProviderID {

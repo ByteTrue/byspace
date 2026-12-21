@@ -23,7 +23,7 @@ func TestCatalogRefreshPolicyFollowsResolvedProviderRuntime(t *testing.T) {
 }
 
 func TestBuiltinsStartEnabled(t *testing.T) {
-	entries := BuildSnapshotEntries(nil, "", nil)
+	entries := BuildSnapshotEntries(nil, "", isolatedCatalogConfig(t, nil))
 	byID := make(map[string]bool, len(entries))
 	for _, entry := range entries {
 		id, _ := entry["provider"].(string)
@@ -45,7 +45,7 @@ func TestBuiltinsStartEnabled(t *testing.T) {
 // An explicit user switch still wins over the default.
 func TestExplicitDisableOverridesTheDefault(t *testing.T) {
 	overrides := map[string]any{"pi": map[string]any{"enabled": false}}
-	entries := BuildSnapshotEntries(nil, "", overrides)
+	entries := BuildSnapshotEntries(nil, "", isolatedCatalogConfig(t, overrides))
 	for _, entry := range entries {
 		if entry["provider"] != "pi" {
 			continue
@@ -68,7 +68,7 @@ func TestSnapshotUsesDiscoveredModelsOnlyForReadyProviders(t *testing.T) {
 			return ProviderCatalog{Models: []sdk.CatalogModel{{ID: "probe/one", Label: "Probe One", Provider: "pi"}}}
 		}
 		return ProviderCatalog{}
-	}, "fake-pi", map[string]any{"codex": map[string]any{"enabled": false}})
+	}, mustTestExecutable(t), isolatedCatalogConfig(t, map[string]any{"codex": map[string]any{"enabled": false}}))
 
 	if !probed["pi"] {
 		t.Fatal("pi was not probed although its override makes it available")
@@ -100,7 +100,7 @@ func TestClaudeDiscoveryFailureKeepsCuratedCatalogAndPublishesError(t *testing.T
 			}
 		}
 		return ProviderCatalog{}
-	}, "fake-pi", map[string]any{"claude": map[string]any{"command": []any{mustTestExecutable(t)}}})
+	}, "", isolatedCatalogConfig(t, map[string]any{"claude": map[string]any{"command": []any{mustTestExecutable(t)}}}))
 	for _, entry := range entries {
 		if entry["provider"] != "claude" {
 			continue
