@@ -36,6 +36,13 @@ import { expectOpenedProject } from "../support/helpers/project-picker-ui";
 import { connectSeedConnection } from "../support/helpers/seed-connection";
 import { getServerId } from "../support/helpers/server-id";
 
+const CLEANUP = {
+  recursive: true,
+  force: true,
+  maxRetries: TEMP_CLEANUP_RETRIES,
+  retryDelay: TEMP_CLEANUP_RETRY_DELAY_MS,
+};
+
 const MOD = process.platform === "darwin" ? "Meta" : "Control";
 
 const SECONDARY_HOST_ID = "add-project-flow-secondary";
@@ -142,12 +149,7 @@ test.describe("Add project sheet", () => {
 
     test.afterAll(async () => {
       await secondaryHost?.close();
-      await rm(secondaryHome, {
-        recursive: true,
-        force: true,
-        maxRetries: TEMP_CLEANUP_RETRIES,
-        retryDelay: TEMP_CLEANUP_RETRY_DELAY_MS,
-      });
+      await rm(secondaryHome, CLEANUP);
     });
 
     test("browses folders on the selected secondary host", async ({ page }) => {
@@ -233,7 +235,7 @@ test.describe("Add project sheet", () => {
         await expect(page.getByTestId("host-picker-trigger")).toContainText(SECONDARY_HOST_LABEL);
         await expectProjectDirectory(directoryPath);
       } finally {
-        await rm(parentDirectory, { recursive: true, force: true });
+        await rm(parentDirectory, CLEANUP);
       }
     });
   });
@@ -295,6 +297,10 @@ test.describe("Add project sheet", () => {
       await expect(childRow).toBeVisible();
       await input.fill(parent);
       await expect(addProjectFlowSubmit(page)).toBeDisabled();
+      await input.fill(parent + path.sep + ".");
+      await expect(addProjectFlowSubmit(page)).toBeDisabled();
+      await input.fill(child + path.sep + "..");
+      await expect(addProjectFlowSubmit(page)).toBeDisabled();
       await input.fill("~/" + path.basename(parent));
       await expect(addProjectFlowSubmit(page)).toBeDisabled();
       await input.fill(path.basename(parent));
@@ -318,12 +324,7 @@ test.describe("Add project sheet", () => {
     } finally {
       if (childId) await connection.removeProject(childId);
       await connection.close();
-      await rm(parent, {
-        recursive: true,
-        force: true,
-        maxRetries: TEMP_CLEANUP_RETRIES,
-        retryDelay: TEMP_CLEANUP_RETRY_DELAY_MS,
-      });
+      await rm(parent, CLEANUP);
     }
   });
 
@@ -387,12 +388,7 @@ test.describe("Add project sheet", () => {
       });
     } finally {
       if (projectId) await removeCreatedProject(rowPath(11), projectId);
-      await rm(parentDirectory, {
-        recursive: true,
-        force: true,
-        maxRetries: TEMP_CLEANUP_RETRIES,
-        retryDelay: TEMP_CLEANUP_RETRY_DELAY_MS,
-      });
+      await rm(parentDirectory, CLEANUP);
     }
   });
 
@@ -424,7 +420,7 @@ test.describe("Add project sheet", () => {
       });
     } finally {
       if (projectId) await removeCreatedProject(secondPath, projectId);
-      await rm(parentDirectory, { recursive: true, force: true });
+      await rm(parentDirectory, CLEANUP);
     }
   });
 
@@ -451,7 +447,7 @@ test.describe("Add project sheet", () => {
       await expect(addProjectFlow(page)).toBeVisible();
       await expect(addProjectFlowSubmit(page)).toBeDisabled();
     } finally {
-      await rm(parentDirectory, { recursive: true, force: true });
+      await rm(parentDirectory, CLEANUP);
     }
   });
 
@@ -511,7 +507,7 @@ test.describe("Add project sheet", () => {
       });
       await expect(addProjectFlowSubmit(page)).toBeDisabled();
     } finally {
-      await rm(parentDirectory, { recursive: true, force: true });
+      await rm(parentDirectory, CLEANUP);
     }
   });
 
@@ -536,7 +532,7 @@ test.describe("Add project sheet", () => {
       await expect(search).toBeVisible();
       await expect(location).toHaveText(locationBefore ?? "");
     } finally {
-      await rm(parentDirectory, { recursive: true, force: true });
+      await rm(parentDirectory, CLEANUP);
     }
   });
 
@@ -580,7 +576,7 @@ test.describe("Add project sheet", () => {
       await expectProjectDirectory(directoryPath);
     } finally {
       await removeCreatedProject(directoryPath, projectId).catch(() => undefined);
-      await rm(parentDirectory, { recursive: true, force: true });
+      await rm(parentDirectory, CLEANUP);
     }
   });
 });

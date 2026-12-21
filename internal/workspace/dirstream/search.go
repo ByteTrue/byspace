@@ -290,7 +290,7 @@ func searchChildren(input *searchInput) []rankedEntry {
 		return nil
 	}
 	var out []rankedEntry
-	for _, entry := range readChildren(parent, input.includeFiles) {
+	for _, entry := range input.readChildren(parent) {
 		if !isInsideRoot(input.root, entry.resolvedPath) || !shouldDiscover(entry, input) {
 			continue
 		}
@@ -315,7 +315,7 @@ func searchTree(input *searchInput) []rankedEntry {
 	for depth := 1; depth <= input.maxDepth && len(parents) > 0; depth++ {
 		var next []traversedEntry
 		for _, parent := range parents {
-			for _, child := range readChildren(parent.resolvedPath, input.includeFiles) {
+			for _, child := range input.readChildren(parent.resolvedPath) {
 				if !isInsideRoot(input.root, child.resolvedPath) || !shouldDiscover(child, input) {
 					continue
 				}

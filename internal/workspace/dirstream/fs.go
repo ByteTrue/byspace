@@ -52,7 +52,7 @@ func isInsideRoot(root, candidate string) bool {
 	return !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && rel != ".."
 }
 
-func readChildren(directory string, includeFiles bool) []childEntry {
+func (input *searchInput) readChildren(directory string) []childEntry {
 	entries, err := os.ReadDir(directory)
 	if err != nil {
 		return nil
@@ -76,7 +76,7 @@ func readChildren(directory string, includeFiles bool) []childEntry {
 		} else if entry.IsDir() {
 			kind = KindDirectory
 		}
-		if !includeFiles && kind == KindFile {
+		if !input.includeFiles && kind == KindFile {
 			continue
 		}
 		out = append(out, childEntry{name: entry.Name(), resolvedPath: resolved, kind: kind})

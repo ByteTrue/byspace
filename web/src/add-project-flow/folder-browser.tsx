@@ -17,6 +17,7 @@ import { useHostRuntimeConnection } from "@/runtime/host-runtime";
 import { Button } from "@/ui/button";
 import { Spinner } from "@/ui/spinner";
 import type { BrowseFolder, FolderTree } from "./model";
+import { FOLDER_LIST_STYLE } from "./result-list";
 import { joinDirectoryPath, parentDirectory, pathBaseName } from "./options";
 
 interface FolderRow {
@@ -38,7 +39,15 @@ interface TreeInput {
 function pathKey(path: string): string {
   const windows = /^(?:[A-Za-z]:|[\\/]{2})/u.test(path);
   const normalized = windows ? path.replaceAll("\\", "/").toLowerCase() : path;
-  return normalized.replace(/\/+$/u, "");
+  const root = normalized.match(/^(?:[a-z]:\/|\/\/[^/]+\/[^/]+\/?|\/)/u)?.[0];
+  if (!root) return normalized;
+  const parts: string[] = [];
+  for (const part of normalized.slice(root.length).split("/")) {
+    if (!part || part === ".") continue;
+    if (part === "..") parts.pop();
+    else parts.push(part);
+  }
+  return root.replace(/\/$/u, "") + "/" + parts.join("/");
 }
 
 function ancestors(path: string): string[] {
@@ -57,6 +66,7 @@ function toHostAbsolute(path: string, home: string | undefined): string {
 export function useFolderTree({ hostId, enabled, tree, projectPaths }: TreeInput) {
   const connection = useHostRuntimeConnection(hostId ?? "");
   const [showHidden, setShowHidden] = useState(false);
+  const toggleHidden = useCallback(() => setShowHidden((shown) => !shown), []);
   const paths = [...new Set(["~", tree.root, ...tree.expanded])];
   const canList = enabled && Boolean(connection);
   const queries = useFetchQueries(
@@ -105,13 +115,18 @@ export function useFolderTree({ hostId, enabled, tree, projectPaths }: TreeInput
     listings,
     root: tree.root,
     showHidden,
-    setShowHidden,
+    toggleHidden,
   };
 }
 
 type TreeView = ReturnType<typeof useFolderTree>;
 
-function ListingStatus({ view, path }: { view: TreeView; path: string }): ReactElement | null {
+interface ListingStatusProps {
+  view: TreeView;
+  path: string;
+}
+
+function ListingStatus({ view, path }: ListingStatusProps): ReactElement | null {
   const { t } = useTranslation();
   const query = view.listings.get(path);
   const retry = useCallback(() => {
@@ -163,7 +178,6 @@ function Breadcrumbs({ view, disabled, onBrowse }: BrowserProps): ReactElement {
     view.showHidden ? "projectPicker.hideHidden" : "projectPicker.showHidden",
   );
   const handleHome = useCallback(() => onBrowse("~", "navigate"), [onBrowse]);
-  const handleVisibility = useCallback(() => view.setShowHidden(!view.showHidden), [view]);
   return (
     <div className="flex min-w-0 items-center gap-1 border-b border-border px-1 py-0.5">
       <Button
@@ -190,7 +204,7 @@ function Breadcrumbs({ view, disabled, onBrowse }: BrowserProps): ReactElement {
         aria-label={visibilityLabel}
         title={visibilityLabel}
         disabled={disabled}
-        onClick={handleVisibility}
+        onClick={view.toggleHidden}
       >
         <Visibility />
       </Button>
@@ -198,15 +212,11 @@ function Breadcrumbs({ view, disabled, onBrowse }: BrowserProps): ReactElement {
   );
 }
 
-function FolderCrumb({
-  path,
-  disabled,
-  onBrowse,
-}: {
+interface FolderCrumbProps extends Omit<BrowserProps, "view"> {
   path: string;
-  disabled: boolean;
-  onBrowse: BrowseFolder;
-}): ReactElement {
+}
+
+function FolderCrumb({ path, disabled, onBrowse }: FolderCrumbProps): ReactElement {
   const handleClick = useCallback(() => onBrowse(path, "navigate"), [onBrowse, path]);
   return (
     <div className="flex shrink-0 items-center">
@@ -218,39 +228,30 @@ function FolderCrumb({
   );
 }
 
-function FolderIndent({
-  depth,
-  children,
-}: {
-  depth: number;
-  children: React.ReactNode;
-}): ReactElement {
-  const style = useMemo<CSSProperties>(() => ({ paddingInlineStart: (depth - 1) * 16 }), [depth]);
-  return <div style={style}>{children}</div>;
+interface FolderTreeRowProps extends BrowserProps {
+  row: FolderRow;
+  activeRef: Ref<HTMLButtonElement>;
+  tabIndex: number;
 }
 
 function FolderTreeRow({
   row,
   view,
-  selected,
   activeRef,
   disabled,
   tabIndex,
   onBrowse,
-}: {
-  row: FolderRow;
-  view: TreeView;
-  selected: boolean;
-  activeRef: Ref<HTMLButtonElement>;
-  disabled: boolean;
-  tabIndex: number;
-  onBrowse: BrowseFolder;
-}): ReactElement {
+}: FolderTreeRowProps): ReactElement {
   const { t } = useTranslation();
+  const selected = view.selected === row.id;
+  const style = useMemo<CSSProperties>(
+    () => ({ paddingInlineStart: (row.depth - 1) * 16 }),
+    [row.depth],
+  );
   const handleClick = useCallback(() => onBrowse(row.id, "toggle"), [onBrowse, row.id]);
   const Icon = row.expanded ? FolderOpen : Folder;
   return (
-    <FolderIndent depth={row.depth}>
+    <div style={style}>
       <Button
         ref={selected ? activeRef : null}
         variant="ghost"
@@ -264,7 +265,7 @@ function FolderTreeRow({
         title={row.id}
         onClick={handleClick}
         className={cn(
-          "h-8 w-full justify-start gap-1.5 px-2 font-normal",
+          "w-full scroll-mb-8 justify-start font-normal",
           selected && "bg-accent text-accent-foreground",
         )}
       >
@@ -282,7 +283,7 @@ function FolderTreeRow({
           <ListingStatus view={view} path={row.id} />
         </div>
       )}
-    </FolderIndent>
+    </div>
   );
 }
 
@@ -297,9 +298,12 @@ export function FolderBrowser(props: BrowserProps): ReactElement {
     if (!button) return;
     if (tree.current?.contains(document.activeElement)) button.focus({ preventScroll: true });
     button.scrollIntoView({ block: "nearest" });
-  }, [view.selected]);
+  }, [view.selected, view.activeIndex]);
   return (
-    <div className="flex h-[min(40dvh,18rem)] min-w-0 flex-col overflow-hidden rounded-lg border border-border bg-muted/20">
+    <div
+      style={FOLDER_LIST_STYLE}
+      className="flex min-w-0 flex-col overflow-hidden rounded-lg border border-border bg-muted/20"
+    >
       <Breadcrumbs {...props} />
       <div
         key={view.root}
@@ -314,7 +318,6 @@ export function FolderBrowser(props: BrowserProps): ReactElement {
             key={row.id}
             row={row}
             view={view}
-            selected={view.selected === row.id}
             activeRef={active}
             disabled={disabled}
             tabIndex={index === focusIndex ? 0 : -1}

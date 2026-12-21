@@ -2,12 +2,13 @@ import { useCallback, type ReactElement, type RefObject } from "react";
 import { Folder } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { buildProjectPickerOptions, type ProjectPickerOption } from "@/app/project-picker-options";
+import { i18n } from "@/i18n/i18next";
 import { SearchField } from "@/widgets/search-field";
 import { shortenPath } from "@/lib/shorten-path";
 import type { AddProjectHost, BrowseFolder, FolderTree } from "./model";
 import { FolderBrowser, useFolderTree } from "./folder-browser";
 import { pathBaseName } from "./options";
-import { ResultList, type ResultRow } from "./result-list";
+import { FOLDER_LIST_STYLE, ResultList, type ResultRow } from "./result-list";
 import { useDirectorySearch } from "./searches";
 import { resolveActiveIndex, type TabView } from "./tab-view";
 
@@ -27,11 +28,16 @@ export interface ExistingTabView extends TabView {
 
 function toExistingOption(option: ProjectPickerOption): ExistingOption {
   const shortPath = shortenPath(option.path);
+  const manual = option.kind === "path";
+  const title = manual
+    ? i18n.t("projectPicker.openFolder", { path: shortPath })
+    : pathBaseName(option.path);
+  const subtitle = manual ? i18n.t("projectPicker.fromPath") : shortPath;
   return {
     id: option.path,
     path: option.path,
-    title: option.kind === "path" ? `Open ${shortPath}` : pathBaseName(option.path),
-    subtitle: option.kind === "path" ? "From path" : shortPath,
+    title,
+    subtitle,
     icon: Folder,
     testID: `add-project-flow-path-${encodeURIComponent(option.path)}`,
   };
@@ -60,15 +66,11 @@ function folderResults({ query, selectedId, search, isAdded }: FolderResultsInpu
   return { results, index, duplicate };
 }
 
-function emptyTitle(
-  host: AddProjectHost | null,
-  duplicate: boolean,
-  t: (key: string) => string,
-): string {
-  if (!host) return "Connect a host to open a folder";
-  if (!host.online) return `${host.label} is offline`;
-  if (!host.canAddProject) return `Update ${host.label} to open a folder`;
-  return duplicate ? t("projectPicker.added") : t("projectPicker.noMatches");
+function emptyTitle(host: AddProjectHost | null, duplicate: boolean): string {
+  if (!host) return i18n.t("projectPicker.connectHost");
+  if (!host.online) return i18n.t("projectPicker.offline", { host: host.label });
+  if (!host.canAddProject) return i18n.t("projectPicker.updateHost", { host: host.label });
+  return i18n.t(duplicate ? "projectPicker.added" : "projectPicker.noMatches");
 }
 
 export function useExistingTab({
@@ -107,7 +109,7 @@ export function useExistingTab({
     if (canSubmit && path) openPath(path);
   }, [canSubmit, path, openPath]);
 
-  const title = emptyTitle(host, duplicate, t);
+  const title = emptyTitle(host, duplicate);
 
   return {
     rows: browsing ? folders.rows : results,
@@ -118,7 +120,7 @@ export function useExistingTab({
     loading: search.pending,
     error: search.error,
     emptyTitle: title,
-    submitLabel: "Open project",
+    submitLabel: t("projectPicker.openProject"),
     canSubmit,
     submit,
   };
@@ -159,6 +161,7 @@ export function ExistingTab({
       </div>
       {!view.browsing && (
         <ResultList
+          style={FOLDER_LIST_STYLE}
           rows={view.results}
           activeIndex={view.activeIndex}
           disabled={disabled}

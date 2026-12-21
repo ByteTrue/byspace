@@ -1428,6 +1428,12 @@ export const zhCN: TranslationResources = {
     },
   },
   projectPicker: {
+    openProject: "打开项目",
+    openFolder: "打开 {{path}}",
+    fromPath: "使用输入的路径",
+    connectHost: "连接主机以打开文件夹",
+    offline: "{{host}} 已离线",
+    updateHost: "更新 {{host}} 以打开文件夹",
     searchFolders: "搜索文件夹或输入路径",
     searchingFolders: "正在搜索文件夹…",
     added: "已添加",

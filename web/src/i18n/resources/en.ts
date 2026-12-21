@@ -1456,6 +1456,12 @@ export const en = {
     },
   },
   projectPicker: {
+    openProject: "Open project",
+    openFolder: "Open {{path}}",
+    fromPath: "From path",
+    connectHost: "Connect a host to open a folder",
+    offline: "{{host}} is offline",
+    updateHost: "Update {{host}} to open a folder",
     searchFolders: "Search folders or enter a path",
     searchingFolders: "Searching folders...",
     added: "Already added",
