@@ -1,4 +1,4 @@
-import { createServer, type ServerResponse } from "node:http";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 
 interface Session {
   model: string;
@@ -7,11 +7,40 @@ interface Session {
   turn: number;
 }
 
+interface ControlRequest {
+  model?: { providerID: string; id: string; variant?: string };
+  agent?: string;
+}
+
+async function readControlRequest(request: IncomingMessage): Promise<ControlRequest> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of request) chunks.push(Buffer.from(chunk));
+  const raw = Buffer.concat(chunks).toString();
+  return raw ? JSON.parse(raw) : {};
+}
+
+function updateControl(session: Session, action: string, body: ControlRequest): string | null {
+  if (action === "model") {
+    const model = body.model;
+    if (!model || model.providerID !== "owned" || !["native-a", "native-b"].includes(model.id)) {
+      return "Unknown controlled model";
+    }
+    session.model = model.id;
+    session.variant = model.variant || "default";
+  } else if (action === "agent") {
+    const agent = body.agent;
+    if (!agent || !["build", "plan"].includes(agent)) return "Unknown controlled agent";
+    session.agent = agent;
+  }
+  return null;
+}
+
 /** Owned v2 HTTP/SSE boundary; never discovers or launches an installed OpenCode. */
 export async function startOpenCodeControlPeer() {
   const streams = new Set<ServerResponse>();
   const sessions = new Map<string, Session>();
   let sequence = 0;
+  let controlWrites = 0;
   const server = createServer(async (request, response) => {
     const url = new URL(request.url ?? "/", "http://127.0.0.1");
     const route = url.pathname;
@@ -22,10 +51,7 @@ export async function startOpenCodeControlPeer() {
       request.on("close", () => streams.delete(response));
       return;
     }
-    const chunks: Buffer[] = [];
-    for await (const chunk of request) chunks.push(Buffer.from(chunk));
-    const raw = Buffer.concat(chunks).toString();
-    const body = raw ? JSON.parse(raw) : {};
+    const body = await readControlRequest(request);
     function reply(data: unknown) {
       response.writeHead(200, { "Content-Type": "application/json" });
       response.end(JSON.stringify({ data }));
@@ -62,11 +88,22 @@ export async function startOpenCodeControlPeer() {
         response.writeHead(404).end();
         return;
       }
-      if (action === "model") {
-        session.model = body.model.id;
-        session.variant = body.model.variant ?? "default";
+      if (!action && request.method === "GET") {
+        reply({
+          id,
+          agent: session.agent,
+          model: { providerID: "owned", id: session.model, variant: session.variant },
+        });
+        return;
       }
-      if (action === "agent") session.agent = body.agent;
+      if (["model", "agent"].includes(action) && request.method === "POST") {
+        const error = updateControl(session, action, body);
+        if (error) {
+          response.writeHead(400).end(error);
+          return;
+        }
+        controlWrites++;
+      }
       const isList = ["message", "permission", "form"].includes(action);
       reply(isList ? [] : { id, outcome: "succeeded", time: { idle: session.turn } });
       if (action !== "prompt") return;
@@ -102,6 +139,15 @@ export async function startOpenCodeControlPeer() {
   if (!address || typeof address === "string") throw new Error("Peer did not bind loopback");
   return {
     url: `http://127.0.0.1:${address.port}`,
+    readState: () => ({
+      sessions: Array.from(sessions.values(), ({ model, variant, agent, turn }) => ({
+        model,
+        variant,
+        agent,
+        turn,
+      })),
+      controlWrites,
+    }),
     close: async () => {
       for (const stream of streams) stream.end();
       server.closeAllConnections();
