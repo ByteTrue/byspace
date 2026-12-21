@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -122,6 +123,111 @@ func TestClaudeRejectedModeLeavesDaemonStateUnchanged(t *testing.T) {
 			after, _ := session.GetState(t.Context())
 			if before.SessionID != after.SessionID || before.SessionFile != after.SessionFile {
 				t.Fatalf("session changed: %+v -> %+v", before, after)
+			}
+		})
+	}
+}
+
+// This fixture exercises the server's event subscription without launching a provider process.
+func claudeModeOwnershipServer(t *testing.T) (*Server, *managedPi, *idleStubSession) {
+	t.Helper()
+	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "1")
+	srv, err := New(Options{HomeDir: t.TempDir(), Version: "test", SkipProviderCatalogWarmup: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = srv.Close() })
+	rec := coldAgent(t, srv, "agt_claude_stale_mode", "claude")
+	mode := "plan"
+	rec.Config = &store.AgentConfig{ModeID: &mode}
+	rec.LastModeID = &mode
+	if err := srv.store.UpsertAgent(rec); err != nil {
+		t.Fatal(err)
+	}
+	oldSession := &idleStubSession{}
+	srv.startProviderSession = func(providers.LaunchConfig) (providers.ManagedSession, error) {
+		return oldSession, nil
+	}
+	old, err := srv.startOrGetPiAgent(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return srv, old, oldSession
+}
+
+func TestClaudeObservedModeIgnoresReplacedSession(t *testing.T) {
+	srv, old, oldSession := claudeModeOwnershipServer(t)
+	srv.startProviderSession = func(providers.LaunchConfig) (providers.ManagedSession, error) {
+		return &idleStubSession{}, nil
+	}
+	current, err := srv.restartAgentSession(t.Context(), old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.agentPersistence.Wait()
+	sink := attachTestBroadcastClient(t, srv)
+	srv.mu.Lock()
+	srv.timelineViews[sink] = map[string]bool{current.recordSnapshot().ID: true}
+	srv.mu.Unlock()
+
+	oldSession.emit(map[string]any{"type": "mode_changed", "currentModeId": "default"})
+
+	assertClaudeMode(t, srv, current, "plan")
+	if frames := sink.count(); frames != 0 {
+		t.Fatalf("replaced session broadcast %d frames: %v", frames, decodeRecordedMessages(t, sink))
+	}
+}
+
+func TestClaudeObservedModeIgnoresRemovedOrArchivedSession(t *testing.T) {
+	for _, transition := range []string{"removed", "archived", "record removed", "record archived"} {
+		t.Run(transition, func(t *testing.T) {
+			srv, old, session := claudeModeOwnershipServer(t)
+			srv.agentPersistence.Wait()
+			id := old.recordSnapshot().ID
+			switch transition {
+			case "removed":
+				srv.handleDeleteAgent(t.Context(), &recordingSink{}, request(t, map[string]any{"agentId": id}))
+			case "archived":
+				if err := srv.archiveAgentByID(t.Context(), id, "archive"); err != nil {
+					t.Fatal(err)
+				}
+			case "record removed":
+				if err := srv.store.DeleteAgent(id); err != nil {
+					t.Fatal(err)
+				}
+			case "record archived":
+				_, _, err := srv.store.UpdateAgent(id, func(rec *store.AgentRecord) bool {
+					*rec = store.BuildArchivedAgentRecord(*rec, "2026-01-02T00:00:00Z")
+					return true
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			before, err := store.New(srv.homeDir).GetAgent(id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			beforeRuntime := old.recordSnapshot()
+			sink := attachTestBroadcastClient(t, srv)
+			srv.mu.Lock()
+			srv.timelineViews[sink] = map[string]bool{id: true}
+			srv.mu.Unlock()
+
+			session.emit(map[string]any{"type": "mode_changed", "currentModeId": "default"})
+
+			after, err := store.New(srv.homeDir).GetAgent(id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(before, after) {
+				t.Fatalf("stale event changed persisted record: before=%+v after=%+v", before, after)
+			}
+			if !reflect.DeepEqual(beforeRuntime, old.recordSnapshot()) {
+				t.Fatal("stale event changed the old runtime's record")
+			}
+			if frames := sink.count(); frames != 0 {
+				t.Fatalf("stale session broadcast %d frames: %v", frames, decodeRecordedMessages(t, sink))
 			}
 		})
 	}
