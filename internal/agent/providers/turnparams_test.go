@@ -230,10 +230,14 @@ func TestClaudeLaunchArgsUltracodeSettings(t *testing.T) {
 			for key, value := range tt.options {
 				options[key] = value
 			}
-			args := claudeLaunchArgs(LaunchConfig{
-				Model: tt.model, ThinkingOptionID: tt.thinking,
+			cfg, err := effectiveLaunchConfig(LaunchConfig{
+				Provider: "claude", Model: tt.model, ThinkingOptionID: tt.thinking,
 				FeatureValues: tt.features, ProviderOptions: options,
 			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			args := claudeLaunchArgs(cfg)
 			effortIndex := slices.Index(args, "--effort")
 			if effortIndex < 0 || args[effortIndex+1] != tt.wantEffort {
 				t.Fatalf("effort: want %q, args %v", tt.wantEffort, args)

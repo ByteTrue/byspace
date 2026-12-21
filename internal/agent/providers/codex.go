@@ -49,6 +49,7 @@ type CodexSession struct {
 	modelProvider            string
 	thinking                 string
 	modeID                   string
+	featurePreferenceUpdates map[string]any
 	featureValues            map[string]any
 	providerOptions          map[string]any
 	controlModels            []sdk.CatalogModel
@@ -212,14 +213,17 @@ func startCodexSessionWithArgs(cfg LaunchConfig, cmdOverride string, commandArgs
 	if s.featureValues == nil {
 		s.featureValues = map[string]any{}
 	}
-	for _, key := range []string{"service_tier", "plan_mode"} {
-		if _, legacy := s.featureValues["fast_mode"]; key == "service_tier" && legacy {
-			continue
+	// Lower-level adapter callers still use legacy featureValues. Normalize resets before
+	// native type validation, after the common boundary has resolved option precedence.
+	s.featureValues = resetCodexControls(s.featureValues)
+	if value, present := s.featureValues["plan_mode"]; present {
+		if _, ok := value.(bool); !ok {
+			return failStart(fmt.Errorf("Codex plan_mode must be a boolean"))
 		}
-		if _, explicit := s.featureValues[key]; !explicit {
-			if value, configured := s.providerOptions[key]; configured {
-				s.featureValues[key] = value
-			}
+	}
+	if value, present := s.featureValues["service_tier"]; present {
+		if _, ok := value.(string); !ok {
+			return failStart(fmt.Errorf("Codex service_tier must be a string"))
 		}
 	}
 	s.normalizeTierLocked()

@@ -71,6 +71,7 @@ func resolveCodexTier(requested string, model *sdk.CatalogModel, supportsUnadver
 // NormalizeCodexFeatureValues upgrades saved profile speeds without changing the
 // saved profile. An unavailable paid tier becomes explicit Normal on this launch.
 func NormalizeCodexFeatureValues(values map[string]any, model sdk.CatalogModel) (map[string]any, error) {
+	values = resetCodexControls(values)
 	next := maps.Clone(values)
 	if next == nil {
 		next = map[string]any{}
@@ -114,7 +115,13 @@ func (s *CodexSession) normalizeTierLocked() {
 			requested = "fast"
 		}
 	}
-	tier, _ := s.resolveTierLocked(requested)
+	tier, available := s.resolveTierLocked(requested)
+	if !available {
+		if s.featurePreferenceUpdates == nil {
+			s.featurePreferenceUpdates = map[string]any{}
+		}
+		s.featurePreferenceUpdates["service_tier"] = "default"
+	}
 	values := maps.Clone(s.featureValues)
 	if values == nil {
 		values = map[string]any{}
@@ -126,6 +133,7 @@ func (s *CodexSession) normalizeTierLocked() {
 // ApplyFeatureValues accepts only live composer controls. Native policy stays in
 // ProviderOptions and requires an explicit restart, never a toggle-shaped patch.
 func (s *CodexSession) ApplyFeatureValues(_ context.Context, patch map[string]any) error {
+	patch = resetCodexControls(patch)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	values := maps.Clone(s.featureValues)
@@ -175,7 +183,38 @@ func (s *CodexSession) ApplyFeatureValues(_ context.Context, patch map[string]an
 		}
 	}
 	s.featureValues = values
+	if s.featurePreferenceUpdates == nil {
+		s.featurePreferenceUpdates = map[string]any{}
+	}
+	for key := range patch {
+		if key == "fast_mode" {
+			key = "service_tier"
+		}
+		s.featurePreferenceUpdates[key] = values[key]
+	}
 	return nil
+}
+
+// FeaturePreferenceUpdates contains only acknowledged changes and safety corrections. It never
+// materializes a configured default as Agent intent merely because a session was opened.
+func (s *CodexSession) FeaturePreferenceUpdates() map[string]any {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return maps.Clone(s.featurePreferenceUpdates)
+}
+
+func resetCodexControls(values map[string]any) map[string]any {
+	next := maps.Clone(values)
+	for _, key := range []string{"service_tier", "plan_mode", "fast_mode"} {
+		if value, present := next[key]; present && value == nil {
+			if key == "service_tier" {
+				next[key] = "default"
+			} else {
+				next[key] = false
+			}
+		}
+	}
+	return next
 }
 
 func validateCodexMode(mode string) error {

@@ -118,8 +118,10 @@ How each adapter consumes the options:
   selectors are consumed as identity, not copied into `config`; `model_providers` is reserved for
   daemon-owned endpoint integration. Legacy `fast_mode` is
   normalized per layer to `service_tier`, so an explicit false overrides an inherited Fast selection.
-  Explicit Normal or null sends `serviceTier: "default"`; omission leaves the native default alone.
-  Model-specific tier validation and live tier retention remain separate from default resolution.
+  Explicit Normal/null and an absent speed send `serviceTier: "default"`, preventing a paid native
+  default from filling the gap. Native model/version capabilities normalize Fast to the supported tier
+  ID and unavailable paid selections to Normal. Runtime acknowledgements and safety downgrades replace
+  stale Agent control preferences; merely opening or restoring a session never saves inherited controls.
   See the [Codex configuration reference](https://developers.openai.com/codex/config-reference).
 - **Claude:** mapped to launch flags and a merged `--settings` JSON. `allowedTools` →
   `--allowedTools`, `additionalDirectories` → `--add-dir`, and `disallowedTools` → `--disallowedTools`

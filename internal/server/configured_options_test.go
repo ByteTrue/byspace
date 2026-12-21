@@ -75,7 +75,7 @@ func TestConfiguredOptionsPeer(t *testing.T) {
 			}
 			result = map[string]any{"turn": map[string]any{"id": "options-turn"}}
 		case "model/list":
-			result = map[string]any{"data": []any{map[string]any{"id": "native-model", "displayName": "Controlled model", "isDefault": true}}}
+			result = map[string]any{"data": []any{map[string]any{"id": "native-model", "displayName": "Controlled model", "isDefault": true, "serviceTiers": []any{map[string]any{"id": "priority", "name": "Fast"}}}}}
 		case "collaborationMode/list":
 			result = map[string]any{"data": []any{map[string]any{"name": "Plan", "mode": "plan"}, map[string]any{"name": "Code", "mode": "code"}}}
 		case "skills/list", "thread/items/list":
@@ -319,7 +319,7 @@ func TestConfiguredOptionsNextTurnDefaultsAndReset(t *testing.T) {
 					t.Fatal("BySpace control leaked into Codex native config")
 				}
 			}
-			tier := "fast"
+			tier := "priority"
 			if reset {
 				tier = "default"
 			}
@@ -335,6 +335,91 @@ func TestConfiguredOptionsNextTurnDefaultsAndReset(t *testing.T) {
 				t.Fatalf("plan default/reset not applied: %#v", turn)
 			}
 		})
+	}
+}
+
+func TestConfiguredOptionsInheritedFeaturesStayRawAcrossResume(t *testing.T) {
+	srv, cwd, log := configuredOptionsServer(t)
+	config := srv.store.LoadDaemonConfig()
+	defaults := config["providers"].(map[string]any)["codex"].(map[string]any)["options"].(map[string]any)
+	defaults["plan_mode"] = true
+	defaults["service_tier"] = "fast"
+	if _, err := srv.store.SaveDaemonConfigChecked(config); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(map[string]any{"config": map[string]any{"provider": "configured-options", "cwd": cwd, "model": "native-model"}})
+	sink := &recordingSink{}
+	srv.handleCreateAgent(t.Context(), sink, raw)
+	records, err := srv.store.ListAgents()
+	if err != nil || len(records) != 1 {
+		t.Fatalf("create: %v %v %v", records, err, sink.texts)
+	}
+	if len(records[0].Config.FeatureValues) != 0 || len(records[0].Config.ProviderOptions) != 0 {
+		t.Fatalf("inherited defaults became raw intent: %+v", records[0].Config)
+	}
+	if err := srv.Close(); err != nil {
+		t.Fatal(err)
+	}
+	defaults["plan_mode"] = false
+	if _, err := store.New(srv.homeDir).SaveDaemonConfigChecked(config); err != nil {
+		t.Fatal(err)
+	}
+	restored := newIsolatedTestServer(t, srv.homeDir)
+	mp, err := restored.ensureAgentLoaded(records[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := mp.session.Prompt(t.Context(), "controlled inherited options", nil); err != nil {
+		t.Fatal(err)
+	}
+	turns := codexControlRequests(t, log, "turn/start")
+	if len(turns) != 1 || turns[0]["serviceTier"] != "priority" || turns[0]["collaborationMode"].(map[string]any)["mode"] != "code" {
+		t.Fatalf("resume froze old defaults: %v", turns)
+	}
+	saved, _ := store.New(srv.homeDir).GetAgent(records[0].ID)
+	if len(saved.Config.FeatureValues) != 0 {
+		t.Fatalf("resume materialized inherited controls: %v", saved.Config.FeatureValues)
+	}
+}
+
+func TestConfiguredOptionsAcknowledgedResetReplacesOldAgentOptions(t *testing.T) {
+	srv, cwd, log := configuredOptionsServer(t)
+	own := map[string]any{"service_tier": "fast", "plan_mode": true}
+	raw, _ := json.Marshal(map[string]any{"config": map[string]any{"provider": "configured-options", "cwd": cwd, "model": "native-model", "providerOptions": own}})
+	sink := &recordingSink{}
+	srv.handleCreateAgent(t.Context(), sink, raw)
+	records, err := srv.store.ListAgents()
+	if err != nil || len(records) != 1 {
+		t.Fatalf("create: %v %v %v", records, err, sink.texts)
+	}
+	before, _ := json.Marshal(records[0].Config.ProviderOptions)
+	expected, _ := json.Marshal(own)
+	if string(before) != string(expected) {
+		t.Fatalf("launch rewrote raw Agent options: %s", before)
+	}
+	sink = &recordingSink{}
+	srv.handleAgentConfigApply(t.Context(), sink, request(t, map[string]any{"agentId": records[0].ID, "config": map[string]any{"featureValues": map[string]any{"service_tier": nil, "plan_mode": nil}}}))
+	if responsePayload(t, sink)["accepted"] != true {
+		t.Fatalf("null reset: %v", responsePayload(t, sink))
+	}
+	saved, _ := store.New(srv.homeDir).GetAgent(records[0].ID)
+	if saved.Config.ProviderOptions["service_tier"] != "default" || saved.Config.ProviderOptions["plan_mode"] != false {
+		t.Fatalf("acknowledged reset left stronger stale intent: %+v", saved.Config)
+	}
+	if err := srv.Close(); err != nil {
+		t.Fatal(err)
+	}
+	restored := newIsolatedTestServer(t, srv.homeDir)
+	mp, err := restored.ensureAgentLoaded(records[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := mp.session.Prompt(t.Context(), "controlled reset", nil); err != nil {
+		t.Fatal(err)
+	}
+	turns := codexControlRequests(t, log, "turn/start")
+	if len(turns) != 1 || turns[0]["serviceTier"] != "default" || turns[0]["collaborationMode"].(map[string]any)["mode"] != "code" {
+		t.Fatalf("resume resurrected old selection: %v", turns)
 	}
 }
 

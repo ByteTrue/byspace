@@ -4899,7 +4899,11 @@ func (s *Server) agentFeatureDefinitions(rec store.AgentRecord) []providers.Feat
 		if session, ok := mp.session.(interface {
 			FeatureDefinitions() []providers.FeatureDefinition
 		}); ok {
-			return session.FeatureDefinitions()
+			features := session.FeatureDefinitions()
+			if source, ok := mp.session.(interface{ EffectiveFeatureValues() map[string]any }); ok {
+				features = providers.FeaturesWithValues(features, source.EffectiveFeatureValues())
+			}
+			return features
 		}
 	}
 	features := spec.Features

@@ -223,11 +223,15 @@ func EffectiveProviderFeatureValues(spec ProviderSpec, options, own, ownOptions 
 			values[key] = cloneOptionValue(value)
 		}
 	}
+	if spec.Protocol == "codex-rpc" {
+		values = resetCodexControls(values)
+	}
 	return values
 }
 
 // Convert each layer before merging so an explicit legacy reset beats a base's current spelling.
 func normalizeNativeOptions(protocol string, options map[string]any) map[string]any {
+	options = normalizeModelSelectors(options)
 	if protocol != "codex-rpc" {
 		return options
 	}
@@ -254,12 +258,39 @@ func normalizeNativeOptions(protocol string, options map[string]any) map[string]
 	return normalized
 }
 
+// Canonicalize within each layer before inheritance; a null selector clears lower aliases too.
+func normalizeModelSelectors(options map[string]any) map[string]any {
+	for _, key := range []string{"modelProvider", "model_provider", "providerID"} {
+		if value, present := options[key]; present {
+			normalized := mergeProviderOptions(nil, options)
+			delete(normalized, "model_provider")
+			delete(normalized, "providerID")
+			normalized["modelProvider"] = value
+			return normalized
+		}
+	}
+	return options
+}
+
 // FeaturesWithValues overlays the effective view without changing shared spec definitions.
 // Null resets to the control's native default; omission leaves configured defaults in place.
 func FeaturesWithValues(features []FeatureDefinition, values map[string]any) []FeatureDefinition {
 	result := append([]FeatureDefinition(nil), features...)
 	for i := range result {
 		if value, present := values[result[i].ID]; present && value != nil {
+			if result[i].ID == "service_tier" {
+				requested, _ := value.(string)
+				value = "default"
+				for _, option := range result[i].Options {
+					if option.ID == requested {
+						value = option.ID
+						break
+					}
+					if requested == "fast" && strings.EqualFold(option.Label, "Fast") {
+						value = option.ID
+					}
+				}
+			}
 			result[i].DefaultValue = value
 		}
 	}

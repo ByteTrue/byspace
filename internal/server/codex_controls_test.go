@@ -219,20 +219,22 @@ func TestCodexAutoReviewRequiresNativeCapability(t *testing.T) {
 	}
 }
 
-func TestCodexConfiguredDefaultsDoNotReassertClearedControls(t *testing.T) {
+func TestCodexAgentOptionsOutrankLegacyFeatures(t *testing.T) {
 	binary := buildCodexControlPeer(t)
 	for _, features := range []map[string]any{nil, {"service_tier": "default", "plan_mode": false}, {"fast_mode": false, "plan_mode": false}} {
 		srv, mp, capture := codexControlServer(t, binary, "derived-codex", features, "0.156.0", map[string]any{"service_tier": "priority", "plan_mode": true})
 		want := "priority"
-		if features != nil {
-			want = "default"
-		}
 		saved, err := store.New(srv.homeDir).GetAgent(mp.recordSnapshot().ID)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if saved.Config.FeatureValues["service_tier"] != want {
-			t.Fatalf("effective tier=%v", saved.Config.FeatureValues)
+		if saved.Config.ProviderOptions["service_tier"] != "priority" || saved.Config.ProviderOptions["plan_mode"] != true {
+			t.Fatalf("raw Agent option intent changed: %+v", saved.Config)
+		}
+		for _, feature := range srv.agentFeatureDefinitions(mp.recordSnapshot()) {
+			if feature.ID == "service_tier" && feature.DefaultValue != want {
+				t.Fatalf("effective tier=%v", feature)
+			}
 		}
 		if err := mp.session.Prompt(t.Context(), "controlled defaults", nil); err != nil {
 			t.Fatal(err)
@@ -329,6 +331,45 @@ func TestCodexCapabilitiesAndControlOwnership(t *testing.T) {
 				t.Fatal("settings started a turn")
 			}
 		})
+	}
+}
+
+func TestCodexAgentOptionSafetyDowngradeSurvivesResume(t *testing.T) {
+	binary := buildCodexControlPeer(t)
+	srv, mp, capture := codexControlServer(t, binary, "derived-codex", nil, "0.155.0", map[string]any{"service_tier": "fast"})
+	id := mp.recordSnapshot().ID
+	original, _ := store.New(srv.homeDir).GetAgent(id)
+	if original.Config.ProviderOptions["service_tier"] != "fast" || len(original.Config.FeatureValues) != 0 {
+		t.Fatalf("opening materialized effective preferences: %+v", original.Config)
+	}
+	sink := &recordingSink{}
+	srv.handleSetAgentModel(t.Context(), sink, request(t, map[string]any{"agentId": id, "modelId": "vendor/slow"}))
+	if responsePayload(t, sink)["accepted"] != true {
+		t.Fatal(responsePayload(t, sink))
+	}
+	saved, _ := store.New(srv.homeDir).GetAgent(id)
+	if saved.Config.ProviderOptions["service_tier"] != "default" || saved.Config.FeatureValues["service_tier"] != "default" {
+		t.Fatalf("safety downgrade left stale paid intent: %+v", saved.Config)
+	}
+	if err := srv.Close(); err != nil {
+		t.Fatal(err)
+	}
+	restored := newIsolatedTestServer(t, srv.homeDir)
+	reloaded, err := restored.ensureAgentLoaded(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sink = &recordingSink{}
+	restored.handleSetAgentModel(t.Context(), sink, request(t, map[string]any{"agentId": id, "modelId": "vendor/model-a"}))
+	if responsePayload(t, sink)["accepted"] != true {
+		t.Fatal(responsePayload(t, sink))
+	}
+	if err := reloaded.session.Prompt(t.Context(), "controlled safety restore", nil); err != nil {
+		t.Fatal(err)
+	}
+	turns := codexControlRequests(t, capture, "turn/start")
+	if len(turns) != 1 || turns[0]["serviceTier"] != "default" {
+		t.Fatalf("paid tier resurrected: %v", turns)
 	}
 }
 

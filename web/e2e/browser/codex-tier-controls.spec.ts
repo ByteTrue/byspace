@@ -87,9 +87,9 @@ async function selectModel(page: Page, model: string, draft = false) {
   await page.getByTestId("combined-model-selector").filter({ visible: true }).click();
   if (draft) await page.getByTestId("model-provider-codex").click();
   await page.getByTestId(`model-row-codex-${model}`).click();
-  await expect(
-    page.getByTestId("combined-model-selector").filter({ visible: true }),
-  ).toContainText(model);
+  await expect(page.getByTestId("combined-model-selector").filter({ visible: true })).toContainText(
+    model,
+  );
 }
 
 async function selectSpeed(page: Page, speed: string) {
@@ -118,11 +118,14 @@ for (const version of ["0.155.0", "0.156.0"]) {
         connectionIdPrefix: "codex-tier-proof",
       });
       try {
-        await connection.refreshProvidersSnapshot({ cwd: workspace.repoPath, providers: ["codex"] });
+        await connection.refreshProvidersSnapshot({
+          cwd: workspace.repoPath,
+          providers: ["codex"],
+        });
         await expect
           .poll(async () => {
             const snapshot = await connection.getProvidersSnapshot({ cwd: workspace.repoPath });
-            return snapshot.entries.find((entry) => entry.provider === "codex")?.models.length;
+            return snapshot.entries.find((entry) => entry.provider === "codex")?.models?.length;
           })
           .toBe(3);
         await gotoWorkspace(page, workspace.workspaceId);
@@ -134,9 +137,12 @@ for (const version of ["0.155.0", "0.156.0"]) {
         await page.screenshot({ path: testInfo.outputPath("draft-fast-plan.png") });
         await submitDraftAgent(page, "Check native Fast and Plan");
         await expect(
-          page.getByText("Native codex: model=native-a; effort=low; speed=priority; plan=plan; turn=1", {
-            exact: true,
-          }),
+          page.getByText(
+            "Native codex: model=native-a; effort=low; speed=priority; plan=plan; turn=1",
+            {
+              exact: true,
+            },
+          ),
         ).toBeVisible();
         await selectModel(page, "native-b");
         await sendPrompt(

@@ -117,6 +117,34 @@ func TestConfiguredOptionsRejectUnsupportedAdapterOptions(t *testing.T) {
 	}
 }
 
+func TestConfiguredOptionsModelAliasesRespectLayersAndReset(t *testing.T) {
+	for _, own := range []map[string]any{{"providerID": "agent"}, {"providerID": nil}} {
+		entries := EffectiveProviderConfigs(map[string]any{"opencode": map[string]any{"options": map[string]any{"modelProvider": "base"}}, "work": map[string]any{"extends": "opencode", "options": map[string]any{"model_provider": "derived"}}})
+		config := entries["work"].(map[string]any)
+		options, err := EffectiveProviderOptions("work", config, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		spec := ResolveProviderSpecWithConfig("work", config)
+		provider, _, err := spec.ResolveModelIdentity("native", options)
+		if err != nil || provider != "derived" {
+			t.Fatalf("derived alias lost: %q %v %#v", provider, err, options)
+		}
+		options, err = EffectiveProviderOptions("work", config, own)
+		if err != nil {
+			t.Fatal(err)
+		}
+		provider, _, err = spec.ResolveModelIdentity("native", options)
+		want := "agent"
+		if own["providerID"] == nil {
+			want = "work"
+		}
+		if err != nil || provider != want {
+			t.Fatalf("Agent alias/reset lost: %q want %q, %v %#v", provider, want, err, options)
+		}
+	}
+}
+
 func TestConfiguredOptionsLayersAndOwnership(t *testing.T) {
 	raw := map[string]any{
 		"codex": map[string]any{"params": map[string]any{"legacy": "base", "features": map[string]any{"multi_agent_v2": true, "network_proxy": true}}},
