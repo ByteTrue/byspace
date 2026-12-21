@@ -1,5 +1,5 @@
 import { Badge } from "@/ui/badge";
-import { Fragment, useCallback, useMemo, type MouseEvent, type ReactNode } from "react";
+import { useCallback, useMemo, type MouseEvent, type ReactNode } from "react";
 import {
   ExternalLink,
   Folder,
@@ -324,16 +324,16 @@ export function WorkspaceMetaRow(props: WorkspaceMetaRowInput) {
   if (items.length === 0) return null;
   return (
     // The Expo app's meta row: 6px between items and the dots, 3px inside an item.
-    <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+    <span className="flex w-full min-w-0 max-w-full flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-muted-foreground">
       {items.map((item, index) => (
-        <Fragment key={item.kind}>
+        <span key={item.kind} className="inline-flex min-w-0 max-w-full items-center gap-1.5">
           {index > 0 ? (
-            <span aria-hidden="true" className="text-muted-foreground">
+            <span aria-hidden="true" className="shrink-0 text-muted-foreground">
               ·
             </span>
           ) : null}
           <MetaItem item={item} hostBadge={hostBadge} />
-        </Fragment>
+        </span>
       ))}
     </span>
   );

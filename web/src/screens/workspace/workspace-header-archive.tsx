@@ -6,6 +6,7 @@ import type { WorkspaceDescriptor } from "@/stores/session-store";
 import { isHomeWorkspace } from "@/chief/home-workspace";
 import { useCheckoutStatusQuery } from "@/git/use-status-query";
 import { useWorkspaceArchive } from "@/workspace/use-workspace-archive";
+import { shouldWaitForWorktreeArchiveRisk } from "@/git/worktree-archive-warning";
 import { redirectIfArchivingActiveWorkspace } from "@/sidebar/workspace-archive-redirect";
 import { Button } from "@/ui/button";
 
@@ -31,15 +32,22 @@ function WorkspaceArchiveAction({
 }: WorkspaceHeaderArchiveProps & { workspace: WorkspaceDescriptor }) {
   const { t } = useTranslation();
   const [pending, setPending] = useState(false);
-  const { status } = useCheckoutStatusQuery({ serverId, cwd: workspace.workspaceDirectory });
+  const {
+    status,
+    isFetching: isRiskLoading,
+    isError,
+  } = useCheckoutStatusQuery({
+    serverId,
+    cwd: workspace.workspaceDirectory,
+  });
   const controller = useWorkspaceArchive({
     serverId,
     workspaceId,
     workspaceKind: workspace.workspaceKind,
     path: workspace.workspaceDirectory,
     name: workspace.name,
-    isDirty: status?.isDirty,
-    aheadOfOrigin: status?.aheadOfOrigin,
+    isDirty: isError ? workspace.gitRuntime?.isDirty : status?.isDirty,
+    aheadOfOrigin: isError ? null : status?.aheadOfOrigin,
     onSetHiding: setPending,
     onArchiveStarted: () => {
       onClose();
@@ -50,7 +58,8 @@ function WorkspaceArchiveAction({
       });
     },
   });
-  const waitingForRisk = workspace.workspaceKind === "worktree" && !status;
+  const waitingForRisk =
+    workspace.workspaceKind === "worktree" && shouldWaitForWorktreeArchiveRisk(isRiskLoading);
   return (
     <Button
       variant="ghost"

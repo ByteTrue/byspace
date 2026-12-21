@@ -580,7 +580,11 @@ func (s *Session) handleRawEvent(ev map[string]any) {
 		// ours to consume, not user-facing UI requests.
 		if method == "notify" {
 			if message, _ := ev["message"].(string); message != "" {
-				s.handleExtensionNotification(message)
+				if token := s.handleExtensionNotification(message); token != "" {
+					extraEvents = append(extraEvents, map[string]any{
+						"type": "byspace_provider_turn_started", "requestToken": token,
+					})
+				}
 			}
 			break
 		}
@@ -1057,6 +1061,11 @@ func (s *Session) Prompt(ctx context.Context, message string, images []ImageCont
 		MessageID:           msgID,
 		OptimisticMessageID: optimisticMsgID,
 	}
+	if sdk.RequestToken(ctx) != "" {
+		if visible, stripped := sdk.StripSystemInjectedEnvelopeSuffix(message); stripped && visible != "" {
+			userItem.Text = visible
+		}
+	}
 	s.reviewTurn = sdk.IsReviewPrompt(message)
 	s.reviewText = ""
 	var seq int
@@ -1113,7 +1122,6 @@ func (s *Session) Prompt(ctx context.Context, message string, images []ImageCont
 			s.handlePromptRequestError(requestID, turnID, err)
 		}
 	}()
-	_ = ctx
 	return nil
 }
 

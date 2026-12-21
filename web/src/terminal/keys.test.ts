@@ -165,6 +165,100 @@ describe("terminal key helpers", () => {
     ).toBe(false);
   });
 
+  it("intercepts Escape when win32InputMode or Kitty keyboard mode is active", () => {
+    const noModifiers = {
+      key: "Escape",
+      ctrlKey: false,
+      shiftKey: false,
+      altKey: false,
+      metaKey: false,
+      pendingModifiers: { ctrl: false, shift: false, alt: false },
+    };
+    expect(shouldInterceptDomTerminalKey(noModifiers)).toBe(false);
+    expect(shouldInterceptDomTerminalKey({ ...noModifiers, win32InputMode: true })).toBe(true);
+    expect(shouldInterceptDomTerminalKey({ ...noModifiers, kittyKeyboardFlags: 1 })).toBe(true);
+    expect(
+      shouldInterceptDomTerminalKey({
+        ...noModifiers,
+        shiftKey: true,
+        win32InputMode: true,
+      }),
+    ).toBe(true);
+  });
+
+  it("intercepts Alt+single-key only under win32InputMode and leaves AltGr, Ctrl+V, and typing alone", () => {
+    const none = { ctrl: false, shift: false, alt: false };
+    expect(
+      shouldInterceptDomTerminalKey({
+        key: "x",
+        ctrlKey: false,
+        shiftKey: false,
+        altKey: true,
+        metaKey: false,
+        pendingModifiers: none,
+        win32InputMode: true,
+      }),
+    ).toBe(true);
+    expect(
+      shouldInterceptDomTerminalKey({
+        key: "x",
+        ctrlKey: false,
+        shiftKey: false,
+        altKey: true,
+        metaKey: false,
+        pendingModifiers: none,
+        win32InputMode: false,
+      }),
+    ).toBe(false);
+    // AltGr sets ctrlKey+altKey or altGraph on Windows — must not intercept international input.
+    expect(
+      shouldInterceptDomTerminalKey({
+        key: "@",
+        ctrlKey: true,
+        shiftKey: false,
+        altKey: true,
+        metaKey: false,
+        pendingModifiers: none,
+        win32InputMode: true,
+      }),
+    ).toBe(false);
+    expect(
+      shouldInterceptDomTerminalKey({
+        key: "€",
+        ctrlKey: false,
+        shiftKey: false,
+        altKey: true,
+        metaKey: false,
+        pendingModifiers: none,
+        win32InputMode: true,
+        altGraph: true,
+      }),
+    ).toBe(false);
+    // Ctrl+V and plain typing stay on xterm's normal path.
+    expect(
+      shouldInterceptDomTerminalKey({
+        key: "v",
+        ctrlKey: true,
+        shiftKey: false,
+        altKey: false,
+        metaKey: false,
+        pendingModifiers: none,
+        win32InputMode: true,
+      }),
+    ).toBe(false);
+    expect(
+      shouldInterceptDomTerminalKey({
+        key: "a",
+        ctrlKey: false,
+        shiftKey: false,
+        altKey: false,
+        metaKey: false,
+        pendingModifiers: none,
+        win32InputMode: true,
+      }),
+    ).toBe(false);
+  });
+
   it("intercepts plain Ctrl+C on iPad so xterm's keyCode-13 quirk never reaches the PTY (#1049)", () => {
     // See COMPAT(xterm-ipad-ctrl-c) in terminal-keys.ts.
     expect(

@@ -24,13 +24,12 @@ pre-commit:
       run: npm run lint -- {staged_files}
     - name: gofmt
       glob: "*.go"
-      # npm run format is oxfmt, which does not read Go. CI's format job runs gofmt over these same
-      # roots; without this job a Go change commits unformatted and only CI catches it.
-      # lefthook wraps the run string in sh -c "..." without escaping inner double quotes,
-      # so any quoted shell here breaks the wrapper. Keep the run quote-free: gofmt -l prints
-      # the offenders and exits 0, -e turns a non-empty listing into the failure.
-      run: gofmt -l -e {staged_files}
+      # npm run format is oxfmt, which does not read Go. `gofmt -l -e` prints unformatted files
+      # and still exits 0 (`-e` only reports extra syntax errors), so check-gofmt.mjs turns any
+      # non-empty listing into a failure without relying on shell quoting inside lefthook.
+      run: node scripts/check-gofmt.mjs {staged_files}
     - name: typecheck
+      glob: "*.{ts,tsx,mts,cts,mjs,json}"
       run: npm run typecheck
     - name: go-parity
       glob: "*.{go,ts}"

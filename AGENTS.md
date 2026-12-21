@@ -48,7 +48,7 @@ At the start of non-trivial work, list `docs/` and skim anything relevant to the
 | [docs/protocol-compatibility.md](docs/protocol-compatibility.md)     | No version drift — app/daemon ship together; schema rules, features semantics, relay wire contract                   |
 | [docs/protocol-validation.md](docs/protocol-validation.md)           | zod-aot generated inbound WebSocket validation, patched compiler regressions, schema-purity rules                    |
 | [docs/permissions.md](docs/permissions.md)                           | Semantic daemon permissions, principals, credentials, pairing invitations, and Hub authority                         |
-| [docs/terminal-performance.md](docs/terminal-performance.md)         | Terminal latency pipeline, coalescing/backpressure invariants, benchmark + perf spec usage                           |
+| [docs/terminal-performance.md](docs/terminal-performance.md)         | Terminal latency, coalescing/backpressure, ConPTY `win32-input-mode` / Kitty keyboard invariants, and perf specs     |
 | [docs/agent-stream-performance.md](docs/agent-stream-performance.md) | Assistant text pipeline — coalescing window, paced reveal, why arrival lumps are smoothed at render                  |
 | [docs/timeline-sync.md](docs/timeline-sync.md)                       | Chat delivery — live stream vs authoritative history, resume/resync invariants, why deltas never reach history       |
 | [docs/i18n.md](docs/i18n.md)                                         | Supported locales (strictly `en` and `zh-CN` across web UI and native OS dialogs) — where strings live, adding a key |
@@ -74,10 +74,11 @@ Before creating or editing files in `docs/`, read [docs/coding-standards.md#writ
 
 ```bash
 npm run build:daemon                 # Build ./.dev/bin/byspace across platforms
-npm run dev:daemon                   # Start the Go dev daemon (builds ./.dev/bin/byspace first)
+npm run dev                           # Start this checkout's dev daemon and web app together
+npm run dev:daemon                   # Start only this checkout's Go dev daemon
+npm run dev:app                      # Start only this checkout's web app on 8082
 npm run test:web:unit                # Run unit tests in web/src
 npm run test:web:related -- <files>  # Run web unit tests related to changed files (runs make build first)
-npm run dev:app                      # Start the web app (web/, Vite on 8082) against the dev daemon
 npm run cli -- ls -a -g              # List all agents
 npm run cli -- daemon status         # Check daemon status
 npm run test:go                      # Go tests
@@ -101,6 +102,10 @@ and updating `next`, integrating it after a release, and releasing a hotfix from
 ## Critical rules
 
 - **Run `npm run test:web:related -- <files>` for shared web modules (`web/src/platform/`, `web/src/stores/`, `web/src/runtime/`).**
+
+- **Run `npm run test:e2e --workspace=@bytetrue/web -- e2e/browser/chat-outline.spec.ts` after changing `web/src/agent-stream/chat-outline/` or its browser helpers.**
+
+- **When a user asks to open or test the current checkout, run `npm run dev` to start its daemon and web app together. Verify both use this checkout. Identify an occupied port's process and working directory before reusing it; if choosing another port, pair the app with the matching daemon. A Vite welcome page is not a ready test environment.**
 
 - **NEVER restart the BySpace daemon on port 6777 without permission** — it manages running agents. If you're an agent, restarting it can kill your own process.
 - **NEVER change the production home's relay, tunnel, or listen config** (`byspace onboard --relay-endpoint`, `daemon reload` that applies it) while a session is running over it. The `~/.byspace` daemon's relay endpoint is the path a remote session travels over; rewriting it strands the client and stops the work mid-task, including your own. Test relay and pairing changes on `.dev/byspace-home` (`npm run cli -- onboard …`, `npm run dev:daemon`). See [docs/development.md](docs/development.md#never-rewrite-the-production-home-to-test-something).

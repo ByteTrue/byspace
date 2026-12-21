@@ -140,7 +140,7 @@ func TestOpenCodeProviderAgentIsIndependentFromPermissionMode(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if err := s.dispatchOpenCodePrompt(context.Background(), "hello", nil, nil, "queue"); err != nil {
+	if err := s.dispatchOpenCodePrompt(context.Background(), "hello", nil, openCodePromptOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	select {

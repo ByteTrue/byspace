@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/ByteTrue/byspace/internal/agent/providers"
 )
 
 // InstallSentinels puts controlled native executables ahead of host installations.
@@ -22,7 +24,7 @@ func InstallSentinels(t *testing.T) func() {
 	if runtime.GOOS == "windows" {
 		binary += ".exe"
 	}
-	cmd := exec.Command("go", "build", "-o", binary, filepath.Join(filepath.Dir(source), "testdata", "sentinel.go"))
+	cmd := exec.Command("go", "build", "-p", "1", "-o", binary, filepath.Join(filepath.Dir(source), "testdata", "sentinel.go"))
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("build provider sentinel: %v\n%s", err, output)
 	}
@@ -30,8 +32,8 @@ func InstallSentinels(t *testing.T) func() {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, id := range strings.Fields("opencode claude codex pi omp muse") {
-		name := id
+	for _, spec := range providers.BuiltinProviders {
+		name := spec.Binary
 		if runtime.GOOS == "windows" {
 			name += ".exe"
 		}
@@ -40,7 +42,7 @@ func InstallSentinels(t *testing.T) func() {
 			t.Fatal(err)
 		}
 		// Cover environment-selected commands too, without risking a host override.
-		t.Setenv(strings.ToUpper(id)+"_COMMAND", path)
+		t.Setenv(strings.ToUpper(strings.ReplaceAll(spec.ID, "-", "_"))+"_COMMAND", path)
 	}
 	log := filepath.Join(dir, "invocations.jsonl")
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
