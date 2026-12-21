@@ -490,6 +490,7 @@ type ListAvailableProvidersPayload = ListAvailableProvidersResponse["payload"];
 type GetProvidersSnapshotPayload = GetProvidersSnapshotResponseMessage["payload"];
 type RefreshProvidersSnapshotPayload = RefreshProvidersSnapshotResponseMessage["payload"];
 type ProviderDiagnosticPayload = ProviderDiagnosticResponseMessage["payload"];
+type ProviderUsageListPayload = Extract<SessionOutboundMessage, { type: "provider.usage.list.response" }>["payload"];
 type DaemonStatusPayload = DaemonGetStatusResponse["payload"];
 type DaemonPairingOfferPayload = DaemonGetPairingOfferResponse["payload"];
 type DiagnosticsPayload = DiagnosticsResponse["payload"];
@@ -4558,6 +4559,13 @@ export class DaemonConnection {
   // ============================================================================
   // Provider Models / Commands
   // ============================================================================
+
+  async listProviderAccountUsage(requestId?: string): Promise<ProviderUsageListPayload> {
+    return this.sendNamespacedCorrelatedSessionRequest({
+      requestId,
+      message: { type: "provider.usage.list.request" },
+    });
+  }
 
   async listProviderModels(
     provider: AgentProvider,
