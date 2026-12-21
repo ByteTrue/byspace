@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -21,6 +22,10 @@ import (
 func TestAGYFixtureProcess(t *testing.T) {
 	if os.Getenv("BYSPACE_AGY_FIXTURE") != "1" {
 		return
+	}
+	if slices.Contains(os.Args, "--version") {
+		fmt.Println("1.5.21")
+		os.Exit(0)
 	}
 	decoder, encoder := json.NewDecoder(os.Stdin), json.NewEncoder(os.Stdout)
 	for {
@@ -148,12 +153,27 @@ func agyPromptResult(t *testing.T, s *ACPSession, dir string, updates ...map[str
 	if err := os.WriteFile(filepath.Join(dir, "updates.json"), data, 0600); err != nil {
 		t.Fatal(err)
 	}
+	started := time.Now()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := s.Prompt(ctx, "fixture turn", nil); err != nil {
 		t.Fatal(err)
 	}
-	return s.WaitForFinish(ctx)
+	admitted := time.Now()
+	err = s.WaitForFinish(ctx)
+	finished := time.Now()
+	if errors.Is(err, context.DeadlineExceeded) {
+		t.Logf("ACP fixture deadline: admission=%s wait=%s total=%s", admitted.Sub(started), finished.Sub(admitted), finished.Sub(started))
+		// A blocking diagnostic lock can observe a later completed turn and make
+		// a timeout look like a lost notification. Do not wait to take the snapshot.
+		if s.mu.TryLock() {
+			t.Logf("ACP post-timeout snapshot (+%s): active=%q wireDone=%t crossedEnd=%t deferred=%t openTools=%t", time.Since(finished), s.activeTurnID, s.antigravity.wireDone, s.antigravity.crossedEnd, s.antigravity.deferred, s.antigravityOpenToolsLocked())
+			s.mu.Unlock()
+		} else {
+			t.Log("ACP post-timeout snapshot unavailable: session mutex busy")
+		}
+	}
+	return err
 }
 
 func TestAGYCanceledParentDoesNotKillNativeChildren(t *testing.T) {
@@ -234,6 +254,7 @@ func TestAGYSubagentsConstrainLocalFilesAndRemoteLaunches(t *testing.T) {
 func TestAGYLiveIdleBoundaryAndShutdownSettleAdmittedRows(t *testing.T) {
 	dir := t.TempDir()
 	s := agyFixtureSession(t, dir, false)
+	agyMeasureSessionFiles(t, s)
 	agyWriteSteps(t, dir, "root", false, agyPlanner(agyCall("invoke_subagent", map[string]any{"Role": "Worker"})), agyCreated("worker"))
 	agyWriteSteps(t, dir, "worker", false, agyReply("first answer"))
 	invoke := map[string]any{"sessionUpdate": "tool_call", "toolCallId": "spawn", "name": "invoke_subagent", "title": "Invoke", "status": "completed"}
@@ -423,6 +444,7 @@ func TestAGYReplayKeepsLifecyclePastRowLimit(t *testing.T) {
 func TestAGYLinksOnlyExplicitNativeIdentity(t *testing.T) {
 	dir := t.TempDir()
 	s := agyFixtureSession(t, dir, false)
+	agyMeasureSessionFiles(t, s)
 	agyWriteSteps(t, dir, "root", false, agyPlanner(agyCall("invoke_subagent", map[string]any{"Role": "Scout", "Prompt": "same prompt"})), agyCreated("native-child"))
 	agyWriteSteps(t, dir, "native-child", false, agyReply("native work"))
 	agyPrompt(t, s, dir,

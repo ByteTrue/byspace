@@ -18,10 +18,9 @@ func TestProviderModelsFromCatalogPrefersWorkspaceThenFallsBackToHost(t *testing
 		generatedAt: "2025-01-01T00:00:02Z",
 		entries:     []map[string]any{{"provider": "codex", "models": []sdk.CatalogModel{{ID: "host-model", Provider: "codex"}}}},
 	}
-	srv := &Server{providerCatalogs: map[string]*providerCatalog{
-		providerCatalogKey(workspace): workspaceCatalog,
-		"":                            hostCatalog,
-	}}
+	srv := newProviderCatalogCacheServer(t.TempDir())
+	srv.storeProviderCatalog(workspace, workspaceCatalog)
+	srv.storeProviderCatalog("", hostCatalog)
 	if got := srv.providerModelsFromCatalog("codex", workspace); len(got) != 1 || got[0].ID != "workspace-model" {
 		t.Fatalf("workspace models = %+v", got)
 	}
@@ -40,10 +39,9 @@ func TestProviderModesFromCatalogPrefersWorkspaceThenFallsBackToHost(t *testing.
 		generatedAt: "2025-01-01T00:00:02Z",
 		entries:     []map[string]any{{"provider": "opencode", "modes": []providers.ModeDefinition{{ID: "host-agent", Label: "Host"}}}},
 	}
-	srv := &Server{providerCatalogs: map[string]*providerCatalog{
-		providerCatalogKey(workspace): workspaceCatalog,
-		"":                            hostCatalog,
-	}}
+	srv := newProviderCatalogCacheServer(t.TempDir())
+	srv.storeProviderCatalog(workspace, workspaceCatalog)
+	srv.storeProviderCatalog("", hostCatalog)
 	if got := srv.providerModesFromCatalog("opencode", workspace); len(got) != 1 || got[0].ID != "workspace-agent" {
 		t.Fatalf("workspace modes = %+v", got)
 	}

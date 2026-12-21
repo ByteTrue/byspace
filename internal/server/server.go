@@ -482,13 +482,15 @@ type Server struct {
 	providerCatalogSeq       uint64
 	providerCatalogPublished map[string]uint64
 	providerCatalogFloor     uint64
-	// Full warmups reserve a scope; targeted refreshes reserve just their provider. Invalidation
-	// wakes waiters and detaches retired reservations without waiting for obsolete probes.
+	// The scope marker deduplicates warmup scheduling only; all probes reserve their provider.
+	// Invalidation wakes waiters and detaches retired reservations without waiting for old probes.
 	providerCatalogRefreshing         map[string]chan struct{}
 	providerCatalogProviderRefreshing map[string]map[string]chan struct{}
 	providerCatalogInvalidated        chan struct{}
-	// providerCatalogProbeTimeout shortens a probe attempt in tests; zero uses the 30s default.
+	// providerCatalogProbeTimeout bounds each admitted provider probe; zero uses the 30s default.
 	providerCatalogProbeTimeout time.Duration
+	providerCatalogProbes       providerCatalogProbeState
+	providerCatalogDirectories  providerCatalogDirectoryState
 	// providerCatalogBuilder is an explicit probe seam for lifecycle tests; production uses the
 	// provider registry builder directly. providerCatalogWaitStarted synchronizes the single-flight
 	// test with the wait branch, so its concurrency assertion needs no timing window.
@@ -3919,6 +3921,10 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 		return nil, stateErr
 	}
 	applyACPSelection(&rec, state)
+	if rec.Persistence != nil && hasNativePersistenceIdentity(sess) && !nativePersistenceMatches(sess, rec) {
+		_ = sess.Close()
+		return nil, errors.New("restored native session does not match persisted identity")
+	}
 
 	mp := &managedPi{
 		record:    rec,
@@ -4192,7 +4198,11 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 				break
 			}
 			s.mu.Lock()
-			updated := mp.mutateRecord(func(record *store.AgentRecord) {
+			if s.agents[rec.ID] != mp || mp.closing.Load() || mp.recordSnapshot().ArchivedAt != nil {
+				s.mu.Unlock()
+				return
+			}
+			setFeatures := func(record *store.AgentRecord) {
 				if record.Config == nil {
 					record.Config = &store.AgentConfig{}
 				}
@@ -4203,9 +4213,23 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 					record.Config.FeatureValues[key] = value
 				}
 				record.UpdatedAt = nowStr
+			}
+			_, changed, err := s.store.UpdateAgent(rec.ID, func(record *store.AgentRecord) bool {
+				if record.ArchivedAt != nil {
+					return false
+				}
+				setFeatures(record)
+				return true
 			})
+			if err != nil || !changed {
+				s.mu.Unlock()
+				if err != nil {
+					slog.Error("persist observed agent features", "agentId", rec.ID, "error", err)
+				}
+				return
+			}
+			updated := mp.mutateRecord(setFeatures)
 			s.mu.Unlock()
-			_ = s.store.UpsertAgent(updated)
 			s.broadcastAgentUpdate(updated)
 
 		case "usage_updated", "mode_changed", "model_changed", "thinking_option_changed":
@@ -4692,6 +4716,36 @@ func (s *Server) syncPiPersistenceChecked(mp *managedPi) error {
 	// and the write under the same lock so that background sync cannot recreate the deleted record.
 	rec := mp.recordSnapshot()
 	if s.agents[rec.ID] != mp {
+		return nil
+	}
+	if hasNativePersistenceIdentity(mp.session) {
+		proposed := rec
+		proposed.Persistence = &store.AgentPersistenceHandle{Provider: rec.Provider, SessionID: sid, NativeHandle: handle}
+		if !nativePersistenceMatches(mp.session, proposed) ||
+			(rec.Persistence != nil && !nativePersistenceMatches(mp.session, rec)) {
+			return errors.New("native persistence does not match the owned runtime")
+		}
+		// Compare and write under the store lock. A new session may establish its first
+		// handle, but a late writer cannot replace or resurrect an existing conversation.
+		stored, updated, err := s.store.UpdateAgent(rec.ID, func(current *store.AgentRecord) bool {
+			if current.Provider != rec.Provider || current.ArchivedAt != nil || (rec.Persistence != nil && current.Persistence == nil) ||
+				(current.Persistence != nil && !nativePersistenceMatches(mp.session, *current)) {
+				return false
+			}
+			metadata := map[string]any(nil)
+			if current.Persistence != nil {
+				metadata = current.Persistence.Metadata
+			}
+			current.Persistence = &store.AgentPersistenceHandle{Provider: rec.Provider, SessionID: sid, NativeHandle: handle, Metadata: metadata}
+			return true
+		})
+		if err != nil {
+			return err
+		}
+		if !updated {
+			return errors.New("native persistence record changed or is no longer live")
+		}
+		mp.replaceRecord(*stored)
 		return nil
 	}
 	if st.SessionFile != "" {

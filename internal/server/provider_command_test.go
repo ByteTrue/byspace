@@ -51,6 +51,43 @@ func TestPersistedInvalidFileBackedProviderListingReportsErrors(t *testing.T) {
 	}
 }
 
+func TestPersistedInvalidCatalogBatchesFailLocally(t *testing.T) {
+	noAmbient := providerfixture.InstallSentinels(t)
+	srv := newCoordinatedCatalogServer(t)
+	defer func() { _ = srv.Close(); noAmbient() }()
+	invalid := map[string]any{
+		"extends": "codex",
+		"command": []any{"synthetic-301", "private-argument", ""},
+		"models":  []any{map[string]any{"id": "fixed", "label": "Fixed"}},
+	}
+	if _, err := srv.store.SaveDaemonConfigChecked(map[string]any{
+		"providers": map[string]any{"fixture-301": invalid},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cfg := srv.store.LoadDaemonConfig()
+	for _, cwd := range []string{"", t.TempDir()} {
+		catalog, committed := srv.rebuildProviderCatalogFor(t.Context(), cfg, cwd, []string{"fixture-301"})
+		if !committed || catalog == nil {
+			t.Fatalf("invalid config failed to produce its local catalog error: committed=%v catalog=%#v", committed, catalog)
+		}
+		found := false
+		for _, entry := range catalog.entries {
+			if entry["provider"] != "fixture-301" {
+				continue
+			}
+			found = true
+			message, _ := entry["error"].(string)
+			if entry["status"] != "error" || !strings.Contains(message, "providers.fixture-301.command[2]") || strings.Contains(message, "private") {
+				t.Fatalf("catalog batch concealed invalid command: %#v", entry)
+			}
+		}
+		if !found {
+			t.Fatal("catalog batch omitted invalid provider")
+		}
+	}
+}
+
 func TestPersistedInvalidProviderCommandFailsClosedAcrossConsumers(t *testing.T) {
 	noAmbient := providerfixture.InstallSentinels(t)
 	srv := newCoordinatedCatalogServer(t)

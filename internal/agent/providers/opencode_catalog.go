@@ -82,12 +82,14 @@ func ProbeOpenCodeCatalog(ctx context.Context, homeDir, command string, commandA
 	var providerData json.RawMessage
 	var agents []openCodeV2Agent
 	if fetchOpenCodeV2Catalog(ctx, client, server.URL+"/api/model"+location, &models) != nil ||
-		fetchOpenCodeV2Catalog(ctx, client, server.URL+"/api/provider"+location, &providerData) != nil ||
-		fetchOpenCodeV2Catalog(ctx, client, server.URL+"/api/agent"+location, &agents) != nil {
+		fetchOpenCodeV2Catalog(ctx, client, server.URL+"/api/provider"+location, &providerData) != nil {
 		if serverURL != "" {
 			return ProviderCatalog{ModelsProvided: true, ModesProvided: true, Error: "OpenCode external server catalog unavailable"}
 		}
 		return ProviderCatalog{Models: probeOpenCodeModels(ctx, command, commandArgs, cwd, env)}
+	}
+	if err := fetchOpenCodeV2Catalog(ctx, client, server.URL+"/api/agent"+location, &agents); err != nil {
+		return ProviderCatalog{Error: err.Error()}
 	}
 	return mapOpenCodeV2Catalog(models, providerData, agents)
 }

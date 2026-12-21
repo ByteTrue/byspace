@@ -242,14 +242,16 @@ func TestProviderCatalogRefreshPathsAreSingleFlight(t *testing.T) {
 	}
 	defer srv.Close()
 	firstStarted := make(chan struct{})
-	secondStarted := make(chan struct{})
 	waiterStarted := make(chan struct{})
 	releaseFirst := make(chan struct{})
 	var builds atomic.Int32
 	var active atomic.Int32
 	var overlap atomic.Bool
 	srv.providerCatalogWaitStarted = func() { close(waiterStarted) }
-	srv.providerCatalogBuilder = func(_ context.Context, _ map[string]any, _ string, _ []string) *providerCatalog {
+	srv.providerCatalogBuilder = func(_ context.Context, _ map[string]any, _ string, only []string) *providerCatalog {
+		if only[0] != "pi" {
+			return fixtureProviderCatalog(only[0], "independent")
+		}
 		if active.Add(1) != 1 {
 			overlap.Store(true)
 		}
@@ -258,8 +260,6 @@ func TestProviderCatalogRefreshPathsAreSingleFlight(t *testing.T) {
 		if build == 1 {
 			close(firstStarted)
 			<-releaseFirst
-		} else if build == 2 {
-			close(secondStarted)
 		}
 		return &providerCatalog{generatedAt: time.Now().UTC().Format(time.RFC3339Nano), entries: []map[string]any{{
 			"provider": "pi", "enabled": true, "status": "ready",
@@ -278,30 +278,20 @@ func TestProviderCatalogRefreshPathsAreSingleFlight(t *testing.T) {
 		srv.rebuildProviderCatalogFor(context.Background(), srv.store.LoadDaemonConfig(), project, []string{"pi"})
 	}()
 	<-waiterStarted
-	select {
-	case <-secondStarted:
-		t.Fatal("manual refresh overlapped the startup catalog build")
-	default:
-	}
 	close(releaseFirst)
-	select {
-	case <-secondStarted:
-	case <-time.After(providerCatalogProbeWait):
-		t.Fatal("manual refresh did not start after the startup build finished")
-	}
 	select {
 	case <-manualDone:
 	case <-time.After(providerCatalogProbeWait):
 		t.Fatal("manual refresh did not finish")
 	}
-	if overlap.Load() || builds.Load() != 2 {
+	if overlap.Load() || builds.Load() != 1 {
 		t.Fatalf("catalog probes overlapped or had unexpected count: overlap=%t builds=%d", overlap.Load(), builds.Load())
 	}
 }
 
 // The settings sheet refreshes the host scope while the composer reads a workspace scope. A host
-// refresh must invalidate every workspace copy or a reload keeps answering from the old catalog.
-func TestProviderSettingsRefreshInvalidatesWorkspaceCatalogs(t *testing.T) {
+// refresh must refresh every cached workspace copy using its own cwd.
+func TestProviderSettingsRefreshUpdatesWorkspaceCatalogs(t *testing.T) {
 	tmp := t.TempDir()
 	srv, err := New(isolatedServerOptions(t, Options{HomeDir: filepath.Join(tmp, "home"), Version: "test", PiCommand: writeFakePiScript(t, tmp)}))
 	if err != nil {
@@ -319,8 +309,8 @@ func TestProviderSettingsRefreshInvalidatesWorkspaceCatalogs(t *testing.T) {
 	})
 	srv.handleSessionMessage(context.Background(), &recordingSink{}, raw)
 
-	if cached := srv.cachedProviderCatalog(project); cached != nil {
-		t.Fatalf("settings refresh kept the stale workspace catalog: %#v", cached)
+	if cached := srv.cachedProviderCatalog(project); cached == nil || cached.hash == "psh_old_project" {
+		t.Fatalf("settings refresh did not refresh the workspace catalog: %#v", cached)
 	}
 	cached := srv.cachedProviderCatalog("")
 	hasRefreshedHost := cached != nil && cached.hash != "psh_old_host"

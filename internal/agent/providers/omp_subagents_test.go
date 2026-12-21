@@ -66,7 +66,7 @@ func TestOMPHistoryRecoversChildStatusAndNativeTimeline(t *testing.T) {
 		map[string]any{"type": "message", "timestamp": "2025-02-03T04:05:07Z", "message": map[string]any{"role": "assistant", "content": []any{map[string]any{"type": "text", "text": "found it"}}}},
 		map[string]any{"type": "subagent_lifecycle", "timestamp": "2025-02-03T04:05:08Z", "payload": map[string]any{"id": "grandchild-1", "agent": "search", "status": "failed", "sessionFile": grandchildPath, "parentSubagentId": "child-1"}},
 	)
-	transport := &ompTestTransport{response: map[string]any{"messages": []any{
+	transport := &ompTestTransport{response: map[string]any{"sessionId": "parent", "sessionFile": "parent.jsonl", "messages": []any{
 		map[string]any{"type": "subagent_lifecycle", "timestamp": "2025-02-03T04:05:05Z", "payload": map[string]any{"id": "child-1", "agent": "explore", "status": "completed", "sessionFile": childPath}},
 	}}}
 	s := &OMPManagedSession{transport: transport, providerID: "derived-omp", timeline: []sdk.TimelineEntry{}, subagents: map[string]sdk.SubagentDescriptor{}}
