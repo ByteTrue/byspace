@@ -18,6 +18,7 @@ import (
 const (
 	EntryCaptureMarker       = "BYSPACE_ENTRY_CAPTURE"
 	SubmittedUserEntryMarker = "BYSPACE_SUBMITTED_USER_ENTRY"
+	ProviderTurnStartMarker  = "BYSPACE_PROVIDER_TURN_STARTED"
 	CommandResultMarker      = "BYSPACE_COMMAND_RESULT"
 
 	// TreeExtensionCommand is the slash command whose payload asks pi to navigate its
@@ -70,6 +71,24 @@ function toCapturedUserEntry(entry) {
   };
 }
 
+function checkpointForPrompt(prompt) {
+  const match = prompt.match(/\n\n(<byspace-system>\n\[BySpace archived Chief checkpoint context\.[^\n]*\nBYSPACE_CHECKPOINT_REQUEST_TOKEN:([^\s]+)\n[\s\S]*\n<\/byspace-system>)$/);
+  if (!match) return;
+  return {
+    suffix: match[0],
+    context: match[1].replace("\nBYSPACE_CHECKPOINT_REQUEST_TOKEN:" + match[2], ""),
+    token: match[2],
+  };
+}
+
+function stripCheckpoint(message, suffix) {
+  // Pi may append image normalization hints after the original prompt.
+  const strip = text => text.replace(suffix, "");
+  if (typeof message.content === "string") return { ...message, content: strip(message.content) };
+  const content = message.content.map(part => part.type === "text" ? { ...part, text: strip(part.text) } : part);
+  return { ...message, content };
+}
+
 function emitEntryCapture(ctx, reason, requestId) {
   ctx.ui.notify(
     "BYSPACE_ENTRY_CAPTURE " + JSON.stringify({ reason, requestId, entries: getCapturedUserEntries(ctx) }),
@@ -87,6 +106,47 @@ function emitCommandResult(ctx, requestId, result) {
 export default function byspaceIntegration(pi) {
   const submittedUserMessages = [];
 
+  let prepared;
+  let checkpoint;
+  let projected = false;
+  pi.on("before_agent_start", (event) => {
+    prepared = event.messageType === "user" ? checkpointForPrompt(event.prompt) : undefined;
+    checkpoint = undefined;
+    projected = false;
+  });
+  pi.on("context_with_system", (event) => {
+    // Old Pi sessions can contain envelopes persisted before message_end stripped them.
+    const messages = event.messages.map(message => {
+      if (message.role !== "user") return message;
+      const previous = checkpointForPrompt(readTextContent(message.content));
+      return previous ? stripCheckpoint(message, previous.suffix) : message;
+    });
+    if (checkpoint) {
+      const head = messages[0];
+      if (head?.role === "system") {
+        const content = Array.isArray(head.content) ? head.content : [{ type: "text", text: head.content }];
+        messages[0] = { ...head, content: [...content, { type: "text", text: "\n\n" + checkpoint.context }] };
+      } else {
+        messages.unshift({ role: "system", content: checkpoint.context, timestamp: 0 });
+      }
+      projected = true;
+    }
+    return { messages };
+  });
+  function confirmCheckpoint(_event, ctx) {
+    if (!projected || !checkpoint) return;
+    ctx.ui.notify("BYSPACE_PROVIDER_TURN_STARTED " + checkpoint.token, "info");
+    checkpoint = undefined;
+  }
+  pi.on("after_provider_response", (event, ctx) => {
+    if (event.status >= 200 && event.status < 300) confirmCheckpoint(event, ctx);
+  });
+  // WebSocket transports have no HTTP response hook.
+  pi.on("provider_stream_event", confirmCheckpoint);
+  pi.on("agent_settled", () => {
+    prepared = undefined;
+    checkpoint = undefined;
+  });
   function emitSubmittedUserEntries(ctx) {
     const entries = ctx.sessionManager.getEntries();
     for (let index = 0; index < submittedUserMessages.length; index += 1) {
@@ -112,9 +172,18 @@ export default function byspaceIntegration(pi) {
     emitEntryCapture(ctx, "session_start");
   });
 
-  pi.on("message_end", async (event) => {
-    if (event.message?.role === "user") {
-      submittedUserMessages.push(event.message);
+  pi.on("message_end", (event, ctx) => {
+    const message = event.message;
+    if (message.role === "user") {
+      submittedUserMessages.push(message);
+      if (prepared && readTextContent(message.content).includes(prepared.suffix)) {
+        checkpoint = prepared;
+        prepared = undefined;
+        return { message: stripCheckpoint(message, checkpoint.suffix) };
+      }
+    } else if (message.role === "assistant" && message.stopReason !== "error" && message.stopReason !== "aborted") {
+      // Custom transports may expose neither HTTP nor raw stream callbacks.
+      confirmCheckpoint(event, ctx);
     }
   });
 
@@ -526,24 +595,21 @@ func WriteIntegrationExtension(opts ExtensionOptions) (string, func(), error) {
 	}
 
 	source := piIntegrationExtension
+	insertGuard := func(guard string) {
+		source = strings.Replace(source, "  function emitSubmittedUserEntries(ctx) {", guard+"\n  function emitSubmittedUserEntries(ctx) {", 1)
+	}
 	switch {
 	case opts.ToolPolicy != nil:
 		guard, err := piToolPolicyGuard(*opts.ToolPolicy)
 		if err != nil {
 			return "", nil, err
 		}
-		source = strings.Replace(source,
-			"export default function byspaceIntegration(pi) {",
-			"export default function byspaceIntegration(pi) {\n"+guard, 1)
+		insertGuard(guard)
 	case opts.DisableTools:
-		source = strings.Replace(source,
-			"export default function byspaceIntegration(pi) {",
-			"export default function byspaceIntegration(pi) {\n"+piToolGuard, 1)
+		insertGuard(piToolGuard)
 	default:
 		if guard := piProtectedPathGuard(opts.ProtectedPaths); guard != "" {
-			source = strings.Replace(source,
-				"export default function byspaceIntegration(pi) {",
-				"export default function byspaceIntegration(pi) {\n"+guard, 1)
+			insertGuard(guard)
 		}
 	}
 	if len(opts.MCPServers) > 0 {

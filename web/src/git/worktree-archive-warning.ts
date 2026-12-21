@@ -27,6 +27,7 @@ export interface WorktreeArchiveWarningLabels {
   addedLine: (count: number) => string;
   deletedLine: (count: number) => string;
   unpushedCommit: (count: number) => string;
+  unpushedUnknown: string;
 }
 
 export const DEFAULT_WORKTREE_ARCHIVE_WARNING_LABELS: WorktreeArchiveWarningLabels = {
@@ -48,6 +49,7 @@ export const DEFAULT_WORKTREE_ARCHIVE_WARNING_LABELS: WorktreeArchiveWarningLabe
     count === 1
       ? i18n.t("workspace.git.actions.archiveWarning.unpushedCommit", { count })
       : i18n.t("workspace.git.actions.archiveWarning.unpushedCommits", { count }),
+  unpushedUnknown: i18n.t("workspace.git.actions.archiveWarning.unpushedUnknown"),
 };
 
 export async function readWorktreeArchiveRisk(
@@ -59,6 +61,24 @@ export async function readWorktreeArchiveRisk(
     throw new Error(status.error.message);
   }
   return { isDirty: status.isDirty ?? false, aheadOfOrigin: status.aheadOfOrigin };
+}
+
+export function resolveWorktreeArchiveRisk(input: {
+  latest: WorktreeArchiveRisk | null;
+  previous?: WorktreeArchiveRisk;
+  latestFailed?: boolean;
+}): WorktreeArchiveRisk {
+  if (input.latestFailed) {
+    return {
+      isDirty: input.latest?.isDirty ?? input.previous?.isDirty,
+      aheadOfOrigin: null,
+    };
+  }
+  return input.latest ?? input.previous ?? {};
+}
+
+export function shouldWaitForWorktreeArchiveRisk(isLoading: boolean): boolean {
+  return isLoading;
 }
 
 export function toWorktreeArchiveRisk(input: WorktreeArchiveRiskInput): WorktreeArchiveRisk {
@@ -105,9 +125,10 @@ export function buildWorktreeArchiveRiskReasons(
     );
   }
 
-  if ((input.aheadOfOrigin ?? 0) > 0) {
-    const aheadOfOrigin = input.aheadOfOrigin ?? 0;
-    reasons.push(labels.unpushedCommit(aheadOfOrigin));
+  if (input.aheadOfOrigin == null) {
+    reasons.push(labels.unpushedUnknown);
+  } else if (input.aheadOfOrigin > 0) {
+    reasons.push(labels.unpushedCommit(input.aheadOfOrigin));
   }
 
   return reasons;

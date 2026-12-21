@@ -1452,7 +1452,7 @@ func (s *ACPSession) Prompt(ctx context.Context, message string, images []sdk.Im
 	s.mu.Unlock()
 
 	for _, fn := range subs {
-		fn(map[string]any{"type": "turn_start"})
+		fn(map[string]any{"type": "turn_start", "turnId": turnID})
 	}
 
 	go func() {

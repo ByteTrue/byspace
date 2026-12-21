@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/ByteTrue/byspace/internal/agent/pi"
+	"github.com/ByteTrue/byspace/internal/agent/sdk"
 	"github.com/ByteTrue/byspace/internal/store"
 )
 
@@ -89,6 +90,34 @@ func (s *Server) readRuntime(agentID string) (*managedPi, *store.AgentRecord, er
 	return mp, nil, nil
 }
 
+func visibleUserTimelineItem(item sdk.TimelineItem) (sdk.TimelineItem, bool) {
+	if item.Type != "user_message" {
+		return item, true
+	}
+	text, injected := sdk.StripSystemInjectedEnvelopeSuffix(item.Text)
+	if !injected {
+		return item, true
+	}
+	if text == "" {
+		return item, false
+	}
+	item.Text = text
+	return item, true
+}
+
+func visibleTimelineEntries(rows []sdk.TimelineEntry) []sdk.TimelineEntry {
+	visible := make([]sdk.TimelineEntry, 0, len(rows))
+	for _, row := range rows {
+		item, isVisible := visibleUserTimelineItem(row.Item)
+		if !isVisible {
+			continue
+		}
+		row.Item = item
+		visible = append(visible, row)
+	}
+	return visible
+}
+
 // historyForRead collects what a read-only request answers from, never starting a provider for a
 // runtime that was collected: the loaded runtime when there is one, the session file on disk when
 // the runtime was closed.
@@ -98,10 +127,13 @@ func (s *Server) historyForRead(agentID string) (historyRead, error) {
 		return historyRead{}, err
 	}
 	if mp != nil {
-		rows := mp.session.Timeline()
+		rows := visibleTimelineEntries(mp.session.Timeline())
 		return historyRead{record: mp.recordSnapshot(), rows: rows, nextSeq: mp.session.StreamSeq() + 1, readable: true}, nil
 	}
 	rows, ok := historyOnDisk(*collected)
+	if ok {
+		rows = visibleTimelineEntries(rows)
+	}
 	read := historyRead{record: *collected, rows: rows, readable: ok}
 	// A collected agent has no live event stream to place the next sequence in, so a history with
 	// no rows reports an empty window instead of a position nothing will ever use.

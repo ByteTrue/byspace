@@ -43,8 +43,8 @@ row of its own.
 ## When a list of destinations is a menu
 
 A set of primary destinations is not a menu by default. On desktop, the top-level sidebar controls sit directly
-above the workspace list (`SidebarNavRows` in `web/src/sidebar/nav-menu.tsx`), with user-chosen
-overflow items folded into the right-pinned More (`⋯`) menu. Compact navigation places direct destinations and New workspace in a persistent footer; History and overflow remain reachable through More. Its header owns host and display controls. Both presentations use the same visibility preferences. They used to sit behind a "BySpace ⌄" menu: the product name
+above the workspace list (`SidebarNavRows` in `web/src/sidebar/nav-menu.tsx`), while user-chosen
+overflow items are folded into the right-pinned More (`⋯`) menu on `SidebarBrandHeader`. Compact navigation places direct destinations and New workspace in a persistent footer; History and overflow remain reachable through More. Its header owns host and display controls. Both presentations use the same visibility preferences. They used to sit behind a "BySpace ⌄" menu: the product name
 with a chevron read as an account switcher, the pages could not be seen until the menu was opened,
 and once on a page nothing showed where you were.
 

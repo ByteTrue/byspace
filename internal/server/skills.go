@@ -717,7 +717,8 @@ func previousSkillEntry(name string, data []byte) bool {
 	case "byspace":
 		return digest == "7d3ec365580dcce18abe5cc306d0e193066792a047ae352b5b8b87089c7d296a" ||
 			digest == "31646b96f39c0990a26ec612998afd41f63747805f2298396b86cb50d0dc3c66" ||
-			digest == "fc1888f09fa0e69259dca73c48bfae05a447b5df1ceaf4f698cebc50f924b803"
+			digest == "fc1888f09fa0e69259dca73c48bfae05a447b5df1ceaf4f698cebc50f924b803" ||
+			digest == "52e2865818f336285a37c08c3a8719f6235e02024007398ca32f01c973515d3e"
 	case "byspace-advisor":
 		return digest == "60600b50c99ff373ea5f564fa9997885caf0f466cb0ace80b81b873e0e809d11"
 	case "byspace-committee":

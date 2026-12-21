@@ -214,3 +214,64 @@ test("feature files use <Spinner />, <Button>, and semantic status tokens (docs/
     `use semantic status tokens (text-status-success, text-status-warning, text-destructive) instead of Tailwind color palette utilities (docs/design.md §13, §14):\n${paletteViolations.join("\n")}`,
   );
 });
+
+// Grandfathered JSDOM / @testing-library/react test files (docs/testing.md "Two test categories").
+// Files may only leave this list; new tests use ports/adapters or real Playwright E2E.
+const JSDOM_TEST_EXEMPT = new Set([
+  "web/src/agent-skills/use-agent-skills.test.tsx",
+  "web/src/agent-stream/chat-outline/use-chat-outline.test.tsx",
+  "web/src/agent-stream/strategy-web.test.tsx",
+  "web/src/agent-stream/use-stream-history-window.test.tsx",
+  "web/src/app/compact-explorer-sidebar-host.test.tsx",
+  "web/src/app/use-global-new-workspace-action.test.tsx",
+  "web/src/app/workspace-shortcut-targets-subscriber.test.tsx",
+  "web/src/assistant-file-links/use-file-link.test.tsx",
+  "web/src/attachments/attachment-lightbox.test.tsx",
+  "web/src/chief/chief-mission-panel.test.tsx",
+  "web/src/components/import-session-sheet.test.tsx",
+  "web/src/components/rename-modal.test.tsx",
+  "web/src/composer/agent-controls/control.test.tsx",
+  "web/src/composer/agent-controls/option-control.test.tsx",
+  "web/src/composer/diff-stat-pill.test.tsx",
+  "web/src/composer/draft/create-flow.test.ts",
+  "web/src/composer/draft/input-draft.live.test.tsx",
+  "web/src/composer/forge-auto-attach.test.tsx",
+  "web/src/composer/pi-background-terminal.test.tsx",
+  "web/src/composer/tracks.test.tsx",
+  "web/src/git/checkout-status-cache.test.ts",
+  "web/src/lib/overlay-root.test.tsx",
+  "web/src/panels/use-agent-attention-clear.test.tsx",
+  "web/src/projects/project-remove-modal.test.tsx",
+  "web/src/projects/projects-screen.test.tsx",
+  "web/src/review/surface.test.tsx",
+  "web/src/runtime/host-runtime-statuses.test.ts",
+  "web/src/schedules/use-schedule-form-model.test.tsx",
+  "web/src/screens/new-workspace/project-picker.test.tsx",
+  "web/src/screens/workspace/use-mounted-tab-set.test.ts",
+  "web/src/screens/workspace/workspace-pane-content.test.tsx",
+  "web/src/screens/workspace/workspace-tab-trailing-accessory.test.tsx",
+  "web/src/settings/acp-onboarding-copy-prompt.test.tsx",
+  "web/src/settings/chief-routing-section.test.tsx",
+  "web/src/settings/daemon-lifecycle-section.test.tsx",
+  "web/src/settings/daemon-update-card.test.tsx",
+  "web/src/settings/device-hosts-page.test.tsx",
+  "web/src/sidebar/sidebar-callout.test.tsx",
+  "web/src/sidebar/workspace-list.test.tsx",
+  "web/src/utils/confirm-dialog.test.ts",
+]);
+
+test("new web tests do not introduce JSDOM or @testing-library/react (docs/testing.md)", () => {
+  const violations = [];
+  for (const file of trackedSources()) {
+    if (!/\.(test|spec)\.(ts|tsx)$/.test(file) || JSDOM_TEST_EXEMPT.has(file)) continue;
+    const source = readFileSync(join(repoRoot, file), "utf8");
+    if (/@vitest-environment\s+jsdom\b|@testing-library\/react\b/.test(source)) {
+      violations.push(file);
+    }
+  }
+  assert.deepEqual(
+    violations,
+    [],
+    `new tests must not use JSDOM or @testing-library/react (docs/testing.md):\n${violations.join("\n")}`,
+  );
+});
