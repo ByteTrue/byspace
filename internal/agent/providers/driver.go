@@ -332,9 +332,10 @@ func buildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 		if spec.ID == "pi" {
 			launch.CommandOverride = piCommandOverride
 		}
+		configuredCatalog := hasConfiguredCatalog(spec, override)
 		if enabled && available(launch) {
 			status = "ready"
-			if spec.ID == "claude" {
+			if !configuredCatalog && spec.ID == "claude" {
 				// Local settings are available before runtime discovery. Once probing is requested,
 				// keep its curated fallback catalog and expose probe errors through the normal contract.
 				override, _ := customProviders[spec.ID].(map[string]any)
@@ -342,15 +343,15 @@ func buildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 					discovered := discoverCatalog(spec.ID)
 					providerErr = discovered.Error
 					if discovered.ModelsProvided || len(discovered.Models) > 0 {
-						models = MergeProviderModels(spec.ID, override, discovered.Models)
+						models = discovered.Models
 					}
 					if providerErr != "" {
 						status = "error"
 					}
 				} else {
-					models = MergeProviderModels(spec.ID, override, claudeModels(override))
+					models = claudeModels(override)
 				}
-			} else if discoverCatalog != nil {
+			} else if !configuredCatalog && discoverCatalog != nil {
 				discovered := discoverCatalog(spec.ID)
 				providerErr = discovered.Error
 				if discovered.ModelsProvided || len(discovered.Models) > 0 {
@@ -377,7 +378,7 @@ func buildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 		if providerErr != "" {
 			entry["error"] = providerErr
 		}
-		entries = append(entries, withShownModels(withCatalog(entry, models, modes), override))
+		entries = append(entries, withShownModels(withCatalog(entry, MergeProviderModels(spec.ID, override, models), modes), override))
 	}
 
 	// The scripted providers follow the built-ins, matching node's registry which lists every registered
@@ -450,10 +451,11 @@ func buildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 			status = "unavailable"
 		}
 		providerErr := ""
-		if status == "ready" && spec.Protocol == "claude-stream" {
+		configuredCatalog := hasConfiguredCatalog(spec, cfgMap)
+		if status == "ready" && !configuredCatalog && spec.Protocol == "claude-stream" {
 			runtimeModels = claudeModels(cfgMap)
 		}
-		if status == "ready" && discoverCatalog != nil {
+		if status == "ready" && !configuredCatalog && discoverCatalog != nil {
 			discovered := discoverCatalog(id)
 			providerErr = discovered.Error
 			if discovered.ModelsProvided || len(discovered.Models) > 0 {
@@ -481,6 +483,12 @@ func buildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 		entries = append(entries, withShownModels(withCatalog(entry, MergeProviderModels(id, cfgMap, runtimeModels), runtimeModes), cfgMap))
 	}
 	return entries
+}
+
+// A replacement model list and static modes are already a complete catalog. ACP's
+// generic "agent" mode is only a placeholder; its native modes still need discovery.
+func hasConfiguredCatalog(spec ProviderSpec, cfg map[string]any) bool {
+	return spec.Protocol != "acp" && len(spec.Modes) > 0 && len(catalogModelsFromConfig(cfg["models"], spec.ID)) > 0
 }
 
 // withCatalog adds models and modes for providers whose CLI is ready. A provider with a catalog
