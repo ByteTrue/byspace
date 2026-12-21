@@ -56,6 +56,15 @@ func runAntigravityPeer(path string) error {
 			result["protocolVersion"] = 1
 		case "session/new":
 			result["sessionId"] = "agy-test"
+			result["modes"] = map[string]any{"currentModeId": "default", "availableModes": []any{map[string]any{"id": "default", "name": "Default"}}}
+		case "session/set_mode":
+			params := message["params"].(map[string]any)
+			if params["modeId"] != "default" {
+				return fmt.Errorf("unexpected native mode: %v", params["modeId"])
+			}
+			if err := enc.Encode(agyUpdate(map[string]any{"sessionUpdate": "current_mode_update", "currentModeId": "default"}).Message); err != nil {
+				return err
+			}
 		case "session/prompt":
 			replied := false
 			for _, step := range steps {
@@ -141,7 +150,11 @@ func startAntigravityTest(t *testing.T, provider string, steps []agyStep, autoAc
 	if len(autoAccept) > 0 {
 		enabled = autoAccept[0]
 	}
-	s, err := StartACPSession(LaunchConfig{Provider: provider, Cwd: dir, Env: []string{"SystemRoot=" + os.Getenv("SystemRoot"), "HOME=" + dir, "USERPROFILE=" + dir, "BYSPACE_AGY_SCRIPT=" + path}, FeatureValues: map[string]any{"auto_accept": enabled}, MCPServers: map[string]sdk.MCPServerConfig{"docs_ref": {Command: "fixture-only"}}}, ProviderSpec{ID: provider, Binary: exe, DefaultArgs: []string{"-test.run=^TestAntigravityPeer$"}}, "")
+	mode := "default"
+	if enabled && isAntigravity(provider) {
+		mode = "full-access"
+	}
+	s, err := StartACPSession(LaunchConfig{Provider: provider, Cwd: dir, ModeID: mode, Env: []string{"SystemRoot=" + os.Getenv("SystemRoot"), "HOME=" + dir, "USERPROFILE=" + dir, "BYSPACE_AGY_SCRIPT=" + path}, FeatureValues: map[string]any{"auto_accept": enabled}, MCPServers: map[string]sdk.MCPServerConfig{"docs_ref": {Command: "fixture-only"}}}, ProviderSpec{ID: provider, Binary: exe, DefaultArgs: []string{"-test.run=^TestAntigravityPeer$"}}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
