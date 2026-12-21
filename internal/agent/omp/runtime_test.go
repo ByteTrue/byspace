@@ -55,7 +55,7 @@ func TestStartOMPCompletesNativeHandshake(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, flag := range []string{"--mode", "rpc", "--model", "provider/model", "--thinking", "high", "--session", "session-1"} {
+	for _, flag := range []string{"--mode", "rpc-ui", "--model", "provider/model", "--thinking", "high", "--session", "session-1"} {
 		if !strings.Contains(string(args), flag) {
 			t.Errorf("OMP argv missing %q: %s", flag, args)
 		}

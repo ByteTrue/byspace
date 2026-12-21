@@ -759,74 +759,29 @@ func TestOpenCodeProcessExitAndShutdownSuppression(t *testing.T) {
 		sess2.attachServer(server)
 		defer sess2.Close()
 
-		events1 := make(chan map[string]any, 8)
-		status1InCallback := make(chan string, 1)
-		sess1.OnEvent(func(ev map[string]any) {
-			if ev["type"] == "process_exit" {
-				status1InCallback <- sess1.Status()
-				_ = sess1.Close()
-			}
-			events1 <- ev
-		})
-
-		events2 := make(chan map[string]any, 8)
-		sess2.OnEvent(func(ev map[string]any) { events2 <- ev })
-
-		if err := sess2.Prompt(context.Background(), "hello", nil); err != nil {
-			t.Fatal(err)
-		}
-		waitDone := make(chan error, 1)
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-			defer cancel()
-			waitDone <- sess2.WaitForFinish(ctx)
-		}()
-		deadline := time.Now().Add(2 * time.Second)
-		for {
-			sess2.mu.Lock()
-			registered := len(sess2.finishWaiters) == 1
-			sess2.mu.Unlock()
-			if registered {
-				break
-			}
-			if time.Now().After(deadline) {
-				t.Fatal("WaitForFinish waiter did not register")
-			}
-			time.Sleep(5 * time.Millisecond)
-		}
-
+		oldSessionID := sess2.sessionID
+		events := make(chan map[string]any, 8)
+		sess2.OnEvent(func(ev map[string]any) { events <- ev })
 		if err := server.cmd.Process.Kill(); err != nil {
 			t.Fatal(err)
 		}
-
-		ev1 := waitForProcessExitEvent(t, events1, 3*time.Second)
-		ev2 := waitForProcessExitEvent(t, events2, 3*time.Second)
-		for _, ev := range []map[string]any{ev1, ev2} {
-			msg, _ := ev["error"].(string)
-			if !strings.Contains(msg, "opencode server exited") {
-				t.Fatalf("process_exit error = %q", msg)
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			sess2.mu.Lock()
+			recovered := sess2.baseURL != server.URL && sess2.sessionID == oldSessionID && sess2.status != "closed"
+			sess2.mu.Unlock()
+			if recovered {
+				break
 			}
-		}
-		if got := <-status1InCallback; got != "closed" {
-			t.Fatalf("status inside callback = %q, want closed", got)
-		}
-		if sess1.Status() != "closed" || sess2.Status() != "closed" {
-			t.Fatalf("statuses = (%q, %q), want both closed", sess1.Status(), sess2.Status())
-		}
-		if !strings.Contains(sess1.LastError(), "opencode server exited") || !strings.Contains(sess2.LastError(), "opencode server exited") {
-			t.Fatalf("LastError = (%q, %q)", sess1.LastError(), sess2.LastError())
-		}
-		select {
-		case waitErr := <-waitDone:
-			if waitErr == nil {
-				t.Fatal("WaitForFinish returned nil on unexpected server death")
+			if time.Now().After(deadline) {
+				t.Fatal("session did not reconnect to replacement OpenCode server")
 			}
-		case <-time.After(3 * time.Second):
-			t.Fatal("WaitForFinish remained blocked")
+			time.Sleep(10 * time.Millisecond)
 		}
-		if err := sess2.WaitForFinish(context.Background()); err == nil || !strings.Contains(err.Error(), "opencode server exited") {
-			t.Fatalf("late waiter did not receive retained server exit: %v", err)
+		if sess1.Status() == "closed" || sess2.Status() == "closed" {
+			t.Fatal("server replacement closed an existing session")
 		}
+		assertNoProcessExitEvent(t, events, 100*time.Millisecond)
 
 		nextServer, err := pool.Acquire(context.Background())
 		if err != nil {
@@ -912,10 +867,14 @@ func TestOpenCodeProcessExitAndShutdownSuppression(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		waitForProcessExitEvent(t, events2, 3*time.Second)
-		if sess2.Status() != "closed" {
-			t.Fatalf("sess2.Status() = %q, want closed", sess2.Status())
+		deadline := time.Now().Add(5 * time.Second)
+		for sess2.Status() == "closed" || sess2.baseURL == srv.URL {
+			if time.Now().After(deadline) {
+				t.Fatal("remaining session did not recover after sibling close")
+			}
+			time.Sleep(10 * time.Millisecond)
 		}
 		assertNoProcessExitEvent(t, events1, 200*time.Millisecond)
+		assertNoProcessExitEvent(t, events2, 200*time.Millisecond)
 	})
 }
