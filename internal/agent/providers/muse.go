@@ -47,6 +47,7 @@ type MuseSession struct {
 	closed              bool
 	pendingQuestions    map[string]map[string]any
 	pendingPermissions  map[string]map[string]any
+	pendingResponses    map[string]map[string]any
 	commands            []sdk.SlashCommand
 	usage               *sdk.AgentUsage
 	nativeItems         map[string]map[string]any
@@ -279,6 +280,7 @@ func StartMuseSession(cfg LaunchConfig, command string, args []string) (*MuseSes
 	startupNotifications = nil
 	startupReady = true
 	startupMu.Unlock()
+	s.refreshMuseChildren()
 	conn.OnExit(s.handleProcessExit)
 	return s, nil
 }
@@ -682,7 +684,7 @@ func (s *MuseSession) applyMuseItem(item map[string]any) {
 	}
 	s.nativeItems[id] = item
 	commandID, _ := item["commandId"].(string)
-	timestamp, _ := item["timestamp"].(string)
+	timestamp := firstString(item, "recordedAt", "timestamp")
 	if seq, exists := s.nativeTimelineSeq[id]; exists {
 		index := seq - 1
 		s.timeline[index].Item = normalized
@@ -718,6 +720,9 @@ func (s *MuseSession) applyMuseItem(item map[string]any) {
 			}
 			return
 		}
+	}
+	if timestamp == "" {
+		timestamp = time.Now().UTC().Format(time.RFC3339Nano)
 	}
 	s.seq++
 	entry := sdk.TimelineEntry{Seq: s.seq, SeqEnd: s.seq, TurnID: s.activeTurnID, Timestamp: timestamp, Item: normalized}
@@ -911,7 +916,7 @@ func (s *MuseSession) sendTurn(ctx context.Context, message string, images []sdk
 	optimisticID := s.optimisticMessageID
 	s.optimisticMessageID = ""
 	s.seq++
-	s.timeline = append(s.timeline, sdk.TimelineEntry{Seq: s.seq, SeqEnd: s.seq, Item: sdk.TimelineItem{Type: "user_message", Text: message, OptimisticMessageID: optimisticID}})
+	s.timeline = append(s.timeline, sdk.TimelineEntry{Seq: s.seq, SeqEnd: s.seq, Timestamp: time.Now().UTC().Format(time.RFC3339Nano), Item: sdk.TimelineItem{Type: "user_message", Text: message, OptimisticMessageID: optimisticID}})
 	commands := append([]sdk.SlashCommand(nil), s.commands...)
 	s.mu.Unlock()
 	turnInput, displayText := museTurnInput(message, commands)
@@ -1019,8 +1024,11 @@ func (s *MuseSession) Abort(ctx context.Context) error {
 	}
 	s.interrupting = true
 	commandID := s.activeCommandID
+	finish := s.finish
 	s.mu.Unlock()
-	_, err := s.conn.Request(ctx, "session/interrupt", map[string]any{"sessionId": s.id, "turnId": turnID, "commandId": commandID})
+	interruptCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	_, err := s.conn.Request(interruptCtx, "turn/interrupt", map[string]any{"sessionId": s.id, "turnId": turnID, "commandId": museCommandID()})
 	if err != nil {
 		s.mu.Lock()
 		if s.activeCommandID == commandID {
@@ -1029,28 +1037,20 @@ func (s *MuseSession) Abort(ctx context.Context) error {
 		s.mu.Unlock()
 		return err
 	}
-	s.mu.Lock()
-	if s.status == "running" && s.activeCommandID == commandID {
-		if s.activeTurnID == "" {
-			s.turnErr = nil
-			s.status = "idle"
-			s.interrupting = false
-			close(s.finish)
-			callbacks := s.subsValues()
-			s.mu.Unlock()
-			for _, fn := range callbacks {
-				fn(map[string]any{"type": "byspace_turn_canceled", "reason": "Interrupted"})
-			}
-			return nil
-		} else {
-			turnID := s.activeTurnID
-			s.mu.Unlock()
-			s.finishMuseTurn(turnID, "turn/cancelled", map[string]any{"turnId": turnID})
-			return nil
+	select {
+	case <-finish:
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.activeCommandID == commandID {
+			return s.turnErr
 		}
+		return nil
+	case <-interruptCtx.Done():
+		failure := errors.New("Muse did not confirm cancellation; reopen the session before sending another prompt")
+		s.handleProcessExit(failure)
+		_ = s.conn.Close()
+		return failure
 	}
-	s.mu.Unlock()
-	return nil
 }
 func (s *MuseSession) WaitForFinish(ctx context.Context) error {
 	s.mu.Lock()
@@ -1156,7 +1156,16 @@ func (s *MuseSession) RespondToPermission(id string, resp map[string]any) error 
 		s.mu.Unlock()
 		return errors.New("unknown Muse permission")
 	}
+	if s.pendingResponses == nil {
+		s.pendingResponses = make(map[string]map[string]any)
+	}
+	s.pendingResponses[id] = resp
 	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		delete(s.pendingResponses, id)
+		s.mu.Unlock()
+	}()
 
 	if isQuestion {
 		if resp["behavior"] == "deny" {
@@ -1213,10 +1222,16 @@ func (s *MuseSession) resolveMusePermission(id string, question bool) {
 		return
 	}
 	delete(pending, id)
+	// Native settlement may race the command acknowledgement on the reader.
+	// Preserve the user's actual decision while it is in flight.
+	resolution := s.pendingResponses[id]
+	if resolution == nil {
+		resolution = map[string]any{"behavior": "deny", "message": "Request closed by Muse."}
+	}
 	callbacks := s.subsValues()
 	s.mu.Unlock()
 	for _, fn := range callbacks {
-		fn(map[string]any{"type": "permission_resolved", "requestId": id})
+		fn(map[string]any{"type": "permission_resolved", "requestId": id, "resolution": resolution})
 	}
 }
 
@@ -1267,7 +1282,7 @@ func normalizeMuseApproval(native map[string]any) map[string]any {
 		actions = append(actions, map[string]any{"id": choice["choiceId"], "label": label, "behavior": behavior, "scope": choice["scope"]})
 	}
 	metadata := map[string]any{"nativeApprovalId": id, "requirementId": native["currentRequirementId"]}
-	request := map[string]any{"id": id, "kind": "approval", "name": name, "title": name, "input": native["toolInput"], "actions": actions, "metadata": metadata}
+	request := map[string]any{"id": id, "provider": "muse", "kind": "tool", "name": name, "title": name, "input": native["toolInput"], "actions": actions, "metadata": metadata}
 	return request
 }
 
@@ -1285,7 +1300,7 @@ func normalizeMuseQuestion(native map[string]any) map[string]any {
 		item := map[string]any{"id": q["id"], "header": q["header"], "question": q["question"], "options": options, "optional": q["optional"] == true, "selectionMode": selection["mode"], "allowFreeText": selection["allowFreeText"] == true}
 		normalized = append(normalized, item)
 	}
-	return map[string]any{"id": id, "kind": "question", "name": native["toolName"], "title": native["toolName"], "input": map[string]any{"questions": normalized}, "metadata": map[string]any{"nativeUserInputId": id}}
+	return map[string]any{"id": id, "provider": "muse", "kind": "question", "name": native["toolName"], "title": native["toolName"], "input": map[string]any{"questions": normalized}, "metadata": map[string]any{"nativeUserInputId": id}}
 }
 
 func museApprovalChoice(approval, response map[string]any) (string, any, error) {
@@ -1350,7 +1365,10 @@ func museQuestionAnswers(question map[string]any, response map[string]any) ([]ma
 		}
 		header, _ := q["header"].(string)
 		qid, _ := q["id"].(string)
-		value, exists := supplied[header]
+		value, exists := supplied[qid]
+		if !exists {
+			value, exists = supplied[header]
+		}
 		if !exists || value == nil || value == "" {
 			if q["optional"] == true {
 				continue
@@ -1413,7 +1431,8 @@ func museStringSlice(value any) ([]string, bool) {
 }
 
 func (s *MuseSession) ListSubagents(parentAgentID string) []sdk.SubagentDescriptor {
-	s.refreshMuseChildren()
+	// Timeline subscribers read this snapshot on the MSP reader. A request here blocks
+	// that reader from delivering its own response. Startup and native items populate it.
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := make([]sdk.SubagentDescriptor, 0, len(s.childSessions))
@@ -1601,7 +1620,7 @@ func (s *MuseSession) AppendTimelineItem(item sdk.TimelineItem) sdk.TimelineEntr
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.seq++
-	e := sdk.TimelineEntry{Seq: s.seq, SeqEnd: s.seq, Item: item}
+	e := sdk.TimelineEntry{Seq: s.seq, SeqEnd: s.seq, TurnID: s.activeTurnID, Timestamp: time.Now().UTC().Format(time.RFC3339Nano), Item: item}
 	s.timeline = append(s.timeline, e)
 	return e
 }

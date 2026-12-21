@@ -25,7 +25,7 @@ func TestMuseApprovalUsesNormalizedPermissionContract(t *testing.T) {
 		},
 	}
 	want := map[string]any{
-		"id": "approval-1", "kind": "approval", "name": "shell", "title": "shell", "input": map[string]any{"command": "git status"},
+		"id": "approval-1", "provider": "muse", "kind": "tool", "name": "shell", "title": "shell", "input": map[string]any{"command": "git status"},
 		"actions": []any{
 			map[string]any{"id": "once", "label": "Allow once", "behavior": "allow", "scope": "once"},
 			map[string]any{"id": "always", "label": "Allow all", "behavior": "allow", "scope": "always"},
@@ -46,7 +46,7 @@ func TestMuseQuestionUsesNormalizedPermissionContract(t *testing.T) {
 		},
 	}
 	got := normalizeMuseQuestion(native)
-	if got["id"] != "question-1" || got["kind"] != "question" || got["name"] != "ask_user" {
+	if got["id"] != "question-1" || got["provider"] != "muse" || got["kind"] != "question" || got["name"] != "ask_user" {
 		t.Fatalf("normalized question identity = %#v", got)
 	}
 	questions := got["input"].(map[string]any)["questions"].([]any)
@@ -92,9 +92,11 @@ func TestMusePermissionResponseEscalatesAllowAndResolvesOnce(t *testing.T) {
 		}},
 	}}
 	resolved := 0
+	var resolution any
 	s.OnEvent(func(event map[string]any) {
 		if event["type"] == "permission_resolved" && event["requestId"] == "a" {
 			resolved++
+			resolution = event["resolution"]
 		}
 	})
 	if err := s.RespondToPermission("a", map[string]any{"behavior": "allow"}); err != nil {
@@ -102,6 +104,9 @@ func TestMusePermissionResponseEscalatesAllowAndResolvesOnce(t *testing.T) {
 	}
 	if rpc.params["choiceId"] != "all" || rpc.params["requirementId"] != "stage-10" || len(s.PendingPermissions()) != 0 || resolved != 1 {
 		t.Fatalf("params=%#v pending=%v resolved=%d", rpc.params, s.PendingPermissions(), resolved)
+	}
+	if !reflect.DeepEqual(resolution, map[string]any{"behavior": "allow"}) {
+		t.Fatalf("permission resolution = %#v", resolution)
 	}
 	s.handleNotification("approval/resolved", map[string]any{"approvalId": "a"})
 	if resolved != 1 {
@@ -125,5 +130,13 @@ func TestMuseQuestionAnswerValidationAndFailureRecovery(t *testing.T) {
 	}
 	if len(s.PendingPermissions()) != 1 {
 		t.Fatal("failed answer discarded pending question")
+	}
+	rpc.err = nil
+	if err := s.RespondToPermission("q", map[string]any{"behavior": "allow", "updatedInput": map[string]any{"answers": map[string]any{"color": "Blue"}}}); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{"sessionId": "m", "userInputId": "q", "answers": []map[string]any{{"questionId": "color", "selectedLabel": "Blue"}}}
+	if rpc.method != "userInput/answer" || !reflect.DeepEqual(rpc.params, want) || len(s.PendingPermissions()) != 0 {
+		t.Fatalf("browser question ID response: method=%s params=%#v pending=%v", rpc.method, rpc.params, s.PendingPermissions())
 	}
 }

@@ -656,7 +656,7 @@ func MuseProviderSpec() ProviderSpec {
 func OMPProviderSpec() ProviderSpec {
 	return ProviderSpec{
 		ID: "omp", Label: "Oh My Pi", Description: "Native JSONL RPC coding agent",
-		Binary: "omp", DefaultArgs: []string{"--mode", "rpc"}, Protocol: "omp-rpc",
+		Binary: "omp", DefaultArgs: []string{"--mode", "rpc-ui"}, Protocol: "omp-rpc",
 		DefaultModeID: "full",
 		Modes: []ModeDefinition{
 			{ID: "full", Label: "Full Access", Description: "Launches OMP with yolo approval mode so tools run without prompts.", IsUnattended: true},

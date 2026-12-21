@@ -304,7 +304,7 @@ func TestOMPProviderSpecIsOptInNativeProtocol(t *testing.T) {
 	if spec.Protocol != "omp-rpc" || spec.DefaultModeID != "full" || len(spec.Modes) != 3 {
 		t.Fatalf("OMP spec = %+v", spec)
 	}
-	if spec.DefaultArgs[len(spec.DefaultArgs)-1] != "rpc" {
+	if spec.DefaultArgs[len(spec.DefaultArgs)-1] != "rpc-ui" {
 		t.Fatalf("OMP launch args = %+v", spec.DefaultArgs)
 	}
 	if strings.Contains(strings.Join(spec.DefaultArgs, " "), "--acp") {
