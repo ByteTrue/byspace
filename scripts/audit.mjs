@@ -10,7 +10,7 @@
  *   动态 · 浏览器 真实 Chrome 里页面能不能用          （硬失败）
  *   动态 · 测试 Go 单测                                （硬失败）
  *
- * 浏览器检查需要 daemon 在跑；`--no-browser` 可跳过（例如没有 Chrome 的环境）。
+ * 浏览器检查启动临时 E2E worker，需要构建内嵌 UI 和 daemon；`--no-browser` 可跳过。
  *
  * 用法：
  *   npm run audit                                  全跑
@@ -244,7 +244,7 @@ const STEPS = [
     name: "浏览器验证",
     run: ["node", ["scripts/browser-conformance.mjs"]],
     skip: skipBrowser,
-    why: "真实 Chrome 里页面报错、菜单缺项、状态不对。需要 daemon 在跑。",
+    why: "真实 Chrome 里页面报错、菜单缺项、状态不对。先构建内嵌 UI 和 daemon；检查会启动临时 E2E worker。",
   },
 ];
 
